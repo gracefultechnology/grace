@@ -1,5 +1,5 @@
 // spec/app/setup.md, "Story: Sign in to Grace and manage my subscription"; spec/app/setup.md, "Story: Read the Google mail and calendar I connected"; spec/app/conversation.md, "Story: Talk with Grace through her cloud voice"; spec/app/accounts.md, "Story: Connect the email I already use"; spec/app/network.md, "Story: Join the network I choose"; spec/app/mailboxes.md, "Story: See all my email in one place"; spec/concierge/ridePlanning.md, "Story: Book a ride"; spec/concierge/outboundVoice.md, "Story: Place outbound calls from an A-attested shared pool without spoofing or a dedicated agent number"; spec/concierge/medicationsAndRefills.md, "Story: Keep the list of medicines and look up labels without identity"; spec/concierge/groceryAndErrands.md, "Story: Restock the usual"; spec/concierge/billPayGuardrails.md, "Story: Dispatch portal or Checkbook.io payments with zero server PAN storage"; spec/concierge/homeServices.md, "Story: Find and hire help"; spec/platform/phiEnclave.md, "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation"; spec/platform/phiEnclave.md, "Story: Cryptographically shred a household's H-DEK on deletion while keeping 6-year WORM audits"
-import { createHash } from "node:crypto";
+import { createHash, createHmac } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -7,6 +7,9 @@ import { Effect, Schema } from "effect";
 import { afterAll, beforeAll, beforeEach, describe, expect, test } from "vitest";
 import { createEmulatorControlClient, createWavFixture, NAMESPACE_HEADER } from "vibestack/emulate";
 import {
+  DEFAULT_LIVEKIT_API_KEY,
+  DEFAULT_LIVEKIT_API_SECRET,
+  liveKitRoomNameForHousehold,
   signAwsSigV4Headers,
   verifyAuditChain,
   type ChainedAuditRecord,
@@ -14,6 +17,7 @@ import {
 import {
   armRedisCommandFault,
   computeStripeSignatureHeader,
+  createGraceEnclaveEmulator,
   SEED_AUTH,
   SEED_PHASE2,
   startAllGraceEmulators,
@@ -2246,6 +2250,7 @@ describe("develop-next Phase 2 external service and Grace Cloud Enclave emulator
       hdekStatus: "HdekActive",
       rlsEnforced: true,
       wormRetentionMinDays: 2192,
+      features: { videoCallingEnabled: false },
     });
 
     const cfRejected = await fetch(`${enc}/api/product/enclave/health`, {
@@ -2270,6 +2275,7 @@ describe("develop-next Phase 2 external service and Grace Cloud Enclave emulator
       hdekStatus: "HdekActive",
       rlsEnforced: true,
       wormRetentionMinDays: 2192,
+      features: { videoCallingEnabled: false },
     });
 
     const emergencyGone = await fetch(`${enc}/api/product/enclave/emergency/sos`, {
@@ -2280,7 +2286,7 @@ describe("develop-next Phase 2 external service and Grace Cloud Enclave emulator
     expect(emergencyGone.status).toBe(404);
   });
 
-  test("Grace Enclave enforces exact Circle, Calling+LiveKit, Benefits, Documents, Vault, and Companion contracts", async () => {
+  test("Grace Enclave enforces exact Circle, Calling default-off, Documents, Vault, and Companion contracts", async () => {
     const session = await issueEnclaveSession();
     const seniorHeaders = { authorization: `Bearer ${session.token}`, "content-type": "application/json" };
     const caregiverHeaders = { ...seniorHeaders, "x-grace-actor-role": "PrimaryCaregiver" };
@@ -2301,12 +2307,17 @@ describe("develop-next Phase 2 external service and Grace Cloud Enclave emulator
 
     const circleGet = (await (await fetch(`${base}/api/product/enclave/circle`, { headers: seniorHeaders })).json()) as {
       readonly carePlan: string;
-      readonly members: readonly { readonly memberId: string }[];
-      readonly state: { readonly carePlan: string };
+      readonly videoCallingEnabled: boolean;
+      readonly members: readonly { readonly memberId: string; readonly person: { readonly canViewScreen: boolean; readonly canControlScreen: boolean } }[];
+      readonly state: { readonly carePlan: string; readonly videoCallingEnabled: boolean };
     };
     expect(circleGet.carePlan).toBe("Collaborative");
+    expect(circleGet.videoCallingEnabled).toBe(false);
     expect(circleGet.members.length).toBeGreaterThanOrEqual(2);
+    expect(circleGet.members[0]?.person.canViewScreen).toBe(false);
+    expect(circleGet.members[0]?.person.canControlScreen).toBe(false);
     expect(circleGet.state.carePlan).toBe("Collaborative");
+    expect(circleGet.state.videoCallingEnabled).toBe(false);
 
     const circlePlan = await fetch(`${base}/api/product/enclave/circle`, {
       method: "POST",
@@ -2344,29 +2355,25 @@ describe("develop-next Phase 2 external service and Grace Cloud Enclave emulator
       status: "InvitedMember",
     });
 
-    const callingPlace = (await (
-      await fetch(`${base}/api/product/enclave/calling`, {
-        method: "POST",
-        headers: seniorHeaders,
-        body: JSON.stringify({ event: { type: "placeCall", callee: "susan", wantsScreen: false } }),
-      })
-    ).json()) as { readonly state: { readonly phase: string }; readonly livekit: { readonly url: string; readonly roomName: string; readonly token: string } };
-    expect(callingPlace.state.phase).toBe("Ringing");
-    expect(callingPlace.livekit.url).toBe(emulators.livekit.origin);
-    expect(callingPlace.livekit.token.split(".")).toHaveLength(3);
+    const callingGetDisabled = await fetch(`${base}/api/product/enclave/calling`, { headers: seniorHeaders });
+    expect(callingGetDisabled.status).toBe(403);
+    expect(await callingGetDisabled.json()).toMatchObject({ error: "feature_disabled" });
 
-    const callingJoinRes = await fetch(`${base}/api/product/enclave/calling`, {
+    const callingPostDisabled = await fetch(`${base}/api/product/enclave/calling`, {
       method: "POST",
-      headers: caregiverHeaders,
-      body: JSON.stringify({ action: "joinCall" }),
+      headers: seniorHeaders,
+      body: JSON.stringify({ event: { type: "placeCall", callee: "susan", wantsScreen: false } }),
     });
-    expect(callingJoinRes.status).toBe(200);
-    const callingJoin = (await callingJoinRes.json()) as {
-      readonly state: { readonly phase: string };
-      readonly livekit: { readonly url: string; readonly token: string };
-    };
-    expect(callingJoin.state.phase).toBe("Live");
-    expect(callingJoin.livekit.url).toBe(emulators.livekit.origin);
+    expect(callingPostDisabled.status).toBe(403);
+    expect(await callingPostDisabled.json()).toMatchObject({ error: "feature_disabled" });
+
+    const enableCallingDisabled = await fetch(`${base}/api/product/enclave/circle`, {
+      method: "POST",
+      headers: seniorHeaders,
+      body: JSON.stringify({ action: "setVideoCallingEnabled", on: true }),
+    });
+    expect(enableCallingDisabled.status).toBe(403);
+    expect(await enableCallingDisabled.json()).toMatchObject({ error: "feature_disabled" });
 
     const seniorRideQuoteRes = await fetch(`${base}/api/product/enclave/concierge/rides`, {
       method: "POST",
@@ -2429,18 +2436,8 @@ describe("develop-next Phase 2 external service and Grace Cloud Enclave emulator
     });
     expect(seniorForbiddenCheck.status).toBe(403);
 
-    const benefitsRes = (await (
-      await fetch(`${base}/api/product/enclave/benefits`, {
-        method: "POST",
-        headers: seniorHeaders,
-        body: JSON.stringify({ action: "prepareCase", caseId: "case-1", programId: "liheap" }),
-      })
-    ).json()) as { readonly connected: boolean; readonly activeCases: number; readonly householdId: string; readonly glance: { readonly caseCount: number }; readonly nextQuestion: null; readonly state: Record<string, unknown> };
-    expect(benefitsRes.connected).toBe(true);
-    expect(benefitsRes.activeCases).toBe(1);
-    expect(benefitsRes.householdId).toBe(session.accountId);
-    expect(benefitsRes.glance.caseCount).toBe(1);
-    expect(benefitsRes.nextQuestion).toBeNull();
+    const benefitsGone = await fetch(`${base}/api/product/enclave/benefits`, { headers: seniorHeaders });
+    expect(benefitsGone.status).toBe(404);
 
     const docIngest = await fetch(`${base}/api/product/enclave/documents`, {
       method: "POST",
@@ -2619,7 +2616,6 @@ describe("develop-next Phase 2 external service and Grace Cloud Enclave emulator
       { path: "/api/product/enclave/concierge/grocery", body: { action: "submitCart", id: "g-1" } },
       { path: "/api/product/enclave/concierge/bill-pay", body: { action: "approveBill" } },
       { path: "/api/product/enclave/concierge/bill-pay", body: { action: "declineBill" } },
-      { path: "/api/product/enclave/calling", body: { action: "incomingCall", who: "susan" } },
       { path: "/api/product/enclave/companion/digest", body: { needsYou: 1 } },
       { path: "/api/product/enclave/vault/envelopes", body: { password: "plaintext-not-allowed" } },
       { path: "/api/product/enclave/vault/envelopes", body: { itemId: "i1", ciphertext: "not-hex-schema" } },
@@ -2671,31 +2667,6 @@ describe("develop-next Phase 2 external service and Grace Cloud Enclave emulator
         path: "/api/product/enclave/concierge/grocery",
         headers: seniorHeaders,
         body: { action: "confirmGroceryOrder", id: "g1", receiptRef: "ord-1", windowEnd: 60 },
-      },
-      {
-        path: "/api/product/enclave/calling",
-        headers: seniorHeaders,
-        body: { action: "syncCircle" },
-      },
-      {
-        path: "/api/product/enclave/calling",
-        headers: seniorHeaders,
-        body: { event: { type: "sfuJoined" } },
-      },
-      {
-        path: "/api/product/enclave/calling",
-        headers: seniorHeaders,
-        body: { event: { type: "syncCircle" } },
-      },
-      {
-        path: "/api/product/enclave/calling",
-        headers: seniorHeaders,
-        body: { event: { type: "tickRing" } },
-      },
-      {
-        path: "/api/product/enclave/calling",
-        headers: seniorHeaders,
-        body: { event: { type: "confirmMissedPush" } },
       },
       {
         path: "/api/product/enclave/concierge/tasks",
@@ -2933,6 +2904,380 @@ describe("develop-next Phase 2 external service and Grace Cloud Enclave emulator
       body: JSON.stringify({ message: { token: "unregistered-device-1" } }),
     });
     expect(fcmUnreg.status).toBe(404);
+  });
+
+  test("Grace Enclave enforces screen permissions, videoCallingEnabled flag, admin-only vault, reminder skip/roles, and LiveKit webhooks", async () => {
+    const enabledEnclave = await createGraceEnclaveEmulator({
+      graceCloudOrigin: emulators.graceCloud.origin,
+      livekitOrigin: emulators.livekit.origin,
+      videoCallingEnabled: true,
+    });
+    try {
+      const session = await issueEnclaveSession();
+      const base = enabledEnclave.origin;
+      const seniorHeaders = { authorization: `Bearer ${session.token}`, "content-type": "application/json" };
+      const primaryHeaders = { ...seniorHeaders, "x-grace-actor-role": "PrimaryCaregiver" };
+      const editorHeaders = { ...seniorHeaders, "x-grace-actor-role": "CaregiverEditor" };
+      const helperHeaders = { ...seniorHeaders, "x-grace-actor-role": "CareHelper" };
+      const familyHeaders = { ...seniorHeaders, "x-grace-actor-role": "FamilyMember" };
+      const agentHeaders = { ...seniorHeaders, "x-grace-actor-role": "ConciergeAgent" };
+      const systemHeaders = { ...seniorHeaders, "x-grace-system-secret": "emu-system-actor-secret" };
+
+      const healthRes = await fetch(`${base}/api/product/enclave/health`, { headers: seniorHeaders });
+      expect(healthRes.status).toBe(200);
+      expect(await healthRes.json()).toMatchObject({ features: { videoCallingEnabled: true } });
+
+      const inviteConcierge = await fetch(`${base}/api/product/enclave/circle`, {
+        method: "POST",
+        headers: seniorHeaders,
+        body: JSON.stringify({ action: "inviteMember", memberId: "grace-agent", name: "Grace", role: "ConciergeAgent" }),
+      });
+      expect(inviteConcierge.status).toBe(201);
+
+      const viewSeniorDenied = await fetch(`${base}/api/product/enclave/circle`, {
+        method: "POST",
+        headers: seniorHeaders,
+        body: JSON.stringify({ action: "setScreenView", memberId: "senior", allowed: true }),
+      });
+      expect(viewSeniorDenied.status).toBe(403);
+      expect(await viewSeniorDenied.json()).toMatchObject({ error: "care_circle_rejected" });
+
+      const viewAgentDenied = await fetch(`${base}/api/product/enclave/circle`, {
+        method: "POST",
+        headers: seniorHeaders,
+        body: JSON.stringify({ action: "setScreenView", memberId: "grace-agent", allowed: true }),
+      });
+      expect(viewAgentDenied.status).toBe(403);
+
+      const primaryInCollabDenied = await fetch(`${base}/api/product/enclave/circle`, {
+        method: "POST",
+        headers: primaryHeaders,
+        body: JSON.stringify({ action: "setScreenView", memberId: "susan", allowed: true }),
+      });
+      expect(primaryInCollabDenied.status).toBe(403);
+
+      const controlBeforeFlagDenied = await fetch(`${base}/api/product/enclave/circle`, {
+        method: "POST",
+        headers: seniorHeaders,
+        body: JSON.stringify({ action: "setScreenControl", memberId: "susan", allowed: true }),
+      });
+      expect(controlBeforeFlagDenied.status).toBe(403);
+      expect(await controlBeforeFlagDenied.json()).toMatchObject({ error: "care_circle_rejected" });
+
+      const viewSusanOk = (await (
+        await fetch(`${base}/api/product/enclave/circle`, {
+          method: "POST",
+          headers: seniorHeaders,
+          body: JSON.stringify({ action: "setScreenView", memberId: "susan", allowed: true }),
+        })
+      ).json()) as {
+        readonly state: { readonly people: Readonly<Record<string, { readonly canViewScreen: boolean; readonly canControlScreen: boolean }>> };
+      };
+      expect(viewSusanOk.state.people.susan).toMatchObject({ canViewScreen: true, canControlScreen: false });
+
+      const enableCircleCalling = await fetch(`${base}/api/product/enclave/circle`, {
+        method: "POST",
+        headers: primaryHeaders,
+        body: JSON.stringify({ action: "setVideoCallingEnabled", on: true }),
+      });
+      expect(enableCircleCalling.status).toBe(200);
+      expect(await enableCircleCalling.json()).toMatchObject({ videoCallingEnabled: true });
+
+      const toManaged = await fetch(`${base}/api/product/enclave/circle`, {
+        method: "POST",
+        headers: seniorHeaders,
+        body: JSON.stringify({ action: "changeCarePlan", targetPlan: "ManagedMemorySupport" }),
+      });
+      expect(toManaged.status).toBe(200);
+
+      const controlSusanOk = (await (
+        await fetch(`${base}/api/product/enclave/circle`, {
+          method: "POST",
+          headers: primaryHeaders,
+          body: JSON.stringify({ action: "setScreenControl", memberId: "susan", allowed: true }),
+        })
+      ).json()) as {
+        readonly state: { readonly people: Readonly<Record<string, { readonly canViewScreen: boolean; readonly canControlScreen: boolean }>> };
+      };
+      expect(controlSusanOk.state.people.susan).toMatchObject({ canViewScreen: true, canControlScreen: true });
+
+      const revokeViewOnly = (await (
+        await fetch(`${base}/api/product/enclave/circle`, {
+          method: "POST",
+          headers: seniorHeaders,
+          body: JSON.stringify({ action: "setScreenView", memberId: "susan", allowed: false }),
+        })
+      ).json()) as {
+        readonly state: { readonly people: Readonly<Record<string, { readonly canViewScreen: boolean; readonly canControlScreen: boolean }>> };
+      };
+      expect(revokeViewOnly.state.people.susan).toMatchObject({ canViewScreen: false, canControlScreen: true });
+
+      const parityRes = await fetch(`${base}/api/product/enclave/circle`, {
+        method: "POST",
+        headers: editorHeaders,
+        body: JSON.stringify({ action: "editHouseholdParity", section: "ManageSavedDetails", data: { pharmacy: "Oakridge" } }),
+      });
+      expect(parityRes.status).toBe(200);
+      expect(await parityRes.json()).toMatchObject({ householdParity: { ManageSavedDetails: { pharmacy: "Oakridge" } } });
+
+      const badCallingShape = await fetch(`${base}/api/product/enclave/calling`, {
+        method: "POST",
+        headers: seniorHeaders,
+        body: JSON.stringify({ action: "incomingCall", who: "susan" }),
+      });
+      expect(badCallingShape.status).toBe(400);
+
+      const nonSystemSync = await fetch(`${base}/api/product/enclave/calling`, {
+        method: "POST",
+        headers: seniorHeaders,
+        body: JSON.stringify({ action: "syncCircle" }),
+      });
+      expect(nonSystemSync.status).toBe(403);
+      expect(await nonSystemSync.json()).toMatchObject({ error: "forbidden_actor" });
+
+      const syncCircleRes = (await (
+        await fetch(`${base}/api/product/enclave/calling`, {
+          method: "POST",
+          headers: systemHeaders,
+          body: JSON.stringify({ action: "syncCircle" }),
+        })
+      ).json()) as {
+        readonly state: { readonly seeScreen: readonly string[]; readonly helpOnScreen: readonly string[] };
+      };
+      expect(syncCircleRes.state.seeScreen).toEqual([]);
+      expect(syncCircleRes.state.helpOnScreen).toEqual(["susan"]);
+
+      const placeRes = await fetch(`${base}/api/product/enclave/calling`, {
+        method: "POST",
+        headers: seniorHeaders,
+        body: JSON.stringify({ event: { type: "placeCall", callee: "susan", wantsScreen: false } }),
+      });
+      expect(placeRes.status).toBe(200);
+      const expectedRoom = liveKitRoomNameForHousehold(session.accountId);
+      const placed = (await placeRes.json()) as {
+        readonly state: { readonly phase: string };
+        readonly livekit: { readonly url: string; readonly roomName: string; readonly token: string; readonly identity: string; readonly transport: string };
+      };
+      expect(placed.state.phase).toBe("Ringing");
+      expect(placed.livekit).toMatchObject({
+        url: emulators.livekit.origin,
+        roomName: expectedRoom,
+        identity: "senior",
+        transport: "emulator",
+      });
+      expect(placed.livekit.token.split(".")).toHaveLength(3);
+
+      const primaryCallingGet = (await (
+        await fetch(`${base}/api/product/enclave/calling`, { headers: primaryHeaders })
+      ).json()) as {
+        readonly livekit?: { readonly identity: string; readonly roomName: string; readonly transport: string };
+      };
+      expect(primaryCallingGet.livekit).toMatchObject({
+        identity: "susan",
+        roomName: expectedRoom,
+        transport: "emulator",
+      });
+
+      const signWebhookJwt = (rawBody: string, overrides?: { readonly iss?: string; readonly exp?: number; readonly secret?: string; readonly sha256?: string }) => {
+        const header = Buffer.from(JSON.stringify({ alg: "HS256", typ: "JWT" }), "utf8").toString("base64url");
+        const nowSec = Math.floor(Date.now() / 1000);
+        const bodyHash = overrides?.sha256 ?? createHash("sha256").update(rawBody, "utf8").digest("base64");
+        const payload = Buffer.from(
+          JSON.stringify({
+            iss: overrides?.iss ?? DEFAULT_LIVEKIT_API_KEY,
+            exp: overrides?.exp ?? nowSec + 120,
+            sha256: bodyHash,
+          }),
+          "utf8",
+        ).toString("base64url");
+        const sig = createHmac("sha256", overrides?.secret ?? DEFAULT_LIVEKIT_API_SECRET)
+          .update(`${header}.${payload}`)
+          .digest("base64url");
+        return `${header}.${payload}.${sig}`;
+      };
+
+      const joinSeniorBody = JSON.stringify({ event: "participant_joined", room: { name: expectedRoom }, participant: { identity: "senior" } });
+      const badSigWebhook = await fetch(`${base}/api/product/enclave/webhooks/livekit`, {
+        method: "POST",
+        headers: { authorization: signWebhookJwt(joinSeniorBody, { secret: "wrong-secret" }), "content-type": "application/json" },
+        body: joinSeniorBody,
+      });
+      expect(badSigWebhook.status).toBe(401);
+      expect(await badSigWebhook.json()).toMatchObject({ error: "livekit_webhook_unauthorized" });
+
+      const badHashWebhook = await fetch(`${base}/api/product/enclave/webhooks/livekit`, {
+        method: "POST",
+        headers: { authorization: signWebhookJwt(joinSeniorBody, { sha256: "tampered" }), "content-type": "application/json" },
+        body: joinSeniorBody,
+      });
+      expect(badHashWebhook.status).toBe(401);
+
+      const expiredWebhook = await fetch(`${base}/api/product/enclave/webhooks/livekit`, {
+        method: "POST",
+        headers: { authorization: signWebhookJwt(joinSeniorBody, { exp: 1 }), "content-type": "application/json" },
+        body: joinSeniorBody,
+      });
+      expect(expiredWebhook.status).toBe(401);
+
+      const okJoinSenior = await fetch(`${base}/api/product/enclave/webhooks/livekit`, {
+        method: "POST",
+        headers: { authorization: signWebhookJwt(joinSeniorBody), "content-type": "application/json" },
+        body: joinSeniorBody,
+      });
+      expect(okJoinSenior.status).toBe(200);
+      expect(await okJoinSenior.json()).toEqual({ ok: true, handled: "participant_joined" });
+
+      const joinSusanBody = JSON.stringify({ event: "participant_joined", room: { name: expectedRoom }, participant: { identity: "susan" } });
+      const okJoinSusan = await fetch(`${base}/api/product/enclave/webhooks/livekit`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${signWebhookJwt(joinSusanBody)}`, "content-type": "application/json" },
+        body: joinSusanBody,
+      });
+      expect(okJoinSusan.status).toBe(200);
+      expect(await okJoinSusan.json()).toEqual({ ok: true, handled: "participant_joined" });
+
+      const liveState = (await (await fetch(`${base}/api/product/enclave/calling`, { headers: seniorHeaders })).json()) as {
+        readonly state: { readonly phase: string; readonly joined: readonly string[] };
+      };
+      expect(liveState.state.phase).toBe("Live");
+      expect(liveState.state.joined).toEqual(["senior", "susan"]);
+
+      const unknownWebhookBody = JSON.stringify({ event: "track_published", room: { name: expectedRoom } });
+      const unknownWebhook = await fetch(`${base}/api/product/enclave/webhooks/livekit`, {
+        method: "POST",
+        headers: { authorization: signWebhookJwt(unknownWebhookBody), "content-type": "application/json" },
+        body: unknownWebhookBody,
+      });
+      expect(unknownWebhook.status).toBe(200);
+      expect(await unknownWebhook.json()).toEqual({ ok: true, ignored: true });
+
+      const leftSusanBody = JSON.stringify({ event: "participant_left", room: { name: expectedRoom }, participant: { identity: "susan" } });
+      const okLeftSusan = await fetch(`${base}/api/product/enclave/webhooks/livekit`, {
+        method: "POST",
+        headers: { authorization: signWebhookJwt(leftSusanBody), "content-type": "application/json" },
+        body: leftSusanBody,
+      });
+      expect(okLeftSusan.status).toBe(200);
+      expect(await okLeftSusan.json()).toEqual({ ok: true, handled: "participant_left" });
+
+      const endedAfterLeft = (await (await fetch(`${base}/api/product/enclave/calling`, { headers: seniorHeaders })).json()) as {
+        readonly state: { readonly phase: string; readonly endReason: string };
+      };
+      expect(endedAfterLeft.state).toMatchObject({ phase: "Ended", endReason: "HungUp" });
+
+      for (const deniedHeaders of [editorHeaders, helperHeaders, familyHeaders, agentHeaders]) {
+        const getDenied = await fetch(`${base}/api/product/enclave/vault/envelopes`, { headers: deniedHeaders });
+        expect(getDenied.status).toBe(403);
+        expect(await getDenied.json()).toMatchObject({ error: "vault_actor_denied" });
+        const postDenied = await fetch(`${base}/api/product/enclave/vault/envelopes`, {
+          method: "POST",
+          headers: deniedHeaders,
+          body: JSON.stringify({
+            itemId: "item-denied",
+            origin: "https://example.invalid",
+            epoch: 1,
+            dekIvHex: "a".repeat(24),
+            wrappedDekHex: "b".repeat(32),
+            wrappedDekTagHex: "c".repeat(32),
+            itemIvHex: "d".repeat(24),
+            ciphertextHex: "deadbeef",
+            authTagHex: "e".repeat(32),
+          }),
+        });
+        expect(postDenied.status).toBe(403);
+        expect(await postDenied.json()).toMatchObject({ error: "vault_actor_denied" });
+      }
+
+      const inviteEditor = (await (
+        await fetch(`${base}/api/product/enclave/circle`, {
+          method: "POST",
+          headers: seniorHeaders,
+          body: JSON.stringify({ action: "invite", memberId: "ed", name: "Ed", role: "CaregiverEditor" }),
+        })
+      ).json()) as { readonly inviteToken: string };
+      await fetch(`${base}/api/product/enclave/circle`, {
+        method: "POST",
+        headers: editorHeaders,
+        body: JSON.stringify({ action: "accept", memberId: "ed", inviteToken: inviteEditor.inviteToken }),
+      });
+      const kekNonAdmin = await fetch(`${base}/api/product/enclave/vault/envelopes`, {
+        method: "POST",
+        headers: primaryHeaders,
+        body: JSON.stringify({
+          kind: "wrappedKek",
+          memberId: "ed",
+          envelope: {
+            version: 1,
+            epoch: 1,
+            householdId: session.accountId,
+            memberId: "ed",
+            ivHex: "a".repeat(24),
+            authTagHex: "b".repeat(32),
+            ciphertextHex: "deadbeef",
+            ephemeralPublicKeyHex: "11".repeat(32),
+            grantorPublicKeyHex: "22".repeat(32),
+            signatureHex: "33".repeat(64),
+          },
+        }),
+      });
+      expect(kekNonAdmin.status).toBe(403);
+      expect(await kekNonAdmin.json()).toMatchObject({ error: "vault_actor_denied" });
+
+      for (const deniedHeaders of [familyHeaders, agentHeaders]) {
+        const deniedRem = await fetch(`${base}/api/product/enclave/reminders`, {
+          method: "POST",
+          headers: deniedHeaders,
+          body: JSON.stringify({ action: "upsert", reminder: { id: "r-deny", title: "Nope", timeIso: "09:00" } }),
+        });
+        expect(deniedRem.status).toBe(403);
+        expect(await deniedRem.json()).toMatchObject({ error: "forbidden_actor" });
+      }
+
+      const helperUpsert = await fetch(`${base}/api/product/enclave/reminders`, {
+        method: "POST",
+        headers: helperHeaders,
+        body: JSON.stringify({
+          action: "upsert",
+          reminder: { id: "rem-walk", title: "Evening walk", timeIso: "18:00", recurrence: "OnDays", days: ["1", "3", "5"], notes: "Bring hat" },
+        }),
+      });
+      expect(helperUpsert.status).toBe(200);
+      expect(await helperUpsert.json()).toMatchObject({
+        reminders: [{ id: "rem-walk", tellFamily: false, recurrence: "OnDays", days: ["1", "3", "5"], notes: "Bring hat" }],
+      });
+
+      const editorSnooze = await fetch(`${base}/api/product/enclave/reminders`, {
+        method: "POST",
+        headers: editorHeaders,
+        body: JSON.stringify({ action: "snooze", id: "rem-walk", snoozedUntilIso: "2026-12-06T18:15:00Z" }),
+      });
+      expect(editorSnooze.status).toBe(200);
+      expect(await editorSnooze.json()).toMatchObject({
+        reminders: [{ id: "rem-walk", snoozes: 1, snoozedUntilIso: "2026-12-06T18:15:00Z" }],
+      });
+
+      const seniorSkip = await fetch(`${base}/api/product/enclave/reminders`, {
+        method: "POST",
+        headers: seniorHeaders,
+        body: JSON.stringify({ action: "skip", id: "rem-walk" }),
+      });
+      expect(seniorSkip.status).toBe(200);
+      expect(await seniorSkip.json()).toMatchObject({
+        reminders: [{ id: "rem-walk", done: false, outcome: "Skipped" }],
+      });
+
+      const primaryComplete = await fetch(`${base}/api/product/enclave/reminders`, {
+        method: "POST",
+        headers: primaryHeaders,
+        body: JSON.stringify({ action: "complete", id: "rem-walk" }),
+      });
+      expect(primaryComplete.status).toBe(200);
+      expect(await primaryComplete.json()).toMatchObject({
+        reminders: [{ id: "rem-walk", done: true, outcome: "Done" }],
+      });
+    } finally {
+      await enabledEnclave.stop();
+    }
   });
 
   test("enclave emulator schemas stay aligned with apps/cloud/src/enclaveSchemas.ts and manifest has no broken capturesDir", () => {

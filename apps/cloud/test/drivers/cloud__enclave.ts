@@ -30,6 +30,7 @@ const DRIVER_ENV: EnclaveEnv = {
   PUBLIC_API_ORIGIN: "https://api.driver.test",
   ZONE1_BAA_EXECUTED: "true",
   TELNYX_BAA_EXECUTED: "true",
+  GRACE_ENABLE_VIDEO_CALLING: "true",
   CARRIER_WEBHOOK_SECRET: DRIVER_CARRIER_SECRET,
   ENCLAVE_SYSTEM_SECRET: DRIVER_SYSTEM_SECRET,
   STRIPE_API_URL: "https://stripe.driver.test",
@@ -134,15 +135,15 @@ async function initDriverHarness(): Promise<DriverHarness> {
             [DRIVER_HOUSEHOLD, `alias/grace-hdek-${DRIVER_HOUSEHOLD}`],
           );
           yield* tx.query(
-            "INSERT INTO grace_care_circle_members (household_id, member_id, actor_role, member_status, invited_by, account_key, display_name, access_level, benefits_access) VALUES ($1, 'senior', 'SeniorOwner', 'ActiveMember', 'seed', 'acc_driver_senior', 'Margaret', 'CallOnly', TRUE)",
+            "INSERT INTO grace_care_circle_members (household_id, member_id, actor_role, member_status, invited_by, account_key, display_name, can_view_screen, can_control_screen) VALUES ($1, 'senior', 'SeniorOwner', 'ActiveMember', 'seed', 'acc_driver_senior', 'Margaret', FALSE, FALSE)",
             [DRIVER_HOUSEHOLD],
           );
           yield* tx.query(
-            "INSERT INTO grace_care_circle_members (household_id, member_id, actor_role, member_status, invited_by, account_key, display_name, access_level, benefits_access) VALUES ($1, 'primary', 'PrimaryCaregiver', 'ActiveMember', 'seed', $2, 'Susan', 'HelpOnScreen', TRUE)",
+            "INSERT INTO grace_care_circle_members (household_id, member_id, actor_role, member_status, invited_by, account_key, display_name, can_view_screen, can_control_screen) VALUES ($1, 'primary', 'PrimaryCaregiver', 'ActiveMember', 'seed', $2, 'Susan', TRUE, TRUE)",
             [DRIVER_HOUSEHOLD, DRIVER_PRIMARY_ACCOUNT],
           );
           yield* tx.query(
-            "INSERT INTO grace_care_circle_members (household_id, member_id, actor_role, member_status, invited_by, account_key, display_name, access_level, benefits_access) VALUES ($1, 'concierge', 'ConciergeAgent', 'ActiveMember', 'seed', $2, 'Desk', 'CallOnly', FALSE)",
+            "INSERT INTO grace_care_circle_members (household_id, member_id, actor_role, member_status, invited_by, account_key, display_name, can_view_screen, can_control_screen) VALUES ($1, 'concierge', 'ConciergeAgent', 'ActiveMember', 'seed', $2, 'Desk', FALSE, FALSE)",
             [DRIVER_HOUSEHOLD, DRIVER_CONCIERGE_ACCOUNT],
           );
         }),
@@ -178,7 +179,7 @@ async function seedEphemeralHousehold(harness: DriverHarness, seq: number): Prom
         yield* tx.query("INSERT INTO grace_households (household_id, account_key) VALUES ($1, $2)", [householdId, account]);
         yield* tx.query("INSERT INTO grace_household_keys (household_id, kms_key_arn) VALUES ($1, $2)", [householdId, `alias/grace-hdek-${householdId}`]);
         yield* tx.query(
-          "INSERT INTO grace_care_circle_members (household_id, member_id, actor_role, member_status, invited_by, account_key, display_name, access_level, benefits_access) VALUES ($1, 'primary', 'PrimaryCaregiver', 'ActiveMember', 'seed', $2, 'Susan', 'HelpOnScreen', TRUE)",
+          "INSERT INTO grace_care_circle_members (household_id, member_id, actor_role, member_status, invited_by, account_key, display_name, can_view_screen, can_control_screen) VALUES ($1, 'primary', 'PrimaryCaregiver', 'ActiveMember', 'seed', $2, 'Susan', TRUE, TRUE)",
           [householdId, account],
         );
       }),
@@ -270,12 +271,6 @@ async function buildHttpCallForEvent(harness: DriverHarness, event: Event): Prom
       });
     case "mutateCalling":
       return makeJson("POST", "/api/product/enclave/calling", { action: "syncCircle" }, { "x-grace-system-secret": DRIVER_SYSTEM_SECRET });
-    case "mutateBenefits":
-      return makeJson("POST", "/api/product/enclave/benefits", {
-        action: "setFact",
-        key: "HouseholdSize",
-        value: { tag: "Count", n: 1 },
-      });
     case "uploadDocument":
       return makeJson("POST", "/api/product/enclave/documents", {
         action: "ingest",
@@ -545,7 +540,6 @@ export const options: Options = {
     shredHousehold: ["/api/product/enclave/privacy/shred", "crypto-shred-kms", "crypto-shred-s3"],
     mutateCircle: ["/api/product/enclave/circle"],
     mutateCalling: ["/api/product/enclave/calling"],
-    mutateBenefits: ["/api/product/enclave/benefits"],
     uploadDocument: ["/api/product/enclave/documents"],
     deleteDocument: ["/api/product/enclave/documents"],
     mutateVaultEnvelopes: ["/api/product/enclave/vault/envelopes"],

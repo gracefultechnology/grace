@@ -126,7 +126,7 @@ describe(`The enclave schema (spec/platform/phiEnclave.md, "Story: Cryptographic
       }
       try runAs("PrimaryCaregiver", "hh_old_a", "INSERT INTO grace_documents (household_id, document_id, doc_category, visibility_scope, agent_context_allowed, indexed_for_rag, quarantine_status, ciphertext_blob) VALUES ('hh_old_a', 'doc', 'GeneralDocument', 'SeniorAndCaregiver', TRUE, TRUE, 'PendingOcr', 'x')")
 
-      try expectDeep(try connectedAs("grace_owner", applyGraceMigrations(2)), ["0204_grace_pass2_enclave_upgrades.sql", "0205_grace_enclave_hardening.sql", "0206_grace_household_creation_closed.sql", "0207_grace_pass6_enclave.sql", "0208_drop_legacy_break_glass.sql", "0208_grace_pass7_hardening.sql"])
+      try expectDeep(try connectedAs("grace_owner", applyGraceMigrations(2)), ["0204_grace_pass2_enclave_upgrades.sql", "0205_grace_enclave_hardening.sql", "0206_grace_household_creation_closed.sql", "0207_grace_pass6_enclave.sql", "0208_drop_legacy_break_glass.sql", "0208_grace_pass7_hardening.sql", "0209_grace_screen_permissions.sql"])
       try expectDeep(try connectedAs("grace_owner", applyGraceMigrations(3)), [])
       try expectDeep(
         try run("SELECT proname FROM pg_proc WHERE proname = 'app_current_break_glass_active'"),
@@ -203,7 +203,6 @@ describe(`The enclave schema (spec/platform/phiEnclave.md, "Story: Cryptographic
       try run("INSERT INTO grace_concierge_tasks (household_id, task_id, phase, care_plan_mode, context_slice, budget_cap_cents) VALUES ($1, 'task', 'Intake', 'Independent', 'NoSlice', 0)", [household])
       try run("INSERT INTO grace_concierge_voice_calls (household_id, call_ref) VALUES ($1, 'call')", [household])
       try run("INSERT INTO grace_calling_sessions (household_id, state_json) VALUES ($1, '{}'::jsonb)", [household])
-      try run("INSERT INTO grace_benefits_state (household_id, state_json, revision) VALUES ($1, '{}'::jsonb, 0)", [household])
       try run("INSERT INTO grace_concierge_verticals (household_id, vertical, state_json) VALUES ($1, 'rides', '{}'::jsonb)", [household])
       try run("INSERT INTO grace_companion_sync (household_id, area, revision, data_json) VALUES ($1, 'digest', 1, '{}'::jsonb)", [household])
       try run("INSERT INTO grace_reminders_state (household_id, state_json, revision) VALUES ($1, '{\"reminders\":[]}'::jsonb, 1)", [household])
@@ -232,10 +231,10 @@ describe(`The enclave schema (spec/platform/phiEnclave.md, "Story: Cryptographic
 })
 
 describe('Route Zone-1 HIPAA enclave endpoints with BAA and sender admission (spec/cloud/enclave.md, "Story: Route Zone-1 HIPAA enclave endpoints with BAA and sender admission")', () => {
-  it.effect("lowers all 59 EnclaveEndpoint instances, enforces sender admission, and files compliance receipts", () => effect {
+  it.effect("lowers all 57 EnclaveEndpoint instances, enforces sender admission, and files compliance receipts", () => effect {
     provide machine() {
-      assert.strictEqual(instances.EnclaveEndpoint.length, 59)
-      assert.strictEqual(enclaveMutationRoutes.length, 31)
+      assert.strictEqual(instances.EnclaveEndpoint.length, 57)
+      assert.strictEqual(enclaveMutationRoutes.length, 30)
       assert.isTrue(instances.EnclaveEndpoint.every((ep) => ep.zone === "Zone1" && ep.baaRequired && ep.auditCategory.length > 0))
 
       const audit = try admitEnclaveRoute("POST", "/api/product/enclave/audit", "SignedInSession")

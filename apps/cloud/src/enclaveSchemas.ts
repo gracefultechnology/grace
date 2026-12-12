@@ -1,4 +1,4 @@
-// spec/platform/phiEnclave.md, "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation"; spec/platform/zoneTwoBoundary.md, "Story: Scrub all outbound Zone-2 requests with a fail-closed per-vendor allowlist"; spec/shared/auditLog.md, "Story: Append tamper-evident audit records for every sensitive event"; spec/shared/careCircle.md, "Story: Invite and verify members of the senior's care circle"; spec/shared/vaultCrypto.md, "Story: Pair the senior tablet and enforce zero-knowledge secret isolation"; spec/shared/calling.md, "Story: Call someone from the tablet"; spec/shared/benefits.md, "Story: Find help I may qualify for"; spec/concierge/orchestration.md, "Story: Scope and execute a concierge request with explicit approval"; spec/concierge/outboundVoice.md, "Story: Place outbound calls from an A-attested shared pool without spoofing or a dedicated agent number"
+// spec/platform/phiEnclave.md, "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation"; spec/platform/zoneTwoBoundary.md, "Story: Scrub all outbound Zone-2 requests with a fail-closed per-vendor allowlist"; spec/shared/auditLog.md, "Story: Append tamper-evident audit records for every sensitive event"; spec/shared/careCircle.md, "Story: Invite and verify members of the senior's care circle"; spec/shared/vaultCrypto.md, "Story: Pair the senior tablet and enforce zero-knowledge secret isolation"; spec/shared/calling.md, "Story: Call someone from the tablet"; spec/concierge/orchestration.md, "Story: Scope and execute a concierge request with explicit approval"; spec/concierge/outboundVoice.md, "Story: Place outbound calls from an A-attested shared pool without spoofing or a dedicated agent number"
 import type { BoundaryActor, CloudEndpoint, FieldKind, ZoneTwoProjectedPayload, ZoneTwoVendor } from "@repo/platform"
 import { Schema } from "effect"
 
@@ -34,6 +34,7 @@ export const EnclaveEnvSchema = Schema.Struct({
   LIVEKIT_BAA_URL: Schema.optionalKey(Schema.String),
   LIVEKIT_API_KEY: Schema.optionalKey(Schema.String),
   LIVEKIT_API_SECRET: Schema.optionalKey(Schema.String),
+  GRACE_ENABLE_VIDEO_CALLING: Schema.optionalKey(Schema.String),
   CARRIER_WEBHOOK_SECRET: Schema.optionalKey(Schema.String),
   AWS_REGION: Schema.optionalKey(Schema.String),
   AWS_ACCOUNT_ID: Schema.optionalKey(Schema.String),
@@ -132,7 +133,6 @@ const FORBIDDEN_SYSTEM_ACTORS: ReadonlySet<string> = new Set([
   "ProviderObserver",
   "CarrierSystem",
   "CallServer",
-  "BenefitsEnclave",
   "DocEnclavePipeline",
   "PharmacyObserver",
   "DriverWebhook",
@@ -226,20 +226,24 @@ const ActorRoleSchema = Schema.Literals([
 ])
 const CarePlanModeSchema = Schema.Literals(["Independent", "Collaborative", "ManagedMemorySupport"])
 const VaultModeSchema = Schema.Literals(["SeniorFull", "SeniorAutofillOnly"])
-const AccessLevelSchema = Schema.Literals(["CallOnly", "SeeScreen", "HelpOnScreen"])
 const HazardKindSchema = Schema.Literals(["GasSmell", "WaterWontStop", "SmokeOrSparks"])
 const AlertConcernSchema = Schema.Literals(["HomeProblem", "HelpAsked"])
 
 export const CareCircleBodySchema = Schema.Union([
   Schema.Struct({
-    action: Schema.Literal("invite"),
+    action: Schema.Literals(["invite", "inviteMember"]),
     memberId: NonBlankText,
     name: NonBlankText,
     role: ActorRoleSchema,
     isVaultExecutor: Schema.optionalKey(Schema.Boolean),
   }),
   Schema.Struct({ action: Schema.Literal("accept"), memberId: NonBlankText, inviteToken: NonBlankText }),
-  Schema.Struct({ action: Schema.Literal("revoke"), memberId: NonBlankText }),
+  Schema.Struct({ action: Schema.Literals(["revoke", "revokeMember"]), memberId: NonBlankText }),
+  Schema.Struct({
+    action: Schema.Literal("editHouseholdParity"),
+    section: Schema.Literals(["ManageSavedDetails", "ManageTabletAccessibility", "ManagePhotos"]),
+    data: Schema.Record(Schema.String, Schema.Unknown),
+  }),
   Schema.Struct({ action: Schema.Literal("changeCarePlan"), targetPlan: CarePlanModeSchema }),
   Schema.Struct({ action: Schema.Literal("requestManagedPlan") }),
   Schema.Struct({ action: Schema.Literal("declineManagedPlan") }),
@@ -247,8 +251,9 @@ export const CareCircleBodySchema = Schema.Union([
   Schema.Struct({ action: Schema.Literal("proposeAction") }),
   Schema.Struct({ action: Schema.Literal("seniorVeto") }),
   Schema.Struct({ action: Schema.Literal("pairCompanion"), memberId: NonBlankText }),
-  Schema.Struct({ action: Schema.Literal("setAccess"), memberId: NonBlankText, level: AccessLevelSchema }),
-  Schema.Struct({ action: Schema.Literal("setBenefitsAccess"), memberId: NonBlankText, on: Schema.Boolean }),
+  Schema.Struct({ action: Schema.Literal("setVideoCallingEnabled"), on: Schema.Boolean }),
+  Schema.Struct({ action: Schema.Literal("setScreenView"), memberId: NonBlankText, allowed: Schema.Boolean }),
+  Schema.Struct({ action: Schema.Literal("setScreenControl"), memberId: NonBlankText, allowed: Schema.Boolean }),
   Schema.Struct({ action: Schema.Literal("setPhoto"), memberId: NonBlankText, hash: NonBlankText }),
   Schema.Struct({ action: Schema.Literal("offerSeniorPhoto"), hash: NonBlankText }),
   Schema.Struct({ action: Schema.Literal("answerSeniorPhoto"), use: Schema.Boolean }),
@@ -425,54 +430,30 @@ export const CallingBodySchema = Schema.Union([
   Schema.Struct({ event: Schema.Unknown }),
 ])
 
-const BenefitsFieldKeySchema = Schema.Literals([
-  "Residence",
-  "BirthDay",
-  "HouseholdSize",
-  "MonthlyIncome",
-  "CountableAssets",
-  "MedicareA",
-  "MedicareB",
-  "MedicareD",
-  "Medicaid",
-  "DisabilityBenefit",
-  "DailyHelp",
-  "CitizenOrQualified",
-  "Homeowner",
-  "PaysHeating",
-  "Veteran",
-])
+const LiveKitWebhookParticipantSchema = Schema.Struct({
+  identity: Schema.String,
+})
 
-const BenefitsFactValueSchema = Schema.Union([
-  Schema.Struct({ tag: Schema.Literal("Amount"), lo: NonNegativeInt, hi: NonNegativeInt }),
-  Schema.Struct({ tag: Schema.Literal("YesNo"), yes: Schema.Boolean }),
-  Schema.Struct({ tag: Schema.Literal("OnDay"), day: Schema.Int }),
-  Schema.Struct({ tag: Schema.Literal("Count"), n: PositiveInt }),
-  Schema.Struct({ tag: Schema.Literal("Place"), stateCode: NonBlankText, countyFips: Schema.String }),
-])
+export const LiveKitWebhookEventSchema = Schema.Struct({
+  event: NonBlankText,
+  room: Schema.optionalKey(Schema.Struct({
+    name: Schema.String,
+    metadata: Schema.optionalKey(Schema.String),
+  })),
+  participant: Schema.optionalKey(LiveKitWebhookParticipantSchema),
+})
+export type LiveKitWebhookEvent = typeof LiveKitWebhookEventSchema.Type
 
-const BenefitsEvidenceSchema = Schema.Literals(["NoEvidence", "ConfirmationPage", "AgencyEmail", "LetterConfirmed"])
-const BenefitsLetterSaysSchema = Schema.Literals(["SaysApproved", "SaysDenied", "AsksForMore"])
+export const LiveKitRoomMetadataSchema = Schema.Struct({
+  householdId: NonBlankText,
+})
 
-export const BenefitsBodySchema = Schema.Union([
-  Schema.Struct({ action: Schema.Literal("setFact"), key: BenefitsFieldKeySchema, value: BenefitsFactValueSchema }),
-  Schema.Struct({ action: Schema.Literal("proposeFact"), key: BenefitsFieldKeySchema, value: BenefitsFactValueSchema, doc: NonBlankText }),
-  Schema.Struct({ action: Schema.Literal("confirmFact"), key: BenefitsFieldKeySchema }),
-  Schema.Struct({ action: Schema.Literal("observeDay"), day: PositiveInt }),
-  Schema.Struct({ action: Schema.Literal("sayNotForMe"), programId: NonBlankText }),
-  Schema.Struct({ action: Schema.Literal("prepareCase"), caseId: NonBlankText, programId: NonBlankText }),
-  Schema.Struct({ action: Schema.Literal("openAgencySite"), caseId: NonBlankText }),
-  Schema.Struct({ action: Schema.Literal("recordTap"), caseId: NonBlankText }),
-  Schema.Struct({ action: Schema.Literal("feeAsked"), caseId: NonBlankText }),
-  Schema.Struct({ action: Schema.Literal("revisePacket"), caseId: NonBlankText }),
-  Schema.Struct({ action: Schema.Literal("recordEvidence"), caseId: NonBlankText, evidence: BenefitsEvidenceSchema }),
-  Schema.Struct({ action: Schema.Literal("confirmLetter"), caseId: NonBlankText, says: BenefitsLetterSaysSchema, date: NonNegativeInt }),
-  Schema.Struct({ action: Schema.Literal("answerMoreAsked"), caseId: NonBlankText }),
-  Schema.Struct({ action: Schema.Literal("withdrawCase"), caseId: NonBlankText }),
-  Schema.Struct({ action: Schema.Literal("syncEditorAccess"), on: Schema.Boolean }),
-  Schema.Struct({ action: Schema.Literal("markAlreadyHas"), programId: NonBlankText }),
-  Schema.Struct({ action: Schema.Literal("loadCatalog"), cat: Schema.Unknown }),
-])
+export const LiveKitWebhookClaimsSchema = Schema.Struct({
+  iss: NonBlankText,
+  sha256: NonBlankText,
+  exp: Schema.optionalKey(Schema.Number),
+  nbf: Schema.optionalKey(Schema.Number),
+})
 
 const RideProviderSchema = Schema.Literals(["UberHealth", "LyftConcierge"])
 const MobilitySchema = Schema.Literals(["Standard", "WheelchairAccessible", "DoorThroughDoor"])
@@ -764,9 +745,16 @@ export const ReminderItemSchema = Schema.Struct({
   id: NonBlankText,
   title: NonBlankText,
   timeIso: NonBlankText,
+  recurrence: Schema.optionalKey(Schema.Literals(["Daily", "OnDays", "Once"])),
   kind: Schema.optionalKey(NonBlankText),
+  notes: Schema.optionalKey(Schema.String),
+  photoRef: Schema.optionalKey(Schema.String),
+  tellFamily: Schema.optionalKey(Schema.Boolean),
+  days: Schema.optionalKey(Schema.Array(NonBlankText)),
   done: Schema.optionalKey(Schema.Boolean),
+  outcome: Schema.optionalKey(Schema.Literals(["Done", "Skipped"])),
   snoozedUntilIso: Schema.optionalKey(Schema.String),
+  snoozes: Schema.optionalKey(NonNegativeInt),
 })
 export type ReminderItem = typeof ReminderItemSchema.Type
 
@@ -783,6 +771,11 @@ export const RemindersBodySchema = Schema.Union([
   }),
   Schema.Struct({
     action: Schema.Literal("complete"),
+    id: NonBlankText,
+    expectedRevision: Schema.optionalKey(NonNegativeInt),
+  }),
+  Schema.Struct({
+    action: Schema.Literal("skip"),
     id: NonBlankText,
     expectedRevision: Schema.optionalKey(NonNegativeInt),
   }),
@@ -923,7 +916,9 @@ export const decodeConciergeVoiceBody = Schema.decodeUnknownOption(ConciergeVoic
 export const isUrgentHomeAlert = Schema.is(Schema.Struct({ action: Schema.Literals(["reportHomeHazard", "askSusanForHelp"]) }))
 export const decodeDocumentActionBody = Schema.decodeUnknownOption(DocumentActionBodySchema)
 export const decodeCallingBody = Schema.decodeUnknownOption(CallingBodySchema)
-export const decodeBenefitsBody = Schema.decodeUnknownOption(BenefitsBodySchema)
+export const decodeLiveKitWebhookEvent = Schema.decodeUnknownOption(LiveKitWebhookEventSchema)
+export const decodeLiveKitWebhookClaims = Schema.decodeUnknownOption(LiveKitWebhookClaimsSchema)
+export const decodeLiveKitRoomMetadata = Schema.decodeUnknownOption(LiveKitRoomMetadataSchema)
 export const decodeConciergeRidesBody = Schema.decodeUnknownOption(ConciergeRidesBodySchema)
 export const decodeConciergeGroceryBody = Schema.decodeUnknownOption(ConciergeGroceryBodySchema)
 export const decodeConciergeMedicationsBody = Schema.decodeUnknownOption(ConciergeMedicationsBodySchema)
