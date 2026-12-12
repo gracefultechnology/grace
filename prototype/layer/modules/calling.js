@@ -1,4 +1,5 @@
 const { S, X, $, esc, axi, tLab } = G;
+const CALLING_ON = !!(LAYER.flags && LAYER.flags.videoCalling);
 
 Object.assign(G.AXP, {
   mic: '<path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M12 19v3"/>',
@@ -44,8 +45,13 @@ const calling = {
   setUp: true,
   family: [...FAMILY],
   helpStaffed: true,
-  access: { Susan: 'help', David: 'see', Lily: 'call', [GRACE_HELP]: 'see' },
-  changed: { Susan: 'You chose this. Change it any time.', David: 'You chose this. Change it any time.' },
+  permissions: {
+    Susan: { see: false, control: false },
+    David: { see: false, control: false },
+    Lily: { see: false, control: false },
+    [GRACE_HELP]: { see: true, control: false },
+  },
+  changed: { Susan: 'Default off. Change it any time.', David: 'Default off. Change it any time.' },
   plan: 'Together',
   missed: null,
   missedSaid: false,
@@ -65,11 +71,22 @@ const calling = {
   ticker: 0,
 };
 
-const levelOf = (name) => LEVELS.find((level) => level.id === (calling.access[name] || 'call'));
-const SUMMARIES = { help: ['Helps on my screen', 'Helps on my screen, sees my calendar'], see: ['Sees my screen', 'Sees my screen and calendar'], call: ['Video calls only', 'Video calls, sees my calendar'] };
+const ensurePerms = (name) => {
+  if (!calling.permissions[name]) calling.permissions[name] = { see: false, control: false };
+  return calling.permissions[name];
+};
+const canSeeScreen = (name) => !!ensurePerms(name).see;
+const canControlScreen = (name) => CALLING_ON && !!ensurePerms(name).control;
+const levelOf = (name) => (canControlScreen(name) ? LEVELS[2] : canSeeScreen(name) ? LEVELS[1] : LEVELS[0]);
 const summaryOf = (name) => {
   const companion = LAYER.need('companion');
-  return SUMMARIES[levelOf(name).id][companion && companion.seesCalendar && companion.seesCalendar(name) ? 1 : 0];
+  const cal = !!(companion && companion.seesCalendar && companion.seesCalendar(name));
+  const parts = [];
+  if (canSeeScreen(name)) parts.push('Sees my screen');
+  if (canControlScreen(name)) parts.push('Controls my screen');
+  if (cal) parts.push('Sees my calendar');
+  if (!parts.length) return CALLING_ON ? 'Video calls only' : 'No screen access';
+  return parts.join(' · ');
 };
 const minutesNow = () => {
   const now = new Date();
@@ -209,7 +226,7 @@ function clearMissed(name) {
 }
 
 function place(name) {
-  if (!calling.setUp || !callable().concat(calling.helpStaffed ? [GRACE_HELP] : []).includes(name)) return;
+  if (!CALLING_ON || !calling.setUp || !callable().concat(calling.helpStaffed ? [GRACE_HELP] : []).includes(name)) return;
   if (!X.online) {
     G.notice({ i: axi('wifi', 30, 2.2), c: '', t: 'Video calls need the internet.', l: '', b: [], x: 'ntcx' });
     return;
@@ -465,7 +482,6 @@ function giveBackNotice(name) {
 
 function screenKindOf() {
   if (S.view === 'passwords') return 'PasswordsScreen';
-  if (S.view === 'benefits') return 'BenefitsScreen';
   if (S.view === 'settings' && X.set.page === 'People who help') return 'AccessSettings';
   if (document.querySelector('#gxSheet .a-dlg, #axScrim .a-dlg')) return 'ConsentDialog';
   if (S.view === 'browser' && !S.browserClosed) {
@@ -649,7 +665,7 @@ function cardStatus(ctx) {
   return listWords(callable());
 }
 
-LAYER.card('video', {
+if (CALLING_ON) LAYER.card('video', {
   glance(ctx) {
     if (!calling.setUp) return LAYER.ui.notSetUpCard(ctx, '', `<div class="gx-ghost gx-call-card-faces${ctx.compact ? ' gx-call-card-compact' : ''}" aria-hidden="true">${'<span class="gx-ghost-mark gx-call-ghost-face"></span>'.repeat(3)}</div>`);
     if (!callable().length) return { status: 'No one to call yet', body: LAYER.ui.ghost(true, 3) + LAYER.ui.quietLine('Susan can add family from her phone.') };
@@ -695,7 +711,7 @@ function videoApp() {
   return `${offline}${faces}${askRow}`;
 }
 
-LAYER.view('video', {
+if (CALLING_ON) LAYER.view('video', {
   title: 'Video calling',
   icon: 'video',
   render: videoApp,
@@ -864,24 +880,26 @@ function photoDialog() {
   return `<div class="gx-call-consent">${margaretPhoto(200)}</div><h2 class="a-h">Your photo</h2><p class="a-s">Family sees it when your camera is off.</p><div class="a-btns"><button class="a-btn prom" data-ax="gx-photo-take" data-t="photo-take">${axi('camera', 24, 2.2)}Take a new photo</button><button class="a-btn" data-ax="gx-photo-close">Close</button></div>`;
 }
 
-LAYER.overlay('call-incoming', incomingScreen);
-LAYER.overlay('top-pill', topPill);
-LAYER.overlay('helper-pointer', helperPointer);
-LAYER.sheet('share-consent', { rank: 0.5, render: consentSheet });
-LAYER.dialog('your-photo', photoDialog);
+if (CALLING_ON) {
+  LAYER.overlay('call-incoming', incomingScreen);
+  LAYER.overlay('top-pill', topPill);
+  LAYER.overlay('helper-pointer', helperPointer);
+  LAYER.sheet('share-consent', { rank: 0.5, render: consentSheet });
+  LAYER.dialog('your-photo', photoDialog);
 
-LAYER.notice('missed-call', {
-  order: 10,
-  when: () => (calling.missed && !calling.missed.seen && !calling.call && S.view !== 'video' ? { i: avatarOf(calling.missed.who, 56), c: '', t: missedTitle(calling.missed), b: [[`Video call ${calling.missed.who}`, `gx-call-place:${calling.missed.who}`, 1]], x: 'gx-call-missed-seen' } : null),
-});
-LAYER.notice('quiet-call', {
-  order: 5,
-  when: () => (calling.call && calling.call.phase === 'incoming' && calling.call.quiet ? { i: avatarOf(calling.call.who, 56), c: '', t: `${calling.call.who} is calling`, l: 'It’s quiet hours, so the tablet didn’t ring.', b: [['Not now', 'gx-call-decline'], ['Answer', 'gx-call-answer', 1]], x: 'none' } : null),
-});
-LAYER.notice('suggested-photo', {
-  order: 20,
-  when: () => (calling.proposedPhoto && !calling.photoStep ? { i: avatarOf('Susan', 56), c: '', t: 'Susan suggested a photo for your calls', l: 'Family sees it when your camera is off.', b: [['See it', 'gx-photo-proposed', 1]] } : null),
-});
+  LAYER.notice('missed-call', {
+    order: 10,
+    when: () => (calling.missed && !calling.missed.seen && !calling.call && S.view !== 'video' ? { i: avatarOf(calling.missed.who, 56), c: '', t: missedTitle(calling.missed), b: [[`Video call ${calling.missed.who}`, `gx-call-place:${calling.missed.who}`, 1]], x: 'gx-call-missed-seen' } : null),
+  });
+  LAYER.notice('quiet-call', {
+    order: 5,
+    when: () => (calling.call && calling.call.phase === 'incoming' && calling.call.quiet ? { i: avatarOf(calling.call.who, 56), c: '', t: `${calling.call.who} is calling`, l: 'It’s quiet hours, so the tablet didn’t ring.', b: [['Not now', 'gx-call-decline'], ['Answer', 'gx-call-answer', 1]], x: 'none' } : null),
+  });
+  LAYER.notice('suggested-photo', {
+    order: 20,
+    when: () => (calling.proposedPhoto && !calling.photoStep ? { i: avatarOf('Susan', 56), c: '', t: 'Susan suggested a photo for your calls', l: 'Family sees it when your camera is off.', b: [['See it', 'gx-photo-proposed', 1]] } : null),
+  });
+}
 
 LAYER.act('call-place', (name) => place(name));
 LAYER.act('call-answer', () => answer(false));
@@ -1205,50 +1223,55 @@ function busyRinging(lower) {
   return current.phase === 'incoming' ? `${current.who} is calling. Tap Answer or Not now first, and then I’ll help with that.` : `You’re calling ${current.who} now. Ask me again when the call ends.`;
 }
 
-LAYER.canned((lower) => busyRinging(lower) || voiceCall(lower));
-
 function lastUserText() {
   const entry = [...S.history].reverse().find((item) => item.role === 'user');
   return entry ? String(entry.content).split('\n\n[Screen now]')[0].toLowerCase() : '';
 }
 
-LAYER.apply('call', (value) => {
-  const asked = lastUserText();
-  const action = String(value.action || 'call');
-  const name = String(value.who || '');
-  if (action === 'stop sharing' && calling.share) {
-    stopSharing();
-    return ['Stopped sharing your screen'];
-  }
-  if (action === 'end' && calling.call) {
-    endCall();
-    return ['Ended the call'];
-  }
-  if ((action === 'call' || action === 'add') && name && asked.includes(name.toLowerCase()) && matchName(name.toLowerCase()).length === 1) {
-    if (action === 'add') invite(name, null);
-    else setTimeout(() => {
-      G.hideGrace();
-      place(name);
-      G.render();
-    }, 900);
-    return [action === 'add' ? `Adding ${name}` : `Calling ${name}`];
-  }
-  LAYER.open('video');
-  return ['Opened Video calling'];
-});
+if (CALLING_ON) {
+  LAYER.canned((lower) => busyRinging(lower) || voiceCall(lower));
 
-LAYER.rule('*', 'VIDEO CALLING: Margaret can video call Susan, David and Lily, and "Grace Help" for help with the tablet. Ring someone only when Margaret herself names them in this message ("call Susan", "add David"): put "call":{"action":"call","who":"Susan"} (or "action":"add" during a call) in your answer. If the name matches no one or more than one person, ask "Which one?" and leave "call" out. "call":{"action":"stop sharing"} stops sharing her screen and "call":{"action":"end"} ends the call, only when she asks. Never ring anyone on your own. Never claim a call connected; the screen shows it.');
-LAYER.rule('*', 'SHARING HER SCREEN: Susan or David may ask to see her screen during a call. Only Margaret answers with her own tap on "Share my screen" (or "Let Susan help" when they ask to help) or "Not now". The top-centre pill "Stop sharing" ends it at any time. When she touches her screen she takes control back, and they must ask again. Private screens are hidden whole: her passwords, documents, benefits, the People who help page, a website’s payment and review pages and password keyboard, and anything else marked private; on other website pages only password and card fields are hidden. A helper can never tap Submit, Book, Hire, Check out or an Allow button for her.');
-LAYER.rule('video', 'The Video calling screen shows a face for each person; tapping a face calls them. Point at a face with guide target "call-Susan", "call-David", "call-Lily" or "call-Grace-Help".');
+  LAYER.apply('call', (value) => {
+    const asked = lastUserText();
+    const action = String(value.action || 'call');
+    const name = String(value.who || '');
+    if (action === 'stop sharing' && calling.share) {
+      stopSharing();
+      return ['Stopped sharing your screen'];
+    }
+    if (action === 'end' && calling.call) {
+      endCall();
+      return ['Ended the call'];
+    }
+    if ((action === 'call' || action === 'add') && name && asked.includes(name.toLowerCase()) && matchName(name.toLowerCase()).length === 1) {
+      if (action === 'add') invite(name, null);
+      else setTimeout(() => {
+        G.hideGrace();
+        place(name);
+        G.render();
+      }, 900);
+      return [action === 'add' ? `Adding ${name}` : `Calling ${name}`];
+    }
+    LAYER.open('video');
+    return ['Opened Video calling'];
+  });
 
-LAYER.scenario('Susan calls', () => helper.calls('Susan', false));
+  LAYER.rule('*', 'VIDEO CALLING: Margaret can video call Susan, David and Lily, and "Grace Help" for help with the tablet. Ring someone only when Margaret herself names them in this message ("call Susan", "add David"): put "call":{"action":"call","who":"Susan"} (or "action":"add" during a call) in your answer. If the name matches no one or more than one person, ask "Which one?" and leave "call" out. "call":{"action":"stop sharing"} stops sharing her screen and "call":{"action":"end"} ends the call, only when she asks. Never ring anyone on your own. Never claim a call connected; the screen shows it.');
+  LAYER.rule('*', 'SHARING HER SCREEN: Susan or David may ask to see her screen during a call. Only Margaret answers with her own tap on "Share my screen" (or "Let Susan help" when they ask to help) or "Not now". The top-centre pill "Stop sharing" ends it at any time. When she touches her screen she takes control back, and they must ask again. Private screens are hidden whole: her passwords, documents, the People who help page, a website’s payment and review pages and password keyboard, and anything else marked private; on other website pages only password and card fields are hidden. A helper can never tap Submit, Book, Hire, Check out or an Allow button for her.');
+  LAYER.rule('video', 'The Video calling screen shows a face for each person; tapping a face calls them. Point at a face with guide target "call-Susan", "call-David", "call-Lily" or "call-Grace-Help".');
+
+  LAYER.scenario('Susan calls', () => helper.calls('Susan', false));
+}
 
 LAYER.canned((lower) => {
-  if (!/\bwho\b.*\b(see|help (on|with)|tap)\b.*\bscreen\b/.test(lower)) return null;
-  const names = (id) => listWords(callable().filter((name) => levelOf(name).id === id));
-  const parts = [[names('help'), 'can help on your screen'], [names('see'), 'can see it when you share it'], [names('call'), 'can only video call']].filter(([who]) => who);
-  if (!parts.length) return 'No one can see your screen.';
-  return `${parts.map(([who, what]) => `${who} ${what}`).join('. ')}.`;
+  if (!/\bwho\b.*\b(see|help (on|with)|control|tap)\b.*\bscreen\b/.test(lower)) return null;
+  const viewers = listWords(callable().filter(canSeeScreen));
+  const controllers = CALLING_ON ? listWords(callable().filter(canControlScreen)) : '';
+  const parts = [];
+  if (viewers) parts.push(`${viewers} can see your screen when you share it`);
+  if (controllers) parts.push(`${controllers} can control your screen when you allow it`);
+  if (!parts.length) return 'No one can see or control your screen.';
+  return `${parts.join('. ')}.`;
 });
 
 LAYER.protect(() => !!calling.photoStep);
@@ -1299,22 +1322,43 @@ function helperButtons() {
   return buttons;
 }
 
-LAYER.states('Calls', helperButtons);
+if (CALLING_ON) LAYER.states('Calls', helperButtons);
 
 LAYER.provide('screenKindOf', screenKindOf);
 LAYER.provide('screenHidden', screenHidden);
 LAYER.provide('calling', {
+  enabled: CALLING_ON,
   quietCause,
   levels: LEVELS,
   relation: (name) => RELATION[name] || '',
   helpers: () => HELPERS.filter((name) => callable().includes(name)),
   family: () => callable(),
   levelOf,
+  canSeeScreen,
+  canControlScreen,
+  setCanSeeScreen(name, on) {
+    const perms = ensurePerms(name);
+    perms.see = !!on;
+    calling.changed[name] = `You changed this today at ${tLab(minutesNow())}`;
+    if (!perms.see && calling.share && calling.share.by === name && !canControlScreen(name)) stopSharing();
+  },
+  setCanControlScreen(name, on) {
+    if (!CALLING_ON) return;
+    const perms = ensurePerms(name);
+    perms.control = !!on;
+    calling.changed[name] = `You changed this today at ${tLab(minutesNow())}`;
+    if (!perms.control && calling.share && calling.share.by === name && calling.share.control) {
+      calling.share.control = false;
+      calling.pointer = null;
+    }
+  },
   summaryOf,
   avatarOf,
   margaretPhoto,
   setLevel(name, id) {
-    calling.access[name] = id;
+    const perms = ensurePerms(name);
+    perms.see = id === 'see' || id === 'help';
+    perms.control = CALLING_ON && id === 'help';
     calling.changed[name] = `You changed this today at ${tLab(minutesNow())}`;
     if (calling.share && calling.share.by === name && levelOf(name).rank < (calling.share.level === 'help' ? 2 : 1)) stopSharing();
   },

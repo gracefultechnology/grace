@@ -1,5 +1,6 @@
 (() => {
   if (new URLSearchParams(location.search).get('layer') === 'off') return;
+  const VIDEO_CALLING_ENABLED = new URLSearchParams(location.search).get('calling') === '1';
   const G = window.GraceCore;
   const { S, X, HM, APPS, AXP, $, esc, axi, dLong } = G;
   const plainNotice = G.notice;
@@ -18,13 +19,12 @@
   });
 
   const CARD_TITLES = {
-    video: { title: 'Video calling', icon: 'video', offline: 'Needs the internet' },
+    ...(VIDEO_CALLING_ENABLED ? { video: { title: 'Video calling', icon: 'video', offline: 'Needs the internet' } } : {}),
     reminders: { title: 'Reminders', icon: 'bell', local: true },
     photos: { title: 'Photos', icon: 'image', camillaApp: 'Files' },
     music: { title: 'Music', icon: 'music' },
     videos: { title: 'Videos', icon: 'film', offline: 'Needs the internet' },
     documents: { title: 'Documents', icon: 'file' },
-    benefits: { title: 'Benefits', icon: 'coins', offline: 'Needs the internet' },
     rides: { title: 'Rides', icon: 'car', offline: 'Needs the internet' },
     delivery: { title: 'Delivery', icon: 'basket', offline: 'Needs the internet' },
     services: { title: 'Services', icon: 'wrench', offline: 'Needs the internet' },
@@ -33,9 +33,9 @@
   const CAMILLA_TITLES = { Calendar: 'Calendar', Email: 'Email', internet: 'Internet' };
   const HOME_PAGES = [
     { name: 'MainCards', columns: [['Calendar'], ['Email', 'internet']] },
-    { name: 'CallsAndReminders', columns: [['video'], ['reminders']] },
+    { name: 'CallsAndReminders', columns: VIDEO_CALLING_ENABLED ? [['video'], ['reminders']] : [['reminders']] },
     { name: 'PhotosAndMusic', columns: [['photos'], ['music', 'videos']] },
-    { name: 'DocumentsAndRides', columns: [['documents', 'benefits'], ['rides']] },
+    { name: 'DocumentsAndRides', columns: [['documents'], ['rides']] },
     { name: 'DeliveryAndPasswords', columns: [['delivery', 'services'], ['passwords']] },
   ];
   const VIEW_WIDTH = 1042;
@@ -46,26 +46,28 @@
   const COMPACT = { pitch: 1062, step: 354, width: 334 };
   const COMPACT_COLUMNS = 3;
   const MAX_SCENARIOS = 8;
-  const SCENARIO_ORDER = ['Susan calls', 'Pills are due', 'The car is coming', 'Groceries arrive', 'Benefits needs a paper', 'Susan adds a reminder', 'A service isn’t set up', 'Margaret smells gas'];
+  const SCENARIO_ORDER = [
+    ...(VIDEO_CALLING_ENABLED ? ['Susan calls'] : []),
+    'Reminder is due', 'The car is coming', 'Groceries arrive', 'Susan adds a reminder', 'A service isn’t set up', 'Margaret smells gas',
+  ];
   const ASK_SETUP = 'Ask Susan to set this up';
   const ASK_SETUP_MS = 1400;
   const SETUP_CARD_LINE = 'Susan can set this up from her phone.';
   const NEVER_MIND = /^\W*(never ?mind|cancel( that| it)?|stop( that| it)?|forget it)\W*$/;
   const CALL_RINGING = ['calling', 'ringing'];
-  const SETUP_NOUNS = { videos: 'your videos', delivery: 'grocery delivery', groceries: 'grocery delivery', pharmacy: 'the pharmacy', meals: 'meal delivery', services: 'home services', rides: 'rides', video: 'video calling', benefits: 'Benefits', music: 'your radio stations' };
-  const SETUP_VIEWS = { groceries: 'delivery', pharmacy: 'delivery', meals: 'delivery' };
+  const SETUP_NOUNS = { videos: 'your videos', delivery: 'grocery delivery', groceries: 'grocery delivery', meals: 'meal delivery', services: 'home services', rides: 'rides', ...(VIDEO_CALLING_ENABLED ? { video: 'video calling' } : {}), music: 'your radio stations' };
+  const SETUP_VIEWS = { groceries: 'delivery', meals: 'delivery' };
   const NEXT_STEPS = {
     calendar: 'Tap an appointment to open it, or tap Add for a new one.',
     email: 'Tap an email to read it, or tap Write for a new one.',
     browser: 'Tap Back at the top to go back, or tell me what you need on this page.',
-    video: 'Tap a face to video call them.',
+    ...(VIDEO_CALLING_ENABLED ? { video: 'Tap a face to video call them.' } : {}),
     reminders: 'Tap a reminder to see it, or tap Add for a new one.',
     Files: 'Tap a photo to see it bigger.',
     photos: 'Tap a photo to see it bigger.',
     music: 'Tap Play, or tap a station to hear it.',
     videos: 'Tap a video to watch it.',
     documents: 'Tap a paper to open it, or tap Scan a paper to add one.',
-    benefits: 'Tap Start the questions when you’re ready.',
     rides: 'Tap where you want to go.',
     delivery: 'Tap Check out at Hillside Market when your list looks right, or tap a grocery below to add it.',
     services: 'Tap what you need help with.',
@@ -80,7 +82,7 @@
   const UNDO_VAGUE = /\b(oops|i made a mistake|my mistake|that(’|')?s wrong|wrong one)\b/;
   const PUT_BACK = /\b(put|bring)\b.{0,40}\bback\b|\bi want it back\b/;
   const POINTED_MS = 8000;
-  const OFFLINE_LINES = { music: 'The radio needs the internet.', videos: 'Videos need the internet.', rides: 'Booking a ride needs the internet.', delivery: 'Ordering needs the internet.', services: 'Finding help needs the internet.', benefits: 'Checking benefits needs the internet.', video: 'Video calls need the internet.' };
+  const OFFLINE_LINES = { music: 'The radio needs the internet.', videos: 'Videos need the internet.', rides: 'Booking a ride needs the internet.', delivery: 'Ordering needs the internet.', services: 'Finding help needs the internet.', ...(VIDEO_CALLING_ENABLED ? { video: 'Video calls need the internet.' } : {}) };
   const HOME = { street: '48 Elm Street', town: 'Springfield', line: '48 Elm Street, Springfield' };
   const WEEKDAY = /\b(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)\b/;
   const NOTICE_EDGE = 24;
@@ -89,20 +91,19 @@
   const UNDO_HELD_MS = 10000;
   const RECENT_ADD_MS = 120000;
   const OPENERS = {
-    video: { text: 'Who would you like to call?', chips: ['Video call Susan'] },
+    ...(VIDEO_CALLING_ENABLED ? { video: { text: 'Who would you like to call?', chips: ['Video call Susan'] } } : {}),
     reminders: { text: 'What should I remind you about?', chips: ['Add a reminder', 'What’s left today?'] },
     music: { text: 'What would you like to hear?', chips: ['Play Oldies 101'] },
     videos: { text: 'What would you like to watch?', chips: ['Show the newest video'] },
-    delivery: { text: 'I can help you order groceries or a refill.', chips: ['Order groceries', 'Refill my medicine'] },
+    delivery: { text: 'I can help you order groceries.', chips: ['Order groceries'] },
     services: { text: 'Tell me what you need help with.', chips: ['Find a plumber'] },
     rides: { text: 'Where would you like to go?', chips: ['A ride to Dr. Patel'] },
     documents: { text: 'Which paper are you looking for?', chips: ['Scan a paper'] },
     photos: { text: 'Which photos would you like to see?', chips: ['Show Susan’s photos'] },
     passwords: { text: 'Which password are you looking for?', chips: ['Find a password'] },
-    benefits: { text: 'Ask me what help you can get.', chips: ['What help can I get?'], point: ['bn-start', 'Tap Start the questions when you’re ready.'] },
   };
   const SAID_AS = new Map([['add a reminder', 'remind me'], ['what’s left today?', 'my reminders today'], ['find a password', 'my passwords']]);
-  const MARKED_DONE = /\b(mark|i did|done|finished)\b.*\b(walk|water|pills)\b|\b(walk|water|pills)\b.*\b(done|finished)\b/;
+  const MARKED_DONE = /\b(mark|i did|done|finished)\b.*\b(walk|water|plants|trash|reminder)\b|\b(walk|water|plants|trash|reminder)\b.*\b(done|finished)\b/;
   const CANNED_FALLBACK = /Of course\. Tell me a little more, and I’ll help you with it\./g;
   const NAMED_BUTTON = /\bTap ([^.,;]+?)(?: when you’re ready)?[.,]/;
   const DOCK_GAP = 16;
@@ -114,17 +115,25 @@
   const DO_IT_FOR_ME = /\b(you do it|do it for me|you (do|book|send|order|submit|pay|place|finish|sign) (it|that|this|the \w+)|go ahead and (order|book|send|submit|pay|place|do it|finish)|(send|submit|book|order|pay|place|finish) it|place the order|(send|submit) the application|yes,? (go ahead|do it|send|submit|order|book))\b/;
   const FINAL_BUTTONS = '[data-final], [data-t="ds-checkout"], [data-t="send"], [data-t="submit"], [data-t="bn-apply"], [data-t="ssa-submit"]';
   const FINAL_VERBS = [[/^book/i, 'book the ride'], [/^(place order|check out)/i, 'place the order'], [/^submit payment/i, 'send the payment'], [/application/i, 'send the application'], [/^send/i, 'send it'], [/^hire/i, 'hire them'], [/^ask susan/i, 'ask Susan'], [/^refill/i, 'order the refill']];
-  const NOT_DONE_YET = { delivery: 'Your order isn’t placed yet.', rides: 'Your ride isn’t booked yet.', services: 'Nobody is booked yet.', benefits: 'Nothing is sent yet.', email: 'Your email isn’t sent yet.', browser: 'Nothing is sent yet.' };
-  const FALLBACK_SAY = 'I’m not sure what you need. You can say “Video call Susan” or “What’s left today?”';
+  const NOT_DONE_YET = { delivery: 'Your order isn’t placed yet.', rides: 'Your ride isn’t booked yet.', services: 'Nobody is booked yet.', email: 'Your email isn’t sent yet.', browser: 'Nothing is sent yet.' };
+  const FALLBACK_SAY = VIDEO_CALLING_ENABLED
+    ? 'I’m not sure what you need. You can say “Video call Susan” or “What’s left today?”'
+    : 'I’m not sure what you need. You can say “What’s left today?” or “Book a ride.”';
   const DEVICE_ASKS = [
     { asks: TIME_ASKS, run: () => timeNow() },
-    { asks: /\b(can[’']?t see|cannot see|too small|hard to (read|see))\b/, run: () => withChips(stepText(1).replace('The words are bigger now.', 'I’ve made the words bigger.'), ['Video call Susan']) },
+    { asks: /\b(can[’']?t see|cannot see|too small|hard to (read|see))\b/, run: () => withChips(stepText(1).replace('The words are bigger now.', 'I’ve made the words bigger.'), VIDEO_CALLING_ENABLED ? ['Video call Susan'] : ['What’s left today?']) },
     { asks: /\b(louder|turn (it|the volume|the sound) up|turn up the (volume|sound)|volume up|can[’']?t hear)\b/, run: () => stepVolume(1) },
     { asks: /\b(softer|quieter|turn (it|the volume|the sound) down|turn down the (volume|sound)|volume down|too loud)\b/, run: () => stepVolume(-1) },
     { asks: (lower) => /\b(bigger|larger)\b/.test(lower) && (TEXT_WORDS.test(lower) || /^\W*(make it |a bit |even )?(bigger|larger)\W*$/.test(lower)), run: () => stepText(1) },
     { asks: (lower) => /\bsmaller\b/.test(lower) && (TEXT_WORDS.test(lower) || /^\W*(make it |a bit |even )?smaller\W*$/.test(lower)), run: () => stepText(-1) },
   ];
-  const ABILITIES = { asks: /\bwhat (else )?can you do\b|\bhow can you help\b|\bwhat do you do\b/, say: 'I can video call your family, remind you, book rides, order groceries, find a plumber, read your email and help with bills.', chips: ['Video call Susan', 'Book a ride', 'Order groceries'] };
+  const ABILITIES = {
+    asks: /\bwhat (else )?can you do\b|\bhow can you help\b|\bwhat do you do\b/,
+    say: VIDEO_CALLING_ENABLED
+      ? 'I can video call your family, remind you, book rides, order groceries, find a plumber, read your email and help with bills.'
+      : 'I can remind you, book rides, order groceries, find a plumber, read your email and help with bills.',
+    chips: VIDEO_CALLING_ENABLED ? ['Video call Susan', 'Book a ride', 'Order groceries'] : ['What’s left today?', 'Book a ride', 'Order groceries'],
+  };
   const FOLLOW_UPS = [[/Shall I get one for (.+?) on \w+\?/, (found) => [`Book the ride to ${found[1]}`]]];
   const CALENDAR_ASK = /\b(calendar|appointments?|schedule)\b|\bwhat(’|')?s (on )?(today|tomorrow|this week)\b/;
   const CALENDAR_ADD = /^\W*(?:please )?(?:add|put|i have|i(?:'|’)ve got)\b/i;
@@ -579,7 +588,7 @@
   }
 
   function nextStepHere() {
-    if (S.view === 'home') return 'Tap a card to open it, or tell me what you need, for example “call Susan” or “my pills”.';
+    if (S.view === 'home') return VIDEO_CALLING_ENABLED ? 'Tap a card to open it, or tell me what you need, for example “call Susan” or “my reminders”.' : 'Tap a card to open it, or tell me what you need, for example “my reminders” or “book a ride”.';
     if ($('apg').querySelector('[data-t="ask-setup"]')) return `You’re in ${viewTitle()}. It’s not set up yet. Tap ${ASK_SETUP}.`;
     const own = screenGreeting().text;
     if (/\btap\b/i.test(own)) return own;
@@ -1701,6 +1710,7 @@
   installHooks();
 
   window.LAYER = {
+    flags: { videoCalling: VIDEO_CALLING_ENABLED },
     G,
     ui,
     call,

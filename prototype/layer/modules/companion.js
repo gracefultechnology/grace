@@ -1,4 +1,5 @@
 const { S, X, $, esc, axi, addD, sameD, dLong, D0 } = G;
+const CALLING_ON = !!(LAYER.flags && LAYER.flags.videoCalling);
 const tLab = (minute) => G.tLab(minute).replace(/ (am|pm)\b/g, '\u00a0$1');
 
 Object.assign(G.AXP, {
@@ -48,38 +49,45 @@ const PLAN_ASKS = {
 const REMOVE_REASONS = ['It was cancelled', 'It moved to another day', 'It was added by mistake'];
 const NEED_RANK = { hazard: 0, asked: 1, 'missed-call': 2, stuck: 3, 'unknown-payment': 4, 'missed-reminder': 5, deadline: 5.5, cosign: 6, setup: 7, told: 8 };
 const NEED_ICON = { hazard: 'alert', asked: 'hand', 'missed-call': 'video', stuck: 'monitor', 'unknown-payment': 'alert', 'missed-reminder': 'bell', deadline: 'cal', cosign: 'check', setup: 'gear', told: 'car' };
-const NEED_SOURCES = ['needs:hazard', 'needs:calling', 'needs:rides', 'needs:drive', 'needs:delivery', 'needs:services', 'needs:benefits', 'needs:billPay', 'needs:internet', 'needs:photos', 'needs:documents'];
+const NEED_SOURCES = [
+  'needs:hazard',
+  ...(CALLING_ON ? ['needs:calling'] : []),
+  'needs:rides', 'needs:drive', 'needs:delivery', 'needs:services', 'needs:billPay', 'needs:internet', 'needs:photos', 'needs:documents',
+];
 const SERVICE_VISIT_EVENT = 'gx-sv-visit';
 const NOW_SOURCES = ['now:delivery', 'now:services', 'now:rides', 'now:reminders', 'now:drive'];
-const LIVE_NOW = (line) => ['delivery', 'services', 'rides', 'drive', 'benefits'].includes(line.area) || String(line.area).startsWith('ride-');
+const LIVE_NOW = (line) => ['delivery', 'services', 'rides', 'drive'].includes(line.area) || String(line.area).startsWith('ride-');
 const concierge = () => LAYER.need('concierge');
 const SERVICES = [
-  { id: 'video', label: 'Video calling', icon: 'video', hers: true, providers: ['Grace video calling'], signIn: false, address: false, isOn: () => callState().setUp, turn: (on) => callingApi() && callingApi().setSetUp(on) },
+  ...(CALLING_ON ? [{ id: 'video', label: 'Video calling', icon: 'video', hers: true, providers: ['Grace video calling'], signIn: false, address: false, isOn: () => callState().setUp, turn: (on) => callingApi() && callingApi().setSetUp(on) }] : []),
   { id: 'rides', label: 'Rides', icon: 'car', providers: ['Uber', 'Lyft'], signIn: true, address: true, isOn: () => !!ridesApi() && ridesApi().isSetUp(), turn: (on) => ridesApi() && ridesApi().setUp(on) },
-  { id: 'delivery', label: 'Delivery', detail: 'Groceries and medicine', icon: 'basket', providers: ['Hillside Market', 'Main St Pharmacy'], signIn: true, address: true, parts: [
+  { id: 'delivery', label: 'Delivery', detail: 'Groceries', icon: 'basket', providers: ['Hillside Market'], signIn: true, address: true, parts: [
     { id: 'groceries', label: 'Groceries', provider: 'Hillside Market' },
-    { id: 'pharmacy', label: 'Medicine', provider: 'Main St Pharmacy' },
   ], partOn: (part) => !!concierge() && !!concierge().setup.delivery[part], turnPart: (part, on) => {
     if (concierge()) concierge().setup.delivery[part] = on;
-  }, isOn: () => !!concierge() && (concierge().setup.delivery.groceries || concierge().setup.delivery.pharmacy), turn: (on) => {
-    if (concierge()) concierge().setup.delivery.groceries = concierge().setup.delivery.pharmacy = on;
+  }, isOn: () => !!concierge() && !!concierge().setup.delivery.groceries, turn: (on) => {
+    if (concierge()) concierge().setup.delivery.groceries = on;
   } },
   { id: 'services', label: 'Services', detail: 'Plumbers, cleaners and helpers', icon: 'wrench', providers: ['Grace’s team'], signIn: true, address: true, isOn: () => !!concierge() && concierge().setup.services, turn: (on) => {
     if (on) dispatch('gx-cmp-setup:services');
     else if (concierge()) concierge().setup.services = false;
   } },
-  { id: 'benefits', label: 'Benefits', icon: 'coins', offLine: () => `Grace stops checking ${herPossessive()} benefits.`, providers: ['Ohio Benefits'], signIn: true, address: true, isOn: () => !!LAYER.need('benefits') && LAYER.need('benefits').glance().kind !== 'notSetUp', turn: (on) => LAYER.need('benefits') && LAYER.need('benefits').setUp(on) },
   { id: 'calendar', label: 'Calendar sync', icon: 'cal', mine: true, providers: ['Google'], signIn: true, address: false, isOn: () => phone.calendarSync, turn: (on) => { phone.calendarSync = on; } },
 ];
 const serviceOf = (id) => SERVICES.find((entry) => entry.id === (id === 'calling' ? 'video' : id)) || null;
 const SETUP_MS = 1200;
 const LIMIT_KINDS = [['rides', 'Rides'], ['delivery', 'Delivery'], ['services', 'Services']];
 const GRANTS = [
-  ['video', 'Can video call me', (name) => `Can video call ${name}`],
-  ['monitor', 'Can see my screen when I share it', (name) => `Can see ${name}’s screen`],
-  ['hand', 'Can help on my screen when I let her', (name) => `Can help on ${name}’s screen`],
+  ...(CALLING_ON ? [['video', 'Can video call me', (name) => `Can video call ${name}`]] : []),
+  ['monitor', 'Can see my screen when I share it (default off)', (name) => `Can see ${name}’s screen`],
+  ...(CALLING_ON ? [['hand', 'Can control my screen when I allow it (default off)', (name) => `Can control ${name}’s screen`]] : []),
   ['cal', 'Can see and change my calendar', (name) => `Can see and change ${name}’s calendar`],
   ['bell', 'Gets alerts when I need her', (name) => `Gets alerts when ${name} needs you`],
+];
+const COMPANION_ROLES = [
+  ['admin', 'Admin'],
+  ['nurse', 'Nurse / Caregiver'],
+  ['family', 'Family'],
 ];
 const GETTING_THERE = [['car', 'Book a ride'], ['caregiver', 'I’ll drive her'], ['self', 'She gets there herself']];
 const GETTING_THERE_LOGGED = { car: 'a ride', caregiver: 'you’re driving', self: 'she gets there herself' };
@@ -99,6 +107,9 @@ const clockText = () => {
 
 const phone = {
   tab: 'home',
+  role: 'admin',
+  pwShown: null,
+  pwDraft: null,
   page: null,
   sheet: null,
   callsHer: 'Mom',
@@ -161,10 +172,20 @@ const her = () => phone.callsHer;
 const herPossessive = () => `${phone.callsHer}’s`;
 Object.assign(LAYER, { her, herPossessive });
 const helper = (name) => phone.circle.find((entry) => entry.name === name);
+const isAdminRole = () => phone.role === 'admin';
+const roleLabel = () => (COMPANION_ROLES.find(([id]) => id === phone.role) || [, 'Admin'])[1];
+const canSeeOf = (name) => {
+  const api = callingApi();
+  return !!(api && api.canSeeScreen && api.canSeeScreen(name));
+};
+const canControlOf = (name) => {
+  const api = callingApi();
+  return !!(CALLING_ON && api && api.canControlScreen && api.canControlScreen(name));
+};
 const levelOf = (name) => {
   const api = callingApi();
   if (api) return api.levelOf(name).id;
-  return { Susan: 'help', David: 'see' }[name] || 'call';
+  return 'call';
 };
 const dayOf = (offset) => addD(D0, offset);
 const offsetOf = (date) => Math.round((date - D0) / 864e5);
@@ -789,10 +810,8 @@ function providerNeeds() {
       list.push({ id: 'chase-without-ok', kind: 'unknown-payment', icon: 'file', title: `${her()} scheduled a ${amount} Chase payment without your OK`, detail: paid && paid.reference ? `Confirmation ${paid.reference}` : 'Chase shows it as scheduled' });
     }
   }
-  const benefits = LAYER.need('benefits');
-  if (benefits && benefits.needsYou) benefits.needsYou().forEach((entry) => list.push({ id: `benefits:${entry.id}`, kind: NEED_RANK[entry.kind] !== undefined ? entry.kind : 'asked', icon: 'coins', title: entry.title, detail: entry.detail, papers: entry.papers, lines: entry.lines, note: entry.note, buttons: entry.mail ? [['I mailed it', `gx-cp-benefits-mailed:${entry.id}`, 1]] : [] }));
   const { missed } = callState();
-  if (missed && missed.who === ME && !missed.declined) list.push({ id: `missed:${missed.at}`, kind: 'asked', icon: 'video', title: `${her()} didn’t answer your call`, detail: tLab(missed.at), buttons: [['Call again', 'gx-cp-call', 0]] });
+  if (CALLING_ON && missed && missed.who === ME && !missed.declined) list.push({ id: `missed:${missed.at}`, kind: 'asked', icon: 'video', title: `${her()} didn’t answer your call`, detail: tLab(missed.at), buttons: [['Call again', 'gx-cp-call', 0]] });
   NEED_SOURCES.forEach((source) => fromSource(source).forEach((entry) => list.push(needFromRow(source, entry))));
   return list;
 }
@@ -870,8 +889,6 @@ function nowLines() {
   }
   const followed = new Set(phone.needs.filter((need) => need.follows && !need.answered && !phone.dismissed.has(need.id)).map((need) => need.follows));
   NOW_SOURCES.filter((source) => !followed.has(source)).forEach((source) => fromSource(source).forEach((entry) => lines.push({ ...entry, source: source.replace(/^now:/, 'needs:'), area: source.replace(/^now:/, '') })));
-  const benefits = LAYER.need('benefits');
-  if (benefits && benefits.now) benefits.now().forEach((entry) => lines.push({ icon: 'coins', ...entry, source: 'needs:benefits', area: 'benefits' }));
   const chase = LAYER.need('chaseCoSign');
   const paid = chase && chase.paid && chase.state() === 'none' && chase.paid();
   if (paid) lines.push({ icon: 'file', title: 'Chase bill', detail: `Scheduled ${paid.amount} · Confirmation ${paid.reference}`, area: 'chase' });
@@ -984,15 +1001,15 @@ function heroHtml() {
   const line = heroLine();
   const offline = tabletOffline();
   const ring = offline ? 'gone' : line.text.startsWith('On a call') ? 'busy' : '';
-  const level = levelOf(ME);
-  const other = othersCall();
+  const canSee = canSeeOf(ME);
+  const other = CALLING_ON ? othersCall() : null;
   let buttons;
-  const onMyCall = myCall();
-  const noVideo = !!callingApi() && !callState().setUp;
+  const onMyCall = CALLING_ON ? myCall() : null;
+  const noVideo = !CALLING_ON || (!!callingApi() && !callState().setUp);
   if (onMyCall) buttons = '';
   else if (offline || noVideo || hazardNeed()) buttons = button(callHerPhone(), 'cp-her-phone', { kind: 'prom', icon: 'phone' });
   else if (other) buttons = button(phone.joining ? 'Asking to join…' : 'Join', 'cp-join', { kind: 'prom', icon: 'video', disabled: phone.joining });
-  else buttons = button(phone.callAgain ? 'Video call again' : 'Video call', 'cp-call', { kind: 'prom', icon: 'video' }) + (level === 'call' ? '' : button(`See ${herPossessive()} screen`, 'cp-see', { icon: 'monitor' }));
+  else buttons = button(phone.callAgain ? 'Video call again' : 'Video call', 'cp-call', { kind: 'prom', icon: 'video' }) + (!canSee ? '' : button(`See ${herPossessive()} screen`, 'cp-see', { icon: 'monitor' }));
   const said = phone.heroSaid ? `<p class="gx-cp-hero-said" role="status">${esc(phone.heroSaid)}</p>` : '';
   return `<div class="gx-cp-hero"><div class="gx-cp-hero-top">${herPhoto(84, ring)}<div><h1>${esc(her())}</h1><p${line.warn ? ' class="gx-cp-warn"' : ''}>${esc(keepTogether(line.text))}</p></div></div>${buttons ? `<div class="gx-cp-pair">${buttons}</div>` : ''}${said}</div>`;
 }
@@ -1037,7 +1054,7 @@ const whenLead = (minute, warn) => `<span class="gx-cp-when${warn ? ' gx-cp-warn
 
 const dueAt = (entry) => entry.due ?? entry.at;
 const knownState = (entry) => (tabletOffline() ? (phone.knownReminders.get(entry.id) || {}).state : entry.state);
-const pendingLine = (entry) => entry.receipt || (entry.medicines || []).join(' · ');
+const pendingLine = (entry) => entry.receipt || '';
 
 function reminderStatus(entry) {
   if (tabletOffline()) {
@@ -1080,7 +1097,7 @@ function todayList() {
 }
 
 function videoOffRow() {
-  if (!callingApi() || callState().setUp || tabletOffline()) return '';
+  if (!CALLING_ON || !callingApi() || callState().setUp || tabletOffline()) return '';
   return row({ key: 'cp-setup:video', lead: tile('video'), title: 'Video calling isn’t set up', detail: `Set it up to video call ${her()} and see her screen.` });
 }
 
@@ -1163,12 +1180,18 @@ function calendarScreen() {
   return `<div class="gx-cp-cal-head"><div class="gx-cp-cal-title"><button class="gx-cp-month-btn" aria-expanded="${phone.monthOpen}" data-ax="gx-cp-month">${esc(month)}${axi('chevR', 22, 2.6)}</button>${nav}</div><button class="gx-cp-round" data-ax="gx-cp-add" aria-label="${esc(`Add to ${herPossessive()} calendar`)}">${axi('plus', 26, 2.6)}</button></div>${phone.monthOpen ? monthGrid(selected) : `<div class="gx-cp-week">${week}</div>`}<h2 class="gx-cp-h">${esc(heading)}</h2>${dayList(selected)}${remindersSection(selected)}${sameD(selected, D0) ? comingUp() : ''}`;
 }
 
-const LEVEL_WORDS = { help: 'Helps on her screen', see: 'Sees her screen', call: 'Video calls only' };
+function personPermissionDetail(name) {
+  const parts = [];
+  if (canSeeOf(name)) parts.push('Sees screen');
+  if (canControlOf(name)) parts.push('Controls screen');
+  if (!parts.length) return CALLING_ON ? 'Video calls only' : 'Helper';
+  return parts.join(' · ');
+}
 
 function personTile(name, label) {
   const page = name === ME ? 'me' : name === HER_FIRST_NAME ? 'mom' : `helper:${name}`;
   const entry = helper(name);
-  const detail = name === HER_FIRST_NAME ? planLabel(phone.plan) : entry && !entry.app ? 'Not on the Companion' : LEVEL_WORDS[levelOf(name)];
+  const detail = name === HER_FIRST_NAME ? (CALLING_ON ? planLabel(phone.plan) : 'Tablet') : entry && !entry.app ? 'Not on the Companion' : personPermissionDetail(name);
   return `<button class="gx-cp-person" data-ax="gx-cp-page:${esc(page)}">${face(name, 64)}<span>${esc(label)}</span>${detail ? `<small>${esc(detail)}</small>` : ''}</button>`;
 }
 
@@ -1212,17 +1235,52 @@ function notSetUpSheet() {
 }
 
 function momPage() {
-  const about = [['pin', 'Address', LAYER.home.line], ['users', 'Doctor', 'Dr. Patel · Main St Clinic'], ['basket', 'Pharmacy', 'Main St Pharmacy'], ['alert', 'Allergies', 'Penicillin']];
+  const about = [['pin', 'Address', LAYER.home.line], ['users', 'Doctor', 'Dr. Patel · Main St Clinic'], ['alert', 'Allergies', 'Penicillin']];
   const plan = PLANS.find((entry) => entry.id === phone.plan);
   const waiting = phone.planAsk ? `<p class="gx-cp-note">Waiting for ${esc(her())} to say yes to ${esc(planLabel(phone.planAsk))} on her tablet.</p>` : phone.planNote ? `<p class="gx-cp-note">${esc(phone.planNote)}</p>` : '';
   const documents = LAYER.need('documents');
   const shared = documents && documents.sharedWith ? documents.sharedWith(ME).length : 0;
+  const passwords = LAYER.need('passwords');
+  const savedPasswords = passwords && passwords.items ? passwords.items().length : 0;
   const latest = phone.log[0];
+  const planSection = CALLING_ON
+    ? section(`How ${her()} gets help`, `${segment('Care plan', PLANS.map((entry) => [entry.id, entry.label]), phone.plan, 'cp-plan')}<p class="gx-cp-note">${esc(plan.meaning(her()))}</p>${waiting}${row({ key: 'cp-page:limits', lead: tile('coins'), title: 'Spending limits', detail: limitsDetail() })}`)
+    : section('Spending & approvals', row({ key: 'cp-page:limits', lead: tile('coins'), title: 'Spending limits', detail: limitsDetail() }));
+  const pwRow = isAdminRole()
+    ? row({ key: 'cp-tab:passwords', lead: tile('lock'), title: 'Password Manager', detail: `${savedPasswords} saved · Admin only` })
+    : '';
   return `${backButton('People', 'cp-page:')}<div class="gx-cp-profile">${herPhoto(112)}<h1>${esc(her())}</h1><p>${esc(HER_FULL_NAME)}</p></div>
-${section(`About ${her()}`, about.map(([icon, label, text]) => row({ lead: tile(icon), title: text, detail: label })).join(''))}
-${section(`How ${her()} gets help`, `${segment('Care plan', PLANS.map((entry) => [entry.id, entry.label]), phone.plan, 'cp-plan')}<p class="gx-cp-note">${esc(plan.meaning(her()))}</p>${waiting}${row({ key: 'cp-page:limits', lead: tile('coins'), title: 'Spending limits', detail: limitsDetail() })}`)}
-${section('Her things', notSetUpRow() + row({ key: 'cp-sheet:send', lead: tile('share'), title: `Send to ${her()}`, detail: 'Photos, videos, radio and shows' }) + row({ key: 'cp-sheet:documents', lead: tile('file'), title: 'Documents', detail: `${shared} shared with you` }) + row({ key: 'cp-sheet:activity', lead: tile('activity'), title: 'Activity', detail: latest ? latest.text : `Talked to Grace ${ago(phone.talkedAt)}` }))}
+${section(`About ${her()}`, about.map(([icon, label, text]) => row({ lead: tile(icon), title: text, detail: label })).join('') + row({ key: 'cp-page:tablet-settings', lead: tile('gear'), title: 'Tablet settings & saved details', detail: `Text: ${X.ts} · Volume: ${X.vol}%` }))}
+${planSection}
+${section('Her things', notSetUpRow() + pwRow + row({ key: 'cp-sheet:send', lead: tile('share'), title: `Send to ${her()}`, detail: 'Photos, videos, radio and shows' }) + row({ key: 'cp-sheet:documents', lead: tile('file'), title: 'Documents', detail: `${shared} shared with you` }) + row({ key: 'cp-sheet:activity', lead: tile('activity'), title: 'Activity', detail: latest ? latest.text : `Talked to Grace ${ago(phone.talkedAt)}` }))}
 `;
+}
+
+function tabletSettingsPage() {
+  const sizes = [['Normal', 'Normal'], ['Larger', 'Larger'], ['Largest', 'Largest']];
+  return `${backButton(her(), 'cp-page:mom')}<h1 class="gx-cp-title">Tablet settings</h1>
+${section('Display & sound', `${segment('Text size', sizes, X.ts, 'cp-tablet-ts')}${row({ lead: tile('bell'), title: 'Tablet volume', side: stepper('Volume', `${X.vol}%`, 'cp-tablet-vol') })}`)}
+${section('Saved home address', `<input class="gx-cp-field" data-cp-field="homeAddress" placeholder="Home address" aria-label="Home address" autocomplete="off" value="${esc(LAYER.home.line)}"><p class="gx-cp-note">Syncs live with ${esc(herPossessive())} tablet.</p>`)}`;
+}
+
+function passwordsTabScreen() {
+  if (!isAdminRole()) return homeScreen();
+  const pwApi = LAYER.need('passwords');
+  const items = pwApi && pwApi.items ? pwApi.items() : [];
+  const rows = items.map((item) => {
+    const revealed = phone.pwShown === item.id;
+    return `<div class="gx-cp-need">${row({ key: `cp-pw-reveal:${item.id}`, lead: tile('lock'), title: item.site, detail: `${item.user} · ${revealed ? item.secret : '••••••••'}` })}<div class="gx-cp-pair gx-cp-row-action">${button(revealed ? 'Hide' : 'Show', `cp-pw-reveal:${item.id}`, { small: true })}${button('Delete', `cp-pw-delete:${item.id}`, { small: true, kind: 'danger' })}</div></div>`;
+  }).join('');
+  return `<div class="gx-cp-cal-head"><h1 class="gx-cp-title" style="margin:0">Passwords</h1><button class="gx-cp-round" data-ax="gx-cp-pw-add" aria-label="Add a password">${axi('plus', 26, 2.6)}</button></div>
+<p class="gx-cp-note">Admin only. Hidden from Nurse / Caregiver and Family roles.</p>
+${section('Saved sign-ins', rows || `<div class="gx-cp-calm">No passwords saved yet</div>`)}`;
+}
+
+function pwAddSheet() {
+  if (!isAdminRole()) return '';
+  const d = phone.pwDraft || { site: '', user: '', secret: '' };
+  const ready = !!(d.site.trim() && d.user.trim() && d.secret.trim());
+  return sheetFrame('Add saved password', `<input class="gx-cp-field" data-cp-field="pwSite" placeholder="Website name (e.g. Electric Co)" aria-label="Website name" autocomplete="off" value="${esc(d.site)}"><input class="gx-cp-field" data-cp-field="pwUser" placeholder="Username or email" aria-label="Username or email" autocomplete="off" value="${esc(d.user)}"><input class="gx-cp-field" data-cp-field="pwSecret" placeholder="Password" aria-label="Password" autocomplete="off" value="${esc(d.secret)}">${button('Save password', 'cp-pw-save', { kind: 'prom', wide: true, disabled: !ready })}`);
 }
 
 function helperPage(name) {
@@ -1233,26 +1291,30 @@ function helperPage(name) {
   const head = `${backButton('People', 'cp-page:')}<div class="gx-cp-profile">${face(name, 112)}<h1>${esc(name)}</h1><p>${esc(relation)}</p></div>`;
   if (!entry.app) return `${head}${section('', row({ lead: tile('userPlus'), title: invited ? `Invited · waiting for ${name} to join` : 'Not on the Companion yet', side: button(invited ? 'Send again' : 'Send invite', `cp-invite-helper:${name}`, { small: true }) }))}`;
   return `${head}
-${section(`What ${her()} lets ${name} do`, grantRows(name))}<p class="gx-cp-note">${esc(`${her()} changes these on her tablet.`)}</p>`;
+${section(`What ${her()} lets ${name} do`, grantRows(name))}<p class="gx-cp-note">${esc(`Screen viewing and screen control are separate switches (both default off). ${her()} can also change these on her tablet.`)}</p>`;
 }
 
 function grantRows(name) {
   const entry = helper(name) || {};
-  const level = levelOf(name);
+  const seeOn = canSeeOf(name);
+  const controlOn = canControlOf(name);
   const who = name === ME ? 'you' : 'help';
   return [
-    ['video', true, `Can video call ${her()}`, `Can’t video call ${her()}`],
-    ['monitor', level !== 'call', `Can see ${herPossessive()} screen`, `Can’t see ${herPossessive()} screen`],
-    ['hand', level === 'help', `Can help on ${herPossessive()} screen`, `Can’t help on ${herPossessive()} screen`],
-    ['cal', !!entry.calendar, `Can see and change ${herPossessive()} calendar`, `Can’t see or change ${herPossessive()} calendar`],
-    ['bell', !!entry.alerts, `Gets alerts when ${her()} needs ${who}`, `Doesn’t get alerts when ${her()} needs ${who}`],
-  ].map(([icon, on, yes, no]) => (on ? row({ lead: tile(icon), title: yes }) : row({ lead: tile(icon), title: no }).replace('class="gx-cp-row"', 'class="gx-cp-row gx-cp-gone"'))).join('');
+    ...(CALLING_ON ? [row({ lead: tile('video'), title: `Can video call ${her()}` })] : []),
+    row({ lead: tile('monitor'), title: `Can see ${herPossessive()} screen`, detail: seeOn ? 'On · only when shared' : 'Off by default', side: toggle(seeOn, `cp-perm-see:${name}`, `Can see ${herPossessive()} screen`) }),
+    ...(CALLING_ON ? [row({ lead: tile('hand'), title: `Can control ${herPossessive()} screen`, detail: controlOn ? 'On · only when allowed' : 'Off by default', side: toggle(controlOn, `cp-perm-control:${name}`, `Can control ${herPossessive()} screen`) })] : []),
+    row({ lead: tile('cal'), title: `Can see and change ${herPossessive()} calendar`, side: toggle(!!entry.calendar, `cp-perm-cal:${name}`, `Can see and change ${herPossessive()} calendar`) }),
+    entry.alerts ? row({ lead: tile('bell'), title: `Gets alerts when ${her()} needs ${who}` }) : row({ lead: tile('bell'), title: `Doesn’t get alerts when ${her()} needs ${who}` }).replace('class="gx-cp-row"', 'class="gx-cp-row gx-cp-gone"'),
+  ].join('');
 }
 
 function myPage() {
-  return `${backButton('People', 'cp-page:')}<div class="gx-cp-profile">${face(ME, 112)}<h1>${esc(ME)}</h1><p>Your page</p></div>
-${section('', (callState().proposedPhoto ? row({ key: 'cp-now:photo', lead: tile('camera'), title: 'Photo', detail: `Waiting for ${her()} to choose` }) : row({ key: 'cp-sheet:photo', lead: tile('camera'), title: 'Photo', detail: `${her()} sees it when you call` })) + row({ key: 'cp-page:notifications', lead: tile('bell'), title: 'Notifications', side: value(phone.notifications.allowed ? 'On' : 'Off') }) + row({ key: 'cp-page:quiet', lead: tile('moon'), title: 'Quiet hours', side: value(`${tLab(phone.quiet.from)} to ${tLab(phone.quiet.to)}`) }) + serviceRow(serviceOf('calendar')))}
-${section(`What ${her()} lets you do`, grantRows(ME))}<p class="gx-cp-note">${esc(`${her()} changes these on her tablet.`)}</p>
+  const pwRow = isAdminRole()
+    ? row({ key: 'cp-tab:passwords', lead: tile('lock'), title: 'Password Manager', detail: 'Admin only' })
+    : '';
+  return `${backButton('People', 'cp-page:')}<div class="gx-cp-profile">${face(ME, 112)}<h1>${esc(ME)}</h1><p>${esc(`Your page · ${roleLabel()}`)}</p></div>
+${section('', (CALLING_ON ? (callState().proposedPhoto ? row({ key: 'cp-now:photo', lead: tile('camera'), title: 'Photo', detail: `Waiting for ${her()} to choose` }) : row({ key: 'cp-sheet:photo', lead: tile('camera'), title: 'Photo', detail: `${her()} sees it when you call` })) : '') + pwRow + row({ key: 'cp-page:notifications', lead: tile('bell'), title: 'Notifications', side: value(phone.notifications.allowed ? 'On' : 'Off') }) + row({ key: 'cp-page:quiet', lead: tile('moon'), title: 'Quiet hours', side: value(`${tLab(phone.quiet.from)} to ${tLab(phone.quiet.to)}`) }) + serviceRow(serviceOf('calendar')))}
+${section(`What ${her()} lets you do`, grantRows(ME))}<p class="gx-cp-note">${esc(`Screen viewing and screen control are separate switches (both default off). ${her()} can also change these on her tablet.`)}</p>
 ${section(`${herPossessive()} services`, SERVICES.filter((service) => !service.mine && !service.hers).map(serviceRow).join(''))}
 ${button('Remove this phone', 'cp-sheet:remove-phone', { kind: 'danger', wide: true })}`;
 }
@@ -1260,8 +1322,8 @@ ${button('Remove this phone', 'cp-sheet:remove-phone', { kind: 'danger', wide: t
 function notificationsPage() {
   return `${backButton('Your page', 'cp-page:me')}<h1 class="gx-cp-title">Notifications</h1>
 ${section('', row({ lead: tile('bell'), title: 'Alerts on this phone', detail: phone.notifications.allowed ? 'On' : 'Off · Turn on in Settings' }))}
-${section('', row({ lead: tile('bell'), title: 'Missed reminders', detail: 'Medicine reminders', side: toggle(phone.notifications.missedReminders, 'cp-notify:missedReminders', 'Missed reminders') }) + row({ lead: tile('car'), title: 'Ride and delivery updates', side: toggle(phone.notifications.rideUpdates, 'cp-notify:rideUpdates', 'Ride and delivery updates') }))}
-<p class="gx-cp-note">Problems at home, her calls and anything she asks you always come through.</p>`;
+${section('', row({ lead: tile('bell'), title: 'Missed reminders', detail: 'Reminders with notify on', side: toggle(phone.notifications.missedReminders, 'cp-notify:missedReminders', 'Missed reminders') }) + row({ lead: tile('car'), title: 'Ride and delivery updates', side: toggle(phone.notifications.rideUpdates, 'cp-notify:rideUpdates', 'Ride and delivery updates') }))}
+<p class="gx-cp-note">Problems at home and anything she asks you always come through.</p>`;
 }
 
 function quietPage() {
@@ -1281,6 +1343,7 @@ ${section('', row({ lead: tile('shield'), title: 'Ask me every time', side: togg
 function peopleTab() {
   const page = phone.page || '';
   if (page === 'mom') return momPage();
+  if (page === 'tablet-settings') return tabletSettingsPage();
   if (page === 'me') return myPage();
   if (page === 'notifications') return notificationsPage();
   if (page === 'quiet') return quietPage();
@@ -1315,9 +1378,9 @@ function cosignSheet(need) {
   const reference = status.ref ? `<p class="gx-cp-note">${esc(status.ref)}</p>` : '';
   const mine = phone.ownRequests.has(need.id);
   const buttons = asking
-    ? button(mine ? 'Book ride' : 'Approve', `cp-approve:${need.id}`, { kind: 'prom', wide: true, final: 'cp-approve', icon: 'faceId' }) + (mine ? '' : button(`Video call ${her()}`, 'cp-call', { wide: true, icon: 'video' })) + button(mine ? 'Cancel' : 'Not now', `cp-not-now:${need.id}`, { kind: 'plain', wide: true })
+    ? button(mine ? 'Book ride' : 'Approve', `cp-approve:${need.id}`, { kind: 'prom', wide: true, final: 'cp-approve', icon: 'faceId' }) + (mine || !CALLING_ON ? '' : button(`Video call ${her()}`, 'cp-call', { wide: true, icon: 'video' })) + button(mine ? 'Cancel' : 'Not now', `cp-not-now:${need.id}`, { kind: 'plain', wide: true })
     : failed
-      ? button('Try again', `cp-approve:${need.id}`, { kind: 'prom', wide: true, final: 'cp-approve' }) + button(`Video call ${her()}`, 'cp-call', { wide: true, icon: 'video' })
+      ? button('Try again', `cp-approve:${need.id}`, { kind: 'prom', wide: true, final: 'cp-approve' }) + (CALLING_ON ? button(`Video call ${her()}`, 'cp-call', { wide: true, icon: 'video' }) : '')
       : button('Close', 'cp-close', { kind: 'plain', wide: true });
   const vendor = need.vendor ? `<p class="gx-cp-note">${esc(`${need.vendor} · ${herPossessive()} account`)}</p>` : '';
   return sheetFrame(need.title, `<div class="gx-cp-total">${esc(need.total || '')}</div>${vendor}${summary}${lines ? `<div class="gx-cp-lines">${lines}</div>` : ''}${reason}${state}${reference}${address}<div class="gx-cp-btns">${buttons}</div>`);
@@ -1343,10 +1406,10 @@ function needSheet(id) {
     return sheetFrame(need.title, `${center}<div class="gx-cp-btns">${button(callHerPhone(), 'cp-her-phone', { kind: 'prom', wide: true, icon: 'phone' })}${rest.join('')}</div>`);
   }
   if (need.reminder) return reminderSheet(need.reminder.id);
-  const call = button(`Video call ${her()}`, 'cp-call', { wide: true, icon: 'video', kind: need.kind === 'stuck' || own.length ? '' : 'prom' });
+  const call = CALLING_ON ? button(`Video call ${her()}`, 'cp-call', { wide: true, icon: 'video', kind: need.kind === 'stuck' || own.length ? '' : 'prom' }) : '';
   if (own.length) return sheetFrame(need.title, `${center}<div class="gx-cp-btns">${own.map(([label, key], index) => button(label, `cp-reply:${key}`, { wide: true, kind: index === 0 ? 'prom' : 'plain' })).join('')}${call}</div>`);
   if (need.kind === 'missed-call') return sheetFrame(need.title, `${center}<div class="gx-cp-btns">${call}${handled}</div>`);
-  const see = levelOf(ME) === 'call' ? '' : button(`See ${herPossessive()} screen`, 'cp-see', { wide: true, icon: 'monitor', kind: need.kind === 'stuck' ? 'prom' : '' });
+  const see = !CALLING_ON || !canSeeOf(ME) ? '' : button(`See ${herPossessive()} screen`, 'cp-see', { wide: true, icon: 'monitor', kind: need.kind === 'stuck' ? 'prom' : '' });
   return sheetFrame(need.title, `${center}<div class="gx-cp-btns">${need.kind === 'stuck' ? see + call : call + see}${handled}</div>`);
 }
 
@@ -1417,26 +1480,25 @@ function eventSheet(id) {
     ? `<div class="gx-cp-btns">${drive}</div>`
     : liveRide(event) ? `<div class="gx-cp-btns">${button('See the ride', 'cp-event-getting', { kind: 'prom', wide: true, icon: 'car' })}</div>`
       : wantsRide ? `<div class="gx-cp-btns">${button('Book a ride', `cp-book-ride:${event.id}`, { kind: 'prom', wide: true, icon: 'car' })}</div>` : '';
-  return sheetFrame(eventTitle(event), `<div class="gx-cp-section">${rows}</div>${deciding}${button(`Take it off ${herPossessive()} calendar`, `cp-remove-ask:${event.id}`, { kind: 'danger', wide: true, icon: 'trash' })}`);
+  return sheetFrame(eventTitle(event), `<div class="gx-cp-section">${rows}</div>${deciding}<div class="gx-cp-btns">${button('Edit appointment', `cp-event-edit:${event.id}`, { wide: true, icon: 'pencil' })}${button(`Take it off ${herPossessive()} calendar`, `cp-remove-ask:${event.id}`, { kind: 'danger', wide: true, icon: 'trash' })}</div>`);
 }
 
 function addSheet() {
   const draft = phone.draft;
+  const editing = !!draft.editId;
   const reminders = remindersApi();
-  const kinds = [['appointment', 'Appointment'], ['visit', 'Video visit'], ...(reminders ? [['reminder', 'Reminder']] : [])];
-  const kindPicker = segment('What to add', kinds, draft.kind, 'cp-draft-kind');
-  const tell = row({ lead: tile('bell'), title: `Grace tells ${her()}`, detail: 'She sees it on her tablet', side: toggle(draft.tell, 'cp-draft-tell', `Grace tells ${her()}`) });
+  const kinds = [['appointment', 'Appointment'], ...(CALLING_ON ? [['visit', 'Video visit']] : []), ...(reminders ? [['reminder', 'Reminder']] : [])];
+  const kindPicker = editing ? '' : segment('What to add', kinds, draft.kind, 'cp-draft-kind');
+  const tell = row({ lead: tile('bell'), title: draft.kind === 'reminder' ? 'Tell me if it’s not done' : `Grace tells ${her()}`, detail: draft.kind === 'reminder' ? 'Off by default' : 'She sees it on her tablet', side: toggle(draft.tell, 'cp-draft-tell', draft.kind === 'reminder' ? 'Tell me if it’s not done' : `Grace tells ${her()}`) });
   if (draft.picking === 'day') return dayPicker(draft);
   if (draft.picking === 'time') return timePicker(draft);
   const time = row({ lead: tile('clock'), title: 'Time', side: stepper('Time', tLab(draft.start), 'cp-draft-time', { pick: 'cp-draft-pick:time' }) });
-  const titleField = `<input class="gx-cp-field" data-cp-field="title" placeholder="What is it?" aria-label="What is it?" autocomplete="off" value="${esc(draft.title)}">`;
+  const titleField = `<input class="gx-cp-field" data-cp-field="title" placeholder="${draft.kind === 'reminder' ? 'For example: Water the plants' : 'What is it?'}" aria-label="What is it?" autocomplete="off" value="${esc(draft.title)}">`;
   if (draft.kind === 'reminder') {
-    const medicines = reminders.medicines().map((medicine) => [medicine.id, medicine.name]);
-    const picker = medicines.length ? `<h3 class="gx-cp-h">Medicine (if any)</h3><div class="gx-cp-faces" role="radiogroup" aria-label="Medicine">${[['', 'None'], ...medicines].map(([id, name]) => `<button class="gx-cp-pick gx-cp-chiplike" role="radio" aria-checked="${draft.medId === id}" data-ax="gx-cp-draft-med:${esc(id)}">${esc(name)}</button>`).join('')}</div>` : '';
     const repeats = segment('Repeats', [['Daily', 'Every day'], ['Weekdays', 'Weekdays'], ['Once', 'Once']], draft.repeat, 'cp-draft-repeat');
     const ready = !!draft.title.trim();
     const onceDay = draft.repeat === 'Once' ? row({ lead: tile('cal'), title: 'Day', side: stepper('Day', shortDay(dayOf(draft.day)), 'cp-draft-day', { pick: 'cp-draft-pick:day' }) }) : '';
-    return sheetFrame(`Add a reminder for ${her()}`, `${kindPicker}${titleField}<h3 class="gx-cp-h">Repeats</h3>${repeats}<div class="gx-cp-section">${onceDay}${time}</div>${picker}<div class="gx-cp-section">${tell}</div>${button('Save', 'cp-draft-save', { kind: 'prom', wide: true, disabled: !ready })}`);
+    return sheetFrame(editing ? 'Edit reminder' : `Add a reminder for ${her()}`, `${kindPicker}${titleField}<h3 class="gx-cp-h">Repeats</h3>${repeats}<div class="gx-cp-section">${onceDay}${time}</div><div class="gx-cp-section">${tell}</div>${button('Save', 'cp-draft-save', { kind: 'prom', wide: true, disabled: !ready })}`);
   }
   const who = draft.kind === 'visit'
     ? `<div class="gx-cp-faces" role="radiogroup" aria-label="Who visits">${phone.circle.map((entry) => `<button class="gx-cp-pick" role="radio" aria-checked="${draft.who === entry.name}" data-ax="gx-cp-draft-who:${esc(entry.name)}">${face(entry.name, 56)}<span>${esc(entry.name === ME ? 'You' : entry.name)}</span></button>`).join('')}</div>`
@@ -1447,9 +1509,9 @@ function addSheet() {
   const getting = draft.kind === 'appointment' ? `<h3 class="gx-cp-h">Getting there</h3><div class="gx-cp-section" role="radiogroup" aria-label="Getting there">${gettingRows}</div>` : '';
   const day = row({ lead: tile('cal'), title: 'Day', side: stepper('Day', shortDay(dayOf(draft.day)), 'cp-draft-day', { pick: 'cp-draft-pick:day' }) });
   const ready = draft.kind === 'visit' ? !!draft.who : !!draft.title.trim();
-  const clash = calendarEvents().find((event) => sameD(event.day, dayOf(draft.day)) && event.start < draft.start + 60 && (event.end || event.start + 60) > draft.start);
+  const clash = editing ? null : calendarEvents().find((event) => sameD(event.day, dayOf(draft.day)) && event.start < draft.start + 60 && (event.end || event.start + 60) > draft.start);
   const clashLine = clash ? `<p class="gx-cp-note gx-cp-clash" role="alert">${esc(`${her()} already has ${eventTitle(clash)} at ${tLab(clash.start)}. Pick another time?`)}</p>` : '';
-  return sheetFrame(`Add to ${herPossessive()} calendar`, `${kindPicker}${who}${where}<div class="gx-cp-section">${day}${time}</div>${getting}<div class="gx-cp-section">${tell}</div>${clashLine}${button('Save', 'cp-draft-save', { kind: 'prom', wide: true, disabled: !ready })}`);
+  return sheetFrame(editing ? 'Edit appointment' : `Add to ${herPossessive()} calendar`, `${kindPicker}${who}${where}<div class="gx-cp-section">${day}${time}</div>${getting}${editing ? '' : `<div class="gx-cp-section">${tell}</div>`}${clashLine}${button('Save', 'cp-draft-save', { kind: 'prom', wide: true, disabled: !ready })}`);
 }
 
 const DRAFT_DAYS = 365;
@@ -1470,7 +1532,7 @@ function remindersSheet() {
   const reminders = remindersApi();
   const list = reminders ? reminders.today() : [];
   const rows = list.map(reminderRow).join('');
-  return sheetFrame('Reminders today', rows ? `<div class="gx-cp-section">${rows}</div>` : `<div class="gx-cp-calm">No reminders today</div>`);
+  return sheetFrame('Reminders today', `${rows ? `<div class="gx-cp-section">${rows}</div>` : `<div class="gx-cp-calm">No reminders today</div>`}${button('Add reminder', 'cp-add-reminder', { kind: 'prom', wide: true, icon: 'plus' })}`);
 }
 
 function reminderSheet(id) {
@@ -1480,27 +1542,31 @@ function reminderSheet(id) {
   const plan = reminders.plans().find((item) => item.id === entry.planId);
   const sheet = phone.sheet;
   const title = entry.title;
-  if (sheet.confirming) return sheetFrame(title, `<p class="gx-cp-note">Only if she told you she took them.</p><div class="gx-cp-btns">${button('Yes, mark done', `cp-reminder-done:${entry.id}:sure`, { kind: 'prom', wide: true, icon: 'check' })}${button('Cancel', 'cp-reminder-keep', { kind: 'plain', wide: true })}</div>`);
   if (sheet.step === 'time') return sheetFrame(title, `<div class="gx-cp-section">${row({ lead: tile('clock'), title: 'Time', side: stepper('Time', tLab(sheet.time), 'cp-reminder-time-step') })}</div><div class="gx-cp-btns">${button('Save', 'cp-reminder-retime', { kind: 'prom', wide: true })}${button('Cancel', 'cp-reminder-time-cancel', { kind: 'plain', wide: true })}</div>`);
   const offline = tabletOffline();
   const state = knownState(entry);
   const status = state === 'Pending' && !offline ? entry.receipt || '' : reminderStatus(entry);
   const missed = state === 'Missed' && !offline;
+  const openOrPending = !offline && ['Pending', 'Reminded', 'Snoozed', 'Missed'].includes(state);
+  const canSnooze = !offline && ['Reminded', 'Missed'].includes(state);
   const done = /^Done/.test(status);
   const mine = !!plan && plan.addedBy === ME;
   const alarm = missed && entry.tellCaregiver;
   const rows = [
     row({ lead: tile(alarm ? 'alert' : done ? 'check' : 'bell', alarm ? 'alert' : done ? 'good' : ''), title: [tLab(entry.at), status].filter(Boolean).join(' · '), warn: alarm }),
     plan ? row({ lead: tile('clock'), title: plan.schedule }) : '',
-    ...entry.medicines.map((medicine) => row({ lead: tile('pill'), title: medicine })),
+    plan && plan.tellCaregiver ? row({ lead: tile('users'), title: 'Tells you if not done' }) : '',
     mine ? row({ lead: face(ME, 44), title: 'Added by you' }) : '',
   ].join('');
   const actions = [
-    ...(missed ? [button(`Video call ${her()}`, 'cp-call', { kind: 'prom', wide: true, icon: 'video' }), button('Mark done for her', `cp-reminder-done:${entry.id}`, { wide: true, icon: 'check' })] : []),
-    ...(mine && plan.times.length === 1 ? [button('Change time', 'cp-reminder-time', { wide: true, icon: 'clock', disabled: offline })] : []),
-    ...(mine ? [button('Take it off', `cp-reminder-off:${plan.id}`, { kind: 'danger', wide: true, icon: 'trash', disabled: offline })] : []),
+    ...(missed && CALLING_ON ? [button(`Video call ${her()}`, 'cp-call', { kind: 'prom', wide: true, icon: 'video' })] : []),
+    ...(openOrPending ? [button('Mark done', `cp-reminder-done:${entry.id}`, { kind: missed && !CALLING_ON ? 'prom' : '', wide: true, icon: 'check' })] : []),
+    ...(canSnooze ? [button('Snooze 15m', `cp-reminder-snooze:${entry.id}`, { wide: true, icon: 'clock' })] : []),
+    ...(openOrPending && plan ? [button('Skip today', `cp-reminder-skip:${plan.id}`, { wide: true, icon: 'x' })] : []),
+    ...(plan ? [button('Edit reminder', `cp-reminder-edit:${plan.id}`, { wide: true, icon: 'pencil', disabled: offline })] : []),
+    ...(plan ? [button('Delete reminder', `cp-reminder-off:${plan.id}`, { kind: 'danger', wide: true, icon: 'trash', disabled: offline })] : []),
   ].join('');
-  const offlineNote = mine && offline ? `<p class="gx-cp-note">${esc(`${herPossessive()} tablet is offline. You can change this when it’s back.`)}</p>` : '';
+  const offlineNote = offline ? `<p class="gx-cp-note">${esc(`${herPossessive()} tablet is offline. You can change this when it’s back.`)}</p>` : '';
   return sheetFrame(title, `<div class="gx-cp-section">${rows}</div>${offlineNote}${actions ? `<div class="gx-cp-btns">${actions}</div>` : ''}`);
 }
 
@@ -1710,7 +1776,7 @@ function nowSheet() {
   const visitor = worker ? row({ lead: tile('wrench'), title: `${worker.name} · ${worker.business}`, detail: worker.vehicle }) + `<p class="gx-cp-note">${esc(`${herPossessive()} tablet tells her to ask for their ${worker.short} ID`)}</p>` : '';
   const stuck = ridesHere.find((entry) => entry.now && entry.now.stuck);
   const atHome = stuck && STILL_HOME.includes(stuck.phase);
-  const wantsVideo = lines.some((line) => line.callHer) || !!worker || atHome;
+  const wantsVideo = CALLING_ON && (lines.some((line) => line.callHer) || !!worker || atHome);
   const callHer = wantsVideo ? button(`Video call ${her()}`, 'cp-call', { kind: 'prom', wide: true, icon: 'video' }) : '';
   const phoneHer = stuck && !atHome ? button(callHerPhone(), 'cp-her-phone', { kind: 'prom', wide: true, icon: 'phone' }) : '';
   const contact = lines.map((line) => line.contact).find(Boolean);
@@ -1746,6 +1812,7 @@ function sheetHtml() {
     case 'remove-phone': return removePhoneSheet();
     case 'add-person': return addPersonSheet();
     case 'not-set-up': return notSetUpSheet();
+    case 'pw-add': return pwAddSheet();
     default: return '';
   }
 }
@@ -1907,8 +1974,17 @@ function statusBar() {
   return `<div class="gx-cp-status" aria-hidden="true"><span>${esc(clockText())}</span><span>${axi('wifi', 18, 2.4)}</span></div>`;
 }
 
+function roleSwitcherBar() {
+  return `<div class="gx-cp-seg" role="group" aria-label="Companion role" style="margin:6px 14px 4px;padding:4px">${COMPANION_ROLES.map(([id, label]) => `<button data-ax="gx-cp-role:${id}" aria-pressed="${phone.role === id}" style="height:34px;font-size:13px">${esc(label)}</button>`).join('')}</div>`;
+}
+
 function tabBar() {
-  const tabs = [['home', 'Home', 'home'], ['calendar', 'Calendar', 'cal'], ['people', 'People', 'users']];
+  const tabs = [
+    ['home', 'Home', 'home'],
+    ['calendar', 'Calendar', 'cal'],
+    ...(isAdminRole() ? [['passwords', 'Passwords', 'lock']] : []),
+    ['people', 'People', 'users'],
+  ];
   return `<nav class="gx-cp-tabs" aria-label="Companion">${tabs.map(([id, label, icon]) => `<button class="gx-cp-tab" data-ax="gx-cp-tab:${id}"${phone.tab === id ? ' aria-current="page"' : ''}>${axi(icon, 26, 2.2)}${label}</button>`).join('')}</nav>`;
 }
 
@@ -1919,13 +1995,17 @@ function phoneHtml() {
     phone.tab = 'home';
     phone.page = null;
   }
+  if (!isAdminRole() && phone.tab === 'passwords') {
+    phone.tab = 'home';
+    phone.page = null;
+  }
   if (phone.pairing) return `<div class="gx-cp" aria-label="Susan’s phone">${statusBar()}${pairingScreen()}</div>`;
-  const dropped = droppedCall();
+  const dropped = CALLING_ON ? droppedCall() : null;
   if (dropped) return `<div class="gx-cp" aria-label="Susan’s phone">${droppedScreen()}</div>`;
-  const call = myCall();
+  const call = CALLING_ON ? myCall() : null;
   if (call && !phone.callMinimised) return `<div class="gx-cp" aria-label="Susan’s phone">${callScreen(call)}${sheetHtml()}</div>`;
-  const body = phone.tab === 'calendar' ? calendarScreen() : phone.tab === 'people' ? peopleTab() : homeScreen();
-  return `<div class="gx-cp" aria-label="Susan’s phone">${statusBar()}<div class="gx-cp-body" data-cp-scroll="${esc(phone.tab + (phone.page || ''))}">${body}</div>${undoBar()}${call ? miniBar(call) : ''}${tabBar()}${sheetHtml()}</div>`;
+  const body = phone.tab === 'calendar' ? calendarScreen() : phone.tab === 'passwords' ? passwordsTabScreen() : phone.tab === 'people' ? peopleTab() : homeScreen();
+  return `<div class="gx-cp" aria-label="Susan’s phone">${statusBar()}${roleSwitcherBar()}<div class="gx-cp-body" data-cp-scroll="${esc(phone.tab + (phone.page || ''))}">${body}</div>${undoBar()}${call ? miniBar(call) : ''}${tabBar()}${sheetHtml()}</div>`;
 }
 
 function openSheet(kind, fields) {
@@ -1933,15 +2013,18 @@ function openSheet(kind, fields) {
 }
 
 function goTab(tab) {
+  if (tab === 'passwords' && !isAdminRole()) return;
   phone.heroSaid = '';
   phone.callAgain = false;
   phone.tab = tab;
   phone.page = null;
   phone.sheet = null;
-  LAYER.companion.go(tab);
+  LAYER.companion.go(tab === 'passwords' ? 'home' : tab);
+  phone.tab = tab;
 }
 
 function startCall(wantsScreen) {
+  if (!CALLING_ON) return;
   const api = callingApi();
   if (!api || tabletOffline()) return;
   phone.heroSaid = '';
@@ -2042,21 +2125,103 @@ LAYER.act('cp-bigger', () => {
 LAYER.act('cp-smaller', () => {
   phone.mirrorBig = false;
 });
+LAYER.act('cp-role', (role) => {
+  if (!COMPANION_ROLES.some(([id]) => id === role)) return;
+  phone.role = role;
+  if (!isAdminRole()) {
+    phone.pwShown = null;
+    phone.pwDraft = null;
+    if (phone.tab === 'passwords') phone.tab = 'home';
+    if (phone.sheet && phone.sheet.kind === 'pw-add') phone.sheet = null;
+  }
+});
+LAYER.act('cp-perm-see', (name) => {
+  const api = callingApi();
+  if (api && api.setCanSeeScreen) api.setCanSeeScreen(name, !api.canSeeScreen(name));
+});
+LAYER.act('cp-perm-control', (name) => {
+  if (!CALLING_ON) return;
+  const api = callingApi();
+  if (api && api.setCanControlScreen) api.setCanControlScreen(name, !api.canControlScreen(name));
+});
+LAYER.act('cp-perm-cal', (name) => {
+  const entry = helper(name);
+  if (entry) entry.calendar = !entry.calendar;
+});
+LAYER.act('cp-tablet-ts', (size) => {
+  X.ts = size;
+});
+LAYER.act('cp-tablet-vol', (step) => {
+  X.vol = Math.max(0, Math.min(100, (X.vol || 70) + 10 * Number(step)));
+});
+LAYER.act('cp-pw-reveal', (id) => {
+  if (!isAdminRole()) return;
+  phone.pwShown = phone.pwShown === id ? null : id;
+});
+LAYER.act('cp-pw-add', () => {
+  if (!isAdminRole()) return;
+  phone.pwDraft = { site: '', user: '', secret: '' };
+  openSheet('pw-add');
+});
+LAYER.act('cp-pw-save', () => {
+  if (!isAdminRole() || !phone.pwDraft) return;
+  const pwApi = LAYER.need('passwords');
+  if (pwApi && pwApi.addItem && pwApi.addItem(phone.pwDraft)) {
+    logActivity('lock', `You saved a password for ${phone.pwDraft.site.trim()}`);
+    phone.pwDraft = null;
+    phone.sheet = null;
+  }
+});
+LAYER.act('cp-pw-delete', (id) => {
+  if (!isAdminRole()) return;
+  const pwApi = LAYER.need('passwords');
+  if (pwApi && pwApi.deleteItem && pwApi.deleteItem(id)) {
+    if (phone.pwShown === id) phone.pwShown = null;
+    logActivity('trash', 'You removed a saved password');
+  }
+});
 LAYER.act('cp-reminder-done', (value) => {
-  const [id, sure] = value.split(/:(?=sure$)/);
+  const [id] = value.split(':');
   const reminders = remindersApi();
   const entry = reminders && reminders.today().find((item) => item.id === id);
   if (!entry) return;
-  if (entry.kind === 'Medicine' && !sure) {
-    phone.sheet.confirming = true;
-    return;
-  }
   reminders.doneByCaregiver(id);
   logActivity('check', `You marked ${entry.title.toLowerCase()} done for ${her()}`);
   phone.sheet = null;
 });
-LAYER.act('cp-reminder-keep', () => {
-  phone.sheet.confirming = false;
+LAYER.act('cp-reminder-skip', (planId) => {
+  const reminders = remindersApi();
+  const plan = reminders && reminders.plans().find((item) => item.id === planId);
+  if (!plan || !reminders.skipByCaregiver(planId)) return;
+  logActivity('x', `You skipped ${plan.title} today`);
+  phone.sheet = null;
+});
+LAYER.act('cp-reminder-snooze', (id) => {
+  const reminders = remindersApi();
+  const entry = reminders && reminders.today().find((item) => item.id === id);
+  if (!entry || !reminders.snoozeByCaregiver(id)) return;
+  logActivity('clock', `You snoozed ${entry.title} for 15 minutes`);
+  phone.sheet = null;
+});
+LAYER.act('cp-reminder-edit', (planId) => {
+  const reminders = remindersApi();
+  const plan = reminders && reminders.plans().find((item) => item.id === planId);
+  if (!plan || tabletOffline()) return;
+  const repeat = plan.repeat.kind === 'OnDays' ? 'Weekdays' : plan.repeat.kind === 'Once' ? 'Once' : 'Daily';
+  const day = plan.repeat.kind === 'Once' ? offsetOf(new Date(plan.repeat.day)) : 0;
+  phone.draft = { kind: 'reminder', editId: plan.id, title: plan.title, where: '', day: Math.max(0, day), start: plan.times[0] || 600, who: 'David', tell: !!plan.tellCaregiver, repeat, getThere: null, picking: null, pickMonth: null };
+  openSheet('add');
+});
+LAYER.act('cp-add-reminder', () => {
+  const nextHour = (Math.floor(minutesNow() / 60) + 1) * 60;
+  phone.draft = { kind: 'reminder', editId: null, title: '', where: '', day: 0, start: Math.min(21 * 60, Math.max(8 * 60, nextHour)), who: 'David', tell: false, repeat: 'Daily', getThere: null, picking: null, pickMonth: null };
+  openSheet('add');
+});
+LAYER.act('cp-event-edit', (id) => {
+  const event = X.cal.events.find((entry) => String(entry.id) === String(id));
+  if (!event) return;
+  phone.draft = { kind: 'appointment', editId: event.id, title: event.title, where: event.where || '', day: Math.max(0, offsetOf(event.day)), start: event.start, who: 'David', tell: true, repeat: 'Once', getThere: event.getThere || null, picking: null, pickMonth: null };
+  openSheet('add');
 });
 const sheetPlan = () => {
   const reminders = remindersApi();
@@ -2425,11 +2590,13 @@ LAYER.act('cp-add', () => {
   const nextHour = (Math.floor(minutesNow() / 60) + 1) * 60;
   const late = nextHour > 21 * 60;
   const day = Math.max(late ? 1 : 0, phone.calendarDay);
-  phone.draft = { kind: 'appointment', title: '', where: '', day, start: freeHour(day, day > 0 ? 10 * 60 : Math.max(10 * 60, nextHour)), who: 'David', tell: true, repeat: 'Daily', medId: '', getThere: null, picking: null, pickMonth: null };
+  phone.draft = { kind: 'appointment', editId: null, title: '', where: '', day, start: freeHour(day, day > 0 ? 10 * 60 : Math.max(10 * 60, nextHour)), who: 'David', tell: true, repeat: 'Daily', getThere: null, picking: null, pickMonth: null };
   openSheet('add');
 });
 LAYER.act('cp-draft-kind', (kind) => {
   phone.draft.kind = kind;
+  if (kind === 'reminder') phone.draft.tell = false;
+  else phone.draft.tell = true;
 });
 LAYER.act('cp-draft-who', (name) => {
   phone.draft.who = name;
@@ -2474,8 +2641,13 @@ LAYER.act('cp-draft-save', () => {
     const title = draft.title.trim();
     if (!reminders || !title) return;
     const repeat = { Daily: { kind: 'Daily' }, Weekdays: { kind: 'OnDays', days: [1, 2, 3, 4, 5] }, Once: { kind: 'Once', day: dayOf(draft.day).getTime() } }[draft.repeat];
-    reminders.addFromCaregiver({ title, time: draft.start, repeat, medIds: draft.medId ? [draft.medId] : [] });
-    logActivity('bell', `You added ${title}`);
+    if (draft.editId) {
+      reminders.editByCaregiver(draft.editId, { title, time: draft.start, repeat, tellCaregiver: !!draft.tell });
+      logActivity('bell', `You updated ${title}`);
+    } else {
+      reminders.addFromCaregiver({ title, time: draft.start, repeat, tellCaregiver: !!draft.tell });
+      logActivity('bell', `You added ${title}`);
+    }
     phone.sheet = null;
     phone.draft = null;
     return;
@@ -2483,6 +2655,23 @@ LAYER.act('cp-draft-save', () => {
   const visit = draft.kind === 'visit';
   if (visit ? !draft.who : !draft.title.trim()) return;
   const title = visit ? `Video visit with ${draft.who}` : draft.title.trim();
+  if (draft.editId) {
+    const existing = X.cal.events.find((entry) => entry.id === draft.editId);
+    if (existing) {
+      existing.title = title;
+      existing.day = dayOf(draft.day);
+      existing.start = draft.start;
+      existing.end = draft.start + 60;
+      existing.where = draft.where.trim();
+      existing.getThere = draft.getThere || null;
+      logActivity('cal', `You updated ${title}`);
+      LAYER.tell({ t: `${ME} updated ${title}`, l: whenText(existing.day, existing.start), i: G.av('susan', 56), c: '' });
+    }
+    phone.calendarDay = draft.day;
+    phone.draft = null;
+    phone.sheet = null;
+    return;
+  }
   const event = { id: nextEventId++, title, day: dayOf(draft.day), start: draft.start, end: draft.start + (visit ? 30 : 60), where: visit ? `${draft.who} will video call you` : draft.where.trim(), remind: '1 hour before', repeat: 'Never', by: ME, ...(visit ? { video: draft.who } : {}) };
   if (!visit && draft.where.trim()) event.who = '';
   if (!visit) Object.assign(event, { getThere: draft.getThere || null, appointment: true });
@@ -2530,11 +2719,6 @@ LAYER.act('cp-limit', (rest) => {
 LAYER.act('cp-new-payee', () => {
   const chase = LAYER.need('chaseCoSign');
   if (chase) chase.setAskFirst(!chase.askFirst());
-});
-LAYER.act('cp-benefits-mailed', (id) => {
-  const benefits = LAYER.need('benefits');
-  if (benefits) benefits.markMailed(id);
-  logActivity('coins', 'You mailed a benefits paper');
 });
 LAYER.act('cp-every-time', () => {
   phone.limits.everyTime = !phone.limits.everyTime;
@@ -3042,6 +3226,17 @@ document.addEventListener('input', (event) => {
     const grants = document.querySelector('#gxPhoneScreen .gx-cp-grants');
     if (grants) grants.outerHTML = pairingGrants();
   }
+  if (name === 'homeAddress') {
+    LAYER.home.line = field.value;
+    LAYER.home.street = field.value.split(',')[0].trim();
+  }
+  if (name === 'pwSite' || name === 'pwUser' || name === 'pwSecret') {
+    if (!phone.pwDraft) phone.pwDraft = { site: '', user: '', secret: '' };
+    const map = { pwSite: 'site', pwUser: 'user', pwSecret: 'secret' };
+    phone.pwDraft[map[name]] = field.value;
+    const save = field.closest('.gx-cp-sheet').querySelector('[data-ax="gx-cp-pw-save"]');
+    if (save) save.setAttribute('aria-disabled', String(!(phone.pwDraft.site.trim() && phone.pwDraft.user.trim() && phone.pwDraft.secret.trim())));
+  }
 });
 
 LAYER.rule('*', 'SUSAN’S PHONE: Susan, Margaret’s daughter, has the Companion on her phone. It shows her what needs her, Margaret’s calendar and video calls. When Margaret asks you to get Susan’s help with something, send "ask_susan": {"what": "<a few plain words from Margaret’s side, e.g. paying the Chase bill>"}; that only drafts it. Say exactly what the draft reads back, “Ask Susan for help with <what>? She’ll see it on her phone.”, and nothing reaches Susan until Margaret taps Ask Susan. Never say you have asked Susan, that Susan is coming or that she has seen it. When Susan asks to join or to see the screen without asking, Margaret answers with her own tap on Yes, Allow or Not now; never answer for her.');
@@ -3111,9 +3306,9 @@ LAYER.canned((lower) => {
 });
 
 LAYER.canned((lower) => {
-  const found = /\bset ?up\b.*\b(delivery|groceries|pharmacy|rides?|benefits|video calling|services)\b/.exec(lower);
+  const found = /\bset ?up\b.*\b(delivery|groceries|rides?|video calling|services)\b/.exec(lower);
   if (!found) return null;
-  const id = { groceries: 'delivery', pharmacy: 'delivery', ride: 'rides', 'video calling': 'video' }[found[1]] || found[1];
+  const id = { groceries: 'delivery', ride: 'rides', 'video calling': 'video' }[found[1]] || found[1];
   const service = serviceOf(id);
   if (!service) return null;
   const name = service.short || service.label;
@@ -3165,7 +3360,7 @@ const CONTROLS = [
       postNeed({ kind: 'unknown-payment', title: `Chase ${bill ? bill.bill.amount : '$84.20'} not confirmed`, detail: `Submitted ${tLab(tapped)} · Chase hasn’t confirmed`, note: `Chase hasn’t confirmed it. ${herPossessive()} tablet tells her not to pay again. Check with Chase before anyone pays.`, buttons: [] });
       goTab('home');
     }],
-    ['Missed call from Margaret', () => {
+    ...(CALLING_ON ? [['Missed call from Margaret', () => {
       const api = callingApi();
       goTab('home');
       if (api && callState().setUp && !tabletOffline() && !callState().call) {
@@ -3178,7 +3373,7 @@ const CONTROLS = [
         return;
       }
       missedCallNeed();
-    }],
+    }]] : []),
   ]],
 ];
 

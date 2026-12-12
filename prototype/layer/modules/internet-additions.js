@@ -419,7 +419,6 @@ LAYER.rule('browser', 'If she says something is wrong on Chase’s review page, 
 LAYER.rule('browser', 'When [Screen now] says Susan’s OK is needed, never point at Submit payment: say you are waiting for Susan.');
 LAYER.rule('browser', 'If the payment is already scheduled and she asks to pay again, say “A payment of $84.20 is scheduled for today, confirmation 4F7K-22Q. You don’t need to pay again.” Never call a scheduled payment paid.');
 LAYER.rule('browser', 'This tablet can’t make phone calls. When a website shows a phone number, say the number so she can call from her phone.');
-LAYER.rule('browser', 'Margaret may also open Social Security’s website, ssa.gov, herself from Benefits. There you never type her Social Security number and never submit; she types it and taps Submit application herself.');
 
 const SITE_EVENT_TAG = '[What Margaret just did on the page]';
 const SITE_EVENT = SITE_EVENT_TAG.toLowerCase();

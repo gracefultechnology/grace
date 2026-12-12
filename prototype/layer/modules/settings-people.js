@@ -2,19 +2,23 @@ const { X, esc, axi } = G;
 const PAGE = 'People who help';
 const people = { open: null, asking: null };
 const calling = () => LAYER.need('calling');
+const callingEnabled = () => !!(LAYER.flags && LAYER.flags.videoCalling);
 
-function levelRow(name, level, current) {
-  const chosen = level.id === current.id;
-  return `<div class="a-row gx-people-level-row" role="radio" aria-checked="${chosen}" tabindex="0" data-ax="gx-people-level:${esc(name)}|${level.id}" data-t="level-${level.id}"><div><div class="a-ttl">${esc(level.name)}</div><div class="a-sub">${esc(level.line)}</div></div><span class="gx-people-radio${chosen ? ' gx-people-radio-on' : ''}" aria-hidden="true"></span></div>`;
+function permissionSwitch(name, key, label, sub, on) {
+  return `<div class="a-row gx-people-switch-row" role="switch" aria-checked="${on}" tabindex="0" data-ax="gx-people-perm:${esc(name)}|${key}" data-t="perm-${key}"><div><div class="a-ttl">${esc(label)}</div><div class="a-sub">${esc(sub)}</div></div><span class="a-sw${on ? '' : ' off'}" aria-hidden="true"></span></div>`;
 }
 
 function personPage(name) {
   const api = calling();
-  const current = api.levelOf(name);
+  const canSee = api.canSeeScreen(name);
+  const canControl = api.canControlScreen(name);
   G.hdr(name, { back: [PAGE, 'gx-people-back'] });
+  const controlRow = callingEnabled()
+    ? permissionSwitch(name, 'control', 'Can control my screen', 'Can tap my screen when I allow it. Off by default.', canControl)
+    : '';
   return `<div class="gx-people"><div class="gx-people-head">${api.avatarOf(name, 120)}<div class="a-ttl">${esc(api.relation(name))}<div class="a-sub">Helps from ${name === 'David' ? 'his' : 'her'} phone</div></div></div>
 <div class="a-h2 gx-people-gap">What ${esc(name)} can do</div>
-<div class="gx-people-levels" role="radiogroup" aria-label="What ${esc(name)} can do">${api.levels.map((level) => levelRow(name, level, current)).join('')}</div>
+<div class="gx-people-levels">${permissionSwitch(name, 'see', 'Can see my screen', 'Sees my screen only when I share it. Off by default.', canSee)}${controlRow}</div>
 <div class="a-s gx-people-gap">${esc(api.changedLine(name))}</div>${calendarRow(name)}</div>`;
 }
 
@@ -54,17 +58,20 @@ LAYER.settings(PAGE, {
   render: () => (people.open ? personPage(people.open) : listPage()),
 });
 
-LAYER.settingsAddition('Account', () => {
-  if (!X.me.signed || X.me.step !== 'done') return '';
-  return `<div class="a-row gx-people-photo-row" data-ax="gx-photo-open" data-t="your-photo">${calling().margaretPhoto(64)}<div><div class="a-ttl">Your photo</div><div class="a-sub">Family sees it when your camera is off.</div></div><span class="chev">${axi('chevR', 26, 2.2)}</span></div>`;
-});
+if (callingEnabled()) {
+  LAYER.settingsAddition('Account', () => {
+    if (!X.me.signed || X.me.step !== 'done') return '';
+    return `<div class="a-row gx-people-photo-row" data-ax="gx-photo-open" data-t="your-photo">${calling().margaretPhoto(64)}<div><div class="a-ttl">Your photo</div><div class="a-sub">Family sees it when your camera is off.</div></div><span class="chev">${axi('chevR', 26, 2.2)}</span></div>`;
+  });
+}
 
 LAYER.dialog('raise-level', () => {
   if (!people.asking) return '';
-  const { name, id } = people.asking;
-  const level = calling().levels.find((entry) => entry.id === id);
-  const title = id === 'help' ? `Let ${name} help on your screen?` : `Let ${name} see your screen?`;
-  return `<h2 class="a-h">${esc(title)}</h2><p class="a-b">${esc(level.line)} You can change this any time.</p><div class="a-btns"><button class="a-btn prom" data-ax="gx-people-allow" data-t="allow-level" data-final>Allow</button><button class="a-btn" data-ax="gx-people-not-now">Not now</button></div>`;
+  const { name, key } = people.asking;
+  const isControl = key === 'control';
+  const title = isControl ? `Let ${name} control your screen?` : `Let ${name} see your screen?`;
+  const line = isControl ? `${name} can tap your screen only when you allow it.` : `${name} can see your screen only when you share it.`;
+  return `<h2 class="a-h">${esc(title)}</h2><p class="a-b">${esc(line)} You can change this any time.</p><div class="a-btns"><button class="a-btn prom" data-ax="gx-people-allow" data-t="allow-level" data-final>Allow</button><button class="a-btn" data-ax="gx-people-not-now">Not now</button></div>`;
 });
 
 LAYER.act('people-open', (name) => {
@@ -75,24 +82,33 @@ LAYER.act('people-back', () => {
   people.open = null;
   X._key = null;
 });
-LAYER.act('people-level', (value) => {
-  const [name, id] = value.split('|');
+LAYER.act('people-perm', (value) => {
+  const [name, key] = value.split('|');
   const api = calling();
-  const from = api.levelOf(name);
-  const to = api.levels.find((entry) => entry.id === id);
-  if (!to || to.id === from.id) return;
-  if (to.rank > from.rank) {
-    people.asking = { name, id };
+  if (key === 'control' && !callingEnabled()) return;
+  const isOn = key === 'control' ? api.canControlScreen(name) : api.canSeeScreen(name);
+  if (!isOn) {
+    people.asking = { name, key };
     return;
   }
-  api.setLevel(name, id);
-  LAYER.tell({ i: api.avatarOf(name, 56), c: '', t: to.id === 'call' ? `${name} can now only video call you` : `${name} can now only see your screen` });
+  if (key === 'control') {
+    api.setCanControlScreen(name, false);
+    LAYER.tell({ i: api.avatarOf(name, 56), c: '', t: `${name} can no longer control your screen` });
+  } else {
+    api.setCanSeeScreen(name, false);
+    LAYER.tell({ i: api.avatarOf(name, 56), c: '', t: `${name} can no longer see your screen` });
+  }
 });
 LAYER.act('people-allow', () => {
-  const { name, id } = people.asking;
+  const { name, key } = people.asking;
   people.asking = null;
-  calling().setLevel(name, id);
-  LAYER.tell({ i: calling().avatarOf(name, 56), c: 'ok', t: id === 'help' ? `${name} can help on your screen` : `${name} can see your screen`, l: 'Only when you share it.' });
+  if (key === 'control') {
+    calling().setCanControlScreen(name, true);
+    LAYER.tell({ i: calling().avatarOf(name, 56), c: 'ok', t: `${name} can control your screen`, l: 'Only when you allow it.' });
+  } else {
+    calling().setCanSeeScreen(name, true);
+    LAYER.tell({ i: calling().avatarOf(name, 56), c: 'ok', t: `${name} can see your screen`, l: 'Only when you share it.' });
+  }
 });
 LAYER.act('people-not-now', () => {
   people.asking = null;
@@ -115,11 +131,11 @@ LAYER.apply('people', (value) => {
   X.set.page = PAGE;
   people.open = calling().helpers().includes(name) ? name : null;
   X._key = null;
-  if (people.open) X.guide = { target: `level-${calling().levelOf(name).id}`, kind: 'instruction' };
+  if (people.open) X.guide = { target: 'perm-see', kind: 'instruction' };
   return [people.open ? `Opened ${name}’s page in People who help` : 'Opened People who help'];
 });
 
-LAYER.rule('settings', 'PEOPLE WHO HELP (Settings): Susan and David help from their phones. Each has one level: "Video calls only", "Can see my screen" or "Can help on my screen". To show Margaret someone’s page, put "people":{"open":"Susan"} in your answer; then point at the level she wants with guide target "level-call", "level-see" or "level-help". Only Margaret changes a level, with her own tap, and raising one asks her first. Her calling photo is the "Your photo" row on the Account page (guide target "your-photo").');
+LAYER.rule('settings', 'PEOPLE WHO HELP (Settings): Susan and David help from their phones. Screen viewing ("Can see my screen", target perm-see) and screen control ("Can control my screen", target perm-control, only shown when video calling is enabled) are separate switches, both off by default. To show Margaret someone’s page, put "people":{"open":"Susan"} in your answer. Only Margaret changes a switch, with her own tap, and turning one on asks her first.');
 
 const style = document.createElement('style');
 style.id = 'gx-settings-people';
@@ -131,10 +147,7 @@ style.textContent = `
 .gx-people-head{display:flex;align-items:center;gap:24px}
 .gx-people-levels{display:flex;flex-direction:column;gap:12px}
 .gx-people-levels .a-row+.a-row{margin-top:0}
-.gx-people-level-row{cursor:pointer}
-.gx-people-level-row[aria-checked="true"]{background:var(--gx-background);box-shadow:inset 0 0 0 2.5px var(--gx-primary)}
-.gx-people-radio{margin-left:auto;width:36px;height:36px;flex:none;border-radius:50%;box-shadow:inset 0 0 0 2.5px var(--gx-input)}
-.gx-people-radio-on{box-shadow:inset 0 0 0 11px var(--gx-primary)}
+.gx-people-switch-row{cursor:pointer}
 .gx-people-photo-row{margin-top:22px;cursor:pointer}
 .gx-people-empty{margin-top:4px}
 `;
