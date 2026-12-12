@@ -40,9 +40,9 @@ export type HomeScreenProps = Omit<ComponentProps<"div">, "children"> & {
   email: HomeEmailCardProps;
   /** Page 1 bottom-right: Internet card with browser preview. */
   internet: InternetCardProps;
-  /** Page 2 left: Video calling card showing care circle or active call glance. */
-  videoCalling: HomeServiceCardProps;
-  /** Page 2 right: Reminders card showing today's reminders and medicines. */
+  /** Page 2 left: Video calling card showing care circle or active call glance (omitted when video calling is disabled). */
+  videoCalling?: HomeServiceCardProps;
+  /** Page 2 right: Reminders card showing today's reminders. */
   reminders: HomeServiceCardProps;
   /** Page 3 left: Photos card showing the newest saved photos. */
   photos: FilesCardProps;
@@ -50,10 +50,8 @@ export type HomeScreenProps = Omit<ComponentProps<"div">, "children"> & {
   music: HomeMusicCardProps;
   /** Page 3 bottom-right: Videos card showing newest family clip or shows. */
   videos: HomeServiceCardProps;
-  /** Page 4 top-left: Documents card showing saved scans and PDFs. */
+  /** Page 4 left: Documents card showing saved scans and PDFs. */
   documents: HomeServiceCardProps;
-  /** Page 4 bottom-left: Benefits card showing programs check status. */
-  benefits: HomeServiceCardProps;
   /** Page 4 right: Rides card showing next ride or Where to? glance. */
   rides: HomeServiceCardProps;
   /** Page 5 top-left: Delivery card showing groceries and medicine refills. */
@@ -96,8 +94,7 @@ const slots = {
   photos: { x: PAGE_STEP * 2, top: 0, w: 480, h: 560 },
   music: { x: PAGE_STEP * 2 + 500, top: 0, w: 470, h: 290 },
   videos: { x: PAGE_STEP * 2 + 500, top: 310, w: 470, h: 250 },
-  documents: { x: PAGE_STEP * 3, top: 0, w: 480, h: 290 },
-  benefits: { x: PAGE_STEP * 3, top: 310, w: 480, h: 250 },
+  documents: { x: PAGE_STEP * 3, top: 0, w: 480, h: 560 },
   rides: { x: PAGE_STEP * 3 + 500, top: 0, w: 470, h: 560 },
   delivery: { x: PAGE_STEP * 4, top: 0, w: 480, h: 290 },
   services: { x: PAGE_STEP * 4, top: 310, w: 480, h: 250 },
@@ -110,7 +107,7 @@ const pageSlots: Record<HomePage, readonly Slot[]> = {
   MainCards: ["calendar", "email", "internet"],
   CallsAndReminders: ["videoCalling", "reminders"],
   PhotosAndMusic: ["photos", "music", "videos"],
-  DocumentsAndRides: ["documents", "benefits", "rides"],
+  DocumentsAndRides: ["documents", "rides"],
   DeliveryAndPasswords: ["delivery", "services", "passwords"],
 };
 
@@ -124,7 +121,6 @@ const slotPage: Record<Slot, HomePage> = {
   music: "PhotosAndMusic",
   videos: "PhotosAndMusic",
   documents: "DocumentsAndRides",
-  benefits: "DocumentsAndRides",
   rides: "DocumentsAndRides",
   delivery: "DeliveryAndPasswords",
   services: "DeliveryAndPasswords",
@@ -141,7 +137,6 @@ const allSlots: readonly Slot[] = [
   "music",
   "videos",
   "documents",
-  "benefits",
   "rides",
   "delivery",
   "services",
@@ -272,13 +267,13 @@ function placeCard(key: string, frame: CardFrame, content: ReactNode, { full, re
 }
 
 /**
- * Home: the greeting, the 14 launcher cards across the 5-page drum carousel (`spec/app/shell.md`),
+ * Home: the greeting, the launcher cards across the 5-page drum carousel (`spec/app/shell.md`),
  * the pager, and a banner when there is news. Each page keeps Camilla's 480 / 20 / 470 column rhythm
  * with 52px of the next page peeking on the right:
  * 1. Calendar + Email/Internet (`MainCards`)
- * 2. Video calling + Reminders (`CallsAndReminders`)
+ * 2. Video calling (when enabled) + Reminders (`CallsAndReminders`)
  * 3. Photos + Music/Videos (`PhotosAndMusic`)
- * 4. Documents/Benefits + Rides (`DocumentsAndRides`)
+ * 4. Documents + Rides (`DocumentsAndRides`)
  * 5. Delivery/Services + Passwords (`DeliveryAndPasswords`).
  * @model spec/app/shell.md
  * @design packages/design-system/design.md#glass
@@ -298,7 +293,6 @@ export function HomeScreen({
   music,
   videos,
   documents,
-  benefits,
   rides,
   delivery,
   services,
@@ -419,13 +413,12 @@ export function HomeScreen({
     calendar: useMemo(() => <HomeCalendarCard {...calendar} compact={compact} className={cn("size-full", calendar.className)} />, [calendar, compact]),
     email: useMemo(() => <HomeEmailCard {...email} compact={compact} className={cn("size-full", email.className)} />, [email, compact]),
     internet: useMemo(() => <InternetCard {...internet} compact={compact} className={cn("size-full", internet.className)} />, [internet, compact]),
-    videoCalling: useMemo(() => <HomeServiceCard size="large" {...videoCalling} compact={compact} className={cn("size-full", videoCalling.className)} />, [videoCalling, compact]),
+    videoCalling: useMemo(() => videoCalling && <HomeServiceCard size="large" {...videoCalling} compact={compact} className={cn("size-full", videoCalling.className)} />, [videoCalling, compact]),
     reminders: useMemo(() => <HomeServiceCard size="large" {...reminders} compact={compact} className={cn("size-full", reminders.className)} />, [reminders, compact]),
     photos: useMemo(() => <FilesCard title="Photos" {...photos} compact={compact} className={cn("size-full", photos.className)} />, [photos, compact]),
     music: useMemo(() => <HomeMusicCard {...music} compact={compact} className={cn("size-full", music.className)} />, [music, compact]),
     videos: useMemo(() => <HomeServiceCard size="medium" {...videos} compact={compact} className={cn("size-full", videos.className)} />, [videos, compact]),
-    documents: useMemo(() => <HomeServiceCard size="medium" {...documents} compact={compact} className={cn("size-full", documents.className)} />, [documents, compact]),
-    benefits: useMemo(() => <HomeServiceCard size="medium" {...benefits} compact={compact} className={cn("size-full", benefits.className)} />, [benefits, compact]),
+    documents: useMemo(() => <HomeServiceCard size="large" {...documents} compact={compact} className={cn("size-full", documents.className)} />, [documents, compact]),
     rides: useMemo(() => <HomeServiceCard size="large" {...rides} compact={compact} className={cn("size-full", rides.className)} />, [rides, compact]),
     delivery: useMemo(() => <HomeServiceCard size="medium" {...delivery} compact={compact} className={cn("size-full", delivery.className)} />, [delivery, compact]),
     services: useMemo(() => <HomeServiceCard size="medium" {...services} compact={compact} className={cn("size-full", services.className)} />, [services, compact]),
@@ -439,7 +432,9 @@ export function HomeScreen({
     const pageIndex = pages.indexOf(pageKey);
     const pageCards = pageKey === "DeliveryAndPasswords" && !passwords
       ? pageSlots[pageKey].filter((entry) => entry !== "passwords")
-      : pageSlots[pageKey];
+      : pageKey === "CallsAndReminders" && !videoCalling
+        ? pageSlots[pageKey].filter((entry) => entry !== "videoCalling")
+        : pageSlots[pageKey];
     const order = Math.max(0, pageCards.indexOf(slot));
     const width = (viewWidth - COLUMN_GAP * (pageCards.length - 1)) / pageCards.length;
     return {
@@ -468,13 +463,13 @@ export function HomeScreen({
         {!compact && banner ? <div className="absolute top-4 right-5 left-[614px] z-[310]">{banner}</div> : null}
         {layout !== "greeting" && (
           <div
-            key={passwords ? "cards-with-passwords" : "cards"}
+            key={`cards-${passwords ? "p" : ""}-${videoCalling ? "v" : ""}`}
             ref={settle}
             onTransitionEnd={(event) => {
               if (event.propertyName === "transform" && event.target instanceof HTMLElement && "homeCard" in event.target.dataset) delete event.currentTarget.dataset.turning;
             }}
             className={cn("group/home absolute", full ? "top-40 left-[182px] h-[560px] w-[1042px]" : "top-2 right-0 bottom-0 left-[138px] overflow-x-clip overflow-y-visible")}>
-            {allSlots.map((slot) => (slot === "passwords" && !passwords ? null : placeCard(slot, frameOf(slot), cards[slot], view)))}
+            {allSlots.map((slot) => ((slot === "passwords" && !passwords) || (slot === "videoCalling" && !videoCalling) ? null : placeCard(slot, frameOf(slot), cards[slot], view)))}
           </div>
         )}
         <HomePager data-home-pager page={activeIndex} count={pages.length} compact={compact} arrows={layout !== "greeting"} onPageChange={(i) => { navigateTo(i); }} {...pager} />

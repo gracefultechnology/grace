@@ -1,4 +1,4 @@
-// spec/shared/careCircle.md, "Story: Choose who can call me and see my screen"; spec/app/calendar.md, "Story: Be reminded at the time and say I did it"; spec/concierge/ridePlanning.md, "Story: Book a ride"; spec/concierge/groceryAndErrands.md, "Story: Restock the usual"; spec/concierge/medicationsAndRefills.md, "Story: Refill a medicine with my own tap"; spec/concierge/homeServices.md, "Story: Find and hire help"; spec/app/music.md, "Story: Listen to the radio"; spec/app/videos.md, "Story: Watch what my family sent"
+// spec/shared/careCircle.md, "Story: Choose who can call me, view my screen, and control my screen independently"; spec/app/calendar.md, "Story: Be reminded at the time and say I did it"; spec/concierge/ridePlanning.md, "Story: Book a ride"; spec/concierge/groceryAndErrands.md, "Story: Restock the usual"; spec/concierge/medicationsAndRefills.md, "Story: Refill a medicine with my own tap"; spec/concierge/homeServices.md, "Story: Find and hire help"; spec/app/music.md, "Story: Listen to the radio"; spec/app/videos.md, "Story: Watch what my family sent"
 import {
   groceryInitial,
   homeServicesInitial,
@@ -22,15 +22,13 @@ import type { EnclaveSyncClient } from "../src/enclaveClient.vibe";
 
 export const testRemindersFixture: readonly TabletReminder[] = [
   {
-    id: "rem-morning-pills",
-    planId: "plan-morning-pills",
-    title: "Morning pills",
-    category: "Medicine",
+    id: "rem-morning-stretch",
+    planId: "plan-morning-stretch",
+    title: "Morning walk",
     timeLabel: "8:00 am",
     recurrence: "Daily",
     days: [],
-    medIds: ["lisinopril-10mg"],
-    tellFamily: true,
+    tellFamily: false,
     outcome: "Reminded",
     snoozes: 0,
     snoozedUntilLabel: "",
@@ -41,11 +39,9 @@ export const testRemindersFixture: readonly TabletReminder[] = [
     id: "rem-water",
     planId: "plan-water",
     title: "Glass of water",
-    category: "Water",
     timeLabel: "11:00 am",
     recurrence: "Daily",
     days: [],
-    medIds: [],
     tellFamily: false,
     outcome: "Upcoming",
     snoozes: 0,
@@ -86,9 +82,9 @@ export function testCircleFixture(): CareCircle {
     },
     people: {
       ...careCircleInitial.people,
-      primary: { ...careCircleInitial.people.primary, hasCompanion: true },
-      david: { name: "David", photo: { tag: "NoPhoto" }, hasCompanion: true, access: "SeeScreen", benefitsAccess: false, callsHer: "" },
-      lily: { name: "Lily", photo: { tag: "NoPhoto" }, hasCompanion: true, access: "CallOnly", benefitsAccess: false, callsHer: "" },
+      primary: { ...careCircleInitial.people.primary, hasCompanion: true, canViewScreen: true, canControlScreen: true },
+      david: { name: "David", photo: { tag: "NoPhoto" }, hasCompanion: true, canViewScreen: true, canControlScreen: false, callsHer: "" },
+      lily: { name: "Lily", photo: { tag: "NoPhoto" }, hasCompanion: true, canViewScreen: false, canControlScreen: false, callsHer: "" },
     },
   };
 }

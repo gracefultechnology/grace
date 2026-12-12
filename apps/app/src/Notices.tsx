@@ -145,6 +145,7 @@ function AskWaitingNotice({ ask }: { ask: HerAsk }) {
   const settle = host((h) => h.settleAsk(ask.id));
 
   if (ask.kind === "MissedCall") {
+    if (!care.remote.videoCallingEnabled) return null;
     return (
       <Notice
         icon={<BellIcon className="size-7.5" />}
@@ -218,14 +219,18 @@ function AskWaitingNotice({ ask }: { ask: HerAsk }) {
       icon={<BellIcon className="size-7.5" />}
       title={ask.subject}
       actions={
-        <NoticeButton
-          onClick={() => {
-            void send({ type: "visit", destination: "VideoCalling" });
-            settle();
-          }}
-        >
-          Video call {helperName}
-        </NoticeButton>
+        care.remote.videoCallingEnabled ? (
+          <NoticeButton
+            onClick={() => {
+              void send({ type: "visit", destination: "VideoCalling" });
+              settle();
+            }}
+          >
+            Video call {helperName}
+          </NoticeButton>
+        ) : (
+          <NoticeButton onClick={settle}>OK</NoticeButton>
+        )
       }
       onClose={settle}
     />

@@ -1,4 +1,4 @@
-// spec/shared/calling.md, "Story: Help on the screen during a call"; spec/shared/calling.md, "Story: Stop sharing at once and keep talking"; spec/platform/nonSamdGuardrails.md, "Story: Restrict consumer AI health and wellness outputs to non-diagnostic, non-dosing boundaries"; spec/platform/wellnessAndEnrichment.md, "Story: Offer senior-paced proactive daily check-ins respecting quiet hours, snooze and opt-out"; spec/platform/deviceHardening.md, "Story: Verify platform attestation before issuing mTLS leases and block cleartext traffic"; spec/app/music.md, "Story: Listen to the radio"; spec/app/videos.md, "Story: Watch what my family sent"; spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"; spec/shared/benefits.md, "Story: Find help I may qualify for"; spec/shared/careCircle.md, "Story: Tell Susan something is wrong at home"; spec/concierge/ridePlanning.md, "Story: Book a ride"; spec/concierge/groceryAndErrands.md, "Story: Restock the usual"; spec/concierge/medicationsAndRefills.md, "Story: Refill a medicine with my own tap"; spec/concierge/homeServices.md, "Story: Find and hire help"
+// spec/shared/calling.md, "Story: Help on the screen during a call"; spec/shared/calling.md, "Story: Stop sharing at once and keep talking"; spec/platform/nonSamdGuardrails.md, "Story: Restrict consumer AI health and wellness outputs to non-diagnostic, non-dosing boundaries"; spec/platform/wellnessAndEnrichment.md, "Story: Offer senior-paced proactive daily check-ins respecting quiet hours, snooze and opt-out"; spec/platform/deviceHardening.md, "Story: Verify platform attestation before issuing mTLS leases and block cleartext traffic"; spec/app/music.md, "Story: Listen to the radio"; spec/app/videos.md, "Story: Watch what my family sent"; spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"; spec/shared/careCircle.md, "Story: Tell Susan something is wrong at home"; spec/shared/careCircle.md, "Story: Choose who can call me, view my screen, and control my screen independently"; spec/shared/calling.md, "Story: See video calling on Home"; spec/concierge/ridePlanning.md, "Story: Book a ride"; spec/concierge/groceryAndErrands.md, "Story: Restock the usual"; spec/concierge/medicationsAndRefills.md, "Story: Refill a medicine with my own tap"; spec/concierge/homeServices.md, "Story: Find and hire help"
 import {
   type Category,
   type Deliveries,
@@ -39,23 +39,18 @@ import {
   zoneTwoScrubberLive,
 } from "@repo/platform"
 import {
-  type Access,
+  type ActorRole,
   type AlertConcern,
-  type Benefits,
-  BenefitsService,
+  AuditLogService,
   type Call,
   CallingService,
   type CareCircle,
   CareCircleService,
-  type FactValue,
-  type FieldKey,
   type HazardKind,
   type KillTrigger,
   auditLogLive,
-  benefitsLive,
   callingLive,
   careCircleLive,
-  firstBenefitsCatalog,
   sentBy as sharedSentBy,
 } from "@repo/shared"
 import type { FactProposal } from "../gen/app__memory.effect.vibe"
@@ -64,7 +59,8 @@ import { Machine as SavedDetailsMachine, machine as savedDetailsMachine, type Sa
 import { Machine as VideosMachine, machine as videosMachine, type Show, type Videos } from "../gen/app__videos.effect.vibe"
 import type { ReminderPlugin } from "./accountPlugin.ts"
 import { sentBy } from "./actors.auth.vibe"
-import { benefitsAndMemoryHandlers, circleHandlers, conciergeHandlers, mediaHandlers } from "./care/domains.vibe"
+import { circleHandlers, conciergeHandlers, mediaHandlers, memoryAndReminderHandlers } from "./care/domains.vibe"
+import { createLiveCall, type LiveCall, type LiveCallControl } from "./care/liveCall.ts"
 import {
   type CarePlatformSnapshot,
   type LiveKitConnection,
@@ -76,12 +72,16 @@ import {
 } from "./care/model.vibe"
 import { type ConciergeDispatchContext, tabletConciergeProviders } from "./care/providers.vibe"
 import type { NewReminderInput, TabletReminder } from "./care/reminders.ts"
-import { type RemoteHelpRequest, applyRemoteCallingPayload, remoteHandlers, wireWorkspaceAndKillListeners } from "./care/remote.vibe"
+import { type RemoteHelpRequest, applyRemoteCallingPayload, applyScreenControl, liveCallWanted, remoteHandlers, visibleRemotePointer, wireWorkspaceAndKillListeners } from "./care/remote.vibe"
+import { currentDocument, type RemotePointer } from "./care/screenControl.ts"
 import { wellnessHandlers } from "./care/wellness.vibe"
 import { createEnclaveClient, type EnclaveSyncClient } from "./enclaveClient.vibe"
+import { videoCallingFlag } from "./videoCallingFlag.ts"
 import type { PrivateViewPlugin } from "./surfacePlugin.ts"
 
 export type { CarePlatformSnapshot, RideBookingDraft, RemoteHelpRequest, NewReminderInput, VideoClipInfo }
+export type { LiveCallTile, LiveCallView } from "./care/liveCall.ts"
+export type { RemotePointer } from "./care/screenControl.ts"
 export { isRemoteSessionStoppable, isRemoteStopPillVisible } from "./care/remote.vibe"
 export { primaryHelperNameOf, resolveCircleMemberId }
 
@@ -90,9 +90,10 @@ export type CareBoundary = {
   readonly sessionToken?: string
   readonly householdId?: string
   readonly pollIntervalMs?: number
+  readonly videoCallingEnabled?: boolean
+  readonly liveCall?: LiveCall
   readonly call?: Call
   readonly circle?: CareCircle
-  readonly benefits?: Benefits
   readonly music?: Music
   readonly stationUrls?: Readonly<Record<string, string>>
   readonly videos?: Videos
@@ -130,8 +131,17 @@ export service CarePlatform {
   killRemoteSession(trigger: KillTrigger): CarePlatformSnapshot!!
   completeMorningCheckIn(mood: string): CarePlatformSnapshot!!
   snoozeMorningCheckIn(): CarePlatformSnapshot!!
-  setCircleAccess(memberId: string, level: Access): CarePlatformSnapshot!!
-  setCircleBenefitsAccess(memberId: string, on: boolean): CarePlatformSnapshot!!
+  seniorTouched(): CarePlatformSnapshot!!
+  setCircleScreenView(memberId: string, allowed: boolean): CarePlatformSnapshot!!
+  setCircleScreenControl(memberId: string, allowed: boolean): CarePlatformSnapshot!!
+  inviteCircleMember(memberId: string, name: string, role: ActorRole): CarePlatformSnapshot!!
+  revokeCircleMember(memberId: string): CarePlatformSnapshot!!
+  updateSpendingLimits(req: {
+    readonly ridesCents: number
+    readonly deliveryCents: number
+    readonly servicesCents: number
+    readonly askEveryTime: boolean
+  }): CarePlatformSnapshot!!
   setCirclePhoto(memberId: string, hash: string): CarePlatformSnapshot!!
   answerSeniorPhoto(use: boolean): CarePlatformSnapshot!!
   reportHomeHazard(kind: HazardKind, online: boolean): CarePlatformSnapshot!!
@@ -159,14 +169,6 @@ export service CarePlatform {
   endVideo(): CarePlatformSnapshot!!
   closeVideo(): CarePlatformSnapshot!!
   setVideoCaptions(captions: boolean): CarePlatformSnapshot!!
-  setBenefitFact(key: FieldKey, value: FactValue): CarePlatformSnapshot!!
-  confirmBenefitFact(key: FieldKey): CarePlatformSnapshot!!
-  sayBenefitNotForMe(programId: string): CarePlatformSnapshot!!
-  prepareBenefitCase(caseId: string, programId: string): CarePlatformSnapshot!!
-  openBenefitAgencySite(caseId: string): CarePlatformSnapshot!!
-  recordBenefitTap(caseId: string): CarePlatformSnapshot!!
-  withdrawBenefitCase(caseId: string): CarePlatformSnapshot!!
-  markBenefitAlreadyHas(programId: string): CarePlatformSnapshot!!
   proposeSavedDetail(proposedFact: FactProposal): CarePlatformSnapshot!!
   rememberSavedDetail(factKey: string, version: number): CarePlatformSnapshot!!
   declineSavedDetail(factKey: string, version: number): CarePlatformSnapshot!!
@@ -249,8 +251,10 @@ export service CarePlatform {
 const snapshotKeys = [
   "remote",
   "livekit",
+  "liveCall",
+  "remotePointer",
   "circle",
-  "benefits",
+  "auditLog",
   "music",
   "stationUrls",
   "videos",
@@ -317,7 +321,6 @@ effect function hydrateCareFromEnclave(input: {
   readonly boundary: CareBoundary
   readonly circle: CareCircleService.Shape
   readonly remote: CallingService.Shape
-  readonly benefits: BenefitsService.Shape
   readonly music: MusicMachine.Shape
   readonly videos: VideosMachine.Shape
   readonly deviceHardening: DeviceHardeningService.Shape
@@ -335,7 +338,6 @@ effect function hydrateCareFromEnclave(input: {
     boundary,
     circle,
     remote,
-    benefits,
     music,
     videos,
     deviceHardening,
@@ -372,24 +374,19 @@ effect function hydrateCareFromEnclave(input: {
         circle.invite(id, name, role, sharedSentBy("SeniorOwner")) catch () => undefined
         circle.accept(id, sharedSentBy(role)) catch () => undefined
         if (hasCompanion) circle.pairCompanion(id, sharedSentBy(role)) catch () => undefined
-        if (entry.access === "SeeScreen" || entry.access === "HelpOnScreen") {
-          circle.setAccess(id, entry.access, sharedSentBy("SeniorOwner")) catch () => undefined
+        if (entry.canViewScreen === true || entry.access === "SeeScreen" || entry.access === "HelpOnScreen") {
+          circle.setScreenView(id, true, sharedSentBy("SeniorOwner")) catch () => undefined
+        }
+        if (entry.canControlScreen === true || entry.access === "HelpOnScreen") {
+          circle.setScreenControl(id, true, sharedSentBy("SeniorOwner")) catch () => undefined
         }
       }
     }
     try syncCircleToCalling()
   }
-  const callingPayload = try hydrateRead("calling", enclave.getCalling())
-  try applyRemoteCallingPayload(remote, livekitRef, callingPayload)
-
-  const benefitsPayload = try hydrateRead("benefits", enclave.getBenefits())
-  if (benefitsPayload !== undefined && isObject(benefitsPayload.state) && isObject(benefitsPayload.state.facts)) {
-    const rawFacts = benefitsPayload.state.facts
-    for (const [key, entry] of Object.entries(rawFacts)) {
-      if (isObject(entry) && isObject(entry.value) && typeof entry.value.tag === "string") {
-        benefits.setFact(key as FieldKey, entry.value as FactValue, sharedSentBy("SeniorOnTablet")) catch () => undefined
-      }
-    }
+  if ((try remote.state()).videoCallingEnabled) {
+    const callingPayload = try hydrateRead("calling", enclave.getCalling())
+    try applyRemoteCallingPayload(remote, livekitRef, callingPayload)
   }
 
   try hydrateRead("documents", enclave.getDocuments())
@@ -401,10 +398,6 @@ effect function hydrateCareFromEnclave(input: {
       const hydrated: TabletReminder[] = []
       for (const item of remindersPayload.reminders) {
         if (!isObject(item) || typeof item.id !== "string" || typeof item.title !== "string") continue
-        const rawCategory = typeof item.category === "string" ? item.category : typeof item.kind === "string" ? item.kind : ""
-        const category = rawCategory === "Medicine" || rawCategory === "Water" || rawCategory === "Meal" || rawCategory === "Walk" || rawCategory === "Custom"
-          ? rawCategory
-          : "Custom" as const
         const timeLabel = typeof item.timeLabel === "string" && item.timeLabel !== ""
           ? item.timeLabel
           : typeof item.timeIso === "string" && item.timeIso !== ""
@@ -423,11 +416,11 @@ effect function hydrateCareFromEnclave(input: {
           id: item.id,
           planId: typeof item.planId === "string" ? item.planId : `plan-${item.id}`,
           title: item.title,
-          category,
           timeLabel,
           recurrence: item.recurrence === "OnDays" || item.recurrence === "Once" ? item.recurrence : "Daily",
-          days: Array.isArray(item.days) ? item.days.filter((d): d is number => typeof d === "number") : [],
-          medIds: Array.isArray(item.medIds) ? item.medIds.filter((m): m is string => typeof m === "string") : [],
+          days: Array.isArray(item.days)
+            ? item.days.map((d) => (typeof d === "string" ? Number(d) : d)).filter((d): d is number => typeof d === "number" && Number.isInteger(d) && d >= 0 && d <= 6)
+            : [],
           tellFamily: item.tellFamily === true,
           outcome,
           snoozes: typeof item.snoozes === "number" ? item.snoozes : 0,
@@ -506,7 +499,7 @@ const carePlatformFromServices = (
   effect {
     const remote = try CallingService
     const circle = try CareCircleService
-    const benefits = try BenefitsService
+    const auditLog = try AuditLogService
     const music = try MusicMachine
     const videos = try VideosMachine
     const sharedSavedDetails = try Effect.serviceOption(SavedDetailsMachine)
@@ -536,15 +529,24 @@ const carePlatformFromServices = (
     const enclave = boundary.enclave ?? createEnclaveClient(undefined, undefined, boundary.sessionToken)
     if (boundary.sessionToken !== undefined) enclave.setSessionToken(boundary.sessionToken)
 
-    if (boundary.benefits === undefined) {
-      benefits.loadCatalog(firstBenefitsCatalog, sharedSentBy("BenefitsEnclave")) catch () => undefined
+    const videoCallingEnabled = videoCallingFlag(boundary.videoCallingEnabled)
+    if ((try remote.state()).videoCallingEnabled !== videoCallingEnabled) {
+      remote.send({ type: "syncVideoCallingEnabled", on: videoCallingEnabled }, sharedSentBy("CallServer")) catch () => undefined
     }
+    if ((try circle.state()).videoCallingEnabled !== videoCallingEnabled) {
+      circle.setVideoCallingEnabled(videoCallingEnabled, sharedSentBy("SeniorOwner")) catch () => undefined
+    }
+    const liveCall = boundary.liveCall ?? createLiveCall()
+    const remotePointerRef = try Ref.make<RemotePointer | null>(null)
+    try Effect.addFinalizer(() => sync(() => liveCall.close()))
 
     const read = all({
       remote: remote.state(),
       livekit: Ref.get(livekitRef),
+      liveCall: sync(() => liveCall.view()),
+      remotePointer: Effect.zipWith(remote.state(), Ref.get(remotePointerRef), visibleRemotePointer),
       circle: circle.state(),
-      benefits: benefits.state(),
+      auditLog: auditLog.state(),
       music: music.get(),
       stationUrls: Ref.get(stationUrlsRef),
       videos: videos.get(),
@@ -570,6 +572,8 @@ const carePlatformFromServices = (
 
     effect function refresh(notice?: string | null): CarePlatformSnapshot!! {
       if (notice !== undefined) try Ref.set(lastNotice, notice)
+      const settled: CarePlatformSnapshot = try read
+      try sync(() => liveCall.reconcile(liveCallWanted(settled.remote, settled.livekit)))
       const built: CarePlatformSnapshot = try read
       const previous = try SubscriptionRef.get(stateRef)
       if (snapshotKeys.every((key) => Object.is(previous[key], built[key]))) return previous
@@ -593,7 +597,7 @@ const carePlatformFromServices = (
         return try refresh(ok ? null : refusalNotice)
       })
 
-    const circleDomain = circleHandlers(circle, remote, benefits, homeServices, enclave, run)
+    const circleDomain = circleHandlers(circle, remote, homeServices, auditLog, householdIdRef, enclave, run)
     const pollIntervalMs = boundary.pollIntervalMs ?? 5000
     try wireWorkspaceAndKillListeners(
       remote,
@@ -605,7 +609,24 @@ const carePlatformFromServices = (
       refresh,
       boundary.remoteRequests ?? Stream.empty,
       pollIntervalMs,
+      videoCallingEnabled,
       recordSyncDegraded,
+    )
+    try fork.scoped Stream.runForEach(
+      Stream.callback<void>((queue) => acquireRelease(
+        sync(() => liveCall.subscribe(() => { Queue.offerUnsafe(queue, undefined) })),
+        (stop) => sync(stop),
+      )),
+      () => Effect.asVoid(refresh()),
+    )
+    try fork.scoped Stream.runForEach(
+      Stream.callback<LiveCallControl>((queue) => acquireRelease(
+        sync(() => liveCall.onControl((control) => { Queue.offerUnsafe(queue, control) })),
+        (stop) => sync(stop),
+      )),
+      (control) => gate.withPermits(1)(effect {
+        if (try applyScreenControl(remote, remotePointerRef, control, currentDocument())) try refresh()
+      }),
     )
     try circleDomain.syncCircleToCalling()
     try fork.scoped Stream.runForEach(savedDetails.changes, () => Effect.asVoid(refresh()))
@@ -617,7 +638,6 @@ const carePlatformFromServices = (
           boundary,
           circle,
           remote,
-          benefits,
           music,
           videos,
           deviceHardening,
@@ -641,8 +661,8 @@ const carePlatformFromServices = (
       ...wellnessHandlers(wellness, nonSamd, morningMood, enclave, run),
       ...circleDomain.handlers,
       ...mediaHandlers(music, videos, enclave, run),
-      ...benefitsAndMemoryHandlers(benefits, savedDetails, remindersRef, dueReminderRef, enclave, reminderPlugin, run),
-      ...conciergeHandlers(circle, rides, grocery, medications, homeServices, rideDraftRef, householdIdRef, enclave, dispatchContext, run, recordSyncDegraded),
+      ...memoryAndReminderHandlers(savedDetails, remindersRef, dueReminderRef, enclave, reminderPlugin, run),
+      ...conciergeHandlers(circle, rides, grocery, medications, homeServices, auditLog, rideDraftRef, householdIdRef, enclave, dispatchContext, run, recordSyncDegraded),
     }
   },
 )
@@ -682,7 +702,6 @@ export const carePlatform = (
     Layer.mergeAll(
       callingLive(boundary.call),
       careCircleLive(boundary.circle),
-      benefitsLive(boundary.benefits),
       musicMachine(boundary.music),
       videosMachine(boundary.videos),
       conciergeLayer,

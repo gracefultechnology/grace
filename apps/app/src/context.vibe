@@ -101,7 +101,7 @@ export effect function looker() {
 
 const surfaces: Record<Surface, string> = {
   Home: "Home", Calendar: "Calendar", Email: "Email", Passwords: "Passwords", Browser: "the internet", VideoCalling: "Video calling",
-  Reminders: "Reminders", Photos: "Photos", Documents: "Documents", Music: "Music", Videos: "Videos", Benefits: "Benefits", Rides: "Rides",
+  Reminders: "Reminders", Photos: "Photos", Documents: "Documents", Music: "Music", Videos: "Videos", Rides: "Rides",
   Delivery: "Delivery", Services: "Services", DeviceSettings: "Settings"
 }
 const pages: Record<SettingsPage, string> = {

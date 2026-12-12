@@ -1,13 +1,10 @@
-// spec/app/calendar.md, "Story: Be reminded at the time and say I did it"; spec/concierge/medicationsAndRefills.md, "Story: Keep the list of medicines and look up labels without identity"; spec/concierge/medicationsAndRefills.md, "Story: Refill a medicine with my own tap"; spec/platform/wellnessAndEnrichment.md, "Story: Offer senior-paced proactive daily check-ins respecting quiet hours, snooze and opt-out"
-import type { Medicine } from "@repo/concierge";
-import { Alert, AppWindow, Button, Dialog, DialogActions, DialogContent, DialogTitle, EmptyState, Input, ListRow, PageHeading, PageText, Panel, SettingsSwitchRow, SignalBadge } from "@repo/ui";
-import { AlarmClock, Bell, Check, Pencil, Pill, Plus, Trash2 } from "lucide-react";
+// spec/app/calendar.md, "Story: Be reminded at the time and say I did it"; spec/platform/wellnessAndEnrichment.md, "Story: Offer senior-paced proactive daily check-ins respecting quiet hours, snooze and opt-out"
+import { Alert, AppWindow, Button, Dialog, DialogActions, DialogContent, DialogTitle, EmptyState, Input, PageHeading, PageText, Panel, SettingsSwitchRow, SignalBadge } from "@repo/ui";
+import { AlarmClock, Bell, Check, Pencil, Plus, Trash2 } from "lucide-react";
 import { type ComponentProps, useState } from "react";
-import type { ReminderCategory } from "../gen/app__calendar.ts";
 import { primaryHelperNameOf } from "./carePlatform.vibe";
 import {
   reminderCanSnooze,
-  reminderCategoryLabel,
   reminderOffersDone,
   reminderOffersNotToday,
   reminderRecurrenceLabel,
@@ -21,7 +18,6 @@ import { useCarePlatform, useCarePlatformActions } from "./useApp.ts";
 
 type Covered = Pick<ComponentProps<"div">, "inert" | "aria-hidden">;
 
-const categories: readonly ReminderCategory[] = ["Medicine", "Water", "Meal", "Walk", "Custom"];
 const recurrences: readonly { readonly value: ReminderRecurrence; readonly label: string }[] = [
   { value: "Daily", label: "Every day" },
   { value: "OnDays", label: "Some days" },
@@ -40,31 +36,23 @@ const moodOptions = ["Feeling Well", "A Little Tired", "Need Check-In"] as const
 
 function ReminderForm({
   initial,
-  medicines,
   helperName,
   submitLabel,
   onSubmit,
 }: {
   initial?: TabletReminder;
-  medicines: readonly Medicine[];
   helperName: string;
   submitLabel: string;
   onSubmit: (input: NewReminderInput) => void;
 }) {
   const [title, setTitle] = useState(initial?.title ?? "");
-  const [category, setCategory] = useState<ReminderCategory>(initial?.category ?? "Medicine");
   const [timeLabel, setTimeLabel] = useState(initial?.timeLabel ?? "9:00 am");
   const [recurrence, setRecurrence] = useState<ReminderRecurrence>(initial?.recurrence ?? "Daily");
   const [days, setDays] = useState<readonly number[]>(initial?.days.length ? initial.days : [1, 3, 5]);
-  const [medIds, setMedIds] = useState<readonly string[]>(initial?.medIds ?? []);
-  const [tellFamily, setTellFamily] = useState(initial?.tellFamily ?? true);
+  const [tellFamily, setTellFamily] = useState(initial?.tellFamily ?? false);
 
   const toggleDay = (day: number) => {
     setDays((prev) => (prev.includes(day) ? prev.filter((d) => d !== day) : [...prev, day].sort((a, b) => a - b)));
-  };
-
-  const toggleMed = (medId: string) => {
-    setMedIds((prev) => (prev.includes(medId) ? prev.filter((id) => id !== medId) : [...prev, medId]));
   };
 
   return (
@@ -73,59 +61,11 @@ function ReminderForm({
         <label htmlFor="reminder-title" className="text-body-lg font-bold text-foreground">What</label>
         <Input
           id="reminder-title"
-          placeholder="For example: Take evening pills"
+          placeholder="For example: Water the plants"
           value={title}
           onChange={(event) => setTitle(event.currentTarget.value)}
         />
       </div>
-
-      <div className="flex flex-col gap-2">
-        <span className="text-body-lg font-bold text-foreground">Kind</span>
-        <div className="flex flex-wrap gap-2.5" role="radiogroup" aria-label="Kind of reminder">
-          {categories.map((cat) => {
-            const selected = category === cat;
-            return (
-              <Button
-                key={cat}
-                role="radio"
-                aria-checked={selected}
-                variant="tinted"
-                size="pill"
-                className={selected ? "ring-2 ring-primary" : undefined}
-                onClick={() => {
-                  setCategory(cat);
-                  if (!initial) setTellFamily(cat === "Medicine");
-                }}
-              >
-                {reminderCategoryLabel(cat)}
-              </Button>
-            );
-          })}
-        </div>
-      </div>
-
-      {category === "Medicine" && medicines.length > 0 ? (
-        <div className="flex flex-col gap-2">
-          <span className="text-body-lg font-bold text-foreground">Which medicines</span>
-          <div className="flex flex-wrap gap-2.5" role="group" aria-label="Medicines for this reminder">
-            {medicines.map((med) => {
-              const selected = medIds.includes(med.medId);
-              return (
-                <Button
-                  key={med.medId}
-                  aria-pressed={selected}
-                  variant="tinted"
-                  size="pill"
-                  className={selected ? "ring-2 ring-primary" : undefined}
-                  onClick={() => toggleMed(med.medId)}
-                >
-                  {med.name}
-                </Button>
-              );
-            })}
-          </div>
-        </div>
-      ) : null}
 
       <div className="flex flex-col gap-2">
         <label htmlFor="reminder-time" className="text-body-lg font-bold text-foreground">Time</label>
@@ -192,11 +132,9 @@ function ReminderForm({
           onClick={() => {
             onSubmit({
               title: title.trim(),
-              category,
               timeLabel: timeLabel.trim() || "9:00 am",
               recurrence,
               days: recurrence === "OnDays" ? days : [],
-              medIds: category === "Medicine" ? medIds : [],
               tellFamily,
             });
           }}
@@ -211,13 +149,11 @@ function ReminderForm({
 
 function NewReminderView({
   cover,
-  medicines,
   helperName,
   onBack,
   onClose,
 }: {
   cover: Covered;
-  medicines: readonly Medicine[];
   helperName: string;
   onBack: () => void;
   onClose: () => void;
@@ -227,7 +163,6 @@ function NewReminderView({
   return (
     <AppWindow {...cover} title="New reminder" backLabel="Reminders" closeLabel="Close Reminders" onBack={onBack} onClose={onClose}>
       <ReminderForm
-        medicines={medicines}
         helperName={helperName}
         submitLabel="Save reminder"
         onSubmit={(input) => {
@@ -242,7 +177,6 @@ function NewReminderView({
 function ReminderDetailView({
   cover,
   reminder,
-  medicines,
   helperName,
   onBack,
   onClose,
@@ -250,7 +184,6 @@ function ReminderDetailView({
 }: {
   cover: Covered;
   reminder: TabletReminder;
-  medicines: readonly Medicine[];
   helperName: string;
   onBack: () => void;
   onClose: () => void;
@@ -265,7 +198,6 @@ function ReminderDetailView({
       <AppWindow {...cover} title="Edit reminder" backLabel={reminder.title} closeLabel="Close Reminders" onBack={() => setEditing(false)} onClose={onClose}>
         <ReminderForm
           initial={reminder}
-          medicines={medicines}
           helperName={helperName}
           submitLabel="Save changes"
           onSubmit={(input) => {
@@ -277,16 +209,12 @@ function ReminderDetailView({
     );
   }
 
-  const linkedMedNames = reminder.medIds
-    .map((id) => medicines.find((m) => m.medId === id)?.name)
-    .filter((name): name is string => Boolean(name));
-
   return (
     <AppWindow {...cover} title={reminder.title} backLabel="Reminders" closeLabel="Close Reminders" onBack={onBack} onClose={onClose}>
       <div className="flex max-w-[780px] flex-col gap-5 pb-6">
         <Panel className="flex flex-col gap-3">
           <div className="flex items-center justify-between gap-3">
-            <PageHeading level="section">{reminderCategoryLabel(reminder.category)}</PageHeading>
+            <PageHeading level="section">Reminder</PageHeading>
             <SignalBadge
               tone={reminder.outcome === "Done" ? "ok" : reminder.outcome === "Reminded" ? "signal" : "neutral"}
               size="sm"
@@ -295,7 +223,6 @@ function ReminderDetailView({
             </SignalBadge>
           </div>
           <PageText>{reminderRecurrenceLabel(reminder)}</PageText>
-          {linkedMedNames.length > 0 ? <PageText tone="secondary">Medicines: {linkedMedNames.join(", ")}</PageText> : null}
           <PageText tone="secondary">Grace says it out loud</PageText>
           {reminder.tellFamily ? <PageText tone="secondary">{helperName} hears if it’s not done</PageText> : null}
         </Panel>
@@ -371,13 +298,10 @@ export function Reminders({ onClose, ...cover }: Covered & { onClose: () => void
   const [adding, setAdding] = useState(false);
   const [deletedReminder, setDeletedReminder] = useState<TabletReminder | null>(null);
 
-  const medicines = snapshot.medicines.meds;
-
   if (adding) {
     return (
       <NewReminderView
         cover={cover}
-        medicines={medicines}
         helperName={helperName}
         onBack={() => setAdding(false)}
         onClose={onClose}
@@ -391,7 +315,6 @@ export function Reminders({ onClose, ...cover }: Covered & { onClose: () => void
       <ReminderDetailView
         cover={cover}
         reminder={selected}
-        medicines={medicines}
         helperName={helperName}
         onBack={() => setSelectedId(null)}
         onClose={onClose}
@@ -436,7 +359,7 @@ export function Reminders({ onClose, ...cover }: Covered & { onClose: () => void
                     >
                       <span className="block text-lead leading-[30px] font-bold text-chrome">{reminder.title}</span>
                       <span className="mt-0.5 block text-body leading-[26px] font-medium text-muted-foreground">
-                        {reminderCategoryLabel(reminder.category)} · {reminderTabletStatus(reminder, helperName)}
+                        {reminderRecurrenceLabel(reminder)} · {reminderTabletStatus(reminder, helperName)}
                       </span>
                     </button>
                     <div className="flex flex-none items-center gap-2">
@@ -456,54 +379,6 @@ export function Reminders({ onClose, ...cover }: Covered & { onClose: () => void
                     </div>
                   </div>
                 ))}
-              </div>
-            )}
-          </section>
-
-          <section aria-label="Medicines" className="flex flex-col gap-3">
-            <PageHeading level="title">Medicines</PageHeading>
-            {medicines.length === 0 ? (
-              <EmptyState title="No medicines listed" />
-            ) : (
-              <div className="flex flex-col gap-2.5">
-                {medicines.map((med) => {
-                  const low = med.daysSupplyRemaining <= 7;
-                  const ready = med.refillStatus === "RefillReady";
-                  const requested = med.refillStatus === "RefillRequested" || med.refillStatus === "RefillHumanEscalated";
-                  return (
-                    <ListRow
-                      key={med.medId}
-                      leading={<Pill size={24} strokeWidth={2} className="text-primary" aria-hidden />}
-                      title={med.name}
-                      subtitle={`${med.daysSupplyRemaining} days left · ${med.refillsRemaining} refills remaining`}
-                      trailing={
-                        <div className="flex items-center gap-2">
-                          {ready ? (
-                            <Button variant="tinted" size="pill" onClick={() => void run((care) => care.completeMedicationRefill(med.medId))}>
-                              It came
-                            </Button>
-                          ) : requested ? (
-                            <SignalBadge tone="info" size="sm">Refill requested</SignalBadge>
-                          ) : (
-                            <>
-                              {low ? <SignalBadge tone="warn" size="sm">Low supply</SignalBadge> : null}
-                              <Button
-                                variant="tinted"
-                                size="pill"
-                                onClick={() => void run((care) => care.requestMedicationRefill(
-                                  med.medId,
-                                  snapshot.medicines.pharmacyDelivers && !med.isControlledSubstance ? "Delivery" : "Pickup",
-                                ))}
-                              >
-                                Refill
-                              </Button>
-                            </>
-                          )}
-                        </div>
-                      }
-                    />
-                  );
-                })}
               </div>
             )}
           </section>

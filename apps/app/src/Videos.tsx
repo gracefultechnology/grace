@@ -79,7 +79,7 @@ export function Videos({ onClose, ...cover }: Covered & { onClose: () => void })
     const resolvedSenderId = currentClip
       ? (resolveCircleMemberId(circle, currentClip.senderId) ?? resolveCircleMemberId(circle, currentClip.sender) ?? (currentClip.senderId || undefined))
       : undefined;
-    const canCallSender = resolvedSenderId !== undefined && remote.callable.includes(resolvedSenderId);
+    const canCallSender = remote.videoCallingEnabled && resolvedSenderId !== undefined && remote.callable.includes(resolvedSenderId);
     const src = currentClip?.url ?? (currentClip ? clipStreamUrl(videos.current) : showStreamUrl(videos.current));
     return (
       <AppWindow

@@ -1310,8 +1310,8 @@ describe("Grace story-driven QA coverage", () => {
             enclaveRoutes.add(`${(entry[1] ?? "").toUpperCase()} ${entry[2] ?? ""}`)
           }
           const drifted = APP_ENCLAVE_ENDPOINTS.filter((ep) => !enclaveRoutes.has(`${ep.method} ${ep.path}`))
-          assert.equal(APP_ENCLAVE_ENDPOINTS.length, 35)
-          assert.equal(enclaveRoutes.size, 59)
+          assert.equal(APP_ENCLAVE_ENDPOINTS.length, 33)
+          assert.equal(enclaveRoutes.size, 57)
           assert.deepStrictEqual(drifted, [])
         })
       }
@@ -1402,7 +1402,7 @@ describe("Grace story-driven QA coverage", () => {
     provide application(undefined) {
       const care = try CarePlatform
       const daySpan = startDay(5000)
-      try care.addTabletReminder({ title: "Cardiology checkup", category: "Custom", timeLabel: "2:00 PM", recurrence: "Once", tellFamily: false })
+      try care.addTabletReminder({ title: "Cardiology checkup", timeLabel: "2:00 PM", recurrence: "Once", tellFamily: false })
       const snap = try care.snapshot()
       const hasAdded = snap.reminders.some((r) => r.title === "Cardiology checkup")
       try Effect.try(() => {
@@ -1511,7 +1511,7 @@ describe("Grace story-driven QA coverage", () => {
   })
 
   // spec/app/handoffs.md, "Story: Keep my private screens to myself while I share my screen"
-  it.effect("CarePlatform and handoffs protect Passwords, Documents, Benefits, and AccessSettings surfaces during screen help", () => effect {
+  it.effect("CarePlatform and handoffs protect Passwords, Documents, and AccessSettings surfaces during screen help", () => effect {
     provide application(undefined) {
       const desk = try Workspace.Machine
       const care = try CarePlatform

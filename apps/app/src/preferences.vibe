@@ -24,15 +24,18 @@ effect function record(port: PreferenceRecords) {
   return try Schema.decodeUnknownEffect(StoredOptions)(raw)
 }
 
-export const preferenceWorkspace = (port: PreferenceRecords | undefined) => port === undefined ? machine() : Layer.unwrap(effect {
-  const start = effect {
-    const { value } = try record(port)
-    if (!value) return initial
-    const saved: ValidSettings = try Schema.decodeUnknownEffect(Options)(value)
-    return { ...initial, preferences: restart({ ...initial.preferences, durable: saved }, "PreferenceStore") }
-  } catch () => initial
-  return machine(start)
-})
+export const preferenceWorkspace = (port: PreferenceRecords | undefined, videoCallingEnabled = false) => {
+  const flagged: Workspace = { ...initial, device: { ...initial.device, videoCallingEnabled } }
+  return port === undefined ? machine(flagged) : Layer.unwrap(effect {
+    const start = effect {
+      const { value } = try record(port)
+      if (!value) return flagged
+      const saved: ValidSettings = try Schema.decodeUnknownEffect(Options)(value)
+      return { ...flagged, preferences: restart({ ...flagged.preferences, durable: saved }, "PreferenceStore") }
+    } catch () => flagged
+    return machine(start)
+  })
+}
 
 function speakSample(rate: number, volume: number, name?: string) {
   const host = webView.window

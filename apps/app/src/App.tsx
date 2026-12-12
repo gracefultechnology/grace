@@ -29,7 +29,6 @@ import { Grace } from "./Grace.tsx";
 import { ActiveHazardSheet } from "./HazardSheet.tsx";
 import {
   activeCallNameOf,
-  buildBenefitsCard,
   buildDeliveryCard,
   buildDocumentsCard,
   buildMusicCard,
@@ -109,7 +108,6 @@ const LazyVideoCalling = lazy(() => import("./VideoCalling.tsx").then((module) =
 const LazyReminders = lazy(() => import("./Reminders.tsx").then((module) => ({ default: module.Reminders })));
 const LazyMusic = lazy(() => import("./Music.tsx").then((module) => ({ default: module.Music })));
 const LazyVideos = lazy(() => import("./Videos.tsx").then((module) => ({ default: module.Videos })));
-const LazyBenefits = lazy(() => import("./Benefits.tsx").then((module) => ({ default: module.Benefits })));
 const LazyRides = lazy(() => import("./Rides.tsx").then((module) => ({ default: module.Rides })));
 const LazyDelivery = lazy(() => import("./Delivery.tsx").then((module) => ({ default: module.Delivery })));
 const LazyServices = lazy(() => import("./Services.tsx").then((module) => ({ default: module.Services })));
@@ -159,7 +157,6 @@ const visitPhotos: WorkspaceEvent = { type: "visit", destination: "Photos" };
 const visitDocuments: WorkspaceEvent = { type: "visit", destination: "Documents" };
 const visitMusic: WorkspaceEvent = { type: "visit", destination: "Music" };
 const visitVideos: WorkspaceEvent = { type: "visit", destination: "Videos" };
-const visitBenefits: WorkspaceEvent = { type: "visit", destination: "Benefits" };
 const visitRides: WorkspaceEvent = { type: "visit", destination: "Rides" };
 const visitDelivery: WorkspaceEvent = { type: "visit", destination: "Delivery" };
 const visitServices: WorkspaceEvent = { type: "visit", destination: "Services" };
@@ -315,7 +312,7 @@ const selectCanVisitHome = (w: Workspace | undefined) =>
   w !== undefined && enabled(w, visitHome, "Person");
 
 const selectRailCallLive = (snapshot: CarePlatformSnapshot) =>
-  snapshot.remote.phase === "Live" ? activeCallNameOf(snapshot) : null;
+  snapshot.remote.videoCallingEnabled && snapshot.remote.phase === "Live" ? activeCallNameOf(snapshot) : null;
 
 function VolumePopover({ anchor }: { anchor: number }) {
   const volume = useWorkspaceSelector(selectPreferencesSession);
@@ -570,7 +567,6 @@ const selectHomeSlice = (workspace: Workspace | undefined) => {
     canDocuments: enabled(workspace, visitDocuments, "Person"),
     canMusic: enabled(workspace, visitMusic, "Person"),
     canVideos: enabled(workspace, visitVideos, "Person"),
-    canBenefits: enabled(workspace, visitBenefits, "Person"),
     canRides: enabled(workspace, visitRides, "Person"),
     canDelivery: enabled(workspace, visitDelivery, "Person"),
     canServices: enabled(workspace, visitServices, "Person"),
@@ -616,7 +612,6 @@ type HomeVisitProps = {
   readonly documents: { readonly disabled: boolean; readonly onClick: () => void };
   readonly music: { readonly disabled: boolean; readonly onClick: () => void };
   readonly videos: { readonly disabled: boolean; readonly onClick: () => void };
-  readonly benefits: { readonly disabled: boolean; readonly onClick: () => void };
   readonly rides: { readonly disabled: boolean; readonly onClick: () => void };
   readonly delivery: { readonly disabled: boolean; readonly onClick: () => void };
   readonly services: { readonly disabled: boolean; readonly onClick: () => void };
@@ -649,7 +644,6 @@ function HomeScreenConnected({
   music,
   videos,
   documents,
-  benefits,
   rides,
   delivery,
   services,
@@ -683,7 +677,6 @@ function HomeScreenConnected({
   music: HomeScreenProps["music"];
   videos: HomeScreenProps["videos"];
   documents: HomeScreenProps["documents"];
-  benefits: HomeScreenProps["benefits"];
   rides: HomeScreenProps["rides"];
   delivery: HomeScreenProps["delivery"];
   services: HomeScreenProps["services"];
@@ -744,7 +737,6 @@ function HomeScreenConnected({
       music={music}
       videos={videos}
       documents={documents}
-      benefits={benefits}
       rides={rides}
       delivery={delivery}
       services={services}
@@ -802,7 +794,6 @@ function HomeSurface({ top, bottom, docked, keyboard, covered }: { top: number; 
   const canDocuments = slice?.canDocuments ?? false;
   const canMusic = slice?.canMusic ?? false;
   const canVideos = slice?.canVideos ?? false;
-  const canBenefits = slice?.canBenefits ?? false;
   const canRides = slice?.canRides ?? false;
   const canDelivery = slice?.canDelivery ?? false;
   const canServices = slice?.canServices ?? false;
@@ -817,12 +808,11 @@ function HomeSurface({ top, bottom, docked, keyboard, covered }: { top: number; 
     documents: { disabled: !canDocuments, onClick: openSurface("Documents") },
     music: { disabled: !canMusic, onClick: openSurface("Music") },
     videos: { disabled: !canVideos, onClick: openSurface("Videos") },
-    benefits: { disabled: !canBenefits, onClick: openSurface("Benefits") },
     rides: { disabled: !canRides, onClick: openSurface("Rides") },
     delivery: { disabled: !canDelivery, onClick: openSurface("Delivery") },
     services: { disabled: !canServices, onClick: openSurface("Services") },
     passwords: { disabled: !canPasswords, onClick: openSurface("Passwords") },
-  }), [canCalendar, canEmail, canBrowser, canVideoCalling, canReminders, canPhotos, canDocuments, canMusic, canVideos, canBenefits, canRides, canDelivery, canServices, canPasswords, openSurface]);
+  }), [canCalendar, canEmail, canBrowser, canVideoCalling, canReminders, canPhotos, canDocuments, canMusic, canVideos, canRides, canDelivery, canServices, canPasswords, openSurface]);
 
   const connectivity = slice?.connectivity ?? "Offline";
   const online = slice?.online ?? false;
@@ -843,12 +833,14 @@ function HomeSurface({ top, bottom, docked, keyboard, covered }: { top: number; 
     ...visitProps.photos,
   }), [photos, hasFiles, visitProps.photos]);
 
-  const videoCallingProps = useMemo(() => buildVideoCallingCard(care, online, visitProps.videoCalling), [care, online, visitProps.videoCalling]);
+  const videoCallingProps = useMemo(
+    () => (care.remote.videoCallingEnabled ? buildVideoCallingCard(care, online, visitProps.videoCalling) : undefined),
+    [care, online, visitProps.videoCalling],
+  );
   const remindersProps = useMemo(() => buildRemindersCard(care, visitProps.reminders), [care, visitProps.reminders]);
   const musicProps = useMemo(() => buildMusicCard(care, online, visitProps.music, toggleHomeMusic), [care, online, visitProps.music, toggleHomeMusic]);
   const videosProps = useMemo(() => buildVideosCard(care, online, visitProps.videos), [care, online, visitProps.videos]);
   const documentsProps = useMemo(() => buildDocumentsCard(files, visitProps.documents), [files, visitProps.documents]);
-  const benefitsProps = useMemo(() => buildBenefitsCard(care, online, visitProps.benefits), [care, online, visitProps.benefits]);
   const ridesProps = useMemo(() => buildRidesCard(care, online, visitProps.rides), [care, online, visitProps.rides]);
   const deliveryProps = useMemo(() => buildDeliveryCard(care, online, visitProps.delivery), [care, online, visitProps.delivery]);
   const servicesProps = useMemo(() => buildServicesCard(care, online, visitProps.services), [care, online, visitProps.services]);
@@ -895,7 +887,6 @@ function HomeSurface({ top, bottom, docked, keyboard, covered }: { top: number; 
             music={musicProps}
             videos={videosProps}
             documents={documentsProps}
-            benefits={benefitsProps}
             rides={ridesProps}
             delivery={deliveryProps}
             services={servicesProps}
@@ -958,20 +949,23 @@ function FilesSurface({ mode, covered }: { mode: "photos" | "documents"; covered
 
 function RoutedSurface({ surface, covered }: { surface: Exclude<Surface, "Home" | "Browser" | "Calendar" | "Email" | "DeviceSettings" | "Passwords" | "Photos" | "Documents">; covered: boolean }) {
   const onClose = useCloseToHome();
+  const videoCallingEnabled = useCarePlatformSelector(selectVideoCallingEnabled);
   const cover = under(covered);
   switch (surface) {
-    case "VideoCalling": return <LazyVideoCalling {...cover} onClose={onClose} />;
+    case "VideoCalling": return videoCallingEnabled ? <LazyVideoCalling {...cover} onClose={onClose} /> : null;
     case "Reminders": return <LazyReminders {...cover} onClose={onClose} />;
     case "Music": return <LazyMusic {...cover} onClose={onClose} />;
     case "Videos": return <LazyVideos {...cover} onClose={onClose} />;
-    case "Benefits": return <LazyBenefits {...cover} onClose={onClose} />;
     case "Rides": return <LazyRides {...cover} onClose={onClose} />;
     case "Delivery": return <LazyDelivery {...cover} onClose={onClose} />;
     case "Services": return <LazyServices {...cover} onClose={onClose} />;
   }
 }
 
+const selectVideoCallingEnabled = (snapshot: CarePlatformSnapshot) => snapshot.remote.videoCallingEnabled;
+
 const selectRemoteStopSlice = (snapshot: CarePlatformSnapshot) => ({
+  videoCallingEnabled: snapshot.remote.videoCallingEnabled,
   phase: snapshot.remote.sharePhase,
   countdownRemainingSec: snapshot.remote.countdownLeft,
 });
@@ -979,7 +973,7 @@ const selectRemoteStopSlice = (snapshot: CarePlatformSnapshot) => ({
 function RemoteStopSafeZone({ top }: { top: number }) {
   const slice = useCarePlatformSelector(selectRemoteStopSlice, shallowEqual);
   const { run } = useCarePlatformActions();
-  if (!isRemoteStopPillVisible(slice.phase)) return null;
+  if (!slice.videoCallingEnabled || !isRemoteStopPillVisible(slice.phase)) return null;
   return (
     <OverPage className="fixed left-1/2 z-50 -translate-x-1/2" style={{ top }}>
       <StopSafeZonePill
@@ -991,7 +985,35 @@ function RemoteStopSafeZone({ top }: { top: number }) {
   );
 }
 
+const selectRemotePointerSlice = (snapshot: CarePlatformSnapshot) => ({
+  videoCallingEnabled: snapshot.remote.videoCallingEnabled,
+  pointer: snapshot.remotePointer,
+  whoName: snapshot.remotePointer
+    ? (snapshot.circle.people[snapshot.remotePointer.who]?.name || snapshot.remotePointer.who)
+    : "",
+});
+
+function RemotePointerOverlay() {
+  const slice = useCarePlatformSelector(selectRemotePointerSlice, shallowEqual);
+  if (!slice.videoCallingEnabled || slice.pointer === null) return null;
+  return (
+    <div
+      role="status"
+      aria-label={`${slice.whoName} is pointing here`}
+      data-remote-pointer={slice.pointer.who}
+      className="pointer-events-none fixed z-[48] -translate-x-1/2 -translate-y-1/2"
+      style={{ left: `${slice.pointer.x}%`, top: `${slice.pointer.y}%` }}
+    >
+      <div className="flex items-center gap-2 rounded-full border-2 border-primary bg-card/95 px-3 py-1.5 text-caption font-bold text-foreground shadow-tile">
+        <span className="size-3 rounded-full bg-primary" aria-hidden />
+        <span>{slice.whoName}</span>
+      </div>
+    </div>
+  );
+}
+
 const selectRemoteApprovalSlice = (snapshot: CarePlatformSnapshot) => ({
+  videoCallingEnabled: snapshot.remote.videoCallingEnabled,
   phase: snapshot.remote.sharePhase,
   requester: snapshot.remote.shareAskedBy,
   helperName: primaryHelperNameOf(snapshot.circle),
@@ -1003,7 +1025,7 @@ const selectRemoteApprovalSlice = (snapshot: CarePlatformSnapshot) => ({
 function RemoteApprovalOverlay() {
   const slice = useCarePlatformSelector(selectRemoteApprovalSlice, shallowEqual);
   const { run } = useCarePlatformActions();
-  const open = slice.phase === "ShareAsked";
+  const open = slice.videoCallingEnabled && slice.phase === "ShareAsked";
   const requesterLabel = slice.requesterName !== "" ? slice.requesterName : slice.helperName;
   return (
     <Dialog open={open} onOpenChange={(next) => { if (!next) void run((care) => care.declineRemoteHelp()); }}>
@@ -1122,7 +1144,7 @@ function ActiveSurface({ surface, top, bottom, docked, keyboard, covered, sleepi
       {surface === "Passwords" && <OverPage className={cn(lifted, besideRail, "z-[2]")} style={boxStyle}><PasswordsSurface covered={covered} /></OverPage>}
       {surface === "Photos" && <OverPage className={cn(lifted, besideRail, "z-[2]")} style={boxStyle}><FilesSurface mode="photos" covered={covered} /></OverPage>}
       {surface === "Documents" && <OverPage className={cn(lifted, besideRail, "z-[2]")} style={boxStyle}><FilesSurface mode="documents" covered={covered} /></OverPage>}
-      {(surface === "VideoCalling" || surface === "Reminders" || surface === "Music" || surface === "Videos" || surface === "Benefits" || surface === "Rides" || surface === "Delivery" || surface === "Services") && (
+      {(surface === "VideoCalling" || surface === "Reminders" || surface === "Music" || surface === "Videos" || surface === "Rides" || surface === "Delivery" || surface === "Services") && (
         <OverPage className={cn(lifted, besideRail, "z-[2]")} style={boxStyle}>
           <Suspense fallback={surfaceFallback}>
             <RoutedSurface surface={surface} covered={covered} />
@@ -1182,12 +1204,14 @@ const selectScreenSlice = (workspace: Workspace | undefined) => {
   };
 };
 
-const selectRemoteApprovalOpen = (snapshot: CarePlatformSnapshot) => snapshot.remote.sharePhase === "ShareAsked";
+const selectRemoteApprovalOpen = (snapshot: CarePlatformSnapshot) =>
+  snapshot.remote.videoCallingEnabled && snapshot.remote.sharePhase === "ShareAsked";
 
 // spec/app/deviceKeys.md, "Back closes the nearest open thing first and leaves only from a resting Home"; spec/app/deviceKeys.md, "After launcher Home only Grace's own window is left for Back"; spec/app/assistant.md, "Story: Keep control of one task across windows and pauses"
 function Screen() {
   const runtime = useRuntime();
   const slice = useWorkspaceSelector(selectScreenSlice, sameOptionalSlice);
+  const videoCallingEnabled = useCarePlatformSelector(selectVideoCallingEnabled);
   const remoteApprovalOpen = useCarePlatformSelector(selectRemoteApprovalOpen);
   const top = 6;
   const keyboard = useKeyboardHeight();
@@ -1286,7 +1310,19 @@ function Screen() {
 
   return (
     <TextScaleBridge>
-      <div ref={bindKeys} data-benchmark-observable={slice.benchmarkObservable} className="fixed inset-0 overflow-clip font-sans text-foreground select-none">
+      <div
+        ref={bindKeys}
+        data-benchmark-observable={slice.benchmarkObservable}
+        className="fixed inset-0 overflow-clip font-sans text-foreground select-none"
+        onPointerDownCapture={(event) => {
+          if (!event.isTrusted || !videoCallingEnabled) return;
+          const actions = carePlatformActionsFor(runtime);
+          const remote = actions.current().remote;
+          if (remote.sharePhase === "Sharing" && remote.controller !== "senior") {
+            void actions.run((service) => service.seniorTouched());
+          }
+        }}
+      >
         <NoticeLayerContext value={noticeLayer}><PortalContainerProvider container={portalContainer}>
           <div className="contents" {...under(slice.sleeping || remoteApprovalOpen)}>
             <PageBackdrop className="absolute inset-0 bg-gradient-frame-soft" />
@@ -1303,12 +1339,13 @@ function Screen() {
           <div className="contents" {...under(remoteApprovalOpen)}>
             {slice.sleeping && <SleepOverlay />}
           </div>
-          <IncomingCallOverlay />
+          {videoCallingEnabled ? <IncomingCallOverlay /> : null}
           <ActiveHazardSheet />
           <RideHereSheet />
           <DueReminderSheet />
-          <RemoteApprovalOverlay />
-          <RemoteStopSafeZone top={16} />
+          {videoCallingEnabled ? <RemoteApprovalOverlay /> : null}
+          {videoCallingEnabled ? <RemotePointerOverlay /> : null}
+          {videoCallingEnabled ? <RemoteStopSafeZone top={16} /> : null}
           <MusicAudioHost />
         </PortalContainerProvider></NoticeLayerContext>
       </div>
