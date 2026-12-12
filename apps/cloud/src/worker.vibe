@@ -28,6 +28,8 @@ import {
   googleGmailReadRoute, googleGmailSearchRoute, googleGmailSendRoute, googleGmailSendStatusRoute,
   googleGmailTrashRoute, googleGmailTriageRoute, googleStatusRoute, healthRoute,
   machine as cloudMachine, mobileAuthAckRoute, mobileConfigRoute, mobileGoogleAuthRoute,
+  mobileConnectRoute, mobileEmailSendRoute, mobileEmailVerifyRoute, mobileKeyRevokeRoute,
+  mobileRenewRoute, mobileSessionLogoutRoute, mobileTokenRoute,
   passwordApproveRoute, passwordBackupRoute, providerCalendarEventCreateRoute,
   providerCalendarEventDeleteRoute, providerCalendarEventReadRoute,
   providerCalendarEventUpdateRoute, providerCalendarFeedRoute, providerConnectionOtherRoute,
@@ -206,8 +208,19 @@ function browserRefusal(request: Request, url: URL, webOrigin: string, response:
   }))
 }
 
+const nativeAuthRoutes = [
+  route(mobileEmailSendRoute, decodeEvent, sendGatewayEvent),
+  route(mobileEmailVerifyRoute, decodeEvent, sendGatewayEvent),
+  route(mobileConnectRoute, decodeEvent, sendGatewayEvent),
+  route(mobileTokenRoute, decodeEvent, sendGatewayEvent),
+  route(mobileRenewRoute, decodeEvent, sendGatewayEvent),
+  route(mobileSessionLogoutRoute, decodeEvent, sendGatewayEvent),
+  route(mobileKeyRevokeRoute, decodeEvent, sendGatewayEvent),
+] as const
+
 export const gatewayRoutes = [
   ...signedInBrowserRoutes,
+  ...nativeAuthRoutes,
   route(authEmailSendRoute, decodeEvent, sendGatewayEvent),
   route(authEmailVerifyRoute, decodeEvent, sendGatewayEvent),
   route(authSmsSendRoute, decodeEvent, sendGatewayEvent),
@@ -329,9 +342,9 @@ function hasStripeSignatureHeader(request: Request): boolean {
   return (request.headers.get("stripe-signature") ?? "").trim() !== ""
 }
 
-export function requestActor(request: Request): CloudActor {
+export function requestActor(request: Request, browserCookies = true): CloudActor {
   if (hasStripeSignatureHeader(request)) return "StripeWebhookSender"
-  if (hasValidAuthorizationHeader(request) || browserSessionToken(request) !== undefined || browserRefreshToken(request) !== undefined) {
+  if (hasValidAuthorizationHeader(request) || (browserCookies && (browserSessionToken(request) !== undefined || browserRefreshToken(request) !== undefined))) {
     return "SignedInBrowser"
   }
   return "PublicCaller"
@@ -440,7 +453,8 @@ export effect function handleGatewayRequest(
     const response = try promise(() => upstream(prepared, env, lifetime))
     return { response, receipts: [] }
   }
-  const actor = requestActor(prepared)
+  const nativeAuth = nativeAuthRoutes.some(({ endpoint }) => matchesEndpoint(endpoint, prepared.method, url.pathname, validateGatewayParam))
+  const actor = requestActor(prepared, !nativeAuth)
   const admitted = (effect {
     const result = try admitGatewayRoute(prepared.method, url.pathname, actor)
     return { ok: true as const, receipt: result.receipt }
