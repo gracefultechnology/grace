@@ -499,10 +499,12 @@ function writeAgentData(directory: string, agentOrigin: string) {
   });
 }
 
-function requiredEnclaveOrigin(value: string | undefined, release: boolean) {
-  const url = URL.parse(value?.trim() ?? "");
+function optionalEnclaveOrigin(value: string | undefined, release: boolean) {
+  const trimmed = value?.trim() ?? "";
+  if (trimmed === "") return "";
+  const url = URL.parse(trimmed);
   if (!url || url.protocol !== "https:" || url.href !== `${url.origin}/` || (release && url.hostname.endsWith(".invalid")))
-    throw new Error("Set GRACE_ENCLAVE_ORIGIN to the enclave's https origin: without it the tablet cannot sync care circle, calling, or home hazard alerts");
+    throw new Error("GRACE_ENCLAVE_ORIGIN must be an https origin without path, query, or fragment (and non-.invalid for release builds)");
   return url.origin;
 }
 
@@ -531,7 +533,7 @@ function buildAndroid({
     throw new Error("--update-allow-loopback-http is only available in debug builds");
   }
   const selected = cloudProfiles[cloudProfile];
-  const enclaveOrigin = requiredEnclaveOrigin(process.env.GRACE_ENCLAVE_ORIGIN, release);
+  const enclaveOrigin = optionalEnclaveOrigin(process.env.GRACE_ENCLAVE_ORIGIN, release);
   const output = fixture?.output ?? apkOutput(cloudProfile);
   const project = gradleProject(output, cloudProfile);
   const webDir = cloudProfile === standaloneProfile ? androidPaths.web : `${output}/web`;
