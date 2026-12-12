@@ -6,7 +6,6 @@ import { isDeepStrictEqual, parseArgs } from "node:util";
 import setupPrompts from "../src/setupPrompts.json" with { type: "json" };
 
 type Group = "beforeWifi" | "wifi" | "anyTime" | "account" | "afterWifiSkip" | "setup";
-// "spec": said only on a real tablet (Google sign-in, Apple, a failed text), so it is not in the prototype.
 type Kind = "literal" | "split" | "composed" | "spelled" | "spec";
 type Line = { key: string; text: string; kind?: Kind };
 type Clip = { id: string; file: string; text: string; sha256: string; audioSha256: string; durationMs: number; heard: string; match: boolean; check: "transcript" | "listen" };
@@ -29,7 +28,6 @@ const voice = {
 } as const;
 
 const lessons = (): Line[] => {
-  // Grace never recaps a change she can see has just happened, so there is no "You just…" line.
   return [
     { key: "lesson.soundOff", text: "Any time, just ask me to make the writing bigger or smaller." },
     { key: "lesson.unchanged", text: "Any time, just tell me to speak louder or slower, or to make the writing bigger." },
