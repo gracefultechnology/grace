@@ -17,7 +17,7 @@
   "copiedFrom": {
     "file": "packages/ui/src/flows/VoiceOnboarding.tsx",
     "branch": "grace/onboarding-design, local only",
-    "sha256": "00c581962cc93a1874383dd2012071d1b70573381c3556dbfc889cf169c502f1"
+    "sha256": "e566ecb389277c54cf5370aa22c7cabf0b5d3ca2280e1d838fbb2142cce14c3a"
   },
   "fallbacks": [
     {
@@ -266,15 +266,17 @@
     "meet.say": {
       "group": "beforeWifi",
       "kind": "literal",
-      "text": "First, can you hear me all right?",
-      "sha256": "43b3b81d7148ac777a158f4dc813a3b863d7d03fd80b9b5eb699b5aa2c292f28",
+      "text": "First, can you hear me all right? You can just tell me, or tap an answer.",
+      "sha256": "91bb6af81c5c95110d8eb63e96cad7a6e5149874226ca3d2bae1c2d141b1fc65",
       "clips": [
-        "first-can-you-hear-me-all-right"
+        "first-can-you-hear-me-all-right",
+        "you-can-just-tell-me-or-tap-an-answer"
       ],
       "files": [
-        "clips/first-can-you-hear-me-all-right.ogg"
+        "clips/first-can-you-hear-me-all-right.ogg",
+        "clips/you-can-just-tell-me-or-tap-an-answer.ogg"
       ],
-      "durationMs": 2247
+      "durationMs": 4894
     },
     "meet.again": {
       "group": "beforeWifi",
@@ -554,16 +556,18 @@
     },
     "reading.reply.alreadyLargest": {
       "group": "beforeWifi",
-      "kind": "literal",
-      "text": "This is already the largest size.",
-      "sha256": "0129e689629ab965f99b4f03656c022ac140a76650ffbf88d5169325fcce02d5",
+      "kind": "composed",
+      "text": "This is already the largest size. Any time, I can read things out loud for you, or speak louder or slower.",
+      "sha256": "46105e96aa7acb0467ffc5dd86cfda58dc1843d51bf3573cc7b5082b524aa4ed",
       "clips": [
-        "this-is-already-the-largest-size"
+        "this-is-already-the-largest-size",
+        "any-time-i-can-read-things-out-loud-for-you-or-speak-louder-"
       ],
       "files": [
-        "clips/this-is-already-the-largest-size.ogg"
+        "clips/this-is-already-the-largest-size.ogg",
+        "clips/any-time-i-can-read-things-out-loud-for-you-or-speak-louder-.ogg"
       ],
-      "durationMs": 2167
+      "durationMs": 7134
     },
     "reading.reply.alreadySmallest": {
       "group": "beforeWifi",
@@ -580,16 +584,18 @@
     },
     "reading.reply.nowLargest": {
       "group": "beforeWifi",
-      "kind": "literal",
-      "text": "This is the largest size.",
-      "sha256": "5e260465fec913fb290c10861ea8147af49633bae901694509b998faa30675cb",
+      "kind": "composed",
+      "text": "This is the largest size. Any time, I can read things out loud for you, or speak louder or slower.",
+      "sha256": "ac2dac0a3b2950037a3f56b9c434947cfc23c790157d86be15468a4fddfb979e",
       "clips": [
-        "this-is-the-largest-size"
+        "this-is-the-largest-size",
+        "any-time-i-can-read-things-out-loud-for-you-or-speak-louder-"
       ],
       "files": [
-        "clips/this-is-the-largest-size.ogg"
+        "clips/this-is-the-largest-size.ogg",
+        "clips/any-time-i-can-read-things-out-loud-for-you-or-speak-louder-.ogg"
       ],
-      "durationMs": 1927
+      "durationMs": 6894
     },
     "reading.reply.nowSmallest": {
       "group": "beforeWifi",
@@ -622,137 +628,15 @@
     "lesson.soundOff": {
       "group": "beforeWifi",
       "kind": "literal",
-      "text": "Whenever you’d like to talk, tap Voice off at the top. To make the writing bigger, go to Settings.",
-      "sha256": "12152d999bc41c92263d53006d585ba480e6d6b3037c64f2425c03536a609d48",
+      "text": "Any time, just ask me to make the writing bigger or smaller.",
+      "sha256": "d879f170f73fc7b5381ac3d436b6cb5c6918225c8d749c362efd6bc4cbe8cc99",
       "clips": [
-        "whenever-you-d-like-to-talk-tap-voice-off-at-the-top",
-        "to-make-the-writing-bigger-go-to-settings"
+        "any-time-just-ask-me-to-make-the-writing-bigger-or-smaller"
       ],
       "files": [
-        "clips/whenever-you-d-like-to-talk-tap-voice-off-at-the-top.ogg",
-        "clips/to-make-the-writing-bigger-go-to-settings.ogg"
+        "clips/any-time-just-ask-me-to-make-the-writing-bigger-or-smaller.ogg"
       ],
-      "durationMs": 5934
-    },
-    "lesson.louder-bigger": {
-      "group": "beforeWifi",
-      "kind": "composed",
-      "text": "You just made me louder and the writing bigger. Any time, just tell me to speak louder or slower, or to make the writing bigger.",
-      "sha256": "999cfd03e53f45fe9467228fc80e86fbfa2911577e0c14be5571ab5703b8e2f1",
-      "clips": [
-        "you-just-made-me-louder-and-the-writing-bigger",
-        "any-time-just-tell-me-to-speak-louder-or-slower-or-to-make-t"
-      ],
-      "files": [
-        "clips/you-just-made-me-louder-and-the-writing-bigger.ogg",
-        "clips/any-time-just-tell-me-to-speak-louder-or-slower-or-to-make-t.ogg"
-      ],
-      "durationMs": 8414
-    },
-    "lesson.louder-smaller": {
-      "group": "beforeWifi",
-      "kind": "composed",
-      "text": "You just made me louder and the writing smaller. Any time, just tell me to speak louder or slower, or to make the writing bigger.",
-      "sha256": "e4fca356453cbb5cb7032273281ac27e6e1eb67aab682e686fd905298e2de044",
-      "clips": [
-        "you-just-made-me-louder-and-the-writing-smaller",
-        "any-time-just-tell-me-to-speak-louder-or-slower-or-to-make-t"
-      ],
-      "files": [
-        "clips/you-just-made-me-louder-and-the-writing-smaller.ogg",
-        "clips/any-time-just-tell-me-to-speak-louder-or-slower-or-to-make-t.ogg"
-      ],
-      "durationMs": 8414
-    },
-    "lesson.louder-same": {
-      "group": "beforeWifi",
-      "kind": "composed",
-      "text": "You just made me louder. Any time, just tell me to speak louder or slower, or to make the writing bigger.",
-      "sha256": "0acd03850957c56f44c778703f078706d269b08df25f4421b3fbec309f07efab",
-      "clips": [
-        "you-just-made-me-louder",
-        "any-time-just-tell-me-to-speak-louder-or-slower-or-to-make-t"
-      ],
-      "files": [
-        "clips/you-just-made-me-louder.ogg",
-        "clips/any-time-just-tell-me-to-speak-louder-or-slower-or-to-make-t.ogg"
-      ],
-      "durationMs": 7054
-    },
-    "lesson.softer-bigger": {
-      "group": "beforeWifi",
-      "kind": "composed",
-      "text": "You just made me softer and the writing bigger. Any time, just tell me to speak louder or slower, or to make the writing bigger.",
-      "sha256": "00de0bf5065839805e0559620c217bfd4f880a7391b97c0b5c5310c65e4c357c",
-      "clips": [
-        "you-just-made-me-softer-and-the-writing-bigger",
-        "any-time-just-tell-me-to-speak-louder-or-slower-or-to-make-t"
-      ],
-      "files": [
-        "clips/you-just-made-me-softer-and-the-writing-bigger.ogg",
-        "clips/any-time-just-tell-me-to-speak-louder-or-slower-or-to-make-t.ogg"
-      ],
-      "durationMs": 8334
-    },
-    "lesson.softer-smaller": {
-      "group": "beforeWifi",
-      "kind": "composed",
-      "text": "You just made me softer and the writing smaller. Any time, just tell me to speak louder or slower, or to make the writing bigger.",
-      "sha256": "d92f02c2bb55c7ce7b220759d7af5a7933c36ea9a2054279aaa23f6d29de5c5c",
-      "clips": [
-        "you-just-made-me-softer-and-the-writing-smaller",
-        "any-time-just-tell-me-to-speak-louder-or-slower-or-to-make-t"
-      ],
-      "files": [
-        "clips/you-just-made-me-softer-and-the-writing-smaller.ogg",
-        "clips/any-time-just-tell-me-to-speak-louder-or-slower-or-to-make-t.ogg"
-      ],
-      "durationMs": 8414
-    },
-    "lesson.softer-same": {
-      "group": "beforeWifi",
-      "kind": "composed",
-      "text": "You just made me softer. Any time, just tell me to speak louder or slower, or to make the writing bigger.",
-      "sha256": "d49f93e43253690299e14c4b95bda2030616230d731163599694354319e86dad",
-      "clips": [
-        "you-just-made-me-softer",
-        "any-time-just-tell-me-to-speak-louder-or-slower-or-to-make-t"
-      ],
-      "files": [
-        "clips/you-just-made-me-softer.ogg",
-        "clips/any-time-just-tell-me-to-speak-louder-or-slower-or-to-make-t.ogg"
-      ],
-      "durationMs": 7054
-    },
-    "lesson.same-bigger": {
-      "group": "beforeWifi",
-      "kind": "composed",
-      "text": "You just made the writing bigger. Any time, just tell me to speak louder or slower, or to make the writing bigger.",
-      "sha256": "173b97b7c6988d4951c293ef85006bae2157a674d6ffb968158ba660272c5bb4",
-      "clips": [
-        "you-just-made-the-writing-bigger",
-        "any-time-just-tell-me-to-speak-louder-or-slower-or-to-make-t"
-      ],
-      "files": [
-        "clips/you-just-made-the-writing-bigger.ogg",
-        "clips/any-time-just-tell-me-to-speak-louder-or-slower-or-to-make-t.ogg"
-      ],
-      "durationMs": 7214
-    },
-    "lesson.same-smaller": {
-      "group": "beforeWifi",
-      "kind": "composed",
-      "text": "You just made the writing smaller. Any time, just tell me to speak louder or slower, or to make the writing bigger.",
-      "sha256": "8faf80e9b83373f0d324f0c20c3c243f96c2f7d1e2a5842a2fc46955cce9d1ec",
-      "clips": [
-        "you-just-made-the-writing-smaller",
-        "any-time-just-tell-me-to-speak-louder-or-slower-or-to-make-t"
-      ],
-      "files": [
-        "clips/you-just-made-the-writing-smaller.ogg",
-        "clips/any-time-just-tell-me-to-speak-louder-or-slower-or-to-make-t.ogg"
-      ],
-      "durationMs": 7294
+      "durationMs": 3927
     },
     "lesson.unchanged": {
       "group": "beforeWifi",
@@ -766,6 +650,19 @@
         "clips/any-time-just-tell-me-to-speak-louder-or-slower-or-to-make-t.ogg"
       ],
       "durationMs": 5447
+    },
+    "lesson.unchanged.atLargest": {
+      "group": "beforeWifi",
+      "kind": "literal",
+      "text": "Any time, just tell me to speak louder or slower, or to make the writing smaller.",
+      "sha256": "5aaa6f34bf4e4a77b24ed0650d0d2b6c241fb70ca92fed372ebea5a5273f0eaa",
+      "clips": [
+        "any-time-just-tell-me-to-speak-louder-or-slower-or-to-make-t-2"
+      ],
+      "files": [
+        "clips/any-time-just-tell-me-to-speak-louder-or-slower-or-to-make-t-2.ogg"
+      ],
+      "durationMs": 5607
     },
     "wifi.intro": {
       "group": "wifi",
@@ -975,17 +872,19 @@
     "password.reply.dontKnow": {
       "group": "wifi",
       "kind": "literal",
-      "text": "That’s all right. It’s often on a sticker on your internet box.",
-      "sha256": "06331a19c277e5c9d1a5580b529e82cecc7e392a6ec0e025267f03935084393c",
+      "text": "That’s all right. It’s often on a sticker on your internet box. When you find it, say it one letter at a time, or tap Skip.",
+      "sha256": "516e0a982345ccc6368616c78711648ea3746df0f05988ec1cd3a5532e12b166",
       "clips": [
         "that-s-all-right",
-        "it-s-often-on-a-sticker-on-your-internet-box"
+        "it-s-often-on-a-sticker-on-your-internet-box",
+        "when-you-find-it-say-it-one-letter-at-a-time-or-tap-skip"
       ],
       "files": [
         "clips/that-s-all-right.ogg",
-        "clips/it-s-often-on-a-sticker-on-your-internet-box.ogg"
+        "clips/it-s-often-on-a-sticker-on-your-internet-box.ogg",
+        "clips/when-you-find-it-say-it-one-letter-at-a-time-or-tap-skip.ogg"
       ],
-      "durationMs": 3614
+      "durationMs": 7621
     },
     "password.help": {
       "group": "wifi",
@@ -1312,6 +1211,21 @@
       ],
       "durationMs": 4654
     },
+    "any.hushed.onVolume": {
+      "group": "anyTime",
+      "kind": "literal",
+      "text": "All right, I’ll stay quiet. My words will always be on the screen.",
+      "sha256": "363b962a80051bba30a865c012ef267e47f4671c1d26408feae4a47d02e0061a",
+      "clips": [
+        "all-right-i-ll-stay-quiet",
+        "my-words-will-always-be-on-the-screen"
+      ],
+      "files": [
+        "clips/all-right-i-ll-stay-quiet.ogg",
+        "clips/my-words-will-always-be-on-the-screen.ogg"
+      ],
+      "durationMs": 4494
+    },
     "any.unhushed": {
       "group": "anyTime",
       "kind": "literal",
@@ -1327,18 +1241,33 @@
     },
     "any.stuck": {
       "group": "anyTime",
-      "kind": "literal",
-      "text": "That’s all right, take your time. You can also tap an answer on the screen.",
-      "sha256": "90e74f530cd0be6e7197ba582cb9cb4d1ff23b6337c7ec9f31fad65e55e7765e",
+      "kind": "composed",
+      "text": "That’s all right, take your time. You can also tap an answer.",
+      "sha256": "4d444ea7fa75877f048a977a2b2f381c3260fe54633569e1e4e7d8f16c010c40",
       "clips": [
         "that-s-all-right-take-your-time",
-        "you-can-also-tap-an-answer-on-the-screen"
+        "you-can-also-tap-an-answer"
       ],
       "files": [
         "clips/that-s-all-right-take-your-time.ogg",
-        "clips/you-can-also-tap-an-answer-on-the-screen.ogg"
+        "clips/you-can-also-tap-an-answer.ogg"
       ],
-      "durationMs": 4414
+      "durationMs": 3854
+    },
+    "any.stuck.box": {
+      "group": "anyTime",
+      "kind": "composed",
+      "text": "That’s all right, take your time. You can also type it.",
+      "sha256": "a3c306ced87c4e326b078a1a95313427698bb6b848b860a2a71df56416649e56",
+      "clips": [
+        "that-s-all-right-take-your-time",
+        "you-can-also-type-it"
+      ],
+      "files": [
+        "clips/that-s-all-right-take-your-time.ogg",
+        "clips/you-can-also-type-it.ogg"
+      ],
+      "durationMs": 3614
     },
     "any.notCaught.lead": {
       "group": "anyTime",
@@ -1536,80 +1465,199 @@
       ],
       "durationMs": 2494
     },
-    "code.reply.soFar1": {
+    "digits.again.done": {
       "group": "account",
-      "kind": "composed",
-      "text": "I have 1 so far. The code has 6 numbers.",
-      "sha256": "7bc60dad2cff7aa62eb524c14dadabf46db02562d80e70a8b061ab34f33dd9fc",
+      "kind": "literal",
+      "text": "When it’s right, say done.",
+      "sha256": "1c3af1a6fcb7ebdea9ce6c7f6b5fe50f6e1743227100e493189caac049245057",
       "clips": [
-        "i-have-1-so-far",
-        "the-code-has-6-numbers"
+        "when-it-s-right-say-done"
       ],
       "files": [
-        "clips/i-have-1-so-far.ogg",
-        "clips/the-code-has-6-numbers.ogg"
+        "clips/when-it-s-right-say-done.ogg"
       ],
-      "durationMs": 3214
+      "durationMs": 1847
     },
-    "code.reply.soFar2": {
+    "connected.reply.notAll": {
       "group": "account",
       "kind": "composed",
-      "text": "I have 2 so far. The code has 6 numbers.",
-      "sha256": "13bf745b274a1f1ae9d1a5377ec356c4ad6bd78fa6ed63a889535ddb5d65a95c",
+      "text": "That’s not all of it yet. A mobile number has 10 numbers.",
+      "sha256": "07e2093439bd5f327f6b473068246cb9d699296f7c73060fcb9b341c337cb8ed",
       "clips": [
-        "i-have-2-so-far",
-        "the-code-has-6-numbers"
+        "that-s-not-all-of-it-yet",
+        "a-mobile-number-has-10-numbers"
       ],
       "files": [
-        "clips/i-have-2-so-far.ogg",
-        "clips/the-code-has-6-numbers.ogg"
+        "clips/that-s-not-all-of-it-yet.ogg",
+        "clips/a-mobile-number-has-10-numbers.ogg"
       ],
-      "durationMs": 3374
+      "durationMs": 3534
     },
-    "code.reply.soFar3": {
+    "code.reply.notAll": {
       "group": "account",
       "kind": "composed",
-      "text": "I have 3 so far. The code has 6 numbers.",
-      "sha256": "5acc0198b38812c16fd851ad01e33a9b94e1413aeb522ff15e8609df7bebd732",
+      "text": "That’s not all of it yet. The code has 6 numbers.",
+      "sha256": "1cf8de53c69bc26c435e5917aba220009595b088c8be5b054e46b9950b1f42fb",
       "clips": [
-        "i-have-3-so-far",
+        "that-s-not-all-of-it-yet",
         "the-code-has-6-numbers"
       ],
       "files": [
-        "clips/i-have-3-so-far.ogg",
+        "clips/that-s-not-all-of-it-yet.ogg",
         "clips/the-code-has-6-numbers.ogg"
       ],
-      "durationMs": 3374
+      "durationMs": 3294
     },
-    "code.reply.soFar4": {
+    "code.again": {
       "group": "account",
-      "kind": "composed",
-      "text": "I have 4 so far. The code has 6 numbers.",
-      "sha256": "05a2fb00c79862d5c8a4825477fcf2774355d7f7a413aa96ae0729471ca06470",
+      "kind": "literal",
+      "text": "What are the six numbers in the text?",
+      "sha256": "2979b589d6bf59dcaea3eeae873b5c37992f01b2596dc3367d43599b7fe41c31",
       "clips": [
-        "i-have-4-so-far",
-        "the-code-has-6-numbers"
+        "what-are-the-six-numbers-in-the-text"
       ],
       "files": [
-        "clips/i-have-4-so-far.ogg",
-        "clips/the-code-has-6-numbers.ogg"
+        "clips/what-are-the-six-numbers-in-the-text.ogg"
+      ],
+      "durationMs": 2007
+    },
+    "code.reply.accountReady": {
+      "group": "account",
+      "kind": "literal",
+      "text": "Your Grace account is ready.",
+      "sha256": "e8791a3a81d4a43ba38ae03ec9be5159357a9fc58bddbc328a3731e50c578b89",
+      "clips": [
+        "your-grace-account-is-ready"
+      ],
+      "files": [
+        "clips/your-grace-account-is-ready.ogg"
+      ],
+      "durationMs": 1687
+    },
+    "code.reply.sendFailed": {
+      "group": "account",
+      "kind": "spec",
+      "text": "I couldn’t send a text to that number. Let’s try again.",
+      "sha256": "d0be00a3d84c01128d10969d9e111717240fbfb2a09dcf1432591d83a4284aa0",
+      "clips": [
+        "i-couldn-t-send-a-text-to-that-number",
+        "let-s-try-again"
+      ],
+      "files": [
+        "clips/i-couldn-t-send-a-text-to-that-number.ogg",
+        "clips/let-s-try-again.ogg"
       ],
       "durationMs": 3454
     },
-    "code.reply.soFar5": {
+    "code.reply.noTexts": {
       "group": "account",
-      "kind": "composed",
-      "text": "I have 5 so far. The code has 6 numbers.",
-      "sha256": "b1558e6d25f10ecc61f8cd47b28934f65378ac28ce06618497f31f47455934c6",
+      "kind": "spec",
+      "text": "I can’t send texts yet, so let’s make your account later.",
+      "sha256": "0ecf8f320ef77afe57fd33e2d422790913aea7355d2920bff9ccee21c8166d30",
       "clips": [
-        "i-have-5-so-far",
-        "the-code-has-6-numbers"
+        "i-can-t-send-texts-yet-so-let-s-make-your-account-later"
       ],
       "files": [
-        "clips/i-have-5-so-far.ogg",
-        "clips/the-code-has-6-numbers.ogg"
+        "clips/i-can-t-send-texts-yet-so-let-s-make-your-account-later.ogg"
       ],
-      "durationMs": 3534
+      "durationMs": 3527
+    },
+    "setup.reply.worked": {
+      "group": "account",
+      "kind": "spec",
+      "text": "That worked.",
+      "sha256": "7c2cbb8bc3779fbf8f7aeb12938c5e29ee09887a1b6653a9e217240b34825828",
+      "clips": [
+        "that-worked"
+      ],
+      "files": [
+        "clips/that-worked.ogg"
+      ],
+      "durationMs": 1047
+    },
+    "email.reply.connected": {
+      "group": "account",
+      "kind": "spec",
+      "text": "Your email and calendar are connected.",
+      "sha256": "e2883107ff87fd24e66a043d64d25d7c0bb2ee3f3e452aadecace501ec83a406",
+      "clips": [
+        "your-email-and-calendar-are-connected"
+      ],
+      "files": [
+        "clips/your-email-and-calendar-are-connected.ogg"
+      ],
+      "durationMs": 2567
+    },
+    "plan.say": {
+      "group": "account",
+      "kind": "literal",
+      "text": "You’re signed in. There’s a card in your Grace box with a code on it. Can you read it to me?",
+      "sha256": "c721b162b15af2962f2cc9c4313f3676b1871b63256aa31709ca339a8766c827",
+      "clips": [
+        "you-re-signed-in",
+        "there-s-a-card-in-your-grace-box-with-a-code-on-it",
+        "can-you-read-it-to-me"
+      ],
+      "files": [
+        "clips/you-re-signed-in.ogg",
+        "clips/there-s-a-card-in-your-grace-box-with-a-code-on-it.ogg",
+        "clips/can-you-read-it-to-me.ogg"
+      ],
+      "durationMs": 5061
+    },
+    "plan.again": {
+      "group": "account",
+      "kind": "literal",
+      "text": "Read it one letter or number at a time, then say done.",
+      "sha256": "c0bacca9dfd9752a37f198e91a73996d6959efae440efb24beefa29a9f227676",
+      "clips": [
+        "read-it-one-letter-or-number-at-a-time-then-say-done"
+      ],
+      "files": [
+        "clips/read-it-one-letter-or-number-at-a-time-then-say-done.ogg"
+      ],
+      "durationMs": 3607
+    },
+    "plan.show": {
+      "group": "account",
+      "kind": "literal",
+      "text": "Read me the code on the card",
+      "sha256": "35393b616df26777529311e9e005bfb36b909631bc6ec8f469488a268f22570f",
+      "clips": [
+        "read-me-the-code-on-the-card"
+      ],
+      "files": [
+        "clips/read-me-the-code-on-the-card.ogg"
+      ],
+      "durationMs": 1767
+    },
+    "plan.reply.noCard": {
+      "group": "account",
+      "kind": "literal",
+      "text": "That’s all right. We can add the code later.",
+      "sha256": "9c73abb50a3cee99d4c3e6f4d5337bcbc4850e2aba944af21321b7cb8aa8f6e7",
+      "clips": [
+        "that-s-all-right",
+        "we-can-add-the-code-later"
+      ],
+      "files": [
+        "clips/that-s-all-right.ogg",
+        "clips/we-can-add-the-code-later.ogg"
+      ],
+      "durationMs": 2734
+    },
+    "plan.skip.after": {
+      "group": "account",
+      "kind": "literal",
+      "text": "We can add the code later.",
+      "sha256": "78c56e712c930b98664816dfb46242b5b701ef837c27f137b25e2252e7a1c858",
+      "clips": [
+        "we-can-add-the-code-later"
+      ],
+      "files": [
+        "clips/we-can-add-the-code-later.ogg"
+      ],
+      "durationMs": 1687
     },
     "account.skip.after": {
       "group": "account",
@@ -1805,6 +1853,79 @@
         "clips/type-the-six-numbers-from-it-then-tap-next.ogg"
       ],
       "durationMs": 5054
+    },
+    "google.say": {
+      "group": "afterWifiSkip",
+      "kind": "spec",
+      "text": "I’ll open Google’s sign-in now. Follow the steps on the screen, and tell me if you get stuck, or if you’d like to do it later.",
+      "sha256": "fc57819247ef2da873559e4a373f0200d8ab8ac94da2d14ce4a4aa423878ae87",
+      "clips": [
+        "i-ll-open-google-s-sign-in-now",
+        "follow-the-steps-on-the-screen-and-tell-me-if-you-get-stuck-"
+      ],
+      "files": [
+        "clips/i-ll-open-google-s-sign-in-now.ogg",
+        "clips/follow-the-steps-on-the-screen-and-tell-me-if-you-get-stuck-.ogg"
+      ],
+      "durationMs": 7134
+    },
+    "google.show": {
+      "group": "afterWifiSkip",
+      "kind": "spec",
+      "text": "Sign in to Google",
+      "sha256": "e99c0856d2f0b65ac1f5518419503ab2ae7304a49227f5d0f97fe01c107fb2ec",
+      "clips": [
+        "sign-in-to-google"
+      ],
+      "files": [
+        "clips/sign-in-to-google.ogg"
+      ],
+      "durationMs": 1367
+    },
+    "google.reply.failed": {
+      "group": "afterWifiSkip",
+      "kind": "spec",
+      "text": "Something went wrong with Google’s sign-in, and nothing was connected. Would you like to try again, or do this later?",
+      "sha256": "7d9544f4894fafce2db996786ca30021cb05e0c75d5d1f9c9b5a218a3a37d76a",
+      "clips": [
+        "something-went-wrong-with-google-s-sign-in-and-nothing-was-c",
+        "would-you-like-to-try-again-or-do-this-later"
+      ],
+      "files": [
+        "clips/something-went-wrong-with-google-s-sign-in-and-nothing-was-c.ogg",
+        "clips/would-you-like-to-try-again-or-do-this-later.ogg"
+      ],
+      "durationMs": 6814
+    },
+    "google.reply.offline": {
+      "group": "afterWifiSkip",
+      "kind": "spec",
+      "text": "Google needs the internet, and the tablet isn’t online right now. We can do this later.",
+      "sha256": "d6c18b5a9f714985fab11e82f9718d38b52bf104b2842af367dd3eb98203a104",
+      "clips": [
+        "google-needs-the-internet-and-the-tablet-isn-t-online-right-",
+        "we-can-do-this-later"
+      ],
+      "files": [
+        "clips/google-needs-the-internet-and-the-tablet-isn-t-online-right-.ogg",
+        "clips/we-can-do-this-later.ogg"
+      ],
+      "durationMs": 5374
+    },
+    "apple.reply": {
+      "group": "afterWifiSkip",
+      "kind": "spec",
+      "text": "Apple sign-in isn’t here yet. Someone can add your Apple email in Settings later.",
+      "sha256": "6223b49fca02d9a8d11d1b11ea7508734a31d1f8e5a0020531f9d8881e5000db",
+      "clips": [
+        "apple-sign-in-isn-t-here-yet",
+        "someone-can-add-your-apple-email-in-settings-later"
+      ],
+      "files": [
+        "clips/apple-sign-in-isn-t-here-yet.ogg",
+        "clips/someone-can-add-your-apple-email-in-settings-later.ogg"
+      ],
+      "durationMs": 4974
     },
     "emailPhone.show": {
       "group": "afterWifiSkip",
@@ -2450,6 +2571,17 @@
     }
   },
   "clips": {
+    "a-mobile-number-has-10-numbers": {
+      "id": "a-mobile-number-has-10-numbers",
+      "file": "clips/a-mobile-number-has-10-numbers.ogg",
+      "text": "A mobile number has 10 numbers.",
+      "sha256": "8ffaaf2fbbc56cd81c1ae5c727d45d8cf0e23fc63a3be580208171434718cc91",
+      "audioSha256": "e9c99dd82ada8dfadee5253321863ea8e676448daabb95b11a3ece93d069f66c",
+      "durationMs": 2167,
+      "heard": "A mobile number has 10 numbers.",
+      "match": true,
+      "check": "transcript"
+    },
     "all-right": {
       "id": "all-right",
       "file": "clips/all-right.ogg",
@@ -2483,6 +2615,28 @@
       "match": false,
       "check": "transcript"
     },
+    "any-time-i-can-read-things-out-loud-for-you-or-speak-louder-": {
+      "id": "any-time-i-can-read-things-out-loud-for-you-or-speak-louder-",
+      "file": "clips/any-time-i-can-read-things-out-loud-for-you-or-speak-louder-.ogg",
+      "text": "Any time, I can read things out loud for you, or speak louder or slower.",
+      "sha256": "1ddeb7dab00fcf828b1bcbd42621e195e848830e37473e44d019a060d2f3853e",
+      "audioSha256": "91331c9df77bcdbb8e0d80f7e187770821fb73cab542c86abc1e8d5ec56fb96e",
+      "durationMs": 4967,
+      "heard": "Anytime I can read things out loud for you or speak louder or slower.",
+      "match": false,
+      "check": "transcript"
+    },
+    "any-time-just-ask-me-to-make-the-writing-bigger-or-smaller": {
+      "id": "any-time-just-ask-me-to-make-the-writing-bigger-or-smaller",
+      "file": "clips/any-time-just-ask-me-to-make-the-writing-bigger-or-smaller.ogg",
+      "text": "Any time, just ask me to make the writing bigger or smaller.",
+      "sha256": "d879f170f73fc7b5381ac3d436b6cb5c6918225c8d749c362efd6bc4cbe8cc99",
+      "audioSha256": "4afb652f62fe7c186510c12fb625f276fea4dbc3737979a5f70dcb3c92dafd68",
+      "durationMs": 3927,
+      "heard": "Anytime, just ask me to make the writing bigger or smaller.",
+      "match": false,
+      "check": "transcript"
+    },
     "any-time-just-tell-me-to-speak-louder-or-slower-or-to-make-t": {
       "id": "any-time-just-tell-me-to-speak-louder-or-slower-or-to-make-t",
       "file": "clips/any-time-just-tell-me-to-speak-louder-or-slower-or-to-make-t.ogg",
@@ -2491,6 +2645,17 @@
       "audioSha256": "60dcc8d424caaa48c1ad8647476e15b9bc840eca10f63019ef69f1d4d0823598",
       "durationMs": 5447,
       "heard": "Any time, just tell me to speak louder or slower or to make the writing bigger.",
+      "match": true,
+      "check": "transcript"
+    },
+    "any-time-just-tell-me-to-speak-louder-or-slower-or-to-make-t-2": {
+      "id": "any-time-just-tell-me-to-speak-louder-or-slower-or-to-make-t-2",
+      "file": "clips/any-time-just-tell-me-to-speak-louder-or-slower-or-to-make-t-2.ogg",
+      "text": "Any time, just tell me to speak louder or slower, or to make the writing smaller.",
+      "sha256": "5aaa6f34bf4e4a77b24ed0650d0d2b6c241fb70ca92fed372ebea5a5273f0eaa",
+      "audioSha256": "2a1530e07a1be56514be4f72bf4135cf544676306eb963d884129d8392baeb6c",
+      "durationMs": 5607,
+      "heard": "Any time, just tell me to speak louder or slower or to make the writing smaller.",
       "match": true,
       "check": "transcript"
     },
@@ -2513,6 +2678,17 @@
       "audioSha256": "e05bf6a8826153fc55f05f390bfd145761581221ebd78cade37970baaff9e56a",
       "durationMs": 2007,
       "heard": "Apple sent a text to your phone.",
+      "match": true,
+      "check": "transcript"
+    },
+    "apple-sign-in-isn-t-here-yet": {
+      "id": "apple-sign-in-isn-t-here-yet",
+      "file": "clips/apple-sign-in-isn-t-here-yet.ogg",
+      "text": "Apple sign-in isn’t here yet.",
+      "sha256": "0d56cc11ccad181ad9b8b4c3a83de4229d2ba0de7e1ceae3226803143ccf5ece",
+      "audioSha256": "3651ab4bc50a119a18db75d81624ce3bce7dad7c6987156915983217292d5e26",
+      "durationMs": 2087,
+      "heard": "Apple sign-in isn't here yet.",
       "match": true,
       "check": "transcript"
     },
@@ -2568,6 +2744,17 @@
       "audioSha256": "b26ca307246d60022823d897c65b7e1d1ae44e01dd40fefc79de8cbc070213a8",
       "durationMs": 1447,
       "heard": "Can you hear me all right now?",
+      "match": true,
+      "check": "transcript"
+    },
+    "can-you-read-it-to-me": {
+      "id": "can-you-read-it-to-me",
+      "file": "clips/can-you-read-it-to-me.ogg",
+      "text": "Can you read it to me?",
+      "sha256": "1018414cdfea019909d278b7d792ec70742e71f1b129db4df2a3cd28f895d2a3",
+      "audioSha256": "a626818ad33603ed12f6ccf45c352c848785865da44368d1eaa6812133da0d4d",
+      "durationMs": 1127,
+      "heard": "Can you read it to me?",
       "match": true,
       "check": "transcript"
     },
@@ -2681,6 +2868,17 @@
       "match": true,
       "check": "transcript"
     },
+    "follow-the-steps-on-the-screen-and-tell-me-if-you-get-stuck-": {
+      "id": "follow-the-steps-on-the-screen-and-tell-me-if-you-get-stuck-",
+      "file": "clips/follow-the-steps-on-the-screen-and-tell-me-if-you-get-stuck-.ogg",
+      "text": "Follow the steps on the screen, and tell me if you get stuck, or if you’d like to do it later.",
+      "sha256": "eb58e8b2a4c360b077affb1a43bf6c2d9ed464b7efd4b2d56fb3feca119af8d3",
+      "audioSha256": "6cda384cb91869e3dd9dc88ae4b2b3414f37f51260a953b6d49dfca23b484e71",
+      "durationMs": 5207,
+      "heard": "Follow the steps on the screen and tell me if you get stuck or if you'd like to do it later.",
+      "match": true,
+      "check": "transcript"
+    },
     "go-ahead": {
       "id": "go-ahead",
       "file": "clips/go-ahead.ogg",
@@ -2711,6 +2909,17 @@
       "audioSha256": "521675afd249d91db1e4a95c50d8ec78604c91f0fdf8eca0cc94b9c103a14782",
       "durationMs": 1847,
       "heard": "Google can help you make a new one.",
+      "match": true,
+      "check": "transcript"
+    },
+    "google-needs-the-internet-and-the-tablet-isn-t-online-right-": {
+      "id": "google-needs-the-internet-and-the-tablet-isn-t-online-right-",
+      "file": "clips/google-needs-the-internet-and-the-tablet-isn-t-online-right-.ogg",
+      "text": "Google needs the internet, and the tablet isn’t online right now.",
+      "sha256": "9606e96625cfe18398979de7f988d95f0bf73a16edbddccbdc5d0f3d317b3a8a",
+      "audioSha256": "089cd9aed56556599af3524416f13b1037b81c4e8cd80f0a8672cf65e8cc06a7",
+      "durationMs": 4007,
+      "heard": "Google needs the internet and the tablet isn't online right now.",
       "match": true,
       "check": "transcript"
     },
@@ -2824,6 +3033,17 @@
       "match": true,
       "check": "transcript"
     },
+    "i-can-t-send-texts-yet-so-let-s-make-your-account-later": {
+      "id": "i-can-t-send-texts-yet-so-let-s-make-your-account-later",
+      "file": "clips/i-can-t-send-texts-yet-so-let-s-make-your-account-later.ogg",
+      "text": "I can’t send texts yet, so let’s make your account later.",
+      "sha256": "0ecf8f320ef77afe57fd33e2d422790913aea7355d2920bff9ccee21c8166d30",
+      "audioSha256": "3c5549e20561e1efbeb8e9bcb79d36cb3b279e3fa2e1337e58177a209afdc8ad",
+      "durationMs": 3527,
+      "heard": "I can't send texts yet, so let's make your account later.",
+      "match": true,
+      "check": "transcript"
+    },
     "i-couldn-t-reach-that-network": {
       "id": "i-couldn-t-reach-that-network",
       "file": "clips/i-couldn-t-reach-that-network.ogg",
@@ -2835,58 +3055,14 @@
       "match": true,
       "check": "transcript"
     },
-    "i-have-1-so-far": {
-      "id": "i-have-1-so-far",
-      "file": "clips/i-have-1-so-far.ogg",
-      "text": "I have 1 so far.",
-      "sha256": "ff9b0d87782beca88cc55c63b1d05937165efc2870955ede9d7e836bc69ea17c",
-      "audioSha256": "e644d5a45e68818438f3045ef8f1aae6d11a72d2699e346ec3493d03e4dfaa88",
-      "durationMs": 1287,
-      "heard": "I have one so far.",
-      "match": true,
-      "check": "transcript"
-    },
-    "i-have-2-so-far": {
-      "id": "i-have-2-so-far",
-      "file": "clips/i-have-2-so-far.ogg",
-      "text": "I have 2 so far.",
-      "sha256": "942f8e4ed84c72dfcfc574aafa4bbf1a29146a79e678f82cbe3fa1169a8e0dfb",
-      "audioSha256": "dc37f9d86aa6aa8306827baadf9dca69494fdc522e3ffc1c70f11f6d39568734",
-      "durationMs": 1447,
-      "heard": "I have two so far.",
-      "match": true,
-      "check": "transcript"
-    },
-    "i-have-3-so-far": {
-      "id": "i-have-3-so-far",
-      "file": "clips/i-have-3-so-far.ogg",
-      "text": "I have 3 so far.",
-      "sha256": "76b5d91d14861a61e51a66cdb776db88e2e1e905fe19fb8a5e466e66c28777de",
-      "audioSha256": "469abd2043ed40c651877914404b6e96915dcab38012f4da2a4e8005116b2a88",
-      "durationMs": 1447,
-      "heard": "I have three so far.",
-      "match": true,
-      "check": "transcript"
-    },
-    "i-have-4-so-far": {
-      "id": "i-have-4-so-far",
-      "file": "clips/i-have-4-so-far.ogg",
-      "text": "I have 4 so far.",
-      "sha256": "ddb3113e1b590ec8577b3b6a1a80a99dbe93f8537ca0cef11aedd972716be10f",
-      "audioSha256": "1d7b473d564e2f954fce01f9ecc8d13cbb9171800101894244d402835d111932",
-      "durationMs": 1527,
-      "heard": "I have four so far.",
-      "match": true,
-      "check": "transcript"
-    },
-    "i-have-5-so-far": {
-      "id": "i-have-5-so-far",
-      "file": "clips/i-have-5-so-far.ogg",
-      "text": "I have 5 so far.",
-      "sha256": "c02a977862c4de74dc0f5d3e180f9df2403b3bcbb44481b35538fe86f3206a18",
-      "audioSha256": "65bab7a5907715275875bd4bbc056c834e7e6c97e49ef96d0715325b5863d4f2",
-      "durationMs": 1607,
-      "heard": "I have five so far.",
+    "i-couldn-t-send-a-text-to-that-number": {
+      "id": "i-couldn-t-send-a-text-to-that-number",
+      "file": "clips/i-couldn-t-send-a-text-to-that-number.ogg",
+      "text": "I couldn’t send a text to that number.",
+      "sha256": "8465acb87fb5be898287b69e1c7388944138bea4029d1984e7ec021815c934b6",
+      "audioSha256": "60626cd94551e53cbadb78bbb63c53ca2c04d2f48f5cfa9c0d7167be08bdf9fc",
+      "durationMs": 2247,
+      "heard": "I couldn't send a text to that number.",
       "match": true,
       "check": "transcript"
     },
@@ -2954,6 +3130,17 @@
       "durationMs": 4967,
       "heard": "I'll always ask before I do anything, and nothing happens unless you say yes.",
       "match": true,
+      "check": "transcript"
+    },
+    "i-ll-open-google-s-sign-in-now": {
+      "id": "i-ll-open-google-s-sign-in-now",
+      "file": "clips/i-ll-open-google-s-sign-in-now.ogg",
+      "text": "I’ll open Google’s sign-in now.",
+      "sha256": "dcbb9c8927ab75d1a8abefa44c963368289ee2db7dd3b8e4ccad2aef4e8638b3",
+      "audioSha256": "51955fda1e89a13aad725e4bda5da1dd2cc5386611d11cf4f9bf551928289500",
+      "durationMs": 1927,
+      "heard": "I'll open Google Sign In now.",
+      "match": false,
       "check": "transcript"
     },
     "i-ll-show-my-words-on-the-screen": {
@@ -3341,6 +3528,17 @@
       "match": true,
       "check": "transcript"
     },
+    "let-s-try-again": {
+      "id": "let-s-try-again",
+      "file": "clips/let-s-try-again.ogg",
+      "text": "Let’s try again.",
+      "sha256": "a810e2c44aeb1da87aff662dc29899caa4f9853391acbd741386920d46eca8e3",
+      "audioSha256": "f6e0cbd377068c77578b0e7d58669ffc4d41e788c756d2dc8757042149dea7ab",
+      "durationMs": 1207,
+      "heard": "Let's try again.",
+      "match": true,
+      "check": "transcript"
+    },
     "let-s-turn-it-on-so-we-can-find-a-volume-that-s-comfortable-": {
       "id": "let-s-turn-it-on-so-we-can-find-a-volume-that-s-comfortable-",
       "file": "clips/let-s-turn-it-on-so-we-can-find-a-volume-that-s-comfortable-.ogg",
@@ -3404,6 +3602,17 @@
       "audioSha256": "8faca62f961bea5b361ac7c59dee6c877d1ea74bce2c88c36c72cac41e5ae9d9",
       "durationMs": 1207,
       "heard": "My voice is off.",
+      "match": true,
+      "check": "transcript"
+    },
+    "my-words-will-always-be-on-the-screen": {
+      "id": "my-words-will-always-be-on-the-screen",
+      "file": "clips/my-words-will-always-be-on-the-screen.ogg",
+      "text": "My words will always be on the screen.",
+      "sha256": "4147984be0121dcddc37aa5c98b86e59444a82a438d5c6aad03fc707aaeec271",
+      "audioSha256": "413afa27e099c255fb9f04d02f477f5b8d5560af84599138b3031e3ff9d72a9b",
+      "durationMs": 2407,
+      "heard": "My words will always be on the screen.",
       "match": true,
       "check": "transcript"
     },
@@ -3572,6 +3781,28 @@
       "match": true,
       "check": "transcript"
     },
+    "read-it-one-letter-or-number-at-a-time-then-say-done": {
+      "id": "read-it-one-letter-or-number-at-a-time-then-say-done",
+      "file": "clips/read-it-one-letter-or-number-at-a-time-then-say-done.ogg",
+      "text": "Read it one letter or number at a time, then say done.",
+      "sha256": "c0bacca9dfd9752a37f198e91a73996d6959efae440efb24beefa29a9f227676",
+      "audioSha256": "376e65b0f6dd032d4550409c3ca151caec924a5a6e05740b07ab9ed5a291a970",
+      "durationMs": 3607,
+      "heard": "Read it one letter or number at a time, then say done.",
+      "match": true,
+      "check": "transcript"
+    },
+    "read-me-the-code-on-the-card": {
+      "id": "read-me-the-code-on-the-card",
+      "file": "clips/read-me-the-code-on-the-card.ogg",
+      "text": "Read me the code on the card",
+      "sha256": "35393b616df26777529311e9e005bfb36b909631bc6ec8f469488a268f22570f",
+      "audioSha256": "c405fac2a9fdfc39f7376093e9df6e6a9eb736721f9a3a3f4d0363b2bab74c55",
+      "durationMs": 1767,
+      "heard": "Read me the code on the card.",
+      "match": true,
+      "check": "transcript"
+    },
     "say-delete-to-take-a-letter-off-or-done-when-it-s-right": {
       "id": "say-delete-to-take-a-letter-off-or-done-when-it-s-right",
       "file": "clips/say-delete-to-take-a-letter-off-or-done-when-it-s-right.ogg",
@@ -3737,6 +3968,28 @@
       "match": true,
       "check": "transcript"
     },
+    "sign-in-to-google": {
+      "id": "sign-in-to-google",
+      "file": "clips/sign-in-to-google.ogg",
+      "text": "Sign in to Google",
+      "sha256": "e99c0856d2f0b65ac1f5518419503ab2ae7304a49227f5d0f97fe01c107fb2ec",
+      "audioSha256": "a4eaa3f6a29686bbbb470a5d2ee6c7328cf3feefd01d907527173fa2d5879c1b",
+      "durationMs": 1367,
+      "heard": "Sign in to Google.",
+      "match": true,
+      "check": "transcript"
+    },
+    "someone-can-add-your-apple-email-in-settings-later": {
+      "id": "someone-can-add-your-apple-email-in-settings-later",
+      "file": "clips/someone-can-add-your-apple-email-in-settings-later.ogg",
+      "text": "Someone can add your Apple email in Settings later.",
+      "sha256": "5cf69812ce411032fd21b265d554453efd03b8bb37e203f0d684f4cb4eaefda8",
+      "audioSha256": "ea4fb0f48bfd90d89da638a7b24b9c560d3724e4652e137ed708e47eaf88c280",
+      "durationMs": 2887,
+      "heard": "Someone can add your Apple email in settings later.",
+      "match": true,
+      "check": "transcript"
+    },
     "someone-can-help-with-that-later": {
       "id": "someone-can-help-with-that-later",
       "file": "clips/someone-can-help-with-that-later.ogg",
@@ -3767,6 +4020,17 @@
       "audioSha256": "63e97fb4deac2119d329347883db6844d63e96661a30ea97cbf1b9d784c5c8f7",
       "durationMs": 2007,
       "heard": "Someone can help you find it later.",
+      "match": true,
+      "check": "transcript"
+    },
+    "something-went-wrong-with-google-s-sign-in-and-nothing-was-c": {
+      "id": "something-went-wrong-with-google-s-sign-in-and-nothing-was-c",
+      "file": "clips/something-went-wrong-with-google-s-sign-in-and-nothing-was-c.ogg",
+      "text": "Something went wrong with Google’s sign-in, and nothing was connected.",
+      "sha256": "54f7aae2b849641f6ac548f34eabbd384413d69300bb482833997280d73146ab",
+      "audioSha256": "aed0303a6feba4a8e494bb55dc6d49d52f51c7f0ce5cfe5e8765e4440dd2fe7c",
+      "durationMs": 4087,
+      "heard": "Something went wrong with Google's sign-in and nothing was connected.",
       "match": true,
       "check": "transcript"
     },
@@ -3957,6 +4221,28 @@
       "match": true,
       "check": "transcript"
     },
+    "that-s-not-all-of-it-yet": {
+      "id": "that-s-not-all-of-it-yet",
+      "file": "clips/that-s-not-all-of-it-yet.ogg",
+      "text": "That’s not all of it yet.",
+      "sha256": "8073dda1c4b1bec3f2d4e5b90af68d4f6a7dc9c7f99227cce030800c3af5ebd9",
+      "audioSha256": "9849b08aba6d1f8b305544e27eba3b832faea5d242ddff236501f957bd519fa1",
+      "durationMs": 1367,
+      "heard": "That's not all of it yet.",
+      "match": true,
+      "check": "transcript"
+    },
+    "that-worked": {
+      "id": "that-worked",
+      "file": "clips/that-worked.ogg",
+      "text": "That worked.",
+      "sha256": "7c2cbb8bc3779fbf8f7aeb12938c5e29ee09887a1b6653a9e217240b34825828",
+      "audioSha256": "f18b8c90927674fb08d78a3ff6608fd4cd2f62755d19ede74229db82c314bf78",
+      "durationMs": 1047,
+      "heard": "That worked!",
+      "match": true,
+      "check": "transcript"
+    },
     "the-code-has-6-numbers": {
       "id": "the-code-has-6-numbers",
       "file": "clips/the-code-has-6-numbers.ogg",
@@ -3965,6 +4251,17 @@
       "audioSha256": "51b6f6fb5c10add024880bd8d5e89d38bd2b6631832f931fb3db65d6bf65068e",
       "durationMs": 1927,
       "heard": "The code has six numbers.",
+      "match": true,
+      "check": "transcript"
+    },
+    "there-s-a-card-in-your-grace-box-with-a-code-on-it": {
+      "id": "there-s-a-card-in-your-grace-box-with-a-code-on-it",
+      "file": "clips/there-s-a-card-in-your-grace-box-with-a-code-on-it.ogg",
+      "text": "There’s a card in your Grace box with a code on it.",
+      "sha256": "a7c0c13dc97fadab0efdff1af06202fb20db93668a9737e3feb1133a33df4951",
+      "audioSha256": "3acdc52c3812ed6edbf9a49ad60eb4312d8cfaf2163811803c483b5483e01468",
+      "durationMs": 2807,
+      "heard": "There's a card in your grace box with a code on it.",
       "match": true,
       "check": "transcript"
     },
@@ -4065,17 +4362,6 @@
       "durationMs": 1287,
       "heard": "This is your home.",
       "match": true,
-      "check": "transcript"
-    },
-    "to-make-the-writing-bigger-go-to-settings": {
-      "id": "to-make-the-writing-bigger-go-to-settings",
-      "file": "clips/to-make-the-writing-bigger-go-to-settings.ogg",
-      "text": "To make the writing bigger, go to Settings.",
-      "sha256": "53178d6aee0f389ea528e6ce268b2cedb3e52038b6405dd19ad2fa417ebc6928",
-      "audioSha256": "887dc24679dcf41d6e4f850e14044ba23844d1b1693ce48902c4c92bea7cdbc8",
-      "durationMs": 2727,
-      "heard": "To make the writing bigger, go to Settles.",
-      "match": false,
       "check": "transcript"
     },
     "try-again": {
@@ -4254,6 +4540,28 @@
       "match": true,
       "check": "transcript"
     },
+    "we-can-add-the-code-later": {
+      "id": "we-can-add-the-code-later",
+      "file": "clips/we-can-add-the-code-later.ogg",
+      "text": "We can add the code later.",
+      "sha256": "78c56e712c930b98664816dfb46242b5b701ef837c27f137b25e2252e7a1c858",
+      "audioSha256": "b5a507529745ad0aba9eb70879d658c08d054e9869e15ccdd2e37aa777df547a",
+      "durationMs": 1687,
+      "heard": "We can add the code later.",
+      "match": true,
+      "check": "transcript"
+    },
+    "we-can-do-this-later": {
+      "id": "we-can-do-this-later",
+      "file": "clips/we-can-do-this-later.ogg",
+      "text": "We can do this later.",
+      "sha256": "673ddbb570dcf8e49b222293567bcd3fe775f2f4cceccfac71582162e1704747",
+      "audioSha256": "68d8baa74d6afeaa426f4a3d01010dbcf3c3bcd25e2de5c84aa823fd2960231f",
+      "durationMs": 1367,
+      "heard": "We can do this later.",
+      "match": true,
+      "check": "transcript"
+    },
     "we-can-do-this-later-or-someone-can-help-you": {
       "id": "we-can-do-this-later-or-someone-can-help-you",
       "file": "clips/we-can-do-this-later-or-someone-can-help-you.ogg",
@@ -4328,6 +4636,17 @@
       "audioSha256": "29b90756a4a9a3c7b7786da8ff4a82833d35ef0de91fb8088f419ba26498452d",
       "durationMs": 1767,
       "heard": "What are the six numbers in it?",
+      "match": true,
+      "check": "transcript"
+    },
+    "what-are-the-six-numbers-in-the-text": {
+      "id": "what-are-the-six-numbers-in-the-text",
+      "file": "clips/what-are-the-six-numbers-in-the-text.ogg",
+      "text": "What are the six numbers in the text?",
+      "sha256": "2979b589d6bf59dcaea3eeae873b5c37992f01b2596dc3367d43599b7fe41c31",
+      "audioSha256": "9bc09327d488fb91e2dfe1e12bb3a17218863f225a00eae0ccfae1c991667b0f",
+      "durationMs": 2007,
+      "heard": "What are the six numbers in the text?",
       "match": true,
       "check": "transcript"
     },
@@ -4419,14 +4738,25 @@
       "match": true,
       "check": "transcript"
     },
-    "whenever-you-d-like-to-talk-tap-voice-off-at-the-top": {
-      "id": "whenever-you-d-like-to-talk-tap-voice-off-at-the-top",
-      "file": "clips/whenever-you-d-like-to-talk-tap-voice-off-at-the-top.ogg",
-      "text": "Whenever you’d like to talk, tap Voice off at the top.",
-      "sha256": "949964abb9e2c00027d8b10ed2aab1bd904a33aa42b34351e66083ea2f35f377",
-      "audioSha256": "811dd32dd8c01ad53f042aa7bf629e68b999453d6640ec45ece364c8161a7dbf",
-      "durationMs": 3207,
-      "heard": "Whenever you'd like to talk, tap 'Voice Off' at the top.",
+    "when-it-s-right-say-done": {
+      "id": "when-it-s-right-say-done",
+      "file": "clips/when-it-s-right-say-done.ogg",
+      "text": "When it’s right, say done.",
+      "sha256": "1c3af1a6fcb7ebdea9ce6c7f6b5fe50f6e1743227100e493189caac049245057",
+      "audioSha256": "d05709d6b6b6f7fd0b26f43fef6fef25bc7e908c1c101d5003bcdf596690e8bd",
+      "durationMs": 1847,
+      "heard": "When it's right, say done.",
+      "match": true,
+      "check": "transcript"
+    },
+    "when-you-find-it-say-it-one-letter-at-a-time-or-tap-skip": {
+      "id": "when-you-find-it-say-it-one-letter-at-a-time-or-tap-skip",
+      "file": "clips/when-you-find-it-say-it-one-letter-at-a-time-or-tap-skip.ogg",
+      "text": "When you find it, say it one letter at a time, or tap Skip.",
+      "sha256": "822b08e016f5c78a28b64a22c3184761244c387bfc585a8114544e73e54e246d",
+      "audioSha256": "1328ed5c7ca2304ec04db941f766e4d971524423124ea1f3bd53e18d06c90a2a",
+      "durationMs": 4007,
+      "heard": "When you find it, say it one letter at a time or tap 'Skip'.",
       "match": false,
       "check": "transcript"
     },
@@ -4474,6 +4804,17 @@
       "match": true,
       "check": "transcript"
     },
+    "would-you-like-to-try-again-or-do-this-later": {
+      "id": "would-you-like-to-try-again-or-do-this-later",
+      "file": "clips/would-you-like-to-try-again-or-do-this-later.ogg",
+      "text": "Would you like to try again, or do this later?",
+      "sha256": "7ab883c0cb2419ab7b7e55d4b332bfbb859aa4ded59ee9e5b27b6d58d5fae2d1",
+      "audioSha256": "b86d5c647a7771ce80d47475a632944d68691a15e18463dd42c77c8568644acd",
+      "durationMs": 2727,
+      "heard": "Would you like to try again or do this later?",
+      "match": true,
+      "check": "transcript"
+    },
     "you-can-add-it-any-time-in-settings": {
       "id": "you-can-add-it-any-time-in-settings",
       "file": "clips/you-can-add-it-any-time-in-settings.ogg",
@@ -4507,14 +4848,25 @@
       "match": true,
       "check": "transcript"
     },
-    "you-can-also-tap-an-answer-on-the-screen": {
-      "id": "you-can-also-tap-an-answer-on-the-screen",
-      "file": "clips/you-can-also-tap-an-answer-on-the-screen.ogg",
-      "text": "You can also tap an answer on the screen.",
-      "sha256": "86524720e8a7c4b1ca891374ce61e4f04329c9453f295c028109d800ea47fd33",
-      "audioSha256": "079a231eb5d3fe941e768b210251239dcc5f14ce4e629d74c9ccccb6be1a7509",
-      "durationMs": 2327,
-      "heard": "You can also tap an answer on the screen.",
+    "you-can-also-type-it": {
+      "id": "you-can-also-type-it",
+      "file": "clips/you-can-also-type-it.ogg",
+      "text": "You can also type it.",
+      "sha256": "8a5f1ec1cd736b0d16247bd396952ea4b78a2cff7c05a756ac3e10def8ba3e40",
+      "audioSha256": "3efe9d3714af18c873d3337a459a9629dd8fcd59ae4116feded4f493332f19d3",
+      "durationMs": 1527,
+      "heard": "You can also type it.",
+      "match": true,
+      "check": "transcript"
+    },
+    "you-can-just-tell-me-or-tap-an-answer": {
+      "id": "you-can-just-tell-me-or-tap-an-answer",
+      "file": "clips/you-can-just-tell-me-or-tap-an-answer.ogg",
+      "text": "You can just tell me, or tap an answer.",
+      "sha256": "502c45f7c7badadc38fcdcdf3a0b597fdedc4c4552a834457fbc4a8d7c84173a",
+      "audioSha256": "c4feb275e95c526fe58229667c97a63c87e3eba0d88bc0a90d78ec25c0a1937f",
+      "durationMs": 2647,
+      "heard": "You can just tell me, or tap an answer.",
       "match": true,
       "check": "transcript"
     },
@@ -4540,94 +4892,6 @@
       "match": false,
       "check": "transcript"
     },
-    "you-just-made-me-louder": {
-      "id": "you-just-made-me-louder",
-      "file": "clips/you-just-made-me-louder.ogg",
-      "text": "You just made me louder.",
-      "sha256": "4cb30c50d12977e8f4ea53e934449898b0e46925dd0f041432320d2efa8a146d",
-      "audioSha256": "10b04ffbbf3e85f6f2889e0ab4e3c24b38c6a109b71551edfb50f9a4fe246801",
-      "durationMs": 1607,
-      "heard": "You just made me louder.",
-      "match": true,
-      "check": "transcript"
-    },
-    "you-just-made-me-louder-and-the-writing-bigger": {
-      "id": "you-just-made-me-louder-and-the-writing-bigger",
-      "file": "clips/you-just-made-me-louder-and-the-writing-bigger.ogg",
-      "text": "You just made me louder and the writing bigger.",
-      "sha256": "aed78f33e936d11b7b8652ee2ea0e29dc10a3a40411048cdb5be4d7a0d4d9cd0",
-      "audioSha256": "ac6f77d615903151d988dc12eda50345b92c75ab3b6b1259dd410ffffaede6b4",
-      "durationMs": 2967,
-      "heard": "You just made me louder and the writing bigger.",
-      "match": true,
-      "check": "transcript"
-    },
-    "you-just-made-me-louder-and-the-writing-smaller": {
-      "id": "you-just-made-me-louder-and-the-writing-smaller",
-      "file": "clips/you-just-made-me-louder-and-the-writing-smaller.ogg",
-      "text": "You just made me louder and the writing smaller.",
-      "sha256": "4c254dcefb0954ab3179d8eca9110dfe61a61680de714b5903eb2caef1fa8f84",
-      "audioSha256": "8e299ce1a7a7aa6120c5019910b075a64c82e6bd757179fd073ae79ebcda1440",
-      "durationMs": 2967,
-      "heard": "You just made me louder and the writing smaller.",
-      "match": true,
-      "check": "transcript"
-    },
-    "you-just-made-me-softer": {
-      "id": "you-just-made-me-softer",
-      "file": "clips/you-just-made-me-softer.ogg",
-      "text": "You just made me softer.",
-      "sha256": "8e620ac8534a9ea187d92188d6b95362af110c35c17269bc0c449bbdf8ddd90b",
-      "audioSha256": "9e2a83803edfe56ff698df8f088e62c14ae6db39d77d770d6e91142eab06b610",
-      "durationMs": 1607,
-      "heard": "You just made me softer.",
-      "match": true,
-      "check": "transcript"
-    },
-    "you-just-made-me-softer-and-the-writing-bigger": {
-      "id": "you-just-made-me-softer-and-the-writing-bigger",
-      "file": "clips/you-just-made-me-softer-and-the-writing-bigger.ogg",
-      "text": "You just made me softer and the writing bigger.",
-      "sha256": "d8c7180dc4e07f4a6547bce1f07b74f22c06914cf2bd032c8e7d650bbc37e787",
-      "audioSha256": "d903fa203098214810d7238e0d393f18dda12b840a1dd17ab2b3f3043880b943",
-      "durationMs": 2887,
-      "heard": "You just made me softer and the writing bigger.",
-      "match": true,
-      "check": "transcript"
-    },
-    "you-just-made-me-softer-and-the-writing-smaller": {
-      "id": "you-just-made-me-softer-and-the-writing-smaller",
-      "file": "clips/you-just-made-me-softer-and-the-writing-smaller.ogg",
-      "text": "You just made me softer and the writing smaller.",
-      "sha256": "a99e9bb64f852322102e9de3241ba213386c68fed57cf3679fcb46de09a65ecd",
-      "audioSha256": "8f495ad695dfb26c6a4a7d26ec87ff470d29d0f854128154410de562b63bfc45",
-      "durationMs": 2967,
-      "heard": "You just made me softer and the writing smaller.",
-      "match": true,
-      "check": "transcript"
-    },
-    "you-just-made-the-writing-bigger": {
-      "id": "you-just-made-the-writing-bigger",
-      "file": "clips/you-just-made-the-writing-bigger.ogg",
-      "text": "You just made the writing bigger.",
-      "sha256": "b42204c7d39b0c436c1ca75dd1f24d46b55f57389f8d5b2d97d1ae599e3c6426",
-      "audioSha256": "0d9bfba178ab79ac9055606e0ac172e6fde88975ed59878b31acb089da87dbde",
-      "durationMs": 1767,
-      "heard": "You just made the writing bigger.",
-      "match": true,
-      "check": "transcript"
-    },
-    "you-just-made-the-writing-smaller": {
-      "id": "you-just-made-the-writing-smaller",
-      "file": "clips/you-just-made-the-writing-smaller.ogg",
-      "text": "You just made the writing smaller.",
-      "sha256": "dc234a431794c8d76c69d7d41e035c6b618b46c66103e449cfa29aea765b43f6",
-      "audioSha256": "a707cb0466530414bd2a68f35fce8e1513b7afe287c0df51ce750e89fb0cb315",
-      "durationMs": 1847,
-      "heard": "You just made the writing smaller.",
-      "match": true,
-      "check": "transcript"
-    },
     "you-re-all-set": {
       "id": "you-re-all-set",
       "file": "clips/you-re-all-set.ogg",
@@ -4650,6 +4914,28 @@
       "match": true,
       "check": "transcript"
     },
+    "you-re-signed-in": {
+      "id": "you-re-signed-in",
+      "file": "clips/you-re-signed-in.ogg",
+      "text": "You’re signed in.",
+      "sha256": "2ee08cb16f693550f97b0b9e54110e69447714d872cdab6ab516f1a13171799d",
+      "audioSha256": "ecb0ee61d1effd8ddfbb0e4c414a93896a7731954e194c5ccb3fd7d37e20b195",
+      "durationMs": 1127,
+      "heard": "You're signed in.",
+      "match": true,
+      "check": "transcript"
+    },
+    "your-email-and-calendar-are-connected": {
+      "id": "your-email-and-calendar-are-connected",
+      "file": "clips/your-email-and-calendar-are-connected.ogg",
+      "text": "Your email and calendar are connected.",
+      "sha256": "e2883107ff87fd24e66a043d64d25d7c0bb2ee3f3e452aadecace501ec83a406",
+      "audioSha256": "6ad457b5724c74e2d7baf7c9dd31d946e95719b6839f8810b804f1cf4f2b0510",
+      "durationMs": 2567,
+      "heard": "Your email and calendar are connected.",
+      "match": true,
+      "check": "transcript"
+    },
     "your-email-and-calendar-are-here": {
       "id": "your-email-and-calendar-are-here",
       "file": "clips/your-email-and-calendar-are-here.ogg",
@@ -4669,6 +4955,17 @@
       "audioSha256": "5c25e6d83cfdda7e6653d0e59280f14a2d9e5a136f5a8f9a8bb96560ec756a39",
       "durationMs": 4247,
       "heard": "your email, your appointments, your bills and your family.",
+      "match": true,
+      "check": "transcript"
+    },
+    "your-grace-account-is-ready": {
+      "id": "your-grace-account-is-ready",
+      "file": "clips/your-grace-account-is-ready.ogg",
+      "text": "Your Grace account is ready.",
+      "sha256": "e8791a3a81d4a43ba38ae03ec9be5159357a9fc58bddbc328a3731e50c578b89",
+      "audioSha256": "c14066249e222bad20d0166c2280d2471424c108897c25eb22a59a409e490b7f",
+      "durationMs": 1687,
+      "heard": "Your Grace account is ready.",
       "match": true,
       "check": "transcript"
     },
