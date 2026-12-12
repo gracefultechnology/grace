@@ -54,7 +54,7 @@ export type PdfViewerProps = Omit<AppWindowProps, "icon" | "nav" | "actions" | "
 /**
  * A PDF open to read, from an email or from Documents: its page on a tinted desk, with Save to Documents from an email
  * (prototype `mailView()` and `filesView()`, pdf, `.a-pdf`).
- * @model spec/app/email.md, spec/app/files.md
+ * @model spec/app/email.md
  * @design packages/design-system/design.md#windows
  * @design packages/design-system/design.md#screens
  */

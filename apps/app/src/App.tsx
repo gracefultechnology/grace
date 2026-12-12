@@ -459,11 +459,11 @@ function RailSection({ onGoHome }: { onGoHome: () => void }) {
     <>
       <Rail aria-label="Rail" className={slice.surface === "DeviceSettings" ? "max-sm:hidden" : undefined} battery={battery} time={time} period={period}
         date={railDate.format(now)}
-        status={<RailButton icon={wifi.icon} label="Wi-Fi" aria-label={wifi.label} {...toggle("WifiPopover", slice.canWifi)} />}
+        status={<RailButton icon={wifi.icon} label="Wi-Fi" aria-label={wifi.label} data-story='spec/app/shell.md, "Story: Reach everyday tasks from Home"' data-quint="togglePopover" {...toggle("WifiPopover", slice.canWifi)} />}
         callTile={liveCallName && slice.surface !== "VideoCalling" ? (
           <RailCallTile name={liveCallName} onClick={() => void send(visitVideoCalling)} />
         ) : undefined}
-        footer={<RailButton icon={<Gear {...tile} />} label="Settings" dot={needsYou} aria-description={needsYou ? "Needs you" : undefined} selected={!popoverOpen && !slice.covered && slice.surface === "DeviceSettings"} disabled={!slice.canSettings} onClick={() => void send(visitSettings)} />}
+        footer={<RailButton icon={<Gear {...tile} />} label="Settings" dot={needsYou} aria-description={needsYou ? "Needs you" : undefined} selected={!popoverOpen && !slice.covered && slice.surface === "DeviceSettings"} disabled={!slice.canSettings} data-story='spec/app/shell.md, "Story: Reach everyday tasks from Home"' data-quint="openNative" onClick={() => void send(visitSettings)} />}
         ask={slice.privateSurface ? undefined : <AskGraceButton selected={slice.online ? (!slice.websiteKeyboard && slice.graceOpen) : slice.railPopover === "AskPopover"} offline={!slice.online} glow={slice.graceOpen || !slice.online ? "off" : "rest"}
           onClick={(event) => {
             if (!slice.online) {
@@ -476,8 +476,8 @@ function RailSection({ onGoHome }: { onGoHome: () => void }) {
             if (slice.canOpenGrace) void send(openGraceEvent);
             else if (enabled(current(), showChatEvent, "Person")) void send(showChatEvent);
           }} />}>
-        <RailButton icon={<House {...tile} />} label="Home" selected={!popoverOpen && !slice.covered && slice.surface === "Home"} disabled={!slice.canHome} onClick={onGoHome} />
-        <RailButton icon={slice.muted ? <VolumeX {...tile} /> : <Volume2 {...tile} />} label="Volume" {...toggle("VolumePopover", slice.canVolume)} />
+        <RailButton icon={<House {...tile} />} label="Home" selected={!popoverOpen && !slice.covered && slice.surface === "Home"} disabled={!slice.canHome} data-story='spec/app/shell.md, "Story: Reach everyday tasks from Home"' data-quint="openSurface" onClick={onGoHome} />
+        <RailButton icon={slice.muted ? <VolumeX {...tile} /> : <Volume2 {...tile} />} label="Volume" data-story='spec/app/shell.md, "Story: Reach everyday tasks from Home"' data-quint="togglePopover" {...toggle("VolumePopover", slice.canVolume)} />
       </Rail>
       {popoverOpen && (
         <OverPage className={cn(besideRail, "inset-y-0 right-0 z-[20] bg-grace-ink/28")} onPointerDown={(event) => {
