@@ -286,13 +286,9 @@ const statementPaper = (when) => ({
 });
 
 const LETTER_BENEFIT = 1412;
-const LOW_LETTER_BENEFIT = 940;
 
 function letterBenefit() {
-  const benefits = LAYER.need('benefits');
-  const answer = benefits && benefits.incomeAnswer ? benefits.incomeAnswer() : null;
-  const amount = answer && answer.value[1] < LETTER_BENEFIT ? LOW_LETTER_BENEFIT : LETTER_BENEFIT;
-  return `$${amount.toLocaleString('en-US')}.00`;
+  return `$${LETTER_BENEFIT.toLocaleString('en-US')}.00`;
 }
 
 const letterPaper = (when) => ({
@@ -332,9 +328,9 @@ const scanPaper = (when, want) => (WANT_PAPERS[want] ? WANT_PAPERS[want](when) :
   spoken: () => `This is a receipt from Main St Pharmacy, from ${when}. You paid $12.30. Nothing is due.`,
 });
 const SCAN_WANTS = {
-  statement: { title: 'Scan your bank statement', back: 'Benefits', view: 'benefits', name: 'Bank statement', sees: 'a bank statement' },
-  'Social Security letter': { title: 'Scan your Social Security letter', back: 'Benefits', view: 'benefits', name: 'Social Security letter', sees: 'a Social Security letter' },
-  'Heating bill': { title: 'Scan your heating bill', back: 'Benefits', view: 'benefits', name: 'Heating bill', sees: 'a heating bill' },
+  statement: { title: 'Scan your bank statement', back: 'Documents', view: 'documents', name: 'Bank statement', sees: 'a bank statement' },
+  'Social Security letter': { title: 'Scan your Social Security letter', back: 'Documents', view: 'documents', name: 'Social Security letter', sees: 'a Social Security letter' },
+  'Heating bill': { title: 'Scan your heating bill', back: 'Documents', view: 'documents', name: 'Heating bill', sees: 'a heating bill' },
 };
 
 const metas = new Map();
