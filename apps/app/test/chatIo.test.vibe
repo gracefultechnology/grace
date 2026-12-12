@@ -1,12 +1,12 @@
 // @vitest-environment happy-dom
-// spec/app/conversation.md, "Story: Talk or type without losing the conversation"; spec/app/agentActions.md, "Only Margaret's own current turn makes Grace act, on any screen"; spec/app/conversation.md, "Detected private content is removed before the conversation continues"
+// spec/app/conversation.md, "Story: Talk or type without losing the conversation"; spec/app/agentActions.md, "Only Margaret's own current turn makes Grace act, on any screen"; spec/app/conversation.md, "Detected private content is removed before the conversation continues"; spec/app/localPii.md, "Story: Enable or disable local PII redaction and load or unload its model"
 import { it } from "@effect/vitest"
 import { expect } from "vitest"
 import { executeToolSearch, plannerProfileOf, type configurePlannerProfile } from "../../../vendor/eliza/packages/agent-host/src/conversation/planner-profile.vibe"
 import { parseEmbeddedAgentData } from "../../../vendor/eliza/packages/os/android/embedded-agent-config.mjs"
 import { GRACE_APP_GUIDE_SECTIONS, GRACE_DOMAIN_GUIDE_TEXT } from "../agent/appGuide.ts"
 import character from "../agent/character.json" with { type: "json" }
-import { applyGracePlannerProfile, GRACE_CORE_TOOLS, GRACE_PRODUCT_PLUGIN_NAME, graceProductPlugin } from "../agent/graceProductPlugin.vibe"
+import { applyGracePlannerProfile, applyLocalPiiSetting, GRACE_CORE_TOOLS, GRACE_PRODUCT_PLUGIN_NAME, graceProductPlugin, LOCAL_PII_ENABLED_SETTING, LOCAL_PII_ROUTE_PATH } from "../agent/graceProductPlugin.vibe"
 import policy from "../agent/policy.json" with { type: "json" }
 import agentConfig from "../android/agent.json" with { type: "json" }
 import { initial as initialAccounts } from "../gen/app__accounts.ts"
@@ -111,11 +111,16 @@ it.live("character.json, policy.json, and android/agent.json stay compact, recon
     expect(character.system).not.toMatch(/sk-[A-Za-z0-9]|AIza|AKIA|-----BEGIN/)
 
     expect(GRACE_PRODUCT_PLUGIN_NAME).toBe("@repo/app")
-    expect(Object.keys(policy.plugins.load)).toEqual([GRACE_PRODUCT_PLUGIN_NAME])
+    expect(Object.keys(policy.plugins.load)).toEqual([GRACE_PRODUCT_PLUGIN_NAME, "@elizaos/plugin-local-inference"])
+    expect(Object.hasOwn(policy.plugins.refuse, "@elizaos/plugin-local-inference")).toBe(false)
     expect(Object.keys(policy.actions.upstream.plannerTools)).toEqual(expect.arrayContaining(["tool_search", "run_action", "get_live_context"]))
 
     const parsedAgent = parseEmbeddedAgentData({
-      host: { ...agentConfig, cloud: { baseUrl: "https://api.grace.test", smallModel: policy.model, largeModel: policy.model } },
+      host: {
+        ...agentConfig,
+        cloud: { baseUrl: "https://api.grace.test", smallModel: policy.model, largeModel: policy.model },
+        privacy: { secretSwap: true, piiSwap: true, localPiiRedaction: true },
+      },
       character,
       policy: {
         schema: 1,
@@ -127,6 +132,7 @@ it.live("character.json, policy.json, and android/agent.json stay compact, recon
       routes: Schema.Array(Schema.Struct({ method: Schema.String, path: Schema.instanceOf(RegExp) })),
     }))(parsedAgent).routes
     expect(routes.some((route) => route.method === "POST" && route.path.test("/api/turns/warm"))).toBe(true)
+    expect(routes.some((route) => route.method === "POST" && route.path.test(LOCAL_PII_ROUTE_PATH))).toBe(true)
     expect(routes.some((route) => route.method === "POST" && route.path.test("/api/conversations/c1/messages/m1/heard"))).toBe(true)
 
     const policyGraceKinds = new Set(Object.values(policy.actions.grace).flatMap((group) => group.returns))
@@ -139,8 +145,30 @@ it.live("character.json, policy.json, and android/agent.json stay compact, recon
     }
 
     expect(agentConfig.environment.ELIZA_CORE_TOOLS).toBe("IGNORE,NONE,REPLY")
+    expect(agentConfig.routes).toContainEqual({ method: "POST", path: LOCAL_PII_ROUTE_PATH })
     expect(agentConfig.routes).toContainEqual({ method: "POST", path: "/api/turns/warm" })
     expect(agentConfig.routes).toContainEqual({ method: "POST", path: "/api/conversations/{id}/messages/{messageId}/heard" })
+  })
+})
+
+it.live("graceProductPlugin local PII toggle route loads on enable and unloads on disable", () => effect {
+  try tryPromise(async () => {
+    const settings = new Map<string, string | boolean | null>()
+    const calls: string[] = []
+    const runtime = {
+      ...fakePlannerRuntime(),
+      setSetting: (key: string, value: string | boolean | null) => { settings.set(key, value) },
+      getService: (name: string) => name === "pii-entity-recognizer"
+        ? { setEnabled: (enabled: boolean) => { calls.push(enabled ? "load" : "unload"); return Promise.resolve() } }
+        : undefined,
+    }
+    const disabled = await applyLocalPiiSetting(runtime, false)
+    expect(disabled).toEqual({ enabled: false, loaded: false })
+    expect(settings.get(LOCAL_PII_ENABLED_SETTING)).toBe("false")
+    const enabled = await applyLocalPiiSetting(runtime, true)
+    expect(enabled).toEqual({ enabled: true, loaded: true })
+    expect(settings.get(LOCAL_PII_ENABLED_SETTING)).toBe("true")
+    expect(calls).toEqual(["unload", "load"])
   })
 })
 

@@ -32,6 +32,7 @@ import { ManagedReads, type HomeCards, type ManagedSnapshot } from "./managedRea
 import type { AccountActions } from "./graceAccount.vibe";
 import { ReplyControls, type ReplyOffer } from "./replyControls.vibe";
 import { SpeechActions, type Heard, type Spoken, type WakeStatus } from "./graceSpeech.vibe";
+import { LocalPii, type LocalPiiState } from "./localPii.vibe";
 import { Updates, type UpdateView } from "./updates.vibe";
 import { Machine as PasswordView } from "../gen/app.effect.vibe";
 import type { PasswordGuide, PasswordView as PasswordViewState } from "../gen/app.ts";
@@ -61,7 +62,7 @@ import type { EntryDetails } from "../gen/app__calendar.ts";
 import { type CalendarSource, type CalRow, homeCalendarHint, homeCalendarSignIn, homeCalendarStatus, type HomeCalendarStatus, type ManagedCalendar, managedHomeCalendarStatus, shownReminders, tabletKey, upcoming } from "../gen/app__calendars.ts";
 import { type HomeMailStatus, type MailSource, type Row as MailRow, homeRows, homeSignIn, homeStatus, type ManagedInbox, managedHomeEmails, managedHomeStatus, showsMail } from "../gen/app__mailboxes.ts";
 
-export type Runtime = ManagedRuntime.ManagedRuntime<Workspaces | PageLayers | WebsiteRequests | PageHost | Keyboard | Setup | SetupOnboarding | SavedDetailsService | Handoffs | AccountActions | ManagedReads | FileLibrary | SpeechActions | Updates | PasswordView | Passwords | ReplyControls | Agent | Conversation | BrowserGuide | GuidedRecovery | Walkthrough | CalendarNews | Accounts | Proposal | Instances | SignIns | NoticeServices | Library | MailChoices | CarePlatform, never>;
+export type Runtime = ManagedRuntime.ManagedRuntime<Workspaces | PageLayers | WebsiteRequests | PageHost | Keyboard | Setup | SetupOnboarding | SavedDetailsService | Handoffs | AccountActions | ManagedReads | FileLibrary | SpeechActions | LocalPii | Updates | PasswordView | Passwords | ReplyControls | Agent | Conversation | BrowserGuide | GuidedRecovery | Walkthrough | CalendarNews | Accounts | Proposal | Instances | SignIns | NoticeServices | Library | MailChoices | CarePlatform, never>;
 type RuntimeEnv = Runtime extends ManagedRuntime.ManagedRuntime<infer Env, never> ? Env : never;
 
 export const RuntimeContext = createContext<Runtime | null>(null);
@@ -269,6 +270,7 @@ const replyOfferChanges = Stream.unwrap(Effect.map(ReplyControls, (controls) => 
 const graceHandChanges = Stream.unwrap(Effect.map(Walkthrough, (walkthrough) => walkthrough.hand));
 const walkthroughPrepChanges = Stream.unwrap(Effect.map(Walkthrough, (walkthrough) => walkthrough.prepChanges));
 const wakeStatusChanges = Stream.unwrap(Effect.map(SpeechActions, (speech) => SubscriptionRef.changes(speech.wakeStatus)));
+const localPiiChanges = Stream.unwrap(Effect.map(LocalPii, (service) => SubscriptionRef.changes(service.state)));
 const carePlatformChanges = Stream.unwrap(Effect.map(CarePlatform, (care) => care.changes));
 const updatesViewChanges = Stream.unwrap(Effect.map(Updates, (service) => SubscriptionRef.changes(service.view)));
 const heardChanges = Stream.unwrap(Effect.map(SpeechActions, (speech) => SubscriptionRef.changes(speech.heard)));
@@ -293,6 +295,7 @@ const replyOfferStores = new WeakMap<Runtime, ValueStore<ReplyOffer | undefined>
 const graceHandStores = new WeakMap<Runtime, ValueStore<GraceHand | undefined>>();
 const walkthroughPrepStores = new WeakMap<Runtime, ValueStore<Prep>>();
 const wakeStatusStores = new WeakMap<Runtime, ValueStore<WakeStatus>>();
+const localPiiStores = new WeakMap<Runtime, ValueStore<LocalPiiState>>();
 const carePlatformStores = new WeakMap<Runtime, ValueStore<CarePlatformSnapshot>>();
 const updatesViewStores = new WeakMap<Runtime, ValueStore<UpdateView>>();
 const heardStores = new WeakMap<Runtime, ValueStore<Heard>>();
@@ -318,6 +321,10 @@ function filesStoreFor(runtime: Runtime) {
 
 function wakeStatusStoreFor(runtime: Runtime) {
   return createReadStreamStore(wakeStatusStores, runtime, () => runtime.runSync(Effect.flatMap(SpeechActions, (speech) => SubscriptionRef.get(speech.wakeStatus))), wakeStatusChanges);
+}
+
+function localPiiStoreFor(runtime: Runtime) {
+  return createReadStreamStore(localPiiStores, runtime, () => runtime.runSync(Effect.flatMap(LocalPii, (service) => SubscriptionRef.get(service.state))), localPiiChanges);
 }
 
 function updatesViewStoreFor(runtime: Runtime) {
@@ -877,6 +884,11 @@ export function useFiles(): LibraryFiles {
 
 export function useWakeStatus(): WakeStatus {
   const store = wakeStatusStoreFor(useRuntime());
+  return useSyncExternalStore(store.subscribe, store.get, store.get);
+}
+
+export function useLocalPii(): LocalPiiState {
+  const store = localPiiStoreFor(useRuntime());
   return useSyncExternalStore(store.subscribe, store.get, store.get);
 }
 

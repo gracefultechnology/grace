@@ -7,6 +7,7 @@ import type { ConversationActor } from "../gen/app__conversation.effect.vibe"
 import type { MailActor } from "../gen/app__email.effect.vibe"
 import type { FileActor } from "../gen/app__files.effect.vibe"
 import type { RegistryActor } from "../gen/app__handoffs.effect.vibe"
+import type { PiiActor } from "../gen/app__localPii.effect.vibe"
 import type { MemoryActor } from "../gen/app__memory.effect.vibe"
 import type { MusicActor } from "../gen/app__music.effect.vibe"
 import type { NetworkActor } from "../gen/app__network.effect.vibe"
@@ -30,6 +31,7 @@ type AppActor =
   | MusicActor
   | NetworkActor
   | NoticeActor
+  | PiiActor
   | PreferenceActor
   | ProposalActor
   | RegistryActor

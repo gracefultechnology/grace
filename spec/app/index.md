@@ -30,6 +30,7 @@ back and points at the site's own button.
 - [Approved personal memory and deletion](./memory.md)
 - [Saved details: the list she approves, sees and deletes](./savedDetails.md)
 - [Voice output, pace and readable text preferences](./preferences.md)
+- [Local personal-detail redaction on the tablet](./localPii.md)
 - [Turn requests, consent used once and who may act](./request.md)
 - [Email accounts, provider sign-in, uses and removal](./accounts.md)
 - [Email connection, reading, attachments and reviewed sending](./email.md)
