@@ -108,32 +108,57 @@ function PhotosParityCard({
       ) : (
         <ul className="m-0 flex list-none flex-col gap-2 p-0">
           {photos.map((photo) => (
-            <li
+            <RemovableParityRow
               key={photo.id}
-              className="flex flex-wrap items-center justify-between gap-2 rounded-row border border-border bg-card px-3.5 py-2.5"
-            >
-              <div className="flex flex-col gap-0.5">
-                <span className="text-detail font-bold text-foreground">{photo.title}</span>
-                <span className="text-detail text-muted-foreground">{photo.detail}</span>
-              </div>
-              {canEdit ? (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={busy}
-                  aria-label={`Remove photo ${photo.title}`}
-                  className="min-h-10 rounded-full border-destructive/35 text-destructive"
-                  onClick={() => void run((shell) => shell.removeMediaItem(photo.id))}
-                >
-                  <Trash2 aria-hidden size={14} />
-                  Remove
-                </Button>
-              ) : null}
-            </li>
+              title={photo.title}
+              subtitle={photo.detail}
+              removeLabel={`Remove photo ${photo.title}`}
+              canEdit={canEdit}
+              busy={busy}
+              onRemove={() => void run((shell) => shell.removeMediaItem(photo.id))}
+            />
           ))}
         </ul>
       )}
     </section>
+  );
+}
+
+function RemovableParityRow({
+  title,
+  subtitle,
+  removeLabel,
+  canEdit,
+  busy,
+  onRemove,
+}: {
+  readonly title: string;
+  readonly subtitle: string;
+  readonly removeLabel: string;
+  readonly canEdit: boolean;
+  readonly busy: boolean;
+  readonly onRemove: () => void;
+}) {
+  return (
+    <li className="flex flex-wrap items-center justify-between gap-2 rounded-row border border-border bg-card px-3.5 py-2.5">
+      <div className="flex flex-col gap-0.5">
+        <span className="text-detail font-bold text-foreground">{title}</span>
+        <span className="text-detail text-muted-foreground">{subtitle}</span>
+      </div>
+      {canEdit ? (
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={busy}
+          aria-label={removeLabel}
+          className="min-h-10 rounded-full border-destructive/35 text-destructive"
+          onClick={onRemove}
+        >
+          <Trash2 aria-hidden size={14} />
+          Remove
+        </Button>
+      ) : null}
+    </li>
   );
 }
 
@@ -229,28 +254,15 @@ function SavedDetailsParityCard({
       ) : (
         <ul className="m-0 flex list-none flex-col gap-2 p-0">
           {savedDetails.map((detail) => (
-            <li
+            <RemovableParityRow
               key={detail.id}
-              className="flex flex-wrap items-center justify-between gap-2 rounded-row border border-border bg-card px-3.5 py-2.5"
-            >
-              <div className="flex flex-col gap-0.5">
-                <span className="text-detail font-bold text-foreground">{detail.label}</span>
-                <span className="text-detail text-muted-foreground">{detail.value}</span>
-              </div>
-              {canEdit ? (
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={busy}
-                  aria-label={`Remove ${detail.label}`}
-                  className="min-h-10 rounded-full border-destructive/35 text-destructive"
-                  onClick={() => void run((shell) => shell.deleteSavedDetail(detail.id))}
-                >
-                  <Trash2 aria-hidden size={14} />
-                  Remove
-                </Button>
-              ) : null}
-            </li>
+              title={detail.label}
+              subtitle={detail.value}
+              removeLabel={`Remove ${detail.label}`}
+              canEdit={canEdit}
+              busy={busy}
+              onRemove={() => void run((shell) => shell.deleteSavedDetail(detail.id))}
+            />
           ))}
         </ul>
       )}

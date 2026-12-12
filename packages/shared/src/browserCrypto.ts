@@ -1,4 +1,4 @@
-// spec/shared/vaultCrypto.md, "Plaintext secrets stay strictly inside SecretVaultItem and never leak to public state or unauthorized roles"
+// spec/shared/vaultCrypto.md, "Plaintext secrets stay strictly inside SecretVaultItem and are accessible only to senior and Admin"
 
 import { sealBrowserVaultSecret } from "./browserVault.egress.ts"
 import * as ct from "./cryptoTypes.ts"

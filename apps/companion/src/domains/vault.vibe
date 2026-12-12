@@ -21,12 +21,12 @@ import {
   type SavedPasswordItem,
   type TabletAccessibilityPrefs,
 } from "../companionTypes.ts"
-import type { EnclaveClient } from "../enclaveClient.vibe"
+import { recordVaultManagerReceipt } from "../receipts.vibe"
 import { invokeNativeCall } from "../kinds/nativeBridge.vibe"
 import type { CompanionNativeBridge } from "../nativePlugins.ts"
-import { recordVaultManagerReceipt } from "../receipts.vibe"
-import type { ReactiveStore } from "./reactiveStore.ts"
+import type { EnclaveClient } from "../enclaveClient.vibe"
 import { ActionRefused, actorFor, ensureAllowed, type CompanionSession } from "./session.vibe"
+import type { ReactiveStore } from "./reactiveStore.ts"
 
 export service ActivityLogStore {
   static readonly key = "@repo/companion/ActivityLogStore"
@@ -85,6 +85,23 @@ export function makeVaultActions(
         })
       }
     }
+  }
+
+  effect function commitSavedDetails(transform: (items: readonly SavedDetailItem[]) => readonly SavedDetailItem[]) {
+    const by = try actorFor(sessionSvc, "vault", EDITOR_ROLES)
+    if ((try vault.get()).attestation !== "AttestationVerified") try attest()
+    try ensureAllowed(
+      canEditHouseholdParity(try vault.get(), "ManageSavedDetails", by),
+      "This device couldn't be verified.",
+    )
+    const nextDetails = transform((try sync(() => parityStore.get())).savedDetails)
+    try enclave.syncCircleAction({
+      action: "editHouseholdParity",
+      section: "ManageSavedDetails",
+      data: { savedDetails: nextDetails },
+    })
+    try vault.send({ type: "editHouseholdParity", section: "ManageSavedDetails" }, by)
+    try sync(() => parityStore.update((prev) => ({ ...prev, savedDetails: nextDetails })))
   }
 
   return {
@@ -165,46 +182,18 @@ export function makeVaultActions(
       )
     },
     effect saveSavedDetail(input: SaveDetailInput) {
-      const by = try actorFor(sessionSvc, "vault", EDITOR_ROLES)
       const label = input.label.trim()
       const value = input.value.trim()
       try ensureAllowed(label !== "" && value !== "", "Enter both a label and detail.")
-      if ((try vault.get()).attestation !== "AttestationVerified") try attest()
-      try ensureAllowed(
-        canEditHouseholdParity(try vault.get(), "ManageSavedDetails", by),
-        "This device couldn't be verified.",
-      )
       const id = input.id && input.id.trim() !== "" ? input.id.trim() : `detail-${newId()}`
       const nextItem: SavedDetailItem = { id, label, value }
-      const current = try sync(() => parityStore.get())
-      const nextDetails = current.savedDetails.some((item) => item.id === id)
-        ? current.savedDetails.map((item) => (item.id === id ? nextItem : item))
-        : [...current.savedDetails, nextItem]
-      try enclave.syncCircleAction({
-        action: "editHouseholdParity",
-        section: "ManageSavedDetails",
-        data: { savedDetails: nextDetails },
-      })
-      try vault.send({ type: "editHouseholdParity", section: "ManageSavedDetails" }, by)
-      try sync(() => parityStore.update((prev) => ({ ...prev, savedDetails: nextDetails })))
+      try commitSavedDetails((items) =>
+        items.some((item) => item.id === id) ? items.map((item) => (item.id === id ? nextItem : item)) : [...items, nextItem],
+      )
       return id
     },
     effect deleteSavedDetail(detailId: string) {
-      const by = try actorFor(sessionSvc, "vault", EDITOR_ROLES)
-      if ((try vault.get()).attestation !== "AttestationVerified") try attest()
-      try ensureAllowed(
-        canEditHouseholdParity(try vault.get(), "ManageSavedDetails", by),
-        "This device couldn't be verified.",
-      )
-      const current = try sync(() => parityStore.get())
-      const nextDetails = current.savedDetails.filter((item) => item.id !== detailId)
-      try enclave.syncCircleAction({
-        action: "editHouseholdParity",
-        section: "ManageSavedDetails",
-        data: { savedDetails: nextDetails },
-      })
-      try vault.send({ type: "editHouseholdParity", section: "ManageSavedDetails" }, by)
-      try sync(() => parityStore.update((prev) => ({ ...prev, savedDetails: nextDetails })))
+      try commitSavedDetails((items) => items.filter((item) => item.id !== detailId))
     },
     effect updateTabletAccessibility(patch: Partial<TabletAccessibilityPrefs>) {
       const by = try actorFor(sessionSvc, "vault", EDITOR_ROLES)

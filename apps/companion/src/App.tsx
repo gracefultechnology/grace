@@ -138,6 +138,7 @@ function CompanionShellView({
   return (
     <div
       data-companion-route={tabRoute(activeTab)}
+      data-story='spec/companion/index.md, "Story: Keep companion navigation, naming and semantic tokens consistent"'
       className="h-dvh w-full overflow-y-auto scroll-pb-32 bg-background font-sans text-foreground"
     >
       <div className="mx-auto flex min-h-full w-full max-w-2xl flex-col">

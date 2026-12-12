@@ -246,13 +246,7 @@ export function makeCalendarActions(
             by,
           )
           try recordCreated(proven, input.whenMin, eventDate, reminder.time)
-          try sync(() =>
-            calendarMetaStore.update((meta) => ({
-              ...meta,
-              activeReminderId: remId,
-              reminders: [...meta.reminders.filter((item) => item.id !== remId), reminder],
-            })),
-          )
+          try sync(() => upsertActiveReminder(calendarMetaStore, reminder))
           return
         }
 
@@ -327,53 +321,33 @@ export function makeCalendarActions(
     },
     effect createReminder(input: ReminderDraftInput) {
       const by = try actorFor(sessionSvc, "calendar", REMINDER_ROLES)
-      const title = input.title.trim()
-      try ensureAllowed(title !== "", "Enter a title for the reminder.")
-      const repeats = normalizeReminderRepeat(input.repeats)
-      const days = [...normalizeDays(repeats, input.days)]
-      try ensureAllowed(
-        repeats !== "OnDays" || days.length > 0,
-        "Choose at least one day for a Some days reminder.",
-      )
-      const notes = input.notes?.trim() ?? ""
-      const photoRef = input.photoRef?.trim() ?? ""
-      const tellFamily = input.tellFamily === true
+      const fields = try parseReminderInput(input)
       const graceTells = input.graceTells === true
-      const time = input.time.trim() || "09:00"
-      const whenMin = parseClockMinute(time)
+      const whenMin = parseClockMinute(fields.time)
       const remId = `rem-${newId()}`
       const reminder: CompanionReminder = {
         id: remId,
-        title,
-        time,
-        repeats,
-        days,
-        notes,
-        photoRef,
-        tellFamily,
+        ...fields,
         outcome: "Upcoming",
         snoozes: 0,
         snoozedUntilIso: "",
       }
       const current = try calendar.get()
       try enclave.syncReminders({ action: "upsert", reminder: toEnclaveReminder(reminder) })
-      if (current.phase === "NoEvent" && canCreateReminder(current, title, notes, photoRef, repeats, days, tellFamily, graceTells, by)) {
+      if (
+        current.phase === "NoEvent" &&
+        canCreateReminder(current, fields.title, fields.notes, fields.photoRef, fields.repeats, fields.days, fields.tellFamily, graceTells, by)
+      ) {
         try enclave.syncCalendar({
           action: "createReminder",
-          data: { title, notes, photoRef, repeats, days, tellFamily, graceTells, time, ...(whenMin !== undefined ? { whenMin } : {}) },
+          data: { ...fields, graceTells, ...(whenMin !== undefined ? { whenMin } : {}) },
         })
         const proven = try calendar.send(
-          { type: "createReminder", title, notes, photoRef, repeats, days, tellFamily, graceTells },
+          { type: "createReminder", title: fields.title, notes: fields.notes, photoRef: fields.photoRef, repeats: fields.repeats, days: fields.days, tellFamily: fields.tellFamily, graceTells },
           by,
         )
-        try recordCreated(proven, whenMin, "", time)
-        try sync(() =>
-          calendarMetaStore.update((meta) => ({
-            ...meta,
-            activeReminderId: remId,
-            reminders: [...meta.reminders.filter((item) => item.id !== remId), reminder],
-          })),
-        )
+        try recordCreated(proven, whenMin, "", fields.time)
+        try sync(() => upsertActiveReminder(calendarMetaStore, reminder))
         return remId
       }
       try sync(() =>
@@ -388,6 +362,40 @@ export function makeCalendarActions(
     ...makeScheduleMutationActions(sessionSvc, calendar, rides, uiMetaStore, calendarMetaStore, enclave),
   }
 }
+
+function upsertActiveReminder(store: ReactiveStore<CompanionCalendarMeta>, reminder: CompanionReminder) {
+  store.update((meta) => ({
+    ...meta,
+    activeReminderId: reminder.id,
+    reminders: [...meta.reminders.filter((item) => item.id !== reminder.id), reminder],
+  }))
+}
+
+effect function parseReminderInput(input: {
+  readonly title: string
+  readonly time: string
+  readonly repeats?: ReminderRepeat
+  readonly days?: readonly number[]
+  readonly notes?: string
+  readonly photoRef?: string
+  readonly tellFamily?: boolean
+}) {
+  const title = input.title.trim()
+  try ensureAllowed(title !== "", "Enter a title for the reminder.")
+  const repeats = normalizeReminderRepeat(input.repeats)
+  const days = [...normalizeDays(repeats, input.days)]
+  try ensureAllowed(repeats !== "OnDays" || days.length > 0, "Choose at least one day for a Some days reminder.")
+  return {
+    title,
+    repeats,
+    days,
+    notes: input.notes?.trim() ?? "",
+    photoRef: input.photoRef?.trim() ?? "",
+    tellFamily: input.tellFamily === true,
+    time: input.time.trim() || "09:00",
+  }
+}
+
 function makeReminderLifecycleActions(
   sessionSvc: CompanionSession.Shape,
   calendar: SharedCalendarMachine.Shape,
@@ -395,143 +403,92 @@ function makeReminderLifecycleActions(
   calendarMetaStore: ReactiveStore<CompanionCalendarMeta>,
   enclave: EnclaveClient.Shape,
 ) {
+  effect function locateReminder(reminderId: string, requirePresent: boolean) {
+    const by = try actorFor(sessionSvc, "calendar", REMINDER_ROLES)
+    const meta = try sync(() => calendarMetaStore.get())
+    const current = try calendar.get()
+    const isActive =
+      (reminderId === meta.activeReminderId || reminderId === "active-rem") &&
+      current.phase === "ActiveEvent" &&
+      current.kind === "Reminder"
+    const target = meta.reminders.find((item) => item.id === reminderId)
+    if (requirePresent && target === undefined && !isActive) {
+      throw new ActionRefused({ reason: "That reminder wasn't found." })
+    }
+    return { by, current, isActive, target }
+  }
+
+  effect function patchReminderState(reminderId: string, mapItem: (item: CompanionReminder) => CompanionReminder) {
+    try sync(() =>
+      calendarMetaStore.update((prev) => ({
+        ...prev,
+        reminders: prev.reminders.map((item) => (item.id === reminderId ? mapItem(item) : item)),
+      })),
+    )
+  }
+
   return {
     effect editReminder(input: EditReminderInput) {
-      const by = try actorFor(sessionSvc, "calendar", REMINDER_ROLES)
-      const title = input.title.trim()
-      try ensureAllowed(title !== "", "Enter a title for the reminder.")
-      const repeats = normalizeReminderRepeat(input.repeats)
-      const days = [...normalizeDays(repeats, input.days)]
-      try ensureAllowed(
-        repeats !== "OnDays" || days.length > 0,
-        "Choose at least one day for a Some days reminder.",
-      )
-      const notes = input.notes?.trim() ?? ""
-      const photoRef = input.photoRef?.trim() ?? ""
-      const tellFamily = input.tellFamily === true
-      const time = input.time.trim() || "09:00"
-      const meta = try sync(() => calendarMetaStore.get())
-      const existing = meta.reminders.find((item) => item.id === input.id)
-      const current = try calendar.get()
-      const isActive =
-        (input.id === meta.activeReminderId || input.id === "active-rem") &&
-        current.phase === "ActiveEvent" &&
-        current.kind === "Reminder"
-      if (existing === undefined && !isActive) {
-        throw new ActionRefused({ reason: "That reminder wasn't found." })
-      }
+      const fields = try parseReminderInput(input)
+      const { by, current, isActive, target: existing } = try locateReminder(input.id, true)
       const updated: CompanionReminder = {
         id: existing?.id ?? input.id,
-        title,
-        time,
-        repeats,
-        days,
-        notes,
-        photoRef,
-        tellFamily,
+        ...fields,
         outcome: existing?.outcome ?? "Upcoming",
         snoozes: existing?.snoozes ?? 0,
         snoozedUntilIso: existing?.snoozedUntilIso ?? "",
       }
       if (isActive) {
         try ensureAllowed(
-          canEditReminder(current, title, notes, photoRef, repeats, days, tellFamily, by),
+          canEditReminder(current, fields.title, fields.notes, fields.photoRef, fields.repeats, fields.days, fields.tellFamily, by),
           "That reminder can't be edited right now.",
         )
       }
       try enclave.syncReminders({ action: "upsert", reminder: toEnclaveReminder(updated) })
       if (isActive) {
-        try enclave.syncCalendar({
-          action: "editReminder",
-          data: { title, notes, photoRef, repeats, days, tellFamily, time },
-        })
-        try calendar.send({ type: "editReminder", title, notes, photoRef, repeats, days, tellFamily }, by)
+        try enclave.syncCalendar({ action: "editReminder", data: fields })
+        try calendar.send(
+          { type: "editReminder", title: fields.title, notes: fields.notes, photoRef: fields.photoRef, repeats: fields.repeats, days: fields.days, tellFamily: fields.tellFamily },
+          by,
+        )
       }
-      const whenMin = parseClockMinute(time)
+      const whenMin = parseClockMinute(fields.time)
       try sync(() => {
         if (isActive && whenMin !== undefined) {
           uiMetaStore.update((ui) => ({ ...ui, calendarEventWhenMin: whenMin }))
         }
         calendarMetaStore.update((prev) => ({
           ...prev,
-          ...(isActive ? { activeTime: time } : {}),
+          ...(isActive ? { activeTime: fields.time } : {}),
           reminders: existing
             ? prev.reminders.map((item) => (item.id === updated.id ? updated : item))
             : [...prev.reminders, updated],
-          extraEvents: prev.extraEvents.map((ev) => (ev.id === updated.id ? { ...ev, title, time } : ev)),
+          extraEvents: prev.extraEvents.map((ev) => (ev.id === updated.id ? { ...ev, title: fields.title, time: fields.time } : ev)),
         }))
       })
     },
     effect completeReminder(reminderId: string) {
-      const by = try actorFor(sessionSvc, "calendar", REMINDER_ROLES)
-      const meta = try sync(() => calendarMetaStore.get())
-      const current = try calendar.get()
-      const isActive =
-        (reminderId === meta.activeReminderId || reminderId === "active-rem") &&
-        current.phase === "ActiveEvent" &&
-        current.kind === "Reminder"
-      const target = meta.reminders.find((item) => item.id === reminderId)
-      if (target === undefined && !isActive) {
-        throw new ActionRefused({ reason: "That reminder wasn't found." })
-      }
+      const { by, current, isActive } = try locateReminder(reminderId, true)
       if (isActive) {
         try ensureAllowed(canMarkReminderDone(current, by), "That reminder is already marked done.")
       }
       try enclave.syncReminders({ action: "complete", id: reminderId })
-      if (isActive) {
-        try calendar.send({ type: "markReminderDone" }, by)
-      }
-      try sync(() =>
-        calendarMetaStore.update((prev) => ({
-          ...prev,
-          reminders: prev.reminders.map((item) =>
-            item.id === reminderId ? { ...item, outcome: "Done", snoozedUntilIso: "" } : item,
-          ),
-        })),
-      )
+      if (isActive) try calendar.send({ type: "markReminderDone" }, by)
+      try patchReminderState(reminderId, (item) => ({ ...item, outcome: "Done", snoozedUntilIso: "" }))
     },
     effect skipReminder(reminderId: string) {
-      const by = try actorFor(sessionSvc, "calendar", REMINDER_ROLES)
-      const meta = try sync(() => calendarMetaStore.get())
-      const current = try calendar.get()
-      const isActive =
-        (reminderId === meta.activeReminderId || reminderId === "active-rem") &&
-        current.phase === "ActiveEvent" &&
-        current.kind === "Reminder"
-      const target = meta.reminders.find((item) => item.id === reminderId)
-      if (target === undefined && !isActive) {
-        throw new ActionRefused({ reason: "That reminder wasn't found." })
-      }
+      const { by, current, isActive, target } = try locateReminder(reminderId, true)
       if (isActive) {
         try ensureAllowed(canSkipReminder(current, by), "That reminder can't be skipped right now.")
       } else if (target !== undefined) {
         try ensureAllowed(target.outcome !== "Done" && target.outcome !== "Skipped", "That reminder is already done or skipped.")
       }
       try enclave.syncReminders({ action: "skip", id: reminderId })
-      if (isActive) {
-        try calendar.send({ type: "skipReminder" }, by)
-      }
-      try sync(() =>
-        calendarMetaStore.update((prev) => ({
-          ...prev,
-          reminders: prev.reminders.map((item) =>
-            item.id === reminderId ? { ...item, outcome: "Skipped", snoozedUntilIso: "" } : item,
-          ),
-        })),
-      )
+      if (isActive) try calendar.send({ type: "skipReminder" }, by)
+      try patchReminderState(reminderId, (item) => ({ ...item, outcome: "Skipped", snoozedUntilIso: "" }))
     },
     effect snoozeReminder(reminderId: string, snoozedUntilIso?: string) {
-      const by = try actorFor(sessionSvc, "calendar", REMINDER_ROLES)
-      const meta = try sync(() => calendarMetaStore.get())
-      const current = try calendar.get()
-      const isActive =
-        (reminderId === meta.activeReminderId || reminderId === "active-rem") &&
-        current.phase === "ActiveEvent" &&
-        current.kind === "Reminder"
-      const target = meta.reminders.find((item) => item.id === reminderId)
-      if (target === undefined && !isActive) {
-        throw new ActionRefused({ reason: "That reminder wasn't found." })
-      }
+      const { by, current, isActive, target } = try locateReminder(reminderId, true)
       if (isActive) {
         try ensureAllowed(canSnoozeReminder(current, by), "That reminder can't be snoozed again.")
       } else if (target !== undefined) {
@@ -542,29 +499,12 @@ function makeReminderLifecycleActions(
       }
       const until = snoozedUntilIso?.trim() || "In 15 minutes"
       try enclave.syncReminders({ action: "snooze", id: reminderId, snoozedUntilIso: until })
-      if (isActive) {
-        try calendar.send({ type: "snoozeReminder" }, by)
-      }
-      try sync(() =>
-        calendarMetaStore.update((prev) => ({
-          ...prev,
-          reminders: prev.reminders.map((item) =>
-            item.id === reminderId
-              ? { ...item, outcome: "Snoozed", snoozes: item.snoozes + 1, snoozedUntilIso: until }
-              : item,
-          ),
-        })),
-      )
+      if (isActive) try calendar.send({ type: "snoozeReminder" }, by)
+      try patchReminderState(reminderId, (item) => ({ ...item, outcome: "Snoozed", snoozes: item.snoozes + 1, snoozedUntilIso: until }))
     },
     effect deleteReminder(reminderId: string, reason = "") {
-      const by = try actorFor(sessionSvc, "calendar", REMINDER_ROLES)
       const trimmed = reason.trim()
-      const meta = try sync(() => calendarMetaStore.get())
-      const current = try calendar.get()
-      const isActive =
-        (reminderId === meta.activeReminderId || reminderId === "active-rem") &&
-        current.phase === "ActiveEvent" &&
-        current.kind === "Reminder"
+      const { by, current, isActive } = try locateReminder(reminderId, false)
       if (isActive) {
         try ensureAllowed(
           canDeleteReminder(current, trimmed, by),

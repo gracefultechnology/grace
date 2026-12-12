@@ -1,7 +1,6 @@
 // spec/app/localPii.md, "Story: Enable or disable local PII redaction and load or unload its model"; spec/app/localPii.md, "Toggling local PII redaction loads the model when enabled and unloads it when disabled"; spec/app/localPii.md, "Disabled state never keeps the PII model loaded or scanning, and secret protection stays active"
 import { embeddedAgentRequestCall, embeddedAgentStatusCall } from "../gen/app__conversation.effect.vibe"
 import {
-  initial as initialLocalPii,
   Machine as LocalPiiMachine,
   scansLocally,
   type LocalPiiState,
@@ -12,7 +11,7 @@ import { sentBy } from "./actors.auth.vibe"
 import type { EmbeddedAgent } from "./agentPlugin.ts"
 import { nativePlatformFor, queryNativeCall, runNativeCall } from "./kinds/nativeBridge.vibe"
 
-export const LOCAL_PII_ROUTE = "/api/privacy/local-pii"
+const LOCAL_PII_ROUTE = "/api/privacy/local-pii"
 
 export interface LocalPiiSession {
   redact(text: string): string
@@ -161,4 +160,4 @@ export const localPii = (agent: EmbeddedAgent | undefined, port: LocalPiiPort | 
   }
 })
 
-export { initialLocalPii, type LocalPiiState }
+export { type LocalPiiState }

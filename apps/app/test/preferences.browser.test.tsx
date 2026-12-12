@@ -353,13 +353,16 @@ it('Enable or disable local PII redaction and load or unload its model', async (
   await expect.poll(() => warmCalls).toBe(1);
   await expect.poll(() => device.piiToggles).toEqual([true]);
   await expect.element(page.getByText("Model loaded")).toBeVisible();
-  await expect.poll(saved).toMatchObject({ localPiiRedaction: true });
+  const sendToGraceFromSettings = async (expectedCount: number) => {
+    await click("Close Settings");
+    await click("Ask Grace");
+    await act(() => userEvent.type(page.getByRole("textbox", { name: "Message to Grace" }), "Email Margaret Chen at margaret@example.org"));
+    await click("Send");
+    await expect.poll(() => device.requests.length).toBe(expectedCount);
+  };
 
-  await click("Close Settings");
-  await click("Ask Grace");
-  await act(() => userEvent.type(page.getByRole("textbox", { name: "Message to Grace" }), "Email Margaret Chen at margaret@example.org"));
-  await click("Send");
-  await expect.poll(() => device.requests.length).toBe(1);
+  await expect.poll(saved).toMatchObject({ localPiiRedaction: true });
+  await sendToGraceFromSettings(1);
   expect(sentTurn(device.requests[0].body).said).toBe("Email [PERSON_1] at [EMAIL_1]");
   await expect.element(page.getByText("Drafting note for Email Margaret Chen at margaret@example.org")).toBeVisible();
 
@@ -373,11 +376,7 @@ it('Enable or disable local PII redaction and load or unload its model', async (
   await expect.element(page.getByText("Model unloaded")).toBeVisible();
   await expect.poll(saved).toMatchObject({ localPiiRedaction: false });
 
-  await click("Close Settings");
-  await click("Ask Grace");
-  await act(() => userEvent.type(page.getByRole("textbox", { name: "Message to Grace" }), "Email Margaret Chen at margaret@example.org"));
-  await click("Send");
-  await expect.poll(() => device.requests.length).toBe(2);
+  await sendToGraceFromSettings(2);
   expect(sentTurn(device.requests[1].body).said).toBe("Email Margaret Chen at margaret@example.org");
   await act(() => userEvent.type(page.getByRole("textbox", { name: "Message to Grace" }), "My SSN is 123-45-6789"));
   await click("Send");

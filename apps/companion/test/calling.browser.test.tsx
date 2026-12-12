@@ -1,13 +1,9 @@
 // spec/companion/index.md, "Story: Be in a call with Margaret from my phone"; spec/shared/calling.md, "Story: Answer a call"; spec/shared/calling.md, "Story: Help on the screen during a call"; spec/shared/calling.md, "Story: Stop sharing at once and keep talking"
 import type { LiveKitClientOptions, LiveKitRoomSession, LiveKitSessionState } from "@repo/shared";
-import { Effect, Exit, Layer, Schema, Scope } from "effect";
+import { Effect, Exit, Scope } from "effect";
 import { act } from "react";
-import { createRoot } from "react-dom/client";
 import { expect, it, onTestFinished } from "vitest";
 import { page, userEvent } from "vitest/browser";
-import { Schemas as CompanionSchemas } from "../gen/companion.effect.vibe";
-import { Schemas as CallingSchemas } from "../gen/shared__calling.effect.vibe";
-import { App } from "../src/App.tsx";
 import { testSender } from "../src/actors.auth.vibe";
 import {
   CallMediaStore,
@@ -21,13 +17,14 @@ import {
   type CompanionRuntime,
 } from "../src/companion.vibe";
 import { pollCallingWhileActive } from "../src/domains/calling.vibe";
-import {
-  EnclaveClient,
-  type EnclaveCallingActionPayload,
-  type EnclaveCallingSnapshot,
-} from "../src/enclaveClient.vibe";
+import { EnclaveClient, type EnclaveCallingActionPayload, type EnclaveCallingSnapshot } from "../src/enclaveClient.vibe";
 import { replaceLiveKitConnector } from "../src/livekitMedia.ts";
-import { primeCompanion } from "../src/useCompanion.ts";
+import {
+  makeCompanionTestEnclave,
+  placeAndAnswerIncomingCall,
+  renderCompanionRuntime,
+  takeScreenControlAndTap,
+} from "./companionBrowserHelpers.tsx";
 import { connectedAs, permissiveNativeBridge } from "./nativeBridge.fixture.ts";
 import "../src/main.css";
 
@@ -105,79 +102,7 @@ function makeCallingEnclave(overrides: {
   readonly fetchCalling?: () => EnclaveCallingSnapshot;
   readonly onSyncCalling?: (payload: EnclaveCallingActionPayload) => EnclaveCallingSnapshot | void;
 } = {}) {
-  const defaultLivekit = {
-    url: "wss://livekit.grace.example",
-    roomName: "room-margaret",
-    token: "lk-test-tok",
-  };
-  return Layer.succeed(EnclaveClient, {
-    appendAudit: () => Effect.void,
-    fetchAuditChain: () => Effect.succeed([]),
-    fetchAuditChainDetails: () =>
-      Effect.succeed({ records: [], verified: true, retentionMinDays: 2190, headHashHex: "hash0" }),
-    changeCarePlan: () => Effect.void,
-    fetchCircle: () => Effect.succeed({ householdId: "household-1", carePlan: "Independent", members: [] }),
-    syncCircleAction: () => Effect.void,
-    lookupInvite: (code) =>
-      Effect.succeed({
-        code,
-        inviteToken: `tok-${code}`,
-        inviteId: `inv-${code}`,
-        householdId: "household-1",
-        invitedBy: "Susan",
-        firstName: "Margaret",
-        memberId: "primary",
-        role: "PrimaryCaregiver",
-        grants: Schema.decodeUnknownSync(CompanionSchemas.ValidGrants)({
-          call: true,
-          screen: true,
-          help: true,
-          calendar: true,
-          alerts: true,
-        }),
-      }),
-    syncPairing: () => Effect.void,
-    fetchDigest: () =>
-      Effect.succeed({
-        householdId: "household-1",
-        revision: 1,
-        seniorName: "Margaret",
-        online: true,
-        batteryPct: 88,
-        data: {},
-      }),
-    fetchCalendar: () => Effect.succeed({ householdId: "household-1", revision: 1, data: {} }),
-    syncCalendar: () => Effect.void,
-    fetchReminders: () => Effect.succeed([]),
-    syncReminders: () => Effect.void,
-    fetchCalling: () =>
-      Effect.sync(() => overrides.fetchCalling?.() ?? { householdId: "household-1", state: undefined }),
-    syncCalling: (payload) =>
-      Effect.sync(() => {
-        const custom = overrides.onSyncCalling?.(payload);
-        return custom ?? { householdId: "household-1", state: undefined, livekit: defaultLivekit };
-      }),
-    fetchDocuments: () => Effect.succeed([]),
-    syncDocumentSwitches: () => Effect.void,
-    syncNotifications: () => Effect.void,
-    registerPushToken: () => Effect.void,
-    syncMedia: (payload) => Effect.succeed({ id: "data" in payload ? payload.data.id : payload.id, tabletReported: false }),
-    syncRide: () => Effect.void,
-    syncDelivery: () => Effect.void,
-    syncHomeService: () => Effect.void,
-    syncBillDecision: () => Effect.void,
-    syncMedications: () => Effect.void,
-    fetchEnclaveHealth: () => Effect.succeed({ status: "ok", zoneMode: "two-zone-hipaa", rlsEnforced: true }),
-    fetchB2bQuestionnaire: () =>
-      Effect.succeed({ product: "Grace", nonSamd: true, zoneMode: "two-zone-hipaa", wormRetentionDays: 2190, items: [] }),
-    fetchConciergeVoice: () => Effect.succeed({ phase: "Idle" }),
-    syncConciergeVoice: () => Effect.succeed({ ok: true }),
-    simulateCarrierInbound: () => Effect.succeed({ ok: true, rejected: true, coldInboundRejected: 1 }),
-    fetchHumanDesk: () =>
-      Effect.succeed({ householdId: "household-1", state: { fido2Verified: true, vdiVerified: true, jitGranted: true } }),
-    syncHumanDesk: () => Effect.succeed({ ok: true }),
-    shredHousehold: () => Effect.succeed({ hdekStatus: "HdekDestroyed", wormAuditPreserved: true }),
-  });
+  return makeCompanionTestEnclave({ seniorName: "Margaret", ...overrides });
 }
 
 async function enableVideoCallingForTest(runtime: CompanionRuntime) {
@@ -193,8 +118,6 @@ async function enableVideoCallingForTest(runtime: CompanionRuntime) {
 }
 
 async function mountCalling(options: CompanionOptions = {}) {
-  const container = document.createElement("div");
-  document.body.appendChild(container);
   const runtime = createCompanionRuntime({
     bridge: permissiveNativeBridge(),
     session: connectedAs("PrimaryCaregiver"),
@@ -208,40 +131,28 @@ async function mountCalling(options: CompanionOptions = {}) {
       m.send({ type: "renameSeniorProfile", nextName: "Margaret" }, testSender("SeniorOwner")),
     ),
   );
-  const primed = await primeCompanion(runtime);
-  const root = createRoot(container);
-  await act(() => {
-    root.render(<App companion={primed} />);
-    return Promise.resolve();
-  });
-  onTestFinished(async () => {
-    await act(() => {
-      root.unmount();
-      return Promise.resolve();
-    });
-    container.remove();
-    await runtime.dispose();
-  });
-  return runtime;
+  return renderCompanionRuntime(runtime);
 }
 
 async function answerIncomingLiveCall(runtime: CompanionRuntime) {
-  await runtime.runPromise(
-    Effect.flatMap(CallingMachine, (m) =>
-      m.send(
-        {
-          type: "placeCall",
-          callee: "susan",
-          wantsScreen: false,
-          privateContext: Schema.decodeUnknownSync(CallingSchemas.SecretCallContext)("hi"),
-        },
-        testSender("Tablet"),
-      ),
-    ),
-  );
-  await expect.element(page.getByRole("button", { name: "Answer" })).toBeVisible();
-  await page.getByRole("button", { name: "Answer" }).click();
+  await placeAndAnswerIncomingCall(runtime);
   await expect.element(page.getByText("On a video call with Margaret")).toBeVisible();
+}
+
+async function setupScreenControlCall(fakeOpts: { readonly initialState?: LiveKitSessionState; readonly publishOk?: boolean }) {
+  const sessions = installFakeLiveKit(fakeOpts);
+  const enclaveScreenCmds: EnclaveCallingActionPayload[] = [];
+  const runtime = await mountCalling({
+    enclaveLayer: makeCallingEnclave({
+      onSyncCalling: (payload) => {
+        if ("event" in payload && payload.event.type === "sendScreenMsg") {
+          enclaveScreenCmds.push(payload);
+        }
+      },
+    }),
+  });
+  await answerIncomingLiveCall(runtime);
+  return { sessions, enclaveScreenCmds, runtime };
 }
 
 // spec/companion/index.md, "Story: Be in a call with Margaret from my phone"; spec/shared/calling.md, "Story: Answer a call"
@@ -333,18 +244,7 @@ it("CallFacesStage renders up to 4 remote video tiles, self-view from onLocalVid
 
 // spec/shared/calling.md, "Story: Help on the screen during a call"; spec/companion/index.md, "Story: Be in a call with Margaret from my phone"
 it("CallScreenMirrorStage renders remote screen-share video and publishes Point, Tap, Scroll and TypeText over LiveKit DataChannel", async () => {
-  const sessions = installFakeLiveKit({ initialState: "connected", publishOk: true });
-  const enclaveScreenCmds: EnclaveCallingActionPayload[] = [];
-  const runtime = await mountCalling({
-    enclaveLayer: makeCallingEnclave({
-      onSyncCalling: (payload) => {
-        if ("event" in payload && payload.event.type === "sendScreenMsg") {
-          enclaveScreenCmds.push(payload);
-        }
-      },
-    }),
-  });
-  await answerIncomingLiveCall(runtime);
+  const { sessions, enclaveScreenCmds, runtime } = await setupScreenControlCall({ initialState: "connected", publishOk: true });
 
   const session = sessions[0];
   if (session === undefined) throw new Error("Expected LiveKit session");
@@ -372,10 +272,7 @@ it("CallScreenMirrorStage renders remote screen-share video and publishes Point,
     msg: { kind: "Point", target: "PlainTarget" },
   });
 
-  await page.getByRole("button", { name: "Take control" }).click();
-  await expect.element(page.getByRole("button", { name: "Give back control" })).toBeVisible();
-
-  await page.getByRole("button", { name: /Tap Margaret's screen/ }).click();
+  await takeScreenControlAndTap();
   await expect.poll(() => session.publishedData.length).toBe(2);
   expect(JSON.parse(session.publishedData[1] ?? "{}")).toMatchObject({
     type: "screenMsg",
@@ -407,18 +304,7 @@ it("CallScreenMirrorStage renders remote screen-share video and publishes Point,
 
 // spec/shared/calling.md, "Story: Help on the screen during a call"
 it("Screen control commands fall back to enclave syncCalling when LiveKit is not connected", async () => {
-  installFakeLiveKit({ initialState: "disconnected", publishOk: false });
-  const enclaveScreenCmds: EnclaveCallingActionPayload[] = [];
-  const runtime = await mountCalling({
-    enclaveLayer: makeCallingEnclave({
-      onSyncCalling: (payload) => {
-        if ("event" in payload && payload.event.type === "sendScreenMsg") {
-          enclaveScreenCmds.push(payload);
-        }
-      },
-    }),
-  });
-  await answerIncomingLiveCall(runtime);
+  const { enclaveScreenCmds, runtime } = await setupScreenControlCall({ initialState: "disconnected", publishOk: false });
 
   await runtime.runPromise(
     Effect.flatMap(CallingMachine, (m) => m.send({ type: "startSharing", viewerIds: ["susan"] }, testSender("Tablet"))),

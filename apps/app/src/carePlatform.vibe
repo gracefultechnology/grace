@@ -80,8 +80,6 @@ import { videoCallingFlag } from "./videoCallingFlag.ts"
 import type { PrivateViewPlugin } from "./surfacePlugin.ts"
 
 export type { CarePlatformSnapshot, RideBookingDraft, RemoteHelpRequest, NewReminderInput, VideoClipInfo }
-export type { LiveCallTile, LiveCallView } from "./care/liveCall.ts"
-export type { RemotePointer } from "./care/screenControl.ts"
 export { isRemoteSessionStoppable, isRemoteStopPillVisible } from "./care/remote.vibe"
 export { primaryHelperNameOf, resolveCircleMemberId }
 

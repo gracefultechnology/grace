@@ -41,14 +41,14 @@ function PasswordForm({
   const [notes, setNotes] = useState(initial.notes);
 
   return (
-    <div className="flex flex-col gap-3 rounded-tile border border-border bg-surface-subtle p-4">
-      <div className="flex items-center justify-between gap-2">
-        <span className="text-control font-bold text-foreground">{heading}</span>
+    <section aria-label={heading} className="flex flex-col gap-3 rounded-tile border border-border bg-surface-subtle p-4">
+      <header className="flex items-center justify-between gap-2">
+        <h4 className="m-0 text-control font-bold text-foreground">{heading}</h4>
         <Button variant="outline" size="sm" className="min-h-10 rounded-full" onClick={onCancel}>
           <X aria-hidden size={15} />
           Cancel
         </Button>
-      </div>
+      </header>
       <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
         <div className="flex flex-col gap-1">
           <Label htmlFor="pw-site">Site or service</Label>
@@ -108,7 +108,7 @@ function PasswordForm({
       >
         Save password
       </Button>
-    </div>
+    </section>
   );
 }
 

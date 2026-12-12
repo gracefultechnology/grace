@@ -1,0 +1,175 @@
+import { Effect, Layer, Schema } from "effect";
+import { act } from "react";
+import { createRoot } from "react-dom/client";
+import { expect, onTestFinished } from "vitest";
+import { page } from "vitest/browser";
+import { Schemas as CompanionSchemas } from "../gen/companion.effect.vibe";
+import { Schemas as CallingSchemas } from "../gen/shared__calling.effect.vibe";
+import { App } from "../src/App.tsx";
+import { testSender } from "../src/actors.auth.vibe";
+import {
+  CallingMachine,
+  createCompanionRuntime,
+  type CompanionOptions,
+  type CompanionRuntime,
+} from "../src/companion.vibe";
+import {
+  EnclaveClient,
+  type EnclaveAuditChainRecord,
+  type EnclaveCallingActionPayload,
+  type EnclaveCallingSnapshot,
+} from "../src/enclaveClient.vibe";
+import { primeCompanion } from "../src/useCompanion.ts";
+
+export interface TestEnclaveOverrides {
+  readonly auditRecords?: readonly EnclaveAuditChainRecord[];
+  readonly seniorName?: string;
+  readonly b2bProduct?: string;
+  readonly b2bItems?: readonly { readonly id: string; readonly question: string; readonly answer: string }[];
+  readonly fetchCalling?: () => EnclaveCallingSnapshot;
+  readonly onSyncCalling?: (payload: EnclaveCallingActionPayload) => EnclaveCallingSnapshot | void;
+}
+
+export function makeCompanionTestEnclave(overrides: TestEnclaveOverrides = {}) {
+  const auditRecords = overrides.auditRecords ?? [];
+  const defaultLivekit = {
+    url: "wss://livekit.grace.example",
+    roomName: "room-margaret",
+    token: "lk-test-tok",
+  };
+  return Layer.succeed(EnclaveClient, {
+    appendAudit: () => Effect.void,
+    fetchAuditChain: () => Effect.succeed(auditRecords),
+    fetchAuditChainDetails: () =>
+      Effect.succeed({
+        records: auditRecords,
+        verified: true,
+        retentionMinDays: 2190,
+        headHashHex: auditRecords.at(-1)?.entryHashHex ?? "hash0",
+      }),
+    changeCarePlan: () => Effect.void,
+    fetchCircle: () => Effect.succeed({ householdId: "household-1", carePlan: "Independent", members: [] }),
+    syncCircleAction: () => Effect.void,
+    lookupInvite: (code) =>
+      Effect.succeed({
+        code,
+        inviteToken: `tok-${code}`,
+        inviteId: `inv-${code}`,
+        householdId: "household-1",
+        invitedBy: "Susan",
+        firstName: "Margaret",
+        memberId: "primary",
+        role: "PrimaryCaregiver",
+        grants: Schema.decodeUnknownSync(CompanionSchemas.ValidGrants)({
+          call: true,
+          screen: true,
+          help: true,
+          calendar: true,
+          alerts: true,
+        }),
+      }),
+    syncPairing: () => Effect.void,
+    fetchDigest: () =>
+      Effect.succeed({
+        householdId: "household-1",
+        revision: 1,
+        seniorName: overrides.seniorName ?? "",
+        online: true,
+        batteryPct: 88,
+        data: {},
+      }),
+    fetchCalendar: () => Effect.succeed({ householdId: "household-1", revision: 1, data: {} }),
+    syncCalendar: () => Effect.void,
+    fetchReminders: () => Effect.succeed([]),
+    syncReminders: () => Effect.void,
+    fetchCalling: () =>
+      Effect.sync(() => overrides.fetchCalling?.() ?? { householdId: "household-1", state: undefined }),
+    syncCalling: (payload) =>
+      Effect.sync(() => {
+        const custom = overrides.onSyncCalling?.(payload);
+        return custom ?? { householdId: "household-1", state: undefined, livekit: defaultLivekit };
+      }),
+    fetchDocuments: () => Effect.succeed([]),
+    syncDocumentSwitches: () => Effect.void,
+    syncNotifications: () => Effect.void,
+    registerPushToken: () => Effect.void,
+    syncMedia: (payload) => Effect.succeed({ id: "data" in payload ? payload.data.id : payload.id, tabletReported: false }),
+    syncRide: () => Effect.void,
+    syncDelivery: () => Effect.void,
+    syncHomeService: () => Effect.void,
+    syncBillDecision: () => Effect.void,
+    syncMedications: () => Effect.void,
+    fetchEnclaveHealth: () => Effect.succeed({ status: "ok", zoneMode: "two-zone-hipaa", rlsEnforced: true }),
+    fetchB2bQuestionnaire: () =>
+      Effect.succeed({
+        product: overrides.b2bProduct ?? "Grace",
+        nonSamd: true,
+        zoneMode: "two-zone-hipaa",
+        wormRetentionDays: 2190,
+        items: overrides.b2bItems ?? [],
+      }),
+    fetchConciergeVoice: () => Effect.succeed({ phase: "Idle" }),
+    syncConciergeVoice: () => Effect.succeed({ ok: true }),
+    simulateCarrierInbound: () => Effect.succeed({ ok: true, rejected: true, coldInboundRejected: 1 }),
+    fetchHumanDesk: () =>
+      Effect.succeed({ householdId: "household-1", state: { fido2Verified: true, vdiVerified: true, jitGranted: true } }),
+    syncHumanDesk: () => Effect.succeed({ ok: true }),
+    shredHousehold: () => Effect.succeed({ hdekStatus: "HdekDestroyed", wormAuditPreserved: true }),
+  });
+}
+
+export async function renderCompanionRuntime(
+  runtime: CompanionRuntime,
+  initialPath?: string,
+  resetHistory = false,
+) {
+  const container = document.createElement("div");
+  document.body.appendChild(container);
+  const primed = await primeCompanion(runtime);
+  const root = createRoot(container);
+  await act(() => {
+    root.render(<App companion={primed} {...(initialPath !== undefined ? { initialPath } : {})} />);
+    return Promise.resolve();
+  });
+  onTestFinished(async () => {
+    await act(() => {
+      root.unmount();
+      return Promise.resolve();
+    });
+    container.remove();
+    await runtime.dispose();
+    if (resetHistory && typeof window !== "undefined" && typeof window.history?.replaceState === "function") {
+      window.history.replaceState(null, "", "/");
+    }
+  });
+  return runtime;
+}
+
+export async function mountCompanionApp(options: CompanionOptions = {}, initialPath = "/") {
+  const runtime = createCompanionRuntime(options);
+  return renderCompanionRuntime(runtime, initialPath, true);
+}
+
+export async function placeAndAnswerIncomingCall(runtime: CompanionRuntime) {
+  await runtime.runPromise(
+    Effect.flatMap(CallingMachine, (m) =>
+      m.send(
+        {
+          type: "placeCall",
+          callee: "susan",
+          wantsScreen: false,
+          privateContext: Schema.decodeUnknownSync(CallingSchemas.SecretCallContext)("hi"),
+        },
+        testSender("Tablet"),
+      ),
+    ),
+  );
+  await expect.element(page.getByRole("button", { name: "Answer" })).toBeVisible();
+  await page.getByRole("button", { name: "Answer" }).click();
+}
+
+export async function takeScreenControlAndTap() {
+  await page.getByRole("button", { name: "Take control" }).click();
+  await expect.element(page.getByRole("button", { name: "Give back control" })).toBeVisible();
+  await page.getByRole("button", { name: /Tap Margaret's screen/ }).click();
+}

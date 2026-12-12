@@ -72,7 +72,7 @@ import {
   useSession,
   useUiMetaState,
 } from "../useCompanion.ts";
-import { RemindersSection } from "./RemindersSection.tsx";
+import { RemindersSection, WeekdayPicker } from "./RemindersSection.tsx";
 
 const EVENT_KIND_OPTIONS: SegmentedOption[] = [
   { value: "Appointment", label: "Appointment" },
@@ -358,12 +358,6 @@ function SharedEventComposer({
         ? canCreateReminder(calendar, title.trim(), notes.trim(), "", repeats, selectedDays, tellFamily, graceTells, author)
         : canCreateSharedEvent(calendar, effectiveKind, title.trim(), place.trim(), way, graceTells, author);
 
-  const toggleDay = (dayIndex: number) => {
-    setDays((prev) =>
-      prev.includes(dayIndex) ? prev.filter((item) => item !== dayIndex) : [...prev, dayIndex].sort((a, b) => a - b),
-    );
-  };
-
   return (
     <div className="flex flex-col gap-3 rounded-tile border border-border bg-surface-subtle p-4">
       <span className="text-control font-bold text-foreground">New Shared Event</span>
@@ -440,19 +434,7 @@ function SharedEventComposer({
             options={REMINDER_REPEAT_OPTIONS}
           />
           {repeats === "OnDays" ? (
-            <div className="flex flex-wrap gap-1.5" role="group" aria-label="Days of week">
-              {WEEKDAY_NAMES.map((dayName, index) => (
-                <Button
-                  key={dayName}
-                  variant={days.includes(index) ? "prominent" : "outline"}
-                  size="sm"
-                  className="min-h-11 rounded-full"
-                  onClick={() => toggleDay(index)}
-                >
-                  {dayName}
-                </Button>
-              ))}
-            </div>
+            <WeekdayPicker days={days} ariaLabel="Days of week" onChange={setDays} />
           ) : null}
           <label className="flex min-h-11 cursor-pointer items-center gap-3 rounded-tile bg-card px-3.5 py-2 text-detail font-semibold text-foreground">
             <Checkbox

@@ -2487,21 +2487,23 @@ describe("develop-next Phase 2 external service and Grace Cloud Enclave emulator
     expect(docDeleteOk.status).toBe(200);
     expect(await docDeleteOk.json()).toMatchObject({ deleted: true, documentId: "doc-ins-1" });
 
+    const envelopePayload = (itemId: string, epoch: number, origin: string) =>
+      JSON.stringify({
+        itemId,
+        origin,
+        epoch,
+        dekIvHex: "a".repeat(24),
+        wrappedDekHex: "b".repeat(32),
+        wrappedDekTagHex: "c".repeat(32),
+        itemIvHex: "d".repeat(24),
+        ciphertextHex: "deadbeef",
+        authTagHex: "e".repeat(32),
+      });
     const postVaultEnvelope = (itemId: string, epoch: number) =>
       fetch(`${base}/api/product/enclave/vault/envelopes`, {
         method: "POST",
         headers: caregiverHeaders,
-        body: JSON.stringify({
-          itemId,
-          origin: "https://water.example.invalid",
-          epoch,
-          dekIvHex: "a".repeat(24),
-          wrappedDekHex: "b".repeat(32),
-          wrappedDekTagHex: "c".repeat(32),
-          itemIvHex: "d".repeat(24),
-          ciphertextHex: "deadbeef",
-          authTagHex: "e".repeat(32),
-        }),
+        body: envelopePayload(itemId, epoch, "https://water.example.invalid"),
       });
 
     const vaultEpochConflict = await postVaultEnvelope("item-stale", 99);
@@ -2964,15 +2966,22 @@ describe("develop-next Phase 2 external service and Grace Cloud Enclave emulator
       expect(controlBeforeFlagDenied.status).toBe(403);
       expect(await controlBeforeFlagDenied.json()).toMatchObject({ error: "care_circle_rejected" });
 
-      const viewSusanOk = (await (
-        await fetch(`${base}/api/product/enclave/circle`, {
-          method: "POST",
-          headers: seniorHeaders,
-          body: JSON.stringify({ action: "setScreenView", memberId: "susan", allowed: true }),
-        })
-      ).json()) as {
-        readonly state: { readonly people: Readonly<Record<string, { readonly canViewScreen: boolean; readonly canControlScreen: boolean }>> };
-      };
+      const postScreenPerm = async (
+        headers: Record<string, string>,
+        action: "setScreenView" | "setScreenControl",
+        allowed: boolean,
+      ) =>
+        (await (
+          await fetch(`${base}/api/product/enclave/circle`, {
+            method: "POST",
+            headers,
+            body: JSON.stringify({ action, memberId: "susan", allowed }),
+          })
+        ).json()) as {
+          readonly state: { readonly people: Readonly<Record<string, { readonly canViewScreen: boolean; readonly canControlScreen: boolean }>> };
+        };
+
+      const viewSusanOk = await postScreenPerm(seniorHeaders, "setScreenView", true);
       expect(viewSusanOk.state.people.susan).toMatchObject({ canViewScreen: true, canControlScreen: false });
 
       const enableCircleCalling = await fetch(`${base}/api/product/enclave/circle`, {
@@ -2990,26 +2999,10 @@ describe("develop-next Phase 2 external service and Grace Cloud Enclave emulator
       });
       expect(toManaged.status).toBe(200);
 
-      const controlSusanOk = (await (
-        await fetch(`${base}/api/product/enclave/circle`, {
-          method: "POST",
-          headers: primaryHeaders,
-          body: JSON.stringify({ action: "setScreenControl", memberId: "susan", allowed: true }),
-        })
-      ).json()) as {
-        readonly state: { readonly people: Readonly<Record<string, { readonly canViewScreen: boolean; readonly canControlScreen: boolean }>> };
-      };
+      const controlSusanOk = await postScreenPerm(primaryHeaders, "setScreenControl", true);
       expect(controlSusanOk.state.people.susan).toMatchObject({ canViewScreen: true, canControlScreen: true });
 
-      const revokeViewOnly = (await (
-        await fetch(`${base}/api/product/enclave/circle`, {
-          method: "POST",
-          headers: seniorHeaders,
-          body: JSON.stringify({ action: "setScreenView", memberId: "susan", allowed: false }),
-        })
-      ).json()) as {
-        readonly state: { readonly people: Readonly<Record<string, { readonly canViewScreen: boolean; readonly canControlScreen: boolean }>> };
-      };
+      const revokeViewOnly = await postScreenPerm(seniorHeaders, "setScreenView", false);
       expect(revokeViewOnly.state.people.susan).toMatchObject({ canViewScreen: false, canControlScreen: true });
 
       const parityRes = await fetch(`${base}/api/product/enclave/circle`, {
@@ -3176,12 +3169,12 @@ describe("develop-next Phase 2 external service and Grace Cloud Enclave emulator
             itemId: "item-denied",
             origin: "https://example.invalid",
             epoch: 1,
-            dekIvHex: "a".repeat(24),
-            wrappedDekHex: "b".repeat(32),
-            wrappedDekTagHex: "c".repeat(32),
-            itemIvHex: "d".repeat(24),
-            ciphertextHex: "deadbeef",
-            authTagHex: "e".repeat(32),
+            dekIvHex: "1".repeat(24),
+            wrappedDekHex: "2".repeat(32),
+            wrappedDekTagHex: "3".repeat(32),
+            itemIvHex: "4".repeat(24),
+            ciphertextHex: "cafebabe",
+            authTagHex: "5".repeat(32),
           }),
         });
         expect(postDenied.status).toBe(403);

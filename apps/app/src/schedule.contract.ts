@@ -1,4 +1,4 @@
-// spec/app/calendarView.md, "Navigation clears detail and only accepts a validated calendar interval"; spec/app/calendarView.md, "Saving a repeating event updates its whole series through the same form"; spec/app/calendar.md, "A reminder has a time, a kind, a plan and its days, and no end"
+// spec/app/calendarView.md, "Navigation clears detail and only accepts a validated calendar interval"; spec/app/calendarView.md, "Saving a repeating event updates its whole series through the same form"; spec/app/calendar.md, "A reminder has a time, a plan and its days, and no end"
 import { Arbitrary, Schema } from "effect";
 import { contract } from "vibestack/testing";
 import { civilOf, dayNumber, monday, moved, type Move, planned, repetitions, shifted, shown } from "./schedule.ts";

@@ -40,6 +40,38 @@ interface ReminderFormValues {
   readonly tellFamily: boolean;
 }
 
+function toggleWeekday(prev: readonly number[], dayIndex: number): number[] {
+  return prev.includes(dayIndex)
+    ? prev.filter((item) => item !== dayIndex)
+    : [...prev, dayIndex].sort((a, b) => a - b);
+}
+
+export function WeekdayPicker({
+  days,
+  ariaLabel,
+  onChange,
+}: {
+  readonly days: readonly number[];
+  readonly ariaLabel: string;
+  readonly onChange: (next: number[]) => void;
+}) {
+  return (
+    <div className="flex flex-wrap gap-1.5" role="group" aria-label={ariaLabel}>
+      {WEEKDAY_NAMES.map((dayName, index) => (
+        <Button
+          key={dayName}
+          variant={days.includes(index) ? "prominent" : "outline"}
+          size="sm"
+          className="min-h-11 rounded-full"
+          onClick={() => onChange(toggleWeekday(days, index))}
+        >
+          {dayName}
+        </Button>
+      ))}
+    </div>
+  );
+}
+
 function ReminderEditorForm({
   heading,
   submitLabel,
@@ -64,12 +96,6 @@ function ReminderEditorForm({
 
   const selectedDays = repeats === "OnDays" ? days : [];
   const valid = title.trim() !== "" && (repeats !== "OnDays" || selectedDays.length > 0);
-
-  const toggleDay = (dayIndex: number) => {
-    setDays((prev) =>
-      prev.includes(dayIndex) ? prev.filter((item) => item !== dayIndex) : [...prev, dayIndex].sort((a, b) => a - b),
-    );
-  };
 
   return (
     <div className="flex flex-col gap-3 rounded-tile border border-border bg-surface-subtle p-4">
@@ -122,19 +148,7 @@ function ReminderEditorForm({
         options={REPEAT_OPTIONS}
       />
       {repeats === "OnDays" ? (
-        <div className="flex flex-wrap gap-1.5" role="group" aria-label="Reminder days">
-          {WEEKDAY_NAMES.map((dayName, index) => (
-            <Button
-              key={dayName}
-              variant={days.includes(index) ? "prominent" : "outline"}
-              size="sm"
-              className="min-h-11 rounded-full"
-              onClick={() => toggleDay(index)}
-            >
-              {dayName}
-            </Button>
-          ))}
-        </div>
+        <WeekdayPicker days={days} ariaLabel="Reminder days" onChange={setDays} />
       ) : null}
       <label className="flex min-h-11 cursor-pointer items-center gap-3 rounded-tile bg-card px-3.5 py-2 text-detail font-semibold text-foreground">
         <Checkbox
