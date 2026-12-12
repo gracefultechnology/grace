@@ -28,7 +28,12 @@ jobs:
   build:
     runs-on: ubuntu-24.04
     timeout-minutes: 30
-    environment: ${{ github.event_name == 'workflow_dispatch' && format('enclave-{0}', inputs.environment) || '' }}
+    environment: ${{ github.event_name == 'workflow_dispatch' && format('enclave-{0}', inputs.environment) || 'turbo-cache-read' }}
+    env:
+      TURBO_API: https://vibestack-turbo-cache.shawmakesmagic.workers.dev
+      TURBO_TEAM: vibestack
+      TURBO_TOKEN: ${{ secrets.TURBO_TOKEN }}
+      TURBO_CACHE: ${{ secrets.TURBO_TOKEN != '' && 'local:rw,remote:r' || 'local:rw' }}
     permissions:
       contents: read
       id-token: write
