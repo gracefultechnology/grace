@@ -1,4 +1,4 @@
-// spec/app/email.md, "Only the current approved draft may dispatch and an unknown send cannot retry"; spec/app/files.md, "Saving one attachment or all selected photos is one acknowledged local transaction"; spec/app/preferences.md, "Only the current storage acknowledgement confirms persistence"; spec/app/setup.md, "Story: Sign in to Grace and manage my subscription"; spec/app/network.md, "Story: Join the network I choose"; spec/app/accounts.md, "Story: Connect the email I already use"; spec/app/websiteRequests.md, "Story: Answer what a website asks of me"; spec/app/index.md, "Story: Manage my saved passwords privately"; spec/app/workspace.md, "Story: Leave and return without hidden work"; spec/app/notices.md, "Story: See one message at a time, in the order things happened"; spec/app/conversation.md, "Story: Talk or type without losing the conversation"; spec/app/music.md, "Story: Listen to the radio"; spec/app/videos.md, "Story: Watch what my family sent"; spec/app/mailboxes.md, "Story: See all my email in one place"; spec/app/prep.md, "Story: Understand the bill before deciding how to pay"; spec/app/proposal.md, "Story: Say yes to exactly what Grace proposes for my calendar"; spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"; spec/app/surface.md, "Story: Use the website under Grace's controls"; spec/app/updates.md, "Story: Keep Grace and Grace OS up to date safely"
+// spec/app/email.md, "Only the current approved draft may dispatch and an unknown send cannot retry"; spec/app/files.md, "Saving one attachment or all selected photos is one acknowledged local transaction"; spec/app/preferences.md, "Only the current storage acknowledgement confirms persistence"; spec/app/localPii.md, "Story: Enable or disable local PII redaction and load or unload its model"; spec/app/setup.md, "Story: Sign in to Grace and manage my subscription"; spec/app/network.md, "Story: Join the network I choose"; spec/app/accounts.md, "Story: Connect the email I already use"; spec/app/websiteRequests.md, "Story: Answer what a website asks of me"; spec/app/index.md, "Story: Manage my saved passwords privately"; spec/app/workspace.md, "Story: Leave and return without hidden work"; spec/app/notices.md, "Story: See one message at a time, in the order things happened"; spec/app/conversation.md, "Story: Talk or type without losing the conversation"; spec/app/music.md, "Story: Listen to the radio"; spec/app/videos.md, "Story: Watch what my family sent"; spec/app/mailboxes.md, "Story: See all my email in one place"; spec/app/prep.md, "Story: Understand the bill before deciding how to pay"; spec/app/proposal.md, "Story: Say yes to exactly what Grace proposes for my calendar"; spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"; spec/app/surface.md, "Story: Use the website under Grace's controls"; spec/app/updates.md, "Story: Keep Grace and Grace OS up to date safely"
 import { fileReceipt, type Accepted, type Receipt } from "../gen/_machine.ts"
 import { decodeEvent as decodeVaultEvent, machine as vaultMachine, Machine as VaultMachine, type Event as VaultEvent, type VaultActor } from "../gen/app.effect.vibe"
 import { decodeEvent as decodeAccountsEvent, machine as accountsMachine, Machine as AccountsMachine, type AccountActor, type Event as AccountsEvent } from "../gen/app__accounts.effect.vibe"
@@ -8,6 +8,7 @@ import { decodeEvent as decodeCalendarEvent, machine as calendarMachine, Machine
 import { decodeEvent as decodeConversationEvent, machine as conversationMachine, Machine as ConversationMachine, type ConversationActor, type Event as ConversationEvent } from "../gen/app__conversation.effect.vibe"
 import { decodeEvent as decodeMailEvent, machine as mailMachine, Machine as MailMachine, type Event as MailEvent, type MailActor, type Mailbox, type NotAnEvent as MailNotAnEvent, type Rejected as MailRejected } from "../gen/app__email.effect.vibe"
 import { decodeEvent as decodeFilesEvent, findFileAction, machine as filesMachine, Machine as FilesMachine, type Event as FileEvent, type FileActor } from "../gen/app__files.effect.vibe"
+import { decodeEvent as decodeLocalPiiEvent, machine as localPiiMachine, Machine as LocalPiiMachine, type Event as LocalPiiEvent, type PiiActor } from "../gen/app__localPii.effect.vibe"
 import { decodeEvent as decodeMailChoicesEvent, machine as mailChoicesMachine, Machine as MailChoicesMachine, type Event as MailChoicesEvent } from "../gen/app__mailboxes.effect.vibe"
 import type { MemoryActor } from "../gen/app__memory.effect.vibe"
 import { decodeEvent as decodeMusicEvent, machine as musicMachine, Machine as MusicMachine, playMusicAction, type Event as MusicEvent, type MusicActor } from "../gen/app__music.effect.vibe"
@@ -503,4 +504,18 @@ export effect function receiveUpdates(raw: unknown, actor: UpdateActor) {
   const proven = try updates.receive(event, sentBy(actor))
   const receipts: readonly Receipt<"app__updates", never, UpdatesEvent["type"]>[] = []
   return { state: proven, receipts }
+}
+
+export const localPiiMachineLayer = localPiiMachine()
+
+export effect function readLocalPii() {
+  return try (try LocalPiiMachine).get()
+}
+
+export effect function receiveLocalPii(raw: unknown, actor: PiiActor) {
+  const pii = try LocalPiiMachine
+  const event = try decodeLocalPiiEvent(raw)
+  const proven = try pii.receive(event, sentBy(actor))
+  const receipts: readonly Receipt<"app__localPii", never, LocalPiiEvent["type"]>[] = []
+  return { state: proven.state, out: proven.out, receipts }
 }

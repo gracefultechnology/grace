@@ -111,6 +111,12 @@ const wakeNotices = [
   { name: "sherpa-onnx-license.txt", sha256: "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30" },
 ];
 const wakeKeywords = "▁HE Y ▁GRA CE @HEY_GRACE\n";
+const localPiiAssets = "grace-pii";
+const localPiiModelFiles = [
+  { name: "nym-pii-multilingual-small-q8_0-emb-f16-body.gguf", sha256: "047dca00892e3aff00ccc500095ab6c95d1f42f94da8a40300862bf4abd7ccf9" },
+  { name: "bert-tiny-pii-router-q8_0.gguf", sha256: "906d9bc01a8928f158e0ef8779365e759723368aaa867580e6291f1af22fa294" },
+];
+const localPiiNativeLibraries = ["libelizainference.so", "libparadeevoicejni.so"];
 const wakeDownload = "https://github.com/k2-fsa/sherpa-onnx/releases/download/";
 const wakeLimit = 64 * 1024 * 1024;
 const exportedComponents: Readonly<Record<string, string | null>> = {
@@ -491,7 +497,11 @@ function agentRuntime(abi: Abi) {
 
 function writeAgentData(directory: string, agentOrigin: string) {
   const host = Schema.decodeUnknownSync(Schema.Record(Schema.String, Schema.Unknown))(readJson(path.join(app, "android/agent.json")));
-  writeJson(path.join(directory, "host.json"), { ...host, cloud: { baseUrl: agentOrigin, smallModel: policy.model, largeModel: policy.model } });
+  writeJson(path.join(directory, "host.json"), {
+    ...host,
+    cloud: { baseUrl: agentOrigin, smallModel: policy.model, largeModel: policy.model },
+    privacy: { secretSwap: true, piiSwap: true, localPiiRedaction: false },
+  });
   writeJson(path.join(directory, "policy.json"), {
     schema: 1,
     actions: { allowed: policy.actions.upstream.allow, refused: policy.actions.upstream.refuse, grace: policy.actions.grace },
@@ -763,7 +773,11 @@ function writeCheckedManifest(cloudProfile: CloudProfile, directory: string, epi
     }
     const maps = entries.filter((entry) => entry.startsWith("assets/") && entry.endsWith(".map"));
     if (maps.length) problems.push(`Source maps are packaged: ${maps.slice(0, 3).join(", ")}`);
-    const inferenceEntries = entries.filter((entry) => forbiddenApkEntries.test(entry) && !allowedWake.has(entry));
+    const allowedLocalPii = new Set<string>([
+      ...localPiiModelFiles.map((entry) => `assets/${localPiiAssets}/${entry.name}`),
+      ...localPiiNativeLibraries.map((library) => `lib/${abi}/${library}`),
+    ]);
+    const inferenceEntries = entries.filter((entry) => forbiddenApkEntries.test(entry) && !allowedWake.has(entry) && !allowedLocalPii.has(entry));
     if (inferenceEntries.length) problems.push(`An unapproved model or local inference file is packaged: ${inferenceEntries.slice(0, 3).join(", ")}`);
     for (const entry of requiredApkEntries) if (!entries.includes(entry)) problems.push(`${entry} is missing`);
     for (const clip of voiceFiles) if (!entries.includes(voiceRoot + clip)) problems.push(`${clip} is missing`);

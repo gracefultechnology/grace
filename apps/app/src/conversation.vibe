@@ -24,6 +24,7 @@ import { CalendarNews } from "./calendar.vibe"
 import { confidentialMail, type Help, helpWith, type Last, looker, privateMessageIndex, render, sendable, type Scene, toldOfAccounts, toldOfCalendar, toldOfMail, vocabulary } from "./context.vibe"
 import { followAccounts, Instances, tablet } from "./instances.vibe"
 import { HealthGuard, carriesSecret, healthBoundary } from "./healthGuard.vibe"
+import { LocalPii } from "./localPii.vibe"
 import { webView } from "./surfacePlugin.ts"
 import { withhold } from "./private.ts"
 import { Reply, tapOnlyCareActions, unreadable } from "./reply.schema.ts"
@@ -1050,6 +1051,7 @@ export const conversation = (link: CloudLink | "browser" | undefined) => Layer.e
   const recovery = try GuidedRecovery
   const walkthrough = try Effect.serviceOption(Walkthrough)
   const cues = try Effect.serviceOption(PageCues)
+  const localPii = try Effect.serviceOption(LocalPii)
   const openingOffers = try makeOpeningOffers(workspace, agent, setup)
   const { streaming, setStreaming, clearStreaming } = try makeStreamingState(workspace)
   const { last, told, contextNotes, acknowledgeContext } = try makeContextNotes(link, scope, registry, shelf, news, look)
@@ -1094,13 +1096,18 @@ export const conversation = (link: CloudLink | "browser" | undefined) => Layer.e
     const messagesToSend = withTurnContext([...outgoing, ...started], rendered, help)
     if (privateSurfaceActive(try workspace.get())) return
     if ("accountId" in access && webAccountId((try setup.get()).graceAccount) !== access.accountId) return
+    const piiSession = Option.isSome(localPii) ? try localPii.value.createSession() : undefined
+    const wireMessages = piiSession === undefined
+      ? messagesToSend
+      : messagesToSend.map((message) => ({ ...message, content: piiSession.redact(message.content) }))
     const cacheSeed = "accountId" in access ? access.accountId : (access.url || "direct")
     const cacheHex = try Effect.catchDefect(digest.digestHex(Digest.sha256, new TextEncoder().encode(cacheSeed)), () => Effect.succeed("direct"))
     const cacheKey = `grace-chat-v1:${cacheHex}`
     const result = try Effect.ensuring(
       effect {
-        return Effect.timeout(ask(access, [staticSystem, ...messagesToSend], cacheKey, effect (raw) => {
-          const extracted = try Effect.orDie(Effect.try(() => extractStreamingReplyText(raw)))
+        return Effect.timeout(ask(access, [staticSystem, ...wireMessages], cacheKey, effect (raw) => {
+          const restoredRaw = piiSession === undefined ? raw : piiSession.restore(raw)
+          const extracted = try Effect.orDie(Effect.try(() => extractStreamingReplyText(restoredRaw)))
           if (extracted === undefined) return
           const safeText = try Effect.orDie(Effect.try(() => screenStreamingText(extracted)))
           try setStreaming(safeText === undefined ? undefined : { token, text: safeText })
@@ -1109,7 +1116,7 @@ export const conversation = (link: CloudLink | "browser" | undefined) => Layer.e
       clearStreaming(token),
     )
     if ("accountId" in access && webAccountId((try setup.get()).graceAccount) !== access.accountId) return
-    const said = result?.text
+    const said = result?.text === undefined ? undefined : (piiSession === undefined ? result.text : piiSession.restore(result.text))
     const reply = try decoded(said)
     if (said === undefined || reply === undefined || result === undefined) return try fail(token, w.assistant.workVersion)
     if (try health.replacesReply(token, reply)) return

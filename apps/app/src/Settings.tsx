@@ -1,11 +1,12 @@
 // spec/app/shell.md, "Settings and rail popovers preserve the surface underneath"; spec/app/websiteRequests.md, "Story: Stay signed in to my websites"; spec/app/websiteRequests.md, "Website sign-ins last across tabs and Close browser until browsing data is cleared after one confirmation"; spec/app/accounts.md, "Story: Connect the email I already use"; spec/shared/careCircle.md, "Story: Choose who can call me, view my screen, and control my screen independently"; spec/shared/careCircle.md, "Story: Set my calling photo"; spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"; spec/app/savedDetails.md, "Home and Grace greet her by her saved name and by nothing else"; spec/app/preferences.md, "Undo restores the last setting choice without changing the microphone"; spec/app/setup.md, "Story: Set up my tablet"
-// spec/app/wake.md, "Settings and the sleep screen say when wake detection is unavailable"; spec/app/updates.md, "Story: Keep Grace and Grace OS up to date safely"
+// spec/app/wake.md, "Settings and the sleep screen say when wake detection is unavailable"; spec/app/updates.md, "Story: Keep Grace and Grace OS up to date safely"; spec/app/localPii.md, "Story: Enable or disable local PII redaction and load or unload its model"
 import { type ActorRole, personOf, roleOf, statusOf } from "@repo/shared";
 import { Alert, Avatar, Button, Dialog, DialogActions, DialogContent, DialogTitle, EmptyState, Input, ListRow, PageHeading, PageText, Panel, RetryNotice, SettingsAbout, SettingsApp, type SettingsAppProps, SettingsBrightness, SettingsSwitchRow, SettingsTextSize, SettingsVoice, SignalBadge, Spinner, type SettingsPage as PageName, type WakeState } from "@repo/ui";
 import { Effect } from "effect";
 import { Check, CircleAlert, Download, KeyRound, RefreshCw, ShieldCheck, Trash, X } from "lucide-react";
 import { type ComponentProps, useState } from "react";
 import { voiceDisclosure } from "../gen/app__conversation.ts";
+import { piiRow, type PiiToggleRow } from "../gen/app__localPii.ts";
 import type { PersonalFact } from "../gen/app__memory.ts";
 import { brightnessChoice, type DisplayPreferences, type Pace, type TextSize } from "../gen/app__preferences.ts";
 import { greetingName } from "../gen/app__savedDetails.ts";
@@ -26,7 +27,7 @@ import { retryPreferences, sampleVoice } from "./preferences.vibe";
 import { SavedDetailsService } from "./savedDetails.vibe";
 import { SetupOnboarding } from "./setupOnboarding.vibe";
 import { Updates, type UpdateView } from "./updates.vibe";
-import { homeEvents, shallowEqual, useAccounts, useCalendarKeys, useCarePlatform, useCarePlatformActions, useRuntime, useSavedDetails, useSetupSelector, useUpdates, useWakeStatus, useWebsiteRequests, useWorkspace, WithCalendars } from "./useApp.ts";
+import { homeEvents, shallowEqual, useAccounts, useCalendarKeys, useCarePlatform, useCarePlatformActions, useLocalPii, useRuntime, useSavedDetails, useSetupSelector, useUpdates, useWakeStatus, useWebsiteRequests, useWorkspace, WithCalendars } from "./useApp.ts";
 import { Wifi, WifiHelp } from "./Wifi.tsx";
 
 const names: Record<SettingsPage, PageName> = {
@@ -536,13 +537,23 @@ function PeopleWhoHelpPage() {
   );
 }
 
-function RememberedSettingsPage() {
+const localPiiBadge: Readonly<Record<PiiToggleRow, { readonly label: string; readonly tone: "ok" | "info" | "neutral" }>> = {
+  PiiRowLoaded: { label: "Model loaded", tone: "ok" },
+  PiiRowLoading: { label: "Loading model…", tone: "info" },
+  PiiRowUnloading: { label: "Unloading model…", tone: "info" },
+  PiiRowUnloaded: { label: "Model unloaded", tone: "neutral" },
+  PiiRowUnavailable: { label: "Unavailable on this device", tone: "neutral" },
+};
+
+function RememberedSettingsPage({ preferences, preview }: { preferences: DisplayPreferences; preview: (settings: DisplayPreferences) => void }) {
   const runtime = useRuntime();
   const saved = useSavedDetails();
+  const localPiiState = useLocalPii();
   const care = useCarePlatform();
   const { run } = useCarePlatformActions();
   const website = useWebsiteRequests();
   const { workspace, send } = useWorkspace();
+  const piiStatus = localPiiBadge[piiRow(localPiiState)];
   const [nameInput, setNameInput] = useState("");
   const [confirmForgetAll, setConfirmForgetAll] = useState(false);
   const [confirmForgetFact, setConfirmForgetFact] = useState<PersonalFact | null>(null);
@@ -696,6 +707,22 @@ function RememberedSettingsPage() {
             </Button>
           </Alert>
         ) : null}
+      </section>
+
+      <section aria-label="Privacy on this tablet" className="flex flex-col gap-3">
+        <div className="flex items-center justify-between gap-3">
+          <PageHeading level="section">Privacy on this tablet</PageHeading>
+          <SignalBadge tone={piiStatus.tone} size="sm">{piiStatus.label}</SignalBadge>
+        </div>
+        <SettingsSwitchRow
+          title="Local PII redaction"
+          subtitle="Runs a small model on this tablet to hide names, emails, and addresses before asking Grace Cloud, then restores them in replies. Turn off to unload the model and free memory."
+          checked={preferences.localPiiRedaction}
+          onCheckedChange={(localPiiRedaction) => preview({ ...preferences, localPiiRedaction })}
+        />
+        <PageText tone="secondary">
+          Passwords, payment cards, and verification codes are always kept off Grace Cloud, even when this switch is off.
+        </PageText>
       </section>
 
       <ListRow
@@ -1035,7 +1062,7 @@ export function Settings({ hostedAppointment, ...props }: Pick<ComponentProps<"d
       ) : page === "PeopleWhoHelpSettings" ? (
         <PeopleWhoHelpPage />
       ) : page === "RememberedSettings" ? (
-        <RememberedSettingsPage />
+        <RememberedSettingsPage preferences={preferences} preview={preview} />
       ) : page === "AboutSettings" ? (
         <AboutSettingsPage canRerunSetup={canRerunSetup} />
       ) : <EmptyState title="Nothing here yet." />}
