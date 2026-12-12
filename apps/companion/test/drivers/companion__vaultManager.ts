@@ -13,7 +13,7 @@ export const options: Options = {
 
 export const driver: Driver & AsyncDisposable = companionMachineDriver({
   layer: vaultManagerMachineLayer,
-  actors: ["PrimaryCaregiver", "CaregiverEditor", "AttestationHost", "EnclaveRelay"] as const,
+  actors: ["PrimaryCaregiver", "CaregiverEditor", "CareHelper", "FamilyMember", "AttestationHost", "EnclaveRelay"] as const,
   read: readVaultManager,
   receive: receiveVaultManager,
   trackOutput: true,

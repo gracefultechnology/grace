@@ -6,13 +6,19 @@ import {
   decodeEvent as decodeSharedCalendarEvent,
   machine as sharedCalendarMachine,
   Machine as SharedCalendarMachine,
-  mayEdit as mayEditSharedCalendar,
   Rejected as SharedCalendarRejected,
   type CalendarRole,
   type Event as SharedCalendarEvent,
 } from "../gen/companion__sharedCalendar.effect.vibe"
 import { decodeEvent as decodeTodayDigestEvent, machine as todayDigestMachine, Machine as TodayDigestMachine, type DigestActor, type Event as TodayDigestEvent } from "../gen/companion__todayDigest.effect.vibe"
-import { decodeEvent as decodeVaultManagerEvent, machine as vaultManagerMachine, Machine as VaultManagerMachine, type Event as VaultManagerEvent, type VaultRole } from "../gen/companion__vaultManager.effect.vibe"
+import {
+  decodeEvent as decodeVaultManagerEvent,
+  machine as vaultManagerMachine,
+  Machine as VaultManagerMachine,
+  Rejected as VaultManagerRejected,
+  type Event as VaultManagerEvent,
+  type VaultRole,
+} from "../gen/companion__vaultManager.effect.vibe"
 import {
   verifiedCalendarDriverSender,
   verifiedDigestDriverSender,
@@ -109,7 +115,7 @@ export effect function readSharedCalendar() {
 export effect function receiveSharedCalendar(raw: unknown, actor: CalendarRole) {
   const calendar = try SharedCalendarMachine
   const event = try decodeSharedCalendarEvent(raw)
-  if (!mayEditSharedCalendar(actor)) {
+  if (actor === "FamilyMember") {
     throw new SharedCalendarRejected({ event, state: try calendar.get(), by: actor })
   }
   const proven = try calendar.receive(event, verifiedCalendarDriverSender(actor))
@@ -148,6 +154,9 @@ export effect function readVaultManager() {
 export effect function receiveVaultManager(raw: unknown, actor: VaultRole) {
   const vault = try VaultManagerMachine
   const event = try decodeVaultManagerEvent(raw)
+  if (actor === "CareHelper" || actor === "FamilyMember") {
+    throw new VaultManagerRejected({ event, state: try vault.get(), by: actor })
+  }
   const proven = try vault.receive(event, verifiedVaultDriverSender(actor))
   const receipts: readonly VaultManagerReceipt[] = event.type === "unlockVault"
     ? [try recordVaultManagerReceipt("unlock-vault", proven)]

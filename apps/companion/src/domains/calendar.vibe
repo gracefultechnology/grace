@@ -1,13 +1,19 @@
 // spec/companion/sharedCalendar.md, "Story: Add an appointment or a reminder Margaret sees on her tablet"; spec/companion/sharedCalendar.md, "Story: See how Margaret gets to an appointment"; spec/companion/sharedCalendar.md, "Story: Let Margaret take anything off, and give a reason when deleting someone else's entry"; spec/companion/sharedCalendar.md, "Story: Sync my calendars while keeping my personal events private"
 import type { Accepted } from "../../gen/_machine.ts"
-import type { GettingThere, Recurrence, ReminderCategory } from "../../gen/app__calendar.effect.vibe"
+import { maxSnoozes, type GettingThere, type Recurrence } from "../../gen/app__calendar.effect.vibe"
 import {
   canConnectExternalSync,
   canCreateReminder,
   canCreateSharedEvent,
+  canDeleteReminder,
   canDeleteSharedEvent,
+  canEditAppointment,
+  canEditReminder,
+  canMarkReminderDone,
   canSetGettingThere,
   canSetGraceTells,
+  canSkipReminder,
+  canSnoozeReminder,
   canSyncExternalItem,
   type Event as SharedCalendarEvent,
   type EventKind,
@@ -22,14 +28,20 @@ import {
 } from "../../gen/concierge__ridePlanning.effect.vibe"
 import {
   EDITOR_ROLES,
+  REMINDER_ROLES,
+  clockInputValue,
   newId,
+  parseClockMinute,
+  tabletTimeLabel,
   type CompanionCalendarMeta,
+  type CompanionReminder,
   type CompanionUiMetaState,
+  type ReminderRepeat,
 } from "../companionTypes.ts"
-import type { EnclaveClient } from "../enclaveClient.vibe"
+import type { EnclaveClient, EnclaveReminderItem } from "../enclaveClient.vibe"
 import { recordSharedCalendarReceipt } from "../receipts.vibe"
 import type { ReactiveStore } from "./reactiveStore.ts"
-import { actorFor, ensureAllowed, type CompanionSession } from "./session.vibe"
+import { ActionRefused, actorFor, ensureAllowed, type CompanionSession } from "./session.vibe"
 
 export service CalendarMetaStore {
   static readonly key = "@repo/companion/CalendarMetaStore"
@@ -43,11 +55,113 @@ interface CreateCalendarEventInput {
   readonly graceTells: boolean
   readonly whenMin?: number
   readonly way?: GettingThere
-  readonly category?: ReminderCategory
+  readonly notes?: string
+  readonly photoRef?: string
   readonly repeats?: Recurrence
   readonly days?: readonly number[]
+  readonly tellFamily?: boolean
   readonly date?: string
   readonly time?: string
+}
+
+interface EditAppointmentInput {
+  readonly title: string
+  readonly place: string
+  readonly way: GettingThere
+  readonly date?: string
+  readonly time?: string
+  readonly whenMin?: number
+}
+
+interface EditExtraEventInput {
+  readonly eventId: string
+  readonly title: string
+  readonly place: string
+  readonly date?: string
+  readonly time?: string
+}
+
+interface ReminderDraftInput {
+  readonly title: string
+  readonly time: string
+  readonly repeats: ReminderRepeat
+  readonly days?: readonly number[]
+  readonly notes?: string
+  readonly photoRef?: string
+  readonly tellFamily?: boolean
+  readonly graceTells?: boolean
+}
+
+interface EditReminderInput {
+  readonly id: string
+  readonly title: string
+  readonly time: string
+  readonly repeats: ReminderRepeat
+  readonly days?: readonly number[]
+  readonly notes?: string
+  readonly photoRef?: string
+  readonly tellFamily?: boolean
+}
+
+function normalizeReminderRepeat(repeats: Recurrence | undefined): ReminderRepeat {
+  if (repeats === "OnDays" || repeats === "Once") return repeats
+  return "Daily"
+}
+
+function normalizeDays(repeats: ReminderRepeat, rawDays: readonly number[] | undefined): readonly number[] {
+  if (repeats !== "OnDays") return []
+  const unique = Array.from(new Set((rawDays ?? []).filter((d) => Number.isInteger(d) && d >= 0 && d <= 6)))
+  return unique.sort((a, b) => a - b)
+}
+
+function toEnclaveReminder(item: CompanionReminder): EnclaveReminderItem {
+  const minute = parseClockMinute(item.time)
+  const timeIso = minute !== undefined ? tabletTimeLabel(minute) : item.time.trim() || "9:00 am"
+  return {
+    id: item.id,
+    title: item.title,
+    timeIso,
+    recurrence: item.repeats,
+    days: item.days.map(String),
+    ...(item.notes !== "" ? { notes: item.notes } : {}),
+    ...(item.photoRef !== "" ? { photoRef: item.photoRef } : {}),
+    tellFamily: item.tellFamily,
+    done: item.outcome === "Done",
+    ...(item.outcome === "Done" || item.outcome === "Skipped" ? { outcome: item.outcome } : {}),
+    snoozes: item.snoozes,
+    ...(item.snoozedUntilIso !== "" ? { snoozedUntilIso: item.snoozedUntilIso } : {}),
+  }
+}
+
+export function fromEnclaveReminder(item: EnclaveReminderItem): CompanionReminder {
+  const minute = parseClockMinute(item.timeIso)
+  const time = minute !== undefined ? clockInputValue(minute) : item.timeIso
+  const repeats = normalizeReminderRepeat(item.recurrence)
+  const parsedDays = (item.days ?? [])
+    .map((d) => Number(d))
+    .filter((d) => Number.isInteger(d) && d >= 0 && d <= 6)
+  const days = normalizeDays(repeats, parsedDays)
+  const outcome =
+    item.outcome === "Done" || item.done === true
+      ? "Done"
+      : item.outcome === "Skipped"
+        ? "Skipped"
+        : item.outcome === "Snoozed" || (item.snoozedUntilIso !== undefined && item.snoozedUntilIso !== "")
+          ? "Snoozed"
+          : "Upcoming"
+  return {
+    id: item.id,
+    title: item.title,
+    time,
+    repeats,
+    days,
+    notes: item.notes ?? "",
+    photoRef: item.photoRef ?? "",
+    tellFamily: item.tellFamily === true,
+    outcome,
+    snoozes: typeof item.snoozes === "number" ? item.snoozes : 0,
+    snoozedUntilIso: item.snoozedUntilIso ?? "",
+  }
 }
 
 export function makeCalendarActions(
@@ -77,7 +191,6 @@ export function makeCalendarActions(
 
   return {
     effect createCalendarEvent(input: CreateCalendarEventInput) {
-      const by = try actorFor(sessionSvc, "calendar", EDITOR_ROLES)
       const title = input.title.trim()
       try ensureAllowed(title !== "", "Enter a title for the event.")
       const current = try calendar.get()
@@ -92,9 +205,88 @@ export function makeCalendarActions(
         ...(input.whenMin !== undefined ? { whenMin: input.whenMin } : {}),
       }
 
+      if (input.kind === "Reminder") {
+        const by = try actorFor(sessionSvc, "calendar", REMINDER_ROLES)
+        const repeats = normalizeReminderRepeat(input.repeats)
+        const days = [...normalizeDays(repeats, input.days)]
+        const notes = input.notes?.trim() ?? ""
+        const photoRef = input.photoRef?.trim() ?? ""
+        const tellFamily = input.tellFamily === true
+        const remId = `rem-${newId()}`
+        const reminder: CompanionReminder = {
+          id: remId,
+          title,
+          time: eventTime || "09:00",
+          repeats,
+          days,
+          notes,
+          photoRef,
+          tellFamily,
+          outcome: "Upcoming",
+          snoozes: 0,
+          snoozedUntilIso: "",
+        }
+        try ensureAllowed(
+          repeats !== "OnDays" || days.length > 0,
+          "Choose at least one day for a Some days reminder.",
+        )
+
+        if (current.phase === "NoEvent") {
+          try ensureAllowed(
+            canCreateReminder(current, title, notes, photoRef, repeats, days, tellFamily, input.graceTells, by),
+            "Enter a title and valid reminder schedule.",
+          )
+          try enclave.syncReminders({ action: "upsert", reminder: toEnclaveReminder(reminder) })
+          try enclave.syncCalendar({
+            action: "createReminder",
+            data: { title, notes, photoRef, repeats, days, tellFamily, ...scheduleTiming },
+          })
+          const proven = try calendar.send(
+            { type: "createReminder", title, notes, photoRef, repeats, days, tellFamily, graceTells: input.graceTells },
+            by,
+          )
+          try recordCreated(proven, input.whenMin, eventDate, reminder.time)
+          try sync(() =>
+            calendarMetaStore.update((meta) => ({
+              ...meta,
+              activeReminderId: remId,
+              reminders: [...meta.reminders.filter((item) => item.id !== remId), reminder],
+            })),
+          )
+          return
+        }
+
+        try enclave.syncReminders({ action: "upsert", reminder: toEnclaveReminder(reminder) })
+        try enclave.syncCalendar({
+          action: "addAdditionalEvent",
+          data: { title, kind: "Reminder", place: "", way: "NotChosen", notes, repeats, days, tellFamily, ...scheduleTiming },
+        })
+        try sync(() =>
+          calendarMetaStore.update((meta) => ({
+            ...meta,
+            reminders: [...meta.reminders.filter((item) => item.id !== remId), reminder],
+            extraEvents: [
+              ...meta.extraEvents,
+              {
+                id: remId,
+                kind: "Reminder",
+                title,
+                place: "",
+                date: eventDate,
+                time: reminder.time,
+                author: by,
+                graceTells: input.graceTells,
+              },
+            ],
+          })),
+        )
+        return
+      }
+
+      const by = try actorFor(sessionSvc, "calendar", EDITOR_ROLES)
       if (current.phase !== "NoEvent") {
         const extraId = `cal-${newId()}`
-        const kind = input.kind === "Reminder" ? "Reminder" : input.kind === "FamilyVisit" ? "FamilyVisit" : "Appointment"
+        const kind = input.kind === "FamilyVisit" ? "FamilyVisit" : "Appointment"
         try enclave.syncCalendar({
           action: "addAdditionalEvent",
           data: { title, kind, place, way, ...scheduleTiming },
@@ -119,25 +311,6 @@ export function makeCalendarActions(
         )
         return
       }
-      if (input.kind === "Reminder") {
-        const repeats = input.repeats ?? "Daily"
-        const days = repeats === "OnDays" ? [...(input.days ?? [])] : []
-        const category = input.category ?? "Custom"
-        try ensureAllowed(
-          canCreateReminder(current, title, category, repeats, days, input.graceTells, by),
-          "Enter a title and valid reminder schedule.",
-        )
-        try enclave.syncCalendar({
-          action: "createReminder",
-          data: { title, category, repeats, days, ...scheduleTiming },
-        })
-        const proven = try calendar.send(
-          { type: "createReminder", title, category, repeats, days, graceTells: input.graceTells },
-          by,
-        )
-        try recordCreated(proven, input.whenMin, eventDate, eventTime)
-        return
-      }
       try ensureAllowed(
         canCreateSharedEvent(current, input.kind, title, place, way, input.graceTells, by),
         "Enter a title for this event.",
@@ -151,6 +324,340 @@ export function makeCalendarActions(
         by,
       )
       try recordCreated(proven, input.whenMin, eventDate, eventTime)
+    },
+    effect createReminder(input: ReminderDraftInput) {
+      const by = try actorFor(sessionSvc, "calendar", REMINDER_ROLES)
+      const title = input.title.trim()
+      try ensureAllowed(title !== "", "Enter a title for the reminder.")
+      const repeats = normalizeReminderRepeat(input.repeats)
+      const days = [...normalizeDays(repeats, input.days)]
+      try ensureAllowed(
+        repeats !== "OnDays" || days.length > 0,
+        "Choose at least one day for a Some days reminder.",
+      )
+      const notes = input.notes?.trim() ?? ""
+      const photoRef = input.photoRef?.trim() ?? ""
+      const tellFamily = input.tellFamily === true
+      const graceTells = input.graceTells === true
+      const time = input.time.trim() || "09:00"
+      const whenMin = parseClockMinute(time)
+      const remId = `rem-${newId()}`
+      const reminder: CompanionReminder = {
+        id: remId,
+        title,
+        time,
+        repeats,
+        days,
+        notes,
+        photoRef,
+        tellFamily,
+        outcome: "Upcoming",
+        snoozes: 0,
+        snoozedUntilIso: "",
+      }
+      const current = try calendar.get()
+      try enclave.syncReminders({ action: "upsert", reminder: toEnclaveReminder(reminder) })
+      if (current.phase === "NoEvent" && canCreateReminder(current, title, notes, photoRef, repeats, days, tellFamily, graceTells, by)) {
+        try enclave.syncCalendar({
+          action: "createReminder",
+          data: { title, notes, photoRef, repeats, days, tellFamily, graceTells, time, ...(whenMin !== undefined ? { whenMin } : {}) },
+        })
+        const proven = try calendar.send(
+          { type: "createReminder", title, notes, photoRef, repeats, days, tellFamily, graceTells },
+          by,
+        )
+        try recordCreated(proven, whenMin, "", time)
+        try sync(() =>
+          calendarMetaStore.update((meta) => ({
+            ...meta,
+            activeReminderId: remId,
+            reminders: [...meta.reminders.filter((item) => item.id !== remId), reminder],
+          })),
+        )
+        return remId
+      }
+      try sync(() =>
+        calendarMetaStore.update((meta) => ({
+          ...meta,
+          reminders: [...meta.reminders.filter((item) => item.id !== remId), reminder],
+        })),
+      )
+      return remId
+    },
+    ...makeReminderLifecycleActions(sessionSvc, calendar, uiMetaStore, calendarMetaStore, enclave),
+    ...makeScheduleMutationActions(sessionSvc, calendar, rides, uiMetaStore, calendarMetaStore, enclave),
+  }
+}
+function makeReminderLifecycleActions(
+  sessionSvc: CompanionSession.Shape,
+  calendar: SharedCalendarMachine.Shape,
+  uiMetaStore: ReactiveStore<CompanionUiMetaState>,
+  calendarMetaStore: ReactiveStore<CompanionCalendarMeta>,
+  enclave: EnclaveClient.Shape,
+) {
+  return {
+    effect editReminder(input: EditReminderInput) {
+      const by = try actorFor(sessionSvc, "calendar", REMINDER_ROLES)
+      const title = input.title.trim()
+      try ensureAllowed(title !== "", "Enter a title for the reminder.")
+      const repeats = normalizeReminderRepeat(input.repeats)
+      const days = [...normalizeDays(repeats, input.days)]
+      try ensureAllowed(
+        repeats !== "OnDays" || days.length > 0,
+        "Choose at least one day for a Some days reminder.",
+      )
+      const notes = input.notes?.trim() ?? ""
+      const photoRef = input.photoRef?.trim() ?? ""
+      const tellFamily = input.tellFamily === true
+      const time = input.time.trim() || "09:00"
+      const meta = try sync(() => calendarMetaStore.get())
+      const existing = meta.reminders.find((item) => item.id === input.id)
+      const current = try calendar.get()
+      const isActive =
+        (input.id === meta.activeReminderId || input.id === "active-rem") &&
+        current.phase === "ActiveEvent" &&
+        current.kind === "Reminder"
+      if (existing === undefined && !isActive) {
+        throw new ActionRefused({ reason: "That reminder wasn't found." })
+      }
+      const updated: CompanionReminder = {
+        id: existing?.id ?? input.id,
+        title,
+        time,
+        repeats,
+        days,
+        notes,
+        photoRef,
+        tellFamily,
+        outcome: existing?.outcome ?? "Upcoming",
+        snoozes: existing?.snoozes ?? 0,
+        snoozedUntilIso: existing?.snoozedUntilIso ?? "",
+      }
+      if (isActive) {
+        try ensureAllowed(
+          canEditReminder(current, title, notes, photoRef, repeats, days, tellFamily, by),
+          "That reminder can't be edited right now.",
+        )
+      }
+      try enclave.syncReminders({ action: "upsert", reminder: toEnclaveReminder(updated) })
+      if (isActive) {
+        try enclave.syncCalendar({
+          action: "editReminder",
+          data: { title, notes, photoRef, repeats, days, tellFamily, time },
+        })
+        try calendar.send({ type: "editReminder", title, notes, photoRef, repeats, days, tellFamily }, by)
+      }
+      const whenMin = parseClockMinute(time)
+      try sync(() => {
+        if (isActive && whenMin !== undefined) {
+          uiMetaStore.update((ui) => ({ ...ui, calendarEventWhenMin: whenMin }))
+        }
+        calendarMetaStore.update((prev) => ({
+          ...prev,
+          ...(isActive ? { activeTime: time } : {}),
+          reminders: existing
+            ? prev.reminders.map((item) => (item.id === updated.id ? updated : item))
+            : [...prev.reminders, updated],
+          extraEvents: prev.extraEvents.map((ev) => (ev.id === updated.id ? { ...ev, title, time } : ev)),
+        }))
+      })
+    },
+    effect completeReminder(reminderId: string) {
+      const by = try actorFor(sessionSvc, "calendar", REMINDER_ROLES)
+      const meta = try sync(() => calendarMetaStore.get())
+      const current = try calendar.get()
+      const isActive =
+        (reminderId === meta.activeReminderId || reminderId === "active-rem") &&
+        current.phase === "ActiveEvent" &&
+        current.kind === "Reminder"
+      const target = meta.reminders.find((item) => item.id === reminderId)
+      if (target === undefined && !isActive) {
+        throw new ActionRefused({ reason: "That reminder wasn't found." })
+      }
+      if (isActive) {
+        try ensureAllowed(canMarkReminderDone(current, by), "That reminder is already marked done.")
+      }
+      try enclave.syncReminders({ action: "complete", id: reminderId })
+      if (isActive) {
+        try calendar.send({ type: "markReminderDone" }, by)
+      }
+      try sync(() =>
+        calendarMetaStore.update((prev) => ({
+          ...prev,
+          reminders: prev.reminders.map((item) =>
+            item.id === reminderId ? { ...item, outcome: "Done", snoozedUntilIso: "" } : item,
+          ),
+        })),
+      )
+    },
+    effect skipReminder(reminderId: string) {
+      const by = try actorFor(sessionSvc, "calendar", REMINDER_ROLES)
+      const meta = try sync(() => calendarMetaStore.get())
+      const current = try calendar.get()
+      const isActive =
+        (reminderId === meta.activeReminderId || reminderId === "active-rem") &&
+        current.phase === "ActiveEvent" &&
+        current.kind === "Reminder"
+      const target = meta.reminders.find((item) => item.id === reminderId)
+      if (target === undefined && !isActive) {
+        throw new ActionRefused({ reason: "That reminder wasn't found." })
+      }
+      if (isActive) {
+        try ensureAllowed(canSkipReminder(current, by), "That reminder can't be skipped right now.")
+      } else if (target !== undefined) {
+        try ensureAllowed(target.outcome !== "Done" && target.outcome !== "Skipped", "That reminder is already done or skipped.")
+      }
+      try enclave.syncReminders({ action: "skip", id: reminderId })
+      if (isActive) {
+        try calendar.send({ type: "skipReminder" }, by)
+      }
+      try sync(() =>
+        calendarMetaStore.update((prev) => ({
+          ...prev,
+          reminders: prev.reminders.map((item) =>
+            item.id === reminderId ? { ...item, outcome: "Skipped", snoozedUntilIso: "" } : item,
+          ),
+        })),
+      )
+    },
+    effect snoozeReminder(reminderId: string, snoozedUntilIso?: string) {
+      const by = try actorFor(sessionSvc, "calendar", REMINDER_ROLES)
+      const meta = try sync(() => calendarMetaStore.get())
+      const current = try calendar.get()
+      const isActive =
+        (reminderId === meta.activeReminderId || reminderId === "active-rem") &&
+        current.phase === "ActiveEvent" &&
+        current.kind === "Reminder"
+      const target = meta.reminders.find((item) => item.id === reminderId)
+      if (target === undefined && !isActive) {
+        throw new ActionRefused({ reason: "That reminder wasn't found." })
+      }
+      if (isActive) {
+        try ensureAllowed(canSnoozeReminder(current, by), "That reminder can't be snoozed again.")
+      } else if (target !== undefined) {
+        try ensureAllowed(
+          target.outcome !== "Done" && target.outcome !== "Skipped" && target.snoozes < maxSnoozes,
+          "That reminder can't be snoozed again.",
+        )
+      }
+      const until = snoozedUntilIso?.trim() || "In 15 minutes"
+      try enclave.syncReminders({ action: "snooze", id: reminderId, snoozedUntilIso: until })
+      if (isActive) {
+        try calendar.send({ type: "snoozeReminder" }, by)
+      }
+      try sync(() =>
+        calendarMetaStore.update((prev) => ({
+          ...prev,
+          reminders: prev.reminders.map((item) =>
+            item.id === reminderId
+              ? { ...item, outcome: "Snoozed", snoozes: item.snoozes + 1, snoozedUntilIso: until }
+              : item,
+          ),
+        })),
+      )
+    },
+    effect deleteReminder(reminderId: string, reason = "") {
+      const by = try actorFor(sessionSvc, "calendar", REMINDER_ROLES)
+      const trimmed = reason.trim()
+      const meta = try sync(() => calendarMetaStore.get())
+      const current = try calendar.get()
+      const isActive =
+        (reminderId === meta.activeReminderId || reminderId === "active-rem") &&
+        current.phase === "ActiveEvent" &&
+        current.kind === "Reminder"
+      if (isActive) {
+        try ensureAllowed(
+          canDeleteReminder(current, trimmed, by),
+          "Add a reason before removing someone else's reminder.",
+        )
+      }
+      try enclave.syncReminders({ action: "remove", id: reminderId })
+      if (isActive) {
+        try enclave.syncCalendar({ action: "deleteReminder", data: { reason: trimmed } })
+        try calendar.send({ type: "deleteReminder", reason: trimmed }, by)
+      }
+      try sync(() =>
+        calendarMetaStore.update((prev) => ({
+          ...prev,
+          activeReminderId: prev.activeReminderId === reminderId ? "" : prev.activeReminderId,
+          reminders: prev.reminders.filter((item) => item.id !== reminderId),
+          extraEvents: prev.extraEvents.filter((item) => item.id !== reminderId),
+        })),
+      )
+    },
+  }
+}
+
+function makeScheduleMutationActions(
+  sessionSvc: CompanionSession.Shape,
+  calendar: SharedCalendarMachine.Shape,
+  rides: RidesMachine.Shape,
+  uiMetaStore: ReactiveStore<CompanionUiMetaState>,
+  calendarMetaStore: ReactiveStore<CompanionCalendarMeta>,
+  enclave: EnclaveClient.Shape,
+) {
+  return {
+    effect editAppointment(input: EditAppointmentInput) {
+      const by = try actorFor(sessionSvc, "calendar", EDITOR_ROLES)
+      const title = input.title.trim()
+      const place = input.place.trim()
+      const current = try calendar.get()
+      try ensureAllowed(
+        canEditAppointment(current, title, place, input.way, by),
+        "Enter a title to update this appointment.",
+      )
+      const eventDate = input.date?.trim()
+      const eventTime = input.time?.trim()
+      try enclave.syncCalendar({
+        action: "editAppointment",
+        data: {
+          title,
+          place,
+          way: input.way,
+          ...(eventDate !== undefined ? { date: eventDate } : {}),
+          ...(eventTime !== undefined ? { time: eventTime } : {}),
+          ...(input.whenMin !== undefined ? { whenMin: input.whenMin } : {}),
+        },
+      })
+      try calendar.send({ type: "editAppointment", title, place, way: input.way }, by)
+      try sync(() => {
+        if (input.whenMin !== undefined) {
+          uiMetaStore.update((meta) => ({ ...meta, calendarEventWhenMin: input.whenMin }))
+        }
+        calendarMetaStore.update((meta) => ({
+          ...meta,
+          ...(eventDate !== undefined ? { activeDate: eventDate } : {}),
+          ...(eventTime !== undefined ? { activeTime: eventTime } : {}),
+        }))
+      })
+    },
+    effect editExtraCalendarEvent(input: EditExtraEventInput) {
+      try actorFor(sessionSvc, "calendar", EDITOR_ROLES)
+      const title = input.title.trim()
+      try ensureAllowed(title !== "", "Enter a title for this appointment.")
+      const place = input.place.trim()
+      const date = input.date?.trim()
+      const time = input.time?.trim()
+      try enclave.syncCalendar({
+        action: "editAdditionalEvent",
+        data: { id: input.eventId, title, place, ...(date !== undefined ? { date } : {}), ...(time !== undefined ? { time } : {}) },
+      })
+      try sync(() =>
+        calendarMetaStore.update((meta) => ({
+          ...meta,
+          extraEvents: meta.extraEvents.map((item) =>
+            item.id === input.eventId
+              ? {
+                  ...item,
+                  title,
+                  place,
+                  date: date ?? item.date,
+                  time: time ?? item.time,
+                }
+              : item,
+          ),
+        })),
+      )
     },
     effect removeExtraCalendarEvent(eventId: string) {
       try actorFor(sessionSvc, "calendar", EDITOR_ROLES)
@@ -186,13 +693,27 @@ export function makeCalendarActions(
     effect deleteCalendarEvent(reason: string) {
       const by = try actorFor(sessionSvc, "calendar", EDITOR_ROLES)
       const trimmed = reason.trim()
+      const current = try calendar.get()
       try ensureAllowed(
-        canDeleteSharedEvent(try calendar.get(), trimmed, by),
+        canDeleteSharedEvent(current, trimmed, by),
         "Add a reason before removing someone else's event.",
       )
       try enclave.syncCalendar({ action: "deleteSharedEvent", data: { reason: trimmed } })
       const proven = try calendar.send({ type: "deleteSharedEvent", reason: trimmed }, by)
-      try sync(() => uiMetaStore.update((meta) => ({ ...meta, calendarEventWhenMin: undefined })))
+      const meta = try sync(() => calendarMetaStore.get())
+      if (current.kind === "Reminder" && meta.activeReminderId !== "") {
+        enclave.syncReminders({ action: "remove", id: meta.activeReminderId }) catch effect () => undefined
+      }
+      try sync(() => {
+        uiMetaStore.update((ui) => ({ ...ui, calendarEventWhenMin: undefined }))
+        if (current.kind === "Reminder" && meta.activeReminderId !== "") {
+          calendarMetaStore.update((prev) => ({
+            ...prev,
+            activeReminderId: "",
+            reminders: prev.reminders.filter((item) => item.id !== meta.activeReminderId),
+          }))
+        }
+      })
       try recordSharedCalendarReceipt("delete-calendar-event", proven)
     },
     effect connectExternalCalendar(provider: ExternalProvider, direction: SyncDirection) {

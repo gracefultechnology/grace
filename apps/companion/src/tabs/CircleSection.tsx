@@ -1,4 +1,4 @@
-// spec/shared/careCircle.md, "Story: Invite and verify members of the senior's care circle"; spec/shared/careCircle.md, "Story: Choose who can call me and see my screen"; spec/companion/todayDigest.md, "The care plan reads Independent, Together or Managed, each with its one-line meaning, only on her page"
+// spec/shared/careCircle.md, "Story: Invite and verify members of the senior's care circle"; spec/shared/careCircle.md, "Story: Choose who can call me, view my screen, and control my screen independently"; spec/companion/todayDigest.md, "The care plan reads Independent, Together or Managed, each with its one-line meaning, only on her page"
 import {
   Alert,
   Button,
@@ -10,6 +10,7 @@ import {
   Label,
   SegmentedControl,
   SignalBadge,
+  Switch,
   type SegmentedOption,
 } from "@repo/ui";
 import { Exit } from "effect";
@@ -27,11 +28,11 @@ import {
   canOfferSeniorPhoto,
   canRequestManagedPlan,
   canRevokeMember,
-  canSetAccess,
+  canSetScreenControl,
+  canSetScreenView,
   personOf,
   roleOf,
   statusOf,
-  type Access,
   type ActorRole,
   type CareCircle,
 } from "../../gen/shared__careCircle.ts";
@@ -41,6 +42,7 @@ import {
   useCareCircleSelector,
   useSession,
   useTodayDigestSelector,
+  useVideoCallingEnabled,
 } from "../useCompanion.ts";
 
 const selectCircle = (circle: CareCircle) => circle;
@@ -58,22 +60,35 @@ const INVITE_ROLE_OPTIONS: SegmentedOption[] = [
   { value: "CareHelper", label: "Helper" },
 ];
 
-const ACCESS_OPTIONS: SegmentedOption[] = [
-  { value: "CallOnly", label: "Call only" },
-  { value: "SeeScreen", label: "See screen" },
-  { value: "HelpOnScreen", label: "Help on screen" },
-];
-
-function companionAccessWords(access: Access, nameForHer: string): string {
+function screenPermissionWords(canView: boolean, canControl: boolean, nameForHer: string): string {
   const possessive = nameForHer === "her" ? "her" : `${nameForHer}'s`;
-  switch (access) {
-    case "CallOnly":
-      return `Can call ${nameForHer}`;
-    case "SeeScreen":
-      return `Can see ${possessive} screen`;
-    case "HelpOnScreen":
-      return `Can help on ${possessive} screen (after Face ID)`;
-  }
+  if (canView && canControl) return `Can see and control ${possessive} screen`;
+  if (canView) return `Can see ${possessive} screen`;
+  if (canControl) return `Can control ${possessive} screen`;
+  return `Can't see ${possessive} screen`;
+}
+
+function ScreenPermissionSwitch({
+  id,
+  label,
+  checked,
+  enabled,
+  onChange,
+}: {
+  readonly id: string;
+  readonly label: string;
+  readonly checked: boolean;
+  readonly enabled: boolean;
+  readonly onChange: (next: boolean) => void;
+}) {
+  return (
+    <div className="flex min-h-11 items-center justify-between gap-3">
+      <Label htmlFor={id} className="text-detail font-semibold text-foreground">
+        {label}
+      </Label>
+      <Switch id={id} size="md" checked={checked} disabled={!enabled} onCheckedChange={onChange} />
+    </div>
+  );
 }
 function statusBadgeTone(status: string): "ok" | "info" | "neutral" {
   if (status === "ActiveMember") return "ok";
@@ -253,6 +268,7 @@ export function CircleSection({ seniorLabel }: { readonly seniorLabel: string })
   const session = useSession();
   const circle = useCareCircleSelector(selectCircle);
   const today = useTodayDigestSelector(selectToday);
+  const videoCallingEnabled = useVideoCallingEnabled();
   const { error, busy, run } = useActionFeedback();
   const [inviteOpen, setInviteOpen] = useState(false);
   const [inviteName, setInviteName] = useState("");
@@ -423,24 +439,28 @@ export function CircleSection({ seniorLabel }: { readonly seniorLabel: string })
                 {role !== "SeniorOwner" ? (
                   <div className="flex flex-col gap-2 text-detail text-muted-foreground">
                     <span>
-                      {companionAccessWords(person.access, nameForHer)}
+                      {screenPermissionWords(person.canViewScreen, videoCallingEnabled && person.canControlScreen, nameForHer)}
                       {!canEditAccess ? " · she sets this" : ""}
                     </span>
-                    <span>Benefits: {person.benefitsAccess ? "Can manage" : "Not granted"}</span>
                     {canEditAccess && primary !== undefined && status !== "RevokedMember" && role !== "ConciergeAgent" ? (
-                      <SegmentedControl
-                        aria-label={`Screen access for ${displayName}`}
-                        size="sm"
-                        value={person.access}
-                        onValueChange={(next) => {
-                          if (next !== "CallOnly" && next !== "SeeScreen" && next !== "HelpOnScreen") return;
-                          const level: Access = next;
-                          if (canSetAccess(circle, memberId, level, primary)) {
-                            void run((shell) => shell.setMemberAccess(memberId, level));
-                          }
-                        }}
-                        options={ACCESS_OPTIONS}
-                      />
+                      <div className="flex flex-col gap-1" role="group" aria-label={`Screen permissions for ${displayName}`}>
+                        <ScreenPermissionSwitch
+                          id={`screen-view-${memberId}`}
+                          label="Can see screen"
+                          checked={person.canViewScreen}
+                          enabled={!busy && canSetScreenView(circle, memberId, !person.canViewScreen, primary)}
+                          onChange={(next) => void run((shell) => shell.setMemberScreenView(memberId, next))}
+                        />
+                        {videoCallingEnabled ? (
+                          <ScreenPermissionSwitch
+                            id={`screen-control-${memberId}`}
+                            label="Can control screen"
+                            checked={person.canControlScreen}
+                            enabled={!busy && canSetScreenControl(circle, memberId, !person.canControlScreen, primary)}
+                            onChange={(next) => void run((shell) => shell.setMemberScreenControl(memberId, next))}
+                          />
+                        ) : null}
+                      </div>
                     ) : null}
                   </div>
                 ) : null}

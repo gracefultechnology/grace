@@ -31,7 +31,6 @@ import {
   useRidesSelector,
   useServicesSelector,
   useSession,
-  useUiMetaState,
 } from "../useCompanion.ts";
 
 const selectRides = (rides: Rides) => rides;
@@ -429,7 +428,6 @@ export function ServicesSettingsSection({ seniorLabel }: { readonly seniorLabel:
   const deliveries = useDeliveriesSelector(selectDeliveries);
   const services = useServicesSelector(selectServices);
   const circle = useCareCircleSelector(selectCircle);
-  const uiMeta = useUiMetaState();
   const billState = useBillCoSignState();
   const { error, busy, run } = useActionFeedback();
 
@@ -437,7 +435,6 @@ export function ServicesSettingsSection({ seniorLabel }: { readonly seniorLabel:
   const editor = roleIn(session, "services", EDITOR_ROLES);
   const me = session.kind === "Connected" ? personOf(circle, resolveMemberId(session, circle)) : undefined;
   const caregiverName = me?.name || "you";
-  const benefitsAccess = (me?.benefitsAccess ?? false) || uiMeta.benefitsConnected;
   const nameForHer = seniorLabel || "Her";
 
   const serviceRows: readonly { readonly key: HerService; readonly label: string }[] = [
@@ -445,7 +442,6 @@ export function ServicesSettingsSection({ seniorLabel }: { readonly seniorLabel:
     { key: "StoresAndPharmacy", label: "Stores and pharmacy" },
     { key: "UsualGroceries", label: "Usual groceries" },
     { key: "HomeServicesRow", label: `Services (People ${caregiverName} trusts)` },
-    { key: "BenefitsAccess", label: "Benefits access" },
   ];
 
   return (
@@ -460,7 +456,7 @@ export function ServicesSettingsSection({ seniorLabel }: { readonly seniorLabel:
 
         <ul className="m-0 flex list-none flex-col gap-2 p-0">
           {serviceRows.map((row) => {
-            const connected = serviceConnected(row.key, rides, deliveries, services, benefitsAccess);
+            const connected = serviceConnected(row.key, rides, deliveries, services);
             return (
               <li
                 key={row.key}

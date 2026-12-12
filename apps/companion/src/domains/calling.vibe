@@ -10,6 +10,7 @@ import {
 } from "../../gen/companion.effect.vibe"
 import { vaultAuthenticateBiometric } from "../../gen/companion__vaultManager.effect.vibe"
 import {
+  canAnswerCall,
   canAskScreen,
   canAskToJoin,
   canCancelCall,
@@ -18,28 +19,40 @@ import {
   canGiveBackControl,
   canInvitePerson,
   canLeaveCall,
+  canPlaceCall,
   canRingAnyway,
   canRingFromPhone,
   canSendScreenMsg,
+  canSeniorTouch,
   canSetCamera,
   canSetMic,
   canSfuJoined,
+  canShowScreen,
+  canStartSharing,
   canStopSeeing,
+  canStopSharing,
   canTakeControl,
+  canTickRing,
+  canTickShare,
   canWithdrawAsk,
+  ringTimeoutSec,
+  seniorId,
   Schemas as CallingSchemas,
+  type Call,
   type Machine as CallingMachine,
   type ScreenMsgKind,
   type ScreenTarget,
 } from "../../gen/shared__calling.effect.vibe"
 import type { Machine as CareCircleMachine } from "../../gen/shared__careCircle.effect.vibe"
-import { callServerAckSender, phoneCallDeviceSender } from "../actors.auth.vibe"
+import { callServerAckSender, phoneCallDeviceSender, tabletRelayAckSender } from "../actors.auth.vibe"
 import {
   ALL_CAREGIVER_ROLES,
   newId,
   resolveCallerId,
   type CompanionCallMediaState,
+  type LiveKitConnection,
 } from "../companionTypes.ts"
+import { publishScreenControl, syncCallMedia } from "../livekitMedia.ts"
 import { ActionRefused, actorFor, ensureAllowed, type CompanionSession } from "./session.vibe"
 import type { ReactiveStore } from "./reactiveStore.ts"
 import type { CompanionNativeBridge } from "../nativePlugins.ts"
@@ -57,6 +70,140 @@ interface SendScreenCommandInput {
   readonly viewportEpoch?: number
   readonly x?: number
   readonly y?: number
+  readonly dx?: number
+  readonly dy?: number
+  readonly text?: string
+}
+
+function isCallActive(call: Call): boolean {
+  return call.phase === "Ringing" || call.phase === "Live"
+}
+
+function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
+  return typeof value === "object" && value !== null && !Array.isArray(value)
+}
+
+function textOf(value: unknown): string {
+  return typeof value === "string" ? value : ""
+}
+
+function idsOf(value: unknown): readonly string[] {
+  return Array.isArray(value) ? value.filter((entry): entry is string => typeof entry === "string" && entry !== "") : []
+}
+
+function sameGrant(a: LiveKitConnection | null, b: LiveKitConnection): boolean {
+  return a !== null && a.url === b.url && a.roomName === b.roomName && a.token === b.token
+}
+
+effect function mirrorRemoteCalling(calling: CallingMachine.Shape, remote: unknown) {
+  const server = callServerAckSender({ verifiedByEnclave: true })
+  const tablet = tabletRelayAckSender({ verifiedByEnclave: true })
+  if (!isRecord(remote) || server === undefined || tablet === undefined) return
+  const remotePhase = textOf(remote.phase)
+  if (remotePhase === "Ringing" && textOf(remote.caller) === seniorId) {
+    const callee = textOf(remote.withWhom)
+    if (callee !== "" && canPlaceCall(try calling.get(), callee, tablet)) {
+      const privateContext = Schema.decodeUnknownSync(CallingSchemas.SecretCallContext)("")
+      calling.send(
+        { type: "placeCall", callee, wantsScreen: remote.wantsScreen === true, privateContext },
+        tablet,
+      ) catch effect () => undefined
+    }
+  }
+  if (remote.seniorAnswered === true && canAnswerCall(try calling.get(), tablet)) {
+    calling.send({ type: "answerCall" }, tablet) catch effect () => undefined
+  }
+  for (const who of idsOf(remote.joined)) {
+    if (canSfuJoined(try calling.get(), who, server)) {
+      calling.send({ type: "sfuJoined", who }, server) catch effect () => undefined
+    }
+  }
+  if (remotePhase === "Ended" || remotePhase === "NoCall") {
+    const local = try calling.get()
+    if (local.phase === "Ringing" && textOf(remote.endReason) === "Missed" && canTickRing(local, ringTimeoutSec, server)) {
+      calling.send({ type: "tickRing", elapsedSec: ringTimeoutSec }, server) catch effect () => undefined
+    } else if (canDeclineCall(local, seniorId, tablet)) {
+      calling.send({ type: "declineCall", who: seniorId }, tablet) catch effect () => undefined
+    } else if (canLeaveCall(local, seniorId, tablet)) {
+      calling.send({ type: "leaveCall", who: seniorId }, tablet) catch effect () => undefined
+    } else if (canTickRing(local, ringTimeoutSec, server)) {
+      calling.send({ type: "tickRing", elapsedSec: ringTimeoutSec }, server) catch effect () => undefined
+    }
+    return
+  }
+  const remoteShare = textOf(remote.sharePhase)
+  const beforeShare = try calling.get()
+  if (remoteShare === "Sharing" && beforeShare.sharePhase === "ShareCountdown") {
+    const elapsedSec = Math.max(1, beforeShare.countdownLeft)
+    if (canTickShare(beforeShare, elapsedSec, tablet)) {
+      calling.send({ type: "tickShare", elapsedSec }, tablet) catch effect () => undefined
+    }
+  } else if (remoteShare === "Sharing" && beforeShare.sharePhase !== "Sharing") {
+    const viewerIds = idsOf(remote.viewers).filter((who) => beforeShare.joined.includes(who))
+    if (canStartSharing(beforeShare, viewerIds, tablet)) {
+      calling.send({ type: "startSharing", viewerIds }, tablet) catch effect () => undefined
+    }
+  } else if (remoteShare === "NotSharing" && canStopSharing(beforeShare, tablet)) {
+    calling.send({ type: "stopSharing" }, tablet) catch effect () => undefined
+  }
+  const kind = Schema.decodeUnknownOption(CallingSchemas.ScreenKind)(remote.screen)
+  if (Option.isSome(kind) && canShowScreen(try calling.get(), kind.value, tablet)) {
+    calling.send({ type: "showScreen", kind: kind.value }, tablet) catch effect () => undefined
+  }
+  const afterScreen = try calling.get()
+  if (textOf(remote.controller) === seniorId && afterScreen.controller !== seniorId && canSeniorTouch(afterScreen, tablet)) {
+    calling.send({ type: "seniorTouch" }, tablet) catch effect () => undefined
+  }
+}
+
+effect function reconcileCallMedia(
+  sessionSvc: CompanionSession.Shape,
+  calling: CallingMachine.Shape,
+  circle: CareCircleMachine.Shape,
+  callMediaStore: ReactiveStore<CompanionCallMediaState>,
+) {
+  const call = try calling.get()
+  const session = try sessionSvc.get()
+  const me = resolveCallerId(session, try circle.get())
+  const grant = try sync(() => callMediaStore.get().livekit)
+  const wanted = session.kind === "Connected" && call.videoCallingEnabled && isCallActive(call) ? grant : null
+  try sync(() => syncCallMedia(wanted, !call.micOff.includes(me), !call.camOff.includes(me)))
+}
+
+effect function pollCallingOnce(
+  calling: CallingMachine.Shape,
+  callMediaStore: ReactiveStore<CompanionCallMediaState>,
+  enclave: EnclaveClient.Shape,
+) {
+  const current = try calling.get()
+  if (!current.videoCallingEnabled || !isCallActive(current)) return
+  const snap = try enclave.fetchCalling()
+  if (snap.livekit !== undefined) {
+    const lk = snap.livekit
+    try sync(() => callMediaStore.update((prev) => (sameGrant(prev.livekit, lk) ? prev : { ...prev, livekit: lk })))
+  }
+  try mirrorRemoteCalling(calling, snap.state)
+}
+
+export effect function pollCallingWhileActive(
+  sessionSvc: CompanionSession.Shape,
+  calling: CallingMachine.Shape,
+  circle: CareCircleMachine.Shape,
+  callMediaStore: ReactiveStore<CompanionCallMediaState>,
+  enclave: EnclaveClient.Shape,
+  pollIntervalMs = 2000,
+) {
+  try Effect.addFinalizer(() => sync(() => syncCallMedia(null, false, false)))
+  try fork.scoped Stream.runForEach(calling.changes, () =>
+    Effect.ignore(reconcileCallMedia(sessionSvc, calling, circle, callMediaStore)),
+  )
+  try fork.scoped Effect.repeat(
+    Effect.ignore(effect {
+      try Effect.ignore(pollCallingOnce(calling, callMediaStore, enclave))
+      try reconcileCallMedia(sessionSvc, calling, circle, callMediaStore)
+    }),
+    Schedule.spaced(Duration.millis(pollIntervalMs)),
+  )
 }
 
 export function makeCallingActions(
@@ -100,6 +247,7 @@ export function makeCallingActions(
         try sync(() => callMediaStore.update((prev) => ({ ...prev, livekit: lk })))
       }
       try calling.send({ type: "ringFromPhone", who: me, wantsScreen, privateContext }, device)
+      try reconcileCallMedia(sessionSvc, calling, circle, callMediaStore)
     },
     effect answerIncomingCall() {
       const { me } = try requirePhoneCaller()
@@ -137,6 +285,7 @@ export function makeCallingActions(
           try calling.send({ type: "sfuJoined", who: me }, server)
         }
       }
+      try reconcileCallMedia(sessionSvc, calling, circle, callMediaStore)
     },
     effect cancelOutgoingCall() {
       const { me, device } = try requirePhoneCaller()
@@ -148,6 +297,7 @@ export function makeCallingActions(
       try enclave.syncCalling({ event: { type: "cancelCall", who: me } })
       try calling.send({ type: "cancelCall", who: me }, device)
       try sync(() => callMediaStore.update((prev) => ({ ...prev, livekit: null })))
+      try reconcileCallMedia(sessionSvc, calling, circle, callMediaStore)
     },
     effect declineIncomingCall() {
       const { me, device } = try requirePhoneCaller()
@@ -157,6 +307,7 @@ export function makeCallingActions(
       try enclave.syncCalling({ event: { type: "declineCall", who: me } })
       try calling.send({ type: "declineCall", who: me }, device)
       try sync(() => callMediaStore.update((prev) => ({ ...prev, livekit: null })))
+      try reconcileCallMedia(sessionSvc, calling, circle, callMediaStore)
     },
     effect leaveOrEndCall() {
       const { me, device } = try requirePhoneCaller()
@@ -168,6 +319,7 @@ export function makeCallingActions(
       try enclave.syncCalling({ event: { type: "leaveCall", who: me } })
       try calling.send({ type: "leaveCall", who: me }, device)
       try sync(() => callMediaStore.update((prev) => ({ ...prev, livekit: null })))
+      try reconcileCallMedia(sessionSvc, calling, circle, callMediaStore)
     },
     effect setCallMic(on: boolean) {
       const { me, device } = try requirePhoneCaller()
@@ -177,6 +329,7 @@ export function makeCallingActions(
       try invokeNativeCall(graceCallSetMic, () => bridge.call.setMic({ callId, on }))
       try enclave.syncCalling({ event: { type: "setMic", who: me, on } })
       try calling.send({ type: "setMic", who: me, on }, device)
+      try reconcileCallMedia(sessionSvc, calling, circle, callMediaStore)
     },
     effect setCallCamera(on: boolean) {
       const { me, device } = try requirePhoneCaller()
@@ -186,6 +339,7 @@ export function makeCallingActions(
       try invokeNativeCall(graceCallSetCamera, () => bridge.call.setCamera({ callId, on }))
       try enclave.syncCalling({ event: { type: "setCamera", who: me, on } })
       try calling.send({ type: "setCamera", who: me, on }, device)
+      try reconcileCallMedia(sessionSvc, calling, circle, callMediaStore)
     },
     effect ringAnyway() {
       const { me, device } = try requirePhoneCaller()
@@ -262,14 +416,28 @@ export function makeCallingActions(
       if (coords !== undefined) {
         try sync(() => callMediaStore.update((prev) => ({ ...prev, lastCoords: coords })))
       }
-      try enclave.syncCalling({
-        event: {
-          type: "sendScreenMsg",
+      const published = tryPromise(() =>
+        publishScreenControl({
+          type: "screenMsg",
           who: me,
           msg,
-          ...(coords !== undefined ? { coords } : {}),
-        },
-      })
+          x: coords?.x ?? 50,
+          y: coords?.y ?? 50,
+          ...(input.dx !== undefined ? { dx: input.dx } : {}),
+          ...(input.dy !== undefined ? { dy: input.dy } : {}),
+          ...(input.text !== undefined ? { text: input.text } : {}),
+        }),
+      ) catch effect () => false
+      if (!published) {
+        try enclave.syncCalling({
+          event: {
+            type: "sendScreenMsg",
+            who: me,
+            msg,
+            ...(coords !== undefined ? { coords } : {}),
+          },
+        })
+      }
       const step = try calling.send({ type: "sendScreenMsg", who: me, msg }, device)
       return step.state.lastCommandStatus
     },

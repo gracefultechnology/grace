@@ -1,11 +1,14 @@
 // spec/companion/vaultManager.md, "Story: Choose who sees each of Margaret's documents and whether Grace may use it"
-import { Alert, Checkbox, SignalBadge } from "@repo/ui";
+import { Alert, Button, Checkbox, Input, Label, SignalBadge } from "@repo/ui";
+import { Exit } from "effect";
+import { Upload, X } from "lucide-react";
+import { useState } from "react";
 import {
   canSetDocumentSwitches,
   type CompanionVaultManager,
   type DocumentShare,
 } from "../../gen/companion__vaultManager.ts";
-import { PRIMARY_ROLES, areaConnected, formatDocumentTitle, roleIn } from "../companionTypes.ts";
+import { EDITOR_ROLES, PRIMARY_ROLES, areaConnected, formatDocumentTitle, roleIn } from "../companionTypes.ts";
 import { useActionFeedback, useSession, useVaultManagerSelector } from "../useCompanion.ts";
 
 const selectVault = (vault: CompanionVaultManager) => vault;
@@ -88,12 +91,61 @@ function DocumentRow({
 export function DocumentsSection({ seniorLabel }: { readonly seniorLabel: string }) {
   const session = useSession();
   const vault = useVaultManagerSelector(selectVault);
+  const { error, busy, run } = useActionFeedback();
+  const [uploading, setUploading] = useState(false);
+  const [docTitle, setDocTitle] = useState("");
 
   if (!areaConnected(session, "documents")) return null;
+  const canUpload = roleIn(session, "documents", EDITOR_ROLES) !== undefined;
 
   return (
     <section aria-label="Documents" className="flex flex-col gap-3">
-      <h3 className="m-0 text-control font-bold text-foreground">Documents</h3>
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <h3 className="m-0 text-control font-bold text-foreground">Documents</h3>
+        {canUpload ? (
+          <Button
+            variant="outline"
+            size="sm"
+            className="min-h-11 rounded-full"
+            onClick={() => setUploading((open) => !open)}
+          >
+            {uploading ? <X aria-hidden size={15} /> : <Upload aria-hidden size={15} />}
+            {uploading ? "Close" : "Upload document"}
+          </Button>
+        ) : null}
+      </div>
+      {error ? <Alert variant="caution">{error}</Alert> : null}
+      {uploading && canUpload ? (
+        <div className="flex flex-wrap items-end gap-2 rounded-tile border border-border bg-surface-subtle p-3.5">
+          <div className="flex flex-1 flex-col gap-1">
+            <Label htmlFor="upload-doc-title">Document name</Label>
+            <Input
+              id="upload-doc-title"
+              placeholder="Insurance Card"
+              value={docTitle}
+              onChange={(event) => setDocTitle(event.currentTarget.value)}
+              className="h-12 text-detail"
+            />
+          </div>
+          <Button
+            variant="prominent"
+            size="md"
+            loading={busy}
+            disabled={busy || docTitle.trim() === ""}
+            className="min-h-12 rounded-full font-bold"
+            onClick={() => {
+              void run((shell) => shell.uploadDocument({ title: docTitle.trim() })).then((exit) => {
+                if (Exit.isSuccess(exit)) {
+                  setDocTitle("");
+                  setUploading(false);
+                }
+              });
+            }}
+          >
+            Upload
+          </Button>
+        </div>
+      ) : null}
       {vault.docs.length === 0 ? (
         <p className="m-0 text-detail text-muted-foreground">{seniorLabel} hasn&rsquo;t shared any documents yet.</p>
       ) : (

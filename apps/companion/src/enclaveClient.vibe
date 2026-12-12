@@ -18,13 +18,11 @@ import {
   NOT_CONNECTED,
   type CaregiverRole,
   type CompanionAuditRecord,
-  type CompanionBenefitsState,
   type LiveKitConnection,
 } from "./companionTypes.ts"
 import { parseEnclaveSessionToken, withEnclaveSessionBearer } from "./enclave.egress.vibe"
 import {
   CallingResponseSchema,
-  CloudBenefitsResponseSchema,
   CloudInviteLookupSchema,
   CompanionSyncResponseSchema,
   EnclaveAuditChainBody,
@@ -89,8 +87,6 @@ export interface EnclaveMediaReceipt {
   readonly revision?: number
 }
 
-export type EnclaveBenefitsSummary = CompanionBenefitsState
-
 export interface EnclaveCircleSnapshot {
   readonly householdId: string
   readonly carePlan: string
@@ -139,10 +135,13 @@ export interface EnclaveCircleActionPayload {
   readonly targetPlan?: CarePlanMode
   readonly level?: string
   readonly on?: boolean
+  readonly allowed?: boolean
   readonly hash?: string
   readonly word?: string
   readonly concern?: string
   readonly number?: number
+  readonly section?: string
+  readonly data?: Readonly<Record<string, unknown>>
 }
 
 export interface EnclaveCompanionSyncPayload {
@@ -183,11 +182,42 @@ export interface EnclaveCalendarActionPayload {
   readonly expectedRevision?: number
 }
 
+export interface EnclaveReminderItem {
+  readonly id: string
+  readonly title: string
+  readonly timeIso: string
+  readonly recurrence?: "Daily" | "OnDays" | "Once"
+  readonly days?: readonly string[]
+  readonly notes?: string
+  readonly photoRef?: string
+  readonly tellFamily?: boolean
+  readonly done?: boolean
+  readonly outcome?: "Done" | "Skipped" | "Snoozed" | "Upcoming"
+  readonly snoozes?: number
+  readonly snoozedUntilIso?: string
+}
+
+export type EnclaveReminderActionPayload =
+  | { readonly action: "upsert"; readonly reminder: EnclaveReminderItem }
+  | { readonly action: "complete"; readonly id: string }
+  | { readonly action: "skip"; readonly id: string }
+  | { readonly action: "snooze"; readonly id: string; readonly snoozedUntilIso: string }
+  | { readonly action: "remove"; readonly id: string }
+
 export type EnclaveDocumentSwitchPayload =
   | {
       readonly docId: string
       readonly familyCanSee: boolean
       readonly graceCanUse: boolean
+      readonly highSensitivity?: boolean
+    }
+  | {
+      readonly action: "ingest"
+      readonly documentId: string
+      readonly docCategory: string
+      readonly visibilityScope: "SeniorAndCaregiver" | "CaregiverOnly"
+      readonly ciphertextHex: string
+      readonly scanText?: string
       readonly highSensitivity?: boolean
     }
   | {
@@ -298,9 +328,6 @@ export type EnclaveBillPayActionPayload =
     }
   | { readonly action: "caregiverCoSignBill" | "haltBillPayment" | "dispatchPayment" }
 
-export type EnclaveBenefitsActionPayload =
-  | { readonly action: "openAgencySite" | "recordTap" | "withdrawCase"; readonly caseId: string }
-
 export type EnclaveMedicationsActionPayload =
   | {
       readonly action: "requestPharmacyRefill"
@@ -364,12 +391,12 @@ export service EnclaveClient {
   fetchDigest(): EnclaveDigestSnapshot!EnclaveRequestError
   fetchCalendar(): EnclaveCalendarSnapshot!EnclaveRequestError
   syncCalendar(payload: EnclaveCalendarActionPayload | EnclaveCompanionSyncPayload): void!EnclaveRequestError
+  fetchReminders(): readonly EnclaveReminderItem[]!EnclaveRequestError
+  syncReminders(payload: EnclaveReminderActionPayload): void!EnclaveRequestError
   fetchCalling(): EnclaveCallingSnapshot!EnclaveRequestError
   syncCalling(payload: EnclaveCallingActionPayload): EnclaveCallingSnapshot!EnclaveRequestError
   fetchDocuments(): readonly EnclaveDocumentSnapshotItem[]!EnclaveRequestError
   syncDocumentSwitches(payload: EnclaveDocumentSwitchPayload): void!EnclaveRequestError
-  fetchBenefits(): EnclaveBenefitsSummary!EnclaveRequestError
-  syncBenefits(payload: EnclaveBenefitsActionPayload): void!EnclaveRequestError
   syncNotifications(payload: EnclaveNotificationActionPayload | EnclaveCompanionSyncPayload): void!EnclaveRequestError
   registerPushToken(payload: EnclavePushTokenPayload): void!EnclaveRequestError
   syncMedia(payload: EnclaveMediaActionPayload): EnclaveMediaReceipt!EnclaveRequestError
@@ -433,9 +460,9 @@ const ROUTE_PATHS = {
   pushToken: "/api/product/enclave/companion/push-token",
   digest: "/api/product/enclave/companion/digest",
   calendar: "/api/product/enclave/companion/calendar",
+  reminders: "/api/product/enclave/reminders",
   calling: "/api/product/enclave/calling",
   documents: "/api/product/enclave/documents",
-  benefits: "/api/product/enclave/benefits",
   notifications: "/api/product/enclave/companion/notifications",
   media: "/api/product/enclave/companion/media",
   rides: "/api/product/enclave/concierge/rides",
@@ -462,12 +489,12 @@ export const COMPANION_ENCLAVE_ENDPOINTS = [
   { method: "GET", path: ROUTE_PATHS.digest },
   { method: "GET", path: ROUTE_PATHS.calendar },
   { method: "POST", path: ROUTE_PATHS.calendar },
+  { method: "GET", path: ROUTE_PATHS.reminders },
+  { method: "POST", path: ROUTE_PATHS.reminders },
   { method: "GET", path: ROUTE_PATHS.calling },
   { method: "POST", path: ROUTE_PATHS.calling },
   { method: "GET", path: ROUTE_PATHS.documents },
   { method: "POST", path: ROUTE_PATHS.documents },
-  { method: "GET", path: ROUTE_PATHS.benefits },
-  { method: "POST", path: ROUTE_PATHS.benefits },
   { method: "POST", path: ROUTE_PATHS.notifications },
   { method: "POST", path: ROUTE_PATHS.media },
   { method: "POST", path: ROUTE_PATHS.rides },
@@ -498,12 +525,12 @@ function refusingShape(reason: string): EnclaveClient.Shape {
     fetchDigest: () => reject(ROUTE_PATHS.digest),
     fetchCalendar: () => reject(ROUTE_PATHS.calendar),
     syncCalendar: () => reject(ROUTE_PATHS.calendar),
+    fetchReminders: () => reject(ROUTE_PATHS.reminders),
+    syncReminders: () => reject(ROUTE_PATHS.reminders),
     fetchCalling: () => reject(ROUTE_PATHS.calling),
     syncCalling: () => reject(ROUTE_PATHS.calling),
     fetchDocuments: () => reject(ROUTE_PATHS.documents),
     syncDocumentSwitches: () => reject(ROUTE_PATHS.documents),
-    fetchBenefits: () => reject(ROUTE_PATHS.benefits),
-    syncBenefits: () => reject(ROUTE_PATHS.benefits),
     syncNotifications: () => reject(ROUTE_PATHS.notifications),
     registerPushToken: () => reject(ROUTE_PATHS.pushToken),
     syncMedia: () => reject(ROUTE_PATHS.media),
@@ -546,47 +573,44 @@ function parseCaregiverRole(raw: string | undefined): CaregiverRole | undefined 
   return undefined
 }
 
-function decodeBenefitsSnapshot(raw: unknown): EnclaveBenefitsSummary | undefined {
-  const cloud = Schema.decodeUnknownOption(CloudBenefitsResponseSchema)(raw)
-  if (Option.isNone(cloud)) {
-    const rec = asRecord(raw)
-    if (typeof rec.connected === "boolean" && typeof rec.activeCases === "number") {
-      return {
-        connected: rec.connected,
-        activeCases: rec.activeCases,
-        eligibleCount: typeof rec.eligibleCount === "number" ? rec.eligibleCount : 0,
-        nextQuestion: typeof rec.nextQuestion === "string" ? rec.nextQuestion : "",
-        programs: [],
-      }
+function decodeRemindersResponse(raw: unknown): readonly EnclaveReminderItem[] {
+  const rec = asRecord(raw)
+  const list = Array.isArray(rec.reminders) ? rec.reminders : Array.isArray(raw) ? raw : []
+  const items: EnclaveReminderItem[] = []
+  for (const entry of list) {
+    const row = asRecord(entry)
+    if (typeof row.id !== "string" || row.id.trim() === "" || typeof row.title !== "string" || row.title.trim() === "") {
+      continue
     }
-    return undefined
-  }
-  const stateRec = asRecord(cloud.value.state)
-  const cases = Array.isArray(stateRec.cases) ? stateRec.cases : []
-  const catalog = Array.isArray(stateRec.catalog) ? stateRec.catalog : []
-  const nextQ = asRecord(cloud.value.nextQuestion)
-  const nextPrompt = typeof nextQ.prompt === "string"
-    ? nextQ.prompt
-    : typeof nextQ.question === "string"
-      ? nextQ.question
-      : typeof cloud.value.nextQuestion === "string"
-        ? cloud.value.nextQuestion
-        : ""
-  const programs = cases
-    .map((entry, idx) => {
-      const rec = asRecord(entry)
-      const id = typeof rec.caseId === "string" ? rec.caseId : typeof rec.programId === "string" ? rec.programId : `case-${idx + 1}`
-      const name = typeof rec.programName === "string" ? rec.programName : typeof rec.programId === "string" ? rec.programId : "Benefit program"
-      const status = typeof rec.phase === "string" ? rec.phase : "Active"
-      return { id, name, status }
+    const timeIso = typeof row.timeIso === "string" ? row.timeIso : typeof row.time === "string" ? row.time : "09:00"
+    const recurrence = row.recurrence === "OnDays" || row.recurrence === "Once" ? row.recurrence : "Daily"
+    const days = Array.isArray(row.days)
+      ? row.days.filter((d): d is string | number => typeof d === "string" || typeof d === "number").map(String)
+      : []
+    const outcome =
+      row.outcome === "Done" || row.done === true
+        ? "Done"
+        : row.outcome === "Skipped"
+          ? "Skipped"
+          : row.outcome === "Snoozed" || (typeof row.snoozedUntilIso === "string" && row.snoozedUntilIso !== "")
+            ? "Snoozed"
+            : "Upcoming"
+    items.push({
+      id: row.id,
+      title: row.title,
+      timeIso,
+      recurrence,
+      days,
+      ...(typeof row.notes === "string" ? { notes: row.notes } : {}),
+      ...(typeof row.photoRef === "string" ? { photoRef: row.photoRef } : {}),
+      tellFamily: row.tellFamily === true,
+      done: outcome === "Done",
+      outcome,
+      snoozes: typeof row.snoozes === "number" ? row.snoozes : 0,
+      ...(typeof row.snoozedUntilIso === "string" ? { snoozedUntilIso: row.snoozedUntilIso } : {}),
     })
-  return {
-    connected: true,
-    activeCases: cases.length,
-    eligibleCount: catalog.length,
-    nextQuestion: nextPrompt,
-    programs,
   }
+  return items
 }
 
 function makeSyncBody(
@@ -801,6 +825,15 @@ function makeEnclaveCoreMethods(origin: string, transport: EnclaveTransport) {
           const body = makeSyncBody(payload as unknown as Readonly<Record<string, unknown>>)
           try postJson(ROUTE_PATHS.calendar, body)
         },
+        effect fetchReminders() {
+          const endpoint = ROUTE_PATHS.reminders
+          const response = try execute(endpoint, HttpClientRequest.get(`${origin}${endpoint}`))
+          const raw = try readJson(endpoint, response, "reminders")
+          return decodeRemindersResponse(raw)
+        },
+        effect syncReminders(payload: EnclaveReminderActionPayload) {
+          try postJson(ROUTE_PATHS.reminders, payload)
+        },
         effect fetchCalling() {
           const endpoint = ROUTE_PATHS.calling
           const response = try execute(endpoint, HttpClientRequest.get(`${origin}${endpoint}`))
@@ -862,19 +895,6 @@ function makeEnclaveServicesAndOperatorMethods(origin: string, transport: Enclav
             allowExternalCall: payload.graceCanUse,
             highSensitivity: payload.highSensitivity ?? false,
           })
-        },
-        effect fetchBenefits() {
-          const endpoint = ROUTE_PATHS.benefits
-          const response = try execute(endpoint, HttpClientRequest.get(`${origin}${endpoint}`))
-          const raw = try readJson(endpoint, response, "benefits")
-          const decoded = decodeBenefitsSnapshot(raw)
-          if (decoded === undefined) {
-            throw new EnclaveRequestError({ endpoint, status: response.status, reason: "Unexpected benefits payload" })
-          }
-          return decoded
-        },
-        effect syncBenefits(payload: EnclaveBenefitsActionPayload) {
-          try postJson(ROUTE_PATHS.benefits, payload)
         },
         effect syncNotifications(payload: EnclaveNotificationActionPayload | EnclaveCompanionSyncPayload) {
           const body = makeSyncBody(payload as unknown as Readonly<Record<string, unknown>>)

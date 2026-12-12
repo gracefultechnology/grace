@@ -14,7 +14,6 @@ import {
   type CompanionTab,
 } from "../gen/companion.effect.vibe"
 import {
-  applicationSheetOf,
   billSheetOf,
   hireSheetOf,
   orderSheetOf,
@@ -30,7 +29,6 @@ import { Schemas as NotificationSchemas } from "../gen/companion__notifications.
 import { testSender } from "../src/actors.auth.vibe"
 import {
   ActivityLogStore,
-  BenefitsMachine,
   BillCoSignStore,
   BillPayMachine,
   CallingMachine,
@@ -38,17 +36,19 @@ import {
   CompanionSession,
   CompanionShell,
   DeliveriesMachine,
+  HouseholdParityStore,
   MediaShareStore,
   NotificationsMachine,
   PairingMachine,
+  PasswordVaultStore,
   RidesMachine,
   ServicesMachine,
   SharedCalendarMachine,
   TodayDigestMachine,
-  UiMetaStore,
   VaultManagerMachine,
   companionApplication,
 } from "../src/companion.vibe"
+import { CalendarMetaStore } from "../src/domains/calendar.vibe"
 import { NOT_CONNECTED, formatLockScreenCopy } from "../src/companionTypes.ts"
 import { parseEnclaveSessionToken } from "../src/enclave.egress.vibe"
 import {
@@ -145,12 +145,21 @@ function mockEnclavePayload(method: string, url: string): unknown {
   if (url.endsWith("/companion/calendar")) {
     return { householdId: "household-1", area: "calendar", revision: 1, data: {} }
   }
-  if (url.endsWith("/benefits")) {
+  if (url.endsWith("/reminders") && method === "GET") {
     return {
       householdId: "household-1",
-      glance: "BenefitsReady",
-      nextQuestion: { prompt: "Does Margaret pay heating bills?" },
-      state: { cases: [{ caseId: "case-1", programId: "liheap", phase: "Preparing" }], catalog: [] },
+      reminders: [
+        {
+          id: "rem-synced-1",
+          title: "Water the plants",
+          timeIso: "8:00 pm",
+          recurrence: "Daily",
+          days: [],
+          tellFamily: false,
+          done: false,
+          snoozes: 0,
+        },
+      ],
     }
   }
   if (url.endsWith("/calling")) {
@@ -203,8 +212,17 @@ function respondingEnclave(fixture: EnclaveFixture, rawSessionToken = "eliza_ses
   )
 }
 
-function connected(fixture: EnclaveFixture = enclaveFixture(), bridge = permissiveNativeBridge()) {
-  return companionApplication({ bridge, session: connectedAs("PrimaryCaregiver"), enclaveLayer: respondingEnclave(fixture) })
+function connected(
+  fixture: EnclaveFixture = enclaveFixture(),
+  bridge = permissiveNativeBridge(),
+  videoCallingEnabled = false,
+) {
+  return companionApplication({
+    bridge,
+    session: connectedAs("PrimaryCaregiver"),
+    enclaveLayer: respondingEnclave(fixture),
+    videoCallingEnabled,
+  })
 }
 
 effect function refusal<A, E>(action: A!E): unknown!! {
@@ -331,7 +349,7 @@ it.effect(
       provide connected() {
         const shell = try CompanionShell
         const cal = try SharedCalendarMachine
-        try shell.createCalendarEvent({ kind: "Reminder", title: "Evening pills", place: "", graceTells: false })
+        try shell.createCalendarEvent({ kind: "Reminder", title: "Water the plants", place: "", graceTells: false })
         const reminder = try cal.get()
         try Effect.try(() => {
           assert.strictEqual(reminder.kind, "Reminder")
@@ -414,7 +432,10 @@ it.effect(
             allowExternalCall: true,
             highSensitivity: false,
           })
-          assert.deepStrictEqual(Object.keys(shell).filter((action) => /password/i.test(action)), [])
+          assert.deepStrictEqual(
+            Object.keys(shell).filter((action) => /password/i.test(action)),
+            ["openPasswords", "savePasswordItem", "deletePasswordItem"],
+          )
         })
       }
 
@@ -545,8 +566,8 @@ it.effect(
           refusal(unconfigured.changeCarePlan("Collaborative")),
           refusal(unconfigured.fetchCircle()),
           refusal(unconfigured.fetchDigest()),
-          refusal(unconfigured.fetchBenefits()),
-          refusal(unconfigured.syncBenefits({ action: "openAgencySite", caseId: "case-1" })),
+          refusal(unconfigured.fetchReminders()),
+          refusal(unconfigured.syncReminders({ action: "complete", id: "rem-1" })),
           refusal(unconfigured.lookupInvite("JOIN42")),
           refusal(unconfigured.syncRide({ action: "bookRide", id: "ride-1" })),
           refusal(unconfigured.syncDelivery({ action: "approveGroceryCart", id: "order-1", rev: 1 })),
@@ -638,7 +659,6 @@ it.effect(
         const cal = try SharedCalendarMachine
         const mediaStore = (try MediaShareStore).store
         const activityStore = (try ActivityLogStore).store
-        const uiMetaStore = (try UiMetaStore).store
 
         const beforeSession = try sessionSvc.get()
         try shell.openInvite("JOIN42")
@@ -658,7 +678,6 @@ it.effect(
         const pairedState = try pairing.get()
         const circleAfter = try circle.get()
         const todayHydrated = try today.get()
-        const uiHydrated = try sync(() => uiMetaStore.get())
 
         try shell.createCalendarEvent({ kind: "Appointment", title: "Cardiology", place: "Heart Clinic", graceTells: true })
         try shell.sendPhotoOrClip({ title: "Roses", durationSec: 20 })
@@ -672,7 +691,6 @@ it.effect(
         const afterRemoveCal = try cal.get()
         const afterRemoveMedia = try sync(() => mediaStore.get())
         const afterRemoveActivity = try sync(() => activityStore.get())
-        const afterRemoveUi = try sync(() => uiMetaStore.get())
 
         try shell.openInvite("JOIN42")
         try shell.joinCircle()
@@ -698,14 +716,12 @@ it.effect(
           assert.strictEqual(callsHerFor(circleAfter, "primary"), "Mom")
           assert.strictEqual(personOf(circleAfter, "primary").photo.tag, "PhotoRef")
           assert.strictEqual(todayHydrated.seniorName, "Margaret")
-          assert.strictEqual(uiHydrated.benefitsConnected, true)
           assert.strictEqual(afterRemoveSession.kind, "NotConnected")
           assert.strictEqual(afterRemovePairing.stage, "Unpaired")
           assert.strictEqual(afterRemoveToday.seniorName, "")
           assert.strictEqual(afterRemoveCal.phase, "NoEvent")
           assert.deepStrictEqual(afterRemoveMedia.items, [])
           assert.strictEqual(afterRemoveActivity.records, undefined)
-          assert.strictEqual(afterRemoveUi.benefitsConnected, false)
           assert.strictEqual(rePairedSession.kind, "Connected")
           assert.strictEqual(afterNudge.photoNudgeCount, 1)
           assert.strictEqual(revokedSession.kind, "NotConnected")
@@ -719,7 +735,7 @@ it.effect(
   () =>
     effect {
       const fixture = enclaveFixture()
-      provide connected(fixture) {
+      provide connected(fixture, permissiveNativeBridge(), true) {
         const shell = try CompanionShell
         const calling = try CallingMachine
 
@@ -782,7 +798,7 @@ it.effect(
 )
 
 it.effect(
-  `ServicesHub co-signs rides, deliveries, home services, BillPayMachine, BenefitsMachine applications, declines, cancels, and visit completion (spec/companion/servicesHub.md, "Story: OK what Margaret asked for from my phone, and see only what really happened"; spec/companion/servicesHub.md, "Story: See Margaret's services and my spending limits on My page"; spec/companion/sharedCalendar.md, "Story: See how Margaret gets to an appointment")`,
+  `ServicesHub co-signs rides, deliveries, home services, BillPayMachine, declines, cancels, and visit completion (spec/companion/servicesHub.md, "Story: OK what Margaret asked for from my phone, and see only what really happened"; spec/companion/servicesHub.md, "Story: See Margaret's services and my spending limits on My page"; spec/companion/sharedCalendar.md, "Story: See how Margaret gets to an appointment")`,
   () =>
     effect {
       const fixture = enclaveFixture()
@@ -792,7 +808,6 @@ it.effect(
         const deliveries = try DeliveriesMachine
         const services = try ServicesMachine
         const billPay = try BillPayMachine
-        const benefits = try BenefitsMachine
         const billStore = (try BillCoSignStore).store
         const cal = try SharedCalendarMachine
 
@@ -930,16 +945,6 @@ it.effect(
         })
         try shell.approveBill("bill-staged-1")
 
-        try benefits.send({ type: "setFact", key: "HouseholdSize", value: { tag: "Count", n: 1 } }, testSender("PrimaryInCompanion"))
-        try benefits.send({ type: "setFact", key: "MedicareA", value: { tag: "YesNo", yes: true } }, testSender("PrimaryInCompanion"))
-        try benefits.send({ type: "setFact", key: "MonthlyIncome", value: { tag: "Amount", lo: 120000, hi: 120000 } }, testSender("PrimaryInCompanion"))
-        try benefits.send({ type: "prepareCase", caseId: "case-eh", programId: "extraHelp" }, testSender("PrimaryInCompanion"))
-        const appBefore = applicationSheetOf((try benefits.get()).cases[0]!)
-        try shell.approveApplication("case-eh")
-        const appAfter = applicationSheetOf((try benefits.get()).cases[0]!)
-        try shell.declineApplication("case-eh")
-        const appWithdrawn = (try benefits.get()).cases[0]!.phase
-
         const limits = spendingLimits(try rides.get(), try deliveries.get(), try services.get())
 
         try Effect.try(() => {
@@ -959,9 +964,6 @@ it.effect(
           assert.strictEqual(jobCompleted.phase, "Done")
           assert.strictEqual(billNeeds, "NeedsYourOk")
           assert.strictEqual(billAfter, "WaitingForHerTap")
-          assert.strictEqual(appBefore, "NeedsYourOk")
-          assert.strictEqual(appAfter, "WaitingForHerTap")
-          assert.strictEqual(appWithdrawn, "Withdrawn")
           assert.strictEqual(billStore.get().bills[0]?.status, "Approved")
           assert.strictEqual(billStore.get().billLimitCents, 20000)
           assert.strictEqual(limits.ridesCents, 4000)
@@ -1158,7 +1160,7 @@ it.effect(
             assert.strictEqual(outOnlyImported, false)
             assert.strictEqual(invalidGrantsFailed, true)
             assert.strictEqual(COMPANION_ENCLAVE_ENDPOINTS.length, 31)
-            assert.strictEqual(declaredRoutes.size, 59)
+            assert.strictEqual(declaredRoutes.size, 57)
             assert.deepStrictEqual(missingRoutes, [])
           })
         }
@@ -1323,8 +1325,8 @@ it.effect(
               revision: 1,
               data: { seniorName: "Margaret", online: true, batteryPct: 90, id: "m-1", tabletReported: false },
             }
-          } else if (url.pathname.endsWith("/benefits")) {
-            responsePayload = { householdId: "hh-1", glance: "Ready", nextQuestion: "", state: { cases: [], catalog: [] } }
+          } else if (url.pathname.endsWith("/reminders") && req.method === "GET") {
+            responsePayload = { householdId: "hh-1", reminders: [] }
           } else if (url.pathname.endsWith("/calling")) {
             responsePayload = {
               householdId: "hh-1",
@@ -1352,6 +1354,7 @@ it.effect(
       const appLayer = companionApplication({
         bridge: permissiveNativeBridge(),
         session: connectedAs("PrimaryCaregiver"),
+        videoCallingEnabled: true,
         enclaveLayer: Layer.provide(
           enclaveClientFromHttp("https://enclave.grace.example", () => "eliza_session_parity_token"),
           httpLayer,
@@ -1494,6 +1497,158 @@ it.effect(
           assert.strictEqual(cloudSchemasSrc.includes('Schema.Literal("setUpRideVendor")'), true)
           assert.strictEqual(cloudSchemasSrc.includes('Schema.Literal("updateScopes")'), true)
         })
+      }
+    },
+)
+
+it.effect(
+  `Generic bidirectional reminders, appointment editing, and CareHelper symmetry (spec/companion/sharedCalendar.md, "Story: Add an appointment or a reminder Margaret sees on her tablet")`,
+  () =>
+    effect {
+      const fixture = enclaveFixture()
+      provide connected(fixture) {
+        const shell = try CompanionShell
+        const cal = try SharedCalendarMachine
+        const calMeta = (try CalendarMetaStore).store
+
+        try shell.hydrateFromEnclave()
+        const hydratedCount = (try sync(() => calMeta.get())).reminders.length
+
+        try shell.createCalendarEvent({ kind: "Appointment", title: "Dr. Patel", place: "Main St", graceTells: true, date: "2026-12-15", time: "10:00" })
+        try shell.editAppointment({ title: "Dr. Patel Follow-up", place: "Oak Clinic", way: "FamilyDrives", date: "2026-12-16", time: "11:00" })
+        const editedAppt = try cal.get()
+
+        const remId = try shell.createReminder({
+          title: "Stretch shoulders",
+          time: "08:30",
+          repeats: "OnDays",
+          days: [1, 3, 5],
+          notes: "By the living room chair",
+        })
+        const createdRem = (try sync(() => calMeta.get())).reminders.find((item) => item.id === remId)
+        try shell.editReminder({
+          id: remId,
+          title: "Morning stretch",
+          time: "09:00",
+          repeats: "Daily",
+          notes: "Gentle pace",
+          tellFamily: true,
+        })
+        try shell.snoozeReminder(remId, "9:15 am")
+        const snoozedRem = (try sync(() => calMeta.get())).reminders.find((item) => item.id === remId)
+        try shell.skipReminder(remId)
+        const skippedRem = (try sync(() => calMeta.get())).reminders.find((item) => item.id === remId)
+        try shell.completeReminder(remId)
+        const doneRem = (try sync(() => calMeta.get())).reminders.find((item) => item.id === remId)
+        try shell.deleteReminder(remId)
+        const remaining = (try sync(() => calMeta.get())).reminders.some((item) => item.id === remId)
+
+        try Effect.try(() => {
+          assert.strictEqual(hydratedCount, 1)
+          assert.strictEqual(editedAppt.title, "Dr. Patel Follow-up")
+          assert.strictEqual(editedAppt.place, "Oak Clinic")
+          assert.strictEqual(editedAppt.gettingThere, "FamilyDrives")
+          assert.strictEqual(createdRem?.tellFamily, false)
+          assert.strictEqual(snoozedRem?.outcome, "Snoozed")
+          assert.strictEqual(snoozedRem?.snoozes, 1)
+          assert.strictEqual(skippedRem?.outcome, "Skipped")
+          assert.strictEqual(doneRem?.outcome, "Done")
+          assert.strictEqual(remaining, false)
+          assert.strictEqual(fixture.requests.some((r) => r.includes("/reminders")), true)
+        })
+      }
+
+      const helperFixture = enclaveFixture()
+      provide companionApplication({
+        bridge: permissiveNativeBridge(),
+        session: connectedAs("CareHelper"),
+        enclaveLayer: respondingEnclave(helperFixture),
+      }) {
+        const shell = try CompanionShell
+        const remId = try shell.createReminder({ title: "Drink water", time: "14:00", repeats: "Daily" })
+        try shell.completeReminder(remId)
+      }
+
+      const familyFixture = enclaveFixture()
+      provide companionApplication({
+        bridge: permissiveNativeBridge(),
+        session: connectedAs("FamilyMember"),
+        enclaveLayer: respondingEnclave(familyFixture),
+      }) {
+        const shell = try CompanionShell
+        const denied = try exit(shell.createReminder({ title: "Should fail", time: "14:00", repeats: "Daily" }))
+        try Effect.try(() => assert.strictEqual(Exit.isFailure(denied), true))
+      }
+    },
+)
+
+it.effect(
+  `Admin-only password manager, independent screen permissions, default-OFF video calling flag, and parity controls (spec/companion/vaultManager.md, "Story: Admin-only password management and companion parity over photos, saved details, and tablet settings"; spec/shared/careCircle.md, "Story: Choose who can call me, view my screen, and control my screen independently")`,
+  () =>
+    effect {
+      const fixture = enclaveFixture()
+      provide connected(fixture) {
+        const shell = try CompanionShell
+        const calling = try CallingMachine
+        const circle = try CareCircleMachine
+        const vault = try VaultManagerMachine
+        const pwStore = (try PasswordVaultStore).store
+        const parityStore = (try HouseholdParityStore).store
+
+        const callDisabled = (try calling.get()).videoCallingEnabled
+        const callRefused = try exit(shell.startVideoCall(false, "check-in"))
+
+        try shell.inviteCircleMember({ memberId: "editor1", name: "David", role: "CaregiverEditor" })
+        try circle.send({ type: "changeCarePlanMode", targetPlan: "Collaborative" }, testSender("SeniorOwner"))
+        try circle.send({ type: "requestManagedPlan" }, testSender("PrimaryCaregiver"))
+        try circle.send({ type: "changeCarePlanMode", targetPlan: "ManagedMemorySupport" }, testSender("SeniorOwner"))
+        try shell.setMemberScreenView("editor1", true)
+        const controlRefusedWhileFlagOff = try exit(shell.setMemberScreenControl("editor1", true))
+        const editorPerson = personOf(try circle.get(), "editor1")
+
+        try shell.openPasswords()
+        const pwId = try shell.savePasswordItem({ site: "MyChart", username: "margaret", secret: "s3cr3t!" })
+        const pwCountAfterAdd = (try sync(() => pwStore.get())).items.length
+        try shell.deletePasswordItem(pwId)
+        const pwCountAfterDelete = (try sync(() => pwStore.get())).items.length
+
+        const detailId = try shell.saveSavedDetail({ label: "Favorite tea", value: "Chamomile" })
+        try shell.updateTabletAccessibility({ textSize: "ExtraLarge", speechPace: "Slower", quietHoursEnabled: false })
+        const uploadedDocId = try shell.uploadDocument({ title: "Clinic Summary" })
+        const parityAfter = try sync(() => parityStore.get())
+        const vaultAfter = try vault.get()
+
+        try Effect.try(() => {
+          assert.strictEqual(callDisabled, false)
+          assert.strictEqual(Exit.isFailure(callRefused), true)
+          assert.strictEqual(editorPerson.canViewScreen, true)
+          assert.strictEqual(editorPerson.canControlScreen, false)
+          assert.strictEqual(Exit.isFailure(controlRefusedWhileFlagOff), true)
+          assert.strictEqual(pwCountAfterAdd, 1)
+          assert.strictEqual(pwCountAfterDelete, 0)
+          assert.strictEqual(parityAfter.savedDetails.some((d) => d.id === detailId), true)
+          assert.strictEqual(parityAfter.accessibility.textSize, "ExtraLarge")
+          assert.strictEqual(parityAfter.accessibility.speechPace, "Slower")
+          assert.strictEqual(parityAfter.accessibility.quietHoursEnabled, false)
+          assert.strictEqual(vaultAfter.docs.some((d) => d.docId === uploadedDocId), true)
+        })
+      }
+
+      for (const nonAdmin of ["CaregiverEditor", "CareHelper", "FamilyMember"] as const) {
+        const deniedFixture = enclaveFixture()
+        provide companionApplication({
+          bridge: permissiveNativeBridge(),
+          session: connectedAs(nonAdmin),
+          enclaveLayer: respondingEnclave(deniedFixture),
+        }) {
+          const shell = try CompanionShell
+          const openDenied = try exit(shell.openPasswords())
+          const saveDenied = try exit(shell.savePasswordItem({ site: "Bank", username: "u", secret: "p" }))
+          try Effect.try(() => {
+            assert.strictEqual(Exit.isFailure(openDenied), true)
+            assert.strictEqual(Exit.isFailure(saveDenied), true)
+          })
+        }
       }
     },
 )

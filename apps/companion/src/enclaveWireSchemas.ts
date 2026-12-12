@@ -66,6 +66,7 @@ export const LiveKitConnectionSchema = Schema.Struct({
   url: Schema.String,
   roomName: Schema.String,
   token: Schema.String,
+  transport: Schema.optionalKey(Schema.Literals(["livekit", "emulator"])),
 });
 
 export const CallingResponseSchema = Schema.Struct({
@@ -74,13 +75,6 @@ export const CallingResponseSchema = Schema.Struct({
   state: Schema.optionalKey(Schema.Unknown),
   out: Schema.optionalKey(Schema.Array(Schema.Unknown)),
   livekit: Schema.optionalKey(LiveKitConnectionSchema),
-});
-
-export const CloudBenefitsResponseSchema = Schema.Struct({
-  householdId: Schema.String,
-  glance: Schema.Unknown,
-  nextQuestion: Schema.Unknown,
-  state: Schema.Unknown,
 });
 
 export const EnclaveDocumentRowSchema = Schema.Struct({

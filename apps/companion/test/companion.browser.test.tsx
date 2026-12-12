@@ -11,7 +11,6 @@ import { Schemas as CallingSchemas } from "../gen/shared__calling.effect.vibe";
 import { App } from "../src/App.tsx";
 import { testSender } from "../src/actors.auth.vibe";
 import {
-  BenefitsMachine,
   BillPayMachine,
   CallMediaStore,
   CallingMachine,
@@ -90,6 +89,8 @@ const acceptingEnclave = Layer.succeed(EnclaveClient, {
     }),
   fetchCalendar: () => Effect.succeed({ householdId: "household-1", revision: 1, data: {} }),
   syncCalendar: () => Effect.void,
+  fetchReminders: () => Effect.succeed([]),
+  syncReminders: () => Effect.void,
   fetchCalling: () => Effect.succeed({ householdId: "household-1", state: undefined }),
   syncCalling: () =>
     Effect.succeed({
@@ -99,15 +100,6 @@ const acceptingEnclave = Layer.succeed(EnclaveClient, {
     }),
   fetchDocuments: () => Effect.succeed([]),
   syncDocumentSwitches: () => Effect.void,
-  fetchBenefits: () =>
-    Effect.succeed({
-      connected: true,
-      activeCases: 1,
-      eligibleCount: 2,
-      nextQuestion: "Does Margaret pay heating bills?",
-      programs: [{ id: "liheap", name: "LIHEAP Heating Help", status: "Preparing" }],
-    }),
-  syncBenefits: () => Effect.void,
   syncNotifications: () => Effect.void,
   registerPushToken: () => Effect.void,
   syncMedia: (payload) => Effect.succeed({ id: "data" in payload ? payload.data.id : payload.id, tabletReported: false }),
@@ -191,6 +183,7 @@ it("Exercises all 3 companion tabs end to end", async () => {
     bridge: permissiveNativeBridge(),
     session: connectedAs("PrimaryCaregiver"),
     enclaveLayer: acceptingEnclave,
+    videoCallingEnabled: true,
   });
 
   await expect
@@ -253,7 +246,6 @@ it("Exercises all 3 companion tabs end to end", async () => {
   await page.getByRole("button", { name: /^People/ }).click();
   await expect.element(page.getByRole("heading", { level: 1, name: "People" })).toBeVisible();
   await expect.element(page.getByText(/she sets this/i).first()).toBeVisible();
-  await expect.element(page.getByText("LIHEAP Heating Help")).toBeVisible();
   await page.getByRole("button", { name: "View Activity Log" }).click();
   await expect.element(page.getByText("Document sharing changed")).toBeVisible();
   await expect.element(page.getByText("circle · event 8")).toBeVisible();
@@ -261,7 +253,6 @@ it("Exercises all 3 companion tabs end to end", async () => {
   await expect.element(page.getByText("Unlocked")).toBeVisible();
   await expect.element(page.getByText("Insurance Card")).toBeVisible();
   await expect.element(page.getByText("Quarantined · holds secret")).toBeVisible();
-  await expect.element(page.getByText(/password/i)).not.toBeInTheDocument();
   const graceCanUse = page.getByRole("checkbox", { name: "Grace can use it to help Margaret" }).first();
   await graceCanUse.click();
   await expect.element(graceCanUse).toBeChecked();
@@ -358,7 +349,7 @@ it("Pairing from NotConnected transitions live, persists session, and removes cl
 });
 
 // spec/companion/todayDigest.md, "Story: See first what needs me, and what is happening now"; spec/companion/servicesHub.md, "Story: OK what Margaret asked for from my phone, and see only what really happened"
-it("Home handles hazards, co-sign, bills, benefits, and missed reminders", async () => {
+it("Home handles hazards, co-sign, bills, and missed reminders", async () => {
   const runtime = await mountCompanion({
     bridge: permissiveNativeBridge(),
     session: connectedAs("PrimaryCaregiver"),
@@ -416,24 +407,6 @@ it("Home handles hazards, co-sign, bills, benefits, and missed reminders", async
           testSender("BillSystem"),
         ),
       ),
-      Effect.flatMap(BenefitsMachine, (m) =>
-        Effect.all([
-          m.send({ type: "setFact", key: "HouseholdSize", value: { tag: "Count", n: 1 } }, testSender("PrimaryInCompanion")),
-          m.send({ type: "setFact", key: "MedicareA", value: { tag: "YesNo", yes: true } }, testSender("PrimaryInCompanion")),
-          m.send({ type: "setFact", key: "MonthlyIncome", value: { tag: "Amount", lo: 120000, hi: 120000 } }, testSender("PrimaryInCompanion")),
-          m.send({ type: "prepareCase", caseId: "case-eh", programId: "extraHelp" }, testSender("PrimaryInCompanion")),
-        ]),
-      ),
-      Effect.flatMap(CompanionShell, (shell) =>
-        shell.stageApplicationForCoSign({
-          caseId: "app-1",
-          programId: "liheap",
-          programName: "LIHEAP Heating Help",
-          agencyName: "State Energy Office",
-          summary: "Annual winter heating assistance",
-          status: "NeedsYourOk",
-        }),
-      ),
     ]),
   );
 
@@ -453,27 +426,14 @@ it("Home handles hazards, co-sign, bills, benefits, and missed reminders", async
   await page.getByRole("button", { name: "Close", exact: true }).click();
   const deliveries = await runtime.runPromise(Effect.flatMap(DeliveriesMachine, (m) => m.get()));
   expect(deliveries.orders[0]?.coSignedBy).toBe("CaregiverInCompanion");
-
-  await page.getByRole("button", { name: /^People/ }).click();
-  await page.getByRole("button", { name: "Review application" }).click();
-  await expect.element(page.getByRole("dialog").getByText("Help paying for medicines")).toBeVisible();
-  await page.getByRole("button", { name: "Approve" }).click();
-  const benefitsState = await runtime.runPromise(Effect.flatMap(BenefitsMachine, (m) => m.get()));
-  expect(benefitsState.cases[0]?.phase).toBe("AtAgency");
-  await page.getByRole("button", { name: "Close", exact: true }).click();
-
-  await page.getByRole("button", { name: "Review LIHEAP Heating Help" }).click();
-  await expect.element(page.getByText("Application for Margaret")).toBeVisible();
-  await page.getByRole("button", { name: "Approve" }).click();
-  await expect.element(page.getByText("Waiting for Margaret to tap Go to agency site").first()).toBeVisible();
-  await page.getByRole("button", { name: "Close", exact: true }).click();
 });
 
-async function mountAsMargaret() {
+async function mountAsMargaret(videoCallingEnabled = false) {
   const runtime = await mountCompanion({
     bridge: permissiveNativeBridge(),
     session: connectedAs("PrimaryCaregiver"),
     enclaveLayer: acceptingEnclave,
+    videoCallingEnabled,
   });
   await runtime.runPromise(
     Effect.flatMap(TodayDigestMachine, (m) => m.send({ type: "renameSeniorProfile", nextName: "Margaret" }, testSender("SeniorOwner"))),
@@ -483,7 +443,7 @@ async function mountAsMargaret() {
 
 // spec/companion/index.md, "Story: Be in a call with Margaret from my phone"
 it("CallOverlay answers incoming calls, supports screen control and keeps StopSafeZonePill persistent", async () => {
-  const runtime = await mountAsMargaret();
+  const runtime = await mountAsMargaret(true);
   await runtime.runPromise(
     Effect.flatMap(CallingMachine, (m) =>
       m.send(
@@ -655,4 +615,91 @@ it("Concierge operator console mounts only at /concierge with 4 panels", async (
   await page.getByRole("button", { name: "Execute H-DEK Crypto-Shred" }).click();
   await page.getByRole("button", { name: "Confirm Destroy H-DEK" }).click();
   await expect.element(page.getByText("H-DEK Destroyed")).toBeVisible();
+});
+
+// spec/companion/index.md, "Story: Be in a call with Margaret from my phone"; spec/shared/careCircle.md, "Story: Choose who can call me, view my screen, and control my screen independently"
+it("Default-OFF videoCallingEnabled hides all video calling and screen control UI", async () => {
+  const runtime = await mountAsMargaret();
+  await runtime.runPromise(
+    Effect.all([
+      Effect.flatMap(CareCircleMachine, (m) =>
+        Effect.all([
+          m.send({ type: "inviteMember", memberId: "editor1", name: "David", role: "CaregiverEditor" }, testSender("PrimaryCaregiver")),
+          m.send({ type: "changeCarePlanMode", targetPlan: "Collaborative" }, testSender("SeniorOwner")),
+          m.send({ type: "requestManagedPlan" }, testSender("PrimaryCaregiver")),
+          m.send({ type: "changeCarePlanMode", targetPlan: "ManagedMemorySupport" }, testSender("SeniorOwner")),
+        ]),
+      ),
+      Effect.flatMap(TodayDigestMachine, (m) =>
+        m.send(
+          { type: "updateTabletHealth", batteryPct: 85, lastSeenMin: 560, graceTalkMin: 550, onCall: false, stuckTask: "StuckSignIn" },
+          testSender("TabletHost"),
+        ),
+      ),
+    ]),
+  );
+
+  await expect.element(page.getByRole("button", { name: /Video call/i })).not.toBeInTheDocument();
+  await expect.element(page.getByRole("button", { name: /See screen|See her screen/i })).not.toBeInTheDocument();
+  await expect.element(page.getByRole("button", { name: /Take control/i })).not.toBeInTheDocument();
+
+  await page.getByRole("button", { name: /^People/ }).click();
+  await expect.element(page.getByRole("switch", { name: "Can see screen" }).first()).toBeVisible();
+  await expect.element(page.getByRole("switch", { name: "Can control screen" })).not.toBeInTheDocument();
+});
+
+// spec/companion/vaultManager.md, "Story: Admin-only password management and companion parity over photos, saved details, and tablet settings"
+it("Nurse caregiver (CareHelper) cannot see or open the admin-only Passwords section", async () => {
+  await mountCompanion({
+    bridge: permissiveNativeBridge(),
+    session: connectedAs("CareHelper"),
+    enclaveLayer: acceptingEnclave,
+  });
+  await page.getByRole("button", { name: /^People/ }).click();
+  await expect.element(page.getByRole("region", { name: "Passwords" })).not.toBeInTheDocument();
+  await expect.element(page.getByRole("button", { name: "Unlock passwords" })).not.toBeInTheDocument();
+});
+
+// spec/companion/vaultManager.md, "Story: Admin-only password management and companion parity over photos, saved details, and tablet settings"; spec/companion/sharedCalendar.md, "Story: Add an appointment or a reminder Margaret sees on her tablet"
+it("Admin manages passwords, reminders, appointment edits, and household parity controls", async () => {
+  await mountAsMargaret();
+  await page.getByRole("button", { name: /^Calendar/ }).click();
+  await page.getByRole("button", { name: "Add Event" }).click();
+  await userEvent.type(page.getByLabelText("Event title"), "Dental Visit");
+  await page.getByRole("button", { name: "Save Shared Event" }).click();
+  await page.getByRole("button", { name: "Edit Appointment" }).click();
+  const titleInput = page.getByLabelText("Appointment title");
+  await userEvent.clear(titleInput);
+  await userEvent.type(titleInput, "Dental Cleaning");
+  await page.getByRole("button", { name: "Save appointment" }).click();
+  await expect.element(page.getByText("Dental Cleaning")).toBeVisible();
+
+  await page.getByRole("button", { name: "Add reminder" }).click();
+  await userEvent.type(page.getByLabelText("Reminder title"), "Water the plants");
+  await page.getByRole("button", { name: "Save reminder" }).click();
+  await expect.element(page.getByText("Water the plants").first()).toBeVisible();
+  await page.getByRole("button", { name: "Not today" }).click();
+  await expect.element(page.getByText("Not today").first()).toBeVisible();
+  await page.getByRole("button", { name: "Done" }).click();
+  await expect.element(page.getByText("Done").first()).toBeVisible();
+
+  await page.getByRole("button", { name: /^People/ }).click();
+  await page.getByRole("button", { name: "Unlock passwords" }).click();
+  await page.getByRole("button", { name: "Add password" }).click();
+  await userEvent.type(page.getByLabelText("Site or service"), "MyChart");
+  await userEvent.type(page.getByLabelText("Username or email"), "margaret@example.com");
+  await userEvent.type(page.getByLabelText("Password"), "secret123");
+  await page.getByRole("button", { name: "Save password" }).click();
+  await expect.element(page.getByText("MyChart")).toBeVisible();
+
+  await page.getByRole("button", { name: "Add saved detail" }).click();
+  await userEvent.type(page.getByLabelText("Topic"), "Favorite tea");
+  await userEvent.type(page.getByLabelText("Detail"), "Chamomile");
+  await page.getByRole("button", { name: "Save detail" }).click();
+  await expect.element(page.getByText("Favorite tea")).toBeVisible();
+
+  await page.getByRole("button", { name: "Upload document" }).click();
+  await userEvent.type(page.getByLabelText("Document name"), "Dental Summary");
+  await page.getByRole("button", { name: "Upload", exact: true }).click();
+  await expect.element(page.getByText("Dental Summary")).toBeVisible();
 });

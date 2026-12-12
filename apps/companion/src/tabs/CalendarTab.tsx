@@ -17,6 +17,7 @@ import {
 } from "@repo/ui";
 import { Exit } from "effect";
 import {
+  Bell,
   CalendarCheck2,
   Car,
   CheckCircle2,
@@ -25,18 +26,19 @@ import {
   ChevronRight,
   ChevronUp,
   MapPin,
-  Pill,
+  Pencil,
   Plus,
   Trash2,
   X,
 } from "lucide-react";
 import { useState } from "react";
-import type { GettingThere, Recurrence, ReminderCategory } from "../../gen/app__calendar.ts";
+import type { GettingThere, Recurrence } from "../../gen/app__calendar.ts";
 import { companionMayStart } from "../../gen/companion__servicesHub.ts";
 import {
   canCreateReminder,
   canCreateSharedEvent,
   canDeleteSharedEvent,
+  canEditAppointment,
   canSetGettingThere,
   canSetGraceTells,
   dayRows,
@@ -52,6 +54,8 @@ import { canCancelRide, rideForEvent, type Rides } from "../../gen/concierge__ri
 import { personOf, type CareCircle } from "../../gen/shared__careCircle.ts";
 import {
   EDITOR_ROLES,
+  REMINDER_ROLES,
+  WEEKDAY_NAMES,
   areaConnected,
   formatMinuteOfDay,
   formatShortMinute,
@@ -68,6 +72,7 @@ import {
   useSession,
   useUiMetaState,
 } from "../useCompanion.ts";
+import { RemindersSection } from "./RemindersSection.tsx";
 
 const EVENT_KIND_OPTIONS: SegmentedOption[] = [
   { value: "Appointment", label: "Appointment" },
@@ -81,14 +86,6 @@ const GETTING_THERE_OPTIONS: SegmentedOption[] = [
   { value: "FamilyDrives", label: "I'm driving" },
   { value: "CarService", label: "Car service" },
   { value: "OnMyOwn", label: "Not needed" },
-];
-
-const REMINDER_CATEGORY_OPTIONS: SegmentedOption[] = [
-  { value: "Medicine", label: "Pills" },
-  { value: "Water", label: "Water" },
-  { value: "Meal", label: "Meal" },
-  { value: "Walk", label: "Walk" },
-  { value: "Custom", label: "Other" },
 ];
 
 const REMINDER_REPEAT_OPTIONS: SegmentedOption[] = [
@@ -108,8 +105,6 @@ const DELETE_REASON_PRESETS = [
   "Added by mistake",
   "Other",
 ] as const;
-
-const WEEKDAYS = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"] as const;
 
 const selectCalendarMain = (calendar: SharedCalendar) => calendar;
 const selectRides = (rides: Rides) => rides;
@@ -144,6 +139,8 @@ function roleLabel(role: CalendarRole, seniorLabel: string): string {
       return "Primary caregiver";
     case "CaregiverEditor":
       return "Caregiver";
+    case "CareHelper":
+      return "Care helper";
     case "FamilyMember":
       return "Family member";
     case "SeniorOwner":
@@ -159,7 +156,9 @@ function authorProfile(circle: CareCircle, role: CalendarRole, seniorLabel: stri
         ? "primary"
         : role === "CaregiverEditor"
           ? "editor1"
-          : "family1";
+          : role === "CareHelper"
+            ? "helper1"
+            : "family1";
   const person = personOf(circle, memberId);
   const name = person.name || roleLabel(role, seniorLabel);
   const photo = person.photo.tag === "PhotoRef" && person.photo.hash.startsWith("http") ? person.photo.hash : undefined;
@@ -177,6 +176,14 @@ function historyChangeLabel(changeKind: string, actor: CalendarRole, seniorLabel
       return `${seniorLabel} took the event off`;
     case "she_saw_it":
       return `${seniorLabel} saw it`;
+    case "edited":
+      return `${who} edited the entry`;
+    case "reminder_done":
+      return `${who} marked the reminder done`;
+    case "reminder_skipped":
+      return `${who} skipped the reminder`;
+    case "reminder_snoozed":
+      return `${who} snoozed the reminder`;
     default:
       return `${who} updated the event`;
   }
@@ -316,36 +323,40 @@ function GettingThereRow({
 function SharedEventComposer({
   calendar,
   author,
+  reminderOnly,
   seniorLabel,
   defaultDate,
   onSaved,
 }: {
   readonly calendar: SharedCalendar;
   readonly author: CalendarRole;
+  readonly reminderOnly: boolean;
   readonly seniorLabel: string;
   readonly defaultDate: string;
   readonly onSaved: () => void;
 }) {
   const { error, busy, run } = useActionFeedback();
-  const [eventKind, setEventKind] = useState<EventKind>("Appointment");
+  const [eventKind, setEventKind] = useState<EventKind>(reminderOnly ? "Reminder" : "Appointment");
   const [title, setTitle] = useState("");
+  const [notes, setNotes] = useState("");
   const [place, setPlace] = useState("");
   const [eventDate, setEventDate] = useState(defaultDate);
   const [eventTime, setEventTime] = useState("10:00");
   const [way, setWay] = useState<GettingThere>("NotChosen");
-  const [category, setCategory] = useState<ReminderCategory>("Medicine");
   const [repeats, setRepeats] = useState<Recurrence>("Daily");
-  const [days, setDays] = useState<number[]>([0, 2, 4]);
+  const [days, setDays] = useState<number[]>([1, 3, 5]);
+  const [tellFamily, setTellFamily] = useState(false);
   const [graceTells, setGraceTells] = useState(true);
 
   const selectedDays = repeats === "OnDays" ? days : [];
   const parsedWhenMin = parseTimeInput(eventTime);
+  const effectiveKind: EventKind = reminderOnly ? "Reminder" : eventKind;
   const canCreate =
     calendar.phase !== "NoEvent"
-      ? title.trim() !== ""
-      : eventKind === "Reminder"
-        ? canCreateReminder(calendar, title.trim(), category, repeats, selectedDays, graceTells, author)
-        : canCreateSharedEvent(calendar, eventKind, title.trim(), place.trim(), way, graceTells, author);
+      ? title.trim() !== "" && (effectiveKind !== "Reminder" || repeats !== "OnDays" || selectedDays.length > 0)
+      : effectiveKind === "Reminder"
+        ? canCreateReminder(calendar, title.trim(), notes.trim(), "", repeats, selectedDays, tellFamily, graceTells, author)
+        : canCreateSharedEvent(calendar, effectiveKind, title.trim(), place.trim(), way, graceTells, author);
 
   const toggleDay = (dayIndex: number) => {
     setDays((prev) =>
@@ -359,23 +370,25 @@ function SharedEventComposer({
 
       {error ? <Alert variant="caution">{error}</Alert> : null}
 
-      <SegmentedControl
-        aria-label="Event kind"
-        size="sm"
-        value={eventKind}
-        onValueChange={(next) => {
-          if (next === "Appointment" || next === "FamilyVisit" || next === "Reminder" || next === "OtherEvent") {
-            setEventKind(next);
-          }
-        }}
-        options={EVENT_KIND_OPTIONS}
-      />
+      {!reminderOnly ? (
+        <SegmentedControl
+          aria-label="Event kind"
+          size="sm"
+          value={effectiveKind}
+          onValueChange={(next) => {
+            if (next === "Appointment" || next === "FamilyVisit" || next === "Reminder" || next === "OtherEvent") {
+              setEventKind(next);
+            }
+          }}
+          options={EVENT_KIND_OPTIONS}
+        />
+      ) : null}
 
       <div className="flex flex-col gap-1.5">
         <Label htmlFor="cal-event-title">Event title</Label>
         <Input
           id="cal-event-title"
-          placeholder={eventKind === "Reminder" ? "Evening pills" : "Appointment or visit"}
+          placeholder={effectiveKind === "Reminder" ? "Water the plants" : "Appointment or visit"}
           value={title}
           onChange={(event) => setTitle(event.currentTarget.value)}
           className="h-12 text-detail"
@@ -405,19 +418,18 @@ function SharedEventComposer({
         </div>
       </div>
 
-      {eventKind === "Reminder" ? (
+      {effectiveKind === "Reminder" ? (
         <>
-          <SegmentedControl
-            aria-label="Reminder kind"
-            size="sm"
-            value={category}
-            onValueChange={(next) => {
-              if (next === "Medicine" || next === "Water" || next === "Meal" || next === "Walk" || next === "Custom") {
-                setCategory(next);
-              }
-            }}
-            options={REMINDER_CATEGORY_OPTIONS}
-          />
+          <div className="flex flex-col gap-1.5">
+            <Label htmlFor="cal-reminder-notes">Note (optional)</Label>
+            <Input
+              id="cal-reminder-notes"
+              placeholder="Any helpful details"
+              value={notes}
+              onChange={(event) => setNotes(event.currentTarget.value)}
+              className="h-12 text-detail"
+            />
+          </div>
           <SegmentedControl
             aria-label="Repeats"
             size="sm"
@@ -429,7 +441,7 @@ function SharedEventComposer({
           />
           {repeats === "OnDays" ? (
             <div className="flex flex-wrap gap-1.5" role="group" aria-label="Days of week">
-              {WEEKDAYS.map((dayName, index) => (
+              {WEEKDAY_NAMES.map((dayName, index) => (
                 <Button
                   key={dayName}
                   variant={days.includes(index) ? "prominent" : "outline"}
@@ -442,6 +454,14 @@ function SharedEventComposer({
               ))}
             </div>
           ) : null}
+          <label className="flex min-h-11 cursor-pointer items-center gap-3 rounded-tile bg-card px-3.5 py-2 text-detail font-semibold text-foreground">
+            <Checkbox
+              aria-label="Tell family if missed"
+              checked={tellFamily}
+              onCheckedChange={(checked) => setTellFamily(checked === true)}
+            />
+            <span>Tell family if not done</span>
+          </label>
         </>
       ) : (
         <>
@@ -490,21 +510,23 @@ function SharedEventComposer({
         onClick={() => {
           void run((shell) =>
             shell.createCalendarEvent({
-              kind: eventKind,
+              kind: effectiveKind,
               title,
               place,
               graceTells,
               whenMin: parsedWhenMin,
               way,
-              category,
+              notes,
               repeats,
               days: selectedDays,
+              tellFamily,
               date: eventDate,
               time: eventTime,
             }),
           ).then((exit) => {
             if (Exit.isSuccess(exit)) {
               setTitle("");
+              setNotes("");
               onSaved();
             }
           });
@@ -609,7 +631,7 @@ function CalendarRangeHeader({
               }`}
             >
               {viewMode === "week" ? (
-                <span className="text-mark">{WEEKDAYS[(day.getDay() + 6) % 7]}</span>
+                <span className="text-mark">{WEEKDAY_NAMES[day.getDay()]}</span>
               ) : null}
               <span>{day.getDate()}</span>
             </button>
@@ -728,6 +750,7 @@ function ActiveCalendarEventCard({
   canToggleGraceTells,
   busy,
   onToggleGraceTells,
+  onEditAppointment,
   onDeleteClick,
 }: {
   readonly calendar: SharedCalendar;
@@ -741,43 +764,162 @@ function ActiveCalendarEventCard({
   readonly canToggleGraceTells: boolean;
   readonly busy: boolean;
   readonly onToggleGraceTells: (checked: boolean) => void;
+  readonly onEditAppointment: (input: {
+    readonly title: string;
+    readonly place: string;
+    readonly way: GettingThere;
+    readonly date: string;
+    readonly time: string;
+    readonly whenMin?: number;
+  }) => Promise<boolean>;
   readonly onDeleteClick: () => void;
 }) {
+  const [editing, setEditing] = useState(false);
+  const [editTitle, setEditTitle] = useState(calendar.title);
+  const [editPlace, setEditPlace] = useState(calendar.place);
+  const [editDate, setEditDate] = useState(calendarMeta.activeDate);
+  const [editTime, setEditTime] = useState(calendarMeta.activeTime);
+  const [editWay, setEditWay] = useState<GettingThere>(calendar.gettingThere);
+
+  const canEdit =
+    author !== undefined &&
+    calendar.kind !== "Reminder" &&
+    canEditAppointment(calendar, editTitle.trim() || calendar.title, editPlace.trim(), editWay, author);
+
+  const startEditing = () => {
+    setEditTitle(calendar.title);
+    setEditPlace(calendar.place);
+    setEditDate(calendarMeta.activeDate);
+    setEditTime(calendarMeta.activeTime);
+    setEditWay(calendar.gettingThere);
+    setEditing(true);
+  };
+
   return (
     <div className="flex flex-col gap-2.5" data-day-rows={totalDayRows}>
       <div className="flex flex-col gap-2.5 rounded-row border border-border bg-panel px-4 py-3">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          <div className="flex flex-col gap-0.5">
-            <span
-              className={
-                calendar.kind === "FamilyVisit"
-                  ? "text-control font-bold text-visit"
-                  : "text-control font-bold text-foreground"
-              }
-            >
-              {calendar.title}
-            </span>
-            {calendarMeta.activeDate || calendarMeta.activeTime ? (
-              <span className="text-detail text-muted-foreground tabular-nums">
-                {[calendarMeta.activeDate, calendarMeta.activeTime].filter(Boolean).join(" · ")}
-              </span>
-            ) : eventWhenMin !== undefined ? (
-              <span className="text-detail text-muted-foreground">
-                {formatMinuteOfDay(eventWhenMin)}
+        {editing ? (
+          <div className="flex flex-col gap-3 rounded-tile border border-border bg-surface-subtle p-3.5">
+            <span className="text-control font-bold text-foreground">Edit Appointment</span>
+            <div className="flex flex-col gap-1">
+              <Label htmlFor="edit-appt-title">Appointment title</Label>
+              <Input
+                id="edit-appt-title"
+                value={editTitle}
+                onChange={(event) => setEditTitle(event.currentTarget.value)}
+                className="h-12 text-detail"
+              />
+            </div>
+            <div className="flex flex-col gap-1">
+              <Label htmlFor="edit-appt-place">Location</Label>
+              <Input
+                id="edit-appt-place"
+                value={editPlace}
+                onChange={(event) => setEditPlace(event.currentTarget.value)}
+                className="h-12 text-detail"
+              />
+            </div>
+            <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+              <div className="flex flex-col gap-1">
+                <Label htmlFor="edit-appt-date">Date</Label>
+                <Input
+                  id="edit-appt-date"
+                  type="date"
+                  value={editDate}
+                  onChange={(event) => setEditDate(event.currentTarget.value)}
+                  className="h-12 text-detail"
+                />
+              </div>
+              <div className="flex flex-col gap-1">
+                <Label htmlFor="edit-appt-time">Time</Label>
+                <Input
+                  id="edit-appt-time"
+                  type="time"
+                  value={editTime}
+                  onChange={(event) => setEditTime(event.currentTarget.value)}
+                  className="h-12 text-detail"
+                />
+              </div>
+            </div>
+            <SegmentedControl
+              aria-label="Edit getting there"
+              size="sm"
+              value={editWay}
+              onValueChange={(next) => {
+                if (next === "NotChosen" || next === "FamilyDrives" || next === "CarService" || next === "OnMyOwn") {
+                  setEditWay(next);
+                }
+              }}
+              options={GETTING_THERE_OPTIONS}
+            />
+            <div className="flex flex-wrap gap-2">
+              <Button
+                variant="prominent"
+                size="sm"
+                loading={busy}
+                disabled={busy || editTitle.trim() === "" || !canEdit}
+                className="min-h-11 rounded-full font-bold"
+                onClick={() => {
+                  void onEditAppointment({
+                    title: editTitle.trim(),
+                    place: editPlace.trim(),
+                    way: editWay,
+                    date: editDate,
+                    time: editTime,
+                    whenMin: parseTimeInput(editTime),
+                  }).then((ok) => {
+                    if (ok) setEditing(false);
+                  });
+                }}
+              >
+                Save appointment
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                className="min-h-11 rounded-full"
+                onClick={() => setEditing(false)}
+              >
+                Cancel
+              </Button>
+            </div>
+          </div>
+        ) : (
+          <>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="flex flex-col gap-0.5">
+                <span
+                  className={
+                    calendar.kind === "FamilyVisit"
+                      ? "text-control font-bold text-visit"
+                      : "text-control font-bold text-foreground"
+                  }
+                >
+                  {calendar.title}
+                </span>
+                {calendarMeta.activeDate || calendarMeta.activeTime ? (
+                  <span className="text-detail text-muted-foreground tabular-nums">
+                    {[calendarMeta.activeDate, calendarMeta.activeTime].filter(Boolean).join(" · ")}
+                  </span>
+                ) : eventWhenMin !== undefined ? (
+                  <span className="text-detail text-muted-foreground">
+                    {formatMinuteOfDay(eventWhenMin)}
+                  </span>
+                ) : null}
+              </div>
+              <div className="flex items-center gap-2 text-detail text-muted-foreground">
+                <Avatar name={activeAuthor.name} src={activeAuthor.photo} size={28} />
+                <span>Added by {activeAuthor.name}</span>
+              </div>
+            </div>
+
+            {calendar.place ? (
+              <span className="flex items-center gap-1.5 text-detail text-muted-foreground">
+                <MapPin aria-hidden size={14} /> {calendar.place}
               </span>
             ) : null}
-          </div>
-          <div className="flex items-center gap-2 text-detail text-muted-foreground">
-            <Avatar name={activeAuthor.name} src={activeAuthor.photo} size={28} />
-            <span>Added by {activeAuthor.name}</span>
-          </div>
-        </div>
-
-        {calendar.place ? (
-          <span className="flex items-center gap-1.5 text-detail text-muted-foreground">
-            <MapPin aria-hidden size={14} /> {calendar.place}
-          </span>
-        ) : null}
+          </>
+        )}
 
         <GettingThereRow
           calendar={calendar}
@@ -802,16 +944,30 @@ function ActiveCalendarEventCard({
             {receiptLabel(calendar.graceReceipt, calendar.receiptAtMin, seniorLabel)}
           </SignalBadge>
           {author !== undefined ? (
-            <Button
-              variant="outline"
-              size="sm"
-              disabled={busy}
-              className="min-h-11 rounded-full border-destructive/35 text-destructive"
-              onClick={onDeleteClick}
-            >
-              <Trash2 aria-hidden size={15} />
-              Delete Event
-            </Button>
+            <div className="flex flex-wrap items-center gap-2">
+              {calendar.kind !== "Reminder" && !editing ? (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={busy}
+                  className="min-h-11 rounded-full"
+                  onClick={startEditing}
+                >
+                  <Pencil aria-hidden size={15} />
+                  Edit Appointment
+                </Button>
+              ) : null}
+              <Button
+                variant="outline"
+                size="sm"
+                disabled={busy}
+                className="min-h-11 rounded-full border-destructive/35 text-destructive"
+                onClick={onDeleteClick}
+              >
+                <Trash2 aria-hidden size={15} />
+                Delete Event
+              </Button>
+            </div>
           ) : null}
         </div>
       </div>
@@ -839,6 +995,7 @@ export function CalendarTab() {
   const [customReason, setCustomReason] = useState("");
 
   const author = roleIn(session, "calendar", EDITOR_ROLES);
+  const composerActor = author ?? roleIn(session, "calendar", REMINDER_ROLES);
   const needsDeleteReason = calendar.phase === "ActiveEvent" && calendar.author !== author;
   const linkedRideId = calendar.phase === "ActiveEvent" ? rideForEvent(rides, calendar.title) : "";
   const effectiveReason = selectedPreset === "Other" ? customReason.trim() : selectedPreset.trim();
@@ -865,10 +1022,15 @@ export function CalendarTab() {
     );
   }
 
-  const reminderItems = [
-    ...(calendar.phase === "ActiveEvent" && calendar.kind === "Reminder" ? [{ id: "active-rem", title: calendar.title, time: calendarMeta.activeTime }] : []),
-    ...calendarMeta.extraEvents.filter((item) => item.kind === "Reminder"),
-  ];
+  const reminderItems =
+    calendarMeta.reminders.length > 0
+      ? calendarMeta.reminders
+      : [
+          ...(calendar.phase === "ActiveEvent" && calendar.kind === "Reminder"
+            ? [{ id: "active-rem", title: calendar.title, time: calendarMeta.activeTime }]
+            : []),
+          ...calendarMeta.extraEvents.filter((item) => item.kind === "Reminder"),
+        ];
 
   const appointmentItems = calendarMeta.extraEvents.filter((item) => item.kind !== "Reminder");
   const activeAppointmentsCount =
@@ -884,7 +1046,7 @@ export function CalendarTab() {
       <section aria-label="Schedule" className="flex flex-col gap-3 rounded-card border border-border bg-card p-5 shadow-float">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <h1 className="m-0 text-title-sm font-bold text-foreground">Shared Schedule</h1>
-          {author !== undefined ? (
+          {composerActor !== undefined ? (
             <Button
               variant={composerOpen ? "outline" : "prominent"}
               size="sm"
@@ -906,10 +1068,11 @@ export function CalendarTab() {
           onSelectIso={setSelectedIso}
         />
 
-        {author !== undefined && composerOpen ? (
+        {composerActor !== undefined && composerOpen ? (
           <SharedEventComposer
             calendar={calendar}
-            author={author}
+            author={composerActor}
+            reminderOnly={author === undefined}
             seniorLabel={seniorLabel}
             defaultDate={selectedIso}
             onSaved={() => setComposerOpen(false)}
@@ -919,7 +1082,7 @@ export function CalendarTab() {
         {hasReminderSummaryRow ? (
           <div className="flex items-center justify-between gap-2 rounded-row border border-border bg-surface-subtle px-4 py-3">
             <span className="flex items-center gap-2 text-control font-bold text-foreground">
-              <Pill aria-hidden size={16} />
+              <Bell aria-hidden size={16} />
               Reminders ({reminderItems.length})
             </span>
             <span className="text-detail text-muted-foreground">
@@ -941,6 +1104,10 @@ export function CalendarTab() {
             canToggleGraceTells={canToggleGraceTells}
             busy={busy}
             onToggleGraceTells={(checked) => void run((shell) => shell.setGraceTells(checked))}
+            onEditAppointment={async (input) => {
+              const exit = await run((shell) => shell.editAppointment(input));
+              return Exit.isSuccess(exit);
+            }}
             onDeleteClick={handleDeleteClick}
           />
         ) : appointmentItems.length === 0 && reminderItems.length === 0 && calendar.phase === "NoEvent" ? (
@@ -1025,6 +1192,8 @@ export function CalendarTab() {
           </div>
         ) : null}
       </section>
+
+      <RemindersSection calendar={calendar} />
 
       <CalendarDeleteConfirmDialog
         open={deleteDialogOpen}

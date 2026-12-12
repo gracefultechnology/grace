@@ -78,6 +78,51 @@ export interface CompanionActivityLogState {
   readonly records: readonly CompanionAuditRecord[] | undefined;
 }
 
+export interface SavedPasswordItem {
+  readonly id: string;
+  readonly site: string;
+  readonly username: string;
+  readonly secret: string;
+  readonly notes: string;
+}
+
+export interface CompanionPasswordVaultState {
+  readonly items: readonly SavedPasswordItem[];
+}
+
+export interface SavedDetailItem {
+  readonly id: string;
+  readonly label: string;
+  readonly value: string;
+}
+
+export type TabletTextSize = "Standard" | "Large" | "ExtraLarge";
+export type TabletSpeechPace = "Slower" | "Normal" | "Faster";
+
+export interface TabletAccessibilityPrefs {
+  readonly textSize: TabletTextSize;
+  readonly speechPace: TabletSpeechPace;
+  readonly quietHoursEnabled: boolean;
+  readonly quietHoursStart: string;
+  readonly quietHoursEnd: string;
+}
+
+export interface CompanionHouseholdParityState {
+  readonly savedDetails: readonly SavedDetailItem[];
+  readonly accessibility: TabletAccessibilityPrefs;
+}
+
+export const INITIAL_HOUSEHOLD_PARITY: CompanionHouseholdParityState = {
+  savedDetails: [],
+  accessibility: {
+    textSize: "Large",
+    speechPace: "Normal",
+    quietHoursEnabled: true,
+    quietHoursStart: "21:00",
+    quietHoursEnd: "07:00",
+  },
+};
+
 export type BillCoSignStatus = "NeedsYourOk" | "Approved" | "Declined";
 
 export interface BillCoSignItem {
@@ -89,36 +134,10 @@ export interface BillCoSignItem {
   readonly status: BillCoSignStatus;
 }
 
-export type ApplicationCoSignStatus = "NeedsYourOk" | "WaitingForHerTap" | "Submitted" | "Declined";
-
-export interface ApplicationCoSignItem {
-  readonly caseId: string;
-  readonly programId: string;
-  readonly programName: string;
-  readonly agencyName: string;
-  readonly summary: string;
-  readonly status: ApplicationCoSignStatus;
-}
-
 export interface CompanionBillState {
   readonly bills: readonly BillCoSignItem[];
-  readonly applications: readonly ApplicationCoSignItem[];
   readonly billLimitCents: number;
   readonly askNewPayee: boolean;
-}
-
-export interface BenefitProgramSummary {
-  readonly id: string;
-  readonly name: string;
-  readonly status: string;
-}
-
-export interface CompanionBenefitsState {
-  readonly connected: boolean;
-  readonly activeCases: number;
-  readonly eligibleCount: number;
-  readonly nextQuestion: string;
-  readonly programs: readonly BenefitProgramSummary[];
 }
 
 export interface CompanionAboutHerState {
@@ -153,12 +172,91 @@ export interface CompanionCalendarMeta {
   readonly activeDate: string;
   readonly activeTime: string;
   readonly extraEvents: readonly CalendarScheduleItem[];
+  readonly reminders: readonly CompanionReminder[];
+  readonly activeReminderId: string;
+}
+
+export type ReminderRepeat = "Daily" | "OnDays" | "Once";
+
+export type ReminderOutcome = "Upcoming" | "Done" | "Skipped" | "Snoozed";
+
+export interface CompanionReminder {
+  readonly id: string;
+  readonly title: string;
+  readonly time: string;
+  readonly repeats: ReminderRepeat;
+  readonly days: readonly number[];
+  readonly notes: string;
+  readonly photoRef: string;
+  readonly tellFamily: boolean;
+  readonly outcome: ReminderOutcome;
+  readonly snoozes: number;
+  readonly snoozedUntilIso: string;
+}
+
+export const WEEKDAY_NAMES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const;
+
+/** @throws {never} */
+export function reminderScheduleWords(reminder: Pick<CompanionReminder, "repeats" | "days" | "time">): string {
+  const at = reminder.time.trim() === "" ? "" : ` at ${formatClockTime(reminder.time)}`;
+  switch (reminder.repeats) {
+    case "Daily":
+      return `Every day${at}`;
+    case "Once":
+      return `Once${at}`;
+    case "OnDays":
+      return `${reminder.days.map((day) => WEEKDAY_NAMES[day] ?? "").filter(Boolean).join(", ")}${at}`;
+  }
+}
+
+/** @throws {never} */
+export function formatClockTime(raw: string): string {
+  const minute = parseClockMinute(raw);
+  return minute === undefined ? raw.trim() : formatShortMinute(minute);
+}
+
+/** @throws {never} */
+export function parseClockMinute(raw: string): number | undefined {
+  const match = /^(\d{1,2}):(\d{2})\s*(am|pm)?$/i.exec(raw.trim());
+  if (!match) return undefined;
+  const rawHour = Number(match[1]);
+  const minute = Number(match[2]);
+  const period = match[3]?.toLowerCase();
+  if (minute > 59 || rawHour > 23 || (period !== undefined && (rawHour < 1 || rawHour > 12))) return undefined;
+  const hour = period === undefined ? rawHour : (rawHour % 12) + (period === "pm" ? 12 : 0);
+  return hour * 60 + minute;
+}
+
+/** @throws {never} */
+export function clockInputValue(minuteOfDay: number): string {
+  const clamped = Math.max(0, Math.min(1439, Math.trunc(minuteOfDay)));
+  return `${String(Math.floor(clamped / 60)).padStart(2, "0")}:${String(clamped % 60).padStart(2, "0")}`;
+}
+
+/** @throws {never} */
+export function tabletTimeLabel(minuteOfDay: number): string {
+  return formatMinuteOfDay(minuteOfDay).toLowerCase();
+}
+
+/** @throws {never} */
+export function reminderOutcomeWords(reminder: Pick<CompanionReminder, "outcome">): string {
+  switch (reminder.outcome) {
+    case "Done":
+      return "Done";
+    case "Skipped":
+      return "Not today";
+    case "Snoozed":
+      return "Snoozed";
+    case "Upcoming":
+      return "Upcoming";
+  }
 }
 
 export interface LiveKitConnection {
   readonly url: string;
   readonly roomName: string;
   readonly token: string;
+  readonly transport?: "livekit" | "emulator";
 }
 
 export interface CompanionCallMediaState {
@@ -170,8 +268,6 @@ export interface CompanionUiMetaState {
   readonly calendarEventWhenMin: number | undefined;
   readonly entryTitles: Readonly<Record<number, string>>;
   readonly serviceHomeAddress: string;
-  readonly benefitsConnected: boolean;
-  readonly benefitsActiveCases: number;
   readonly unlockedAlertDetail: string | undefined;
 }
 
@@ -179,8 +275,6 @@ export const INITIAL_UI_META: CompanionUiMetaState = {
   calendarEventWhenMin: undefined,
   entryTitles: {},
   serviceHomeAddress: "",
-  benefitsConnected: false,
-  benefitsActiveCases: 0,
   unlockedAlertDetail: undefined,
 };
 
@@ -188,13 +282,13 @@ export type CoSignTarget =
   | { readonly kind: "ride"; readonly id: string }
   | { readonly kind: "order"; readonly id: string }
   | { readonly kind: "hire"; readonly jobId: string; readonly proId: string }
-  | { readonly kind: "bill"; readonly id?: string }
-  | { readonly kind: "application"; readonly caseId: string };
+  | { readonly kind: "bill"; readonly id?: string };
 
 export const NOT_CONNECTED = "Not connected to a household yet.";
 
 export const PRIMARY_ROLES = ["PrimaryCaregiver"] as const;
 export const EDITOR_ROLES = ["PrimaryCaregiver", "CaregiverEditor"] as const;
+export const REMINDER_ROLES = ["PrimaryCaregiver", "CaregiverEditor", "CareHelper"] as const;
 export const ALL_CAREGIVER_ROLES = ["PrimaryCaregiver", "CaregiverEditor", "FamilyMember", "CareHelper"] as const;
 
 /** @throws {never} */

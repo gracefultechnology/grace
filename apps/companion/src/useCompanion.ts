@@ -1,7 +1,7 @@
 // spec/companion/index.md, "Story: Keep companion navigation, naming and semantic tokens consistent"
 import { Cause, Effect, Exit } from "effect";
 import { createContext, use, useCallback, useState, useSyncExternalStore } from "react";
-import { resolvedSeniorLabel, type CompanionPairing } from "../gen/companion.ts";
+import { resolvedSeniorLabel, showsCallAndScreenControlUi, type CompanionPairing } from "../gen/companion.ts";
 import { useMachineSelector as usePairingMachine } from "../gen/companion.react.ts";
 import { useMachineSelector as useNotificationsMachine } from "../gen/companion__notifications.react.ts";
 import { useMachineSelector as useSharedCalendarMachine } from "../gen/companion__sharedCalendar.react.ts";
@@ -12,7 +12,6 @@ import { useMachineSelector as useBillPayMachine } from "../gen/concierge__billP
 import { useMachineSelector as useDeliveriesMachine } from "../gen/concierge__groceryAndErrands.react.ts";
 import { useMachineSelector as useServicesMachine } from "../gen/concierge__homeServices.react.ts";
 import { useMachineSelector as useRidesMachine } from "../gen/concierge__ridePlanning.react.ts";
-import { useMachineSelector as useBenefitsMachine } from "../gen/shared__benefits.react.ts";
 import { useMachineSelector as useCallingMachine } from "../gen/shared__calling.react.ts";
 import { personOf, type CareCircle } from "../gen/shared__careCircle.ts";
 import { useMachineSelector as useCareCircleMachine } from "../gen/shared__careCircle.react.ts";
@@ -21,12 +20,13 @@ import {
   resolveMemberId,
   type CompanionAboutHerState,
   type CompanionActivityLogState,
-  type CompanionBenefitsState,
   type CompanionBillState,
   type CompanionCallMediaState,
   type CompanionCalendarMeta,
+  type CompanionHouseholdParityState,
   type CompanionMediaState,
   type CompanionNotificationPrefs,
+  type CompanionPasswordVaultState,
   type CompanionUiMetaState,
   type HouseholdSession,
 } from "./companionTypes.ts";
@@ -37,9 +37,10 @@ type MachineStates = Omit<
   | "sessionSvc"
   | "mediaStore"
   | "activityLogStore"
+  | "passwordVaultStore"
+  | "parityStore"
   | "uiMetaStore"
   | "billStore"
-  | "benefitsStore"
   | "aboutHerStore"
   | "notifPrefsStore"
   | "calendarMetaStore"
@@ -91,6 +92,16 @@ export function useActivityLogState(): CompanionActivityLogState {
   return useSyncExternalStore(activityLogStore.subscribe, activityLogStore.get, activityLogStore.get);
 }
 
+export function usePasswordVaultState(): CompanionPasswordVaultState {
+  const { passwordVaultStore } = useCompanion().reading;
+  return useSyncExternalStore(passwordVaultStore.subscribe, passwordVaultStore.get, passwordVaultStore.get);
+}
+
+export function useHouseholdParityState(): CompanionHouseholdParityState {
+  const { parityStore } = useCompanion().reading;
+  return useSyncExternalStore(parityStore.subscribe, parityStore.get, parityStore.get);
+}
+
 export function useUiMetaState(): CompanionUiMetaState {
   const { uiMetaStore } = useCompanion().reading;
   return useSyncExternalStore(uiMetaStore.subscribe, uiMetaStore.get, uiMetaStore.get);
@@ -99,11 +110,6 @@ export function useUiMetaState(): CompanionUiMetaState {
 export function useBillCoSignState(): CompanionBillState {
   const { billStore } = useCompanion().reading;
   return useSyncExternalStore(billStore.subscribe, billStore.get, billStore.get);
-}
-
-export function useBenefitsState(): CompanionBenefitsState {
-  const { benefitsStore } = useCompanion().reading;
-  return useSyncExternalStore(benefitsStore.subscribe, benefitsStore.get, benefitsStore.get);
 }
 
 export function useAboutHerState(): CompanionAboutHerState {
@@ -162,7 +168,10 @@ export const useRidesSelector = primedSelector("rides", useRidesMachine);
 export const useDeliveriesSelector = primedSelector("deliveries", useDeliveriesMachine);
 export const useServicesSelector = primedSelector("services", useServicesMachine);
 export const useBillPaySelector = primedSelector("billPay", useBillPayMachine);
-export const useBenefitsSelector = primedSelector("benefits", useBenefitsMachine);
+
+export function useVideoCallingEnabled(): boolean {
+  return useCallingSelector(showsCallAndScreenControlUi);
+}
 
 const selectTodayName = (today: TodayDigest) => today.seniorName;
 const selectPairingName = (pairing: CompanionPairing) => pairing.firstName;

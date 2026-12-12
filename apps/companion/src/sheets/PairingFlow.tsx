@@ -16,7 +16,7 @@ import { useState } from "react";
 import {
   canAskAgain,
   canPhotoStored,
-  grantLines,
+  visibleGrantLines,
   type CompanionPairing,
 } from "../../gen/companion.ts";
 import { hashPhotoFile } from "../companionTypes.ts";
@@ -226,7 +226,9 @@ export function PairingFlow({
 
   if (!open) return null;
 
-  const grants = grantLines(pairing.shownGrants).map((line) => personalizeGrantLine(line, pairing.firstName));
+  const grants = visibleGrantLines(pairing.shownGrants, pairing.videoCallingEnabled).map((line) =>
+    personalizeGrantLine(line, pairing.firstName),
+  );
   const showAddPhotoForPaired =
     pairing.stage === "Paired" && !pairing.hasPhoto && (mode === "add-photo" || canPhotoStored(pairing, "EnclaveRelay"));
   const telHref = aboutHer.phoneNumber.trim() !== "" ? `tel:${aboutHer.phoneNumber.trim()}` : "tel:";

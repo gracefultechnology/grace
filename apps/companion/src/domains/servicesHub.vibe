@@ -56,16 +56,9 @@ import {
   type RiderPhone,
 } from "../../gen/concierge__ridePlanning.effect.vibe"
 import {
-  canOpenAgencySite,
-  canWithdrawCase,
-  type Machine as BenefitsMachine,
-} from "../../gen/shared__benefits.effect.vibe"
-import { benefitsRoleSender } from "../actors.auth.vibe"
-import {
   EDITOR_ROLES,
   PRIMARY_ROLES,
   newId,
-  type ApplicationCoSignItem,
   type BillCoSignItem,
   type CompanionAboutHerState,
   type CompanionBillState,
@@ -112,35 +105,6 @@ interface BookAppointmentRideInput {
   readonly driverNote?: string
 }
 
-effect function setApplicationStatus(
-  billStore: ReactiveStore<CompanionBillState>,
-  caseId: string,
-  nextStatus: "WaitingForHerTap" | "Declined",
-) {
-  try sync(() =>
-    billStore.update((state) => ({
-      ...state,
-      applications: state.applications.map((item) =>
-        item.caseId === caseId ? { ...item, status: nextStatus } : item,
-      ),
-    })),
-  )
-}
-
-effect function resolveApplicationDecision(
-  sessionSvc: CompanionSession.Shape,
-  billStore: ReactiveStore<CompanionBillState>,
-  caseId: string,
-  nextStatus: "WaitingForHerTap" | "Declined",
-) {
-  try actorFor(sessionSvc, "services", EDITOR_ROLES)
-  const app = (try sync(() => billStore.get())).applications.find(
-    (item) => item.caseId === caseId && item.status === "NeedsYourOk",
-  )
-  if (app === undefined) throw new ActionRefused({ reason: "That application isn't waiting for your OK." })
-  try setApplicationStatus(billStore, caseId, nextStatus)
-}
-
 effect function requireBiometricFaceId(bridge: CompanionNativeBridge, reason: string) {
   const auth = try invokeNativeCall(vaultAuthenticateBiometric, () =>
     bridge.vault.authenticateBiometric({ reason }),
@@ -148,14 +112,13 @@ effect function requireBiometricFaceId(bridge: CompanionNativeBridge, reason: st
   try ensureAllowed(auth.verified, "Face ID verification was cancelled or failed.")
 }
 
-function makeBillAndBenefitsCoSignActions(
+function makeBillCoSignActions(
   sessionSvc: CompanionSession.Shape,
   bridge: CompanionNativeBridge,
   rides: RidesMachine.Shape,
   deliveries: DeliveriesMachine.Shape,
   services: ServicesMachine.Shape,
   billPay: BillPayMachine.Shape,
-  benefits: BenefitsMachine.Shape,
   billStore: ReactiveStore<CompanionBillState>,
   enclave: EnclaveClient.Shape,
 ) {
@@ -216,33 +179,6 @@ function makeBillAndBenefitsCoSignActions(
       try enclave.syncBillDecision({ action: "haltBillPayment" })
       try billPay.send({ type: "haltBillPayment" }, by)
     },
-    effect stageApplicationForCoSign(item: ApplicationCoSignItem) {
-      try actorFor(sessionSvc, "services", EDITOR_ROLES)
-      try sync(() => billStore.update((current) => ({
-        ...current,
-        applications: [...current.applications.filter((existing) => existing.caseId !== item.caseId), item],
-      })))
-    },
-    effect approveApplication(caseId: string) {
-      const by = benefitsRoleSender(try sessionSvc.get())
-      if (by !== undefined && canOpenAgencySite(try benefits.get(), caseId, by)) {
-        try enclave.syncBenefits({ action: "openAgencySite", caseId })
-        try benefits.send({ type: "openAgencySite", caseId }, by)
-        try setApplicationStatus(billStore, caseId, "WaitingForHerTap")
-        return
-      }
-      try resolveApplicationDecision(sessionSvc, billStore, caseId, "WaitingForHerTap")
-    },
-    effect declineApplication(caseId: string) {
-      const by = benefitsRoleSender(try sessionSvc.get())
-      if (by !== undefined && canWithdrawCase(try benefits.get(), caseId, by)) {
-        try enclave.syncBenefits({ action: "withdrawCase", caseId })
-        try benefits.send({ type: "withdrawCase", caseId }, by)
-        try setApplicationStatus(billStore, caseId, "Declined")
-        return
-      }
-      try resolveApplicationDecision(sessionSvc, billStore, caseId, "Declined")
-    },
   }
 }
 
@@ -253,7 +189,6 @@ function makeCoSignActions(
   deliveries: DeliveriesMachine.Shape,
   services: ServicesMachine.Shape,
   billPay: BillPayMachine.Shape,
-  benefits: BenefitsMachine.Shape,
   calendar: SharedCalendarMachine.Shape,
   billStore: ReactiveStore<CompanionBillState>,
   enclave: EnclaveClient.Shape,
@@ -406,14 +341,13 @@ function makeCoSignActions(
       try enclave.syncHomeService({ action: "cancelService", jobId })
       try services.send({ type: "cancelService", jobId }, by)
     },
-    ...makeBillAndBenefitsCoSignActions(
+    ...makeBillCoSignActions(
       sessionSvc,
       bridge,
       rides,
       deliveries,
       services,
       billPay,
-      benefits,
       billStore,
       enclave,
     ),
@@ -625,7 +559,6 @@ export function makeServicesHubActions(
   deliveries: DeliveriesMachine.Shape,
   services: ServicesMachine.Shape,
   billPay: BillPayMachine.Shape,
-  benefits: BenefitsMachine.Shape,
   calendar: SharedCalendarMachine.Shape,
   today: TodayDigestMachine.Shape,
   uiMetaStore: ReactiveStore<CompanionUiMetaState>,
@@ -634,7 +567,7 @@ export function makeServicesHubActions(
   enclave: EnclaveClient.Shape,
 ) {
   return {
-    ...makeCoSignActions(sessionSvc, bridge, rides, deliveries, services, billPay, benefits, calendar, billStore, enclave),
+    ...makeCoSignActions(sessionSvc, bridge, rides, deliveries, services, billPay, calendar, billStore, enclave),
     ...makeServiceSetupActions(sessionSvc, rides, deliveries, services, billPay, today, uiMetaStore, billStore, aboutHerStore, enclave),
   }
 }
