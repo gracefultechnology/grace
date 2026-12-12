@@ -10,7 +10,8 @@ export const options: Options = {
   receipts: {
     acceptInvite: ["circle-grant-change"],
     revokeMember: ["circle-grant-change"],
-    setAccess: ["circle-grant-change"],
+    setScreenView: ["circle-grant-change"],
+    setScreenControl: ["circle-grant-change"],
     changeCarePlanMode: ["circle-grant-change"],
     setVaultMode: ["circle-grant-change"],
   },

@@ -76,13 +76,12 @@ pure val bookedEvidenceValues = Set("", "pro-confirm-1")
 pure val approvedValues = Set(true, false)
 ```
 
-### Bills and benefits applications follow their own guardrail and benefits records on the co-sign sheet
+### Bills follow their own guardrail records on the co-sign sheet
 
-Bills awaiting Susan's OK read from the household [bill-pay guardrails](../concierge/billPayGuardrails.md) record, and benefits applications read from the household [benefits](../shared/benefits.md) record. Neither keeps a separate local list on the Companion.
+Bills awaiting Susan's OK read from the household [bill-pay guardrails](../concierge/billPayGuardrails.md) record. The Companion keeps no separate local list.
 
 ```quint
 import billPayGuardrails as BP from "../concierge/billPayGuardrails"
-import benefits as BEN from "../shared/benefits"
 
 pure def billSheetOf(b: BP::BillPayPolicy): SheetStatus =
   if (b.phase == BP::AwaitingCaregiverCoSign) NeedsYourOk
@@ -90,25 +89,19 @@ pure def billSheetOf(b: BP::BillPayPolicy): SheetStatus =
   else if (b.phase == BP::BillDispatched) Sending
   else if (b.phase == BP::BillConfirmed and b.serverRecord.confirmationRef != "") Booked
   else NoSheet
-
-pure def applicationSheetOf(k: BEN::BenefitCase): SheetStatus =
-  if (k.phase == BEN::Ready) NeedsYourOk
-  else if (k.phase == BEN::AtAgency) WaitingForHerTap
-  else if (k.phase == BEN::Submitted or k.phase == BEN::Approved) Ordered
-  else NoSheet
 ```
 
-### Approve sends a ride or a hire, but only reopens the last button for her on a store's or an agency's page
+### Approve sends a ride or a hire, but only reopens the last button for her on a store's page
 
-Susan's Approve is the submitting tap for what Grace sends herself, a ride or a hire. For an order or an application whose last button is on a store's or agency's page, Approve only lets her tap Check out or Go to the agency site there, on her tablet; her tablet then says "Susan said yes. Tap Check out when you're ready." Approving an order never checks it out: the order stays in review, approved for that revision, until her own tap. Approve asks for Face ID when the total is above Susan's limit for that kind, from the spending limits on My page, and never at or below it.
+Susan's Approve is the submitting tap for what Grace sends herself, a ride or a hire. For an order whose last button is on a store's page, Approve only lets her tap Check out there, on her tablet; her tablet then says "Susan said yes. Tap Check out when you're ready." Approving an order never checks it out: the order stays in review, approved for that revision, until her own tap. Approve asks for Face ID when the total is above Susan's limit for that kind, from the spending limits on My page, and never at or below it.
 
 ```quint
-type OkFor = ARide | AHire | AnOrder | AnApplication
+type OkFor = ARide | AHire | AnOrder
 
 pure def approveSends(k: OkFor): bool = k == ARide or k == AHire
 
 pure def lawApproveOnlyReopensThirdPartyButtons(k: OkFor): bool =
-  ((k == AnOrder or k == AnApplication) implies not(approveSends(k))) and
+  (k == AnOrder implies not(approveSends(k))) and
   ((k == ARide or k == AHire) implies approveSends(k))
 
 pure def lawApprovingAnOrderNeverChecksItOut(ds: GE::Deliveries, orderId: str, rev: int): bool =
@@ -138,7 +131,7 @@ pure def lawAddressOnlyAfterApproval(phase: HS::JobPhase, addressReleased: bool)
 
 ### The Companion starts no vendor request except a ride from an appointment's Getting there
 
-Nothing on the Companion starts an order, a hire or an application. The one request a caregiver starts is a ride booked from an appointment's Getting there row, and only where that row offers Book a ride: a car may be needed, a ride service is set up and no ride is linked to the appointment yet.
+Nothing on the Companion starts an order or a hire. The one request a caregiver starts is a ride booked from an appointment's Getting there row, and only where that row offers Book a ride: a car may be needed, a ride service is set up and no ride is linked to the appointment yet.
 
 ```quint
 pure def companionMayStart(k: OkFor, shown: SC::GettingThereShown): bool = k == ARide and shown == SC::BookARide
@@ -161,20 +154,19 @@ pure val rideVendorRefValues = Set("", "uh-trip-9")
 
 ### Each of her services reads Connected or Not set up from its own records
 
-The group of her services lists Ride service, Stores and pharmacy, Usual groceries, Services (People Susan trusts) and Benefits access, each "Connected" when its records are set up and "Not set up" otherwise, followed by Spending limits.
+The group of her services lists Ride service, Stores and pharmacy, Usual groceries and Services (People Susan trusts), each "Connected" when its records are set up and "Not set up" otherwise, followed by Spending limits.
 
 ```quint
-type HerService = RideService | StoresAndPharmacy | UsualGroceries | HomeServicesRow | BenefitsAccess
+type HerService = RideService | StoresAndPharmacy | UsualGroceries | HomeServicesRow
 
 pure def connectedWords(connected: bool): str = if (connected) "Connected" else "Not set up"
 
-pure def serviceConnected(s: HerService, rs: RP::Rides, ds: GE::Deliveries, ss: HS::Services, benefitsAccess: bool): bool =
+pure def serviceConnected(s: HerService, rs: RP::Rides, ds: GE::Deliveries, ss: HS::Services): bool =
   match s {
     | RideService => RP::ridesSetUp(rs)
     | StoresAndPharmacy => ds.storesSetUp.size() > 0
     | UsualGroceries => ds.staples.length() > 0
     | HomeServicesRow => ss.setUp
-    | BenefitsAccess => benefitsAccess
   }
 
 pure def lawConnectedOnlyWhenSetUp(connected: bool): bool =
@@ -183,7 +175,7 @@ pure def lawConnectedOnlyWhenSetUp(connected: bool): bool =
 
 ### Spending limits are one screen over the ride, delivery and services caps
 
-"Ask me before" her name "spends more than" shows the ride, delivery and services caps from their records (at first $50, $120 and $150) and **Ask me every time**, which sets the ask-every-time switch of all three records (the ride, delivery and services settings) and reads on only when all three ask every time. Approve asks for Face ID when a ride, an order or a hire costs more than its own cap here, never at or below it; an application carries no amount and never asks.
+"Ask me before" her name "spends more than" shows the ride, delivery and services caps from their records (at first $50, $120 and $150) and **Ask me every time**, which sets the ask-every-time switch of all three records (the ride, delivery and services settings) and reads on only when all three ask every time. Approve asks for Face ID when a ride, an order or a hire costs more than its own cap here, never at or below it.
 
 ```quint
 type SpendingLimits = { ridesCents: int, deliveryCents: int, servicesCents: int, askEveryTime: bool }
@@ -202,11 +194,10 @@ pure def capFor(k: OkFor, l: SpendingLimits): int =
     | ARide => l.ridesCents
     | AnOrder => l.deliveryCents
     | AHire => l.servicesCents
-    | AnApplication => 0
   }
 
 pure def approveNeedsFaceId(k: OkFor, totalCents: int, l: SpendingLimits): bool =
-  k != AnApplication and totalCents > capFor(k, l)
+  totalCents > capFor(k, l)
 
 pure def lawFaceIdAboveTheLimit(k: OkFor, totalCents: int, rs: RP::Rides, ds: GE::Deliveries, ss: HS::Services): bool = {
   val l = spendingLimits(rs, ds, ss)
@@ -214,7 +205,7 @@ pure def lawFaceIdAboveTheLimit(k: OkFor, totalCents: int, rs: RP::Rides, ds: GE
   ((k == ARide and totalCents > rs.fareCapCents) implies approveNeedsFaceId(k, totalCents, l)) and
   ((k == AnOrder and totalCents > ds.spendCapCents) implies approveNeedsFaceId(k, totalCents, l)) and
   ((k == AHire and totalCents > ss.serviceCapCents) implies approveNeedsFaceId(k, totalCents, l)) and
-  (approveNeedsFaceId(k, totalCents, l) implies (k != AnApplication and totalCents > capFor(k, l)))
+  (approveNeedsFaceId(k, totalCents, l) implies totalCents > capFor(k, l))
 }
 
 pure val totalCentsValues = Set(2400, 5000, 8500, 13000, 16000)

@@ -1,4 +1,4 @@
-// spec/shared/careCircle.md, "Story: Invite and verify members of the senior's care circle"; spec/shared/careCircle.md, "Story: Enforce role permissions and senior autonomy veto"; spec/shared/careCircle.md, "Story: Change care plan mode and vault protection mode with proper authority"; spec/shared/careCircle.md, "Story: Choose who can call me and see my screen"; spec/shared/careCircle.md, "Story: Set my calling photo"; spec/shared/careCircle.md, "Story: Choose what my phone calls her"; spec/shared/careCircle.md, "Story: Tell Susan something is wrong at home"
+// spec/shared/careCircle.md, "Story: Invite and verify members of the senior's care circle"; spec/shared/careCircle.md, "Story: Enforce role permissions and senior autonomy veto"; spec/shared/careCircle.md, "Story: Change care plan mode and vault protection mode with proper authority"; spec/shared/careCircle.md, "Story: Choose who can call me, view my screen, and control my screen independently"; spec/shared/careCircle.md, "Story: Set my calling photo"; spec/shared/careCircle.md, "Story: Choose what my phone calls her"; spec/shared/careCircle.md, "Story: Tell Susan something is wrong at home"
 
 import {
   Machine,
@@ -6,8 +6,6 @@ import {
   NotAState,
   Rejected,
   type admits,
-  accessRank,
-  accessWordsOnTablet,
   alertLine,
   alertNumberOf,
   alertOf,
@@ -16,6 +14,7 @@ import {
   carePlanName,
   decodeState,
   deliveryOf,
+  effectiveCanControlScreen,
   hasPermission,
   homePaused,
   initial,
@@ -26,7 +25,6 @@ import {
   statusOf,
   tradeFixes,
   visitPaused,
-  type Access,
   type AccessChange,
   type ActorRole,
   type AlertConcern,
@@ -39,6 +37,7 @@ import {
   type MemberStatus,
   type Person,
   type Photo,
+  type ScreenPermissionKind,
   type SusanAlert,
   type VaultMode,
   type VisitTrade,
@@ -51,8 +50,6 @@ type By<Step extends keyof typeof admits> = Sender<(typeof admits)[Step][number]
 export {
   NotAState as CareCircleNotAState,
   Rejected as CareCircleRejected,
-  accessRank,
-  accessWordsOnTablet,
   alertLine,
   alertNumberOf,
   alertOf,
@@ -61,6 +58,7 @@ export {
   carePlanName,
   decodeState as decodeCareCircleState,
   deliveryOf,
+  effectiveCanControlScreen,
   hasPermission,
   homePaused,
   initial as initialCareCircle,
@@ -73,7 +71,6 @@ export {
   visitPaused,
 }
 export type {
-  Access,
   AccessChange,
   ActorRole,
   AlertConcern,
@@ -86,6 +83,7 @@ export type {
   MemberStatus,
   Person,
   Photo,
+  ScreenPermissionKind,
   SusanAlert,
   VaultMode,
   VisitTrade,
@@ -103,9 +101,10 @@ export service CareCircleService {
   requestManagedPlan(by: By<"requestManagedPlan">): CareCircle!Rejected
   declineManagedPlan(by: By<"declineManagedPlan">): CareCircle!Rejected
   setVaultMode(targetVaultMode: VaultMode, by: By<"setVaultMode">): CareCircle!Rejected
+  setVideoCallingEnabled(on: boolean, by: By<"setVideoCallingEnabled">): CareCircle!Rejected
   pairCompanion(memberId: string, by: By<"pairCompanion">): CareCircle!Rejected
-  setAccess(memberId: string, level: Access, by: By<"setAccess">): CareCircle!Rejected
-  setBenefitsAccess(memberId: string, on: boolean, by: By<"setBenefitsAccess">): CareCircle!Rejected
+  setScreenView(memberId: string, allowed: boolean, by: By<"setScreenView">): CareCircle!Rejected
+  setScreenControl(memberId: string, allowed: boolean, by: By<"setScreenControl">): CareCircle!Rejected
   setPhoto(memberId: string, hash: string, by: By<"setPhoto">): CareCircle!Rejected
   offerSeniorPhoto(hash: string, by: By<"offerSeniorPhoto">): CareCircle!Rejected
   answerSeniorPhoto(use: boolean, by: By<"answerSeniorPhoto">): CareCircle!Rejected
@@ -155,13 +154,18 @@ export const careCircleLive = (start?: CareCircle) =>
             try recordCareCircleReceipt(proven)
             return proven
           },
+          setVideoCallingEnabled: (on, by) => m.send({ type: "setVideoCallingEnabled", on }, by),
           pairCompanion: (memberId, by) => m.send({ type: "pairCompanion", memberId }, by),
-          setAccess: (memberId, level, by) => effect {
-            const proven = try m.send({ type: "setAccess", memberId, level }, by)
+          setScreenView: (memberId, allowed, by) => effect {
+            const proven = try m.send({ type: "setScreenView", memberId, allowed }, by)
             try recordCareCircleReceipt(proven)
             return proven
           },
-          setBenefitsAccess: (memberId, on, by) => m.send({ type: "setBenefitsAccess", memberId, on }, by),
+          setScreenControl: (memberId, allowed, by) => effect {
+            const proven = try m.send({ type: "setScreenControl", memberId, allowed }, by)
+            try recordCareCircleReceipt(proven)
+            return proven
+          },
           setPhoto: (memberId, hash, by) => m.send({ type: "setPhoto", memberId, hash }, by),
           offerSeniorPhoto: (hash, by) => m.send({ type: "offerSeniorPhoto", hash }, by),
           answerSeniorPhoto: (use, by) => m.send({ type: "answerSeniorPhoto", use }, by),

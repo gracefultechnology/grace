@@ -1,6 +1,6 @@
-# Companion: her documents and the activity log
+# Companion: her documents, photos, saved details, Admin-only passwords, accessibility settings and the activity log
 
-Her page on the Companion has three groups, each naming her as this caregiver calls her: **About** her, **How** she **gets help** and **Her things** (with Mom chosen at pairing: About Mom, How Mom gets help). Her things holds her **Documents**, **Benefits** and the **Activity** log. Her passwords stay only in her tablet's vault: the Companion lists none, keeps none and saves none. Each document she shared with family has two switches: **Family can see it** and **Grace can use it to help** her, again with the word this caregiver calls her. Changing a switch needs this phone's device attestation (Apple App Attest or Google Play Integrity) and a Face ID or fingerprint unlock; reading the Activity log needs only a verified phone. Each document carries the [document vault's](../shared/documentVault.md) status: a document the enclave quarantined for holding a password, PIN or card code is never one Grace can use, and Grace can use only a document whose words a caregiver checked. Revoking someone from the circle is the [Care Circle's](../shared/careCircle.md), and the rotation it starts for the household's shared sign-ins is the [shared vault's](../shared/vaultCrypto.md). Who may call her and see or help on her screen is the Care Circle's too: the Companion shows a grant Margaret gives as a line (David "can see" her screen, "she sets this") rather than a switch.
+Her page on the Companion has three groups, each naming her as this caregiver calls her: **About** her, **How** she **gets help** and **Her things** (with Mom chosen at pairing: About Mom, How Mom gets help). Her things holds her **Documents**, **Photos**, **Saved details** ("What Grace remembers"), **Tablet settings** (text size, voice pace, quiet hours), **Passwords** (strictly Admin / `PrimaryCaregiver` ONLY — completely hidden and denied for `CaregiverEditor`, `CareHelper` / nurse caregiver, and `FamilyMember`), and the **Activity** log. Each document she shared with family has two switches: **Family can see it** and **Grace can use it to help** her, again with the word this caregiver calls her. Changing a switch or unlocking/managing the Password Manager needs this phone's device attestation (Apple App Attest or Google Play Integrity) and a Face ID or fingerprint unlock; reading the Activity log needs only a verified phone. Each document carries the [document vault's](../shared/documentVault.md) status: a document the enclave quarantined for holding a password, PIN or card code is never one Grace can use, and Grace can use only a document whose words a caregiver checked. Revoking someone from the circle is the [Care Circle's](../shared/careCircle.md), and the rotation it starts for the household's shared sign-ins is the [shared vault's](../shared/vaultCrypto.md). Who may call her, see her screen, and control her screen are independent switches in the Care Circle.
 
 ## Story: Choose who sees each of Margaret's documents and whether Grace may use it
 
@@ -15,7 +15,7 @@ Unlocking succeeds only on a phone whose attestation is verified, after its own 
 ```quint
 import documentVault as DV from "../shared/documentVault"
 
-type VaultRole = PrimaryCaregiver | CaregiverEditor | AttestationHost | EnclaveRelay
+type VaultRole = PrimaryCaregiver | CaregiverEditor | CareHelper | FamilyMember | AttestationHost | EnclaveRelay
 type AttestationStatus = AttestationPending | AttestationVerified | AttestationFailed
 
 type DocumentShare = {
@@ -37,6 +37,9 @@ type CompanionVaultManager = {
   attestation: AttestationStatus,
   biometricUnlocked: bool,
   vaultSessionActive: bool,
+  passwordsOpen: bool,
+  passwordOpsCount: int,
+  parityEditsCount: int,
   docs: List[DocumentShare],
   auditLogOpen: bool,
   auditInspectionCount: int,
@@ -53,6 +56,9 @@ pure val initial: CompanionVaultManager = {
   attestation: AttestationPending,
   biometricUnlocked: false,
   vaultSessionActive: false,
+  passwordsOpen: false,
+  passwordOpsCount: 0,
+  parityEditsCount: 0,
   docs: List(),
   auditLogOpen: false,
   auditInspectionCount: 0,
@@ -68,7 +74,7 @@ pure def canReportAttestation(v: CompanionVaultManager, nextAttestation: Attesta
 
 pure def reportAttestation(v: CompanionVaultManager, nextAttestation: AttestationStatus, by: VaultRole): CompanionVaultManager =
   if (nextAttestation == AttestationVerified) { ...v, attestation: AttestationVerified }
-  else { ...v, attestation: nextAttestation, biometricUnlocked: false, vaultSessionActive: false, auditLogOpen: false }
+  else { ...v, attestation: nextAttestation, biometricUnlocked: false, vaultSessionActive: false, passwordsOpen: false, auditLogOpen: false }
 
 pure def canUnlockVault(v: CompanionVaultManager, by: VaultRole): bool =
   (by == PrimaryCaregiver or by == CaregiverEditor) and
@@ -79,14 +85,15 @@ pure def unlockVault(v: CompanionVaultManager, by: VaultRole): CompanionVaultMan
 
 pure def canLockVault(v: CompanionVaultManager, by: VaultRole): bool =
   (by == PrimaryCaregiver or by == CaregiverEditor or by == AttestationHost) and
-  (v.biometricUnlocked or v.vaultSessionActive or v.auditLogOpen)
+  (v.biometricUnlocked or v.vaultSessionActive or v.passwordsOpen or v.auditLogOpen)
 
 pure def lockVault(v: CompanionVaultManager, by: VaultRole): CompanionVaultManager =
-  { ...v, biometricUnlocked: false, vaultSessionActive: false, auditLogOpen: false }
+  { ...v, biometricUnlocked: false, vaultSessionActive: false, passwordsOpen: false, auditLogOpen: false }
 
 pure def alwaysVaultActionRequiresBiometricAndAttestation(v: CompanionVaultManager): bool =
   (v.biometricUnlocked implies v.attestation == AttestationVerified) and
   (v.vaultSessionActive implies vaultGateOpen(v)) and
+  (v.passwordsOpen implies vaultGateOpen(v)) and
   (v.auditLogOpen implies v.attestation == AttestationVerified)
 
 pure def lawUnverifiedAttestationBlocksDocumentSwitches(v: CompanionVaultManager, docId: str, familyCanSee: bool, graceCanUse: bool, by: VaultRole): bool =
@@ -175,13 +182,63 @@ pure def alwaysExternalCallShareRequiresVerifiedDoc(v: CompanionVaultManager): b
   v.docs.every(d => d.graceCanUse implies (d.familyCanSee and d.status == DV::VerifiedDoc))
 
 pure def stepVaultMutationRequiresBiometricAndAttestation(before: CompanionVaultManager, via: str, after: CompanionVaultManager, out: List[VaultEffect]): bool =
-  (via == "setDocumentSwitches" implies vaultGateOpen(before)) and
+  ((via == "setDocumentSwitches" or via == "openPasswords" or via == "managePasswordItem") implies vaultGateOpen(before)) and
   out.every(eff => match eff {
     | VaultAuditEmitted(_) => vaultGateOpen(before)
   })
 
 pure def lawEditorCannotChangeSwitches(v: CompanionVaultManager, docId: str, familyCanSee: bool, graceCanUse: bool): bool =
   not(canSetDocumentSwitches(v, docId, familyCanSee, graceCanUse, CaregiverEditor))
+```
+
+## Story: Admin-only password management and companion parity over photos, saved details, and tablet settings
+
+> As Susan (Admin / PrimaryCaregiver), I want to unlock and view or manage
+> household passwords on my verified phone after biometrics, while non-admin
+> caregivers (editors, nurse caregivers, family members) can never open or
+> manage passwords, and permitted caregivers can manage photos, documents,
+> saved details, and tablet accessibility settings symmetrically with the tablet.
+
+### Only Admin (`PrimaryCaregiver`) may unlock and manage passwords; editors and admins may edit non-password household parity items
+
+Opening or managing household passwords requires `PrimaryCaregiver` and an unlocked attested vault gate; `CaregiverEditor`, `CareHelper`, and `FamilyMember` are hard-denied. Managing photos, saved details ("What Grace remembers"), and tablet accessibility settings (text size, voice pace, quiet hours) is permitted for `PrimaryCaregiver` and `CaregiverEditor` on a verified phone.
+
+```quint
+type ParitySection = ManagePhotos | ManageSavedDetails | ManageTabletAccessibility
+
+pure def canOpenPasswords(v: CompanionVaultManager, by: VaultRole): bool =
+  by == PrimaryCaregiver and vaultGateOpen(v) and not(v.passwordsOpen)
+
+pure def openPasswords(v: CompanionVaultManager, by: VaultRole): VaultStep =
+  { state: { ...v,
+      passwordsOpen: true,
+      passwordOpsCount: v.passwordOpsCount + 1,
+      auditEntries: v.auditEntries.append({ seqNum: v.nextSeq, eventKind: "passwords_opened", targetId: "household_vault" }),
+      nextSeq: v.nextSeq + 1 },
+    out: List(VaultAuditEmitted({ eventKind: "passwords_opened", targetId: "household_vault" })) }
+
+pure def canManagePasswordItem(v: CompanionVaultManager, itemId: str, by: VaultRole): bool =
+  by == PrimaryCaregiver and vaultGateOpen(v) and v.passwordsOpen and itemId != ""
+
+pure def managePasswordItem(v: CompanionVaultManager, itemId: str, by: VaultRole): VaultStep =
+  { state: { ...v,
+      passwordOpsCount: v.passwordOpsCount + 1,
+      auditEntries: v.auditEntries.append({ seqNum: v.nextSeq, eventKind: "password_item_updated", targetId: itemId }),
+      nextSeq: v.nextSeq + 1 },
+    out: List(VaultAuditEmitted({ eventKind: "password_item_updated", targetId: itemId })) }
+
+pure def canEditHouseholdParity(v: CompanionVaultManager, section: ParitySection, by: VaultRole): bool =
+  (by == PrimaryCaregiver or by == CaregiverEditor) and v.attestation == AttestationVerified
+
+pure def editHouseholdParity(v: CompanionVaultManager, section: ParitySection, by: VaultRole): CompanionVaultManager =
+  { ...v, parityEditsCount: v.parityEditsCount + 1 }
+
+pure def lawOnlyAdminCompanionAccessesPasswords(v: CompanionVaultManager, itemId: str): bool =
+  Set(CaregiverEditor, CareHelper, FamilyMember, AttestationHost, EnclaveRelay).forall(role =>
+    not(canOpenPasswords(v, role)) and not(canManagePasswordItem(v, itemId, role)))
+
+pure def stepPasswordsOpenedOnlyByAdmin(before: CompanionVaultManager, via: str, after: CompanionVaultManager): bool =
+  (after.passwordsOpen and not(before.passwordsOpen)) implies via == "openPasswords"
 ```
 
 ## Story: Read what happened in the household
@@ -202,7 +259,8 @@ pure def inspectAuditLog(v: CompanionVaultManager, by: VaultRole): CompanionVaul
   { ...v, auditLogOpen: true, auditInspectionCount: v.auditInspectionCount + 1 }
 
 pure def alwaysVaultCountersConsistent(v: CompanionVaultManager): bool =
-  v.nextSeq >= 1 and v.auditInspectionCount >= 0 and v.auditEntries.length() == v.nextSeq - 1
+  v.nextSeq >= 1 and v.auditInspectionCount >= 0 and v.passwordOpsCount >= 0 and v.parityEditsCount >= 0 and
+  v.auditEntries.length() == v.nextSeq - 1
 
 pure def stepAuditLogOnlyGrows(before: CompanionVaultManager, after: CompanionVaultManager): bool =
   after.auditEntries.length() >= before.auditEntries.length()
@@ -212,6 +270,7 @@ pure def stepAuditLogOnlyGrows(before: CompanionVaultManager, after: CompanionVa
 
 ```quint
 pure val docIdValues = Set("", "doc1", "doc2")
+pure val itemIdValues = Set("", "pw1")
 pure val attestedVault: CompanionVaultManager = reportAttestation(initial, AttestationVerified, AttestationHost)
 pure val vValues = Set(initial, attestedVault, unlockVault(attestedVault, PrimaryCaregiver),
   reportAttestation(initial, AttestationFailed, AttestationHost))
@@ -225,6 +284,9 @@ pure def sometimesSecretDocQuarantined(v: CompanionVaultManager): bool =
 pure def sometimesAuditLogInspected(v: CompanionVaultManager): bool =
   v.auditLogOpen and v.auditInspectionCount > 0
 
+pure def sometimesPrimaryCaregiverManagesPasswords(v: CompanionVaultManager): bool =
+  v.passwordsOpen and v.passwordOpsCount >= 2
+
 pure val eval_witness_sometimesVerifiedDocSharedForExternalCalls = (
   ("reportAttestation", AttestationVerified, AttestationHost),
   ("unlockVault", PrimaryCaregiver),
@@ -237,6 +299,16 @@ pure val eval_witness_sometimesSecretDocQuarantined = ("documentListed", "doc2",
 pure val eval_witness_sometimesAuditLogInspected = (
   ("reportAttestation", AttestationVerified, AttestationHost),
   ("inspectAuditLog", PrimaryCaregiver))
+
+pure val eval_witness_sometimesPrimaryCaregiverManagesPasswords = (
+  ("reportAttestation", AttestationVerified, AttestationHost),
+  ("unlockVault", PrimaryCaregiver),
+  ("openPasswords", PrimaryCaregiver),
+  ("managePasswordItem", "pw1", PrimaryCaregiver))
+
+pure val eval_witness_canEditHouseholdParity = (
+  ("reportAttestation", AttestationVerified, AttestationHost),
+  ("editHouseholdParity", ManageTabletAccessibility, CaregiverEditor))
 
 pure val eval_witness_canLockVault = (
   ("reportAttestation", AttestationVerified, AttestationHost),

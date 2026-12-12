@@ -1,4 +1,4 @@
-# Shared Care Circle, Vaults, Calls with Screen Help, Benefits and Compliance Foundations
+# Shared Care Circle, Vaults, Calls with Screen Help and Compliance Foundations
 
 Grace is one care platform across the senior's tablet (`apps/app`), the Companion phone app of the people who help her (`apps/companion`), and the HIPAA-compliant cloud concierge. Every surface shares the models, authorization boundaries, cryptographic isolation rules and compliance invariants specified here.
 
@@ -9,4 +9,3 @@ Grace needs no external recorder or wearable pendant, gives the AI agent no phon
 - [Zero-knowledge E2EE shared vault and executor recovery](./vaultCrypto.md)
 - [Shared document and agent context vault](./documentVault.md)
 - [Video calls with screen help](./calling.md)
-- [Benefits](./benefits.md)

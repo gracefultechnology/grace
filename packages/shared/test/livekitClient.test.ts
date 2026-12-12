@@ -1,10 +1,17 @@
-// spec/shared/calling.md, "Story: Call someone from the tablet"; spec/shared/calling.md, "Story: Answer a call"
+// spec/shared/calling.md, "Story: Call someone from the tablet"; spec/shared/calling.md, "Story: Answer a call"; spec/shared/calling.md, "Story: Help on the screen during a call"
 import { describe, expect, it, vi } from "vitest"
 import {
+  DEFAULT_VIDEO_CALLING_ENABLED,
+  isVideoCallingEnabled,
+} from "../src/featureFlags.ts"
+import {
+  LIVEKIT_SCREEN_CONTROL_TOPIC,
+  MAX_LIVEKIT_PARTICIPANTS,
   buildLiveKitSignalUrl,
   connectLiveKitRoom,
   type LiveKitMediaElementLike,
   type LiveKitPeerConnectionLike,
+  type LiveKitRemoteParticipantTrack,
   type LiveKitSessionState,
   type LiveKitWebSocketLike,
 } from "../src/livekitClient.ts"
@@ -232,5 +239,263 @@ describe("LiveKit WebRTC signaling client", () => {
     expect(remoteVideoEl.srcObject).toBeNull()
     expect(remoteAudioEl.srcObject).toBeNull()
     expect(session.state()).toBe("disconnected")
+  })
+
+  it("supports DataChannel publish & receive on grace.screen.control in fixture mode and exports default-OFF videoCalling flag helpers", async () => {
+    expect(DEFAULT_VIDEO_CALLING_ENABLED).toBe(false)
+    expect(isVideoCallingEnabled(undefined)).toBe(false)
+    expect(isVideoCallingEnabled("")).toBe(false)
+    expect(isVideoCallingEnabled("false")).toBe(false)
+    expect(isVideoCallingEnabled("0")).toBe(false)
+    expect(isVideoCallingEnabled("true")).toBe(true)
+    expect(isVideoCallingEnabled("1")).toBe(true)
+    expect(isVideoCallingEnabled(" TRUE ")).toBe(true)
+    expect(LIVEKIT_SCREEN_CONTROL_TOPIC).toBe("grace.screen.control")
+    expect(MAX_LIVEKIT_PARTICIPANTS).toBe(4)
+
+    FakeWebSocket.instances = []
+    FakePeerConnection.instances = []
+    const received: { text: string; sender: string | undefined }[] = []
+
+    const session = connectLiveKitRoom({
+      connection: {
+        url: "https://livekit.grace.example",
+        roomName: "grace-call-hh_2",
+        token: "jwt-token-456",
+      },
+      attachLocalMedia: false,
+      onControlData: (bytes, sender) => {
+        received.push({ text: new TextDecoder().decode(bytes), sender })
+      },
+      WebSocketImpl: FakeWebSocket,
+      RTCPeerConnectionImpl: FakePeerConnection,
+    })
+
+    const ws = FakeWebSocket.instances[0]
+    ws.open()
+
+    const sentOk = await session.publishControlData(JSON.stringify({ kind: "Tap", x: 0.5, y: 0.4 }))
+    expect(sentOk).toBe(true)
+    expect(JSON.parse(ws.sent[0])).toEqual({
+      type: "data",
+      topic: "grace.screen.control",
+      payload: JSON.stringify({ kind: "Tap", x: 0.5, y: 0.4 }),
+    })
+
+    ws.receive({
+      type: "data",
+      topic: "other.topic",
+      payload: "ignored",
+      participantIdentity: "susan",
+    })
+    ws.receive({
+      type: "data",
+      topic: "grace.screen.control",
+      payload: "{\"kind\":\"Point\"}",
+      participantIdentity: "susan",
+    })
+    expect(received).toEqual([{ text: "{\"kind\":\"Point\"}", sender: "susan" }])
+
+    await session.setScreenShareEnabled(true)
+    expect(JSON.parse(ws.sent[1])).toEqual({ type: "screen_share", enabled: true })
+    session.disconnect()
+  })
+
+  it("handles multi-participant tracks (up to 4 total), ScreenShare publish/subscribe, DataChannel topic filtering, and local camera track in livekit SDK transport", async () => {
+    const handlers = new Map<string, (...args: unknown[]) => void>()
+    const publishedData: { bytes: Uint8Array; opts: unknown }[] = []
+    const screenShareCalls: boolean[] = []
+    const micCalls: boolean[] = []
+    const camCalls: boolean[] = []
+
+    class FakeMediaStream {
+      readonly tracks: MediaStreamTrack[]
+      constructor(tracks: MediaStreamTrack[] = []) {
+        this.tracks = [...tracks]
+      }
+      getTracks(): MediaStreamTrack[] {
+        return this.tracks
+      }
+    }
+
+    class FakeSdkRoom {
+      name = ""
+      readonly localParticipant = {
+        setMicrophoneEnabled: (on: boolean) => {
+          micCalls.push(on)
+          return Promise.resolve()
+        },
+        setCameraEnabled: (on: boolean) => {
+          camCalls.push(on)
+          return Promise.resolve()
+        },
+        setScreenShareEnabled: (on: boolean) => {
+          screenShareCalls.push(on)
+          return Promise.resolve()
+        },
+        publishData: (bytes: Uint8Array, opts: unknown) => {
+          publishedData.push({ bytes, opts })
+          return Promise.resolve()
+        },
+      }
+      on(event: string, cb: (...args: unknown[]) => void): void {
+        handlers.set(event, cb)
+      }
+      connect(): Promise<void> {
+        this.name = "grace-call-sdk"
+        return Promise.resolve()
+      }
+      disconnect(): Promise<void> {
+        return Promise.resolve()
+      }
+    }
+
+    vi.stubGlobal("RTCPeerConnection", FakePeerConnection)
+    vi.stubGlobal("MediaStream", FakeMediaStream)
+    vi.doMock("livekit-client", () => ({
+      Room: FakeSdkRoom,
+      RoomEvent: {
+        TrackSubscribed: "trackSubscribed",
+        TrackUnsubscribed: "trackUnsubscribed",
+        LocalTrackPublished: "localTrackPublished",
+        LocalTrackUnpublished: "localTrackUnpublished",
+        DataReceived: "dataReceived",
+        Reconnecting: "reconnecting",
+        Reconnected: "reconnected",
+        Disconnected: "disconnected",
+      },
+      Track: {
+        Kind: { Video: "video", Audio: "audio" },
+        Source: {
+          Camera: "camera",
+          Microphone: "microphone",
+          ScreenShare: "screen_share",
+          ScreenShareAudio: "screen_share_audio",
+        },
+      },
+    }))
+
+    try {
+      const states: LiveKitSessionState[] = []
+      const remoteEntries: LiveKitRemoteParticipantTrack[] = []
+      const removedEntries: { id: string; sid: string; source: string }[] = []
+      const screenShareEvents: { hasTrack: boolean; owner: string | undefined }[] = []
+      const localVideoEvents: boolean[] = []
+      const controlEvents: { text: string; owner: string | undefined }[] = []
+
+      const session = connectLiveKitRoom({
+        connection: {
+          url: "https://sfu.grace.example",
+          roomName: "grace-call-sdk",
+          token: "sdk-token",
+          transport: "livekit",
+        },
+        microphoneEnabled: true,
+        cameraEnabled: true,
+        onStateChange: (s) => states.push(s),
+        onLocalVideoTrack: (track) => localVideoEvents.push(track !== null),
+        onRemoteParticipantTrack: (entry) => remoteEntries.push(entry),
+        onRemoteParticipantTrackRemoved: (id, sid, source) => removedEntries.push({ id, sid, source }),
+        onRemoteScreenShareTrack: (track, _stream, owner) =>
+          screenShareEvents.push({ hasTrack: track !== null, owner }),
+        onControlData: (payload, owner) =>
+          controlEvents.push({ text: new TextDecoder().decode(payload), owner }),
+      })
+
+      await vi.waitFor(() => {
+        expect(session.state()).toBe("connected")
+      })
+      expect(states).toEqual(["connecting", "connected"])
+      expect(micCalls).toContain(true)
+      expect(camCalls).toContain(true)
+
+      const localCamTrack = { id: "local-cam", kind: "video" } as MediaStreamTrack
+      handlers.get("localTrackPublished")?.({ source: "camera", track: { mediaStreamTrack: localCamTrack } })
+      expect(localVideoEvents).toEqual([true])
+
+      const susanCam = { id: "susan-cam", kind: "video" } as MediaStreamTrack
+      const davidCam = { id: "david-cam", kind: "video" } as MediaStreamTrack
+      const lilyCam = { id: "lily-cam", kind: "video" } as MediaStreamTrack
+      const extraCam = { id: "extra-cam", kind: "video" } as MediaStreamTrack
+      const susanScreen = { id: "susan-screen", kind: "video" } as MediaStreamTrack
+
+      handlers.get("trackSubscribed")?.(
+        { kind: "video", mediaStreamTrack: susanCam },
+        { source: "camera", trackSid: "TR_1" },
+        { identity: "susan" },
+      )
+      handlers.get("trackSubscribed")?.(
+        { kind: "video", mediaStreamTrack: davidCam },
+        { source: "camera", trackSid: "TR_2" },
+        { identity: "david" },
+      )
+      handlers.get("trackSubscribed")?.(
+        { kind: "video", mediaStreamTrack: lilyCam },
+        { source: "camera", trackSid: "TR_3" },
+        { identity: "lily" },
+      )
+      handlers.get("trackSubscribed")?.(
+        { kind: "video", mediaStreamTrack: extraCam },
+        { source: "camera", trackSid: "TR_4" },
+        { identity: "fourth-remote-ignored" },
+      )
+      handlers.get("trackSubscribed")?.(
+        { kind: "video", mediaStreamTrack: susanScreen },
+        { source: "screen_share", trackSid: "TR_SCREEN" },
+        { identity: "susan" },
+      )
+
+      expect(remoteEntries.map((e) => `${e.participantIdentity}:${e.source}`)).toEqual([
+        "susan:camera",
+        "david:camera",
+        "lily:camera",
+        "susan:screen_share",
+      ])
+      expect(session.getRemoteTracks()).toHaveLength(4)
+      expect(screenShareEvents).toEqual([{ hasTrack: true, owner: "susan" }])
+
+      await session.setScreenShareEnabled(true)
+      expect(screenShareCalls).toEqual([true])
+
+      const ok = await session.publishControlData("{\"kind\":\"Point\"}")
+      expect(ok).toBe(true)
+      expect(publishedData).toHaveLength(1)
+      expect(publishedData[0].opts).toEqual({ reliable: true, topic: "grace.screen.control" })
+
+      handlers.get("dataReceived")?.(
+        new TextEncoder().encode("ignored"),
+        { identity: "susan" },
+        0,
+        "other.topic",
+      )
+      handlers.get("dataReceived")?.(
+        new TextEncoder().encode("{\"kind\":\"Tap\"}"),
+        { identity: "susan" },
+        0,
+        "grace.screen.control",
+      )
+      expect(controlEvents).toEqual([{ text: "{\"kind\":\"Tap\"}", owner: "susan" }])
+
+      handlers.get("trackUnsubscribed")?.(
+        { kind: "video", mediaStreamTrack: susanScreen },
+        { source: "screen_share", trackSid: "TR_SCREEN" },
+        { identity: "susan" },
+      )
+      expect(screenShareEvents).toEqual([
+        { hasTrack: true, owner: "susan" },
+        { hasTrack: false, owner: "susan" },
+      ])
+      expect(removedEntries).toEqual([{ id: "susan", sid: "TR_SCREEN", source: "screen_share" }])
+
+      handlers.get("localTrackUnpublished")?.({ source: "camera" })
+      expect(localVideoEvents).toEqual([true, false])
+
+      session.disconnect()
+      expect(session.state()).toBe("disconnected")
+      expect(session.getRemoteTracks()).toHaveLength(0)
+    } finally {
+      vi.doUnmock("livekit-client")
+      vi.unstubAllGlobals()
+    }
   })
 })

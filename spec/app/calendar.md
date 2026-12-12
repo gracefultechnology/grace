@@ -51,8 +51,7 @@ reminder has a time and no end, so its end is its start, and it is said at
 that time, never before it. An appointment or a bill happens once, every
 week or every month, Camilla's Never, Every week and Every month; a
 reminder happens once, every day or on some days of the week, the form's
-Once, Every day and Some days. Only a reminder carries a reminder's plan,
-days, medicines and photo. Each occurrence also carries the outcome of its
+Once, Every day and Some days. Only a reminder carries a reminder's plan, days and optional photo. Each occurrence also carries the outcome of its
 reminder, which only a reminder ever moves, and how she gets to an
 appointment, with the ride booked for it (later stories).
 
@@ -165,7 +164,7 @@ which silently shortens the 90-minute "Lunch with Susan"
 (the prototype's sample events); the model keeps the duration. Only a new
 appointment's seed carries the one-hour default length. `formDetails` takes the
 title, location, repeat (with its series ID), reminder, important mark and a
-reminder's plan, category and family setting from the form; the fields it has
+reminder's plan and family setting from the form; the fields it has
 no control for, the participant, notes, timezone and all-day flag, stay as
 they are in the draft.
 
@@ -374,7 +373,8 @@ pure def laterStop(c: Calendar): int =
   else if (c.clock < c.committed.startAt - quarterBefore) c.committed.startAt - quarterBefore
   else 0
 pure def canSnooze(c: Calendar, until: int, by: CalendarActor): bool =
-  by == CalendarUser and c.reminder == ReminderShown and until > c.clock and
+  (by == CalendarUser or (by == CalendarStore and c.identity.kind == Reminder)) and
+  c.reminder == ReminderShown and until > c.clock and
   (if (c.identity.kind == Reminder)
      c.outcome.state == Reminded and c.outcome.snoozes < maxSnoozes and until == c.clock + laterFor
    else laterStop(c) != 0 and until == laterStop(c))
@@ -414,49 +414,47 @@ pure def lawEmptyCalendarCannotOpenBill(c: Calendar): bool =
 
 ## Story: Be reminded at the time and say I did it
 
-> As Margaret, I want Grace to remind me at the time of things I do, my
-> pills, a glass of water, a meal or a walk, once, every day or on some days,
-> once or several times a day; to ask me once more if I have not answered;
-> and to tell Susan only if I miss one she asked to hear about. In Reminders
-> I want to open one and say I did it, or Not today, and to change or delete
-> it. As Susan, I want to see in the Companion what happened, and to say she
-> did it when she tells me on the phone.
+> As Margaret, I want Grace to remind me at the time of everyday things I set
+> up, once, every day or on some days, once or several times a day; to ask me
+> once more if I have not answered; and to tell Susan only if I miss one I
+> chose to share. In Reminders I want to add, edit, delete, snooze, skip or
+> mark done any reminder. As Susan or a permitted caregiver, I want to add,
+> edit, delete, snooze, skip or mark done reminders symmetrically in the
+> Companion and see what happened.
 
-A reminder is a calendar entry of its own kind, kept in the tablet's
-calendar like an appointment, so the calendar's store, repetition, deletion
-and alarms serve it too. Its plan names it across its times: a reminder said
-several times a day is one series per time of day, all with the same plan.
+A reminder is a plain generic calendar entry of its own kind, kept in the
+tablet's calendar like an appointment, so the calendar's store, repetition,
+deletion and alarms serve it too. There are no hardcoded medication categories
+or medicine lists: reminding to take medication is simply an ordinary reminder
+a user or caregiver can add. Its plan names it across its times: a reminder
+said several times a day is one series per time of day, all with the same plan.
 Times here are in milliseconds, as everywhere in the calendar.
 
 Reminders lists two groups: Today, and All reminders, one row per plan
 ("Take out the trash · Mondays at 7 am"). A row opens the reminder's detail,
 in the shape of an appointment's: back "Reminders", the title, "Every day at
-8 am", the medicines, "Grace says it out loud", "Susan hears if it's not
-done" when she asked to; then I did it, prominent and only while it can be
-answered, Not today, Edit and Delete. The form, New reminder or Edit
-reminder, has What (with a photo she can take), Medicines for pills, Time
-with Add another time, Repeats (Every day, Some days, Once) and, only when
-someone is paired, Tell Susan if it's not done, on by default for pills.
+8 am", optional note and photo, "Grace says it out loud", "Susan hears if it's
+not done" when enabled; then I did it, prominent and only while it can be
+answered, Not today, Edit and Delete. The form, New reminder or Edit reminder,
+has What (free-text title with an optional note and photo), Time with Add
+another time, Repeats (Every day, Some days, Once) and, only when someone is
+paired, Tell Susan if it's not done, off by default (`tellFamily: false`).
 
-### A reminder has a time, a kind, a plan and its days, and no end
+### A reminder has a time, a plan and its days, and no end
 
-A reminder's details carry its plan, its kind (pills, water, a meal, a walk
-or anything else, shown "Pills · Water · Meal · Walk · Other"), the days of
-the week it comes on when it repeats on some days (0 for Sunday to 6 for
-Saturday, each once, in order, and none otherwise), the medicines it is for
-(only for pills; the form takes them from her medicine list), the photo she
-took for it (or none), and whether Susan is told if it is missed. An entry
-with a plan is a reminder, and a saved reminder always has one; a saved
-appointment or bill never does, nor any of a reminder's days, medicines or
-photo.
+A reminder's details carry its plan, the days of the week it comes on when it
+repeats on some days (0 for Sunday to 6 for Saturday, each once, in order, and
+none otherwise), an optional photo reference (or none), and whether family is
+told if it is missed (`tellFamily`, defaulting to `false`). An entry with a
+plan is a reminder, and a saved reminder always has one; a saved appointment or
+bill never does, nor any of a reminder's days or photo.
 
 ```quint
-type ReminderCategory = Medicine | Water | Meal | Walk | Custom
 type ReminderDetails = {
-  planId: str, category: ReminderCategory, tellFamily: bool, days: List[int], medIds: List[str], photoRef: str
+  planId: str, tellFamily: bool, days: List[int], photoRef: str
 }
 pure val noReminder: ReminderDetails =
-  { planId: "", category: Custom, tellFamily: false, days: List(), medIds: List(), photoRef: "" }
+  { planId: "", tellFamily: false, days: List(), photoRef: "" }
 pure def isReminder(details: EntryDetails): bool = details.reminder.planId != ""
 pure def fitsKind(kind: EntryKind, details: EntryDetails): bool = (kind == Reminder) iff isReminder(details)
 type DayCursor = { inOrder: bool, lastDay: int }
@@ -465,9 +463,7 @@ pure def validDays(days: List[int]): bool =
   days.every(d => d >= 0 and d <= 6) and
   days.foldl(start, (r, d) => { inOrder: r.inOrder and d > r.lastDay, lastDay: d }).inOrder
 pure def validReminder(r: Recurrence, plan: ReminderDetails): bool =
-  validDays(plan.days) and ((r == OnDays) iff (plan.days.length() > 0)) and
-  (plan.category != Medicine implies plan.medIds == List()) and
-  plan.medIds.every(m => m != "")
+  validDays(plan.days) and ((r == OnDays) iff (plan.days.length() > 0))
 pure def alwaysSavedEntryFitsItsKind(c: Calendar): bool =
   c.hasSaved implies fitsKind(c.identity.kind, c.committed)
 pure def sometimesReminderSaved(c: Calendar): bool = c.phase == Saved and c.identity.kind == Reminder
@@ -481,6 +477,8 @@ pure def lawSomeDaysNameTheirDays(details: EntryDetails): bool =
 pure def lawAppointmentsRepeatAsCamillasFormSays(details: EntryDetails): bool =
   (validDetails(details) and not(isReminder(details))) implies
     (details.recurrence == Once or details.recurrence == Weekly or details.recurrence == Monthly)
+pure def lawDefaultReminderDoesNotTellFamily(details: EntryDetails): bool =
+  details == noDetails implies not(details.reminder.tellFamily)
 ```
 
 ### A reminder comes at its time
@@ -548,11 +546,10 @@ pure def sometimesReminderSkipped(c: Calendar): bool = c.outcome.state == Skippe
 ### Grace asks at the time, and once more half an hour later
 
 Grace asks about a reminder at its time, and asks once more 30 minutes
-later if it is still not answered: at most twice for one occurrence. For a
-medicine the second time is a question, "Did you take…?". Later brings the
-sheet back after fifteen minutes with a chime, which is not another time of
-asking, and she may say Later again when it comes back: at most twice for
-one occurrence.
+later if it is still not answered: at most twice for one occurrence. Later
+brings the sheet back after fifteen minutes with a chime, which is not another
+time of asking, and she may say Later again when it comes back: at most twice
+for one occurrence.
 
 ```quint
 pure val reaskAfter: int = 1800000
@@ -691,9 +688,8 @@ opens Rides with a draft to the appointment's place and time; nothing is
 booked until her own tap in Rides. Once the ride company accepted the ride,
 the calendar's store links it, and the appointment's row says "Ride at 9:20
 am" under its place. A ride is never its own row, and a ride with no
-appointment stays off the calendar. Delivery windows, visits and benefits
-deadlines are ordinary appointments with an icon. There is no phone-call
-button.
+appointment stays off the calendar. Delivery windows and visits are ordinary
+appointments with an icon. There is no phone-call button.
 
 ### An appointment says how she gets there, and offers Get a ride only while a car may be needed
 
@@ -810,26 +806,26 @@ pure val repeatingDetails: EntryDetails = {
   seriesId: "seriesA", recurrence: Monthly, reminderEnabled: true, leadTime: 2, important: false, reminder: noReminder
 }
 pure val reminderIdentity: EntryIdentity = {
-  owner: "ownerA", calendarId: "tablet", occurrenceId: "pillsA", sourceRef: "", sourceAccount: 0,
+  owner: "ownerA", calendarId: "tablet", occurrenceId: "reminderA", sourceRef: "", sourceAccount: 0,
   kind: Reminder, billRef: "", billOrigin: "", billAccount: ""
 }
-pure val pillsDetails: EntryDetails = {
-  title: "Morning pills", location: "", participant: "", notes: "", startAt: 3, endAt: 3, timezone: "America/New_York", allDay: false,
-  seriesId: "pillsSeries", recurrence: Daily, reminderEnabled: true, leadTime: 0, important: false,
-  reminder: { planId: "pillsPlan", category: Medicine, tellFamily: true, days: List(), medIds: List("lisinopril"), photoRef: "" }
+pure val dailyReminderDetails: EntryDetails = {
+  title: "Water the plants", location: "", participant: "", notes: "", startAt: 3, endAt: 3, timezone: "America/New_York", allDay: false,
+  seriesId: "plantsSeries", recurrence: Daily, reminderEnabled: true, leadTime: 0, important: false,
+  reminder: { planId: "plantsPlan", tellFamily: true, days: List(), photoRef: "" }
 }
 pure val walkDetails: EntryDetails = {
-  ...pillsDetails, title: "Short walk", seriesId: "walkSeries", recurrence: OnDays,
-  reminder: { planId: "walkPlan", category: Walk, tellFamily: false, days: List(1, 3, 5), medIds: List(), photoRef: "" }
+  ...dailyReminderDetails, title: "Short walk", seriesId: "walkSeries", recurrence: OnDays,
+  reminder: { planId: "walkPlan", tellFamily: false, days: List(1, 3, 5), photoRef: "" }
 }
 pure val dayBeforeDetails: EntryDetails =
   { ...timedDetails, title: "Doctor appointment", startAt: 7200000, endAt: 10800000, leadTime: 86400000 }
-pure val savedPills: Calendar =
-  save(approveSave(create(initial, reminderIdentity, pillsDetails, CalendarUser), 1, CalendarUser), 1, true, CalendarStore)
+pure val savedDailyReminder: Calendar =
+  save(approveSave(create(initial, reminderIdentity, dailyReminderDetails, CalendarUser), 1, CalendarUser), 1, true, CalendarStore)
 pure val nowValues = Set(3, 5, 8, 10003, 900003, 1800003, 1810003, 3600000, 3600003, 3700003, 6300000)
 pure val untilValues = Set(4, 7, 900003, 1800003, 1810003, 2700003, 3600000, 6300000)
 pure val eval_witness_sometimesLaterTwice = (
-  ("create", reminderIdentity, pillsDetails, CalendarUser),
+  ("create", reminderIdentity, dailyReminderDetails, CalendarUser),
   ("approveSave", 1, CalendarUser),
   ("save", 1, true, CalendarStore),
   ("advanceTime", 3, CalendarClock),
@@ -843,7 +839,7 @@ pure val wayValues = Set(NotChosen, CarService, FamilyDrives, OnMyOwn)
 pure val howValues = Set(ByTap, ByVoice, InCompanion, NotConfirmed)
 pure val identityValues = Set(noIdentity, appointmentIdentity, billIdentity, reminderIdentity)
 pure val detailsValues = Set(noDetails, timedDetails, repeatingDetails, { ...timedDetails, recurrence: Weekly, seriesId: "weeklySeries" },
-  pillsDetails, walkDetails, dayBeforeDetails, { ...timedDetails, leadTime: 0 },
+  dailyReminderDetails, walkDetails, dayBeforeDetails, { ...timedDetails, leadTime: 0 },
   { ...walkDetails, reminder: { ...walkDetails.reminder, days: List(3, 1) } })
 pure val draftValues = detailsValues
 pure val formValues = detailsValues
@@ -952,7 +948,7 @@ pure val incomingValues = Set(initial,
   approveSave(create(initial, appointmentIdentity, timedDetails, CalendarUser), 1, CalendarUser),
   save(approveSave(create(initial, appointmentIdentity, timedDetails, CalendarUser), 1, CalendarUser), 1, true, CalendarStore),
   save(approveSave(create(initial, billIdentity, repeatingDetails, CalendarUser), 1, CalendarUser), 1, true, CalendarStore),
-  savedPills)
+  savedDailyReminder)
 pure val leftValues = incomingValues
 pure val rightValues = incomingValues
 pure val entriesValues = Set(List(initial),
