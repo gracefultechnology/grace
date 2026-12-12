@@ -500,7 +500,7 @@ function writeAgentData(directory: string, agentOrigin: string) {
   writeJson(path.join(directory, "host.json"), {
     ...host,
     cloud: { baseUrl: agentOrigin, smallModel: policy.model, largeModel: policy.model },
-    privacy: { secretSwap: true, piiSwap: true, localPiiRedaction: true },
+    privacy: { secretSwap: true, piiSwap: true, localPiiRedaction: false },
   });
   writeJson(path.join(directory, "policy.json"), {
     schema: 1,

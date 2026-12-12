@@ -51,7 +51,10 @@ effect function requestAgentPii(agent: EmbeddedAgent, enabled: boolean): boolean
   ) catch () => undefined
   if (raw === undefined) return false
   const decoded = Schema.decodeUnknownOption(ToggleResponse)(raw)
-  return Option.isSome(decoded) && decoded.value.status >= 200 && decoded.value.status < 300
+  return Option.isSome(decoded) &&
+    decoded.value.status >= 200 &&
+    decoded.value.status < 300 &&
+    (!enabled || decoded.value.data?.loaded === true)
 }
 
 effect function runWarm(agent: EmbeddedAgent | undefined, port: LocalPiiPort | undefined): boolean!! {

@@ -6,7 +6,7 @@ import { executeToolSearch, plannerProfileOf, type configurePlannerProfile } fro
 import { parseEmbeddedAgentData } from "../../../vendor/eliza/packages/os/android/embedded-agent-config.mjs"
 import { GRACE_APP_GUIDE_SECTIONS, GRACE_DOMAIN_GUIDE_TEXT } from "../agent/appGuide.ts"
 import character from "../agent/character.json" with { type: "json" }
-import { applyGracePlannerProfile, applyLocalPiiSetting, GRACE_CORE_TOOLS, GRACE_PRODUCT_PLUGIN_NAME, graceProductPlugin, LOCAL_PII_ENABLED_SETTING, LOCAL_PII_ROUTE_PATH } from "../agent/graceProductPlugin.vibe"
+import { applyGracePlannerProfile, applyLocalPiiSetting, GRACE_CORE_TOOLS, GRACE_PRODUCT_PLUGIN_NAME, graceProductPlugin, LOCAL_PII_ENABLED_SETTING, LOCAL_PII_ROUTE_PATH, PII_ENTITY_RECOGNIZER_SERVICE_NAME } from "../agent/graceProductPlugin.vibe"
 import policy from "../agent/policy.json" with { type: "json" }
 import agentConfig from "../android/agent.json" with { type: "json" }
 import { initial as initialAccounts } from "../gen/app__accounts.ts"
@@ -119,7 +119,7 @@ it.live("character.json, policy.json, and android/agent.json stay compact, recon
       host: {
         ...agentConfig,
         cloud: { baseUrl: "https://api.grace.test", smallModel: policy.model, largeModel: policy.model },
-        privacy: { secretSwap: true, piiSwap: true, localPiiRedaction: true },
+        privacy: { secretSwap: true, piiSwap: true, localPiiRedaction: false },
       },
       character,
       policy: {
@@ -158,10 +158,11 @@ it.live("graceProductPlugin local PII toggle route loads on enable and unloads o
     const runtime = {
       ...fakePlannerRuntime(),
       setSetting: (key: string, value: string | boolean | null) => { settings.set(key, value) },
-      getService: (name: string) => name === "pii-entity-recognizer"
+      getService: (name: string) => name === PII_ENTITY_RECOGNIZER_SERVICE_NAME
         ? { setEnabled: (enabled: boolean) => { calls.push(enabled ? "load" : "unload"); return Promise.resolve() } }
-        : undefined,
+        : null,
     }
+    expect(PII_ENTITY_RECOGNIZER_SERVICE_NAME).toBe("pii_entity_recognizer")
     const disabled = await applyLocalPiiSetting(runtime, false)
     expect(disabled).toEqual({ enabled: false, loaded: false })
     expect(settings.get(LOCAL_PII_ENABLED_SETTING)).toBe("false")
@@ -169,6 +170,27 @@ it.live("graceProductPlugin local PII toggle route loads on enable and unloads o
     expect(enabled).toEqual({ enabled: true, loaded: true })
     expect(settings.get(LOCAL_PII_ENABLED_SETTING)).toBe("true")
     expect(calls).toEqual(["unload", "load"])
+
+    const deferredRuntime = {
+      ...fakePlannerRuntime(),
+      setSetting: (key: string, value: string | boolean | null) => { settings.set(key, value) },
+      getService: () => null,
+      getServiceLoadPromise: (name: string) => Promise.resolve(
+        name === PII_ENTITY_RECOGNIZER_SERVICE_NAME
+          ? { setEnabled: (on: boolean) => { calls.push(on ? "deferred-load" : "deferred-unload"); return Promise.resolve() } }
+          : null,
+      ),
+    }
+    expect(await applyLocalPiiSetting(deferredRuntime, true)).toEqual({ enabled: true, loaded: true })
+    expect(calls).toEqual(["unload", "load", "deferred-load"])
+
+    const missingServiceRuntime = {
+      ...fakePlannerRuntime(),
+      setSetting: (key: string, value: string | boolean | null) => { settings.set(key, value) },
+      getService: () => null,
+    }
+    expect(await applyLocalPiiSetting(missingServiceRuntime, true)).toEqual({ enabled: true, loaded: false })
+    expect(await applyLocalPiiSetting(undefined, true)).toEqual({ enabled: true, loaded: false })
   })
 })
 
