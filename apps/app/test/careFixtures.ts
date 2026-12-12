@@ -61,8 +61,8 @@ export function testCircleFixture(): CareCircle {
     people: {
       ...careCircleInitial.people,
       primary: { ...careCircleInitial.people.primary, hasCompanion: true },
-      david: { name: "David", photo: { tag: "NoPhoto" }, hasCompanion: true, access: "SeeScreen", benefitsAccess: false, callsHer: "" },
-      lily: { name: "Lily", photo: { tag: "NoPhoto" }, hasCompanion: true, access: "CallOnly", benefitsAccess: false, callsHer: "" },
+      david: { name: "David", photo: { tag: "NoPhoto" }, hasCompanion: true, access: "SeeScreen", callsHer: "" },
+      lily: { name: "Lily", photo: { tag: "NoPhoto" }, hasCompanion: true, access: "CallOnly", callsHer: "" },
     },
   };
 }

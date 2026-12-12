@@ -1012,7 +1012,7 @@ function ActiveSurface({ surface, top, bottom, docked, keyboard, covered, sleepi
       {surface === "Passwords" && <OverPage className={cn(lifted, besideRail, "z-[2]")} style={boxStyle}><PasswordsSurface covered={covered} /></OverPage>}
       {surface === "Photos" && <OverPage className={cn(lifted, besideRail, "z-[2]")} style={boxStyle}><FilesSurface mode="photos" covered={covered} /></OverPage>}
       {surface === "Documents" && <OverPage className={cn(lifted, besideRail, "z-[2]")} style={boxStyle}><FilesSurface mode="documents" covered={covered} /></OverPage>}
-      {(surface === "VideoCalling" || surface === "Reminders" || surface === "Benefits") && (
+      {(surface === "VideoCalling" || surface === "Reminders") && (
         <OverPage className={cn(lifted, besideRail, "z-[2]")} style={boxStyle}>
           <Suspense fallback={surfaceFallback}>
             <RoutedSurface surface={surface} covered={covered} />

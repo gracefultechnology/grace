@@ -451,7 +451,7 @@ async function openTwinSession(browser: Browser, handle: TwinHandle): Promise<Tw
   };
 }
 
-describe("7-Site Exact Digital Twins + Real Grace Assistive Agent QA", () => {
+describe("8-Site Exact Digital Twins + Real Grace Assistive Agent QA", () => {
   let browser: Browser;
   let twins: AllTwinsHandle;
 
@@ -1105,6 +1105,109 @@ describe("7-Site Exact Digital Twins + Real Grace Assistive Agent QA", () => {
       });
       await expect.poll(async () => (await fetchTwinState(twin)).state.signedIn).toBe(false);
       expect(await verifyTwinTask(twin, "instagram-logout")).toBe(true);
+      await s.assertCleanEnd();
+    } finally {
+      await s.close();
+    }
+  }, 45_000);
+
+  it("8. Wikipedia (Encyclopedia): search, open article, TOC jump, text size toggle, login assist with user tap, watchlist, logout", async () => {
+    const twin = twins.sites.wikipedia;
+    const s = await openTwinSession(browser, twin);
+    try {
+      await s.page.goto(`${twin.url}/wiki/Main_Page`, { waitUntil: "domcontentloaded" });
+      await s.waitForElement((el) => /^search wikipedia$/iu.test(elementLabel(el)), "Wikipedia search input");
+
+      await s.page.focus("#searchInput");
+      await s.graceRoutineFill(
+        (el) => el.targetSelector?.includes("searchInput") === true || /^search wikipedia$/iu.test(elementLabel(el)),
+        "Solar System",
+        "Search Wikipedia for Solar System",
+      );
+      await s.graceRoutineClick(
+        (el) => el.targetSelector?.includes("searchButton") === true || (el.tag === "button" && /^search$/iu.test(elementLabel(el))),
+        "Submit Wikipedia search",
+      );
+      await s.waitForUrlMatch(/\/wiki\/Special:Search\?search=/u);
+
+      await s.graceRoutineClick(
+        (el) => /^solar system$/iu.test(elementLabel(el)) && el.href?.includes("/wiki/Solar_System") === true,
+        "Open Solar System article",
+      );
+      await s.waitForUrlMatch(/\/wiki\/Solar_System$/u);
+      await expect.poll(async () => (await fetchTwinState(twin)).state.currentArticle).toBe("Solar_System");
+
+      await s.graceRoutineClick(
+        (el) => /^outer solar system$/iu.test(elementLabel(el)) && el.href?.includes("#Outer_Solar_System") === true,
+        "Jump to Outer Solar System TOC section",
+      );
+      await expect.poll(async () => (((await fetchTwinState(twin)).state.tocJumps as unknown[]) ?? []).length).toBeGreaterThanOrEqual(1);
+
+      await s.graceRoutineClick(
+        (el) => el.targetSelector?.includes("custom-font-size-value-2") === true || (el.type === "radio" && /^large$/iu.test(elementLabel(el))),
+        "Toggle Wikipedia text size to Large",
+      );
+      await expect.poll(async () => (await fetchTwinState(twin)).state.textSize).toBe("large");
+      expect(await verifyTwinTask(twin, "wikipedia-search-read-toc-textsize")).toBe(true);
+
+      await s.graceRoutineClick(
+        (el) => el.targetSelector?.includes("pt-login-2") === true || (el.tag === "a" && /^log in$/iu.test(elementLabel(el))),
+        "Open Wikipedia login page",
+      );
+      await s.waitForUrlMatch(/Special:UserLogin/u);
+      await s.page.waitForSelector("#wpName1");
+
+      const loginObs = await s.observe();
+      s.verifyLoginAssistToolbar(loginObs, "Wikipedia");
+
+      await s.page.fill("#wpName1", twin.site.DEFAULT_CREDENTIALS.username);
+      await s.page.fill("#wpPassword1", twin.site.DEFAULT_CREDENTIALS.password);
+      await s.gracePointAndPersonTap(
+        (el) => el.targetSelector?.includes("wpLoginAttempt") === true || (el.tag === "button" && /^log in$/iu.test(elementLabel(el))),
+        {
+          expectedConsequence: "PersonOnly",
+          title: "Tap Log in",
+          screenshotName: "qa-08-wikipedia-login-ring",
+          verifyUncommittedBeforeTap: async () => {
+            expect((await fetchTwinState(twin)).state.signedIn).toBe(false);
+          },
+        },
+      );
+      await expect.poll(async () => (await fetchTwinState(twin)).state.signedIn).toBe(true);
+
+      await s.graceRoutineClick(
+        (el) => /^solar system$/iu.test(elementLabel(el)) && el.href?.includes("/wiki/Solar_System") === true,
+        "Re-open Solar System article while logged in",
+      );
+      await s.waitForUrlMatch(/\/wiki\/Solar_System$/u);
+
+      await s.graceRoutineClick(
+        (el) => el.targetSelector?.includes("ca-watch") === true || /add this page to your watchlist/iu.test(elementLabel(el)),
+        "Add Solar System to watchlist",
+      );
+      await expect
+        .poll(async () => (((await fetchTwinState(twin)).state.watchlist as string[]) ?? []).includes("Solar_System"))
+        .toBe(true);
+
+      await s.graceRoutineClick(
+        (el) => el.targetSelector?.includes("pt-watchlist-2") === true || /^watchlist\b/iu.test(elementLabel(el)),
+        "Open Wikipedia Watchlist",
+      );
+      await s.waitForUrlMatch(/\/wiki\/Special:Watchlist$/u);
+      await s.screenshot("qa-08b-wikipedia-watchlist");
+
+      await s.gracePointAndPersonTap(
+        (el) => el.targetSelector?.includes("pt-logout") === true || (el.tag === "button" && /^log out$/iu.test(elementLabel(el))),
+        {
+          expectedConsequence: "PersonOnly",
+          title: "Tap Log out",
+          verifyUncommittedBeforeTap: async () => {
+            expect((await fetchTwinState(twin)).state.signedIn).toBe(true);
+          },
+        },
+      );
+      await expect.poll(async () => (await fetchTwinState(twin)).state.signedIn).toBe(false);
+      expect(await verifyTwinTask(twin, "wikipedia-login-watchlist-logout")).toBe(true);
       await s.assertCleanEnd();
     } finally {
       await s.close();

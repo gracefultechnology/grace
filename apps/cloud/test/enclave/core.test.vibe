@@ -654,7 +654,7 @@ describe('Phase 2 HIPAA Enclave SQL migrations, forced RLS, and WORM immutabilit
     provide Layer.mergeAll(NodeFileSystem.layer, storeLayer({ kind: "pglite", file: undefined })) {
       const store = try Store
       const applied = try applyGraceMigrations(1795640000000, graceMigrationsDirectory())
-      try expectDeep(applied.length, 11)
+      try expectDeep(applied.length, 10)
 
       const hhId = "hh_rds_consolidated"
       try store.transaction(effect (tx) => {
