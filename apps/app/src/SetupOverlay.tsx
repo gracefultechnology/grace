@@ -1,5 +1,5 @@
 // spec/app/setup.md, "Inside a step, Grace follows the voice onboarding script"; spec/app/setup.md, "Working together is answered by voice alone, with no dock"; spec/app/setup.md, "Google's sign-in opens over Email and calendar, and Back or Not now leaves it"; spec/app/network.md, "The password goes from Grace's field to Android only, and Show never shares it with Grace"
-import { AnswerChip, AnswerChips, Button, GraceOrb, Input, Progress, UserBubble, WifiNetworkRow, cn } from "@repo/ui";
+import { AnswerChip, AnswerChips, Button, GraceOrb, Input, Progress, Spinner, UserBubble, WifiNetworkRow, cn } from "@repo/ui";
 import { Effect, Schema } from "effect";
 import { ChevronDown, ChevronLeft, ChevronUp, Volume2, VolumeX } from "lucide-react";
 import { type FormEvent, type ReactNode, useCallback, useReducer, useRef, useState, useSyncExternalStore } from "react";
@@ -283,7 +283,15 @@ function SetupScreen({ setup }: { setup: Setup }) {
               </NetworkList>
             </div>
           )}
-          {chipList.length > 0 && !reply?.held && (status !== "talking" || reply) && (
+          {busy && last.id === "emailSignIn" && (
+            <AnswerChips className="justify-center">
+              <AnswerChip disabled aria-busy className="pointer-events-none [&_path]:fill-user-ink [&_path]:stroke-user-ink [&_path]:[stroke-dasharray:none] [&_span]:flex [&_span]:items-center [&_span]:gap-3 [&_span]:text-primary-foreground">
+                <Spinner size="sm" aria-hidden />
+                Google
+              </AnswerChip>
+            </AnswerChips>
+          )}
+          {chipList.length > 0 && !reply?.held && (status !== "talking" || reply) && !(busy && last.id === "emailSignIn") && (
             <div ref={chipsRef} className={cn("motion-safe:[animation:grace-line_450ms_ease-out]", found.length > 0 && "mt-4")}>
               {!ctx.voice && quietWords && !talkingView && (
                 <div role="status" className={cn("mb-3 flex text-body-lg items-center justify-center font-medium text-muted-foreground transition-opacity duration-300", reply && "opacity-0")}>

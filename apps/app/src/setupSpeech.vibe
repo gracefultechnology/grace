@@ -114,11 +114,19 @@ effect function googleEnded(talk: SubscriptionRef.SubscriptionRef<Talk>, jobs: Q
 
 effect function openGoogle(s: Services, talk: SubscriptionRef.SubscriptionRef<Talk>, jobs: Queue.Queue<Job>) {
   const before = try s.setup.get()
+  if (before.googleOpen) return
   if (!canOpenGoogle(before)) return try googleEnded(talk, jobs, before.facts.online ? "failed" : "offline")
   const opened = s.setup.send({ type: "openGoogle" }) catch () => undefined
   if (opened === undefined) return try googleEnded(talk, jobs, "failed")
   if (mayStartGoogleSignIn("TabletGoogleEntry", "AndroidGooglePicker", before.graceAccount)) {
-    const signedIn = s.accounts.run({ kind: "signIn" }) catch () => false
+    const returned = s.accounts.run({ kind: "signIn" }) catch () => false
+    if (returned) s.accounts.run({ kind: "refresh" }) catch () => false
+    const closed = returned && mayStartGoogleSignIn("TabletGoogleEntry", "AndroidGooglePicker", (try s.setup.get()).graceAccount)
+    if (closed) {
+      s.setup.send({ type: "googleLeft" }) catch () => undefined
+      return try googleEnded(talk, jobs, "left")
+    }
+    const signedIn = returned
     const settled = Stream.filter(Stream.concat(Stream.fromEffect(s.setup.get()), s.setup.changes), (now) => now.googleLink.tag === "GoogleLinkConnected" || googleOpensDirectly(now))
     const ready = signedIn ? (try Effect.timeoutOrElse(Stream.runHead(settled), { duration: accountReadyMs, orElse: () => Effect.succeed(Option.none()) })) : Option.none()
     const signedUp = try s.setup.get()
@@ -249,6 +257,10 @@ effect function leadOf(d: TurnDeps, piece: Piece | undefined) {
 effect function runTurn(d: TurnDeps, from: Resume | undefined) {
   const t = try SubscriptionRef.get(d.talk)
   if (!t.started) return
+  if ((try calc(() => lastOf(t))).id === "emailSignIn") {
+    try d.update((now) => ({ ...now, busy: true }))
+    try fork.in(d.scope) Effect.ignore(d.openGoogle())
+  }
   try acquireRelease(Effect.void, () => Effect.ignore(hush(d)))
   let parts: readonly Piece[] = from?.parts ?? (try calc(() => expand(piecesOf(t))))
   let late = from?.late ?? (try calc(() => asksLate(t)))
@@ -310,7 +322,6 @@ effect function listen(d: TurnDeps) {
     try d.apply(step)
     return
   }
-  if (last.id === "emailSignIn") try fork.in(d.scope) Effect.ignore(d.openGoogle())
   if (node.home || !t.live.voice) {
     try d.update((now) => ({ ...now, status: "idle" }))
     return
@@ -326,7 +337,7 @@ effect function listen(d: TurnDeps) {
       spelled: (count, what) => { Queue.offerUnsafe(d.events, { kind: "spelled", count, what }) },
     }, spell)) catch () => undefined
   }
-  if (t.nudge < nudgeLimit) {
+  if (t.nudge < nudgeLimit && last.id !== "emailSignIn") {
     while (true) {
       const before = d.m.heardHere
       try Effect.sleep(nudgeAfterMs)

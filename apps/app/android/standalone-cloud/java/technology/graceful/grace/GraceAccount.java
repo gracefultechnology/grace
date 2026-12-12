@@ -7,6 +7,7 @@ import android.content.Context;
 import android.content.Intent;
 import android.net.Uri;
 import android.os.CancellationSignal;
+import android.util.Log;
 import androidx.credentials.CredentialManager;
 import androidx.credentials.CredentialManagerCallback;
 import androidx.credentials.CustomCredential;
@@ -28,6 +29,7 @@ import java.util.concurrent.Executors;
 
 @CapacitorPlugin(name = "GraceAccount")
 public final class GraceAccount extends Plugin {
+ private static final String GOOGLE_TAG = "GraceAccount";
  private static final ExecutorService ACCOUNT = Executors.newSingleThreadExecutor();
  private static final ExecutorService RECOVERY = Executors.newSingleThreadExecutor();
  private static final String CLOUD_ORIGIN = BuildConfig.CLOUD_API_ORIGIN;
@@ -223,6 +225,7 @@ public final class GraceAccount extends Plugin {
 
  @PluginMethod public void beginSignIn(PluginCall call) {
   if (call.getData().has("method")) { call.reject("This sign-in method is unavailable in Grace"); return; }
+  Log.i(GOOGLE_TAG, "begin sign-in");
   ACCOUNT.execute(() -> {
    GracePasswordsOwner.Enrollment enrollment = null;
    try {
@@ -230,14 +233,16 @@ public final class GraceAccount extends Plugin {
     account.retryRevocation();
     if (finishAcknowledgment(account)) { publishStatus(account); call.resolve(); return; }
     closePicker(account);
-    if (!hasGooglePlayServices()) { call.reject("Google sign-in is unavailable on this tablet"); return; }
+    if (!hasGooglePlayServices()) { Log.w(GOOGLE_TAG, "no Google Play services"); call.reject("Google sign-in is unavailable on this tablet"); return; }
     enrollment = GracePasswordsOwner.beginEnrollment(getContext());
     var attempt = account.prepareNativeGoogle(BuildConfig.APPLICATION_ID, MOBILE_ENVIRONMENT);
-    if (attempt == null) { enrollment.close(); call.reject("Google sign-in is unavailable on this tablet"); return; }
+    if (attempt == null) { enrollment.close(); Log.w(GOOGLE_TAG, "cloud offers no native Google sign-in"); call.reject("Google sign-in is unavailable on this tablet"); return; }
+    Log.i(GOOGLE_TAG, "opening the Google picker");
     beginPicker(account, attempt, call, false, enrollment);
     enrollment = null;
    } catch (Exception unavailable) {
     if (enrollment != null) enrollment.close();
+    Log.w(GOOGLE_TAG, "sign-in did not open: " + unavailable.getClass().getSimpleName());
     call.reject("Couldn't open sign-in");
    }
   });
@@ -328,6 +333,7 @@ public final class GraceAccount extends Plugin {
 
  private void closePicker(CloudDeviceAccount account) throws Exception {
   if (picker == null) return;
+  Log.i(GOOGLE_TAG, "picker closed by a new account call");
   Picker previous = picker;
   picker = null;
   previous.signal().cancel();
@@ -370,8 +376,14 @@ public final class GraceAccount extends Plugin {
    var request = new GetCredentialRequest.Builder().addCredentialOption(option).build();
    CredentialManager.create(activity).getCredentialAsync(activity, request, pending.signal(), ACCOUNT,
        new CredentialManagerCallback<GetCredentialResponse, GetCredentialException>() {
-        @Override public void onResult(GetCredentialResponse response) { consentGoogle(pending, response); }
-        @Override public void onError(GetCredentialException error) { finishPicker(pending, null, error, null); }
+        @Override public void onResult(GetCredentialResponse response) {
+         Log.i(GOOGLE_TAG, "picker returned a " + response.getCredential().getType());
+         consentGoogle(pending, response);
+        }
+        @Override public void onError(GetCredentialException error) {
+         Log.w(GOOGLE_TAG, "picker ended: " + error.getClass().getSimpleName() + " " + error.getType());
+         finishPicker(pending, null, error, null);
+        }
        });
   } catch (RuntimeException unavailable) {
    ACCOUNT.execute(() -> finishPicker(pending, null, new GetCredentialProviderConfigurationException(), null));
@@ -391,15 +403,18 @@ public final class GraceAccount extends Plugin {
   try {
    var everything = new GraceGoogleConsent.Capabilities(true, true, true, true, true);
    var request = new GraceGoogleConsent.Request(email, pending.attempt().serverClientId(), everything);
-   GraceGoogleConsent.start(activity, request, pending.signal(), result ->
-     ACCOUNT.execute(() -> finishPicker(pending, response, null, result instanceof GraceGoogleConsent.Code code ? code.value() : null)));
+   Log.i(GOOGLE_TAG, "asking for email and calendar");
+   GraceGoogleConsent.start(activity, request, pending.signal(), result -> {
+    Log.i(GOOGLE_TAG, "email and calendar consent: " + result.getClass().getSimpleName());
+    ACCOUNT.execute(() -> finishPicker(pending, response, null, result instanceof GraceGoogleConsent.Code code ? code.value() : null));
+   });
   } catch (RuntimeException unavailable) {
    finishPicker(pending, response, null, null);
   }
  }
 
  private void finishPicker(Picker pending, GetCredentialResponse response, GetCredentialException error, String serverCode) {
-  if (picker != pending) return;
+  if (picker != pending) { Log.i(GOOGLE_TAG, "stale picker result ignored"); return; }
   picker = null;
   CloudDeviceAccount account = account(getContext());
   boolean published = false;
@@ -410,23 +425,29 @@ public final class GraceAccount extends Plugin {
      throw new IllegalStateException("Invalid Google credential type");
     String idToken = GoogleIdTokenCredential.createFrom(custom.getData()).getIdToken();
     changeAccount(() -> {
-     if (!account.finishNativeGoogle(pending.attempt(), idToken, serverCode)) throw new IllegalStateException("Google sign-in expired");
+     boolean finished = account.finishNativeGoogle(pending.attempt(), idToken, serverCode);
+     Log.i(GOOGLE_TAG, "cloud sign-in " + (finished ? "finished" : "expired") + (serverCode == null ? " without" : " with") + " email and calendar");
+     if (!finished) throw new IllegalStateException("Google sign-in expired");
      GracePasswordsOwner.confirmVerifiedAccount(getContext(), account.session());
      return null;
     });
     pending.enrollment().close();
     publishStatus(account);
     published = true;
+    Log.i(GOOGLE_TAG, "signed in");
     pending.call().resolve();
    } else if (error instanceof GetCredentialCancellationException) {
     pending.enrollment().close();
+    Log.i(GOOGLE_TAG, "sign-in cancelled");
     pending.call().resolve();
    } else {
     pending.enrollment().close();
+    Log.w(GOOGLE_TAG, "sign-in failed");
     pending.call().reject("Couldn't sign in with Google");
    }
   } catch (Exception unavailable) {
    pending.enrollment().close();
+   Log.w(GOOGLE_TAG, "sign-in failed: " + unavailable.getClass().getSimpleName());
    pending.call().reject("Couldn't sign in with Google");
   } finally {
    pending.enrollment().close();

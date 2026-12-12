@@ -494,7 +494,7 @@ export const nodes: Record<NodeId, Node> = {
   },
   emailSignIn: {
     step: 3,
-    say: () => "I’ll open Google’s sign-in now. Follow the steps on the screen, and tell me if you get stuck, or if you’d like to do it later.",
+    say: () => "I’ll open Google’s sign-in now.",
     show: () => "Sign in to Google",
     options: () => [{ label: "Do this later", match: /later|not now|skip/u, go: (ctx) => ({ ...signLater(ctx), skips: true }) }],
     skip: (ctx) => ({ to: "name", patch: { skipped: [...ctx.skipped, "email", "account"] }, after: "You can add your email and calendar any time in Settings.", skips: true }),

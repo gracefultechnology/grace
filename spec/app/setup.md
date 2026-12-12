@@ -594,11 +594,13 @@ passes once the account is reported connected. If she signs in but turns
 the email and calendar access down, Grace goes on to Google's own sign-in
 for them as below. If the sign-in does not finish, Grace says it failed and
 offers Try again and Do this later; set-up shows nothing borrowed from
-Settings. With her account already usable, Grace says "I'll open Google's sign-in
-now. Follow the steps on the screen, and tell me if you get stuck, or if
-you'd like to do it later." and opens Google's own sign-in over set-up.
-She does every tap and all the typing there. While it is open, set-up says
-no new line and takes no other answer. It closes in one of three ways, and
+Settings. The moment she chooses Google, Grace starts opening Google's own
+sign-in over set-up, says only "I'll open Google's sign-in now.", and shows
+her Google answer turning until Google comes back. She does every tap and
+all the typing there, however long Google's pages take, including adding a
+Google account to a tablet that has none. While it is open, set-up says no
+new line, never prompts her again, never opens Google a second time, and
+takes no other answer; a sign-in still in progress is never a failure. It closes in one of three ways, and
 set-up says one reply for each. Signed in: "That worked. Your email and
 calendar are connected.", and Email and calendar passes once the account is
 reported connected. Left, by Android's Back or by her saying Not now, which
