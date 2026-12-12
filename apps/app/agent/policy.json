@@ -169,8 +169,6 @@
       },
       "GRACE_CARE": {
         "returns": [
-          "playMusic",
-          "pauseMusic",
           "placeCall",
           "callFamily",
           "reportHomeHazard",
@@ -178,7 +176,7 @@
           "askFamilyForHelp",
           "addReminder"
         ],
-        "becomes": "spec/app/workspace.md replyControls care actions (music, reminders, and tap-only family call and hazard controls)"
+        "becomes": "spec/app/workspace.md replyControls care actions (reminders, and tap-only family call and hazard controls)"
       }
     },
     "upstream": {

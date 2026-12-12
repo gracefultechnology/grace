@@ -6,7 +6,7 @@ import { Droplets, Flame, ShieldAlert, Video, Wind, Wrench } from "lucide-react"
 import { useState } from "react";
 import { primaryHelperNameOf } from "./carePlatform.vibe";
 import { OverPage } from "./PageLayer.tsx";
-import { useCarePlatform, useCarePlatformActions, useWorkspaceActions, useWorkspaceSelector } from "./useApp.ts";
+import { useCarePlatform, useCarePlatformActions, useHomeShortcuts, useWorkspaceActions, useWorkspaceSelector } from "./useApp.ts";
 
 const selectOnline = (w: { device: { connectivity: string } } | undefined) => w?.device.connectivity === "Online";
 const selectGraceClosed = (w: { assistant: { presentation: string } } | undefined) => w?.assistant.presentation === "Closed";
@@ -102,6 +102,7 @@ export function HazardChooserDialog({ open, onOpenChange }: { open: boolean; onO
 export function ActiveHazardSheet() {
   const snapshot = useCarePlatform();
   const { run } = useCarePlatformActions();
+  const { openShortcut } = useHomeShortcuts();
   const { send } = useWorkspaceActions();
   const online = useWorkspaceSelector(selectOnline) ?? false;
   const graceClosed = useWorkspaceSelector(selectGraceClosed) ?? true;
@@ -170,7 +171,12 @@ export function ActiveHazardSheet() {
                   disabled={!online}
                   onClick={() => {
                     setDismissedKey(eventKey);
-                    void send({ type: "visit", destination: "Services" });
+                    void openShortcut("taskrabbit").then((opened) => {
+                      if (!opened) {
+                        void send({ type: "visit", destination: "Browser" });
+                        void send({ type: "changePage", browserInput: { tag: "Navigate", url: "https://www.taskrabbit.com/" } });
+                      }
+                    });
                   }}
                 >
                   <Wrench size={22} aria-hidden />

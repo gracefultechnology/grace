@@ -14,7 +14,7 @@ import { SEED_PHASE2 } from "./seed-data.ts";
 import {
   appendAudit,
   handleAuditChainRoute,
-  handleCareCallingBenefitsRoutes,
+  handleCareCallingRoutes,
   handleCompanionAndPlatformRoutes,
   handleConciergeRoutes,
   handleCoreAndPrivacyRoutes,
@@ -92,7 +92,6 @@ function createHousehold(householdId: string): EnclaveHouseholdState {
         status: "ActiveMember",
         access: "HelpOnScreen",
         callsHer: "Margaret",
-        benefitsAccess: true,
         photoHash: "",
         isVaultExecutor: false,
       },
@@ -103,7 +102,6 @@ function createHousehold(householdId: string): EnclaveHouseholdState {
         status: "ActiveMember",
         access: "HelpOnScreen",
         callsHer: "Mom",
-        benefitsAccess: true,
         photoHash: "",
         isVaultExecutor: true,
       },
@@ -128,15 +126,6 @@ function createHousehold(householdId: string): EnclaveHouseholdState {
       seniorAnswered: false,
       sharePhase: "NotSharing",
       missedNotified: false,
-    },
-    benefits: {
-      facts: {},
-      cases: {},
-      alreadyHas: [],
-      notForMe: [],
-      editorAccess: true,
-      today: 1,
-      catalogLoaded: true,
     },
     vaultEnvelopes: {},
     vaultRecovery: {
@@ -500,7 +489,7 @@ export async function createGraceEnclaveEmulator(
         return;
       }
       if (await handleCoreAndPrivacyRoutes(routeCtx)) return;
-      if (await handleCareCallingBenefitsRoutes(routeCtx)) return;
+      if (await handleCareCallingRoutes(routeCtx)) return;
       if (handleVaultRoutes(routeCtx)) return;
       if (handleDocumentsRoutes(routeCtx)) return;
       if (await handleConciergeRoutes(routeCtx)) return;

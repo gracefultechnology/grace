@@ -98,7 +98,7 @@ pure def lawShellBackRestsAtHome(shell: S::Shell, a: A::Assistant, b: B::Browser
     backAction(cards.device, cards.assistant, cards.browser, r) == Unconsumed)
 pure val shellValues = Set(S::initial, S::finishStartup(S::initial, false), S::finishStartup(S::initial, true),
   S::chooseHomePage(S::finishStartup(S::initial, true), S::CallsAndReminders),
-  S::chooseHomePage(S::finishStartup(S::initial, true), S::DeliveryAndPasswords),
+  S::chooseHomePage(S::finishStartup(S::initial, true), S::Page5),
   S::togglePopover(S::chooseHomePage(S::finishStartup(S::initial, true), S::CallsAndReminders), S::VolumePopover),
   S::togglePopover(S::finishStartup(S::initial, true), S::VolumePopover),
   S::openSurface(S::finishStartup(S::initial, true), S::Browser),

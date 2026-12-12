@@ -528,3 +528,8 @@ CREATE POLICY grace_push_tokens_rls_delete ON grace_push_tokens
 REVOKE ALL ON TABLE grace_reminders_state, grace_wellness_state, grace_device_hardening_state, grace_push_tokens FROM PUBLIC;
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE grace_reminders_state, grace_wellness_state, grace_device_hardening_state, grace_push_tokens TO grace_app;
 REVOKE TRUNCATE ON TABLE grace_reminders_state, grace_wellness_state, grace_device_hardening_state, grace_push_tokens FROM grace_app, PUBLIC;
+
+DROP TABLE IF EXISTS grace_benefits_state;
+
+ALTER TABLE grace_care_circle_members
+  DROP COLUMN IF EXISTS benefits_access;

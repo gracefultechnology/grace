@@ -224,7 +224,7 @@ async function meteredSpeech(journey: typeof speechJourneys[number] | typeof wak
     const revoke = mint + "/" + sessionId + "/revoke";
     const speechSession = [mint, revoke];
     const consentedSession = [consent, ...speechSession];
-    const choosePage = (page: "MainCards" | "DeliveryAndPasswords") => runtime.runPromise(Effect.flatMap(Workspaces, (machine) =>
+    const choosePage = (page: "MainCards" | "Page5") => runtime.runPromise(Effect.flatMap(Workspaces, (machine) =>
       machine.send({ type: "chooseHomePage", page }, sentBy("Person"))));
     const refresh = () => act(async () => { await runtime.runPromise(Effect.flatMap(AccountActions, (account) => account.run({ kind: "refresh" }))); });
     if (wake) {
@@ -636,7 +636,7 @@ async function meteredSpeech(journey: typeof speechJourneys[number] | typeof wak
 
       return;
     }
-    await act(() => choosePage("DeliveryAndPasswords").then(() => undefined));
+    await act(() => choosePage("Page5").then(() => undefined));
     await press(ask);
     await greeted();
     nextTranscript = "Where can I find my saved passwords?";
@@ -651,7 +651,7 @@ async function meteredSpeech(journey: typeof speechJourneys[number] | typeof wak
     await expect.element(page.getByRole("textbox", { name: "Message to Grace" })).not.toBeInTheDocument();
     const inputCount = audio.mock.calls.length;
     await press(page.getByRole("button", { name: "Close Passwords" }));
-    await act(() => choosePage("DeliveryAndPasswords").then(() => undefined));
+    await act(() => choosePage("Page5").then(() => undefined));
     accountId = undefined;
     speechLeaseUnavailable = true;
     await refresh();

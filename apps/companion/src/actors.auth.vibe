@@ -9,7 +9,6 @@ import type { BillGuardActor } from "../gen/concierge__billPayGuardrails.effect.
 import type { GroceryActor } from "../gen/concierge__groceryAndErrands.effect.vibe"
 import type { HomeActor } from "../gen/concierge__homeServices.effect.vibe"
 import type { RideActor } from "../gen/concierge__ridePlanning.effect.vibe"
-import type { BenefitsActor } from "../gen/shared__benefits.effect.vibe"
 import type { CallDevice } from "../gen/shared__calling.effect.vibe"
 import type { ActorRole } from "../gen/shared__careCircle.effect.vibe"
 import {
@@ -128,18 +127,8 @@ export function verifiedRelayNotifySender<S extends VerifiedNotificationRelayEnv
   return envelope.verifiedByEnclave ? authenticated(envelope.source) : undefined
 }
 
-export function benefitsRoleSender(
-  session: HouseholdSession,
-): Sender<"PrimaryInCompanion" | "EditorInCompanion"> | undefined {
-  if (session.kind !== "Connected" || !areaConnected(session, "services")) return undefined
-  if (session.role === "PrimaryCaregiver") return authenticated("PrimaryInCompanion")
-  if (session.role === "CaregiverEditor") return authenticated("EditorInCompanion")
-  return undefined
-}
-
 type CompanionDriverActor =
   | ActorRole
-  | BenefitsActor
   | BillGuardActor
   | CalendarRole
   | CallDevice

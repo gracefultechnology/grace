@@ -1,0 +1,233 @@
+// spec/app/shortcuts.md, "Story: Open everyday web apps from quarter tiles on Home"; spec/app/shortcuts.md, "Story: Add, remove and reflow Home shortcuts without blank gaps"; spec/app/browserControls.md, "Story: Offer one clear contextual toolbar action for login assist or Home shortcuts"
+import { Schema } from "effect"
+import * as KeyValueStore from "effect/persistence/KeyValueStore"
+import { tabUrl, type Tab } from "../gen/app__browser.effect.vibe"
+import { browserToolbarAction, type ToolbarAction } from "../gen/app__browserControls.ts"
+import {
+  Machine as ShortcutsMachine,
+  canAddShortcut,
+  canOpenShortcut,
+  canRemoveShortcut,
+  canRestoreDefaultShortcuts,
+  canSetHasPasswords,
+  canSetHomePage,
+  findShortcut,
+  homePageCount,
+  homePagesFor,
+  machine as shortcutsMachine,
+  maxShortcuts,
+  missingDefaults,
+  type ReflowPage,
+  type Shortcut,
+  type Shortcuts,
+} from "../gen/app__shortcuts.effect.vibe"
+import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe"
+import { sentBy } from "./actors.auth.vibe"
+import { hasObservedLoginForm } from "./billPage.ts"
+import { isLoopbackHost, isSecureOrLoopbackUrl, sameSiteOrigin } from "./origin.ts"
+
+export { hasObservedLoginForm, homePageCount, homePagesFor, maxShortcuts, missingDefaults }
+export type { ReflowPage, Shortcut, Shortcuts, ToolbarAction }
+
+export const SHORTCUTS_STORAGE_KEY = "grace:home:shortcuts:v1"
+
+export type AddShortcutInput = {
+  readonly id?: string
+  readonly title: string
+  readonly subtitle?: string
+  readonly url: string
+  readonly previewDataUrl?: string
+  readonly faviconDataUrl?: string
+}
+
+export type SavedLoginSummary = {
+  readonly id: string
+  readonly label: string
+  readonly username: string
+  readonly bindings: readonly string[]
+}
+
+export type BrowserToolbarState = {
+  readonly action: ToolbarAction
+  readonly url: string
+  readonly origin: string
+  readonly hostname: string
+  readonly matchingShortcut: Shortcut | undefined
+  readonly savedLoginLabel: string | undefined
+  readonly canAddMore: boolean
+}
+
+export service HomeShortcuts {
+  readonly changes: Stream.Stream<Shortcuts>
+  get(): Shortcuts!!
+  addShortcut(input: AddShortcutInput): boolean!!
+  removeShortcut(id: string): boolean!!
+  restoreDefaultShortcuts(): boolean!!
+  openShortcut(id: string): boolean!!
+  setHomePage(page: number): boolean!!
+  setHasPasswords(hasPasswords: boolean): boolean!!
+}
+
+schema PersistedShortcut {
+  id: string
+  title: string
+  subtitle: string
+  url: string
+  origin: string
+  kind: "DefaultShortcut" | "CustomShortcut"
+  previewDataUrl?: string
+  faviconDataUrl?: string
+}
+
+schema PersistedShortcuts {
+  items: PersistedShortcut[]
+}
+
+function slugForShortcut(title: string, hostname: string, existingIds: ReadonlySet<string>): string {
+  const base = (title || hostname)
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/gu, "-")
+    .replace(/^-+|-+$/gu, "")
+    .slice(0, 32) || "site"
+  if (!existingIds.has(base)) return base
+  for (let n = 2; n < 100; n += 1) {
+    const candidate = `${base}-${n}`
+    if (!existingIds.has(candidate)) return candidate
+  }
+  return `${base}-${existingIds.size + 1}`
+}
+
+function bindingMatchesOrigin(binding: string, origin: string, hostname: string): boolean {
+  const trimmed = binding.trim()
+  if (trimmed === "") return false
+  if (trimmed === origin || sameSiteOrigin(trimmed, origin)) return true
+  const lowerHost = hostname.toLowerCase().replace(/^www\./u, "")
+  const lowerBinding = trimmed.toLowerCase().replace(/^https?:\/\//u, "").replace(/^www\./u, "").split(/[/?#]/u)[0] ?? ""
+  return lowerHost !== "" && (lowerBinding === lowerHost || lowerHost.endsWith(`.${lowerBinding}`) || lowerBinding.endsWith(`.${lowerHost}`))
+}
+
+export function computeBrowserToolbarState(input: {
+  readonly tab: Tab
+  readonly shortcuts: Shortcuts
+  readonly loginVisible: boolean
+  readonly savedLogins: readonly SavedLoginSummary[]
+}): BrowserToolbarState {
+  const url = tabUrl(input.tab)
+  const parsed = URL.parse(url)
+  const hostname = parsed?.hostname.replace(/^www\./u, "") ?? ""
+  const origin = parsed?.origin ?? ""
+  const loaded = input.tab.load === "Loaded"
+  const secureOrLoopback = isSecureOrLoopbackUrl(url) &&
+    (input.tab.secure || (parsed !== null && isLoopbackHost(parsed.hostname)))
+  const matchingShortcut = origin === "" ? undefined : input.shortcuts.items.find((item) => item.origin === origin)
+  const alreadyOnHome = matchingShortcut !== undefined
+  const canAddMore = input.shortcuts.items.length < maxShortcuts
+  const matchedLogin = origin === ""
+    ? undefined
+    : input.savedLogins.find((entry) => entry.bindings.some((binding) => bindingMatchesOrigin(binding, origin, hostname)))
+  const hasSavedLogin = matchedLogin !== undefined
+  const action = browserToolbarAction(loaded, secureOrLoopback, input.loginVisible, hasSavedLogin, alreadyOnHome, canAddMore)
+  return {
+    action,
+    url,
+    origin,
+    hostname,
+    matchingShortcut,
+    savedLoginLabel: matchedLogin?.label || (hasSavedLogin ? hostname : undefined),
+    canAddMore,
+  }
+}
+
+effect function persistShortcuts(store: Option.Option<KeyValueStore.KeyValueStore>, items: readonly Shortcut[]) {
+  if (Option.isNone(store)) return
+  const encoded = Schema.encodeEffect(Schema.fromJsonString(PersistedShortcuts))({ items: [...items] }) catch () => undefined
+  if (typeof encoded === "string") {
+    store.value.set(SHORTCUTS_STORAGE_KEY, encoded) catch () => undefined
+  }
+}
+
+effect function loadPersistedShortcuts(store: Option.Option<KeyValueStore.KeyValueStore>): (readonly Shortcut[] | undefined)!! {
+  if (Option.isNone(store)) return undefined
+  const raw = store.value.get(SHORTCUTS_STORAGE_KEY) catch () => undefined
+  if (typeof raw !== "string" || raw.length === 0) return undefined
+  const decoded = Schema.decodeUnknownEffect(Schema.fromJsonString(PersistedShortcuts))(raw) catch () => undefined
+  return decoded?.items.map((item) => ({
+    ...item,
+    previewDataUrl: item.previewDataUrl ?? "",
+    faviconDataUrl: item.faviconDataUrl ?? "",
+  }))
+}
+
+export const homeShortcuts = Layer.provideMerge(
+  Layer.effect(HomeShortcuts, effect {
+    const machine = try ShortcutsMachine
+    const workspace = try Workspaces
+    const store = try Effect.serviceOption(KeyValueStore.KeyValueStore)
+    const persisted = try loadPersistedShortcuts(store)
+    if (persisted !== undefined) {
+      machine.send({ type: "hydrateShortcuts", items: [...persisted] }, sentBy("ShortcutHost")) catch () => undefined
+    }
+    return {
+      changes: machine.changes,
+      get: () => machine.get(),
+      addShortcut: effect (input) => {
+        const current = try machine.get()
+        const trimmedUrl = input.url.trim()
+        const urlAllowed = isSecureOrLoopbackUrl(trimmedUrl)
+        const parsed = URL.parse(trimmedUrl)
+        const origin = parsed?.origin ?? ""
+        const title = input.title.trim()
+        const subtitle = (input.subtitle ?? "").trim() || (parsed?.hostname.replace(/^www\./u, "") ?? "Website")
+        const existingIds = new Set(current.items.map((item) => item.id))
+        const id = (input.id ?? "").trim() || slugForShortcut(title, parsed?.hostname ?? "", existingIds)
+        const previewDataUrl = (input.previewDataUrl ?? "").trim()
+        const faviconDataUrl = (input.faviconDataUrl ?? "").trim()
+        if (!canAddShortcut(current, id, title, subtitle, trimmedUrl, origin, previewDataUrl, faviconDataUrl, urlAllowed, "ShortcutPerson")) return false
+        const next = machine.send({ type: "addShortcut", id, title, subtitle, url: trimmedUrl, origin, previewDataUrl, faviconDataUrl, urlAllowed }, sentBy("ShortcutPerson")) catch () => undefined
+        if (next === undefined) return false
+        try persistShortcuts(store, next.items)
+        return true
+      },
+      removeShortcut: effect (id) => {
+        const current = try machine.get()
+        if (!canRemoveShortcut(current, id, "ShortcutPerson")) return false
+        const next = machine.send({ type: "removeShortcut", id }, sentBy("ShortcutPerson")) catch () => undefined
+        if (next === undefined) return false
+        try persistShortcuts(store, next.items)
+        return true
+      },
+      restoreDefaultShortcuts: effect () => {
+        const current = try machine.get()
+        if (!canRestoreDefaultShortcuts(current, "ShortcutPerson")) return false
+        const next = machine.send({ type: "restoreDefaultShortcuts" }, sentBy("ShortcutPerson")) catch () => undefined
+        if (next === undefined) return false
+        try persistShortcuts(store, next.items)
+        return true
+      },
+      openShortcut: effect (id) => {
+        const current = try machine.get()
+        if (!canOpenShortcut(current, id, "ShortcutPerson")) return false
+        const next = machine.send({ type: "openShortcut", id }, sentBy("ShortcutPerson")) catch () => undefined
+        if (next === undefined) return false
+        const target = findShortcut(next.items, id)
+        if (target.url === "") return false
+        workspace.send({ type: "visit", destination: "Browser" }, sentBy("Person")) catch () => undefined
+        workspace.send({ type: "changePage", browserInput: { tag: "Navigate", url: target.url } }, sentBy("Person")) catch () => undefined
+        return true
+      },
+      setHomePage: effect (page) => {
+        const current = try machine.get()
+        if (!canSetHomePage(current, page, "ShortcutPerson")) return false
+        const next = machine.send({ type: "setHomePage", page }, sentBy("ShortcutPerson")) catch () => undefined
+        return next !== undefined
+      },
+      setHasPasswords: effect (hasPasswords) => {
+        const current = try machine.get()
+        if (!canSetHasPasswords(current, hasPasswords, "ShortcutHost")) return false
+        const next = machine.send({ type: "setHasPasswords", hasPasswords }, sentBy("ShortcutHost")) catch () => undefined
+        return next !== undefined
+      },
+    }
+  }),
+  shortcutsMachine(),
+)

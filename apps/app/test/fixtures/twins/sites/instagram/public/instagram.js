@@ -1,0 +1,799 @@
+// Authentic Instagram Polaris Digital Twin SPA (zero external network calls)
+import {
+  SVG_CLOSE,
+  SVG_COMMENT,
+  SVG_INSTAGRAM,
+  SVG_LIKE,
+  SVG_MORE_OPTIONS,
+  SVG_POSTS,
+  SVG_REELS,
+  SVG_SAVE,
+  SVG_SHARE,
+  SVG_TAGGED,
+  SVG_VERIFIED,
+} from './icons.js';
+
+const SVG_UNLIKE = `<svg aria-label="Unlike" fill="rgb(255, 48, 64)" height="24" role="img" viewBox="0 0 48 48" width="24"><title>Unlike</title><path d="M34.6 3.1c-4.5 0-7.9 1.8-10.6 5.6-2.7-3.7-6.1-5.5-10.6-5.5C6 3.1 0 9.6 0 17.6c0 7.3 5.4 12 10.6 16.5.6.5 1.3 1.1 1.9 1.7l2.3 2c4.4 3.9 6.6 5.9 7.6 6.5.5.3 1.1.5 1.6.5s1.1-.2 1.6-.5c1-.6 2.8-2.2 7.8-6.8l2-1.8c.7-.6 1.3-1.2 2-1.7C42.7 29.6 48 25 48 17.6c0-8-6-14.5-13.4-14.5z"></path></svg>`;
+
+const SVG_SHARE_POST = SVG_SHARE.replaceAll('aria-label="Share"', 'aria-label="Share Post"').replaceAll(
+  '<title>Share</title>',
+  '<title>Share Post</title>',
+);
+
+const SVG_REMOVE_SAVE = `<svg aria-label="Remove" fill="currentColor" height="24" role="img" viewBox="0 0 24 24" width="24"><title>Remove</title><path d="M20 22a.999.999 0 0 1-.687-.273L12 14.815l-7.313 6.912A1 1 0 0 1 3 21V3a1 1 0 0 1 1-1h16a1 1 0 0 1 1 1v18a1 1 0 0 1-1 1Z"></path></svg>`;
+
+const SVG_IG_CAMERA = `<svg aria-label="Instagram" fill="currentColor" height="24" role="img" viewBox="0 0 24 24" width="24"><title>Instagram</title><rect x="2" y="2" width="20" height="20" rx="5" ry="5" fill="none" stroke="currentColor" stroke-width="2"></rect><circle cx="12" cy="12" r="4.5" fill="none" stroke="currentColor" stroke-width="2"></circle><circle cx="17.5" cy="6.5" r="1.2" fill="currentColor"></circle></svg>`;
+
+const SVG_HOME = `<svg aria-label="Home" fill="currentColor" height="24" role="img" viewBox="0 0 24 24" width="24"><title>Home</title><path d="M9.005 16.545a2.997 2.997 0 0 1 2.997-2.997A2.997 2.997 0 0 1 15 16.545V22h7V11.543L12 2 2 11.543V22h7.005Z" fill="none" stroke="currentColor" stroke-linejoin="round" stroke-width="2"></path></svg>`;
+
+const SVG_SEARCH = `<svg aria-label="Search" fill="currentColor" height="24" role="img" viewBox="0 0 24 24" width="24"><title>Search</title><path d="M19 10.5A8.5 8.5 0 1 1 10.5 2a8.5 8.5 0 0 1 8.5 8.5Z" fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"></path><line fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" x1="16.511" x2="22" y1="16.511" y2="22"></line></svg>`;
+
+const SVG_EXPLORE = `<svg aria-label="Explore" fill="currentColor" height="24" role="img" viewBox="0 0 24 24" width="24"><title>Explore</title><polygon fill="none" points="13.941 13.953 7.581 16.424 10.06 10.056 16.42 7.585 13.941 13.953" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"></polygon><circle cx="12.001" cy="12.005" fill="none" r="10.5" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2"></circle></svg>`;
+
+const SVG_SETTINGS = `<svg aria-label="Settings" fill="currentColor" height="24" role="img" viewBox="0 0 24 24" width="24"><title>Settings</title><line fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" x1="3" x2="21" y1="4" y2="4"></line><line fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" x1="3" x2="21" y1="12" y2="12"></line><line fill="none" stroke="currentColor" stroke-linecap="round" stroke-linejoin="round" stroke-width="2" x1="3" x2="21" y1="20" y2="20"></line></svg>`;
+
+const app = {
+  state: null,
+  route: { view: 'home', handle: null, postId: null },
+  searchOpen: false,
+  searchQuery: '',
+  searchResults: null,
+  moreOpen: false,
+  sharePostId: null,
+  shareMode: 'share',
+  shareRecipients: new Set(),
+  shareMessage: '',
+  commentDrafts: {},
+  profileTab: 'posts',
+  loginError: '',
+  toast: '',
+  toastTimer: null,
+};
+
+function esc(v) {
+  return String(v ?? '')
+    .replaceAll('&', '&amp;')
+    .replaceAll('<', '&lt;')
+    .replaceAll('>', '&gt;')
+    .replaceAll('"', '&quot;')
+    .replaceAll("'", '&#39;');
+}
+
+function fmtNum(n) {
+  if (n >= 1000000) return `${(n / 1000000).toFixed(1).replace(/\.0$/, '')}M`;
+  if (n >= 1000) return `${(n / 1000).toFixed(1).replace(/\.0$/, '')}K`;
+  return n.toLocaleString('en-US');
+}
+
+async function api(path, options = {}) {
+  const res = await fetch(path, {
+    credentials: 'same-origin',
+    headers: { 'Content-Type': 'application/json', ...(options.headers || {}) },
+    ...options,
+  });
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw new Error(data.error || `HTTP ${res.status}`);
+  return data;
+}
+
+function showToast(msg) {
+  app.toast = msg;
+  if (app.toastTimer) clearTimeout(app.toastTimer);
+  render();
+  app.toastTimer = setTimeout(() => {
+    app.toast = '';
+    render();
+  }, 3500);
+}
+
+function parseRoute() {
+  const p = window.location.pathname;
+  if (p === '/accounts/login' || p === '/accounts/login/') return { view: 'login', handle: null, postId: null };
+  if (p === '/explore' || p === '/explore/') return { view: 'explore', handle: null, postId: null };
+  const postMatch = p.match(/^\/p\/([^/]+)\/?$/);
+  if (postMatch) return { view: 'post', handle: null, postId: decodeURIComponent(postMatch[1]) };
+  const handleMatch = p.match(/^\/([a-zA-Z0-9._]+)\/?$/);
+  if (handleMatch && handleMatch[1] !== 'stub') {
+    return { view: 'profile', handle: handleMatch[1], postId: null };
+  }
+  return { view: 'home', handle: null, postId: null };
+}
+
+function navigate(path, push = true) {
+  if (push) window.history.pushState({}, '', path);
+  app.route = parseRoute();
+  app.searchOpen = false;
+  app.moreOpen = false;
+  render();
+}
+
+async function refreshState() {
+  app.state = await api('/api/instagram/state');
+  app.route = parseRoute();
+  if (!app.state.signedIn) {
+    if (app.route.view !== 'login') {
+      window.history.replaceState({}, '', '/accounts/login/');
+      app.route = { view: 'login', handle: null, postId: null };
+    }
+  } else if (app.route.view === 'login') {
+    window.history.replaceState({}, '', '/');
+    app.route = { view: 'home', handle: null, postId: null };
+  }
+  render();
+}
+
+function renderLogin() {
+  document.title = 'Login • Instagram';
+  return `
+    <div class="ig-login-page">
+      <main class="ig-login-main">
+        <div class="ig-login-stack">
+          <div class="ig-login-card">
+            <div class="ig-login-wordmark">${SVG_INSTAGRAM}</div>
+            <form id="login_form" method="POST" novalidate>
+              <div class="ig-login-field">
+                <label for="ig-username">Phone number, username, or email</label>
+                <input
+                  id="ig-username"
+                  name="username"
+                  type="text"
+                  autocomplete="username"
+                  aria-label="Phone number, username, or email"
+                  placeholder="Phone number, username, or email"
+                  required
+                >
+              </div>
+              <div class="ig-login-field">
+                <label for="ig-password">Password</label>
+                <input
+                  id="ig-password"
+                  name="password"
+                  type="password"
+                  autocomplete="current-password"
+                  aria-label="Password"
+                  placeholder="Password"
+                  required
+                >
+              </div>
+              <button class="ig-login-submit" type="submit" aria-label="Log in" disabled>Log in</button>
+              ${app.loginError ? `<div class="ig-login-alert" role="alert">${esc(app.loginError)}</div>` : ''}
+              <div class="ig-login-divider">OR</div>
+              <a class="ig-login-forgot" href="/stub/forgot-password">Forgot password?</a>
+            </form>
+          </div>
+          <div class="ig-signup-card">
+            Don't have an account? <a href="/stub/signup">Sign up</a>
+          </div>
+        </div>
+      </main>
+      <footer class="ig-login-footer" role="contentinfo">
+        <a href="/stub/meta-verified">Meta Verified</a>
+        <a href="/stub/threads">Threads</a>
+        <a href="/stub/help">Help</a>
+        <span>© 2026 Instagram from Meta</span>
+      </footer>
+    </div>
+  `;
+}
+
+function renderSidebar() {
+  const me = app.state.currentUser;
+  const view = app.route.view;
+  return `
+    <nav class="ig-sidebar ${app.searchOpen ? 'narrow' : ''}" aria-label="Primary navigation">
+      <div>
+        <a class="ig-sidebar-brand" href="/" data-nav="/" aria-label="Instagram">
+          ${app.searchOpen ? SVG_IG_CAMERA : SVG_INSTAGRAM}
+        </a>
+        <div class="ig-nav-list">
+          <a class="ig-nav-item ${view === 'home' && !app.searchOpen ? 'active' : ''}" href="/" data-nav="/" aria-label="Home" ${view === 'home' ? 'aria-current="page"' : ''}>
+            ${SVG_HOME}<span class="ig-nav-label">Home</span>
+          </a>
+          <div class="ig-nav-item ${app.searchOpen ? 'active' : ''}" role="button" tabindex="0" aria-label="Search" aria-expanded="${app.searchOpen ? 'true' : 'false'}" data-action="toggle-search">
+            ${SVG_SEARCH}<span class="ig-nav-label">Search</span>
+          </div>
+          <a class="ig-nav-item ${view === 'explore' ? 'active' : ''}" href="/explore/" data-nav="/explore/" aria-label="Explore" ${view === 'explore' ? 'aria-current="page"' : ''}>
+            ${SVG_EXPLORE}<span class="ig-nav-label">Explore</span>
+          </a>
+          <a class="ig-nav-item" href="/stub/reels" aria-label="Reels">
+            ${SVG_REELS}<span class="ig-nav-label">Reels</span>
+          </a>
+          <a class="ig-nav-item ${view === 'profile' && app.route.handle === me.handle ? 'active' : ''}" href="/${esc(me.handle)}/" data-nav="/${esc(me.handle)}/" aria-label="Profile">
+            <img class="ig-nav-avatar" src="${esc(me.avatar)}" alt="${esc(me.handle)}"><span class="ig-nav-label">Profile</span>
+          </a>
+        </div>
+      </div>
+
+      <div>
+        <a class="ig-nav-item" href="/stub/threads" aria-label="Threads">
+          <span aria-hidden="true" style="width:24px;text-align:center;font-weight:700;">@</span><span class="ig-nav-label">Threads</span>
+        </a>
+        <div
+          class="ig-nav-item"
+          role="button"
+          tabindex="0"
+          aria-label="Settings"
+          aria-haspopup="menu"
+          aria-expanded="${app.moreOpen ? 'true' : 'false'}"
+          data-action="toggle-more"
+        >
+          ${SVG_SETTINGS}<span class="ig-nav-label">More</span>
+        </div>
+      </div>
+    </nav>
+    ${
+      app.moreOpen
+        ? `<div class="ig-more-menu" role="menu" aria-label="More options">
+            <a class="ig-more-item" role="menuitem" href="/stub/meta-verified">Meta Verified</a>
+            <a class="ig-more-item" role="menuitem" href="/stub/help">Help</a>
+            <div class="ig-more-divider"></div>
+            <button class="ig-more-item" type="button" role="menuitem" data-action="logout">Log out</button>
+          </div>`
+        : ''
+    }
+  `;
+}
+
+function renderSearchDrawer() {
+  if (!app.searchOpen) return '';
+  const q = app.searchQuery;
+  const results = app.searchResults;
+  const accounts = q
+    ? results?.accounts || []
+    : app.state.profiles.filter((p) => (app.state.recentSearches || []).includes(p.handle));
+  const posts = q ? results?.posts || [] : [];
+
+  return `
+    <aside class="ig-search-drawer" role="region" aria-label="Search">
+      <div class="ig-search-drawer-head">
+        <h2>Search</h2>
+        <div class="ig-search-input-wrap">
+          <input
+            id="ig-search-input"
+            class="ig-search-input"
+            type="text"
+            aria-label="Search input"
+            placeholder="Search"
+            value="${esc(q)}"
+          >
+          ${
+            q
+              ? `<div class="ig-search-clear" role="button" tabindex="0" aria-label="Clear the search box" data-action="clear-search">&times;</div>`
+              : ''
+          }
+        </div>
+      </div>
+      <div class="ig-search-results">
+        <div class="ig-search-section-title">${q ? 'Accounts' : 'Recent'}</div>
+        ${
+          accounts.length > 0
+            ? accounts
+                .map(
+                  (p) => `<a class="ig-search-row" href="/${esc(p.handle)}/" data-nav="/${esc(p.handle)}/">
+                    <img src="${esc(p.avatar)}" alt="${esc(p.handle)}">
+                    <div>
+                      <div style="font-weight:600;display:flex;align-items:center;gap:4px;">
+                        <span>${esc(p.handle)}</span>${p.verified ? SVG_VERIFIED : ''}
+                      </div>
+                      <div style="font-size:13px;color:var(--ig-secondary-text);">${esc(p.fullName)} · ${fmtNum(p.followers)} followers</div>
+                    </div>
+                  </a>`,
+                )
+                .join('')
+            : `<div style="padding:12px 20px;color:var(--ig-secondary-text);">No results found.</div>`
+        }
+        ${
+          posts.length > 0
+            ? `<div class="ig-search-section-title" style="margin-top:10px;">Posts</div>
+              ${posts
+                .map(
+                  (post) => `<a class="ig-search-row" href="/p/${esc(post.id)}/" data-nav="/p/${esc(post.id)}/">
+                    <img src="${esc(post.imageUrl)}" alt="${esc(post.imageAlt)}" style="border-radius:6px;">
+                    <div style="min-width:0;">
+                      <div style="font-weight:600;">${esc(post.authorHandle)}</div>
+                      <div style="font-size:13px;color:var(--ig-secondary-text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${esc(post.caption)}</div>
+                    </div>
+                  </a>`,
+                )
+                .join('')}`
+            : ''
+        }
+      </div>
+    </aside>
+  `;
+}
+
+function renderArticle(post) {
+  const draft = app.commentDrafts[post.id] || '';
+  const hasDraft = draft.trim().length > 0;
+  return `
+    <article class="ig-post" data-post-id="${esc(post.id)}">
+      <header class="ig-post-header">
+        <div class="ig-post-header-left">
+          <a class="ig-post-avatar" href="/${esc(post.authorHandle)}/" data-nav="/${esc(post.authorHandle)}/">
+            <img src="${esc(post.authorAvatar)}" alt="${esc(post.authorHandle)}'s profile picture">
+          </a>
+          <div>
+            <div class="ig-handle-row">
+              <a href="/${esc(post.authorHandle)}/" data-nav="/${esc(post.authorHandle)}/">${esc(post.authorHandle)}</a>
+              ${post.verified ? SVG_VERIFIED : ''}
+              <span>•</span>
+              <time title="${esc(post.timeTitle)}">${esc(post.timeAgo)}</time>
+            </div>
+            ${post.location ? `<div class="ig-post-location">${esc(post.location)}</div>` : ''}
+          </div>
+        </div>
+        <div class="ig-icon-btn" role="button" tabindex="0" aria-label="More options">
+          ${SVG_MORE_OPTIONS}
+        </div>
+      </header>
+
+      <div class="ig-media-frame">
+        <img src="${esc(post.imageUrl)}" alt="${esc(post.imageAlt)}">
+      </div>
+
+      <div class="ig-action-bar">
+        <div class="ig-action-left">
+          <div class="ig-icon-btn ${post.liked ? 'liked' : ''}" role="button" tabindex="0" data-action="like" data-post-id="${esc(post.id)}">
+            ${post.liked ? SVG_UNLIKE : SVG_LIKE}
+          </div>
+          <div class="ig-icon-btn" role="button" tabindex="0" data-action="focus-comment" data-post-id="${esc(post.id)}">
+            ${SVG_COMMENT}
+          </div>
+          <div class="ig-icon-btn" role="button" tabindex="0" data-action="open-share" data-post-id="${esc(post.id)}">
+            ${SVG_SHARE_POST}
+          </div>
+        </div>
+        <div class="ig-icon-btn" role="button" tabindex="0" data-action="save" data-post-id="${esc(post.id)}">
+          ${post.saved ? SVG_REMOVE_SAVE : SVG_SAVE}
+        </div>
+      </div>
+
+      <div class="ig-likes-line" data-like-count="${esc(post.id)}">${fmtNum(post.likes)} likes</div>
+      ${post.reposted ? '<div class="ig-reposted-pill">You reposted this.</div>' : ''}
+      <div class="ig-caption">
+        <a href="/${esc(post.authorHandle)}/" data-nav="/${esc(post.authorHandle)}/"><strong>${esc(post.authorHandle)}</strong></a>
+        <span> ${esc(post.caption)}</span>
+      </div>
+
+      ${
+        post.comments.length > 0
+          ? `<div class="ig-comments-list">
+              ${post.comments
+                .map(
+                  (c) => `<div class="ig-comment-row">
+                    <strong>${esc(c.handle)}</strong> <span>${esc(c.text)}</span>
+                  </div>`,
+                )
+                .join('')}
+            </div>`
+          : ''
+      }
+
+      <form class="ig-comment-form" data-comment-form="${esc(post.id)}">
+        <textarea
+          class="ig-comment-textarea"
+          aria-label="Add a comment…"
+          placeholder="Add a comment…"
+          rows="1"
+          data-comment-input="${esc(post.id)}"
+        >${esc(draft)}</textarea>
+        <button
+          class="ig-comment-post-btn"
+          type="submit"
+          aria-label="Post"
+          ${hasDraft ? '' : 'disabled'}
+        >Post</button>
+      </form>
+    </article>
+  `;
+}
+
+function renderHomeFeed() {
+  document.title = 'Instagram';
+  const me = app.state.currentUser;
+  const suggestions = app.state.profiles.filter((p) => !p.isSelf);
+  return `
+    <div class="ig-feed-layout">
+      <div class="ig-feed-col">
+        ${app.state.posts.map(renderArticle).join('')}
+      </div>
+      <aside class="ig-right-rail" aria-label="Suggested accounts">
+        <div class="ig-right-user">
+          <a class="ig-right-user-left" href="/${esc(me.handle)}/" data-nav="/${esc(me.handle)}/">
+            <img src="${esc(me.avatar)}" alt="${esc(me.handle)}">
+            <div>
+              <div style="font-weight:600;">${esc(me.handle)}</div>
+              <div style="color:var(--ig-secondary-text);">${esc(me.fullName)}</div>
+            </div>
+          </a>
+        </div>
+        <div class="ig-suggested-head">Suggested for you</div>
+        ${suggestions
+          .map(
+            (p) => `<div class="ig-suggested-row">
+              <a class="ig-suggested-row-left" href="/${esc(p.handle)}/" data-nav="/${esc(p.handle)}/">
+                <img src="${esc(p.avatar)}" alt="${esc(p.handle)}">
+                <div>
+                  <div style="font-weight:600;display:flex;align-items:center;gap:4px;">
+                    <span>${esc(p.handle)}</span>${p.verified ? SVG_VERIFIED : ''}
+                  </div>
+                  <div style="font-size:12px;color:var(--ig-secondary-text);">${esc(p.fullName)}</div>
+                </div>
+              </a>
+              <button class="ig-text-btn" type="button" data-action="toggle-follow" data-handle="${esc(p.handle)}">
+                ${p.isFollowed ? 'Following' : 'Follow'}
+              </button>
+            </div>`,
+          )
+          .join('')}
+      </aside>
+    </div>
+  `;
+}
+
+function renderProfile(handle) {
+  const profile = app.state.profiles.find((p) => p.handle === handle) || app.state.currentUser;
+  const userPosts = app.state.posts.filter((p) => p.authorHandle === profile.handle);
+  const savedPosts = profile.isSelf ? app.state.posts.filter((p) => p.saved) : [];
+  const visiblePosts = app.profileTab === 'saved' ? savedPosts : userPosts;
+  document.title = `${profile.fullName} (@${profile.handle}) • Instagram`;
+
+  return `
+    <div class="ig-profile-wrap">
+      <header class="ig-profile-header">
+        <img class="ig-profile-avatar" src="${esc(profile.avatar)}" alt="${esc(profile.handle)}'s profile picture">
+        <div>
+          <div class="ig-profile-top-row">
+            <h2>${esc(profile.handle)}</h2>
+            ${profile.verified ? SVG_VERIFIED : ''}
+            ${
+              profile.isSelf
+                ? `<a class="ig-follow-btn following" href="/stub/help">Edit profile</a>`
+                : `<button class="ig-follow-btn ${profile.isFollowed ? 'following' : ''}" type="button" data-action="toggle-follow" data-handle="${esc(profile.handle)}">
+                    ${profile.isFollowed ? 'Following' : 'Follow'}
+                  </button>`
+            }
+          </div>
+          <div class="ig-profile-stats">
+            <span><strong>${userPosts.length}</strong> posts</span>
+            <span><strong>${fmtNum(profile.followers)}</strong> followers</span>
+            <span><strong>${profile.following}</strong> following</span>
+          </div>
+          <div style="font-weight:600;margin-bottom:4px;">${esc(profile.fullName)}</div>
+          <div>${esc(profile.bio)}</div>
+        </div>
+      </header>
+
+      <div class="ig-profile-tabs" role="tablist">
+        <div class="ig-profile-tab" role="tab" tabindex="0" aria-selected="${app.profileTab === 'posts' ? 'true' : 'false'}" data-action="profile-tab" data-tab="posts">
+          ${SVG_POSTS}<span>Posts</span>
+        </div>
+        ${
+          profile.isSelf
+            ? `<div class="ig-profile-tab" role="tab" tabindex="0" aria-selected="${app.profileTab === 'saved' ? 'true' : 'false'}" data-action="profile-tab" data-tab="saved">
+                ${SVG_SAVE}<span>Saved</span>
+              </div>`
+            : `<div class="ig-profile-tab" role="tab" tabindex="0" aria-selected="${app.profileTab === 'tagged' ? 'true' : 'false'}" data-action="profile-tab" data-tab="tagged">
+                ${SVG_TAGGED}<span>Tagged</span>
+              </div>`
+        }
+      </div>
+
+      ${
+        visiblePosts.length > 0
+          ? `<div class="ig-grid-3">
+              ${visiblePosts
+                .map(
+                  (post) => `<a class="ig-grid-tile" href="/p/${esc(post.id)}/" data-nav="/p/${esc(post.id)}/">
+                    <img src="${esc(post.imageUrl)}" alt="${esc(post.imageAlt)}">
+                  </a>`,
+                )
+                .join('')}
+            </div>`
+          : `<p style="text-align:center;color:var(--ig-secondary-text);padding:32px 0;">No posts yet.</p>`
+      }
+    </div>
+  `;
+}
+
+function renderExplore() {
+  document.title = 'Explore • Instagram';
+  return `
+    <div class="ig-profile-wrap">
+      <h2 style="margin:0 0 18px;font-size:20px;">Explore</h2>
+      <div class="ig-grid-3">
+        ${app.state.posts
+          .map(
+            (post) => `<a class="ig-grid-tile" href="/p/${esc(post.id)}/" data-nav="/p/${esc(post.id)}/">
+              <img src="${esc(post.imageUrl)}" alt="${esc(post.imageAlt)}">
+            </a>`,
+          )
+          .join('')}
+      </div>
+    </div>
+  `;
+}
+
+function renderSinglePost(postId) {
+  const post = app.state.posts.find((p) => p.id === postId) || app.state.posts[0];
+  document.title = `${post.authorHandle} on Instagram`;
+  return `<div class="ig-feed-col">${renderArticle(post)}</div>`;
+}
+
+function renderShareDialog() {
+  if (!app.sharePostId) return '';
+  const post = app.state.posts.find((p) => p.id === app.sharePostId);
+  if (!post) return '';
+  const contacts = app.state.profiles.filter((p) => !p.isSelf);
+  const isRepost = app.shareMode === 'repost';
+
+  return `
+    <div class="ig-dialog-backdrop" data-action="close-share-backdrop">
+      <div class="ig-dialog" role="dialog" aria-modal="true" aria-label="Share">
+        <div class="ig-dialog-head">
+          <h2>Share</h2>
+          <div class="ig-dialog-close" role="button" tabindex="0" aria-label="Close" data-action="close-share">
+            ${SVG_CLOSE}
+          </div>
+        </div>
+        <div class="ig-dialog-tabs" role="tablist">
+          <button type="button" class="ig-dialog-tab" role="tab" aria-selected="${!isRepost ? 'true' : 'false'}" data-action="share-mode" data-mode="share">Share</button>
+          <button type="button" class="ig-dialog-tab" role="tab" aria-selected="${isRepost ? 'true' : 'false'}" data-action="share-mode" data-mode="repost">Repost</button>
+        </div>
+        <div class="ig-dialog-body">
+          ${
+            !isRepost
+              ? `<div style="font-size:13px;color:var(--ig-secondary-text);margin-bottom:6px;">Send to friends</div>
+                <div class="ig-recipient-grid">
+                  ${contacts
+                    .map(
+                      (c) => `<button type="button" class="ig-recipient-btn" aria-pressed="${
+                        app.shareRecipients.has(c.handle) ? 'true' : 'false'
+                      }" data-action="toggle-recipient" data-handle="${esc(c.handle)}">
+                        <img src="${esc(c.avatar)}" alt="${esc(c.handle)}">
+                        <span>${esc(c.handle)}</span>
+                      </button>`,
+                    )
+                    .join('')}
+                </div>
+                <input
+                  id="ig-share-message"
+                  class="ig-dialog-input"
+                  type="text"
+                  placeholder="Write a message..."
+                  aria-label="Write a message..."
+                  value="${esc(app.shareMessage)}"
+                >`
+              : `<div style="font-size:14px;margin-bottom:10px;">Repost <strong>@${esc(post.authorHandle)}</strong>'s post to your followers</div>
+                <input
+                  id="ig-share-message"
+                  class="ig-dialog-input"
+                  type="text"
+                  placeholder="Add a thought..."
+                  aria-label="Add a thought..."
+                  value="${esc(app.shareMessage)}"
+                >`
+          }
+        </div>
+        <div class="ig-dialog-footer">
+          <button
+            class="ig-primary-cta"
+            type="button"
+            aria-label="${isRepost ? 'Repost' : 'Share'}"
+            data-action="confirm-share"
+            data-post-id="${esc(post.id)}"
+          >${isRepost ? 'Repost' : 'Share'}</button>
+        </div>
+      </div>
+    </div>
+  `;
+}
+
+function render() {
+  const root = document.getElementById('mount_0_0_ig');
+  if (!root || !app.state) return;
+  if (!app.state.signedIn) {
+    root.innerHTML = renderLogin();
+    bindEvents();
+    return;
+  }
+
+  let mainHtml = '';
+  if (app.route.view === 'profile') mainHtml = renderProfile(app.route.handle);
+  else if (app.route.view === 'explore') mainHtml = renderExplore();
+  else if (app.route.view === 'post') mainHtml = renderSinglePost(app.route.postId);
+  else mainHtml = renderHomeFeed();
+
+  root.innerHTML = `
+    <div class="ig-shell">
+      ${renderSidebar()}
+      ${renderSearchDrawer()}
+      <main class="ig-main">${mainHtml}</main>
+    </div>
+    ${renderShareDialog()}
+    ${app.toast ? `<div class="ig-toast" role="status">${esc(app.toast)}</div>` : ''}
+  `;
+  bindEvents();
+}
+
+function bindEvents() {
+  const loginForm = document.getElementById('login_form');
+  if (loginForm) {
+    const userEl = loginForm.querySelector('#ig-username');
+    const passEl = loginForm.querySelector('#ig-password');
+    const btn = loginForm.querySelector('button[type="submit"]');
+    const syncDisabled = () => {
+      if (btn) btn.disabled = !(userEl?.value.trim() && passEl?.value.length > 0);
+    };
+    userEl?.addEventListener('input', syncDisabled);
+    passEl?.addEventListener('input', syncDisabled);
+    syncDisabled();
+    loginForm.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      try {
+        await api('/api/instagram/login', {
+          method: 'POST',
+          body: JSON.stringify({ username: userEl?.value || '', password: passEl?.value || '' }),
+        });
+        app.loginError = '';
+        await refreshState();
+      } catch (err) {
+        app.loginError = err.message;
+        render();
+      }
+    });
+    return;
+  }
+
+  document.querySelectorAll('[data-nav]').forEach((el) => {
+    el.addEventListener('click', (e) => {
+      e.preventDefault();
+      navigate(el.getAttribute('data-nav'));
+    });
+  });
+
+  const searchInput = document.getElementById('ig-search-input');
+  if (searchInput) {
+    searchInput.addEventListener('input', async () => {
+      app.searchQuery = searchInput.value;
+      app.searchResults = await api(`/api/instagram/search?q=${encodeURIComponent(app.searchQuery)}`);
+      render();
+      const el = document.getElementById('ig-search-input');
+      if (el) {
+        el.focus();
+        el.setSelectionRange(el.value.length, el.value.length);
+      }
+    });
+  }
+
+  const shareMsg = document.getElementById('ig-share-message');
+  if (shareMsg) {
+    shareMsg.addEventListener('input', () => {
+      app.shareMessage = shareMsg.value;
+    });
+  }
+
+  document.querySelectorAll('[data-comment-input]').forEach((ta) => {
+    const postId = ta.getAttribute('data-comment-input');
+    ta.addEventListener('input', () => {
+      app.commentDrafts[postId] = ta.value;
+      const btn = ta.closest('form')?.querySelector('button[type="submit"]');
+      if (btn) btn.disabled = ta.value.trim().length === 0;
+    });
+  });
+
+  document.querySelectorAll('[data-comment-form]').forEach((form) => {
+    const postId = form.getAttribute('data-comment-form');
+    form.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      const text = (app.commentDrafts[postId] || '').trim();
+      if (!text) return;
+      await api(`/api/instagram/posts/${encodeURIComponent(postId)}/comments`, {
+        method: 'POST',
+        body: JSON.stringify({ text }),
+      });
+      app.commentDrafts[postId] = '';
+      await refreshState();
+      showToast('Comment posted.');
+    });
+  });
+
+  document.querySelectorAll('[data-action]').forEach((el) => {
+    const act = el.getAttribute('data-action');
+    const run = async (e) => {
+      if (act === 'close-share-backdrop' && e.target !== el) return;
+      if (act === 'toggle-search') {
+        app.searchOpen = !app.searchOpen;
+        app.moreOpen = false;
+        render();
+        if (app.searchOpen) document.getElementById('ig-search-input')?.focus();
+      } else if (act === 'clear-search') {
+        app.searchQuery = '';
+        app.searchResults = null;
+        render();
+        document.getElementById('ig-search-input')?.focus();
+      } else if (act === 'toggle-more') {
+        app.moreOpen = !app.moreOpen;
+        render();
+      } else if (act === 'logout') {
+        await api('/api/instagram/logout', { method: 'POST', body: '{}' });
+        app.moreOpen = false;
+        app.searchOpen = false;
+        app.sharePostId = null;
+        await refreshState();
+      } else if (act === 'like') {
+        const postId = el.getAttribute('data-post-id');
+        await api(`/api/instagram/posts/${encodeURIComponent(postId)}/like`, { method: 'POST', body: '{}' });
+        await refreshState();
+      } else if (act === 'save') {
+        const postId = el.getAttribute('data-post-id');
+        const res = await api(`/api/instagram/posts/${encodeURIComponent(postId)}/save`, { method: 'POST', body: '{}' });
+        await refreshState();
+        if (res.post.saved) showToast('Your item has been saved.');
+      } else if (act === 'focus-comment') {
+        const postId = el.getAttribute('data-post-id');
+        document.querySelector(`[data-comment-input="${CSS.escape(postId)}"]`)?.focus();
+      } else if (act === 'open-share') {
+        app.sharePostId = el.getAttribute('data-post-id');
+        app.shareMode = 'share';
+        app.shareRecipients = new Set();
+        app.shareMessage = '';
+        render();
+      } else if (act === 'close-share' || act === 'close-share-backdrop') {
+        app.sharePostId = null;
+        render();
+      } else if (act === 'share-mode') {
+        app.shareMode = el.getAttribute('data-mode') || 'share';
+        render();
+      } else if (act === 'toggle-recipient') {
+        const handle = el.getAttribute('data-handle');
+        if (app.shareRecipients.has(handle)) app.shareRecipients.delete(handle);
+        else app.shareRecipients.add(handle);
+        render();
+      } else if (act === 'confirm-share') {
+        const postId = el.getAttribute('data-post-id');
+        const mode = app.shareMode;
+        await api(`/api/instagram/posts/${encodeURIComponent(postId)}/share`, {
+          method: 'POST',
+          body: JSON.stringify({
+            mode,
+            recipients: [...app.shareRecipients],
+            message: app.shareMessage,
+          }),
+        });
+        app.sharePostId = null;
+        await refreshState();
+        showToast(mode === 'repost' ? 'You reposted this.' : 'Sent');
+      } else if (act === 'toggle-follow') {
+        const handle = el.getAttribute('data-handle');
+        await api(`/api/instagram/profiles/${encodeURIComponent(handle)}/follow`, { method: 'POST', body: '{}' });
+        await refreshState();
+      } else if (act === 'profile-tab') {
+        app.profileTab = el.getAttribute('data-tab') || 'posts';
+        render();
+      }
+    };
+    el.addEventListener('click', run);
+    if (el.getAttribute('role') === 'button' || el.getAttribute('role') === 'tab') {
+      el.addEventListener('keydown', (e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          run(e);
+        }
+      });
+    }
+  });
+}
+
+window.addEventListener('popstate', () => navigate(window.location.pathname, false));
+window.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape' && (app.sharePostId || app.moreOpen || app.searchOpen)) {
+    app.sharePostId = null;
+    app.moreOpen = false;
+    app.searchOpen = false;
+    render();
+  }
+});
+
+refreshState();

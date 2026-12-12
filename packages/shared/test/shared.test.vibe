@@ -20,19 +20,17 @@ describe("CareCircleService RBAC, care modes, access levels, and senior autonomy
         const editorPerms = {
           digest: try circle.canAct("editor1", "ViewDigest"),
           vault: try circle.canAct("editor1", "ManageVault"),
-          benefits: try circle.canAct("editor1", "ManageBenefits"),
           spend: try circle.canAct("editor1", "ApproveSpend"),
           audit: try circle.canAct("editor1", "ViewAuditLog"),
         }
         const conciergePerms = {
           digest: try circle.canAct("concierge1", "ViewDigest"),
           vault: try circle.canAct("concierge1", "ManageVault"),
-          benefits: try circle.canAct("concierge1", "ManageBenefits"),
           spend: try circle.canAct("concierge1", "ApproveSpend"),
         }
         try Effect.try(() => {
-          assert.deepStrictEqual(editorPerms, { digest: true, vault: true, benefits: false, spend: false, audit: false })
-          assert.deepStrictEqual(conciergePerms, { digest: false, vault: false, benefits: false, spend: false })
+          assert.deepStrictEqual(editorPerms, { digest: true, vault: true, spend: false, audit: false })
+          assert.deepStrictEqual(conciergePerms, { digest: false, vault: false, spend: false })
         })
 
         const unpairedCallable = try circle.isCallable("editor1")
@@ -43,8 +41,6 @@ describe("CareCircleService RBAC, care modes, access levels, and senior autonomy
         const conciergeRaiseDenied = try exit(circle.setAccess("concierge1", "SeeScreen", shared.sentBy("SeniorOwner")))
         const primaryAccessDenied = try exit(circle.setAccess("editor1", "HelpOnScreen", shared.sentBy("PrimaryCaregiver")))
         const raised = try circle.setAccess("editor1", "HelpOnScreen", shared.sentBy("SeniorOwner"))
-        const benefitsGranted = try circle.setBenefitsAccess("editor1", true, shared.sentBy("SeniorOwner"))
-        const editorBenefits = try circle.canAct("editor1", "ManageBenefits")
         const photoBySomeoneElse = try exit(circle.setPhoto("editor1", "a1b2", shared.sentBy("PrimaryCaregiver")))
         const photo = try circle.setPhoto("editor1", "a1b2", shared.sentBy("CaregiverEditor"))
         try Effect.try(() => {
@@ -54,7 +50,6 @@ describe("CareCircleService RBAC, care modes, access levels, and senior autonomy
             photo: { tag: "NoPhoto" },
             hasCompanion: true,
             access: "SeeScreen",
-            benefitsAccess: false,
             callsHer: "",
           })
           assert.strictEqual(pairedCallable, true)
@@ -68,8 +63,6 @@ describe("CareCircleService RBAC, care modes, access levels, and senior autonomy
             changedBy: "SeniorOwner",
             atRevision: raised.revision,
           })
-          assert.strictEqual(shared.personOf(benefitsGranted, "editor1").benefitsAccess, true)
-          assert.strictEqual(editorBenefits, true)
           assert.strictEqual(Exit.isFailure(photoBySomeoneElse), true)
           assert.deepStrictEqual(shared.personOf(photo, "editor1").photo, { tag: "PhotoRef", hash: "a1b2" })
         })
@@ -937,99 +930,6 @@ describe("CareCircleService Pass 6 photos, callsHer, home hazards, and Susan ale
           assert.strictEqual(shared.alertLine("HelpAsked", shared.alertOf(helpAsked, "HelpAsked")), "UseYourPhoneTellingSusan")
           assert.strictEqual(shared.alertLine("HelpAsked", shared.alertOf(helpConfirmed, "HelpAsked")), "SusanHasYourMessage")
           assert.deepStrictEqual(shared.alertOf(helpClosed, "HelpAsked"), { tag: "NoAlert" })
-        })
-      }
-    },
-  )
-})
-
-// spec/shared/benefits.md, "Story: Find help I may qualify for"; spec/shared/benefits.md, "Story: See benefits on Home"; spec/shared/benefits.md, "Story: Apply only with my own tap"; spec/shared/benefits.md, "Story: Follow an application by what really happened"; spec/shared/benefits.md, "Story: Let my caregiver help with benefits"
-describe("BenefitsService screening, human-tap applications, evidence, and access control", () => {
-  it.effect("enforces proposed fact confirmation, screening, scam-fee stop, evidence tracking, and caregiver access", () =>
-    effect {
-      provide shared.benefitsLive() {
-        const benefits = try shared.BenefitsService
-        const initialGlance = try benefits.glance()
-        const proposed = try benefits.proposeFact("MedicareA", { tag: "YesNo", yes: true }, "card1", shared.sentBy("BenefitsEnclave"))
-        const proposedCounts = shared.benefitFactCounts(proposed.facts, "MedicareA")
-        const glanceAfterProposed = try benefits.glance()
-
-        const editorDenied = try exit(benefits.setFact("HouseholdSize", { tag: "Count", n: 1 }, shared.sentBy("EditorInCompanion")))
-        try benefits.syncEditorAccess(true, shared.sentBy("BenefitsEnclave"))
-        try benefits.confirmFact("MedicareA", shared.sentBy("SeniorOnTablet"))
-        try benefits.setFact("HouseholdSize", { tag: "Count", n: 1 }, shared.sentBy("EditorInCompanion"))
-        try benefits.setFact("MonthlyIncome", { tag: "Amount", lo: 100000, hi: 120000 }, shared.sentBy("PrimaryInCompanion"))
-
-        const extraHelpScreen = try benefits.screenProgram("extraHelp")
-        const lifelineScreen = try benefits.screenProgram("lifeline")
-        const mspScreenBeforePlace = try benefits.screenProgram("msp")
-        const homeCareScreen = try benefits.screenProgram("homeCare")
-        const nextQ = try benefits.nextQuestion()
-
-        const declinedLifeline = try benefits.sayNotForMe("lifeline", shared.sentBy("SeniorOnTablet"))
-        try benefits.prepareCase("c1", "extraHelp", shared.sentBy("SeniorOnTablet"))
-        const waitingGlance = try benefits.glance()
-        try benefits.openAgencySite("c1", shared.sentBy("SeniorOnTablet"))
-        const feeFlagged = try benefits.feeAsked("c1", shared.sentBy("BenefitsEnclave"))
-        const revised = try benefits.revisePacket("c1", shared.sentBy("SeniorOnTablet"))
-        try benefits.openAgencySite("c1", shared.sentBy("SeniorOnTablet"))
-        const tapped = try benefits.recordTap("c1", shared.sentBy("SeniorOnTablet"))
-        const evidenced = try benefits.recordEvidence("c1", "ConfirmationPage", shared.sentBy("BenefitsEnclave"))
-        const moreAsked = try benefits.confirmLetter("c1", "AsksForMore", 150, shared.sentBy("SeniorOnTablet"))
-        const answered = try benefits.answerMoreAsked("c1", shared.sentBy("SeniorOnTablet"))
-        const approved = try benefits.confirmLetter("c1", "SaysApproved", 465, shared.sentBy("PrimaryInCompanion"))
-
-        try benefits.setFact("Residence", { tag: "Place", stateCode: "OH", countyFips: "39049" }, shared.sentBy("PrimaryInCompanion"))
-        const mspScreenOhio = try benefits.screenProgram("msp")
-        try benefits.prepareCase("c2", "msp", shared.sentBy("SeniorOnTablet"))
-        const withdrawn = try benefits.withdrawCase("c2", shared.sentBy("SeniorOnTablet"))
-        try benefits.markAlreadyHas("msp", shared.sentBy("SeniorOnTablet"))
-        const extraHelpDeemed = try benefits.screenProgram("extraHelp")
-
-        try benefits.setFact("Residence", { tag: "Place", stateCode: "NV", countyFips: "32003" }, shared.sentBy("SeniorOnTablet"))
-        const mspUncovered = try benefits.screenProgram("msp")
-        try benefits.loadCatalog(
-          { ...shared.firstBenefitsCatalog, version: 2, fpl: { baseCents: 1596000, perExtraCents: 560000, expires: 800 } },
-          shared.sentBy("BenefitsEnclave"),
-        )
-        const afterDay = try benefits.observeDay(500, shared.sentBy("BenefitsEnclave"))
-        const staleExtraHelp = try benefits.screenProgram("extraHelp")
-
-        try Effect.try(() => {
-          assert.deepStrictEqual(initialGlance, { tag: "NothingCheckedYet" })
-          assert.strictEqual(proposedCounts, false)
-          assert.deepStrictEqual(glanceAfterProposed, { tag: "NothingCheckedYet" })
-          assert.strictEqual(Exit.isFailure(editorDenied), true)
-          assert.strictEqual(shared.mayViewBenefits(proposed, "ConciergeDesk"), false)
-          assert.strictEqual(shared.mayViewBenefits(proposed, "GraceAgent"), false)
-          assert.deepStrictEqual(extraHelpScreen, { tag: "MayQualify", path: 0 })
-          assert.deepStrictEqual(lifelineScreen, { tag: "MayQualify", path: 1 })
-          assert.deepStrictEqual(mspScreenBeforePlace, { tag: "NeedAnswers", neededField: "Residence" })
-          assert.deepStrictEqual(homeCareScreen, { tag: "ReferOnlyResult" })
-          assert.deepStrictEqual(nextQ, { tag: "Ask", askField: "Residence" })
-          assert.strictEqual(declinedLifeline.notForMe.includes("lifeline"), true)
-          assert.deepStrictEqual(waitingGlance, { tag: "WaitsOnHer", waitingProgram: "extraHelp", sendBy: 0, soon: false })
-          assert.strictEqual(shared.benefitCaseOf(feeFlagged, "c1").phase, "Ready")
-          assert.strictEqual(shared.benefitCaseOf(feeFlagged, "c1").scamFlagged, true)
-          assert.strictEqual(shared.benefitCaseOf(revised, "c1").packetRevision, 2)
-          assert.strictEqual(shared.benefitCaseOf(revised, "c1").scamFlagged, false)
-          assert.strictEqual(shared.benefitCaseOf(tapped, "c1").phase, "SentUnconfirmed")
-          assert.strictEqual(shared.benefitCaseOf(evidenced, "c1").phase, "Submitted")
-          assert.strictEqual(shared.benefitCaseOf(moreAsked, "c1").phase, "MoreAsked")
-          assert.strictEqual(shared.benefitCaseOf(moreAsked, "c1").deadlineOnCalendar, true)
-          assert.strictEqual(shared.benefitCaseOf(answered, "c1").moreAnswered, true)
-          assert.strictEqual(shared.benefitCaseOf(approved, "c1").phase, "Approved")
-          assert.strictEqual(shared.benefitCaseOf(approved, "c1").deadline, 465)
-          assert.deepStrictEqual(mspScreenOhio, { tag: "MayQualify", path: 0 })
-          assert.strictEqual(shared.benefitCaseOf(withdrawn, "c2").phase, "Withdrawn")
-          assert.deepStrictEqual(extraHelpDeemed, { tag: "Deemed" })
-          assert.deepStrictEqual(mspUncovered, { tag: "NotSetUp" })
-          assert.strictEqual(afterDay.today, 500)
-          assert.deepStrictEqual(staleExtraHelp, { tag: "NotSetUp" })
-          assert.strictEqual(shared.graceMayFillOn("NameField", "https://www.ssa.gov", "https://www.ssa.gov"), true)
-          assert.strictEqual(shared.graceMayFillOn("NameField", "https://evil.example", "https://www.ssa.gov"), false)
-          assert.strictEqual(shared.graceMayFillOn("SsnField", "https://www.ssa.gov", "https://www.ssa.gov"), false)
-          assert.strictEqual(shared.isSecretIdentifier("MedicareNumberField"), true)
         })
       }
     },

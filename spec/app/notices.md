@@ -67,7 +67,7 @@ type Source = Calendar | Email | Photos | Documents | Calls | Connectivity | Set
 type Offer = NoOffer | Undo
 type Told = Underway | Happened | WentWrong
 type Place = Home | OtherScreen | Asleep | Background
-type NoticeApp = NoApp | CallsApp | RemindersApp | RidesApp | DeliveryApp | ServicesApp | BenefitsApp
+type NoticeApp = NoApp | CallsApp | RemindersApp | RidesApp | DeliveryApp | ServicesApp
 type AskKind = MissedCall | FamilyChange | OnlySheCanAnswer | CaregiverAnswer
 type HerAsk = { id: int, kind: AskKind, app: NoticeApp, subject: str }
 type Notice = { id: int, source: Source, offer: Offer, subject: str, told: Told }
@@ -252,7 +252,7 @@ sheet is up. It is the first of:
   confirms it, "I couldn't reach Susan. Please call her from a phone." when
   it could not be delivered, and "I can't reach Susan without the internet.
   Please call her from a phone." while the tablet has no internet; it is
-  Grace's reply shown on every screen, Services included, while her window
+  Grace's reply shown on every screen, including the browser, while her window
   is not open, and stays until the care circle closes the alert;
 - the appointment that came due first and is not yet dismissed, with its
   title, day, time and place, See details and Later; Later asks the calendar

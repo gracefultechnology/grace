@@ -89,36 +89,10 @@ export interface BillCoSignItem {
   readonly status: BillCoSignStatus;
 }
 
-export type ApplicationCoSignStatus = "NeedsYourOk" | "WaitingForHerTap" | "Submitted" | "Declined";
-
-export interface ApplicationCoSignItem {
-  readonly caseId: string;
-  readonly programId: string;
-  readonly programName: string;
-  readonly agencyName: string;
-  readonly summary: string;
-  readonly status: ApplicationCoSignStatus;
-}
-
 export interface CompanionBillState {
   readonly bills: readonly BillCoSignItem[];
-  readonly applications: readonly ApplicationCoSignItem[];
   readonly billLimitCents: number;
   readonly askNewPayee: boolean;
-}
-
-export interface BenefitProgramSummary {
-  readonly id: string;
-  readonly name: string;
-  readonly status: string;
-}
-
-export interface CompanionBenefitsState {
-  readonly connected: boolean;
-  readonly activeCases: number;
-  readonly eligibleCount: number;
-  readonly nextQuestion: string;
-  readonly programs: readonly BenefitProgramSummary[];
 }
 
 export interface CompanionAboutHerState {
@@ -170,8 +144,6 @@ export interface CompanionUiMetaState {
   readonly calendarEventWhenMin: number | undefined;
   readonly entryTitles: Readonly<Record<number, string>>;
   readonly serviceHomeAddress: string;
-  readonly benefitsConnected: boolean;
-  readonly benefitsActiveCases: number;
   readonly unlockedAlertDetail: string | undefined;
 }
 
@@ -179,8 +151,6 @@ export const INITIAL_UI_META: CompanionUiMetaState = {
   calendarEventWhenMin: undefined,
   entryTitles: {},
   serviceHomeAddress: "",
-  benefitsConnected: false,
-  benefitsActiveCases: 0,
   unlockedAlertDetail: undefined,
 };
 
@@ -188,8 +158,7 @@ export type CoSignTarget =
   | { readonly kind: "ride"; readonly id: string }
   | { readonly kind: "order"; readonly id: string }
   | { readonly kind: "hire"; readonly jobId: string; readonly proId: string }
-  | { readonly kind: "bill"; readonly id?: string }
-  | { readonly kind: "application"; readonly caseId: string };
+  | { readonly kind: "bill"; readonly id?: string };
 
 export const NOT_CONNECTED = "Not connected to a household yet.";
 

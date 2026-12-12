@@ -1,6 +1,6 @@
 # Video Calls and Screen Help
 
-One model holds a Grace call and the screen help inside it, on both devices. Calls are video first, mostly one to one and never more than four people, between Margaret's tablet and the phones of the people in her Care Circle who have the Companion and her permission, plus Grace Help, the support desk she can call. Screen help exists only inside a connected call: Margaret starts or approves sharing, each helper sees or helps only as far as the access she gave them, her Passwords, Documents, Benefits and access settings hide themselves, and her own Stop ends sharing in under 150 ms while the call goes on. The call is Live only after the media server reports that people joined, and each device acts only as itself: the tablet is Margaret, a phone is the helper signed in on it, the support desk is Grace Help, and the media server reports what it observed. Grace never places a ring, shares the screen or grants control on her own. There is no drop-in, no emergency calling and no phone number for the agent.
+One model holds a Grace call and the screen help inside it, on both devices. Calls are video first, mostly one to one and never more than four people, between Margaret's tablet and the phones of the people in her Care Circle who have the Companion and her permission, plus Grace Help, the support desk she can call. Screen help exists only inside a connected call: Margaret starts or approves sharing, each helper sees or helps only as far as the access she gave them, her Passwords, Documents and access settings hide themselves, and her own Stop ends sharing in under 150 ms while the call goes on. The call is Live only after the media server reports that people joined, and each device acts only as itself: the tablet is Margaret, a phone is the helper signed in on it, the support desk is Grace Help, and the media server reports what it observed. Grace never places a ring, shares the screen or grants control on her own. There is no drop-in, no emergency calling and no phone number for the agent.
 
 Who is callable, and who may see or help on the screen, comes from the [Care Circle](./careCircle.md); a change there reaches the call between calls. On the tablet the call shrinks to the rail's call tile when Margaret opens anything else; on the Companion it is one full-screen call that the tabs can shrink to a call bar.
 
@@ -23,7 +23,7 @@ type CallPhase = NoCall | Ringing | Live | Ended
 type EndReason = NotEnded | HungUp | Declined | Missed | Dropped
 type SharePhase = NotSharing | ShareAsked | ShareCountdown | Sharing
 type KillTrigger = StopSafeZonePill | HardwareVolumeChord1s | LocalVoiceStopCommand
-type ScreenKind = OrdinaryScreen | PasswordsScreen | DocumentsScreen | BenefitsScreen | AccessSettings
+type ScreenKind = OrdinaryScreen | PasswordsScreen | DocumentsScreen | AccessSettings
 type ScreenMsgKind = Point | Tap | Scroll | TypeText
 type ScreenTarget = PlainTarget | StopPillZone | TabletOnlyControl | SecretField
 type ScreenMsg = { kind: ScreenMsgKind, targetViewportEpoch: int, target: ScreenTarget }
@@ -732,7 +732,7 @@ pure def sometimesAskedThenAdded(c: Call): bool =
 > As an older adult, I want someone I trust to see my screen when I tap "Share
 > my screen", with "Susan wants to see your screen" and "Not now" when she asks,
 > and to point and, if I allow it, tap for me during our call, while my
-> Passwords, Documents, Benefits and access settings stay hidden, the secret
+> Passwords, Documents and access settings stay hidden, the secret
 > boxes on websites stay masked, my own buttons stay mine, and Stop is always
 > mine. As a helper, my taps point; to tap for her I press "Take control" and
 > pass Face ID each time.
@@ -919,7 +919,7 @@ pure def sometimesGraceAsksAfterHelp(c: Call): bool =
 
 ### A protected screen hides itself from viewers and refuses every remote tap and point
 
-Passwords, Documents, Benefits and the access settings are protected screens. While one shows during sharing, viewers get a lock slate instead of video and the Stop pill reads "Susan can't see this screen", and every remote command is dropped, points included. Every screen change advances the viewport epoch.
+Passwords, Documents and the access settings are protected screens. While one shows during sharing, viewers get a lock slate instead of video and the Stop pill reads "Susan can't see this screen", and every remote command is dropped, points included. Every screen change advances the viewport epoch.
 
 ```quint
 pure def canShowScreen(c: Call, kind: ScreenKind, by: CallDevice): bool =
@@ -1150,8 +1150,8 @@ pure def sometimesSharingOnAnotherScreen(c: Call): bool =
 > want to tap "Grace Help", the last face in Video calling, or say "Grace, call
 > Grace Help", and have a person from Grace's support team see my screen and
 > point, tapping for me only if I tap "Let Grace Help tap". Grace Help never
-> calls me, is never on my Home card, never sees my Passwords, Documents or
-> Benefits, and says "Not set up" when nobody is on duty.
+> calls me, is never on my Home card, never sees my Passwords or Documents,
+> and says "Not set up" when nobody is on duty.
 
 ### Grace Help joins only when the senior calls or adds it, sees and points, and taps only after her own yes for that call
 

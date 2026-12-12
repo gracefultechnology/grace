@@ -654,6 +654,13 @@ pure val urlValues = Set("", "a", "b", redirectedTo)
 
 ### Grace's browser reply actions bind only declared browser steps
 
+Quarter-tile shortcuts from [Home shortcuts](./shortcuts.md) (YouTube, Spotify,
+Instacart, Uber, TaskRabbit, Facebook, Instagram and any saved site) open here
+in an ordinary browser tab with Grace's universal on-screen guide
+([cues](./billCues.md), [execution](./execution.md), [controls](./browserControls.md)),
+proactive password-manager login assist on secure sign-in forms, and the
+toolbar's Add to Home / On Home shortcut control.
+
 ```quint
 import agentAction.* from "../kinds/agentAction"
 pure val navigateAction: AgentAction = { name: "navigate", machine: reflected, does: "navigate", as: "", irreversible: false }

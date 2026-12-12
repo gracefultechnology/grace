@@ -31,11 +31,9 @@ import {
   PRIMARY_ROLES,
   resolveMemberId,
   type CaregiverRole,
-  type CompanionUiMetaState,
 } from "../companionTypes.ts"
 import type { EnclaveClient } from "../enclaveClient.vibe"
 import { recordTodayDigestReceipt } from "../receipts.vibe"
-import type { ReactiveStore } from "./reactiveStore.ts"
 import { actorFor, ensureAllowed, type CompanionSession } from "./session.vibe"
 
 interface InviteCircleMemberInput {
@@ -48,7 +46,6 @@ export function makeCircleActions(
   sessionSvc: CompanionSession.Shape,
   today: TodayDigestMachine.Shape,
   circle: CareCircleMachine.Shape,
-  uiMetaStore: ReactiveStore<CompanionUiMetaState>,
   enclave: EnclaveClient.Shape,
 ) {
   return {
@@ -114,17 +111,6 @@ export function makeCircleActions(
             )
           }
         }
-      }
-      const benefitsExit = try exit(enclave.fetchBenefits())
-      if (Exit.isSuccess(benefitsExit)) {
-        const summary = benefitsExit.value
-        try sync(() =>
-          uiMetaStore.update((meta) => ({
-            ...meta,
-            benefitsConnected: summary.connected,
-            benefitsActiveCases: summary.activeCases,
-          })),
-        )
       }
     },
     effect changeCarePlan(nextMode: CarePlanMode) {

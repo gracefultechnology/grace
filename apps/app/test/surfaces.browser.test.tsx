@@ -1,10 +1,17 @@
-// spec/shared/calling.md, "Story: Call someone from the tablet"; spec/shared/calling.md, "Story: Keep the call while using the tablet"; spec/shared/calling.md, "Story: Answer a call"; spec/app/calendar.md, "Story: Be reminded at the time and say I did it"; spec/concierge/medicationsAndRefills.md, "Story: Refill a medicine with my own tap"; spec/app/files.md, "Story: Find and open something I saved"; spec/app/files.md, "Story: Look at my photos and have my papers read to me"; spec/app/files.md, "Story: Save, share and remove the chosen file"; spec/app/music.md, "Story: Listen to the radio"; spec/app/videos.md, "Story: Watch what my family sent"; spec/shared/benefits.md, "Story: Find help I may qualify for"; spec/concierge/ridePlanning.md, "Story: Book a ride"; spec/concierge/groceryAndErrands.md, "Story: Restock the usual"; spec/concierge/homeServices.md, "Story: Find and hire help"; spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"; spec/shared/careCircle.md, "Story: Tell Susan something is wrong at home"; spec/shared/careCircle.md, "Story: Choose who can call me and see my screen"
+// spec/shared/calling.md, "Story: Call someone from the tablet"; spec/shared/calling.md, "Story: Keep the call while using the tablet"; spec/shared/calling.md, "Story: Answer a call"; spec/app/calendar.md, "Story: Be reminded at the time and say I did it"; spec/concierge/medicationsAndRefills.md, "Story: Refill a medicine with my own tap"; spec/app/files.md, "Story: Find and open something I saved"; spec/app/files.md, "Story: Look at my photos and have my papers read to me"; spec/app/files.md, "Story: Save, share and remove the chosen file"; spec/app/shortcuts.md, "Story: Open everyday web apps from quarter tiles on Home"; spec/app/shortcuts.md, "Story: Add, remove and reflow Home shortcuts without blank gaps"; spec/app/browserControls.md, "Story: Offer one clear contextual toolbar action for login assist or Home shortcuts"; spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"; spec/shared/careCircle.md, "Story: Tell Susan something is wrong at home"; spec/shared/careCircle.md, "Story: Choose who can call me and see my screen"
 import { Effect, ManagedRuntime } from "effect";
 import { act } from "react";
-import { expect, it } from "vitest";
+import { createRoot } from "react-dom/client";
+import { expect, inject, it } from "vitest";
 import { page, userEvent } from "vitest/browser";
+import { HomeScreen, type HomeShortcutItem } from "@repo/ui";
+import { Machine as PasswordView } from "../gen/app.effect.vibe";
+import { activeTab, tabUrl } from "../gen/app__browser.ts";
+import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe";
+import { sentBy } from "../src/actors.auth.vibe";
 import { application } from "../src/app.vibe";
 import { CarePlatform } from "../src/carePlatform.vibe";
+import { HomeShortcuts, SHORTCUTS_STORAGE_KEY } from "../src/shortcuts.vibe";
 import { seededCareBoundary, setTabletOnline } from "./careFixtures.ts";
 import { fakeEnclave } from "./fakeEnclave.ts";
 import { actOnScreen, mount, signInToGrace } from "./screen.tsx";
@@ -13,6 +20,7 @@ import "../src/main.css";
 actOnScreen();
 
 async function mountOnline(options?: Parameters<typeof application>[2]) {
+  localStorage.removeItem(SHORTCUTS_STORAGE_KEY);
   const runtime = ManagedRuntime.make(application(undefined, undefined, options));
   await mount(runtime);
   await setTabletOnline(runtime, true);
@@ -96,57 +104,176 @@ it("Reminders due actions, adding with weekday picker, editing, delete-confirm/U
   expect(snap.medicines.meds[0]?.daysSupplyRemaining).toBeGreaterThan(5);
 });
 
-// spec/app/music.md, "Story: Listen to the radio"; spec/app/videos.md, "Story: Watch what my family sent"
-it("Music uses real audio element with StreamFailed retry and Videos uses real video element without Finish video button", async () => {
-  const enclave = fakeEnclave();
-  await mountOnline({ native: false, care: seededCareBoundary(enclave.client) });
+// spec/app/shortcuts.md, "Story: Open everyday web apps from quarter tiles on Home"; spec/app/shortcuts.md, "Story: Add, remove and reflow Home shortcuts without blank gaps"; spec/app/browserControls.md, "Story: Offer one clear contextual toolbar action for login assist or Home shortcuts"
+it("Quarter-tile shortcuts open in Browser, Add to Home validates and pins, Settings removes with reflow and restores defaults", async () => {
+  const siteUrl = new URL("/browse/index.html", inject("site")).href;
+  const runtime = await mountOnline({ native: false, care: seededCareBoundary() });
 
   await act(() => userEvent.click(page.getByRole("button", { name: "Page 3", exact: true })));
-  await act(() => userEvent.click(page.getByRole("button", { name: "Play", exact: true })));
-  const audio = document.querySelector<HTMLAudioElement>('audio[aria-label="Radio audio"][data-station-id]');
-  expect(audio).not.toBeNull();
-  await act(() => {
-    audio?.dispatchEvent(new Event("playing"));
-    return Promise.resolve();
-  });
-  await expect.element(page.getByRole("button", { name: "Pause", exact: true })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: /^YouTube\b/ })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: /^Spotify\b/ })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: /^Instacart\b/ })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: /^Uber\b/ })).toBeVisible();
+  const page3Cluster = document.querySelector<HTMLElement>('[data-home-card="shortcuts-0"] [data-shortcut-cluster]');
+  expect(page3Cluster?.dataset.clusterGeometry).toBe("FullTwoByTwo");
+  expect(page3Cluster?.dataset.fillDirection).toBe("RowMajor");
+  expect(page3Cluster?.textContent).toContain("Shortcuts");
+  expect(page3Cluster?.querySelector('button[aria-label="Edit shortcuts"]')).not.toBeNull();
+  expect(page3Cluster?.querySelector('[data-shortcut-tile="youtube"] [data-shortcut-preview]')).not.toBeNull();
+  expect(page3Cluster?.querySelector('[data-shortcut-tile="youtube"] [data-shortcut-favicon]')).not.toBeNull();
 
-  await act(() => userEvent.click(page.getByRole("button", { name: /^Music\b/ })));
-  await expect.element(page.getByRole("region", { name: "Music", exact: true })).toBeVisible();
-  expect(page.getByRole("button", { name: "More stations" }).query()).toBeNull();
-  await act(() => {
-    audio?.dispatchEvent(new Event("error"));
-    return Promise.resolve();
-  });
-  await expect.element(page.getByRole("button", { name: "Try again" })).toBeVisible();
-  await act(() => userEvent.click(page.getByRole("button", { name: "Close Music" })));
+  await act(() => userEvent.click(page.getByRole("button", { name: "Page 4", exact: true })));
+  await expect.element(page.getByRole("button", { name: /^TaskRabbit\b/ })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: /^Facebook\b/ })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: /^Instagram\b/ })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: /^Wikipedia\b/ })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: /^Documents\b/ })).toBeVisible();
+  expect(page.getByRole("button", { name: /^Benefits\b/ }).query()).toBeNull();
+
+  const page4EditButton = document.querySelector<HTMLButtonElement>('[data-home-card="shortcuts-1"] button[aria-label="Edit shortcuts"]');
+  expect(page4EditButton).not.toBeNull();
+  if (page4EditButton) await act(() => userEvent.click(page4EditButton));
+  await expect.element(page.getByRole("heading", { name: "Home shortcuts", exact: true })).toBeVisible();
+  await act(() => userEvent.click(page.getByRole("button", { name: "Close Settings" })));
 
   await act(() => userEvent.click(page.getByRole("button", { name: "Page 3", exact: true })));
-  await act(() => userEvent.click(page.getByRole("button", { name: /^Videos\b/ })));
-  await expect.element(page.getByRole("region", { name: "Videos", exact: true })).toBeVisible();
-  await act(() => userEvent.click(page.getByRole("button", { name: "Watch" }).first()));
-  expect(page.getByRole("button", { name: "Finish video" }).query()).toBeNull();
+  await act(() => userEvent.click(page.getByRole("button", { name: /^YouTube\b/ })));
+  await expect.element(page.getByRole("region", { name: "Internet", exact: true })).toBeVisible();
+  await expect.poll(() => {
+    const ws = runtime.runSync(Effect.flatMap(Workspaces, (m) => m.get()));
+    return tabUrl(activeTab(ws.browser));
+  }).toBe("https://www.youtube.com/");
 
-  const video = document.querySelector<HTMLVideoElement>('video[aria-label="Leo’s piano recital"][data-video-id]');
-  expect(video).not.toBeNull();
-  await act(() => {
-    video?.dispatchEvent(new Event("playing"));
-    return Promise.resolve();
-  });
-  await expect.element(page.getByRole("button", { name: "Captions on" })).toHaveAttribute("aria-pressed", "true");
-  await act(() => userEvent.click(page.getByRole("button", { name: "Captions on" })));
-  await expect.element(page.getByRole("button", { name: "Captions off" })).toHaveAttribute("aria-pressed", "false");
+  const address = page.getByRole("textbox", { name: "Address" });
+  await act(() => address.fill(siteUrl));
+  await act(() => userEvent.keyboard("{Enter}"));
+  await expect.element(page.getByRole("button", { name: "Add to Home", exact: true })).toBeVisible();
 
-  await act(() => {
-    video?.dispatchEvent(new Event("ended"));
-    return Promise.resolve();
-  });
-  await expect.element(page.getByRole("button", { name: "Watch again" })).toBeVisible();
-  await expect.element(page.getByRole("button", { name: /^Next:/ })).toBeVisible();
-  await expect.element(page.getByRole("button", { name: "Video call Susan" })).toBeVisible();
-  await act(() => userEvent.click(page.getByRole("button", { name: "Video call Susan" })));
-  await expect.element(page.getByRole("region", { name: "Video calling", exact: true })).toBeVisible();
-  await expect.element(page.getByText(/Calling Susan|Ringing Susan/)).toBeVisible();
+  await act(() => userEvent.click(page.getByRole("button", { name: "Add to Home", exact: true })));
+  const nameInput = page.getByLabelText("Name");
+  await act(() => nameInput.fill("   "));
+  await act(() => userEvent.click(page.getByRole("button", { name: "Save shortcut" })));
+  await expect.element(page.getByText("Enter a name for this shortcut.")).toBeVisible();
+  await act(() => nameInput.fill("Local Portal"));
+  await act(() => userEvent.click(page.getByRole("button", { name: "Save shortcut" })));
+  await expect.element(page.getByRole("button", { name: "On Home", exact: true })).toBeVisible();
+
+  const rail = page.getByRole("navigation", { name: "Rail" });
+  await act(() => userEvent.click(rail.getByRole("button", { name: "Settings", exact: true })));
+  await act(() => userEvent.click(page.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: "Home shortcuts" })));
+  await expect.element(page.getByText("Local Portal")).toBeVisible();
+
+  for (const id of ["instacart", "uber", "taskrabbit", "facebook", "instagram", "wikipedia", "local-portal"]) {
+    await act(() => runtime.runPromise(Effect.flatMap(HomeShortcuts, (svc) => svc.removeShortcut(id))));
+  }
+  await act(() => userEvent.click(page.getByRole("button", { name: "Close Settings" })));
+  await act(() => userEvent.click(rail.getByRole("button", { name: "Home", exact: true })));
+  await expect.poll(() => document.querySelectorAll('[data-home-pager] button[aria-label^="Page "]').length).toBe(4);
+  await act(() => userEvent.click(page.getByRole("button", { name: "Page 3", exact: true })));
+  const pairCluster = document.querySelector<HTMLElement>('[data-home-card="shortcuts-0"] [data-shortcut-cluster]');
+  expect(pairCluster?.dataset.clusterGeometry).toBe("VerticalPair");
+  expect(pairCluster?.dataset.fillDirection).toBe("VerticalColumn");
+
+  await act(() => userEvent.click(rail.getByRole("button", { name: "Settings", exact: true })));
+  await act(() => userEvent.click(page.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: "Home shortcuts" })));
+  await act(() => userEvent.click(page.getByRole("button", { name: "Restore default shortcuts" })));
+  await expect.poll(async () => (await runtime.runPromise(Effect.flatMap(HomeShortcuts, (svc) => svc.get()))).items.length).toBe(8);
+
+  for (let i = 1; i <= 8; i += 1) {
+    await act(() => runtime.runPromise(Effect.flatMap(HomeShortcuts, (svc) =>
+      svc.addShortcut({ title: `Site ${i}`, subtitle: "Website", url: `https://site-${i}.example/` }),
+    )));
+  }
+  await act(() => userEvent.click(page.getByRole("button", { name: "Close Settings" })));
+  await expect.poll(() => document.querySelectorAll('[data-home-pager] button[aria-label^="Page "]').length).toBe(6);
+  await act(() => userEvent.click(page.getByRole("button", { name: "Page 1", exact: true })));
+  await act(() => userEvent.click(page.getByRole("button", { name: /^Internet\b/ })));
+  await expect.element(page.getByRole("button", { name: "Home full", exact: true })).toBeVisible();
+  await act(() => userEvent.click(page.getByRole("button", { name: "Home full", exact: true })));
+  await expect.element(page.getByText("Home shortcuts is full")).toBeVisible();
+  await act(() => userEvent.click(page.getByRole("button", { name: "Close", exact: true })));
+
+  await act(() => runtime.runPromise(Effect.flatMap(Workspaces, (machine) =>
+    Effect.flatMap(machine.get(), (ws) =>
+      machine.send({
+        type: "changePage",
+        browserInput: { tag: "FocusField", id: ws.browser.selected, revision: ws.browser.revision, focused: true },
+      }, sentBy("Host")),
+    ),
+  )));
+  await expect.element(page.getByRole("button", { name: "Passwords", exact: true })).toBeVisible();
+
+  const localOrigin = new URL(siteUrl).origin;
+  await act(() => runtime.runPromise(Effect.flatMap(PasswordView, (pv) =>
+    Effect.andThen(
+      pv.send({ type: "openPasswords" }, sentBy("PasswordsHost")),
+      Effect.flatMap(pv.get(), (state) =>
+        pv.send({
+          type: "reportLogins",
+          generation: state.generation,
+          entries: [{
+            id: "local-1",
+            label: "Local Portal",
+            username: "member@example.com",
+            revision: 1,
+            bindings: [{ kind: "web", facet: localOrigin, display: new URL(siteUrl).hostname }],
+          }],
+          notice: "QuietVault",
+        }, sentBy("PasswordsHost")),
+      ),
+    ),
+  )));
+  const fillPill = page.getByRole("button", { name: "Fill Local Portal login", exact: true });
+  await expect.element(fillPill).toBeVisible();
+  await act(() => userEvent.click(fillPill));
+  await expect.element(page.getByRole("region", { name: "Internet", exact: true })).toBeVisible();
+  await expect.element(page.getByText(/Ready to fill Local Portal login/)).toBeVisible();
+});
+
+// spec/app/shortcuts.md, "Story: Add, remove and reflow Home shortcuts without blank gaps"
+it("HomeScreen without Passwords reflows cleanly across N=0, 7, and 16 shortcuts (3, 4, and 5 pages)", async () => {
+  const host = document.createElement("div");
+  host.style.width = "1280px";
+  host.style.height = "800px";
+  document.body.append(host);
+  const root = createRoot(host);
+  const makeShortcuts = (count: number): HomeShortcutItem[] =>
+    Array.from({ length: count }, (_, idx) => ({
+      id: `s-${idx + 1}`,
+      title: `App ${idx + 1}`,
+      subtitle: "Website",
+      url: `https://app-${idx + 1}.example/`,
+    }));
+  const renderCount = async (count: number) => {
+    await act(async () => {
+      root.render(
+        <HomeScreen
+          greeting="Good afternoon"
+          calendar={{ weekday: "FRI", day: 11, events: [] }}
+          email={{ messages: [] }}
+          internet={{}}
+          videoCalling={{ title: "Video calling" }}
+          reminders={{ title: "Reminders" }}
+          photos={{ title: "Photos", photos: [] }}
+          shortcuts={makeShortcuts(count)}
+          documents={{ title: "Documents" }}
+        />,
+      );
+      await Promise.resolve();
+    });
+    return host.querySelectorAll('[data-home-pager] button[aria-label^="Page "]').length;
+  };
+  try {
+    expect(await renderCount(0)).toBe(3);
+    expect(await renderCount(7)).toBe(4);
+    expect(await renderCount(16)).toBe(5);
+  } finally {
+    await act(async () => {
+      root.unmount();
+      await Promise.resolve();
+    });
+    host.remove();
+  }
 });
 
 // spec/app/files.md, "Story: Find and open something I saved"; spec/app/files.md, "Story: Look at my photos and have my papers read to me"; spec/app/files.md, "Story: Save, share and remove the chosen file"
@@ -216,46 +343,15 @@ it("Photos slideshow/counter/share/delete-undo and Documents read-aloud/share/de
   await expect.element(page.getByText("Clinic Summary.pdf")).toBeVisible();
 });
 
-// spec/shared/benefits.md, "Story: Find help I may qualify for"; spec/concierge/ridePlanning.md, "Story: Book a ride"; spec/concierge/groceryAndErrands.md, "Story: Restock the usual"; spec/concierge/homeServices.md, "Story: Find and hire help"; spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"; spec/shared/careCircle.md, "Story: Tell Susan something is wrong at home"
-it("Benefits questions/agency-open, Rides booking, Delivery item edit/checkout, Services visit-day, HazardSheet, and Remembered", async () => {
+// spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"; spec/shared/careCircle.md, "Story: Tell Susan something is wrong at home"
+it("HazardSheet TaskRabbit handoff and What Grace remembers", async () => {
   const enclave = fakeEnclave();
   const runtime = await mountOnline({ native: false, care: seededCareBoundary(enclave.client) });
 
-  await openHomeApp(4, /^Benefits\b/, "Benefits");
-  await act(() => userEvent.click(page.getByRole("button", { name: "Start the questions" })));
-  await act(() => userEvent.click(page.getByRole("button", { name: "What counts?" })));
-  await expect.element(page.getByText(/depend on where you live/i)).toBeVisible();
-  await act(() => userEvent.click(page.getByRole("button", { name: "Close Benefits" })));
-
-  await openHomeApp(4, /^Rides\b/, "Rides");
-  await act(() => userEvent.click(page.getByRole("button", { name: "Check price" }).first()));
-  await expect.element(page.getByRole("button", { name: "Book ride" })).toBeVisible();
-  await act(() => userEvent.click(page.getByRole("button", { name: "Book ride" })));
-  await expect.element(page.getByText(/Driver: Elena/)).toBeVisible();
-  expect(enclave.requests.some((r) => r.path === "/api/product/enclave/concierge/rides" && r.body.includes('"bookRide"'))).toBe(true);
-  await act(() => userEvent.click(page.getByRole("button", { name: "Close Rides" })));
-
-  await openHomeApp(5, /^Delivery\b/, "Delivery");
-  await act(() => userEvent.click(page.getByRole("button", { name: "Add 2% Milk (half gallon)" })));
-  await act(() => userEvent.click(page.getByRole("button", { name: "Check out" })));
-  await expect.element(page.getByText("Your orders")).toBeVisible();
-  expect(enclave.requests.some((r) => r.path === "/api/product/enclave/concierge/grocery" && r.body.includes('"submitGroceryCart"'))).toBe(true);
-  await act(() => userEvent.click(page.getByRole("button", { name: "Close Delivery" })));
-
-  await openHomeApp(5, /^Services\b/, "Services");
-  await act(() => userEvent.click(page.getByRole("button", { name: "Check prices" })));
-  await expect.element(page.getByRole("button", { name: "Hire" })).toBeVisible();
-  await act(() => userEvent.click(page.getByRole("button", { name: "Hire" })));
-  const confirmHire = page.getByRole("button", { name: "Confirm hire" }).query();
-  if (confirmHire) await act(() => userEvent.click(confirmHire));
-  await expect.element(page.getByText("Booked")).toBeVisible();
-
-  await act(() => userEvent.click(page.getByRole("button", { name: /Report a problem at home/ })));
-  await act(() => userEvent.click(page.getByRole("button", { name: "Water won’t stop" })));
+  await act(() => runtime.runPromise(Effect.flatMap(CarePlatform, (care) => care.reportHomeHazard("WaterWontStop", true))));
   await expect.element(page.getByText("Safety steps")).toBeVisible();
   await expect.element(page.getByRole("status").filter({ hasText: /letting Susan know/i })).toBeVisible();
   await expect.element(page.getByRole("button", { name: "Find a plumber now" })).toBeVisible();
-  await expect.element(page.getByRole("button", { name: "Close" })).toBeVisible();
   await act(() => runtime.runPromise(Effect.flatMap(CarePlatform, (care) =>
     Effect.flatMap(care.snapshot(), (snap) => {
       const alert = snap.circle.alerts.HomeProblem;
@@ -264,8 +360,13 @@ it("Benefits questions/agency-open, Rides booking, Delivery item edit/checkout, 
     }),
   )));
   await expect.element(page.getByText("Susan’s phone got your message.")).toBeVisible();
-  await act(() => userEvent.click(page.getByRole("button", { name: "Everything is okay now" })));
-  await act(() => userEvent.click(page.getByRole("button", { name: "Close Services" })));
+  await act(() => userEvent.click(page.getByRole("button", { name: "Find a plumber now" })));
+  await expect.element(page.getByRole("region", { name: "Internet", exact: true })).toBeVisible();
+  await expect.poll(() => {
+    const ws = runtime.runSync(Effect.flatMap(Workspaces, (m) => m.get()));
+    return tabUrl(activeTab(ws.browser));
+  }).toBe("https://www.taskrabbit.com/");
+  await act(() => runtime.runPromise(Effect.flatMap(CarePlatform, (care) => care.closeHomeHazard())));
 
   const rail = page.getByRole("navigation", { name: "Rail" });
   await act(() => userEvent.click(rail.getByRole("button", { name: "Settings", exact: true })));
@@ -274,5 +375,6 @@ it("Benefits questions/agency-open, Rides booking, Delivery item edit/checkout, 
   await act(() => userEvent.click(page.getByRole("button", { name: "Save name" })));
   await expect.element(page.getByText("Eleanor")).toBeVisible();
   await act(() => userEvent.click(page.getByRole("button", { name: "Close Settings" })));
+  await act(() => userEvent.click(rail.getByRole("button", { name: "Home", exact: true })));
   await expect.element(page.getByText(/Good (?:morning|afternoon|evening), Eleanor/)).toBeVisible();
 });

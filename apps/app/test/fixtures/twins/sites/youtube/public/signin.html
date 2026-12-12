@@ -1,0 +1,101 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Sign in - Google Accounts</title>
+  <link rel="stylesheet" href="/youtube-assets/youtube.css">
+</head>
+<body class="g-signin-body">
+  <main class="g-signin-card">
+    <svg width="40" height="40" viewBox="0 0 48 48" aria-label="Google">
+      <path fill="#EA4335" d="M24 9.5c3.54 0 6.71 1.22 9.21 3.6l6.85-6.85C35.9 2.38 30.47 0 24 0 14.62 0 6.51 5.38 2.56 13.22l7.98 6.19C12.43 13.72 17.74 9.5 24 9.5z"/>
+      <path fill="#4285F4" d="M46.98 24.55c0-1.57-.15-3.09-.38-4.55H24v9.02h12.94c-.58 2.96-2.26 5.48-4.78 7.18l7.73 6c4.51-4.18 7.09-10.36 7.09-17.65z"/>
+      <path fill="#FBBC05" d="M10.53 28.59a14.5 14.5 0 0 1 0-9.18l-7.98-6.19a24.01 24.01 0 0 0 0 21.56l7.98-6.19z"/>
+      <path fill="#34A853" d="M24 48c6.48 0 11.93-2.13 15.89-5.81l-7.73-6c-2.15 1.45-4.92 2.3-8.16 2.3-6.26 0-11.57-4.22-13.47-9.91l-7.98 6.19C6.51 42.62 14.62 48 24 48z"/>
+    </svg>
+    <h1 id="signin-heading">Sign in</h1>
+    <p id="signin-sub" class="g-signin-sub">to continue to YouTube</p>
+
+    <form id="step-email">
+      <label for="identifierId" style="display:block;font-size:1.3rem;margin-bottom:6px;color:#444746;">Email or phone</label>
+      <input id="identifierId" name="identifier" type="email" autocomplete="username" class="g-field-input" placeholder="Email or phone" required>
+      <div id="email-error" class="g-alert" role="alert"></div>
+      <div style="margin-top:8px;"><a class="g-link" href="/stub/forgot-email">Forgot email?</a></div>
+      <div class="g-actions">
+        <a class="g-link" href="/stub/create-account">Create account</a>
+        <button id="identifierNext" type="submit" class="g-primary-btn">Next</button>
+      </div>
+    </form>
+
+    <form id="step-password" hidden>
+      <div id="chosen-email-pill" style="display:inline-block;padding:6px 12px;border:1px solid #c4c7c5;border-radius:16px;font-size:1.4rem;margin-bottom:20px;"></div>
+      <label for="password-input" style="display:block;font-size:1.3rem;margin-bottom:6px;color:#444746;">Enter your password</label>
+      <input id="password-input" name="Passwd" type="password" autocomplete="current-password" class="g-field-input" placeholder="Enter your password" required>
+      <label style="display:flex;align-items:center;gap:8px;margin-top:12px;font-size:1.4rem;cursor:pointer;">
+        <input id="show-passwd" type="checkbox"> Show password
+      </label>
+      <div id="password-error" class="g-alert" role="alert"></div>
+      <div class="g-actions">
+        <a class="g-link" href="/stub/forgot-password">Forgot password?</a>
+        <button id="passwordNext" type="submit" class="g-primary-btn">Sign in</button>
+      </div>
+    </form>
+  </main>
+
+  <script type="module">
+    const params = new URLSearchParams(location.search);
+    const nextUrl = params.get('next') || '/';
+    const emailForm = document.getElementById('step-email');
+    const passForm = document.getElementById('step-password');
+    const idInput = document.getElementById('identifierId');
+    const passInput = document.getElementById('password-input');
+    const emailErr = document.getElementById('email-error');
+    const passErr = document.getElementById('password-error');
+    const heading = document.getElementById('signin-heading');
+    const sub = document.getElementById('signin-sub');
+    const pill = document.getElementById('chosen-email-pill');
+
+    document.getElementById('show-passwd').addEventListener('change', e => {
+      passInput.type = e.target.checked ? 'text' : 'password';
+    });
+
+    emailForm.addEventListener('submit', async e => {
+      e.preventDefault();
+      emailErr.textContent = '';
+      const res = await fetch('/api/youtube/auth/identifier', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ identifier: idInput.value }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        emailErr.textContent = data.error || "Couldn't find your Google Account";
+        return;
+      }
+      heading.textContent = 'Welcome';
+      sub.textContent = '';
+      pill.textContent = data.email;
+      emailForm.hidden = true;
+      passForm.hidden = false;
+      passInput.focus();
+    });
+
+    passForm.addEventListener('submit', async e => {
+      e.preventDefault();
+      passErr.textContent = '';
+      const res = await fetch('/api/youtube/auth/signin', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ identifier: idInput.value, password: passInput.value }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        passErr.textContent = data.error || 'Wrong password. Try again.';
+        return;
+      }
+      location.assign(nextUrl.startsWith('/') ? nextUrl : '/');
+    });
+  </script>
+</body>
+</html>

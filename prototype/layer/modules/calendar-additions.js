@@ -430,9 +430,8 @@ LAYER.takeover('#axBan .nb[data-ax="bandismiss"]', () => {
 });
 
 function openRide(event) {
-  const rides = LAYER.need('rides');
-  if (rides && rides.draftFor) rides.draftFor({ eventId: event.id });
-  else LAYER.open('rides');
+  const shortcuts = LAYER.need('shortcuts');
+  if (shortcuts && shortcuts.open) shortcuts.open('uber', { destination: event && event.where ? event.where : 'Dr. Patel · Main St Clinic' });
 }
 
 LAYER.act('cal-getthere', (value) => {
@@ -445,7 +444,7 @@ LAYER.act('cal-getthere', (value) => {
   }
   if (key !== 'car' && (rideBooked(event) || rideFor(event))) return;
   if (key === 'car' && ridesOff() && !rideBooked(event) && !rideFor(event)) {
-    LAYER.open('rides');
+    openRide(event);
     return;
   }
   if (event.getThere === 'caregiver' && key !== 'caregiver') toldSusanNotDriving(event);

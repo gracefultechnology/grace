@@ -48,7 +48,7 @@ export function AddressBar({
   return (
     <label
       className={cn(
-        "relative flex h-16 min-w-0 flex-1 cursor-text items-center gap-3 rounded-full bg-glass/62 px-6 text-chrome shadow-capsule backdrop-blur-capsule backdrop-saturate-160 focus-within:shadow-field-focus",
+        "relative flex h-16 min-w-[80px] flex-1 cursor-text items-center gap-3 rounded-full bg-glass/62 px-4 text-chrome shadow-capsule backdrop-blur-capsule backdrop-saturate-160 focus-within:shadow-field-focus lg:px-6",
         className,
       )}
     >

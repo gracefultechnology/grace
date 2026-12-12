@@ -14,7 +14,6 @@ import { Exit } from "effect";
 import { Video } from "lucide-react";
 import { useState, type ReactNode } from "react";
 import {
-  applicationSheetOf,
   approveNeedsFaceId,
   billSheetOf,
   hireSheetOf,
@@ -28,7 +27,6 @@ import type { BillPayPolicy } from "../../gen/concierge__billPayGuardrails.ts";
 import type { Deliveries } from "../../gen/concierge__groceryAndErrands.ts";
 import { askOf, priceCeiling, type Services } from "../../gen/concierge__homeServices.ts";
 import type { Rides } from "../../gen/concierge__ridePlanning.ts";
-import { programOf, type Benefits } from "../../gen/shared__benefits.ts";
 import {
   formatCents,
   formatProName,
@@ -41,7 +39,6 @@ import {
   selectWhole,
   useAboutHerState,
   useActionFeedback,
-  useBenefitsSelector,
   useBillCoSignState,
   useBillPaySelector,
   useDeliveriesSelector,
@@ -56,7 +53,7 @@ function sheetStatusText(
   ref: string,
   seniorLabel: string,
   declined: boolean,
-  options: { readonly windowEnd?: number; readonly isApplication?: boolean } = {},
+  options: { readonly windowEnd?: number } = {},
 ): string {
   if (declined) return "Declined";
   switch (status) {
@@ -65,13 +62,10 @@ function sheetStatusText(
     case "Sending":
       return "Sending…";
     case "WaitingForHerTap":
-      return options.isApplication
-        ? `Waiting for ${seniorLabel || "her"} to finish on the agency site`
-        : `Waiting for ${seniorLabel || "her"} to check out`;
+      return `Waiting for ${seniorLabel || "her"} to check out`;
     case "Booked":
       return ref ? `Booked · #${ref}` : "Booked";
     case "Ordered": {
-      if (options.isApplication) return "Submitted";
       if (options.windowEnd !== undefined && options.windowEnd > 0) {
         const start = Math.max(0, options.windowEnd - 120);
         return `Ordered · arriving ${formatShortMinute(start)}–${formatShortMinute(options.windowEnd)}`;
@@ -341,124 +335,6 @@ function HireCoSignView({
   );
 }
 
-function ApplicationCoSignView({
-  caseId,
-  benefits,
-  billState,
-  ctx,
-}: {
-  readonly caseId: string;
-  readonly benefits: Benefits;
-  readonly billState: ReturnType<typeof useBillCoSignState>;
-  readonly ctx: CoSignSharedCtx;
-}) {
-  const { nameForHer, error, busy, failedAction, onClose, runKeepOpen, callHerBtn } = ctx;
-  const benefitCase = benefits.cases.find((item) => item.caseId === caseId);
-  if (benefitCase) {
-    const status = applicationSheetOf(benefitCase);
-    if (status === "NoSheet") return null;
-    const program = programOf(benefits, benefitCase.program);
-    const originHost = URL.parse(benefitCase.listedOrigin)?.host ?? (benefitCase.listedOrigin || "the agency site");
-    const statusLabel = failedAction
-      ? "Failed"
-      : sheetStatusText(status, "", nameForHer, false, { isApplication: true });
-    const isDecisionPhase = status === "NeedsYourOk";
-    return (
-      <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
-        <DialogContent closeLabel="Close request sheet">
-          <DialogTitle>Benefits application for {nameForHer}</DialogTitle>
-          {error ? <Alert variant="caution">{error}</Alert> : null}
-          <SignalBadge tone={failedAction ? "destructive" : statusBadgeTone(status, false)} size="sm">
-            {statusLabel}
-          </SignalBadge>
-          {isDecisionPhase ? (
-            <ApprovalCard
-              category="appointment"
-              title={program.plainName || benefitCase.program}
-              vendor={originHost}
-              amount="No fee"
-              items={[
-                { id: "channel", label: "How it's sent", amount: benefitCase.channel },
-                { id: "origin", label: "Agency site", amount: originHost },
-              ]}
-              privacyNote={`Approving lets ${nameForHer} tap Go to ${originHost} on her tablet.`}
-              approveLabel="Approve"
-              declineLabel="Not now"
-              pending={busy}
-              onApprove={() => runKeepOpen((shell) => shell.approveApplication(benefitCase.caseId))}
-              onDecline={() => runKeepOpen((shell) => shell.declineApplication(benefitCase.caseId))}
-            />
-          ) : (
-            <CoSignTerminalPanel
-              headline={statusLabel}
-              detail={`${program.plainName || benefitCase.program} · ${originHost}`}
-              onClose={onClose}
-            />
-          )}
-          {callHerBtn}
-        </DialogContent>
-      </Dialog>
-    );
-  }
-
-  const application = billState.applications.find((item) => item.caseId === caseId);
-  if (!application) return null;
-  const isDecisionPhase = application.status === "NeedsYourOk";
-  const appStatusLabel =
-    application.status === "NeedsYourOk"
-      ? "Needs your OK"
-      : application.status === "WaitingForHerTap"
-        ? `Waiting for ${nameForHer} to tap Go to agency site`
-        : application.status === "Submitted"
-          ? "Submitted"
-          : "Declined";
-
-  return (
-    <Dialog open onOpenChange={(open) => { if (!open) onClose(); }}>
-      <DialogContent closeLabel="Close request sheet">
-        <DialogTitle>Application for {nameForHer}</DialogTitle>
-        {error ? <Alert variant="caution">{error}</Alert> : null}
-        <SignalBadge
-          tone={
-            application.status === "Submitted"
-              ? "ok"
-              : application.status === "Declined"
-                ? "destructive"
-                : application.status === "NeedsYourOk"
-                  ? "warn"
-                  : "info"
-          }
-          size="sm"
-        >
-          {appStatusLabel}
-        </SignalBadge>
-        {isDecisionPhase ? (
-          <ApprovalCard
-            category="appointment"
-            title={application.programName}
-            vendor={application.agencyName}
-            amount="No fee"
-            items={[{ id: "summary", label: application.summary, amount: "$0.00" }]}
-            privacyNote={`Approving only lets ${nameForHer} open the agency site on her tablet.`}
-            approveLabel="Approve"
-            declineLabel="Not now"
-            pending={busy}
-            onApprove={() => runKeepOpen((shell) => shell.approveApplication(application.caseId))}
-            onDecline={() => runKeepOpen((shell) => shell.declineApplication(application.caseId))}
-          />
-        ) : (
-          <CoSignTerminalPanel
-            headline={appStatusLabel}
-            detail={`${application.programName} · ${application.agencyName}`}
-            onClose={onClose}
-          />
-        )}
-        {callHerBtn}
-      </DialogContent>
-    </Dialog>
-  );
-}
-
 function BillCoSignView({
   billId,
   billPay,
@@ -597,7 +473,6 @@ export function CoSignSheet({
   const deliveries = useDeliveriesSelector(selectWhole);
   const services = useServicesSelector(selectWhole);
   const billPay = useBillPaySelector(selectWhole);
-  const benefits = useBenefitsSelector(selectWhole);
   const uiMeta = useUiMetaState();
   const billState = useBillCoSignState();
   const aboutHer = useAboutHerState();
@@ -611,9 +486,7 @@ export function CoSignSheet({
   const targetKey =
     target.kind === "hire"
       ? `hire:${target.jobId}`
-      : target.kind === "application"
-        ? `application:${target.caseId}`
-        : `${target.kind}:${target.id ?? "current"}`;
+      : `${target.kind}:${target.id ?? "current"}`;
   const limits = spendingLimits(rides, deliveries, services);
   const nameForHer = seniorLabel || "her";
   const runKeepOpen = (action: Parameters<typeof run>[0]) => {
@@ -669,9 +542,6 @@ export function CoSignSheet({
         ctx={ctx}
       />
     );
-  }
-  if (target.kind === "application") {
-    return <ApplicationCoSignView caseId={target.caseId} benefits={benefits} billState={billState} ctx={ctx} />;
   }
   return <BillCoSignView billId={target.id} billPay={billPay} billState={billState} ctx={ctx} />;
 }

@@ -165,16 +165,22 @@ function paintBrowser() {
   if (!X.online) return;
   if (!page) {
     if (S.page === 'newtab') paintRecent(pg);
+    const shortcuts = LAYER.need('shortcuts');
+    if (shortcuts && shortcuts.paintToolbar) shortcuts.paintToolbar();
     return;
   }
   const html = `<div class="gx-ext-page" data-gx-site="${esc(page.id)}"><div class="sbar">${esc(page.brand)}<span>${SAMPLE_NOTE}</span></div>${page.render()}</div>`;
-  if (pg.querySelector('[data-gx-site]') && pg.__gxSite === html) return;
-  pg.innerHTML = html;
-  pg.__gxSite = html;
-  pg.scrollTop = browserState.scroll;
+  const sameDom = pg.querySelector('[data-gx-site]') && pg.__gxSite === html;
+  if (!sameDom) {
+    pg.innerHTML = html;
+    pg.__gxSite = html;
+    pg.scrollTop = browserState.scroll;
+  }
   paintChrome(page);
   const guide = page.guide();
   S.guide = guide ? { detail: '', scrollUntil: Date.now() + 20000, ...guide } : null;
+  const shortcuts = LAYER.need('shortcuts');
+  if (shortcuts && shortcuts.paintToolbar) shortcuts.paintToolbar();
 }
 
 function screenNote() {
@@ -401,6 +407,9 @@ LAYER.hook('axRender', (original) => () => {
   trackPayment();
   paintBillBack();
   tellUnsent();
+  paintBrowser();
+  const shortcuts = LAYER.need('shortcuts');
+  if (shortcuts && shortcuts.paintToolbar) shortcuts.paintToolbar();
 });
 
 LAYER.apply('say', (value, out) => {
@@ -419,7 +428,6 @@ LAYER.rule('browser', 'If she says something is wrong on Chase’s review page, 
 LAYER.rule('browser', 'When [Screen now] says Susan’s OK is needed, never point at Submit payment: say you are waiting for Susan.');
 LAYER.rule('browser', 'If the payment is already scheduled and she asks to pay again, say “A payment of $84.20 is scheduled for today, confirmation 4F7K-22Q. You don’t need to pay again.” Never call a scheduled payment paid.');
 LAYER.rule('browser', 'This tablet can’t make phone calls. When a website shows a phone number, say the number so she can call from her phone.');
-LAYER.rule('browser', 'Margaret may also open Social Security’s website, ssa.gov, herself from Benefits. There you never type her Social Security number and never submit; she types it and taps Submit application herself.');
 
 const SITE_EVENT_TAG = '[What Margaret just did on the page]';
 const SITE_EVENT = SITE_EVENT_TAG.toLowerCase();
@@ -578,7 +586,7 @@ function paintChaseAccount() {
   if (payCard) payCard.hidden = !!result;
 }
 
-LAYER.provide('browserPages', { open: openPage, close: closePage, active: () => browserState.active, opener: () => (activePage() || {}).opener || null, reply: graceReply });
+LAYER.provide('browserPages', { open: openPage, close: closePage, active: () => browserState.active, activePage, opener: () => (activePage() || {}).opener || null, reply: graceReply, register: (id, spec) => sitePages.set(id, { id, ...spec }) });
 LAYER.provide('recentSites', {
   list: () => recentSites.map(pageOf).filter(Boolean).map(({ id, host, name }) => ({ id, host, name })),
   remove: (id) => {

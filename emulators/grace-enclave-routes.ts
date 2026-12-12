@@ -10,7 +10,6 @@ import {
   computeMerkleRoot,
   decodeAuditAppendBody,
   decodeB2bQuestionnaireBody,
-  decodeBenefitsBody,
   decodeCallingBody,
   decodeCareCircleBody,
   decodeCompanionPushTokenBody,
@@ -113,7 +112,6 @@ export interface EnclaveCircleMember {
   status: "InvitedMember" | "ActiveMember" | "RevokedMember";
   access: "CallOnly" | "SeeScreen" | "HelpOnScreen";
   callsHer: string;
-  benefitsAccess: boolean;
   photoHash: string;
   isVaultExecutor: boolean;
 }
@@ -133,15 +131,6 @@ export interface EnclaveHouseholdState {
   circleMembers: Record<string, EnclaveCircleMember>;
   circleExtras: Record<string, unknown>;
   calling: Record<string, unknown>;
-  benefits: {
-    facts: Record<string, unknown>;
-    cases: Record<string, Record<string, unknown>>;
-    alreadyHas: string[];
-    notForMe: string[];
-    editorAccess: boolean;
-    today: number;
-    catalogLoaded: boolean;
-  };
   vaultEnvelopes: Record<string, Record<string, unknown>>;
   vaultRecovery: {
     escrowed: boolean;
@@ -727,7 +716,6 @@ function circleSnapshot(hh: EnclaveHouseholdState) {
         name: m.name,
         access: m.access,
         callsHer: m.callsHer,
-        benefitsAccess: m.benefitsAccess,
         photoHash: m.photoHash,
       },
     };
@@ -755,7 +743,6 @@ function applyCircleMutation(ctx: RouteContext, body: ReturnType<typeof decodeCa
   const seniorOnly = new Set([
     "declineManagedPlan",
     "seniorVeto",
-    "setBenefitsAccess",
     "answerSeniorPhoto",
     "reportHomeHazard",
     "askSusanForHelp",
@@ -781,7 +768,6 @@ function applyCircleMutation(ctx: RouteContext, body: ReturnType<typeof decodeCa
         status: "InvitedMember",
         access: "CallOnly",
         callsHer: "Margaret",
-        benefitsAccess: false,
         photoHash: "",
         isVaultExecutor: body.isVaultExecutor === true,
       };
@@ -826,11 +812,6 @@ function applyCircleMutation(ctx: RouteContext, body: ReturnType<typeof decodeCa
     case "setAccess": {
       const m = hh.circleMembers[body.memberId];
       if (m) m.access = body.level;
-      return { ok: true };
-    }
-    case "setBenefitsAccess": {
-      const m = hh.circleMembers[body.memberId];
-      if (m) m.benefitsAccess = body.on;
       return { ok: true };
     }
     case "setPhoto": {
@@ -953,7 +934,7 @@ function documentPayload(hh: EnclaveHouseholdState, doc: EnclaveDocumentRecord, 
   };
 }
 
-export async function handleCareCallingBenefitsRoutes(ctx: RouteContext): Promise<boolean> {
+export async function handleCareCallingRoutes(ctx: RouteContext): Promise<boolean> {
   const { req, hh, session, options, reply } = ctx;
   const { householdId } = hh;
 
@@ -1088,59 +1069,6 @@ export async function handleCareCallingBenefitsRoutes(ctx: RouteContext): Promis
       }
       const livekit = await ensureLiveKitMetadata(hh, session, options);
       return replyCallingState(resolveAuditActor(session.actorRole) ?? "AuditEnclaveService", "calling.event", livekit);
-    }
-  }
-
-  if (req.pathname === "/api/product/enclave/benefits") {
-    if (session.actorRole === "FamilyMember" || session.actorRole === "CareHelper") {
-      return auditedDeny(ctx, "Phi", "benefits.role_denied", 403, { error: "benefits_access_denied" });
-    }
-    const buildGlance = () => ({
-      caseCount: Object.keys(hh.benefits.cases).length,
-      factCount: Object.keys(hh.benefits.facts).length,
-      mayQualifyCount: hh.benefits.catalogLoaded ? 1 : 0,
-    });
-    if (req.method === "GET") {
-      reply(200, {
-        connected: true,
-        activeCases: Object.keys(hh.benefits.cases).length,
-        householdId,
-        glance: buildGlance(),
-        nextQuestion: null,
-        state: hh.benefits,
-      });
-      return true;
-    }
-    if (req.method === "POST") {
-      const body = parseBodyOrReject(ctx, decodeBenefitsBody);
-      if (!body) return true;
-      if (body.action === "setFact" || body.action === "proposeFact") {
-        hh.benefits.facts[body.key] = body.value;
-      } else if (body.action === "prepareCase") {
-        hh.benefits.cases[body.caseId] = { caseId: body.caseId, programId: body.programId, phase: "Prepared" };
-      } else if (body.action === "withdrawCase") {
-        delete hh.benefits.cases[body.caseId];
-      } else if (body.action === "observeDay") {
-        hh.benefits.today = body.day;
-      } else if (body.action === "syncEditorAccess") {
-        hh.benefits.editorAccess = body.on;
-      } else if (body.action === "markAlreadyHas" && !hh.benefits.alreadyHas.includes(body.programId)) {
-        hh.benefits.alreadyHas.push(body.programId);
-      } else if (body.action === "sayNotForMe" && !hh.benefits.notForMe.includes(body.programId)) {
-        hh.benefits.notForMe.push(body.programId);
-      }
-      const { record } = appendAudit(hh, "Phi", "AllowAudit", resolveAuditActor(session.actorRole) ?? "AuditEnclaveService", `benefits.${body.action}`);
-      reply(200, {
-        connected: true,
-        activeCases: Object.keys(hh.benefits.cases).length,
-        householdId,
-        action: body.action,
-        glance: buildGlance(),
-        nextQuestion: null,
-        state: hh.benefits,
-        auditSeq: record.seq,
-      });
-      return true;
     }
   }
 

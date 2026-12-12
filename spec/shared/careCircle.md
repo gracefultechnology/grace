@@ -1,6 +1,6 @@
 # Care Circle: people, access, care plans and a problem at home
 
-Every Grace household revolves around one senior, Margaret, supported by an invitation-only Care Circle: her daughter Susan, the primary caregiver, and the other people Margaret lets in. Each person's role, photo, access level and Companion pairing, the household's care plan and vault mode, the problems at home that Margaret reported and the alerts sent to Susan's phone live here, and every device reads them from here: the tablet, the Companion and the cloud concierge. This model anchors who may do what for [audit logging](./auditLog.md), [the shared vault](./vaultCrypto.md), [documents](./documentVault.md), [video calls with screen help](./calling.md) and [benefits](./benefits.md). There is no emergency responder and no emergency, 911 or SOS path: when something is wrong at home, Margaret tells Grace and Grace tells Susan.
+Every Grace household revolves around one senior, Margaret, supported by an invitation-only Care Circle: her daughter Susan, the primary caregiver, and the other people Margaret lets in. Each person's role, photo, access level and Companion pairing, the household's care plan and vault mode, the problems at home that Margaret reported and the alerts sent to Susan's phone live here, and every device reads them from here: the tablet, the Companion and the cloud concierge. This model anchors who may do what for [audit logging](./auditLog.md), [the shared vault](./vaultCrypto.md), [documents](./documentVault.md) and [video calls with screen help](./calling.md). There is no emergency responder and no emergency, 911 or SOS path: when something is wrong at home, Margaret tells Grace and Grace tells Susan.
 
 ## Story: Invite and verify members of the senior's care circle
 
@@ -18,10 +18,10 @@ type ActorRole = SeniorOwner | PrimaryCaregiver | CaregiverEditor | FamilyMember
 type CarePlanMode = Independent | Collaborative | ManagedMemorySupport
 type VaultMode = SeniorFull | SeniorAutofillOnly
 type MemberStatus = InvitedMember | ActiveMember | RevokedMember
-type CareAction = ViewDigest | EditCalendar | ManageVault | ManageBenefits | ApproveSpend | ViewAuditLog
+type CareAction = ViewDigest | EditCalendar | ManageVault | ApproveSpend | ViewAuditLog
 type Photo = NoPhoto | PhotoRef({ hash: str })
 type Access = CallOnly | SeeScreen | HelpOnScreen
-type Person = { name: str, photo: Photo, hasCompanion: bool, access: Access, benefitsAccess: bool, callsHer: str }
+type Person = { name: str, photo: Photo, hasCompanion: bool, access: Access, callsHer: str }
 type AccessChange = NoAccessChange | AccessChanged({ memberId: str, level: Access, changedBy: ActorRole, atRevision: int })
 type HazardKind = GasSmell | WaterWontStop | SmokeOrSparks
 type AlertConcern = HomeProblem | HelpAsked
@@ -45,7 +45,7 @@ type CareCircle = {
   revision: int
 }
 
-pure val noPerson: Person = { name: "", photo: NoPhoto, hasCompanion: false, access: CallOnly, benefitsAccess: false, callsHer: "" }
+pure val noPerson: Person = { name: "", photo: NoPhoto, hasCompanion: false, access: CallOnly, callsHer: "" }
 
 pure val initial: CareCircle = {
   carePlan: Independent,
@@ -54,8 +54,8 @@ pure val initial: CareCircle = {
   roles: Map().put("senior", SeniorOwner).put("primary", PrimaryCaregiver),
   statuses: Map().put("senior", ActiveMember).put("primary", ActiveMember),
   people: Map()
-    .put("senior", { name: "Margaret", photo: NoPhoto, hasCompanion: false, access: CallOnly, benefitsAccess: true, callsHer: "" })
-    .put("primary", { name: "Susan", photo: NoPhoto, hasCompanion: false, access: HelpOnScreen, benefitsAccess: true, callsHer: "" }),
+    .put("senior", { name: "Margaret", photo: NoPhoto, hasCompanion: false, access: CallOnly, callsHer: "" })
+    .put("primary", { name: "Susan", photo: NoPhoto, hasCompanion: false, access: HelpOnScreen, callsHer: "" }),
   pendingCaregiverAction: false,
   managedPlanRequested: false,
   lastAccessChange: NoAccessChange,
@@ -94,7 +94,6 @@ pure def inviteMember(c: CareCircle, memberId: str, name: str, role: ActorRole, 
     photo: NoPhoto,
     hasCompanion: false,
     access: defaultAccess(role),
-    benefitsAccess: role == PrimaryCaregiver,
     callsHer: ""
   }),
   revision: c.revision + 1
@@ -145,9 +144,9 @@ pure def sometimesMemberRevoked(c: CareCircle): bool =
 > revoked members immediately stripped of access, and my own veto to override
 > pending caregiver actions.
 
-### Role permissions exclude revoked members and bar the concierge from vault, benefits or spend control
+### Role permissions exclude revoked members and bar the concierge from vault or spend control
 
-Active members hold only the permissions granted to their `ActorRole`. `SeniorOwner` and `PrimaryCaregiver` may perform all household coordination actions, managing benefits included. `CaregiverEditor` may view the digest, edit the calendar and manage non-financial vault scopes, and manages benefits only while the senior has given that person benefits access; an editor may not approve spend thresholds or export the full audit log. `FamilyMember` and `CareHelper` may view scoped digests. `ConciergeAgent` holds no standing circle permission: help from the concierge on the screen belongs to the services area, not the circle, and it is strictly barred from vault management, benefits and spend approval. A revoked or merely invited member holds zero permissions. Screen help is not a circle permission: it follows each person's access level.
+Active members hold only the permissions granted to their `ActorRole`. `SeniorOwner` and `PrimaryCaregiver` may perform all household coordination actions. `CaregiverEditor` may view the digest, edit the calendar and manage non-financial vault scopes; an editor may not approve spend thresholds or export the full audit log. `FamilyMember` and `CareHelper` may view scoped digests. `ConciergeAgent` holds no standing circle permission: help from the concierge on the screen belongs to the services area, not the circle, and it is strictly barred from vault management and spend approval. A revoked or merely invited member holds zero permissions. Screen help is not a circle permission: it follows each person's access level.
 
 ```quint
 pure def roleAllowsAction(role: ActorRole, careAction: CareAction): bool =
@@ -162,9 +161,7 @@ pure def roleAllowsAction(role: ActorRole, careAction: CareAction): bool =
   }
 
 pure def hasPermission(c: CareCircle, memberId: str, careAction: CareAction): bool =
-  isActiveMember(c, memberId) and
-    (roleAllowsAction(roleOf(c, memberId), careAction) or
-      (careAction == ManageBenefits and roleOf(c, memberId) == CaregiverEditor and personOf(c, memberId).benefitsAccess))
+  isActiveMember(c, memberId) and roleAllowsAction(roleOf(c, memberId), careAction)
 
 pure def alwaysRevokedMemberHoldsNoPermissions(c: CareCircle): bool =
   c.knownIds.forall(id =>
@@ -172,14 +169,12 @@ pure def alwaysRevokedMemberHoldsNoPermissions(c: CareCircle): bool =
       not(hasPermission(c, id, ViewDigest)) and
       not(hasPermission(c, id, EditCalendar)) and
       not(hasPermission(c, id, ManageVault)) and
-      not(hasPermission(c, id, ManageBenefits)) and
       not(hasPermission(c, id, ApproveSpend)) and
       not(hasPermission(c, id, ViewAuditLog)))
 
 pure def lawConciergeNeverManagesVaultOrSpend(c: CareCircle, memberId: str): bool =
   roleOf(c, memberId) == ConciergeAgent implies
-    not(hasPermission(c, memberId, ManageVault)) and not(hasPermission(c, memberId, ApproveSpend)) and
-      not(hasPermission(c, memberId, ManageBenefits))
+    not(hasPermission(c, memberId, ManageVault)) and not(hasPermission(c, memberId, ApproveSpend))
 ```
 
 ### The senior owner can always veto a pending caregiver action
@@ -442,35 +437,6 @@ pure def sometimesAccessRaisedBySenior(c: CareCircle): bool =
 pure val eval_witness_sometimesAccessRaisedBySenior = (
   ("inviteMember", "editor1", "Ed", CaregiverEditor, PrimaryCaregiver),
   ("setAccess", "editor1", HelpOnScreen, SeniorOwner)
-)
-```
-
-### Only the senior gives an editor benefits access
-
-Income, savings and disability answers are as private as the vault. The senior alone turns benefits access on or off for a caregiver editor; the primary caregiver holds it by role, and nobody else can hold it.
-
-```quint
-pure def canSetBenefitsAccess(c: CareCircle, memberId: str, on: bool, by: ActorRole): bool =
-  by == SeniorOwner and c.knownIds.contains(memberId) and roleOf(c, memberId) == CaregiverEditor and
-    personOf(c, memberId).benefitsAccess != on
-
-pure def setBenefitsAccess(c: CareCircle, memberId: str, on: bool, by: ActorRole): CareCircle = {
-  ...c,
-  people: c.people.put(memberId, { ...personOf(c, memberId), benefitsAccess: on }),
-  revision: c.revision + 1
-}
-
-pure def lawOnlyGrantedEditorsManageBenefits(c: CareCircle, memberId: str): bool =
-  hasPermission(c, memberId, ManageBenefits) implies
-    (roleOf(c, memberId) == SeniorOwner or roleOf(c, memberId) == PrimaryCaregiver or
-      (roleOf(c, memberId) == CaregiverEditor and personOf(c, memberId).benefitsAccess))
-
-pure def sometimesEditorManagesBenefits(c: CareCircle): bool = hasPermission(c, "editor1", ManageBenefits)
-
-pure val eval_witness_sometimesEditorManagesBenefits = (
-  ("inviteMember", "editor1", "Ed", CaregiverEditor, PrimaryCaregiver),
-  ("acceptInvite", "editor1", CaregiverEditor),
-  ("setBenefitsAccess", "editor1", true, SeniorOwner)
 )
 ```
 

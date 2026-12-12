@@ -1,4 +1,4 @@
-// spec/platform/phiEnclave.md, "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation"; spec/platform/phiEnclave.md, "Story: Cryptographically shred a household's H-DEK on deletion while keeping 6-year WORM audits"; spec/shared/auditLog.md, "Story: Append tamper-evident audit records for every sensitive event"; spec/shared/careCircle.md, "Story: Invite and verify members of the senior's care circle"; spec/shared/vaultCrypto.md, "Story: Execute or veto 72-hour 2-of-2 Shamir Executor Vault Recovery"; spec/shared/calling.md, "Story: Call someone from the tablet"; spec/shared/benefits.md, "Story: Find help I may qualify for"; spec/concierge/orchestration.md, "Story: Scope and execute a concierge request with explicit approval"; spec/concierge/outboundVoice.md, "Story: Place outbound calls from an A-attested shared pool without spoofing or a dedicated agent number"
+// spec/platform/phiEnclave.md, "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation"; spec/platform/phiEnclave.md, "Story: Cryptographically shred a household's H-DEK on deletion while keeping 6-year WORM audits"; spec/shared/auditLog.md, "Story: Append tamper-evident audit records for every sensitive event"; spec/shared/careCircle.md, "Story: Invite and verify members of the senior's care circle"; spec/shared/vaultCrypto.md, "Story: Execute or veto 72-hour 2-of-2 Shamir Executor Vault Recovery"; spec/shared/calling.md, "Story: Call someone from the tablet"; spec/concierge/orchestration.md, "Story: Scope and execute a concierge request with explicit approval"; spec/concierge/outboundVoice.md, "Story: Place outbound calls from an A-attested shared pool without spoofing or a dedicated agent number"
 import {
   type AttestationLevel,
   type CallPhase,
@@ -32,7 +32,6 @@ import {
   AuditLogRejected,
   AuditLogService,
   type AuditResultKind,
-  type Benefits,
   type Call,
   type CareCircle,
   type CarePlanMode,
@@ -51,7 +50,6 @@ import {
   type SusanAlert,
   type VaultMode,
   computeMerkleRoot,
-  decodeBenefitsState,
   decodeCallState,
   defaultCryptoBackend,
   eligibleForAgentRetrieval,
@@ -59,7 +57,6 @@ import {
   existencePointerOnly,
   formatIsoTimestamp,
   hashChainEntry,
-  initialBenefits,
   initialCall,
   maxStepUpLeaseMin,
   minRetentionDays,
@@ -1022,7 +1019,7 @@ export effect function loadCareCircleState(db: EnclaveDbQueryable, householdId: 
   }
   const memberRows = (try dbQuery(
     db,
-    "SELECT member_id, actor_role, member_status, pending_proposal, revision, display_name, photo_hash, has_companion, access_level, benefits_access, calls_her FROM grace_care_circle_members WHERE household_id = $1 ORDER BY created_at ASC, member_id ASC",
+    "SELECT member_id, actor_role, member_status, pending_proposal, revision, display_name, photo_hash, has_companion, access_level, calls_her FROM grace_care_circle_members WHERE household_id = $1 ORDER BY created_at ASC, member_id ASC",
     [householdId],
   )).rows
   const knownIds: string[] = []
@@ -1055,7 +1052,6 @@ export effect function loadCareCircleState(db: EnclaveDbQueryable, householdId: 
       photo,
       hasCompanion: readBool(row, "has_companion", false),
       access,
-      benefitsAccess: role === "SeniorOwner" || role === "PrimaryCaregiver" || readBool(row, "benefits_access", false),
       callsHer: readString(row, "calls_her", ""),
     }
     const rev = readInt(row, "revision", 0)
@@ -1117,7 +1113,7 @@ export effect function persistCircleInvite(
   const photoHash = person.photo.tag === "PhotoRef" ? person.photo.hash : ""
   try dbQuery(
     db,
-    "INSERT INTO grace_care_circle_members (household_id, member_id, actor_role, member_status, invited_by, account_key, invite_token_hash, invite_expires_at, is_vault_executor, revision, display_name, photo_hash, has_companion, access_level, benefits_access, calls_her) VALUES ($1, $2, $3, 'InvitedMember', $4, NULL, $5, NOW() + interval '7 days', $6, $7, $8, $9, $10, $11, $12, $13)",
+    "INSERT INTO grace_care_circle_members (household_id, member_id, actor_role, member_status, invited_by, account_key, invite_token_hash, invite_expires_at, is_vault_executor, revision, display_name, photo_hash, has_companion, access_level, calls_her) VALUES ($1, $2, $3, 'InvitedMember', $4, NULL, $5, NOW() + interval '7 days', $6, $7, $8, $9, $10, $11, $12)",
     [
       householdId,
       memberId,
@@ -1130,7 +1126,6 @@ export effect function persistCircleInvite(
       photoHash,
       person.hasCompanion,
       person.access,
-      person.benefitsAccess,
       person.callsHer,
     ],
   )
@@ -1220,7 +1215,7 @@ export effect function persistCircleMemberProfile(
   const photoHash = person.photo.tag === "PhotoRef" ? person.photo.hash : ""
   try dbQuery(
     db,
-    "UPDATE grace_care_circle_members SET display_name = $3, photo_hash = $4, has_companion = $5, access_level = $6, benefits_access = $7, calls_her = $8, revision = $9, updated_at = NOW() WHERE household_id = $1 AND member_id = $2",
+    "UPDATE grace_care_circle_members SET display_name = $3, photo_hash = $4, has_companion = $5, access_level = $6, calls_her = $7, revision = $8, updated_at = NOW() WHERE household_id = $1 AND member_id = $2",
     [
       householdId,
       memberId,
@@ -1228,7 +1223,6 @@ export effect function persistCircleMemberProfile(
       photoHash,
       person.hasCompanion,
       person.access,
-      person.benefitsAccess,
       person.callsHer,
       revision,
     ],
@@ -1751,27 +1745,6 @@ export effect function persistCallingState(db: EnclaveDbQueryable, householdId: 
     db,
     "INSERT INTO grace_calling_sessions (household_id, state_json, updated_at) VALUES ($1, $2::jsonb, NOW()) ON CONFLICT (household_id) DO UPDATE SET state_json = EXCLUDED.state_json, updated_at = NOW()",
     [householdId, JSON.stringify(state)],
-  )
-}
-
-export effect function loadBenefitsState(db: EnclaveDbQueryable, householdId: string): Benefits!EnclaveDbError {
-  const row = (try dbQuery(
-    db,
-    "SELECT state_json FROM grace_benefits_state WHERE household_id = $1 LIMIT 1",
-    [householdId],
-  )).rows[0]
-  if (row === undefined) return initialBenefits
-  const raw = parseJsonColumn(row.state_json)
-  return decodeBenefitsState(raw) catch effect () => {
-    throw new EnclaveDbError({ operation: "load_benefits_state", detail: "corrupted_benefits_state" })
-  }
-}
-
-export effect function persistBenefitsState(db: EnclaveDbQueryable, householdId: string, state: Benefits) {
-  try dbQuery(
-    db,
-    "INSERT INTO grace_benefits_state (household_id, state_json, revision, updated_at) VALUES ($1, $2::jsonb, $3, NOW()) ON CONFLICT (household_id) DO UPDATE SET state_json = EXCLUDED.state_json, revision = EXCLUDED.revision, updated_at = NOW()",
-    [householdId, JSON.stringify(state), state.revision],
   )
 }
 

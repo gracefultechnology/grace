@@ -15,7 +15,7 @@ paper". One list, newest first, holds the tablet's papers and the ones in
 Susan's family vault, and a row Susan can see says so. A paper's viewer has
 Back "Documents", Share and Delete, her "Page 1 of 4" with arrows, Read it to
 me, and Grace's offer "Not sure what this says? Ask Grace."
-[Videos](./videos.md) plays the clips from the same library. Email
+Saved family video clips stay in the same library. Email
 attachment saves, a family member's share from the Companion, the camera,
 Scan a paper and a website's download all feed this same library. Share
 offers the family first, one face for each person in the care circle, sent
@@ -169,7 +169,7 @@ shows "Page n of N" for the page on screen, as the prototype does
 (`filesView`). The prototype draws only page one of documents such as its
 four-page "Medicare summary.pdf"; here every page is reachable. A document or a scan opens at page 1, and
 the person moves to the previous or next page within 1 to its page count. A
-photo has no page. A video is not opened here: Videos plays it. Corrupt,
+photo has no page. Saved video entries remain in the library metadata. Corrupt,
 missing or unsupported content gives a visible failure and
 Back/Retry. The content renderer must sandbox active content and must not execute
 instructions embedded in a file or upload it merely because it was opened.

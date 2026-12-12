@@ -44,7 +44,6 @@ import {
   type Services,
 } from "../../gen/concierge__homeServices.ts";
 import { canCancelRide, type Rides } from "../../gen/concierge__ridePlanning.ts";
-import type { Benefits } from "../../gen/shared__benefits.ts";
 import { personOf, type CareCircle } from "../../gen/shared__careCircle.ts";
 import {
   EDITOR_ROLES,
@@ -56,7 +55,6 @@ import {
   hashPhotoFile,
   resolveMemberId,
   roleIn,
-  type ApplicationCoSignItem,
   type BillCoSignItem,
   type CoSignTarget,
 } from "../companionTypes.ts";
@@ -67,7 +65,6 @@ import { SendMediaSheet } from "../sheets/SendMediaSheet.tsx";
 import {
   useAboutHerState,
   useActionFeedback,
-  useBenefitsSelector,
   useBillCoSignState,
   useBillPaySelector,
   useCalendarMeta,
@@ -91,7 +88,6 @@ const selectRides = (rides: Rides) => rides;
 const selectDeliveries = (deliveries: Deliveries) => deliveries;
 const selectServices = (services: Services) => services;
 const selectBillPay = (billPay: BillPayPolicy) => billPay;
-const selectBenefits = (benefits: Benefits) => benefits;
 
 function outcomeText(word: OutcomeWord, minuteOfDay: number): string {
   switch (word) {
@@ -197,9 +193,7 @@ function resolveCoSignTarget(
   deliveries: Deliveries,
   services: Services,
   billPay: BillPayPolicy,
-  benefits: Benefits,
   bills: readonly BillCoSignItem[],
-  applications: readonly ApplicationCoSignItem[],
 ): CoSignTarget | null {
   const trimmed = refId.trim();
   const ride = rides.rides.find((item) => item.id === trimmed) ?? (trimmed === "" ? rides.rides.find((item) => item.phase === "AwaitingCoSign") : undefined);
@@ -208,10 +202,6 @@ function resolveCoSignTarget(
   if (order) return { kind: "order", id: order.id };
   const job = services.jobs.find((item) => item.id === trimmed) ?? (trimmed === "" ? services.jobs.find((item) => item.phase === "AwaitingCoSign") : undefined);
   if (job) return { kind: "hire", jobId: job.id, proId: job.pickedPro };
-  const benefitCase = benefits.cases.find((item) => item.caseId === trimmed);
-  if (benefitCase) return { kind: "application", caseId: benefitCase.caseId };
-  const application = applications.find((item) => item.caseId === trimmed) ?? (trimmed === "" ? applications.find((item) => item.status === "NeedsYourOk") : undefined);
-  if (application) return { kind: "application", caseId: application.caseId };
   const bill = bills.find((item) => item.id === trimmed) ?? (trimmed === "" ? bills.find((item) => item.status === "NeedsYourOk") : undefined);
   if (bill) return { kind: "bill", id: bill.id };
   if (
@@ -738,7 +728,6 @@ export function TodayTab({ onOpenCalendar }: { readonly onOpenCalendar?: () => v
   const deliveries = useDeliveriesSelector(selectDeliveries);
   const services = useServicesSelector(selectServices);
   const billPay = useBillPaySelector(selectBillPay);
-  const benefits = useBenefitsSelector(selectBenefits);
   const billState = useBillCoSignState();
   const aboutHer = useAboutHerState();
   const uiMeta = useUiMetaState();
@@ -844,9 +833,7 @@ export function TodayTab({ onOpenCalendar }: { readonly onOpenCalendar?: () => v
                     deliveries,
                     services,
                     billPay,
-                    benefits,
                     billState.bills,
-                    billState.applications,
                   );
                   if (target) {
                     setCoSignMissingNotice(null);

@@ -76,13 +76,6 @@ export const CallingResponseSchema = Schema.Struct({
   livekit: Schema.optionalKey(LiveKitConnectionSchema),
 });
 
-export const CloudBenefitsResponseSchema = Schema.Struct({
-  householdId: Schema.String,
-  glance: Schema.Unknown,
-  nextQuestion: Schema.Unknown,
-  state: Schema.Unknown,
-});
-
 export const EnclaveDocumentRowSchema = Schema.Struct({
   documentId: Schema.String,
   docCategory: Schema.optionalKey(Schema.String),

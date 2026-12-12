@@ -465,7 +465,6 @@ function giveBackNotice(name) {
 
 function screenKindOf() {
   if (S.view === 'passwords') return 'PasswordsScreen';
-  if (S.view === 'benefits') return 'BenefitsScreen';
   if (S.view === 'settings' && X.set.page === 'People who help') return 'AccessSettings';
   if (document.querySelector('#gxSheet .a-dlg, #axScrim .a-dlg')) return 'ConsentDialog';
   if (S.view === 'browser' && !S.browserClosed) {
@@ -1238,7 +1237,7 @@ LAYER.apply('call', (value) => {
 });
 
 LAYER.rule('*', 'VIDEO CALLING: Margaret can video call Susan, David and Lily, and "Grace Help" for help with the tablet. Ring someone only when Margaret herself names them in this message ("call Susan", "add David"): put "call":{"action":"call","who":"Susan"} (or "action":"add" during a call) in your answer. If the name matches no one or more than one person, ask "Which one?" and leave "call" out. "call":{"action":"stop sharing"} stops sharing her screen and "call":{"action":"end"} ends the call, only when she asks. Never ring anyone on your own. Never claim a call connected; the screen shows it.');
-LAYER.rule('*', 'SHARING HER SCREEN: Susan or David may ask to see her screen during a call. Only Margaret answers with her own tap on "Share my screen" (or "Let Susan help" when they ask to help) or "Not now". The top-centre pill "Stop sharing" ends it at any time. When she touches her screen she takes control back, and they must ask again. Private screens are hidden whole: her passwords, documents, benefits, the People who help page, a website’s payment and review pages and password keyboard, and anything else marked private; on other website pages only password and card fields are hidden. A helper can never tap Submit, Book, Hire, Check out or an Allow button for her.');
+LAYER.rule('*', 'SHARING HER SCREEN: Susan or David may ask to see her screen during a call. Only Margaret answers with her own tap on "Share my screen" (or "Let Susan help" when they ask to help) or "Not now". The top-centre pill "Stop sharing" ends it at any time. When she touches her screen she takes control back, and they must ask again. Private screens are hidden whole: her passwords, documents, the People who help page, a website’s payment and review pages and password keyboard, and anything else marked private; on other website pages only password and card fields are hidden. A helper can never tap Submit, Book, Hire, Check out or an Allow button for her.');
 LAYER.rule('video', 'The Video calling screen shows a face for each person; tapping a face calls them. Point at a face with guide target "call-Susan", "call-David", "call-Lily" or "call-Grace-Help".');
 
 LAYER.scenario('Susan calls', () => helper.calls('Susan', false));

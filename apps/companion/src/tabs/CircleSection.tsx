@@ -426,7 +426,6 @@ export function CircleSection({ seniorLabel }: { readonly seniorLabel: string })
                       {companionAccessWords(person.access, nameForHer)}
                       {!canEditAccess ? " · she sets this" : ""}
                     </span>
-                    <span>Benefits: {person.benefitsAccess ? "Can manage" : "Not granted"}</span>
                     {canEditAccess && primary !== undefined && status !== "RevokedMember" && role !== "ConciergeAgent" ? (
                       <SegmentedControl
                         aria-label={`Screen access for ${displayName}`}

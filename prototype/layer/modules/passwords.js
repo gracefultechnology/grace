@@ -8,10 +8,16 @@ Object.assign(G.AXP, {
 
 const SAVED = [
   { id: 'chase', site: 'Chase', address: 'chase.com', user: 'margaret.h', secret: 'Tulips&Tea44' },
+  { id: 'youtube', site: 'YouTube', address: 'youtube.com', user: 'margaret.h@gmail.com', secret: 'GardenSongs42' },
+  { id: 'spotify', site: 'Spotify', address: 'open.spotify.com', user: 'margaret.h@gmail.com', secret: 'SinatraEvening7' },
+  { id: 'instacart', site: 'Instacart', address: 'instacart.com', user: 'margaret.h@gmail.com', secret: 'FreshPeaches9' },
+  { id: 'uber', site: 'Uber', address: 'm.uber.com', user: 'margaret.h@gmail.com', secret: 'ElmStreet48' },
+  { id: 'taskrabbit', site: 'TaskRabbit', address: 'taskrabbit.com', user: 'margaret.h@gmail.com', secret: 'SunnyPorch21' },
+  { id: 'facebook', site: 'Facebook', address: 'facebook.com', user: 'margaret.h@gmail.com', secret: 'FamilyPhotos12' },
+  { id: 'instagram', site: 'Instagram', address: 'instagram.com', user: 'margaret.h', secret: 'LilysRecital8' },
   { id: 'medicare', site: 'Medicare', address: 'medicare.gov', user: 'mhill41', secret: 'Garden-Gate-1952' },
   { id: 'pharmacy', site: 'Main St Pharmacy', address: 'mainstpharmacy.com', user: 'margaret.h@gmail.com', secret: 'Whiskers2019' },
   { id: 'clinic', site: 'Main St Clinic', address: 'mainstclinic.org', user: 'mhill', secret: 'Lily-Recital-7' },
-  { id: 'netflix', site: 'Netflix', address: 'netflix.com', user: 'margaret.h@gmail.com', secret: 'BigBand&Swing9' },
 ];
 const VAULT_WORDS = {
   vaultClosed: { title: 'These passwords were saved by someone else', text: 'Susan can sort this out.', button: 'Video call Susan', icon: 'video', key: 'gx-ds-call-susan', target: 'pw-call-susan' },
@@ -492,6 +498,15 @@ LAYER.provide('passwords', {
   hasAny: () => vault.items.length > 0,
   siteIn: (text) => (vault.items.find((item) => text.includes(item.site.toLowerCase())) || {}).id || null,
   fillsChase: () => !!chaseFill(),
+  lookupByHost: (host) => {
+    if (!vault.fill || vault.phase !== 'ready' || vault.problem) return null;
+    const clean = String(host || '').toLowerCase().replace(/^www\./, '');
+    return vault.items.find((item) => {
+      const addr = item.address.toLowerCase().replace(/^www\./, '');
+      return clean === addr || clean.endsWith(`.${addr}`) || addr.endsWith(`.${clean}`);
+    }) || null;
+  },
+  autofillEnabled: () => vault.fill && vault.phase === 'ready' && !vault.problem,
   setProblem: (problem) => {
     vault.problem = VAULT_WORDS[problem] ? problem : null;
     vault.active = false;

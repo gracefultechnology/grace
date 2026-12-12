@@ -1,12 +1,12 @@
 # Zone-1 HIPAA Enclave HTTP surface
 
-The Zone-1 HIPAA PHI Enclave server (`apps/cloud`) exposes 59 HTTP routes:
+The Zone-1 HIPAA PHI Enclave server (`apps/cloud`) exposes 57 HTTP routes:
 one unauthenticated liveness probe (`GET /health`), one invite-code-scoped
 pairing lookup (`GET /api/product/enclave/companion/pairing/invite`), one
 shared-secret carrier inbound webhook
-(`POST /api/product/enclave/concierge/voice/carrier`), and 56
+(`POST /api/product/enclave/concierge/voice/carrier`), and 54
 session-authenticated household PHI, compliance, care-circle, calling,
-benefits, document, vault, reminders, wellness, device-hardening,
+document, vault, reminders, wellness, device-hardening,
 concierge, and companion sync routes. Every route is
 declared once as an `EnclaveEndpoint` instance checked at generation time for
 Zone-1 BAA posture, distinct `(method, path)`, anonymous-access restriction,
@@ -107,12 +107,6 @@ pure def canMutateCalling(e: EnclaveGateway, by: EnclaveHttpActor): bool =
   by == SignedInSession
 
 pure def mutateCalling(e: EnclaveGateway, by: EnclaveHttpActor): EnclaveGateway =
-  { ...e, householdMutations: e.householdMutations + 1 }
-
-pure def canMutateBenefits(e: EnclaveGateway, by: EnclaveHttpActor): bool =
-  by == SignedInSession
-
-pure def mutateBenefits(e: EnclaveGateway, by: EnclaveHttpActor): EnclaveGateway =
   { ...e, householdMutations: e.householdMutations + 1 }
 
 pure def canUploadDocument(e: EnclaveGateway, by: EnclaveHttpActor): bool =
@@ -326,7 +320,7 @@ pure val privacyShredRoute: EnclaveEndpoint = {
 }
 ```
 
-### Shared household, calling, benefits, document, and vault enclave routes
+### Shared household, calling, document, and vault enclave routes
 
 ```quint
 pure val circleGetRoute: EnclaveEndpoint = {
@@ -344,14 +338,6 @@ pure val callingGetRoute: EnclaveEndpoint = {
 pure val callingPostRoute: EnclaveEndpoint = {
   method: Post, path: "/api/product/enclave/calling", does: "mutateCalling", as: senderName(SignedInSession), machine: reflected,
   zone: Zone1, baaRequired: true, auditCategory: "RemoteControl", allowAnonymous: false,
-}
-pure val benefitsGetRoute: EnclaveEndpoint = {
-  method: Get, path: "/api/product/enclave/benefits", does: "", as: "", machine: reflected,
-  zone: Zone1, baaRequired: true, auditCategory: "Phi", allowAnonymous: false,
-}
-pure val benefitsPostRoute: EnclaveEndpoint = {
-  method: Post, path: "/api/product/enclave/benefits", does: "mutateBenefits", as: senderName(SignedInSession), machine: reflected,
-  zone: Zone1, baaRequired: true, auditCategory: "Phi", allowAnonymous: false,
 }
 pure val documentsGetRoute: EnclaveEndpoint = {
   method: Get, path: "/api/product/enclave/documents", does: "", as: "", machine: reflected,

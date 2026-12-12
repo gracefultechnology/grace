@@ -5,7 +5,6 @@ import { type ActorRole, sentBy } from "@repo/shared"
 import type { SecretCarrierWebhookSecret } from "../gen/cloud__enclave.effect.vibe"
 import { verifyCarrierWebhookSecret } from "./enclave/carrierAuth.egress.vibe"
 import {
-  resolveBenefitsActor,
   resolveBillActor,
   resolveCallDevice,
   resolveConciergeActor,
@@ -50,11 +49,6 @@ export function documentSender(caller: ResolvedCaller) {
 
 export function callingSender(caller: ResolvedCaller) {
   return sentBy(resolveCallDevice(caller.actorRole))
-}
-
-export function benefitsSender(caller: ResolvedCaller) {
-  const actor = resolveBenefitsActor(caller.actorRole)
-  return actor === undefined ? undefined : sentBy(actor)
 }
 
 export function vaultSender(caller: ResolvedCaller) {
@@ -164,4 +158,3 @@ export const documentPipeline = sentBy("DocEnclavePipeline")
 export const auditEnclaveService = sentBy("AuditEnclaveService")
 export const callServerSender = sentBy("CallServer")
 export const callTabletSender = sentBy("Tablet")
-export const benefitsEnclaveSender = sentBy("BenefitsEnclave")

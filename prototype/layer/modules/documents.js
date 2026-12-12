@@ -285,14 +285,10 @@ const statementPaper = (when) => ({
   spoken: () => `This is your Riverside Bank statement, from ${when}. Your checking balance is $2,140.18.`,
 });
 
-const LETTER_BENEFIT = 1412;
-const LOW_LETTER_BENEFIT = 940;
+const LETTER_AMOUNT = 1412;
 
-function letterBenefit() {
-  const benefits = LAYER.need('benefits');
-  const answer = benefits && benefits.incomeAnswer ? benefits.incomeAnswer() : null;
-  const amount = answer && answer.value[1] < LETTER_BENEFIT ? LOW_LETTER_BENEFIT : LETTER_BENEFIT;
-  return `$${amount.toLocaleString('en-US')}.00`;
+function letterAmount() {
+  return `$${LETTER_AMOUNT.toLocaleString('en-US')}.00`;
 }
 
 const letterPaper = (when) => ({
@@ -302,9 +298,9 @@ const letterPaper = (when) => ({
   title: 'Social Security letter',
   scan: true,
   read: false,
-  gist: () => `Your Social Security letter · ${letterBenefit()} a month in 2026`,
-  pages: () => [`${pageHead('var(--gx-info)', 'Social Security Administration', 'Your benefit letter · Margaret Hill')}${line('Monthly benefit for 2026', letterBenefit())}${line('Letter date', when)}${bars([90, 70, 80])}`],
-  spoken: () => `This is your Social Security benefit letter. Your benefit is ${letterBenefit()} a month in 2026.`,
+  gist: () => `Your Social Security letter · ${letterAmount()} a month in 2026`,
+  pages: () => [`${pageHead('var(--gx-info)', 'Social Security Administration', 'Your Social Security letter · Margaret Hill')}${line('Monthly payment for 2026', letterAmount())}${line('Letter date', when)}${bars([90, 70, 80])}`],
+  spoken: () => `This is your Social Security letter. Your monthly payment is ${letterAmount()} in 2026.`,
 });
 
 const heatingPaper = (when) => ({
@@ -332,9 +328,9 @@ const scanPaper = (when, want) => (WANT_PAPERS[want] ? WANT_PAPERS[want](when) :
   spoken: () => `This is a receipt from Main St Pharmacy, from ${when}. You paid $12.30. Nothing is due.`,
 });
 const SCAN_WANTS = {
-  statement: { title: 'Scan your bank statement', back: 'Benefits', view: 'benefits', name: 'Bank statement', sees: 'a bank statement' },
-  'Social Security letter': { title: 'Scan your Social Security letter', back: 'Benefits', view: 'benefits', name: 'Social Security letter', sees: 'a Social Security letter' },
-  'Heating bill': { title: 'Scan your heating bill', back: 'Benefits', view: 'benefits', name: 'Heating bill', sees: 'a heating bill' },
+  statement: { title: 'Scan your bank statement', back: 'Documents', view: 'documents', name: 'Bank statement', sees: 'a bank statement' },
+  'Social Security letter': { title: 'Scan your Social Security letter', back: 'Documents', view: 'documents', name: 'Social Security letter', sees: 'a Social Security letter' },
+  'Heating bill': { title: 'Scan your heating bill', back: 'Documents', view: 'documents', name: 'Heating bill', sees: 'a heating bill' },
 };
 
 const metas = new Map();

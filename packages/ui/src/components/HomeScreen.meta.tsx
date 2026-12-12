@@ -7,9 +7,9 @@ import { tapCalls } from "./Button.meta.tsx";
 import { files, filesEmpty } from "./FilesCard.meta.tsx";
 import { calendar, calendarEmpty } from "./HomeCalendarCard.meta.tsx";
 import { email, emailOffline } from "./HomeEmailCard.meta.tsx";
-import { musicCard } from "./HomeMusicCard.meta.tsx";
 import type { HomeScreenProps } from "./HomeScreen.tsx";
-import { remindersCard, ridesCard, videoCallingCard } from "./HomeServiceCard.meta.tsx";
+import { documentsCard, remindersCard, videoCallingCard } from "./HomeServiceCard.meta.tsx";
+import { defaultShortcutItems } from "./HomeShortcutTile.meta.tsx";
 import { internet, internetOffline } from "./InternetCard.meta.tsx";
 import { passwords, passwordsEmpty } from "./PasswordsCard.meta.tsx";
 import { BellIcon } from "../icons.tsx";
@@ -18,6 +18,8 @@ import { homeRail } from "./Rail.meta.tsx";
 import { TabletScreen } from "./TabletScreen.tsx";
 
 const onPageChange = fn();
+const onOpenShortcut = fn();
+const onEditShortcuts = fn();
 
 const offlineBanner: BannerProps = {
   tone: "system",
@@ -35,38 +37,6 @@ const reminder: BannerProps = {
   actions: <BannerButton>See details</BannerButton>,
 };
 
-const videosCard = {
-  title: "Videos",
-  status: "From Susan · Leo's recital",
-  badge: "New",
-  badgeTone: "info" as const,
-};
-
-const documentsCard = {
-  title: "Documents",
-  status: "2 saved papers",
-  rows: [{ id: "visit", label: "Visit form.pdf", detail: "From Dr. Patel" }],
-};
-
-const benefitsCard = {
-  title: "Benefits",
-  status: "2 programs may help",
-  badge: "2 matches",
-  badgeTone: "ok" as const,
-};
-
-const deliveryCard = {
-  title: "Delivery",
-  status: "Groceries & refills",
-  rows: [{ id: "groceries", label: "Whole Foods", detail: "Usual list ready" }],
-};
-
-const servicesCard = {
-  title: "Services",
-  status: "Help around the house",
-  rows: [{ id: "plumber", label: "Plumber · Electrician · Handyman" }],
-};
-
 const home: HomeScreenProps = {
   greeting: "Good evening",
   name: "Margaret",
@@ -77,13 +47,10 @@ const home: HomeScreenProps = {
   videoCalling: videoCallingCard,
   reminders: remindersCard,
   photos: { ...files, title: "Photos", document: undefined },
-  music: musicCard,
-  videos: videosCard,
+  shortcuts: defaultShortcutItems,
+  onOpenShortcut,
+  onEditShortcuts,
   documents: documentsCard,
-  benefits: benefitsCard,
-  rides: ridesCard,
-  delivery: deliveryCard,
-  services: servicesCard,
   passwords,
   onPageChange,
 };
@@ -110,7 +77,6 @@ const offline: HomeScreenProps = {
   email: emailOffline,
   internet: internetOffline,
   videoCalling: { ...videoCallingCard, status: "Needs the internet", badge: undefined, rows: [], actionLabel: undefined },
-  music: { ...musicCard, playing: false, toggleDisabled: true, status: "Needs the internet", detail: undefined },
   banner: <Banner {...offlineBanner} />,
 };
 
@@ -120,9 +86,11 @@ export const meta: ComponentMeta<HomeScreenProps> = {
   args: home,
   examples: {
     "Page 2 Calls & Reminders": { ...home, page: "CallsAndReminders" },
-    "Page 3 Photos & Music": { ...home, page: "PhotosAndMusic" },
-    "Page 4 Documents & Rides": { ...home, page: "DocumentsAndRides" },
-    "Page 5 Delivery & Passwords": { ...home, page: "DeliveryAndPasswords" },
+    "Page 3 Photos & Shortcuts": { ...home, page: "Page3" },
+    "Page 4 Shortcuts & Documents": { ...home, page: "Page4" },
+    "Page 5 Passwords": { ...home, page: "Page5" },
+    "Reflow Two Shortcuts": { ...home, shortcuts: defaultShortcutItems.slice(0, 2), page: "Page3" },
+    "Reflow Zero Shortcuts": { ...home, shortcuts: [], page: "Page3" },
     "Layout Compact": compact,
     "Compact Page Calls": { ...compact, page: "CallsAndReminders" },
     "Layout Greeting": { ...home, layout: "greeting", className: "grace-compact bottom-[578px]" },
@@ -147,11 +115,11 @@ export const meta: ComponentMeta<HomeScreenProps> = {
   play: {
     Default: tapCalls("More apps", onPageChange, { args: ["CallsAndReminders"], rest: true }),
     "Compact Page Calls": tapCalls("Previous page", onPageChange, { args: ["MainCards"], rest: true }),
-    "Page 5 Delivery & Passwords": async ({ canvasElement }: { canvasElement: HTMLElement }) => {
+    "Page 5 Passwords": async ({ canvasElement }: { canvasElement: HTMLElement }) => {
       const canvas = within(canvasElement);
       await expect(canvas.getByRole("button", { name: "Page 5" }).getAttribute("aria-current")).toBe("true");
       await userEvent.click(canvas.getByRole("button", { name: "Previous page" }));
-      await expect(onPageChange).toHaveBeenCalledWith("DocumentsAndRides");
+      await expect(onPageChange).toHaveBeenCalledWith("Page4");
       (document.activeElement as HTMLElement | null)?.blur();
     },
   },

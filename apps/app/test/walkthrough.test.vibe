@@ -1,9 +1,12 @@
 // @vitest-environment happy-dom
-// spec/app/execution.md, "Story: Get help on the website I chose"; spec/app/taskKinds.md, "Story: Ask every kind the same questions"; spec/app/commitment.md, "Story: Hear the website's review and tap its button myself"; spec/app/workspace.md, "Starting a task on the already-loaded page keeps that page open"; spec/app/workspace.md, "Her yes to the read-back lets Grace point at the website's own button, and submits nothing"; spec/app/workspace.md, "Correlated website progress is observed without asking the person to resume"
+// spec/app/execution.md, "Story: Get help on the website I chose"; spec/app/taskKinds.md, "Story: Ask every kind the same questions"; spec/app/commitment.md, "Story: Hear the website's review and tap its button myself"; spec/app/workspace.md, "Starting a task on the already-loaded page keeps that page open"; spec/app/workspace.md, "Her yes to the read-back lets Grace point at the website's own button, and submits nothing"; spec/app/workspace.md, "Correlated website progress is observed without asking the person to resume"; spec/app/billCues.md, "Story: Guide me on any website with the same clear rings"; spec/app/browserControls.md, "Story: Offer one clear contextual toolbar action for login assist or Home shortcuts"; spec/app/shortcuts.md, "Story: Open everyday web apps from quarter tiles on Home"
+import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import { sentBy } from "../src/actors.auth.vibe"
 import { assert, it } from "@effect/vitest"
 import { Schema } from "effect"
-import { activeTab, tabUrl } from "../gen/app__browser.effect.vibe"
+import { activeTab, initial as initialBrowser, navigate as navigateBrowser, finishPageLoad, tabUrl } from "../gen/app__browser.effect.vibe"
+import { pickSiteCue } from "../gen/app__billCues.ts"
+import { initial as initialShortcuts } from "../gen/app__shortcuts.ts"
 import { validKey, validWalkthrough } from "../gen/app__task.effect.vibe"
 import { validWalkthroughFacts } from "../gen/app__taskKinds.effect.vibe"
 import { canConfirmCommitment, machine as workspaceMachine, Machine as Workspaces, type Workspace } from "../gen/app__workspace.effect.vibe"
@@ -11,7 +14,9 @@ import { reportCorrelatedLoad } from "./correlatedLoad.vibe"
 import { NativePage } from "../src/nativePage.vibe"
 import { LinkObservation, Url, type PageActionCommand } from "../src/nativePage.schema.ts"
 import { buildWalkthroughReview, Walkthrough, walkthrough } from "../src/walkthrough.vibe"
-import { findUncheckedAuthorizationCheckbox, formatAmbiguousTargetReason, formatRedactedPageLines, incompatibleOperationReason, resolveWalkthroughTarget, splitInlineFieldLabels, summarizeRedactedPage } from "../src/walkthrough.schema.ts"
+import { classifyControl, findUncheckedAuthorizationCheckbox, formatAmbiguousTargetReason, formatRedactedPageLines, incompatibleOperationReason, resolveWalkthroughTarget, splitInlineFieldLabels, summarizeRedactedPage } from "../src/walkthrough.schema.ts"
+import { siteElementsOf, siteGuideRequest } from "../src/billPage.ts"
+import { computeBrowserToolbarState, HomeShortcuts, homeShortcuts, SHORTCUTS_STORAGE_KEY } from "../src/shortcuts.vibe"
 import { sameSiteOrigin } from "../src/origin.ts"
 import { isBlockedLoopbackNavigation, opensWebsite, resolveOpeningActions } from "../src/openOffer.ts"
 import { routineWalkthroughGuideDetail } from "../src/actions.vibe"
@@ -1334,7 +1339,7 @@ it.live("Already-open beginTask stays on page, Review and Confirm is Routine, un
       (routineWalkthroughGuideDetail({ kind: "guide", target: "e-pay-link", emphasis: "instruction", title: "Click Make A Payment" }, "Browser", homeSummary)?.includes("emit walkthroughStep (click)") ?? false) &&
       routineWalkthroughGuideDetail({ kind: "guide", target: "e-sms-opt", emphasis: "instruction", title: "Check SMS" }, "Browser", homeSummary) === undefined &&
       routineWalkthroughGuideDetail({ kind: "guide", target: "e-pay-link", emphasis: "instruction", title: "Click" }, "Email", homeSummary) === undefined &&
-      (routineWalkthroughGuideDetail({ kind: "guide", target: "e-submit-pay", emphasis: "instruction", title: "Submit" }, "Browser", reviewSummary)?.includes("emit stageCommitment") ?? false)
+      routineWalkthroughGuideDetail({ kind: "guide", target: "e-submit-pay", emphasis: "instruction", title: "Submit" }, "Browser", reviewSummary) === undefined
     const confirmedSummary = try guide.currentSummary()
     const confirmedRendered = confirmedSummary
       ? try Effect.orDie(Effect.try(() => withhold({ text: formatRedactedPageLines(confirmedSummary).join("\n"), passwords: [] })))
@@ -1619,4 +1624,162 @@ it.live("Already-open beginTask stays on page, Review and Confirm is Routine, un
     finalResult: "Completed",
     finalRef: "CONF-2026-4410",
   }))
+})
+
+// spec/app/execution.md, "Story: Get help on the website I chose"; spec/app/billCues.md, "Story: Guide me on any website with the same clear rings"; spec/app/browserControls.md, "Story: Offer one clear contextual toolbar action for login assist or Home shortcuts"; spec/app/shortcuts.md, "Story: Open everyday web apps from quarter tiles on Home"
+it.effect("classifies all seven everyday web apps' auth/commit actions, universal cues, toolbar pills, and Home shortcuts", () => effect {
+  const mkBtn = (id: string, label: string, extra: Partial<LinkObservation["result"]["elements"][number]> = {}): LinkObservation["result"]["elements"][number] => ({
+    id, tag: "button", type: "button", role: "button", label, href: null, inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: `#${id}`,
+    ...extra,
+  })
+  assert.strictEqual(classifyControl(mkBtn("b-signin", "Sign in", { type: "submit", submits: true })).consequence, "PersonOnly")
+  assert.strictEqual(classifyControl(mkBtn("b-logout", "Log out", { tag: "div", role: "menuitem" })).consequence, "PersonOnly")
+  assert.strictEqual(classifyControl(mkBtn("b-google", "Continue with Google")).consequence, "PersonOnly")
+  assert.strictEqual(classifyControl(mkBtn("b-place", "Place order · Pay $34.90")).consequence, "Commit")
+  assert.strictEqual(classifyControl(mkBtn("b-empty-cart", "Empty cart")).consequence, "Commit")
+  assert.strictEqual(classifyControl(mkBtn("b-uber", "Request UberX")).consequence, "Commit")
+  assert.strictEqual(classifyControl(mkBtn("b-uber-comfort", "Request Comfort")).consequence, "Commit")
+  assert.strictEqual(classifyControl(mkBtn("b-uber-black", "Request Black")).consequence, "Commit")
+  assert.strictEqual(classifyControl(mkBtn("b-uber-xl", "Request UberXL")).consequence, "Commit")
+  assert.strictEqual(classifyControl(mkBtn("b-uber-share", "Request UberX Share")).consequence, "Commit")
+  assert.strictEqual(classifyControl(mkBtn("b-cancel-ride", "Cancel ride")).consequence, "Commit")
+  assert.strictEqual(classifyControl(mkBtn("b-book", "Confirm and book")).consequence, "Commit")
+  assert.strictEqual(classifyControl(mkBtn("b-cancel-task", "Cancel task")).consequence, "Commit")
+  assert.strictEqual(classifyControl(mkBtn("b-post", "Post")).consequence, "Commit")
+  assert.strictEqual(classifyControl(mkBtn("b-share", "Share now")).consequence, "Commit")
+  assert.strictEqual(classifyControl(mkBtn("b-repost", "Repost")).consequence, "Commit")
+  assert.strictEqual(classifyControl(mkBtn("b-comment-submit", "Comment", { type: "submit", submits: true })).consequence, "Commit")
+  assert.strictEqual(classifyControl(mkBtn("b-comment-fb-btn", "Comment", { tag: "button", type: "button" })).consequence, "Commit")
+  assert.strictEqual(classifyControl(mkBtn("b-comment-toggle", "Comment", { tag: "div", type: null, role: "button" })).consequence, "Routine")
+  assert.strictEqual(classifyControl(mkBtn("b-play", "Play")).consequence, "Routine")
+  assert.strictEqual(classifyControl(mkBtn("b-add", "Add to cart")).consequence, "Routine")
+  assert.strictEqual(classifyControl(mkBtn("b-yt-save", "Save to playlist", { consequence: "commit", actionTier: "commit" })).consequence, "Routine")
+  assert.strictEqual(classifyControl(mkBtn("b-sp-like", "Add to Liked Songs", { role: "switch", checked: false, consequence: "commit", actionTier: "commit" })).consequence, "Routine")
+  assert.strictEqual(classifyControl(mkBtn("b-sp-save", "Save to Liked Songs", { role: "switch", checked: false, consequence: "commit", actionTier: "commit" })).consequence, "Routine")
+  assert.strictEqual(classifyControl(mkBtn("b-sp-create", "Create", { consequence: "commit", actionTier: "commit" })).consequence, "Routine")
+  assert.strictEqual(classifyControl(mkBtn("b-ic-add", "Add 1 ct Organic Valley Whole Milk", { consequence: "commit", actionTier: "commit" })).consequence, "Routine")
+  assert.strictEqual(classifyControl(mkBtn("b-ic-cart", "View Cart. Items in cart: 1, total $4.99", { consequence: "commit", actionTier: "commit" })).consequence, "Routine")
+  assert.strictEqual(classifyControl(mkBtn("b-ic-go-checkout-price", "Go to checkout · $5.49", { consequence: "commit", actionTier: "commit" })).consequence, "Routine")
+  assert.strictEqual(classifyControl(mkBtn("b-ic-close-cart", "Close Cart", { consequence: "commit", actionTier: "commit" })).consequence, "Routine")
+  assert.strictEqual(classifyControl(mkBtn("b-ic-menu", "Open main menu", { consequence: "commit", actionTier: "commit" })).consequence, "Routine")
+  assert.strictEqual(classifyControl(mkBtn("b-ub-acct", "Account menu", { consequence: "commit", actionTier: "commit" })).consequence, "Routine")
+  assert.strictEqual(classifyControl(mkBtn("b-tr-acct", "Account ▾", { consequence: "commit", actionTier: "commit" })).consequence, "Routine")
+  assert.strictEqual(classifyControl(mkBtn("b-fb-share-modal", "Send this to friends or post it on your profile.", { tag: "div", type: null, role: "button", consequence: "commit", actionTier: "commit" })).consequence, "Routine")
+  assert.strictEqual(classifyControl(mkBtn("b-ic-rm", "Remove Organic Valley Whole Milk", { consequence: "commit", actionTier: "commit" })).consequence, "Routine")
+  assert.strictEqual(classifyControl(mkBtn("b-ic-checkout", "Go to checkout", { consequence: "commit", actionTier: "commit" })).consequence, "Routine")
+  assert.strictEqual(classifyControl(mkBtn("b-tr-taskers", "See Taskers & Prices", { type: "submit", submits: true, consequence: "commit", actionTier: "commit" })).consequence, "Routine")
+  assert.strictEqual(classifyControl(mkBtn("b-tr-select", "Select & Continue", { consequence: "commit", actionTier: "commit" })).consequence, "Routine")
+  assert.strictEqual(classifyControl(mkBtn("b-fb-unlike", "Remove Like", { consequence: "commit", actionTier: "commit" })).consequence, "Routine")
+  assert.strictEqual(classifyControl(mkBtn("b-save-addr", "Save changes", { consequence: "commit", actionTier: "commit" })).consequence, "Commit")
+  assert.strictEqual(classifyControl(mkBtn("b-rm-acct", "Remove account", { consequence: "commit", actionTier: "commit" })).consequence, "Commit")
+
+  const obs = Schema.decodeUnknownSync(LinkObservation)({
+    documentId: "doc-site-1",
+    frameScope: "main",
+    result: {
+      snapshotId: "snap-site-1",
+      url: "https://www.instacart.com/store/checkout",
+      complete: true,
+      readyState: "complete",
+      title: "Checkout",
+      blockers: [],
+      elements: [
+        mkBtn("pay-now", "Place order · Pay $34.90", { inViewport: true }),
+        mkBtn("below-fold-book", "Confirm and book", { inViewport: false }),
+        { id: "total-read", tag: "span", type: null, role: "status", label: "$34.90", href: null, inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "#total-read" },
+      ],
+    },
+  })
+  const elements = siteElementsOf(obs)
+  const inViewCue = pickSiteCue(
+    { elements, fillingNodeId: "", fillConsented: false, outcomeVerified: false, expanded: false },
+    siteGuideRequest(obs, { target: "pay-now", emphasis: "instruction", title: "Tap Place order" }),
+  )
+  assert.deepStrictEqual(inViewCue, { tag: "ShowSiteCue", nodeId: "pay-now", kind: "Instruction", words: "Tap Place order" })
+  const scrollCue = pickSiteCue(
+    { elements, fillingNodeId: "", fillConsented: false, outcomeVerified: false, expanded: false },
+    siteGuideRequest(obs, { target: "below-fold-book", emphasis: "instruction", title: "Tap Confirm" }),
+  )
+  assert.deepStrictEqual(scrollCue, { tag: "ScrollToSiteNode", nodeId: "below-fold-book", words: "Tap Confirm" })
+  const expandedCue = pickSiteCue(
+    { elements, fillingNodeId: "", fillConsented: false, outcomeVerified: false, expanded: true },
+    siteGuideRequest(obs, { target: "pay-now", emphasis: "instruction", title: "Tap Place order" }),
+  )
+  assert.deepStrictEqual(expandedCue, { tag: "NoSiteCue" })
+  const readOnlyCue = pickSiteCue(
+    { elements, fillingNodeId: "", fillConsented: false, outcomeVerified: false, expanded: false },
+    siteGuideRequest(obs, { target: "total-read", emphasis: "instruction", title: "Tap total" }),
+  )
+  assert.deepStrictEqual(readOnlyCue, { tag: "ShowSiteCue", nodeId: "total-read", kind: "Point", words: "" })
+
+  const navYt = navigateBrowser(initialBrowser, "https://www.youtube.com/")
+  const ytLoaded = finishPageLoad(navYt, navYt.selected, activeTab(navYt).loadVersion, "Loaded", true, "https://www.youtube.com/")
+  const ytTab = activeTab(ytLoaded)
+  const ytLoginState = computeBrowserToolbarState({
+    tab: ytTab,
+    shortcuts: initialShortcuts,
+    loginVisible: true,
+    savedLogins: [{ id: "l-yt", label: "YouTube", username: "user@example.com", bindings: ["https://www.youtube.com"] }],
+  })
+  assert.strictEqual(ytLoginState.action, "FillSavedLoginPill")
+  assert.strictEqual(ytLoginState.savedLoginLabel, "YouTube")
+  const ytSavedState = computeBrowserToolbarState({
+    tab: ytTab,
+    shortcuts: initialShortcuts,
+    loginVisible: false,
+    savedLogins: [],
+  })
+  assert.strictEqual(ytSavedState.action, "OnHomePill")
+  const navCustom = navigateBrowser(initialBrowser, "https://weather.example/")
+  const customLoaded = finishPageLoad(navCustom, navCustom.selected, activeTab(navCustom).loadVersion, "Loaded", true, "https://weather.example/")
+  const customState = computeBrowserToolbarState({
+    tab: activeTab(customLoaded),
+    shortcuts: initialShortcuts,
+    loginVisible: false,
+    savedLogins: [],
+  })
+  assert.strictEqual(customState.action, "AddToHomePill")
+
+  const memStore = KeyValueStore.layerMemory
+  const layer = Layer.provideMerge(
+    homeShortcuts,
+    Layer.merge(workspaceMachine(), memStore),
+  )
+  provide layer {
+    const svc = try HomeShortcuts
+    const ws = try Workspaces
+    const store = try KeyValueStore.KeyValueStore
+    try ws.send({ type: "changeLifecycle", lifecycle: "StartupSucceeded" }, sentBy("Host"))
+    const initial = try svc.get()
+    assert.strictEqual(initial.items.length, 8)
+    assert.isTrue(initial.items.some((s) => s.id === "wikipedia" && s.url === "https://en.wikipedia.org/"))
+    const added = try svc.addShortcut({
+      title: "Weather",
+      subtitle: "Forecast",
+      url: "https://weather.example/",
+      previewDataUrl: "data:image/png;base64,iVBORw0KGgo=",
+      faviconDataUrl: "data:image/svg+xml,<svg/>",
+    })
+    assert.strictEqual(added, true)
+    const afterAdd = try svc.get()
+    assert.strictEqual(afterAdd.items.length, 9)
+    assert.strictEqual(afterAdd.items.at(-1)?.previewDataUrl, "data:image/png;base64,iVBORw0KGgo=")
+    assert.strictEqual(afterAdd.items.at(-1)?.faviconDataUrl, "data:image/svg+xml,<svg/>")
+    const persisted = try store.get(SHORTCUTS_STORAGE_KEY)
+    assert.isTrue(typeof persisted === "string" && persisted.includes("https://weather.example"))
+    const opened = try svc.openShortcut("youtube")
+    assert.strictEqual(opened, true)
+    const afterOpen = try ws.get()
+    assert.strictEqual(afterOpen.device.surface, "Browser")
+    assert.strictEqual(tabUrl(activeTab(afterOpen.browser)), "https://www.youtube.com/")
+    const removed = try svc.removeShortcut("spotify")
+    assert.strictEqual(removed, true)
+    assert.strictEqual((try svc.get()).items.length, 8)
+    const restored = try svc.restoreDefaultShortcuts()
+    assert.strictEqual(restored, true)
+    assert.strictEqual((try svc.get()).items.length, 9)
+    const hidPasswords = try svc.setHasPasswords(false)
+    assert.strictEqual(hidPasswords, true)
+    assert.strictEqual((try svc.get()).hasPasswords, false)
+  }
 })

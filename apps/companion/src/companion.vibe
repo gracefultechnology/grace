@@ -50,11 +50,6 @@ import {
   machineOver as ridesMachineOver,
 } from "../gen/concierge__ridePlanning.effect.vibe"
 import {
-  Machine as BenefitsMachine,
-  initial as benefitsInitial,
-  machineOver as benefitsMachineOver,
-} from "../gen/shared__benefits.effect.vibe"
-import {
   Machine as CallingMachine,
   initial as callingInitial,
   machineOver as callingMachineOver,
@@ -74,7 +69,6 @@ import {
   INITIAL_UI_META,
   type CompanionAboutHerState,
   type CompanionActivityLogState,
-  type CompanionBenefitsState,
   type CompanionBillState,
   type CompanionCalendarMeta,
   type CompanionCallMediaState,
@@ -112,11 +106,6 @@ export service UiMetaStore {
   readonly store: ReactiveStore<CompanionUiMetaState>
 }
 
-service BenefitsStore {
-  static readonly key = "@repo/companion/BenefitsStore"
-  readonly store: ReactiveStore<CompanionBenefitsState>
-}
-
 export interface CompanionOptions {
   readonly bridge?: CompanionNativeBridge
   readonly session?: HouseholdSession
@@ -129,8 +118,6 @@ function makeOperatorAndHydrationActions(
   sessionSvc: CompanionSession.Shape,
   today: TodayDigestMachine.Shape,
   vault: VaultManagerMachine.Shape,
-  uiMetaStore: ReactiveStore<CompanionUiMetaState>,
-  benefitsStore: ReactiveStore<CompanionBenefitsState>,
   callMediaStore: ReactiveStore<CompanionCallMediaState>,
   enclave: EnclaveClient.Shape,
 ) {
@@ -191,19 +178,6 @@ function makeOperatorAndHydrationActions(
         } else if (hasTabletTelemetry && !digestSnap.online && cloudRelay !== undefined && canTabletWentOffline(afterRename, cloudRelay)) {
           today.send({ type: "tabletWentOffline" }, cloudRelay) catch effect () => undefined
         }
-      }
-
-      const benefitsSnap = enclave.fetchBenefits() catch effect () => undefined
-      if (benefitsSnap !== undefined) {
-        hydrated = true
-        try sync(() => {
-          benefitsStore.set(benefitsSnap)
-          uiMetaStore.update((meta) => ({
-            ...meta,
-            benefitsConnected: benefitsSnap.connected,
-            benefitsActiveCases: benefitsSnap.activeCases,
-          }))
-        })
       }
 
       const docsSnap = enclave.fetchDocuments() catch effect () => undefined
@@ -327,24 +301,20 @@ const companionShellLive = (bridge: CompanionNativeBridge, enablePolling: boolea
       const deliveries = try DeliveriesMachine
       const services = try ServicesMachine
       const billPay = try BillPayMachine
-      const benefits = try BenefitsMachine
       const mediaStore = (try MediaShareStore).store
       const activityLogStore = (try ActivityLogStore).store
       const uiMetaStore = (try UiMetaStore).store
       const billStore = (try BillCoSignStore).store
-      const benefitsStore = (try BenefitsStore).store
       const aboutHerStore = (try AboutHerStore).store
       const notifPrefsStore = (try NotificationPrefsStore).store
       const calendarMetaStore = (try CalendarMetaStore).store
       const callMediaStore = (try CallMediaStore).store
 
-      const circleActions = makeCircleActions(sessionSvc, today, circle, uiMetaStore, enclave)
+      const circleActions = makeCircleActions(sessionSvc, today, circle, enclave)
       const operatorAndHydration = makeOperatorAndHydrationActions(
         sessionSvc,
         today,
         vault,
-        uiMetaStore,
-        benefitsStore,
         callMediaStore,
         enclave,
       )
@@ -377,7 +347,6 @@ const companionShellLive = (bridge: CompanionNativeBridge, enablePolling: boolea
           deliveries,
           services,
           billPay,
-          benefits,
           calendar,
           today,
           uiMetaStore,
@@ -404,16 +373,8 @@ export function companionApplication(options: CompanionOptions = {}) {
   const uiMetaStore = createReactiveStore<CompanionUiMetaState>(INITIAL_UI_META)
   const initialBillState: CompanionBillState = {
     bills: [],
-    applications: [],
     billLimitCents: 15000,
     askNewPayee: true,
-  }
-  const initialBenefitsState: CompanionBenefitsState = {
-    connected: false,
-    activeCases: 0,
-    eligibleCount: 0,
-    nextQuestion: "",
-    programs: [],
   }
   const initialAboutHerState: CompanionAboutHerState = {
     homeAddress: "",
@@ -440,7 +401,6 @@ export function companionApplication(options: CompanionOptions = {}) {
     lastCoords: null,
   }
   const billStore = createReactiveStore<CompanionBillState>(initialBillState)
-  const benefitsStore = createReactiveStore<CompanionBenefitsState>(initialBenefitsState)
   const aboutHerStore = createReactiveStore<CompanionAboutHerState>(initialAboutHerState)
   const notifPrefsStore = createReactiveStore<CompanionNotificationPrefs>(initialNotifPrefs)
   const calendarMetaStore = createReactiveStore<CompanionCalendarMeta>(initialCalendarMeta)
@@ -457,7 +417,6 @@ export function companionApplication(options: CompanionOptions = {}) {
         activityLogStore.set({ records: undefined })
         uiMetaStore.set(INITIAL_UI_META)
         billStore.set(initialBillState)
-        benefitsStore.set(initialBenefitsState)
         aboutHerStore.set(initialAboutHerState)
         notifPrefsStore.set(initialNotifPrefs)
         calendarMetaStore.set(initialCalendarMeta)
@@ -478,7 +437,6 @@ export function companionApplication(options: CompanionOptions = {}) {
     Layer.effect(DeliveriesMachine, makeResettable(deliveriesInitial, deliveriesMachineOver, resets)),
     Layer.effect(ServicesMachine, makeResettable(servicesInitial, servicesMachineOver, resets)),
     Layer.effect(BillPayMachine, makeResettable(billPayInitial, billPayMachineOver, resets)),
-    Layer.effect(BenefitsMachine, makeResettable(benefitsInitial, benefitsMachineOver, resets)),
     Layer.succeed(HouseholdResetter, resetter),
   )
 
@@ -495,7 +453,6 @@ export function companionApplication(options: CompanionOptions = {}) {
       Layer.succeed(ActivityLogStore, { store: activityLogStore }),
       Layer.succeed(UiMetaStore, { store: uiMetaStore }),
       Layer.succeed(BillCoSignStore, { store: billStore }),
-      Layer.succeed(BenefitsStore, { store: benefitsStore }),
       Layer.succeed(AboutHerStore, { store: aboutHerStore }),
       Layer.succeed(NotificationPrefsStore, { store: notifPrefsStore }),
       Layer.succeed(CalendarMetaStore, { store: calendarMetaStore }),
@@ -527,12 +484,10 @@ export effect function readCompanion() {
     deliveries: effect { return try (try DeliveriesMachine).get() },
     services: effect { return try (try ServicesMachine).get() },
     billPay: effect { return try (try BillPayMachine).get() },
-    benefits: effect { return try (try BenefitsMachine).get() },
     mediaStore: effect { return (try MediaShareStore).store },
     activityLogStore: effect { return (try ActivityLogStore).store },
     uiMetaStore: effect { return (try UiMetaStore).store },
     billStore: effect { return (try BillCoSignStore).store },
-    benefitsStore: effect { return (try BenefitsStore).store },
     aboutHerStore: effect { return (try AboutHerStore).store },
     notifPrefsStore: effect { return (try NotificationPrefsStore).store },
     calendarMetaStore: effect { return (try CalendarMetaStore).store },
@@ -542,7 +497,6 @@ export effect function readCompanion() {
 
 export {
   ActivityLogStore,
-  BenefitsMachine,
   BillCoSignStore,
   BillPayMachine,
   CallMediaStore,

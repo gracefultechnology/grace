@@ -62,6 +62,9 @@ pure val bookValues = Set(
   { service: "", slot: { start: 0, minutes: 0, venue: "" }, priced: false, cost: 5, currency: "", shares: List(""), acceptsClash: true })
 pure val walkthroughValues = Set(
   { summary: "Place one-time order", targetRef: "place-order", priced: true, cost: 1499, currency: "USD", recurring: false, shares: List("name", "address") },
+  { summary: "Request ride to clinic", targetRef: "request-ride", priced: true, cost: 1850, currency: "USD", recurring: false, shares: List("address") },
+  { summary: "Book plumbing visit", targetRef: "book-task", priced: true, cost: 9500, currency: "USD", recurring: false, shares: List("name", "address") },
+  { summary: "Post comment on photo", targetRef: "post-comment", priced: false, cost: 0, currency: "", recurring: false, shares: List() },
   { summary: "Upload a document", targetRef: "upload-document", priced: false, cost: 0, currency: "", recurring: false, shares: List() },
   { summary: "Enroll in automatic payments", targetRef: "enroll-autopay", priced: false, cost: 0, currency: "", recurring: true, shares: List("a private value") },
   { summary: "", targetRef: "", priced: false, cost: 5, currency: "", recurring: false, shares: List("") })

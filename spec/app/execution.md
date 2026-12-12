@@ -190,7 +190,7 @@ pure def alwaysObservedContextExists(x: Execution): bool =
 
 ### Each step has a consequence class, and Grace takes only the steps that are hers
 
-The bridge classifies every target it names, from the control itself and never from what the page says about it. A routine step (read, move on, an ordinary button or option) Grace may take. An ask-first step (filling in a detail) she takes only with the person's yes, which is the value reference: a value the person gave or a saved detail she approved for this site. A person-only step (a password, sign-in, a site's consent or permission) and a commit (money, booking, an order, sending, deleting, changing, applying) are the person's to tap. A commit is always her own tap on the website's button: Grace points at it and never taps it, on this route or any other, and the [commitment](./commitment.md) only observes her tap. A target out of Grace's reach is tapped by the person whatever its class. A step Grace may not take is only pointed at.
+The bridge classifies every target it names, from the control itself and never from what the page says about it. A routine step (read, move on, an ordinary button or option: `OrdinaryBrowse`, `OrdinaryPlayback` covering play/pause/volume up/down/mute/unmute/captions/fullscreen, `OrdinarySearch`, and `OrdinaryCartEdit` covering single-item add/remove, favorites/likes, and playlist create/add/view/play) Grace may take. An ask-first step (`FillNonSecret`, filling in a non-secret search/pickup/dropoff/comment draft detail) she takes only with the person's yes, which is the value reference: a value the person gave or a saved detail she approved for this site. A person-only step (`AuthSignInOut` covering Sign in/Log in/Sign out/Log out/Continue with Google or Apple, `PrivatePasswordOrCode` covering passwords and OTP codes, or a site's consent/permission) and a commit (`PayOrPlaceOrder`, `RequestOrCancelRide`, `BookOrCancelService`, `SocialPostOrShare` covering Post/comment submit/Share/Repost/Reshare, and `DestructiveClearOrDelete` covering Clear cart or Delete) are strictly the person's to tap. A commit is always her own tap on the website's button: Grace points at it and never taps it, on this route or any other, and the [commitment](./commitment.md) only observes her tap. A target out of Grace's reach is tapped by the person whatever its class. A step Grace may not take is only pointed at.
 
 ```quint
 pure val noTarget: PageTarget = { id: "", consequence: PersonOnly, inReach: false }
@@ -207,6 +207,51 @@ pure def lawACommitIsAlwaysThePersonsTap(pageTarget: PageTarget): bool =
   (pageTarget.consequence == Commit implies tapper(pageTarget) == ByPerson) and not(ordinary(FinalSubmit))
 pure val pageTargetValues = Set({ id: "submit", consequence: Commit, inReach: true },
   { id: "control", consequence: Routine, inReach: true }, { id: "name-field", consequence: AskFirst, inReach: false })
+
+type WebActionCategory =
+  | OrdinaryBrowse
+  | OrdinaryPlayback
+  | OrdinarySearch
+  | OrdinaryCartEdit
+  | FillNonSecret
+  | AuthSignInOut
+  | PrivatePasswordOrCode
+  | PayOrPlaceOrder
+  | RequestOrCancelRide
+  | BookOrCancelService
+  | SocialPostOrShare
+  | DestructiveClearOrDelete
+
+pure def categoryConsequence(cat: WebActionCategory): Consequence = match cat {
+  | OrdinaryBrowse => Routine
+  | OrdinaryPlayback => Routine
+  | OrdinarySearch => Routine
+  | OrdinaryCartEdit => Routine
+  | FillNonSecret => AskFirst
+  | AuthSignInOut => PersonOnly
+  | PrivatePasswordOrCode => PersonOnly
+  | PayOrPlaceOrder => Commit
+  | RequestOrCancelRide => Commit
+  | BookOrCancelService => Commit
+  | SocialPostOrShare => Commit
+  | DestructiveClearOrDelete => Commit
+}
+
+pure def isPersonOnlyOrCommitCategory(cat: WebActionCategory): bool =
+  cat == AuthSignInOut or cat == PrivatePasswordOrCode or
+  cat == PayOrPlaceOrder or cat == RequestOrCancelRide or
+  cat == BookOrCancelService or cat == SocialPostOrShare or
+  cat == DestructiveClearOrDelete
+
+pure def lawAllAuthPayRideBookPostAndDeleteArePersonsTap(cat: WebActionCategory): bool =
+  isPersonOnlyOrCommitCategory(cat) implies
+    tapper({ id: "control", consequence: categoryConsequence(cat), inReach: true }) == ByPerson
+
+pure val catValues = Set(
+  OrdinaryBrowse, OrdinaryPlayback, OrdinarySearch, OrdinaryCartEdit, FillNonSecret,
+  AuthSignInOut, PrivatePasswordOrCode, PayOrPlaceOrder, RequestOrCancelRide,
+  BookOrCancelService, SocialPostOrShare, DestructiveClearOrDelete
+)
 ```
 
 ### Grace reads the page's main frame, and a step out of her reach is the person's

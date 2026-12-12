@@ -1,7 +1,7 @@
 // spec/app/shell.md, "Settings and rail popovers preserve the surface underneath"; spec/app/websiteRequests.md, "Story: Stay signed in to my websites"; spec/app/websiteRequests.md, "Website sign-ins last across tabs and Close browser until browsing data is cleared after one confirmation"; spec/app/accounts.md, "Story: Connect the email I already use"; spec/shared/careCircle.md, "Story: Choose who can call me and see my screen"; spec/shared/careCircle.md, "Story: Set my calling photo"; spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"; spec/app/savedDetails.md, "Home and Grace greet her by her saved name and by nothing else"; spec/app/preferences.md, "Undo restores the last setting choice without changing the microphone"; spec/app/setup.md, "Story: Set up my tablet"
 // spec/app/wake.md, "Settings and the sleep screen say when wake detection is unavailable"; spec/app/updates.md, "Story: Keep Grace and Grace OS up to date safely"
 import { type Access, accessRank, personOf, roleOf, statusOf } from "@repo/shared";
-import { Alert, Avatar, Button, Dialog, DialogActions, DialogContent, DialogTitle, EmptyState, Input, ListRow, PageHeading, PageText, Panel, RetryNotice, SettingsAbout, SettingsApp, type SettingsAppProps, SettingsBrightness, SettingsSwitchRow, SettingsTextSize, SettingsVoice, SignalBadge, Spinner, type SettingsPage as PageName, type WakeState } from "@repo/ui";
+import { Alert, Avatar, Button, Dialog, DialogActions, DialogContent, DialogTitle, EmptyState, HomeShortcutBadge, Input, ListRow, PageHeading, PageText, Panel, RetryNotice, SettingsAbout, SettingsApp, type SettingsAppProps, SettingsBrightness, SettingsTextSize, SettingsVoice, SignalBadge, Spinner, type SettingsPage as PageName, type WakeState } from "@repo/ui";
 import { Effect } from "effect";
 import { Check, CircleAlert, Download, KeyRound, RefreshCw, ShieldCheck, Trash, X } from "lucide-react";
 import { type ComponentProps, useState } from "react";
@@ -25,8 +25,9 @@ import { WindowNotice } from "./Notices.tsx";
 import { retryPreferences, sampleVoice } from "./preferences.vibe";
 import { SavedDetailsService } from "./savedDetails.vibe";
 import { SetupOnboarding } from "./setupOnboarding.vibe";
+import { maxShortcuts, missingDefaults } from "./shortcuts.vibe";
 import { Updates, type UpdateView } from "./updates.vibe";
-import { homeEvents, shallowEqual, useAccounts, useCalendarKeys, useCarePlatform, useCarePlatformActions, useRuntime, useSavedDetails, useSetupSelector, useUpdates, useWakeStatus, useWebsiteRequests, useWorkspace, WithCalendars } from "./useApp.ts";
+import { homeEvents, shallowEqual, useAccounts, useCalendarKeys, useCarePlatform, useCarePlatformActions, useHomeShortcuts, useRuntime, useSavedDetails, useSetupSelector, useUpdates, useWakeStatus, useWebsiteRequests, useWorkspace, WithCalendars } from "./useApp.ts";
 import { Wifi, WifiHelp } from "./Wifi.tsx";
 
 const names: Record<SettingsPage, PageName> = {
@@ -37,6 +38,7 @@ const names: Record<SettingsPage, PageName> = {
   NetworkHelpSettings: "wifi",
   EmailCalendarSettings: "email-calendar",
   AccountSettings: "account",
+  ShortcutsSettings: "home-shortcuts",
   PeopleWhoHelpSettings: "people-who-help",
   RememberedSettings: "remembered",
   AboutSettings: "about",
@@ -48,6 +50,7 @@ const pages: PageName[] = [
   "wifi",
   "email-calendar",
   "account",
+  "home-shortcuts",
   "people-who-help",
   "remembered",
   "about",
@@ -149,6 +152,82 @@ function TextSizePanel({ personName, owner, hostedAppointment, value, onChange }
   return <SettingsTextSize sizes={textSizeOptions} value={value} greeting={greeting} {...hostedPreview} onValueChange={onChange} />;
 }
 
+function HomeShortcutsSettingsPage() {
+  const { shortcuts, removeShortcut, restoreDefaultShortcuts } = useHomeShortcuts();
+  const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null);
+  const missing = missingDefaults(shortcuts.items);
+  const canRestore = missing.length > 0 && shortcuts.items.length < maxShortcuts;
+
+  return (
+    <div className="flex flex-col gap-5 pb-6">
+      <PageText tone="secondary">
+        Web app quarter tiles appear on Home and open in Grace’s browser. Removing a shortcut never leaves a blank gap. ({shortcuts.items.length} of {maxShortcuts})
+      </PageText>
+
+      {shortcuts.items.length === 0 ? (
+        <EmptyState title="No web app shortcuts on Home" />
+      ) : (
+        <div className="flex flex-col gap-2.5">
+          {shortcuts.items.map((item) => {
+            const confirming = confirmRemoveId === item.id;
+            return (
+              <ListRow
+                key={item.id}
+                leading={<HomeShortcutBadge shortcut={item} size="sm" />}
+                title={item.title}
+                subtitle={item.subtitle ? `${item.subtitle} · ${item.origin.replace(/^https?:\/\//u, "")}` : item.origin.replace(/^https?:\/\//u, "")}
+                trailing={
+                  confirming ? (
+                    <div className="flex items-center gap-2">
+                      <Button
+                        variant="tinted-warn"
+                        size="pill"
+                        onClick={() => {
+                          setConfirmRemoveId(null);
+                          void removeShortcut(item.id);
+                        }}
+                      >
+                        Remove from Home
+                      </Button>
+                      <Button variant="tinted" size="pill" onClick={() => setConfirmRemoveId(null)}>
+                        Cancel
+                      </Button>
+                    </div>
+                  ) : (
+                    <Button variant="tinted" size="pill" onClick={() => setConfirmRemoveId(item.id)}>
+                      Remove
+                    </Button>
+                  )
+                }
+              />
+            );
+          })}
+        </div>
+      )}
+
+      {missing.length > 0 ? (
+        <div className="flex flex-col gap-2">
+          <div>
+            <Button
+              variant={shortcuts.items.length === 0 ? "prominent" : "tinted"}
+              size="pill"
+              disabled={!canRestore}
+              onClick={() => void restoreDefaultShortcuts()}
+            >
+              Restore default shortcuts
+            </Button>
+          </div>
+          {!canRestore ? (
+            <PageText tone="secondary">
+              Remove a shortcut first to restore missing defaults (limit {maxShortcuts}).
+            </PageText>
+          ) : null}
+        </div>
+      ) : null}
+    </div>
+  );
+}
+
 function PeopleWhoHelpPage() {
   const care = useCarePlatform();
   const { run } = useCarePlatformActions();
@@ -222,15 +301,6 @@ function PeopleWhoHelpPage() {
                   );
                 })}
               </div>
-
-              {role === "CaregiverEditor" ? (
-                <SettingsSwitchRow
-                  title={`Let ${person.name} help with Benefits`}
-                  subtitle="Only turns on if you choose it."
-                  checked={person.benefitsAccess}
-                  onCheckedChange={(on) => void run((service) => service.setCircleBenefitsAccess(id, on))}
-                />
-              ) : null}
             </Panel>
           ))}
         </div>
@@ -278,8 +348,8 @@ function PeopleWhoHelpPage() {
           </DialogTitle>
           <PageText tone="secondary">
             {confirmAccessFor?.target === "SeeScreen"
-              ? `During a video call, ${confirmAccessFor.name} will be able to see your screen when you share it. Passwords, Documents, Benefits, and these settings stay hidden, and you can tap Stop Sharing at any time.`
-              : `During a video call, ${confirmAccessFor?.name} will be able to tap on your screen when you share it. Passwords, Documents, Benefits, and these settings stay hidden, and you can tap Stop Sharing at any time.`}
+              ? `During a video call, ${confirmAccessFor.name} will be able to see your screen when you share it. Passwords, Documents, and these settings stay hidden, and you can tap Stop Sharing at any time.`
+              : `During a video call, ${confirmAccessFor?.name} will be able to tap on your screen when you share it. Passwords, Documents, and these settings stay hidden, and you can tap Stop Sharing at any time.`}
           </PageText>
           <DialogActions>
             <Button
@@ -779,7 +849,7 @@ export function Settings({ hostedAppointment, ...props }: Pick<ComponentProps<"d
           <Button variant="tinted" size="pill" onClick={() => void send({ type: "undoPreferences" })}>Undo last change</Button>
         </div>
       )}
-      {page === "AccountSettings" ? <GraceAccountSettings /> : page === "TextSizeSettings" ? (
+      {page === "AccountSettings" ? <GraceAccountSettings /> : page === "ShortcutsSettings" ? <HomeShortcutsSettingsPage /> : page === "TextSizeSettings" ? (
         <TextSizePanel personName={personName} owner={owner} hostedAppointment={hostedAppointment} value={textSizes[preferences.textSize]}
           onChange={(value) => {
             const found = textSizeEntries.find((entry) => entry[1] === value);

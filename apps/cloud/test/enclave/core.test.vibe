@@ -220,7 +220,6 @@ const rlsTables = [
   "grace_concierge_tasks",
   "grace_concierge_voice_calls",
   "grace_calling_sessions",
-  "grace_benefits_state",
   "grace_concierge_verticals",
   "grace_companion_sync",
   "grace_reminders_state",
@@ -655,7 +654,7 @@ describe('Phase 2 HIPAA Enclave SQL migrations, forced RLS, and WORM immutabilit
     provide Layer.mergeAll(NodeFileSystem.layer, storeLayer({ kind: "pglite", file: undefined })) {
       const store = try Store
       const applied = try applyGraceMigrations(1795640000000, graceMigrationsDirectory())
-      try expectDeep(applied.length, 10)
+      try expectDeep(applied.length, 11)
 
       const hhId = "hh_rds_consolidated"
       try store.transaction(effect (tx) => {
@@ -684,15 +683,12 @@ describe('Phase 2 HIPAA Enclave SQL migrations, forced RLS, and WORM immutabilit
         try tx.query("SELECT set_config('app.current_household_id', $1, true)", [hhId])
         try tx.query("SELECT set_config('app.current_actor_role', 'FamilyMember', true)")
         const familyVaultRows = (try tx.query("SELECT item_id FROM grace_vault_envelopes")).length
-        try tx.query("SELECT set_config('app.current_actor_role', 'ConciergeAgent', true)")
-        const conciergeBenefitsRows = (try tx.query("SELECT household_id FROM grace_benefits_state")).length
-        return { tenantNums, idxRows, familyVaultRows, conciergeBenefitsRows }
+        return { tenantNums, idxRows, familyVaultRows }
       })
       try expectDeep(policyProbes, {
         tenantNums: [1, 2],
         idxRows: ["idx_grace_care_circle_revoked_account_key", "idx_grace_vault_envelopes_household_kind"],
         familyVaultRows: 0,
-        conciergeBenefitsRows: 0,
       })
 
       const truncateAuditBlocked = try exit(store.transaction(effect (tx) => {
@@ -815,7 +811,7 @@ describe(`Phase 2 HIPAA Enclave routes: health, audit chain, PHI routing, Zone-2
       try setupEnclaveDatabase()
 
       const membersOnly: readonly (readonly ["GET" | "POST" | "DELETE", string, unknown?])[] = [
-        ["GET", "health"], ["GET", "audit/chain"], ["GET", "circle"], ["GET", "calling"], ["GET", "benefits"],
+        ["GET", "health"], ["GET", "audit/chain"], ["GET", "circle"], ["GET", "calling"],
         ["GET", "vault/envelopes"], ["GET", "vault/recovery"],
         ["GET", "concierge/tasks"], ["GET", "concierge/voice"], ["GET", "concierge/rides"], ["GET", "concierge/grocery"],
         ["GET", "concierge/medications"], ["GET", "concierge/bill-pay"], ["GET", "concierge/home-services"], ["GET", "concierge/human-desk"],
@@ -825,7 +821,6 @@ describe(`Phase 2 HIPAA Enclave routes: health, audit chain, PHI routing, Zone-2
         ["POST", "circle", { action: "invite", memberId: "invited", name: "Invited", role: "FamilyMember" }],
         ["POST", "concierge/tasks", { action: "intake", taskId: "task", vaultSlice: "RideSlice", budgetCapCents: 1 }],
         ["POST", "calling", { action: "syncCircle" }],
-        ["POST", "benefits", { action: "sayNotForMe", programId: "lifeline" }],
         ["DELETE", "documents?documentId=doc"],
       ]
       const refusedWithoutMembership = effect (account: string) => {
@@ -1226,7 +1221,7 @@ describe(`Phase 2 HIPAA Enclave routes: health, audit chain, PHI routing, Zone-2
       )
       const revokedRoutes: readonly (readonly ["GET" | "POST" | "DELETE", string])[] = [
         ["POST", "audit"], ["GET", "audit/chain"], ["POST", "phi/route"], ["POST", "zone2/dispatch"], ["POST", "privacy/shred"],
-        ["GET", "circle"], ["POST", "circle"], ["GET", "calling"], ["POST", "calling"], ["GET", "benefits"], ["POST", "benefits"],
+        ["GET", "circle"], ["POST", "circle"], ["GET", "calling"], ["POST", "calling"],
         ["GET", "vault/envelopes"], ["POST", "vault/envelopes"], ["GET", "vault/recovery"], ["POST", "vault/recovery"],
         ["GET", "concierge/tasks"], ["POST", "concierge/tasks"], ["GET", "concierge/voice"], ["POST", "concierge/voice"],
         ["GET", "concierge/rides"], ["POST", "concierge/rides"], ["GET", "concierge/grocery"], ["POST", "concierge/grocery"],
@@ -2329,8 +2324,8 @@ describe(`Phase 2 Enclave Care Circle, Zero-Knowledge Vault, and Concierge Voice
   })
 })
 
-describe(`Pass 6 Enclave routes: CareCircle Pass 6, Calling, Benefits, all 6 Concierge verticals, Companion sync, and HTTP CryptoShredPort (spec/shared/careCircle.md, "Story: Tell Susan something is wrong at home"; spec/shared/calling.md, "Story: Call someone from the tablet"; spec/shared/benefits.md, "Story: Find help I may qualify for"; spec/concierge/ridePlanning.md, "Story: Book a ride"; spec/concierge/groceryAndErrands.md, "Story: Restock the usual"; spec/concierge/medicationsAndRefills.md, "Story: Keep the list of medicines and look up labels without identity"; spec/concierge/billPayGuardrails.md, "Story: Enforce household spending limits, >25% spike anomalies and caregiver co-sign"; spec/concierge/homeServices.md, "Story: Find and hire help"; spec/concierge/humanDesk.md, "Story: Verify FIDO2 and VDI posture and grant JIT task-scoped context"; spec/companion/index.md, "Story: Join Margaret's circle"; spec/platform/phiEnclave.md, "Story: Cryptographically shred a household's H-DEK on deletion while keeping 6-year WORM audits")`, () => {
-  it.effect("persists and enforces Pass 6 CareCircle, Calling, Benefits, all 6 Concierge verticals, Companion sync, and env-driven KMS+S3 crypto-shred under grace_app", () => effect {
+describe(`Pass 6 Enclave routes: CareCircle Pass 6, Calling, all 6 Concierge verticals, Companion sync, and HTTP CryptoShredPort (spec/shared/careCircle.md, "Story: Tell Susan something is wrong at home"; spec/shared/calling.md, "Story: Call someone from the tablet"; spec/concierge/ridePlanning.md, "Story: Book a ride"; spec/concierge/groceryAndErrands.md, "Story: Restock the usual"; spec/concierge/medicationsAndRefills.md, "Story: Keep the list of medicines and look up labels without identity"; spec/concierge/billPayGuardrails.md, "Story: Enforce household spending limits, >25% spike anomalies and caregiver co-sign"; spec/concierge/homeServices.md, "Story: Find and hire help"; spec/concierge/humanDesk.md, "Story: Verify FIDO2 and VDI posture and grant JIT task-scoped context"; spec/companion/index.md, "Story: Join Margaret's circle"; spec/platform/phiEnclave.md, "Story: Cryptographically shred a household's H-DEK on deletion while keeping 6-year WORM audits")`, () => {
+  it.effect("persists and enforces Pass 6 CareCircle, Calling, all 6 Concierge verticals, Companion sync, and env-driven KMS+S3 crypto-shred under grace_app", () => effect {
     provide Layer.mergeAll(storeLayer({ kind: "pglite", file: undefined }), NodeFileSystem.layer) {
       try setupEnclaveDatabase()
       try seedHousehold("hh_alpha", "acc_alpha")
@@ -2376,7 +2371,6 @@ describe(`Pass 6 Enclave routes: CareCircle Pass 6, Calling, Benefits, all 6 Con
       try expectDeep((try callEnclave("POST", "/api/product/enclave/circle", { action: "pairCompanion", memberId: "primary" })).status, 200)
       try expectDeep((try callEnclave("POST", "/api/product/enclave/circle", { action: "pairCompanion", memberId: "editor_p6" }, { account: "acc_alpha_editor" })).status, 200)
       try expectDeep((try callEnclave("POST", "/api/product/enclave/circle", { action: "setAccess", memberId: "editor_p6", level: "HelpOnScreen" }, { account: "acc_alpha_senior" })).status, 200)
-      try expectDeep((try callEnclave("POST", "/api/product/enclave/circle", { action: "setBenefitsAccess", memberId: "editor_p6", on: true }, { account: "acc_alpha_senior" })).status, 200)
       try expectDeep((try callEnclave("POST", "/api/product/enclave/circle", { action: "setPhoto", memberId: "primary", hash: "a1b2" })).status, 200)
       try expectDeep((try callEnclave("POST", "/api/product/enclave/circle", { action: "offerSeniorPhoto", hash: "c3d4" })).status, 200)
       try expectDeep((try callEnclave("POST", "/api/product/enclave/circle", { action: "answerSeniorPhoto", use: true }, { account: "acc_alpha_senior" })).status, 200)
@@ -2413,21 +2407,6 @@ describe(`Pass 6 Enclave routes: CareCircle Pass 6, Calling, Benefits, all 6 Con
       const callState = try callEnclave("GET", "/api/product/enclave/calling", undefined, { account: "acc_alpha_senior" })
       try expectDeep(callState.status, 200)
       try expectDeep((callState.body.state as Record<string, unknown>).phase, "Ringing")
-
-      const conciergeBenefitsDenied = try callEnclave("GET", "/api/product/enclave/benefits", undefined, { account: "acc_alpha_concierge" })
-      try expectDeep(conciergeBenefitsDenied.status, 403)
-      try expectDeep((try callEnclave("POST", "/api/product/enclave/benefits", { action: "proposeFact", key: "MedicareA", value: { tag: "YesNo", yes: true }, doc: "card1" }, { account: "acc_alpha_senior" })).status, 200)
-      try expectDeep((try callEnclave("POST", "/api/product/enclave/benefits", { action: "confirmFact", key: "MedicareA" }, { account: "acc_alpha_senior" })).status, 200)
-      try expectDeep((try callEnclave("POST", "/api/product/enclave/benefits", { action: "setFact", key: "HouseholdSize", value: { tag: "Count", n: 1 } }, { account: "acc_alpha_editor" })).status, 200)
-      try expectDeep((try callEnclave("POST", "/api/product/enclave/benefits", { action: "setFact", key: "MonthlyIncome", value: { tag: "Amount", lo: 100000, hi: 120000 } })).status, 200)
-      try expectDeep((try callEnclave("POST", "/api/product/enclave/benefits", { action: "prepareCase", caseId: "c1", programId: "extraHelp" }, { account: "acc_alpha_senior" })).status, 200)
-      try expectDeep((try callEnclave("POST", "/api/product/enclave/benefits", { action: "openAgencySite", caseId: "c1" }, { account: "acc_alpha_senior" })).status, 200)
-      try expectDeep((try callEnclave("POST", "/api/product/enclave/benefits", { action: "recordTap", caseId: "c1" }, { account: "acc_alpha_senior" })).status, 200)
-      try expectDeep((try callEnclave("POST", "/api/product/enclave/benefits", { action: "recordEvidence", caseId: "c1", evidence: "ConfirmationPage" })).status, 200)
-      const benefitsGet = try callEnclave("GET", "/api/product/enclave/benefits", undefined, { account: "acc_alpha_editor" })
-      try expectDeep(benefitsGet.status, 200)
-      try expectDeep(benefitsGet.body.connected, true)
-      try expectDeep(benefitsGet.body.activeCases, 1)
 
       for (const area of ["digest", "calendar", "services", "notifications", "pairing", "media"] as const) {
         const saved = try callEnclave("POST", `/api/product/enclave/companion/${area}`, { action: "save", data: { area, ok: true, id: `media-${area}`, tabletReported: false, online: true, batteryPct: 88 } })

@@ -11,7 +11,6 @@ import { Schemas as CallingSchemas } from "../gen/shared__calling.effect.vibe";
 import { App } from "../src/App.tsx";
 import { testSender } from "../src/actors.auth.vibe";
 import {
-  BenefitsMachine,
   BillPayMachine,
   CallMediaStore,
   CallingMachine,
@@ -99,15 +98,6 @@ const acceptingEnclave = Layer.succeed(EnclaveClient, {
     }),
   fetchDocuments: () => Effect.succeed([]),
   syncDocumentSwitches: () => Effect.void,
-  fetchBenefits: () =>
-    Effect.succeed({
-      connected: true,
-      activeCases: 1,
-      eligibleCount: 2,
-      nextQuestion: "Does Margaret pay heating bills?",
-      programs: [{ id: "liheap", name: "LIHEAP Heating Help", status: "Preparing" }],
-    }),
-  syncBenefits: () => Effect.void,
   syncNotifications: () => Effect.void,
   registerPushToken: () => Effect.void,
   syncMedia: (payload) => Effect.succeed({ id: "data" in payload ? payload.data.id : payload.id, tabletReported: false }),
@@ -253,7 +243,6 @@ it("Exercises all 3 companion tabs end to end", async () => {
   await page.getByRole("button", { name: /^People/ }).click();
   await expect.element(page.getByRole("heading", { level: 1, name: "People" })).toBeVisible();
   await expect.element(page.getByText(/she sets this/i).first()).toBeVisible();
-  await expect.element(page.getByText("LIHEAP Heating Help")).toBeVisible();
   await page.getByRole("button", { name: "View Activity Log" }).click();
   await expect.element(page.getByText("Document sharing changed")).toBeVisible();
   await expect.element(page.getByText("circle · event 8")).toBeVisible();
@@ -358,7 +347,7 @@ it("Pairing from NotConnected transitions live, persists session, and removes cl
 });
 
 // spec/companion/todayDigest.md, "Story: See first what needs me, and what is happening now"; spec/companion/servicesHub.md, "Story: OK what Margaret asked for from my phone, and see only what really happened"
-it("Home handles hazards, co-sign, bills, benefits, and missed reminders", async () => {
+it("Home handles hazards, co-sign, bills, and missed reminders", async () => {
   const runtime = await mountCompanion({
     bridge: permissiveNativeBridge(),
     session: connectedAs("PrimaryCaregiver"),
@@ -416,24 +405,6 @@ it("Home handles hazards, co-sign, bills, benefits, and missed reminders", async
           testSender("BillSystem"),
         ),
       ),
-      Effect.flatMap(BenefitsMachine, (m) =>
-        Effect.all([
-          m.send({ type: "setFact", key: "HouseholdSize", value: { tag: "Count", n: 1 } }, testSender("PrimaryInCompanion")),
-          m.send({ type: "setFact", key: "MedicareA", value: { tag: "YesNo", yes: true } }, testSender("PrimaryInCompanion")),
-          m.send({ type: "setFact", key: "MonthlyIncome", value: { tag: "Amount", lo: 120000, hi: 120000 } }, testSender("PrimaryInCompanion")),
-          m.send({ type: "prepareCase", caseId: "case-eh", programId: "extraHelp" }, testSender("PrimaryInCompanion")),
-        ]),
-      ),
-      Effect.flatMap(CompanionShell, (shell) =>
-        shell.stageApplicationForCoSign({
-          caseId: "app-1",
-          programId: "liheap",
-          programName: "LIHEAP Heating Help",
-          agencyName: "State Energy Office",
-          summary: "Annual winter heating assistance",
-          status: "NeedsYourOk",
-        }),
-      ),
     ]),
   );
 
@@ -453,20 +424,6 @@ it("Home handles hazards, co-sign, bills, benefits, and missed reminders", async
   await page.getByRole("button", { name: "Close", exact: true }).click();
   const deliveries = await runtime.runPromise(Effect.flatMap(DeliveriesMachine, (m) => m.get()));
   expect(deliveries.orders[0]?.coSignedBy).toBe("CaregiverInCompanion");
-
-  await page.getByRole("button", { name: /^People/ }).click();
-  await page.getByRole("button", { name: "Review application" }).click();
-  await expect.element(page.getByRole("dialog").getByText("Help paying for medicines")).toBeVisible();
-  await page.getByRole("button", { name: "Approve" }).click();
-  const benefitsState = await runtime.runPromise(Effect.flatMap(BenefitsMachine, (m) => m.get()));
-  expect(benefitsState.cases[0]?.phase).toBe("AtAgency");
-  await page.getByRole("button", { name: "Close", exact: true }).click();
-
-  await page.getByRole("button", { name: "Review LIHEAP Heating Help" }).click();
-  await expect.element(page.getByText("Application for Margaret")).toBeVisible();
-  await page.getByRole("button", { name: "Approve" }).click();
-  await expect.element(page.getByText("Waiting for Margaret to tap Go to agency site").first()).toBeVisible();
-  await page.getByRole("button", { name: "Close", exact: true }).click();
 });
 
 async function mountAsMargaret() {

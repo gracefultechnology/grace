@@ -1051,8 +1051,15 @@ act('f-tell', () => changeForm((form) => {
 }));
 act('refill', (medId) => {
   const refills = LAYER.need('refills');
-  if (refills && refills.open) refills.open(medId, ['Reminders', 'gx-rem-reopen']);
-  else LAYER.open('delivery');
+  if (refills && refills.open) {
+    refills.open(medId, ['Reminders', 'gx-rem-reopen']);
+    return;
+  }
+  const med = R.meds.find((entry) => entry.id === medId);
+  if (med) {
+    med.refillRequested = true;
+    LAYER.tell({ t: 'Refill requested', l: `${med.name} · Main St Pharmacy` });
+  }
 });
 act('reopen', () => {
   LAYER.open('reminders');

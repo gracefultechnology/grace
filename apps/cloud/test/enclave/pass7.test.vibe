@@ -190,13 +190,13 @@ effect function seedPass7Household() {
     try tx.query("INSERT INTO grace_households (household_id, account_key) VALUES ('hh_pass7', 'acc_p7_primary')")
     try tx.query("INSERT INTO grace_household_keys (household_id, kms_key_arn) VALUES ('hh_pass7', 'alias/grace-hdek-hh_pass7')")
     try tx.query(
-      "INSERT INTO grace_care_circle_members (household_id, member_id, actor_role, member_status, invited_by, account_key, display_name, access_level, benefits_access, has_companion) VALUES " +
-        "('hh_pass7', 'senior', 'SeniorOwner', 'ActiveMember', 'seed', 'acc_p7_senior', 'Margaret', 'CallOnly', TRUE, TRUE)," +
-        "('hh_pass7', 'primary', 'PrimaryCaregiver', 'ActiveMember', 'seed', 'acc_p7_primary', 'Susan', 'HelpOnScreen', TRUE, TRUE)," +
-        "('hh_pass7', 'concierge', 'ConciergeAgent', 'ActiveMember', 'seed', 'acc_p7_concierge', 'Desk', 'CallOnly', FALSE, FALSE)," +
-        "('hh_pass7', 'helper', 'CareHelper', 'ActiveMember', 'seed', 'acc_p7_helper', 'Pat', 'CallOnly', FALSE, FALSE)," +
-        "('hh_pass7', 'family', 'FamilyMember', 'ActiveMember', 'seed', 'acc_p7_family', 'Dan', 'CallOnly', FALSE, FALSE)," +
-        "('hh_pass7', 'editor', 'CaregiverEditor', 'ActiveMember', 'seed', 'acc_p7_editor', 'Ed', 'SeeScreen', TRUE, TRUE)",
+      "INSERT INTO grace_care_circle_members (household_id, member_id, actor_role, member_status, invited_by, account_key, display_name, access_level, has_companion) VALUES " +
+        "('hh_pass7', 'senior', 'SeniorOwner', 'ActiveMember', 'seed', 'acc_p7_senior', 'Margaret', 'CallOnly', TRUE)," +
+        "('hh_pass7', 'primary', 'PrimaryCaregiver', 'ActiveMember', 'seed', 'acc_p7_primary', 'Susan', 'HelpOnScreen', TRUE)," +
+        "('hh_pass7', 'concierge', 'ConciergeAgent', 'ActiveMember', 'seed', 'acc_p7_concierge', 'Desk', 'CallOnly', FALSE)," +
+        "('hh_pass7', 'helper', 'CareHelper', 'ActiveMember', 'seed', 'acc_p7_helper', 'Pat', 'CallOnly', FALSE)," +
+        "('hh_pass7', 'family', 'FamilyMember', 'ActiveMember', 'seed', 'acc_p7_family', 'Dan', 'CallOnly', FALSE)," +
+        "('hh_pass7', 'editor', 'CaregiverEditor', 'ActiveMember', 'seed', 'acc_p7_editor', 'Ed', 'SeeScreen', TRUE)",
     )
   })
 }
@@ -333,15 +333,6 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
         ),
       )
       try expectDeep(Exit.isFailure(badRoleInsert), true)
-
-      const conciergeBenefitsRls = try store.transaction(effect (tx) => {
-        try tx.query("SET LOCAL ROLE grace_app")
-        try tx.query(
-          "SELECT set_config('app.current_household_id', 'hh_pass7', true), set_config('app.current_actor_role', 'ConciergeAgent', true)",
-        )
-        return try tx.query("SELECT household_id FROM grace_benefits_state")
-      })
-      try expectDeep(conciergeBenefitsRls.length, 0)
     }
   })
 

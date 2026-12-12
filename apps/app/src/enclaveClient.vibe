@@ -1,4 +1,4 @@
-// spec/platform/phiEnclave.md, "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation"; spec/shared/careCircle.md, "Story: Choose who can call me and see my screen"; spec/shared/calling.md, "Story: Call someone from the tablet"; spec/shared/benefits.md, "Story: Find help I may qualify for"
+// spec/platform/phiEnclave.md, "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation"; spec/shared/careCircle.md, "Story: Choose who can call me and see my screen"; spec/shared/calling.md, "Story: Call someone from the tablet"
 import type { AuditCategory, AuditResultKind } from "@repo/shared"
 import type { SecretEnclaveSessionToken } from "../gen/app__savedDetails.effect.vibe"
 import { parseEnclaveSessionToken, withEnclaveSessionBearer } from "./enclave.egress.vibe"
@@ -41,7 +41,6 @@ const APP_ENCLAVE_PATHS = {
   audit: "/api/product/enclave/audit",
   circle: "/api/product/enclave/circle",
   calling: "/api/product/enclave/calling",
-  benefits: "/api/product/enclave/benefits",
   documents: "/api/product/enclave/documents",
   reminders: "/api/product/enclave/reminders",
   wellness: "/api/product/enclave/wellness",
@@ -57,8 +56,6 @@ export const APP_ENCLAVE_ENDPOINTS: readonly { readonly method: "GET" | "POST" |
   { method: "POST", path: APP_ENCLAVE_PATHS.circle },
   { method: "GET", path: APP_ENCLAVE_PATHS.calling },
   { method: "POST", path: APP_ENCLAVE_PATHS.calling },
-  { method: "GET", path: APP_ENCLAVE_PATHS.benefits },
-  { method: "POST", path: APP_ENCLAVE_PATHS.benefits },
   { method: "GET", path: APP_ENCLAVE_PATHS.documents },
   { method: "POST", path: APP_ENCLAVE_PATHS.documents },
   { method: "DELETE", path: APP_ENCLAVE_PATHS.documents },
@@ -102,8 +99,6 @@ export type EnclaveSyncClient = {
   postCircle(body: Record<string, unknown>): (EnclavePayload | undefined)!unknown
   getCalling(): (EnclavePayload | undefined)!unknown
   postCalling(body: Record<string, unknown>): (EnclavePayload | undefined)!unknown
-  getBenefits(): (EnclavePayload | undefined)!unknown
-  postBenefits(body: Record<string, unknown>): (EnclavePayload | undefined)!unknown
   getDocuments(): (EnclavePayload | undefined)!unknown
   postDocuments(body: Record<string, unknown>): (EnclavePayload | undefined)!unknown
   deleteDocument(body: Record<string, unknown>): (EnclavePayload | undefined)!unknown
@@ -238,8 +233,6 @@ export function createEnclaveClient(
     postCircle: (body) => postObject(APP_ENCLAVE_PATHS.circle, body),
     getCalling: () => getObject(APP_ENCLAVE_PATHS.calling),
     postCalling: (body) => postObject(APP_ENCLAVE_PATHS.calling, body),
-    getBenefits: () => getObject(APP_ENCLAVE_PATHS.benefits),
-    postBenefits: (body) => postObject(APP_ENCLAVE_PATHS.benefits, body),
     getDocuments: () => getObject(APP_ENCLAVE_PATHS.documents),
     postDocuments: (body) => postObject(APP_ENCLAVE_PATHS.documents, body),
     deleteDocument: (body) => deleteObject(APP_ENCLAVE_PATHS.documents, body),

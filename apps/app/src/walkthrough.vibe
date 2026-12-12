@@ -147,6 +147,7 @@ export service Walkthrough {
   readonly hand: Stream.Stream<GraceHand | undefined>
   readonly opened: Stream.Stream<string>
   readonly prepChanges: Stream.Stream<Prep>
+  readonly observationChanges: Stream.Stream<LinkObservation | undefined>
   currentHand(): (GraceHand | undefined)!!
   allowExtraOrigins(origins: readonly string[]): void!!
   begin(request: BeginWalkthroughRequest): boolean!!
@@ -177,6 +178,7 @@ export service Walkthrough {
   trajectory(): readonly WalkthroughTrajectoryEntry[]!!
   pageObservation(): (LinkObservation | undefined)!!
   billTask(): boolean!!
+  walkthroughTask(): boolean!!
   fillAnswer(): FillBy!!
   notedDetails(): readonly NotedPageDetail[]!!
 }
@@ -201,7 +203,7 @@ type WalkthroughDeps = {
   readonly details: Option.Option<SavedDetailsService.Shape>
   readonly store: Option.Option<KeyValueStore.KeyValueStore>
   readonly lastSummary: Ref.Ref<RedactedPageSummary | undefined>
-  readonly lastObservation: Ref.Ref<LinkObservation | undefined>
+  readonly lastObservation: SubscriptionRef.SubscriptionRef<LinkObservation | undefined>
   readonly trace: Ref.Ref<readonly WalkthroughTrajectoryEntry[]>
   readonly notedDetails: Ref.Ref<readonly NotedPageDetail[]>
   readonly progress: Ref.Ref<TaskProgress>
@@ -548,7 +550,7 @@ effect function retryStaleStep(input: {
     freshExpiresAt,
   )
   if (retryCommand === undefined) return undefined
-  try Ref.set(input.deps.lastObservation, freshRaw)
+  try SubscriptionRef.set(input.deps.lastObservation, freshRaw)
   try Ref.set(input.deps.lastSummary, freshSummary)
   const retried = input.deps.page.executePage(input.id, freshSummary.documentId, retryCommand) catch () => undefined
   const outcome = actionOutcome(retried)
@@ -699,7 +701,7 @@ effect function observeCurrent(deps: WalkthroughDeps): (RedactedPageSummary | un
   const liveUrl = tabUrl(liveTab)
   if (liveTab.load !== "Loaded" || !URL.canParse(liveUrl)) return undefined
   const summary = summarizeRedactedPage(raw, liveUrl)
-  try Ref.set(deps.lastObservation, raw)
+  try SubscriptionRef.set(deps.lastObservation, raw)
   try Ref.set(deps.lastSummary, summary)
   if (w.execution.phase !== "Idle") {
     const freshDetails = extractKeyPageDetails(summary)
@@ -963,11 +965,11 @@ effect function resyncObservedExecution(
     !w0.execution.targets.some((item) => item.id === resolvedId)
   if (!stale || w0.execution.phase !== "Observed" || w0.commitment.stage !== "Empty" ||
       w0.assistant.conversation.turn === "Thinking") {
-    return { workspace: w0, summary: current, raw: try Ref.get(deps.lastObservation) }
+    return { workspace: w0, summary: current, raw: try SubscriptionRef.get(deps.lastObservation) }
   }
   const stopEvent = { type: "stop" } as const
   if (!enabled(w0, stopEvent, "Person")) {
-    return { workspace: w0, summary: current, raw: try Ref.get(deps.lastObservation) }
+    return { workspace: w0, summary: current, raw: try SubscriptionRef.get(deps.lastObservation) }
   }
   deps.workspace.send(stopEvent, sentBy("Person")) catch () => undefined
   const paused = try deps.workspace.get()
@@ -977,10 +979,10 @@ effect function resyncObservedExecution(
     return {
       workspace: try deps.workspace.get(),
       summary: refreshed ?? current,
-      raw: try Ref.get(deps.lastObservation),
+      raw: try SubscriptionRef.get(deps.lastObservation),
     }
   }
-  return { workspace: try deps.workspace.get(), summary: current, raw: try Ref.get(deps.lastObservation) }
+  return { workspace: try deps.workspace.get(), summary: current, raw: try SubscriptionRef.get(deps.lastObservation) }
 }
 
 type StepTraceBase = {
@@ -1143,7 +1145,7 @@ effect function executeStep(deps: WalkthroughDeps, request: StepWalkthroughReque
     w0 = try deps.workspace.get()
   }
   let current = (try Ref.get(deps.lastSummary)) ?? (try observeCurrent(deps))
-  let raw = try Ref.get(deps.lastObservation)
+  let raw = try SubscriptionRef.get(deps.lastObservation)
   if (current === undefined || raw === undefined) {
     return { kind: "Refused", reason: "No verified page observation is available." }
   }
@@ -1500,7 +1502,7 @@ effect function recordObservedCommitmentOutcome(
     try observeCurrent(deps)
     w = try deps.workspace.get()
   }
-  const raw = try Ref.get(deps.lastObservation)
+  const raw = try SubscriptionRef.get(deps.lastObservation)
   const rawText = raw?.result.text
     ? (try Effect.orDie(Effect.try(() => withhold({ text: splitInlineFieldLabels(raw.result.text ?? ""), passwords: [] })))).slice(0, 4000)
     : ""
@@ -1585,7 +1587,7 @@ effect function stageTaskCommitment(deps: WalkthroughDeps, review: CommitWalkthr
     try observeCurrent(deps)
     w0 = try deps.workspace.get()
   }
-  const raw = try Ref.get(deps.lastObservation)
+  const raw = try SubscriptionRef.get(deps.lastObservation)
   const summary = try Ref.get(deps.lastSummary)
   const rawTargetRef = review.targetRef ?? (review.terms.tag === "WalkthroughTerms" ? review.terms.walkthrough.targetRef : undefined)
   const targetRef = rawTargetRef ? normalizeTargetRef(rawTargetRef) : undefined
@@ -1720,7 +1722,7 @@ export const walkthrough = Layer.provide(
       details: try Effect.serviceOption(SavedDetailsService),
       store,
       lastSummary: try Ref.make<RedactedPageSummary | undefined>(undefined),
-      lastObservation: try Ref.make<LinkObservation | undefined>(undefined),
+      lastObservation: try SubscriptionRef.make<LinkObservation | undefined>(undefined),
       trace: try Ref.make<readonly WalkthroughTrajectoryEntry[]>([]),
       notedDetails: try Ref.make<readonly NotedPageDetail[]>([]),
       progress: try Ref.make<TaskProgress>({ tag: "NoLinkedAttempt" }),
@@ -1745,6 +1747,7 @@ export const walkthrough = Layer.provide(
       hand: SubscriptionRef.changes(deps.hand),
       opened: Stream.fromPubSub(deps.opened),
       prepChanges: deps.prep.changes,
+      observationChanges: SubscriptionRef.changes(deps.lastObservation),
       currentHand: () => SubscriptionRef.get(deps.hand),
       allowExtraOrigins: effect (origins) => {
         const valid = origins.flatMap((origin) => {
@@ -1881,8 +1884,13 @@ export const walkthrough = Layer.provide(
       },
       bookedAppointment: () => Ref.get(deps.bookedAppointment),
       trajectory: () => Ref.get(deps.trace),
-      pageObservation: () => Ref.get(deps.lastObservation),
+      pageObservation: () => SubscriptionRef.get(deps.lastObservation),
       billTask: () => Effect.map(deps.prep.get(), billUnderWay),
+      walkthroughTask: effect () => {
+        const w = try deps.workspace.get()
+        const prep = try deps.prep.get()
+        return billUnderWay(prep) || w.execution.phase !== "Idle" || w.commitment.stage !== "Empty"
+      },
       fillAnswer: () => Effect.map(deps.prep.get(), (prep) => prep.fillBy),
       notedDetails: () => Ref.get(deps.notedDetails),
     }

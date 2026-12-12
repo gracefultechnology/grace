@@ -2,7 +2,7 @@
 import { fileReceipt, type Accepted, type Receipt, type Sender } from "../gen/_machine.ts"
 import {
   type EnclaveHttpActor, type Event, type admits,
-  Machine, auditAppendRoute, auditChainRoute, benefitsGetRoute, benefitsPostRoute,
+  Machine, auditAppendRoute, auditChainRoute,
   callingGetRoute, callingPostRoute, carrierVoiceWebhookRoute, circleGetRoute, circlePostRoute,
   companionCalendarGetRoute, companionCalendarPostRoute, companionDigestGetRoute, companionDigestPostRoute,
   companionMediaGetRoute, companionMediaPostRoute, companionNotificationsGetRoute, companionNotificationsPostRoute,
@@ -22,8 +22,6 @@ import {
 } from "../gen/cloud__enclave.effect.vibe"
 import { enclaveHttpSentBy } from "./actors.auth.vibe"
 import {
-  handleBenefitsGet,
-  handleBenefitsPost,
   handleCallingGet,
   handleCallingPost,
   handleCompanionInviteLookup,
@@ -134,7 +132,6 @@ export const enclaveMutationRoutes = [
   bindEnclaveMutation(privacyShredRoute, decodeEvent, sendEnclaveEvent),
   bindEnclaveMutation(circlePostRoute, decodeEvent, sendEnclaveEvent),
   bindEnclaveMutation(callingPostRoute, decodeEvent, sendEnclaveEvent),
-  bindEnclaveMutation(benefitsPostRoute, decodeEvent, sendEnclaveEvent),
   bindEnclaveMutation(documentsPostRoute, decodeEvent, sendEnclaveEvent),
   bindEnclaveMutation(documentsDeleteRoute, decodeEvent, sendEnclaveEvent),
   bindEnclaveMutation(vaultEnvelopesPostRoute, decodeEvent, sendEnclaveEvent),
@@ -212,8 +209,6 @@ const authenticatedEnclaveDispatchTable = buildEnclaveDispatchTable<EnclaveRoute
   [circlePostRoute.instance, ({ request, env, db, account, deps }) => handleCirclePost(request, env, db, account, deps)],
   [callingGetRoute.instance, ({ db, account }) => handleCallingGet(db, account)],
   [callingPostRoute.instance, ({ request, env, db, account, deps }) => handleCallingPost(request, env, db, account, deps)],
-  [benefitsGetRoute.instance, ({ db, account }) => handleBenefitsGet(db, account)],
-  [benefitsPostRoute.instance, ({ request, db, account }) => handleBenefitsPost(request, db, account)],
   [vaultEnvelopesGetRoute.instance, ({ db, account }) => handleVaultEnvelopesGet(db, account)],
   [vaultEnvelopesPostRoute.instance, ({ request, db, account }) => handleVaultEnvelopesPost(request, db, account)],
   [vaultRecoveryGetRoute.instance, ({ db, account }) => handleVaultRecoveryGet(db, account)],

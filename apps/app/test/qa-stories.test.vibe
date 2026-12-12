@@ -15,14 +15,13 @@ import * as Email from "../gen/app__email.effect.vibe"
 import * as Files from "../gen/app__files.effect.vibe"
 import * as HandoffsModel from "../gen/app__handoffs.effect.vibe"
 import * as Mailboxes from "../gen/app__mailboxes.effect.vibe"
-import * as Music from "../gen/app__music.effect.vibe"
 import * as Notices from "../gen/app__notices.effect.vibe"
 import * as SavedDetailsModel from "../gen/app__savedDetails.effect.vibe"
 import * as Setup from "../gen/app__setup.effect.vibe"
 import * as Shell from "../gen/app__shell.effect.vibe"
+import * as ShortcutsModel from "../gen/app__shortcuts.effect.vibe"
 import * as Surface from "../gen/app__surface.effect.vibe"
 import * as TaskCalendar from "../gen/app__taskCalendar.effect.vibe"
-import * as Videos from "../gen/app__videos.effect.vibe"
 import * as WebsiteRequests from "../gen/app__websiteRequests.effect.vibe"
 import * as Workspace from "../gen/app__workspace.effect.vibe"
 import { accounts } from "../src/accounts.vibe"
@@ -36,14 +35,15 @@ import { Conversation } from "../src/conversation.vibe"
 import { APP_ENCLAVE_ENDPOINTS } from "../src/enclaveClient.vibe"
 import { SpeechActions } from "../src/graceSpeech.vibe"
 import { Handoffs, handoffs } from "../src/handoffs.vibe"
-import { buildDocumentsCard, buildMusicCard, buildRemindersCard, buildRidesCard, buildVideosCard } from "../src/homeCards.ts"
+import { buildDocumentsCard, buildRemindersCard } from "../src/homeCards.ts"
+import { computeBrowserToolbarState, HomeShortcuts, homePageCount, homePagesFor } from "../src/shortcuts.vibe"
 import { Instances, instances, tablet } from "../src/instances.vibe"
 import { NativePage, PageEvent, PageFailed } from "../src/nativePage.vibe"
 import { PageId, type LinkObservation } from "../src/nativePage.schema.ts"
 import { NoticeHost } from "../src/notices.vibe"
 import { PageHost, pageHost } from "../src/page.vibe"
 import { reportCorrelatedLoad } from "./correlatedLoad.vibe"
-import { seededCareBoundary, testRemindersFixture } from "./careFixtures.ts"
+import { testRemindersFixture } from "./careFixtures.ts"
 import { confirmPasswordApproval } from "../src/passwordBackupConsent.vibe"
 import { Passwords } from "../src/passwords.vibe"
 import { withhold } from "../src/private.ts"
@@ -1258,60 +1258,56 @@ describe("Grace story-driven QA coverage", () => {
     }
   })
 
-  // spec/app/music.md, "Story: See the radio on Home"
-  it.effect("CarePlatform and buildMusicCard report truthful Music Home glance until audio plays", () => effect {
-    provide application(undefined, undefined, { native: false, care: { music: Music.initial } }) {
-      const care = try CarePlatform
-      const open = { disabled: false, onClick: () => undefined }
-      const initialSnap = try care.snapshot()
-      const initialCard = try Effect.try(() => buildMusicCard(initialSnap, true, open, () => undefined))
-      try care.reportRadioList(true)
-      const reachedSnap = try care.snapshot()
-      const readyCard = try Effect.try(() => buildMusicCard(reachedSnap, true, open, () => undefined))
-      try care.playMusic("classical")
-      const startingSnap = try care.snapshot()
-      const startingCard = try Effect.try(() => buildMusicCard(startingSnap, true, open, () => undefined))
-      try care.reportMusicPlaying()
-      const playingSnap = try care.snapshot()
-      const playingCard = try Effect.try(() => buildMusicCard(playingSnap, true, open, () => undefined))
-      try Effect.try(() => {
-        assert.equal(initialCard.status, "Not set up")
-        assert.equal(readyCard.detail, "Not playing")
-        assert.equal(startingCard.detail, "Starting…")
-        assert.equal(playingCard.playing, true)
-        assert.isTrue(Music.lawNotSetUpOnlyUntilTheListAnswers(initialSnap.music))
-        assert.isTrue(Music.lawPlayingOnlyWhenObserved(playingSnap.music))
+  // spec/app/shortcuts.md, "Story: Open everyday web apps from quarter tiles on Home"; spec/app/shortcuts.md, "Story: Add, remove and reflow Home shortcuts without blank gaps"; spec/app/browserControls.md, "Story: Offer one clear contextual toolbar action for login assist or Home shortcuts"
+  it.effect("HomeShortcuts manages default/custom shortcuts, deterministic reflow, and toolbar pill priority", () => effect {
+    provide application(undefined, undefined, { native: false }) {
+      const shortcuts = try HomeShortcuts
+      const desk = try Workspace.Machine
+      const initialState = try shortcuts.get()
+      const added = try shortcuts.addShortcut({ title: "Wikipedia", subtitle: "Encyclopedia", url: "https://www.wikipedia.org/" })
+      const afterAdd = try shortcuts.get()
+      const opened = try shortcuts.openShortcut("youtube")
+      const afterOpen = try desk.get()
+      const tab = afterOpen.browser.tabs.find((t) => t.id === afterOpen.browser.selected)!
+      const toolbarAdd = computeBrowserToolbarState({
+        tab: { ...tab, history: ["", "https://weather.example/"], cursor: 1, load: "Loaded", secure: true },
+        shortcuts: afterAdd,
+        loginVisible: false,
+        savedLogins: [],
       })
-    }
-  })
-
-  // spec/app/videos.md, "Story: See videos on Home"
-  it.effect("CarePlatform and buildVideosCard reflect newest clip, watched state, and enclave route contract", () => effect {
-    const videosSeed = try Effect.try(() => seededCareBoundary())
-    provide application(undefined, undefined, { native: false, care: videosSeed }) {
-      const videosCare = try CarePlatform
-      const openVideos = { disabled: false, onClick: () => undefined }
-      const before = try videosCare.snapshot()
-      const newCard = try Effect.try(() => buildVideosCard(before, true, openVideos))
-      const firstClip = before.videos.clips[0] ?? "clip-leo-recital"
-      try videosCare.playVideo(firstClip)
-      try videosCare.reportVideoPlaying()
-      const watched = try videosCare.snapshot()
-      const watchedCard = try Effect.try(() => buildVideosCard(watched, true, openVideos))
+      const toolbarLogin = computeBrowserToolbarState({
+        tab: { ...tab, history: ["", "https://www.youtube.com/signin"], cursor: 1, load: "Loaded", secure: true },
+        shortcuts: afterAdd,
+        loginVisible: true,
+        savedLogins: [{ id: "yt-1", label: "YouTube", username: "user@example.com", bindings: ["https://www.youtube.com"] }],
+      })
+      try shortcuts.removeShortcut("youtube")
+      const afterRemove = try shortcuts.get()
+      try shortcuts.restoreDefaultShortcuts()
+      const afterRestore = try shortcuts.get()
       provide ExperimentalNodeFileSystem.layer {
         const fs = try FileSystem.FileSystem
         const enclaveText = try fs.readFileString(`${import.meta.dirname}/../../../spec/cloud/enclave.md`)
         try Effect.try(() => {
-          assert.equal(newCard.badge, "New")
-          assert.isUndefined(watchedCard.badge)
-          assert.isTrue(Videos.lawNewOnlyUntilWatched(watched.videos))
+          assert.equal(initialState.items.length, 7)
+          assert.isTrue(added)
+          assert.equal(afterAdd.items.length, 8)
+          assert.isTrue(opened)
+          assert.equal(afterOpen.device.surface, "Browser")
+          assert.equal(toolbarAdd.action, "AddToHomePill")
+          assert.equal(toolbarLogin.action, "FillSavedLoginPill")
+          assert.isFalse(afterRemove.items.some((s) => s.id === "youtube"))
+          assert.isTrue(afterRestore.items.some((s) => s.id === "youtube"))
+          assert.isTrue(afterRestore.items.some((s) => s.id === "wikipedia"))
+          assert.equal(homePageCount(initialState.items, true), 5)
+          assert.equal(homePagesFor([], true).length, 4)
+          assert.equal(homePagesFor([], false).length, 3)
+          assert.isTrue(ShortcutsModel.alwaysClustersAreNonEmptyAndBounded(afterRestore))
           const enclaveRoutes = new Set<string>()
           for (const entry of enclaveText.matchAll(/method:\s*(Get|Post|Delete),\s*path:\s*"([^"]+)"/g)) {
             enclaveRoutes.add(`${(entry[1] ?? "").toUpperCase()} ${entry[2] ?? ""}`)
           }
           const drifted = APP_ENCLAVE_ENDPOINTS.filter((ep) => !enclaveRoutes.has(`${ep.method} ${ep.path}`))
-          assert.equal(APP_ENCLAVE_ENDPOINTS.length, 35)
-          assert.equal(enclaveRoutes.size, 59)
           assert.deepStrictEqual(drifted, [])
         })
       }
@@ -1319,20 +1315,13 @@ describe("Grace story-driven QA coverage", () => {
   })
 
   // spec/app/shell.md, "Story: Know why a Home card is empty"
-  it.effect("Home cards explain empty Documents, Music, and Rides truthfully without invented rows", () => effect {
-    provide application(undefined, undefined, { native: false, care: { music: Music.initial } }) {
-      const care = try CarePlatform
+  it.effect("Home cards explain empty Documents truthfully without invented rows", () => effect {
+    provide application(undefined, undefined, { native: false }) {
       const open = { disabled: false, onClick: () => undefined }
-      const snap = try care.snapshot()
       const docsCard = try Effect.try(() => buildDocumentsCard(undefined, open))
-      const musicCard = try Effect.try(() => buildMusicCard(snap, true, open, () => undefined))
-      const ridesCard = try Effect.try(() => buildRidesCard(snap, true, open))
       try Effect.try(() => {
         assert.equal(docsCard.status, "No documents yet")
         assert.deepStrictEqual(docsCard.rows, [])
-        assert.equal(musicCard.status, "Not set up")
-        assert.equal(ridesCard.status, "Where to?")
-        assert.deepStrictEqual(ridesCard.rows, [])
       })
     }
   })
@@ -1343,13 +1332,13 @@ describe("Grace story-driven QA coverage", () => {
       const desk = try Workspace.Machine
       const acts = try Agent
       const now = try desk.get()
-      const toRides = try acts.apply([{ kind: "open", surface: "Rides" }], { origin: "Typed", generation: now.assistant.conversation.generation, workVersion: now.assistant.workVersion })
-      const afterRides = try desk.get()
-      const backHome = try acts.apply([{ kind: "open", surface: "Home" }], { origin: "Typed", generation: afterRides.assistant.conversation.generation, workVersion: afterRides.assistant.workVersion })
+      const toDocuments = try acts.apply([{ kind: "open", surface: "Documents" }], { origin: "Typed", generation: now.assistant.conversation.generation, workVersion: now.assistant.workVersion })
+      const afterDocuments = try desk.get()
+      const backHome = try acts.apply([{ kind: "open", surface: "Home" }], { origin: "Typed", generation: afterDocuments.assistant.conversation.generation, workVersion: afterDocuments.assistant.workVersion })
       const afterHome = try desk.get()
       try Effect.try(() => {
-        assert.equal(toRides[0]?.outcome, "Applied")
-        assert.equal(afterRides.device.surface, "Rides")
+        assert.equal(toDocuments[0]?.outcome, "Applied")
+        assert.equal(afterDocuments.device.surface, "Documents")
         assert.equal(backHome[0]?.outcome, "Applied")
         assert.equal(afterHome.device.surface, "Home")
       })
@@ -1511,7 +1500,7 @@ describe("Grace story-driven QA coverage", () => {
   })
 
   // spec/app/handoffs.md, "Story: Keep my private screens to myself while I share my screen"
-  it.effect("CarePlatform and handoffs protect Passwords, Documents, Benefits, and AccessSettings surfaces during screen help", () => effect {
+  it.effect("CarePlatform and handoffs protect Passwords, Documents, and AccessSettings surfaces during screen help", () => effect {
     provide application(undefined) {
       const desk = try Workspace.Machine
       const care = try CarePlatform

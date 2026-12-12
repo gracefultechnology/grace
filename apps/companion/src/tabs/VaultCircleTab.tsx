@@ -24,10 +24,8 @@ import {
   hashPhotoFile,
   resolveMemberId,
   roleIn,
-  type CoSignTarget,
 } from "../companionTypes.ts";
 import { JoinCirclePrompt } from "../NotConnected.tsx";
-import { CoSignSheet } from "../sheets/CoSignSheet.tsx";
 import { PairingFlow } from "../sheets/PairingFlow.tsx";
 import { SendMediaSheet } from "../sheets/SendMediaSheet.tsx";
 import {
@@ -41,7 +39,6 @@ import {
   useVaultManagerSelector,
 } from "../useCompanion.ts";
 import { ActivitySection } from "./ActivitySection.tsx";
-import { BenefitsSection } from "./BenefitsSection.tsx";
 import { CircleSection } from "./CircleSection.tsx";
 import { DocumentsSection } from "./DocumentsSection.tsx";
 import { ExternalSyncSection } from "./ExternalSyncSection.tsx";
@@ -343,7 +340,6 @@ export function VaultCircleTab() {
   const [sendOpen, setSendOpen] = useState(false);
   const [pairingOpen, setPairingOpen] = useState(false);
   const [removePhoneConfirmOpen, setRemovePhoneConfirmOpen] = useState(false);
-  const [coSignTarget, setCoSignTarget] = useState<CoSignTarget | null>(null);
 
   const connected = areaConnected(session, "vault");
 
@@ -444,7 +440,6 @@ export function VaultCircleTab() {
               </Button>
             )}
 
-            <BenefitsSection seniorLabel={seniorLabel} hasAccess={me.benefitsAccess} onOpenCoSign={setCoSignTarget} />
             <ActivitySection />
           </section>
         </div>
@@ -542,7 +537,6 @@ export function VaultCircleTab() {
 
       <SendMediaSheet open={sendOpen} onOpenChange={setSendOpen} />
       <PairingFlow open={pairingOpen} onOpenChange={setPairingOpen} />
-      <CoSignSheet target={coSignTarget} onClose={() => setCoSignTarget(null)} />
     </div>
   );
 }

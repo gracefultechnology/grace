@@ -16,6 +16,7 @@ import type { Applied, Outcome } from "./agent.vibe"
 import type { MailContent } from "./connector.vibe"
 import { Instances, tablet } from "./instances.vibe"
 import type { GuidedManagedSelection } from "./managedReads.vibe"
+import { isSecureOrLoopbackUrl } from "./origin.ts"
 import { namesCode, withhold } from "./private.ts"
 import { Action, tapOnlyCareActions } from "./reply.schema.ts"
 import { SavedDetailsService } from "./savedDetails.vibe"
@@ -101,12 +102,11 @@ export effect function looker() {
 
 const surfaces: Record<Surface, string> = {
   Home: "Home", Calendar: "Calendar", Email: "Email", Passwords: "Passwords", Browser: "the internet", VideoCalling: "Video calling",
-  Reminders: "Reminders", Photos: "Photos", Documents: "Documents", Music: "Music", Videos: "Videos", Benefits: "Benefits", Rides: "Rides",
-  Delivery: "Delivery", Services: "Services", DeviceSettings: "Settings"
+  Reminders: "Reminders", Photos: "Photos", Documents: "Documents", DeviceSettings: "Settings"
 }
 const pages: Record<SettingsPage, string> = {
   TextSizeSettings: "Text size", BrightnessSettings: "Brightness", VoiceSettings: "Voice", NetworkSettings: "Wi-Fi", NetworkHelpSettings: "Wi-Fi", AccountSettings: "Account", EmailCalendarSettings: "Email & calendar",
-  PeopleWhoHelpSettings: "People who help", RememberedSettings: "What Grace remembers", AboutSettings: "About"
+  PeopleWhoHelpSettings: "People who help", ShortcutsSettings: "Home shortcuts", RememberedSettings: "What Grace remembers", AboutSettings: "About"
 }
 const companies: Record<Provider, string> = { Gmail: "Gmail", Outlook: "Outlook", Yahoo: "Yahoo", ICloud: "iCloud", Aol: "AOL", OtherEmail: "Other email" }
 const whereShown: Partial<Record<Folder, string>> = { TrashFolder: ", in Trash", SentFolder: ", their own email in Sent, which they can forward but not reply to" }
@@ -458,7 +458,7 @@ export function browserPointTargets(workspace: Workspace, summary: RedactedPageS
   const walkthroughContext = workspace.execution.phase !== "Idle" || workspace.commitment.stage !== "Empty"
   return summary.controls
     .slice(0, MAX_REDACTED_CONTROLS)
-    .filter((control) => !walkthroughContext || control.consequence === "PersonOnly")
+    .filter((control) => !walkthroughContext || control.consequence === "PersonOnly" || control.consequence === "Commit")
     .map((control) => control.id)
 }
 
@@ -467,9 +467,8 @@ function browserScreen(s: Scene): Part {
   const tab = activeTab(browser)
   if (privateSurfaceActive(s.workspace) || !mayReadBrowser(s.workspace) || tab.load !== "Loaded") return { lines: [], targets: [] }
   const address = tabUrl(tab)
-  if (!URL.canParse(address)) return { lines: [], targets: [] }
+  if (!isSecureOrLoopbackUrl(address)) return { lines: [], targets: [] }
   const url = new URL(address)
-  if (url.protocol !== "https:" || url.username || url.password) return { lines: [], targets: [] }
   const summary = s.pageSummary !== undefined && sameSiteOrigin(s.pageSummary.url, url.origin) ? s.pageSummary : undefined
   const detailLines = summary ? formatRedactedPageLines(summary) : []
   const targets = summary ? [...s.pageTargets ?? [], ...browserPointTargets(s.workspace, summary)] : []

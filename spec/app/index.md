@@ -1,17 +1,19 @@
 # Grace MVP product contract
 
-The current request includes email, the calendar with reminders, Photos, Documents, Music, Videos, video calling, Rides, Delivery, Services, Benefits, Passwords, the browser and bill payment launched from the calendar. Older single-site or pitch-only exclusions do not limit this rebuild. Camilla's prototype, `prototype/Grace Prototype.html`, provides the design and application flows for Home, the rail, Email, Calendar, Photos and Documents (her Files), Settings, the browser and compact and expanded Grace, and stays as she designed it; the new apps build on it in her style. Specs cite her file by function name (`homeCards`, `drawBanner`, `calView`, `calForm`, `mailView`, `filesView`, `setView`) and use her labels verbatim. Her flows supersede the earlier bill-pay-only prototype; mock provider and storage success are replaced with explicit integration outcomes, and nothing says a thing is done before its result is observed.
+The current request includes email, the calendar with reminders (including medicines and refills), Photos, Documents, video calling, Passwords, quarter-tile web app shortcuts on Home (YouTube, Spotify, Instacart, Uber, TaskRabbit, Facebook, Instagram, Wikipedia and custom browser shortcuts), the browser with universal on-screen assistive guidance across any website, and bill payment launched from the calendar. Older single-site or pitch-only exclusions do not limit this rebuild. Camilla's prototype, `prototype/Grace Prototype.html`, provides the design and application flows for Home, the rail, Email, Calendar, Photos and Documents (her Files), Settings, the browser and compact and expanded Grace, and stays as she designed it; the new apps build on it in her style. Specs cite her file by function name (`homeCards`, `drawBanner`, `calView`, `calForm`, `mailView`, `filesView`, `setView`) and use her labels verbatim. Her flows supersede the earlier bill-pay-only prototype; mock provider and storage success are replaced with explicit integration outcomes, and nothing says a thing is done before its result is observed.
 
 The visual direction is the prototype's Figtree typography, soft gradient frame, glass surfaces, lilac conversation and familiar browser. Keep the calendar, email and internet previews, persistent labeled Ask Grace entry, compact bottom assistance, expanded chat, website keyboard state and caption strip. No provider page is restyled. Layout dimensions are responsive to measured usable space and native keyboard insets; prototype canvas dimensions are references, not fixed runtime assumptions. Exact tokens, visual comparison, accessible labels and hardware readability are implementation acceptance criteria.
 
-Home's cards run over five pages: Calendar with Email over Internet; Video
-calling and Reminders; Photos with Music over Videos; Documents, with Benefits
-under it, and Rides; Delivery over Services, and Passwords last. Each card
-says only what its owner observed, and a service that is not set up says Not
-set up, with "Ask Susan to set this up". Back from any page but the first
-returns to the first. Only Margaret's own tap, or Susan's in the Companion,
-submits a payment, booking, order, hire or application: Grace drafts, reads
-back and points at the site's own button.
+Home's cards reflow cleanly across pages: Page 1 holds Calendar beside Email
+over Internet; Page 2 holds Video calling beside Reminders; Page 3 onward pack
+Photos, quarter-tile web app shortcut clusters (each with a Shortcuts header and
+Edit button over up to 4 tiles in a 2×2 grid per main card slot, or 2 stacked
+vertically), Documents, and Passwords last. Each card says only what its owner observed, and Back from any page but
+the first returns to the first. Only Margaret's own tap submits a sign-in,
+sign-out, payment, booking, order, ride, hire, post, share or application:
+Grace highlights, scrolls, helps fill ordinary non-secret fields, offers
+password-manager login assist on secure sign-in forms, reads back and points
+at the website's own button.
 
 - [Device readiness, Home and native settings](./shell.md)
 - [Grace updates on Grace OS and tablets](./updates.md)
@@ -41,12 +43,11 @@ back and points at the site's own button.
 - [Calendars together, tags, the connect banner, an appointment from an email and today's reminders on Home](./calendars.md)
 - [What Grace may do with email and the calendar, each action routed to its guarded event](./agentActions.md)
 - [Photos and Documents over one library, and Email sharing](./files.md)
-- [Music: radio that shows Playing only when it plays](./music.md)
-- [Videos: family clips and chosen shows](./videos.md)
+- [Home quarter-tile web app shortcuts and reflow](./shortcuts.md)
 - [The vocabulary of a task: its kind, subject and terms](./task.md)
 - [The task kinds: what each needs, its facts and its fill](./taskKinds.md)
 - [A bill as a task kind: its facts and fitting payment](./billKind.md)
-- [Cues on the bill payment pages: what Grace rings next](./billCues.md)
+- [On-screen assistive cues on bill payment and everyday websites](./billCues.md)
 - [A visit as a task kind: its facts and fitting booking](./bookingKind.md)
 - [Generic evidence-grounded website operations](./execution.md)
 - [Bill discovery, choices and verified preparation](./prep.md)

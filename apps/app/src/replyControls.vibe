@@ -70,18 +70,12 @@ const surfaceName: Record<Surface, string> = {
   DeviceSettings: "Settings",
   VideoCalling: "Video calling",
   Reminders: "Reminders",
-  Music: "Music",
-  Videos: "Videos",
-  Benefits: "Benefits",
-  Rides: "Rides",
-  Delivery: "Delivery",
-  Services: "Services",
   Passwords: "Passwords",
 }
 const settingName: Record<SettingsPage, string> = {
   TextSizeSettings: "Text size", BrightnessSettings: "Brightness", VoiceSettings: "Voice", NetworkSettings: "Wi-Fi", NetworkHelpSettings: "Wi-Fi",
   AccountSettings: "Account", EmailCalendarSettings: "Email and Calendar", PeopleWhoHelpSettings: "People who help",
-  RememberedSettings: "What Grace remembers", AboutSettings: "About this tablet",
+  ShortcutsSettings: "Home shortcuts", RememberedSettings: "What Grace remembers", AboutSettings: "About this tablet",
 }
 
 export type CareStep = {
@@ -102,22 +96,13 @@ const careActionStep = (
 
 const careActionKinds: ReadonlySet<string> = new Set([
   "morningCheckIn", "approveRemoteHelp", "stopRemoteSharing",
-  "playMusic", "pauseMusic", "placeCall", "callFamily",
+  "placeCall", "callFamily",
   "reportHomeHazard", "askSusanForHelp", "askFamilyForHelp", "addReminder",
 ])
 
 const urgentHelpActions: ReadonlySet<string> = new Set(["reportHomeHazard", "askSusanForHelp", "askFamilyForHelp"])
 export function isCareAction(action: Suggested): action is CareAction {
   return careActionKinds.has(action.kind)
-}
-
-function matchStation(query: string, s: CarePlatformSnapshot) {
-  const needle = query.trim().toLowerCase()
-  return s.music.stations.find((st) =>
-    st.id.toLowerCase() === needle ||
-    st.name.toLowerCase().includes(needle) ||
-    st.genre.toLowerCase().includes(needle),
-  )
 }
 
 function matchCallable(query: string, s: CarePlatformSnapshot): { readonly id: string; readonly name: string } | undefined {
@@ -146,19 +131,6 @@ export function careStep(action: CareAction, s: CarePlatformSnapshot): CareStep 
     when { kind: "morningCheckIn", let mood }: careActionStep("Reminders", "Check in: " + mood, (care) => care.completeMorningCheckIn(mood), { available: canCheckIn });
     when { kind: "approveRemoteHelp" }: careActionStep("VideoCalling", "Approve screen sharing", (care) => care.approveRemoteHelp(), { openSurface: false, available: s.remote.sharePhase === "ShareAsked" });
     when { kind: "stopRemoteSharing" }: careActionStep("VideoCalling", "Stop sharing my screen", (care) => care.killRemoteSession("LocalVoiceStopCommand"), { openSurface: false, available: isRemoteSessionStoppable(s.remote.sharePhase) });
-    when { kind: "playMusic" }: (() => {
-      const requested = action.station ?? action.stationId
-      const matched = requested !== undefined
-        ? matchStation(requested, s)
-        : s.music.stations.find((st) => st.id === (s.music.station || s.music.stations[0]?.id))
-      return careActionStep(
-        "Music",
-        matched ? "Play " + matched.name : "Play radio",
-        (care) => matched ? care.playMusic(matched.id) : care.snapshot(),
-        { available: matched !== undefined && s.music.radioList === "Reached" && !s.music.inCall && !s.music.videoPlaying },
-      )
-    })();
-    when { kind: "pauseMusic" }: careActionStep("Music", "Pause radio", (care) => care.pauseMusic(), { openSurface: false, available: s.music.playback === "Playing" });
     when { kind: "placeCall", let callee }: (() => {
       const target = matchCallable(callee, s)
       return careActionStep(
@@ -178,19 +150,19 @@ export function careStep(action: CareAction, s: CarePlatformSnapshot): CareStep 
       )
     })();
     when { kind: "reportHomeHazard", let hazard }: careActionStep(
-      "Services",
+      "Home",
       "Report home problem",
       (care) => care.reportHomeHazard(hazard, true),
       { openSurface: false, urgent: true },
     );
     when { kind: "askSusanForHelp" }: careActionStep(
-      "Services",
+      "Home",
       "Let " + helperName + " know",
       (care) => care.askSusanForHelp(true),
       { openSurface: false, urgent: true },
     );
     when { kind: "askFamilyForHelp" }: careActionStep(
-      "Services",
+      "Home",
       "Ask " + helperName + " for help",
       (care) => care.askSusanForHelp(true),
       { openSurface: false, urgent: true },

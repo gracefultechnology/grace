@@ -687,12 +687,13 @@ pure val oValues = Set(noOutcome, { ...noOutcome, state: Reminded, asked: 1 }, {
 An appointment's detail has one row, Getting there, with Car service, Susan
 drives and I'll get there myself. While she has not chosen, or chose Car
 service, and no ride is booked for it, the detail offers Get a ride, which
-opens Rides with a draft to the appointment's place and time; nothing is
-booked until her own tap in Rides. Once the ride company accepted the ride,
+opens the Uber ride shortcut in the browser with Grace's on-screen guide to
+the appointment's place and time; nothing is booked until her own tap on
+Uber. Once the ride company accepted the ride,
 the calendar's store links it, and the appointment's row says "Ride at 9:20
 am" under its place. A ride is never its own row, and a ride with no
-appointment stays off the calendar. Delivery windows, visits and benefits
-deadlines are ordinary appointments with an icon. There is no phone-call
+appointment stays off the calendar. Scheduled deliveries and visits
+are ordinary appointments with an icon. There is no phone-call
 button.
 
 ### An appointment says how she gets there, and offers Get a ride only while a car may be needed

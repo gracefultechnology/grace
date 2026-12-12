@@ -166,30 +166,6 @@ function AskWaitingNotice({ ask }: { ask: HerAsk }) {
     );
   }
 
-  if (ask.kind === "OnlySheCanAnswer" && ask.app === "DeliveryApp") {
-    const unobserved = care.deliveries.orders.find((o) => o.phase === "Unobserved");
-    const answer = (choice: "AllCame" | "SomeMissing" | "NoneCame") => () => {
-      if (unobserved) {
-        void careActions.run((service) => service.answerGroceryDidItCome(unobserved.id, choice));
-      }
-      settle();
-    };
-    return (
-      <Notice
-        icon={<BellIcon className="size-7.5" />}
-        title={ask.subject}
-        actions={
-          <>
-            <NoticeButton onClick={answer("AllCame")}>Yes</NoticeButton>
-            <NoticeButton onClick={answer("SomeMissing")}>Some are missing</NoticeButton>
-            <NoticeButton onClick={answer("NoneCame")}>No</NoticeButton>
-          </>
-        }
-        onClose={settle}
-      />
-    );
-  }
-
   if (ask.kind === "FamilyChange") {
     return (
       <Notice

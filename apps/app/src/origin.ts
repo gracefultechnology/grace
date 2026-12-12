@@ -38,6 +38,13 @@ export function sameLoadedSite(shown: URL, candidate: URL): boolean {
 }
 
 /** @throws {never} */
+export function isSecureOrLoopbackUrl(target: string): boolean {
+  const url = URL.parse(target.trim());
+  if (!url || url.username || url.password) return false;
+  return url.protocol === "https:" || (url.protocol === "http:" && isLoopbackHost(url.hostname));
+}
+
+/** @throws {never} */
 export function websiteAddress(target: string): URL | undefined {
   const url = URL.parse(target.trim());
   return url && url.protocol === "https:" && !url.username && !url.password &&

@@ -610,9 +610,9 @@ it('Manage my saved passwords privately (spec/app/index.md, "Story: Manage my sa
   await expect.element(passwordsCard).not.toBeInTheDocument();
   await act(() => userEvent.click(page.getByRole("button", { name: "Page 5", exact: true })));
   await expect.element(passwordsCard).toBeVisible();
-  await act(() => userEvent.click(page.getByRole("button", { name: "Previous page" })));
+  await act(() => userEvent.click(page.getByRole("button", { name: "Page 3", exact: true })));
   await expect.element(passwordsCard).not.toBeInTheDocument();
-  await act(() => userEvent.click(nextPage));
+  await act(() => userEvent.click(page.getByRole("button", { name: "Page 5", exact: true })));
   await act(() => userEvent.click(passwordsCard));
   const backup = page.getByRole("button", { name: "Backup and recovery" });
   await expect.element(backup).toBeEnabled();

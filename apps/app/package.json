@@ -13,7 +13,7 @@
   "scripts": {
     "dev": "vite",
     "start": "(node -e \"import('node:fs').then((fs) => process.exit(process.env.TURBO_HASH && fs.existsSync('dist/index.html') ? 0 : 1))\" || pnpm -s build) && vite preview --host 127.0.0.1",
-    "build": "(node -e \"process.exit(process.env.TURBO_HASH || process.env.SPEC_TESTS ? 0 : 1)\" || pnpm -w all //#gen @repo/design-system#build @repo/shared#build @repo/platform#build @repo/concierge#build) && vite build",
+    "build": "(node -e \"const fs=require('node:fs');process.exit(process.env.TURBO_HASH||process.env.SPEC_TESTS||(fs.existsSync('gen/_machine.ts')&&fs.existsSync('../../packages/design-system/generated/tokens.css')&&fs.existsSync('../../vendor/eliza/packages/cloud/dist/package.json')&&fs.existsSync('../../packages/concierge/dist/src/index.js'))?0:1)\" || pnpm -w all //#gen @repo/design-system#build @repo/shared#build @repo/platform#build @repo/concierge#build) && vite build",
     "typecheck": "vibelang --noEmit -p .",
     "test": "vitest run",
     "test:browser": "vitest run --project browser",
@@ -56,7 +56,7 @@
     "typescript": "catalog:",
     "vibelang": "0.0.13",
     "vibelang-vite": "0.0.13",
-    "vibestack": "https://github.com/lalalune/vibestack/releases/download/v0.4.2/vibestack-0.4.2.tgz",
+    "vibestack": "https://github.com/lalalune/vibestack/releases/download/v0.4.3/vibestack-0.4.3.tgz",
     "vite": "catalog:",
     "vitest": "catalog:"
   }

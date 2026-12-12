@@ -21,11 +21,11 @@ function isTopMostVisible(document: Document, el: HTMLElement): boolean {
   const top = stack[0];
   return top === el || el.contains(top);
 }
-const homePagerHasFivePages = extract(({ document }) => {
+const homePagerInBounds = extract(({ document }) => {
   const pager = document.querySelector<HTMLElement>("[data-home-pager]");
   if (!pager || !isShown(pager)) return true;
   const pageButtons = Array.from(pager.querySelectorAll<HTMLButtonElement>("button[aria-label^='Page ']")).filter(isShown);
-  if (pageButtons.length === 5) return true;
+  if (pageButtons.length >= 3 && pageButtons.length <= 6) return true;
   if (pageButtons.length > 0) return false;
   const graceOpen = document.querySelector('section[aria-label="Grace"]');
   const graceActive = graceOpen !== null && !graceOpen.hasAttribute("inert") && graceOpen.getAttribute("aria-hidden") !== "true";
@@ -122,7 +122,7 @@ const privateSurfaceHidesGraceAndIsUnobservable = extract(({ document }) => {
   return observable !== "true" && (graceOpen === null || !isShown(graceOpen));
 });
 
-export const fiveHomePagesWhenHomeVisible = always(() => homePagerHasFivePages.current);
+export const fiveHomePagesWhenHomeVisible = always(() => homePagerInBounds.current);
 export const neverShowsLegacySosButtons = always(() => noLegacyEmergencyOrSosControls.current);
 export const stopInkReservedForStopSafeZoneOnly = always(() => stopInkExclusiveToSafeZone.current);
 export const stopPillVisibleAndUnoccludedDuringRemoteSharing = always(() => stopPillUnoccluded.current);

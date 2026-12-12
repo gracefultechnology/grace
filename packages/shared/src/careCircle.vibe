@@ -105,7 +105,6 @@ export service CareCircleService {
   setVaultMode(targetVaultMode: VaultMode, by: By<"setVaultMode">): CareCircle!Rejected
   pairCompanion(memberId: string, by: By<"pairCompanion">): CareCircle!Rejected
   setAccess(memberId: string, level: Access, by: By<"setAccess">): CareCircle!Rejected
-  setBenefitsAccess(memberId: string, on: boolean, by: By<"setBenefitsAccess">): CareCircle!Rejected
   setPhoto(memberId: string, hash: string, by: By<"setPhoto">): CareCircle!Rejected
   offerSeniorPhoto(hash: string, by: By<"offerSeniorPhoto">): CareCircle!Rejected
   answerSeniorPhoto(use: boolean, by: By<"answerSeniorPhoto">): CareCircle!Rejected
@@ -161,7 +160,6 @@ export const careCircleLive = (start?: CareCircle) =>
             try recordCareCircleReceipt(proven)
             return proven
           },
-          setBenefitsAccess: (memberId, on, by) => m.send({ type: "setBenefitsAccess", memberId, on }, by),
           setPhoto: (memberId, hash, by) => m.send({ type: "setPhoto", memberId, hash }, by),
           offerSeniorPhoto: (hash, by) => m.send({ type: "offerSeniorPhoto", hash }, by),
           answerSeniorPhoto: (use, by) => m.send({ type: "answerSeniorPhoto", use }, by),

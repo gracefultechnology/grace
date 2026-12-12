@@ -12,7 +12,6 @@ import { useMachineSelector as useBillPayMachine } from "../gen/concierge__billP
 import { useMachineSelector as useDeliveriesMachine } from "../gen/concierge__groceryAndErrands.react.ts";
 import { useMachineSelector as useServicesMachine } from "../gen/concierge__homeServices.react.ts";
 import { useMachineSelector as useRidesMachine } from "../gen/concierge__ridePlanning.react.ts";
-import { useMachineSelector as useBenefitsMachine } from "../gen/shared__benefits.react.ts";
 import { useMachineSelector as useCallingMachine } from "../gen/shared__calling.react.ts";
 import { personOf, type CareCircle } from "../gen/shared__careCircle.ts";
 import { useMachineSelector as useCareCircleMachine } from "../gen/shared__careCircle.react.ts";
@@ -21,7 +20,6 @@ import {
   resolveMemberId,
   type CompanionAboutHerState,
   type CompanionActivityLogState,
-  type CompanionBenefitsState,
   type CompanionBillState,
   type CompanionCallMediaState,
   type CompanionCalendarMeta,
@@ -39,7 +37,6 @@ type MachineStates = Omit<
   | "activityLogStore"
   | "uiMetaStore"
   | "billStore"
-  | "benefitsStore"
   | "aboutHerStore"
   | "notifPrefsStore"
   | "calendarMetaStore"
@@ -101,11 +98,6 @@ export function useBillCoSignState(): CompanionBillState {
   return useSyncExternalStore(billStore.subscribe, billStore.get, billStore.get);
 }
 
-export function useBenefitsState(): CompanionBenefitsState {
-  const { benefitsStore } = useCompanion().reading;
-  return useSyncExternalStore(benefitsStore.subscribe, benefitsStore.get, benefitsStore.get);
-}
-
 export function useAboutHerState(): CompanionAboutHerState {
   const { aboutHerStore } = useCompanion().reading;
   return useSyncExternalStore(aboutHerStore.subscribe, aboutHerStore.get, aboutHerStore.get);
@@ -162,7 +154,6 @@ export const useRidesSelector = primedSelector("rides", useRidesMachine);
 export const useDeliveriesSelector = primedSelector("deliveries", useDeliveriesMachine);
 export const useServicesSelector = primedSelector("services", useServicesMachine);
 export const useBillPaySelector = primedSelector("billPay", useBillPayMachine);
-export const useBenefitsSelector = primedSelector("benefits", useBenefitsMachine);
 
 const selectTodayName = (today: TodayDigest) => today.seniorName;
 const selectPairingName = (pairing: CompanionPairing) => pairing.firstName;

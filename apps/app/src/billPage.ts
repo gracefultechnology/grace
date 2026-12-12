@@ -1,7 +1,8 @@
-// spec/app/billCues.md, "A cue rings one target on the page now, as a ring, a labelled ring, a green check or Grace's working ring"; spec/app/prep.md, "The person's answer to the fill offer decides whether Grace may fill the task's form"
-import { personPresses, type BillTarget, type CueKind, type GraceGuide } from "../gen/app__billCues.ts"
+// spec/app/billCues.md, "A cue rings one target on the page now, as a ring, a labelled ring, a green check or Grace's working ring"; spec/app/billCues.md, "Story: Guide me on any website with the same clear rings"; spec/app/prep.md, "The person's answer to the fill offer decides whether Grace may fill the task's form"
+import { personPresses, type BillTarget, type CueKind, type GraceGuide, type SiteControlKind, type SiteElement, type SiteGuideRequest } from "../gen/app__billCues.ts"
 import type { FillBy } from "../gen/app__prep.ts"
 import type { LinkObservation } from "./nativePage.schema.ts"
+import { classifyControl, isEditableControl } from "./walkthrough.schema.ts"
 import { foldApostrophes } from "./words.ts"
 
 type PageElement = LinkObservation["result"]["elements"][number]
@@ -108,4 +109,84 @@ export function personOnlyPress(observation: LinkObservation, nodeId: string): b
   if (element === undefined) return false
   const target = targetOf(element, hasPasswordForm(elements, element), hasSubmitButton(elements))
   return target !== undefined && personPresses(target)
+}
+
+const otpOrAuthFieldWords = /\b(?:password|passcode|verification\s+code|one[- ]time\s+code|otp|security\s+code)\b/iu
+const authButtonWords = /\b(?:sign\s+in|log\s+in|sign\s+out|log\s+out|continue\s+with\s+(?:google|apple|facebook))\b/iu
+
+function siteControlKindOf(element: PageElement, hasAuthForm: boolean): SiteControlKind {
+  const words = wordsOf(element)
+  const type = typeOf(element)
+  const sens = (element.sensitive ?? "").toLowerCase()
+  if (secret(element) || sens === "one-time-code" || sens === "otp" || sens === "verification-code" ||
+      (typedField(element) && otpOrAuthFieldWords.test(words))) {
+    return "SiteSignInField"
+  }
+  const classified = classifyControl(element)
+  if (classified.consequence === "Commit") return "SiteCommitAction"
+  if (classified.consequence === "PersonOnly") {
+    if (isEditableControl(element)) return "SiteSignInField"
+    if (authButtonWords.test(words) || hasAuthForm) return "SiteAuthAction"
+    return "SiteCommitAction"
+  }
+  if (isEditableControl(element) || element.tag === "select" || element.role === "combobox") {
+    return hasAuthForm && /^(?:email|username|phone)/iu.test(words) ? "SiteSignInField" : "SiteInput"
+  }
+  if (pressable(element) || type === "checkbox" || type === "radio" || element.role === "checkbox" || element.role === "radio" || element.role === "switch" || element.role === "tab" || element.role === "menuitem") {
+    return "SiteOrdinaryAction"
+  }
+  return "SiteRead"
+}
+
+// spec/app/billCues.md, "Story: Guide me on any website with the same clear rings"
+/** @throws {never} */
+export function siteElementsOf(observation: LinkObservation): SiteElement[] {
+  const elements = observation.result.elements
+  const passwordForms = new Set(elements.filter((el) => el.disabled !== true && secret(el)).map((el) => el.form?.index))
+  return elements
+    .filter((element) => element.disabled !== true)
+    .map((element): SiteElement => {
+      const hasAuthForm = element.form != null && passwordForms.has(element.form.index)
+      return {
+        nodeId: element.id,
+        kind: siteControlKindOf(element, hasAuthForm),
+        label: wordsOf(element),
+        visible: true,
+        inViewport: element.inViewport,
+      }
+    })
+}
+
+/** @throws {never} */
+export function siteGuideRequest(
+  observation: LinkObservation,
+  guide: { readonly target: string; readonly emphasis: "point" | "instruction" | "confirm"; readonly title: string; readonly detail?: string } | undefined,
+): SiteGuideRequest {
+  if (guide === undefined) return { tag: "NoSiteGuide" }
+  const normalized = guide.target.trim().replace(/^\[(.+)\]$/u, "$1")
+  if (normalized === "") return { tag: "NoSiteGuide" }
+  const lowerTarget = normalized.toLowerCase()
+  const matched =
+    observation.result.elements.find((item) => item.disabled !== true && item.id === normalized) ??
+    observation.result.elements.find((item) => item.disabled !== true && wordsOf(item).toLowerCase() === lowerTarget)
+  if (matched === undefined) return { tag: "NoSiteGuide" }
+  return {
+    tag: "PointSiteNode",
+    nodeId: matched.id,
+    asked: kinds[guide.emphasis],
+    words: fewWords(guide.title),
+  }
+}
+
+/** @throws {never} */
+export function hasObservedLoginForm(observation: LinkObservation | undefined): boolean {
+  if (observation === undefined) return false
+  if (observation.result.structuredRegions?.forms?.some((form) => form.hasPassword === true || form.hasOtp === true)) {
+    return true
+  }
+  return observation.result.elements.some((el) =>
+    el.disabled !== true &&
+    (secret(el) || el.sensitive === "one-time-code" || el.sensitive === "otp" ||
+      (typedField(el) && otpOrAuthFieldWords.test(wordsOf(el)))),
+  )
 }

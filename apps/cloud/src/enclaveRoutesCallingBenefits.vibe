@@ -1,25 +1,15 @@
-// spec/shared/calling.md, "Story: Call someone from the tablet"; spec/shared/calling.md, "Story: Answer a call"; spec/shared/calling.md, "Story: Help on the screen during a call"; spec/shared/benefits.md, "Story: Find help I may qualify for"; spec/shared/benefits.md, "Story: Apply only with my own tap"; spec/shared/benefits.md, "Story: Let my caregiver help with benefits"; spec/companion/index.md, "Story: Join Margaret's circle"
+// spec/shared/calling.md, "Story: Call someone from the tablet"; spec/shared/calling.md, "Story: Answer a call"; spec/shared/calling.md, "Story: Help on the screen during a call"; spec/companion/index.md, "Story: Join Margaret's circle"
 import {
   type ActorRole,
-  BenefitsNotAnEvent,
-  BenefitsRejected,
-  BenefitsService,
   CallingNotAnEvent,
   CallingRejected,
   CallingService,
-  benefitsGlance,
-  benefitsLive,
   callable,
   callingGlance,
   callingLive,
-  hasPermission,
-  mayViewBenefits,
-  nextBenefitsQuestion,
   personOf,
 } from "@repo/shared"
 import {
-  benefitsEnclaveSender,
-  benefitsSender,
   callServerSender,
   callTabletSender,
   callingSender,
@@ -37,14 +27,12 @@ import {
   forbiddenActorDeny,
   hasTrustedSystemActor,
   resolveAuditActor,
-  resolveBenefitsActor,
   withReadOnlyHousehold,
 } from "./enclaveRoutesShared.vibe"
 import {
   type CompanionSyncArea,
   type EnclaveDbClient,
   type EnclaveEnv,
-  decodeBenefitsBody,
   decodeCallingBody,
   decodeCompanionPairingBody,
   decodeCompanionPushTokenBody,
@@ -52,14 +40,12 @@ import {
 } from "./enclaveSchemas.ts"
 import {
   appendPersistedAudit,
-  loadBenefitsState,
   loadCallingState,
   loadCareCircleState,
   loadCompanionSync,
   loadPushTokens,
   lookupCareCircleInviteByTokenHash,
   lookupInviteByTokenHash,
-  persistBenefitsState,
   persistCallingState,
   persistCompanionSync,
   upsertPushToken,
@@ -385,114 +371,6 @@ export effect function handleCallingPost(
     ...committed.payload,
     ...(livekit === undefined ? {} : { livekit }),
     ...(pushDispatched === undefined ? {} : { pushDispatched }),
-  })
-}
-
-export effect function handleBenefitsGet(db: EnclaveDbClient, account: string) {
-  return try withReadOnlyHousehold(db, account, (caller, tx) => effect {
-    const actor = resolveBenefitsActor(caller.actorRole)
-    const circle = try loadCareCircleState(tx, caller.householdId)
-    const state = try loadBenefitsState(tx, caller.householdId)
-    const allowed =
-      actor !== undefined &&
-      hasPermission(circle, caller.memberId, "ManageBenefits") &&
-      (actor !== "EditorInCompanion" || state.editorAccess || personOf(circle, caller.memberId).benefitsAccess) &&
-      (actor === "EditorInCompanion" || mayViewBenefits(state, actor))
-    if (!allowed) {
-      return try auditedDeny(tx, caller.householdId, "Phi", "benefits.read.role_denied", "AuditEnclaveService", 403, {
-        error: "benefits_access_denied",
-      })
-    }
-    const activeCases = state.cases.filter((item) => item.phase !== "Withdrawn").length
-    return enclaveJson(200, {
-      connected: true,
-      activeCases,
-      householdId: caller.householdId,
-      glance: benefitsGlance(state),
-      nextQuestion: nextBenefitsQuestion(state.facts, state.alreadyHas, state.catalog, state.today),
-      state,
-    })
-  })
-}
-
-export effect function handleBenefitsPost(request: Request, db: EnclaveDbClient, account: string) {
-  const body = try decodeBodyWith(request, decodeBenefitsBody)
-  return try withHouseholdTransaction(db, account, (caller, tx) => effect {
-    const actor = benefitsSender(caller)
-    const circle = try loadCareCircleState(tx, caller.householdId)
-    const canManage = hasPermission(circle, caller.memberId, "ManageBenefits")
-    const isAdmin = caller.actorRole === "SeniorOwner" || caller.actorRole === "PrimaryCaregiver"
-    const enclaveOnlyAction =
-      body.action === "proposeFact" ||
-      body.action === "observeDay" ||
-      body.action === "feeAsked" ||
-      body.action === "recordEvidence" ||
-      body.action === "syncEditorAccess" ||
-      body.action === "loadCatalog"
-    if (actor === undefined || !canManage || (enclaveOnlyAction && !isAdmin)) {
-      return try auditedDeny(tx, caller.householdId, "Phi", `benefits.${body.action}.role_denied`, "AuditEnclaveService", 403, {
-        error: "benefits_access_denied",
-        action: body.action,
-      })
-    }
-    const current = try loadBenefitsState(tx, caller.householdId)
-    const circleEditorAccess = caller.actorRole === "CaregiverEditor" ? personOf(circle, caller.memberId).benefitsAccess : current.editorAccess
-    provide benefitsLive(current) {
-      const benefits = try BenefitsService
-      return effect {
-        if (caller.actorRole === "CaregiverEditor" && circleEditorAccess !== current.editorAccess) {
-          try benefits.syncEditorAccess(circleEditorAccess, benefitsEnclaveSender)
-        }
-        const next = match (body) {
-          when { action: "setFact", let key, let value }: try benefits.setFact(key, value, actor);
-          when { action: "proposeFact", let key, let value, let doc }: try benefits.proposeFact(key, value, doc, benefitsEnclaveSender);
-          when { action: "confirmFact", let key }: try benefits.confirmFact(key, actor);
-          when { action: "observeDay", let day }: try benefits.observeDay(day, benefitsEnclaveSender);
-          when { action: "sayNotForMe", let programId }: try benefits.sayNotForMe(programId, actor);
-          when { action: "prepareCase", let caseId, let programId }: try benefits.prepareCase(caseId, programId, actor);
-          when { action: "openAgencySite", let caseId }: try benefits.openAgencySite(caseId, actor);
-          when { action: "recordTap", let caseId }: try benefits.recordTap(caseId, actor);
-          when { action: "feeAsked", let caseId }: try benefits.feeAsked(caseId, benefitsEnclaveSender);
-          when { action: "revisePacket", let caseId }: try benefits.revisePacket(caseId, actor);
-          when { action: "recordEvidence", let caseId, let evidence }: try benefits.recordEvidence(caseId, evidence, benefitsEnclaveSender);
-          when { action: "confirmLetter", let caseId, let says, let date }: try benefits.confirmLetter(caseId, says, date, actor);
-          when { action: "answerMoreAsked", let caseId }: try benefits.answerMoreAsked(caseId, actor);
-          when { action: "withdrawCase", let caseId }: try benefits.withdrawCase(caseId, actor);
-          when { action: "syncEditorAccess", let on }: try benefits.syncEditorAccess(on, benefitsEnclaveSender);
-          when { action: "markAlreadyHas", let programId }: try benefits.markAlreadyHas(programId, actor);
-          when { action: "loadCatalog", let cat }: try benefits.receive({ type: "loadCatalog", cat }, benefitsEnclaveSender);
-        }
-        try persistBenefitsState(tx, caller.householdId, next)
-        const audit = try appendPersistedAudit(tx, caller.householdId, {
-          category: "Phi",
-          resultKind: "AllowAudit",
-          actionCode: `benefits.${body.action}`,
-          by: resolveAuditActor(caller.actorRole) ?? "AuditEnclaveService",
-        })
-        const activeCases = next.cases.filter((item) => item.phase !== "Withdrawn").length
-        return enclaveJson(200, {
-          connected: true,
-          activeCases,
-          householdId: caller.householdId,
-          action: body.action,
-          glance: benefitsGlance(next),
-          nextQuestion: nextBenefitsQuestion(next.facts, next.alreadyHas, next.catalog, next.today),
-          state: next,
-          auditSeq: audit.record.seq,
-        })
-      } catch effect (err) => {
-        if (err instanceof BenefitsNotAnEvent) {
-          throw new InvalidRequestBody({ detail: "invalid_benefits_event" })
-        }
-        if (err instanceof BenefitsRejected) {
-          return try auditedDeny(tx, caller.householdId, "Phi", `benefits.${body.action}.rejected`, "AuditEnclaveService", 403, {
-            error: "benefits_rejected",
-            action: body.action,
-          })
-        }
-        throw err
-      }
-    }
   })
 }
 

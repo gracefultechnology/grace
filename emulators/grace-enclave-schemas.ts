@@ -133,7 +133,6 @@ export const CareCircleBodySchema = Schema.Union([
   bare("seniorVeto"),
   act("pairCompanion", { memberId: NonBlankText }),
   act("setAccess", { memberId: NonBlankText, level: AccessLevelSchema }),
-  act("setBenefitsAccess", { memberId: NonBlankText, on: Schema.Boolean }),
   act("setPhoto", { memberId: NonBlankText, hash: NonBlankText }),
   act("offerSeniorPhoto", { hash: NonBlankText }),
   act("answerSeniorPhoto", { use: Schema.Boolean }),
@@ -309,58 +308,6 @@ export const CallingBodySchema = Schema.Union([
   act("tickRing", { elapsedSec: PositiveInt }),
   bare("confirmMissedPush"),
   Schema.Struct({ event: Schema.Struct({ type: NonBlankText }) }),
-]);
-
-const BenefitsFieldKeySchema = Schema.Literals([
-  "Residence",
-  "BirthDay",
-  "HouseholdSize",
-  "MonthlyIncome",
-  "CountableAssets",
-  "MedicareA",
-  "MedicareB",
-  "MedicareD",
-  "Medicaid",
-  "DisabilityBenefit",
-  "DailyHelp",
-  "CitizenOrQualified",
-  "Homeowner",
-  "PaysHeating",
-  "Veteran",
-]);
-
-const tagged = <const T extends string, const F extends Schema.Struct.Fields>(tag: T, fields: F) =>
-  Schema.Struct({ tag: Schema.Literal(tag), ...fields });
-
-const BenefitsFactValueSchema = Schema.Union([
-  tagged("Amount", { lo: NonNegativeInt, hi: NonNegativeInt }),
-  tagged("YesNo", { yes: Schema.Boolean }),
-  tagged("OnDay", { day: Schema.Int }),
-  tagged("Count", { n: PositiveInt }),
-  tagged("Place", { stateCode: NonBlankText, countyFips: Schema.String }),
-]);
-
-const BenefitsEvidenceSchema = Schema.Literals(["NoEvidence", "ConfirmationPage", "AgencyEmail", "LetterConfirmed"]);
-const BenefitsLetterSaysSchema = Schema.Literals(["SaysApproved", "SaysDenied", "AsksForMore"]);
-
-export const BenefitsBodySchema = Schema.Union([
-  act("setFact", { key: BenefitsFieldKeySchema, value: BenefitsFactValueSchema }),
-  act("proposeFact", { key: BenefitsFieldKeySchema, value: BenefitsFactValueSchema, doc: NonBlankText }),
-  act("confirmFact", { key: BenefitsFieldKeySchema }),
-  act("observeDay", { day: PositiveInt }),
-  act("sayNotForMe", { programId: NonBlankText }),
-  act("prepareCase", { caseId: NonBlankText, programId: NonBlankText }),
-  act("openAgencySite", { caseId: NonBlankText }),
-  act("recordTap", { caseId: NonBlankText }),
-  act("feeAsked", { caseId: NonBlankText }),
-  act("revisePacket", { caseId: NonBlankText }),
-  act("recordEvidence", { caseId: NonBlankText, evidence: BenefitsEvidenceSchema }),
-  act("confirmLetter", { caseId: NonBlankText, says: BenefitsLetterSaysSchema, date: NonNegativeInt }),
-  act("answerMoreAsked", { caseId: NonBlankText }),
-  act("withdrawCase", { caseId: NonBlankText }),
-  act("syncEditorAccess", { on: Schema.Boolean }),
-  act("markAlreadyHas", { programId: NonBlankText }),
-  act("loadCatalog", { cat: Schema.Unknown }),
 ]);
 
 const RideProviderSchema = Schema.Literals(["UberHealth", "LyftConcierge"]);
@@ -676,7 +623,6 @@ export const decodeVaultRecoveryBody = Schema.decodeUnknownOption(VaultRecoveryB
 export const decodeConciergeTaskBody = Schema.decodeUnknownOption(ConciergeTaskBodySchema);
 export const decodeConciergeVoiceBody = Schema.decodeUnknownOption(ConciergeVoiceBodySchema);
 export const decodeCallingBody = Schema.decodeUnknownOption(CallingBodySchema);
-export const decodeBenefitsBody = Schema.decodeUnknownOption(BenefitsBodySchema);
 export const decodeConciergeRidesBody = Schema.decodeUnknownOption(ConciergeRidesBodySchema);
 export const decodeConciergeGroceryBody = Schema.decodeUnknownOption(ConciergeGroceryBodySchema);
 export const decodeConciergeMedicationsBody = Schema.decodeUnknownOption(ConciergeMedicationsBodySchema);
@@ -700,7 +646,6 @@ const FORBIDDEN_SYSTEM_ACTORS: ReadonlySet<string> = new Set([
   "ProviderObserver",
   "CarrierSystem",
   "CallServer",
-  "BenefitsEnclave",
 ]);
 
 const FORBIDDEN_ACTOR_KEYS: ReadonlySet<string> = new Set(["by", "requestActor", "shredActor"]);

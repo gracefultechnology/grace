@@ -14,7 +14,6 @@ import {
   type CompanionTab,
 } from "../gen/companion.effect.vibe"
 import {
-  applicationSheetOf,
   billSheetOf,
   hireSheetOf,
   orderSheetOf,
@@ -30,7 +29,6 @@ import { Schemas as NotificationSchemas } from "../gen/companion__notifications.
 import { testSender } from "../src/actors.auth.vibe"
 import {
   ActivityLogStore,
-  BenefitsMachine,
   BillCoSignStore,
   BillPayMachine,
   CallingMachine,
@@ -144,14 +142,6 @@ function mockEnclavePayload(method: string, url: string): unknown {
   }
   if (url.endsWith("/companion/calendar")) {
     return { householdId: "household-1", area: "calendar", revision: 1, data: {} }
-  }
-  if (url.endsWith("/benefits")) {
-    return {
-      householdId: "household-1",
-      glance: "BenefitsReady",
-      nextQuestion: { prompt: "Does Margaret pay heating bills?" },
-      state: { cases: [{ caseId: "case-1", programId: "liheap", phase: "Preparing" }], catalog: [] },
-    }
   }
   if (url.endsWith("/calling")) {
     return {
@@ -545,8 +535,6 @@ it.effect(
           refusal(unconfigured.changeCarePlan("Collaborative")),
           refusal(unconfigured.fetchCircle()),
           refusal(unconfigured.fetchDigest()),
-          refusal(unconfigured.fetchBenefits()),
-          refusal(unconfigured.syncBenefits({ action: "openAgencySite", caseId: "case-1" })),
           refusal(unconfigured.lookupInvite("JOIN42")),
           refusal(unconfigured.syncRide({ action: "bookRide", id: "ride-1" })),
           refusal(unconfigured.syncDelivery({ action: "approveGroceryCart", id: "order-1", rev: 1 })),
@@ -698,14 +686,14 @@ it.effect(
           assert.strictEqual(callsHerFor(circleAfter, "primary"), "Mom")
           assert.strictEqual(personOf(circleAfter, "primary").photo.tag, "PhotoRef")
           assert.strictEqual(todayHydrated.seniorName, "Margaret")
-          assert.strictEqual(uiHydrated.benefitsConnected, true)
+          assert.strictEqual(uiHydrated.serviceHomeAddress, "")
           assert.strictEqual(afterRemoveSession.kind, "NotConnected")
           assert.strictEqual(afterRemovePairing.stage, "Unpaired")
           assert.strictEqual(afterRemoveToday.seniorName, "")
           assert.strictEqual(afterRemoveCal.phase, "NoEvent")
           assert.deepStrictEqual(afterRemoveMedia.items, [])
           assert.strictEqual(afterRemoveActivity.records, undefined)
-          assert.strictEqual(afterRemoveUi.benefitsConnected, false)
+          assert.strictEqual(afterRemoveUi.serviceHomeAddress, "")
           assert.strictEqual(rePairedSession.kind, "Connected")
           assert.strictEqual(afterNudge.photoNudgeCount, 1)
           assert.strictEqual(revokedSession.kind, "NotConnected")
@@ -782,7 +770,7 @@ it.effect(
 )
 
 it.effect(
-  `ServicesHub co-signs rides, deliveries, home services, BillPayMachine, BenefitsMachine applications, declines, cancels, and visit completion (spec/companion/servicesHub.md, "Story: OK what Margaret asked for from my phone, and see only what really happened"; spec/companion/servicesHub.md, "Story: See Margaret's services and my spending limits on My page"; spec/companion/sharedCalendar.md, "Story: See how Margaret gets to an appointment")`,
+  `ServicesHub co-signs rides, deliveries, home services, BillPayMachine, declines, cancels, and visit completion (spec/companion/servicesHub.md, "Story: OK what Margaret asked for from my phone, and see only what really happened"; spec/companion/servicesHub.md, "Story: See Margaret's services and my spending limits on My page"; spec/companion/sharedCalendar.md, "Story: See how Margaret gets to an appointment")`,
   () =>
     effect {
       const fixture = enclaveFixture()
@@ -792,7 +780,6 @@ it.effect(
         const deliveries = try DeliveriesMachine
         const services = try ServicesMachine
         const billPay = try BillPayMachine
-        const benefits = try BenefitsMachine
         const billStore = (try BillCoSignStore).store
         const cal = try SharedCalendarMachine
 
@@ -930,16 +917,6 @@ it.effect(
         })
         try shell.approveBill("bill-staged-1")
 
-        try benefits.send({ type: "setFact", key: "HouseholdSize", value: { tag: "Count", n: 1 } }, testSender("PrimaryInCompanion"))
-        try benefits.send({ type: "setFact", key: "MedicareA", value: { tag: "YesNo", yes: true } }, testSender("PrimaryInCompanion"))
-        try benefits.send({ type: "setFact", key: "MonthlyIncome", value: { tag: "Amount", lo: 120000, hi: 120000 } }, testSender("PrimaryInCompanion"))
-        try benefits.send({ type: "prepareCase", caseId: "case-eh", programId: "extraHelp" }, testSender("PrimaryInCompanion"))
-        const appBefore = applicationSheetOf((try benefits.get()).cases[0]!)
-        try shell.approveApplication("case-eh")
-        const appAfter = applicationSheetOf((try benefits.get()).cases[0]!)
-        try shell.declineApplication("case-eh")
-        const appWithdrawn = (try benefits.get()).cases[0]!.phase
-
         const limits = spendingLimits(try rides.get(), try deliveries.get(), try services.get())
 
         try Effect.try(() => {
@@ -959,9 +936,6 @@ it.effect(
           assert.strictEqual(jobCompleted.phase, "Done")
           assert.strictEqual(billNeeds, "NeedsYourOk")
           assert.strictEqual(billAfter, "WaitingForHerTap")
-          assert.strictEqual(appBefore, "NeedsYourOk")
-          assert.strictEqual(appAfter, "WaitingForHerTap")
-          assert.strictEqual(appWithdrawn, "Withdrawn")
           assert.strictEqual(billStore.get().bills[0]?.status, "Approved")
           assert.strictEqual(billStore.get().billLimitCents, 20000)
           assert.strictEqual(limits.ridesCents, 4000)
@@ -1157,8 +1131,8 @@ it.effect(
             assert.strictEqual(sharedItem?.importedToShared, true)
             assert.strictEqual(outOnlyImported, false)
             assert.strictEqual(invalidGrantsFailed, true)
-            assert.strictEqual(COMPANION_ENCLAVE_ENDPOINTS.length, 31)
-            assert.strictEqual(declaredRoutes.size, 59)
+            assert.strictEqual(COMPANION_ENCLAVE_ENDPOINTS.length, 29)
+            assert.strictEqual(declaredRoutes.size, 57)
             assert.deepStrictEqual(missingRoutes, [])
           })
         }
@@ -1323,8 +1297,6 @@ it.effect(
               revision: 1,
               data: { seniorName: "Margaret", online: true, batteryPct: 90, id: "m-1", tabletReported: false },
             }
-          } else if (url.pathname.endsWith("/benefits")) {
-            responsePayload = { householdId: "hh-1", glance: "Ready", nextQuestion: "", state: { cases: [], catalog: [] } }
           } else if (url.pathname.endsWith("/calling")) {
             responsePayload = {
               householdId: "hh-1",

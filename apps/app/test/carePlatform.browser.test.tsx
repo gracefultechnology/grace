@@ -94,33 +94,36 @@ it('Reach all five Home pages and real surfaces while keeping the left rail clea
   await act(() => userEvent.click(next));
   await expect.element(page.getByRole("button", { name: "Page 3", exact: true })).toHaveAttribute("aria-current", "true");
   await expect.element(page.getByRole("button", { name: /^Photos\b/ })).toBeVisible();
-  await expect.element(page.getByRole("button", { name: /^Music\b/ })).toBeVisible();
-  await expect.element(page.getByRole("button", { name: /^Videos\b/ })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: /^YouTube\b/ })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: /^Spotify\b/ })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: /^Instacart\b/ })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: /^Uber\b/ })).toBeVisible();
 
   await act(() => userEvent.click(next));
   await expect.element(page.getByRole("button", { name: "Page 4", exact: true })).toHaveAttribute("aria-current", "true");
+  await expect.element(page.getByRole("button", { name: /^TaskRabbit\b/ })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: /^Facebook\b/ })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: /^Instagram\b/ })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: /^Wikipedia\b/ })).toBeVisible();
   await expect.element(page.getByRole("button", { name: /^Documents\b/ })).toBeVisible();
-  await expect.element(page.getByRole("button", { name: /^Benefits\b/ })).toBeVisible();
-  await expect.element(page.getByRole("button", { name: /^Rides\b/ })).toBeVisible();
+  expect(page.getByRole("button", { name: /^Benefits\b/ }).query()).toBeNull();
   expect(page.getByRole("button", { name: /Emergency|SOS/i }).query()).toBeNull();
 
   await act(() => userEvent.click(next));
   await expect.element(page.getByRole("button", { name: "Page 5", exact: true })).toHaveAttribute("aria-current", "true");
-  await expect.element(page.getByRole("button", { name: /^Delivery\b/ })).toBeVisible();
-  await expect.element(page.getByRole("button", { name: /^Services\b/ })).toBeVisible();
   await expect.element(page.getByRole("button", { name: /^Passwords\b/ })).toBeVisible();
 
-  await act(() => userEvent.click(page.getByRole("button", { name: "Page 3", exact: true })));
-  await act(() => userEvent.click(page.getByRole("button", { name: /^Music\b/ })));
-  await expect.element(page.getByRole("region", { name: "Music", exact: true })).toBeVisible();
+  await act(() => userEvent.click(page.getByRole("button", { name: "Page 4", exact: true })));
+  await act(() => userEvent.click(page.getByRole("button", { name: /^Documents\b/ })));
+  await expect.element(page.getByRole("region", { name: "Documents", exact: true })).toBeVisible();
   await expect.element(rail.getByRole("button", { name: "Home", exact: true })).not.toHaveAttribute("aria-current", "true");
   await act(() => userEvent.click(rail.getByRole("button", { name: "Volume", exact: true })));
   await expect.element(page.getByRole("button", { name: "Quieter", exact: true })).toBeVisible();
   expect(await pressHardwareBack()).toBe(true);
   await expect.element(page.getByRole("button", { name: "Quieter", exact: true })).not.toBeInTheDocument();
-  await expect.element(page.getByRole("region", { name: "Music", exact: true })).toBeVisible();
+  await expect.element(page.getByRole("region", { name: "Documents", exact: true })).toBeVisible();
   await act(() => userEvent.click(rail.getByRole("button", { name: "Home", exact: true })));
-  await expect.element(page.getByRole("region", { name: "Music", exact: true })).not.toBeInTheDocument();
+  await expect.element(page.getByRole("region", { name: "Documents", exact: true })).not.toBeInTheDocument();
 
   await act(() => userEvent.click(page.getByRole("button", { name: "Page 2", exact: true })));
   await act(() => userEvent.click(page.getByRole("button", { name: /^Reminders\b/ })));
@@ -253,8 +256,8 @@ it('Remote approval overlay, hardware-back, WakePort stop, and no invented quote
   await expect.poll(async () => (await runtime.runPromise(Effect.flatMap(CarePlatform, (care) => care.snapshot()))).remote.sharePhase).toBe("NotSharing");
 
   await act(() => runtime.runPromise(Effect.flatMap(Workspaces, (machine) =>
-    machine.send({ type: "visit", destination: "Services" }, sentBy("Person")))));
-  await expect.element(page.getByRole("region", { name: "Services", exact: true })).toBeVisible();
+    machine.send({ type: "visit", destination: "Documents" }, sentBy("Person")))));
+  await expect.element(page.getByRole("region", { name: "Documents", exact: true })).toBeVisible();
 });
 
 it('Agent refuses consent care actions while ReplyControls tap executes (spec/shared/calling.md, "Story: Help on the screen during a call")', async () => {

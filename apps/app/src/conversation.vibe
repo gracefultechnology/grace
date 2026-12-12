@@ -36,7 +36,7 @@ import { statementRead } from "./statement.vibe"
 import { Walkthrough } from "./walkthrough.vibe"
 import { PageCues } from "./pageCues.vibe"
 import { fillAnswerOf, targetNames } from "./billPage.ts"
-import { pageStartsTurn } from "../gen/app__billCues.ts"
+import { pageStartsTurn, universalPageStartsTurn } from "../gen/app__billCues.ts"
 import { withInferenceBearer } from "./inference.egress.vibe"
 import { sentBy } from "./actors.auth.vibe"
 import { tabletShows } from "./agentTurn.ts"
@@ -771,7 +771,7 @@ effect function followOpenedWebsites(
   })
 }
 
-// spec/app/billCues.md, "Grace says the next step when the person's tap opens a new page"
+// spec/app/billCues.md, "Grace says the next step when the person's tap opens a new page"; spec/app/billCues.md, "Story: Guide me on any website with the same clear rings"
 effect function followBillPages(
   link: CloudLink | "browser" | undefined,
   walkthrough: Option.Option<Walkthrough.Shape>,
@@ -786,16 +786,23 @@ effect function followBillPages(
     const tab = activeTab(w.browser)
     const load = w.device.surface === "Browser" && tab.load === "Loaded" ? `${tab.id}:${tab.loadVersion}` : ""
     const c = w.assistant.conversation
-    if (load !== "" && load !== (try Ref.getAndSet(seen, load)) && w.assistant.activity !== "NoTask" && (try guide.billTask()))
+    const isBill = try guide.billTask()
+    const active = isBill
+      ? w.assistant.activity !== "NoTask"
+      : w.assistant.activity !== "NoTask" && w.assistant.activity !== "Paused" && w.execution.phase !== "Paused" && (try guide.walkthroughTask())
+    if (load !== "" && load !== (try Ref.getAndSet(seen, load)) && active)
       try Ref.set(waiting, { load, generation: c.generation })
     const pending = try Ref.get(waiting)
     if (pending === undefined) return
-    const moment = {
-      billUnderWay: w.assistant.activity !== "NoTask" && (try guide.billTask()), newPage: pending.load === load,
-      chatOpen: w.assistant.presentation !== "Closed", graceQuiet: (c.turn === "Ready" && !c.voice) || c.turn === "Listening", sheSpokeSince: c.generation !== pending.generation,
-    }
-    if (!moment.billUnderWay || !moment.newPage || !moment.chatOpen || moment.sheSpokeSince) return try Ref.set(waiting, undefined)
-    if (!(try Effect.orDie(Effect.try(() => pageStartsTurn(moment))))) return
+    const chatOpen = w.assistant.presentation !== "Closed"
+    const graceQuiet = (c.turn === "Ready" && !c.voice) || c.turn === "Listening"
+    const sheSpokeSince = c.generation !== pending.generation
+    const newPage = pending.load === load
+    if (!active || !newPage || !chatOpen || sheSpokeSince) return try Ref.set(waiting, undefined)
+    const shouldStart = isBill
+      ? try Effect.orDie(Effect.try(() => pageStartsTurn({ billUnderWay: true, newPage, chatOpen, graceQuiet, sheSpokeSince })))
+      : try Effect.orDie(Effect.try(() => universalPageStartsTurn({ guideActive: true, newPage, chatOpen, graceQuiet, sheSpokeSince })))
+    if (!shouldStart) return
     try Ref.set(waiting, undefined)
     try onMoved()
   })
@@ -809,7 +816,12 @@ effect function unappliedAfterReplyCue(
 ): Last["notDone"]!! {
   const pointed = resolvedActions.find((action) => action.kind === "guide")
   const cue = Option.isSome(cues) ? try cues.value.afterReply(text, pointed) : undefined
-  const ringed = cue?.tag === "ShowCue" && pointed !== undefined && targetNames[cue.target] === pointed.target.trim().toLowerCase()
+  const pointedTarget = pointed?.target.trim().replace(/^\[(.+)\]$/u, "$1").toLowerCase()
+  const ringed = pointed !== undefined && (
+    (cue?.tag === "ShowCue" && targetNames[cue.target] === pointedTarget) ||
+    cue?.tag === "ShowSiteCue" ||
+    cue?.tag === "ScrollToSiteNode"
+  )
   return applied.filter((a) => a.outcome !== "Applied" && !(a.action.kind === "guide" && (a.outcome === "NotHerTurn" || (ringed && a.action === pointed))))
 }
 

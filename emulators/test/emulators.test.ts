@@ -2280,7 +2280,7 @@ describe("develop-next Phase 2 external service and Grace Cloud Enclave emulator
     expect(emergencyGone.status).toBe(404);
   });
 
-  test("Grace Enclave enforces exact Circle, Calling+LiveKit, Benefits, Documents, Vault, and Companion contracts", async () => {
+  test("Grace Enclave enforces exact Circle, Calling+LiveKit, Documents, Vault, and Companion contracts", async () => {
     const session = await issueEnclaveSession();
     const seniorHeaders = { authorization: `Bearer ${session.token}`, "content-type": "application/json" };
     const caregiverHeaders = { ...seniorHeaders, "x-grace-actor-role": "PrimaryCaregiver" };
@@ -2428,19 +2428,6 @@ describe("develop-next Phase 2 external service and Grace Cloud Enclave emulator
       body: JSON.stringify({ action: "checkTrustedPros", jobId: "emu-job-1" }),
     });
     expect(seniorForbiddenCheck.status).toBe(403);
-
-    const benefitsRes = (await (
-      await fetch(`${base}/api/product/enclave/benefits`, {
-        method: "POST",
-        headers: seniorHeaders,
-        body: JSON.stringify({ action: "prepareCase", caseId: "case-1", programId: "liheap" }),
-      })
-    ).json()) as { readonly connected: boolean; readonly activeCases: number; readonly householdId: string; readonly glance: { readonly caseCount: number }; readonly nextQuestion: null; readonly state: Record<string, unknown> };
-    expect(benefitsRes.connected).toBe(true);
-    expect(benefitsRes.activeCases).toBe(1);
-    expect(benefitsRes.householdId).toBe(session.accountId);
-    expect(benefitsRes.glance.caseCount).toBe(1);
-    expect(benefitsRes.nextQuestion).toBeNull();
 
     const docIngest = await fetch(`${base}/api/product/enclave/documents`, {
       method: "POST",

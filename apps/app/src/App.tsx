@@ -2,7 +2,7 @@
 // spec/app/wake.md, "Settings and the sleep screen say when wake detection is unavailable"
 // spec/app/shell.md, "Offline, Ask Grace opens a note instead of Grace"
 // spec/app/shell.md, "Story: Reach everyday tasks from Home"; spec/app/mailboxes.md, "Story: See all my email in one place"; spec/app/calendars.md, "Home and the sleep screen show the next saved appointments"; spec/app/workspace.md, "Home, native controls and Close have explicit interruption semantics"; spec/app/deviceKeys.md, "Story: Step back inside Grace before leaving"
-import { AppWindow, AskGraceButton, Avatar, besideRail, Button, CaptionStrip, type CaptionStripProps, cn, Dialog, DialogContent, DialogTitle, GraceCursor, HomeScreen, type HomeScreenProps, ListRow, type MailPhoto, PortalContainerProvider, Rail, RailButton, RailCallTile, RailPopover, SleepScreen, Slider, Spinner, StopSafeZonePill, TextScale, WifiSignal, WifiSlash, WorkingLabel } from "@repo/ui";
+import { AppWindow, AskGraceButton, Avatar, besideRail, Button, CaptionStrip, type CaptionStripProps, cn, Dialog, DialogContent, DialogTitle, GraceCursor, HomeScreen, type HomeScreenProps, type HomeShortcutItem, ListRow, type MailPhoto, PortalContainerProvider, Rail, RailButton, RailCallTile, RailPopover, SleepScreen, Slider, Spinner, StopSafeZonePill, TextScale, WifiSignal, WifiSlash, WorkingLabel } from "@repo/ui";
 import { Effect } from "effect";
 import { CalendarDays, Check, House, Lock, Mail, Settings as Gear, Volume2, VolumeX } from "lucide-react";
 import { lazy, type ReactNode, Suspense, use, useCallback, useMemo, useRef, useState, useSyncExternalStore } from "react";
@@ -29,15 +29,9 @@ import { Grace } from "./Grace.tsx";
 import { ActiveHazardSheet } from "./HazardSheet.tsx";
 import {
   activeCallNameOf,
-  buildBenefitsCard,
-  buildDeliveryCard,
   buildDocumentsCard,
-  buildMusicCard,
   buildRemindersCard,
-  buildRidesCard,
-  buildServicesCard,
   buildVideoCallingCard,
-  buildVideosCard,
   greetingNameOf,
 } from "./homeCards.ts";
 import { ManagedRead } from "./ManagedRead.tsx";
@@ -49,14 +43,13 @@ import { useAddEmail, useSettingsNeedsYou } from "./needs.ts";
 import { Notices } from "./Notices.tsx";
 import { OverPage, PageBackdrop, PageMeasurer } from "./PageLayer.tsx";
 import { PasswordsApp } from "./PasswordsApp.tsx";
-import { RideHereSheet } from "./RideHereSheet.tsx";
 import { Settings } from "./Settings.tsx";
 import { SetupOverlay } from "./SetupOverlay.tsx";
 import { SetupOnboarding } from "./setupOnboarding.vibe";
 import { signalBars } from "./wifi.vibe";
 import { wifiPlugin } from "./surfacePlugin.ts";
 import { IncomingCallOverlay } from "./VideoCalling.tsx";
-import { homePhotosHint, homePhotosStatus, internetStatusShown, passwordsCard, type HomePage, type SavedPasswords } from "../gen/app__shell.ts";
+import { homePageIndex, homePhotosHint, homePhotosStatus, internetStatusShown, passwordsCard, type HomePage, type SavedPasswords } from "../gen/app__shell.ts";
 import {
   NoticeLayerContext,
   RuntimeContext,
@@ -84,6 +77,7 @@ import {
   useCarePlatformActions,
   useCarePlatformSelector,
   useFilesHome,
+  useHomeShortcuts,
   useKeyboardHeight,
   useMailContent,
   useManagedHomeCardsSnapshot,
@@ -107,12 +101,6 @@ import { site } from "./origin.ts";
 
 const LazyVideoCalling = lazy(() => import("./VideoCalling.tsx").then((module) => ({ default: module.VideoCalling })));
 const LazyReminders = lazy(() => import("./Reminders.tsx").then((module) => ({ default: module.Reminders })));
-const LazyMusic = lazy(() => import("./Music.tsx").then((module) => ({ default: module.Music })));
-const LazyVideos = lazy(() => import("./Videos.tsx").then((module) => ({ default: module.Videos })));
-const LazyBenefits = lazy(() => import("./Benefits.tsx").then((module) => ({ default: module.Benefits })));
-const LazyRides = lazy(() => import("./Rides.tsx").then((module) => ({ default: module.Rides })));
-const LazyDelivery = lazy(() => import("./Delivery.tsx").then((module) => ({ default: module.Delivery })));
-const LazyServices = lazy(() => import("./Services.tsx").then((module) => ({ default: module.Services })));
 
 // spec/app/deviceKeys.md, "Each Back action is one event its guard allows"
 const websiteBackEvents: Record<"CancelClearData" | "DismissWebsiteRequest", (r: WebsiteRequests) => WebsiteEvent> = {
@@ -157,12 +145,6 @@ const visitVideoCalling: WorkspaceEvent = { type: "visit", destination: "VideoCa
 const visitReminders: WorkspaceEvent = { type: "visit", destination: "Reminders" };
 const visitPhotos: WorkspaceEvent = { type: "visit", destination: "Photos" };
 const visitDocuments: WorkspaceEvent = { type: "visit", destination: "Documents" };
-const visitMusic: WorkspaceEvent = { type: "visit", destination: "Music" };
-const visitVideos: WorkspaceEvent = { type: "visit", destination: "Videos" };
-const visitBenefits: WorkspaceEvent = { type: "visit", destination: "Benefits" };
-const visitRides: WorkspaceEvent = { type: "visit", destination: "Rides" };
-const visitDelivery: WorkspaceEvent = { type: "visit", destination: "Delivery" };
-const visitServices: WorkspaceEvent = { type: "visit", destination: "Services" };
 const visitPasswords: WorkspaceEvent = { type: "visit", destination: "Passwords" };
 const visitSettings: WorkspaceEvent = { type: "visit", destination: "DeviceSettings" };
 const openGraceEvent: WorkspaceEvent = { type: "openGrace" };
@@ -568,12 +550,6 @@ const selectHomeSlice = (workspace: Workspace | undefined) => {
     canReminders: enabled(workspace, visitReminders, "Person"),
     canPhotos: enabled(workspace, visitPhotos, "Person"),
     canDocuments: enabled(workspace, visitDocuments, "Person"),
-    canMusic: enabled(workspace, visitMusic, "Person"),
-    canVideos: enabled(workspace, visitVideos, "Person"),
-    canBenefits: enabled(workspace, visitBenefits, "Person"),
-    canRides: enabled(workspace, visitRides, "Person"),
-    canDelivery: enabled(workspace, visitDelivery, "Person"),
-    canServices: enabled(workspace, visitServices, "Person"),
     canPasswords: enabled(workspace, visitPasswords, "Person"),
     canAskGrace: canAskGrace(workspace),
   };
@@ -614,12 +590,6 @@ type HomeVisitProps = {
   readonly reminders: { readonly disabled: boolean; readonly onClick: () => void };
   readonly photos: { readonly disabled: boolean; readonly onClick: () => void };
   readonly documents: { readonly disabled: boolean; readonly onClick: () => void };
-  readonly music: { readonly disabled: boolean; readonly onClick: () => void };
-  readonly videos: { readonly disabled: boolean; readonly onClick: () => void };
-  readonly benefits: { readonly disabled: boolean; readonly onClick: () => void };
-  readonly rides: { readonly disabled: boolean; readonly onClick: () => void };
-  readonly delivery: { readonly disabled: boolean; readonly onClick: () => void };
-  readonly services: { readonly disabled: boolean; readonly onClick: () => void };
   readonly passwords: { readonly disabled: boolean; readonly onClick: () => void };
 };
 
@@ -646,13 +616,10 @@ function HomeScreenConnected({
   videoCalling,
   reminders,
   photosCard,
-  music,
-  videos,
+  shortcuts,
+  onOpenShortcut,
+  onEditShortcuts,
   documents,
-  benefits,
-  rides,
-  delivery,
-  services,
   passwords,
   readable,
   onAskGrace,
@@ -680,13 +647,10 @@ function HomeScreenConnected({
   videoCalling: HomeScreenProps["videoCalling"];
   reminders: HomeScreenProps["reminders"];
   photosCard: HomeScreenProps["photos"];
-  music: HomeScreenProps["music"];
-  videos: HomeScreenProps["videos"];
+  shortcuts: readonly HomeShortcutItem[];
+  onOpenShortcut: (shortcut: HomeShortcutItem) => void;
+  onEditShortcuts: () => void;
   documents: HomeScreenProps["documents"];
-  benefits: HomeScreenProps["benefits"];
-  rides: HomeScreenProps["rides"];
-  delivery: HomeScreenProps["delivery"];
-  services: HomeScreenProps["services"];
   passwords: HomeScreenProps["passwords"];
   readable: ManagedReadable;
   onAskGrace: (() => void) | undefined;
@@ -741,13 +705,10 @@ function HomeScreenConnected({
       videoCalling={videoCalling}
       reminders={reminders}
       photos={photosCard}
-      music={music}
-      videos={videos}
+      shortcuts={shortcuts}
+      onOpenShortcut={onOpenShortcut}
+      onEditShortcuts={onEditShortcuts}
       documents={documents}
-      benefits={benefits}
-      rides={rides}
-      delivery={delivery}
-      services={services}
       passwords={passwords}
       page={slice.homePage}
       onPageChange={onPageChange} />
@@ -760,7 +721,7 @@ function HomeSurface({ top, bottom, docked, keyboard, covered }: { top: number; 
   const slice = useWorkspaceSelector(selectHomeSlice, sameOptionalSlice);
   const { current, send, help } = useWorkspaceActions();
   const care = useCarePlatform();
-  const careActions = useCarePlatformActions();
+  const { shortcuts, openShortcut, setHomePage } = useHomeShortcuts();
   const addEmail = useAddEmail();
   const owner = useSetupSelector(selectOwner);
   const canResumeSetup = useSetupSelector(selectResumeSetup);
@@ -779,19 +740,20 @@ function HomeSurface({ top, bottom, docked, keyboard, covered }: { top: number; 
   const onPageChange = useCallback((page: HomePage) => {
     const event: WorkspaceEvent = { type: "chooseHomePage", page };
     const allowed = enabled(current(), event, "Person");
-    if (allowed) void send(event);
+    if (allowed) {
+      void send(event);
+      void setHomePage(homePageIndex(page));
+    }
     return allowed;
-  }, [current, send]);
+  }, [current, send, setHomePage]);
   const openSurface = useCallback((destination: Surface) => () => void send({ type: "visit", destination }), [send]);
-  const toggleHomeMusic = useCallback(() => {
-    void careActions.run((service) => {
-      const m = care.music;
-      if (m.playback === "Playing") return service.pauseMusic();
-      if (m.playback === "Paused" || m.playback === "PausedForCall" || m.playback === "PausedForVideo") return service.resumeMusic();
-      const firstId = m.station || m.stations[0]?.id || "classical";
-      return service.playMusic(firstId);
-    });
-  }, [careActions, care.music]);
+  const handleOpenShortcut = useCallback((item: HomeShortcutItem) => {
+    void openShortcut(item.id);
+  }, [openShortcut]);
+  const handleEditShortcuts = useCallback(() => {
+    if (!enabled(current(), visitSettings, "Person")) return;
+    void send(visitSettings).then(() => send({ type: "chooseSettingsPage", page: "ShortcutsSettings" }));
+  }, [current, send]);
 
   const canCalendar = slice?.canCalendar ?? false;
   const canEmail = slice?.canEmail ?? false;
@@ -800,12 +762,6 @@ function HomeSurface({ top, bottom, docked, keyboard, covered }: { top: number; 
   const canReminders = slice?.canReminders ?? false;
   const canPhotos = slice?.canPhotos ?? false;
   const canDocuments = slice?.canDocuments ?? false;
-  const canMusic = slice?.canMusic ?? false;
-  const canVideos = slice?.canVideos ?? false;
-  const canBenefits = slice?.canBenefits ?? false;
-  const canRides = slice?.canRides ?? false;
-  const canDelivery = slice?.canDelivery ?? false;
-  const canServices = slice?.canServices ?? false;
   const canPasswords = slice?.canPasswords ?? false;
   const visitProps = useMemo<HomeVisitProps>(() => ({
     calendar: { disabled: !canCalendar, onClick: openSurface("Calendar") },
@@ -815,14 +771,8 @@ function HomeSurface({ top, bottom, docked, keyboard, covered }: { top: number; 
     reminders: { disabled: !canReminders, onClick: openSurface("Reminders") },
     photos: { disabled: !canPhotos, onClick: openSurface("Photos") },
     documents: { disabled: !canDocuments, onClick: openSurface("Documents") },
-    music: { disabled: !canMusic, onClick: openSurface("Music") },
-    videos: { disabled: !canVideos, onClick: openSurface("Videos") },
-    benefits: { disabled: !canBenefits, onClick: openSurface("Benefits") },
-    rides: { disabled: !canRides, onClick: openSurface("Rides") },
-    delivery: { disabled: !canDelivery, onClick: openSurface("Delivery") },
-    services: { disabled: !canServices, onClick: openSurface("Services") },
     passwords: { disabled: !canPasswords, onClick: openSurface("Passwords") },
-  }), [canCalendar, canEmail, canBrowser, canVideoCalling, canReminders, canPhotos, canDocuments, canMusic, canVideos, canBenefits, canRides, canDelivery, canServices, canPasswords, openSurface]);
+  }), [canCalendar, canEmail, canBrowser, canVideoCalling, canReminders, canPhotos, canDocuments, canPasswords, openSurface]);
 
   const connectivity = slice?.connectivity ?? "Offline";
   const online = slice?.online ?? false;
@@ -845,13 +795,7 @@ function HomeSurface({ top, bottom, docked, keyboard, covered }: { top: number; 
 
   const videoCallingProps = useMemo(() => buildVideoCallingCard(care, online, visitProps.videoCalling), [care, online, visitProps.videoCalling]);
   const remindersProps = useMemo(() => buildRemindersCard(care, visitProps.reminders), [care, visitProps.reminders]);
-  const musicProps = useMemo(() => buildMusicCard(care, online, visitProps.music, toggleHomeMusic), [care, online, visitProps.music, toggleHomeMusic]);
-  const videosProps = useMemo(() => buildVideosCard(care, online, visitProps.videos), [care, online, visitProps.videos]);
   const documentsProps = useMemo(() => buildDocumentsCard(files, visitProps.documents), [files, visitProps.documents]);
-  const benefitsProps = useMemo(() => buildBenefitsCard(care, online, visitProps.benefits), [care, online, visitProps.benefits]);
-  const ridesProps = useMemo(() => buildRidesCard(care, online, visitProps.rides), [care, online, visitProps.rides]);
-  const deliveryProps = useMemo(() => buildDeliveryCard(care, online, visitProps.delivery), [care, online, visitProps.delivery]);
-  const servicesProps = useMemo(() => buildServicesCard(care, online, visitProps.services), [care, online, visitProps.services]);
   const homeGreetingName = savedGreetingName(savedDetailsState) || greetingNameOf(care) || undefined;
 
   const passwordsCardProps = useMemo(
@@ -892,13 +836,10 @@ function HomeSurface({ top, bottom, docked, keyboard, covered }: { top: number; 
             videoCalling={videoCallingProps}
             reminders={remindersProps}
             photosCard={photosCardProps}
-            music={musicProps}
-            videos={videosProps}
+            shortcuts={shortcuts.items}
+            onOpenShortcut={handleOpenShortcut}
+            onEditShortcuts={handleEditShortcuts}
             documents={documentsProps}
-            benefits={benefitsProps}
-            rides={ridesProps}
-            delivery={deliveryProps}
-            services={servicesProps}
             passwords={passwordsCardProps}
             readable={readable}
             onAskGrace={slice.canAskGrace ? () => void help("addToCalendar") : undefined}
@@ -962,12 +903,6 @@ function RoutedSurface({ surface, covered }: { surface: Exclude<Surface, "Home" 
   switch (surface) {
     case "VideoCalling": return <LazyVideoCalling {...cover} onClose={onClose} />;
     case "Reminders": return <LazyReminders {...cover} onClose={onClose} />;
-    case "Music": return <LazyMusic {...cover} onClose={onClose} />;
-    case "Videos": return <LazyVideos {...cover} onClose={onClose} />;
-    case "Benefits": return <LazyBenefits {...cover} onClose={onClose} />;
-    case "Rides": return <LazyRides {...cover} onClose={onClose} />;
-    case "Delivery": return <LazyDelivery {...cover} onClose={onClose} />;
-    case "Services": return <LazyServices {...cover} onClose={onClose} />;
   }
 }
 
@@ -1037,51 +972,6 @@ function RemoteApprovalOverlay() {
   );
 }
 
-const rawRadioStreamOrigin: unknown = import.meta.env.VITE_RADIO_STREAM_ORIGIN;
-const radioStreamOrigin = typeof rawRadioStreamOrigin === "string" ? rawRadioStreamOrigin.trim().replace(/\/+$/, "") : "";
-
-const defaultRadioStreams: Readonly<Record<string, string>> = {
-  news: "https://npr-ice.streamguys1.com/live.mp3",
-  classical: "https://cms.stream.publicradio.org/cms.mp3",
-  oldies: "https://streams.kqed.org/kqedradio",
-  bigband: "https://ice2.somafm.com/illstreet-128-mp3",
-  jazz: "https://ice2.somafm.com/sonicuniverse-128-mp3",
-  country: "https://ice2.somafm.com/bootliquor-128-mp3",
-};
-
-function MusicAudioHost() {
-  const snapshot = useCarePlatform();
-  const { run } = useCarePlatformActions();
-  const { music, stationUrls } = snapshot;
-  const activeUrl = music.station !== ""
-    ? (stationUrls[music.station] ?? (radioStreamOrigin ? `${radioStreamOrigin}/${encodeURIComponent(music.station)}.mp3` : defaultRadioStreams[music.station]))
-    : undefined;
-  const shouldPlay = (music.playback === "Loading" || music.playback === "Playing") && activeUrl !== undefined;
-  const bindAudio = useCallback((el: HTMLAudioElement | null) => {
-    if (!el) return;
-    if (shouldPlay) {
-      const p = el.play();
-      if (p !== undefined) void p.catch(() => undefined);
-    } else {
-      el.pause();
-    }
-  }, [shouldPlay]);
-
-  if (!activeUrl) return null;
-  return (
-    <audio
-      key={music.station}
-      ref={bindAudio}
-      data-station-id={music.station}
-      src={activeUrl}
-      preload="none"
-      aria-label="Radio audio"
-      onPlaying={() => void run((care) => care.reportMusicPlaying())}
-      onError={() => void run((care) => care.reportMusicStreamFailed())}
-    />
-  );
-}
-
 function NoticesWithReminders({ keyboard }: { keyboard: number }) {
   const owner = useSetupSelector(selectOwner);
   const { accounts } = useAccounts();
@@ -1122,7 +1012,7 @@ function ActiveSurface({ surface, top, bottom, docked, keyboard, covered, sleepi
       {surface === "Passwords" && <OverPage className={cn(lifted, besideRail, "z-[2]")} style={boxStyle}><PasswordsSurface covered={covered} /></OverPage>}
       {surface === "Photos" && <OverPage className={cn(lifted, besideRail, "z-[2]")} style={boxStyle}><FilesSurface mode="photos" covered={covered} /></OverPage>}
       {surface === "Documents" && <OverPage className={cn(lifted, besideRail, "z-[2]")} style={boxStyle}><FilesSurface mode="documents" covered={covered} /></OverPage>}
-      {(surface === "VideoCalling" || surface === "Reminders" || surface === "Music" || surface === "Videos" || surface === "Benefits" || surface === "Rides" || surface === "Delivery" || surface === "Services") && (
+      {(surface === "VideoCalling" || surface === "Reminders" || surface === "Benefits") && (
         <OverPage className={cn(lifted, besideRail, "z-[2]")} style={boxStyle}>
           <Suspense fallback={surfaceFallback}>
             <RoutedSurface surface={surface} covered={covered} />
@@ -1305,11 +1195,9 @@ function Screen() {
           </div>
           <IncomingCallOverlay />
           <ActiveHazardSheet />
-          <RideHereSheet />
           <DueReminderSheet />
           <RemoteApprovalOverlay />
           <RemoteStopSafeZone top={16} />
-          <MusicAudioHost />
         </PortalContainerProvider></NoticeLayerContext>
       </div>
     </TextScaleBridge>

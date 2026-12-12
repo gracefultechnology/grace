@@ -203,7 +203,6 @@ describe(`The enclave schema (spec/platform/phiEnclave.md, "Story: Cryptographic
       try run("INSERT INTO grace_concierge_tasks (household_id, task_id, phase, care_plan_mode, context_slice, budget_cap_cents) VALUES ($1, 'task', 'Intake', 'Independent', 'NoSlice', 0)", [household])
       try run("INSERT INTO grace_concierge_voice_calls (household_id, call_ref) VALUES ($1, 'call')", [household])
       try run("INSERT INTO grace_calling_sessions (household_id, state_json) VALUES ($1, '{}'::jsonb)", [household])
-      try run("INSERT INTO grace_benefits_state (household_id, state_json, revision) VALUES ($1, '{}'::jsonb, 0)", [household])
       try run("INSERT INTO grace_concierge_verticals (household_id, vertical, state_json) VALUES ($1, 'rides', '{}'::jsonb)", [household])
       try run("INSERT INTO grace_companion_sync (household_id, area, revision, data_json) VALUES ($1, 'digest', 1, '{}'::jsonb)", [household])
       try run("INSERT INTO grace_reminders_state (household_id, state_json, revision) VALUES ($1, '{\"reminders\":[]}'::jsonb, 1)", [household])
@@ -232,10 +231,10 @@ describe(`The enclave schema (spec/platform/phiEnclave.md, "Story: Cryptographic
 })
 
 describe('Route Zone-1 HIPAA enclave endpoints with BAA and sender admission (spec/cloud/enclave.md, "Story: Route Zone-1 HIPAA enclave endpoints with BAA and sender admission")', () => {
-  it.effect("lowers all 59 EnclaveEndpoint instances, enforces sender admission, and files compliance receipts", () => effect {
+  it.effect("lowers all 57 EnclaveEndpoint instances, enforces sender admission, and files compliance receipts", () => effect {
     provide machine() {
-      assert.strictEqual(instances.EnclaveEndpoint.length, 59)
-      assert.strictEqual(enclaveMutationRoutes.length, 31)
+      assert.strictEqual(instances.EnclaveEndpoint.length, 57)
+      assert.strictEqual(enclaveMutationRoutes.length, 30)
       assert.isTrue(instances.EnclaveEndpoint.every((ep) => ep.zone === "Zone1" && ep.baaRequired && ep.auditCategory.length > 0))
 
       const audit = try admitEnclaveRoute("POST", "/api/product/enclave/audit", "SignedInSession")

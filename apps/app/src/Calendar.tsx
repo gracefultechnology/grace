@@ -15,7 +15,7 @@ import { createDayStarts } from "./calendarWindow.vibe";
 import { primaryHelperNameOf } from "./carePlatform.vibe";
 import { Handoffs } from "./handoffs.vibe";
 import { site } from "./origin.ts";
-import { type CalendarInstance, useAccounts, useCalendarActions, useCalendarKeys, useCalendarNote, useCarePlatform, useCarePlatformActions, useProposal, useRecoveredCalendarDrafts, useRuntime, useWorkspace, WithCalendars } from "./useApp.ts";
+import { type CalendarInstance, useAccounts, useCalendarActions, useCalendarKeys, useCalendarNote, useCarePlatform, useHomeShortcuts, useProposal, useRecoveredCalendarDrafts, useRuntime, useWorkspace, WithCalendars } from "./useApp.ts";
 
 const GETTING_THERE_STORAGE_KEY = "grace.calendar.gettingThere";
 
@@ -117,7 +117,7 @@ function Shown({ registry, canAccount, sendAccount, pending, views, now, ...prop
   const runtime = useRuntime();
   const { workspace, can, send, guide: graceGuide } = useWorkspace();
   const care = useCarePlatform();
-  const careActions = useCarePlatformActions();
+  const { openShortcut } = useHomeShortcuts();
   const [gettingChoice, setGettingChoice] = useState<Readonly<Record<string, GettingThere>>>(loadGettingThereChoices);
   const helperName = primaryHelperNameOf(care.circle);
   const chooseGettingThere = (occurrenceId: string, next: GettingThere) => {
@@ -190,11 +190,7 @@ function Shown({ registry, canAccount, sendAccount, pending, views, now, ...prop
     const calendarName = open.key === tabletKey ? "On this tablet" : registry.accounts.find((a) => a.id === open.key)?.name ?? "";
     const chosenWay: GettingThere = gettingChoice[id] ?? entry.getting;
     const isAppointment = entry.identity.kind === "Appointment";
-    const linkedRide = entry.rideAt > 0
-      ? `Ride at ${timeLabel(entry.rideAt)}`
-      : care.rides.rides.find((r) => r.calendarRef === id && r.phase !== "Cancelled")
-        ? "Ride booked"
-        : undefined;
+    const linkedRide = entry.rideAt > 0 ? `Ride at ${timeLabel(entry.rideAt)}` : undefined;
     const needsRide = chosenWay === "NotChosen" || chosenWay === "CarService";
     const gettingOptions: readonly { value: GettingThere; label: string }[] = [
       { value: "CarService", label: "Car service" },
@@ -205,17 +201,15 @@ function Shown({ registry, canAccount, sendAccount, pending, views, now, ...prop
       ? `${formatLongDate(dayOf(d.startAt))} at ${timeLabel(d.startAt)}.`
       : `It repeats ${repeats[d.recurrence].toLowerCase()}.`;
     const deleteDescription = linkedRide
-      ? `${baseDeleteDescription} You also have a ride booked for this appointment — cancel it in Rides separately if you no longer need it.`
+      ? `${baseDeleteDescription} You also have a ride planned for this appointment — cancel it in Uber if you no longer need it.`
       : baseDeleteDescription;
-    const goToRides = can({ type: "visit", destination: "Rides" }) ? () => {
-      const offsetMin = Math.round((d.startAt - now) / 60_000);
-      const whenMin = care.rides.clock + Math.max(20, offsetMin);
-      void careActions.run((c) => c.setRideBookingDraft({
-        destination: d.location || d.title,
-        calendarRef: id,
-        purpose: "MedicalAppointment",
-        whenMin,
-      })).then(() => send({ type: "visit", destination: "Rides" }));
+    const goToRides = can({ type: "visit", destination: "Browser" }) ? () => {
+      void openShortcut("uber").then((opened) => {
+        if (!opened) {
+          void send({ type: "visit", destination: "Browser" });
+          void send({ type: "changePage", browserInput: { tag: "Navigate", url: "https://m.uber.com/" } });
+        }
+      });
     } : undefined;
     return (
       <>

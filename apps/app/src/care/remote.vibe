@@ -1,9 +1,6 @@
 // spec/shared/calling.md, "Story: Call someone from the tablet"; spec/shared/calling.md, "Story: Help on the screen during a call"; spec/shared/calling.md, "Story: Stop sharing at once and keep talking"
 import { type CallingService, type KillTrigger, type ScreenKind, type SharePhase, maxKillTeardownMs, sealCallContext, sentBy as sharedSentBy } from "@repo/shared"
-import type { Machine as MusicMachine } from "../../gen/app__music.effect.vibe"
-import type { Machine as VideosMachine } from "../../gen/app__videos.effect.vibe"
 import { Machine as Workspaces, privateSurfaceActive, type Workspace } from "../../gen/app__workspace.effect.vibe"
-import { sentBy } from "../actors.auth.vibe"
 import type { EnclavePayload, EnclaveSyncClient } from "../enclaveClient.vibe"
 import type { PrivateViewPlugin, RemoteKillSwitchEvent } from "../surfacePlugin.ts"
 import type { CarePlatformSnapshot, LiveKitConnection, RefreshCare, RunCareEffect } from "./model.vibe"
@@ -41,7 +38,6 @@ function extractLiveKit(payload: EnclavePayload | undefined): LiveKitConnection 
 function screenKindOf(state: Workspace): ScreenKind {
   if (privateSurfaceActive(state)) return "PasswordsScreen"
   if (state.device.surface === "Documents") return "DocumentsScreen"
-  if (state.device.surface === "Benefits") return "BenefitsScreen"
   if (state.device.surface === "DeviceSettings" && state.device.settingsPage === "PeopleWhoHelpSettings") return "AccessSettings"
   return "OrdinaryScreen"
 }
@@ -234,8 +230,6 @@ export effect function wireWorkspaceAndKillListeners(
 export function remoteHandlers(
   remote: CallingService.Shape,
   livekitRef: Ref.Ref<LiveKitConnection | null>,
-  music: MusicMachine.Shape,
-  videos: VideosMachine.Shape,
   gate: Semaphore.Semaphore,
   scope: Scope.Scope,
   privacy: PrivateViewPlugin | undefined,
@@ -244,14 +238,6 @@ export function remoteHandlers(
   run: RunCareEffect,
 ) {
   const killRemoteSession = (trigger: KillTrigger) => executeKillSwitch(remote, gate, scope, privacy, enclave, trigger, refresh)
-
-  effect function syncMediaCallState(inCall: boolean, ringing: boolean) {
-    const m = try music.get()
-    if (m.ringing !== ringing) music.send({ type: "observeRinging", ringing }, sentBy("MusicHost")) catch () => undefined
-    if (m.inCall !== inCall) music.send({ type: "observeCall", inCall }, sentBy("MusicHost")) catch () => undefined
-    const v = try videos.get()
-    if (v.inCall !== inCall) videos.send({ type: "observeVideoCall", inCall }, sentBy("VideoHost")) catch () => undefined
-  }
 
   effect function postCallingEnclave(event: Record<string, unknown>) {
     if (!enclave.configured) return undefined
@@ -271,7 +257,6 @@ export function remoteHandlers(
     },
     placeCall: (callee: string, wantsScreen = false) => run(effect () => {
       try remote.send({ type: "placeCall", callee, wantsScreen, privateContext: sealCallContext("") }, sharedSentBy("Tablet"))
-      try syncMediaCallState(false, true)
       const response = try postCallingEnclave({ type: "placeCall", callee, wantsScreen, privateContext: "" })
       if (response !== undefined) {
         try applyRemoteCallingPayload(remote, livekitRef, response)
@@ -279,13 +264,10 @@ export function remoteHandlers(
     }, "Couldn’t start that video call right now"),
     observeSfuJoined: (who: string) => run(effect () => {
       try remote.send({ type: "sfuJoined", who }, sharedSentBy("CallServer"))
-      const after = try remote.state()
-      try syncMediaCallState(after.phase === "Live", after.phase === "Ringing")
     }, "Couldn’t observe call participant"),
     receiveIncomingCall: (who: string) => run(effect () => {
       const caller = who.trim() || "primary"
       try remote.receive({ type: "ringFromPhone", who: caller, wantsScreen: false, privateContext: "" }, sharedSentBy("Phone"))
-      try syncMediaCallState(false, true)
       try postCallingEnclave({ type: "ringFromPhone", who: caller, wantsScreen: false, privateContext: "" })
     }, "Couldn’t receive incoming call"),
     answerCall: (shareMode: "talk" | "see" | "help" = "talk") => run(effect () => {
@@ -300,25 +282,20 @@ export function remoteHandlers(
         if (shared !== undefined && shared.state.videoRedacted) try applyRemoteRedaction(privacy, true)
         try postCallingEnclave({ type: "startSharing", viewerIds: [before.caller] })
       }
-      const after = try remote.state()
-      try syncMediaCallState(after.phase === "Live", after.phase === "Ringing")
     }, "Couldn’t answer the call right now"),
     declineCall: () => run(effect () => {
       try remote.send({ type: "declineCall", who: "senior" }, sharedSentBy("Tablet"))
       try Ref.set(livekitRef, null)
-      try syncMediaCallState(false, false)
       try postCallingEnclave({ type: "declineCall", who: "senior" })
     }, "Couldn’t decline the call right now"),
     cancelCall: () => run(effect () => {
       try remote.send({ type: "cancelCall", who: "senior" }, sharedSentBy("Tablet"))
       try Ref.set(livekitRef, null)
-      try syncMediaCallState(false, false)
       try postCallingEnclave({ type: "cancelCall", who: "senior" })
     }, "Couldn’t cancel the call right now"),
     hangUp: () => run(effect () => {
       try remote.send({ type: "leaveCall", who: "senior" }, sharedSentBy("Tablet"))
       try Ref.set(livekitRef, null)
-      try syncMediaCallState(false, false)
       try postCallingEnclave({ type: "leaveCall", who: "senior" })
     }, "Couldn’t end the call right now"),
     setCallMic: (on: boolean) => run(effect () => {

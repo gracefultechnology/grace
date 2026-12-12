@@ -18,13 +18,11 @@ import {
   NOT_CONNECTED,
   type CaregiverRole,
   type CompanionAuditRecord,
-  type CompanionBenefitsState,
   type LiveKitConnection,
 } from "./companionTypes.ts"
 import { parseEnclaveSessionToken, withEnclaveSessionBearer } from "./enclave.egress.vibe"
 import {
   CallingResponseSchema,
-  CloudBenefitsResponseSchema,
   CloudInviteLookupSchema,
   CompanionSyncResponseSchema,
   EnclaveAuditChainBody,
@@ -88,8 +86,6 @@ export interface EnclaveMediaReceipt {
   readonly tabletReported: boolean
   readonly revision?: number
 }
-
-export type EnclaveBenefitsSummary = CompanionBenefitsState
 
 export interface EnclaveCircleSnapshot {
   readonly householdId: string
@@ -298,9 +294,6 @@ export type EnclaveBillPayActionPayload =
     }
   | { readonly action: "caregiverCoSignBill" | "haltBillPayment" | "dispatchPayment" }
 
-export type EnclaveBenefitsActionPayload =
-  | { readonly action: "openAgencySite" | "recordTap" | "withdrawCase"; readonly caseId: string }
-
 export type EnclaveMedicationsActionPayload =
   | {
       readonly action: "requestPharmacyRefill"
@@ -368,8 +361,6 @@ export service EnclaveClient {
   syncCalling(payload: EnclaveCallingActionPayload): EnclaveCallingSnapshot!EnclaveRequestError
   fetchDocuments(): readonly EnclaveDocumentSnapshotItem[]!EnclaveRequestError
   syncDocumentSwitches(payload: EnclaveDocumentSwitchPayload): void!EnclaveRequestError
-  fetchBenefits(): EnclaveBenefitsSummary!EnclaveRequestError
-  syncBenefits(payload: EnclaveBenefitsActionPayload): void!EnclaveRequestError
   syncNotifications(payload: EnclaveNotificationActionPayload | EnclaveCompanionSyncPayload): void!EnclaveRequestError
   registerPushToken(payload: EnclavePushTokenPayload): void!EnclaveRequestError
   syncMedia(payload: EnclaveMediaActionPayload): EnclaveMediaReceipt!EnclaveRequestError
@@ -435,7 +426,6 @@ const ROUTE_PATHS = {
   calendar: "/api/product/enclave/companion/calendar",
   calling: "/api/product/enclave/calling",
   documents: "/api/product/enclave/documents",
-  benefits: "/api/product/enclave/benefits",
   notifications: "/api/product/enclave/companion/notifications",
   media: "/api/product/enclave/companion/media",
   rides: "/api/product/enclave/concierge/rides",
@@ -466,8 +456,6 @@ export const COMPANION_ENCLAVE_ENDPOINTS = [
   { method: "POST", path: ROUTE_PATHS.calling },
   { method: "GET", path: ROUTE_PATHS.documents },
   { method: "POST", path: ROUTE_PATHS.documents },
-  { method: "GET", path: ROUTE_PATHS.benefits },
-  { method: "POST", path: ROUTE_PATHS.benefits },
   { method: "POST", path: ROUTE_PATHS.notifications },
   { method: "POST", path: ROUTE_PATHS.media },
   { method: "POST", path: ROUTE_PATHS.rides },
@@ -502,8 +490,6 @@ function refusingShape(reason: string): EnclaveClient.Shape {
     syncCalling: () => reject(ROUTE_PATHS.calling),
     fetchDocuments: () => reject(ROUTE_PATHS.documents),
     syncDocumentSwitches: () => reject(ROUTE_PATHS.documents),
-    fetchBenefits: () => reject(ROUTE_PATHS.benefits),
-    syncBenefits: () => reject(ROUTE_PATHS.benefits),
     syncNotifications: () => reject(ROUTE_PATHS.notifications),
     registerPushToken: () => reject(ROUTE_PATHS.pushToken),
     syncMedia: () => reject(ROUTE_PATHS.media),
@@ -544,49 +530,6 @@ function parseCaregiverRole(raw: string | undefined): CaregiverRole | undefined 
     return raw
   }
   return undefined
-}
-
-function decodeBenefitsSnapshot(raw: unknown): EnclaveBenefitsSummary | undefined {
-  const cloud = Schema.decodeUnknownOption(CloudBenefitsResponseSchema)(raw)
-  if (Option.isNone(cloud)) {
-    const rec = asRecord(raw)
-    if (typeof rec.connected === "boolean" && typeof rec.activeCases === "number") {
-      return {
-        connected: rec.connected,
-        activeCases: rec.activeCases,
-        eligibleCount: typeof rec.eligibleCount === "number" ? rec.eligibleCount : 0,
-        nextQuestion: typeof rec.nextQuestion === "string" ? rec.nextQuestion : "",
-        programs: [],
-      }
-    }
-    return undefined
-  }
-  const stateRec = asRecord(cloud.value.state)
-  const cases = Array.isArray(stateRec.cases) ? stateRec.cases : []
-  const catalog = Array.isArray(stateRec.catalog) ? stateRec.catalog : []
-  const nextQ = asRecord(cloud.value.nextQuestion)
-  const nextPrompt = typeof nextQ.prompt === "string"
-    ? nextQ.prompt
-    : typeof nextQ.question === "string"
-      ? nextQ.question
-      : typeof cloud.value.nextQuestion === "string"
-        ? cloud.value.nextQuestion
-        : ""
-  const programs = cases
-    .map((entry, idx) => {
-      const rec = asRecord(entry)
-      const id = typeof rec.caseId === "string" ? rec.caseId : typeof rec.programId === "string" ? rec.programId : `case-${idx + 1}`
-      const name = typeof rec.programName === "string" ? rec.programName : typeof rec.programId === "string" ? rec.programId : "Benefit program"
-      const status = typeof rec.phase === "string" ? rec.phase : "Active"
-      return { id, name, status }
-    })
-  return {
-    connected: true,
-    activeCases: cases.length,
-    eligibleCount: catalog.length,
-    nextQuestion: nextPrompt,
-    programs,
-  }
 }
 
 function makeSyncBody(
@@ -862,19 +805,6 @@ function makeEnclaveServicesAndOperatorMethods(origin: string, transport: Enclav
             allowExternalCall: payload.graceCanUse,
             highSensitivity: payload.highSensitivity ?? false,
           })
-        },
-        effect fetchBenefits() {
-          const endpoint = ROUTE_PATHS.benefits
-          const response = try execute(endpoint, HttpClientRequest.get(`${origin}${endpoint}`))
-          const raw = try readJson(endpoint, response, "benefits")
-          const decoded = decodeBenefitsSnapshot(raw)
-          if (decoded === undefined) {
-            throw new EnclaveRequestError({ endpoint, status: response.status, reason: "Unexpected benefits payload" })
-          }
-          return decoded
-        },
-        effect syncBenefits(payload: EnclaveBenefitsActionPayload) {
-          try postJson(ROUTE_PATHS.benefits, payload)
         },
         effect syncNotifications(payload: EnclaveNotificationActionPayload | EnclaveCompanionSyncPayload) {
           const body = makeSyncBody(payload as unknown as Readonly<Record<string, unknown>>)

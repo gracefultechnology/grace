@@ -29,8 +29,8 @@ export type HomeServiceCardProps = Omit<LauncherCardProps, "children" | "art"> &
 
 /**
  * A Home drum launcher card for Grace's tablet surfaces (`Video calling`, `Reminders`,
- * `Music`, `Videos`, `Benefits`, `Rides`, `Delivery`, and `Services`). Built directly on
- * `LauncherCard` and `Panel` so Home pages share Grace's frosted-glass cards without inner Open buttons.
+ * and `Documents`). Built directly on `LauncherCard` and `Panel` so Home pages
+ * share Grace's frosted-glass cards without inner Open buttons.
  * @model spec/app/shell.md
  * @design packages/design-system/design.md#glass
  */

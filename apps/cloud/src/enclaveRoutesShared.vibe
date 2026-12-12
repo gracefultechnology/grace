@@ -19,7 +19,6 @@ import type {
   ActorRole,
   AuditActor,
   AuditCategory,
-  BenefitsActor,
   CallDevice,
   DocActor,
   VaultActor,
@@ -216,17 +215,6 @@ export function resolveCallDevice(role: ActorRole): CallDevice {
     when "FamilyMember": "Phone";
     when "CareHelper": "Phone";
     when "ConciergeAgent": "SupportDesk";
-  }
-}
-
-export function resolveBenefitsActor(role: ActorRole): BenefitsActor | undefined {
-  return match (role) {
-    when "SeniorOwner": "SeniorOnTablet";
-    when "PrimaryCaregiver": "PrimaryInCompanion";
-    when "CaregiverEditor": "EditorInCompanion";
-    when "ConciergeAgent": "ConciergeDesk";
-    when "FamilyMember": undefined;
-    when "CareHelper": undefined;
   }
 }
 

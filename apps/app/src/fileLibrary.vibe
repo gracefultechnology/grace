@@ -546,10 +546,6 @@ export const fileLibrary = (account: AccountBridge | undefined) => Layer.effect(
 
   effect function exposeCatalog(ready: Ready) {
     if (Option.isSome(sharedLibrary)) try sharedLibrary.value.sync(ready.model)
-    if (Option.isSome(careOption)) {
-      const videoIds = ready.model.entries.filter((entry) => entry.kind === "Video").map((entry) => entry.id)
-      if (videoIds.length > 0) try careOption.value.observeVideoClips(videoIds)
-    }
     const photos = ready.model.entries.filter((entry) => entry.kind === "Photo")
     const document = ready.model.entries.find((entry) => isPaged(entry.kind))
     const thumbs: Record<string, string> = Object.fromEntries(photos.flatMap((entry) => ready.thumbs[entry.id] !== undefined ? [[entry.id, ready.thumbs[entry.id]]] : []))

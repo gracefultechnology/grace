@@ -48,27 +48,13 @@ const PLAN_ASKS = {
 const REMOVE_REASONS = ['It was cancelled', 'It moved to another day', 'It was added by mistake'];
 const NEED_RANK = { hazard: 0, asked: 1, 'missed-call': 2, stuck: 3, 'unknown-payment': 4, 'missed-reminder': 5, deadline: 5.5, cosign: 6, setup: 7, told: 8 };
 const NEED_ICON = { hazard: 'alert', asked: 'hand', 'missed-call': 'video', stuck: 'monitor', 'unknown-payment': 'alert', 'missed-reminder': 'bell', deadline: 'cal', cosign: 'check', setup: 'gear', told: 'car' };
-const NEED_SOURCES = ['needs:hazard', 'needs:calling', 'needs:rides', 'needs:drive', 'needs:delivery', 'needs:services', 'needs:benefits', 'needs:billPay', 'needs:internet', 'needs:photos', 'needs:documents'];
+const NEED_SOURCES = ['needs:hazard', 'needs:calling', 'needs:rides', 'needs:drive', 'needs:delivery', 'needs:services', 'needs:billPay', 'needs:internet', 'needs:photos', 'needs:documents'];
 const SERVICE_VISIT_EVENT = 'gx-sv-visit';
 const NOW_SOURCES = ['now:delivery', 'now:services', 'now:rides', 'now:reminders', 'now:drive'];
-const LIVE_NOW = (line) => ['delivery', 'services', 'rides', 'drive', 'benefits'].includes(line.area) || String(line.area).startsWith('ride-');
+const LIVE_NOW = (line) => ['delivery', 'services', 'rides', 'drive'].includes(line.area) || String(line.area).startsWith('ride-');
 const concierge = () => LAYER.need('concierge');
 const SERVICES = [
   { id: 'video', label: 'Video calling', icon: 'video', hers: true, providers: ['Grace video calling'], signIn: false, address: false, isOn: () => callState().setUp, turn: (on) => callingApi() && callingApi().setSetUp(on) },
-  { id: 'rides', label: 'Rides', icon: 'car', providers: ['Uber', 'Lyft'], signIn: true, address: true, isOn: () => !!ridesApi() && ridesApi().isSetUp(), turn: (on) => ridesApi() && ridesApi().setUp(on) },
-  { id: 'delivery', label: 'Delivery', detail: 'Groceries and medicine', icon: 'basket', providers: ['Hillside Market', 'Main St Pharmacy'], signIn: true, address: true, parts: [
-    { id: 'groceries', label: 'Groceries', provider: 'Hillside Market' },
-    { id: 'pharmacy', label: 'Medicine', provider: 'Main St Pharmacy' },
-  ], partOn: (part) => !!concierge() && !!concierge().setup.delivery[part], turnPart: (part, on) => {
-    if (concierge()) concierge().setup.delivery[part] = on;
-  }, isOn: () => !!concierge() && (concierge().setup.delivery.groceries || concierge().setup.delivery.pharmacy), turn: (on) => {
-    if (concierge()) concierge().setup.delivery.groceries = concierge().setup.delivery.pharmacy = on;
-  } },
-  { id: 'services', label: 'Services', detail: 'Plumbers, cleaners and helpers', icon: 'wrench', providers: ['Grace’s team'], signIn: true, address: true, isOn: () => !!concierge() && concierge().setup.services, turn: (on) => {
-    if (on) dispatch('gx-cmp-setup:services');
-    else if (concierge()) concierge().setup.services = false;
-  } },
-  { id: 'benefits', label: 'Benefits', icon: 'coins', offLine: () => `Grace stops checking ${herPossessive()} benefits.`, providers: ['Ohio Benefits'], signIn: true, address: true, isOn: () => !!LAYER.need('benefits') && LAYER.need('benefits').glance().kind !== 'notSetUp', turn: (on) => LAYER.need('benefits') && LAYER.need('benefits').setUp(on) },
   { id: 'calendar', label: 'Calendar sync', icon: 'cal', mine: true, providers: ['Google'], signIn: true, address: false, isOn: () => phone.calendarSync, turn: (on) => { phone.calendarSync = on; } },
 ];
 const serviceOf = (id) => SERVICES.find((entry) => entry.id === (id === 'calling' ? 'video' : id)) || null;
@@ -789,8 +775,6 @@ function providerNeeds() {
       list.push({ id: 'chase-without-ok', kind: 'unknown-payment', icon: 'file', title: `${her()} scheduled a ${amount} Chase payment without your OK`, detail: paid && paid.reference ? `Confirmation ${paid.reference}` : 'Chase shows it as scheduled' });
     }
   }
-  const benefits = LAYER.need('benefits');
-  if (benefits && benefits.needsYou) benefits.needsYou().forEach((entry) => list.push({ id: `benefits:${entry.id}`, kind: NEED_RANK[entry.kind] !== undefined ? entry.kind : 'asked', icon: 'coins', title: entry.title, detail: entry.detail, papers: entry.papers, lines: entry.lines, note: entry.note, buttons: entry.mail ? [['I mailed it', `gx-cp-benefits-mailed:${entry.id}`, 1]] : [] }));
   const { missed } = callState();
   if (missed && missed.who === ME && !missed.declined) list.push({ id: `missed:${missed.at}`, kind: 'asked', icon: 'video', title: `${her()} didn’t answer your call`, detail: tLab(missed.at), buttons: [['Call again', 'gx-cp-call', 0]] });
   NEED_SOURCES.forEach((source) => fromSource(source).forEach((entry) => list.push(needFromRow(source, entry))));
@@ -870,8 +854,6 @@ function nowLines() {
   }
   const followed = new Set(phone.needs.filter((need) => need.follows && !need.answered && !phone.dismissed.has(need.id)).map((need) => need.follows));
   NOW_SOURCES.filter((source) => !followed.has(source)).forEach((source) => fromSource(source).forEach((entry) => lines.push({ ...entry, source: source.replace(/^now:/, 'needs:'), area: source.replace(/^now:/, '') })));
-  const benefits = LAYER.need('benefits');
-  if (benefits && benefits.now) benefits.now().forEach((entry) => lines.push({ icon: 'coins', ...entry, source: 'needs:benefits', area: 'benefits' }));
   const chase = LAYER.need('chaseCoSign');
   const paid = chase && chase.paid && chase.state() === 'none' && chase.paid();
   if (paid) lines.push({ icon: 'file', title: 'Chase bill', detail: `Scheduled ${paid.amount} · Confirmation ${paid.reference}`, area: 'chase' });
@@ -2531,11 +2513,6 @@ LAYER.act('cp-new-payee', () => {
   const chase = LAYER.need('chaseCoSign');
   if (chase) chase.setAskFirst(!chase.askFirst());
 });
-LAYER.act('cp-benefits-mailed', (id) => {
-  const benefits = LAYER.need('benefits');
-  if (benefits) benefits.markMailed(id);
-  logActivity('coins', 'You mailed a benefits paper');
-});
 LAYER.act('cp-every-time', () => {
   phone.limits.everyTime = !phone.limits.everyTime;
 });
@@ -3111,7 +3088,7 @@ LAYER.canned((lower) => {
 });
 
 LAYER.canned((lower) => {
-  const found = /\bset ?up\b.*\b(delivery|groceries|pharmacy|rides?|benefits|video calling|services)\b/.exec(lower);
+  const found = /\bset ?up\b.*\b(delivery|groceries|pharmacy|rides?|video calling|services)\b/.exec(lower);
   if (!found) return null;
   const id = { groceries: 'delivery', pharmacy: 'delivery', ride: 'rides', 'video calling': 'video' }[found[1]] || found[1];
   const service = serviceOf(id);

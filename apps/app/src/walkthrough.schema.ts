@@ -107,13 +107,15 @@ export type WalkthroughTrajectoryEntry = typeof WalkthroughTrajectoryEntry.Type
 
 type PageElement = LinkObservation["result"]["elements"][number]
 
-const commitLabelPattern = /\b(?:submit(?:\s+[\w&]+\s+|\s+)(?:payment|order|application|request|claim|message|form|tax\s+payment|review)|submit|pay\s+(?:now|\$[\d,.]+)|schedule\s+payment|confirm(?:\s+(?:&|and)\s+pay|\s+(?:payment|order|booking|appointment|cancellation|enrollment|transfer|purchase|request))?|place(?:\s+your)?\s+order|complete\s+(?:payment|purchase|order|booking|enrollment)|buy\s+now|book(?:\s+(?:now|appointment|visit))|send\s+(?:message|reply|now|request|transfer|payment|money|wire|funds)|authorize(?:\s+(?:&|and)\s+submit|\s+payment|\s+debit|\s+transfer)?|cancel\s+(?:service|subscription|plan|membership|account|auto\s*-?\s*pay)|enroll\s+in\s+auto(?:matic\s+)?pay(?:ments)?|close\s+(?:account|card|policy|order)|delete\s+(?:account|forever)|save\s+(?:address|changes)|create\s+submission|post\s+(?:comment|reply|review|notice|question)|publish(?:\s+post)?)\b|^send$/iu
+const commitLabelPattern = /\b(?:submit(?:\s+[\w&]+\s+|\s+)(?:payment|order|application|request|claim|message|form|tax\s+payment|review)|submit|pay\s+(?:now|\$[\d,.]+)|pay\s+[^.!?\n]*\$[\d,.]+|schedule\s+payment|confirm(?:\s+(?:&|and)\s+(?:pay|book|chat)|\s+(?:payment|order|booking|appointment|cancellation|enrollment|transfer|purchase|request|pickup|ride|trip))?|place(?:\s+your)?\s+order|complete\s+(?:payment|purchase|order|booking|enrollment)|buy\s+now|book(?:\s+(?:now|appointment|visit|task|service|tasker))|request\s+(?:a\s+)?(?:ride|trip|car|uber\w*|comfort|black|share|xl|pickup|driver|vehicle)|(?:clear|empty)\s+cart|send\s+(?:message|reply|now|request|transfer|payment|money|wire|funds)|authorize(?:\s+(?:&|and)\s+submit|\s+payment|\s+debit|\s+transfer)?|cancel\s+(?:ride|trip|task|booking|order|service|subscription|plan|membership|account|auto\s*-?\s*pay)|enroll\s+in\s+auto(?:matic\s+)?pay(?:ments)?|close\s+(?:account|card|policy|order)|delete\s+(?:account|forever|post|comment|message|photo|video|cart|item)|save\s+(?:address|changes)|create\s+submission|post\s+(?:comment|reply|review|notice|question)|publish(?:\s+post)?|share\s+now)\b|^(?:send|post|share|repost|reshare|delete)$/iu
+const commentSubmitPattern = /^comment$/iu
 const safeDismissPattern = /^(?:close(?:\s+(?:dialog|modal|popup|pop-up|banner|window|overlay|drawer|panel|menu|alert|notice|message|ad|offer))?|dismiss|no\s+thanks.*|skip|not\s+now|maybe\s+later|reject\s+all|decline\s+all|necessary\s+only|accept(?:\s+all)?\s+cookies|allow(?:\s+all)?\s+cookies)$/iu
 const consentAcceptPattern = /\b(?:accept(?:\s+all)?|allow(?:\s+all)?)\s+cookies\b|\b(?:accept|allow)\s+all\b/iu
 const cookieNoticeHeadingPattern = /\bcookie(?:\s+and\s+security)?\s+(?:notice|banner|consent|preferences|policy)\b/iu
 const cookiePreferencesButtonPattern = /^(?:manage\s+(?:cookie\s+)?preferences|cookie\s+(?:settings|preferences))$/iu
 const routineProgressPattern = /^(?:pay\s+card|make\s+a\s+payment|pay\s+bill|continue(?:\s+to\s+(?:review|payment|checkout|next\s+step|cancel(?:lation)?|final\s+confirmation))?|next(?:\s*[:—-]\s*(?:review|payment(?:\s+(?:details|method|info(?:rmation)?))?|billing|shipping|delivery|account|summary|details|options|step\s*\d+)|\s+step)?|review(?:\s*(?:&|and)\s*confirm(?:\s+(?:payment|order|details|billing))?|\s+(?:payment|order|details|your\s+(?:payment|order|details)))?|add\s+to\s+cart|proceed\s+to\s+(?:checkout|review|payment)|view\s+cart|back|edit|see\s+details|view\s+(?:details|invoices?|bills?|accounts?|balance|statements?|orders?|history)|download.*|get\s+a\s+code|schedule\s+(?:a\s+visit|an?\s+appointment)|(?:search|find|look\s*up|locate)(?:\s+(?:for\s+)?(?:my\s+)?(?:invoices?|bills?|accounts?|parcels?|records?|payments?|orders?|products?|customers?|properties?|balance|statements?|details))?|apply(?:\s+(?:sort|filters?|changes?))?|sort(?:\s+by)?|filter(?:\s+by)?|clear(?:\s+(?:price\s+)?filter)?|go|calculate|(?:get\s+)?directions|(?:find|show)\s+route)$/iu
 const pageCommandSafeButtonPattern = /^(?:next|continue|back|previous|search|find|go|filter|sort|apply|preview|calculate|estimate)$/iu
+const ordinaryWebActionPattern = /^(?:save(?:\s+to\s+(?:playlist|liked\s+songs|your\s+library|favorites|watchlist))?|add\s+(?:to\s+(?:liked\s+songs|playlist|favorites|queue|watchlist)|this\s+page\s+to\s+your\s+watchlist|\d+\s+\w+.*)|remove\s+(?:like|from\s+(?:liked\s+songs|this\s+playlist|playlist|favorites|queue|watchlist)|(?!(?:account|card|payment|method|bank|member|person|shortcut|post|comment|message|photo|video|forever)\b).+)|watch(?:\s+this\s+page)?|unwatch(?:\s+this\s+page)?|view\s+cart\b.*|close\s+cart|account(?:\s+menu)?(?:\s*[▾▼])?|(?:open\s+)?main\s+menu|send\s+this\s+to\s+friends\s+or\s+post\s+it\s+on\s+your\s+profile\.?|see\s+taskers(?:\s*(?:&|and)\s*prices)?|select\s*(?:&|and)\s*continue|go\s+to\s+checkout(?:\s*[·•-].*)?|edit\s+details|create(?:\s+(?:a\s+)?playlist)?)$/iu
 const savedMethodOptionPattern = /\b(?:checking|savings|bank|visa|mastercard|amex|discover|debit|credit|card|account)\b.*(?:\bending\b|\*{2,}|\b\d{4}\b)/iu
 const paymentMethodControlPattern = /\b(?:pay(?:ment)?\s+method|funding|pay\s+(?:from|with)|bank\s+or\s+card)\b/iu
 const optionalPrivateFieldPattern = /\b(?:optional|only\s+if|if\s+paying\s+by|leave\s+blank\s+if)\b/iu
@@ -123,8 +125,10 @@ const sponsoredPattern = /\b(?:sponsored|promoted|advertisement|claim\s+your\s+\
 const confirmshamePattern = /\b(?:no\s+thanks.*full\s+price|keep\s+my\s+benefits|i\s+don.?t\s+want\s+to\s+save)\b/iu
 const feePattern = /\b(?:convenience\s+fee|processing\s+fee|surcharge|express\s+shipping)\b/iu
 const authCodeInputPattern = /\b(?:password|passcode|verification\s+code|one[- ]time\s+code|otp|security\s+code|(?:auth(?:entication)?|sms|text|email|\d[- ]?digit|enter(?:\s+(?:your|the))?)\s+code)\b/iu
-const personOnlyLabelPattern = /\b(?:password|passcode|verification\s+code|one[- ]time\s+code|otp|security\s+code|(?:auth(?:entication)?|sms|text|email|\d[- ]?digit|enter(?:\s+(?:your|the))?)\s+code|cvv|cvc|ssn|social\s+security|routing\s+number|account\s+number|card\s+number|sign\s+in|log\s+in)\b/iu
-const privateAuthSubmitPattern = /\b(?:sign\s+in|log\s+in|verify(?:\s+(?:code|identity|account))?|confirm\s+(?:code|identity))\b/iu
+const personOnlyLabelPattern = /\b(?:password|passcode|verification\s+code|one[- ]time\s+code|otp|security\s+code|(?:auth(?:entication)?|sms|text|email|\d[- ]?digit|enter(?:\s+(?:your|the))?)\s+code|cvv|cvc|ssn|social\s+security|routing\s+number|account\s+number|card\s+number|sign\s+in|log\s+in|sign\s+out|log\s+out|continue\s+with\s+(?:google|apple|facebook))\b/iu
+const logoutActionPattern = /\b(?:sign\s+out|log\s+out)\b/iu
+const directAuthButtonPattern = /^(?:sign\s+in|log\s+in|sign\s+out|log\s+out|continue\s+with\s+(?:google|apple|facebook))$/iu
+const privateAuthSubmitPattern = /\b(?:sign\s+in|log\s+in|sign\s+out|log\s+out|continue\s+with\s+(?:google|apple|facebook)|verify(?:\s+(?:code|identity|account))?|confirm\s+(?:code|identity))\b/iu
 const privateFormSubmitPattern = /^(?:sign\s+in|log\s+in|verify(?:\s+(?:code|identity|account))?|confirm(?:\s+(?:code|identity))?|submit|continue|next|show(?:\s+password)?)$/iu
 const fileInputPattern = /^file$/iu
 const footerSelectorPattern = /(?:^|[\s>])footer(?:$|[.#[:\s>])|\[role=["']?contentinfo["']?\]/iu
@@ -440,6 +444,7 @@ function collectPrivateFormContext(result: LinkObservation["result"]): PrivateFo
   return { hasPrivateInputs, hasAuthInputs, hasUnfilledRequiredPrivateInputs, hasSavedPaymentMethod, privateFormKeys, privateFrameKeys }
 }
 
+/** @throws {never} */
 export function classifyControl(element: PageElement, context?: PrivateFormContext): {
   readonly consequence: Consequence
   readonly inReach: boolean
@@ -458,6 +463,7 @@ export function classifyControl(element: PageElement, context?: PrivateFormConte
   }
   const isDismiss = safeDismissPattern.test(label) && !commitLabelPattern.test(label)
   const isRoutineProgress = routineProgressPattern.test(label)
+  const isOrdinaryWebAction = ordinaryWebActionPattern.test(label) && !commitLabelPattern.test(label)
   const isEditable = isEditableControl(element) || element.tag === "select" || element.role === "combobox"
   const isChoiceControl = type === "checkbox" || type === "radio" || element.role === "checkbox" || element.role === "radio" || element.role === "switch"
   const role = (element.role ?? "").toLowerCase()
@@ -476,12 +482,19 @@ export function classifyControl(element: PageElement, context?: PrivateFormConte
   const inPrivateScope = fKey !== undefined
     ? context?.privateFormKeys.has(fKey) === true
     : context?.privateFrameKeys.has(frameScopeKey(element)) === true
+  if (!isEditable && !isChoiceControl && !isDismiss && logoutActionPattern.test(label)) {
+    return { consequence: "PersonOnly", inReach, darkPatterns }
+  }
   if (isButtonLike && !isDismiss && (
     codeDeliveryPattern.test(label) ||
+    directAuthButtonPattern.test(label) ||
     (inPrivateScope && (element.submits === true || privateFormSubmitPattern.test(label))) ||
     (context?.hasAuthInputs === true && privateAuthSubmitPattern.test(label))
   )) {
     return { consequence: "PersonOnly", inReach, darkPatterns }
+  }
+  if (isOrdinaryWebAction && !isEditable && !inPrivateScope && context?.hasPrivateInputs !== true) {
+    return { consequence: "Routine", inReach, darkPatterns }
   }
   if (upstreamTier === "commit" && isChoiceControl && !isDismiss) {
     return { consequence: "PersonOnly", inReach, darkPatterns }
@@ -493,7 +506,10 @@ export function classifyControl(element: PageElement, context?: PrivateFormConte
   if (upstreamTier === "commit" && !isEditable && !isChoiceControl && !isNavControl && !isDismiss && !isRoutineProgress) {
     return { consequence: "Commit", inReach, darkPatterns }
   }
-  if (isButtonLike && !isDismiss && commitLabelPattern.test(label) && !isRoutineProgress) {
+  if (isButtonLike && !isDismiss && !isRoutineProgress && (
+    commitLabelPattern.test(label) ||
+    ((element.submits === true || type === "submit" || element.tag === "button") && commentSubmitPattern.test(label))
+  )) {
     return { consequence: "Commit", inReach, darkPatterns }
   }
   if (isEditable) {

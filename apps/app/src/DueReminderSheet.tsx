@@ -11,12 +11,11 @@ export function DueReminderSheet() {
   const { run } = useCarePlatformActions();
 
   const hazardActive = homePaused(snapshot.circle);
-  const rideHereActive = snapshot.rides.rides.some((r) => r.phase === "CarHere");
   const inCall = snapshot.remote.phase === "Ringing" || snapshot.remote.phase === "Live";
   const due = snapshot.dueReminderId !== null
     ? snapshot.reminders.find((r) => r.id === snapshot.dueReminderId && r.outcome === "Reminded")
     : undefined;
-  const open = !hazardActive && !rideHereActive && !inCall && due !== undefined;
+  const open = !hazardActive && !inCall && due !== undefined;
 
   return (
     <Dialog open={open} onOpenChange={(next) => { if (!next) void run((care) => care.dismissDueReminderSheet()); }}>

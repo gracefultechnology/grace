@@ -845,10 +845,6 @@ export interface Phase2SeedGuide {
     readonly jobId: string;
     readonly trades: readonly string[];
   };
-  readonly benefits: {
-    readonly caseId: string;
-    readonly programId: string;
-  };
   readonly vault: {
     readonly sealedItemId: string;
     readonly origin: string;
@@ -885,7 +881,6 @@ export const SEED_PHASE2 = {
       role: "PrimaryCaregiver" as const,
       access: "HelpOnScreen" as const,
       callsHer: "Mom",
-      benefitsAccess: true,
       isVaultExecutor: true,
     },
     helper: {
@@ -894,7 +889,6 @@ export const SEED_PHASE2 = {
       role: "CareHelper" as const,
       access: "CallOnly" as const,
       callsHer: "Grandma",
-      benefitsAccess: false,
       isVaultExecutor: false,
     },
     pendingInvite: {
@@ -955,10 +949,6 @@ export const SEED_PHASE2 = {
     category: "Plumber" as const,
     summary: "Slow kitchen sink drain",
     trades: ["plumber", "electrician", "handyman", "hvac"] as const,
-  },
-  benefits: {
-    caseId: "case-seed-liheap",
-    programId: "liheap",
   },
   vault: {
     sealedItemId: "item-seed-pharmacy-portal",
@@ -1096,10 +1086,6 @@ export function buildSeedGuide(args: {
           trustedProId: SEED_PHASE2.homeServices.trustedProId,
           jobId: SEED_PHASE2.homeServices.jobId,
           trades: SEED_PHASE2.homeServices.trades,
-        },
-        benefits: {
-          caseId: SEED_PHASE2.benefits.caseId,
-          programId: SEED_PHASE2.benefits.programId,
         },
         vault: {
           sealedItemId: SEED_PHASE2.vault.sealedItemId,

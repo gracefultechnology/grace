@@ -1,13 +1,9 @@
-// spec/concierge/ridePlanning.md, "Story: Book a ride"; spec/concierge/groceryAndErrands.md, "Story: Restock the usual"; spec/concierge/medicationsAndRefills.md, "Story: Keep the list of medicines and look up labels without identity"; spec/concierge/homeServices.md, "Story: Find and hire help"
+// spec/concierge/medicationsAndRefills.md, "Story: Keep the list of medicines and look up labels without identity"
 import {
   BillPayProvider,
   DrugLookupProvider,
-  GroceryMerchantProvider,
   OutboundVoiceProvider,
-  PlaceSearchProvider,
   ProviderBoundaryError,
-  RideDispatchProvider,
-  type PlaceCandidate,
 } from "@repo/concierge"
 import type { EnclavePayload, EnclaveSyncClient } from "../enclaveClient.vibe"
 
@@ -21,30 +17,11 @@ export function numberField(record: EnclavePayload | undefined, key: string): nu
   return typeof value === "number" && Number.isFinite(value) ? value : undefined
 }
 
-function arrayField(record: EnclavePayload | undefined, key: string): readonly unknown[] {
-  const value = record?.[key]
-  return Array.isArray(value) ? value : []
-}
-
 function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
 }
 
-export type ConciergeDispatchContext = {
-  nextRideId?: string
-  nextOrderId?: string
-  nextOrderAddress?: string
-  nextOrderSkus?: readonly string[]
-  nextJobId?: string
-  serverHomeQuote?: {
-    readonly jobId: string
-    readonly candidates: readonly PlaceCandidate[]
-    readonly callRef: string
-    readonly poolDid: string
-  }
-}
-
-export function tabletConciergeProviders(enclave: EnclaveSyncClient, context: ConciergeDispatchContext = {}) {
+export function tabletConciergeProviders(enclave: EnclaveSyncClient) {
   effect function requireEnclave(provider: string, operation: string) {
     if (!enclave.configured) {
       throw new ProviderBoundaryError({
@@ -58,7 +35,7 @@ export function tabletConciergeProviders(enclave: EnclaveSyncClient, context: Co
   effect function postVertical(
     provider: string,
     operation: string,
-    vertical: "rides" | "grocery" | "medications" | "bill-pay" | "home-services" | "voice",
+    vertical: "medications" | "bill-pay" | "voice",
     body: Record<string, unknown>,
   ): EnclavePayload!ProviderBoundaryError {
     try requireEnclave(provider, operation)
@@ -78,63 +55,6 @@ export function tabletConciergeProviders(enclave: EnclaveSyncClient, context: Co
     }
     return response
   }
-
-  const rides = Layer.succeed(RideDispatchProvider, {
-    effect dispatchTrip(req) {
-      const rideId = (context.nextRideId ?? "").trim()
-      if (rideId === "") {
-        throw new ProviderBoundaryError({
-          provider: "TabletRideDispatchProvider",
-          operation: "dispatchTrip",
-          reason: "Ride identifier is missing",
-        })
-      }
-      const response = try postVertical("TabletRideDispatchProvider", "dispatchTrip", "rides", {
-        action: "bookRide",
-        id: rideId,
-      })
-      const tripRef = stringField(response, "tripRef") ?? stringField(response, "vendorRef") ?? rideId
-      return {
-        tripRef,
-        provider: req.provider,
-        pickupTimeMin: req.pickupTimeMin,
-        mobilityClass: req.mobilityClass,
-      }
-    },
-    effect cancelTrip(tripRef) {
-      try postVertical("TabletRideDispatchProvider", "cancelTrip", "rides", {
-        action: "cancelRide",
-        id: tripRef,
-      })
-      return { tripRef, cancelled: true as const }
-    },
-  })
-
-  const grocery = Layer.succeed(GroceryMerchantProvider, {
-    effect submitCart(req) {
-      const orderId = (context.nextOrderId ?? req.idempotencyKey ?? "").trim()
-      if (orderId === "") {
-        throw new ProviderBoundaryError({
-          provider: "TabletGroceryMerchantProvider",
-          operation: "submitCart",
-          reason: "Order identifier is missing",
-        })
-      }
-      const body: Record<string, unknown> = {
-        action: "submitGroceryCart",
-        id: orderId,
-        ...(context.nextOrderAddress ? { deliveryAddress: context.nextOrderAddress } : {}),
-        ...(context.nextOrderSkus && context.nextOrderSkus.length > 0 ? { itemSkus: [...context.nextOrderSkus] } : {}),
-      }
-      const response = try postVertical("TabletGroceryMerchantProvider", "submitCart", "grocery", body)
-      const orderRef = stringField(response, "orderRef") ?? stringField(response, "receiptRef") ?? orderId
-      return {
-        orderRef,
-        channel: req.channel,
-        totalCents: req.totalCents,
-      }
-    },
-  })
 
   const drugs = Layer.succeed(DrugLookupProvider, {
     effect lookupByRxcui(rxcui) {
@@ -168,41 +88,6 @@ export function tabletConciergeProviders(enclave: EnclaveSyncClient, context: Co
         storageGuidance,
         source: "RxNormOpenFda" as const,
       }
-    },
-  })
-
-  const places = Layer.succeed(PlaceSearchProvider, {
-    effect searchCategory(query): readonly PlaceCandidate[]!ProviderBoundaryError {
-      const clean = query.trim()
-      if (clean === "") {
-        throw new ProviderBoundaryError({
-          provider: "TabletPlaceSearchProvider",
-          operation: "searchCategory",
-          reason: "Search category is required",
-        })
-      }
-      const jobId = (context.nextJobId ?? "lookup").trim() || "lookup"
-      if (context.serverHomeQuote !== undefined && context.serverHomeQuote.jobId === jobId) {
-        return context.serverHomeQuote.candidates
-      }
-      const response = try postVertical("TabletPlaceSearchProvider", "searchCategory", "home-services", {
-        action: "searchGooglePlaces",
-        jobId,
-        categoryQuery: clean,
-      })
-      const rawCandidates = arrayField(response, "candidates")
-      const parsed: PlaceCandidate[] = []
-      for (const item of rawCandidates) {
-        if (!isObject(item)) continue
-        const vendorId = stringField(item, "vendorId")
-        const displayName = stringField(item, "displayName")
-        const category = stringField(item, "category") ?? clean
-        const ratingTenths = numberField(item, "ratingTenths") ?? 45
-        if (vendorId !== undefined && displayName !== undefined) {
-          parsed.push({ vendorId, displayName, category, ratingTenths })
-        }
-      }
-      return parsed
     },
   })
 
@@ -244,27 +129,19 @@ export function tabletConciergeProviders(enclave: EnclaveSyncClient, context: Co
     },
   })
 
-  return Layer.mergeAll(rides, grocery, drugs, places, billPay, voiceProviderLayer(postVertical, context))
+  return Layer.mergeAll(drugs, billPay, voiceProviderLayer(postVertical))
 }
 
 type PostVertical = (
   provider: string,
   operation: string,
-  vertical: "rides" | "grocery" | "medications" | "bill-pay" | "home-services" | "voice",
+  vertical: "medications" | "bill-pay" | "voice",
   body: Record<string, unknown>,
 ) => EnclavePayload!ProviderBoundaryError
 
-function voiceProviderLayer(postVertical: PostVertical, context: ConciergeDispatchContext) {
+function voiceProviderLayer(postVertical: PostVertical) {
   return Layer.succeed(OutboundVoiceProvider, {
     effect dialFromSharedPool(req) {
-      if (context.serverHomeQuote !== undefined && context.serverHomeQuote.jobId === context.nextJobId) {
-        return {
-          callRef: context.serverHomeQuote.callRef,
-          poolDid: context.serverHomeQuote.poolDid,
-          attestation: req.attestation,
-          brandedReason: req.brandedReason,
-        }
-      }
       const response = try postVertical("TabletOutboundVoiceProvider", "dialFromSharedPool", "voice", {
         action: "dial",
         poolDid: req.poolDid,

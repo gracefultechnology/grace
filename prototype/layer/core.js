@@ -21,23 +21,40 @@
     video: { title: 'Video calling', icon: 'video', offline: 'Needs the internet' },
     reminders: { title: 'Reminders', icon: 'bell', local: true },
     photos: { title: 'Photos', icon: 'image', camillaApp: 'Files' },
-    music: { title: 'Music', icon: 'music' },
-    videos: { title: 'Videos', icon: 'film', offline: 'Needs the internet' },
     documents: { title: 'Documents', icon: 'file' },
-    benefits: { title: 'Benefits', icon: 'coins', offline: 'Needs the internet' },
-    rides: { title: 'Rides', icon: 'car', offline: 'Needs the internet' },
-    delivery: { title: 'Delivery', icon: 'basket', offline: 'Needs the internet' },
-    services: { title: 'Services', icon: 'wrench', offline: 'Needs the internet' },
     passwords: { title: 'Passwords', icon: 'lock', local: true },
   };
   const CAMILLA_TITLES = { Calendar: 'Calendar', Email: 'Email', internet: 'Internet' };
-  const HOME_PAGES = [
+  const SHORTCUT_CLUSTER_PREFIX = 'shortcuts-';
+  const SHORTCUT_CHUNK_SIZE = 4;
+  let activeHomePages = [
     { name: 'MainCards', columns: [['Calendar'], ['Email', 'internet']] },
     { name: 'CallsAndReminders', columns: [['video'], ['reminders']] },
-    { name: 'PhotosAndMusic', columns: [['photos'], ['music', 'videos']] },
-    { name: 'DocumentsAndRides', columns: [['documents', 'benefits'], ['rides']] },
-    { name: 'DeliveryAndPasswords', columns: [['delivery', 'services'], ['passwords']] },
+    { name: 'PhotosAndShortcuts', columns: [['photos'], ['documents']] },
+    { name: 'PasswordsPage', columns: [['passwords']] },
   ];
+  const isShortcutCluster = (id) => String(id).startsWith(SHORTCUT_CLUSTER_PREFIX);
+  const clusterIndexOf = (id) => Number(String(id).slice(SHORTCUT_CLUSTER_PREFIX.length));
+  function computeHomePages() {
+    const shortcuts = provided.get('shortcuts');
+    const items = shortcuts && shortcuts.list ? shortcuts.list() : [];
+    const clusterCount = Math.ceil(items.length / SHORTCUT_CHUNK_SIZE);
+    const units = [['photos']];
+    for (let index = 0; index < clusterCount; index += 1) {
+      units.push([`${SHORTCUT_CLUSTER_PREFIX}${index}`]);
+    }
+    units.push(['documents']);
+    units.push(['passwords']);
+    const pages = [
+      { name: 'MainCards', columns: [['Calendar'], ['Email', 'internet']] },
+      { name: 'CallsAndReminders', columns: [['video'], ['reminders']] },
+    ];
+    for (let offset = 0; offset < units.length; offset += 2) {
+      const columns = units.slice(offset, offset + 2);
+      pages.push({ name: `Page${pages.length + 1}`, columns });
+    }
+    return pages;
+  }
   const VIEW_WIDTH = 1042;
   const TALL_ROW = [0, 560];
   const STACKED_ROWS = [[0, 290], [310, 250]];
@@ -46,14 +63,14 @@
   const COMPACT = { pitch: 1062, step: 354, width: 334 };
   const COMPACT_COLUMNS = 3;
   const MAX_SCENARIOS = 8;
-  const SCENARIO_ORDER = ['Susan calls', 'Pills are due', 'The car is coming', 'Groceries arrive', 'Benefits needs a paper', 'Susan adds a reminder', 'A service isn’t set up', 'Margaret smells gas'];
+  const SCENARIO_ORDER = ['Susan calls', 'Pills are due', 'Susan adds a reminder', 'Margaret smells gas'];
   const ASK_SETUP = 'Ask Susan to set this up';
   const ASK_SETUP_MS = 1400;
   const SETUP_CARD_LINE = 'Susan can set this up from her phone.';
   const NEVER_MIND = /^\W*(never ?mind|cancel( that| it)?|stop( that| it)?|forget it)\W*$/;
   const CALL_RINGING = ['calling', 'ringing'];
-  const SETUP_NOUNS = { videos: 'your videos', delivery: 'grocery delivery', groceries: 'grocery delivery', pharmacy: 'the pharmacy', meals: 'meal delivery', services: 'home services', rides: 'rides', video: 'video calling', benefits: 'Benefits', music: 'your radio stations' };
-  const SETUP_VIEWS = { groceries: 'delivery', pharmacy: 'delivery', meals: 'delivery' };
+  const SETUP_NOUNS = { video: 'video calling' };
+  const SETUP_VIEWS = {};
   const NEXT_STEPS = {
     calendar: 'Tap an appointment to open it, or tap Add for a new one.',
     email: 'Tap an email to read it, or tap Write for a new one.',
@@ -62,13 +79,7 @@
     reminders: 'Tap a reminder to see it, or tap Add for a new one.',
     Files: 'Tap a photo to see it bigger.',
     photos: 'Tap a photo to see it bigger.',
-    music: 'Tap Play, or tap a station to hear it.',
-    videos: 'Tap a video to watch it.',
     documents: 'Tap a paper to open it, or tap Scan a paper to add one.',
-    benefits: 'Tap Start the questions when you’re ready.',
-    rides: 'Tap where you want to go.',
-    delivery: 'Tap Check out at Hillside Market when your list looks right, or tap a grocery below to add it.',
-    services: 'Tap what you need help with.',
     passwords: 'Tap a website to see its password.',
     settings: 'Tap a setting on the left to change it.',
   };
@@ -80,7 +91,7 @@
   const UNDO_VAGUE = /\b(oops|i made a mistake|my mistake|that(’|')?s wrong|wrong one)\b/;
   const PUT_BACK = /\b(put|bring)\b.{0,40}\bback\b|\bi want it back\b/;
   const POINTED_MS = 8000;
-  const OFFLINE_LINES = { music: 'The radio needs the internet.', videos: 'Videos need the internet.', rides: 'Booking a ride needs the internet.', delivery: 'Ordering needs the internet.', services: 'Finding help needs the internet.', benefits: 'Checking benefits needs the internet.', video: 'Video calls need the internet.' };
+  const OFFLINE_LINES = { video: 'Video calls need the internet.' };
   const HOME = { street: '48 Elm Street', town: 'Springfield', line: '48 Elm Street, Springfield' };
   const WEEKDAY = /\b(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)\b/;
   const NOTICE_EDGE = 24;
@@ -91,15 +102,9 @@
   const OPENERS = {
     video: { text: 'Who would you like to call?', chips: ['Video call Susan'] },
     reminders: { text: 'What should I remind you about?', chips: ['Add a reminder', 'What’s left today?'] },
-    music: { text: 'What would you like to hear?', chips: ['Play Oldies 101'] },
-    videos: { text: 'What would you like to watch?', chips: ['Show the newest video'] },
-    delivery: { text: 'I can help you order groceries or a refill.', chips: ['Order groceries', 'Refill my medicine'] },
-    services: { text: 'Tell me what you need help with.', chips: ['Find a plumber'] },
-    rides: { text: 'Where would you like to go?', chips: ['A ride to Dr. Patel'] },
     documents: { text: 'Which paper are you looking for?', chips: ['Scan a paper'] },
     photos: { text: 'Which photos would you like to see?', chips: ['Show Susan’s photos'] },
     passwords: { text: 'Which password are you looking for?', chips: ['Find a password'] },
-    benefits: { text: 'Ask me what help you can get.', chips: ['What help can I get?'], point: ['bn-start', 'Tap Start the questions when you’re ready.'] },
   };
   const SAID_AS = new Map([['add a reminder', 'remind me'], ['what’s left today?', 'my reminders today'], ['find a password', 'my passwords']]);
   const MARKED_DONE = /\b(mark|i did|done|finished)\b.*\b(walk|water|pills)\b|\b(walk|water|pills)\b.*\b(done|finished)\b/;
@@ -111,11 +116,11 @@
   const TEXT_STEPS = ['Smaller', 'Normal', 'Larger', 'Largest'];
   const TEXT_WORDS = /\b(text|words?|letters|print|font|writing)\b/;
   const TIME_ASKS = /\bwhat time is it\b|\bwhat(’|')?s the time\b|\b(what|which) (day|date) is it\b|\bwhat(’|')?s (the date|today(’|')?s date)\b|\bwhat is (the date|today(’|')?s date)\b|\bwhat day is today\b/;
-  const DO_IT_FOR_ME = /\b(you do it|do it for me|you (do|book|send|order|submit|pay|place|finish|sign) (it|that|this|the \w+)|go ahead and (order|book|send|submit|pay|place|do it|finish)|(send|submit|book|order|pay|place|finish) it|place the order|(send|submit) the application|yes,? (go ahead|do it|send|submit|order|book))\b/;
-  const FINAL_BUTTONS = '[data-final], [data-t="ds-checkout"], [data-t="send"], [data-t="submit"], [data-t="bn-apply"], [data-t="ssa-submit"]';
-  const FINAL_VERBS = [[/^book/i, 'book the ride'], [/^(place order|check out)/i, 'place the order'], [/^submit payment/i, 'send the payment'], [/application/i, 'send the application'], [/^send/i, 'send it'], [/^hire/i, 'hire them'], [/^ask susan/i, 'ask Susan'], [/^refill/i, 'order the refill']];
-  const NOT_DONE_YET = { delivery: 'Your order isn’t placed yet.', rides: 'Your ride isn’t booked yet.', services: 'Nobody is booked yet.', benefits: 'Nothing is sent yet.', email: 'Your email isn’t sent yet.', browser: 'Nothing is sent yet.' };
-  const FALLBACK_SAY = 'I’m not sure what you need. You can say “Video call Susan” or “What’s left today?”';
+  const DO_IT_FOR_ME = /\b(you do it|do it for me|you (do|book|send|order|submit|pay|place|finish|sign|post|share|cancel|request) (it|that|this|the \w+)|go ahead and (order|book|send|submit|pay|place|do it|finish|post|share|request)|(send|submit|book|order|pay|place|finish|post|share) it|place the order|(send|submit) the application|yes,? (go ahead|do it|send|submit|order|book|post|share))\b/;
+  const FINAL_BUTTONS = '[data-final], [data-t="send"], [data-t="submit"], [data-t="signin"], [data-t="ssa-submit"]';
+  const FINAL_VERBS = [[/^sign in|^log in/i, 'sign in'], [/^sign out|^log out/i, 'sign out'], [/^request|^confirm booking|^book/i, 'confirm it'], [/^cancel/i, 'cancel it'], [/^(place order|pay|check out)/i, 'place the order'], [/^submit payment/i, 'send the payment'], [/^(post|share|repost|reshare)/i, 'post it'], [/application/i, 'send the application'], [/^send/i, 'send it'], [/^ask susan/i, 'ask Susan'], [/^refill/i, 'order the refill']];
+  const NOT_DONE_YET = { email: 'Your email isn’t sent yet.', browser: 'Nothing is sent yet.' };
+  const FALLBACK_SAY = 'I’m not sure what you need. You can say “Video call Susan”, “Open YouTube”, or “What’s left today?”';
   const DEVICE_ASKS = [
     { asks: TIME_ASKS, run: () => timeNow() },
     { asks: /\b(can[’']?t see|cannot see|too small|hard to (read|see))\b/, run: () => withChips(stepText(1).replace('The words are bigger now.', 'I’ve made the words bigger.'), ['Video call Susan']) },
@@ -124,17 +129,14 @@
     { asks: (lower) => /\b(bigger|larger)\b/.test(lower) && (TEXT_WORDS.test(lower) || /^\W*(make it |a bit |even )?(bigger|larger)\W*$/.test(lower)), run: () => stepText(1) },
     { asks: (lower) => /\bsmaller\b/.test(lower) && (TEXT_WORDS.test(lower) || /^\W*(make it |a bit |even )?smaller\W*$/.test(lower)), run: () => stepText(-1) },
   ];
-  const ABILITIES = { asks: /\bwhat (else )?can you do\b|\bhow can you help\b|\bwhat do you do\b/, say: 'I can video call your family, remind you, book rides, order groceries, find a plumber, read your email and help with bills.', chips: ['Video call Susan', 'Book a ride', 'Order groceries'] };
-  const FOLLOW_UPS = [[/Shall I get one for (.+?) on \w+\?/, (found) => [`Book the ride to ${found[1]}`]]];
+  const ABILITIES = { asks: /\bwhat (else )?can you do\b|\bhow can you help\b|\bwhat do you do\b/, say: 'I can video call your family, remind you, read your email, and guide you on any website like YouTube, Spotify, Instacart, Uber, TaskRabbit, Facebook, Instagram, Wikipedia, or Chase.', chips: ['Video call Susan', 'Open YouTube', 'Order on Instacart'] };
+  const FOLLOW_UPS = [[/Shall I get one for (.+?) on \w+\?/, (found) => [`Open Uber for ${found[1]}`]]];
   const CALENDAR_ASK = /\b(calendar|appointments?|schedule)\b|\bwhat(’|')?s (on )?(today|tomorrow|this week)\b/;
   const CALENDAR_ADD = /^\W*(?:please )?(?:add|put|i have|i(?:'|’)ve got)\b/i;
   const STATE_SCREENS = [
     [/^Grace Help is (closed|open)/, 'video', 'Grace Help'],
-    [/^Radio /, 'music'],
-    [/^Videos |^No videos yet$/, 'videos'],
     [/passwords|^Passwords /i, 'passwords'],
     [/^Photos /, 'photos'],
-    [/^Rides (not )?set up$/, 'rides'],
   ];
 
   const cards = new Map();
@@ -179,10 +181,20 @@
   let interrupted = null;
   let lastView = null;
 
-  const titleOfCard = (id) => (CARD_TITLES[id] || {}).title || CAMILLA_TITLES[id] || id;
+  const titleOfCard = (id) => {
+    if (isShortcutCluster(id)) {
+      const shortcuts = provided.get('shortcuts');
+      const items = shortcuts && shortcuts.chunk ? shortcuts.chunk(clusterIndexOf(id)) : [];
+      return items.length ? listWords(items.map((item) => item.title)) : 'Shortcuts';
+    }
+    return (CARD_TITLES[id] || {}).title || CAMILLA_TITLES[id] || id;
+  };
   const listWords = (words) => words.length < 2 ? words.join('') : words.slice(0, -1).join(', ') + ' and ' + words[words.length - 1];
-  const pageLabel = (index) => listWords(HOME_PAGES[index].columns.flat().map(titleOfCard));
-  const pageOfCard = (id) => HOME_PAGES.findIndex((page) => page.columns.flat().includes(id));
+  const pageLabel = (index) => {
+    const entry = activeHomePages[index];
+    return entry ? listWords(entry.columns.flat().map(titleOfCard)) : `Page ${index + 1}`;
+  };
+  const pageOfCard = (id) => activeHomePages.findIndex((page) => page.columns.flat().includes(id));
   const cardElement = (id) => document.querySelector(`#home .hgrid > .lc[data-app="${(CARD_TITLES[id] || {}).camillaApp || id}"]`);
   const nearestPage = (shift, shifts) => shifts.reduce((best, at, index) => Math.abs(at - shift) < Math.abs(shifts[best] - shift) ? index : best, 0);
   const currentPage = () => nearestPage(HM.shift, G.hmp());
@@ -1152,25 +1164,59 @@
     for (const [property, value] of Object.entries(box)) element.style.setProperty(property, typeof value === 'number' ? `${value}px` : value, important ? 'important' : '');
   }
 
+  function syncShortcutClusters() {
+    const grid = document.querySelector('#home .hgrid');
+    if (!grid) return;
+    activeHomePages = computeHomePages();
+    grid.querySelectorAll('.gx-cluster').forEach((node) => node.remove());
+    const shortcuts = provided.get('shortcuts');
+    activeHomePages.forEach((page, pageIndex) => page.columns.forEach((ids, columnIndex) => ids.forEach((id, rowIndex) => {
+      if (!isShortcutCluster(id)) return;
+      const chunkIndex = clusterIndexOf(id);
+      const box = boxOf(pageIndex, columnIndex, rowIndex, ids.length, DRUM);
+      const style = `left:${box.left}px;top:${box.top}px;width:${box.width}px;height:${box.height}px`;
+      const chunkItems = shortcuts && shortcuts.chunk ? shortcuts.chunk(chunkIndex) : [];
+      const inner = shortcuts && shortcuts.renderCluster ? shortcuts.renderCluster(chunkIndex) : '';
+      grid.insertAdjacentHTML('beforeend', `<div class="lc gx-cluster" role="group" aria-label="${esc(titleOfCard(id))}" data-app="${esc(id)}" data-count="${chunkItems.length}" style="${style}">${inner}</div>`);
+      const element = cardElement(id);
+      if (element) element.dataset.base = element.getAttribute('style');
+    })));
+    if (window.LAYER) {
+      window.LAYER.pages = activeHomePages.map((page, index) => ({ name: page.name, cards: page.columns.flat(), label: pageLabel(index) }));
+    }
+  }
+
+  function reflowHome() {
+    syncShortcutClusters();
+    if (!started) return;
+    const shifts = call.hmGeom();
+    G.setHmp(shifts);
+    HM.page = clamp(HM.page, 0, Math.max(0, shifts.length - 1));
+    cancelAnimationFrame(HM.raf);
+    window.__hmApply(shifts[HM.page]);
+    paintHomeChrome();
+    fitLayerCards();
+  }
+
   function placeCards() {
     if (HM.cmp) {
       const gap = COMPACT.step - COMPACT.width;
       const full = COMPACT.step * (COMPACT_COLUMNS - 1) + COMPACT.width;
-      HOME_PAGES.forEach((page, pageIndex) => {
+      activeHomePages.forEach((page, pageIndex) => {
         const ids = page.columns.flat();
-        ids.forEach((id, order) => cardElement(id) && cardElement(id).toggleAttribute('data-gx-page-end', order === ids.length - 1 && pageIndex < HOME_PAGES.length - 1));
+        ids.forEach((id, order) => cardElement(id) && cardElement(id).toggleAttribute('data-gx-page-end', order === ids.length - 1 && pageIndex < activeHomePages.length - 1));
         if (pageIndex === 0) return;
         const width = Math.min(COMPACT.width * 1.5 + gap / 2, (full - gap * (ids.length - 1)) / ids.length);
         ids.forEach((id, order) => setBox(cardElement(id), { left: pageIndex * COMPACT.pitch + order * (width + gap), top: 0, width, height: '100%' }, true));
       });
-      return HOME_PAGES.map((page, pageIndex) => pageIndex * COMPACT.pitch);
+      return activeHomePages.map((page, pageIndex) => pageIndex * COMPACT.pitch);
     }
     const geometry = 'BDEFG'.includes(HM.mode) ? DRUM : FLAT;
-    HOME_PAGES.forEach((page, pageIndex) => {
+    activeHomePages.forEach((page, pageIndex) => {
       if (pageIndex === 0) return;
       page.columns.forEach((ids, columnIndex) => ids.forEach((id, rowIndex) => setBox(cardElement(id), boxOf(pageIndex, columnIndex, rowIndex, ids.length, geometry))));
     });
-    return HOME_PAGES.map((page, pageIndex) => pageIndex * geometry.pitch);
+    return activeHomePages.map((page, pageIndex) => pageIndex * geometry.pitch);
   }
 
   function showCardsInView() {
@@ -1182,8 +1228,10 @@
 
   function paintPager(count, page) {
     const pager = $('hPager');
-    if (pager.querySelectorAll('.gx-dot').length !== count) {
-      pager.innerHTML = HOME_PAGES.map((entry, index) => `<button class="gx-dot" data-hp="${index}" aria-label="Page ${index + 1} of ${count}: ${esc(pageLabel(index))}"></button>`).join('');
+    const labels = activeHomePages.map((_, index) => pageLabel(index)).join('|');
+    if (pager.querySelectorAll('.gx-dot').length !== count || pager.dataset.gxLabels !== labels) {
+      pager.dataset.gxLabels = labels;
+      pager.innerHTML = activeHomePages.map((entry, index) => `<button class="gx-dot" data-hp="${index}" aria-label="Page ${index + 1} of ${count}: ${esc(pageLabel(index))}"></button>`).join('');
     }
     pager.querySelectorAll('button').forEach((dot, index) => {
       dot.classList.toggle('on', index === page);
@@ -1226,12 +1274,14 @@
 
   function buildCards() {
     const grid = document.querySelector('#home .hgrid');
-    HOME_PAGES.forEach((page, pageIndex) => page.columns.forEach((ids, columnIndex) => ids.forEach((id, rowIndex) => {
+    activeHomePages = computeHomePages();
+    activeHomePages.forEach((page, pageIndex) => page.columns.forEach((ids, columnIndex) => ids.forEach((id, rowIndex) => {
       if (!CARD_TITLES[id] || cardElement(id)) return;
       grid.insertAdjacentHTML('beforeend', cardMarkup(id, pageIndex, columnIndex, rowIndex, ids.length));
       const element = cardElement(id);
       element.dataset.base = element.getAttribute('style');
     })));
+    syncShortcutClusters();
   }
 
   function buildScreenParts() {
@@ -1486,6 +1536,7 @@
       window.__hmApply(shifts[HM.page]);
     });
     hook('axHome', (original) => (app) => {
+      if (isShortcutCluster(app)) return true;
       const id = app === 'Files' ? 'photos' : app;
       if (!views.has(id)) return original(app);
       resetToFirstScreen(id);
@@ -1771,7 +1822,8 @@
     provide: (name, api) => provided.set(name, api),
     need: (name) => provided.get(name),
     hook,
-    pages: HOME_PAGES.map((page, index) => ({ name: page.name, cards: page.columns.flat(), label: pageLabel(index) })),
+    reflowHome,
+    pages: activeHomePages.map((page, index) => ({ name: page.name, cards: page.columns.flat(), label: pageLabel(index) })),
     start,
   };
   registerPlaceholders();

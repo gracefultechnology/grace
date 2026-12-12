@@ -633,7 +633,6 @@ export effect function handlePrivacyShred(
           try dbQuery(tx, "DELETE FROM grace_concierge_tasks WHERE household_id = $1", [caller.householdId])
           try dbQuery(tx, "DELETE FROM grace_concierge_voice_calls WHERE household_id = $1", [caller.householdId])
           try dbQuery(tx, "DELETE FROM grace_calling_sessions WHERE household_id = $1", [caller.householdId])
-          try dbQuery(tx, "DELETE FROM grace_benefits_state WHERE household_id = $1", [caller.householdId])
           try dbQuery(tx, "DELETE FROM grace_concierge_verticals WHERE household_id = $1", [caller.householdId])
           try dbQuery(tx, "DELETE FROM grace_companion_sync WHERE household_id = $1", [caller.householdId])
           try dbQuery(tx, "DELETE FROM grace_reminders_state WHERE household_id = $1", [caller.householdId])
@@ -776,7 +775,6 @@ export effect function handleCirclePost(
             when { action: "seniorVeto" }: try circle.seniorVeto(try admit(by, ["SeniorOwner"]));
             when { action: "pairCompanion", let memberId }: try circle.pairCompanion(memberId, by);
             when { action: "setAccess", let memberId, let level }: try circle.setAccess(memberId, level, by);
-            when { action: "setBenefitsAccess", let memberId, let on }: try circle.setBenefitsAccess(memberId, on, try admit(by, ["SeniorOwner"]));
             when { action: "setPhoto", let memberId, let hash }: try circle.setPhoto(memberId, hash, by);
             when { action: "offerSeniorPhoto", let hash }: try circle.offerSeniorPhoto(hash, try admit(by, ["PrimaryCaregiver"]));
             when { action: "answerSeniorPhoto", let use }: try circle.answerSeniorPhoto(use, try admit(by, ["SeniorOwner"]));
@@ -813,7 +811,7 @@ export effect function handleCirclePost(
             try persistCircleEditorProposal(tx, caller.householdId, caller.memberId, next.revision)
           } else if (body.action === "pairCompanion" || body.action === "setPhoto" || body.action === "chooseCallsHer") {
             try persistCircleMemberProfile(tx, caller.householdId, body.memberId, personOf(next, body.memberId), next.revision)
-          } else if (body.action === "setAccess" || body.action === "setBenefitsAccess") {
+          } else if (body.action === "setAccess") {
             try persistCircleMemberProfile(tx, caller.householdId, body.memberId, personOf(next, body.memberId), next.revision)
             try persistCircleHouseholdSettings(tx, caller.householdId, next)
           } else if (body.action === "answerSeniorPhoto") {

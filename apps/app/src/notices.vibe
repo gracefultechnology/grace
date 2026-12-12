@@ -59,10 +59,6 @@ function noticeAppForSurface(surface: Surface): NoticeApp {
   switch (surface) {
     case "VideoCalling": return "CallsApp"
     case "Reminders": return "RemindersApp"
-    case "Rides": return "RidesApp"
-    case "Delivery": return "DeliveryApp"
-    case "Services": return "ServicesApp"
-    case "Benefits": return "BenefitsApp"
     default: return "NoApp"
   }
 }
@@ -89,7 +85,6 @@ effect function attachCareNoticeSync(
 ) {
   const syncedAsks = new Map<string, number>()
   const syncedDue = new Set<string>()
-  const seenArrivedRides = new Set<string>()
   let wasIncomingCall = false
 
   effect function wakeIfSleeping() {
@@ -113,18 +108,6 @@ effect function attachCareNoticeSync(
       const inCall = snapshot.remote.phase === "Ringing" || snapshot.remote.phase === "Live"
       if (inCall !== current.inCall) {
         notices.send({ type: "observeCall", inCall }, sentBy("Host")) catch () => undefined
-      }
-      const carHere = snapshot.rides.rides.some((r) => r.phase === "CarHere")
-      if (carHere) {
-        for (const ride of snapshot.rides.rides) {
-          if (ride.phase === "CarHere" && !seenArrivedRides.has(ride.id)) {
-            seenArrivedRides.add(ride.id)
-            try wakeIfSleeping()
-          }
-        }
-      }
-      if (carHere !== current.carHere) {
-        notices.send({ type: "observeCar", carHere }, sentBy("Host")) catch () => undefined
       }
 
       const nextDue = new Set<string>()
@@ -160,15 +143,6 @@ effect function attachCareNoticeSync(
           subject: `Missed call from ${callerName}`,
         })
       }
-      for (const order of snapshot.deliveries.orders) {
-        if (order.phase === "Unobserved") {
-          desiredAsks.set(`grocery:${order.id}`, {
-            kind: "OnlySheCanAnswer",
-            app: "DeliveryApp",
-            subject: "Did your groceries come?",
-          })
-        }
-      }
       for (const [key, askId] of syncedAsks) {
         if (!desiredAsks.has(key)) {
           notices.send({ type: "settleAsk", id: askId }, sentBy("App")) catch () => undefined
@@ -186,9 +160,6 @@ effect function attachCareNoticeSync(
   }
   const initialCare = try care.snapshot()
   wasIncomingCall = initialCare.remote.phase === "Ringing" && initialCare.remote.caller !== "" && initialCare.remote.caller !== "senior"
-  for (const ride of initialCare.rides.rides) {
-    if (ride.phase === "CarHere") seenArrivedRides.add(ride.id)
-  }
   try syncCare(initialCare)
   try fork.scoped Stream.runForEach(care.changes, (snapshot) => syncCare(snapshot))
 }

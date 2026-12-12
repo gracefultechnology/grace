@@ -16,6 +16,7 @@ import type { Event as ProposalEvent, Machine as Proposal } from "../gen/app__pr
 import { useMachine as useProposalMachine } from "../gen/app__proposal.react.ts";
 import { Machine as PageLayers } from "../gen/app__surface.effect.vibe";
 import type { PageLayer } from "../gen/app__surface.ts";
+import type { Machine as ShortcutsMachine } from "../gen/app__shortcuts.effect.vibe";
 import type { Machine as MailChoices } from "../gen/app__mailboxes.effect.vibe";
 import { type Event as WebsiteEvent, Machine as WebsiteRequests } from "../gen/app__websiteRequests.effect.vibe";
 import { useMachine as useWebsiteRequestsMachine } from "../gen/app__websiteRequests.react.ts";
@@ -48,9 +49,11 @@ import type { MailContent } from "./connector.vibe";
 import { Instances, type Updated } from "./instances.vibe";
 import { type Board, Mail } from "./mail.vibe";
 import { CarePlatform, type CarePlatformSnapshot, primaryHelperNameOf } from "./carePlatform.vibe";
+import { HomeShortcuts, type AddShortcutInput, type SavedLoginSummary, type Shortcuts } from "./shortcuts.vibe";
 import { PageHost } from "./page.vibe";
 import type { PriorReport } from "../gen/app__commitment.ts";
 import type { ClashConsent, FillBy, Prep } from "../gen/app__prep.ts";
+import type { LinkObservation } from "./nativePage.schema.ts";
 import { type GraceHand, type ValidatedTerms, Walkthrough } from "./walkthrough.vibe";
 import type { NoticeServices } from "./notices.vibe";
 import { SavedDetailsService } from "./savedDetails.vibe";
@@ -61,7 +64,7 @@ import type { EntryDetails } from "../gen/app__calendar.ts";
 import { type CalendarSource, type CalRow, homeCalendarHint, homeCalendarSignIn, homeCalendarStatus, type HomeCalendarStatus, type ManagedCalendar, managedHomeCalendarStatus, shownReminders, tabletKey, upcoming } from "../gen/app__calendars.ts";
 import { type HomeMailStatus, type MailSource, type Row as MailRow, homeRows, homeSignIn, homeStatus, type ManagedInbox, managedHomeEmails, managedHomeStatus, showsMail } from "../gen/app__mailboxes.ts";
 
-export type Runtime = ManagedRuntime.ManagedRuntime<Workspaces | PageLayers | WebsiteRequests | PageHost | Keyboard | Setup | SetupOnboarding | SavedDetailsService | Handoffs | AccountActions | ManagedReads | FileLibrary | SpeechActions | Updates | PasswordView | Passwords | ReplyControls | Agent | Conversation | BrowserGuide | GuidedRecovery | Walkthrough | CalendarNews | Accounts | Proposal | Instances | SignIns | NoticeServices | Library | MailChoices | CarePlatform, never>;
+export type Runtime = ManagedRuntime.ManagedRuntime<Workspaces | PageLayers | WebsiteRequests | PageHost | Keyboard | Setup | SetupOnboarding | SavedDetailsService | Handoffs | AccountActions | ManagedReads | FileLibrary | SpeechActions | Updates | PasswordView | Passwords | ReplyControls | Agent | Conversation | BrowserGuide | GuidedRecovery | Walkthrough | CalendarNews | Accounts | Proposal | Instances | SignIns | NoticeServices | Library | MailChoices | CarePlatform | HomeShortcuts | ShortcutsMachine, never>;
 type RuntimeEnv = Runtime extends ManagedRuntime.ManagedRuntime<infer Env, never> ? Env : never;
 
 export const RuntimeContext = createContext<Runtime | null>(null);
@@ -267,9 +270,11 @@ const autofillSetupChanges = Stream.unwrap(Effect.map(Passwords, (passwords) => 
 const savedPasswordsChanges = Stream.unwrap(Effect.map(Passwords, (passwords) => passwords.saved));
 const replyOfferChanges = Stream.unwrap(Effect.map(ReplyControls, (controls) => controls.state));
 const graceHandChanges = Stream.unwrap(Effect.map(Walkthrough, (walkthrough) => walkthrough.hand));
+const pageObservationChanges = Stream.unwrap(Effect.map(Walkthrough, (walkthrough) => walkthrough.observationChanges));
 const walkthroughPrepChanges = Stream.unwrap(Effect.map(Walkthrough, (walkthrough) => walkthrough.prepChanges));
 const wakeStatusChanges = Stream.unwrap(Effect.map(SpeechActions, (speech) => SubscriptionRef.changes(speech.wakeStatus)));
 const carePlatformChanges = Stream.unwrap(Effect.map(CarePlatform, (care) => care.changes));
+const shortcutsChanges = Stream.unwrap(Effect.map(HomeShortcuts, (shortcuts) => shortcuts.changes));
 const updatesViewChanges = Stream.unwrap(Effect.map(Updates, (service) => SubscriptionRef.changes(service.view)));
 const heardChanges = Stream.unwrap(Effect.map(SpeechActions, (speech) => SubscriptionRef.changes(speech.heard)));
 const spokenChanges = Stream.unwrap(Effect.map(SpeechActions, (speech) => SubscriptionRef.changes(speech.spoken)));
@@ -291,9 +296,11 @@ const managedReadsStores = new WeakMap<Runtime, ValueStore<ManagedSnapshot>>();
 const managedHomeStores = new WeakMap<Runtime, ValueStore<HomeCards | undefined>>();
 const replyOfferStores = new WeakMap<Runtime, ValueStore<ReplyOffer | undefined>>();
 const graceHandStores = new WeakMap<Runtime, ValueStore<GraceHand | undefined>>();
+const pageObservationStores = new WeakMap<Runtime, ValueStore<LinkObservation | undefined>>();
 const walkthroughPrepStores = new WeakMap<Runtime, ValueStore<Prep>>();
 const wakeStatusStores = new WeakMap<Runtime, ValueStore<WakeStatus>>();
 const carePlatformStores = new WeakMap<Runtime, ValueStore<CarePlatformSnapshot>>();
+const shortcutsStores = new WeakMap<Runtime, ValueStore<Shortcuts>>();
 const updatesViewStores = new WeakMap<Runtime, ValueStore<UpdateView>>();
 const heardStores = new WeakMap<Runtime, ValueStore<Heard>>();
 const spokenStores = new WeakMap<Runtime, ValueStore<Spoken>>();
@@ -303,6 +310,7 @@ const minuteStores = new WeakMap<Runtime, SubscriptionStore<Date>>();
 const pageHostCache = new WeakMap<Runtime, PageHost["Service"]>();
 const instancesCache = new WeakMap<Runtime, Instances["Service"]>();
 const carePlatformCache = new WeakMap<Runtime, CarePlatform["Service"]>();
+const shortcutsCache = new WeakMap<Runtime, HomeShortcuts["Service"]>();
 
 function pageHostFor(runtime: Runtime): PageHost["Service"] {
   const known = pageHostCache.get(runtime);
@@ -373,6 +381,15 @@ function graceHandStoreFor(runtime: Runtime) {
   return createReadStreamStore(graceHandStores, runtime, () => runtime.runSync(Effect.flatMap(Walkthrough, (walkthrough) => walkthrough.currentHand())), graceHandChanges);
 }
 
+function pageObservationStoreFor(runtime: Runtime) {
+  return createReadStreamStore(pageObservationStores, runtime, () => runtime.runSync(Effect.flatMap(Walkthrough, (walkthrough) => walkthrough.pageObservation())), pageObservationChanges);
+}
+
+export function usePageObservation(): LinkObservation | undefined {
+  const store = pageObservationStoreFor(useRuntime());
+  return useSyncExternalStore(store.subscribe, store.get, store.get);
+}
+
 function walkthroughPrepStoreFor(runtime: Runtime) {
   return createReadStreamStore(walkthroughPrepStores, runtime, () => runtime.runSync(Effect.flatMap(Walkthrough, (walkthrough) => walkthrough.prepState())), walkthroughPrepChanges);
 }
@@ -391,6 +408,53 @@ function carePlatformServiceFor(runtime: Runtime): CarePlatform["Service"] {
 
 function carePlatformStoreFor(runtime: Runtime): ValueStore<CarePlatformSnapshot> {
   return carePlatformStores.get(runtime) ?? createValueStreamStore(carePlatformStores, runtime, runtime.runSync(carePlatformServiceFor(runtime).snapshot()), carePlatformChanges);
+}
+
+function shortcutsServiceFor(runtime: Runtime): HomeShortcuts["Service"] {
+  const known = shortcutsCache.get(runtime);
+  if (known) return known;
+  const service = runtime.runSync(Effect.service(HomeShortcuts));
+  shortcutsCache.set(runtime, service);
+  return service;
+}
+
+function shortcutsStoreFor(runtime: Runtime): ValueStore<Shortcuts> {
+  return shortcutsStores.get(runtime) ?? createValueStreamStore(shortcutsStores, runtime, runtime.runSync(shortcutsServiceFor(runtime).get()), shortcutsChanges);
+}
+
+export function useHomeShortcuts() {
+  const runtime = useRuntime();
+  const store = shortcutsStoreFor(runtime);
+  const shortcuts = useSyncExternalStore(store.subscribe, store.get, store.get);
+  const service = shortcutsServiceFor(runtime);
+  return useMemo(() => ({
+    shortcuts,
+    addShortcut: (input: AddShortcutInput) => runtime.runPromise(service.addShortcut(input)),
+    removeShortcut: (id: string) => runtime.runPromise(service.removeShortcut(id)),
+    restoreDefaultShortcuts: () => runtime.runPromise(service.restoreDefaultShortcuts()),
+    openShortcut: (id: string) => runtime.runPromise(service.openShortcut(id)),
+    setHomePage: (page: number) => runtime.runPromise(service.setHomePage(page)),
+    setHasPasswords: (hasPasswords: boolean) => runtime.runPromise(service.setHasPasswords(hasPasswords)),
+  }), [shortcuts, runtime, service]);
+}
+
+const emptySavedLogins: readonly SavedLoginSummary[] = [];
+
+const selectSavedLogins = (state: PasswordViewState | undefined): readonly SavedLoginSummary[] => {
+  if (!state || state.vault.tag !== "OpenVault" || state.vault.entries.length === 0) return emptySavedLogins;
+  return state.vault.entries.map((entry) => ({
+    id: entry.id,
+    label: entry.label,
+    username: entry.username,
+    bindings: entry.bindings.flatMap((binding) => [binding.facet, binding.display]),
+  }));
+};
+
+const sameSavedLogins = (a: readonly SavedLoginSummary[], b: readonly SavedLoginSummary[]): boolean =>
+  a.length === b.length && a.every((entry, idx) => entry.id === b[idx]?.id && entry.label === b[idx]?.label && entry.username === b[idx]?.username);
+
+export function useSavedLoginSummaries(): readonly SavedLoginSummary[] {
+  return useStoreSelector(passwordViewStoreFor(useRuntime()), selectSavedLogins, sameSavedLogins);
 }
 
 function workspaceStoreFor(runtime: Runtime) {
@@ -440,6 +504,8 @@ export async function primeRuntime(runtime: Runtime): Promise<void> {
     managedHome,
     replyOffer,
     careService,
+    shortcutsService,
+    shortcutsState,
     details,
   ] = await runtime.runPromise(
     Effect.all([
@@ -462,6 +528,8 @@ export async function primeRuntime(runtime: Runtime): Promise<void> {
       Effect.flatMap(ManagedReads, (reads) => reads.homeCards()),
       Effect.flatMap(ReplyControls, (controls) => controls.get()),
       Effect.service(CarePlatform),
+      Effect.service(HomeShortcuts),
+      Effect.flatMap(HomeShortcuts, (svc) => svc.get()),
       Effect.flatMap(SavedDetailsService, (svc) => svc.get()),
     ]),
   );
@@ -472,6 +540,7 @@ export async function primeRuntime(runtime: Runtime): Promise<void> {
   calendarNewsCache.set(runtime, Option.getOrUndefined(calendarNews) ?? null);
   instancesCache.set(runtime, instances);
   carePlatformCache.set(runtime, careService);
+  shortcutsCache.set(runtime, shortcutsService);
   workspaceStoreFor(runtime).seed(workspace);
   setupStoreFor(runtime).seed(setup);
   passwordViewStoreFor(runtime).seed(passwordView);
@@ -485,6 +554,7 @@ export async function primeRuntime(runtime: Runtime): Promise<void> {
   managedReadsStoreFor(runtime).seed(managedSnapshot);
   managedHomeStoreFor(runtime).seed(managedHome);
   replyOfferStoreFor(runtime).seed(replyOffer);
+  shortcutsStoreFor(runtime).seed(shortcutsState);
   savedDetailsStoreFor(runtime).seed(details);
   primedRuntimes.add(runtime);
 }
@@ -596,6 +666,7 @@ const selectPasswordGuide = (state: PasswordViewState | undefined): PasswordGuid
 });
 
 const passwordRequests = new WeakMap<Runtime, (revision: number) => Promise<boolean>>();
+const loginFillGuides = new WeakMap<Runtime, () => Promise<boolean>>();
 
 export function usePasswordGuide() {
   const runtime = useRuntime();
@@ -605,7 +676,12 @@ export function usePasswordGuide() {
     request = (revision: number) => runtime.runPromise(Effect.flatMap(Effect.service(Passwords), (service) => service.guideTyped(revision)));
     passwordRequests.set(runtime, request);
   }
-  return useMemo(() => ({ guide, mic, request }), [guide, mic, request]);
+  let guideLoginFill = loginFillGuides.get(runtime);
+  if (!guideLoginFill) {
+    guideLoginFill = () => runtime.runPromise(Effect.flatMap(Effect.service(Passwords), (service) => service.guideLoginFill()));
+    loginFillGuides.set(runtime, guideLoginFill);
+  }
+  return useMemo(() => ({ guide, mic, request, guideLoginFill }), [guide, mic, request, guideLoginFill]);
 }
 
 const pointings: Record<GuidanceKind, GuidePointing["kind"]> = { Look: "point", Tap: "instruction", Done: "confirm" };
