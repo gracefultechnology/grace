@@ -1085,7 +1085,11 @@ pure def lawMembershipCodesRequireAnInactiveAccount(account: GraceAccount): bool
 
 Sign in with Google on the tablet opens the Android Google account picker.
 The person can choose the account they want, including one they need to add
-to Android. Grace receives the result in the app and checks its own session.
+to Android. Right after she picks it, the same Google sheet asks her for
+the email and calendar permissions Grace's own connection asks for, and
+Grace passes Google's one-use code with the sign-in so that one consent
+also connects her email and calendar; turning that part down still signs
+her in, with nothing connected. Grace receives the result in the app and checks its own session.
 Cancelling the picker or finding it unavailable leaves the person in Grace.
 The tablet does not open Grace's public account page to sign in. Sign-in
 started on the public web page uses Google's web flow and returns to Grace

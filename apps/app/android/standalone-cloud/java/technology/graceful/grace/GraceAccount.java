@@ -361,7 +361,7 @@ public final class GraceAccount extends Plugin {
   if (pending.signal().isCanceled()) return;
   var activity = getActivity();
   if (activity == null || activity.isFinishing() || activity.isDestroyed()) {
-   ACCOUNT.execute(() -> finishPicker(pending, null, new GetCredentialCancellationException()));
+   ACCOUNT.execute(() -> finishPicker(pending, null, new GetCredentialCancellationException(), null));
    return;
   }
   try {
@@ -370,15 +370,35 @@ public final class GraceAccount extends Plugin {
    var request = new GetCredentialRequest.Builder().addCredentialOption(option).build();
    CredentialManager.create(activity).getCredentialAsync(activity, request, pending.signal(), ACCOUNT,
        new CredentialManagerCallback<GetCredentialResponse, GetCredentialException>() {
-        @Override public void onResult(GetCredentialResponse response) { finishPicker(pending, response, null); }
-        @Override public void onError(GetCredentialException error) { finishPicker(pending, null, error); }
+        @Override public void onResult(GetCredentialResponse response) { consentGoogle(pending, response); }
+        @Override public void onError(GetCredentialException error) { finishPicker(pending, null, error, null); }
        });
   } catch (RuntimeException unavailable) {
-   ACCOUNT.execute(() -> finishPicker(pending, null, new GetCredentialProviderConfigurationException()));
+   ACCOUNT.execute(() -> finishPicker(pending, null, new GetCredentialProviderConfigurationException(), null));
   }
  }
 
- private void finishPicker(Picker pending, GetCredentialResponse response, GetCredentialException error) {
+ private void consentGoogle(Picker pending, GetCredentialResponse response) {
+  var activity = getActivity();
+  String email;
+  try {
+   if (pending.leaseUpgrade() || activity == null || !(response.getCredential() instanceof CustomCredential custom)) throw new IllegalStateException("No consent");
+   email = GoogleIdTokenCredential.createFrom(custom.getData()).getId();
+  } catch (RuntimeException skipped) {
+   finishPicker(pending, response, null, null);
+   return;
+  }
+  try {
+   var everything = new GraceGoogleConsent.Capabilities(true, true, true, true, true);
+   var request = new GraceGoogleConsent.Request(email, pending.attempt().serverClientId(), everything);
+   GraceGoogleConsent.start(activity, request, pending.signal(), result ->
+     ACCOUNT.execute(() -> finishPicker(pending, response, null, result instanceof GraceGoogleConsent.Code code ? code.value() : null)));
+  } catch (RuntimeException unavailable) {
+   finishPicker(pending, response, null, null);
+  }
+ }
+
+ private void finishPicker(Picker pending, GetCredentialResponse response, GetCredentialException error, String serverCode) {
   if (picker != pending) return;
   picker = null;
   CloudDeviceAccount account = account(getContext());
@@ -390,7 +410,7 @@ public final class GraceAccount extends Plugin {
      throw new IllegalStateException("Invalid Google credential type");
     String idToken = GoogleIdTokenCredential.createFrom(custom.getData()).getIdToken();
     changeAccount(() -> {
-     if (!account.finishNativeGoogle(pending.attempt(), idToken, null)) throw new IllegalStateException("Google sign-in expired");
+     if (!account.finishNativeGoogle(pending.attempt(), idToken, serverCode)) throw new IllegalStateException("Google sign-in expired");
      GracePasswordsOwner.confirmVerifiedAccount(getContext(), account.session());
      return null;
     });
