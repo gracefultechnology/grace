@@ -7,6 +7,7 @@ import {
   circlePostRoute,
   companionPairingInviteRoute,
   declassifyEnclaveSessionPresent,
+  enclaveAllowsDeviceBearer,
   livenessHealthRoute,
   type SecretEnclaveSessionToken,
 } from "../gen/cloud__enclave.effect.vibe"
@@ -116,8 +117,8 @@ function attachHeaders(response: Response, requestId: string, extra: Readonly<Re
   })
 }
 
-function parseEnclaveSessionToken(request: Request): SecretEnclaveSessionToken | undefined {
-  const raw = sessionToken(request)
+function parseEnclaveSessionToken(request: Request, syntheticPilot: boolean): SecretEnclaveSessionToken | undefined {
+  const raw = sessionToken(request, enclaveAllowsDeviceBearer(syntheticPilot))
   if (raw === undefined) return undefined
   const decoded = Option.getOrUndefined(Schema.decodeUnknownOption(Schemas.SecretEnclaveSessionToken)(raw))
   return decoded !== undefined && declassifyEnclaveSessionPresent(decoded) ? decoded : undefined
@@ -241,7 +242,8 @@ effect function respond(request: Request, options: EnclaveFetchOptions, allowedO
     return attachHeaders(lookupResponse, requestId, cors)
   }
 
-  const token = parseEnclaveSessionToken(request)
+  const syntheticPilot = (env.ENCLAVE_ZONE_MODE ?? "two-zone-hipaa") === "synthetic-pilot"
+  const token = parseEnclaveSessionToken(request, syntheticPilot)
   if (token === undefined) return responseJson(401, { error: "authentication_required" }, requestId, cors)
   const admitted = effect {
     const session = try enclaveSession(env.PUBLIC_API_ORIGIN, token, try asksForHelp(request, url))

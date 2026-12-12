@@ -559,9 +559,12 @@ pure val complianceB2bQuestionnairePostRoute: EnclaveEndpoint = {
 
 ### Enclave session tokens leave only into Eliza identity bearer headers and one-way caller digests
 
+Only when running in synthetic pilot mode (`ENCLAVE_ZONE_MODE=synthetic-pilot`, without protected health data) may a tablet send its active Eliza device key in the Authorization bearer header. The enclave checks the key with Eliza on every request and applies the same household membership and invitation rules as it does for a sign-in session. Cookies still carry only sign-in sessions, device leases are refused in all modes, and the protected enclave continues to require a sign-in session.
+
 ```quint
 type SecretEnclaveSessionToken = str
 
+pure def enclaveAllowsDeviceBearer(syntheticPilot: bool): bool = syntheticPilot
 pure def declassifyEnclaveSessionPresent(token: SecretEnclaveSessionToken): bool = token != ""
 pure def declassifyToEnclaveBearerHeader(token: SecretEnclaveSessionToken): str = token
 pure def declassifyToEnclaveCallerDigest(token: SecretEnclaveSessionToken): str = token

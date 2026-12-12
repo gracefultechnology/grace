@@ -1291,6 +1291,19 @@ describe(`Phase 2 HIPAA Enclave routes: health, audit chain, PHI routing, Zone-2
       }
       try expectDeep(heldByTablet, { eliza: 200, key: [401, 401], lease: 401 })
 
+      const pilotEnv: EnclaveEnv = { ...defaultEnclaveEnv, ENCLAVE_ZONE_MODE: "synthetic-pilot", ZONE1_BAA_EXECUTED: "false" }
+      const pilotHealth = effect (token: string) => {
+        const { status, body } = try callEnclave("GET", "/api/product/enclave/health", undefined, { env: pilotEnv, token })
+        return [status, body.householdId ?? body.reason ?? body.error]
+      }
+      try expectDeep(try pilotHealth(deviceKey), [200, "hh_beta"])
+      try expectDeep(try pilotHealth(leaseToken), [401, "authentication_required"])
+      const unrelatedDeviceKey = `eliza_mobile_${"e".repeat(64)}`
+      try promise(() => eliza.deviceKey("acc_alpha", unrelatedDeviceKey))
+      try expectDeep(try pilotHealth(unrelatedDeviceKey), [403, "care_circle_membership_required"])
+      try expectDeep(try promise(() => eliza.revokeDevice(deviceKey)), 204)
+      try expectDeep(try pilotHealth(deviceKey), [401, "authentication_required"])
+
       const outage = effect () => {
         const known = { status: 200, headers: { "content-type": "application/json" }, body: JSON.stringify({ success: true, data: { id: "acc_beta", organization_id: "hh_beta" } }) }
         const stub = try promise(() => startElizaAnswering(known))
