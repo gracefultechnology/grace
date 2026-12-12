@@ -11,7 +11,7 @@ import { createStoreEnclaveDbClient } from "../../src/server.vibe"
 import { startElizaCloud, type CloudAccount } from "./elizaCloud.vibe"
 
 module node {
-  import { createHmac } from "node:crypto"
+  import { createHash, createHmac } from "node:crypto"
   import { createServer } from "node:http"
 
   export type LoopbackProviderServer = {
@@ -92,6 +92,16 @@ module node {
   }
 
   /** @throws {never} */
+  export function signLiveKitWebhookToken(apiKey: string, secret: string, rawBody: string): string {
+    const header = Buffer.from(JSON.stringify({ alg: "HS256", typ: "JWT" }), "utf8").toString("base64url")
+    const nowSec = Math.floor(Date.now() / 1000)
+    const sha256 = createHash("sha256").update(rawBody, "utf8").digest("base64")
+    const payload = Buffer.from(JSON.stringify({ iss: apiKey, nbf: nowSec - 5, exp: nowSec + 120, sha256 }), "utf8").toString("base64url")
+    const sig = createHmac("sha256", secret).update(`${header}.${payload}`).digest("base64url")
+    return `${header}.${payload}.${sig}`
+  }
+
+  /** @throws {never} */
   export function decodeJwtPayload(token: string): Record<string, unknown> {
     const parts = token.split(".")
     if (parts.length !== 3) return {}
@@ -103,7 +113,7 @@ module node {
   }
 }
 
-import { decodeJwtPayload, makeRequest, makeTextResponse, parseJsonObject, signSystemActor, startLoopbackProviderServer } from node
+import { decodeJwtPayload, makeRequest, makeTextResponse, parseJsonObject, signLiveKitWebhookToken, signSystemActor, startLoopbackProviderServer } from node
 
 const enclaveOrigin = "https://api.graceforseniors.com"
 const webOrigin = "https://app.graceforseniors.com"
@@ -190,13 +200,13 @@ effect function seedPass7Household() {
     try tx.query("INSERT INTO grace_households (household_id, account_key) VALUES ('hh_pass7', 'acc_p7_primary')")
     try tx.query("INSERT INTO grace_household_keys (household_id, kms_key_arn) VALUES ('hh_pass7', 'alias/grace-hdek-hh_pass7')")
     try tx.query(
-      "INSERT INTO grace_care_circle_members (household_id, member_id, actor_role, member_status, invited_by, account_key, display_name, access_level, benefits_access, has_companion) VALUES " +
-        "('hh_pass7', 'senior', 'SeniorOwner', 'ActiveMember', 'seed', 'acc_p7_senior', 'Margaret', 'CallOnly', TRUE, TRUE)," +
-        "('hh_pass7', 'primary', 'PrimaryCaregiver', 'ActiveMember', 'seed', 'acc_p7_primary', 'Susan', 'HelpOnScreen', TRUE, TRUE)," +
-        "('hh_pass7', 'concierge', 'ConciergeAgent', 'ActiveMember', 'seed', 'acc_p7_concierge', 'Desk', 'CallOnly', FALSE, FALSE)," +
-        "('hh_pass7', 'helper', 'CareHelper', 'ActiveMember', 'seed', 'acc_p7_helper', 'Pat', 'CallOnly', FALSE, FALSE)," +
-        "('hh_pass7', 'family', 'FamilyMember', 'ActiveMember', 'seed', 'acc_p7_family', 'Dan', 'CallOnly', FALSE, FALSE)," +
-        "('hh_pass7', 'editor', 'CaregiverEditor', 'ActiveMember', 'seed', 'acc_p7_editor', 'Ed', 'SeeScreen', TRUE, TRUE)",
+      "INSERT INTO grace_care_circle_members (household_id, member_id, actor_role, member_status, invited_by, account_key, display_name, can_view_screen, can_control_screen, has_companion) VALUES " +
+        "('hh_pass7', 'senior', 'SeniorOwner', 'ActiveMember', 'seed', 'acc_p7_senior', 'Margaret', FALSE, FALSE, TRUE)," +
+        "('hh_pass7', 'primary', 'PrimaryCaregiver', 'ActiveMember', 'seed', 'acc_p7_primary', 'Susan', TRUE, TRUE, TRUE)," +
+        "('hh_pass7', 'concierge', 'ConciergeAgent', 'ActiveMember', 'seed', 'acc_p7_concierge', 'Desk', FALSE, FALSE, FALSE)," +
+        "('hh_pass7', 'helper', 'CareHelper', 'ActiveMember', 'seed', 'acc_p7_helper', 'Pat', FALSE, FALSE, FALSE)," +
+        "('hh_pass7', 'family', 'FamilyMember', 'ActiveMember', 'seed', 'acc_p7_family', 'Dan', FALSE, FALSE, FALSE)," +
+        "('hh_pass7', 'editor', 'CaregiverEditor', 'ActiveMember', 'seed', 'acc_p7_editor', 'Ed', TRUE, FALSE, TRUE)",
     )
   })
 }
@@ -303,8 +313,9 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
         ["/api/product/enclave/compliance/b2b-questionnaire", { action: "setChannel", channel: "B2bClinicianProgram" }, "acc_p7_primary"],
       ]
 
+      const callingEnabledEnv = baseEnv({ GRACE_ENABLE_VIDEO_CALLING: "true" })
       for (const [path, body, account] of forbiddenCases) {
-        const res = try invokeRoute({ method: "POST", path, body, account })
+        const res = try invokeRoute({ method: "POST", path, body, account, env: callingEnabledEnv })
         try expectDeep([path, account, res.status, res.body.error], [path, account, 403, "forbidden_actor"])
       }
 
@@ -333,15 +344,6 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
         ),
       )
       try expectDeep(Exit.isFailure(badRoleInsert), true)
-
-      const conciergeBenefitsRls = try store.transaction(effect (tx) => {
-        try tx.query("SET LOCAL ROLE grace_app")
-        try tx.query(
-          "SELECT set_config('app.current_household_id', 'hh_pass7', true), set_config('app.current_actor_role', 'ConciergeAgent', true)",
-        )
-        return try tx.query("SELECT household_id FROM grace_benefits_state")
-      })
-      try expectDeep(conciergeBenefitsRls.length, 0)
     }
   })
 
@@ -429,7 +431,22 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
         return jsonResponse(200, { ok: true })
       }
 
+      const defaultHealth = try invokeRoute({ method: "GET", path: "/api/product/enclave/health", account: "acc_p7_senior" })
+      try expectDeep(defaultHealth.status, 200)
+      try expectDeep(defaultHealth.body.features, { videoCallingEnabled: false })
+      const defaultCallingGet = try invokeRoute({ method: "GET", path: "/api/product/enclave/calling", account: "acc_p7_senior" })
+      try expectDeep([defaultCallingGet.status, defaultCallingGet.body.error], [403, "feature_disabled"])
+      const defaultCallingPost = try invokeRoute({ method: "POST", path: "/api/product/enclave/calling", body: { action: "joinCall" }, account: "acc_p7_senior" })
+      try expectDeep([defaultCallingPost.status, defaultCallingPost.body.error], [403, "feature_disabled"])
+      const defaultWebhook = try invokeRoute({ method: "POST", path: "/api/product/enclave/webhooks/livekit", body: { event: "room_finished" }, unauthenticated: true })
+      try expectDeep([defaultWebhook.status, defaultWebhook.body.error], [403, "feature_disabled"])
+      const defaultControlBlocked = try invokeRoute({ method: "POST", path: "/api/product/enclave/circle", body: { action: "setScreenControl", memberId: "editor", allowed: true }, account: "acc_p7_senior" })
+      try expectDeep([defaultControlBlocked.status, defaultControlBlocked.body.error], [403, "care_circle_rejected"])
+      const defaultViewAllowed = try invokeRoute({ method: "POST", path: "/api/product/enclave/circle", body: { action: "setScreenView", memberId: "helper", allowed: true }, account: "acc_p7_senior" })
+      try expectDeep(defaultViewAllowed.status, 200)
+
       const fullEnv = baseEnv({
+        GRACE_ENABLE_VIDEO_CALLING: "true",
         LIVEKIT_BAA_URL: "https://livekit.example.test",
         LIVEKIT_API_KEY: "LK_TEST_KEY",
         LIVEKIT_API_SECRET: "livekit-super-secret-signing-key",
@@ -441,6 +458,8 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
         STRIPE_API_URL: "https://stripe.example.test",
         STRIPE_API_KEY: "sk_test_zone2",
       })
+      const enabledHealth = try invokeRoute({ method: "GET", path: "/api/product/enclave/health", account: "acc_p7_senior", env: fullEnv })
+      try expectDeep(enabledHealth.body.features, { videoCallingEnabled: true })
 
       const syncCall = try invokeRoute({
         method: "POST",
@@ -471,15 +490,28 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
         deps: { externalFetch: mockExternalFetch },
       })
       try expectDeep([placeCall.status, placeCall.body.error], [200, undefined], "placeCall")
-      const livekit = placeCall.body.livekit as { readonly url: string; readonly roomName: string; readonly token: string }
+      const livekit = placeCall.body.livekit as { readonly url: string; readonly roomName: string; readonly token: string; readonly identity: string; readonly transport: string }
       try expectDeep(livekit.url, "https://livekit.example.test")
       try expectDeep(livekit.roomName, "grace-call-hh_pass7")
+      try expectDeep(livekit.identity, "senior")
+      try expectDeep(livekit.transport, "livekit")
       const jwtParts = livekit.token.split(".")
       try expectDeep(jwtParts.length, 3)
       const jwtPayload = decodeJwtPayload(livekit.token)
       try expectDeep(jwtPayload.iss, "LK_TEST_KEY")
       try expectDeep(jwtPayload.sub, "senior")
       try expectDeep((jwtPayload.video as Record<string, unknown>).roomJoin, true)
+
+      const primaryPoll = try invokeRoute({
+        method: "GET",
+        path: "/api/product/enclave/calling",
+        account: "acc_p7_primary",
+        env: fullEnv,
+        deps: { externalFetch: mockExternalFetch },
+      })
+      try expectDeep(primaryPoll.status, 200)
+      const primaryLk = primaryPoll.body.livekit as { readonly identity: string; readonly transport: string; readonly token: string }
+      try expectDeep([primaryLk.identity, primaryLk.transport, decodeJwtPayload(primaryLk.token).sub], ["primary", "livekit", "primary"])
       try expectDeep(capturedOutbound.some((r) => r.url === "https://livekit.example.test/twirp/livekit.RoomService/CreateRoom"), true)
       try expectDeep(capturedOutbound.some((r) => r.url === "https://apns.example.test/3/device/apns-voip-tok-1"), true)
       try expectDeep(capturedOutbound.some((r) => r.url === "https://fcm.example.test/v1/projects/grace-companion/messages:send"), true)
@@ -582,14 +614,29 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
       const remUpsert = try invokeRoute({
         method: "POST",
         path: "/api/product/enclave/reminders",
-        body: { action: "upsert", reminder: { id: "rem-1", title: "Take morning walk", timeIso: "2026-12-06T09:00:00Z" } },
+        body: { action: "upsert", reminder: { id: "rem-1", title: "Take morning walk", timeIso: "2026-12-06T09:00:00Z", recurrence: "OnDays", days: ["1", "3", "5"], tellFamily: false } },
         account: "acc_p7_senior",
       })
       try expectDeep(remUpsert.status, 200)
       try expectDeep(remUpsert.body.revision, 1)
+      const helperSkip = try invokeRoute({
+        method: "POST",
+        path: "/api/product/enclave/reminders",
+        body: { action: "skip", id: "rem-1" },
+        account: "acc_p7_helper",
+      })
+      try expectDeep(helperSkip.status, 200)
+      const familyRemDenied = try invokeRoute({
+        method: "POST",
+        path: "/api/product/enclave/reminders",
+        body: { action: "complete", id: "rem-1" },
+        account: "acc_p7_family",
+      })
+      try expectDeep([familyRemDenied.status, familyRemDenied.body.error], [403, "forbidden_actor"])
       const remGet = try invokeRoute({ method: "GET", path: "/api/product/enclave/reminders", account: "acc_p7_senior" })
       try expectDeep(remGet.status, 200)
-      try expectDeep((remGet.body.reminders as ReadonlyArray<unknown>).length, 1)
+      const remList = remGet.body.reminders as ReadonlyArray<Record<string, unknown>>
+      try expectDeep([remList.length, remList[0]?.outcome, remList[0]?.recurrence], [1, "Skipped", "OnDays"])
 
       const wellOffer = try invokeRoute({
         method: "POST",
@@ -727,6 +774,7 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
         return jsonResponse(200, { ok: true })
       }
       const fullEnv = baseEnv({
+        GRACE_ENABLE_VIDEO_CALLING: "true",
         LIVEKIT_BAA_URL: "https://livekit.graceforseniors.com",
         LIVEKIT_API_KEY: "lk_key_wave2",
         LIVEKIT_API_SECRET: "lk_secret_wave2_32bytes_minimum_ok",
@@ -759,9 +807,36 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
       try expectDeep([joined.status, joined.body.error], [200, undefined], "primary joinCall")
       const joinedState = joined.body.state as Record<string, unknown>
       const joinedLk = joined.body.livekit as Record<string, unknown>
-      try expectDeep(joinedState.phase, "Live")
+      try expectDeep(joinedState.phase, "Ringing")
+      try expectDeep([joinedLk.identity, joinedLk.transport, joinedLk.roomName], ["primary", "livekit", "grace-call-hh_pass7"])
       try expectDeep(typeof joinedLk.token === "string" && joinedLk.token.split(".").length === 3, true)
-      try expectDeep(joinedLk.roomName, "grace-call-hh_pass7")
+
+      const sendWebhook = (payload: Record<string, unknown>, authOverride?: string) => {
+        const raw = JSON.stringify(payload)
+        const token = authOverride ?? signLiveKitWebhookToken("lk_key_wave2", "lk_secret_wave2_32bytes_minimum_ok", raw)
+        return invokeRoute({
+          method: "POST",
+          path: "/api/product/enclave/webhooks/livekit",
+          body: payload,
+          unauthenticated: true,
+          headers: { authorization: token },
+          env: fullEnv,
+          dbOverride: trackedDb,
+        })
+      }
+      const roomMeta = { name: "grace-call-hh_pass7", metadata: JSON.stringify({ householdId: "hh_pass7" }) }
+      const badWebhook = try sendWebhook({ event: "participant_joined", room: roomMeta, participant: { identity: "senior" } }, "invalid.jwt.token")
+      try expectDeep([badWebhook.status, badWebhook.body.error], [401, "livekit_webhook_unauthorized"])
+      const seniorJoinedWh = try sendWebhook({ event: "participant_joined", room: roomMeta, participant: { identity: "senior" } })
+      try expectDeep(seniorJoinedWh.status, 200)
+      const primaryJoinedWh = try sendWebhook({ event: "participant_joined", room: roomMeta, participant: { identity: "primary" } })
+      try expectDeep([primaryJoinedWh.status, (primaryJoinedWh.body.state as Record<string, unknown>).phase], [200, "Live"])
+      const linkLostWh = try sendWebhook({ event: "participant_connection_aborted", room: roomMeta, participant: { identity: "primary" } })
+      try expectDeep([linkLostWh.status, (linkLostWh.body.state as Record<string, unknown>).reconnecting], [200, ["primary"]])
+      const linkRestoredWh = try sendWebhook({ event: "participant_joined", room: roomMeta, participant: { identity: "primary" } })
+      try expectDeep([linkRestoredWh.status, (linkRestoredWh.body.state as Record<string, unknown>).reconnecting], [200, []])
+      const primaryLeftWh = try sendWebhook({ event: "participant_left", room: roomMeta, participant: { identity: "primary" } })
+      try expectDeep([primaryLeftWh.status, (primaryLeftWh.body.state as Record<string, unknown>).phase], [200, "Ended"])
 
       try expectDeep((try invokeRoute({ method: "POST", path: "/api/product/enclave/concierge/rides", body: { action: "setUpRideVendor", provider: "UberHealth" }, account: "acc_p7_primary" })).status, 200)
       try expectDeep((try invokeRoute({ method: "POST", path: "/api/product/enclave/concierge/rides", body: { action: "configureRides", fareCapCents: 6000, askEveryTime: false, mobility: "Standard", riderPhone: "MobilePhone" }, account: "acc_p7_primary" })).status, 200)

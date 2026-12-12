@@ -1,4 +1,4 @@
-// spec/platform/wellnessAndEnrichment.md, "Story: Offer senior-paced proactive daily check-ins respecting quiet hours, snooze and opt-out"; spec/platform/deviceHardening.md, "Story: Verify platform attestation before issuing mTLS leases and block cleartext traffic"; spec/platform/nonSamdGuardrails.md, "Story: Export B2B clinician questionnaires strictly unscored and raw-capture-only"
+// spec/companion/sharedCalendar.md, "Story: Add an appointment or a reminder Margaret sees on her tablet"; spec/platform/wellnessAndEnrichment.md, "Story: Offer senior-paced proactive daily check-ins respecting quiet hours, snooze and opt-out"; spec/platform/deviceHardening.md, "Story: Verify platform attestation before issuing mTLS leases and block cleartext traffic"; spec/platform/nonSamdGuardrails.md, "Story: Export B2B clinician questionnaires strictly unscored and raw-capture-only"
 import {
   DeviceHardeningRejected,
   DeviceHardeningService,
@@ -68,12 +68,13 @@ export effect function handleRemindersGet(db: EnclaveDbClient, account: string) 
 export effect function handleRemindersPost(request: Request, db: EnclaveDbClient, account: string) {
   const body = try decodeBodyWith(request, decodeRemindersBody)
   return try withHouseholdTransaction(db, account, (caller, tx) => effect {
-    const isAdminOrEditor =
+    const mayManageReminder =
       caller.actorRole === "SeniorOwner" ||
       caller.actorRole === "PrimaryCaregiver" ||
-      caller.actorRole === "CaregiverEditor"
-    if ((body.action === "remove" || body.action === "replaceAll") && !isAdminOrEditor) {
-      return try forbiddenActorDeny(tx, caller.householdId, "Phi", `reminders.${body.action}.role_denied`, body.action, "CaregiverEditor")
+      caller.actorRole === "CaregiverEditor" ||
+      caller.actorRole === "CareHelper"
+    if (!mayManageReminder) {
+      return try forbiddenActorDeny(tx, caller.householdId, "Phi", `reminders.${body.action}.role_denied`, body.action, "CareHelper")
     }
     const current = try loadRemindersState(tx, caller.householdId)
     let nextReminders: readonly ReminderItem[]
@@ -84,11 +85,15 @@ export effect function handleRemindersPost(request: Request, db: EnclaveDbClient
       nextReminders = [...filtered, body.reminder]
     } else if (body.action === "complete") {
       nextReminders = current.reminders.map((item) =>
-        item.id === body.id ? { ...item, done: true } : item,
+        item.id === body.id ? { ...item, done: true, outcome: "Done" as const } : item,
+      )
+    } else if (body.action === "skip") {
+      nextReminders = current.reminders.map((item) =>
+        item.id === body.id ? { ...item, done: false, outcome: "Skipped" as const } : item,
       )
     } else if (body.action === "snooze") {
       nextReminders = current.reminders.map((item) =>
-        item.id === body.id ? { ...item, snoozedUntilIso: body.snoozedUntilIso } : item,
+        item.id === body.id ? { ...item, snoozedUntilIso: body.snoozedUntilIso, snoozes: (item.snoozes ?? 0) + 1 } : item,
       )
     } else {
       nextReminders = current.reminders.filter((item) => item.id !== body.id)

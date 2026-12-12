@@ -1,4 +1,4 @@
-// spec/platform/phiEnclave.md, "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation"; spec/platform/phiEnclave.md, "Story: Cryptographically shred a household's H-DEK on deletion while keeping 6-year WORM audits"; spec/shared/auditLog.md, "Story: Append tamper-evident audit records for every sensitive event"; spec/shared/careCircle.md, "Story: Invite and verify members of the senior's care circle"; spec/shared/vaultCrypto.md, "Story: Execute or veto 72-hour 2-of-2 Shamir Executor Vault Recovery"; spec/shared/calling.md, "Story: Call someone from the tablet"; spec/shared/benefits.md, "Story: Find help I may qualify for"; spec/concierge/orchestration.md, "Story: Scope and execute a concierge request with explicit approval"; spec/concierge/outboundVoice.md, "Story: Place outbound calls from an A-attested shared pool without spoofing or a dedicated agent number"
+// spec/platform/phiEnclave.md, "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation"; spec/platform/phiEnclave.md, "Story: Cryptographically shred a household's H-DEK on deletion while keeping 6-year WORM audits"; spec/shared/auditLog.md, "Story: Append tamper-evident audit records for every sensitive event"; spec/shared/careCircle.md, "Story: Invite and verify members of the senior's care circle"; spec/shared/vaultCrypto.md, "Story: Execute or veto 72-hour 2-of-2 Shamir Executor Vault Recovery"; spec/shared/calling.md, "Story: Call someone from the tablet"; spec/concierge/orchestration.md, "Story: Scope and execute a concierge request with explicit approval"; spec/concierge/outboundVoice.md, "Story: Place outbound calls from an A-attested shared pool without spoofing or a dedicated agent number"
 import {
   type AttestationLevel,
   type CallPhase,
@@ -22,7 +22,6 @@ import {
   wellnessRhythmInitial,
 } from "@repo/platform"
 import {
-  type Access,
   type AccessChange,
   type ActorRole,
   type AlertConcern,
@@ -32,7 +31,6 @@ import {
   AuditLogRejected,
   AuditLogService,
   type AuditResultKind,
-  type Benefits,
   type Call,
   type CareCircle,
   type CarePlanMode,
@@ -51,7 +49,6 @@ import {
   type SusanAlert,
   type VaultMode,
   computeMerkleRoot,
-  decodeBenefitsState,
   decodeCallState,
   defaultCryptoBackend,
   eligibleForAgentRetrieval,
@@ -59,8 +56,8 @@ import {
   existencePointerOnly,
   formatIsoTimestamp,
   hashChainEntry,
-  initialBenefits,
   initialCall,
+  isVideoCallingEnabled,
   maxStepUpLeaseMin,
   minRetentionDays,
   sealAuditPayload,
@@ -253,7 +250,6 @@ const CARE_PLANS: ReadonlySet<CarePlanMode> = new Set(["Independent", "Collabora
 const VAULT_MODES: ReadonlySet<VaultMode> = new Set(["SeniorFull", "SeniorAutofillOnly"])
 const ACTOR_ROLES: ReadonlySet<ActorRole> = new Set(["SeniorOwner", "PrimaryCaregiver", "CaregiverEditor", "FamilyMember", "CareHelper", "ConciergeAgent"])
 const MEMBER_STATUSES: ReadonlySet<MemberStatus> = new Set(["InvitedMember", "ActiveMember", "RevokedMember"])
-const ACCESS_LEVELS: ReadonlySet<Access> = new Set(["CallOnly", "SeeScreen", "HelpOnScreen"])
 const RECOVERY_PHASES: ReadonlySet<RecoveryPhase> = new Set(["RecoveryIdle", "RecoveryPending72h", "RecoveryVetoed", "RecoveryCompleted"])
 
 const Pass6AccessChangeSchema = Schema.Union([
@@ -261,7 +257,8 @@ const Pass6AccessChangeSchema = Schema.Union([
   Schema.Struct({
     tag: Schema.Literal("AccessChanged"),
     memberId: Schema.String,
-    level: Schema.Literals(["CallOnly", "SeeScreen", "HelpOnScreen"]),
+    permission: Schema.Literals(["ScreenViewPermission", "ScreenControlPermission"]),
+    allowed: Schema.Boolean,
     changedBy: Schema.Literals(["SeniorOwner", "PrimaryCaregiver", "CaregiverEditor", "FamilyMember", "CareHelper", "ConciergeAgent"]),
     atRevision: Schema.Int,
   }),
@@ -278,7 +275,8 @@ const Pass6SusanAlertSchema = Schema.Union([
 
 const Pass6CircleExtrasSchema = Schema.Struct({
   managedPlanRequested: Schema.Boolean,
-  lastAccessChange: Pass6AccessChangeSchema,
+  videoCallingOptOut: Schema.optionalKey(Schema.Boolean),
+  lastAccessChange: Schema.Unknown,
   proposedSeniorPhoto: Schema.String,
   openProblems: Schema.Array(Schema.Literals(["GasSmell", "WaterWontStop", "SmokeOrSparks"])),
   alerts: Schema.Struct({
@@ -289,6 +287,7 @@ const Pass6CircleExtrasSchema = Schema.Struct({
 })
 
 const decodePass6CircleExtras = Schema.decodeUnknownOption(Pass6CircleExtrasSchema)
+const decodePass6AccessChange = Schema.decodeUnknownOption(Pass6AccessChangeSchema)
 const decodeJsonRecord = Schema.decodeUnknownOption(Schema.Record(Schema.String, Schema.Unknown))
 const decodeJsonUnknown = Schema.decodeUnknownOption(Schema.fromJsonString(Schema.Unknown))
 
@@ -529,7 +528,7 @@ export effect function lookupInviteByTokenHash(db: EnclaveDbClient, tokenHash: s
     )
     const inviteRow = (try dbQuery(
       tx,
-      "SELECT household_id, member_id, actor_role, invited_by, access_level FROM grace_care_circle_members WHERE invite_token_hash = $1 AND member_status = 'InvitedMember' AND account_key IS NULL LIMIT 1",
+      "SELECT household_id, member_id, actor_role, invited_by, can_view_screen, can_control_screen FROM grace_care_circle_members WHERE invite_token_hash = $1 AND member_status = 'InvitedMember' AND account_key IS NULL LIMIT 1",
       [tokenHash],
     )).rows[0]
     if (inviteRow === undefined) return undefined
@@ -541,7 +540,6 @@ export effect function lookupInviteByTokenHash(db: EnclaveDbClient, tokenHash: s
       throw new HouseholdShreddedError({ householdId, hdekStatus })
     }
     const role = try decodeLiteral(inviteRow, "actor_role", ACTOR_ROLES)
-    const access = try decodeLiteral(inviteRow, "access_level", ACCESS_LEVELS)
     const invitedById = readString(inviteRow, "invited_by", "primary")
     const nameRows = (try dbQuery(
       tx,
@@ -556,8 +554,8 @@ export effect function lookupInviteByTokenHash(db: EnclaveDbClient, tokenHash: s
       if (id === "senior" && display.length > 0) firstName = display
       if (id === invitedById && display.length > 0) invitedBy = display
     }
-    const help = access === "HelpOnScreen"
-    const screen = help || access === "SeeScreen"
+    const help = readBool(inviteRow, "can_control_screen", false)
+    const screen = readBool(inviteRow, "can_view_screen", false)
     const result: LookedUpInvite = {
       householdId,
       memberId,
@@ -1011,7 +1009,7 @@ effect function decodeMemberBasics(row: Record<string, unknown>) {
   return { memberId, role, status }
 }
 
-export effect function loadCareCircleState(db: EnclaveDbQueryable, householdId: string) {
+export effect function loadCareCircleState(db: EnclaveDbQueryable, householdId: string, env?: EnclaveEnv) {
   const hhRow = (try dbQuery(
     db,
     "SELECT care_plan_mode, vault_mode, pending_caregiver_action, senior_veto_count, circle_revision, circle_pass6_json FROM grace_households WHERE household_id = $1 LIMIT 1",
@@ -1022,7 +1020,7 @@ export effect function loadCareCircleState(db: EnclaveDbQueryable, householdId: 
   }
   const memberRows = (try dbQuery(
     db,
-    "SELECT member_id, actor_role, member_status, pending_proposal, revision, display_name, photo_hash, has_companion, access_level, benefits_access, calls_her FROM grace_care_circle_members WHERE household_id = $1 ORDER BY created_at ASC, member_id ASC",
+    "SELECT member_id, actor_role, member_status, pending_proposal, revision, display_name, photo_hash, has_companion, can_view_screen, can_control_screen, calls_her FROM grace_care_circle_members WHERE household_id = $1 ORDER BY created_at ASC, member_id ASC",
     [householdId],
   )).rows
   const knownIds: string[] = []
@@ -1035,16 +1033,8 @@ export effect function loadCareCircleState(db: EnclaveDbQueryable, householdId: 
     const basic = try decodeMemberBasics(row)
     if (basic === undefined) continue
     const { memberId, role, status } = basic
-    const storedAccess = try decodeLiteral(row, "access_level", ACCESS_LEVELS)
     const rawName = readString(row, "display_name", "")
-    const access: Access =
-      rawName.length === 0 && storedAccess === "CallOnly"
-        ? role === "PrimaryCaregiver"
-          ? "HelpOnScreen"
-          : role === "CaregiverEditor"
-            ? "SeeScreen"
-            : "CallOnly"
-        : storedAccess
+    const screenEligible = role !== "SeniorOwner" && role !== "ConciergeAgent"
     const photoHash = readString(row, "photo_hash", "")
     const photo: Photo = photoHash.length > 0 ? { tag: "PhotoRef", hash: photoHash } : { tag: "NoPhoto" }
     knownIds.push(memberId)
@@ -1054,8 +1044,8 @@ export effect function loadCareCircleState(db: EnclaveDbQueryable, householdId: 
       name: rawName.length > 0 ? rawName : defaultPersonName(memberId),
       photo,
       hasCompanion: readBool(row, "has_companion", false),
-      access,
-      benefitsAccess: role === "SeniorOwner" || role === "PrimaryCaregiver" || readBool(row, "benefits_access", false),
+      canViewScreen: screenEligible && readBool(row, "can_view_screen", false),
+      canControlScreen: screenEligible && readBool(row, "can_control_screen", false),
       callsHer: readString(row, "calls_her", ""),
     }
     const rev = readInt(row, "revision", 0)
@@ -1073,23 +1063,28 @@ export effect function loadCareCircleState(db: EnclaveDbQueryable, householdId: 
     ? decodedPass6.value
     : {
         managedPlanRequested: false,
-        lastAccessChange: { tag: "NoAccessChange" } satisfies AccessChange,
+        videoCallingOptOut: false,
+        lastAccessChange: undefined,
         proposedSeniorPhoto: "",
         openProblems: emptyProblems,
         alerts: defaultAlerts,
         alertsSent: 0,
       }
+  const decodedAccessChange = decodePass6AccessChange(pass6.lastAccessChange)
+  const lastAccessChange: AccessChange = Option.isSome(decodedAccessChange) ? decodedAccessChange.value : { tag: "NoAccessChange" }
+  const serverVideoCalling = isVideoCallingEnabled(env?.GRACE_ENABLE_VIDEO_CALLING)
   const hhRevision = readInt(hhRow, "circle_revision", 0)
   const state: CareCircle = {
     carePlan: try decodeLiteral(hhRow, "care_plan_mode", CARE_PLANS),
     vaultMode: try decodeLiteral(hhRow, "vault_mode", VAULT_MODES),
+    videoCallingEnabled: serverVideoCalling && pass6.videoCallingOptOut !== true,
     knownIds,
     roles,
     statuses,
     people,
     pendingCaregiverAction: readBool(hhRow, "pending_caregiver_action", false) || anyPendingProposal,
     managedPlanRequested: pass6.managedPlanRequested,
-    lastAccessChange: pass6.lastAccessChange,
+    lastAccessChange,
     seniorVetoCount: readInt(hhRow, "senior_veto_count", 0),
     proposedSeniorPhoto: pass6.proposedSeniorPhoto,
     openProblems: [...pass6.openProblems],
@@ -1117,7 +1112,7 @@ export effect function persistCircleInvite(
   const photoHash = person.photo.tag === "PhotoRef" ? person.photo.hash : ""
   try dbQuery(
     db,
-    "INSERT INTO grace_care_circle_members (household_id, member_id, actor_role, member_status, invited_by, account_key, invite_token_hash, invite_expires_at, is_vault_executor, revision, display_name, photo_hash, has_companion, access_level, benefits_access, calls_her) VALUES ($1, $2, $3, 'InvitedMember', $4, NULL, $5, NOW() + interval '7 days', $6, $7, $8, $9, $10, $11, $12, $13)",
+    "INSERT INTO grace_care_circle_members (household_id, member_id, actor_role, member_status, invited_by, account_key, invite_token_hash, invite_expires_at, is_vault_executor, revision, display_name, photo_hash, has_companion, can_view_screen, can_control_screen, calls_her) VALUES ($1, $2, $3, 'InvitedMember', $4, NULL, $5, NOW() + interval '7 days', $6, $7, $8, $9, $10, $11, $12, $13)",
     [
       householdId,
       memberId,
@@ -1129,8 +1124,8 @@ export effect function persistCircleInvite(
       person.name,
       photoHash,
       person.hasCompanion,
-      person.access,
-      person.benefitsAccess,
+      person.canViewScreen,
+      person.canControlScreen,
       person.callsHer,
     ],
   )
@@ -1187,9 +1182,15 @@ export effect function persistCircleRevokeAndRotateVault(
   )
 }
 
-export effect function persistCircleHouseholdSettings(db: EnclaveDbQueryable, householdId: string, state: CareCircle) {
+export effect function persistCircleHouseholdSettings(
+  db: EnclaveDbQueryable,
+  householdId: string,
+  state: CareCircle,
+  videoCallingOptOut?: boolean,
+) {
   const pass6Json = JSON.stringify({
     managedPlanRequested: state.managedPlanRequested,
+    ...(videoCallingOptOut === undefined ? {} : { videoCallingOptOut }),
     lastAccessChange: state.lastAccessChange,
     proposedSeniorPhoto: state.proposedSeniorPhoto,
     openProblems: state.openProblems,
@@ -1198,7 +1199,7 @@ export effect function persistCircleHouseholdSettings(db: EnclaveDbQueryable, ho
   })
   try dbQuery(
     db,
-    "UPDATE grace_households SET care_plan_mode = $1, vault_mode = $2, pending_caregiver_action = $3, senior_veto_count = $4, circle_revision = $5, circle_pass6_json = $6::jsonb, updated_at = NOW() WHERE household_id = $7",
+    "UPDATE grace_households SET care_plan_mode = $1, vault_mode = $2, pending_caregiver_action = $3, senior_veto_count = $4, circle_revision = $5, circle_pass6_json = COALESCE(circle_pass6_json, '{}'::jsonb) || $6::jsonb, updated_at = NOW() WHERE household_id = $7",
     [state.carePlan, state.vaultMode, state.pendingCaregiverAction, state.seniorVetoCount, state.revision, pass6Json, householdId],
   )
   if (!state.pendingCaregiverAction) {
@@ -1220,15 +1221,15 @@ export effect function persistCircleMemberProfile(
   const photoHash = person.photo.tag === "PhotoRef" ? person.photo.hash : ""
   try dbQuery(
     db,
-    "UPDATE grace_care_circle_members SET display_name = $3, photo_hash = $4, has_companion = $5, access_level = $6, benefits_access = $7, calls_her = $8, revision = $9, updated_at = NOW() WHERE household_id = $1 AND member_id = $2",
+    "UPDATE grace_care_circle_members SET display_name = $3, photo_hash = $4, has_companion = $5, can_view_screen = $6, can_control_screen = $7, calls_her = $8, revision = $9, updated_at = NOW() WHERE household_id = $1 AND member_id = $2",
     [
       householdId,
       memberId,
       person.name,
       photoHash,
       person.hasCompanion,
-      person.access,
-      person.benefitsAccess,
+      person.canViewScreen,
+      person.canControlScreen,
       person.callsHer,
       revision,
     ],
@@ -1241,6 +1242,34 @@ export effect function persistCircleEditorProposal(db: EnclaveDbQueryable, house
     "UPDATE grace_care_circle_members SET pending_proposal = TRUE, revision = $1, updated_at = NOW() WHERE household_id = $2 AND member_id = $3",
     [revision, householdId, memberId],
   )
+}
+
+export effect function loadHouseholdParity(db: EnclaveDbQueryable, householdId: string) {
+  const row = (try dbQuery(
+    db,
+    "SELECT circle_pass6_json FROM grace_households WHERE household_id = $1 LIMIT 1",
+    [householdId],
+  )).rows[0]
+  const parsed = row === undefined ? undefined : parseJsonColumn(row.circle_pass6_json)
+  const record = decodeJsonRecord(parsed)
+  const parity = Option.isSome(record) ? decodeJsonRecord(record.value.householdParity) : Option.none()
+  return Option.isSome(parity) ? parity.value : {}
+}
+
+export effect function persistHouseholdParity(
+  db: EnclaveDbQueryable,
+  householdId: string,
+  section: string,
+  data: Readonly<Record<string, unknown>>,
+) {
+  const existing = try loadHouseholdParity(db, householdId)
+  const next = { ...existing, [section]: data }
+  try dbQuery(
+    db,
+    "UPDATE grace_households SET circle_pass6_json = COALESCE(circle_pass6_json, '{}'::jsonb) || jsonb_build_object('householdParity', $1::jsonb), updated_at = NOW() WHERE household_id = $2",
+    [JSON.stringify(next), householdId],
+  )
+  return next
 }
 
 export effect function loadVaultRecoveryRow(db: EnclaveDbQueryable, householdId: string) {
@@ -1279,7 +1308,7 @@ export effect function loadSharedVaultState(db: EnclaveDbQueryable, householdId:
     if (basic === undefined) continue
     const { memberId, role, status } = basic
     memberRoles.set(memberId, { role, status })
-    if (status === "ActiveMember" && (role === "SeniorOwner" || role === "PrimaryCaregiver")) {
+    if (status === "ActiveMember" && (memberId === "senior" || memberId === "primary")) {
       activeMemberIds.push(memberId)
       memberEpoch[memberId] = epoch
     } else if (status === "RevokedMember") {
@@ -1740,7 +1769,9 @@ export effect function loadCallingState(db: EnclaveDbQueryable, householdId: str
     [householdId],
   )).rows[0]
   if (row === undefined) return initialCall
-  const raw = parseJsonColumn(row.state_json)
+  const parsed = parseJsonColumn(row.state_json)
+  const record = decodeJsonRecord(parsed)
+  const raw = Option.isSome(record) && !("videoCallingEnabled" in record.value) ? { ...record.value, videoCallingEnabled: false } : parsed
   return decodeCallState(raw) catch effect () => {
     throw new EnclaveDbError({ operation: "load_calling_state", detail: "corrupted_calling_state" })
   }
@@ -1751,27 +1782,6 @@ export effect function persistCallingState(db: EnclaveDbQueryable, householdId: 
     db,
     "INSERT INTO grace_calling_sessions (household_id, state_json, updated_at) VALUES ($1, $2::jsonb, NOW()) ON CONFLICT (household_id) DO UPDATE SET state_json = EXCLUDED.state_json, updated_at = NOW()",
     [householdId, JSON.stringify(state)],
-  )
-}
-
-export effect function loadBenefitsState(db: EnclaveDbQueryable, householdId: string): Benefits!EnclaveDbError {
-  const row = (try dbQuery(
-    db,
-    "SELECT state_json FROM grace_benefits_state WHERE household_id = $1 LIMIT 1",
-    [householdId],
-  )).rows[0]
-  if (row === undefined) return initialBenefits
-  const raw = parseJsonColumn(row.state_json)
-  return decodeBenefitsState(raw) catch effect () => {
-    throw new EnclaveDbError({ operation: "load_benefits_state", detail: "corrupted_benefits_state" })
-  }
-}
-
-export effect function persistBenefitsState(db: EnclaveDbQueryable, householdId: string, state: Benefits) {
-  try dbQuery(
-    db,
-    "INSERT INTO grace_benefits_state (household_id, state_json, revision, updated_at) VALUES ($1, $2::jsonb, $3, NOW()) ON CONFLICT (household_id) DO UPDATE SET state_json = EXCLUDED.state_json, revision = EXCLUDED.revision, updated_at = NOW()",
-    [householdId, JSON.stringify(state), state.revision],
   )
 }
 

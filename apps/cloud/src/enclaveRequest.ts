@@ -40,8 +40,13 @@ export type BoundedJsonResult =
   | { readonly kind: "too_large" }
   | { readonly kind: "invalid"; readonly detail: string }
 
+export type BoundedBytesResult =
+  | { readonly kind: "ok"; readonly bytes: Uint8Array }
+  | { readonly kind: "too_large" }
+  | { readonly kind: "invalid"; readonly detail: string }
+
 /** @throws {never} */
-export async function readBoundedJsonBody(request: Request, maxBytes: number): Promise<BoundedJsonResult> {
+export async function readBoundedBytes(request: Request, maxBytes: number): Promise<BoundedBytesResult> {
   const contentLength = request.headers.get("content-length")
   if (contentLength !== null && /^\d+$/.test(contentLength.trim())) {
     if (Number(contentLength.trim()) > maxBytes) {
@@ -49,7 +54,7 @@ export async function readBoundedJsonBody(request: Request, maxBytes: number): P
     }
   }
   if (request.body === null) {
-    return { kind: "ok", value: {} }
+    return { kind: "ok", bytes: new Uint8Array() }
   }
   const reader = request.body.getReader()
   const chunks: Uint8Array[] = []
@@ -69,11 +74,15 @@ export async function readBoundedJsonBody(request: Request, maxBytes: number): P
   } catch {
     return { kind: "invalid", detail: "unreadable_body" }
   }
-  if (totalBytes === 0) return { kind: "ok", value: {} }
-  const merged = chunks.length === 1 ? (chunks[0] ?? new Uint8Array()) : concatChunks(chunks, totalBytes)
+  return { kind: "ok", bytes: chunks.length === 1 ? (chunks[0] ?? new Uint8Array()) : concatChunks(chunks, totalBytes) }
+}
+
+/** @throws {never} */
+export function decodeUtf8Json(bytes: Uint8Array): BoundedJsonResult {
+  if (bytes.byteLength === 0) return { kind: "ok", value: {} }
   let rawText: string
   try {
-    rawText = UTF8_FATAL_DECODER.decode(merged)
+    rawText = UTF8_FATAL_DECODER.decode(bytes)
   } catch {
     return { kind: "invalid", detail: "invalid_utf8" }
   }
@@ -83,6 +92,12 @@ export async function readBoundedJsonBody(request: Request, maxBytes: number): P
   } catch {
     return { kind: "invalid", detail: "invalid_json" }
   }
+}
+
+/** @throws {never} */
+export async function readBoundedJsonBody(request: Request, maxBytes: number): Promise<BoundedJsonResult> {
+  const read = await readBoundedBytes(request, maxBytes)
+  return read.kind === "ok" ? decodeUtf8Json(read.bytes) : read
 }
 
 function concatChunks(chunks: readonly Uint8Array[], totalBytes: number): Uint8Array {

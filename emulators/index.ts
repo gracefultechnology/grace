@@ -175,6 +175,7 @@ export interface StartDevelopEmulatorsOptions {
   readonly seedGoogleMessages?: boolean;
   readonly defaultSessionToken?: string;
   readonly fetchImpl?: typeof fetch;
+  readonly videoCallingEnabled?: boolean;
 }
 
 export interface DevelopEmulators {
@@ -389,6 +390,7 @@ export async function startAllGraceEmulators(
     livekitOrigin: livekit.origin,
     apnsOrigin: push.origin,
     fcmOrigin: push.origin,
+    ...(options.videoCallingEnabled === undefined ? {} : { videoCallingEnabled: options.videoCallingEnabled }),
   });
 
   const phase2: readonly RunningEmulator<unknown>[] = [

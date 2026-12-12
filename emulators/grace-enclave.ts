@@ -14,12 +14,13 @@ import { SEED_PHASE2 } from "./seed-data.ts";
 import {
   appendAudit,
   handleAuditChainRoute,
-  handleCareCallingBenefitsRoutes,
+  handleCareCallingRoutes,
   handleCompanionAndPlatformRoutes,
   handleConciergeRoutes,
   handleCoreAndPrivacyRoutes,
   handleDocumentsRoutes,
   handleHealthRoute,
+  handleLiveKitWebhook,
   handleVaultRoutes,
   type EnclaveAuditEntry,
   type EnclaveCompanionAreaRecord,
@@ -90,10 +91,11 @@ function createHousehold(householdId: string): EnclaveHouseholdState {
         name: "Margaret",
         role: "SeniorOwner",
         status: "ActiveMember",
-        access: "HelpOnScreen",
         callsHer: "Margaret",
-        benefitsAccess: true,
         photoHash: "",
+        hasCompanion: false,
+        canViewScreen: false,
+        canControlScreen: false,
         isVaultExecutor: false,
       },
       susan: {
@@ -101,10 +103,11 @@ function createHousehold(householdId: string): EnclaveHouseholdState {
         name: "Susan",
         role: "PrimaryCaregiver",
         status: "ActiveMember",
-        access: "HelpOnScreen",
         callsHer: "Mom",
-        benefitsAccess: true,
         photoHash: "",
+        hasCompanion: true,
+        canViewScreen: false,
+        canControlScreen: false,
         isVaultExecutor: true,
       },
     },
@@ -115,28 +118,30 @@ function createHousehold(householdId: string): EnclaveHouseholdState {
       homeHazard: null,
       helpAlert: null,
       alertsSent: 0,
+      lastAccessChange: null,
     },
+    householdParity: {},
+    videoCallingEnabled: false,
     calling: {
       callId: 0,
       configured: true,
+      videoCallingEnabled: false,
       phase: "NoCall",
       endReason: "NotEnded",
+      caller: "",
       withWhom: "",
       wantsScreen: false,
       ringSec: 0,
+      callable: [],
+      seeScreen: [],
+      helpOnScreen: [],
+      primaryId: "",
+      primaryCaregiverId: "",
+      people: [],
       joined: [],
       seniorAnswered: false,
       sharePhase: "NotSharing",
       missedNotified: false,
-    },
-    benefits: {
-      facts: {},
-      cases: {},
-      alreadyHas: [],
-      notForMe: [],
-      editorAccess: true,
-      today: 1,
-      catalogLoaded: true,
     },
     vaultEnvelopes: {},
     vaultRecovery: {
@@ -483,6 +488,7 @@ export async function createGraceEnclaveEmulator(
       }
       if (handleInviteLookup(req, state, reply)) return;
       if (handleCarrierWebhook(req, state, carrierSecret, reply)) return;
+      if (handleLiveKitWebhook(req, state, options, reply)) return;
 
       const nsHeader = typeof req.headers["x-emulator-namespace"] === "string" ? req.headers["x-emulator-namespace"] : undefined;
       const session = await resolveSession(req, extractSessionToken(req), nsHeader, options, systemActorSecret);
@@ -500,7 +506,7 @@ export async function createGraceEnclaveEmulator(
         return;
       }
       if (await handleCoreAndPrivacyRoutes(routeCtx)) return;
-      if (await handleCareCallingBenefitsRoutes(routeCtx)) return;
+      if (await handleCareCallingRoutes(routeCtx)) return;
       if (handleVaultRoutes(routeCtx)) return;
       if (handleDocumentsRoutes(routeCtx)) return;
       if (await handleConciergeRoutes(routeCtx)) return;

@@ -1,4 +1,4 @@
-// spec/platform/phiEnclave.md, "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation"; spec/platform/phiEnclave.md, "Story: Cryptographically shred a household's H-DEK on deletion while keeping 6-year WORM audits"; spec/platform/zoneTwoBoundary.md, "Story: Scrub all outbound Zone-2 requests with a fail-closed per-vendor allowlist"; spec/shared/auditLog.md, "Story: Append tamper-evident audit records for every sensitive event"; spec/shared/careCircle.md, "Story: Invite and verify members of the senior's care circle"; spec/shared/careCircle.md, "Story: Choose who can call me and see my screen"; spec/shared/careCircle.md, "Story: Set my calling photo"; spec/shared/careCircle.md, "Story: Choose what my phone calls her"; spec/shared/careCircle.md, "Story: Tell Susan something is wrong at home"
+// spec/platform/phiEnclave.md, "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation"; spec/platform/phiEnclave.md, "Story: Cryptographically shred a household's H-DEK on deletion while keeping 6-year WORM audits"; spec/platform/zoneTwoBoundary.md, "Story: Scrub all outbound Zone-2 requests with a fail-closed per-vendor allowlist"; spec/shared/auditLog.md, "Story: Append tamper-evident audit records for every sensitive event"; spec/shared/careCircle.md, "Story: Invite and verify members of the senior's care circle"; spec/shared/careCircle.md, "Story: Choose who can call me, view my screen, and control my screen independently"; spec/shared/careCircle.md, "Story: Set my calling photo"; spec/shared/careCircle.md, "Story: Choose what my phone calls her"; spec/shared/careCircle.md, "Story: Tell Susan something is wrong at home"
 import {
   type BoundaryState,
   type FieldKind,
@@ -22,6 +22,7 @@ import {
   careCircleLive,
   defaultCryptoBackend,
   hashChainEntry,
+  isVideoCallingEnabled,
   minRetentionDays,
   personOf,
   verifyAuditChain,
@@ -60,6 +61,7 @@ import {
   dbQuery,
   loadAuditRecords,
   loadCareCircleState,
+  loadHouseholdParity,
   loadLatestMerkleBatch,
   loadPhiEnclaveState,
   loadPushTokens,
@@ -70,6 +72,7 @@ import {
   persistCircleMemberProfile,
   persistCircleRevokeAndRotateVault,
   persistHdekRotation,
+  persistHouseholdParity,
   persistedAuditLogLayer,
   withHouseholdTransaction,
 } from "./enclaveStore.vibe"
@@ -119,6 +122,7 @@ export effect function handleHealth(env: EnclaveEnv, db: EnclaveDbClient, accoun
       legacyUnattestedSmsRemoved: true,
     },
     wormRetentionMinDays: Math.max(minRetentionDays, minWormRetentionDays),
+    features: { videoCallingEnabled: isVideoCallingEnabled(env.GRACE_ENABLE_VIDEO_CALLING) },
   })
 }
 
@@ -633,7 +637,6 @@ export effect function handlePrivacyShred(
           try dbQuery(tx, "DELETE FROM grace_concierge_tasks WHERE household_id = $1", [caller.householdId])
           try dbQuery(tx, "DELETE FROM grace_concierge_voice_calls WHERE household_id = $1", [caller.householdId])
           try dbQuery(tx, "DELETE FROM grace_calling_sessions WHERE household_id = $1", [caller.householdId])
-          try dbQuery(tx, "DELETE FROM grace_benefits_state WHERE household_id = $1", [caller.householdId])
           try dbQuery(tx, "DELETE FROM grace_concierge_verticals WHERE household_id = $1", [caller.householdId])
           try dbQuery(tx, "DELETE FROM grace_companion_sync WHERE household_id = $1", [caller.householdId])
           try dbQuery(tx, "DELETE FROM grace_reminders_state WHERE household_id = $1", [caller.householdId])
@@ -686,12 +689,13 @@ export effect function handlePrivacyShred(
   )
 }
 
-export effect function handleCircleGet(db: EnclaveDbClient, account: string) {
+export effect function handleCircleGet(env: EnclaveEnv, db: EnclaveDbClient, account: string) {
   return try withHouseholdTransaction(
     db,
     account,
     (caller, tx) => effect {
-      const state = try loadCareCircleState(tx, caller.householdId)
+      const state = try loadCareCircleState(tx, caller.householdId, env)
+      const householdParity = try loadHouseholdParity(tx, caller.householdId)
       const members = state.knownIds.map((memberId) => ({
         memberId,
         role: state.roles[memberId],
@@ -703,6 +707,7 @@ export effect function handleCircleGet(db: EnclaveDbClient, account: string) {
         carePlan: state.carePlan,
         vaultMode: state.vaultMode,
         members,
+        householdParity,
         state,
       })
     },
@@ -752,22 +757,66 @@ export effect function handleCirclePost(
         })
         return { kind: "responded" as const, response }
       }
-      if (body.action === "invite" && body.isVaultExecutor === true && body.role === "ConciergeAgent") {
+      if (body.action === "editHouseholdParity") {
+        const permitted =
+          caller.actorRole === "SeniorOwner" ||
+          caller.actorRole === "PrimaryCaregiver" ||
+          caller.actorRole === "CaregiverEditor"
+        if (!permitted) {
+          const response = try auditedDeny(tx, caller.householdId, "Auth", `circle.editHouseholdParity.${body.section}.role_denied`, "AuditEnclaveService", 403, {
+            error: "care_circle_rejected",
+            action: "editHouseholdParity",
+          })
+          return { kind: "responded" as const, response }
+        }
+        const householdParity = try persistHouseholdParity(tx, caller.householdId, body.section, body.data)
+        const audit = try appendPersistedAudit(tx, caller.householdId, {
+          category: "Auth",
+          resultKind: "AllowAudit",
+          actionCode: `circle.editHouseholdParity.${body.section}`,
+          by: resolveAuditActor(caller.actorRole) ?? "AuditEnclaveService",
+        })
+        return {
+          kind: "ok" as const,
+          status: 200,
+          payload: {
+            householdId: caller.householdId,
+            action: "editHouseholdParity",
+            section: body.section,
+            data: body.data,
+            householdParity,
+            auditSeq: audit.record.seq,
+          },
+          alertCategory: undefined,
+          alertEventId: "",
+          alertPushTokens: [] as readonly { readonly memberId: string; readonly deviceId: string; readonly platform: "apns" | "fcm" | "apns_voip"; readonly token: string }[],
+        }
+      }
+      if ((body.action === "invite" || body.action === "inviteMember") && body.isVaultExecutor === true && body.role === "ConciergeAgent") {
         const response = try auditedDeny(tx, caller.householdId, "Auth", "circle.invite.executor_role_forbidden", "AuditEnclaveService", 403, {
           error: "care_circle_rejected",
-          action: "invite",
+          action: body.action,
         })
         return { kind: "responded" as const, response }
       }
-      const current = try loadCareCircleState(tx, caller.householdId)
+      if (body.action === "setVideoCallingEnabled" && body.on && !isVideoCallingEnabled(env.GRACE_ENABLE_VIDEO_CALLING)) {
+        const response = try auditedDeny(tx, caller.householdId, "Auth", "circle.setVideoCallingEnabled.feature_disabled", "AuditEnclaveService", 403, {
+          error: "feature_disabled",
+          action: body.action,
+        })
+        return { kind: "responded" as const, response }
+      }
+      const current = try loadCareCircleState(tx, caller.householdId, env)
       provide careCircleLive(current) {
         const circle = try CareCircleService
         const by = circleSender(caller)
         return effect {
           const next = match (body) {
             when { action: "invite", let memberId, let name, let role }: try circle.invite(memberId, name, role, by);
+            when { action: "inviteMember", let memberId, let name, let role }: try circle.invite(memberId, name, role, by);
             when { action: "accept", let memberId }: try circle.accept(memberId, by);
             when { action: "revoke", let memberId }: try circle.revoke(memberId, try admit(by, ["SeniorOwner", "PrimaryCaregiver"]));
+            when { action: "revokeMember", let memberId }: try circle.revoke(memberId, try admit(by, ["SeniorOwner", "PrimaryCaregiver"]));
             when { action: "changeCarePlan", let targetPlan }: try circle.changeCarePlan(targetPlan, by);
             when { action: "requestManagedPlan" }: try circle.requestManagedPlan(try admit(by, ["PrimaryCaregiver"]));
             when { action: "declineManagedPlan" }: try circle.declineManagedPlan(try admit(by, ["SeniorOwner"]));
@@ -775,8 +824,9 @@ export effect function handleCirclePost(
             when { action: "proposeAction" }: try circle.proposeAction(try admit(by, ["PrimaryCaregiver", "CaregiverEditor"]));
             when { action: "seniorVeto" }: try circle.seniorVeto(try admit(by, ["SeniorOwner"]));
             when { action: "pairCompanion", let memberId }: try circle.pairCompanion(memberId, by);
-            when { action: "setAccess", let memberId, let level }: try circle.setAccess(memberId, level, by);
-            when { action: "setBenefitsAccess", let memberId, let on }: try circle.setBenefitsAccess(memberId, on, try admit(by, ["SeniorOwner"]));
+            when { action: "setVideoCallingEnabled", let on }: try circle.setVideoCallingEnabled(on, try admit(by, ["SeniorOwner", "PrimaryCaregiver"]));
+            when { action: "setScreenView", let memberId, let allowed }: try circle.setScreenView(memberId, allowed, try admit(by, ["SeniorOwner", "PrimaryCaregiver"]));
+            when { action: "setScreenControl", let memberId, let allowed }: try circle.setScreenControl(memberId, allowed, try admit(by, ["SeniorOwner", "PrimaryCaregiver"]));
             when { action: "setPhoto", let memberId, let hash }: try circle.setPhoto(memberId, hash, by);
             when { action: "offerSeniorPhoto", let hash }: try circle.offerSeniorPhoto(hash, try admit(by, ["PrimaryCaregiver"]));
             when { action: "answerSeniorPhoto", let use }: try circle.answerSeniorPhoto(use, try admit(by, ["SeniorOwner"]));
@@ -791,7 +841,7 @@ export effect function handleCirclePost(
             when { action: "closeHelpAlert" }: try circle.closeHelpAlert(try admit(by, ["SeniorOwner", "PrimaryCaregiver"]));
           }
           let issuedInvite: { readonly memberId: string; readonly inviteToken: string } | undefined
-          if (body.action === "invite") {
+          if (body.action === "invite" || body.action === "inviteMember") {
             const rawToken = generateInviteToken()
             issuedInvite = { memberId: body.memberId, inviteToken: rawToken }
             try persistCircleInvite(
@@ -807,13 +857,13 @@ export effect function handleCirclePost(
             )
           } else if (body.action === "accept" && inviteTokenHash !== undefined) {
             try persistCircleAccept(tx, caller.householdId, body.memberId, next.revision, caller.accountKey, inviteTokenHash)
-          } else if (body.action === "revoke") {
+          } else if (body.action === "revoke" || body.action === "revokeMember") {
             try persistCircleRevokeAndRotateVault(tx, caller.householdId, body.memberId, next.revision)
           } else if (body.action === "proposeAction" && caller.actorRole === "CaregiverEditor") {
             try persistCircleEditorProposal(tx, caller.householdId, caller.memberId, next.revision)
           } else if (body.action === "pairCompanion" || body.action === "setPhoto" || body.action === "chooseCallsHer") {
             try persistCircleMemberProfile(tx, caller.householdId, body.memberId, personOf(next, body.memberId), next.revision)
-          } else if (body.action === "setAccess" || body.action === "setBenefitsAccess") {
+          } else if (body.action === "setScreenView" || body.action === "setScreenControl") {
             try persistCircleMemberProfile(tx, caller.householdId, body.memberId, personOf(next, body.memberId), next.revision)
             try persistCircleHouseholdSettings(tx, caller.householdId, next)
           } else if (body.action === "answerSeniorPhoto") {
@@ -821,6 +871,8 @@ export effect function handleCirclePost(
               try persistCircleMemberProfile(tx, caller.householdId, "senior", personOf(next, "senior"), next.revision)
             }
             try persistCircleHouseholdSettings(tx, caller.householdId, next)
+          } else if (body.action === "setVideoCallingEnabled") {
+            try persistCircleHouseholdSettings(tx, caller.householdId, next, !body.on)
           } else {
             try persistCircleHouseholdSettings(tx, caller.householdId, next)
           }
@@ -836,7 +888,7 @@ export effect function handleCirclePost(
               : []
           return {
             kind: "ok" as const,
-            status: body.action === "invite" ? 201 : 200,
+            status: body.action === "invite" || body.action === "inviteMember" ? 201 : 200,
             payload: {
               householdId: caller.householdId,
               action: body.action,
