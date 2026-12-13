@@ -222,6 +222,8 @@ export service CarePlatform {
     readonly provider: RideProvider
   }): CarePlatformSnapshot!!
   bookRide(id: string): CarePlatformSnapshot!!
+  checkRideRequest(): CarePlatformSnapshot!!
+  appointmentMoved(calendarRef: string): CarePlatformSnapshot!!
   observeRideDriver(req: {
     readonly id: string
     readonly firstName: string
@@ -879,6 +881,8 @@ function bindCarePlatformService(
     setRideBookingDraft: (draft) => via((m) => m.setRideBookingDraft(draft)),
     prepareAndQuoteRide: (req) => via((m) => m.prepareAndQuoteRide(req)),
     bookRide: (id) => via((m) => m.bookRide(id)),
+    checkRideRequest: () => via((m) => m.checkRideRequest()),
+    appointmentMoved: (calendarRef) => via((m) => m.appointmentMoved(calendarRef)),
     observeRideDriver: (req) => via((m) => m.observeRideDriver(req)),
     askCaregiverToBookRide: (id) => via((m) => m.askCaregiverToBookRide(id)),
     cancelRide: (id) => via((m) => m.cancelRide(id)),

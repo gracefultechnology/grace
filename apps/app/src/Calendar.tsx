@@ -4,14 +4,16 @@ import { Effect, Exit } from "effect";
 import { Bell, Car } from "lucide-react";
 import { useMemo, useState } from "react";
 import type { Accounts, Event as AccountEvent } from "../gen/app__accounts.ts";
-import type { Calendar as Entry, EntryDetails, GettingThere, Recurrence } from "../gen/app__calendar.ts";
+import { type Calendar as Entry, type EntryDetails, type GettingThere, offersRide, type Recurrence } from "../gen/app__calendar.ts";
 import { type CalendarSource, type CalRow, connectBanner, dayRows, openSelected, overlaps, rowTag, tabletKey, upcoming } from "../gen/app__calendars.ts";
 import { type Event as CalendarEvent, type FormPicker, keepsRepetition, openBillOffered, selectedOccurrence, shownPicker } from "../gen/app__calendarView.ts";
 import type { Pending } from "../gen/app__proposal.ts";
-import { boardingBufferFor, checkInLeadFor, isOfferPhase, isUnderWay, pickupFor, rideForEvent } from "../gen/concierge__ridePlanning.ts";
-import { offersRide } from "../gen/app__calendar.ts";
+import { boardingBufferFor, rideForEvent } from "@repo/concierge";
+import { checkInLeadFor, isOfferPhase, isUnderWay, pickupFor } from "../gen/concierge__ridePlanning.ts";
+import { currentCalendarSource, offersHelpToPay, visibleOutcome } from "../gen/app__handoffs.ts";
+import { commitmentForSource, commitmentStatuses } from "./commitmentStatus.ts";
 import type { Event as WorkspaceEvent } from "../gen/app__workspace.ts";
-import { adding, CalendarNews, dayOf, editingPlan, hour, instant, midnight, minutesOf, navigation, shownDays, timeLabel } from "./calendar.vibe";
+import { adding, CalendarNews, dayOf, editingPlan, hour, instant, midnight, minutesOf, navigation, rideCalendarRef, shownDays, timeLabel } from "./calendar.vibe";
 import { calendarGrid, emptyMonth, emptyWeek, formatLongDate, formatRelative, shortDay, shortMonthDay } from "./calendarDisplay.ts";
 import { createDayStarts } from "./calendarWindow.vibe";
 import { primaryHelperNameOf } from "./carePlatform.vibe";
@@ -191,6 +193,10 @@ function Shown({ registry, canAccount, sendAccount, pending, views, now, ...prop
     const names = new Map(registry.accounts.map((a) => [a.id, a.name]));
     const name = (key: number) => (key === tabletKey ? "On this tablet" : names.get(key) ?? "");
     const item = (r: CalRow): CalendarEventItem => ({
+      ...r.draft ? {} : {
+        "data-story": 'spec/app/calendar.md, "Story: Browse my calendar and select the right occurrence"',
+        "data-quint": "visibleEntries",
+      },
       id: `${r.key}/${r.identity.occurrenceId}`,
       title: r.details.title,
       dayLabel: shortDay(dayOf(r.details.startAt), today),
@@ -240,12 +246,15 @@ function Shown({ registry, canAccount, sendAccount, pending, views, now, ...prop
     const chosenWay: GettingThere = gettingChoice[choiceKey] ?? (open.key === tabletKey ? gettingChoice[id] : undefined) ?? entry.getting;
     const isAppointment = entry.identity.kind === "Appointment";
     // spec/concierge/ridePlanning.md, "Story: See my ride on Home and on my calendar"
-    const rideId = rideForEvent(care.rides, id);
+    const calendarRef = rideCalendarRef(open.key, id);
+    const rideId = rideForEvent(care.rides, calendarRef);
     const ride = care.rides.rides.find((r) => r.id === rideId);
+    const waitingRide = ride?.phase === "Requested" && !ride.vendorRef;
+    const movedRide = ride?.noLongerFits && isUnderWay(ride.phase);
     const linkedRide = entry.rideAt > 0
       ? `Ride at ${timeLabel(entry.rideAt)}`
-      : isAppointment && ride?.vendorRef && !ride.noLongerFits && isUnderWay(ride.phase) && !isOfferPhase(ride.phase)
-        ? "Ride booked"
+      : isAppointment && ride?.vendorRef && isUnderWay(ride.phase) && !isOfferPhase(ride.phase)
+        ? movedRide ? "Ride booked for the previous appointment" : "Ride booked"
         : undefined;
     const needsRide = offersRide({ ...entry, getting: chosenWay });
     const gettingOptions: readonly { value: GettingThere; label: string }[] = [
@@ -253,6 +262,11 @@ function Shown({ registry, canAccount, sendAccount, pending, views, now, ...prop
       { value: "FamilyDrives", label: `${helperName} drives` },
       { value: "OnMyOwn", label: "I’ll get there myself" },
     ];
+    // spec/app/calendarView.md, "Story: Open the bill behind a calendar entry"
+    // spec/app/handoffs.md, "Story: Return to the task and see its actual result"
+    const source = currentCalendarSource(open.state);
+    const commitment = workspace && commitmentForSource(source, workspace);
+    const status = commitment ? commitmentStatuses[visibleOutcome(source, commitment)] : "unknown";
     const baseDeleteDescription = d.recurrence === "Once"
       ? `${formatLongDate(dayOf(d.startAt))} at ${timeLabel(d.startAt)}.`
       : `It repeats ${repeats[d.recurrence].toLowerCase()}.`;
@@ -265,7 +279,7 @@ function Shown({ registry, canAccount, sendAccount, pending, views, now, ...prop
       const whenMin = Math.max(care.rides.clock + 20, pickup);
       void careActions.run((c) => c.setRideBookingDraft({
         destination: d.location || d.title,
-        calendarRef: id,
+        calendarRef,
         purpose: "MedicalAppointment",
         whenMin,
       })).then(() => send({ type: "visit", destination: "Rides" }));
@@ -283,7 +297,17 @@ function Shown({ registry, canAccount, sendAccount, pending, views, now, ...prop
                   <span>Getting there</span>
                   {linkedRide ? <span className="text-body font-semibold text-ok">{linkedRide}</span> : null}
                 </div>
-                {!linkedRide ? (
+                {movedRide ? (
+                  <Button variant="tinted" size="pill" onClick={fire({ type: "visit", destination: "Rides" })}
+                    data-story='spec/concierge/ridePlanning.md, "Story: The appointment moved"' data-quint="mayNoLongerFit">
+                    Appointment changed · Check ride
+                  </Button>
+                ) : waitingRide ? (
+                  <Button variant="tinted" size="pill" onClick={fire({ type: "visit", destination: "Rides" })}
+                    data-story='spec/concierge/ridePlanning.md, "Story: See my ride on Home and on my calendar"' data-quint="rideForEvent">
+                    Check ride in Rides
+                  </Button>
+                ) : !linkedRide ? (
                   <>
                     <div className="flex flex-wrap gap-2.5" role="radiogroup" aria-label="Getting there">
                       {gettingOptions.map((opt) => {
@@ -319,10 +343,17 @@ function Shown({ registry, canAccount, sendAccount, pending, views, now, ...prop
             ) : undefined,
             notice: entry.storageError === "ChangedElsewhere" ? `${calendarName} has a newer version of this appointment, so the tablet didn’t change it. This is how it is now.` : undefined,
             onEdit: actions && editingPlan(open.state, id) ? () => actions.edit(open.key, id) : undefined, onDelete: offer(open, { type: "requestDeletion" }),
-            // spec/app/calendarView.md, "Story: Open the bill behind a calendar entry"
-            bill: openBillOffered(open.state)
-              ? { company: d.title, site: site(entry.identity.billOrigin), status: <PaymentStatusBadge status="unknown" />, onOpen: () => void runtime.runPromise(Effect.flatMap(Handoffs, (h) => h.openFromCalendar(open.state))) }
-              : undefined,
+            // spec/app/handoffs.md, "Story: Start paying a bill from the bill itself"
+            bill: openBillOffered(open.state) ? {
+              company: d.title, site: site(entry.identity.billOrigin), status: <PaymentStatusBadge status={status} />,
+              openAction: commitment && offersHelpToPay(source, commitment) ? (
+                <Button variant="prominent" size="pill"
+                  data-story='spec/app/handoffs.md, "Story: Start paying a bill from the bill itself"' data-quint="offersHelpToPay"
+                  onClick={() => void runtime.runPromise(Effect.flatMap(Handoffs, (h) => h.openFromCalendar(open.state)))}>
+                  Help me pay this bill
+                </Button>
+              ) : undefined,
+            } : undefined,
           }} />
         <CalendarDeleteDialog open={deletion !== "NoDeletion"} title={`Delete ${d.title}?`}
           description={deleteDescription}

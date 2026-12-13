@@ -168,6 +168,7 @@ function makeOperatorAndHydrationActions(
   vault: VaultManagerMachine.Shape,
   notifications: NotificationsMachine.Shape,
   notifPrefsStore: ReactiveStore<CompanionNotificationPrefs>,
+  billStore: ReactiveStore<CompanionBillState>,
   calendarMetaStore: ReactiveStore<CompanionCalendarMeta>,
   callMediaStore: ReactiveStore<CompanionCallMediaState>,
   enclave: EnclaveClient.Shape,
@@ -248,6 +249,19 @@ function makeOperatorAndHydrationActions(
           } else if (status === "VerifiedDoc" && canDocumentChecked(currentVault, doc.documentId, relay)) {
             vault.send({ type: "documentChecked", docId: doc.documentId }, relay) catch effect () => undefined
           }
+        }
+      }
+
+      if (session.areas.includes("services") && (session.role === "PrimaryCaregiver" || session.role === "CaregiverEditor")) {
+        const before = try sync(() => billStore.get().websiteReview)
+        const review = enclave.fetchWebsiteBill() catch effect () => undefined
+        const now = try Clock.currentTimeMillis
+        if ((try sessionSvc.get()) === session) {
+          const websiteReview = review && (!session.householdId || review.householdId === session.householdId) &&
+            review.expiresAt > now && review.state.phase === "AwaitingCaregiverCoSign" ? review : undefined
+          try sync(() => billStore.update((previous) =>
+            previous.websiteReview === before ? { ...previous, websiteReview } : previous,
+          ))
         }
       }
 
@@ -410,6 +424,7 @@ const companionShellLive = (bridge: CompanionNativeBridge, enablePolling: boolea
         vault,
         notifications,
         notifPrefsStore,
+        billStore,
         calendarMetaStore,
         callMediaStore,
         enclave,

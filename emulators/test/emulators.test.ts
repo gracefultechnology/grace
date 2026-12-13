@@ -1,5 +1,5 @@
 // spec/app/setup.md, "Story: Sign in to Grace and manage my subscription"; spec/app/setup.md, "Story: Read the Google mail and calendar I connected"; spec/app/conversation.md, "Story: Talk with Grace through her cloud voice"; spec/app/accounts.md, "Story: Connect the email I already use"; spec/app/network.md, "Story: Join the network I choose"; spec/app/mailboxes.md, "Story: See all my email in one place"; spec/concierge/ridePlanning.md, "Story: Book a ride"; spec/concierge/outboundVoice.md, "Story: Place outbound calls from an A-attested shared pool without spoofing or a dedicated agent number"; spec/concierge/medicationsAndRefills.md, "Story: Keep the list of medicines and look up labels without identity"; spec/concierge/groceryAndErrands.md, "Story: Restock the usual"; spec/concierge/billPayGuardrails.md, "Story: Dispatch portal or Checkbook.io payments with zero server PAN storage"; spec/concierge/homeServices.md, "Story: Find and hire help"; spec/platform/phiEnclave.md, "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation"; spec/platform/phiEnclave.md, "Story: Cryptographically shred a household's H-DEK on deletion while keeping 6-year WORM audits"
-import { createHash } from "node:crypto";
+import { createHash, createHmac } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -2629,6 +2629,15 @@ describe("develop-next Phase 2 external service and Grace Cloud Enclave emulator
     });
     expect(seniorRideQuoteRes.status).toBe(200);
 
+    const ride = (action: string, id: string, fields: Record<string, unknown> = {}) =>
+      fetch(`${base}/api/product/enclave/concierge/rides`, {
+        method: "POST", headers: seniorHeaders, body: JSON.stringify({ action, id, ...fields }),
+      });
+    const quote = (id: string, provider = "UberHealth") => ride("quoteRide", id, {
+      provider, fareCents: 1900, fareMaxCents: 2200, returnFareCents: 0, pickupEtaMin: 5, quoteRef: `q-${id}`, expiresAt: 120,
+    });
+    expect((await ride("bookRide", "not-quoted")).status).toBe(409);
+    expect((await quote(SEED_PHASE2.rides.enclaveRideId)).status).toBe(200);
     const ridesBook = (await (
       await fetch(`${base}/api/product/enclave/concierge/rides`, {
         method: "POST",
@@ -2639,6 +2648,95 @@ describe("develop-next Phase 2 external service and Grace Cloud Enclave emulator
     expect(ridesBook.vertical).toBe("rides");
     expect(ridesBook.glance.activeCount).toBeGreaterThanOrEqual(1);
     expect(ridesBook.result.tripRef).toMatch(/^uber-trip-/);
+    expect(ridesBook.result).toMatchObject({ receipt: { tripRef: ridesBook.result.tripRef, provider: "UberHealth" } });
+    expect(await (await ride("bookRide", SEED_PHASE2.rides.enclaveRideId)).json()).toMatchObject({
+      result: { receipt: { tripRef: ridesBook.result.tripRef } }, glance: { activeCount: 1 },
+    });
+    const control = createEmulatorControlClient(emulators.uberHealth.origin);
+    for (const [id, status] of [["refused", 400], ["uncertain", 503], ["pending", 202]] as const) {
+      expect((await quote(id)).status).toBe(200);
+      await control.armFault({ method: "POST", path: "/v1/trips", status, remaining: 1 });
+      const response = await ride("bookRide", id);
+      const result: unknown = await response.json();
+      expect(response.status).toBe(status === 400 ? 503 : 202);
+      expect(result).not.toHaveProperty("result");
+      expect(result).not.toHaveProperty("tripRef");
+      if (status === 400) {
+        expect(result).toMatchObject({ error: "concierge_provider_error" });
+      } else {
+        expect(result).toMatchObject({ status: "uncertain_pending", pending: true, reconciliationRequired: true });
+        expect((await ride("bookRide", id)).status).toBe(202);
+      }
+    }
+    const tripState = await fetch(`${base}/api/product/enclave/concierge/rides`, { headers: seniorHeaders });
+    expect(await tripState.json()).toMatchObject({ state: { trips: [{ tripRef: ridesBook.result.tripRef }] } });
+    const roundTrip = "round-trip";
+    expect((await ride("prepareRide", roundTrip, {
+      purpose: "Errand", destination: "Library", calendarRef: "", whenMode: "PickupAt", whenMin: 510,
+      travelMin: 15, returnMode: "ReturnAt", returnAtMin: 660, driverNote: "Front entrance",
+    })).status).toBe(200);
+    expect((await quote(roundTrip, "LyftConcierge")).status).toBe(200);
+    const confirmed = await (await ride("bookRide", roundTrip)).json() as {
+      result: { receipt: { tripRef: string }; homeReceipt: { tripRef: string } };
+    };
+    const { receipt, homeReceipt } = confirmed.result;
+    expect(receipt).toMatchObject({ tripRef: expect.stringMatching(/^lyft-trip-/), pickupTimeMin: 510 });
+    expect(homeReceipt).toMatchObject({ tripRef: expect.stringMatching(/^lyft-trip-/), pickupTimeMin: 660 });
+    expect(homeReceipt.tripRef).not.toBe(receipt.tripRef);
+    const cancelled = await ride("cancelRide", roundTrip);
+    expect(await cancelled.json()).toMatchObject({
+      result: { cancelled: [receipt, homeReceipt].map(({ tripRef }) => ({ tripRef, cancelled: true })) },
+      glance: { activeCount: 1 },
+    });
+    for (const leg of [receipt, homeReceipt]) {
+      const providerState = await fetch(`${emulators.lyftHealthcare.origin}/v1/trips/${leg.tripRef}`, { headers: seniorHeaders });
+      expect(await providerState.json()).toMatchObject({ tripRef: leg.tripRef, status: "cancelled" });
+    }
+
+    // spec/cloud/enclave.md, "Provider adapter events require the signed provider adapter sender"
+    const providerPath = "/api/product/enclave/concierge/provider-events";
+    const event = {
+      provider: "UberHealth", providerRef: ridesBook.result.tripRef, eventType: "trip.status",
+      eventId: "driver-arriving", occurredAt: new Date().toISOString(), status: "arriving",
+      evidence: { privateData: "not for response" },
+    };
+    const deliver = (data: unknown, secondsAgo = 0, tamper = false) => {
+      const body = JSON.stringify(data);
+      const timestamp = String(Math.floor(Date.now() / 1000) - secondsAgo);
+      const digest = createHash("sha256").update(body).digest("hex");
+      const mac = createHmac("sha256", emulators.env.ENCLAVE_SYSTEM_SECRET ?? "")
+        .update(`POST\n${providerPath}\n${timestamp}\n${digest}`).digest("hex");
+      return fetch(base + providerPath, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json", "x-grace-system-actor": "ProviderAdapter",
+          "x-grace-system-timestamp": timestamp, "x-grace-system-signature": `sha256=${mac}`,
+        },
+        body: tamper ? body + " " : body,
+      });
+    };
+    expect((await deliver(event, 0, true)).status).toBe(403);
+    expect((await deliver(event, 301)).status).toBe(403);
+    expect((await deliver({})).status).toBe(400);
+    expect((await deliver({ ...event, providerRef: "unknown" })).status).toBe(404);
+    expect((await deliver({ ...event, eventType: "payment.completed" })).status).toBe(422);
+    expect((await deliver({ ...event, status: "unknown" })).status).toBe(422);
+    const arrived: unknown = await (await deliver(event)).json();
+    expect(arrived).toMatchObject({ applied: true, duplicate: false, operation: { phase: "OpConfirmed", evidenceRef: event.eventId } });
+    expect(JSON.stringify(arrived)).not.toContain("not for response");
+    expect(await (await deliver(event)).json()).toMatchObject({ applied: false, duplicate: true, operation: { appliedEvents: 1 } });
+    expect(await (await deliver({ ...event, eventId: "ride-done", status: "completed" })).json()).toMatchObject({
+      applied: true, operation: { phase: "OpCompleted", appliedEvents: 2 },
+    });
+    expect(await (await deliver({ ...event, eventId: "ride-late" })).json()).toMatchObject({
+      applied: false, operation: { phase: "OpCompleted", ignoredEvents: 1 },
+    });
+    const operations = await fetch(`${base}/api/product/enclave/concierge/operations?vertical=rides`, { headers: seniorHeaders });
+    expect(await operations.json()).toMatchObject({
+      operations: expect.arrayContaining([expect.objectContaining({ providerRef: event.providerRef, phase: "OpCompleted" })]),
+    });
+    const currentRides = await fetch(`${base}/api/product/enclave/concierge/rides`, { headers: seniorHeaders });
+    expect(await currentRides.json()).toMatchObject({ state: { trips: [] } });
 
     const seniorHomeQuotesRes = await fetch(`${base}/api/product/enclave/concierge/home-services`, {
       method: "POST",
@@ -3488,6 +3586,55 @@ describe("develop-next Phase 2 external service and Grace Cloud Enclave emulator
         expect(deniedRem.status).toBe(403);
         expect(await deniedRem.json()).toMatchObject({ error: "forbidden_actor" });
       }
+
+      // spec/concierge/billPayGuardrails.md, "Story: A bill that needs Susan's OK pauses at the review"
+      const websiteBillUrl = `${base}/api/product/enclave/concierge/bill-pay`;
+      const websiteBill = (headers: typeof seniorHeaders, body: unknown) =>
+        fetch(websiteBillUrl, { method: "POST", headers, body: JSON.stringify(body) });
+      const evaluate = { action: "evaluateWebsiteBill", payeeRef: "https://water.example", amountCents: 8420 };
+      const requestWebsiteBill = async () => {
+        const res = await websiteBill(seniorHeaders, evaluate);
+        expect(res.status).toBe(200);
+        const body = await res.json() as { websiteReview: { requestId: string; expiresAt: number } };
+        expect(body.websiteReview.expiresAt).toBeGreaterThan(Date.now());
+        expect(body).toMatchObject({
+          state: { phase: "BillIdle" },
+          websiteReview: { state: {
+            phase: "AwaitingCaregiverCoSign", coSignRequired: true, clientCardBuffer: "",
+            serverRecord: { amountCents: 8420, payeeRef: evaluate.payeeRef, fundingTokenRef: `website:${body.websiteReview.requestId}` },
+          } },
+        });
+        return body.websiteReview.requestId;
+      };
+      expect((await websiteBill(primaryHeaders, evaluate)).status).toBe(403);
+      expect((await websiteBill(seniorHeaders, { ...evaluate, payeeRef: "http://water.example" })).status).toBe(409);
+      const staleReview = await requestWebsiteBill();
+      const websiteRequestId = await requestWebsiteBill();
+      expect(websiteRequestId).not.toBe(staleReview);
+      const approval = { action: "caregiverCoSignBill", websiteRequestId };
+      const halt = { action: "haltBillPayment", websiteRequestId };
+      expect(await (await fetch(websiteBillUrl, { headers: editorHeaders })).json()).toMatchObject({ websiteReview: { requestId: websiteRequestId } });
+      expect(await (await fetch(websiteBillUrl, { headers: agentHeaders })).json()).not.toHaveProperty("websiteReview");
+      for (const headers of [seniorHeaders, agentHeaders, familyHeaders, helperHeaders]) {
+        expect((await websiteBill(headers, approval)).status).toBe(403);
+      }
+      expect((await websiteBill(primaryHeaders, { ...approval, websiteRequestId: staleReview })).status).toBe(409);
+      const approved = await websiteBill(editorHeaders, approval);
+      expect(await approved.json()).toMatchObject({
+        websiteReview: { requestId: websiteRequestId, state: { phase: "BillReadyToDispatch", caregiverCoSigned: true } },
+      });
+      expect((await websiteBill(primaryHeaders, halt)).status).toBe(409);
+      const refused = await websiteBill(primaryHeaders, { ...halt, websiteRequestId: await requestWebsiteBill() });
+      expect(await refused.json()).toMatchObject({ websiteReview: { state: { phase: "BillHalted", caregiverCoSigned: false } } });
+      const pending = await requestWebsiteBill();
+      const configurePolicy = { action: "configureBillPolicy", autoLimitCents: 2000, askEveryTime: true, carePlan: "Collaborative" };
+      expect((await websiteBill(editorHeaders, configurePolicy)).status).toBe(403);
+      expect((await websiteBill(primaryHeaders, configurePolicy)).status).toBe(200);
+      expect((await websiteBill(primaryHeaders, { ...approval, websiteRequestId: pending })).status).toBe(409);
+      await requestWebsiteBill();
+      expect(await (await fetch(websiteBillUrl, { headers: primaryHeaders })).json()).toMatchObject({
+        websiteReview: { state: { householdAutoLimitCents: 2000, askEveryTime: true } },
+      });
 
       const calendar = async (headers: typeof seniorHeaders, body: unknown) =>
         fetch(`${base}/api/product/enclave/companion/calendar`, { method: "POST", headers, body: JSON.stringify(body) });

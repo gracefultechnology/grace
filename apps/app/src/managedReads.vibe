@@ -14,7 +14,11 @@ import { namesCode, withhold } from "./private.ts"
 import { type GoogleChange, type GoogleRead, isTabletGoogleRead, googleRoute } from "./cloudRequests.vibe"
 import { messageLinkParts } from "./messageLinks.vibe"
 import { webView } from "./surfacePlugin.ts"
-import { Walkthrough } from "./walkthrough.vibe"
+import { Walkthrough, observedOnActiveTab, type ObservedPage } from "./walkthrough.vibe"
+import { websiteCodeHelp } from "./walkthrough.schema.ts"
+import { Machine as Accounts, mailAccounts } from "../gen/app__accounts.effect.vibe"
+import { type MailSource, mailContext } from "../gen/app__mailboxes.effect.vibe"
+import { Instances } from "./instances.vibe"
 
 export type ReadView = "Email" | "Calendar"
 const retained = "grace-hosted-read"
@@ -216,6 +220,50 @@ export function guidedOwner(authority: GuidedAuthority, steps: readonly GuidedSt
 }
 
 export type HomeCards = { accountId: string; grant: string; mail: readonly MailRow[] | undefined; unread: number; events: readonly EventRow[] | undefined }
+
+// spec/app/browserControls.md, "Story: Find a sign-in code"
+export effect function openWebsiteEmail(previous: ObservedPage) {
+  const desk = try Workspaces
+  const guide = try Walkthrough
+  const managed = try ManagedReads
+  const registry = try (try Accounts).get()
+  const setup = try (try Setup).get()
+  const hosted = try managed.ownsSurfaces()
+  const hasMail = hosted ? mayReadManaged(setup.graceAccount, setup.googleLink, "ManagedEmail") : mailAccounts(registry).length > 0
+  if (!hasMail || !observedOnActiveTab(previous, try desk.get()) || !(try guide.observe())) return
+  const seen = try guide.pageObservation()
+  const current = try desk.get()
+  if (!seen || !observedOnActiveTab(seen, current) || !observedOnActiveTab(previous, current) || seen.documentId !== previous.documentId ||
+      seen.result.url !== previous.result.url || websiteCodeHelp(seen, hasMail) !== "CheckMyEmail" || hosted !== (try managed.ownsSurfaces())) return
+  const visited = desk.send({ type: "visit", destination: "Email" }, sentBy("Person")) catch () => undefined
+  if (!visited) return
+  const version = visited.state.device.contextVersion
+  if (hosted) {
+    const next = try Stream.runHead(Stream.filter(Stream.zipLatest(managed.state, desk.changes),
+      ([item, w]) => w.device.contextVersion !== version || item.kind === "mail" || item.kind === "failed" || item.kind === "waiting"))
+    const mail = Option.isSome(next) ? next.value[0] : undefined
+    if (mail?.kind !== "mail" || mail.folder !== "inbox" || mail.search || mail.accountId !== managedReadAccountId(setup.graceAccount) ||
+        setup.googleLink.tag !== "GoogleLinkConnected" || mail.grant !== setup.googleLink.grant || (try desk.get()).device.contextVersion !== version) return version
+    const newest = mail.rows.toSorted((a, b) => Date.parse(b.receivedAt) - Date.parse(a.receivedAt))[0]
+    if (newest) try managed.send({ kind: "open", id: newest.externalId })
+    return version
+  }
+  const shelf = try Instances
+  const sources: MailSource[] = []
+  for (const account of mailAccounts(registry)) {
+    const box = shelf.mail(account.id) catch () => undefined
+    if (box) sources.push({ account: account.id, mailbox: try box.get() })
+  }
+  const first = mailContext(registry, sources).filter((row) => row.record.folder === "InboxFolder")
+    .toSorted((a, b) => (shelf.content(b.account, b.record.identity.ref)?.receivedAt ?? 0) - (shelf.content(a.account, a.record.identity.ref)?.receivedAt ?? 0))[0]
+  if (!first || (try desk.get()).device.contextVersion !== version) return version
+  const box = shelf.mail(first.account) catch () => undefined
+  if (!box) return version
+  const now = try box.get()
+  if (now.owner !== first.record.identity.owner || now.account !== first.record.identity.account || now.provider !== first.record.identity.provider) return version
+  box.send({ type: "readMail", kind: "OpenMessage", ref: first.record.identity.ref, approved: true }, sentBy("MailUser")) catch () => undefined
+  return version
+}
 
 export service ManagedReads {
   readonly state: Stream.Stream<ManagedSnapshot>

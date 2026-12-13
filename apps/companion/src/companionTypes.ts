@@ -1,4 +1,5 @@
 // spec/companion/index.md, "Story: Keep companion navigation, naming and semantic tokens consistent"; spec/companion/sharedCalendar.md, "Story: Add an appointment or a reminder Margaret sees on her tablet"; spec/companion/servicesHub.md, "Story: OK what Margaret asked for from my phone, and see only what really happened"; spec/companion/notifications.md, "Story: Get a push only when something needs me, and never her private details"
+import type { BillPayPolicy } from "../gen/concierge__billPayGuardrails.ts";
 import type { DigestActor } from "../gen/companion__todayDigest.ts";
 import type { CareCircle } from "../gen/shared__careCircle.ts";
 
@@ -135,7 +136,15 @@ export interface BillCoSignItem {
   readonly status: BillCoSignStatus;
 }
 
+export interface WebsiteBillReview {
+  readonly householdId: string;
+  readonly requestId: string;
+  readonly expiresAt: number;
+  readonly state: BillPayPolicy;
+}
+
 export interface CompanionBillState {
+  readonly websiteReview?: WebsiteBillReview | undefined;
   readonly bills: readonly BillCoSignItem[];
   readonly billLimitCents: number;
   readonly askNewPayee: boolean;

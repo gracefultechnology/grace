@@ -151,7 +151,6 @@ export function application(plugin: SurfacePlugin | undefined, wifi?: WiFiPlugin
   const withShortcuts = Layer.provideMerge(Layer.provide(homeShortcuts, tabletStorage), machines)
   const onboarded = Layer.provideMerge(Layer.mergeAll(Layer.provide(setupOnboarding, tabletStorage), handoffs), withShortcuts)
   const recoverable = Layer.provideMerge(guidedRecovery(platform.native, host.guidedTasks ?? (platform.native ? guidedTaskRecords : undefined)), onboarded)
-  const walked = Layer.provideMerge(pageCues, Layer.provideMerge(Layer.provide(walkthrough, tabletStorage), recoverable))
   const guidance = Layer.provideMerge(agent, services(cloud))
   const activeReminders = platform.native ? platform.reminders ?? reminderPlugin : undefined
   const activeAccount = platform.account ?? activeAccountPlugin()
@@ -163,9 +162,10 @@ export function application(plugin: SurfacePlugin | undefined, wifi?: WiFiPlugin
       account: activeAccount,
       override: platform.care?.enclave,
     }),
-    walked,
+    recoverable,
   )
-  const cared = Layer.provideMerge(Layer.provide(carePlatform(platform.privateView ?? privateViewPlugin, platform.care, activeReminders), tabletStorage), enclaved)
+  const walked = Layer.provideMerge(pageCues, Layer.provideMerge(Layer.provide(walkthrough, tabletStorage), enclaved))
+  const cared = Layer.provideMerge(Layer.provide(carePlatform(platform.privateView ?? privateViewPlugin, platform.care, activeReminders), tabletStorage), walked)
   const noticed = Layer.provideMerge(Layer.provide(notices(wifi, activeReminders), tabletStorage), cared)
   const deviceAccount = platform.native || platform.account !== undefined
   const shell = Layer.provideMerge(Layer.mergeAll(pageHost, started(platform.onboarding === true), persistPreferences(records), connectivity(wifi), keyboard(plugin), guidance, browserGuide(platform.native, host.guideDecision), graceAccount(deviceAccount, cloud !== undefined, platform.account), passwords(platform.vault ?? vault, platform.backup ?? backup, platform.display ?? preferenceDevice, platform.native ? platform.privateView : undefined)), noticed)

@@ -27,6 +27,13 @@ export type VideoClipInfo = {
   readonly captionsUrl?: string
 }
 
+// spec/concierge/ridePlanning.md, "Story: Book a ride"
+export function pendingRideFor(rides: Rides, destination: string, calendarRef: string) {
+  const place = destination.trim().toLowerCase()
+  return rides.rides.some((r) => r.phase === "Requested" && r.vendorRef === "" &&
+    ((calendarRef !== "" && r.calendarRef === calendarRef) || r.destination.trim().toLowerCase() === place))
+}
+
 export type RideBookingDraft = {
   readonly destination: string
   readonly calendarRef: string

@@ -29,6 +29,23 @@ public final class GracePasswordCustodyInstrumentedTest {
  private final Context target = InstrumentationRegistry.getInstrumentation().getTargetContext();
  @Rule public final TemporaryFolder files = new TemporaryFolder(target.getCacheDir());
 
+ // spec/app/index.md, "Payment cards stay in the private Android vault"
+ @Test public void cardNumbersNeedAValidChecksumAndLength() {
+  var now = java.time.YearMonth.of(2030, 6);
+  assertTrue(PaymentCards.validExpiration("06", "2030", now));
+  assertTrue(PaymentCards.validExpiration("1", "2031", now));
+  assertFalse(PaymentCards.validExpiration("05", "2030", now));
+  assertFalse(PaymentCards.validExpiration("13", "2031", now));
+  assertFalse(PaymentCards.validExpiration("", "2031", now));
+  assertFalse(PaymentCards.validExpiration("10", "xx", now));
+  assertTrue(PaymentCards.validNumber("4242".repeat(4)));
+  assertFalse(PaymentCards.validNumber("4242".repeat(3) + "4241"));
+  assertFalse(PaymentCards.validNumber("0".repeat(16)));
+  assertFalse(PaymentCards.validNumber("4242".repeat(2)));
+  assertFalse(PaymentCards.validNumber("4242".repeat(5)));
+  assertFalse(PaymentCards.validNumber("4242".repeat(3) + " 4242"));
+ }
+
  @Test public void replacingTheDeviceCredentialKeepsItsPreviouslyBoundVaultLocked() throws Exception {
   Context context = new ContextWrapper(target) {
    @Override public File getNoBackupFilesDir() { return files.getRoot(); }

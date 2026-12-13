@@ -1,5 +1,6 @@
 // spec/app/execution.md, "Story: Get help on the website I chose"; spec/app/taskKinds.md, "Story: Ask every kind the same questions"; spec/app/commitment.md, "Story: Hear the website's review and tap its button myself"
 import { Schema } from "effect"
+import { codeHelp } from "../gen/app__browserControls.ts"
 import type { Consequence, PageFact, PageTarget } from "../gen/app__execution.effect.vibe"
 import { LinkObservation } from "./nativePage.schema.ts"
 import { sameSiteOrigin } from "./origin.ts"
@@ -707,6 +708,22 @@ function privateFieldValues(result: LinkObservation["result"], context: PrivateF
 }
 
 const fixedPageKeys = new Set(["documentId", "frameScope", "snapshotId", "readyState", "id", "tag", "role", "type", "kind", "consequence", "actionTier", "sensitive"])
+
+// spec/app/browserControls.md, "Story: Find a sign-in code"
+/** @throws {never} */
+export function websiteCodeHelp(seen: LinkObservation, mailbox: boolean) {
+  const page = seen.result
+  const field = page.elements.find((item) => item.tag === "input" && item.inViewport && !item.disabled && !item.frame &&
+    (item.sensitive === "one-time-code" || item.sensitive === "otp" || item.sensitive === "verification-code" ||
+      /\b(?:one[- ]time|verification|sign[- ]in|security) code\b/iu.test(item.label ?? "")))
+  if (!field || field.hasInput) return "NoCodeHelp"
+  const text = [page.text, page.structuredRegions?.pageHeading, field.nearbyText, field.heading,
+    ...page.structuredRegions?.cards?.flatMap((card) => card.textLines ?? []) ?? []].join(" ").replace(/\s+/gu, " ")
+  if (!/\b(?:sent|emailed|texted|delivered)\b/iu.test(text) || /\b(?:not|never|couldn['’]t|unable to|failed to)\s+(?:be |been )?(?:send|sent|deliver|delivered|email|text)\b/iu.test(text)) return "NoCodeHelp"
+  const email = /\b(?:e-?mail(?:ed)?|inbox)\b/iu.test(text)
+  const phone = /\b(?:text(?:ed| message)?|SMS|phone|mobile)\b/iu.test(text)
+  return codeHelp(email === phone ? "CodeUnknown" : email ? "CodeByEmail" : "CodeByText", mailbox)
+}
 
 function maskEchoes(value: unknown, fields: readonly string[]): unknown {
   if (typeof value === "string") return fields.reduce((safe, secret) => safe.replaceAll(secret, "****"), value)

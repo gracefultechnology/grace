@@ -458,7 +458,7 @@ describe("Browser guidance through the eight local website emulators", () => {
       const url = origin + "/signin";
       await context.route("**/*", (route) => route.request().url() === url ? route.fulfill({
         contentType: "text/html",
-        body: `<title>Library sign in</title><main><form>
+        body: `<title>Library sign in</title><style>form{padding:48px}label,input,button{display:block;margin:14px 0}input,button{min-height:44px}</style><main><form>
           <label>Email <input type="email" autocomplete="username"></label>
           <label>Password <input type="password" autocomplete="current-password"></label>
           <button>Sign in</button></form></main>`,
@@ -479,8 +479,9 @@ describe("Browser guidance through the eight local website emulators", () => {
           return observeSite(site, { kind: "control", request });
         },
       };
-      const outcome = await guideTaskLogin(plugin as SurfacePlugin, url, async () => {
-        await expect.poll(visible).toBe(true);
+      const outcome = await guideTaskLogin(plugin as SurfacePlugin, url, async (cue, target, result) => {
+        expect({ target: !!target, result, cue, last: actions.at(-1) }).toEqual({ target: true, result: "NeedsPerson", cue: "ShowSiteCue", last: "show" });
+        await expect.poll(visible, { timeout: 6_000, message: `visible sign-in ring after ${actions.join(", ")}` }).toBe(true);
         await expect.poll(() => page.locator("input[type=password]").inputValue()).toBe("");
         await page.reload();
         expect(await visible()).toBe(false);

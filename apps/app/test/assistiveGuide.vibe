@@ -44,7 +44,7 @@ export function guideSiteControl(plugin: SurfacePlugin, url: string, target: str
 
 // spec/app/workspace.md, "Her yes to Grace's help on a website lets Grace read it until that task ends or she closes Grace"
 // spec/app/billCues.md, "Story: Guide me on any website with the same clear rings"
-export function guideTaskLogin(plugin: SurfacePlugin, url: string, reload: () => Promise<void>, leave: () => Promise<void>) {
+export function guideTaskLogin(plugin: SurfacePlugin, url: string, reload: (cue: string, target: string, result: string) => Promise<void>, leave: () => Promise<void>) {
   const surface = Layer.merge(workspaceMachine(), nativePage(plugin))
   const services = Layer.provideMerge(pageCues, Layer.provideMerge(walkthrough, surface))
   return runPromise(Effect.provide(effect {
@@ -56,12 +56,14 @@ export function guideTaskLogin(plugin: SurfacePlugin, url: string, reload: () =>
     try desk.send({ type: "changeLifecycle", lifecycle: "StartupSucceeded" }, sentBy("Host"))
     try desk.send({ type: "openGrace" }, sentBy("Person"))
     try desk.send({ type: "interact", input: { tag: "Resize", expanded: false } }, sentBy("Person"))
+    const opened = try Effect.forkChild(Stream.runHead(guide.opened))
+    try Effect.yieldNow
     const started = try guide.begin({ kind: "WebWalkthrough", goal: "Open the library", owner: "fixture", site: url, watch: false })
     try Stream.runHead(Stream.filter(desk.changes, (w) => w.taskReading !== "" && activeTab(w.browser).load === "Loading"))
     const loading = activeTab((try desk.get()).browser)
     try page.create(PageId.make(`tab-${loading.id}`), url, false)
     try desk.send({ type: "receiveLoad", loadReport: { id: loading.id, version: loading.loadVersion, result: "Loaded", secure: true, endedAt: url } }, sentBy("Host"))
-    try Stream.runHead(Stream.filter(guide.observationChanges, (seen) => seen !== undefined))
+    try Fiber.join(opened)
     const first = try guide.pageObservation()
     const current = try desk.get()
     const tab = activeTab(current.browser)
@@ -69,7 +71,7 @@ export function guideTaskLogin(plugin: SurfacePlugin, url: string, reload: () =>
     const result = try guide.step({ operation: "fill", target, value: "must-stay-local" })
     const hint = { kind: "guide", target, emphasis: "instruction", title: "Choose your saved login" } as const
     const cue = try cues.afterReply("", hint)
-    try Effect.promise(reload)
+    try Effect.promise(() => reload(cue.tag, target, result.kind))
     const stale = try cues.afterReply("", hint)
     const fresh = try guide.pageObservation()
     const currentTarget = fresh?.result.elements.find((item) => item.type === "password")?.id ?? ""

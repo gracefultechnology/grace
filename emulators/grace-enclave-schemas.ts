@@ -462,11 +462,12 @@ export const ConciergeBillPayBodySchema = Schema.Union([
     preferDigitalCheck: Schema.Boolean,
     fundingTokenRef: NonBlankText,
   }),
+  act("evaluateWebsiteBill", { payeeRef: NonBlankText, amountCents: PositiveInt }),
   bare("seniorApproveBill"),
-  bare("caregiverCoSignBill"),
+  act("caregiverCoSignBill", { websiteRequestId: opt(NonBlankText) }),
   bare("dispatchPayment"),
   act("confirmBillPayment", { confirmationRef: NonBlankText }),
-  bare("haltBillPayment"),
+  act("haltBillPayment", { websiteRequestId: opt(NonBlankText) }),
   bare("createPlaidLinkToken"),
   act("exchangePlaidPublicToken", { publicToken: NonBlankText }),
   act("syncPlaidTransactions", { itemRef: NonBlankText, cursor: opt(NonBlankText) }),
@@ -525,6 +526,26 @@ export const ConciergeHumanDeskBodySchema = Schema.Union([
   bare("revokePosture"),
   bare("resetClosedSession"),
 ]);
+
+// spec/cloud/enclave.md, "Provider adapter events require the signed provider adapter sender"
+export const ProviderEventBodySchema = Schema.Struct({
+  provider: Schema.Literals(["Checkbook", "UberHealth", "LyftConcierge", "Instacart", "GroceryMerchant"]),
+  eventId: NonBlankText, providerRef: NonBlankText, operationKey: opt(NonBlankText),
+  eventType: NonBlankText, status: NonBlankText, occurredAt: NonBlankText,
+  evidence: opt(Schema.Record(Schema.String, Schema.Unknown)),
+});
+
+export function verifyProviderEvent(
+  headers: Readonly<Record<string, string | string[] | undefined>>, path: string, bytes: Uint8Array, secret: string,
+): boolean {
+  const ts = headers["x-grace-system-timestamp"];
+  const sig = headers["x-grace-system-signature"];
+  if (!secret || headers["x-grace-system-actor"] !== "ProviderAdapter" ||
+      typeof ts !== "string" || !/^\d{1,12}$/.test(ts) || Math.abs(Math.floor(Date.now() / 1000) - Number(ts)) > 300 ||
+      typeof sig !== "string" || !/^(?:sha256=)?[0-9a-f]{64}$/i.test(sig)) return false;
+  const expected = hmacSha256(secret, `POST\n${path}\n${ts}\n${sha256Hex(bytes)}`);
+  return timingSafeEqual(expected, Buffer.from(sig.replace(/^sha256=/i, ""), "hex"));
+}
 
 export const ConciergeOperationsBodySchema = Schema.Union([
   act("reconcile", { operationId: NonBlankText }),
@@ -690,6 +711,7 @@ export const decodeConciergeMedicationsBody = Schema.decodeUnknownOption(Concier
 export const decodeConciergeBillPayBody = Schema.decodeUnknownOption(ConciergeBillPayBodySchema);
 export const decodeConciergeHomeServicesBody = Schema.decodeUnknownOption(ConciergeHomeServicesBodySchema);
 export const decodeConciergeHumanDeskBody = Schema.decodeUnknownOption(ConciergeHumanDeskBodySchema);
+export const decodeProviderEventBody = Schema.decodeUnknownOption(ProviderEventBodySchema);
 export const decodeConciergeOperationsBody = Schema.decodeUnknownOption(ConciergeOperationsBodySchema);
 export const decodeCompanionSyncBody = Schema.decodeUnknownOption(CompanionSyncBodySchema);
 export const decodeCompanionPairingBody = Schema.decodeUnknownOption(CompanionPairingBodySchema);

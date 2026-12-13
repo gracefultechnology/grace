@@ -30,7 +30,7 @@ final class TabletReminderAlarms {
 
  private static JsonCredentialSlots store(Context context) {
   return new JsonCredentialSlots(new File(context.getNoBackupFilesDir(), "tablet-alarm-times"),
-    "technology.graceful.grace.tablet-alarms.v1", slot -> 262144);
+    "technology.graceful.grace.tablet-alarms.v1", slot -> KEY.equals(slot) ? 262144 : 0);
  }
 
  private static PendingIntent token(Context context) {

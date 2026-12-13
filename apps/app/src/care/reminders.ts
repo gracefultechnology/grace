@@ -219,9 +219,9 @@ export function reminderClock(plans: readonly TabletReminder[], now: number) {
 // spec/app/calendarView.md, "Reminder native bridge calls use only GraceReminders and admitted calendar steps"
 export function reminderAlarms(plans: readonly TabletReminder[], now: number) {
   const today = dayOf(now);
-  const alarms = new Map<string, { at: number; weekly: boolean }>();
+  const alarms = new Map<number, { at: number; weekly: boolean }>();
   const add = (at: number, weekly: boolean) => {
-    if (Number.isSafeInteger(at) && at > now) alarms.set(String(at) + String(weekly), { at, weekly });
+    if (Number.isSafeInteger(at) && at > now && !alarms.get(at)?.weekly) alarms.set(at, { at, weekly });
   };
   for (const plan of plans) {
     const minutes = reminderMinutes(plan.timeLabel);
@@ -230,17 +230,22 @@ export function reminderAlarms(plans: readonly TabletReminder[], now: number) {
     const active = reminderDay(plan.outcomeDate);
     const start = Math.max(today, first);
     if (plan.outcome === "Snoozed" && plan.snoozedUntilIso) add(Date.parse(plan.snoozedUntilIso), false);
+    if (active !== undefined && active < today && (plan.outcome === "Snoozed" || plan.outcome === "Reminded") && (plan.asked ?? 1) < maxAsked) {
+      const reask = instant(active, minutes) + reaskAfter;
+      if (reask > (plan.snoozedUntilIso ? Date.parse(plan.snoozedUntilIso) : now)) add(reask, false);
+    }
     for (let n = start; n < start + 7; n++) {
       const occurrence = reminderOn(plan, n, today);
       if (!occurrence) continue;
       const time = instant(n, minutes);
       const weekly = plan.recurrence !== "Once";
+      const repeatFromNextWeek = weekly && (time <= now || occurrence.outcome !== "Upcoming");
       if (occurrence.outcome === "Upcoming") add(time, weekly);
       if (["Upcoming", "Reminded", "Snoozed"].includes(occurrence.outcome) && (occurrence.asked ?? 0) < maxAsked) {
         const snooze = occurrence.snoozedUntilIso ? Date.parse(occurrence.snoozedUntilIso) : 0;
-        if (time + reaskAfter > snooze) add(time + reaskAfter, weekly);
+        if (time + reaskAfter > snooze) add(time + reaskAfter, weekly && !repeatFromNextWeek);
       }
-      if (weekly && (time <= now || n === active || occurrence.outcome !== "Upcoming")) {
+      if (repeatFromNextWeek) {
         const following = instant(n + 7, minutes);
         add(following, true);
         add(following + reaskAfter, true);

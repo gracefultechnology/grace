@@ -244,7 +244,7 @@ function paint({ cards }: Rail, full: boolean, shift: number) {
 
 function ServiceLink({ card }: { card: HomeServiceCardProps }) {
   return (
-    <Button size="compact" variant="tinted" className="w-[156px] flex-col gap-0 px-2" disabled={card.disabled} onClick={card.onClick}>
+    <Button size="compact" variant="tinted" className="w-[136px] flex-col gap-0 px-2" disabled={card.disabled} onClick={card.onClick}>
       <span className="text-control leading-tight">{card.title}</span>
       <span className="w-full truncate text-caption leading-tight font-medium">{card.badge ?? card.status}</span>
     </Button>
@@ -268,7 +268,6 @@ function placeCard(key: string, frame: CardFrame, content: ReactNode, offPage: b
  * and a banner when there is news. Every page keeps Camilla's 480 / 20 / 470 column rhythm with
  * 52px of the next page peeking on the right.
  * @model spec/app/shell.md
- * @model spec/app/shortcuts.md
  * @design packages/design-system/design.md#glass
  * @design packages/design-system/design.md#screens
  */
@@ -510,13 +509,15 @@ export function HomeScreen({
             <Button size="compact" variant="tinted" disabled={videos.disabled} onClick={videos.onClick}>Videos</Button>
           </div>
         )}
-        {layout !== "greeting" && (showRides || showServices) && (
-          <div className={cn("absolute right-14 flex gap-2", compact ? "top-1" : showRides && showServices ? "top-10" : "bottom-1.5")}>
-            {showRides && <ServiceLink card={rides} />}
-            {showServices && <>
-              <ServiceLink card={delivery} />
-              <ServiceLink card={services} />
-            </>}
+        {layout !== "greeting" && showRides && (
+          <div className={cn("absolute", compact ? "top-1" : "bottom-1.5", showMedia ? "right-[344px]" : "left-[182px]")}>
+            <ServiceLink card={rides} />
+          </div>
+        )}
+        {layout !== "greeting" && showServices && (
+          <div className={cn("absolute right-14 flex gap-2", compact ? "top-1" : "bottom-1.5")}>
+            <ServiceLink card={delivery} />
+            <ServiceLink card={services} />
           </div>
         )}
         {!compact && banner ? <div className="absolute top-4 right-5 left-[614px] z-[310]">{banner}</div> : null}
@@ -530,7 +531,7 @@ export function HomeScreen({
             {placedSlots.map((slot) => {
               const frame = frameOf(slot);
               const edge = frame.left - rest;
-              const offPage = slot.clusterItems ? slot.pageIndex !== activeIndex : edge >= viewWidth || edge + frame.width <= (full ? LEFT_FADE.gone : 0);
+              const offPage = slot.clusterItems || slot.key === "passwords" ? slot.pageIndex !== activeIndex : edge >= viewWidth || edge + frame.width <= (full ? LEFT_FADE.gone : 0);
               return placeCard(slot.key, frame, cardContent(slot), offPage, full);
             })}
           </div>

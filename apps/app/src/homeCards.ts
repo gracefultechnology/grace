@@ -2,6 +2,7 @@
 import { deliveryGlance, rideGlance, servicesGlance } from "@repo/concierge";
 import { homePaused, personOf } from "@repo/shared";
 import type { HomeMusicCardProps, HomeServiceCardProps } from "@repo/ui";
+import { deliveryLineIsLive, rideLineIsLive, servicesLineIsLive } from "../gen/app__shell.ts";
 import { musicGlance } from "../gen/app__music.ts";
 import { videoGlance } from "../gen/app__videos.ts";
 import { type CarePlatformSnapshot, primaryHelperNameOf } from "./carePlatform.vibe";
@@ -234,8 +235,9 @@ export function buildDocumentsCard(
 
 type OpenCard = { readonly disabled: boolean; readonly onClick: () => void };
 
-function offlineServiceCard(title: string, open: OpenCard): HomeServiceCardProps {
-  return { title, status: "Needs the internet", rows: [], ...open };
+// spec/app/shell.md, "Offline, the Rides, Delivery, Services and Video calling cards hide every line that says something is happening now"
+function offlineServiceCard(title: string, live: boolean, open: OpenCard): HomeServiceCardProps {
+  return { title, status: live ? "Last updated a few minutes ago" : "Needs the internet", rows: [], ...open };
 }
 
 // spec/concierge/ridePlanning.md, "Story: See my ride on Home and on my calendar"
@@ -244,9 +246,9 @@ export function buildRidesCard(
   online: boolean,
   open: OpenCard,
 ): HomeServiceCardProps {
-  if (!online) return offlineServiceCard("Rides", open);
   const helperName = primaryHelperNameOf(snapshot.circle);
   const glance = rideGlance(snapshot.rides);
+  if (!online && (glance.rank === 0 || rideLineIsLive(glance.kind))) return offlineServiceCard("Rides", rideLineIsLive(glance.kind), open);
   const ride = snapshot.rides.rides.find((item) => item.id === glance.rideId);
   const status = {
     GlanceNotSetUp: "Where to?", GlanceIdle: "No rides booked", GlanceOffer: "Ride available",
@@ -269,9 +271,9 @@ export function buildDeliveryCard(
   online: boolean,
   open: OpenCard,
 ): HomeServiceCardProps {
-  if (!online) return offlineServiceCard("Delivery", open);
   const helperName = primaryHelperNameOf(snapshot.circle);
   const glance = deliveryGlance(snapshot.deliveries);
+  if (!online && (glance.rank === 0 || deliveryLineIsLive(glance.kind))) return offlineServiceCard("Delivery", deliveryLineIsLive(glance.kind), open);
   const low = snapshot.medicines.meds.find((med) => med.daysSupplyRemaining <= 7);
   const status = {
     DeliveryNotSetUp: "Not set up", NothingOnTheWay: low ? `${low.name} running low` : "Nothing on the way",
@@ -298,11 +300,9 @@ export function buildServicesCard(
       ...open,
     };
   }
-  if (!online) {
-    return { title: "Services", status: "Needs the internet", rows: [], ...open };
-  }
   const helperName = primaryHelperNameOf(snapshot.circle);
   const glance = servicesGlance(snapshot.services);
+  if (!online && (glance.rank === 0 || servicesLineIsLive(glance.kind))) return offlineServiceCard("Services", servicesLineIsLive(glance.kind), open);
   const status = {
     ServicesNotSetUp: "Not set up", NothingBooked: "Nothing booked", AskingPros: "Calling around",
     DeskLooking: "Getting prices", PricesIn: "Prices are in", VisitBooked: "Visit booked", BookingPro: "Booking…",

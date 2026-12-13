@@ -17,7 +17,7 @@ import {
   type GraceCloudLlmAuditEvent,
   type GraceCloudLlmUpstream,
 } from "./grace-cloud.ts";
-import { createGraceEnclaveEmulator, type GraceEnclaveEmulatorState } from "./grace-enclave.ts";
+import { createGraceEnclaveEmulator, EMULATOR_SYSTEM_SECRET, type GraceEnclaveEmulatorState } from "./grace-enclave.ts";
 import { createGroceryEmulator, type GroceryEmulatorState } from "./grocery.ts";
 import { createLiveKitEmulator, type LiveKitEmulatorState } from "./livekit.ts";
 import { createLyftHealthcareEmulator, type LyftHealthcareEmulatorState } from "./lyft-healthcare.ts";
@@ -462,6 +462,8 @@ export async function startAllGraceEmulators(
     APNS_AUTH_TOKEN: "emu-apns-token",
     FCM_ORIGIN: push.origin,
     FCM_AUTH_TOKEN: "emu-fcm-token",
+    ENCLAVE_ORIGIN: graceEnclave.origin,
+    ENCLAVE_SYSTEM_SECRET: EMULATOR_SYSTEM_SECRET,
     GRACE_ENCLAVE_ORIGIN: graceEnclave.origin,
     GRACE_ENCLAVE_URL: graceEnclave.origin,
     VITE_ENCLAVE_API_ORIGIN: graceEnclave.origin,

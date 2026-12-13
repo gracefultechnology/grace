@@ -24,7 +24,7 @@ import { remindersOn, reminderTabletStatus, type TabletReminder } from "./care/r
 import { dayOf } from "./calendarWindow.vibe"
 import { Action, tapOnlyCareActions } from "./reply.schema.ts"
 import { SavedDetailsService } from "./savedDetails.vibe"
-import { commitmentTokensOf, Walkthrough } from "./walkthrough.vibe"
+import { commitmentTokensOf, observedOnActiveTab, Walkthrough } from "./walkthrough.vibe"
 import { formatRedactedPageLines, MAX_REDACTED_CONTROLS, type NotedPageDetail, type RedactedPageSummary, type WalkthroughTrajectoryEntry } from "./walkthrough.schema.ts"
 import { billTargets, targetNames } from "./billPage.ts"
 
@@ -81,11 +81,12 @@ export effect function looker() {
     }
     // spec/app/billCues.md, "A cue rings one target on the page now, as a ring, a labelled ring, a green check or Grace's working ring"
     const observed = pageSummary && Option.isSome(walkthrough) ? try walkthrough.value.pageObservation() : undefined
-    const pageTargets = observed && observed.result.snapshotId === pageSummary?.snapshotId && observed.result.url === pageSummary.url ? [...(try Effect.orDie(Effect.try(() => billTargets(observed)))).keys()].map((target) => targetNames[target]) : []
-    const walkthroughHistory = Option.isSome(walkthrough) && current.execution.phase !== "Idle"
+    if (!observed || !observedOnActiveTab(observed, current) || observed.result.snapshotId !== pageSummary?.snapshotId || observed.result.url !== pageSummary.url) pageSummary = undefined
+    const pageTargets = observed && pageSummary ? [...(try Effect.orDie(Effect.try(() => billTargets(observed)))).keys()].map((target) => targetNames[target]) : []
+    const walkthroughHistory = Option.isSome(walkthrough) && mayReadBrowser(current) && !privateSurfaceActive(current) && current.execution.phase !== "Idle"
       ? (try walkthrough.value.trajectory())
       : undefined
-    const walkthroughDetails = Option.isSome(walkthrough) && current.execution.phase !== "Idle"
+    const walkthroughDetails = Option.isSome(walkthrough) && mayReadBrowser(current) && !privateSurfaceActive(current) && current.execution.phase !== "Idle"
       ? (try walkthrough.value.notedDetails())
       : undefined
     const savedDetails = Option.isSome(savedDetailsService)
@@ -596,7 +597,9 @@ export function walkthroughStatusLines(
     lines.push(`Commitment review: stage ${w.commitment.stage}, fresh ${w.commitment.fresh ? "yes" : "no"}, result ${w.commitment.result}${ref}${details ? ` (${details})` : ""}.`)
     if (w.commitment.stage === "Guarded") {
       // spec/app/commitment.md, "Story: Hear the website's review and tap its button myself"
-      if (canConfirmCommitment(w, commitmentTokensOf(w), false, "Person")) {
+      if (w.commitment.ok === "OkNeeded" || w.commitment.ok === "OkAsked" || w.commitment.ok === "OkRefused") {
+        lines.push("This payment needs caregiver approval. Do not tell the person to pay, ask for approval, or point to submit.")
+      } else if (canConfirmCommitment(w, commitmentTokensOf(w), false, "Person")) {
         lines.push("Ask whether the terms look right and wait for Yes, that's right or Cancel. Only the person’s own tap on the website can submit this action.")
       } else if (mayPointAtSubmit(w.commitment)) {
         lines.push("The person confirmed the terms. Point to the website button and wait for their own tap.")

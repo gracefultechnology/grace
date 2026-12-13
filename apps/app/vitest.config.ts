@@ -353,6 +353,7 @@ declare module "vitest" {
 
 export default graceTests({
   root: import.meta.dirname,
+  browser: { include: ["test/**/*.browser.test.{ts,tsx,vibe}", "generated/stories/stories.browser.test.tsx"] },
   commands: { googleConsent, privateVerification, recordPage, realModel, qaProbes },
   provide: { realModel: realModelCredential !== undefined },
 });

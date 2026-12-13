@@ -7,7 +7,7 @@ import { NativePage, type PagePointer } from "./nativePage.vibe"
 import { PageId, type LinkObservation } from "./nativePage.schema.ts"
 import type { Action } from "./reply.schema.ts"
 import { withhold } from "./private.ts"
-import { Walkthrough } from "./walkthrough.vibe"
+import { type ObservedPage, observedOnActiveTab, Walkthrough } from "./walkthrough.vibe"
 import { safeLocation } from "./walkthrough.schema.ts"
 
 export type GuideAction = Extract<typeof Action.Type, { kind: "guide" }>
@@ -33,7 +33,7 @@ function fillingAt(found: FoundTargets, seen: LinkObservation, control: string):
 function activePage(w: Workspace) {
   const tab = activeTab(w.browser)
   if (w.device.surface !== "Browser" || privateSurfaceActive(w) || !mayReadBrowser(w) || tab.load !== "Loaded") return ""
-  return `${tab.id}:${tab.loadVersion}:${w.assistant.taskId}:${tabUrl(tab)}`
+  return `${tab.id}:${tab.loadVersion}:${w.device.contextVersion}:${w.browser.revision}:${w.assistant.taskId}:${tabUrl(tab)}`
 }
 
 export const pageCues = Layer.effect(PageCues, effect {
@@ -52,7 +52,7 @@ export const pageCues = Layer.effect(PageCues, effect {
     if (last && last.key !== activePage(try desk.get())) try clearDrawn()
   })
 
-  effect function drawPointer(id: PageId, seen: LinkObservation, origin: string, cueId: string, nodeId: string, text: string, detail: string, tone: NonNullable<PagePointer["tone"]>): boolean!! {
+  effect function drawPointer(id: PageId, seen: ObservedPage, origin: string, cueId: string, nodeId: string, text: string, detail: string, tone: NonNullable<PagePointer["tone"]>): boolean!! {
     const cleanText = try Effect.orDie(Effect.try(() => withhold({ text, passwords: [] })))
     const cleanDetail = detail === "" ? "" : try Effect.orDie(Effect.try(() => withhold({ text: detail, passwords: [] })))
     const pointer: PagePointer = {
@@ -65,7 +65,7 @@ export const pageCues = Layer.effect(PageCues, effect {
     const current = try desk.get()
     const key = activePage(current)
     const tab = activeTab(current.browser)
-    if (!key || id !== `tab-${tab.id}` || safeLocation(tabUrl(tab)) !== seen.result.url) {
+    if (!key || !observedOnActiveTab(seen, current) || id !== `tab-${tab.id}` || safeLocation(tabUrl(tab)) !== seen.result.url) {
       try clearDrawn()
       return false
     }
@@ -80,7 +80,7 @@ export const pageCues = Layer.effect(PageCues, effect {
 
   effect function showUniversal(
     id: PageId,
-    seen: LinkObservation,
+    seen: ObservedPage,
     origin: string,
     expanded: boolean,
     outcomeVerified: boolean,
@@ -142,9 +142,9 @@ export const pageCues = Layer.effect(PageCues, effect {
     const previous = guide || fillingControl ? try walkthrough.pageObservation() : undefined
     const summary = try walkthrough.observe()
     const seen = summary === undefined ? undefined : try walkthrough.pageObservation()
-    if (!summary || !seen || origin === undefined || URL.parse(seen.result.url)?.origin !== origin ||
+    if (!summary || !seen || !observedOnActiveTab(seen, w) || origin === undefined || URL.parse(seen.result.url)?.origin !== origin ||
         key !== activePage(try desk.get()) || summary.snapshotId !== seen.result.snapshotId ||
-        (previous && (previous.documentId !== seen.documentId || previous.result.url !== seen.result.url))) {
+        (previous && (previous.tabId !== seen.tabId || previous.loadVersion !== seen.loadVersion || previous.documentId !== seen.documentId || previous.result.url !== seen.result.url))) {
       try clearDrawn()
       return noCue
     }
@@ -177,7 +177,8 @@ export const pageCues = Layer.effect(PageCues, effect {
     }
     const cue = fillingNow === undefined ? noCue : try Effect.orDie(Effect.try(() => pickCue(view, billGuide)))
     const node = cue.tag === "ShowCue" ? found.get(cue.target) : undefined
-    if (cue.tag === "NoCue" || node === undefined) {
+    if (cue.tag === "NoCue" || node === undefined || (cue.target === "SubmitPayment" && confirmed?.id !== node.nodeId &&
+        (w.commitment.stage !== "Empty" || (try walkthrough.billPolicyApplies())))) {
       try clearDrawn()
       return noCue
     }

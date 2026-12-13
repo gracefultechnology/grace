@@ -15,6 +15,7 @@ import { computeBrowserToolbarState, hasObservedLoginForm } from "./shortcuts.vi
 import { useDraft, useGraceHand, useHomeShortcuts, usePageObservation, usePasswordGuide, useLoginOrigin, useWorkspace } from "./useApp.ts";
 import { site } from "./origin.ts";
 import { WebsiteRequests } from "./WebsiteRequests.tsx";
+import { observedOnActiveTab } from "./walkthrough.vibe";
 
 const tabStrip = Part.Strip();
 
@@ -177,7 +178,8 @@ export function Browser(props: Pick<ComponentProps<"section">, "style" | "inert"
   const view = pageView(active, workspace.device.connectivity === "Online" || workspace.device.connectivity === "CaptivePortal");
   const activeParsed = URL.parse(activeUrl);
   const observedUrl = observation ? URL.parse(observation.result.url) : null;
-  const observedLogin = observation !== undefined && observedUrl !== null && observedUrl.href === activeParsed?.href && hasObservedLoginForm(observation);
+  const observedLogin = observation !== undefined && observedOnActiveTab(observation, workspace) &&
+    observedUrl !== null && observedUrl.href === activeParsed?.href && hasObservedLoginForm(observation);
   const loginVisible = active.privateField || observedLogin;
   const toolbarState = computeBrowserToolbarState({
     tab: active,

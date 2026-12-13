@@ -181,7 +181,9 @@ Calendar displays real upcoming appointments, Email displays real unread
 messages, and Internet previews the retained browser state. Sample names,
 dates, messages and balances from the prototype are not product defaults.
 The whole card is the button, from the page that shows it or the edge where
-it peeks in; the one control inside a card is Music's Play or Pause. Paging
+it peeks in. A shortcut group and the private Passwords card become interactive
+only on their own page. Their clipped previews stay out of the focus order.
+The one control inside the Music card is Play or Pause. Paging
 is the person's swipe, arrow or dot, or Grace showing the page that holds the
 app she was asked about; Home never pages itself, and paging keeps the person
 on Home. Opening a card changes the navigation context and preserves

@@ -19,9 +19,12 @@ import {
   type EnclaveCallingActionPayload,
   type EnclaveCallingSnapshot,
 } from "../src/enclaveClient.vibe";
+import type { WebsiteBillReview } from "../src/companionTypes.ts";
 import { primeCompanion } from "../src/useCompanion.ts";
 
 export interface TestEnclaveOverrides {
+  readonly websiteBill?: WebsiteBillReview;
+  readonly onWebsiteBill?: (requestId: string, approve: boolean) => WebsiteBillReview;
   readonly auditRecords?: readonly EnclaveAuditChainRecord[];
   readonly seniorName?: string;
   readonly b2bProduct?: string;
@@ -99,6 +102,10 @@ export function makeCompanionTestEnclave(overrides: TestEnclaveOverrides = {}) {
     syncRide: () => Effect.void,
     syncDelivery: () => Effect.void,
     syncHomeService: () => Effect.void,
+    fetchWebsiteBill: () => Effect.succeed(overrides.websiteBill),
+    reviewWebsiteBill: (id, approve) => overrides.onWebsiteBill
+      ? Effect.succeed(overrides.onWebsiteBill(id, approve))
+      : Effect.die("No website bill expected"),
     syncBillDecision: () => Effect.void,
     syncMedications: () => Effect.void,
     fetchEnclaveHealth: () => Effect.succeed({ status: "ok", zoneMode: "two-zone-hipaa", rlsEnforced: true }),

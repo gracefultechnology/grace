@@ -29,6 +29,10 @@ function directionOf(count: number): ClusterFillDirection {
   return count === 2 ? "VerticalColumn" : "RowMajor";
 }
 
+/**
+ * @model spec/app/shortcuts.md
+ * @design packages/design-system/design.md#glass
+ */
 export function HomeShortcutCluster({
   items,
   onOpenShortcut,

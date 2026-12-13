@@ -54,7 +54,7 @@ it.live("a private-suffix tenant is a distinct site and credential URLs are refu
     const unsafe = "https://member.example/callback#access_token=private-canary"
     provide layer {
       const service = try HomeShortcuts
-      const added = try service.addShortcut({ title: "News", url })
+      const added = try service.addShortcut({ title: "News", url, previewDataUrl: "https://unrelated.example/track" })
       const another = try service.addShortcut({ title: "Photos", url: "https://photos.github.io/" })
       const duplicate = try service.addShortcut({ title: "Duplicate", url: "https://m.www.github.io:8443/" })
       const refused = try service.addShortcut({ title: "Account", url: unsafe })
@@ -67,13 +67,15 @@ it.live("a private-suffix tenant is a distinct site and credential URLs are refu
       try Effect.try(() => assert.strictEqual(shown.action, "NoToolbarAction"))
       try Effect.try(() => assert.strictEqual(shown.matchingShortcut?.domain, "www.github.io"))
       try Effect.try(() => assert.isFalse(persisted?.includes("private-canary")))
+      try Effect.try(() => assert.isFalse(persisted?.includes("unrelated.example")))
       const invalid = { id: "account", kind: "CustomShortcut", title: "Account", subtitle: "Login", url: unsafe }
-      try storage.set(SHORTCUTS_STORAGE_KEY, JSON.stringify({ items: [...shortcuts.items, invalid] }))
+      try storage.set(SHORTCUTS_STORAGE_KEY, JSON.stringify({ items: [...shortcuts.items.map((item) => ({ ...item, faviconDataUrl: "https://unrelated.example/track" })), invalid] }))
     }
     provide Layer.fresh(layer) {
       const restored = try (try HomeShortcuts).get()
       try Effect.try(() => assert.isTrue(restored.items.some((item) => item.url === url && item.domain === "www.github.io")))
       try Effect.try(() => assert.isFalse(restored.items.some((item) => item.id === "account")))
+      try Effect.try(() => assert.isTrue(restored.items.every((item) => item.faviconDataUrl === "")))
     }
   }
 })

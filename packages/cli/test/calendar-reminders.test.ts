@@ -72,3 +72,43 @@ test("A reminder sheet has its own actions and a calendar notice closes independ
     await browser.close();
   }
 }, 60_000);
+
+// spec/app/handoffs.md, "Story: Open an event from Home"
+// spec/app/calendar.md, "Story: Browse my calendar and select the right occurrence"
+// spec/app/calendar.md, "Story: Get to an appointment"
+test("A Home appointment reopens from Calendar and a ride stays a draft until a separate tap", async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage({ viewport: { width: 1700, height: 1100 }, timezoneId: "UTC" });
+    page.setDefaultTimeout(7000);
+    const errors: string[] = [];
+    page.on("pageerror", (error) => errors.push(error.message));
+    await page.route("**/*", (route) => route.abort());
+    await page.clock.setFixedTime(new Date("2026-12-15T08:05:00Z"));
+    await page.setContent(buildPrototype(readCamilla(root), readLayerSources(root)));
+    await page.locator('#rail [data-rail="Home"]').click();
+    const card = page.locator("#home").getByRole("button", { name: /^Calendar:/ });
+    const appointment = card.locator("[data-ev]").filter({ hasText: "Dr. Patel" });
+    expect(await appointment.getAttribute("data-story")).toBe('spec/app/handoffs.md, "Story: Open an event from Home"');
+    expect(await appointment.getAttribute("data-quint")).toBe("openHomeEvent");
+    await appointment.click();
+    const details = page.locator("#apg");
+    await details.getByText(/214 Main Street/).first().waitFor();
+    const choices = details.getByRole("group", { name: "Getting there" });
+    const source = 'spec/app/calendar.md, "Story: Get to an appointment"';
+    await press(choices, "I’ll get there myself", "chooseGettingThere", source);
+    await page.locator("#awin").getByRole("button", { name: "Back", exact: true }).click();
+    const event = details.locator('[data-ax^="ev:"]').filter({ hasText: "Dr. Patel" });
+    expect(await event.getAttribute("data-story")).toBe('spec/app/calendar.md, "Story: Browse my calendar and select the right occurrence"');
+    expect(await event.getAttribute("data-quint")).toBe("visibleEntries");
+    await event.click();
+    expect(await choices.getByRole("button", { name: "I’ll get there myself" }).getAttribute("aria-pressed")).toBe("true");
+    await press(choices, "Book a ride", "offersRide", source);
+    await page.locator('[data-t="rides-pickup"]').waitFor();
+    await page.locator('[data-t="rides-book"]').waitFor();
+    expect(await page.getByText(/Your rides? (?:is|are) booked/).count()).toBe(0);
+    expect(errors).toEqual([]);
+  } finally {
+    await browser.close();
+  }
+}, 60_000);

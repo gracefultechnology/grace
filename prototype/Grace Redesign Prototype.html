@@ -4983,7 +4983,7 @@ function choicesHtml(event) {
   if (rideBooked(event) || rideFor(event)) return { track: rideRow(event), after: '', captioned: false };
   const chosen = chosenKey(event);
   const asked = driveAsked(event);
-  const track = `<div class="a-seg gx-cal-seg" role="group" aria-label="Getting there">${GETTING_THERE.map(([key, label]) => `<button class="spdo${chosen === key ? ' sel' : ''}" data-ax="gx-cal-getthere:${event.id}:${key}" data-t="cal-getthere-${key}" aria-pressed="${chosen === key}"${asked && key !== 'caregiver' ? ' aria-disabled="true"' : ''}>${esc(choiceLabel(event, key, label))}</button>`).join('')}</div>`;
+  const track = `<div class="a-seg gx-cal-seg" role="group" aria-label="Getting there">${GETTING_THERE.map(([key, label]) => `<button class="spdo${chosen === key ? ' sel' : ''}" data-ax="gx-cal-getthere:${event.id}:${key}" data-t="cal-getthere-${key}" data-story='spec/app/calendar.md, "Story: Get to an appointment"' ${key === 'car' ? 'data-quint="offersRide"' : 'data-quint="chooseGettingThere"'} aria-pressed="${chosen === key}"${asked && key !== 'caregiver' ? ' aria-disabled="true"' : ''}>${esc(choiceLabel(event, key, label))}</button>`).join('')}</div>`;
   return { track, after: asked ? `<div class="gx-cal-go">${button('drive-cancel', 'Stop asking Susan')}</div>` : '', captioned: true };
 }
 
@@ -5021,6 +5021,14 @@ function addSummary(page) {
   const title = sameD(day, D0) ? 'Reminders today' : `Reminders ${dayName(day)}`;
   heading.parentElement.parentElement.insertAdjacentHTML('beforeend', `<h3 class="a-h gx-cal-rem-head" style="margin:24px 0 14px">${esc(title)}</h3><div class="a-row" role="button" tabindex="0" aria-label="${esc(title)}" data-story="spec/app/calendars.md, &quot;Story: See today's reminders at a glance on Home&quot;" data-quint="reminderRow" data-ax="gx-cal-reminders" data-t="rem-summary"><div class="a-when"><span style="display:flex;justify-content:center;color:var(--gx-primary)">${axi('bell', 26, 2)}</span></div><span class="a-bar"></span><div style="min-width:0"><div class="a-ttl">${esc(first)}</div>${rest.length ? `<div class="a-sub">${esc(rest.join(' · '))}</div>` : ''}</div><span class="chev">${axi('chevR', 26, 2.4)}</span></div>`);
 }
+
+LAYER.hook('homeCards', (original) => () => {
+  original();
+  for (const row of $('home').querySelectorAll('[data-app="Calendar"] [data-ev]')) {
+    row.dataset.story = 'spec/app/handoffs.md, "Story: Open an event from Home"';
+    row.dataset.quint = 'openHomeEvent';
+  }
+});
 
 function addRideLines(page) {
   for (const event of X.cal.events) {
@@ -5255,6 +5263,10 @@ LAYER.hook('axRender', (original) => () => {
     const event = eventOf(X.cal.detail);
     if (event) addToDetail(page, event);
     return;
+  }
+  for (const row of page.querySelectorAll('[data-ax^="ev:"]')) {
+    row.dataset.story = 'spec/app/calendar.md, "Story: Browse my calendar and select the right occurrence"';
+    row.dataset.quint = 'visibleEntries';
   }
   if (X.cal.mode === 'week') addSummary(page);
   addRideLines(page);

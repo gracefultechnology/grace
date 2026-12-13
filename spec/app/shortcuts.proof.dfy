@@ -281,9 +281,9 @@ lemma addShortcut_ensures(st: Shortcuts, id: string, title: string, subtitle: st
   ensures (inv(st) ==> canAddShortcut(st, id, title, subtitle, url, domain, previewDataUrl, faviconDataUrl, urlAllowed, by_) ==> alwaysShortcutIdsAndDomainsUnique(addShortcut(st, id, title, subtitle, url, domain, previewDataUrl, faviconDataUrl, urlAllowed, by_)))
   ensures (inv(st) ==> canAddShortcut(st, id, title, subtitle, url, domain, previewDataUrl, faviconDataUrl, urlAllowed, by_) ==> alwaysHomePageInBounds(addShortcut(st, id, title, subtitle, url, domain, previewDataUrl, faviconDataUrl, urlAllowed, by_)))
   ensures (inv(st) ==> canAddShortcut(st, id, title, subtitle, url, domain, previewDataUrl, faviconDataUrl, urlAllowed, by_) ==> alwaysClustersAreNonEmptyAndBounded(addShortcut(st, id, title, subtitle, url, domain, previewDataUrl, faviconDataUrl, urlAllowed, by_)))
-  ensures (inv(st) ==> canAddShortcut(st, id, title, subtitle, url, domain, previewDataUrl, faviconDataUrl, urlAllowed, by_) ==> stepEditKeepsDestinations(st, "addShortcut", addShortcut(st, id, title, subtitle, url, domain, previewDataUrl, faviconDataUrl, urlAllowed, by_)))
   ensures (inv(st) ==> canAddShortcut(st, id, title, subtitle, url, domain, previewDataUrl, faviconDataUrl, urlAllowed, by_) ==> stepRemovePreservesRemainingShortcuts(st, "addShortcut", addShortcut(st, id, title, subtitle, url, domain, previewDataUrl, faviconDataUrl, urlAllowed, by_)))
   ensures (inv(st) ==> canAddShortcut(st, id, title, subtitle, url, domain, previewDataUrl, faviconDataUrl, urlAllowed, by_) ==> stepRestoreKeepsCustomShortcuts(st, "addShortcut", addShortcut(st, id, title, subtitle, url, domain, previewDataUrl, faviconDataUrl, urlAllowed, by_)))
+  ensures (inv(st) ==> canAddShortcut(st, id, title, subtitle, url, domain, previewDataUrl, faviconDataUrl, urlAllowed, by_) ==> stepEditKeepsDestinations(st, "addShortcut", addShortcut(st, id, title, subtitle, url, domain, previewDataUrl, faviconDataUrl, urlAllowed, by_)))
 {
   if inv(st) && canAddShortcut(st, id, title, subtitle, url, domain, previewDataUrl, faviconDataUrl, urlAllowed, by_) {
     var after := addShortcut(st, id, title, subtitle, url, domain, previewDataUrl, faviconDataUrl, urlAllowed, by_);
@@ -301,9 +301,9 @@ lemma removeShortcut_ensures(st: Shortcuts, id: string, by_: ShortcutActor)
   ensures (inv(st) ==> canRemoveShortcut(st, id, by_) ==> alwaysShortcutIdsAndDomainsUnique(removeShortcut(st, id, by_)))
   ensures (inv(st) ==> canRemoveShortcut(st, id, by_) ==> alwaysHomePageInBounds(removeShortcut(st, id, by_)))
   ensures (inv(st) ==> canRemoveShortcut(st, id, by_) ==> alwaysClustersAreNonEmptyAndBounded(removeShortcut(st, id, by_)))
-  ensures (inv(st) ==> canRemoveShortcut(st, id, by_) ==> stepEditKeepsDestinations(st, "removeShortcut", removeShortcut(st, id, by_)))
   ensures (inv(st) ==> canRemoveShortcut(st, id, by_) ==> stepRemovePreservesRemainingShortcuts(st, "removeShortcut", removeShortcut(st, id, by_)))
   ensures (inv(st) ==> canRemoveShortcut(st, id, by_) ==> stepRestoreKeepsCustomShortcuts(st, "removeShortcut", removeShortcut(st, id, by_)))
+  ensures (inv(st) ==> canRemoveShortcut(st, id, by_) ==> stepEditKeepsDestinations(st, "removeShortcut", removeShortcut(st, id, by_)))
 {
   if inv(st) && canRemoveShortcut(st, id, by_) {
     var after := removeShortcut(st, id, by_);
@@ -323,9 +323,9 @@ lemma restoreDefaultShortcuts_ensures(st: Shortcuts, by_: ShortcutActor)
   ensures (inv(st) ==> canRestoreDefaultShortcuts(st, by_) ==> alwaysShortcutIdsAndDomainsUnique(restoreDefaultShortcuts(st, by_)))
   ensures (inv(st) ==> canRestoreDefaultShortcuts(st, by_) ==> alwaysHomePageInBounds(restoreDefaultShortcuts(st, by_)))
   ensures (inv(st) ==> canRestoreDefaultShortcuts(st, by_) ==> alwaysClustersAreNonEmptyAndBounded(restoreDefaultShortcuts(st, by_)))
-  ensures (inv(st) ==> canRestoreDefaultShortcuts(st, by_) ==> stepEditKeepsDestinations(st, "restoreDefaultShortcuts", restoreDefaultShortcuts(st, by_)))
   ensures (inv(st) ==> canRestoreDefaultShortcuts(st, by_) ==> stepRemovePreservesRemainingShortcuts(st, "restoreDefaultShortcuts", restoreDefaultShortcuts(st, by_)))
   ensures (inv(st) ==> canRestoreDefaultShortcuts(st, by_) ==> stepRestoreKeepsCustomShortcuts(st, "restoreDefaultShortcuts", restoreDefaultShortcuts(st, by_)))
+  ensures (inv(st) ==> canRestoreDefaultShortcuts(st, by_) ==> stepEditKeepsDestinations(st, "restoreDefaultShortcuts", restoreDefaultShortcuts(st, by_)))
 {
   if inv(st) && canRestoreDefaultShortcuts(st, by_) {
     var after := restoreDefaultShortcuts(st, by_);
@@ -348,9 +348,9 @@ lemma hydrateShortcuts_ensures(st: Shortcuts, items: seq<Shortcut>, by_: Shortcu
   ensures (inv(st) ==> canHydrateShortcuts(st, items, by_) ==> alwaysShortcutIdsAndDomainsUnique(hydrateShortcuts(st, items, by_)))
   ensures (inv(st) ==> canHydrateShortcuts(st, items, by_) ==> alwaysHomePageInBounds(hydrateShortcuts(st, items, by_)))
   ensures (inv(st) ==> canHydrateShortcuts(st, items, by_) ==> alwaysClustersAreNonEmptyAndBounded(hydrateShortcuts(st, items, by_)))
-  ensures (inv(st) ==> canHydrateShortcuts(st, items, by_) ==> stepEditKeepsDestinations(st, "hydrateShortcuts", hydrateShortcuts(st, items, by_)))
   ensures (inv(st) ==> canHydrateShortcuts(st, items, by_) ==> stepRemovePreservesRemainingShortcuts(st, "hydrateShortcuts", hydrateShortcuts(st, items, by_)))
   ensures (inv(st) ==> canHydrateShortcuts(st, items, by_) ==> stepRestoreKeepsCustomShortcuts(st, "hydrateShortcuts", hydrateShortcuts(st, items, by_)))
+  ensures (inv(st) ==> canHydrateShortcuts(st, items, by_) ==> stepEditKeepsDestinations(st, "hydrateShortcuts", hydrateShortcuts(st, items, by_)))
 {
   if inv(st) && canHydrateShortcuts(st, items, by_) {
     var after := hydrateShortcuts(st, items, by_);
@@ -365,9 +365,9 @@ lemma editShortcut_ensures(st: Shortcuts, id: string, title: string, subtitle: s
   ensures (inv(st) ==> canEditShortcut(st, id, title, subtitle, by_) ==> alwaysShortcutIdsAndDomainsUnique(editShortcut(st, id, title, subtitle, by_)))
   ensures (inv(st) ==> canEditShortcut(st, id, title, subtitle, by_) ==> alwaysHomePageInBounds(editShortcut(st, id, title, subtitle, by_)))
   ensures (inv(st) ==> canEditShortcut(st, id, title, subtitle, by_) ==> alwaysClustersAreNonEmptyAndBounded(editShortcut(st, id, title, subtitle, by_)))
-  ensures (inv(st) ==> canEditShortcut(st, id, title, subtitle, by_) ==> stepEditKeepsDestinations(st, "editShortcut", editShortcut(st, id, title, subtitle, by_)))
   ensures (inv(st) ==> canEditShortcut(st, id, title, subtitle, by_) ==> stepRemovePreservesRemainingShortcuts(st, "editShortcut", editShortcut(st, id, title, subtitle, by_)))
   ensures (inv(st) ==> canEditShortcut(st, id, title, subtitle, by_) ==> stepRestoreKeepsCustomShortcuts(st, "editShortcut", editShortcut(st, id, title, subtitle, by_)))
+  ensures (inv(st) ==> canEditShortcut(st, id, title, subtitle, by_) ==> stepEditKeepsDestinations(st, "editShortcut", editShortcut(st, id, title, subtitle, by_)))
 {
   if inv(st) && canEditShortcut(st, id, title, subtitle, by_) {
     var after := editShortcut(st, id, title, subtitle, by_);

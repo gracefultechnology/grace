@@ -19,9 +19,10 @@ import { messageRecord } from "../gen/app__email.effect.vibe"
 import { Machine as Notices } from "../gen/app__notices.effect.vibe"
 import { type EventRow, mayOpenHomeEvent } from "../gen/app__handoffs.effect.vibe"
 import { NoticeHost } from "./notices.vibe"
+import { CarePlatform } from "./carePlatform.vibe"
 import { Digest } from "effect/crypto"
 import { Machine as Setup } from "../gen/app__setup.effect.vibe"
-import { day, dayOf, hasLocalTime, instant, midnight, minutesInZone, navigation, startDay, windowOf } from "./calendarWindow.vibe"
+import { day, dayOf, firstOccurrenceTime, hasLocalTime, instant, midnight, minutesInZone, navigation, startDay, windowOf } from "./calendarWindow.vibe"
 import { surfaceOwner } from "./managedReads.vibe"
 import { webView } from "./surfacePlugin.ts"
 
@@ -68,11 +69,15 @@ const draftPlace = (v: CalendarView, c: Calendar) => placeIn(c.draft.seriesId, c
 
 const single = (c: Calendar) => c.committed.seriesId === "" && c.draft.seriesId === "" && c.draft.recurrence === "Once"
 
+// spec/app/calendar.md, "Story: Keep repeating entries distinct"
+const repeatedEnd = (d: EntryDetails, startAt: number, tz: string) => d.allDay
+  ? midnight(dayOf(startAt, tz) + dayOf(d.endAt, tz) - dayOf(d.startAt, tz), tz)
+  : startAt + (d.endAt - d.startAt)
+
 const repeatedOn = (d: EntryDetails, n: number, fallbackZone?: string) => {
   const tz = zone(d.timezone || fallbackZone)
-  const mins = minutesOf(d.startAt, tz)
-  const startAt = instant(n, mins, tz)
-  return { startAt, endAt: startAt + d.endAt - d.startAt }
+  const startAt = firstOccurrenceTime(n, minutesOf(d.startAt, tz), tz) + d.startAt % 60_000
+  return { startAt, endAt: repeatedEnd(d, startAt, tz) }
 }
 
 function schedulesOf(v: CalendarView, c: Calendar) {
@@ -87,9 +92,10 @@ function schedulesOf(v: CalendarView, c: Calendar) {
     const { committed } = members[i]
     if (id === c.identity.occurrenceId) return { id, include, startAt: d.startAt, endAt: d.endAt }
     if (!include) return { id, include, startAt: committed.startAt, endAt: committed.endAt }
-    return { id, include, ...placed ? repeatedOn(d, n, v.timezone) : { startAt: committed.startAt, endAt: committed.startAt + d.endAt - d.startAt } }
+    return { id, include, ...placed ? repeatedOn(d, n, v.timezone) : { startAt: committed.startAt, endAt: repeatedEnd(d, committed.startAt, tz) } }
   })
-  const verified = schedules.every((s, i) => !s.include || (s.endAt > s.startAt && (!plan[i].moved || dayOf(s.startAt, tz) === plan[i].day)))
+  const verified = schedules.every((s, i) => !s.include || (s.endAt > s.startAt && (!plan[i].moved ||
+    (dayOf(s.startAt, tz) === plan[i].day && minutesOf(s.startAt, tz) === minutesOf(d.startAt, tz)))))
   return { schedules, verified }
 }
 
@@ -112,7 +118,10 @@ const seriesAnchor = (v: CalendarView, d: EntryDetails) => ({ repeat: d.recurren
 function liveFrom(v: CalendarView, seriesId: string, from: number) {
   const { details: d } = seriesAt(v, seriesId)
   const gone = new Set([...v.cancelledIds, ...v.entries.filter((m) => m.phase === "Deleted").map((m) => m.identity.occurrenceId)])
-  return repeatsOf(seriesAnchor(v, d), { kind: "FromPlace", first: from, blocked: gone.size }).find(({ place }) => !gone.has(idAt(v, seriesId, place)))
+  const tz = zone(d.timezone || v.timezone)
+  const minutes = minutesOf(d.startAt, tz)
+  return repeatsOf(seriesAnchor(v, d), { kind: "FromPlace", first: from, blocked: gone.size + 1 })
+    .find(({ place, day }) => !gone.has(idAt(v, seriesId, place)) && hasLocalTime(day, minutes, tz))
 }
 
 function written(v: CalendarView, c: Calendar): Calendar {
@@ -149,17 +158,19 @@ const savedEntry = (v: CalendarView, id: string, details: EntryDetails) => save(
 function repetitions(v: CalendarView, span: Reach): Published[] {
   return v.series.flatMap(({ version, details: d }) => {
     if (!keepsRepetition(v) || d.recurrence === "Once" || v.deletedSeries.includes(d.seriesId)) return []
+    if (v.entries.some((entry) => entry.committed.seriesId === d.seriesId && entry.identity.kind !== "Appointment")) return []
     const tz = zone(d.timezone || v.timezone)
     const duration = d.endAt - d.startAt
-    const first = dayOf(Math.max(midnight(0, tz), span.fromTime - duration), tz)
+    const first = d.allDay ? Math.max(0, dayOf(span.fromTime, tz) - (dayOf(d.endAt, tz) - dayOf(d.startAt, tz)))
+      : dayOf(Math.max(midnight(0, tz), span.fromTime - duration), tz)
     const until = dayOf(span.untilTime, tz) + 1
     const baseMinutes = minutesOf(d.startAt, tz)
     return repeatsOf(seriesAnchor(v, d), { kind: "DateRange", first, until }).flatMap(({ place, day: n }) => {
       const id = place === 0 ? d.seriesId : `${d.seriesId}@${place}`
       const { startAt, endAt } = repeatedOn(d, n, tz)
       if (startAt >= span.untilTime || endAt <= span.fromTime || v.cancelledIds.includes(id) || v.entries.some((m) => m.identity.occurrenceId === id)) return []
-      const springGap = !hasLocalTime(n, baseMinutes, tz)
-      const scheduleVerified = dayOf(startAt, tz) === n && (springGap || minutesOf(startAt, tz) === baseMinutes) && endAt > startAt
+      const scheduleVerified = dayOf(startAt, tz) === n && minutesOf(startAt, tz) === baseMinutes && endAt > startAt
+      if (!scheduleVerified) return []
       return [{ incoming: savedEntry(v, id, { ...d, startAt, endAt }), seriesVersion: version, scheduleVerified }]
     })
   })
@@ -310,8 +321,12 @@ const deletedBy = (host: NoticeHost.Shape) => effect (title: string) => {
   host.raise({ source: "Calendar", offer: "NoOffer", subject: `Deleted ${title}`, told: "Happened" }, true) catch () => undefined
 }
 
+// spec/concierge/ridePlanning.md, "Story: The appointment moved"
+export const rideCalendarRef = (key: number, id: string) => key === tablet ? id : `calendar/${key}/${id}`
+
 effect function keep(key: number, box: CalendarMachine.Shape, store: Store, publish: CalendarNews.Shape["publish"], span: Reach!!, workspace: Workspaces.Shape, recovery: GuidedRecovery.Shape, deleted: (title: string) => void!!) {
   const website = try WebsiteTask
+  const care = try Effect.serviceOption(CarePlatform)
   const sent = try Ref.make<ReadonlySet<string>>(new Set())
   const last = try Ref.make<CalendarView | undefined>(undefined)
   effect function first(mark: string) {
@@ -384,6 +399,19 @@ effect function keep(key: number, box: CalendarMachine.Shape, store: Store, publ
   try Stream.runForEach(box.changes, effect (v) => {
     const before = try Ref.getAndSet(last, v)
     if (before !== undefined) {
+      if (Option.isSome(care) && before.entries !== v.entries) {
+        const { rides, rideDraft } = try care.value.snapshot()
+        if (rideDraft || rides.rides.length) {
+          for (const entry of before.entries) {
+            if (!entry.hasSaved || entry.phase === "Deleted" || entry.identity.kind !== "Appointment") continue
+            const ref = rideCalendarRef(key, entry.identity.occurrenceId)
+            if (ref !== rideDraft?.calendarRef && !rides.rides.some((r) => !r.noLongerFits && r.calendarRef === ref)) continue
+            const after = entryAt(v, entry.identity.occurrenceId)
+            if (!after.hasSaved || after.committed.startAt !== entry.committed.startAt || after.committed.endAt !== entry.committed.endAt ||
+              after.committed.location !== entry.committed.location) try care.value.appointmentMoved(ref)
+          }
+        }
+      }
       const news = told(key, before, v)
       if (news.news !== "NoCalendarNews") try publish({ told: news })
     }

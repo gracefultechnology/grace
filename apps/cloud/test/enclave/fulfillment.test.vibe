@@ -675,6 +675,61 @@ describe(`Reliable Fulfillment & Signed Provider Callbacks (spec/concierge/fulfi
     }),
   )
 
+  // spec/concierge/billPayGuardrails.md, "Story: A bill that needs Susan's OK pauses at the review"
+  it.effect("binds a caregiver answer to one current website bill without granting payment-provider authority", () =>
+    runWithFulfillmentStore((upstream) => effect {
+      const handler = try buildHandler(makeEnv(upstream.origin))
+      const post = (body: unknown, account = "acc_f_senior") => callHandler(handler, { method: "POST", path: billPayPath, account, body })
+      const read = (account = "acc_f_senior") => callHandler(handler, { method: "GET", path: billPayPath, account })
+      const request = { action: "evaluateWebsiteBill", payeeRef: "https://utility.example", amountCents: 8450 }
+      const policy = { action: "configureBillPolicy", autoLimitCents: 5400, askEveryTime: true, carePlan: "Collaborative" }
+      const review = Schema.decodeUnknownEffect(Schema.Struct({
+        requestId: Schema.NonEmptyString,
+        expiresAt: Schema.Int,
+        state: Schema.Struct({
+          phase: Schema.String,
+          caregiverCoSigned: Schema.Boolean,
+          householdAutoLimitCents: Schema.Int,
+          serverRecord: Schema.Struct({ payeeRef: Schema.String, amountCents: Schema.Int, fundingTokenRef: Schema.String }),
+        }),
+      }))
+      try expectDeep((try post(policy, "acc_f_primary")).status, 200)
+      try expectDeep((try post(request, "acc_f_primary")).status, 403)
+      try expectDeep((try post({ ...request, payeeRef: "https://utility.example/pay?private=1" })).status, 409)
+      const started = try post(request)
+      try expectDeep(started.status, 200)
+      const first = try review(started.body.websiteReview)
+      try expectDeep(first.state.phase, "AwaitingCaregiverCoSign")
+      try expectDeep(first.state.householdAutoLimitCents, 5400)
+      try expectDeep(first.state.serverRecord, {
+        payeeRef: request.payeeRef, amountCents: request.amountCents, fundingTokenRef: "website:" + first.requestId,
+      })
+      try expectDeep(try review((try read("acc_f_primary")).body.websiteReview), first)
+      try expectDeep((try read("acc_f_family")).status, 403)
+      const answer = { action: "caregiverCoSignBill", websiteRequestId: first.requestId }
+      try expectDeep((try post(answer)).status, 403)
+      try expectDeep((try post(answer, "acc_f_family")).status, 403)
+      const refused = try post({ ...answer, action: "haltBillPayment" }, "acc_f_primary")
+      try expectDeep((try review(refused.body.websiteReview)).state.phase, "BillHalted")
+      try expectDeep((try post(answer, "acc_f_primary")).status, 409)
+      const fresh = try review((try post(request)).body.websiteReview)
+      try expectDeep(fresh.requestId === first.requestId, false)
+      try expectDeep((try post(answer, "acc_f_primary")).status, 409)
+      const yes = { ...answer, websiteRequestId: fresh.requestId }
+      try expectDeep((try post(yes, "acc_f_primary")).status, 200)
+      try expectDeep((try post(yes, "acc_f_primary")).status, 409)
+      const approved = try review((try read()).body.websiteReview)
+      try expectDeep(approved.requestId, fresh.requestId)
+      try expectDeep(approved.state.phase, "BillReadyToDispatch")
+      try expectDeep(approved.state.caregiverCoSigned, true)
+      try expectDeep((try post({ action: "dispatchPayment" })).status, 409)
+      try expectDeep(upstream.calls.length, 0)
+      try expectDeep((try post({ ...policy, autoLimitCents: 100 }, "acc_f_primary")).status, 200)
+      try expectDeep((try read()).body.websiteReview, undefined)
+      try expectDeep((try post(yes, "acc_f_primary")).status, 409)
+    }),
+  )
+
   it.effect("handles callback-before-ack, duplicate/out-of-order events, signature verification, redaction, accept-then-timeout reconciliation, not-found re-dispatch, and manual recovery", () =>
     runWithFulfillmentStore((upstream) => effect {
       const handler = try buildHandler(makeEnv(upstream.origin))

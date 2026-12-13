@@ -94,6 +94,7 @@ effect function stageReviewableOrder(
 }
 
 interface EnclaveFixture {
+  websiteBill?: unknown
   status: number
   notifications?: { readonly revision: number; readonly data: Readonly<Record<string, unknown>> }
   calendar?: { readonly revision: number; readonly data: Readonly<Record<string, unknown>> }
@@ -206,6 +207,7 @@ function respondingEnclave(fixture: EnclaveFixture, rawSessionToken = "eliza_ses
           if (Option.isSome(parsed)) fixture.bodies.push(parsed.value)
         }
         let payload = mockEnclavePayload(req.method, req.url)
+        if (req.url.endsWith("/concierge/bill-pay") && fixture.websiteBill) payload = fixture.websiteBill
         if (req.url.endsWith("/companion/calendar") || req.url.endsWith("/companion/notifications")) {
           const area = req.url.endsWith("/companion/calendar") ? "calendar" : "notifications"
           if (req.method === "POST" && fixture.status === 200) {
@@ -1001,6 +1003,54 @@ it.effect(
           assert.strictEqual(limits.servicesCents, 12000)
         })
       }
+
+      // spec/concierge/billPayGuardrails.md, "Story: A bill that needs Susan's OK pauses at the review"
+      const website = enclaveFixture()
+      const requestId = "website-1"
+      const state = {
+        phase: "AwaitingCaregiverCoSign", carePlan: "Collaborative", householdAutoLimitCents: 20000, askEveryTime: false,
+        rollingAvgCents: 0, payeeVerified: false, portalSupported: true, spikeAnomaly: false, coSignRequired: true,
+        seniorApproved: false, caregiverCoSigned: false, paidBy: "NoTap", clientCardBuffer: "",
+        serverRecord: { payeeRef: "https://water.example", fundingTokenRef: "website:" + requestId,
+          channel: "OnlinePortal", amountCents: 8420, confirmationRef: "" },
+      }
+      const websiteReview = { requestId, expiresAt: 4102444800000, state }
+      const wire = { householdId: "household-1", vertical: "bill-pay", websiteReview }
+      provide connected(website) {
+        const shell = try CompanionShell
+        const store = (try BillCoSignStore).store
+        for (const invalid of [
+          { ...wire, householdId: "different" },
+          { ...wire, websiteReview: { ...websiteReview, expiresAt: -1 } },
+          { ...wire, websiteReview: { ...websiteReview, requestId: "mismatched" } },
+        ]) {
+          try sync(() => { website.websiteBill = invalid })
+          try shell.hydrateFromEnclave()
+          try Effect.try(() => assert.strictEqual(store.get().websiteReview, undefined))
+        }
+        try sync(() => { website.websiteBill = wire })
+        try shell.hydrateFromEnclave()
+        const before = try sync(() => website.requests.length)
+        const stale = try exit(shell.decideWebsiteBill("old", true))
+        try Effect.try(() => {
+          assert.strictEqual(store.get().websiteReview?.requestId, requestId)
+          assert.strictEqual(Exit.isFailure(stale), true)
+          assert.strictEqual(website.requests.length, before)
+        })
+        const noDecision = try exit(shell.decideWebsiteBill(requestId, true))
+        try Effect.try(() => {
+          assert.strictEqual(Exit.isFailure(noDecision), true)
+          assert.strictEqual(store.get().websiteReview?.requestId, requestId)
+        })
+        const approved = { ...state, phase: "BillReadyToDispatch", caregiverCoSigned: true }
+        try sync(() => { website.websiteBill = { ...wire, websiteReview: { ...websiteReview, state: approved } } })
+        try shell.decideWebsiteBill(requestId, true)
+        try Effect.try(() => {
+          assert.strictEqual(store.get().websiteReview, undefined)
+          assert.deepStrictEqual(website.bodies.at(-1), { action: "caregiverCoSignBill", websiteRequestId: requestId })
+          assert.strictEqual(website.requests.length, before + 2)
+        })
+      }
     },
 )
 
@@ -1255,7 +1305,9 @@ it.effect(
             assert.strictEqual(sharedItem?.importedToShared, true)
             assert.strictEqual(outOnlyImported, false)
             assert.strictEqual(invalidGrantsFailed, true)
-            assert.strictEqual(COMPANION_ENCLAVE_ENDPOINTS.length, 33)
+            assert.strictEqual(COMPANION_ENCLAVE_ENDPOINTS.length, 34)
+            assert.strictEqual(COMPANION_ENCLAVE_ENDPOINTS.some((entry) =>
+              entry.method === "GET" && entry.path.endsWith("/concierge/bill-pay")), true)
             assert.strictEqual(COMPANION_ENCLAVE_ENDPOINTS.some((entry) =>
               entry.method === "GET" && entry.path.endsWith("/companion/notifications")), true)
             assert.strictEqual(declaredRoutes.size, 60)

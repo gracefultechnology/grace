@@ -10,7 +10,7 @@ import {
   type SecretEnclaveSessionToken,
   type ValidGrants,
 } from "../gen/companion.effect.vibe"
-import type { BillCarePlan } from "../gen/concierge__billPayGuardrails.effect.vibe"
+import { type BillCarePlan, parseState as parseBillPolicy } from "../gen/concierge__billPayGuardrails.effect.vibe"
 import type { DeliveryKind, SubstitutionPolicy } from "../gen/concierge__groceryAndErrands.effect.vibe"
 import type { Mobility, ReturnMode, RideProvider, RiderPhone, TripPurpose, WhenMode } from "../gen/concierge__ridePlanning.effect.vibe"
 import type { Event as CallingEvent } from "../gen/shared__calling.effect.vibe"
@@ -19,6 +19,7 @@ import {
   type CaregiverRole,
   type CompanionAuditRecord,
   type LiveKitConnection,
+  type WebsiteBillReview,
 } from "./companionTypes.ts"
 import { parseEnclaveSessionToken, withEnclaveSessionBearer } from "./enclave.egress.vibe"
 import {
@@ -442,6 +443,8 @@ export service EnclaveClient {
   syncRide(payload: EnclaveRideActionPayload): void!EnclaveRequestError
   syncDelivery(payload: EnclaveGroceryActionPayload): void!EnclaveRequestError
   syncHomeService(payload: EnclaveHomeServiceActionPayload): void!EnclaveRequestError
+  fetchWebsiteBill(): (WebsiteBillReview | undefined)!EnclaveRequestError
+  reviewWebsiteBill(websiteRequestId: string, approve: boolean): WebsiteBillReview!EnclaveRequestError
   syncBillDecision(payload: EnclaveBillPayActionPayload): void!EnclaveRequestError
   syncMedications(payload: EnclaveMedicationsActionPayload): void!EnclaveRequestError
   fetchEnclaveHealth(): Readonly<Record<string, unknown>>!EnclaveRequestError
@@ -537,6 +540,7 @@ export const COMPANION_ENCLAVE_ENDPOINTS = [
   { method: "POST", path: ROUTE_PATHS.rides },
   { method: "POST", path: ROUTE_PATHS.grocery },
   { method: "POST", path: ROUTE_PATHS.homeServices },
+  { method: "GET", path: ROUTE_PATHS.billPay },
   { method: "POST", path: ROUTE_PATHS.billPay },
   { method: "POST", path: ROUTE_PATHS.medications },
   { method: "GET", path: ROUTE_PATHS.conciergeVoice },
@@ -576,6 +580,8 @@ function refusingShape(reason: string): EnclaveClient.Shape {
     syncRide: () => reject(ROUTE_PATHS.rides),
     syncDelivery: () => reject(ROUTE_PATHS.grocery),
     syncHomeService: () => reject(ROUTE_PATHS.homeServices),
+    fetchWebsiteBill: () => reject(ROUTE_PATHS.billPay),
+    reviewWebsiteBill: () => reject(ROUTE_PATHS.billPay),
     syncBillDecision: () => reject(ROUTE_PATHS.billPay),
     syncMedications: () => reject(ROUTE_PATHS.medications),
     fetchEnclaveHealth: () => reject(ROUTE_PATHS.health),
@@ -1030,6 +1036,22 @@ function makeEnclaveCoreMethods(origin: string, transport: EnclaveTransport) {
   }
 }
 
+// spec/concierge/billPayGuardrails.md, "Story: A bill that needs Susan's OK pauses at the review"
+function readWebsiteBill(input: unknown): WebsiteBillReview | undefined {
+  const envelope = asRecord(input)
+  const householdId = envelope.householdId
+  if (envelope.vertical !== "bill-pay" || typeof householdId !== "string" || !householdId.trim()) return undefined
+  const { requestId, expiresAt, state: raw } = asRecord(envelope.websiteReview)
+  if (typeof requestId !== "string" || !requestId.trim() || typeof expiresAt !== "number" || !Number.isSafeInteger(expiresAt)) return undefined
+  const state = parseBillPolicy(raw)
+  if (!state || !state.coSignRequired || !state.portalSupported || asRecord(raw).clientCardBuffer !== "" ||
+      !Number.isSafeInteger(state.serverRecord.amountCents) || state.serverRecord.amountCents <= 0 ||
+      state.serverRecord.channel !== "OnlinePortal" || state.serverRecord.fundingTokenRef !== `website:${requestId}`) return undefined
+  const payee = URL.parse(state.serverRecord.payeeRef)
+  if (payee?.protocol !== "https:" || payee.origin !== state.serverRecord.payeeRef) return undefined
+  return { householdId, requestId, expiresAt, state }
+}
+
 function makeEnclaveServicesAndOperatorMethods(origin: string, transport: EnclaveTransport) {
   const { execute, postJson, readJson } = transport
   return {
@@ -1144,6 +1166,25 @@ function makeEnclaveServicesAndOperatorMethods(origin: string, transport: Enclav
         },
         effect syncHomeService(payload: EnclaveHomeServiceActionPayload) {
           try postJson(ROUTE_PATHS.homeServices, payload)
+        },
+        effect fetchWebsiteBill() {
+          const endpoint = ROUTE_PATHS.billPay
+          const response = try execute(endpoint, HttpClientRequest.get(`${origin}${endpoint}`))
+          return readWebsiteBill(try readJson(endpoint, response, "website bill review"))
+        },
+        effect reviewWebsiteBill(websiteRequestId: string, approve: boolean) {
+          const endpoint = ROUTE_PATHS.billPay
+          const sameSession = transport.sessionGuard()
+          const response = try postJson(endpoint, {
+            action: approve ? "caregiverCoSignBill" : "haltBillPayment",
+            websiteRequestId,
+          })
+          const review = readWebsiteBill(try readJson(endpoint, response, "website bill decision"))
+          if (!sameSession() || !review || review.requestId !== websiteRequestId ||
+              (approve ? review.state.phase !== "BillReadyToDispatch" || !review.state.caregiverCoSigned : review.state.phase !== "BillHalted")) {
+            throw new EnclaveRequestError({ endpoint, status: 409, reason: "This bill changed. Review the latest request." })
+          }
+          return review
         },
         effect syncBillDecision(payload: EnclaveBillPayActionPayload) {
           try postJson(ROUTE_PATHS.billPay, payload)

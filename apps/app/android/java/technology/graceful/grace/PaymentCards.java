@@ -37,7 +37,7 @@ final class PaymentCards {
   generation = GracePasswordsOwner.generation();
   owner = currentOwner();
   store = new JsonCredentialSlots(new File(activity.getNoBackupFilesDir(), "payment-cards"),
-    "technology.graceful.grace.payment-cards.v1", slot -> 65536);
+    "technology.graceful.grace.payment-cards.v1", slot -> owner.equals(slot) ? 65536 : 0);
   dialog = new Dialog(activity);
   dialog.setTitle("Payment cards");
   var window = dialog.getWindow();
@@ -207,8 +207,7 @@ final class PaymentCards {
    String mm = month.getText().toString();
    String yyyy = year.getText().toString();
    if (!validNumber(digits)) { error.setText("Check the card number."); return; }
-   if (!mm.matches("0?[1-9]|1[0-2]") || !yyyy.matches("[0-9]{4}") ||
-       YearMonth.of(Integer.parseInt(yyyy), Integer.parseInt(mm)).isBefore(YearMonth.now())) {
+   if (!validExpiration(mm, yyyy, YearMonth.now())) {
     error.setText("Check the expiration date.");
     return;
    }
@@ -234,6 +233,15 @@ final class PaymentCards {
    button("Cancel", this::list);
   });
   button("Cancel", this::list);
+ }
+
+ static boolean validExpiration(String month, String year, YearMonth now) {
+  if (!month.matches("0?[1-9]|1[0-2]") || !year.matches("[0-9]{4}")) return false;
+  try {
+   return !YearMonth.of(Integer.parseInt(year), Integer.parseInt(month)).isBefore(now);
+  } catch (NumberFormatException invalid) {
+   return false;
+  }
  }
 
  static boolean validNumber(String digits) {

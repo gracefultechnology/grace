@@ -14,8 +14,12 @@ import { hostStarted, pageMoved } from "../src/conversation.vibe";
 import { day, dayOf, midnight } from "../src/calendar.vibe";
 import { resolveApiOrigin } from "../src/graceAccount.vibe";
 import { Instances } from "../src/instances.vibe";
+import { Walkthrough } from "../src/walkthrough.vibe";
 import { createAppRuntime } from "../src/runtime.ts";
 import type { GraceDesktopHost, PasswordVaultClient, PrivateViewClient } from "../src/surfacePlugin.ts";
+import { billPayInitial } from "@repo/concierge";
+import { fakeEnclave } from "./fakeEnclave.ts";
+import { seededCareBoundary } from "./careFixtures.ts";
 import { client, modelTurns, otherPassword, script, signIn } from "./cloud.vibe";
 import { pageCommand } from "@elizaos/os/browser/runtime/page-command.mjs";
 import { pageGuidance } from "@elizaos/os/browser/runtime/page-guidance.mjs";
@@ -506,10 +510,90 @@ it.each(emergencyMoments)('No emergency control is offered in chat through %s (s
   await journey[moment]();
 });
 
+// spec/app/browserControls.md, "Story: Find a sign-in code"
+// spec/app/workspace.md, "Story: Leave and return without hidden work"
+it("opens the latest inbox message only for email delivery and returns to the same code page", async () => {
+  const { secret } = await Effect.runPromise(Effect.provide(signIn(cloud), client));
+  localStorage.clear();
+  localStorage.setItem("accounts", JSON.stringify(kept(false)));
+  onTestFinished(() => localStorage.clear());
+  const url = "https://login.library.example/verify";
+  let delivery = "We sent a sign-in code to your phone by text.";
+  let documentId = "verify-1";
+  const actions: string[] = [];
+  const surface = androidPagePluginAtItsBoundary({
+    controlPage: ({ command }) => {
+      if (command.subaction !== "snapshot") actions.push(command.subaction);
+      return Promise.resolve({
+        documentId, frameScope: "main",
+        result: {
+          snapshotId: "challenge", url, complete: true, readyState: "complete", title: "Verify", text: delivery, blockers: [],
+          elements: [{ id: "e-otp", tag: "input", type: "text", label: "Sign-in code", sensitive: "one-time-code", inViewport: true, disabled: false,
+            targetSelector: "#code", href: null, consequence: "person_only" }],
+        },
+      });
+    },
+  });
+  const { ui, runtime, workspace } = await launch(surface.plugin, { url: cloud, key: secret });
+  await expect.element(ui.getByRole("button", { name: /^Email/ })).toHaveAccessibleDescription(/Riverside Power/);
+  await tap(ui.getByRole("button", { name: "Internet", exact: true }));
+  await act(() => ui.getByRole("textbox", { name: "Address" }).fill(url));
+  await tap(ui.getByRole("button", { name: "Go", exact: true }));
+  surface.finished(url);
+  await expect.poll(() => workspace().browser.tabs[0]?.load).toBe("Loaded");
+  await tap(ui.getByRole("button", { name: "Ask Grace", exact: true }));
+  const desk = await runtime.runPromise(Workspaces);
+  const guide = await runtime.runPromise(Walkthrough);
+  const w = workspace();
+  await act(() => runtime.runPromise(desk.send({ type: "askAboutPage", pageQuestion: { deviceVersion: w.device.contextVersion, browserRevision: w.browser.revision } }, sentBy("Person"))));
+  const refresh = () => act(() => runtime.runPromise(guide.observe()));
+  await refresh();
+  const check = ui.getByRole("button", { name: "Check my email", exact: true });
+  // spec/app/browserControls.md, "Story: Offer one clear contextual toolbar action for login assist or Home shortcuts"
+  const passwords = ui.getByRole("button", { name: "Passwords", exact: true });
+  await expect.element(passwords).toHaveAttribute("data-story", 'spec/app/browserControls.md, "Story: Offer one clear contextual toolbar action for login assist or Home shortcuts"');
+  await expect.element(passwords).toHaveAttribute("data-quint", "browserToolbarAction");
+  const story = 'spec/app/browserControls.md, "Story: Find a sign-in code"';
+  const phone = ui.getByText("Look on your phone for a text with a code.");
+  await expect.element(phone).toHaveAttribute("data-story", story);
+  await expect.element(phone).toHaveAttribute("data-quint", "codeHelp");
+  expect(check.query()).toBeNull();
+  delivery = "We sent you a verification code.";
+  await refresh();
+  expect(phone.query()).toBeNull();
+  expect(check.query()).toBeNull();
+  delivery = "We sent the sign-in code to your email.";
+  await refresh();
+  await expect.element(check).toHaveAttribute("data-story", story);
+  await expect.element(check).toHaveAttribute("data-quint", "codeHelp");
+  documentId = "verify-2";
+  await tap(check);
+  await expect.poll(() => runtime.runPromise(guide.pageObservation()).then((seen) => seen?.documentId)).toBe("verify-2");
+  expect(workspace().device.surface).toBe("Browser");
+  await tap(check);
+  await expect.poll(() => workspace().device.surface).toBe("Email");
+  await expect.element(ui.getByText("Your Riverside Power bill is ready", { exact: true })).toBeVisible();
+  const back = ui.getByRole("button", { name: "Back to website", exact: true });
+  await expect.element(back).toHaveAttribute("data-story", 'spec/app/workspace.md, "Story: Leave and return without hidden work"');
+  await expect.element(back).toHaveAttribute("data-quint", "visit");
+  await tap(back);
+  await expect.poll(() => workspace().device.surface).toBe("Browser");
+  expect(workspace().browser.tabs[0]?.history).toContain(url);
+  await expect.element(passwords).not.toBeInTheDocument();
+  expect(actions).not.toContain("fill");
+  expect(actions).not.toContain("click");
+});
+
 // spec/app/workspace.md, "Her yes to the read-back lets Grace point at the website's own button, and submits nothing"
 // spec/app/commitment.md, "Story: Hear the website's review and tap its button myself"
 // spec/app/workspace.md, "Story: Tap the website's button myself, and keep what may have happened"; spec/app/workspace.md, "Story: Leave and return without hidden work"
-it("Walkthrough UI approval", async () => {
+it("Walkthrough UI approval", () => walkthroughApproval(false));
+
+// spec/app/commitment.md, "Story: A bill that needs Susan's OK waits at the review"
+// spec/app/workspace.md, "Story: Tap the website's button myself, and keep what may have happened"
+it("Walkthrough UI approval waits for the matching caregiver answer and still requires my own tap", () => walkthroughApproval(true));
+
+async function walkthroughApproval(household: boolean) {
   const pointed: string[] = [];
   const dispatched: string[] = [];
   const { secret } = await Effect.runPromise(Effect.provide(signIn(cloud), client));
@@ -531,6 +615,7 @@ it("Walkthrough UI approval", async () => {
             url: urlFor(),
             complete: true,
             readyState: "complete",
+            ...(household && stage === "review" ? { text: "City Water. Total $124.50" } : {}),
             title: stage === "confirmed" ? "Payment Confirmed" : "Portal Pay",
             domRevision,
             blockers: [],
@@ -572,7 +657,25 @@ it("Walkthrough UI approval", async () => {
       });
     },
   });
-  const { ui, runtime, workspace } = await launch(surface.plugin, { url: cloud, key: secret });
+  const expiresAt = Date.now() + 5 * 60 * 1000;
+  let requested = false;
+  let approved = false;
+  const enclave = fakeEnclave(undefined, { websiteBill: (request) => {
+    if (request.method === "POST") requested = true;
+    return {
+      vertical: "bill-pay", householdId: "home", state: billPayInitial,
+      ...(requested ? { websiteReview: {
+        requestId: "website-1", expiresAt,
+        state: {
+          ...billPayInitial, phase: approved ? "BillReadyToDispatch" : "AwaitingCaregiverCoSign",
+          coSignRequired: true, caregiverCoSigned: approved,
+          serverRecord: { ...billPayInitial.serverRecord, payeeRef: "https://portal.example", amountCents: 12450, fundingTokenRef: "website:website-1" },
+        },
+      } } : {}),
+    };
+  } });
+  const link = { url: cloud, key: secret };
+  const { ui, runtime, workspace } = await launch(surface.plugin, household ? { native: false, cloud: link, care: seededCareBoundary(enclave.client) } : link);
   await expect.poll(() => document.querySelector("[data-grace-websites]")).not.toBeNull();
   await tap(ui.getByRole("button", { name: "Internet", exact: true }));
   await act(() => ui.getByRole("textbox", { name: "Address" }).fill("https://portal.example/pay"));
@@ -687,6 +790,27 @@ it("Walkthrough UI approval", async () => {
   await expect.element(approveButton).toHaveAttribute("data-quint", "confirmCommitment");
   expect(pointed).not.toContain("e-submit");
   expect(dispatched).toEqual([]);
+  if (household) {
+    await expect.element(approveButton).toBeDisabled();
+    const ask = ui.getByRole("button", { name: "Ask my caregiver", exact: true });
+    await expect.element(ask).toHaveAttribute("data-story", story);
+    await expect.element(ask).toHaveAttribute("data-quint", "askSusan");
+    await tap(ask);
+    await expect.element(ui.getByText("Waiting for your caregiver", { exact: true })).toBeVisible();
+    const check = ui.getByRole("button", { name: "Check for a reply", exact: true });
+    await expect.element(check).toHaveAttribute("data-story", story);
+    await expect.element(check).toHaveAttribute("data-quint", "receiveSusansAnswer");
+    expect(enclave.requests.filter((r) => r.method === "POST" && r.path.endsWith("/bill-pay")).map((r) => JSON.parse(r.body) as unknown))
+      .toEqual([{ action: "evaluateWebsiteBill", payeeRef: "https://portal.example", amountCents: 12450 }]);
+    await tap(check);
+    await expect.element(check).toBeEnabled();
+    await expect.element(approveButton).toBeDisabled();
+    approved = true;
+    await tap(check);
+    await expect.element(approveButton).toBeEnabled();
+    expect(pointed).not.toContain("e-submit");
+    expect(dispatched).toEqual([]);
+  }
   await tap(approveButton);
   await expect.poll(() => pointed.filter((target) => target === "e-submit")).toEqual(["e-submit"]);
   const observedTap = ui.getByRole("button", { name: "I already tapped Place order $124.50", exact: true });
@@ -707,7 +831,7 @@ it("Walkthrough UI approval", async () => {
     const log = document.querySelector("[role='log']");
     return log?.textContent?.includes("$4,819.50") ?? false;
   }).toBe(true);
-});
+}
 
 // spec/app/workspace.md, "Her yes to Grace's help on a website lets Grace read it until that task ends or she closes Grace"; spec/app/conversation.md, "A turn may start without her words, marked with where it came from"
 it("Grace opens a company's website on her yes, as the prototype shows", async () => {

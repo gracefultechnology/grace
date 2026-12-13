@@ -2,6 +2,7 @@
 import { Effect, Layer, Schema } from "effect";
 import { expect, it } from "vitest";
 import { page, userEvent } from "vitest/browser";
+import { initial as initialBill } from "../gen/concierge__billPayGuardrails.ts";
 import { Schemas as GrocerySchemas } from "../gen/concierge__groceryAndErrands.effect.vibe";
 import { Schemas as NotificationSchemas } from "../gen/companion__notifications.effect.vibe";
 import { testSender } from "../src/actors.auth.vibe";
@@ -256,6 +257,41 @@ it("Pairing from NotConnected transitions live, persists session, and removes cl
   await page.getByRole("button", { name: "Confirm Remove Phone" }).click();
   await expect.element(page.getByText(NOT_CONNECTED).first()).toBeVisible();
   localStorage.clear();
+});
+
+// spec/concierge/billPayGuardrails.md, "Story: A bill that needs Susan's OK pauses at the review"; spec/concierge/billPayGuardrails.md, "Story: Dispatch portal or Checkbook.io payments with zero server PAN storage"
+it.each([true, false])("Home reviews a website bill without submitting the payment (approve %s)", async (approve) => {
+  const state = {
+    ...initialBill, phase: "AwaitingCaregiverCoSign" as const, coSignRequired: true,
+    serverRecord: { ...initialBill.serverRecord, payeeRef: "https://water.example", amountCents: 8420, fundingTokenRef: "website:water-1" },
+  };
+  const review = { householdId: "household-1", requestId: "water-1", expiresAt: Date.now() + 900000, state };
+  const decisions: { requestId: string; approve: boolean }[] = [];
+  const runtime = await mountCompanion({
+    bridge: permissiveNativeBridge(),
+    session: connectedAs(approve ? "PrimaryCaregiver" : "CaregiverEditor"),
+    enclaveLayer: makeCompanionTestEnclave({
+      websiteBill: review,
+      onWebsiteBill: (requestId, accepted) => {
+        decisions.push({ requestId, approve: accepted });
+        return { ...review, state: { ...state, phase: accepted ? "BillReadyToDispatch" : "BillHalted", caregiverCoSigned: accepted } };
+      },
+    }),
+  });
+  await runtime.runPromise(Effect.flatMap(CompanionShell, (shell) => shell.hydrateFromEnclave()));
+  const open = page.getByRole("button", { name: "Review bill", exact: true });
+  await open.click();
+  const dialog = page.getByRole("dialog", { name: "Review this bill" });
+  await expect.element(dialog.getByText("https://water.example")).toBeVisible();
+  await expect.element(dialog.getByText("$84.20 including fees")).toBeVisible();
+  await expect.element(dialog.getByText(/can submit the payment on the website/)).toBeVisible();
+  const button = dialog.getByRole("button", { name: approve ? "Approve" : "Not now", exact: true });
+  await expect.element(button).toHaveAttribute("data-story", 'spec/concierge/billPayGuardrails.md, "Story: Dispatch portal or Checkbook.io payments with zero server PAN storage"');
+  await expect.element(button).toHaveAttribute("data-quint", approve ? "caregiverCoSignBill" : "haltBillPayment");
+  await button.click();
+  await expect.element(dialog).not.toBeInTheDocument();
+  await expect.element(open).not.toBeInTheDocument();
+  expect(decisions).toEqual([{ requestId: "water-1", approve }]);
 });
 
 // spec/companion/todayDigest.md, "Story: See first what needs me, and what is happening now"; spec/companion/servicesHub.md, "Story: OK what Margaret asked for from my phone, and see only what really happened"

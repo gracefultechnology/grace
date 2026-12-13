@@ -25,6 +25,9 @@ import * as TaskCalendar from "../gen/app__taskCalendar.effect.vibe"
 import * as Videos from "../gen/app__videos.effect.vibe"
 import * as WebsiteRequests from "../gen/app__websiteRequests.effect.vibe"
 import * as Workspace from "../gen/app__workspace.effect.vibe"
+import { billPayInitial } from "@repo/concierge"
+import { accountReadResponse } from "../src/accountPlugin.ts"
+import { createEnclaveClient, householdEnclave } from "../src/enclaveClient.vibe"
 import { accounts } from "../src/accounts.vibe"
 import { sentBy } from "../src/actors.auth.vibe"
 import { Agent, settingSteps, visitSteps } from "../src/agent.vibe"
@@ -50,7 +53,7 @@ import { withhold } from "../src/private.ts"
 import { SavedDetailsService, savedDetails } from "../src/savedDetails.vibe"
 import { SetupOnboarding, setupOnboarding } from "../src/setupOnboarding.vibe"
 import { webView } from "../src/surfacePlugin.ts"
-import { buildBillReview, buildBookingReview, spokenCommitmentApproval, Walkthrough, walkthrough } from "../src/walkthrough.vibe"
+import { buildBillReview, buildBookingReview, observedOnActiveTab, spokenCommitmentApproval, Walkthrough, walkthrough } from "../src/walkthrough.vibe"
 import { websiteTask } from "../src/websiteTask.vibe"
 
 function makeBaseNativePage(
@@ -669,6 +672,7 @@ describe("Grace story-driven QA coverage", () => {
   })
 
   // spec/app/handoffs.md, "Story: Open the same task from any surface"
+  // spec/app/handoffs.md, "Story: Start paying a bill from the bill itself"
   it.effect("handoffs resolves a confirmed email bill through the registry and opens Browser", () => effect {
     const layer = Layer.provideMerge(handoffs, Layer.mergeAll(Workspace.machine(), Setup.machine(), Email.machine()))
     provide layer {
@@ -1381,6 +1385,60 @@ describe("Grace story-driven QA coverage", () => {
     }
   })
 
+  // spec/app/browserControls.md, "Story: Offer one clear contextual toolbar action for login assist or Home shortcuts"
+  // spec/app/execution.md, "Story: Interrupt or navigate without stale actions"
+  it.effect("website observations expire on reload, private focus, loss of consent and a different tab with the very same address", () => effect {
+    const url = "https://library.example/login"
+    provide walkthroughLayer(url, "Sign in", "e-login", "Sign in") {
+      const desk = try readyWorkspaceWithLoadedSite(url)
+      const guide = try Walkthrough
+      try guide.observe()
+      const initial = try guide.pageObservation()
+      assert.isDefined(initial)
+      if (!initial) return
+      const before = try desk.get()
+      const loaded = effect () => {
+        const tab = Browser.activeTab((try desk.get()).browser)
+        try desk.send({ type: "receiveLoad", loadReport: { id: tab.id, version: tab.loadVersion, result: "Loaded", secure: true, endedAt: url } }, sentBy("Host"))
+        return try desk.get()
+      }
+      try desk.send({ type: "changePage", browserInput: { tag: "Reload" } }, sentBy("Person"))
+      const reloaded = try loaded()
+      try guide.observe()
+      const fresh = try guide.pageObservation()
+      assert.isDefined(fresh)
+      if (!fresh) return
+      const focus = effect (focused: boolean) => {
+        const { browser } = try desk.get()
+        try desk.send({ type: "changePage", browserInput: { tag: "FocusField", id: browser.selected, revision: browser.revision, focused } }, sentBy("Host"))
+        return try desk.get()
+      }
+      const privateField = try focus(true)
+      const denied = try guide.observe()
+      const cleared = try guide.pageObservation()
+      const restored = try focus(false)
+      try desk.send({ type: "changePage", browserInput: { tag: "NewTab" } }, sentBy("Person"))
+      try desk.send({ type: "changePage", browserInput: { tag: "Navigate", url } }, sentBy("Person"))
+      const other = try loaded()
+      const revoked = try desk.send({ type: "setAvailability", availability: { connection: "Online", reasoning: true, microphone: true, observation: false } }, sentBy("Host"))
+      const refused = try guide.observe()
+      try Effect.try(() => {
+        assert.isTrue(observedOnActiveTab(initial, before))
+        assert.isFalse(observedOnActiveTab(initial, reloaded))
+        assert.notEqual(initial.loadVersion, fresh.loadVersion)
+        assert.isTrue(observedOnActiveTab(fresh, reloaded))
+        assert.isFalse(observedOnActiveTab(fresh, privateField))
+        assert.isUndefined(denied)
+        assert.isUndefined(cleared)
+        assert.isFalse(observedOnActiveTab(fresh, restored))
+        assert.notEqual(other.browser.selected, fresh.tabId)
+        assert.isFalse(observedOnActiveTab(fresh, other))
+        assert.isFalse(observedOnActiveTab(fresh, revoked.state))
+        assert.isUndefined(refused)
+      })
+    }
+  })
+
   // spec/app/browserControls.md, "Story: Find a sign-in code"
   it.effect("application switches cleanly between Browser and Email when checking a sign-in code", () => effect {
     provide application(undefined) {
@@ -1444,6 +1502,132 @@ describe("Grace story-driven QA coverage", () => {
       })
     }),
   )
+
+  // spec/app/commitment.md, "Story: A bill that needs Susan's OK waits at the review"
+  // spec/concierge/billPayGuardrails.md, "Story: A bill that needs Susan's OK pauses at the review"
+  it.live("household payment guidance requires a current matching policy and fails closed if it changes or cannot be read", () => effect {
+    const url = "https://utility.example/pay"
+    const policy = {
+      ...billPayInitial, phase: "BillEvaluated", payeeVerified: true, rollingAvgCents: 8000,
+      serverRecord: { ...billPayInitial.serverRecord, payeeRef: "https://utility.example", amountCents: 8420, fundingTokenRef: "bank-ref" },
+    }
+    const cases = [
+      { label: "routine", state: policy, allowed: true },
+      { label: "unverified payee", state: { ...policy, payeeVerified: false }, allowed: false },
+      { label: "managed", state: { ...policy, carePlan: "ManagedMemorySupport" }, allowed: false },
+      { label: "limit", state: { ...policy, householdAutoLimitCents: 8419 }, allowed: false },
+      { label: "unusual amount", state: { ...policy, rollingAvgCents: 6000 }, allowed: false },
+      { label: "ask every time", state: { ...policy, askEveryTime: true }, allowed: false },
+      { label: "different payee", state: { ...policy, serverRecord: { ...policy.serverRecord, payeeRef: "https://other.example" } }, allowed: false },
+      { label: "older approval", state: { ...policy, phase: "BillReadyToDispatch", caregiverCoSigned: true, coSignRequired: true }, allowed: false },
+      { label: "offline", state: undefined, allowed: false },
+      { label: "changed after the review", state: policy, allowed: false },
+    ]
+    for (const item of cases) {
+      let reads = 0
+      const client = createEnclaveClient("https://enclave.grace.test", (input, init) => {
+        assert.equal(typeof input === "string" ? input : input instanceof URL ? input.href : input.url, "https://enclave.grace.test/api/product/enclave/concierge/bill-pay")
+        assert.equal(init?.method ?? "GET", "GET")
+        reads += 1
+        const state = item.label === "changed after the review" && reads > 1 ? { ...policy, askEveryTime: true } : item.state
+        return Promise.resolve(accountReadResponse(state ? 200 : 503, JSON.stringify({ vertical: "bill-pay", state })))
+      })
+      const household = householdEnclave({ native: false, origin: client.origin, override: client })
+      provide Layer.provide(walkthroughLayer(url, "City Water", "e-pay", "Pay Now"), household) {
+        const desk = try readyWorkspaceWithLoadedSite(url)
+        const guide = try Walkthrough
+        const review = makeBillReviewFixture(url)
+        assert.isDefined(review)
+        if (!review) return
+        try beginPreparedWalkthrough(guide, "PayBill", "Pay City Water", url, review)
+        const staged = try guide.stageCommitment(review)
+        const approved = try guide.approveCommitment()
+        const target = try guide.confirmedTarget()
+        const guarded = try desk.get()
+        try Effect.try(() => {
+          assert.isTrue(staged, item.label)
+          assert.isAbove(reads, 0, item.label)
+          assert.equal(approved, item.allowed, item.label)
+          assert.equal(target?.id, item.allowed ? "e-pay" : undefined, item.label)
+          assert.isFalse(guarded.commitment.dispatched, item.label)
+        })
+      }
+    }
+  })
+
+  // spec/app/commitment.md, "Story: A bill that needs Susan's OK waits at the review"
+  // spec/concierge/billPayGuardrails.md, "Story: A bill that needs Susan's OK pauses at the review"
+  it.live("only the current caregiver response can unlock a website payment for the same owner and review", () => effect {
+    const url = "https://utility.example/pay"
+    const expiresAt = (try Clock.currentTimeMillis) + 5 * 60 * 1000
+    for (const scenario of ["approved", "refused", "offline", "old request", "expired", "wrong household", "wrong amount", "wrong origin", "policy changed", "different login", "page changed", "not acknowledged"]) {
+      let posted = 0
+      let answered = false
+      let epoch = 1
+      let navigated = false
+      const client = createEnclaveClient("https://enclave.grace.test", (_input, init) => {
+        const asking = init?.method === "POST"
+        if (asking) posted += 1
+        const requestId = answered && scenario === "old request" ? "previous" : "current"
+        const refused = answered && scenario === "refused"
+        const approved = answered && !refused
+        const reply = {
+          vertical: "bill-pay",
+          householdId: answered && scenario === "wrong household" ? "different" : "home",
+          state: answered && scenario === "policy changed" ? { ...billPayInitial, householdAutoLimitCents: 1 } : billPayInitial,
+          websiteReview: posted === 0 ? undefined : {
+            requestId, expiresAt: answered && scenario === "expired" ? 1 : expiresAt,
+            state: {
+              ...billPayInitial, phase: refused ? "BillHalted" : approved ? "BillReadyToDispatch" : "AwaitingCaregiverCoSign",
+              coSignRequired: true, caregiverCoSigned: approved,
+              serverRecord: {
+                ...billPayInitial.serverRecord, fundingTokenRef: "website:" + requestId,
+                amountCents: answered && scenario === "wrong amount" ? 8421 : 8420,
+                payeeRef: answered && scenario === "wrong origin" ? "https://other.example" : "https://utility.example",
+              },
+            },
+          },
+        }
+        const offline = (answered && scenario === "offline") || (asking && scenario === "not acknowledged")
+        return Promise.resolve(accountReadResponse(offline ? 503 : 200, JSON.stringify(reply)))
+      }, undefined, { accountId: () => "owner-1", epoch: () => epoch })
+      const household = householdEnclave({ native: false, origin: client.origin, override: client })
+      provide Layer.provide(walkthroughLayer(url, "City Water", "e-pay", "Pay Now", undefined, () => navigated), household) {
+        const desk = try readyWorkspaceWithLoadedSite(url)
+        const guide = try Walkthrough
+        const review = makeBillReviewFixture(url)
+        assert.isDefined(review)
+        if (!review) return
+        try beginPreparedWalkthrough(guide, "PayBill", "Pay City Water", url, review)
+        const staged = try guide.stageCommitment(review)
+        const asked = try guide.checkBillApproval()
+        const held = (try desk.get()).commitment.ok
+        const early = try guide.approveCommitment()
+        answered = true
+        if (scenario === "different login") epoch += 1
+        if (scenario === "page changed") navigated = true
+        if (asked) try guide.checkBillApproval()
+        const approved = try guide.approveCommitment()
+        const target = try guide.confirmedTarget()
+        const latest = (try desk.get()).commitment
+        epoch += 1
+        const stale = try guide.confirmedTarget()
+        try Effect.try(() => {
+          assert.isTrue(staged, scenario)
+          assert.equal(posted, 1, scenario)
+          assert.equal(asked, scenario !== "not acknowledged", scenario)
+          assert.equal(held, asked ? "OkAsked" : "OkNeeded", scenario)
+          assert.isFalse(early, scenario)
+          if (scenario === "refused") assert.equal(latest.ok, "OkRefused")
+          if (scenario === "approved") assert.equal(latest.ok, "OkGiven")
+          assert.equal(approved, scenario === "approved", scenario)
+          assert.equal(target?.id, scenario === "approved" ? "e-pay" : undefined, scenario)
+          assert.isFalse(latest.dispatched, scenario)
+          assert.isUndefined(stale, scenario)
+        })
+      }
+    }
+  })
 
   // spec/app/files.md, "Story: See my newest photo and papers on Home"
   it.effect("buildDocumentsCard reflects empty vs loaded saved document previews truthfully", () => effect {

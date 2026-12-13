@@ -1,6 +1,6 @@
 # Home quarter-tile web app shortcuts and reflow
 
-Home replaces separate bespoke tabs for videos, music, delivery, rides and home services with quarter-tile web app shortcuts that open directly inside Grace's browser with her on-screen assistive guide. Four quarter tiles fit in one main-card column slot as a 2×2 grid; two tiles stack vertically as a 1×2 half-slot. The person can open any shortcut, add new websites from the browser, remove unwanted shortcuts safely from Settings, or restore any removed default shortcuts, and Home reflows deterministically without empty slots or empty pages.
+Home keeps the built-in services available alongside quarter-tile web app shortcuts that open directly inside Grace's browser with her on-screen assistive guide. Four quarter tiles fit in one main-card column slot as a 2×2 grid; two tiles stack vertically as a 1×2 half-slot. The person can open any shortcut, add new websites from the browser, remove unwanted shortcuts safely from Settings, or restore any removed default shortcuts, and Home reflows deterministically without empty slots or empty pages.
 
 ## Story: Open everyday web apps from quarter tiles on Home
 
@@ -16,7 +16,7 @@ credentials is refused. Validate the destination again on reload. Editing
 changes the name and label in place without changing the destination or order.
 Removal requires confirmation. Cancel leaves the list unchanged.
 
-Every shortcut carries a nonempty identifier, display title, subtitle, destination URL, canonical domain, and optional screenshot preview (`previewDataUrl`) and bottom-right favicon (`faviconDataUrl`) data URLs (empty strings on the eight defaults resolve to their bundled twin screenshot previews and brand favicons; custom shortcuts added from the browser store any provided preview/favicon or fall back cleanly). Up to `maxShortcuts` (16) shortcuts may sit on Home. No two shortcuts share an identifier or canonical domain. Opening a shortcut requires that it exist in the list and records its URL as the destination to open in the [browser](./browser.md). Adding a custom shortcut from the browser requires a secure `https://` or local loopback test destination (`urlAllowed == true`, verified by the browser URL parser at the boundary), distinct id and domain, and available capacity.
+Every shortcut carries a nonempty identifier, display title, subtitle, destination URL, canonical domain, and optional screenshot preview (`previewDataUrl`) and bottom-right favicon (`faviconDataUrl`) data URLs (empty strings on the eight defaults resolve to their bundled twin screenshot previews and brand favicons; custom shortcuts added from the browser only store bounded, inline raster images or fall back to the site name without contacting a website). Up to `maxShortcuts` (16) shortcuts may sit on Home. No two shortcuts share an identifier or canonical domain. Opening a shortcut requires that it exist in the list and records its URL as the destination to open in the [browser](./browser.md). Adding a custom shortcut from the browser requires a secure `https://` or local loopback test destination (`urlAllowed == true`, verified by the browser URL parser at the boundary), distinct id and domain, and available capacity.
 
 ```quint
 type ShortcutActor = ShortcutPerson | ShortcutHost

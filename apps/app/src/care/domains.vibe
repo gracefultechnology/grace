@@ -1,6 +1,8 @@
 // spec/app/music.md, "Story: Listen to the radio"; spec/app/videos.md, "Story: Watch what my family sent"; spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"; spec/shared/careCircle.md, "Story: Tell Susan something is wrong at home"; spec/shared/careCircle.md, "Story: Choose who can call me, view my screen, and control my screen independently"; spec/concierge/ridePlanning.md, "Story: Book a ride"; spec/concierge/groceryAndErrands.md, "Story: Restock the usual"; spec/concierge/medicationsAndRefills.md, "Story: Refill a medicine with my own tap"; spec/concierge/homeServices.md, "Story: Find and hire help"
 import {
   conciergeSentBy,
+  decodeRidesState,
+  homeLegNeeded,
   type RideProvider,
   type TripPurpose,
   type WhenMode,
@@ -41,7 +43,7 @@ import { sentBy } from "../actors.auth.vibe"
 import type { EnclavePayload, EnclaveSyncClient } from "../enclaveClient.vibe"
 import { dispatchAgentAction } from "../kinds/agentAction.vibe"
 import { recordMusicReceipt, recordVideosReceipt } from "../receipts.vibe"
-import { primaryHelperNameOf, type RideBookingDraft, type RunCareEffect } from "./model.vibe"
+import { pendingRideFor, primaryHelperNameOf, type RideBookingDraft, type RunCareEffect } from "./model.vibe"
 import { numberField as readNumber, stringField as readString, type ConciergeDispatchContext } from "./providers.vibe"
 
 function hasConfirmedAlert(payload: EnclavePayload | undefined): boolean {
@@ -61,6 +63,7 @@ function readBoolean(record: Record<string, unknown> | undefined, key: string): 
 }
 
 error EnclaveNotConnected {}
+error RideUnconfirmed {}
 
 effect function encryptDocumentEnvelopeHex(req: {
   readonly id: string
@@ -448,6 +451,30 @@ function rideAndGroceryHandlers(deps: {
   readonly recordSyncDegraded?: (area: string | null) => void!!
 }) {
   const { rides, grocery, rideDraftRef, householdIdRef, enclave, dispatchContext, run, recordSyncDegraded } = deps
+  // spec/concierge/ridePlanning.md, "Story: Ride day"
+  effect function checkRideRequest() {
+    const active = (try rides.state()).rides.filter((r) => r.phase === "Requested" && !r.vendorRef)
+    if (!active.length) return
+    const household = try Ref.get(householdIdRef)
+    const payload = try enclave.getConcierge("rides")
+    if (!household || !payload || String(payload.householdId) !== household || payload.pending === true ||
+      payload.reconciliationRequired === true || payload.status === "uncertain_pending") throw new RideUnconfirmed()
+    const confirmed = try decodeRidesState(payload.state)
+    for (const current of active) {
+      const row = confirmed.rides.find((r) => r.id === current.id && r.leg === current.leg && r.calendarRef === current.calendarRef &&
+        r.destination === current.destination && r.quote.provider === current.quote.provider && r.quote.quoteRef === current.quote.quoteRef)
+      if (!row) continue
+      if (row.phase === "NoCarCame" && row.noCarCause === "ServiceRefused") try rides.reportRideEvent(row.id, "RequestRefused")
+      else if (row.vendorRef.trim() && (row.phase === "Requested" || row.phase === "DriverAssigned" || row.phase === "CarHere")) {
+        try rides.acceptRequest(row.id, row.vendorRef)
+        if (row.phase !== "Requested") {
+          try rides.assignDriver({ id: row.id, firstName: row.driver.firstName, carModel: row.driver.carModel, plate: row.driver.plate, etaMin: row.liveEtaMin })
+          if (row.phase === "CarHere") try rides.reportRideEvent(row.id, "CarArrived")
+        }
+      }
+    }
+  }
+
   effect function applyDriverFromResponse(rideId: string, response: EnclavePayload | undefined) {
     if (!response) return
     const driver = isObject(response.driver) ? response.driver : undefined
@@ -475,6 +502,7 @@ function rideAndGroceryHandlers(deps: {
       readonly fareCents: number
       readonly provider: RideProvider
     }) => run(effect () => {
+      if (pendingRideFor(try rides.state(), req.destination, req.calendarRef)) throw new RideUnconfirmed()
       const rideBody = {
         id: req.id,
         purpose: req.purpose,
@@ -523,8 +551,17 @@ function rideAndGroceryHandlers(deps: {
       })
       try Ref.set(rideDraftRef, null)
     }, "Couldn’t check ride prices right now"),
+    // spec/concierge/ridePlanning.md, "Story: The appointment moved"
+    appointmentMoved: (calendarRef: string) => run(effect () => {
+      if ((try Ref.get(rideDraftRef))?.calendarRef === calendarRef) try Ref.set(rideDraftRef, null)
+      rides.markNoLongerFits(calendarRef) catch () => undefined
+    }),
+    checkRideRequest: () => run(checkRideRequest, "Grace couldn’t confirm the ride. Check with the ride service before booking again."),
     bookRide: (id: string) => run(effect () => {
-      dispatchContext.nextRideId = id
+      const current = try rides.state()
+      const ride = current.rides.find((r) => r.id === id)
+      if (ride && pendingRideFor(current, ride.destination, ride.calendarRef)) throw new RideUnconfirmed()
+      dispatchContext.nextRide = { id, homeLeg: ride !== undefined && homeLegNeeded(ride) }
       try rides.bookRide(id, conciergeSentBy("SeniorOwner"))
       if (enclave.configured) {
         const response = enclave.getConcierge("rides") catch effect () => {
@@ -533,7 +570,7 @@ function rideAndGroceryHandlers(deps: {
         }
         try applyDriverFromResponse(id, response)
       }
-    }, "Couldn’t book that ride"),
+    }, "Grace couldn’t confirm the ride. Check with the ride service before booking again."),
     observeRideDriver: (req: {
       readonly id: string
       readonly firstName: string
@@ -550,8 +587,14 @@ function rideAndGroceryHandlers(deps: {
       }
     }, "Couldn’t ask your family to OK that ride"),
     cancelRide: (id: string) => run(effect () => {
-      try rides.cancelRide(id, conciergeSentBy("SeniorOwner"))
-      if (enclave.configured) {
+      const pending = (try rides.state()).rides.some((r) => (r.id === id || r.returnOf === id) && r.phase === "Requested" && !r.vendorRef)
+      if (pending) {
+        try checkRideRequest()
+        if ((try rides.state()).rides.some((r) => (r.id === id || r.returnOf === id) && r.phase === "Requested" && !r.vendorRef)) throw new RideUnconfirmed()
+      }
+      dispatchContext.nextRide = { id, homeLeg: false }
+      const result = try rides.cancelRide(id, conciergeSentBy("SeniorOwner"))
+      if (enclave.configured && result.cancelled.length === 0) {
         try enclave.postConcierge("rides", { action: "cancelRide", id })
       }
     }, "Couldn’t cancel that ride"),

@@ -128,6 +128,11 @@ export function computeBrowserToolbarState(input: {
   }
 }
 
+function shortcutImage(value: string | undefined): string {
+  const data = value?.trim() ?? ""
+  return data.length <= 262144 && /^data:image\/(?:png|jpeg|webp);base64,[a-zA-Z0-9+/]+={0,2}$/u.test(data) ? data : ""
+}
+
 effect function loadPersistedShortcuts(store: KeyValueStore.KeyValueStore) {
   const raw = store.get(SHORTCUTS_STORAGE_KEY) catch () => undefined
   if (typeof raw !== "string" || raw.length === 0) return undefined
@@ -141,8 +146,8 @@ effect function loadPersistedShortcuts(store: KeyValueStore.KeyValueStore) {
     if (item.kind === "DefaultShortcut" && !bundled) return []
     return [{
       ...item, domain,
-      previewDataUrl: item.previewDataUrl ?? "",
-      faviconDataUrl: item.faviconDataUrl ?? "",
+      previewDataUrl: shortcutImage(item.previewDataUrl),
+      faviconDataUrl: shortcutImage(item.faviconDataUrl),
     }]
   })
 }
@@ -189,8 +194,8 @@ export const homeShortcuts = Layer.provideMerge(
         const existingIds = new Set([...defaultShortcuts, ...current.items].map((item) => item.id))
         const id = (input.id ?? "").trim() || slugForShortcut(title, parsed?.hostname ?? "", existingIds)
         if (existingIds.has(id)) return false
-        const previewDataUrl = (input.previewDataUrl ?? "").trim()
-        const faviconDataUrl = (input.faviconDataUrl ?? "").trim()
+        const previewDataUrl = shortcutImage(input.previewDataUrl)
+        const faviconDataUrl = shortcutImage(input.faviconDataUrl)
         if (!canAddShortcut(current, id, title, subtitle, trimmedUrl, domain, previewDataUrl, faviconDataUrl, urlAllowed, "ShortcutPerson")) return false
         const next = machine.send({ type: "addShortcut", id, title, subtitle, url: trimmedUrl, domain, previewDataUrl, faviconDataUrl, urlAllowed }, sentBy("ShortcutPerson")) catch () => undefined
         return next !== undefined

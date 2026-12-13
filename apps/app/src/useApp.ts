@@ -54,9 +54,8 @@ import { HomeShortcuts, type AddShortcutInput, type Shortcuts } from "./shortcut
 import { PageHost } from "./page.vibe";
 import type { PriorReport } from "../gen/app__commitment.ts";
 import type { ClashConsent, FillBy, Prep } from "../gen/app__prep.ts";
-import type { LinkObservation } from "./nativePage.schema.ts";
 import { PageCues } from "./pageCues.vibe";
-import { type GraceHand, type ValidatedTerms, Walkthrough } from "./walkthrough.vibe";
+import { type GraceHand, type ObservedPage, type ValidatedTerms, Walkthrough } from "./walkthrough.vibe";
 import type { NoticeServices } from "./notices.vibe";
 import { SavedDetailsService } from "./savedDetails.vibe";
 import type { SavedDetails } from "../gen/app__savedDetails.ts";
@@ -313,7 +312,7 @@ const instancesCache = new WeakMap<Runtime, Instances["Service"]>();
 const carePlatformCache = new WeakMap<Runtime, CarePlatform["Service"]>();
 const pageObservationChanges = Stream.unwrap(Effect.map(Walkthrough, (walkthrough) => walkthrough.observationChanges));
 const shortcutsChanges = Stream.unwrap(Effect.map(HomeShortcuts, (shortcuts) => shortcuts.changes));
-const pageObservationStores = new WeakMap<Runtime, ValueStore<LinkObservation | undefined>>();
+const pageObservationStores = new WeakMap<Runtime, ValueStore<ObservedPage | undefined>>();
 const shortcutsStores = new WeakMap<Runtime, ValueStore<Shortcuts>>();
 const shortcutsCache = new WeakMap<Runtime, HomeShortcuts["Service"]>();
 
@@ -394,7 +393,7 @@ function pageObservationStoreFor(runtime: Runtime) {
   return createReadStreamStore(pageObservationStores, runtime, () => runtime.runSync(Effect.flatMap(Walkthrough, (walkthrough) => walkthrough.pageObservation())), pageObservationChanges);
 }
 
-export function usePageObservation(): LinkObservation | undefined {
+export function usePageObservation(): ObservedPage | undefined {
   const store = pageObservationStoreFor(useRuntime());
   return useSyncExternalStore(store.subscribe, store.get, store.get);
 }
@@ -709,6 +708,7 @@ type WorkspaceActions = {
   readonly confirmGuidedName: (correction: GuidedNameCorrection) => Promise<boolean>;
   readonly continueWalkthrough: () => Promise<boolean>;
   readonly approveWalkthroughCommitment: () => Promise<boolean>;
+  readonly checkBillApproval: () => Promise<boolean>;
   readonly declineWalkthroughCommitment: () => Promise<boolean>;
   readonly observeCommitmentTap: () => Promise<boolean>;
   readonly reconcilePriorCommitment: (prior: PriorReport) => Promise<boolean>;
@@ -757,6 +757,7 @@ export function workspaceActionsFor(runtime: Runtime): WorkspaceActions {
       ? Effect.flatMap(Effect.service(Conversation), (conversation) => conversation.confirmSortName(correction))
       : Effect.flatMap(Effect.service(BrowserGuide), (guide) => guide.confirmName(correction))),
     continueWalkthrough: () => runtime.runPromise(Effect.flatMap(Effect.service(Walkthrough), (w) => w.continueTask())),
+    checkBillApproval: () => runtime.runPromise(Effect.flatMap(Effect.service(Walkthrough), (w) => w.checkBillApproval())),
     approveWalkthroughCommitment: () => runtime.runPromise(Effect.flatMap(Effect.service(PageCues), (cues) => cues.approve())),
     declineWalkthroughCommitment: () => runtime.runPromise(Effect.flatMap(Effect.service(PageCues), (cues) => cues.decline())),
     observeCommitmentTap: () => runtime.runPromise(Effect.flatMap(Effect.service(Walkthrough), (w) => w.observeCommitmentTap())),
@@ -805,6 +806,7 @@ export function useWorkspace() {
       confirmGuidedName: actions.confirmGuidedName,
       continueWalkthrough: actions.continueWalkthrough,
       approveWalkthroughCommitment: actions.approveWalkthroughCommitment,
+      checkBillApproval: actions.checkBillApproval,
       declineWalkthroughCommitment: actions.declineWalkthroughCommitment,
       observeCommitmentTap: actions.observeCommitmentTap,
       reconcilePriorCommitment: actions.reconcilePriorCommitment,
@@ -1286,6 +1288,8 @@ export function homeEvents(registry: AccountsState, views: readonly CalendarInst
   const today = dayOf(now);
   return upcoming(registry, calendarSourcesOf(views), now, now + horizon).sort(byStart).slice(0, 3).map((r) => ({
     id: `${r.key}/${r.identity.occurrenceId}`,
+    "data-story": 'spec/app/handoffs.md, "Story: Open an event from Home"',
+    "data-quint": "openHomeEvent",
     at: r.details.startAt,
     weekday: shortDay(dayOf(r.details.startAt), today).toUpperCase(),
     time: timeLabel(r.details.startAt),

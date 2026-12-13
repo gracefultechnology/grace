@@ -36,49 +36,49 @@ type ShortcutVisual = {
 
 function shortcutVisual(shortcut: Pick<HomeShortcutItem, "id" | "url" | "origin">): ShortcutVisual {
   const key = shortcut.id;
-  if (key.startsWith("youtube")) {
+  if (key === "youtube") {
     return {
       badgeClass: "bg-destructive-soft text-destructive",
       renderIcon: (size) => <Play aria-hidden size={size} strokeWidth={2.2} />,
     };
   }
-  if (key.startsWith("spotify")) {
+  if (key === "spotify") {
     return {
       badgeClass: "bg-ok-soft text-ok",
       renderIcon: (size) => <Music aria-hidden size={size} strokeWidth={2.2} />,
     };
   }
-  if (key.startsWith("instacart")) {
+  if (key === "instacart") {
     return {
       badgeClass: "bg-warn-soft text-warn",
       renderIcon: (size) => <ShoppingBasket aria-hidden size={size} strokeWidth={2.2} />,
     };
   }
-  if (key.startsWith("uber")) {
+  if (key === "uber") {
     return {
       badgeClass: "bg-secondary text-foreground",
       renderIcon: (size) => <Car aria-hidden size={size} strokeWidth={2.2} />,
     };
   }
-  if (key.startsWith("taskrabbit")) {
+  if (key === "taskrabbit") {
     return {
       badgeClass: "bg-ok-soft text-ok",
       renderIcon: (size) => <Wrench aria-hidden size={size} strokeWidth={2.2} />,
     };
   }
-  if (key.startsWith("facebook")) {
+  if (key === "facebook") {
     return {
       badgeClass: "bg-info-soft text-info",
       renderIcon: (size) => <Users aria-hidden size={size} strokeWidth={2.2} />,
     };
   }
-  if (key.startsWith("instagram")) {
+  if (key === "instagram") {
     return {
       badgeClass: "bg-lavender-soft text-primary",
       renderIcon: (size) => <Camera aria-hidden size={size} strokeWidth={2.2} />,
     };
   }
-  if (key.startsWith("wikipedia")) {
+  if (key === "wikipedia") {
     return {
       badgeClass: "bg-secondary text-foreground",
       renderIcon: (size) => <BookOpen aria-hidden size={size} strokeWidth={2.2} />,
@@ -150,6 +150,10 @@ function FallbackWebPreview({ shortcut }: { shortcut: HomeShortcutItem }) {
   );
 }
 
+/**
+ * @model spec/app/shortcuts.md
+ * @design packages/design-system/design.md#glass
+ */
 export function HomeShortcutTile({
   shortcut,
   compact = false,
