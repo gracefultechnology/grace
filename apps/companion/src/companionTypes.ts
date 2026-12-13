@@ -33,6 +33,7 @@ export type HouseholdSession =
       readonly kind: "Connected";
       readonly role: CaregiverRole;
       readonly areas: readonly HouseholdArea[];
+      readonly accountId?: string;
       readonly memberId?: string;
       readonly callerId?: string;
       readonly householdId?: string;

@@ -25,7 +25,7 @@ if (container) {
 
   const start = () => {
     const runtime = createCompanionRuntime({ loadPersisted: true, enablePolling: true });
-    void primeCompanion(runtime, { hydrate: true }).then(
+    void primeCompanion(runtime, { bootstrapIdentity: true, hydrate: true }).then(
       (companion) => {
         root.render(
           <StrictMode>
