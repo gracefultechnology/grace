@@ -33,6 +33,7 @@ import {
   useActionFeedback,
   useCalendarSelector,
   useCareCircleSelector,
+  useIdentitySession,
   usePairingSelector,
   useSeniorLabel,
   useSession,
@@ -333,6 +334,7 @@ function MyPagePersonalCards({
 export function VaultCircleTab() {
   const session = useSession();
   const vaultOpen = useVaultManagerSelector(vaultGateOpen);
+  const identity = useIdentitySession();
   const pairing = usePairingSelector(selectPairing);
   const circle = useCareCircleSelector(selectCircle);
   const calendar = useCalendarSelector(selectCalendar);
@@ -478,6 +480,22 @@ export function VaultCircleTab() {
 
           <section aria-label="This phone" className="flex flex-col gap-3 rounded-card border border-border bg-card p-5 shadow-float">
             <h2 className="m-0 text-body font-bold text-foreground">This phone</h2>
+            {identity.auth.tag === "IdentitySignedIn" ? (
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-detail text-muted-foreground">
+                  Account{identity.email ? `: ${identity.email}` : " signed in"}
+                </span>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={busy}
+                  className="min-h-11 rounded-full"
+                  onClick={() => void run((shell) => shell.signOutAccount())}
+                >
+                  Sign out
+                </Button>
+              </div>
+            ) : null}
             {pairing.stage === "Paired" ? (
               <div className="flex flex-col gap-2">
                 <p className="m-0 text-detail text-muted-foreground">

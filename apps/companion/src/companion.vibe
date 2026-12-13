@@ -97,6 +97,7 @@ import { AboutHerStore, BillCoSignStore, makeServicesHubActions } from "./domain
 import {
   CompanionSession,
   HouseholdResetter,
+  IdentityStore,
   companionSessionLive,
   loadPersistedSession,
 } from "./domains/session.vibe"
@@ -112,6 +113,12 @@ import {
   type EnclaveConciergeVoiceActionPayload,
   type EnclaveHumanDeskActionPayload,
 } from "./enclaveClient.vibe"
+import {
+  CompanionIdentityClient,
+  INITIAL_IDENTITY_SESSION,
+  companionIdentityClientLive,
+  type CompanionIdentitySession,
+} from "./identityClient.vibe"
 import { createCompanionNativeBridge, type CompanionNativeBridge } from "./nativePlugins.ts"
 
 service UiMetaStore {
@@ -122,9 +129,11 @@ service UiMetaStore {
 export interface CompanionOptions {
   readonly bridge?: CompanionNativeBridge
   readonly session?: HouseholdSession
+  readonly identity?: CompanionIdentitySession
   readonly loadPersisted?: boolean
   readonly enablePolling?: boolean
   readonly enclaveLayer?: Layer.Layer<EnclaveClient>
+  readonly identityLayer?: Layer.Layer<CompanionIdentityClient>
   readonly videoCallingEnabled?: boolean
 }
 
@@ -347,6 +356,7 @@ const companionShellLive = (bridge: CompanionNativeBridge, enablePolling: boolea
       const sessionSvc = try CompanionSession
       const resetter = try HouseholdResetter
       const enclave = try EnclaveClient
+      const identityClient = try CompanionIdentityClient
       const pairing = try PairingMachine
       const today = try TodayDigestMachine
       const calendar = try SharedCalendarMachine
@@ -368,8 +378,21 @@ const companionShellLive = (bridge: CompanionNativeBridge, enablePolling: boolea
       const notifPrefsStore = (try NotificationPrefsStore).store
       const calendarMetaStore = (try CalendarMetaStore).store
       const callMediaStore = (try CallMediaStore).store
+      const identityStore = (try IdentityStore).store
 
       const circleActions = makeCircleActions(sessionSvc, today, circle, enclave)
+      const pairingActions = makePairingActions(
+        sessionSvc,
+        resetter,
+        bridge,
+        pairing,
+        circle,
+        notifPrefsStore,
+        identityStore,
+        identityClient,
+        enclave,
+        circleActions.hydrateHousehold,
+      )
       const operatorAndHydration = makeOperatorAndHydrationActions(
         sessionSvc,
         today,
@@ -384,7 +407,12 @@ const companionShellLive = (bridge: CompanionNativeBridge, enablePolling: boolea
 
       if (enablePolling) {
         const poll = Effect.repeat(
-          Effect.ignore(operatorAndHydration.hydrateFromEnclave()),
+          Effect.ignore(
+            effect {
+              try pairingActions.pollPairingApproval()
+              try operatorAndHydration.hydrateFromEnclave()
+            },
+          ),
           Schedule.spaced("15 seconds"),
         )
         try Effect.forkScoped(poll)
@@ -394,16 +422,7 @@ const companionShellLive = (bridge: CompanionNativeBridge, enablePolling: boolea
       }
 
       return {
-        ...makePairingActions(
-          sessionSvc,
-          resetter,
-          bridge,
-          pairing,
-          circle,
-          notifPrefsStore,
-          enclave,
-          circleActions.hydrateHousehold,
-        ),
+        ...pairingActions,
         ...circleActions,
         ...makeCallingActions(sessionSvc, bridge, calling, circle, callMediaStore, enclave),
         ...makeServicesHubActions(
@@ -470,6 +489,16 @@ export function companionApplication(options: CompanionOptions = {}) {
     livekit: null,
     lastCoords: null,
   }
+  const initialIdentity: CompanionIdentitySession =
+    options.identity ??
+    (initialSession.kind === "Connected" && initialSession.accountId !== undefined && initialSession.accountId !== ""
+      ? {
+          auth: { tag: "IdentitySignedIn", accountId: initialSession.accountId },
+          providers: { google: false, email: false },
+          ...(initialSession.sessionToken !== undefined ? { accessToken: initialSession.sessionToken } : {}),
+        }
+      : INITIAL_IDENTITY_SESSION)
+  const identityStore = createReactiveStore<CompanionIdentitySession>(initialIdentity)
   const billStore = createReactiveStore<CompanionBillState>(initialBillState)
   const aboutHerStore = createReactiveStore<CompanionAboutHerState>(initialAboutHerState)
   const notifPrefsStore = createReactiveStore<CompanionNotificationPrefs>(initialNotifPrefs)
@@ -513,6 +542,8 @@ export function companionApplication(options: CompanionOptions = {}) {
   )
 
   const getToken = () => {
+    const identityToken = identityStore.get().accessToken
+    if (identityToken !== undefined && identityToken.trim() !== "") return identityToken
     const current = sessionStore.get()
     return current.kind === "Connected" ? (current.sessionToken ?? "") : ""
   }
@@ -535,7 +566,9 @@ export function companionApplication(options: CompanionOptions = {}) {
       Layer.succeed(NotificationPrefsStore, { store: notifPrefsStore }),
       Layer.succeed(CalendarMetaStore, { store: calendarMetaStore }),
       Layer.succeed(CallMediaStore, { store: callMediaStore }),
+      Layer.succeed(IdentityStore, { store: identityStore }),
       companionSessionLive(initialSession, sessionStore),
+      options.identityLayer ?? companionIdentityClientLive(),
       options.enclaveLayer ?? enclaveClientLive(undefined, getToken),
     ),
   )
@@ -572,6 +605,7 @@ export effect function readCompanion() {
     notifPrefsStore: effect { return (try NotificationPrefsStore).store },
     calendarMetaStore: effect { return (try CalendarMetaStore).store },
     callMediaStore: effect { return (try CallMediaStore).store },
+    identityStore: effect { return (try IdentityStore).store },
   })
 }
 
@@ -582,9 +616,11 @@ export {
   CallMediaStore,
   CallingMachine,
   CareCircleMachine,
+  CompanionIdentityClient,
   CompanionSession,
   DeliveriesMachine,
   HouseholdParityStore,
+  IdentityStore,
   MediaShareStore,
   NotificationPrefsStore,
   NotificationsMachine,

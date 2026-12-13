@@ -8,6 +8,8 @@ export function connectedAs(role: CaregiverRole): HouseholdSession {
     kind: "Connected",
     role,
     areas: ALL_HOUSEHOLD_AREAS,
+    accountId: "acc_test_caregiver",
+    householdId: "household-1",
     sessionToken: "eliza_session_test_token_12345",
   };
 }

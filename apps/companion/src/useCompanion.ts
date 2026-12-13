@@ -30,6 +30,7 @@ import {
   type CompanionUiMetaState,
   type HouseholdSession,
 } from "./companionTypes.ts";
+import type { CompanionIdentitySession } from "./identityClient.vibe";
 
 type CompanionReading = Effect.Success<ReturnType<typeof readCompanion>>;
 type MachineStates = Omit<
@@ -45,6 +46,7 @@ type MachineStates = Omit<
   | "notifPrefsStore"
   | "calendarMetaStore"
   | "callMediaStore"
+  | "identityStore"
 >;
 type MachineKey = keyof MachineStates;
 
@@ -57,8 +59,11 @@ export const CompanionContext = createContext<PrimedCompanion | null>(null);
 
 export async function primeCompanion(
   runtime: CompanionRuntime,
-  options: { readonly hydrate?: boolean } = {},
+  options: { readonly hydrate?: boolean; readonly bootstrapIdentity?: boolean } = {},
 ): Promise<PrimedCompanion> {
+  if (options.bootstrapIdentity) {
+    await runtime.runPromiseExit(Effect.flatMap(Effect.service(CompanionShell), (shell) => shell.bootstrapIdentity()));
+  }
   if (options.hydrate) {
     await runtime.runPromiseExit(Effect.flatMap(Effect.service(CompanionShell), (shell) => shell.hydrateHousehold()));
   }
@@ -130,6 +135,11 @@ export function useCalendarMeta(): CompanionCalendarMeta {
 export function useCallMediaState(): CompanionCallMediaState {
   const { callMediaStore } = useCompanion().reading;
   return useSyncExternalStore(callMediaStore.subscribe, callMediaStore.get, callMediaStore.get);
+}
+
+export function useIdentitySession(): CompanionIdentitySession {
+  const { identityStore } = useCompanion().reading;
+  return useSyncExternalStore(identityStore.subscribe, identityStore.get, identityStore.get);
 }
 
 export function selectWhole<T>(state: T): T {

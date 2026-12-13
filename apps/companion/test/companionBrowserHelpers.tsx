@@ -49,7 +49,7 @@ export function makeCompanionTestEnclave(overrides: TestEnclaveOverrides = {}) {
       }),
     changeCarePlan: () => Effect.void,
     fetchCircle: () => Effect.succeed({ householdId: "household-1", carePlan: "Independent", members: [] }),
-    syncCircleAction: () => Effect.void,
+    syncCircleAction: (payload) => Effect.succeed({ householdId: "household-1", action: payload.action }),
     lookupInvite: (code) =>
       Effect.succeed({
         code,
@@ -68,6 +68,7 @@ export function makeCompanionTestEnclave(overrides: TestEnclaveOverrides = {}) {
           alerts: true,
         }),
       }),
+    fetchPairing: () => Effect.succeed({ householdId: "household-1", revision: 1, data: {} }),
     syncPairing: () => Effect.void,
     fetchDigest: () =>
       Effect.succeed({
@@ -100,6 +101,15 @@ export function makeCompanionTestEnclave(overrides: TestEnclaveOverrides = {}) {
     syncBillDecision: () => Effect.void,
     syncMedications: () => Effect.void,
     fetchEnclaveHealth: () => Effect.succeed({ status: "ok", zoneMode: "two-zone-hipaa", rlsEnforced: true }),
+    fetchEnclaveSessionHealth: () =>
+      Effect.succeed({
+        status: "ok",
+        zoneMode: "two-zone-hipaa",
+        householdId: "household-1",
+        memberId: "primary",
+        actorRole: "PrimaryCaregiver",
+        raw: { status: "ok", zoneMode: "two-zone-hipaa", rlsEnforced: true },
+      }),
     fetchB2bQuestionnaire: () =>
       Effect.succeed({
         product: overrides.b2bProduct ?? "Grace",

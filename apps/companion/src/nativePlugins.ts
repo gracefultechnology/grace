@@ -56,6 +56,9 @@ export interface GraceVaultPlugin {
     readonly epoch: number;
     readonly secretPayload: string;
   }) => Promise<{ readonly sealedRef: string; readonly epoch: number }>;
+  readonly storeSession?: (options: { readonly sessionJson: string }) => Promise<{ readonly stored: boolean }>;
+  readonly loadSession?: () => Promise<{ readonly sessionJson: string | null }>;
+  readonly clearSession?: () => Promise<{ readonly cleared: boolean }>;
   readonly deriveArgon2Key: (options: {
     readonly passphraseHex: string;
     readonly nonceHex: string;
@@ -279,37 +282,73 @@ export function createCompanionCryptoBackend(bridge: CompanionNativeBridge): Cry
   return createCryptoBackend(makeVaultCryptoDelegate(bridge));
 }
 
-const SESSION_STORAGE_KEY = "grace.companion.session.v1";
+const LEGACY_SESSION_STORAGE_KEY = "grace.companion.session.v1";
+const SESSION_STORAGE_KEY = "grace.companion.session.v2";
 
 const PersistedSessionSchema = Schema.Struct({
+  schemaVersion: Schema.Number,
   kind: Schema.Literal("Connected"),
   role: Schema.Literals(["PrimaryCaregiver", "CaregiverEditor", "FamilyMember", "CareHelper"]),
   areas: Schema.Array(
     Schema.Literals(["today", "circle", "vault", "documents", "calendar", "services", "calling", "media", "notifications"]),
   ),
+  accountId: Schema.optionalKey(Schema.String),
   memberId: Schema.optionalKey(Schema.String),
   callerId: Schema.optionalKey(Schema.String),
   householdId: Schema.optionalKey(Schema.String),
   sessionToken: Schema.optionalKey(Schema.String),
 });
 
-/** @throws {never} */
-export function loadPersistedSession(): HouseholdSession {
+function clearLegacyLocalStorageSession(): void {
   try {
+    if (typeof globalThis.localStorage !== "undefined") {
+      globalThis.localStorage.removeItem(LEGACY_SESSION_STORAGE_KEY);
+    }
+  } catch {
+    return;
+  }
+}
+
+/** @throws {never} */
+export function decodePersistedSessionJson(raw: string | null | undefined, expectedAccountId?: string): HouseholdSession {
+  if (raw === null || raw === undefined || raw.trim() === "") return { kind: "NotConnected" };
+  const decoded = Schema.decodeUnknownOption(Schema.fromJsonString(PersistedSessionSchema))(raw);
+  if (Option.isNone(decoded)) return { kind: "NotConnected" };
+  const v = decoded.value;
+  if (v.schemaVersion !== 2) return { kind: "NotConnected" };
+  const savedAccountId = v.accountId?.trim() ?? "";
+  const savedHouseholdId = v.householdId?.trim() ?? "";
+  const savedMemberId = v.memberId?.trim() ?? "";
+  if (savedAccountId === "" || savedHouseholdId === "" || savedMemberId === "") {
+    return { kind: "NotConnected" };
+  }
+  if (expectedAccountId !== undefined && expectedAccountId.trim() !== "" && savedAccountId !== expectedAccountId.trim()) {
+    return { kind: "NotConnected" };
+  }
+  return {
+    kind: "Connected",
+    role: v.role,
+    areas: v.areas.length > 0 ? v.areas : ALL_HOUSEHOLD_AREAS,
+    accountId: savedAccountId,
+    memberId: savedMemberId,
+    householdId: savedHouseholdId,
+    ...(v.callerId !== undefined ? { callerId: v.callerId } : {}),
+    ...(v.sessionToken !== undefined ? { sessionToken: v.sessionToken } : {}),
+  };
+}
+
+/** @throws {never} */
+export function loadPersistedSession(expectedAccountId?: string): HouseholdSession {
+  try {
+    clearLegacyLocalStorageSession();
     const raw = typeof globalThis.localStorage !== "undefined" ? globalThis.localStorage.getItem(SESSION_STORAGE_KEY) : null;
     if (raw === null || raw.trim() === "") return { kind: "NotConnected" };
-    const decoded = Schema.decodeUnknownOption(Schema.fromJsonString(PersistedSessionSchema))(raw);
-    if (Option.isNone(decoded)) return { kind: "NotConnected" };
-    const v = decoded.value;
-    return {
-      kind: "Connected",
-      role: v.role,
-      areas: v.areas.length > 0 ? v.areas : ALL_HOUSEHOLD_AREAS,
-      ...(v.memberId !== undefined ? { memberId: v.memberId } : {}),
-      ...(v.callerId !== undefined ? { callerId: v.callerId } : {}),
-      ...(v.householdId !== undefined ? { householdId: v.householdId } : {}),
-      ...(v.sessionToken !== undefined ? { sessionToken: v.sessionToken } : {}),
-    };
+    const session = decodePersistedSessionJson(raw, expectedAccountId);
+    if (session.kind === "NotConnected") {
+      globalThis.localStorage.removeItem(SESSION_STORAGE_KEY);
+      return { kind: "NotConnected" };
+    }
+    return session;
   } catch {
     return { kind: "NotConnected" };
   }
@@ -318,13 +357,41 @@ export function loadPersistedSession(): HouseholdSession {
 /** @throws {never} */
 export function persistSession(session: HouseholdSession): void {
   try {
+    clearLegacyLocalStorageSession();
     if (typeof globalThis.localStorage === "undefined") return;
     if (session.kind === "NotConnected") {
       globalThis.localStorage.removeItem(SESSION_STORAGE_KEY);
       return;
     }
-    globalThis.localStorage.setItem(SESSION_STORAGE_KEY, JSON.stringify(session));
+    const { sessionToken: _omittedToken, ...browserSafe } = session;
+    void _omittedToken;
+    globalThis.localStorage.setItem(
+      SESSION_STORAGE_KEY,
+      JSON.stringify({ schemaVersion: 2, ...browserSafe }),
+    );
   } catch {
     return;
   }
+}
+
+/** @throws {never} */
+export function openBrowserNavigationUrl(url: string): void {
+  if (typeof globalThis.location !== "undefined" && typeof globalThis.location.assign === "function") {
+    globalThis.location.assign(url);
+  }
+}
+
+/** @throws {never} */
+export function encodeNativePersistedSession(session: Extract<HouseholdSession, { readonly kind: "Connected" }>, serializedToken?: string): string {
+  return JSON.stringify({
+    schemaVersion: 2,
+    kind: "Connected",
+    role: session.role,
+    areas: session.areas,
+    ...(session.accountId !== undefined ? { accountId: session.accountId } : {}),
+    ...(session.memberId !== undefined ? { memberId: session.memberId } : {}),
+    ...(session.callerId !== undefined ? { callerId: session.callerId } : {}),
+    ...(session.householdId !== undefined ? { householdId: session.householdId } : {}),
+    ...(serializedToken !== undefined && serializedToken !== "" ? { sessionToken: serializedToken } : {}),
+  });
 }

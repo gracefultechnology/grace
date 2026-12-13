@@ -116,7 +116,7 @@ pure def lawCompanionNeverCaptures(capability: NativeCapability): bool =
 
 ### Enclave session tokens stay secret behind the Companion's egress sink
 
-The Companion holds its Zone-1 enclave session token as a `SecretEnclaveSessionToken`. Only its egress module (`enclave.egress.vibe`) may pass the token into an `Authorization` header.
+The Companion holds its Zone-1 enclave session token as a `SecretEnclaveSessionToken` and any one-time email sign-in code as a `SecretCompanionSignInCode`. Only its egress modules (`enclave.egress.vibe` and `identity.egress.vibe`) may pass them into an `Authorization` header, platform secure storage, or the identity provider's verification endpoint.
 
 ```quint
 type SecretEnclaveSessionToken = str
@@ -124,6 +124,14 @@ type SecretEnclaveSessionToken = str
 pure def declassifyToEnclaveBearerHeader(token: SecretEnclaveSessionToken): str = token
 
 pure def declassifyEnclaveSessionTokenPresent(token: SecretEnclaveSessionToken): bool = token != ""
+
+pure def declassifyToSecureSessionStorage(token: SecretEnclaveSessionToken): str = token
+
+type SecretCompanionSignInCode = str
+
+pure def declassifyCompanionSignInCodeEntered(code: SecretCompanionSignInCode): bool = code != ""
+
+pure def declassifyToCompanionAuthVerify(code: SecretCompanionSignInCode): str = code
 ```
 
 ### Calling, photo and notification permission bridge calls are declared as checked NativeCall instances
@@ -220,6 +228,36 @@ pure val alertsRequestPermission: NB::NativeCall = {
   as: senderName(PhoneOs),
   platforms: Set(NB::Ios, NB::Android, NB::Web),
   permissions: Set(NB::Push),
+  machine: reflected
+}
+
+pure val vaultStoreSession: NB::NativeCall = {
+  plugin: "GraceVault",
+  method: "storeSession",
+  does: "",
+  as: "",
+  platforms: Set(NB::Ios, NB::Android),
+  permissions: Set(NB::Keychain),
+  machine: reflected
+}
+
+pure val vaultLoadSession: NB::NativeCall = {
+  plugin: "GraceVault",
+  method: "loadSession",
+  does: "",
+  as: "",
+  platforms: Set(NB::Ios, NB::Android),
+  permissions: Set(NB::Keychain),
+  machine: reflected
+}
+
+pure val vaultClearSession: NB::NativeCall = {
+  plugin: "GraceVault",
+  method: "clearSession",
+  does: "",
+  as: "",
+  platforms: Set(NB::Ios, NB::Android),
+  permissions: Set(NB::Keychain),
   machine: reflected
 }
 ```
@@ -630,4 +668,61 @@ pure def lawSentOnlyOnTheTabletsReport(tabletReported: bool): bool =
 
 pure val secondsValues = Set(0, 60, 180, 181)
 pure val keptValues = Set(0, 5, 6)
+```
+
+## Story: Sign Companion in before accepting a household invite
+
+> As a caregiver invited to Margaret's circle, I want to sign in with my Grace
+> account before accepting the invite, keep my session in secure storage or my
+> authenticated browser session, and have expired, replayed, wrong-account and
+> revoked invites refused on the server.
+
+### Accepting a household invite requires a signed-in Grace account and clears incompatible persisted sessions
+
+Before Companion consumes a household invite on the server, the caregiver must be signed in to their own Grace account (via email verification code or Google through the staged identity provider). Unauthenticated invite acceptance is refused. Any persisted session written by an older build without an account binding or schema version, or belonging to a different signed-in account, is migrated or invalidated so a stale local session can never stand in for an authenticated account.
+
+```quint
+type IdentityAuthState = IdentitySignedOut | IdentitySignedIn({ accountId: str })
+
+type PersistedSessionState = {
+  schemaVersion: int,
+  accountId: str,
+  householdId: str,
+  memberId: str
+}
+
+pure val currentSessionSchemaVersion: int = 2
+
+pure def mayAcceptInviteWithAccount(auth: IdentityAuthState, inviteCode: str, memberId: str): bool =
+  match auth {
+    | IdentitySignedOut => false
+    | IdentitySignedIn(signed) => signed.accountId != "" and inviteCode != "" and memberId != ""
+  }
+
+pure def persistedSessionCompatible(saved: PersistedSessionState, auth: IdentityAuthState): bool =
+  match auth {
+    | IdentitySignedOut => false
+    | IdentitySignedIn(signed) =>
+      saved.schemaVersion == currentSessionSchemaVersion and
+      signed.accountId != "" and
+      saved.accountId == signed.accountId and
+      saved.householdId != "" and
+      saved.memberId != ""
+  }
+
+pure def lawInviteAcceptRequiresSignedInAccount(auth: IdentityAuthState, inviteCode: str, memberId: str): bool =
+  mayAcceptInviteWithAccount(auth, inviteCode, memberId) implies (auth != IdentitySignedOut and inviteCode != "" and memberId != "")
+
+pure def lawIncompatiblePersistedSessionInvalidated(saved: PersistedSessionState, auth: IdentityAuthState): bool =
+  (saved.schemaVersion != currentSessionSchemaVersion implies not(persistedSessionCompatible(saved, auth))) and
+  (auth == IdentitySignedOut implies not(persistedSessionCompatible(saved, auth)))
+
+pure val authValues = Set(IdentitySignedOut, IdentitySignedIn({ accountId: "" }), IdentitySignedIn({ accountId: "acc-susan" }), IdentitySignedIn({ accountId: "acc-other" }))
+pure val inviteCodeValues = Set("", "JOIN42")
+pure val savedValues = Set(
+  { schemaVersion: 1, accountId: "", householdId: "hh-1", memberId: "primary" },
+  { schemaVersion: 2, accountId: "acc-susan", householdId: "hh-1", memberId: "primary" },
+  { schemaVersion: 2, accountId: "acc-other", householdId: "hh-1", memberId: "primary" },
+  { schemaVersion: 2, accountId: "acc-susan", householdId: "", memberId: "primary" }
+)
 ```

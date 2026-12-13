@@ -4,8 +4,13 @@ import {
   Schemas,
   declassifyEnclaveSessionTokenPresent,
   declassifyToEnclaveBearerHeader,
+  declassifyToSecureSessionStorage,
+  vaultStoreSession,
   type SecretEnclaveSessionToken,
 } from "../gen/companion.effect.vibe"
+import type { HouseholdSession } from "./companionTypes.ts"
+import { invokeNativeCall } from "./kinds/nativeBridge.vibe"
+import { encodeNativePersistedSession, type CompanionNativeBridge } from "./nativePlugins.ts"
 
 export function parseEnclaveSessionToken(raw: string | undefined): SecretEnclaveSessionToken | undefined {
   const trimmed = raw?.trim()
@@ -19,4 +24,22 @@ export function withEnclaveSessionBearer(
   token: SecretEnclaveSessionToken,
 ): HttpClientRequest.HttpClientRequest {
   return HttpClientRequest.bearerToken(request, declassifyToEnclaveBearerHeader(token))
+}
+
+export effect function storeSessionInNativeVault(
+  bridge: CompanionNativeBridge,
+  session: Extract<HouseholdSession, { readonly kind: "Connected" }>,
+  token: SecretEnclaveSessionToken | undefined,
+): boolean!! {
+  const store = bridge.vault.storeSession
+  if (store === undefined) return false
+  const stored = invokeNativeCall(vaultStoreSession, () =>
+    store({
+      sessionJson: encodeNativePersistedSession(
+        session,
+        token !== undefined ? declassifyToSecureSessionStorage(token) : undefined,
+      ),
+    }),
+  ) catch effect () => undefined
+  return stored?.stored === true
 }

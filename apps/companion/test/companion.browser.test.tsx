@@ -1,5 +1,5 @@
 // spec/companion/index.md, "Story: Keep companion navigation, naming and semantic tokens consistent"; spec/companion/index.md, "Story: Join Margaret's circle"; spec/companion/index.md, "Story: Be in a call with Margaret from my phone"; spec/companion/index.md, "Story: Send photos, stations and shows to Margaret"; spec/companion/todayDigest.md, "Story: See at a glance whether Margaret is OK"; spec/companion/todayDigest.md, "Story: See first what needs me, and what is happening now"; spec/companion/sharedCalendar.md, "Story: Add an appointment or a reminder Margaret sees on her tablet"; spec/companion/sharedCalendar.md, "Story: See how Margaret gets to an appointment"; spec/companion/sharedCalendar.md, "Story: Let Margaret take anything off, and give a reason when deleting someone else's entry"; spec/companion/sharedCalendar.md, "Story: Sync my calendars while keeping my personal events private"; spec/companion/servicesHub.md, "Story: OK what Margaret asked for from my phone, and see only what really happened"; spec/companion/servicesHub.md, "Story: See Margaret's services and my spending limits on My page"; spec/companion/vaultManager.md, "Story: Choose who sees each of Margaret's documents and whether Grace may use it"; spec/companion/vaultManager.md, "Story: Read what happened in the household"; spec/companion/notifications.md, "Story: Get a push only when something needs me, and never her private details"; spec/platform/phiEnclave.md, "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation"
-import { Effect, Schema } from "effect";
+import { Effect, Layer, Schema } from "effect";
 import { expect, it } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { Schemas as GrocerySchemas } from "../gen/concierge__groceryAndErrands.effect.vibe";
@@ -10,6 +10,7 @@ import {
   CallMediaStore,
   CallingMachine,
   CareCircleMachine,
+  CompanionIdentityClient,
   CompanionShell,
   DeliveriesMachine,
   NotificationPrefsStore,
@@ -209,6 +210,12 @@ it("Pairing from NotConnected transitions live, persists session, and removes cl
   localStorage.clear();
   const runtime = await mountCompanion({
     bridge: permissiveNativeBridge(),
+    identity: {
+      auth: { tag: "IdentitySignedIn", accountId: "acc_susan_browser" },
+      email: "susan@example.com",
+      providers: { google: true, email: true },
+      accessToken: "eliza_session_test_token_12345",
+    },
     enclaveLayer: acceptingEnclave,
   });
 
@@ -237,7 +244,10 @@ it("Pairing from NotConnected transitions live, persists session, and removes cl
   const pairingState = await runtime.runPromise(Effect.flatMap(PairingMachine, (m) => m.get()));
   expect(pairingState.stage).toBe("Paired");
   expect(pairingState.notificationsOn).toBe(true);
-  expect(localStorage.getItem("grace.companion.session.v1")).toContain("PrimaryCaregiver");
+  const persistedV2 = localStorage.getItem("grace.companion.session.v2");
+  expect(persistedV2).toContain("PrimaryCaregiver");
+  expect(persistedV2).not.toContain("eliza_session_test_token_12345");
+  expect(localStorage.getItem("grace.companion.session.v1")).toBeNull();
 
   await page.getByRole("button", { name: /^People/ }).click();
   await expect.element(page.getByRole("button", { name: "You — My page" })).toBeVisible();
@@ -590,4 +600,49 @@ it("Admin manages passwords, reminders, appointment edits, and household parity 
   await userEvent.type(page.getByLabelText("Document name"), "Dental Summary");
   await page.getByRole("button", { name: "Upload", exact: true }).click();
   await expect.element(page.getByText("Dental Summary")).toBeVisible();
+});
+
+// spec/companion/index.md, "Story: Sign Companion in before accepting a household invite"
+it("PairingFlow requires signing in with a Grace account before accepting an invite and My page allows signing out", async () => {
+  localStorage.clear();
+  const providers = { google: true, email: true };
+  const testIdentityLayer = Layer.succeed(CompanionIdentityClient, {
+    fetchProviders: () => Effect.succeed(providers),
+    fetchSession: () => Effect.succeed({ auth: { tag: "IdentitySignedOut" as const }, providers }),
+    sendEmailCode: () => Effect.void,
+    verifyEmailCode: (email) =>
+      Effect.succeed({
+        auth: { tag: "IdentitySignedIn" as const, accountId: "acc_susan_signin" },
+        email,
+        providers,
+        accessToken: "eliza_session_browser_signin_token",
+      }),
+    googleSignInUrl: () => "https://api-staging.graceforseniors.com/api/auth/google/start",
+    logout: () => Effect.void,
+  });
+
+  await mountCompanion({
+    bridge: permissiveNativeBridge(),
+    identityLayer: testIdentityLayer,
+    enclaveLayer: acceptingEnclave,
+  });
+
+  await page.getByRole("button", { name: "Join a circle" }).click();
+  await userEvent.type(page.getByLabelText("Invite code"), "JOIN42");
+  await page.getByRole("button", { name: "Open invite" }).click();
+  await page.getByRole("button", { name: "Join" }).click();
+  await expect.element(page.getByText("Sign in to your Grace account before accepting this invite.")).toBeVisible();
+
+  await userEvent.type(page.getByLabelText("Email address"), "susan@example.com");
+  await page.getByRole("button", { name: "Send code" }).click();
+  await userEvent.type(page.getByLabelText("6-digit code"), "654321");
+  await page.getByRole("button", { name: "Verify code" }).click();
+
+  await expect.element(page.getByRole("heading", { level: 1, name: "Margaret" })).toBeVisible();
+  await page.getByRole("button", { name: /^People/ }).click();
+  await page.getByRole("button", { name: "You — My page" }).click();
+  await expect.element(page.getByText("Account: susan@example.com")).toBeVisible();
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect.element(page.getByText(NOT_CONNECTED).first()).toBeVisible();
+  localStorage.clear();
 });
