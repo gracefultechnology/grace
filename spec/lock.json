@@ -3243,6 +3243,11 @@
         "9e497ef85232",
         "b18d817b14c6"
       ],
+      "Story: Route hosted browser sessions and Stripe webhooks through Grace Cloud / Grace Android completes email sign-in and manages its device credential": [
+        "9bca03b0e23d",
+        "fe0055d39723",
+        "b18d817b14c6"
+      ],
       "Story: Route hosted browser sessions and Stripe webhooks through Grace Cloud / Stripe delivers billing webhooks at its registered route": [
         "e3b0c44298fc",
         "fdb415186f4a",
@@ -3271,6 +3276,11 @@
       "Story: Route hosted browser sessions and Stripe webhooks through Grace Cloud / Public sign-in challenge routes accept public callers": [
         "e3b0c44298fc",
         "4e65ade1b82e",
+        "9bb504a61029"
+      ],
+      "Story: Route hosted browser sessions and Stripe webhooks through Grace Cloud / Native sign-in routes serve the Android enrollment flow": [
+        "e3b0c44298fc",
+        "49259c31fd5e",
         "9bb504a61029"
       ],
       "Story: Route hosted browser sessions and Stripe webhooks through Grace Cloud / Billing webhook delivery requires the Stripe webhook sender": [
