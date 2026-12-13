@@ -71,6 +71,7 @@ const Policy = Schema.Struct({
 });
 const policy = Schema.decodeUnknownSync(Policy)(readJson(path.join(app, "agent/policy.json")));
 const pluginLoad = Object.keys(policy.plugins.load);
+const androidBundlePlugins = pluginLoad.filter((name) => name !== "@elizaos/plugin-local-inference");
 if (pluginLoad.some((name) => Object.hasOwn(policy.plugins.refuse, name)))
   throw new Error("Grace's device policy cannot load a plugin it refuses");
 if (Object.keys(policy.actions.grace).some((name) => Object.hasOwn(policy.actions.upstream.refuse, name)))
@@ -358,7 +359,7 @@ const agentBundleInputs = ["agent/entry.vibe", "agent/graceProductPlugin.vibe", 
 
 function agentBundleInputDigest() {
   const hash = createHash("sha256");
-  hash.update(JSON.stringify(pluginLoad));
+  hash.update(JSON.stringify(androidBundlePlugins));
   for (const relative of agentBundleInputs) {
     hash.update("\0");
     hash.update(relative);
@@ -412,7 +413,7 @@ function resolveNodeRuntime(directory: string, lock: typeof NodeLock.Type, abi: 
 }
 
 function bundleAgent(commit: string, bundle: string) {
-  execFileSync("pnpm", ["--dir", upstream, "--filter", "@elizaos/core-node", "--filter", "@elizaos/agent-host", "run", "build"], { stdio: "inherit" });
+  execFileSync("pnpm", ["--dir", upstream, "--filter", "@elizaos/core-node", "run", "build"], { stdio: "inherit" });
   const build = path.join(upstream, "packages/agent-host/src/bundle/build.vibe");
   const sourceRoot = path.resolve(app, "../..");
   execFileSync(process.execPath, [
@@ -431,7 +432,7 @@ function bundleAgent(commit: string, bundle: string) {
     bundle,
     commit,
     sourceRoot,
-    JSON.stringify(pluginLoad),
+    JSON.stringify(androidBundlePlugins),
     "apps/app/agent/entry.vibe",
   ], {
     cwd: path.join(upstream, "packages/agent-host"),
@@ -442,7 +443,7 @@ function bundleAgent(commit: string, bundle: string) {
 
 function bundleMatches(manifestFile: string, commit: string) {
   const pin = Schema.decodeUnknownSync(BundlePin)(readJson(manifestFile));
-  return pin.sourceCommit === commit && isDeepStrictEqual(pin.plugins, pluginLoad);
+  return pin.sourceCommit === commit && isDeepStrictEqual(pin.plugins, androidBundlePlugins);
 }
 
 function readStamp(file: string) {
@@ -505,7 +506,7 @@ function writeAgentData(directory: string, agentOrigin: string) {
   writeJson(path.join(directory, "policy.json"), {
     schema: 1,
     actions: { allowed: policy.actions.upstream.allow, refused: policy.actions.upstream.refuse, grace: policy.actions.grace },
-    plugins: { load: pluginLoad },
+    plugins: { load: androidBundlePlugins },
   });
 }
 
