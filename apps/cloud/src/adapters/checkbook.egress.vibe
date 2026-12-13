@@ -1,0 +1,315 @@
+// spec/cloud/providerAdapters.md, "Story: Admit internal enclave provider requests and translate them to vendor sandboxes"; spec/cloud/providerAdapters.md, "Story: Verify vendor webhooks over the raw body and forward signed normalized events to the enclave"; spec/cloud/providerAdapters.md, "Story: Keep vendor sandbox credentials, internal keys, token sealing keys, and webhook signing secrets behind egress sinks"
+import { timingSafeEqualStrings } from "@repo/shared"
+import {
+  Schemas,
+  declassifyCheckbookPublishablePresent,
+  declassifyCheckbookSecretPresent,
+  declassifyCheckbookWebhookSecretPresent,
+  declassifyToCheckbookPublishableHeader,
+  declassifyToCheckbookSecretHeader,
+  declassifyToCheckbookWebhookVerify,
+  isFreshWebhookTimestamp,
+  type SecretCheckbookPublishableKey,
+  type SecretCheckbookSecretKey,
+  type SecretCheckbookWebhookSecret,
+} from "../../gen/cloud__providerAdapters.effect.vibe"
+import { callVendorAndMap, decodeWebhookJson, resolveVendorUrl, type AdapterResult } from "./http.ts"
+import {
+  CheckbookCreateResponseSchema,
+  CheckbookPaymentDetailSchema,
+  CheckbookPaymentsListResponseSchema,
+  CheckbookVendorCheckSchema,
+  CheckbookVendorListSchema,
+  CheckbookWebhookPayloadSchema,
+  CHECKBOOK_SANDBOX_HOST,
+  ForwardedProviderEventSchema,
+  normalizeCheckbookStatus,
+  parsePositiveIntEnv,
+  type CheckbookCreateRequest,
+  type CheckbookPaymentDetail,
+  type CheckbookStatus,
+  type ForwardedProviderEvent,
+  type ProviderAdapterEnv,
+} from "./schemas.ts"
+
+module node {
+  import { createHash, createHmac } from "node:crypto"
+
+  /** @throws {never} */
+  export function computeCheckbookWebhookHmac(secret: string, rawBytes: Uint8Array, nonce: string): string {
+    return createHmac("sha256", secret)
+      .update(Buffer.from(rawBytes))
+      .update(nonce, "utf8")
+      .digest("hex")
+  }
+
+  /** @throws {never} */
+  export function checkbookEventIdHash(seed: string): string {
+    return createHash("sha256").update(seed, "utf8").digest("hex").slice(0, 32)
+  }
+}
+
+import { checkbookEventIdHash, computeCheckbookWebhookHmac } from node
+
+function sealCheckbookKeys(env: ProviderAdapterEnv): {
+  readonly publishable: SecretCheckbookPublishableKey
+  readonly secret: SecretCheckbookSecretKey
+} | undefined {
+  const pubRaw = env.CHECKBOOK_PUBLISHABLE_KEY?.trim() ?? ""
+  const secRaw = env.CHECKBOOK_SECRET_KEY?.trim() ?? ""
+  if (pubRaw.length === 0 || secRaw.length === 0) return undefined
+  const publishable = Option.getOrUndefined(Schema.decodeUnknownOption(Schemas.SecretCheckbookPublishableKey)(pubRaw))
+  const secret = Option.getOrUndefined(Schema.decodeUnknownOption(Schemas.SecretCheckbookSecretKey)(secRaw))
+  if (
+    publishable === undefined ||
+    secret === undefined ||
+    !declassifyCheckbookPublishablePresent(publishable) ||
+    !declassifyCheckbookSecretPresent(secret)
+  ) {
+    return undefined
+  }
+  return { publishable, secret }
+}
+
+function sealWebhookSecret(env: ProviderAdapterEnv): SecretCheckbookWebhookSecret | undefined {
+  const raw = env.CHECKBOOK_WEBHOOK_SECRET?.trim() ?? ""
+  if (raw.length === 0) return undefined
+  const secret = Option.getOrUndefined(Schema.decodeUnknownOption(Schemas.SecretCheckbookWebhookSecret)(raw))
+  return secret !== undefined && declassifyCheckbookWebhookSecretPresent(secret) ? secret : undefined
+}
+
+export function isCheckbookConfigured(env: ProviderAdapterEnv): boolean {
+  return sealCheckbookKeys(env) !== undefined
+}
+
+function decodeCheckDetail(raw: unknown): CheckbookPaymentDetail | undefined {
+  const vendor = Option.getOrUndefined(Schema.decodeUnknownOption(CheckbookVendorCheckSchema)(raw))
+  if (vendor === undefined) return undefined
+  const amountCents =
+    vendor.amountCents !== undefined
+      ? vendor.amountCents
+      : vendor.amount !== undefined
+        ? Math.max(0, Math.round(vendor.amount * 100))
+        : 0
+  return Option.getOrUndefined(
+    Schema.decodeUnknownOption(CheckbookPaymentDetailSchema)({
+      paymentRef: vendor.id,
+      status: normalizeCheckbookStatus(vendor.status),
+      amountCents,
+    }),
+  )
+}
+
+export function callCheckbook<T>(input: {
+  readonly env: ProviderAdapterEnv
+  readonly method: "GET" | "POST" | "DELETE"
+  readonly endpointPath: string
+  readonly body?: string
+  readonly idempotencyKey?: string
+  readonly correlationId: string
+  readonly fetchImpl?: typeof fetch
+  readonly mapBody: (body: unknown) => T | undefined
+}): Promise<AdapterResult<T>> {
+  const keys = sealCheckbookKeys(input.env)
+  const url = resolveVendorUrl(input.env.CHECKBOOK_BASE_URL, CHECKBOOK_SANDBOX_HOST, input.endpointPath)
+  if (keys === undefined || url === undefined) {
+    return Promise.resolve({ ok: false, status: 503, error: "checkbook_unconfigured", retryable: true })
+  }
+  const extraHeaders: Record<string, string> = { accept: "application/json", "x-grace-correlation-id": input.correlationId }
+  if (input.body !== undefined) extraHeaders["content-type"] = "application/json"
+  if (input.idempotencyKey !== undefined) extraHeaders["Idempotency-Key"] = input.idempotencyKey
+  return callVendorAndMap({
+    url,
+    method: input.method,
+    headers: {
+      ...extraHeaders,
+      authorization: `${declassifyToCheckbookPublishableHeader(keys.publishable)}:${declassifyToCheckbookSecretHeader(keys.secret)}`,
+    },
+    ...(input.body === undefined ? {} : { body: input.body }),
+    timeoutMs: parsePositiveIntEnv(input.env.ADAPTER_UPSTREAM_TIMEOUT_MS, 10_000),
+    ...(input.fetchImpl === undefined ? {} : { fetchImpl: input.fetchImpl }),
+    invalidError: "checkbook_invalid_response",
+    mapBody: input.mapBody,
+  })
+}
+
+export function createCheckbookCheck(input: {
+  readonly env: ProviderAdapterEnv
+  readonly kind: "digital" | "physical"
+  readonly request: CheckbookCreateRequest
+  readonly idempotencyKey?: string
+  readonly correlationId: string
+  readonly fetchImpl?: typeof fetch
+}): Promise<AdapterResult<{ readonly paymentRef: string; readonly status: CheckbookStatus }>> {
+  return callCheckbook({
+    ...input,
+    method: "POST",
+    endpointPath: input.kind === "physical" ? "/v3/check/physical" : "/v3/check/digital",
+    body: JSON.stringify({
+      name: input.request.payee?.name ?? input.request.recipient,
+      recipient: input.request.payee?.email ?? input.request.recipient,
+      amount: Number((input.request.amountCents / 100).toFixed(2)),
+      description: input.request.deliveryMode,
+    }),
+    mapBody: (body) => {
+      const detail = decodeCheckDetail(body)
+      return detail === undefined
+        ? undefined
+        : Option.getOrUndefined(
+            Schema.decodeUnknownOption(CheckbookCreateResponseSchema)({
+              paymentRef: detail.paymentRef,
+              status: detail.status,
+            }),
+          )
+    },
+  })
+}
+
+export function getCheckbookPayment(input: {
+  readonly env: ProviderAdapterEnv
+  readonly paymentRef: string
+  readonly correlationId: string
+  readonly fetchImpl?: typeof fetch
+}): Promise<AdapterResult<CheckbookPaymentDetail>> {
+  return callCheckbook({
+    ...input,
+    method: "GET",
+    endpointPath: `/v3/check/${encodeURIComponent(input.paymentRef)}`,
+    mapBody: decodeCheckDetail,
+  })
+}
+
+export function listCheckbookPaymentsByIdempotencyKey(input: {
+  readonly env: ProviderAdapterEnv
+  readonly idempotencyKey?: string
+  readonly correlationId: string
+  readonly fetchImpl?: typeof fetch
+}): Promise<AdapterResult<{ readonly payments: readonly CheckbookPaymentDetail[] }>> {
+  const endpointPath =
+    input.idempotencyKey !== undefined && input.idempotencyKey.length > 0
+      ? `/v3/check?idempotency_key=${encodeURIComponent(input.idempotencyKey)}`
+      : "/v3/check"
+  return callCheckbook({
+    ...input,
+    method: "GET",
+    endpointPath,
+    mapBody: (body) => {
+      const vendorList = Option.getOrUndefined(Schema.decodeUnknownOption(CheckbookVendorListSchema)(body))
+      if (vendorList === undefined) return undefined
+      const payments: CheckbookPaymentDetail[] = []
+      for (const item of vendorList.checks) {
+        if (
+          input.idempotencyKey !== undefined &&
+          input.idempotencyKey.length > 0 &&
+          item.idempotency_key !== input.idempotencyKey &&
+          item.idempotencyKey !== input.idempotencyKey
+        ) {
+          continue
+        }
+        const decoded = decodeCheckDetail(item)
+        if (decoded !== undefined) payments.push(decoded)
+      }
+      return Option.getOrUndefined(Schema.decodeUnknownOption(CheckbookPaymentsListResponseSchema)({ payments }))
+    },
+  })
+}
+
+export function voidCheckbookPayment(input: {
+  readonly env: ProviderAdapterEnv
+  readonly paymentRef: string
+  readonly correlationId: string
+  readonly fetchImpl?: typeof fetch
+}): Promise<AdapterResult<{ readonly paymentRef: string; readonly status: CheckbookStatus }>> {
+  return callCheckbook({
+    ...input,
+    method: "DELETE",
+    endpointPath: `/v3/check/${encodeURIComponent(input.paymentRef)}`,
+    mapBody: () =>
+      Option.getOrUndefined(
+        Schema.decodeUnknownOption(CheckbookCreateResponseSchema)({
+          paymentRef: input.paymentRef,
+          status: "voided",
+        }),
+      ),
+  })
+}
+
+function parseCheckbookSignatureHeader(header: string | null): { readonly nonce: string; readonly signature: string } | undefined {
+  if (header === null || header.trim().length === 0) return undefined
+  let nonce = ""
+  let signature = ""
+  for (const part of header.split(",")) {
+    const eq = part.indexOf("=")
+    if (eq <= 0) continue
+    const key = part.slice(0, eq).trim().toLowerCase()
+    const val = part.slice(eq + 1).trim()
+    if (key === "nonce") nonce = val
+    if (key === "signature") signature = val.toLowerCase()
+  }
+  if (nonce.length === 0 || !/^[0-9a-f]{64}$/.test(signature)) return undefined
+  return { nonce, signature }
+}
+
+export type WebhookVerifyResult =
+  | { readonly ok: true; readonly event: ForwardedProviderEvent }
+  | { readonly ok: false; readonly status: number; readonly error: string }
+
+export function verifyAndParseCheckbookWebhook(input: {
+  readonly env: ProviderAdapterEnv
+  readonly signatureHeader: string | null
+  readonly rawBytes: Uint8Array
+  readonly rawText: string
+  readonly nowSec: number
+}): WebhookVerifyResult {
+  const secret = sealWebhookSecret(input.env)
+  if (secret === undefined) {
+    return { ok: false, status: 503, error: "checkbook_webhook_unconfigured" }
+  }
+  const parsedHeader = parseCheckbookSignatureHeader(input.signatureHeader)
+  if (parsedHeader === undefined) {
+    return { ok: false, status: 401, error: "invalid_webhook_signature" }
+  }
+  const maxSkewSec = parsePositiveIntEnv(input.env.WEBHOOK_MAX_SKEW_SECONDS, 300)
+  if (/^\d{9,11}$/.test(parsedHeader.nonce) && !isFreshWebhookTimestamp(input.nowSec, Number(parsedHeader.nonce), maxSkewSec)) {
+    return { ok: false, status: 401, error: "stale_webhook_timestamp" }
+  }
+  const expected = computeCheckbookWebhookHmac(
+    declassifyToCheckbookWebhookVerify(secret),
+    input.rawBytes,
+    parsedHeader.nonce,
+  )
+  if (!timingSafeEqualStrings(expected, parsedHeader.signature)) {
+    return { ok: false, status: 401, error: "invalid_webhook_signature" }
+  }
+  const decoded = decodeWebhookJson(input.rawText, CheckbookWebhookPayloadSchema)
+  if (!decoded.ok) return decoded
+  const payload = decoded.value
+  if (payload.timestamp !== undefined) {
+    const tsMs = Date.parse(payload.timestamp)
+    if (!Number.isFinite(tsMs)) return { ok: false, status: 400, error: "invalid_webhook_timestamp" }
+    if (!isFreshWebhookTimestamp(input.nowSec, Math.floor(tsMs / 1000), maxSkewSec)) {
+      return { ok: false, status: 401, error: "stale_webhook_timestamp" }
+    }
+  }
+  const normalizedStatus = normalizeCheckbookStatus(payload.data.status)
+  const eventType = payload.event?.trim() || "check.update"
+  const occurredAt = payload.timestamp ?? new Date(input.nowSec * 1000).toISOString()
+  const evidence: Record<string, string | number | boolean> = {
+    currency: payload.data.currency ?? "USD",
+    ...(payload.data.amount !== undefined ? { amountCents: Math.max(0, Math.round(payload.data.amount * 100)) } : {}),
+  }
+  const event = Option.getOrUndefined(
+    Schema.decodeUnknownOption(ForwardedProviderEventSchema)({
+      provider: "Checkbook",
+      eventId: `cb_${checkbookEventIdHash(`${payload.data.id}:${eventType}:${normalizedStatus}:${parsedHeader.nonce}`)}`,
+      providerRef: payload.data.id,
+      eventType,
+      status: normalizedStatus,
+      occurredAt,
+      evidence,
+    }),
+  )
+  return event === undefined
+    ? { ok: false, status: 500, error: "event_normalization_failed" }
+    : { ok: true, event }
+}

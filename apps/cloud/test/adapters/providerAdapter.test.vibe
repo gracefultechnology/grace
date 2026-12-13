@@ -1,0 +1,791 @@
+// spec/cloud/providerAdapters.md, "Story: Admit internal enclave provider requests and translate them to vendor sandboxes"; spec/cloud/providerAdapters.md, "Story: Verify vendor webhooks over the raw body and forward signed normalized events to the enclave"; spec/cloud/providerAdapters.md, "Story: Keep vendor sandbox credentials, internal keys, token sealing keys, and webhook signing secrets behind egress sinks"
+import { afterAll, assert, beforeAll, describe, it } from "@effect/vitest"
+import type { ProviderAdapterEnv } from "../../src/adapters/schemas.ts"
+import { startProviderAdapterServer, type RunningAdapterServer } from "../../src/providerAdapter.vibe"
+
+module node {
+  import { createHash, createHmac } from "node:crypto"
+  import { once } from "node:events"
+  import http from "node:http"
+  import path from "node:path"
+  import { pathToFileURL } from "node:url"
+
+  export interface RunningVendorEmulator {
+    readonly origin: string
+    readonly faults: {
+      /** @throws {never} */
+      arm(rule: {
+        readonly method?: string
+        readonly path: string
+        readonly status?: number
+        readonly remaining?: number
+        readonly delayMs?: number
+      }): void
+      /** @throws {never} */
+      clear(): void
+    }
+    readonly requests: {
+      /** @throws {never} */
+      list(filter?: { readonly path?: string; readonly method?: string }): readonly {
+        readonly method: string
+        readonly path: string
+        readonly headers: Readonly<Record<string, string>>
+      }[]
+      /** @throws {never} */
+      clear(): void
+    }
+    /** @throws {never} */
+    reset(): void
+    stop(): Promise<void>
+  }
+
+  export interface AdapterEmulatorsHandle {
+    readonly checkbookPlaid: RunningVendorEmulator
+    readonly grocery: RunningVendorEmulator
+    readonly uberHealth: RunningVendorEmulator
+    stopAll(): Promise<void>
+  }
+
+  /** @throws {Error} */
+  export async function startVendorEmulators(
+    testDir: string,
+    config: {
+      readonly checkbookPublishableKey: string
+      readonly checkbookSecretKey: string
+      readonly checkbookWebhookSecret: string
+      readonly plaidClientId: string
+      readonly plaidSecret: string
+      readonly instacartApiKey: string
+      readonly uberClientId: string
+      readonly uberClientSecret: string
+    },
+  ): Promise<AdapterEmulatorsHandle> {
+    const repoRoot = path.resolve(testDir, "../../../..")
+    const checkbookMod = (await import(
+      pathToFileURL(path.join(repoRoot, "emulators/checkbook-plaid.ts")).href
+    )) as {
+      readonly createCheckbookPlaidEmulator: (opts: Readonly<Record<string, unknown>>) => Promise<RunningVendorEmulator>
+    }
+    const groceryMod = (await import(
+      pathToFileURL(path.join(repoRoot, "emulators/grocery.ts")).href
+    )) as {
+      readonly createGroceryEmulator: (opts: Readonly<Record<string, unknown>>) => Promise<RunningVendorEmulator>
+    }
+    const uberMod = (await import(
+      pathToFileURL(path.join(repoRoot, "emulators/uber-health.ts")).href
+    )) as {
+      readonly createUberHealthEmulator: (opts: Readonly<Record<string, unknown>>) => Promise<RunningVendorEmulator>
+    }
+    const [checkbookPlaid, grocery, uberHealth] = await Promise.all([
+      checkbookMod.createCheckbookPlaidEmulator({
+        checkbookPublishableKey: config.checkbookPublishableKey,
+        checkbookSecretKey: config.checkbookSecretKey,
+        checkbookWebhookSecret: config.checkbookWebhookSecret,
+        plaidClientId: config.plaidClientId,
+        plaidSecret: config.plaidSecret,
+      }),
+      groceryMod.createGroceryEmulator({
+        instacartApiKey: config.instacartApiKey,
+      }),
+      uberMod.createUberHealthEmulator({
+        clientId: config.uberClientId,
+        clientSecret: config.uberClientSecret,
+      }),
+    ])
+    return {
+      checkbookPlaid,
+      grocery,
+      uberHealth,
+      stopAll: async () => {
+        await Promise.all([checkbookPlaid.stop(), grocery.stop(), uberHealth.stop()])
+      },
+    }
+  }
+
+  export interface ReceivedEnclaveEvent {
+    readonly path: string
+    readonly actor: string
+    readonly timestamp: string
+    readonly signature: string
+    readonly signatureValid: boolean
+    readonly rawBody: string
+    readonly parsed: Readonly<Record<string, unknown>>
+  }
+
+  export interface LoopbackEnclaveReceiver {
+    readonly origin: string
+    readonly received: ReceivedEnclaveEvent[]
+    /** @throws {never} */
+    failNextWith503(count: number): void
+    /** @throws {never} */
+    clear(): void
+    close(): Promise<void>
+  }
+
+  /** @throws {Error} */
+  export async function startLoopbackEnclaveReceiver(systemSecret: string): Promise<LoopbackEnclaveReceiver> {
+    const received: ReceivedEnclaveEvent[] = []
+    let failRemaining = 0
+    const server = http.createServer((req, res) => {
+      const chunks: Buffer[] = []
+      req.on("data", (chunk: Buffer) => chunks.push(chunk))
+      req.on("end", () => {
+        const rawBody = Buffer.concat(chunks).toString("utf8")
+        const pathname = new URL(req.url ?? "/", "http://127.0.0.1").pathname
+        const actor = String(req.headers["x-grace-system-actor"] ?? "")
+        const timestamp = String(req.headers["x-grace-system-timestamp"] ?? "")
+        const signature = String(req.headers["x-grace-system-signature"] ?? "")
+        const bodyHash = createHash("sha256").update(rawBody, "utf8").digest("hex")
+        const canonical = `POST\n${pathname}\n${timestamp}\n${bodyHash}`
+        const expected = `sha256=${createHmac("sha256", systemSecret).update(canonical, "utf8").digest("hex")}`
+        let parsed: Readonly<Record<string, unknown>>
+        try {
+          parsed = JSON.parse(rawBody) as Readonly<Record<string, unknown>>
+        } catch {
+          parsed = {}
+        }
+        received.push({
+          path: pathname,
+          actor,
+          timestamp,
+          signature,
+          signatureValid: signature === expected && actor === "ProviderAdapter",
+          rawBody,
+          parsed,
+        })
+        if (failRemaining > 0) {
+          failRemaining -= 1
+          res.statusCode = 503
+          res.setHeader("content-type", "application/json")
+          res.end(JSON.stringify({ error: "enclave_temporarily_unavailable" }))
+          return
+        }
+        res.statusCode = 200
+        res.setHeader("content-type", "application/json")
+        res.end(JSON.stringify({ accepted: true }))
+      })
+    })
+    server.listen(0, "127.0.0.1")
+    await once(server, "listening")
+    const addr = server.address()
+    const port = typeof addr === "object" && addr !== null ? addr.port : 0
+    return {
+      origin: `http://127.0.0.1:${String(port)}`,
+      received,
+      failNextWith503: (count: number) => {
+        failRemaining = count
+      },
+      clear: () => {
+        received.length = 0
+        failRemaining = 0
+      },
+      close: async () => {
+        server.close()
+        await once(server, "close")
+      },
+    }
+  }
+
+  /** @throws {Error} */
+  export async function httpJson(
+    url: string,
+    init?: RequestInit,
+  ): Promise<{
+    readonly status: number
+    readonly correlationId: string | null
+    readonly body: Readonly<Record<string, unknown>>
+  }> {
+    const response = await globalThis.fetch(url, init)
+    const body = (await response.json()) as Readonly<Record<string, unknown>>
+    return {
+      status: response.status,
+      correlationId: response.headers.get("x-grace-correlation-id"),
+      body,
+    }
+  }
+}
+
+import {
+  httpJson,
+  startLoopbackEnclaveReceiver,
+  startVendorEmulators,
+  type AdapterEmulatorsHandle,
+  type LoopbackEnclaveReceiver,
+} from node
+
+const INTERNAL_KEYS = {
+  checkbook: "internal-checkbook-bearer-key-test",
+  plaid: "internal-plaid-bearer-key-test",
+  grocery: "internal-grocery-bearer-key-test",
+  uberHealth: "internal-uber-bearer-key-test",
+} as const
+
+const VENDOR_SECRETS = {
+  enclaveSystemSecret: "enclave-system-hmac-secret-test-999",
+  plaidClientId: "plaid-sandbox-client-id-test",
+  plaidSecret: "plaid-sandbox-secret-value-test",
+  plaidTokenKey: "plaid-aes-gcm-sealing-key-material-test",
+  checkbookPublishable: "cb-pub-sandbox-test",
+  checkbookSecret: "cb-sec-sandbox-secret-test",
+  checkbookWebhookSecret: "cb-webhook-signing-secret-test",
+  instacartApiKey: "instacart-dev-api-key-secret-test",
+  uberClientId: "uber-health-client-id-test",
+  uberClientSecret: "uber-health-client-secret-test",
+} as const
+
+describe("Grace private provider adapter service (real HTTP against vendor emulators)", () => {
+  let emulators: AdapterEmulatorsHandle
+  let enclaveReceiver: LoopbackEnclaveReceiver
+  let adapter: RunningAdapterServer
+  const auditLogs: Readonly<Record<string, unknown>>[] = []
+
+  beforeAll(async () => {
+    emulators = await startVendorEmulators(import.meta.dirname, {
+      checkbookPublishableKey: VENDOR_SECRETS.checkbookPublishable,
+      checkbookSecretKey: VENDOR_SECRETS.checkbookSecret,
+      checkbookWebhookSecret: VENDOR_SECRETS.checkbookWebhookSecret,
+      plaidClientId: VENDOR_SECRETS.plaidClientId,
+      plaidSecret: VENDOR_SECRETS.plaidSecret,
+      instacartApiKey: VENDOR_SECRETS.instacartApiKey,
+      uberClientId: VENDOR_SECRETS.uberClientId,
+      uberClientSecret: VENDOR_SECRETS.uberClientSecret,
+    })
+    enclaveReceiver = await startLoopbackEnclaveReceiver(VENDOR_SECRETS.enclaveSystemSecret)
+    const env: ProviderAdapterEnv = {
+      CHECKBOOK_API_KEY: INTERNAL_KEYS.checkbook,
+      PLAID_API_KEY: INTERNAL_KEYS.plaid,
+      GROCERY_API_KEY: INTERNAL_KEYS.grocery,
+      UBER_HEALTH_API_KEY: INTERNAL_KEYS.uberHealth,
+      ENCLAVE_ORIGIN: enclaveReceiver.origin,
+      ENCLAVE_SYSTEM_SECRET: VENDOR_SECRETS.enclaveSystemSecret,
+      PLAID_CLIENT_ID: VENDOR_SECRETS.plaidClientId,
+      PLAID_SECRET: VENDOR_SECRETS.plaidSecret,
+      PLAID_BASE_URL: emulators.checkbookPlaid.origin,
+      PLAID_TOKEN_KEY: VENDOR_SECRETS.plaidTokenKey,
+      CHECKBOOK_PUBLISHABLE_KEY: VENDOR_SECRETS.checkbookPublishable,
+      CHECKBOOK_SECRET_KEY: VENDOR_SECRETS.checkbookSecret,
+      CHECKBOOK_BASE_URL: emulators.checkbookPlaid.origin,
+      CHECKBOOK_WEBHOOK_SECRET: VENDOR_SECRETS.checkbookWebhookSecret,
+      INSTACART_API_KEY: VENDOR_SECRETS.instacartApiKey,
+      INSTACART_BASE_URL: emulators.grocery.origin,
+      UBER_HEALTH_CLIENT_ID: VENDOR_SECRETS.uberClientId,
+      UBER_HEALTH_CLIENT_SECRET: VENDOR_SECRETS.uberClientSecret,
+      UBER_HEALTH_BASE_URL: emulators.uberHealth.origin,
+      UBER_AUTH_URL: emulators.uberHealth.origin,
+      ADAPTER_UPSTREAM_TIMEOUT_MS: "250",
+      FORWARD_MAX_ATTEMPTS: "3",
+      FORWARD_RETRY_BASE_MS: "10",
+    }
+    adapter = await runPromise(
+      startProviderAdapterServer({
+        env,
+        config: { host: "127.0.0.1", port: 0 },
+        deps: {
+          onLog: (entry) => {
+            auditLogs.push(entry)
+          },
+        },
+      }),
+    )
+  })
+
+  afterAll(async () => {
+    await adapter.close()
+    await enclaveReceiver.close()
+    await emulators.stopAll()
+  })
+
+  it.live("enforces timing-safe internal bearer auth, echoes correlation IDs, and returns 501 for unsupported routes", () =>
+    effect {
+      const health = try tryPromise(() =>
+        httpJson(`${adapter.url}/health`, {
+          headers: { "x-grace-correlation-id": "corr-health-1" },
+        }),
+      )
+      try Effect.try(() => {
+        assert.strictEqual(health.status, 200)
+        assert.strictEqual(health.correlationId, "corr-health-1")
+        assert.strictEqual(health.body.status, "ok")
+        assert.deepStrictEqual(health.body.providers, {
+          checkbook: true,
+          plaid: true,
+          instacart: true,
+          uberHealth: true,
+        })
+      })
+
+      emulators.checkbookPlaid.requests.clear()
+      const missingAuth = try tryPromise(() =>
+        httpJson(`${adapter.url}/v3/check/digital`, {
+          method: "POST",
+          headers: { "content-type": "application/json", "x-grace-correlation-id": "corr-deny-1" },
+          body: JSON.stringify({ recipient: "Oak Electric", amountCents: 4500, deliveryMode: "DigitalCheck" }),
+        }),
+      )
+      const crossProviderAuth = try tryPromise(() =>
+        httpJson(`${adapter.url}/v3/check/digital`, {
+          method: "POST",
+          headers: {
+            authorization: `Bearer ${INTERNAL_KEYS.plaid}`,
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({ recipient: "Oak Electric", amountCents: 4500, deliveryMode: "DigitalCheck" }),
+        }),
+      )
+      const portalUnsupported = try tryPromise(() =>
+        httpJson(`${adapter.url}/v3/payment/portal`, {
+          method: "POST",
+          headers: {
+            authorization: `Bearer ${INTERNAL_KEYS.checkbook}`,
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({ payeeRef: "Oak Electric", amountCents: 4500 }),
+        }),
+      )
+      const ordersUnsupported = try tryPromise(() =>
+        httpJson(`${adapter.url}/v1/orders`, {
+          method: "POST",
+          headers: {
+            authorization: `Bearer ${INTERNAL_KEYS.grocery}`,
+            "content-type": "application/json",
+          },
+          body: JSON.stringify({ title: "Groceries" }),
+        }),
+      )
+
+      try Effect.try(() => {
+        assert.strictEqual(missingAuth.status, 401)
+        assert.strictEqual(missingAuth.correlationId, "corr-deny-1")
+        assert.strictEqual(missingAuth.body.retryable, false)
+        assert.strictEqual(crossProviderAuth.status, 401)
+        assert.strictEqual(emulators.checkbookPlaid.requests.list().length, 0)
+        assert.strictEqual(portalUnsupported.status, 501)
+        assert.strictEqual(portalUnsupported.body.error, "not_supported")
+        assert.strictEqual(ordersUnsupported.status, 501)
+        assert.strictEqual(ordersUnsupported.body.error, "not_supported")
+      })
+    },
+  )
+
+  it.live("translates Checkbook checks with idempotent replay, conflict detection, lookup, query, and void", () =>
+    effect {
+      const headers = {
+        authorization: `Bearer ${INTERNAL_KEYS.checkbook}`,
+        "content-type": "application/json",
+        "x-grace-correlation-id": "corr-cb-1",
+      }
+      const payload = {
+        recipient: "billing@oak-electric.example",
+        amountCents: 8425,
+        deliveryMode: "DigitalCheck",
+        payee: { name: "Oak Electric", email: "billing@oak-electric.example" },
+      }
+      const postCheck = async (body: Readonly<Record<string, unknown>>, idemKey: string) =>
+        httpJson(`${adapter.url}/v3/check/digital`, {
+          method: "POST",
+          headers: { ...headers, "Idempotency-Key": idemKey },
+          body: JSON.stringify(body),
+        })
+      emulators.checkbookPlaid.requests.clear()
+      const first = try tryPromise(() => postCheck(payload, "idem-cb-adapter-1"))
+      const replay = try tryPromise(() => postCheck(payload, "idem-cb-adapter-1"))
+      const conflict = try tryPromise(() => postCheck({ ...payload, amountCents: 9999 }, "idem-cb-adapter-1"))
+      const paymentRef = String(first.body.paymentRef)
+      const vendorPosts = emulators.checkbookPlaid.requests.list({ path: "/v3/check/digital", method: "POST" })
+
+      const detail = try tryPromise(() =>
+        httpJson(`${adapter.url}/v3/payments/${encodeURIComponent(paymentRef)}`, { headers }),
+      )
+      const byKey = try tryPromise(() =>
+        httpJson(`${adapter.url}/v3/payments?idempotencyKey=idem-cb-adapter-1`, { headers }),
+      )
+      const physical = try tryPromise(() =>
+        httpJson(`${adapter.url}/v3/check/physical`, {
+          method: "POST",
+          headers: { ...headers, "Idempotency-Key": "idem-cb-phys-1" },
+          body: JSON.stringify({
+            recipient: "City Water Dept",
+            amountCents: 5100,
+            deliveryMode: "PhysicalMailedCheck",
+          }),
+        }),
+      )
+      const voided = try tryPromise(() =>
+        httpJson(`${adapter.url}/v3/payments/${encodeURIComponent(paymentRef)}/void`, {
+          method: "POST",
+          headers,
+        }),
+      )
+      const voidAgain = try tryPromise(() =>
+        httpJson(`${adapter.url}/v3/payments/${encodeURIComponent(paymentRef)}/void`, {
+          method: "POST",
+          headers,
+        }),
+      )
+
+      try Effect.try(() => {
+        assert.strictEqual(first.status, 200)
+        assert.strictEqual(first.body.status, "in_process")
+        assert.strictEqual(replay.status, 200)
+        assert.strictEqual(replay.body.paymentRef, paymentRef)
+        assert.strictEqual(vendorPosts.length, 1)
+        assert.strictEqual(conflict.status, 409)
+        assert.strictEqual(conflict.body.retryable, false)
+        assert.strictEqual(detail.status, 200)
+        assert.strictEqual(detail.body.amountCents, 8425)
+        const payments = byKey.body.payments as readonly Readonly<Record<string, unknown>>[]
+        assert.strictEqual(byKey.status, 200)
+        assert.strictEqual(payments.length, 1)
+        assert.strictEqual(payments[0]?.paymentRef, paymentRef)
+        assert.strictEqual(physical.status, 200)
+        assert.strictEqual(physical.body.status, "mailed")
+        assert.strictEqual(voided.status, 200)
+        assert.strictEqual(voided.body.status, "voided")
+        assert.strictEqual(voidAgain.status, 409)
+        assert.strictEqual(voidAgain.body.retryable, false)
+      })
+    },
+  )
+
+  it.live("translates Plaid link token, AES-GCM sealed item exchange, and cursor-paginated transactions sync", () =>
+    effect {
+      const headers = {
+        authorization: `Bearer ${INTERNAL_KEYS.plaid}`,
+        "content-type": "application/json",
+        "x-grace-correlation-id": "corr-plaid-1",
+      }
+      const linkRes = try tryPromise(() =>
+        httpJson(`${adapter.url}/v1/link/token`, {
+          method: "POST",
+          headers,
+          body: JSON.stringify({ householdRef: "hh-pilot-1" }),
+        }),
+      )
+      const exchRes = try tryPromise(() =>
+        httpJson(`${adapter.url}/v1/item/exchange`, {
+          method: "POST",
+          headers,
+          body: JSON.stringify({ publicToken: "public-sandbox-good-1" }),
+        }),
+      )
+      const itemRef = String(exchRes.body.itemRef)
+      const syncPage1 = try tryPromise(() =>
+        httpJson(`${adapter.url}/v1/transactions/sync`, {
+          method: "POST",
+          headers,
+          body: JSON.stringify({ itemRef }),
+        }),
+      )
+      const syncPage2 = try tryPromise(() =>
+        httpJson(`${adapter.url}/v1/transactions/sync`, {
+          method: "POST",
+          headers,
+          body: JSON.stringify({ itemRef, cursor: String(syncPage1.body.nextCursor) }),
+        }),
+      )
+      const tampered = try tryPromise(() =>
+        httpJson(`${adapter.url}/v1/transactions/sync`, {
+          method: "POST",
+          headers,
+          body: JSON.stringify({ itemRef: `${itemRef}tampered` }),
+        }),
+      )
+      const badPublicToken = try tryPromise(() =>
+        httpJson(`${adapter.url}/v1/item/exchange`, {
+          method: "POST",
+          headers,
+          body: JSON.stringify({ publicToken: "public-invalid-token" }),
+        }),
+      )
+
+      try Effect.try(() => {
+        assert.strictEqual(linkRes.status, 200)
+        assert.isTrue(String(linkRes.body.linkToken).startsWith("link-sandbox-"))
+        assert.strictEqual(exchRes.status, 200)
+        assert.isTrue(itemRef.startsWith("plaid_ref_v1."))
+        assert.isFalse(itemRef.includes("access-sandbox-"))
+        assert.strictEqual(syncPage1.status, 200)
+        assert.strictEqual(syncPage1.body.hasMore, true)
+        assert.strictEqual((syncPage1.body.added as readonly unknown[]).length, 2)
+        assert.strictEqual(syncPage2.status, 200)
+        assert.strictEqual(syncPage2.body.hasMore, false)
+        assert.strictEqual((syncPage2.body.modified as readonly unknown[]).length, 1)
+        assert.deepStrictEqual(syncPage2.body.removed, ["plaid-tx-removed-0"])
+        assert.strictEqual(tampered.status, 400)
+        assert.strictEqual(tampered.body.retryable, false)
+        assert.strictEqual(badPublicToken.status, 400)
+        assert.strictEqual(badPublicToken.body.retryable, false)
+      })
+    },
+  )
+
+  it.live("translates Instacart shopping-list link creation with idempotent replay", () =>
+    effect {
+      const headers = {
+        authorization: `Bearer ${INTERNAL_KEYS.grocery}`,
+        "content-type": "application/json",
+        "Idempotency-Key": "idem-ic-1",
+      }
+      const payload = {
+        title: "Weekly Pantry",
+        items: [
+          { name: "Whole Milk", quantity: 1, unit: "gallon" },
+          { name: "Bananas", quantity: 6, unit: "each" },
+        ],
+        linkbackUrl: "https://app-staging.graceforseniors.com/groceries",
+      }
+      const first = try tryPromise(() =>
+        httpJson(`${adapter.url}/v1/shopping-list-links`, {
+          method: "POST",
+          headers,
+          body: JSON.stringify(payload),
+        }),
+      )
+      const second = try tryPromise(() =>
+        httpJson(`${adapter.url}/v1/shopping-list-links`, {
+          method: "POST",
+          headers,
+          body: JSON.stringify(payload),
+        }),
+      )
+      try Effect.try(() => {
+        assert.strictEqual(first.status, 200)
+        assert.isTrue(String(first.body.url).startsWith("https://www.instacart.com/"))
+        assert.strictEqual(second.status, 200)
+        assert.strictEqual(second.body.linkRef, first.body.linkRef)
+        assert.strictEqual(second.body.url, first.body.url)
+      })
+    },
+  )
+
+  it.live("translates Uber Health OAuth token caching, quotes, trips, lookup, idempotency query, and cancel", () =>
+    effect {
+      const headers = {
+        authorization: `Bearer ${INTERNAL_KEYS.uberHealth}`,
+        "content-type": "application/json",
+      }
+      emulators.uberHealth.requests.clear()
+      const quote = try tryPromise(() =>
+        httpJson(`${adapter.url}/v1/quotes`, {
+          method: "POST",
+          headers,
+          body: JSON.stringify({
+            pickup: { latitude: 39.9612, longitude: -82.9988, address: "742 Evergreen Terrace" },
+            dropoff: { latitude: 39.985, longitude: -83.005, address: "500 Medical Plaza" },
+            mobility: "Standard",
+          }),
+        }),
+      )
+      const tripPayload = {
+        quoteRef: String(quote.body.quoteRef),
+        pickup: { latitude: 39.9612, longitude: -82.9988, address: "742 Evergreen Terrace" },
+        dropoff: { latitude: 39.985, longitude: -83.005, address: "500 Medical Plaza" },
+        pickupTimeMin: 15,
+        mobilityClass: "Standard",
+        driverNote: "Front porch entrance",
+        rider: { firstName: "Eleanor", phone: "+15550192834" },
+      }
+      const postTrip = async (idemKey: string) =>
+        httpJson(`${adapter.url}/v1/trips`, {
+          method: "POST",
+          headers: { ...headers, "Idempotency-Key": idemKey },
+          body: JSON.stringify(tripPayload),
+        })
+      const created = try tryPromise(() => postTrip("idem-uber-adapter-1"))
+      const replayed = try tryPromise(() => postTrip("idem-uber-adapter-1"))
+      const tripRef = String(created.body.tripRef)
+      const polled = try tryPromise(() =>
+        httpJson(`${adapter.url}/v1/trips/${encodeURIComponent(tripRef)}`, { headers }),
+      )
+      const byKey = try tryPromise(() =>
+        httpJson(`${adapter.url}/v1/trips?idempotencyKey=idem-uber-adapter-1`, { headers }),
+      )
+      const cancelled = try tryPromise(() =>
+        httpJson(`${adapter.url}/v1/trips/${encodeURIComponent(tripRef)}/cancel`, {
+          method: "POST",
+          headers,
+        }),
+      )
+      const oauthCalls = emulators.uberHealth.requests.list({ path: "/oauth/v2/token", method: "POST" })
+
+      try Effect.try(() => {
+        assert.strictEqual(quote.status, 200)
+        assert.isTrue(Number(quote.body.fareCents) > 0)
+        assert.strictEqual(created.status, 200)
+        assert.strictEqual(created.body.status, "processing")
+        assert.strictEqual(replayed.status, 200)
+        assert.strictEqual(replayed.body.tripRef, tripRef)
+        assert.strictEqual(oauthCalls.length, 1)
+        assert.strictEqual(polled.status, 200)
+        assert.strictEqual(polled.body.tripRef, tripRef)
+        assert.isDefined(polled.body.driver)
+        assert.strictEqual((byKey.body.trips as readonly unknown[]).length, 1)
+        assert.strictEqual(cancelled.status, 200)
+        assert.strictEqual(cancelled.body.status, "cancelled")
+      })
+    },
+  )
+
+  it.live("classifies vendor 4xx as definite rejection and 5xx or timeout as uncertain", () =>
+    effect {
+      const cbHeaders = {
+        authorization: `Bearer ${INTERNAL_KEYS.checkbook}`,
+        "content-type": "application/json",
+      }
+      const uberHeaders = {
+        authorization: `Bearer ${INTERNAL_KEYS.uberHealth}`,
+        "content-type": "application/json",
+      }
+      const missing = try tryPromise(() =>
+        httpJson(`${adapter.url}/v3/payments/cb-does-not-exist`, { headers: cbHeaders }),
+      )
+      emulators.checkbookPlaid.faults.arm({ path: "/v3/check/*", status: 503, remaining: 1 })
+      const serverErr = try tryPromise(() =>
+        httpJson(`${adapter.url}/v3/payments/cb-any`, { headers: cbHeaders }),
+      )
+      emulators.uberHealth.faults.arm({
+        method: "POST",
+        path: "/v1/health/trips/estimates",
+        delayMs: 500,
+        remaining: 1,
+      })
+      const timedOut = try tryPromise(() =>
+        httpJson(`${adapter.url}/v1/quotes`, {
+          method: "POST",
+          headers: uberHeaders,
+          body: JSON.stringify({
+            pickup: { latitude: 39.96, longitude: -82.99, address: "742 Evergreen Terrace" },
+            dropoff: { latitude: 39.98, longitude: -83.01, address: "500 Medical Plaza" },
+            mobility: "Standard",
+          }),
+        }),
+      )
+      emulators.checkbookPlaid.faults.clear()
+      emulators.uberHealth.faults.clear()
+
+      try Effect.try(() => {
+        assert.strictEqual(missing.status, 404)
+        assert.strictEqual(missing.body.retryable, false)
+        assert.strictEqual(serverErr.status, 502)
+        assert.strictEqual(serverErr.body.retryable, true)
+        assert.strictEqual(serverErr.body.uncertain, true)
+        assert.strictEqual(timedOut.status, 504)
+        assert.strictEqual(timedOut.body.error, "upstream_timeout")
+        assert.strictEqual(timedOut.body.retryable, true)
+        assert.strictEqual(timedOut.body.uncertain, true)
+      })
+    },
+  )
+
+  it.live("verifies Checkbook and Uber Health webhook signatures, rejects invalid/stale deliveries, retries 5xx forwarding with same eventId, and redacts logs/evidence", () =>
+    effect {
+      enclaveReceiver.clear()
+      const triggerWebhook = async (origin: string, payload: Readonly<Record<string, unknown>>) =>
+        httpJson(`${origin}/__control/send-webhook`, {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify(payload),
+        })
+      const badCb = try tryPromise(() =>
+        triggerWebhook(emulators.checkbookPlaid.origin, {
+          targetUrl: `${adapter.url}/webhooks/checkbook`,
+          checkId: "cb-dchk-1",
+          status: "PAID",
+          signatureOverride: `nonce=${String(Math.floor(Date.now() / 1000))},signature=${"0".repeat(64)}`,
+        }),
+      )
+      const staleCb = try tryPromise(() =>
+        triggerWebhook(emulators.checkbookPlaid.origin, {
+          targetUrl: `${adapter.url}/webhooks/checkbook`,
+          checkId: "cb-dchk-1",
+          status: "PAID",
+          nonce: "1600000000",
+        }),
+      )
+      const badUber = try tryPromise(() =>
+        triggerWebhook(emulators.uberHealth.origin, {
+          targetUrl: `${adapter.url}/webhooks/uber-health`,
+          requestId: "uber-req-1",
+          status: "accepted",
+          signatureOverride: "f".repeat(64),
+        }),
+      )
+      const staleUber = try tryPromise(() =>
+        triggerWebhook(emulators.uberHealth.origin, {
+          targetUrl: `${adapter.url}/webhooks/uber-health`,
+          requestId: "uber-req-1",
+          status: "accepted",
+          eventTime: 1600000000,
+        }),
+      )
+
+      try Effect.try(() => {
+        assert.strictEqual(badCb.body.status, 401)
+        assert.strictEqual(staleCb.body.status, 401)
+        assert.strictEqual(badUber.body.status, 401)
+        assert.strictEqual(staleUber.body.status, 401)
+        assert.strictEqual(enclaveReceiver.received.length, 0)
+      })
+
+      enclaveReceiver.failNextWith503(1)
+      const goodCb = try tryPromise(() =>
+        triggerWebhook(emulators.checkbookPlaid.origin, {
+          targetUrl: `${adapter.url}/webhooks/checkbook`,
+          checkId: "cb-dchk-1",
+          status: "PAID",
+        }),
+      )
+      const goodUber = try tryPromise(() =>
+        triggerWebhook(emulators.uberHealth.origin, {
+          targetUrl: `${adapter.url}/webhooks/uber-health`,
+          requestId: "uber-req-1",
+          status: "rider_canceled",
+          eventId: "uber-evt-cancel-1",
+        }),
+      )
+
+      try Effect.try(() => {
+        assert.strictEqual(goodCb.body.status, 200)
+        assert.strictEqual(goodUber.body.status, 200)
+        assert.strictEqual(enclaveReceiver.received.length, 3)
+
+        const cbAttempt1 = enclaveReceiver.received[0]
+        const cbAttempt2 = enclaveReceiver.received[1]
+        const uberDelivery = enclaveReceiver.received[2]
+
+        assert.isDefined(cbAttempt1)
+        assert.isDefined(cbAttempt2)
+        assert.isDefined(uberDelivery)
+        assert.strictEqual(cbAttempt1?.signatureValid, true)
+        assert.strictEqual(cbAttempt2?.signatureValid, true)
+        assert.strictEqual(uberDelivery?.signatureValid, true)
+        assert.strictEqual(cbAttempt1?.path, "/api/product/enclave/concierge/provider-events")
+        assert.strictEqual(cbAttempt1?.parsed.eventId, cbAttempt2?.parsed.eventId)
+        assert.strictEqual(cbAttempt1?.parsed.provider, "Checkbook")
+        assert.strictEqual(cbAttempt1?.parsed.status, "paid")
+        assert.isFalse(cbAttempt1?.rawBody.includes("@") ?? true)
+        assert.strictEqual(uberDelivery?.parsed.provider, "UberHealth")
+        assert.strictEqual(uberDelivery?.parsed.eventId, "uber-evt-cancel-1")
+        assert.strictEqual(uberDelivery?.parsed.status, "cancelled")
+
+        const serializedLogs = JSON.stringify(auditLogs)
+        for (const sensitive of [
+          "+15550192834",
+          "Eleanor",
+          "billing@oak-electric.example",
+          "742 Evergreen Terrace",
+          "access-sandbox-",
+          VENDOR_SECRETS.plaidSecret,
+          VENDOR_SECRETS.plaidTokenKey,
+          VENDOR_SECRETS.checkbookSecret,
+          VENDOR_SECRETS.checkbookWebhookSecret,
+          VENDOR_SECRETS.instacartApiKey,
+          VENDOR_SECRETS.uberClientSecret,
+          VENDOR_SECRETS.enclaveSystemSecret,
+        ]) {
+          assert.isFalse(serializedLogs.includes(sensitive), `Audit logs must redact ${sensitive}`)
+        }
+      })
+    },
+  )
+})

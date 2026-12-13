@@ -7,11 +7,56 @@ module node {
     type SecretPlaidApiKey,
   } from "../../gen/concierge__billPayGuardrails.ts"
   import {
+    type FetchedBillPaymentStatus,
+    type FetchedPlaidItemExchange,
+    type FetchedPlaidLinkToken,
+    type FetchedPlaidTransactionsSync,
     buildProviderUrl,
+    parseBillPaymentListResponse,
     parseBillPaymentRef,
+    parseBillPaymentStatusResponse,
     parseJsonResponse,
+    parsePlaidItemExchangeResponse,
+    parsePlaidLinkTokenResponse,
     parsePlaidRollingAverage,
+    parsePlaidTransactionsSyncResponse,
   } from "../providerHttp.ts"
+
+  async function requestAdapter(
+    apiUrl: string,
+    path: string,
+    method: "GET" | "POST",
+    bearerToken: string,
+    timeoutMs: number,
+    options?: {
+      readonly payload?: Readonly<Record<string, unknown>>
+      readonly idempotencyKey?: string
+      readonly correlationId?: string
+      readonly allowNotFound?: boolean
+      readonly fetchImpl?: typeof fetch
+    },
+  ): Promise<unknown> {
+    const url = buildProviderUrl(apiUrl, path)
+    const doFetch = options?.fetchImpl ?? globalThis.fetch
+    const headers: Record<string, string> = {
+      authorization: `Bearer ${bearerToken}`,
+      ...(options?.payload !== undefined ? { "content-type": "application/json" } : {}),
+      ...(options?.idempotencyKey !== undefined && options.idempotencyKey !== ""
+        ? { "Idempotency-Key": options.idempotencyKey }
+        : {}),
+      ...(options?.correlationId !== undefined && options.correlationId !== ""
+        ? { "X-Grace-Correlation-Id": options.correlationId }
+        : {}),
+    }
+    const response = await doFetch(url, {
+      method,
+      headers,
+      ...(options?.payload === undefined ? {} : { body: JSON.stringify(options.payload) }),
+      redirect: "error",
+      signal: AbortSignal.timeout(timeoutMs),
+    })
+    return parseJsonResponse(response, options?.allowNotFound ?? false)
+  }
 
   /** @throws {never} */
   export async function sendCheckbookPayment(
@@ -22,21 +67,85 @@ module node {
     idempotencyKey: string,
     timeoutMs: number,
     fetchImpl?: typeof fetch,
+    correlationId?: string,
   ): Promise<string> {
-    const url = buildProviderUrl(apiUrl, endpointPath)
-    const doFetch = fetchImpl ?? globalThis.fetch
-    const response = await doFetch(url, {
-      method: "POST",
-      headers: {
-        authorization: `Bearer ${declassifyToCheckbookHeader(apiKey)}`,
-        "content-type": "application/json",
-        "Idempotency-Key": idempotencyKey,
-      },
-      body: JSON.stringify(payload),
-      redirect: "error",
-      signal: AbortSignal.timeout(timeoutMs),
+    const raw = await requestAdapter(apiUrl, endpointPath, "POST", declassifyToCheckbookHeader(apiKey), timeoutMs, {
+      payload,
+      idempotencyKey,
+      ...(correlationId === undefined ? {} : { correlationId }),
+      ...(fetchImpl === undefined ? {} : { fetchImpl }),
     })
-    return parseBillPaymentRef(await parseJsonResponse(response))
+    return parseBillPaymentRef(raw)
+  }
+
+  /** @throws {never} */
+  export async function lookupCheckbookPayment(
+    apiUrl: string,
+    apiKey: SecretCheckbookApiKey,
+    paymentRef: string,
+    timeoutMs: number,
+    fetchImpl?: typeof fetch,
+    correlationId?: string,
+  ): Promise<FetchedBillPaymentStatus | undefined> {
+    const raw = await requestAdapter(
+      apiUrl,
+      `/v3/payments/${encodeURIComponent(paymentRef)}`,
+      "GET",
+      declassifyToCheckbookHeader(apiKey),
+      timeoutMs,
+      {
+        allowNotFound: true,
+        ...(correlationId === undefined ? {} : { correlationId }),
+        ...(fetchImpl === undefined ? {} : { fetchImpl }),
+      },
+    )
+    return parseBillPaymentStatusResponse(raw)
+  }
+
+  /** @throws {never} */
+  export async function lookupCheckbookPaymentsByKey(
+    apiUrl: string,
+    apiKey: SecretCheckbookApiKey,
+    idempotencyKey: string,
+    timeoutMs: number,
+    fetchImpl?: typeof fetch,
+    correlationId?: string,
+  ): Promise<readonly FetchedBillPaymentStatus[]> {
+    const raw = await requestAdapter(
+      apiUrl,
+      `/v3/payments?idempotencyKey=${encodeURIComponent(idempotencyKey)}`,
+      "GET",
+      declassifyToCheckbookHeader(apiKey),
+      timeoutMs,
+      {
+        ...(correlationId === undefined ? {} : { correlationId }),
+        ...(fetchImpl === undefined ? {} : { fetchImpl }),
+      },
+    )
+    return parseBillPaymentListResponse(raw)
+  }
+
+  /** @throws {never} */
+  export async function voidCheckbookPayment(
+    apiUrl: string,
+    apiKey: SecretCheckbookApiKey,
+    paymentRef: string,
+    timeoutMs: number,
+    fetchImpl?: typeof fetch,
+    correlationId?: string,
+  ): Promise<unknown> {
+    return requestAdapter(
+      apiUrl,
+      `/v3/payments/${encodeURIComponent(paymentRef)}/void`,
+      "POST",
+      declassifyToCheckbookHeader(apiKey),
+      timeoutMs,
+      {
+        payload: {},
+        ...(correlationId === undefined ? {} : { correlationId }),
+        ...(fetchImpl === undefined ? {} : { fetchImpl }),
+      },
+    )
   }
 
   /** @throws {never} */
@@ -46,21 +155,76 @@ module node {
     householdOpaqueId: string,
     timeoutMs: number,
     fetchImpl?: typeof fetch,
+    correlationId?: string,
   ): Promise<number> {
-    const url = buildProviderUrl(apiUrl, "/v1/rolling-average")
-    const doFetch = fetchImpl ?? globalThis.fetch
-    const response = await doFetch(url, {
-      method: "POST",
-      headers: {
-        authorization: `Bearer ${declassifyToPlaidHeader(apiKey)}`,
-        "content-type": "application/json",
-      },
-      body: JSON.stringify({ householdId: householdOpaqueId }),
-      redirect: "error",
-      signal: AbortSignal.timeout(timeoutMs),
+    const raw = await requestAdapter(apiUrl, "/v1/rolling-average", "POST", declassifyToPlaidHeader(apiKey), timeoutMs, {
+      payload: { householdId: householdOpaqueId },
+      ...(correlationId === undefined ? {} : { correlationId }),
+      ...(fetchImpl === undefined ? {} : { fetchImpl }),
     })
-    return parsePlaidRollingAverage(await parseJsonResponse(response))
+    return parsePlaidRollingAverage(raw)
+  }
+
+  /** @throws {never} */
+  export async function createPlaidLinkTokenRequest(
+    apiUrl: string,
+    apiKey: SecretPlaidApiKey,
+    householdRef: string,
+    timeoutMs: number,
+    fetchImpl?: typeof fetch,
+    correlationId?: string,
+  ): Promise<FetchedPlaidLinkToken> {
+    const raw = await requestAdapter(apiUrl, "/v1/link/token", "POST", declassifyToPlaidHeader(apiKey), timeoutMs, {
+      payload: { householdRef },
+      ...(correlationId === undefined ? {} : { correlationId }),
+      ...(fetchImpl === undefined ? {} : { fetchImpl }),
+    })
+    return parsePlaidLinkTokenResponse(raw)
+  }
+
+  /** @throws {never} */
+  export async function exchangePlaidPublicTokenRequest(
+    apiUrl: string,
+    apiKey: SecretPlaidApiKey,
+    publicToken: string,
+    timeoutMs: number,
+    fetchImpl?: typeof fetch,
+    correlationId?: string,
+  ): Promise<FetchedPlaidItemExchange> {
+    const raw = await requestAdapter(apiUrl, "/v1/item/exchange", "POST", declassifyToPlaidHeader(apiKey), timeoutMs, {
+      payload: { publicToken },
+      ...(correlationId === undefined ? {} : { correlationId }),
+      ...(fetchImpl === undefined ? {} : { fetchImpl }),
+    })
+    return parsePlaidItemExchangeResponse(raw)
+  }
+
+  /** @throws {never} */
+  export async function syncPlaidTransactionsRequest(
+    apiUrl: string,
+    apiKey: SecretPlaidApiKey,
+    itemRef: string,
+    cursor: string | undefined,
+    timeoutMs: number,
+    fetchImpl?: typeof fetch,
+    correlationId?: string,
+  ): Promise<FetchedPlaidTransactionsSync> {
+    const raw = await requestAdapter(apiUrl, "/v1/transactions/sync", "POST", declassifyToPlaidHeader(apiKey), timeoutMs, {
+      payload: { itemRef, ...(cursor === undefined ? {} : { cursor }) },
+      ...(correlationId === undefined ? {} : { correlationId }),
+      ...(fetchImpl === undefined ? {} : { fetchImpl }),
+    })
+    return parsePlaidTransactionsSyncResponse(raw)
   }
 }
 
-export { queryPlaidRollingAverage, sendCheckbookPayment } from node
+export {
+  createPlaidLinkTokenRequest,
+  exchangePlaidPublicTokenRequest,
+  lookupCheckbookPayment,
+  lookupCheckbookPaymentsByKey,
+  queryPlaidRollingAverage,
+  sendCheckbookPayment,
+  syncPlaidTransactionsRequest,
+  voidCheckbookPayment,
+} from node

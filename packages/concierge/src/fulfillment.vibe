@@ -1,0 +1,138 @@
+// spec/concierge/fulfillment.md, "Story: Dispatch an approved provider write exactly once"; spec/concierge/fulfillment.md, "Story: Settle uncertain and confirmed outcomes only from observed provider evidence"
+import type { Sender } from "../gen/_machine.ts"
+import {
+  type Event as ProviderOperationEvent,
+  type FulfillmentActor,
+  Machine,
+  type ObservedStatus,
+  type OperationPhase,
+  type ProviderOperation,
+  Rejected as ProviderOperationRejected,
+  decodeState as decodeProviderOperationState,
+  initial as providerOperationInitial,
+  isOpenPhase,
+  isTerminalPhase,
+  machine,
+  needsEvidence,
+  phaseForStatus,
+  statusRankOf,
+} from "../gen/concierge__fulfillment.effect.vibe"
+import { deterministicIdempotencyKey } from "./providerHttp.ts"
+
+export {
+  ProviderOperationRejected,
+  decodeProviderOperationState,
+  isOpenPhase,
+  isTerminalPhase,
+  needsEvidence,
+  phaseForStatus,
+  providerOperationInitial,
+  statusRankOf,
+}
+export type {
+  FulfillmentActor,
+  ObservedStatus,
+  OperationPhase,
+  ProviderOperation,
+}
+
+export type OperationAnchorInput = {
+  readonly householdId: string
+  readonly vertical: "rides" | "grocery" | "bill-pay" | "home-services"
+  readonly action: string
+  readonly subjectId: string
+  readonly approvalRevision: number
+  readonly amountCents: number
+  readonly quoteRef: string
+}
+
+export function deriveOperationAnchor(input: OperationAnchorInput): {
+  readonly operationId: string
+  readonly anchorHash: string
+  readonly idempotencyKey: string
+} {
+  const parts: readonly (string | number)[] = [
+    input.householdId,
+    input.vertical,
+    input.action,
+    input.subjectId,
+    input.approvalRevision,
+    input.amountCents,
+    input.quoteRef,
+  ]
+  const idempotencyKey = deterministicIdempotencyKey(`op-${input.vertical}`, parts)
+  const anchorHash = deterministicIdempotencyKey("anchor", parts)
+  const operationId = idempotencyKey.replace(/^grace-/, "")
+  return { operationId, anchorHash, idempotencyKey }
+}
+
+const PROVIDER_STATUS_MAP: Readonly<Record<string, ObservedStatus>> = {
+  accepted: "SawAccepted",
+  processing: "SawAccepted",
+  dispatched: "SawAccepted",
+  in_process: "SawAccepted",
+  arriving: "SawConfirmed",
+  in_progress: "SawConfirmed",
+  mailed: "SawConfirmed",
+  confirmed: "SawConfirmed",
+  paid: "SawCompleted",
+  completed: "SawCompleted",
+  delivered: "SawCompleted",
+  failed: "SawFailed",
+  returned: "SawFailed",
+  no_drivers_available: "SawFailed",
+  voided: "SawCancelled",
+  cancelled: "SawCancelled",
+  canceled: "SawCancelled",
+}
+
+export function mapProviderStatusToObserved(rawStatus: string): ObservedStatus | undefined {
+  return PROVIDER_STATUS_MAP[rawStatus.trim().toLowerCase()]
+}
+
+export service ProviderOperationService {
+  static readonly key = "@repo/concierge/ProviderOperationService"
+  state(): ProviderOperation!!
+  admit(revision: number, amountCents: number, key: string, by: Sender<FulfillmentActor>): ProviderOperation!ProviderOperationRejected
+  beginDispatch(by: Sender<FulfillmentActor>): ProviderOperation!ProviderOperationRejected
+  recordProviderAck(ref: string, by: Sender<FulfillmentActor>): ProviderOperation!ProviderOperationRejected
+  recordDefiniteRejection(by: Sender<FulfillmentActor>): ProviderOperation!ProviderOperationRejected
+  recordDispatchTimeout(by: Sender<FulfillmentActor>): ProviderOperation!ProviderOperationRejected
+  reconcileNotFound(by: Sender<FulfillmentActor>): ProviderOperation!ProviderOperationRejected
+  observeProviderStatus(status: ObservedStatus, ref: string, evidenceRef: string, by: Sender<FulfillmentActor>): ProviderOperation!ProviderOperationRejected
+  resolveManually(confirmed: boolean, ref: string, evidenceRef: string, by: Sender<FulfillmentActor>): ProviderOperation!ProviderOperationRejected
+}
+
+export const providerOperationFromMachine = Layer.effect(
+  ProviderOperationService,
+  effect {
+    const opMachine = try Machine
+    const gate = try Semaphore.make(1)
+
+    effect function sendStep(event: ProviderOperationEvent, by: Sender<FulfillmentActor>) {
+      return try gate.withPermits(1)(effect {
+        return try opMachine.send<ProviderOperationEvent>(event, by)
+      })
+    }
+
+    return {
+      effect state() {
+        return try opMachine.get()
+      },
+      admit: (revision, amountCents, key, by) =>
+        sendStep({ type: "admitOperation", revision, amountCents, key: key.trim() }, by),
+      beginDispatch: (by) => sendStep({ type: "beginDispatch" }, by),
+      recordProviderAck: (ref, by) => sendStep({ type: "recordProviderAck", ref: ref.trim() }, by),
+      recordDefiniteRejection: (by) => sendStep({ type: "recordDefiniteRejection" }, by),
+      recordDispatchTimeout: (by) => sendStep({ type: "recordDispatchTimeout" }, by),
+      reconcileNotFound: (by) => sendStep({ type: "reconcileNotFound" }, by),
+      observeProviderStatus: (status, ref, evidenceRef, by) =>
+        sendStep({ type: "observeProviderStatus", status, ref: ref.trim(), evidenceRef: evidenceRef.trim() }, by),
+      resolveManually: (confirmed, ref, evidenceRef, by) =>
+        sendStep({ type: "resolveManually", confirmed, ref: ref.trim(), evidenceRef: evidenceRef.trim() }, by),
+    }
+  },
+)
+
+export const providerOperationLive = (start: ProviderOperation = providerOperationInitial) =>
+  Layer.provide(providerOperationFromMachine, machine(start))

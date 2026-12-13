@@ -8,6 +8,12 @@ import {
   type Event as BillPayEvent,
 } from "../gen/concierge__billPayGuardrails.effect.vibe"
 import {
+  Machine as FulfillmentMachine,
+  decodeEvent as decodeFulfillmentEvent,
+  machine as fulfillmentMachine,
+  type FulfillmentActor,
+} from "../gen/concierge__fulfillment.effect.vibe"
+import {
   Machine as GroceryMachine,
   decodeEvent as decodeGroceryEvent,
   machine as groceryMachine,
@@ -209,4 +215,15 @@ export effect function receiveHumanDeskDriver(raw: unknown, actor: DeskActor) {
       ? [try recordHumanDeskReceipt("human-desk-ticket-close", proven)]
       : []
   return { state: proven, receipts }
+}
+
+export const fulfillmentDriverLayer = fulfillmentMachine()
+export effect function readFulfillmentDriver() {
+  return try (try FulfillmentMachine).get()
+}
+export effect function receiveFulfillmentDriver(raw: unknown, actor: FulfillmentActor) {
+  const m = try FulfillmentMachine
+  const event = try decodeFulfillmentEvent(raw)
+  const proven = try m.receive(event, sentBy(actor))
+  return { state: proven, receipts: [] as readonly [] }
 }

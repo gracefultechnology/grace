@@ -3298,6 +3298,8 @@ describe("develop-next Phase 2 external service and Grace Cloud Enclave emulator
     expect(services.has("apns")).toBe(true);
     expect(services.has("fcm")).toBe(true);
     expect(services.has("cerebras")).toBe(true);
+    expect(services.has("instacart")).toBe(true);
+    expect(services.has("uber")).toBe(true);
     for (const entry of manifest.entries) {
       if (entry.capturesDir !== undefined) {
         expect(entry.capturesDir).not.toContain("/tmp/");
@@ -3309,5 +3311,89 @@ describe("develop-next Phase 2 external service and Grace Cloud Enclave emulator
         expect(entry.capturesDir).toBeDefined();
       }
     }
+  });
+
+  test("Grace adapter contract endpoints on checkbook-plaid, grocery, and uber-health emulators support quotes, links, Plaid sync, and idempotency queries", async () => {
+    const auth = { authorization: "Bearer emu-test-key", "content-type": "application/json" };
+
+    const linkTok = (await (
+      await fetch(`${emulators.checkbookPlaid.origin}/v1/link/token`, {
+        method: "POST",
+        headers: auth,
+        body: JSON.stringify({ householdRef: "hh-emu-1" }),
+      })
+    ).json()) as { readonly linkToken: string; readonly expiration: string };
+    expect(linkTok.linkToken).toContain("hh-emu-1");
+
+    const exchanged = (await (
+      await fetch(`${emulators.checkbookPlaid.origin}/v1/item/exchange`, {
+        method: "POST",
+        headers: auth,
+        body: JSON.stringify({ publicToken: "public-sandbox-test" }),
+      })
+    ).json()) as { readonly itemRef: string };
+    expect(exchanged.itemRef).toMatch(/^plaid-item-/);
+
+    const synced = (await (
+      await fetch(`${emulators.checkbookPlaid.origin}/v1/transactions/sync`, {
+        method: "POST",
+        headers: auth,
+        body: JSON.stringify({ itemRef: exchanged.itemRef }),
+      })
+    ).json()) as { readonly added: readonly unknown[]; readonly nextCursor: string; readonly hasMore: boolean };
+    expect(synced.added.length).toBeGreaterThan(0);
+    expect(synced.hasMore).toBe(true);
+
+    const checkCreated = (await (
+      await fetch(`${emulators.checkbookPlaid.origin}/v3/check/digital`, {
+        method: "POST",
+        headers: { ...auth, "Idempotency-Key": "idem-emu-query-1" },
+        body: JSON.stringify({ recipient: "Oak Electric", amountCents: 4400, deliveryMode: "DigitalCheck" }),
+      })
+    ).json()) as { readonly paymentRef: string };
+    const checkQueried = (await (
+      await fetch(`${emulators.checkbookPlaid.origin}/v3/payments?idempotencyKey=idem-emu-query-1`, { headers: auth })
+    ).json()) as { readonly payments: readonly { readonly paymentRef: string }[] };
+    expect(checkQueried.payments.map((p) => p.paymentRef)).toEqual([checkCreated.paymentRef]);
+
+    const shopLink = (await (
+      await fetch(`${emulators.grocery.origin}/v1/shopping-list-links`, {
+        method: "POST",
+        headers: { ...auth, "Idempotency-Key": "idem-emu-link-1" },
+        body: JSON.stringify({ title: "Pantry", items: [{ name: "Milk", quantity: 1, unit: "gallon" }] }),
+      })
+    ).json()) as { readonly linkRef: string; readonly url: string };
+    expect(shopLink.url).toContain("instacart.com");
+
+    const quote = (await (
+      await fetch(`${emulators.uberHealth.origin}/v1/quotes`, {
+        method: "POST",
+        headers: auth,
+        body: JSON.stringify({
+          pickup: { latitude: 39.96, longitude: -82.99, address: "100 Main St" },
+          dropoff: { latitude: 39.98, longitude: -83.01, address: "200 Oak Ave" },
+          mobility: "Standard",
+        }),
+      })
+    ).json()) as { readonly quoteRef: string; readonly fareCents: number };
+    expect(quote.quoteRef).toContain("quote");
+    expect(quote.fareCents).toBeGreaterThan(0);
+
+    const trip = (await (
+      await fetch(`${emulators.uberHealth.origin}/v1/trips`, {
+        method: "POST",
+        headers: { ...auth, "Idempotency-Key": "idem-emu-trip-query-1" },
+        body: JSON.stringify({
+          quoteRef: quote.quoteRef,
+          pickupTimeMin: 15,
+          mobilityClass: "Standard",
+          driverNote: "Front porch",
+        }),
+      })
+    ).json()) as { readonly tripRef: string };
+    const queriedTrips = (await (
+      await fetch(`${emulators.uberHealth.origin}/v1/trips?idempotencyKey=idem-emu-trip-query-1`, { headers: auth })
+    ).json()) as { readonly trips: readonly { readonly tripRef: string }[] };
+    expect(queriedTrips.trips.map((t) => t.tripRef)).toEqual([trip.tripRef]);
   });
 });

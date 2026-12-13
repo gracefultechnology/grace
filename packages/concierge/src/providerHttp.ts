@@ -107,6 +107,72 @@ export type FetchedPlaceCandidate = {
   readonly ratingTenths: number
 }
 
+export type FetchedPlaceDetails = {
+  readonly vendorId: string
+  readonly displayName: string
+  readonly formattedAddress: string
+  readonly nationalPhoneNumber: string
+  readonly websiteUri: string
+  readonly ratingTenths: number
+}
+
+export type FetchedRideQuote = {
+  readonly quoteRef: string
+  readonly fareCents: number
+  readonly fareMaxCents: number
+  readonly pickupEtaMin: number
+  readonly expiresAt: number
+}
+
+export type FetchedRideStatus = {
+  readonly tripRef: string
+  readonly status: string
+  readonly etaMin?: number
+  readonly fareCents?: number
+  readonly driver?: {
+    readonly firstName: string
+    readonly carModel: string
+    readonly plate: string
+  }
+}
+
+export type FetchedShoppingListLink = {
+  readonly linkRef: string
+  readonly url: string
+  readonly expiresAt?: string
+}
+
+export type FetchedBillPaymentStatus = {
+  readonly paymentRef: string
+  readonly status: string
+  readonly amountCents?: number
+}
+
+export type FetchedPlaidLinkToken = {
+  readonly linkToken: string
+  readonly expiration: string
+}
+
+export type FetchedPlaidItemExchange = {
+  readonly itemRef: string
+}
+
+export type FetchedPlaidTransaction = {
+  readonly transactionRef: string
+  readonly amountCents: number
+  readonly date: string
+  readonly merchantName?: string
+  readonly pending: boolean
+}
+
+export type FetchedPlaidTransactionsSync = {
+  readonly added: readonly FetchedPlaidTransaction[]
+  readonly modified: readonly FetchedPlaidTransaction[]
+  readonly removed: readonly string[]
+  readonly nextCursor: string
+  readonly hasMore: boolean
+}
+
 const RxNormPropertiesSchema = Schema.Struct({
   properties: Schema.optionalKey(
     Schema.Struct({
@@ -207,6 +273,41 @@ export function buildProviderUrl(baseUrl: string, path: string): URL {
   return target
 }
 
+export class ProviderHttpError extends Error {
+  readonly httpStatus: number | undefined
+  readonly uncertain: boolean
+
+  constructor(message: string, options: { readonly httpStatus?: number; readonly uncertain: boolean }) {
+    super(message)
+    this.name = "ProviderHttpError"
+    this.httpStatus = options.httpStatus
+    this.uncertain = options.uncertain
+  }
+}
+
+const SENSITIVE_FIELD_PATTERN =
+  /phone|email|address|street|pan|card|account|routing|ssn|token|secret|password|authorization|api.?key|cookie|credential/i
+
+/** @throws {never} */
+export function redactSensitiveFields(value: unknown, depth = 0): unknown {
+  if (depth > 6 || value === null || value === undefined) return value
+  if (typeof value === "string") {
+    return value.length > 240 ? `${value.slice(0, 240)}...` : value
+  }
+  if (typeof value === "number" || typeof value === "boolean") return value
+  if (Array.isArray(value)) {
+    return value.slice(0, 50).map((item) => redactSensitiveFields(item, depth + 1))
+  }
+  if (typeof value === "object") {
+    const out: Record<string, unknown> = {}
+    for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+      out[k] = SENSITIVE_FIELD_PATTERN.test(k) ? "[REDACTED]" : redactSensitiveFields(v, depth + 1)
+    }
+    return out
+  }
+  return "[REDACTED]"
+}
+
 /** @throws {Error} */
 export async function parseJsonResponse(response: Response, allowNotFound = false): Promise<unknown> {
   if (response.status === 404 && allowNotFound) {
@@ -215,12 +316,19 @@ export async function parseJsonResponse(response: Response, allowNotFound = fals
   }
   if (!response.ok) {
     await response.body?.cancel().catch(() => undefined)
-    throw new Error(`Upstream provider returned HTTP ${String(response.status)}`)
+    const uncertain = response.status === 408 || response.status === 429 || response.status >= 500
+    throw new ProviderHttpError(`Upstream provider returned HTTP ${String(response.status)}`, {
+      httpStatus: response.status,
+      uncertain,
+    })
   }
   try {
     return await response.json()
   } catch {
-    throw new Error("Upstream provider returned invalid JSON")
+    throw new ProviderHttpError("Upstream provider returned invalid JSON", {
+      httpStatus: response.status,
+      uncertain: true,
+    })
   }
 }
 
@@ -345,4 +453,248 @@ export function parseGooglePlacesCandidates(raw: unknown, query: string): readon
       ? Math.round(place.rating * 10)
       : 0,
   }))
+}
+
+export const GOOGLE_PLACE_DETAILS_FIELD_MASK = "id,displayName,formattedAddress,nationalPhoneNumber,websiteUri,rating"
+
+const GooglePlaceDetailsResponseSchema = Schema.Struct({
+  id: NonBlankText,
+  displayName: Schema.optionalKey(Schema.Struct({ text: Schema.optionalKey(Schema.String) })),
+  formattedAddress: Schema.optionalKey(Schema.String),
+  nationalPhoneNumber: Schema.optionalKey(Schema.String),
+  websiteUri: Schema.optionalKey(Schema.String),
+  rating: Schema.optionalKey(Schema.Number),
+})
+
+const RideQuoteResponseSchema = Schema.Struct({
+  quoteRef: NonBlankText,
+  fareCents: Schema.Number,
+  fareMaxCents: Schema.Number,
+  pickupEtaMin: Schema.Number,
+  expiresAt: Schema.Union([Schema.Number, NonBlankText]),
+})
+
+const RideDriverSchema = Schema.Struct({
+  firstName: Schema.String,
+  carModel: Schema.String,
+  plate: Schema.String,
+})
+
+const RideStatusResponseSchema = Schema.Struct({
+  trip_id: Schema.optionalKey(SafePathSegmentId),
+  tripRef: Schema.optionalKey(SafePathSegmentId),
+  id: Schema.optionalKey(SafePathSegmentId),
+  status: NonBlankText,
+  etaMin: Schema.optionalKey(Schema.Number),
+  fareCents: Schema.optionalKey(Schema.Number),
+  driver: Schema.optionalKey(RideDriverSchema),
+})
+
+const RideListResponseSchema = Schema.Struct({
+  trips: Schema.Array(RideStatusResponseSchema),
+})
+
+const ShoppingListLinkResponseSchema = Schema.Struct({
+  linkRef: NonBlankText,
+  url: NonBlankText,
+  expiresAt: Schema.optionalKey(Schema.String),
+})
+
+const BillPaymentStatusResponseSchema = Schema.Struct({
+  id: Schema.optionalKey(NonBlankText),
+  paymentRef: Schema.optionalKey(NonBlankText),
+  check_id: Schema.optionalKey(NonBlankText),
+  status: NonBlankText,
+  amountCents: Schema.optionalKey(Schema.Number),
+})
+
+const BillPaymentListResponseSchema = Schema.Struct({
+  payments: Schema.Array(BillPaymentStatusResponseSchema),
+})
+
+const PlaidLinkTokenResponseSchema = Schema.Struct({
+  linkToken: NonBlankText,
+  expiration: NonBlankText,
+})
+
+const PlaidItemExchangeResponseSchema = Schema.Struct({
+  itemRef: NonBlankText,
+})
+
+const PlaidTransactionSchema = Schema.Struct({
+  transactionRef: NonBlankText,
+  amountCents: Schema.Number,
+  date: NonBlankText,
+  merchantName: Schema.optionalKey(Schema.String),
+  pending: Schema.Boolean,
+})
+
+const PlaidTransactionsSyncResponseSchema = Schema.Struct({
+  added: Schema.Array(PlaidTransactionSchema),
+  modified: Schema.Array(PlaidTransactionSchema),
+  removed: Schema.Array(NonBlankText),
+  nextCursor: Schema.String,
+  hasMore: Schema.Boolean,
+})
+
+const decodeGooglePlaceDetails = Schema.decodeUnknownOption(GooglePlaceDetailsResponseSchema)
+const decodeRideQuote = Schema.decodeUnknownOption(RideQuoteResponseSchema)
+const decodeRideStatus = Schema.decodeUnknownOption(RideStatusResponseSchema)
+const decodeRideList = Schema.decodeUnknownOption(RideListResponseSchema)
+const decodeShoppingListLink = Schema.decodeUnknownOption(ShoppingListLinkResponseSchema)
+const decodeBillPaymentStatus = Schema.decodeUnknownOption(BillPaymentStatusResponseSchema)
+const decodeBillPaymentList = Schema.decodeUnknownOption(BillPaymentListResponseSchema)
+const decodePlaidLinkToken = Schema.decodeUnknownOption(PlaidLinkTokenResponseSchema)
+const decodePlaidItemExchange = Schema.decodeUnknownOption(PlaidItemExchangeResponseSchema)
+const decodePlaidTransactionsSync = Schema.decodeUnknownOption(PlaidTransactionsSyncResponseSchema)
+
+function toRideStatus(row: typeof RideStatusResponseSchema.Type): FetchedRideStatus {
+  const tripRef = row.tripRef ?? row.trip_id ?? row.id
+  if (tripRef === undefined) {
+    throw new Error("Ride status response missing trip identifier")
+  }
+  return {
+    tripRef,
+    status: row.status,
+    ...(row.etaMin === undefined ? {} : { etaMin: Math.round(row.etaMin) }),
+    ...(row.fareCents === undefined ? {} : { fareCents: Math.round(row.fareCents) }),
+    ...(row.driver === undefined ? {} : { driver: row.driver }),
+  }
+}
+
+function toBillPaymentStatus(row: typeof BillPaymentStatusResponseSchema.Type): FetchedBillPaymentStatus {
+  const paymentRef = row.paymentRef ?? row.check_id ?? row.id
+  if (paymentRef === undefined) {
+    throw new Error("Bill payment status response missing payment identifier")
+  }
+  return {
+    paymentRef,
+    status: row.status,
+    ...(row.amountCents === undefined ? {} : { amountCents: Math.round(row.amountCents) }),
+  }
+}
+
+/** @throws {Error} */
+export function parseGooglePlaceDetailsResponse(raw: unknown): FetchedPlaceDetails {
+  const decoded = decodeGooglePlaceDetails(raw)
+  if (Option.isNone(decoded)) {
+    throw new Error("Google Place Details response failed schema validation")
+  }
+  const value = decoded.value
+  return {
+    vendorId: value.id,
+    displayName: value.displayName?.text?.trim() || value.id,
+    formattedAddress: value.formattedAddress?.trim() ?? "",
+    nationalPhoneNumber: value.nationalPhoneNumber?.trim() ?? "",
+    websiteUri: value.websiteUri?.trim() ?? "",
+    ratingTenths: value.rating !== undefined && Number.isFinite(value.rating) ? Math.round(value.rating * 10) : 0,
+  }
+}
+
+/** @throws {Error} */
+export function parseRideQuoteResponse(raw: unknown): FetchedRideQuote {
+  const decoded = decodeRideQuote(raw)
+  if (Option.isNone(decoded)) {
+    throw new Error("Ride quote response failed schema validation")
+  }
+  const value = decoded.value
+  if (value.fareCents < 0 || value.fareMaxCents < value.fareCents || value.pickupEtaMin < 0) {
+    throw new Error("Ride quote response contained invalid fare or ETA")
+  }
+  const parsedExpiresAt =
+    typeof value.expiresAt === "number"
+      ? Math.round(value.expiresAt)
+      : (() => {
+          const parsedMs = Date.parse(value.expiresAt)
+          return Number.isFinite(parsedMs) ? Math.max(1, Math.floor(parsedMs / 60_000)) : 1800
+        })()
+  return {
+    quoteRef: value.quoteRef,
+    fareCents: Math.round(value.fareCents),
+    fareMaxCents: Math.round(value.fareMaxCents),
+    pickupEtaMin: Math.round(value.pickupEtaMin),
+    expiresAt: parsedExpiresAt,
+  }
+}
+
+/** @throws {Error} */
+export function parseRideStatusResponse(raw: unknown): FetchedRideStatus | undefined {
+  if (raw === undefined) return undefined
+  const decoded = decodeRideStatus(raw)
+  if (Option.isNone(decoded)) {
+    throw new Error("Ride status response failed schema validation")
+  }
+  return toRideStatus(decoded.value)
+}
+
+/** @throws {Error} */
+export function parseRideListResponse(raw: unknown): readonly FetchedRideStatus[] {
+  const decoded = decodeRideList(raw)
+  if (Option.isNone(decoded)) {
+    throw new Error("Ride list response failed schema validation")
+  }
+  return decoded.value.trips.map(toRideStatus)
+}
+
+/** @throws {Error} */
+export function parseShoppingListLinkResponse(raw: unknown): FetchedShoppingListLink {
+  const decoded = decodeShoppingListLink(raw)
+  if (Option.isNone(decoded)) {
+    throw new Error("Shopping list link response failed schema validation")
+  }
+  const parsedUrl = parseHttpsUrl(decoded.value.url)
+  if (parsedUrl === undefined) {
+    throw new Error("Shopping list link URL must be HTTPS")
+  }
+  return {
+    linkRef: decoded.value.linkRef,
+    url: parsedUrl.href,
+    ...(decoded.value.expiresAt === undefined ? {} : { expiresAt: decoded.value.expiresAt }),
+  }
+}
+
+/** @throws {Error} */
+export function parseBillPaymentStatusResponse(raw: unknown): FetchedBillPaymentStatus | undefined {
+  if (raw === undefined) return undefined
+  const decoded = decodeBillPaymentStatus(raw)
+  if (Option.isNone(decoded)) {
+    throw new Error("Bill payment status response failed schema validation")
+  }
+  return toBillPaymentStatus(decoded.value)
+}
+
+/** @throws {Error} */
+export function parseBillPaymentListResponse(raw: unknown): readonly FetchedBillPaymentStatus[] {
+  const decoded = decodeBillPaymentList(raw)
+  if (Option.isNone(decoded)) {
+    throw new Error("Bill payment list response failed schema validation")
+  }
+  return decoded.value.payments.map(toBillPaymentStatus)
+}
+
+/** @throws {Error} */
+export function parsePlaidLinkTokenResponse(raw: unknown): FetchedPlaidLinkToken {
+  const decoded = decodePlaidLinkToken(raw)
+  if (Option.isNone(decoded)) {
+    throw new Error("Plaid link token response failed schema validation")
+  }
+  return decoded.value
+}
+
+/** @throws {Error} */
+export function parsePlaidItemExchangeResponse(raw: unknown): FetchedPlaidItemExchange {
+  const decoded = decodePlaidItemExchange(raw)
+  if (Option.isNone(decoded)) {
+    throw new Error("Plaid item exchange response failed schema validation")
+  }
+  return decoded.value
+}
+
+/** @throws {Error} */
+export function parsePlaidTransactionsSyncResponse(raw: unknown): FetchedPlaidTransactionsSync {
+  const decoded = decodePlaidTransactionsSync(raw)
+  if (Option.isNone(decoded)) {
+    throw new Error("Plaid transactions sync response failed schema validation")
+  }
+  return decoded.value
 }
