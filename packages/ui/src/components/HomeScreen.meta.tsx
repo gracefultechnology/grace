@@ -61,6 +61,18 @@ const servicesCard = {
 };
 
 const home: HomeScreenProps = {
+  reflowPages: [
+    { index: 0, left: { tag: "CalendarSlot" }, hasRight: true, right: { tag: "EmailInternetSlot" } },
+    { index: 1, left: { tag: "VideoCallingSlot" }, hasRight: true, right: { tag: "RemindersSlot" } },
+    { index: 2, left: { tag: "PhotosSlot" }, hasRight: true, right: { tag: "ShortcutClusterSlot", clusterIndex: 0, items: [
+      { id: "youtube", title: "YouTube", url: "https://www.youtube.com/" }, { id: "spotify", title: "Spotify", url: "https://open.spotify.com/" },
+      { id: "instacart", title: "Instacart", url: "https://www.instacart.com/" }, { id: "uber", title: "Uber", url: "https://m.uber.com/" },
+    ] } },
+    { index: 3, left: { tag: "ShortcutClusterSlot", clusterIndex: 1, items: [
+      { id: "facebook", title: "Facebook", url: "https://www.facebook.com/" }, { id: "wikipedia", title: "Wikipedia", url: "https://www.wikipedia.org/" },
+    ] }, hasRight: true, right: { tag: "DocumentsSlot" } },
+    { index: 4, left: { tag: "PasswordsSlot" }, hasRight: false },
+  ],
   greeting: "Good evening",
   name: "Margaret",
   line: "Here’s your day",

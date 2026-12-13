@@ -8,13 +8,13 @@ import {
 import { unansweredNotice } from "@repo/platform";
 import { Effect, Exit } from "effect";
 import { Fragment, memo, type ReactNode, useCallback, useMemo, useRef, useState } from "react";
-import type { Outcome as CommitmentOutcome } from "../gen/app__commitment.ts";
+import { mayPointAtSubmit, type Outcome as CommitmentOutcome } from "../gen/app__commitment.ts";
 import { showsOutage } from "../gen/app__conversation.ts";
 import type { Pace } from "../gen/app__preferences.ts";
 import type { Connectivity } from "../gen/app__shell.ts";
 import { networkStepEvent, networkStepWords } from "./noInternet.ts";
 import type { Setup } from "../gen/app__setup.ts";
-import { canConfirmCommitment, currentGuidedNameCorrection, enabled, guidanceVisible, guidedDetails, hasNext, localPasswordCommands, mayGuideReadLink, needsRecoveredPublicTab, nextOutcome, priorGuidedMail, resumeAvailable, type Event as WorkspaceEvent, type GuidedStep, type Workspace } from "../gen/app__workspace.ts";
+import { canConfirmCommitment, canObserveCommitmentTap, currentGuidedNameCorrection, enabled, guidanceVisible, guidedDetails, hasNext, localPasswordCommands, mayGuideReadLink, needsRecoveredPublicTab, nextOutcome, priorGuidedMail, resumeAvailable, type Event as WorkspaceEvent, type GuidedStep, type Workspace } from "../gen/app__workspace.ts";
 import type { Interaction } from "../gen/app__interaction.ts";
 import { ReplyControls, replyControlIsVisible } from "./replyControls.vibe";
 import { CalendarNews } from "./calendar.vibe";
@@ -213,6 +213,7 @@ type ComposerProps = {
   heard: string | undefined;
 };
 
+// spec/app/assistant.md, "Story: Keep voice and typing available in either Grace window"
 function GraceComposer({
   conversationDraft, generation, typing, expanded, localCommands, reasoningAvailable, needsInternet, turn, voice,
   canTalk, needsMicPermission, talk, interact, editDraft, current, requestGuide, say, heard,
@@ -249,7 +250,7 @@ function GraceComposer({
 
 const walkthroughReviewLabels: TaskReviewLabels = {
   heading: "Review {who}",
-  note: "Nothing is submitted until you approve.",
+  note: "You submit this yourself on the website.",
   stale: "These details changed",
 };
 
@@ -385,6 +386,8 @@ function compactCardHeight(workspace: Workspace, hasPlan: boolean, resolvedSuper
   return undefined;
 }
 
+// spec/app/commitment.md, "Story: Hear the website's review and tap its button myself"
+// spec/app/workspace.md, "Story: Tap the website's button myself, and keep what may have happened"; spec/app/workspace.md, "Story: Leave and return without hidden work"
 function CommitmentSection({ workspace, compact, onApprove, onDecline, onObserveTap, onCheckOutcome, onRetrySave }: CommitmentSectionProps) {
   const { commitment, device, browser, assistant } = workspace;
   if (commitment.stage === "Empty" || commitment.stage === "Draft" || commitment.stage === "Reviewed") return null;
@@ -398,6 +401,9 @@ function CommitmentSection({ workspace, compact, onApprove, onDecline, onObserve
       attempt: commitment.attempt,
     };
     const approvable = canConfirmCommitment(workspace, tokens, false, "Person");
+    const confirmed = mayPointAtSubmit(commitment);
+    const action = commitment.proposal.tag === "WalkthroughTerms" ? commitment.proposal.walkthrough.summary
+      : commitment.proposal.tag === "BookTerms" ? "Book appointment" : "Submit payment";
     const labels = commitment.key.kind === "BillPay"
       ? billReviewLabels
       : commitment.key.kind === "AppointmentBooking"
@@ -406,6 +412,7 @@ function CommitmentSection({ workspace, compact, onApprove, onDecline, onObserve
     return (
       <>
         <TaskReviewCard
+          data-story={'spec/app/commitment.md, "Story: Hear the website\'s review and tap its button myself"'} data-quint="review"
           who={host}
           rows={reviewRowsFor(commitment.proposal)}
           stale={!commitment.fresh}
@@ -413,11 +420,11 @@ function CommitmentSection({ workspace, compact, onApprove, onDecline, onObserve
           className={compact ? "gap-3 py-4" : undefined}
         />
         <AnswerChips>
-          <AnswerChip disabled={!approvable} onClick={onApprove}>Yes, that's right</AnswerChip>
-          {commitment.stage === "Guarded" && !commitment.dispatched && (
-            <AnswerChip onClick={onObserveTap}>I already tapped submit</AnswerChip>
+          {!confirmed && <AnswerChip data-story={'spec/app/workspace.md, "Story: Tap the website\'s button myself, and keep what may have happened"'} data-quint="confirmCommitment" disabled={!approvable} onClick={onApprove}>Yes, that's right</AnswerChip>}
+          {canObserveCommitmentTap(workspace, tokens, "Host") && (
+            <AnswerChip data-story={'spec/app/workspace.md, "Story: Tap the website\'s button myself, and keep what may have happened"'} data-quint="observeCommitmentTap" aria-label={confirmed ? "I already tapped " + action : undefined} onClick={onObserveTap}>{confirmed ? "I tapped it on the website" : "I already tapped submit"}</AnswerChip>
           )}
-          <AnswerChip onClick={onDecline}>Cancel</AnswerChip>
+          <AnswerChip data-story='spec/app/workspace.md, "Story: Leave and return without hidden work"' data-quint="abandonTask" onClick={onDecline}>Cancel</AnswerChip>
         </AnswerChips>
       </>
     );
@@ -440,7 +447,7 @@ function CommitmentSection({ workspace, compact, onApprove, onDecline, onObserve
     <OutcomeCheckCard
       site={host}
       labels={labels}
-      title={resolved ? "Submission recorded" : undefined}
+      title={resolved ? (commitment.result === "NotSubmitted" ? "Not submitted" : "Website result") : undefined}
       message={commitment.saveError
         ? "The website recorded the result, but saving it locally didn’t work."
         : commitment.evidence || undefined}
@@ -666,6 +673,7 @@ function GracePanel({ top, open, onClosed, onHeightChange }: { top: number; open
   const needsMicPermission = canTalk && !needsInternet && !device.microphoneAllowed;
   const answerEvent = (text: string): Interaction => ({ tag: "ChooseAnswer", token: conversation.generation, text });
   const answers = conversation.answers.filter((text) => can({ type: "interact", input: answerEvent(text) }));
+  // spec/app/interaction.md, "Story: Use the same conversation through every input and window control"
   const interact = (input: Interaction) => { if (can({ type: "interact", input })) void send({ type: "interact", input }); };
   const editDraft = (text: string): Promise<unknown> => {
     const event: WorkspaceEvent = { type: "interact", input: { tag: "EditDraft", text } };

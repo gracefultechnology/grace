@@ -1,11 +1,13 @@
 // spec/companion/notifications.md, "Story: Get a push only when something needs me, and never her private details"; spec/companion/notifications.md, "Story: Tell Susan when a reminder isn't answered"; spec/companion/notifications.md, "Story: Pair VoIP wakes with Margaret's incoming call"
 import {
   alertsSetQuietHours,
+  canAdvanceServerClock,
   canAlertPushArrived,
   canEndIncomingCall,
   canFetchUnlockedDetail,
   canFireReminderWatch,
   canReminderAnswered,
+  canReportTabletContact,
   canSendVoipCallPush,
   canSetDeviceUnlocked,
   canSetMissedReminders,
@@ -28,8 +30,14 @@ import {
 } from "../actors.auth.vibe"
 import {
   NOT_CONNECTED,
+  formatDateIso,
+  parseClockMinute,
+  reminderForDay,
+  reminderOnDay,
+  type CompanionReminder,
   type CompanionNotificationPrefs,
   type CompanionUiMetaState,
+  type HouseholdSession,
 } from "../companionTypes.ts"
 import { recordNotificationsReceipt } from "../receipts.vibe"
 import type { CompanionNativeBridge } from "../nativePlugins.ts"
@@ -41,6 +49,112 @@ import type { ReactiveStore } from "./reactiveStore.ts"
 export service NotificationPrefsStore {
   static readonly key = "@repo/companion/NotificationPrefsStore"
   readonly store: ReactiveStore<CompanionNotificationPrefs>
+}
+
+schema ReminderWatchState {
+  readonly occurrenceId: string
+  readonly dueMin: number
+  readonly answered: boolean
+  readonly fired: boolean
+}
+
+export effect function receiveNotifications(
+  session: HouseholdSession,
+  notifications: NotificationsMachine.Shape,
+  prefs: ReactiveStore<CompanionNotificationPrefs>,
+  data: Readonly<Record<string, unknown>>,
+) {
+  const by = companionUserSender(session)
+  if (by === undefined) return
+  const { quiet, quietFrom, quietTo, missedRemindersOn, rideUpdatesOn } = data
+  if (typeof quietFrom === "string" && typeof quietTo === "string") {
+    try sync(() => prefs.update((prev) => ({ ...prev, quietFrom, quietTo })))
+  }
+  if (typeof quiet === "boolean" && canSetQuietHours(try notifications.get(), quiet, by)) {
+    try notifications.send({ type: "setQuietHours", quiet }, by)
+  }
+  if (typeof missedRemindersOn === "boolean" && canSetMissedReminders(try notifications.get(), missedRemindersOn, by)) {
+    try notifications.send({ type: "setMissedReminders", on: missedRemindersOn }, by)
+  }
+  if (typeof rideUpdatesOn === "boolean" && canSetRideUpdates(try notifications.get(), rideUpdatesOn, by)) {
+    try notifications.send({ type: "setRideUpdates", on: rideUpdatesOn }, by)
+  }
+  const notifier = verifiedRelayNotifySender({ source: "EnclaveNotifier", verifiedByEnclave: true })
+  const reporter = verifiedRelayNotifySender({ source: "TabletReporter", verifiedByEnclave: true })
+  if (!notifier || !reporter || !Array.isArray(data.watches)) return
+  for (const raw of data.watches) {
+    const decoded = Schema.decodeUnknownOption(ReminderWatchState)(raw)
+    if (Option.isNone(decoded)) continue
+    const { occurrenceId, dueMin, answered, fired } = decoded.value
+    if (!Number.isSafeInteger(dueMin)) continue
+    if (!fired && canWatchReminder(try notifications.get(), occurrenceId, dueMin, notifier)) {
+      try notifications.send({ type: "watchReminder", occurrenceId, dueMin }, notifier)
+    }
+    if (answered && canReminderAnswered(try notifications.get(), occurrenceId, reporter)) {
+      try notifications.send({ type: "reminderAnswered", occurrenceId }, reporter)
+    }
+  }
+}
+
+export effect function receivePlanWatches(
+  notifications: NotificationsMachine.Shape,
+  enclave: EnclaveClient.Shape,
+  plans: readonly CompanionReminder[],
+  serverNowMs: number,
+  reminderRevision: number,
+  stored: Readonly<Record<string, unknown>>,
+) {
+  const notifier = verifiedRelayNotifySender({ source: "EnclaveNotifier", verifiedByEnclave: true })
+  const reporter = verifiedRelayNotifySender({ source: "TabletReporter", verifiedByEnclave: true })
+  const clock = verifiedRelayNotifySender({ source: "ServerClock", verifiedByEnclave: true })
+  if (!notifier || !reporter || !clock) return
+  const toMin = Math.floor(serverNowMs / 60_000)
+  if (canAdvanceServerClock(try notifications.get(), toMin, clock)) {
+    try notifications.send({ type: "advanceServerClock", toMin }, clock)
+  }
+  if ((try notifications.get()).nowMin !== toMin) return
+  const fired = new Set<string>()
+  if (Array.isArray(stored.watches)) {
+    for (const raw of stored.watches) {
+      const decoded = Schema.decodeUnknownOption(ReminderWatchState)(raw)
+      if (Option.isSome(decoded) && decoded.value.fired) fired.add(decoded.value.occurrenceId)
+    }
+  }
+  const pending = new Set<string>()
+  const today = new Date(serverNowMs)
+  const previous = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1)
+  for (const day of [formatDateIso(previous), formatDateIso(today)]) {
+    for (const plan of plans) {
+      if (!plan.tellFamily || !reminderOnDay(plan, day)) continue
+      const item = reminderForDay(plan, day)
+      const minute = parseClockMinute(item.time)
+      if (minute === undefined || item.outcome === "Done" || item.outcome === "Skipped") continue
+      const due = new Date(`${day}T00:00:00`)
+      due.setMinutes(minute)
+      const dueMin = Math.floor(due.getTime() / 60_000)
+      if (!Number.isSafeInteger(dueMin) || dueMin < 0 || (day !== formatDateIso(today) && toMin - dueMin > 122)) continue
+      if ((item.outcome === "Reminded" || item.outcome === "Missed") && canReportTabletContact(try notifications.get(), dueMin, reporter)) {
+        try notifications.send({ type: "reportTabletContact", atMin: dueMin }, reporter)
+      }
+      const occurrenceId = `plan/${plan.id}/${dueMin}`
+      if (fired.has(occurrenceId)) continue
+      if (canWatchReminder(try notifications.get(), occurrenceId, dueMin, notifier)) {
+        try notifications.send({ type: "watchReminder", occurrenceId, dueMin }, notifier)
+      }
+      pending.add(occurrenceId)
+      if (item.outcome === "Snoozed" && Date.parse(item.snoozedUntilIso) > serverNowMs) continue
+      if (canFireReminderWatch(try notifications.get(), occurrenceId, clock)) {
+        try enclave.syncNotifications({ action: "fireReminderWatch", data: { occurrenceId, dueMin, reminderRevision } })
+        try notifications.send({ type: "fireReminderWatch", occurrenceId }, clock)
+      }
+    }
+  }
+  for (const watch of (try notifications.get()).watches) {
+    if (watch.occurrenceId.startsWith("plan/") && !watch.fired && !pending.has(watch.occurrenceId) &&
+        canReminderAnswered(try notifications.get(), watch.occurrenceId, reporter)) {
+      try notifications.send({ type: "reminderAnswered", occurrenceId: watch.occurrenceId }, reporter)
+    }
+  }
 }
 
 export function makeNotificationActions(
@@ -164,6 +278,7 @@ export function makeNotificationActions(
         canReminderAnswered(try notifications.get(), trimmed, by),
         "That reminder has already been answered.",
       )
+      try enclave.syncNotifications({ action: "reminderAnswered", data: { occurrenceId: trimmed } })
       try notifications.send({ type: "reminderAnswered", occurrenceId: trimmed }, by)
     },
     effect fireReminderWatch(occurrenceId: string) {
@@ -174,6 +289,7 @@ export function makeNotificationActions(
         canFireReminderWatch(try notifications.get(), trimmed, by),
         "That reminder watch isn't due yet.",
       )
+      try enclave.syncNotifications({ action: "fireReminderWatch", data: { occurrenceId: trimmed } })
       return try notifications.send({ type: "fireReminderWatch", occurrenceId: trimmed }, by)
     },
     effect sendVoipCallPush(eventId: string, callId: string) {

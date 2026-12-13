@@ -1580,6 +1580,13 @@ it('Return to owned Google mail and calendar (spec/app/setup.md, "Story: Read th
     await expect.element(homeCalendar.getByRole("button", { name: /Lunch/ })).toBeVisible();
     await expect.element(homeCalendar.getByRole("button", { name: /Afternoon walk/ })).toBeVisible();
     await expect.element(homeCalendarLauncher()).toHaveAccessibleName("Calendar Today");
+    await act(() => userEvent.click(homeCalendar.getByRole("button", { name: /Afternoon walk/ })));
+    await expect.element(page.getByRole("heading", { name: "Afternoon walk" })).toBeVisible();
+    await tap("Back to Calendar");
+    await tap("Today");
+    await expect.element(page.getByRole("button", { name: /Afternoon walk.*On this tablet/ })).toBeVisible();
+    await expect.element(page.getByRole("button", { name: /Lunch.*Google/ })).toBeVisible();
+    await tap("Close Calendar");
     expect(changed).toEqual(["update", "delete", "create", "update", "delete"]);
     expect(reminders).toEqual([60, 0]);
 
@@ -2945,7 +2952,11 @@ it("adds a site once across subdomains, edits and restores shortcuts, and opens 
     await first.render();
     await press("Internet");
     await visitExampleSite(native);
-    await press("Add to Home", "addShortcut", toolbarStory);
+    await expect.element(add).not.toBeInTheDocument();
+    await press("Reload");
+    await expect.poll(() => native.calls("reloadSurface")).toMatchObject([{ id: "tab-1" }]);
+    await native.report("tab-1", "https://example.org/", 100, { pageError: null, securityBlocked: false });
+    await press("Add to Home", "browserToolbarAction", toolbarStory);
     const dialog = page.getByRole("dialog", { name: "Add to Home" });
     const name = dialog.getByRole("textbox", { name: "Name" });
     await act(() => name.fill("My news"));
@@ -2956,7 +2967,8 @@ it("adds a site once across subdomains, edits and restores shortcuts, and opens 
     await expect.poll(() => localStorage.getItem(key)).toContain("My news");
     await expect.element(add).not.toBeInTheDocument();
     await native.started("tab-1", "https://www.example.org/news");
-    await native.report("tab-1", "https://www.example.org/news", 100);
+    await native.report("tab-1", "https://www.example.org/news", 100, { pageError: null, securityBlocked: false });
+    await expect.element(page.getByRole("textbox", { name: "Address" })).toHaveValue("https://www.example.org/news");
     await expect.element(add).not.toBeInTheDocument();
     expect(button("On Home").query()).toBeNull();
     await press("Home");

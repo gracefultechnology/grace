@@ -2,9 +2,15 @@
 import { Alert, AppWindow, Button, Dialog, DialogActions, DialogContent, DialogTitle, EmptyState, Input, PageHeading, PageText, Panel, SettingsSwitchRow, SignalBadge } from "@repo/ui";
 import { AlarmClock, Bell, Check, Pencil, Plus, Trash2 } from "lucide-react";
 import { type ComponentProps, useState } from "react";
+import { useMachine as useNotices } from "../gen/app__notices.react.ts";
+import { sentBy } from "./actors.auth.vibe";
 import { primaryHelperNameOf } from "./carePlatform.vibe";
 import {
   reminderCanSnooze,
+  reminderDate,
+  reminderDay,
+  reminderMinutes,
+  remindersOn,
   reminderOffersDone,
   reminderOffersNotToday,
   reminderRecurrenceLabel,
@@ -14,7 +20,7 @@ import {
   type TabletReminder,
 } from "./care/reminders.ts";
 import { WindowNotice } from "./Notices.tsx";
-import { useCarePlatform, useCarePlatformActions } from "./useApp.ts";
+import { useCarePlatform, useCarePlatformActions, useRuntime, useToday } from "./useApp.ts";
 
 type Covered = Pick<ComponentProps<"div">, "inert" | "aria-hidden">;
 
@@ -45,6 +51,10 @@ function ReminderForm({
   submitLabel: string;
   onSubmit: (input: NewReminderInput) => void;
 }) {
+  const today = useToday();
+  const { lastNotice } = useCarePlatform();
+  const [startDate, setStartDate] = useState(initial?.startDate ?? reminderDate(today));
+  const [notes, setNotes] = useState(initial?.notes ?? "");
   const [title, setTitle] = useState(initial?.title ?? "");
   const [timeLabel, setTimeLabel] = useState(initial?.timeLabel ?? "9:00 am");
   const [recurrence, setRecurrence] = useState<ReminderRecurrence>(initial?.recurrence ?? "Daily");
@@ -57,6 +67,7 @@ function ReminderForm({
 
   return (
     <Panel className="flex max-w-[760px] flex-col gap-5">
+      {lastNotice && <Alert variant="caution">{lastNotice}</Alert>}
       <div className="flex flex-col gap-2">
         <label htmlFor="reminder-title" className="text-body-lg font-bold text-foreground">What</label>
         <Input
@@ -68,8 +79,19 @@ function ReminderForm({
       </div>
 
       <div className="flex flex-col gap-2">
+        <label htmlFor="reminder-day" className="text-body-lg font-bold text-foreground">{recurrence === "Once" ? "Day" : "Starts"}</label>
+        <Input id="reminder-day" type="date" value={startDate} onChange={(event) => setStartDate(event.currentTarget.value)} />
+      </div>
+
+      <div className="flex flex-col gap-2">
         <label htmlFor="reminder-time" className="text-body-lg font-bold text-foreground">Time</label>
         <Input id="reminder-time" value={timeLabel} onChange={(event) => setTimeLabel(event.currentTarget.value)} />
+        {reminderMinutes(timeLabel) === undefined && <PageText>Enter a time like 8:30 am or 14:30.</PageText>}
+      </div>
+
+      <div className="flex flex-col gap-2">
+        <label htmlFor="reminder-notes" className="text-body-lg font-bold text-foreground">Notes</label>
+        <Input id="reminder-notes" value={notes} onChange={(event) => setNotes(event.currentTarget.value)} />
       </div>
 
       <div className="flex flex-col gap-2">
@@ -117,22 +139,25 @@ function ReminderForm({
         </div>
       ) : null}
 
-      <SettingsSwitchRow
+      {helperName !== "your family" && <SettingsSwitchRow
         title={`Tell ${helperName} if it’s not done`}
         subtitle={`${helperName} hears only if an hour passes with no answer.`}
         checked={tellFamily}
         onCheckedChange={setTellFamily}
-      />
+      />}
 
       <div className="flex flex-wrap gap-3 pt-2">
         <Button
           variant="prominent"
           size="pill"
-          disabled={title.trim() === "" || (recurrence === "OnDays" && days.length === 0)}
+          data-story='spec/app/calendar.md, "Story: Be reminded at the time and say I did it"' data-quint="validReminder"
+          disabled={title.trim() === "" || reminderMinutes(timeLabel) === undefined || reminderDay(startDate) === undefined || (recurrence === "OnDays" && days.length === 0)}
           onClick={() => {
             onSubmit({
               title: title.trim(),
-              timeLabel: timeLabel.trim() || "9:00 am",
+              timeLabel: timeLabel.trim(),
+              startDate,
+              notes: notes.trim(),
               recurrence,
               days: recurrence === "OnDays" ? days : [],
               tellFamily,
@@ -148,11 +173,13 @@ function ReminderForm({
 }
 
 function NewReminderView({
+  draft,
   cover,
   helperName,
   onBack,
   onClose,
 }: {
+  draft?: TabletReminder;
   cover: Covered;
   helperName: string;
   onBack: () => void;
@@ -163,15 +190,23 @@ function NewReminderView({
   return (
     <AppWindow {...cover} title="New reminder" backLabel="Reminders" closeLabel="Close Reminders" onBack={onBack} onClose={onClose}>
       <ReminderForm
+        initial={draft}
         helperName={helperName}
         submitLabel="Save reminder"
         onSubmit={(input) => {
-          void run((care) => care.addTabletReminder(input));
-          onBack();
+          void run((care) => draft ? care.answerTabletReminder(draft.id, input) : care.addTabletReminder(input)).then((result) => { if (!result.lastNotice) onBack(); });
         }}
       />
     </AppWindow>
   );
+}
+
+// spec/app/notices.md, "Grace speaks only when the person asks, or to say the reminder on its sheet"
+function ReminderVoice() {
+  const { state, send } = useNotices(useRuntime());
+  return <SettingsSwitchRow title="Say my reminders out loud" checked={state?.speakReminders ?? false}
+    data-story='spec/app/notices.md, "Story: A due reminder wakes the tablet into its sheet"' data-quint="setSpeakReminders"
+    onCheckedChange={(speak) => void send({ type: "setSpeakReminders", speak }, sentBy("Person"))} />;
 }
 
 function ReminderDetailView({
@@ -190,6 +225,9 @@ function ReminderDetailView({
   onDeleted: (deleted: TabletReminder) => void;
 }) {
   const { run } = useCarePlatformActions();
+  const { lastNotice } = useCarePlatform();
+  const today = useToday();
+  const current = remindersOn([reminder], today, today).length > 0;
   const [editing, setEditing] = useState(false);
   const [confirmDelete, setConfirmDelete] = useState(false);
 
@@ -201,8 +239,7 @@ function ReminderDetailView({
           helperName={helperName}
           submitLabel="Save changes"
           onSubmit={(input) => {
-            void run((care) => care.editTabletReminder(reminder.id, input));
-            setEditing(false);
+            void run((care) => care.editTabletReminder(reminder.id, input)).then((result) => { if (!result.lastNotice) setEditing(false); });
           }}
         />
       </AppWindow>
@@ -222,25 +259,27 @@ function ReminderDetailView({
               {reminderTabletStatus(reminder, helperName)}
             </SignalBadge>
           </div>
-          <PageText>{reminderRecurrenceLabel(reminder)}</PageText>
-          <PageText tone="secondary">Grace says it out loud</PageText>
+          {lastNotice && <Alert variant="caution">{lastNotice}</Alert>}
+          <PageText>{reminderRecurrenceLabel(reminder)}{reminder.startDate ? ` · ${reminder.startDate}` : ""}</PageText>
+          {reminder.notes && <PageText>{reminder.notes}</PageText>}
+          <ReminderVoice />
           {reminder.tellFamily ? <PageText tone="secondary">{helperName} hears if it’s not done</PageText> : null}
         </Panel>
 
         <div className="flex flex-wrap gap-3">
-          {reminderOffersDone(reminder) ? (
+          {current && reminderOffersDone(reminder) ? (
             <Button variant="prominent" size="pill" onClick={() => void run((care) => care.markReminderDone(reminder.id, "just now"))}>
               <Check size={22} aria-hidden />
               I did it
             </Button>
           ) : null}
-          {reminderCanSnooze(reminder) ? (
+          {current && reminderCanSnooze(reminder) ? (
             <Button variant="tinted" size="pill" onClick={() => void run((care) => care.snoozeReminderLater(reminder.id, "in 15 min"))}>
               <AlarmClock size={22} aria-hidden />
               Later
             </Button>
           ) : null}
-          {reminderOffersNotToday(reminder) ? (
+          {current && reminderOffersNotToday(reminder) ? (
             <Button variant="tinted" size="pill" onClick={() => void run((care) => care.skipReminderToday(reminder.id))}>
               Not today
             </Button>
@@ -272,9 +311,11 @@ function ReminderDetailView({
                 size="pill"
                 onClick={() => {
                   setConfirmDelete(false);
-                  void run((care) => care.deleteTabletReminder(reminder.id));
-                  onDeleted(reminder);
-                  onBack();
+                  void run((care) => care.deleteTabletReminder(reminder.id)).then((result) => {
+                    if (result.lastNotice) return;
+                    onDeleted(reminder);
+                    onBack();
+                  });
                 }}
               >
                 Delete reminder
@@ -294,13 +335,18 @@ export function Reminders({ onClose, ...cover }: Covered & { onClose: () => void
   const snapshot = useCarePlatform();
   const { run } = useCarePlatformActions();
   const helperName = primaryHelperNameOf(snapshot.circle);
+  const today = useToday();
+  const current = remindersOn(snapshot.reminders, today, today);
+  const others = snapshot.reminders.filter((r) => !current.some((item) => item.id === r.id));
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [adding, setAdding] = useState(false);
+  const [adding, setAdding] = useState<false | string>(false);
+  const draft = snapshot.reminderDraft;
   const [deletedReminder, setDeletedReminder] = useState<TabletReminder | null>(null);
 
-  if (adding) {
+  if (adding === "new" || (draft && adding === draft.id)) {
     return (
       <NewReminderView
+        draft={adding === "new" ? undefined : draft ?? undefined}
         cover={cover}
         helperName={helperName}
         onBack={() => setAdding(false)}
@@ -332,7 +378,7 @@ export function Reminders({ onClose, ...cover }: Covered & { onClose: () => void
         closeLabel="Close Reminders"
         onClose={onClose}
         actions={
-          <Button variant="prominent" size="compact" onClick={() => setAdding(true)}>
+          <Button variant="prominent" size="compact" onClick={() => setAdding("new")}>
             <Plus size={22} aria-hidden />
             Add
           </Button>
@@ -341,13 +387,28 @@ export function Reminders({ onClose, ...cover }: Covered & { onClose: () => void
         <div className="flex flex-col gap-6 pb-6">
           {snapshot.lastNotice ? <Alert variant="caution">{snapshot.lastNotice}</Alert> : null}
 
+          {draft && <Panel className="flex flex-col gap-3"
+            data-story={'spec/app/calendars.md, "Story: See today\'s reminders at a glance on Home"'} data-quint="reminderDraftRows">
+            <PageHeading level="section">{draft.title}</PageHeading>
+            <PageText>{reminderRecurrenceLabel(draft)} · {draft.startDate}</PageText>
+            {draft.notes && <PageText>{draft.notes}</PageText>}
+            {draft.tellFamily && <PageText>Tell {helperName} if it’s not done</PageText>}
+            <PageText tone="secondary">Not added yet · Grace is asking you</PageText>
+            <div className="flex flex-wrap gap-3">
+              <Button variant="prominent" size="pill" data-story='spec/app/calendar.md, "Story: Be reminded at the time and say I did it"' data-quint="validReminder"
+                onClick={() => void run((care) => care.answerTabletReminder(draft.id, draft))}>Yes, add it</Button>
+              <Button variant="tinted" size="pill" onClick={() => setAdding(draft.id)}>Change the time</Button>
+              <Button variant="plain" size="pill" onClick={() => void run((care) => care.answerTabletReminder(draft.id, null))}>No</Button>
+            </div>
+          </Panel>}
+
           <section aria-label="Today" className="flex flex-col gap-3">
             <PageHeading level="title">Today</PageHeading>
-            {snapshot.reminders.length === 0 ? (
-              <EmptyState title="No reminders yet" />
+            {current.length === 0 ? (
+              <EmptyState title={snapshot.reminders.length ? "Nothing today" : "No reminders yet"} />
             ) : (
               <div className="flex flex-col gap-2.5">
-                {snapshot.reminders.map((reminder) => (
+                {current.map((reminder) => (
                   <div
                     key={reminder.id}
                     className="box-border flex min-h-24 items-center gap-4 rounded-row bg-panel px-[22px] py-4 text-foreground"
@@ -383,6 +444,14 @@ export function Reminders({ onClose, ...cover }: Covered & { onClose: () => void
             )}
           </section>
 
+          {others.length > 0 && <section aria-label="Other reminders" className="flex flex-col gap-3">
+            <PageHeading level="title">Other reminders</PageHeading>
+            {others.map((r) => <button key={r.id} type="button" className="min-h-24 rounded-row bg-panel px-[22px] py-4 text-left" onClick={() => setSelectedId(r.id)}>
+              <span className="block text-lead font-bold text-chrome">{r.title}</span>
+              <span className="text-body text-muted-foreground">{reminderRecurrenceLabel(r)}{r.startDate ? ` · ${r.startDate}` : ""}</span>
+            </button>)}
+          </section>}
+          <ReminderVoice />
           <section aria-label="Morning check-in" className="flex flex-col gap-3">
             <PageHeading level="title">Morning check-in</PageHeading>
             <Panel className="flex flex-col gap-3">

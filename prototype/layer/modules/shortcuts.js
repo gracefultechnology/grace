@@ -185,7 +185,7 @@ function shortcutTileHtml(item) {
 
 function renderCluster(chunkIndex) {
   const slice = shortcuts.slice(chunkIndex * 4, chunkIndex * 4 + 4);
-  return `<div class="gx-cluster-head"><span class="gx-cluster-title">Shortcuts</span><button class="gx-cluster-edit" data-story='spec/app/shortcuts.md, "Story: Add, edit, remove and reflow Home shortcuts without blank gaps"' data-quint="editShortcut" data-ax="gx-shortcut-edit" aria-label="Edit shortcuts">${axi('pencil', 16, 2.2)}<span>Edit</span></button></div><div class="gx-cluster-grid">${slice.map(shortcutTileHtml).join('')}</div>`;
+  return `<div class="gx-cluster-head"><span class="gx-cluster-title">Shortcuts</span><button class="gx-cluster-edit" data-story='spec/app/shortcuts.md, "Story: Add, edit, remove and reflow Home shortcuts without blank gaps"' data-quint="editShortcut" data-ax="gx-shortcut-edit" aria-label="Edit shortcuts">${axi('pencil', 16, 2.2)}<span>Edit</span></button></div><div class="gx-cluster-grid" data-story='spec/app/shortcuts.md, "Story: Everyday assistive journeys across the eight default web apps"' data-quint="lawAllEightSitesOpenOnlyAtThePersonsRequest">${slice.map(shortcutTileHtml).join('')}</div>`;
 }
 
 function loginView(site, st) {
@@ -630,7 +630,7 @@ function paintToolbar() {
   } else if (st && st.showLogin && !st.signedIn && !(st.user && st.pass)) {
     html = `<button class="gx-bz-ctx gx-bz-login" data-story='spec/app/browserControls.md, "Story: Offer one clear contextual toolbar action for login assist or Home shortcuts"' data-quint="browserToolbarAction" data-ax="gx-shortcut-passwords">Open Passwords</button>`;
   } else if (!findShortcutByHost(site.host) && shortcuts.length < MAX_SHORTCUTS && /^https:\/\//i.test(site.url)) {
-    html = `<button class="gx-bz-ctx gx-bz-home" data-story='spec/app/browserControls.md, "Story: Offer one clear contextual toolbar action for login assist or Home shortcuts"' data-quint="addShortcut" data-ax="gx-shortcut-add-open:${esc(site.id)}">${axi('plus', 18, 2.4)}Add to Home</button>`;
+    html = `<button class="gx-bz-ctx gx-bz-home" data-story='spec/app/browserControls.md, "Story: Offer one clear contextual toolbar action for login assist or Home shortcuts"' data-quint="browserToolbarAction" data-ax="gx-shortcut-add-open:${esc(site.id)}">${axi('plus', 18, 2.4)}Add to Home</button>`;
   } else {
     if (existing) existing.remove();
     return;

@@ -37,7 +37,8 @@
     "lucide-react": "catalog:",
     "pdf-lib": "1.17.1",
     "react": "catalog:",
-    "react-dom": "catalog:"
+    "react-dom": "catalog:",
+    "tldts": "7.5.1"
   },
   "devDependencies": {
     "@antithesishq/bombadil": "0.7.10",

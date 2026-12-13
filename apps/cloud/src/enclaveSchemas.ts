@@ -778,10 +778,21 @@ export const CompanionPushTokenBodySchema = Schema.Struct({
   token: NonBlankText,
 })
 
+const ReminderDay = Schema.String.check(
+  Schema.isPattern(/^\d{4}-\d{2}-\d{2}$/),
+  Schema.makeFilter((day: string) => new Date(`${day}T00:00:00Z`).toJSON() === `${day}T00:00:00.000Z`),
+)
+const ReminderDeadline = Schema.String.check(
+  Schema.isPattern(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/),
+  Schema.makeFilter((text: string) => Number.isFinite(Date.parse(text))),
+)
+
 export const ReminderItemSchema = Schema.Struct({
   id: NonBlankText,
   title: NonBlankText,
   timeIso: NonBlankText,
+  startDate: Schema.optionalKey(ReminderDay),
+  outcomeDate: Schema.optionalKey(ReminderDay),
   recurrence: Schema.optionalKey(Schema.Literals(["Daily", "OnDays", "Once"])),
   kind: Schema.optionalKey(NonBlankText),
   notes: Schema.optionalKey(Schema.String),
@@ -789,7 +800,9 @@ export const ReminderItemSchema = Schema.Struct({
   tellFamily: Schema.optionalKey(Schema.Boolean),
   days: Schema.optionalKey(Schema.Array(NonBlankText)),
   done: Schema.optionalKey(Schema.Boolean),
-  outcome: Schema.optionalKey(Schema.Literals(["Done", "Skipped"])),
+  outcome: Schema.optionalKey(Schema.Literals(["Done", "Skipped", "Reminded", "Missed", "Upcoming", "Snoozed"])),
+  markedByCaregiver: Schema.optionalKey(Schema.Boolean),
+  history: Schema.optionalKey(Schema.Record(ReminderDay, Schema.Literals(["Done", "Skipped", "Missed"]))),
   snoozedUntilIso: Schema.optionalKey(Schema.String),
   snoozes: Schema.optionalKey(NonNegativeInt),
 })
@@ -800,26 +813,33 @@ const RemindersStateDocSchema = Schema.Struct({
 })
 export const decodeRemindersStateDoc = Schema.decodeUnknownOption(RemindersStateDocSchema)
 
+const ReminderWriteSchema = ReminderItemSchema.check(Schema.makeFilter((item: ReminderItem) =>
+  item.snoozedUntilIso === undefined || Schema.is(ReminderDeadline)(item.snoozedUntilIso),
+))
+
 export const RemindersBodySchema = Schema.Union([
   Schema.Struct({
     action: Schema.Literal("upsert"),
-    reminder: ReminderItemSchema,
+    reminder: ReminderWriteSchema,
     expectedRevision: Schema.optionalKey(NonNegativeInt),
   }),
   Schema.Struct({
     action: Schema.Literal("complete"),
     id: NonBlankText,
+    outcomeDate: Schema.optionalKey(ReminderDay),
     expectedRevision: Schema.optionalKey(NonNegativeInt),
   }),
   Schema.Struct({
     action: Schema.Literal("skip"),
     id: NonBlankText,
+    outcomeDate: Schema.optionalKey(ReminderDay),
     expectedRevision: Schema.optionalKey(NonNegativeInt),
   }),
   Schema.Struct({
     action: Schema.Literal("snooze"),
     id: NonBlankText,
-    snoozedUntilIso: NonBlankText,
+    outcomeDate: Schema.optionalKey(ReminderDay),
+    snoozedUntilIso: ReminderDeadline,
     expectedRevision: Schema.optionalKey(NonNegativeInt),
   }),
   Schema.Struct({
@@ -829,7 +849,7 @@ export const RemindersBodySchema = Schema.Union([
   }),
   Schema.Struct({
     action: Schema.Literal("replaceAll"),
-    reminders: Schema.Array(ReminderItemSchema),
+    reminders: Schema.Array(ReminderWriteSchema),
     expectedRevision: Schema.optionalKey(NonNegativeInt),
   }),
 ])

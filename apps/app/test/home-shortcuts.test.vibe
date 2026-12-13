@@ -1,0 +1,79 @@
+// spec/app/shortcuts.md, "Story: Add, edit, remove and reflow Home shortcuts without blank gaps"; spec/app/shortcuts.md, "Story: Open everyday web apps from quarter tiles on Home"
+import { assert, it } from "@effect/vitest"
+import { activeTab, finishPageLoad, initial as browser, navigate } from "../gen/app__browser.effect.vibe"
+import { machine as workspace } from "../gen/app__workspace.effect.vibe"
+import { computeBrowserToolbarState, HomeShortcuts, homeShortcuts, SHORTCUTS_STORAGE_KEY } from "../src/shortcuts.vibe"
+
+it.live("a rejected write keeps every shortcut and the current page unchanged, and a retry survives restart", () => effect {
+  provide KeyValueStore.layerMemory {
+    const storage = try KeyValueStore.KeyValueStore
+    let full = false
+    const boundary = Layer.succeed(KeyValueStore.KeyValueStore, {
+      ...storage,
+      set: (key: string, value: string | Uint8Array) => full
+        ? Effect.fail(new KeyValueStore.KeyValueStoreError({ message: "No space left", method: "set", key, cause: new Error("QuotaExceededError") }))
+        : storage.set(key, value)
+    })
+    const layer = Layer.provide(homeShortcuts, Layer.merge(workspace(), boundary))
+    provide layer {
+      const service = try HomeShortcuts
+      const removed = try service.removeShortcut("wikipedia")
+      const before = try service.get()
+      const persisted = try storage.get(SHORTCUTS_STORAGE_KEY)
+      try Effect.try(() => assert.strictEqual(removed, true))
+      try Effect.try(() => assert.isString(persisted))
+      full = true
+      const refused = [
+        try service.addShortcut({ title: "News", url: "https://news.example/" }),
+        try service.editShortcut("youtube", "Movies", "Favorites"),
+        try service.removeShortcut("spotify"),
+        try service.restoreDefaultShortcuts(),
+      ]
+      const after = try service.get()
+      const unchanged = try storage.get(SHORTCUTS_STORAGE_KEY)
+      try Effect.try(() => assert.deepStrictEqual(refused, [false, false, false, false]))
+      try Effect.try(() => assert.deepStrictEqual(after, before))
+      try Effect.try(() => assert.strictEqual(unchanged, persisted))
+      full = false
+      const retried = try service.editShortcut("youtube", "Movies", "Favorites")
+      try Effect.try(() => assert.strictEqual(retried, true))
+    }
+    provide Layer.fresh(layer) {
+      const restored = try (try HomeShortcuts).get()
+      try Effect.try(() => assert.strictEqual(restored.items[0]?.title, "Movies"))
+      try Effect.try(() => assert.isFalse(restored.items.some((item) => item.id === "wikipedia")))
+    }
+  }
+})
+
+it.live("a private-suffix tenant is a distinct site and credential URLs are refused on add and reload", () => effect {
+  provide KeyValueStore.layerMemory {
+    const storage = try KeyValueStore.KeyValueStore
+    const layer = Layer.provide(homeShortcuts, Layer.merge(workspace(), Layer.succeed(KeyValueStore.KeyValueStore, storage)))
+    const url = "https://www.github.io/start?q=news#today"
+    const unsafe = "https://member.example/callback#access_token=private-canary"
+    provide layer {
+      const service = try HomeShortcuts
+      const added = try service.addShortcut({ title: "News", url })
+      const another = try service.addShortcut({ title: "Photos", url: "https://photos.github.io/" })
+      const duplicate = try service.addShortcut({ title: "Duplicate", url: "https://m.www.github.io:8443/" })
+      const refused = try service.addShortcut({ title: "Account", url: unsafe })
+      const shortcuts = try service.get()
+      const persisted = try storage.get(SHORTCUTS_STORAGE_KEY)
+      const nav = navigate(browser, url)
+      const tab = activeTab(finishPageLoad(nav, nav.selected, activeTab(nav).loadVersion, "Loaded", true, url))
+      const shown = computeBrowserToolbarState({ tab, shortcuts, loginVisible: false, loginOrigin: "" })
+      try Effect.try(() => assert.deepStrictEqual([added, another, duplicate, refused], [true, true, false, false]))
+      try Effect.try(() => assert.strictEqual(shown.action, "NoToolbarAction"))
+      try Effect.try(() => assert.strictEqual(shown.matchingShortcut?.domain, "www.github.io"))
+      try Effect.try(() => assert.isFalse(persisted?.includes("private-canary")))
+      const invalid = { id: "account", kind: "CustomShortcut", title: "Account", subtitle: "Login", url: unsafe }
+      try storage.set(SHORTCUTS_STORAGE_KEY, JSON.stringify({ items: [...shortcuts.items, invalid] }))
+    }
+    provide Layer.fresh(layer) {
+      const restored = try (try HomeShortcuts).get()
+      try Effect.try(() => assert.isTrue(restored.items.some((item) => item.url === url && item.domain === "www.github.io")))
+      try Effect.try(() => assert.isFalse(restored.items.some((item) => item.id === "account")))
+    }
+  }
+})

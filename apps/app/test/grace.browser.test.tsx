@@ -323,6 +323,7 @@ it('Grace is told about my email accounts (spec/app/accounts.md, "Story: Connect
 
   // spec/app/agentActions.md, "Grace opens a setting, and points only at what is on the screen"
   await say("Open my email settings.", { text: "Here are your email settings.", actions: [{ kind: "showSetting", page: "EmailCalendarSettings" }] });
+  // spec/app/assistant.md, "Story: Dismiss guidance without stopping the task"
   await say("Where is my Gmail?", { text: "Your Gmail is the first email in the list.", actions: [{ kind: "guide", target: "acc-1", emphasis: "instruction", title: "Tap your Gmail" }] });
   await expect.element(page.getByText("Tap your Gmail")).toBeVisible();
   await tap(page.getByRole("button", { name: "Close this tip" }));
@@ -506,7 +507,11 @@ it.each(emergencyMoments)('No emergency control is offered in chat through %s (s
 });
 
 // spec/app/workspace.md, "Her yes to the read-back lets Grace point at the website's own button, and submits nothing"
+// spec/app/commitment.md, "Story: Hear the website's review and tap its button myself"
+// spec/app/workspace.md, "Story: Tap the website's button myself, and keep what may have happened"; spec/app/workspace.md, "Story: Leave and return without hidden work"
 it("Walkthrough UI approval", async () => {
+  const pointed: string[] = [];
+  const dispatched: string[] = [];
   const { secret } = await Effect.runPromise(Effect.provide(signIn(cloud), client));
   let stage: "login" | "review" | "confirmed" = "login";
   let domRevision = 1;
@@ -551,7 +556,11 @@ it("Walkthrough UI approval", async () => {
           },
         });
       }
-      if (command.subaction === "guide") return Promise.resolve({ documentId: `doc-${stage}`, frameScope: "main", result: { accepted: true } });
+      if (command.subaction === "guide") {
+        if (command.guidance?.kind === "show") pointed.push(command.guidance.nodeId);
+        return Promise.resolve({ documentId: "doc-" + stage, frameScope: "main", result: { accepted: true } });
+      }
+      dispatched.push(command.subaction);
       domRevision += 1;
       stage = "confirmed";
       surface.started(urlFor());
@@ -598,7 +607,7 @@ it("Walkthrough UI approval", async () => {
   }, {
     said: "I am signed in and on the review page.",
     answer: JSON.stringify({
-      text: "Review the $124.50 order and tap Approve & submit when ready.",
+      text: "Please check the $124.50 order. Does this look right?",
       isQuestion: false,
       answers: [],
       actions: [{
@@ -625,6 +634,7 @@ it("Walkthrough UI approval", async () => {
   await tap(ui.getByRole("button", { name: "Send", exact: true }));
   await expect.element(ui.getByRole("button", { name: "I'm done — continue", exact: true })).toBeVisible();
   expect(surface.called("navigate").length).toBe(navigatesBeforeBegin);
+  await expect.poll(() => pointed).toEqual(["e-pass"]);
   expect(ui.getByText(/Okay, I’m opening/).query()).toBeNull();
 
   stage = "review";
@@ -666,7 +676,23 @@ it("Walkthrough UI approval", async () => {
     const btnBox = approveButton.query()?.getBoundingClientRect();
     return Boolean(graceBox && cardBox && btnBox && cardBox.top >= graceBox.top + 88 && btnBox.bottom <= graceBox.bottom - 80);
   }).toBe(true);
+  const reviewStory = "spec/app/commitment.md, \"Story: Hear the website's review and tap its button myself\"";
+  await expect.element(reviewCard).toHaveAttribute("data-story", reviewStory);
+  await expect.element(reviewCard).toHaveAttribute("data-quint", "review");
+  const story = "spec/app/workspace.md, \"Story: Tap the website's button myself, and keep what may have happened\"";
+  const cancelButton = ui.getByRole("button", { name: "Cancel", exact: true });
+  await expect.element(cancelButton).toHaveAttribute("data-story", 'spec/app/workspace.md, "Story: Leave and return without hidden work"');
+  await expect.element(cancelButton).toHaveAttribute("data-quint", "abandonTask");
+  await expect.element(approveButton).toHaveAttribute("data-story", story);
+  await expect.element(approveButton).toHaveAttribute("data-quint", "confirmCommitment");
+  expect(pointed).not.toContain("e-submit");
+  expect(dispatched).toEqual([]);
   await tap(approveButton);
+  await expect.poll(() => pointed.filter((target) => target === "e-submit")).toEqual(["e-submit"]);
+  const observedTap = ui.getByRole("button", { name: "I already tapped Place order $124.50", exact: true });
+  await expect.element(observedTap).toHaveAttribute("data-story", story);
+  await expect.element(observedTap).toHaveAttribute("data-quint", "observeCommitmentTap");
+  expect(dispatched).toEqual([]);
   await expect.poll(() => ({
     stage: workspace().commitment.stage,
     confirmed: workspace().commitment.confirmed,

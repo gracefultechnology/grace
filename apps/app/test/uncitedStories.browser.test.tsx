@@ -70,6 +70,7 @@ it("Due reminder wakes into its takeover sheet and appointment notices appear on
   await act(() => runtime.runPromise(Effect.flatMap(CarePlatform, (care) => care.triggerReminderDue("rem-morning-stretch"))));
   const dueDialog = page.getByRole("dialog", { name: "Morning walk" });
   await expect.element(dueDialog).toBeVisible();
+  await expect.element(dueDialog.getByRole("button", { name: "Later" })).toBeVisible();
   await act(() => userEvent.click(dueDialog.getByRole("button", { name: "I did it" })));
   await expect.element(dueDialog).not.toBeInTheDocument();
 
@@ -80,7 +81,15 @@ it("Due reminder wakes into its takeover sheet and appointment notices appear on
   await act(() => runtime.runPromise(Effect.flatMap(Notices, (m) => m.send({ type: "remind", subject: "Dr. Patel · 2:00 PM" }, sentBy("App")))));
   await expect.element(page.getByText("Dr. Patel · 2:00 PM")).toBeVisible();
   await expect.element(page.getByRole("button", { name: "See details" })).toBeVisible();
-  await expect.element(page.getByRole("button", { name: "Later" })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Later" })).not.toBeInTheDocument();
+  const close = page.getByRole("status").filter({ hasText: "Dr. Patel" }).getByRole("button", { name: "Close" });
+  await expect.element(close).toHaveAttribute("data-story", 'spec/app/notices.md, "Story: Hear about an appointment wherever I am"');
+  await expect.element(close).toHaveAttribute("data-quint", "closeAppointment");
+  await act(() => userEvent.click(close));
+  await expect.element(page.getByText("Dr. Patel · 2:00 PM")).not.toBeInTheDocument();
+  const state = await runtime.runPromise(Effect.flatMap(Notices, (m) => m.get()));
+  expect(state.reminders).toContain("Dr. Patel · 2:00 PM");
+  expect(state.closedAppointments).toContain("Dr. Patel · 2:00 PM");
 });
 
 // spec/app/notices.md, "Story: Never have a decision covered"; spec/app/deviceKeys.md, "Story: Answer a website before Grace goes on"; spec/app/websiteRequests.md, "Story: Answer what a website asks of me"; spec/app/websiteRequests.md, "Story: Call, email or find a place from a website"

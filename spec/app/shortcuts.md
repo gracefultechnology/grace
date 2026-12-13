@@ -111,54 +111,6 @@ pure def dedupeShortcuts(items: List[Shortcut]): List[Shortcut] =
 pure def missingDefaults(items: List[Shortcut]): List[Shortcut] =
   defaultShortcuts.select(d => not(items.some(s => s.id == d.id or s.domain == d.domain)))
 
-pure def canAddShortcut(
-  st: Shortcuts, id: str, title: str, subtitle: str, url: str, domain: str,
-  previewDataUrl: str, faviconDataUrl: str, urlAllowed: bool, by: ShortcutActor
-): bool =
-  by == ShortcutPerson and urlAllowed and st.items.length() < maxShortcuts and
-  id != "" and title != "" and url != "" and domain != "" and
-  not(hasShortcutId(st.items, id)) and not(hasShortcutDomain(st.items, domain))
-
-pure def addShortcut(
-  st: Shortcuts, id: str, title: str, subtitle: str, url: str, domain: str,
-  previewDataUrl: str, faviconDataUrl: str, urlAllowed: bool, by: ShortcutActor
-): Shortcuts = {
-  val updated = st.items.append({
-    id: id, title: title, subtitle: subtitle, url: url, domain: domain, kind: CustomShortcut,
-    previewDataUrl: previewDataUrl, faviconDataUrl: faviconDataUrl
-  })
-  { ...st, items: updated, homePage: clampHomePage(st.homePage, updated, st.hasPasswords) }
-}
-
-pure def canEditShortcut(st: Shortcuts, id: str, title: str, subtitle: str, by: ShortcutActor): bool =
-  by == ShortcutPerson and title != "" and hasShortcutId(st.items, id)
-
-pure def editShortcut(st: Shortcuts, id: str, title: str, subtitle: str, by: ShortcutActor): Shortcuts =
-  { ...st, items: st.items.listMap(s => if (s.id == id) { ...s, title: title, subtitle: subtitle } else s) }
-
-pure def stepEditKeepsDestinations(before: Shortcuts, via: str, after: Shortcuts): bool =
-  via == "editShortcut" implies (
-    after.items.listMap(s => s.id) == before.items.listMap(s => s.id) and
-    after.items.listMap(s => s.url) == before.items.listMap(s => s.url) and
-    after.items.listMap(s => s.domain) == before.items.listMap(s => s.domain)
-  )
-
-pure def canRemoveShortcut(st: Shortcuts, id: str, by: ShortcutActor): bool =
-  by == ShortcutPerson and id != "" and hasShortcutId(st.items, id)
-
-pure def removeShortcut(st: Shortcuts, id: str, by: ShortcutActor): Shortcuts = {
-  val updated = st.items.select(s => s.id != id)
-  { ...st, items: updated, homePage: clampHomePage(st.homePage, updated, st.hasPasswords) }
-}
-
-pure def canRestoreDefaultShortcuts(st: Shortcuts, by: ShortcutActor): bool =
-  by == ShortcutPerson and missingDefaults(st.items).length() > 0 and st.items.length() < maxShortcuts
-
-pure def restoreDefaultShortcuts(st: Shortcuts, by: ShortcutActor): Shortcuts = {
-  val updated = dedupeShortcuts(st.items.concat(missingDefaults(st.items)))
-  { ...st, items: updated, homePage: clampHomePage(st.homePage, updated, st.hasPasswords) }
-}
-
 pure def canOpenShortcut(st: Shortcuts, id: str, by: ShortcutActor): bool =
   by == ShortcutPerson and id != "" and hasShortcutId(st.items, id)
 
@@ -232,6 +184,54 @@ pure def sometimesDefaultsRestored(st: Shortcuts): bool =
 Pages 1 and 2 hold the fixed core cards: Calendar beside Email over Internet on Page 1, and Reminders with Video calling only when enabled on Page 2. From Page 3 onward, Home packs Photos, then each chunk of up to four quarter tiles, then Documents, and Passwords when the password vault card is shown (`hasPasswords == true`). Each non-empty shortcut cluster block renders a top header row (`clusterHeaderTitle == "Shortcuts"` on the left and an `"Edit"` button on the right that opens `Settings → Home shortcuts`), with the up-to-four tiles slightly shorter inside the same overall card column height so the cluster aligns cleanly with full-height main cards. Inside a cluster, 3 or 4 tiles fill **row-major** (`[0, 1]` top row, `[2, 3]` bottom row — so Page 3 groups YouTube | Spotify over Instacart | Uber and Page 4 groups TaskRabbit | Facebook over Instagram | Wikipedia), while 2 tiles stack **vertically (`1×2`)** (`[0]` top, `[1]` bottom) as an exact half-card column. Restoring defaults when custom shortcuts already occupy most slots performs a partial restore up to `maxShortcuts` (16), always growing the list and never dropping any existing shortcut (custom or default). When `hasPasswords == true`, `N = 0..4` yields 4 pages, `N = 5..12` yields 5 pages, and `N = 13..16` yields 6 pages; when `hasPasswords == false`, `PasswordsSlot` is omitted from `homeSlots` and Home compacts to 3 (`N = 0`), 4 (`N = 1..8`), or 5 (`N = 9..16`) pages with zero blank slots (UI consumers of `homePagesFor` MUST gate `page.right` on `page.hasRight`, because `PasswordsSlot` is used only as the dummy placeholder when `hasRight == false`). Removing shortcuts or hiding Passwords clamps `homePage` to `min(homePage, homePageCount - 1)`.
 
 ```quint
+pure def canAddShortcut(
+  st: Shortcuts, id: str, title: str, subtitle: str, url: str, domain: str,
+  previewDataUrl: str, faviconDataUrl: str, urlAllowed: bool, by: ShortcutActor
+): bool =
+  by == ShortcutPerson and urlAllowed and st.items.length() < maxShortcuts and
+  id != "" and title != "" and url != "" and domain != "" and
+  not(hasShortcutId(st.items, id)) and not(hasShortcutDomain(st.items, domain))
+
+pure def addShortcut(
+  st: Shortcuts, id: str, title: str, subtitle: str, url: str, domain: str,
+  previewDataUrl: str, faviconDataUrl: str, urlAllowed: bool, by: ShortcutActor
+): Shortcuts = {
+  val updated = st.items.append({
+    id: id, title: title, subtitle: subtitle, url: url, domain: domain, kind: CustomShortcut,
+    previewDataUrl: previewDataUrl, faviconDataUrl: faviconDataUrl
+  })
+  { ...st, items: updated, homePage: clampHomePage(st.homePage, updated, st.hasPasswords) }
+}
+
+pure def canEditShortcut(st: Shortcuts, id: str, title: str, subtitle: str, by: ShortcutActor): bool =
+  by == ShortcutPerson and title != "" and hasShortcutId(st.items, id)
+
+pure def editShortcut(st: Shortcuts, id: str, title: str, subtitle: str, by: ShortcutActor): Shortcuts =
+  { ...st, items: st.items.listMap(s => if (s.id == id) { ...s, title: title, subtitle: subtitle } else s) }
+
+pure def stepEditKeepsDestinations(before: Shortcuts, via: str, after: Shortcuts): bool =
+  via == "editShortcut" implies (
+    after.items.listMap(s => s.id) == before.items.listMap(s => s.id) and
+    after.items.listMap(s => s.url) == before.items.listMap(s => s.url) and
+    after.items.listMap(s => s.domain) == before.items.listMap(s => s.domain)
+  )
+
+pure def canRemoveShortcut(st: Shortcuts, id: str, by: ShortcutActor): bool =
+  by == ShortcutPerson and id != "" and hasShortcutId(st.items, id)
+
+pure def removeShortcut(st: Shortcuts, id: str, by: ShortcutActor): Shortcuts = {
+  val updated = st.items.select(s => s.id != id)
+  { ...st, items: updated, homePage: clampHomePage(st.homePage, updated, st.hasPasswords) }
+}
+
+pure def canRestoreDefaultShortcuts(st: Shortcuts, by: ShortcutActor): bool =
+  by == ShortcutPerson and missingDefaults(st.items).length() > 0 and st.items.length() < maxShortcuts
+
+pure def restoreDefaultShortcuts(st: Shortcuts, by: ShortcutActor): Shortcuts = {
+  val updated = dedupeShortcuts(st.items.concat(missingDefaults(st.items)))
+  { ...st, items: updated, homePage: clampHomePage(st.homePage, updated, st.hasPasswords) }
+}
+
 type ClusterGeometry = EmptyCluster | SingleQuarter | VerticalPair | ThreeQuarters | FullTwoByTwo
 type ClusterFillDirection = RowMajor | VerticalColumn
 type ChunkAcc = { full: List[List[Shortcut]], current: List[Shortcut] }

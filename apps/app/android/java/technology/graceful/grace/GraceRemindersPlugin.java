@@ -51,6 +51,7 @@ public class GraceRemindersPlugin extends ReminderPlugin {
  @Override protected void handleOnResume() {
   super.handleOnResume();
   foreground = this;
+  TabletReminderAlarms.clearNotice(getContext());
   managedDueChanged();
  }
 
@@ -146,6 +147,31 @@ public class GraceRemindersPlugin extends ReminderPlugin {
   });
  }
 
+ // spec/app/calendarView.md, "Reminder native bridge calls use only GraceReminders and admitted calendar steps"
+ @PluginMethod public void syncTabletReminders(PluginCall call) {
+  var alarms = call.getArray("alarms");
+  if (alarms == null || call.getString("account") == null) { call.reject("Invalid schedule"); return; }
+  if (alarms.length() > 0 && Build.VERSION.SDK_INT >= 33 && getPermissionState("notifications") == PermissionState.PROMPT) {
+   requestPermissionForAlias("notifications", call, "tabletPermissionResult");
+   return;
+  }
+  tabletPermissionResult(call);
+ }
+
+ @PermissionCallback private void tabletPermissionResult(PluginCall call) {
+  FOREGROUND_IO.execute(() -> {
+   try {
+    var alarms = call.getArray("alarms");
+    TabletReminderAlarms.sync(getContext(), call.getString("account"), alarms);
+    if (alarms.length() > 0 && !reminderEngine(getContext()).notificationsAllowed()) {
+     call.reject("Android notifications are unavailable");
+     return;
+    }
+    call.resolve();
+   } catch (Exception unavailable) { call.reject("Reminders are unavailable"); }
+  });
+ }
+
  @PluginMethod public void enableManagedReminders(PluginCall call) {
   try {
    if (GracePasswordsOwner.stableSession(getContext()) == null) { call.reject("Sign in to use Calendar reminders"); return; }
@@ -190,6 +216,11 @@ public class GraceRemindersPlugin extends ReminderPlugin {
 
   private static void dispatch(Context context, Intent intent) {
    String id = intent.getStringExtra(CONFIGURATION.idExtra);
+   if (id == null) {
+    try { TabletReminderAlarms.receive(context); }
+    catch (Exception unavailable) { Log.w("GraceReminders", "Tablet reminders unavailable"); }
+    if (TabletReminderAlarms.ACTION.equals(intent.getAction())) return;
+   }
    synchronized (GracePasswordsOwner.class) {
     var engine = reminderEngine(context);
     if (id == null) {

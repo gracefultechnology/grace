@@ -81,8 +81,8 @@ export function makeCompanionTestEnclave(overrides: TestEnclaveOverrides = {}) {
       }),
     fetchCalendar: () => Effect.succeed({ householdId: "household-1", revision: 1, data: {} }),
     syncCalendar: () => Effect.void,
-    fetchReminders: () => Effect.succeed([]),
-    syncReminders: () => Effect.void,
+    fetchReminders: () => Effect.succeed({ reminders: [] }),
+    syncReminders: () => Effect.succeed(undefined),
     fetchCalling: () =>
       Effect.sync(() => overrides.fetchCalling?.() ?? { householdId: "household-1", state: undefined }),
     syncCalling: (payload) =>
@@ -92,6 +92,7 @@ export function makeCompanionTestEnclave(overrides: TestEnclaveOverrides = {}) {
       }),
     fetchDocuments: () => Effect.succeed([]),
     syncDocumentSwitches: () => Effect.void,
+    fetchNotifications: () => Effect.succeed({ householdId: "household-1", revision: 0, data: {} }),
     syncNotifications: () => Effect.void,
     registerPushToken: () => Effect.void,
     syncMedia: (payload) => Effect.succeed({ id: "data" in payload ? payload.data.id : payload.id, tabletReported: false }),

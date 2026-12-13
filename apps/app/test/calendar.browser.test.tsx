@@ -1,6 +1,6 @@
 // spec/app/calendarView.md, "Story: Browse my calendar and open an exact occurrence"; spec/app/calendarView.md, "Story: Delete this occurrence or the whole repeating event"; spec/app/calendars.md, "Story: See every calendar together and know where each appointment lives"
 import { sentBy } from "../src/actors.auth.vibe";
-import { Effect, Layer, ManagedRuntime } from "effect";
+import { Effect, Layer, ManagedRuntime, Schema } from "effect";
 import { TestClock } from "effect/testing";
 import { act } from "react";
 import { expect, inject, it, onTestFinished, vi } from "vitest";
@@ -19,6 +19,8 @@ import { NoticeHost, Reply } from "../src/notices.vibe";
 import { Instances } from "../src/instances.vibe";
 import { application } from "../src/app.vibe";
 import { CarePlatform } from "../src/carePlatform.vibe";
+import { Agent } from "../src/agent.vibe";
+import { Reply as GraceReply } from "../src/reply.schema.ts";
 import { advertiseReminderOverrides, client, expire, modelTurns, offsetAt, outage, script, signIn } from "./cloud.vibe";
 import { actOnScreen, homeCalendarLauncher, mockNetworkReach, mountGmail, tabletView, tapHomeCalendar } from "./screen.tsx";
 import "../src/main.css";
@@ -789,7 +791,7 @@ it("A one-time reminder belongs to its day and wakes with Reminders closed, with
   const summary = page.getByRole("button", { name: /^Reminders\b/ });
   await expect.element(summary).toHaveAttribute("data-story", 'spec/app/calendars.md, "Story: See today\'s reminders at a glance on Home"');
   await expect.element(summary).toHaveAttribute("data-quint", "reminderRow");
-  await expect.element(summary).toHaveTextContent("Water the orchids");
+  await expect.element(summary).toHaveTextContent("Reminders 0 of 1 done · Next: Water the orchids at 8:01 am");
   await click("Next week");
   await expect.element(summary).not.toBeInTheDocument();
   await click("Today");
@@ -814,21 +816,59 @@ it("A one-time reminder belongs to its day and wakes with Reminders closed, with
   await expect.element(due).not.toBeInTheDocument();
   await switchAccountUse(true);
   await tapHomeCalendar();
-  await expect.element(summary).toHaveTextContent("All done");
+  await expect.element(summary).toHaveTextContent("Reminders All done");
   expect(await company(secret)).toEqual(before);
 }, journey);
 
-function localReminderClock() {
+function localReminderClock(minute = 8 * 60) {
   localStorage.clear();
   const today = dayOf(Date.now());
-  const now = instant(today, 8 * 60);
+  const now = instant(today, minute);
   vi.setSystemTime(now);
   onTestFinished(() => { localStorage.clear(); vi.useRealTimers(); });
-  const open = () => ManagedRuntime.make(application(undefined).pipe(
-    Layer.provideMerge(Layer.effectDiscard(TestClock.setTime(now)).pipe(Layer.provideMerge(TestClock.layer()))),
+  const open = (at = now) => ManagedRuntime.make(application(undefined).pipe(
+    Layer.provideMerge(Layer.effectDiscard(TestClock.setTime(at)).pipe(Layer.provideMerge(TestClock.layer()))),
   ));
   return { open, now };
 }
+
+// spec/app/calendars.md, "A reminder Grace is asking about shows in Today as not added yet, and counts for nothing until it is saved"; spec/app/calendar.md, "Story: Be reminded at the time and say I did it"
+it("Grace offers a dated reminder for review and keeps only a confirmed weekday plan", async () => {
+  const { open } = localReminderClock();
+  const runtime = open();
+  const view = tabletView(runtime);
+  onTestFinished(view.dispose);
+  await view.render();
+  const care = await runtime.runPromise(Effect.service(CarePlatform));
+  const ask = async (fields: Record<string, unknown>) => {
+    const { actions } = Schema.decodeUnknownSync(GraceReply)(JSON.stringify({
+      text: "Shall I add this reminder?", actions: [{ kind: "addReminder", title: "Bring library books", ...fields }],
+    }));
+    const { assistant } = await runtime.runPromise(Effect.flatMap(Workspaces, (w) => w.get()));
+    return act(() => runtime.runPromise(Effect.flatMap(Agent, (agent) => agent.apply(actions, {
+      generation: assistant.conversation.generation, workVersion: assistant.workVersion, origin: "Typed",
+    }))));
+  };
+  expect(await ask({ startDate: "2031-02-29" })).toEqual([]);
+  expect(await ask({ recurrence: "OnDays" })).toMatchObject([{ outcome: "OwnerRefused" }]);
+  expect(await ask({})).toMatchObject([{ outcome: "Applied" }]);
+  await expect.element(page.getByText("Not added yet · Grace is asking you")).toBeVisible();
+  const draft = (await runtime.runPromise(care.snapshot())).reminderDraft;
+  expect(draft).toMatchObject({ recurrence: "Once", timeLabel: "9:00 am", tellFamily: false });
+  await click("No");
+  expect(await runtime.runPromise(care.snapshot())).toMatchObject({ reminders: [], reminderDraft: null });
+  expect(await ask({ startDate: "2032-02-29", timeLabel: "14:15", recurrence: "OnDays", days: [1, 4], notes: "At the front desk" })).toMatchObject([{ outcome: "Applied" }]);
+  expect((await runtime.runPromise(care.snapshot())).reminders).toEqual([]);
+  const yes = page.getByRole("button", { name: "Yes, add it", exact: true });
+  await expect.element(yes).toHaveAttribute("data-story", 'spec/app/calendar.md, "Story: Be reminded at the time and say I did it"');
+  await expect.element(yes).toHaveAttribute("data-quint", "validReminder");
+  await act(() => userEvent.click(yes));
+  await expect.element(yes).not.toBeInTheDocument();
+  expect(await runtime.runPromise(care.snapshot())).toMatchObject({
+    reminderDraft: null, reminders: [{ title: "Bring library books", timeLabel: "14:15", startDate: "2032-02-29", recurrence: "OnDays", days: [1, 4], notes: "At the front desk" }],
+  });
+  await expect.element(page.getByRole("region", { name: "Other reminders" }).getByText("Bring library books")).toBeVisible();
+}, 30_000);
 
 // spec/app/calendar.md, "Story: Be reminded at the time and say I did it"; spec/app/notices.md, "Story: A due reminder wakes the tablet into its sheet"
 it.each([false, true])("A local reminder reaches Home at its deadline (restart %s)", async (restart) => {
@@ -880,7 +920,7 @@ it("The built-in calendar keeps separate same-time reminders after deletion and 
     expect(new Set(third.reminders.map(({ id }) => id)).size).toBe(2);
     expect(third.reminders[0].id).toBe(second.reminders[1].id);
     await tapHomeCalendar();
-    await expect.element(page.getByRole("button", { name: /^Reminders\b/ })).toHaveTextContent("0 of 2");
+    await expect.element(page.getByRole("button", { name: /^Reminders\b/ })).toHaveTextContent("Reminders 0 of 2 done · Next: Feed the cat at 8:01 am");
   } finally {
     await initial.dispose();
   }
@@ -903,3 +943,84 @@ it("The built-in calendar keeps separate same-time reminders after deletion and 
   expect(result.reminders.map((item) => item.outcome)).toEqual(["Skipped", "Done"]);
   expect(result.dueReminderId).toBeNull();
 }, journey);
+
+// spec/app/calendar.md, "Grace asks at the time, and once more half an hour later"; spec/app/notices.md, "Grace speaks only when the person asks, or to say the reminder on its sheet"
+it("A quiet snooze survives midnight and restart and answers the original date", async () => {
+  const { open, now } = localReminderClock(23 * 60 + 58);
+  const runtime = open();
+  const initial = tabletView(runtime);
+  const title = "Wind down";
+  const sheet = page.getByRole("dialog", { name: title });
+  const today = new Date(dayOf(now) * day).toISOString().slice(0, 10);
+  try {
+    await initial.render();
+    const owner = await runtime.runPromise(Effect.service(CarePlatform));
+    await act(() => runtime.runPromise(Effect.flatMap(NoticeHost, (host) => host.setSpeakReminders(false))));
+    await act(() => runtime.runPromise(owner.addTabletReminder({ title, timeLabel: "23:59", recurrence: "Once", tellFamily: false })));
+    vi.setSystemTime(now + 60_000);
+    await act(() => runtime.runPromise(TestClock.adjust("1 minute")));
+    await expect.element(sheet).toBeVisible();
+    await act(() => userEvent.click(sheet.getByRole("button", { name: "Later" })));
+    await expect.element(sheet).not.toBeInTheDocument();
+    expect((await runtime.runPromise(owner.snapshot())).reminders[0]).toMatchObject({
+      outcome: "Snoozed", snoozes: 1, outcomeDate: today, snoozedUntilIso: new Date(now + 16 * 60_000).toISOString(),
+    });
+  } finally {
+    await initial.dispose();
+  }
+  const reboot = now + 15 * 60_000;
+  vi.setSystemTime(reboot);
+  const restored = open(reboot);
+  const view = tabletView(restored);
+  onTestFinished(view.dispose);
+  await view.render();
+  await expect.element(sheet).not.toBeInTheDocument();
+  vi.setSystemTime(reboot + 60_000);
+  await act(() => restored.runPromise(TestClock.adjust("1 minute")));
+  await expect.element(sheet).toBeVisible();
+  expect(await restored.runPromise(Effect.flatMap(Notices, (m) => m.get()))).toMatchObject({ speakReminders: false, spoken: 0 });
+  await act(() => userEvent.click(sheet.getByRole("button", { name: "I did it" })));
+  await expect.element(sheet).not.toBeInTheDocument();
+  const final = await restored.runPromise(Effect.flatMap(CarePlatform, (care) => care.snapshot()));
+  expect(final.reminders[0]).toMatchObject({ outcome: "Done", outcomeDate: today, history: { [today]: "Done" } });
+}, 30_000);
+
+// spec/app/calendarView.md, "Reminder native bridge calls use only GraceReminders and admitted calendar steps"
+// spec/app/calendar.md, "Story: Be reminded at the time and say I did it"
+it("schedules local Android notifications, replaces edits and cancels completed alarms without sending reminder text", async () => {
+  const { now } = localReminderClock();
+  const schedules: Array<{ account: string; alarms: readonly { at: number; weekly: boolean }[] }> = [];
+  const runtime = ManagedRuntime.make(application(undefined, undefined, {
+    native: true,
+    reminders: {
+      syncTabletReminders: (input) => { schedules.push(input); return Promise.resolve(); },
+      enableManagedReminders: () => Promise.reject(new Error("No Google account")),
+      managedDue: () => Promise.resolve({ reminders: [] }),
+      openManagedDue: () => Promise.reject(new Error("No appointment")),
+      dismissManagedDue: () => Promise.reject(new Error("No appointment")),
+      addListener: () => Promise.resolve({ remove: () => Promise.resolve() }),
+    },
+  }).pipe(Layer.provideMerge(Layer.effectDiscard(TestClock.setTime(now)).pipe(Layer.provideMerge(TestClock.layer())))));
+  const tablet = tabletView(runtime);
+  onTestFinished(() => tablet.dispose());
+  await tablet.render();
+  const owner = await runtime.runPromise(Effect.service(CarePlatform));
+  const input = { title: "Read the new book", notes: "Private book title", timeLabel: "08:01", recurrence: "Once" as const, tellFamily: false };
+  const added = await act(() => runtime.runPromise(owner.addTabletReminder(input)));
+  const id = added.reminders[0].id;
+  const at = (minutes: number) => ({ at: now + minutes * 60_000, weekly: false });
+  await expect.poll(() => schedules.at(-1)).toEqual({ account: "", alarms: [at(1), at(31)] });
+  await act(() => runtime.runPromise(owner.editTabletReminder(id, { ...input, timeLabel: "08:03" })));
+  await expect.poll(() => schedules.at(-1)?.alarms).toEqual([at(3), at(33)]);
+  vi.setSystemTime(now + 180_000);
+  await act(() => runtime.runPromise(TestClock.adjust("3 minutes")));
+  await expect.element(page.getByRole("dialog", { name: input.title })).toBeVisible();
+  await act(() => runtime.runPromise(owner.snoozeReminderLater(id)));
+  await expect.poll(() => schedules.at(-1)?.alarms).toEqual([at(18), at(33)]);
+  await act(() => runtime.runPromise(owner.markReminderDone(id)));
+  await expect.poll(() => schedules.at(-1)?.alarms).toEqual([]);
+  await act(() => runtime.runPromise(owner.deleteTabletReminder(id)));
+  expect((await runtime.runPromise(owner.snapshot())).reminders).toHaveLength(0);
+  expect(JSON.stringify(schedules)).not.toContain(input.title);
+  expect(JSON.stringify(schedules)).not.toContain(input.notes);
+}, 30_000);

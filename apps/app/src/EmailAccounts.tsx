@@ -55,6 +55,7 @@ function otherProblem(registry: Accounts): OtherEmailProblem | undefined {
 const selectGraceAccount = (setup: Setup | undefined) => setup?.graceAccount;
 
 /** @model spec/app/accounts.md */
+// spec/app/email.md, "Story: Connect the mailbox I choose"
 export function EmailAccounts(frame: Frame) {
   const { accounts, can, send } = useAccounts();
   const ids = useAccountIds();

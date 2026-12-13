@@ -17,6 +17,76 @@ import com.getcapacitor.annotation.CapacitorPlugin;
 @CapacitorPlugin(name = "GracePrivateView")
 public final class PrivateViewPlugin extends Plugin {
  private static final String ACTION_TERMINATE_REMOTE_SESSION = "technology.graceful.grace.ACTION_TERMINATE_REMOTE_SESSION";
+ // spec/app/browserControls.md, "Story: Offer one clear contextual toolbar action for login assist or Home shortcuts"
+ @PluginMethod public void matchingLogin(PluginCall call) {
+  String origin = call.getString("origin", "");
+  Activity activity = getActivity();
+  try {
+   var url = java.net.URI.create(origin);
+   if (!"https".equals(url.getScheme()) || url.getHost() == null || url.getUserInfo() != null
+       || !url.getPath().isEmpty() || url.getRawQuery() != null || url.getRawFragment() != null
+       || activity == null || activity.isDestroyed() || activity.isFinishing()) throw new IllegalArgumentException();
+   long generation = GracePasswordsOwner.generation();
+   if (!GracePasswordsOwner.admitted(activity)) throw new IllegalStateException();
+   var vault = ai.eliza.plugins.passwords.PasswordVaultAccess.get(activity);
+   boolean matches = vault.use(store -> {
+    var entries = store.entries();
+    for (int i = 0; i < entries.length(); i++) {
+     var bindings = entries.getJSONObject(i).getJSONArray("bindings");
+     for (int j = 0; j < bindings.length(); j++) {
+      if (origin.equals(bindings.getString(j))) return true;
+     }
+    }
+    return false;
+   });
+   call.resolve(new JSObject().put("matches", matches && generation == GracePasswordsOwner.generation() && vault.unlocked() && GracePasswordsOwner.admitted(activity)));
+  } catch (Exception unavailable) {
+   call.resolve(new JSObject().put("matches", false));
+  }
+ }
+
+ private PaymentCards cards;
+
+ private void closeCards() {
+  if (cards != null) cards.close();
+  cards = null;
+ }
+
+ @Override protected void handleOnPause() {
+  closeCards();
+  super.handleOnPause();
+ }
+
+ @Override protected void handleOnDestroy() {
+  closeCards();
+  super.handleOnDestroy();
+ }
+
+ // spec/app/index.md, "Payment cards stay in the private Android vault"
+ @PluginMethod public void managePaymentCards(PluginCall call) {
+  Activity activity = getActivity();
+  if (activity == null) { call.reject("Passwords unavailable"); return; }
+  runOnMain(activity, () -> {
+   if (Boolean.TRUE.equals(call.getBoolean("dismiss"))) {
+    closeCards();
+    call.resolve();
+    return;
+   }
+   if (!vault || browser || account || remoteRedacted || activity != getActivity() || activity.isFinishing()
+       || activity.isDestroyed() || !activity.hasWindowFocus() || cards != null) {
+    call.reject("Open Passwords first");
+    return;
+   }
+   try {
+    cards = new PaymentCards(activity, () -> { cards = null; call.resolve(); });
+    cards.show();
+   } catch (Exception unavailable) {
+    cards = null;
+    call.reject("Payment cards unavailable");
+   }
+  });
+ }
+
  private boolean vault;
  private boolean browser;
  private boolean account;
@@ -99,6 +169,7 @@ public final class PrivateViewPlugin extends Plugin {
     case "account" -> account = active;
     default -> remoteRedacted = active;
    }
+   if (!vault || browser || account || remoteRedacted) closeCards();
    applyWindowProtection(current);
    call.resolve();
   });

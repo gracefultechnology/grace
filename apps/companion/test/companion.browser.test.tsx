@@ -574,12 +574,28 @@ it("Admin manages passwords, reminders, appointment edits, and household parity 
 
   await page.getByRole("button", { name: "Add reminder" }).click();
   await userEvent.type(page.getByLabelText("Reminder title"), "Water the plants");
-  await page.getByRole("button", { name: "Save reminder" }).click();
+  const reminderAction = async (name: string, action: string) => {
+    const button = page.getByRole("button", { name, exact: true });
+    await expect.element(button).toHaveAttribute("data-story", 'spec/companion/sharedCalendar.md, "Story: Add an appointment or a reminder Margaret sees on her tablet"');
+    await expect.element(button).toHaveAttribute("data-quint", action);
+    await button.click();
+  };
+  await reminderAction("Save reminder", "createReminder");
   await expect.element(page.getByText("Water the plants").first()).toBeVisible();
-  await page.getByRole("button", { name: "Not today" }).click();
+  await reminderAction("Snooze", "snoozeReminder");
+  await expect.element(page.getByText("Snoozed", { exact: true })).toBeVisible();
+  await expect.element(page.getByText(/· Until /)).toBeVisible();
+  await reminderAction("Not today", "skipReminder");
   await expect.element(page.getByText("Not today").first()).toBeVisible();
-  await page.getByRole("button", { name: "Done" }).click();
+  await expect.element(page.getByText(/· Until /)).not.toBeInTheDocument();
+  await reminderAction("Done", "markReminderDone");
   await expect.element(page.getByText("Done").first()).toBeVisible();
+  await page.getByRole("button", { name: "Edit Water the plants" }).click();
+  await userEvent.type(page.getByLabelText("Reminder title"), " today");
+  await reminderAction("Save changes", "editReminder");
+  await expect.element(page.getByText("Water the plants today").first()).toBeVisible();
+  await reminderAction("Delete Water the plants today", "deleteReminder");
+  await expect.element(page.getByText("Water the plants today")).not.toBeInTheDocument();
 
   await page.getByRole("button", { name: /^People/ }).click();
   await page.getByRole("button", { name: "Unlock passwords" }).click();

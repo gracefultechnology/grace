@@ -86,7 +86,7 @@ test("Home and Internet share shortcuts in the redesign, leaving Camilla's base 
     await press(page, /^Wikipedia:/, "openShortcut", openStory);
     await page.locator('#bwin [data-b="back"]').click();
     await page.getByRole("button", { name: /^Allrecipes,/ }).click();
-    await press(page, "Add to Home", "addShortcut", toolbarStory);
+    await press(page, "Add to Home", "browserToolbarAction", toolbarStory);
     await dialog.getByLabel("Name", { exact: true }).fill("My recipes");
     await press(page, "Add to Home", "addShortcut");
     expect(await add.count()).toBe(0);

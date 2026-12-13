@@ -1,18 +1,21 @@
 // spec/app/notices.md, "Story: See one message at a time, in the order things happened"; spec/app/notices.md, "A notice stays its whole lifetime unless the person closes it or acts"; spec/app/notices.md, "Coming back online is told once, in a notice"; spec/app/notices.md, "No notice or sheet shows over a review or a website's question"; spec/app/notices.md, "A due appointment waits in the notice place, and reaches Android only on a tablet Grace does not manage"; spec/app/notices.md, "Grace speaks only when the person asks, or to say the reminder on its sheet"
 import { sentBy } from "../src/actors.auth.vibe";
-import { Effect, Exit, ManagedRuntime, Stream } from "effect";
+import { Effect, Exit, Layer, ManagedRuntime, Stream } from "effect";
+import { TestClock } from "effect/testing";
 import { act } from "react";
-import { beforeAll, describe, expect, it, onTestFinished } from "vitest";
+import { beforeAll, beforeEach, describe, expect, it, onTestFinished } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { Machine as Notices } from "../gen/app__notices.effect.vibe";
 import { type Event as ProposalEvent, Machine as Proposals, addVisit } from "../gen/app__proposal.effect.vibe";
 import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe";
 import { application } from "../src/app.vibe";
+import { dayOf, instant } from "../src/calendarWindow.vibe";
 import { NoticeHost, Reply } from "../src/notices.vibe";
 import { mockNetworkReach, mount, signInToGrace, startQaProbes, tabletView } from "./screen.tsx";
 import "../src/main.css";
 
 beforeAll(() => page.viewport(1280, 800));
+beforeEach(() => localStorage.removeItem("notices/email-setup"));
 
 describe("Notice queue and ordering", () => {
   it("See one message at a time", async () => {
@@ -31,6 +34,7 @@ describe("Notice queue and ordering", () => {
       await view.dispose();
     });
     await view.render();
+    await act(() => userEvent.click(page.getByRole("status").filter({ hasText: "Add your email" }).getByRole("button", { name: "Close" })));
     watcher.observe(document.body, { subtree: true, childList: true, characterData: true });
     const notices = (use: (host: NoticeHost["Service"]) => Effect.Effect<unknown, unknown>) => runtime.runPromise(Effect.flatMap(Effect.service(NoticeHost), use));
     const connectivity = () => runtime.runPromise(Effect.flatMap(Effect.service(Workspaces), (w) => Effect.map(w.get(), ({ device }) => device.connectivity)));
@@ -173,6 +177,7 @@ it("Hear a notice only when asked", async () => {
   onTestFinished(() => view.dispose());
   await view.render();
   const notices = (use: (host: NoticeHost["Service"]) => Effect.Effect<unknown, unknown>) => runtime.runPromise(Effect.flatMap(Effect.service(NoticeHost), use));
+  await act(() => userEvent.click(page.getByRole("status").filter({ hasText: "Add your email" }).getByRole("button", { name: "Close" })));
   const readSpoken = () => runtime.runPromise(Effect.flatMap(Effect.service(Notices), (n) => Effect.map(n.get(), (state) => state.spoken)));
   const askReadAloud = (actor: "Person" | "Host") => runtime.runPromiseExit(Effect.flatMap(Effect.service(Notices), (n) => n.receive({ type: "readAloud" }, sentBy(actor))));
 
@@ -190,6 +195,33 @@ it("Hear a notice only when asked", async () => {
 
   await verifyQa();
 });
+
+// spec/app/notices.md, "Story: See what is waiting on me"
+it("Email setup asks once per local day for three days even after a restart", async () => {
+  const first = dayOf(Date.now());
+  for (const [offset, visible] of [[0, true], [0, false], [1, true], [2, true], [3, false]] as const) {
+    const clock = Layer.effectDiscard(TestClock.setTime(instant(first + offset, 720))).pipe(Layer.provideMerge(TestClock.layer()));
+    const runtime = ManagedRuntime.make(application(undefined).pipe(Layer.provideMerge(clock)));
+    const view = tabletView(runtime);
+    try {
+      await view.render();
+      const notice = page.getByRole("status").filter({ hasText: "Add your email" });
+      await expect.element(page.getByRole("button", { name: "Settings", exact: true })).toHaveAccessibleDescription("Needs you");
+      if (visible) {
+        const close = notice.getByRole("button", { name: "Close" });
+        await expect.element(close).toHaveAttribute("data-story", 'spec/app/notices.md, "Story: See what is waiting on me"');
+        await expect.element(close).toHaveAttribute("data-quint", "closeEmailSetup");
+        await act(() => userEvent.click(close));
+      }
+      await expect.element(notice).not.toBeInTheDocument();
+      const state = await runtime.runPromise(Effect.flatMap(Notices, (m) => m.get()));
+      expect(state.emailDays).toBe(offset);
+      expect(state.emailToldToday).toBe(offset < 3);
+    } finally {
+      await view.dispose();
+    }
+  }
+}, 30_000);
 
 it('Needs keep a home (spec/app/notices.md, "Story: See what is waiting on me")', async () => {
   // spec/app/shell.md, "Settings and rail popovers preserve the surface underneath"; spec/app/mailboxes.md, "The Home Email card says No email added yet, who needs to sign in, Last updated only while it can’t update, or how many are new"

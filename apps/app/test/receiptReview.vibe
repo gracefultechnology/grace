@@ -6,7 +6,7 @@ import { PageId } from "../src/nativePage.schema.ts"
 import type { SurfacePlugin } from "../src/surfacePlugin.ts"
 import { buildWalkthroughReview, Walkthrough, walkthrough } from "../src/walkthrough.vibe"
 
-export function reviewCancellation(plugin: SurfacePlugin, url: string, tap: () => Promise<void>) {
+export function reviewCancellation(plugin: SurfacePlugin, url: string, tap: () => Promise<void>, beforeApproval?: () => Promise<void>) {
   const title = "Cancel the ride to the library"
   const surface = Layer.merge(workspaceMachine(), nativePage(plugin))
   const services = Layer.provideMerge(walkthrough, surface)
@@ -32,6 +32,7 @@ export function reviewCancellation(plugin: SurfacePlugin, url: string, tap: () =
     const workspace = try desk.get()
     const review = target && buildWalkthroughReview({ workspace, summaryPage, owner: "fixture", summary: title, target: target.id })
     const staged = review !== undefined && (try guide.stageCommitment(review))
+    if (beforeApproval) try Effect.promise(beforeApproval)
     const approved = staged && (try guide.approveCommitment())
     const sentBeforeTap = (try desk.get()).commitment.dispatched
     if (approved && !sentBeforeTap) try Effect.promise(tap)

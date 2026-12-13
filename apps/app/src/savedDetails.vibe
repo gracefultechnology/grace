@@ -178,6 +178,7 @@ const savedDetailsImpl = Layer.effect(SavedDetailsService, effect {
       try persist()
       return true
     },
+    // spec/app/memory.md, "Story: Reuse only a relevant current approved fact"
     queueFill: effect (factKey, fillRequest) => {
       const next = machine.send({ type: "queueDetailFill", factKey, fillRequest }, sentBy("MemoryRuntime")) catch () => undefined
       return next !== undefined

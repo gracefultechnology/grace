@@ -19,9 +19,10 @@ import { sleepHint } from "../gen/app__wake.ts";
 import { type Event as WebsiteEvent, type WebsiteRequests, presented } from "../gen/app__websiteRequests.ts";
 import { canChangeLifecycle, enabled, privateSurfaceActive, type Event as WorkspaceEvent, type Workspace } from "../gen/app__workspace.ts";
 import { Browser } from "./Browser.tsx";
-import { Calendar } from "./Calendar.tsx";
+import { Calendar, useFamilyCalendar } from "./Calendar.tsx";
 import { appointmentWeekday, hostedAppointmentDate, hostedAppointmentDisplay } from "./calendarDisplay.ts";
-import { dayOf, relative, timeLabel } from "./calendar.vibe";
+import { dayOf, horizon, relative, timeLabel } from "./calendar.vibe";
+import { remindersOn } from "./care/reminders.ts";
 import { type CarePlatformSnapshot, isRemoteStopPillVisible, primaryHelperNameOf } from "./carePlatform.vibe";
 import { DueReminderSheet } from "./DueReminderSheet.tsx";
 import { Email } from "./Email.tsx";
@@ -56,7 +57,8 @@ import { SetupOnboarding } from "./setupOnboarding.vibe";
 import { signalBars } from "./wifi.vibe";
 import { wifiPlugin } from "./surfacePlugin.ts";
 import { IncomingCallOverlay } from "./VideoCalling.tsx";
-import { homePhotosHint, homePhotosStatus, internetStatusShown, passwordsCard, type HomePage, type SavedPasswords } from "../gen/app__shell.ts";
+import { homePagesFor } from "./shortcuts.vibe";
+import { clampShellHomePage, homePageIndex, homePhotosHint, homePhotosStatus, internetStatusShown, passwordsCard, type HomePage, type SavedPasswords } from "../gen/app__shell.ts";
 import {
   NoticeLayerContext,
   RuntimeContext,
@@ -64,11 +66,13 @@ import {
   canAskGrace,
   currentPageLayer,
   homeCalendar,
+  homeEvents,
   homeMail,
   leaveFullscreenPage,
   managedHomeCalendar,
   useSavedDetails,
   useSavedPasswords,
+  useHomeShortcuts,
   managedHomeMail,
   isRuntimePrimed,
   nextAppointment,
@@ -78,6 +82,7 @@ import {
   shallowEqual,
   useAccountIds,
   useAccounts,
+  useCalendar,
   useCalendarActions,
   useCalendarKeys,
   useCarePlatform,
@@ -686,6 +691,11 @@ function HomeScreenConnected({
   onAskGrace: (() => void) | undefined;
   onPageChange: (page: HomePage) => boolean;
 }) {
+  // spec/app/shortcuts.md, "Story: Open everyday web apps from quarter tiles on Home"
+  // spec/app/shortcuts.md, "Story: Add, edit, remove and reflow Home shortcuts without blank gaps"
+  const { shortcuts, openShortcut, setHomePage } = useHomeShortcuts();
+  const { send: navigate } = useWorkspaceActions();
+  const reflowPages = useMemo(() => homePagesFor(shortcuts.items, passwords !== undefined), [shortcuts.items, passwords]);
   const ours = owner === "Ours";
   const nowMs = now.getTime();
   const hour = now.getHours();
@@ -693,17 +703,27 @@ function HomeScreenConnected({
   const weekday = appointmentWeekday(now);
   const day = now.getDate();
 
-  const calendarProps = useMemo<HomeScreenProps["calendar"]>(() => ({
+  const { family, open: showFamily, dialog } = useFamilyCalendar();
+  const calendarProps = useMemo<HomeScreenProps["calendar"]>(() => {
+    const shared = family.filter((e) => e.at >= nowMs && e.at < nowMs + horizon).map((e) => ({
+      id: e.key, at: e.at, title: e.title, detail: e.place || e.author || "Companion",
+      weekday: appointmentWeekday(new Date(e.at)), time: timeLabel(e.at),
+      onClick: slice.canCalendar ? () => showFamily(e.key) : undefined,
+    }));
+    const actions = slice.canCalendar ? calendarActions : undefined;
+    const local = !ours && accounts ? [...shared, ...homeEvents(accounts, calendars.filter((v) => v.key === 0), nowMs, actions)] : shared;
+    return {
     weekday,
     day,
     ...(ours && accounts
-      ? homeCalendar(accounts, calendars, slice.online, nowMs, updated, slice.canCalendar ? calendarActions : undefined)
+      ? homeCalendar(accounts, calendars, slice.online, nowMs, updated, actions, shared)
       : {
-          ...owner === "Hosted" ? managedHomeCalendar(cards?.events?.map((event) => hostedAppointmentDate(event).getTime()), readable?.calendar, nowMs) : {},
-          events: (cards?.events ?? []).slice(0, 3).map((event, index) => {
+          ...owner === "Hosted" ? managedHomeCalendar(cards?.events?.map((event) => hostedAppointmentDate(event).getTime()), readable?.calendar, nowMs, local.map((e) => e.at)) : {},
+          events: [...local, ...(cards?.events ?? []).slice(0, 3).map((event, index) => {
             const { date, time } = hostedAppointmentDisplay(event);
             return {
-              id: event.externalId,
+              id: `google/${event.externalId}`,
+              at: date.getTime(),
               title: event.title || "Untitled appointment",
               detail: event.location || undefined,
               weekday: appointmentWeekday(date),
@@ -712,11 +732,12 @@ function HomeScreenConnected({
               onClick: !cards || !slice.canCalendar ? undefined : () => void runtime.runPromise(Effect.flatMap(ManagedReads, (managed) =>
                 managed.send({ kind: "homeOccurrence", row: { accountId: cards.accountId, grant: cards.grant, id: event.externalId, version: event.etag ?? null } }))),
             };
-          }),
+          })].sort((a, b) => a.at - b.at).slice(0, 3).map(({ at: _at, ...event }) => event),
         }),
     ...visitProps.calendar,
     onAskGrace,
-  }), [weekday, day, ours, owner, accounts, calendars, slice.online, nowMs, updated, slice.canCalendar, calendarActions, cards, readable, runtime, visitProps.calendar, onAskGrace]);
+    };
+  }, [family, showFamily, weekday, day, ours, owner, accounts, calendars, slice.online, nowMs, updated, slice.canCalendar, calendarActions, cards, readable, runtime, visitProps.calendar, onAskGrace]);
 
   const emailProps = useMemo<HomeScreenProps["email"]>(() => withAddEmail({
     ...(ours && accounts
@@ -726,6 +747,7 @@ function HomeScreenConnected({
   }, ours ? addEmail : undefined), [ours, accounts, boxes, read, slice.online, nowMs, updated, owner, cards, readable, visitProps.email, addEmail]);
 
   return (
+    <>
     <HomeScreen className="inset-0"
       bottomInset={Math.max(0, bottom - 6)}
       layout={docked ? (keyboard > 0 ? "greeting" : "compact") : "full"} {...under(covered)} greeting={greeting} name={greetingName} line="Here’s your day"
@@ -742,8 +764,17 @@ function HomeScreenConnected({
       delivery={delivery}
       services={services}
       passwords={passwords}
-      page={slice.homePage}
-      onPageChange={onPageChange} />
+      reflowPages={reflowPages}
+      onOpenShortcut={(item) => void openShortcut(item.id)}
+      onEditShortcuts={() => void navigate(visitSettings).then(() => navigate({ type: "chooseSettingsPage", page: "ShortcutsSettings" }))}
+      page={clampShellHomePage(slice.homePage, shortcuts.items, passwords !== undefined)}
+      onPageChange={(page) => {
+        if (!onPageChange(page)) return false;
+        void setHomePage(homePageIndex(page));
+        return true;
+      }} />
+    {dialog}
+    </>
   );
 }
 
@@ -826,6 +857,7 @@ function HomeSurface({ top, bottom, docked, keyboard, covered }: { top: number; 
 
   const photos = files?.photos ?? emptyPhotos;
   const hasFiles = files !== undefined;
+  // spec/app/files.md, "Story: See my newest photo and papers on Home"
   const photosCardProps = useMemo<HomeScreenProps["photos"]>(() => ({
     title: "Photos",
     photos,
@@ -838,7 +870,7 @@ function HomeSurface({ top, bottom, docked, keyboard, covered }: { top: number; 
     () => (care.remote.videoCallingEnabled ? buildVideoCallingCard(care, online, visitProps.videoCalling) : undefined),
     [care, online, visitProps.videoCalling],
   );
-  const remindersProps = useMemo(() => buildRemindersCard(care, visitProps.reminders), [care, visitProps.reminders]);
+  const remindersProps = useMemo(() => buildRemindersCard(care, visitProps.reminders, dayOf(now.getTime())), [care, visitProps.reminders, now]);
   const musicProps = useMemo(() => buildMusicCard(care, online, visitProps.music, toggleHomeMusic), [care, online, visitProps.music, toggleHomeMusic]);
   const videosProps = useMemo(() => buildVideosCard(care, online, visitProps.videos), [care, online, visitProps.videos]);
   const documentsProps = useMemo(() => buildDocumentsCard(files, visitProps.documents), [files, visitProps.documents]);
@@ -902,9 +934,9 @@ function HomeSurface({ top, bottom, docked, keyboard, covered }: { top: number; 
   );
 }
 
-function CalendarSurface({ covered }: { covered: boolean }) {
+function CalendarSurface({ covered, tabletOnly }: { covered: boolean; tabletOnly?: boolean }) {
   const now = useMinute();
-  return <Calendar now={now.getTime()} {...under(covered)} />;
+  return <Calendar now={now.getTime()} tabletOnly={tabletOnly} {...under(covered)} />;
 }
 
 function SettingsSurface({ covered }: { covered: boolean }) {
@@ -918,6 +950,8 @@ function ManagedSurface({ surface, covered }: { surface: "Email" | "Calendar"; c
   const today = useToday();
   const canHome = useWorkspaceSelector(selectCanVisitHome);
   const { send } = useWorkspaceActions();
+  const tablet = useCalendar(0);
+  if (surface === "Calendar" && tablet?.state.selectedId) return <CalendarSurface covered={covered} tabletOnly />;
   const loading = <ListRow role="status" className="m-6" leading={<Spinner size="lg" aria-hidden />} title={`Getting your ${surface === "Email" ? "email" : "calendar"}…`} />;
   return (
     <AppWindow {...under(covered)} title={surface} icon={surface === "Email" ? <Mail size={26} /> : <CalendarDays size={26} />} closeLabel={`Close ${surface}`} onClose={canHome ? () => void send(visitHome) : undefined}>
@@ -936,6 +970,7 @@ function PasswordsSurface({ covered }: { covered: boolean }) {
   );
 }
 
+// spec/app/handoffs.md, "Story: Close an app without losing what I was doing"
 function useCloseToHome() {
   const { current, send } = useWorkspaceActions();
   return useCallback(() => {
@@ -1151,9 +1186,9 @@ function NoticesWithReminders({ keyboard }: { keyboard: number }) {
   const calendarActions = useCalendarActions();
   const canCalendar = useWorkspaceSelector((w) => w !== undefined && enabled(w, visitCalendar, "Person"));
   const now = useMinute();
-  if (owner !== "Ours" || !accounts) return <Notices keyboard={keyboard} />;
+  if (!accounts) return <Notices keyboard={keyboard} />;
   return (
-    <WithCalendars keys={calKeys}>{(calendars) => (
+    <WithCalendars keys={owner === "Ours" ? calKeys : [0]}>{(calendars) => (
       <Notices
         keyboard={keyboard}
         reminders={reminderNotice(accounts, calendars, now.getTime(), calendarActions, canCalendar)}
@@ -1204,6 +1239,7 @@ function SleepOverlay() {
   const cards = useHomeCards();
   const { accounts } = useAccounts();
   const calKeys = useCalendarKeys();
+  const care = useCarePlatform();
   const wakeEnabled = useWorkspaceSelector(selectWakeEnabled);
   const wakeStatus = useWakeStatus();
   const { current, send } = useWorkspaceActions();
@@ -1222,8 +1258,19 @@ function SleepOverlay() {
         if (event.key === "Enter" || event.key === " ") { event.preventDefault(); wake(); }
       }} />
   );
-  if (!ours || !accounts) return renderSleep(managedNext(cards, now));
-  return <WithCalendars keys={calKeys}>{(calendars) => renderSleep(nextAppointment(accounts, calendars, now.getTime()))}</WithCalendars>;
+  const { family } = useFamilyCalendar();
+  const at = now.getTime();
+  const today = dayOf(at);
+  const due = remindersOn(care.reminders, today, today).find((r) => r.outcome === "Reminded" || r.outcome === "Snoozed" || r.outcome === "Missed");
+  if (due) return renderSleep(`${due.title} · not done yet`);
+  const shared = family.find((event) => event.at >= at && event.at < at + horizon);
+  const google = !ours && cards?.events?.[0];
+  const hosted = google ? { at: hostedAppointmentDate(google).getTime(), text: managedNext(cards, now) } : undefined;
+  const external = shared && (!hosted || shared.at < hosted.at)
+    ? { at: shared.at, text: `${relative(dayOf(shared.at), today)}: ${shared.title}, ${timeLabel(shared.at)}` } : hosted;
+  if (!accounts) return renderSleep(external?.text);
+  return <WithCalendars keys={ours ? calKeys : [0]}>{(calendars) =>
+    renderSleep(nextAppointment(accounts, calendars, at, external))}</WithCalendars>;
 }
 
 const selectScreenSlice = (workspace: Workspace | undefined) => {

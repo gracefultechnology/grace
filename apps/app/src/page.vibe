@@ -560,6 +560,7 @@ effect function hearPageEvent(ctx: PageEventContext, event: PageEvent) {
       try report(ctx.workspace, { type: "changePage", browserInput: { tag: "OpenWindow", url: event.url } })
       return
     }
+    // spec/app/surface.md, "Story: Watch a website's video fullscreen"
     case "Fullscreen": {
       const l = try ctx.layer.get()
       if (event.fullscreen && canEnterFullscreen(l)) try Effect.orDie(ctx.layer.send({ type: "enterFullscreen" }))

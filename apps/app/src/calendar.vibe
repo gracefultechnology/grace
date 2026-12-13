@@ -17,6 +17,7 @@ import { Connector, NeedsSignIn, type DeletionReceipt, type GuidedDispatch, type
 import { followAccounts, Instances, tablet } from "./instances.vibe"
 import { messageRecord } from "../gen/app__email.effect.vibe"
 import { Machine as Notices } from "../gen/app__notices.effect.vibe"
+import { type EventRow, mayOpenHomeEvent } from "../gen/app__handoffs.effect.vibe"
 import { NoticeHost } from "./notices.vibe"
 import { Digest } from "effect/crypto"
 import { Machine as Setup } from "../gen/app__setup.effect.vibe"
@@ -144,6 +145,7 @@ const savedEntry = (v: CalendarView, id: string, details: EntryDetails) => save(
   owner: v.owner, calendarId: v.calendarId, occurrenceId: id, sourceRef: "", sourceAccount: 0, kind: "Appointment", billRef: "", billOrigin: "", billAccount: ""
 }, details, "CalendarUser"), 1, "CalendarUser"), 1, true, "CalendarStore")
 
+// spec/app/calendar.md, "Story: Keep repeating entries distinct"
 function repetitions(v: CalendarView, span: Reach): Published[] {
   return v.series.flatMap(({ version, details: d }) => {
     if (!keepsRepetition(v) || d.recurrence === "Once" || v.deletedSeries.includes(d.seriesId)) return []
@@ -186,7 +188,7 @@ export service CalendarNews {
   verifySaved(key: number, view: CalendarView, occurrence: string, expected: EntryDetails): string!!
   readonly notes: Watched<CalendarNote | undefined>
   readonly recoveredDrafts: Watched<{ task: string; occurrences: readonly string[] } | undefined>
-  open(key: number, id: string, how: Opening): void!!
+  open(key: number, id: string, how: Opening, homeRow?: EventRow): void!!
   edit(key: number, id: string): void!!
   add(day: number): void!!
   readonly reminderAt: (subject: string) => Reminded | undefined
@@ -644,7 +646,8 @@ export const calendars = (linked: boolean) => Layer.effect(CalendarNews, effect 
   const noticeReminders = try coalesced(effect {
     const a = try registry.get()
     const sources = try sourcesOf(a)
-    const due = surfaceOwner(try setup.get(), webView.window.location.hash) === "Ours" ? shownReminders(a, sources).sort((x, y) => x.details.startAt - y.details.startAt) : []
+    const ours = surfaceOwner(try setup.get(), webView.window.location.hash) === "Ours"
+    const due = shownReminders(a, sources).filter((r) => ours || r.key === tablet).sort((x, y) => x.details.startAt - y.details.startAt)
     const same = (r: CalRow, at: Reminded) => r.key === at.key && r.identity.occurrenceId === at.id
     for (const [subject, at] of [...known]) {
       if (due.some((r) => same(r, at))) continue
@@ -679,12 +682,15 @@ export const calendars = (linked: boolean) => Layer.effect(CalendarNews, effect 
 
   const arrival = { type: "visit", destination: "Calendar" } as const
 
-  effect function open(key: number, id: string, how: Opening) {
+  // spec/app/handoffs.md, "Story: Open an event from Home"
+  effect function open(key: number, id: string, how: Opening, homeRow?: EventRow) {
     const box = try boxOf(key)
     const w = try workspace.get()
     const arrive = w.device.surface !== "Calendar"
     if (box === undefined || (arrive && !admits(w, arrival, "Person"))) return
-    const plan = openingPlan(try lead.get(), try box.get(), key === tablet, dayOf(entryAt(try box.get(), id).committed.startAt), how, id)
+    const current = try box.get()
+    if (homeRow && (homeRow.occurrenceId !== id || !mayOpenHomeEvent(w.device, current, homeRow, "RegistryUser"))) return
+    const plan = openingPlan(try lead.get(), current, key === tablet, dayOf(entryAt(current, id).committed.startAt), how, id)
     if (plan === undefined) return
     for (const { onLead, event } of plan) {
       const sent = Effect.as((onLead ? lead : box).send(event, sentBy("ViewUser")), true) catch () => false

@@ -40,6 +40,9 @@ const careActions = [
   action("addReminder", {
     title: Words,
     timeLabel: Schema.optionalKey(Words),
+    startDate: Schema.optionalKey(Day),
+    days: Schema.optionalKey(Schema.Array(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 6 }))).annotate({ description: "weekdays for OnDays, Sunday 0 through Saturday 6" })),
+    notes: Schema.optionalKey(Words),
     recurrence: Schema.optionalKey(Schema.Literals(["Daily", "OnDays", "Once"])),
     tellFamily: Schema.optionalKey(Schema.Boolean),
   }),

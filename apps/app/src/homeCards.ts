@@ -1,10 +1,12 @@
 // spec/app/shell.md, "Story: Reach everyday tasks from Home"; spec/shared/calling.md, "Story: See video calling on Home"; spec/app/music.md, "Story: Listen to the radio"; spec/app/music.md, "Story: See the radio on Home"; spec/app/videos.md, "Story: Watch what my family sent"; spec/app/videos.md, "Story: See videos on Home"; spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"
+import { deliveryGlance, rideGlance, servicesGlance } from "@repo/concierge";
 import { homePaused, personOf } from "@repo/shared";
 import type { HomeMusicCardProps, HomeServiceCardProps } from "@repo/ui";
 import { musicGlance } from "../gen/app__music.ts";
 import { videoGlance } from "../gen/app__videos.ts";
 import { type CarePlatformSnapshot, primaryHelperNameOf } from "./carePlatform.vibe";
-import { reminderTabletStatus } from "./care/reminders.ts";
+import { reminderSummary, reminderTabletStatus } from "./care/reminders.ts";
+import { dayOf } from "./calendarWindow.vibe";
 import type { FileHome } from "./fileLibrary.vibe";
 
 export function greetingNameOf(snapshot: CarePlatformSnapshot): string | undefined {
@@ -74,21 +76,27 @@ export function buildVideoCallingCard(
   };
 }
 
+// spec/app/calendars.md, "Story: See today's reminders at a glance on Home"
 export function buildRemindersCard(
   snapshot: CarePlatformSnapshot,
   open: { readonly disabled: boolean; readonly onClick: () => void },
+  today = dayOf(Date.now()),
 ): HomeServiceCardProps {
   const helperName = primaryHelperNameOf(snapshot.circle);
-  const doneCount = snapshot.reminders.filter((r) => r.outcome === "Done").length;
-  const due = snapshot.reminders.filter((r) => r.outcome === "Reminded");
+  const { glance } = reminderSummary(snapshot.reminders, today, today);
+  const focus = "id" in glance ? snapshot.reminders.filter((r) => r.id === glance.id) : [];
+  const status = glance.tag === "NoRemindersYet" || glance.tag === "NoRemindersToday" ? snapshot.reminders.length ? "Nothing today" : "No reminders yet"
+    : glance.tag === "AllRemindersDone" ? "All done"
+    : glance.tag === "ReminderDueNow" ? "Due now"
+    : glance.tag === "ReminderNotDoneYet" ? "Not done yet"
+    : glance.tag === "ReminderAsksAgain" ? "Asks again later"
+    : glance.more === 0 ? "Last one today" : `${glance.more} more today`;
   return {
     title: "Reminders",
-    status: snapshot.reminders.length > 0
-      ? `${doneCount} of ${snapshot.reminders.length} done today`
-      : "Nothing planned today",
-    badge: due.length > 0 ? `${due.length} due` : undefined,
+    status,
+    badge: glance.tag === "ReminderDueNow" ? "Due" : undefined,
     badgeTone: "signal",
-    rows: snapshot.reminders.slice(0, 2).map((r) => ({
+    rows: focus.map((r) => ({
       id: r.id,
       label: r.title,
       detail: reminderTabletStatus(r, helperName),
@@ -230,6 +238,7 @@ function offlineServiceCard(title: string, open: OpenCard): HomeServiceCardProps
   return { title, status: "Needs the internet", rows: [], ...open };
 }
 
+// spec/concierge/ridePlanning.md, "Story: See my ride on Home and on my calendar"
 export function buildRidesCard(
   snapshot: CarePlatformSnapshot,
   online: boolean,
@@ -237,20 +246,24 @@ export function buildRidesCard(
 ): HomeServiceCardProps {
   if (!online) return offlineServiceCard("Rides", open);
   const helperName = primaryHelperNameOf(snapshot.circle);
-  const active = snapshot.rides.rides.find((r) => r.phase !== "Cancelled" && r.phase !== "Arrived");
-  if (active) {
-    return {
-      title: "Rides",
-      status: `To ${active.destination}`,
-      badge: active.phase === "AwaitingCoSign" ? `Waiting for ${helperName}` : "Booked",
-      badgeTone: active.phase === "AwaitingCoSign" ? "warn" : "ok",
-      rows: [{ id: active.id, label: active.destination, detail: active.driver.firstName ? `Driver: ${active.driver.firstName}` : "Ride planned" }],
-      ...open,
-    };
-  }
-  return { title: "Rides", status: "Where to?", rows: [], ...open };
+  const glance = rideGlance(snapshot.rides);
+  const ride = snapshot.rides.rides.find((item) => item.id === glance.rideId);
+  const status = {
+    GlanceNotSetUp: "Where to?", GlanceIdle: "No rides booked", GlanceOffer: "Ride available",
+    GlanceArrived: "Got there", GlanceBooked: "Ride booked", GlanceBooking: "Booking your ride…",
+    GlanceCarComing: "Car on the way", GlanceOnTheWay: "On your way", GlanceCaregiverSaidNo: `${helperName} said not now`,
+    GlanceWaitingForCaregiver: `Waiting for ${helperName}`, GlanceDoesNotFit: "Check the pickup time",
+    GlanceNotBooked: "Ride not booked", GlanceNoCar: "No car came", GlanceCarHere: "Your car is here",
+  }[glance.kind];
+  return {
+    title: "Rides", status,
+    badge: glance.kind === "GlanceNotSetUp" ? "Not set up" : undefined,
+    rows: ride ? [{ id: ride.id, label: ride.destination, detail: ride.driver.firstName ? `Driver: ${ride.driver.firstName}` : status }] : [],
+    ...open,
+  };
 }
 
+// spec/concierge/groceryAndErrands.md, "Story: See delivery on Home"
 export function buildDeliveryCard(
   snapshot: CarePlatformSnapshot,
   online: boolean,
@@ -258,28 +271,18 @@ export function buildDeliveryCard(
 ): HomeServiceCardProps {
   if (!online) return offlineServiceCard("Delivery", open);
   const helperName = primaryHelperNameOf(snapshot.circle);
-  const activeOrder = snapshot.deliveries.orders.find((o) => o.phase !== "Cancelled" && o.phase !== "Delivered" && o.phase !== "Settled");
-  const lowMeds = snapshot.medicines.meds.filter((m) => m.daysSupplyRemaining <= 7);
-  if (activeOrder) {
-    return {
-      title: "Delivery",
-      status: activeOrder.phase === "AwaitingCoSign" ? `Waiting for ${helperName}` : `${activeOrder.kind} order placed`,
-      badge: activeOrder.phase === "AwaitingCoSign" ? "Waiting" : "Active",
-      badgeTone: activeOrder.phase === "AwaitingCoSign" ? "warn" : "ok",
-      rows: [],
-      ...open,
-    };
-  }
-  return {
-    title: "Delivery",
-    status: lowMeds.length > 0 ? `${lowMeds[0].name} running low` : "Groceries & refills",
-    badge: lowMeds.length > 0 ? "Refill" : undefined,
-    badgeTone: "warn",
-    rows: [],
-    ...open,
-  };
+  const glance = deliveryGlance(snapshot.deliveries);
+  const low = snapshot.medicines.meds.find((med) => med.daysSupplyRemaining <= 7);
+  const status = {
+    DeliveryNotSetUp: "Not set up", NothingOnTheWay: low ? `${low.name} running low` : "Nothing on the way",
+    RestockDue: `${glance.dueCount} to restock`, ReadyToCheckOut: "Ready to check out", CameToday: "Came today",
+    Arriving: "On the way", CaregiverSaidNo: `${helperName} said not now`, WaitingForCaregiver: `Waiting for ${helperName}`,
+    DidItCome: "Did it come?", ProblemWithOrder: "Check your order", FinishYourOrder: "Finish your order",
+  }[glance.kind];
+  return { title: "Delivery", status, rows: [], ...open };
 }
 
+// spec/concierge/homeServices.md, "Story: See Services on Home"
 export function buildServicesCard(
   snapshot: CarePlatformSnapshot,
   online: boolean,
@@ -298,21 +301,13 @@ export function buildServicesCard(
   if (!online) {
     return { title: "Services", status: "Needs the internet", rows: [], ...open };
   }
-  const openJob = snapshot.services.jobs.find((j) => j.phase !== "Cancelled" && j.phase !== "Done");
-  if (openJob) {
-    return {
-      title: "Services",
-      status: openJob.summary,
-      badge: openJob.phase === "PricesReady" ? "Quote ready" : "Active",
-      badgeTone: "info",
-      rows: [],
-      ...open,
-    };
-  }
-  return {
-    title: "Services",
-    status: "Help around the house",
-    rows: [],
-    ...open,
-  };
+  const helperName = primaryHelperNameOf(snapshot.circle);
+  const glance = servicesGlance(snapshot.services);
+  const status = {
+    ServicesNotSetUp: "Not set up", NothingBooked: "Nothing booked", AskingPros: "Calling around",
+    DeskLooking: "Getting prices", PricesIn: "Prices are in", VisitBooked: "Visit booked", BookingPro: "Booking…",
+    VisitArrived: "They’re here", CancellingVisit: "Cancelling…", WaitingForCaregiverOk: `Waiting for ${helperName}`,
+    CaregiverSaidNoJob: `${helperName} said not now`, NoOneFree: "No one free", NoShowJob: "No one came", HomePaused: "Home paused",
+  }[glance.kind];
+  return { title: "Services", status, rows: [], ...open };
 }

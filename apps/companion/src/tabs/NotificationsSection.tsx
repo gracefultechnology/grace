@@ -15,6 +15,7 @@ const selectNotifications = (notifications: CompanionNotifications) => notificat
 
 export function NotificationsSection() {
   const notifications = useNotificationsSelector(selectNotifications);
+  const watching = notifications.watches.filter((watch) => !watch.answered && !watch.fired).length;
   const seniorLabel = useSeniorLabel();
   const uiMeta = useUiMetaState();
   const prefs = useNotificationPrefs();
@@ -96,9 +97,9 @@ export function NotificationsSection() {
         />
       </div>
 
-      {notifications.watches.length > 0 ? (
+      {watching > 0 ? (
         <p className="m-0 text-detail text-muted-foreground">
-          Watching {notifications.watches.length} reminder{notifications.watches.length === 1 ? "" : "s"}.
+          Watching {watching} reminder{watching === 1 ? "" : "s"}.
         </p>
       ) : null}
 

@@ -176,6 +176,7 @@ function Mail({ registry, accountCan, accountSend, boxes, ...props }: MailProps)
   const accountNames = useMemo(() => new Map(registry.accounts.map((a) => [a.id, a.name])), [registry.accounts]);
   const shown = useMemo(() => boxes.filter((b) => showsMail(registry, b.id)), [boxes, registry]);
 
+  // spec/app/emailItem.md, "Story: Find and open the email I intend"
   const opening = useMemo(
     () => shown.find((b) => b.id === openSource(registry, sources)) ?? shown.find((b) => b.state.readKind !== "Search" && b.state.readStatus !== "ReadIdle"),
     [shown, registry, sources],

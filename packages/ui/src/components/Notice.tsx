@@ -18,6 +18,7 @@ export type NoticeProps = Omit<ComponentProps<"div">, "title" | "children"> & {
   onClose?: () => void;
   /** The ✕'s accessible name. */
   closeLabel?: string;
+  closeBinding?: { "data-story": string; "data-quint": string };
   /** `screen` centers it beside the rail, 24px above the screen's bottom edge, over everything; `inline` leaves it in the flow. */
   placement?: "inline" | "screen";
 };
@@ -30,7 +31,7 @@ const marks = { plain: "text-chrome", ok: "text-ok", error: "text-destructive" }
  * @model spec/app/notices.md
  * @design packages/design-system/design.md#notices
  */
-export function Notice({ icon, tone = "plain", title, line, actions, onClose, closeLabel = "Close", placement = "inline", className, ...props }: NoticeProps) {
+export function Notice({ icon, tone = "plain", title, line, actions, onClose, closeLabel = "Close", closeBinding, placement = "inline", className, ...props }: NoticeProps) {
   return (
     <div
       role="status"
@@ -49,7 +50,7 @@ export function Notice({ icon, tone = "plain", title, line, actions, onClose, cl
       </span>
       {actions}
       {onClose && (
-        <Button variant="plain" size="compact-icon" aria-label={closeLabel} onClick={onClose} className="size-14 flex-none">
+        <Button variant="plain" size="compact-icon" aria-label={closeLabel} {...closeBinding} onClick={onClose} className="size-14 flex-none">
           <X aria-hidden size={26} strokeWidth={2.2} />
         </Button>
       )}

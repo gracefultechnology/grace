@@ -31,7 +31,7 @@ import { careStep, isCareAction } from "./replyControls.vibe"
 import { dayNumber } from "./schedule.ts"
 import { isBlockedLoopbackNavigation } from "./openOffer.ts"
 import { findUncheckedAuthorizationCheckbox, formatAmbiguousTargetReason, isRoutineProgressLabel, resolveWalkthroughTarget, sameSiteOrigin, walkthroughStepPayload } from "./walkthrough.schema.ts"
-import { buildWalkthroughReview, Walkthrough, type WalkthroughStepOutcome } from "./walkthrough.vibe"
+import { buildWalkthroughReview, spokenCommitmentApproval, Walkthrough, type WalkthroughStepOutcome } from "./walkthrough.vibe"
 import { PageCues } from "./pageCues.vibe"
 
 type Planned = { readonly commands: readonly AgentAction[]; readonly showsEmail: boolean }
@@ -359,6 +359,7 @@ effect function performWalkthroughAction(
     }
     case "walkthroughStep": {
       try ensureWalkthrough(guide, s, owner, words)
+      if (action.operation === "fill" && Option.isSome(cues)) try cues.value.working(action.target)
       return try walkthroughStepOutcome(workspace, guide, owner, try guide.step(walkthroughStepPayload(action)), autoStage)
     }
     case "dismissBlocker": {
@@ -409,8 +410,12 @@ effect function performWalkthroughAction(
       if (review === undefined) return { outcome: "OwnerRefused" }
       return { outcome: (try guide.stageCommitment(review)) ? "Applied" : "OwnerRefused" }
     }
-    case "approveCommitment":
+    case "approveCommitment": {
+      const conversation = s.workspace.assistant.conversation
+      const approval = spokenCommitmentApproval(conversation.generation, words)
+      if (hasExplicitStage || conversation.origin !== "HerRequest" || !approval.approves) return { outcome: "OwnerRefused" }
       return { outcome: (try guide.approveCommitment()) ? "Applied" : "OwnerRefused" }
+    }
     case "declineCommitment":
       return { outcome: (try guide.declineCommitment()) ? "Applied" : "OwnerRefused" }
   }
@@ -775,8 +780,9 @@ export const agent = Layer.effect(Agent, effect {
       let currentRequest = request
       let showsEmail = false
       for (const action of actions) {
+        const prematureApproval = action.kind === "approveCommitment" && (initialWs.commitment.stage !== "Guarded" || actions.length !== 1)
         const staleAfterNav = pageNavigated && (action.kind === "walkthroughStep" || action.kind === "dismissBlocker" || action.kind === "fill" || action.kind === "stageCommitment")
-        const done: Done = mixedReadPlan
+        const done: Done = mixedReadPlan || prematureApproval
           ? { outcome: "OwnerRefused", showsEmail: false }
           : staleAfterNav
             ? { outcome: "OwnerRefused", showsEmail: false, detail: "The page navigated on the previous action; inspect the new page's Visible controls before taking the next step." }

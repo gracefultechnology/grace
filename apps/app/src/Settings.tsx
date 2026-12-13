@@ -1,7 +1,8 @@
+import { maxShortcuts, missingDefaults } from "./shortcuts.vibe";
 // spec/app/shell.md, "Settings and rail popovers preserve the surface underneath"; spec/app/websiteRequests.md, "Story: Stay signed in to my websites"; spec/app/websiteRequests.md, "Website sign-ins last across tabs and Close browser until browsing data is cleared after one confirmation"; spec/app/accounts.md, "Story: Connect the email I already use"; spec/shared/careCircle.md, "Story: Choose who can call me, view my screen, and control my screen independently"; spec/shared/careCircle.md, "Story: Set my calling photo"; spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"; spec/app/savedDetails.md, "Home and Grace greet her by her saved name and by nothing else"; spec/app/preferences.md, "Undo restores the last setting choice without changing the microphone"; spec/app/setup.md, "Story: Set up my tablet"
 // spec/app/wake.md, "Settings and the sleep screen say when wake detection is unavailable"; spec/app/updates.md, "Story: Keep Grace and Grace OS up to date safely"; spec/app/localPii.md, "Story: Enable or disable local PII redaction and load or unload its model"
 import { type ActorRole, personOf, roleOf, statusOf } from "@repo/shared";
-import { Alert, Avatar, Button, Dialog, DialogActions, DialogContent, DialogTitle, EmptyState, Input, ListRow, PageHeading, PageText, Panel, RetryNotice, SettingsAbout, SettingsApp, type SettingsAppProps, SettingsBrightness, SettingsSwitchRow, SettingsTextSize, SettingsVoice, SignalBadge, Spinner, type SettingsPage as PageName, type WakeState } from "@repo/ui";
+import { Alert, Avatar, Button, Dialog, DialogActions, DialogContent, DialogTitle, EmptyState, HomeShortcutBadge, Input, ListRow, PageHeading, PageText, Panel, RetryNotice, SettingsAbout, SettingsApp, type SettingsAppProps, SettingsBrightness, SettingsSwitchRow, SettingsTextSize, SettingsVoice, SignalBadge, Spinner, type SettingsPage as PageName, type WakeState } from "@repo/ui";
 import { Effect } from "effect";
 import { Check, CircleAlert, Download, KeyRound, RefreshCw, ShieldCheck, Trash, X } from "lucide-react";
 import { type ComponentProps, useState } from "react";
@@ -27,8 +28,61 @@ import { retryPreferences, sampleVoice } from "./preferences.vibe";
 import { SavedDetailsService } from "./savedDetails.vibe";
 import { SetupOnboarding } from "./setupOnboarding.vibe";
 import { Updates, type UpdateView } from "./updates.vibe";
-import { homeEvents, shallowEqual, useAccounts, useCalendarKeys, useCarePlatform, useCarePlatformActions, useLocalPii, useRuntime, useSavedDetails, useSetupSelector, useUpdates, useWakeStatus, useWebsiteRequests, useWorkspace, WithCalendars } from "./useApp.ts";
+import { homeEvents, shallowEqual, useAccounts, useCalendarKeys, useCarePlatform, useCarePlatformActions, useHomeShortcuts, useLocalPii, useRuntime, useSavedDetails, useSetupSelector, useUpdates, useWakeStatus, useWebsiteRequests, useWorkspace, WithCalendars } from "./useApp.ts";
 import { Wifi, WifiHelp } from "./Wifi.tsx";
+
+// spec/app/shortcuts.md, "Story: Add, edit, remove and reflow Home shortcuts without blank gaps"
+function HomeShortcutsSettingsPage() {
+  const { shortcuts, editShortcut, removeShortcut, restoreDefaultShortcuts } = useHomeShortcuts();
+  const [editor, setEditor] = useState<{ id: string; name: string; label: string; removing: boolean }>();
+  const [error, setError] = useState("");
+  const missing = missingDefaults(shortcuts.items);
+  const finish = (saved: boolean) => {
+    if (saved) setEditor(undefined);
+    setError(saved ? "" : "Couldn’t save your changes. Please try again.");
+  };
+  return (
+    <section className="flex flex-col gap-4 pb-6" data-story='spec/app/shortcuts.md, "Story: Add, edit, remove and reflow Home shortcuts without blank gaps"' data-quint="editShortcut">
+      <PageText tone="secondary">To add a website, open it in Internet and choose Add to Home. You have {shortcuts.items.length} of {maxShortcuts} shortcuts.</PageText>
+      {shortcuts.items.map((item) => {
+        const start = (removing: boolean) => {
+          setError("");
+          setEditor({ id: item.id, name: item.title, label: item.subtitle, removing });
+        };
+        return (
+          <ListRow key={item.id} leading={<HomeShortcutBadge shortcut={item} size="sm" />} title={item.title}
+            subtitle={item.subtitle ? [item.subtitle, item.domain].join(" · ") : item.domain}
+            trailing={<div className="flex gap-2">
+              <Button variant="tinted" size="pill" data-story='spec/app/shortcuts.md, "Story: Add, edit, remove and reflow Home shortcuts without blank gaps"' data-quint="editShortcut" aria-label={"Edit " + item.title} onClick={() => start(false)}>Edit</Button>
+              <Button variant="tinted-warn" size="pill" data-story='spec/app/shortcuts.md, "Story: Add, edit, remove and reflow Home shortcuts without blank gaps"' data-quint="removeShortcut" aria-label={"Remove " + item.title} onClick={() => start(true)}>Remove</Button>
+            </div>} />
+        );
+      })}
+      {missing.length > 0 && <div>
+        <Button variant="tinted" size="pill" data-story='spec/app/shortcuts.md, "Story: Add, edit, remove and reflow Home shortcuts without blank gaps"' data-quint="restoreDefaultShortcuts" disabled={shortcuts.items.length >= maxShortcuts}
+          onClick={() => void restoreDefaultShortcuts().then(finish)}>Restore default shortcuts</Button>
+      </div>}
+      {error && !editor && <p role="alert">{error}</p>}
+      {editor && <Dialog open onOpenChange={(open) => { if (!open) setEditor(undefined); }}>
+        <DialogContent>
+          <DialogTitle>{editor.removing ? "Remove " + editor.name + " from Home?" : "Edit shortcut"}</DialogTitle>
+          {editor.removing ? <PageText>Your account and saved password will stay on this tablet.</PageText> : (
+            <div className="flex flex-col gap-3">
+              <label>Name<Input aria-label="Name" value={editor.name} onChange={(e) => setEditor({ ...editor, name: e.currentTarget.value })} /></label>
+              <label>Label<Input aria-label="Label" value={editor.label} onChange={(e) => setEditor({ ...editor, label: e.currentTarget.value })} /></label>
+            </div>
+          )}
+          {error && <p role="alert">{error}</p>}
+          <DialogActions>
+            {editor.removing ? <Button variant="tinted-warn" data-story='spec/app/shortcuts.md, "Story: Add, edit, remove and reflow Home shortcuts without blank gaps"' data-quint="removeShortcut" onClick={() => void removeShortcut(editor.id).then(finish)}>Remove</Button>
+              : <Button variant="prominent" data-story='spec/app/shortcuts.md, "Story: Add, edit, remove and reflow Home shortcuts without blank gaps"' data-quint="editShortcut" disabled={!editor.name.trim()} onClick={() => void editShortcut(editor.id, editor.name, editor.label).then(finish)}>Save changes</Button>}
+            <Button variant="tinted" onClick={() => { setEditor(undefined); setError(""); }}>Cancel</Button>
+          </DialogActions>
+        </DialogContent>
+      </Dialog>}
+    </section>
+  );
+}
 
 const names: Record<SettingsPage, PageName> = {
   TextSizeSettings: "text-size",
@@ -38,6 +92,7 @@ const names: Record<SettingsPage, PageName> = {
   NetworkHelpSettings: "wifi",
   EmailCalendarSettings: "email-calendar",
   AccountSettings: "account",
+  ShortcutsSettings: "home-shortcuts",
   PeopleWhoHelpSettings: "people-who-help",
   RememberedSettings: "remembered",
   AboutSettings: "about",
@@ -49,6 +104,7 @@ const pages: PageName[] = [
   "wifi",
   "email-calendar",
   "account",
+  "home-shortcuts",
   "people-who-help",
   "remembered",
   "about",
@@ -1040,7 +1096,7 @@ export function Settings({ hostedAppointment, ...props }: Pick<ComponentProps<"d
           <Button variant="tinted" size="pill" onClick={() => void send({ type: "undoPreferences" })}>Undo last change</Button>
         </div>
       )}
-      {page === "AccountSettings" ? <GraceAccountSettings /> : page === "TextSizeSettings" ? (
+      {page === "AccountSettings" ? <GraceAccountSettings /> : page === "ShortcutsSettings" ? <HomeShortcutsSettingsPage /> : page === "TextSizeSettings" ? (
         <TextSizePanel personName={personName} owner={owner} hostedAppointment={hostedAppointment} value={textSizes[preferences.textSize]}
           onChange={(value) => {
             const found = textSizeEntries.find((entry) => entry[1] === value);

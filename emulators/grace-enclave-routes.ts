@@ -236,7 +236,7 @@ export interface RouteContext {
 }
 
 const COMPANION_AREAS = new Set(["digest", "calendar", "services", "notifications", "pairing", "media"]);
-const CARE_HELPER_BLOCKED_COMPANION_AREAS = new Set(["pairing", "notifications", "services"]);
+const SELF_PAIRING_ACTIONS = new Set(["joinCircle", "removeThisPhone", "photoStored", "skipPhoto", "notificationsAnswered", "skipNotifications", "askAgain", "cancelPairing"]);
 
 export function resolveAuditActor(role: EnclaveCallerRole): AuditActor | undefined {
   switch (role) {
@@ -2012,7 +2012,9 @@ export function handleCompanionAndPlatformRoutes(ctx: RouteContext): boolean {
     if (!COMPANION_AREAS.has(area)) return false;
     const recordArea = hh.companion[area];
     if (!recordArea) return false;
-    if (session.actorRole === "ConciergeAgent") {
+    const admin = session.actorRole === "SeniorOwner" || session.actorRole === "PrimaryCaregiver";
+    const editor = session.actorRole === "CaregiverEditor";
+    if (session.actorRole === "ConciergeAgent" || (req.method === "GET" && area === "services" && !editor && !admin)) {
       return auditedDeny(ctx, "Auth", `companion.${area}.role_denied`, 403, { error: "companion_sync_denied", area });
     }
     if (req.method === "GET") {
@@ -2033,18 +2035,24 @@ export function handleCompanionAndPlatformRoutes(ctx: RouteContext): boolean {
       return true;
     }
     if (req.method === "POST") {
-      if (
-        (session.actorRole === "CareHelper" || session.actorRole === "FamilyMember") &&
-        CARE_HELPER_BLOCKED_COMPANION_AREAS.has(area)
-      ) {
+      const body = parseBodyOrReject(ctx, decodeCompanionSyncBody);
+      if (!body) return true;
+      const personal = area === "pairing" && SELF_PAIRING_ACTIONS.has(body.action ?? "");
+      const share = area === "media" && session.actorRole === "FamilyMember" && body.action === "sendPhotoOrClip";
+      if (!admin && !personal && !share && !(editor && area !== "pairing")) {
         return auditedDeny(ctx, "Auth", `companion.${area}.write.role_denied`, 403, {
           error: "forbidden_actor",
           area,
           actorRole: session.actorRole,
         });
       }
-      const body = parseBodyOrReject(ctx, decodeCompanionSyncBody);
-      if (!body) return true;
+      if (area === "notifications" && body.action === "fireReminderWatch" && body.data.planReceipt !== undefined) {
+        const receipt = body.data.planReceipt;
+        if (typeof receipt !== "object" || receipt === null || !("reminderRevision" in receipt) || receipt.reminderRevision !== hh.remindersRevision ||
+            !("dueMin" in receipt) || typeof receipt.dueMin !== "number" || Math.floor(Date.now() / 60_000) < receipt.dueMin + 62) {
+          return auditedDeny(ctx, "Auth", "companion.notifications.watch_conflict", 409, { error: "reminder_watch_conflict" });
+        }
+      }
       if (body.expectedRevision !== undefined && body.expectedRevision !== recordArea.revision) {
         reply(409, {
           error: "companion_sync_conflict",
@@ -2054,8 +2062,34 @@ export function handleCompanionAndPlatformRoutes(ctx: RouteContext): boolean {
         });
         return true;
       }
+      let data = body.data;
+      if (area === "calendar") {
+        const seen: readonly unknown[] = Array.isArray(recordArea.data.seen) ? recordArea.data.seen : [];
+        if (body.action === "sheSawIt") {
+          if (session.actorRole !== "SeniorOwner") {
+            return auditedDeny(ctx, "Auth", "companion.calendar.receipt.role_denied", 403, { error: "forbidden_actor" });
+          }
+          const { id, atMin } = body.data;
+          const events: readonly unknown[] = Array.isArray(recordArea.data.events) ? recordArea.data.events : [];
+          const eligible = events.some((row) => typeof row === "object" && row !== null && "id" in row && row.id === id &&
+            "graceTells" in row && row.graceTells === true && (!("visibility" in row) || row.visibility === "SharedWithSenior") &&
+            (!("direction" in row) || row.direction === "BothWays" || row.direction === "IntoDayOnly"));
+          if (!eligible || typeof id !== "string" || !id || body.expectedRevision !== recordArea.revision ||
+              typeof atMin !== "number" || !Number.isInteger(atMin) || atMin < 0 || atMin >= 1440 ||
+              seen.some((row) => typeof row === "object" && row !== null && "id" in row && row.id === id)) {
+            return auditedDeny(ctx, "Auth", "companion.calendar.receipt.conflict", 409, { error: "calendar_receipt_conflict" });
+          }
+          data = { seen: [...seen, { id, atMin }] };
+        } else if (seen.length || "seen" in data) {
+          data = { ...data, seen };
+        }
+      }
       recordArea.revision += 1;
-      recordArea.data = { ...recordArea.data, ...body.data };
+      recordArea.data = body.action === "sheSawIt" && area === "calendar"
+        ? { ...recordArea.data, ...data }
+        : area === "pairing" && body.action && body.action !== "save" && typeof data.action !== "string"
+          ? { ...data, action: body.action }
+          : data;
       const { record } = appendAudit(hh, "Auth", "AllowAudit", resolveAuditActor(session.actorRole) ?? "AuditEnclaveService", `companion.${area}.${body.action ?? "sync"}`);
       if (area === "media") {
         const mediaId =
@@ -2073,7 +2107,7 @@ export function handleCompanionAndPlatformRoutes(ctx: RouteContext): boolean {
 
   if (req.pathname === "/api/product/enclave/reminders") {
     if (req.method === "GET") {
-      reply(200, { householdId, revision: hh.remindersRevision, reminders: Object.values(hh.reminders) });
+      reply(200, { householdId, revision: hh.remindersRevision, serverNowMs: Date.now(), reminders: Object.values(hh.reminders) });
       return true;
     }
     if (req.method === "POST") {
@@ -2085,27 +2119,58 @@ export function handleCompanionAndPlatformRoutes(ctx: RouteContext): boolean {
       }
       const body = parseBodyOrReject(ctx, decodeRemindersBody);
       if (!body) return true;
-      if (body.expectedRevision !== undefined && body.expectedRevision !== hh.remindersRevision) {
+      const id = body.action === "replaceAll" ? undefined : body.action === "upsert" ? body.reminder.id : body.id;
+      const previous = id !== undefined && Object.hasOwn(hh.reminders, id) ? hh.reminders[id] : undefined;
+      const day = body.action === "upsert" ? body.reminder.outcomeDate : "outcomeDate" in body ? body.outcomeDate : undefined;
+      const sameDay = day === undefined || day === previous?.outcomeDate;
+      const snoozes = sameDay && typeof previous?.snoozes === "number" ? previous.snoozes : 0;
+      if (
+        (body.expectedRevision !== undefined && body.expectedRevision !== hh.remindersRevision) ||
+        (day !== undefined && typeof previous?.outcomeDate === "string" && day < previous.outcomeDate) ||
+        (sameDay && (body.action === "skip" || body.action === "snooze") &&
+          (previous?.done === true || previous?.outcome === "Done" || previous?.outcome === "Skipped")) ||
+        (body.action === "snooze" && snoozes >= 2)
+      ) {
         return auditedDeny(ctx, "Phi", `reminders.${body.action}.conflict`, 409, {
           error: "reminders_conflict",
           expectedRevision: body.expectedRevision,
           currentRevision: hh.remindersRevision,
         });
       }
+      const priorHistory = previous?.history;
+      const history: Record<string, unknown> = { ...(body.action === "upsert" ? body.reminder.history : {}), ...(typeof priorHistory === "object" && priorHistory !== null ? priorHistory : {}) };
       if (body.action === "upsert") {
-        hh.reminders[body.reminder.id] = { ...body.reminder, tellFamily: body.reminder.tellFamily ?? false };
+        const reminder = body.reminder;
+        const result = reminder.outcome;
+        if (day && (result === "Missed" || result === "Done" || result === "Skipped")) history[day] = result;
+        const preserve = previous !== undefined && previous.outcomeDate !== undefined && day === undefined &&
+          previous.startDate === reminder.startDate && previous.timeIso === reminder.timeIso &&
+          previous.recurrence === reminder.recurrence && JSON.stringify(previous.days) === JSON.stringify(reminder.days);
+        hh.reminders[reminder.id] = {
+          ...(previous?.photoRef ? { photoRef: previous.photoRef } : {}),
+          ...(previous?.kind ? { kind: previous.kind } : {}),
+          ...reminder,
+          markedByCaregiver: sameDay && previous?.markedByCaregiver === true,
+          history,
+          tellFamily: reminder.tellFamily ?? false,
+          ...(preserve ? {
+            outcomeDate: previous.outcomeDate,
+            done: previous.done === true,
+            outcome: previous.outcome,
+            snoozes: previous.snoozes ?? 0,
+            snoozedUntilIso: previous.snoozedUntilIso,
+          } : {}),
+        };
       } else if (body.action === "complete" || body.action === "skip" || body.action === "snooze") {
-        const existing = hh.reminders[body.id];
-        if (existing) {
-          const sameDay = !body.outcomeDate || body.outcomeDate === existing.outcomeDate;
-          const snoozes = sameDay && typeof existing.snoozes === "number" ? existing.snoozes : 0;
-          hh.reminders[body.id] = {
-            ...existing, outcomeDate: body.outcomeDate, done: body.action === "complete",
-            outcome: body.action === "snooze" ? undefined : body.action === "complete" ? "Done" : "Skipped",
-            snoozedUntilIso: body.action === "snooze" ? body.snoozedUntilIso : undefined,
-            snoozes: body.action === "snooze" ? snoozes + 1 : snoozes,
-          };
-        }
+        if (!previous) return auditedDeny(ctx, "Phi", `reminders.${body.action}.missing`, 404, { error: "reminder_not_found" });
+        if (day && body.action !== "snooze") history[day] = body.action === "complete" ? "Done" : "Skipped";
+        hh.reminders[body.id] = {
+          ...previous, history, markedByCaregiver: body.action === "complete" && session.actorRole !== "SeniorOwner",
+          outcomeDate: day ?? previous.outcomeDate, done: body.action === "complete",
+          outcome: body.action === "snooze" ? undefined : body.action === "complete" ? "Done" : "Skipped",
+          snoozedUntilIso: body.action === "snooze" ? body.snoozedUntilIso : undefined,
+          snoozes: body.action === "snooze" ? snoozes + 1 : snoozes,
+        };
       } else if (body.action === "remove") {
         delete hh.reminders[body.id];
       } else {

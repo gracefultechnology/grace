@@ -3489,6 +3489,41 @@ describe("develop-next Phase 2 external service and Grace Cloud Enclave emulator
         expect(await deniedRem.json()).toMatchObject({ error: "forbidden_actor" });
       }
 
+      const calendar = async (headers: typeof seniorHeaders, body: unknown) =>
+        fetch(`${base}/api/product/enclave/companion/calendar`, { method: "POST", headers, body: JSON.stringify(body) });
+      const events = [{ id: "visit", graceTells: true }, { id: "private", visibility: "Personal", graceTells: true }];
+      for (const headers of [helperHeaders, familyHeaders]) {
+        expect((await calendar(headers, { action: "createSharedEvent", data: { events } })).status).toBe(403);
+        expect((await fetch(`${base}/api/product/enclave/companion/services`, { headers })).status).toBe(403);
+      }
+      const createdEvent = await calendar(primaryHeaders, { action: "createSharedEvent", data: { events, seen: [{ id: "visit", atMin: 1 }] } });
+      const createdBody = await createdEvent.json() as { revision: number };
+      expect(createdBody).toMatchObject({ data: { events, seen: [] } });
+      const ack = { action: "sheSawIt", expectedRevision: createdBody.revision, data: { id: "visit", atMin: 620 } };
+      expect((await calendar(primaryHeaders, ack)).status).toBe(403);
+      expect((await calendar(seniorHeaders, { ...ack, data: { id: "private", atMin: 620 } })).status).toBe(409);
+      expect(await (await calendar(seniorHeaders, ack)).json()).toMatchObject({ data: { events, seen: [ack.data] } });
+      expect((await calendar(seniorHeaders, ack)).status).toBe(409);
+      const readCalendar = await fetch(`${base}/api/product/enclave/companion/calendar`, { headers: primaryHeaders });
+      expect(await readCalendar.json()).toMatchObject({
+        area: "calendar", revision: createdBody.revision + 1, data: { events, seen: [ack.data] },
+      });
+      const notificationUrl = `${base}/api/product/enclave/companion/notifications`;
+      const watches = [
+        { occurrenceId: "occ-a", dueMin: 545, fired: true, answered: false },
+        { occurrenceId: "occ-b", dueMin: 665, fired: false, answered: true },
+      ];
+      const preferences = {
+        quiet: true, quietFrom: "21:00", quietTo: "08:00", missedRemindersOn: false, rideUpdatesOn: true, watches,
+      };
+      const savePreferences = (headers: typeof seniorHeaders) => fetch(notificationUrl, {
+        method: "POST", headers, body: JSON.stringify({ action: "setMissedReminders", expectedRevision: 0, data: preferences }),
+      });
+      expect((await savePreferences(helperHeaders)).status).toBe(403);
+      expect((await savePreferences(primaryHeaders)).status).toBe(200);
+      expect((await savePreferences(editorHeaders)).status).toBe(409);
+      const restored = await fetch(notificationUrl, { headers: seniorHeaders });
+      expect(await restored.json()).toMatchObject({ area: "notifications", revision: 1, data: preferences });
       const helperUpsert = await fetch(`${base}/api/product/enclave/reminders`, {
         method: "POST",
         headers: helperHeaders,
@@ -3531,6 +3566,7 @@ describe("develop-next Phase 2 external service and Grace Cloud Enclave emulator
       const synced = await (await fetch(`${base}/api/product/enclave/reminders`, { headers: seniorHeaders })).json() as unknown;
       expect(synced).toMatchObject({ reminders: [{ done: false, outcomeDate: "2026-12-09", snoozes: 1 }] });
       expect(synced).not.toHaveProperty("reminders.0.outcome");
+      expect(synced).toHaveProperty("serverNowMs", expect.any(Number));
 
       const primaryComplete = await fetch(`${base}/api/product/enclave/reminders`, {
         method: "POST",
@@ -3543,6 +3579,30 @@ describe("develop-next Phase 2 external service and Grace Cloud Enclave emulator
         reminders: [{ id: "rem-walk", done: true, outcome: "Done", outcomeDate: "2026-12-09" }],
       });
       expect(completed).not.toHaveProperty("reminders.0.snoozedUntilIso");
+      for (const [body, status] of [
+        [{ action: "skip", id: "rem-walk", outcomeDate: "2026-12-07" }, 409],
+        [{ action: "snooze", id: "rem-walk", outcomeDate: "2026-12-09", snoozedUntilIso: "2026-12-09T18:30:00Z" }, 409],
+        [{ action: "snooze", id: "rem-walk", outcomeDate: "2026-12-11", snoozedUntilIso: "In 15 minutes" }, 400],
+        [{ action: "skip", id: "rem-walk", outcomeDate: "2026-02-30" }, 400],
+        [{ action: "complete", id: "removed", outcomeDate: "2026-12-11" }, 404],
+      ] as const) {
+        const refused = await fetch(`${base}/api/product/enclave/reminders`, {
+          method: "POST", headers: editorHeaders, body: JSON.stringify(body),
+        });
+        expect(refused.status).toBe(status);
+      }
+      for (const planReceipt of [{ reminderRevision: 4, dueMin: 0 }, { reminderRevision: 5, dueMin: 4_000_000_000 }]) {
+        const refused = await fetch(`${base}/api/product/enclave/companion/notifications`, {
+          method: "POST", headers: primaryHeaders, body: JSON.stringify({ action: "fireReminderWatch", data: { planReceipt } }),
+        });
+        expect(refused.status).toBe(409);
+        expect(await refused.json()).toMatchObject({ error: "reminder_watch_conflict" });
+      }
+      const stillDone = await fetch(`${base}/api/product/enclave/reminders`, { headers: seniorHeaders });
+      expect(await stillDone.json()).toMatchObject({ revision: 5, reminders: [{
+        outcome: "Done", outcomeDate: "2026-12-09", markedByCaregiver: true,
+        history: { "2026-12-07": "Skipped", "2026-12-09": "Done" },
+      }] });
     } finally {
       await enabledEnclave.stop();
     }

@@ -7,7 +7,9 @@ import { chromium, request, type APIRequestContext, type Browser, type BrowserCo
 import { afterAll, assert, beforeAll, describe, expect, it, vi } from "vitest";
 import { pickSiteCue, siteGraceMayFill, siteGraceMayTap, sitePersonOnlyTap, type SiteElement } from "../gen/app__billCues.ts";
 import { checkoutObservation, checkoutFields } from "./checkoutObservation.ts";
-import { guideSiteControl } from "./assistiveGuide.vibe";
+import { initial as initialShortcuts } from "../gen/app__shortcuts.ts";
+import { computeBrowserToolbarState } from "../src/shortcuts.vibe";
+import { guideTaskLogin, guideSiteControl } from "./assistiveGuide.vibe";
 import type { SurfacePlugin } from "../src/surfacePlugin.ts";
 import { browserToolbarAction } from "../gen/app__browserControls.ts";
 import { hasObservedLoginForm, siteElementsOf, siteGuideRequest } from "../src/billPage.ts";
@@ -99,6 +101,7 @@ type TwinSession = {
       readonly expectedConsequence: "PersonOnly" | "Commit";
       readonly title: string;
       readonly screenshotName?: string;
+      readonly expectedReview?: { readonly cost?: number; readonly detail: string };
       readonly verifyUncommittedBeforeTap?: () => Promise<void>;
     },
   ) => Promise<void>;
@@ -245,9 +248,9 @@ async function openTwinSession(browser: Browser, handle: TwinHandle): Promise<Tw
       expect(JSON.stringify(guided.result.summary)).not.toContain(handle.site.DEFAULT_CREDENTIALS.password);
     } else {
       expect(dispatched, title).toEqual([]);
-      expect(guided.cue, JSON.stringify(guided.result)).toMatchObject({ tag: "ShowSiteCue", nodeId: element.id });
+      expect(guided.cue, JSON.stringify({ ...guided.result, review: guided.reviewIssue })).toMatchObject({ tag: "ShowSiteCue", nodeId: element.id });
     }
-    return guided.result;
+    return { ...guided.result, proposal: guided.proposal };
   };
 
   const waitForGuide = async (title: string) => {
@@ -305,6 +308,7 @@ async function openTwinSession(browser: Browser, handle: TwinHandle): Promise<Tw
       readonly expectedConsequence: "PersonOnly" | "Commit";
       readonly title: string;
       readonly screenshotName?: string;
+      readonly expectedReview?: { readonly cost?: number; readonly detail: string };
       readonly verifyUncommittedBeforeTap?: () => Promise<void>;
     },
   ): Promise<void> => {
@@ -346,6 +350,12 @@ async function openTwinSession(browser: Browser, handle: TwinHandle): Promise<Tw
     const result = await guidedAction(observation, element, opts.title, "protected");
     expect(result.kind).toBe(opts.expectedConsequence === "Commit" ? "NeedsCommitApproval" : "NeedsPerson");
 
+    if (opts.expectedReview) {
+      const review = result.proposal?.tag === "WalkthroughTerms" ? result.proposal.walkthrough : undefined;
+      expect(review?.targetRef).toBe(element.id);
+      expect(review?.summary).toContain(opts.expectedReview.detail);
+      if (opts.expectedReview.cost !== undefined) expect(review).toMatchObject({ cost: opts.expectedReview.cost, currency: "USD", priced: true });
+    }
     await waitForGuide(opts.title);
 
     if (opts.verifyUncommittedBeforeTap) {
@@ -437,6 +447,113 @@ describe("Browser guidance through the eight local website emulators", () => {
     vi.unstubAllGlobals();
     await hostWindow.happyDOM.close();
   });
+
+  // spec/app/workspace.md, "Her yes to Grace's help on a website lets Grace read it until that task ends or she closes Grace"
+  // spec/app/browserControls.md, "Story: Offer one clear contextual toolbar action for login assist or Home shortcuts"
+  // spec/app/execution.md, "Story: Interrupt or navigate without stale actions"
+  it("opens a custom library, guides sign-in only for that task and rejects a stale cue after reloading", async () => {
+    const context = await browser.newContext({ serviceWorkers: "block" });
+    try {
+      const origin = "https://books.library.example";
+      const url = origin + "/signin";
+      await context.route("**/*", (route) => route.request().url() === url ? route.fulfill({
+        contentType: "text/html",
+        body: `<title>Library sign in</title><main><form>
+          <label>Email <input type="email" autocomplete="username"></label>
+          <label>Password <input type="password" autocomplete="current-password"></label>
+          <button>Sign in</button></form></main>`,
+      }) : route.abort());
+      const page = await context.newPage();
+      const site: Site = { page, origin, browser: context, session: await observeFromDocumentStart(page) };
+      const actions: string[] = [];
+      const visible = async () => Schema.decodeUnknownSync(InspectGuideResult)(await observeSite(site, { kind: "inspectGuide" })).ringAvailable;
+      const plugin = {
+        async createSurface(request: { readonly url?: string }) {
+          expect(request.url).toBe(url);
+          await page.goto(url);
+        },
+        async controlPage(request: SurfaceCommand) {
+          const command = request.command;
+          actions.push(command.subaction === "guide" ? command.guidance?.kind ?? "" : command.subaction);
+          if (command.subaction !== "snapshot" && command.subaction !== "guide") throw new Error("Sign-in belongs to the person");
+          return observeSite(site, { kind: "control", request });
+        },
+      };
+      const outcome = await guideTaskLogin(plugin as SurfacePlugin, url, async () => {
+        await expect.poll(visible).toBe(true);
+        await expect.poll(() => page.locator("input[type=password]").inputValue()).toBe("");
+        await page.reload();
+        expect(await visible()).toBe(false);
+      }, async () => {
+        await expect.poll(() => actions.at(-1)).toBe("hide");
+        expect(await visible()).toBe(false);
+      });
+      expect(outcome.started).toBe(true);
+      expect(outcome.observation).toBe(false);
+      expect(outcome.result.kind).toBe("NeedsPerson");
+      expect(outcome.cue.tag).toBe("ShowSiteCue");
+      expect(outcome.stale.tag).toBe("NoCue");
+      expect(outcome.resumed.tag).toBe("ShowSiteCue");
+      expect(outcome.closed.tag).toBe("NoCue");
+      expect(outcome.afterClose).toBeUndefined();
+      expect(actions.filter((action) => action !== "snapshot")).toEqual(["show", "hide", "show", "hide"]);
+      expect(actions.at(-1)).toBe("hide");
+      const loginVisible = hasObservedLoginForm(outcome.first);
+      expect(loginVisible).toBe(true);
+      const toolbar = (loginOrigin: string) => computeBrowserToolbarState({ tab: outcome.tab, shortcuts: initialShortcuts, loginVisible, loginOrigin });
+      expect(toolbar(origin).action).toBe("FillSavedLoginPill");
+      expect(toolbar("https://library.example").action).toBe("OpenPasswordsPill");
+    } finally {
+      await context.close();
+    }
+  }, 30_000);
+
+  // spec/app/execution.md, "Story: Get help on the website I chose"
+  it("searches a custom library catalog but refuses the same input after a sibling-origin redirect", async () => {
+    const context = await browser.newContext({ serviceWorkers: "block" });
+    try {
+      const origin = "https://books.library.example";
+      const url = origin + "/catalog";
+      const other = "https://account.library.example/catalog";
+      await context.route("**/*", (route) => [url, other].includes(route.request().url()) ? route.fulfill({
+        contentType: "text/html",
+        body: `<title>Catalog</title><main>
+          <label>Find a book <input type="search"></label><button type="button">Search</button>
+          <p role="status"></p><script>
+            document.querySelector("button").onclick = () => {
+              document.querySelector("p").textContent = "Books about " + document.querySelector("input").value;
+            };
+          </script></main>`,
+      }) : route.abort());
+      const page = await context.newPage();
+      const site: Site = { page, origin, browser: context, session: await observeFromDocumentStart(page) };
+      const actions: string[] = [];
+      const plugin = {
+        createSurface(request: { readonly url?: string }) { expect(request.url).toBe(url); return Promise.resolve(); },
+        async controlPage(request: SurfaceCommand) {
+          const { command } = readAction(request);
+          if (command.subaction !== "snapshot" && command.subaction !== "guide") {
+            actions.push(command.subaction);
+            expect(command.taskPolicy?.maxConsequence).toBe("stage");
+            expect(command.taskPolicy?.commitGrant).toBeUndefined();
+          }
+          return observeSite(site, { kind: "control", request });
+        },
+      };
+      const fill = () => guideSiteControl(plugin as SurfacePlugin, url, "Find a book", "Look up gardening", "gardening");
+      await page.goto(url);
+      expect((await fill()).result.kind).toBe("Applied");
+      expect(await page.getByRole("searchbox").inputValue()).toBe("gardening");
+      expect((await guideSiteControl(plugin as SurfacePlugin, url, "Search", "Search books")).result.kind).toBe("Applied");
+      expect(await page.getByRole("status").textContent()).toBe("Books about gardening");
+      await page.goto(other);
+      expect((await fill()).result.kind).toBe("BlockedOrigin");
+      expect(await page.getByRole("searchbox").inputValue()).toBe("");
+      expect(actions).toEqual(["fill", "click"]);
+    } finally {
+      await context.close();
+    }
+  }, 30_000);
 
   it("1. YouTube (Videos): 2-step sign in, search, watch, play/pause, vol up/down, mute/unmute, captions, fullscreen, favorites, sign out", async () => {
     const twin = twins.sites.youtube;
@@ -580,6 +697,8 @@ describe("Browser guidance through the eight local website emulators", () => {
       await s.guideNavigationOrEdit((el) => /^add to liked songs$/iu.test(elementLabel(el)) || /^save to liked songs$/iu.test(elementLabel(el)), "Like track");
       await expect.poll(async () => (await fetchTwinState(twin)).state.likedTrackIds).toContain("tr-4");
 
+      await s.guideNavigationOrEdit((el) => /^pause$/iu.test(elementLabel(el)), "Pause while editing the playlist");
+      await expect.poll(async () => ((await fetchTwinState(twin)).state.player as { playing: boolean }).playing).toBe(false);
       await s.guideNavigationOrEdit((el) => /^create$/iu.test(elementLabel(el)), "Create playlist");
       await s.waitForUrlMatch(/\/playlist\//u);
       await s.guideNavigationOrEdit((el) => /edit details/iu.test(elementLabel(el)), "Edit playlist details");
@@ -710,6 +829,7 @@ describe("Browser guidance through the eight local website emulators", () => {
       await s.gracePointAndPersonTap((el) => /place order/iu.test(elementLabel(el)), {
         expectedConsequence: "Commit",
         title: "Tap Place order",
+        expectedReview: { cost: 1561, detail: "Visa •••• 4242" },
         screenshotName: "qa-03-instacart-pay-ring",
         verifyUncommittedBeforeTap: async () => {
           expect((await fetchTwinState(twin)).state).toMatchObject({ orders: [], totalCents: 1561, paymentMethod: "Visa •••• 4242" });
@@ -795,6 +915,7 @@ describe("Browser guidance through the eight local website emulators", () => {
       await s.gracePointAndPersonTap((el) => /^request comfort$/iu.test(elementLabel(el)), {
         expectedConsequence: "Commit",
         title: "Tap Request Comfort",
+        expectedReview: { cost: quotes.find((item) => item.name === "Comfort")?.fareCents ?? -1, detail: "Request Comfort" },
         screenshotName: "qa-04-uber-request-ring",
         verifyUncommittedBeforeTap: async () => {
           expect((await fetchTwinState(twin)).state.activeRide).toBeNull();
@@ -891,6 +1012,7 @@ describe("Browser guidance through the eight local website emulators", () => {
       await s.gracePointAndPersonTap((el) => /confirm and book/iu.test(elementLabel(el)), {
         expectedConsequence: "Commit",
         title: "Tap Confirm and book",
+        expectedReview: { detail: "$117.68/hr" },
         screenshotName: "qa-05-taskrabbit-book-ring",
         verifyUncommittedBeforeTap: async () => {
           expect(((await fetchTwinState(twin)).state.bookings as unknown[]).length).toBe(0);

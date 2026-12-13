@@ -8,11 +8,13 @@ import { type GraceAccount, type Setup, managedReadAccountId, mayChangeManaged, 
 import { actionableMailBody, inboxTrashVersion, keepMailDraft, localMailDraft, ManagedReads, type EventRow, type LocalMailDraft, type MailReply, type ManagedFolder, type ManagedSnapshot, type ManagedWrite, type AppointmentChange, type ReadView } from "./managedReads.vibe";
 import { messageLinkParts } from "./messageLinks.vibe";
 import { calendarGrid } from "./calendarDisplay.ts";
+import { CalendarReminderRow, useFamilyCalendar } from "./Calendar.tsx";
+import { navigation } from "./calendar.vibe";
 import { createDayStarts, dayOf, instant, shownDays } from "./calendarWindow.vibe";
 import type { Navigation } from "../gen/app__calendarView.ts";
 import { webOrigin } from "./graceAccount.vibe";
 import { NoticeHost } from "./notices.vibe";
-import { senderName, useManagedReadsSnapshot, useRuntime, useSetupSelector } from "./useApp.ts";
+import { senderName, useCalendar, useCalendarActions, useManagedReadsSnapshot, useRuntime, useSetupSelector } from "./useApp.ts";
 
 const calendarDay = new Intl.DateTimeFormat(undefined, { dateStyle: "medium" });
 const clock = new Intl.DateTimeFormat(undefined, { timeStyle: "short" });
@@ -337,16 +339,21 @@ function instantOf(value: string) {
   return Date.parse(value.length === 10 ? value + "T00:00:00" : value);
 }
 
-type ParsedEvent = { readonly row: EventRow; readonly startMs: number; readonly endMs: number };
+// spec/app/calendars.md, "Story: See every calendar together and know where each appointment lives"
+type AgendaRow = EventRow & { tablet?: boolean; shared?: boolean };
+type ParsedEvent = { readonly row: AgendaRow; readonly startMs: number; readonly endMs: number };
 
 function Agenda({ calendar, today, move, open, busy, children }: {
-  calendar: Extract<ManagedSnapshot, { kind: "calendar" }>;
+  calendar: Pick<Extract<ManagedSnapshot, { kind: "calendar" }>, "window" | "rows">;
   today: number;
   move: (kind: Navigation, day: number) => void;
   open: (id: string) => void;
   busy: boolean;
   children: ReactNode;
 }) {
+  const tablet = useCalendar(0);
+  const actions = useCalendarActions();
+  const { family, open: showFamily, dialog } = useFamilyCalendar();
   const selected = calendar.window.selectedDay;
   const week = calendar.window.mode === "WeekView";
   const parsed = useMemo(() => {
@@ -355,16 +362,36 @@ function Agenda({ calendar, today, move, open, busy, children }: {
       startMs: instantOf(row.startAt),
       endMs: instantOf(row.endAt),
     }));
+    for (const event of family) {
+      list.push({
+        row: {
+          externalId: event.key, title: event.title, location: event.place, description: event.author, isAllDay: false, shared: true,
+          startAt: new Date(event.at).toISOString(), endAt: new Date(event.at + 1).toISOString(),
+        },
+        startMs: event.at, endMs: event.at + 1,
+      });
+    }
+    for (const c of tablet?.state.entries ?? []) {
+      if (!c.hasSaved || c.phase === "Deleted" || c.identity.kind === "Reminder") continue;
+      const { title, location, notes, allDay, startAt, endAt } = c.committed;
+      list.push({
+        row: {
+          externalId: c.identity.occurrenceId, title, location, description: notes, isAllDay: allDay, tablet: true,
+          startAt: new Date(startAt).toISOString(), endAt: new Date(endAt).toISOString(),
+        },
+        startMs: startAt, endMs: endAt,
+      });
+    }
     list.sort((a, b) => a.startMs - b.startMs);
     return list;
-  }, [calendar.rows]);
+  }, [calendar.rows, tablet, family]);
 
   const { buckets, selectedEvents, upcomingEvents } = useMemo(() => {
     const days = shownDays(calendar.window.mode, calendar.window.anchorDay);
     const minDay = Math.min(days[0] ?? selected, selected);
     const maxDay = Math.max(days.at(-1) ?? selected, selected);
     const startOfDay = createDayStarts();
-    const byDay = new Map<number, EventRow[]>();
+    const byDay = new Map<number, AgendaRow[]>();
     for (const item of parsed) {
       const first = Math.max(minDay, dayOf(item.startMs) - 1);
       const last = Math.min(maxDay, dayOf(Math.max(item.startMs, item.endMs - 1)) + 1);
@@ -383,8 +410,9 @@ function Agenda({ calendar, today, move, open, busy, children }: {
   }, [parsed, calendar.window.mode, calendar.window.anchorDay, selected, week]);
 
   const grid = calendarGrid(calendar.window, today, (from) => buckets.get(from)?.[0], (kind, chosen = today) => () => move(kind, chosen));
-  const rows = (list: readonly EventRow[]) => list.map((event) => <CalendarEventRow key={event.externalId} title={event.title || "Untitled appointment"} dayLabel={day(event.startAt)}
-    startLabel={start(event)} where={event.location || undefined} disabled={busy} onClick={() => open(event.externalId)} />);
+  const rows = (list: readonly AgendaRow[]) => list.map((event) => <CalendarEventRow key={`${event.shared ? "family" : event.tablet ? "tablet" : "google"}/${event.externalId}`} title={event.title || "Untitled appointment"} dayLabel={day(event.startAt)}
+    startLabel={start(event)} where={event.location || undefined} tag={event.shared ? "Companion" : event.tablet ? "On this tablet" : "Google"}
+    disabled={busy} onClick={() => event.shared ? showFamily(event.externalId) : event.tablet ? actions?.open(0, event.externalId, "Occurrence") : open(event.externalId)} />);
   return <section data-sensitive="true" className="flex flex-col gap-4" aria-busy={busy || undefined}>
     <div className="flex flex-wrap items-center gap-3">
       <CalendarNav {...grid.nav} mode={week ? "week" : "month"} />
@@ -392,13 +420,27 @@ function Agenda({ calendar, today, move, open, busy, children }: {
     </div>
     {week ? <CalendarWeekStrip days={grid.week} onSelect={grid.onSelectDay} /> : <CalendarMonth {...grid.month} onSelect={grid.onSelectDay} />}
     {children}
+    {dialog}
+    {actions && <Button variant="tinted" size="pill" disabled={busy} onClick={() => actions.add(Math.max(today, selected))}>Add on this tablet</Button>}
     {week && <>
       <PageHeading>{grid.dayHeading}</PageHeading>
+      <CalendarReminderRow selected={selected} today={today} />
       {selectedEvents.length ? rows(selectedEvents) : <PageText>No appointments this day.</PageText>}
       <PageHeading>Upcoming</PageHeading>
       {upcomingEvents.length ? rows(upcomingEvents) : <EmptyState title="No upcoming appointments." />}
     </>}
   </section>;
+}
+
+function TabletAgenda({ today, children }: { today: number; children: ReactNode }) {
+  const tablet = useCalendar(0);
+  if (!tablet) return children;
+  const window = tablet.state.window;
+  return <Agenda calendar={{ rows: [], window }} today={today} busy={false} open={() => undefined}
+    move={(kind, chosen) => {
+      const event = { type: "navigate", report: navigation(window, kind, chosen) } as const;
+      if (tablet.can(event)) void tablet.send(event);
+    }}>{children}</Agenda>;
 }
 
 type ReadCommand = Parameters<ManagedReads.Shape["send"]>[0];
@@ -529,11 +571,13 @@ export function ManagedRead({ view, today }: { view: ReadView; today: number }) 
   </div>;
 
   if (snapshot.kind === "waiting" && snapshot.view === view && snapshot.reason !== "checking") {
-    return <WaitingView view={view} reason={snapshot.reason} pending={pending} failed={failed !== undefined} run={run} />;
+    const waiting = <WaitingView view={view} reason={snapshot.reason} pending={pending} failed={failed !== undefined} run={run} />;
+    return view === "Calendar" ? <TabletAgenda today={today}>{waiting}</TabletAgenda> : waiting;
   }
 
   if (snapshot.kind === "failed" && snapshot.view === view) {
-    return <RetryNotice role="status" retrying={pending} onRetry={() => run({ kind: "refresh" })}>{view === "Email" ? "Your inbox couldn’t load." : "Your calendar couldn’t load."}</RetryNotice>;
+    const error = <RetryNotice role="status" retrying={pending} onRetry={() => run({ kind: "refresh" })}>{view === "Email" ? "Your inbox couldn’t load." : "Your calendar couldn’t load."}</RetryNotice>;
+    return view === "Calendar" ? <TabletAgenda today={today}>{error}</TabletAgenda> : error;
   }
 
   if (!authorized || (snapshot.kind !== "mail" && snapshot.kind !== "calendar") ||

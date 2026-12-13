@@ -1269,8 +1269,15 @@ pure val cancelAppointmentAction: AgentAction = { name: "cancelAppointment", mac
 
 ### Reminder native bridge calls use only GraceReminders and admitted calendar steps
 
+For a general reminder, Android keeps only the owner's alarm times and repeat
+intervals. It restores the schedule after a restart and checks the current
+owner before posting a private notification. Opening Grace shows the same
+due reminder as the foreground clock. A notification never marks a task done.
+Deleting or answering a reminder cancels its pending alert for that day.
+
 ```quint
 import nativeBridge as NB from "../kinds/nativeBridge"
+pure val graceRemindersSyncCall: NB::NativeCall = { plugin: "GraceReminders", method: "syncTabletReminders", does: "", as: "", platforms: Set(NB::Android), permissions: Set(NB::Push), machine: reflected }
 pure val graceRemindersEnableCall: NB::NativeCall = { plugin: "GraceReminders", method: "enableManagedReminders", does: "", as: "", platforms: Set(NB::Android), permissions: Set(NB::Push), machine: reflected }
 pure val graceRemindersDueCall: NB::NativeCall = { plugin: "GraceReminders", method: "managedDue", does: "", as: "", platforms: Set(NB::Android), permissions: Set(NB::Push), machine: reflected }
 pure val graceRemindersDismissCall: NB::NativeCall = { plugin: "GraceReminders", method: "dismissManagedDue", does: "", as: "", platforms: Set(NB::Android), permissions: Set(NB::Push), machine: reflected }

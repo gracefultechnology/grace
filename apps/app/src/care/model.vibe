@@ -7,6 +7,7 @@ import type { SavedDetails } from "../../gen/app__savedDetails.effect.vibe"
 import type { HouseholdReach, PendingCompanionJoin } from "../../gen/app__setup.effect.vibe"
 import type { Videos } from "../../gen/app__videos.effect.vibe"
 import type { LiveCallView } from "./liveCall.ts"
+import type { CompanionCalendarEvent } from "./companionCalendar.ts"
 import type { TabletReminder } from "./reminders.ts"
 import type { RemotePointer } from "./screenControl.ts"
 
@@ -49,7 +50,9 @@ export type CarePlatformSnapshot = {
   readonly deliveries: Deliveries
   readonly medicines: Medicines
   readonly services: Services
+  readonly companionEvents: readonly CompanionCalendarEvent[]
   readonly reminders: readonly TabletReminder[]
+  readonly reminderDraft: TabletReminder | null
   readonly dueReminderId: string | null
   readonly nonSamd: NonSamdGuard
   readonly wellness: WellnessEnrichment

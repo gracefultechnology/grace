@@ -170,6 +170,7 @@ export const ridePlanningFromMachine = Layer.effect(
       effect glance() {
         return rideGlance(try rides.get())
       },
+      // spec/concierge/ridePlanning.md, "Story: Susan sets up rides"
       effect setUpRideVendor(provider: RideProvider, by: Sender<RideActor>) {
         return try gate.withPermits(1)(rides.send<RideEvent>({ type: "setUpRideVendor", provider }, by))
       },
@@ -207,9 +208,11 @@ export const ridePlanningFromMachine = Layer.effect(
       effect askCaregiverToBook(id: string, by: Sender<RideActor>) {
         return try gate.withPermits(1)(rides.send<RideEvent>({ type: "askCaregiverToBook", id }, by))
       },
+      // spec/concierge/ridePlanning.md, "Story: Susan approves a ride"
       effect declineRide(id: string, by: Sender<RideActor>) {
         return try gate.withPermits(1)(rides.send<RideEvent>({ type: "declineRide", id }, by))
       },
+      // spec/concierge/ridePlanning.md, "Story: Susan approves a ride"
       effect bookRide(id: string, by: Sender<RideActor>, opts?: RideDispatchOptions) {
         return try gate.withPermits(1)(
           effect {

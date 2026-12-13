@@ -442,6 +442,8 @@ export async function startAllGraceEmulators(
     RXNAV_BASE_URL: rxnormOpenfda.origin,
     OPENFDA_BASE_URL: rxnormOpenfda.origin,
     OPENFDA_API_KEY: "emu-openfda-key",
+    INSTACART_BASE_URL: grocery.origin,
+    UBER_AUTH_URL: uberHealth.origin,
     GROCERY_API_URL: grocery.origin,
     GROCERY_API_KEY: "emu-grocery-key",
     CHECKBOOK_API_URL: checkbookPlaid.origin,

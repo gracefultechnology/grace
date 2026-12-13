@@ -576,30 +576,41 @@ export const DocumentActionBodySchema = Schema.Union([
   act("archive", { documentId: NonBlankText }),
 ]);
 
+const ReminderDay = Schema.String.check(
+  Schema.isPattern(/^\d{4}-\d{2}-\d{2}$/),
+  Schema.makeFilter((day: string) => new Date(`${day}T00:00:00Z`).toJSON() === `${day}T00:00:00.000Z`),
+);
+const ReminderDeadline = Schema.String.check(
+  Schema.isPattern(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/),
+  Schema.makeFilter((text: string) => Number.isFinite(Date.parse(text))),
+);
+
 const ReminderItemFields = {
   id: NonBlankText,
   title: NonBlankText,
   timeIso: NonBlankText,
-  startDate: opt(Schema.String),
-  outcomeDate: opt(Schema.String),
+  startDate: opt(ReminderDay),
+  outcomeDate: opt(ReminderDay),
   recurrence: opt(Schema.Literals(["Daily", "OnDays", "Once"])),
   kind: opt(NonBlankText),
   done: opt(Schema.Boolean),
-  snoozedUntilIso: opt(Schema.String),
+  snoozedUntilIso: opt(ReminderDeadline),
   notes: opt(Schema.String),
   photoRef: opt(Schema.String),
   tellFamily: opt(Schema.Boolean),
   days: opt(Schema.Array(NonBlankText)),
-  outcome: opt(Schema.Literals(["Done", "Skipped"])),
+  outcome: opt(Schema.Literals(["Done", "Skipped", "Reminded", "Missed", "Upcoming", "Snoozed"])),
+  markedByCaregiver: opt(Schema.Boolean),
+  history: opt(Schema.Record(ReminderDay, Schema.Literals(["Done", "Skipped", "Missed"]))),
   snoozes: opt(NonNegativeInt),
 } as const;
 export const ReminderItemSchema = Schema.Struct(ReminderItemFields);
 
 export const RemindersBodySchema = Schema.Union([
   act("upsert", { reminder: ReminderItemSchema, expectedRevision: opt(NonNegativeInt) }),
-  act("complete", { id: NonBlankText, outcomeDate: opt(Schema.String), expectedRevision: opt(NonNegativeInt) }),
-  act("skip", { id: NonBlankText, outcomeDate: opt(Schema.String), expectedRevision: opt(NonNegativeInt) }),
-  act("snooze", { id: NonBlankText, outcomeDate: opt(Schema.String), snoozedUntilIso: NonBlankText, expectedRevision: opt(NonNegativeInt) }),
+  act("complete", { id: NonBlankText, outcomeDate: opt(ReminderDay), expectedRevision: opt(NonNegativeInt) }),
+  act("skip", { id: NonBlankText, outcomeDate: opt(ReminderDay), expectedRevision: opt(NonNegativeInt) }),
+  act("snooze", { id: NonBlankText, outcomeDate: opt(ReminderDay), snoozedUntilIso: ReminderDeadline, expectedRevision: opt(NonNegativeInt) }),
   act("remove", { id: NonBlankText, expectedRevision: opt(NonNegativeInt) }),
   act("replaceAll", { reminders: Schema.Array(ReminderItemSchema), expectedRevision: opt(NonNegativeInt) }),
 ]);
