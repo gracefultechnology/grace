@@ -1,5 +1,6 @@
 import { authenticated, type Sender } from "../gen/_machine.ts"
 import type { BillGuardActor } from "../gen/concierge__billPayGuardrails.effect.vibe"
+import type { FulfillmentActor } from "../gen/concierge__fulfillment.effect.vibe"
 import type { GroceryActor } from "../gen/concierge__groceryAndErrands.effect.vibe"
 import type { HomeActor } from "../gen/concierge__homeServices.effect.vibe"
 import type { DeskActor } from "../gen/concierge__humanDesk.effect.vibe"
@@ -8,7 +9,7 @@ import type { ConciergeActor } from "../gen/concierge__orchestration.effect.vibe
 import type { VoiceActor } from "../gen/concierge__outboundVoice.effect.vibe"
 import type { RideActor } from "../gen/concierge__ridePlanning.effect.vibe"
 
-type ConciergeSender = BillGuardActor | ConciergeActor | DeskActor | GroceryActor | HomeActor | MedActor | RideActor | VoiceActor
+type ConciergeSender = BillGuardActor | ConciergeActor | DeskActor | FulfillmentActor | GroceryActor | HomeActor | MedActor | RideActor | VoiceActor
 
 export function sentBy<const By extends ConciergeSender>(actor: By): Sender<By> {
   return authenticated(actor)

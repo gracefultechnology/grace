@@ -42,7 +42,7 @@ import {
 export const sealClinicalNote = (value: string): SecretClinicalNote =>
   Schema.decodeUnknownSync(Schemas.SecretClinicalNote)(value)
 
-export { GroceryRejected, decodeGroceryState, deliveryGlance, groceryInitial }
+export { GroceryRejected, canSubmitGroceryCart, decodeGroceryState, deliveryGlance, groceryInitial }
 export type {
   ArrivalAnswer,
   DeliveryGlance,
@@ -94,6 +94,8 @@ export type SubmitGroceryCartRequest = {
   readonly householdId?: string
   readonly deliveryAddress?: string
   readonly itemSkus?: readonly string[]
+  readonly idempotencyKey?: string
+  readonly correlationId?: string
   readonly by: Sender<GroceryActor>
 }
 
@@ -273,7 +275,7 @@ export const groceryFromMachine = Layer.effect(
               ...(req.deliveryAddress !== undefined && req.deliveryAddress.trim() !== "" ? { deliveryAddress: req.deliveryAddress.trim() } : {}),
               ...(req.itemSkus !== undefined ? { itemSkus: req.itemSkus } : {}),
             }
-            const idempotencyKey = deterministicIdempotencyKey("grocery", [
+            const idempotencyKey = req.idempotencyKey ?? deterministicIdempotencyKey("grocery", [
               req.householdId?.trim() ?? "",
               order.id,
               order.revision,
@@ -285,7 +287,11 @@ export const groceryFromMachine = Layer.effect(
               ...(req.itemSkus ?? []),
             ])
             uninterruptible {
-              const receipt = try merchant.submitCart({ ...basePayload, idempotencyKey })
+              const receipt = try merchant.submitCart({
+                ...basePayload,
+                idempotencyKey,
+                ...(req.correlationId === undefined ? {} : { correlationId: req.correlationId }),
+              })
               const state = try groceryMachine.send<GroceryEvent>({ type: "submitGroceryCart", id: req.id }, req.by)
               try recordGroceryReceipt("grocery-order", state)
               return { state, receipt }

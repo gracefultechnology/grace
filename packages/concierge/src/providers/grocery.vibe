@@ -1,15 +1,16 @@
 // spec/concierge/groceryAndErrands.md, "Story: Restock the usual"
 import { Schemas, type GroceryChannel, type SecretGroceryApiKey, type SubstitutionPolicy } from "../../gen/concierge__groceryAndErrands.effect.vibe"
 import {
-  type ProviderBoundaryError,
+  ProviderBoundaryError,
   requireOptionalZeroPhiField,
-  requireZeroPhiField,
   requirePositiveInt,
   requireSealedEndpointConfig,
+  requireZeroPhiField,
   resolveIdempotencyKey,
   runProviderHttp,
 } from "./boundary.vibe"
-import { sendGroceryOrder } from "./grocery.egress.vibe"
+import type { FetchedShoppingListLink } from "../providerHttp.ts"
+import { createInstacartShoppingListLink, sendGroceryOrder } from "./grocery.egress.vibe"
 import type { ConciergeProvidersHttpEnv } from "./env.ts"
 
 const sealGroceryKey = (raw: string): SecretGroceryApiKey => Schema.decodeUnknownSync(Schemas.SecretGroceryApiKey)(raw)
@@ -23,20 +24,48 @@ export type GroceryCartSubmitRequest = {
   readonly deliveryAddress?: string
   readonly itemSkus?: readonly string[]
   readonly idempotencyKey?: string
+  readonly correlationId?: string
 }
 
 export type GrocerySubmissionReceipt = {
   readonly orderRef: string
   readonly channel: GroceryChannel
   readonly totalCents: number
+  readonly handoffUrl?: string
+}
+
+export type ShoppingListItemInput = {
+  readonly name: string
+  readonly quantity: number
+  readonly unit?: string
+}
+
+export type ShoppingListLinkRequest = {
+  readonly title: string
+  readonly items: readonly ShoppingListItemInput[]
+  readonly linkbackUrl?: string
+  readonly idempotencyKey?: string
+  readonly correlationId?: string
 }
 
 export service GroceryMerchantProvider {
   static readonly key = "@repo/concierge/GroceryMerchantProvider"
   submitCart(req: GroceryCartSubmitRequest): GrocerySubmissionReceipt!ProviderBoundaryError
+  createShoppingListLink?(req: ShoppingListLinkRequest): FetchedShoppingListLink!ProviderBoundaryError
 }
 
 export function makeGroceryMerchantProviderHttp(env: ConciergeProvidersHttpEnv, timeoutMs: number, fetchImpl?: typeof fetch) {
+  effect function requireGroceryConfig(operation: string) {
+    return try requireSealedEndpointConfig(
+      "GroceryMerchantProvider",
+      operation,
+      env.GROCERY_API_URL,
+      env.GROCERY_API_KEY,
+      sealGroceryKey,
+      "Grocery merchant HTTPS API URL and API key are required",
+    )
+  }
+
   return Layer.succeed(GroceryMerchantProvider, {
     effect submitCart(req: GroceryCartSubmitRequest) {
       try requirePositiveInt("GroceryMerchantProvider", "submitCart", "totalCents", req.totalCents)
@@ -67,14 +96,7 @@ export function makeGroceryMerchantProviderHttp(env: ConciergeProvidersHttpEnv, 
           ...(itemSkus ?? []),
         ],
       )
-      const config = try requireSealedEndpointConfig(
-        "GroceryMerchantProvider",
-        "submitCart",
-        env.GROCERY_API_URL,
-        env.GROCERY_API_KEY,
-        sealGroceryKey,
-        "Grocery merchant HTTPS API URL and API key are required",
-      )
+      const config = try requireGroceryConfig("submitCart")
       const payload = {
         channel: req.channel,
         totalCents: req.totalCents,
@@ -92,9 +114,55 @@ export function makeGroceryMerchantProviderHttp(env: ConciergeProvidersHttpEnv, 
           idempotencyKey,
           timeoutMs,
           fetchImpl,
+          req.correlationId,
         ),
       )
       return { orderRef, channel: req.channel, totalCents: req.totalCents }
+    },
+    effect createShoppingListLink(req: ShoppingListLinkRequest) {
+      const title = try requireZeroPhiField("GroceryMerchantProvider", "createShoppingListLink", "title", req.title)
+      if (req.items.length === 0) {
+        throw new ProviderBoundaryError({
+          provider: "GroceryMerchantProvider",
+          operation: "createShoppingListLink",
+          reason: "At least one shopping list item is required",
+          uncertain: false,
+        })
+      }
+      const cleanItems = try Effect.forEach(req.items, (item) =>
+        effect {
+          const name = try requireZeroPhiField("GroceryMerchantProvider", "createShoppingListLink", "item.name", item.name)
+          try requirePositiveInt("GroceryMerchantProvider", "createShoppingListLink", "item.quantity", item.quantity)
+          const unit = item.unit === undefined
+            ? undefined
+            : try requireOptionalZeroPhiField("GroceryMerchantProvider", "createShoppingListLink", "item.unit", item.unit)
+          return { name, quantity: item.quantity, ...(unit !== undefined && unit !== "" ? { unit } : {}) }
+        },
+      )
+      const idempotencyKey = try resolveIdempotencyKey(
+        "GroceryMerchantProvider",
+        "createShoppingListLink",
+        req.idempotencyKey,
+        "instacart-list",
+        [title, ...cleanItems.flatMap((i) => [i.name, i.quantity])],
+      )
+      const config = try requireGroceryConfig("createShoppingListLink")
+      const payload = {
+        title,
+        items: cleanItems,
+        ...(req.linkbackUrl !== undefined && req.linkbackUrl.trim() !== "" ? { linkbackUrl: req.linkbackUrl.trim() } : {}),
+      }
+      return try runProviderHttp("GroceryMerchantProvider", "createShoppingListLink", () =>
+        createInstacartShoppingListLink(
+          config.apiUrl,
+          config.apiKey,
+          payload,
+          idempotencyKey,
+          timeoutMs,
+          fetchImpl,
+          req.correlationId,
+        ),
+      )
     },
   })
 }

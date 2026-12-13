@@ -107,8 +107,8 @@
         "emulators/shared.ts"
       ],
       "status": "unverified",
-      "contractHash": "e0cda85e6b2123b3b6cc45064628261e4a1e9ee985da0cc1367b2597706ddb5f",
-      "notes": "Stateful Checkbook bill-pay emulator (/v3/payment/portal, /v3/check/digital, /v3/check/physical)."
+      "contractHash": "09cec40edf99061b05078bb9ce8795d923f18c7e6aa28001df1ad16d52f5f122",
+      "notes": "Stateful Checkbook Grace-contract and vendor-shaped sandbox emulator (/v3/check/digital, /v3/check/physical, /v3/check/:id, /v3/payments, /v3/payments/:ref/void, /__control/send-webhook)."
     },
     {
       "service": "cloudflare",
@@ -308,8 +308,24 @@
         "emulators/shared.ts"
       ],
       "status": "unverified",
-      "contractHash": "6b42faf2848636d2853ba89b91d589be5247ecf7f171dc0bd77d102ffcf302f5",
-      "notes": "Stateful grocery order emulator (/v1/orders with Bearer auth and Idempotency-Key replay)."
+      "contractHash": "a4df8d928d56c0eb4d2e491d6dc21f8e28282d8d8a593bd78ebe865d49733061",
+      "notes": "Stateful Grocery & Instacart emulator (/v1/shopping-list-links, /v1/orders, and vendor /idp/v1/products/products_link with Bearer auth and Idempotency-Key replay)."
+    },
+    {
+      "service": "instacart",
+      "kind": "http",
+      "provider": "vibestack-custom",
+      "baseUrlEnv": "INSTACART_BASE_URL",
+      "docsUrl": "https://docs.instacart.com/developer_platform_api/get_started/overview/",
+      "files": [
+        "emulators/grocery.ts",
+        "emulators/index.ts",
+        "emulators/seed-data.ts",
+        "emulators/shared.ts"
+      ],
+      "status": "unverified",
+      "notes": "Vendor-shaped Instacart Developer Platform sandbox emulator (/idp/v1/products/products_link).",
+      "contractHash": "a4df8d928d56c0eb4d2e491d6dc21f8e28282d8d8a593bd78ebe865d49733061"
     },
     {
       "service": "kms",
@@ -457,8 +473,8 @@
         "emulators/shared.ts"
       ],
       "status": "unverified",
-      "contractHash": "e0cda85e6b2123b3b6cc45064628261e4a1e9ee985da0cc1367b2597706ddb5f",
-      "notes": "Stateful Plaid rolling-average baseline emulator (/v1/rolling-average)."
+      "contractHash": "09cec40edf99061b05078bb9ce8795d923f18c7e6aa28001df1ad16d52f5f122",
+      "notes": "Stateful Plaid Grace-contract and vendor-shaped sandbox emulator (/v1/link/token, /v1/item/exchange, /v1/transactions/sync, /v1/rolling-average, /link/token/create, /item/public_token/exchange, /transactions/sync)."
     },
     {
       "service": "redis-rest",
@@ -535,6 +551,21 @@
       "notes": "Stateful Telnyx Call Control v2 emulator (/v2/calls, speak, transcription_stop/start, hold/unhold, bridge, hangup, inbound webhook)."
     },
     {
+      "service": "uber",
+      "kind": "http",
+      "provider": "vibestack-custom",
+      "baseUrlEnv": "UBER_AUTH_URL",
+      "docsUrl": "https://developer.uber.com/docs/health/guides/authentication",
+      "files": [
+        "emulators/index.ts",
+        "emulators/shared.ts",
+        "emulators/uber-health.ts"
+      ],
+      "status": "unverified",
+      "notes": "Vendor-shaped Uber OAuth and Health sandbox emulator (/oauth/v2/token, /v1/health/trips/estimates, /v1/health/trips, signed webhook).",
+      "contractHash": "1dbec8fee69fc838552f2b31203fb675261818de7384135e3ca8e8e5c2875be3"
+    },
+    {
       "service": "uber-health",
       "kind": "http",
       "provider": "vibestack-custom",
@@ -546,8 +577,8 @@
         "emulators/uber-health.ts"
       ],
       "status": "unverified",
-      "contractHash": "a67cbf10741623236844f01b46c09b01311b225bb1eb370ffb00e698cc858e24",
-      "notes": "Stateful Uber Health /v1/trips dispatch and cancellation emulator with Bearer auth."
+      "contractHash": "1dbec8fee69fc838552f2b31203fb675261818de7384135e3ca8e8e5c2875be3",
+      "notes": "Stateful Uber Health Grace-contract and vendor-shaped sandbox emulator (/v1/quotes, /v1/trips, /oauth/v2/token, /v1/health/trips/estimates, /v1/health/trips, /__control/send-webhook)."
     }
   ],
   "ignoreHosts": [
