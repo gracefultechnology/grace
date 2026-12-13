@@ -1,4 +1,5 @@
 // spec/cloud/enclave.md, "Story: Route Zone-1 HIPAA enclave endpoints with BAA and sender admission"
+import { createHash } from "node:crypto";
 import { NodeFileSystem } from "@effect/platform-node";
 import { Store, storeLayer } from "@elizaos/cloud-worker";
 import { OutboundVoiceProvider } from "@repo/concierge";
@@ -12,6 +13,7 @@ import {
   enclaveMachineLayer,
   handleCarrierEnclaveWebhookWithGateway,
   handleEnclaveRequestWithGateway,
+  handleProviderEventEnclaveWebhookWithGateway,
   readEnclaveGateway,
 } from "../../src/enclaveRoutes.vibe";
 import type { EnclaveDbClient, EnclaveDbQueryable, EnclaveEnv } from "../../src/enclaveSchemas.ts";
@@ -201,10 +203,48 @@ async function seedDeletableDocument(harness: DriverHarness, documentId: string)
   );
 }
 
+async function seedProviderOperation(harness: DriverHarness, opId: string, providerRef: string, key: string): Promise<void> {
+  const opState = {
+    phase: "OpAccepted",
+    approvalRevision: 1,
+    amountCents: 2500,
+    idempotencyKey: key,
+    providerRef,
+    attempts: 1,
+    evidenceRef: "",
+    statusRank: 1,
+    appliedEvents: 0,
+    ignoredEvents: 0,
+    manuallyResolved: false,
+  };
+  await harness.run(
+    harness.store.transaction(
+      Effect.fn(function* (tx) {
+        yield* tx.query(
+          "INSERT INTO grace_provider_operations (operation_id, household_id, vertical, action, subject_id, provider, approval_revision, amount_cents, quote_ref, anchor_hash, idempotency_key, provider_ref, correlation_id, phase, state_json, evidence_json, last_error) VALUES ($1, $2, 'bill-pay', 'dispatchPayment', 'utility', 'Checkbook', 1, 2500, 'CheckbookDigital:tok', $3, $4, $5, $6, 'OpAccepted', $7::jsonb, '{}'::jsonb, '')",
+          [opId, DRIVER_HOUSEHOLD, `anchor-${opId}`, key, providerRef, `corr-${opId}`, JSON.stringify(opState)],
+        );
+      }),
+    ),
+  );
+}
+
+async function signHmacSha256Hex(secret: string, message: string): Promise<string> {
+  const key = await crypto.subtle.importKey(
+    "raw",
+    new TextEncoder().encode(secret),
+    { name: "HMAC", hash: "SHA-256" },
+    false,
+    ["sign"],
+  );
+  const sig = await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(message));
+  return Buffer.from(sig).toString("hex");
+}
+
 const recordedReceipts = new Map<string, readonly Filed[]>();
 
 function asEnclaveHttpActor(value: unknown): EnclaveHttpActor | undefined {
-  return value === "SignedInSession" || value === "CarrierWebhook" ? value : undefined;
+  return value === "SignedInSession" || value === "CarrierWebhook" || value === "ProviderAdapter" ? value : undefined;
 }
 
 interface BuiltHttpCall {
@@ -433,6 +473,47 @@ async function buildHttpCallForEvent(harness: DriverHarness, event: Event): Prom
         { action: "setChannel", channel: "ConsumerD2c" },
         { "x-grace-system-secret": DRIVER_SYSTEM_SECRET },
       );
+    case "mutateConciergeOperations": {
+      const opId = `drv-op-${String(seq)}`;
+      const ref = `cb-drv-${String(seq)}`;
+      await seedProviderOperation(harness, opId, ref, `key-${opId}`);
+      return makeJson(
+        "POST",
+        "/api/product/enclave/concierge/operations",
+        { action: "resolveManual", operationId: opId, confirmed: true, providerRef: ref, evidenceRef: `ev-${String(seq)}` },
+        { "x-grace-system-secret": DRIVER_SYSTEM_SECRET },
+      );
+    }
+    case "deliverProviderEvent": {
+      const opId = `drv-ev-op-${String(seq)}`;
+      const ref = `cb-ev-${String(seq)}`;
+      await seedProviderOperation(harness, opId, ref, `key-${opId}`);
+      const payload = {
+        provider: "Checkbook",
+        eventId: `evt-drv-${String(seq)}`,
+        providerRef: ref,
+        eventType: "check.paid",
+        status: "paid",
+        occurredAt: new Date().toISOString(),
+      };
+      const rawBody = JSON.stringify(payload);
+      const ts = String(Math.floor(Date.now() / 1000));
+      const path = "/api/product/enclave/concierge/provider-events";
+      const bodyHash = createHash("sha256").update(rawBody, "utf8").digest("hex");
+      const sig = `sha256=${await signHmacSha256Hex(DRIVER_SYSTEM_SECRET, `POST\n${path}\n${ts}\n${bodyHash}`)}`;
+      const url = new URL(`${DRIVER_ORIGIN}${path}`);
+      const request = new Request(url, {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "x-grace-system-actor": "ProviderAdapter",
+          "x-grace-system-timestamp": ts,
+          "x-grace-system-signature": sig,
+        },
+        body: rawBody,
+      });
+      return { request, url, account: DRIVER_PRIMARY_ACCOUNT, isCarrierRoute: false };
+    }
   }
 }
 
@@ -470,6 +551,8 @@ const knownEventTypes = new Set<string>([
   "mutateWellness",
   "mutateDeviceHardening",
   "mutateComplianceB2b",
+  "mutateConciergeOperations",
+  "deliverProviderEvent",
 ]);
 
 function parseDriverEvent(payload: unknown): Event | undefined {
@@ -488,7 +571,10 @@ function executeEnclaveStep(instanceKey: string, payload: unknown, sender?: unkn
   if (actor === "CarrierWebhook" && event.type !== "deliverCarrierVoiceWebhook") {
     return Effect.succeed("refused" as const);
   }
-  if (actor === "SignedInSession" && event.type === "deliverCarrierVoiceWebhook") {
+  if (actor === "ProviderAdapter" && event.type !== "deliverProviderEvent") {
+    return Effect.succeed("refused" as const);
+  }
+  if (actor === "SignedInSession" && (event.type === "deliverCarrierVoiceWebhook" || event.type === "deliverProviderEvent")) {
     return Effect.succeed("refused" as const);
   }
   return Effect.promise(() => getDriverHarness()).pipe(
@@ -497,6 +583,9 @@ function executeEnclaveStep(instanceKey: string, payload: unknown, sender?: unkn
         Effect.flatMap((call) => {
           if (actor === "CarrierWebhook") {
             return handleCarrierEnclaveWebhookWithGateway(call.request, DRIVER_ENV, harness.db, DRIVER_HOUSEHOLD);
+          }
+          if (actor === "ProviderAdapter") {
+            return handleProviderEventEnclaveWebhookWithGateway(call.request, DRIVER_ENV, harness.db);
           }
           return handleEnclaveRequestWithGateway(
             call.request,
@@ -564,6 +653,8 @@ export const options: Options = {
     mutateWellness: ["/api/product/enclave/wellness"],
     mutateDeviceHardening: ["/api/product/enclave/device/hardening"],
     mutateComplianceB2b: ["/api/product/enclave/compliance/b2b-questionnaire"],
+    mutateConciergeOperations: ["/api/product/enclave/concierge/operations"],
+    deliverProviderEvent: ["/api/product/enclave/concierge/provider-events"],
   },
 };
 

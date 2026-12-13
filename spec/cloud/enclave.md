@@ -1,13 +1,14 @@
 # Zone-1 HIPAA Enclave HTTP surface
 
-The Zone-1 HIPAA PHI Enclave server (`apps/cloud`) exposes 57 HTTP routes:
+The Zone-1 HIPAA PHI Enclave server (`apps/cloud`) exposes 60 HTTP routes:
 one unauthenticated liveness probe (`GET /health`), one invite-code-scoped
 pairing lookup (`GET /api/product/enclave/companion/pairing/invite`), one
 shared-secret carrier inbound webhook
-(`POST /api/product/enclave/concierge/voice/carrier`), and 54
-session-authenticated household PHI, compliance, care-circle, calling,
+(`POST /api/product/enclave/concierge/voice/carrier`), one signed provider
+adapter event intake (`POST /api/product/enclave/concierge/provider-events`),
+and 56 session-authenticated household PHI, compliance, care-circle, calling,
 document, vault, reminders, wellness, device-hardening,
-concierge, and companion sync routes. Every route is
+concierge, provider operation, and companion sync routes. Every route is
 declared once as an `EnclaveEndpoint` instance checked at generation time for
 Zone-1 BAA posture, distinct `(method, path)`, anonymous-access restriction,
 and sender admission. Every enclave credential stays secret behind a named
@@ -17,15 +18,17 @@ and sender admission. Every enclave credential stays secret behind a named
 
 ### Enclave HTTP actors and mutation counters
 
-Mutating enclave requests arrive either from an authenticated household member
-holding a verified Grace session token (`SignedInSession`) or from the executed-BAA
+Mutating enclave requests arrive from an authenticated household member
+holding a verified Grace session token (`SignedInSession`), from the executed-BAA
 telephony carrier delivering a shared-secret inbound voice webhook
-(`CarrierWebhook`). Read-only routes serve liveness, enclave health, audit
+(`CarrierWebhook`), or from Grace's private provider adapter service delivering
+a provider event signed with the enclave system secret over the method, path,
+timestamp and raw body (`ProviderAdapter`). Read-only routes serve liveness, enclave health, audit
 chain reads, household domain snapshots, concierge vertical reads, and
 companion sync reads.
 
 ```quint
-type EnclaveHttpActor = SignedInSession | CarrierWebhook
+type EnclaveHttpActor = SignedInSession | CarrierWebhook | ProviderAdapter
 type EnclaveGateway = {
   auditWrites: int,
   phiAdmissions: int,
@@ -35,6 +38,7 @@ type EnclaveGateway = {
   conciergeMutations: int,
   companionSyncs: int,
   carrierWebhooks: int,
+  providerEvents: int,
 }
 pure val initial: EnclaveGateway = {
   auditWrites: 0,
@@ -45,6 +49,7 @@ pure val initial: EnclaveGateway = {
   conciergeMutations: 0,
   companionSyncs: 0,
   carrierWebhooks: 0,
+  providerEvents: 0,
 }
 ```
 
@@ -59,7 +64,8 @@ pure def alwaysEnclaveCountersNonNegative(e: EnclaveGateway): bool =
   e.householdMutations >= 0 and
   e.conciergeMutations >= 0 and
   e.companionSyncs >= 0 and
-  e.carrierWebhooks >= 0
+  e.carrierWebhooks >= 0 and
+  e.providerEvents >= 0
 ```
 
 ## Story: Route Zone-1 HIPAA enclave endpoints with BAA and sender admission
@@ -246,6 +252,12 @@ pure def canMutateComplianceB2b(e: EnclaveGateway, by: EnclaveHttpActor): bool =
 
 pure def mutateComplianceB2b(e: EnclaveGateway, by: EnclaveHttpActor): EnclaveGateway =
   { ...e, householdMutations: e.householdMutations + 1 }
+
+pure def canMutateConciergeOperations(e: EnclaveGateway, by: EnclaveHttpActor): bool =
+  by == SignedInSession
+
+pure def mutateConciergeOperations(e: EnclaveGateway, by: EnclaveHttpActor): EnclaveGateway =
+  { ...e, conciergeMutations: e.conciergeMutations + 1 }
 ```
 
 ### Carrier voice webhooks require the carrier webhook sender
@@ -258,6 +270,31 @@ pure def deliverCarrierVoiceWebhook(e: EnclaveGateway, by: EnclaveHttpActor): En
   { ...e, carrierWebhooks: e.carrierWebhooks + 1 }
 ```
 
+### Provider adapter events require the signed provider adapter sender
+
+The provider adapter verifies each vendor's signature over the vendor's raw
+payload on its own public webhook, then forwards a normalized event. The
+enclave admits it only with a fresh HMAC of the enclave system secret over the
+request method, path, timestamp and SHA-256 of the raw body, resolves the
+household from the stored provider operation that the event names, records the
+event once in a durable inbox, and applies it through the same provider
+operation transitions as a status poll.
+
+```quint
+pure def canDeliverProviderEvent(e: EnclaveGateway, by: EnclaveHttpActor): bool =
+  by == ProviderAdapter
+
+pure def deliverProviderEvent(e: EnclaveGateway, by: EnclaveHttpActor): EnclaveGateway =
+  { ...e, providerEvents: e.providerEvents + 1 }
+
+pure val providerEventMaxSkewSeconds: int = 300
+
+pure def providerEventSignatureFresh(nowSeconds: int, timestampSeconds: int): bool =
+  timestampSeconds > 0 and
+  nowSeconds - timestampSeconds <= providerEventMaxSkewSeconds and
+  timestampSeconds - nowSeconds <= providerEventMaxSkewSeconds
+```
+
 ### Sensitive enclave counters only advance on their dedicated route transitions
 
 ```quint
@@ -266,7 +303,8 @@ pure def stepSensitiveCountersOnlyAdvanceOnTheirRoute(before: EnclaveGateway, vi
   (after.phiAdmissions > before.phiAdmissions implies via == "admitPhiRoute") and
   (after.zoneTwoDispatches > before.zoneTwoDispatches implies via == "dispatchZoneTwo") and
   (after.shredExecutions > before.shredExecutions implies via == "shredHousehold") and
-  (after.carrierWebhooks > before.carrierWebhooks implies via == "deliverCarrierVoiceWebhook")
+  (after.carrierWebhooks > before.carrierWebhooks implies via == "deliverCarrierVoiceWebhook") and
+  (after.providerEvents > before.providerEvents implies via == "deliverProviderEvent")
 ```
 
 ### Core compliance, household, concierge, companion, and carrier webhook routes are all reachable
@@ -280,6 +318,9 @@ pure def sometimesZoneTwoAndShredUsed(e: EnclaveGateway): bool =
 
 pure def sometimesCarrierWebhookDelivered(e: EnclaveGateway): bool =
   e.carrierWebhooks > 0
+
+pure def sometimesProviderEventDelivered(e: EnclaveGateway): bool =
+  e.providerEvents > 0
 
 pure def sometimesDomainRoutesUsed(e: EnclaveGateway): bool =
   e.householdMutations > 0 and e.conciergeMutations > 0 and e.companionSyncs > 0
@@ -439,6 +480,18 @@ pure val conciergeHumanDeskGetRoute: EnclaveEndpoint = {
 pure val conciergeHumanDeskPostRoute: EnclaveEndpoint = {
   method: Post, path: "/api/product/enclave/concierge/human-desk", does: "mutateConciergeHumanDesk", as: senderName(SignedInSession), machine: reflected,
   zone: Zone1, baaRequired: true, auditCategory: "Phi", allowAnonymous: false,
+}
+pure val conciergeOperationsGetRoute: EnclaveEndpoint = {
+  method: Get, path: "/api/product/enclave/concierge/operations", does: "", as: "", machine: reflected,
+  zone: Zone1, baaRequired: true, auditCategory: "Phi", allowAnonymous: false,
+}
+pure val conciergeOperationsPostRoute: EnclaveEndpoint = {
+  method: Post, path: "/api/product/enclave/concierge/operations", does: "mutateConciergeOperations", as: senderName(SignedInSession), machine: reflected,
+  zone: Zone1, baaRequired: true, auditCategory: "Phi", allowAnonymous: false,
+}
+pure val providerEventsRoute: EnclaveEndpoint = {
+  method: Post, path: "/api/product/enclave/concierge/provider-events", does: "deliverProviderEvent", as: senderName(ProviderAdapter), machine: reflected,
+  zone: Zone1, baaRequired: true, auditCategory: "Phi", allowAnonymous: true,
 }
 ```
 

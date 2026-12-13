@@ -35,6 +35,11 @@ export function sessionToken(request: Request, allowDeviceBearer = false): strin
   return undefined
 }
 
+export type BoundedTextResult =
+  | { readonly kind: "ok"; readonly text: string }
+  | { readonly kind: "too_large" }
+  | { readonly kind: "invalid"; readonly detail: string }
+
 export type BoundedJsonResult =
   | { readonly kind: "ok"; readonly value: unknown }
   | { readonly kind: "too_large" }
@@ -91,6 +96,18 @@ export function decodeUtf8Json(bytes: Uint8Array): BoundedJsonResult {
     return { kind: "ok", value: JSON.parse(rawText) as unknown }
   } catch {
     return { kind: "invalid", detail: "invalid_json" }
+  }
+}
+
+/** @throws {never} */
+export async function readBoundedTextBody(request: Request, maxBytes: number): Promise<BoundedTextResult> {
+  const read = await readBoundedBytes(request, maxBytes)
+  if (read.kind !== "ok") return read
+  if (read.bytes.byteLength === 0) return { kind: "ok", text: "" }
+  try {
+    return { kind: "ok", text: UTF8_FATAL_DECODER.decode(read.bytes) }
+  } catch {
+    return { kind: "invalid", detail: "invalid_utf8" }
   }
 }
 

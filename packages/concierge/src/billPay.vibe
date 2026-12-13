@@ -44,7 +44,7 @@ import {
 export const sealCardPan = (raw: string): SecretCardPan =>
   Schema.decodeUnknownSync(Schemas.SecretCardPan)(raw.trim() !== "" ? "[REDACTED_CARD_STAGED]" : "")
 
-export { BillPayRejected, billPayInitial, channelForPayee, decodeBillPayState, isSpikeOver25Percent, requiresCoSign }
+export { BillPayRejected, billPayInitial, canDispatchPayment, channelForPayee, decodeBillPayState, isSpikeOver25Percent, requiresCoSign }
 export type {
   BillCarePlan,
   BillGuardActor,
@@ -115,7 +115,7 @@ export service BillPayGuardrailService {
   stageClientCard(rawPan: SecretCardPan, by: Sender<BillGuardActor>): BillGuardStep!BillPayRejected
   seniorApproveBill(householdId: string, by: Sender<BillGuardActor>): BillGuardStep!(BillPayRejected | AuditLogRejected)
   caregiverCoSignBill(householdId: string, by: Sender<BillGuardActor>): BillGuardStep!(BillPayRejected | AuditLogRejected)
-  dispatchPayment(householdId: string, by: Sender<BillGuardActor>): DispatchedBillPaymentResult!(BillPayRejected | ProviderBoundaryError | AuditLogRejected)
+  dispatchPayment(householdId: string, by: Sender<BillGuardActor>, opts?: { readonly idempotencyKey?: string; readonly correlationId?: string }): DispatchedBillPaymentResult!(BillPayRejected | ProviderBoundaryError | AuditLogRejected)
   confirmBillPayment(householdId: string, confirmationRef: string, by: Sender<BillGuardActor>): BillGuardStep!(BillPayRejected | AuditLogRejected)
   haltBillPayment(householdId: string, by: Sender<BillGuardActor>): BillGuardStep!(BillPayRejected | AuditLogRejected)
 }
@@ -244,7 +244,7 @@ export const billPayGuardrailFromMachine = Layer.effect(
         sendBillAudited(householdId, { type: "seniorApproveBill" }, by, "Auth", "bill_pay_senior_approved"),
       caregiverCoSignBill: (householdId, by) =>
         sendBillAudited(householdId, { type: "caregiverCoSignBill" }, by, "Auth", "bill_pay_caregiver_cosigned"),
-      effect dispatchPayment(householdId: string, by: Sender<BillGuardActor>) {
+      effect dispatchPayment(householdId: string, by: Sender<BillGuardActor>, opts?: { readonly idempotencyKey?: string; readonly correlationId?: string }) {
         return try gate.withPermits(1)(
           effect {
             const cleanHousehold = try requireAuditHouseholdId(audit, householdId, "Phi", billAuditActor(by))
@@ -259,6 +259,7 @@ export const billPayGuardrailFromMachine = Layer.effect(
                 provider: "BillPayProvider",
                 operation: "dispatchPayment",
                 reason: "Missing payment dispatch effect",
+                uncertain: false,
               })
             }
             uninterruptible {
@@ -268,24 +269,26 @@ export const billPayGuardrailFromMachine = Layer.effect(
                     payeeRef,
                     amountCents,
                     fundingTokenRef,
-                    idempotencyKey: deterministicIdempotencyKey("bill-portal", [
+                    idempotencyKey: opts?.idempotencyKey ?? deterministicIdempotencyKey("bill-portal", [
                       cleanHousehold,
                       payeeRef,
                       amountCents,
                       fundingTokenRef,
                     ]),
+                    ...(opts?.correlationId === undefined ? {} : { correlationId: opts.correlationId }),
                   });
                 when { tag: "DispatchCheckbookCheck", let payeeRef, let amountCents, let checkMode }:
                   provider.dispatchCheckbookCheck({
                     payeeRef,
                     amountCents,
                     checkMode,
-                    idempotencyKey: deterministicIdempotencyKey("bill-check", [
+                    idempotencyKey: opts?.idempotencyKey ?? deterministicIdempotencyKey("bill-check", [
                       cleanHousehold,
                       payeeRef,
                       amountCents,
                       checkMode,
                     ]),
+                    ...(opts?.correlationId === undefined ? {} : { correlationId: opts.correlationId }),
                   });
               }
               const step = try sendBillSafe({ type: "dispatchPayment" }, by)
