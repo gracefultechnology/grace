@@ -191,9 +191,11 @@ lemma observeConnection_ensures(n: Notices, online: bool, by_: NoticeActor)
 {
   if inv(n) && canObserveConnection(n, online, by_) {
     var m := n.(online := true);
-    if online && !n.online && (n.place.Home? || n.place.OtherScreen?) {
+    if online && !n.online && roomForNews(n) {
       lawANewNoticeJoinsTheEndOfTheLine_ensures(Connectivity, NoOffer, "online", Happened, m);
       NumbersKeptAppend(n, observeConnection(n, online, by_), Notice(n.nextId, Connectivity, NoOffer, "online", Happened));
+    } else {
+      NumbersKeptSame(n, observeConnection(n, online, by_));
     }
   }
 }

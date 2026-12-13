@@ -1,8 +1,8 @@
 # Grace device and Home
 
 Home is Camilla's progressive-blur carousel in `prototype/Grace Prototype.html`
-(`homeCards`, `hmGeom`, `hmApply`), extended to five pages that each hold two
-columns of cards. Every page has her column rhythm: the first column 480
+(`homeCards`, `hmGeom`, `hmApply`), with up to two columns of cards per page
+and [Home shortcuts](./shortcuts.md). Every page has her column rhythm: the first column 480
 pixels wide, a 20-pixel gap, the second 470 wide, the next page starting 990
 pixels on, so the next page peeks in 52 pixels at the edge, which is her
 "there's more" sign. The person moves through the pages with her arrows,
@@ -11,7 +11,7 @@ provides separate Home and Close browser controls. Apps use icon headers;
 Settings' header names the open page with its icon, never "Settings", and the
 Account page is named Set up Grace until the tablet is signed in. Settings
 lists Text size, Brightness, Grace's voice, Wi-Fi, Account, Email & calendar,
-People who help, What Grace remembers and About this tablet; Volume and Wi-Fi
+Home shortcuts, People who help, What Grace remembers and About this tablet; Volume and Wi-Fi
 also open rail popovers over the current app.
 
 This module owns device readiness and the selected surface. The assistant
@@ -33,14 +33,13 @@ References: PRD MVP01–06, ANDROID01–10, ENG02–03; prototype `homeCards`,
 
 > As Margaret, I can open Calendar, Email or the Internet from the first page
 > of Home. With the next arrow, a swipe left or a page dot I reach Video
-> calling (when `videoCallingEnabled` is on) and Reminders; then Photos, with Music over Videos; then Documents
-> and Rides; and last Delivery over Services, and
+> calling when enabled, Reminders, Photos, my website shortcuts, Documents and
 > Passwords. The previous arrow or a swipe right goes back a page, and Home
 > or Back takes me to the first page in one step. Each card opens its own app,
 > and returning Home keeps my conversation and what each app holds.
 > With Grace open at the bottom, every page keeps the same cards, in narrower
 > columns above her window, and the page I am looking at stays the one I see
-> when Grace opens or closes. In Settings, I can scroll the list to About
+> when Grace opens or closes. I can edit my Home shortcuts in Settings, scroll to About
 > this tablet and scroll the selected page to its last control while Grace
 > stays open.
 
@@ -51,14 +50,15 @@ import ridePlanning as RP from "../concierge/ridePlanning"
 import groceryAndErrands as GE from "../concierge/groceryAndErrands"
 import homeServices as HS from "../concierge/homeServices"
 import calling as CL from "../shared/calling"
+import shortcuts as SC from "./shortcuts"
 type Readiness = Starting | Ready | StartupFailed | Sleeping
 type Surface = Home | Calendar | Email | Browser | VideoCalling | Reminders | Photos | Documents | Music | Videos
   | Rides | Delivery | Services | Passwords | DeviceSettings
 type Connectivity = Offline | Scanning | NoNetworks | Connecting | Online | CaptivePortal | WrongPassword | ConnectionFailed | WifiOnly
-type HomePage = MainCards | CallsAndReminders | PhotosAndMusic | DocumentsAndRides | DeliveryAndPasswords
+type HomePage = MainCards | CallsAndReminders | PhotosAndMusic | DocumentsAndRides | DeliveryAndPasswords | ShortcutOverflow
 type RailPopover = NoPopover | WifiPopover | VolumePopover | AskPopover
 type SettingsPage = TextSizeSettings | BrightnessSettings | VoiceSettings | NetworkSettings | NetworkHelpSettings | EmailCalendarSettings | AccountSettings
-  | PeopleWhoHelpSettings | RememberedSettings | AboutSettings
+  | ShortcutsSettings | PeopleWhoHelpSettings | RememberedSettings | AboutSettings
 type Shell = {
   readiness: Readiness,
   surface: Surface,
@@ -95,19 +95,40 @@ pure def sometimesStartupCanFail(s: Shell): bool = s.readiness == StartupFailed
 
 ### Home's five pages hold their cards in the owner's order, two columns to a page
 
-The first page is Calendar, then Email over Internet; the second Video
-calling (hidden while `videoCallingEnabled` is `false`, the default), then Reminders; the third Photos, then Music over Videos; the fourth
-Documents, then Rides; the fifth Delivery over Services, then
-Passwords. A column holds one tall card or two short ones. Each card stands
-on exactly one page and opens its own app: Internet opens the browser, and
-no two cards open the same app. Layout, the page dots, the tour and Grace,
-when she shows the page that holds an app, all read this one table.
+Keep the five native page identities and their app destinations so a saved
+route or in-progress service still opens the correct app. Home displays the
+website tiles in place of separate Music, Videos, Rides, Delivery and Services
+cards. The [shortcut model](./shortcuts.md) packs the visible columns and
+supplies the count for the pager. With all eight defaults the first page
+has Calendar with Email and Internet, the second has Reminders with Video
+calling only when enabled, the third has Photos and four shortcuts, the fourth
+has four shortcuts and Documents, and the fifth has Passwords if available.
+Only the shortcut layout can require a sixth page. Clamp after any removal.
 
 ```quint
 type HomeCard = CalendarCard | EmailCard | InternetCard | VideoCallingCard | RemindersCard | PhotosCard | MusicCard
   | VideosCard | DocumentsCard | RidesCard | DeliveryCard | ServicesCard | PasswordsCard
 type HomeColumn = { page: HomePage, cards: List[HomeCard] }
 pure val homePages: List[HomePage] = List(MainCards, CallsAndReminders, PhotosAndMusic, DocumentsAndRides, DeliveryAndPasswords)
+pure def homePageIndex(page: HomePage): int = match page {
+  | MainCards => 0
+  | CallsAndReminders => 1
+  | PhotosAndMusic => 2
+  | DocumentsAndRides => 3
+  | DeliveryAndPasswords => 4
+  | ShortcutOverflow => 5
+}
+pure def homePageOfIndex(idx: int): HomePage =
+  if (idx <= 0) MainCards else homePages.nthOr(idx, ShortcutOverflow)
+pure def clampShellHomePage(page: HomePage, items: List[SC::Shortcut], hasPasswords: bool): HomePage =
+  homePageOfIndex(SC::clampHomePage(homePageIndex(page), items, hasPasswords))
+pure def lawShellHomePageIndexRoundTrips(page: HomePage): bool =
+  homePageOfIndex(homePageIndex(page)) == page
+pure def lawClampedShellPageStaysInBounds(page: HomePage, items: List[SC::Shortcut], hasPasswords: bool): bool = {
+  val clamped = clampShellHomePage(page, items, hasPasswords)
+  homePageIndex(clamped) >= 0 and homePageIndex(clamped) < SC::homePageCount(items, hasPasswords)
+}
+pure val itemsValues = SC::itemsValues
 pure val homeColumns: List[HomeColumn] = List(
   { page: MainCards, cards: List(CalendarCard) },
   { page: MainCards, cards: List(EmailCard, InternetCard) },
@@ -138,7 +159,10 @@ pure def columnsOn(page: HomePage): List[HomeColumn] = homeColumns.select(c => c
 pure def pageOf(card: HomeCard): HomePage =
   homeColumns.foldl(MainCards, (found, c) => if (c.cards.includes(card)) c.page else found)
 pure def lawEveryPageHasTwoColumnsOfOneOrTwoCards(page: HomePage): bool =
-  homePages.includes(page) and columnsOn(page).length() == 2 and
+  if (page == ShortcutOverflow)
+    columnsOn(page).length() == 0 and homePageIndex(page) == SC::maxHomePages - 1 and
+    SC::homePageCountForCount(SC::maxShortcuts, true) == SC::maxHomePages
+  else homePages.includes(page) and columnsOn(page).length() == 2 and
     columnsOn(page).every(c => c.cards.length() == 1 or c.cards.length() == 2)
 pure def lawEachCardStandsOnOnePageAndOpensItsOwnApp(card: HomeCard, other: HomeCard): bool =
   homeColumns.select(c => c.cards.includes(card)).length() == 1 and
@@ -234,7 +258,7 @@ People who help exposes Care Circle invite/revoke, Care Plan visibility, Spendin
 
 ```quint
 pure val settingsRows: List[SettingsPage] = List(TextSizeSettings, BrightnessSettings, VoiceSettings, NetworkSettings,
-  AccountSettings, EmailCalendarSettings, PeopleWhoHelpSettings, RememberedSettings, AboutSettings)
+  AccountSettings, EmailCalendarSettings, ShortcutsSettings, PeopleWhoHelpSettings, RememberedSettings, AboutSettings)
 type TabletParityFeature = ManageCareCircle | ManageCarePlan | ManageSpendingLimits | ViewActivityAuditLog | ManageSavedDetails | ClearBrowsingData
 pure def tabletParitySettingsPage(feature: TabletParityFeature): SettingsPage = match feature {
   | ManageCareCircle => PeopleWhoHelpSettings
@@ -247,7 +271,8 @@ pure def tabletParitySettingsPage(feature: TabletParityFeature): SettingsPage = 
 pure def lawTabletExposesAllCompanionParityFeatures(feature: TabletParityFeature): bool =
   settingsRows.includes(tabletParitySettingsPage(feature))
 pure def lawSettingsEndWithPeopleRememberedAndAbout(page: SettingsPage): bool =
-  settingsRows.nthOr(6, AboutSettings) == PeopleWhoHelpSettings and settingsRows.nthOr(7, AboutSettings) == RememberedSettings and
+  settingsRows.nthOr(6, AboutSettings) == ShortcutsSettings and
+    settingsRows.nthOr(7, AboutSettings) == PeopleWhoHelpSettings and settingsRows.nthOr(8, AboutSettings) == RememberedSettings and
     settingsRows.nthOr(settingsRows.length() - 1, TextSizeSettings) == AboutSettings and
     (settingsRows.includes(page) iff page != NetworkHelpSettings)
 pure def isNativeSurface(destination: Surface): bool =

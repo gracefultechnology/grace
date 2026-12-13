@@ -62,7 +62,14 @@ declare module "vitest" {
 }
 
 export type SurfaceCommand = Parameters<SurfacePlugin["controlPage"]>[0];
-export type Site = { page: Page; origin: string; browser: BrowserContext; session: CDPSession; world?: { loaderId: string; executionContextId: number } };
+type GuideIdentity = { id: string; snapshotId: string; nodeId: string; expiresAt: number };
+export type Site = {
+  page: Page;
+  origin: string;
+  browser: BrowserContext;
+  session: CDPSession;
+  world?: { loaderId: string; executionContextId: number; guide?: GuideIdentity };
+};
 export type SiteObservation =
   | { kind: "read"; selector?: string }
   | { kind: "inspectGuide" }
@@ -100,7 +107,8 @@ export async function observeSite(existing: Site, action: SiteObservation) {
     const { executionContextId } = await session.send("Page.createIsolatedWorld", { frameId: id, worldName: observationWorld });
     existing.world = { loaderId, executionContextId };
   }
-  const { executionContextId } = existing.world;
+  const world = existing.world;
+  const { executionContextId } = world;
   const evaluate = async (expression: string): Promise<unknown> => {
     const value = await session.send("Runtime.evaluate", { expression, contextId: executionContextId, returnByValue: true });
     if (value.exceptionDetails) throw new Error(value.exceptionDetails.text);
@@ -127,10 +135,13 @@ export async function observeSite(existing: Site, action: SiteObservation) {
     const point = Schema.decodeUnknownSync(Schema.NullOr(Schema.Struct({
       x: Schema.Finite, y: Schema.Finite, snapshotId: Schema.String, menu: Schema.Boolean, label: Schema.String,
     })))(await evaluate(`(() => {
+      const expected = ${JSON.stringify(world.guide ?? null)};
       const guide = globalThis.__elizaPageGuidanceV1;
       const snapshot = globalThis.__elizaBrowserControlV1;
-      if (!guide?.visible || guide.invalidated || guide.paused || !guide.host.isConnected ||
-          snapshot?.document !== document || snapshot.url !== location.href || snapshot.snapshotId !== guide.id) return null;
+      if (!expected || Date.now() >= expected.expiresAt ||
+          !guide?.visible || guide.invalidated || guide.paused || !guide.host.isConnected ||
+          guide.id !== expected.id || guide.nodeId !== expected.nodeId ||
+          snapshot?.document !== document || snapshot.url !== location.href || snapshot.snapshotId !== expected.snapshotId) return null;
       const node = snapshot.nodes.get(guide.nodeId)?.node;
       const ring = guide.shadow.querySelector(".ring");
       if (!node?.isConnected || !ring || ring.hidden || !ring.checkVisibility({ checkOpacity: true, checkVisibilityCSS: true })) return null;
@@ -141,7 +152,7 @@ export async function observeSite(existing: Site, action: SiteObservation) {
       const x = rect.x + rect.width / 2, y = rect.y + rect.height / 2;
       const menu = Boolean(node.closest('[role="menuitem"]:is([aria-haspopup="true"],[aria-haspopup="menu"])'));
       const label = (node.getAttribute("aria-label") || node.innerText || "").trim().slice(0, 100);
-      return node.contains(document.elementFromPoint(x, y)) ? { x, y, snapshotId: guide.id, menu, label } : null;
+      return node.contains(document.elementFromPoint(x, y)) ? { x, y, snapshotId: snapshot.snapshotId, menu, label } : null;
     })()`));
     const { frameTree: current } = await session.send("Page.getFrameTree");
     const sameDocument = current.frame.loaderId === loaderId && current.frame.url === url;
@@ -191,6 +202,7 @@ export async function observeSite(existing: Site, action: SiteObservation) {
       (request.documentId !== loaderId || command.guidance?.kind !== "show" || command.guidance.action !== undefined ||
         !sameSiteOrigin(command.guidance.origin, origin)))
     throw new Error("The benchmark guide no longer belongs to the current document");
+  if (command.subaction === "guide" || command.subaction === "snapshot") delete world.guide;
   const snapshotId = command.subaction === "snapshot" ? randomUUID() : undefined;
   const expression = command.subaction === "guide"
     ? `(${await source("guidance", "pageGuidance")})(${JSON.stringify(command.guidance)})`
@@ -198,5 +210,9 @@ export async function observeSite(existing: Site, action: SiteObservation) {
   const result = Schema.decodeUnknownSync(Schema.Record(Schema.String, Schema.Unknown))(await evaluate(expression));
   const { frameTree: after } = await session.send("Page.getFrameTree");
   if (!interactive && after.frame.loaderId !== loaderId) throw new Error("The website document changed during the request");
+  if (command.subaction === "guide" && command.guidance?.kind === "show" && result.accepted === true) {
+    const { id, snapshotId, nodeId, expiresAt } = command.guidance;
+    world.guide = { id, snapshotId, nodeId, expiresAt };
+  }
   return { documentId: after.frame.loaderId, frameScope: "main", result: snapshotId && !result.error ? { ...result, snapshotId } : result };
 }

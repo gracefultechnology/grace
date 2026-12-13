@@ -39,6 +39,8 @@ import {
   sessionAndRefreshCookies,
   sha256Hex,
   sha256Parts,
+  connectionPolls,
+  type ConnectionPolls,
   type GraceCloudBillingStatus,
   type GraceCloudEmulatorOptions,
   type GraceCloudEmulatorState,
@@ -982,9 +984,19 @@ function handleGraceCloudControl(
 export async function createGraceCloudEmulator(
   options: GraceCloudEmulatorOptions = {},
 ): Promise<RunningEmulator<GraceCloudEmulatorState>> {
+  const polls: ConnectionPolls = new Map();
+  const release = (namespace?: string) => {
+    for (const poll of polls.values()) if (!namespace || namespace === poll.namespace) poll.finish();
+  };
   return createEmulatorServer<GraceCloudEmulatorState>({
     options,
-    createInitial: () => defaultGraceCloudState(options),
+    createInitial: (namespace) => {
+      release(namespace);
+      return defaultGraceCloudState(options);
+    },
+    onReset: (params) => {
+      if (params.all === true || params.all === "true") release();
+    },
     onControl: handleGraceCloudControl,
     onRequest: async (req, res, ctx) => {
       const state = ctx.getState();
@@ -1039,6 +1051,7 @@ export async function createGraceCloudEmulator(
       if (await handleBillingRoutes(req, res, state, options)) return;
       if (await handleLlmRoutes(req, res, state, options)) return;
       if (handleSpeechHttpRoutes(req, res, state)) return;
+      connectionPolls.set(state, polls);
       if (await handleGoogleAndGmailRoutes(req, res, state, options)) return;
       if (await handleCalendarAndProviderRoutes(req, res, state, options)) return;
 

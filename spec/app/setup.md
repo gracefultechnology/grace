@@ -1780,6 +1780,7 @@ pure val graceAccountReadGoogleCall: NativeCall = { plugin: "GraceAccount", meth
 pure val graceAccountEnclaveRequestCall: NativeCall = { plugin: "GraceAccount", method: "enclaveRequest", does: "", as: "", platforms: Set(Android, Desktop), permissions: Set(Network), machine: reflected }
 pure val graceAccountStartSpeechCall: NativeCall = { plugin: "GraceAccount", method: "startSpeech", does: "", as: "", platforms: Set(Android, Desktop), permissions: Set(Network), machine: reflected }
 pure val graceAccountStopSpeechCall: NativeCall = { plugin: "GraceAccount", method: "stopSpeech", does: "", as: "", platforms: Set(Android, Desktop), permissions: Set(Network), machine: reflected }
+pure val managePaymentCardsCall: NativeCall = { plugin: "GracePrivateView", method: "managePaymentCards", does: "", as: "", platforms: Set(Android), permissions: Set(Keychain), machine: reflected }
 pure val passwordsStatusCall: NativeCall = { plugin: "ElizaPasswords", method: "status", does: "", as: "", platforms: Set(Android, Desktop), permissions: Set(Keychain), machine: reflected }
 pure val passwordsUnlockCall: NativeCall = { plugin: "ElizaPasswords", method: "unlock", does: "", as: "", platforms: Set(Android, Desktop), permissions: Set(Biometrics, Keychain), machine: reflected }
 pure val passwordsLockCall: NativeCall = { plugin: "ElizaPasswords", method: "lock", does: "", as: "", platforms: Set(Android, Desktop), permissions: Set(Keychain), machine: reflected }

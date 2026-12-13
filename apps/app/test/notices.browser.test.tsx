@@ -8,7 +8,7 @@ import { Machine as Notices } from "../gen/app__notices.effect.vibe";
 import { type Event as ProposalEvent, Machine as Proposals, addVisit } from "../gen/app__proposal.effect.vibe";
 import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe";
 import { application } from "../src/app.vibe";
-import { NoticeHost, type Reply } from "../src/notices.vibe";
+import { NoticeHost, Reply } from "../src/notices.vibe";
 import { mockNetworkReach, mount, signInToGrace, startQaProbes, tabletView } from "./screen.tsx";
 import "../src/main.css";
 
@@ -100,21 +100,70 @@ it("Due reminder on Home", async () => {
   await mount(runtime);
   await signInToGrace(runtime);
   const click = (name: string) => act(() => userEvent.click(page.getByRole("button", { name, exact: true })));
-  entries = reminders;
-  await act(() => Promise.resolve(changed?.()));
-  const banner = page.getByText(/^Library visit/);
+  // spec/app/notices.md, "Story: Hear about an appointment wherever I am"; spec/app/notices.md, "Only the calendar dismisses an appointment or a reminder, and then it is gone everywhere"
+  const due = () => runtime.runPromise(Effect.flatMap(Effect.service(Notices), (n) => Effect.map(n.get(), (x) => x.reminders)));
+  const report = async (list: typeof reminders) => {
+    entries = list;
+    await act(() => Promise.resolve(changed?.()));
+  };
+  const banner = page.getByRole("status").filter({ hasText: "Library visit" });
+  await click("Settings");
+  await report(reminders);
   await expect.element(banner).toBeVisible();
-  await click("See details");
-  await expect.poll(() => actions).toEqual(["open:" + id]);
+  await expect.element(banner.getByRole("button", { name: "Later" })).not.toBeInTheDocument();
+  const close = banner.getByRole("button", { name: "Close" });
+  await expect.element(close).toHaveAttribute("data-story", 'spec/app/notices.md, "Story: Hear about an appointment wherever I am"');
+  await expect.element(close).toHaveAttribute("data-quint", "closeAppointment");
+  await act(() => userEvent.click(close));
+  await expect.element(banner).not.toBeInTheDocument();
   await click("Home");
+  await report(reminders);
+  await expect.element(banner).not.toBeInTheDocument();
+  expect(actions).toEqual([]);
+  expect(await due()).toHaveLength(1);
+  await report([]);
+  await expect.poll(due).toEqual([]);
+  await report(reminders);
   await expect.element(banner).toBeVisible();
-  await click("Later");
+  // spec/app/calendarView.md, "Story: See a due reminder and open its event"
+  const details = banner.getByRole("button", { name: "See details" });
+  await expect.element(details).toHaveAttribute("data-story", 'spec/app/calendarView.md, "Story: See a due reminder and open its event"');
+  await expect.element(details).toHaveAttribute("data-quint", "openReminder");
+  await act(() => userEvent.click(details));
+  await expect.poll(() => actions).toEqual(["open:" + id]);
+  await expect.element(banner).not.toBeInTheDocument();
+  expect(await due()).toHaveLength(1);
+  await report([]);
+  await expect.poll(due).toEqual([]);
+  await report(reminders);
+  await expect.element(banner).toBeVisible();
+  const dismiss = async () => {
+    const [reminder] = await due();
+    await act(() => runtime.runPromise(Effect.flatMap(Effect.service(NoticeHost), (host) => host.reply(Reply.Dismiss({ reminder })))));
+  };
+  await dismiss();
   await expect.poll(() => actions).toEqual(["open:" + id, "dismiss:" + id]);
   await expect.element(banner).toBeVisible();
   accept = true;
-  await click("Later");
+  await dismiss();
   await expect.poll(() => actions).toEqual(["open:" + id, "dismiss:" + id, "dismiss:" + id]);
   await expect.element(banner).not.toBeInTheDocument();
+});
+
+// spec/app/notices.md, "Story: A due reminder wakes the tablet into its sheet"; spec/app/notices.md, "A due reminder is a sheet of its own, one at a time, that wakes the screen"
+it("A single occurrence belongs to one reminder surface", async () => {
+  const runtime = ManagedRuntime.make(application(undefined));
+  await mount(runtime);
+  const notices = await runtime.runPromise(Effect.service(Notices));
+  const report = (type: "remind" | "remindDue" | "dismissReminder") =>
+    runtime.runPromiseExit(notices.receive({ type, subject: "tablet/occurrence-1" }, sentBy("App")));
+  expect(Exit.isSuccess(await report("remindDue"))).toBe(true);
+  expect(Exit.isFailure(await report("remind"))).toBe(true);
+  expect(await runtime.runPromise(notices.get())).toMatchObject({ reminders: [], dueSheet: ["tablet/occurrence-1"] });
+  expect(Exit.isSuccess(await report("dismissReminder"))).toBe(true);
+  expect(Exit.isSuccess(await report("remind"))).toBe(true);
+  expect(Exit.isFailure(await report("remindDue"))).toBe(true);
+  expect(await runtime.runPromise(notices.get())).toMatchObject({ reminders: ["tablet/occurrence-1"], dueSheet: [] });
 });
 
 it("Hear a notice only when asked", async () => {
@@ -141,3 +190,19 @@ it("Hear a notice only when asked", async () => {
 
   await verifyQa();
 });
+
+it('Needs keep a home (spec/app/notices.md, "Story: See what is waiting on me")', async () => {
+  // spec/app/shell.md, "Settings and rail popovers preserve the surface underneath"; spec/app/mailboxes.md, "The Home Email card says No email added yet, who needs to sign in, Last updated only while it can’t update, or how many are new"
+  const runtime = ManagedRuntime.make(application(undefined));
+  const view = tabletView(runtime);
+  onTestFinished(() => view.dispose());
+  await view.render();
+  const addEmail = page.getByRole("status").filter({ hasText: "Add your email" });
+  await expect.element(addEmail).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Settings", exact: true })).toHaveAccessibleDescription("Needs you");
+  await expect.element(addEmail, { timeout: 15_000 }).not.toBeInTheDocument();
+  await expect.element(page.getByRole("button", { name: "Settings", exact: true })).toHaveAccessibleDescription("Needs you");
+  await act(() => userEvent.click(page.getByRole("button", { name: /^Email/ })));
+  await expect.element(page.getByText("Which email do you use?")).toBeVisible();
+  await expect.element(page.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: "Email & calendar" })).toHaveAccessibleDescription("Needs you");
+}, 30_000);

@@ -18,12 +18,14 @@ import { guidedRecovery, GuidedRecovery } from "../src/guidedRecovery.vibe";
 import { FileCatalog, FileLease, FileStorage } from "../src/files.vibe";
 import { AccountActions } from "../src/graceAccount.vibe";
 import { ManagedReads } from "../src/managedReads.vibe";
+import { Instances } from "../src/instances.vibe";
+import { approveSave, create, initial as newEntry, noReminder, save } from "../gen/app__calendar.ts";
 import type { PasswordVault } from "../src/passwords.vibe";
 import type { GraceAction } from "../src/agent.vibe";
 import { client, modelTurns, photos, reply, script, signIn, turns } from "./cloud.vibe";
 import { pageCommand } from "@elizaos/os/browser/runtime/page-command.mjs";
 import readVisiblePage from "@elizaos/os/android/browser-surface/resources/read-page.js?raw";
-import { actOnScreen, browserAccountResponse, browserBillingSnapshot, emergencyJourney, emergencyMoments, mount, tapHomeCalendar, tabletView } from "./screen.tsx";
+import { actOnScreen, browserAccountResponse, browserBillingSnapshot, emergencyJourney, emergencyMoments, homeCalendarLauncher, mount, tapHomeCalendar, tabletView } from "./screen.tsx";
 import { askForPasswords, cloudReadPlan, deviceAgent, fakePlugin, foregroundVault, graceWindow, hello, pressBack, revealAndEditPassword, sentTurn, shown, visitExampleSite } from "./appBrowserHelpers.tsx";
 import { seededCareBoundary } from "./careFixtures.ts";
 import "../src/main.css";
@@ -1045,6 +1047,12 @@ it('Return to owned Google mail and calendar (spec/app/setup.md, "Story: Read th
   const oldURL = window.location.href;
   const oldIntent = sessionStorage.getItem("grace-hosted-read");
   const oldAccounts = localStorage.getItem("accounts");
+  const oldTablet = localStorage.getItem("calendar/0");
+  localStorage.removeItem("calendar/0");
+  onTestFinished(() => {
+    if (oldTablet === null) localStorage.removeItem("calendar/0");
+    else localStorage.setItem("calendar/0", oldTablet);
+  });
   const chosen = chooseProvider(initialAccounts, "Gmail", "AccountPerson");
   const legacyAccount = sheetResult(chosen, { attempt: chosen.signIn.attempt, outcome: "Allowed", address: "previous@example.test", granted: allowedUse }, "Gmail", "AccountConnector");
   localStorage.setItem("accounts", JSON.stringify(legacyAccount));
@@ -1080,6 +1088,7 @@ it('Return to owned Google mail and calendar (spec/app/setup.md, "Story: Read th
   nextMonth.setHours(12, 0, 0, 0);
   const later = { ...events[0], externalId: "future-visit", title: "Hearing check", startAt: nextMonth.toISOString(),
     endAt: new Date(nextMonth.getTime() + 3600000).toISOString() };
+  let calendarUnavailable = false;
   let beforeSeriesReply: (() => Promise<void>) | undefined;
   events.push(occurrence);
   const reply = (body: unknown, status = 200) => Promise.resolve(Response.json(body, { status }));
@@ -1235,6 +1244,7 @@ it('Return to owned Google mail and calendar (spec/app/setup.md, "Story: Read th
       }
       case "/api/v1/eliza/google/calendar/feed": {
         expect(api.searchParams.get("grantId")).toBe(grant);
+        if (calendarUnavailable) return reply({ error: "temporarily_unavailable" }, 503);
         const from = api.searchParams.get("timeMin") ?? "";
         const until = api.searchParams.get("timeMax") ?? "";
         const inWindow = (row: typeof pagedVisit) => row.startAt < until && row.endAt > from;
@@ -1533,7 +1543,46 @@ it('Return to owned Google mail and calendar (spec/app/setup.md, "Story: Read th
     await expect.element(page.getByText(person.email, { exact: true })).toBeVisible();
     await expect.element(page.getByRole("button", { name: "Manage connections in Grace account" })).not.toBeInTheDocument();
     await expect.element(page.getByText("previous@example.test", { exact: true })).not.toBeInTheDocument();
+
+    // spec/app/calendars.md, "Story: See every calendar together and know where each appointment lives"
+    // spec/app/calendars.md, "A signed-in tablet’s Home calendar card says what is planned from its Google calendar"
+    const tablet = await runtime.runPromise(Effect.flatMap(Instances, (instances) => instances.calendar(0)));
+    const { owner, calendarId, timezone } = await runtime.runPromise(tablet.get());
+    const publishLocal = async (occurrenceId: string, title: string, startAt: number) => {
+      const incoming = save(approveSave(create(newEntry, {
+        owner, calendarId, occurrenceId, sourceRef: "", sourceAccount: 0,
+        kind: "Appointment", billRef: "", billOrigin: "", billAccount: "",
+      }, {
+        title, location: "", participant: "", notes: "", startAt, endAt: startAt + 3600000,
+        timezone, allDay: false, seriesId: "", recurrence: "Once", reminderEnabled: false, leadTime: 0, important: false, reminder: noReminder,
+      }, "CalendarUser"), 1, "CalendarUser"), 1, true, "CalendarStore");
+      await act(() => runtime.runPromise(tablet.send({
+        type: "publishOccurrence", incoming, seriesVersion: 0, scheduleVerified: true,
+      }, sentBy("ViewStore"))));
+    };
+    const homeCalendar = page.getByRole("group", { name: "Calendar", exact: true });
+    calendarUnavailable = true;
+    await publishLocal("tablet-tomorrow", "Book club", new Date(2026, 11, 1, 14).getTime());
     await tap("Close Settings");
+    await expect.poll(async () => {
+      const cards = await runtime.runPromise(managed.homeCards());
+      return cards !== undefined && cards.events === undefined;
+    }).toBe(true);
+    await expect.element(homeCalendar.getByRole("button", { name: /Book club/ })).toBeVisible();
+    await expect.element(homeCalendarLauncher()).toHaveAccessibleName("Calendar");
+    await expect.element(homeCalendar.getByRole("button", { name: /Ask Grace to add/ })).not.toBeInTheDocument();
+    await publishLocal("tablet-today", "Afternoon walk", new Date(2026, 10, 30, 12, 15).getTime());
+    await expect.element(homeCalendarLauncher()).toHaveAccessibleName("Calendar Today");
+    await expect.element(homeCalendar.getByRole("button", { name: /Afternoon walk/ })).toBeVisible();
+    await tap("Settings");
+    calendarUnavailable = false;
+    await tap("Close Settings");
+    await expect.element(homeCalendar.getByRole("button", { name: /Lunch/ })).toBeVisible();
+    await expect.element(homeCalendar.getByRole("button", { name: /Afternoon walk/ })).toBeVisible();
+    await expect.element(homeCalendarLauncher()).toHaveAccessibleName("Calendar Today");
+    expect(changed).toEqual(["update", "delete", "create", "update", "delete"]);
+    expect(reminders).toEqual([60, 0]);
+
     await tap("Page 3");
     await tap(/^Photos/);
     await tap("Piano.png");
@@ -2864,4 +2913,75 @@ it('Approve the website’s exact label for one step (spec/app/workspace.md, "St
     accountNetwork.mockRestore();
     localStorage.clear();
   }
+});
+
+// spec/app/shortcuts.md, "Story: Open everyday web apps from quarter tiles on Home"
+// spec/app/shortcuts.md, "Story: Add, edit, remove and reflow Home shortcuts without blank gaps"
+// spec/app/browserControls.md, "Story: Offer one clear contextual toolbar action for login assist or Home shortcuts"
+it("adds a site once across subdomains, edits and restores shortcuts, and opens the saved URL after restart", async () => {
+  const key = "grace:home:shortcuts:v1";
+  const old = localStorage.getItem(key);
+  localStorage.removeItem(key);
+  onTestFinished(() => {
+    if (old === null) localStorage.removeItem(key);
+    else localStorage.setItem(key, old);
+  });
+  const native = fakePlugin(undefined, true);
+  const first = tabletView(ManagedRuntime.make(application(native.plugin)));
+  const openStory = 'spec/app/shortcuts.md, "Story: Open everyday web apps from quarter tiles on Home"';
+  const manageStory = 'spec/app/shortcuts.md, "Story: Add, edit, remove and reflow Home shortcuts without blank gaps"';
+  const toolbarStory = 'spec/app/browserControls.md, "Story: Offer one clear contextual toolbar action for login assist or Home shortcuts"';
+  const button = (name: string | RegExp) => page.getByRole("button", { name, exact: true });
+  const press = async (name: string | RegExp, action?: string, story = manageStory) => {
+    const target = name === "Edit shortcuts" ? button(name).first() : button(name);
+    if (action) {
+      await expect.element(target).toHaveAttribute("data-story", story);
+      await expect.element(target).toHaveAttribute("data-quint", action);
+    }
+    await act(() => userEvent.click(target));
+  };
+  const add = button("Add to Home");
+  try {
+    await first.render();
+    await press("Internet");
+    await visitExampleSite(native);
+    await press("Add to Home", "addShortcut", toolbarStory);
+    const dialog = page.getByRole("dialog", { name: "Add to Home" });
+    const name = dialog.getByRole("textbox", { name: "Name" });
+    await act(() => name.fill("My news"));
+    const save = dialog.getByRole("button", { name: "Add to Home" });
+    await expect.element(save).toHaveAttribute("data-story", manageStory);
+    await expect.element(save).toHaveAttribute("data-quint", "addShortcut");
+    await act(() => userEvent.click(save));
+    await expect.poll(() => localStorage.getItem(key)).toContain("My news");
+    await expect.element(add).not.toBeInTheDocument();
+    await native.started("tab-1", "https://www.example.org/news");
+    await native.report("tab-1", "https://www.example.org/news", 100);
+    await expect.element(add).not.toBeInTheDocument();
+    expect(button("On Home").query()).toBeNull();
+    await press("Home");
+    await press("Page 4");
+    await expect.element(button(/^My news/)).toBeVisible();
+    await press("Edit shortcuts", "editShortcut");
+    await press("Edit My news", "editShortcut");
+    await act(() => page.getByRole("textbox", { name: "Name", exact: true }).fill("My newspaper"));
+    await press("Save changes", "editShortcut");
+    await expect.poll(() => localStorage.getItem(key)).toContain("My newspaper");
+    await press("Remove Wikipedia");
+    await press("Cancel");
+    await expect.element(button("Edit Wikipedia")).toBeVisible();
+    await press("Remove Wikipedia");
+    await press("Remove", "removeShortcut");
+    await expect.poll(() => localStorage.getItem(key)).not.toContain("wikipedia.org");
+    await press("Restore default shortcuts", "restoreDefaultShortcuts");
+    await expect.poll(() => localStorage.getItem(key)).toContain("wikipedia.org");
+    await expect.element(button("Edit My newspaper")).toBeVisible();
+  } finally {
+    await first.dispose();
+  }
+  const restart = fakePlugin(undefined, true);
+  await mount(ManagedRuntime.make(application(restart.plugin)));
+  await press("Page 4");
+  await press(/^My newspaper/, "openShortcut", openStory);
+  await expect.poll(() => restart.calls("createSurface").at(-1)?.url).toBe("https://example.org/");
 });

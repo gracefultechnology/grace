@@ -1,5 +1,5 @@
 import { Option } from "effect";
-import { asRecord, asString, type ParsedRequest } from "vibestack/emulate";
+import { asRecord, asString, NAMESPACE_HEADER, type ParsedRequest } from "vibestack/emulate";
 import {
   CALL_SERVER_ONLY_EVENTS,
   CALLING_EVENT_TYPES,
@@ -498,6 +498,36 @@ export function handleAuditChainRoute(ctx: RouteContext): boolean {
   return true;
 }
 
+async function deliverPush(
+  ctx: RouteContext, destination: Pick<EnclavePushTokenRecord, "platform" | "token">,
+  payload: Readonly<Record<string, unknown>>,
+): Promise<number | null> {
+  const { token, platform } = destination;
+  const fcm = platform === "fcm";
+  const origin = fcm ? ctx.options.fcmOrigin : ctx.options.apnsOrigin;
+  if (!origin) return null;
+  const endpoint = new URL(fcm ? "/v1/projects/grace-companion/messages:send" : `/3/device/${encodeURIComponent(token)}`, origin);
+  if (!["localhost", "127.0.0.1", "[::1]"].includes(endpoint.hostname)) return null;
+  const headers: Record<string, string> = { "content-type": "application/json", authorization: "Bearer emu-push" };
+  if (ctx.req.explicitNamespace) headers[NAMESPACE_HEADER] = ctx.req.explicitNamespace;
+  if (!fcm) {
+    headers["apns-push-type"] = platform === "apns_voip" ? "voip" : "alert";
+    headers["apns-topic"] = "com.graceforseniors.companion" + (platform === "apns_voip" ? ".voip" : "");
+  }
+  const { category, eventId } = payload;
+  const body = fcm ? { message: { token, data: { eventId, category } } }
+    : { aps: { alert: { title: "Grace", body: category }, category, "content-available": 1 }, eventId, category };
+  try {
+    const response = await fetch(endpoint, {
+      method: "POST", redirect: "error", signal: AbortSignal.timeout(5000), headers, body: JSON.stringify(body),
+    });
+    await response.body?.cancel();
+    return response.status;
+  } catch {
+    return 0;
+  }
+}
+
 export async function handleCoreAndPrivacyRoutes(ctx: RouteContext): Promise<boolean> {
   const { req, hh, session, options, reply } = ctx;
   const { householdId } = hh;
@@ -641,6 +671,26 @@ export async function handleCoreAndPrivacyRoutes(ctx: RouteContext): Promise<boo
         out: [],
       });
     }
+    let pushStatus: number | undefined;
+    if (body.vendor === "ApnsFcmVendor") {
+      const destinations = body.pushToken === undefined ? hh.pushTokens : [
+        { platform: body.pushPlatform ?? (options.apnsOrigin ? "apns" : "fcm"), token: body.pushToken },
+      ];
+      const statuses = await Promise.all(destinations.map((target) => deliverPush(ctx, target, projected.payload)));
+      const configured = statuses.filter((status) => status !== null);
+      if (!configured.length) {
+        return auditedDeny(ctx, "Phi", `zone2.unconfigured.${body.vendor}`, 503, {
+          dispatched: false, error: "zone2_target_unconfigured", vendor: body.vendor, status: null,
+        });
+      }
+      const failure = configured.find((status) => status < 200 || status >= 300);
+      if (failure !== undefined) {
+        const { record } = appendAudit(hh, "Phi", "ErrorAudit", "AuditEnclaveService", `zone2.dispatch_failed.${body.vendor}`);
+        reply(502, { dispatched: false, error: "zone2_upstream_failed", vendor: body.vendor, status: failure || null, auditSeq: record.seq });
+        return true;
+      }
+      pushStatus = configured[0];
+    }
     hh.zoneTwoState.dispatchedCount += 1;
     if (body.vendor === "StripeVendor") hh.zoneTwoState.stripeSentCount += 1;
     if (body.vendor === "ApnsFcmVendor") hh.zoneTwoState.pushSentCount += 1;
@@ -653,6 +703,7 @@ export async function handleCoreAndPrivacyRoutes(ctx: RouteContext): Promise<boo
     reply(200, {
       dispatched: true,
       vendor: body.vendor,
+      status: pushStatus,
       decision: "DispatchedClean",
       projectedPayload: projected.payload,
       state: { ...hh.zoneTwoState },
@@ -2043,17 +2094,17 @@ export function handleCompanionAndPlatformRoutes(ctx: RouteContext): boolean {
       }
       if (body.action === "upsert") {
         hh.reminders[body.reminder.id] = { ...body.reminder, tellFamily: body.reminder.tellFamily ?? false };
-      } else if (body.action === "complete") {
-        const existing = hh.reminders[body.id];
-        if (existing) hh.reminders[body.id] = { ...existing, done: true, outcome: "Done" };
-      } else if (body.action === "skip") {
-        const existing = hh.reminders[body.id];
-        if (existing) hh.reminders[body.id] = { ...existing, done: false, outcome: "Skipped" };
-      } else if (body.action === "snooze") {
+      } else if (body.action === "complete" || body.action === "skip" || body.action === "snooze") {
         const existing = hh.reminders[body.id];
         if (existing) {
-          const snoozes = typeof existing.snoozes === "number" ? existing.snoozes : 0;
-          hh.reminders[body.id] = { ...existing, snoozedUntilIso: body.snoozedUntilIso, snoozes: snoozes + 1 };
+          const sameDay = !body.outcomeDate || body.outcomeDate === existing.outcomeDate;
+          const snoozes = sameDay && typeof existing.snoozes === "number" ? existing.snoozes : 0;
+          hh.reminders[body.id] = {
+            ...existing, outcomeDate: body.outcomeDate, done: body.action === "complete",
+            outcome: body.action === "snooze" ? undefined : body.action === "complete" ? "Done" : "Skipped",
+            snoozedUntilIso: body.action === "snooze" ? body.snoozedUntilIso : undefined,
+            snoozes: body.action === "snooze" ? snoozes + 1 : snoozes,
+          };
         }
       } else if (body.action === "remove") {
         delete hh.reminders[body.id];

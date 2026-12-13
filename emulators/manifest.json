@@ -12,7 +12,7 @@
         "emulators/index.ts"
       ],
       "status": "unverified",
-      "contractHash": "68067c130c78b485f9fd71c9ee6528e3dfd831f5a0e234bfaf26c124c236a89d",
+      "contractHash": "926eb7191ad52d4560d0e80cda2a71a02f7229f9152bb6fdd4d00bb086206453",
       "notes": "AWS S3 XML namespace alias covered by the AWS S3 PHI bucket emulator."
     },
     {
@@ -26,7 +26,7 @@
         "emulators/push.ts"
       ],
       "status": "unverified",
-      "contractHash": "44d498184a9eb723532349edd9f5a5b09d1a325949eaa98456b11eae80520f41",
+      "contractHash": "417e173194ff9624570a017ee637124ae0c51ebf389dc28cc378c12845070d37",
       "notes": "Stateful Apple Push Notification service (APNs) HTTP/2 emulator (POST /3/device/:token with apns-id and BadDeviceToken/Unregistered checks)."
     },
     {
@@ -41,7 +41,7 @@
         "emulators/seed-data.ts"
       ],
       "status": "unverified",
-      "contractHash": "523afb1a057dfc7301785afbcbb130721804b35c269e84c0b87c5fe4dcd4fb9e",
+      "contractHash": "e7a398d07c62e69a5be6eb1a5485db6780803778dbc0063db09bf702b618d8be",
       "notes": "Stateful Mozilla/Thunderbird and domain autoconfig XML emulator with seeded consumer ISP and SRV-only domains."
     },
     {
@@ -56,7 +56,7 @@
         "emulators/telnyx.ts"
       ],
       "status": "unverified",
-      "contractHash": "1a64f6285ff872bab70f2fc522de9a124ca447d9df0a075dd00fe4b7fc02f7e8",
+      "contractHash": "c1d227e4d5592a35a2e0221974f92a414ef0c1b1ad526e2d3c1fd8e9486291a3",
       "notes": "Carrier inbound webhook emulator (/__control/inbound-webhook with x-grace-carrier-secret)."
     },
     {
@@ -70,7 +70,7 @@
         "emulators/index.ts"
       ],
       "status": "unverified",
-      "contractHash": "b019e6c1d972483e4ae6169e8512418306ad7f6fc45d8816e9e3f171d0f21bf5",
+      "contractHash": "fd3f8f0c4c7bb27755c437774c76c9a78b3ea4a3afb8e45e01b171e6e7cb6648",
       "notes": "Deterministic Cartesia HTTP + RFC 6455 WebSocket TTS/STT emulator using RIFF/WAVE and raw PCM16 fixtures with /__control/transcript."
     },
     {
@@ -85,8 +85,8 @@
         "emulators/shared.ts"
       ],
       "status": "verified",
-      "contractHash": "cb77d9f773048e2df22fe07c977522b9582a1b106e127d1aab2897e45d67c469",
-      "verifiedAt": "2026-12-06T16:06:04.533Z",
+      "contractHash": "cff7ec95805e2175baa2408b7c70af79c8514d232700beb1918abcedf994694a",
+      "verifiedAt": "2026-12-13T00:41:54.877Z",
       "verifiedEndpoints": [
         "GET /v1/models",
         "POST /v1/chat/completions"
@@ -122,7 +122,7 @@
         "emulators/shared.ts"
       ],
       "status": "unverified",
-      "contractHash": "fa75b249e30d604f9c66be91671ad2814f7cb1343b3ae257a90c8b91b86b523f",
+      "contractHash": "ed470d10b7fcb4bae8ef88bc22ddd72f696cdbc420789ae36e613f5a67dd8581",
       "notes": "Stateful Cloudflare Workers AI REST emulator (accounts, embeddings, Clairic extraction, Clef decisions, and Qwen chat completions)."
     },
     {
@@ -137,7 +137,7 @@
         "emulators/shared.ts"
       ],
       "status": "unverified",
-      "contractHash": "a9b7eb59494db2134bd76a97929cb53506a85f27aee00f85d313d9e35a37e1c8",
+      "contractHash": "baa6b4d5bee0bd60166078850fdc44297c22795abbfe042b437dc862fac1e2c6",
       "notes": "Stateful captive-portal and /generate_204 connectivity probe emulator with portal reset on mode changes."
     },
     {
@@ -151,7 +151,7 @@
         "emulators/index.ts"
       ],
       "status": "unverified",
-      "contractHash": "78976798147b5f8b4a5152d73552af20f26191e6a28b481f645e04a0a9afbcb9",
+      "contractHash": "15778d981b8be6348a4bb38b660c6f5417b003efcd7005f79fef02b930792932",
       "notes": "Default Google Places base URL constant covered by google-places emulator."
     },
     {
@@ -165,7 +165,7 @@
         "emulators/rxnorm-openfda.ts"
       ],
       "status": "unverified",
-      "contractHash": "278c734dff40f6aff02edba7f828f55684b47e1cb9f16e59f684c3f2fef089af",
+      "contractHash": "5c90e2ea6cf8f5aaf6e1f2f6a419920c52a819b43621ee19ba15da1cf850809c",
       "notes": "Default openFDA base URL constant covered by rxnorm-openfda emulator."
     },
     {
@@ -179,7 +179,7 @@
         "emulators/rxnorm-openfda.ts"
       ],
       "status": "unverified",
-      "contractHash": "278c734dff40f6aff02edba7f828f55684b47e1cb9f16e59f684c3f2fef089af",
+      "contractHash": "5c90e2ea6cf8f5aaf6e1f2f6a419920c52a819b43621ee19ba15da1cf850809c",
       "notes": "Default RxNav base URL constant covered by rxnorm-openfda emulator."
     },
     {
@@ -194,8 +194,30 @@
         "emulators/seed-data.ts"
       ],
       "status": "unverified",
-      "contractHash": "523afb1a057dfc7301785afbcbb130721804b35c269e84c0b87c5fe4dcd4fb9e",
+      "contractHash": "e7a398d07c62e69a5be6eb1a5485db6780803778dbc0063db09bf702b618d8be",
       "notes": "Stateful DNS-over-HTTPS SRV resolver emulator for email server discovery."
+    },
+    {
+      "service": "facebook",
+      "kind": "http",
+      "provider": "vibestack-custom",
+      "baseUrlEnv": "GRACE_SITE_FACEBOOK_ORIGIN",
+      "files": [
+        "apps/app/test/fixtures/twins/sites/facebook/index.mjs",
+        "apps/app/test/fixtures/twins/sites/facebook/public/facebook.css",
+        "apps/app/test/fixtures/twins/sites/facebook/public/facebook.js",
+        "apps/app/test/fixtures/twins/sites/facebook/public/index.html",
+        "apps/app/test/fixtures/twins/sites/facebook/state.mjs",
+        "apps/app/test/fixtures/twins/src/contract.mjs",
+        "apps/app/test/fixtures/twins/src/http.mjs",
+        "apps/app/test/fixtures/twins/src/index.mjs",
+        "apps/app/test/fixtures/twins/src/server.mjs",
+        "emulators/index.ts",
+        "emulators/websites.ts"
+      ],
+      "status": "unverified",
+      "contractHash": "9e7174d2672fe16e5bc996133574f4d02a3c481b3947a3983ac96910c95f6f45",
+      "notes": "Loopback website fixture with seeded journeys and /__control/tasks, state, verify and reset controls."
     },
     {
       "service": "fcm",
@@ -208,7 +230,7 @@
         "emulators/push.ts"
       ],
       "status": "unverified",
-      "contractHash": "44d498184a9eb723532349edd9f5a5b09d1a325949eaa98456b11eae80520f41",
+      "contractHash": "417e173194ff9624570a017ee637124ae0c51ebf389dc28cc378c12845070d37",
       "notes": "Stateful Firebase Cloud Messaging (FCM) HTTP v1 emulator (POST /v1/projects/:project/messages:send with Bearer auth and UNREGISTERED checks)."
     },
     {
@@ -222,7 +244,7 @@
         "emulators/rxnorm-openfda.ts"
       ],
       "status": "unverified",
-      "contractHash": "278c734dff40f6aff02edba7f828f55684b47e1cb9f16e59f684c3f2fef089af",
+      "contractHash": "5c90e2ea6cf8f5aaf6e1f2f6a419920c52a819b43621ee19ba15da1cf850809c",
       "notes": "Deterministic FDA host alias covered by rxnorm-openfda emulator."
     },
     {
@@ -232,6 +254,7 @@
       "baseUrlEnv": "GOOGLE_API_BASE_URL",
       "docsUrl": "https://developers.google.com/gmail/api/reference/rest",
       "files": [
+        "emulators/calendar.ts",
         "emulators/google-mime.ts",
         "emulators/google.ts",
         "emulators/index.ts",
@@ -239,7 +262,7 @@
         "emulators/shared.ts"
       ],
       "status": "unverified",
-      "contractHash": "b2cfb5d229535f10f6b38df3a1f163d3c2fcb44d976d7a4119db2b5d6a846038",
+      "contractHash": "706cbdb6d7a2c03ee8c886b8c6431c85ba4711b73f5c78d62f1a3212b068dad1",
       "notes": "Stateful Google OAuth2/OIDC (PKCE, /v1/userinfo), full Gmail v1 (profile, history, labels, threads, messages, suspicion, attachments, drafts, /__control/inject), and Calendar v3 (If-Match/etag, RRULE) emulator."
     },
     {
@@ -253,7 +276,7 @@
         "emulators/index.ts"
       ],
       "status": "unverified",
-      "contractHash": "78976798147b5f8b4a5152d73552af20f26191e6a28b481f645e04a0a9afbcb9",
+      "contractHash": "15778d981b8be6348a4bb38b660c6f5417b003efcd7005f79fef02b930792932",
       "notes": "Stateful Google Places Text Search v1 emulator (/v1/places:searchText with X-Goog-Api-Key and X-Goog-FieldMask)."
     },
     {
@@ -270,7 +293,7 @@
         "emulators/seed-data.ts"
       ],
       "status": "unverified",
-      "contractHash": "c222eaf41b4bcdccd5a72d8afcb93d04114b860e75637679ed9ee8ce7455c51d",
+      "contractHash": "1e9a7a8c856d73bbfbaa553904b55eb0b17b420a5c2ec8a8f972a79f17672edd",
       "notes": "Stateful Grace Cloud Zone-1 HIPAA Enclave emulator covering all /api/product/enclave/* routes, Grace Cloud auth, Cloudflare edge rejection, WORM audit chain, Pass 6 circle, calling, LiveKit webhooks, concierge verticals, companion sync, and KMS/S3 crypto-shredding."
     },
     {
@@ -280,6 +303,7 @@
       "baseUrlEnv": "GRACE_CLOUD_API_ORIGIN",
       "docsUrl": "https://github.com/gracefultechnology/grace/blob/develop/apps/cloud/profile.json",
       "files": [
+        "emulators/calendar.ts",
         "emulators/grace-cloud-calendar-providers.ts",
         "emulators/grace-cloud-gmail.ts",
         "emulators/grace-cloud-google-http.ts",
@@ -292,7 +316,7 @@
         "emulators/shared.ts"
       ],
       "status": "unverified",
-      "contractHash": "3b35c583a7150ecd2bc9dd58a5d5a9aa88d4a5c200f3e61173fef7618b64f7aa",
+      "contractHash": "7074e3eaf5afcdb8759e603045812a5ff8a7dcb73c0e84eeb063104bf1bedf48",
       "notes": "Stateful HTTP + binary WebSocket Grace Cloud Worker emulator (also exposes VITE_GRACE_CLOUD_WEB_ORIGIN) with email OTP, 2FA/SMS OTP, password backup, refresh cookies, Stripe webhooks, Gmail/Calendar/non-Google CRUD, and speech/LLM presets."
     },
     {
@@ -328,6 +352,50 @@
       "contractHash": "a4df8d928d56c0eb4d2e491d6dc21f8e28282d8d8a593bd78ebe865d49733061"
     },
     {
+      "service": "instacart-website",
+      "kind": "http",
+      "provider": "vibestack-custom",
+      "baseUrlEnv": "GRACE_SITE_INSTACART_ORIGIN",
+      "files": [
+        "apps/app/test/fixtures/twins/sites/instacart/index.mjs",
+        "apps/app/test/fixtures/twins/sites/instacart/public/index.html",
+        "apps/app/test/fixtures/twins/sites/instacart/public/instacart.css",
+        "apps/app/test/fixtures/twins/sites/instacart/public/instacart.js",
+        "apps/app/test/fixtures/twins/src/contract.mjs",
+        "apps/app/test/fixtures/twins/src/http.mjs",
+        "apps/app/test/fixtures/twins/src/index.mjs",
+        "apps/app/test/fixtures/twins/src/server.mjs",
+        "emulators/index.ts",
+        "emulators/websites.ts"
+      ],
+      "status": "unverified",
+      "contractHash": "ce666d98fe0b243ac46d2502debff4d88cb7d07e7b7c37316fc4919a1e04214a",
+      "notes": "Loopback website fixture with seeded journeys and /__control/tasks, state, verify and reset controls."
+    },
+    {
+      "service": "instagram",
+      "kind": "http",
+      "provider": "vibestack-custom",
+      "baseUrlEnv": "GRACE_SITE_INSTAGRAM_ORIGIN",
+      "files": [
+        "apps/app/test/fixtures/twins/sites/instagram/index.mjs",
+        "apps/app/test/fixtures/twins/sites/instagram/public/icons.js",
+        "apps/app/test/fixtures/twins/sites/instagram/public/index.html",
+        "apps/app/test/fixtures/twins/sites/instagram/public/instagram.css",
+        "apps/app/test/fixtures/twins/sites/instagram/public/instagram.js",
+        "apps/app/test/fixtures/twins/sites/instagram/state.mjs",
+        "apps/app/test/fixtures/twins/src/contract.mjs",
+        "apps/app/test/fixtures/twins/src/http.mjs",
+        "apps/app/test/fixtures/twins/src/index.mjs",
+        "apps/app/test/fixtures/twins/src/server.mjs",
+        "emulators/index.ts",
+        "emulators/websites.ts"
+      ],
+      "status": "unverified",
+      "contractHash": "9c75c35d18870d646a44d966a35c3acfff6a35c152f8e95c0c0f71a8a067b370",
+      "notes": "Loopback website fixture with seeded journeys and /__control/tasks, state, verify and reset controls."
+    },
+    {
       "service": "kms",
       "kind": "http",
       "provider": "vibestack-custom",
@@ -339,8 +407,21 @@
         "emulators/seed-data.ts"
       ],
       "status": "unverified",
-      "contractHash": "00f4bff75962b54f287584cd25b73102887ebe51cb79209d2964b7587dee6da7",
+      "contractHash": "9e6d3f03f908185bbd132ade461f4e7d4b50931147b30e55df773226fe6daf02",
       "notes": "Stateful AWS KMS emulator (TrentService.ScheduleKeyDeletion, DescribeKey, CreateKey) for H-DEK crypto-shredding."
+    },
+    {
+      "service": "kqed",
+      "kind": "http",
+      "provider": "canned-fixture",
+      "baseUrlEnv": "VITE_RADIO_STREAM_ORIGIN",
+      "files": [
+        "emulators/index.ts",
+        "emulators/radio.ts"
+      ],
+      "status": "unverified",
+      "contractHash": "222cb0e8a987a804779d3e2fd8ef38ec2c2a2f66bb3075ede5a52b7e10edf524",
+      "notes": "Oldies station audio served locally as deterministic WAV with byte-range support."
     },
     {
       "service": "livekit",
@@ -353,7 +434,7 @@
         "emulators/livekit.ts"
       ],
       "status": "unverified",
-      "contractHash": "8d1475aedf888ddd443678cdea75c5b10bb8a8f3e62f614129b9296e509e1c69",
+      "contractHash": "c29a9c3bed8bd59fc8479b98fdaadf44e1e8be6aa6ffec2d55050577deea9467",
       "notes": "LiveKit API key alias covered by the LiveKit BAA SFU emulator."
     },
     {
@@ -368,7 +449,7 @@
         "emulators/seed-data.ts"
       ],
       "status": "unverified",
-      "contractHash": "ec40de8f1fd69318509420c4eb92701dd18dbe2d9ea49e766b4d19974dc3ffa7",
+      "contractHash": "e35cf45f78c98dda746d076abacfcc277e96b36f6bae93cc48f4c2188e95a7d2",
       "notes": "Stateful LiveKit BAA SFU HTTP RoomService + RFC 6455 WebSocket signaling emulator."
     },
     {
@@ -383,7 +464,7 @@
         "emulators/shared.ts"
       ],
       "status": "unverified",
-      "contractHash": "f0180628079e0a3f311f1396f030121dbd6f209ba19f256142cb526e06d4aebb",
+      "contractHash": "5cfa1ac26e2060fdbd54ecbcb9247a104665250fe6c8919b6d6049c8923419ee",
       "notes": "Stateful Lyft Healthcare /v1/trips dispatch and cancellation emulator with Bearer auth."
     },
     {
@@ -393,13 +474,14 @@
       "baseUrlEnv": "MAIL_PROVIDERS_BASE_URL",
       "docsUrl": "https://learn.microsoft.com/en-us/graph/api/resources/mail-api-overview",
       "files": [
+        "emulators/calendar.ts",
         "emulators/index.ts",
         "emulators/mail-providers.ts",
         "emulators/seed-data.ts",
         "emulators/shared.ts"
       ],
       "status": "unverified",
-      "contractHash": "bc4fd025affde13d36ca81d92e29aeb4f1b3d4b5629c9ce8fb8fc243e5b75937",
+      "contractHash": "dd7d9c6e86bb81ffacf2f4043f447b98e830829acf82c29fb9ab9fb2b47c63e0",
       "notes": "Stateful Outlook/Graph, Yahoo, iCloud, AOL, and generic IMAP/SMTP/CalDAV provider emulator with OAuth consent pages, drafts, calendar CRUD, and 2FA/app-password fixtures."
     },
     {
@@ -413,7 +495,7 @@
         "emulators/rxnorm-openfda.ts"
       ],
       "status": "unverified",
-      "contractHash": "278c734dff40f6aff02edba7f828f55684b47e1cb9f16e59f684c3f2fef089af",
+      "contractHash": "5c90e2ea6cf8f5aaf6e1f2f6a419920c52a819b43621ee19ba15da1cf850809c",
       "notes": "Deterministic NIH RxNav host alias covered by rxnorm-openfda emulator."
     },
     {
@@ -428,7 +510,7 @@
         "emulators/shared.ts"
       ],
       "status": "unverified",
-      "contractHash": "012212187c2d97fc9b2504216f3f2c2354c75f256c0b4641a982c1ba2470a0ad",
+      "contractHash": "1d7641a01c667a5de6aa4c4610cb599e45d2196c572e58ed71f941c4bf229da0",
       "notes": "OpenAI-compatible Ollama local LLM emulator (/v1/chat/completions, /v1/models, /api/tags)."
     },
     {
@@ -443,7 +525,7 @@
         "emulators/shared.ts"
       ],
       "status": "unverified",
-      "contractHash": "012212187c2d97fc9b2504216f3f2c2354c75f256c0b4641a982c1ba2470a0ad",
+      "contractHash": "1d7641a01c667a5de6aa4c4610cb599e45d2196c572e58ed71f941c4bf229da0",
       "notes": "Stateful OpenAI chat completions (JSON + json_object + SSE), responses, embeddings, and models emulator."
     },
     {
@@ -457,7 +539,7 @@
         "emulators/rxnorm-openfda.ts"
       ],
       "status": "unverified",
-      "contractHash": "278c734dff40f6aff02edba7f828f55684b47e1cb9f16e59f684c3f2fef089af",
+      "contractHash": "5c90e2ea6cf8f5aaf6e1f2f6a419920c52a819b43621ee19ba15da1cf850809c",
       "notes": "Deterministic openFDA /drug/label.json monograph lookup emulator."
     },
     {
@@ -477,6 +559,19 @@
       "notes": "Stateful Plaid Grace-contract and vendor-shaped sandbox emulator (/v1/link/token, /v1/item/exchange, /v1/transactions/sync, /v1/rolling-average, /link/token/create, /item/public_token/exchange, /transactions/sync)."
     },
     {
+      "service": "publicradio",
+      "kind": "http",
+      "provider": "canned-fixture",
+      "baseUrlEnv": "VITE_RADIO_STREAM_ORIGIN",
+      "files": [
+        "emulators/index.ts",
+        "emulators/radio.ts"
+      ],
+      "status": "unverified",
+      "contractHash": "222cb0e8a987a804779d3e2fd8ef38ec2c2a2f66bb3075ede5a52b7e10edf524",
+      "notes": "Classical station audio served locally as deterministic WAV with byte-range support."
+    },
+    {
       "service": "redis-rest",
       "kind": "http",
       "provider": "vibestack-custom",
@@ -487,7 +582,7 @@
         "emulators/redis-rest.ts"
       ],
       "status": "unverified",
-      "contractHash": "cdf75fbf8a78b1b0c87cb59c51eb75af7ecdd8932063892cddfdc8f7f0852301",
+      "contractHash": "81d0b047bda55fcd851e733cf155510c10e76c3ecbf9e1c223b36020972fc88b",
       "notes": "Stateful Upstash/Redis REST emulator supporting strings, hashes, MGET, SET NX, EVAL/EVAL_RO, pipeline, custom execute delegates, and /__control/command-fault."
     },
     {
@@ -501,7 +596,7 @@
         "emulators/rxnorm-openfda.ts"
       ],
       "status": "unverified",
-      "contractHash": "278c734dff40f6aff02edba7f828f55684b47e1cb9f16e59f684c3f2fef089af",
+      "contractHash": "5c90e2ea6cf8f5aaf6e1f2f6a419920c52a819b43621ee19ba15da1cf850809c",
       "notes": "Deterministic NLM RxNav /REST/rxcui/:rxcui/properties.json drug lookup emulator."
     },
     {
@@ -516,8 +611,57 @@
         "emulators/seed-data.ts"
       ],
       "status": "unverified",
-      "contractHash": "00f4bff75962b54f287584cd25b73102887ebe51cb79209d2964b7587dee6da7",
+      "contractHash": "9e6d3f03f908185bbd132ade461f4e7d4b50931147b30e55df773226fe6daf02",
       "notes": "Stateful AWS S3 PHI bucket emulator (PUT/GET/DELETE objects and household prefix purge)."
+    },
+    {
+      "service": "somafm",
+      "kind": "http",
+      "provider": "canned-fixture",
+      "baseUrlEnv": "VITE_RADIO_STREAM_ORIGIN",
+      "files": [
+        "emulators/index.ts",
+        "emulators/radio.ts"
+      ],
+      "status": "unverified",
+      "contractHash": "222cb0e8a987a804779d3e2fd8ef38ec2c2a2f66bb3075ede5a52b7e10edf524",
+      "notes": "Big band, jazz and country station audio served locally as deterministic WAV with byte-range support."
+    },
+    {
+      "service": "spotify",
+      "kind": "http",
+      "provider": "vibestack-custom",
+      "baseUrlEnv": "GRACE_SITE_SPOTIFY_ORIGIN",
+      "files": [
+        "apps/app/test/fixtures/twins/sites/spotify/data.mjs",
+        "apps/app/test/fixtures/twins/sites/spotify/index.mjs",
+        "apps/app/test/fixtures/twins/sites/spotify/public/login.html",
+        "apps/app/test/fixtures/twins/sites/spotify/public/spotify.css",
+        "apps/app/test/fixtures/twins/sites/spotify/public/spotify.html",
+        "apps/app/test/fixtures/twins/sites/spotify/public/spotify.js",
+        "apps/app/test/fixtures/twins/src/contract.mjs",
+        "apps/app/test/fixtures/twins/src/http.mjs",
+        "apps/app/test/fixtures/twins/src/index.mjs",
+        "apps/app/test/fixtures/twins/src/server.mjs",
+        "emulators/index.ts",
+        "emulators/websites.ts"
+      ],
+      "status": "unverified",
+      "contractHash": "893463df65c258e62ad7d04ca9a2f4da2b9059c70706761e8087d6fb45b0ca1f",
+      "notes": "Loopback website fixture with seeded journeys and /__control/tasks, state, verify and reset controls."
+    },
+    {
+      "service": "streamguys1",
+      "kind": "http",
+      "provider": "canned-fixture",
+      "baseUrlEnv": "VITE_RADIO_STREAM_ORIGIN",
+      "files": [
+        "emulators/index.ts",
+        "emulators/radio.ts"
+      ],
+      "status": "unverified",
+      "contractHash": "222cb0e8a987a804779d3e2fd8ef38ec2c2a2f66bb3075ede5a52b7e10edf524",
+      "notes": "News station audio served locally as deterministic WAV with byte-range support."
     },
     {
       "service": "stripe",
@@ -532,8 +676,29 @@
         "emulators/stripe.ts"
       ],
       "status": "unverified",
-      "contractHash": "86e245a4ccb8cdedeb397371449b913aab6e0da6e30520c215406a1f25969316",
+      "contractHash": "453c2e9f806cc88ba928655187f1b8b4caba811312c535cc71c70b51bbb9bb9b",
       "notes": "Stateful Stripe customers, prices, checkout (/c/pay and /checkout/pay), billing portal (/p/session and /billing/portal), seeded subscriptions, and signed webhook delivery via /__control/webhook."
+    },
+    {
+      "service": "taskrabbit",
+      "kind": "http",
+      "provider": "vibestack-custom",
+      "baseUrlEnv": "GRACE_SITE_TASKRABBIT_ORIGIN",
+      "files": [
+        "apps/app/test/fixtures/twins/sites/taskrabbit/index.mjs",
+        "apps/app/test/fixtures/twins/sites/taskrabbit/public/index.html",
+        "apps/app/test/fixtures/twins/sites/taskrabbit/public/taskrabbit.css",
+        "apps/app/test/fixtures/twins/sites/taskrabbit/public/taskrabbit.js",
+        "apps/app/test/fixtures/twins/src/contract.mjs",
+        "apps/app/test/fixtures/twins/src/http.mjs",
+        "apps/app/test/fixtures/twins/src/index.mjs",
+        "apps/app/test/fixtures/twins/src/server.mjs",
+        "emulators/index.ts",
+        "emulators/websites.ts"
+      ],
+      "status": "unverified",
+      "contractHash": "fd9e6dadace3d14154b46a67ed8903193e80f2086c5a068cb69a58de6b51399f",
+      "notes": "Loopback website fixture with seeded journeys and /__control/tasks, state, verify and reset controls."
     },
     {
       "service": "telnyx-baa",
@@ -547,7 +712,7 @@
         "emulators/telnyx.ts"
       ],
       "status": "unverified",
-      "contractHash": "1a64f6285ff872bab70f2fc522de9a124ca447d9df0a075dd00fe4b7fc02f7e8",
+      "contractHash": "c1d227e4d5592a35a2e0221974f92a414ef0c1b1ad526e2d3c1fd8e9486291a3",
       "notes": "Stateful Telnyx Call Control v2 emulator (/v2/calls, speak, transcription_stop/start, hold/unhold, bridge, hangup, inbound webhook)."
     },
     {
@@ -579,16 +744,77 @@
       "status": "unverified",
       "contractHash": "1dbec8fee69fc838552f2b31203fb675261818de7384135e3ca8e8e5c2875be3",
       "notes": "Stateful Uber Health Grace-contract and vendor-shaped sandbox emulator (/v1/quotes, /v1/trips, /oauth/v2/token, /v1/health/trips/estimates, /v1/health/trips, /__control/send-webhook)."
+    },
+    {
+      "service": "uber-website",
+      "kind": "http",
+      "provider": "vibestack-custom",
+      "baseUrlEnv": "GRACE_SITE_UBER_ORIGIN",
+      "files": [
+        "apps/app/test/fixtures/twins/sites/uber/index.mjs",
+        "apps/app/test/fixtures/twins/sites/uber/public/index.html",
+        "apps/app/test/fixtures/twins/sites/uber/public/uber.css",
+        "apps/app/test/fixtures/twins/sites/uber/public/uber.js",
+        "apps/app/test/fixtures/twins/src/contract.mjs",
+        "apps/app/test/fixtures/twins/src/http.mjs",
+        "apps/app/test/fixtures/twins/src/index.mjs",
+        "apps/app/test/fixtures/twins/src/server.mjs",
+        "emulators/index.ts",
+        "emulators/websites.ts"
+      ],
+      "status": "unverified",
+      "contractHash": "a7c359bf12d67e2a5f4f171d582b9847a939547efd3cd2897cc3e8ba376def09",
+      "notes": "Loopback website fixture with seeded journeys and /__control/tasks, state, verify and reset controls."
+    },
+    {
+      "service": "wikipedia",
+      "kind": "http",
+      "provider": "vibestack-custom",
+      "baseUrlEnv": "GRACE_SITE_WIKIPEDIA_ORIGIN",
+      "files": [
+        "apps/app/test/fixtures/twins/sites/wikipedia/index.mjs",
+        "apps/app/test/fixtures/twins/sites/wikipedia/public/index.html",
+        "apps/app/test/fixtures/twins/sites/wikipedia/public/wikipedia.css",
+        "apps/app/test/fixtures/twins/sites/wikipedia/public/wikipedia.js",
+        "apps/app/test/fixtures/twins/src/contract.mjs",
+        "apps/app/test/fixtures/twins/src/http.mjs",
+        "apps/app/test/fixtures/twins/src/index.mjs",
+        "apps/app/test/fixtures/twins/src/server.mjs",
+        "emulators/index.ts",
+        "emulators/websites.ts"
+      ],
+      "status": "unverified",
+      "contractHash": "41c41f1e4c3ae6147befeceb2e26543e8d06d533a43bf2b3fb28358a77857359",
+      "notes": "Loopback website fixture with seeded journeys and /__control/tasks, state, verify and reset controls."
+    },
+    {
+      "service": "youtube",
+      "kind": "http",
+      "provider": "vibestack-custom",
+      "baseUrlEnv": "GRACE_SITE_YOUTUBE_ORIGIN",
+      "files": [
+        "apps/app/test/fixtures/twins/sites/youtube/data.mjs",
+        "apps/app/test/fixtures/twins/sites/youtube/index.mjs",
+        "apps/app/test/fixtures/twins/sites/youtube/public/signin.html",
+        "apps/app/test/fixtures/twins/sites/youtube/public/youtube.css",
+        "apps/app/test/fixtures/twins/sites/youtube/public/youtube.html",
+        "apps/app/test/fixtures/twins/sites/youtube/public/youtube.js",
+        "apps/app/test/fixtures/twins/src/contract.mjs",
+        "apps/app/test/fixtures/twins/src/http.mjs",
+        "apps/app/test/fixtures/twins/src/index.mjs",
+        "apps/app/test/fixtures/twins/src/server.mjs",
+        "emulators/index.ts",
+        "emulators/websites.ts"
+      ],
+      "status": "unverified",
+      "contractHash": "e72fe4916bbb44cb327569c2896ca46905b7590a0529dd0f953656259132d829",
+      "notes": "Loopback website fixture with seeded journeys and /__control/tasks, state, verify and reset controls."
     }
   ],
   "ignoreHosts": [
-    "cms.stream.publicradio.org",
     "demowebshop.tricentis.com",
-    "ice2.somafm.com",
     "katalon-demo-cura.herokuapp.com",
     "mock.health",
-    "npr-ice.streamguys1.com",
-    "streams.kqed.org",
     "youtu.be"
   ]
 }

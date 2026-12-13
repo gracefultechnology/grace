@@ -1,0 +1,35 @@
+// spec/app/billCues.md, "Story: Guide me on any website with the same clear rings"; spec/app/execution.md, "Story: Get help on the website I chose"; spec/app/commitment.md, "Story: Hear the website's review and tap its button myself"
+import { machine as workspaceMachine, Machine as Workspaces } from "../gen/app__workspace.effect.vibe"
+import { sentBy } from "../src/actors.auth.vibe"
+import { NativePage, nativePage } from "../src/nativePage.vibe"
+import { PageId } from "../src/nativePage.schema.ts"
+import { PageCues, pageCues } from "../src/pageCues.vibe"
+import type { SurfacePlugin } from "../src/surfacePlugin.ts"
+import { Walkthrough, walkthrough } from "../src/walkthrough.vibe"
+
+export function guideSiteControl(plugin: SurfacePlugin, url: string, target: string, title: string, value?: string) {
+  const surface = Layer.merge(workspaceMachine(), nativePage(plugin))
+  const services = Layer.provideMerge(pageCues, Layer.provideMerge(walkthrough, surface))
+  return runPromise(Effect.provide(effect {
+    const desk = try Workspaces
+    const guide = try Walkthrough
+    const page = try NativePage
+    const cues = try PageCues
+    try desk.send({ type: "setAvailability", availability: { connection: "Online", reasoning: true, microphone: false, observation: false } }, sentBy("Host"))
+    try desk.send({ type: "changeLifecycle", lifecycle: "StartupSucceeded" }, sentBy("Host"))
+    try desk.send({ type: "openGrace" }, sentBy("Person"))
+    try desk.send({ type: "interact", input: { tag: "Resize", expanded: false } }, sentBy("Person"))
+    try desk.send({ type: "visit", destination: "Browser" }, sentBy("Person"))
+    const opened = try desk.get()
+    try desk.send({ type: "askAboutPage", pageQuestion: { deviceVersion: opened.device.contextVersion, browserRevision: opened.browser.revision } }, sentBy("Person"))
+    try desk.send({ type: "changePage", browserInput: { tag: "Navigate", url } }, sentBy("Person"))
+    const loading = try desk.get()
+    const id = loading.browser.tabs[0].id
+    try page.create(PageId.make(`tab-${id}`), url, false)
+    try desk.send({ type: "receiveLoad", loadReport: { id, version: loading.browser.revision, result: "Loaded", secure: url.startsWith("https://"), endedAt: url } }, sentBy("Host"))
+    const started = try guide.begin({ kind: "WebWalkthrough", goal: title, owner: "fixture", account: "test" })
+    const result = try guide.step(value === undefined ? { operation: "click", target } : { operation: "fill", target, value })
+    const cue = result.kind === "Applied" ? undefined : try cues.afterReply(title, { kind: "guide", target, emphasis: "instruction", title })
+    return { started, result, cue, dispatched: (try desk.get()).commitment.dispatched }
+  }, services))
+}

@@ -109,11 +109,15 @@ export const ZoneTwoVendorSchema = Schema.Literals([
 ]);
 export type ZoneTwoVendor = typeof ZoneTwoVendorSchema.Type;
 
+const PushPlatformSchema = Schema.Literals(["apns", "apns_voip", "fcm"]);
 export const ZoneTwoDispatchBodySchema = Schema.Struct({
   vendor: ZoneTwoVendorSchema,
   payload: Schema.Unknown,
   attachedPhi: Schema.optionalKey(Schema.String),
   zoneOnePhi: Schema.optionalKey(Schema.String),
+  targetPath: opt(NonBlankText),
+  pushToken: opt(NonBlankText),
+  pushPlatform: opt(PushPlatformSchema),
 });
 
 export const PrivacyShredBodySchema = Schema.Struct({
@@ -535,7 +539,7 @@ export const CompanionSyncBodySchema = Schema.Struct({
 });
 
 export const CompanionPushTokenBodySchema = Schema.Struct({
-  platform: Schema.Literals(["apns", "apns_voip", "fcm"]),
+  platform: PushPlatformSchema,
   token: NonBlankText,
   deviceId: opt(NonBlankText),
   voip: opt(Schema.Boolean),
@@ -576,6 +580,8 @@ const ReminderItemFields = {
   id: NonBlankText,
   title: NonBlankText,
   timeIso: NonBlankText,
+  startDate: opt(Schema.String),
+  outcomeDate: opt(Schema.String),
   recurrence: opt(Schema.Literals(["Daily", "OnDays", "Once"])),
   kind: opt(NonBlankText),
   done: opt(Schema.Boolean),
@@ -591,9 +597,9 @@ export const ReminderItemSchema = Schema.Struct(ReminderItemFields);
 
 export const RemindersBodySchema = Schema.Union([
   act("upsert", { reminder: ReminderItemSchema, expectedRevision: opt(NonNegativeInt) }),
-  act("complete", { id: NonBlankText, expectedRevision: opt(NonNegativeInt) }),
-  act("skip", { id: NonBlankText, expectedRevision: opt(NonNegativeInt) }),
-  act("snooze", { id: NonBlankText, snoozedUntilIso: NonBlankText, expectedRevision: opt(NonNegativeInt) }),
+  act("complete", { id: NonBlankText, outcomeDate: opt(Schema.String), expectedRevision: opt(NonNegativeInt) }),
+  act("skip", { id: NonBlankText, outcomeDate: opt(Schema.String), expectedRevision: opt(NonNegativeInt) }),
+  act("snooze", { id: NonBlankText, outcomeDate: opt(Schema.String), snoozedUntilIso: NonBlankText, expectedRevision: opt(NonNegativeInt) }),
   act("remove", { id: NonBlankText, expectedRevision: opt(NonNegativeInt) }),
   act("replaceAll", { reminders: Schema.Array(ReminderItemSchema), expectedRevision: opt(NonNegativeInt) }),
 ]);

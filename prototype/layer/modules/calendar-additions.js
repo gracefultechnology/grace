@@ -2,15 +2,12 @@ const { S, X, $, esc, axi, tLab, dLong, dRel, sameD, D0 } = G;
 
 const GETTING_THERE = [['car', 'Book a ride'], ['caregiver', 'Ask Susan to drive'], ['self', 'I’ll get there myself']];
 const CHOSEN = { car: 'Ride', caregiver: 'Susan is driving you', self: 'You’ll get there yourself' };
-const LATER_STEPS = { 'Day before': ['day', 'hour', 'quarter'], '1 hour before': ['hour', 'quarter'], No: ['day'] };
-const LATER_TOLD = { hour: 'I’ll remind you again 1 hour before', quarter: 'I’ll remind you again 15 minutes before' };
 const BANNER_EVENT = 1;
 const HOME_AGAIN = { wait: 30, trip: 30, settle: 30 };
 const SEND_MS = 1400;
 const DRIVE_ASKED = ['queued', 'sending', 'asking'];
 const offCalendar = [];
 const deletedRides = [];
-const laterSteps = new Map();
 let lastAdded = null;
 let offeredRide = null;
 let swapOffer = null;
@@ -48,16 +45,8 @@ document.head.append(moduleStyle);
 const lunch = eventOf(2);
 if (lunch) lunch.getThere = 'caregiver';
 
-function laterStep(event) {
-  const steps = LATER_STEPS[event.remind] || LATER_STEPS.No;
-  const kept = laterSteps.get(event.id);
-  const index = kept && kept.remind === event.remind ? kept.index : 0;
-  return { steps, index, step: steps[Math.min(index, steps.length - 1)], last: index >= steps.length - 1 };
-}
-
-function bannerWhen(event, step) {
-  if (step === 'hour') return `In 1 hour, at ${tLab(event.start)}`;
-  if (step === 'quarter') return `In 15 minutes, at ${tLab(event.start)}`;
+function bannerWhen(event) {
+  if (event.remind === '1 hour before') return `In 1 hour, at ${tLab(event.start)}`;
   return `${dRel(event.day)} at ${tLab(event.start)}`;
 }
 
@@ -71,12 +60,18 @@ function rewriteBanner() {
   const pill = $('axBan').querySelector('.ntc');
   const event = eventOf(BANNER_EVENT);
   if (!pill || !event || X.ntc || !X.banner || !pill.querySelector('[data-ax="bandetail"]')) return;
-  const { step, last } = laterStep(event);
   const line = pill.querySelector('.nt span');
-  const words = `${bannerWhen(event, step)} · ${bannerWhere(event)}`;
+  const words = `${bannerWhen(event)} · ${bannerWhere(event)}`;
   if (line && line.textContent !== words) line.textContent = words;
-  const later = pill.querySelector('.nb[data-ax="bandismiss"]');
-  if (later && last) later.remove();
+  pill.querySelector('.nb[data-ax="bandismiss"]')?.remove();
+  const close = pill.querySelector('.nx[data-ax="bandismiss"]');
+  const details = pill.querySelector('[data-ax="bandetail"]');
+  if (close) {
+    close.dataset.story = 'spec/app/notices.md, "Story: Hear about an appointment wherever I am"';
+    close.dataset.quint = 'closeAppointment';
+  }
+  details.dataset.story = 'spec/app/calendarView.md, "Story: See a due reminder and open its event"';
+  details.dataset.quint = 'openReminder';
 }
 
 function chosenKey(event) {
@@ -158,7 +153,7 @@ function addSummary(page) {
   if (!summary) return;
   const [first, ...rest] = summary.sub.split(' · ');
   const title = sameD(day, D0) ? 'Reminders today' : `Reminders ${dayName(day)}`;
-  heading.parentElement.parentElement.insertAdjacentHTML('beforeend', `<h3 class="a-h gx-cal-rem-head" style="margin:24px 0 14px">${esc(title)}</h3><div class="a-row" data-ax="gx-cal-reminders" data-t="rem-summary"><div class="a-when"><span style="display:flex;justify-content:center;color:var(--gx-primary)">${axi('bell', 26, 2)}</span></div><span class="a-bar"></span><div style="min-width:0"><div class="a-ttl">${esc(first)}</div>${rest.length ? `<div class="a-sub">${esc(rest.join(' · '))}</div>` : ''}</div><span class="chev">${axi('chevR', 26, 2.4)}</span></div>`);
+  heading.parentElement.parentElement.insertAdjacentHTML('beforeend', `<h3 class="a-h gx-cal-rem-head" style="margin:24px 0 14px">${esc(title)}</h3><div class="a-row" role="button" tabindex="0" aria-label="${esc(title)}" data-story="spec/app/calendars.md, &quot;Story: See today's reminders at a glance on Home&quot;" data-quint="reminderRow" data-ax="gx-cal-reminders" data-t="rem-summary"><div class="a-when"><span style="display:flex;justify-content:center;color:var(--gx-primary)">${axi('bell', 26, 2)}</span></div><span class="a-bar"></span><div style="min-width:0"><div class="a-ttl">${esc(first)}</div>${rest.length ? `<div class="a-sub">${esc(rest.join(' · '))}</div>` : ''}</div><span class="chev">${axi('chevR', 26, 2.4)}</span></div>`);
 }
 
 function addRideLines(page) {
@@ -416,19 +411,6 @@ LAYER.hook('axState', (original) => function calendarContext() {
   return `Appointment detail extras: Getting there is “${gettingThereLabel(event)}” (choices cal-getthere-car Book a ride, cal-getthere-caregiver Ask Susan to drive, cal-getthere-self I’ll get there myself); ${ride}. ${state}`;
 });
 
-LAYER.takeover('#axBan .nb[data-ax="bandismiss"]', () => {
-  const event = eventOf(BANNER_EVENT);
-  X.banner = null;
-  X._nk = '';
-  if (event) {
-    const { index, steps } = laterStep(event);
-    const next = Math.min(index + 1, steps.length - 1);
-    laterSteps.set(event.id, { remind: event.remind, index: next });
-    if (next > index) LAYER.tell({ t: LATER_TOLD[steps[next]], l: event.title, i: axi('bell', 30, 2.2), c: '' });
-  }
-  G.render();
-});
-
 function openRide(event) {
   const rides = LAYER.need('rides');
   if (rides && rides.draftFor) rides.draftFor({ eventId: event.id });
@@ -547,7 +529,7 @@ LAYER.apply('getting_there', (value) => {
   return [`Pointed at ${found[1]}; she taps it herself`];
 });
 
-LAYER.rule('calendar', 'Each day in the Calendar has one “Reminders” row (target rem-summary); reminders are never calendar entries. It opens the Reminders app.');
+LAYER.rule('calendar', 'A day with reminders has one Reminders row (target rem-summary) which opens Reminders. On this tablet stays available with or without Google Calendar. Keep private reminders off Google.');
 LAYER.rule('calendar', 'In an appointment’s detail, “Getting there” has three choices: Book a ride (opens Rides with a draft; she books there herself), Ask Susan to drive (sends Susan the question; it says Waiting for Susan until she answers), and I’ll get there myself. To help, send "getting_there": "car" | "caregiver" | "self"; that only points at the choice, and she taps it. Never say a ride is booked unless the detail says “Your ride is booked”, and never say Susan is driving unless Getting there says “Susan is driving you”.');
 
 function eventWords(event) {

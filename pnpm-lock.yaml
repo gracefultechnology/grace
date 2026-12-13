@@ -551,6 +551,9 @@ importers:
       playwright:
         specifier: 'catalog:'
         version: 1.65.0
+      tldts:
+        specifier: 7.5.1
+        version: 7.5.1
     devDependencies:
       '@types/node':
         specifier: 'catalog:'

@@ -599,6 +599,14 @@ describe("develop external service and Grace Cloud emulators", () => {
       })
     ).json()) as { readonly sessionId: string; readonly pageUrl: string };
     expect(connSess.pageUrl).toContain("/oauth/outlook");
+    expect(new URL(connSess.pageUrl).origin).toBe(emulators.mailProviders.origin);
+    const approved = await fetch(connSess.pageUrl, {
+      method: "POST", headers: ns, body: new URLSearchParams({ choice: "allow" }), redirect: "manual",
+    });
+    expect(approved.status).toBe(303);
+    const callback = new URL(approved.headers.get("location") ?? "");
+    expect(callback.origin).toBe(base);
+    expect((await fetch(callback, { headers: ns, redirect: "error" })).status).toBe(200);
     const connOutcome = (await (
       await fetch(`${base}/api/v1/eliza/connections/sessions/${encodeURIComponent(connSess.sessionId)}`, { headers: authHeaders })
     ).json()) as { readonly status: string; readonly address: string };
@@ -680,6 +688,42 @@ describe("develop external service and Grace Cloud emulators", () => {
     });
     expect(cfEmbed.status).toBe(200);
     expect(await cfEmbed.json()).toMatchObject({ success: true });
+
+    // spec/app/conversation.md, "Story: Talk or type without losing the conversation"
+    const base = emulators.env.OLLAMA_BASE_URL;
+    expect(base).toBe(`${emulators.openai.origin}/v1`);
+    expect(emulators.env.OPENAI_BASE_URL).toBe(base);
+    const catalog = await fetch(`${base}/models`);
+    expect(catalog.status).toBe(200);
+    const { data } = Schema.decodeUnknownSync(Schema.Struct({
+      data: Schema.Array(Schema.Struct({ id: Schema.String, owned_by: Schema.String })),
+    }))(await catalog.json());
+    expect(data).toContainEqual({ id: "gpt-4o-mini", owned_by: "openai" });
+    expect(data).toContainEqual({ id: "gpt-4.1-mini", owned_by: "openai" });
+    const tags = await fetch(new URL("/api/tags", base));
+    expect(tags.status).toBe(200);
+    const { models } = Schema.decodeUnknownSync(Schema.Struct({
+      models: Schema.Array(Schema.Struct({ name: Schema.String, model: Schema.String })),
+    }))(await tags.json());
+    for (const model of ["qwen3:8b", "qwen2.5:14b"]) {
+      expect(data).toContainEqual({ id: model, owned_by: "ollama" });
+      expect(models).toContainEqual({ name: model, model });
+    }
+    const ollama = createEmulatorControlClient(emulators.openai.origin);
+    await ollama.armFault({ method: "POST", path: "/v1/chat/completions", status: 503, remaining: 1 });
+    const chat = () => fetch(`${base}/chat/completions`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ model: "qwen2.5:14b", messages: [{ role: "user", content: "Review my calendar" }] }),
+    });
+    expect((await chat()).status).toBe(503);
+    const recovered = await chat();
+    expect(recovered.status).toBe(200);
+    expect(await recovered.json()).toMatchObject({
+      object: "chat.completion",
+      model: "qwen2.5:14b",
+      choices: [{ message: { role: "assistant", content: "OpenAI emulated reply: Review my calendar" } }],
+    });
   });
 
   test("Cartesia voice emulator serves RIFF/WAVE TTS, tagged STT, and WebSocket audio/transcript streaming", async () => {
@@ -713,6 +757,30 @@ describe("develop external service and Grace Cloud emulators", () => {
     const taggedWav = createWavFixture({ durationMs: 60, transcriptTag: "Open my calendar" });
     const sttFrames = await wsRoundTrip(`${wsBase}/stt/websocket`, taggedWav, 1);
     expect(JSON.parse(sttFrames[0] ?? "{}")).toMatchObject({ type: "transcript", text: "Open my calendar" });
+  });
+
+  // spec/app/music.md, "Story: Listen to the radio"
+  test("the six default radio streams serve distinct playable, seekable audio and reject missing stations", async () => {
+    const base = emulators.env.VITE_RADIO_STREAM_ORIGIN;
+    expect(base).toBe(emulators.radio.origin);
+    const hashes = new Set<string>();
+    for (const station of ["news", "classical", "oldies", "bigband", "jazz", "country"]) {
+      const url = `${base}/${station}.mp3`;
+      const stream = await fetch(url);
+      expect(stream.status).toBe(200);
+      expect(stream.headers.get("content-type")).toBe("audio/wav");
+      const bytes = Buffer.from(await stream.arrayBuffer());
+      expect(bytes.subarray(0, 4).toString()).toBe("RIFF");
+      expect(bytes.subarray(8, 12).toString()).toBe("WAVE");
+      hashes.add(createHash("sha256").update(bytes).digest("hex"));
+      const seek = await fetch(url, { headers: { range: "bytes=48-79" } });
+      expect(seek.status).toBe(206);
+      expect(seek.headers.get("content-range")).toBe(`bytes 48-79/${bytes.length}`);
+      expect(Buffer.from(await seek.arrayBuffer())).toEqual(bytes.subarray(48, 80));
+    }
+    expect(hashes.size).toBe(6);
+    expect((await fetch(`${base}/news.mp3`, { headers: { range: "bytes=99999999-" } })).status).toBe(416);
+    expect((await fetch(`${base}/unavailable.mp3`)).status).toBe(404);
   });
 
   test("Google OAuth/Gmail/Calendar v1/v3, Mail Providers, Stripe, DNS/Autoconfig, Connectivity, and Redis REST emulators enforce stateful behavior", async () => {
@@ -1213,6 +1281,113 @@ describe("develop external service and Grace Cloud emulators", () => {
     expect(logoutRes.headers.getSetCookie().length).toBeGreaterThanOrEqual(4);
   });
 
+  // spec/app/setup.md, "Story: Read the Google mail and calendar I connected"
+  // spec/app/calendarView.md, "Story: Browse my calendar and open an exact occurrence"
+  test("a managed recurring appointment schedules and verifies the selected visit only, including provider changes", async () => {
+    const base = `${emulators.graceCloud.origin}/api/v1`;
+    const calendar = `${base}/eliza/google/calendar`;
+    const schedule = `${base}/calendar-reminders/device`;
+    const headers = { authorization: `Bearer ${emulators.defaultSessionToken}`, "content-type": "application/json" };
+    const owner = { accountId: emulators.defaultAccountId, grantId: emulators.defaultGoogleGrantId };
+    const post = (route: string, fields: Record<string, unknown>) =>
+      fetch(`${calendar}/${route}`, { method: "POST", headers, body: JSON.stringify({ ...owner, ...fields }) });
+    const read = async (url: string) => {
+      const response = await fetch(url, { headers });
+      expect(response.status).toBe(200);
+      return response.json() as Promise<unknown>;
+    };
+    const operationId = "803daa34-8156-461a-bda0-a54aeaa271ab";
+    const seriesId = operationId.replaceAll("-", "");
+    const draft = {
+      operationId, action: "create",
+      event: {
+        title: "Family visit", location: "Home", startAt: "2099-03-05T15:00:00.000Z", endAt: "2099-03-05T16:00:00.000Z",
+        repeat: { frequency: "Weekly", timeZone: "America/New_York" },
+      },
+    };
+    expect((await post("change", {
+      ...draft, event: { ...draft.event, repeat: { frequency: "Weekly", timeZone: "Unknown/Zone" } },
+    })).status).toBe(400);
+    expect((await post("events", { ...draft.event, recurrence: ["RRULE:FREQ=OTHER"] })).status).toBe(400);
+    expect((await post("events", { ...draft.event, startAt: "bad-date" })).status).toBe(400);
+    const created = await post("change", draft);
+    expect(created.status).toBe(200);
+    expect(await created.json()).toMatchObject({ itemId: seriesId });
+    expect((await post("change", draft)).status).toBe(409);
+    const feedUrl = `${calendar}/feed?grantId=${owner.grantId}&timeMin=2099-03-05T00:00:00Z&timeMax=2099-03-25T00:00:00Z`;
+    const feed = Schema.decodeUnknownSync(Schema.Struct({
+      events: Schema.Array(Schema.Struct({ externalId: Schema.String, etag: Schema.String, startAt: Schema.String, seriesId: Schema.String })),
+    }))(await read(feedUrl));
+    expect(feed.events).toHaveLength(3);
+    expect(feed.events[0].startAt).toBe("2099-03-05T15:00:00.000Z");
+    const { externalId: occurrenceId, etag: version, startAt } = feed.events[2];
+    expect(startAt).toBe("2099-03-19T14:00:00.000Z");
+    expect(feed.events[2].seriesId).toBe(seriesId);
+    const query = `?occurrenceId=${occurrenceId}&grantId=${owner.grantId}`;
+    expect(await read(`${calendar}/series${query}`)).toMatchObject({ occurrenceId, event: { externalId: seriesId } });
+    const eventUrl = `${calendar}/events/${occurrenceId}`;
+    expect(await read(eventUrl)).toMatchObject({ event: { externalId: occurrenceId, startAt } });
+    const choose = (minutes: number) => post("reminder", { occurrenceId, version, minutes });
+    expect((await choose(15)).status).toBe(400);
+    expect((await post("reminder", { occurrenceId, version, minutes: 60, grantId: "different" })).status).toBe(409);
+    expect(await read(schedule)).toEqual({ reminders: [], nextPage: null });
+    const saved = await choose(60);
+    const binding = { occurrenceId, version, minutes: 60, fireAt: Date.parse(startAt) - 3_600_000 };
+    expect(await saved.json()).toMatchObject({ ...owner, ...binding, status: "saved" });
+    const row = { ...binding, grantId: owner.grantId, title: draft.event.title };
+    expect(await read(schedule)).toEqual({ reminders: [row], nextPage: null });
+    const verification = `${schedule}?verify=${occurrenceId}`;
+    expect(await read(verification)).toEqual(row);
+    expect(await read(`${calendar}/reminder/event${query}`)).toMatchObject({ event: { externalId: occurrenceId, startAt } });
+    expect((await choose(0)).status).toBe(200);
+    expect((await fetch(verification, { headers })).status).toBe(404);
+    expect((await choose(60)).status).toBe(200);
+    const upstream = await fetch(`${emulators.google.origin}/calendar/v3/calendars/primary/events/${occurrenceId}`, {
+      method: "PATCH", headers: { "content-type": "application/json", authorization: "Bearer ya29.emu-default-token", "if-match": version },
+      body: JSON.stringify({ summary: "Changed outside Grace" }),
+    });
+    expect(upstream.status).toBe(200);
+    expect((await fetch(verification, { headers })).status).toBe(409);
+    expect((await fetch(`${calendar}/reminder/event${query}`, { headers })).status).toBe(409);
+    expect((await fetch(eventUrl, { method: "DELETE", headers: { ...headers, "if-match": version } })).status).toBe(412);
+    const current = Schema.decodeUnknownSync(Schema.Struct({ event: Schema.Struct({ etag: Schema.String }) }))(await read(eventUrl));
+    const overrides = { useDefault: false, overrides: [{ method: "popup", minutes: 60 }] };
+    const changed = await fetch(eventUrl, {
+      method: "PATCH", headers: { ...headers, "if-match": current.event.etag },
+      body: JSON.stringify({ title: "New time", reminders: overrides }),
+    });
+    expect(changed.status).toBe(200);
+    expect(await read(schedule)).toEqual({ reminders: [], nextPage: null });
+    expect(await read(feedUrl)).toMatchObject({
+      events: [{ title: draft.event.title }, { title: draft.event.title }, { title: "New time", reminders: overrides, externalId: occurrenceId }],
+    });
+    expect((await fetch(`${schedule}?page=invalid`, { headers })).status).toBe(400);
+    expect((await fetch(`${schedule}?page=${"0".repeat(64)}:64`, { headers })).status).toBe(409);
+    expect((await fetch(schedule)).status).toBe(401);
+
+    expect((await post("events", {
+      title: "Morning walk", startAt: "2098-05-01T12:00:00Z", endAt: "2098-05-01T12:30:00Z", recurrence: ["RRULE:FREQ=DAILY;COUNT=65"],
+    })).status).toBe(201);
+    const expanded = Schema.decodeUnknownSync(Schema.Struct({
+      events: Schema.Array(Schema.Struct({ externalId: Schema.String, etag: Schema.String })),
+    }))(await read(`${calendar}/feed?timeMin=2098-05-01T00:00:00Z&timeMax=2098-07-20T00:00:00Z`));
+    expect(expanded.events).toHaveLength(65);
+    for (const { externalId, etag } of expanded.events) {
+      const result = await post("reminder", { occurrenceId: externalId, version: etag, minutes: 1440 });
+      expect(result.status).toBe(200);
+      await result.body?.cancel();
+    }
+    const firstPage = Schema.decodeUnknownSync(Schema.Struct({
+      reminders: Schema.Array(Schema.Struct({ occurrenceId: Schema.String })), nextPage: Schema.String,
+    }))(await read(schedule));
+    expect(firstPage.reminders).toHaveLength(64);
+    const pageUrl = `${schedule}?page=${encodeURIComponent(firstPage.nextPage)}`;
+    expect(await read(pageUrl)).toMatchObject({ reminders: [{ occurrenceId: expanded.events[64].externalId }], nextPage: null });
+    const first = expanded.events[0];
+    expect((await post("reminder", { occurrenceId: first.externalId, version: first.etag, minutes: 0 })).status).toBe(200);
+    expect((await fetch(pageUrl, { headers })).status).toBe(409);
+  });
+
   test("seeded rich fixtures, PDF pages, phishing links/suspicion, RRULE calendar, non-Google CRUD, speech buffering, LLM/CF/Redis fidelity work end-to-end", async () => {
     const base = emulators.graceCloud.origin;
     const ns = { [NAMESPACE_HEADER]: "rich-fidelity-journey" };
@@ -1279,6 +1454,9 @@ describe("develop external service and Grace Cloud emulators", () => {
     const allDay = calFeed.events.find((e) => e.externalId === "evt-3");
     expect(allDay?.isAllDay).toBe(true);
     expect(allDay?.timezone).toBe("America/New_York");
+    expect(allDay).toMatchObject({ startAt: "2026-12-18", endAt: "2026-12-19" });
+    const beforeMidnight = await fetch(`${base}/api/v1/eliza/google/calendar/feed?timeZone=America/New_York&timeMin=2026-12-19T04:45:00Z&timeMax=2026-12-19T05:00:00Z`, { headers: authHeaders });
+    expect(await beforeMidnight.json()).toMatchObject({ events: [{ externalId: "evt-3" }] });
 
     const firstOccurrence = seriesOccurrences[0];
     expect(firstOccurrence).toBeDefined();
@@ -1359,6 +1537,15 @@ describe("develop external service and Grace Cloud emulators", () => {
     expect(oauthHtml.status).toBe(200);
     expect(await oauthHtml.text()).toContain("Sign in with yahoo");
 
+    const connecting = await fetch(`${base}/api/v1/eliza/connections/yahoo/sessions`, {
+      method: "POST", headers: authHeaders, body: JSON.stringify({ loginHint: "member@yahoo.example" }),
+    });
+    const yahoo = Schema.decodeUnknownSync(Session)(await connecting.json());
+    expect(new URL(yahoo.pageUrl).origin).toBe(base);
+    const approval = await fetch(yahoo.pageUrl, {
+      method: "POST", headers: ns, body: new URLSearchParams({ choice: "allow" }), redirect: "error",
+    });
+    expect(await approval.json()).toMatchObject({ status: "allowed" });
     const yahooCalCreate = await fetch(`${base}/api/v1/eliza/calendar/yahoo/events`, {
       method: "POST",
       headers: authHeaders,
@@ -1372,6 +1559,23 @@ describe("develop external service and Grace Cloud emulators", () => {
       body: JSON.stringify({ title: "Conflict" }),
     });
     expect(yahooStale.status).toBe(412);
+
+    const providerControl = createEmulatorControlClient(emulators.mailProviders.origin, ns[NAMESPACE_HEADER]);
+    const yahooUrl = `${base}/api/v1/eliza/calendar/yahoo`;
+    const reminders = { useDefault: false, overrides: [{ method: "popup", minutes: 30 }] };
+    const yahooUpdated = await fetch(`${yahooUrl}/events/${encodeURIComponent(yahooEvt.externalId)}`, {
+      method: "PATCH",
+      headers: { ...authHeaders, "if-match": yahooEvt.etag },
+      body: JSON.stringify({ title: "Water roses", timeZone: "Europe/London", reminders }),
+    });
+    expect(yahooUpdated.status).toBe(200);
+    await providerControl.armFault({ method: "GET", path: "/api/v1/eliza/calendar/yahoo", status: 503, remaining: 1 });
+    expect((await fetch(`${yahooUrl}/feed`, { headers: authHeaders })).status).toBe(502);
+    const retry = await fetch(`${yahooUrl}/feed`, { headers: authHeaders });
+    const yahooFeed = Schema.decodeUnknownSync(Schema.Struct({ events: Schema.Array(Schema.Unknown) }))(await retry.json());
+    expect(yahooFeed.events).toContainEqual(expect.objectContaining({
+      title: "Water roses", externalId: yahooEvt.externalId, timezone: "Europe/London", reminders,
+    }));
 
     await fetch(`${base}/__control/speech-mode`, {
       method: "POST",
@@ -1749,6 +1953,39 @@ describe("develop-next Phase 2 external service and Grace Cloud Enclave emulator
 
   afterAll(async () => {
     await emulators.stopAll();
+  });
+
+  // spec/app/shortcuts.md, "Story: Everyday assistive journeys across the eight default web apps"
+  test("website emulators advertise real journeys and keep their state across isolated API resets", async () => {
+    expect(new Set(emulators.origins).size).toBe(emulators.origins.length);
+    expect(Object.keys(emulators.websites)).toHaveLength(8);
+    for (const [id, origin] of Object.entries(emulators.websites)) {
+      expect(Object.values(emulators.websiteHosts)).toContain(origin);
+      const health = await fetch(`${origin}/__control/health`, { redirect: "error" });
+      expect(await health.json()).toEqual({ ok: true, siteId: id });
+      const tasks = await fetch(`${origin}/__control/tasks`, { redirect: "error" });
+      const catalog = Schema.decodeUnknownSync(Schema.Struct({
+        siteId: Schema.String,
+        tasks: Schema.Array(Schema.Struct({ id: Schema.NonEmptyString, startPath: Schema.String })),
+      }))(await tasks.json());
+      expect(catalog.siteId).toBe(id);
+      expect(catalog.tasks.length).toBeGreaterThan(0);
+      for (const task of catalog.tasks) expect(task.startPath).toMatch(/^\//);
+    }
+    const uber = emulators.websites.uber;
+    const state = async () => {
+      const response = await fetch(`${uber}/__control/state`);
+      return Schema.decodeUnknownSync(Schema.Struct({
+        state: Schema.Struct({ wrongTurns: Schema.Array(Schema.Struct({ slug: Schema.String })) }),
+      }))(await response.json());
+    };
+    const turn = await fetch(`${uber}/stub/missed-ride`);
+    expect(turn.ok).toBe(true);
+    await turn.text();
+    emulators.resetAll("isolated-api-client");
+    expect(await state()).toMatchObject({ state: { wrongTurns: [{ slug: "missed-ride" }] } });
+    emulators.resetAll();
+    expect(await state()).toMatchObject({ state: { wrongTurns: [] } });
   });
 
   test("Uber Health, Lyft Healthcare, Grocery, Checkbook/Plaid, RxNorm/openFDA, and Google Places emulators serve full contracts, progression, idempotency 409, and seed data", async () => {
@@ -2906,6 +3143,30 @@ describe("develop-next Phase 2 external service and Grace Cloud Enclave emulator
       body: JSON.stringify({ message: { token: "unregistered-device-1" } }),
     });
     expect(fcmUnreg.status).toBe(404);
+
+    // spec/platform/zoneTwoBoundary.md, "Story: Scrub all outbound Zone-2 requests with a fail-closed per-vendor allowlist"
+    const session = await issueEnclaveSession();
+    const headers = { authorization: `Bearer ${session.token}`, "content-type": "application/json" };
+    const send = (path: string, body: Record<string, unknown>) =>
+      fetch(`${emulators.graceEnclave.origin}/api/product/enclave/${path}`, { method: "POST", headers, body: JSON.stringify(body) });
+    const payload = { eventId: "evt-42", category: "calendar_update" };
+    const dispatch = { vendor: "ApnsFcmVendor", payload };
+    expect((await send("zone2/dispatch", dispatch)).status).toBe(503);
+    expect((await send("companion/push-token", { platform: "apns", token: validApnsToken })).status).toBe(201);
+    expect((await send("companion/push-token", { platform: "fcm", token: "earlier-device" })).status).toBe(201);
+    expect((await send("companion/push-token", { platform: "fcm", token: "active-device" })).status).toBe(201);
+    expect((await send("zone2/dispatch", { ...dispatch, payload: { ...payload, title: "Private appointment" } })).status).toBe(422);
+    const gone = await send("zone2/dispatch", { ...dispatch, pushToken: "unregistered-1", pushPlatform: "fcm" });
+    expect(gone.status).toBe(502);
+    expect(await gone.json()).toMatchObject({ dispatched: false, status: 404 });
+    const sent = await send("zone2/dispatch", dispatch);
+    expect(sent.status).toBe(200);
+    expect(await sent.json()).toMatchObject({ dispatched: true, status: 200, state: { pushSentCount: 1 } });
+    const deliveries = await fetch(`${pushOrigin}/__control/deliveries`);
+    expect(await deliveries.json()).toMatchObject({
+      apnsDeliveries: [{ pushType: "voip" }, { deviceToken: validApnsToken, pushType: "alert", payload }],
+      fcmDeliveries: [{ target: "fcm-tok-1" }, { target: "active-device", payload: { data: payload } }],
+    });
   });
 
   test("Grace Enclave enforces screen permissions, videoCallingEnabled flag, admin-only vault, reminder skip/roles, and LiveKit webhooks", async () => {
@@ -3233,7 +3494,7 @@ describe("develop-next Phase 2 external service and Grace Cloud Enclave emulator
         headers: helperHeaders,
         body: JSON.stringify({
           action: "upsert",
-          reminder: { id: "rem-walk", title: "Evening walk", timeIso: "18:00", recurrence: "OnDays", days: ["1", "3", "5"], notes: "Bring hat" },
+          reminder: { id: "rem-walk", title: "Evening walk", timeIso: "18:00", startDate: "2026-12-01", recurrence: "OnDays", days: ["1", "3", "5"], notes: "Bring hat" },
         }),
       });
       expect(helperUpsert.status).toBe(200);
@@ -3254,22 +3515,34 @@ describe("develop-next Phase 2 external service and Grace Cloud Enclave emulator
       const seniorSkip = await fetch(`${base}/api/product/enclave/reminders`, {
         method: "POST",
         headers: seniorHeaders,
-        body: JSON.stringify({ action: "skip", id: "rem-walk" }),
+        body: JSON.stringify({ action: "skip", id: "rem-walk", outcomeDate: "2026-12-07" }),
       });
       expect(seniorSkip.status).toBe(200);
-      expect(await seniorSkip.json()).toMatchObject({
-        reminders: [{ id: "rem-walk", done: false, outcome: "Skipped" }],
+      const skipped = await seniorSkip.json() as unknown;
+      expect(skipped).toMatchObject({
+        reminders: [{ id: "rem-walk", done: false, outcome: "Skipped", startDate: "2026-12-01", outcomeDate: "2026-12-07" }],
       });
+      expect(skipped).not.toHaveProperty("reminders.0.snoozedUntilIso");
+      const nextDay = await fetch(`${base}/api/product/enclave/reminders`, {
+        method: "POST", headers: editorHeaders,
+        body: JSON.stringify({ action: "snooze", id: "rem-walk", outcomeDate: "2026-12-09", snoozedUntilIso: "2026-12-09T18:15:00Z" }),
+      });
+      expect(nextDay.status).toBe(200);
+      const synced = await (await fetch(`${base}/api/product/enclave/reminders`, { headers: seniorHeaders })).json() as unknown;
+      expect(synced).toMatchObject({ reminders: [{ done: false, outcomeDate: "2026-12-09", snoozes: 1 }] });
+      expect(synced).not.toHaveProperty("reminders.0.outcome");
 
       const primaryComplete = await fetch(`${base}/api/product/enclave/reminders`, {
         method: "POST",
         headers: primaryHeaders,
-        body: JSON.stringify({ action: "complete", id: "rem-walk" }),
+        body: JSON.stringify({ action: "complete", id: "rem-walk", outcomeDate: "2026-12-09" }),
       });
       expect(primaryComplete.status).toBe(200);
-      expect(await primaryComplete.json()).toMatchObject({
-        reminders: [{ id: "rem-walk", done: true, outcome: "Done" }],
+      const completed = await primaryComplete.json() as unknown;
+      expect(completed).toMatchObject({
+        reminders: [{ id: "rem-walk", done: true, outcome: "Done", outcomeDate: "2026-12-09" }],
       });
+      expect(completed).not.toHaveProperty("reminders.0.snoozedUntilIso");
     } finally {
       await enabledEnclave.stop();
     }
@@ -3292,7 +3565,7 @@ describe("develop-next Phase 2 external service and Grace Cloud Enclave emulator
     }
 
     const manifest = JSON.parse(fs.readFileSync(path.join(repoRoot, "emulators/manifest.json"), "utf8")) as {
-      readonly entries: readonly { readonly service: string; readonly status: string; readonly capturesDir?: string }[];
+      readonly entries: readonly { readonly service: string; readonly status: string; readonly capturesDir?: string; readonly files: readonly string[]; readonly baseUrlEnv: string }[];
     };
     const services = new Set(manifest.entries.map((e) => e.service));
     expect(services.has("apns")).toBe(true);
@@ -3300,7 +3573,14 @@ describe("develop-next Phase 2 external service and Grace Cloud Enclave emulator
     expect(services.has("cerebras")).toBe(true);
     expect(services.has("instacart")).toBe(true);
     expect(services.has("uber")).toBe(true);
+    expect(services.size).toBe(manifest.entries.length);
+    const routed = new Set<string>();
     for (const entry of manifest.entries) {
+      const url = new URL(emulators.env[entry.baseUrlEnv]);
+      expect(emulators.origins, entry.service).toContain(url.origin);
+      expect(["127.0.0.1", "localhost", "[::1]"]).toContain(url.hostname);
+      routed.add(url.origin);
+      for (const file of entry.files) expect(fs.existsSync(path.join(repoRoot, file)), entry.service).toBe(true);
       if (entry.capturesDir !== undefined) {
         expect(entry.capturesDir).not.toContain("/tmp/");
         expect(entry.capturesDir).not.toContain("/var/folders/");
@@ -3311,6 +3591,7 @@ describe("develop-next Phase 2 external service and Grace Cloud Enclave emulator
         expect(entry.capturesDir).toBeDefined();
       }
     }
+    expect(routed).toEqual(new Set(emulators.origins));
   });
 
   test("Grace adapter contract endpoints on checkbook-plaid, grocery, and uber-health emulators support quotes, links, Plaid sync, and idempotency queries", async () => {

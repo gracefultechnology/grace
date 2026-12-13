@@ -1,0 +1,90 @@
+<!doctype html>
+<html lang="en" class="encore-dark-theme">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Log in - Spotify</title>
+  <link rel="stylesheet" href="/spotify-assets/spotify.css">
+</head>
+<body class="sp-login-body">
+  <main class="sp-login-card">
+    <div style="text-align:center;">
+      <svg width="40" height="40" viewBox="0 0 24 24" fill="#FFFFFF" aria-label="Spotify">
+        <path d="M12 1a11 11 0 1 0 0 22 11 11 0 0 0 0-22zm5.04 15.87a.82.82 0 0 1-1.13.27c-3.1-1.9-7-2.32-11.6-1.27a.82.82 0 0 1-.37-1.6c5.03-1.15 9.35-.66 12.83 1.47.38.24.5.74.27 1.13zm1.35-3a1.03 1.03 0 0 1-1.41.34c-3.55-2.18-8.96-2.81-13.16-1.54a1.03 1.03 0 1 1-.6-1.97c4.8-1.46 10.76-.75 14.83 1.75.48.3.63.93.34 1.42zm.12-3.12c-4.26-2.53-11.29-2.76-15.35-1.53a1.24 1.24 0 1 1-.72-2.37c4.66-1.42 12.42-1.14 17.32 1.77a1.24 1.24 0 0 1-1.25 2.13z"/>
+      </svg>
+    </div>
+    <h1 id="login-heading">Welcome back</h1>
+
+    <form id="step-username">
+      <label for="username" style="display:block;font-size:14px;font-weight:700;margin-bottom:8px;">Email or username</label>
+      <input id="username" name="username" data-testid="login-username" type="text" autocomplete="username" class="sp-login-input" placeholder="Email or username" required>
+      <div id="user-err" class="sp-login-alert" role="alert"></div>
+      <button id="continue-btn" type="submit" data-testid="login-button" class="sp-btn-green" style="width:100%;">Continue</button>
+    </form>
+
+    <form id="step-password" hidden>
+      <div id="chosen-user" style="font-size:14px;color:#b3b3b3;margin-bottom:16px;"></div>
+      <label for="password" style="display:block;font-size:14px;font-weight:700;margin-bottom:8px;">Password</label>
+      <input id="password" name="password" data-testid="login-password" type="password" autocomplete="current-password" class="sp-login-input" placeholder="Password" required>
+      <div id="pass-err" class="sp-login-alert" role="alert"></div>
+      <button id="login-submit-btn" type="submit" data-testid="login-button" class="sp-btn-green" style="width:100%;">Log in</button>
+    </form>
+
+    <div style="text-align:center;color:#b3b3b3;font-size:14px;margin:20px 0;">or</div>
+    <a class="sp-oauth-btn" href="/stub/oauth-google">Continue with Google</a>
+    <a class="sp-oauth-btn" href="/stub/oauth-facebook">Continue with Facebook</a>
+    <a class="sp-oauth-btn" href="/stub/oauth-apple">Continue with Apple</a>
+
+    <div style="text-align:center;margin-top:20px;font-size:14px;color:#b3b3b3;">
+      Don't have an account? <a data-testid="signup-btn-link" href="/stub/signup" style="color:#ffffff;text-decoration:underline;">Sign up</a>
+    </div>
+  </main>
+
+  <script type="module">
+    const params = new URLSearchParams(location.search);
+    const nextUrl = params.get('continue') || '/';
+    const userForm = document.getElementById('step-username');
+    const passForm = document.getElementById('step-password');
+    const uIn = document.getElementById('username');
+    const pIn = document.getElementById('password');
+    const uErr = document.getElementById('user-err');
+    const pErr = document.getElementById('pass-err');
+
+    userForm.addEventListener('submit', async e => {
+      e.preventDefault();
+      uErr.textContent = '';
+      const res = await fetch('/api/spotify/auth/username', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: uIn.value }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        uErr.textContent = data.error || 'Incorrect username or password.';
+        return;
+      }
+      document.getElementById('login-heading').textContent = 'Log in with a password';
+      document.getElementById('chosen-user').textContent = data.email;
+      userForm.hidden = true;
+      passForm.hidden = false;
+      pIn.focus();
+    });
+
+    passForm.addEventListener('submit', async e => {
+      e.preventDefault();
+      pErr.textContent = '';
+      const res = await fetch('/api/spotify/auth/login', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: uIn.value, password: pIn.value }),
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        pErr.textContent = data.error || 'Incorrect username or password.';
+        return;
+      }
+      location.assign(nextUrl.startsWith('/') ? nextUrl : '/');
+    });
+  </script>
+</body>
+</html>

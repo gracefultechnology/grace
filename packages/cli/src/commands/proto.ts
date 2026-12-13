@@ -1,5 +1,6 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
+import { createRequire } from "node:module";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import type { Browser, Page } from "playwright";
@@ -95,10 +96,17 @@ export function layerStyle(tokens: unknown, css: string): string {
   return `:root{${variables.join(";")}}\n${css.trim()}`;
 }
 
+function browserDomainLibrary(): string {
+  const resolve = createRequire(import.meta.url).resolve;
+  const license = fs.readFileSync(resolve("tldts/LICENSE"), "utf8");
+  const code = fs.readFileSync(resolve("tldts/dist/index.cjs.min.js"), "utf8").replace(/^\/\/# sourceMappingURL=.*$/m, "");
+  return `/*! tldts\n${license} */\nconst {getDomain} = (function(exports){\n${code}\nreturn exports;\n})({});\n`;
+}
+
 export function layerScript(core: string, modules: readonly LayerModule[]): string {
   const wrapped = modules.map(
     ({ name, source }) =>
-      `if(window.LAYER){try{(function(LAYER,G){\n${source.trim()}\n})(window.LAYER,window.GraceCore);}catch(error){window.LAYER.problems.push(${JSON.stringify(`module ${name}: `)}+error.message);console.error(error);}}`,
+      `if(window.LAYER){try{(function(LAYER,G){\n${name === "shortcuts" ? browserDomainLibrary() : ""}${source.trim()}\n})(window.LAYER,window.GraceCore);}catch(error){window.LAYER.problems.push(${JSON.stringify(`module ${name}: `)}+error.message);console.error(error);}}`,
   );
   return [core.trim(), ...wrapped, "if(window.LAYER)window.LAYER.start();"].join("\n");
 }
@@ -481,8 +489,28 @@ async function deadCardCheck(probe: ProbePage): Promise<CheckOutcome> {
   const dead: string[] = [];
   for (const id of ids) {
     const index = await page.evaluate((cardId) => (window as unknown as { LAYER: { pages: readonly { cards: readonly string[] }[] } }).LAYER.pages.findIndex((entry) => entry.cards.includes(cardId)), id);
+    const card = page.locator(`#home .hgrid > .lc[data-app="${id === "photos" ? "Files" : id}"]`);
+    if (id.startsWith("shortcuts-")) {
+      await goToPage(page, index);
+      const shortcuts = card.locator('[data-quint="openShortcut"]:not([inert] *)');
+      const count = await shortcuts.count();
+      if (count === 0 || count > 4) dead.push(id);
+      for (const tile of await shortcuts.all()) {
+        await goToPage(page, index);
+        const name = await tile.getAttribute("aria-label");
+        const target = (await tile.getAttribute("data-ax"))?.split(":")[1];
+        if (!name || !target) {
+          dead.push(id);
+          continue;
+        }
+        await card.getByRole("button", { name, exact: true }).and(tile).click();
+        if ((await homeState(page)).view !== "browser" || await page.locator("#pg [data-gx-site]").getAttribute("data-gx-site") !== target) dead.push(name);
+        await page.click('#rail [data-rail="Home"]');
+      }
+      continue;
+    }
     await goToPage(page, index);
-    await page.click(`#home .hgrid > .lc[data-app="${id === "photos" ? "Files" : id}"]`, { position: CARD_CORNER });
+    await card.click({ position: CARD_CORNER });
     await page.waitForTimeout(250);
     const state = await homeState(page);
     const toast = (await page.locator("#toast").textContent()) ?? "";
@@ -501,6 +529,7 @@ async function ownerRulesCheck(probe: ProbePage): Promise<CheckOutcome> {
     return { visible: visible ? visible[0] : null, unmarked, problems: [...problems] };
   });
   const issues = [
+    ...(await probe.page.locator('#home [data-app="video"], .gx-cp [data-ax="gx-cp-call"], .gx-cp [data-ax="gx-cp-see"]').count() > 0 ? ["Calling controls visible before opt-in"] : []),
     ...(found.visible ? [`visible text contains "${found.visible}"`] : []),
     ...(found.unmarked ? [`${found.unmarked} final-action buttons have no data-t`] : []),
     ...found.problems.map((problem) => `layer problem: ${problem}`),
@@ -510,11 +539,30 @@ async function ownerRulesCheck(probe: ProbePage): Promise<CheckOutcome> {
 }
 
 async function mirrorCheck(browser: Browser, url: string): Promise<CheckOutcome> {
-  const probe = await openPage(browser, url);
+  const enabled = new URL(url);
+  enabled.searchParams.set("calling", "1");
+  const probe = await openPage(browser, enabled.href);
+  const { page } = probe;
+  const see = page.getByRole("switch", { name: /^Can see my screen/ });
+  const control = page.getByRole("switch", { name: /^Can control my screen/ });
+  await page.click('#rail [data-rail="Settings"]');
+  await page.click('#apg [data-ax="spage:People who help"]');
+  await page.click('#apg [data-ax="gx-people-open:Susan"]');
+  if (await see.getAttribute("aria-checked") !== "false" || await control.getAttribute("aria-checked") !== "false") {
+    throw new Error("Screen sharing permissions must start off");
+  }
+  await see.click();
+  await page.getByRole("dialog").getByRole("button", { name: "Allow", exact: true }).click();
+  if (await see.getAttribute("aria-checked") !== "true" || await control.getAttribute("aria-checked") !== "false") {
+    throw new Error("Susan needs viewing permission without control");
+  }
+  await page.click('#rail [data-rail="Home"]');
   for (const selector of ['.gx-cp [data-ax="gx-cp-call"]', '[data-ax="gx-call-answer"]', '.gx-cp [data-ax="gx-cp-see"]', '[data-ax="gx-share-yes"]']) {
     await probe.page.locator(selector).first().click();
     await probe.page.waitForTimeout(SETTLE_MS * 2);
   }
+  await page.locator("#gxCpMirror").waitFor({ state: "visible" });
+  if (await page.locator('.gx-cp [data-ax="gx-cp-take"]').count() !== 0) throw new Error("View-only access unexpectedly offered control");
   const { onlyTablet, onlyMirror } = await probe.page.evaluate(() => {
     const shown = (root: Node) => {
       const found = new Set<string>();
@@ -528,25 +576,56 @@ async function mirrorCheck(browser: Browser, url: string): Promise<CheckOutcome>
     };
     const mirror = document.getElementById("gxCpMirror")?.shadowRoot;
     const screenEl = document.getElementById("screen");
-    const tablet = screenEl ? shown(screenEl) : new Set<string>();
-    const copy = mirror ? shown(mirror) : new Set<string>();
+    if (!mirror || !screenEl) throw new Error("Sharing did not open both the tablet and its mirror");
+    const tablet = shown(screenEl);
+    const copy = shown(mirror);
+    if (copy.size === 0 || tablet.size === 0) throw new Error("An empty screen cannot verify sharing");
     return { onlyTablet: [...tablet].filter((text) => !copy.has(text)), onlyMirror: [...copy].filter((text) => !tablet.has(text)) };
   });
   await probe.page.close();
-  const ok = onlyTablet.length === 0 && onlyMirror.length === 0;
+  const ok = onlyTablet.length === 0 && onlyMirror.length === 0 && probe.errors.length === 0;
   return { name: "mirror", ok, detail: ok ? "With a share on, Susan's mirror shows the same text as Margaret's screen." : `Only on the tablet: ${onlyTablet.join(" / ") || "none"}; only in the mirror: ${onlyMirror.join(" / ") || "none"}` };
 }
 
 async function medicineTimesCheck(browser: Browser, url: string): Promise<CheckOutcome> {
   const probe = await openPage(browser, url);
-  const clashes = await probe.page.evaluate(() => {
-    for (let press = 0; press < 2; press += 1) [...document.querySelectorAll<HTMLButtonElement>("button.sbtn")].find((button) => button.textContent?.trim() === "Pills are due")?.click();
-    type Plan = { title: string; kind: string; times: readonly number[]; medIds: readonly string[] };
-    const plans = ((window as unknown as { LAYER: { need: (name: string) => { plans: () => readonly Plan[] } } }).LAYER.need("reminders").plans()).filter((plan) => plan.kind === "Medicine");
-    return plans.flatMap((plan, index) => plans.slice(index + 1).filter((other) => other.medIds.some((id) => plan.medIds.includes(id)) && other.times.some((at) => plan.times.some((time) => Math.abs(at - time) < 120))).map((other) => `${plan.title} and ${other.title}`));
+  const scenario = probe.page.getByRole("button", { name: /^(?:Pills are due|Reminder is due)$/ });
+  const legacy = (await scenario.textContent())?.trim() === "Pills are due";
+  const read = () => probe.page.evaluate(() => {
+    type Plan = { id: string; title: string; kind?: string; times: readonly number[]; medIds?: readonly string[] };
+    type Source = { plans: () => readonly Plan[]; today: () => readonly { id: string; state: string }[] };
+    const reminders = (window as unknown as { LAYER: { need: (name: string) => Source } }).LAYER.need("reminders");
+    const all = reminders.plans();
+    const medicine = all.filter((plan) => plan.kind === "Medicine");
+    const clashes = medicine.flatMap((plan, i) => medicine.slice(i + 1).filter((other) =>
+      other.medIds?.some((id) => plan.medIds?.includes(id)) &&
+      other.times.some((at) => plan.times.some((time) => Math.abs(at - time) < 120))
+    ).map((other) => `${plan.title} and ${other.title}`));
+    return {
+      medicine: medicine.length,
+      clashes,
+      ids: all.map((plan) => plan.id),
+      occurrences: reminders.today().map((row) => row.id),
+    };
   });
+  await scenario.click();
+  const first = await read();
+  const sheet = probe.page.locator("#gxSheet");
+  await sheet.getByRole("heading").first().waitFor();
+  await scenario.click();
+  const second = await read();
+  const issues = [
+    ...first.clashes, ...second.clashes,
+    ...(legacy && second.medicine === 0 ? ["No medicine plans were exercised"] : []),
+    ...(first.ids.length === 0 || first.occurrences.length === 0 ? ["No reminder was exercised"] : []),
+    ...(new Set(second.ids).size !== second.ids.length || new Set(second.occurrences).size !== second.occurrences.length ||
+      first.ids.join("|") !== second.ids.join("|") || first.occurrences.join("|") !== second.occurrences.join("|") ? ["Repeated delivery changed the scheduled reminders"] : []),
+    ...probe.errors,
+  ];
   await probe.page.close();
-  return { name: "medicineTimes", ok: clashes.length === 0, detail: clashes.length === 0 ? "After Pills are due twice, no two medicine plans give the same medicine within 2 hours." : `Same medicine within 2 hours: ${clashes.join("; ")}` };
+  return { name: "medicineTimes", ok: issues.length === 0, detail: issues.length ? issues.join(", ") : legacy
+    ? "Two alerts leave no overlapping medicine times."
+    : "Two alerts leave the same general reminder plans and occurrences. No medicine-specific scenario was available." };
 }
 
 async function nextStepsCheck(probe: ProbePage): Promise<CheckOutcome> {
@@ -603,15 +682,17 @@ async function pointedTargetsCheck(browser: Browser, url: string): Promise<Check
       (document.getElementById("simGo") as HTMLButtonElement).click();
     }, asked);
     const ringed = await page.waitForFunction(() => [...document.querySelectorAll(".gring")].some((ring) => ring.getBoundingClientRect().width > 0), null, { timeout: 8000 }).then(() => true, () => false);
-    await page.waitForTimeout(SETTLE_MS);
-    const hit = ringed ? await page.evaluate(() => {
+    const hit = ringed && await page.waitForFunction(() => {
       const ring = [...document.querySelectorAll(".gring")].find((element) => element.getBoundingClientRect().width > 0);
-      if (!ring) return null;
+      if (!ring) return false;
       const box = ring.getBoundingClientRect();
       const under = document.elementFromPoint(box.x + box.width / 2, box.y + box.height / 2);
-      const target = under && under.closest("[data-t]");
-      return target && document.getElementById("apg")?.contains(target) ? (target as HTMLElement).dataset.t ?? null : null;
-    }) : null;
+      const target = under?.closest<HTMLElement>("[data-t]");
+      return Boolean(target?.dataset.t && document.getElementById("apg")?.contains(target));
+    }, null, { timeout: 8000 }).then(() => true, (error: unknown) => {
+      if (error instanceof Error && error.name === "TimeoutError") return false;
+      throw error;
+    });
     if (!hit) hidden.push(`"${asked}" ${ringed ? "points at something covered" : "points at nothing"}`);
     await page.close();
   }

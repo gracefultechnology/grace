@@ -5,7 +5,7 @@ Camilla's prototype, `prototype/Grace Prototype.html`, supplies Calendar:
 event's detail; `calForm` the New and Edit appointment form ("What",
 "Where", "Day", "Time", "Repeats", "Remind me", Save); `calDlg` the
 one-or-all question for a repeating event; `drawBanner` the heads-up with
-See details and Later. Reminders, the Reminders app and Getting there build
+See details and Close. Reminders, the Reminders app and Getting there build
 on it. [Calendar view](./calendarView.md) owns navigation and series
 deletion. Calendar-to-bill handoff is the user's explicit MVP extension; the
 prototype itself contains no calendar payment action. Dates, recurrence and
@@ -326,19 +326,15 @@ pure def sometimesDeleted(c: Calendar): bool = c.phase == Deleted
 
 ## Story: See a reminder and choose what to do
 
-> As Margaret, I want a heads-up before an appointment that I can open or put
-> off until a little nearer the time, and I want opening a bill to take me to
-> its details without paying it automatically.
+> As Margaret, I want a heads-up before an appointment that I can open or
+> close, and I want opening a bill to take me to its details without paying it
+> automatically.
 
-An appointment's own Remind me, No, Day before or 1 hour before, alone
-schedules its heads-up, which `drawBanner` shows with See details and Later.
-Later is truthful: put off while more than an hour remains, the heads-up
-comes back one hour before the start; put off within that hour, it comes
-back fifteen minutes before; put off later than that, it is gone. The
-event's detail has no Snooze and no Dismiss (by the owner's decision, which
-narrows the earlier requirement CAL-05 to the banner's Later). A reminder,
-the entry kind, has its own Later on the sheet that shows it when it is due
-(next story).
+An appointment's own Remind me setting, No, Day before or 1 hour before,
+schedules its heads-up. The notice stays until she taps See details or ✕,
+or the appointment ceases to be due. Both buttons leave the appointment
+unchanged. The detail has no Snooze or Dismiss. General reminders have
+their own Later action on the due sheet.
 
 ### Time only makes an enabled reminder eligible and never executes the task
 
@@ -350,9 +346,9 @@ reminder, the entry kind, showing it at its time is Grace's first time of
 asking, and showing it again after Later is the sheet coming back with a
 chime, not another time of asking. Later on a reminder lasts exactly fifteen
 minutes, at most twice for one occurrence, and only while Grace is asking.
-Later on an appointment's or a bill's heads-up brings it back at the next of
+A separate snooze request for an appointment or bill uses the next of
 one hour and fifteen minutes before its start that is still to come, and
-when neither is, Later puts it away for good. An occurrence already done,
+when neither is, only dismissal is available. An occurrence already done,
 skipped or missed is never shown again.
 
 ```quint

@@ -614,7 +614,7 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
       const remUpsert = try invokeRoute({
         method: "POST",
         path: "/api/product/enclave/reminders",
-        body: { action: "upsert", reminder: { id: "rem-1", title: "Take morning walk", timeIso: "2026-12-06T09:00:00Z", recurrence: "OnDays", days: ["1", "3", "5"], tellFamily: false } },
+        body: { action: "upsert", reminder: { id: "rem-1", title: "Take morning walk", timeIso: "2026-12-06T09:00:00Z", startDate: "2026-12-06", recurrence: "OnDays", days: ["1", "3", "5"], tellFamily: false } },
         account: "acc_p7_senior",
       })
       try expectDeep(remUpsert.status, 200)
@@ -622,7 +622,7 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
       const helperSkip = try invokeRoute({
         method: "POST",
         path: "/api/product/enclave/reminders",
-        body: { action: "skip", id: "rem-1" },
+        body: { action: "skip", id: "rem-1", outcomeDate: "2026-12-07" },
         account: "acc_p7_helper",
       })
       try expectDeep(helperSkip.status, 200)
@@ -637,6 +637,28 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
       try expectDeep(remGet.status, 200)
       const remList = remGet.body.reminders as ReadonlyArray<Record<string, unknown>>
       try expectDeep([remList.length, remList[0]?.outcome, remList[0]?.recurrence], [1, "Skipped", "OnDays"])
+      try expectDeep([remList[0]?.startDate, remList[0]?.outcomeDate], ["2026-12-06", "2026-12-07"])
+      const snoozed = try invokeRoute({
+        method: "POST",
+        path: "/api/product/enclave/reminders",
+        body: { action: "snooze", id: "rem-1", outcomeDate: "2026-12-09", snoozedUntilIso: "2026-12-09T09:15:00Z", expectedRevision: 2 },
+        account: "acc_p7_helper",
+      })
+      try expectDeep(snoozed.status, 200)
+      const waiting = (snoozed.body.reminders as ReadonlyArray<Record<string, unknown>>)[0]
+      try expectDeep([waiting?.outcomeDate, waiting?.snoozes, waiting?.snoozedUntilIso, waiting?.outcome], ["2026-12-09", 1, "2026-12-09T09:15:00Z", undefined])
+      const finish = (expectedRevision: number) => invokeRoute({
+        method: "POST",
+        path: "/api/product/enclave/reminders",
+        body: { action: "complete", id: "rem-1", outcomeDate: "2026-12-09", expectedRevision },
+        account: "acc_p7_senior",
+      })
+      const staleAnswer = try finish(2)
+      try expectDeep([staleAnswer.status, staleAnswer.body.error], [409, "reminders_conflict"])
+      const completed = try finish(3)
+      try expectDeep(completed.status, 200)
+      const finished = (completed.body.reminders as ReadonlyArray<Record<string, unknown>>)[0]
+      try expectDeep([finished?.outcomeDate, finished?.outcome, finished?.snoozedUntilIso], ["2026-12-09", "Done", undefined])
 
       const wellOffer = try invokeRoute({
         method: "POST",

@@ -172,6 +172,9 @@ pure def alwaysConfirmedOnlyAfterReadBack(p: Commitment): bool =
   p.confirmed implies p.stage == Guarded and p.live and p.fresh and p.readBack and p.result == Unknown and not(p.dispatched)
 pure def stepNothingButHerTapSubmits(before: Commitment, via: str, after: Commitment): bool =
   (not(before.dispatched) and after.dispatched) implies (via == "observeManualSubmit" or via == "reconcilePrior")
+pure def lawWalkthroughCommitNeedsHerTap(p: Commitment, observedRevision: int, hasCorrection: bool): bool =
+  (not(p.dispatched) and p.key.kind == T::WebWalkthrough and canConfirmReadBack(p, observedRevision, hasCorrection, T::Person)) implies
+    not(confirmReadBack(p, observedRevision, hasCorrection, T::Person).dispatched)
 pure def sometimesGraceMayPoint(p: Commitment): bool = mayPointAtSubmit(p)
 ```
 

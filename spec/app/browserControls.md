@@ -164,3 +164,57 @@ pure def codeHelp(sentBy: CodeSentBy, mailboxOnTablet: bool): CodeHelp =
 pure def lawCheckMyEmailNeedsACodeByEmailAndAMailbox(sentBy: CodeSentBy, mailboxOnTablet: bool): bool =
   (codeHelp(sentBy, mailboxOnTablet) == CheckMyEmail) iff (sentBy == CodeByEmail and mailboxOnTablet)
 ```
+
+## Story: Offer one clear contextual toolbar action for login assist or Home shortcuts
+
+> As Margaret browsing any website (including YouTube, Spotify, Instacart, Uber, TaskRabbit, Facebook, Instagram or Wikipedia), I want the browser toolbar to stay uncluttered with at most one helpful pill: offering my saved login when a secure sign-in form is on screen, or letting me add the current website as a shortcut on Home.
+
+### The browser toolbar shows at most one contextual pill, prioritizing secure login assist over Home shortcut actions
+
+A loaded HTTPS or loopback test page may offer help with a visible login form.
+Android handles account selection and filling. Grace never reads a password.
+Otherwise, Add to Home saves a single shortcut, only when space remains and
+the domain is missing. There is no second Shortcuts action, saved badge or
+removal button in the browser. Editing and removal live in Home shortcuts.
+
+```quint
+type ToolbarAction = NoToolbarAction | FillSavedLoginPill | OpenPasswordsPill | AddToHomePill
+
+pure def browserToolbarAction(
+  loaded: bool,
+  secureOrLoopback: bool,
+  loginVisible: bool,
+  hasSavedLogin: bool,
+  alreadyOnHome: bool,
+  canAddMore: bool
+): ToolbarAction =
+  if (not(loaded) or not(secureOrLoopback)) NoToolbarAction
+  else if (loginVisible and hasSavedLogin) FillSavedLoginPill
+  else if (loginVisible) OpenPasswordsPill
+  else if (not(alreadyOnHome) and canAddMore) AddToHomePill
+  else NoToolbarAction
+
+pure def lawLoginAssistNeverAppearsOnInsecurePage(
+  loaded: bool, secureOrLoopback: bool, loginVisible: bool, hasSavedLogin: bool, alreadyOnHome: bool, canAddMore: bool
+): bool =
+  (not(loaded) or not(secureOrLoopback)) implies
+    browserToolbarAction(loaded, secureOrLoopback, loginVisible, hasSavedLogin, alreadyOnHome, canAddMore) == NoToolbarAction
+
+pure def lawLoginAssistTakesPriorityOverShortcutPill(
+  hasSavedLogin: bool, alreadyOnHome: bool, canAddMore: bool
+): bool = {
+  val toolbarPill = browserToolbarAction(true, true, true, hasSavedLogin, alreadyOnHome, canAddMore)
+  (hasSavedLogin implies toolbarPill == FillSavedLoginPill) and
+  (not(hasSavedLogin) implies toolbarPill == OpenPasswordsPill)
+}
+
+pure def lawAddToHomeRequiresSecureLoadedPageNotAlreadySaved(
+  loaded: bool, secureOrLoopback: bool, loginVisible: bool, hasSavedLogin: bool, alreadyOnHome: bool, canAddMore: bool
+): bool =
+  (browserToolbarAction(loaded, secureOrLoopback, loginVisible, hasSavedLogin, alreadyOnHome, canAddMore) == AddToHomePill) iff
+    (loaded and secureOrLoopback and not(loginVisible) and not(alreadyOnHome) and canAddMore)
+
+pure def lawSavedAndFullPagesHideShortcutActions(hasSavedLogin: bool): bool =
+  browserToolbarAction(true, true, false, hasSavedLogin, false, false) == NoToolbarAction and
+  browserToolbarAction(true, true, false, hasSavedLogin, true, true) == NoToolbarAction
+```

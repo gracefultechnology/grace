@@ -159,22 +159,34 @@ function paintBrowser() {
   const pg = $('pg');
   const other = LAYER.need('site');
   if (browserState.active && (S.page !== 'newtab' || S.browserClosed || (other && other.showing()))) browserState.active = null;
-  if (other && other.showing()) return;
+  if (other && other.showing()) {
+    document.querySelector('#bwin .gx-bz-ctx')?.remove();
+    return;
+  }
   const page = activePage();
   $('bwin').classList.toggle('gx-ext', !!page);
-  if (!X.online) return;
+  if (!X.online) {
+    document.querySelector('#bwin .gx-bz-ctx')?.remove();
+    return;
+  }
   if (!page) {
     if (S.page === 'newtab') paintRecent(pg);
+    const shortcuts = LAYER.need('shortcuts');
+    if (shortcuts && shortcuts.paintToolbar) shortcuts.paintToolbar();
     return;
   }
   const html = `<div class="gx-ext-page" data-gx-site="${esc(page.id)}"><div class="sbar">${esc(page.brand)}<span>${SAMPLE_NOTE}</span></div>${page.render()}</div>`;
-  if (pg.querySelector('[data-gx-site]') && pg.__gxSite === html) return;
-  pg.innerHTML = html;
-  pg.__gxSite = html;
-  pg.scrollTop = browserState.scroll;
+  const sameDom = pg.querySelector('[data-gx-site]') && pg.__gxSite === html;
+  if (!sameDom) {
+    pg.innerHTML = html;
+    pg.__gxSite = html;
+    pg.scrollTop = browserState.scroll;
+  }
   paintChrome(page);
   const guide = page.guide();
   S.guide = guide ? { detail: '', scrollUntil: Date.now() + 20000, ...guide } : null;
+  const shortcuts = LAYER.need('shortcuts');
+  if (shortcuts && shortcuts.paintToolbar) shortcuts.paintToolbar();
 }
 
 function screenNote() {
@@ -401,6 +413,9 @@ LAYER.hook('axRender', (original) => () => {
   trackPayment();
   paintBillBack();
   tellUnsent();
+  paintBrowser();
+  const shortcuts = LAYER.need('shortcuts');
+  if (shortcuts && shortcuts.paintToolbar) shortcuts.paintToolbar();
 });
 
 LAYER.apply('say', (value, out) => {
@@ -577,7 +592,7 @@ function paintChaseAccount() {
   if (payCard) payCard.hidden = !!result;
 }
 
-LAYER.provide('browserPages', { open: openPage, close: closePage, active: () => browserState.active, opener: () => (activePage() || {}).opener || null, reply: graceReply });
+LAYER.provide('browserPages', { open: openPage, close: closePage, active: () => browserState.active, activePage, opener: () => (activePage() || {}).opener || null, reply: graceReply, register: (id, spec) => sitePages.set(id, { id, ...spec }) });
 LAYER.provide('recentSites', {
   list: () => recentSites.map(pageOf).filter(Boolean).map(({ id, host, name }) => ({ id, host, name })),
   remove: (id) => {

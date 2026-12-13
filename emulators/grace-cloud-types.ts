@@ -125,11 +125,33 @@ export interface GraceCloudSentRecord {
 }
 
 export interface GraceCloudConnectionSession {
+  readonly accountId: string;
+  readonly proof?: string;
   readonly sessionId: string;
   readonly provider: string;
   readonly loginHint: string;
   readonly status: "pending" | "allowed" | "cancelled" | "refused";
   readonly address: string;
+}
+
+export type ConnectionPolls = Map<GraceCloudConnectionSession, { namespace: string; finish: () => void }>;
+
+export const connectionPolls = new WeakMap<GraceCloudEmulatorState, ConnectionPolls>();
+
+export function settleConnection(
+  state: GraceCloudEmulatorState, sessionId: string, status: "allowed" | "refused" | "cancelled", address = "",
+): boolean {
+  const session = state.connectionSessions[sessionId];
+  if (session?.status !== "pending") return false;
+  state.connectionSessions[sessionId] = { ...session, status, address };
+  if (status === "allowed" && session.provider !== "google") {
+    const slug = session.provider;
+    state.connectedProviders[slug] = {
+      accountId: session.accountId, grantId: makeUuid(++state.seq), address, name: slug.charAt(0).toUpperCase() + slug.slice(1),
+    };
+  }
+  connectionPolls.get(state)?.get(session)?.finish();
+  return true;
 }
 
 export interface GraceCloudScriptedDecision {
@@ -142,9 +164,10 @@ export interface GraceCloudCalendarReminder {
   readonly grantId: string;
   readonly occurrenceId: string;
   readonly version: string;
-  readonly status: "saved" | "cancelled";
-  readonly minutes?: number;
-  readonly fireAt?: number;
+  readonly title: string;
+  readonly seriesId?: string;
+  readonly minutes: number;
+  readonly fireAt: number;
 }
 
 export interface GraceCloudDeviceAuthRecord {
@@ -212,7 +235,7 @@ export interface GraceCloudEmulatorState {
   calendarReminders: Record<string, GraceCloudCalendarReminder>;
   contacts: SeedContact[];
   connectionSessions: Record<string, GraceCloudConnectionSession>;
-  connectedProviders: Record<string, { readonly grantId: string; readonly address: string; readonly name: string }>;
+  connectedProviders: Record<string, { readonly accountId: string; readonly grantId: string; readonly address: string; readonly name: string }>;
   scriptedReplies: string[];
   scriptedDecision?: GraceCloudScriptedDecision;
   scriptedDecisions: GraceCloudScriptedDecision[];
@@ -365,9 +388,7 @@ export function defaultGraceCloudState(options: GraceCloudEmulatorOptions = {}):
     calendarReminders: {},
     contacts: [...SEED_CONTACTS],
     connectionSessions: {},
-    connectedProviders: {
-      outlook: { grantId: makeUuid(2), address: "member@outlook.example", name: "Outlook" },
-    },
+    connectedProviders: {},
     scriptedReplies: [],
     scriptedDecisions: [],
   };

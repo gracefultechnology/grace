@@ -4,15 +4,17 @@ The current request includes email, the calendar with reminders, Photos, Documen
 
 The visual direction is the prototype's Figtree typography, soft gradient frame, glass surfaces, lilac conversation and familiar browser. Keep the calendar, email and internet previews, persistent labeled Ask Grace entry, compact bottom assistance, expanded chat, website keyboard state and caption strip. No provider page is restyled. Layout dimensions are responsive to measured usable space and native keyboard insets; prototype canvas dimensions are references, not fixed runtime assumptions. Exact tokens, visual comparison, accessible labels and hardware readability are implementation acceptance criteria.
 
-Home's cards run over five pages: Calendar with Email over Internet; Video
-calling and Reminders; Photos with Music over Videos; Documents and Rides;
-Delivery over Services, and Passwords last. Each card
-says only what its owner observed, and a service that is not set up says Not
-set up, with "Ask Susan to set this up". Back from any page but the first
-returns to the first. Only Margaret's own tap, or Susan's in the Companion,
-submits a payment, booking, order, hire or application: Grace drafts, reads
-back and points at the site's own button.
+Home keeps Calendar beside Email and Internet, then Reminders and optional
+Video calling. Photos, [website shortcuts](./shortcuts.md), Documents and
+Passwords follow. A shortcut opens its website in the browser. Only the
+person taps a website's sign-in, payment, booking, order or publishing control.
+Back from any other Home page returns to the first. Existing native services
+stay available. Each card reports only what its owner observed. A service
+that needs setup says “Not set up” and offers “Ask Susan to set this up”.
+Grace can prepare and read back a request. Only Margaret or an authorized
+person using Companion can submit a native service request.
 
+- [Home shortcuts and web app journeys](./shortcuts.md)
 - [Device readiness, Home and native settings](./shell.md)
 - [Grace updates on Grace OS and tablets](./updates.md)
 - [Set-up of a new tablet, resumable across restarts](./setup.md)
@@ -69,7 +71,7 @@ The application in `apps/app` is a Capacitor Android application. The MVP ships 
 > add, change or delete a saved sign-in, even if my tablet has no screen lock.
 > I can tap to show or copy a password. When I ask Grace to sign in on a website,
 > Android lets me choose a matching account. Grace can point to these controls
-> without receiving a password.
+> without receiving a password. I can also manage payment cards privately on my tablet.
 
 ### Passwords displays sign-in details only while the vault is available
 
@@ -179,6 +181,25 @@ pure val exampleLogin: LoginSummary = {
 pure val entriesValues = Set(List(), List(exampleLogin))
 pure val reasonValues = Set(LegacyAuthorization, UnsupportedVault, LostVaultKey, VaultClosed)
 pure val idValues = Set("", "saved", "unknown")
+~~~
+
+### Payment cards stay in the private Android vault
+
+Payment cards opens a protected native sheet from Passwords for the signed-in
+tablet owner. The sheet shows only the last four digits in the list. I can
+add a card, view or change it and confirm deletion. Android encrypts the
+number and expiration on this tablet, outside password backups. The sheet
+never collects a security code. No card data passes to Grace, the browser
+bridge, the clipboard or cloud services. When a site needs a new card, I enter
+it myself. I may also select a payment method already saved on that site.
+Leaving Passwords, changing accounts or backgrounding Grace closes the sheet.
+
+~~~quint
+pure def mayManagePaymentCards(v: PasswordView, nativeAvailable: bool, by: VaultActor): bool =
+  by == PasswordsPerson and nativeAvailable and isOpenVault(v.vault)
+pure def lawPaymentCardsNeedAPrivateVault(v: PasswordView, nativeAvailable: bool, by: VaultActor): bool =
+  mayManagePaymentCards(v, nativeAvailable, by) implies
+    (by == PasswordsPerson and nativeAvailable and isOpenVault(v.vault))
 ~~~
 
 ### Showing, copying and deleting a sign-in use the revision the person chose

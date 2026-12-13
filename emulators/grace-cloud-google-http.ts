@@ -537,8 +537,9 @@ export function googleCalendarEventToWire(raw: unknown, fallbackCalendarId = "pr
   const startDate = asString(start?.date);
   const endDate = asString(end?.date);
   const isAllDay = Boolean(startDate && !asString(start?.dateTime));
-  const startAt = asString(start?.dateTime) ?? (startDate ? `${startDate}T00:00:00.000Z` : new Date().toISOString());
-  const endAt = asString(end?.dateTime) ?? (endDate ? `${endDate}T00:00:00.000Z` : startAt);
+  const startAt = asString(start?.dateTime) ?? startDate;
+  const endAt = asString(end?.dateTime) ?? endDate;
+  if (!startAt || !endAt || !(Date.parse(startAt) < Date.parse(endAt))) return undefined;
   const timezone = asString(start?.timeZone) ?? asString(end?.timeZone) ?? "UTC";
   const etag = asString(rec.etag) ?? '"1"';
   const attendeesRaw = Array.isArray(rec.attendees) ? rec.attendees : [];
@@ -556,6 +557,8 @@ export function googleCalendarEventToWire(raw: unknown, fallbackCalendarId = "pr
       };
     })
     .filter((item): item is NonNullable<typeof item> => item !== undefined);
+  const ownerEditable = asRecord(rec.organizer)?.self === true && rec.eventType === "default" && !attendees.length && rec.status === "confirmed";
+  const repeats = Array.isArray(rec.recurrence) && rec.recurrence.length > 0;
   return {
     externalId: id,
     calendarId: asString(rec.calendarId) ?? fallbackCalendarId,
@@ -568,7 +571,8 @@ export function googleCalendarEventToWire(raw: unknown, fallbackCalendarId = "pr
     isAllDay,
     timezone,
     etag,
-    editable: true,
+    editable: ownerEditable && !repeats,
+    seriesEditable: ownerEditable && repeats,
     seriesId: asString(rec.recurringEventId) ?? null,
     ...(Array.isArray(rec.recurrence) ? { recurrence: rec.recurrence } : {}),
     htmlLink: asString(rec.htmlLink) ?? null,
