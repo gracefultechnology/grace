@@ -3880,6 +3880,18 @@
         "452361232973",
         "d75cb00d9ae1"
       ],
+      "## Story: Reach my household through my own account": [
+        "1c66999dddcf"
+      ],
+      "Story: Reach my household through my own account / Household requests belong to the account signed in when they were asked": [
+        "9a08ae4c30f4",
+        "af5ff1f1d00c",
+        "6218caccbe8e"
+      ],
+      "Story: Reach my household through my own account / Confirming a family member's Companion join answers only the pending member": [
+        "5e1f30f5a51b",
+        "6603537e0187"
+      ],
       "## Story: Read the Google mail and calendar I connected": [
         "6cadbae68f72"
       ],
@@ -3949,7 +3961,7 @@
       ],
       "Story: Back up and recover my saved passwords / Account and password native bridge calls use only registered plugins and admitted steps": [
         "e3b0c44298fc",
-        "e2e51ae8ee04",
+        "282bed212c56",
         "4fb541dee923"
       ]
     },

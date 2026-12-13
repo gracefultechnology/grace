@@ -192,6 +192,10 @@ public final class GraceAccount extends Plugin {
   GraceOwnerRead.accountRequest(getContext(), call, ACCOUNT);
  }
 
+ @PluginMethod public void enclaveRequest(PluginCall call) {
+  GraceEnclaveRequest.run(getContext(), call);
+ }
+
  @PluginMethod public void connectGoogle(PluginCall call) {
   GraceGoogleConnection.connect(call, getActivity());
  }
