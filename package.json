@@ -15,7 +15,7 @@
     "cli": "node packages/cli/src/main.ts",
     "check": "spec check",
     "gen": "spec gen",
-    "gen:eliza": "pnpm --dir vendor/eliza gen --owner cloud && pnpm --dir vendor/eliza gen --owner os && pnpm --dir vendor/eliza gen --owner core && pnpm --dir vendor/eliza gen --owner agent && pnpm --dir vendor/eliza --filter @elizaos/core --filter @elizaos/agent --filter @elizaos/cloud run build && pnpm --dir vendor/eliza --filter @elizaos/os exec vibelang -p tsconfig.build.json",
+    "gen:eliza": "pnpm --dir vendor/eliza gen --owner cloud && pnpm --dir vendor/eliza gen --owner os && pnpm --dir vendor/eliza gen --owner core && pnpm --dir vendor/eliza gen --owner agent && pnpm --dir vendor/eliza gen --owner localInference && pnpm --dir vendor/eliza --filter @elizaos/core --filter @elizaos/agent --filter @elizaos/cloud run build && pnpm --dir vendor/eliza --filter @elizaos/os exec vibelang -p tsconfig.build.json",
     "accept": "spec accept",
     "new": "spec new",
     "build": "spec tasks build",

@@ -412,7 +412,7 @@ function resolveNodeRuntime(directory: string, lock: typeof NodeLock.Type, abi: 
 }
 
 function bundleAgent(commit: string, bundle: string) {
-  execFileSync("pnpm", ["--dir", upstream, "--filter", "@elizaos/core-node", "run", "build"], { stdio: "inherit" });
+  execFileSync("pnpm", ["--dir", upstream, "--filter", "@elizaos/core-node", "--filter", "@elizaos/agent-host", "run", "build"], { stdio: "inherit" });
   const build = path.join(upstream, "packages/agent-host/src/bundle/build.vibe");
   const sourceRoot = path.resolve(app, "../..");
   execFileSync(process.execPath, [

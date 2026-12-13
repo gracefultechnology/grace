@@ -1,5 +1,5 @@
 // spec/app/setup.md, "Story: Sign in to Grace and manage my subscription"; spec/app/setup.md, "Story: Read the Google mail and calendar I connected"; spec/app/conversation.md, "Story: Talk with Grace through her cloud voice"; spec/app/accounts.md, "Story: Connect the email I already use"; spec/app/network.md, "Story: Join the network I choose"; spec/app/mailboxes.md, "Story: See all my email in one place"; spec/concierge/ridePlanning.md, "Story: Book a ride"; spec/concierge/outboundVoice.md, "Story: Place outbound calls from an A-attested shared pool without spoofing or a dedicated agent number"; spec/concierge/medicationsAndRefills.md, "Story: Keep the list of medicines and look up labels without identity"; spec/concierge/groceryAndErrands.md, "Story: Restock the usual"; spec/concierge/billPayGuardrails.md, "Story: Dispatch portal or Checkbook.io payments with zero server PAN storage"; spec/concierge/homeServices.md, "Story: Find and hire help"; spec/platform/phiEnclave.md, "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation"; spec/platform/phiEnclave.md, "Story: Cryptographically shred a household's H-DEK on deletion while keeping 6-year WORM audits"
-import { createHash, createHmac } from "node:crypto";
+import { createHash } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -3071,7 +3071,7 @@ describe("develop-next Phase 2 external service and Grace Cloud Enclave emulator
         transport: "emulator",
       });
 
-      const signWebhookJwt = (rawBody: string, overrides?: { readonly iss?: string; readonly exp?: number; readonly secret?: string; readonly sha256?: string }) => {
+      const signWebhookJwt = async (rawBody: string, overrides?: { readonly iss?: string; readonly exp?: number; readonly secret?: string; readonly sha256?: string }) => {
         const header = Buffer.from(JSON.stringify({ alg: "HS256", typ: "JWT" }), "utf8").toString("base64url");
         const nowSec = Math.floor(Date.now() / 1000);
         const bodyHash = overrides?.sha256 ?? createHash("sha256").update(rawBody, "utf8").digest("base64");
@@ -3083,16 +3083,18 @@ describe("develop-next Phase 2 external service and Grace Cloud Enclave emulator
           }),
           "utf8",
         ).toString("base64url");
-        const sig = createHmac("sha256", overrides?.secret ?? DEFAULT_LIVEKIT_API_SECRET)
-          .update(`${header}.${payload}`)
-          .digest("base64url");
-        return `${header}.${payload}.${sig}`;
+        const signingInput = `${header}.${payload}`;
+        const keyMaterial = new TextEncoder().encode(overrides?.secret ?? DEFAULT_LIVEKIT_API_SECRET);
+        const signingKey = await crypto.subtle.importKey("raw", keyMaterial, { name: "HMAC", hash: "SHA-256" }, false, ["sign"]);
+        const sigBytes = await crypto.subtle.sign("HMAC", signingKey, new TextEncoder().encode(signingInput));
+        const sig = Buffer.from(sigBytes).toString("base64url");
+        return `${signingInput}.${sig}`;
       };
 
       const joinSeniorBody = JSON.stringify({ event: "participant_joined", room: { name: expectedRoom }, participant: { identity: "senior" } });
       const badSigWebhook = await fetch(`${base}/api/product/enclave/webhooks/livekit`, {
         method: "POST",
-        headers: { authorization: signWebhookJwt(joinSeniorBody, { secret: "wrong-secret" }), "content-type": "application/json" },
+        headers: { authorization: await signWebhookJwt(joinSeniorBody, { secret: "wrong-secret" }), "content-type": "application/json" },
         body: joinSeniorBody,
       });
       expect(badSigWebhook.status).toBe(401);
@@ -3100,21 +3102,21 @@ describe("develop-next Phase 2 external service and Grace Cloud Enclave emulator
 
       const badHashWebhook = await fetch(`${base}/api/product/enclave/webhooks/livekit`, {
         method: "POST",
-        headers: { authorization: signWebhookJwt(joinSeniorBody, { sha256: "tampered" }), "content-type": "application/json" },
+        headers: { authorization: await signWebhookJwt(joinSeniorBody, { sha256: "tampered" }), "content-type": "application/json" },
         body: joinSeniorBody,
       });
       expect(badHashWebhook.status).toBe(401);
 
       const expiredWebhook = await fetch(`${base}/api/product/enclave/webhooks/livekit`, {
         method: "POST",
-        headers: { authorization: signWebhookJwt(joinSeniorBody, { exp: 1 }), "content-type": "application/json" },
+        headers: { authorization: await signWebhookJwt(joinSeniorBody, { exp: 1 }), "content-type": "application/json" },
         body: joinSeniorBody,
       });
       expect(expiredWebhook.status).toBe(401);
 
       const okJoinSenior = await fetch(`${base}/api/product/enclave/webhooks/livekit`, {
         method: "POST",
-        headers: { authorization: signWebhookJwt(joinSeniorBody), "content-type": "application/json" },
+        headers: { authorization: await signWebhookJwt(joinSeniorBody), "content-type": "application/json" },
         body: joinSeniorBody,
       });
       expect(okJoinSenior.status).toBe(200);
@@ -3123,7 +3125,7 @@ describe("develop-next Phase 2 external service and Grace Cloud Enclave emulator
       const joinSusanBody = JSON.stringify({ event: "participant_joined", room: { name: expectedRoom }, participant: { identity: "susan" } });
       const okJoinSusan = await fetch(`${base}/api/product/enclave/webhooks/livekit`, {
         method: "POST",
-        headers: { authorization: `Bearer ${signWebhookJwt(joinSusanBody)}`, "content-type": "application/json" },
+        headers: { authorization: `Bearer ${await signWebhookJwt(joinSusanBody)}`, "content-type": "application/json" },
         body: joinSusanBody,
       });
       expect(okJoinSusan.status).toBe(200);
@@ -3138,7 +3140,7 @@ describe("develop-next Phase 2 external service and Grace Cloud Enclave emulator
       const unknownWebhookBody = JSON.stringify({ event: "track_published", room: { name: expectedRoom } });
       const unknownWebhook = await fetch(`${base}/api/product/enclave/webhooks/livekit`, {
         method: "POST",
-        headers: { authorization: signWebhookJwt(unknownWebhookBody), "content-type": "application/json" },
+        headers: { authorization: await signWebhookJwt(unknownWebhookBody), "content-type": "application/json" },
         body: unknownWebhookBody,
       });
       expect(unknownWebhook.status).toBe(200);
@@ -3147,7 +3149,7 @@ describe("develop-next Phase 2 external service and Grace Cloud Enclave emulator
       const leftSusanBody = JSON.stringify({ event: "participant_left", room: { name: expectedRoom }, participant: { identity: "susan" } });
       const okLeftSusan = await fetch(`${base}/api/product/enclave/webhooks/livekit`, {
         method: "POST",
-        headers: { authorization: signWebhookJwt(leftSusanBody), "content-type": "application/json" },
+        headers: { authorization: await signWebhookJwt(leftSusanBody), "content-type": "application/json" },
         body: leftSusanBody,
       });
       expect(okLeftSusan.status).toBe(200);

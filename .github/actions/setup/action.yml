@@ -253,7 +253,7 @@ runs:
         fi
     - name: Install pinned Eliza backend workspaces
       if: inputs.install-eliza == 'true'
-      run: pnpm --dir vendor/eliza --filter @elizaos/cloud-worker... --filter @elizaos/agent-host... --filter @elizaos/os... --filter @elizaos/os-bridges... install --frozen-lockfile --ignore-scripts
+      run: pnpm --dir vendor/eliza --filter @elizaos/cloud-worker... --filter @elizaos/agent-host... --filter @elizaos/plugin-local-inference... --filter @elizaos/os... --filter @elizaos/os-bridges... install --frozen-lockfile --ignore-scripts
       shell: bash
     - id: eliza-submodule-sha
       if: inputs.install-eliza == 'true' && inputs.job != 'deploy-verify' && inputs.job != 'deploy-cloud'

@@ -1,9 +1,34 @@
-// spec/app/conversation.md, "Story: Talk or type without losing the conversation"
+// spec/app/conversation.md, "Story: Talk or type without losing the conversation"; spec/app/localPii.md, "Story: Enable or disable local PII redaction and load or unload its model"
 import { runAgentCli } from "../../../vendor/eliza/packages/agent-host/src/cli.vibe"
+import {
+  EngineUnavailable,
+  localInferenceModule,
+  localInferencePluginName,
+  type Capability,
+  type InferenceEngine,
+} from "../../../vendor/eliza/packages/plugin-localinference/src/index.vibe"
 import { GRACE_PRODUCT_PLUGIN_NAME, graceProductPlugin } from "./graceProductPlugin.vibe"
+
+const unavailable = (capability: Capability) =>
+  Effect.fail(new EngineUnavailable({ capability, reason: "Grace uses @elizaos/plugin-local-inference only for on-device PII redaction" }))
+
+const localInferenceEngine: InferenceEngine.Shape = {
+  load: () => Effect.void,
+  unload: () => Effect.void,
+  warmEmbedding: () => unavailable("embedding"),
+  embed: () => unavailable("embedding"),
+  speechReady: () => Effect.succeed({ synthesis: false, transcription: false }),
+  synthesize: () => unavailable("synthesis"),
+  transcribe: () => unavailable("transcription"),
+  scoreEndOfTurn: () => Effect.succeed({ available: false, reason: "end-of-turn runs outside local inference" }),
+}
 
 runAgentCli({
   bundled: [
     { packageName: GRACE_PRODUCT_PLUGIN_NAME, plugin: graceProductPlugin },
+    { packageName: localInferencePluginName, plugin: undefined },
   ],
+  hostModules: new Map([
+    [localInferencePluginName, localInferenceModule(localInferenceEngine)],
+  ]),
 })
