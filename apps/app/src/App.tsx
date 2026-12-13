@@ -1,4 +1,5 @@
 // spec/app/index.md, "Story: Manage my saved passwords privately"
+// spec/app/setup.md, "Story: Reach my household through my own account"
 // spec/app/wake.md, "Settings and the sleep screen say when wake detection is unavailable"
 // spec/app/shell.md, "Offline, Ask Grace opens a note instead of Grace"
 // spec/app/shell.md, "Story: Reach everyday tasks from Home"; spec/app/mailboxes.md, "Story: See all my email in one place"; spec/app/calendars.md, "Home and the sleep screen show the next saved appointments"; spec/app/workspace.md, "Home, native controls and Close have explicit interruption semantics"; spec/app/deviceKeys.md, "Story: Step back inside Grace before leaving"
@@ -1012,6 +1013,45 @@ function RemotePointerOverlay() {
   );
 }
 
+const selectPendingPairing = (snapshot: CarePlatformSnapshot) => snapshot.pendingPairing;
+
+function CompanionJoinOverlay() {
+  const pending = useCarePlatformSelector(selectPendingPairing);
+  const { run } = useCarePlatformActions();
+  const open = pending !== null;
+  const label = pending?.name ?? "Your family";
+  return (
+    <Dialog open={open} onOpenChange={(next) => { if (!next && pending !== null) void run((care) => care.answerCompanionJoin(pending.memberId, false)); }}>
+      {open && <OverPage aria-hidden className="fixed inset-0 z-[49] pointer-events-none" />}
+      <DialogContent className="gap-4">
+        <div className="flex flex-col items-center gap-3 text-center">
+          <Avatar name={label} size={88} />
+          <DialogTitle>{label} wants to join</DialogTitle>
+          <p className="m-0 text-body text-foreground">
+            {label} wants to join your Grace care circle from their phone.
+          </p>
+        </div>
+        <div className="mt-2 flex flex-wrap items-center justify-center gap-3">
+          <Button
+            variant="prominent"
+            size="pill"
+            onClick={() => { if (pending !== null) void run((care) => care.answerCompanionJoin(pending.memberId, true)); }}
+          >
+            Yes
+          </Button>
+          <Button
+            variant="tinted"
+            size="pill"
+            onClick={() => { if (pending !== null) void run((care) => care.answerCompanionJoin(pending.memberId, false)); }}
+          >
+            Not now
+          </Button>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 const selectRemoteApprovalSlice = (snapshot: CarePlatformSnapshot) => ({
   videoCallingEnabled: snapshot.remote.videoCallingEnabled,
   phase: snapshot.remote.sharePhase,
@@ -1343,6 +1383,7 @@ function Screen() {
           <ActiveHazardSheet />
           <RideHereSheet />
           <DueReminderSheet />
+          <CompanionJoinOverlay />
           {videoCallingEnabled ? <RemoteApprovalOverlay /> : null}
           {videoCallingEnabled ? <RemotePointerOverlay /> : null}
           {videoCallingEnabled ? <RemoteStopSafeZone top={16} /> : null}
