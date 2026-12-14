@@ -180,6 +180,10 @@
   --font-sans: "Figtree Variable", Arial, sans-serif;
   --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
   --font-site: Arial, Helvetica, sans-serif;
+  --font-weight-semibold: 600;
+  --font-weight-bold: 700;
+  --outline-width-focus: 3px;
+  --outline-offset-focus: 2px;
   --text-mark: 0.75rem;
   --text-detail: 0.875rem;
   --text-caption: 0.9375rem;

@@ -3,9 +3,11 @@ const PAGE = 'People who help';
 const people = { open: null, asking: null };
 const calling = () => LAYER.need('calling');
 const callingEnabled = () => !!(LAYER.flags && LAYER.flags.videoCalling);
+const remoteControlEnabled = () => !!(LAYER.flags && LAYER.flags.remoteControl);
 
 function permissionSwitch(name, key, label, sub, on) {
-  return `<div class="a-row gx-people-switch-row" role="switch" aria-checked="${on}" tabindex="0" data-ax="gx-people-perm:${esc(name)}|${key}" data-t="perm-${key}"><div><div class="a-ttl">${esc(label)}</div><div class="a-sub">${esc(sub)}</div></div><span class="a-sw${on ? '' : ' off'}" aria-hidden="true"></span></div>`;
+  const quint = key === 'control' ? 'setScreenControl' : 'setScreenView';
+  return `<div class="a-row gx-people-switch-row" role="switch" aria-checked="${on}" tabindex="0" data-ax="gx-people-perm:${esc(name)}|${key}" data-t="perm-${key}" data-story='spec/shared/careCircle.md, "Story: Choose who can call me, view my screen, and control my screen independently"' data-quint="${quint}"><div><div class="a-ttl">${esc(label)}</div><div class="a-sub">${esc(sub)}</div></div><span class="a-sw${on ? '' : ' off'}" aria-hidden="true"></span></div>`;
 }
 
 function personPage(name) {
@@ -13,20 +15,20 @@ function personPage(name) {
   const canSee = api.canSeeScreen(name);
   const canControl = api.canControlScreen(name);
   G.hdr(name, { back: [PAGE, 'gx-people-back'] });
-  const controlRow = callingEnabled()
-    ? permissionSwitch(name, 'control', 'Can control my screen', 'Can tap my screen when I allow it. Off by default.', canControl)
+  const screenSwitches = remoteControlEnabled()
+    ? `<div class="gx-people-levels">${permissionSwitch(name, 'see', 'Can see my screen', 'Sees my screen only when I share it. Off by default.', canSee)}${permissionSwitch(name, 'control', 'Can control my screen', 'Can tap my screen when I allow it. Off by default.', canControl)}</div>
+<div class="a-s gx-people-gap">${esc(api.changedLine(name))}</div>`
     : '';
   return `<div class="gx-people"><div class="gx-people-head">${api.avatarOf(name, 120)}<div class="a-ttl">${esc(api.relation(name))}<div class="a-sub">Helps from ${name === 'David' ? 'his' : 'her'} phone</div></div></div>
 <div class="a-h2 gx-people-gap">What ${esc(name)} can do</div>
-<div class="gx-people-levels">${permissionSwitch(name, 'see', 'Can see my screen', 'Sees my screen only when I share it. Off by default.', canSee)}${controlRow}</div>
-<div class="a-s gx-people-gap">${esc(api.changedLine(name))}</div>${calendarRow(name)}</div>`;
+${screenSwitches}${calendarRow(name)}</div>`;
 }
 
 function calendarRow(name) {
   const shared = LAYER.need('companion');
   if (!shared || !shared.seesCalendar) return '';
   const on = shared.seesCalendar(name);
-  return `<div class="a-row gx-people-gap" role="switch" aria-checked="${on}" tabindex="0" data-ax="gx-people-calendar:${esc(name)}" data-t="calendar-${esc(name)}"><div><div class="a-ttl">Can see and change my calendar</div></div><span class="a-sw${on ? '' : ' off'}"></span></div>`;
+  return `<div class="a-row gx-people-gap" role="switch" aria-checked="${on}" tabindex="0" data-ax="gx-people-calendar:${esc(name)}" data-t="calendar-${esc(name)}" data-story='spec/shared/careCircle.md, "Story: Enforce role permissions and senior autonomy veto"' data-quint="hasPermission"><div><div class="a-ttl">Can see and change my calendar</div></div><span class="a-sw${on ? '' : ' off'}"></span></div>`;
 }
 
 LAYER.act('people-calendar', (name) => {
@@ -61,7 +63,7 @@ LAYER.settings(PAGE, {
 if (callingEnabled()) {
   LAYER.settingsAddition('Account', () => {
     if (!X.me.signed || X.me.step !== 'done') return '';
-    return `<div class="a-row gx-people-photo-row" data-ax="gx-photo-open" data-t="your-photo">${calling().margaretPhoto(64)}<div><div class="a-ttl">Your photo</div><div class="a-sub">Family sees it when your camera is off.</div></div><span class="chev">${axi('chevR', 26, 2.2)}</span></div>`;
+    return `<div class="a-row gx-people-photo-row" data-ax="gx-photo-open" data-t="your-photo" data-story='spec/shared/careCircle.md, "Story: Set my calling photo"' data-quint="setPhoto">${calling().margaretPhoto(64)}<div><div class="a-ttl">Your photo</div><div class="a-sub">Family sees it when your camera is off.</div></div><span class="chev">${axi('chevR', 26, 2.2)}</span></div>`;
   });
 }
 
@@ -71,7 +73,7 @@ LAYER.dialog('raise-level', () => {
   const isControl = key === 'control';
   const title = isControl ? `Let ${name} control your screen?` : `Let ${name} see your screen?`;
   const line = isControl ? `${name} can tap your screen only when you allow it.` : `${name} can see your screen only when you share it.`;
-  return `<h2 class="a-h">${esc(title)}</h2><p class="a-b">${esc(line)} You can change this any time.</p><div class="a-btns"><button class="a-btn prom" data-ax="gx-people-allow" data-t="allow-level" data-final>Allow</button><button class="a-btn" data-ax="gx-people-not-now">Not now</button></div>`;
+  return `<h2 class="a-h">${esc(title)}</h2><p class="a-b">${esc(line)} You can change this any time.</p><div class="a-btns"><button class="a-btn prom" data-ax="gx-people-allow" data-t="allow-level" data-story='spec/shared/careCircle.md, "Story: Choose who can call me, view my screen, and control my screen independently"' data-quint="maySetAccess" data-final>Allow</button><button class="a-btn" data-ax="gx-people-not-now">Not now</button></div>`;
 });
 
 LAYER.act('people-open', (name) => {
@@ -85,7 +87,7 @@ LAYER.act('people-back', () => {
 LAYER.act('people-perm', (value) => {
   const [name, key] = value.split('|');
   const api = calling();
-  if (key === 'control' && !callingEnabled()) return;
+  if (!remoteControlEnabled()) return;
   const isOn = key === 'control' ? api.canControlScreen(name) : api.canSeeScreen(name);
   if (!isOn) {
     people.asking = { name, key };
@@ -100,6 +102,7 @@ LAYER.act('people-perm', (value) => {
   }
 });
 LAYER.act('people-allow', () => {
+  if (!remoteControlEnabled() || !people.asking) return;
   const { name, key } = people.asking;
   people.asking = null;
   if (key === 'control') {
@@ -131,11 +134,11 @@ LAYER.apply('people', (value) => {
   X.set.page = PAGE;
   people.open = calling().helpers().includes(name) ? name : null;
   X._key = null;
-  if (people.open) X.guide = { target: 'perm-see', kind: 'instruction' };
+  if (people.open) X.guide = { target: remoteControlEnabled() ? 'perm-see' : `calendar-${people.open}`, kind: 'instruction' };
   return [people.open ? `Opened ${name}’s page in People who help` : 'Opened People who help'];
 });
 
-LAYER.rule('settings', 'PEOPLE WHO HELP (Settings): Susan and David help from their phones. Screen viewing ("Can see my screen", target perm-see) and screen control ("Can control my screen", target perm-control, only shown when video calling is enabled) are separate switches, both off by default. To show Margaret someone’s page, put "people":{"open":"Susan"} in your answer. Only Margaret changes a switch, with her own tap, and turning one on asks her first.');
+LAYER.rule('settings', 'PEOPLE WHO HELP (Settings): Susan and David help from their phones. Screen viewing ("Can see my screen", target perm-see) and screen control ("Can control my screen", target perm-control) are separate switches, both off by default and shown only when both video calling and remote control are enabled. To show Margaret someone’s page, put "people":{"open":"Susan"} in your answer. Only Margaret changes a switch, with her own tap, and turning one on asks her first.');
 
 const style = document.createElement('style');
 style.id = 'gx-settings-people';

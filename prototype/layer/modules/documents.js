@@ -508,8 +508,8 @@ function gistStrip(doc) {
   const paperMeta = meta(doc);
   const reading = isReadingAloud(doc);
   const readButton = reading
-    ? `<button class="a-btn prom" data-ax="gx-doc-read" data-t="readaloud">${axi('stop', 22, 2.4)}Stop</button>`
-    : `<button class="a-btn prom" data-ax="gx-doc-read" data-t="readaloud">${axi('spk', 22, 2.2)}Read it to me</button>`;
+    ? `<button class="a-btn prom" data-ax="gx-doc-read" data-t="readaloud" data-story='spec/app/files.md, "Story: Look at my photos and have my papers read to me"' data-quint="openFile">${axi('stop', 22, 2.4)}Stop</button>`
+    : `<button class="a-btn prom" data-ax="gx-doc-read" data-t="readaloud" data-story='spec/app/files.md, "Story: Look at my photos and have my papers read to me"' data-quint="openFile">${axi('spk', 22, 2.2)}Read it to me</button>`;
   if (paperMeta.scan && !paperMeta.read) {
     const waiting = paperMeta.reading ? `${LAYER.ui.spinner()}<span>Grace is reading this paper…</span>` : `<span style="display:flex;color:var(--gx-muted-foreground)">${axi('wifi', 26, 2)}</span><span>Grace can read this once you’re back online.</span>`;
     return `<div class="a-row" data-t="gist" role="status" style="min-height:88px;gap:14px"><span class="a-s" style="display:flex;align-items:center;gap:14px;color:var(--gx-foreground)">${waiting}</span></div>`;
@@ -520,7 +520,7 @@ function gistStrip(doc) {
 
 function pager(doc, pages) {
   const at = Math.min(state.page, pages.length - 1);
-  const navButton = (step, label, icon, shown) => `<button class="nav" data-ax="gx-doc-page:${step}" aria-label="${label}"${shown ? '' : ' style="visibility:hidden"'}>${axi(icon, 30, 2.4)}</button>`;
+  const navButton = (step, label, icon, shown) => `<button class="nav" data-ax="gx-doc-page:${step}" data-story='spec/app/files.md, "Story: Look at my photos and have my papers read to me"' data-quint="movePage" aria-label="${label}"${shown ? '' : ' style="visibility:hidden"'}>${axi(icon, 30, 2.4)}</button>`;
   return `<div style="display:flex;align-items:center;justify-content:center;gap:24px;margin-top:16px" class="a-view gx-doc-pager">${navButton(-1, 'Previous page', 'chevL', at > 0)}<span class="a-s" style="min-width:150px;text-align:center">Page ${at + 1} of ${pages.length}</span>${navButton(1, 'Next page', 'chevR', at < pages.length - 1)}</div>`;
 }
 
@@ -531,7 +531,7 @@ function viewerView(doc) {
   const bill = paperMeta.bill ? LAYER.need('chaseBill').row('Documents') : '';
   const offer = `<div class="a-row" role="button" tabindex="0" data-ax="gx-doc-ask" data-t="askgrace" style="min-height:80px;margin-top:18px;cursor:pointer"><span style="display:flex;color:var(--gx-lavender)">${axi('sparkle', 28, 2)}</span><span class="a-b">Not sure what this says? Ask Grace</span><span class="chev">${axi('chevR', 26, 2.2)}</span></div>`;
   const print = paperMeta.print ? `<button class="a-btn" data-ax="gx-doc-print" data-t="doc-print">${axi('fwd', 22, 2.2)}Ask Susan to print it</button>` : '';
-  const actions = `<div class="a-btns" style="gap:16px;margin-top:18px">${print}<button class="a-btn" data-ax="gx-doc-share" data-t="doc-share">${axi('fwd', 22, 2.2)}Share</button><button class="a-btn warn" data-ax="gx-doc-delete" data-t="doc-delete">${axi('trash', 22, 2.2)}Delete</button></div>`;
+  const actions = `<div class="a-btns" style="gap:16px;margin-top:18px">${print}<button class="a-btn" data-ax="gx-doc-share" data-t="doc-share" data-story='spec/shared/documentVault.md, "Story: Read my own papers and share one with Susan"' data-quint="seniorMayOpen">${axi('fwd', 22, 2.2)}Share</button><button class="a-btn warn" data-ax="gx-doc-delete" data-t="doc-delete" data-story='spec/app/files.md, "Story: Save, share and remove the chosen file"' data-quint="isWrite">${axi('trash', 22, 2.2)}Delete</button></div>`;
   return `${gistStrip(doc)}${bill}<div style="background:var(--gx-panel);border-radius:26px;padding:28px 28px 20px;margin-top:18px"><div class="a-pdf" data-t="page" aria-label="Page ${at + 1} of ${pages.length}">${pages[at]}</div>${pages.length > 1 ? pager(doc, pages) : ''}</div>${offer}${actions}`;
 }
 
@@ -541,7 +541,7 @@ function scanView() {
   const paperHtml = scanPaper(monthDay(D0), state.want).pages()[0];
   const action = saving
     ? `<div class="a-s" role="status" style="display:flex;align-items:center;gap:14px;height:64px;color:var(--gx-foreground)">${LAYER.ui.spinner()}Saving…</div>`
-    : `<button class="a-btn prom" data-ax="gx-scan-shoot" data-t="shutter" style="width:var(--gx-action-w);max-width:100%;justify-content:center">${axi('camera', 24, 2.2)}Take the photo</button>`;
+    : `<button class="a-btn prom" data-ax="gx-scan-shoot" data-t="shutter" data-story='spec/shared/documentVault.md, "Story: Ingest, sanitize, quarantine secrets, and verify household documents"' data-quint="ingestDocument" style="width:var(--gx-action-w);max-width:100%;justify-content:center">${axi('camera', 24, 2.2)}Take the photo</button>`;
   return `<div style="display:flex;flex-direction:column;align-items:center;gap:20px"><div style="position:relative;width:720px;height:440px;border-radius:24px;overflow:hidden;background:var(--gx-device);display:flex;align-items:center;justify-content:center" role="img" aria-label="The camera sees ${state.want ? SCAN_WANTS[state.want].sees : 'a receipt'} on the table"><div style="width:300px;padding:26px 24px;background:var(--gx-card);border-radius:6px;transform:rotate(-2deg);box-shadow:0 8px 24px rgba(0,0,0,.35)${saving ? ';outline:4px solid var(--gx-lavender)' : ''}">${paperHtml}</div>${corner('left:150px;top:34px;border-right:0;border-bottom:0')}${corner('right:150px;top:34px;border-left:0;border-bottom:0')}${corner('left:150px;bottom:34px;border-right:0;border-top:0')}${corner('right:150px;bottom:34px;border-left:0;border-top:0')}</div><p class="a-s" style="margin:0">Lay the paper flat, inside the corners.</p>${action}${saving ? '' : `<button class="a-btn" data-ax="gx-doc-add" data-t="doc-add" style="width:var(--gx-action-w);max-width:100%;justify-content:center">${axi('down', 22, 2.2)}Add a paper from your email</button>`}</div>`;
 }
 

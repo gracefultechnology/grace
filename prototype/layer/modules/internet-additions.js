@@ -131,7 +131,7 @@ function openChase() {
 
 function tileHtml(id) {
   const site = pageOf(id);
-  return `<button class="gx-tile" data-ax="gx-site:${esc(id)}" aria-label="${esc(`${site.name}, ${site.host}`)}"><span class="gx-fav" style="background:${site.color}">${esc(site.letter)}</span>${esc(site.name)}</button>`;
+  return `<button class="gx-tile" data-ax="gx-site:${esc(id)}" data-story='spec/app/browser.md, "Story: Enter a website and understand loading or failure"' data-quint="navigate" aria-label="${esc(`${site.name}, ${site.host}`)}"><span class="gx-fav" style="background:${site.color}">${esc(site.letter)}</span>${esc(site.name)}</button>`;
 }
 
 function paintRecent(pg) {

@@ -306,14 +306,14 @@ LAYER.act('sv-ask-grace', () => {
   X.guide = null;
 });
 
-const reportRow = () => `<button class="a-row gx-sv-report" data-ax="gx-hz-choose" data-t="sv-report">${C.icon('home', 30)}<div><div class="a-ttl">Report a problem at home</div></div><span class="chev">${axi('chevR', 26, 2.4)}</span></button>`;
+const reportRow = () => `<button class="a-row gx-sv-report" data-ax="gx-hz-choose" data-t="sv-report" data-story='spec/shared/careCircle.md, "Story: Tell Susan something is wrong at home"' data-quint="reportHomeHazard">${C.icon('home', 30)}<div><div class="a-ttl">Report a problem at home</div></div><span class="chev">${axi('chevR', 26, 2.4)}</span></button>`;
 
 function startView() {
   const job = services.job;
   const current = job && !['fixed', 'cancelled'].includes(job.stage)
     ? `<div class="a-row" data-ax="gx-sv-view:job" data-t="sv-current">${job.pick ? avatar(job.pick, 64) : `<span class="gx-c-row-art">${axi(tradeOf(job.trade).icon, 32, 2)}</span>`}<div><div class="a-ttl">${esc(job.stage === 'asking' ? `${business(job.pick).name} · ${servicesGlance().status}` : servicesGlance().status)}</div><div class="a-sub">${esc(job.problem)}</div></div><span class="chev">${axi('chevR', 26, 2.4)}</span></div>`
     : '';
-  const tiles = TRADES.map((trade) => `<button class="a-person gx-sv-trade" data-ax="gx-sv-trade:${esc(trade.id)}" data-t="sv-${esc(trade.id.split(' ')[0].toLowerCase())}"><span class="gx-sv-trade-ic">${axi(trade.icon, 40, 2)}</span>${esc(trade.id)}</button>`).join('');
+  const tiles = TRADES.map((trade) => `<button class="a-person gx-sv-trade" data-ax="gx-sv-trade:${esc(trade.id)}" data-t="sv-${esc(trade.id.split(' ')[0].toLowerCase())}" data-story='spec/concierge/homeServices.md, "Story: Find and hire help"' data-quint="askForHelp"><span class="gx-sv-trade-ic">${axi(trade.icon, 40, 2)}</span>${esc(trade.id)}</button>`).join('');
   return `<div class="gx-c-col">${afterHazardRow()}${current}${current ? '' : '<h2 class="a-h">What do you need help with?</h2>'}<div class="a-people gx-sv-trades">${tiles}</div>${reportRow()}</div>`;
 }
 
@@ -426,7 +426,7 @@ function missedView(job, pick) {
   const missedName = business(job.missedBy).short;
   const said = C.graceLine(chosen ? `${missedName} didn’t come. Nothing is booked yet.` : `${missedName} didn’t come. Tap a ${tradeOf(job.trade).one} when you want one. Nothing is booked.`);
   const rows = [chosen, ...rest, ...missed].filter(Boolean).map((pro) => proRow(pro, pro === chosen)).join('');
-  const hire = chosen ? `<button class="a-btn prom gx-sv-wide" data-ax="gx-sv-hire-open:${chosen.id}" data-t="sv-hire-next">${esc(`Hire ${business(chosen.id).name}`)}</button>${services.hire ? '' : '<button class="a-btn gx-sv-quiet" data-ax="gx-sv-not-now" data-t="sv-not-now">Not now</button>'}` : '';
+  const hire = chosen ? `<button class="a-btn prom gx-sv-wide" data-ax="gx-sv-hire-open:${chosen.id}" data-t="sv-hire-next" data-story='spec/concierge/homeServices.md, "Story: Find and hire help"' data-quint="recordVendorQuote">${esc(`Hire ${business(chosen.id).name}`)}</button>${services.hire ? '' : '<button class="a-btn gx-sv-quiet" data-ax="gx-sv-not-now" data-t="sv-not-now">Not now</button>'}` : '';
   return `<div class="gx-c-col">${said}<div class="gx-sv-list">${rows}</div>${hire}</div>`;
 }
 
@@ -459,8 +459,8 @@ function visitView(job, pro) {
   const actions = job.stage === 'cancelling'
     ? (isOpen() ? C.pendingLine(`Calling ${business(pro.id).short} to cancel…`) : C.graceLine(`I’ll call ${business(pro.id).short} at ${opensAt()} to cancel.`))
     : today
-      ? `<div class="gx-c-btns"><button class="a-btn prom" data-ax="gx-sv-here" data-t="sv-here">${axi('door', 22, 2.2)}They’re here</button><button class="a-btn" data-ax="gx-sv-no-show">They didn’t come</button></div>`
-      : `<div class="gx-c-btns"><button class="a-btn warn" data-ax="gx-sv-cancel" data-t="sv-cancel">${axi('x', 22, 2.2)}Cancel visit</button></div>`;
+      ? `<div class="gx-c-btns"><button class="a-btn prom" data-ax="gx-sv-here" data-t="sv-here" data-story='spec/concierge/homeServices.md, "Story: Visit day"' data-quint="isOpenJob">${axi('door', 22, 2.2)}They’re here</button><button class="a-btn" data-ax="gx-sv-no-show" data-story='spec/concierge/homeServices.md, "Story: Visit day"' data-quint="isOpenJob">They didn’t come</button></div>`
+      : `<div class="gx-c-btns"><button class="a-btn warn" data-ax="gx-sv-cancel" data-t="sv-cancel" data-story='spec/concierge/homeServices.md, "Story: Visit day"' data-quint="isOpenJob">${axi('x', 22, 2.2)}Cancel visit</button></div>`;
   return `<div class="gx-c-center">${avatar(pro.id, 120)}<div class="gx-c-big gx-sv-result">${esc(`${name} comes ${slotWhen(pro.slot)}`)}</div><div class="a-s">${esc(`${priceText(pro.price)} · You pay after the work · On your calendar`)}</div><div class="gx-sv-after">${actions}</div></div>`;
 }
 
