@@ -13,7 +13,7 @@ import { promisify } from "node:util";
 import { AuditLogService, auditLogLive, minRetentionDays, sentBy, type ChainedAuditRecord } from "@repo/shared";
 import { Effect } from "effect";
 import * as Redacted from "effect/Redacted";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import { buildTokenProject } from "vibestack/design/project";
 import {
   BILLWORLD_SITE_CATALOG,
@@ -3216,6 +3216,36 @@ if (args[1] === "describe-tasks") process.stdout.write(${JSON.stringify(JSON.str
     }
   });
 
+  test("emulate twins rejects a relative emulator checkout before starting a browser", async () => {
+    const root = templateRoot;
+    const result = createRecorder();
+    vi.stubEnv("VIBESTACK_EMULATORS_DIR", "../untrusted");
+    try {
+      const argv = ["emulate", "twins", "gmail", "--run", "qa", "--browse", "--json"];
+      expect(await runCli({ argv, commands, rootDir: root, cwd: root, io: result.io })).toBe(2);
+      expect(parseJson(result.out())).toMatchObject({ ok: false });
+      expect(result.out()).toContain("VIBESTACK_EMULATORS_DIR");
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  test.runIf(process.env.VIBESTACK_EMULATORS_DIR)("emulate twins drives two local sites and returns the named browser links", { timeout: 120_000 }, async () => {
+    const root = templateRoot;
+    const result = createRecorder();
+    const argv = ["emulate", "twins", "gmail", "gcal", "--run", "qa", "--browse", "--json"];
+    expect(await runCli({ argv, commands, rootDir: root, cwd: root, io: result.io })).toBe(0);
+    const { origin } = new URL(process.env.VIBESTACK_TWINS_URL ?? "http://127.0.0.1:4319");
+    expect(parseJson(result.out())).toMatchObject({
+      ok: true,
+      data: {
+        run: "qa",
+        sites: [{ id: "gmail", url: origin + "/sites/gmail/?run=qa" }, { id: "gcal", url: origin + "/sites/gcal/?run=qa" }],
+        verified: ["gmail", "gcal"],
+      },
+    });
+  });
+
   test("emulate and qa commands report help manifests and summary QA status", async () => {
     const emulateHelp = createRecorder();
     expect(await runCli({ argv: ["emulate", "--help", "--json"], commands, rootDir: templateRoot, cwd: templateRoot, io: emulateHelp.io })).toBe(0);
@@ -3225,6 +3255,8 @@ if (args[1] === "describe-tasks") process.stdout.write(${JSON.stringify(JSON.str
       data: {
         name: "emulate",
         flags: {
+          run: { kind: "string" },
+          browse: { kind: "boolean" },
           header: { kind: "string", multiple: true },
           "ignore-key": { kind: "string", multiple: true },
         },
