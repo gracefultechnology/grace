@@ -45,7 +45,7 @@
 
   <script type="module">
     const params = new URLSearchParams(location.search);
-    const nextUrl = params.get('next') || '/';
+    const nextPath = params.get('next') || '/';
     const emailForm = document.getElementById('step-email');
     const passForm = document.getElementById('step-password');
     const idInput = document.getElementById('identifierId');
@@ -94,7 +94,13 @@
         passErr.textContent = data.error || 'Wrong password. Try again.';
         return;
       }
-      location.assign(nextUrl.startsWith('/') ? nextUrl : '/');
+      const destination = nextPath.startsWith('/') ? URL.parse(nextPath, window.location.origin) : null;
+      if (destination && destination.origin === window.location.origin &&
+          destination.protocol === window.location.protocol && !destination.username && !destination.password) {
+        location.assign(destination.href);
+      } else {
+        location.assign('/');
+      }
     });
   </script>
 </body>

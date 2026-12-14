@@ -1,6 +1,6 @@
 // spec/app/shortcuts.md, "Story: Everyday assistive journeys across the eight default web apps"
 import assert from "node:assert/strict";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, it } from "vitest";
@@ -145,6 +145,8 @@ describe("@repo/twins harness", () => {
     mkdirSync(path.join(tmp, "public"), { recursive: true });
     writeFileSync(path.join(tmp, "public", "style.css"), "body { color: #111; }\n", "utf8");
     writeFileSync(path.join(tmp, "secret.txt"), "top-secret\n", "utf8");
+    symlinkSync("../secret.txt", path.join(tmp, "public", "outside.txt"));
+    symlinkSync("..", path.join(tmp, "public", "outside"), "dir");
 
     const site = createSampleSite("youtube", path.join(tmp, "public"));
     await assert.rejects(startTwinServer({ site, host: "0.0.0.0" }), /require loopback/);
@@ -164,6 +166,12 @@ describe("@repo/twins harness", () => {
 
       const traversalRes = await fetch(`${handle.url}/assets/%2e%2e/secret.txt`);
       assert.equal(traversalRes.status, 404);
+      for (const file of ["outside.txt", "outside/secret.txt", "missing.css"]) {
+        const refused = await fetch(`${handle.url}/assets/${file}`);
+        assert.equal(refused.status, 404);
+      }
+      const cookie = "first=one%20two; __proto__=ignored; constructor=ignored; prototype=ignored; broken=%zz; duplicate=1; duplicate=2";
+      assert.deepEqual(parseCookies({ headers: { cookie } }), { first: "one two", broken: "%zz", duplicate: "2" });
 
       const crossOriginRes = await fetch(`${handle.url}/api/login`, {
         method: "POST",

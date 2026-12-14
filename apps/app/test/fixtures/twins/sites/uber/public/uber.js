@@ -203,7 +203,6 @@ function renderHomePanel() {
             aria-label="${st.pickup ? `Selected ${esc(st.pickup.addressLine1)}. Search for a location` : "Search for a location"}"
             aria-expanded="${pickupSuggestions.length > 0}"
             placeholder="Pickup location"
-            value="${esc(ui.pickupQuery)}"
           >
           ${ui.pickupQuery ? `<button type="button" class="ub-clear-btn" id="ub-clear-pickup" aria-label="Clear value">×</button>` : ""}
         </div>
@@ -237,7 +236,6 @@ function renderHomePanel() {
             aria-label="${st.dropoff ? `Selected ${esc(st.dropoff.addressLine1)}. Search for a location` : "Search for a location"}"
             aria-expanded="${dropoffSuggestions.length > 0}"
             placeholder="Dropoff location"
-            value="${esc(ui.dropoffQuery)}"
           >
           ${ui.dropoffQuery ? `<button type="button" class="ub-clear-btn" id="ub-clear-dropoff" aria-label="Clear value">×</button>` : ""}
         </div>
@@ -396,7 +394,6 @@ function renderLoginPage() {
                 aria-label="Enter phone number or email"
                 placeholder="Enter phone number or email"
                 autocomplete="username"
-                value="${esc(ui.loginEmail)}"
                 required
               >
               <button id="forward-button" data-testid="forward-button" type="submit" class="ub-cta-btn">
@@ -404,7 +401,7 @@ function renderLoginPage() {
               </button>
             </form>`
           : `<form id="ub-login-pass-form">
-              <p style="margin:0 0 12px;font-size:14px;color:#525252;">Signing in as <strong>${esc(ui.loginEmail)}</strong></p>
+              <p style="margin:0 0 12px;font-size:14px;color:#525252;">Signing in as <strong id="ub-login-email"></strong></p>
               <input
                 id="PASSWORD"
                 name="password"
@@ -517,6 +514,7 @@ function bindEvents(route) {
 
   const pickupInput = document.getElementById("ub-pickup-input");
   if (pickupInput) {
+    pickupInput.value = ui.pickupQuery;
     pickupInput.addEventListener("focus", () => {
       if (ui.activeInput === "pickup") return;
       ui.activeInput = "pickup";
@@ -534,6 +532,7 @@ function bindEvents(route) {
 
   const dropoffInput = document.getElementById("ub-dropoff-input");
   if (dropoffInput) {
+    dropoffInput.value = ui.dropoffQuery;
     dropoffInput.addEventListener("focus", () => {
       if (ui.activeInput === "dropoff") return;
       ui.activeInput = "dropoff";
@@ -653,9 +652,11 @@ function bindEvents(route) {
 
   const emailForm = document.getElementById("ub-login-email-form");
   if (emailForm) {
+    const email = document.getElementById("PHONE_NUMBER_or_EMAIL_ADDRESS");
+    email.value = ui.loginEmail;
     emailForm.addEventListener("submit", (e) => {
       e.preventDefault();
-      ui.loginEmail = document.getElementById("PHONE_NUMBER_or_EMAIL_ADDRESS").value.trim();
+      ui.loginEmail = email.value.trim();
       ui.loginError = "";
       ui.loginStep = "password";
       render();
@@ -668,6 +669,7 @@ function bindEvents(route) {
 
   const passForm = document.getElementById("ub-login-pass-form");
   if (passForm) {
+    document.getElementById("ub-login-email").textContent = ui.loginEmail;
     passForm.addEventListener("submit", async (e) => {
       e.preventDefault();
       ui.loginError = "";

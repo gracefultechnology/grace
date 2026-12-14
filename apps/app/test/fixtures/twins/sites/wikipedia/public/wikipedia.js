@@ -84,10 +84,7 @@ function currentRoute() {
 }
 
 async function navigate(href) {
-  if (href.startsWith("/stub/") || href === "/wiki/Special:Random" || href === "/wiki/Special:Watchlist") {
-    location.assign(href);
-    return;
-  }
+  if (!href.startsWith("/wiki/") && !href.startsWith("/w/index.php?")) return;
   history.pushState({}, "", href);
   ui.menuOpen = false;
   ui.searchFocused = false;
@@ -139,7 +136,6 @@ function renderHeader() {
               aria-label="Search Wikipedia"
               aria-expanded="${suggestions.length > 0}"
               placeholder="Search Wikipedia"
-              value="${esc(ui.searchInput)}"
             >
             <button type="submit" id="searchButton">Search</button>
           </form>
@@ -163,8 +159,8 @@ function renderHeader() {
           <a href="/stub/donate">Donate</a>
           ${
             st.signedIn
-              ? `<a id="pt-userpage-2" href="/wiki/Special:Watchlist" data-nav="true">${esc(st.user.displayName)}</a>
-                 <a id="pt-watchlist-2" href="/wiki/Special:Watchlist" data-nav="true">Watchlist (${st.watchlist.length})</a>
+              ? `<a id="pt-userpage-2" href="/wiki/Special:Watchlist">${esc(st.user.displayName)}</a>
+                 <a id="pt-watchlist-2" href="/wiki/Special:Watchlist">Watchlist (${st.watchlist.length})</a>
                  <button type="button" id="pt-logout" class="wiki-link-btn">Log out</button>`
               : `<a id="pt-createaccount-2" href="/stub/create-account">Create account</a>
                  <a id="pt-login-2" href="/w/index.php?title=Special:UserLogin" data-nav="true">Log in</a>`
@@ -178,7 +174,7 @@ function renderHeader() {
               <ul>
                 <li><a href="/wiki/Main_Page" data-nav="true">Main page</a></li>
                 <li><a href="/wiki/Special:Random" id="n-randompage">Random article</a></li>
-                <li><a href="/wiki/Special:Watchlist" data-nav="true">Watchlist</a></li>
+                <li><a href="/wiki/Special:Watchlist">Watchlist</a></li>
                 <li><a href="/stub/about">About Wikipedia</a></li>
                 <li><a href="/stub/donate">Donate</a></li>
               </ul>
@@ -382,7 +378,7 @@ function renderSearchPage(q) {
         <div class="wiki-article-header">
           <h1 id="firstHeading">Search results</h1>
         </div>
-        <p>Showing <strong>${results.length}</strong> result${results.length === 1 ? "" : "s"} for <strong>${esc(q)}</strong>.</p>
+        <p>Showing <strong>${results.length}</strong> result${results.length === 1 ? "" : "s"} for <strong id="wiki-search-query"></strong>.</p>
         ${
           results.length === 0
             ? `<p>No matching articles found. Try searching for <a href="/wiki/Solar_System" data-nav="true">Solar System</a> or <a href="/wiki/Marie_Curie" data-nav="true">Marie Curie</a>.</p>`
@@ -415,7 +411,7 @@ function renderWatchlist() {
         <h2>Watchlist</h2>
         <ul class="wiki-toc-list">
           <li><a href="/wiki/Main_Page" data-nav="true">Main page</a></li>
-          <li><a href="/wiki/Special:Watchlist" data-nav="true" class="active">Watched pages</a></li>
+          <li><a href="/wiki/Special:Watchlist" class="active">Watched pages</a></li>
         </ul>
       </nav>
       <main id="content" role="main">
@@ -515,6 +511,7 @@ function wireEvents(route) {
 
   const searchInput = document.getElementById("searchInput");
   if (searchInput) {
+    searchInput.value = ui.searchInput;
     searchInput.addEventListener("focus", () => {
       if (ui.searchFocused) return;
       ui.searchFocused = true;
@@ -534,6 +531,7 @@ function wireEvents(route) {
   }
 
   const searchForm = document.getElementById("searchform");
+  if (route.kind === "search") document.getElementById("wiki-search-query").textContent = route.q;
   if (searchForm) {
     searchForm.addEventListener("submit", async (e) => {
       e.preventDefault();

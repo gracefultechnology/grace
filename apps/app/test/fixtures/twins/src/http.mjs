@@ -1,4 +1,4 @@
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { closeSync, constants, fstatSync, openSync, readFileSync, realpathSync } from "node:fs";
 import path from "node:path";
 
 export const DEFAULT_CSP =
@@ -53,20 +53,20 @@ export function requestOrigin(req) {
 export function parseCookies(req) {
   const header = req.headers.cookie;
   if (!header || typeof header !== "string") return {};
-  const result = {};
+  const entries = [];
   for (const part of header.split(";")) {
     const idx = part.indexOf("=");
     if (idx <= 0) continue;
     const key = part.slice(0, idx).trim();
     const rawValue = part.slice(idx + 1).trim();
-    if (!key) continue;
+    if (!key || key === "prototype" || Object.hasOwn(Object.prototype, key)) continue;
     try {
-      result[key] = decodeURIComponent(rawValue);
+      entries.push([key, decodeURIComponent(rawValue)]);
     } catch {
-      result[key] = rawValue;
+      entries.push([key, rawValue]);
     }
   }
-  return result;
+  return Object.fromEntries(entries);
 }
 
 export function serializeCookie(name, value, options = {}) {
@@ -195,12 +195,24 @@ export function serveStaticFile(res, rootDir, relativePath, headers = {}) {
   if (rel.startsWith("..") || path.isAbsolute(rel)) {
     return false;
   }
-  if (!existsSync(candidate)) return false;
-  const stat = statSync(candidate);
-  if (!stat.isFile()) return false;
+  let content;
+  let fd;
+  try {
+    const root = realpathSync(resolvedRoot);
+    const parent = realpathSync(path.dirname(candidate));
+    const directory = path.relative(root, parent);
+    if (directory.startsWith("..") || path.isAbsolute(directory)) return false;
+    fd = openSync(path.join(parent, path.basename(candidate)), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    if (!fstatSync(fd).isFile()) return false;
+    content = readFileSync(fd);
+  } catch (error) {
+    if (["ENOENT", "ENOTDIR", "EISDIR", "ELOOP"].includes(error.code)) return false;
+    throw error;
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+  }
   const ext = path.extname(candidate).toLowerCase();
   const contentType = MIME_TYPES[ext] || "application/octet-stream";
-  const content = readFileSync(candidate);
   res.writeHead(200, {
     "Content-Type": contentType,
     "Cache-Control": "no-store",
