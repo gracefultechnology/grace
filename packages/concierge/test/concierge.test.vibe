@@ -37,6 +37,7 @@ import {
   boardingBufferFor,
   conciergeLive,
   conciergeOrchestratorLive,
+  decodeHomeServicesState,
   groceryInitial,
   groceryLive,
   sealCardPan,
@@ -1273,6 +1274,10 @@ it.effect(
       const voiceLayer = outboundVoicePoolLive()
       const homeDeps = Layer.provideMerge(voiceLayer, baseConciergeDeps())
       const jobOf = (state: Services, id: string) => state.jobs.find((j) => j.id === id)
+      const previousRecord = ({ proPhones: _phones, asks, ...rest }: Services) => ({
+        ...rest,
+        asks: asks.map(({ businessName: _name, evidenceRef: _evidence, ...ask }) => ask),
+      })
 
       provide Layer.provideMerge(homeServicesLive(), homeDeps) {
         const home = try HomeServicesService
@@ -1323,7 +1328,20 @@ it.effect(
         try assertDeep(try captureErrorTag(home.releaseAddressAndDispatch("job-1", pro, sentBy("ConciergeAgent"))), "Rejected")
         try assertDeep(try captureErrorTag(home.releaseAddressAndDispatch("job-1", pro, sentBy("SeniorOwner"))), "Rejected")
 
-        try home.approveVendorQuote("job-1", pro, sentBy("PrimaryCaregiver"))
+        // spec/concierge/homeServices.md, "Prices fill in as calls finish, and no answer or no prices is said plainly"
+        const approved = try home.approveVendorQuote("job-1", pro, sentBy("PrimaryCaregiver"))
+        try assertDeep(try decodeHomeServicesState(approved), approved)
+        try assertDeep(try captureErrorTag(decodeHomeServicesState({
+          ...approved, asks: approved.asks.map((ask) => ({ ...ask, evidenceRef: "" })),
+        })), "NotAState")
+        const restored = try decodeHomeServicesState(previousRecord(approved))
+        try assertDeep([restored.setUp, restored.serviceCapCents, restored.proPhones, restored.asks], [true, approved.serviceCapCents, [], []])
+        try assertDeep([restored.jobs[0]?.phase, restored.jobs[0]?.coSignedBy], ["Asking", "NoTap"])
+        provide Layer.provideMerge(homeServicesLive(restored), homeDeps) {
+          const recovered = try HomeServicesService
+          try assertDeep(try captureErrorTag(recovered.releaseAddressAndDispatch("job-1", pro, sentBy("SeniorOwner"))), "Rejected")
+          try assertDeep((try recovered.state()).jobs[0]?.addressReleased, false)
+        }
         try assertDeep(try captureErrorTag(home.requestHireCoSign("job-1", pro, sentBy("SeniorOwner"))), "Rejected")
         const hired = try home.releaseAddressAndDispatch("job-1", pro, sentBy("SeniorOwner"))
         try assertDeep(
@@ -1338,11 +1356,14 @@ it.effect(
         )
         try assertDeep(try captureErrorTag(home.releaseAddressAndDispatch("job-1", pro, sentBy("SeniorOwner"))), "Rejected")
 
-        try home.requestHireCoSign("job-1", pro, sentBy("SeniorOwner"))
+        const waiting = try home.requestHireCoSign("job-1", pro, sentBy("SeniorOwner"))
+        const resumed = try decodeHomeServicesState(previousRecord(waiting))
+        try assertDeep([resumed.jobs[0]?.phase, resumed.jobs[0]?.pickedPro, resumed.jobs[0]?.pickedRevision], ["Asking", "", 0])
         try assertDeep((try home.glance()).kind, "WaitingForCaregiverOk")
         const approvedHire = try home.releaseAddressAndDispatch("job-1", pro, sentBy("PrimaryCaregiver"))
         try assertDeep([jobOf(approvedHire, "job-1")?.phase, jobOf(approvedHire, "job-1")?.tappedBy], ["Booking", "CaregiverInCompanion"])
         const booked = try home.recordBookingResult({ jobId: "job-1", agreed: true, evidenceRef: "call-rec-1", newPriceCents: 0, newSlot: 0 })
+        try assertDeep((try decodeHomeServicesState(previousRecord(booked))).jobs, booked.jobs)
         try assertDeep([jobOf(booked, "job-1")?.phase, jobOf(booked, "job-1")?.bookedEvidence], ["Booked", "call-rec-1"])
         try assertDeep(try captureErrorTag(home.completeService("job-1", "", sentBy("SeniorOwner"))), "Rejected")
         const here = try home.markArrived("job-1", sentBy("SeniorOwner"))

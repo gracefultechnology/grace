@@ -28,7 +28,7 @@ import {
   canPlaceVendorQuoteCall,
   canSelectGooglePlacesVendor,
   decodeEvent,
-  decodeState as decodeHomeServicesState,
+  decodeState,
   approvedAhead,
   initial as homeServicesInitial,
   isHomeCaregiver,
@@ -58,7 +58,7 @@ import {
   type ProviderBoundaryError,
 } from "./providers.vibe"
 
-export { HomeServicesRejected, approvedAhead, decodeHomeServicesState, homeServicesInitial, hireNeedsCoSign, isHomeCaregiver, isHomeHousehold, phoneOf, servicesGlance, stillAsking }
+export { HomeServicesRejected, approvedAhead, homeServicesInitial, hireNeedsCoSign, isHomeCaregiver, isHomeHousehold, phoneOf, servicesGlance, stillAsking }
 export type {
   Category,
   HomeActor,
@@ -78,6 +78,34 @@ export error HomeServiceBoundaryBlocked {
 }
 
 export type HazardKind = Services["openProblems"][number]
+
+// spec/concierge/homeServices.md, "Prices fill in as calls finish, and no answer or no prices is said plainly"
+const beforeQuoteEvidence = Schema.is(Schema.Struct({
+  proPhones: Schema.optionalKey(Schema.Never),
+  asks: Schema.Array(Schema.Struct({
+    proId: Schema.String,
+    businessName: Schema.optionalKey(Schema.Never),
+    evidenceRef: Schema.optionalKey(Schema.Never),
+  })),
+}))
+
+export effect function decodeHomeServicesState(input: unknown) {
+  if (!beforeQuoteEvidence(input)) return try decodeState(input)
+  const record: unknown = {
+    ...input,
+    proPhones: [],
+    asks: input.asks.map((ask) => ({ ...ask, businessName: ask.proId, evidenceRef: "" })),
+  }
+  if (!Schema.is(Schemas.Services)(record)) return try decodeState(input)
+  return try decodeState({
+    ...record,
+    asks: record.asks.filter((ask) => ask.status !== "Priced"),
+    jobs: record.jobs.map((job) => job.phase === "PricesReady" || job.phase === "AwaitingCoSign"
+      ? { ...job, phase: "Asking", pickedPro: "", pickedRevision: 0, pickedPriceCents: 0, pickedSlot: 0,
+          coSignNeeded: false, coSignedBy: "NoTap", coSignedPro: "", coSignedRevision: 0, caregiverDeclined: false }
+      : job),
+  })
+}
 
 export type AskForHelpRequest = {
   readonly jobId: string
