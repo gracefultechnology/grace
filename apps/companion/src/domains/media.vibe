@@ -1,12 +1,14 @@
 // spec/companion/index.md, "Story: Send photos, stations and shows to Margaret"
 import { clipFits, maxClipSeconds, maxStations, roomForStation } from "../../gen/companion.effect.vibe"
+import { personOf, type Machine as CareCircleMachine } from "../../gen/shared__careCircle.effect.vibe"
 import {
   ALL_CAREGIVER_ROLES,
   isYoutubeUrl,
   newId,
+  resolveMemberId,
   type CompanionMediaState,
 } from "../companionTypes.ts"
-import type { EnclaveClient } from "../enclaveClient.vibe"
+import type { EnclaveClient, EnclaveStationsRecord } from "../enclaveClient.vibe"
 import type { ReactiveStore } from "./reactiveStore.ts"
 import { actorFor, ensureAllowed, type CompanionSession } from "./session.vibe"
 
@@ -30,11 +32,30 @@ interface SendVideoShowInput {
   readonly youtubeUrl: string
 }
 
+function isStationStreamUrl(raw: string): boolean {
+  const parsed = URL.parse(raw)
+  return parsed !== null && parsed.protocol === "https:" && parsed.hostname !== "" && parsed.username === "" && parsed.password === ""
+}
+
 export function makeMediaActions(
   sessionSvc: CompanionSession.Shape,
   mediaStore: ReactiveStore<CompanionMediaState>,
+  circle: CareCircleMachine.Shape,
   enclave: EnclaveClient.Shape,
 ) {
+  effect function showStations(record: EnclaveStationsRecord) {
+    try sync(() => mediaStore.update((state) => ({
+      ...state,
+      stations: record.stations.map((station) => ({
+        id: station.id,
+        name: station.name,
+        streamUrl: station.streamUrl,
+        genre: station.genre,
+        addedBy: station.addedBy,
+        tabletReported: record.onTablet.includes(station.id),
+      })),
+    })))
+  }
   return {
     effect sendPhotoOrClip(input: SendPhotoOrClipInput) {
       try actorFor(sessionSvc, "media", ALL_CAREGIVER_ROLES)
@@ -75,37 +96,33 @@ export function makeMediaActions(
       const name = input.name.trim()
       const streamUrl = input.streamUrl.trim()
       try ensureAllowed(name !== "" && streamUrl !== "", "Enter the station name and stream link.")
-      const current = try sync(() => mediaStore.get())
+      try ensureAllowed(isStationStreamUrl(streamUrl), "Paste the station's own https stream link.")
+      const saved = try enclave.fetchStations()
       try ensureAllowed(
-        roomForStation(current.stations.length),
-        `You can keep at most ${maxStations} favorite radio stations.`,
+        roomForStation(saved.stations.filter((station) => station.addedBy !== "").length),
+        `You can add at most ${maxStations} radio stations from here.`,
       )
+      const session = try sessionSvc.get()
+      const circleNow = try circle.get()
+      const addedBy = personOf(circleNow, resolveMemberId(session, circleNow)).name || "a caregiver"
       const id = `station-${newId()}`
-      const receipt = try enclave.syncMedia({
-        action: "addRadioStation",
-        data: {
-          kind: "RadioStation",
-          id,
-          title: name,
-          url: streamUrl,
-        },
-      })
-      try sync(() => mediaStore.update((state) => ({
-        ...state,
-        stations: [
-          ...state.stations,
-          { id, name, streamUrl, tabletReported: receipt.tabletReported },
-        ],
-      })))
+      const stored = try enclave.saveStations("addStation", saved.revision, [
+        ...saved.stations,
+        { id, name, genre: "", streamUrl, addedBy },
+      ])
+      try showStations(stored)
       return id
     },
     effect removeRadioStation(stationId: string) {
       try actorFor(sessionSvc, "media", ALL_CAREGIVER_ROLES)
-      try enclave.syncMedia({ action: "removeRadioStation", data: { kind: "RadioStation", id: stationId } })
-      try sync(() => mediaStore.update((state) => ({
-        ...state,
-        stations: state.stations.filter((station) => station.id !== stationId),
-      })))
+      const saved = try enclave.fetchStations()
+      const kept = saved.stations.filter((station) => station.id !== stationId)
+      try ensureAllowed(kept.length > 0, "Her Music keeps at least one station.")
+      const stored = try enclave.saveStations("removeStation", saved.revision, kept)
+      try showStations(stored)
+    },
+    effect loadStations() {
+      try showStations(try enclave.fetchStations())
     },
     effect sendVideoShow(input: SendVideoShowInput) {
       try actorFor(sessionSvc, "media", ALL_CAREGIVER_ROLES)

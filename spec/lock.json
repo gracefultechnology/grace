@@ -227,37 +227,37 @@
     },
     "spec/concierge/groceryAndErrands.md": {
       "@document": [
-        "9f939228cfe0"
+        "9f82147b259e"
       ],
-      "## Story: Susan sets up stores and the spending limit": [
-        "297be0c7096d"
+      "## Story: Set up stores and the spending limit": [
+        "4ea953fb5cfd"
       ],
-      "Story: Susan sets up stores and the spending limit / Delivery says Not set up until a caregiver connects a store, and only a caregiver sets the limit": [
-        "20928efb3e40",
-        "75ca474130ab"
+      "Story: Set up stores and the spending limit / Delivery says Not set up until someone sets up a store, and the person or a caregiver sets the limit": [
+        "bd2e754150cc",
+        "3f1ea95e55bb"
       ],
       "## Story: Restock the usual": [
         "cfb97acbe2b3"
       ],
       "Story: Restock the usual / Grace may build and change a cart, which only reviews it": [
-        "e4c4673af404",
-        "551f4f9b26a4",
-        "cb36a05711db"
+        "c2b13481b233",
+        "0256209f3157",
+        "28c8517d0dd0"
       ],
       "Story: Restock the usual / Only the person's own tap starts checkout, on the store's page on her tablet": [
         "83d3d76c5612",
         "8399e2b47373",
-        "cb36a05711db"
+        "28c8517d0dd0"
       ],
       "Story: Restock the usual / An order counts as placed only on the store's confirmation, and moves on only on what is observed": [
         "c3c80d9176bf",
         "6d334ead1017",
-        "cb36a05711db"
+        "28c8517d0dd0"
       ],
       "Story: Restock the usual / A problem with an order is settled by the person's Got it or the store's refund": [
         "6810a27307a7",
         "e7fe3b53a6a3",
-        "cb36a05711db"
+        "28c8517d0dd0"
       ],
       "## Story: Over the limit": [
         "076a0be33982"
@@ -265,28 +265,28 @@
       "Story: Over the limit / An OK covers one revision of the cart, and Not now returns it to the person": [
         "640f16bdb90a",
         "056aac421111",
-        "cb36a05711db"
+        "28c8517d0dd0"
       ],
       "Story: Over the limit / The person or a caregiver can cancel an order before the store has it": [
         "067bccce56a6",
         "9510cd3b2854",
-        "cb36a05711db"
+        "28c8517d0dd0"
       ],
       "## Story: See delivery on Home": [
         "cccf28022ab1"
       ],
       "Story: See delivery on Home / The Home card shows the most urgent order under way or one that ended today, or what is due": [
-        "4af2b48addf5",
+        "ee04411c1455",
         "2b561c88a290",
-        "5bea81ea5b0c"
+        "d8c86017c6b9"
       ],
       "## Orders placed, approved, confirmed by the person, missing items, settled and cancelled are reachable": [
         "e3b0c44298fc"
       ],
       "Orders placed, approved, confirmed by the person, missing items, settled and cancelled are reachable / Each kind of order is reachable": [
         "e3b0c44298fc",
-        "1bed2ae1768e",
-        "8ff48961acd3"
+        "9e8e68acad5e",
+        "4fbbd71a5e7b"
       ]
     },
     "spec/shared/careCircle.md": {
@@ -401,14 +401,14 @@
     },
     "spec/concierge/homeServices.md": {
       "@document": [
-        "ef0e7306ae80"
+        "ab0b92d47458"
       ],
-      "## Story: Susan sets up Services": [
-        "52c159973daa"
+      "## Story: Margaret sets up Services": [
+        "fbe2f062e47c"
       ],
-      "Story: Susan sets up Services / Services says Not set up until a caregiver switches it on, and only a caregiver sets the limit and the Trusted Pros": [
-        "0175c6c9d70a",
-        "51d468b7c186",
+      "Story: Margaret sets up Services / Margaret can ask for help before set-up, the home address is needed only before a hire, and she or a caregiver sets the limit and the Trusted Pros": [
+        "c23b28461f13",
+        "cebb44293579",
         "22458f39e610"
       ],
       "## Story: Find and hire help": [
@@ -416,33 +416,33 @@
       ],
       "Story: Find and hire help / A job starts from a spoken need or a tile and commits nothing": [
         "885bfc345eab",
-        "ed6ecd08b4b5",
-        "af6db0685d16"
+        "f27e24d9a593",
+        "6a82f35d313d"
       ],
       "Story: Find and hire help / Trusted Pros are asked before Google Places, at most three businesses per job, from the shared line without the address": [
-        "25154d71ff2c",
-        "15caeb70f2c4",
-        "cd4b319a3025"
+        "97f36cc1d932",
+        "cd0ee730531f",
+        "30cdd20c9964"
       ],
       "Story: Find and hire help / Prices fill in as calls finish, and no answer or no prices is said plainly": [
-        "cff74b8e35aa",
-        "a0e56356e3e5",
-        "3445abf26172"
+        "7b798a7ea574",
+        "7b6bc43dc1b9",
+        "774ceaeb7c55"
       ],
       "Story: Find and hire help / Only the person's own tap, or a caregiver's in the Companion, hires and releases the address": [
-        "a08bff97b3b2",
-        "257de6f1a931",
-        "3445abf26172"
+        "b4c4c9d0938d",
+        "87ad6b39ec78",
+        "774ceaeb7c55"
       ],
       "Story: Find and hire help / A caregiver can approve a price as soon as it is in, and Not now returns the job to the person": [
         "3e194b7541ce",
         "5fdb902b829a",
-        "3dc6d22404a9"
+        "f524ef22148c"
       ],
       "Story: Find and hire help / A visit is booked only on the business's yes on the call, and a changed price or time needs a new tap": [
-        "c427f0768bb9",
-        "2348abd78984",
-        "3550ff34afe5"
+        "0b986389679b",
+        "70dbf871d1ef",
+        "c01747eb4823"
       ],
       "## Story: Visit day": [
         "a0577af15275"
@@ -450,12 +450,12 @@
       "Story: Visit day / \"They're here\" records the visit, and only \"It's fixed\" or the invoice completes it": [
         "b83a8011f3af",
         "65b58069377e",
-        "cd4b319a3025"
+        "30cdd20c9964"
       ],
       "Story: Visit day / Cancelling a hired visit waits for the business to hear it": [
-        "4054a0a5dfc7",
+        "d7a578b0c798",
         "63d186b3462a",
-        "3550ff34afe5"
+        "c01747eb4823"
       ],
       "## Story: A problem at home pauses other visits and keeps the job that fixes it": [
         "f9fa95c0546b"
@@ -463,23 +463,23 @@
       "Story: A problem at home pauses other visits and keeps the job that fixes it / A problem at home pauses other trades' visits and keeps the fixing trade's job going as urgent": [
         "322c6bb319c4",
         "5e5fbf3572e4",
-        "cd4b319a3025"
+        "30cdd20c9964"
       ],
       "## Story: See Services on Home": [
         "60dec6829918"
       ],
       "Story: See Services on Home / The Home card shows the most urgent job": [
-        "3b0e2a6b17ae",
-        "bd16907106d7",
-        "cd4b319a3025"
+        "3170590097ae",
+        "b103b41e6307",
+        "774ceaeb7c55"
       ],
       "## Hires from the tablet and the Companion, approvals ahead, team legwork, changed terms, visits, cancels and problems at home are reachable": [
         "e3b0c44298fc"
       ],
       "Hires from the tablet and the Companion, approvals ahead, team legwork, changed terms, visits, cancels and problems at home are reachable / Each kind of job is reachable": [
         "e3b0c44298fc",
-        "a5f46f00801f",
-        "3550ff34afe5"
+        "b80e5cecd4a0",
+        "c01747eb4823"
       ]
     },
     "spec/shared/calling.md": {
@@ -784,7 +784,7 @@
       "Story: Know why a Home card is empty / Offline, the Rides, Delivery, Services and Video calling cards hide every line that says something is happening now": [
         "0a1f5b1b2214",
         "dc34901b5363",
-        "b0007f2c0228"
+        "0f0e57547aa9"
       ],
       "## Story: Keep control through interruptions": [
         "e6f15410f9f7"
@@ -3688,52 +3688,52 @@
     },
     "spec/app/music.md": {
       "@document": [
-        "6e87bd4059de"
+        "72cb04fd837c"
       ],
       "## Story: Listen to the radio": [
-        "bedca9ae8923"
+        "1fcf2ece491b"
       ],
       "Story: Listen to the radio / The six default stations are there from the first start, and Not set up lasts only until the radio list answers": [
-        "f2f012ec4a9e",
-        "d1574cb058dd"
+        "0176ce6cd578",
+        "f09b86bef661"
       ],
       "Story: Listen to the radio / Music shows Playing only once the player says sound is playing": [
         "d6a2eae706c3",
         "192df1fa7000",
-        "1b142cb86432"
+        "0407b607fa56"
       ],
       "Story: Listen to the radio / A song's title shows only when the stream gives it, and only while it plays": [
         "5e56bd576066",
         "3211c1bc4126",
-        "1b142cb86432"
+        "0407b607fa56"
       ],
       "Story: Listen to the radio / A ringing call turns the music down, a call pauses it, and its end plays it again": [
         "2baae18febd4",
         "ff1bc7b1e010",
-        "1b142cb86432"
+        "0407b607fa56"
       ],
       "Story: Listen to the radio / One sound at a time: a video pauses the radio, and the radio stays paused after it": [
         "31514eba226a",
         "bcef49bfccc5",
-        "1b142cb86432"
+        "0407b607fa56"
       ],
       "## Story: See the radio on Home": [
         "dde82e9d0aa0"
       ],
       "Story: See the radio on Home / Music says only what the player reported, and Not set up only until the radio list answers": [
-        "50d2ecdcc0d3",
+        "4a0903f6d032",
         "bd015d0dd133",
-        "1b142cb86432"
+        "0407b607fa56"
       ],
       "Story: See the radio on Home / Samples": [
         "e3b0c44298fc",
-        "4a9a7fe6322d",
-        "1b142cb86432"
+        "eb1fd37a5422",
+        "0407b607fa56"
       ],
-      "Story: See the radio on Home / Grace's music voice action binds only the listener-admitted play step": [
-        "e3b0c44298fc",
-        "52b328f57b56",
-        "fca8abaf6a81"
+      "Story: See the radio on Home / Grace's music voice actions bind only the listener-admitted play and remove steps": [
+        "9d61319de27e",
+        "cbe878265684",
+        "016be7358a99"
       ]
     },
     "spec/app/network.md": {
@@ -4206,7 +4206,7 @@
     },
     "spec/cloud/enclave.md": {
       "@document": [
-        "342cb88c9fa1"
+        "28f4e95fa4e2"
       ],
       "## Domain": [
         "e3b0c44298fc"
@@ -4229,7 +4229,7 @@
       ],
       "Story: Route Zone-1 HIPAA enclave endpoints with BAA and sender admission / Signed-in sessions drive core compliance, household, concierge, and companion mutations": [
         "e3b0c44298fc",
-        "70606b9311de",
+        "e359512ee6fa",
         "9b4a0d537a2d"
       ],
       "Story: Route Zone-1 HIPAA enclave endpoints with BAA and sender admission / Carrier voice webhooks require the carrier webhook sender": [
@@ -4269,7 +4269,7 @@
       ],
       "Story: Route Zone-1 HIPAA enclave endpoints with BAA and sender admission / Companion sync enclave routes": [
         "e3b0c44298fc",
-        "b0a261dc68d4",
+        "71bb14db3043",
         "a06658b313a9"
       ],
       "## Story: Keep Zone-1 enclave session, carrier, KMS, and S3 credentials secret behind egress sinks": [
@@ -4563,10 +4563,10 @@
         "7a85b449a03b"
       ],
       "## Story: Send photos, stations and shows to Margaret": [
-        "61aa29471c81"
+        "55a1a2497c15"
       ],
       "Story: Send photos, stations and shows to Margaret / A clip is at most three minutes, at most six stations are kept, and \"Sent\" shows only on the tablet's report": [
-        "37ad8ca009a8",
+        "a2d1660516cd",
         "cbacdf2bb6ba"
       ],
       "## Story: Sign Companion in before accepting a household invite": [
@@ -4730,27 +4730,27 @@
       "Story: OK what Margaret asked for from my phone, and see only what really happened / The sheet's status line follows the record, and says booked or ordered only with the vendor's reference": [
         "a557827e4326",
         "f58e747c5207",
-        "37cdf2213bc6"
+        "6256e29abec0"
       ],
       "Story: OK what Margaret asked for from my phone, and see only what really happened / Bills follow their own guardrail records on the co-sign sheet": [
         "591ab6b79379",
         "7a134e1cb205",
-        "7abf0912bd07"
+        "6469ce106576"
       ],
       "Story: OK what Margaret asked for from my phone, and see only what really happened / Approve sends a ride or a hire, but only reopens the last button for her on a store's page": [
         "3be74ccdd239",
         "37b902ea0ebc",
-        "16de86d01d45"
+        "0e4d428a8856"
       ],
       "Story: OK what Margaret asked for from my phone, and see only what really happened / The sheet shows her home address only for a hire that is approved and being booked": [
         "eda927245b6f",
         "f7d0f2e301ed",
-        "3550ff34afe5"
+        "c01747eb4823"
       ],
       "Story: OK what Margaret asked for from my phone, and see only what really happened / The Companion starts no vendor request except a ride from an appointment's Getting there": [
         "db415f567425",
         "833add4d85f5",
-        "8f766698b4af"
+        "22f62b86d9f6"
       ],
       "## Story: See Margaret's services and my spending limits on My page": [
         "2a01007bea23"
@@ -4758,12 +4758,12 @@
       "Story: See Margaret's services and my spending limits on My page / Each of her services reads Connected or Not set up from its own records": [
         "e2f350afec15",
         "a22efb7b4cb4",
-        "37cdf2213bc6"
+        "6256e29abec0"
       ],
       "Story: See Margaret's services and my spending limits on My page / Spending limits are one screen over the ride, delivery and services caps": [
         "93d9f6dbb788",
-        "51dc9baaadbe",
-        "e73b45a8df66"
+        "87e69d758d88",
+        "87ea4dae2821"
       ]
     },
     "spec/companion/todayDigest.md": {
@@ -5002,7 +5002,7 @@
     },
     "spec/concierge/medicationsAndRefills.md": {
       "@document": [
-        "3209e9972584"
+        "55e7593423c6"
       ],
       "## Story: Keep the list of medicines and look up labels without identity": [
         "d3c7ff684dc8"
@@ -5011,9 +5011,14 @@
         "3b5cf418f934",
         "e29ef5aeeafe"
       ],
-      "Story: Keep the list of medicines and look up labels without identity / Every scheduled day that passes lowers the supply, a caregiver can correct it, and the refill offer shows at 7 days or less": [
-        "05987ed5f864",
-        "798dc37c58cf",
+      "Story: Keep the list of medicines and look up labels without identity / The household takes a medicine off the list": [
+        "36aab8f591f3",
+        "71eca9e489e1",
+        "fe7ecf1a63f6"
+      ],
+      "Story: Keep the list of medicines and look up labels without identity / Every scheduled day that passes lowers the supply, the household can correct it, and the refill offer shows at 7 days or less": [
+        "0fb6dab68598",
+        "5fd39b07fd7f",
         "fe7ecf1a63f6"
       ],
       "## Story: Refill a medicine with my own tap": [
@@ -5025,7 +5030,7 @@
         "fe7ecf1a63f6"
       ],
       "Story: Refill a medicine with my own tap / A refill is asked for only at 7 days of supply or less": [
-        "a23a7704445d",
+        "12b2b11e381b",
         "1f4cd1d1ee9a",
         "fe7ecf1a63f6"
       ],
@@ -5036,7 +5041,7 @@
       ],
       "Story: Refill a medicine with my own tap / Routine refills picked up and delivered, all three escalations and label lookups are reachable": [
         "e3b0c44298fc",
-        "9acaeeac2d2d",
+        "784da873ece3",
         "fe7ecf1a63f6"
       ]
     },

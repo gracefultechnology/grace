@@ -646,7 +646,7 @@ describe(`Reliable Fulfillment & Signed Provider Callbacks (spec/concierge/fulfi
       const cancelled = try callHandler(restartedHandler, { method: "POST", path: ridesPath, body: { action: "cancelRide", id: "ride-sim" } })
       try expectDeep(cancelled.status, 200, "cancel after server restart must succeed using persisted provider ownership")
 
-      try expectDeep((try callHandler(restartedHandler, { method: "POST", path: "/api/product/enclave/concierge/grocery", account: "acc_f_primary", body: { action: "setUpStore", kind: "Groceries" } })).status, 200)
+      try expectDeep((try callHandler(restartedHandler, { method: "POST", path: "/api/product/enclave/concierge/grocery", account: "acc_f_primary", body: { action: "setUpStore", kind: "Groceries", channel: "InstacartList" } })).status, 200)
       try expectDeep((try callHandler(restartedHandler, { method: "POST", path: "/api/product/enclave/concierge/grocery", body: { action: "buildReviewableCart", id: "g-link-1", kind: "Groceries", channel: "InstacartList", itemCount: 2, totalCents: 2400, totalKnown: true, restricted: false, deliveryNote: "Porch" } })).status, 200)
       const linkRes = try callHandler(restartedHandler, {
         method: "POST",
@@ -967,7 +967,7 @@ describe(`Reliable Fulfillment & Signed Provider Callbacks (spec/concierge/fulfi
           try observeRide("completed", "uber-e2e-done-1", "Arrived")
           try observeRide("in_progress", "uber-e2e-late-pickup", "Arrived")
 
-          try expectDeep((try callHandler(handler, { method: "POST", path: "/api/product/enclave/concierge/grocery", account: "acc_f_primary", body: { action: "setUpStore", kind: "Groceries" } })).status, 200)
+          try expectDeep((try callHandler(handler, { method: "POST", path: "/api/product/enclave/concierge/grocery", account: "acc_f_primary", body: { action: "setUpStore", kind: "Groceries", channel: "InstacartList" } })).status, 200)
           try expectDeep((try callHandler(handler, { method: "POST", path: "/api/product/enclave/concierge/grocery", body: { action: "buildReviewableCart", id: "g-e2e-1", kind: "Groceries", channel: "InstacartList", itemCount: 1, totalCents: 1200, totalKnown: true, restricted: false, deliveryNote: "Front" } })).status, 200)
           const icLink = try callHandler(handler, {
             method: "POST",

@@ -1,5 +1,5 @@
-// spec/app/shell.md, "Story: Reach everyday tasks from Home"; spec/shared/calling.md, "Story: See video calling on Home"; spec/app/music.md, "Story: Listen to the radio"; spec/app/music.md, "Story: See the radio on Home"; spec/app/videos.md, "Story: Watch what my family sent"; spec/app/videos.md, "Story: See videos on Home"; spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"
-import { deliveryGlance, rideGlance, servicesGlance } from "@repo/concierge";
+// spec/app/shell.md, "Story: Reach everyday tasks from Home"; spec/concierge/groceryAndErrands.md, "Story: See delivery on Home"; spec/shared/calling.md, "Story: See video calling on Home"; spec/app/music.md, "Story: Listen to the radio"; spec/app/music.md, "Story: See the radio on Home"; spec/app/videos.md, "Story: Watch what my family sent"; spec/app/videos.md, "Story: See videos on Home"; spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"
+import { deliveryGlance, rideGlance, servicesGlance, stapleDue } from "@repo/concierge";
 import { homePaused, personOf } from "@repo/shared";
 import type { HomeMusicCardProps, HomeServiceCardProps } from "@repo/ui";
 import { deliveryLineIsLive, rideLineIsLive, servicesLineIsLive } from "../gen/app__shell.ts";
@@ -131,7 +131,7 @@ export function buildMusicCard(
     return {
       title: "Music",
       status: "Not set up",
-      detail: glance.tryAgain ? "Can’t reach the radio list" : undefined,
+      detail: glance.tryAgain ? "Can’t load your stations" : undefined,
       playing: false,
       toggleDisabled: true,
       onClick: open.onClick,
@@ -274,14 +274,45 @@ export function buildDeliveryCard(
   const helperName = primaryHelperNameOf(snapshot.circle);
   const glance = deliveryGlance(snapshot.deliveries);
   if (!online && (glance.rank === 0 || deliveryLineIsLive(glance.kind))) return offlineServiceCard("Delivery", deliveryLineIsLive(glance.kind), open);
-  const low = snapshot.medicines.meds.find((med) => med.daysSupplyRemaining <= 7);
-  const status = {
-    DeliveryNotSetUp: "Not set up", NothingOnTheWay: low ? `${low.name} running low` : "Nothing on the way",
-    RestockDue: `${glance.dueCount} to restock`, ReadyToCheckOut: "Ready to check out", CameToday: "Came today",
-    Arriving: "On the way", CaregiverSaidNo: `${helperName} said not now`, WaitingForCaregiver: `Waiting for ${helperName}`,
-    DidItCome: "Did it come?", ProblemWithOrder: "Check your order", FinishYourOrder: "Finish your order",
-  }[glance.kind];
-  return { title: "Delivery", status, rows: [], ...open };
+  const line = (status: string, badge?: string, badgeTone?: HomeServiceCardProps["badgeTone"]): HomeServiceCardProps => ({
+    title: "Delivery",
+    status,
+    ...(badge === undefined ? {} : { badge, badgeTone }),
+    rows: [],
+    ...open,
+  });
+  switch (glance.kind) {
+    case "DeliveryNotSetUp":
+      return { ...line("Not set up"), rows: [{ id: "set-up", label: "Tap to set up groceries." }] };
+    case "FinishYourOrder":
+      return line("Finish your order", "Waiting", "warn");
+    case "ProblemWithOrder":
+      return line("Problem with your order", "Problem", "warn");
+    case "DidItCome":
+      return line("Did your groceries come?", "Answer", "signal");
+    case "WaitingForCaregiver":
+      return line(`Waiting for ${helperName}`, "Waiting", "warn");
+    case "CaregiverSaidNo":
+      return line(`${helperName} said not now`);
+    case "Arriving":
+      return line("Arriving", "Ordered", "ok");
+    case "CameToday":
+      return line("Came today", "Delivered", "ok");
+    case "ReadyToCheckOut":
+      return line("Ready to check out");
+    case "RestockDue":
+      return line(dueLine(snapshot, glance.dueCount));
+    case "NothingOnTheWay":
+      return line("Nothing on the way");
+  }
+}
+
+function dueLine(snapshot: CarePlatformSnapshot, dueCount: number): string {
+  const d = snapshot.deliveries;
+  const names = d.staples.filter((s) => stapleDue(d, s)).map((s) => s.name);
+  if (names.length === 0) return `${dueCount} due`;
+  const shown = names.slice(0, 2).join(", ");
+  return names.length > 2 ? `${shown} and ${names.length - 2} more are due` : `${shown} ${names.length === 1 ? "is" : "are"} due`;
 }
 
 // spec/concierge/homeServices.md, "Story: See Services on Home"
@@ -307,7 +338,8 @@ export function buildServicesCard(
     ServicesNotSetUp: "Not set up", NothingBooked: "Nothing booked", AskingPros: "Calling around",
     DeskLooking: "Getting prices", PricesIn: "Prices are in", VisitBooked: "Visit booked", BookingPro: "Booking…",
     VisitArrived: "They’re here", CancellingVisit: "Cancelling…", WaitingForCaregiverOk: `Waiting for ${helperName}`,
-    CaregiverSaidNoJob: `${helperName} said not now`, NoOneFree: "No one free", NoShowJob: "No one came", HomePaused: "Home paused",
+    CaregiverSaidNoJob: `${helperName} said not now`, NoOneFree: "No one free", NoShowJob: "No one came",
+    NotConnectedYet: "Not connected yet", HomePaused: "Home paused",
   }[glance.kind];
   return { title: "Services", status, rows: [], ...open };
 }

@@ -696,7 +696,7 @@ it.effect(
         householdId: HOUSEHOLD,
         medId: MED,
         name: "Atorvastatin 20 mg",
-        rxCui: "314076",
+        rxCui: "617310",
         daysSupply,
         refillsLeft,
         controlled,
@@ -717,16 +717,16 @@ it.effect(
         const nonSamdBeforeBadLookup = (try nonSamd.state()).emittedCount
         try assertDeep(
           try captureErrorTag(
-            meds.lookupDrugInfo({ householdId: HOUSEHOLD, queryRxCui: "Eleanor Vance 314076", by: sentBy("MedAssistant") }),
+            meds.lookupDrugInfo({ householdId: HOUSEHOLD, queryRxCui: "Eleanor Vance 617310", by: sentBy("MedAssistant") }),
           ),
           "ProviderBoundaryError",
         )
         try assertDeep((try nonSamd.state()).emittedCount, nonSamdBeforeBadLookup)
         try assertDeep((try meds.state()).lastDrugLookupQuery, "")
 
-        const looked = try meds.lookupDrugInfo({ householdId: HOUSEHOLD, queryRxCui: "314076", by: sentBy("MedAssistant") })
-        try assertDeep(looked.step.out, [{ tag: "LookupDrugInfo", rxcui: "314076" }])
-        try assertDeep(looked.label.rxcui, "314076")
+        const looked = try meds.lookupDrugInfo({ householdId: HOUSEHOLD, queryRxCui: "617310", by: sentBy("MedAssistant") })
+        try assertDeep(looked.step.out, [{ tag: "LookupDrugInfo", rxcui: "617310" }])
+        try assertDeep(looked.label.rxcui, "617310")
         try assertDeep(looked.label.labelSummary.includes("Eleanor"), false)
 
         try assertDeep(
@@ -1023,7 +1023,7 @@ it.effect(
         const scrubber = try ZoneTwoScrubberService
         try assertDeep((try grocery.glance()).kind, "DeliveryNotSetUp")
         try assertDeep(try captureErrorTag(grocery.buildReviewableCart(cart("order-1", 15000, "Leave bags inside screened porch"))), "Rejected")
-        try grocery.setUpStore("Groceries", sentBy("PrimaryCaregiver"))
+        try grocery.setUpStore("Groceries", "InstacartList", sentBy("PrimaryCaregiver"))
 
         try assertDeep(
           try captureErrorTag(grocery.buildReviewableCart(cart("order-1", 15000, "For Type 2 diabetes low-glycemic diet, ring bell"))),
@@ -1071,7 +1071,7 @@ it.effect(
         baseConciergeDeps({ failOperation: { submitCart: "Instacart 503 unavailable" } }),
       ) {
         const grocery = try GroceryService
-        try grocery.setUpStore("Groceries", sentBy("PrimaryCaregiver"))
+        try grocery.setUpStore("Groceries", "InstacartList", sentBy("PrimaryCaregiver"))
         try grocery.buildReviewableCart(cart("order-2", 3200, "Leave bags on porch bench"))
         try assertDeep(
           try captureErrorTag(grocery.submitGroceryCart({ id: "order-2", householdId: HOUSEHOLD, by: sentBy("SeniorOwner") })),
@@ -1102,6 +1102,7 @@ it.effect(
       const hydratedPhiInstacart: Deliveries = {
         ...groceryInitial,
         storesSetUp: ["Groceries"],
+        storeChannels: ["InstacartList"],
         orders: [{
           id: "order-3",
           kind: "Groceries",
@@ -1283,7 +1284,7 @@ it.effect(
           "HomeServiceBoundaryBlocked",
         )
         try home.askForHelp({ jobId: "job-1", category: "Plumber", summary: "Kitchen faucet drip repair", by: sentBy("SeniorOwner") })
-        try assertDeep((try home.glance()).kind, "AskingPros")
+        try assertDeep((try home.glance()).kind, "NotConnectedYet")
 
         const dispatchedBeforePlaces = (try scrubber.state()).dispatchedCount
         try assertDeep(try captureErrorTag(home.searchGooglePlaces({ jobId: "job-1", categoryQuery: "plumber near 98101" })), "Rejected")
@@ -1301,6 +1302,7 @@ it.effect(
         const quoteCall = {
           jobId: "job-1",
           proId: pro,
+          businessName: "Riverside Plumbing",
           source: "PlacesSearch" as const,
           householdId: HOUSEHOLD,
           poolDid: "+18005550199",
@@ -1316,7 +1318,7 @@ it.effect(
           [false, "SharedAttestedPoolDid", "StirShakenA"],
         )
 
-        try home.recordVendorQuote({ jobId: "job-1", proId: pro, priceKind: "FixedPrice", priceCents: 18500, priceHiCents: 0, slot: 600, by: sentBy("ConciergeAgent") })
+        try home.recordVendorQuote({ jobId: "job-1", proId: pro, priceKind: "FixedPrice", priceCents: 18500, priceHiCents: 0, slot: 600, evidenceRef: "transcript-1", by: sentBy("ConciergeAgent") })
         try assertDeep((try home.glance()).kind, "PricesIn")
         try assertDeep(try captureErrorTag(home.releaseAddressAndDispatch("job-1", pro, sentBy("ConciergeAgent"))), "Rejected")
         try assertDeep(try captureErrorTag(home.releaseAddressAndDispatch("job-1", pro, sentBy("SeniorOwner"))), "Rejected")
@@ -1329,7 +1331,7 @@ it.effect(
           ["Booking", true, "PersonOnTablet"],
         )
 
-        const bounced = try home.recordBookingResult({ jobId: "job-1", agreed: false, evidenceRef: "", newPriceCents: 18500, newSlot: 2040 })
+        const bounced = try home.recordBookingResult({ jobId: "job-1", agreed: false, evidenceRef: "call-rec-0", newPriceCents: 18500, newSlot: 2040 })
         try assertDeep(
           [jobOf(bounced, "job-1")?.phase, jobOf(bounced, "job-1")?.tappedBy, (try home.state()).asks.find((a) => a.proId === pro)?.slot],
           ["PricesReady", "NoTap", 2040],
@@ -1353,12 +1355,13 @@ it.effect(
       provide Layer.provideMerge(homeServicesLive(), Layer.provideMerge(outboundVoicePoolLive(), baseConciergeDeps())) {
         const home = try HomeServicesService
         try home.setUpServices("412 Maple Grove Lane Apt 3B", sentBy("PrimaryCaregiver"))
-        try home.addTrustedPro("trusted-plumbing-1", sentBy("PrimaryCaregiver"))
+        try home.addTrustedPro("trusted-plumbing-1", "+12065550100", sentBy("PrimaryCaregiver"))
         try home.askForHelp({ jobId: "job-2", category: "Plumber", summary: "Kitchen faucet drip repair", by: sentBy("SeniorOwner") })
         try home.checkTrustedPros("job-2")
         try home.placeVendorQuoteCall({
           jobId: "job-2",
           proId: "trusted-plumbing-1",
+          businessName: "Riverside Plumbing",
           source: "TrustedPro",
           householdId: HOUSEHOLD,
           enclaveHouseholdId: 1,
@@ -1368,7 +1371,7 @@ it.effect(
           destinationRef: "trusted-plumbing-1",
           by: sentBy("ConciergeAgent"),
         })
-        try home.recordVendorQuote({ jobId: "job-2", proId: "trusted-plumbing-1", priceKind: "FixedPrice", priceCents: 14000, priceHiCents: 0, slot: 600, by: sentBy("ConciergeAgent") })
+        try home.recordVendorQuote({ jobId: "job-2", proId: "trusted-plumbing-1", priceKind: "FixedPrice", priceCents: 14000, priceHiCents: 0, slot: 600, evidenceRef: "transcript-1", by: sentBy("ConciergeAgent") })
         try home.releaseAddressAndDispatch("job-2", "trusted-plumbing-1", sentBy("SeniorOwner"))
         try home.recordBookingResult({ jobId: "job-2", agreed: true, evidenceRef: "call-rec-2", newPriceCents: 0, newSlot: 0 })
 
@@ -1944,7 +1947,7 @@ it.effect(
               householdId: HOUSEHOLD,
               medId: "atorvastatin-20",
               name: "Atorvastatin 20 mg",
-              rxCui: "314076",
+              rxCui: "617310",
               daysSupply: 7,
               refillsLeft: 2,
               controlled: false,
@@ -1954,7 +1957,7 @@ it.effect(
             })
 
             try home.setUpServices("412 Maple Grove Lane Apt 3B", sentBy("PrimaryCaregiver"))
-            try home.addTrustedPro("trusted-plumber-1", sentBy("PrimaryCaregiver"))
+            try home.addTrustedPro("trusted-plumber-1", "+12065550100", sentBy("PrimaryCaregiver"))
             try home.askForHelp({ jobId: "job-1", category: "Plumber", summary: "Kitchen faucet drip repair", by: sentBy("SeniorOwner") })
             try home.checkTrustedPros("job-1")
 
@@ -1975,6 +1978,7 @@ it.effect(
                 home.placeVendorQuoteCall({
                   jobId: "job-1",
                   proId: "trusted-plumber-1",
+                  businessName: "Riverside Plumbing",
                   source: "TrustedPro",
                   householdId: "   ",
                   enclaveHouseholdId: 1,
@@ -2065,7 +2069,7 @@ it.effect(
             const firstBillFail = try captureErrorTag(bills.dispatchPayment(HOUSEHOLD, sentBy("SeniorOwner")))
             const retryBillOk = try bills.dispatchPayment(HOUSEHOLD, sentBy("SeniorOwner"))
 
-            try grocery.setUpStore("Groceries", sentBy("PrimaryCaregiver"))
+            try grocery.setUpStore("Groceries", "InstacartList", sentBy("PrimaryCaregiver"))
             try grocery.buildReviewableCart({
               id: "order-1",
               kind: "Groceries",
@@ -2340,7 +2344,7 @@ it.effect(
 )
 
 it.effect(
-  'Concierge services support medication supply correction and delivery refills, ride cancel fees and dual-leg rollback, voice human escalation, grocery and home-services edge transitions, and checked values (spec/concierge/medicationsAndRefills.md, "Story: Refill a medicine with my own tap"; spec/concierge/ridePlanning.md, "Story: Book a ride"; spec/concierge/outboundVoice.md, "Story: Disclose AI identity and transcription consent before conversation"; spec/concierge/groceryAndErrands.md, "Story: Restock the usual"; spec/concierge/homeServices.md, "Story: Find and hire help")',
+  'Concierge services support medication supply correction by the person or a caregiver, delivery refills and taking a medicine off the list, ride cancel fees and dual-leg rollback, voice human escalation, grocery and home-services edge transitions, and checked values (spec/concierge/medicationsAndRefills.md, "Story: Refill a medicine with my own tap"; spec/concierge/medicationsAndRefills.md, "The household takes a medicine off the list"; spec/concierge/ridePlanning.md, "Story: Book a ride"; spec/concierge/outboundVoice.md, "Story: Disclose AI identity and transcription consent before conversation"; spec/concierge/groceryAndErrands.md, "Story: Restock the usual"; spec/concierge/homeServices.md, "Story: Find and hire help")',
   () =>
     effect {
       try assertDeep(
@@ -2370,21 +2374,29 @@ it.effect(
           patientId: "Patient Metformin",
           by: sentBy("PrimaryCaregiver"),
         })
-        const corrected = try meds.correctSupply(HOUSEHOLD, "metformin-500", 4, sentBy("PrimaryCaregiver"))
+        const caregiverCount = try meds.correctSupply(HOUSEHOLD, "metformin-500", 6, sentBy("PrimaryCaregiver"))
+        const corrected = try meds.correctSupply(HOUSEHOLD, "metformin-500", 4, sentBy("SeniorOwner"))
+        const assistantCountRejected = try captureErrorTag(meds.correctSupply(HOUSEHOLD, "metformin-500", 9, sentBy("MedAssistant")))
         const deliveryOffRejected = try captureErrorTag(
           meds.requestPharmacyRefill(HOUSEHOLD, "metformin-500", "Delivery", sentBy("SeniorOwner")),
         )
-        const deliversOn = try meds.setPharmacyDelivers(HOUSEHOLD, true, sentBy("PrimaryCaregiver"))
+        const deliversOn = try meds.setPharmacyDelivers(HOUSEHOLD, true, sentBy("SeniorOwner"))
         const deliveryRequested = try meds.requestPharmacyRefill(HOUSEHOLD, "metformin-500", "Delivery", sentBy("SeniorOwner"))
+        const assistantRemoveRejected = try captureErrorTag(meds.removeMedicine(HOUSEHOLD, "metformin-500", sentBy("MedAssistant")))
+        const removed = try meds.removeMedicine(HOUSEHOLD, "metformin-500", sentBy("SeniorOwner"))
         try assertDeep(
           [
+            caregiverCount.state.meds[0]?.daysSupplyRemaining,
             corrected.state.meds[0]?.daysSupplyRemaining,
+            assistantCountRejected,
             deliveryOffRejected,
             deliversOn.state.pharmacyDelivers,
             deliveryRequested.state.meds[0]?.fulfilment,
             deliveryRequested.state.meds[0]?.refillStatus,
+            assistantRemoveRejected,
+            removed.state.meds.length,
           ],
-          [4, "Rejected", true, "Delivery", "RefillRequested"],
+          [6, 4, "Rejected", "Rejected", true, "Delivery", "RefillRequested", "Rejected", 0],
         )
       }
 
@@ -2478,7 +2490,7 @@ it.effect(
 
       provide Layer.provideMerge(groceryLive(), baseConciergeDeps()) {
         const grocery = try GroceryService
-        try grocery.setUpStore("Groceries", sentBy("PrimaryCaregiver"))
+        try grocery.setUpStore("Groceries", "InstacartList", sentBy("PrimaryCaregiver"))
         try grocery.configureGroceryPolicy({ spendCapCents: 5000, askEveryTime: false, policy: "SkipAndRefund", by: sentBy("PrimaryCaregiver") })
         try grocery.buildReviewableCart({
           id: "g-edge-1",
@@ -2503,7 +2515,7 @@ it.effect(
         try grocery.buildReviewableCart({
           id: "g-edge-2",
           kind: "Groceries",
-          channel: "KrogerCart",
+          channel: "InstacartList",
           itemCount: 1,
           totalCents: 1500,
           totalKnown: true,
@@ -2554,12 +2566,13 @@ it.effect(
       const setupHomeJob = effect (home: HomeServicesService.Shape, jobId: string, category: "Plumber" | "Handyman", summary: string) => {
         try home.setUpServices("742 Evergreen Terrace", sentBy("PrimaryCaregiver"))
         try home.setServiceCap(10_000, false, sentBy("PrimaryCaregiver"))
-        try home.addTrustedPro("pro-alpha", sentBy("PrimaryCaregiver"))
+        try home.addTrustedPro("pro-alpha", "+12065550100", sentBy("PrimaryCaregiver"))
         try home.askForHelp({ jobId, category, summary, by: sentBy("SeniorOwner") })
         try home.checkTrustedPros(jobId)
         try home.placeVendorQuoteCall({
           jobId,
           proId: "pro-alpha",
+          businessName: "Riverside Plumbing",
           source: "TrustedPro",
           householdId: HOUSEHOLD,
           enclaveHouseholdId: 1,
@@ -2597,6 +2610,7 @@ it.effect(
           priceCents: 15_000,
           priceHiCents: 15_000,
           slot: 600,
+          evidenceRef: "transcript-1",
           by: sentBy("ConciergeAgent"),
         })
         try home.requestHireCoSign("hs-2", "pro-alpha", sentBy("SeniorOwner"))

@@ -51,7 +51,7 @@ export function isVerifiedEnclavePayload(payload: EnclavePayload | undefined): p
   return payload !== undefined && VERIFIED_ENCLAVE_PAYLOADS.has(payload)
 }
 export type EnclaveConciergeVertical = "rides" | "grocery" | "medications" | "bill-pay" | "home-services" | "human-desk" | "voice"
-export type EnclaveCompanionArea = "digest" | "calendar" | "services" | "notifications" | "pairing" | "media"
+export type EnclaveCompanionArea = "digest" | "calendar" | "services" | "notifications" | "pairing" | "media" | "stations"
 
 const ENCLAVE_CONCIERGE_VERTICALS: readonly EnclaveConciergeVertical[] = [
   "rides",
@@ -96,6 +96,8 @@ export const APP_ENCLAVE_ENDPOINTS: readonly { readonly method: "GET" | "POST" |
   { method: "POST", path: APP_ENCLAVE_PATHS.companion("calendar") },
   { method: "GET", path: APP_ENCLAVE_PATHS.companion("media") },
   { method: "POST", path: APP_ENCLAVE_PATHS.companion("media") },
+  { method: "GET", path: APP_ENCLAVE_PATHS.companion("stations") },
+  { method: "POST", path: APP_ENCLAVE_PATHS.companion("stations") },
   ...ENCLAVE_CONCIERGE_VERTICALS.flatMap((vertical) => [
     { method: "GET" as const, path: APP_ENCLAVE_PATHS.concierge(vertical) },
     { method: "POST" as const, path: APP_ENCLAVE_PATHS.concierge(vertical) },

@@ -32,6 +32,7 @@ const careActions = [
   action("stopRemoteSharing", {}),
   action("playMusic", { station: Schema.optionalKey(Words), stationId: Schema.optionalKey(Words) }),
   action("pauseMusic", {}),
+  action("removeStation", { station: Words }),
   action("placeCall", { callee: Words }),
   action("callFamily", { who: Words }),
   action("reportHomeHazard", { hazard: Schema.Literals(["GasSmell", "WaterWontStop", "SmokeOrSparks"]) }),
@@ -52,6 +53,7 @@ export type CareAction = (typeof careActions)[number]["Type"]
 
 export const tapOnlyCareActions = [
   "approveRemoteHelp",
+  "removeStation",
   "placeCall",
   "callFamily",
   "reportHomeHazard",

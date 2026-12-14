@@ -639,13 +639,13 @@ pure val meValues = Set("susan", "david", "senior")
 
 ## Story: Send photos, stations and shows to Margaret
 
-> As Susan, I want to send Margaret photos and short clips, choose up to six radio
+> As Susan, I want to send Margaret photos and short clips, suggest up to six radio
 > stations for her Music, and send her shows by a YouTube link, with "Sent"
 > shown only once her tablet has them.
 
 ### A clip is at most three minutes, at most six stations are kept, and "Sent" shows only on the tablet's report
 
-The **Send to** her button, named as this caregiver calls her (**Send to Mom** for Susan), sends photos and clips to her Photos; a clip longer than three minutes is refused. Her Music keeps up to six favourite stations chosen here. Shows arrive by a YouTube link. Each item reads "Sending…" until her tablet reports it in its catalogue, and only then "Sent".
+The **Send to** her button, named as this caregiver calls her (**Send to Mom** for Susan), sends photos and clips to her Photos; a clip longer than three minutes is refused. Her stations are hers: the Companion shows her station list as saved for her household, a caregiver may add a station to it, named with who added it, or remove one (a station sent from here must name who added it, and no later write changes a station already on her list), and her list keeps up to six stations added from the Companion. Shows arrive by a YouTube link. Each item reads "Sending…" until her tablet reports it in its catalogue, and only then "Sent"; a station reads "Sent" once her tablet reports it has her list with that station on it.
 
 ```quint
 pure val maxClipSeconds: int = 180

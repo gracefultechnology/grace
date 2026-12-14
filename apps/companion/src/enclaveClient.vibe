@@ -11,7 +11,7 @@ import {
   type ValidGrants,
 } from "../gen/companion.effect.vibe"
 import { type BillCarePlan, parseState as parseBillPolicy } from "../gen/concierge__billPayGuardrails.effect.vibe"
-import type { DeliveryKind, SubstitutionPolicy } from "../gen/concierge__groceryAndErrands.effect.vibe"
+import type { DeliveryKind, GroceryChannel, SubstitutionPolicy } from "../gen/concierge__groceryAndErrands.effect.vibe"
 import type { Mobility, ReturnMode, RideProvider, RiderPhone, TripPurpose, WhenMode } from "../gen/concierge__ridePlanning.effect.vibe"
 import type { Event as CallingEvent } from "../gen/shared__calling.effect.vibe"
 import {
@@ -32,6 +32,7 @@ import {
   EnclaveErrorBodySchema,
   EnclaveHealthResponseSchema,
   LegacyInviteLookupSchema,
+  SavedStationsDataSchema,
 } from "./enclaveWireSchemas.ts"
 
 export error EnclaveRequestError {
@@ -84,6 +85,20 @@ export interface EnclaveInvitePayload {
   readonly grants: ValidGrants
   readonly memberId?: string
   readonly role?: CaregiverRole
+}
+
+export interface EnclaveSavedStation {
+  readonly id: string
+  readonly name: string
+  readonly genre: string
+  readonly streamUrl: string
+  readonly addedBy: string
+}
+
+export interface EnclaveStationsRecord {
+  readonly revision: number
+  readonly stations: readonly EnclaveSavedStation[]
+  readonly onTablet: readonly string[]
 }
 
 export interface EnclaveMediaReceipt {
@@ -351,7 +366,7 @@ export type EnclaveRideActionPayload =
   | { readonly action: "triggerReadyToGoHome"; readonly id: string; readonly homeId: string }
 
 export type EnclaveGroceryActionPayload =
-  | { readonly action: "setUpStore"; readonly kind: DeliveryKind }
+  | { readonly action: "setUpStore"; readonly kind: DeliveryKind; readonly channel: GroceryChannel }
   | {
       readonly action: "configureGroceryPolicy"
       readonly spendCapCents: number
@@ -365,7 +380,7 @@ export type EnclaveGroceryActionPayload =
 export type EnclaveHomeServiceActionPayload =
   | { readonly action: "setUpServices"; readonly homeAddress: string }
   | { readonly action: "setServiceCap"; readonly serviceCapCents: number; readonly askEveryTime: boolean }
-  | { readonly action: "addTrustedPro"; readonly proId: string }
+  | { readonly action: "addTrustedPro"; readonly proId: string; readonly phone: string }
   | { readonly action: "approveVendorQuote" | "releaseAddressAndDispatch" | "requestHireCoSign"; readonly jobId: string; readonly proId: string }
   | { readonly action: "declineVendorQuote" | "markArrived" | "cancelService"; readonly jobId: string }
   | { readonly action: "completeService"; readonly jobId: string; readonly invoiceRef: string }
@@ -475,6 +490,8 @@ export service EnclaveClient {
   syncNotifications(payload: EnclaveNotificationActionPayload | EnclaveCompanionSyncPayload): EnclaveAck!EnclaveRequestError
   registerPushToken(payload: EnclavePushTokenPayload): void!EnclaveRequestError
   syncMedia(payload: EnclaveMediaActionPayload): EnclaveMediaReceipt!EnclaveRequestError
+  fetchStations(): EnclaveStationsRecord!EnclaveRequestError
+  saveStations(action: string, expectedRevision: number, stations: readonly EnclaveSavedStation[]): EnclaveStationsRecord!EnclaveRequestError
   syncRide(payload: EnclaveRideActionPayload): void!EnclaveRequestError
   syncDelivery(payload: EnclaveGroceryActionPayload): void!EnclaveRequestError
   syncHomeService(payload: EnclaveHomeServiceActionPayload): void!EnclaveRequestError
@@ -534,6 +551,7 @@ const ROUTE_PATHS = {
   documents: "/api/product/enclave/documents",
   notifications: "/api/product/enclave/companion/notifications",
   media: "/api/product/enclave/companion/media",
+  stations: "/api/product/enclave/companion/stations",
   rides: "/api/product/enclave/concierge/rides",
   grocery: "/api/product/enclave/concierge/grocery",
   homeServices: "/api/product/enclave/concierge/home-services",
@@ -567,6 +585,8 @@ export const COMPANION_ENCLAVE_ENDPOINTS = [
   { method: "GET", path: ROUTE_PATHS.notifications },
   { method: "POST", path: ROUTE_PATHS.notifications },
   { method: "POST", path: ROUTE_PATHS.media },
+  { method: "GET", path: ROUTE_PATHS.stations },
+  { method: "POST", path: ROUTE_PATHS.stations },
   { method: "POST", path: ROUTE_PATHS.rides },
   { method: "POST", path: ROUTE_PATHS.grocery },
   { method: "POST", path: ROUTE_PATHS.homeServices },
@@ -579,6 +599,15 @@ export const COMPANION_ENCLAVE_ENDPOINTS = [
   { method: "POST", path: ROUTE_PATHS.humanDesk },
   { method: "GET", path: ROUTE_PATHS.b2bQuestionnaire },
 ] as const
+
+effect function readStationsRecord(endpoint: string, status: number, raw: unknown): EnclaveStationsRecord!EnclaveRequestError {
+  const envelope = Schema.decodeUnknownOption(CompanionSyncResponseSchema)(raw)
+  const data = Option.isSome(envelope) ? Schema.decodeUnknownOption(SavedStationsDataSchema)(envelope.value.data) : Option.none()
+  if (Option.isNone(envelope) || Option.isNone(data)) {
+    throw new EnclaveRequestError({ endpoint, status, reason: "Unexpected stations payload" })
+  }
+  return { revision: envelope.value.revision, stations: data.value.stations ?? [], onTablet: data.value.onTablet ?? [] }
+}
 
 function refusingShape(reason: string): EnclaveClient.Shape {
   const reject = (endpoint: string) =>
@@ -606,6 +635,8 @@ function refusingShape(reason: string): EnclaveClient.Shape {
     syncNotifications: () => reject(ROUTE_PATHS.notifications),
     registerPushToken: () => reject(ROUTE_PATHS.pushToken),
     syncMedia: () => reject(ROUTE_PATHS.media),
+    fetchStations: () => reject(ROUTE_PATHS.stations),
+    saveStations: () => reject(ROUTE_PATHS.stations),
     syncRide: () => reject(ROUTE_PATHS.rides),
     syncDelivery: () => reject(ROUTE_PATHS.grocery),
     syncHomeService: () => reject(ROUTE_PATHS.homeServices),
@@ -1235,6 +1266,17 @@ function makeEnclaveServicesAndOperatorMethods(origin: string, transport: Enclav
           }
           const direct = Schema.decodeUnknownOption(EnclaveMediaReceiptBody)(raw)
           return Option.isSome(direct) ? direct.value : { id: fallbackId, tabletReported: false }
+        },
+        effect fetchStations() {
+          const endpoint = ROUTE_PATHS.stations
+          const response = try execute(endpoint, HttpClientRequest.get(`${origin}${endpoint}`))
+          return try readStationsRecord(endpoint, response.status, try readJson(endpoint, response, "stations"))
+        },
+        effect saveStations(action: string, expectedRevision: number, stations: readonly EnclaveSavedStation[]) {
+          const endpoint = ROUTE_PATHS.stations
+          const onTablet: readonly string[] = []
+          const response = try postJson(endpoint, { action, expectedRevision, data: { stations, onTablet } })
+          return try readStationsRecord(endpoint, response.status, try readJson(endpoint, response, "stations"))
         },
         effect syncRide(payload: EnclaveRideActionPayload) {
           try postJson(ROUTE_PATHS.rides, payload)

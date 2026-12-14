@@ -1,6 +1,6 @@
 # Medicines, supply and pharmacy refills
 
-Grace keeps the household's list of medicines, each keyed by its id, with how many days of supply are left, the refills the prescription has, whether it is a controlled substance and the copay the pharmacy usually charges. Reminders reads this list for its medicine reminders, and every scheduled day of doses that passes lowers the supply, whether or not the reminder was marked "I did it", so running out is never hidden by a missed tap; Susan, her caregiver, can correct the count. There is one refill for each medicine, picked up at the pharmacy or delivered by it. When a medicine is down to 7 days or less, its reminder and the Delivery Medicine tile both show "6 days left · Refill", and both open that one refill; the person's own tap on "Ask the pharmacy", or a caregiver's in the Companion, asks the pharmacy, never Grace. A prescription with no refills left, a controlled substance (which also needs in-person pickup with ID) and a copay far above the usual go to a person from Grace's team or to Susan instead. A refill is ready only when the pharmacy confirms it ("Refill asked · Main St Pharmacy", then "Ready to pick up" or "Arriving Thursday"), and both picking it up and its delivery add supply. Grace stays outside FDA Software as a Medical Device boundaries: she never changes a dose or makes a diagnosis, and drug-label lookups in RxNorm and openFDA never carry the person's identity. Medicine names never appear in a push notification.
+Grace keeps the household's list of medicines, each keyed by its id, with how many days of supply are left, the refills the prescription has, whether it is a controlled substance and the copay the pharmacy usually charges. Reminders reads this list for its medicine reminders, and every scheduled day of doses that passes lowers the supply, whether or not the reminder was marked "I did it", so running out is never hidden by a missed tap; Margaret, or Susan her caregiver, can correct the count, and either can take a medicine off the list. There is one refill for each medicine, picked up at the pharmacy or delivered by it. When a medicine is down to 7 days or less, its reminder and the Delivery Medicine tile both show "6 days left · Refill", and both open that one refill; the person's own tap on "Ask the pharmacy", or a caregiver's in the Companion, asks the pharmacy, never Grace. Where Grace has no way to reach the pharmacy, the offer says "Call your pharmacy to refill" with the pharmacy's name and phone when they are saved, and nothing is asked or recorded as asked. A prescription with no refills left, a controlled substance (which also needs in-person pickup with ID) and a copay far above the usual go to a person from Grace's team or to Susan instead. A refill is ready only when the pharmacy confirms it ("Refill asked · Main St Pharmacy", then "Ready to pick up" or "Arriving Thursday"), and both picking it up and its delivery add supply. Grace stays outside FDA Software as a Medical Device boundaries: she never changes a dose or makes a diagnosis, and drug-label lookups in RxNorm and openFDA never carry the person's identity. Medicine names never appear in a push notification.
 
 ## Story: Keep the list of medicines and look up labels without identity
 
@@ -151,9 +151,24 @@ pure def lawNonSamdForbidsDosageChangeAndDiagnosis(act: ClinicalAction): bool =
   (act == ModifyDosage or act == ClinicalDiagnosis) implies not(allowedNonSamdAction(act))
 ```
 
-### Every scheduled day that passes lowers the supply, a caregiver can correct it, and the refill offer shows at 7 days or less
+### The household takes a medicine off the list
 
-Reminders lowers a medicine's supply by each scheduled day of doses that passed, marked done or not, never below zero. A caregiver can set the supply she counted ("Pills left"), and can say whether the pharmacy delivers. A medicine with 7 days of supply or less and no refill under way shows the refill offer on its reminder and on the Delivery Medicine tile. Changed by the plan of 2026-12-03 (K16): before it, only doses marked done lowered the supply, so a dose taken but not marked left the count too high.
+The person or a caregiver can take a medicine she no longer takes off the list, whatever its refill is doing; a label lookup for it is forgotten with it. Added by the owner's decision of 2026-12-07: before it, nothing could remove a medicine.
+
+```quint
+pure def canRemoveMedicine(m: Medicines, medId: str, by: MedActor): bool =
+  isMedHousehold(by) and hasMedicine(m, medId)
+
+pure def removeMedicine(m: Medicines, medId: str, by: MedActor): Medicines =
+  { ...m,
+    meds: m.meds.select(x => x.medId != medId),
+    lastDrugLookupQuery:
+      if (m.meds.some(x => x.medId != medId and x.rxCui == m.lastDrugLookupQuery)) m.lastDrugLookupQuery else "" }
+```
+
+### Every scheduled day that passes lowers the supply, the household can correct it, and the refill offer shows at 7 days or less
+
+Reminders lowers a medicine's supply by each scheduled day of doses that passed, marked done or not, never below zero. The person or a caregiver can set the supply she counted ("Pills left"), and can say whether the pharmacy delivers. A medicine with 7 days of supply or less and no refill under way shows the refill offer on its reminder and on the Delivery Medicine tile. Changed by the plan of 2026-12-03 (K16): before it, only doses marked done lowered the supply, so a dose taken but not marked left the count too high. Changed by the owner's decision of 2026-12-07: before it, only a caregiver could correct the count or say whether the pharmacy delivers, so Margaret could not keep her own list right without the Companion.
 
 ```quint
 pure def canAdvanceDaysSupply(m: Medicines, medId: str, daysElapsed: int, by: MedActor): bool =
@@ -166,13 +181,13 @@ pure def advanceDaysSupply(m: Medicines, medId: str, daysElapsed: int, by: MedAc
       else x) }
 
 pure def canCorrectSupply(m: Medicines, medId: str, daysSupply: int, by: MedActor): bool =
-  isMedCaregiver(by) and daysSupply >= 0 and m.meds.some(x => x.medId == medId)
+  isMedHousehold(by) and daysSupply >= 0 and m.meds.some(x => x.medId == medId)
 
 pure def correctSupply(m: Medicines, medId: str, daysSupply: int, by: MedActor): Medicines =
   { ...m, meds: m.meds.listMap(x => if (x.medId == medId and daysSupply >= 0) { ...x, daysSupplyRemaining: daysSupply } else x) }
 
 pure def canSetPharmacyDelivers(m: Medicines, delivers: bool, by: MedActor): bool =
-  isMedCaregiver(by)
+  isMedHousehold(by)
 
 pure def setPharmacyDelivers(m: Medicines, delivers: bool, by: MedActor): Medicines =
   { ...m, pharmacyDelivers: delivers }
@@ -227,7 +242,7 @@ pure def alwaysOnlyATapRequestsARefill(m: Medicines): bool =
 
 ### A refill is asked for only at 7 days of supply or less
 
-A medicine's refill starts only when its supply is at 7 days or less. A caregiver's later count of the pills left may raise the supply while the refill is under way; that does not undo the refill. Changed by the plan of 2026-12-03 (K16): before it, the rule "Refills go to a person on zero refills…" also said a requested refill always has 7 days or less left, which a caregiver's correction of the count could make false.
+A medicine's refill starts only when its supply is at 7 days or less. A later count of the pills left may raise the supply while the refill is under way; that does not undo the refill. Changed by the plan of 2026-12-03 (K16): before it, the rule "Refills go to a person on zero refills…" also said a requested refill always has 7 days or less left, which a correction of the count could make false.
 
 ```quint
 pure def askedAtSevenDaysOrLess(before: Medicines, after: Medicines): bool =
@@ -297,8 +312,8 @@ pure def alwaysAutoRefillRespectsSevenDayWindowAndSafety(m: Medicines): bool =
 ```quint
 pure val medIdValues = Set("atorvastatin-20", "")
 pure val nameValues = Set("Atorvastatin 20 mg")
-pure val rxCuiValues = Set("314076")
-pure val queryRxCuiValues = Set("", "314076")
+pure val rxCuiValues = Set("617310")
+pure val queryRxCuiValues = Set("", "617310")
 pure val daysSupplyValues = Set(7, 14)
 pure val daysElapsedValues = Set(7)
 pure val refillsLeftValues = Set(0, 2)
@@ -329,7 +344,7 @@ pure def sometimesSupplyCorrectedByACaregiver(m: Medicines): bool =
   m.meds.some(x => x.daysSupplyRemaining == 0)
 
 pure val eval_witness_sometimesRoutineRefillCompleted = (
-  ("addMedicine", "atorvastatin-20", "Atorvastatin 20 mg", "314076", 14, 2, false, 1500, "Margaret Ellis DOB 1944-03-11", PrimaryCaregiver),
+  ("addMedicine", "atorvastatin-20", "Atorvastatin 20 mg", "617310", 14, 2, false, 1500, "Margaret Ellis DOB 1944-03-11", PrimaryCaregiver),
   ("advanceDaysSupply", "atorvastatin-20", 7, MedAssistant),
   ("requestPharmacyRefill", "atorvastatin-20", Pickup, SeniorOwner),
   ("reportPharmacyResponse", "atorvastatin-20", 1500, "rx-ready-7712", PharmacyObserver),
@@ -337,7 +352,7 @@ pure val eval_witness_sometimesRoutineRefillCompleted = (
 )
 
 pure val eval_witness_sometimesDeliveredRefillAddedSupply = (
-  ("addMedicine", "atorvastatin-20", "Atorvastatin 20 mg", "314076", 7, 2, false, 1500, "Margaret Ellis DOB 1944-03-11", PrimaryCaregiver),
+  ("addMedicine", "atorvastatin-20", "Atorvastatin 20 mg", "617310", 7, 2, false, 1500, "Margaret Ellis DOB 1944-03-11", PrimaryCaregiver),
   ("setPharmacyDelivers", true, PrimaryCaregiver),
   ("requestPharmacyRefill", "atorvastatin-20", Delivery, SeniorOwner),
   ("reportPharmacyResponse", "atorvastatin-20", 1500, "rx-ready-7712", PharmacyObserver),
@@ -345,29 +360,35 @@ pure val eval_witness_sometimesDeliveredRefillAddedSupply = (
 )
 
 pure val eval_witness_sometimesCopaySpikeEscalated = (
-  ("addMedicine", "atorvastatin-20", "Atorvastatin 20 mg", "314076", 7, 2, false, 1500, "Margaret Ellis DOB 1944-03-11", PrimaryCaregiver),
+  ("addMedicine", "atorvastatin-20", "Atorvastatin 20 mg", "617310", 7, 2, false, 1500, "Margaret Ellis DOB 1944-03-11", PrimaryCaregiver),
   ("requestPharmacyRefill", "atorvastatin-20", Pickup, SeniorOwner),
   ("reportPharmacyResponse", "atorvastatin-20", 9500, "", PharmacyObserver)
 )
 
 pure val eval_witness_canResolveEscalatedRefill = (
-  ("addMedicine", "atorvastatin-20", "Atorvastatin 20 mg", "314076", 7, 0, false, 1500, "Margaret Ellis DOB 1944-03-11", PrimaryCaregiver),
+  ("addMedicine", "atorvastatin-20", "Atorvastatin 20 mg", "617310", 7, 0, false, 1500, "Margaret Ellis DOB 1944-03-11", PrimaryCaregiver),
   ("requestPharmacyRefill", "atorvastatin-20", Pickup, PrimaryCaregiver),
   ("resolveEscalatedRefill", "atorvastatin-20", "rx-ready-7712", ConciergeHuman)
 )
 
 pure val eval_witness_sometimesControlledSubstanceEscalated = (
-  ("addMedicine", "atorvastatin-20", "Atorvastatin 20 mg", "314076", 7, 2, true, 1500, "Margaret Ellis DOB 1944-03-11", PrimaryCaregiver),
+  ("addMedicine", "atorvastatin-20", "Atorvastatin 20 mg", "617310", 7, 2, true, 1500, "Margaret Ellis DOB 1944-03-11", PrimaryCaregiver),
   ("requestPharmacyRefill", "atorvastatin-20", Pickup, SeniorOwner)
 )
 
 pure val eval_witness_sometimesDrugInfoLookedUp = (
-  ("addMedicine", "atorvastatin-20", "Atorvastatin 20 mg", "314076", 7, 2, false, 1500, "Margaret Ellis DOB 1944-03-11", PrimaryCaregiver),
-  ("lookupDrugInfo", "314076", SeniorOwner)
+  ("addMedicine", "atorvastatin-20", "Atorvastatin 20 mg", "617310", 7, 2, false, 1500, "Margaret Ellis DOB 1944-03-11", PrimaryCaregiver),
+  ("lookupDrugInfo", "617310", SeniorOwner)
+)
+
+pure val eval_witness_canRemoveMedicine = (
+  ("addMedicine", "atorvastatin-20", "Atorvastatin 20 mg", "617310", 7, 2, false, 1500, "Margaret Ellis DOB 1944-03-11", SeniorOwner),
+  ("lookupDrugInfo", "617310", SeniorOwner),
+  ("removeMedicine", "atorvastatin-20", SeniorOwner)
 )
 
 pure val eval_witness_sometimesSupplyCorrectedByACaregiver = (
-  ("addMedicine", "atorvastatin-20", "Atorvastatin 20 mg", "314076", 7, 2, false, 1500, "Margaret Ellis DOB 1944-03-11", PrimaryCaregiver),
+  ("addMedicine", "atorvastatin-20", "Atorvastatin 20 mg", "617310", 7, 2, false, 1500, "Margaret Ellis DOB 1944-03-11", PrimaryCaregiver),
   ("correctSupply", "atorvastatin-20", 0, PrimaryCaregiver)
 )
 ```

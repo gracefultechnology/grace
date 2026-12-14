@@ -58,6 +58,8 @@ export interface RadioStationItem {
   readonly id: string;
   readonly name: string;
   readonly streamUrl: string;
+  readonly genre: string;
+  readonly addedBy: string;
   readonly tabletReported: boolean;
 }
 
@@ -419,6 +421,11 @@ export function newId(): string {
 /** @throws {never} */
 export function formatCents(cents: number): string {
   return `$${(cents / 100).toFixed(2)}`;
+}
+
+/** @throws {never} */
+export function formatOrderTotal(order: { readonly totalCents: number }): string {
+  return order.totalCents > 0 ? formatCents(order.totalCents) : "priced at the store";
 }
 
 /** @throws {never} */

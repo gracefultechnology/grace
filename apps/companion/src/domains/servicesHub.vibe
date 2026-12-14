@@ -24,6 +24,7 @@ import {
   canSetStaple,
   canSetUpStore,
   type DeliveryKind,
+  type GroceryChannel,
   type Machine as DeliveriesMachine,
   type SubstitutionPolicy,
 } from "../../gen/concierge__groceryAndErrands.effect.vibe"
@@ -65,6 +66,7 @@ import {
   type CompanionUiMetaState,
 } from "../companionTypes.ts"
 import type { EnclaveClient } from "../enclaveClient.vibe"
+import { usPhoneNumberFrom } from "@repo/shared"
 import { invokeNativeCall } from "../kinds/nativeBridge.vibe"
 import type { CompanionNativeBridge } from "../nativePlugins.ts"
 import type { ReactiveStore } from "./reactiveStore.ts"
@@ -356,7 +358,7 @@ function makeCoSignActions(
     },
     effect completeServiceVisit(jobId: string, invoiceRef?: string) {
       const by = try actorFor(sessionSvc, "services", EDITOR_ROLES)
-      const resolvedInvoice = invoiceRef === undefined ? `inv-${jobId}` : invoiceRef
+      const resolvedInvoice = invoiceRef?.trim() ?? ""
       try ensureAllowed(canCompleteService(try services.get(), jobId, resolvedInvoice, by), "Mark that they arrived first.")
       try enclave.syncHomeService({ action: "completeService", jobId, invoiceRef: resolvedInvoice })
       try services.send({ type: "completeService", jobId, invoiceRef: resolvedInvoice }, by)
@@ -424,11 +426,11 @@ function makeServiceSetupActions(
         by,
       )
     },
-    effect setupDeliveryStore(kind: DeliveryKind) {
+    effect setupDeliveryStore(kind: DeliveryKind, channel: GroceryChannel) {
       const by = try actorFor(sessionSvc, "services", EDITOR_ROLES)
-      try ensureAllowed(canSetUpStore(try deliveries.get(), kind, by), "That store is already connected.")
-      try enclave.syncDelivery({ action: "setUpStore", kind })
-      try deliveries.send({ type: "setUpStore", kind }, by)
+      try ensureAllowed(canSetUpStore(try deliveries.get(), kind, channel, by), "That store is already connected.")
+      try enclave.syncDelivery({ action: "setUpStore", kind, channel })
+      try deliveries.send({ type: "setUpStore", kind, channel }, by)
     },
     effect addGroceryStaple(stapleName: string, everyDays: number) {
       const by = try actorFor(sessionSvc, "services", EDITOR_ROLES)
@@ -470,12 +472,14 @@ function makeServiceSetupActions(
         aboutHerStore.update((prev) => ({ ...prev, homeAddress: trimmed }))
       })
     },
-    effect addTrustedPro(proId: string) {
+    effect addTrustedPro(proId: string, phoneInput: string) {
       const by = try actorFor(sessionSvc, "services", EDITOR_ROLES)
       const trimmed = proId.trim()
-      try ensureAllowed(canAddTrustedPro(try services.get(), trimmed, by), "That pro is already on your trusted list.")
-      try enclave.syncHomeService({ action: "addTrustedPro", proId: trimmed })
-      try services.send({ type: "addTrustedPro", proId: trimmed }, by)
+      const phone = usPhoneNumberFrom(phoneInput) ?? ""
+      try ensureAllowed(phone !== "", "Enter the business's US phone number.")
+      try ensureAllowed(canAddTrustedPro(try services.get(), trimmed, phone, by), "That pro is already on your trusted list.")
+      try enclave.syncHomeService({ action: "addTrustedPro", proId: trimmed, phone })
+      try services.send({ type: "addTrustedPro", proId: trimmed, phone }, by)
     },
     effect updateAboutHer(patch: Partial<CompanionAboutHerState>) {
       try actorFor(sessionSvc, "services", EDITOR_ROLES)

@@ -32,6 +32,7 @@ export const EnclaveEnvSchema = Schema.Struct({
   TELNYX_CONNECTION_ID: Schema.optionalKey(Schema.String),
   TELNYX_POOL_DID: Schema.optionalKey(Schema.String),
   TELNYX_VOICE: Schema.optionalKey(Schema.String),
+  TELNYX_FROM_NUMBER: Schema.optionalKey(Schema.String),
   LIVEKIT_BAA_URL: Schema.optionalKey(Schema.String),
   LIVEKIT_API_KEY: Schema.optionalKey(Schema.String),
   LIVEKIT_API_SECRET: Schema.optionalKey(Schema.String),
@@ -540,7 +541,7 @@ const SubstitutionPolicySchema = Schema.Literals(["PickSimilar", "AskCaregiver",
 const ArrivalAnswerSchema = Schema.Literals(["AllCame", "NoneCame", "SomeMissing"])
 
 export const ConciergeGroceryBodySchema = Schema.Union([
-  Schema.Struct({ action: Schema.Literal("setUpStore"), kind: DeliveryKindSchema }),
+  Schema.Struct({ action: Schema.Literal("setUpStore"), kind: DeliveryKindSchema, channel: GroceryChannelSchema }),
   Schema.Struct({
     action: Schema.Literal("configureGroceryPolicy"),
     spendCapCents: NonNegativeInt,
@@ -548,6 +549,7 @@ export const ConciergeGroceryBodySchema = Schema.Union([
     policy: SubstitutionPolicySchema,
   }),
   Schema.Struct({ action: Schema.Literal("setStaple"), stapleName: NonBlankText, everyDays: PositiveInt }),
+  Schema.Struct({ action: Schema.Literal("removeStaple"), stapleName: NonBlankText }),
   Schema.Struct({
     action: Schema.Literal("buildReviewableCart"),
     id: NonBlankText,
@@ -622,7 +624,11 @@ export const ConciergeMedicationsBodySchema = Schema.Union([
     responseText: Schema.optionalKey(Schema.String),
   }),
   Schema.Struct({ action: Schema.Literal("lookupDrugInfo"), queryRxCui: NonBlankText }),
+  Schema.Struct({ action: Schema.Literal("searchDrugs"), term: NonBlankText.check(Schema.isMaxLength(80)) }),
   Schema.Struct({ action: Schema.Literal("advanceDaysSupply"), medId: NonBlankText, daysElapsed: PositiveInt }),
+  Schema.Struct({ action: Schema.Literal("correctSupply"), medId: NonBlankText, daysSupply: NonNegativeInt }),
+  Schema.Struct({ action: Schema.Literal("setPharmacyDelivers"), delivers: Schema.Boolean }),
+  Schema.Struct({ action: Schema.Literal("removeMedicine"), medId: NonBlankText }),
   Schema.Struct({
     action: Schema.Literal("requestPharmacyRefill"),
     medId: NonBlankText,
@@ -679,21 +685,18 @@ export const ConciergeBillPayBodySchema = Schema.Union([
 
 const HomeServiceCategorySchema = Schema.Literals(["Plumber", "Cleaner", "Handyman", "YardWork", "Electrician", "Errands"])
 const PriceKindSchema = Schema.Literals(["FixedPrice", "PriceRange", "VisitFee"])
+const UsPhoneNumber = Schema.String.check(Schema.isPattern(/^\+1[2-9]\d{2}[2-9]\d{6}$/))
 
 export const ConciergeHomeServicesBodySchema = Schema.Union([
   Schema.Struct({ action: Schema.Literal("setUpServices"), homeAddress: NonBlankText }),
   Schema.Struct({ action: Schema.Literal("setServiceCap"), serviceCapCents: NonNegativeInt, askEveryTime: Schema.Boolean }),
-  Schema.Struct({ action: Schema.Literal("addTrustedPro"), proId: NonBlankText }),
+  Schema.Struct({ action: Schema.Literal("addTrustedPro"), proId: NonBlankText, phone: UsPhoneNumber }),
   Schema.Struct({ action: Schema.Literal("askForHelp"), jobId: NonBlankText, category: HomeServiceCategorySchema, summary: NonBlankText }),
   Schema.Struct({
     action: Schema.Literal("requestQuotes"),
     jobId: NonBlankText,
     category: HomeServiceCategorySchema,
     summary: NonBlankText,
-    proId: Schema.optionalKey(NonBlankText),
-    priceKind: Schema.optionalKey(PriceKindSchema),
-    priceCents: Schema.optionalKey(NonNegativeInt),
-    slot: Schema.optionalKey(PositiveInt),
   }),
   Schema.Struct({ action: Schema.Literal("checkTrustedPros"), jobId: NonBlankText }),
   Schema.Struct({ action: Schema.Literal("searchGooglePlaces"), jobId: NonBlankText, categoryQuery: NonBlankText }),
@@ -702,9 +705,10 @@ export const ConciergeHomeServicesBodySchema = Schema.Union([
     action: Schema.Literal("placeVendorQuoteCall"),
     jobId: NonBlankText,
     proId: NonBlankText,
+    businessName: NonBlankText,
     source: Schema.Literals(["TrustedPro", "PlacesSearch", "DeskFound"]),
-    poolDid: NonBlankText,
-    destinationRef: NonBlankText,
+    poolDid: UsPhoneNumber,
+    destinationRef: UsPhoneNumber,
   }),
   Schema.Struct({
     action: Schema.Literal("recordVendorQuote"),
@@ -714,6 +718,7 @@ export const ConciergeHomeServicesBodySchema = Schema.Union([
     priceCents: NonNegativeInt,
     priceHiCents: NonNegativeInt,
     slot: PositiveInt,
+    evidenceRef: NonBlankText,
   }),
   Schema.Struct({ action: Schema.Literal("recordNoQuote"), jobId: NonBlankText, proId: NonBlankText, saidNo: Schema.Boolean }),
   Schema.Struct({ action: Schema.Literal("markNoneFound"), jobId: NonBlankText }),
@@ -753,13 +758,26 @@ export const ConciergeHumanDeskBodySchema = Schema.Union([
   Schema.Struct({ action: Schema.Literal("resetClosedSession") }),
 ])
 
-export const CompanionSyncAreaSchema = Schema.Literals(["digest", "calendar", "services", "notifications", "pairing", "media"])
+export const CompanionSyncAreaSchema = Schema.Literals(["digest", "calendar", "services", "notifications", "pairing", "media", "stations"])
 export type CompanionSyncArea = typeof CompanionSyncAreaSchema.Type
 
 export const CompanionSyncBodySchema = Schema.Struct({
   action: Schema.optionalKey(NonBlankText),
   expectedRevision: Schema.optionalKey(NonNegativeInt),
   data: Schema.Record(Schema.String, Schema.Unknown),
+})
+
+const StationStreamUrl = Schema.String.check(Schema.isPattern(/^https:\/\/[^\s/?#]+(?:[/?#]\S*)?$/))
+
+export const CompanionStationsDataSchema = Schema.Struct({
+  stations: Schema.Array(Schema.Struct({
+    id: NonBlankText,
+    name: NonBlankText,
+    genre: Schema.String,
+    streamUrl: StationStreamUrl,
+    addedBy: Schema.String,
+  })).check(Schema.isMinLength(1)),
+  onTablet: Schema.optionalKey(Schema.Array(NonBlankText)),
 })
 
 export const CompanionPairingBodySchema = Schema.Union([
@@ -1025,6 +1043,7 @@ export const decodeConciergeHumanDeskBody = Schema.decodeUnknownOption(Concierge
 export const decodeConciergeOperationsBody = Schema.decodeUnknownOption(ConciergeOperationsBodySchema)
 export const decodeProviderEventBody = Schema.decodeUnknownOption(ProviderEventBodySchema)
 export const decodeCompanionSyncBody = Schema.decodeUnknownOption(CompanionSyncBodySchema)
+export const decodeCompanionStationsData = Schema.decodeUnknownOption(CompanionStationsDataSchema)
 export const decodeCompanionPairingBody = Schema.decodeUnknownOption(CompanionPairingBodySchema)
 export const decodeCompanionPushTokenBody = Schema.decodeUnknownOption(CompanionPushTokenBodySchema)
 export const decodeRemindersBody = Schema.decodeUnknownOption(RemindersBodySchema)

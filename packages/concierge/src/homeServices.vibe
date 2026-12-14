@@ -29,11 +29,15 @@ import {
   canSelectGooglePlacesVendor,
   decodeEvent,
   decodeState as decodeHomeServicesState,
+  approvedAhead,
   initial as homeServicesInitial,
   isHomeCaregiver,
+  hireNeedsCoSign,
   isHomeHousehold,
   machine,
+  phoneOf,
   servicesGlance,
+  stillAsking,
 } from "../gen/concierge__homeServices.effect.vibe"
 
 type HomeServiceReceipt = Receipt<"concierge__homeServices", "home-service-dispatch" | "home-service-cancel", HomeServiceEvent["type"]>
@@ -54,7 +58,7 @@ import {
   type ProviderBoundaryError,
 } from "./providers.vibe"
 
-export { HomeServicesRejected, decodeHomeServicesState, homeServicesInitial, isHomeCaregiver, isHomeHousehold, servicesGlance }
+export { HomeServicesRejected, approvedAhead, decodeHomeServicesState, homeServicesInitial, hireNeedsCoSign, isHomeCaregiver, isHomeHousehold, phoneOf, servicesGlance, stillAsking }
 export type {
   Category,
   HomeActor,
@@ -95,6 +99,7 @@ export type SearchedGooglePlacesResult = {
 export type PlaceVendorQuoteCallRequest = {
   readonly jobId: string
   readonly proId: string
+  readonly businessName: string
   readonly source: ProSource
   readonly householdId: string
   readonly enclaveHouseholdId?: number
@@ -117,6 +122,7 @@ export type RecordVendorQuoteRequest = {
   readonly priceCents: number
   readonly priceHiCents: number
   readonly slot: number
+  readonly evidenceRef: string
   readonly by: Sender<HomeActor>
 }
 
@@ -140,7 +146,7 @@ export service HomeServicesService {
   glance(): ServicesGlance!!
   setUpServices(homeAddress: string, by: Sender<HomeActor>): Services!HomeServicesRejected
   setServiceCap(serviceCapCents: number, askEveryTime: boolean, by: Sender<HomeActor>): Services!HomeServicesRejected
-  addTrustedPro(proId: string, by: Sender<HomeActor>): Services!HomeServicesRejected
+  addTrustedPro(proId: string, phone: string, by: Sender<HomeActor>): Services!HomeServicesRejected
   askForHelp(req: AskForHelpRequest): Services!(HomeServicesRejected | HomeServiceBoundaryBlocked)
   checkTrustedPros(jobId: string): Services!HomeServicesRejected
   searchGooglePlaces(req: SearchGooglePlacesVendorRequest): SearchedGooglePlacesResult!SearchGooglePlacesError
@@ -197,7 +203,7 @@ export const homeServicesFromMachine = Layer.effect(
       effect glance() {
         return servicesGlance(try homeMachine.get())
       },
-      // spec/concierge/homeServices.md, "Story: Susan sets up Services"
+      // spec/concierge/homeServices.md, "Story: Margaret sets up Services"
       effect setUpServices(homeAddress: string, by: Sender<HomeActor>) {
         const next = try send(
           { type: "setUpServices", homeAddress: Schema.decodeUnknownSync(Schemas.SecretHomeAddress)(homeAddress) },
@@ -209,8 +215,8 @@ export const homeServicesFromMachine = Layer.effect(
       effect setServiceCap(serviceCapCents: number, askEveryTime: boolean, by: Sender<HomeActor>) {
         return try send({ type: "setServiceCap", serviceCapCents, askEveryTime }, by)
       },
-      effect addTrustedPro(proId: string, by: Sender<HomeActor>) {
-        return try send({ type: "addTrustedPro", proId: proId.trim() }, by)
+      effect addTrustedPro(proId: string, phone: string, by: Sender<HomeActor>) {
+        return try send({ type: "addTrustedPro", proId: proId.trim(), phone: phone.trim() }, by)
       },
       effect askForHelp(req: AskForHelpRequest) {
         return try gate.withPermits(1)(
@@ -273,9 +279,9 @@ export const homeServicesFromMachine = Layer.effect(
         return try gate.withPermits(1)(
           effect {
             const current = try homeMachine.get()
-            const event = { type: "placeVendorQuoteCall" as const, jobId: req.jobId, proId: req.proId.trim(), source: req.source }
+            const event = { type: "placeVendorQuoteCall" as const, jobId: req.jobId, proId: req.proId.trim(), businessName: req.businessName.trim(), source: req.source }
             const job = jobOf(current, req.jobId)
-            if (job === undefined || !canPlaceVendorQuoteCall(current, req.jobId, event.proId, req.source, req.by)) {
+            if (job === undefined || !canPlaceVendorQuoteCall(current, req.jobId, event.proId, event.businessName, req.source, req.by)) {
               try homeMachine.send<HomeServiceEvent>(event, req.by)
               throw new HomeServiceBoundaryBlocked({ reason: "NoPlaceCandidatesFound", detail: "The quote call cannot be placed now" })
             }
@@ -308,6 +314,7 @@ export const homeServicesFromMachine = Layer.effect(
             priceCents: req.priceCents,
             priceHiCents: req.priceHiCents,
             slot: req.slot,
+            evidenceRef: req.evidenceRef.trim(),
           },
           req.by,
         )

@@ -50,6 +50,7 @@ import {
   areaConnected,
   formatCents,
   formatMinuteOfDay,
+  formatOrderTotal,
   formatProName,
   formatVendorChannel,
   hashPhotoFile,
@@ -366,7 +367,7 @@ function NowDetailDialog({
         {order ? (
           <div className="flex flex-col gap-1.5 text-detail text-muted-foreground">
             <span className="font-bold text-foreground">
-              {formatVendorChannel(order.channel)} · {order.itemCount} items ({formatCents(order.totalCents)})
+              {formatVendorChannel(order.channel)} · {order.itemCount} items ({formatOrderTotal(order)})
             </span>
             {order.deliveryNote ? <span>Delivery note: {order.deliveryNote}</span> : null}
             {order.receiptRef ? <span>Order #{order.receiptRef}</span> : null}
@@ -375,7 +376,7 @@ function NowDetailDialog({
         {job ? (
           <div className="flex flex-col gap-1.5 text-detail text-muted-foreground">
             <span className="font-bold text-foreground">{job.summary}</span>
-            {job.pickedPro ? <span>Business: {formatProName(job.pickedPro)}</span> : null}
+            {job.pickedPro ? <span>Business: {services.asks.find((a) => a.jobId === job.id && a.proId === job.pickedPro)?.businessName ?? formatProName(job.pickedPro)}</span> : null}
           </div>
         ) : null}
         <DialogActions>
