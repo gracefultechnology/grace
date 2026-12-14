@@ -3405,38 +3405,41 @@ function handlePlatformComplianceRoutes(ctx: RouteContext): boolean {
   return false;
 }
 
+function registerCompanionPushToken(ctx: RouteContext): boolean {
+  const { hh, session, reply } = ctx;
+  if (session.actorRole === "ConciergeAgent") {
+    return auditedDeny(ctx, "Auth", "companion.push_token.role_denied", 403, { error: "forbidden_actor" });
+  }
+  const body = parseBodyOrReject(ctx, decodeCompanionPushTokenBody);
+  if (!body) return true;
+  hh.pushTokens = [
+    ...hh.pushTokens.filter((t) => !(t.memberId === session.memberId && t.platform === body.platform && t.deviceId === body.deviceId)),
+    {
+      memberId: session.memberId,
+      platform: body.platform,
+      token: body.token,
+      deviceId: body.deviceId,
+      voip: body.voip === true || body.platform === "apns_voip",
+    },
+  ];
+  const { record } = appendAudit(hh, "Auth", "AllowAudit", resolveAuditActor(session.actorRole) ?? "AuditEnclaveService", "companion.push_token.registered");
+  reply(200, {
+    householdId: hh.householdId,
+    registered: true,
+    deviceId: body.deviceId,
+    platform: body.platform,
+    memberId: session.memberId,
+    auditSeq: record.seq,
+  });
+  return true;
+}
+
 export function handleCompanionAndPlatformRoutes(ctx: RouteContext): boolean {
   if (handlePlatformComplianceRoutes(ctx)) return true;
   const { req, hh, session, reply } = ctx;
   const { householdId } = hh;
 
-  if (req.method === "POST" && req.pathname === "/api/product/enclave/companion/push-token") {
-    if (session.actorRole === "ConciergeAgent") {
-      return auditedDeny(ctx, "Auth", "companion.push_token.role_denied", 403, { error: "forbidden_actor" });
-    }
-    const body = parseBodyOrReject(ctx, decodeCompanionPushTokenBody);
-    if (!body) return true;
-    hh.pushTokens = [
-      ...hh.pushTokens.filter((t) => !(t.memberId === session.memberId && t.platform === body.platform && t.deviceId === body.deviceId)),
-      {
-        memberId: session.memberId,
-        platform: body.platform,
-        token: body.token,
-        deviceId: body.deviceId,
-        voip: body.voip === true || body.platform === "apns_voip",
-      },
-    ];
-    const { record } = appendAudit(hh, "Auth", "AllowAudit", resolveAuditActor(session.actorRole) ?? "AuditEnclaveService", "companion.push_token.registered");
-    reply(200, {
-      householdId,
-      registered: true,
-      deviceId: body.deviceId,
-      platform: body.platform,
-      memberId: session.memberId,
-      auditSeq: record.seq,
-    });
-    return true;
-  }
+  if (req.method === "POST" && req.pathname === "/api/product/enclave/companion/push-token") return registerCompanionPushToken(ctx);
 
   if (req.method === "POST" && req.pathname === "/api/product/enclave/companion/pairing/lookup") {
     const code = asString(asRecord(req.body)?.code) ?? "";
