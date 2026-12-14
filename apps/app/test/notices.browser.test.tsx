@@ -173,7 +173,10 @@ it("Due reminder on Home", async () => {
   await identify("second-owner", "lease-two");
   const gym = page.getByRole("status").filter({ hasText: "Gym class" });
   await expect.element(gym).toBeVisible();
-  await act(() => { prior.resolve({ reminders }); });
+  await act(async () => {
+    prior.resolve({ reminders });
+    await prior.promise;
+  });
   await expect.element(banner).not.toBeInTheDocument();
   expect(await due()).toEqual([expect.stringContaining("Gym class")]);
   entries = [];

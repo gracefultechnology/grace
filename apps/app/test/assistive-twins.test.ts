@@ -650,9 +650,9 @@ describe("Browser guidance through the eight local website emulators", () => {
       expect(await page.getByLabel("Amount", { exact: true }).inputValue()).toBe("84.12");
       await personTap("SubmitPayment", "Tap Pay now");
       await page.waitForURL(visit + "/bill/confirmation.html");
-      expect(await observeSite(site, { kind: "read" })).toMatchObject({
-        title: "Riverside Power: payment received", text: expect.stringContaining("RP-20419"),
-      });
+      const receipt = Schema.decodeUnknownSync(Schema.Struct({ title: Schema.String, text: Schema.String }))(await observeSite(site, { kind: "read" }));
+      expect(receipt.title).toBe("Riverside Power: payment received");
+      expect(receipt.text).toContain("RP-20419");
       await page.reload();
       expect(await payments()).toEqual([{ amount: "84.12", to: "Riverside Power" }]);
       expect(posts).toEqual([[visit + "/bill/", 303], [visit + "/pay", 303]]);
