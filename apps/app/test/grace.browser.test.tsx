@@ -553,6 +553,9 @@ it("opens the latest inbox message only for email delivery and returns to the sa
   await expect.poll(() => workspace().browser.tabs[0]?.load).toBe("Loaded");
   await tap(ui.getByRole("button", { name: "Ask Grace", exact: true }));
   await tap(ui.getByRole("button", { name: "Collapse", exact: true }));
+  const panel = ui.getByRole("region", { name: "Grace", exact: true });
+  await expect.element(panel).toHaveAttribute("data-size", "compact");
+  await expect.element(panel).not.toHaveAttribute("data-moving");
   const desk = await runtime.runPromise(Workspaces);
   const guide = await runtime.runPromise(Walkthrough);
   const w = workspace();
