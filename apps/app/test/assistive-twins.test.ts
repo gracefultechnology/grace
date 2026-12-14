@@ -680,7 +680,8 @@ describe("Browser guidance through the eight local website emulators", () => {
         title: "Tap Sign in", screenshotName: "qa-01-youtube-signin-ring",
       });
 
-      await s.graceRoutineFill((el) => el.fieldName === "search_query" || /^search$/iu.test(elementLabel(el)), "relaxing piano", "YouTube search input");
+      await s.page.getByRole("button", { name: "Account menu", exact: true }).waitFor();
+      await s.graceRoutineFill((el) => el.tag === "input" && el.fieldName === "search_query", "relaxing piano", "YouTube search input");
       await s.guideNavigationOrEdit((el) => el.targetSelector?.includes("search-icon-legacy") === true || (el.tag === "button" && /^search$/iu.test(elementLabel(el))), "YouTube search submit");
       await s.waitForUrlMatch(/\/results\?search_query=/u);
 
