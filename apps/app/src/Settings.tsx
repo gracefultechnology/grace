@@ -64,19 +64,19 @@ function HomeShortcutsSettingsPage() {
       </div>}
       {error && !editor && <p role="alert">{error}</p>}
       {editor && <Dialog open onOpenChange={(open) => { if (!open) setEditor(undefined); }}>
-        <DialogContent>
+        <DialogContent className="gap-4">
           <DialogTitle>{editor.removing ? "Remove " + editor.name + " from Home?" : "Edit shortcut"}</DialogTitle>
-          {editor.removing ? <PageText>Your account and saved password will stay on this tablet.</PageText> : (
+          {editor.removing ? <PageText>This only removes the shortcut. Your account and saved passwords stay the same.</PageText> : (
             <div className="flex flex-col gap-3">
-              <label>Name<Input aria-label="Name" value={editor.name} onChange={(e) => setEditor({ ...editor, name: e.currentTarget.value })} /></label>
-              <label>Label<Input aria-label="Label" value={editor.label} onChange={(e) => setEditor({ ...editor, label: e.currentTarget.value })} /></label>
+              <label className="flex flex-col gap-1.5 text-body font-bold text-foreground">Name<Input aria-label="Name" value={editor.name} onChange={(e) => setEditor({ ...editor, name: e.currentTarget.value })} /></label>
+              <label className="flex flex-col gap-1.5 text-body font-bold text-foreground">Label<Input aria-label="Label" value={editor.label} onChange={(e) => setEditor({ ...editor, label: e.currentTarget.value })} /></label>
             </div>
           )}
-          {error && <p role="alert">{error}</p>}
+          {error && <p role="alert" className="text-body font-semibold text-destructive">{error}</p>}
           <DialogActions>
-            {editor.removing ? <Button variant="tinted-warn" data-story='spec/app/shortcuts.md, "Story: Add, edit, remove and reflow Home shortcuts without blank gaps"' data-quint="removeShortcut" onClick={() => void removeShortcut(editor.id).then(finish)}>Remove</Button>
-              : <Button variant="prominent" data-story='spec/app/shortcuts.md, "Story: Add, edit, remove and reflow Home shortcuts without blank gaps"' data-quint="editShortcut" disabled={!editor.name.trim()} onClick={() => void editShortcut(editor.id, editor.name, editor.label).then(finish)}>Save changes</Button>}
-            <Button variant="tinted" onClick={() => { setEditor(undefined); setError(""); }}>Cancel</Button>
+            {editor.removing ? <Button size="pill" variant="tinted-warn" data-story='spec/app/shortcuts.md, "Story: Add, edit, remove and reflow Home shortcuts without blank gaps"' data-quint="removeShortcut" onClick={() => void removeShortcut(editor.id).then(finish)}>Remove</Button>
+              : <Button size="pill" variant="prominent" data-story='spec/app/shortcuts.md, "Story: Add, edit, remove and reflow Home shortcuts without blank gaps"' data-quint="editShortcut" disabled={!editor.name.trim()} onClick={() => void editShortcut(editor.id, editor.name, editor.label).then(finish)}>Save changes</Button>}
+            <Button size="pill" variant="tinted" onClick={() => { setEditor(undefined); setError(""); }}>Cancel</Button>
           </DialogActions>
         </DialogContent>
       </Dialog>}

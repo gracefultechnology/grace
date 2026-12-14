@@ -1,32 +1,12 @@
 // spec/app/commitment.md, "Story: Hear the website's review and tap its button myself"
-import { machine as workspaceMachine, Machine as Workspaces } from "../gen/app__workspace.effect.vibe"
-import { sentBy } from "../src/actors.auth.vibe"
-import { NativePage, nativePage } from "../src/nativePage.vibe"
-import { PageId } from "../src/nativePage.schema.ts"
 import type { SurfacePlugin } from "../src/surfacePlugin.ts"
-import { buildWalkthroughReview, Walkthrough, walkthrough } from "../src/walkthrough.vibe"
+import { buildWalkthroughReview } from "../src/walkthrough.vibe"
+import { startWebsiteReview, walkthroughServices } from "./assistiveGuide.vibe"
 
 export function reviewCancellation(plugin: SurfacePlugin, url: string, tap: () => Promise<void>, beforeApproval?: () => Promise<void>) {
   const title = "Cancel the ride to the library"
-  const surface = Layer.merge(workspaceMachine(), nativePage(plugin))
-  const services = Layer.provideMerge(walkthrough, surface)
   return runPromise(Effect.provide(effect {
-    const desk = try Workspaces
-    const guide = try Walkthrough
-    const page = try NativePage
-    try desk.send({ type: "setAvailability", availability: { connection: "Online", reasoning: true, microphone: false, observation: false } }, sentBy("Host"))
-    try desk.send({ type: "changeLifecycle", lifecycle: "StartupSucceeded" }, sentBy("Host"))
-    try desk.send({ type: "openGrace" }, sentBy("Person"))
-    try desk.send({ type: "interact", input: { tag: "Resize", expanded: false } }, sentBy("Person"))
-    try desk.send({ type: "visit", destination: "Browser" }, sentBy("Person"))
-    const opened = try desk.get()
-    try desk.send({ type: "askAboutPage", pageQuestion: { deviceVersion: opened.device.contextVersion, browserRevision: opened.browser.revision } }, sentBy("Person"))
-    try desk.send({ type: "changePage", browserInput: { tag: "Navigate", url } }, sentBy("Person"))
-    const loading = try desk.get()
-    const id = loading.browser.tabs[0].id
-    try page.create(PageId.make(`tab-${id}`), url, false)
-    try desk.send({ type: "receiveLoad", loadReport: { id, version: loading.browser.revision, result: "Loaded", secure: url.startsWith("https://"), endedAt: url } }, sentBy("Host"))
-    const started = try guide.begin({ kind: "WebWalkthrough", goal: title, owner: "fixture", account: "test" })
+    const { desk, guide, started } = try startWebsiteReview(url, title)
     const summaryPage = try guide.currentSummary()
     const target = summaryPage?.controls.find((item) => item.label === "Cancel ride")
     const workspace = try desk.get()
@@ -40,5 +20,5 @@ export function reviewCancellation(plugin: SurfacePlugin, url: string, tap: () =
     const recorded = tapped && (try guide.checkCommitmentOutcome())
     const final = (try desk.get()).commitment
     return { started, target: target?.label, staged, approved, sentBeforeTap, tapped, recorded, stage: final.stage, result: final.result, reference: final.reference }
-  }, services))
+  }, walkthroughServices(plugin)))
 }

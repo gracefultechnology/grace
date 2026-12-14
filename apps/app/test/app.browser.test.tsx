@@ -18,7 +18,6 @@ import { guidedRecovery, GuidedRecovery } from "../src/guidedRecovery.vibe";
 import { FileCatalog, FileLease, FileStorage } from "../src/files.vibe";
 import { AccountActions } from "../src/graceAccount.vibe";
 import { ManagedReads } from "../src/managedReads.vibe";
-import { Instances } from "../src/instances.vibe";
 import { approveSave, create, initial as newEntry, noReminder, save } from "../gen/app__calendar.ts";
 import type { PasswordVault } from "../src/passwords.vibe";
 import type { GraceAction } from "../src/agent.vibe";
@@ -27,7 +26,7 @@ import { pageCommand } from "@elizaos/os/browser/runtime/page-command.mjs";
 import readVisiblePage from "@elizaos/os/android/browser-surface/resources/read-page.js?raw";
 import { actOnScreen, browserAccountResponse, browserBillingSnapshot, emergencyJourney, emergencyMoments, homeCalendarLauncher, mount, tapHomeCalendar, tabletView } from "./screen.tsx";
 import { askForPasswords, cloudReadPlan, deviceAgent, fakePlugin, foregroundVault, graceWindow, hello, pressBack, revealAndEditPassword, sentTurn, shown, visitExampleSite } from "./appBrowserHelpers.tsx";
-import { seededCareBoundary } from "./careFixtures.ts";
+import { builtInCalendar, seededCareBoundary } from "./careFixtures.ts";
 import "../src/main.css";
 
 actOnScreen();
@@ -1546,7 +1545,7 @@ it('Return to owned Google mail and calendar (spec/app/setup.md, "Story: Read th
 
     // spec/app/calendars.md, "Story: See every calendar together and know where each appointment lives"
     // spec/app/calendars.md, "A signed-in tablet’s Home calendar card says what is planned from its Google calendar"
-    const tablet = await runtime.runPromise(Effect.flatMap(Instances, (instances) => instances.calendar(0)));
+    const tablet = await runtime.runPromise(builtInCalendar);
     const { owner, calendarId, timezone } = await runtime.runPromise(tablet.get());
     const publishLocal = async (occurrenceId: string, title: string, startAt: number) => {
       const incoming = save(approveSave(create(newEntry, {
@@ -2963,6 +2962,12 @@ it("adds a site once across subdomains, edits and restores shortcuts, and opens 
     const save = dialog.getByRole("button", { name: "Add to Home" });
     await expect.element(save).toHaveAttribute("data-story", manageStory);
     await expect.element(save).toHaveAttribute("data-quint", "addShortcut");
+    const actionHeight = (name: string) => {
+      const action = button(name).query();
+      return action ? Number.parseFloat(getComputedStyle(action).height) : 0;
+    };
+    const addHeight = Number.parseFloat(getComputedStyle(save.element()).height);
+    expect(addHeight).toBeGreaterThanOrEqual(48);
     await act(() => userEvent.click(save));
     await expect.poll(() => localStorage.getItem(key)).toContain("My news");
     await expect.element(add).not.toBeInTheDocument();
@@ -2977,9 +2982,13 @@ it("adds a site once across subdomains, edits and restores shortcuts, and opens 
     await press("Edit shortcuts", "editShortcut");
     await press("Edit My news", "editShortcut");
     await act(() => page.getByRole("textbox", { name: "Name", exact: true }).fill("My newspaper"));
+    expect(actionHeight("Save changes")).toBe(addHeight);
     await press("Save changes", "editShortcut");
     await expect.poll(() => localStorage.getItem(key)).toContain("My newspaper");
     await press("Remove Wikipedia");
+    await expect.element(button("Remove")).toBeVisible();
+    expect(actionHeight("Remove")).toBe(addHeight);
+    expect(actionHeight("Cancel")).toBe(addHeight);
     await press("Cancel");
     await expect.element(button("Edit Wikipedia")).toBeVisible();
     await press("Remove Wikipedia");

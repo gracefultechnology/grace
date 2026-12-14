@@ -14,11 +14,14 @@ import { Effect, type ManagedRuntime } from "effect";
 import { act } from "react";
 import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe";
 import { sentBy } from "../src/actors.auth.vibe";
+import { Instances } from "../src/instances.vibe";
 import { initial as musicInitial, type Music } from "../gen/app__music.ts";
 import { initial as videosInitial, type Videos } from "../gen/app__videos.ts";
 import type { TabletReminder } from "../src/care/reminders.ts";
 import type { CareBoundary, VideoClipInfo } from "../src/carePlatform.vibe";
 import type { EnclaveSyncClient } from "../src/enclaveClient.vibe";
+
+export const builtInCalendar = Effect.flatMap(Instances, (instances) => instances.calendar(0));
 
 export const testRemindersFixture: readonly TabletReminder[] = [
   {

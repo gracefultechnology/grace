@@ -749,12 +749,14 @@ async function walkthroughApproval(household: boolean) {
   const continueButton = ui.getByRole("button", { name: "Continue task", exact: true });
   await expect.element(continueButton).toBeVisible();
   await expect.poll(() => {
-    const graceBox = document.querySelector("[aria-label='Grace']")?.getBoundingClientRect();
+    const graceBox = document.querySelector("[aria-label='Grace'][data-size=compact]:not([data-moving])")?.getBoundingClientRect();
     const resumeBtn = ui.getByRole("button", { name: "Resume Grace", exact: true }).query();
     const pausedBadge = Array.from(document.querySelectorAll("[role='status']")).find((el) => el.textContent?.trim() === "Paused");
-    const continueBox = continueButton.query()?.getBoundingClientRect();
+    const button = continueButton.query();
+    const continueBox = button?.getBoundingClientRect();
     const bubbleBox = ui.getByText("Please sign in yourself on the website, then let me know when you are ready.").query()?.getBoundingClientRect();
-    if (!graceBox || !resumeBtn || !pausedBadge || !continueBox || !bubbleBox) return false;
+    if (!graceBox || !resumeBtn || !pausedBadge || !button || !continueBox || !bubbleBox) return false;
+    if (!button.contains(document.elementFromPoint(continueBox.left + continueBox.width / 2, continueBox.top + continueBox.height / 2))) return false;
     const style = getComputedStyle(resumeBtn);
     const bg = style.backgroundColor;
     const pausedBox = pausedBadge.getBoundingClientRect();

@@ -1,6 +1,5 @@
 import crypto from "node:crypto";
 import fs from "node:fs";
-import { createRequire } from "node:module";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import type { Browser, Page } from "playwright";
@@ -97,9 +96,8 @@ export function layerStyle(tokens: unknown, css: string): string {
 }
 
 function browserDomainLibrary(): string {
-  const resolve = createRequire(import.meta.url).resolve;
-  const license = fs.readFileSync(resolve("tldts/LICENSE"), "utf8");
-  const code = fs.readFileSync(resolve("tldts/dist/index.cjs.min.js"), "utf8").replace(/^\/\/# sourceMappingURL=.*$/m, "");
+  const license = fs.readFileSync(new URL(import.meta.resolve("tldts/LICENSE")), "utf8");
+  const code = fs.readFileSync(new URL(import.meta.resolve("tldts/dist/index.cjs.min.js")), "utf8").replace(/^\/\/# sourceMappingURL=.*$/m, "");
   return `/*! tldts\n${license} */\nconst {getDomain} = (function(exports){\n${code}\nreturn exports;\n})({});\n`;
 }
 

@@ -254,7 +254,7 @@ export function HomeShortcutTile({
           data-shortcut-favicon=""
           aria-hidden
           className={cn(
-            "flex size-9 shrink-0 items-center justify-center overflow-hidden rounded-md shadow-xs ring-1 ring-border/70",
+            "flex size-9 shrink-0 items-center justify-center overflow-hidden rounded-md shadow-sm ring-1 ring-border/70",
             faviconSrc ? "bg-card" : visual.badgeClass,
           )}
         >

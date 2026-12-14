@@ -38,7 +38,12 @@
       }
     },
     "env": [
-      "CEREBRAS_API_KEY"
+      "CEREBRAS_API_KEY",
+      "GOMAXPROCS",
+      "GOMEMLIMIT",
+      "TURBO_CONCURRENCY",
+      "VITEST_MAX_WORKERS",
+      "VIBESTACK_QA_TIMEOUT_MS"
     ]
   }
 }

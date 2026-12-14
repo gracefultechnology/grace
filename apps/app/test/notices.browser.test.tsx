@@ -3,7 +3,7 @@ import { sentBy } from "../src/actors.auth.vibe";
 import { Effect, Exit, Layer, ManagedRuntime, Stream } from "effect";
 import { TestClock } from "effect/testing";
 import { act } from "react";
-import { beforeAll, beforeEach, describe, expect, it, onTestFinished } from "vitest";
+import { beforeAll, describe, expect, it, onTestFinished } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { Machine as Notices } from "../gen/app__notices.effect.vibe";
 import { type Event as ProposalEvent, Machine as Proposals, addVisit } from "../gen/app__proposal.effect.vibe";
@@ -11,11 +11,11 @@ import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe";
 import { application } from "../src/app.vibe";
 import { dayOf, instant } from "../src/calendarWindow.vibe";
 import { NoticeHost, Reply } from "../src/notices.vibe";
-import { mockNetworkReach, mount, signInToGrace, startQaProbes, tabletView } from "./screen.tsx";
+import { isolateTabletStorage, mockNetworkReach, mount, signInToGrace, startQaProbes, tabletView } from "./screen.tsx";
 import "../src/main.css";
 
 beforeAll(() => page.viewport(1280, 800));
-beforeEach(() => localStorage.removeItem("notices/email-setup"));
+isolateTabletStorage();
 
 describe("Notice queue and ordering", () => {
   it("See one message at a time", async () => {
@@ -111,6 +111,13 @@ it("Due reminder on Home", async () => {
     await act(() => Promise.resolve(changed?.()));
   };
   const banner = page.getByRole("status").filter({ hasText: "Library visit" });
+  const withdrawAndReportAgain = async () => {
+    expect(await due()).toHaveLength(1);
+    await report([]);
+    await expect.poll(due).toEqual([]);
+    await report(reminders);
+    await expect.element(banner).toBeVisible();
+  };
   await click("Settings");
   await report(reminders);
   await expect.element(banner).toBeVisible();
@@ -124,11 +131,7 @@ it("Due reminder on Home", async () => {
   await report(reminders);
   await expect.element(banner).not.toBeInTheDocument();
   expect(actions).toEqual([]);
-  expect(await due()).toHaveLength(1);
-  await report([]);
-  await expect.poll(due).toEqual([]);
-  await report(reminders);
-  await expect.element(banner).toBeVisible();
+  await withdrawAndReportAgain();
   // spec/app/calendarView.md, "Story: See a due reminder and open its event"
   const details = banner.getByRole("button", { name: "See details" });
   await expect.element(details).toHaveAttribute("data-story", 'spec/app/calendarView.md, "Story: See a due reminder and open its event"');
@@ -136,11 +139,7 @@ it("Due reminder on Home", async () => {
   await act(() => userEvent.click(details));
   await expect.poll(() => actions).toEqual(["open:" + id]);
   await expect.element(banner).not.toBeInTheDocument();
-  expect(await due()).toHaveLength(1);
-  await report([]);
-  await expect.poll(due).toEqual([]);
-  await report(reminders);
-  await expect.element(banner).toBeVisible();
+  await withdrawAndReportAgain();
   const dismiss = async () => {
     const [reminder] = await due();
     await act(() => runtime.runPromise(Effect.flatMap(Effect.service(NoticeHost), (host) => host.reply(Reply.Dismiss({ reminder })))));

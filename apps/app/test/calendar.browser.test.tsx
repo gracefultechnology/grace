@@ -22,12 +22,13 @@ import { CarePlatform } from "../src/carePlatform.vibe";
 import { Agent } from "../src/agent.vibe";
 import { Reply as GraceReply } from "../src/reply.schema.ts";
 import { advertiseReminderOverrides, client, expire, modelTurns, offsetAt, outage, script, signIn } from "./cloud.vibe";
-import { actOnScreen, homeCalendarLauncher, mockNetworkReach, mount, mountGmail, tabletView, tapHomeCalendar } from "./screen.tsx";
-import { seededCareBoundary, setTabletOnline } from "./careFixtures.ts";
+import { actOnScreen, homeCalendarLauncher, isolateTabletStorage, mockNetworkReach, mount, mountGmail, tabletView, tapHomeCalendar } from "./screen.tsx";
+import { builtInCalendar, seededCareBoundary, setTabletOnline } from "./careFixtures.ts";
 import { fakeEnclave } from "./fakeEnclave.ts";
 import "../src/main.css";
 
 actOnScreen();
+isolateTabletStorage();
 
 const journey = 240_000;
 const atCloud = { timeout: 20_000 };
@@ -334,7 +335,7 @@ it('Ask Grace to add to my calendar from Home (spec/app/calendars.md, "Home’s 
 
 it('Add, change and delete on the tablet (spec/app/calendarView.md, "Story: Delete this occurrence or the whole repeating event")', async () => {
   const { eyeDay, toEyeWeek, run, agree, ask, proposal } = await start();
-  const tablet = () => run(Effect.flatMap(Effect.flatMap(Effect.service(Instances), (s) => s.calendar(0)), (c) => c.get()));
+  const tablet = () => run(Effect.flatMap(builtInCalendar, (c) => c.get()));
   await toEyeWeek();
 
   // spec/app/calendars.md, "Calendar turns to the day of Grace’s question and of what was just added, but never past an edit"; spec/app/calendarView.md, "The form opens its Day or its Time list, one at a time"
@@ -455,7 +456,7 @@ it('Add, change and delete on the tablet (spec/app/calendarView.md, "Story: Dele
     title: "Standing visit", location: "", participant: "", notes: "", startAt, endAt: startAt + 2 * day,
     timezone, allDay: false, seriesId, recurrence: "Weekly", reminderEnabled: false, leadTime: 0, important: false, reminder: noReminder,
   }, "CalendarUser"), 1, "CalendarUser"), 1, true, "CalendarStore");
-  await run(Effect.flatMap(Effect.flatMap(Effect.service(Instances), (s) => s.calendar(0)), (calendar) => calendar.send({
+  await run(Effect.flatMap(builtInCalendar, (calendar) => calendar.send({
     type: "publishOccurrence", incoming, seriesVersion: 0, scheduleVerified: true,
   }, sentBy("ViewStore"))));
   await act(() => userEvent.click(page.getByRole("button", { name: tile(firstDay) })));
@@ -833,11 +834,10 @@ it("A one-time reminder belongs to its day and wakes with Reminders closed, with
 }, journey);
 
 function localReminderClock(minute = 8 * 60) {
-  localStorage.clear();
   const today = dayOf(Date.now());
   const now = instant(today, minute);
   vi.setSystemTime(now);
-  onTestFinished(() => { localStorage.clear(); vi.useRealTimers(); });
+  onTestFinished(() => { vi.useRealTimers(); });
   const open = (at = now) => ManagedRuntime.make(application(undefined).pipe(
     Layer.provideMerge(Layer.effectDiscard(TestClock.setTime(at)).pipe(Layer.provideMerge(TestClock.layer()))),
   ));
@@ -913,7 +913,7 @@ it("A built-in appointment survives restart and produces one notice, without a g
   await restored.render();
   const notice = page.getByRole("status").filter({ hasText: title });
   await expect.element(notice, atCloud).toBeVisible();
-  const tablet = await reopened.runPromise(Effect.flatMap(Instances, (instances) => instances.calendar(0)));
+  const tablet = await reopened.runPromise(builtInCalendar);
   const [item] = (await reopened.runPromise(tablet.get())).entries;
   expect(item).toMatchObject({ identity: { owner: "tablet", calendarId: "tablet" }, committed: { title, startAt: now + 2 * hour, leadTime: hour }, reminder: "ReminderShown" });
   await act(() => reopened.runPromise(TestClock.adjust("1 minute")));
@@ -1153,7 +1153,7 @@ it("An appointment offers an optional ride and its delete warning waits for the 
   await click("Close Calendar");
   const fromHome = page.getByRole("group", { name: "Calendar", exact: true }).getByRole("button", { name: /Eye clinic/ });
   await expect.element(fromHome).toBeVisible();
-  const tablet = await runtime.runPromise(Effect.flatMap(Instances, (instances) => instances.calendar(0)));
+  const tablet = await runtime.runPromise(builtInCalendar);
   const { owner, calendarId, generation, entries } = await runtime.runPromise(tablet.get());
   const appointment = entries.find((c) => c.committed.title === "Eye clinic");
   if (!appointment) throw new Error("Saved appointment missing from tablet");
@@ -1297,6 +1297,88 @@ it.each([
   expect(enclave.requests.filter((r) => r.body.includes('"bookRide"'))).toHaveLength(1);
 }, journey);
 
+// spec/concierge/ridePlanning.md, "Story: The ride home"
+// spec/concierge/ridePlanning.md, "Story: Book a ride"
+it("A ride home requires a new confirmed estimate and a separate tap, even after a failed quote", async () => {
+  const outbound = fakeEnclave();
+  const before = ManagedRuntime.make(application(undefined, undefined, {
+    native: false, care: seededCareBoundary(outbound.client, { reminders: [] }),
+  }));
+  const owner = await before.runPromise(Effect.service(CarePlatform));
+  const arrive = async () => {
+    try {
+      await before.runPromise(owner.prepareAndQuoteRide({
+        id: "clinic-there", destination: "Main St Clinic", purpose: "MedicalAppointment", calendarRef: "eye-test",
+        whenMode: "Now", whenMin: 20, returnMode: "ReturnWhenReady", fareCents: 1800, provider: "UberHealth",
+      }));
+      const { rides } = await before.runPromise(owner.bookRide("clinic-there"));
+      expect(rides.rides).toMatchObject([{ phase: "DriverAssigned", returnMode: "ReturnWhenReady", rideHomeId: "" }]);
+      return { ...rides, rides: [{ ...rides.rides[0], phase: "Arrived", endedAt: rides.clock }] };
+    } finally {
+      await before.dispose();
+    }
+  };
+  const state = await arrive();
+  let accepted = false;
+  const enclave = fakeEnclave(undefined, {
+    rideStatus: () => ({ householdId: "household-1", vertical: "rides", state }),
+    ridePrice: (quote) => ({ ...quote, fareCents: accepted ? 2100 : 0, fareMaxCents: accepted ? 2300 : 0 }),
+    rideBooking: { result: { receipt: { tripRef: "return-trip" } } },
+  });
+  const runtime = ManagedRuntime.make(application(undefined, undefined, {
+    native: false, care: seededCareBoundary(enclave.client, { rides: undefined, reminders: [] }),
+  }));
+  await mount(runtime);
+  await setTabletOnline(runtime);
+  const care = await runtime.runPromise(Effect.service(CarePlatform));
+  const read = async () => (await runtime.runPromise(care.snapshot())).rides.rides;
+  const requests = (action: string) => enclave.requests.filter((r) => r.path.endsWith("/rides") && r.body.includes(`"action":"${action}"`));
+  await expect.poll(read, atCloud).toMatchObject([{ id: "clinic-there", phase: "Arrived" }]);
+  await click("Page 4");
+  await act(() => userEvent.click(page.getByRole("button", { name: /^Rides\b/ })));
+  const action = page.getByRole("button", { name: "Ready to go home" });
+  const book = page.getByRole("button", { name: "Book ride", exact: true });
+  const story = 'spec/concierge/ridePlanning.md, "Story: The ride home"';
+  await expect.element(action, atCloud).toHaveAttribute("data-story", story);
+  await expect.element(action).toHaveAttribute("data-quint", "triggerReadyToGoHome");
+  await act(() => userEvent.click(action));
+  await expect.poll(() => requests("quoteRide").length, atCloud).toBe(1);
+  await expect.element(action, atCloud).not.toBeInTheDocument();
+  await expect.element(book).not.toBeInTheDocument();
+  await expect.element(page.getByText("Price unavailable", { exact: true }), atCloud).toBeVisible();
+  await expect.element(page.getByText(/\$0\.00/)).not.toBeInTheDocument();
+  expect(await read()).toMatchObject([
+    { id: "clinic-there", rideHomeId: "clinic-there-home", phase: "Arrived" },
+    { id: "clinic-there-home", phase: "Quoting", attempts: 0, pickup: "Main St Clinic", destination: "Home" },
+  ]);
+  expect(requests("bookRide")).toHaveLength(0);
+  accepted = true;
+  const price = page.getByRole("button", { name: "Check return price" });
+  await expect.element(price).toHaveAttribute("data-story", 'spec/concierge/ridePlanning.md, "Story: Book a ride"');
+  await expect.element(price).toHaveAttribute("data-quint", "quoteRide");
+  await act(() => userEvent.click(price));
+  await expect.element(page.getByText("Estimated price: $21.00 – $23.00"), atCloud).toBeVisible();
+  await expect.element(action).not.toBeInTheDocument();
+  await expect.element(price).not.toBeInTheDocument();
+  expect(requests("triggerReadyToGoHome")).toHaveLength(1);
+  expect(requests("quoteRide")).toHaveLength(2);
+  expect(requests("bookRide")).toHaveLength(0);
+  const [, home] = await read();
+  expect(home).toMatchObject({ phase: "Quoted", attempts: 0, vendorRef: "", quote: { returnFareCents: 0, fareCents: 2100 } });
+  expect(home.quote.quoteRef).not.toBe(state.rides[0].quote.quoteRef);
+  await expect.element(book).toHaveAttribute("data-story", 'spec/concierge/ridePlanning.md, "Story: Book a ride"');
+  await expect.element(book).toHaveAttribute("data-quint", "bookRide");
+  await act(() => userEvent.click(book));
+  await expect.poll(read, atCloud).toMatchObject([
+    { id: "clinic-there", phase: "Arrived" },
+    { id: "clinic-there-home", phase: "Requested", vendorRef: "return-trip", attempts: 1 },
+  ]);
+  await expect.element(action).not.toBeInTheDocument();
+  await expect.element(book).not.toBeInTheDocument();
+  expect(requests("bookRide")).toHaveLength(1);
+  expect(JSON.parse(requests("bookRide")[0].body)).toMatchObject({ id: "clinic-there-home" });
+}, 60_000);
+
 // spec/app/calendarView.md, "Story: Open the bill behind a calendar entry"
 // spec/app/handoffs.md, "Story: Start paying a bill from the bill itself"
 // spec/app/handoffs.md, "Story: Return to the task and see its actual result"
@@ -1305,7 +1387,7 @@ it("A calendar bill shows its payment status and opens only its verified website
   await mount(runtime);
   await setTabletOnline(runtime);
   await tapHomeCalendar();
-  const tablet = await runtime.runPromise(Effect.flatMap(Instances, (instances) => instances.calendar(0)));
+  const tablet = await runtime.runPromise(builtInCalendar);
   const { owner, calendarId, timezone } = await runtime.runPromise(tablet.get());
   const startAt = midnight(dayOf(Date.now())) + 10 * hour;
   const billOrigin = "https://utility.example";
@@ -1355,7 +1437,7 @@ it.each([
   const runtime = open(now);
   await mount(runtime);
   await tapHomeCalendar();
-  const tablet = await runtime.runPromise(Effect.flatMap(Instances, (instances) => instances.calendar(0)));
+  const tablet = await runtime.runPromise(builtInCalendar);
   const { owner, calendarId } = await runtime.runPromise(tablet.get());
   const weekly = (id: string, title: string, startAt: number, allDay: boolean) => {
     const incoming = save(approveSave(create(newEntry, {

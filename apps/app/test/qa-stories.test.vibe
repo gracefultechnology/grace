@@ -321,20 +321,33 @@ describe("Grace story-driven QA coverage", () => {
       Layer.mergeAll(Workspace.machine(), makeStubPage(url, heading, targetId, label, outcomeText, isSubmitted), KeyValueStore.layerMemory),
     )
 
+  effect function prepareWaterBill(url: string, mode: "none" | "unconfirmed" | "confirmed") {
+    const desk = try readyWorkspaceWithLoadedSite(url)
+    const guide = try Walkthrough
+    const review = makeBillReviewFixture(url)
+    assert.isDefined(review)
+    if (!review) return undefined
+    if (mode !== "none") try beginPreparedWalkthrough(guide, "PayBill", "Pay City Water", url, review, mode === "confirmed")
+    return { desk, guide, review }
+  }
+
   effect function withPreparedBill(
     url: string,
     mode: "none" | "unconfirmed" | "confirmed",
     body: (desk: Workspace.Machine.Shape, guide: Walkthrough.Shape, review: NonNullable<ReturnType<typeof buildBillReview>>) => void!unknown,
   ) {
     provide walkthroughLayer(url, "City Water", "e-pay", "Pay Now") {
-      const desk = try readyWorkspaceWithLoadedSite(url)
-      const guide = try Walkthrough
-      const review = makeBillReviewFixture(url)
-      assert.isDefined(review)
-      if (!review) return
-      if (mode !== "none") try beginPreparedWalkthrough(guide, "PayBill", "Pay City Water", url, review, mode === "confirmed")
-      try body(desk, guide, review)
+      const bill = try prepareWaterBill(url, mode)
+      if (bill) try body(bill.desk, bill.guide, bill.review)
     }
+  }
+
+  effect function stageHouseholdBill(url: string) {
+    const bill = try prepareWaterBill(url, "confirmed")
+    if (!bill) return undefined
+    const { desk, guide, review } = bill
+    const staged = try guide.stageCommitment(review)
+    return { desk, guide, staged }
   }
 
   const withBillAndBookingFixtures = (
@@ -1550,13 +1563,9 @@ describe("Grace story-driven QA coverage", () => {
       })
       const household = householdEnclave({ native: false, origin: client.origin, override: client })
       provide Layer.provide(walkthroughLayer(url, "City Water", "e-pay", "Pay Now"), household) {
-        const desk = try readyWorkspaceWithLoadedSite(url)
-        const guide = try Walkthrough
-        const review = makeBillReviewFixture(url)
-        assert.isDefined(review)
-        if (!review) return
-        try beginPreparedWalkthrough(guide, "PayBill", "Pay City Water", url, review)
-        const staged = try guide.stageCommitment(review)
+        const bill = try stageHouseholdBill(url)
+        if (!bill) return
+        const { desk, guide, staged } = bill
         const approved = try guide.approveCommitment()
         const target = try guide.confirmedTarget()
         const guarded = try desk.get()
@@ -1609,13 +1618,9 @@ describe("Grace story-driven QA coverage", () => {
       }, undefined, { accountId: () => "owner-1", epoch: () => epoch })
       const household = householdEnclave({ native: false, origin: client.origin, override: client })
       provide Layer.provide(walkthroughLayer(url, "City Water", "e-pay", "Pay Now", undefined, () => navigated), household) {
-        const desk = try readyWorkspaceWithLoadedSite(url)
-        const guide = try Walkthrough
-        const review = makeBillReviewFixture(url)
-        assert.isDefined(review)
-        if (!review) return
-        try beginPreparedWalkthrough(guide, "PayBill", "Pay City Water", url, review)
-        const staged = try guide.stageCommitment(review)
+        const bill = try stageHouseholdBill(url)
+        if (!bill) return
+        const { desk, guide, staged } = bill
         const asked = try guide.checkBillApproval()
         const held = (try desk.get()).commitment.ok
         const early = try guide.approveCommitment()

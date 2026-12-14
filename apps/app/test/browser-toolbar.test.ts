@@ -1,4 +1,6 @@
 // spec/app/browserControls.md, "Story: Offer one clear contextual toolbar action for login assist or Home shortcuts"
+import { readFileSync } from "node:fs";
+import { chromium } from "playwright";
 import { activeTab, finishPageLoad, initial as initialBrowser, navigate as navigateBrowser } from "../gen/app__browser.ts";
 import { initial as initialShortcuts } from "../gen/app__shortcuts.ts";
 import { computeBrowserToolbarState } from "../src/shortcuts.vibe";
@@ -69,4 +71,22 @@ it("offers no shortcut for credentials in a callback link", () => {
     expect(toolbar("https://shop.example/callback" + tail).action).toBe("NoToolbarAction");
   }
   expect(toolbar("https://shop.example/search?q=flowers#results").action).toBe("AddToHomePill");
+});
+
+// spec/app/browser.md, "Story: Browse and return to the page I left"
+it("the tablet can parse addresses before startup on WebViews without URL.parse", async () => {
+  const html = readFileSync(new URL("../index.html", import.meta.url), "utf8");
+  const script = readFileSync(new URL("../public/webview-url.js", import.meta.url), "utf8");
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    expect(html).toMatch(/<script src="\/webview-url\.js"><\/script>[\s\S]*<script type="module" src="\/src\/main\.tsx">/u);
+    await page.evaluate(() => { Reflect.deleteProperty(URL, "parse"); });
+    await page.addScriptTag({ content: script });
+    expect(await page.evaluate(() => URL.parse("../news", "https://weather.example/us/today")?.href)).toBe("https://weather.example/news");
+    expect(await page.evaluate(() => URL.parse("bad address"))).toBeNull();
+    expect(await page.evaluate(() => URL.parse("https://www.example.org:443/pay")?.origin)).toBe("https://www.example.org");
+  } finally {
+    await browser.close();
+  }
 });

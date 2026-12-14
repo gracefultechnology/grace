@@ -1,9 +1,8 @@
-import { fileURLToPath } from "node:url";
 import { chromium, type Locator } from "playwright";
 import { expect, test } from "vitest";
-import { buildPrototype, readCamilla, readLayerSources } from "../src/commands/proto.ts";
+import { prototypePage } from "./prototype-browser.ts";
 
-const root = fileURLToPath(new URL("../../../", import.meta.url));
+const calendarOptions = { timeout: 7000, fixedTimeUtc: "2026-12-15T08:05:00Z" };
 const story = 'spec/app/calendar.md, "Story: Be reminded at the time and say I did it"';
 
 async function press(surface: Locator, name: string, action: string, source = story) {
@@ -23,13 +22,7 @@ async function press(surface: Locator, name: string, action: string, source = st
 test("A reminder sheet has its own actions and a calendar notice closes independently", async () => {
   const browser = await chromium.launch();
   try {
-    const page = await browser.newPage({ viewport: { width: 1700, height: 1100 }, timezoneId: "UTC" });
-    page.setDefaultTimeout(7000);
-    const errors: string[] = [];
-    page.on("pageerror", (error) => errors.push(error.message));
-    await page.route("**/*", (route) => route.abort());
-    await page.clock.setFixedTime(new Date("2026-12-15T08:05:00Z"));
-    await page.setContent(buildPrototype(readCamilla(root), readLayerSources(root)));
+    const { page, errors } = await prototypePage(browser, calendarOptions);
     const appointment = page.getByRole("button", { name: "A reminder is due", exact: true });
     const reminder = page.getByRole("button", { name: "Reminder is due", exact: true });
     const notice = page.locator("#axBan");
@@ -79,13 +72,7 @@ test("A reminder sheet has its own actions and a calendar notice closes independ
 test("A Home appointment reopens from Calendar and a ride stays a draft until a separate tap", async () => {
   const browser = await chromium.launch();
   try {
-    const page = await browser.newPage({ viewport: { width: 1700, height: 1100 }, timezoneId: "UTC" });
-    page.setDefaultTimeout(7000);
-    const errors: string[] = [];
-    page.on("pageerror", (error) => errors.push(error.message));
-    await page.route("**/*", (route) => route.abort());
-    await page.clock.setFixedTime(new Date("2026-12-15T08:05:00Z"));
-    await page.setContent(buildPrototype(readCamilla(root), readLayerSources(root)));
+    const { page, errors } = await prototypePage(browser, calendarOptions);
     await page.locator('#rail [data-rail="Home"]').click();
     const card = page.locator("#home").getByRole("button", { name: /^Calendar:/ });
     const appointment = card.locator("[data-ev]").filter({ hasText: "Dr. Patel" });

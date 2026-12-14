@@ -143,7 +143,7 @@ function toEnclaveReminder(item: CompanionReminder): EnclaveReminderItem {
   }
 }
 
-export function fromEnclaveReminder(item: EnclaveReminderItem): CompanionReminder {
+function fromEnclaveReminder(item: EnclaveReminderItem): CompanionReminder {
   const legacy = /^\d{4}-\d{2}-\d{2}T/.test(item.timeIso) ? new Date(item.timeIso) : undefined
   const valid = legacy && Number.isFinite(legacy.getTime()) ? legacy : undefined
   const minute = valid ? valid.getHours() * 60 + valid.getMinutes() : parseClockMinute(item.timeIso)
@@ -330,17 +330,12 @@ export function makeCalendarActions(
             by,
           )
           try recordCreated(proven, input.whenMin, eventDate, reminder.time)
-          try sync(() => upsertActiveReminder(calendarMetaStore, reminder))
+          try sync(() => upsertReminder(calendarMetaStore, reminder, true))
           return
         }
 
         try persistReminder(calendarMetaStore, enclave, { action: "upsert", reminder: toEnclaveReminder(reminder) })
-        try sync(() =>
-          calendarMetaStore.update((meta) => ({
-            ...meta,
-            reminders: [...meta.reminders.filter((item) => item.id !== remId), reminder],
-          })),
-        )
+        try sync(() => upsertReminder(calendarMetaStore, reminder, false))
         return
       }
 
@@ -412,15 +407,10 @@ export function makeCalendarActions(
           by,
         )
         try recordCreated(proven, whenMin, reminder.startDate ?? "", fields.time)
-        try sync(() => upsertActiveReminder(calendarMetaStore, reminder))
+        try sync(() => upsertReminder(calendarMetaStore, reminder, true))
         return remId
       }
-      try sync(() =>
-        calendarMetaStore.update((meta) => ({
-          ...meta,
-          reminders: [...meta.reminders.filter((item) => item.id !== remId), reminder],
-        })),
-      )
+      try sync(() => upsertReminder(calendarMetaStore, reminder, false))
       return remId
     },
     ...makeReminderLifecycleActions(sessionSvc, calendar, uiMetaStore, calendarMetaStore, enclave),
@@ -428,10 +418,10 @@ export function makeCalendarActions(
   }
 }
 
-function upsertActiveReminder(store: ReactiveStore<CompanionCalendarMeta>, reminder: CompanionReminder) {
+function upsertReminder(store: ReactiveStore<CompanionCalendarMeta>, reminder: CompanionReminder, active: boolean) {
   store.update((meta) => ({
     ...meta,
-    activeReminderId: reminder.id,
+    activeReminderId: active ? reminder.id : meta.activeReminderId,
     reminders: [...meta.reminders.filter((item) => item.id !== reminder.id), reminder],
   }))
 }

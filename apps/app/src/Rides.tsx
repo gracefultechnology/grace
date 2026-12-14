@@ -70,7 +70,7 @@ function ridePhaseBadge(ride: Ride, helperName: string): { readonly label: strin
     case "Cancelled":
       return { label: "Cancelled", tone: "neutral" };
     case "Quoting":
-      return { label: "Checking price", tone: "info" };
+      return ride.leg === "RideHome" ? { label: "Price unavailable", tone: "warn" } : { label: "Checking price", tone: "info" };
   }
 }
 
@@ -167,7 +167,7 @@ export function Rides({ onClose, ...cover }: Covered & { onClose: () => void }) 
             rides={bookedRides}
             online={online}
             helperName={helperName}
-            onReadyHome={(ride) => void run((care) => care.triggerReadyToGoHome(ride.id, `${ride.id}-home`))}
+            onReadyHome={(id, homeId) => void run((care) => care.triggerReadyToGoHome(id, homeId))}
             onCancel={(ride) => setCancelTarget(ride)}
           />
         ) : null}
@@ -320,12 +320,13 @@ function QuotedRideCard({
       <PageHeading level="title">Review your ride to {ride.destination}</PageHeading>
       {ride.noLongerFits && <Alert variant="caution">Your appointment changed. Cancel this quote and check the new time before booking.</Alert>}
       <div className="flex flex-col gap-1.5">
-        <PageText>Pickup: {ride.driverNote || "Front entrance"} · about {ride.quote.pickupEtaMin} min after booking</PageText>
-        <PageText>Ride home: {returnOptions.find((o) => o.value === ride.returnMode)?.label ?? ride.returnMode}</PageText>
-        <PageText>Price: {money(ride.quote.fareCents)} – {money(ride.quote.fareMaxCents)}</PageText>
+        <PageText>Pickup: {ride.leg === "RideHome" ? ride.pickup : ride.driverNote || "Front entrance"} · about {ride.quote.pickupEtaMin} min after booking</PageText>
+        {ride.leg === "Outbound" && <PageText>Ride home: {returnOptions.find((o) => o.value === ride.returnMode)?.label ?? ride.returnMode}</PageText>}
+        <PageText>{ride.leg === "RideHome" ? "Estimated price" : "Price"}: {money(ride.quote.fareCents)} – {money(ride.quote.fareMaxCents)}</PageText>
       </div>
       <div className="flex flex-wrap gap-3 pt-1">
-        <Button variant="prominent" size="pill" disabled={!online || ride.noLongerFits} onClick={onBook}>
+        <Button variant="prominent" size="pill" disabled={!online || ride.noLongerFits || ride.coSignNeeded} onClick={onBook}
+          data-story='spec/concierge/ridePlanning.md, "Story: Book a ride"' data-quint="bookRide">
           <Check size={22} aria-hidden />
           Book ride
         </Button>
@@ -353,7 +354,7 @@ function BookedRidesSection({
   rides: readonly Ride[];
   online: boolean;
   helperName: string;
-  onReadyHome: (ride: Ride) => void;
+  onReadyHome: (id: string, homeId: string) => void;
   onCancel: (ride: Ride) => void;
 }) {
   return (
@@ -376,10 +377,19 @@ function BookedRidesSection({
               ) : ride.phase === "Requested" ? (
                 <PageText tone="secondary">{ride.vendorRef ? "Looking for a driver…" : "Waiting for the ride service to confirm."}</PageText>
               ) : null}
-              <PageText tone="secondary">Estimated price: {money(ride.quote.fareCents)}</PageText>
+              {ride.quote.fareCents > 0 && <PageText tone="secondary">Estimated price: {money(ride.quote.fareCents)}</PageText>}
               <div className="flex flex-wrap gap-3">
-                {ride.returnMode === "ReturnWhenReady" && ride.phase === "Arrived" ? (
-                  <Button variant="tinted" size="pill" disabled={!online} onClick={() => onReadyHome(ride)}>
+                {ride.leg === "RideHome" && ride.phase === "Quoting" ? (
+                  <Button variant="tinted" size="pill" disabled={!online || ride.noLongerFits}
+                    data-story='spec/concierge/ridePlanning.md, "Story: Book a ride"' data-quint="quoteRide"
+                    onClick={() => onReadyHome(ride.returnOf, ride.id)}>
+                    Check return price
+                  </Button>
+                ) : null}
+                {ride.leg === "Outbound" && ride.returnMode === "ReturnWhenReady" && ride.phase === "Arrived" && !ride.rideHomeId ? (
+                  <Button variant="tinted" size="pill" disabled={!online}
+                    data-story='spec/concierge/ridePlanning.md, "Story: The ride home"' data-quint="triggerReadyToGoHome"
+                    onClick={() => onReadyHome(ride.id, `${ride.id}-home`)}>
                     Ready to go home
                   </Button>
                 ) : null}

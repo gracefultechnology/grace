@@ -1,9 +1,8 @@
-import { fileURLToPath } from "node:url";
 import { chromium, type Page } from "playwright";
 import { expect, test } from "vitest";
 import { buildPrototype, checkBytes, readCamilla, readLayerSources } from "../src/commands/proto.ts";
+import { prototypePage, prototypeRoot } from "./prototype-browser.ts";
 
-const root = fileURLToPath(new URL("../../../", import.meta.url));
 const openStory = 'spec/app/shortcuts.md, "Story: Open everyday web apps from quarter tiles on Home"';
 const editStory = 'spec/app/shortcuts.md, "Story: Add, edit, remove and reflow Home shortcuts without blank gaps"';
 const toolbarStory = 'spec/app/browserControls.md, "Story: Offer one clear contextual toolbar action for login assist or Home shortcuts"';
@@ -41,20 +40,13 @@ async function home(page: Page, index: number) {
 // spec/app/shortcuts.md, "Story: Add, edit, remove and reflow Home shortcuts without blank gaps"
 // spec/app/browserControls.md, "Story: Offer one clear contextual toolbar action for login assist or Home shortcuts"
 test("Home and Internet share shortcuts in the redesign, leaving Camilla's base intact", async () => {
-  const base = readCamilla(root);
-  const sources = readLayerSources(root);
+  const base = readCamilla(prototypeRoot);
+  const sources = readLayerSources(prototypeRoot);
   const html = buildPrototype(base, sources);
   expect(checkBytes(base, html, sources).filter((result) => !result.ok)).toEqual([]);
   const browser = await chromium.launch();
   try {
-    const page = await browser.newPage({ viewport: { width: 1700, height: 1100 } });
-    const errors: string[] = [];
-    page.on("pageerror", (error) => errors.push(error.message));
-    await page.route("**/*", (route) => route.request().url() === "https://prototype.test/"
-      ? route.fulfill({ contentType: "text/html", body: html })
-      : route.abort());
-    page.setDefaultTimeout(4500);
-    await page.goto("https://prototype.test/");
+    const { page, errors } = await prototypePage(browser, { servedHtml: html });
     expect(errors).toEqual([]);
     expect(await page.locator("#home .gx-qtile:not([inert] *)").count()).toBe(8);
     const add = page.getByRole("button", { name: "Add to Home", exact: true });
@@ -109,12 +101,7 @@ test("Home and Internet share shortcuts in the redesign, leaving Camilla's base 
 test("Payment cards stay inside Passwords and deletion waits for the person", async () => {
   const browser = await chromium.launch();
   try {
-    const page = await browser.newPage({ viewport: { width: 1700, height: 1100 } });
-    const errors: string[] = [];
-    page.on("pageerror", (error) => errors.push(error.message));
-    await page.route("**/*", (route) => route.abort());
-    page.setDefaultTimeout(4500);
-    await page.setContent(buildPrototype(readCamilla(root), readLayerSources(root)));
+    const { page, errors } = await prototypePage(browser);
     const cards = page.getByRole("button", { name: "Payment cards", exact: true });
     expect(await cards.count()).toBe(0);
     await home(page, 4);
@@ -151,12 +138,7 @@ test("Payment cards stay inside Passwords and deletion waits for the person", as
 test("The eight login previews offer one saved login and require an explicit sign-in tap", async () => {
   const browser = await chromium.launch();
   try {
-    const page = await browser.newPage({ viewport: { width: 1700, height: 1100 } });
-    const errors: string[] = [];
-    page.on("pageerror", (error) => errors.push(error.message));
-    await page.route("**/*", (route) => route.abort());
-    page.setDefaultTimeout(4500);
-    await page.setContent(buildPrototype(readCamilla(root), readLayerSources(root)));
+    const { page, errors } = await prototypePage(browser);
     const cueStory = 'spec/app/billCues.md, "Story: Guide me on any website with the same clear rings"';
     const site = page.locator("#pg");
     for (const [index, name] of siteNames.entries()) {
@@ -184,17 +166,10 @@ test("The eight login previews offer one saved login and require an explicit sig
 // spec/app/shortcuts.md, "Story: Add, edit, remove and reflow Home shortcuts without blank gaps"
 // spec/app/browserControls.md, "Story: Offer one clear contextual toolbar action for login assist or Home shortcuts"
 test("Home opens the saved layout at the capacity boundaries and ignores unsafe or duplicate destinations", async () => {
-  const html = buildPrototype(readCamilla(root), readLayerSources(root));
+  const html = buildPrototype(readCamilla(prototypeRoot), readLayerSources(prototypeRoot));
   const browser = await chromium.launch();
   try {
-    const page = await browser.newPage({ viewport: { width: 1700, height: 1100 } });
-    const errors: string[] = [];
-    page.on("pageerror", (error) => errors.push(error.message));
-    await page.route("**/*", (route) => route.request().url() === "https://prototype.test/"
-      ? route.fulfill({ contentType: "text/html", body: html })
-      : route.abort());
-    page.setDefaultTimeout(6500);
-    await page.goto("https://prototype.test/");
+    const { page, errors } = await prototypePage(browser, { servedHtml: html, timeout: 6500 });
     const saved = Array.from({ length: 17 }, (_, i) => ({ title: `Site ${i + 1}`, url: `https://site-${i}.example/` }));
     async function restore(rows: typeof saved, sizes: number[], pages: number) {
       await page.evaluate((stored) => localStorage.setItem("grace:prototype:home-shortcuts:1", JSON.stringify(stored)), rows);

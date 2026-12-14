@@ -920,6 +920,41 @@ describe(`Reliable Fulfillment & Signed Provider Callbacks (spec/concierge/fulfi
           try expectDeep(booked.status, 200)
           const rideOp = booked.body.operation as Record<string, unknown>
           try expectDeep(rideOp.phase, "OpAccepted")
+          // spec/concierge/ridePlanning.md, "Story: Ride day"
+          const observeRide = effect (status: string, eventId: string, expectedPhase: string) => {
+            const outcome = try tryPromise(() =>
+              emus.triggerWebhook(emus.uberHealthOrigin, {
+                targetUrl: `${adapter.url}/webhooks/uber-health`,
+                requestId: rideOp.providerRef,
+                status,
+                eventId,
+              }),
+            )
+            try expectDeep(outcome.status, 200)
+            const snapshot = try callHandler(handler, { method: "GET", path: ridesPath })
+            try expectDeep(snapshot.status, 200)
+            const state = snapshot.body.state as { rides: readonly { id: string; phase: string; vendorRef: string }[] }
+            const ride = state.rides.find((row) => row.id === "ride-e2e-1")
+            try expectDeep(ride?.vendorRef, rideOp.providerRef)
+            try expectDeep(ride?.phase, expectedPhase)
+          }
+          try observeRide("arriving", "uber-e2e-arriving", "CarHere")
+          const mismatched = effect (providerRef: unknown, operationKey: unknown) => {
+            const raw = JSON.stringify({
+              provider: "UberHealth", eventId: "uber-e2e-picked-up", eventType: "trip.status", status: "in_progress",
+              providerRef, operationKey, occurredAt: "2026-01-01T00:00:00Z",
+            })
+            return try callHandler(handler, {
+              method: "POST", path: providerEventsPath, rawBody: raw, unauthenticated: true,
+              headers: signedProviderEventHeaders(systemSecret, providerEventsPath, raw),
+            })
+          }
+          try expectDeep((try mismatched(rideOp.providerRef, "not-this-booking")).status, 404)
+          try expectDeep((try mismatched("not-this-trip", rideOp.idempotencyKey)).status, 409)
+          try observeRide("arriving", "uber-e2e-arriving", "CarHere")
+          try observeRide("in_progress", "uber-e2e-picked-up", "OnTrip")
+          try observeRide("in_progress", "uber-e2e-picked-up", "OnTrip")
+          try observeRide("arriving", "uber-e2e-late-arrival", "OnTrip")
           const uberWh = try tryPromise(() =>
             emus.triggerWebhook(emus.uberHealthOrigin, {
               targetUrl: `${adapter.url}/webhooks/uber-health`,
@@ -929,6 +964,8 @@ describe(`Reliable Fulfillment & Signed Provider Callbacks (spec/concierge/fulfi
             }),
           )
           try expectDeep(uberWh.status, 200)
+          try observeRide("completed", "uber-e2e-done-1", "Arrived")
+          try observeRide("in_progress", "uber-e2e-late-pickup", "Arrived")
 
           try expectDeep((try callHandler(handler, { method: "POST", path: "/api/product/enclave/concierge/grocery", account: "acc_f_primary", body: { action: "setUpStore", kind: "Groceries" } })).status, 200)
           try expectDeep((try callHandler(handler, { method: "POST", path: "/api/product/enclave/concierge/grocery", body: { action: "buildReviewableCart", id: "g-e2e-1", kind: "Groceries", channel: "InstacartList", itemCount: 1, totalCents: 1200, totalKnown: true, restricted: false, deliveryNote: "Front" } })).status, 200)

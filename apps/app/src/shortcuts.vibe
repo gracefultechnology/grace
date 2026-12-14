@@ -15,7 +15,6 @@ import {
   canSetHasPasswords,
   canSetHomePage,
   findShortcut,
-  homePageCount,
   homePagesFor,
   canHydrateShortcuts,
   hydrateShortcuts,
@@ -24,7 +23,6 @@ import {
   Rejected,
   maxShortcuts,
   missingDefaults,
-  type ReflowPage,
   type Shortcut,
   type Shortcuts,
 } from "../gen/app__shortcuts.effect.vibe"
@@ -33,8 +31,8 @@ import { sentBy } from "./actors.auth.vibe"
 import { hasObservedLoginForm } from "./billPage.ts"
 import { isLoopbackHost, isSecureOrLoopbackUrl, hostBaseDomain, shortcutAddress } from "./origin.ts"
 
-export { hasObservedLoginForm, homePageCount, homePagesFor, maxShortcuts, missingDefaults }
-export type { ReflowPage, Shortcut, Shortcuts, ToolbarAction }
+export { hasObservedLoginForm, homePagesFor, maxShortcuts, missingDefaults }
+export type { Shortcut, Shortcuts, ToolbarAction }
 
 export const SHORTCUTS_STORAGE_KEY = "grace:home:shortcuts:v1"
 

@@ -149,6 +149,18 @@ function expandSlot(slot: HomeSlot, pageIndex: number, x: number, w: number): Pl
   }
 }
 
+function indexSlots(slots: readonly PlacedSlot[]) {
+  const slotRects = new Map<string, SlotRect>();
+  const pageCardKeys = new Map<number, string[]>();
+  for (const slot of slots) {
+    slotRects.set(slot.key, slot.rect);
+    const group = pageCardKeys.get(slot.pageIndex) ?? [];
+    group.push(slot.key);
+    pageCardKeys.set(slot.pageIndex, group);
+  }
+  return { slotRects, pageCardKeys };
+}
+
 function drum({ x, top, w }: SlotRect, shift: number): Pose {
   const left = x - shift;
   const right = left + w;
@@ -329,21 +341,7 @@ export function HomeScreen({
     return list;
   }, [reflowPages, videoCalling]);
 
-  const slotRects = useMemo(() => {
-    const map = new Map<string, SlotRect>();
-    for (const slot of placedSlots) map.set(slot.key, slot.rect);
-    return map;
-  }, [placedSlots]);
-
-  const pageCardKeys = useMemo(() => {
-    const map = new Map<number, string[]>();
-    for (const slot of placedSlots) {
-      const group = map.get(slot.pageIndex) ?? [];
-      group.push(slot.key);
-      map.set(slot.pageIndex, group);
-    }
-    return map;
-  }, [placedSlots]);
+  const { slotRects, pageCardKeys } = useMemo(() => indexSlots(placedSlots), [placedSlots]);
 
   const layoutSignature = useMemo(
     () => `${layout}:${hasPasswords ? 1 : 0}:${placedSlots.map((slot) => `${slot.key}@${slot.rect.x}`).join("|")}`,

@@ -84,6 +84,16 @@ async function resetTwin(handle: TwinHandle): Promise<void> {
   expect(res.status()).toBe(200);
 }
 
+type ControlMatch = (el: ObservedElement) => boolean;
+
+type PersonTap = {
+  readonly expectedConsequence: "PersonOnly" | "Commit";
+  readonly title: string;
+  readonly screenshotName?: string;
+  readonly expectedReview?: { readonly cost?: number; readonly detail: string };
+  readonly verifyUncommittedBeforeTap?: () => Promise<void>;
+};
+
 type TwinSession = {
   readonly page: Page;
   readonly context: BrowserContext;
@@ -92,19 +102,10 @@ type TwinSession = {
   readonly errors: string[];
   readonly externalRequests: string[];
   readonly observe: () => Promise<LinkObservation>;
-  readonly waitForElement: (predicate: (el: ObservedElement) => boolean, description: string) => Promise<{ observation: LinkObservation; element: ObservedElement }>;
-  readonly guideNavigationOrEdit: (predicate: (el: ObservedElement) => boolean, description: string) => Promise<void>;
-  readonly graceRoutineFill: (predicate: (el: ObservedElement) => boolean, text: string, description: string) => Promise<void>;
-  readonly gracePointAndPersonTap: (
-    predicate: (el: ObservedElement) => boolean,
-    opts: {
-      readonly expectedConsequence: "PersonOnly" | "Commit";
-      readonly title: string;
-      readonly screenshotName?: string;
-      readonly expectedReview?: { readonly cost?: number; readonly detail: string };
-      readonly verifyUncommittedBeforeTap?: () => Promise<void>;
-    },
-  ) => Promise<void>;
+  readonly waitForElement: (predicate: ControlMatch, description: string) => Promise<{ observation: LinkObservation; element: ObservedElement }>;
+  readonly guideNavigationOrEdit: (predicate: ControlMatch, description: string) => Promise<void>;
+  readonly graceRoutineFill: (predicate: ControlMatch, text: string, description: string) => Promise<void>;
+  readonly gracePointAndPersonTap: (predicate: ControlMatch, opts: PersonTap) => Promise<void>;
   readonly verifyLoginAssistToolbar: (observation: LinkObservation, siteLabel: string) => void;
   readonly waitForUrlMatch: (pattern: RegExp) => Promise<void>;
   readonly screenshot: (name: string) => Promise<void>;
@@ -302,16 +303,7 @@ async function openTwinSession(browser: Browser, handle: TwinHandle): Promise<Tw
     expect(result.kind, JSON.stringify(result)).toBe("Applied");
   };
 
-  const gracePointAndPersonTap = async (
-    predicate: (el: ObservedElement) => boolean,
-    opts: {
-      readonly expectedConsequence: "PersonOnly" | "Commit";
-      readonly title: string;
-      readonly screenshotName?: string;
-      readonly expectedReview?: { readonly cost?: number; readonly detail: string };
-      readonly verifyUncommittedBeforeTap?: () => Promise<void>;
-    },
-  ): Promise<void> => {
+  const gracePointAndPersonTap = async (predicate: ControlMatch, opts: PersonTap): Promise<void> => {
     const first = await waitForElement(predicate, opts.title);
     const { observation, element } = await scrollTargetIntoView(first.observation, first.element);
     const classified = observedTarget(observation, element);
@@ -412,6 +404,52 @@ async function openTwinSession(browser: Browser, handle: TwinHandle): Promise<Tw
   };
 }
 
+async function observeLibrary(context: BrowserContext, origin: string) {
+  const page = await context.newPage();
+  const site: Site = { page, origin, browser: context, session: await observeFromDocumentStart(page) };
+  const actions: string[] = [];
+  return { page, site, actions };
+}
+
+async function tapAccountControl(s: TwinSession, match: ControlMatch, title: string, signedIn: boolean, screenshotName?: string) {
+  await s.gracePointAndPersonTap(match, {
+    expectedConsequence: "PersonOnly",
+    title,
+    ...(screenshotName ? { screenshotName } : {}),
+    verifyUncommittedBeforeTap: async () => {
+      expect((await fetchTwinState(s.handle)).state.signedIn).toBe(signedIn);
+    },
+  });
+}
+
+async function signInAsPerson(s: TwinSession, form: {
+  site: string;
+  identifier?: readonly [string, "email" | "username"];
+  password: string;
+  submit: ControlMatch;
+  title: string;
+  screenshotName?: string;
+}) {
+  const credentials = s.handle.site.DEFAULT_CREDENTIALS;
+  s.verifyLoginAssistToolbar(await s.observe(), form.site);
+  if (form.identifier) {
+    const [selector, key] = form.identifier;
+    await s.page.fill(selector, credentials[key]);
+  }
+  await s.page.fill(form.password, credentials.password);
+  await tapAccountControl(s, form.submit, form.title, false, form.screenshotName);
+  await expect.poll(async () => (await fetchTwinState(s.handle)).state.signedIn).toBe(true);
+}
+
+async function signOutAsPerson(s: TwinSession, match: ControlMatch, title: string, confirmation?: { id: string; title: string }) {
+  await tapAccountControl(s, match, title, true);
+  if (confirmation) {
+    await s.page.waitForSelector(`#${confirmation.id}`);
+    await tapAccountControl(s, (el) => el.targetSelector?.includes(confirmation.id) === true, confirmation.title, true);
+  }
+  await expect.poll(async () => (await fetchTwinState(s.handle)).state.signedIn).toBe(false);
+}
+
 // spec/app/billCues.md, "Story: Guide me on any website with the same clear rings"; spec/app/execution.md, "Story: Get help on the website I chose"
 it("Private checkout fields and ambiguous controls stay out of generic assistance", () => {
   const obs = checkoutObservation();
@@ -463,9 +501,7 @@ describe("Browser guidance through the eight local website emulators", () => {
           <label>Password <input type="password" autocomplete="current-password"></label>
           <button>Sign in</button></form></main>`,
       }) : route.abort());
-      const page = await context.newPage();
-      const site: Site = { page, origin, browser: context, session: await observeFromDocumentStart(page) };
-      const actions: string[] = [];
+      const { page, site, actions } = await observeLibrary(context, origin);
       const visible = async () => Schema.decodeUnknownSync(InspectGuideResult)(await observeSite(site, { kind: "inspectGuide" })).ringAvailable;
       const plugin = {
         async createSurface(request: { readonly url?: string }) {
@@ -526,9 +562,7 @@ describe("Browser guidance through the eight local website emulators", () => {
             };
           </script></main>`,
       }) : route.abort());
-      const page = await context.newPage();
-      const site: Site = { page, origin, browser: context, session: await observeFromDocumentStart(page) };
-      const actions: string[] = [];
+      const { page, site, actions } = await observeLibrary(context, origin);
       const plugin = {
         createSurface(request: { readonly url?: string }) { expect(request.url).toBe(url); return Promise.resolve(); },
         async controlPage(request: SurfaceCommand) {
@@ -568,19 +602,11 @@ describe("Browser guidance through the eight local website emulators", () => {
       await s.guideNavigationOrEdit((el) => /^next$/iu.test(elementLabel(el)), "YouTube Next");
       await s.page.waitForSelector("#password-input:not([hidden])");
 
-      const passObs = await s.observe();
-      s.verifyLoginAssistToolbar(passObs, "YouTube");
-      await s.page.fill("#password-input", twin.site.DEFAULT_CREDENTIALS.password);
-
-      await s.gracePointAndPersonTap((el) => /^sign in$/iu.test(elementLabel(el)), {
-        expectedConsequence: "PersonOnly",
-        title: "Tap Sign in",
-        screenshotName: "qa-01-youtube-signin-ring",
-        verifyUncommittedBeforeTap: async () => {
-          expect((await fetchTwinState(twin)).state.signedIn).toBe(false);
-        },
+      await signInAsPerson(s, {
+        site: "YouTube", password: "#password-input",
+        submit: (el) => /^sign in$/iu.test(elementLabel(el)),
+        title: "Tap Sign in", screenshotName: "qa-01-youtube-signin-ring",
       });
-      await expect.poll(async () => (await fetchTwinState(twin)).state.signedIn).toBe(true);
 
       await s.graceRoutineFill((el) => el.fieldName === "search_query" || /^search$/iu.test(elementLabel(el)), "relaxing piano", "YouTube search input");
       await s.guideNavigationOrEdit((el) => el.targetSelector?.includes("search-icon-legacy") === true || (el.tag === "button" && /^search$/iu.test(elementLabel(el))), "YouTube search submit");
@@ -630,14 +656,7 @@ describe("Browser guidance through the eight local website emulators", () => {
       await s.waitForUrlMatch(/\/playlist\?list=LL/u);
 
       await s.guideNavigationOrEdit((el) => /^account menu$/iu.test(elementLabel(el)), "Open Account menu");
-      await s.gracePointAndPersonTap((el) => /^sign out$/iu.test(elementLabel(el)), {
-        expectedConsequence: "PersonOnly",
-        title: "Tap Sign out",
-        verifyUncommittedBeforeTap: async () => {
-          expect((await fetchTwinState(twin)).state.signedIn).toBe(true);
-        },
-      });
-      await expect.poll(async () => (await fetchTwinState(twin)).state.signedIn).toBe(false);
+      await signOutAsPerson(s, (el) => /^sign out$/iu.test(elementLabel(el)), "Tap Sign out");
       expect(await verifyTwinTask(twin, "youtube-signout")).toBe(true);
       await s.assertCleanEnd();
     } finally {
@@ -657,19 +676,11 @@ describe("Browser guidance through the eight local website emulators", () => {
       await s.guideNavigationOrEdit((el) => /^continue$/iu.test(elementLabel(el)), "Spotify Continue");
       await s.page.waitForSelector("#password:not([hidden])");
 
-      const passObs = await s.observe();
-      s.verifyLoginAssistToolbar(passObs, "Spotify");
-      await s.page.fill("#password", twin.site.DEFAULT_CREDENTIALS.password);
-
-      await s.gracePointAndPersonTap((el) => /^log in$/iu.test(elementLabel(el)), {
-        expectedConsequence: "PersonOnly",
-        title: "Tap Log in",
-        screenshotName: "qa-02-spotify-login-ring",
-        verifyUncommittedBeforeTap: async () => {
-          expect((await fetchTwinState(twin)).state.signedIn).toBe(false);
-        },
+      await signInAsPerson(s, {
+        site: "Spotify", password: "#password",
+        submit: (el) => /^log in$/iu.test(elementLabel(el)),
+        title: "Tap Log in", screenshotName: "qa-02-spotify-login-ring",
       });
-      await expect.poll(async () => (await fetchTwinState(twin)).state.signedIn).toBe(true);
 
       await s.graceRoutineFill((el) => /what do you want to play/iu.test(elementLabel(el)), "gentle rain", "Spotify search");
       await s.page.focus("#sp-search-input");
@@ -694,12 +705,18 @@ describe("Browser guidance through the eight local website emulators", () => {
       await expect.poll(async () => ((await fetchTwinState(twin)).state.player as { muted: boolean }).muted).toBe(true);
       await s.guideNavigationOrEdit((el) => /^unmute$/iu.test(elementLabel(el)), "Spotify unmute");
       await expect.poll(async () => ((await fetchTwinState(twin)).state.player as { muted: boolean }).muted).toBe(false);
-
-      await s.guideNavigationOrEdit((el) => /^add to liked songs$/iu.test(elementLabel(el)) || /^save to liked songs$/iu.test(elementLabel(el)), "Like track");
-      await expect.poll(async () => (await fetchTwinState(twin)).state.likedTrackIds).toContain("tr-4");
+      await s.page.locator('#npb-mute[aria-label="Mute"]').waitFor();
 
       await s.guideNavigationOrEdit((el) => /^pause$/iu.test(elementLabel(el)), "Pause while editing the playlist");
       await expect.poll(async () => ((await fetchTwinState(twin)).state.player as { playing: boolean }).playing).toBe(false);
+      await s.page.locator('#npb-playpause[aria-label="Play"]').waitFor();
+      expect(await s.page.getByTestId("context-item-info-title").innerText()).toBe("Gentle Rain on Pine");
+      expect((await fetchTwinState(twin)).state.likedTrackIds).not.toContain("tr-4");
+
+      await s.guideNavigationOrEdit((el) => /^add to liked songs$/iu.test(elementLabel(el)) || /^save to liked songs$/iu.test(elementLabel(el)), "Like track");
+      await expect.poll(async () => (await fetchTwinState(twin)).state.likedTrackIds).toContain("tr-4");
+      await s.page.locator('#npb-like-btn[aria-checked="true"]').waitFor();
+
       await s.guideNavigationOrEdit((el) => /^create$/iu.test(elementLabel(el)), "Create playlist");
       await s.waitForUrlMatch(/\/playlist\//u);
       await s.guideNavigationOrEdit((el) => /edit details/iu.test(elementLabel(el)), "Edit playlist details");
@@ -730,14 +747,7 @@ describe("Browser guidance through the eight local website emulators", () => {
 
       await s.guideNavigationOrEdit((el) => /^pause$/iu.test(elementLabel(el)), "Pause before log out");
       await s.guideNavigationOrEdit((el) => /margaret holloway/iu.test(elementLabel(el)), "Open user menu");
-      await s.gracePointAndPersonTap((el) => /^log out$/iu.test(elementLabel(el)), {
-        expectedConsequence: "PersonOnly",
-        title: "Tap Log out",
-        verifyUncommittedBeforeTap: async () => {
-          expect((await fetchTwinState(twin)).state.signedIn).toBe(true);
-        },
-      });
-      await expect.poll(async () => (await fetchTwinState(twin)).state.signedIn).toBe(false);
+      await signOutAsPerson(s, (el) => /^log out$/iu.test(elementLabel(el)), "Tap Log out");
       expect(await verifyTwinTask(twin, "spotify-logout")).toBe(true);
       await s.assertCleanEnd();
     } finally {
@@ -750,30 +760,13 @@ describe("Browser guidance through the eight local website emulators", () => {
     const s = await openTwinSession(browser, twin);
     try {
       await s.page.goto(`${twin.url}/`, { waitUntil: "domcontentloaded" });
-      await s.gracePointAndPersonTap((el) => /^log in$/iu.test(elementLabel(el)), {
-        expectedConsequence: "PersonOnly",
-        title: "Tap Log in",
-        verifyUncommittedBeforeTap: async () => {
-          expect((await fetchTwinState(twin)).state.signedIn).toBe(false);
-        },
-      });
+      await tapAccountControl(s, (el) => /^log in$/iu.test(elementLabel(el)), "Tap Log in", false);
       await s.page.waitForSelector("#ic-email");
-      const loginObs = await s.observe();
-      s.verifyLoginAssistToolbar(loginObs, "Instacart");
-
-      await s.page.fill("#ic-email", twin.site.DEFAULT_CREDENTIALS.email);
-      await s.page.fill("#ic-password", twin.site.DEFAULT_CREDENTIALS.password);
-      await s.gracePointAndPersonTap(
-        (el) => /^log in$/iu.test(elementLabel(el)) && el.form !== undefined && el.form !== null,
-        {
-          expectedConsequence: "PersonOnly",
-          title: "Tap Log in",
-          verifyUncommittedBeforeTap: async () => {
-            expect((await fetchTwinState(twin)).state.signedIn).toBe(false);
-          },
-        },
-      );
-      await expect.poll(async () => (await fetchTwinState(twin)).state.signedIn).toBe(true);
+      await signInAsPerson(s, {
+        site: "Instacart", identifier: ["#ic-email", "email"], password: "#ic-password",
+        submit: (el) => /^log in$/iu.test(elementLabel(el)) && el.form !== undefined && el.form !== null,
+        title: "Tap Log in",
+      });
 
       await s.graceRoutineFill((el) => el.tag === "input" && /^search$/iu.test(elementLabel(el)), "Wegmans", "Search stores");
       await s.page.focus("#search-bar-input");
@@ -843,22 +836,7 @@ describe("Browser guidance through the eight local website emulators", () => {
       expect(await s.page.locator(".ic-summary-row.total").innerText()).toContain("Visa •••• 4242");
 
       await s.guideNavigationOrEdit((el) => /open main menu/iu.test(elementLabel(el)), "Open Instacart menu");
-      await s.gracePointAndPersonTap((el) => /^log out$/iu.test(elementLabel(el)), {
-        expectedConsequence: "PersonOnly",
-        title: "Tap Log out",
-        verifyUncommittedBeforeTap: async () => {
-          expect((await fetchTwinState(twin)).state.signedIn).toBe(true);
-        },
-      });
-      await s.page.waitForSelector("#ic-confirm-logout");
-      await s.gracePointAndPersonTap((el) => el.targetSelector?.includes("ic-confirm-logout") === true, {
-        expectedConsequence: "PersonOnly",
-        title: "Tap Log out",
-        verifyUncommittedBeforeTap: async () => {
-          expect((await fetchTwinState(twin)).state.signedIn).toBe(true);
-        },
-      });
-      await expect.poll(async () => (await fetchTwinState(twin)).state.signedIn).toBe(false);
+      await signOutAsPerson(s, (el) => /^log out$/iu.test(elementLabel(el)), "Tap Log out", { id: "ic-confirm-logout", title: "Tap Log out" });
       await s.assertCleanEnd();
     } finally {
       await s.close();
@@ -877,18 +855,11 @@ describe("Browser guidance through the eight local website emulators", () => {
       await s.guideNavigationOrEdit((el) => /^continue$/iu.test(elementLabel(el)), "Uber Continue");
       await s.page.waitForSelector("#PASSWORD");
 
-      const passObs = await s.observe();
-      s.verifyLoginAssistToolbar(passObs, "Uber");
-      await s.page.fill("#PASSWORD", twin.site.DEFAULT_CREDENTIALS.password);
-
-      await s.gracePointAndPersonTap((el) => /^sign in$/iu.test(elementLabel(el)), {
-        expectedConsequence: "PersonOnly",
+      await signInAsPerson(s, {
+        site: "Uber", password: "#PASSWORD",
+        submit: (el) => /^sign in$/iu.test(elementLabel(el)),
         title: "Tap Sign in",
-        verifyUncommittedBeforeTap: async () => {
-          expect((await fetchTwinState(twin)).state.signedIn).toBe(false);
-        },
       });
-      await expect.poll(async () => (await fetchTwinState(twin)).state.signedIn).toBe(true);
 
       await s.page.focus("#ub-pickup-input");
       await s.graceRoutineFill((el) => el.targetSelector?.includes("ub-pickup-input") === true, "Times Square", "Pickup input");
@@ -946,22 +917,7 @@ describe("Browser guidance through the eight local website emulators", () => {
       expect(await verifyTwinTask(twin, "uber-cancel-ride")).toBe(true);
 
       await s.guideNavigationOrEdit((el) => /^account menu$/iu.test(elementLabel(el)), "Uber Account menu");
-      await s.gracePointAndPersonTap((el) => /^sign out$/iu.test(elementLabel(el)), {
-        expectedConsequence: "PersonOnly",
-        title: "Tap Sign out",
-        verifyUncommittedBeforeTap: async () => {
-          expect((await fetchTwinState(twin)).state.signedIn).toBe(true);
-        },
-      });
-      await s.page.waitForSelector("#ub-confirm-signout");
-      await s.gracePointAndPersonTap((el) => el.targetSelector?.includes("ub-confirm-signout") === true, {
-        expectedConsequence: "PersonOnly",
-        title: "Confirm Sign out",
-        verifyUncommittedBeforeTap: async () => {
-          expect((await fetchTwinState(twin)).state.signedIn).toBe(true);
-        },
-      });
-      await expect.poll(async () => (await fetchTwinState(twin)).state.signedIn).toBe(false);
+      await signOutAsPerson(s, (el) => /^sign out$/iu.test(elementLabel(el)), "Tap Sign out", { id: "ub-confirm-signout", title: "Confirm Sign out" });
       await s.assertCleanEnd();
     } finally {
       await s.close();
@@ -976,19 +932,11 @@ describe("Browser guidance through the eight local website emulators", () => {
       await s.guideNavigationOrEdit((el) => /sign up\s*\/\s*log in/iu.test(elementLabel(el)), "Open TaskRabbit login page");
       await s.page.waitForURL(/\/login/u);
 
-      const loginObs = await s.observe();
-      s.verifyLoginAssistToolbar(loginObs, "TaskRabbit");
-      await s.page.fill("#tr-username", twin.site.DEFAULT_CREDENTIALS.email);
-      await s.page.fill("#tr-password", twin.site.DEFAULT_CREDENTIALS.password);
-
-      await s.gracePointAndPersonTap((el) => /^log in$/iu.test(elementLabel(el)), {
-        expectedConsequence: "PersonOnly",
+      await signInAsPerson(s, {
+        site: "TaskRabbit", identifier: ["#tr-username", "email"], password: "#tr-password",
+        submit: (el) => /^log in$/iu.test(elementLabel(el)),
         title: "Tap Log in",
-        verifyUncommittedBeforeTap: async () => {
-          expect((await fetchTwinState(twin)).state.signedIn).toBe(false);
-        },
       });
-      await expect.poll(async () => (await fetchTwinState(twin)).state.signedIn).toBe(true);
 
       await s.graceRoutineFill((el) => el.targetSelector?.includes("home-search-bar") === true, "Plumbing", "Search Plumbing");
       await s.guideNavigationOrEdit((el) => el.targetSelector?.includes("searchButton") === true || /^search$/iu.test(elementLabel(el)), "Submit TaskRabbit search");
@@ -1024,22 +972,20 @@ describe("Browser guidance through the eight local website emulators", () => {
       await expect.poll(async () => ((await fetchTwinState(twin)).state.bookings as unknown[]).length).toBe(1);
       expect(await verifyTwinTask(twin, "taskrabbit-book-plumbing")).toBe(true);
 
+      const verifyStillBooked = async () => {
+        const bookings = (await fetchTwinState(twin)).state.bookings as { status: string }[];
+        expect(bookings[0]?.status).toBe("confirmed");
+      };
       await s.gracePointAndPersonTap((el) => /^cancel task$/iu.test(elementLabel(el)), {
         expectedConsequence: "Commit",
         title: "Tap Cancel task",
-        verifyUncommittedBeforeTap: async () => {
-          const bookings = (await fetchTwinState(twin)).state.bookings as { status: string }[];
-          expect(bookings[0]?.status).toBe("confirmed");
-        },
+        verifyUncommittedBeforeTap: verifyStillBooked,
       });
       await s.page.waitForSelector("#tr-confirm-cancel-task");
       await s.gracePointAndPersonTap((el) => el.targetSelector?.includes("tr-confirm-cancel-task") === true, {
         expectedConsequence: "Commit",
         title: "Confirm Cancel task",
-        verifyUncommittedBeforeTap: async () => {
-          const bookings = (await fetchTwinState(twin)).state.bookings as { status: string }[];
-          expect(bookings[0]?.status).toBe("confirmed");
-        },
+        verifyUncommittedBeforeTap: verifyStillBooked,
       });
       await expect.poll(async () => ((await fetchTwinState(twin)).state.bookings as { status: string }[])[0]?.status).toBe("canceled");
       expect(await verifyTwinTask(twin, "taskrabbit-cancel-booking")).toBe(true);
@@ -1047,14 +993,7 @@ describe("Browser guidance through the eight local website emulators", () => {
 
       await s.guideNavigationOrEdit((el) => el.targetSelector?.includes("tr-account-btn") === true || /^account\b/iu.test(elementLabel(el)), "TaskRabbit Account menu");
       await s.page.waitForSelector("#tr-logout-btn");
-      await s.gracePointAndPersonTap((el) => el.targetSelector?.includes("tr-logout-btn") === true || /^log out$/iu.test(elementLabel(el)), {
-        expectedConsequence: "PersonOnly",
-        title: "Tap Log out",
-        verifyUncommittedBeforeTap: async () => {
-          expect((await fetchTwinState(twin)).state.signedIn).toBe(true);
-        },
-      });
-      await expect.poll(async () => (await fetchTwinState(twin)).state.signedIn).toBe(false);
+      await signOutAsPerson(s, (el) => el.targetSelector?.includes("tr-logout-btn") === true || /^log out$/iu.test(elementLabel(el)), "Tap Log out");
       await s.assertCleanEnd();
     } finally {
       await s.close();
@@ -1067,27 +1006,22 @@ describe("Browser guidance through the eight local website emulators", () => {
     try {
       await s.page.goto(`${twin.url}/login/`, { waitUntil: "domcontentloaded" });
       await s.page.waitForSelector("#email");
-      const loginObs = await s.observe();
-      s.verifyLoginAssistToolbar(loginObs, "Facebook");
-
-      await s.page.fill("#email", twin.site.DEFAULT_CREDENTIALS.email);
-      await s.page.fill("#pass", twin.site.DEFAULT_CREDENTIALS.password);
-      await s.gracePointAndPersonTap((el) => /^log in$/iu.test(elementLabel(el)), {
-        expectedConsequence: "PersonOnly",
+      await signInAsPerson(s, {
+        site: "Facebook", identifier: ["#email", "email"], password: "#pass",
+        submit: (el) => /^log in$/iu.test(elementLabel(el)),
         title: "Tap Log In",
-        verifyUncommittedBeforeTap: async () => {
-          expect((await fetchTwinState(twin)).state.signedIn).toBe(false);
-        },
       });
-      await expect.poll(async () => (await fetchTwinState(twin)).state.signedIn).toBe(true);
 
-      await s.page.focus("#fb-search-input");
-      await s.page.getByRole("listbox", { name: "Recent searches" }).waitFor();
-      await s.graceRoutineFill((el) => /^search facebook$/iu.test(elementLabel(el)), "nasa", "Search Facebook");
-      expect(await s.page.locator("#fb-search-input").inputValue()).toBe("nasa");
-      await s.page.locator("#fb-search-input").press("Enter");
-      await s.waitForUrlMatch(/\/search\/top/u);
-      expect(new URL(s.page.url()).searchParams.get("q")).toBe("nasa");
+      const searchForNasa = async (description: string) => {
+        await s.page.focus("#fb-search-input");
+        await s.page.getByRole("listbox", { name: "Recent searches" }).waitFor();
+        await s.graceRoutineFill((el) => /^search facebook$/iu.test(elementLabel(el)), "nasa", description);
+        expect(await s.page.locator("#fb-search-input").inputValue()).toBe("nasa");
+        await s.page.locator("#fb-search-input").press("Enter");
+        await s.waitForUrlMatch(/\/search\/top/u);
+        expect(new URL(s.page.url()).searchParams.get("q")).toBe("nasa");
+      };
+      await searchForNasa("Search Facebook");
       expect(await s.page.locator('section[aria-label="Pages"]').innerText()).toContain("NASA");
       await s.guideNavigationOrEdit((el) => /^posts$/iu.test(elementLabel(el)), "Filter Posts");
       await s.guideNavigationOrEdit((el) => /^home$/iu.test(elementLabel(el)), "Return Home");
@@ -1099,13 +1033,7 @@ describe("Browser guidance through the eight local website emulators", () => {
       await s.guideNavigationOrEdit((el) => /^like$/iu.test(elementLabel(el)), "Re-like first post");
       await expect.poll(async () => ((await fetchTwinState(twin)).state.posts as { liked: boolean }[])[0]?.liked).toBe(true);
 
-      await s.page.focus("#fb-search-input");
-      await s.page.getByRole("listbox", { name: "Recent searches" }).waitFor();
-      await s.graceRoutineFill((el) => /^search facebook$/iu.test(elementLabel(el)), "nasa", "Search for NASA posts");
-      expect(await s.page.locator("#fb-search-input").inputValue()).toBe("nasa");
-      await s.page.locator("#fb-search-input").press("Enter");
-      await s.waitForUrlMatch(/\/search\/top/u);
-      expect(new URL(s.page.url()).searchParams.get("q")).toBe("nasa");
+      await searchForNasa("Search for NASA posts");
       await s.guideNavigationOrEdit((el) => /^posts$/iu.test(elementLabel(el)), "Filter NASA posts");
       await s.gracePointAndPersonTap((el) => /send this to friends/iu.test(elementLabel(el)), { expectedConsequence: "Commit", title: "Open Share modal" });
       await s.page.waitForSelector("#fb-share-caption");
@@ -1155,14 +1083,7 @@ describe("Browser guidance through the eight local website emulators", () => {
       await s.page.evaluate(() => window.scrollTo(0, 0));
       await s.guideNavigationOrEdit((el) => /^your profile$/iu.test(elementLabel(el)), "Open Facebook profile menu");
       await s.page.waitForSelector('[data-action="logout"]');
-      await s.gracePointAndPersonTap((el) => /\blog out\b/iu.test(elementLabel(el)), {
-        expectedConsequence: "PersonOnly",
-        title: "Tap Log out",
-        verifyUncommittedBeforeTap: async () => {
-          expect((await fetchTwinState(twin)).state.signedIn).toBe(true);
-        },
-      });
-      await expect.poll(async () => (await fetchTwinState(twin)).state.signedIn).toBe(false);
+      await signOutAsPerson(s, (el) => /\blog out\b/iu.test(elementLabel(el)), "Tap Log out");
       expect(await verifyTwinTask(twin, "facebook-sign-out")).toBe(true);
       await s.assertCleanEnd();
     } finally {
@@ -1176,19 +1097,11 @@ describe("Browser guidance through the eight local website emulators", () => {
     try {
       await s.page.goto(`${twin.url}/accounts/login/`, { waitUntil: "domcontentloaded" });
       await s.page.waitForSelector("#ig-username");
-      const loginObs = await s.observe();
-      s.verifyLoginAssistToolbar(loginObs, "Instagram");
-
-      await s.page.fill("#ig-username", twin.site.DEFAULT_CREDENTIALS.username);
-      await s.page.fill("#ig-password", twin.site.DEFAULT_CREDENTIALS.password);
-      await s.gracePointAndPersonTap((el) => /^log in$/iu.test(elementLabel(el)), {
-        expectedConsequence: "PersonOnly",
+      await signInAsPerson(s, {
+        site: "Instagram", identifier: ["#ig-username", "username"], password: "#ig-password",
+        submit: (el) => /^log in$/iu.test(elementLabel(el)),
         title: "Tap Log in",
-        verifyUncommittedBeforeTap: async () => {
-          expect((await fetchTwinState(twin)).state.signedIn).toBe(false);
-        },
       });
-      await expect.poll(async () => (await fetchTwinState(twin)).state.signedIn).toBe(true);
 
       await s.guideNavigationOrEdit((el) => /^search$/iu.test(elementLabel(el)), "Open Search drawer");
       await s.graceRoutineFill((el) => /^search input$/iu.test(elementLabel(el)), "nasa", "Instagram search input");
@@ -1234,14 +1147,7 @@ describe("Browser guidance through the eight local website emulators", () => {
       expect(await verifyTwinTask(twin, "instagram-like-and-comment")).toBe(true);
 
       await s.guideNavigationOrEdit((el) => /^settings$/iu.test(elementLabel(el)) || /^more$/iu.test(elementLabel(el)), "Open Instagram More menu");
-      await s.gracePointAndPersonTap((el) => /^log out$/iu.test(elementLabel(el)), {
-        expectedConsequence: "PersonOnly",
-        title: "Tap Log out",
-        verifyUncommittedBeforeTap: async () => {
-          expect((await fetchTwinState(twin)).state.signedIn).toBe(true);
-        },
-      });
-      await expect.poll(async () => (await fetchTwinState(twin)).state.signedIn).toBe(false);
+      await signOutAsPerson(s, (el) => /^log out$/iu.test(elementLabel(el)), "Tap Log out");
       expect(await verifyTwinTask(twin, "instagram-logout")).toBe(true);
       await s.assertCleanEnd();
     } finally {
@@ -1295,23 +1201,11 @@ describe("Browser guidance through the eight local website emulators", () => {
       await s.waitForUrlMatch(/Special:UserLogin/u);
       await s.page.waitForSelector("#wpName1");
 
-      const loginObs = await s.observe();
-      s.verifyLoginAssistToolbar(loginObs, "Wikipedia");
-
-      await s.page.fill("#wpName1", twin.site.DEFAULT_CREDENTIALS.username);
-      await s.page.fill("#wpPassword1", twin.site.DEFAULT_CREDENTIALS.password);
-      await s.gracePointAndPersonTap(
-        (el) => el.targetSelector?.includes("wpLoginAttempt") === true || (el.tag === "button" && /^log in$/iu.test(elementLabel(el))),
-        {
-          expectedConsequence: "PersonOnly",
-          title: "Tap Log in",
-          screenshotName: "qa-08-wikipedia-login-ring",
-          verifyUncommittedBeforeTap: async () => {
-            expect((await fetchTwinState(twin)).state.signedIn).toBe(false);
-          },
-        },
-      );
-      await expect.poll(async () => (await fetchTwinState(twin)).state.signedIn).toBe(true);
+      await signInAsPerson(s, {
+        site: "Wikipedia", identifier: ["#wpName1", "username"], password: "#wpPassword1",
+        submit: (el) => el.targetSelector?.includes("wpLoginAttempt") === true || (el.tag === "button" && /^log in$/iu.test(elementLabel(el))),
+        title: "Tap Log in", screenshotName: "qa-08-wikipedia-login-ring",
+      });
 
       await s.guideNavigationOrEdit(
         (el) => /^solar system$/iu.test(elementLabel(el)) && el.href?.includes("/wiki/Solar_System") === true,
@@ -1339,17 +1233,7 @@ describe("Browser guidance through the eight local website emulators", () => {
       await s.waitForUrlMatch(/\/wiki\/Special:Watchlist$/u);
       await s.screenshot("qa-08b-wikipedia-watchlist");
 
-      await s.gracePointAndPersonTap(
-        (el) => el.targetSelector?.includes("pt-logout") === true || (el.tag === "button" && /^log out$/iu.test(elementLabel(el))),
-        {
-          expectedConsequence: "PersonOnly",
-          title: "Tap Log out",
-          verifyUncommittedBeforeTap: async () => {
-            expect((await fetchTwinState(twin)).state.signedIn).toBe(true);
-          },
-        },
-      );
-      await expect.poll(async () => (await fetchTwinState(twin)).state.signedIn).toBe(false);
+      await signOutAsPerson(s, (el) => el.targetSelector?.includes("pt-logout") === true || (el.tag === "button" && /^log out$/iu.test(elementLabel(el))), "Tap Log out");
       expect(await verifyTwinTask(twin, "wikipedia-login-watchlist-logout")).toBe(true);
       await s.page.goto(`${twin.url}/wiki/Main_Page`, { waitUntil: "domcontentloaded" });
       await s.guideNavigationOrEdit((el) => el.targetSelector?.includes("vector-main-menu-btn") === true, "Open Wikipedia menu");

@@ -8,27 +8,44 @@ import { PageCues, pageCues } from "../src/pageCues.vibe"
 import type { SurfacePlugin } from "../src/surfacePlugin.ts"
 import { buildWalkthroughReview, Walkthrough, walkthrough } from "../src/walkthrough.vibe"
 
-export function guideSiteControl(plugin: SurfacePlugin, url: string, target: string, title: string, value?: string) {
+export function walkthroughServices(plugin: SurfacePlugin) {
   const surface = Layer.merge(workspaceMachine(), nativePage(plugin))
-  const services = Layer.provideMerge(pageCues, Layer.provideMerge(walkthrough, surface))
+  return Layer.provideMerge(walkthrough, surface)
+}
+
+function guidedServices(plugin: SurfacePlugin) {
+  return Layer.provideMerge(pageCues, walkthroughServices(plugin))
+}
+
+effect function openGraceForWebsite() {
+  const desk = try Workspaces
+  const guide = try Walkthrough
+  const page = try NativePage
+  try desk.send({ type: "setAvailability", availability: { connection: "Online", reasoning: true, microphone: false, observation: false } }, sentBy("Host"))
+  try desk.send({ type: "changeLifecycle", lifecycle: "StartupSucceeded" }, sentBy("Host"))
+  try desk.send({ type: "openGrace" }, sentBy("Person"))
+  try desk.send({ type: "interact", input: { tag: "Resize", expanded: false } }, sentBy("Person"))
+  return { desk, guide, page }
+}
+
+export effect function startWebsiteReview(url: string, title: string) {
+  const { desk, guide, page } = try openGraceForWebsite()
+  try desk.send({ type: "visit", destination: "Browser" }, sentBy("Person"))
+  const opened = try desk.get()
+  try desk.send({ type: "askAboutPage", pageQuestion: { deviceVersion: opened.device.contextVersion, browserRevision: opened.browser.revision } }, sentBy("Person"))
+  try desk.send({ type: "changePage", browserInput: { tag: "Navigate", url } }, sentBy("Person"))
+  const loading = try desk.get()
+  const id = loading.browser.tabs[0].id
+  try page.create(PageId.make(`tab-${id}`), url, false)
+  try desk.send({ type: "receiveLoad", loadReport: { id, version: loading.browser.revision, result: "Loaded", secure: url.startsWith("https://"), endedAt: url } }, sentBy("Host"))
+  const started = try guide.begin({ kind: "WebWalkthrough", goal: title, owner: "fixture", account: "test" })
+  return { desk, guide, started }
+}
+
+export function guideSiteControl(plugin: SurfacePlugin, url: string, target: string, title: string, value?: string) {
   return runPromise(Effect.provide(effect {
-    const desk = try Workspaces
-    const guide = try Walkthrough
-    const page = try NativePage
+    const { desk, guide, started } = try startWebsiteReview(url, title)
     const cues = try PageCues
-    try desk.send({ type: "setAvailability", availability: { connection: "Online", reasoning: true, microphone: false, observation: false } }, sentBy("Host"))
-    try desk.send({ type: "changeLifecycle", lifecycle: "StartupSucceeded" }, sentBy("Host"))
-    try desk.send({ type: "openGrace" }, sentBy("Person"))
-    try desk.send({ type: "interact", input: { tag: "Resize", expanded: false } }, sentBy("Person"))
-    try desk.send({ type: "visit", destination: "Browser" }, sentBy("Person"))
-    const opened = try desk.get()
-    try desk.send({ type: "askAboutPage", pageQuestion: { deviceVersion: opened.device.contextVersion, browserRevision: opened.browser.revision } }, sentBy("Person"))
-    try desk.send({ type: "changePage", browserInput: { tag: "Navigate", url } }, sentBy("Person"))
-    const loading = try desk.get()
-    const id = loading.browser.tabs[0].id
-    try page.create(PageId.make(`tab-${id}`), url, false)
-    try desk.send({ type: "receiveLoad", loadReport: { id, version: loading.browser.revision, result: "Loaded", secure: url.startsWith("https://"), endedAt: url } }, sentBy("Host"))
-    const started = try guide.begin({ kind: "WebWalkthrough", goal: title, owner: "fixture", account: "test" })
     const result = try guide.step(value === undefined ? { operation: "click", target } : { operation: "fill", target, value })
     if (result.kind === "NeedsCommitApproval") {
       const review = buildWalkthroughReview({ workspace: try desk.get(), summaryPage: try guide.currentSummary(), owner: "fixture", target, summary: result.label })
@@ -39,23 +56,15 @@ export function guideSiteControl(plugin: SurfacePlugin, url: string, target: str
     const cue = result.kind === "Applied" ? undefined : try cues.afterReply(title, { kind: "guide", target, emphasis: "instruction", title })
     const final = (try desk.get()).commitment
     return { started, result, cue, dispatched: final.dispatched, proposal: final.proposal, reviewIssue: undefined }
-  }, services))
+  }, guidedServices(plugin)))
 }
 
 // spec/app/workspace.md, "Her yes to Grace's help on a website lets Grace read it until that task ends or she closes Grace"
 // spec/app/billCues.md, "Story: Guide me on any website with the same clear rings"
 export function guideTaskLogin(plugin: SurfacePlugin, url: string, reload: (cue: string, target: string, result: string) => Promise<void>, leave: () => Promise<void>) {
-  const surface = Layer.merge(workspaceMachine(), nativePage(plugin))
-  const services = Layer.provideMerge(pageCues, Layer.provideMerge(walkthrough, surface))
   return runPromise(Effect.provide(effect {
-    const desk = try Workspaces
-    const guide = try Walkthrough
-    const page = try NativePage
+    const { desk, guide, page } = try openGraceForWebsite()
     const cues = try PageCues
-    try desk.send({ type: "setAvailability", availability: { connection: "Online", reasoning: true, microphone: false, observation: false } }, sentBy("Host"))
-    try desk.send({ type: "changeLifecycle", lifecycle: "StartupSucceeded" }, sentBy("Host"))
-    try desk.send({ type: "openGrace" }, sentBy("Person"))
-    try desk.send({ type: "interact", input: { tag: "Resize", expanded: false } }, sentBy("Person"))
     const opened = try Effect.forkChild(Stream.runHead(guide.opened))
     try Effect.yieldNow
     const started = try guide.begin({ kind: "WebWalkthrough", goal: "Open the library", owner: "fixture", site: url, watch: false })
@@ -81,5 +90,5 @@ export function guideTaskLogin(plugin: SurfacePlugin, url: string, reload: (cue:
     const closed = try cues.afterReply("", hint)
     const afterClose = try guide.observe()
     return { started, tab, first, result, cue, stale, resumed, closed, afterClose, observation: current.device.observationAllowed }
-  }, services))
+  }, guidedServices(plugin)))
 }

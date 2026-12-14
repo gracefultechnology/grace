@@ -48,7 +48,14 @@ export const graceTests = ({ root, commands, provide, browser = {}, reporters }:
         dedupe: [...(config.resolve?.dedupe ?? []), "effect", "vibelang-runtime", "react", "react-dom"],
         conditions: ["eliza-source", ...defaultClientConditions],
       },
-      test: { ...config.test, ...(reporters && { reporters }), projects, provide, globalSetup: [fileURLToPath(new URL("setup.vibe", import.meta.url))] },
+      test: {
+        ...config.test,
+        ...(reporters && { reporters }),
+        alias: { "@elizaos/os-bridges": fileURLToPath(new URL("../../../vendor/eliza/packages/os-bridges/src/index.vibe", import.meta.url)) },
+        projects,
+        provide,
+        globalSetup: [fileURLToPath(new URL("setup.vibe", import.meta.url))],
+      },
     };
   });
 };
