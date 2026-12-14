@@ -1,4 +1,4 @@
-import { useId, useState } from "react";
+import { useId, useState, type ComponentProps } from "react";
 import { LogOut, MessageSquareText } from "lucide-react";
 import { Button } from "./Button.tsx";
 import { BrowserDialog } from "./BrowserNoticeDialog.tsx";
@@ -19,7 +19,7 @@ export type WebsiteMessageLabels = {
   leave: string;
 };
 
-export type WebsiteMessageDialogProps = {
+export type WebsiteMessageDialogProps = Omit<ComponentProps<"div">, "title" | "children" | "ref"> & {
   kind: WebsiteMessageKind;
   /** The website, as the address shows it. */
   site: string;
@@ -35,7 +35,6 @@ export type WebsiteMessageDialogProps = {
   modal?: boolean;
   /** Words to replace, for another language; the rest keep their defaults. */
   labels?: Partial<WebsiteMessageLabels>;
-  className?: string;
 };
 
 const defaultLabels: WebsiteMessageLabels = {
@@ -55,7 +54,7 @@ const defaultLabels: WebsiteMessageLabels = {
  * @model spec/app/websiteRequests.md
  * @design packages/design-system/design.md#windows
  */
-export function WebsiteMessageDialog({ kind, site, message, defaultText = "", onAnswer, open = true, modal = true, labels: words, className }: WebsiteMessageDialogProps) {
+export function WebsiteMessageDialog({ kind, site, message, defaultText = "", onAnswer, open = true, modal = true, labels: words, className, ...props }: WebsiteMessageDialogProps) {
   const labels = { ...defaultLabels, ...words };
   const [text, setText] = useState(defaultText);
   const [prev, setPrev] = useState({ open, kind, site, message, defaultText });
@@ -87,6 +86,7 @@ export function WebsiteMessageDialog({ kind, site, message, defaultText = "", on
           </>
         )
       }
+      {...props}
     >
       <Panel id={quoteId} className="mt-3.5 px-5 py-4">
         <blockquote className="m-0 text-body-lg leading-[30px] break-words whitespace-pre-line text-foreground before:content-['“'] after:content-['”']">

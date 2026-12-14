@@ -72,7 +72,7 @@ const home: HomeScreenProps = {
       { id: "instacart", title: "Instacart", url: "https://www.instacart.com/" }, { id: "uber", title: "Uber", url: "https://m.uber.com/" },
     ] } },
     { page: "SecondShortcuts", slot: { tag: "ShortcutClusterSlot", clusterIndex: 1, items: [
-      { id: "facebook", title: "Facebook", url: "https://www.facebook.com/" }, { id: "wikipedia", title: "Wikipedia", url: "https://www.wikipedia.org/" },
+      { id: "facebook", title: "Facebook", url: "https://www.facebook.com/" }, { id: "wikipedia", title: "Wikipedia", url: "https://en.wikipedia.org/" },
     ] } },
     { page: "DocumentsAndRides", slot: { tag: "DocumentsSlot" } },
     { page: "DeliveryAndPasswords", slot: { tag: "PasswordsSlot" } },

@@ -13,6 +13,7 @@ export const meta: ComponentMeta<CompanionTabBarProps> = {
   examples: {
     "Calendar Active": { activeTab: "CalendarTab" },
     "People Active": { activeTab: "PeopleTab" },
+    "With Badges": { activeTab: "HomeTab", badges: { HomeTab: 2, PeopleTab: 1 } },
   },
   decorator: (story) => <div className="max-w-[430px] bg-surface-subtle p-4">{story()}</div>,
   play: {

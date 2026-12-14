@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import type { ComponentProps, ReactNode } from "react";
 import { Camera, MapPin, Mic } from "lucide-react";
 import { Button } from "./Button.tsx";
 import { BrowserDialog } from "./BrowserNoticeDialog.tsx";
@@ -14,7 +14,7 @@ export type SitePermissionLabels = {
   deny: string;
 };
 
-export type SitePermissionDialogProps = {
+export type SitePermissionDialogProps = Omit<ComponentProps<"div">, "title" | "children" | "ref"> & {
   /** The website asking, the top frame's, as the address shows it. */
   site: string;
   /** The devices it asks for, answered together. */
@@ -31,7 +31,6 @@ export type SitePermissionDialogProps = {
   modal?: boolean;
   /** Words to replace, for another language; the rest keep their defaults. */
   labels?: Partial<SitePermissionLabels>;
-  className?: string;
 };
 
 const nouns: Record<SiteDevice, string> = { camera: "camera", microphone: "microphone", location: "location" };
@@ -59,7 +58,7 @@ const defaultLabels: SitePermissionLabels = {
  * @model spec/app/websiteRequests.md
  * @design packages/design-system/design.md#windows
  */
-export function SitePermissionDialog({ site, devices, waiting = false, onAllow, onDeny, open = true, modal = true, labels: words, className }: SitePermissionDialogProps) {
+export function SitePermissionDialog({ site, devices, waiting = false, onAllow, onDeny, open = true, modal = true, labels: words, className, ...props }: SitePermissionDialogProps) {
   const labels = { ...defaultLabels, ...words };
   return (
     <BrowserDialog
@@ -77,6 +76,7 @@ export function SitePermissionDialog({ site, devices, waiting = false, onAllow, 
           <Button variant="tinted" size="pill" disabled={waiting} onClick={onDeny}>{labels.deny}</Button>
         </>
       }
+      {...props}
     >
       {devices.length > 1 && (
         <div aria-hidden className="mt-3.5 flex gap-3">

@@ -2,7 +2,7 @@ import { expect, fn, userEvent, within } from "storybook/test";
 import type { ComponentMeta } from "vibestack/stories";
 import type { OutcomeCheckCardProps } from "./OutcomeCheckCard.tsx";
 import { billCheckLabels, bookingCheckLabels } from "./taskLabels.ts";
-import { inGrace } from "./TaskFactsCard.meta.tsx";
+import { inGrace } from "./TaskReviewCard.meta.tsx";
 
 const check = fn();
 const openSite = fn();
