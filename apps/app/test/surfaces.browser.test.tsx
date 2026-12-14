@@ -304,6 +304,15 @@ it("Rides booking, Delivery item edit/checkout, Services visit-day, HazardSheet,
   await expect.element(page.getByText(/Good (?:morning|afternoon|evening), Eleanor/)).toBeVisible();
 });
 
+// spec/app/shortcuts.md, "Story: Open everyday web apps from quarter tiles on Home"
+async function expectShortcut(name: string) {
+  const tile = page.getByRole("button", { name, exact: true });
+  await expect.element(tile).toBeVisible();
+  await expect.element(tile).toHaveAttribute("data-story", 'spec/app/shortcuts.md, "Story: Open everyday web apps from quarter tiles on Home"');
+  await expect.element(tile).toHaveAttribute("data-quint", "openShortcut");
+  return tile;
+}
+
 // spec/app/shell.md, "Story: Reach everyday tasks from Home"; spec/shared/calling.md, "Story: See video calling on Home"; spec/shared/careCircle.md, "Story: Choose who can call me, view my screen, and control my screen independently"
 it("Default-OFF videoCallingEnabled hides Video calling, Benefits, and screen control while exposing tablet parity settings", async () => {
   const enclave = fakeEnclave();
@@ -313,7 +322,12 @@ it("Default-OFF videoCallingEnabled hides Video calling, Benefits, and screen co
   await expect.element(page.getByRole("button", { name: /^Reminders\b/ })).toBeVisible();
   expect(page.getByRole("button", { name: /^Video calling\b/ }).query()).toBeNull();
 
+  // spec/app/shortcuts.md, "Story: Open everyday web apps from quarter tiles on Home"
+  await act(() => userEvent.click(page.getByRole("button", { name: "Page 3", exact: true })));
+  for (const name of ["YouTube Videos", "Spotify Music", "Instacart Delivery", "Uber Rides"]) await expectShortcut(name);
+
   await act(() => userEvent.click(page.getByRole("button", { name: "Page 4", exact: true })));
+  for (const name of ["TaskRabbit Home Services", "Facebook Social", "Instagram Social", "Wikipedia Encyclopedia"]) await expectShortcut(name);
   await expect.element(page.getByRole("button", { name: /^Documents\b/ })).toBeVisible();
   await expect.element(page.getByRole("button", { name: /^Rides\b/ })).toBeVisible();
   expect(page.getByRole("button", { name: /^Benefits\b/ }).query()).toBeNull();
@@ -335,7 +349,7 @@ it("Default-OFF videoCallingEnabled hides Video calling, Benefits, and screen co
 });
 
 // spec/app/shortcuts.md, "Story: Add, edit, remove and reflow Home shortcuts without blank gaps"
-it("HomeScreen without Passwordsreflows cleanly across N=0, 7, and 16 shortcuts (3, 4, and 5 pages)", async () => {
+it("HomeScreen without Passwords reflows cleanly across N=0, 7, and 16 shortcuts (3, 4, and 5 pages)", async () => {
   const host = document.createElement("div");
   host.style.width = "1280px";
   host.style.height = "800px";

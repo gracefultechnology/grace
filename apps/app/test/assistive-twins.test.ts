@@ -84,6 +84,7 @@ async function resetTwin(handle: TwinHandle): Promise<void> {
   expect(res.status()).toBe(200);
 }
 
+const literalSearch = 'Tea & "coffee" <em>today</em>';
 type ControlMatch = (el: ObservedElement) => boolean;
 
 type PersonTap = {
@@ -441,6 +442,19 @@ async function signInAsPerson(s: TwinSession, form: {
   await expect.poll(async () => (await fetchTwinState(s.handle)).state.signedIn).toBe(true);
 }
 
+async function checkPlayerVolume(s: TwinSession, selector: string, attribute: string) {
+  const readVolume = Schema.decodeUnknownSync(Schema.Struct({ volume: Schema.Number }));
+  const volume = async () => readVolume((await fetchTwinState(s.handle)).state.player).volume;
+  const before = await volume();
+  await s.guideNavigationOrEdit((el) => /^volume up$/iu.test(elementLabel(el)), "Volume up");
+  await expect.poll(volume).toBeGreaterThan(before);
+  const raised = await volume();
+  await s.page.locator(`${selector}[${attribute}="${raised}"]`).waitFor();
+  await s.guideNavigationOrEdit((el) => /^volume down$/iu.test(elementLabel(el)), "Volume down");
+  await expect.poll(volume).toBeLessThan(raised);
+  await s.page.locator(`${selector}[${attribute}="${await volume()}"]`).waitFor();
+}
+
 async function signOutAsPerson(s: TwinSession, match: ControlMatch, title: string, confirmation?: { id: string; title: string }) {
   await tapAccountControl(s, match, title, true);
   if (confirmation) {
@@ -696,15 +710,7 @@ describe("Browser guidance through the eight local website emulators", () => {
         await s.page.locator(playing ? '#ytp-play-btn[aria-label="Pause (k)"]' : '#ytp-play-btn[aria-label="Play (k)"]').waitFor();
       };
       await setPlayback(false);
-      const volume = async () => Schema.decodeUnknownSync(Schema.Struct({ volume: Schema.Number }))((await fetchTwinState(twin)).state.player).volume;
-      const initialVolume = await volume();
-      await s.guideNavigationOrEdit((el) => /^volume up$/iu.test(elementLabel(el)), "Volume up");
-      await expect.poll(volume).toBeGreaterThan(initialVolume);
-      const volAfterUp = await volume();
-      await s.page.locator(`#ytp-volume-panel[aria-valuenow="${volAfterUp}"]`).waitFor();
-      await s.guideNavigationOrEdit((el) => /^volume down$/iu.test(elementLabel(el)), "Volume down");
-      await expect.poll(volume).toBeLessThan(volAfterUp);
-      await s.page.locator(`#ytp-volume-panel[aria-valuenow="${await volume()}"]`).waitFor();
+      await checkPlayerVolume(s, "#ytp-volume-panel", "aria-valuenow");
 
       await s.guideNavigationOrEdit((el) => /^mute \(m\)$/iu.test(elementLabel(el)), "Mute");
       await expect.poll(async () => ((await fetchTwinState(twin)).state.player as { muted: boolean }).muted).toBe(true);
@@ -792,11 +798,7 @@ describe("Browser guidance through the eight local website emulators", () => {
       await expect.poll(async () => ((await fetchTwinState(twin)).state.player as { playing: boolean }).playing).toBe(true);
       await s.page.locator('#npb-playpause[aria-label="Pause"]').waitFor();
 
-      await s.guideNavigationOrEdit((el) => /^volume up$/iu.test(elementLabel(el)), "Spotify volume up");
-      const volUp = ((await fetchTwinState(twin)).state.player as { volume: number }).volume;
-      await s.guideNavigationOrEdit((el) => /^volume down$/iu.test(elementLabel(el)), "Spotify volume down");
-      const volDown = ((await fetchTwinState(twin)).state.player as { volume: number }).volume;
-      expect(volDown).toBeLessThan(volUp);
+      await checkPlayerVolume(s, "#npb-vol-range", "value");
 
       await s.guideNavigationOrEdit((el) => /^mute$/iu.test(elementLabel(el)), "Spotify mute");
       await expect.poll(async () => ((await fetchTwinState(twin)).state.player as { muted: boolean }).muted).toBe(true);
@@ -876,6 +878,30 @@ describe("Browser guidance through the eight local website emulators", () => {
     }
   }, 45_000);
 
+  // spec/app/shortcuts.md, "Story: Everyday assistive journeys across the eight default web apps"
+  it("Spotify returns to a local search after login and rejects cross-origin return paths", async () => {
+    const twin = twins.sites.spotify;
+    const otherHost = new URL(twins.sites.youtube.url).host;
+    const ownHost = new URL(twin.url).host;
+    const search = "/search/piano?from=home";
+    const s = await openTwinSession(browser, twin);
+    try {
+      for (const path of [search, `//${otherHost}/`, `/\\${otherHost}/`, `//user@${ownHost}/search`, "//["]) {
+        await s.page.goto(`${twin.url}/login?continue=${encodeURIComponent(path)}`);
+        await s.page.fill("#username", twin.site.DEFAULT_CREDENTIALS.email);
+        await s.page.click("#continue-btn");
+        await s.page.fill("#password", twin.site.DEFAULT_CREDENTIALS.password);
+        await s.page.click("#login-submit-btn");
+        await s.page.waitForURL(`${twin.url}${path === search ? search : "/"}`);
+        expect((await fetchTwinState(twin)).state.signedIn).toBe(true);
+        await s.page.goto(`${twin.url}/logout`);
+      }
+      await s.assertCleanEnd();
+    } finally {
+      await s.close();
+    }
+  }, 45_000);
+
   it("3. Instacart (Delivery): login, search & select store, add/remove/clear cart, re-add, checkout, Grace rings Pay without clicking, person pays, logout", async () => {
     const twin = twins.sites.instacart;
     const s = await openTwinSession(browser, twin);
@@ -889,12 +915,18 @@ describe("Browser guidance through the eight local website emulators", () => {
         title: "Tap Log in",
       });
 
+      await s.page.goto(`${twin.url}/store/s?k=${encodeURIComponent(literalSearch)}`);
+      expect(await s.page.inputValue("#search-bar-input")).toBe(literalSearch);
+      expect(await s.page.locator("h1").textContent()).toBe(`Results for "${literalSearch}"`);
+      expect(await s.page.locator("main p").textContent()).toContain(`No items matched "${literalSearch}"`);
       await s.graceRoutineFill((el) => el.tag === "input" && /^search$/iu.test(elementLabel(el)), "Wegmans", "Search stores");
       await s.page.focus("#search-bar-input");
       await s.page.keyboard.press("Enter");
       await s.guideNavigationOrEdit((el) => /wegmans/iu.test(elementLabel(el)), "Select Wegmans store");
       await s.waitForUrlMatch(/\/store\/wegmans\/storefront/u);
 
+      await s.page.getByRole("button", { name: "Dairy & Eggs", exact: true }).click();
+      expect(await s.page.locator("h1").textContent()).toBe("Wegmans — Dairy & Eggs");
       await s.graceRoutineFill((el) => el.tag === "input" && /^search$/iu.test(elementLabel(el)), "milk", "Search milk in Wegmans");
       await s.page.focus("#search-bar-input");
       await s.page.keyboard.press("Enter");
@@ -1059,6 +1091,9 @@ describe("Browser guidance through the eight local website emulators", () => {
         title: "Tap Log in",
       });
 
+      await s.page.focus("#home-search-bar");
+      await s.page.fill("#home-search-bar", literalSearch);
+      expect(await s.page.inputValue("#home-search-bar")).toBe(literalSearch);
       await s.graceRoutineFill((el) => el.targetSelector?.includes("home-search-bar") === true, "Plumbing", "Search Plumbing");
       await s.guideNavigationOrEdit((el) => el.targetSelector?.includes("searchButton") === true || /^search$/iu.test(elementLabel(el)), "Submit TaskRabbit search");
       await s.waitForUrlMatch(/\/book\/2055\/details/u);
@@ -1132,6 +1167,10 @@ describe("Browser guidance through the eight local website emulators", () => {
         submit: (el) => /^log in$/iu.test(elementLabel(el)),
         title: "Tap Log In",
       });
+
+      await s.page.goto(`${twin.url}/search/top/?q=${encodeURIComponent(literalSearch)}`);
+      expect(await s.page.inputValue("#fb-search-input")).toBe(literalSearch);
+      expect(await s.page.locator("main p").textContent()).toBe(`No results found for “${literalSearch}”.`);
 
       const searchForNasa = async (description: string) => {
         await s.page.focus("#fb-search-input");
