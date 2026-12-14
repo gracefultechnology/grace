@@ -11,6 +11,8 @@
 .gx-card .gx-body{position:absolute;left:22px;right:22px;top:100px;bottom:22px;display:flex;flex-direction:column;gap:12px}
 .gx-card.gx-tall .gx-body{left:24px;right:24px;top:116px;bottom:24px;gap:14px}
 .gx-card .gx-body>.lwait:last-child{margin-top:auto}
+#home .hgrid>.lc{transition-property:top,height}
+@media (prefers-reduced-motion:reduce){#home .hgrid>.lc{transition:none}}
 #home.cmp .gx-card .gx-body{bottom:56px}
 #home.cmp .gx-card.gx-tall .gx-body{bottom:58px}
 #home.cmp .gx-card[data-gx-page-end] .gx-body{right:68px}

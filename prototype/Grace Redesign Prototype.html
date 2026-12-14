@@ -2896,6 +2896,8 @@ window.GraceCore={S,X,HM,APPS,AXP,PHOTO,PEOPLE,TS,D0,$,esc,axi,av,hdr,addD,sameD
 .gx-card .gx-body{position:absolute;left:22px;right:22px;top:100px;bottom:22px;display:flex;flex-direction:column;gap:12px}
 .gx-card.gx-tall .gx-body{left:24px;right:24px;top:116px;bottom:24px;gap:14px}
 .gx-card .gx-body>.lwait:last-child{margin-top:auto}
+#home .hgrid>.lc{transition-property:top,height}
+@media (prefers-reduced-motion:reduce){#home .hgrid>.lc{transition:none}}
 #home.cmp .gx-card .gx-body{bottom:56px}
 #home.cmp .gx-card.gx-tall .gx-body{bottom:58px}
 #home.cmp .gx-card[data-gx-page-end] .gx-body{right:68px}
@@ -4236,11 +4238,13 @@ window.GraceCore={S,X,HM,APPS,AXP,PHOTO,PEOPLE,TS,D0,$,esc,axi,av,hdr,addD,sameD
   }
 
   function reflowHome() {
+    const right = activeHomePages[HM.page]?.columns[1][0];
     syncShortcutClusters();
     if (!started) return;
     const shifts = call.hmGeom();
     G.setHmp(shifts);
-    HM.page = clamp(HM.page, 0, Math.max(0, shifts.length - 1));
+    const position = activeHomePages.findIndex((page) => page.columns[1][0] === right);
+    HM.page = position >= 0 ? position : clamp(HM.page, 0, shifts.length - 1);
     cancelAnimationFrame(HM.raf);
     window.__hmApply(shifts[HM.page]);
     paintHomeChrome();
@@ -4260,15 +4264,16 @@ window.GraceCore={S,X,HM,APPS,AXP,PHOTO,PEOPLE,TS,D0,$,esc,axi,av,hdr,addD,sameD
 
   function showCardsInView() {
     document.querySelectorAll('#home .hgrid > .lc').forEach((element) => {
-      const left = element.offsetLeft - HM.shift;
+      const left = parseFloat(element.style.left) - HM.shift;
+      const right = left + parseFloat(element.style.width);
       if (element.classList.contains('gx-cluster')) {
-        element.dataset.column = left < element.offsetWidth / 2 ? '0' : '1';
+        element.dataset.column = left < (right - left) / 2 ? '0' : '1';
         element.querySelectorAll(':scope > .hlay ~ .hlay').forEach((layer) => { layer.inert = true; });
       }
       if (element.classList.contains('gx-cluster') || element.dataset.app === 'passwords') {
-        element.inert = left < -1 || left + element.offsetWidth > VIEW_WIDTH + 1;
+        element.inert = left < -1 || right > VIEW_WIDTH + 1;
       }
-      element.style.visibility = left < VIEW_WIDTH && left + element.offsetWidth > 0 ? '' : 'hidden';
+      element.style.visibility = left < VIEW_WIDTH && right > 0 ? '' : 'hidden';
     });
   }
 
@@ -21064,7 +21069,7 @@ LAYER.states('Home shortcuts', () => [
     },
   },
   {
-    label: 'Keep 4 tiles (4 pages)',
+    label: 'Keep 4 tiles (one group)',
     run: () => {
       shortcuts.splice(0, shortcuts.length, ...DEFAULT_SHORTCUTS.slice(0, 4).map((entry) => ({ ...entry })));
       saveShortcuts();

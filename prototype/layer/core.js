@@ -1234,11 +1234,13 @@
   }
 
   function reflowHome() {
+    const right = activeHomePages[HM.page]?.columns[1][0];
     syncShortcutClusters();
     if (!started) return;
     const shifts = call.hmGeom();
     G.setHmp(shifts);
-    HM.page = clamp(HM.page, 0, Math.max(0, shifts.length - 1));
+    const position = activeHomePages.findIndex((page) => page.columns[1][0] === right);
+    HM.page = position >= 0 ? position : clamp(HM.page, 0, shifts.length - 1);
     cancelAnimationFrame(HM.raf);
     window.__hmApply(shifts[HM.page]);
     paintHomeChrome();
@@ -1258,15 +1260,16 @@
 
   function showCardsInView() {
     document.querySelectorAll('#home .hgrid > .lc').forEach((element) => {
-      const left = element.offsetLeft - HM.shift;
+      const left = parseFloat(element.style.left) - HM.shift;
+      const right = left + parseFloat(element.style.width);
       if (element.classList.contains('gx-cluster')) {
-        element.dataset.column = left < element.offsetWidth / 2 ? '0' : '1';
+        element.dataset.column = left < (right - left) / 2 ? '0' : '1';
         element.querySelectorAll(':scope > .hlay ~ .hlay').forEach((layer) => { layer.inert = true; });
       }
       if (element.classList.contains('gx-cluster') || element.dataset.app === 'passwords') {
-        element.inert = left < -1 || left + element.offsetWidth > VIEW_WIDTH + 1;
+        element.inert = left < -1 || right > VIEW_WIDTH + 1;
       }
-      element.style.visibility = left < VIEW_WIDTH && left + element.offsetWidth > 0 ? '' : 'hidden';
+      element.style.visibility = left < VIEW_WIDTH && right > 0 ? '' : 'hidden';
     });
   }
 
