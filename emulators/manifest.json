@@ -316,7 +316,7 @@
         "emulators/shared.ts"
       ],
       "status": "unverified",
-      "contractHash": "41798361ce4803ba01ed0001904c11bce087ac1191886ed83d571f103ab978bb",
+      "contractHash": "1ef3ae7a8124c6af61734f49971feeef71d7d4af79605b9e518ed790e9a25b47",
       "notes": "Stateful HTTP + binary WebSocket Grace Cloud Worker emulator (also exposes VITE_GRACE_CLOUD_WEB_ORIGIN) with email OTP, 2FA/SMS OTP, password backup, refresh cookies, Stripe webhooks, Gmail/Calendar/non-Google CRUD, and speech/LLM presets."
     },
     {
@@ -807,7 +807,7 @@
         "emulators/websites.ts"
       ],
       "status": "unverified",
-      "contractHash": "e0de30ce8d8ff9df2d0bf7f2412005e367ac5e37efa41c846d92443d0b5c6310",
+      "contractHash": "0f6ede37e70d0789d02d4b90032042aba80e03f5ae09c0a7a1b4856f7992ea03",
       "notes": "Loopback website fixture with seeded journeys and /__control/tasks, state, verify and reset controls."
     }
   ],

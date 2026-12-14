@@ -131,6 +131,17 @@ async function visit(name: SiteName, journey: (visit: Visit) => Promise<void>) {
   }
 }
 
+it("YouTube opens the selected video from short and mobile links without leaving the local site", () =>
+  visit("youtube", async ({ page, state }) => {
+    await page.goto("/aqz-KE-bpKQ?si=fixture");
+    expect(new URL(page.url()).search).toBe("?v=aqz-KE-bpKQ");
+    await expect.poll(() => page.title()).toContain("Big Buck Bunny");
+    await expect.poll(async () => (await state()).player).toMatchObject({ videoId: "aqz-KE-bpKQ", playing: true });
+    await page.goto("/watch?v=kyoto-walk-05");
+    await expect.poll(() => page.title()).toContain("Autumn Walk Through Kyoto");
+    await expect.poll(async () => (await state()).player).toMatchObject({ videoId: "kyoto-walk-05", playing: true });
+  }), 30_000);
+
 it("YouTube keeps Watch later and Favorites distinct after reopening each list", () =>
   visit("youtube", async ({ page, state }) => {
     await page.goto("/watch?v=piano-rain-01");

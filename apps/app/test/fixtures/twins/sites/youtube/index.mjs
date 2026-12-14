@@ -68,6 +68,14 @@ export async function handleRequest(req, res, state, ctx) {
     return sendHtml(res, renderWrongTurnStub(DISPLAY_NAME, slug, { homePath: '/' }));
   }
 
+  if (req.method === 'GET') {
+    const shortLink = /^\/([a-zA-Z0-9_-]+)\/?$/.exec(pathname);
+    if (shortLink && state.findVideo(shortLink[1])) return redirect(res, `/watch?v=${shortLink[1]}`);
+    if (pathname === '/watch' && !state.findVideo(searchParams.get('v'))) {
+      return sendJson(res, { error: 'Video unavailable' }, 404);
+    }
+  }
+
   if (req.method === 'GET' && SPA_ROUTES.has(pathname)) {
     return serveStaticFile(res, PUBLIC_DIR, 'youtube.html');
   }

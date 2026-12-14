@@ -5,6 +5,7 @@ import { TestClock } from "effect/testing";
 import { act } from "react";
 import { beforeAll, describe, expect, it, onTestFinished } from "vitest";
 import { page, userEvent } from "vitest/browser";
+import { Machine as Setup, tabletAccount } from "../gen/app__setup.effect.vibe";
 import { Machine as Notices } from "../gen/app__notices.effect.vibe";
 import { type Event as ProposalEvent, Machine as Proposals, addVisit } from "../gen/app__proposal.effect.vibe";
 import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe";
@@ -83,11 +84,16 @@ it("Due reminder on Home", async () => {
   let entries: typeof reminders = [];
   let changed: (() => void) | undefined;
   let accept = false;
+  let pending: Promise<{ reminders: typeof reminders }> | undefined;
+  let reads = 0;
   const runtime = ManagedRuntime.make(application(undefined, undefined, {
     native: true,
     reminders: {
       enableManagedReminders: () => Promise.resolve(),
-      managedDue: () => Promise.resolve({ reminders: entries }),
+      managedDue: () => {
+        reads++;
+        return pending ?? Promise.resolve({ reminders: entries });
+      },
       openManagedDue: ({ id: selected }) => { actions.push("open:" + selected); return Promise.resolve(); },
       dismissManagedDue: ({ id: selected }) => {
         actions.push("dismiss:" + selected);
@@ -151,6 +157,30 @@ it("Due reminder on Home", async () => {
   await dismiss();
   await expect.poll(() => actions).toEqual(["open:" + id, "dismiss:" + id, "dismiss:" + id]);
   await expect.element(banner).not.toBeInTheDocument();
+  const identify = (accountId: string, leaseVersion: string) => act(() => runtime.runPromise(Effect.flatMap(Setup, (setup) =>
+    setup.send({ type: "reportGraceAccount", report: tabletAccount({ tag: "LeaseMailReady", accountId, leaseVersion },
+      { tag: "TabletAccountUnavailable" }), link: { tag: "GoogleLinkUnknown" } }))));
+  await identify("first-owner", "lease-one");
+  await report(reminders);
+  await expect.element(banner).toBeVisible();
+  const prior = Promise.withResolvers<{ reminders: typeof reminders }>();
+  pending = prior.promise;
+  const before = reads;
+  await report(reminders);
+  await expect.poll(() => reads).toBeGreaterThan(before);
+  pending = undefined;
+  entries = [{ id, title: "Gym class", eventAt: reminders[0].eventAt }];
+  await identify("second-owner", "lease-two");
+  const gym = page.getByRole("status").filter({ hasText: "Gym class" });
+  await expect.element(gym).toBeVisible();
+  await act(() => { prior.resolve({ reminders }); });
+  await expect.element(banner).not.toBeInTheDocument();
+  expect(await due()).toEqual([expect.stringContaining("Gym class")]);
+  entries = [];
+  await identify("second-owner", "lease-three");
+  await expect.poll(due).toEqual([]);
+  await expect.element(gym).not.toBeInTheDocument();
+  expect(actions).toEqual(["open:" + id, "dismiss:" + id, "dismiss:" + id]);
 });
 
 // spec/app/notices.md, "Story: A due reminder wakes the tablet into its sheet"; spec/app/notices.md, "A due reminder is a sheet of its own, one at a time, that wakes the screen"

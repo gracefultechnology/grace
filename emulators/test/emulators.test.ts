@@ -1282,6 +1282,73 @@ describe("develop external service and Grace Cloud emulators", () => {
   });
 
   // spec/app/setup.md, "Story: Read the Google mail and calendar I connected"
+  // spec/app/calendarView.md, "Story: See a due reminder and open its event"
+  test("two Grace sessions keep separate calendar receipts and reminders for the same Google occurrence", async () => {
+    const api = `${emulators.graceCloud.origin}/api/v1`;
+    const calendar = `${api}/eliza/google/calendar`;
+    const schedule = `${api}/calendar-reminders/device`;
+    const signIn = await fetch(`${api}/app-auth/mobile/google`, {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email: "second@example.invalid" }),
+    });
+    expect(signIn.status).toBe(200);
+    const second = Schema.decodeUnknownSync(Schema.Struct({ accountId: Schema.NonEmptyString, token: Schema.NonEmptyString }))(await signIn.json());
+    expect(second.accountId).not.toBe(emulators.defaultAccountId);
+    const client = (accountId: string, token: string) => {
+      const headers = { authorization: `Bearer ${token}`, "content-type": "application/json" };
+      const grantId = emulators.defaultGoogleGrantId;
+      return {
+        headers,
+        async create(title: string) {
+          const res = await fetch(`${calendar}/events`, {
+            method: "POST", headers: { ...headers, "idempotency-key": "shared-local-request" },
+            body: JSON.stringify({ title, startAt: "2099-05-06T12:00:00Z", endAt: "2099-05-06T13:00:00Z" }),
+          });
+          expect(res.status).toBe(201);
+          return Schema.decodeUnknownSync(Schema.Struct({
+            event: Schema.Struct({ externalId: Schema.NonEmptyString, etag: Schema.NonEmptyString }),
+          }))(await res.json()).event;
+        },
+        choose(occurrenceId: string, version: string, minutes: number) {
+          return fetch(`${calendar}/reminder`, {
+            method: "POST", headers, body: JSON.stringify({ accountId, grantId, occurrenceId, version, minutes }),
+          });
+        },
+        async read(url: string) {
+          const res = await fetch(url, { headers });
+          expect(res.status).toBe(200);
+          return res.json() as Promise<unknown>;
+        },
+      };
+    };
+    const a = client(emulators.defaultAccountId, emulators.defaultSessionToken);
+    const b = client(second.accountId, second.token);
+    const event = await a.create("Afternoon walk");
+    expect((await b.create("Book club")).externalId).not.toBe(event.externalId);
+    expect(await a.create("Afternoon walk")).toEqual(event);
+    const { externalId: id, etag } = event;
+    const verify = `${schedule}?verify=${id}`;
+    const details = `${calendar}/reminder/event?occurrenceId=${id}`;
+    expect((await a.choose(id, etag, 60)).status).toBe(200);
+    expect((await fetch(details, { headers: b.headers })).status).toBe(404);
+    expect((await b.choose(id, etag, 0)).status).toBe(409);
+    expect((await b.choose(id, etag, 1440)).status).toBe(200);
+    expect(await a.read(verify)).toMatchObject({ occurrenceId: id, minutes: 60 });
+    expect(await b.read(verify)).toMatchObject({ occurrenceId: id, minutes: 1440 });
+    expect(await a.read(details)).toMatchObject({ accountId: emulators.defaultAccountId, occurrenceId: id });
+    expect((await a.choose(id, etag, 0)).status).toBe(200);
+    expect(await a.read(schedule)).toEqual({ reminders: [], nextPage: null });
+    expect(await b.read(verify)).toMatchObject({ occurrenceId: id, minutes: 1440 });
+    expect((await a.choose(id, etag, 60)).status).toBe(200);
+    const edit = await fetch(`${calendar}/events/${id}`, {
+      method: "PATCH", headers: { ...a.headers, "if-match": etag }, body: JSON.stringify({ title: "Walk in the park" }),
+    });
+    expect(edit.status).toBe(200);
+    expect(await a.read(schedule)).toEqual({ reminders: [], nextPage: null });
+    expect(await b.read(schedule)).toMatchObject({ reminders: [{ occurrenceId: id, minutes: 1440 }] });
+    expect((await fetch(verify, { headers: b.headers })).status).toBe(409);
+  });
+
+  // spec/app/setup.md, "Story: Read the Google mail and calendar I connected"
   // spec/app/calendarView.md, "Story: Browse my calendar and open an exact occurrence"
   test("a managed recurring appointment schedules and verifies the selected visit only, including provider changes", async () => {
     const base = `${emulators.graceCloud.origin}/api/v1`;
@@ -1971,6 +2038,15 @@ describe("develop-next Phase 2 external service and Grace Cloud Enclave emulator
       expect(catalog.siteId).toBe(id);
       expect(catalog.tasks.length).toBeGreaterThan(0);
       for (const task of catalog.tasks) expect(task.startPath).toMatch(/^\//);
+    }
+    const youtube = emulators.websites.youtube;
+    expect(emulators.websiteHosts["m.youtube.com"]).toBe(youtube);
+    expect(emulators.websiteHosts["youtu.be"]).toBe(youtube);
+    const shortLink = await fetch(`${youtube}/aqz-KE-bpKQ?si=fixture`, { redirect: "manual" });
+    expect(shortLink.status).toBe(302);
+    expect(shortLink.headers.get("location")).toBe("/watch?v=aqz-KE-bpKQ");
+    for (const path of ["/unknown-video", "/watch?v=unknown-video"]) {
+      expect((await fetch(youtube + path, { redirect: "error" })).status).toBe(404);
     }
     const uber = emulators.websites.uber;
     const state = async () => {

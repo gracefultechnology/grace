@@ -4,7 +4,7 @@ import { resolve } from "node:path";
 import { openWebsiteEmulators, readVideoLists, type AllTwinsHandle, type TwinHandle } from "./websiteEmulators.ts";
 import { Schema } from "effect";
 import { chromium, request, type APIRequestContext, type Browser, type BrowserContext, type Page } from "playwright";
-import { afterAll, assert, beforeAll, describe, expect, it, vi } from "vitest";
+import { afterAll, assert, beforeAll, describe, expect, inject, it, vi } from "vitest";
 import { pickSiteCue, siteGraceMayFill, siteGraceMayTap, sitePersonOnlyTap, type SiteElement } from "../gen/app__billCues.ts";
 import { checkoutObservation, checkoutFields } from "./checkoutObservation.ts";
 import { initial as initialShortcuts } from "../gen/app__shortcuts.ts";
@@ -12,7 +12,7 @@ import { computeBrowserToolbarState } from "../src/shortcuts.vibe";
 import { guideTaskLogin, guideSiteControl } from "./assistiveGuide.vibe";
 import type { SurfacePlugin } from "../src/surfacePlugin.ts";
 import { browserToolbarAction } from "../gen/app__browserControls.ts";
-import { hasObservedLoginForm, siteElementsOf, siteGuideRequest } from "../src/billPage.ts";
+import { billTargets, hasObservedLoginForm, personOnlyPress, siteElementsOf, siteGuideRequest } from "../src/billPage.ts";
 import { LinkObservation, PageId } from "../src/nativePage.schema.ts";
 import { summarizeRedactedPage } from "../src/walkthrough.schema.ts";
 import { observeFromDocumentStart, observeSite, type Site, type SurfaceCommand } from "./project.ts";
@@ -404,7 +404,7 @@ async function openTwinSession(browser: Browser, handle: TwinHandle): Promise<Tw
   };
 }
 
-async function observeLibrary(context: BrowserContext, origin: string) {
+async function observeWebsite(context: BrowserContext, origin: string) {
   const page = await context.newPage();
   const site: Site = { page, origin, browser: context, session: await observeFromDocumentStart(page) };
   const actions: string[] = [];
@@ -501,7 +501,7 @@ describe("Browser guidance through the eight local website emulators", () => {
           <label>Password <input type="password" autocomplete="current-password"></label>
           <button>Sign in</button></form></main>`,
       }) : route.abort());
-      const { page, site, actions } = await observeLibrary(context, origin);
+      const { page, site, actions } = await observeWebsite(context, origin);
       const visible = async () => Schema.decodeUnknownSync(InspectGuideResult)(await observeSite(site, { kind: "inspectGuide" })).ringAvailable;
       const plugin = {
         async createSurface(request: { readonly url?: string }) {
@@ -562,7 +562,7 @@ describe("Browser guidance through the eight local website emulators", () => {
             };
           </script></main>`,
       }) : route.abort());
-      const { page, site, actions } = await observeLibrary(context, origin);
+      const { page, site, actions } = await observeWebsite(context, origin);
       const plugin = {
         createSurface(request: { readonly url?: string }) { expect(request.url).toBe(url); return Promise.resolve(); },
         async controlPage(request: SurfaceCommand) {
@@ -589,6 +589,78 @@ describe("Browser guidance through the eight local website emulators", () => {
       await context.close();
     }
   }, 30_000);
+
+  // spec/app/billCues.md, "Story: Pay my bill with my own taps while Grace keeps pace"
+  // spec/app/billCues.md, "Only the person presses the bill page's buttons"
+  it("Riverside Power records the reviewed bill once, only after the person taps Pay now", async () => {
+    const { origin, hostname } = new URL(inject("site"));
+    expect(hostname).toBe("127.0.0.1");
+    const visit = `${origin}/bill-${crypto.randomUUID()}`;
+    const context = await browser.newContext({ serviceWorkers: "block" });
+    try {
+      const { page, site } = await observeWebsite(context, origin);
+      const blocked: string[] = [];
+      await context.route("**/*", (route) => {
+        const url = route.request().url();
+        if (url.startsWith(visit + "/")) return route.continue();
+        blocked.push(url);
+        return route.abort();
+      });
+      const payments = async () => {
+        const response = await controlApi.get(visit + "/paid");
+        expect(response.status()).toBe(200);
+        return Schema.decodeUnknownSync(Schema.Array(Schema.Struct({ amount: Schema.String, to: Schema.String })))(await response.json());
+      };
+      const posts: Array<[string, number]> = [];
+      page.on("response", (response) => {
+        if (response.request().method() === "POST") posts.push([response.url(), response.status()]);
+      });
+      const surface = { id: PAGE_ID, owner: "grace", session: "riverside", epoch: 1 };
+      const personTap = async (target: "SignInButton" | "AmountChoice" | "ContinueButton" | "SubmitPayment", text: string) => {
+        const seen = Schema.decodeUnknownSync(LinkObservation)(await observeSite(site, {
+          kind: "control", request: { ...surface, command: { subaction: "snapshot" } },
+        }));
+        const found = billTargets(seen).get(target);
+        if (!found) throw new Error("Missing observed bill control " + target);
+        const { nodeId } = found;
+        if (target !== "AmountChoice") expect(personOnlyPress(seen, nodeId)).toBe(true);
+        const { snapshotId } = seen.result;
+        const guidance = {
+          kind: "show", id: snapshotId, snapshotId, nodeId, origin, text, assistantName: "Grace",
+          tone: "instruction", expiresAt: Date.now() + 60_000,
+        } as const;
+        expect(await observeSite(site, {
+          kind: "control", request: { ...surface, documentId: seen.documentId, command: { subaction: "guide", guidance } },
+        })).toMatchObject({ result: { accepted: true } });
+        await expect.poll(() => observeSite(site, { kind: "inspectGuide" }), { timeout: 6_000, message: text }).toMatchObject({ ringAvailable: true });
+        expect(await payments()).toEqual([]);
+        expect(await observeSite(site, { kind: "tapGuide" })).toMatchObject({ tapped: true });
+      };
+
+      await page.goto(visit + "/bill/");
+      await page.getByLabel("Account number").fill("12345");
+      await page.getByLabel("Password").fill("riverside-fixture");
+      await personTap("SignInButton", "Tap Sign in");
+      await page.waitForURL(visit + "/bill/amount.html");
+      await personTap("AmountChoice", "Choose the statement balance");
+      expect(await page.getByRole("radio", { name: /Statement balance/ }).isChecked()).toBe(true);
+      await personTap("ContinueButton", "Tap Continue");
+      await page.waitForURL((url) => url.pathname.endsWith("/bill/review.html") && url.searchParams.get("amount") === "84.12");
+      expect(await page.title()).toBe("Riverside Power: review your payment");
+      expect(await page.getByLabel("Amount", { exact: true }).inputValue()).toBe("84.12");
+      await personTap("SubmitPayment", "Tap Pay now");
+      await page.waitForURL(visit + "/bill/confirmation.html");
+      expect(await observeSite(site, { kind: "read" })).toMatchObject({
+        title: "Riverside Power: payment received", text: expect.stringContaining("RP-20419"),
+      });
+      await page.reload();
+      expect(await payments()).toEqual([{ amount: "84.12", to: "Riverside Power" }]);
+      expect(posts).toEqual([[visit + "/bill/", 303], [visit + "/pay", 303]]);
+      expect(blocked).toEqual([]);
+    } finally {
+      await context.close();
+    }
+  }, 45_000);
 
   it("1. YouTube (Videos): 2-step sign in, search, watch, play/pause, vol up/down, mute/unmute, captions, fullscreen, favorites, sign out", async () => {
     const twin = twins.sites.youtube;

@@ -6,7 +6,8 @@ import { sentBy } from "./actors.auth.vibe"
 import { type admits as noticeAdmits, type AskKind, type Event, type Notice, type NoticeApp, type Place, Machine as Notices, type Rejected, type SusanAlertLine, initial, lifetimeMs, machineOver, setUpDays, queued, shownAtLeastMs, waitingNotice } from "../gen/app__notices.effect.vibe"
 import { Machine as Proposals, asking } from "../gen/app__proposal.effect.vibe"
 import { Machine as WebsiteRequests, presented } from "../gen/app__websiteRequests.effect.vibe"
-import { Machine as Setup } from "../gen/app__setup.effect.vibe"
+import { accountSessionFingerprint } from "./enclaveClient.vibe"
+import { Machine as Setup, type GraceAccount } from "../gen/app__setup.effect.vibe"
 import type { Surface } from "../gen/app__shell.effect.vibe"
 import type { ReminderPlugin } from "./accountPlugin.ts"
 import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe"
@@ -365,6 +366,8 @@ const host = (appointments: Map<string, string>, wifi: WiFiPlugin | undefined, r
     const port = reminderPort
     const setup = setups
     const known = new Map<string, string>()
+    const deviceOwner = (account: GraceAccount) => account.tag === "GraceDeviceSignedIn" ? accountSessionFingerprint(account) : undefined
+    let knownOwner: string | undefined
     const listen = Stream.callback<void>((queue) => acquireRelease(
       Effect.option(tryPromise(() => port.addListener("managedDueChanged", () => { Queue.offerUnsafe(queue, undefined) }))),
       (listener) => Option.isSome(listener) ? Effect.ignore(tryPromise(() => listener.value.remove())) : Effect.void,
@@ -376,26 +379,24 @@ const host = (appointments: Map<string, string>, wifi: WiFiPlugin | undefined, r
     const reminderTimeout = "5 seconds"
     const refresh = Effect.ignore(effect {
       const active = try serial(effect {
-        const owner = (try setup.get()).graceAccount.tag
-        if (owner !== "GraceDeviceSignedIn") {
+        const owner = deviceOwner((try setup.get()).graceAccount)
+        if (knownOwner !== owner) {
           for (const subject of known.keys()) try remove(subject)
-          return false
+          knownOwner = owner
         }
+        if (owner === undefined) return undefined
         try follow()
         const place = (try notices.get()).place
-        return place === "Home" || place === "OtherScreen"
+        return place === "Home" || place === "OtherScreen" ? owner : undefined
       })
-      if (!active) return
+      if (active === undefined) return
       const received = timeout(effect {
         const raw = try queryNativeCall(graceRemindersDueCall.instance, nativePlatformFor(graceRemindersDueCall.instance), () => tryPromise(() => port.managedDue()))
         return try Schema.decodeUnknownEffect(DueReminders)(raw)
       }, reminderTimeout) catch () => undefined
       if (!received) return
       try serial(effect {
-        if ((try setup.get()).graceAccount.tag !== "GraceDeviceSignedIn") {
-          for (const subject of known.keys()) try remove(subject)
-          return
-        }
+        if (active !== knownOwner || active !== deviceOwner((try setup.get()).graceAccount)) return
         try follow()
         const place = (try notices.get()).place
         if (place !== "Home" && place !== "OtherScreen") return
@@ -415,17 +416,19 @@ const host = (appointments: Map<string, string>, wifi: WiFiPlugin | undefined, r
         }
       })
     })
-    const accountChanges = Stream.changes(Stream.map(setup.changes, ({ graceAccount }) => graceAccount.tag))
+    const accountChanges = Stream.changes(Stream.map(setup.changes, ({ graceAccount }) => deviceOwner(graceAccount)))
     const returnedToForeground = Stream.filter(Stream.changes(Stream.map(notices.changes, (n) => n.place === "Home" || n.place === "OtherScreen")), (inFront) => inFront)
-    try fork.scoped Stream.runForEach(Stream.mergeAll(
-      [listen, accountChanges, returnedToForeground, Stream.fromEventListener(webView.document, "visibilitychange")], { concurrency: "unbounded" }), () => refresh)
+    try fork.scoped Stream.runDrain(Stream.switchMap(Stream.mergeAll(
+      [listen, accountChanges, returnedToForeground, Stream.fromEventListener(webView.document, "visibilitychange")], { concurrency: "unbounded" }), () => Stream.fromEffect(refresh)))
     try fork.scoped Stream.runForEach(Stream.fromPubSub(replies), (reply) => Effect.ignore(effect {
       if (reply._tag !== "Dismiss" && reply._tag !== "SeeDetails") return
-      const id = try serial(effect {
-        const found = known.get(reply.reminder)
-        return found !== undefined && (try setup.get()).graceAccount.tag === "GraceDeviceSignedIn" ? found : undefined
+      const selected = try serial(effect {
+        const id = known.get(reply.reminder)
+        const owner = deviceOwner((try setup.get()).graceAccount)
+        return id !== undefined && owner !== undefined && owner === knownOwner ? { id, owner } : undefined
       })
-      if (id === undefined) return
+      if (selected === undefined) return
+      const { id, owner } = selected
       if (reply._tag === "SeeDetails") {
         try timeout(runNativeCall(graceRemindersOpenCall.instance, nativePlatformFor(graceRemindersOpenCall.instance), () => tryPromise(() => port.openManagedDue({ id }))), reminderTimeout)
       } else {
@@ -435,7 +438,7 @@ const host = (appointments: Map<string, string>, wifi: WiFiPlugin | undefined, r
         }, reminderTimeout)
         if (receipt.id === id) {
           try serial(effect {
-            if (known.get(reply.reminder) === id) try remove(reply.reminder)
+            if (owner === knownOwner && known.get(reply.reminder) === id) try remove(reply.reminder)
           })
         }
       }

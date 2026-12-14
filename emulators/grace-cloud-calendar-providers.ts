@@ -34,9 +34,14 @@ const PROVIDER_SLUGS = new Set(["google", "outlook", "yahoo", "icloud", "aol"]);
 const FRAMABLE_SLUGS = new Set(["yahoo", "icloud", "aol"]);
 const deviceSchedulePath = "/api/v1/calendar-reminders/device";
 
-function cancelChangedReminders(state: GraceCloudEmulatorState, id: string): void {
-  for (const reminder of Object.values(state.calendarReminders)) {
-    if (reminder.occurrenceId === id || reminder.seriesId === id) delete state.calendarReminders[reminder.occurrenceId];
+function calendarKey(state: GraceCloudEmulatorState, session: GraceCloudSession, id: string): string {
+  return JSON.stringify([session.accountId, state.googleGrantId, id]);
+}
+
+function cancelChangedReminders(state: GraceCloudEmulatorState, session: GraceCloudSession, id: string): void {
+  for (const [key, reminder] of Object.entries(state.calendarReminders)) {
+    if (reminder.accountId !== session.accountId || reminder.grantId !== state.googleGrantId) continue;
+    if (reminder.occurrenceId === id || reminder.seriesId === id) delete state.calendarReminders[key];
   }
 }
 
@@ -79,7 +84,7 @@ async function handleReminderSchedule(
     return true;
   }
   const event = googleCalendarEventToWire(fetched.data);
-  const current = state.calendarReminders[verify];
+  const current = state.calendarReminders[calendarKey(state, session, verify)];
   if (!event?.editable || event.isAllDay || event.etag !== selected.version || current?.version !== selected.version ||
       current.fireAt !== selected.fireAt || Date.parse(asString(event.startAt) ?? "") - selected.minutes * 60_000 !== selected.fireAt) {
     jsonReply(req, res, 409, { error: "reminder_changed" });
@@ -159,7 +164,7 @@ async function handleGoogleCalendarChangeAndReminder(
       jsonReply(req, res, change.status === 400 ? 400 : change.status === 412 || change.status === 409 ? 409 : 502, { error: "google_action_outcome_unknown" });
       return true;
     }
-    if (!creating) cancelChangedReminders(state, id);
+    if (!creating) cancelChangedReminders(state, session, id);
     jsonReply(req, res, 200, {
       accountId: session.accountId, operationId, itemId: id,
       ...(deleting ? {} : { version: asString(asRecord(change.data)?.etag) }),
@@ -178,13 +183,14 @@ async function handleGoogleCalendarChangeAndReminder(
       return true;
     }
     const binding = { accountId: session.accountId, grantId: state.googleGrantId, occurrenceId, version };
+    const key = calendarKey(state, session, occurrenceId);
     if (minutes === 0) {
-      const existing = state.calendarReminders[occurrenceId];
+      const existing = state.calendarReminders[key];
       if (!existing || existing.version !== version || existing.accountId !== body?.accountId || existing.grantId !== body?.grantId) {
         jsonReply(req, res, 409, { error: "google_item_changed" });
         return true;
       }
-      delete state.calendarReminders[occurrenceId];
+      delete state.calendarReminders[key];
       jsonReply(req, res, 200, { ...binding, status: "cancelled" });
       return true;
     }
@@ -208,7 +214,7 @@ async function handleGoogleCalendarChangeAndReminder(
       return true;
     }
     const title = asString(event.title)?.replace(/[\p{Cc}\p{Cf}]/gu, " ").trim().slice(0, 160) || "Appointment";
-    state.calendarReminders[occurrenceId] = { ...binding, minutes, fireAt, title, seriesId: asString(event.seriesId) };
+    state.calendarReminders[key] = { ...binding, minutes, fireAt, title, seriesId: asString(event.seriesId) };
     jsonReply(req, res, 200, { ...binding, status: "saved", minutes, fireAt });
     return true;
   }
@@ -230,6 +236,7 @@ async function handleGoogleCalendarSingleEventRoutes(
   res: ServerResponse,
   state: GraceCloudEmulatorState,
   options: GraceCloudEmulatorOptions,
+  session: GraceCloudSession,
   body: Record<string, unknown> | undefined,
 ): Promise<boolean> {
   const eventMatch = /^\/api\/v1\/eliza\/google\/calendar\/events\/([^/]+)$/.exec(req.pathname);
@@ -276,7 +283,7 @@ async function handleGoogleCalendarSingleEventRoutes(
       });
       return true;
     }
-    if (calendarId === "primary") cancelChangedReminders(state, eventId);
+    if (calendarId === "primary") cancelChangedReminders(state, session, eventId);
     const event = googleCalendarEventToWire(updated.data, calendarId);
     jsonReply(req, res, 200, { event }, { etag: asString(event?.etag) ?? '"2"' });
     return true;
@@ -301,7 +308,7 @@ async function handleGoogleCalendarSingleEventRoutes(
       });
       return true;
     }
-    if (calendarId === "primary") cancelChangedReminders(state, eventId);
+    if (calendarId === "primary") cancelChangedReminders(state, session, eventId);
     jsonReply(req, res, 200, { ok: true });
     return true;
   }
@@ -399,7 +406,7 @@ async function handleGoogleCalendarRoutes(
         return true;
       }
     } else {
-      const reminder = state.calendarReminders[occurrenceId];
+      const reminder = state.calendarReminders[calendarKey(state, session, occurrenceId)];
       if (!reminder || reminder.accountId !== session.accountId || reminder.grantId !== state.googleGrantId || calendarId !== "primary") {
         jsonReply(req, res, 404, { error: "reminder_unavailable" });
         return true;
@@ -414,7 +421,8 @@ async function handleGoogleCalendarRoutes(
   }
 
   if (req.method === "POST" && req.pathname === "/api/v1/eliza/google/calendar/events") {
-    const idempotencyKey = req.headers["idempotency-key"]?.trim();
+    const requestKey = req.headers["idempotency-key"]?.trim();
+    const idempotencyKey = requestKey && calendarKey(state, session, requestKey);
     const fingerprint = sha256Hex(JSON.stringify(body ?? {}));
     if (idempotencyKey) {
       const cached = state.calendarIdempotency[idempotencyKey];
@@ -464,7 +472,7 @@ async function handleGoogleCalendarRoutes(
   }
 
   if (await handleGoogleCalendarChangeAndReminder(req, res, state, options, session, body)) return true;
-  return handleGoogleCalendarSingleEventRoutes(req, res, state, options, body);
+  return handleGoogleCalendarSingleEventRoutes(req, res, state, options, session, body);
 }
 
 async function mailProviderRequest(

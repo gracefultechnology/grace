@@ -4,7 +4,7 @@ export const SITE_ID = 'youtube';
 export const DISPLAY_NAME = 'YouTube';
 export const SUBTITLE = 'Watch videos, music, and saved playlists';
 export const CANONICAL_URL = 'https://www.youtube.com/';
-export const HOSTNAMES = ['www.youtube.com', 'youtube.com', 'youtube.localhost'];
+export const HOSTNAMES = ['www.youtube.com', 'youtube.com', 'm.youtube.com', 'youtu.be', 'youtube.localhost'];
 
 export const DEFAULT_CREDENTIALS = createDefaultCredentials({
   handle: '@mholloway',
