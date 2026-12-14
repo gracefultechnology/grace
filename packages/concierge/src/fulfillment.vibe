@@ -135,4 +135,4 @@ export const providerOperationFromMachine = Layer.effect(
 )
 
 export const providerOperationLive = (start: ProviderOperation = providerOperationInitial) =>
-  Layer.provide(providerOperationFromMachine, machine(start))
+  Layer.fresh(Layer.provide(Layer.fresh(providerOperationFromMachine), machine(start)))

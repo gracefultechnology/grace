@@ -154,7 +154,7 @@ export const wellnessRhythmFromMachine = Layer.effect(WellnessRhythmService, eff
 })
 
 export const wellnessRhythmLive = (start: WellnessEnrichment = wellnessRhythmInitial) =>
-  Layer.provide(wellnessRhythmFromMachine, machine(start))
+  Layer.fresh(Layer.provide(Layer.fresh(wellnessRhythmFromMachine), machine(start)))
 
 export effect function readWellnessService() {
   return try (try WellnessRhythmService).state()

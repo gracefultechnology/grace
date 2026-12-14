@@ -249,18 +249,49 @@ export async function callVendorAndMap<T>(input: {
   return { ok: true, status: 200, data: mapped }
 }
 
-interface IdempotentCacheEntry {
+export interface IdempotentCacheEntry {
   readonly fingerprint: string
   readonly status: number
   readonly body: unknown
 }
 
+export type AdapterIdempotencyLookupResult =
+  | { readonly kind: "miss" }
+  | { readonly kind: "replay"; readonly status: number; readonly body: unknown }
+  | { readonly kind: "conflict" }
+
+export interface AdapterIdempotencyBackend {
+  readonly get: (key: string) => IdempotentCacheEntry | undefined | Promise<IdempotentCacheEntry | undefined>
+  readonly set: (key: string, entry: IdempotentCacheEntry) => void | Promise<void>
+  readonly delete?: (key: string) => void | Promise<void>
+}
+
+export interface AdapterIdempotencyStoreOptions {
+  readonly maxEntries?: number
+  readonly backend?: AdapterIdempotencyBackend
+}
+
 export class AdapterIdempotencyStore {
   readonly #entries = new Map<string, IdempotentCacheEntry>()
   readonly #maxEntries: number
+  readonly #backend: AdapterIdempotencyBackend | undefined
 
-  constructor(maxEntries = 1024) {
-    this.#maxEntries = maxEntries
+  constructor(maxEntriesOrOptions: number | AdapterIdempotencyStoreOptions = 1024) {
+    if (typeof maxEntriesOrOptions === "number") {
+      this.#maxEntries = Math.max(1, maxEntriesOrOptions)
+      this.#backend = undefined
+    } else {
+      this.#maxEntries = Math.max(1, maxEntriesOrOptions.maxEntries ?? 1024)
+      this.#backend = maxEntriesOrOptions.backend
+    }
+  }
+
+  #putLocal(key: string, entry: IdempotentCacheEntry): void {
+    if (this.#entries.size >= this.#maxEntries && !this.#entries.has(key)) {
+      const oldest = this.#entries.keys().next().value
+      if (oldest !== undefined) this.#entries.delete(oldest)
+    }
+    this.#entries.set(key, entry)
   }
 
   /** @throws {never} */
@@ -268,10 +299,7 @@ export class AdapterIdempotencyStore {
     scope: string,
     idempotencyKey: string | undefined,
     payload: unknown,
-  ):
-    | { readonly kind: "miss" }
-    | { readonly kind: "replay"; readonly status: number; readonly body: unknown }
-    | { readonly kind: "conflict" } {
+  ): AdapterIdempotencyLookupResult {
     if (idempotencyKey === undefined) return { kind: "miss" }
     const key = `${scope}:${idempotencyKey}`
     const existing = this.#entries.get(key)
@@ -282,24 +310,69 @@ export class AdapterIdempotencyStore {
   }
 
   /** @throws {never} */
+  async lookupAsync(
+    scope: string,
+    idempotencyKey: string | undefined,
+    payload: unknown,
+  ): Promise<AdapterIdempotencyLookupResult> {
+    if (idempotencyKey === undefined) return { kind: "miss" }
+    const local = this.lookup(scope, idempotencyKey, payload)
+    if (local.kind !== "miss" || this.#backend === undefined) return local
+    const key = `${scope}:${idempotencyKey}`
+    try {
+      const persisted = await this.#backend.get(key)
+      if (persisted === undefined) return { kind: "miss" }
+      this.#putLocal(key, persisted)
+      const fp = fingerprintPayload(scope, payload)
+      if (persisted.fingerprint !== fp) return { kind: "conflict" }
+      return { kind: "replay", status: persisted.status, body: persisted.body }
+    } catch {
+      return { kind: "miss" }
+    }
+  }
+
+  /** @throws {never} */
   record(scope: string, idempotencyKey: string | undefined, payload: unknown, status: number, body: unknown): void {
     if (idempotencyKey === undefined) return
     const key = `${scope}:${idempotencyKey}`
-    if (this.#entries.size >= this.#maxEntries && !this.#entries.has(key)) {
-      const oldest = this.#entries.keys().next().value
-      if (oldest !== undefined) this.#entries.delete(oldest)
-    }
-    this.#entries.set(key, {
+    this.#putLocal(key, {
       fingerprint: fingerprintPayload(scope, payload),
       status,
       body,
     })
   }
+
+  /** @throws {never} */
+  async recordAsync(
+    scope: string,
+    idempotencyKey: string | undefined,
+    payload: unknown,
+    status: number,
+    body: unknown,
+  ): Promise<void> {
+    if (idempotencyKey === undefined) return
+    const key = `${scope}:${idempotencyKey}`
+    const entry: IdempotentCacheEntry = {
+      fingerprint: fingerprintPayload(scope, payload),
+      status,
+      body,
+    }
+    this.#putLocal(key, entry)
+    if (this.#backend !== undefined) {
+      try {
+        await this.#backend.set(key, entry)
+      } catch {
+        return
+      }
+    }
+  }
 }
 
 /** @throws {never} */
-export function createAdapterIdempotencyStore(maxEntries = 1024): AdapterIdempotencyStore {
-  return new AdapterIdempotencyStore(maxEntries)
+export function createAdapterIdempotencyStore(
+  maxEntriesOrOptions: number | AdapterIdempotencyStoreOptions = 1024,
+): AdapterIdempotencyStore {
+  return new AdapterIdempotencyStore(maxEntriesOrOptions)
 }
 
 function stableJson(value: unknown): string {

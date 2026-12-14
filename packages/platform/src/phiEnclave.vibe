@@ -164,7 +164,7 @@ export const phiEnclaveFromMachine = Layer.effect(PhiEnclaveService, effect {
 })
 
 export const phiEnclaveLive = (start: PhiEnclave = phiEnclaveInitial) =>
-  Layer.provide(phiEnclaveFromMachine, machine(start))
+  Layer.fresh(Layer.provide(Layer.fresh(phiEnclaveFromMachine), machine(start)))
 
 export effect function readPhiEnclaveService() {
   return try (try PhiEnclaveService).state()
