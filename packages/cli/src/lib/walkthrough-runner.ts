@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -126,6 +126,7 @@ export type WalkthroughOptions = {
   readonly llm: LlmConfig;
   readonly maxSteps: number;
   readonly autoApproveCommits: boolean;
+  readonly expectAutonomousPass?: boolean;
   readonly trajectoryPath?: string;
   readonly recordVideoDir?: string;
   readonly videoBasename?: string;
@@ -381,8 +382,34 @@ export function loadPlaywright<TPage = PlaywrightPage>(rootDir: string): Playwri
   return loaded as PlaywrightModule<TPage>;
 }
 
+const ELIZA_WALKTHROUGH_ENGINE_REL = "vendor/eliza/packages/os/browser/src/walkthrough-engine.mjs";
+
+export function assertElizaWalkthroughAvailable(rootDir: string): string {
+  const enginePath = path.join(rootDir, ELIZA_WALKTHROUGH_ENGINE_REL);
+  if (!existsSync(enginePath)) {
+    throw new Error(
+      `Eliza walkthrough engine is missing at ${ELIZA_WALKTHROUGH_ENGINE_REL}. Initialize the submodule with "git submodule update --init --recursive vendor/eliza" before running walkthroughs.`,
+    );
+  }
+  return enginePath;
+}
+
+export function isWalkthroughOutcomeOk(args: {
+  readonly status: WalkthroughStatus;
+  readonly piiLeakDetected: boolean;
+  readonly videoValid: boolean;
+  readonly autoApproveCommits: boolean;
+  readonly expectAutonomousPass?: boolean;
+}): boolean {
+  if (args.piiLeakDetected || !args.videoValid) return false;
+  if (args.status === "completed") return true;
+  const autonomousExpected = args.expectAutonomousPass ?? args.autoApproveCommits;
+  if (autonomousExpected) return false;
+  return args.status === "needs_person" || args.status === "needs_commit_approval";
+}
+
 async function loadElizaWalkthrough(rootDir: string): Promise<ElizaWalkthroughModule> {
-  const enginePath = path.join(rootDir, "vendor/eliza/packages/os/browser/src/walkthrough-engine.mjs");
+  const enginePath = assertElizaWalkthroughAvailable(rootDir);
   const mod: unknown = await import(pathToFileURL(enginePath).href);
   if (
     !isRecord(mod) ||
@@ -798,7 +825,13 @@ export async function runWalkthrough(options: WalkthroughOptions): Promise<Walkt
     }
 
     return {
-      ok: (status === "completed" || status === "needs_person" || status === "needs_commit_approval") && !piiLeakDetected && (video === undefined || video.valid),
+      ok: isWalkthroughOutcomeOk({
+        status,
+        piiLeakDetected,
+        videoValid: video === undefined || video.valid,
+        autoApproveCommits: options.autoApproveCommits,
+        ...(options.expectAutonomousPass !== undefined ? { expectAutonomousPass: options.expectAutonomousPass } : {}),
+      }),
       status,
       ...(outcome.handoff?.kind ? { handoffKind: outcome.handoff.kind } : {}),
       startUrl: options.url,

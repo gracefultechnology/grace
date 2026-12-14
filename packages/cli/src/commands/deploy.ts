@@ -17,6 +17,31 @@ interface DeploySummary {
   readonly output?: string;
 }
 
+function hasOkHealthPayload(payload: unknown): boolean {
+  return Boolean(payload && typeof payload === "object" && (payload as Record<string, unknown>).status === "ok");
+}
+
+async function verifyHealthEndpoint(
+  verifyDeploymentEndpoints: typeof import("vibestack/alchemy").verifyDeploymentEndpoints,
+  baseUrl: string,
+): Promise<DeploymentReceipt> {
+  const apiHealth = await verifyDeploymentEndpoints(
+    baseUrl,
+    [{ path: "/api/health", expectedStatus: 200, expectJson: hasOkHealthPayload }],
+    { throwOnFailure: false },
+  );
+  if (apiHealth.ok) return apiHealth;
+  if (apiHealth.probes[0]?.status === 404) {
+    const rootHealth = await verifyDeploymentEndpoints(
+      baseUrl,
+      [{ path: "/health", expectedStatus: 200, expectJson: hasOkHealthPayload }],
+      { throwOnFailure: false },
+    );
+    if (rootHealth.ok) return rootHealth;
+  }
+  return apiHealth;
+}
+
 const MAX_SUMMARY_OUTPUT = 8192;
 
 function resolveAlchemyConfig(rootDir: string): string | undefined {
@@ -148,11 +173,7 @@ export const deployCommand = defineCommand({
     const target = resolveStage({ stage: flags.stage, cwd: ctx.rootDir });
 
     if (flags.verify && flags.url && !flags.destroy && !flags["dry-run"]) {
-      const receipt = await verifyDeploymentEndpoints(
-        flags.url,
-        [{ path: "/", expectedStatus: 200 }],
-        { throwOnFailure: false },
-      );
+      const receipt = await verifyHealthEndpoint(verifyDeploymentEndpoints, flags.url);
       const data: DeploySummary = {
         action: "deploy",
         stage: target.stage,
@@ -226,11 +247,7 @@ export const deployCommand = defineCommand({
           exitCode: 1,
         };
       }
-      receipt = await verifyDeploymentEndpoints(
-        detectedUrl,
-        [{ path: "/api/health", expectedStatus: 200 }],
-        { throwOnFailure: false },
-      );
+      receipt = await verifyHealthEndpoint(verifyDeploymentEndpoints, detectedUrl);
     }
 
     const data: DeploySummary = {

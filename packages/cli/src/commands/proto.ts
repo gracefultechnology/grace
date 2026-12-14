@@ -82,17 +82,25 @@ function cssVariables(prefix: string, group: unknown): readonly string[] {
 
 export function layerStyle(tokens: unknown, css: string): string {
   const root = isRecord(tokens) ? tokens : {};
-  const color = isRecord(root.color) ? root.color.light : undefined;
+  const lightColor = isRecord(root.color) ? root.color.light : undefined;
+  const darkColor = isRecord(root.color) ? root.color.dark : undefined;
   const motion = isRecord(root.motion) ? root.motion : {};
   const variables = [
-    ...cssVariables("", color),
+    ...cssVariables("", lightColor),
     ...cssVariables("r-", root.rounded),
     ...cssVariables("font-", root.font),
     ...cssVariables("duration-", motion.duration),
     ...cssVariables("ease-", motion.ease),
     ...(typeof root.radius === "string" ? [`--gx-radius:${root.radius}`] : []),
   ];
-  return `:root{${variables.join(";")}}\n${css.trim()}`;
+  const darkVariables = cssVariables("", darkColor);
+  const darkBlocks = darkVariables.length > 0
+    ? [
+        `.dark,[data-theme="dark"]{${darkVariables.join(";")}}`,
+        `@media (prefers-color-scheme:dark){:root:not(.light):not([data-theme="light"]){${darkVariables.join(";")}}}`,
+      ]
+    : [];
+  return [`:root{${variables.join(";")}}`, ...darkBlocks, css.trim()].join("\n");
 }
 
 function browserDomainLibrary(): string {
@@ -501,9 +509,9 @@ async function pageChecks(probe: ProbePage, shotsDir: string | undefined, shots:
   }
   return [
     {
-      name: "fivePages",
+      name: "homeStops",
       ok: failures.length === 0,
-      detail: failures.length === 0 ? `Arrows, dots, swipe and rail Home reach positions 1 to 7. Compact mode keeps the position. Peeks measure ${peeks.join(", ")}px.` : failures.join("; "),
+      detail: failures.length === 0 ? `Arrows, dots, swipe and rail Home reach stops 1 to 7 (8 with ?calling=1). Compact mode keeps the position. Peeks measure ${peeks.join(", ")}px.` : failures.join("; "),
     },
   ];
 }
