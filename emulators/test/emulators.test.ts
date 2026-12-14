@@ -764,7 +764,9 @@ describe("develop external service and Grace Cloud emulators", () => {
     const base = emulators.env.VITE_RADIO_STREAM_ORIGIN;
     expect(base).toBe(emulators.radio.origin);
     const hashes = new Set<string>();
-    for (const station of ["news", "classical", "oldies", "bigband", "jazz", "country"]) {
+    const legacy = ["news", "classical", "oldies", "bigband", "jazz", "country"];
+    const defaults = ["npr-news", "classical-mpr", "wqxr", "wbgo", "wwoz", "bluegrass-country"];
+    for (const station of [...legacy, ...defaults]) {
       const url = `${base}/${station}.mp3`;
       const stream = await fetch(url);
       expect(stream.status).toBe(200);
@@ -778,8 +780,9 @@ describe("develop external service and Grace Cloud emulators", () => {
       expect(seek.headers.get("content-range")).toBe(`bytes 48-79/${bytes.length}`);
       expect(Buffer.from(await seek.arrayBuffer())).toEqual(bytes.subarray(48, 80));
     }
-    expect(hashes.size).toBe(6);
+    expect(hashes.size).toBe(12);
     expect((await fetch(`${base}/news.mp3`, { headers: { range: "bytes=99999999-" } })).status).toBe(416);
+    expect((await fetch(`${base}/npr-news.mp3`, { headers: { range: "bytes=99999999-" } })).status).toBe(416);
     expect((await fetch(`${base}/unavailable.mp3`)).status).toBe(404);
   });
 
