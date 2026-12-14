@@ -32,10 +32,13 @@ References: PRD MVP01–06, ANDROID01–10, ENG02–03; prototype `homeCards`,
 ## Story: Reach everyday tasks from Home
 
 > As Margaret, I can open Calendar, Email or the Internet from the first page
-> of Home. With the next arrow, a swipe left or a page dot I reach Video
-> calling when enabled, Reminders, Photos, my website shortcuts, Documents and
-> Passwords. The previous arrow or a swipe right goes back a page, and Home
-> or Back takes me to the first page in one step. Each card opens its own app,
+> of Home. Each arrow or swipe moves one column at a time. On the first
+> step Email and Internet slide together from right to left. Reminders
+> comes into view beside them unless I have Video calling enabled, in
+> which case I see Video calling first. There is no empty space for a
+> hidden card. I continue through Photos, my website shortcuts, Documents
+> and a full-height Passwords card. A dot takes me directly to that pair
+> of columns. Home or Back takes me to the first pair in one step. Each card opens its own app,
 > and returning Home keeps my conversation and what each app holds.
 > With Grace open at the bottom, every page keeps the same cards, in narrower
 > columns above her window, and the page I am looking at stays the one I see
@@ -56,6 +59,7 @@ type Surface = Home | Calendar | Email | Browser | VideoCalling | Reminders | Ph
   | Rides | Delivery | Services | Passwords | DeviceSettings
 type Connectivity = Offline | Scanning | NoNetworks | Connecting | Online | CaptivePortal | WrongPassword | ConnectionFailed | WifiOnly
 type HomePage = MainCards | CallsAndReminders | PhotosAndMusic | DocumentsAndRides | DeliveryAndPasswords | ShortcutOverflow
+  | VideoPage | FirstShortcuts | SecondShortcuts | ThirdShortcuts
 type RailPopover = NoPopover | WifiPopover | VolumePopover | AskPopover
 type SettingsPage = TextSizeSettings | BrightnessSettings | VoiceSettings | NetworkSettings | NetworkHelpSettings | EmailCalendarSettings | AccountSettings
   | ShortcutsSettings | PeopleWhoHelpSettings | RememberedSettings | AboutSettings
@@ -95,15 +99,18 @@ pure def sometimesStartupCanFail(s: Shell): bool = s.readiness == StartupFailed
 
 ### Home's five pages hold their cards in the owner's order, two columns to a page
 
-Keep the five native page identities and their app destinations so a saved
-route or in-progress service still opens the correct app. Home displays the
-website tiles in place of separate Music, Videos, Rides, Delivery and Services
-cards. The [shortcut model](./shortcuts.md) packs the visible columns and
-supplies the count for the pager. With all eight defaults the first page
-has Calendar with Email and Internet, the second has Reminders with Video
-calling only when enabled, the third has Photos and four shortcuts, the fourth
-has four shortcuts and Documents, and the fifth has Passwords if available.
-Only the shortcut layout can require a sixth page. Clamp after any removal.
+Keep the five native page identities for saved routes and in-progress
+services. The [shortcut model](./shortcuts.md) supplies the ordered columns.
+Remove hidden columns before laying them out. Two adjacent columns fill
+the view. Each arrow advances or retreats by exactly one column over 600 ms
+with a smooth start and stop, or instantly when reduced motion is requested.
+The right column becomes the left on the next step, and the left becomes
+the right on the previous step. There is one dot per pair, including the last
+pair, which ends with Documents and Passwords when the vault is available.
+With eight default shortcuts and Passwords there are seven stops, eight
+with Video calling enabled. A stop is named for its right column so adding
+or removing shortcuts does not change a saved app destination. If the
+selected column disappears, move to the nearest remaining destination.
 
 ```quint
 type HomeCard = CalendarCard | EmailCard | InternetCard | VideoCallingCard | RemindersCard | PhotosCard | MusicCard
@@ -117,17 +124,68 @@ pure def homePageIndex(page: HomePage): int = match page {
   | DocumentsAndRides => 3
   | DeliveryAndPasswords => 4
   | ShortcutOverflow => 5
+  | VideoPage => 6
+  | FirstShortcuts => 7
+  | SecondShortcuts => 8
+  | ThirdShortcuts => 9
 }
 pure def homePageOfIndex(idx: int): HomePage =
-  if (idx <= 0) MainCards else homePages.nthOr(idx, ShortcutOverflow)
-pure def clampShellHomePage(page: HomePage, items: List[SC::Shortcut], hasPasswords: bool): HomePage =
-  homePageOfIndex(SC::clampHomePage(homePageIndex(page), items, hasPasswords))
+  if (idx <= 0) MainCards else
+    homePages.concat(List(ShortcutOverflow, VideoPage, FirstShortcuts, SecondShortcuts, ThirdShortcuts)).nthOr(idx, ShortcutOverflow)
 pure def lawShellHomePageIndexRoundTrips(page: HomePage): bool =
   homePageOfIndex(homePageIndex(page)) == page
-pure def lawClampedShellPageStaysInBounds(page: HomePage, items: List[SC::Shortcut], hasPasswords: bool): bool = {
-  val clamped = clampShellHomePage(page, items, hasPasswords)
-  homePageIndex(clamped) >= 0 and homePageIndex(clamped) < SC::homePageCount(items, hasPasswords)
+pure def homeSection(page: HomePage, count: int): int = match page {
+  | MainCards => 0
+  | VideoPage => 1
+  | CallsAndReminders => 1
+  | PhotosAndMusic => 2
+  | FirstShortcuts => 2
+  | SecondShortcuts => 3
+  | ThirdShortcuts => 3
+  | ShortcutOverflow => 4
+  | DocumentsAndRides => (5 + SC::clusterCount(count)) / 2
+  | DeliveryAndPasswords => (6 + SC::clusterCount(count)) / 2
 }
+pure def clampShellHomePage(page: HomePage, items: List[SC::Shortcut], hasPasswords: bool, videoCallingEnabled: bool): HomePage = {
+  val groups = SC::clusterCount(items.length())
+  if (page == VideoPage and not(videoCallingEnabled)) CallsAndReminders
+  else if ((page == DeliveryAndPasswords and not(hasPasswords)) or
+    (page == FirstShortcuts and groups < 1) or (page == SecondShortcuts and groups < 2) or
+    (page == ThirdShortcuts and groups < 3) or (page == ShortcutOverflow and groups < 4)) DocumentsAndRides
+  else page
+}
+pure def lawClampedShellPageStaysInBounds(page: HomePage, items: List[SC::Shortcut], hasPasswords: bool, videoCallingEnabled: bool): bool = {
+  val clamped = clampShellHomePage(page, items, hasPasswords, videoCallingEnabled)
+  val section = homeSection(clamped, items.length())
+  section >= 0 and section < SC::homePageCount(items, hasPasswords) and
+    (clamped == VideoPage implies videoCallingEnabled) and (clamped == DeliveryAndPasswords implies hasPasswords)
+}
+type HomePanel = { page: HomePage, slot: SC::HomeSlot }
+pure def homeTrack(items: List[SC::Shortcut], hasPasswords: bool, videoCallingEnabled: bool): List[HomePanel] = {
+  val panels = SC::homeSlots(items, hasPasswords).foldl(List(), (track, slot) => {
+    val page = if (slot == SC::CalendarSlot or slot == SC::EmailInternetSlot) MainCards
+      else if (slot == SC::VideoCallingSlot) VideoPage
+      else if (slot == SC::RemindersSlot) CallsAndReminders
+      else if (slot == SC::PhotosSlot) PhotosAndMusic
+      else if (slot == SC::DocumentsSlot) DocumentsAndRides
+      else if (slot == SC::PasswordsSlot) DeliveryAndPasswords
+      else if (track.length() == 5) FirstShortcuts
+      else if (track.length() == 6) SecondShortcuts
+      else if (track.length() == 7) ThirdShortcuts
+      else ShortcutOverflow
+    track.append({ page: page, slot: slot })
+  })
+  panels.select(panel => videoCallingEnabled or panel.page != VideoPage)
+}
+pure val homeSlideMillis: int = 600
+pure def homeStep(index: int, forward: bool, columns: int): int =
+  if (forward) (if (index < columns - 2) index + 1 else index)
+  else if (index > 0) index - 1 else index
+pure def lawHomeArrowsKeepOneColumnAndStopAtTheEnds(index: int, columns: int): bool =
+  (columns >= 2 and index >= 0 and index <= columns - 2) implies (
+    homeStep(index, true, columns) == (if (index == columns - 2) index else index + 1) and
+    homeStep(index, false, columns) == (if (index == 0) index else index - 1)
+  )
 pure val itemsValues = SC::itemsValues
 pure val homeColumns: List[HomeColumn] = List(
   { page: MainCards, cards: List(CalendarCard) },
@@ -162,6 +220,7 @@ pure def lawEveryPageHasTwoColumnsOfOneOrTwoCards(page: HomePage): bool =
   if (page == ShortcutOverflow)
     columnsOn(page).length() == 0 and homePageIndex(page) == SC::maxHomePages - 1 and
     SC::homePageCountForCount(SC::maxShortcuts, true) == SC::maxHomePages
+  else if (not(homePages.includes(page))) columnsOn(page).length() == 0 and homePageIndex(page) >= SC::maxHomePages
   else homePages.includes(page) and columnsOn(page).length() == 2 and
     columnsOn(page).every(c => c.cards.length() == 1 or c.cards.length() == 2)
 pure def lawEachCardStandsOnOnePageAndOpensItsOwnApp(card: HomeCard, other: HomeCard): bool =
@@ -410,6 +469,7 @@ pure def lawPhotosHintOnlyWhenEmpty(photos: int): bool =
 
 ### Passwords says None saved yet with Grace's offer, then only that they are kept on this tablet
 
+Passwords fills a whole column at the same height as Documents, even when empty.
 While no password is saved, the Passwords card says "None saved yet" and,
 under Grace's sparkle, "Grace can save them when you sign in.", even while a
 notice is up; the offer has no ✕ and no button. Once any is saved it says

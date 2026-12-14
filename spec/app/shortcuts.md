@@ -181,7 +181,23 @@ pure def sometimesDefaultsRestored(st: Shortcuts): bool =
 
 ### Quarter tiles pack under a Shortcuts header with an Edit button into 2×2 main-card slots (row-major for 3–4, vertical 1×2 for 2) and Home reflows deterministically
 
-Pages 1 and 2 hold the fixed core cards: Calendar beside Email over Internet on Page 1, and Reminders with Video calling only when enabled on Page 2. From Page 3 onward, Home packs Photos, then each chunk of up to four quarter tiles, then Documents, and Passwords when the password vault card is shown (`hasPasswords == true`). Each non-empty shortcut cluster block renders a top header row (`clusterHeaderTitle == "Shortcuts"` on the left and an `"Edit"` button on the right that opens `Settings → Home shortcuts`), with the up-to-four tiles slightly shorter inside the same overall card column height so the cluster aligns cleanly with full-height main cards. Inside a cluster, 3 or 4 tiles fill **row-major** (`[0, 1]` top row, `[2, 3]` bottom row — so Page 3 groups YouTube | Spotify over Instacart | Uber and Page 4 groups TaskRabbit | Facebook over Instagram | Wikipedia), while 2 tiles stack **vertically (`1×2`)** (`[0]` top, `[1]` bottom) as an exact half-card column. Restoring defaults when custom shortcuts already occupy most slots performs a partial restore up to `maxShortcuts` (16), always growing the list and never dropping any existing shortcut (custom or default). When `hasPasswords == true`, `N = 0..4` yields 4 pages, `N = 5..12` yields 5 pages, and `N = 13..16` yields 6 pages; when `hasPasswords == false`, `PasswordsSlot` is omitted from `homeSlots` and Home compacts to 3 (`N = 0`), 4 (`N = 1..8`), or 5 (`N = 9..16`) pages with zero blank slots (UI consumers of `homePagesFor` MUST gate `page.right` on `page.hasRight`, because `PasswordsSlot` is used only as the dummy placeholder when `hasRight == false`). Removing shortcuts or hiding Passwords clamps `homePage` to `min(homePage, homePageCount - 1)`.
+The shell shows two adjacent columns at a time, moving one column per arrow.
+The order is Calendar, Email over Internet, Video calling only when enabled,
+Reminders, Photos, each group of up to four quarter tiles, Documents and
+a full-height Passwords card when the vault is shown. Omit disabled cards
+before forming the overlapping pairs. With Video calling off, Email and
+Internet sit beside Reminders after the first step.
+
+Each non-empty shortcut cluster block renders a top header row (`clusterHeaderTitle == "Shortcuts"` on the left and an `"Edit"` button on the right that opens `Settings → Home shortcuts`), with the up-to-four tiles slightly shorter inside the same overall card column height so the cluster aligns cleanly with full-height main cards. Inside a cluster, 3 or 4 tiles fill **row-major** (`[0, 1]` top row, `[2, 3]` bottom row — so the first group shows YouTube | Spotify over Instacart | Uber and the second shows TaskRabbit | Facebook over Instagram | Wikipedia), while 2 tiles stack **vertically (`1×2`)** (`[0]` top, `[1]` bottom) as an exact half-card column. Restoring defaults when custom shortcuts already occupy most slots performs a partial restore up to `maxShortcuts` (16), always growing the list and never dropping any existing shortcut (custom or default).
+
+The shortcut store retains paired sections for saved positions. These indices
+are independent of the visible dots. It reserves Video calling's position and
+groups the remaining columns in pairs. With Passwords, 0–4 shortcuts give
+4 sections, 5–12 give 5, and 13–16 give 6. Without Passwords, 0 shortcuts
+give 3 sections, 1–8 give 4, and 9–16 give 5. Use `page.right` only when
+`page.hasRight` is true. A trailing placeholder never appears on Home.
+Removing shortcuts or hiding Passwords clamps the stored section to
+`min(homePage, homePageCount - 1)`.
 
 ```quint
 pure def canAddShortcut(
