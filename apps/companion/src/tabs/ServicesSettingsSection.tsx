@@ -88,6 +88,7 @@ function ServiceSetupControls({
   const [stapleDays, setStapleDays] = useState("7");
   const [homeAddress, setHomeAddress] = useState("");
   const [trustedPro, setTrustedPro] = useState("");
+  const [trustedProPhone, setTrustedProPhone] = useState("");
 
   const rideProvider: RideProvider =
     rideProviderDraft ?? (rides.vendors.includes("LyftConcierge") ? "LyftConcierge" : "UberHealth");
@@ -96,6 +97,7 @@ function ServiceSetupControls({
   const mobility: Mobility = mobilityDraft ?? rides.mobility;
   const parsedDays = Number(stapleDays.trim());
   const validDays = Number.isInteger(parsedDays) && parsedDays > 0;
+  const groceriesConnected = deliveries.storeChannels.includes("InstacartList") || deliveries.storeChannels.includes("KrogerCart");
 
   return (
     <div className="flex flex-col gap-3 rounded-tile border border-border bg-surface-subtle p-4">
@@ -143,18 +145,27 @@ function ServiceSetupControls({
         <Button
           variant="outline"
           size="sm"
-          disabled={busy || deliveries.storesSetUp.includes("Groceries")}
+          disabled={busy || groceriesConnected}
           className="min-h-11 rounded-full"
-          onClick={() => void run((shell) => shell.setupDeliveryStore("Groceries"))}
+          onClick={() => void run((shell) => shell.setupDeliveryStore("Groceries", "InstacartList"))}
         >
-          Connect grocery store
+          Connect Instacart
         </Button>
         <Button
           variant="outline"
           size="sm"
-          disabled={busy || deliveries.storesSetUp.includes("Meals")}
+          disabled={busy || groceriesConnected}
           className="min-h-11 rounded-full"
-          onClick={() => void run((shell) => shell.setupDeliveryStore("Meals"))}
+          onClick={() => void run((shell) => shell.setupDeliveryStore("Groceries", "KrogerCart"))}
+        >
+          Connect Kroger
+        </Button>
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={busy || deliveries.storeChannels.includes("MealSite")}
+          className="min-h-11 rounded-full"
+          onClick={() => void run((shell) => shell.setupDeliveryStore("Meals", "MealSite"))}
         >
           Connect meals
         </Button>
@@ -251,14 +262,28 @@ function ServiceSetupControls({
               className="h-12 text-detail"
             />
           </div>
+          <div className="flex flex-1 flex-col gap-1">
+            <Label htmlFor="trusted-pro-phone">Their phone number</Label>
+            <Input
+              id="trusted-pro-phone"
+              inputMode="tel"
+              placeholder="(513) 555-0111"
+              value={trustedProPhone}
+              onChange={(event) => setTrustedProPhone(event.currentTarget.value)}
+              className="h-12 text-detail"
+            />
+          </div>
           <Button
             variant="outline"
             size="md"
-            disabled={busy || trustedPro.trim() === ""}
+            disabled={busy || trustedPro.trim() === "" || trustedProPhone.trim() === ""}
             className="min-h-12 rounded-full"
             onClick={() => {
-              void run((shell) => shell.addTrustedPro(trustedPro)).then((exit) => {
-                if (Exit.isSuccess(exit)) setTrustedPro("");
+              void run((shell) => shell.addTrustedPro(trustedPro, trustedProPhone)).then((exit) => {
+                if (Exit.isSuccess(exit)) {
+                  setTrustedPro("");
+                  setTrustedProPhone("");
+                }
               });
             }}
           >

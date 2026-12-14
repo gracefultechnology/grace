@@ -1,6 +1,7 @@
 // spec/app/music.md, "Story: Listen to the radio"; spec/app/music.md, "One sound at a time: a video pauses the radio, and the radio stays paused after it"; spec/app/music.md, "Story: See the radio on Home"
 import { AppWindow, Button, EmptyState, PageHeading, PageText, Panel, RetryNotice, SignalBadge } from "@repo/ui";
-import { Music as MusicIcon, Pause, Play, Radio, RotateCcw, Square } from "lucide-react";
+import { ArrowUpToLine, Music as MusicIcon, Pause, Play, Radio, RotateCcw, Square, Trash2 } from "lucide-react";
+import { useState } from "react";
 import { musicGlance, type Music as MusicState } from "../gen/app__music.ts";
 import { OfflineSurfaceBanner } from "./NoInternet.tsx";
 import { type Covered, useCareSurface } from "./useApp.ts";
@@ -9,7 +10,7 @@ function playbackLine(music: MusicState): string {
   const glance = musicGlance(music);
   switch (glance.tag) {
     case "MusicNotSetUp":
-      return glance.tryAgain ? "Can’t reach the radio list" : "Not set up";
+      return glance.tryAgain ? "Can’t load your stations" : "Not set up";
     case "NotPlaying":
       return "Choose a station to listen";
     case "MusicStarting":
@@ -28,7 +29,8 @@ function playbackLine(music: MusicState): string {
 }
 
 export function Music({ onClose, ...cover }: Covered & { onClose: () => void }) {
-  const { snapshot, run, online, helperName } = useCareSurface();
+  const { snapshot, run, online } = useCareSurface();
+  const [removing, setRemoving] = useState<string | null>(null);
   const { music } = snapshot;
   const activeStation = music.stations.find((s) => s.id === music.station);
   const isPlaying = music.playback === "Playing";
@@ -50,7 +52,7 @@ export function Music({ onClose, ...cover }: Covered & { onClose: () => void }) 
 
         {music.radioList === "CantReach" ? (
           <RetryNotice onRetry={() => void run((care) => care.tryRadioListAgain())}>
-            Not set up — Grace couldn’t reach the radio list.
+            Not set up — Grace couldn’t load your stations.
           </RetryNotice>
         ) : null}
 
@@ -97,23 +99,22 @@ export function Music({ onClose, ...cover }: Covered & { onClose: () => void }) 
         </Panel>
 
         <section aria-label="Stations" className="flex flex-col gap-3">
-          <div className="flex flex-wrap items-center justify-between gap-2">
-            <PageHeading level="title">Stations</PageHeading>
-            <PageText tone="secondary">Chosen by {helperName} in the Companion app.</PageText>
-          </div>
+          <PageHeading level="title">Stations</PageHeading>
           {music.stations.length === 0 ? (
             <EmptyState title="No stations available" />
           ) : (
             <div className="grid grid-cols-1 gap-3.5 sm:grid-cols-2 lg:grid-cols-3">
-              {music.stations.map((station) => {
+              {music.stations.map((station, index) => {
                 const current = music.station === station.id && music.playback !== "Stopped";
                 const starting = current && isLoading;
+                const canChange = music.radioList === "Reached";
                 return (
                   <Panel key={station.id} variant="white" className="flex flex-col gap-3 p-5 shadow-tile">
                     <div className="flex items-start justify-between gap-2">
                       <div>
                         <div className="text-body-lg font-bold text-foreground">{station.name}</div>
-                        <div className="text-body text-muted-foreground capitalize">{station.genre}</div>
+                        {station.genre ? <div className="text-body text-muted-foreground capitalize">{station.genre}</div> : null}
+                        {station.addedBy ? <div className="text-body text-muted-foreground">Added by {station.addedBy}</div> : null}
                       </div>
                       {current && isPlaying ? <SignalBadge tone="ok" size="sm">Playing</SignalBadge> : starting ? <SignalBadge tone="info" size="sm">Starting…</SignalBadge> : null}
                     </div>
@@ -127,6 +128,32 @@ export function Music({ onClose, ...cover }: Covered & { onClose: () => void }) 
                       {current && isPlaying ? <Pause size={20} aria-hidden /> : <Play size={20} aria-hidden />}
                       {current && isPlaying ? "Pause" : "Play"}
                     </Button>
+                    {removing === station.id ? (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <PageText>Remove {station.name}?</PageText>
+                        <Button variant="tinted-warn" size="compact" aria-label={`Remove ${station.name} now`} onClick={() => { setRemoving(null); void run((care) => care.removeStation(station.id)); }}>
+                          Remove
+                        </Button>
+                        <Button variant="plain" size="compact" aria-label={`Keep ${station.name}`} onClick={() => setRemoving(null)}>
+                          Keep
+                        </Button>
+                      </div>
+                    ) : (
+                      <div className="flex flex-wrap items-center gap-2">
+                        {index > 0 ? (
+                          <Button variant="plain" size="compact" aria-label={`Move to top: ${station.name}`} disabled={!canChange} onClick={() => void run((care) => care.moveStationToTop(station.id))}>
+                            <ArrowUpToLine size={20} aria-hidden />
+                            Move to top
+                          </Button>
+                        ) : null}
+                        {music.stations.length > 1 ? (
+                          <Button variant="plain" size="compact" aria-label={`Remove ${station.name}`} disabled={!canChange} onClick={() => setRemoving(station.id)}>
+                            <Trash2 size={20} aria-hidden />
+                            Remove
+                          </Button>
+                        ) : null}
+                      </div>
+                    )}
                   </Panel>
                 );
               })}

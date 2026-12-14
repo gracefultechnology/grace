@@ -1,4 +1,4 @@
-// spec/concierge/billPayGuardrails.md, "Story: A bill that needs Susan's OK pauses at the review"; spec/concierge/groceryAndErrands.md, "Story: Susan sets up stores and the spending limit"; spec/concierge/groceryAndErrands.md, "Story: Check delivery status"; spec/concierge/homeServices.md, "Story: Susan sets up Services"; spec/concierge/homeServices.md, "Story: Check service visit status"; spec/concierge/ridePlanning.md, "Story: Susan sets up rides"; spec/concierge/ridePlanning.md, "Story: The appointment moved"; spec/concierge/ridePlanning.md, "Story: See my ride on Home and on my calendar"
+// spec/concierge/billPayGuardrails.md, "Story: A bill that needs Susan's OK pauses at the review"; spec/concierge/groceryAndErrands.md, "Story: Set up stores and the spending limit"; spec/concierge/groceryAndErrands.md, "Story: Check delivery status"; spec/concierge/homeServices.md, "Story: Margaret sets up Services"; spec/concierge/homeServices.md, "Story: Check service visit status"; spec/concierge/ridePlanning.md, "Story: Susan sets up rides"; spec/concierge/ridePlanning.md, "Story: The appointment moved"; spec/concierge/ridePlanning.md, "Story: See my ride on Home and on my calendar"
 import { assert, it } from "@effect/vitest"
 import { platformLive } from "@repo/platform"
 import { auditLogLive } from "@repo/shared"
@@ -132,13 +132,13 @@ it.effect(`Bill needing caregiver OK pauses at review before Submit payment (spe
   }
 })
 
-it.effect('Caregiver sets up Delivery stores, spending limits, staples, and status summary (spec/concierge/groceryAndErrands.md, "Story: Susan sets up stores and the spending limit"; spec/concierge/groceryAndErrands.md, "Story: Check delivery status")', () => effect {
+it.effect('Caregiver sets up Delivery stores, spending limits, staples, and status summary (spec/concierge/groceryAndErrands.md, "Story: Set up stores and the spending limit"; spec/concierge/groceryAndErrands.md, "Story: Check delivery status")', () => effect {
   provide Layer.provideMerge(groceryLive(), testProvidersLayer()) {
     const grocery = try GroceryService
     const initialGlance = try grocery.glance()
     try Effect.try(() => assert.strictEqual(initialGlance.kind, "DeliveryNotSetUp"))
 
-    try grocery.setUpStore("Groceries", conciergeSentBy("PrimaryCaregiver"))
+    try grocery.setUpStore("Groceries", "InstacartList", conciergeSentBy("PrimaryCaregiver"))
     try grocery.configureGroceryPolicy({
       spendCapCents: 15_000,
       askEveryTime: false,
@@ -163,26 +163,57 @@ it.effect('Caregiver sets up Delivery stores, spending limits, staples, and stat
   }
 })
 
-it.effect('Caregiver sets up Services with address, limit, trusted pros, and status summary (spec/concierge/homeServices.md, "Story: Susan sets up Services"; spec/concierge/homeServices.md, "Story: Check service visit status")', () => effect {
+it.effect('Margaret sets up groceries on her tablet and keeps her usual list, and a cart nobody priced carries no amount (spec/concierge/groceryAndErrands.md, "Story: Set up stores and the spending limit"; spec/concierge/groceryAndErrands.md, "Story: Restock the usual")', () => effect {
+  provide Layer.provideMerge(groceryLive(), testProvidersLayer()) {
+    const grocery = try GroceryService
+    const margaret = conciergeSentBy("SeniorOwner")
+    try grocery.setUpStore("Groceries", "KrogerCart", margaret)
+    const secondStore = grocery.setUpStore("Groceries", "InstacartList", margaret) catch (err) => err._tag
+    try grocery.configureGroceryPolicy({ spendCapCents: 8_000, askEveryTime: false, policy: "SkipAndRefund", by: margaret })
+    try grocery.setStaple("Eggs", 7, margaret)
+    try grocery.setStaple("Bread", 14, margaret)
+    const afterRemove = try grocery.removeStaple("Bread", margaret)
+    const wrongWay = grocery.buildReviewableCart({
+      id: "ord-1", kind: "Groceries", channel: "InstacartList", itemCount: 2, totalCents: 0, totalKnown: false,
+      restricted: false, deliveryNote: "Side door", clinicalNote: sealClinicalNote(""), by: margaret,
+    }) catch (err) => err._tag
+    const unpriced = try grocery.buildReviewableCart({
+      id: "ord-1", kind: "Groceries", channel: "KrogerCart", itemCount: 2, totalCents: 0, totalKnown: false,
+      restricted: false, deliveryNote: "Side door", clinicalNote: sealClinicalNote(""), by: margaret,
+    })
+    const order = unpriced.orders.find((o) => o.id === "ord-1")
+    try Effect.try(() => {
+      assert.strictEqual(secondStore, "Rejected")
+      assert.deepStrictEqual(afterRemove.staples.map((s) => s.name), ["Eggs"])
+      assert.deepStrictEqual([afterRemove.spendCapCents, afterRemove.substitution, afterRemove.storeChannels], [8_000, "SkipAndRefund", ["KrogerCart"]])
+      assert.strictEqual(wrongWay, "Rejected")
+      assert.deepStrictEqual([order?.totalCents, order?.totalKnown, order?.coSignNeeded, order?.phase], [0, false, false, "Reviewing"])
+    })
+  }
+})
+
+it.effect('Margaret asks for help before set-up, then sets up Services with address, limit, trusted pros, and status summary (spec/concierge/homeServices.md, "Story: Margaret sets up Services"; spec/concierge/homeServices.md, "Story: Check service visit status")', () => effect {
   provide Layer.provideMerge(Layer.provide(homeServicesLive(), outboundVoicePoolLive()), testProvidersLayer()) {
     const services = try HomeServicesService
     const beforeSetup = try services.glance()
     try Effect.try(() => assert.strictEqual(beforeSetup.kind, "ServicesNotSetUp"))
 
-    try services.setUpServices("742 Evergreen Terrace", conciergeSentBy("PrimaryCaregiver"))
-    try services.setServiceCap(25_000, false, conciergeSentBy("PrimaryCaregiver"))
-    try services.addTrustedPro("mikes-plumbing", conciergeSentBy("PrimaryCaregiver"))
-    const idleGlance = try services.glance()
     try services.askForHelp({
       jobId: "job-1",
       category: "Plumber",
       summary: "Kitchen sink drain is slow",
       by: conciergeSentBy("SeniorOwner"),
     })
-    const activeGlance = try services.glance()
+    const askedGlance = try services.glance()
+    const hireBeforeSetUp = try Effect.exit(services.releaseAddressAndDispatch("job-1", "mikes-plumbing", conciergeSentBy("SeniorOwner")))
+    try services.setUpServices("742 Evergreen Terrace", conciergeSentBy("SeniorOwner"))
+    try services.setServiceCap(25_000, false, conciergeSentBy("SeniorOwner"))
+    try services.addTrustedPro("mikes-plumbing", "+12065550100", conciergeSentBy("SeniorOwner"))
+    const state = try services.state()
     try Effect.try(() => {
-      assert.strictEqual(idleGlance.kind, "NothingBooked")
-      assert.strictEqual(activeGlance.kind, "AskingPros")
+      assert.strictEqual(askedGlance.kind, "NotConnectedYet")
+      assert.strictEqual(hireBeforeSetUp._tag, "Failure")
+      assert.deepStrictEqual([state.setUp, state.serviceCapCents, state.proPhones], [true, 25_000, [{ proId: "mikes-plumbing", phone: "+12065550100" }]])
     })
   }
 })
@@ -255,7 +286,7 @@ it.effect(`All 8 Concierge provider keys egress strictly through branded *.egres
         OPENFDA_API_KEY: "k_openfda",
       })
       provide httpLayer {
-        try (try OutboundVoiceProvider).dialFromSharedPool({ poolDid: "+15550100", attestation: "StirShakenA", destinationRef: "+15550199", brandedReason: "Appointment scheduling" })
+        try (try OutboundVoiceProvider).dialFromSharedPool({ poolDid: "+15135550100", attestation: "StirShakenA", destinationRef: "+15135550199", brandedReason: "Appointment scheduling" })
         try (try RideDispatchProvider).dispatchTrip({ provider: "UberHealth", pickupTimeMin: 600, mobilityClass: "Standard", driverNote: "" })
         try (try RideDispatchProvider).dispatchTrip({ provider: "LyftConcierge", pickupTimeMin: 620, mobilityClass: "Standard", driverNote: "Front door" })
         try (try GroceryMerchantProvider).submitCart({
@@ -276,8 +307,8 @@ it.effect(`All 8 Concierge provider keys egress strictly through branded *.egres
           const groceryReq = server.seen.find((r) => r.url.includes("/v1/orders"))
           assert.isDefined(telnyxReq)
           assert.strictEqual(telnyxReq?.auth, "Bearer k_telnyx")
-          assert.strictEqual(telnyxReq?.body.includes('"brandedReason":"Appointment scheduling"'), true)
-          assert.strictEqual(telnyxReq?.body.includes('"record":"none"'), true)
+          assert.strictEqual(telnyxReq?.body.includes('"from_display_name":"Appointment scheduling"'), true)
+          assert.strictEqual(telnyxReq?.body.includes('"brandedReason"') || telnyxReq?.body.includes('"record"'), false)
           assert.isDefined(groceryReq)
           assert.strictEqual(groceryReq?.auth, "Bearer k_grocery")
           assert.strictEqual(groceryReq?.body.includes('"householdId":"hh_opaque_1"'), true)

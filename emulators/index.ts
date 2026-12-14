@@ -440,6 +440,7 @@ export async function startAllGraceEmulators(
     TELNYX_BAA_API_URL: telnyx.origin,
     TELNYX_BAA_API_KEY: "emu-telnyx-baa-key",
     TELNYX_CONNECTION_ID: "conn-emu-1",
+    TELNYX_FROM_NUMBER: SEED_PHASE2.voice.poolDid,
     TELNYX_POOL_DID: SEED_PHASE2.voice.poolDid,
     CARRIER_WEBHOOK_SECRET: "emu-carrier-webhook-secret",
     LIVEKIT_BAA_URL: livekit.origin,

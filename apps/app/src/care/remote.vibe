@@ -301,6 +301,8 @@ export effect function wireWorkspaceAndKillListeners(
   videoCallingEnabled: boolean,
   canPollCalling: () => boolean!!,
   recordSyncDegraded?: (area: string | null) => void!!,
+  syncStations?: () => boolean!unknown,
+  canPollStations?: () => boolean!!,
 ) {
   const workspace = try Workspaces
   let mirroredScreen: ScreenKind = "OrdinaryScreen"
@@ -349,6 +351,21 @@ export effect function wireWorkspaceAndKillListeners(
         } else if (changed) {
           try refresh()
         }
+      })
+    })
+  }
+  if (syncStations !== undefined && enclave.configured && pollIntervalMs > 0) {
+    try fork.scoped Stream.runForEach(Stream.tick(Duration.millis(pollIntervalMs)), () => effect {
+      if (canPollStations !== undefined && !(try canPollStations())) return
+      const pollEpoch = enclave.currentEpoch()
+      const stationsSynced = Effect.as(syncStations(), true) catch () => false
+      if (enclave.currentEpoch() !== pollEpoch) return
+      try gate.withPermits(1)(effect {
+        if (enclave.currentEpoch() !== pollEpoch) return
+        if (recordSyncDegraded !== undefined) {
+          try recordSyncDegraded(stationsSynced ? null : "stations")
+        }
+        try refresh()
       })
     })
   }

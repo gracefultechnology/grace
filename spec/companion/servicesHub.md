@@ -213,7 +213,7 @@ pure val rsValues = Set(RP::initial)
 pure val dsValues = Set(
   GE::initial,
   GE::requestCoSign(
-    GE::buildReviewableCart(GE::setUpStore(GE::initial, GE::Groceries, GE::PrimaryCaregiver), "order-1", GE::Groceries,
+    GE::buildReviewableCart(GE::setUpStore(GE::initial, GE::Groceries, GE::KrogerCart, GE::PrimaryCaregiver), "order-1", GE::Groceries,
       GE::KrogerCart, 12, 15000, true, false, "Leave bags inside", "low-glycemic diet", GE::GroceryAgent),
     "order-1", GE::SeniorOwner)
 )

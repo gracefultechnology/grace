@@ -7,12 +7,31 @@ module node {
     DEFAULT_RXNAV_BASE_URL,
     RXCUI_VALIDATION_ERROR,
     type FetchedDrugLabel,
+    type FetchedDrugMatch,
     type RxNormOpenFdaOptions,
     buildProviderUrl,
     isValidRxCui,
     parseJsonResponse,
+    parseRxNormDrugMatches,
     parseRxNormOpenFdaLabel,
   } from "../providerHttp.ts"
+
+  /** @throws {never} */
+  export async function queryRxNormDrugsByName(
+    term: string,
+    options?: Omit<RxNormOpenFdaOptions, "openFdaApiKey">,
+  ): Promise<readonly FetchedDrugMatch[]> {
+    const words = term.trim().split(/\s+/).filter((word) => word !== "")
+    const name = words[0]
+    if (name === undefined) return []
+    const timeoutMs = options?.timeoutMs ?? DEFAULT_CONCIERGE_HTTP_TIMEOUT_MS
+    const url = buildProviderUrl(
+      options?.rxNavBaseUrl ?? DEFAULT_RXNAV_BASE_URL,
+      `/REST/drugs.json?name=${encodeURIComponent(name)}`,
+    )
+    const response = await globalThis.fetch(url, { method: "GET", redirect: "error", signal: AbortSignal.timeout(timeoutMs) })
+    return parseRxNormDrugMatches(await parseJsonResponse(response), words.slice(1))
+  }
 
   /** @throws {never} */
   export async function queryRxNormOpenFdaLabel(
@@ -50,4 +69,4 @@ module node {
   }
 }
 
-export { queryRxNormOpenFdaLabel } from node
+export { queryRxNormDrugsByName, queryRxNormOpenFdaLabel } from node

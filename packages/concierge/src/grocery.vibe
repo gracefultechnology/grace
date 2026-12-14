@@ -17,7 +17,6 @@ import {
   type Event as GroceryEvent,
   type GroceryActor,
   type GroceryChannel,
-  Machine,
   type NotAnEvent,
   type OrderPhase,
   Rejected as GroceryRejected,
@@ -29,10 +28,11 @@ import {
   canSubmitGroceryCart,
   decodeEvent,
   declassifyClinicalNotePresent,
-  decodeState as decodeGroceryState,
+  decodeState,
   deliveryGlance,
   initial as groceryInitial,
-  machine,
+  machineOver,
+  stapleDue,
 } from "../gen/concierge__groceryAndErrands.effect.vibe"
 
 type GroceryReceipt = Receipt<"concierge__groceryAndErrands", "grocery-order" | "grocery-confirm", GroceryEvent["type"]>
@@ -51,7 +51,12 @@ import {
 export const sealClinicalNote = (value: string): SecretClinicalNote =>
   Schema.decodeUnknownSync(Schemas.SecretClinicalNote)(value)
 
-export { GroceryRejected, canSubmitGroceryCart, decodeGroceryState, deliveryGlance, groceryInitial }
+export { GroceryRejected, canSubmitGroceryCart, deliveryGlance, groceryInitial, stapleDue }
+
+export effect function decodeGroceryState(input: unknown) {
+  const recordedBeforeChannels = typeof input === "object" && input !== null && !Array.isArray(input) && !("storeChannels" in input)
+  return try decodeState(recordedBeforeChannels ? { ...input, storeChannels: [] } : input)
+}
 export type {
   ArrivalAnswer,
   DeliveryGlance,
@@ -123,9 +128,11 @@ export service GroceryService {
   static readonly key = "@repo/concierge/GroceryService"
   state(): Deliveries!!
   glance(): DeliveryGlance!!
-  setUpStore(kind: DeliveryKind, by: Sender<GroceryActor>): Deliveries!GroceryRejected
+  adoptRecord(record: Deliveries): Deliveries!!
+  setUpStore(kind: DeliveryKind, channel: GroceryChannel, by: Sender<GroceryActor>): Deliveries!GroceryRejected
   configureGroceryPolicy(req: ConfigureGroceryPolicyRequest): Deliveries!GroceryRejected
   setStaple(stapleName: string, everyDays: number, by: Sender<GroceryActor>): Deliveries!GroceryRejected
+  removeStaple(stapleName: string, by: Sender<GroceryActor>): Deliveries!GroceryRejected
   buildReviewableCart(req: BuildGroceryCartRequest): Deliveries!(GroceryRejected | GroceryPhiBlocked | ZoneTwoRejected)
   changeCart(req: ChangeGroceryCartRequest): Deliveries!GroceryRejected
   requestCoSign(id: string, by: Sender<GroceryActor>): Deliveries!GroceryRejected
@@ -144,10 +151,9 @@ export service GroceryService {
   receiveWithReceipts(raw: unknown, by: Sender<GroceryActor>): GroceryStepWithReceipts!(GroceryRejected | NotAnEvent)
 }
 
-export const groceryFromMachine = Layer.effect(
-  GroceryService,
+const groceryOver = (kept: Ref.Ref<Deliveries>) =>
   effect {
-    const groceryMachine = try Machine
+    const groceryMachine = try machineOver(() => Ref.get(kept), (next) => Ref.set(kept, next))
     const merchant = try GroceryMerchantProvider
     const scrubber = try ZoneTwoScrubberService
     const gate = try Semaphore.make(1)
@@ -192,15 +198,24 @@ export const groceryFromMachine = Layer.effect(
       effect glance() {
         return deliveryGlance(try groceryMachine.get())
       },
-      // spec/concierge/groceryAndErrands.md, "Story: Susan sets up stores and the spending limit"
-      effect setUpStore(kind: DeliveryKind, by: Sender<GroceryActor>) {
-        return try observe({ type: "setUpStore", kind }, by)
+      effect adoptRecord(record: Deliveries) {
+        return try gate.withPermits(1)(effect {
+          try Ref.set(kept, record)
+          return try groceryMachine.get()
+        })
+      },
+      // spec/concierge/groceryAndErrands.md, "Story: Set up stores and the spending limit"
+      effect setUpStore(kind: DeliveryKind, channel: GroceryChannel, by: Sender<GroceryActor>) {
+        return try observe({ type: "setUpStore", kind, channel }, by)
       },
       effect configureGroceryPolicy(req: ConfigureGroceryPolicyRequest) {
         return try observe({ type: "configureGroceryPolicy", spendCapCents: req.spendCapCents, askEveryTime: req.askEveryTime, policy: req.policy }, req.by)
       },
       effect setStaple(stapleName: string, everyDays: number, by: Sender<GroceryActor>) {
         return try observe({ type: "setStaple", stapleName, everyDays }, by)
+      },
+      effect removeStaple(stapleName: string, by: Sender<GroceryActor>) {
+        return try observe({ type: "removeStaple", stapleName }, by)
       },
       effect buildReviewableCart(req: BuildGroceryCartRequest) {
         return try gate.withPermits(1)(
@@ -353,11 +368,13 @@ export const groceryFromMachine = Layer.effect(
         )
       },
     }
-  },
-)
+  }
 
 export const groceryLive = (start: Deliveries = groceryInitial) =>
-  Layer.provide(groceryFromMachine, machine(start))
+  Layer.effect(GroceryService, effect {
+    const kept = try Ref.make(start)
+    return try groceryOver(kept)
+  })
 
 export effect function readGroceryService() {
   return try (try GroceryService).state()

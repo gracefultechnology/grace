@@ -5,8 +5,10 @@ import {
   type SharedPoolDialRequest,
   isAllowedProviderUrl,
   isSafePathSegmentId,
+  telnyxDisplayName,
 } from "@repo/concierge"
 import { detectPhiLeak } from "@repo/platform"
+import { isUsPhoneNumber } from "@repo/shared"
 import {
   Schemas as EnclaveSchemas,
   declassifyTelnyxApiKeyPresent,
@@ -78,13 +80,19 @@ export function makeBaaOutboundVoiceProvider(env: EnclaveEnv) {
           reason: "brandedReason must be non-empty and contain zero PHI",
         })
       }
+      if (!isUsPhoneNumber(req.poolDid) || !isUsPhoneNumber(req.destinationRef)) {
+        throw new ProviderBoundaryError({
+          provider: "TelnyxBaaVoiceProvider",
+          operation: "dialFromSharedPool",
+          reason: "Calls go only from and to a US phone number (+1 and ten digits)",
+        })
+      }
       const config = try requireVoiceConfig(env, "dialFromSharedPool")
       const { response } = try callTelnyx(env, "dialFromSharedPool", "/v2/calls", {
         connection_id: config.connectionId,
         from: req.poolDid,
         to: req.destinationRef,
-        branded_reason: reason,
-        record: "none",
+        from_display_name: telnyxDisplayName(reason),
       })
       const decoded = decodeTelnyxCallControlResponse(response)
       if (Option.isNone(decoded)) {

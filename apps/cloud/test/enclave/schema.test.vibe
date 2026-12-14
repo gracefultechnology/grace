@@ -325,10 +325,10 @@ describe(`The enclave schema (spec/platform/phiEnclave.md, "Story: Route PHI str
 })
 
 describe('Route Zone-1 HIPAA enclave endpoints with BAA and sender admission (spec/cloud/enclave.md, "Story: Route Zone-1 HIPAA enclave endpoints with BAA and sender admission")', () => {
-  it.effect("lowers all 60 EnclaveEndpoint instances, enforces sender admission, and files compliance receipts", () => effect {
+  it.effect("lowers all 62 EnclaveEndpoint instances, enforces sender admission, and files compliance receipts", () => effect {
     provide machine() {
-      assert.strictEqual(instances.EnclaveEndpoint.length, 60)
-      assert.strictEqual(enclaveMutationRoutes.length, 32)
+      assert.strictEqual(instances.EnclaveEndpoint.length, 62)
+      assert.strictEqual(enclaveMutationRoutes.length, 33)
       assert.isTrue(instances.EnclaveEndpoint.every((ep) => ep.zone === "Zone1" && ep.baaRequired && ep.auditCategory.length > 0))
 
       const audit = try admitEnclaveRoute("POST", "/api/product/enclave/audit", "SignedInSession")

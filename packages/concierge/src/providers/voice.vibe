@@ -8,6 +8,7 @@ import {
   requireSafePathSegmentId,
   runProviderHttp,
 } from "./boundary.vibe"
+import { isUsPhoneNumber } from "@repo/shared"
 import { parseHttpsUrl } from "../providerHttp.ts"
 import { sendTelnyxAction, sendTelnyxDial } from "./telnyx.egress.vibe"
 import type { ConciergeProvidersHttpEnv } from "./env.ts"
@@ -65,6 +66,10 @@ export service OutboundVoiceProvider {
   hangup(callRef: string): HangupReceipt!ProviderBoundaryError
 }
 
+export function telnyxDisplayName(reason: string): string {
+  return reason.replace(/[^A-Za-z0-9 \-_~!.+]/g, "").trim().slice(0, 128)
+}
+
 export function makeOutboundVoiceProviderHttp(env: ConciergeProvidersHttpEnv, timeoutMs: number) {
   effect function requireTelnyxBaa(operation: string) {
     if (env.TELNYX_BAA_EXECUTED !== "true") {
@@ -97,13 +102,20 @@ export function makeOutboundVoiceProviderHttp(env: ConciergeProvidersHttpEnv, ti
     effect dialFromSharedPool(req: SharedPoolDialRequest) {
       const poolDid = try requireNonBlankField("TelnyxBaaVoiceProvider", "dialFromSharedPool", "poolDid", req.poolDid)
       const destinationRef = try requireNonBlankField("TelnyxBaaVoiceProvider", "dialFromSharedPool", "destinationRef", req.destinationRef)
+      if (!isUsPhoneNumber(poolDid) || !isUsPhoneNumber(destinationRef)) {
+        throw new ProviderBoundaryError({
+          provider: "TelnyxBaaVoiceProvider",
+          operation: "dialFromSharedPool",
+          reason: "Calls go only from and to a US phone number (+1 and ten digits)",
+        })
+      }
       const brandedReason = try requireZeroPhiField("TelnyxBaaVoiceProvider", "dialFromSharedPool", "brandedReason", req.brandedReason)
       const { config, connectionId } = try requireTelnyxBaa("dialFromSharedPool")
       const callRef = try runProviderHttp("TelnyxBaaVoiceProvider", "dialFromSharedPool", () =>
         sendTelnyxDial(
           config.apiUrl,
           config.apiKey,
-          { connection_id: connectionId, from: poolDid, to: destinationRef, brandedReason, record: "none" },
+          { connection_id: connectionId, from: poolDid, to: destinationRef, from_display_name: telnyxDisplayName(brandedReason) },
           timeoutMs,
         ),
       )

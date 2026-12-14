@@ -131,7 +131,7 @@ export function buildMusicCard(
     return {
       title: "Music",
       status: "Not set up",
-      detail: glance.tryAgain ? "Can’t reach the radio list" : undefined,
+      detail: glance.tryAgain ? "Can’t load your stations" : undefined,
       playing: false,
       toggleDisabled: true,
       onClick: open.onClick,

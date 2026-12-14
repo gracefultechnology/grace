@@ -24,6 +24,7 @@ import { useFamilyCalendar } from "./useFamilyCalendar.tsx";
 import { appointmentWeekday, hostedAppointmentDate, hostedAppointmentDisplay } from "./calendarDisplay.ts";
 import { dayOf, horizon, relative, timeLabel } from "./calendar.vibe";
 import { remindersOn } from "./care/reminders.ts";
+import { builtInStationStreams } from "./care/stations.ts";
 import { type CarePlatformSnapshot, isRemoteStopPillVisible, primaryHelperNameOf } from "./carePlatform.vibe";
 import { DueReminderSheet } from "./DueReminderSheet.tsx";
 import { Email } from "./Email.tsx";
@@ -803,7 +804,7 @@ function HomeSurface({ top, bottom, docked, keyboard, covered }: { top: number; 
       const m = care.music;
       if (m.playback === "Playing") return service.pauseMusic();
       if (m.playback === "Paused" || m.playback === "PausedForCall" || m.playback === "PausedForVideo") return service.resumeMusic();
-      const firstId = m.station || m.stations[0]?.id || "classical";
+      const firstId = m.station || (m.stations[0]?.id ?? "");
       return service.playMusic(firstId);
     });
   }, [careActions, care.music]);
@@ -1120,22 +1121,15 @@ function RemoteApprovalOverlay() {
 const rawRadioStreamOrigin: unknown = import.meta.env.VITE_RADIO_STREAM_ORIGIN;
 const radioStreamOrigin = typeof rawRadioStreamOrigin === "string" ? rawRadioStreamOrigin.trim().replace(/\/+$/, "") : "";
 
-const defaultRadioStreams: Readonly<Record<string, string>> = {
-  news: "https://npr-ice.streamguys1.com/live.mp3",
-  classical: "https://cms.stream.publicradio.org/cms.mp3",
-  oldies: "https://streams.kqed.org/kqedradio",
-  bigband: "https://ice2.somafm.com/illstreet-128-mp3",
-  jazz: "https://ice2.somafm.com/sonicuniverse-128-mp3",
-  country: "https://ice2.somafm.com/bootliquor-128-mp3",
-};
-
+// spec/app/music.md, "Story: Listen to the radio"
 function MusicAudioHost() {
   const snapshot = useCarePlatform();
   const { run } = useCarePlatformActions();
   const { music, stationUrls } = snapshot;
-  const activeUrl = music.station !== ""
-    ? (stationUrls[music.station] ?? (radioStreamOrigin ? `${radioStreamOrigin}/${encodeURIComponent(music.station)}.mp3` : defaultRadioStreams[music.station]))
-    : undefined;
+  const streamUrl = music.station !== "" ? stationUrls[music.station] : undefined;
+  const activeUrl = radioStreamOrigin && streamUrl !== undefined && streamUrl === builtInStationStreams[music.station]
+    ? `${radioStreamOrigin}/${encodeURIComponent(music.station)}.mp3`
+    : streamUrl;
   const shouldPlay = (music.playback === "Loading" || music.playback === "Playing") && activeUrl !== undefined;
   const bindAudio = useCallback((el: HTMLAudioElement | null) => {
     if (!el) return;

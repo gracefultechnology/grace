@@ -153,3 +153,38 @@ lemma completeRefill_ensures(m: Medicines, medId: string, by_: MedActor)
     }
   }
 }
+
+lemma RemovalKeepsEveryOtherMedicine(m: Medicines, medId: string, by_: MedActor)
+  ensures forall y :: y in removeMedicine(m, medId, by_).meds <==> (y in m.meds && y.medId != medId)
+  decreases |m.meds|
+{
+  reveal Std.Collections.Seq.Filter();
+  if |m.meds| > 0 {
+    RemovalKeepsEveryOtherMedicine(m.(meds := m.meds[1..]), medId, by_);
+    assert m.meds == [m.meds[0]] + m.meds[1..];
+  }
+}
+
+lemma removeMedicine_ensures(m: Medicines, medId: string, by_: MedActor)
+  ensures (inv(m) ==> canRemoveMedicine(m, medId, by_) ==> alwaysEveryMedicineIsWellFormed(removeMedicine(m, medId, by_)))
+  ensures (inv(m) ==> canRemoveMedicine(m, medId, by_) ==> alwaysDrugLookupStripsPatientIdentity(removeMedicine(m, medId, by_)))
+  ensures (inv(m) ==> canRemoveMedicine(m, medId, by_) ==> alwaysNoDosageModificationOrClinicalDiagnosis(removeMedicine(m, medId, by_)))
+  ensures (inv(m) ==> canRemoveMedicine(m, medId, by_) ==> alwaysOnlyATapRequestsARefill(removeMedicine(m, medId, by_)))
+  ensures (inv(m) ==> canRemoveMedicine(m, medId, by_) ==> alwaysAutoRefillRespectsSevenDayWindowAndSafety(removeMedicine(m, medId, by_)))
+  ensures (inv(m) ==> canRemoveMedicine(m, medId, by_) ==> stepRefillAskedOnlyAtSevenDaysOrLess(m, removeMedicine(m, medId, by_)))
+{
+  if inv(m) && canRemoveMedicine(m, medId, by_) {
+    var a := removeMedicine(m, medId, by_);
+    RemovalKeepsEveryOtherMedicine(m, medId, by_);
+    forall y | y in a.meds
+      ensures y in m.meds
+      ensures medicineIsSound(y) && refillWasTapped(y) && refillIsSafe(y)
+      ensures (y.refillStatus.RefillIdle? || y.refillStatus.RefillCompleted?) || (exists b :: b in m.meds && ((b.medId == y.medId) && (((b.refillStatus.RefillRequested? || b.refillStatus.RefillHumanEscalated?) || b.refillStatus.RefillReady?) || (b.daysSupplyRemaining <= 7))))
+    {
+    }
+    if a.lastDrugLookupQuery != "" {
+      var x :| x in m.meds && x.medId != medId && x.rxCui == m.lastDrugLookupQuery;
+      assert x in a.meds;
+    }
+  }
+}

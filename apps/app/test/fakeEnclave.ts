@@ -1,4 +1,5 @@
 // spec/platform/phiEnclave.md, "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation"; spec/shared/careCircle.md, "Story: Tell Susan something is wrong at home"; spec/shared/calling.md, "Story: Call someone from the tablet"
+import type { Medicines } from "@repo/concierge";
 import { onTestFinished } from "vitest";
 import { createEnclaveClient } from "../src/enclaveClient.vibe";
 
@@ -20,11 +21,24 @@ globalThis.fetch = enclaveFetchDelegate;
 
 export function fakeEnclave(
   answer: (request: FakeEnclaveRequest, count: number) => number | Promise<number> = () => 200,
-  options: { readonly sessionToken?: string; readonly rideBooking?: Readonly<Record<string, unknown>>; readonly rideStatus?: () => Readonly<Record<string, unknown>>; readonly ridePrice?: (data: Readonly<Record<string, unknown>>) => unknown; readonly websiteBill?: (request: FakeEnclaveRequest) => unknown } = {},
+  options: {
+    readonly sessionToken?: string;
+    readonly rideBooking?: Readonly<Record<string, unknown>>;
+    readonly rideStatus?: () => Readonly<Record<string, unknown>>;
+    readonly ridePrice?: (data: Readonly<Record<string, unknown>>) => unknown;
+    readonly websiteBill?: (request: FakeEnclaveRequest) => unknown;
+    readonly refillChannel?: boolean;
+    readonly medicines?: Medicines;
+    readonly stations?: readonly Record<string, unknown>[];
+    readonly grocery?: unknown;
+  } = {},
 ) {
   const str = (value: unknown, fallback: string) => (typeof value === "string" && value !== "" ? value : fallback);
   const requests: FakeEnclaveRequest[] = [];
   let auditSeq = 0;
+  const savedStations: { revision: number; data: Record<string, unknown> } = options.stations === undefined
+    ? { revision: 0, data: {} }
+    : { revision: 1, data: { stations: options.stations, onTablet: [] } };
   const enclaveOrigin = "https://enclave.grace.test";
   const previousHandler = activeEnclaveHandler;
   const handler: FetchHandler = async (input, init) => {
@@ -108,31 +122,32 @@ export function fakeEnclave(
     }
     if (path === "/api/product/enclave/concierge/grocery") {
       auditSeq += 1;
-      const parsedBody = body !== "" ? JSON.parse(body) as Record<string, unknown> : {};
       return Response.json(
-        {
-          ok: true,
-          householdId: 1,
-          auditSeq,
-          orderRef: `rcpt-${str(parsedBody.id, "1")}`,
-          receiptRef: `rcpt-${str(parsedBody.id, "1")}`,
-          windowEnd: 180,
-        },
+        { ok: true, householdId: 1, auditSeq, ...(method === "GET" && options.grocery !== undefined ? { state: options.grocery } : {}) },
         { status },
       );
     }
     if (path === "/api/product/enclave/concierge/medications") {
       auditSeq += 1;
       const parsedBody = body !== "" ? JSON.parse(body) as Record<string, unknown> : {};
-      if (parsedBody.action === "requestPharmacyRefill") {
+      if (method === "GET") {
+        return Response.json({
+          ok: true,
+          householdId: 1,
+          vertical: "medications",
+          ...(options.medicines ? { state: options.medicines } : {}),
+          ...(options.refillChannel ? { refillChannel: true } : {}),
+        }, { status });
+      }
+      if (parsedBody.action === "searchDrugs") {
+        const first = str(parsedBody.term, "").toLowerCase().split(/\s+/)[0] ?? "";
+        const catalog = [
+          { rxcui: "860975", name: "metformin hydrochloride 500 MG Oral Tablet" },
+          { rxcui: "861007", name: "metformin hydrochloride 1000 MG Oral Tablet" },
+          { rxcui: "617310", name: "atorvastatin 20 MG Oral Tablet" },
+        ];
         return Response.json(
-          {
-            ok: true,
-            householdId: 1,
-            auditSeq,
-            observedCopay: 1000,
-            confirmationRef: `rx-${str(parsedBody.medId, "med")}`,
-          },
+          { ok: true, householdId: 1, auditSeq, matches: first === "" ? [] : catalog.filter((drug) => drug.name.startsWith(first)) },
           { status },
         );
       }
@@ -153,40 +168,24 @@ export function fakeEnclave(
     if (path === "/api/product/enclave/concierge/home-services") {
       auditSeq += 1;
       const parsedBody = body !== "" ? JSON.parse(body) as Record<string, unknown> : {};
-      if (parsedBody.action === "releaseAddressAndDispatch") {
-        return Response.json(
-          {
-            ok: true,
-            householdId: 1,
-            auditSeq,
-            agreed: true,
-            evidenceRef: `book-${str(parsedBody.jobId, "job")}`,
-          },
-          { status },
-        );
-      }
-      if (parsedBody.action === "requestQuotes") {
+      if (parsedBody.action === "requestQuotes" && parsedBody.category === "Plumber") {
         const jobId = str(parsedBody.jobId, "job");
-        const proId = str(parsedBody.proId, "pro-1");
-        const category = str(parsedBody.category, "Plumber");
-        const priceCents = typeof parsedBody.priceCents === "number" ? parsedBody.priceCents : 12000;
-        const priceKind = str(parsedBody.priceKind, "PriceRange");
-        const priceHiCents = priceKind === "PriceRange" ? priceCents + 2500 : priceCents;
-        const slot = typeof parsedBody.slot === "number" ? parsedBody.slot : 1;
         return Response.json(
           {
             ok: true,
             householdId: 1,
             auditSeq,
-            candidates: [{ vendorId: proId, displayName: proId, category, ratingTenths: 48 }],
-            call: { receipt: { callRef: `voice-${jobId}`, poolDid: "+18005550100" } },
-            quote: { proId, priceKind, priceCents, priceHiCents, slot },
+            candidates: [],
+            searchedPlaces: false,
+            call: {
+              receipt: { callRef: `voice-${jobId}`, poolDid: "+15135550100" },
+              proId: "Mike's Plumbing",
+              businessName: "Mike's Plumbing",
+              source: "TrustedPro",
+            },
           },
           { status },
         );
-      }
-      if (parsedBody.action === "cancelService") {
-        return Response.json({ ok: true, householdId: 1, auditSeq, confirmed: true }, { status });
       }
       return Response.json({ ok: true, householdId: 1, auditSeq, candidates: [] }, { status });
     }
@@ -196,6 +195,17 @@ export function fakeEnclave(
         { ok: true, householdId: 1, auditSeq, callRef: `voice-${auditSeq}`, poolDid: "+18005550100" },
         { status },
       );
+    }
+    if (path === "/api/product/enclave/companion/stations") {
+      if (method === "POST") {
+        const parsedBody = JSON.parse(body) as { expectedRevision?: number; data?: Record<string, unknown> };
+        if (parsedBody.expectedRevision !== undefined && parsedBody.expectedRevision !== savedStations.revision) {
+          return Response.json({ error: "companion_sync_conflict" }, { status: 409 });
+        }
+        savedStations.revision += 1;
+        savedStations.data = parsedBody.data ?? {};
+      }
+      return Response.json({ householdId: "household-1", area: "stations", revision: savedStations.revision, data: savedStations.data }, { status });
     }
     if (path === "/api/product/enclave/reminders") {
       auditSeq += 1;
@@ -225,5 +235,5 @@ export function fakeEnclave(
     }
   });
   const token = options.sessionToken ?? "test-enclave-session-token";
-  return { requests, client: createEnclaveClient(enclaveOrigin, token) };
+  return { requests, savedStations, client: createEnclaveClient(enclaveOrigin, token) };
 }

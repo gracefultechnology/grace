@@ -319,7 +319,7 @@ it("Home handles hazards, co-sign, bills, and missed reminders", async () => {
       Effect.flatMap(CareCircleMachine, (m) => m.send({ type: "reportHomeHazard", kind: "GasSmell" }, testSender("SeniorOwner"))),
       Effect.flatMap(DeliveriesMachine, (m) =>
         Effect.all([
-          m.send({ type: "setUpStore", kind: "Groceries" }, testSender("PrimaryCaregiver")),
+          m.send({ type: "setUpStore", kind: "Groceries", channel: "KrogerCart" }, testSender("PrimaryCaregiver")),
           m.send(
             {
               type: "buildReviewableCart",
@@ -429,6 +429,8 @@ it("My page manages Care Circle, Services, Bills limits, Quiet Hours and Media",
   await userEvent.type(page.getByLabelText("Stream link"), "https://radio.example/jazz");
   await page.getByRole("button", { name: "Add station" }).click();
   await expect.element(page.getByText("Jazz FM")).toBeVisible();
+  await expect.element(page.getByText("Added by Susan")).toBeVisible();
+  await expect.element(page.getByText("WQXR New York")).toBeVisible();
   await page.getByRole("radio", { name: "Shows" }).click();
   await userEvent.type(page.getByLabelText("Show title"), "Gardening Hour");
   await userEvent.type(page.getByLabelText("YouTube link"), "https://youtu.be/garden1");

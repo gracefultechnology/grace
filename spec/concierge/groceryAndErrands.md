@@ -1,16 +1,16 @@
 # Delivery: groceries and meals ordered by the person's own tap
 
-Delivery reorders the household's usual groceries or a meal. Grace builds a reviewable cart from the staples that are due and what the person says ("add bananas"), picks a delivery window around the calendar, and opens the store's own page with the cart filled when the person taps "Check out at Hillside Market". On that page every real button is the person's: Grace reads the store, total and window aloud and points ("You tap Place order there."), and the person taps. Susan, her caregiver, is asked first when the cart is over the delivery spending limit, holds a restricted item, or she asked to be asked every time; her Approve re-enables Check out, and the person still taps, because the last button is on the store's page, which only the tablet opens. An order counts as placed only when Grace sees the store's confirmation, and it moves on only on the store's own messages or the person's answer to "Did your groceries come?". A medicine refill is not a delivery order: the Delivery Medicine tile opens the one refill in [Medicines](./medicationsAndRefills.md). A kind shows only once a caregiver connected a store for it. Clinical dietary notes stay inside Grace and never reach a store. The delivery summary shows the most urgent order in one line, and nothing that ended before today.
+Delivery reorders the household's usual groceries or a meal. Grace builds a reviewable cart from the staples that are due and what the person says ("add bananas"), picks a delivery window around the calendar, and opens the store's own page with the cart filled when the person taps "Check out at Hillside Market". On that page every real button is the person's: Grace reads the store, total and window aloud and points ("You tap Place order there."), and the person taps. Susan, her caregiver, is asked first when the cart is over the delivery spending limit, holds a restricted item, or she asked to be asked every time; her Approve re-enables Check out, and the person still taps, because the last button is on the store's page, which only the tablet opens. An order counts as placed only when Grace sees the store's confirmation, and it moves on only on the store's own messages or the person's answer to "Did your groceries come?". A medicine refill is not a delivery order: the Delivery Medicine tile opens the one refill in [Medicines](./medicationsAndRefills.md). A kind shows only once a store is set up for it, by the person on her tablet or by a caregiver helping from her phone. Clinical dietary notes stay inside Grace and never reach a store. The delivery summary shows the most urgent order in one line, and nothing that ended before today.
 
 Times are minutes on one clock, and a day is 1440 minutes. Money is in cents. Each order is keyed by its id; at most one order of each kind is open at a time.
 
-## Story: Susan sets up stores and the spending limit
+## Story: Set up stores and the spending limit
 
-> As Susan, I want to connect the grocery store and a restaurant, set how much an order may cost before I am asked, say what the shopper does when an item is out, and list the staples Margaret buys, so that she never sets anything up.
+> As Margaret, I want to choose the store Grace orders groceries from, set how much an order may cost before Susan is asked, say what the shopper does when an item is out, and keep the list of staples I buy, on my own tablet, so that groceries work the way I want; Susan can do the same from her phone when she helps.
 
-### Delivery says Not set up until a caregiver connects a store, and only a caregiver sets the limit
+### Delivery says Not set up until someone sets up a store, and the person or a caregiver sets the limit
 
-A kind of delivery (groceries or meals) can be ordered and shows its tile only after a caregiver connects a store for it. Until then, Delivery reports "Not set up" in its own setup flow. Home has no Delivery button at any stage. Only a caregiver sets the delivery spending limit, whether she is asked before every order ("Ask me every time"), and what the shopper does when an item is out ("Pick something similar", "Ask Susan", "Skip it and refund"), and lists the staples with how often each is bought.
+A kind of delivery (groceries or meals) can be ordered, and shows its tile, only after a store is set up for it, with one of the ways Grace orders from that kind of store (an Instacart list or a Kroger cart for groceries, the restaurant's own site for meals), and that store stays the one Grace uses for that kind. With none set up, Delivery reports "Not set up" in its own setup flow. Home has no Delivery button at any stage. The person on her tablet, or a caregiver from her phone, sets the store, the delivery spending limit, whether the caregiver is asked before every order ("Ask every time"), and what the shopper does when an item is out ("Pick something similar", "Ask Susan", "Skip it and refund"), and adds and removes the staples with how often each is bought. Changed by the owner's decision of 2026-12-07: before it, only a caregiver could set any of this up, so that the person never set anything up, and the store was recorded without the way Grace orders from it.
 
 ```quint
 type SecretClinicalNote = str
@@ -54,6 +54,7 @@ type Staple = { name: str, everyDays: int, lastDelivered: int }
 type Deliveries = {
   orders: List[DeliveryOrder],
   storesSetUp: Set[DeliveryKind],
+  storeChannels: Set[GroceryChannel],
   spendCapCents: int,
   askEveryTime: bool,
   substitution: SubstitutionPolicy,
@@ -64,6 +65,7 @@ type Deliveries = {
 pure val initial: Deliveries = {
   orders: List(),
   storesSetUp: Set(),
+  storeChannels: Set(),
   spendCapCents: 12000,
   askEveryTime: false,
   substitution: PickSimilar,
@@ -80,23 +82,35 @@ pure def isListMember(by: GroceryActor): bool =
 pure def orderTapOf(by: GroceryActor): Tapper =
   if (by == SeniorOwner) PersonOnTablet else if (isGroceryCaregiver(by)) CaregiverInCompanion else NoTap
 
-pure def canSetUpStore(d: Deliveries, kind: DeliveryKind, by: GroceryActor): bool =
-  isGroceryCaregiver(by) and not(d.storesSetUp.contains(kind))
+pure def channelFits(kind: DeliveryKind, channel: GroceryChannel): bool =
+  match kind {
+    | Groceries => channel == InstacartList or channel == KrogerCart
+    | Meals => channel == MealSite
+  }
 
-pure def setUpStore(d: Deliveries, kind: DeliveryKind, by: GroceryActor): Deliveries =
-  { ...d, storesSetUp: d.storesSetUp.union(Set(kind)) }
+pure def canSetUpStore(d: Deliveries, kind: DeliveryKind, channel: GroceryChannel, by: GroceryActor): bool =
+  isListMember(by) and channelFits(kind, channel) and not(d.storeChannels.exists(c => channelFits(kind, c)))
+
+pure def setUpStore(d: Deliveries, kind: DeliveryKind, channel: GroceryChannel, by: GroceryActor): Deliveries =
+  { ...d, storesSetUp: d.storesSetUp.union(Set(kind)), storeChannels: d.storeChannels.union(Set(channel)) }
 
 pure def canConfigureGroceryPolicy(d: Deliveries, spendCapCents: int, askEveryTime: bool, policy: SubstitutionPolicy, by: GroceryActor): bool =
-  spendCapCents > 0 and isGroceryCaregiver(by)
+  spendCapCents > 0 and isListMember(by)
 
 pure def configureGroceryPolicy(d: Deliveries, spendCapCents: int, askEveryTime: bool, policy: SubstitutionPolicy, by: GroceryActor): Deliveries =
   { ...d, spendCapCents: spendCapCents, askEveryTime: askEveryTime, substitution: policy }
 
 pure def canSetStaple(d: Deliveries, stapleName: str, everyDays: int, by: GroceryActor): bool =
-  isGroceryCaregiver(by) and stapleName != "" and everyDays > 0 and not(d.staples.some(s => s.name == stapleName))
+  isListMember(by) and stapleName != "" and everyDays > 0 and not(d.staples.some(s => s.name == stapleName))
 
 pure def setStaple(d: Deliveries, stapleName: str, everyDays: int, by: GroceryActor): Deliveries =
   { ...d, staples: d.staples.append({ name: stapleName, everyDays: everyDays, lastDelivered: d.clock }) }
+
+pure def canRemoveStaple(d: Deliveries, stapleName: str, by: GroceryActor): bool =
+  isListMember(by) and d.staples.some(s => s.name == stapleName)
+
+pure def removeStaple(d: Deliveries, stapleName: str, by: GroceryActor): Deliveries =
+  { ...d, staples: d.staples.select(s => s.name != stapleName) }
 
 pure def alwaysPositiveSpendCapAndValidCounts(d: Deliveries): bool =
   d.spendCapCents > 0 and d.clock >= 0 and d.staples.every(s => s.name != "" and s.everyDays > 0)
@@ -108,15 +122,9 @@ pure def alwaysPositiveSpendCapAndValidCounts(d: Deliveries): bool =
 
 ### Grace may build and change a cart, which only reviews it
 
-Grace, the person or a caregiver can build a cart for a kind of delivery whose store is connected, when no order of that kind is open: its items, its total (exact when the store prices it, an estimate otherwise), whether it holds a restricted item and a delivery note for the store. Any change to the cart makes a new revision and clears an earlier OK. The clinical note travels with the cart inside Grace only; the store gets the delivery note. A cart needs the caregiver's OK when it is over the delivery limit, holds a restricted item, or she asked to be asked every time.
+Grace, the person or a caregiver can build a cart for a kind of delivery whose store is set up, through the way Grace orders from that store, when no order of that kind is open: its items, its total, whether it holds a restricted item and a delivery note for the store that the person writes. The total is exact when the store priced it; until a store prices the cart it is not known and carries no amount (zero), and the tablet shows the items and how many of each, never a made-up price. Any change to the cart makes a new revision and clears an earlier OK. The clinical note travels with the cart inside Grace only; the store gets the delivery note. A cart needs the caregiver's OK when its known total is over the delivery limit, it holds a restricted item, or she asked to be asked every time; a total not known yet is over no limit. Changed by the owner's decision of 2026-12-07: before it, every cart carried an amount, which the tablet made up from fixed prices, and could be built through a way of ordering that was never set up.
 
 ```quint
-pure def channelFits(kind: DeliveryKind, channel: GroceryChannel): bool =
-  match kind {
-    | Groceries => channel == InstacartList or channel == KrogerCart
-    | Meals => channel == MealSite
-  }
-
 pure def isOpenOrder(p: OrderPhase): bool =
   p != Delivered and p != Problem and p != Settled and p != Cancelled
 
@@ -138,8 +146,9 @@ pure def canBuildReviewableCart(
   by: GroceryActor
 ): bool =
   (by == GroceryAgent or isListMember(by)) and d.storesSetUp.contains(kind) and channelFits(kind, channel) and
+  d.storeChannels.contains(channel) and
   id != "" and not(hasOrder(d, id)) and not(d.orders.some(o => o.kind == kind and isOpenOrder(o.phase))) and
-  itemCount > 0 and totalCents > 0 and deliveryNote != ""
+  itemCount > 0 and totalCents >= 0 and (totalKnown implies totalCents > 0) and deliveryNote != ""
 
 pure def buildReviewableCart(
   d: Deliveries,
@@ -202,7 +211,7 @@ pure def changeCart(d: Deliveries, id: str, itemCount: int, totalCents: int, res
       else o) }
 
 pure def cartIsSound(o: DeliveryOrder): bool =
-  o.itemCount > 0 and o.totalCents > 0 and o.revision >= 1 and o.deliveryNote != "" and channelFits(o.kind, o.channel) and
+  o.itemCount > 0 and o.totalCents >= 0 and (o.totalKnown implies o.totalCents > 0) and o.revision >= 1 and o.deliveryNote != "" and channelFits(o.kind, o.channel) and
   (o.restricted implies o.coSignNeeded) and o.missingItems >= 0 and o.endedAt >= 0 and
   (o.coSignedBy != NoTap implies o.coSignedRevision == o.revision) and
   (o.coSignedBy == NoTap implies o.coSignedRevision == 0)
@@ -417,7 +426,7 @@ pure def cancelGroceryOrder(d: Deliveries, id: str, by: GroceryActor): Deliverie
 
 ### The delivery summary shows the most urgent order under way or one that ended today, or what is due
 
-Most urgent first: "Finish your order" (left at the store's checkout), "Problem with your order", "Did your groceries come?", "Waiting for Susan", "Susan said not now", "Arriving 2–4 pm" (placed or on the way), "Came at 3:12 pm" (only on the day it came), "Ready to check out" (a cart being reviewed, with or without Susan's yes), then, when a staple is due within a day, how many are due ("Milk, eggs and 4 more are due"). With no store connected, the summary says "Not set up". Once connected, an idle store shows "Nothing on the way". Neither state adds a Home button.
+Most urgent first: "Finish your order" (left at the store's checkout), "Problem with your order", "Did your groceries come?", "Waiting for Susan", "Susan said not now", "Arriving 2–4 pm" (placed or on the way), "Came at 3:12 pm" (only on the day it came), "Ready to check out" (a cart being reviewed, with or without Susan's yes), then, when a staple is due within a day, how many are due ("Milk, eggs and 4 more are due"). Before any store is set up the summary reports "Not set up". With a store and nothing due it reports "Nothing on the way". Home has no Delivery button for any of these states. Changed by the owner's decision of 2026-12-07: before it, the not-set-up line sent the person to her caregiver ("Susan can set this up from her phone.").
 
 ```quint
 type DeliveryGlanceKind =
@@ -469,7 +478,7 @@ pure def sometimesHomeSuggestsARestock(d: Deliveries): bool =
 ```quint
 pure val idValues = Set("order-1", "order-2")
 pure val itemCountValues = Set(3, 12)
-pure val totalCentsValues = Set(6500, 15000)
+pure val totalCentsValues = Set(0, 6500, 15000)
 pure val deliveryNoteValues = Set("Leave bags inside screened porch")
 pure val clinicalNoteValues = Set("Type 2 diabetes low-glycemic diet")
 pure val spendCapCentsValues = Set(12000)
@@ -509,7 +518,7 @@ pure def sometimesDeliveryLeftTheCardNextDay(d: Deliveries): bool =
   d.orders.some(o => o.phase == Delivered) and deliveryGlance(d).rank < 4
 
 pure val eval_witness_sometimesUnderCapDelivered = (
-  ("setUpStore", Groceries, PrimaryCaregiver),
+  ("setUpStore", Groceries, InstacartList, PrimaryCaregiver),
   ("buildReviewableCart", "order-1", Groceries, InstacartList, 3, 6500, false, false, "Leave bags inside screened porch", "Type 2 diabetes low-glycemic diet", GroceryAgent),
   ("submitGroceryCart", "order-1", SeniorOwner),
   ("confirmGroceryOrder", "order-1", "instacart-ord-4421", 240, MerchantObserver),
@@ -518,7 +527,7 @@ pure val eval_witness_sometimesUnderCapDelivered = (
 )
 
 pure val eval_witness_sometimesOverCapCoSignedDelivered = (
-  ("setUpStore", Groceries, PrimaryCaregiver),
+  ("setUpStore", Groceries, KrogerCart, PrimaryCaregiver),
   ("buildReviewableCart", "order-1", Groceries, KrogerCart, 12, 15000, true, false, "Leave bags inside screened porch", "Type 2 diabetes low-glycemic diet", GroceryAgent),
   ("requestCoSign", "order-1", SeniorOwner),
   ("approveGroceryCart", "order-1", 1, PrimaryCaregiver),
@@ -528,7 +537,7 @@ pure val eval_witness_sometimesOverCapCoSignedDelivered = (
 )
 
 pure val eval_witness_sometimesPersonSaidItCame = (
-  ("setUpStore", Groceries, PrimaryCaregiver),
+  ("setUpStore", Groceries, InstacartList, PrimaryCaregiver),
   ("buildReviewableCart", "order-1", Groceries, InstacartList, 3, 6500, false, false, "Leave bags inside screened porch", "Type 2 diabetes low-glycemic diet", GroceryAgent),
   ("submitGroceryCart", "order-1", SeniorOwner),
   ("confirmGroceryOrder", "order-1", "instacart-ord-4421", 240, MerchantObserver),
@@ -538,7 +547,7 @@ pure val eval_witness_sometimesPersonSaidItCame = (
 )
 
 pure val eval_witness_sometimesPersonSaidSomeAreMissing = (
-  ("setUpStore", Groceries, PrimaryCaregiver),
+  ("setUpStore", Groceries, InstacartList, PrimaryCaregiver),
   ("buildReviewableCart", "order-1", Groceries, InstacartList, 3, 6500, false, false, "Leave bags inside screened porch", "Type 2 diabetes low-glycemic diet", GroceryAgent),
   ("submitGroceryCart", "order-1", SeniorOwner),
   ("confirmGroceryOrder", "order-1", "instacart-ord-4421", 240, MerchantObserver),
@@ -548,7 +557,7 @@ pure val eval_witness_sometimesPersonSaidSomeAreMissing = (
 )
 
 pure val eval_witness_sometimesMealDelivered = (
-  ("setUpStore", Meals, PrimaryCaregiver),
+  ("setUpStore", Meals, MealSite, PrimaryCaregiver),
   ("buildReviewableCart", "order-2", Meals, MealSite, 3, 6500, false, false, "Leave bags inside screened porch", "Type 2 diabetes low-glycemic diet", SeniorOwner),
   ("submitGroceryCart", "order-2", SeniorOwner),
   ("confirmGroceryOrder", "order-2", "instacart-ord-4421", 240, MerchantObserver),
@@ -556,14 +565,14 @@ pure val eval_witness_sometimesMealDelivered = (
 )
 
 pure val eval_witness_sometimesCaregiverDeclinedOrder = (
-  ("setUpStore", Groceries, PrimaryCaregiver),
+  ("setUpStore", Groceries, KrogerCart, PrimaryCaregiver),
   ("buildReviewableCart", "order-1", Groceries, KrogerCart, 12, 15000, true, false, "Leave bags inside screened porch", "Type 2 diabetes low-glycemic diet", GroceryAgent),
   ("requestCoSign", "order-1", SeniorOwner),
   ("declineGroceryCart", "order-1", PrimaryCaregiver)
 )
 
 pure val eval_witness_sometimesItemsMissing = (
-  ("setUpStore", Groceries, PrimaryCaregiver),
+  ("setUpStore", Groceries, InstacartList, PrimaryCaregiver),
   ("buildReviewableCart", "order-1", Groceries, InstacartList, 3, 6500, false, false, "Leave bags inside screened porch", "Type 2 diabetes low-glycemic diet", GroceryAgent),
   ("submitGroceryCart", "order-1", SeniorOwner),
   ("confirmGroceryOrder", "order-1", "instacart-ord-4421", 240, MerchantObserver),
@@ -571,7 +580,7 @@ pure val eval_witness_sometimesItemsMissing = (
 )
 
 pure val eval_witness_sometimesProblemSettled = (
-  ("setUpStore", Groceries, PrimaryCaregiver),
+  ("setUpStore", Groceries, InstacartList, PrimaryCaregiver),
   ("buildReviewableCart", "order-1", Groceries, InstacartList, 3, 6500, false, false, "Leave bags inside screened porch", "Type 2 diabetes low-glycemic diet", GroceryAgent),
   ("submitGroceryCart", "order-1", SeniorOwner),
   ("confirmGroceryOrder", "order-1", "instacart-ord-4421", 240, MerchantObserver),
@@ -580,13 +589,13 @@ pure val eval_witness_sometimesProblemSettled = (
 )
 
 pure val eval_witness_sometimesHomeSuggestsARestock = (
-  ("setUpStore", Groceries, PrimaryCaregiver),
-  ("setStaple", "milk", 7, PrimaryCaregiver),
+  ("setUpStore", Groceries, InstacartList, SeniorOwner),
+  ("setStaple", "milk", 7, SeniorOwner),
   ("advanceDeliveryClock", 10080, GroceryAgent)
 )
 
 pure val eval_witness_sometimesDeliveryLeftTheCardNextDay = (
-  ("setUpStore", Groceries, PrimaryCaregiver),
+  ("setUpStore", Groceries, InstacartList, PrimaryCaregiver),
   ("buildReviewableCart", "order-1", Groceries, InstacartList, 3, 6500, false, false, "Leave bags inside screened porch", "Type 2 diabetes low-glycemic diet", GroceryAgent),
   ("submitGroceryCart", "order-1", SeniorOwner),
   ("confirmGroceryOrder", "order-1", "instacart-ord-4421", 240, MerchantObserver),
@@ -595,7 +604,7 @@ pure val eval_witness_sometimesDeliveryLeftTheCardNextDay = (
 )
 
 pure val eval_witness_sometimesGroceryCancelled = (
-  ("setUpStore", Groceries, PrimaryCaregiver),
+  ("setUpStore", Groceries, InstacartList, PrimaryCaregiver),
   ("buildReviewableCart", "order-1", Groceries, InstacartList, 3, 6500, false, false, "Leave bags inside screened porch", "Type 2 diabetes low-glycemic diet", GroceryAgent),
   ("cancelGroceryOrder", "order-1", SeniorOwner)
 )

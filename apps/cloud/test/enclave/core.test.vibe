@@ -638,7 +638,7 @@ describe('Phase 2 HIPAA Enclave SQL migrations, forced RLS, and WORM immutabilit
     provide Layer.mergeAll(NodeFileSystem.layer, storeLayer({ kind: "pglite", file: undefined })) {
       const store = try Store
       const applied = try applyGraceMigrations(1795640000000, graceMigrationsDirectory())
-      try expectDeep(applied.length, 13)
+      try expectDeep(applied.length, 14)
 
       const hhId = "hh_rds_consolidated"
       try store.transaction(effect (tx) => {
@@ -729,7 +729,7 @@ describe('Phase 2 HIPAA Enclave SQL migrations, forced RLS, and WORM immutabilit
         `)
       })
       const upgraded = try applyGraceMigrations(1795640000000, graceMigrationsDirectory())
-      try expectDeep(upgraded.length, 13)
+      try expectDeep(upgraded.length, 14)
       try verifyCareCircleInviteTokenRls("hh_legacy_upgrade")
     }
 
@@ -2459,6 +2459,22 @@ describe(`Pass 6 Enclave routes: CareCircle Pass 6, Calling, all 6 Concierge ver
         }
       }
 
+      const wqxrStation = { id: "wqxr", name: "WQXR New York", genre: "classical", streamUrl: "https://stream.wqxr.org/wqxr", addedBy: "" }
+      const susansStation = { id: "station-wfmt", name: "WFMT Chicago", genre: "", streamUrl: "https://wfmt.example/live", addedBy: "Susan" }
+      const plainLinkRefused = try callEnclave("POST", "/api/product/enclave/companion/stations", { action: "addStation", data: { stations: [{ ...wqxrStation, streamUrl: "http://stream.wqxr.org/wqxr" }] } })
+      try expectDeep(plainLinkRefused.status, 400)
+      const tabletSaved = try callEnclave("POST", "/api/product/enclave/companion/stations", { action: "confirmOnTablet", data: { stations: [wqxrStation], onTablet: ["wqxr"] } }, { account: "acc_alpha_senior" })
+      try expectDeep([tabletSaved.status, tabletSaved.body.data], [200, { stations: [wqxrStation], onTablet: ["wqxr"] }])
+      const caregiverAdded = try callEnclave("POST", "/api/product/enclave/companion/stations", { action: "addStation", expectedRevision: tabletSaved.body.revision, data: { stations: [wqxrStation, susansStation], onTablet: ["wqxr", "station-wfmt"] } })
+      try expectDeep([caregiverAdded.status, caregiverAdded.body.data], [200, { stations: [wqxrStation, susansStation], onTablet: ["wqxr"] }])
+      const posingAsBuiltIn = try callEnclave("POST", "/api/product/enclave/companion/stations", { action: "addStation", expectedRevision: caregiverAdded.body.revision, data: { stations: [wqxrStation, susansStation, { ...susansStation, id: "station-wbgo", addedBy: "" }] } })
+      const renamedHelper = try callEnclave("POST", "/api/product/enclave/companion/stations", { action: "addStation", expectedRevision: caregiverAdded.body.revision, data: { stations: [wqxrStation, { ...susansStation, addedBy: "David" }] } })
+      try expectDeep([posingAsBuiltIn.status, renamedHelper.status], [400, 400])
+      const staleWrite = try callEnclave("POST", "/api/product/enclave/companion/stations", { action: "removeStation", expectedRevision: tabletSaved.body.revision, data: { stations: [susansStation] } })
+      try expectDeep(staleWrite.status, 409)
+      const stationsLoaded = try callEnclave("GET", "/api/product/enclave/companion/stations", undefined, { account: "acc_alpha_senior" })
+      try expectDeep([stationsLoaded.status, stationsLoaded.body.data], [200, { stations: [wqxrStation, susansStation], onTablet: ["wqxr"] }])
+
       const upstreams = try promise(() => startLoopbackEnclaveUpstreams())
       try ensuring(effect {
         const systemSecret = "enclave-system-authority-test-secret"
@@ -2499,7 +2515,7 @@ describe(`Pass 6 Enclave routes: CareCircle Pass 6, Calling, all 6 Concierge ver
         try expectDeep(bookedRide.status, 200)
         try expectDeep((try callEnclave("GET", "/api/product/enclave/concierge/rides", undefined, { env: loopbackEnv })).status, 200)
 
-        try expectDeep((try callEnclave("POST", "/api/product/enclave/concierge/grocery", { action: "setUpStore", kind: "Groceries" }, { env: loopbackEnv })).status, 200)
+        try expectDeep((try callEnclave("POST", "/api/product/enclave/concierge/grocery", { action: "setUpStore", kind: "Groceries", channel: "InstacartList" }, { env: loopbackEnv })).status, 200)
         try expectDeep((try callEnclave("POST", "/api/product/enclave/concierge/grocery", { action: "buildReviewableCart", id: "g1", kind: "Groceries", channel: "InstacartList", itemCount: 2, totalCents: 2500, totalKnown: true, restricted: false, deliveryNote: "Front porch" }, { account: "acc_alpha_senior", env: loopbackEnv })).status, 200)
         const submittedGrocery = try callEnclave("POST", "/api/product/enclave/concierge/grocery", { action: "submitGroceryCart", id: "g1", deliveryAddress: "123 Oak St", itemSkus: ["sku-milk", "sku-bread"] }, { account: "acc_alpha_senior", env: loopbackEnv })
         try expectDeep(submittedGrocery.status, 200)
@@ -2661,9 +2677,10 @@ describe(`Pass 6 Enclave routes: CareCircle Pass 6, Calling, all 6 Concierge ver
         const helperWriteMedia = try callEnclave("POST", "/api/product/enclave/companion/media", { action: "sendPhotoOrClip", data: { id: "p1" } }, { account: "acc_alpha_exec", env: envWithSecret })
         const famWriteRadio = try callEnclave("POST", "/api/product/enclave/companion/media", { action: "addRadioStation", data: { id: "r1" } }, { account: "acc_alpha_family", env: envWithSecret })
         const famSendPhoto = try callEnclave("POST", "/api/product/enclave/companion/media", { action: "sendPhotoOrClip", data: { id: "p2" } }, { account: "acc_alpha_family", env: envWithSecret })
+        const famAddStation = try callEnclave("POST", "/api/product/enclave/companion/stations", { action: "addStation", data: { stations: [{ id: "station-wbgo", name: "WBGO", genre: "", streamUrl: "https://wbgo.example/live", addedBy: "Lily" }] } }, { account: "acc_alpha_family", env: envWithSecret })
         try expectDeep(
-          [famWriteDigest.status, famWriteCalendar.status, helperWriteServices.status, helperWriteMedia.status, famWriteRadio.status, famSendPhoto.status],
-          [403, 403, 403, 403, 403, 200],
+          [famWriteDigest.status, famWriteCalendar.status, helperWriteServices.status, helperWriteMedia.status, famWriteRadio.status, famSendPhoto.status, famAddStation.status],
+          [403, 403, 403, 403, 403, 200, 200],
         )
 
         try expectDeep((try callEnclave("POST", "/api/product/enclave/documents", { action: "ingest", documentId: "doc-scope", docCategory: "LegalDirective", visibilityScope: "CaregiverOnly", highSensitivity: true, ciphertextHex: "deadbeef" }, { env: envWithSecret })).status, 201)
@@ -2681,9 +2698,11 @@ describe(`Pass 6 Enclave routes: CareCircle Pass 6, Calling, all 6 Concierge ver
         try expectDeep(observedTask.status, 200)
         try expectDeep((observedTask.body.state as Record<string, unknown>).phase, "ObservedComplete")
 
-        try expectDeep((try callEnclave("POST", "/api/product/enclave/concierge/voice", { action: "dial", poolDid: "+15550100001", destinationRef: "+15550100099", brandedReason: "Appointment Confirmation", deliverDisclosure: true, consentChoice: "ConsentGranted" }, { account: "acc_alpha_concierge", env: envWithSecret })).status, 200)
-        try expectDeep(upstreams.telnyxCalls[0]?.record, "none")
-        try expectDeep(upstreams.telnyxCalls[0]?.branded_reason, "Appointment Confirmation")
+        try expectDeep((try callEnclave("POST", "/api/product/enclave/concierge/voice", { action: "dial", poolDid: "+15135550101", destinationRef: "+15135550199", brandedReason: "Appointment Confirmation", deliverDisclosure: true, consentChoice: "ConsentGranted" }, { account: "acc_alpha_concierge", env: envWithSecret })).status, 200)
+        try expectDeep(
+          [upstreams.telnyxCalls[0]?.record, upstreams.telnyxCalls[0]?.branded_reason, upstreams.telnyxCalls[0]?.from_display_name],
+          [undefined, undefined, "Appointment Confirmation"],
+        )
         try expectDeep((try callEnclave("POST", "/api/product/enclave/concierge/voice", { action: "enterHoldMonitor" }, { account: "acc_alpha_concierge", env: envWithSecret })).status, 200)
         try expectDeep((try callEnclave("POST", "/api/product/enclave/concierge/voice", { action: "advanceHoldTick", minutes: 5 }, { account: "acc_alpha_concierge", env: envWithSecret })).status, 403)
         try expectDeep((try callEnclave("POST", "/api/product/enclave/concierge/voice", { action: "advanceHoldTick", minutes: 5 }, { account: "acc_alpha_concierge", env: envWithSecret, headers: { "x-grace-system-secret": systemSecret } })).status, 200)
