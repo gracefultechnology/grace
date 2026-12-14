@@ -776,7 +776,7 @@ it("Password backup recovery and account-switch custody", async () => {
   onTestFinished(() => view.dispose());
   await view.render();
   const openPasswords = async () => {
-    await act(() => userEvent.click(page.getByRole("button", { name: "Page 5", exact: true })));
+    await act(() => userEvent.click(page.getByRole("button", { name: "Page 7", exact: true })));
     await act(() => userEvent.click(page.getByRole("button", { name: /^Passwords\b/ })));
   };
   await openPasswords();

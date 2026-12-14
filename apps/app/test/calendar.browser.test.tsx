@@ -1422,8 +1422,8 @@ it.each([
   }));
   await mount(runtime);
   await setTabletOnline(runtime);
-  await expect.element(page.getByRole("button", { name: "Page 4", exact: true }), atCloud).toBeEnabled();
-  await click("Page 4");
+  await expect.element(page.getByRole("button", { name: "Page 6", exact: true }), atCloud).toBeEnabled();
+  await click("Page 6");
   const launch = page.getByRole("button", { name: /^Rides\b/ });
   await expect.element(launch, atCloud).toBeEnabled();
   await act(() => userEvent.click(launch));
@@ -1506,7 +1506,7 @@ it("A ride home requires a new confirmed estimate and a separate tap, even after
   const read = async () => (await runtime.runPromise(care.snapshot())).rides.rides;
   const requests = (action: string) => enclave.requests.filter((r) => r.path.endsWith("/rides") && r.body.includes(`"action":"${action}"`));
   await expect.poll(read, atCloud).toMatchObject([{ id: "clinic-there", phase: "Arrived" }]);
-  await click("Page 4");
+  await click("Page 6");
   await act(() => userEvent.click(page.getByRole("button", { name: /^Rides\b/ })));
   const action = page.getByRole("button", { name: "Ready to go home" });
   const book = page.getByRole("button", { name: "Book ride", exact: true });

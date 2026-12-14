@@ -1,3 +1,4 @@
+// spec/app/shell.md, "Story: Reach everyday tasks from Home"
 // spec/app/shortcuts.md, "Story: Add, edit, remove and reflow Home shortcuts without blank gaps"
 import { useCallback, useMemo, useRef, type ComponentProps, type MouseEvent, type PointerEvent, type ReactNode } from "react";
 import { cn } from "../lib/cn.ts";
@@ -17,21 +18,16 @@ import { InternetCard, type InternetCardProps } from "./InternetCard.tsx";
 import { showTurn, type Turning, turningOf, turnsFar } from "./launcherTurn.ts";
 import { PasswordsCard, type PasswordsCardProps } from "./PasswordsCard.tsx";
 
-const homePageIds = [
-  "MainCards",
-  "CallsAndReminders",
-  "PhotosAndMusic",
-  "DocumentsAndRides",
-  "DeliveryAndPasswords",
-  "ShortcutOverflow",
-] as const;
-
-export type HomePage = (typeof homePageIds)[number];
+export type HomePage =
+  | "MainCards" | "VideoPage" | "CallsAndReminders" | "PhotosAndMusic"
+  | "FirstShortcuts" | "SecondShortcuts" | "ThirdShortcuts" | "ShortcutOverflow"
+  | "DocumentsAndRides" | "DeliveryAndPasswords";
 
 export type HomeLayout = "full" | "compact" | "greeting";
 
 export type HomeScreenProps = Omit<ComponentProps<"div">, "children"> & {
-  reflowPages: readonly ReflowPage[];
+  panels: readonly { page: HomePage; slot: HomeSlot }[];
+  slideMillis?: number;
   onOpenShortcut?: (shortcut: HomeShortcutItem) => void;
   onEditShortcuts?: () => void;
   /** The greeting for the time of day: "Good evening". */
@@ -42,42 +38,28 @@ export type HomeScreenProps = Omit<ComponentProps<"div">, "children"> & {
   line?: string;
   /** A notification at the top right, beside the greeting: a `Banner`. */
   banner?: ReactNode;
-  /** Page 1 left: Calendar card with today and next events. */
   calendar: HomeCalendarCardProps;
-  /** Page 1 top-right: Email card with newest messages or offline note. */
   email: HomeEmailCardProps;
-  /** Page 1 bottom-right: Internet card with browser preview. */
   internet: InternetCardProps;
-  /** Page 2 left: Video calling card showing care circle or active call glance (omitted when video calling is disabled). */
   videoCalling?: HomeServiceCardProps;
-  /** Page 2 right: Reminders card showing today's reminders. */
   reminders: HomeServiceCardProps;
-  /** Page 3 left: Photos card showing the newest saved photos. */
   photos: FilesCardProps;
-  /** Page 3 top-right: Music card with station name and inline Play / Pause button. */
   music: HomeMusicCardProps;
-  /** Page 3 bottom-right: Videos card showing newest family clip or shows. */
   videos: HomeServiceCardProps;
-  /** Page 4 left: Documents card showing saved scans and PDFs. */
   documents: HomeServiceCardProps;
-  /** Page 4 right: Rides card showing next ride or Where to? glance. */
   rides: HomeServiceCardProps;
-  /** Page 5 top-left: Delivery card showing groceries and medicine refills. */
   delivery: HomeServiceCardProps;
-  /** Page 5 bottom-left: Services card showing home services and quotes. */
   services: HomeServiceCardProps;
-  /** Page 5 top-right: Passwords card, half height; never previews a sign-in. */
   passwords?: PasswordsCardProps;
   /** How Home fills its space; give a `compact` or `greeting` Home a `bottom` that clears Grace's window. */
   layout?: HomeLayout;
   /** Space reserved at the bottom for Grace's compact window or caption strip while Home stays full-screen so card shadows are never clipped. */
   bottomInset?: number;
-  /** The page in view across the 5-page Home carousel. */
   page?: HomePage;
   /** Asks for another page: an arrow or a dot was tapped, or Home was swiped sideways. False refuses it, and a swipe settles back. */
   onPageChange?: (page: HomePage) => boolean | undefined;
   /** The pager's accessible names. */
-  pager?: Pick<HomePagerProps, "nextLabel" | "backLabel" | "pageLabel" | "pageLabels">;
+  pager?: Pick<HomePagerProps, "nextLabel" | "backLabel" | "pageLabel" | "pageLabels" | "step">;
 };
 
 type SlotRect = { x: number; top: number; w: number; h: number };
@@ -92,24 +74,17 @@ type HomeSlot =
   | { tag: "DocumentsSlot" }
   | { tag: "PasswordsSlot" };
 
-type ReflowPage = {
-  index: number;
-  left: HomeSlot;
-  hasRight: boolean;
-  right?: HomeSlot;
-};
-
 type PlacedSlot = {
   key: string;
-  pageIndex: number;
+  columnIndex: number;
   rect: SlotRect;
   clusterItems?: readonly HomeShortcutItem[];
 };
 
 const VIEW = 1042;
-const PAGE_STEP = 990;
+const COLUMN_STEP = 495;
 const COLUMN_GAP = 20;
-const COLUMNS_IN_VIEW = 3;
+const COLUMNS_IN_VIEW = 2;
 const SWIPE = { threshold: 6, overscroll: 60, flick: 0.5, stale: 80 };
 const DRUM_HIDE_PAST = 420;
 const RADIUS = 400;
@@ -125,40 +100,40 @@ type Rail = { stage: HTMLElement; cards: CardPose[] };
 type CardFrame = { left: number; top: number | string; width: number; height: number | string };
 type Swipe = { pointer: number; x: number; k: number; from: number; shift: number; moved: boolean; at: number; speed: number };
 
-function expandSlot(slot: HomeSlot, pageIndex: number, x: number, w: number): PlacedSlot[] {
+function expandSlot(slot: HomeSlot, columnIndex: number, x: number, w: number): PlacedSlot[] {
   switch (slot.tag) {
     case "CalendarSlot":
-      return [{ key: "calendar", pageIndex, rect: { x, top: 0, w, h: 560 } }];
+      return [{ key: "calendar", columnIndex, rect: { x, top: 0, w, h: 560 } }];
     case "EmailInternetSlot":
       return [
-        { key: "email", pageIndex, rect: { x, top: 0, w, h: 290 } },
-        { key: "internet", pageIndex, rect: { x, top: 310, w, h: 250 } },
+        { key: "email", columnIndex, rect: { x, top: 0, w, h: 290 } },
+        { key: "internet", columnIndex, rect: { x, top: 310, w, h: 250 } },
       ];
     case "VideoCallingSlot":
-      return [{ key: "videoCalling", pageIndex, rect: { x, top: 0, w, h: 560 } }];
+      return [{ key: "videoCalling", columnIndex, rect: { x, top: 0, w, h: 560 } }];
     case "RemindersSlot":
-      return [{ key: "reminders", pageIndex, rect: { x, top: 0, w, h: 560 } }];
+      return [{ key: "reminders", columnIndex, rect: { x, top: 0, w, h: 560 } }];
     case "PhotosSlot":
-      return [{ key: "photos", pageIndex, rect: { x, top: 0, w, h: 560 } }];
+      return [{ key: "photos", columnIndex, rect: { x, top: 0, w, h: 560 } }];
     case "ShortcutClusterSlot":
-      return [{ key: `shortcuts-${slot.clusterIndex}`, pageIndex, rect: { x, top: 0, w, h: 560 }, clusterItems: slot.items }];
+      return [{ key: `shortcuts-${slot.clusterIndex}`, columnIndex, rect: { x, top: 0, w, h: 560 }, clusterItems: slot.items }];
     case "DocumentsSlot":
-      return [{ key: "documents", pageIndex, rect: { x, top: 0, w, h: 560 } }];
+      return [{ key: "documents", columnIndex, rect: { x, top: 0, w, h: 560 } }];
     case "PasswordsSlot":
-      return [{ key: "passwords", pageIndex, rect: { x, top: 0, w, h: 290 } }];
+      return [{ key: "passwords", columnIndex, rect: { x, top: 0, w, h: 560 } }];
   }
 }
 
 function indexSlots(slots: readonly PlacedSlot[]) {
   const slotRects = new Map<string, SlotRect>();
-  const pageCardKeys = new Map<number, string[]>();
+  const columnCardKeys = new Map<number, string[]>();
   for (const slot of slots) {
     slotRects.set(slot.key, slot.rect);
-    const group = pageCardKeys.get(slot.pageIndex) ?? [];
+    const group = columnCardKeys.get(slot.columnIndex) ?? [];
     group.push(slot.key);
-    pageCardKeys.set(slot.pageIndex, group);
+    columnCardKeys.set(slot.columnIndex, group);
   }
-  return { slotRects, pageCardKeys };
+  return { slotRects, columnCardKeys };
 }
 
 function drum({ x, top, w }: SlotRect, shift: number): Pose {
@@ -263,10 +238,10 @@ function ServiceLink({ card }: { card: HomeServiceCardProps }) {
   );
 }
 
-function placeCard(key: string, frame: CardFrame, content: ReactNode, offPage: boolean, full: boolean) {
+function placeCard(key: string, frame: CardFrame, content: ReactNode, offPage: boolean, full: boolean, slideMillis: number) {
   return (
     <div key={key} aria-hidden={offPage || undefined} inert={offPage} data-offpage={offPage || undefined} className="group/card absolute" style={frame}>
-      <div data-home-card={key} className="size-full origin-top-left backface-hidden transition-[transform,opacity] duration-slow ease-out-cubic will-change-transform group-data-dragging/home:transition-none motion-reduce:transition-none">
+      <div data-home-card={key} style={{ transitionDuration: `${slideMillis}ms` }} className="size-full origin-top-left backface-hidden transition-[transform,opacity] ease-in-out will-change-transform group-data-dragging/home:transition-none motion-reduce:transition-none">
         {content}
         {full && <span aria-hidden {...turnsFar} className={cn("pointer-events-none absolute inset-0 rounded-card bg-linear-to-r from-glass/0 from-30% to-glass/70 to-90% data-[side=left]:bg-linear-to-l", turnsFar.className)} />}
       </div>
@@ -275,10 +250,6 @@ function placeCard(key: string, frame: CardFrame, content: ReactNode, offPage: b
 }
 
 /**
- * Home: the greeting, core launcher cards and dynamic quarter-tile web app shortcut clusters
- * across the 3-to-6 page drum carousel (`spec/app/shell.md`, `spec/app/shortcuts.md`), the pager,
- * and a banner when there is news. Every page keeps Camilla's 480 / 20 / 470 column rhythm with
- * 52px of the next page peeking on the right.
  * @model spec/app/shell.md
  * @design packages/design-system/design.md#glass
  * @design packages/design-system/design.md#screens
@@ -294,7 +265,8 @@ export function HomeScreen({
   videoCalling,
   reminders,
   photos,
-  reflowPages,
+  panels,
+  slideMillis = 600,
   music,
   videos,
   rides,
@@ -325,23 +297,12 @@ export function HomeScreen({
   const columnStep = (stageWidth - STAGE.rail + COLUMN_GAP) / COLUMNS_IN_VIEW;
   const viewWidth = compact ? COLUMNS_IN_VIEW * columnStep - COLUMN_GAP : VIEW;
 
-  const activePages = useMemo(() => homePageIds.slice(0, reflowPages.length), [reflowPages.length]);
-  const requestedIndex = homePageIds.indexOf(page);
-  const activeIndex = Math.max(0, Math.min(activePages.length - 1, requestedIndex < 0 ? 0 : requestedIndex));
+  const activePages = useMemo(() => panels.slice(1).map((panel) => panel.page), [panels]);
+  const activeIndex = Math.max(0, activePages.indexOf(page));
+  const placedSlots = useMemo(() => panels.flatMap(({ slot }, index) =>
+    expandSlot(slot, index, index * COLUMN_STEP, COLUMN_STEP - COLUMN_GAP)), [panels]);
 
-  const placedSlots = useMemo(() => {
-    const list: PlacedSlot[] = [];
-    for (const entry of reflowPages) {
-      const baseX = entry.index * PAGE_STEP;
-      if (entry.left.tag !== "VideoCallingSlot" || videoCalling) list.push(...expandSlot(entry.left, entry.index, baseX, 480));
-      if (entry.hasRight && entry.right) {
-        list.push(...expandSlot(entry.right, entry.index, baseX + 500, 470));
-      }
-    }
-    return list;
-  }, [reflowPages, videoCalling]);
-
-  const { slotRects, pageCardKeys } = useMemo(() => indexSlots(placedSlots), [placedSlots]);
+  const { slotRects, columnCardKeys } = useMemo(() => indexSlots(placedSlots), [placedSlots]);
 
   const layoutSignature = useMemo(
     () => `${layout}:${hasPasswords ? 1 : 0}:${placedSlots.map((slot) => `${slot.key}@${slot.rect.x}`).join("|")}`,
@@ -350,7 +311,7 @@ export function HomeScreen({
 
   const stopAt = (index: number) => {
     const clamped = Math.max(0, Math.min(activePages.length - 1, index));
-    return compact ? clamped * COLUMNS_IN_VIEW * columnStep : clamped * PAGE_STEP;
+    return clamped * (compact ? columnStep : COLUMN_STEP);
   };
   const nearestTo = (at: number) => {
     let best = 0;
@@ -426,7 +387,7 @@ export function HomeScreen({
     if (!swipe?.moved || !rail) return;
     swipedRef.current = true;
     delete rail.stage.dataset.dragging;
-    const near = nearestTo(swipe.shift);
+    const near = Math.max(activeIndex - 1, Math.min(activeIndex + 1, nearestTo(swipe.shift)));
     const flick = event.timeStamp - swipe.at <= SWIPE.stale && Math.abs(swipe.speed) >= SWIPE.flick ? Math.sign(swipe.speed) : 0;
     const onward = near === activeIndex ? Math.max(0, Math.min(activePages.length - 1, activeIndex + flick)) : near;
     const over = cancelled ? activeIndex : flick === 0 ? near : flick === Math.sign(swipe.shift - swipe.from) ? onward : activeIndex;
@@ -452,8 +413,8 @@ export function HomeScreen({
 
   const cardContent = (slot: PlacedSlot): ReactNode => {
     if (slot.clusterItems) {
-      const besideBackArrow = !compact && slot.pageIndex > 0 && slot.rect.x === slot.pageIndex * PAGE_STEP;
-      return <HomeShortcutCluster items={slot.clusterItems} compact={compact} className={besideBackArrow ? "[&>div:last-child]:pl-14" : undefined} onOpenShortcut={onOpenShortcut} onEdit={onEditShortcuts} />;
+      const besideBackArrow = !compact && slot.columnIndex === activeIndex;
+      return <HomeShortcutCluster items={slot.clusterItems} compact={compact} className={cn("[&>div:last-child]:transition-[padding] [&>div:last-child]:duration-600 motion-reduce:[&>div:last-child]:transition-none", besideBackArrow && "[&>div:last-child]:pl-14")} onOpenShortcut={onOpenShortcut} onEdit={onEditShortcuts} />;
     }
     switch (slot.key) {
       case "calendar": return calendarNode;
@@ -470,24 +431,26 @@ export function HomeScreen({
 
   const frameOf = (slot: PlacedSlot): CardFrame => {
     if (full) return { left: slot.rect.x, top: slot.rect.top, width: slot.rect.w, height: slot.rect.h };
-    const pageCards = pageCardKeys.get(slot.pageIndex) ?? [slot.key];
-    const order = Math.max(0, pageCards.indexOf(slot.key));
-    const width = (viewWidth - COLUMN_GAP * (pageCards.length - 1)) / pageCards.length;
+    const columnCards = columnCardKeys.get(slot.columnIndex) ?? [slot.key];
+    const order = Math.max(0, columnCards.indexOf(slot.key));
+    const width = columnStep / columnCards.length - COLUMN_GAP;
     return {
-      left: slot.pageIndex * COLUMNS_IN_VIEW * columnStep + order * (width + COLUMN_GAP),
+      left: slot.columnIndex * columnStep + order * (width + COLUMN_GAP),
       top: 0,
       width,
       height: "100%",
     };
   };
 
-  const showMedia = activeIndex === 2;
-  const showRides = activeIndex === Math.min(3, activePages.length - 1);
-  const showServices = activeIndex === Math.min(4, activePages.length - 1);
+  const showMedia = page === "PhotosAndMusic";
+  const showRides = page === "DocumentsAndRides";
+  const showServices = page === "DeliveryAndPasswords" || (!hasPasswords && showRides);
   const compactTools = compact && (showMedia || showRides || showServices);
   return (
     <div
       ref={measure}
+      data-story='spec/app/shell.md, "Story: Reach everyday tasks from Home"'
+      data-quint="chooseHomePage"
       onPointerDown={startDrag}
       onPointerMove={drag}
       onPointerUp={(event) => release(event)}
@@ -530,8 +493,10 @@ export function HomeScreen({
             {placedSlots.map((slot) => {
               const frame = frameOf(slot);
               const edge = frame.left - rest;
-              const offPage = slot.clusterItems || slot.key === "passwords" ? slot.pageIndex !== activeIndex : edge >= viewWidth || edge + frame.width <= (full ? LEFT_FADE.gone : 0);
-              return placeCard(slot.key, frame, cardContent(slot), offPage, full);
+              const offPage = slot.clusterItems || slot.key === "passwords"
+                ? slot.columnIndex < activeIndex || slot.columnIndex > activeIndex + 1
+                : edge >= viewWidth || edge + frame.width <= (full ? LEFT_FADE.gone : 0);
+              return placeCard(slot.key, frame, cardContent(slot), offPage, full, slideMillis);
             })}
           </div>
         )}
