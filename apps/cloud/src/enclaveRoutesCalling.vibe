@@ -29,7 +29,6 @@ import { dispatchHouseholdPushBatch } from "./enclave/push.egress.vibe"
 import { sha256HexUtf8 } from "./enclaveCrypto.ts"
 import { generateRequestId, readBoundedBytes } from "./enclaveRequest.ts"
 import {
-  type EnclaveDependencies,
   InvalidRequestBody,
   PayloadTooLarge,
   auditedDeny,
@@ -181,7 +180,6 @@ effect function provisionCallingLiveKitGrant(
   env: EnclaveEnv,
   householdId: string,
   identity: string,
-  deps: EnclaveDependencies,
 ): (
   | { readonly ok: true; readonly grant: LiveKitCallGrant | undefined }
   | { readonly ok: false; readonly reason: string }
@@ -196,7 +194,6 @@ effect function provisionCallingLiveKitGrant(
           env,
           householdId,
           identity,
-          ...(deps.externalFetch === undefined ? {} : { fetchImpl: deps.externalFetch }),
         }),
       catch: (cause) => cause instanceof Error ? cause.message : String(cause),
     })
@@ -204,7 +201,7 @@ effect function provisionCallingLiveKitGrant(
   }) catch (reason) => ({ ok: false as const, reason })
 }
 
-export effect function handleCallingGet(env: EnclaveEnv, db: EnclaveDbClient, account: string, deps: EnclaveDependencies) {
+export effect function handleCallingGet(env: EnclaveEnv, db: EnclaveDbClient, account: string) {
   const read = try withReadOnlyHousehold(db, account, (caller, tx) => effect {
     if (!isVideoCallingEnabled(env.GRACE_ENABLE_VIDEO_CALLING)) {
       return { kind: "disabled" as const, response: enclaveJson(403, { error: "feature_disabled" }) }
@@ -220,7 +217,7 @@ export effect function handleCallingGet(env: EnclaveEnv, db: EnclaveDbClient, ac
     state: read.state,
   }
   if (!read.inCall) return enclaveJson(200, payload)
-  const provisioned = try provisionCallingLiveKitGrant(env, read.householdId, read.who, deps)
+  const provisioned = try provisionCallingLiveKitGrant(env, read.householdId, read.who)
   if (!provisioned.ok) {
     return enclaveJson(503, { ...payload, error: "livekit_unavailable", detail: provisioned.reason })
   }
@@ -231,7 +228,6 @@ effect function handleCallingJoinPost(
   env: EnclaveEnv,
   db: EnclaveDbClient,
   account: string,
-  deps: EnclaveDependencies,
 ) {
   const prepared = try withReadOnlyHousehold(db, account, (caller, tx) => effect {
     if (!isVideoCallingEnabled(env.GRACE_ENABLE_VIDEO_CALLING)) {
@@ -251,7 +247,7 @@ effect function handleCallingJoinPost(
     return prepared.response
   }
 
-  const provisioned = try provisionCallingLiveKitGrant(env, prepared.householdId, prepared.who, deps)
+  const provisioned = try provisionCallingLiveKitGrant(env, prepared.householdId, prepared.who)
   if (!provisioned.ok) {
     return enclaveJson(503, {
       householdId: prepared.householdId,
@@ -324,11 +320,10 @@ export effect function handleCallingPost(
   env: EnclaveEnv,
   db: EnclaveDbClient,
   account: string,
-  deps: EnclaveDependencies,
 ) {
   const body = try decodeBodyWith(request, decodeCallingBody)
   if ("action" in body && body.action === "joinCall") {
-    return try handleCallingJoinPost(env, db, account, deps)
+    return try handleCallingJoinPost(env, db, account)
   }
   const trustedSystem = hasTrustedSystemActor(request, env)
   const committed = try withHouseholdTransaction(db, account, (caller, tx) => effect {
@@ -421,7 +416,7 @@ export effect function handleCallingPost(
 
   let livekit: LiveKitCallGrant | undefined
   if (committed.needsLiveKit) {
-    const provisioned = try provisionCallingLiveKitGrant(env, committed.householdId, committed.who, deps)
+    const provisioned = try provisionCallingLiveKitGrant(env, committed.householdId, committed.who)
     if (!provisioned.ok) {
       return enclaveJson(503, {
         ...committed.payload,
@@ -441,7 +436,6 @@ export effect function handleCallingPost(
         tokens: committed.pushTokens,
         eventId: committed.pushEventId,
         category: pushCategory,
-        ...(deps.externalFetch === undefined ? {} : { fetchImpl: deps.externalFetch }),
       }),
     )
     pushDispatched = results.filter((r) => r.ok).length

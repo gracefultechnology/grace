@@ -1,7 +1,10 @@
-import { createEffectDriverApp } from "@repo/shared";
+import { platformLive } from "@repo/platform";
+import { auditLogLive, createEffectDriverApp } from "@repo/shared";
+import { Layer } from "effect";
 import { effectDriver } from "vibestack/testing";
 import type { Driver, Options } from "../../gen/concierge__billPayGuardrails.conformance.ts";
-import { billPayDriverLayer, readBillPayDriver, receiveBillPayDriver } from "../../src/receipts.vibe";
+import { billPayGuardrailLive, readBillPayService, receiveBillPayService } from "../../src/billPay.vibe";
+import { makeConciergeProvidersHttpLayer } from "../../src/providers.vibe";
 
 export const options: Options = {
   keys: ["household"],
@@ -14,11 +17,11 @@ export const options: Options = {
 };
 
 export const driver: Driver & AsyncDisposable = effectDriver(
-  billPayDriverLayer,
+  Layer.provide(billPayGuardrailLive(), Layer.mergeAll(makeConciergeProvidersHttpLayer(), platformLive(), auditLogLive())),
   createEffectDriverApp({
     actors: ["SeniorOwner", "PrimaryCaregiver", "CaregiverEditor", "BillSystem", "ProviderObserver"] as const,
-    read: readBillPayDriver,
-    receive: receiveBillPayDriver,
+    read: readBillPayService,
+    receive: receiveBillPayService,
     withOutput: true,
   }),
 );

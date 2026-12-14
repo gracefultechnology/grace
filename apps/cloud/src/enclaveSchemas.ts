@@ -30,6 +30,7 @@ export const EnclaveEnvSchema = Schema.Struct({
   TELNYX_BAA_API_URL: Schema.optionalKey(Schema.String),
   TELNYX_BAA_API_KEY: Schema.optionalKey(Schema.String),
   TELNYX_CONNECTION_ID: Schema.optionalKey(Schema.String),
+  TELNYX_POOL_DID: Schema.optionalKey(Schema.String),
   TELNYX_VOICE: Schema.optionalKey(Schema.String),
   LIVEKIT_BAA_URL: Schema.optionalKey(Schema.String),
   LIVEKIT_API_KEY: Schema.optionalKey(Schema.String),

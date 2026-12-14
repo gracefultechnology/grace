@@ -1,7 +1,8 @@
-import { createEffectDriverApp } from "@repo/shared";
+import { auditLogLive, createEffectDriverApp } from "@repo/shared";
+import { Layer } from "effect";
 import { effectDriver } from "vibestack/testing";
 import type { Driver, Options } from "../../gen/concierge__humanDesk.conformance.ts";
-import { humanDeskDriverLayer, readHumanDeskDriver, receiveHumanDeskDriver } from "../../src/receipts.vibe";
+import { humanDeskLive, readHumanDeskService, receiveHumanDeskService } from "../../src/humanDesk.vibe";
 
 export const options: Options = {
   keys: ["household"],
@@ -14,10 +15,10 @@ export const options: Options = {
 };
 
 export const driver: Driver & AsyncDisposable = effectDriver(
-  humanDeskDriverLayer,
+  Layer.provide(humanDeskLive(), auditLogLive()),
   createEffectDriverApp({
     actors: ["ConciergeAgent", "IdentityProvider", "TicketRouter"] as const,
-    read: readHumanDeskDriver,
-    receive: receiveHumanDeskDriver,
+    read: readHumanDeskService,
+    receive: receiveHumanDeskService,
   }),
 );

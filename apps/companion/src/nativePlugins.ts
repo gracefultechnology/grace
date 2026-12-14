@@ -1,7 +1,7 @@
 // spec/companion/index.md, "Story: Keep companion navigation, naming and semantic tokens consistent"; spec/companion/index.md, "Calling, photo and notification permission bridge calls are declared as checked NativeCall instances"; spec/companion/vaultManager.md, "Face ID on a verified phone opens the switches, and a failed attestation closes them at once"; spec/companion/notifications.md, "Each source has one push kind, and only a problem at home, her ask and her missed call come through in quiet hours"
 import { Camera, CameraResultType, CameraSource } from "@capacitor/camera";
 import { Capacitor, registerPlugin } from "@capacitor/core";
-import { Option, Schema } from "effect";
+import { Effect, Option, Schema } from "effect";
 import {
   MOBILE_FLOOR_ARGON2_PROFILE,
   bytesToHex,
@@ -12,8 +12,10 @@ import {
   type CryptoBackend,
   type NativeCryptoDelegate,
 } from "@repo/shared";
+import { vaultDeriveArgon2Key } from "../gen/companion__vaultManager.effect.vibe";
 import type { AttestationStatus } from "../gen/companion__vaultManager.ts";
 import { ALL_HOUSEHOLD_AREAS, type HouseholdSession } from "./companionTypes.ts";
+import { invokeNativeCall } from "./kinds/nativeBridge.vibe";
 
 export type ActiveViewerMode = "ViewOnly" | "CoPilotPointer" | "ActiveTakeover";
 
@@ -265,13 +267,25 @@ function makeVaultCryptoDelegate(bridge: CompanionNativeBridge): NativeCryptoDel
       profile: Argon2Profile = MOBILE_FLOOR_ARGON2_PROFILE,
     ): Promise<Uint8Array> {
       const passBytes = typeof passphrase === "string" ? utf8ToBytes(passphrase) : passphrase;
-      const { keyHex } = await bridge.vault.deriveArgon2Key({
-        passphraseHex: bytesToHex(passBytes),
-        nonceHex: bytesToHex(nonce),
-        memory: profile.memory,
-        passes: profile.passes,
-        parallelism: profile.parallelism,
-      });
+      const { keyHex } = await Effect.runPromise(
+        invokeNativeCall(vaultDeriveArgon2Key, () =>
+          bridge.vault.deriveArgon2Key({
+            passphraseHex: bytesToHex(passBytes),
+            nonceHex: bytesToHex(nonce),
+            memory: profile.memory,
+            passes: profile.passes,
+            parallelism: profile.parallelism,
+          }),
+        ).pipe(
+          Effect.catchTag("NativeCallError", (err) =>
+            Effect.fail(
+              err.reason === "This isn't available on this device."
+                ? new NativePluginUnavailable(err.plugin)
+                : new Error(err.reason),
+            ),
+          ),
+        ),
+      );
       return hexToBytes(keyHex);
     },
   };

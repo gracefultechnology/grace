@@ -1,7 +1,8 @@
 import { effectDriver } from "vibestack/testing";
 import type { Driver, Options } from "../../gen/shared__vaultCrypto.conformance.ts";
 import { createEffectDriverApp } from "../../src/conformanceStep.ts";
-import { readVaultCryptoDriver, receiveVaultCryptoDriver, vaultCryptoDriverLayer } from "../../src/receipts.vibe";
+import { vaultCryptoLive } from "../../src/index.vibe";
+import { readVaultCryptoService, receiveVaultCryptoService } from "../../src/vaultCrypto.vibe";
 
 export const options: Options = {
   keys: ["household"],
@@ -16,7 +17,7 @@ export const options: Options = {
 };
 
 export const driver: Driver & AsyncDisposable = effectDriver(
-  vaultCryptoDriverLayer,
+  vaultCryptoLive(),
   createEffectDriverApp({
     actors: [
       "VaultSenior",
@@ -28,8 +29,8 @@ export const driver: Driver & AsyncDisposable = effectDriver(
       "VaultConcierge",
       "VaultEnclave",
     ] as const,
-    read: readVaultCryptoDriver,
-    receive: receiveVaultCryptoDriver,
+    read: readVaultCryptoService,
+    receive: receiveVaultCryptoService,
     withOutput: true,
   }),
 );

@@ -1,5 +1,5 @@
 import type { Driver, Options } from "../../gen/platform__zoneTwoBoundary.conformance.ts";
-import { readZoneTwoDriver, receiveZoneTwoDriver, zoneTwoDriverLayer } from "../../src/receipts.vibe";
+import { readZoneTwoService, receiveZoneTwoService, zoneTwoScrubberLive } from "../../src/zoneTwoScrubber.vibe";
 import { platformDriver, platformWalks } from "./shared/harness.ts";
 
 export const options: Options = {
@@ -11,9 +11,9 @@ export const options: Options = {
 };
 
 export const driver: Driver & AsyncDisposable = platformDriver({
-  layer: zoneTwoDriverLayer,
+  layer: zoneTwoScrubberLive(),
   actors: ["ConciergeBroker", "BillingBroker", "PushBroker"] as const,
-  read: readZoneTwoDriver,
-  receive: receiveZoneTwoDriver,
+  read: readZoneTwoService,
+  receive: receiveZoneTwoService,
   emitOutput: true,
 });

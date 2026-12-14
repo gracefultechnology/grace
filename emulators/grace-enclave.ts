@@ -3,7 +3,6 @@ import {
   asNumber,
   asRecord,
   asString,
-  bearerToken,
   createEmulatorServer,
   sendJson,
   type EmulatorOptions,
@@ -24,6 +23,11 @@ import {
   handleProviderEvent,
   handleVaultRoutes,
   initialBillPolicy,
+  initialCallingState,
+  initialCompanionSync,
+  initialConciergeVerticals,
+  initialConciergeVoice,
+  replyInviteLookup,
   type EnclaveAuditEntry,
   type EnclaveCompanionAreaRecord,
   type EnclaveDocumentRecord,
@@ -35,7 +39,6 @@ import {
   type RouteContext,
 } from "./grace-enclave-routes.ts";
 import {
-  decodeCompanionPairingBody,
   decodeConciergeVoiceBody,
   sha256Hex,
   type ActorRole,
@@ -126,27 +129,7 @@ function createHousehold(householdId: string): EnclaveHouseholdState {
     },
     householdParity: {},
     videoCallingEnabled: false,
-    calling: {
-      callId: 0,
-      configured: true,
-      videoCallingEnabled: false,
-      phase: "NoCall",
-      endReason: "NotEnded",
-      caller: "",
-      withWhom: "",
-      wantsScreen: false,
-      ringSec: 0,
-      callable: [],
-      seeScreen: [],
-      helpOnScreen: [],
-      primaryId: "",
-      primaryCaregiverId: "",
-      people: [],
-      joined: [],
-      seniorAnswered: false,
-      sharePhase: "NotSharing",
-      missedNotified: false,
-    },
+    calling: initialCallingState(true),
     vaultEnvelopes: {},
     vaultRecovery: {
       escrowed: false,
@@ -158,50 +141,21 @@ function createHousehold(householdId: string): EnclaveHouseholdState {
     },
     documents: {},
     conciergeTasks: {},
-    conciergeVoice: {
-      phase: "CallIdle",
-      callerIdSource: "SharedAttestedPoolDid",
-      attestation: "StirShakenA",
-      brandedActive: false,
-      brandedReason: "",
-      dedicatedAgentNumberIssued: false,
-      openingDisclosurePlayed: false,
-      consent: "ConsentPending",
-      persistentNotesEnabled: false,
-      rawAudioRetentionSeconds: 0,
-      llmActive: false,
-      holdMinutes: 0,
-      conferenceBridged: false,
-      voicemailLeft: false,
-      voicemailMessage: "",
-      inboundRejectedCount: 0,
-      redialRoutedCount: 0,
-    },
+    conciergeVoice: initialConciergeVoice(),
     conciergeVoiceHistory: [],
     providerOperations: [],
     providerEventInbox: [],
     rideDispatch: [],
-    conciergeVerticals: {
-      rides: { trips: [] },
-      grocery: { orders: [] },
-      medications: { meds: [] },
-      "bill-pay": initialBillPolicy(),
-      "home-services": { searches: [], jobs: [] },
-      "human-desk": { tickets: [], verified: false },
-    },
-    companion: {
-      digest: { revision: 0, data: {} },
-      calendar: { revision: 0, data: {} },
-      services: { revision: 0, data: {} },
-      notifications: { revision: 0, data: {} },
-      pairing: { revision: 0, data: {} },
-      media: { revision: 0, data: {} },
-    },
+    conciergeVerticals: initialConciergeVerticals(),
+    companion: initialCompanionSync(),
     pushTokens: [],
     reminders: {},
     remindersRevision: 0,
     wellness: { quietHours: false, optedOut: false, checkInsToday: 0, activeModule: null },
+    wellnessRevision: 0,
     deviceHardening: { platform: "AospGraceTablet", enrolled: false, attested: false, vaultLocked: true, wipePhase: "Normal" },
+    deviceHardeningRevision: 0,
+    b2bEnrolled: false,
     b2bQuestionnaires: [],
     zoneTwoState: {
       dispatchedCount: 0,
@@ -215,6 +169,182 @@ function createHousehold(householdId: string): EnclaveHouseholdState {
     },
     carrierInboundRejected: 0,
   };
+}
+
+function createSeededPhase2Household(): EnclaveHouseholdState {
+  const hh = createHousehold(SEED_PHASE2.householdId);
+  hh.carePlan = SEED_PHASE2.careCircle.carePlan;
+  hh.vaultMode = SEED_PHASE2.careCircle.vaultMode;
+  hh.circleMembers = {
+    [SEED_PHASE2.careCircle.senior.memberId]: {
+      memberId: SEED_PHASE2.careCircle.senior.memberId,
+      name: SEED_PHASE2.careCircle.senior.name,
+      role: SEED_PHASE2.careCircle.senior.role,
+      status: "ActiveMember",
+      callsHer: "Margaret",
+      photoHash: "",
+      hasCompanion: false,
+      canViewScreen: false,
+      canControlScreen: false,
+      isVaultExecutor: false,
+    },
+    [SEED_PHASE2.careCircle.primaryCaregiver.memberId]: {
+      memberId: SEED_PHASE2.careCircle.primaryCaregiver.memberId,
+      name: SEED_PHASE2.careCircle.primaryCaregiver.name,
+      role: SEED_PHASE2.careCircle.primaryCaregiver.role,
+      status: "ActiveMember",
+      callsHer: SEED_PHASE2.careCircle.primaryCaregiver.callsHer,
+      photoHash: "",
+      hasCompanion: true,
+      canViewScreen: SEED_PHASE2.careCircle.primaryCaregiver.canViewScreen,
+      canControlScreen: SEED_PHASE2.careCircle.primaryCaregiver.canControlScreen,
+      isVaultExecutor: SEED_PHASE2.careCircle.primaryCaregiver.isVaultExecutor,
+    },
+    [SEED_PHASE2.careCircle.helper.memberId]: {
+      memberId: SEED_PHASE2.careCircle.helper.memberId,
+      name: SEED_PHASE2.careCircle.helper.name,
+      role: SEED_PHASE2.careCircle.helper.role,
+      status: "ActiveMember",
+      callsHer: SEED_PHASE2.careCircle.helper.callsHer,
+      photoHash: "",
+      hasCompanion: true,
+      canViewScreen: SEED_PHASE2.careCircle.helper.canViewScreen,
+      canControlScreen: SEED_PHASE2.careCircle.helper.canControlScreen,
+      isVaultExecutor: SEED_PHASE2.careCircle.helper.isVaultExecutor,
+    },
+    [SEED_PHASE2.careCircle.pendingInvite.memberId]: {
+      memberId: SEED_PHASE2.careCircle.pendingInvite.memberId,
+      name: SEED_PHASE2.careCircle.pendingInvite.name,
+      role: SEED_PHASE2.careCircle.pendingInvite.role,
+      status: "InvitedMember",
+      callsHer: "Margaret",
+      photoHash: "",
+      hasCompanion: false,
+      canViewScreen: SEED_PHASE2.careCircle.pendingInvite.grants.screen,
+      canControlScreen: SEED_PHASE2.careCircle.pendingInvite.grants.help,
+      isVaultExecutor: false,
+    },
+  };
+  hh.vaultEnvelopes[SEED_PHASE2.vault.sealedItemId] = {
+    kind: "sealedItem",
+    itemId: SEED_PHASE2.vault.sealedItemId,
+    origin: SEED_PHASE2.vault.origin,
+    epoch: SEED_PHASE2.vault.epoch,
+    dekIvHex: SEED_PHASE2.vault.dekIvHex,
+    wrappedDekHex: SEED_PHASE2.vault.wrappedDekHex,
+    wrappedDekTagHex: SEED_PHASE2.vault.wrappedDekTagHex,
+    itemIvHex: SEED_PHASE2.vault.itemIvHex,
+    ciphertextHex: SEED_PHASE2.vault.ciphertextHex,
+    authTagHex: SEED_PHASE2.vault.authTagHex,
+  };
+  hh.vaultRecovery = {
+    escrowed: true,
+    recoveryPhase: "RecoveryIdle",
+    recoveryElapsedHours: 0,
+    vetoCount: 0,
+    enclaveShareCommitmentHex: SEED_PHASE2.vault.enclaveShareCommitmentHex,
+    executorShareCommitmentHex: null,
+  };
+  for (const doc of SEED_PHASE2.documents) {
+    hh.documents[doc.documentId] = {
+      documentId: doc.documentId,
+      docCategory: doc.docCategory,
+      versionNumber: 1,
+      visibilityScope: doc.visibilityScope,
+      agentContextAllowed: true,
+      externalCallShareable: false,
+      highSensitivity: false,
+      indexedForRag: true,
+      quarantineStatus: "VerifiedDoc",
+      quarantineCount: 0,
+      stepUpLeaseUntil: null,
+      stepUpLeaseRemainingMin: 0,
+      ciphertextHex: doc.ciphertextHex,
+    };
+  }
+  hh.conciergeVerticals = {
+    rides: {
+      fareCapCents: SEED_PHASE2.rides.fareCapCents,
+      trips: [
+        {
+          id: SEED_PHASE2.rides.enclaveRideId,
+          tripRef: SEED_PHASE2.rides.uberTripId,
+          provider: "UberHealth",
+          destination: SEED_PHASE2.rides.destination,
+          status: "quoted",
+        },
+      ],
+    },
+    grocery: {
+      orders: [
+        {
+          id: SEED_PHASE2.grocery.cartId,
+          orderRef: SEED_PHASE2.grocery.orderId,
+          channel: SEED_PHASE2.grocery.channel,
+          totalCents: SEED_PHASE2.grocery.totalCents,
+          deliveryAddress: SEED_PHASE2.grocery.deliveryAddress,
+          itemSkus: [...SEED_PHASE2.grocery.itemSkus],
+          status: "reviewable",
+        },
+      ],
+      staples: [{ stapleName: SEED_PHASE2.grocery.stapleName, everyDays: SEED_PHASE2.grocery.stapleEveryDays }],
+    },
+    medications: {
+      meds: SEED_PHASE2.medications.map((m) => ({
+        medId: m.medId,
+        name: m.name,
+        rxCui: m.rxcui,
+        rxcui: m.rxcui,
+        daysSupply: m.daysSupply,
+        refillsLeft: m.refillsLeft,
+        controlled: m.controlled,
+        expectedCopay: m.expectedCopay,
+      })),
+    },
+    "bill-pay": {
+      ...initialBillPolicy(),
+      payments: [
+        {
+          paymentRef: SEED_PHASE2.billPay.portalPaymentId,
+          payeeRef: SEED_PHASE2.billPay.portalPayeeRef,
+          amountCents: SEED_PHASE2.billPay.portalAmountCents,
+          status: "dispatched",
+        },
+      ],
+      pendingBill: {
+        payeeRef: SEED_PHASE2.billPay.pendingCoSignPayee,
+        amountCents: SEED_PHASE2.billPay.pendingCoSignAmountCents,
+        phase: "AwaitingCaregiverCoSign",
+      },
+      rollingAvgCents: SEED_PHASE2.billPay.plaidRollingAveragesCents[SEED_PHASE2.householdId] ?? 14250,
+    },
+    "home-services": {
+      homeAddress: SEED_PHASE2.homeServices.homeAddress,
+      serviceCapCents: SEED_PHASE2.homeServices.serviceCapCents,
+      trustedPros: [SEED_PHASE2.homeServices.trustedProId],
+      searches: [],
+      jobs: [
+        {
+          jobId: SEED_PHASE2.homeServices.jobId,
+          category: SEED_PHASE2.homeServices.category,
+          summary: SEED_PHASE2.homeServices.summary,
+          status: "open",
+        },
+      ],
+    },
+    "human-desk": { tickets: [], verified: false },
+  };
+  hh.companion.digest = {
+    revision: 1,
+    data: {
+      seniorName: SEED_PHASE2.careCircle.senior.name,
+      online: true,
+      batteryPct: 92,
+    },
+  };
+  appendAudit(hh, "Auth", "AllowAudit", "AuditEnclaveService", "enclave.household.genesis");
+  appendAudit(hh, "Phi", "AllowAudit", "AuditEnclaveService", "enclave.household.initialized", true);
+  return hh;
 }
 
 function getOrCreateHousehold(state: GraceEnclaveEmulatorState, householdId: string): EnclaveHouseholdState {
@@ -258,7 +388,7 @@ async function resolveSession(
   }
   if (options.graceCloudOrigin) {
     const headers: Record<string, string> = { authorization: `Bearer ${token}`, accept: "application/json" };
-    if (namespace) headers["x-emulator-namespace"] = namespace;
+    if (namespace) headers["x-vibestack-namespace"] = namespace;
     const res = await fetch(`${options.graceCloudOrigin}/api/v1/user`, { headers });
     if (!res.ok) return undefined;
     const raw = (await res.json()) as unknown;
@@ -284,76 +414,41 @@ async function resolveSession(
   };
 }
 
-function extractSessionToken(req: ParsedRequest): string | undefined {
-  const bearer = bearerToken(req.headers);
-  if (bearer) return bearer;
-  const cookieHeader = typeof req.headers.cookie === "string" ? req.headers.cookie : "";
-  if (!cookieHeader) return undefined;
-  const matches: string[] = [];
-  for (const part of cookieHeader.split(";")) {
-    const eq = part.indexOf("=");
-    if (eq <= 0) continue;
-    const name = part.slice(0, eq).trim();
-    const val = part.slice(eq + 1).trim();
-    if ((name === "__Host-eliza-session" || name === "eliza-session") && val.length > 0) {
-      matches.push(val);
-    }
+const SESSION_COOKIE_PREFIXES = ["__Host-eliza-session=", "eliza-session="] as const;
+
+function extractSingleCookieToken(cookieHeader: string, prefix: string): string | undefined {
+  let found: string | undefined;
+  for (const segment of cookieHeader.split(";")) {
+    const trimmed = segment.trim();
+    if (!trimmed.startsWith(prefix)) continue;
+    if (found !== undefined) return undefined;
+    found = trimmed.slice(prefix.length).trim();
   }
-  return matches.length === 1 ? matches[0] : undefined;
+  return found && found.length > 0 ? found : undefined;
 }
 
-function handleInviteLookup(req: ParsedRequest, state: GraceEnclaveEmulatorState, reply: ReplyFn): boolean {
-  const isGetLookup = req.method === "GET" && req.pathname === "/api/product/enclave/companion/pairing/invite";
-  const isPostLookup = req.method === "POST" && req.pathname === "/api/product/enclave/companion/pairing/lookup";
-  const bodyRec = asRecord(req.body);
-  const decodedPairing =
-    req.method === "POST" && req.pathname === "/api/product/enclave/companion/pairing"
-      ? decodeCompanionPairingBody(req.body)
-      : Option.none();
-  const isPairingActionLookup =
-    Option.isSome(decodedPairing) && decodedPairing.value.action === "lookupInvite";
-  if (!isGetLookup && !isPostLookup && !isPairingActionLookup) return false;
-  const bodyCode = isPairingActionLookup && Option.isSome(decodedPairing)
-    ? "code" in decodedPairing.value
-      ? decodedPairing.value.code
-      : "data" in decodedPairing.value && typeof decodedPairing.value.data.code === "string"
-        ? decodedPairing.value.data.code
-        : undefined
-    : isPostLookup
-      ? asString(bodyRec?.code)
-      : undefined;
-  const code = (isGetLookup ? req.query.code : bodyCode)?.trim() ?? "";
-  if (!code) {
-    reply(400, { error: "invalid_request", detail: "missing_invite_code" });
-    return true;
+function extractSessionToken(req: ParsedRequest): string | undefined {
+  const rawAuth = req.headers.authorization;
+  if (rawAuth !== undefined) {
+    if (typeof rawAuth !== "string") return undefined;
+    const match = /^Bearer (\S+)$/.exec(rawAuth.trim());
+    return match?.[1];
   }
-  const invite = state.invites[code];
-  if (!invite || invite.used) {
-    reply(404, { error: "invite_not_found" });
-    return true;
+  const cookieHeader = typeof req.headers.cookie === "string" ? req.headers.cookie : "";
+  if (!cookieHeader) return undefined;
+  for (const prefix of SESSION_COOKIE_PREFIXES) {
+    const present = cookieHeader.split(";").some((part) => part.trim().startsWith(prefix));
+    if (present) {
+      return extractSingleCookieToken(cookieHeader, prefix);
+    }
   }
-  reply(200, {
-    valid: true,
-    inviteId: invite.code,
-    code: invite.code,
-    householdId: invite.householdId,
-    memberId: invite.memberId,
-    role: invite.role,
-    invitedBy: invite.invitedBy,
-    invitedName: invite.invitedBy,
-    firstName: invite.firstName,
-    seniorName: invite.firstName,
-    seniorDisplayName: invite.firstName,
-    status: "InvitedMember",
-    expiresAt: new Date(1764000000000 + 7 * 86_400_000).toISOString(),
-    grants: {
-      call: true,
-      screen: invite.role !== "FamilyMember",
-      help: invite.role === "PrimaryCaregiver",
-      calendar: true,
-      alerts: true,
-    },
-  });
+  return undefined;
+}
+
+function handlePublicInviteLookup(req: ParsedRequest, state: GraceEnclaveEmulatorState, reply: ReplyFn): boolean {
+  if (req.method !== "GET" || req.pathname !== "/api/product/enclave/companion/pairing/invite") return false;
+  const code = (req.query.code ?? "").trim();
+  replyInviteLookup(code, state, reply);
   return true;
 }
 
@@ -424,8 +519,12 @@ export async function createGraceEnclaveEmulator(
 
   return createEmulatorServer<GraceEnclaveEmulatorState>({
     options,
+    preflightHeaders: () =>
+      "Authorization, Content-Type, Idempotency-Key, X-Request-Id, X-Grace-Request-Id, X-Grace-Carrier-Secret, X-Grace-Household-Id, X-Vibestack-Namespace",
     createInitial: () => ({
-      households: {},
+      households: {
+        [SEED_PHASE2.householdId]: createSeededPhase2Household(),
+      },
       invites: {
         [SEED_PHASE2.careCircle.pendingInvite.code]: {
           code: SEED_PHASE2.careCircle.pendingInvite.code,
@@ -434,7 +533,8 @@ export async function createGraceEnclaveEmulator(
           role: SEED_PHASE2.careCircle.pendingInvite.role,
           invitedBy: SEED_PHASE2.careCircle.pendingInvite.invitedBy,
           firstName: SEED_PHASE2.careCircle.pendingInvite.firstName,
-          name: SEED_PHASE2.careCircle.pendingInvite.firstName,
+          name: SEED_PHASE2.careCircle.pendingInvite.name,
+          grants: { ...SEED_PHASE2.careCircle.pendingInvite.grants },
           used: false,
         },
       },
@@ -484,7 +584,8 @@ export async function createGraceEnclaveEmulator(
         res.writeHead(204, {
           ...headers,
           "access-control-allow-methods": "GET, POST, DELETE, OPTIONS",
-          "access-control-allow-headers": "Authorization, Content-Type, Idempotency-Key, X-Request-Id",
+          "access-control-allow-headers":
+            "Authorization, Content-Type, Idempotency-Key, X-Request-Id, X-Grace-Request-Id, X-Grace-Carrier-Secret, X-Grace-Household-Id, X-Vibestack-Namespace",
         });
         res.end();
         return;
@@ -493,7 +594,7 @@ export async function createGraceEnclaveEmulator(
         reply(404, { error: "not_found" });
         return;
       }
-      if (handleInviteLookup(req, state, reply)) return;
+      if (handlePublicInviteLookup(req, state, reply)) return;
       if (handleCarrierWebhook(req, state, carrierSecret, reply)) return;
       if (handleLiveKitWebhook(req, state, options, reply)) return;
       if (req.method === "POST" && req.pathname === "/api/product/enclave/concierge/provider-events") {
@@ -501,14 +602,18 @@ export async function createGraceEnclaveEmulator(
         return;
       }
 
-      const nsHeader = typeof req.headers["x-emulator-namespace"] === "string" ? req.headers["x-emulator-namespace"] : undefined;
+      const nsHeader =
+        req.explicitNamespace ??
+        (typeof req.headers["x-vibestack-namespace"] === "string"
+          ? req.headers["x-vibestack-namespace"].trim() || undefined
+          : undefined);
       const session = await resolveSession(req, extractSessionToken(req), nsHeader, options, systemActorSecret);
       if (!session) {
         reply(401, { error: "authentication_required" });
         return;
       }
       const hh = getOrCreateHousehold(state, session.accountId);
-      const routeCtx: RouteContext = { req, state, hh, session, options, reply };
+      const routeCtx: RouteContext = { req, state, hh, session, options, reply, namespace: nsHeader };
 
       if (handleHealthRoute(routeCtx)) return;
       if (handleAuditChainRoute(routeCtx)) return;

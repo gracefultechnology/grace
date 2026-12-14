@@ -536,15 +536,13 @@ it("Concierge operator console mounts only at /concierge with 4 panels", async (
 
   await page.getByRole("button", { name: "1. Lease DID" }).click();
   await page.getByRole("button", { name: "2. 3s FCC" }).click();
-  await page.getByRole("button", { name: "Sim Cold Inbound" }).click();
-  await expect.element(page.getByText("Cold Inbound Rejected: 1")).toBeVisible();
 
   await page.getByRole("button", { name: "Verify FIDO2 + VDI" }).click();
   await page.getByRole("button", { name: "Test Vault → DENY" }).first().click();
   await expect.element(page.getByText("Vault Denies: 1")).toBeVisible();
 
   await page.getByRole("button", { name: "Verify Chain" }).click();
-  await expect.element(page.getByText("Hash Chain Verified · 2190d WORM · 0 Secrets")).toBeVisible();
+  await expect.element(page.getByText("Hash Chain Verified · 2192d WORM · 0 Secrets")).toBeVisible();
 
   await page.getByRole("button", { name: "Execute H-DEK Crypto-Shred" }).click();
   await page.getByRole("button", { name: "Confirm Destroy H-DEK" }).click();

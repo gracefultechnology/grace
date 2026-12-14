@@ -1,5 +1,24 @@
-// spec/platform/zoneTwoBoundary.md, "Story: Scrub all outbound Zone-2 requests with a fail-closed per-vendor allowlist"
+// spec/platform/zoneTwoBoundary.md, "Story: Scrub all outbound Zone-2 requests with a fail-closed per-vendor allowlist"; spec/cloud/enclave.md, "Story: Keep Zone-1 enclave session, carrier, KMS, and S3 credentials secret behind egress sinks"
+import { GOOGLE_PLACES_FIELD_MASK } from "@repo/concierge"
 import type { ZoneTwoProjectedPayload } from "@repo/platform"
+import {
+  Schemas,
+  declassifyGooglePlacesApiKeyPresent,
+  declassifyGroceryApiKeyPresent,
+  declassifyPlaidApiKeyPresent,
+  declassifyStripeApiKeyPresent,
+  declassifyToGooglePlacesHeader,
+  declassifyToGroceryBearerHeader,
+  declassifyToPlaidBearerHeader,
+  declassifyToStripeBearerHeader,
+  declassifyToUberHealthBearerHeader,
+  declassifyUberHealthApiKeyPresent,
+  type SecretGooglePlacesApiKey,
+  type SecretGroceryApiKey,
+  type SecretPlaidApiKey,
+  type SecretStripeApiKey,
+  type SecretUberHealthApiKey,
+} from "../../gen/cloud__enclave.effect.vibe"
 import type { EnclaveEnv, PushPlatform } from "../enclaveSchemas.ts"
 import { dispatchPushNotification, parseAllowedEgressOrigin, postEgressJson } from "./push.egress.vibe"
 
@@ -17,57 +36,162 @@ function safeTargetPath(raw: string | undefined, fallback: string): string {
   return trimmed.startsWith("/") && !trimmed.startsWith("//") ? trimmed : fallback
 }
 
-function buildVendorTarget(
-  originRaw: string | undefined,
-  apiKeyRaw: string | undefined,
-  targetPath: string | undefined,
-  fallbackPath: string,
-  body: unknown,
-  authHeader: "bearer" | "goog" = "bearer",
-): { readonly url: URL; readonly headers: Readonly<Record<string, string>>; readonly body: unknown } | undefined {
-  const origin = parseAllowedEgressOrigin(originRaw)
-  if (origin === undefined) return undefined
-  const apiKey = apiKeyRaw?.trim() ?? ""
-  const headers: Record<string, string> = { "content-type": "application/json" }
-  if (apiKey.length > 0) {
-    if (authHeader === "goog") {
-      headers["X-Goog-Api-Key"] = apiKey
-    } else {
-      headers.authorization = `Bearer ${apiKey}`
-    }
-  }
-  return {
-    url: new URL(safeTargetPath(targetPath, fallbackPath), origin),
-    headers,
-    body,
-  }
+function parseStripeKey(raw: string | undefined): SecretStripeApiKey | undefined {
+  const trimmed = raw?.trim()
+  if (!trimmed) return undefined
+  const decoded = Option.getOrUndefined(Schema.decodeUnknownOption(Schemas.SecretStripeApiKey)(trimmed))
+  return decoded !== undefined && declassifyStripeApiKeyPresent(decoded) ? decoded : undefined
 }
+
+function parsePlaidKey(raw: string | undefined): SecretPlaidApiKey | undefined {
+  const trimmed = raw?.trim()
+  if (!trimmed) return undefined
+  const decoded = Option.getOrUndefined(Schema.decodeUnknownOption(Schemas.SecretPlaidApiKey)(trimmed))
+  return decoded !== undefined && declassifyPlaidApiKeyPresent(decoded) ? decoded : undefined
+}
+
+function parseGroceryKey(raw: string | undefined): SecretGroceryApiKey | undefined {
+  const trimmed = raw?.trim()
+  if (!trimmed) return undefined
+  const decoded = Option.getOrUndefined(Schema.decodeUnknownOption(Schemas.SecretGroceryApiKey)(trimmed))
+  return decoded !== undefined && declassifyGroceryApiKeyPresent(decoded) ? decoded : undefined
+}
+
+function parseUberHealthKey(raw: string | undefined): SecretUberHealthApiKey | undefined {
+  const trimmed = raw?.trim()
+  if (!trimmed) return undefined
+  const decoded = Option.getOrUndefined(Schema.decodeUnknownOption(Schemas.SecretUberHealthApiKey)(trimmed))
+  return decoded !== undefined && declassifyUberHealthApiKeyPresent(decoded) ? decoded : undefined
+}
+
+function parseGooglePlacesKey(raw: string | undefined): SecretGooglePlacesApiKey | undefined {
+  const trimmed = raw?.trim()
+  if (!trimmed) return undefined
+  const decoded = Option.getOrUndefined(Schema.decodeUnknownOption(Schemas.SecretGooglePlacesApiKey)(trimmed))
+  return decoded !== undefined && declassifyGooglePlacesApiKeyPresent(decoded) ? decoded : undefined
+}
+
+type SealedZoneTwoTarget =
+  | { readonly kind: "StripeVendor"; readonly url: URL; readonly apiKey: SecretStripeApiKey | undefined; readonly body: unknown }
+  | { readonly kind: "PlaidVendor"; readonly url: URL; readonly apiKey: SecretPlaidApiKey | undefined; readonly body: unknown }
+  | { readonly kind: "InstacartVendor"; readonly url: URL; readonly apiKey: SecretGroceryApiKey | undefined; readonly body: unknown }
+  | { readonly kind: "UberGuestVendor"; readonly url: URL; readonly apiKey: SecretUberHealthApiKey | undefined; readonly body: unknown }
+  | { readonly kind: "GooglePlacesVendor"; readonly url: URL; readonly apiKey: SecretGooglePlacesApiKey | undefined; readonly body: unknown }
 
 function resolveZoneTwoTarget(
   env: EnclaveEnv,
   projected: Extract<ZoneTwoProjectedPayload, { readonly ok: true }>,
   targetPath: string | undefined,
-): { readonly url: URL; readonly headers: Readonly<Record<string, string>>; readonly body: unknown } | undefined {
+): SealedZoneTwoTarget | undefined {
   switch (projected.vendor) {
-    case "StripeVendor":
-      return buildVendorTarget(env.STRIPE_API_URL, env.STRIPE_API_KEY, targetPath, "/v1/customers", { metadata: projected.payload })
-    case "PlaidVendor":
-      return buildVendorTarget(env.PLAID_API_URL, env.PLAID_API_KEY, targetPath, "/v1/rolling-average", projected.payload)
-    case "InstacartVendor":
-      return buildVendorTarget(env.GROCERY_API_URL, env.GROCERY_API_KEY, targetPath, "/v1/orders", projected.payload)
-    case "UberGuestVendor":
-      return buildVendorTarget(env.UBER_HEALTH_API_URL, env.UBER_HEALTH_API_KEY, targetPath, "/v1/trips", projected.payload)
-    case "GooglePlacesVendor":
-      return buildVendorTarget(
-        env.GOOGLE_PLACES_API_URL,
-        env.GOOGLE_PLACES_API_KEY,
-        targetPath,
-        "/v1/places:searchText",
-        { textQuery: projected.payload.placeCategoryQuery },
-        "goog",
-      )
+    case "StripeVendor": {
+      const origin = parseAllowedEgressOrigin(env.STRIPE_API_URL)
+      if (origin === undefined) return undefined
+      return {
+        kind: "StripeVendor",
+        url: new URL(safeTargetPath(targetPath, "/v1/customers"), origin),
+        apiKey: parseStripeKey(env.STRIPE_API_KEY),
+        body: { metadata: projected.payload },
+      }
+    }
+    case "PlaidVendor": {
+      const origin = parseAllowedEgressOrigin(env.PLAID_API_URL)
+      if (origin === undefined) return undefined
+      return {
+        kind: "PlaidVendor",
+        url: new URL(safeTargetPath(targetPath, "/v1/rolling-average"), origin),
+        apiKey: parsePlaidKey(env.PLAID_API_KEY),
+        body: projected.payload,
+      }
+    }
+    case "InstacartVendor": {
+      const origin = parseAllowedEgressOrigin(env.GROCERY_API_URL)
+      if (origin === undefined) return undefined
+      return {
+        kind: "InstacartVendor",
+        url: new URL(safeTargetPath(targetPath, "/v1/orders"), origin),
+        apiKey: parseGroceryKey(env.GROCERY_API_KEY),
+        body: projected.payload,
+      }
+    }
+    case "UberGuestVendor": {
+      const origin = parseAllowedEgressOrigin(env.UBER_HEALTH_API_URL)
+      if (origin === undefined) return undefined
+      return {
+        kind: "UberGuestVendor",
+        url: new URL(safeTargetPath(targetPath, "/v1/trips"), origin),
+        apiKey: parseUberHealthKey(env.UBER_HEALTH_API_KEY),
+        body: projected.payload,
+      }
+    }
+    case "GooglePlacesVendor": {
+      const origin = parseAllowedEgressOrigin(env.GOOGLE_PLACES_API_URL)
+      if (origin === undefined) return undefined
+      return {
+        kind: "GooglePlacesVendor",
+        url: new URL(safeTargetPath(targetPath, "/v1/places:searchText"), origin),
+        apiKey: parseGooglePlacesKey(env.GOOGLE_PLACES_API_KEY),
+        body: { textQuery: projected.payload.placeCategoryQuery },
+      }
+    }
     case "ApnsFcmVendor":
       return undefined
+  }
+}
+
+async function postResolvedZoneTwo(resolved: SealedZoneTwoTarget): Promise<{ readonly ok: boolean; readonly status: number }> {
+  switch (resolved.kind) {
+    case "StripeVendor":
+      return postEgressJson(
+        resolved.url,
+        {
+          "content-type": "application/json",
+          ...(resolved.apiKey === undefined ? {} : { authorization: `Bearer ${declassifyToStripeBearerHeader(resolved.apiKey)}` }),
+        },
+        resolved.body,
+        8_000,
+      )
+    case "PlaidVendor":
+      return postEgressJson(
+        resolved.url,
+        {
+          "content-type": "application/json",
+          ...(resolved.apiKey === undefined ? {} : { authorization: `Bearer ${declassifyToPlaidBearerHeader(resolved.apiKey)}` }),
+        },
+        resolved.body,
+        8_000,
+      )
+    case "InstacartVendor":
+      return postEgressJson(
+        resolved.url,
+        {
+          "content-type": "application/json",
+          ...(resolved.apiKey === undefined ? {} : { authorization: `Bearer ${declassifyToGroceryBearerHeader(resolved.apiKey)}` }),
+        },
+        resolved.body,
+        8_000,
+      )
+    case "UberGuestVendor":
+      return postEgressJson(
+        resolved.url,
+        {
+          "content-type": "application/json",
+          ...(resolved.apiKey === undefined ? {} : { authorization: `Bearer ${declassifyToUberHealthBearerHeader(resolved.apiKey)}` }),
+        },
+        resolved.body,
+        8_000,
+      )
+    case "GooglePlacesVendor":
+      return postEgressJson(
+        resolved.url,
+        {
+          "content-type": "application/json",
+          "X-Goog-FieldMask": GOOGLE_PLACES_FIELD_MASK,
+          ...(resolved.apiKey === undefined ? {} : { "X-Goog-Api-Key": declassifyToGooglePlacesHeader(resolved.apiKey) }),
+        },
+        resolved.body,
+        8_000,
+      )
   }
 }
 
@@ -77,7 +201,6 @@ export async function dispatchZoneTwoProjectedPayload(input: {
   readonly targetPath?: string
   readonly pushToken?: string
   readonly pushPlatform?: PushPlatform
-  readonly fetchImpl?: typeof fetch
 }): Promise<ZoneTwoHttpOutcome> {
   if (input.projected.vendor === "ApnsFcmVendor") {
     const platform: PushPlatform = input.pushPlatform ?? (input.env.APNS_ORIGIN ? "apns" : "fcm")
@@ -88,7 +211,6 @@ export async function dispatchZoneTwoProjectedPayload(input: {
       token,
       eventId: input.projected.payload.eventId,
       category: input.projected.payload.category,
-      ...(input.fetchImpl === undefined ? {} : { fetchImpl: input.fetchImpl }),
     })
     return {
       configured: outcome.configured,
@@ -109,7 +231,7 @@ export async function dispatchZoneTwoProjectedPayload(input: {
     }
   }
   try {
-    const res = await postEgressJson(resolved.url, resolved.headers, resolved.body, 8_000, input.fetchImpl)
+    const res = await postResolvedZoneTwo(resolved)
     return {
       configured: true,
       ok: res.ok,

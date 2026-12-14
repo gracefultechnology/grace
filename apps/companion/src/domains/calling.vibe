@@ -1,5 +1,6 @@
 // spec/companion/index.md, "Story: Be in a call with Margaret from my phone"; spec/shared/calling.md, "Story: Answer a call"; spec/shared/calling.md, "Story: Help on the screen during a call"; spec/shared/calling.md, "Story: Stop sharing at once and keep talking"
 import {
+  graceCallCapabilities,
   graceCallEnd,
   graceCallOpenViewer,
   graceCallSetCamera,
@@ -57,6 +58,7 @@ import { ActionRefused, actorFor, ensureAllowed, type CompanionSession } from ".
 import type { ReactiveStore } from "./reactiveStore.ts"
 import type { CompanionNativeBridge } from "../nativePlugins.ts"
 import { invokeNativeCall } from "../kinds/nativeBridge.vibe"
+import type { EnclaveAck } from "../enclaveAck.ts"
 import type { EnclaveClient } from "../enclaveClient.vibe"
 
 export service CallMediaStore {
@@ -95,9 +97,9 @@ function sameGrant(a: LiveKitConnection | null, b: LiveKitConnection): boolean {
   return a !== null && a.url === b.url && a.roomName === b.roomName && a.token === b.token
 }
 
-effect function mirrorRemoteCalling(calling: CallingMachine.Shape, remote: unknown) {
-  const server = callServerAckSender({ verifiedByEnclave: true })
-  const tablet = tabletRelayAckSender({ verifiedByEnclave: true })
+effect function mirrorRemoteCalling(calling: CallingMachine.Shape, remote: unknown, enclaveAck: EnclaveAck) {
+  const server = callServerAckSender(enclaveAck)
+  const tablet = tabletRelayAckSender(enclaveAck)
   if (!isRecord(remote) || server === undefined || tablet === undefined) return
   const remotePhase = textOf(remote.phase)
   if (remotePhase === "Ringing" && textOf(remote.caller) === seniorId) {
@@ -182,7 +184,7 @@ effect function pollCallingOnce(
     const lk = snap.livekit
     try sync(() => callMediaStore.update((prev) => (sameGrant(prev.livekit, lk) ? prev : { ...prev, livekit: lk })))
   }
-  try mirrorRemoteCalling(calling, snap.state)
+  try mirrorRemoteCalling(calling, snap.state, snap.enclaveAck)
 }
 
 export effect function pollCallingWhileActive(
@@ -276,7 +278,7 @@ export function makeCallingActions(
         const lk = synced.livekit
         try sync(() => callMediaStore.update((prev) => ({ ...prev, livekit: lk })))
       }
-      const server = callServerAckSender({ verifiedByEnclave: true })
+      const server = callServerAckSender(synced.enclaveAck)
       if (server !== undefined) {
         if (canSfuJoined(try calling.get(), "senior", server)) {
           try calling.send({ type: "sfuJoined", who: "senior" }, server)
@@ -389,6 +391,8 @@ export function makeCallingActions(
       }
       const afterBio = try calling.get()
       try ensureAllowed(canTakeControl(afterBio, me, device), "Control couldn't be taken right now.")
+      const capabilities = try invokeNativeCall(graceCallCapabilities, () => bridge.call.getCapabilities())
+      try ensureAllowed(capabilities.viewerOnly && capabilities.dataChannelClient, "Screen help isn't supported on this device.")
       try invokeNativeCall(graceCallOpenViewer, () => bridge.call.openViewerSession({ mode: "ActiveTakeover" }))
       try enclave.syncCalling({ event: { type: "takeControl", who: me } })
       try calling.send({ type: "takeControl", who: me }, device)

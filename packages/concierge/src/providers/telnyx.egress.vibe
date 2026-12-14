@@ -9,9 +9,8 @@ module node {
     apiKey: SecretTelnyxApiKey,
     payload: Readonly<Record<string, unknown>>,
     timeoutMs: number,
-    fetchImpl?: typeof fetch,
   ): Promise<unknown> {
-    const response = await (fetchImpl ?? globalThis.fetch)(buildProviderUrl(apiUrl, endpointPath), {
+    const response = await globalThis.fetch(buildProviderUrl(apiUrl, endpointPath), {
       method: "POST",
       headers: {
         authorization: `Bearer ${declassifyToTelnyxHeader(apiKey)}`,
@@ -30,9 +29,8 @@ module node {
     apiKey: SecretTelnyxApiKey,
     payload: Readonly<Record<string, unknown>>,
     timeoutMs: number,
-    fetchImpl?: typeof fetch,
   ): Promise<string> {
-    return parseTelnyxDialRef(await postTelnyx(apiUrl, "/v2/calls", apiKey, payload, timeoutMs, fetchImpl))
+    return parseTelnyxDialRef(await postTelnyx(apiUrl, "/v2/calls", apiKey, payload, timeoutMs))
   }
 
   /** @throws {never} */
@@ -42,9 +40,8 @@ module node {
     endpointPath: string,
     payload: Readonly<Record<string, unknown>>,
     timeoutMs: number,
-    fetchImpl?: typeof fetch,
   ): Promise<unknown> {
-    return postTelnyx(apiUrl, endpointPath, apiKey, payload, timeoutMs, fetchImpl)
+    return postTelnyx(apiUrl, endpointPath, apiKey, payload, timeoutMs)
   }
 }
 
