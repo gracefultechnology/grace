@@ -187,6 +187,7 @@ export const homeServicesFromMachine = Layer.effect(
       effect glance() {
         return servicesGlance(try homeMachine.get())
       },
+      // spec/concierge/homeServices.md, "Story: Susan sets up Services"
       effect setUpServices(homeAddress: string, by: Sender<HomeActor>) {
         const next = try send(
           { type: "setUpServices", homeAddress: Schema.decodeUnknownSync(Schemas.SecretHomeAddress)(homeAddress) },

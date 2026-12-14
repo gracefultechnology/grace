@@ -15,7 +15,7 @@ import { findUncheckedAuthorizationCheckbox, formatAmbiguousTargetReason, format
 import { sameSiteOrigin } from "../src/origin.ts"
 import { isBlockedLoopbackNavigation, opensWebsite, resolveOpeningActions } from "../src/openOffer.ts"
 import { routineWalkthroughGuideDetail } from "../src/actions.vibe"
-import { browserPointTargets, formatEarlierWalkthroughDetails, hasPrivateMessageContent } from "../src/context.vibe"
+import { browserPointTargets, formatEarlierWalkthroughDetails, hasPrivateMessageContent, walkthroughStatusLines } from "../src/context.vibe"
 import { withhold } from "../src/private.ts"
 import { apiOrigin, resolveApiOrigin } from "../src/graceAccount.vibe"
 import { activeAccountPlugin, activePrivateView, desktopHost, webView, type GraceDesktopHost } from "../src/surfacePlugin.ts"
@@ -206,8 +206,16 @@ it.live("Get help on the website I chose: walkthrough enforces consequence tiers
       terms: { tag: "WalkthroughTerms", walkthrough: commitTerms },
       evidence: "https://payments.portal.example/checkout",
     }) : false
+    const beforeYes = try desk.get()
     const approved = try guide.approveCommitment()
     const afterYes = try desk.get()
+    // spec/app/commitment.md, "Story: Hear the website's review and tap its button myself"
+    try Effect.try(() => {
+      assert.match(walkthroughStatusLines(beforeYes).join(" "), /wait for Yes, that's right or Cancel/u)
+      assert.match(walkthroughStatusLines(afterYes).join(" "), /wait for their own tap/u)
+      const expired = { ...afterYes, commitment: { ...afterYes.commitment, fresh: false } }
+      assert.match(walkthroughStatusLines(expired).join(" "), /Do not request approval/u)
+    })
     const trace = try guide.trajectory()
     try Effect.try(() => assert.deepStrictEqual({
       sameSubdomain: sameSiteOrigin("https://payments.portal.example/checkout", "https://secure.portal.example"),
@@ -247,6 +255,46 @@ it.live("Get help on the website I chose: walkthrough enforces consequence tiers
       stageAfterYes: "Guarded",
       dispatchedAfterYes: false,
       traceCount: 6,
+    }))
+  }
+
+  // spec/app/execution.md, "Each step has a consequence class, and Grace takes only the steps that are hers"
+  const previews = ["See prices", "Browse Taskers & prices", "Review ride", "Review task"]
+  const commitments = ["Request ride", "Hire tasker", "Cancel ride", "See prices and pay $18", "Confirm review task", "Review ride details"]
+  const quoteUrl = Url.make("https://services.example/quotes")
+  const quotePage = stubNativePage(
+    () => decodeMainObservation("doc-quotes", "quotes", 1, {
+      url: quoteUrl, title: "Service quotes", blockers: [],
+      elements: [
+        ...[...previews, ...commitments].map((label, index) => ({
+          id: `e-quote-${index}`, targetSelector: `#quote-${index}`, tag: "button", type: "submit",
+          submits: true, label, href: null, inViewport: true, consequence: "commit",
+        })),
+        { id: "e-navigate", tag: "button", type: "button", label: "Review task", href: null, inViewport: true, consequence: "navigate" },
+      ],
+    }),
+    (_id, _doc, command) => effect {
+      executed.push(command)
+      return { documentId: "doc-quotes", frameScope: "main", result: { dispatched: true, completed: true, requiresReadback: true, domRevision: 2 } }
+    },
+    () => ({ url: quoteUrl, text: "Service quotes", heading: "Service quotes" }),
+  )
+  provide walkthroughLayer(quotePage) {
+    const { desk, guide } = try openWalkthroughTab(quoteUrl, true, true)
+    try guide.begin({ kind: "WebWalkthrough", goal: "Compare prices", owner: "owner-1", account: "acct-1" })
+    const summary = try guide.currentSummary()
+    const before = executed.length
+    const request = try guide.step({ operation: "click", target: "Request ride" })
+    const preview = try guide.step({ operation: "click", target: "See prices" })
+    const after = try desk.get()
+    try Effect.try(() => assert.deepStrictEqual({
+      personal: summary?.controls.filter(item => item.consequence === "PersonOnly").map(item => item.label),
+      guarded: summary?.controls.filter(item => item.consequence === "Commit").map(item => item.label),
+      navigation: summary?.targets.find(item => item.id === "e-navigate")?.consequence,
+      request: request.kind, preview: preview.kind, dispatched: executed.length - before, stage: after.commitment.stage,
+    }, {
+      personal: previews, guarded: commitments, navigation: "Routine",
+      request: "NeedsCommitApproval", preview: "NeedsPerson", dispatched: 0, stage: "Empty",
     }))
   }
 })

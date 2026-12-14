@@ -1,0 +1,154 @@
+// spec/app/calendar.md, "Story: Be reminded at the time and say I did it"; spec/app/calendar.md, "Story: See a reminder and choose what to do"; spec/app/calendars.md, "The selected day sums up its reminders in one row, and Grace sees them on a line of their own"
+import type * as KeyValueStore from "effect/persistence/KeyValueStore"
+import { dayOf } from "../calendarWindow.vibe"
+import type { EnclaveSyncClient } from "../enclaveClient.vibe"
+import { answerReminder, clearedAnswer, reminderClock, reminderDate, reminderDay, reminderMinutes, reminderOn, type NewReminderInput, type TabletReminder } from "./reminders.ts"
+import type { RunCareEffect } from "./model.vibe"
+
+const localKey = "calendar/tablet-reminders"
+const dateKey = Schema.String.check(Schema.makeFilter((value) => reminderDay(value) !== undefined))
+const time = Schema.String.check(Schema.makeFilter((value) => reminderMinutes(value) !== undefined))
+const plans = Schema.fromJsonString(Schema.Array(Schema.Struct({
+  id: Schema.NonEmptyString, planId: Schema.NonEmptyString, title: Schema.NonEmptyString, timeLabel: time,
+  startDate: dateKey, outcomeDate: Schema.optionalKey(dateKey), notes: Schema.optionalKey(Schema.String),
+  recurrence: Schema.Literals(["Once", "Daily", "OnDays"]), days: Schema.Array(Schema.Int), tellFamily: Schema.Boolean,
+  outcome: Schema.Literals(["Upcoming", "Done", "Skipped", "Snoozed", "Reminded", "Missed"]),
+  snoozes: Schema.Int, snoozedUntilLabel: Schema.String, doneAtLabel: Schema.String, markedByCaregiver: Schema.Boolean,
+  snoozedUntilIso: Schema.optionalKey(Schema.String), asked: Schema.optionalKey(Schema.Int), quiet: Schema.optionalKey(Schema.Boolean),
+  history: Schema.optionalKey(Schema.Record(Schema.String, Schema.Literals(["Done", "Skipped", "Missed"]))),
+})))
+
+export const sharedReminders = (enclave: EnclaveSyncClient) => enclave.configured && (!enclave.accountBound || enclave.currentAccountId() !== "")
+
+export effect function localPlans(store: KeyValueStore.KeyValueStore | undefined): (readonly TabletReminder[])!! {
+  if (!store) return []
+  const raw = store.get(localKey) catch () => undefined
+  return Option.getOrElse(Schema.decodeUnknownOption(plans)(raw), () => [])
+}
+
+export function serializedReminder(r: TabletReminder) {
+  return {
+    id: r.id, title: r.title, timeIso: r.timeLabel, startDate: r.startDate, history: r.history, kind: r.kind, photoRef: r.photoRef,
+    recurrence: r.recurrence, days: r.days.map(String), tellFamily: r.tellFamily, notes: r.notes,
+    ...(r.outcomeDate ? { outcomeDate: r.outcomeDate, done: r.outcome === "Done", outcome: r.outcome,
+      snoozes: r.snoozes, snoozedUntilIso: r.snoozedUntilIso } : {}),
+  }
+}
+
+error InvalidReminder {}
+
+function checked(input: NewReminderInput, first: string) {
+  const title = input.title.trim()
+  const timeLabel = input.timeLabel.trim()
+  const startDate = input.startDate ?? first
+  const days = input.recurrence === "OnDays" ? [...new Set(input.days)].sort((a, b) => a - b) : []
+  if (!title || reminderMinutes(timeLabel) === undefined || reminderDay(startDate) === undefined ||
+    (input.recurrence === "OnDays" && (!days.length || days.some((n) => !Number.isInteger(n) || n < 0 || n > 6)))) return undefined
+  return { title, timeLabel, startDate, days, recurrence: input.recurrence, tellFamily: input.tellFamily, notes: input.notes?.trim() ?? "" }
+}
+
+export function reminderPlans(
+  reminders: Ref.Ref<readonly TabletReminder[]>, due: Ref.Ref<string | null>, revision: Ref.Ref<number | undefined>,
+  draft: Ref.Ref<TabletReminder | null>, household: Ref.Ref<string>, storage: KeyValueStore.KeyValueStore | undefined, enclave: EnclaveSyncClient, seeded: boolean, run: RunCareEffect,
+) {
+  const epoch = enclave.currentEpoch()
+  effect function commit(next: readonly TabletReminder[], body?: Record<string, unknown>) {
+    if (epoch !== enclave.currentEpoch()) throw new InvalidReminder()
+    const now = try Clock.currentTimeMillis
+    const result = seeded ? { reminders: next, due: (try Ref.get(due)) } : try sync(() => reminderClock(next, now))
+    if (sharedReminders(enclave)) {
+      if (body !== undefined) {
+        const expectedRevision = try Ref.get(revision)
+        const householdId = try Ref.get(household)
+        if (!seeded && enclave.accountBound && (!householdId || expectedRevision === undefined)) throw new InvalidReminder()
+        const reply = try enclave.postReminders({ ...body, expectedRevision })
+        if (!reply || epoch !== enclave.currentEpoch() || typeof reply.revision !== "number" ||
+          (!seeded && householdId && String(reply.householdId) !== householdId) ||
+          (expectedRevision !== undefined && reply.revision <= expectedRevision)) throw new InvalidReminder()
+        try Ref.set(revision, reply.revision)
+      }
+    } else if (storage && !seeded) {
+      try storage.set(localKey, JSON.stringify(result.reminders))
+    }
+    try Ref.set(reminders, result.reminders)
+    const active = result.reminders.find((item) => item.id === result.due && item.outcome === "Reminded" && !item.quiet)
+    try Ref.set(due, active?.id ?? null)
+  }
+
+  const answer = (id: string, action: "complete" | "skip" | "snooze", message: string) => run(effect () => {
+    const list = try Ref.get(reminders)
+    const current = list.find((r) => r.id === id)
+    const now = try Clock.currentTimeMillis
+    const today = dayOf(now)
+    if (!current || (!seeded && !(try sync(() => reminderOn(current, today, today))) && current.outcome !== "Reminded")) throw new InvalidReminder()
+    const next = try sync(() => answerReminder(current, now, action))
+    if (!next) throw new InvalidReminder()
+    try commit(list.map((r) => r === current ? next : r), { action, id, outcomeDate: next.outcomeDate, snoozedUntilIso: next.snoozedUntilIso })
+  }, message)
+
+  effect function prepare(input: NewReminderInput, proposedId?: string) {
+    const now = try Clock.currentTimeMillis
+    const fields = try sync(() => checked(input, reminderDate(dayOf(now))))
+    if (!fields) throw new InvalidReminder()
+    const id = proposedId ?? `rem-${now.toString(36)}-${(try Random.nextInt).toString(36)}`
+    return { ...fields, ...clearedAnswer, id, planId: `plan-${id}` }
+  }
+
+  effect function add(added: TabletReminder) {
+    const list = try Ref.get(reminders)
+    if (list.some((r) => r.id === added.id)) throw new InvalidReminder()
+    try commit([...list, added], { action: "upsert", reminder: serializedReminder(added) })
+  }
+
+  return {
+    // spec/app/calendars.md, "A reminder Grace is asking about shows in Today as not added yet, and counts for nothing until it is saved"
+    proposeTabletReminder: (input: NewReminderInput) => run(effect () => {
+      if ((try Ref.get(draft)) !== null) throw new InvalidReminder()
+      try Ref.set(draft, try prepare(input))
+    }, "Couldn’t prepare that reminder"),
+    answerTabletReminder: (id: string, input: NewReminderInput | null) => run(effect () => {
+      if ((try Ref.get(draft))?.id !== id) throw new InvalidReminder()
+      if (input) try add(try prepare(input, id))
+      try Ref.set(draft, null)
+    }, "Couldn’t update that reminder"),
+    addTabletReminder: (input: NewReminderInput) => run(effect () => {
+      try add(try prepare(input))
+    }, "Couldn’t add that reminder"),
+    editTabletReminder: (id: string, input: NewReminderInput) => run(effect () => {
+      const list = try Ref.get(reminders)
+      const current = list.find((r) => r.id === id)
+      if (!current) throw new InvalidReminder()
+      const now = try Clock.currentTimeMillis
+      const fields = try sync(() => checked(input, current.startDate ?? reminderDate(dayOf(now))))
+      if (!fields) throw new InvalidReminder()
+      const changed = fields.recurrence !== current.recurrence || fields.startDate !== current.startDate ||
+        (try sync(() => reminderMinutes(fields.timeLabel) !== reminderMinutes(current.timeLabel))) || fields.days.join() !== current.days.join()
+      const next = { ...current, ...fields, ...(changed ? clearedAnswer : {}) }
+      try commit(list.map((r) => r === current ? next : r), { action: "upsert", reminder: serializedReminder(next) })
+    }, "Couldn’t update that reminder"),
+    markReminderDone: (id: string) => answer(id, "complete", "Couldn’t mark that reminder done"),
+    skipReminderToday: (id: string) => answer(id, "skip", "Couldn’t skip that reminder"),
+    snoozeReminderLater: (id: string) => answer(id, "snooze", "Couldn’t snooze that reminder"),
+    deleteTabletReminder: (id: string) => run(effect () => {
+      const list = try Ref.get(reminders)
+      if (!list.some((r) => r.id === id)) throw new InvalidReminder()
+      try commit(list.filter((r) => r.id !== id), { action: "remove", id })
+    }, "Couldn’t delete that reminder"),
+    restoreTabletReminder: (reminder: TabletReminder) => run(effect () => {
+      const list = try Ref.get(reminders)
+      if (list.some((r) => r.id === reminder.id)) return
+      try commit([...list, reminder], { action: "upsert", reminder: serializedReminder(reminder) })
+    }, "Couldn’t restore that reminder"),
+    triggerReminderDue: (id: string) => run(effect () => {
+      const list = try Ref.get(reminders)
+      const item = list.find((r) => r.id === id)
+      if (!item || item.outcome !== "Reminded") return
+      try Ref.set(due, id)
+    }),
+    dismissDueReminderSheet: () => run(effect () => {
+      const id = try Ref.get(due)
+      const list = try Ref.get(reminders)
+      if (id !== null) try commit(list.map((r) => r.id === id ? { ...r, quiet: true } : r))
+    }),
+  }
+}

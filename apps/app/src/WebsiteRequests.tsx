@@ -94,6 +94,7 @@ function Question({ request, said, waiting, answer }: { request: WebsiteRequest;
           labels={{ title: () => `Save ${ask.fileName}?`, save: "Save", decline: "Don't save" }}
         />
       );
+    // spec/app/websiteRequests.md, "Story: Choose a file to send to a website"
     case "FileChoice":
       return (
         <WebsiteFileRequestDialog
@@ -130,6 +131,7 @@ function Question({ request, said, waiting, answer }: { request: WebsiteRequest;
         />
       );
     }
+    // spec/app/websiteRequests.md, "Story: Sign in with Google or Facebook on a website"
     case "BlockedSignIn":
       return (
         <RefusedSignInDialog

@@ -8,6 +8,14 @@ Object.assign(G.AXP, {
 
 const SAVED = [
   { id: 'chase', site: 'Chase', address: 'chase.com', user: 'margaret.h', secret: 'Tulips&Tea44' },
+  { id: 'youtube', site: 'YouTube', address: 'youtube.com', user: 'margaret@example.test', secret: 'demo' },
+  { id: 'spotify', site: 'Spotify', address: 'open.spotify.com', user: 'margaret@example.test', secret: 'demo' },
+  { id: 'instacart', site: 'Instacart', address: 'instacart.com', user: 'margaret@example.test', secret: 'demo' },
+  { id: 'uber', site: 'Uber', address: 'm.uber.com', user: 'margaret@example.test', secret: 'demo' },
+  { id: 'taskrabbit', site: 'TaskRabbit', address: 'taskrabbit.com', user: 'margaret@example.test', secret: 'demo' },
+  { id: 'facebook', site: 'Facebook', address: 'facebook.com', user: 'margaret@example.test', secret: 'demo' },
+  { id: 'instagram', site: 'Instagram', address: 'instagram.com', user: 'margaret@example.test', secret: 'demo' },
+  { id: 'wikipedia', site: 'Wikipedia', address: 'en.wikipedia.org', user: 'margaret@example.test', secret: 'demo' },
   { id: 'medicare', site: 'Medicare', address: 'medicare.gov', user: 'mhill41', secret: 'Garden-Gate-1952' },
   { id: 'pharmacy', site: 'Main St Pharmacy', address: 'mainstpharmacy.com', user: 'margaret.h@gmail.com', secret: 'Whiskers2019' },
   { id: 'clinic', site: 'Main St Clinic', address: 'mainstclinic.org', user: 'mhill', secret: 'Lily-Recital-7' },
@@ -26,6 +34,7 @@ const CLOSED_ANSWERS = {
 };
 const SITE_COLORS = ['--gx-avatar-2', '--gx-avatar-1', '--gx-avatar-3', '--gx-avatar-6', '--gx-avatar-5', '--gx-avatar-4'];
 
+const paymentCards = [{ last: '4242', expires: '09/30' }];
 const vault = { phase: 'ready', problem: null, items: SAVED.map((item) => ({ ...item })), page: { kind: 'list' }, confirmDelete: null, fill: true, backedUp: true, active: false, nextId: 1 };
 let openTimer = null;
 
@@ -140,12 +149,57 @@ function vaultMessage() {
   return `<div class="gx-pw">${LAYER.ui.empty({ icon: 'lock', tone: words.tone, title: words.title, line: words.text, action: `<button class="a-btn prom" data-ax="${words.key}" data-t="${words.target}">${words.icon ? axi(words.icon, 24, 2.2) : ''}${esc(words.button)}</button>` })}</div>`;
 }
 
+const paymentEntry = `<button class="a-btn" data-ax="gx-pw-page:cards" data-story='spec/app/index.md, "Story: Manage my saved passwords privately"' data-quint="mayManagePaymentCards">Payment cards</button>`;
+
+function cardPage() {
+  const { selected, deleting } = vault.page;
+  const card = paymentCards[selected];
+  const rows = paymentCards.map(({ last }, i) =>
+    `<button class="a-btn" data-ax="gx-pw-card:${i}">Card ending in ${last}</button>`
+  ).join('');
+  return `<div class="gx-pw gx-pw-list">
+    <p class="a-s">Only on this tablet. Enter card details on the website yourself.</p>
+    ${rows}
+    ${!card ? '' : deleting
+      ? `<p class="a-b">Delete card ending in ${card.last}?</p><button class="a-btn warn" data-ax="gx-pw-card-delete">Delete card</button><button class="a-btn" data-ax="gx-pw-page:cards">Keep card</button>`
+      : `<p class="a-b">Demo card ending in ${card.last}, expires ${card.expires}</p><button class="a-btn" data-ax="gx-pw-card-change">Change expiration</button><button class="a-btn warn" data-ax="gx-pw-card-confirm">Delete</button>`}
+    <button class="a-btn prom" data-ax="gx-pw-card-add">Add a demo card</button>
+  </div>`;
+}
+
+LAYER.act('pw-card', (id) => {
+  vault.page = { kind: 'cards', selected: Number(id) };
+  X._key = null;
+});
+LAYER.act('pw-card-add', () => {
+  const last = String(5000 + vault.nextId++).slice(-4);
+  paymentCards.push({ last, expires: '12/32' });
+  vault.page = { kind: 'cards', selected: paymentCards.length - 1 };
+  X._key = null;
+});
+LAYER.act('pw-card-change', () => {
+  const card = paymentCards[vault.page.selected];
+  if (!card || vault.page.kind !== 'cards') return false;
+  card.expires = card.expires === '12/34' ? '12/36' : '12/34';
+  X._key = null;
+});
+LAYER.act('pw-card-confirm', () => {
+  vault.page.deleting = true;
+  X._key = null;
+});
+LAYER.act('pw-card-delete', () => {
+  if (vault.page.kind !== 'cards' || !vault.page.deleting || !paymentCards[vault.page.selected]) return false;
+  paymentCards.splice(vault.page.selected, 1);
+  vault.page = { kind: 'cards' };
+  X._key = null;
+});
+
 function listPage() {
   if (!vault.items.length) {
-    return `<div class="gx-pw">${LAYER.ui.empty({ icon: 'lock', title: 'No passwords yet', line: 'Grace can save them when you sign in.', action: `<button class="a-btn prom" data-ax="gx-pw-add" data-t="pw-add">${axi('plus', 22, 2.4)}Add a password</button>` })}</div>`;
+    return `<div class="gx-pw">${paymentEntry}${LAYER.ui.empty({ icon: 'lock', title: 'No passwords yet', line: 'Grace can save them when you sign in.', action: `<button class="a-btn prom" data-ax="gx-pw-add" data-t="pw-add">${axi('plus', 22, 2.4)}Add a password</button>` })}</div>`;
   }
   const rows = vault.items.map((item) => `<div class="a-row" role="button" tabindex="0" data-ax="gx-pw-open:${item.id}" data-t="pw-${item.id}">${siteAvatar(item, 56)}<div style="min-width:0"><div class="a-ttl">${esc(item.site)}</div><div class="a-sub">${esc(item.user)}</div></div><span class="chev">${axi('chevR', 28, 2.2)}</span></div>`).join('');
-  return `<div class="gx-pw"><div class="gx-pw-list">${rows}</div>${footRows()}</div>`;
+  return `<div class="gx-pw"><div class="gx-pw-list">${paymentEntry}${rows}</div>${footRows()}</div>`;
 }
 
 function footRows() {
@@ -208,6 +262,7 @@ LAYER.view('passwords', {
     if (page.kind === 'detail') return { title: itemById(page.id).site, back: ['Passwords', 'gx-pw-back'] };
     if (page.kind === 'add') return { title: 'Add a password', back: ['Passwords', 'gx-pw-back'], actions: [{ t: 'Save', k: 'gx-pw-save', prom: true, dis: !formReady() }] };
     if (page.kind === 'change') return { title: `Change ${itemById(page.id).site} password`, back: [itemById(page.id).site, 'gx-pw-back:detail'], actions: [{ t: 'Save', k: 'gx-pw-save', prom: true, dis: !formReady() }] };
+    if (page.kind === 'cards') return { title: 'Payment cards', back: ['Passwords', 'gx-pw-back'] };
     if (page.kind === 'autofill') return { title: 'Let Grace fill passwords', back: ['Passwords', 'gx-pw-back'] };
     if (page.kind === 'backup') return { title: backupTitle(), back: ['Passwords', 'gx-pw-back'] };
     return vault.items.length ? { ...from, actions: [{ t: 'Add a password', ic: 'plus', prom: 1, k: 'gx-pw-add' }] } : from;
@@ -223,6 +278,7 @@ LAYER.view('passwords', {
     const page = vault.page;
     if (page.kind === 'detail') return detailPage(itemById(page.id), page.shown);
     if (page.kind === 'add' || page.kind === 'change') return formPage();
+    if (page.kind === 'cards') return cardPage();
     if (page.kind === 'autofill') return autofillPage();
     if (page.kind === 'backup') return backupPage();
     return listPage();
@@ -504,6 +560,12 @@ LAYER.provide('passwords', {
   hasAny: () => vault.items.length > 0,
   siteIn: (text) => (vault.items.find((item) => text.includes(item.site.toLowerCase())) || {}).id || null,
   fillsChase: () => !!chaseFill(),
+  lookupByHost: (host) => {
+    if (!vault.fill || vault.phase !== 'ready' || vault.problem) return null;
+    const item = vault.items.find((entry) => entry.address === String(host).toLowerCase());
+    return item ? { user: item.user } : null;
+  },
+  autofillEnabled: () => vault.fill && vault.phase === 'ready' && !vault.problem,
   setProblem: (problem) => {
     vault.problem = VAULT_WORDS[problem] ? problem : null;
     vault.active = false;

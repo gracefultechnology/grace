@@ -333,12 +333,9 @@ event, which repeats on every matching day): editing a repeating event starts
 from its series' settings, mark included, and a series save marks or unmarks
 every member.
 
-Later on the Home banner reaches the row whether or not Calendar is open or
-that event is selected, and even while a Save of that event awaits its
-storage result: putting it off changes only the reminder, and that save then
-schedules the reminder afresh from what it commits. Like every change to a
-row, Later waits while a deletion question is open, a deletion is being
-stored or a failed deletion is still showing. How she gets to an
+Closing a notice leaves the calendar row alone. A separate calendar snooze
+changes only the reminder. That change waits while a deletion question is
+open, a deletion is being stored or a failed deletion is still showing. How she gets to an
 appointment is chosen in its open detail; the store links and unlinks its
 ride wherever she is. Her answer to a due reminder,
 I did it or the tap that confirms Not today, likewise reaches its row from the
@@ -471,19 +468,28 @@ pure def sometimesOwnedReminderMissed(v: CalendarView): bool = v.entries.some(c 
 
 ### An email account's calendar is asked to keep only what its company keeps
 
-Eliza Cloud's calendar route sends the company an appointment's title, place,
-notes, day and time, and refuses a repetition rule or a reminder with
-`400 invalid_request` (`spec/cloud/services/google/calendar.md`, "A create
-needs an Idempotency-Key, a change or deletion one exact If-Match revision,
-and none takes a recurrence rule"; a reminder is a field its create and
-change bodies do not take). So the tablet never claims a repetition the
-company does not hold: on an email account's calendar a new appointment, hers
-or one Grace proposes, does not repeat, and a saved one keeps the repetition
-its company sent, which is all the form's Repeats offers for it. Only the
-tablet's own calendar, the collection bound to the calendar `tablet`, makes,
-changes or stops a repetition. A reminder on any calendar is the tablet's
-own: the tablet reminds her, and the company keeps whatever reminders it
-had, and so is the important mark, which the company never receives.
+The direct account route sends the appointment’s title, place, notes, day
+and time. It refuses repetition rules, so new appointments added there by
+Margaret or Grace do not repeat. An existing appointment keeps its provider’s
+repetition. Only the tablet calendar makes, changes or stops a repetition
+in this form. The important mark always stays on the tablet.
+
+The direct route currently has no reminder override capability. Its alerts
+stay on the tablet, including after refreshing a provider event. The same
+policy holds for every non-Google account. Only a direct Google feed that
+explicitly advertises `supportsReminderOverrides: true` for the same account
+and calendar can opt into provider alert changes. A saved appointment needs
+its exact current version and a reviewed change to Remind me. Send only the
+chosen popup or an explicit empty override list for No. Unrelated edits
+leave the provider’s alerts alone. Refreshes read back explicit overrides
+on that capable feed, including removal. A missing capability, changed
+grant or unsupported route gives no authority to write an override.
+
+The signed-in Grace account uses a separate choice for a managed Google
+occurrence. The reviewed occurrence, grant and version identify the Grace
+alert, with 60 or 1440 minutes of lead time and 0 to remove it. The choice
+leaves Google’s own alerts untouched. General reminders stay in the
+tablet and Companion workflow.
 
 Eliza Cloud's feed sends a repeating appointment as its single occurrences,
 each with its own ID and revision and its event's ID (Google's
@@ -502,6 +508,15 @@ timezone, never by a fixed number of hours, so every occurrence keeps her local
 time across a daylight-saving change.
 
 ```quint
+type AlertRoute = TabletAlert | DirectGoogleAlert | OtherAccountAlert | ManagedGraceAlert
+pure def sendReminderOverride(route: AlertRoute, advertised: bool, changed: bool, version: str): bool =
+  route == DirectGoogleAlert and advertised and changed and version != ""
+pure def lawOnlyReviewedGoogleOverridesLeaveTheTablet(route: AlertRoute, advertised: bool, changed: bool, version: str): bool =
+  (sendReminderOverride(route, advertised, changed, version) implies
+    (route == DirectGoogleAlert and advertised and changed and version != "")) and
+  (sendReminderOverride(DirectGoogleAlert, true, true, version) iff version != "") and
+  not(sendReminderOverride(route, false, changed, version))
+pure val routeValues = Set(TabletAlert, DirectGoogleAlert, OtherAccountAlert, ManagedGraceAlert)
 pure val tabletCalendarId: str = "tablet"
 pure def keepsRepetition(v: CalendarView): bool = v.calendarId == tabletCalendarId
 pure def repetitionAllowed(v: CalendarView, c: C::Calendar, details: C::EntryDetails): bool =
@@ -979,27 +994,18 @@ pure def sometimesCalendarClosed(v: CalendarView): bool = not(v.opened) and v.ow
 ## Story: See a due reminder and open its event
 
 > As Margaret, I want an appointment's heads-up to tell me what is coming
-> wherever I am, See details to take me straight to that event without
-> putting the heads-up away, and Later to bring it back nearer the time.
+> wherever I am and See details to take me straight to that event. Once I
+> have closed or opened the notice I want it to stay out of my way.
 
 ### A shown reminder appears on Home or as a notice and See details opens its event
 
-On Home, a shown heads-up is `drawBanner`'s banner with the bell, the
-event's title, its day, time and place, See details and Later. Its second
-line names the ride when one is linked ("Tomorrow at 10 am · Ride at 9:20
-am"). The banner is hidden while Grace is expanded or the tablet sleeps. On
-any other screen it arrives as the notice "Reminder: " followed by the
-title, the day in lower case, "at" and the time, with no comma. See details
-opens Calendar on that exact occurrence's detail. It is refused while a form
-is being edited or a deletion is being stored, so it never discards an edit.
-It leaves the reminder shown (clearing only any `ChangedElsewhere` note on
-that occurrence, like `openOccurrence`); Later on the banner or notice puts
-it off as Calendar's Later says, an hour before the start, then fifteen
-minutes before, then for good. The detail has no Snooze or Dismiss. This
-departs from the prototype, whose See details also clears the banner (its
-`bandetail`): the story asks that opening the event not put its heads-up
-away, so the banner is back on Home until she answers it. The detail is the
-ordinary one, so Back returns to the calendar.
+An appointment has one notice with a bell, title, day, time, place and
+See details. A linked ride can supply the place line ("Tomorrow at 10 am ·
+Ride at 9:20 am"). See details opens the exact occurrence. It is refused
+while a form is being edited or a deletion is being stored, so it never
+discards an edit. Back returns to Calendar. Both See details and ✕ close
+this showing in [Notices](./notices.md). The underlying reminder state
+survives. The detail has no Snooze or Dismiss.
 
 ```quint
 pure def shownReminders(v: CalendarView): List[C::Calendar] = v.entries.select(c => c.reminder == C::ReminderShown)
@@ -1263,8 +1269,21 @@ pure val cancelAppointmentAction: AgentAction = { name: "cancelAppointment", mac
 
 ### Reminder native bridge calls use only GraceReminders and admitted calendar steps
 
+Android keeps one schedule for general reminders and saved appointments on
+this tablet. It receives only the owner's alarm times, whether each repeats
+weekly and whether it stays at a fixed instant when the time zone changes.
+An appointment uses its committed alert instant. A draft cannot replace it.
+Turning off its alert, changing the saved time or deleting it updates that
+schedule without cancelling other reminders. Google handles its own events
+separately. Android restores the schedule after a restart and checks the
+current owner before posting a private notification. Opening Grace shows the
+same due reminder or appointment notice as the foreground clock. A
+notification never marks a task done. Deleting or answering a reminder
+cancels its pending alert for that day.
+
 ```quint
 import nativeBridge as NB from "../kinds/nativeBridge"
+pure val graceRemindersSyncCall: NB::NativeCall = { plugin: "GraceReminders", method: "syncTabletReminders", does: "", as: "", platforms: Set(NB::Android), permissions: Set(NB::Push), machine: reflected }
 pure val graceRemindersEnableCall: NB::NativeCall = { plugin: "GraceReminders", method: "enableManagedReminders", does: "", as: "", platforms: Set(NB::Android), permissions: Set(NB::Push), machine: reflected }
 pure val graceRemindersDueCall: NB::NativeCall = { plugin: "GraceReminders", method: "managedDue", does: "", as: "", platforms: Set(NB::Android), permissions: Set(NB::Push), machine: reflected }
 pure val graceRemindersDismissCall: NB::NativeCall = { plugin: "GraceReminders", method: "dismissManagedDue", does: "", as: "", platforms: Set(NB::Android), permissions: Set(NB::Push), machine: reflected }

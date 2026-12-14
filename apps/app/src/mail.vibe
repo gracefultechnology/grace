@@ -11,6 +11,7 @@ import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe"
 import { Connector, sendableAttachment, sendableAttachments, type Contact, type MailConnection, type NeedsSignIn, type SendOutcome, type Unsendable } from "./connector.vibe"
 import { Library } from "./files.vibe"
 import { type Held, followAccounts, Instances, nudges } from "./instances.vibe"
+import { hostBaseDomain } from "./origin.ts"
 import { messageLinkParts } from "./messageLinks.vibe"
 import { webView } from "./surfacePlugin.ts"
 
@@ -396,17 +397,23 @@ effect function confirmSend(shelf: Instances.Shape, id: number, revision: number
 
 const billMessagePattern = /\b(?:bill|invoice|statement|amount\s+due|payment\s+due|balance\s+due|pay\s+(?:your\s+)?bill)\b/iu
 
-function detectBillInMessage(content: { readonly ref: string; readonly fromAddress: string; readonly subject: string; readonly body: string }, accountAddress: string) {
-  if (!content.ref || !billMessagePattern.test(`${content.subject}\n${content.body}`)) return undefined
-  const parts = messageLinkParts(content.body)
-  for (const part of parts) {
+// spec/app/email.md, "A bill handoff retains verified source identity and never starts a payment"
+export function detectBillInMessage(content: { readonly ref: string; readonly fromAddress: string; readonly subject: string; readonly body: string }, accountAddress: string) {
+  const sender = /^[^@\s<>]+@([a-z0-9.-]+\.[a-z]{2,})$/iu.exec(content.fromAddress.trim())?.[1]
+  if (!sender || !accountAddress.trim() || !content.ref || !billMessagePattern.test(`${content.subject}\n${content.body}`)) return undefined
+  const domain = hostBaseDomain(sender)
+  const origins = new Set<string>()
+  for (const part of messageLinkParts(content.body)) {
     if (typeof part === "string" || !part.href) continue
     const parsed = URL.parse(part.href)
-    if (parsed !== null && parsed.protocol === "https:" && !parsed.username && !parsed.password) {
-      return { billRef: content.ref, origin: parsed.origin, billAccount: accountAddress || content.fromAddress }
-    }
+    if (!parsed || parsed.protocol !== "https:" || parsed.port || parsed.username || parsed.password ||
+        hostBaseDomain(parsed.hostname) !== domain) continue
+    const lead = content.body.slice(Math.max(0, part.start - 80), part.start)
+    if (/\b(?:pay|payment|payments|billing|invoice|bill|statement)\b/iu.test(parsed.hostname + parsed.pathname) ||
+        /\b(?:pay|payment|bill|statement|invoice)(?:\s+(?:it|your|my|bill|online|at|here|now|visit|using|on|to)){0,5}[\s:-]*$/iu.test(lead)) origins.add(parsed.origin)
   }
-  return undefined
+  const [origin] = origins
+  return origins.size === 1 ? { billRef: content.ref, origin, billAccount: accountAddress } : undefined
 }
 
 effect function findShareTarget(

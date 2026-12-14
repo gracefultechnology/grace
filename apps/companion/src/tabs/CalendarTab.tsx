@@ -57,6 +57,8 @@ import {
   REMINDER_ROLES,
   WEEKDAY_NAMES,
   areaConnected,
+  formatDateIso,
+  reminderOnDay,
   formatMinuteOfDay,
   formatShortMinute,
   roleIn,
@@ -204,13 +206,6 @@ function gettingThereLabel(shown: GettingThereShown, pickupMin?: number): string
     case "RideBooked":
       return pickupMin !== undefined && pickupMin > 0 ? `Ride at ${formatShortMinute(pickupMin)}` : "Ride booked";
   }
-}
-
-function formatDateIso(date: Date): string {
-  const year = date.getFullYear();
-  const month = String(date.getMonth() + 1).padStart(2, "0");
-  const day = String(date.getDate()).padStart(2, "0");
-  return `${year}-${month}-${day}`;
 }
 
 function addDays(base: Date, delta: number): Date {
@@ -959,8 +954,16 @@ function ActiveCalendarEventCard({
 
 export function CalendarTab() {
   const session = useSession();
-  const calendar = useCalendarSelector(selectCalendarMain);
+  const currentCalendar = useCalendarSelector(selectCalendarMain);
   const calendarMeta = useCalendarMeta();
+  const remote = calendarMeta.remoteEvent;
+  const calendar = remote ? {
+    ...currentCalendar,
+    title: remote.title,
+    place: remote.place,
+    graceTells: remote.graceTells,
+    ...(remote.seenAtMin !== undefined ? { graceReceipt: "SheSawIt" as const, receiptAtMin: remote.seenAtMin } : {}),
+  } : currentCalendar;
   const rides = useRidesSelector(selectRides);
   const circle = useCareCircleSelector(selectCircle);
   const uiMeta = useUiMetaState();
@@ -1004,19 +1007,11 @@ export function CalendarTab() {
     );
   }
 
-  const reminderItems =
-    calendarMeta.reminders.length > 0
-      ? calendarMeta.reminders
-      : [
-          ...(calendar.phase === "ActiveEvent" && calendar.kind === "Reminder"
-            ? [{ id: "active-rem", title: calendar.title, time: calendarMeta.activeTime }]
-            : []),
-          ...calendarMeta.extraEvents.filter((item) => item.kind === "Reminder"),
-        ];
-
-  const appointmentItems = calendarMeta.extraEvents.filter((item) => item.kind !== "Reminder");
-  const activeAppointmentsCount =
-    (calendar.phase === "ActiveEvent" && calendar.kind !== "Reminder" ? 1 : 0) + appointmentItems.length;
+  const reminderItems = calendarMeta.reminders.filter((item) => reminderOnDay(item, selectedIso));
+  const appointmentItems = calendarMeta.extraEvents.filter((item) => !item.date || item.date === selectedIso);
+  const showActive = calendar.phase === "ActiveEvent" && calendar.kind !== "Reminder" && remote !== null &&
+    (!calendarMeta.activeDate || calendarMeta.activeDate === selectedIso);
+  const activeAppointmentsCount = (showActive ? 1 : 0) + appointmentItems.length;
   const hasReminderSummaryRow = reminderRowsForDay(reminderItems.length) === 1;
   const totalDayRows = dayRows(reminderItems.length, activeAppointmentsCount);
   const activeAuthor = authorProfile(circle, calendar.author, seniorLabel);
@@ -1073,7 +1068,7 @@ export function CalendarTab() {
           </div>
         ) : null}
 
-        {calendar.phase === "ActiveEvent" ? (
+        {showActive ? (
           <ActiveCalendarEventCard
             calendar={calendar}
             calendarMeta={calendarMeta}
@@ -1092,7 +1087,7 @@ export function CalendarTab() {
             }}
             onDeleteClick={handleDeleteClick}
           />
-        ) : appointmentItems.length === 0 && reminderItems.length === 0 && calendar.phase === "NoEvent" ? (
+        ) : appointmentItems.length === 0 && reminderItems.length === 0 ? (
           <Alert variant="info">No shared events yet.</Alert>
         ) : null}
 
@@ -1115,6 +1110,7 @@ export function CalendarTab() {
                   </span>
                   <span className="text-detail text-muted-foreground">
                     {[item.date, item.time, item.place].filter(Boolean).join(" · ")}
+                    {item.seenAtMin !== undefined && ` · ${receiptLabel("SheSawIt", item.seenAtMin, seniorLabel)}`}
                   </span>
                 </div>
                 {author !== undefined ? (
@@ -1175,7 +1171,7 @@ export function CalendarTab() {
         ) : null}
       </section>
 
-      <RemindersSection calendar={calendar} />
+      <RemindersSection selectedDate={selectedIso} />
 
       <CalendarDeleteConfirmDialog
         open={deleteDialogOpen}

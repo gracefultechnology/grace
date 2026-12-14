@@ -89,12 +89,41 @@ it("Generic reminders support due actions, adding with weekday picker, editing, 
   expect(page.getByRole("radiogroup", { name: "Kind of reminder" }).query()).toBeNull();
   await act(() => userEvent.type(page.getByLabelText("What"), "Afternoon stretch"));
   await act(() => userEvent.click(page.getByRole("radio", { name: "Some days" })));
-  await act(() => userEvent.click(page.getByRole("button", { name: "Save reminder" })));
+  const save = page.getByRole("button", { name: "Save reminder" });
+  await expect.element(save).toHaveAttribute("data-story", 'spec/app/calendar.md, "Story: Be reminded at the time and say I did it"');
+  await expect.element(save).toHaveAttribute("data-quint", "validReminder");
+  await act(() => userEvent.fill(page.getByLabelText("Time", { exact: true }), "25:00"));
+  await expect.element(save).toBeDisabled();
+  await act(() => userEvent.fill(page.getByLabelText("Time", { exact: true }), "3:15 pm"));
+  await act(() => userEvent.click(save));
   await expect.element(page.getByText("Afternoon stretch")).toBeVisible();
 
   const snap = await runtime.runPromise(Effect.flatMap(CarePlatform, (care) => care.snapshot()));
   const added = snap.reminders.find((r) => r.title === "Afternoon stretch");
   expect(added?.tellFamily).toBe(false);
+  expect(added?.days).toEqual([1, 3, 5]);
+  const tap = (name: string | RegExp) => act(() => userEvent.click(page.getByRole("button", { name, exact: true })));
+  await tap(/^Afternoon stretch/);
+  await tap("Edit");
+  await act(() => userEvent.fill(page.getByLabelText("What"), "Read on the porch"));
+  await act(() => userEvent.fill(page.getByLabelText("Notes"), "Bring the library book"));
+  await tap("Save changes");
+  await expect.element(page.getByText("Bring the library book")).toBeVisible();
+  const read = () => runtime.runPromise(Effect.flatMap(CarePlatform, (care) => care.snapshot()));
+  const edited = (await read()).reminders.find((r) => r.id === added?.id);
+  expect(edited).toMatchObject({ title: "Read on the porch", notes: "Bring the library book", timeLabel: "3:15 pm" });
+  await tap("Delete");
+  await tap("Keep reminder");
+  expect((await read()).reminders).toContainEqual(edited);
+  await tap("Delete");
+  await tap("Delete reminder");
+  await expect.element(page.getByText("Deleted Read on the porch")).toBeVisible();
+  expect((await read()).reminders).not.toContainEqual(edited);
+  await tap("Undo");
+  await expect.element(page.getByRole("button", { name: /^Read on the porch/ })).toBeVisible();
+  expect((await read()).reminders).toContainEqual(edited);
+  const requests = enclave.requests.filter((request) => request.path === "/api/product/enclave/reminders" && request.method === "POST");
+  expect(requests.map((request) => (JSON.parse(request.body) as { action: string }).action)).toEqual(["complete", "upsert", "upsert", "remove", "upsert"]);
 });
 
 // spec/app/music.md, "Story: Listen to the radio"; spec/app/videos.md, "Story: Watch what my family sent"

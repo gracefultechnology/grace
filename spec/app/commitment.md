@@ -172,6 +172,9 @@ pure def alwaysConfirmedOnlyAfterReadBack(p: Commitment): bool =
   p.confirmed implies p.stage == Guarded and p.live and p.fresh and p.readBack and p.result == Unknown and not(p.dispatched)
 pure def stepNothingButHerTapSubmits(before: Commitment, via: str, after: Commitment): bool =
   (not(before.dispatched) and after.dispatched) implies (via == "observeManualSubmit" or via == "reconcilePrior")
+pure def lawWalkthroughCommitNeedsHerTap(p: Commitment, observedRevision: int, hasCorrection: bool): bool =
+  (not(p.dispatched) and p.key.kind == T::WebWalkthrough and canConfirmReadBack(p, observedRevision, hasCorrection, T::Person)) implies
+    not(confirmReadBack(p, observedRevision, hasCorrection, T::Person).dispatched)
 pure def sometimesGraceMayPoint(p: Commitment): bool = mayPointAtSubmit(p)
 ```
 
@@ -195,6 +198,8 @@ pure def sometimesChecking(p: Commitment): bool = p.stage == Checking and p.disp
 ### Grace asks for Susan's OK and points at the button only once Susan says yes
 
 Whether a bill needs Susan's OK is the bill-pay guardrails' `coSignRequired` ([guardrails](../concierge/billPayGuardrails.md)). Every saved window starts with this not yet checked. The host reads `coSignRequired` for this attempt and records it here, as needed or not needed, and until it has, she cannot give her yes to the read-back, so Grace can never point at the button before the guardrails are consulted. Only that check settles that no OK is needed, and only Susan's own Approve, relayed for this attempt, gives it. The host records the request as asked only once the Companion's server acknowledges the Needs-you row ("Chase bill · $84.20 · new payee"); only then does Grace say "This one needs Susan's OK first. I've asked her.", and her line reads "Waiting for Susan". Susan's Approve, relayed by the host for this attempt, lets Grace say "Susan said yes. Tap Submit payment."; her Not now leaves the button unpointed. The OK belongs to this attempt: a new window starts without it.
+
+A household member can ask their caregiver from this review and check the response here. The tablet ties the acknowledged request to this account, tab, document, terms and attempt. It checks the same browser evidence, current household policy and response again before pointing. Waiting, refusal, a missing or expired answer, or a changed review gives no permission to point. A new request needs a fresh review. A standalone tablet has no household approval to fetch.
 
 ```quint
 pure def canCheckOk(p: Commitment, observedAttempt: int, coSignRequired: bool, by: T::TaskActor): bool =

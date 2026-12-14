@@ -47,6 +47,7 @@ export type BillOfferProps = Omit<PanelProps, "children"> &
     onDismiss?: () => void;
     /** Opens the bill on its site. Opening never pays. */
     onOpen?: () => void;
+    openAction?: ReactNode;
     /** Its words, for another language. */
     labels?: Partial<BillOfferLabels>;
   };
@@ -57,7 +58,7 @@ export type BillOfferProps = Omit<PanelProps, "children"> &
  * @model spec/app/email.md
  * @design packages/design-system/design.md#windows
  */
-export function BillOffer({ company, amount, due, site, confirmed = false, status, onConfirm, onDismiss, onOpen, labels, className, ...props }: BillOfferProps) {
+export function BillOffer({ company, amount, due, site, confirmed = false, status, onConfirm, onDismiss, onOpen, openAction, labels, className, ...props }: BillOfferProps) {
   const l = { ...billLabels, ...labels };
   return (
     <Panel role="group" aria-label={l.heading(company)} className={cn("max-w-[760px] font-sans", className)} {...props}>
@@ -74,10 +75,12 @@ export function BillOffer({ company, amount, due, site, confirmed = false, statu
       {site && <p className="m-0 mt-1.5 text-body leading-[26px] font-medium text-muted-foreground">{l.payLink(site)}</p>}
       {confirmed ? (
         <div className="mt-5 flex items-center gap-4">
-          <Button variant="prominent" size="pill" onClick={onOpen}>
-            <ExternalLink size={22} strokeWidth={2.2} aria-hidden />
-            {l.open}
-          </Button>
+          {openAction ?? (onOpen && (
+            <Button variant="prominent" size="pill" onClick={onOpen}>
+              <ExternalLink size={22} strokeWidth={2.2} aria-hidden />
+              {l.open}
+            </Button>
+          ))}
           {status}
         </div>
       ) : (

@@ -2,19 +2,24 @@
 import {
   AnswerChip, AnswerChips, besideRail, billCheckLabels, billReviewLabels, bookingCheckLabels, bookingReviewLabels,
   cn, GraceBubble, GraceBubbleAction, GraceDock, GraceHeader, GraceMessages, GraceVoiceMenu, type GraceVoiceMenuProps,
-  GraceWindow, OutcomeCheckCard, type OutcomeCheckLabels, PageText, type PaymentStatus, paymentStatusLabels,
+  GraceWindow, OutcomeCheckCard, type OutcomeCheckLabels, PageText, paymentStatusLabels,
   TaskProblem, TaskReviewCard, type TaskReviewLabels, type TaskReviewRow, useReducedMotion, UserBubble, WorkingLabel,
 } from "@repo/ui";
 import { unansweredNotice } from "@repo/platform";
 import { Effect, Exit } from "effect";
 import { Fragment, memo, type ReactNode, useCallback, useMemo, useRef, useState } from "react";
-import type { Outcome as CommitmentOutcome } from "../gen/app__commitment.ts";
+import { mayPointAtSubmit } from "../gen/app__commitment.ts";
+import { commitmentStatuses } from "./commitmentStatus.ts";
 import { showsOutage } from "../gen/app__conversation.ts";
 import type { Pace } from "../gen/app__preferences.ts";
 import type { Connectivity } from "../gen/app__shell.ts";
 import { networkStepEvent, networkStepWords } from "./noInternet.ts";
-import type { Setup } from "../gen/app__setup.ts";
-import { canConfirmCommitment, currentGuidedNameCorrection, enabled, guidanceVisible, guidedDetails, hasNext, localPasswordCommands, mayGuideReadLink, needsRecoveredPublicTab, nextOutcome, priorGuidedMail, resumeAvailable, type Event as WorkspaceEvent, type GuidedStep, type Workspace } from "../gen/app__workspace.ts";
+import { mayReadManaged, type Setup } from "../gen/app__setup.ts";
+import { activeTab, tabUrl } from "../gen/app__browser.ts";
+import { mailAccounts } from "../gen/app__accounts.ts";
+import { safeLocation, websiteCodeHelp } from "./walkthrough.schema.ts";
+import { observedOnActiveTab } from "./walkthrough.vibe";
+import { canConfirmCommitment, canObserveCommitmentTap, currentGuidedNameCorrection, enabled, guidanceVisible, guidedDetails, hasNext, localPasswordCommands, mayGuideReadLink, needsRecoveredPublicTab, nextOutcome, priorGuidedMail, resumeAvailable, type Event as WorkspaceEvent, type GuidedStep, type Workspace } from "../gen/app__workspace.ts";
 import type { Interaction } from "../gen/app__interaction.ts";
 import { ReplyControls, replyControlIsVisible } from "./replyControls.vibe";
 import { CalendarNews } from "./calendar.vibe";
@@ -24,10 +29,10 @@ import { OverPage } from "./PageLayer.tsx";
 import { passwordDirection } from "./passwords.vibe";
 import { VoiceNoticeDialog } from "./VoiceNoticeDialog.tsx";
 import { mayOfferTalk, talkNeedsInternet, SpeechActions, type VoiceNotice } from "./graceSpeech.vibe";
-import { useDraft, useHeard, useKeyboardHeight, useSpoken, useStreaming, usePasswordGuide, useReplyControlsSnapshot, useRuntime, useSetupSelector, useWalkthroughPrep, useWorkspace, useWorkspaceSelector } from "./useApp.ts";
+import { useAccountsSelector, usePageObservation, useDraft, useHeard, useKeyboardHeight, useSpoken, useStreaming, usePasswordGuide, useReplyControlsSnapshot, useRuntime, useSetupSelector, useWalkthroughPrep, useWorkspace, useWorkspaceSelector } from "./useApp.ts";
 import type { StreamingReply } from "./streamText.ts";
 import { privateFormRecovery } from "./nativePage.vibe";
-import { guidedAuthority, guidedOwner } from "./managedReads.vibe";
+import { guidedAuthority, guidedOwner, openWebsiteEmail, surfaceOwner } from "./managedReads.vibe";
 
 const Said = memo(UserBubble);
 const Answered = memo(GraceBubble);
@@ -213,6 +218,7 @@ type ComposerProps = {
   heard: string | undefined;
 };
 
+// spec/app/assistant.md, "Story: Keep voice and typing available in either Grace window"
 function GraceComposer({
   conversationDraft, generation, typing, expanded, localCommands, reasoningAvailable, needsInternet, turn, voice,
   canTalk, needsMicPermission, talk, interact, editDraft, current, requestGuide, say, heard,
@@ -249,7 +255,7 @@ function GraceComposer({
 
 const walkthroughReviewLabels: TaskReviewLabels = {
   heading: "Review {who}",
-  note: "Nothing is submitted until you approve.",
+  note: "You submit this yourself on the website.",
   stale: "These details changed",
 };
 
@@ -261,17 +267,6 @@ const walkthroughCheckLabels: OutcomeCheckLabels = {
     completed: "Completed",
     name: "Action",
   },
-};
-
-const commitmentStatuses: Record<CommitmentOutcome, PaymentStatus> = {
-  NotSubmitted: "unknown",
-  Unknown: "unknown",
-  Pending: "pending",
-  Scheduled: "scheduled",
-  Accepted: "accepted",
-  Completed: "completed",
-  VerifiedFailure: "failed",
-  Returned: "returned",
 };
 
 function siteHost(origin: string): string {
@@ -363,7 +358,8 @@ function WalkthroughSection({ workspace, canAbandon, onContinue, onAbandon }: Wa
 type CommitmentSectionProps = {
   workspace: Workspace;
   compact: boolean;
-  onApprove: () => void;
+  onApprove: () => Promise<boolean>;
+  onCheckApproval: () => Promise<boolean>;
   onDecline: () => void;
   onObserveTap: () => void;
   onCheckOutcome: () => void;
@@ -385,7 +381,11 @@ function compactCardHeight(workspace: Workspace, hasPlan: boolean, resolvedSuper
   return undefined;
 }
 
-function CommitmentSection({ workspace, compact, onApprove, onDecline, onObserveTap, onCheckOutcome, onRetrySave }: CommitmentSectionProps) {
+// spec/app/commitment.md, "Story: Hear the website's review and tap its button myself"
+// spec/app/workspace.md, "Story: Tap the website's button myself, and keep what may have happened"; spec/app/workspace.md, "Story: Leave and return without hidden work"
+// spec/app/commitment.md, "Story: A bill that needs Susan's OK waits at the review"
+function CommitmentSection({ workspace, compact, onApprove, onCheckApproval, onDecline, onObserveTap, onCheckOutcome, onRetrySave }: CommitmentSectionProps) {
+  const [approval, setApproval] = useState<{ key: string; failed?: boolean }>();
   const { commitment, device, browser, assistant } = workspace;
   if (commitment.stage === "Empty" || commitment.stage === "Draft" || commitment.stage === "Reviewed") return null;
   const host = siteHost(commitment.key.origin);
@@ -397,7 +397,20 @@ function CommitmentSection({ workspace, compact, onApprove, onDecline, onObserve
       revision: commitment.revision,
       attempt: commitment.attempt,
     };
-    const approvable = canConfirmCommitment(workspace, tokens, false, "Person");
+    const caregiverHold = commitment.ok === "OkNeeded" || commitment.ok === "OkAsked" || commitment.ok === "OkRefused";
+    const approvable = !caregiverHold && canConfirmCommitment(workspace, tokens, false, "Person");
+    const confirmed = mayPointAtSubmit(commitment);
+    const key = JSON.stringify([assistant.taskId, tokens, commitment.ok]);
+    const busy = approval?.key === key && approval.failed === undefined;
+    const failed = approval?.key === key && approval.failed === true;
+    const act = (action: () => Promise<boolean>) => {
+      const attempt = { key };
+      setApproval(attempt);
+      const report = (ok: boolean) => setApproval((current) => current === attempt ? { key, failed: !ok } : current);
+      void action().then(report, () => report(false));
+    };
+    const action = commitment.proposal.tag === "WalkthroughTerms" ? commitment.proposal.walkthrough.summary
+      : commitment.proposal.tag === "BookTerms" ? "Book appointment" : "Submit payment";
     const labels = commitment.key.kind === "BillPay"
       ? billReviewLabels
       : commitment.key.kind === "AppointmentBooking"
@@ -406,18 +419,24 @@ function CommitmentSection({ workspace, compact, onApprove, onDecline, onObserve
     return (
       <>
         <TaskReviewCard
+          data-story={'spec/app/commitment.md, "Story: Hear the website\'s review and tap its button myself"'} data-quint="review"
           who={host}
           rows={reviewRowsFor(commitment.proposal)}
           stale={!commitment.fresh}
           labels={labels}
           className={compact ? "gap-3 py-4" : undefined}
         />
+        {caregiverHold && <PageText role="status">{commitment.ok === "OkAsked" ? "Waiting for your caregiver" : commitment.ok === "OkRefused" ? "Your caregiver said not now." : "I need your caregiver’s OK before I can show you where to pay."}</PageText>}
+        {commitment.ok === "OkGiven" && !confirmed && !failed && <PageText role="status">Your caregiver said yes. Please check the payment details.</PageText>}
+        {failed && <PageText role="alert">I couldn’t verify this review. Check your connection and the website, then try again. If the review has expired, cancel and start again.</PageText>}
         <AnswerChips>
-          <AnswerChip disabled={!approvable} onClick={onApprove}>Yes, that's right</AnswerChip>
-          {commitment.stage === "Guarded" && !commitment.dispatched && (
-            <AnswerChip onClick={onObserveTap}>I already tapped submit</AnswerChip>
+          {commitment.ok === "OkNeeded" && <AnswerChip data-story={'spec/app/workspace.md, "Story: Tap the website\'s button myself, and keep what may have happened"'} data-quint="askSusan" disabled={busy || !commitment.fresh} onClick={() => act(onCheckApproval)}>Ask my caregiver</AnswerChip>}
+          {commitment.ok === "OkAsked" && <AnswerChip data-story={'spec/app/workspace.md, "Story: Tap the website\'s button myself, and keep what may have happened"'} data-quint="receiveSusansAnswer" disabled={busy || !commitment.fresh} onClick={() => act(onCheckApproval)}>Check for a reply</AnswerChip>}
+          {!confirmed && <AnswerChip data-story={'spec/app/workspace.md, "Story: Tap the website\'s button myself, and keep what may have happened"'} data-quint="confirmCommitment" disabled={!approvable || busy} onClick={() => act(onApprove)}>Yes, that's right</AnswerChip>}
+          {canObserveCommitmentTap(workspace, tokens, "Host") && (
+            <AnswerChip data-story={'spec/app/workspace.md, "Story: Tap the website\'s button myself, and keep what may have happened"'} data-quint="observeCommitmentTap" aria-label={confirmed ? "I already tapped " + action : undefined} onClick={onObserveTap}>{confirmed ? "I tapped it on the website" : "I already tapped submit"}</AnswerChip>
           )}
-          <AnswerChip onClick={onDecline}>Cancel</AnswerChip>
+          <AnswerChip data-story='spec/app/workspace.md, "Story: Leave and return without hidden work"' data-quint="abandonTask" onClick={onDecline}>Cancel</AnswerChip>
         </AnswerChips>
       </>
     );
@@ -440,7 +459,7 @@ function CommitmentSection({ workspace, compact, onApprove, onDecline, onObserve
     <OutcomeCheckCard
       site={host}
       labels={labels}
-      title={resolved ? "Submission recorded" : undefined}
+      title={resolved ? (commitment.result === "NotSubmitted" ? "Not submitted" : "Website result") : undefined}
       message={commitment.saveError
         ? "The website recorded the result, but saving it locally didn’t work."
         : commitment.evidence || undefined}
@@ -610,10 +629,38 @@ function WalkthroughPrepControls({
   );
 }
 
+// spec/app/browserControls.md, "Story: Find a sign-in code"
+function WebsiteCodeHelp({ workspace }: { workspace: Workspace }) {
+  const runtime = useRuntime();
+  const { send } = useWorkspace();
+  const seen = usePageObservation();
+  const setup = useSetupSelector((state) => state);
+  const local = useAccountsSelector((state) => !!state && mailAccounts(state).length > 0);
+  const [from, setFrom] = useState<{ version: number; tab: number; load: number }>();
+  const tab = activeTab(workspace.browser);
+  const device = workspace.device;
+  if (device.surface === "Email" && from?.version === device.contextVersion && tab.id === from.tab && tab.loadVersion === from.load) {
+    return <AnswerChips><AnswerChip data-story='spec/app/workspace.md, "Story: Leave and return without hidden work"' data-quint="visit"
+      onClick={() => void send({ type: "visit", destination: "Browser" })}>Back to website</AnswerChip></AnswerChips>;
+  }
+  if (device.surface !== "Browser" || !seen || !observedOnActiveTab(seen, workspace) || !tab.secure || safeLocation(tabUrl(tab)) !== seen.result.url) return null;
+  const owner = surfaceOwner(setup, window.location.hash);
+  const mailbox = owner === "Ours" ? local : owner === "Hosted" && !!setup && mayReadManaged(setup.graceAccount, setup.googleLink, "ManagedEmail");
+  const help = websiteCodeHelp(seen, mailbox);
+  if (help === "LookOnYourPhone") return <PageText role="status" data-story='spec/app/browserControls.md, "Story: Find a sign-in code"' data-quint="codeHelp">Look on your phone for a text with a code.</PageText>;
+  if (help !== "CheckMyEmail") return null;
+  return <AnswerChips><AnswerChip data-story='spec/app/browserControls.md, "Story: Find a sign-in code"' data-quint="codeHelp"
+    onClick={() => {
+      void runtime.runPromise(openWebsiteEmail(seen)).then((version) => {
+        if (version !== undefined) setFrom({ version, tab: tab.id, load: tab.loadVersion });
+      });
+    }}>Check my email</AnswerChip></AnswerChips>;
+}
+
 function GracePanel({ top, open, onClosed, onHeightChange }: { top: number; open: boolean; onClosed: () => void; onHeightChange: (height: number) => void }) {
   const {
     workspace, can, send, say, current, checkGuidedRead, pointAtReadLink, confirmGuidedName, startReadReview, resumeReadPlan,
-    continueWalkthrough, approveWalkthroughCommitment, declineWalkthroughCommitment, observeCommitmentTap, completeWalkthrough,
+    continueWalkthrough, checkBillApproval, approveWalkthroughCommitment, declineWalkthroughCommitment, observeCommitmentTap, completeWalkthrough,
     confirmPrepFacts, disputePrepFacts, decidePrepFill, checkCommitmentOutcome, retryCommitmentSave,
   } = useWorkspace();
   const guide = usePasswordGuide();
@@ -666,6 +713,7 @@ function GracePanel({ top, open, onClosed, onHeightChange }: { top: number; open
   const needsMicPermission = canTalk && !needsInternet && !device.microphoneAllowed;
   const answerEvent = (text: string): Interaction => ({ tag: "ChooseAnswer", token: conversation.generation, text });
   const answers = conversation.answers.filter((text) => can({ type: "interact", input: answerEvent(text) }));
+  // spec/app/interaction.md, "Story: Use the same conversation through every input and window control"
   const interact = (input: Interaction) => { if (can({ type: "interact", input })) void send({ type: "interact", input }); };
   const editDraft = (text: string): Promise<unknown> => {
     const event: WorkspaceEvent = { type: "interact", input: { tag: "EditDraft", text } };
@@ -770,7 +818,7 @@ function GracePanel({ top, open, onClosed, onHeightChange }: { top: number; open
 
   const busy = conversation.turn === "Thinking" || assistant.activity === "DoingWork";
   const commitmentCard = (
-    <CommitmentSection workspace={workspace} compact={!expanded} onApprove={() => void approveWalkthroughCommitment()} onDecline={() => void declineWalkthroughCommitment()}
+    <CommitmentSection workspace={workspace} compact={!expanded} onApprove={approveWalkthroughCommitment} onCheckApproval={checkBillApproval} onDecline={() => void declineWalkthroughCommitment()}
       onObserveTap={() => void observeCommitmentTap()} onCheckOutcome={() => void checkCommitmentOutcome()} onRetrySave={() => void retryCommitmentSave()} />
   );
   const resolvedInserted = resolvedSuperseded && resolvedAt !== undefined && resolvedAt.messages > 0
@@ -835,6 +883,7 @@ function GracePanel({ top, open, onClosed, onHeightChange }: { top: number; open
             {guideKey && <AnswerChip disabled={checking || (feedback !== undefined && (feedback.result === undefined || feedback.result.kind === "Menu"))} onClick={showLink}>{feedback?.result?.kind === "Unavailable" && feedback.result.tryAnotherMenu ? "Try another menu" : "Show me the link"}</AnswerChip>}
             <AnswerChip disabled={checking} onClick={check}>{label}</AnswerChip>
           </AnswerChips>}
+          <WebsiteCodeHelp workspace={workspace} />
           <WalkthroughPrepControls
             hasPlan={hasPlan}
             prep={prep}

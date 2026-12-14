@@ -59,6 +59,7 @@ export function visibleRemotePointer(call: Call, pointer: RemotePointer | null):
   return pointer !== null && call.sharePhase === "Sharing" && !call.videoRedacted && call.viewers.includes(pointer.who) ? pointer : null
 }
 
+// spec/app/handoffs.md, "Story: Keep my private screens to myself while I share my screen"
 function screenKindOf(state: Workspace): ScreenKind {
   if (privateSurfaceActive(state)) return "PasswordsScreen"
   if (state.device.surface === "Documents") return "DocumentsScreen"
@@ -486,6 +487,7 @@ export function remoteHandlers(
     letGraceHelpTap: () => run(effect () => {
       try remote.send({ type: "letGraceHelpTap" }, sharedSentBy("Tablet"))
     }, "Grace Help can’t tap right now"),
+    // spec/shared/calling.md, "Story: Keep calls quiet at night"
     setQuietHours: (on: boolean) => run(effect () => {
       try remote.send({ type: "setQuietHours", on }, sharedSentBy("Tablet"))
     }, "Couldn’t change quiet hours right now"),

@@ -4052,7 +4052,7 @@ if (args[1] === "describe-tasks") process.stdout.write(${JSON.stringify(JSON.str
     }
   });
 
-  test("emulate serve --once outputs all 21 emulators, Phase 2 env + seed info, and supports live CLI audit verify-chain & privacy crypto-shred", async () => {
+  test("emulate serve --once outputs all 23 services and eight website emulators, Phase 2 env + seed info, and supports live CLI audit verify-chain & privacy crypto-shred", async () => {
     const serveRec = createRecorder();
     expect(
       await runCli({
@@ -4067,6 +4067,8 @@ if (args[1] === "describe-tasks") process.stdout.write(${JSON.stringify(JSON.str
       readonly ok: boolean;
       readonly data: {
         readonly services: Record<string, string>;
+        readonly websites: Record<string, string>;
+        readonly websiteHosts: Record<string, string>;
         readonly env: Record<string, string>;
         readonly seedInfo: {
           readonly auth: { readonly defaultEmailOtpCode: string; readonly defaultSmsOtpCode: string };
@@ -4079,7 +4081,20 @@ if (args[1] === "describe-tasks") process.stdout.write(${JSON.stringify(JSON.str
       };
     };
     expect(served.ok).toBe(true);
-    expect(Object.keys(served.data.services).length).toBe(21);
+    expect(Object.keys(served.data.services).length).toBe(23);
+    expect(Object.keys(served.data.websites).sort()).toEqual([
+      "facebook", "instacart", "instagram", "spotify", "taskrabbit", "uber", "wikipedia", "youtube",
+    ]);
+    expect(served.data.websiteHosts["m.uber.com"]).toBe(served.data.websites.uber);
+    expect(served.data.websiteHosts["www.instacart.com"]).toBe(served.data.websites.instacart);
+    for (const [id, origin] of Object.entries(served.data.websites)) {
+      expect(origin).toMatch(/^http:\/\/127\.0\.0\.1:\d+$/);
+      expect(served.data.env[`GRACE_SITE_${id.toUpperCase()}_ORIGIN`]).toBe(origin);
+      await expect(fetch(`${origin}/__control/health`, { redirect: "error" })).rejects.toThrow();
+    }
+    expect(served.data.env.VITE_RADIO_STREAM_ORIGIN).toBe(served.data.services.radio);
+    expect(served.data.env.APNS_ORIGIN).toBe(served.data.services.push);
+    expect(served.data.env.FCM_ORIGIN).toBe(served.data.services.push);
     expect(served.data.env.VITE_GRACE_CLOUD_WEB_ORIGIN).toMatch(/^http:\/\/127\.0\.0\.1:/);
     expect(served.data.env.VITE_DNS_BASE_URL).toMatch(/^http:\/\/127\.0\.0\.1:/);
     expect(served.data.env.VITE_ENCLAVE_API_ORIGIN).toBe(served.data.services.graceEnclave);

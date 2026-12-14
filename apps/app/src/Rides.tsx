@@ -1,9 +1,10 @@
 // spec/concierge/ridePlanning.md, "Story: Book a ride"; spec/concierge/ridePlanning.md, "Story: Ride day"; spec/concierge/ridePlanning.md, "Story: The ride home"
-import type { ReturnMode, Ride, RidePhase, TripPurpose, WhenMode } from "@repo/concierge";
+import type { ReturnMode, Ride, TripPurpose, WhenMode } from "@repo/concierge";
 import { Alert, AppWindow, Button, Dialog, DialogActions, DialogContent, DialogTitle, EmptyState, Input, ListRow, PageHeading, PageText, Panel, SignalBadge } from "@repo/ui";
 import { Car, Check, MapPin, X } from "lucide-react";
 import { useState } from "react";
 import { OfflineSurfaceBanner } from "./NoInternet.tsx";
+import { pendingRideFor } from "./care/model.vibe";
 import { type Covered, useCareSurface } from "./useApp.ts";
 
 const savedPlaces = [
@@ -48,14 +49,14 @@ function scheduledWhenMin(pickupTime: string, clock: number): number {
   return clock + Math.max(20, diff);
 }
 
-function ridePhaseBadge(phase: RidePhase, helperName: string): { readonly label: string; readonly tone: "ok" | "info" | "warn" | "neutral" } {
-  switch (phase) {
+function ridePhaseBadge(ride: Ride, helperName: string): { readonly label: string; readonly tone: "ok" | "info" | "warn" | "neutral" } {
+  switch (ride.phase) {
     case "Quoted":
       return { label: "Ready to book", tone: "info" };
     case "AwaitingCoSign":
       return { label: `Waiting for ${helperName}`, tone: "warn" };
     case "Requested":
-      return { label: "Booked", tone: "ok" };
+      return ride.vendorRef ? { label: "Booked", tone: "ok" } : { label: "Booking your ride…", tone: "info" };
     case "DriverAssigned":
       return { label: "Driver on the way", tone: "ok" };
     case "CarHere":
@@ -69,7 +70,7 @@ function ridePhaseBadge(phase: RidePhase, helperName: string): { readonly label:
     case "Cancelled":
       return { label: "Cancelled", tone: "neutral" };
     case "Quoting":
-      return { label: "Checking price", tone: "info" };
+      return ride.leg === "RideHome" ? { label: "Price unavailable", tone: "warn" } : { label: "Checking price", tone: "info" };
   }
 }
 
@@ -142,6 +143,14 @@ export function Rides({ onClose, ...cover }: Covered & { onClose: () => void }) 
 
         {snapshot.lastNotice ? <Alert variant="caution">{snapshot.lastNotice}</Alert> : null}
 
+        {openRides.some((ride) => ride.phase === "Requested" && !ride.vendorRef) ? (
+          <Button variant="tinted" size="pill" disabled={!online}
+            data-story='spec/concierge/ridePlanning.md, "Story: Ride day"' data-quint="canAcceptRequest"
+            onClick={() => void run((care) => care.checkRideRequest())}>
+            Check ride status
+          </Button>
+        ) : null}
+
         {quotedRide ? (
           <QuotedRideCard
             ride={quotedRide}
@@ -158,7 +167,7 @@ export function Rides({ onClose, ...cover }: Covered & { onClose: () => void }) 
             rides={bookedRides}
             online={online}
             helperName={helperName}
-            onReadyHome={(ride) => void run((care) => care.triggerReadyToGoHome(ride.id, `${ride.id}-home`))}
+            onReadyHome={(id, homeId) => void run((care) => care.triggerReadyToGoHome(id, homeId))}
             onCancel={(ride) => setCancelTarget(ride)}
           />
         ) : null}
@@ -245,7 +254,7 @@ export function Rides({ onClose, ...cover }: Covered & { onClose: () => void }) 
               <Button
                 variant={quotedRide ? "tinted" : "prominent"}
                 size="pill"
-                disabled={!online || destination.trim() === ""}
+                disabled={!online || destination.trim() === "" || pendingRideFor(rides, destination, calendarRef)}
                 onClick={requestCustomQuote}
               >
                 Get a price
@@ -259,6 +268,7 @@ export function Rides({ onClose, ...cover }: Covered & { onClose: () => void }) 
             resolvedWhenMin={resolvedWhenMin}
             returnMode={returnMode}
             rideCount={rides.rides.length}
+            pending={(place) => pendingRideFor(rides, place.name, "")}
             onQuote={(place) =>
               void run((care) =>
                 care.prepareAndQuoteRide({
@@ -308,18 +318,20 @@ function QuotedRideCard({
   return (
     <Panel className="flex flex-col gap-4 p-6">
       <PageHeading level="title">Review your ride to {ride.destination}</PageHeading>
+      {ride.noLongerFits && <Alert variant="caution">Your appointment changed. Cancel this quote and check the new time before booking.</Alert>}
       <div className="flex flex-col gap-1.5">
-        <PageText>Pickup: {ride.driverNote || "Front entrance"} · about {ride.quote.pickupEtaMin} min after booking</PageText>
-        <PageText>Ride home: {returnOptions.find((o) => o.value === ride.returnMode)?.label ?? ride.returnMode}</PageText>
-        <PageText>Price: {money(ride.quote.fareCents)} – {money(ride.quote.fareMaxCents)}</PageText>
+        <PageText>Pickup: {ride.leg === "RideHome" ? ride.pickup : ride.driverNote || "Front entrance"} · about {ride.quote.pickupEtaMin} min after booking</PageText>
+        {ride.leg === "Outbound" && <PageText>Ride home: {returnOptions.find((o) => o.value === ride.returnMode)?.label ?? ride.returnMode}</PageText>}
+        <PageText>{ride.leg === "RideHome" ? "Estimated price" : "Price"}: {money(ride.quote.fareCents)} – {money(ride.quote.fareMaxCents)}</PageText>
       </div>
       <div className="flex flex-wrap gap-3 pt-1">
-        <Button variant="prominent" size="pill" disabled={!online} onClick={onBook}>
+        <Button variant="prominent" size="pill" disabled={!online || ride.noLongerFits || ride.coSignNeeded} onClick={onBook}
+          data-story='spec/concierge/ridePlanning.md, "Story: Book a ride"' data-quint="bookRide">
           <Check size={22} aria-hidden />
           Book ride
         </Button>
         {ride.coSignNeeded ? (
-          <Button variant="tinted" size="pill" disabled={!online} onClick={onAskCaregiver}>
+          <Button variant="tinted" size="pill" disabled={!online || ride.noLongerFits} onClick={onAskCaregiver}>
             Ask {helperName} to OK it
           </Button>
         ) : null}
@@ -342,7 +354,7 @@ function BookedRidesSection({
   rides: readonly Ride[];
   online: boolean;
   helperName: string;
-  onReadyHome: (ride: Ride) => void;
+  onReadyHome: (id: string, homeId: string) => void;
   onCancel: (ride: Ride) => void;
 }) {
   return (
@@ -350,24 +362,34 @@ function BookedRidesSection({
       <PageHeading level="title">Your rides</PageHeading>
       <div className="flex flex-col gap-3">
         {rides.map((ride) => {
-          const badge = ridePhaseBadge(ride.phase, helperName);
+          const badge = ridePhaseBadge(ride, helperName);
           return (
             <Panel key={ride.id} variant="white" className="flex flex-col gap-3 p-5 shadow-tile">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <div className="text-body-lg font-bold text-foreground">{ride.destination}</div>
                 <SignalBadge tone={badge.tone} size="sm">{badge.label}</SignalBadge>
               </div>
+              {ride.noLongerFits && <Alert variant="caution">Your appointment changed. Check your ride before you travel.</Alert>}
               {online && ride.driver.firstName ? (
                 <PageText tone="secondary">
                   Driver: {ride.driver.firstName} · {ride.driver.carModel} · Plate {ride.driver.plate}
                 </PageText>
               ) : ride.phase === "Requested" ? (
-                <PageText tone="secondary">Looking for a driver…</PageText>
+                <PageText tone="secondary">{ride.vendorRef ? "Looking for a driver…" : "Waiting for the ride service to confirm."}</PageText>
               ) : null}
-              <PageText tone="secondary">Estimated price: {money(ride.quote.fareCents)}</PageText>
+              {ride.quote.fareCents > 0 && <PageText tone="secondary">Estimated price: {money(ride.quote.fareCents)}</PageText>}
               <div className="flex flex-wrap gap-3">
-                {ride.returnMode === "ReturnWhenReady" && ride.phase === "Arrived" ? (
-                  <Button variant="tinted" size="pill" disabled={!online} onClick={() => onReadyHome(ride)}>
+                {ride.leg === "RideHome" && ride.phase === "Quoting" ? (
+                  <Button variant="tinted" size="pill" disabled={!online || ride.noLongerFits}
+                    data-story='spec/concierge/ridePlanning.md, "Story: Book a ride"' data-quint="quoteRide"
+                    onClick={() => onReadyHome(ride.returnOf, ride.id)}>
+                    Check return price
+                  </Button>
+                ) : null}
+                {ride.leg === "Outbound" && ride.returnMode === "ReturnWhenReady" && ride.phase === "Arrived" && !ride.rideHomeId ? (
+                  <Button variant="tinted" size="pill" disabled={!online}
+                    data-story='spec/concierge/ridePlanning.md, "Story: The ride home"' data-quint="triggerReadyToGoHome"
+                    onClick={() => onReadyHome(ride.id, `${ride.id}-home`)}>
                     Ready to go home
                   </Button>
                 ) : null}
@@ -387,6 +409,7 @@ function BookedRidesSection({
 
 function SavedPlacesSection({
   online,
+  pending,
   onQuote,
 }: {
   online: boolean;
@@ -394,6 +417,7 @@ function SavedPlacesSection({
   resolvedWhenMin: number;
   returnMode: ReturnMode;
   rideCount: number;
+  pending: (place: (typeof savedPlaces)[number]) => boolean;
   onQuote: (place: (typeof savedPlaces)[number]) => void;
 }) {
   return (
@@ -413,7 +437,7 @@ function SavedPlacesSection({
                 <Button
                   variant="tinted"
                   size="pill"
-                  disabled={!online}
+                  disabled={!online || pending(place)}
                   onClick={() => onQuote(place)}
                 >
                   Check price

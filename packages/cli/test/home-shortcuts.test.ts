@@ -1,0 +1,227 @@
+import { chromium, type Page } from "playwright";
+import { expect, test } from "vitest";
+import { buildPrototype, checkBytes, readCamilla, readLayerSources } from "../src/commands/proto.ts";
+import { prototypePage, prototypeRoot } from "./prototype-browser.ts";
+
+const openStory = 'spec/app/shortcuts.md, "Story: Open everyday web apps from quarter tiles on Home"';
+const editStory = 'spec/app/shortcuts.md, "Story: Add, edit, remove and reflow Home shortcuts without blank gaps"';
+const toolbarStory = 'spec/app/browserControls.md, "Story: Offer one clear contextual toolbar action for login assist or Home shortcuts"';
+const siteNames = ["YouTube", "Spotify", "Instacart", "Uber", "TaskRabbit", "Facebook", "Instagram", "Wikipedia"];
+
+async function press(page: Page, name: string | RegExp, action: string, story = editStory) {
+  const button = page.getByRole("button", { name, exact: true })
+    .and(page.locator(`[data-quint="${action}"][data-story='${story}']`)).first();
+  await button.waitFor({ state: "visible" });
+  expect(await button.getAttribute("data-story")).toBe(story);
+  await button.click();
+}
+
+async function shownView(page: Page) {
+  return page.evaluate(() => {
+    const { GraceCore, LAYER } = window as unknown as { GraceCore: { S: { view: string } }, LAYER: { problems: string[] } };
+    return { view: GraceCore.S.view, problems: LAYER.problems };
+  });
+}
+
+async function home(page: Page, index: number) {
+  await page.locator('#rail [data-rail="Home"]').click();
+  expect(await shownView(page)).toEqual({ view: "home", problems: [] });
+  const noticeClose = page.locator("#axBan").getByRole("button", { name: "Close", exact: true });
+  if (await noticeClose.isVisible()) await noticeClose.click();
+  await page.locator(`#hPager [data-hp="${index}"]`).click();
+  await page.locator(`#hPager [data-hp="${index}"][aria-current="page"]`).waitFor();
+  await page.waitForFunction((target) => {
+    const { GraceCore } = window as unknown as { GraceCore: { HM: { shift: number }, hmp: () => number[] } };
+    return GraceCore.HM.shift === GraceCore.hmp()[target];
+  }, index);
+}
+
+// spec/app/shortcuts.md, "Story: Open everyday web apps from quarter tiles on Home"
+// spec/app/shortcuts.md, "Story: Add, edit, remove and reflow Home shortcuts without blank gaps"
+// spec/app/browserControls.md, "Story: Offer one clear contextual toolbar action for login assist or Home shortcuts"
+test("Home and Internet share shortcuts in the redesign, leaving Camilla's base intact", async () => {
+  const base = readCamilla(prototypeRoot);
+  const sources = readLayerSources(prototypeRoot);
+  const html = buildPrototype(base, sources);
+  expect(checkBytes(base, html, sources).filter((result) => !result.ok)).toEqual([]);
+  const browser = await chromium.launch();
+  try {
+    const { page, errors } = await prototypePage(browser, { servedHtml: html });
+    expect(errors).toEqual([]);
+    expect(await page.locator("#home .gx-qtile:not([inert] *)").count()).toBe(8);
+    const add = page.getByRole("button", { name: "Add to Home", exact: true });
+    for (const [index, name] of siteNames.entries()) {
+      await home(page, index < 4 ? 2 : 3);
+      if (name === "TaskRabbit") {
+        const target = page.getByRole("button", { name: /^TaskRabbit:/ }).first();
+        const earlier = page.getByRole("button", { name: /^Previous page:/ });
+        const bounds = await earlier.boundingBox();
+        if (!bounds) throw new Error("Home needs a visible Previous page button");
+        expect((await target.boundingBox())?.x).toBeGreaterThanOrEqual(bounds.x + bounds.width);
+      }
+      await press(page, new RegExp(`^${name}:`), "openShortcut", openStory);
+      await page.locator(`#pg [data-gx-site="${name.toLowerCase()}"]`).waitFor();
+      expect(await add.count()).toBe(0);
+      expect(await page.getByRole("button", { name: "On Home", exact: true }).count()).toBe(0);
+    }
+    await home(page, 3);
+    await press(page, "Edit shortcuts", "editShortcut");
+    await press(page, "Edit Wikipedia", "editShortcut");
+    const dialog = page.getByRole("dialog");
+    await dialog.getByLabel("Name", { exact: true }).fill("  ");
+    await press(page, "Save changes", "editShortcut");
+    expect(await dialog.getByRole("alert").textContent()).toContain("Enter a name");
+    await dialog.getByLabel("Name", { exact: true }).fill("My encyclopedia");
+    await press(page, "Save changes", "editShortcut");
+    await page.getByRole("button", { name: "Remove My encyclopedia", exact: true }).click();
+    await page.getByRole("button", { name: "Cancel", exact: true }).click();
+    await page.getByRole("button", { name: "Remove My encyclopedia", exact: true }).click();
+    await press(page, "Remove", "removeShortcut");
+    expect(await page.locator("#home .gx-qtile:not([inert] *)").count()).toBe(7);
+    await press(page, "Restore default shortcuts", "restoreDefaultShortcuts");
+    expect(errors).toEqual([]);
+    await page.getByRole("button", { name: "Edit Wikipedia", exact: true }).waitFor();
+    await home(page, 3);
+    await press(page, /^Wikipedia:/, "openShortcut", openStory);
+    await page.locator('#bwin [data-b="back"]').click();
+    await page.getByRole("button", { name: /^Allrecipes,/ }).click();
+    await press(page, "Add to Home", "browserToolbarAction", toolbarStory);
+    await dialog.getByLabel("Name", { exact: true }).fill("My recipes");
+    await press(page, "Add to Home", "addShortcut");
+    expect(await add.count()).toBe(0);
+    const saved = await page.evaluate(() => localStorage.getItem("grace:prototype:home-shortcuts:1"));
+    expect(saved).toContain("My recipes");
+    await page.reload();
+    await home(page, 3);
+    await press(page, /^My recipes:/, "openShortcut", openStory);
+    await page.locator('#pg [data-gx-site="allrecipes"]').waitFor();
+    expect(await add.count()).toBe(0);
+    expect(await page.evaluate(() => (window as unknown as { LAYER: { problems: string[] } }).LAYER.problems)).toEqual([]);
+    expect(errors).toEqual([]);
+  } finally {
+    await browser.close();
+  }
+}, 60_000);
+
+// spec/app/index.md, "Story: Manage my saved passwords privately"
+// spec/app/index.md, "Payment cards stay in the private Android vault"
+test("Payment cards stay inside Passwords and deletion waits for the person", async () => {
+  const browser = await chromium.launch();
+  try {
+    const { page, errors } = await prototypePage(browser);
+    const cards = page.getByRole("button", { name: "Payment cards", exact: true });
+    expect(await cards.count()).toBe(0);
+    await home(page, 4);
+    await page.locator("#home").getByRole("button", { name: /^Passwords: [0-9]+ saved$/ }).click();
+    expect(errors).toEqual([]);
+    expect(await shownView(page)).toEqual({ view: "passwords", problems: [] });
+    await expect.poll(() => page.locator("#apg").innerText()).toContain("Payment cards");
+    await press(page, "Payment cards", "mayManagePaymentCards", 'spec/app/index.md, "Story: Manage my saved passwords privately"');
+    const button = (name: string | RegExp) => page.locator("#apg").getByRole("button", { name, exact: true });
+    await button("Card ending in 4242").waitFor();
+    await button("Add a demo card").click();
+    const added = button(/^Card ending in 5\d{3}$/);
+    const label = await added.innerText();
+    await button("Change expiration").click();
+    await page.locator("#apg").getByText(/expires 12\/34/).waitFor();
+    await button("Delete").click();
+    await button("Keep card").click();
+    await button(label).click();
+    await button("Delete").click();
+    await button("Delete card").click();
+    expect(await added.count()).toBe(0);
+    await button("Card ending in 4242").waitFor();
+    await home(page, 0);
+    expect(await cards.isVisible()).toBe(false);
+    expect(errors).toEqual([]);
+  } finally {
+    await browser.close();
+  }
+}, 30_000);
+
+// spec/app/billCues.md, "Story: Guide me on any website with the same clear rings"
+// spec/app/browserControls.md, "Story: Offer one clear contextual toolbar action for login assist or Home shortcuts"
+// spec/app/shortcuts.md, "Story: Everyday assistive journeys across the eight default web apps"
+test("The eight login previews offer one saved login and require an explicit sign-in tap", async () => {
+  const browser = await chromium.launch();
+  try {
+    const { page, errors } = await prototypePage(browser);
+    const cueStory = 'spec/app/billCues.md, "Story: Guide me on any website with the same clear rings"';
+    const site = page.locator("#pg");
+    for (const [index, name] of siteNames.entries()) {
+      await home(page, index < 4 ? 2 : 3);
+      await press(page, new RegExp(`^${name}:`), "openShortcut", openStory);
+      if (name === "Wikipedia") await site.getByRole("button", { name: "Sign in", exact: true }).click();
+      await press(page, "Sign in", "sitePersonOnlyTap", cueStory);
+      await site.getByRole("alert").filter({ hasText: /choose your saved login/i }).waitFor();
+      const fill = `Fill ${name} login`;
+      expect(await page.getByRole("button", { name: fill, exact: true }).count()).toBe(1);
+      await press(page, fill, "browserToolbarAction", toolbarStory);
+      await expect.poll(() => site.getByLabel("Password", { exact: true }).inputValue()).toMatch(/^•+$/u);
+      expect(await site.getByLabel("Email or username", { exact: true }).inputValue()).not.toBe("");
+      expect(await site.getByRole("button", { name: "Sign out", exact: true }).count()).toBe(0);
+      await press(page, "Sign in", "sitePersonOnlyTap", cueStory);
+      await press(page, "Sign out", "sitePersonOnlyTap", cueStory);
+      expect(await site.getByLabel("Password", { exact: true }).inputValue()).toBe("");
+    }
+    expect(errors).toEqual([]);
+  } finally {
+    await browser.close();
+  }
+}, 60_000);
+
+// spec/app/shortcuts.md, "Story: Add, edit, remove and reflow Home shortcuts without blank gaps"
+// spec/app/browserControls.md, "Story: Offer one clear contextual toolbar action for login assist or Home shortcuts"
+test("Home opens the saved layout at the capacity boundaries and ignores unsafe or duplicate destinations", async () => {
+  const html = buildPrototype(readCamilla(prototypeRoot), readLayerSources(prototypeRoot));
+  const browser = await chromium.launch();
+  try {
+    const { page, errors } = await prototypePage(browser, { servedHtml: html, timeout: 6500 });
+    const saved = Array.from({ length: 17 }, (_, i) => ({ title: `Site ${i + 1}`, url: `https://site-${i}.example/` }));
+    async function restore(rows: typeof saved, sizes: number[], pages: number) {
+      await page.evaluate((stored) => localStorage.setItem("grace:prototype:home-shortcuts:1", JSON.stringify(stored)), rows);
+      await page.reload();
+      expect(await page.locator("#hPager [data-hp]").count()).toBe(pages);
+      const groups = page.locator("#home .hgrid > .gx-cluster");
+      expect(await groups.count()).toBe(sizes.length);
+      for (const [i, count] of sizes.entries()) {
+        expect(await groups.nth(i).locator(".gx-qtile:not([inert] *)").count()).toBe(count);
+      }
+      expect(await shownView(page)).toEqual({ view: "home", problems: [] });
+    }
+    await restore([], [], 4);
+    await restore(saved.slice(0, 2), [2], 4);
+    await home(page, 2);
+    const first = await page.getByRole("button", { name: /^Site 1:/ }).boundingBox();
+    const second = await page.getByRole("button", { name: /^Site 2:/ }).boundingBox();
+    expect(first?.x).toBe(second?.x);
+    expect(second?.y).toBeGreaterThan(first?.y ?? Number.POSITIVE_INFINITY);
+    await restore(saved.slice(0, 3), [3], 4);
+    await restore(saved.slice(0, 5), [4, 1], 5);
+    await restore(saved.slice(0, 13), [4, 4, 4, 1], 6);
+    await restore(saved.slice(0, 16), [4, 4, 4, 4], 6);
+    await home(page, 4);
+    await press(page, /^Site 16:/, "openShortcut", openStory);
+    await page.locator('#bwin [data-b="back"]').click();
+    await page.getByRole("button", { name: /^Allrecipes,/ }).click();
+    await page.locator('#pg [data-gx-site="allrecipes"]').waitFor();
+    expect(await page.getByRole("button", { name: "Add to Home", exact: true }).count()).toBe(0);
+    for (const bad of ["http://unsafe.example/", "https://username@private.example/", "data:text/plain,example", "https://www.site-0.example:8080/another"]) {
+      await restore([...saved.slice(0, 1), { title: "Rejected", url: bad }], [4, 4], 5);
+      expect(await page.locator('[aria-label^="Rejected:"]').count()).toBe(0);
+    }
+    await restore([
+      { title: "A", url: "https://help.exaMple.co.uk:8080/one" },
+      { title: "B", url: "https://account.example.co.uk/two" },
+    ], [4, 4], 5);
+    await restore([
+      { title: "A", url: "https://one.github.io/" },
+      { title: "B", url: "https://two.github.io/" },
+      { title: "C", url: "https://another.co.uk/" },
+    ], [3], 4);
+    await restore(saved, [4, 4], 5);
+    expect(errors).toEqual([]);
+  } finally {
+    await browser.close();
+  }
+}, 90_000);

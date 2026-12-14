@@ -1,7 +1,8 @@
 // spec/app/execution.md, "Story: Get help on the website I chose"; spec/app/taskKinds.md, "Story: Ask every kind the same questions"; spec/app/commitment.md, "Story: Hear the website's review and tap its button myself"
 import { Schema } from "effect"
+import { codeHelp } from "../gen/app__browserControls.ts"
 import type { Consequence, PageFact, PageTarget } from "../gen/app__execution.effect.vibe"
-import type { LinkObservation } from "./nativePage.schema.ts"
+import { LinkObservation } from "./nativePage.schema.ts"
 import { sameSiteOrigin } from "./origin.ts"
 import { withhold } from "./private.ts"
 
@@ -80,6 +81,7 @@ export interface RedactedPageSummary {
   readonly targets: readonly PageTarget[]
   readonly facts: readonly PageFact[]
   readonly darkPatternWarnings: readonly string[]
+  readonly checkout?: { readonly total?: string; readonly method?: string; readonly rate?: string }
   readonly hasPrivateInputs: boolean
   readonly hasAuthInputs: boolean
   readonly hasUnfilledRequiredPrivateInputs: boolean
@@ -107,7 +109,9 @@ export type WalkthroughTrajectoryEntry = typeof WalkthroughTrajectoryEntry.Type
 
 type PageElement = LinkObservation["result"]["elements"][number]
 
-const commitLabelPattern = /\b(?:submit(?:\s+[\w&]+\s+|\s+)(?:payment|order|application|request|claim|message|form|tax\s+payment|review)|submit|pay\s+(?:now|\$[\d,.]+)|schedule\s+payment|confirm(?:\s+(?:&|and)\s+pay|\s+(?:payment|order|booking|appointment|cancellation|enrollment|transfer|purchase|request))?|place(?:\s+your)?\s+order|complete\s+(?:payment|purchase|order|booking|enrollment)|buy\s+now|book(?:\s+(?:now|appointment|visit))|send\s+(?:message|reply|now|request|transfer|payment|money|wire|funds)|authorize(?:\s+(?:&|and)\s+submit|\s+payment|\s+debit|\s+transfer)?|cancel\s+(?:service|subscription|plan|membership|account|auto\s*-?\s*pay)|enroll\s+in\s+auto(?:matic\s+)?pay(?:ments)?|close\s+(?:account|card|policy|order)|delete\s+(?:account|forever)|save\s+(?:address|changes)|create\s+submission|post\s+(?:comment|reply|review|notice|question)|publish(?:\s+post)?)\b|^send$/iu
+const commitLabelPattern = /\b(?:submit(?:\s+[\w&]+\s+|\s+)(?:payment|order|application|request|claim|message|form|tax\s+payment|review)|submit|pay\s+(?:now|\$[\d,.]+)|pay\s+[^.!?\n]*\$[\d,.]+|schedule\s+payment|confirm(?:\s+(?:&|and)\s+(?:pay|book|chat)|\s+(?:payment|order|booking|appointment|cancellation|enrollment|transfer|purchase|request|pickup|ride|trip))?|place(?:\s+your)?\s+order|complete\s+(?:payment|purchase|order|booking|enrollment)|buy\s+now|book(?:\s+(?:now|appointment|visit|task|service|tasker))|request\s+(?:a\s+)?(?:ride|trip|car|uber\w*|comfort|black|share|xl|pickup|driver|vehicle)|(?:clear|empty)\s+cart|send\s+(?:message|reply|now|request|transfer|payment|money|wire|funds)|authorize(?:\s+(?:&|and)\s+submit|\s+payment|\s+debit|\s+transfer)?|cancel\s+(?:ride|trip|task|booking|order|service|subscription|plan|membership|account|auto\s*-?\s*pay)|enroll\s+in\s+auto(?:matic\s+)?pay(?:ments)?|close\s+(?:account|card|policy|order)|delete\s+(?:account|forever|post|comment|message|photo|video|cart|item)|save\s+(?:address|changes)|create\s+submission|post\s+(?:comment|reply|review|notice|question)|publish(?:\s+post)?|share\s+(?:now|post|photo|video|story)|remove\s+(?:account|card|payment\s+method|member|post)|send\s+this\s+to\s+friends|hire\s+(?:a\s+)?tasker)\b|^(?:pay|send|post|share|repost|reshare|delete)$/iu
+const quotePreviewPattern = /^(?:see prices|browse taskers & prices|review (?:ride|task))$/iu
+const commentSubmitPattern = /^comment$/iu
 const safeDismissPattern = /^(?:close(?:\s+(?:dialog|modal|popup|pop-up|banner|window|overlay|drawer|panel|menu|alert|notice|message|ad|offer))?|dismiss|no\s+thanks.*|skip|not\s+now|maybe\s+later|reject\s+all|decline\s+all|necessary\s+only|accept(?:\s+all)?\s+cookies|allow(?:\s+all)?\s+cookies)$/iu
 const consentAcceptPattern = /\b(?:accept(?:\s+all)?|allow(?:\s+all)?)\s+cookies\b|\b(?:accept|allow)\s+all\b/iu
 const cookieNoticeHeadingPattern = /\bcookie(?:\s+and\s+security)?\s+(?:notice|banner|consent|preferences|policy)\b/iu
@@ -123,8 +127,14 @@ const sponsoredPattern = /\b(?:sponsored|promoted|advertisement|claim\s+your\s+\
 const confirmshamePattern = /\b(?:no\s+thanks.*full\s+price|keep\s+my\s+benefits|i\s+don.?t\s+want\s+to\s+save)\b/iu
 const feePattern = /\b(?:convenience\s+fee|processing\s+fee|surcharge|express\s+shipping)\b/iu
 const authCodeInputPattern = /\b(?:password|passcode|verification\s+code|one[- ]time\s+code|otp|security\s+code|(?:auth(?:entication)?|sms|text|email|\d[- ]?digit|enter(?:\s+(?:your|the))?)\s+code)\b/iu
-const personOnlyLabelPattern = /\b(?:password|passcode|verification\s+code|one[- ]time\s+code|otp|security\s+code|(?:auth(?:entication)?|sms|text|email|\d[- ]?digit|enter(?:\s+(?:your|the))?)\s+code|cvv|cvc|ssn|social\s+security|routing\s+number|account\s+number|card\s+number|sign\s+in|log\s+in)\b/iu
-const privateAuthSubmitPattern = /\b(?:sign\s+in|log\s+in|verify(?:\s+(?:code|identity|account))?|confirm\s+(?:code|identity))\b/iu
+const paymentInputPattern = /\b(?:cc[-_ ]?(?:name|num(?:ber)?|exp(?:[-_ ]?(?:year|month))?|csc)|card[-_ ]?(?:num(?:ber)?|holder|expiry|exp(?:iration)?|cvc|cvv)|name on card|expiry|expiration|exp(?:iry)?\.?[-_ ]?(?:date|month|year)|mm\s*\/\s*yy(?:yy)?|cvv2?|cvc2?|csc|iban|pin)\b/iu
+const loginIdentifierPattern = /\b(?:username|user[-_ ]?id|email|e-mail|phone|mobile)\b/iu
+const loginPagePattern = /(?:^|\W)(?:sign[- ]?in|log[- ]?in|authenticate)(?:$|\W)/iu
+const personOnlyLabelPattern = /\b(?:password|passcode|verification\s+code|one[- ]time\s+code|otp|security\s+code|(?:auth(?:entication)?|sms|text|email|\d[- ]?digit|enter(?:\s+(?:your|the))?)\s+code|cvv|cvc|ssn|social\s+security|routing\s+number|account\s+number|card\s+number|sign\s+in|log\s+in|sign\s+out|log\s+out|continue\s+with\s+(?:google|apple|facebook))\b/iu
+const logoutActionPattern = /\b(?:(?:sign|log)[- ]?out|continue\s+with\s+(?:google|apple|facebook))\b/iu
+const directAuthButtonPattern = /^(?:sign|log)[- ]?(?:in|on|out)\b/iu
+const permissionActionPattern = /^(?:(?:i\s+)?(?:agree|accept)\b|allow(?:\s+access)?$|grant\s+(?:access|permission)\b|authorize\s+access\b)/iu
+const privateAuthSubmitPattern = /\b(?:sign\s+in|log\s+in|sign\s+out|log\s+out|continue\s+with\s+(?:google|apple|facebook)|verify(?:\s+(?:code|identity|account))?|confirm\s+(?:code|identity))\b/iu
 const privateFormSubmitPattern = /^(?:sign\s+in|log\s+in|verify(?:\s+(?:code|identity|account))?|confirm(?:\s+(?:code|identity))?|submit|continue|next|show(?:\s+password)?)$/iu
 const fileInputPattern = /^file$/iu
 const footerSelectorPattern = /(?:^|[\s>])footer(?:$|[.#[:\s>])|\[role=["']?contentinfo["']?\]/iu
@@ -373,22 +383,27 @@ function formScopeKey(element: PageElement): string | undefined {
   return element.form ? `${frameScopeKey(element)}|form:${element.form.index}` : undefined
 }
 
-function isPrivateInputElement(element: PageElement): boolean {
-  const label = (element.label ?? "").trim()
+function isPrivateInputElement(element: PageElement, context?: PrivateFormContext): boolean {
+  const label = [element.label, element.title, element.fieldName].filter(Boolean).join(" ").trim()
   const type = (element.type ?? "").toLowerCase()
   return element.sensitive != null ||
     type === "password" ||
     fileInputPattern.test(type) ||
-    (isEditableControl(element) && personOnlyLabelPattern.test(label))
+    ((isEditableControl(element) || element.tag === "select") && (
+      personOnlyLabelPattern.test(label) || paymentInputPattern.test(label) ||
+      element.consequence === "person_only" ||
+      (context?.hasAuthInputs === true && (type === "email" || loginIdentifierPattern.test(label)))
+    ))
 }
 
-function isAuthOrOtpInput(element: PageElement): boolean {
+export function isAuthOrOtpInput(element: PageElement): boolean {
   const label = (element.label ?? "").trim()
   const type = (element.type ?? "").toLowerCase()
   const sens = (element.sensitive ?? "").toLowerCase()
   return type === "password" ||
     sens === "password" ||
     sens === "verification-code" ||
+    sens === "one-time-code" ||
     sens === "otp" ||
     (isEditableControl(element) && authCodeInputPattern.test(label))
 }
@@ -406,7 +421,13 @@ function isUnfilledPrivateInput(element: PageElement): boolean {
     !(element.value && element.value.trim() !== "")
 }
 
-function collectPrivateFormContext(result: LinkObservation["result"]): PrivateFormContext {
+export function hasLoginIdentifier(result: LinkObservation["result"]): boolean {
+  const loginPage = [URL.parse(result.url)?.pathname, result.title, result.structuredRegions?.pageHeading].some((text) => text && loginPagePattern.test(text))
+  return loginPage && result.elements.some((item) => !item.disabled && isEditableControl(item) &&
+    (item.type === "email" || loginIdentifierPattern.test(item.label ?? item.fieldName ?? "")))
+}
+
+export function collectPrivateFormContext(result: LinkObservation["result"]): PrivateFormContext {
   const privateFormKeys = new Set<string>()
   const privateFrameKeys = new Set<string>()
   const savedMethodFormKeys = new Set<string>()
@@ -419,7 +440,7 @@ function collectPrivateFormContext(result: LinkObservation["result"]): PrivateFo
     if (fKey !== undefined) savedMethodFormKeys.add(fKey)
     savedMethodFrameKeys.add(frameScopeKey(element))
   }
-  let hasAuthInputs = result.structuredRegions?.forms?.some((form) => form.hasPassword === true || form.hasOtp === true) ?? false
+  let hasAuthInputs = hasLoginIdentifier(result) || result.structuredRegions?.forms?.some((form) => form.hasPassword === true || form.hasOtp === true) === true
   let hasPrivateInputs = hasAuthInputs
   let hasUnfilledRequiredPrivateInputs = false
   for (const element of result.elements) {
@@ -440,20 +461,21 @@ function collectPrivateFormContext(result: LinkObservation["result"]): PrivateFo
   return { hasPrivateInputs, hasAuthInputs, hasUnfilledRequiredPrivateInputs, hasSavedPaymentMethod, privateFormKeys, privateFrameKeys }
 }
 
+/** @throws {never} */
 export function classifyControl(element: PageElement, context?: PrivateFormContext): {
   readonly consequence: Consequence
   readonly inReach: boolean
   readonly darkPatterns: readonly DarkPatternKind[]
 } {
   const darkPatterns = detectDarkPatterns(element)
-  const label = (element.label ?? "").trim()
+  const label = (element.label ?? element.title ?? "").trim()
   const type = (element.type ?? "").toLowerCase()
   const inReach = element.disabled !== true
-  if (isPrivateInputElement(element)) {
+  if (isPrivateInputElement(element, context)) {
     return { consequence: "PersonOnly", inReach, darkPatterns }
   }
-  const upstreamTier = element.consequence ?? element.actionTier
-  if (upstreamTier === "person_only") {
+  const upstreamTier = element.actionTier === "commit" ? "commit" : element.consequence
+  if (element.consequence === "person_only") {
     return { consequence: "PersonOnly", inReach, darkPatterns }
   }
   const isDismiss = safeDismissPattern.test(label) && !commitLabelPattern.test(label)
@@ -461,29 +483,29 @@ export function classifyControl(element: PageElement, context?: PrivateFormConte
   const isEditable = isEditableControl(element) || element.tag === "select" || element.role === "combobox"
   const isChoiceControl = type === "checkbox" || type === "radio" || element.role === "checkbox" || element.role === "radio" || element.role === "switch"
   const role = (element.role ?? "").toLowerCase()
-  const selector = element.targetSelector ?? ""
-  const isNavControl =
-    role === "tab" ||
-    role === "link" ||
-    role === "menuitem" ||
-    (element.tag === "a" && role !== "button") ||
-    /(?:^|[\s>])nav(?:$|[.#[:\s>])|\[role=["']?tablist["']?\]/iu.test(selector)
+  const isNavControl = role === "tab" || ((element.tag === "a" || role === "link") &&
+    role !== "button" && Boolean(element.href) && !element.href?.startsWith("#"))
   const isButtonLike = !isEditable && !isChoiceControl && !isNavControl && (
-    element.tag === "button" || role === "button" ||
+    element.tag === "button" || role === "button" || role === "menuitem" || role === "link" || element.tag === "a" ||
     (element.tag === "input" && (type === "submit" || type === "button")) || element.submits === true
   )
   const fKey = formScopeKey(element)
   const inPrivateScope = fKey !== undefined
     ? context?.privateFormKeys.has(fKey) === true
     : context?.privateFrameKeys.has(frameScopeKey(element)) === true
+  if (!isEditable && !isDismiss && (permissionActionPattern.test(label) || (!isChoiceControl && logoutActionPattern.test(label)))) {
+    return { consequence: "PersonOnly", inReach, darkPatterns }
+  }
   if (isButtonLike && !isDismiss && (
     codeDeliveryPattern.test(label) ||
+    directAuthButtonPattern.test(label) ||
     (inPrivateScope && (element.submits === true || privateFormSubmitPattern.test(label))) ||
     (context?.hasAuthInputs === true && privateAuthSubmitPattern.test(label))
   )) {
     return { consequence: "PersonOnly", inReach, darkPatterns }
   }
-  if (upstreamTier === "commit" && isChoiceControl && !isDismiss) {
+  // spec/app/execution.md, "Each step has a consequence class, and Grace takes only the steps that are hers"
+  if (upstreamTier === "commit" && !isDismiss && (isChoiceControl || (isButtonLike && quotePreviewPattern.test(label)))) {
     return { consequence: "PersonOnly", inReach, darkPatterns }
   }
   if (upstreamTier === "commit" && isButtonLike && isRoutineProgress && !isDismiss &&
@@ -493,7 +515,10 @@ export function classifyControl(element: PageElement, context?: PrivateFormConte
   if (upstreamTier === "commit" && !isEditable && !isChoiceControl && !isNavControl && !isDismiss && !isRoutineProgress) {
     return { consequence: "Commit", inReach, darkPatterns }
   }
-  if (isButtonLike && !isDismiss && commitLabelPattern.test(label) && !isRoutineProgress) {
+  if (isButtonLike && !isDismiss && !isRoutineProgress && (
+    commitLabelPattern.test(label) ||
+    ((element.submits === true || type === "submit" || element.tag === "button") && commentSubmitPattern.test(label))
+  )) {
     return { consequence: "Commit", inReach, darkPatterns }
   }
   if (isEditable) {
@@ -503,7 +528,7 @@ export function classifyControl(element: PageElement, context?: PrivateFormConte
   return { consequence: "Routine", inReach, darkPatterns }
 }
 
-function controlState(element: PageElement): string {
+function controlState(element: PageElement, consequence: Consequence): string {
   const parts: string[] = []
   if (element.checked === true) parts.push("checked")
   if (element.checked === false && (element.type === "checkbox" || element.type === "radio" || element.role === "checkbox" || element.role === "radio")) parts.push("unchecked")
@@ -512,7 +537,7 @@ function controlState(element: PageElement): string {
   if (element.expanded === true) parts.push("expanded")
   if (element.expanded === false) parts.push("collapsed")
   if (element.disabled === true) parts.push("disabled")
-  if (element.sensitive == null && element.value && element.value.trim() !== "") {
+  if (consequence !== "PersonOnly" && element.sensitive == null && element.value && element.value.trim() !== "") {
     parts.push(`value=${cleanText(element.value, 48)}`)
   }
   return parts.join(", ")
@@ -569,7 +594,7 @@ function extractMissingPageDetails(
   return cleanText(picked.join("\n"), maxLength)
 }
 
-function collectStructuredRegions(result: LinkObservation["result"], hideNonBlockingCookieFooter: boolean): {
+function collectStructuredRegions(result: LinkObservation["result"], hideNonBlockingCookieFooter: boolean, cleaned: typeof cleanText): {
   readonly regions: RedactedRegion[]
   readonly upstreamWarnings: string[]
 } {
@@ -594,23 +619,23 @@ function collectStructuredRegions(result: LinkObservation["result"], hideNonBloc
   }
   if (sr) {
     for (const dp of sr.darkPatterns ?? []) {
-      const label = cleanText(dp.label ?? dp.text, 96)
+      const label = cleaned(dp.label ?? dp.text, 96)
       upstreamWarnings.push(label ? `${dp.kind}: ${label}` : dp.kind)
     }
     for (const card of (sr.cards ?? []).slice(0, 8)) {
-      const text = cleanText((card.textLines ?? []).join("\n"), 320)
-      const heading = cleanText(card.heading, 80)
+      const text = cleaned((card.textLines ?? []).join("\n"), 320)
+      const heading = cleaned(card.heading, 80)
       addRegion(heading, text, toFlags(card.darkPatterns, text))
     }
     for (const table of (sr.tables ?? []).slice(0, 4)) {
       const rows = (table.rows ?? []).slice(0, 6).map((row) => row.cells.join(" | ")).join("\n")
-      const text = cleanText(rows || (table.columns ?? []).join(" | "), 320)
-      const heading = cleanText(table.caption ?? table.heading, 80)
+      const text = cleaned(rows || (table.columns ?? []).join(" | "), 320)
+      const heading = cleaned(table.caption ?? table.heading, 80)
       addRegion(heading || "Table", text, toFlags(undefined, text))
     }
     for (const landmark of (sr.landmarks ?? []).slice(0, 4)) {
-      const text = cleanText(landmark.textPreview, 320)
-      const heading = cleanText(landmark.heading ?? landmark.label ?? landmark.role, 80)
+      const text = cleaned(landmark.textPreview, 320)
+      const heading = cleaned(landmark.heading ?? landmark.label ?? landmark.role, 80)
       if (hideNonBlockingCookieFooter && (cookieNoticeHeadingPattern.test(heading) || /\bwe\s+use\s+cookies\b/iu.test(text))) continue
       if (text) addRegion(heading, text, toFlags(undefined, text))
     }
@@ -623,45 +648,148 @@ function collectStructuredRegions(result: LinkObservation["result"], hideNonBloc
   })) ?? []
   for (const region of fallbackRegions.slice(0, 12)) {
     if (regions.length >= 12) break
-    const text = cleanText(region.fragments.join("\n"), 320)
-    const heading = cleanText(region.heading ?? region.label, 80)
+    const text = cleaned(region.fragments.join("\n"), 320)
+    const heading = cleaned(region.heading ?? region.label, 80)
     addRegion(heading, text, toFlags(region.darkPatternFlags, text))
   }
   return { regions: regions.slice(0, 12), upstreamWarnings }
 }
 
+function checkoutDetails(text: string): RedactedPageSummary["checkout"] {
+  const unique = (pattern: RegExp) => {
+    const found = new Set([...text.matchAll(pattern)].map((match) => match[1].replace(/\s+/gu, " ")))
+    return found.size === 1 ? [...found][0] : undefined
+  }
+  const total = unique(/\b(?:grand\s+)?total(?:\s+(?:amount|due|today))?[\s:.]*(\$\s*[\d,]+(?:\.\d{2})?)\b(?![./]\d|\/)/giu)
+  const rate = /\btotal\s+rate\b/iu.test(text)
+    ? unique(/\btotal\s+rate[\s:.]*(\$\s*[\d,]+(?:\.\d{2})?\s*(?:\/\s*|per\s+)(?:hr|hour))\b/giu)
+    : unique(/\bhourly\s+rate[\s:.]*(\$\s*[\d,]+(?:\.\d{2})?\s*(?:\/\s*|per\s+)(?:hr|hour))\b/giu)
+  const method = unique(/(?<!\b(?:use|choose|select|switch to)\s)\b((?:Visa|Mastercard|Discover|Amex)\s*(?:[•*]{2,}|ending\s+(?:in\s+)?)\s*\d{4})\b/giu)
+  if (!total && !method && !rate) return undefined
+  return { ...(total ? { total } : {}), ...(method ? { method } : {}), ...(rate ? { rate } : {}) }
+}
+
+/** @throws {never} */
+export function observedCheckout(summary: RedactedPageSummary | undefined, target: string) {
+  const control = summary?.controls.find((item) => item.id === target)
+  if (!summary || !control || control.consequence !== "Commit" ||
+      !/\b(?:pay|payment|order|purchase|book|booking|request|ride|trip|hire)\b/iu.test(control.label) ||
+      /\b(?:cancel|delete|remove|refund)\b/iu.test(control.label)) return undefined
+  const optionName = /^request\s+(.+)$/iu.exec(control.label)?.[1]?.toLowerCase()
+  const choices = !optionName ? [] : summary.controls.filter((item) => {
+    const option = item.label.toLowerCase()
+    return item.role === "option" && (option === optionName || option.startsWith(optionName + ". ") || option.startsWith(optionName + " "))
+  })
+  const selected = choices.filter((item) => item.state.includes("selected"))
+  const choice = selected.length === 1 ? selected[0] : choices.length === 1 ? choices[0] : undefined
+  const priceLabel = choice?.label ?? control.label
+  const prices = new Set([...priceLabel.matchAll(/\$\s*[\d,]+(?:\.\d{2})?\b/gu)].map((match) => match[0]))
+  if (summary.checkout?.total) prices.add(summary.checkout.total)
+  const amounts = new Set([...prices].map((price) => Math.round(Number(price.replace(/[$,\s]/gu, "")) * 100)).filter(Number.isSafeInteger))
+  const amount = amounts.size === 1 ? [...amounts][0] : undefined
+  const suffix = [summary.checkout?.rate, summary.checkout?.method].filter(Boolean).join(" · ")
+  return { amount, conflicting: amounts.size > 1, suffix }
+}
+
+/** @throws {never} */
+export function safeLocation(raw: string): string {
+  const parsed = URL.parse(raw)
+  if (!parsed) return ""
+  parsed.username = ""
+  parsed.password = ""
+  const sensitive = /^(?:access_token|id_token|refresh_token|auth|token|otp|code|password|pwd|passcode|cvv|cvc|card_number|session|session_id)$/iu
+  for (const key of [...parsed.searchParams.keys()]) if (sensitive.test(key)) parsed.searchParams.delete(key)
+  if (/(?:^#|[?&])(?:access_token|id_token|code|token|password|session)=/iu.test(parsed.hash)) parsed.hash = ""
+  return parsed.href
+}
+
+function privateFieldValues(result: LinkObservation["result"], context: PrivateFormContext): string[] {
+  return result.elements.flatMap((item) => isPrivateInputElement(item, context) && item.value?.trim() ? [item.value] : [])
+}
+
+const fixedPageKeys = new Set(["documentId", "frameScope", "snapshotId", "readyState", "id", "tag", "role", "type", "kind", "consequence", "actionTier", "sensitive"])
+
+// spec/app/browserControls.md, "Story: Find a sign-in code"
+/** @throws {never} */
+export function websiteCodeHelp(seen: LinkObservation, mailbox: boolean) {
+  const page = seen.result
+  const field = page.elements.find((item) => item.tag === "input" && item.inViewport && !item.disabled && !item.frame &&
+    (item.sensitive === "one-time-code" || item.sensitive === "otp" || item.sensitive === "verification-code" ||
+      /\b(?:one[- ]time|verification|sign[- ]in|security) code\b/iu.test(item.label ?? "")))
+  if (!field || field.hasInput) return "NoCodeHelp"
+  const text = [page.text, page.structuredRegions?.pageHeading, field.nearbyText, field.heading,
+    ...page.structuredRegions?.cards?.flatMap((card) => card.textLines ?? []) ?? []].join(" ").replace(/\s+/gu, " ")
+  if (!/\b(?:sent|emailed|texted|delivered)\b/iu.test(text) || /\b(?:not|never|couldn['’]t|unable to|failed to)\s+(?:be |been )?(?:send|sent|deliver|delivered|email|text)\b/iu.test(text)) return "NoCodeHelp"
+  const email = /\b(?:e-?mail(?:ed)?|inbox)\b/iu.test(text)
+  const phone = /\b(?:text(?:ed| message)?|SMS|phone|mobile)\b/iu.test(text)
+  return codeHelp(email === phone ? "CodeUnknown" : email ? "CodeByEmail" : "CodeByText", mailbox)
+}
+
+function maskEchoes(value: unknown, fields: readonly string[]): unknown {
+  if (typeof value === "string") return fields.reduce((safe, secret) => safe.replaceAll(secret, "****"), value)
+  if (Array.isArray(value)) return value.map((entry: unknown) => maskEchoes(entry, fields))
+  if (!value || typeof value !== "object") return value
+  return Object.fromEntries(Object.entries(value).map(([key, entry]) =>
+    [key, fixedPageKeys.has(key) ? entry : maskEchoes(entry, fields)]))
+}
+
+/** @throws {never} */
+export function withoutPrivateInputs(observation: LinkObservation): LinkObservation {
+  const result = observation.result
+  const context = collectPrivateFormContext(result)
+  const fields = privateFieldValues(result, context)
+  const url = safeLocation(result.url)
+  if (!context.hasPrivateInputs && url === result.url) return observation
+  const elements = result.elements.map((item) => isPrivateInputElement(item, context)
+    ? { ...item, value: null, hasInput: item.hasInput || Boolean(item.value), options: [] }
+    : item)
+  const safe = { ...observation, result: { ...result, url, elements } }
+  if (!fields.length) return safe
+  const masked = maskEchoes(safe, fields)
+  return Schema.is(LinkObservation)(masked) ? masked : {
+    documentId: observation.documentId, frameScope: "main",
+    result: { snapshotId: result.snapshotId, complete: true, readyState: result.readyState, url: "", blockers: [], elements: [] },
+  }
+}
+
 /** @throws {never} */
 export function summarizeRedactedPage(observation: LinkObservation, fallbackUrl: string): RedactedPageSummary {
   const { result, documentId } = observation
-  const url = result.url || fallbackUrl
+  const url = safeLocation(result.url || fallbackUrl)
+  const privateContext = collectPrivateFormContext(result)
+  const fields = privateFieldValues(result, privateContext)
+  const mask = (text: string) => fields.reduce((safe, secret) => safe.replaceAll(secret, "****"), text)
+  const cleaned = (text: string | null | undefined, size: number) => cleanText(mask(text ?? ""), size)
+  const text = mask(result.text ?? "")
   const origin = URL.parse(url)?.origin ?? ""
-  const title = cleanText(result.title, 120)
-  const primaryHeading = cleanText(
+  const checkout = checkoutDetails(text)
+  const title = cleaned(result.title, 120)
+  const primaryHeading = cleaned(
     result.structuredRegions?.pageHeading ?? result.structuredRegions?.primaryHeading ?? result.statementRegions?.primaryHeading,
     120,
   )
   const elementById = new Map(result.elements.map((item) => [item.id, item]))
   const isConsentAcceptRef = (ref: string | null | undefined): boolean => {
     if (!ref) return false
-    const label = cleanText(elementById.get(ref)?.label ?? elementById.get(ref)?.title, 96)
+    const label = cleaned(elementById.get(ref)?.label ?? elementById.get(ref)?.title, 96)
     return label !== "" && consentAcceptPattern.test(label)
   }
   const blockers: RedactedBlocker[] = result.blockers.slice(0, 8).map((blocker) => ({
     kind: blocker.kind,
     covers: blocker.covers,
-    label: cleanText(blocker.text ?? blocker.label, 80),
+    label: cleaned(blocker.text ?? blocker.label, 80),
     dismissRef: blocker.rejectRef ?? (isConsentAcceptRef(blocker.ref) ? undefined : blocker.ref) ?? undefined,
   }))
   const hasNonBlockingCookieBanner = blockers.some((b) => b.kind === "cookie-consent" && b.covers === "partial" && b.dismissRef === undefined)
-  const { regions: collectedRegions, upstreamWarnings } = collectStructuredRegions(result, hasNonBlockingCookieBanner)
+  const { regions: collectedRegions, upstreamWarnings } = collectStructuredRegions(result, hasNonBlockingCookieBanner, cleaned)
   let regions = collectedRegions
-  if (result.text) {
-    const alertSnippet = extractMissingPageDetails(result.text, regions, (line) => alertDetailLinePattern.test(line), 320)
+  if (text) {
+    const alertSnippet = extractMissingPageDetails(text, regions, (line) => alertDetailLinePattern.test(line), 320)
     if (alertSnippet !== "") {
       regions = [{ heading: "Page alert", text: alertSnippet, darkPatterns: [] }, ...regions]
     }
     const detailSnippet = extractMissingPageDetails(
-      result.text,
+      text,
       regions,
       (line) => keyDetailLinePattern.test(line) || productCodeLinePattern.test(line),
       regions.length === 0 ? 600 : 420,
@@ -680,16 +808,19 @@ export function summarizeRedactedPage(observation: LinkObservation, fallbackUrl:
   }
   regions = regions.slice(0, MAX_REDACTED_REGIONS)
   const seenIds = new Set<string>()
+  const duplicates = new Set<string>()
+  for (const element of result.elements) {
+    if (seenIds.has(element.id)) duplicates.add(element.id)
+    seenIds.add(element.id)
+  }
   const candidateControls: { readonly index: number; readonly priority: number; readonly control: RedactedControl }[] = []
   const targets: PageTarget[] = []
   const warnings = new Set<string>(upstreamWarnings)
-  const privateContext = collectPrivateFormContext(result)
   const { hasPrivateInputs, hasAuthInputs, hasUnfilledRequiredPrivateInputs, hasSavedPaymentMethod } = privateContext
   for (const [index, element] of result.elements.entries()) {
-    if (seenIds.has(element.id)) continue
-    seenIds.add(element.id)
+    if (duplicates.has(element.id)) continue
     const { consequence, inReach, darkPatterns } = classifyControl(element, privateContext)
-    const label = cleanText(element.label ?? element.title ?? element.fieldName, 96)
+    const label = cleaned(element.label ?? element.title ?? element.fieldName, 96)
     targets.push({ id: element.id, consequence, inReach })
     if (darkPatterns.includes("pre-checked-opt-in") || darkPatterns.includes("recurring-default")) {
       warnings.add(`Pre-selected recurring or opt-in control: ${label || element.id}`)
@@ -711,13 +842,13 @@ export function summarizeRedactedPage(observation: LinkObservation, fallbackUrl:
           tag: element.tag,
           role: controlRoleLabel(element),
           label: label || element.id,
-          group: cleanText(element.group, 64),
-          heading: cleanText(element.heading, 64),
-          state: controlState(element),
+          group: cleaned(element.group, 64),
+          heading: cleaned(element.heading, 64),
+          state: mask(controlState(element, consequence)),
           consequence,
           inReach,
           darkPatterns,
-          options: (element.options ?? []).slice(0, 12).map((option) => cleanText(option.label ?? option.value, 48)).filter(Boolean),
+          options: consequence === "PersonOnly" ? [] : (element.options ?? []).slice(0, 12).map((option) => cleaned(option.label ?? option.value, 48)).filter(Boolean),
         },
       })
     }
@@ -752,6 +883,7 @@ export function summarizeRedactedPage(observation: LinkObservation, fallbackUrl:
     domRevision: result.domRevision ?? 0,
     documentId,
     snapshotId: result.snapshotId,
+    ...(checkout ? { checkout } : {}),
     blockers,
     regions,
     controls,

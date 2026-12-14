@@ -7,6 +7,7 @@ import type { SavedDetails } from "../../gen/app__savedDetails.effect.vibe"
 import type { HouseholdReach, PendingCompanionJoin } from "../../gen/app__setup.effect.vibe"
 import type { Videos } from "../../gen/app__videos.effect.vibe"
 import type { LiveCallView } from "./liveCall.ts"
+import type { CompanionCalendarEvent } from "./companionCalendar.ts"
 import type { TabletReminder } from "./reminders.ts"
 import type { RemotePointer } from "./screenControl.ts"
 
@@ -24,6 +25,13 @@ export type VideoClipInfo = {
   readonly duration: string
   readonly url?: string
   readonly captionsUrl?: string
+}
+
+// spec/concierge/ridePlanning.md, "Story: Book a ride"
+export function pendingRideFor(rides: Rides, destination: string, calendarRef: string) {
+  const place = destination.trim().toLowerCase()
+  return rides.rides.some((r) => r.phase === "Requested" && r.vendorRef === "" &&
+    ((calendarRef !== "" && r.calendarRef === calendarRef) || r.destination.trim().toLowerCase() === place))
 }
 
 export type RideBookingDraft = {
@@ -49,7 +57,9 @@ export type CarePlatformSnapshot = {
   readonly deliveries: Deliveries
   readonly medicines: Medicines
   readonly services: Services
+  readonly companionEvents: readonly CompanionCalendarEvent[]
   readonly reminders: readonly TabletReminder[]
+  readonly reminderDraft: TabletReminder | null
   readonly dueReminderId: string | null
   readonly nonSamd: NonSamdGuard
   readonly wellness: WellnessEnrichment

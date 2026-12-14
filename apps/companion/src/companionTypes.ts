@@ -1,4 +1,5 @@
 // spec/companion/index.md, "Story: Keep companion navigation, naming and semantic tokens consistent"; spec/companion/sharedCalendar.md, "Story: Add an appointment or a reminder Margaret sees on her tablet"; spec/companion/servicesHub.md, "Story: OK what Margaret asked for from my phone, and see only what really happened"; spec/companion/notifications.md, "Story: Get a push only when something needs me, and never her private details"
+import type { BillPayPolicy } from "../gen/concierge__billPayGuardrails.ts";
 import type { DigestActor } from "../gen/companion__todayDigest.ts";
 import type { CareCircle } from "../gen/shared__careCircle.ts";
 
@@ -135,7 +136,15 @@ export interface BillCoSignItem {
   readonly status: BillCoSignStatus;
 }
 
+export interface WebsiteBillReview {
+  readonly householdId: string;
+  readonly requestId: string;
+  readonly expiresAt: number;
+  readonly state: BillPayPolicy;
+}
+
 export interface CompanionBillState {
+  readonly websiteReview?: WebsiteBillReview | undefined;
   readonly bills: readonly BillCoSignItem[];
   readonly billLimitCents: number;
   readonly askNewPayee: boolean;
@@ -160,31 +169,40 @@ export interface CompanionNotificationPrefs {
 
 export interface CalendarScheduleItem {
   readonly id: string;
-  readonly kind: "Appointment" | "FamilyVisit" | "Reminder";
+  readonly kind: "Appointment" | "FamilyVisit" | "OtherEvent";
   readonly title: string;
   readonly place: string;
   readonly date: string;
   readonly time: string;
   readonly author: string;
   readonly graceTells: boolean;
+  readonly seenAtMin?: number;
 }
 
 export interface CompanionCalendarMeta {
+  readonly activeEventId?: string;
+  readonly remoteEvent?: CalendarScheduleItem | null;
   readonly activeDate: string;
   readonly activeTime: string;
   readonly extraEvents: readonly CalendarScheduleItem[];
   readonly reminders: readonly CompanionReminder[];
   readonly activeReminderId: string;
+  readonly remindersRevision?: number;
+  readonly reminderDay?: string;
 }
 
 export type ReminderRepeat = "Daily" | "OnDays" | "Once";
 
-export type ReminderOutcome = "Upcoming" | "Done" | "Skipped" | "Snoozed";
+export type ReminderOutcome = "Upcoming" | "Done" | "Skipped" | "Snoozed" | "Reminded" | "Missed";
 
 export interface CompanionReminder {
   readonly id: string;
   readonly title: string;
   readonly time: string;
+  readonly startDate?: string;
+  readonly outcomeDate?: string;
+  readonly history?: Readonly<Record<string, "Done" | "Skipped" | "Missed">>;
+  readonly kind?: string;
   readonly repeats: ReminderRepeat;
   readonly days: readonly number[];
   readonly notes: string;
@@ -195,16 +213,38 @@ export interface CompanionReminder {
   readonly snoozedUntilIso: string;
 }
 
+/** @throws {never} */
+export function formatDateIso(date: Date): string {
+  const year = date.getFullYear();
+  const month = String(date.getMonth() + 1).padStart(2, "0");
+  const day = String(date.getDate()).padStart(2, "0");
+  return `${year}-${month}-${day}`;
+}
+
+/** @throws {never} */
+export function reminderOnDay(reminder: CompanionReminder, day: string): boolean {
+  if (reminder.startDate && day < reminder.startDate) return false;
+  if (reminder.repeats === "Once") return day === (reminder.startDate ?? reminder.outcomeDate ?? formatDateIso(new Date()));
+  return reminder.repeats === "Daily" || reminder.days.includes(new Date(`${day}T12:00:00`).getDay());
+}
+
+/** @throws {never} */
+export function reminderForDay(item: CompanionReminder, today: string): CompanionReminder {
+  if (item.repeats === "Once" || !item.outcomeDate || item.outcomeDate === today) return item;
+  const { outcomeDate: _day, ...plan } = item;
+  return { ...plan, outcome: item.history?.[today] ?? "Upcoming", snoozes: 0, snoozedUntilIso: "" };
+}
+
 export const WEEKDAY_NAMES = ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"] as const;
 
 /** @throws {never} */
-export function reminderScheduleWords(reminder: Pick<CompanionReminder, "repeats" | "days" | "time">): string {
+export function reminderScheduleWords(reminder: Pick<CompanionReminder, "repeats" | "days" | "time" | "startDate">): string {
   const at = reminder.time.trim() === "" ? "" : ` at ${formatClockTime(reminder.time)}`;
   switch (reminder.repeats) {
     case "Daily":
       return `Every day${at}`;
     case "Once":
-      return `Once${at}`;
+      return `Once${reminder.startDate ? ` on ${reminder.startDate}` : ""}${at}`;
     case "OnDays":
       return `${reminder.days.map((day) => WEEKDAY_NAMES[day] ?? "").filter(Boolean).join(", ")}${at}`;
   }
@@ -248,6 +288,10 @@ export function reminderOutcomeWords(reminder: Pick<CompanionReminder, "outcome"
       return "Not today";
     case "Snoozed":
       return "Snoozed";
+    case "Reminded":
+      return "Reminded";
+    case "Missed":
+      return "Missed";
     case "Upcoming":
       return "Upcoming";
   }
@@ -402,6 +446,8 @@ export function formatShortMinute(minuteOfDay: number): string {
 /** @throws {never} */
 export function formatLockScreenCopy(category: string, atMin: number, seniorLabel: string): string {
   const who = seniorLabel.trim() || "She";
+  const localTime = new Date(atMin * 60_000);
+  const minute = atMin >= 1440 ? localTime.getHours() * 60 + localTime.getMinutes() : atMin;
   const possessive = seniorLabel.trim() ? `${seniorLabel.trim()}'s` : "her";
   switch (category) {
     case "home_problem":
@@ -411,9 +457,9 @@ export function formatLockScreenCopy(category: string, atMin: number, seniorLabe
     case "missed_call":
       return `Missed call from ${seniorLabel.trim() || "her"}`;
     case "missed_reminder":
-      return `${who} hasn't answered her ${formatShortMinute(atMin)} reminder`;
+      return `${who} hasn't answered her ${formatShortMinute(minute)} reminder`;
     case "tablet_unreachable":
-      return `Can't reach ${possessive} tablet since ${formatShortMinute(atMin)}`;
+      return atMin === 0 ? `Can't reach ${possessive} tablet` : `Can't reach ${possessive} tablet since ${formatShortMinute(minute)}`;
     case "needs_ok":
       return "Something needs your OK";
     case "stuck":

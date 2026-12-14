@@ -36,6 +36,8 @@ export type RemoteKillTrigger = "StopSafeZonePill" | "HardwareVolumeChord1s" | "
 export type RemoteKillSwitchEvent = { readonly trigger: RemoteKillTrigger; readonly teardownMs: number };
 
 export type PrivateViewPlugin = {
+  matchingLogin?(input: { origin: string }): Promise<unknown>;
+  managePaymentCards?(options?: { dismiss: boolean }): Promise<void>;
   protect(input: { view: PrivateViewKind; active: boolean }): Promise<void>;
   setHostSurface?(input: { transparent: boolean }): Promise<void>;
   terminateRemoteSession?(input: { trigger: RemoteKillTrigger }): Promise<{ teardownMs: number }>;
@@ -166,6 +168,7 @@ export const passwordClient = Capacitor.isPluginAvailable("ElizaPasswords")
   ? createPasswordsClient(registerPlugin<ElizaPasswordsPlugin>("ElizaPasswords")) : undefined;
 
 export const androidHost = Capacitor.isNativePlatform();
+export const paymentCardsAvailable = Capacitor.getPlatform() === "android" && Capacitor.isPluginAvailable("GracePrivateView");
 export const privateViewPlugin = androidHost ? registerPlugin<PrivateViewClient>("GracePrivateView") : undefined;
 
 /** @throws {never} */

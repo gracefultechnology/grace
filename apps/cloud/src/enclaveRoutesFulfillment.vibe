@@ -395,7 +395,8 @@ effect function projectObservedOutcomeToVertical(
   if (op.vertical === "rides") {
     const current = try loadConciergeVerticalState(tx, householdId, "rides", ridePlanningInitial, decodeRidesState)
     const target = current.rides.find((r) => r.id === op.subjectId)
-    if (target === undefined) return
+    if (target === undefined || target.quote.provider !== op.provider || target.vendorRef !== providerRef) return
+    if (op.action === "bookRide" && target.quote.quoteRef !== op.quoteRef) return
     provide Layer.provideMerge(ridePlanningLive(current), noopRideProviderLayer) {
       const rides = try RidePlanningService
       let next = current
@@ -478,7 +479,10 @@ effect function applyObservedStatus(
     evidence: mergedEvidence,
     ...(applied ? { lastError: "" } : {}),
   })
-  if (applied) {
+  // spec/concierge/ridePlanning.md, "Story: Ride day"
+  const pickup = op.vertical === "rides" && op.action === "bookRide" && op.phase === "OpConfirmed" &&
+    op.providerRef === input.providerRef && input.observedStatus === "SawConfirmed" && rideEventForStatus(input.rawStatus) === "PickedUp"
+  if (applied || pickup) {
     try projectObservedOutcomeToVertical(
       tx,
       householdId,
@@ -540,6 +544,12 @@ export effect function handleProviderEventWebhook(
     body.providerRef,
     body.operationKey,
     (tx, householdId, op) => effect {
+      if (op.vertical === "rides" && body.operationKey !== undefined && body.operationKey !== op.idempotencyKey) {
+        return { status: 404 as const, payload: { error: "provider_operation_not_found" } }
+      }
+      if (op.vertical === "rides" && op.providerRef !== "" && op.providerRef !== body.providerRef) {
+        return { status: 409 as const, payload: { error: "provider_operation_transition_rejected" } }
+      }
       const alreadySeen = try hasProviderEventInInbox(tx, householdId, body.provider, body.eventId)
       if (alreadySeen) {
         return {

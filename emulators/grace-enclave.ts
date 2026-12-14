@@ -21,7 +21,9 @@ import {
   handleDocumentsRoutes,
   handleHealthRoute,
   handleLiveKitWebhook,
+  handleProviderEvent,
   handleVaultRoutes,
+  initialBillPolicy,
   type EnclaveAuditEntry,
   type EnclaveCompanionAreaRecord,
   type EnclaveDocumentRecord,
@@ -49,6 +51,8 @@ export type {
 };
 
 export interface GraceEnclaveEmulatorOptions extends EmulatorOptions, RouteOptions {}
+
+export const EMULATOR_SYSTEM_SECRET = "emu-system-actor-secret";
 
 const SECURITY_HEADERS: Readonly<Record<string, string>> = {
   "strict-transport-security": "max-age=63072000; includeSubDomains; preload",
@@ -174,11 +178,14 @@ function createHousehold(householdId: string): EnclaveHouseholdState {
       redialRoutedCount: 0,
     },
     conciergeVoiceHistory: [],
+    providerOperations: [],
+    providerEventInbox: [],
+    rideDispatch: [],
     conciergeVerticals: {
       rides: { trips: [] },
       grocery: { orders: [] },
       medications: { meds: [] },
-      "bill-pay": { payments: [], rollingAverageCents: 14250 },
+      "bill-pay": initialBillPolicy(),
       "home-services": { searches: [], jobs: [] },
       "human-desk": { tickets: [], verified: false },
     },
@@ -413,7 +420,7 @@ export async function createGraceEnclaveEmulator(
   options: GraceEnclaveEmulatorOptions = {},
 ): Promise<RunningEmulator<GraceEnclaveEmulatorState>> {
   const carrierSecret = options.carrierWebhookSecret ?? "emu-carrier-webhook-secret";
-  const systemActorSecret = options.systemActorSecret ?? "emu-system-actor-secret";
+  const systemActorSecret = options.systemActorSecret ?? EMULATOR_SYSTEM_SECRET;
 
   return createEmulatorServer<GraceEnclaveEmulatorState>({
     options,
@@ -489,6 +496,10 @@ export async function createGraceEnclaveEmulator(
       if (handleInviteLookup(req, state, reply)) return;
       if (handleCarrierWebhook(req, state, carrierSecret, reply)) return;
       if (handleLiveKitWebhook(req, state, options, reply)) return;
+      if (req.method === "POST" && req.pathname === "/api/product/enclave/concierge/provider-events") {
+        handleProviderEvent(req, state, systemActorSecret, reply);
+        return;
+      }
 
       const nsHeader = typeof req.headers["x-emulator-namespace"] === "string" ? req.headers["x-emulator-namespace"] : undefined;
       const session = await resolveSession(req, extractSessionToken(req), nsHeader, options, systemActorSecret);

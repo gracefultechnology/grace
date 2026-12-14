@@ -280,10 +280,12 @@ export function cancelBrowserSpeech(): void {
   webView.window.speechSynthesis?.cancel();
 }
 
-export function speakBrowserText(text: string, volume: number, rate: number): boolean {
+export function speakBrowserText(text: string, volume: number, rate: number, localReminder = false): boolean {
   const synth = webView.window.speechSynthesis;
-  if (!synth || typeof synth.speak !== "function" || typeof SpeechSynthesisUtterance === "undefined") return true;
-  const utterance = new SpeechSynthesisUtterance(text);
+  if (!synth || typeof synth.speak !== "function" || typeof SpeechSynthesisUtterance === "undefined") return !localReminder;
+  const voice = localReminder ? synth.getVoices?.().find((v) => v.localService && v.lang.startsWith("en")) : undefined;
+  const utterance = new SpeechSynthesisUtterance(localReminder && !voice ? "You have a reminder." : text);
+  if (voice) utterance.voice = voice;
   utterance.volume = volume;
   utterance.rate = rate;
   synth.speak(utterance);

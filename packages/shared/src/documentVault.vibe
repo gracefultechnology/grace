@@ -95,6 +95,7 @@ export const documentVaultLive = (start?: DocumentVault) =>
         const m = try Machine
         return {
           state: () => m.get(),
+          // spec/shared/documentVault.md, "Story: Read my own papers and share one with Susan"
           ingest: (input) =>
             effect {
               const state = try m.send(
@@ -151,6 +152,7 @@ export const documentVaultLive = (start?: DocumentVault) =>
             },
           tickStepUpLease: (elapsedMin, by) => m.send({ type: "tickStepUpLease", elapsedMin }, by),
           archive: (by) => m.send({ type: "archiveDocument" }, by),
+          // spec/shared/documentVault.md, "Story: Read my own papers and share one with Susan"
           retrievalFlags: (forSeniorChat = false) =>
             effect {
               const current = try m.get()

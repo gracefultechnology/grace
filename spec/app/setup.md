@@ -756,18 +756,19 @@ pure val deviceValues: Set[S::Shell] = Set(
 
 ### A signed-in account with an inactive subscription can redeem a membership code
 
-When the Grace service offers billing, Grace sends the entered code and the
-account shown at submission to the authenticated service. The service refuses
-a request if the signed-in account has changed. After the attempt, Grace reads
-the same account's subscription again and shows the reported plan even if the
-redemption response was interrupted. A valid code grants access without opening
-checkout. The tablet uses its own enrolled account and keeps the code entry and
-result in Account settings. A code cannot redeem against the browser's session
-when the person started on the tablet.
+When the Grace service reports an inactive subscription, Grace offers code
+redemption even if checkout is unavailable. Grace sends the entered code and
+the account shown at submission to the authenticated service. The service
+refuses a request if the signed-in account has changed. After the attempt,
+Grace reads the same account's subscription again and shows the reported plan
+even if the redemption response was interrupted. A valid code grants access
+without opening checkout. The tablet uses its own enrolled account and keeps
+the code entry and result in Account settings. A code cannot redeem against
+the browser's session when the person started on the tablet.
 
 ```quint
 pure def mayRedeemMembershipCode(account: GraceAccount): bool =
-  Set(PlanInactive, PlanInactiveManaged, PlanInactiveManagedCheckout).contains(subscriptionPlan(account))
+  Set(PlanInactive, PlanInactiveBlocked, PlanInactiveManaged, PlanInactiveManagedCheckout).contains(subscriptionPlan(account))
 pure def hasActiveSubscription(account: GraceAccount): bool =
   Set(PlanActive, PlanActiveManaged).contains(subscriptionPlan(account))
 pure def lawMembershipCodesRequireAnInactiveAccount(account: GraceAccount): bool =
@@ -1780,6 +1781,8 @@ pure val graceAccountReadGoogleCall: NativeCall = { plugin: "GraceAccount", meth
 pure val graceAccountEnclaveRequestCall: NativeCall = { plugin: "GraceAccount", method: "enclaveRequest", does: "", as: "", platforms: Set(Android, Desktop), permissions: Set(Network), machine: reflected }
 pure val graceAccountStartSpeechCall: NativeCall = { plugin: "GraceAccount", method: "startSpeech", does: "", as: "", platforms: Set(Android, Desktop), permissions: Set(Network), machine: reflected }
 pure val graceAccountStopSpeechCall: NativeCall = { plugin: "GraceAccount", method: "stopSpeech", does: "", as: "", platforms: Set(Android, Desktop), permissions: Set(Network), machine: reflected }
+pure val matchingLoginCall: NativeCall = { plugin: "GracePrivateView", method: "matchingLogin", does: "", as: "", platforms: Set(Android), permissions: Set(Keychain), machine: reflected }
+pure val managePaymentCardsCall: NativeCall = { plugin: "GracePrivateView", method: "managePaymentCards", does: "", as: "", platforms: Set(Android), permissions: Set(Keychain), machine: reflected }
 pure val passwordsStatusCall: NativeCall = { plugin: "ElizaPasswords", method: "status", does: "", as: "", platforms: Set(Android, Desktop), permissions: Set(Keychain), machine: reflected }
 pure val passwordsUnlockCall: NativeCall = { plugin: "ElizaPasswords", method: "unlock", does: "", as: "", platforms: Set(Android, Desktop), permissions: Set(Biometrics, Keychain), machine: reflected }
 pure val passwordsLockCall: NativeCall = { plugin: "ElizaPasswords", method: "lock", does: "", as: "", platforms: Set(Android, Desktop), permissions: Set(Keychain), machine: reflected }

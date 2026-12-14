@@ -352,10 +352,10 @@ export const ForwardedProviderEventSchema = Schema.Struct({
   eventType: Schema.NonEmptyString,
   status: Schema.NonEmptyString,
   occurredAt: Schema.NonEmptyString,
-  evidence: Schema.Record(
-    Schema.String,
-    Schema.Union([Schema.String, Schema.Number, Schema.Boolean]),
-  ),
+  evidence: Schema.Union([
+    Schema.Struct({ resourceHrefPresent: Schema.Boolean, driver: UberTripDriverSchema, etaMin: Schema.optionalKey(NonNegativeInt) }),
+    Schema.Record(Schema.String, Schema.Union([Schema.String, Schema.Number, Schema.Boolean])),
+  ]),
 })
 
 export type ForwardedProviderEvent = typeof ForwardedProviderEventSchema.Type

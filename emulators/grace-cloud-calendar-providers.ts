@@ -1,5 +1,5 @@
 import type { ServerResponse } from "node:http";
-import { asBoolean, asNumber, asRecord, asString, asStringArray, sendHtml, type ParsedRequest } from "vibestack/emulate";
+import { asBoolean, asRecord, asString, asStringArray, randomToken, sendHtml, type ParsedRequest } from "vibestack/emulate";
 import {
   buildInboxCapabilities,
   extractLinksFromMessage,
@@ -11,112 +11,95 @@ import {
   replyPreparedInboxOperation,
 } from "./grace-cloud-google-http.ts";
 import {
+  connectionPolls,
+  DEFAULT_ACCOUNT_ID,
   GOOGLE_CAPABILITIES,
   GOOGLE_SCOPES,
   jsonReply,
   makeUuid,
   resolveGoogleAuthOrigin,
   resolveSession,
+  settleConnection,
   sha256Hex,
+  sha256Parts,
   type GraceCloudEmulatorOptions,
   type GraceCloudEmulatorState,
   type GraceCloudSession,
 } from "./grace-cloud-types.ts";
+import { validCalendarZone } from "./calendar.ts";
 import { SEED_AUTH } from "./seed-data.ts";
-import { readResponseJsonOrText, requestOrigin } from "./shared.ts";
+import { readFormOrJson, readResponseJsonOrText, requestOrigin } from "./shared.ts";
 
 const PROVIDER_SLUGS = new Set(["google", "outlook", "yahoo", "icloud", "aol"]);
 const FRAMABLE_SLUGS = new Set(["yahoo", "icloud", "aol"]);
-const OCCURRENCE_SUFFIX_RE = /_(\d{8}T\d{6}Z)$/;
+const deviceSchedulePath = "/api/v1/calendar-reminders/device";
 
-function formatOccurrenceStamp(date: Date): string {
-  const pad = (n: number) => String(n).padStart(2, "0");
-  return `${String(date.getUTCFullYear())}${pad(date.getUTCMonth() + 1)}${pad(date.getUTCDate())}T${pad(date.getUTCHours())}${pad(date.getUTCMinutes())}${pad(date.getUTCSeconds())}Z`;
+function calendarKey(state: GraceCloudEmulatorState, session: GraceCloudSession, id: string): string {
+  return JSON.stringify([session.accountId, state.googleGrantId, id]);
 }
 
-function expandRecurringEvents(
-  rawEvents: readonly unknown[],
-  calendarId: string,
-  requestedTimeZone: string | undefined,
-  timeMin: string | undefined,
-  timeMax: string | undefined,
-): Record<string, unknown>[] {
-  const cancelledIds = new Set<string>();
-  for (const item of rawEvents) {
-    const rec = asRecord(item);
-    const id = asString(rec?.id);
-    if (id && asString(rec?.status) === "cancelled") {
-      cancelledIds.add(id);
-    }
+function cancelChangedReminders(state: GraceCloudEmulatorState, session: GraceCloudSession, id: string): void {
+  for (const [key, reminder] of Object.entries(state.calendarReminders)) {
+    if (reminder.accountId !== session.accountId || reminder.grantId !== state.googleGrantId) continue;
+    if (reminder.occurrenceId === id || reminder.seriesId === id) delete state.calendarReminders[key];
   }
-  const minMs = timeMin ? Date.parse(timeMin) : Number.NaN;
-  const maxMs = timeMax ? Date.parse(timeMax) : Number.NaN;
-  const out: Record<string, unknown>[] = [];
-
-  for (const item of rawEvents) {
-    const rec = asRecord(item);
-    if (!rec || asString(rec.status) === "cancelled") continue;
-    const wire = googleCalendarEventToWire(rec, calendarId);
-    if (!wire) continue;
-    if (wire.isAllDay === true && requestedTimeZone) {
-      wire.timezone = requestedTimeZone;
-    }
-    const recurrence = Array.isArray(rec.recurrence) ? rec.recurrence.filter((r): r is string => typeof r === "string") : [];
-    const rrule = recurrence.find((r) => r.toUpperCase().startsWith("RRULE:"));
-    if (!rrule) {
-      out.push(wire);
-      continue;
-    }
-    const freqMatch = /FREQ=(DAILY|WEEKLY|MONTHLY)/i.exec(rrule);
-    const countMatch = /COUNT=(\d+)/i.exec(rrule);
-    const freq = (freqMatch?.[1] ?? "WEEKLY").toUpperCase();
-    const count = Math.min(20, Math.max(1, Number(countMatch?.[1] ?? "4")));
-    const startMs = Date.parse(asString(wire.startAt) ?? "");
-    const endMs = Date.parse(asString(wire.endAt) ?? "");
-    const durationMs = Number.isFinite(startMs) && Number.isFinite(endMs) ? Math.max(0, endMs - startMs) : 3_600_000;
-    const baseId = asString(wire.externalId) ?? "evt";
-    for (let i = 0; i < count; i += 1) {
-      const occStart = new Date(startMs);
-      if (freq === "DAILY") occStart.setUTCDate(occStart.getUTCDate() + i);
-      else if (freq === "WEEKLY") occStart.setUTCDate(occStart.getUTCDate() + i * 7);
-      else if (freq === "MONTHLY") occStart.setUTCMonth(occStart.getUTCMonth() + i);
-      const occEnd = new Date(occStart.getTime() + durationMs);
-      if (Number.isFinite(minMs) && occEnd.getTime() <= minMs) continue;
-      if (Number.isFinite(maxMs) && occStart.getTime() >= maxMs) continue;
-      const occId = `${baseId}_${formatOccurrenceStamp(occStart)}`;
-      if (cancelledIds.has(occId)) continue;
-      out.push({
-        ...wire,
-        externalId: occId,
-        seriesId: baseId,
-        startAt: occStart.toISOString(),
-        endAt: occEnd.toISOString(),
-        metadata: {
-          ...(asRecord(wire.metadata) ?? {}),
-          recurringEventId: baseId,
-        },
-      });
-    }
-  }
-  return out;
 }
 
-async function cancelRecurringOccurrence(
-  req: ParsedRequest,
-  state: GraceCloudEmulatorState,
-  options: GraceCloudEmulatorOptions,
-  calendarId: string,
-  occurrenceId: string,
-  baseId: string,
-): Promise<void> {
-  await googleApiCall(
-    req,
-    state,
-    options,
-    "POST",
-    `/calendar/v3/calendars/${encodeURIComponent(calendarId)}/events`,
-    { id: occurrenceId, recurringEventId: baseId, status: "cancelled", summary: "Cancelled occurrence" },
-  );
+async function handleReminderSchedule(
+  req: ParsedRequest, res: ServerResponse, state: GraceCloudEmulatorState,
+  options: GraceCloudEmulatorOptions, session: GraceCloudSession,
+): Promise<boolean> {
+  const { verify, page } = req.query;
+  const cursor = page === undefined ? undefined : /^([a-f0-9]{64}):([1-9][0-9]{0,8})$/.exec(page);
+  if (req.method !== "GET" || cursor === null || (verify !== undefined && (page !== undefined || !/^[a-zA-Z0-9_-]{1,255}$/.test(verify)))) {
+    jsonReply(req, res, 400, { error: "invalid_request" });
+    return true;
+  }
+  const cutoff = Date.now() - 86_400_000;
+  const rows = Object.values(state.calendarReminders)
+    .filter((r) => state.googleConnected && r.accountId === session.accountId && r.grantId === state.googleGrantId && r.fireAt > cutoff)
+    .sort((a, b) => a.fireAt - b.fireAt || a.occurrenceId.localeCompare(b.occurrenceId))
+    .map(({ grantId, occurrenceId, version, minutes, fireAt, title }) => ({ grantId, occurrenceId, version, minutes, fireAt, title }));
+  if (verify === undefined) {
+    const stamp = sha256Hex(session.accountId + JSON.stringify(rows));
+    if (cursor && stamp !== cursor[1]) {
+      jsonReply(req, res, 409, { error: "schedule_changed" });
+      return true;
+    }
+    const offset = Number(cursor?.[2] ?? 0);
+    jsonReply(req, res, 200, {
+      reminders: rows.slice(offset, offset + 64),
+      nextPage: rows.length > offset + 64 ? `${stamp}:${offset + 64}` : null,
+    });
+    return true;
+  }
+  const selected = rows.find((item) => item.occurrenceId === verify);
+  if (!selected) {
+    jsonReply(req, res, 404, { error: "reminder_unavailable" });
+    return true;
+  }
+  const fetched = await googleApiCall(req, state, options, "GET", `/calendar/v3/calendars/primary/events/${encodeURIComponent(verify)}`);
+  if (!fetched.ok) {
+    jsonReply(req, res, fetched.status === 404 ? 404 : 503, { error: "reminder_unavailable" });
+    return true;
+  }
+  const event = googleCalendarEventToWire(fetched.data);
+  const current = state.calendarReminders[calendarKey(state, session, verify)];
+  if (!event?.editable || event.isAllDay || event.etag !== selected.version || current?.version !== selected.version ||
+      current.fireAt !== selected.fireAt || Date.parse(asString(event.startAt) ?? "") - selected.minutes * 60_000 !== selected.fireAt) {
+    jsonReply(req, res, 409, { error: "reminder_changed" });
+    return true;
+  }
+  jsonReply(req, res, 200, selected);
+  return true;
+}
+
+function eventTimes(body: Record<string, unknown> | undefined, timeZone: string) {
+  const allDay = body?.allDay === true || body?.isAllDay === true;
+  const at = (stamp: string) => allDay ? { date: stamp.slice(0, 10), timeZone } : { dateTime: stamp, timeZone };
+  const start = asString(body?.startAt);
+  const end = asString(body?.endAt);
+  return { ...(start ? { start: at(start) } : {}), ...(end ? { end: at(end) } : {}) };
 }
 
 async function handleGoogleCalendarChangeAndReminder(
@@ -128,123 +111,111 @@ async function handleGoogleCalendarChangeAndReminder(
   body: Record<string, unknown> | undefined,
 ): Promise<boolean> {
   if (req.method === "POST" && req.pathname === "/api/v1/eliza/google/calendar/change") {
-    const action = asString(body?.action) ?? "create";
-    const operationId = asString(body?.operationId) ?? makeUuid(++state.seq);
-    const eventBody = asRecord(body?.event);
-    const calendarId = asString(body?.calendarId)?.trim() || "primary";
-    if (action === "create") {
-      const created = await googleApiCall(
-        req,
-        state,
-        options,
-        "POST",
-        `/calendar/v3/calendars/${encodeURIComponent(calendarId)}/events`,
-        {
-          id: operationId.replaceAll("-", ""),
-          summary: asString(eventBody?.title) ?? "Appointment",
-          location: asString(eventBody?.location) ?? "",
-          start: { dateTime: asString(eventBody?.startAt) ?? new Date().toISOString(), timeZone: "UTC" },
-          end: { dateTime: asString(eventBody?.endAt) ?? new Date().toISOString(), timeZone: "UTC" },
-        },
-      );
-      if (!created.ok) {
-        jsonReply(req, res, 502, { error: "Google request failed." });
-        return true;
-      }
-      const createdRec = asRecord(created.data);
-      jsonReply(req, res, 200, {
-        accountId: session.accountId,
-        operationId,
-        itemId: asString(createdRec?.id) ?? operationId.replaceAll("-", ""),
-        version: asString(createdRec?.etag) ?? '"1"',
-      });
-      return true;
-    }
-    const id = asString(body?.id) ?? "";
+    const action = asString(body?.action);
+    const operationId = asString(body?.operationId);
+    const event = asRecord(body?.event);
+    const repeat = asRecord(event?.repeat);
+    const creating = action === "create";
+    const deleting = action === "delete";
+    const id = creating ? operationId?.replaceAll("-", "") : asString(body?.id);
     const version = asString(body?.version);
-    const headers = version ? { "if-match": version } : undefined;
-    if (action === "delete") {
-      if (OCCURRENCE_SUFFIX_RE.test(id)) {
-        await cancelRecurringOccurrence(req, state, options, calendarId, id, id.replace(OCCURRENCE_SUFFIX_RE, ""));
-        jsonReply(req, res, 200, { accountId: session.accountId, operationId, itemId: id, cancelledOccurrence: true });
-        return true;
-      }
-      const removed = await googleApiCall(
-        req,
-        state,
-        options,
-        "DELETE",
-        `/calendar/v3/calendars/${encodeURIComponent(calendarId)}/events/${encodeURIComponent(id)}`,
-        undefined,
-        headers,
-      );
-      if (!removed.ok) {
-        jsonReply(req, res, removed.status === 412 ? 412 : 502, { error: "Google request failed." });
-        return true;
-      }
-      jsonReply(req, res, 200, { accountId: session.accountId, operationId, itemId: id });
+    const seriesFor = asString(body?.seriesFor);
+    const zone = asString(repeat?.timeZone);
+    if (!operationId || !/^[0-9a-f]{8}-(?:[0-9a-f]{4}-){3}[0-9a-f]{12}$/.test(operationId) || !validCalendarZone(zone) ||
+        !id || !/^[a-zA-Z0-9_-]{1,255}$/.test(id) || (!creating && !deleting && action !== "update") || (!creating && (!version || version === "*")) ||
+        (creating && (body?.id || version || seriesFor)) || body?.accountId !== session.accountId || body.grantId !== state.googleGrantId ||
+        (deleting ? event !== undefined : (!asString(event?.title)?.trim() || !(Date.parse(asString(event?.startAt) ?? "") < Date.parse(asString(event?.endAt) ?? "")))) ||
+        (repeat && (!creating || (repeat.frequency !== "Weekly" && repeat.frequency !== "Monthly") || (event?.allDay ? !!zone : !zone)))) {
+      jsonReply(req, res, 400, { error: "invalid_request" });
       return true;
     }
-    const updated = await googleApiCall(
-      req,
-      state,
-      options,
-      "PATCH",
-      `/calendar/v3/calendars/${encodeURIComponent(calendarId)}/events/${encodeURIComponent(id)}`,
-      {
-        ...(asString(eventBody?.title) ? { summary: asString(eventBody?.title) } : {}),
-        ...(asString(eventBody?.location) !== undefined ? { location: asString(eventBody?.location) } : {}),
-        ...(asString(eventBody?.startAt) ? { start: { dateTime: asString(eventBody?.startAt), timeZone: "UTC" } } : {}),
-        ...(asString(eventBody?.endAt) ? { end: { dateTime: asString(eventBody?.endAt), timeZone: "UTC" } } : {}),
+    const collection = "/calendar/v3/calendars/primary/events";
+    const path = `${collection}/${encodeURIComponent(id)}`;
+    let timeZone = zone ?? "UTC";
+    if (!creating) {
+      const current = await googleApiCall(req, state, options, "GET", path);
+      const raw = asRecord(current.data);
+      const existing = googleCalendarEventToWire(raw);
+      if (!current.ok || !existing || !(seriesFor ? existing.seriesEditable : existing.editable) || existing.etag !== version ||
+          (!deleting && existing.isAllDay !== (event?.allDay === true))) {
+        jsonReply(req, res, 409, { error: "google_item_changed" });
+        return true;
+      }
+      if (seriesFor) {
+        const linked = await googleApiCall(req, state, options, "GET", `${collection}/${encodeURIComponent(seriesFor)}`);
+        if (!linked.ok || asRecord(linked.data)?.recurringEventId !== id) {
+          jsonReply(req, res, 409, { error: "google_item_changed" });
+          return true;
+        }
+      }
+      timeZone = asString(existing.timezone) ?? timeZone;
+    }
+    const change = await googleApiCall(
+      req, state, options, creating ? "POST" : deleting ? "DELETE" : "PATCH", creating ? collection : path,
+      deleting ? undefined : {
+        ...(creating ? { id } : {}),
+        summary: event?.title, location: asString(event?.location) ?? "",
+        ...eventTimes(event, timeZone),
+        ...(repeat ? { recurrence: [repeat.frequency === "Weekly" ? "RRULE:FREQ=WEEKLY" : "RRULE:FREQ=MONTHLY"] } : {}),
       },
-      headers,
+      version ? { "if-match": version } : undefined,
     );
-    if (!updated.ok) {
-      jsonReply(req, res, updated.status === 412 ? 412 : 502, { error: "Google request failed." });
+    if (!change.ok) {
+      jsonReply(req, res, change.status === 400 ? 400 : change.status === 412 || change.status === 409 ? 409 : 502, { error: "google_action_outcome_unknown" });
       return true;
     }
+    if (!creating) cancelChangedReminders(state, session, id);
     jsonReply(req, res, 200, {
-      accountId: session.accountId,
-      operationId,
-      itemId: id,
-      version: asString(asRecord(updated.data)?.etag) ?? '"2"',
+      accountId: session.accountId, operationId, itemId: id,
+      ...(deleting ? {} : { version: asString(asRecord(change.data)?.etag) }),
     });
     return true;
   }
 
-  if (req.method === "POST" && (req.pathname === "/api/v1/eliza/google/calendar/reminder" || req.pathname === "/api/v1/calendar-reminders/device")) {
-    const minutes = asNumber(body?.minutes) ?? 0;
+  if (req.method === "POST" && req.pathname === "/api/v1/eliza/google/calendar/reminder") {
+    const minutes = body?.minutes;
     const occurrenceId = asString(body?.occurrenceId) ?? "";
     const version = asString(body?.version);
-    const baseId = occurrenceId.replace(OCCURRENCE_SUFFIX_RE, "");
-    const fetched = await googleApiCall(
-      req,
-      state,
-      options,
-      "GET",
-      `/calendar/v3/calendars/primary/events/${encodeURIComponent(baseId)}`,
-    );
-    if (fetched.status === 404) {
-      jsonReply(req, res, 404, { error: "Event not found", code: "not_found" });
+    if (!/^[a-zA-Z0-9_-]{1,255}$/.test(occurrenceId) || !version ||
+        (body?.accountId !== undefined && body.accountId !== session.accountId) ||
+        (body?.grantId !== undefined && body.grantId !== state.googleGrantId)) {
+      jsonReply(req, res, 400, { error: "invalid_request" });
       return true;
     }
-    const event = fetched.ok ? googleCalendarEventToWire(fetched.data, "primary") : undefined;
-    const currentEtag = asString(event?.etag) ?? '"1"';
-    if (version && version !== currentEtag) {
+    const binding = { accountId: session.accountId, grantId: state.googleGrantId, occurrenceId, version };
+    const key = calendarKey(state, session, occurrenceId);
+    if (minutes === 0) {
+      const existing = state.calendarReminders[key];
+      if (!existing || existing.version !== version || existing.accountId !== body?.accountId || existing.grantId !== body?.grantId) {
+        jsonReply(req, res, 409, { error: "google_item_changed" });
+        return true;
+      }
+      delete state.calendarReminders[key];
+      jsonReply(req, res, 200, { ...binding, status: "cancelled" });
+      return true;
+    }
+    const fetched = await googleApiCall(req, state, options, "GET", `/calendar/v3/calendars/primary/events/${encodeURIComponent(occurrenceId)}`);
+    if (!fetched.ok) {
+      jsonReply(req, res, fetched.status === 404 ? 404 : 502, { error: "reminder_unavailable" });
+      return true;
+    }
+    const event = googleCalendarEventToWire(fetched.data);
+    if (!event?.editable || event.isAllDay || version !== event.etag) {
       jsonReply(req, res, 409, { error: "Event revision changed", code: "stale_revision" });
       return true;
     }
-    const startMs = Date.parse(asString(event?.startAt) ?? new Date().toISOString());
-    const saved = {
-      accountId: session.accountId,
-      grantId: state.googleGrantId,
-      occurrenceId,
-      version: currentEtag,
-      status: minutes === 0 ? ("cancelled" as const) : ("saved" as const),
-      ...(minutes > 0 ? { minutes, fireAt: startMs - minutes * 60_000 } : {}),
-    };
-    state.calendarReminders[occurrenceId] = saved;
-    jsonReply(req, res, 200, saved);
+    if ((minutes !== 60 && minutes !== 1440) || body?.accountId !== session.accountId || body.grantId !== state.googleGrantId) {
+      jsonReply(req, res, 400, { error: "invalid_request" });
+      return true;
+    }
+    const fireAt = Date.parse(asString(event.startAt) ?? "") - minutes * 60_000;
+    if (!Number.isSafeInteger(fireAt) || fireAt <= Date.now()) {
+      jsonReply(req, res, 400, { error: "invalid_request" });
+      return true;
+    }
+    const title = asString(event.title)?.replace(/[\p{Cc}\p{Cf}]/gu, " ").trim().slice(0, 160) || "Appointment";
+    state.calendarReminders[key] = { ...binding, minutes, fireAt, title, seriesId: asString(event.seriesId) };
+    jsonReply(req, res, 200, { ...binding, status: "saved", minutes, fireAt });
     return true;
   }
 
@@ -265,20 +236,20 @@ async function handleGoogleCalendarSingleEventRoutes(
   res: ServerResponse,
   state: GraceCloudEmulatorState,
   options: GraceCloudEmulatorOptions,
+  session: GraceCloudSession,
   body: Record<string, unknown> | undefined,
 ): Promise<boolean> {
   const eventMatch = /^\/api\/v1\/eliza\/google\/calendar\/events\/([^/]+)$/.exec(req.pathname);
   if (!eventMatch) return false;
   const eventId = decodeURIComponent(eventMatch[1] ?? "");
   const calendarId = req.query.calendarId?.trim() || asString(body?.calendarId)?.trim() || "primary";
-  const baseId = eventId.replace(OCCURRENCE_SUFFIX_RE, "");
   if (req.method === "GET") {
     const fetched = await googleApiCall(
       req,
       state,
       options,
       "GET",
-      `/calendar/v3/calendars/${encodeURIComponent(calendarId)}/events/${encodeURIComponent(baseId)}`,
+      `/calendar/v3/calendars/${encodeURIComponent(calendarId)}/events/${encodeURIComponent(eventId)}`,
     );
     if (!fetched.ok) {
       jsonReply(req, res, fetched.status === 404 ? 404 : 502, { error: "Event not found" });
@@ -296,46 +267,28 @@ async function handleGoogleCalendarSingleEventRoutes(
       state,
       options,
       "PATCH",
-      `/calendar/v3/calendars/${encodeURIComponent(calendarId)}/events/${encodeURIComponent(baseId)}`,
+      `/calendar/v3/calendars/${encodeURIComponent(calendarId)}/events/${encodeURIComponent(eventId)}`,
       {
         ...(asString(body?.title) ? { summary: asString(body?.title) } : {}),
         ...(asString(body?.description) !== undefined ? { description: asString(body?.description) } : {}),
         ...(asString(body?.location) !== undefined ? { location: asString(body?.location) } : {}),
-        ...(asString(body?.startAt) ? { start: { dateTime: asString(body?.startAt), timeZone: asString(body?.timeZone) ?? "UTC" } } : {}),
-        ...(asString(body?.endAt) ? { end: { dateTime: asString(body?.endAt), timeZone: asString(body?.timeZone) ?? "UTC" } } : {}),
+        ...eventTimes(body, asString(body?.timeZone) ?? "UTC"),
+        ...(body?.reminders ? { reminders: body.reminders } : {}),
       },
       { "if-match": ifMatch },
     );
     if (!updated.ok) {
-      jsonReply(req, res, updated.status === 412 ? 412 : 502, { error: "The event changed since it was read." });
+      jsonReply(req, res, updated.status === 400 ? 400 : updated.status === 412 ? 412 : 502, {
+        error: updated.status === 400 ? "invalid_request" : "The event changed since it was read.",
+      });
       return true;
     }
+    if (calendarId === "primary") cancelChangedReminders(state, session, eventId);
     const event = googleCalendarEventToWire(updated.data, calendarId);
     jsonReply(req, res, 200, { event }, { etag: asString(event?.etag) ?? '"2"' });
     return true;
   }
   if (req.method === "DELETE") {
-    if (OCCURRENCE_SUFFIX_RE.test(eventId)) {
-      const current = await googleApiCall(
-        req,
-        state,
-        options,
-        "GET",
-        `/calendar/v3/calendars/${encodeURIComponent(calendarId)}/events/${encodeURIComponent(baseId)}`,
-      );
-      if (!current.ok) {
-        jsonReply(req, res, 404, { error: "Event not found" });
-        return true;
-      }
-      const currentEtag = asString(asRecord(current.data)?.etag);
-      if (currentEtag && currentEtag !== ifMatch) {
-        jsonReply(req, res, 412, { error: "The event changed since it was read." });
-        return true;
-      }
-      await cancelRecurringOccurrence(req, state, options, calendarId, eventId, baseId);
-      jsonReply(req, res, 200, { ok: true, cancelledOccurrence: eventId });
-      return true;
-    }
     const removed = await googleApiCall(
       req,
       state,
@@ -355,6 +308,7 @@ async function handleGoogleCalendarSingleEventRoutes(
       });
       return true;
     }
+    if (calendarId === "primary") cancelChangedReminders(state, session, eventId);
     jsonReply(req, res, 200, { ok: true });
     return true;
   }
@@ -369,7 +323,7 @@ async function handleGoogleCalendarRoutes(
 ): Promise<boolean> {
   if (
     !req.pathname.startsWith("/api/v1/eliza/google/calendar/") &&
-    req.pathname !== "/api/v1/calendar-reminders/device"
+    req.pathname !== deviceSchedulePath
   ) {
     return false;
   }
@@ -378,21 +332,22 @@ async function handleGoogleCalendarRoutes(
     jsonReply(req, res, 401, { error: "unauthorized" });
     return true;
   }
-  if (!state.googleConnected) {
+  if (req.pathname === deviceSchedulePath) return handleReminderSchedule(req, res, state, options, session);
+  const body = asRecord(req.body);
+  const grant = req.query.grantId ?? asString(body?.grantId);
+  if (!state.googleConnected || (grant !== undefined && grant !== state.googleGrantId)) {
     jsonReply(req, res, 409, { error: "Reconnect Google to keep using Calendar.", code: "reauth_required" });
     return true;
   }
-  const body = asRecord(req.body);
-
   if (
     req.method === "GET" &&
-    (req.pathname === "/api/v1/eliza/google/calendar/feed" ||
-      req.pathname === "/api/v1/eliza/google/calendar/events" ||
-      req.pathname === "/api/v1/calendar-reminders/device")
+    (req.pathname === "/api/v1/eliza/google/calendar/feed" || req.pathname === "/api/v1/eliza/google/calendar/events")
   ) {
     const calendarId = req.query.calendarId?.trim() || "primary";
-    const params = new URLSearchParams();
-    if (req.query.pageToken) params.set("pageToken", req.query.pageToken);
+    const params = new URLSearchParams({ singleEvents: "true", orderBy: "startTime" });
+    for (const key of ["timeMin", "timeMax", "timeZone", "pageToken", "maxResults"]) {
+      if (req.query[key]) params.set(key, req.query[key]);
+    }
     const qs = params.toString();
     const fetched = await googleApiCall(
       req,
@@ -402,21 +357,19 @@ async function handleGoogleCalendarRoutes(
       `/calendar/v3/calendars/${encodeURIComponent(calendarId)}/events${qs ? `?${qs}` : ""}`,
     );
     if (!fetched.ok) {
-      jsonReply(req, res, 502, { error: "Google request failed." });
+      jsonReply(req, res, fetched.status === 400 ? 400 : 502, { error: "Google request failed." });
       return true;
     }
-    const items = Array.isArray(asRecord(fetched.data)?.items) ? (asRecord(fetched.data)!.items as unknown[]) : [];
-    const expanded = expandRecurringEvents(items, calendarId, req.query.timeZone, req.query.timeMin, req.query.timeMax);
-    const events = expanded.map((evt) => {
-      const savedReminder = state.calendarReminders[asString(evt.externalId) ?? ""];
-      if (!savedReminder) return evt;
-      return {
-        ...evt,
-        reminders:
-          savedReminder.status === "saved" && savedReminder.minutes !== undefined
-            ? { useDefault: false, overrides: [{ method: "popup", minutes: savedReminder.minutes }] }
-            : { useDefault: false, overrides: [] },
-      };
+    const items: unknown = asRecord(fetched.data)?.items;
+    if (!Array.isArray(items)) {
+      jsonReply(req, res, 502, { error: "Invalid calendar feed." });
+      return true;
+    }
+    const events = items.flatMap((item) => {
+      const event = googleCalendarEventToWire(item, calendarId);
+      if (!event || event.status === "cancelled") return [];
+      if (event.isAllDay && req.query.timeZone) event.timezone = req.query.timeZone;
+      return [event];
     });
     jsonReply(req, res, 200, {
       accountId: session.accountId,
@@ -433,30 +386,43 @@ async function handleGoogleCalendarRoutes(
   if (req.method === "GET" && (req.pathname === "/api/v1/eliza/google/calendar/series" || req.pathname === "/api/v1/eliza/google/calendar/reminder/event")) {
     const occurrenceId = req.query.occurrenceId ?? "";
     const calendarId = req.query.calendarId?.trim() || "primary";
-    const baseId = occurrenceId.replace(OCCURRENCE_SUFFIX_RE, "");
-    const fetched = await googleApiCall(
-      req,
-      state,
-      options,
-      "GET",
-      `/calendar/v3/calendars/${encodeURIComponent(calendarId)}/events/${encodeURIComponent(baseId)}`,
-    );
+    const path = `/calendar/v3/calendars/${encodeURIComponent(calendarId)}/events/`;
+    const fetched = await googleApiCall(req, state, options, "GET", path + encodeURIComponent(occurrenceId));
     if (!fetched.ok) {
-      jsonReply(req, res, 404, { error: "Event not found", code: "not_found" });
+      jsonReply(req, res, fetched.status === 404 ? 404 : 502, { error: "Event not found" });
       return true;
     }
-    const event = googleCalendarEventToWire(fetched.data, calendarId);
-    jsonReply(req, res, 200, {
-      accountId: session.accountId,
-      occurrenceId,
-      event,
-      reminder: state.calendarReminders[occurrenceId] ?? null,
-    });
+    let event = googleCalendarEventToWire(fetched.data, calendarId);
+    if (req.pathname.endsWith("/series")) {
+      const seriesId = asString(event?.seriesId);
+      if (!seriesId || !event?.editable) {
+        jsonReply(req, res, 409, { error: "google_item_changed" });
+        return true;
+      }
+      const series = await googleApiCall(req, state, options, "GET", path + encodeURIComponent(seriesId));
+      event = googleCalendarEventToWire(series.data, calendarId);
+      if (!series.ok || !event?.seriesEditable) {
+        jsonReply(req, res, 409, { error: "google_item_changed" });
+        return true;
+      }
+    } else {
+      const reminder = state.calendarReminders[calendarKey(state, session, occurrenceId)];
+      if (!reminder || reminder.accountId !== session.accountId || reminder.grantId !== state.googleGrantId || calendarId !== "primary") {
+        jsonReply(req, res, 404, { error: "reminder_unavailable" });
+        return true;
+      }
+      if (!event?.editable || event.isAllDay || event.etag !== reminder.version) {
+        jsonReply(req, res, 409, { error: "google_item_changed" });
+        return true;
+      }
+    }
+    jsonReply(req, res, 200, { accountId: session.accountId, occurrenceId, event });
     return true;
   }
 
   if (req.method === "POST" && req.pathname === "/api/v1/eliza/google/calendar/events") {
-    const idempotencyKey = req.headers["idempotency-key"]?.trim();
+    const requestKey = req.headers["idempotency-key"]?.trim();
+    const idempotencyKey = requestKey && calendarKey(state, session, requestKey);
     const fingerprint = sha256Hex(JSON.stringify(body ?? {}));
     if (idempotencyKey) {
       const cached = state.calendarIdempotency[idempotencyKey];
@@ -494,7 +460,7 @@ async function handleGoogleCalendarRoutes(
       },
     );
     if (!created.ok) {
-      jsonReply(req, res, 502, { error: "Google request failed." });
+      jsonReply(req, res, created.status === 400 ? 400 : created.status === 409 ? 409 : 502, { error: "Google request failed." });
       return true;
     }
     const event = googleCalendarEventToWire(created.data, calendarId);
@@ -506,7 +472,7 @@ async function handleGoogleCalendarRoutes(
   }
 
   if (await handleGoogleCalendarChangeAndReminder(req, res, state, options, session, body)) return true;
-  return handleGoogleCalendarSingleEventRoutes(req, res, state, options, body);
+  return handleGoogleCalendarSingleEventRoutes(req, res, state, options, session, body);
 }
 
 async function mailProviderRequest(
@@ -612,6 +578,7 @@ function mapProviderEventToWire(rec: Record<string, unknown>): Record<string, un
     timezone: asString(rec.timezone) ?? "UTC",
     etag: asString(rec.etag) ?? '"1"',
     editable: true,
+    ...(rec.reminders ? { reminders: rec.reminders } : {}),
     attendees: [],
   };
 }
@@ -856,7 +823,7 @@ async function handleProviderMailRoutes(
       req,
       res,
       200,
-      acct
+      acct?.accountId === session.accountId
         ? [
             {
               provider: slug,
@@ -1014,13 +981,26 @@ async function handleProviderCalendarRoutes(
 ): Promise<boolean> {
   const body = asRecord(req.body);
 
+  const account = state.connectedProviders[slug];
+  if (!account || account.accountId !== session.accountId ||
+      [req.query.grantId, body?.grantId].some((id) => id !== undefined && id !== account.grantId) ||
+      [req.query.accountId, body?.accountId].some((id) => id !== undefined && id !== session.accountId)) {
+    jsonReply(req, res, 409, { error: "Reconnect this calendar.", code: "reauth_required" });
+    return true;
+  }
+  const address = account.address.toLowerCase();
+  const seeded = account.accountId === DEFAULT_ACCOUNT_ID && address === `member@${slug}.example`;
+  const calendarRequest = (
+    method: "GET" | "POST" | "PATCH" | "DELETE", path: string, payload?: unknown, headers?: Readonly<Record<string, string>>,
+  ) => mailProviderRequest(req, options, method, path, payload, {
+    ...headers,
+    ...(seeded ? {} : { "x-grace-calendar-owner": sha256Parts([account.accountId, address]) }),
+  });
   const singleEvtMatch = /^events\/([^/]+)$/.exec(sub);
   if (singleEvtMatch) {
     const eventId = decodeURIComponent(singleEvtMatch[1] ?? "");
     if (req.method === "GET") {
-      const fetched = await mailProviderRequest(
-        req,
-        options,
+      const fetched = await calendarRequest(
         "GET",
         `/api/v1/eliza/calendar/${encodeURIComponent(slug)}/events/${encodeURIComponent(eventId)}`,
       );
@@ -1035,9 +1015,7 @@ async function handleProviderCalendarRoutes(
     const ifMatch = requireExactIfMatch(req, res);
     if (!ifMatch) return true;
     if (req.method === "PATCH") {
-      const updated = await mailProviderRequest(
-        req,
-        options,
+      const updated = await calendarRequest(
         "PATCH",
         `/api/v1/eliza/calendar/${encodeURIComponent(slug)}/events/${encodeURIComponent(eventId)}`,
         {
@@ -1046,6 +1024,9 @@ async function handleProviderCalendarRoutes(
           ...(asString(body?.location) !== undefined ? { location: asString(body?.location) } : {}),
           ...(asString(body?.startAt) ? { start: asString(body?.startAt) } : {}),
           ...(asString(body?.endAt) ? { end: asString(body?.endAt) } : {}),
+          timezone: asString(body?.timeZone),
+          isAllDay: asBoolean(body?.isAllDay),
+          reminders: body?.reminders,
         },
         { "if-match": ifMatch },
       );
@@ -1060,9 +1041,7 @@ async function handleProviderCalendarRoutes(
       return true;
     }
     if (req.method === "DELETE") {
-      const removed = await mailProviderRequest(
-        req,
-        options,
+      const removed = await calendarRequest(
         "DELETE",
         `/api/v1/eliza/calendar/${encodeURIComponent(slug)}/events/${encodeURIComponent(eventId)}`,
         undefined,
@@ -1080,7 +1059,7 @@ async function handleProviderCalendarRoutes(
   }
 
   if (req.method === "POST" && (sub === "events" || sub === "")) {
-    const created = await mailProviderRequest(req, options, "POST", `/api/v1/eliza/calendar/${encodeURIComponent(slug)}`, {
+    const created = await calendarRequest("POST", `/api/v1/eliza/calendar/${encodeURIComponent(slug)}`, {
       title: asString(body?.title) ?? asString(body?.summary) ?? "Event",
       description: asString(body?.description) ?? "",
       location: asString(body?.location) ?? "",
@@ -1088,6 +1067,7 @@ async function handleProviderCalendarRoutes(
       end: asString(body?.endAt) ?? asString(body?.end) ?? "2026-12-14T16:00:00Z",
       isAllDay: asBoolean(body?.isAllDay) ?? false,
       timezone: asString(body?.timeZone) ?? "UTC",
+      reminders: body?.reminders,
     });
     if (!created.ok) {
       jsonReply(req, res, 502, { error: "Mail provider calendar request failed." });
@@ -1098,9 +1078,13 @@ async function handleProviderCalendarRoutes(
     return true;
   }
 
-  const upstream = await mailProviderRequest(req, options, "GET", `/api/v1/eliza/calendar/${encodeURIComponent(slug)}`);
+  const upstream = await calendarRequest("GET", `/api/v1/eliza/calendar/${encodeURIComponent(slug)}`);
   const raw = upstream.ok ? asRecord(upstream.data) : undefined;
-  const list = Array.isArray(raw?.events) ? raw.events : [];
+  if (!Array.isArray(raw?.events)) {
+    jsonReply(req, res, 502, { error: "Mail provider calendar request failed." });
+    return true;
+  }
+  const list: readonly unknown[] = raw.events;
   const timeMinMs = req.query.timeMin ? Date.parse(req.query.timeMin) : Number.NaN;
   const timeMaxMs = req.query.timeMax ? Date.parse(req.query.timeMax) : Number.NaN;
   const events = list
@@ -1141,10 +1125,10 @@ async function handleConnectionAndProviderRoutes(
       jsonReply(req, res, 404, { error: "Unknown provider" });
       return true;
     }
-    state.seq += 1;
-    const sessionId = makeUuid(state.seq);
-    const loginHint = asString(body?.loginHint) ?? "";
-    state.connectionSessions[sessionId] = { sessionId, provider: slug, loginHint, status: "pending", address: "" };
+    const sessionId = randomToken("connect", 16);
+    const loginHint = asString(body?.loginHint)?.trim() ?? "";
+    const proof = randomToken("consent", 24);
+    state.connectionSessions[sessionId] = { sessionId, accountId: session.accountId, provider: slug, loginHint, status: "pending", address: "", proof };
     let pageUrl: string;
     if (slug === "google") {
       state.googleOauthStates[sessionId] = { accountId: session.accountId, expectedEmail: loginHint || state.googleEmail, sessionId };
@@ -1164,12 +1148,19 @@ async function handleConnectionAndProviderRoutes(
         options,
         "POST",
         `/api/v1/eliza/connections/${encodeURIComponent(slug)}/sessions`,
-        { loginHint },
+        { loginHint, callback: `${requestOrigin(req)}/connect/outlook?sessionId=${sessionId}&proof=${proof}` },
       );
-      const json = upstream.ok ? asRecord(upstream.data) : undefined;
-      pageUrl = asString(json?.authorizeUrl) ?? `${requestOrigin(req)}/connect/${slug}?sessionId=${sessionId}`;
+      const authorize = URL.parse(asString(asRecord(upstream.data)?.authorizeUrl) ?? "");
+      if (!upstream.ok || !authorize || authorize.origin !== options.mailProvidersOrigin) {
+        delete state.connectionSessions[sessionId];
+        jsonReply(req, res, 502, { error: "provider_unavailable" });
+        return true;
+      }
+      pageUrl = authorize.href;
     } else {
-      pageUrl = `${requestOrigin(req)}/connect/${slug}?sessionId=${sessionId}`;
+      delete state.connectionSessions[sessionId];
+      jsonReply(req, res, 503, { error: "provider_unavailable" });
+      return true;
     }
     jsonReply(req, res, 200, { sessionId, pageUrl, embeddable: FRAMABLE_SLUGS.has(slug) });
     return true;
@@ -1179,26 +1170,30 @@ async function handleConnectionAndProviderRoutes(
   if (connectPageMatch && PROVIDER_SLUGS.has(connectPageMatch[1] ?? "")) {
     const slug = connectPageMatch[1] ?? "";
     const sessionId = req.query.sessionId ?? "";
-    if (req.method === "GET") {
-      sendHtml(
-        res,
-        200,
-        `<!doctype html><html><head><title>Connect ${slug}</title></head><body><h1>Sign in with ${slug}</h1><form method="POST" action="/connect/${slug}?sessionId=${encodeURIComponent(sessionId)}"><button type="submit">Allow Grace</button></form></body></html>`,
-      );
+    const existing = state.connectionSessions[sessionId];
+    if (!existing || existing.provider !== slug || slug === "google") {
+      jsonReply(req, res, 404, { error: "Session not found" });
       return true;
     }
-    if (req.method === "POST") {
-      const existing = state.connectionSessions[sessionId];
-      if (existing) {
-        state.connectionSessions[sessionId] = {
-          ...existing,
-          status: "allowed",
-          address: existing.loginHint || `member@${slug}.example`,
-        };
-      }
-      jsonReply(req, res, 200, { ok: true, provider: slug, sessionId, status: "allowed" });
+    if (existing.status !== "pending") {
+      jsonReply(req, res, 409, { error: "session_closed" });
       return true;
     }
+    if (req.method === "GET" && FRAMABLE_SLUGS.has(slug)) {
+      sendHtml(res, 200, `<!doctype html><title>Connect ${slug}</title><h1>Sign in with ${slug}</h1><form method="POST"><button name="choice" value="allow">Allow Grace</button><button name="choice" value="refuse">Decline</button></form>`);
+      return true;
+    }
+    const choice = slug === "outlook"
+      ? req.method === "GET" && req.query.proof === existing.proof && req.query.choice
+      : req.method === "POST" && readFormOrJson(req.body, req.rawBody).choice;
+    if (choice !== "allow" && choice !== "refuse") {
+      jsonReply(req, res, 400, { error: "invalid_consent" });
+      return true;
+    }
+    const status = choice === "allow" ? "allowed" : "refused";
+    settleConnection(state, sessionId, status, existing.loginHint || `member@${slug}.example`);
+    jsonReply(req, res, 200, { ok: true, provider: slug, sessionId, status });
+    return true;
   }
 
   const sessionOpMatch = /^\/api\/v1\/eliza\/connections\/sessions\/([^/]+)$/.exec(req.pathname);
@@ -1210,42 +1205,39 @@ async function handleConnectionAndProviderRoutes(
     }
     const sessionId = decodeURIComponent(sessionOpMatch[1] ?? "");
     const found = state.connectionSessions[sessionId];
-    if (!found) {
+    if (!found || found.accountId !== session.accountId) {
       jsonReply(req, res, 404, { error: "Session not found" });
       return true;
     }
     if (req.method === "DELETE") {
-      state.connectionSessions[sessionId] = { ...found, status: "cancelled" };
+      if (settleConnection(state, sessionId, "cancelled")) delete state.googleOauthStates[sessionId];
       jsonReply(req, res, 200, { ok: true });
       return true;
     }
     if (req.method === "GET") {
-      const status = found.status === "pending" ? "allowed" : found.status;
-      const address = found.address || found.loginHint || (found.provider === "google" ? state.googleEmail : `member@${found.provider}.example`);
       if (found.status === "pending") {
-        state.connectionSessions[sessionId] = { ...found, status, address };
-      }
-      if (status === "allowed" && found.provider !== "google") {
-        const existingProvider = state.connectedProviders[found.provider];
-        if (!existingProvider) {
-          state.seq += 1;
-          state.connectedProviders[found.provider] = {
-            grantId: makeUuid(state.seq),
-            address,
-            name: found.provider.charAt(0).toUpperCase() + found.provider.slice(1),
-          };
-        } else if (existingProvider.address !== address) {
-          state.connectedProviders[found.provider] = { ...existingProvider, address };
+        const polls = connectionPolls.get(state);
+        if (!polls || polls.has(found)) {
+          jsonReply(req, res, 409, { error: "already_waiting" });
+          return true;
         }
+        await new Promise<void>((resolve) => {
+          const deadline = AbortSignal.timeout(90_000);
+          const finish = () => {
+            polls.delete(found);
+            res.off("close", finish);
+            deadline.removeEventListener("abort", finish);
+            resolve();
+          };
+          polls.set(found, { namespace: req.namespace, finish });
+          res.once("close", finish);
+          deadline.addEventListener("abort", finish);
+        });
+        if (res.destroyed) return true;
+        if (settleConnection(state, sessionId, "cancelled")) delete state.googleOauthStates[sessionId];
       }
-      jsonReply(
-        req,
-        res,
-        200,
-        status === "allowed"
-          ? { status, address, granted: { mail: true, calendar: true, contacts: true } }
-          : { status },
-      );
+      const { status, address } = state.connectionSessions[sessionId];
+      jsonReply(req, res, 200, status === "allowed" ? { status, address, granted: { mail: true, calendar: true, contacts: true } } : { status });
       return true;
     }
   }
@@ -1264,6 +1256,10 @@ async function handleConnectionAndProviderRoutes(
     const hasManualServers = Boolean(incoming || outgoing || asString(body?.imapHost) || asRecord(body?.servers));
     if (!address) {
       jsonReply(req, res, 200, { outcome: "refused", address: "" });
+      return true;
+    }
+    if (!password) {
+      jsonReply(req, res, 200, { outcome: "passwordRefused", address });
       return true;
     }
     if (address.toLowerCase().endsWith(`@${SEED_AUTH.passwordTriggers.manualServersDomain}`) && !hasManualServers) {
@@ -1302,12 +1298,16 @@ async function handleConnectionAndProviderRoutes(
         jsonReply(req, res, 200, { outcome: "needsServers", address });
         return true;
       }
+      if (!upstream.ok || asRecord(upstream.data)?.ok !== true) {
+        jsonReply(req, res, 502, { error: "provider_unavailable" });
+        return true;
+      }
     } else if (password === SEED_AUTH.passwordTriggers.refused) {
       jsonReply(req, res, 200, { outcome: "passwordRefused", address });
       return true;
     }
     state.seq += 1;
-    state.connectedProviders.other = { grantId: makeUuid(state.seq), address, name };
+    state.connectedProviders.other = { accountId: session.accountId, grantId: makeUuid(state.seq), address, name };
     jsonReply(req, res, 200, { outcome: "allowed", address });
     return true;
   }
