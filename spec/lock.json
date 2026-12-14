@@ -670,6 +670,11 @@
         "322bf478f277",
         "795936ef4dde",
         "c2238d8f16ab"
+      ],
+      "Story: Everyday assistive journeys across the eight default web apps / Opening any of the eight default web app shortcuts records its canonical destination URL without mutating the shortcut list": [
+        "f2136857eaa2",
+        "79240bd105a7",
+        "c2238d8f16ab"
       ]
     },
     "spec/kinds/nativeBridge.md": {
