@@ -171,7 +171,7 @@ export function application(plugin: SurfacePlugin | undefined, wifi?: WiFiPlugin
   const noticed = Layer.provideMerge(Layer.provide(notices(wifi, activeReminders), tabletStorage), cared)
   const deviceAccount = platform.native || platform.account !== undefined
   const shell = Layer.provideMerge(Layer.mergeAll(pageHost, started(platform.onboarding === true), persistPreferences(records), connectivity(wifi), keyboard(plugin), guidance, browserGuide(platform.native, host.guideDecision), graceAccount(deviceAccount, cloud !== undefined, platform.account), passwords(platform.vault ?? vault, platform.backup ?? backup, platform.display ?? preferenceDevice, platform.native ? platform.privateView : undefined)), noticed)
-  const managed = Layer.provideMerge(Layer.mergeAll(managedReads(deviceAccount), applyDeviceChoices(platform.native ? platform.display ?? preferenceDevice : undefined), fileLibrary(activeAccount), localPii(platform.agent, platform.localPii)), shell)
+  const managed = Layer.provideMerge(Layer.mergeAll(managedReads(deviceAccount), applyDeviceChoices(platform.native ? platform.display ?? preferenceDevice : undefined), fileLibrary(activeAccount), localPii(platform.agent, platform.localPii, platform.privateView ?? privateViewPlugin, platform.vault ?? vault)), shell)
   const controlled = Layer.provideMerge(conversation(cloud ?? (platform.native || platform.agent !== undefined ? undefined : "browser")), Layer.provideMerge(healthGuard, Layer.provideMerge(replyControls, managed)))
   return Layer.provideMerge(Layer.mergeAll(graceTurns(platform.agent), graceSpeech(platform.native, platform.wake ?? (platform.native ? wakePlugin : undefined)), updates(platform.updater ?? (platform.native ? updaterPlugin : undefined))), controlled)
 }

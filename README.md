@@ -147,6 +147,20 @@ off.
 
 ---
 
+### Shared website twins
+
+Start [vibestack-emulators](https://github.com/SlopDotCash/vibestack-emulators) in a trusted checkout with `pnpm install --frozen-lockfile` and `pnpm start`. On the same machine in Grace with the pinned `vendor/eliza` submodule initialized, run
+
+```sh
+export VIBESTACK_EMULATORS_DIR=/absolute/path/to/vibestack-emulators
+pnpm cli emulate twins gmail gcal --run grace-demo --json
+pnpm cli emulate twins --browse --json
+```
+
+Omit site names to list the entire catalog. The command imports QA code from the specified checkout and returns browser and API links in `data.sites`. Set `VIBESTACK_TWINS_URL` or pass `--url` to use another local origin. The default is `http://127.0.0.1:4319`. With `--browse`, Grace's Eliza walkthrough engine drives Chromium using a deterministic planner. Each search runs in a separate synthetic session after demo sign-in and verification. The driver checks the visible result and API state, resets the temporary session and reports the verified sites. It needs no model key.
+
+To use a configured model, pass a returned URL to `pnpm cli walkthrough --url 'http://127.0.0.1:4319/sites/gmail/?run=grace-demo' --goal 'Find the Search control and describe it'`. Use the demo sign-in and keep approvals with the person. Grace's local service fixtures stay available with `pnpm cli emulate serve`.
+
 ## Quickstart
 
 **Starting a new project? Paste this into your agent:**

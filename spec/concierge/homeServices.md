@@ -12,7 +12,7 @@ Money is in cents. Jobs and the businesses asked about each job are kept in two 
 
 If a Trusted Pro was saved before phone numbers were recorded, Margaret or her caregiver can supply the missing number once. Adding the same name again cannot replace an existing number.
 
-The person can ask for help before Services is set up: asking commits nothing and needs no address. The home address is needed only before a hire releases it, so no hire goes out until the person or a caregiver has confirmed it, which switches Services on; before then, with no job open, the Services glance (accessible via voice, saved route, and Companion while the TaskRabbit shortcut holds the Home Services quarter tile on the active 7/8-stop Home track in `prototype/layer/core.js`) says "Not set up" with "Set it up here, or Susan can from her phone." The person or a caregiver sets the services spending limit and whether the caregiver is asked before every hire ("Ask me every time"), and adds Trusted Pros, each with a name and the phone number Grace calls. The home address is a secret: it reaches no field the rest of Grace reads, and it is kept only in the enclave. Changed by the owner's decision of 2026-12-07: before it, only a caregiver switched Services on, set the limit and added Trusted Pros ("so that Margaret never sets anything up"), no job could start before set-up (`alwaysNoJobBeforeSetUp`, now `alwaysNoAddressReleasedBeforeSetUp`), and a Trusted Pro was a name with no phone number.
+The person can ask for help before Services is set up: asking commits nothing and needs no address. The home address is needed only before a hire releases it, so no hire goes out until the person or a caregiver has confirmed it, which switches Services on. Before then, with no job open, Services reports "Not set up" in its own setup flow. Home has no Services button at any stage. The person or a caregiver sets the services spending limit and whether the caregiver is asked before every hire ("Ask me every time"), and adds Trusted Pros, each with a name and the phone number Grace calls. The home address is a secret: it reaches no field the rest of Grace reads, and it is kept only in the enclave. Changed by the owner's decision of 2026-12-07: before it, only a caregiver switched Services on, set the limit and added Trusted Pros ("so that Margaret never sets anything up"), no job could start before set-up (`alwaysNoJobBeforeSetUp`, now `alwaysNoAddressReleasedBeforeSetUp`), and a Trusted Pro was a name with no phone number.
 
 ```quint
 import careCircle as CC from "../shared/careCircle"
@@ -559,13 +559,13 @@ pure def alwaysHazardKeepsTheFixingTradesJobUrgent(s: Services): bool =
   s.jobs.every(j => (isOpenJob(j.phase) and fixingTrade(s.openProblems, j.category)) implies j.urgent)
 ```
 
-## Story: See Services on Home
+## Story: Check service visit status
 
-> As Margaret, I want the Services card to tell me in one line what matters now: who Grace is calling, the price that is in, waiting for Susan, booking, the visit time, that they are here, or that Services is paused for a problem at home ("Home paused").
+> As Margaret, I want the Services summary to tell me in one line what matters now: who Grace is calling, the price that is in, waiting for Susan, booking, the visit time, that they are here, or that Services is paused for a problem at home ("Home paused").
 
-### The Home card shows the most urgent job
+### The Services summary shows the most urgent job
 
-Most urgent first: "Home paused" (a problem at home is open and no job fixes it), "Mike's didn't come", "No one could come", "Susan said not now", "Waiting for Susan", "Cancelling…", "Mike's arrived", "Booking Mike's…", the booked visit ("Mike's Plumbing · Thursday 10 am"), the prices that are in ("3 plumbers can come", or Grace's pick "Mike's · $180 total"), "A person from Grace's team is calling around", "Grace is asking around" while a business is being asked, and "Not connected yet" when Grace has reached no business; an urgent job comes before every other job. With no open job it says "Nothing booked", and before set-up, with no open job, "Not set up" with "Set it up here, or Susan can from her phone." Changed by the owner's decision of 2026-12-07: before it, a job no business had been asked about read "Grace is calling 3 plumbers".
+Most urgent first: "Home paused" (a problem at home is open and no job fixes it), "Mike's didn't come", "No one could come", "Susan said not now", "Waiting for Susan", "Cancelling…", "Mike's arrived", "Booking Mike's…", the booked visit ("Mike's Plumbing · Thursday 10 am"), the prices that are in ("3 plumbers can come", or Grace's pick "Mike's · $180 total"), "A person from Grace's team is calling around", "Grace is asking around" while a business is being asked, and "Not connected yet" when Grace has reached no business; an urgent job comes before every other job. With no open job the summary reports "Nothing booked" after setup and "Not set up" before setup. Home has no Services button for any of these states. Changed by the owner's decision of 2026-12-07: before it, a job no business had been asked about read "Grace is calling 3 plumbers".
 
 ```quint
 type ServicesGlanceKind =

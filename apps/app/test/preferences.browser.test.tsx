@@ -11,6 +11,7 @@ import { application } from "../src/app.vibe";
 import setupPrompts from "../src/setupPrompts.json" with { type: "json" };
 import type { WakePort } from "../src/graceSpeechPlatform.ts";
 import type { LocalPiiPort } from "../src/localPii.vibe";
+import { createKnownSecretRedactor, KNOWN_SECRET_PLACEHOLDER } from "../src/localPiiSession.ts";
 import { deviceAgent, sentTurn } from "./appBrowserHelpers.tsx";
 import { actOnScreen, mockNetworkReach, mount, tabletView, wakeBoundary } from "./screen.tsx";
 import "../src/main.css";
@@ -325,10 +326,15 @@ it('Enable or disable local PII redaction and load or unload its model', async (
     const said = sentTurn({ text }).said ?? text;
     return Promise.resolve(JSON.stringify({ text: `Drafting note for ${said}`, answers: [], actions: [] }));
   });
+  const knownVaultRedactor = createKnownSecretRedactor(["Sunburst!42", "884422119900"]);
   const runtime = ManagedRuntime.make(application(undefined, undefined, {
     native: true,
     agent: device.agent,
     localPii: piiPort,
+    privateView: {
+      protect: () => Promise.resolve(),
+      redactKnownSecrets: ({ text }) => Promise.resolve(knownVaultRedactor.redact(text)),
+    },
     preferences: {
       read: () => Promise.resolve({ ...stored }),
       write: ({ revision, value }) => {
@@ -379,10 +385,14 @@ it('Enable or disable local PII redaction and load or unload its model', async (
 
   await sendToGraceFromSettings(2);
   expect(sentTurn(device.requests[1].body).said).toBe("Email Margaret Chen at margaret@example.org");
+  await act(() => userEvent.type(page.getByRole("textbox", { name: "Message to Grace" }), "Use Sunburst!42 and reference 8844 2211 9900"));
+  await click("Send");
+  await expect.poll(() => device.requests.length).toBe(3);
+  expect(sentTurn(device.requests[2].body).said).toBe(`Use ${KNOWN_SECRET_PLACEHOLDER} and reference ${KNOWN_SECRET_PLACEHOLDER}`);
   await act(() => userEvent.type(page.getByRole("textbox", { name: "Message to Grace" }), "My SSN is 123-45-6789"));
   await click("Send");
   await expect.element(page.getByText(privateNotice)).toBeVisible();
-  expect(device.requests.length).toBe(2);
+  expect(device.requests.length).toBe(3);
 
   await click("Close Grace");
   await click("Settings");

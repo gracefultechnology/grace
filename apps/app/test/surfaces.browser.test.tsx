@@ -1,4 +1,4 @@
-// spec/shared/calling.md, "Story: Call someone from the tablet"; spec/shared/calling.md, "Story: Keep the call while using the tablet"; spec/shared/calling.md, "Story: Answer a call"; spec/app/calendar.md, "Story: Be reminded at the time and say I did it"; spec/concierge/medicationsAndRefills.md, "Story: Keep the list of medicines and look up labels without identity"; spec/concierge/medicationsAndRefills.md, "Story: Refill a medicine with my own tap"; spec/app/files.md, "Story: Find and open something I saved"; spec/app/files.md, "Story: Look at my photos and have my papers read to me"; spec/app/files.md, "Story: Save, share and remove the chosen file"; spec/app/music.md, "Story: Listen to the radio"; spec/app/videos.md, "Story: Watch what my family sent"; spec/concierge/ridePlanning.md, "Story: Book a ride"; spec/concierge/groceryAndErrands.md, "Story: Set up stores and the spending limit"; spec/concierge/groceryAndErrands.md, "Story: Restock the usual"; spec/concierge/groceryAndErrands.md, "Story: See delivery on Home"; spec/concierge/homeServices.md, "Story: Find and hire help"; spec/concierge/homeServices.md, "Story: Margaret sets up Services"; spec/concierge/homeServices.md, "Story: Visit day"; spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"; spec/shared/careCircle.md, "Story: Tell Susan something is wrong at home"; spec/shared/careCircle.md, "Story: Choose who can call me, view my screen, and control my screen independently"; spec/app/shortcuts.md, "Story: Add, edit, remove and reflow Home shortcuts without blank gaps"
+// spec/shared/calling.md, "Story: Call someone from the tablet"; spec/shared/calling.md, "Story: Keep the call while using the tablet"; spec/shared/calling.md, "Story: Answer a call"; spec/app/calendar.md, "Story: Be reminded at the time and say I did it"; spec/concierge/medicationsAndRefills.md, "Story: Keep the list of medicines and look up labels without identity"; spec/concierge/medicationsAndRefills.md, "Story: Refill a medicine with my own tap"; spec/app/files.md, "Story: Find and open something I saved"; spec/app/files.md, "Story: Look at my photos and have my papers read to me"; spec/app/files.md, "Story: Save, share and remove the chosen file"; spec/app/music.md, "Story: Listen to the radio"; spec/app/videos.md, "Story: Watch what my family sent"; spec/concierge/ridePlanning.md, "Story: Book a ride"; spec/concierge/groceryAndErrands.md, "Story: Set up stores and the spending limit"; spec/concierge/groceryAndErrands.md, "Story: Restock the usual"; spec/concierge/groceryAndErrands.md, "Story: Check delivery status"; spec/concierge/homeServices.md, "Story: Find and hire help"; spec/concierge/homeServices.md, "Story: Margaret sets up Services"; spec/concierge/homeServices.md, "Story: Visit day"; spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"; spec/shared/careCircle.md, "Story: Tell Susan something is wrong at home"; spec/shared/careCircle.md, "Story: Choose who can call me, view my screen, and control my screen independently"; spec/app/shortcuts.md, "Story: Add, edit, remove and reflow Home shortcuts without blank gaps"
 import { groceryInitial, homeServicesInitial, medicationsInitial } from "@repo/concierge";
 import { HomeScreen } from "@repo/ui";
 import { Effect, ManagedRuntime } from "effect";
@@ -6,6 +6,8 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it } from "vitest";
 import { page, userEvent } from "vitest/browser";
+import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe";
+import { Agent } from "../src/agent.vibe";
 import { application } from "../src/app.vibe";
 import { CarePlatform } from "../src/carePlatform.vibe";
 import { careStep } from "../src/replyControls.vibe";
@@ -22,6 +24,24 @@ async function mountOnline(options?: Parameters<typeof application>[2]) {
   await mount(runtime);
   await setTabletOnline(runtime, true);
   return runtime;
+}
+
+// spec/app/shell.md, "Story: Reach everyday tasks from Home"
+async function expectHomeWithoutServiceButtons() {
+  await act(() => userEvent.click(page.getByRole("button", { name: "Page 7", exact: true })));
+  await expect.element(page.getByRole("button", { name: /^Passwords\b/ })).toBeVisible();
+  expect(page.getByRole("button", { name: /^(Delivery|Services)\b/ }).query()).toBeNull();
+}
+
+async function openWithGrace(runtime: Awaited<ReturnType<typeof mountOnline>>, surface: "Delivery" | "Services") {
+  await act(() => runtime.runPromise(Effect.gen(function* () {
+    const { assistant } = yield* (yield* Workspaces).get();
+    const result = yield* (yield* Agent).apply([{ kind: "open", surface }], {
+      origin: "Typed", generation: assistant.conversation.generation, workVersion: assistant.workVersion,
+    });
+    expect(result[0]?.outcome).toBe("Applied");
+  })));
+  await expect.element(page.getByRole("region", { name: surface, exact: true })).toBeVisible();
 }
 
 async function openHomeApp(pageNumber: number, cardPattern: RegExp, regionName: string) {
@@ -136,7 +156,7 @@ it("Margaret hydrates her medicines from the enclave and adds, corrects, removes
   const enclave = fakeEnclave(undefined, { medicines: testMedicinesFixture() });
   const runtime = await mountOnline({ native: false, care: seededCareBoundary(enclave.client, { medicines: medicationsInitial }) });
 
-  await openHomeApp(7, /^Delivery\b/, "Delivery");
+  await openWithGrace(runtime, "Delivery");
   await act(() => userEvent.click(page.getByRole("radio", { name: "Medicine refills" })));
   await expect.element(page.getByText("Call your pharmacy to refill")).toBeVisible();
   expect(page.getByRole("button", { name: "Refill" }).query()).toBeNull();
@@ -191,7 +211,7 @@ it("Refill shows only where Grace can reach the pharmacy, follows the enclave wh
   const runtime = await mountOnline({ native: false, care: seededCareBoundary(enclave.client) });
   const snapshot = () => runtime.runPromise(Effect.flatMap(CarePlatform, (care) => care.snapshot()));
 
-  await openHomeApp(7, /^Delivery\b/, "Delivery");
+  await openWithGrace(runtime, "Delivery");
   await act(() => userEvent.click(page.getByRole("radio", { name: "Medicine refills" })));
   const refill = page.getByRole("button", { name: "Refill" });
   await expect.element(refill).toBeVisible();
@@ -367,7 +387,7 @@ it("Photos slideshow/counter/share/delete-undo and Documents read-aloud/share/de
   await expect.element(page.getByText("Clinic Summary.pdf")).toBeVisible();
 });
 
-// spec/concierge/groceryAndErrands.md, "Story: Restock the usual"; spec/concierge/groceryAndErrands.md, "Story: See delivery on Home"
+// spec/concierge/groceryAndErrands.md, "Story: Restock the usual"; spec/concierge/groceryAndErrands.md, "Story: Check delivery status"
 it("Delivery starts from the household's grocery record in the enclave", async () => {
   const enclave = fakeEnclave(undefined, {
     grocery: {
@@ -378,18 +398,17 @@ it("Delivery starts from the household's grocery record in the enclave", async (
       clock: 10080,
     },
   });
-  await mountOnline({ native: false, care: seededCareBoundary(enclave.client) });
+  const runtime = await mountOnline({ native: false, care: seededCareBoundary(enclave.client) });
 
-  await act(() => userEvent.click(page.getByRole("button", { name: "Page 7", exact: true })));
-  await expect.element(page.getByRole("button", { name: /^Delivery Eggs is due/ })).toBeVisible();
-  await act(() => userEvent.click(page.getByRole("button", { name: /^Delivery\b/ })));
+  await expectHomeWithoutServiceButtons();
+  await openWithGrace(runtime, "Delivery");
   await expect.element(page.getByText("From Instacart. The store shows the prices when you check out.")).toBeVisible();
   await expect.element(page.getByText("Eggs", { exact: true })).toBeVisible();
   await expect.element(page.getByText("Oat milk", { exact: true })).toBeVisible();
   expect(page.getByRole("region", { name: "Set up groceries" }).query()).toBeNull();
 });
 
-// spec/concierge/ridePlanning.md, "Story: Book a ride"; spec/concierge/groceryAndErrands.md, "Story: Set up stores and the spending limit"; spec/concierge/groceryAndErrands.md, "Story: Restock the usual"; spec/concierge/groceryAndErrands.md, "Story: See delivery on Home"; spec/concierge/homeServices.md, "Story: Find and hire help"; spec/concierge/homeServices.md, "Story: Margaret sets up Services"; spec/concierge/homeServices.md, "Story: Visit day"; spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"; spec/shared/careCircle.md, "Story: Tell Susan something is wrong at home"
+// spec/concierge/ridePlanning.md, "Story: Book a ride"; spec/concierge/groceryAndErrands.md, "Story: Set up stores and the spending limit"; spec/concierge/groceryAndErrands.md, "Story: Restock the usual"; spec/concierge/groceryAndErrands.md, "Story: Check delivery status"; spec/concierge/homeServices.md, "Story: Find and hire help"; spec/concierge/homeServices.md, "Story: Margaret sets up Services"; spec/concierge/homeServices.md, "Story: Visit day"; spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"; spec/shared/careCircle.md, "Story: Tell Susan something is wrong at home"
 it("Rides booking, Delivery item edit/checkout, Services visit-day, HazardSheet, and Remembered", async () => {
   const enclave = fakeEnclave();
   const runtime = await mountOnline({ native: false, care: seededCareBoundary(enclave.client) });
@@ -402,10 +421,11 @@ it("Rides booking, Delivery item edit/checkout, Services visit-day, HazardSheet,
   expect(enclave.requests.some((r) => r.path === "/api/product/enclave/concierge/rides" && r.body.includes('"bookRide"'))).toBe(true);
   await act(() => userEvent.click(page.getByRole("button", { name: "Close Rides" })));
 
+  await expectHomeWithoutServiceButtons();
   const groceryPosts = () => enclave.requests
     .filter((r) => r.path === "/api/product/enclave/concierge/grocery" && r.method === "POST")
     .map((r) => JSON.parse(r.body) as Record<string, unknown>);
-  await openHomeApp(7, /^Delivery\b/, "Delivery");
+  await openWithGrace(runtime, "Delivery");
   await expect.element(page.getByRole("region", { name: "Set up groceries" })).toBeVisible();
   await act(() => userEvent.click(page.getByRole("radio", { name: "Kroger" })));
   await act(() => userEvent.click(page.getByRole("button", { name: "Set up groceries" })));
@@ -437,19 +457,22 @@ it("Rides booking, Delivery item edit/checkout, Services visit-day, HazardSheet,
   ]));
   expect(groceryPosts().some((body) => body.action === "submitGroceryCart" || "deliveryAddress" in body)).toBe(false);
   await act(() => userEvent.click(page.getByRole("button", { name: "Close Delivery" })));
-  await act(() => userEvent.click(page.getByRole("button", { name: "Page 7", exact: true })));
-  await expect.element(page.getByRole("button", { name: /^Delivery Ready to check out/ })).toBeVisible();
-  await act(() => userEvent.click(page.getByRole("button", { name: /^Delivery\b/ })));
+  await expectHomeWithoutServiceButtons();
+  await openWithGrace(runtime, "Delivery");
+  await expect.element(page.getByText("Ready to check out")).toBeVisible();
   await act(() => userEvent.click(page.getByRole("button", { name: "Cancel order" })));
   await expect.element(page.getByText("Nothing has been sent to the store, so this only clears the cart.")).toBeVisible();
   await act(() => userEvent.click(page.getByRole("dialog").getByRole("button", { name: "Cancel order" })));
   await expect.element(page.getByText("Cancelled")).toBeVisible();
   expect(page.getByRole("button", { name: "Cancel order" }).query()).toBeNull();
   await act(() => userEvent.click(page.getByRole("button", { name: "Close Delivery" })));
-  await act(() => userEvent.click(page.getByRole("button", { name: "Page 7", exact: true })));
-  await expect.element(page.getByRole("button", { name: /^Delivery Nothing on the way/ })).toBeVisible();
+  await expectHomeWithoutServiceButtons();
+  await openWithGrace(runtime, "Delivery");
+  await expect.element(page.getByText("Cancelled")).toBeVisible();
+  expect(page.getByText("Ready to check out").query()).toBeNull();
+  await act(() => userEvent.click(page.getByRole("button", { name: "Close Delivery" })));
 
-  await openHomeApp(7, /^Services\b/, "Services");
+  await openWithGrace(runtime, "Services");
   await act(() => userEvent.click(page.getByRole("radio", { name: "Electrician" })));
   await act(() => userEvent.click(page.getByRole("button", { name: "Check prices" })));
   await expect.element(page.getByText(/^Not connected yet/)).toBeVisible();
@@ -556,9 +579,10 @@ it("Default-OFF videoCallingEnabled hides Video calling, Benefits, and screen co
 // spec/concierge/homeServices.md, "Story: Margaret sets up Services"
 it("Services: Margaret asks before set-up, then saves her address, her limit and a trusted pro on the tablet", async () => {
   const enclave = fakeEnclave();
-  await mountOnline({ native: false, care: seededCareBoundary(enclave.client, { services: homeServicesInitial }) });
+  const runtime = await mountOnline({ native: false, care: seededCareBoundary(enclave.client, { services: homeServicesInitial }) });
+  await expectHomeWithoutServiceButtons();
 
-  await openHomeApp(7, /^Services\b/, "Services");
+  await openWithGrace(runtime, "Services");
   await expect.element(page.getByRole("heading", { name: "Set up Services" })).toBeVisible();
   await act(() => userEvent.click(page.getByRole("button", { name: "Check prices" })));
   await expect.element(page.getByText(/^Not connected yet/)).toBeVisible();
@@ -578,6 +602,8 @@ it("Services: Margaret asks before set-up, then saves her address, her limit and
   await act(() => userEvent.click(page.getByRole("button", { name: "Add this business" })));
   await expect.element(page.getByRole("listitem").filter({ hasText: "Mike's Plumbing" })).toBeVisible();
   expect(posted("addTrustedPro").map((r) => JSON.parse(r.body) as unknown)).toEqual([{ action: "addTrustedPro", proId: "Mike's Plumbing", phone: "+15135550111" }]);
+  await act(() => userEvent.click(page.getByRole("button", { name: "Close Services" })));
+  await expectHomeWithoutServiceButtons();
 });
 
 // spec/app/shortcuts.md, "Story: Add, edit, remove and reflow Home shortcuts without blank gaps"
@@ -609,18 +635,18 @@ it("HomeScreen without Passwords reflows cleanly across N=0, 7, and 16 shortcuts
           videoCalling={videoCallingEnabled ? { title: "Video calling" } : undefined}
           reminders={{ title: "Reminders" }}
           photos={{ title: "Photos", photos: [] }}
+          page="DocumentsAndRides"
           panels={homeTrack(makeShortcuts(count), false, videoCallingEnabled)}
           music={{ status: "Paused" }}
           videos={{ title: "Videos" }}
-          delivery={{ title: "Delivery" }}
           rides={{ title: "Rides" }}
-          services={{ title: "Services" }}
           documents={{ title: "Documents" }}
         />,
       );
       await Promise.resolve();
     });
     expect(host.querySelector('[data-home-card="passwords"]')).toBeNull();
+    expect(host.textContent).not.toMatch(/Delivery|Services/);
     expect(host.querySelector('[data-home-card="videoCalling"]') !== null).toBe(videoCallingEnabled);
     return host.querySelectorAll('[data-home-pager] button[aria-label^="Page "]').length;
   };

@@ -37,8 +37,9 @@ References: PRD MVP01–06, ANDROID01–10, ENG02–03; prototype `homeCards`,
 > comes into view beside them unless I have Video calling enabled, in
 > which case I see Video calling first. There is no empty space for a
 > hidden card. I continue through Photos, my website shortcuts, Documents
-> and a full-height Passwords card. A dot takes me directly to that pair
-> of columns. Home or Back takes me to the first pair in one step. Each card opens its own app,
+> and a full-height Passwords card. A dot takes me directly to a pair of
+> columns. Home has no Delivery or Services buttons, even after setup.
+> Home or Back takes me to the first pair in one step. Each card opens its own app,
 > and returning Home keeps my conversation and what each app holds.
 > With Grace open at the bottom, every page keeps the same cards, in narrower
 > columns above her window, and the page I am looking at stays the one I see
@@ -117,6 +118,12 @@ With eight default shortcuts and Passwords there are seven stops, eight
 with Video calling enabled. A stop is named for its right column so adding
 or removing shortcuts does not change a saved app destination. If the
 selected column disappears, move to the nearest remaining destination.
+
+The saved route `DeliveryAndPasswords` ends at Documents and Passwords.
+Delivery and Services stay out of Home navigation before and after setup,
+online or offline, including in compact mode and when Passwords is absent.
+Neither takes a slot, row or focus stop. Grace can still open both apps.
+The Instacart and TaskRabbit website shortcuts are independent.
 
 ```quint
 type HomeCard = CalendarCard | EmailCard | InternetCard | VideoCallingCard | RemindersCard | PhotosCard | MusicCard
@@ -272,7 +279,8 @@ pure def isTaskSurface(destination: Surface): bool = destination != DeviceSettin
 pure def effectiveRemoteControl(s: Shell): bool = s.videoCallingEnabled and s.remoteControlEnabled
 pure def showsScreenPermissionsInSettings(s: Shell): bool = effectiveRemoteControl(s)
 pure def showsHazardVideoCallAction(s: Shell): bool = s.videoCallingEnabled
-pure def cardVisible(s: Shell, card: HomeCard): bool = card != VideoCallingCard or s.videoCallingEnabled
+pure def cardVisible(s: Shell, card: HomeCard): bool =
+  card != DeliveryCard and card != ServicesCard and (card != VideoCallingCard or s.videoCallingEnabled)
 pure def canSetVideoCallingEnabled(s: Shell, on: bool): bool = on != s.videoCallingEnabled
 pure def setVideoCallingEnabled(s: Shell, on: bool): Shell = {
   ...s,
@@ -300,6 +308,9 @@ pure def openSurface(s: Shell, destination: Surface): Shell = {
 pure def alwaysVideoCallingSurfaceRequiresFlag(s: Shell): bool =
   (s.remoteControlEnabled implies s.videoCallingEnabled) and
   ((s.surface == VideoCalling or s.returnSurface == VideoCalling) implies s.videoCallingEnabled)
+pure def lawHomeOmitsDeliveryAndServicesButKeepsTheirRoutes(s: Shell): bool =
+  not(cardVisible(s, DeliveryCard)) and not(cardVisible(s, ServicesCard)) and
+    (s.readiness == Ready implies (canOpenSurface(s, Delivery) and canOpenSurface(s, Services)))
 pure def lawVideoCallingDisabledHidesCallingAndControl(s: Shell): bool =
   not(s.videoCallingEnabled) implies
     (not(cardVisible(s, VideoCallingCard)) and
@@ -548,11 +559,11 @@ pure def lawOfflineInternetIsQuiet(connectivity: Connectivity): bool =
 ### Offline, a card fed by the internet keeps what it last showed and never shows something happening now
 
 While the tablet is not connected, every card whose news comes over the
-internet (Video calling, Photos, Music, Videos, Documents, Rides,
-Delivery and Services) keeps what it last showed and says, as Camilla's
+internet (Video calling, Photos, Music, Videos, Documents and Rides)
+keeps what it last showed and says, as Camilla's
 cards do, "Last updated a few minutes ago". None of them shows a live state:
-no car on the way, no call under way, no delivery arriving; a ride booked for
-later still shows its day, time and place. Video calling keeps its faces.
+no car on the way or call under way. A ride booked for later still shows
+its day, time and place. Video calling keeps its faces.
 Calendar, Email and Internet keep their own offline words, and Reminders and
 Passwords, which live on the tablet, work as they do online.
 
@@ -572,16 +583,19 @@ pure def lawLocalCardsWorkOffline(connectivity: Connectivity, glanceIsLive: bool
     not(cardSaysLastUpdated(PasswordsCard, connectivity))
 ```
 
-### Offline, the Rides, Delivery, Services and Video calling cards hide every line that says something is happening now
+### Offline, Rides, Delivery, Services and Video calling hide every line that says something is happening now
 
-Each of these four cards takes its line from its own glance: [rides](../concierge/ridePlanning.md),
-[delivery](../concierge/groceryAndErrands.md), [services](../concierge/homeServices.md) and
-[video calling](../shared/calling.md). While the tablet is not connected, a line that says something is
-happening now is not shown, and the card says only "Last updated a few minutes ago" in its place:
-for Rides "Your car is here", "On the way", "Car in 6 min" and "Booking your ride…"; for Delivery
-"Arriving 2–4 pm"; for Services "Mike's arrived", "Booking Mike's…", "Cancelling…" and Grace or her
-team calling around; for Video calling "On a call with David" and "Calling David…". Every other line,
-a ride booked for Friday or a missed call included, stays as it was. Online, every line shows.
+While offline, Grace hides lines that report live activity. On Home,
+[rides](../concierge/ridePlanning.md) replaces "Your car is here", "On the
+way", "Car in 6 min" and "Booking your ride…" with "Last updated a few
+minutes ago". [Video calling](../shared/calling.md) does the same for
+"On a call with David" and "Calling David…".
+
+The [delivery](../concierge/groceryAndErrands.md) summary hides "Arriving
+2–4 pm". The [services](../concierge/homeServices.md) summary hides
+"Mike's arrived", "Booking Mike's…", "Cancelling…" and calls to find help.
+Delivery and Services have no Home buttons. Other lines, including a ride
+booked for Friday or a missed call, stay as they were.
 
 ```quint
 pure def rideLineIsLive(kind: RP::RideGlanceKind): bool =

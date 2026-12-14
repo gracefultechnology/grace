@@ -1391,8 +1391,11 @@ jobs:
           cache-verification: "false"
           skip-prepare: "true"
           install-chromium: "true"
-      - name: Run unit and UI component browser tests
-        run: pnpm all //#test @repo/app#test @grace/cloud#test @repo/benchmark#test @repo/cli#test @repo/ui#test @repo/ui#test:browser --concurrency=4 --continue=dependencies-successful --summarize --log-order=stream
+      - name: Run the app tests and assistive browser journeys
+        run: pnpm all @repo/app#test --concurrency=4 --continue=dependencies-successful --summarize --log-order=stream
+      - name: Run the remaining unit and UI component browser tests
+        if: "!cancelled() && steps.setup.outcome == 'success'"
+        run: pnpm all //#test @grace/cloud#test @repo/benchmark#test @repo/cli#test @repo/ui#test @repo/ui#test:browser --concurrency=4 --continue=dependencies-successful --summarize --log-order=stream
       - *report-turbo-timings
       - if: failure()
         uses: actions/upload-artifact@v7

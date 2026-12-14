@@ -134,8 +134,8 @@ it('Reach all seven Home positions and real surfaces while keeping the left rail
 
   await act(() => userEvent.click(next));
   await expect.element(page.getByRole("button", { name: "Page 7", exact: true })).toHaveAttribute("aria-current", "true");
-  await expect.element(page.getByRole("button", { name: /^Delivery\b/ })).toBeVisible();
-  await expect.element(page.getByRole("button", { name: /^Services\b/ })).toBeVisible();
+  expect(page.getByRole("button", { name: /^Delivery\b/ }).query()).toBeNull();
+  expect(page.getByRole("button", { name: /^Services\b/ }).query()).toBeNull();
   const passwords = page.getByRole("button", { name: /^Passwords\b/ });
   await expect.element(passwords).toBeVisible();
   await expect.element(passwords).toHaveAttribute("data-story", homeStory);

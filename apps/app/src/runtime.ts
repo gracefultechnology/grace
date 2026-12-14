@@ -5,6 +5,7 @@ import { agentPlugin } from "./agentPlugin.ts";
 import { application } from "./app.vibe";
 import { resolveTabletEnclaveOrigin } from "./enclaveClient.vibe";
 import { createInferenceDecisionsClient } from "./inference.egress.vibe";
+import { createBrowserLocalPiiPort } from "./localPiiSession.ts";
 import { activeAccountPlugin, desktopHost, devicePlugin, passwordClient, wifiPlugin } from "./surfacePlugin.ts";
 import type { Runtime } from "./useApp.ts";
 
@@ -24,6 +25,7 @@ export function createAppRuntime(native: boolean): Runtime {
       enclaveOrigin,
       guideDecision,
       agent: agentPlugin,
+      localPii: desktop.localPii ?? createBrowserLocalPiiPort(),
       vault: desktop.vault ?? passwordClient,
       files: desktop.files,
       account: desktop.account,
@@ -38,6 +40,7 @@ export function createAppRuntime(native: boolean): Runtime {
     account,
     enclaveOrigin,
     agent: agentPlugin,
+    localPii: native ? undefined : createBrowserLocalPiiPort(),
     vault: passwordClient,
   }));
 }

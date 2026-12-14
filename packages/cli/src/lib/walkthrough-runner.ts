@@ -408,7 +408,7 @@ export function isWalkthroughOutcomeOk(args: {
   return args.status === "needs_person" || args.status === "needs_commit_approval";
 }
 
-async function loadElizaWalkthrough(rootDir: string): Promise<ElizaWalkthroughModule> {
+export async function loadElizaWalkthrough(rootDir: string): Promise<ElizaWalkthroughModule> {
   const enginePath = assertElizaWalkthroughAvailable(rootDir);
   const mod: unknown = await import(pathToFileURL(enginePath).href);
   if (

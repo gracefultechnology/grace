@@ -7,6 +7,7 @@ import { Effect, Schema } from "effect";
 import type { PluginListenerHandle } from "@capacitor/core";
 import { type AccountClient, accountPlugin } from "./accountPlugin.ts";
 import type { FilesClient } from "./filesPlugin.ts";
+import type { KnownSecretRedactionResult, LocalPiiPort } from "./localPiiSession.ts";
 import { createPasswordsClient, type ElizaPasswordsPlugin, type ElizaSurfaceManagerPlugin, type PasswordsClient, type WiFiPlugin } from "@elizaos/os-bridges";
 
 export type { AccountClient } from "./accountPlugin.ts";
@@ -28,7 +29,9 @@ export type DesktopGuideDecision = (
 export type PasswordVaultClient = Pick<
   PasswordsClient,
   "status" | "unlock" | "lock" | "list" | "anySaved" | "openEditor" | "remove" | "reveal" | "copy" | "openAutofillSettings"
->;
+> & {
+  readonly redactKnownSecrets?: (text: string) => Promise<KnownSecretRedactionResult>;
+};
 
 export type PrivateVerificationApp = "email" | "messages";
 export type PrivateViewKind = "vault" | "browser" | "account" | "remoteRedacted";
@@ -37,6 +40,7 @@ export type RemoteKillSwitchEvent = { readonly trigger: RemoteKillTrigger; reado
 
 export type PrivateViewPlugin = {
   matchingLogin?(input: { origin: string }): Promise<unknown>;
+  redactKnownSecrets?(input: { text: string }): Promise<KnownSecretRedactionResult>;
   managePaymentCards?(options?: { dismiss: boolean }): Promise<void>;
   protect(input: { view: PrivateViewKind; active: boolean }): Promise<void>;
   setHostSurface?(input: { transparent: boolean }): Promise<void>;
@@ -116,6 +120,7 @@ export type GraceDesktopHost = {
   readonly privateView?: PrivateViewClient;
   readonly screenCapture?: ScreenCapturePlugin;
   readonly account?: AccountClient;
+  readonly localPii?: LocalPiiPort;
   readonly allowExtraOrigins?: readonly string[];
 };
 
@@ -202,6 +207,14 @@ function isAccountClient(value: unknown): value is AccountClient {
     typeof value.addListener === "function";
 }
 
+function isLocalPiiPort(value: unknown): value is LocalPiiPort {
+  return isRecord(value) &&
+    typeof value.warmPii === "function" &&
+    typeof value.unloadPii === "function" &&
+    isOptionalFunction(value.createSession) &&
+    isOptionalFunction(value.redactKnownSecrets);
+}
+
 function isGraceDesktopHost(value: unknown): value is GraceDesktopHost {
   return isRecord(value) &&
     isSurfacePlugin(value.surface) &&
@@ -211,6 +224,7 @@ function isGraceDesktopHost(value: unknown): value is GraceDesktopHost {
     (value.files === undefined || isFilesClient(value.files)) &&
     (value.privateView === undefined || isPrivateViewClient(value.privateView)) &&
     (value.account === undefined || isAccountClient(value.account)) &&
+    (value.localPii === undefined || isLocalPiiPort(value.localPii)) &&
     (value.allowExtraOrigins === undefined || isStringArray(value.allowExtraOrigins));
 }
 

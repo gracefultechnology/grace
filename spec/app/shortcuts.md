@@ -1,6 +1,6 @@
 # Home quarter-tile web app shortcuts and reflow
 
-Home keeps the built-in services available alongside quarter-tile web app shortcuts that open directly inside Grace's browser with her on-screen assistive guide. Four quarter tiles fit in one main-card column slot as a 2×2 grid; two tiles stack vertically as a 1×2 half-slot. The person can open any shortcut, add new websites from the browser, remove unwanted shortcuts safely from Settings, or restore any removed default shortcuts, and Home reflows deterministically without empty slots or empty pages.
+Home offers quarter-tile web app shortcuts that open directly inside Grace's browser with her on-screen assistive guide. Instacart and TaskRabbit remain available without separate Delivery and Services buttons. Four quarter tiles fit in one main-card column slot as a 2×2 grid; two tiles stack vertically as a 1×2 half-slot. The person can open any shortcut, add new websites from the browser, remove unwanted shortcuts safely from Settings, or restore any removed default shortcuts, and Home reflows deterministically without empty slots or empty pages.
 
 ## Story: Open everyday web apps from quarter tiles on Home
 

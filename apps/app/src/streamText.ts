@@ -119,6 +119,67 @@ export function screenStreamingText(extracted: string): string | undefined {
   return trimmed;
 }
 
+export interface StreamingScreener {
+  screen(extracted: string): string | undefined;
+}
+
+const STREAM_SCREEN_OVERLAP = 240;
+
+function findSafeWindowStart(text: string, target: number): number {
+  if (target <= 0) return 0;
+  let index = Math.min(target, text.length - 1);
+  while (index > 0) {
+    const prev = text.charCodeAt(index - 1);
+    const curr = text.charCodeAt(index);
+    if ((prev === 46 || prev === 33 || prev === 63 || prev === 10) && (curr === 32 || curr === 10 || curr === 9)) {
+      return index + 1;
+    }
+    index -= 1;
+  }
+  let space = Math.min(target, text.length - 1);
+  while (space > 0 && text.charCodeAt(space) !== 32 && text.charCodeAt(space) !== 10) {
+    space -= 1;
+  }
+  return space > 0 ? space + 1 : 0;
+}
+
+export function createStreamingScreener(): StreamingScreener {
+  let safeOffset = 0;
+  let verifiedPrefix = "";
+  let lastInput: string | undefined;
+  let lastOutput: string | undefined;
+
+  return {
+    screen(extracted: string): string | undefined {
+      const trimmed = extracted.trim();
+      if (trimmed === "") return undefined;
+      if (trimmed === lastInput) return lastOutput;
+      let passed: boolean;
+      if (safeOffset > 0 && trimmed.length >= safeOffset && trimmed.startsWith(verifiedPrefix)) {
+        passed = screenStreamingText(trimmed.slice(safeOffset)) !== undefined;
+      } else {
+        safeOffset = 0;
+        verifiedPrefix = "";
+        passed = screenStreamingText(trimmed) !== undefined;
+      }
+      lastInput = trimmed;
+      if (!passed) {
+        lastOutput = undefined;
+        return undefined;
+      }
+      if (trimmed.length > safeOffset + STREAM_SCREEN_OVERLAP * 2) {
+        const nextOffset = findSafeWindowStart(trimmed, trimmed.length - STREAM_SCREEN_OVERLAP);
+        if (nextOffset > safeOffset) {
+          safeOffset = nextOffset;
+          verifiedPrefix = trimmed.slice(0, safeOffset);
+        }
+      }
+      lastOutput = trimmed;
+      return trimmed;
+    },
+  };
+}
+
 export function safeStreamingText(raw: string): string | undefined {
   const extracted = extractStreamingReplyText(raw);
   if (extracted === undefined) return undefined;

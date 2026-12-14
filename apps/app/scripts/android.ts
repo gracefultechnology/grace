@@ -114,10 +114,13 @@ const wakeNotices = [
 ];
 const wakeKeywords = "▁HE Y ▁GRA CE @HEY_GRACE\n";
 const localPiiAssets = "grace-pii";
-const localPiiModelFiles = [
+const localPiiRouterModel = { name: "bert-tiny-pii-router-q8_0.gguf", sha256: "906d9bc01a8928f158e0ef8779365e759723368aaa867580e6291f1af22fa294" };
+const localPiiDetectorModels = [
+  { name: "nym-pii-multilingual-small-q4_0-emb-q8_0-body.gguf", sha256: "0ad9bebd9d0eb10c7125595fc50df1c2aac7ddac56d2d524b01fdab63eab608c" },
+  { name: "nym-pii-multilingual-small-q4_0-emb-f16-body.gguf", sha256: "8be597f7ad574c67cefe977885de7fa7eb13fe791cc31041069fcfb9b2a035c9" },
   { name: "nym-pii-multilingual-small-q8_0-emb-f16-body.gguf", sha256: "047dca00892e3aff00ccc500095ab6c95d1f42f94da8a40300862bf4abd7ccf9" },
-  { name: "bert-tiny-pii-router-q8_0.gguf", sha256: "906d9bc01a8928f158e0ef8779365e759723368aaa867580e6291f1af22fa294" },
 ];
+const localPiiModelFiles = [localPiiRouterModel, ...localPiiDetectorModels];
 const localPiiNativeLibraries = ["libelizainference.so", "libparadeevoicejni.so"];
 const wakeDownload = "https://github.com/k2-fsa/sherpa-onnx/releases/download/";
 const wakeLimit = 64 * 1024 * 1024;
@@ -250,6 +253,79 @@ function stageWakeRuntime(abi: Abi) {
   writeIfChanged(gradle, script);
   const source = (file: string) => ({ root: "consumer", path: path.relative(app, file) });
   return { assets: source(assets), jniLibs: source(jniLibs), gradle: source(gradle) };
+}
+
+function verifyLocalPiiBytes(bytes: Buffer, digest: string, name: string) {
+  if (sha256(bytes) !== digest) throw new Error(`Local PII model input differs from its pin: ${name}`);
+  return bytes;
+}
+
+function findLocalPiiFile(root: string, name: string): string | undefined {
+  const direct = path.join(root, name);
+  if (existsSync(direct)) return direct;
+  const nested = path.join(root, "assets", localPiiAssets, name);
+  return existsSync(nested) ? nested : undefined;
+}
+
+function stageLocalPiiRuntime(abi: Abi) {
+  const configured = process.env.GRACE_LOCAL_PII_MODELS_DIR?.trim() ?? "";
+  const candidates = [
+    ...(configured ? [configured] : []),
+    path.join(artifacts, "local-pii", abi),
+    path.join(upstream, "packages/os/dist/android/local-pii", abi),
+  ];
+  let sourceRoot: string | undefined;
+  let routerInput: string | undefined;
+  let detectorItem: (typeof localPiiDetectorModels)[number] | undefined;
+  let detectorInput: string | undefined;
+  for (const candidate of candidates) {
+    if (!existsSync(candidate)) continue;
+    const foundRouter = findLocalPiiFile(candidate, localPiiRouterModel.name);
+    if (foundRouter === undefined) continue;
+    const foundDetector = localPiiDetectorModels.find((item) => findLocalPiiFile(candidate, item.name) !== undefined);
+    if (foundDetector === undefined) continue;
+    sourceRoot = candidate;
+    routerInput = foundRouter;
+    detectorItem = foundDetector;
+    detectorInput = findLocalPiiFile(candidate, foundDetector.name);
+    break;
+  }
+  if (sourceRoot === undefined || routerInput === undefined || detectorItem === undefined || detectorInput === undefined) {
+    if (configured) throw new Error(`GRACE_LOCAL_PII_MODELS_DIR (${configured}) is missing required local PII models`);
+    return undefined;
+  }
+  const directory = path.join(artifacts, "local-pii-staged", abi);
+  const assets = path.join(directory, "assets");
+  const modelDir = path.join(assets, localPiiAssets);
+  rmSync(modelDir, { recursive: true, force: true });
+  mkdirSync(modelDir, { recursive: true });
+  for (const { item, inputPath } of [
+    { item: localPiiRouterModel, inputPath: routerInput },
+    { item: detectorItem, inputPath: detectorInput },
+  ]) {
+    const bytes = verifyLocalPiiBytes(readFileSync(inputPath), item.sha256, item.name);
+    writeFileSync(path.join(modelDir, item.name), bytes);
+  }
+  const jniLibs = path.join(directory, "jniLibs");
+  let stagedLibraries = 0;
+  for (const library of localPiiNativeLibraries) {
+    const candidatesLib = [
+      path.join(sourceRoot, "jniLibs", abi, library),
+      path.join(sourceRoot, abi, library),
+      path.join(sourceRoot, library),
+    ];
+    const foundLib = candidatesLib.find((candidate) => existsSync(candidate));
+    if (foundLib === undefined) continue;
+    const destination = path.join(jniLibs, abi, library);
+    mkdirSync(path.dirname(destination), { recursive: true });
+    copyFileSync(foundLib, destination);
+    stagedLibraries += 1;
+  }
+  const source = (file: string) => ({ root: "consumer", path: path.relative(app, file) });
+  return {
+    assets: source(assets),
+    ...(stagedLibraries > 0 ? { jniLibs: source(jniLibs) } : {}),
+  };
 }
 
 const virtualDevice = /^(emulator-\d+|(0\.0\.0\.0|127\.0\.0\.1):65\d\d)$/;
@@ -580,6 +656,7 @@ function buildAndroid({
   }
   const resolvedSignerSha256 = release ? releaseSignerSha256() : debugSignerSha256;
   const wake = stageWakeRuntime(abi);
+  const localPii = stageLocalPiiRuntime(abi);
   writeAgentData(path.join(app, agentDirectory), selected.agentOrigin);
   generateAndroidConsumerHost({
     consumerRoot: app,
@@ -612,7 +689,9 @@ function buildAndroid({
       ],
       sourceSets: {
         ...profile.sourceSets,
-        main: { ...profile.sourceSets.main, assets: [wake.assets], jniLibs: [wake.jniLibs],
+        main: { ...profile.sourceSets.main,
+          assets: [wake.assets, ...(localPii ? [localPii.assets] : [])],
+          jniLibs: [wake.jniLibs, ...(localPii?.jniLibs ? [localPii.jniLibs] : [])],
           java: [...profile.sourceSets.main.java, { root: "consumer", path: `android/${selected.sources}/java` }] },
         ...(fixture ? { debug: { res: [{ root: "consumer", path: fixture.resources }] } } : {}),
       },
@@ -808,6 +887,14 @@ function writeCheckedManifest(cloudProfile: CloudProfile, directory: string, epi
     for (const [entry, digest] of allowedWake) {
       if (entries.filter((candidate) => candidate === entry).length !== 1) throw new Error(`${name} must package ${entry} once`);
       verifyWakeBytes(unzipEntry(file, entry), digest, `${name}:${entry}`);
+    }
+    for (const item of localPiiModelFiles) {
+      const entry = `assets/${localPiiAssets}/${item.name}`;
+      const occurrences = entries.filter((candidate) => candidate === entry).length;
+      if (occurrences === 0) continue;
+      if (occurrences !== 1) throw new Error(`${name} must package ${entry} at most once`);
+      const bytes = execFileSync("unzip", ["-p", file, entry], { maxBuffer: 512 * 1024 * 1024 });
+      verifyLocalPiiBytes(bytes, item.sha256, `${name}:${entry}`);
     }
     const inventory = Schema.decodeUnknownSync(Schema.Struct({
       schema: Schema.Literal(1),

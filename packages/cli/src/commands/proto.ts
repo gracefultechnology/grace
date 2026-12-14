@@ -440,6 +440,7 @@ async function pageChecks(probe: ProbePage, shotsDir: string | undefined, shots:
     await next.click();
     await expectPage(`arrow to page ${index + 1}`, index);
   }
+  if (await page.getByRole("button", { name: /^(Delivery|Services)\b/ }).count()) failures.push("Home includes Delivery or Services navigation");
   const passwords = page.locator("#home .hgrid").getByRole("button", { name: /^Passwords\b/ });
   await checkBinding(passwords, "openSurface");
   const passwordBox = await passwords.boundingBox();

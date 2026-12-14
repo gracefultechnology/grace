@@ -13,7 +13,7 @@ import { promisify } from "node:util";
 import { AuditLogService, auditLogLive, minRetentionDays, sentBy, type ChainedAuditRecord } from "@repo/shared";
 import { Effect } from "effect";
 import * as Redacted from "effect/Redacted";
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import { buildTokenProject } from "vibestack/design/project";
 import {
   BILLWORLD_SITE_CATALOG,
@@ -3421,6 +3421,151 @@ if (args[1] === "describe-tasks") process.stdout.write(${JSON.stringify(JSON.str
     }
   });
 
+  test("emulate twins rejects a relative emulator checkout before starting a browser", async () => {
+    const root = templateRoot;
+    const result = createRecorder();
+    vi.stubEnv("VIBESTACK_EMULATORS_DIR", "../untrusted");
+    try {
+      const argv = ["emulate", "twins", "gmail", "--run", "qa", "--browse", "--json"];
+      expect(await runCli({ argv, commands, rootDir: root, cwd: root, io: result.io })).toBe(2);
+      expect(parseJson(result.out())).toMatchObject({ ok: false });
+      expect(result.out()).toContain("VIBESTACK_EMULATORS_DIR");
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
+  // spec/app/shortcuts.md, "Story: Everyday assistive journeys across the eight default web apps"
+  test("emulate twins wires all eight default shortcut IDs, walkthrough driver, and rejects invalid checkouts", async () => {
+    const root = templateRoot;
+    const expectedDefaults = ["youtube", "spotify", "instacart", "uber", "taskrabbit", "facebook", "instagram", "wikipedia"];
+    const contractMod: unknown = await import(pathToFileURL(path.join(root, "apps/app/test/fixtures/twins/src/contract.mjs")).href);
+    const twinIds = typeof contractMod === "object" && contractMod !== null && "TWIN_SITE_IDS" in contractMod && Array.isArray(contractMod.TWIN_SITE_IDS)
+      ? contractMod.TWIN_SITE_IDS
+      : [];
+    expect(twinIds).toEqual(expectedDefaults);
+
+    const specText = readFileSync(path.join(root, "spec/app/shortcuts.md"), "utf8");
+    for (const id of expectedDefaults) {
+      expect(specText).toContain(`id: "${id}"`);
+    }
+
+    const missingEnv = createRecorder();
+    vi.stubEnv("VIBESTACK_EMULATORS_DIR", "");
+    try {
+      expect(await runCli({ argv: ["emulate", "twins", ...expectedDefaults, "--json"], commands, rootDir: root, cwd: root, io: missingEnv.io })).toBe(2);
+      expect(parseJson(missingEnv.out())).toMatchObject({ ok: false });
+      expect(missingEnv.out()).toContain("VIBESTACK_EMULATORS_DIR");
+    } finally {
+      vi.unstubAllEnvs();
+    }
+
+    const validCheckout = mkdtempSync(path.join(tmpdir(), "cli-twins-valid-"));
+    const invalidCheckout = mkdtempSync(path.join(tmpdir(), "cli-twins-invalid-"));
+    try {
+      mkdirSync(path.join(validCheckout, "qa"), { recursive: true });
+      writeFileSync(
+        path.join(validCheckout, "qa/agent.mjs"),
+        [
+          "export async function websiteAgentCommand({ sites, run, baseUrl, driver }) {",
+          "  let driverReady = false;",
+          "  if (typeof driver === 'function') {",
+          "    const loaded = await driver();",
+          "    driverReady =",
+          "      typeof loaded?.chromium?.launch === 'function' &&",
+          "      typeof loaded?.walkthrough?.createPlaywrightWalkthroughTransport === 'function' &&",
+          "      typeof loaded?.walkthrough?.createWalkthroughEngine === 'function';",
+          "  }",
+          "  return {",
+          "    ok: true,",
+          "    data: { sites, run, baseUrl, hasDriver: typeof driver === 'function', driverReady },",
+          "    lines: sites.map((id) => `${id} ok`),",
+          "  };",
+          "}",
+          "",
+        ].join("\n"),
+        "utf8",
+      );
+
+      vi.stubEnv("VIBESTACK_EMULATORS_DIR", validCheckout);
+      const linksRun = createRecorder();
+      expect(
+        await runCli({
+          argv: ["emulate", "twins", ...expectedDefaults, "--run", "qa-defaults", "--url", "http://127.0.0.1:4319", "--json"],
+          commands,
+          rootDir: root,
+          cwd: root,
+          io: linksRun.io,
+        }),
+      ).toBe(0);
+      expect(parseJson(linksRun.out())).toMatchObject({
+        ok: true,
+        data: {
+          sites: expectedDefaults,
+          run: "qa-defaults",
+          baseUrl: "http://127.0.0.1:4319",
+          hasDriver: false,
+          driverReady: false,
+        },
+      });
+
+      const browseRun = createRecorder();
+      expect(
+        await runCli({
+          argv: ["emulate", "twins", "youtube", "wikipedia", "--run", "qa-browse", "--browse", "--json"],
+          commands,
+          rootDir: root,
+          cwd: root,
+          io: browseRun.io,
+        }),
+      ).toBe(0);
+      expect(parseJson(browseRun.out())).toMatchObject({
+        ok: true,
+        data: {
+          sites: ["youtube", "wikipedia"],
+          run: "qa-browse",
+          hasDriver: true,
+          driverReady: true,
+        },
+      });
+
+      mkdirSync(path.join(invalidCheckout, "qa"), { recursive: true });
+      writeFileSync(path.join(invalidCheckout, "qa/agent.mjs"), "export const notAClient = true;\n", "utf8");
+      vi.stubEnv("VIBESTACK_EMULATORS_DIR", invalidCheckout);
+      const brokenRun = createRecorder();
+      expect(
+        await runCli({
+          argv: ["emulate", "twins", "youtube", "--json"],
+          commands,
+          rootDir: root,
+          cwd: root,
+          io: brokenRun.io,
+        }),
+      ).toBe(1);
+      expect(brokenRun.out()).toContain("missing websiteAgentCommand");
+    } finally {
+      vi.unstubAllEnvs();
+      rmSync(validCheckout, { recursive: true, force: true });
+      rmSync(invalidCheckout, { recursive: true, force: true });
+    }
+  });
+
+  test.runIf(process.env.VIBESTACK_EMULATORS_DIR)("emulate twins drives two local sites and returns the named browser links", { timeout: 120_000 }, async () => {
+    const root = templateRoot;
+    const result = createRecorder();
+    const argv = ["emulate", "twins", "gmail", "gcal", "--run", "qa", "--browse", "--json"];
+    expect(await runCli({ argv, commands, rootDir: root, cwd: root, io: result.io })).toBe(0);
+    const { origin } = new URL(process.env.VIBESTACK_TWINS_URL ?? "http://127.0.0.1:4319");
+    expect(parseJson(result.out())).toMatchObject({
+      ok: true,
+      data: {
+        run: "qa",
+        sites: [{ id: "gmail", url: origin + "/sites/gmail/?run=qa" }, { id: "gcal", url: origin + "/sites/gcal/?run=qa" }],
+        verified: ["gmail", "gcal"],
+      },
+    });
+  });
+
   test("emulate and qa commands report help manifests and summary QA status", async () => {
     const emulateHelp = createRecorder();
     expect(await runCli({ argv: ["emulate", "--help", "--json"], commands, rootDir: templateRoot, cwd: templateRoot, io: emulateHelp.io })).toBe(0);
@@ -3430,6 +3575,8 @@ if (args[1] === "describe-tasks") process.stdout.write(${JSON.stringify(JSON.str
       data: {
         name: "emulate",
         flags: {
+          run: { kind: "string" },
+          browse: { kind: "boolean" },
           header: { kind: "string", multiple: true },
           "ignore-key": { kind: "string", multiple: true },
         },

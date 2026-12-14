@@ -48,8 +48,6 @@ export type HomeScreenProps = Omit<ComponentProps<"div">, "children"> & {
   videos: HomeServiceCardProps;
   documents: HomeServiceCardProps;
   rides: HomeServiceCardProps;
-  delivery: HomeServiceCardProps;
-  services: HomeServiceCardProps;
   passwords?: PasswordsCardProps;
   /** How Home fills its space; give a `compact` or `greeting` Home a `bottom` that clears Grace's window. */
   layout?: HomeLayout;
@@ -270,8 +268,6 @@ export function HomeScreen({
   music,
   videos,
   rides,
-  delivery,
-  services,
   onOpenShortcut,
   onEditShortcuts,
   documents,
@@ -444,8 +440,7 @@ export function HomeScreen({
 
   const showMedia = page === "PhotosAndMusic";
   const showRides = page === "DocumentsAndRides";
-  const showServices = page === "DeliveryAndPasswords" || (!hasPasswords && showRides);
-  const compactTools = compact && (showMedia || showRides || showServices);
+  const compactTools = compact && (showMedia || showRides);
   return (
     <div
       ref={measure}
@@ -474,12 +469,6 @@ export function HomeScreen({
         {layout !== "greeting" && showRides && (
           <div className={cn("absolute", compact ? "top-1" : "bottom-1.5", showMedia ? "right-[344px]" : "left-[182px]")}>
             <ServiceLink card={rides} />
-          </div>
-        )}
-        {layout !== "greeting" && showServices && (
-          <div className={cn("absolute right-14 flex gap-2", compact ? "top-1" : "bottom-1.5")}>
-            <ServiceLink card={delivery} />
-            <ServiceLink card={services} />
           </div>
         )}
         {!compact && banner ? <div className="absolute top-4 right-5 left-[614px] z-[310]">{banner}</div> : null}

@@ -6,7 +6,7 @@ import { executeToolSearch, plannerProfileOf, type configurePlannerProfile } fro
 import { parseEmbeddedAgentData } from "../../../vendor/eliza/packages/os/android/embedded-agent-config.mjs"
 import { GRACE_APP_GUIDE_SECTIONS, GRACE_DOMAIN_GUIDE_TEXT } from "../agent/appGuide.ts"
 import character from "../agent/character.json" with { type: "json" }
-import { applyGracePlannerProfile, applyLocalPiiSetting, GRACE_CORE_TOOLS, GRACE_PRODUCT_PLUGIN_NAME, graceProductPlugin, LOCAL_PII_ENABLED_SETTING, LOCAL_PII_ROUTE_PATH, PII_ENTITY_RECOGNIZER_SERVICE_NAME } from "../agent/graceProductPlugin.vibe"
+import { applyGracePlannerProfile, applyKnownSecretRedaction, applyLocalPiiSetting, GRACE_CORE_TOOLS, GRACE_PRODUCT_PLUGIN_NAME, graceProductPlugin, KNOWN_SECRET_REDACTOR_SERVICE_NAME, LOCAL_PII_ENABLED_SETTING, LOCAL_PII_ROUTE_PATH, LOCAL_REDACT_KNOWN_ROUTE_PATH, PII_ENTITY_RECOGNIZER_SERVICE_NAME } from "../agent/graceProductPlugin.vibe"
 import policy from "../agent/policy.json" with { type: "json" }
 import agentConfig from "../android/agent.json" with { type: "json" }
 import { initial as initialAccounts } from "../gen/app__accounts.ts"
@@ -14,8 +14,9 @@ import { initial as initialMailChoices } from "../gen/app__mailboxes.ts"
 import { initial as initialProposal } from "../gen/app__proposal.ts"
 import { initial as initialWorkspace } from "../gen/app__workspace.ts"
 import { render, vocabulary, type Scene } from "../src/context.vibe"
+import { createKnownSecretRedactor, createLocalPiiSession, KNOWN_SECRET_PLACEHOLDER } from "../src/localPiiSession.ts"
 import { Action, Reply, tapOnlyCareActions } from "../src/reply.schema.ts"
-import { extractStreamingReplyText, safeStreamingText, screenStreamingText } from "../src/streamText.ts"
+import { createStreamingScreener, extractStreamingReplyText, safeStreamingText, screenStreamingText } from "../src/streamText.ts"
 
 type PlannerRuntime = Parameters<typeof configurePlannerProfile>[0]
 type ToolSearchRuntime = Parameters<typeof executeToolSearch>[0]
@@ -133,6 +134,7 @@ it.live("character.json, policy.json, and android/agent.json stay compact, recon
     }))(parsedAgent).routes
     expect(routes.some((route) => route.method === "POST" && route.path.test("/api/turns/warm"))).toBe(true)
     expect(routes.some((route) => route.method === "POST" && route.path.test(LOCAL_PII_ROUTE_PATH))).toBe(true)
+    expect(routes.some((route) => route.method === "POST" && route.path.test(LOCAL_REDACT_KNOWN_ROUTE_PATH))).toBe(true)
     expect(routes.some((route) => route.method === "POST" && route.path.test("/api/conversations/c1/messages/m1/heard"))).toBe(true)
 
     const policyGraceKinds = new Set(Object.values(policy.actions.grace).flatMap((group) => group.returns))
@@ -145,7 +147,9 @@ it.live("character.json, policy.json, and android/agent.json stay compact, recon
     }
 
     expect(agentConfig.environment.ELIZA_CORE_TOOLS).toBe("IGNORE,NONE,REPLY")
+    expect(agentConfig.environment.ELIZA_LOCAL_PII_ASSETS_DIR).toBe("grace-pii")
     expect(agentConfig.routes).toContainEqual({ method: "POST", path: LOCAL_PII_ROUTE_PATH })
+    expect(agentConfig.routes).toContainEqual({ method: "POST", path: LOCAL_REDACT_KNOWN_ROUTE_PATH })
     expect(agentConfig.routes).toContainEqual({ method: "POST", path: "/api/turns/warm" })
     expect(agentConfig.routes).toContainEqual({ method: "POST", path: "/api/conversations/{id}/messages/{messageId}/heard" })
   })
@@ -191,6 +195,122 @@ it.live("graceProductPlugin local PII toggle route loads on enable and unloads o
     }
     expect(await applyLocalPiiSetting(missingServiceRuntime, true)).toEqual({ enabled: true, loaded: false })
     expect(await applyLocalPiiSetting(undefined, true)).toEqual({ enabled: true, loaded: false })
+
+    const unloadedRuntime = {
+      ...fakePlannerRuntime(),
+      setSetting: (key: string, value: string | boolean | null) => { settings.set(key, value) },
+      getService: (name: string) => name === PII_ENTITY_RECOGNIZER_SERVICE_NAME
+        ? { setEnabled: () => Promise.resolve(), isEnabled: () => true, isLoaded: () => false }
+        : null,
+    }
+    expect(await applyLocalPiiSetting(unloadedRuntime, true)).toEqual({ enabled: true, loaded: false })
+
+    const throwingRuntime = {
+      ...fakePlannerRuntime(),
+      setSetting: (key: string, value: string | boolean | null) => { settings.set(key, value) },
+      getService: (name: string) => name === PII_ENTITY_RECOGNIZER_SERVICE_NAME
+        ? { setEnabled: () => Promise.reject(new Error("gguf load failed")) }
+        : null,
+    }
+    expect(await applyLocalPiiSetting(throwingRuntime, true)).toEqual({ enabled: true, loaded: false })
+
+    const knownRedactor = createKnownSecretRedactor(["VaultPass#99"])
+    const knownRuntime = {
+      ...fakePlannerRuntime(),
+      getService: (name: string) => name === KNOWN_SECRET_REDACTOR_SERVICE_NAME
+        ? { redactKnownSecrets: (text: string) => knownRedactor.redact(text) }
+        : null,
+    }
+    expect(await applyKnownSecretRedaction(knownRuntime, "Use VaultPass#99 now")).toEqual({
+      redacted: `Use ${KNOWN_SECRET_PLACEHOLDER} now`,
+      replacementCount: 1,
+    })
+    expect(await applyKnownSecretRedaction(missingServiceRuntime, "Use VaultPass#99 now")).toEqual({
+      redacted: "Use VaultPass#99 now",
+      replacementCount: 0,
+    })
+
+    const toggleRoute = graceProductPlugin.routes?.find((route) => route.path === LOCAL_PII_ROUTE_PATH)
+    const redactRoute = graceProductPlugin.routes?.find((route) => route.path === LOCAL_REDACT_KNOWN_ROUTE_PATH)
+    expect(toggleRoute?.method).toBe("POST")
+    expect(redactRoute?.method).toBe("POST")
+
+    await graceProductPlugin.init?.({}, unloadedRuntime as unknown as PlannerRuntime)
+    expect(await toggleRoute?.handler({ body: { enabled: true } } as never)).toEqual({
+      status: 503,
+      body: { enabled: true, loaded: false },
+    })
+    expect(await toggleRoute?.handler({ body: { enabled: "yes" } } as never)).toEqual({
+      status: 400,
+      body: { error: "enabled must be a boolean" },
+    })
+
+    await graceProductPlugin.init?.({}, knownRuntime as unknown as PlannerRuntime)
+    expect(await redactRoute?.handler({ body: { text: "Secret VaultPass#99" } } as never)).toEqual({
+      status: 200,
+      body: { redacted: `Secret ${KNOWN_SECRET_PLACEHOLDER}`, replacementCount: 1 },
+    })
+    expect(await redactRoute?.handler({ body: { text: 123 } } as never)).toEqual({
+      status: 400,
+      body: { error: "text must be a string" },
+    })
+  })
+})
+
+it.live("createStreamingScreener matches screenStreamingText in linear time across chunk boundaries", () => effect {
+  try Effect.try(() => {
+    const safeSentence = "Your calendar has lunch with Sarah on Tuesday at noon. "
+    const longPrefix = safeSentence.repeat(18)
+    const screener = createStreamingScreener()
+    let built = ""
+    for (let i = 0; i < longPrefix.length; i += 23) {
+      built += longPrefix.slice(i, i + 23)
+      expect(screener.screen(built)).toBe(screenStreamingText(built))
+    }
+    const secretTail = "Your password is secret123."
+    for (let i = 0; i < secretTail.length; i += 5) {
+      built += secretTail.slice(i, i + 5)
+      if (built.includes("password is secret123")) {
+        expect(screener.screen(built)).toBeUndefined()
+      }
+    }
+    const emergencyScreener = createStreamingScreener()
+    expect(emergencyScreener.screen(longPrefix)).toBe(longPrefix.trim())
+    expect(emergencyScreener.screen(`${longPrefix}Please call 911 right away.`)).toBeUndefined()
+  })
+})
+
+it.live("localPiiSession pseudonymizes structured PII and createKnownSecretRedactor masks vault secrets in O(N)", () => effect {
+  try Effect.try(() => {
+    const session = createLocalPiiSession()
+    expect(session.redact("Can you hear me?")).toBe("Can you hear me?")
+    expect(session.redact("A private second question.")).toBe("A private second question.")
+
+    const source = "Email alice@example.org or call 555-867-5309 from 742 Evergreen Terrace, db postgres://admin:p@ss@word@db.local:5432/app"
+    const redacted = session.redact(source)
+    expect(redacted).not.toContain("alice@example.org")
+    expect(redacted).not.toContain("555-867-5309")
+    expect(redacted).not.toContain("742 Evergreen Terrace")
+    expect(redacted).not.toContain("p@ss@word")
+    expect(session.restore(redacted)).toBe(source)
+
+    const secrets = [
+      "Sunburst!42",
+      "4532148803436467",
+      "1234",
+      "SECRET",
+      "88776655",
+      ...Array.from({ length: 500 }, (_, i) => `SyntheticSecret_${i}_Token`),
+    ]
+    const redactor = createKnownSecretRedactor(secrets)
+    const result = redactor.redact("Password Sunburst!42, card 4532 1488 0343 6467, dashed 4532-1488-0343-6467, pin 1234, zip 012345, keep __ELIZA_SECRET_deadbeef_1__ and 998877665500")
+    expect(result.replacementCount).toBe(4)
+    expect(result.redacted).not.toContain("Sunburst!42")
+    expect(result.redacted).not.toContain("4532 1488 0343 6467")
+    expect(result.redacted).not.toContain("4532-1488-0343-6467")
+    expect(result.redacted).toContain("zip 012345")
+    expect(result.redacted).toContain("__ELIZA_SECRET_deadbeef_1__")
+    expect(result.redacted).toContain("998877665500")
   })
 })
 

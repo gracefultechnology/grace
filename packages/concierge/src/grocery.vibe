@@ -194,6 +194,7 @@ const groceryOver = (kept: Ref.Ref<Deliveries>) =>
       effect state() {
         return try groceryMachine.get()
       },
+      // spec/concierge/groceryAndErrands.md, "Story: Check delivery status"
       effect glance() {
         return deliveryGlance(try groceryMachine.get())
       },
