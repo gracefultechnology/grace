@@ -26,6 +26,7 @@ import { actOnScreen, homeCalendarLauncher, isolateTabletStorage, mockNetworkRea
 import { builtInCalendar, seededCareBoundary, setTabletOnline } from "./careFixtures.ts";
 import { fakeEnclave } from "./fakeEnclave.ts";
 import { googleTabletAccount } from "./tabletAccount.ts";
+import type { ReminderPlugin } from "../src/accountPlugin.ts";
 import "../src/main.css";
 
 actOnScreen();
@@ -1133,21 +1134,89 @@ it("A quiet snooze survives midnight and restart and answers the original date",
   expect(final.reminders[0]).toMatchObject({ outcome: "Done", outcomeDate: today, history: { [today]: "Done" } });
 }, 30_000);
 
+type AlarmSchedule = Parameters<NonNullable<ReminderPlugin["syncTabletReminders"]>>[0];
+
+function alarmReceiver(schedules: AlarmSchedule[]): ReminderPlugin {
+  return {
+    syncTabletReminders: (input) => { schedules.push(input); return Promise.resolve(); },
+    enableManagedReminders: () => Promise.reject(new Error("No Google account")),
+    managedDue: () => Promise.resolve({ reminders: [] }),
+    openManagedDue: () => Promise.reject(new Error("No appointment")),
+    dismissManagedDue: () => Promise.reject(new Error("No appointment")),
+    addListener: () => Promise.resolve({ remove: () => Promise.resolve() }),
+  };
+}
+
+// spec/app/calendarView.md, "Reminder native bridge calls use only GraceReminders and admitted calendar steps"
+// spec/app/setup.md, "Household requests belong to the account signed in when they were asked"
+it("An offline household keeps private alarm times during startup and refreshes after reconnecting", async () => {
+  const { now } = localReminderClock();
+  const schedules: AlarmSchedule[] = [];
+  const account = "offline-owner";
+  const householdId = "offline-household";
+  const reply = (body: object, status = 200) => Promise.resolve({ status, body: JSON.stringify(body) });
+  let healthChecks = 0;
+  let refused = 0;
+  let revision = 1;
+  const runtime = ManagedRuntime.make(application(undefined, undefined, {
+    native: true,
+    enclaveOrigin: "https://enclave.grace.test",
+    account: {
+      ...googleTabletAccount({ accountId: account, leaseVersion: "first", email: gmail, connectionId: "offline-google", connected: () => false }),
+      enclaveRequest: (request) => {
+        if (request.path.endsWith("/health")) return ++healthChecks === 1
+          ? reply({}, 503) : reply({ householdId, status: "ok", zoneMode: "two-zone-hipaa", enclaveHostZone: "zone-1-aws-alb" });
+        if (request.path.endsWith("/reminders") && revision > 2) {
+          refused += 1;
+          return reply({}, 403);
+        }
+        if (request.path.endsWith("/reminders")) return reply({
+          householdId, revision,
+          reminders: revision === 2 ? [] : [{ id: "walk", title: "Walk in the park", timeIso: "9:15 am", recurrence: "Once" }],
+        });
+        return reply({ householdId });
+      },
+    },
+    reminders: alarmReceiver(schedules),
+  }).pipe(Layer.provideMerge(Layer.effectDiscard(TestClock.setTime(now)).pipe(Layer.provideMerge(TestClock.layer())))));
+  await mount(runtime);
+  const owner = await runtime.runPromise(Effect.service(CarePlatform));
+  const read = () => runtime.runPromise(owner.snapshot());
+  const latest = () => schedules.filter((item) => item.account === account).at(-1);
+  await expect.poll(async () => (await read()).syncDegraded).toBe(true);
+  await expect.poll(latest).toEqual({ account, alarms: [], preservePlans: true });
+  await tapHomeCalendar();
+  await click("Add on this tablet");
+  await act(() => userEvent.fill(page.getByRole("textbox", { name: "What" }), "Garden club"));
+  await act(() => userEvent.click(page.getByRole("radio", { name: "1 hour before" })));
+  await click("Save");
+  const visit = { at: now + hour, weekly: false, fixed: true };
+  await expect.poll(latest).toEqual({ account, alarms: [visit], preservePlans: true });
+  expect(schedules.filter((item) => item.account === account).every((item) => item.preservePlans)).toBe(true);
+  await act(() => runtime.runPromise(TestClock.adjust("16 seconds")));
+  await expect.poll(latest).toEqual({ account, alarms: [visit, { at: now + 75 * 60_000, weekly: false }, { at: now + 105 * 60_000, weekly: false }] });
+  expect(healthChecks).toBe(2);
+  expect((await read()).reminders[0].title).toBe("Walk in the park");
+  revision = 2;
+  await act(() => runtime.runPromise(TestClock.adjust("16 seconds")));
+  await expect.poll(latest).toEqual({ account, alarms: [visit] });
+  expect((await read()).reminders).toEqual([]);
+  revision = 3;
+  await act(() => runtime.runPromise(TestClock.adjust("31 seconds")));
+  await expect.poll(() => refused).toBe(1);
+  await expect.poll(async () => (await read()).householdReach.status).toBe("HouseholdDenied");
+  expect(latest()).toEqual({ account, alarms: [visit] });
+  expect(JSON.stringify(schedules)).not.toMatch(/Garden club|Walk in the park/);
+}, journey);
+
 // spec/app/calendarView.md, "Reminder native bridge calls use only GraceReminders and admitted calendar steps"
 // spec/app/calendar.md, "Story: Be reminded at the time and say I did it"
 it("schedules local Android notifications, replaces edits and cancels completed alarms without sending reminder text", async () => {
   const { now } = localReminderClock();
-  const schedules: Array<{ account: string; alarms: readonly { at: number; weekly: boolean }[] }> = [];
+  const schedules: AlarmSchedule[] = [];
   const runtime = ManagedRuntime.make(application(undefined, undefined, {
     native: true,
-    reminders: {
-      syncTabletReminders: (input) => { schedules.push(input); return Promise.resolve(); },
-      enableManagedReminders: () => Promise.reject(new Error("No Google account")),
-      managedDue: () => Promise.resolve({ reminders: [] }),
-      openManagedDue: () => Promise.reject(new Error("No appointment")),
-      dismissManagedDue: () => Promise.reject(new Error("No appointment")),
-      addListener: () => Promise.resolve({ remove: () => Promise.resolve() }),
-    },
+    reminders: alarmReceiver(schedules),
   }).pipe(Layer.provideMerge(Layer.effectDiscard(TestClock.setTime(now)).pipe(Layer.provideMerge(TestClock.layer())))));
   const tablet = tabletView(runtime);
   onTestFinished(() => tablet.dispose());

@@ -15,6 +15,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
+import org.json.JSONArray;
 import org.json.JSONObject;
 import org.junit.Rule;
 import org.junit.Test;
@@ -28,6 +29,26 @@ import static org.junit.Assert.assertThrows;
 public final class GracePasswordCustodyInstrumentedTest {
  private final Context target = InstrumentationRegistry.getInstrumentation().getTargetContext();
  @Rule public final TemporaryFolder files = new TemporaryFolder(target.getCacheDir());
+
+ // spec/app/calendarView.md, "Reminder native bridge calls use only GraceReminders and admitted calendar steps"
+ @Test public void pendingReadKeepsOnlyTheSameOwnersPlanTimes() throws Exception {
+  var plan = new JSONObject().put("at", 100L).put("weekly", true);
+  var old = new JSONObject().put("at", 200L).put("weekly", false).put("fixed", true);
+  var changed = new JSONObject().put("at", 300L).put("weekly", false).put("fixed", true);
+  var initial = TabletReminderAlarms.scheduleFor("first", new JSONArray().put(plan).put(old), null);
+  String saved = initial.put("zone", "America/Chicago").toString();
+  var pending = TabletReminderAlarms.scheduleFor("first", new JSONArray().put(changed), saved);
+  assertEquals("America/Chicago", pending.getString("zone"));
+  var alarms = pending.getJSONArray("alarms");
+  assertEquals(2, alarms.length());
+  assertEquals(300L, alarms.getJSONObject(0).getLong("at"));
+  assertEquals(100L, alarms.getJSONObject(1).getLong("at"));
+  assertTrue(alarms.getJSONObject(1).getBoolean("weekly"));
+  assertEquals(1, TabletReminderAlarms.scheduleFor("first", new JSONArray(), saved).getJSONArray("alarms").length());
+  assertEquals(0, TabletReminderAlarms.scheduleFor("second", new JSONArray(), saved).getJSONArray("alarms").length());
+  assertEquals(0, TabletReminderAlarms.scheduleFor("first", new JSONArray(), null).getJSONArray("alarms").length());
+  assertThrows(IllegalStateException.class, () -> TabletReminderAlarms.scheduleFor("first", new JSONArray().put(plan), saved));
+ }
 
  // spec/app/index.md, "Payment cards stay in the private Android vault"
  @Test public void cardNumbersNeedAValidChecksumAndLength() {

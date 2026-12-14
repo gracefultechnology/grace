@@ -56,12 +56,39 @@ final class TabletReminderAlarms {
   context.getSystemService(NotificationManager.class).notify(KEY, ID, notice);
  }
 
+ static JSONObject scheduleFor(String owner, JSONArray alarms, String pending) throws Exception {
+  var zone = ZoneId.systemDefault().getId();
+  var times = new JSONArray();
+  for (int i = 0; i < alarms.length(); i++) {
+   var item = alarms.getJSONObject(i);
+   if (pending != null && !item.optBoolean("fixed")) throw new IllegalStateException();
+   times.put(item);
+  }
+  if (pending != null) {
+   var previous = new JSONObject(pending);
+   if (owner.equals(previous.getString("owner"))) {
+    zone = previous.getString("zone");
+    var saved = previous.getJSONArray("alarms");
+    for (int i = 0; i < saved.length(); i++) {
+     var item = saved.getJSONObject(i);
+     if (!item.optBoolean("fixed")) times.put(item);
+    }
+   }
+  }
+  return new JSONObject().put("owner", owner).put("alarms", times).put("zone", zone);
+ }
+
  static void sync(Context context, String account, JSONArray alarms) throws Exception {
+  sync(context, account, alarms, false);
+ }
+
+ static void sync(Context context, String account, JSONArray alarms, boolean preservePlans) throws Exception {
   synchronized (GracePasswordsOwner.class) {
-   var state = new JSONObject().put("owner", owner(context, account)).put("alarms", alarms)
-     .put("zone", ZoneId.systemDefault().getId());
+   var current = owner(context, account);
+   String pending = preservePlans && !account.isEmpty() ? store(context).read(KEY) : null;
+   var state = scheduleFor(current, alarms, pending);
    update(context, state, false);
-   if (GraceRemindersPlugin.isForeground(context) || alarms.length() == 0) clearNotice(context);
+   if (GraceRemindersPlugin.isForeground(context) || state.getJSONArray("alarms").length() == 0) clearNotice(context);
   }
  }
 

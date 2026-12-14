@@ -162,7 +162,7 @@ public class GraceRemindersPlugin extends ReminderPlugin {
   FOREGROUND_IO.execute(() -> {
    try {
     var alarms = call.getArray("alarms");
-    TabletReminderAlarms.sync(getContext(), call.getString("account"), alarms);
+    TabletReminderAlarms.sync(getContext(), call.getString("account"), alarms, Boolean.TRUE.equals(call.getBoolean("preservePlans", false)));
     if (alarms.length() > 0 && !reminderEngine(getContext()).notificationsAllowed()) {
      call.reject("Android notifications are unavailable");
      return;

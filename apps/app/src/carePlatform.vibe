@@ -573,7 +573,7 @@ effect function hydrateCareFromEnclave(input: {
   readonly livekitRef: Ref.Ref<LiveKitConnection | null>
   readonly receiveRides: (payload: Record<string, unknown>) => void!!
   readonly receiveCalendar: (payload: Record<string, unknown> | undefined) => void!!
-  readonly receiveReminders: (payload: Record<string, unknown> | undefined) => void!!
+  readonly receiveReminders: (payload: Record<string, unknown> | null) => void!!
   readonly morningMood: Ref.Ref<string | null>
   readonly clipsMetaRef: Ref.Ref<Readonly<Record<string, VideoClipInfo>>>
   readonly syncCircleToCalling: () => void!!
@@ -627,12 +627,23 @@ effect function hydrateCareFromEnclave(input: {
     try Ref.set(householdReachRef, householdRefused(currentReach, startCaller))
     try Ref.set(householdIdRef, "")
     try receiveCalendar(undefined)
+    try receiveReminders(null)
     try Ref.set(pendingPairingRef, null)
     try recordSyncDegraded(null)
     try refresh()
   }
 
-  const healthPayload = try hydrateRead("health", enclave.checkHealth())
+  // spec/app/setup.md, "Household requests belong to the account signed in when they were asked"
+  let healthPayload = try hydrateRead("health", enclave.checkHealth())
+  const interval = boundary.pollIntervalMs ?? 5000
+  while (healthPayload === undefined && enclave.accountBound && interval > 0 && isCurrent() && !authRefused) {
+    try recordSyncDegraded("health")
+    try refresh()
+    try sleep(Math.max(15000, interval))
+    if (!isCurrent()) return
+    degradedAreas.length = 0
+    healthPayload = try hydrateRead("health", enclave.checkHealth())
+  }
   if (!isCurrent()) return
   if (authRefused) {
     try markRefused()
@@ -739,7 +750,7 @@ effect function hydrateCareFromEnclave(input: {
       try markRefused()
       return
     }
-    try receiveReminders(remindersPayload)
+    if (remindersPayload !== undefined) try receiveReminders(remindersPayload)
   }
 
   if (isCurrent() && requestAllowed("/api/product/enclave/wellness")) {
@@ -1090,11 +1101,15 @@ effect function watchCareSchedules(
         (a, b) => a.length === b.length && a.every((at, i) => at === b[i]))
       : Stream.make([])
     try fork.scoped Stream.runForEach(Stream.zipLatest(planChanges, appointments), effect ([plans, times]) => {
-      const now = try Clock.currentTimeMillis
-      const alarms = try sync(() => reminderAlarms(plans, now, times))
       const account = enclave.currentAccountId()
+      const reach = try Ref.get(householdReachRef)
+      if ((enclave.accountBound && reach.caller !== account) || (try Ref.get(remindersRef)) !== plans) return
+      const preserve = sharedReminders(enclave) && reach.status !== "HouseholdDenied" && (try Ref.get(reminderRevision)) === undefined
+      const now = try Clock.currentTimeMillis
+      const alarms = try sync(() => reminderAlarms(preserve ? [] : plans, now, times))
+      const request = { account, alarms, ...preserve ? { preservePlans: true as const } : {} }
       const native = graceRemindersSyncCall.instance
-      const scheduled = Effect.as(queryNativeCall(native, nativePlatformFor(native), () => tryPromise(() => syncAlarms.call(reminderPlugin, { account, alarms }))), true) catch () => false
+      const scheduled = Effect.as(queryNativeCall(native, nativePlatformFor(native), () => tryPromise(() => syncAlarms.call(reminderPlugin, request))), true) catch () => false
       if (alarms.length && !scheduled && account === enclave.currentAccountId()) {
         try refresh("Keep Grace open for reminders. Check notification access in Android settings.")
       }
@@ -1156,9 +1171,25 @@ effect function watchCareSchedules(
     })
   }
 
-  function receiveReminders(payload: Record<string, unknown> | undefined, epoch: number) {
+  function receiveReminders(payload: Record<string, unknown> | null, epoch: number) {
     return gate.withPermits(1)(effect {
-      if (boundary.reminders || !payload || !Array.isArray(payload.reminders) || enclave.currentEpoch() !== epoch) return
+      if (enclave.currentEpoch() !== epoch) return
+      if (payload === null) {
+        const reach = try Ref.get(householdReachRef)
+        try Ref.set(householdReachRef, householdRefused(reach, reach.caller))
+        try Ref.set(householdIdRef, "")
+        try Ref.set(companionEvents, [])
+        try Ref.set(companionRevision, -1)
+        if (!boundary.reminders) {
+          try Ref.set(remindersRef, [])
+          try Ref.set(reminderRevision, undefined)
+          try Ref.set(dueReminderRef, null)
+          remoteOutcomes.clear()
+        }
+        try refresh()
+        return
+      }
+      if (boundary.reminders || !Array.isArray(payload.reminders)) return
       const household = try Ref.get(householdIdRef)
       if (!household || String(payload.householdId) !== household || typeof payload.revision !== "number" || payload.revision < 0) return
       const revision = try Ref.get(reminderRevision)
@@ -1187,12 +1218,16 @@ effect function watchCareSchedules(
       if (reach.status !== "HouseholdConnected") return
       const epoch = enclave.currentEpoch()
       if (!boundary.reminders && householdRequestAllowed(reach, reach.caller, "/api/product/enclave/reminders")) {
-        const payload = enclave.getReminders() catch () => undefined
-        try receiveReminders(payload, epoch)
+        const payload = enclave.getReminders() catch effect (err) => {
+          if (isAuthRefusal(err)) try receiveReminders(null, epoch)
+          return undefined
+        }
+        if (payload !== undefined) try receiveReminders(payload, epoch)
+        if ((try Ref.get(householdReachRef)).status !== "HouseholdConnected") return
       }
       if (enclave.currentEpoch() !== epoch || !householdRequestAllowed(reach, reach.caller, "/api/product/enclave/companion/calendar")) return
       const payload = enclave.getCompanionCalendar() catch effect (err) => {
-        if (isAuthRefusal(err)) try receiveCalendar(undefined, epoch)
+        if (isAuthRefusal(err)) try receiveReminders(null, epoch)
         return undefined
       }
       if (payload !== undefined) try receiveCalendar(payload, epoch)
