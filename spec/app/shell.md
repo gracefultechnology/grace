@@ -161,20 +161,20 @@ pure def lawClampedShellPageStaysInBounds(page: HomePage, items: List[SC::Shortc
     (clamped == VideoPage implies videoCallingEnabled) and (clamped == DeliveryAndPasswords implies hasPasswords)
 }
 type HomePanel = { page: HomePage, slot: SC::HomeSlot }
+pure def pageForColumn(slot: SC::HomeSlot, position: int): HomePage =
+  if (slot == SC::CalendarSlot or slot == SC::EmailInternetSlot) MainCards
+  else if (slot == SC::VideoCallingSlot) VideoPage
+  else if (slot == SC::RemindersSlot) CallsAndReminders
+  else if (slot == SC::PhotosSlot) PhotosAndMusic
+  else if (slot == SC::DocumentsSlot) DocumentsAndRides
+  else if (slot == SC::PasswordsSlot) DeliveryAndPasswords
+  else if (position == 5) FirstShortcuts
+  else if (position == 6) SecondShortcuts
+  else if (position == 7) ThirdShortcuts
+  else ShortcutOverflow
 pure def homeTrack(items: List[SC::Shortcut], hasPasswords: bool, videoCallingEnabled: bool): List[HomePanel] = {
-  val panels = SC::homeSlots(items, hasPasswords).foldl(List(), (track, slot) => {
-    val page = if (slot == SC::CalendarSlot or slot == SC::EmailInternetSlot) MainCards
-      else if (slot == SC::VideoCallingSlot) VideoPage
-      else if (slot == SC::RemindersSlot) CallsAndReminders
-      else if (slot == SC::PhotosSlot) PhotosAndMusic
-      else if (slot == SC::DocumentsSlot) DocumentsAndRides
-      else if (slot == SC::PasswordsSlot) DeliveryAndPasswords
-      else if (track.length() == 5) FirstShortcuts
-      else if (track.length() == 6) SecondShortcuts
-      else if (track.length() == 7) ThirdShortcuts
-      else ShortcutOverflow
-    track.append({ page: page, slot: slot })
-  })
+  val panels = SC::homeSlots(items, hasPasswords).foldl(List(), (track, slot) =>
+    track.append({ page: pageForColumn(slot, track.length()), slot: slot }))
   panels.select(panel => videoCallingEnabled or panel.page != VideoPage)
 }
 pure val homeSlideMillis: int = 600
