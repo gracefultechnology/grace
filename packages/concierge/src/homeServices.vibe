@@ -228,6 +228,7 @@ export const homeServicesFromMachine = Layer.effect(
       effect state() {
         return try homeMachine.get()
       },
+      // spec/concierge/homeServices.md, "Story: Check service visit status"
       effect glance() {
         return servicesGlance(try homeMachine.get())
       },

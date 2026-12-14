@@ -53,8 +53,8 @@ it("Empty Home cards explain why, Rail stays clean, and offline Ask Grace opens 
   await act(() => userEvent.click(page.getByRole("button", { name: "More apps", exact: true })));
   await expect.element(page.getByRole("button", { name: "Page 8", exact: true })).toHaveAttribute("aria-current", "true");
   await expect.element(page.getByRole("button", { name: /^Passwords\b/ })).toBeVisible();
-  await expect.element(page.getByRole("button", { name: "Delivery Needs the internet" })).toBeVisible();
-  await expect.element(page.getByRole("button", { name: "Services Needs the internet" })).toBeVisible();
+  expect(page.getByRole("button", { name: /^Delivery\b/ }).query()).toBeNull();
+  expect(page.getByRole("button", { name: /^Services\b/ }).query()).toBeNull();
 
   const rail = page.getByRole("navigation", { name: "Rail" });
   await act(() => userEvent.click(rail.getByRole("button", { name: /Ask Grace/i })));

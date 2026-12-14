@@ -16303,7 +16303,7 @@ function addGenericPlan(asked, addedBy) {
 }
 
 function nextDueCandidate() {
-  const list = today();
+  const list = today().filter((occurrence) => occurrence.state !== 'Missed');
   const open = list.find((occurrence) => isOpen(occurrence) && occurrence.id in R.asked) || list.find(isOpen);
   if (open) return open;
   const at = quarterBefore(now());
