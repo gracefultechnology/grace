@@ -20,7 +20,7 @@ import {
   type SecretUberHealthApiKey,
 } from "../../gen/cloud__enclave.effect.vibe"
 import type { EnclaveEnv, PushPlatform } from "../enclaveSchemas.ts"
-import { dispatchPushNotification, parseAllowedEgressOrigin, postEgressJson } from "./push.egress.vibe"
+import { dispatchPushNotification, parseAllowedEgressOrigin, postEgressJson, postEgressRaw } from "./push.egress.vibe"
 
 module node {
   function appendStripeFormFields(params: URLSearchParams, prefix: string, value: unknown): void {
@@ -50,26 +50,9 @@ module node {
     return params.toString()
   }
 
-  /** @throws {Error} */
-  export async function postEgressForm(
-    url: URL,
-    headers: Readonly<Record<string, string>>,
-    formBody: string,
-    timeoutMs: number,
-  ): Promise<{ readonly ok: boolean; readonly status: number }> {
-    const response = await globalThis.fetch(url, {
-      method: "POST",
-      headers,
-      body: formBody,
-      redirect: "error",
-      signal: AbortSignal.timeout(timeoutMs),
-    })
-    await response.body?.cancel().catch(() => undefined)
-    return { ok: response.ok, status: response.status }
-  }
 }
 
-import { encodeStripeForm, postEgressForm } from node
+import { encodeStripeForm } from node
 
 export interface ZoneTwoHttpOutcome {
   readonly configured: boolean
@@ -193,7 +176,7 @@ function resolveZoneTwoTarget(
 async function postResolvedZoneTwo(resolved: SealedZoneTwoTarget): Promise<{ readonly ok: boolean; readonly status: number }> {
   switch (resolved.kind) {
     case "StripeVendor":
-      return postEgressForm(
+      return postEgressRaw(
         resolved.url,
         {
           "content-type": "application/x-www-form-urlencoded",

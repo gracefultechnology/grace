@@ -128,9 +128,10 @@ export function makeRideDispatchProviderHttp(env: ConciergeProvidersHttpEnv, tim
     )
   }
 
-  return Layer.effect(
-    RideDispatchProvider,
-    effect {
+  return Layer.fresh(
+    Layer.effect(
+      RideDispatchProvider,
+      effect {
       const tripProviders = new Map<string, ActiveRideProvider>()
 
       function recordTripProvider(tripRef: string, provider: ActiveRideProvider) {
@@ -302,5 +303,6 @@ export function makeRideDispatchProviderHttp(env: ConciergeProvidersHttpEnv, tim
         },
       }
     },
+    ),
   )
 }

@@ -405,6 +405,48 @@ function extractUrlHost(rawUrl: string): string {
   }
 }
 
+function isGuardedByTryCatch(lines: readonly string[], targetIndex: number): boolean {
+  const targetLine = lines[targetIndex] ?? "";
+  if (/\btry\s*\{.*\}\s*catch\b/.test(targetLine)) {
+    return true;
+  }
+  let depth = 0;
+  const tryDepths: number[] = [];
+  for (let i = 0; i <= targetIndex; i += 1) {
+    const line = lines[i] ?? "";
+    if (/\btry\s*\{/.test(line)) {
+      tryDepths.push(depth + 1);
+    }
+    for (const ch of line) {
+      if (ch === "{") depth += 1;
+      else if (ch === "}") {
+        while (tryDepths.length > 0 && (tryDepths[tryDepths.length - 1] ?? 0) >= depth) {
+          tryDepths.pop();
+        }
+        depth = Math.max(0, depth - 1);
+      }
+    }
+  }
+  const enclosingTryDepth = tryDepths[tryDepths.length - 1];
+  if (enclosingTryDepth === undefined) {
+    return false;
+  }
+  let scanDepth = depth;
+  for (let i = targetIndex + 1; i < lines.length; i += 1) {
+    const line = lines[i] ?? "";
+    for (const ch of line) {
+      if (ch === "{") scanDepth += 1;
+      else if (ch === "}") {
+        if (scanDepth === enclosingTryDepth) {
+          return /\}\s*catch\b/.test(line) || /^\s*catch\b/.test(lines[i + 1] ?? "");
+        }
+        scanDepth = Math.max(0, scanDepth - 1);
+      }
+    }
+  }
+  return false;
+}
+
 function scanPrototypeFileContent(relPath: string, content: string): readonly PrototypeViolation[] {
   const violations: PrototypeViolation[] = [];
   const lines = content.split(/\r?\n/);
@@ -446,15 +488,17 @@ function scanPrototypeFileContent(relPath: string, content: string): readonly Pr
     }
 
     OPAQUE_ORIGIN_API_PATTERN.lastIndex = 0;
-    for (const match of lineText.matchAll(OPAQUE_ORIGIN_API_PATTERN)) {
-      const api = (match[1] ?? "").replace(/\s+/g, "");
-      violations.push({
-        kind: "opaque_origin_api",
-        file: relPath,
-        line: lineNumber,
-        match: api,
-        detail: `Browser API "${api}" fails in Studio's opaque-origin sandbox.`,
-      });
+    if (!isGuardedByTryCatch(lines, index)) {
+      for (const match of lineText.matchAll(OPAQUE_ORIGIN_API_PATTERN)) {
+        const api = (match[1] ?? "").replace(/\s+/g, "");
+        violations.push({
+          kind: "opaque_origin_api",
+          file: relPath,
+          line: lineNumber,
+          match: api,
+          detail: `Browser API "${api}" fails in Studio's opaque-origin sandbox.`,
+        });
+      }
     }
   }
 

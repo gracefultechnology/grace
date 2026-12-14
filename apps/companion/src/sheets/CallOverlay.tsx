@@ -12,8 +12,32 @@ import {
   type RemotePointerCoord,
   type SegmentedOption,
 } from "@repo/ui";
-import { Hand, Mic, MicOff, Monitor, PhoneIncoming, PhoneOff, UserPlus, Video, VideoOff, X } from "lucide-react";
-import { useState, useSyncExternalStore, type KeyboardEvent, type WheelEvent } from "react";
+import {
+  ArrowLeft,
+  Delete,
+  Hand,
+  Home,
+  Maximize2,
+  Mic,
+  MicOff,
+  Monitor,
+  PhoneIncoming,
+  PhoneOff,
+  UserPlus,
+  Video,
+  VideoOff,
+  X,
+  ZoomIn,
+  ZoomOut,
+} from "lucide-react";
+import {
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type PointerEvent,
+  type TouchEvent,
+  type WheelEvent,
+} from "react";
 import {
   callButtonWords,
   controlPillWords,
@@ -39,16 +63,20 @@ import { personOf, type CareCircle } from "../../gen/shared__careCircle.ts";
 import { resolveCallerId } from "../companionTypes.ts";
 import {
   mediaStreamRef,
-  readCallMedia,
-  subscribeCallMedia,
   type CallMediaSnapshot,
   type RemoteCallParticipant,
+  type RemoteKeyName,
+  type RemoteNavigateAction,
+  type ScreenAckMessage,
+  type ViewportSyncMessage,
 } from "../livekitMedia.ts";
 import {
   useActionFeedback,
   useCallingSelector,
+  useCallMediaSnapshot,
   useCallMediaState,
   useCareCircleSelector,
+  useRemoteControlEnabled,
   useSeniorLabel,
   useSession,
 } from "../useCompanion.ts";
@@ -111,6 +139,7 @@ function CallFacesStage({
   micMuted,
   camOff,
   busy,
+  remoteControlEnabled,
   livekit,
   media,
   addablePeople,
@@ -126,6 +155,7 @@ function CallFacesStage({
   readonly micMuted: boolean;
   readonly camOff: boolean;
   readonly busy: boolean;
+  readonly remoteControlEnabled: boolean;
   readonly livekit: ReturnType<typeof useCallMediaState>["livekit"];
   readonly media: CallMediaSnapshot;
   readonly addablePeople: readonly string[];
@@ -174,11 +204,13 @@ function CallFacesStage({
         {livekit ? ` · Room ${livekit.roomName}` : ""}
       </p>
       <div className="flex flex-wrap items-center gap-2">
-        {call.phase === "Live" && call.sharePhase === "NotSharing" && canAskScreen(call, me, "Phone") ? (
+        {remoteControlEnabled && call.phase === "Live" && call.sharePhase === "NotSharing" && canAskScreen(call, me, "Phone") ? (
           <Button
             variant="outline"
             size="md"
             disabled={busy}
+            data-story='spec/shared/calling.md, "Story: Help on the screen during a call"'
+            data-quint="askScreen"
             className="min-h-12 rounded-full text-control font-bold"
             onClick={() => void run((shell) => shell.askToSeeScreen())}
           >
@@ -191,6 +223,8 @@ function CallFacesStage({
             variant="outline"
             size="md"
             disabled={busy}
+            data-story='spec/shared/calling.md, "Story: Call someone from the tablet"'
+            data-quint="invitePerson"
             className="min-h-12 rounded-full text-control font-bold"
             onClick={onToggleAddPicker}
           >
@@ -221,7 +255,7 @@ function CallFacesStage({
           })}
         </div>
       ) : null}
-      {call.sharePhase === "ShareAsked" || call.sharePhase === "ShareCountdown" ? (
+      {remoteControlEnabled && (call.sharePhase === "ShareAsked" || call.sharePhase === "ShareCountdown") ? (
         <div className="flex flex-wrap items-center justify-between gap-2 rounded-tile bg-info-soft px-4 py-3 text-detail text-info">
           <span>
             {call.sharePhase === "ShareCountdown"
@@ -233,6 +267,8 @@ function CallFacesStage({
               variant="outline"
               size="sm"
               disabled={busy}
+              data-story='spec/shared/calling.md, "Story: Help on the screen during a call"'
+              data-quint="withdrawAsk"
               className="min-h-11 rounded-full bg-card text-foreground"
               onClick={() => void run((shell) => shell.withdrawScreenAsk())}
             >
@@ -278,6 +314,8 @@ function CallControlsBar({
           variant="prominent"
           size="md"
           disabled={busy}
+          data-story='spec/shared/calling.md, "Story: Answer a call"'
+          data-quint="answerCall"
           className="min-h-12 rounded-full px-6 text-control font-bold"
           onClick={() => void run((shell) => shell.answerIncomingCall())}
         >
@@ -289,6 +327,8 @@ function CallControlsBar({
         variant="outline"
         size="md"
         disabled={busy}
+        data-story='spec/shared/calling.md, "Story: Answer a call"'
+        data-quint="setMic"
         className="min-h-12 rounded-full bg-card text-control font-bold text-foreground"
         onClick={() => void run((shell) => shell.setCallMic(micMuted))}
       >
@@ -299,6 +339,8 @@ function CallControlsBar({
         variant="outline"
         size="md"
         disabled={busy}
+        data-story='spec/shared/calling.md, "Story: Answer a call"'
+        data-quint="setCamera"
         className="min-h-12 rounded-full bg-card text-control font-bold text-foreground"
         onClick={() => void run((shell) => shell.setCallCamera(camOff))}
       >
@@ -310,6 +352,8 @@ function CallControlsBar({
           variant="destructive"
           size="md"
           disabled={busy}
+          data-story='spec/shared/calling.md, "Story: Answer a call"'
+          data-quint="leaveCall"
           className="min-h-12 rounded-full px-6 text-control font-bold"
           onClick={onEndOrLeave}
         >
@@ -321,6 +365,8 @@ function CallControlsBar({
           variant="destructive"
           size="md"
           disabled={busy}
+          data-story='spec/shared/calling.md, "Story: See video calling on Home"'
+          data-quint="cancelCall"
           className="min-h-12 rounded-full px-6 text-control font-bold"
           onClick={onCancel}
         >
@@ -332,6 +378,8 @@ function CallControlsBar({
           variant="destructive"
           size="md"
           disabled={busy}
+          data-story='spec/shared/calling.md, "Story: Answer a call"'
+          data-quint="declineCall"
           className="min-h-12 rounded-full px-6 text-control font-bold"
           onClick={onDecline}
         >
@@ -428,24 +476,293 @@ function RemoteCallAudio({
   );
 }
 
-function CallScreenMirrorStage({
-  call,
-  me,
-  nameForHer,
-  isPrivate,
-  mirrorMode,
-  activePointer,
-  pillWords,
-  busy,
-  screenShare,
-  onPointerPlace,
-  onTakeoverTap,
-  onScroll,
-  onType,
-  run,
+type GestureMode = "tap" | "point" | "longpress" | "drag";
+
+const GESTURE_MODE_OPTIONS: SegmentedOption[] = [
+  { value: "tap", label: "Tap" },
+  { value: "point", label: "Point" },
+  { value: "longpress", label: "Long press" },
+  { value: "drag", label: "Drag" },
+];
+
+const SPECIAL_KEYS: ReadonlySet<string> = new Set<RemoteKeyName>([
+  "Backspace",
+  "Delete",
+  "Enter",
+  "Tab",
+  "Escape",
+  "ArrowUp",
+  "ArrowDown",
+  "ArrowLeft",
+  "ArrowRight",
+]);
+
+function isRemoteKeyName(value: string): value is RemoteKeyName {
+  return SPECIAL_KEYS.has(value);
+}
+
+function clampPercent(value: number): number {
+  return Math.max(0, Math.min(100, Math.round(value * 10) / 10));
+}
+
+function resolveInputMode(raw: string | null | undefined): "text" | "email" | "numeric" | "tel" | "url" | "search" {
+  if (raw === "email" || raw === "numeric" || raw === "tel" || raw === "url" || raw === "search") {
+    return raw;
+  }
+  return "text";
+}
+
+function ackSummary(ack: ScreenAckMessage | null): string {
+  if (ack === null) return "";
+  const latency = ack.latencyMs !== undefined ? ` (${Math.round(ack.latencyMs)}ms)` : "";
+  switch (ack.status) {
+    case "Applied":
+      return `${ack.kind} applied${latency}`;
+    case "ProtectedPaused":
+      return "Paused on protected screen";
+    case "SafeZoneBlocked":
+      return "Blocked inside Stop safe zone";
+    case "StaleViewport":
+      return "Screen updated — try again";
+    case "Rejected":
+      return ack.error ? `Not applied: ${ack.error}` : "Action not applied";
+  }
+}
+
+function RemoteMirrorHeaderBar({
+  lastAck,
+  ackLine,
+  viewport,
+  zoom,
+  onZoomChange,
 }: {
+  readonly lastAck: ScreenAckMessage | null;
+  readonly ackLine: string;
+  readonly viewport: ViewportSyncMessage | null;
+  readonly zoom: number;
+  readonly onZoomChange: (next: number) => void;
+}) {
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2">
+      <div className="flex flex-wrap items-center gap-1.5">
+        {lastAck ? (
+          <SignalBadge
+            tone={lastAck.status === "Applied" ? "signal" : "warn"}
+            size="sm"
+            data-screen-ack-status={lastAck.status}
+          >
+            {ackLine}
+          </SignalBadge>
+        ) : null}
+        {viewport ? (
+          <span className="text-detail text-sleep-date" data-viewport-epoch={viewport.viewportEpoch}>
+            {Math.round(viewport.width)}×{Math.round(viewport.height)}
+          </span>
+        ) : null}
+      </div>
+      <div className="flex items-center gap-1.5">
+        <Button
+          variant="outline"
+          size="sm"
+          aria-label="Zoom out"
+          disabled={zoom <= 1}
+          className="min-h-11 rounded-full bg-card text-foreground"
+          onClick={() => onZoomChange(Math.max(1, Math.round((zoom - 0.5) * 10) / 10))}
+        >
+          <ZoomOut aria-hidden size={16} />
+        </Button>
+        <Button
+          variant="outline"
+          size="sm"
+          aria-label="Zoom in"
+          disabled={zoom >= 3}
+          className="min-h-11 rounded-full bg-card text-foreground"
+          onClick={() => onZoomChange(Math.min(3, Math.round((zoom + 0.5) * 10) / 10))}
+        >
+          <ZoomIn aria-hidden size={16} />
+        </Button>
+        <Button
+          variant="outline"
+          size="sm"
+          data-zoom-fit="true"
+          className="min-h-11 rounded-full bg-card text-foreground"
+          onClick={() => onZoomChange(1)}
+        >
+          <Maximize2 aria-hidden size={15} />
+          Fit
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+function RemoteMirrorControlToolbar({
+  nameForHer,
+  busy,
+  gestureMode,
+  draftText,
+  viewport,
+  onGestureModeChange,
+  onDraftTextChange,
+  onSubmitDraftText,
+  onNavigate,
+  onScroll,
+  onPressKey,
+}: {
+  readonly nameForHer: string;
+  readonly busy: boolean;
+  readonly gestureMode: GestureMode;
+  readonly draftText: string;
+  readonly viewport: ViewportSyncMessage | null;
+  readonly onGestureModeChange: (next: GestureMode) => void;
+  readonly onDraftTextChange: (next: string) => void;
+  readonly onSubmitDraftText: () => void;
+  readonly onNavigate: (nav: "Back" | "Home") => void;
+  readonly onScroll: (dx: number, dy: number) => void;
+  readonly onPressKey: (key: RemoteKeyName) => void;
+}) {
+  return (
+    <div className="flex flex-col gap-2">
+      <SegmentedControl
+        aria-label="Touch mode"
+        size="sm"
+        value={gestureMode}
+        onValueChange={(next) => {
+          if (next === "tap" || next === "point" || next === "longpress" || next === "drag") {
+            onGestureModeChange(next);
+          }
+        }}
+        options={GESTURE_MODE_OPTIONS}
+      />
+
+      <div className="flex flex-wrap items-center gap-2">
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={busy}
+          data-story='spec/shared/calling.md, "Story: Help on the screen during a call"'
+          data-quint="sendScreenMsg"
+          className="min-h-11 rounded-full"
+          onClick={() => onNavigate("Back")}
+        >
+          <ArrowLeft aria-hidden size={15} />
+          Back
+        </Button>
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={busy}
+          data-story='spec/shared/calling.md, "Story: Help on the screen during a call"'
+          data-quint="sendScreenMsg"
+          className="min-h-11 rounded-full"
+          onClick={() => onNavigate("Home")}
+        >
+          <Home aria-hidden size={15} />
+          Home
+        </Button>
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={busy}
+          className="min-h-11 rounded-full"
+          onClick={() => onScroll(0, -180)}
+        >
+          Scroll up
+        </Button>
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={busy}
+          className="min-h-11 rounded-full"
+          onClick={() => onScroll(0, 180)}
+        >
+          Scroll down
+        </Button>
+      </div>
+
+      <div className="flex flex-wrap items-center gap-2">
+        <form
+          className="flex flex-1 items-center gap-1.5"
+          onSubmit={(event) => {
+            event.preventDefault();
+            onSubmitDraftText();
+          }}
+        >
+          <Input
+            type="text"
+            inputMode={resolveInputMode(viewport?.focusedInputMode)}
+            aria-label={`Type on ${nameForHer}'s screen`}
+            value={draftText}
+            disabled={busy}
+            placeholder="Type for her"
+            className="min-h-11 rounded-full text-detail"
+            onChange={(event) => onDraftTextChange(event.currentTarget.value)}
+          />
+          <Button
+            type="submit"
+            variant="outline"
+            size="sm"
+            disabled={busy || draftText === ""}
+            data-story='spec/shared/calling.md, "Story: Help on the screen during a call"'
+            data-quint="sendScreenMsg"
+            className="min-h-11 rounded-full"
+          >
+            Send
+          </Button>
+        </form>
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={busy}
+          className="min-h-11 rounded-full"
+          onClick={() => onPressKey("Backspace")}
+        >
+          <Delete aria-hidden size={15} />
+          Backspace
+        </Button>
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={busy}
+          className="min-h-11 rounded-full"
+          onClick={() => onPressKey("Enter")}
+        >
+          Enter
+        </Button>
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={busy}
+          className="min-h-11 rounded-full"
+          onClick={() => onPressKey("Tab")}
+        >
+          Tab
+        </Button>
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={busy}
+          className="min-h-11 rounded-full"
+          onClick={() => onPressKey("Escape")}
+        >
+          Escape
+        </Button>
+      </div>
+    </div>
+  );
+}
+
+function percentCoordFor(canvas: Element, clientX: number, clientY: number): RemotePointerCoord {
+  const rect = canvas.getBoundingClientRect();
+  if (rect.width <= 0 || rect.height <= 0) return { x: 50, y: 50 };
+  return {
+    x: clampPercent(((clientX - rect.left) / rect.width) * 100),
+    y: clampPercent(((clientY - rect.top) / rect.height) * 100),
+  };
+}
+
+interface CallScreenMirrorStageProps {
   readonly call: Call;
-  readonly me: string;
   readonly nameForHer: string;
   readonly isPrivate: boolean;
   readonly mirrorMode: RemoteMirrorMode;
@@ -453,133 +770,295 @@ function CallScreenMirrorStage({
   readonly pillWords: string;
   readonly busy: boolean;
   readonly screenShare: MediaStream | null;
+  readonly lastAck: ScreenAckMessage | null;
+  readonly viewport: ViewportSyncMessage | null;
   readonly onPointerPlace: (coord: RemotePointerCoord) => void;
   readonly onTakeoverTap: (coord: RemotePointerCoord) => void;
+  readonly onLongPress: (coord: RemotePointerCoord) => void;
+  readonly onDrag: (from: RemotePointerCoord, to: RemotePointerCoord) => void;
   readonly onScroll: (dx: number, dy: number) => void;
   readonly onType: (text: string) => void;
+  readonly onPressKey: (key: RemoteKeyName) => void;
+  readonly onNavigate: (nav: RemoteNavigateAction) => void;
+  readonly onStopSharing: () => void;
+  readonly run: ReturnType<typeof useActionFeedback>["run"];
+}
+
+function RemoteMirrorActionRow({
+  pillWords,
+  busy,
+  protectedPaused,
+  onStopSharing,
+  run,
+}: {
+  readonly pillWords: string;
+  readonly busy: boolean;
+  readonly protectedPaused: boolean;
+  readonly onStopSharing: () => void;
   readonly run: ReturnType<typeof useActionFeedback>["run"];
 }) {
+  return (
+    <div className="flex w-full flex-wrap items-center justify-between gap-2">
+      {pillWords === "Give back control" ? (
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={busy || protectedPaused}
+          data-story='spec/shared/calling.md, "Story: Help on the screen during a call"'
+          data-quint="giveBackControl"
+          className="min-h-12 rounded-full text-control font-bold"
+          onClick={() => void run((shell) => shell.giveBackScreenControl())}
+        >
+          <Hand aria-hidden size={18} />
+          {pillWords}
+        </Button>
+      ) : pillWords !== "" ? (
+        <Button
+          variant="prominent"
+          size="sm"
+          disabled={busy || protectedPaused}
+          data-story='spec/shared/calling.md, "Story: Help on the screen during a call"'
+          data-quint="takeControl"
+          className="min-h-12 rounded-full text-control font-bold"
+          onClick={() => void run((shell) => shell.takeScreenControl())}
+        >
+          <Hand aria-hidden size={18} />
+          {pillWords}
+        </Button>
+      ) : (
+        <span />
+      )}
+      <StopSafeZonePill
+        size="compact"
+        kind="stop-sharing"
+        label="Stop"
+        data-story='spec/shared/calling.md, "Story: Stop sharing at once and keep talking"'
+        data-quint="stopSeeing"
+        onClick={onStopSharing}
+      />
+    </div>
+  );
+}
+
+function CallScreenMirrorStage({
+  call,
+  nameForHer,
+  isPrivate,
+  mirrorMode,
+  activePointer,
+  pillWords,
+  busy,
+  screenShare,
+  lastAck,
+  viewport,
+  onPointerPlace,
+  onTakeoverTap,
+  onLongPress,
+  onDrag,
+  onScroll,
+  onType,
+  onPressKey,
+  onNavigate,
+  onStopSharing,
+  run,
+}: CallScreenMirrorStageProps) {
   const [draftText, setDraftText] = useState("");
-  const controlling = mirrorMode === "ActiveTakeover" && !isPrivate;
+  const [gestureMode, setGestureMode] = useState<GestureMode>("tap");
+  const [zoom, setZoom] = useState(1);
+  const pointerDownRef = useRef<{ readonly x: number; readonly y: number; readonly at: number; readonly canvas: Element } | null>(null);
+  const suppressNextClickRef = useRef(false);
+  const pinchStartDistRef = useRef<number | null>(null);
+  const pinchStartZoomRef = useRef(1);
+
+  const protectedPaused = isPrivate || viewport?.protectedScreen === true;
+  const controlling = mirrorMode === "ActiveTakeover" && !protectedPaused;
+
+  const handlePointerDown = (event: PointerEvent<HTMLDivElement>) => {
+    if (protectedPaused || busy || event.button > 0) return;
+    const canvas = event.target instanceof Element ? event.target.closest("[data-mirror-state]") : null;
+    if (canvas === null) return;
+    const coord = percentCoordFor(canvas, event.clientX, event.clientY);
+    pointerDownRef.current = { x: coord.x, y: coord.y, at: performance.now(), canvas };
+  };
+
+  const handlePointerUp = (event: PointerEvent<HTMLDivElement>) => {
+    const start = pointerDownRef.current;
+    pointerDownRef.current = null;
+    if (!start || protectedPaused || busy) return;
+    const end = percentCoordFor(start.canvas, event.clientX, event.clientY);
+    const dist = Math.hypot(end.x - start.x, end.y - start.y);
+    const heldMs = performance.now() - start.at;
+
+    if (controlling && dist >= 4) {
+      suppressNextClickRef.current = true;
+      onDrag({ x: start.x, y: start.y }, end);
+      return;
+    }
+    if (controlling && heldMs >= 450) {
+      suppressNextClickRef.current = true;
+      onLongPress(end);
+    }
+  };
+
+  const handleTouchStart = (event: TouchEvent<HTMLDivElement>) => {
+    if (event.touches.length === 2) {
+      const a = event.touches[0];
+      const b = event.touches[1];
+      if (a && b) {
+        pinchStartDistRef.current = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+        pinchStartZoomRef.current = zoom;
+      }
+    }
+  };
+
+  const handleTouchMove = (event: TouchEvent<HTMLDivElement>) => {
+    if (event.touches.length === 2 && pinchStartDistRef.current !== null && pinchStartDistRef.current > 0) {
+      const a = event.touches[0];
+      const b = event.touches[1];
+      if (a && b) {
+        const dist = Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
+        const nextZoom = Math.max(1, Math.min(3, Math.round((pinchStartZoomRef.current * (dist / pinchStartDistRef.current)) * 10) / 10));
+        setZoom(nextZoom);
+      }
+    }
+  };
+
+  const handleTouchEnd = () => {
+    pinchStartDistRef.current = null;
+  };
+
   const handleWheel = (event: WheelEvent<HTMLDivElement>) => {
     if (!controlling || busy || (event.deltaX === 0 && event.deltaY === 0)) return;
     onScroll(Math.round(event.deltaX), Math.round(event.deltaY));
   };
+
   const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) return;
-    if (!controlling || event.key.length !== 1 || event.metaKey || event.ctrlKey || event.altKey) return;
-    event.preventDefault();
-    onType(event.key);
+    if (!controlling || busy || event.metaKey || event.ctrlKey || event.altKey) return;
+    if (isRemoteKeyName(event.key)) {
+      event.preventDefault();
+      onPressKey(event.key);
+      return;
+    }
+    if (event.key.length === 1) {
+      event.preventDefault();
+      onType(event.key);
+    }
   };
+
   const submitDraftText = () => {
     if (!controlling || busy || draftText === "") return;
     onType(draftText);
     setDraftText("");
   };
+
+  const ackLine = ackSummary(lastAck);
+
   return (
-    <div className="flex flex-col gap-3" data-screen-control={controlling ? "takeover" : "view"} onWheel={handleWheel} onKeyDown={handleKeyDown}>
-      {isPrivate ? (
-        <Alert variant="info">{nameForHer} is on a private screen</Alert>
+    <div
+      className="flex flex-col gap-3"
+      data-screen-control={controlling ? "takeover" : "view"}
+      data-protected-paused={protectedPaused ? "true" : "false"}
+      data-zoom-scale={String(zoom)}
+      data-story='spec/shared/calling.md, "Story: Help on the screen during a call"'
+      onWheel={handleWheel}
+      onKeyDown={handleKeyDown}
+    >
+      {protectedPaused ? (
+        <Alert variant="info" data-protected-screen-indicator="true">
+          {nameForHer} is on a private screen — remote control paused
+        </Alert>
       ) : null}
-      <RemoteMirrorFrame
-        mode={mirrorMode}
-        phase={mirrorPhaseOf(call)}
-        protectedSurface={isPrivate}
-        seniorName={nameForHer}
-        countdownSec={call.countdownLeft}
-        pointer={activePointer}
-        preview={
-          screenShare ? (
-            <video
-              aria-label={`${nameForHer}'s shared screen`}
-              autoPlay
-              muted
-              playsInline
-              className="size-full object-contain"
-              ref={mediaStreamRef(screenShare)}
-            />
-          ) : undefined
-        }
-        sidebandSummary={
-          call.controller === me
-            ? "You have control of her screen"
-            : "Tap anywhere to point for her"
-        }
-        onPointerPlace={onPointerPlace}
-        onTakeoverTap={onTakeoverTap}
-        footer={
-          <div className="flex w-full flex-wrap items-center justify-between gap-2">
-            {pillWords !== "" ? (
-              <Button
-                variant={pillWords === "Give back control" ? "outline" : "prominent"}
-                size="sm"
-                disabled={busy}
-                className="min-h-12 rounded-full text-control font-bold"
-                onClick={() => {
-                  if (pillWords === "Give back control") {
-                    void run((shell) => shell.giveBackScreenControl());
-                  } else {
-                    void run((shell) => shell.takeScreenControl());
-                  }
-                }}
-              >
-                <Hand aria-hidden size={18} />
-                {pillWords}
-              </Button>
-            ) : (
-              <span />
-            )}
-            {controlling ? (
-              <div className="flex flex-wrap items-center gap-2">
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={busy}
-                  className="min-h-11 rounded-full"
-                  onClick={() => onScroll(0, -180)}
-                >
-                  Scroll up
-                </Button>
-                <Button
-                  variant="outline"
-                  size="sm"
-                  disabled={busy}
-                  className="min-h-11 rounded-full"
-                  onClick={() => onScroll(0, 180)}
-                >
-                  Scroll down
-                </Button>
-                <form
-                  className="flex items-center gap-1.5"
-                  onSubmit={(event) => {
-                    event.preventDefault();
-                    submitDraftText();
-                  }}
-                >
-                  <Input
-                    type="text"
-                    aria-label={`Type on ${nameForHer}'s screen`}
-                    value={draftText}
-                    disabled={busy}
-                    placeholder="Type for her"
-                    className="min-h-11 rounded-full text-detail"
-                    onChange={(event) => setDraftText(event.currentTarget.value)}
-                  />
-                  <Button
-                    type="submit"
-                    variant="outline"
-                    size="sm"
-                    disabled={busy || draftText === ""}
-                    className="min-h-11 rounded-full"
-                  >
-                    Send
-                  </Button>
-                </form>
-              </div>
-            ) : null}
-          </div>
-        }
+
+      <RemoteMirrorHeaderBar
+        lastAck={lastAck}
+        ackLine={ackLine}
+        viewport={viewport}
+        zoom={zoom}
+        onZoomChange={setZoom}
       />
+
+      <div
+        className="overflow-hidden rounded-card"
+        onPointerDown={handlePointerDown}
+        onPointerUp={handlePointerUp}
+        onTouchStart={handleTouchStart}
+        onTouchMove={handleTouchMove}
+        onTouchEnd={handleTouchEnd}
+      >
+        <RemoteMirrorFrame
+          mode={mirrorMode}
+          phase={mirrorPhaseOf(call)}
+          protectedSurface={protectedPaused}
+          seniorName={nameForHer}
+          countdownSec={call.countdownLeft}
+          pointer={activePointer}
+          preview={
+            screenShare ? (
+              <video
+                aria-label={`${nameForHer}'s shared screen`}
+                autoPlay
+                muted
+                playsInline
+                style={{ transform: `scale(${String(zoom)})`, transformOrigin: "center center" }}
+                className="size-full object-contain"
+                ref={mediaStreamRef(screenShare)}
+              />
+            ) : undefined
+          }
+          sidebandSummary={
+            controlling
+              ? "You have control of her screen"
+              : protectedPaused
+                ? "Control paused on private screen"
+                : "Tap or long-press anywhere to point for her"
+          }
+          onPointerPlace={(coord) => {
+            if (suppressNextClickRef.current) {
+              suppressNextClickRef.current = false;
+              return;
+            }
+            if (!protectedPaused) onPointerPlace(coord);
+          }}
+          onTakeoverTap={(coord) => {
+            if (suppressNextClickRef.current) {
+              suppressNextClickRef.current = false;
+              return;
+            }
+            if (!controlling) return;
+            if (gestureMode === "point") onPointerPlace(coord);
+            else if (gestureMode === "longpress") onLongPress(coord);
+            else onTakeoverTap(coord);
+          }}
+          footer={
+            <div className="flex w-full flex-col gap-3">
+              <RemoteMirrorActionRow
+                pillWords={pillWords}
+                busy={busy}
+                protectedPaused={protectedPaused}
+                onStopSharing={onStopSharing}
+                run={run}
+              />
+
+              {controlling ? (
+                <RemoteMirrorControlToolbar
+                  nameForHer={nameForHer}
+                  busy={busy}
+                  gestureMode={gestureMode}
+                  draftText={draftText}
+                  viewport={viewport}
+                  onGestureModeChange={setGestureMode}
+                  onDraftTextChange={setDraftText}
+                  onSubmitDraftText={submitDraftText}
+                  onNavigate={onNavigate}
+                  onScroll={onScroll}
+                  onPressKey={onPressKey}
+                />
+              ) : null}
+            </div>
+          }
+        />
+      </div>
     </div>
   );
 }
@@ -595,6 +1074,7 @@ export function CallOverlay({
   const call = useCallingSelector(selectCall);
   const circle = useCareCircleSelector(selectCircle);
   const callMedia = useCallMediaState();
+  const remoteControlEnabled = useRemoteControlEnabled();
   const seniorLabel = useSeniorLabel();
   const { error, busy, run } = useActionFeedback();
   const [localMinimized, setLocalMinimized] = useState(false);
@@ -607,7 +1087,7 @@ export function CallOverlay({
     coord: undefined,
   });
   const [addPickerOpen, setAddPickerOpen] = useState(false);
-  const media = useSyncExternalStore(subscribeCallMedia, readCallMedia, readCallMedia);
+  const media = useCallMediaSnapshot();
 
   if (session.kind !== "Connected") return null;
   if (!showsCallAndScreenControlUi(call)) return null;
@@ -621,16 +1101,16 @@ export function CallOverlay({
 
   const me = resolveCallerId(session, circle);
   const nameForHer = seniorLabel || "Her";
-  const showSwitch = showsFacesScreenSwitch(call, me);
+  const showSwitch = remoteControlEnabled && showsFacesScreenSwitch(call, me);
   const isPrivate = mirrorSaysPrivate(call);
   const activeView = showSwitch && viewModeState.callId === call.callId ? viewModeState.mode : "faces";
   const activePointer =
     showSwitch && !isPrivate && pointerState.callId === call.callId ? pointerState.coord : undefined;
-  const pillWords = controlPillWords(call, me);
+  const pillWords = remoteControlEnabled ? controlPillWords(call, me) : "";
   const micMuted = call.micOff.includes(me);
   const camOff = call.camOff.includes(me);
   const endWords = callButtonWords(call, me);
-  const canStopShare = canStopSeeing(call, me, "Phone");
+  const canStopShare = remoteControlEnabled && canStopSeeing(call, me, "Phone");
   const isIncomingForMe =
     (call.phase === "Ringing" || call.phase === "Live") &&
     call.people.includes(me) &&
@@ -710,6 +1190,7 @@ export function CallOverlay({
     <section
       aria-label={`Video call with ${nameForHer}`}
       data-call-overlay="fullscreen"
+      data-story='spec/companion/index.md, "Story: Be in a call with Margaret from my phone"'
       className="fixed inset-0 z-50 flex flex-col gap-4 overflow-y-auto bg-sleep px-4 pt-[max(1rem,env(safe-area-inset-top))] pb-[max(1.5rem,env(safe-area-inset-bottom))] text-sleep-ink"
     >
       <div className="mx-auto flex w-full max-w-2xl flex-1 flex-col gap-4">
@@ -769,7 +1250,6 @@ export function CallOverlay({
         {activeView === "screen" && showSwitch ? (
           <CallScreenMirrorStage
             call={call}
-            me={me}
             nameForHer={nameForHer}
             isPrivate={isPrivate}
             mirrorMode={mirrorMode}
@@ -777,6 +1257,8 @@ export function CallOverlay({
             pillWords={pillWords}
             busy={busy}
             screenShare={media.screenShare}
+            lastAck={media.lastAck}
+            viewport={media.viewport}
             onPointerPlace={(coord) => {
               setPointerState({ callId: call.callId, coord });
               void run((shell) => shell.sendScreenCommand({ kind: "Point", x: coord.x, y: coord.y }));
@@ -784,6 +1266,16 @@ export function CallOverlay({
             onTakeoverTap={(coord) => {
               setPointerState({ callId: call.callId, coord });
               void run((shell) => shell.sendScreenCommand({ kind: "Tap", x: coord.x, y: coord.y }));
+            }}
+            onLongPress={(coord) => {
+              setPointerState({ callId: call.callId, coord });
+              void run((shell) => shell.sendScreenCommand({ kind: "LongPress", x: coord.x, y: coord.y }));
+            }}
+            onDrag={(from, to) => {
+              setPointerState({ callId: call.callId, coord: to });
+              void run((shell) =>
+                shell.sendScreenCommand({ kind: "Drag", x: from.x, y: from.y, toX: to.x, toY: to.y }),
+              );
             }}
             onScroll={(dx, dy) => {
               void run((shell) =>
@@ -793,6 +1285,13 @@ export function CallOverlay({
             onType={(text) => {
               void run((shell) => shell.sendScreenCommand({ kind: "TypeText", text }));
             }}
+            onPressKey={(key) => {
+              void run((shell) => shell.sendScreenCommand({ kind: "PressKey", key }));
+            }}
+            onNavigate={(nav) => {
+              void run((shell) => shell.sendScreenCommand({ kind: "Navigate", nav }));
+            }}
+            onStopSharing={handleStopSharing}
             run={run}
           />
         ) : (
@@ -805,6 +1304,7 @@ export function CallOverlay({
             micMuted={micMuted}
             camOff={camOff}
             busy={busy}
+            remoteControlEnabled={remoteControlEnabled}
             livekit={callMedia.livekit}
             media={media}
             addablePeople={addablePeople}

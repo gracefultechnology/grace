@@ -172,6 +172,8 @@ export async function provisionLiveKitCallGrant(input: {
   readonly identity: string
   readonly canPublish?: boolean
   readonly canSubscribe?: boolean
+  readonly canPublishData?: boolean
+  readonly canPublishScreenShare?: boolean
   readonly nowEpochSec?: number
 }): Promise<LiveKitCallGrant | undefined> {
   const baseUrl = URL.parse(input.env.LIVEKIT_BAA_URL?.trim() ?? "")
@@ -195,6 +197,11 @@ export async function provisionLiveKitCallGrant(input: {
     },
   })
   await postLiveKitCreateRoom(baseUrl, serviceToken, roomName, JSON.stringify({ householdId: input.householdId }))
+  const canPublishData = input.canPublishData === true
+  const canPublishSources =
+    input.canPublishScreenShare === true
+      ? ["camera", "microphone", "screen_share", "screen_share_audio"]
+      : ["camera", "microphone"]
   const token = await signLiveKitJwtHs256(rawSecret, {
     iss: apiKey,
     sub: input.identity,
@@ -206,7 +213,8 @@ export async function provisionLiveKitCallGrant(input: {
       room: roomName,
       canPublish: input.canPublish ?? true,
       canSubscribe: input.canSubscribe ?? true,
-      canPublishData: true,
+      canPublishData,
+      canPublishSources,
     },
   })
   return {

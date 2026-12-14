@@ -42,6 +42,7 @@ export type RideBookingDraft = {
 }
 export type CarePlatformSnapshot = {
   readonly remote: Call
+  readonly remoteControlEnabled: boolean
   readonly livekit: LiveKitConnection | null
   readonly liveCall: LiveCallView
   readonly remotePointer: RemotePointer | null

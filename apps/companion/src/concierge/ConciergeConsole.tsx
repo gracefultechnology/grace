@@ -85,6 +85,7 @@ function VoicePoolPanel({
   return (
     <section
       aria-label="Outbound Voice Pool State Machine"
+      data-story='spec/concierge/outboundVoice.md, "Story: Place outbound calls from an A-attested shared pool without spoofing or a dedicated agent number"'
       className="flex flex-col gap-3 rounded-card border border-border bg-card p-5 shadow-float"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -217,6 +218,8 @@ function HumanDeskPanel({
           variant={postureVerified ? "outline" : "prominent"}
           size="sm"
           disabled={busy}
+          data-story='spec/concierge/humanDesk.md, "Story: Verify FIDO2 and VDI posture and grant JIT task-scoped context"'
+          data-quint="verifyAgentPosture"
           className="min-h-11 rounded-full"
           onClick={onVerifyPosture}
         >
@@ -226,6 +229,8 @@ function HumanDeskPanel({
           variant="outline"
           size="sm"
           disabled={busy}
+          data-story='spec/concierge/humanDesk.md, "Story: Revoke context immediately on close or reassignment and hard-deny Shared Password Vault"'
+          data-quint="requestPasswordVaultAccess"
           className="min-h-11 rounded-full border-destructive/35 text-destructive"
           onClick={onVaultDenyTest}
         >
@@ -299,6 +304,7 @@ function CryptoShredPanel({
   return (
     <section
       aria-label="H-DEK Crypto-Shred Control"
+      data-story={'spec/platform/phiEnclave.md, "Story: Cryptographically shred a household\'s H-DEK on deletion while keeping 6-year WORM audits"'}
       className="flex flex-col gap-3 rounded-card border border-border bg-card p-5 shadow-float"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">

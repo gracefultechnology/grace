@@ -617,6 +617,22 @@ export async function finalizeVideoArtifact(args: {
   return toWalkthroughVideoResult(artifact, posterPath);
 }
 
+function redactWalkthroughTrajectory(
+  telemetry: readonly TrajectoryEntry[],
+  secrets: readonly string[],
+): TrajectoryEntry[] {
+  return telemetry.map((entry) => {
+    const { narration: rawNarration, detail: rawDetail, ...rest } = entry;
+    return {
+      ...rest,
+      urlOriginPath: typeof entry.urlOriginPath === "string" ? redactPii(entry.urlOriginPath, secrets) : "",
+      targetLabel: typeof entry.targetLabel === "string" ? redactPii(entry.targetLabel, secrets) : null,
+      ...(typeof rawNarration === "string" ? { narration: redactPii(rawNarration, secrets) } : {}),
+      ...(typeof rawDetail === "string" ? { detail: redactPii(rawDetail, secrets) } : {}),
+    };
+  });
+}
+
 export async function runWalkthrough(options: WalkthroughOptions): Promise<WalkthroughResult> {
   const startedAt = Date.now();
   const secrets = options.secretValues ?? [];
@@ -774,16 +790,7 @@ export async function runWalkthrough(options: WalkthroughOptions): Promise<Walkt
       containsSecretLeak(rawQuotes, secrets) ||
       containsSecretLeak(outcome.reason ?? "", secrets);
     const safeJsonl = redactPii(rawJsonl, secrets);
-    const safeTrajectory: TrajectoryEntry[] = telemetry.map((entry) => {
-      const { narration: rawNarration, detail: rawDetail, ...rest } = entry;
-      return {
-        ...rest,
-        urlOriginPath: typeof entry.urlOriginPath === "string" ? redactPii(entry.urlOriginPath, secrets) : "",
-        targetLabel: typeof entry.targetLabel === "string" ? redactPii(entry.targetLabel, secrets) : null,
-        ...(typeof rawNarration === "string" ? { narration: redactPii(rawNarration, secrets) } : {}),
-        ...(typeof rawDetail === "string" ? { detail: redactPii(rawDetail, secrets) } : {}),
-      };
-    });
+    const safeTrajectory = redactWalkthroughTrajectory(telemetry, secrets);
 
     if (options.trajectoryPath) {
       mkdirSync(path.dirname(options.trajectoryPath), { recursive: true });

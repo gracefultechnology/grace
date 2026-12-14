@@ -17,6 +17,8 @@ import {
   decodeState,
   deliveryOf,
   effectiveCanControlScreen,
+  effectiveCanViewScreen,
+  effectiveRemoteControl,
   hasPermission,
   homePaused,
   initial,
@@ -69,6 +71,8 @@ export {
   decodeState as decodeCareCircleState,
   deliveryOf,
   effectiveCanControlScreen,
+  effectiveCanViewScreen,
+  effectiveRemoteControl as effectiveCareCircleRemoteControl,
   hasPermission,
   homePaused,
   initial as initialCareCircle,
@@ -112,6 +116,7 @@ export service CareCircleService {
   declineManagedPlan(by: By<"declineManagedPlan">): CareCircle!Rejected
   setVaultMode(targetVaultMode: VaultMode, by: By<"setVaultMode">): CareCircle!Rejected
   setVideoCallingEnabled(on: boolean, by: By<"setVideoCallingEnabled">): CareCircle!Rejected
+  setRemoteControlEnabled(on: boolean, by: By<"setRemoteControlEnabled">): CareCircle!Rejected
   pairCompanion(memberId: string, by: By<"pairCompanion">): CareCircle!Rejected
   setScreenView(memberId: string, allowed: boolean, by: By<"setScreenView">): CareCircle!Rejected
   setScreenControl(memberId: string, allowed: boolean, by: By<"setScreenControl">): CareCircle!Rejected
@@ -166,6 +171,7 @@ export const careCircleLive = (start?: CareCircle) =>
             return proven
           },
           setVideoCallingEnabled: (on, by) => m.send({ type: "setVideoCallingEnabled", on }, by),
+          setRemoteControlEnabled: (on, by) => m.send({ type: "setRemoteControlEnabled", on }, by),
           pairCompanion: (memberId, by) => m.send({ type: "pairCompanion", memberId }, by),
           setScreenView: (memberId, allowed, by) => effect {
             const proven = try m.send({ type: "setScreenView", memberId, allowed }, by)

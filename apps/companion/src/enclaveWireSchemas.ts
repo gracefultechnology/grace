@@ -82,8 +82,14 @@ export const LiveKitConnectionSchema = Schema.Struct({
   transport: Schema.optionalKey(Schema.Literals(["livekit", "emulator"])),
 });
 
+export const EnclaveFeaturesSchema = Schema.Struct({
+  videoCallingEnabled: Schema.Boolean,
+  remoteControlEnabled: Schema.optionalKey(Schema.Boolean),
+});
+
 export const CallingResponseSchema = Schema.Struct({
   householdId: Schema.optionalKey(Schema.String),
+  features: Schema.optionalKey(EnclaveFeaturesSchema),
   glance: Schema.optionalKey(Schema.Unknown),
   state: Schema.optionalKey(Schema.Unknown),
   out: Schema.optionalKey(Schema.Array(Schema.Unknown)),
@@ -110,6 +116,7 @@ export const EnclaveHealthResponseSchema = Schema.Struct({
   householdId: Schema.optionalKey(Schema.String),
   memberId: Schema.optionalKey(Schema.String),
   actorRole: Schema.optionalKey(Schema.String),
+  features: Schema.optionalKey(EnclaveFeaturesSchema),
 });
 
 export const EnclaveErrorBodySchema = Schema.Struct({

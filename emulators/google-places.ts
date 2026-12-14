@@ -167,17 +167,23 @@ export async function createGooglePlacesEmulator(
       detailLookups: [],
     }),
     onRequest: (req, res, ctx) => {
-      if (req.method === "GET" && req.pathname.startsWith("/v1/places/")) {
+      const requirePlacesHeaders = (): string | undefined => {
         const apiKey = req.headers["x-goog-api-key"];
         const fieldMask = req.headers["x-goog-fieldmask"];
         if (requireApiKey && (typeof apiKey !== "string" || apiKey.trim() === "")) {
           sendJson(res, 403, { error: { code: 403, message: "X-Goog-Api-Key header is required" } });
-          return;
+          return undefined;
         }
         if (typeof fieldMask !== "string" || fieldMask.trim() === "") {
           sendJson(res, 400, { error: { code: 400, message: "X-Goog-FieldMask header is required" } });
-          return;
+          return undefined;
         }
+        return fieldMask;
+      };
+
+      if (req.method === "GET" && req.pathname.startsWith("/v1/places/")) {
+        const fieldMask = requirePlacesHeaders();
+        if (fieldMask === undefined) return;
         const rawSegment = req.pathname.slice("/v1/places/".length);
         if (rawSegment === "" || rawSegment.includes("/")) {
           sendJson(res, 400, { error: { code: 400, status: "INVALID_ARGUMENT", message: "Invalid placeId" } });
@@ -206,16 +212,8 @@ export async function createGooglePlacesEmulator(
       }
 
       if (req.method === "POST" && req.pathname === "/v1/places:searchText") {
-        const apiKey = req.headers["x-goog-api-key"];
-        const fieldMask = req.headers["x-goog-fieldmask"];
-        if (requireApiKey && (typeof apiKey !== "string" || apiKey.trim() === "")) {
-          sendJson(res, 403, { error: { code: 403, message: "X-Goog-Api-Key header is required" } });
-          return;
-        }
-        if (typeof fieldMask !== "string" || fieldMask.trim() === "") {
-          sendJson(res, 400, { error: { code: 400, message: "X-Goog-FieldMask header is required" } });
-          return;
-        }
+        const fieldMask = requirePlacesHeaders();
+        if (fieldMask === undefined) return;
         const body = asRecord(req.body);
         const query = (asString(body?.textQuery) ?? "").trim();
         const state = ctx.getState();

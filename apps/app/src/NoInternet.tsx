@@ -21,7 +21,15 @@ export function OfflineSurfaceBanner({ line }: { line: string }) {
       icon={<NetworkMark connectivity={connectivity} />}
       title={connectivity === "WifiOnly" ? "Connected, but no internet" : "Not connected to the internet"}
       line={line}
-      actions={<BannerButton onClick={() => void send(networkStepEvent(connectivity))}>{networkStepWords(connectivity)}</BannerButton>}
+      actions={
+        <BannerButton
+          data-story='spec/app/shell.md, "Story: Reach everyday tasks from Home"'
+          data-quint="networkStep"
+          onClick={() => void send(networkStepEvent(connectivity))}
+        >
+          {networkStepWords(connectivity)}
+        </BannerButton>
+      }
     />
   );
 }

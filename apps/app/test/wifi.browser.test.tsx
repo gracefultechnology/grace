@@ -3,7 +3,7 @@ import type { JoinableWiFiSecurity, WiFiNetwork, WiFiPlugin } from "@elizaos/os-
 import { Deferred, Effect, ManagedRuntime } from "effect";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { describe, expect, it, onTestFinished, vi } from "vitest";
+import { describe, expect, it, onTestFinished } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { Machine } from "../gen/app__network.effect.vibe";
 import { WifiNetworks } from "../src/Wifi.tsx";
@@ -24,6 +24,7 @@ function android() {
     panels: 0, signIns: 0, turnOns: 0, delayed: false, captiveOnJoin: false, captivePortal: false, otherDefault: false, validated: true,
     visible: true, hideAccess: false, scan: undefined as WiFiNetwork[] | undefined, currentPoint: undefined as WiFiNetwork | undefined,
     holdScan: undefined as (() => Promise<void>) | undefined,
+    signInMode: "default" as "default" | "legacy" | "unavailable" | "nullAccess",
   };
   const plugin: WiFiPlugin = {
     checkPermissions: () => Promise.resolve({ location: tablet.location }),
@@ -52,6 +53,9 @@ function android() {
   };
   const device: GraceWifi = {
     getWifiSignIn: async () => {
+      if (tablet.signInMode === "legacy") return { required: false, validated: true };
+      if (tablet.signInMode === "unavailable") throw new Error("Android Wi-Fi status unavailable");
+      if (tablet.signInMode === "nullAccess") return { required: false, validated: true, access: null };
       const validated = tablet.ssid !== null && tablet.validated && !tablet.captivePortal;
       const { network } = await plugin.getConnectedNetwork();
       return {
@@ -226,11 +230,11 @@ describe('Wi-Fi (spec/app/network.md, "Story: Join the network I choose")', () =
     await expect.element(button("Try again")).toBeVisible();
     await seeUnvalidatedJoin("NETGEAR-4F2");
     tablet.validated = true;
-    const legacyObservation = vi.spyOn(device, "getWifiSignIn").mockResolvedValue({ required: false, validated: true });
+    tablet.signInMode = "legacy";
     await changed();
     await joinedTo("NETGEAR-4F2");
     await expect.element(button("Try again")).not.toBeInTheDocument();
-    legacyObservation.mockRestore();
+    tablet.signInMode = "default";
     expect(tablet.joins).toHaveLength(5);
 
     tablet.delayed = false;
@@ -292,12 +296,11 @@ describe('Wi-Fi (spec/app/network.md, "Story: Join the network I choose")', () =
       await expect.element(button(observedNetwork)).toBeVisible();
       await expect.element(button(guest.ssid)).toBeVisible();
     };
-    const observation = vi.spyOn(device, "getWifiSignIn");
-    observation.mockRejectedValue(new Error("Android Wi-Fi status unavailable"));
+    tablet.signInMode = "unavailable";
     await pendingAfterRefresh("Library Guest");
-    observation.mockResolvedValue({ required: false, validated: true, access: null });
+    tablet.signInMode = "nullAccess";
     await pendingAfterRefresh("Community Guest");
-    observation.mockRestore();
+    tablet.signInMode = "default";
     tablet.scan = previousScan;
 
     tablet.otherDefault = true;

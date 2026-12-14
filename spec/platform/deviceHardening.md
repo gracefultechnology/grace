@@ -351,3 +351,16 @@ pure val eval_witness_canRecordActivity = (
   ("recordActivity", DeviceOwnerAgent)
 )
 ```
+
+### Device attestation, auto-lock and remote-wipe bridge calls use only GraceDevice and GraceAttestation
+
+```quint
+import nativeBridge as NB from "../kinds/nativeBridge"
+
+pure val graceDeviceAttestationReportCall: NB::NativeCall = { plugin: "GraceDevice", method: "getAttestationReport", does: "", as: "", platforms: Set(NB::Android), permissions: Set(NB::Keychain), machine: reflected }
+pure val graceDeviceReportAttestationCall: NB::NativeCall = { plugin: "GraceDevice", method: "reportAttestationResult", does: "", as: "", platforms: Set(NB::Android), permissions: Set(NB::Keychain), machine: reflected }
+pure val graceDeviceRecordActivityCall: NB::NativeCall = { plugin: "GraceDevice", method: "recordUserActivity", does: "recordActivity", as: senderName(DeviceOwnerAgent), platforms: Set(NB::Android), permissions: Set(NB::None), machine: reflected }
+pure val graceDeviceApplyRemoteLockCall: NB::NativeCall = { plugin: "GraceDevice", method: "applyRemoteLock", does: "remoteLockStolenDevice", as: senderName(PrimaryAdmin), platforms: Set(NB::Android), permissions: Set(NB::None), machine: reflected }
+pure val graceDevicePerformRemoteWipeCall: NB::NativeCall = { plugin: "GraceDevice", method: "performRemoteWipe", does: "destroyHardwareKeystore", as: senderName(PrimaryAdmin), platforms: Set(NB::Android), permissions: Set(NB::Keychain), machine: reflected }
+pure val graceAttestationBuildReportCall: NB::NativeCall = { plugin: "GraceAttestation", method: "buildReport", does: "", as: "", platforms: Set(NB::Android), permissions: Set(NB::Keychain), machine: reflected }
+```

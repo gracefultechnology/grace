@@ -1,8 +1,6 @@
 import type { ComponentProps } from "react";
 import { FileUp, FolderOpen } from "lucide-react";
-import { Button } from "./Button.tsx";
-import { BrowserDialog } from "./BrowserNoticeDialog.tsx";
-import { PageText } from "./PageHeading.tsx";
+import { BrowserActionDialog } from "../lib/BrowserActionDialog.tsx";
 
 export type WebsiteFileAccept = "photos" | "documents" | "any";
 
@@ -47,25 +45,19 @@ const defaultLabels: WebsiteFileRequestLabels = {
 export function WebsiteFileRequestDialog({ site, accept = "any", onChoose, onCancel, open = true, modal = true, labels: words, className, ...props }: WebsiteFileRequestDialogProps) {
   const labels = { ...defaultLabels, ...words };
   return (
-    <BrowserDialog
+    <BrowserActionDialog
       open={open}
       modal={modal}
       title={labels.title(site, accept)}
       icon={<FileUp size={28} strokeWidth={2} />}
-      onEscape={onCancel}
+      body={labels.note}
+      primaryIcon={<FolderOpen size={22} strokeWidth={2.2} aria-hidden />}
+      primaryLabel={labels.choose}
+      cancelLabel={labels.cancel}
+      onPrimary={onChoose}
+      onCancel={onCancel}
       className={className}
-      actions={
-        <>
-          <Button variant="prominent" size="pill" onClick={onChoose}>
-            <FolderOpen size={22} strokeWidth={2.2} aria-hidden />
-            {labels.choose}
-          </Button>
-          <Button variant="tinted" size="pill" onClick={onCancel}>{labels.cancel}</Button>
-        </>
-      }
       {...props}
-    >
-      <PageText className="mt-3.5">{labels.note}</PageText>
-    </BrowserDialog>
+    />
   );
 }

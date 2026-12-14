@@ -4468,7 +4468,7 @@ if (args[1] === "describe-tasks") process.stdout.write(${JSON.stringify(JSON.str
   });
 
   test("CLI guards enforce vendor/eliza availability, vault lock, privateView state, autonomous scoring, dark tokens, wrangler path, webarena suite, and tour scenes", async () => {
-    await withTempDir(async (emptyRoot) => {
+    await withTempDir((emptyRoot) => {
       expect(() => assertElizaBrowserSourcesAvailable(emptyRoot)).toThrow(/git submodule update --init --recursive vendor\/eliza/);
       expect(() => assertElizaWalkthroughAvailable(emptyRoot)).toThrow(/git submodule update --init --recursive vendor\/eliza/);
 
@@ -4479,7 +4479,7 @@ if (args[1] === "describe-tasks") process.stdout.write(${JSON.stringify(JSON.str
       );
       const creds = resolveCloudflareCredentials({
         rootDir: emptyRoot,
-        env: { CLOUDFLARE_API_TOKEN: "test-cf-token" },
+        apiToken: "test-cf-token",
       });
       expect(creds.accountId).toBe("0123456789abcdef0123456789abcdef");
 
@@ -4496,6 +4496,7 @@ if (args[1] === "describe-tasks") process.stdout.write(${JSON.stringify(JSON.str
       fs.mkdirSync(path.join(emptyRoot, ".cache/webarena-venv/bin"), { recursive: true });
       fs.writeFileSync(path.join(emptyRoot, ".cache/webarena-venv/bin/python"), "");
       expect(shouldIncludeWebArenaSuite({ suite: "all", rootDir: emptyRoot, cwd: emptyRoot })).toBe(true);
+      return Promise.resolve();
     });
 
     const vault = createDesktopVaultStore();

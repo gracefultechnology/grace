@@ -262,6 +262,7 @@ it('reads the new tablet’s Wi-Fi and account steps before sign-in, and stops o
     const player = audio();
     return player?.currentSrc && player.currentSrc !== previousSource ? player.currentTime : 0;
   }, { timeout: 10_000 }).toBeGreaterThan(0);
+  await act(() => userEvent.click(setup.getByRole("button", { name: "Continue", exact: true })));
   await expect.element(setup.getByText(setupPrompts.WifiStep)).toBeVisible();
   await expect.poll(() => audio()?.currentSrc.startsWith("blob:")).toBe(true);
   await act(() => userEvent.click(read));

@@ -81,6 +81,8 @@ export function HazardChooserDialog({ open, onOpenChange }: { open: boolean; onO
               variant="tinted-warn"
               size="pill"
               className="w-full justify-start"
+              data-story='spec/shared/careCircle.md, "Story: Tell Susan something is wrong at home"'
+              data-quint="reportHomeHazard"
               onClick={() => {
                 onOpenChange(false);
                 void run((care) => care.reportHomeHazard(kind, online));
@@ -129,7 +131,7 @@ export function ActiveHazardSheet() {
   return (
     <Dialog open={open} onOpenChange={(next) => { if (!next) setDismissedKey(eventKey); }}>
       {open && <OverPage aria-hidden className="fixed inset-0 z-[49] pointer-events-none" />}
-      <DialogContent className="gap-5" data-active-hazard-sheet={hasHazard ? "hazard" : "help"}>
+      <DialogContent className="gap-5" data-active-hazard-sheet={hasHazard ? "hazard" : "help"} data-tablet-only="true">
         <div className="flex items-center gap-3 text-alert">
           <ShieldAlert size={30} strokeWidth={2.2} aria-hidden />
           <DialogTitle>{hasHazard ? "Safety steps" : `Message for ${helperName}`}</DialogTitle>
@@ -180,6 +182,8 @@ export function ActiveHazardSheet() {
               <Button
                 variant={hasWater ? "tinted" : "prominent"}
                 size="pill"
+                data-story='spec/shared/careCircle.md, "Story: Tell Susan something is wrong at home"'
+                data-quint="closeHomeHazard"
                 onClick={() => void run((care) => care.closeHomeHazard())}
               >
                 Everything is okay now
@@ -195,6 +199,8 @@ export function ActiveHazardSheet() {
                   variant="prominent"
                   size="pill"
                   disabled={!online}
+                  data-story='spec/shared/calling.md, "Story: Call someone from the tablet"'
+                  data-quint="placeCall"
                   onClick={() => {
                     void run((care) => care.closeHelpAlert());
                     void run((care) => care.placeCall(primaryId));
@@ -205,7 +211,13 @@ export function ActiveHazardSheet() {
                   {caregiverCallButtonLabel(helperName)}
                 </Button>
               ) : null}
-              <Button variant={remote.videoCallingEnabled ? "tinted" : "prominent"} size="pill" onClick={() => void run((care) => care.closeHelpAlert())}>
+              <Button
+                variant={remote.videoCallingEnabled ? "tinted" : "prominent"}
+                size="pill"
+                data-story='spec/shared/careCircle.md, "Story: Tell Susan something is wrong at home"'
+                data-quint="closeHelpAlert"
+                onClick={() => void run((care) => care.closeHelpAlert())}
+              >
                 Close
               </Button>
             </>

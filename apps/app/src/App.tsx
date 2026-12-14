@@ -58,7 +58,7 @@ import { SetupOverlay } from "./SetupOverlay.tsx";
 import { SetupOnboarding } from "./setupOnboarding.vibe";
 import { signalBars } from "./wifi.vibe";
 import { wifiPlugin } from "./surfacePlugin.ts";
-import { IncomingCallOverlay } from "./VideoCalling.tsx";
+import { IncomingCallOverlay, VideoCalling } from "./VideoCalling.tsx";
 import { homeTrack } from "./shortcuts.vibe";
 import { clampShellHomePage, homePhotosHint, homePhotosStatus, homeSection, homeSlideMillis, homeStep, internetStatusShown, passwordsCard, type HomePage, type SavedPasswords } from "../gen/app__shell.ts";
 import {
@@ -112,7 +112,6 @@ import {
 import type { GraceHand } from "./walkthrough.vibe";
 import { site } from "./origin.ts";
 
-const LazyVideoCalling = lazy(() => import("./VideoCalling.tsx").then((module) => ({ default: module.VideoCalling })));
 const LazyReminders = lazy(() => import("./Reminders.tsx").then((module) => ({ default: module.Reminders })));
 const LazyMusic = lazy(() => import("./Music.tsx").then((module) => ({ default: module.Music })));
 const LazyVideos = lazy(() => import("./Videos.tsx").then((module) => ({ default: module.Videos })));
@@ -377,7 +376,7 @@ function WifiPopover({ anchor, wifiSsid, strength }: { anchor: number; wifiSsid:
       {online && <ListRow className="mt-[18px] bg-muted" leading={<Check size={30} strokeWidth={2.6} aria-hidden className="shrink-0 text-ok" />} title={wifiSsid ?? "Internet connection"}
         subtitle={strength ? `Connected · ${strength} signal` : "Connected"} chevron={wifiSsid !== null} onClick={wifiSsid === null ? undefined : () => leaveFor(networkSettingsEvent, showJoinedNetwork)} />}
       {slice.connectivity === "WifiOnly" && <ListRow className="mt-[18px] bg-muted" leading={<NetworkMark connectivity={slice.connectivity} />} title={wifiSsid ?? "Your Wi-Fi"} subtitle="Connected, but no internet" />}
-      {!online && slice.connectivity !== "WifiOnly" && <p className="mt-3 text-body leading-[26px] font-medium text-muted-foreground">{wifiWords[slice.connectivity]}</p>}
+      {!online && slice.connectivity !== "WifiOnly" && <p className="mt-3 text-body leading-[26px] font-semibold text-muted-foreground">{wifiWords[slice.connectivity]}</p>}
     </RailPopover>
   );
 }
@@ -473,6 +472,8 @@ function RailSection({ onGoHome }: { onGoHome: () => void }) {
         ) : undefined}
         footer={<RailButton icon={<Gear {...tile} />} label="Settings" dot={needsYou} aria-description={needsYou ? "Needs you" : undefined} selected={!popoverOpen && !slice.covered && slice.surface === "DeviceSettings"} disabled={!slice.canSettings} data-story='spec/app/shell.md, "Story: Reach everyday tasks from Home"' data-quint="openNative" onClick={() => void send(visitSettings)} />}
         ask={slice.privateSurface ? undefined : <AskGraceButton selected={slice.online ? (!slice.websiteKeyboard && slice.graceOpen) : slice.railPopover === "AskPopover"} offline={!slice.online} glow={slice.graceOpen || !slice.online ? "off" : "rest"}
+          data-story='spec/app/assistant.md, "Story: Keep control of one task across windows and pauses"'
+          data-quint="open"
           onClick={(event) => {
             if (!slice.online) {
               const { top, height } = event.currentTarget.getBoundingClientRect();
@@ -994,7 +995,7 @@ function RoutedSurface({ surface, covered }: { surface: Exclude<Surface, "Home" 
   const videoCallingEnabled = useCarePlatformSelector(selectVideoCallingEnabled);
   const cover = under(covered);
   switch (surface) {
-    case "VideoCalling": return videoCallingEnabled ? <LazyVideoCalling {...cover} onClose={onClose} /> : null;
+    case "VideoCalling": return videoCallingEnabled ? <VideoCalling {...cover} onClose={onClose} /> : null;
     case "Reminders": return <LazyReminders {...cover} onClose={onClose} />;
     case "Music": return <LazyMusic {...cover} onClose={onClose} />;
     case "Videos": return <LazyVideos {...cover} onClose={onClose} />;
@@ -1005,9 +1006,10 @@ function RoutedSurface({ surface, covered }: { surface: Exclude<Surface, "Home" 
 }
 
 const selectVideoCallingEnabled = (snapshot: CarePlatformSnapshot) => snapshot.remote.videoCallingEnabled;
+const selectRemoteControlEnabled = (snapshot: CarePlatformSnapshot) => snapshot.remoteControlEnabled;
 
 const selectRemoteStopSlice = (snapshot: CarePlatformSnapshot) => ({
-  videoCallingEnabled: snapshot.remote.videoCallingEnabled,
+  remoteControlEnabled: snapshot.remoteControlEnabled,
   phase: snapshot.remote.sharePhase,
   countdownRemainingSec: snapshot.remote.countdownLeft,
 });
@@ -1015,12 +1017,14 @@ const selectRemoteStopSlice = (snapshot: CarePlatformSnapshot) => ({
 function RemoteStopSafeZone({ top }: { top: number }) {
   const slice = useCarePlatformSelector(selectRemoteStopSlice, shallowEqual);
   const { run } = useCarePlatformActions();
-  if (!slice.videoCallingEnabled || !isRemoteStopPillVisible(slice.phase)) return null;
+  if (!slice.remoteControlEnabled || !isRemoteStopPillVisible(slice.phase)) return null;
   return (
     <OverPage className="fixed left-1/2 z-50 -translate-x-1/2" style={{ top }}>
       <StopSafeZonePill
         kind="stop-sharing"
         countdown={slice.phase === "ShareCountdown" ? `${slice.countdownRemainingSec}s` : undefined}
+        data-story='spec/shared/calling.md, "Story: Stop sharing at once and keep talking"'
+        data-quint="seniorKillSwitch"
         onClick={() => void run((care) => care.killRemoteSession("StopSafeZonePill"))}
       />
     </OverPage>
@@ -1028,7 +1032,7 @@ function RemoteStopSafeZone({ top }: { top: number }) {
 }
 
 const selectRemotePointerSlice = (snapshot: CarePlatformSnapshot) => ({
-  videoCallingEnabled: snapshot.remote.videoCallingEnabled,
+  remoteControlEnabled: snapshot.remoteControlEnabled,
   pointer: snapshot.remotePointer,
   whoName: snapshot.remotePointer
     ? (snapshot.circle.people[snapshot.remotePointer.who]?.name || snapshot.remotePointer.who)
@@ -1037,12 +1041,14 @@ const selectRemotePointerSlice = (snapshot: CarePlatformSnapshot) => ({
 
 function RemotePointerOverlay() {
   const slice = useCarePlatformSelector(selectRemotePointerSlice, shallowEqual);
-  if (!slice.videoCallingEnabled || slice.pointer === null) return null;
+  if (!slice.remoteControlEnabled || slice.pointer === null) return null;
   return (
     <div
       role="status"
       aria-label={`${slice.whoName} is pointing here`}
       data-remote-pointer={slice.pointer.who}
+      data-story='spec/shared/calling.md, "Story: Help on the screen during a call"'
+      data-quint="sendScreenMsg"
       className="pointer-events-none fixed z-[48] -translate-x-1/2 -translate-y-1/2"
       style={{ left: `${slice.pointer.x}%`, top: `${slice.pointer.y}%` }}
     >
@@ -1094,7 +1100,7 @@ function CompanionJoinOverlay() {
 }
 
 const selectRemoteApprovalSlice = (snapshot: CarePlatformSnapshot) => ({
-  videoCallingEnabled: snapshot.remote.videoCallingEnabled,
+  remoteControlEnabled: snapshot.remoteControlEnabled,
   phase: snapshot.remote.sharePhase,
   requester: snapshot.remote.shareAskedBy,
   helperName: primaryHelperNameOf(snapshot.circle),
@@ -1106,12 +1112,12 @@ const selectRemoteApprovalSlice = (snapshot: CarePlatformSnapshot) => ({
 function RemoteApprovalOverlay() {
   const slice = useCarePlatformSelector(selectRemoteApprovalSlice, shallowEqual);
   const { run } = useCarePlatformActions();
-  const open = slice.videoCallingEnabled && slice.phase === "ShareAsked";
+  const open = slice.remoteControlEnabled && slice.phase === "ShareAsked";
   const requesterLabel = slice.requesterName !== "" ? slice.requesterName : slice.helperName;
   return (
     <Dialog open={open} onOpenChange={(next) => { if (!next) void run((care) => care.declineRemoteHelp()); }}>
       {open && <OverPage aria-hidden className="fixed inset-0 z-[49] pointer-events-none" />}
-      <DialogContent className="gap-4">
+      <DialogContent className="gap-4" data-tablet-only="true">
         <div className="flex flex-col items-center gap-3 text-center">
           <Avatar name={requesterLabel} size={88} />
           <DialogTitle>Remote Help Request</DialogTitle>
@@ -1123,6 +1129,8 @@ function RemoteApprovalOverlay() {
           <Button
             variant="prominent"
             size="pill"
+            data-story='spec/shared/calling.md, "Story: Help on the screen during a call"'
+            data-quint="startSharing"
             onClick={() => void run((care) => care.approveRemoteHelp())}
           >
             Approve Sharing
@@ -1130,6 +1138,8 @@ function RemoteApprovalOverlay() {
           <Button
             variant="tinted"
             size="pill"
+            data-story='spec/shared/calling.md, "Story: Help on the screen during a call"'
+            data-quint="refuseShare"
             onClick={() => void run((care) => care.declineRemoteHelp())}
           >
             Not now
@@ -1291,13 +1301,14 @@ const selectScreenSlice = (workspace: Workspace | undefined) => {
 };
 
 const selectRemoteApprovalOpen = (snapshot: CarePlatformSnapshot) =>
-  snapshot.remote.videoCallingEnabled && snapshot.remote.sharePhase === "ShareAsked";
+  snapshot.remoteControlEnabled && snapshot.remote.sharePhase === "ShareAsked";
 
 // spec/app/deviceKeys.md, "Back closes the nearest open thing first and leaves only from a resting Home"; spec/app/deviceKeys.md, "After launcher Home only Grace's own window is left for Back"; spec/app/assistant.md, "Story: Keep control of one task across windows and pauses"
 function Screen() {
   const runtime = useRuntime();
   const slice = useWorkspaceSelector(selectScreenSlice, sameOptionalSlice);
   const videoCallingEnabled = useCarePlatformSelector(selectVideoCallingEnabled);
+  const remoteControlEnabled = useCarePlatformSelector(selectRemoteControlEnabled);
   const remoteApprovalOpen = useCarePlatformSelector(selectRemoteApprovalOpen);
   const top = 6;
   const keyboard = useKeyboardHeight();
@@ -1401,7 +1412,7 @@ function Screen() {
         data-benchmark-observable={slice.benchmarkObservable}
         className="fixed inset-0 overflow-clip font-sans text-foreground select-none"
         onPointerDownCapture={(event) => {
-          if (!event.isTrusted || !videoCallingEnabled) return;
+          if (!event.isTrusted || !remoteControlEnabled) return;
           const actions = carePlatformActionsFor(runtime);
           const remote = actions.current().remote;
           if (remote.sharePhase === "Sharing" && remote.controller !== "senior") {
@@ -1430,9 +1441,9 @@ function Screen() {
           <RideHereSheet />
           <DueReminderSheet />
           <CompanionJoinOverlay />
-          {videoCallingEnabled ? <RemoteApprovalOverlay /> : null}
-          {videoCallingEnabled ? <RemotePointerOverlay /> : null}
-          {videoCallingEnabled ? <RemoteStopSafeZone top={16} /> : null}
+          {remoteControlEnabled ? <RemoteApprovalOverlay /> : null}
+          {remoteControlEnabled ? <RemotePointerOverlay /> : null}
+          {remoteControlEnabled ? <RemoteStopSafeZone top={16} /> : null}
           <MusicAudioHost />
         </PortalContainerProvider></NoticeLayerContext>
       </div>

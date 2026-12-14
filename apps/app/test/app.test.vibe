@@ -756,7 +756,7 @@ it.live('Tablet ends a session whose kill switch breaches its SLA, audits it, an
   const enclave = createEnclaveClient(server.origin, "test-enclave-token")
   const requests = try Queue.unbounded<RemoteHelpRequest>()
   try Effect.ensuring(effect {
-    provide Layer.provide(Layer.provideMerge(carePlatform(slowPrivacy, { videoCallingEnabled: true, enclave, call: liveCallWithAnna, remoteRequests: Stream.fromQueue(requests) }), workspacesMachine()), Logger.layer([captureLogger])) {
+    provide Layer.provide(Layer.provideMerge(carePlatform(slowPrivacy, { videoCallingEnabled: true, remoteControlEnabled: true, enclave, call: liveCallWithAnna, remoteRequests: Stream.fromQueue(requests) }), workspacesMachine()), Logger.layer([captureLogger])) {
       const care = try CarePlatform
       const emitKill = try Deferred.await(listenerReady)
       try requestAndAwait(care, requests)
@@ -947,7 +947,7 @@ it.live('LiveKit calling uses single capture, setMediaEnabled without reconnect,
 
   const liveWithGrant = { ...liveCallWithAnna, phase: "Ringing" as const, caller: "anna", withWhom: "anna", people: ["senior", "anna"], joined: ["anna"], seniorAnswered: false }
   try Effect.ensuring(effect {
-    provide Layer.provide(carePlatform(undefined, { videoCallingEnabled: true, liveCall, enclave, call: liveWithGrant, pollIntervalMs: 0 }), workspacesMachine()) {
+    provide Layer.provide(carePlatform(undefined, { videoCallingEnabled: true, remoteControlEnabled: true, liveCall, enclave, call: liveWithGrant, pollIntervalMs: 0 }), workspacesMachine()) {
       const care = try CarePlatform
       const answered = try care.answerCall("help")
       try care.setCallMic(false)

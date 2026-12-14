@@ -88,6 +88,46 @@ pure def validRequestId(check: RequestIdCheck): bool =
   check.safeChars
 ```
 
+### Enclave video calling and remote control default off and enforce dual gating
+
+Both `GRACE_ENABLE_VIDEO_CALLING` (`videoCallingEnabled`) and `GRACE_ENABLE_REMOTE_CONTROL` (`remoteControlEnabled`) default to `false`. Calling endpoints and LiveKit room tokens require `videoCallingEnabled == true`, while screen-share/remote-control endpoints, screen permission grants (`setScreenView`/`setScreenControl`), and LiveKit data-channel control grants require `enclaveEffectiveRemoteControl(flags)` (`videoCallingEnabled and remoteControlEnabled`). When `remoteControlEnabled` is `false` (even when `videoCallingEnabled` is `true`), remote-control and screen-permission endpoints fail closed with `403`.
+
+```quint
+type EnclaveFeatureFlags = {
+  videoCallingEnabled: bool,
+  remoteControlEnabled: bool,
+}
+
+pure val defaultEnclaveFeatureFlags: EnclaveFeatureFlags = {
+  videoCallingEnabled: false,
+  remoteControlEnabled: false,
+}
+
+pure def enclaveEffectiveRemoteControl(flags: EnclaveFeatureFlags): bool =
+  flags.videoCallingEnabled and flags.remoteControlEnabled
+
+pure def enclaveAdmitsCallingAction(flags: EnclaveFeatureFlags): bool =
+  flags.videoCallingEnabled
+
+pure def enclaveAdmitsRemoteControlAction(flags: EnclaveFeatureFlags): bool =
+  enclaveEffectiveRemoteControl(flags)
+
+pure def lawEnclaveFeatureFlagsDefaultOffAndDualGated(flags: EnclaveFeatureFlags): bool =
+  not(defaultEnclaveFeatureFlags.videoCallingEnabled) and
+  not(defaultEnclaveFeatureFlags.remoteControlEnabled) and
+  not(enclaveAdmitsCallingAction(defaultEnclaveFeatureFlags)) and
+  not(enclaveAdmitsRemoteControlAction(defaultEnclaveFeatureFlags)) and
+  (enclaveAdmitsRemoteControlAction(flags) implies enclaveAdmitsCallingAction(flags)) and
+  (not(flags.remoteControlEnabled) implies not(enclaveAdmitsRemoteControlAction(flags)))
+
+pure val flagsValues = Set(
+  { videoCallingEnabled: false, remoteControlEnabled: false },
+  { videoCallingEnabled: true, remoteControlEnabled: false },
+  { videoCallingEnabled: false, remoteControlEnabled: true },
+  { videoCallingEnabled: true, remoteControlEnabled: true }
+)
+```
+
 ## Story: Route Zone-1 HIPAA enclave endpoints with BAA and sender admission
 
 > As Grace Cloud's HIPAA enclave operator, I want every Zone-1 HTTP route

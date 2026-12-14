@@ -180,10 +180,6 @@
   --font-sans: "Figtree Variable", Arial, sans-serif;
   --font-mono: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, monospace;
   --font-site: Arial, Helvetica, sans-serif;
-  --font-weight-semibold: 600;
-  --font-weight-bold: 700;
-  --outline-width-focus: 3px;
-  --outline-offset-focus: 2px;
   --text-mark: 0.75rem;
   --text-detail: 0.875rem;
   --text-caption: 0.9375rem;
@@ -198,6 +194,12 @@
   --text-display-sm: 2.125rem;
   --text-display: 2.5rem;
   --text-clock: 9.375rem;
+  --font-weight-light: 300;
+  --font-weight-normal: 400;
+  --font-weight-medium: 500;
+  --font-weight-semibold: 600;
+  --font-weight-bold: 700;
+  --font-weight-extrabold: 800;
   --shadow-sm: 0 1px 2px color-mix(in srgb, var(--dim) 8%, transparent);
   --shadow-lg: 0 12px 32px color-mix(in srgb, var(--dim) 18%, transparent);
   --shadow-float: 0 1px 2px color-mix(in srgb, var(--shade) 5%, transparent), 0 4px 14px color-mix(in srgb, var(--shade) 6%, transparent);
@@ -310,6 +312,8 @@
   --animate-grace-fall-hold: grace-fall-hold 280ms cubic-bezier(0.4, 0, 0.2, 1) both;
   --animate-spin-slow: spin 14s linear infinite;
   --animate-arc: arc 1.2s ease-in-out infinite;
+  --outline-width-focus: 3px;
+  --outline-offset-focus: 2px;
 }
 .light {
   color-scheme: light;

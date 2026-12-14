@@ -196,11 +196,12 @@ test('Instagram twin filters Tagged tab, resets profileTab across profiles, retu
       assert.match(menu.textContent || '', /Cancel/);
       page.document.querySelector('[data-action="copy-post-link"]').click();
       await page.waitFor(() => page.copied.length === 1);
+      await page.waitFor(() => !page.document.querySelector('[data-testid="post-options-menu"]'));
       assert.match(page.copied[0], /\/p\/ig-sarah-pie\//);
 
       page.document.querySelector('[data-action="open-post-menu"][data-post-id="ig-sarah-pie"]').click();
-      await page.waitFor(() => page.document.querySelector('[data-action="report-post"]'));
-      page.document.querySelector('[data-action="report-post"]').click();
+      const reportBtn = await page.waitFor(() => page.document.querySelector('[data-action="report-post"]'));
+      reportBtn.click();
       await page.waitFor(() => !page.document.querySelector('[data-testid="post-options-menu"]'));
       const afterReport = await (await visit(`${srv.origin}/__control/state`)).json();
       assert.equal(afterReport.state.posts.find((p) => p.id === 'ig-sarah-pie').reported, true);

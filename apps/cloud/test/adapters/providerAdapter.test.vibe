@@ -295,7 +295,7 @@ describe("Grace private provider adapter service (real HTTP against vendor emula
     await emulators.stopAll()
   })
 
-  it.live("enforces timing-safe internal bearer auth, echoes correlation IDs, and returns 501 for unsupported routes", () =>
+  it.live("enforces timing-safe internal bearer auth, echoes correlation IDs, and routes wired portal and order endpoints", () =>
     effect {
       const health = try tryPromise(() =>
         httpJson(`${adapter.url}/health`, {
@@ -311,6 +311,7 @@ describe("Grace private provider adapter service (real HTTP against vendor emula
           plaid: true,
           instacart: true,
           uberHealth: true,
+          lyftConcierge: false,
         })
       })
 
@@ -332,7 +333,15 @@ describe("Grace private provider adapter service (real HTTP against vendor emula
           body: JSON.stringify({ recipient: "Oak Electric", amountCents: 4500, deliveryMode: "DigitalCheck" }),
         }),
       )
-      const portalUnsupported = try tryPromise(() =>
+      try Effect.try(() => {
+        assert.strictEqual(missingAuth.status, 401)
+        assert.strictEqual(missingAuth.correlationId, "corr-deny-1")
+        assert.strictEqual(missingAuth.body.retryable, false)
+        assert.strictEqual(crossProviderAuth.status, 401)
+        assert.strictEqual(emulators.checkbookPlaid.requests.list().length, 0)
+      })
+
+      const portalPayment = try tryPromise(() =>
         httpJson(`${adapter.url}/v3/payment/portal`, {
           method: "POST",
           headers: {
@@ -342,7 +351,7 @@ describe("Grace private provider adapter service (real HTTP against vendor emula
           body: JSON.stringify({ payeeRef: "Oak Electric", amountCents: 4500 }),
         }),
       )
-      const ordersUnsupported = try tryPromise(() =>
+      const ordersMissingItems = try tryPromise(() =>
         httpJson(`${adapter.url}/v1/orders`, {
           method: "POST",
           headers: {
@@ -354,15 +363,10 @@ describe("Grace private provider adapter service (real HTTP against vendor emula
       )
 
       try Effect.try(() => {
-        assert.strictEqual(missingAuth.status, 401)
-        assert.strictEqual(missingAuth.correlationId, "corr-deny-1")
-        assert.strictEqual(missingAuth.body.retryable, false)
-        assert.strictEqual(crossProviderAuth.status, 401)
-        assert.strictEqual(emulators.checkbookPlaid.requests.list().length, 0)
-        assert.strictEqual(portalUnsupported.status, 501)
-        assert.strictEqual(portalUnsupported.body.error, "not_supported")
-        assert.strictEqual(ordersUnsupported.status, 501)
-        assert.strictEqual(ordersUnsupported.body.error, "not_supported")
+        assert.strictEqual(portalPayment.status, 200)
+        assert.strictEqual(emulators.checkbookPlaid.requests.list().length, 1)
+        assert.strictEqual(ordersMissingItems.status, 400)
+        assert.strictEqual(ordersMissingItems.body.error, "missing_order_items")
       })
     },
   )

@@ -557,8 +557,12 @@ this prose into tokens. To change the design, describe it, and have the change w
 | `text.display-sm` | 2.125rem |
 | `text.display` | 2.5rem |
 | `text.clock` | 9.375rem |
+| `weight.light` | 300 |
+| `weight.normal` | 400 |
+| `weight.medium` | 500 |
 | `weight.semibold` | 600 |
 | `weight.bold` | 700 |
+| `weight.extrabold` | 800 |
 | `focus.width` | 3px |
 | `focus.offset` | 2px |
 | `blur.glass` | 1.5px |

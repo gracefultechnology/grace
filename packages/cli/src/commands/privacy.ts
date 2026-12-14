@@ -338,40 +338,37 @@ export const privacyCommand = defineCommand({
     const rawEnclaveUrl = flags["enclave-url"] ?? process.env.GRACE_ENCLAVE_URL;
     const hasEnclaveTarget = rawEnclaveUrl !== undefined && rawEnclaveUrl.trim().length > 0;
 
-    if (dryRun && (flags["enclave-url"] !== undefined || hasEnclaveTarget)) {
+    const runLiveEnclaveOp = async (
+      mode: "dry-run" | "shred",
+      missingMessage: string,
+    ) => {
       const targetUrl = parseEnclaveTargetUrl(rawEnclaveUrl);
       const token = (flags.token ?? process.env.GRACE_ENCLAVE_TOKEN ?? "").trim();
       if (targetUrl === undefined || token.length === 0) {
-        return {
-          ok: false,
-          message:
-            "Live dry-run failed closed: provide a valid HTTPS/localhost --enclave-url and --token (or GRACE_ENCLAVE_TOKEN), or omit --enclave-url for offline dry-run.",
-          exitCode: 2,
-        };
+        return { ok: false as const, message: missingMessage, exitCode: 2 };
       }
-      const dryResult = await executeLiveEnclaveDryRun(targetUrl, token, householdId, opaqueHousehold);
-      if (!dryResult.ok) {
-        return { ok: false, message: dryResult.message, exitCode: 1 };
+      const outcome =
+        mode === "dry-run"
+          ? await executeLiveEnclaveDryRun(targetUrl, token, householdId, opaqueHousehold)
+          : await executeLiveEnclaveShred(targetUrl, token, householdId, opaqueHousehold);
+      if (!outcome.ok) {
+        return { ok: false as const, message: outcome.message, exitCode: 1 };
       }
-      return { ok: true, data: dryResult.report, lines: formatShredLines(dryResult.report) };
+      return { ok: true as const, data: outcome.report, lines: formatShredLines(outcome.report) };
+    };
+
+    if (dryRun && (flags["enclave-url"] !== undefined || hasEnclaveTarget)) {
+      return runLiveEnclaveOp(
+        "dry-run",
+        "Live dry-run failed closed: provide a valid HTTPS/localhost --enclave-url and --token (or GRACE_ENCLAVE_TOKEN), or omit --enclave-url for offline dry-run.",
+      );
     }
 
     if (!dryRun && !simulate) {
-      const targetUrl = parseEnclaveTargetUrl(rawEnclaveUrl);
-      const token = (flags.token ?? process.env.GRACE_ENCLAVE_TOKEN ?? "").trim();
-      if (targetUrl === undefined || token.length === 0) {
-        return {
-          ok: false,
-          message:
-            "Live crypto-shred failed closed: configure --enclave-url (or GRACE_ENCLAVE_URL) and --token (or GRACE_ENCLAVE_TOKEN), or pass --dry-run / --simulate.",
-          exitCode: 2,
-        };
-      }
-      const liveResult = await executeLiveEnclaveShred(targetUrl, token, householdId, opaqueHousehold);
-      if (!liveResult.ok) {
-        return { ok: false, message: liveResult.message, exitCode: 1 };
-      }
-      return { ok: true, data: liveResult.report, lines: formatShredLines(liveResult.report) };
+      return runLiveEnclaveOp(
+        "shred",
+        "Live crypto-shred failed closed: configure --enclave-url (or GRACE_ENCLAVE_URL) and --token (or GRACE_ENCLAVE_TOKEN), or pass --dry-run / --simulate.",
+      );
     }
 
     const initialEnclave = { ...phiEnclaveInitial, ownerHousehold: numericOwnerHousehold };

@@ -212,12 +212,18 @@ import {
 
 export type { AdapterServerConfig, RunningAdapterServer }
 
+export interface CachedRideQuoteLocations {
+  readonly pickup: { readonly latitude: number; readonly longitude: number; readonly address: string }
+  readonly dropoff: { readonly latitude: number; readonly longitude: number; readonly address: string }
+}
+
 export interface ProviderAdapterDeps {
   readonly fetchImpl?: typeof fetch
   readonly nowMs?: () => number
   readonly onLog?: (entry: Readonly<Record<string, unknown>>) => void
   readonly idempotencyStore?: AdapterIdempotencyStore
   readonly uberTokenCache?: UberOAuthTokenCache
+  readonly rideQuoteContextCache?: Map<string, CachedRideQuoteLocations>
 }
 
 type AdapterReceipt = Receipt<"cloud__providerAdapters", string, string>
@@ -236,6 +242,7 @@ interface RequestContext {
   readonly idempotencyKey: string | undefined
   readonly idempotencyStore: AdapterIdempotencyStore
   readonly uberTokenCache: UberOAuthTokenCache
+  readonly rideQuoteContextCache: Map<string, CachedRideQuoteLocations>
   readonly nowMillis: number
   readonly nowSec: number
   readonly env: ProviderAdapterEnv
@@ -366,27 +373,47 @@ function decodeLyftTripSummary(raw: unknown): typeof UberTripSummarySchema.Type 
   )
 }
 
-function requestLyftQuote(
+function callLyftApi<T>(
   ctx: RequestContext,
-  reqBody: typeof RideQuoteBodySchema.Type,
-): Promise<AdapterResult<typeof UberQuoteResponseSchema.Type>> {
-  const headers = lyftUpstreamHeaders(ctx, undefined, true)
-  const url = resolveVendorUrl(readOptionalEnvString(ctx.env, "LYFT_HEALTHCARE_BASE_URL"), LYFT_HEALTHCARE_DEFAULT_HOST, "/v1/quotes")
+  opts: {
+    readonly method: "GET" | "POST"
+    readonly path: string
+    readonly idempotencyKey?: string | undefined
+    readonly body?: string | undefined
+    readonly invalidError: string
+    readonly mapBody: (body: unknown) => T | undefined
+  },
+): Promise<AdapterResult<T>> {
+  const headers = lyftUpstreamHeaders(ctx, opts.idempotencyKey, opts.body !== undefined)
+  const url = resolveVendorUrl(readOptionalEnvString(ctx.env, "LYFT_HEALTHCARE_BASE_URL"), LYFT_HEALTHCARE_DEFAULT_HOST, opts.path)
   if (headers === undefined || url === undefined) {
     return Promise.resolve({ ok: false, status: 503, error: "lyft_healthcare_unconfigured", retryable: true })
   }
   return callVendorAndMap({
     url,
-    method: "POST",
+    method: opts.method,
     headers,
+    ...(opts.body === undefined ? {} : { body: opts.body }),
+    timeoutMs: parsePositiveIntEnv(ctx.env.ADAPTER_UPSTREAM_TIMEOUT_MS, 10_000),
+    ...(ctx.deps?.fetchImpl === undefined ? {} : { fetchImpl: ctx.deps.fetchImpl }),
+    invalidError: opts.invalidError,
+    mapBody: opts.mapBody,
+  })
+}
+
+function requestLyftQuote(
+  ctx: RequestContext,
+  reqBody: typeof RideQuoteBodySchema.Type,
+): Promise<AdapterResult<typeof UberQuoteResponseSchema.Type>> {
+  return callLyftApi(ctx, {
+    method: "POST",
+    path: "/v1/quotes",
     body: JSON.stringify({
       pickup: reqBody.pickup,
       dropoff: reqBody.dropoff,
       mobility: reqBody.mobility,
       ...(reqBody.pickupAt === undefined ? {} : { pickup_at: reqBody.pickupAt }),
     }),
-    timeoutMs: parsePositiveIntEnv(ctx.env.ADAPTER_UPSTREAM_TIMEOUT_MS, 10_000),
-    ...(ctx.deps?.fetchImpl === undefined ? {} : { fetchImpl: ctx.deps.fetchImpl }),
     invalidError: "lyft_invalid_quote_response",
     mapBody: (body) => {
       const direct = Option.getOrUndefined(Schema.decodeUnknownOption(UberQuoteResponseSchema)(body))
@@ -433,15 +460,10 @@ function createLyftTrip(
   ) {
     return Promise.resolve({ ok: false, status: 400, error: "missing_rider_contact", retryable: false })
   }
-  const headers = lyftUpstreamHeaders(ctx, ctx.idempotencyKey, true)
-  const url = resolveVendorUrl(readOptionalEnvString(ctx.env, "LYFT_HEALTHCARE_BASE_URL"), LYFT_HEALTHCARE_DEFAULT_HOST, "/v1/trips")
-  if (headers === undefined || url === undefined) {
-    return Promise.resolve({ ok: false, status: 503, error: "lyft_healthcare_unconfigured", retryable: true })
-  }
-  return callVendorAndMap({
-    url,
+  return callLyftApi(ctx, {
     method: "POST",
-    headers,
+    path: "/v1/trips",
+    idempotencyKey: ctx.idempotencyKey,
     body: JSON.stringify({
       ...(reqBody.quoteRef === undefined ? {} : { cost_token: reqBody.quoteRef }),
       origin: { lat: reqBody.pickup.latitude, lng: reqBody.pickup.longitude, address: reqBody.pickup.address },
@@ -450,8 +472,6 @@ function createLyftTrip(
       driver_note: reqBody.driverNote,
       ride_type: reqBody.mobilityClass,
     }),
-    timeoutMs: parsePositiveIntEnv(ctx.env.ADAPTER_UPSTREAM_TIMEOUT_MS, 10_000),
-    ...(ctx.deps?.fetchImpl === undefined ? {} : { fetchImpl: ctx.deps.fetchImpl }),
     invalidError: "lyft_invalid_trip_response",
     mapBody: (body) => {
       const summary = decodeLyftTripSummary(body)
@@ -468,21 +488,9 @@ function createLyftTrip(
 }
 
 function getLyftTrip(ctx: RequestContext, tripRef: string): Promise<AdapterResult<typeof UberTripSummarySchema.Type>> {
-  const headers = lyftUpstreamHeaders(ctx)
-  const url = resolveVendorUrl(
-    readOptionalEnvString(ctx.env, "LYFT_HEALTHCARE_BASE_URL"),
-    LYFT_HEALTHCARE_DEFAULT_HOST,
-    `/v1/trips/${encodeURIComponent(tripRef)}`,
-  )
-  if (headers === undefined || url === undefined) {
-    return Promise.resolve({ ok: false, status: 503, error: "lyft_healthcare_unconfigured", retryable: true })
-  }
-  return callVendorAndMap({
-    url,
+  return callLyftApi(ctx, {
     method: "GET",
-    headers,
-    timeoutMs: parsePositiveIntEnv(ctx.env.ADAPTER_UPSTREAM_TIMEOUT_MS, 10_000),
-    ...(ctx.deps?.fetchImpl === undefined ? {} : { fetchImpl: ctx.deps.fetchImpl }),
+    path: `/v1/trips/${encodeURIComponent(tripRef)}`,
     invalidError: "lyft_invalid_trip_response",
     mapBody: decodeLyftTripSummary,
   })
@@ -492,25 +500,13 @@ function listLyftTripsByIdempotencyKey(
   ctx: RequestContext,
   idempotencyKey?: string,
 ): Promise<AdapterResult<typeof UberTripsListResponseSchema.Type>> {
-  const headers = lyftUpstreamHeaders(ctx)
-  const endpointPath =
+  const path =
     idempotencyKey !== undefined && idempotencyKey.length > 0
       ? `/v1/trips?idempotency_key=${encodeURIComponent(idempotencyKey)}`
       : "/v1/trips"
-  const url = resolveVendorUrl(
-    readOptionalEnvString(ctx.env, "LYFT_HEALTHCARE_BASE_URL"),
-    LYFT_HEALTHCARE_DEFAULT_HOST,
-    endpointPath,
-  )
-  if (headers === undefined || url === undefined) {
-    return Promise.resolve({ ok: false, status: 503, error: "lyft_healthcare_unconfigured", retryable: true })
-  }
-  return callVendorAndMap({
-    url,
+  return callLyftApi(ctx, {
     method: "GET",
-    headers,
-    timeoutMs: parsePositiveIntEnv(ctx.env.ADAPTER_UPSTREAM_TIMEOUT_MS, 10_000),
-    ...(ctx.deps?.fetchImpl === undefined ? {} : { fetchImpl: ctx.deps.fetchImpl }),
+    path,
     invalidError: "lyft_invalid_trip_response",
     mapBody: (body) => {
       if (typeof body !== "object" || body === null || Array.isArray(body)) return undefined
@@ -531,22 +527,11 @@ function cancelLyftTrip(
   ctx: RequestContext,
   tripRef: string,
 ): Promise<AdapterResult<typeof UberTripCancelResponseSchema.Type>> {
-  const headers = lyftUpstreamHeaders(ctx, ctx.idempotencyKey, true)
-  const url = resolveVendorUrl(
-    readOptionalEnvString(ctx.env, "LYFT_HEALTHCARE_BASE_URL"),
-    LYFT_HEALTHCARE_DEFAULT_HOST,
-    `/v1/trips/${encodeURIComponent(tripRef)}/cancel`,
-  )
-  if (headers === undefined || url === undefined) {
-    return Promise.resolve({ ok: false, status: 503, error: "lyft_healthcare_unconfigured", retryable: true })
-  }
-  return callVendorAndMap({
-    url,
+  return callLyftApi(ctx, {
     method: "POST",
-    headers,
+    path: `/v1/trips/${encodeURIComponent(tripRef)}/cancel`,
+    idempotencyKey: ctx.idempotencyKey,
     body: JSON.stringify({}),
-    timeoutMs: parsePositiveIntEnv(ctx.env.ADAPTER_UPSTREAM_TIMEOUT_MS, 10_000),
-    ...(ctx.deps?.fetchImpl === undefined ? {} : { fetchImpl: ctx.deps.fetchImpl }),
     invalidError: "lyft_invalid_trip_response",
     mapBody: (body) => {
       const feeCents =
@@ -1001,7 +986,18 @@ effect function handlePlaidRoutes(
       provider: "Plaid",
       schema: PlaidRollingAverageRequestSchema,
       receipts,
-      execute: async (reqBody) => {
+      execute: async (
+        reqBody,
+      ): Promise<
+        AdapterResult<{
+          readonly householdId?: string | undefined
+          readonly rollingAverageCents: number
+          readonly rolling_average_cents: number
+          readonly sampleCount: number
+          readonly nextCursor?: string | undefined
+          readonly hasMore?: boolean | undefined
+        }>
+      > => {
         if (reqBody.itemRef === undefined && reqBody.householdId === undefined) {
           return { ok: false, status: 400, error: "invalid_request", retryable: false }
         }
@@ -1144,10 +1140,24 @@ effect function handleUberHealthRoutes(
       schema: RideQuoteBodySchema,
       receipts,
       logRequestDetail: true,
-      execute: (reqBody) =>
-        defaultLyft || reqBody.provider === "LyftConcierge"
-          ? requestLyftQuote(ctx, reqBody)
-          : requestUberQuote(uCtx, reqBody),
+      execute: async (reqBody) => {
+        const result = await (
+          defaultLyft || reqBody.provider === "LyftConcierge"
+            ? requestLyftQuote(ctx, reqBody)
+            : requestUberQuote(uCtx, reqBody)
+        )
+        if (result.ok) {
+          if (ctx.rideQuoteContextCache.size >= 1000) {
+            const oldest = ctx.rideQuoteContextCache.keys().next().value
+            if (oldest !== undefined) ctx.rideQuoteContextCache.delete(oldest)
+          }
+          ctx.rideQuoteContextCache.set(result.data.quoteRef, {
+            pickup: reqBody.pickup,
+            dropoff: reqBody.dropoff,
+          })
+        }
+        return result
+      },
     })
   }
   if (ctx.method === "POST" && normalizedPath === "/v1/trips") {
@@ -1158,10 +1168,21 @@ effect function handleUberHealthRoutes(
       receipts,
       idempotencyScope: defaultLyft ? "lyft-concierge:/v1/trips" : "uber-health:/v1/trips",
       logRequestDetail: true,
-      execute: (reqBody) =>
-        defaultLyft || reqBody.provider === "LyftConcierge"
-          ? createLyftTrip(ctx, reqBody)
-          : createUberTrip(uCtx, reqBody, ctx.idempotencyKey),
+      execute: (reqBody) => {
+        const cachedLocations =
+          reqBody.quoteRef === undefined ? undefined : ctx.rideQuoteContextCache.get(reqBody.quoteRef)
+        const resolvedBody =
+          cachedLocations === undefined
+            ? reqBody
+            : {
+                ...reqBody,
+                pickup: reqBody.pickup ?? cachedLocations.pickup,
+                dropoff: reqBody.dropoff ?? cachedLocations.dropoff,
+              }
+        return defaultLyft || resolvedBody.provider === "LyftConcierge"
+          ? createLyftTrip(ctx, resolvedBody)
+          : createUberTrip(uCtx, resolvedBody, ctx.idempotencyKey)
+      },
     })
   }
   if (ctx.method === "GET" && normalizedPath === "/v1/trips") {
@@ -1202,6 +1223,7 @@ export effect function handleProviderAdapterRequest(
     idempotencyKey: readSafeIdempotencyKey(request),
     idempotencyStore: deps?.idempotencyStore ?? createAdapterIdempotencyStore(),
     uberTokenCache: deps?.uberTokenCache ?? new UberOAuthTokenCache(),
+    rideQuoteContextCache: deps?.rideQuoteContextCache ?? new Map(),
     nowMillis,
     nowSec: Math.floor(nowMillis / 1000),
     env,
@@ -1280,6 +1302,7 @@ export effect function startProviderAdapterServer(options: StartProviderAdapterO
     ...options.deps,
     idempotencyStore: options.deps?.idempotencyStore ?? createAdapterIdempotencyStore(),
     uberTokenCache: options.deps?.uberTokenCache ?? new UberOAuthTokenCache(),
+    rideQuoteContextCache: options.deps?.rideQuoteContextCache ?? new Map(),
   }
   const runtime = ManagedRuntime.make(providerAdapterMachineLayer)
   const handler = async (request: Request): Promise<Response> => {

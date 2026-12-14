@@ -257,8 +257,9 @@ interface ProbePage {
   readonly errors: string[];
 }
 
-async function openPage(browser: Browser, url: string): Promise<ProbePage> {
+async function openPage(browser: Browser, url: string, fixedTime?: Date): Promise<ProbePage> {
   const page = await browser.newPage({ viewport: VIEWPORT });
+  if (fixedTime) await page.clock.install({ time: fixedTime });
   const errors: string[] = [];
   page.on("pageerror", (error) => errors.push(error.message));
   await page.addInitScript(() => {
@@ -584,6 +585,7 @@ async function ownerRulesCheck(probe: ProbePage): Promise<CheckOutcome> {
 async function mirrorCheck(browser: Browser, url: string): Promise<CheckOutcome> {
   const enabled = new URL(url);
   enabled.searchParams.set("calling", "1");
+  enabled.searchParams.set("remoteControl", "1");
   const probe = await openPage(browser, enabled.href);
   const { page } = probe;
   const see = page.getByRole("switch", { name: /^Can see my screen/ });
@@ -634,7 +636,7 @@ async function mirrorCheck(browser: Browser, url: string): Promise<CheckOutcome>
 }
 
 async function medicineTimesCheck(browser: Browser, url: string): Promise<CheckOutcome> {
-  const probe = await openPage(browser, url);
+  const probe = await openPage(browser, url, new Date(2026, 11, 14, 7, 5, 0));
   const scenario = probe.page.getByRole("button", { name: /^(?:Pills are due|Reminder is due)$/ });
   const legacy = (await scenario.textContent())?.trim() === "Pills are due";
   const read = () => probe.page.evaluate(() => {

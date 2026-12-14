@@ -39,7 +39,7 @@ import { mailing } from "./mail.vibe"
 import { nativePage } from "./nativePage.vibe"
 import { activeAccountPlugin, type SurfacePlugin, type WiFiPlugin, type PasswordBackupPlugin, type PrivateViewPlugin, privateViewPlugin, webView } from "./surfacePlugin.ts"
 import { carePlatform, type CareBoundary } from "./carePlatform.vibe"
-import { videoCallingFlag } from "./videoCallingFlag.ts"
+import { remoteControlFlag, videoCallingFlag } from "./videoCallingFlag.ts"
 import { websiteTask } from "./websiteTask.vibe"
 import { walkthrough } from "./walkthrough.vibe"
 import { pageCues } from "./pageCues.vibe"
@@ -146,7 +146,9 @@ export function application(plugin: SurfacePlugin | undefined, wifi?: WiFiPlugin
   const storage = fileStorage(platform.native, platform.files ?? filesPlugin)
   const kept = Layer.orDie(Layer.provide(Layer.provideMerge(instances, accounts), tabletStorage))
   const records = platform.native ? platform.preferences ?? preferenceRecords : undefined
-  const workspaceAndRequests = Layer.provide(websiteTask, Layer.merge(preferenceWorkspace(records, videoCallingFlag(platform.care?.videoCallingEnabled)), websiteRequests()))
+  const videoEnabled = videoCallingFlag(platform.care?.videoCallingEnabled)
+  const remoteEnabled = remoteControlFlag(platform.care?.remoteControlEnabled ?? platform.care?.call?.remoteControlEnabled, videoEnabled)
+  const workspaceAndRequests = Layer.provide(websiteTask, Layer.merge(preferenceWorkspace(records, videoEnabled, remoteEnabled), websiteRequests()))
   const machines = Layer.provideMerge(library, Layer.mergeAll(storage, workspaceAndRequests, pageLayers(), nativePage(plugin, platform.display ?? preferenceDevice), kept, setup(), localPiiMachine(), updatesMachine(), passwordViews(), mailChoices(), Layer.provide(savedDetails, tabletStorage)))
   const withShortcuts = Layer.provideMerge(Layer.provide(homeShortcuts, tabletStorage), machines)
   const onboarded = Layer.provideMerge(Layer.mergeAll(Layer.provide(setupOnboarding, tabletStorage), handoffs), withShortcuts)

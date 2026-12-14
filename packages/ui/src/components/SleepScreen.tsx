@@ -41,7 +41,7 @@ export function SleepScreen({
     <div
       role={role}
       tabIndex={tabIndex}
-      aria-label={ariaLabel ?? hint}
+      aria-label={ariaLabel}
       onClick={onClick}
       onKeyDown={(event) => {
         onKeyDown?.(event);

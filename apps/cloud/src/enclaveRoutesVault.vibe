@@ -11,7 +11,7 @@ import {
   vaultCryptoLive,
   zeroize,
 } from "@repo/shared"
-import { SenderNotAdmitted, admit, isAdmitted, vaultExecutorSender, vaultSender } from "./callers.auth.vibe"
+import { SenderNotAdmitted, admit, isAdmitted, vaultEnclaveSender, vaultExecutorSender, vaultSender } from "./callers.auth.vibe"
 import { verifyWrappedKekEnvelopeSignature } from "./enclaveCrypto.ts"
 import {
   auditedDeny,
@@ -372,13 +372,16 @@ export effect function handleVaultRecoveryPost(request: Request, db: EnclaveDbCl
           reason: "reconstruct_shares_client_side",
         })
       }
-      if (loaded.recovery === undefined) {
+      effect function denyRecoveryCompleteRejected() {
         return try auditedDeny(tx, caller.householdId, "Vault", "vault.recovery.complete.rejected", "AuditEnclaveService", 403, {
           error: "vault_recovery_rejected",
           action: "complete",
           recoveryDelayHours,
           elapsedHours: loaded.state.recoveryElapsedHours,
         })
+      }
+      if (loaded.recovery === undefined) {
+        return try denyRecoveryCompleteRejected()
       }
       if (
         body.executorShareCommitmentHex !== undefined &&
@@ -392,7 +395,7 @@ export effect function handleVaultRecoveryPost(request: Request, db: EnclaveDbCl
       provide Layer.fresh(vaultCryptoLive(defaultCryptoBackend, loaded.state)) {
         const vault = try VaultCryptoService
         return effect {
-          const step = try vault.receiveWithReceipts({ type: "completeExecutorRecovery" }, executor)
+          const step = try vault.receiveWithReceipts({ type: "completeExecutorRecovery" }, vaultEnclaveSender)
           try dbQuery(
             tx,
             "UPDATE grace_vault_recovery SET recovery_phase = $1, elapsed_hours = $2, updated_at = NOW() WHERE household_id = $3",
@@ -418,12 +421,7 @@ export effect function handleVaultRecoveryPost(request: Request, db: EnclaveDbCl
           })
         } catch effect (err) => {
           if (err instanceof VaultCryptoRejected) {
-            return try auditedDeny(tx, caller.householdId, "Vault", "vault.recovery.complete.rejected", "AuditEnclaveService", 403, {
-              error: "vault_recovery_rejected",
-              action: "complete",
-              recoveryDelayHours,
-              elapsedHours: loaded.state.recoveryElapsedHours,
-            })
+            return try denyRecoveryCompleteRejected()
           }
           if (typeof err === "object" && err !== null && "_tag" in err && err._tag === "NotAnEvent") {
             return try auditedDeny(tx, caller.householdId, "Vault", "vault.recovery.crypto_failed", "AuditEnclaveService", 400, {

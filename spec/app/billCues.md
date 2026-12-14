@@ -1,6 +1,6 @@
 # Cues on bill payment pages and other websites
 
-While Margaret pays a bill on the provider's website, Grace marks the one thing on the page she should look at or tap next, as the prototype does (prototype/Grace Prototype.html:1220–1250, 1580–1615). This library decides which mark that is from what the page shows now; the shell finds the targets on the page, draws the mark there and never taps for her. It holds no state: the person's answer to the fill offer is the [preparation's](./prep.md), and the verified outcome is the [commitment's](./commitment.md).
+While Margaret pays a bill on the provider's website, Grace marks the one thing on the page she should look at or tap next, as the prototype does (`prototype/grace.js` `nextStep` and `drawGuide`). This library decides which mark that is from what the page shows now; the shell finds the targets on the page, draws the mark there and never taps for her. It holds no state: the person's answer to the fill offer is the [preparation's](./prep.md), and the verified outcome is the [commitment's](./commitment.md).
 
 ## Story: See on the page what to look at or tap next
 
@@ -78,7 +78,7 @@ pure def lawOnlyATapTargetIsLabelledToTap(v: PageView, guide: GraceGuide): bool 
 
 ### Green means the payment is done, and nothing else turns green
 
-The green check is drawn only once the payment's outcome is verified: the commitment is resolved with a positive result whose reference is saved (`doneOutcome`, the same test as the task's Done status in [the task view](./taskBridge.md)). Until then a confirm Grace asks for is drawn as the cue that target would have without it: a labelled ring on something to tap, a plain ring on a figure (prototype/Grace Prototype.html:1598). No other cue is green.
+The green check is drawn only once the payment's outcome is verified: the commitment is resolved with a positive result whose reference is saved (`doneOutcome`, the same test as the task's Done status in [the task view](./taskBridge.md)). Until then a confirm Grace asks for is drawn as the cue that target would have without it: a labelled ring on something to tap, a plain ring on a figure (`prototype/grace.js` `drawGuide`). No other cue is green.
 
 ```quint
 pure def doneOutcome(c: CM::Commitment): bool =
@@ -98,7 +98,7 @@ pure def lawGreenOnlyAfterAVerifiedOutcome(v: PageView, guide: GraceGuide): bool
 
 ### When Grace names nothing, the cue is the obvious next step of the page
 
-Grace's reply may name a target on the page. When it names none, or names one the page does not show, the cue is the page's next step (prototype/Grace Prototype.html:1588–1615): on the sign-in page the first empty box, then Sign in; on the card page the balance, or Pay card once Grace speaks of paying it and not of the bill; on the payment form the amount until one is chosen, then the date until it is typed, then Continue; on the review page the summary, or Submit payment once Grace speaks of it; after the payment the confirmation number. A box or a button gets its tap label; a figure gets the ring alone. While Grace's window is expanded the page is hidden, and while she is helping with no task the page is not a step of one, so in both cases only a target she names is marked. Sign in is never marked while the password box is empty: Grace points at the password box instead.
+Grace's reply may name a target on the page. When it names none, or names one the page does not show, the cue is the page's next step (`prototype/grace.js` `nextStep`): on the sign-in page the first empty box, then Sign in; on the card page the balance, or Pay card once Grace speaks of paying it and not of the bill; on the payment form the amount until one is chosen, then the date until it is typed, then Continue; on the review page the summary, or Submit payment once Grace speaks of it; after the payment the confirmation number. A box or a button gets its tap label; a figure gets the ring alone. While Grace's window is expanded the page is hidden, and while she is helping with no task the page is not a step of one, so in both cases only a target she names is marked. Sign in is never marked while the password box is empty: Grace points at the password box instead.
 
 ```quint
 pure def pageNext(v: PageView): List[BillTarget] =
@@ -204,7 +204,7 @@ pure val guideValues = Set(
 
 ### Only the person presses the bill page's buttons
 
-Sign in, Pay card, Continue and Submit payment are Margaret's taps (prototype/Grace Prototype.html:1594, "Margaret's taps are hers"). Grace points at them and waits: a step of hers that would press one is refused and changes nothing on the page, and she never offers to press one for her. What Grace may do there is type the amount and the date, and only after "Yes, fill it in".
+Sign in, Pay card, Continue and Submit payment are Margaret's taps (`prototype/grace.js` `nextStep`, "Margaret's taps are hers"). Grace points at them and waits: a step of hers that would press one is refused and changes nothing on the page, and she never offers to press one for her. What Grace may do there is type the amount and the date, and only after "Yes, fill it in".
 
 ```quint
 pure def personPresses(t: BillTarget): bool =
@@ -222,7 +222,7 @@ pure val tValues = Set(
 
 ### Grace says the next step when the person's tap opens a new page
 
-While Margaret pays a bill, a page of the bill's website that finishes loading starts a turn of Grace's that is not in Margaret's name ([the conversation](./conversation.md), "A turn may start without her words, marked with where it came from"), so Grace says the one next step on that page without being asked, as the prototype does after each of Margaret's taps (prototype/Grace Prototype.html:1160–1168). The turn starts only while Grace's chat is open and she is quiet. If Margaret speaks, types or taps an answer after the page loaded, her turn answers it and the page starts none. A page that loads while no bill is under way starts no turn, and a page turn asks for no action and gives no consent.
+While Margaret pays a bill, a page of the bill's website that finishes loading starts a turn of Grace's that is not in Margaret's name ([the conversation](./conversation.md), "A turn may start without her words, marked with where it came from"), so Grace says the one next step on that page without being asked, as the prototype does after each of Margaret's taps (`prototype/grace.js` `pageLoaded`). The turn starts only while Grace's chat is open and she is quiet. If Margaret speaks, types or taps an answer after the page loaded, her turn answers it and the page starts none. A page that loads while no bill is under way starts no turn, and a page turn asks for no action and gives no consent.
 
 ```quint
 type PageMoment = { billUnderWay: bool, newPage: bool, chatOpen: bool, graceQuiet: bool, sheSpokeSince: bool }

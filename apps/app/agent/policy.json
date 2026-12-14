@@ -64,7 +64,7 @@
           "open",
           "showSetting"
         ],
-        "becomes": "spec/app/workspace.md visit; showSetting, Settings › Email & calendar included, through spec/app/agentActions.md route to spec/app/workspace.md chooseSettingsPage"
+        "becomes": "spec/app/workspace.md visit across tablet surfaces (Home, Calendar, Email, Browser, Photos, Documents, Music, Videos, Rides, Delivery including Medicines, Services, Reminders, Passwords, and VideoCalling when enabled); showSetting, including EmailCalendarSettings and ShortcutsSettings, through spec/app/agentActions.md route to spec/app/workspace.md chooseSettingsPage"
       },
       "GRACE_SETTINGS": {
         "returns": [
@@ -179,7 +179,7 @@
           "askFamilyForHelp",
           "addReminder"
         ],
-        "becomes": "spec/app/workspace.md replyControls care actions (music, reminders, and tap-only family call and hazard controls)"
+        "becomes": "spec/app/workspace.md replyControls care actions (music and stations, reminders, and tap-only family call and hazard controls); Rides, Delivery, Medicines, Home Services, Videos, Passwords, and Home shortcuts stay tap-confirmed on their own surfaces"
       }
     },
     "upstream": {

@@ -1,8 +1,6 @@
 import type { ComponentProps } from "react";
 import { ExternalLink, LogIn } from "lucide-react";
-import { Button } from "./Button.tsx";
-import { BrowserDialog } from "./BrowserNoticeDialog.tsx";
-import { PageText } from "./PageHeading.tsx";
+import { BrowserActionDialog } from "../lib/BrowserActionDialog.tsx";
 
 export type RefusedSignInLabels = {
   title: (provider: string) => string;
@@ -44,25 +42,19 @@ const defaultLabels: RefusedSignInLabels = {
 export function RefusedSignInDialog({ provider, site, onContinue, onCancel, open = true, modal = true, labels: words, className, ...props }: RefusedSignInDialogProps) {
   const labels = { ...defaultLabels, ...words };
   return (
-    <BrowserDialog
+    <BrowserActionDialog
       open={open}
       modal={modal}
       title={labels.title(provider)}
       icon={<LogIn size={28} strokeWidth={2} />}
-      onEscape={onCancel}
+      body={labels.why(provider, site)}
+      primaryIcon={<ExternalLink size={22} strokeWidth={2.2} aria-hidden />}
+      primaryLabel={labels.continue}
+      cancelLabel={labels.cancel}
+      onPrimary={onContinue}
+      onCancel={onCancel}
       className={className}
-      actions={
-        <>
-          <Button variant="prominent" size="pill" onClick={onContinue}>
-            <ExternalLink size={22} strokeWidth={2.2} aria-hidden />
-            {labels.continue}
-          </Button>
-          <Button variant="tinted" size="pill" onClick={onCancel}>{labels.cancel}</Button>
-        </>
-      }
       {...props}
-    >
-      <PageText className="mt-3.5">{labels.why(provider, site)}</PageText>
-    </BrowserDialog>
+    />
   );
 }

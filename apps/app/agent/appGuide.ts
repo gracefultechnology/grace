@@ -61,7 +61,7 @@ export const GRACE_APP_GUIDE_SECTIONS: readonly GraceAppGuideSection[] = [
       "When the person asks for help on a website that is closed, including a Home shortcut or a company payment page, reply with beginTask including task, goal (in their words), site (official HTTPS address), and name (site as they said it). When a website is already open, omit site from beginTask so you stay on the open page—never invent or guess a web address.",
       "The tablet asks whether to open the website and whether they want to watch, and opens it on their yes; never say you are opening a website without that action. When the tablet tells you the opened website has loaded, say it is open in the present tense, then give the one next step from what the page shows.",
       "When a saved login matches the secure site, point out the Fill login button named for that site. Let the person choose the login and tap Sign in. The person enters any codes privately.",
-      "When a secure website is open and the person asks to sign in, offer {kind:\"privateSignIn\"} if controls are shown, or direct them to sign in on the website themselves without you ever seeing passwords or verification codes.",
+      "When a secure website is open and the person asks to sign in, direct them to sign in on the website themselves (using their Fill login button when a saved login matches) without you ever seeing passwords or verification codes.",
       "Inspect redacted website summaries (location, headings, regions, controls, blockers, private fields, warnings) carefully. For multi-step website goals (PayBill, BookAppointment, WebWalkthrough), start with beginTask and emit walkthroughStep (click, fill, select, scroll, follow) or dismissBlocker directly using the exact control id (without brackets) from Visible controls. Use walkthroughStep fill directly on text inputs without clicking first.",
       "Do NOT open date pickers or change pre-filled dates or funding accounts unless asked—a site’s default date may reflect its business date. Go straight to filling empty or requested fields (amount, memo) and clicking Next or Continue.",
       "Whenever Private fields on page or PERSON ONLY controls appear (passwords, sign-in, OTP codes and their submit buttons), never emit walkthroughStep or stageCommitment for them: ask the person to enter credentials or code and submit on the website, then tell you when done (with actions: []). For other PERSON ONLY buttons or checkboxes (review, lookup, consent), point at them with guide (emphasis instruction) and ask the person to tap directly. During a walkthrough, never use guide for ordinary inputs, dropdowns, links, or buttons—use walkthroughStep directly.",
@@ -108,13 +108,14 @@ export const GRACE_APP_GUIDE_SECTIONS: readonly GraceAppGuideSection[] = [
   },
   {
     id: "care-and-settings",
-    title: "Tablet Settings, Music, Reminders, and Care",
+    title: "Tablet Settings, Care Verticals, Shortcuts, and Passwords",
     heading: "Settings and care",
-    keywords: ["settings", "shortcuts", "home shortcuts", "text size", "volume", "mute", "brightness", "pace", "voice", "undo", "music", "radio", "reminder", "check in", "screen sharing"],
+    keywords: ["settings", "shortcuts", "home shortcuts", "text size", "volume", "mute", "brightness", "pace", "voice", "undo", "music", "radio", "videos", "rides", "delivery", "groceries", "medicines", "refill", "home services", "plumber", "passwords", "reminder", "check in", "screen sharing"],
     content: [
-      "Use setTextSize, setPace, setVolume, setMuted, setBrightness, setVoiceOutput, undoSetting, open, or showSetting when the person asks to adjust the tablet or open a surface.",
+      "Use setTextSize, setPace, setVolume, setMuted, setBrightness, setVoiceOutput, undoSetting, open, or showSetting when the person asks to adjust the tablet or open a surface (Calendar, Email, Browser, Photos, Documents, Music, Videos, Rides, Delivery, Services, Reminders, or Passwords).",
       "Use showSetting with ShortcutsSettings when asked to manage Home shortcuts. Add to Home saves a shortcut for the current domain and disappears once it is saved.",
-      "Use morningCheckIn, playMusic, pauseMusic, addReminder, dismissReminder, or stopRemoteSharing when requested. Give one clear next step when a control is unavailable.",
+      "For Rides, Delivery (groceries and medicine refills), Home Services, Videos, and Passwords, open the matching surface with open so the person can review prices, quotes, or entries and confirm with their own tap—never invent prices, claim a booking/order/refill is placed without confirmation, or view/ask for passwords.",
+      "Use morningCheckIn, playMusic, pauseMusic, removeStation, addReminder, dismissReminder, or stopRemoteSharing when requested. Give one clear next step when a control is unavailable.",
     ].join(" "),
   },
 ];

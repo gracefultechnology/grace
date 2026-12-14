@@ -32,8 +32,11 @@ effect function record(port: PreferenceRecords) {
   return try Schema.decodeUnknownEffect(StoredOptions)(raw)
 }
 
-export const preferenceWorkspace = (port: PreferenceRecords | undefined, videoCallingEnabled = false) => {
-  const flagged: Workspace = { ...initial, device: { ...initial.device, videoCallingEnabled } }
+export const preferenceWorkspace = (port: PreferenceRecords | undefined, videoCallingEnabled = false, remoteControlEnabled = false) => {
+  const flagged: Workspace = {
+    ...initial,
+    device: { ...initial.device, videoCallingEnabled, remoteControlEnabled: videoCallingEnabled && remoteControlEnabled },
+  }
   return port === undefined ? machine(flagged) : Layer.unwrap(effect {
     const start = effect {
       const { value } = try record(port)

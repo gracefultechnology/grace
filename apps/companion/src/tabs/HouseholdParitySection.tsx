@@ -284,6 +284,7 @@ function TabletSettingsParityCard({
   return (
     <section
       aria-label="Tablet settings"
+      data-story='spec/companion/vaultManager.md, "Story: Admin-only password management and companion parity over photos, saved details, and tablet settings"'
       className="flex flex-col gap-3 rounded-tile border border-border bg-surface-subtle p-4"
     >
       <h3 className="m-0 flex items-center gap-2 text-control font-bold text-foreground">

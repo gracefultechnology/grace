@@ -268,6 +268,7 @@ describe(`The enclave schema (spec/platform/phiEnclave.md, "Story: Route PHI str
       ]
       try expectDeep(refused.map(Exit.isFailure), [true, true, true])
       try expectDeep(try runAs("ConciergeAgent", household, "SELECT item_id FROM grace_vault_envelopes"), [])
+      try expectDeep(try runAs("CaregiverEditor", household, "SELECT item_id FROM grace_vault_envelopes"), [])
 
       const audit = [household, 1, "c".repeat(64)]
       const temporary = "CREATE TEMP TABLE grace_audit_log (household_id text, seq bigint, entry_hash_hex text)"

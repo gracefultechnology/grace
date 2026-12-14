@@ -2,7 +2,7 @@ import { spawn } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 import { stripVTControlCharacters } from "node:util";
-import type { DeploymentReceipt, StageTarget } from "vibestack/alchemy";
+import type { DeploymentReceipt, StageTarget, verifyDeploymentEndpoints } from "vibestack/alchemy";
 import { defineCommand } from "../runner.ts";
 import { resolveBinCommand, type ResolvedBin } from "../workspace.ts";
 
@@ -22,17 +22,17 @@ function hasOkHealthPayload(payload: unknown): boolean {
 }
 
 async function verifyHealthEndpoint(
-  verifyDeploymentEndpoints: typeof import("vibestack/alchemy").verifyDeploymentEndpoints,
+  verifyEndpoints: typeof verifyDeploymentEndpoints,
   baseUrl: string,
 ): Promise<DeploymentReceipt> {
-  const apiHealth = await verifyDeploymentEndpoints(
+  const apiHealth = await verifyEndpoints(
     baseUrl,
     [{ path: "/api/health", expectedStatus: 200, expectJson: hasOkHealthPayload }],
     { throwOnFailure: false },
   );
   if (apiHealth.ok) return apiHealth;
   if (apiHealth.probes[0]?.status === 404) {
-    const rootHealth = await verifyDeploymentEndpoints(
+    const rootHealth = await verifyEndpoints(
       baseUrl,
       [{ path: "/health", expectedStatus: 200, expectJson: hasOkHealthPayload }],
       { throwOnFailure: false },

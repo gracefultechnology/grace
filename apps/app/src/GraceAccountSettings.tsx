@@ -65,8 +65,17 @@ export function GoogleConnection({ onSetUp, onAskGrace }: { onSetUp: () => void;
                 <Input id={addressId} name="google-email" type="email" autoComplete="email" disabled={pending} required />
               </>
             )}
-            <Button type="submit" variant="prominent" size="pill" disabled={pending}
-              className="max-sm:h-auto max-sm:min-h-16 max-sm:max-w-full max-sm:px-4 max-sm:whitespace-normal">Connect Gmail and Calendar</Button>
+            <Button
+              type="submit"
+              variant="prominent"
+              size="pill"
+              disabled={pending}
+              data-story='spec/app/setup.md, "Story: Sign in to Grace and manage my subscription"'
+              data-quint="mayStartGoogleConsent"
+              className="max-sm:h-auto max-sm:min-h-16 max-sm:max-w-full max-sm:px-4 max-sm:whitespace-normal"
+            >
+              Connect Gmail and Calendar
+            </Button>
           </form>
           {onAskGrace && <GraceOffer layout="row" className="w-full" message="Not sure how? Ask Grace to help." onAction={onAskGrace} />}
         </>
@@ -116,7 +125,18 @@ export function GraceAccountSettings() {
       {snapshot === undefined || snapshot.tag === "CheckingAccount" ? <PageText role="status">Checking your account…</PageText> : null}
       {snapshot?.tag === "GraceSignedOut" && (provider === undefined ? (
         <div className="flex flex-wrap gap-3">
-          {snapshot.google && <Button variant="prominent" size="pill" disabled={pending} onClick={() => run({ kind: "signIn" })}>Continue with Google</Button>}
+          {snapshot.google && (
+            <Button
+              variant="prominent"
+              size="pill"
+              disabled={pending}
+              data-story='spec/app/setup.md, "Story: Sign in to Grace and manage my subscription"'
+              data-quint="mayStartGoogleSignIn"
+              onClick={() => run({ kind: "signIn" })}
+            >
+              Continue with Google
+            </Button>
+          )}
           {snapshot.emailCode && <Button variant="tinted" size="pill" disabled={pending} onClick={() => setProvider("email")}>Use email</Button>}
           {snapshot.smsCode && <Button variant="tinted" size="pill" disabled={pending} onClick={() => setProvider("sms")}>Use a text message</Button>}
           {!snapshot.google && !snapshot.emailCode && !snapshot.smsCode && <RetryNotice role="status" retrying={pending} onRetry={() => run({ kind: "refresh" })}>Sign-in is unavailable.</RetryNotice>}
@@ -130,7 +150,16 @@ export function GraceAccountSettings() {
           onBack={() => run({ kind: "cancelSignInCode" }, () => setProvider(undefined))} />
       ) : (
         <div className="flex flex-wrap gap-3">
-          <Button variant="prominent" size="pill" disabled={pending} onClick={() => run({ kind: "signIn" })}>Sign in with Google</Button>
+          <Button
+            variant="prominent"
+            size="pill"
+            disabled={pending}
+            data-story='spec/app/setup.md, "Story: Sign in to Grace and manage my subscription"'
+            data-quint="mayBeginDeviceSignIn"
+            onClick={() => run({ kind: "signIn" })}
+          >
+            Sign in with Google
+          </Button>
           {mayUseTabletEmailCode(snapshot) && <Button variant="tinted" size="pill" disabled={pending} onClick={() => setProvider("email")}>Use email</Button>}
         </div>
       ))}
@@ -138,7 +167,18 @@ export function GraceAccountSettings() {
         <>
           <PageText>Sign in on your tablet{signedIn && snapshot.email ? ` as ${snapshot.email}` : ""}?</PageText>
           <div className="flex flex-wrap gap-3">
-            {signedIn && <Button variant="prominent" size="pill" disabled={pending} onClick={() => run({ kind: "authorizeDevice", expectedAccountId: snapshot.accountId })}>Sign in on tablet</Button>}
+            {signedIn && (
+              <Button
+                variant="prominent"
+                size="pill"
+                disabled={pending}
+                data-story='spec/app/setup.md, "Story: Sign in to Grace and manage my subscription"'
+                data-quint="confirmTabletSignIn"
+                onClick={() => run({ kind: "authorizeDevice", expectedAccountId: snapshot.accountId })}
+              >
+                Sign in on tablet
+              </Button>
+            )}
             <Button variant="tinted" size="pill" onClick={() => run({ kind: "cancelDevice" })}>Cancel tablet sign-in</Button>
           </div>
         </>

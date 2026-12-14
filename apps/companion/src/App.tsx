@@ -95,7 +95,11 @@ function CompanionTabBarConnected({
   readonly onSelectTab: (tab: CompanionTab) => void;
 }) {
   return (
-    <div className="fixed right-0 bottom-0 left-0 z-30 mx-auto w-full max-w-2xl px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]">
+    <div
+      className="fixed right-0 bottom-0 left-0 z-30 mx-auto w-full max-w-2xl px-3 pb-[max(0.75rem,env(safe-area-inset-bottom))]"
+      data-story='spec/companion/index.md, "Story: Keep companion navigation, naming and semantic tokens consistent"'
+      data-quint="tabRoute"
+    >
       <CompanionTabBar activeTab={activeTab} onSelectTab={onSelectTab} />
     </div>
   );

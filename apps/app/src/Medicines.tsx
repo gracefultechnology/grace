@@ -60,7 +60,14 @@ export function AddMedicineView({ cover, onBack, onClose }: { cover: Covered; on
               value={term}
               onChange={(event) => setTerm(event.currentTarget.value)}
             />
-            <Button variant="tinted" size="pill" disabled={term.trim() === ""} onClick={() => void find()}>
+            <Button
+              variant="tinted"
+              size="pill"
+              disabled={term.trim() === ""}
+              data-story='spec/concierge/medicationsAndRefills.md, "Story: Keep the list of medicines and look up labels without identity"'
+              data-quint="lookupDrugInfo"
+              onClick={() => void find()}
+            >
               <Search size={22} aria-hidden />
               Find it
             </Button>
@@ -110,6 +117,8 @@ export function AddMedicineView({ cover, onBack, onClose }: { cover: Covered; on
                 variant="prominent"
                 size="pill"
                 disabled={daysSupply === undefined || daysSupply < 1 || refillsLeft === undefined}
+                data-story='spec/concierge/medicationsAndRefills.md, "Story: Keep the list of medicines and look up labels without identity"'
+                data-quint="addMedicine"
                 onClick={() => {
                   if (daysSupply === undefined || refillsLeft === undefined) return;
                   void run((care) => care.addMedicine({
@@ -150,6 +159,8 @@ export function MedicineDetailView({ cover, med, onBack, onClose }: { cover: Cov
               variant="prominent"
               size="pill"
               disabled={daysSupply === undefined || daysSupply === med.daysSupplyRemaining}
+              data-story='spec/concierge/medicationsAndRefills.md, "Story: Keep the list of medicines and look up labels without identity"'
+              data-quint="correctSupply"
               onClick={() => {
                 if (daysSupply !== undefined) void run((care) => care.correctMedicineSupply(med.medId, daysSupply));
               }}
@@ -173,6 +184,8 @@ export function MedicineDetailView({ cover, med, onBack, onClose }: { cover: Cov
               <Button
                 variant="tinted-warn"
                 size="pill"
+                data-story='spec/concierge/medicationsAndRefills.md, "Story: Keep the list of medicines and look up labels without identity"'
+                data-quint="removeMedicine"
                 onClick={() => {
                   setConfirmRemove(false);
                   void run((care) => care.removeMedicine(med.medId));
