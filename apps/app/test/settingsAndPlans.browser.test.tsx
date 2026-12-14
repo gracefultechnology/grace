@@ -948,8 +948,10 @@ it('Use signed-in selections in a reviewed plan (spec/app/workspace.md, "Story: 
     await tap(button("Start read plan"));
     await routeTo(page.getByRole("region", { name: "Task plan" }));
 
-    browserCookieOwner = firstOwner;
     const guide = button("Show me the link");
+    await routeTo(guide);
+    expect(await receipts()).toEqual([]);
+    browserCookieOwner = firstOwner;
     await tap(guide);
     await routeTo(page.getByRole("status", { name: "Link unavailable" }).getByText("The page or task changed. Ask me again on the page you want."));
     expect(ownerProbes).toBeGreaterThan(0);
