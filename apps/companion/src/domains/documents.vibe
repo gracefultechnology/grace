@@ -60,7 +60,7 @@ export function makeDocumentActions(
       const title = input.title.trim()
       try ensureAllowed(title !== "", "Enter a name for the document.")
       const docId = slugDocId(title)
-      try enclave.syncDocumentSwitches({
+      const ack = try enclave.syncDocumentSwitches({
         action: "ingest",
         documentId: docId,
         docCategory: input.docCategory ?? "GeneralDocument",
@@ -68,7 +68,7 @@ export function makeDocumentActions(
         ciphertextHex: "0123456789abcdef0123456789abcdef",
         ...(input.scanText?.trim() ? { scanText: input.scanText.trim() } : {}),
       })
-      const relay = enclaveRelayAckSender({ verifiedByEnclave: true })
+      const relay = enclaveRelayAckSender(ack)
       if (relay !== undefined && canDocumentListed(try vault.get(), docId, "ExtractedUnverified", relay)) {
         try vault.send({ type: "documentListed", docId, status: "ExtractedUnverified" }, relay)
       }

@@ -42,11 +42,9 @@ module node {
       readonly allowNotFound?: boolean
       readonly idempotencyKey?: string
       readonly correlationId?: string
-      readonly fetchImpl?: typeof fetch
     },
   ): Promise<unknown> {
-    const doFetch = opts.fetchImpl ?? globalThis.fetch
-    const response = await doFetch(buildProviderUrl(apiUrl, path), {
+    const response = await globalThis.fetch(buildProviderUrl(apiUrl, path), {
       method,
       headers: buildRideHeaders(bearerToken, opts.idempotencyKey, opts.correlationId, opts.payload !== undefined),
       ...(opts.payload === undefined ? {} : { body: JSON.stringify(opts.payload) }),
@@ -61,7 +59,6 @@ module node {
     bearer: string,
     payload: Readonly<Record<string, unknown>>,
     timeoutMs: number,
-    fetchImpl?: typeof fetch,
     idempotencyKey?: string,
     correlationId?: string,
   ): Promise<string> {
@@ -70,7 +67,6 @@ module node {
         payload,
         ...(idempotencyKey === undefined ? {} : { idempotencyKey }),
         ...(correlationId === undefined ? {} : { correlationId }),
-        ...(fetchImpl === undefined ? {} : { fetchImpl }),
       }),
     )
   }
@@ -80,7 +76,6 @@ module node {
     bearer: string,
     tripRef: string,
     timeoutMs: number,
-    fetchImpl?: typeof fetch,
     idempotencyKey?: string,
     correlationId?: string,
   ): Promise<unknown> {
@@ -88,7 +83,6 @@ module node {
       payload: {},
       ...(idempotencyKey === undefined ? {} : { idempotencyKey }),
       ...(correlationId === undefined ? {} : { correlationId }),
-      ...(fetchImpl === undefined ? {} : { fetchImpl }),
     })
   }
 
@@ -97,14 +91,12 @@ module node {
     bearer: string,
     tripRef: string,
     timeoutMs: number,
-    fetchImpl?: typeof fetch,
     correlationId?: string,
   ): Promise<FetchedRideStatus | undefined> {
     return parseRideStatusResponse(
       await rideRequest(apiUrl, `/v1/trips/${encodeURIComponent(tripRef)}`, "GET", bearer, timeoutMs, {
         allowNotFound: true,
         ...(correlationId === undefined ? {} : { correlationId }),
-        ...(fetchImpl === undefined ? {} : { fetchImpl }),
       }),
     )
   }
@@ -114,7 +106,6 @@ module node {
     bearer: string,
     idempotencyKey: string,
     timeoutMs: number,
-    fetchImpl?: typeof fetch,
     correlationId?: string,
   ): Promise<readonly FetchedRideStatus[]> {
     return parseRideListResponse(
@@ -126,7 +117,6 @@ module node {
         timeoutMs,
         {
           ...(correlationId === undefined ? {} : { correlationId }),
-          ...(fetchImpl === undefined ? {} : { fetchImpl }),
         },
       ),
     )
@@ -138,14 +128,12 @@ module node {
     apiKey: SecretUberHealthApiKey,
     payload: Readonly<Record<string, unknown>>,
     timeoutMs: number,
-    fetchImpl?: typeof fetch,
     correlationId?: string,
   ): Promise<FetchedRideQuote> {
     return parseRideQuoteResponse(
       await rideRequest(apiUrl, "/v1/quotes", "POST", declassifyToUberHealthHeader(apiKey), timeoutMs, {
         payload,
         ...(correlationId === undefined ? {} : { correlationId }),
-        ...(fetchImpl === undefined ? {} : { fetchImpl }),
       }),
     )
   }
@@ -156,11 +144,10 @@ module node {
     apiKey: SecretUberHealthApiKey,
     payload: Readonly<Record<string, unknown>>,
     timeoutMs: number,
-    fetchImpl?: typeof fetch,
     idempotencyKey?: string,
     correlationId?: string,
   ): Promise<string> {
-    return sendTripWithBearer(apiUrl, declassifyToUberHealthHeader(apiKey), payload, timeoutMs, fetchImpl, idempotencyKey, correlationId)
+    return sendTripWithBearer(apiUrl, declassifyToUberHealthHeader(apiKey), payload, timeoutMs, idempotencyKey, correlationId)
   }
 
   /** @throws {never} */
@@ -169,11 +156,10 @@ module node {
     apiKey: SecretUberHealthApiKey,
     tripRef: string,
     timeoutMs: number,
-    fetchImpl?: typeof fetch,
     idempotencyKey?: string,
     correlationId?: string,
   ): Promise<unknown> {
-    return cancelTripWithBearer(apiUrl, declassifyToUberHealthHeader(apiKey), tripRef, timeoutMs, fetchImpl, idempotencyKey, correlationId)
+    return cancelTripWithBearer(apiUrl, declassifyToUberHealthHeader(apiKey), tripRef, timeoutMs, idempotencyKey, correlationId)
   }
 
   /** @throws {never} */
@@ -182,10 +168,9 @@ module node {
     apiKey: SecretUberHealthApiKey,
     tripRef: string,
     timeoutMs: number,
-    fetchImpl?: typeof fetch,
     correlationId?: string,
   ): Promise<FetchedRideStatus | undefined> {
-    return lookupTripWithBearer(apiUrl, declassifyToUberHealthHeader(apiKey), tripRef, timeoutMs, fetchImpl, correlationId)
+    return lookupTripWithBearer(apiUrl, declassifyToUberHealthHeader(apiKey), tripRef, timeoutMs, correlationId)
   }
 
   /** @throws {never} */
@@ -194,10 +179,9 @@ module node {
     apiKey: SecretUberHealthApiKey,
     idempotencyKey: string,
     timeoutMs: number,
-    fetchImpl?: typeof fetch,
     correlationId?: string,
   ): Promise<readonly FetchedRideStatus[]> {
-    return lookupTripsByKeyWithBearer(apiUrl, declassifyToUberHealthHeader(apiKey), idempotencyKey, timeoutMs, fetchImpl, correlationId)
+    return lookupTripsByKeyWithBearer(apiUrl, declassifyToUberHealthHeader(apiKey), idempotencyKey, timeoutMs, correlationId)
   }
 
   /** @throws {never} */
@@ -206,11 +190,10 @@ module node {
     apiKey: SecretLyftHealthcareApiKey,
     payload: Readonly<Record<string, unknown>>,
     timeoutMs: number,
-    fetchImpl?: typeof fetch,
     idempotencyKey?: string,
     correlationId?: string,
   ): Promise<string> {
-    return sendTripWithBearer(apiUrl, declassifyToLyftHealthcareHeader(apiKey), payload, timeoutMs, fetchImpl, idempotencyKey, correlationId)
+    return sendTripWithBearer(apiUrl, declassifyToLyftHealthcareHeader(apiKey), payload, timeoutMs, idempotencyKey, correlationId)
   }
 
   /** @throws {never} */
@@ -219,11 +202,10 @@ module node {
     apiKey: SecretLyftHealthcareApiKey,
     tripRef: string,
     timeoutMs: number,
-    fetchImpl?: typeof fetch,
     idempotencyKey?: string,
     correlationId?: string,
   ): Promise<unknown> {
-    return cancelTripWithBearer(apiUrl, declassifyToLyftHealthcareHeader(apiKey), tripRef, timeoutMs, fetchImpl, idempotencyKey, correlationId)
+    return cancelTripWithBearer(apiUrl, declassifyToLyftHealthcareHeader(apiKey), tripRef, timeoutMs, idempotencyKey, correlationId)
   }
 
   /** @throws {never} */
@@ -232,10 +214,9 @@ module node {
     apiKey: SecretLyftHealthcareApiKey,
     tripRef: string,
     timeoutMs: number,
-    fetchImpl?: typeof fetch,
     correlationId?: string,
   ): Promise<FetchedRideStatus | undefined> {
-    return lookupTripWithBearer(apiUrl, declassifyToLyftHealthcareHeader(apiKey), tripRef, timeoutMs, fetchImpl, correlationId)
+    return lookupTripWithBearer(apiUrl, declassifyToLyftHealthcareHeader(apiKey), tripRef, timeoutMs, correlationId)
   }
 
   /** @throws {never} */
@@ -244,10 +225,9 @@ module node {
     apiKey: SecretLyftHealthcareApiKey,
     idempotencyKey: string,
     timeoutMs: number,
-    fetchImpl?: typeof fetch,
     correlationId?: string,
   ): Promise<readonly FetchedRideStatus[]> {
-    return lookupTripsByKeyWithBearer(apiUrl, declassifyToLyftHealthcareHeader(apiKey), idempotencyKey, timeoutMs, fetchImpl, correlationId)
+    return lookupTripsByKeyWithBearer(apiUrl, declassifyToLyftHealthcareHeader(apiKey), idempotencyKey, timeoutMs, correlationId)
   }
 }
 

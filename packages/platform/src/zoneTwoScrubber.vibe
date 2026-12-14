@@ -1,5 +1,5 @@
 // spec/platform/zoneTwoBoundary.md, "Story: Scrub all outbound Zone-2 requests with a fail-closed per-vendor allowlist"; spec/platform/zoneTwoBoundary.md, "Only allowlisted non-PHI fields with clean scrubber checks cross into Zone 2"; spec/platform/zoneTwoBoundary.md, "Story: Keep Stripe metadata strictly opaque and fail closed on unlisted fields"
-import type { Sender } from "../gen/_machine.ts"
+import type { Receipt, Sender } from "../gen/_machine.ts"
 import {
   type BoundaryActor,
   type BoundaryState,
@@ -7,6 +7,7 @@ import {
   type FieldKind,
   type Event,
   Machine,
+  type NotAnEvent,
   Rejected as ZoneTwoRejected,
   Schemas,
   type ScrubDecision,
@@ -16,12 +17,22 @@ import {
   type ZoneTwoVendor,
   canBlockZoneTwo,
   canDispatchZoneTwo,
+  decodeEvent,
   declassifyPhiDetected,
   initial as zoneTwoInitial,
   instances as zoneTwoInstances,
   machine,
 } from "../gen/platform__zoneTwoBoundary.effect.vibe"
+import { sentBy } from "./actors.auth.vibe"
 import { recordZoneTwoReceipt } from "./receipts.vibe"
+
+type ZoneTwoReceipt = Receipt<"platform__zoneTwoBoundary", "zone2-dispatch" | "zone2-block", Event["type"]>
+
+export type ZoneTwoStepWithReceipts = {
+  readonly state: BoundaryState
+  readonly out: readonly ZoneTwoEffect[]
+  readonly receipts: readonly ZoneTwoReceipt[]
+}
 import {
   type ZoneTwoProjectedPayload,
   type ZoneTwoRefusalReason,
@@ -103,6 +114,7 @@ export service ZoneTwoScrubberService {
   scrubAndDispatch(req: ZoneTwoDispatchRequest): BoundaryStep!ZoneTwoRejected
   scrubAndProject(req: ZoneTwoProjectedDispatchRequest): ZoneTwoProjectedDispatchResult!ZoneTwoRejected
   projectPayload(vendor: ZoneTwoVendor, rawPayload: unknown): ZoneTwoProjectedPayload!!
+  receiveWithReceipts(raw: unknown, by: Sender<BoundaryActor>): ZoneTwoStepWithReceipts!(ZoneTwoRejected | NotAnEvent)
 }
 
 export const zoneTwoScrubberFromMachine = Layer.effect(ZoneTwoScrubberService, effect {
@@ -193,8 +205,31 @@ export const zoneTwoScrubberFromMachine = Layer.effect(ZoneTwoScrubberService, e
     effect projectPayload(vendor: ZoneTwoVendor, rawPayload: unknown) {
       return projectForZoneTwo(vendor, rawPayload)
     },
+    effect receiveWithReceipts(raw: unknown, by: Sender<BoundaryActor>) {
+      return try serial.withPermits(1)(effect {
+        const event = try decodeEvent(raw)
+        const proven = boundary.receive(event, by) catch effect (err) => {
+          if (err instanceof ZoneTwoRejected) throw scrubRejected(err)
+          throw err
+        }
+        const receipts: readonly ZoneTwoReceipt[] = event.type === "dispatchZoneTwo"
+          ? [try recordZoneTwoReceipt("zone2-dispatch", proven)]
+          : event.type === "blockZoneTwo"
+            ? [try recordZoneTwoReceipt("zone2-block", proven)]
+            : []
+        return { state: proven.state, out: proven.out, receipts }
+      })
+    },
   }
 })
 
 export const zoneTwoScrubberLive = (start: BoundaryState = zoneTwoInitial) =>
   Layer.provide(zoneTwoScrubberFromMachine, machine(start))
+
+export effect function readZoneTwoService() {
+  return try (try ZoneTwoScrubberService).state()
+}
+
+export effect function receiveZoneTwoService(raw: unknown, actor: BoundaryActor) {
+  return try (try ZoneTwoScrubberService).receiveWithReceipts(raw, sentBy(actor))
+}

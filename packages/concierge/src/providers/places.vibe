@@ -28,7 +28,7 @@ export service PlaceSearchProvider {
   getPlaceDetails?(placeId: string): PlaceDetails!ProviderBoundaryError
 }
 
-export function makePlaceSearchProviderHttp(env: ConciergeProvidersHttpEnv, timeoutMs: number, fetchImpl?: typeof fetch) {
+export function makePlaceSearchProviderHttp(env: ConciergeProvidersHttpEnv, timeoutMs: number) {
   effect function requirePlacesConfig(operation: string) {
     return try requireSealedEndpointConfig(
       "PlaceSearchProvider",
@@ -45,14 +45,14 @@ export function makePlaceSearchProviderHttp(env: ConciergeProvidersHttpEnv, time
       const clean = try requireZeroPhiField("PlaceSearchProvider", "searchCategory", "query", query)
       const config = try requirePlacesConfig("searchCategory")
       return try runProviderHttp("PlaceSearchProvider", "searchCategory", () =>
-        searchGooglePlaces(config.apiUrl, config.apiKey, clean, timeoutMs, fetchImpl),
+        searchGooglePlaces(config.apiUrl, config.apiKey, clean, timeoutMs),
       )
     },
     effect getPlaceDetails(placeId: string) {
       const safeId = try requireSafePathSegmentId("PlaceSearchProvider", "getPlaceDetails", "placeId", placeId)
       const config = try requirePlacesConfig("getPlaceDetails")
       return try runProviderHttp("PlaceSearchProvider", "getPlaceDetails", () =>
-        fetchGooglePlaceDetails(config.apiUrl, config.apiKey, safeId, timeoutMs, fetchImpl),
+        fetchGooglePlaceDetails(config.apiUrl, config.apiKey, safeId, timeoutMs),
       )
     },
   })

@@ -9,6 +9,7 @@ import { makePlaceSearchProviderHttp } from "./providers/places.vibe"
 import type { ConciergeProvidersHttpEnv } from "./providers/env.ts"
 
 export {
+  GOOGLE_PLACES_FIELD_MASK,
   RXCUI_VALIDATION_ERROR,
   isAllowedProviderUrl,
   isSafePathSegmentId,
@@ -38,7 +39,6 @@ export { type PlaceCandidate, type PlaceDetails, PlaceSearchProvider } from "./p
 
 export const makeConciergeProvidersHttpLayer = (
   env: ConciergeProvidersHttpEnv = {},
-  fetchImpl?: typeof fetch,
 ) => {
   const timeoutMs = parseHttpTimeoutMs(env.CONCIERGE_HTTP_TIMEOUT_MS)
   const drugOptions: RxNormOpenFdaOptions = {
@@ -46,14 +46,13 @@ export const makeConciergeProvidersHttpLayer = (
     ...(env.OPENFDA_BASE_URL === undefined ? {} : { openFdaBaseUrl: env.OPENFDA_BASE_URL }),
     ...(env.OPENFDA_API_KEY === undefined ? {} : { openFdaApiKey: env.OPENFDA_API_KEY }),
     timeoutMs,
-    ...(fetchImpl === undefined ? {} : { fetchImpl }),
   }
   return Layer.mergeAll(
-    makeOutboundVoiceProviderHttp(env, timeoutMs, fetchImpl),
+    makeOutboundVoiceProviderHttp(env, timeoutMs),
     makeRxNormOpenFdaDrugLookupProvider(drugOptions),
-    makeRideDispatchProviderHttp(env, timeoutMs, fetchImpl),
-    makeGroceryMerchantProviderHttp(env, timeoutMs, fetchImpl),
-    makeBillPayProviderHttp(env, timeoutMs, fetchImpl),
-    makePlaceSearchProviderHttp(env, timeoutMs, fetchImpl),
+    makeRideDispatchProviderHttp(env, timeoutMs),
+    makeGroceryMerchantProviderHttp(env, timeoutMs),
+    makeBillPayProviderHttp(env, timeoutMs),
+    makePlaceSearchProviderHttp(env, timeoutMs),
   )
 }

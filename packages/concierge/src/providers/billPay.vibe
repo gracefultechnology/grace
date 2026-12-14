@@ -72,7 +72,7 @@ export service BillPayProvider {
   syncPlaidTransactions?(itemRef: string, cursor?: string, correlationId?: string): FetchedPlaidTransactionsSync!ProviderBoundaryError
 }
 
-export function makeBillPayProviderHttp(env: ConciergeProvidersHttpEnv, timeoutMs: number, fetchImpl?: typeof fetch) {
+export function makeBillPayProviderHttp(env: ConciergeProvidersHttpEnv, timeoutMs: number) {
   effect function requireCheckbookConfig(operation: string, message: string) {
     return try requireSealedEndpointConfig(
       "BillPayProvider",
@@ -94,7 +94,6 @@ export function makeBillPayProviderHttp(env: ConciergeProvidersHttpEnv, timeoutM
       "Plaid HTTPS API URL and API key are required",
     )
   }
-
   return Layer.succeed(BillPayProvider, {
     effect dispatchPortalPayment(req: PortalPaymentRequest) {
       const payeeRef = try requireNonBlankField("BillPayProvider", "dispatchPortalPayment", "payeeRef", req.payeeRef)
@@ -119,7 +118,6 @@ export function makeBillPayProviderHttp(env: ConciergeProvidersHttpEnv, timeoutM
           { payeeRef, amountCents: req.amountCents, fundingTokenRef },
           idempotencyKey,
           timeoutMs,
-          fetchImpl,
           req.correlationId,
         ),
       )
@@ -147,7 +145,6 @@ export function makeBillPayProviderHttp(env: ConciergeProvidersHttpEnv, timeoutM
           { recipient: payeeRef, amountCents: req.amountCents, deliveryMode: req.checkMode },
           idempotencyKey,
           timeoutMs,
-          fetchImpl,
           req.correlationId,
         ),
       )
@@ -157,7 +154,7 @@ export function makeBillPayProviderHttp(env: ConciergeProvidersHttpEnv, timeoutM
       const hh = try requireZeroPhiField("BillPayProvider", "fetchRollingAverageCents", "householdOpaqueId", householdOpaqueId)
       const config = try requirePlaidConfig("fetchRollingAverageCents")
       return try runProviderHttp("BillPayProvider", "fetchRollingAverageCents", () =>
-        queryPlaidRollingAverage(config.apiUrl, config.apiKey, hh, timeoutMs, fetchImpl),
+        queryPlaidRollingAverage(config.apiUrl, config.apiKey, hh, timeoutMs),
       )
     },
     effect lookupPayment(req: BillPaymentLookupRequest) {
@@ -175,11 +172,11 @@ export function makeBillPayProviderHttp(env: ConciergeProvidersHttpEnv, timeoutM
       if (ref !== "") {
         const safeRef = try requireSafePathSegmentId("BillPayProvider", "lookupPayment", "paymentRef", ref)
         return try runProviderHttp("BillPayProvider", "lookupPayment", () =>
-          lookupCheckbookPayment(config.apiUrl, config.apiKey, safeRef, timeoutMs, fetchImpl, req.correlationId),
+          lookupCheckbookPayment(config.apiUrl, config.apiKey, safeRef, timeoutMs, req.correlationId),
         )
       }
       const matches = try runProviderHttp("BillPayProvider", "lookupPayment", () =>
-        lookupCheckbookPaymentsByKey(config.apiUrl, config.apiKey, key, timeoutMs, fetchImpl, req.correlationId),
+        lookupCheckbookPaymentsByKey(config.apiUrl, config.apiKey, key, timeoutMs, req.correlationId),
       )
       return matches[0]
     },
@@ -187,28 +184,28 @@ export function makeBillPayProviderHttp(env: ConciergeProvidersHttpEnv, timeoutM
       const safeRef = try requireSafePathSegmentId("BillPayProvider", "voidPayment", "paymentRef", paymentRef)
       const config = try requireCheckbookConfig("voidPayment", "Checkbook.io HTTPS API URL and API key are required")
       try runProviderHttp("BillPayProvider", "voidPayment", () =>
-        voidCheckbookPayment(config.apiUrl, config.apiKey, safeRef, timeoutMs, fetchImpl, correlationId),
+        voidCheckbookPayment(config.apiUrl, config.apiKey, safeRef, timeoutMs, correlationId),
       )
     },
     effect createPlaidLinkToken(householdRef: string, correlationId?: string) {
       const hh = try requireZeroPhiField("BillPayProvider", "createPlaidLinkToken", "householdRef", householdRef)
       const config = try requirePlaidConfig("createPlaidLinkToken")
       return try runProviderHttp("BillPayProvider", "createPlaidLinkToken", () =>
-        createPlaidLinkTokenRequest(config.apiUrl, config.apiKey, hh, timeoutMs, fetchImpl, correlationId),
+        createPlaidLinkTokenRequest(config.apiUrl, config.apiKey, hh, timeoutMs, correlationId),
       )
     },
     effect exchangePlaidPublicToken(publicToken: string, correlationId?: string) {
       const cleanToken = try requireNonBlankField("BillPayProvider", "exchangePlaidPublicToken", "publicToken", publicToken)
       const config = try requirePlaidConfig("exchangePlaidPublicToken")
       return try runProviderHttp("BillPayProvider", "exchangePlaidPublicToken", () =>
-        exchangePlaidPublicTokenRequest(config.apiUrl, config.apiKey, cleanToken, timeoutMs, fetchImpl, correlationId),
+        exchangePlaidPublicTokenRequest(config.apiUrl, config.apiKey, cleanToken, timeoutMs, correlationId),
       )
     },
     effect syncPlaidTransactions(itemRef: string, cursor?: string, correlationId?: string) {
       const cleanItem = try requireNonBlankField("BillPayProvider", "syncPlaidTransactions", "itemRef", itemRef)
       const config = try requirePlaidConfig("syncPlaidTransactions")
       return try runProviderHttp("BillPayProvider", "syncPlaidTransactions", () =>
-        syncPlaidTransactionsRequest(config.apiUrl, config.apiKey, cleanItem, cursor, timeoutMs, fetchImpl, correlationId),
+        syncPlaidTransactionsRequest(config.apiUrl, config.apiKey, cleanItem, cursor, timeoutMs, correlationId),
       )
     },
   })

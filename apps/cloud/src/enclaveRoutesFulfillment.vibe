@@ -676,7 +676,7 @@ effect function pollProviderForOperation(
   env: EnclaveEnv,
   deps: EnclaveDependencies,
 ): PollResult!ProviderBoundaryError {
-  const providersLayer = deps.conciergeProviders ?? makeConciergeProvidersHttpLayer(env, deps.externalFetch)
+  const providersLayer = deps.conciergeProviders ?? makeConciergeProvidersHttpLayer(env)
   return try (effect {
     provide providersLayer {
       if (op.provider === "UberHealth" || op.provider === "LyftConcierge") {

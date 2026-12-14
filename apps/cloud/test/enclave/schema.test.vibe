@@ -10,7 +10,7 @@ import { enclaveCallerDigest, withEnclaveSessionBearer } from "../../src/enclave
 import { verifyEnclaveSystemSecret } from "../../src/enclave/systemAuth.egress.vibe"
 import { postTelnyxBaaJson } from "../../src/enclave/telnyx.egress.vibe"
 import { sha256HexUtf8 } from "../../src/enclaveCrypto.ts"
-import { jsonResponse, sessionToken } from "../../src/enclaveRequest.ts"
+import { sessionToken } from "../../src/enclaveRequest.ts"
 import { NoEnclaveRoute, admitEnclaveRoute, enclaveMutationRoutes, handleEnclaveRequest, handleEnclaveRequestWithGateway } from "../../src/enclaveRoutes.vibe"
 import { applyGraceMigrations, graceMigrationsDirectory, revokeGraceAppCloudReads, setGraceAppCredential } from "../../src/graceMigrations.vibe"
 import { NotThisSender } from "../../src/kinds/endpoint.vibe"
@@ -19,29 +19,20 @@ import { createStoreEnclaveDbClient } from "../../src/server.vibe"
 module node {
   import http from "node:http"
 
-  /** @throws {never} */
-  export async function startEgressEchoServer() {
-    const seenAuth: string[] = []
-    const seenBodies: unknown[] = []
-    const server = http.createServer(async (req, res) => {
-      const parts: Buffer[] = []
-      for await (const part of req) {
-        parts.push(Buffer.isBuffer(part) ? part : Buffer.from(String(part)))
-      }
-      seenAuth.push(req.headers.authorization ?? "")
-      const raw = Buffer.concat(parts).toString("utf8")
-      if (raw.length > 0) {
-        try { seenBodies.push(JSON.parse(raw) as unknown) } catch { seenBodies.push(raw) }
-      }
-      res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: { call_control_id: "cc-1" } }))
-    })
+  async function readReqText(req: http.IncomingMessage): Promise<string> {
+    const parts: Buffer[] = []
+    for await (const part of req) {
+      parts.push(Buffer.isBuffer(part) ? part : Buffer.from(String(part)))
+    }
+    return Buffer.concat(parts).toString("utf8")
+  }
+
+  async function listenLoopback(server: http.Server): Promise<{ readonly url: string; readonly close: () => void }> {
     await new Promise<void>((resolve) => { server.listen(0, "127.0.0.1", resolve) })
     const addr = server.address()
     const port = typeof addr === "object" && addr !== null ? addr.port : 0
     return {
       url: `http://127.0.0.1:${String(port)}`,
-      seenAuth,
-      seenBodies,
       close: () => {
         server.close()
         server.closeAllConnections()
@@ -50,12 +41,55 @@ module node {
   }
 
   /** @throws {never} */
-  export function xmlResponse(status: number, body: string): Response {
-    return new Response(body, { status, headers: { "content-type": "application/xml" } })
+  export async function startEgressEchoServer() {
+    const seenAuth: string[] = []
+    const seenBodies: unknown[] = []
+    const server = http.createServer(async (req, res) => {
+      seenAuth.push(req.headers.authorization ?? "")
+      const raw = await readReqText(req)
+      if (raw.length > 0) {
+        try { seenBodies.push(JSON.parse(raw) as unknown) } catch { seenBodies.push(raw) }
+      }
+      res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ data: { call_control_id: "cc-1" } }))
+    })
+    const bound = await listenLoopback(server)
+    return { ...bound, seenAuth, seenBodies }
+  }
+
+  /** @throws {never} */
+  export async function startLoopbackAwsShredServer() {
+    const seenRequests: Array<{ readonly method: string; readonly url: string; readonly auth: string; readonly amzDate: string; readonly body: string }> = []
+    const server = http.createServer(async (req, res) => {
+      const method = req.method ?? "GET"
+      const url = req.url ?? "/"
+      const body = await readReqText(req)
+      seenRequests.push({
+        method,
+        url,
+        auth: req.headers.authorization ?? "",
+        amzDate: String(req.headers["x-amz-date"] ?? ""),
+        body,
+      })
+      if (method === "GET" && url.includes("list-type=2")) {
+        res.writeHead(200, { "content-type": "application/xml" }).end(
+          `<?xml version="1.0" encoding="UTF-8"?><ListBucketResult><IsTruncated>false</IsTruncated><Contents><Key>households/hh_egress/doc-1.bin</Key></Contents></ListBucketResult>`,
+        )
+        return
+      }
+      if (method === "POST" && url.includes("?delete")) {
+        res.writeHead(200, { "content-type": "application/xml" }).end(
+          `<?xml version="1.0" encoding="UTF-8"?><DeleteResult><Deleted><Key>households/hh_egress/doc-1.bin</Key></Deleted></DeleteResult>`,
+        )
+        return
+      }
+      res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ KeyState: "PendingDeletion" }))
+    })
+    const bound = await listenLoopback(server)
+    return { ...bound, seenRequests }
   }
 }
 
-import { startEgressEchoServer, xmlResponse } from node
+import { startEgressEchoServer, startLoopbackAwsShredServer } from node
 
 const household = "hh_schema"
 const member = { account: "acc_schema_primary", householdId: household }
@@ -349,55 +383,28 @@ describe('Keep Zone-1 enclave session, carrier, KMS, and S3 credentials secret b
     assert.isTrue(verifyEnclaveSystemSecret(systemConfigured, systemMatch))
     assert.isFalse(verifyEnclaveSystemSecret(systemConfigured, systemWrong))
 
-    const seenRequests: Array<{ readonly method: string; readonly url: string; readonly auth: string; readonly amzDate: string; readonly body: string }> = []
-    const stubFetch: typeof fetch = async (input, init) => {
-      const headers = Headers.fromInput(init?.headers)
-      const url = input instanceof URL ? input.toString() : typeof input === "string" ? input : input.url
-      const method = init?.method ?? "GET"
-      const body = typeof init?.body === "string" ? init.body : ""
-      seenRequests.push({
-        method,
-        url,
-        auth: headers.authorization ?? "",
-        amzDate: headers["x-amz-date"] ?? "",
-        body,
-      })
-      if (method === "GET" && url.includes("list-type=2")) {
-        return xmlResponse(
-          200,
-          `<?xml version="1.0" encoding="UTF-8"?><ListBucketResult><IsTruncated>false</IsTruncated><Contents><Key>households/hh_egress/doc-1.bin</Key></Contents></ListBucketResult>`,
-        )
-      }
-      if (method === "POST" && url.includes("?delete")) {
-        return xmlResponse(
-          200,
-          `<?xml version="1.0" encoding="UTF-8"?><DeleteResult><Deleted><Key>households/hh_egress/doc-1.bin</Key></Deleted></DeleteResult>`,
-        )
-      }
-      return jsonResponse(200, { KeyState: "PendingDeletion" })
-    }
-    const port = createHttpCryptoShredPort(
-      {
+    const awsServer = try promise(() => startLoopbackAwsShredServer())
+    try ensuring(effect {
+      const port = createHttpCryptoShredPort({
         WEB_ORIGIN: "https://app.example.test",
         PUBLIC_API_ORIGIN: "https://api.example.test",
-        KMS_ENDPOINT_URL: "http://127.0.0.1:4101",
-        S3_ENDPOINT_URL: "http://127.0.0.1:4102",
+        KMS_ENDPOINT_URL: awsServer.url,
+        S3_ENDPOINT_URL: awsServer.url,
         KMS_API_KEY: "AKIAKMSFIXTURE:kms-secret-fixture",
         S3_API_KEY: "AKIAS3FIXTURE:s3-secret-fixture",
-      },
-      stubFetch,
-    )
-    assert.isDefined(port)
-    const receipt = try promise(() => port.shredHousehold({ householdId: "hh_egress", kmsKeyArn: "arn:aws:kms:us-east-1:000000000000:key/hdek-hh_egress" }))
-    assert.deepStrictEqual(receipt, { kmsScheduledDeletion: true, s3ObjectsPurged: true })
-    assert.strictEqual(seenRequests.length, 3)
-    assert.isTrue(seenRequests.every((r) => r.auth.startsWith("AWS4-HMAC-SHA256 ") && r.amzDate.length === 16))
-    assert.isTrue((seenRequests[0]?.auth ?? "").includes("/kms/aws4_request"))
-    assert.isFalse((seenRequests[0]?.body ?? "").includes("householdId"))
-    assert.isTrue((seenRequests[1]?.url ?? "").includes("list-type=2"))
-    assert.isTrue((seenRequests[1]?.auth ?? "").includes("/s3/aws4_request"))
-    assert.isTrue((seenRequests[2]?.url ?? "").includes("?delete"))
-    assert.isTrue((seenRequests[2]?.body ?? "").includes("<Key>households/hh_egress/doc-1.bin</Key>"))
+      })
+      assert.isDefined(port)
+      const receipt = try promise(() => port.shredHousehold({ householdId: "hh_egress", kmsKeyArn: "arn:aws:kms:us-east-1:000000000000:key/hdek-hh_egress" }))
+      assert.deepStrictEqual(receipt, { kmsScheduledDeletion: true, s3ObjectsPurged: true })
+      assert.strictEqual(awsServer.seenRequests.length, 3)
+      assert.isTrue(awsServer.seenRequests.every((r) => r.auth.startsWith("AWS4-HMAC-SHA256 ") && r.amzDate.length === 16))
+      assert.isTrue((awsServer.seenRequests[0]?.auth ?? "").includes("/kms/aws4_request"))
+      assert.isFalse((awsServer.seenRequests[0]?.body ?? "").includes("householdId"))
+      assert.isTrue((awsServer.seenRequests[1]?.url ?? "").includes("list-type=2"))
+      assert.isTrue((awsServer.seenRequests[1]?.auth ?? "").includes("/s3/aws4_request"))
+      assert.isTrue((awsServer.seenRequests[2]?.url ?? "").includes("?delete"))
+      assert.isTrue((awsServer.seenRequests[2]?.body ?? "").includes("<Key>households/hh_egress/doc-1.bin</Key>"))
+    }, Effect.sync(() => awsServer.close()))
 
     const echo = try promise(() => startEgressEchoServer())
     try ensuring(effect {

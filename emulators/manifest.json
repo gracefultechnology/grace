@@ -85,8 +85,8 @@
         "emulators/shared.ts"
       ],
       "status": "verified",
-      "contractHash": "158d1685afe4d4fb664347ef338bdc3c62d98b3c8578381554c14774cf0bb51d",
-      "verifiedAt": "2026-12-14T00:33:52.143Z",
+      "contractHash": "5fe38decd9a8cbdb47267271d18cedb77e850ba8b9e384b594819aacd9032741",
+      "verifiedAt": "2026-12-14T00:35:00.000Z",
       "verifiedEndpoints": [
         "GET /v1/models",
         "POST /v1/chat/completions"

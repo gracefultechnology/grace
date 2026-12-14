@@ -13,6 +13,7 @@ import {
   type CompanionOptions,
   type CompanionRuntime,
 } from "../src/companion.vibe";
+import { mintEnclaveAck } from "../src/enclaveAck.ts";
 import {
   EnclaveClient,
   type EnclaveAuditChainRecord,
@@ -22,6 +23,8 @@ import {
 import type { WebsiteBillReview } from "../src/companionTypes.ts";
 import { primeCompanion } from "../src/useCompanion.ts";
 
+export type TestCallingSnapshot = Omit<EnclaveCallingSnapshot, "enclaveAck">;
+
 export interface TestEnclaveOverrides {
   readonly websiteBill?: WebsiteBillReview;
   readonly onWebsiteBill?: (requestId: string, approve: boolean) => WebsiteBillReview;
@@ -29,8 +32,8 @@ export interface TestEnclaveOverrides {
   readonly seniorName?: string;
   readonly b2bProduct?: string;
   readonly b2bItems?: readonly { readonly id: string; readonly question: string; readonly answer: string }[];
-  readonly fetchCalling?: () => EnclaveCallingSnapshot;
-  readonly onSyncCalling?: (payload: EnclaveCallingActionPayload) => EnclaveCallingSnapshot | void;
+  readonly fetchCalling?: () => TestCallingSnapshot;
+  readonly onSyncCalling?: (payload: EnclaveCallingActionPayload) => TestCallingSnapshot | void;
 }
 
 export function makeCompanionTestEnclave(overrides: TestEnclaveOverrides = {}) {
@@ -47,12 +50,17 @@ export function makeCompanionTestEnclave(overrides: TestEnclaveOverrides = {}) {
       Effect.succeed({
         records: auditRecords,
         verified: true,
-        retentionMinDays: 2190,
+        retentionMinDays: 2192,
         headHashHex: auditRecords.at(-1)?.entryHashHex ?? "hash0",
       }),
     changeCarePlan: () => Effect.void,
     fetchCircle: () => Effect.succeed({ householdId: "household-1", carePlan: "Independent", members: [] }),
-    syncCircleAction: (payload) => Effect.succeed({ householdId: "household-1", action: payload.action }),
+    syncCircleAction: (payload) =>
+      Effect.succeed({
+        householdId: "household-1",
+        action: payload.action,
+        enclaveAck: mintEnclaveAck("/api/product/enclave/circle"),
+      }),
     lookupInvite: (code) =>
       Effect.succeed({
         code,
@@ -71,8 +79,14 @@ export function makeCompanionTestEnclave(overrides: TestEnclaveOverrides = {}) {
           alerts: true,
         }),
       }),
-    fetchPairing: () => Effect.succeed({ householdId: "household-1", revision: 1, data: {} }),
-    syncPairing: () => Effect.void,
+    fetchPairing: () =>
+      Effect.succeed({
+        householdId: "household-1",
+        revision: 1,
+        data: {},
+        enclaveAck: mintEnclaveAck("/api/product/enclave/companion/pairing"),
+      }),
+    syncPairing: () => Effect.succeed(mintEnclaveAck("/api/product/enclave/companion/pairing")),
     fetchDigest: () =>
       Effect.succeed({
         householdId: "household-1",
@@ -81,22 +95,42 @@ export function makeCompanionTestEnclave(overrides: TestEnclaveOverrides = {}) {
         online: true,
         batteryPct: 88,
         data: {},
+        enclaveAck: mintEnclaveAck("/api/product/enclave/companion/digest"),
       }),
-    fetchCalendar: () => Effect.succeed({ householdId: "household-1", revision: 1, data: {} }),
-    syncCalendar: () => Effect.void,
+    fetchCalendar: () =>
+      Effect.succeed({
+        householdId: "household-1",
+        revision: 1,
+        data: {},
+        enclaveAck: mintEnclaveAck("/api/product/enclave/companion/calendar"),
+      }),
+    syncCalendar: () => Effect.succeed(mintEnclaveAck("/api/product/enclave/companion/calendar")),
     fetchReminders: () => Effect.succeed({ reminders: [] }),
     syncReminders: () => Effect.succeed(undefined),
     fetchCalling: () =>
-      Effect.sync(() => overrides.fetchCalling?.() ?? { householdId: "household-1", state: undefined }),
+      Effect.sync(() => ({
+        ...(overrides.fetchCalling?.() ?? { householdId: "household-1", state: undefined }),
+        enclaveAck: mintEnclaveAck("/api/product/enclave/calling"),
+      })),
     syncCalling: (payload) =>
       Effect.sync(() => {
         const custom = overrides.onSyncCalling?.(payload);
-        return custom ?? { householdId: "household-1", state: undefined, livekit: defaultLivekit };
+        return {
+          ...(custom ?? { householdId: "household-1", state: undefined, livekit: defaultLivekit }),
+          enclaveAck: mintEnclaveAck("/api/product/enclave/calling"),
+        };
       }),
-    fetchDocuments: () => Effect.succeed([]),
-    syncDocumentSwitches: () => Effect.void,
-    fetchNotifications: () => Effect.succeed({ householdId: "household-1", revision: 0, data: {} }),
-    syncNotifications: () => Effect.void,
+    fetchDocuments: () =>
+      Effect.succeed({ items: [], enclaveAck: mintEnclaveAck("/api/product/enclave/documents") }),
+    syncDocumentSwitches: () => Effect.succeed(mintEnclaveAck("/api/product/enclave/documents")),
+    fetchNotifications: () =>
+      Effect.succeed({
+        householdId: "household-1",
+        revision: 0,
+        data: {},
+        enclaveAck: mintEnclaveAck("/api/product/enclave/companion/notifications"),
+      }),
+    syncNotifications: () => Effect.succeed(mintEnclaveAck("/api/product/enclave/companion/notifications")),
     registerPushToken: () => Effect.void,
     syncMedia: (payload) => Effect.succeed({ id: "data" in payload ? payload.data.id : payload.id, tabletReported: false }),
     syncRide: () => Effect.void,
@@ -123,12 +157,11 @@ export function makeCompanionTestEnclave(overrides: TestEnclaveOverrides = {}) {
         product: overrides.b2bProduct ?? "Grace",
         nonSamd: true,
         zoneMode: "two-zone-hipaa",
-        wormRetentionDays: 2190,
+        wormRetentionDays: 2192,
         items: overrides.b2bItems ?? [],
       }),
     fetchConciergeVoice: () => Effect.succeed({ phase: "Idle" }),
     syncConciergeVoice: () => Effect.succeed({ ok: true }),
-    simulateCarrierInbound: () => Effect.succeed({ ok: true, rejected: true, coldInboundRejected: 1 }),
     fetchHumanDesk: () =>
       Effect.succeed({ householdId: "household-1", state: { fido2Verified: true, vdiVerified: true, jitGranted: true } }),
     syncHumanDesk: () => Effect.succeed({ ok: true }),

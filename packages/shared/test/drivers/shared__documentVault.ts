@@ -1,7 +1,7 @@
 import { effectDriver } from "vibestack/testing";
 import type { Driver, Options } from "../../gen/shared__documentVault.conformance.ts";
 import { createEffectDriverApp } from "../../src/conformanceStep.ts";
-import { documentVaultDriverLayer, readDocumentVaultDriver, receiveDocumentVaultDriver } from "../../src/receipts.vibe";
+import { documentVaultLive, readDocumentVaultService, receiveDocumentVaultService } from "../../src/documentVault.vibe";
 
 export const options: Options = {
   keys: ["household"],
@@ -16,10 +16,10 @@ export const options: Options = {
 };
 
 export const driver: Driver & AsyncDisposable = effectDriver(
-  documentVaultDriverLayer,
+  documentVaultLive(),
   createEffectDriverApp({
     actors: ["DocSenior", "DocPrimaryCaregiver", "DocCaregiverEditor", "DocConciergeAgent", "DocEnclavePipeline"] as const,
-    read: readDocumentVaultDriver,
-    receive: receiveDocumentVaultDriver,
+    read: readDocumentVaultService,
+    receive: receiveDocumentVaultService,
   }),
 );
