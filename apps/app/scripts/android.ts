@@ -71,7 +71,8 @@ const Policy = Schema.Struct({
 });
 const policy = Schema.decodeUnknownSync(Policy)(readJson(path.join(app, "agent/policy.json")));
 const pluginLoad = Object.keys(policy.plugins.load);
-const androidBundlePlugins = pluginLoad.filter((name) => name !== "@elizaos/plugin-local-inference");
+// spec/app/localPii.md, "Story: Enable or disable local PII redaction and load or unload its model"
+const androidBundlePlugins = pluginLoad;
 if (pluginLoad.some((name) => Object.hasOwn(policy.plugins.refuse, name)))
   throw new Error("Grace's device policy cannot load a plugin it refuses");
 if (Object.keys(policy.actions.grace).some((name) => Object.hasOwn(policy.actions.upstream.refuse, name)))
@@ -501,7 +502,7 @@ function writeAgentData(directory: string, agentOrigin: string) {
   writeJson(path.join(directory, "host.json"), {
     ...host,
     cloud: { baseUrl: agentOrigin, smallModel: policy.model, largeModel: policy.model },
-    privacy: { secretSwap: true, piiSwap: true, localPiiRedaction: false },
+    privacy: { secretSwap: true, piiSwap: true, localPiiRedaction: true },
   });
   writeJson(path.join(directory, "policy.json"), {
     schema: 1,
@@ -839,6 +840,8 @@ function writeCheckedManifest(cloudProfile: CloudProfile, directory: string, epi
       throw new Error(`${name} lacks the local wake keyword bridge`);
     if (!classes.includes("Ltechnology/graceful/grace/GraceAccount;")) throw new Error(`${name} lacks the native Grace account`);
     if (!classes.includes("Ltechnology/graceful/grace/GraceUpdaterPlugin;")) throw new Error(`${name} lacks the native Grace updater plugin`);
+    if (!classes.includes("Ltechnology/graceful/grace/GraceScreenCapturePlugin;")) throw new Error(`${name} lacks the native Grace screen capture plugin`);
+    if (!classes.includes("Ltechnology/graceful/grace/GraceAttestation;")) throw new Error(`${name} lacks the native Grace attestation helper`);
     const actions = checkPolicy(execFileSync("unzip", ["-p", file, "assets/agent/agent.mjs"], { encoding: "utf8", maxBuffer: 1024 * 1024 * 1024 }));
     const debuggable = application.debuggable === "0xffffffff";
     if (name.includes("-release") && debuggable) throw new Error(`${name} is debuggable, so any computer on USB could read and drive Grace's page`);

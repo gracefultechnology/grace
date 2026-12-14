@@ -8,6 +8,7 @@ public final class GraceApplication extends Application {
   super.onCreate();
   PasswordVaultAccess.setAdmission(GracePasswordsOwner::admitted);
   PasswordVaultAccess.installDeviceUnlockedCustody(this);
+  GraceDeviceOwner.installAutoLock(this);
   GraceDeviceLeaseJob.schedule(this);
   GraceUpdaterPlugin.configureAndSchedule(this);
  }

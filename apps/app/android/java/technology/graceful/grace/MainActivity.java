@@ -168,6 +168,7 @@ public class MainActivity extends ElizaBridgeActivity {
   registerPlugin(GraceRecordStorePlugin.class);
   registerPlugin(GraceRemindersPlugin.class);
   registerPlugin(GraceUpdaterPlugin.class);
+  registerPlugin(GraceScreenCapturePlugin.class);
   super.onCreate(state);
   GraceUpdaterPlugin.configureAndSchedule(this);
   preferSixtyHertz();
@@ -193,8 +194,13 @@ public class MainActivity extends ElizaBridgeActivity {
   ViewCompat.setOnApplyWindowInsetsListener(getWindow().getDecorView(), (view, insets) -> {
    int edges = WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout();
    Insets bars = insets.getInsets(edges);
-   view.setPadding(bars.left, bars.top, bars.right, bars.bottom);
-   return new WindowInsetsCompat.Builder(insets).setInsets(edges | WindowInsetsCompat.Type.ime(), Insets.NONE).build();
+   Insets ime = insets.getInsets(WindowInsetsCompat.Type.ime());
+   int bottom = Math.max(bars.bottom, ime.bottom);
+   view.setPadding(bars.left, bars.top, bars.right, bottom);
+   return new WindowInsetsCompat.Builder(insets)
+    .setInsets(edges, Insets.NONE)
+    .setInsets(WindowInsetsCompat.Type.ime(), ime)
+    .build();
   });
   getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
    @Override public void handleOnBackPressed() {
@@ -285,6 +291,14 @@ public class MainActivity extends ElizaBridgeActivity {
  @Override public void onResume() {
   super.onResume();
   GraceDeviceOwner.pin(this);
+  GraceDeviceOwner.checkDeadManLock(this);
+  GraceDeviceOwner.recordUserActivity(this);
+ }
+
+ // spec/platform/deviceHardening.md, "Story: Enforce two-tier tablet auto-lock and Keystore-first remote crypto-wipe"
+ @Override public void onUserInteraction() {
+  super.onUserInteraction();
+  GraceDeviceOwner.recordUserActivity(this);
  }
 
  @Override public void onStop() {
