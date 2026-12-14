@@ -191,6 +191,7 @@
         ]
       },
       "billing": {
+        "lifetimeProEmailDomain": "alphacompute.ai",
         "apiUrl": "https://api.stripe.com",
         "secretKeyEnv": "STRIPE_SECRET_KEY",
         "webhookSecretEnv": "STRIPE_WEBHOOK_SECRET",
@@ -322,6 +323,7 @@
         ]
       },
       "billing": {
+        "lifetimeProEmailDomain": "alphacompute.ai",
         "apiUrl": "https://api.stripe.com",
         "secretKeyEnv": "STRIPE_SECRET_KEY",
         "webhookSecretEnv": "STRIPE_WEBHOOK_SECRET",
