@@ -730,6 +730,26 @@ describe("Browser guidance through the eight local website emulators", () => {
       await expect.poll(async () => ((await fetchTwinState(twin)).state.player as { playing: boolean }).playing).toBe(false);
       await s.page.locator('#npb-playpause[aria-label="Play"]').waitFor();
       expect(await s.page.getByTestId("context-item-info-title").innerText()).toBe("Gentle Rain on Pine");
+      const expectPlayerModes = async (shuffle: boolean, repeat: "off" | "context" | "track") => {
+        await expect.poll(async () => (await fetchTwinState(twin)).state.player).toMatchObject({
+          trackId: "tr-4", playing: false, shuffle, repeat,
+        });
+        const shuffleSwitch = s.page.getByRole("switch", { name: shuffle ? "Disable shuffle" : "Enable shuffle", exact: true });
+        const repeatBox = s.page.getByRole("checkbox", { name: repeat === "off" ? "Enable repeat" : "Disable repeat", exact: true });
+        await expect.poll(() => shuffleSwitch.getAttribute("aria-checked")).toBe(String(shuffle));
+        await expect.poll(() => repeatBox.getAttribute("aria-checked")).toBe({ off: "false", context: "true", track: "mixed" }[repeat]);
+      };
+      await expectPlayerModes(false, "off");
+      for (const [label, shuffle, repeat] of [
+        ["Enable shuffle", true, "off"],
+        ["Enable repeat", true, "context"],
+        ["Disable repeat", true, "track"],
+        ["Disable repeat", true, "off"],
+        ["Disable shuffle", false, "off"],
+      ] as const) {
+        await s.guideNavigationOrEdit((el) => elementLabel(el) === label, `Spotify ${label}`);
+        await expectPlayerModes(shuffle, repeat);
+      }
       expect((await fetchTwinState(twin)).state.likedTrackIds).not.toContain("tr-4");
 
       await s.guideNavigationOrEdit((el) => /^add to liked songs$/iu.test(elementLabel(el)) || /^save to liked songs$/iu.test(elementLabel(el)), "Like track");

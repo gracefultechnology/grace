@@ -217,7 +217,13 @@ export function reminderClock(plans: readonly TabletReminder[], now: number) {
 }
 
 // spec/app/calendarView.md, "Reminder native bridge calls use only GraceReminders and admitted calendar steps"
-export function reminderAlarms(plans: readonly TabletReminder[], now: number) {
+export function appointmentTimes(entries: readonly Calendar[]) {
+  const times = entries.filter((entry) => entry.identity.kind !== "Reminder" &&
+    canShowReminder({ ...entry, clock: entry.remindAt }, "CalendarClock")).map((entry) => entry.remindAt);
+  return [...new Set(times)].sort((a, b) => a - b);
+}
+
+export function reminderAlarms(plans: readonly TabletReminder[], now: number, appointments: readonly number[]) {
   const today = dayOf(now);
   const alarms = new Map<number, { at: number; weekly: boolean }>();
   const add = (at: number, weekly: boolean) => {
@@ -252,5 +258,6 @@ export function reminderAlarms(plans: readonly TabletReminder[], now: number) {
       }
     }
   }
-  return [...alarms.values()].sort((a, b) => a.at - b.at);
+  const fixed = appointments.filter((at) => Number.isSafeInteger(at) && at > now).map((at) => ({ at, weekly: false, fixed: true as const }));
+  return [...alarms.values(), ...fixed].sort((a, b) => a.at - b.at);
 }

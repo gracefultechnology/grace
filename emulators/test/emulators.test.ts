@@ -2685,6 +2685,87 @@ describe("develop-next Phase 2 external service and Grace Cloud Enclave emulator
     expect((await read()).rides).toContainEqual(expect.objectContaining({
       id: ready.homeId, phase: "Requested", vendorRef: home.result.receipt.tripRef, requestedBy: "PersonOnTablet",
     }));
+
+    // spec/concierge/fulfillment.md, "Story: Dispatch an approved provider write exactly once"
+    // spec/concierge/fulfillment.md, "Story: Settle uncertain and confirmed outcomes only from observed provider evidence"
+    const operations = path.replace(/rides$/, "operations");
+    const recover = (data: unknown, headers: Record<string, string> = normal) =>
+      fetch(operations, { method: "POST", headers, body: JSON.stringify(data) });
+    const desk = { ...caregiver, "x-grace-system-secret": emulators.env.ENCLAVE_SYSTEM_SECRET ?? "" };
+    const request = async (id: string, provider: string) => {
+      const origin = provider === "UberHealth" ? emulators.uberHealth.origin : emulators.lyftHealthcare.origin;
+      const control = createEmulatorControlClient(origin);
+      expect((await send({ ...prepare, id, returnMode: "NoReturn" })).status).toBe(200);
+      expect((await send({ ...quote, id, provider, quoteRef: id, returnFareCents: 0 })).status).toBe(200);
+      const tap = { action: "bookRide", id };
+      await control.armFault({ method: "POST", path: "/v1/trips", status: 503, remaining: 1 });
+      const unavailable = await send(tap);
+      expect(unavailable.status).toBe(202);
+      const { operation } = await unavailable.json() as { operation: { operationId: string; idempotencyKey: string } };
+      expect(operation).toMatchObject({ phase: "OpUncertain", attempts: 1, provider });
+      expect(await (await send(tap)).json()).toMatchObject({ deduplicated: true, operation });
+      return { control, origin, tap, poll: { action: "reconcile", operationId: operation.operationId }, key: operation.idempotencyKey };
+    };
+    const { control, tap, poll, key } = await request("retry-trip", "UberHealth");
+    expect((await recover(poll, { ...normal, authorization: `Bearer ${other.token}` })).status).toBe(404);
+    expect((await recover(poll, { ...normal, "x-grace-actor-role": "FamilyMember" })).status).toBe(403);
+    expect((await recover({ ...poll, action: "markStaleUncertain" })).status).toBe(409);
+    const confirm = { ...poll, action: "resolveManual", confirmed: true, evidenceRef: "desk-case" };
+    expect((await recover(confirm, caregiver)).status).toBe(403);
+    expect((await recover(confirm, desk)).status).toBe(409);
+    expect((await recover({ ...confirm, evidenceRef: " " }, desk)).status).toBe(400);
+    await control.armFault({ method: "GET", path: "/v1/trips", status: 503, remaining: 1 });
+    expect((await recover(poll)).status).toBe(502);
+    expect((await send(tap)).status).toBe(202);
+    expect(await (await recover(poll)).json()).toMatchObject({
+      reconciled: true, found: false, readmitted: true, operation: { phase: "OpAdmitted", attempts: 1, idempotencyKey: key },
+    });
+    expect((await read()).rides).toContainEqual(expect.objectContaining({ id: tap.id, phase: "Quoted" }));
+    const retry = await (await send(tap)).json() as { result: { tripRef: string } };
+    expect(retry).toMatchObject({ operation: { phase: "OpAccepted", attempts: 2, idempotencyKey: key, operationId: poll.operationId } });
+    expect((await recover({ ...confirm, providerRef: "unrelated" }, desk)).status).toBe(409);
+    expect(await (await recover(confirm, desk)).json()).toMatchObject({
+      operation: { phase: "OpConfirmed", providerRef: retry.result.tripRef, manuallyResolved: true, evidenceRef: "desk-case" },
+    });
+    expect((await recover({ ...confirm, confirmed: false }, desk)).status).toBe(409);
+    expect(await (await recover(poll)).json()).toMatchObject({
+      reconciled: true, found: true, applied: false, operation: { phase: "OpConfirmed", ignoredEvents: 1, evidenceRef: "desk-case" },
+    });
+    const cancelPath = "/v1/trips/" + retry.result.tripRef + "/cancel";
+    await control.armFault({ method: "POST", path: cancelPath, status: 503, remaining: 1 });
+    const cancelling = await send({ action: "cancelRide", id: tap.id });
+    expect(cancelling.status).toBe(202);
+    const cancellation = await cancelling.json() as { operation: { operationId: string } };
+    const reconcileCancel = { ...poll, operationId: cancellation.operation.operationId };
+    expect(await (await recover(reconcileCancel)).json()).toMatchObject({ reconciled: false, operation: { phase: "OpUncertain" } });
+    expect((await fetch(emulators.uberHealth.origin + cancelPath, { method: "POST", headers: normal, body: "{}" })).status).toBe(200);
+    expect(await (await recover(reconcileCancel)).json()).toMatchObject({ applied: true, operation: { phase: "OpCancelled", providerRef: retry.result.tripRef } });
+    expect((await read()).rides).toContainEqual(expect.objectContaining({ id: tap.id, phase: "Cancelled", cancelledBy: "PersonOnTablet" }));
+    expect((await send({ ...setup, provider: "LyftConcierge" }, caregiver)).status).toBe(200);
+    const lyft = await request("lost-ack", "LyftConcierge");
+    const accepted = await fetch(lyft.origin + "/v1/trips", {
+      method: "POST", headers: { ...normal, "idempotency-key": lyft.key },
+      body: JSON.stringify({ provider: "LyftConcierge", quoteRef: lyft.tap.id, pickupTimeMin: 485 }),
+    });
+    const { tripRef } = await accepted.json() as { tripRef: string };
+    expect(tripRef).toMatch(/^lyft-trip-/);
+    expect(await (await recover(lyft.poll)).json()).toMatchObject({
+      reconciled: true, found: true, applied: true, operation: { phase: "OpAccepted", providerRef: tripRef, attempts: 1 },
+    });
+    expect((await read()).rides).toContainEqual(expect.objectContaining({ id: lyft.tap.id, phase: "DriverAssigned", vendorRef: tripRef }));
+    expect(await (await send(lyft.tap)).json()).toMatchObject({ result: { tripRef }, operation: { attempts: 1 } });
+    for (const [status, phase] of [["in_progress", "OnTrip"], ["completed", "Arrived"]]) {
+      const next = await fetch(lyft.origin + "/__control/advance", { method: "POST", headers: normal, body: JSON.stringify({ tripRef, status }) });
+      expect(next.status).toBe(200);
+      expect(await (await recover(lyft.poll)).json()).toMatchObject({ applied: true, operation: { evidenceRef: `poll:LyftConcierge:${tripRef}:${status}` } });
+      expect((await read()).rides).toContainEqual(expect.objectContaining({ id: lyft.tap.id, phase, vendorRef: tripRef }));
+    }
+    expect(await (await recover(lyft.poll)).json()).toMatchObject({ reconciled: false, reason: "already_terminal" });
+    const failed = await request("failed-at-desk", "UberHealth");
+    expect(await (await recover({ ...confirm, operationId: failed.poll.operationId, confirmed: false }, desk)).json()).toMatchObject({
+      operation: { phase: "OpFailed", manuallyResolved: true, evidenceRef: "desk-case" },
+    });
+    expect((await read()).rides).toContainEqual(expect.objectContaining({ id: failed.tap.id, phase: "NoCarCame" }));
   });
 
   test("Grace Enclave enforces exact Circle, Calling default-off, Documents, Vault, and Companion contracts", async () => {

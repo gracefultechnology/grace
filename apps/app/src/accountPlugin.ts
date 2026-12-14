@@ -68,7 +68,7 @@ export function hasDesktopHost(): boolean {
 }
 
 export interface ReminderPlugin {
-  syncTabletReminders?(input: { account: string; alarms: readonly { at: number; weekly: boolean }[] }): Promise<void>;
+  syncTabletReminders?(input: { account: string; alarms: readonly { at: number; weekly: boolean; fixed?: true }[] }): Promise<void>;
   enableManagedReminders(): Promise<void>;
   managedDue(): Promise<unknown>;
   dismissManagedDue(input: { id: string }): Promise<unknown>;

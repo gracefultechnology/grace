@@ -1,6 +1,6 @@
 import { nativePlatformFor, queryNativeCall } from "./kinds/nativeBridge.vibe"
 import { graceRemindersSyncCall } from "../gen/app__calendarView.effect.vibe"
-import { reminderAlarms } from "./care/reminders.ts"
+import { Instances, tablet } from "./instances.vibe"
 // spec/shared/calling.md, "Story: Help on the screen during a call"; spec/app/setup.md, "Story: Reach my household through my own account"; spec/shared/calling.md, "Story: Stop sharing at once and keep talking"; spec/platform/nonSamdGuardrails.md, "Story: Restrict consumer AI health and wellness outputs to non-diagnostic, non-dosing boundaries"; spec/platform/wellnessAndEnrichment.md, "Story: Offer senior-paced proactive daily check-ins respecting quiet hours, snooze and opt-out"; spec/platform/deviceHardening.md, "Story: Verify platform attestation before issuing mTLS leases and block cleartext traffic"; spec/app/music.md, "Story: Listen to the radio"; spec/app/videos.md, "Story: Watch what my family sent"; spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"; spec/shared/careCircle.md, "Story: Tell Susan something is wrong at home"; spec/shared/careCircle.md, "Story: Choose who can call me, view my screen, and control my screen independently"; spec/shared/calling.md, "Story: See video calling on Home"; spec/concierge/ridePlanning.md, "Story: Book a ride"; spec/concierge/groceryAndErrands.md, "Story: Restock the usual"; spec/concierge/medicationsAndRefills.md, "Story: Refill a medicine with my own tap"; spec/concierge/homeServices.md, "Story: Find and hire help"
 import {
   type Category,
@@ -88,7 +88,7 @@ import {
   resolveCircleMemberId,
 } from "./care/model.vibe"
 import { type ConciergeDispatchContext, tabletConciergeProviders } from "./care/providers.vibe"
-import { type NewReminderInput, type TabletReminder, reminderClock, reminderDate, reminderDay, reminderMinutes } from "./care/reminders.ts"
+import { type NewReminderInput, type TabletReminder, appointmentTimes, reminderAlarms, reminderClock, reminderDate, reminderDay, reminderMinutes } from "./care/reminders.ts"
 import { localPlans, reminderPlans, serializedReminder, sharedReminders } from "./care/reminderPlans.vibe"
 import { dayOf } from "./calendarWindow.vibe"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
@@ -1082,16 +1082,24 @@ effect function watchCareSchedules(
   const planChanges = Stream.changesWith(Stream.map(SubscriptionRef.changes(stateRef), (state) => state.reminders), Object.is)
   // spec/app/calendarView.md, "Reminder native bridge calls use only GraceReminders and admitted calendar steps"
   const syncAlarms = reminderPlugin?.syncTabletReminders
-  if (syncAlarms && !boundary.reminders) try fork.scoped Stream.runForEach(planChanges, effect (plans) => {
-    const now = try Clock.currentTimeMillis
-    const alarms = try sync(() => reminderAlarms(plans, now))
-    const account = enclave.currentAccountId()
-    const native = graceRemindersSyncCall.instance
-    const scheduled = Effect.as(queryNativeCall(native, nativePlatformFor(native), () => tryPromise(() => syncAlarms.call(reminderPlugin, { account, alarms }))), true) catch () => false
-    if (alarms.length && !scheduled && account === enclave.currentAccountId()) {
-      try refresh("Keep Grace open for reminders. Check notification access in Android settings.")
-    }
-  })
+  if (syncAlarms && !boundary.reminders) {
+    const instances = Option.getOrUndefined(try Effect.serviceOption(Instances))
+    const local = instances ? try Effect.orDie(instances.calendar(tablet)) : undefined
+    const appointments: Stream.Stream<readonly number[]> = local
+      ? Stream.changesWith(Stream.map(local.changes, (view) => appointmentTimes(view.entries)),
+        (a, b) => a.length === b.length && a.every((at, i) => at === b[i]))
+      : Stream.make([])
+    try fork.scoped Stream.runForEach(Stream.zipLatest(planChanges, appointments), effect ([plans, times]) => {
+      const now = try Clock.currentTimeMillis
+      const alarms = try sync(() => reminderAlarms(plans, now, times))
+      const account = enclave.currentAccountId()
+      const native = graceRemindersSyncCall.instance
+      const scheduled = Effect.as(queryNativeCall(native, nativePlatformFor(native), () => tryPromise(() => syncAlarms.call(reminderPlugin, { account, alarms }))), true) catch () => false
+      if (alarms.length && !scheduled && account === enclave.currentAccountId()) {
+        try refresh("Keep Grace open for reminders. Check notification access in Android settings.")
+      }
+    })
+  }
   effect function watchDeadlines(plans: readonly TabletReminder[]) {
     while (plans.length > 0 && (try Ref.get(remindersRef)) === plans) {
       const now = try Clock.currentTimeMillis

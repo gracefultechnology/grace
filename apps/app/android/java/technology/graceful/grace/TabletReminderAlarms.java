@@ -92,7 +92,7 @@ final class TabletReminderAlarms {
    var item = times.getJSONObject(i);
    long epoch = item.getLong("at");
    boolean repeat = item.getBoolean("weekly");
-   var local = Instant.ofEpochMilli(epoch).atZone(from).withZoneSameLocal(zone);
+   var local = Instant.ofEpochMilli(epoch).atZone(item.optBoolean("fixed") ? zone : from).withZoneSameLocal(zone);
    long at = local.toInstant().toEpochMilli();
    if (at <= now) {
     if (now - at < 3_600_000) due = true;

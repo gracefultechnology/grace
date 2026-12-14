@@ -11,17 +11,14 @@ import { AccountActions } from "../src/graceAccount.vibe";
 import type { PasswordVault } from "../src/passwords.vibe";
 import type { PasswordBackupPlugin } from "../src/surfacePlugin.ts";
 import { actOnScreen, browserBillingSnapshot, startQaProbes, tabletView } from "./screen.tsx";
+import { googleTabletAccount, signedInTablet } from "./tabletAccount.ts";
+import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe";
+import { Walkthrough } from "../src/walkthrough.vibe";
+import { sentBy } from "../src/actors.auth.vibe";
+import { fakePlugin, visitExampleSite } from "./appBrowserHelpers.tsx";
 import "../src/main.css";
 
 actOnScreen();
-
-const signedInTablet = (accountId: string, leaseVersion: string) => ({
-  status: () => Promise.resolve({ kind: "signedIn" as const, voiceDisclosureScope: "verified-owner", mailLease: { accountId, leaseVersion } }),
-  beginSignIn: () => Promise.reject(new Error("Already signed in on this device")),
-  cleanupLegacySignIn: () => Promise.reject(new Error("Already signed in on this device")),
-  signOut: () => Promise.resolve(),
-  addListener: () => Promise.resolve({ remove: () => Promise.resolve() }),
-});
 
 it.each(["confirmed", "interrupted"] as const)('Redeem and reconnect Google (%s) (spec/app/setup.md, "Google mail and calendar access requires separate consent for the Grace account")', async (response) => {
   const original = location.href;
@@ -628,32 +625,6 @@ it('Keep the old account while upgrading mail access (spec/app/setup.md, "An enr
   expect(new Set(reads)).toEqual(new Set(["status", "gmail/triage", "gmail/read", "calendar/feed"]));
 });
 
-function googleTabletAccount(options: {
-  accountId: string;
-  leaseVersion: string;
-  email: string;
-  connectionId: string;
-  connected: () => boolean;
-  events?: readonly Record<string, unknown>[];
-}) {
-  const result = (body: unknown) => Promise.resolve({ status: 200, body: JSON.stringify(body) });
-  return {
-    ...signedInTablet(options.accountId, options.leaseVersion),
-    readGoogle: (input: { route: string }) => {
-      if (input.route === "status") {
-        const active = options.connected();
-        return result({
-          accountId: options.accountId, provider: "google", side: "owner", mode: "cloud_managed", configured: true, connected: active,
-          identity: active ? { email: options.email } : null, connectionId: active ? options.connectionId : null,
-          grantedCapabilities: active ? ["google.gmail.triage", "google.calendar.read"] : [],
-        });
-      }
-      if (input.route === "gmail/triage") return result({ accountId: options.accountId, messages: [], nextPageToken: null });
-      return result({ accountId: options.accountId, events: options.events ?? [], nextPageToken: null });
-    },
-  };
-}
-
 it("A signed-in tablet asks to add email on Home until Google mail may be read", async () => {
   let connected = false;
   const runtime = ManagedRuntime.make(application(undefined, undefined, {
@@ -672,6 +643,98 @@ it("A signed-in tablet asks to add email on Home until Google mail may be read",
   await expect.element(page.getByRole("button", { name: /^Email All caught up/ })).toBeVisible();
 });
 
+function tabletVault(admitted: () => boolean, lock: () => void): PasswordVault {
+  return {
+    status: () => Promise.resolve({
+      available: admitted(),
+      locked: !admitted(),
+      unlockRemainingMs: null,
+      unlockSeconds: 0,
+      biometric: false,
+      custody: "device-unlocked",
+      autofill: { supported: true, selected: "this-app" },
+      ...(admitted() ? {} : { reason: "not-admitted" as const }),
+    }),
+    unlock: () => Promise.resolve({ unlockRemainingMs: null }),
+    lock: () => { lock(); return Promise.resolve(); },
+    anySaved: () => Promise.resolve(true),
+    list: () => Promise.resolve([{ id: "bank-login", revision: 1, updatedAt: 1, label: "Community Bank", username: "pat@example.test", bindings: [{ kind: "web", facet: "https://example.org", display: "example.org" }] }]),
+    openEditor: () => Promise.resolve({ status: "saved", id: "bank-login", revision: 1 }),
+    remove: () => Promise.resolve(),
+    reveal: () => Promise.resolve({ hidesAfterMs: 30_000 }),
+    copy: () => Promise.resolve({ clearsAfterMs: 45_000 }),
+    openAutofillSettings: () => Promise.resolve({ destination: "autofill-picker" }),
+  };
+}
+
+// spec/app/browserControls.md, "Story: Offer one clear contextual toolbar action for login assist or Home shortcuts"
+it("offers the saved login only on the exact origin and leaves account choice and submission to the person", async () => {
+  const origin = "https://example.org";
+  let url = origin + "/";
+  const requested: string[] = [];
+  const surface = fakePlugin(() => ({
+    documentId: "bank", frameScope: "main", result: {
+      snapshotId: "signin", url, complete: true, readyState: "complete", title: "Bank", text: "Sign in", blockers: [],
+      elements: [{ id: "e-pw", tag: "input", type: "password", label: "Password", sensitive: "password", inViewport: true, disabled: false,
+        targetSelector: "#password", href: null, consequence: "person_only" }],
+    },
+  }), true);
+  const runtime = ManagedRuntime.make(application(surface.plugin, undefined, {
+    native: true,
+    account: signedInTablet("login-owner", "login-lease"),
+    vault: tabletVault(() => true, () => undefined),
+    privateView: {
+      protect: () => Promise.resolve(),
+      matchingLogin: (request) => {
+        requested.push(request.origin);
+        return Promise.resolve({ matches: request.origin === origin });
+      },
+    },
+  }));
+  const view = tabletView(runtime);
+  onTestFinished(() => view.dispose());
+  await view.render();
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  const tap = (name: string) => act(() => userEvent.click(button(name)));
+  await tap("Internet");
+  await visitExampleSite(surface);
+  const loaded = () => surface.report("tab-1", url, 100, { pageError: null, securityBlocked: false });
+  await tap("Reload");
+  await expect.poll(() => surface.calls("reloadSurface").length).toBe(1);
+  await loaded();
+  await expect.poll(() => requested.at(-1)).toBe(origin);
+  await expect.element(button("Add to Home")).toBeVisible();
+  await tap("Ask Grace");
+  await tap("Collapse");
+  const desk = await runtime.runPromise(Workspaces);
+  const guide = await runtime.runPromise(Walkthrough);
+  const observe = async () => {
+    const w = await runtime.runPromise(desk.get());
+    if (!w.device.observationAllowed) await act(() => runtime.runPromise(desk.send({ type: "askAboutPage", pageQuestion: {
+      deviceVersion: w.device.contextVersion, browserRevision: w.browser.revision,
+    } }, sentBy("Person"))));
+    await act(() => runtime.runPromise(guide.observe()));
+  };
+  await observe();
+  const fill = button("Fill example.org login");
+  await expect.element(fill).toHaveAttribute("data-story", 'spec/app/browserControls.md, "Story: Offer one clear contextual toolbar action for login assist or Home shortcuts"');
+  await expect.element(fill).toHaveAttribute("data-quint", "browserToolbarAction");
+  await expect.element(button("Add to Home")).not.toBeInTheDocument();
+  await act(() => userEvent.click(fill));
+  await expect.element(page.getByText(/choose your saved login for example.org/)).toBeVisible();
+  expect(surface.calls("controlPage").length).toBeGreaterThan(0);
+  expect(surface.calls("controlPage").every(({ command }) => typeof command === "object" && command !== null && "subaction" in command && command.subaction === "snapshot")).toBe(true);
+  url = "https://sibling.example.org/login";
+  await surface.started("tab-1", url);
+  await loaded();
+  await expect.poll(() => requested.at(-1)).toBe("https://sibling.example.org");
+  await expect.element(fill).not.toBeInTheDocument();
+  await expect.element(page.getByText(/choose your saved login for example.org/)).not.toBeInTheDocument();
+  await observe();
+  await expect.element(button("Passwords")).toHaveAttribute("data-quint", "browserToolbarAction");
+  await expect.element(button("Add to Home")).not.toBeInTheDocument();
+});
+
 // spec/app/index.md, "Story: Manage my saved passwords privately"; spec/app/index.md, "Payment cards stay in the private Android vault"
 it("Password backup recovery and account-switch custody", async () => {
   const verifyQa = await startQaProbes('spec/app/setup.md, "Story: Back up and recover my saved passwords"');
@@ -680,27 +743,7 @@ it("Password backup recovery and account-switch custody", async () => {
   let backupOpened = 0;
   const cards: string[] = [];
   let onOwnerChanged: (() => void) | undefined;
-  const vault: PasswordVault = {
-    status: () => Promise.resolve({
-      available: ownerAdmitted,
-      locked: !ownerAdmitted,
-      unlockRemainingMs: null,
-      unlockSeconds: 0,
-      biometric: false,
-      custody: "device-unlocked",
-      autofill: { supported: true, selected: "this-app" },
-      ...(ownerAdmitted ? {} : { reason: "not-admitted" as const }),
-    }),
-    unlock: () => Promise.resolve({ unlockRemainingMs: null }),
-    lock: () => { lockCount += 1; return Promise.resolve(); },
-    anySaved: () => Promise.resolve(true),
-    list: () => Promise.resolve([{ id: "bank-login", revision: 1, updatedAt: 1, label: "Community Bank", username: "pat@example.test", bindings: [] }]),
-    openEditor: () => Promise.resolve({ status: "saved", id: "bank-login", revision: 1 }),
-    remove: () => Promise.resolve(),
-    reveal: () => Promise.resolve({ hidesAfterMs: 30_000 }),
-    copy: () => Promise.resolve({ clearsAfterMs: 45_000 }),
-    openAutofillSettings: () => Promise.resolve({ destination: "autofill-picker" }),
-  };
+  const vault = tabletVault(() => ownerAdmitted, () => { lockCount += 1; });
   const backup: PasswordBackupPlugin = {
     addListener: (_event, listener) => {
       onOwnerChanged = listener;

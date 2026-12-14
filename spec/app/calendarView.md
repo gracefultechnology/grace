@@ -1269,11 +1269,17 @@ pure val cancelAppointmentAction: AgentAction = { name: "cancelAppointment", mac
 
 ### Reminder native bridge calls use only GraceReminders and admitted calendar steps
 
-For a general reminder, Android keeps only the owner's alarm times and repeat
-intervals. It restores the schedule after a restart and checks the current
-owner before posting a private notification. Opening Grace shows the same
-due reminder as the foreground clock. A notification never marks a task done.
-Deleting or answering a reminder cancels its pending alert for that day.
+Android keeps one schedule for general reminders and saved appointments on
+this tablet. It receives only the owner's alarm times, whether each repeats
+weekly and whether it stays at a fixed instant when the time zone changes.
+An appointment uses its committed alert instant. A draft cannot replace it.
+Turning off its alert, changing the saved time or deleting it updates that
+schedule without cancelling other reminders. Google handles its own events
+separately. Android restores the schedule after a restart and checks the
+current owner before posting a private notification. Opening Grace shows the
+same due reminder or appointment notice as the foreground clock. A
+notification never marks a task done. Deleting or answering a reminder
+cancels its pending alert for that day.
 
 ```quint
 import nativeBridge as NB from "../kinds/nativeBridge"

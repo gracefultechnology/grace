@@ -355,8 +355,9 @@ function Agenda({ calendar, today, move, open, busy, children }: {
   const tablet = useCalendar(0);
   const actions = useCalendarActions();
   const { family, open: showFamily, dialog } = useFamilyCalendar();
-  const selected = calendar.window.selectedDay;
-  const week = calendar.window.mode === "WeekView";
+  const window = tablet?.state.opened ? tablet.state.window : calendar.window;
+  const selected = window.selectedDay;
+  const week = window.mode === "WeekView";
   const parsed = useMemo(() => {
     const list: ParsedEvent[] = calendar.rows.map((row) => ({
       row,
@@ -388,7 +389,7 @@ function Agenda({ calendar, today, move, open, busy, children }: {
   }, [calendar.rows, tablet, family]);
 
   const { buckets, selectedEvents, upcomingEvents } = useMemo(() => {
-    const days = shownDays(calendar.window.mode, calendar.window.anchorDay);
+    const days = shownDays(window.mode, window.anchorDay);
     const minDay = Math.min(days[0] ?? selected, selected);
     const maxDay = Math.max(days.at(-1) ?? selected, selected);
     const startOfDay = createDayStarts();
@@ -408,9 +409,9 @@ function Agenda({ calendar, today, move, open, busy, children }: {
     const nextEnd = startOfDay(selected + 15);
     const up = week ? parsed.filter((item) => item.startMs >= nextStart && item.startMs < nextEnd).map((item) => item.row) : [];
     return { buckets: byDay, selectedEvents: byDay.get(selected) ?? [], upcomingEvents: up };
-  }, [parsed, calendar.window.mode, calendar.window.anchorDay, selected, week]);
+  }, [parsed, window.mode, window.anchorDay, selected, week]);
 
-  const grid = calendarGrid(calendar.window, today, (from) => buckets.get(from)?.[0], (kind, chosen = today) => () => move(kind, chosen));
+  const grid = calendarGrid(window, today, (from) => buckets.get(from)?.[0], (kind, chosen = today) => () => move(kind, chosen));
   const rows = (list: readonly AgendaRow[]) => list.map((event) => <CalendarEventRow key={`${event.shared ? "family" : event.tablet ? "tablet" : "google"}/${event.externalId}`} title={event.title || "Untitled appointment"} dayLabel={day(event.startAt)}
     startLabel={start(event)} where={event.location || undefined} tag={event.shared ? "Companion" : event.tablet ? "On this tablet" : "Google"}
     disabled={busy} onClick={() => event.shared ? showFamily(event.externalId) : event.tablet ? actions?.open(0, event.externalId, "Occurrence") : open(event.externalId)} />);
@@ -728,6 +729,7 @@ export function ManagedRead({ view, today }: { view: ReadView; today: number }) 
   ) : (
     <Agenda calendar={snapshot} today={today} busy={pending} move={(move, dayArg) => run({ kind: "calendarWindow", accountId, grant, move, day: dayArg })} open={(id) => run({ kind: "open", id })}>
       {showNotice}
+      {snapshot.stale && <RetryNotice role="status" retrying={pending} onRetry={() => run({ kind: "refresh" })}>Google Calendar couldn’t update. Some appointments may be missing.</RetryNotice>}
       {canSchedule && <Button variant="prominent" size="pill" onClick={() => setEditor({ key: projection })}>New appointment</Button>}
       {problem}
       {more}

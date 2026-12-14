@@ -25,6 +25,7 @@ import { advertiseReminderOverrides, client, expire, modelTurns, offsetAt, outag
 import { actOnScreen, homeCalendarLauncher, isolateTabletStorage, mockNetworkReach, mount, mountGmail, tabletView, tapHomeCalendar } from "./screen.tsx";
 import { builtInCalendar, seededCareBoundary, setTabletOnline } from "./careFixtures.ts";
 import { fakeEnclave } from "./fakeEnclave.ts";
+import { googleTabletAccount } from "./tabletAccount.ts";
 import "../src/main.css";
 
 actOnScreen();
@@ -882,6 +883,65 @@ it("Grace offers a dated reminder for review and keeps only a confirmed weekday 
   await expect.element(page.getByRole("region", { name: "Other reminders" }).getByText("Bring library books")).toBeVisible();
 }, 30_000);
 
+// spec/app/calendars.md, "Week and Month follow the tablet’s calendar, and every shown calendar fills the chosen days"
+// spec/app/setup.md, "Story: Read the Google mail and calendar I connected"
+it("Google and tablet calendars follow the same day beyond the initial 60 days, including offline and retry", async () => {
+  const now = new Date(2027, 0, 7, 8).getTime();
+  vi.setSystemTime(now);
+  onTestFinished(() => { vi.useRealTimers(); });
+  const target = dayOf(now) + 70;
+  const accountId = "calendar-owner";
+  const bridge = googleTabletAccount({ accountId, leaseVersion: "calendar-lease", email: gmail, connectionId: "calendar-google", connected: () => true });
+  let offline = false;
+  let title = "Checkup";
+  const runtime = ManagedRuntime.make(application(undefined, undefined, {
+    native: true,
+    account: { ...bridge, readGoogle: (input) => {
+      if (input.route !== "calendar/feed") return bridge.readGoogle(input);
+      if (offline) return Promise.resolve({ status: 503, body: "{}" });
+      const startAt = new Date(instant(target, 11 * 60)).toISOString();
+      const endAt = new Date(instant(target, 12 * 60)).toISOString();
+      const events = startAt < input.query.timeMax && endAt > input.query.timeMin
+        ? [{ externalId: "clinic", title, location: "", description: "", startAt, endAt, isAllDay: false }] : [];
+      return Promise.resolve({ status: 200, body: JSON.stringify({ accountId, events, nextPageToken: null }) });
+    } },
+  }));
+  await mount(runtime);
+  await expect.element(page.getByRole("button", { name: /^Email All caught up/ }), atCloud).toBeVisible();
+  await tapHomeCalendar();
+  await click("Add on this tablet");
+  await act(() => userEvent.fill(page.getByRole("textbox", { name: "What" }), "Book circle"));
+  await act(() => userEvent.click(page.getByRole("radio", { name: "Every week" })));
+  await click("Save");
+  await expect.element(row("Book circle", "On this tablet").first()).toBeVisible();
+  await act(() => userEvent.click(page.getByRole("radio", { name: "Month" })));
+  await click("Next month");
+  await expect.element(page.getByRole("heading", { name: "February 2027" })).toBeVisible();
+  await click("Next month");
+  const cell = page.getByRole("button", { name: /^18\s*Book circle/ });
+  await expect.element(cell).toBeVisible();
+  offline = true;
+  await act(() => userEvent.click(cell));
+  const warning = page.getByText(/Google Calendar couldn’t update/);
+  await expect.element(warning).toBeVisible();
+  await expect.element(selectedDay(target)).toBeVisible();
+  await expect.element(row("Book circle", "On this tablet").first()).toBeVisible();
+  await expect.element(row("Checkup", "Google")).toBeVisible();
+  offline = false;
+  title = "Updated checkup";
+  await click("Try again");
+  await expect.element(row(title, "Google")).toBeVisible();
+  await expect.element(warning).not.toBeInTheDocument();
+  await expect.element(row("Checkup", "Google")).not.toBeInTheDocument();
+  await act(() => userEvent.click(row("Book circle", "On this tablet").first()));
+  await expect.element(dated(target)).toBeVisible();
+  const tablet = await runtime.runPromise(builtInCalendar);
+  const state = await runtime.runPromise(tablet.get());
+  expect(state.window.selectedDay).toBe(target);
+  expect(state.entries.find((item) => item.identity.occurrenceId === state.selectedId)?.committed.startAt).toBe(instant(target, 10 * 60));
+  expect(state.entries.every((item) => item.committed.title === "Book circle")).toBe(true);
+}, journey);
+
 // spec/app/calendarView.md, "Story: See a due reminder and open its event"
 // spec/app/notices.md, "Story: Hear about an appointment wherever I am"
 it("A built-in appointment survives restart and produces one notice, without a general reminder", async () => {
@@ -1098,6 +1158,38 @@ it("schedules local Android notifications, replaces edits and cancels completed 
   const id = added.reminders[0].id;
   const at = (minutes: number) => ({ at: now + minutes * 60_000, weekly: false });
   await expect.poll(() => schedules.at(-1)).toEqual({ account: "", alarms: [at(1), at(31)] });
+  const visit = "Garden tour";
+  await tapHomeCalendar();
+  await click("Add");
+  await act(() => userEvent.fill(page.getByRole("textbox", { name: "What" }), visit));
+  await click("Change Time");
+  await click("10 am");
+  await act(() => userEvent.click(page.getByRole("radio", { name: "1 hour before" })));
+  expect(schedules.at(-1)?.alarms).toEqual([at(1), at(31)]);
+  await click("Save");
+  await expect.element(row(visit)).toBeVisible();
+  const scheduled = (minute: number) => [at(1), at(31), { ...at(minute), fixed: true }];
+  await expect.poll(() => schedules.at(-1)?.alarms).toEqual(scheduled(60));
+  await act(() => userEvent.click(row(visit)));
+  await click("Edit");
+  await click("Change Time");
+  await click("11 am");
+  expect(schedules.at(-1)?.alarms).toEqual(scheduled(60));
+  await click("Save");
+  await expect.poll(() => schedules.at(-1)?.alarms).toEqual(scheduled(120));
+  await click("Edit");
+  await act(() => userEvent.click(page.getByRole("radio", { name: "No", exact: true })));
+  await click("Save");
+  await expect.poll(() => schedules.at(-1)?.alarms).toEqual([at(1), at(31)]);
+  await click("Edit");
+  await act(() => userEvent.click(page.getByRole("radio", { name: "1 hour before" })));
+  await click("Save");
+  await expect.poll(() => schedules.at(-1)?.alarms).toEqual(scheduled(120));
+  await click("Delete");
+  await click("Delete it");
+  await expect.poll(() => schedules.at(-1)?.alarms).toEqual([at(1), at(31)]);
+  expect(JSON.stringify(schedules)).not.toContain(visit);
+  await click("Close Calendar");
   await act(() => runtime.runPromise(owner.editTabletReminder(id, { ...input, timeLabel: "08:03" })));
   await expect.poll(() => schedules.at(-1)?.alarms).toEqual([at(3), at(33)]);
   vi.setSystemTime(now + 180_000);
