@@ -1,4 +1,5 @@
 // spec/app/shortcuts.md, "Story: Everyday assistive journeys across the eight default web apps"
+import { browserClient, mountTwinPage } from "../../test/client.mjs";
 import assert from 'node:assert/strict';
 import { test } from "vitest";
 import { startTwinServer } from '../../src/server.mjs';
@@ -157,6 +158,64 @@ test('Facebook twin: full auth, search/filter, like/unlike, comment, share, logo
     const { state: afterReset } = await (await fetch(`${srv.origin}/__control/state`)).json();
     assert.equal(afterReset.wrongTurns.length, 0);
     assert.equal(afterReset.posts.length, 4);
+  } finally {
+    await srv.close();
+  }
+});
+
+// spec/app/shortcuts.md, "Story: Everyday assistive journeys across the eight default web apps"
+test('Facebook twin wires post overflow menu, comment Like and Reply, and interactive Groups toggle', async () => {
+  const srv = await startTwinServer({ site: facebookSite, seed: 8 });
+  const visit = browserClient(srv.origin);
+  try {
+    const loginRes = await visit(`${srv.origin}/api/facebook/login`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Origin: srv.origin },
+      body: JSON.stringify({
+        email: facebookSite.DEFAULT_CREDENTIALS.email,
+        password: facebookSite.DEFAULT_CREDENTIALS.password,
+      }),
+    });
+    assert.equal(loginRes.status, 200);
+
+    const page = await mountTwinPage(srv.origin, '/', visit);
+    try {
+      const overflowBtn = await page.waitFor(() => page.document.querySelector('[data-action="toggle-post-menu"][data-post-id="post-sarah-garden"]'));
+      overflowBtn.click();
+      const postMenu = await page.waitFor(() => page.document.querySelector('[data-testid="post-actions-menu"]'));
+      assert.match(postMenu.textContent || '', /Save post/);
+      assert.match(postMenu.textContent || '', /Copy link/);
+      assert.match(postMenu.textContent || '', /Report post/);
+      page.document.querySelector('[data-action="save-post"][data-post-id="post-sarah-garden"]').click();
+      await page.waitFor(() => !page.document.querySelector('[data-testid="post-actions-menu"]'));
+      const afterSave = await (await visit(`${srv.origin}/__control/state`)).json();
+      assert.equal(afterSave.state.posts.find((p) => p.id === 'post-sarah-garden').saved, true);
+
+      const likeCommentBtn = await page.waitFor(() => page.document.querySelector('[data-action="like-comment"][data-comment-id="c-101"]'));
+      assert.equal(likeCommentBtn.getAttribute('aria-pressed'), 'false');
+      likeCommentBtn.click();
+      await page.waitFor(() => page.document.querySelector('[data-action="like-comment"][data-comment-id="c-101"]')?.getAttribute('aria-pressed') === 'true');
+      assert.match(page.document.querySelector('[data-action="like-comment"][data-comment-id="c-101"]').textContent || '', /Liked \(4\)/);
+
+      const replyBtn = page.document.querySelector('[data-action="reply-comment"][data-post-id="post-sarah-garden"]');
+      replyBtn.click();
+      const commentBox = await page.waitFor(() => {
+        const el = page.document.querySelector('[data-comment-input="post-sarah-garden"]');
+        return el && (el.textContent || '').includes('@David Holloway') ? el : null;
+      });
+      assert.match(commentBox.textContent || '', /@David Holloway /);
+      assert.equal(page.document.querySelector('[data-action="submit-comment"][data-post-id="post-sarah-garden"]').disabled, false);
+
+      page.document.querySelector('a[data-nav="/groups/feed/"]').click();
+      const joinBtn = await page.waitFor(() => page.document.querySelector('[data-action="toggle-group"][data-group-id="grp-recipes"]'));
+      assert.equal(joinBtn.getAttribute('aria-pressed'), 'false');
+      joinBtn.click();
+      await page.waitFor(() => page.document.querySelector('[data-action="toggle-group"][data-group-id="grp-recipes"]')?.getAttribute('aria-pressed') === 'true');
+      const afterGroup = await (await visit(`${srv.origin}/__control/state`)).json();
+      assert.equal(afterGroup.state.groups.find((g) => g.id === 'grp-recipes').joined, true);
+    } finally {
+      await page.close();
+    }
   } finally {
     await srv.close();
   }

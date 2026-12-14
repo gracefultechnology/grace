@@ -170,5 +170,42 @@ export async function handleRequest(req, res, state, ctx) {
     return true;
   }
 
+  const savePostMatch = pathname.match(/^\/api\/facebook\/posts\/([^/]+)\/save$/);
+  if (req.method === 'POST' && savePostMatch) {
+    requireSignedIn(state, cookies);
+    const result = state.toggleSavePost(decodeURIComponent(savePostMatch[1]));
+    if (!result.ok) throw new HttpFault(result.error, 404);
+    sendJson(res, result);
+    return true;
+  }
+
+  const reportPostMatch = pathname.match(/^\/api\/facebook\/posts\/([^/]+)\/report$/);
+  if (req.method === 'POST' && reportPostMatch) {
+    requireSignedIn(state, cookies);
+    const body = await readJsonBody(req);
+    const result = state.reportPost(decodeURIComponent(reportPostMatch[1]), body.reason);
+    if (!result.ok) throw new HttpFault(result.error, 404);
+    sendJson(res, result);
+    return true;
+  }
+
+  const commentLikeMatch = pathname.match(/^\/api\/facebook\/posts\/([^/]+)\/comments\/([^/]+)\/like$/);
+  if (req.method === 'POST' && commentLikeMatch) {
+    requireSignedIn(state, cookies);
+    const result = state.toggleCommentLike(decodeURIComponent(commentLikeMatch[1]), decodeURIComponent(commentLikeMatch[2]));
+    if (!result.ok) throw new HttpFault(result.error, 404);
+    sendJson(res, result);
+    return true;
+  }
+
+  const groupMatch = pathname.match(/^\/api\/facebook\/groups\/([^/]+)\/toggle$/);
+  if (req.method === 'POST' && groupMatch) {
+    requireSignedIn(state, cookies);
+    const result = state.toggleGroup(decodeURIComponent(groupMatch[1]));
+    if (!result.ok) throw new HttpFault(result.error, 404);
+    sendJson(res, result);
+    return true;
+  }
+
   throw new HttpFault('Operation not found', 404);
 }

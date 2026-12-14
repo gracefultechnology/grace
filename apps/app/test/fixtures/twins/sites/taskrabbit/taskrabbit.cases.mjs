@@ -1,5 +1,5 @@
 // spec/app/shortcuts.md, "Story: Everyday assistive journeys across the eight default web apps"
-import { browserClient, sitePost } from "../../test/client.mjs";
+import { browserClient, mountTwinPage, sitePost } from "../../test/client.mjs";
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import { startTwinServer } from "../../src/index.mjs";
@@ -124,6 +124,83 @@ test("TaskRabbit twin supports login, logout, service search, 4-step booking wiz
       body: JSON.stringify({}),
     });
     assert.equal((await logoutRes.json()).state.signedIn, false);
+  } finally {
+    await srv.close();
+  }
+});
+
+// spec/app/shortcuts.md, "Story: Everyday assistive journeys across the eight default web apps"
+test("TaskRabbit twin renders /services, preserves login inputs on password toggle, validates blank address on confirm, and shows empty state for 0-match search", async () => {
+  const srv = await startTwinServer({ site: taskrabbitSite, seed: 12 });
+  const visit = browserClient(srv.origin);
+  try {
+    const servicesPage = await mountTwinPage(srv.origin, "/services", visit);
+    try {
+      const servicesMain = await servicesPage.waitFor(() => servicesPage.document.querySelector('[data-testid="services-page"]'));
+      assert.match(servicesMain.textContent || "", /All Services/);
+      assert.ok(servicesPage.document.querySelector('[data-testid="service-card-plumbing"]'));
+      assert.equal(servicesPage.document.querySelector('[data-testid="hero"]'), null);
+    } finally {
+      await servicesPage.close();
+    }
+
+    const loginPage = await mountTwinPage(srv.origin, "/login", visit);
+    try {
+      const userEl = await loginPage.waitFor(() => loginPage.document.getElementById("tr-username"));
+      const passEl = loginPage.document.getElementById("tr-password");
+      const toggleEl = loginPage.document.getElementById("tr-toggle-pw");
+      userEl.value = taskrabbitSite.DEFAULT_CREDENTIALS.email;
+      userEl.dispatchEvent(new loginPage.window.Event("input", { bubbles: true }));
+      passEl.value = taskrabbitSite.DEFAULT_CREDENTIALS.password;
+      assert.equal(passEl.type, "password");
+      toggleEl.click();
+      assert.equal(loginPage.document.getElementById("tr-username").value, taskrabbitSite.DEFAULT_CREDENTIALS.email);
+      assert.equal(loginPage.document.getElementById("tr-password").value, taskrabbitSite.DEFAULT_CREDENTIALS.password);
+      assert.equal(loginPage.document.getElementById("tr-password").type, "text");
+      toggleEl.click();
+      assert.equal(loginPage.document.getElementById("tr-password").type, "password");
+      assert.equal(loginPage.document.getElementById("tr-password").value, taskrabbitSite.DEFAULT_CREDENTIALS.password);
+    } finally {
+      await loginPage.close();
+    }
+
+    const homePage = await mountTwinPage(srv.origin, "/", visit);
+    try {
+      const searchInput = await homePage.waitFor(() => homePage.document.getElementById("home-search-bar"));
+      searchInput.value = "zzzz-nonexistent-service";
+      searchInput.dispatchEvent(new homePage.window.Event("input", { bubbles: true }));
+      const emptyDropdown = await homePage.waitFor(() => homePage.document.querySelector('[data-testid="search-empty-state"]'));
+      assert.match(emptyDropdown.textContent || "", /No matching services found/);
+      homePage.document.getElementById("tr-home-search-form").dispatchEvent(new homePage.window.Event("submit", { bubbles: true, cancelable: true }));
+      assert.equal(homePage.window.location.pathname, "/");
+      assert.ok(homePage.document.querySelector('[data-testid="search-empty-state"]'));
+    } finally {
+      await homePage.close();
+    }
+
+    const post = sitePost(visit, srv.origin, "taskrabbit");
+    assert.equal((await post("login", {
+      username: taskrabbitSite.DEFAULT_CREDENTIALS.email,
+      password: taskrabbitSite.DEFAULT_CREDENTIALS.password,
+    })).status, 200);
+    assert.equal((await post("draft", {
+      skillId: "2055",
+      streetAddress: "",
+      taskerId: "tr-dmitrii",
+      description: "Fix leaky tap",
+    })).status, 200);
+
+    const confirmPage = await mountTwinPage(srv.origin, "/book/2055/confirm", visit);
+    try {
+      const notice = await confirmPage.waitFor(() => confirmPage.document.querySelector('[data-testid="missing-address-notice"]'));
+      assert.match(notice.textContent || "", /Street address required/);
+      assert.doesNotMatch(confirmPage.document.body.textContent || "", /350 5th Ave, New York, NY 10118/);
+      confirmPage.document.getElementById("tr-confirm-book-btn").click();
+      const alertBox = await confirmPage.waitFor(() => confirmPage.document.querySelector(".tr-alert"));
+      assert.match(alertBox.textContent || "", /Enter a street address/);
+    } finally {
+      await confirmPage.close();
+    }
   } finally {
     await srv.close();
   }

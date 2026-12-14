@@ -1,5 +1,5 @@
 // spec/app/shortcuts.md, "Story: Everyday assistive journeys across the eight default web apps"
-import { browserClient, sitePost } from "../../test/client.mjs";
+import { browserClient, mountTwinPage, sitePost } from "../../test/client.mjs";
 import assert from "node:assert/strict";
 import { test } from "vitest";
 import { startTwinServer } from "../../src/index.mjs";
@@ -195,6 +195,43 @@ test.each([
     const result = await verifyMilk(visit, srv.origin);
     assert.equal(result.details.orderCount, 1);
     assert.equal(result.passed, false);
+  } finally {
+    await srv.close();
+  }
+});
+
+// spec/app/shortcuts.md, "Story: Everyday assistive journeys across the eight default web apps"
+test("Instacart twin renders realistic footer without Digital Twin copy and reflects selected delivery ZIP in store heading", async () => {
+  const srv = await startTwinServer({ site: instacartSite, seed: 43 });
+  const visit = browserClient(srv.origin);
+  const post = sitePost(visit, srv.origin, "instacart");
+  try {
+    const page = await mountTwinPage(srv.origin, "/", visit);
+    try {
+      const heading = await page.waitFor(() => page.document.querySelector('[data-testid="stores-area-heading"]'));
+      assert.match(heading.textContent || "", /All stores in 11211/);
+      assert.doesNotMatch(heading.textContent || "", /\bNYC\b/);
+      const footerText = page.document.querySelector("footer")?.textContent || "";
+      assert.match(footerText, /© 2026 Instacart/);
+      assert.doesNotMatch(footerText, /Digital Twin/i);
+
+      page.document.getElementById("ic-addr-btn").click();
+      const zipInput = await page.waitFor(() => page.document.getElementById("ic-addr-zip"));
+      zipInput.value = "94107";
+      page.document.getElementById("ic-address-form").dispatchEvent(new page.window.Event("submit", { bubbles: true, cancelable: true }));
+      await page.waitFor(() => (page.document.querySelector('[data-testid="stores-area-heading"]')?.textContent || "").includes("94107"));
+    } finally {
+      await page.close();
+    }
+
+    assert.equal((await post("address", { zip: "97205" })).status, 200);
+    const reloaded = await mountTwinPage(srv.origin, "/", visit);
+    try {
+      const heading = await reloaded.waitFor(() => reloaded.document.querySelector('[data-testid="stores-area-heading"]'));
+      assert.match(heading.textContent || "", /All stores in 97205/);
+    } finally {
+      await reloaded.close();
+    }
   } finally {
     await srv.close();
   }

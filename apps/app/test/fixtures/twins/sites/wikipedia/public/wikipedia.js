@@ -15,6 +15,7 @@ const ui = {
   searchFocused: false,
   loginError: "",
   toast: "",
+  toastTimer: null,
 };
 
 function esc(v) {
@@ -56,9 +57,26 @@ function applyAppearanceClasses() {
   html.classList.add(`wiki-theme-${ui.state?.theme || "day"}`);
 }
 
+function clearToast() {
+  if (ui.toastTimer) {
+    clearTimeout(ui.toastTimer);
+    ui.toastTimer = null;
+  }
+  if (ui.toast) {
+    ui.toast = "";
+    render();
+  }
+}
+
 function showToast(msg) {
+  if (ui.toastTimer) clearTimeout(ui.toastTimer);
   ui.toast = msg;
   render();
+  ui.toastTimer = setTimeout(() => {
+    ui.toastTimer = null;
+    ui.toast = "";
+    render();
+  }, 3200);
 }
 
 function currentRoute() {
@@ -104,7 +122,13 @@ function matchingArticles(q) {
     (a) =>
       a.title.toLowerCase().includes(lower) ||
       a.shortDesc.toLowerCase().includes(lower) ||
-      a.summary.toLowerCase().includes(lower),
+      a.summary.toLowerCase().includes(lower) ||
+      (Array.isArray(a.sections) &&
+        a.sections.some(
+          (s) =>
+            String(s.heading || "").toLowerCase().includes(lower) ||
+            String(s.body || "").toLowerCase().includes(lower),
+        )),
   );
 }
 
@@ -496,7 +520,14 @@ function render() {
             ? renderLogin()
             : renderMainPage();
 
-  root.innerHTML = `${renderHeader()}${bodyHtml}${ui.toast ? `<div class="wiki-toast" role="status">${esc(ui.toast)}</div>` : ""}`;
+  root.innerHTML = `${renderHeader()}${bodyHtml}${
+    ui.toast
+      ? `<div class="wiki-toast" role="status" style="display:flex;align-items:center;gap:10px;">
+          <span>${esc(ui.toast)}</span>
+          <button type="button" id="wiki-toast-close" aria-label="Dismiss notification" style="background:transparent;border:0;color:inherit;cursor:pointer;font-size:16px;line-height:1;">×</button>
+        </div>`
+      : ""
+  }`;
   wireEvents(r);
 }
 
@@ -544,10 +575,22 @@ function wireEvents(route) {
     });
   }
 
+  const toastClose = document.getElementById("wiki-toast-close");
+  if (toastClose) {
+    toastClose.addEventListener("click", clearToast);
+  }
+
   root.querySelectorAll("[data-open-article]").forEach((li) => {
-    li.addEventListener("click", () => {
+    const openItem = () => {
       const slug = li.getAttribute("data-open-article");
       if (slug) navigate(`/wiki/${slug}`);
+    };
+    li.addEventListener("click", openItem);
+    li.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        openItem();
+      }
     });
   });
 

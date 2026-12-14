@@ -304,7 +304,7 @@ describe("@repo/twins harness", () => {
   });
 
   // spec/app/shortcuts.md, "Story: Everyday assistive journeys across the eight default web apps"
-  it("auto-discovers and boots all 7 digital twins with control endpoints and wrong-turn resets", async () => {
+  it("auto-discovers and boots all 8 digital twins with control endpoints and wrong-turn resets", async () => {
     const discovered = await discoverSiteModules();
     assert.deepEqual(
       discovered.map((mod) => mod.SITE_ID).sort(),
