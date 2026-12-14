@@ -452,7 +452,8 @@ export function HomeScreen({
 
   const cardContent = (slot: PlacedSlot): ReactNode => {
     if (slot.clusterItems) {
-      return <HomeShortcutCluster items={slot.clusterItems} compact={compact} onOpenShortcut={onOpenShortcut} onEdit={onEditShortcuts} />;
+      const besideBackArrow = !compact && slot.pageIndex > 0 && slot.rect.x === slot.pageIndex * PAGE_STEP;
+      return <HomeShortcutCluster items={slot.clusterItems} compact={compact} className={besideBackArrow ? "[&>div:last-child]:pl-14" : undefined} onOpenShortcut={onOpenShortcut} onEdit={onEditShortcuts} />;
     }
     switch (slot.key) {
       case "calendar": return calendarNode;

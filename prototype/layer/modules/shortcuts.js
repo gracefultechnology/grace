@@ -755,7 +755,7 @@ LAYER.settings('Home shortcuts', {
         </div>`;
         }).join('')
       : '<div class="gx-ws-card"><div class="gx-set-sc-title">No shortcuts on Home</div><div class="gx-set-sc-sub" style="margin-top:6px">Open any website in Internet and tap Add to Home, or restore defaults below.</div></div>';
-    return `<div style="max-width:760px">
+    return `<div style="max-width:760px;padding-bottom:128px">
       <p class="a-s" style="margin:0 0 18px">${shortcuts.length} of ${MAX_SHORTCUTS} shortcuts. ${shortcuts.length === MAX_SHORTCUTS ? 'Remove a shortcut to make room.' : 'To add a website, open it in Internet and tap Add to Home.'}</p>
       ${rows}
       ${missingDefaults && shortcuts.length < MAX_SHORTCUTS ? `<div style="margin-top:18px"><button class="a-btn prom" data-story='spec/app/shortcuts.md, "Story: Add, edit, remove and reflow Home shortcuts without blank gaps"' data-quint="restoreDefaultShortcuts" data-ax="gx-shortcut-restore">Restore default shortcuts</button></div>` : ''}

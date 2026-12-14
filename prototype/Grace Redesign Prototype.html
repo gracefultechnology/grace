@@ -2959,6 +2959,7 @@ window.GraceCore={S,X,HM,APPS,AXP,PHOTO,PEOPLE,TS,D0,$,esc,axi,av,hdr,addD,sameD
 #home .hgrid>.gx-cluster .gx-cluster-grid{flex:1;min-height:0;display:grid;grid-auto-flow:row;grid-template-rows:repeat(2,minmax(0,1fr));grid-template-columns:repeat(2,minmax(0,1fr));gap:14px}
 #home .hgrid>.gx-cluster[data-count="2"] .gx-cluster-grid{grid-auto-flow:column}
 #home .hgrid>.gx-cluster{background:transparent!important;box-shadow:none!important;border:0!important;padding:0!important;border-radius:0!important;overflow:visible!important;cursor:default!important}
+#home:not(.cmp) .hgrid>.gx-cluster[data-column="0"] .gx-cluster-grid{padding-left:56px}
 #home .hgrid>.gx-cluster:active{transform:none}
 #home .hgrid>.gx-cluster .gx-qtile{position:relative;display:flex;flex-direction:column;padding:0;border:0;border-radius:var(--gx-r-card,28px);background:var(--gx-card);box-shadow:0 1px 0 color-mix(in srgb,var(--gx-glass,white) 90%,transparent) inset,0 14px 36px color-mix(in srgb,var(--gx-primary) 12%,transparent),0 2px 6px color-mix(in srgb,var(--gx-primary) 8%,transparent);color:var(--gx-foreground);text-align:left;cursor:pointer;font-family:Figtree,Arial,sans-serif;min-width:0;min-height:0;overflow:hidden;transition:transform .16s ease,box-shadow .16s ease}
 #home .hgrid>.gx-cluster .gx-qtile:hover{box-shadow:0 1px 0 color-mix(in srgb,var(--gx-glass,white) 95%,transparent) inset,0 18px 40px color-mix(in srgb,var(--gx-primary) 16%,transparent),0 2px 8px color-mix(in srgb,var(--gx-primary) 10%,transparent)}
@@ -4208,7 +4209,7 @@ window.GraceCore={S,X,HM,APPS,AXP,PHOTO,PEOPLE,TS,D0,$,esc,axi,av,hdr,addD,sameD
       const style = `left:${box.left}px;top:${box.top}px;width:${box.width}px;height:${box.height}px`;
       const chunkItems = shortcuts && shortcuts.chunk ? shortcuts.chunk(chunkIndex) : [];
       const inner = shortcuts && shortcuts.renderCluster ? shortcuts.renderCluster(chunkIndex) : '';
-      grid.insertAdjacentHTML('beforeend', `<div class="lc gx-cluster" role="group" aria-label="${esc(titleOfCard(id))}" data-app="${esc(id)}" data-count="${chunkItems.length}" style="${style}">${inner}</div>`);
+      grid.insertAdjacentHTML('beforeend', `<div class="lc gx-cluster" data-column="${columnIndex}" role="group" aria-label="${esc(titleOfCard(id))}" data-app="${esc(id)}" data-count="${chunkItems.length}" style="${style}">${inner}</div>`);
       const element = cardElement(id);
       if (element) element.dataset.base = element.getAttribute('style');
     })));
@@ -20726,7 +20727,7 @@ LAYER.settings('Home shortcuts', {
         </div>`;
         }).join('')
       : '<div class="gx-ws-card"><div class="gx-set-sc-title">No shortcuts on Home</div><div class="gx-set-sc-sub" style="margin-top:6px">Open any website in Internet and tap Add to Home, or restore defaults below.</div></div>';
-    return `<div style="max-width:760px">
+    return `<div style="max-width:760px;padding-bottom:128px">
       <p class="a-s" style="margin:0 0 18px">${shortcuts.length} of ${MAX_SHORTCUTS} shortcuts. ${shortcuts.length === MAX_SHORTCUTS ? 'Remove a shortcut to make room.' : 'To add a website, open it in Internet and tap Add to Home.'}</p>
       ${rows}
       ${missingDefaults && shortcuts.length < MAX_SHORTCUTS ? `<div style="margin-top:18px"><button class="a-btn prom" data-story='spec/app/shortcuts.md, "Story: Add, edit, remove and reflow Home shortcuts without blank gaps"' data-quint="restoreDefaultShortcuts" data-ax="gx-shortcut-restore">Restore default shortcuts</button></div>` : ''}

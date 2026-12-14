@@ -42,7 +42,7 @@ function HomeShortcutsSettingsPage() {
     setError(saved ? "" : "Couldn’t save your changes. Please try again.");
   };
   return (
-    <section className="flex flex-col gap-4 pb-6" data-story='spec/app/shortcuts.md, "Story: Add, edit, remove and reflow Home shortcuts without blank gaps"' data-quint="editShortcut">
+    <section className="flex flex-col gap-4 pb-32" data-story='spec/app/shortcuts.md, "Story: Add, edit, remove and reflow Home shortcuts without blank gaps"' data-quint="editShortcut">
       <PageText tone="secondary">To add a website, open it in Internet and choose Add to Home. You have {shortcuts.items.length} of {maxShortcuts} shortcuts.</PageText>
       {shortcuts.items.map((item) => {
         const start = (removing: boolean) => {

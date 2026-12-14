@@ -1207,7 +1207,7 @@
       const style = `left:${box.left}px;top:${box.top}px;width:${box.width}px;height:${box.height}px`;
       const chunkItems = shortcuts && shortcuts.chunk ? shortcuts.chunk(chunkIndex) : [];
       const inner = shortcuts && shortcuts.renderCluster ? shortcuts.renderCluster(chunkIndex) : '';
-      grid.insertAdjacentHTML('beforeend', `<div class="lc gx-cluster" role="group" aria-label="${esc(titleOfCard(id))}" data-app="${esc(id)}" data-count="${chunkItems.length}" style="${style}">${inner}</div>`);
+      grid.insertAdjacentHTML('beforeend', `<div class="lc gx-cluster" data-column="${columnIndex}" role="group" aria-label="${esc(titleOfCard(id))}" data-app="${esc(id)}" data-count="${chunkItems.length}" style="${style}">${inner}</div>`);
       const element = cardElement(id);
       if (element) element.dataset.base = element.getAttribute('style');
     })));

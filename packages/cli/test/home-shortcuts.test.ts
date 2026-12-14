@@ -52,6 +52,13 @@ test("Home and Internet share shortcuts in the redesign, leaving Camilla's base 
     const add = page.getByRole("button", { name: "Add to Home", exact: true });
     for (const [index, name] of siteNames.entries()) {
       await home(page, index < 4 ? 2 : 3);
+      if (name === "TaskRabbit") {
+        const target = page.getByRole("button", { name: /^TaskRabbit:/ }).first();
+        const earlier = page.getByRole("button", { name: /^Previous page:/ });
+        const bounds = await earlier.boundingBox();
+        if (!bounds) throw new Error("Home needs a visible Previous page button");
+        expect((await target.boundingBox())?.x).toBeGreaterThanOrEqual(bounds.x + bounds.width);
+      }
       await press(page, new RegExp(`^${name}:`), "openShortcut", openStory);
       await page.locator(`#pg [data-gx-site="${name.toLowerCase()}"]`).waitFor();
       expect(await add.count()).toBe(0);

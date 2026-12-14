@@ -2979,6 +2979,14 @@ it("adds a site once across subdomains, edits and restores shortcuts, and opens 
     await press("Home");
     await press("Page 4");
     await expect.element(button(/^My news/)).toBeVisible();
+    const leftTile = button(/^TaskRabbit/);
+    await expect.element(leftTile).toHaveAttribute("data-story", openStory);
+    await expect.element(leftTile).toHaveAttribute("data-quint", "openShortcut");
+    await expect.poll(() => {
+      const previous = button("Previous page").element().getBoundingClientRect();
+      const tile = leftTile.element().getBoundingClientRect();
+      return tile.left >= previous.right && tile.left < previous.right + 40;
+    }).toBe(true);
     await press("Edit shortcuts", "editShortcut");
     await press("Edit My news", "editShortcut");
     await act(() => page.getByRole("textbox", { name: "Name", exact: true }).fill("My newspaper"));
@@ -2994,6 +3002,10 @@ it("adds a site once across subdomains, edits and restores shortcuts, and opens 
     await press("Remove Wikipedia");
     await press("Remove", "removeShortcut");
     await expect.poll(() => localStorage.getItem(key)).not.toContain("wikipedia.org");
+    const restore = button("Restore default shortcuts");
+    await expect.element(restore).toBeInTheDocument();
+    restore.element().closest("section")?.scrollIntoView({ block: "end" });
+    await expect.poll(() => window.innerHeight - restore.element().getBoundingClientRect().bottom).toBeGreaterThanOrEqual(112);
     await press("Restore default shortcuts", "restoreDefaultShortcuts");
     await expect.poll(() => localStorage.getItem(key)).toContain("wikipedia.org");
     await expect.element(button("Edit My newspaper")).toBeVisible();
