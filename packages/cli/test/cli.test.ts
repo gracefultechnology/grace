@@ -4082,6 +4082,7 @@ if (args[1] === "describe-tasks") process.stdout.write(${JSON.stringify(JSON.str
     };
     expect(served.ok).toBe(true);
     expect(Object.keys(served.data.services).length).toBe(23);
+    expect(served.data.services.push).toMatch(/^http:\/\/127\.0\.0\.1:/);
     expect(Object.keys(served.data.websites).sort()).toEqual([
       "facebook", "instacart", "instagram", "spotify", "taskrabbit", "uber", "wikipedia", "youtube",
     ]);
@@ -4093,8 +4094,17 @@ if (args[1] === "describe-tasks") process.stdout.write(${JSON.stringify(JSON.str
       await expect(fetch(`${origin}/__control/health`, { redirect: "error" })).rejects.toThrow();
     }
     expect(served.data.env.VITE_RADIO_STREAM_ORIGIN).toBe(served.data.services.radio);
+    expect(served.data.env.STRIPE_API_URL).toBe(served.data.services.stripe);
+    expect(served.data.env.STRIPE_API_KEY).toBeTruthy();
+    expect(served.data.env.TELNYX_POOL_DID).toBe("+15135550194");
+    expect(served.data.env.LIVEKIT_API_KEY).toBeTruthy();
+    expect(served.data.env.LIVEKIT_API_SECRET).toBeTruthy();
     expect(served.data.env.APNS_ORIGIN).toBe(served.data.services.push);
+    expect(served.data.env.APNS_BUNDLE_ID).toBe("technology.graceful.companion");
     expect(served.data.env.FCM_ORIGIN).toBe(served.data.services.push);
+    expect(served.data.env.FCM_PROJECT_ID).toBe("grace-emu");
+    expect(served.data.env.GRACE_ENCLAVE_TOKEN).toBeTruthy();
+    expect(served.data.env.VITE_ENCLAVE_SESSION_TOKEN).toBe(served.data.env.GRACE_ENCLAVE_TOKEN);
     expect(served.data.env.VITE_GRACE_CLOUD_WEB_ORIGIN).toMatch(/^http:\/\/127\.0\.0\.1:/);
     expect(served.data.env.VITE_DNS_BASE_URL).toMatch(/^http:\/\/127\.0\.0\.1:/);
     expect(served.data.env.VITE_ENCLAVE_API_ORIGIN).toBe(served.data.services.graceEnclave);
@@ -4162,6 +4172,26 @@ if (args[1] === "describe-tasks") process.stdout.write(${JSON.stringify(JSON.str
       ).toBe(0);
       const liveOut = parseJson(liveRec.out()) as { readonly ok: boolean };
       expect(liveOut.ok).toBe(true);
+
+      const freshAuditRec = createRecorder();
+      expect(
+        await runCli({
+          argv: [
+            "audit",
+            "verify-chain",
+            "--enclave-url",
+            startedLive.graceEnclave.origin,
+            "--token",
+            startedLive.defaultSessionToken,
+            "--json",
+          ],
+          commands,
+          rootDir: templateRoot,
+          cwd: templateRoot,
+          io: freshAuditRec.io,
+        }),
+      ).toBe(0);
+      expect(parseJson(freshAuditRec.out())).toMatchObject({ ok: true, data: { ok: true } });
 
       const seedAuditRes = await fetch(`${startedLive.graceEnclave.origin}/api/product/enclave/audit`, {
         method: "POST",

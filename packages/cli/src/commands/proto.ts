@@ -383,9 +383,11 @@ interface HomeState {
   readonly view: string;
 }
 
+type HomeWindow = { GraceCore: { HM: { shift: number; cmp: boolean }; hmp: () => number[]; S: { view: string } } };
+
 async function homeState(page: Page): Promise<HomeState> {
   return page.evaluate(() => {
-    const core = (window as unknown as { GraceCore: { HM: { shift: number; cmp: boolean }; hmp: () => number[]; S: { view: string } } }).GraceCore;
+    const core = (window as unknown as HomeWindow).GraceCore;
     const shifts = core.hmp();
     const shift = core.HM.shift;
     const pageIndex = shifts.reduce((best, at, index) => (Math.abs(at - shift) < Math.abs((shifts[best] ?? 0) - shift) ? index : best), 0);
@@ -393,16 +395,23 @@ async function homeState(page: Page): Promise<HomeState> {
   });
 }
 
+async function waitForHomePage(page: Page, index: number): Promise<void> {
+  await page.waitForFunction((target) => {
+    const core = (window as unknown as HomeWindow).GraceCore;
+    return core.HM.shift === core.hmp()[target];
+  }, index, { timeout: 8000 });
+}
+
 async function goToPage(page: Page, index: number): Promise<void> {
   await page.evaluate((target) => (window as unknown as { GraceCore: { hmGo: (page: number) => void } }).GraceCore.hmGo(target), index);
-  await page.waitForTimeout(SETTLE_MS);
+  await waitForHomePage(page, index);
 }
 
 async function pageChecks(probe: ProbePage, shotsDir: string | undefined, shots: string[]): Promise<readonly CheckOutcome[]> {
   const { page } = probe;
   const failures: string[] = [];
   const expectPage = async (label: string, expected: number) => {
-    await page.waitForTimeout(SETTLE_MS);
+    await waitForHomePage(page, expected);
     const state = await homeState(page);
     if (state.page !== expected || Math.abs(state.shift - (state.shifts[expected] ?? -1)) > 2) failures.push(`${label}: expected page ${expected + 1}, saw page ${state.page + 1} at shift ${state.shift}`);
   };
@@ -485,23 +494,33 @@ async function deadCardCheck(probe: ProbePage): Promise<CheckOutcome> {
   const { page } = probe;
   const ids = await page.evaluate(() => (window as unknown as { LAYER: { pages: readonly { cards: readonly string[] }[] } }).LAYER.pages.slice(1).flatMap((entry) => entry.cards));
   const dead: string[] = [];
+  const defaults = [
+    ["YouTube: Videos", "Spotify: Music", "Instacart: Delivery", "Uber: Rides"],
+    ["TaskRabbit: Home Services", "Facebook: Social", "Instagram: Social", "Wikipedia: Encyclopedia"],
+  ];
+  for (const [index] of defaults.entries()) {
+    if (!ids.includes(`shortcuts-${index}`)) dead.push(`shortcuts-${index}`);
+  }
   for (const id of ids) {
     const index = await page.evaluate((cardId) => (window as unknown as { LAYER: { pages: readonly { cards: readonly string[] }[] } }).LAYER.pages.findIndex((entry) => entry.cards.includes(cardId)), id);
     const card = page.locator(`#home .hgrid > .lc[data-app="${id === "photos" ? "Files" : id}"]`);
     if (id.startsWith("shortcuts-")) {
       await goToPage(page, index);
       const shortcuts = card.locator('[data-quint="openShortcut"]:not([inert] *)');
-      const count = await shortcuts.count();
-      if (count === 0 || count > 4) dead.push(id);
-      for (const tile of await shortcuts.all()) {
+      const names = defaults[Number(id.slice("shortcuts-".length))];
+      if (!names || await shortcuts.count() !== names.length) {
+        dead.push(id);
+        continue;
+      }
+      for (const [position, name] of names.entries()) {
         await goToPage(page, index);
-        const name = await tile.getAttribute("aria-label");
-        const target = (await tile.getAttribute("data-ax"))?.split(":")[1];
-        if (!name || !target) {
-          dead.push(id);
+        const tile = card.getByRole("button", { name, exact: true }).and(shortcuts.nth(position));
+        const target = name.slice(0, name.indexOf(":")).toLowerCase();
+        if (await tile.count() !== 1 || await tile.getAttribute("data-story") !== 'spec/app/shortcuts.md, "Story: Open everyday web apps from quarter tiles on Home"') {
+          dead.push(name);
           continue;
         }
-        await card.getByRole("button", { name, exact: true }).and(tile).click();
+        await tile.click();
         if ((await homeState(page)).view !== "browser" || await page.locator("#pg [data-gx-site]").getAttribute("data-gx-site") !== target) dead.push(name);
         await page.click('#rail [data-rail="Home"]');
       }

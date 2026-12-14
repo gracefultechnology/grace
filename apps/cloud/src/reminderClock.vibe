@@ -132,15 +132,13 @@ effect function prepare(tx: EnclaveDbQueryable, householdId: string, now: number
   return { householdId, tokens, eventId, category }
 }
 
-export effect function checkDueReminder(db: EnclaveDbClient, env: EnclaveEnv, fetchImpl?: typeof fetch) {
+export effect function checkDueReminder(db: EnclaveDbClient, env: EnclaveEnv) {
   if (env.ZONE1_BAA_EXECUTED !== "true" || (env.ENCLAVE_ZONE_MODE ?? "two-zone-hipaa") !== "two-zone-hipaa") return false
   const now = try Clock.currentTimeMillis
   const result = try withDueReminderWake(db, now, (tx, id) => prepare(tx, id, now))
   if (result.kind !== "ok" || !result.value) return result.kind !== "empty"
   const { householdId, tokens, eventId, category } = result.value
-  const sent = try promise(() => dispatchHouseholdPushBatch({
-    env, tokens, eventId, category, ...(fetchImpl ? { fetchImpl } : {}),
-  }))
+  const sent = try promise(() => dispatchHouseholdPushBatch({ env, tokens, eventId, category }))
   if (sent.some((s) => s.ok)) {
     try withReminderHousehold(db, householdId, (tx) => effect {
       const rows = try deliveries(tx, householdId)

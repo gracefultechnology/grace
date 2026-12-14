@@ -17,13 +17,14 @@ import {
   type CompanionRuntime,
 } from "../src/companion.vibe";
 import { pollCallingWhileActive } from "../src/domains/calling.vibe";
-import { EnclaveClient, type EnclaveCallingActionPayload, type EnclaveCallingSnapshot } from "../src/enclaveClient.vibe";
+import { EnclaveClient, type EnclaveCallingActionPayload } from "../src/enclaveClient.vibe";
 import { replaceLiveKitConnector } from "../src/livekitMedia.ts";
 import {
   makeCompanionTestEnclave,
   placeAndAnswerIncomingCall,
   renderCompanionRuntime,
   takeScreenControlAndTap,
+  type TestCallingSnapshot,
 } from "./companionBrowserHelpers.tsx";
 import { connectedAs, permissiveNativeBridge } from "./nativeBridge.fixture.ts";
 import "../src/main.css";
@@ -99,8 +100,8 @@ function installFakeLiveKit(options: { readonly initialState?: LiveKitSessionSta
 }
 
 function makeCallingEnclave(overrides: {
-  readonly fetchCalling?: () => EnclaveCallingSnapshot;
-  readonly onSyncCalling?: (payload: EnclaveCallingActionPayload) => EnclaveCallingSnapshot | void;
+  readonly fetchCalling?: () => TestCallingSnapshot;
+  readonly onSyncCalling?: (payload: EnclaveCallingActionPayload) => TestCallingSnapshot | void;
 } = {}) {
   return makeCompanionTestEnclave({ seniorName: "Margaret", ...overrides });
 }
@@ -326,7 +327,7 @@ it("Screen control commands fall back to enclave syncCalling when LiveKit is not
 it("pollCallingWhileActive polls enclave.fetchCalling while Ringing/Live, mirrors tablet state, and stops when Ended", async () => {
   const sessions = installFakeLiveKit({ initialState: "connected" });
   let fetchCount = 0;
-  let remoteSnapshot: EnclaveCallingSnapshot = {
+  let remoteSnapshot: TestCallingSnapshot = {
     householdId: "household-1",
     state: {
       phase: "Live",

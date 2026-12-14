@@ -1,7 +1,9 @@
 import { createEffectDriverApp } from "@repo/shared";
+import { Layer } from "effect";
 import { effectDriver } from "vibestack/testing";
 import type { Driver, Options } from "../../gen/concierge__ridePlanning.conformance.ts";
-import { readRidePlanningDriver, receiveRidePlanningDriver, ridePlanningDriverLayer } from "../../src/receipts.vibe";
+import { makeConciergeProvidersHttpLayer } from "../../src/providers.vibe";
+import { readRidePlanningService, receiveRidePlanningService, ridePlanningLive } from "../../src/ridePlanning.vibe";
 
 export const options: Options = {
   keys: ["household"],
@@ -14,10 +16,10 @@ export const options: Options = {
 };
 
 export const driver: Driver & AsyncDisposable = effectDriver(
-  ridePlanningDriverLayer,
+  Layer.provide(ridePlanningLive(), makeConciergeProvidersHttpLayer()),
   createEffectDriverApp({
     actors: ["SeniorOwner", "PrimaryCaregiver", "CaregiverEditor", "RideOrchestrator", "DriverWebhook"] as const,
-    read: readRidePlanningDriver,
-    receive: receiveRidePlanningDriver,
+    read: readRidePlanningService,
+    receive: receiveRidePlanningService,
   }),
 );

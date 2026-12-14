@@ -1,5 +1,5 @@
 // spec/platform/deviceHardening.md, "Story: Verify platform attestation before issuing mTLS leases and block cleartext traffic"; spec/platform/deviceHardening.md, "Valid platform attestation gates mTLS leases and failed attestation suspends vault and remote control"; spec/platform/deviceHardening.md, "Story: Enforce two-tier tablet auto-lock and Keystore-first remote crypto-wipe"; spec/platform/deviceHardening.md, "Inactivity locks vault at 3 minutes and blanks ambient screens at 5 minutes, while remote wipe destroys Keystore keys first"
-import type { Sender } from "../gen/_machine.ts"
+import type { Receipt, Sender } from "../gen/_machine.ts"
 import { sentBy } from "./actors.auth.vibe"
 import { recordDeviceHardeningReceipt } from "./receipts.vibe"
 import {
@@ -12,10 +12,12 @@ import {
   type HardeningStep,
   type Event,
   Machine,
+  type NotAnEvent,
   Rejected as DeviceHardeningRejected,
   type ValidAttestation,
   type WipePhase,
   ambientAutoBlankSeconds,
+  decodeEvent,
   decodeState as decodeDeviceHardeningState,
   initial as deviceHardeningInitial,
   machine,
@@ -24,6 +26,14 @@ import {
   validAttestationForPlatform,
   vaultAutoLockSeconds,
 } from "../gen/platform__deviceHardening.effect.vibe"
+
+type DeviceReceipt = Receipt<"platform__deviceHardening", "attestation-verified" | "keystore-wipe", Event["type"]>
+
+export type DeviceHardeningStepWithReceipts = {
+  readonly state: DeviceHardening
+  readonly out: readonly HardeningEffect[]
+  readonly receipts: readonly DeviceReceipt[]
+}
 
 export function verifyAttestationCheck(check: AttestationCheck): ValidAttestation | undefined {
   return validAttestation(check) ? check : undefined
@@ -68,6 +78,7 @@ export service DeviceHardeningService {
   destroyHardwareKeystore(by: Sender<HardeningActor>): HardeningStep!DeviceHardeningRejected
   eraseLocalFiles(by: Sender<HardeningActor>): HardeningStep!DeviceHardeningRejected
   destroyKeystoreThenErase(by: Sender<HardeningActor>): HardeningStep!DeviceHardeningRejected
+  receiveWithReceipts(raw: unknown, by: Sender<HardeningActor>): DeviceHardeningStepWithReceipts!(DeviceHardeningRejected | NotAnEvent)
 }
 
 export const deviceHardeningFromMachine = Layer.effect(DeviceHardeningService, effect {
@@ -139,8 +150,28 @@ export const deviceHardeningFromMachine = Layer.effect(DeviceHardeningService, e
         return { state: second.state, out: [...first.out, ...second.out] }
       })
     },
+    effect receiveWithReceipts(raw: unknown, by: Sender<HardeningActor>) {
+      return try wipeLock.withPermits(1)(effect {
+        const event = try decodeEvent(raw)
+        const proven = try device.receive(event, by)
+        const receipts: readonly DeviceReceipt[] = event.type === "issueAttestedLease"
+          ? [try recordDeviceHardeningReceipt("attestation-verified", proven)]
+          : event.type === "destroyHardwareKeystore"
+            ? [try recordDeviceHardeningReceipt("keystore-wipe", proven)]
+            : []
+        return { state: proven.state, out: proven.out, receipts }
+      })
+    },
   }
 })
 
 export const deviceHardeningLive = (start: DeviceHardening = deviceHardeningInitial) =>
   Layer.provide(deviceHardeningFromMachine, machine(start))
+
+export effect function readDeviceHardeningService() {
+  return try (try DeviceHardeningService).state()
+}
+
+export effect function receiveDeviceHardeningService(raw: unknown, actor: HardeningActor) {
+  return try (try DeviceHardeningService).receiveWithReceipts(raw, sentBy(actor))
+}

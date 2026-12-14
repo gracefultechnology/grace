@@ -968,7 +968,7 @@ effect function careRuntime(boundary: CareBoundary) {
   const sharedEnclave = try Effect.serviceOption(HouseholdEnclave)
   const enclave = boundary.enclave ?? (Option.isSome(sharedEnclave)
     ? sharedEnclave.value.client
-    : createEnclaveClient(undefined, undefined, boundary.sessionToken))
+    : createEnclaveClient(undefined, boundary.sessionToken))
   if (boundary.sessionToken !== undefined) enclave.setSessionToken(boundary.sessionToken)
   const dispatchContext: ConciergeDispatchContext = {}
   const videoCallingEnabled = videoCallingFlag(boundary.videoCallingEnabled)

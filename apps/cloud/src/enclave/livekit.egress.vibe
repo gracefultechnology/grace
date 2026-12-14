@@ -52,11 +52,9 @@ module node {
     serviceToken: string,
     roomName: string,
     metadata: string,
-    fetchImpl?: typeof fetch,
   ): Promise<void> {
-    const doFetch = fetchImpl ?? globalThis.fetch
     const target = new URL("/twirp/livekit.RoomService/CreateRoom", baseUrl)
-    const response = await doFetch(target, {
+    const response = await globalThis.fetch(target, {
       method: "POST",
       headers: {
         "content-type": "application/json",
@@ -168,7 +166,6 @@ export async function provisionLiveKitCallGrant(input: {
   readonly canPublish?: boolean
   readonly canSubscribe?: boolean
   readonly nowEpochSec?: number
-  readonly fetchImpl?: typeof fetch
 }): Promise<LiveKitCallGrant | undefined> {
   const baseUrl = URL.parse(input.env.LIVEKIT_BAA_URL?.trim() ?? "")
   const apiKey = input.env.LIVEKIT_API_KEY?.trim() ?? ""
@@ -190,7 +187,7 @@ export async function provisionLiveKitCallGrant(input: {
       room: roomName,
     },
   })
-  await postLiveKitCreateRoom(baseUrl, serviceToken, roomName, JSON.stringify({ householdId: input.householdId }), input.fetchImpl)
+  await postLiveKitCreateRoom(baseUrl, serviceToken, roomName, JSON.stringify({ householdId: input.householdId }))
   const token = await signLiveKitJwtHs256(rawSecret, {
     iss: apiKey,
     sub: input.identity,

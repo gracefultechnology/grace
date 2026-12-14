@@ -22,6 +22,7 @@ export const ALL_CLOUD_ENDPOINTS = [
   "CloudflareWorkersAi",
   "NonBaaCartesia",
   "ZoneTwoVendorEndpoint",
+  "BlooioSms",
 ] as const;
 
 export type CloudEndpoint = (typeof ALL_CLOUD_ENDPOINTS)[number];
@@ -109,7 +110,8 @@ export const ZoneTwoVendorSchema = Schema.Literals([
 ]);
 export type ZoneTwoVendor = typeof ZoneTwoVendorSchema.Type;
 
-const PushPlatformSchema = Schema.Literals(["apns", "apns_voip", "fcm"]);
+export const PushPlatformSchema = Schema.Literals(["apns", "apns_voip", "fcm"]);
+export type PushPlatform = typeof PushPlatformSchema.Type;
 export const ZoneTwoDispatchBodySchema = Schema.Struct({
   vendor: ZoneTwoVendorSchema,
   payload: Schema.Unknown,
@@ -348,7 +350,7 @@ export const ConciergeRidesBodySchema = Schema.Union([
     travelMin: NonNegativeInt,
     returnMode: ReturnModeSchema,
     returnAtMin: NonNegativeInt,
-    driverNote: NonBlankText,
+    driverNote: Schema.String,
     medicalNote: opt(Schema.String),
   }),
   act("quoteRide", {
@@ -494,7 +496,7 @@ export const ConciergeHomeServicesBodySchema = Schema.Union([
   act("checkTrustedPros", { jobId: NonBlankText }),
   act("searchGooglePlaces", { jobId: NonBlankText, categoryQuery: NonBlankText }),
   act("getPlaceDetails", { jobId: NonBlankText, placeId: NonBlankText }),
-  act("placeVendorQuoteCall", { jobId: NonBlankText, proId: NonBlankText, source: opt(ProSourceSchema), poolDid: NonBlankText, destinationRef: NonBlankText }),
+  act("placeVendorQuoteCall", { jobId: NonBlankText, proId: NonBlankText, source: ProSourceSchema, poolDid: NonBlankText, destinationRef: NonBlankText }),
   act("recordVendorQuote", { jobId: NonBlankText, proId: NonBlankText, priceKind: PriceKindSchema, priceCents: NonNegativeInt, priceHiCents: NonNegativeInt, slot: PositiveInt }),
   act("recordNoQuote", { jobId: NonBlankText, proId: NonBlankText, saidNo: Schema.Boolean }),
   act("markNoneFound", { jobId: NonBlankText }),
@@ -505,7 +507,7 @@ export const ConciergeHomeServicesBodySchema = Schema.Union([
   act("releaseAddressAndDispatch", { jobId: NonBlankText, proId: NonBlankText }),
   act("recordBookingResult", { jobId: NonBlankText, agreed: Schema.Boolean, evidenceRef: Schema.String, newPriceCents: NonNegativeInt, newSlot: NonNegativeInt }),
   act("markArrived", { jobId: NonBlankText }),
-  act("completeService", { jobId: NonBlankText, invoiceRef: NonBlankText }),
+  act("completeService", { jobId: NonBlankText, invoiceRef: Schema.String }),
   act("reportNoShow", { jobId: NonBlankText }),
   act("offerOtherPrices", { jobId: NonBlankText }),
   act("cancelService", { jobId: NonBlankText }),
@@ -562,7 +564,7 @@ export const CompanionSyncBodySchema = Schema.Struct({
 export const CompanionPushTokenBodySchema = Schema.Struct({
   platform: PushPlatformSchema,
   token: NonBlankText,
-  deviceId: opt(NonBlankText),
+  deviceId: NonBlankText,
   voip: opt(Schema.Boolean),
 });
 
@@ -722,15 +724,9 @@ export const decodeWellnessBody = Schema.decodeUnknownOption(WellnessBodySchema)
 export const decodeDeviceHardeningBody = Schema.decodeUnknownOption(DeviceHardeningBodySchema);
 export const decodeB2bQuestionnaireBody = Schema.decodeUnknownOption(B2bQuestionnaireBodySchema);
 
-const FORBIDDEN_SYSTEM_ACTORS: ReadonlySet<string> = new Set([
-  "EnclaveSystem",
-  "PrivacyOfficer",
-  "VaultEnclave",
-  "AuditEnclaveService",
-  "ProviderObserver",
-  "CarrierSystem",
-  "CallServer",
-]);
+const FORBIDDEN_SYSTEM_ACTORS: ReadonlySet<string> = new Set(
+  "EnclaveSystem PrivacyOfficer VaultEnclave AuditEnclaveService ProviderObserver CarrierSystem CallServer DocEnclavePipeline PharmacyObserver DriverWebhook MerchantObserver IdentityProvider TicketRouter CareCircleRelay ConciergeBroker BillingBroker PushBroker EnclaveAttester TheftSupport ProactiveScheduler ReleaseUpdater GraceRuntime B2bProgramAdmin CalleeParty ConciergeHuman BillSystem".split(" "),
+);
 
 const FORBIDDEN_ACTOR_KEYS: ReadonlySet<string> = new Set(["by", "requestActor", "shredActor"]);
 

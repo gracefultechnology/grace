@@ -36,18 +36,18 @@ import {
   zeroize,
 } from "@repo/shared"
 import type { FactProposal } from "../../gen/app__memory.effect.vibe"
-import { Schemas as MusicSchemas, playMusicAction, type Machine as MusicMachine, type Station, type ValidStations } from "../../gen/app__music.effect.vibe"
+import { Schemas as MusicSchemas, pauseMusicAction, playMusicAction, type Machine as MusicMachine, type Station, type ValidStations } from "../../gen/app__music.effect.vibe"
 import type { Machine as SavedDetailsMachine } from "../../gen/app__savedDetails.effect.vibe"
 import { playVideoAction, type Machine as VideosMachine } from "../../gen/app__videos.effect.vibe"
 import { sentBy } from "../actors.auth.vibe"
-import type { EnclavePayload, EnclaveSyncClient } from "../enclaveClient.vibe"
+import { isVerifiedEnclavePayload, type EnclavePayload, type EnclaveSyncClient } from "../enclaveClient.vibe"
 import { dispatchAgentAction } from "../kinds/agentAction.vibe"
 import { recordMusicReceipt, recordVideosReceipt } from "../receipts.vibe"
 import { pendingRideFor, primaryHelperNameOf, type RideBookingDraft, type RunCareEffect } from "./model.vibe"
 import { numberField as readNumber, stringField as readString, type ConciergeDispatchContext } from "./providers.vibe"
 
 function hasConfirmedAlert(payload: EnclavePayload | undefined): boolean {
-  if (payload === undefined) return false
+  if (!isVerifiedEnclavePayload(payload)) return false
   if (payload.confirmed === true || payload.delivery === "AlertDelivered") return true
   const alert = isObject(payload.alert) ? payload.alert : undefined
   return alert?.delivery === "AlertDelivered"
@@ -211,6 +211,9 @@ export function circleHandlers(
         }
       }, "Couldn’t send your message for help"),
       observeSusanAlertConfirmed: (concern: AlertConcern, alertNumber: number) => run(effect () => {
+        if (!enclave.configured) return
+        const verified = try enclave.getCircle()
+        if (!isVerifiedEnclavePayload(verified)) return
         try circle.confirmSusanAlert(concern, alertNumber, sharedSentBy("PrimaryCaregiver"))
       }, "Couldn’t confirm Susan’s alert"),
       closeHomeHazard: () => run(effect () => {
@@ -268,7 +271,12 @@ export function mediaHandlers(
       try music.send({ type: "reportTitle", title }, sentBy("MusicPlayer"))
     }),
     pauseMusic: () => run(effect () => {
-      try music.send({ type: "pause" }, sentBy("Listener"))
+      try dispatchAgentAction(
+        pauseMusicAction,
+        { type: pauseMusicAction.instance.does },
+        sentBy(pauseMusicAction.instance.as),
+        (event, by) => music.send(event, by),
+      )
       videos.send({ type: "observeRadio", playing: false }, sentBy("VideoHost")) catch () => undefined
     }, "Music isn’t playing"),
     resumeMusic: () => run(effect () => {
@@ -755,7 +763,7 @@ function medAndHomeServiceHandlers(
         })
         const observedCopay = readNumber(response, "observedCopay")
         const confirmationRef = readString(response, "confirmationRef")
-        if (observedCopay !== undefined && confirmationRef !== undefined) {
+        if (isVerifiedEnclavePayload(response) && observedCopay !== undefined && confirmationRef !== undefined) {
           medications.reportPharmacyResponse({
             householdId,
             medId,
@@ -767,6 +775,9 @@ function medAndHomeServiceHandlers(
       }
     }, "Couldn’t request that medicine refill"),
     observePharmacyResponse: (medId: string, observedCopay: number, confirmationRef: string) => run(effect () => {
+      if (!enclave.configured) return
+      const verified = try enclave.getConcierge("medications")
+      if (!isVerifiedEnclavePayload(verified)) return
       const householdId = try Ref.get(householdIdRef)
       try medications.reportPharmacyResponse({
         householdId,
@@ -842,8 +853,8 @@ function medAndHomeServiceHandlers(
         if (!isTrusted) {
           try homeServices.searchGooglePlaces({ jobId: req.jobId, categoryQuery: req.category })
         }
-        if (enclave.configured) {
-          const quoteObj = isObject(quoteResponse?.quote) ? quoteResponse.quote : undefined
+        if (enclave.configured && isVerifiedEnclavePayload(quoteResponse)) {
+          const quoteObj = isObject(quoteResponse.quote) ? quoteResponse.quote : undefined
           const quotedPro = readString(quoteObj, "proId")
           const quotedCents = readNumber(quoteObj, "priceCents")
           if (quotedPro !== undefined && quotedCents !== undefined) {
@@ -883,6 +894,9 @@ function medAndHomeServiceHandlers(
       readonly priceHiCents: number
       readonly slot: number
     }) => run(effect () => {
+      if (!enclave.configured) return
+      const verified = try enclave.getConcierge("home-services")
+      if (!isVerifiedEnclavePayload(verified)) return
       try homeServices.recordVendorQuote({
         ...req,
         by: conciergeSentBy("ConciergeAgent"),

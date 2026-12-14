@@ -5,7 +5,6 @@ import { checkDueReminder } from "../../src/reminderClock.vibe"
 import { NodeFileSystem } from "@effect/platform-node"
 import { Store, storeLayer } from "@elizaos/cloud-worker"
 import { OutboundVoiceProvider } from "@repo/concierge"
-import { jsonResponse } from "../../src/enclaveRequest.ts"
 import { type EnclaveDependencies, type EnclaveDbClient, type EnclaveEnv } from "../../src/enclaveRoutes.vibe"
 import { enclaveFetchHandler, enclaveHttpLayer } from "../../src/enclaveServer.vibe"
 import { applyGraceMigrations, graceMigrationsDirectory } from "../../src/graceMigrations.vibe"
@@ -16,39 +15,87 @@ module node {
   import { createHash, createHmac } from "node:crypto"
   import { createServer } from "node:http"
 
+  export type LoopbackRequestRecord = {
+    readonly url: string
+    readonly auth: string
+    readonly headers: Readonly<Record<string, string>>
+    readonly body: string
+  }
+
   export type LoopbackProviderServer = {
     readonly origin: string
+    readonly requests: readonly LoopbackRequestRecord[]
     readonly close: () => Promise<void>
   }
 
   /** @throws {never} */
-  export function startLoopbackProviderServer(onRequest: () => void): Promise<LoopbackProviderServer> {
+  export function startLoopbackProviderServer(onRequest: () => void, failFirstPush = false): Promise<LoopbackProviderServer> {
     return new Promise((resolve, reject) => {
+      const requests: LoopbackRequestRecord[] = []
       const server = createServer((req, res) => {
-        onRequest()
-        const url = req.url ?? "/"
-        const reply = (payload: Record<string, unknown>) => {
-          const body = JSON.stringify(payload)
-          res.writeHead(200, { "content-type": "application/json" })
-          res.end(body)
-        }
-        if (url.includes("/REST/rxcui/")) {
-          reply({ properties: { rxcui: "314076", name: "lisinopril 10 MG" } })
-          return
-        }
-        if (url.includes("/drug/label.json")) {
-          reply({ results: [{ openfda: { generic_name: ["LISINOPRIL"] } }] })
-          return
-        }
-        if (url.includes("/v2/calls")) {
-          reply({ data: { call_control_id: "cc-p7-1" } })
-          return
-        }
-        if (url.includes("/v1/places:searchText")) {
-          reply({ places: [{ id: "plumber-1", displayName: { text: "Reliable Plumbing" }, primaryType: "plumber", rating: 4.9 }] })
-          return
-        }
-        reply({ ok: true })
+        const chunks: Buffer[] = []
+        req.on("data", (chunk: Buffer) => {
+          chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(String(chunk)))
+        })
+        req.on("end", () => {
+          onRequest()
+          const url = req.url ?? "/"
+          const bodyText = Buffer.concat(chunks).toString("utf8")
+          const headers: Record<string, string> = {}
+          for (const [k, v] of Object.entries(req.headers)) {
+            if (typeof v === "string") headers[k.toLowerCase()] = v
+          }
+          requests.push({
+            url,
+            auth: headers.authorization ?? "",
+            headers,
+            body: bodyText,
+          })
+          const reply = (payload: Record<string, unknown>, status = 200) => {
+            const body = JSON.stringify(payload)
+            res.writeHead(status, { "content-type": "application/json" })
+            res.end(body)
+          }
+          if (url.includes("/twirp/livekit.RoomService/CreateRoom")) {
+            reply({ sid: "RM_p7", name: "grace-call-hh_pass7" })
+            return
+          }
+          if (failFirstPush && (url.startsWith("/3/device/") || url.endsWith("/messages:send")) &&
+              requests.filter((request) => request.url === url).length === 1) {
+            reply({ error: "temporarily_unavailable" }, 503)
+            return
+          }
+          if (url.includes("/3/device/")) {
+            res.writeHead(200, { "apns-id": "apns-msg-1" })
+            res.end("")
+            return
+          }
+          if (url.includes("/messages:send")) {
+            reply({ name: "projects/grace-companion/messages/1" })
+            return
+          }
+          if (url.includes("/fail-upstream")) {
+            reply({ error: "upstream_down" }, 500)
+            return
+          }
+          if (url.includes("/REST/rxcui/")) {
+            reply({ properties: { rxcui: "314076", name: "lisinopril 10 MG" } })
+            return
+          }
+          if (url.includes("/drug/label.json")) {
+            reply({ results: [{ openfda: { generic_name: ["LISINOPRIL"] } }] })
+            return
+          }
+          if (url.includes("/v2/calls")) {
+            reply({ data: { call_control_id: "cc-p7-1" } })
+            return
+          }
+          if (url.includes("/v1/places:searchText")) {
+            reply({ places: [{ id: "plumber-1", displayName: { text: "Reliable Plumbing" }, primaryType: "plumber", rating: 4.9 }] })
+            return
+          }
+          reply({ ok: true })
+        })
       })
       server.once("error", reject)
       server.listen(0, "127.0.0.1", () => {
@@ -59,9 +106,11 @@ module node {
         }
         resolve({
           origin: `http://127.0.0.1:${String(addr.port)}`,
+          requests,
           close: () =>
             new Promise((done) => {
               server.close(() => done())
+              server.closeAllConnections()
             }),
         })
       })
@@ -76,11 +125,6 @@ module node {
   /** @throws {never} */
   export function makeRequest(url: string, init: RequestInit): Request {
     return new Request(url, init)
-  }
-
-  /** @throws {never} */
-  export function makeTextResponse(status: number, body: string, headers?: Record<string, string>): Response {
-    return new Response(body, { status, ...(headers === undefined ? {} : { headers }) })
   }
 
   /** @throws {never} */
@@ -115,7 +159,7 @@ module node {
   }
 }
 
-import { decodeJwtPayload, makeRequest, makeTextResponse, parseJsonObject, signLiveKitWebhookToken, signSystemActor, startLoopbackProviderServer } from node
+import { decodeJwtPayload, makeRequest, parseJsonObject, signLiveKitWebhookToken, signSystemActor, startLoopbackProviderServer } from node
 
 const enclaveOrigin = "https://api.graceforseniors.com"
 const webOrigin = "https://app.graceforseniors.com"
@@ -269,6 +313,7 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
         try expectDeep(preflight.status, 204)
         try expectDeep(preflight.headers.get("access-control-allow-origin"), origin)
         try expectDeep(preflight.headers.get("access-control-allow-credentials"), "true")
+        try expectDeep(preflight.headers.get("access-control-allow-headers"), "Authorization, Content-Type, Idempotency-Key, X-Request-Id, X-Grace-Tablet-Zone")
       }
       const foreign = try invokeRoute({ method: "GET", path: "/api/product/enclave/health", origin: "https://evil.attacker.example" })
       try expectDeep(foreign.status, 403)
@@ -412,27 +457,6 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
       })
       try expectDeep(regFcm.status, 200)
 
-      const capturedOutbound: Array<{ readonly url: string; readonly auth: string; readonly body: string }> = []
-      const mockExternalFetch: typeof fetch = async (input, init) => {
-        const url = input instanceof URL ? input.toString() : String(input)
-        const headers = Headers.fromInput(init?.headers)
-        const body = typeof init?.body === "string" ? init.body : ""
-        capturedOutbound.push({ url, auth: headers.authorization ?? "", body })
-        if (url.includes("/twirp/livekit.RoomService/CreateRoom")) {
-          return jsonResponse(200, { sid: "RM_p7", name: "grace-call-hh_pass7" })
-        }
-        if (url.includes("/3/device/")) {
-          return makeTextResponse(200, "", { "apns-id": "apns-msg-1" })
-        }
-        if (url.includes("/messages:send")) {
-          return jsonResponse(200, { name: "projects/grace-companion/messages/1" })
-        }
-        if (url.includes("/fail-upstream")) {
-          return jsonResponse(500, { error: "upstream_down" })
-        }
-        return jsonResponse(200, { ok: true })
-      }
-
       const defaultHealth = try invokeRoute({ method: "GET", path: "/api/product/enclave/health", account: "acc_p7_senior" })
       try expectDeep(defaultHealth.status, 200)
       try expectDeep(defaultHealth.body.features, { videoCallingEnabled: false })
@@ -447,18 +471,22 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
       const defaultViewAllowed = try invokeRoute({ method: "POST", path: "/api/product/enclave/circle", body: { action: "setScreenView", memberId: "helper", allowed: true }, account: "acc_p7_senior" })
       try expectDeep(defaultViewAllowed.status, 200)
 
+      const egressServer = try Effect.promise(() => startLoopbackProviderServer(() => undefined))
+      try (effect {
       const fullEnv = baseEnv({
         GRACE_ENABLE_VIDEO_CALLING: "true",
-        LIVEKIT_BAA_URL: "https://livekit.example.test",
+        LIVEKIT_BAA_URL: egressServer.origin,
         LIVEKIT_API_KEY: "LK_TEST_KEY",
         LIVEKIT_API_SECRET: "livekit-super-secret-signing-key",
-        APNS_ORIGIN: "https://apns.example.test",
+        APNS_ORIGIN: egressServer.origin,
         APNS_AUTH_TOKEN: "apns-jwt-secret",
-        FCM_ORIGIN: "https://fcm.example.test",
+        FCM_ORIGIN: egressServer.origin,
         FCM_PROJECT_ID: "grace-companion",
         FCM_AUTH_TOKEN: "fcm-oauth-secret",
-        STRIPE_API_URL: "https://stripe.example.test",
+        STRIPE_API_URL: egressServer.origin,
         STRIPE_API_KEY: "sk_test_zone2",
+        GOOGLE_PLACES_API_URL: egressServer.origin,
+        GOOGLE_PLACES_API_KEY: "places-test",
       })
       const enabledHealth = try invokeRoute({ method: "GET", path: "/api/product/enclave/health", account: "acc_p7_senior", env: fullEnv })
       try expectDeep(enabledHealth.body.features, { videoCallingEnabled: true })
@@ -469,7 +497,6 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
         body: { action: "syncCircle" },
         headers: { "x-grace-system-secret": systemSecret },
         env: fullEnv,
-        deps: { externalFetch: mockExternalFetch },
       })
       try expectDeep([syncCall.status, syncCall.body.error], [200, undefined], "syncCircle")
 
@@ -479,7 +506,6 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
         body: { event: { type: "syncSetUp", ready: true, staffed: true } },
         headers: { "x-grace-system-secret": systemSecret },
         env: fullEnv,
-        deps: { externalFetch: mockExternalFetch },
       })
       try expectDeep([syncSetUp.status, syncSetUp.body.error], [200, undefined], "syncSetUp")
 
@@ -489,14 +515,13 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
         body: { event: { type: "placeCall", callee: "primary", wantsScreen: false, privateContext: "" } },
         account: "acc_p7_senior",
         env: fullEnv,
-        deps: { externalFetch: mockExternalFetch },
       })
       try expectDeep([placeCall.status, placeCall.body.error], [200, undefined], "placeCall")
       const livekit = placeCall.body.livekit as { readonly url: string; readonly roomName: string; readonly token: string; readonly identity: string; readonly transport: string }
-      try expectDeep(livekit.url, "https://livekit.example.test")
+      try expectDeep(livekit.url, egressServer.origin)
       try expectDeep(livekit.roomName, "grace-call-hh_pass7")
       try expectDeep(livekit.identity, "senior")
-      try expectDeep(livekit.transport, "livekit")
+      try expectDeep(livekit.transport, "emulator")
       const jwtParts = livekit.token.split(".")
       try expectDeep(jwtParts.length, 3)
       const jwtPayload = decodeJwtPayload(livekit.token)
@@ -509,24 +534,34 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
         path: "/api/product/enclave/calling",
         account: "acc_p7_primary",
         env: fullEnv,
-        deps: { externalFetch: mockExternalFetch },
       })
       try expectDeep(primaryPoll.status, 200)
       const primaryLk = primaryPoll.body.livekit as { readonly identity: string; readonly transport: string; readonly token: string }
-      try expectDeep([primaryLk.identity, primaryLk.transport, decodeJwtPayload(primaryLk.token).sub], ["primary", "livekit", "primary"])
-      try expectDeep(capturedOutbound.some((r) => r.url === "https://livekit.example.test/twirp/livekit.RoomService/CreateRoom"), true)
-      try expectDeep(capturedOutbound.some((r) => r.url === "https://apns.example.test/3/device/apns-voip-tok-1"), true)
-      try expectDeep(capturedOutbound.some((r) => r.url === "https://fcm.example.test/v1/projects/grace-companion/messages:send"), true)
+      try expectDeep([primaryLk.identity, primaryLk.transport, decodeJwtPayload(primaryLk.token).sub], ["primary", "emulator", "primary"])
+      try expectDeep(egressServer.requests.some((r) => r.url === "/twirp/livekit.RoomService/CreateRoom"), true)
+      try expectDeep(egressServer.requests.some((r) => r.url === "/3/device/apns-voip-tok-1"), true)
+      try expectDeep(egressServer.requests.some((r) => r.url === "/v1/projects/grace-companion/messages:send"), true)
 
       const zone2Apns = try invokeRoute({
         method: "POST",
         path: "/api/product/enclave/zone2/dispatch",
         body: { vendor: "ApnsFcmVendor", payload: { eventId: "evt-push-1", category: "reminder_due" } },
         env: fullEnv,
-        deps: { externalFetch: mockExternalFetch },
       })
       try expectDeep(zone2Apns.status, 200)
       try expectDeep(zone2Apns.body.dispatched, true)
+
+      const zone2Places = try invokeRoute({
+        method: "POST",
+        path: "/api/product/enclave/zone2/dispatch",
+        body: { vendor: "GooglePlacesVendor", payload: { placeCategoryQuery: "licensed plumber" } },
+        env: fullEnv,
+      })
+      try expectDeep(zone2Places.status, 200)
+      try expectDeep(zone2Places.body.dispatched, true)
+      const placesReq = egressServer.requests.find((r) => r.url === "/v1/places:searchText")
+      try expectDeep(placesReq?.headers["x-goog-api-key"], "places-test")
+      try expectDeep((placesReq?.headers["x-goog-fieldmask"] ?? "").includes("places.id"), true)
 
       const zone2Fail = try invokeRoute({
         method: "POST",
@@ -537,12 +572,12 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
           targetPath: "/fail-upstream",
         },
         env: fullEnv,
-        deps: { externalFetch: mockExternalFetch },
       })
       try expectDeep(zone2Fail.status, 502)
       try expectDeep(zone2Fail.body.dispatched, false)
       try expectDeep(zone2Fail.body.error, "zone2_upstream_failed")
       try expectDeep(zone2Fail.body.status, 500)
+      }).pipe(Effect.ensuring(Effect.promise(() => egressServer.close())))
     }
   })
 
@@ -550,40 +585,32 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
   it.effect("The enclave wakes for a tablet-zone reminder with Companion closed, rechecks answers and sends only an opaque alert", () => effect {
     provide Layer.mergeAll(storeLayer({ kind: "pglite", file: undefined }), NodeFileSystem.layer) {
       const { trackedDb, observedDepths, recordDepth } = try setupTrackedPass7()
+      const relay = try Effect.promise(() => startLoopbackProviderServer(recordDepth, true))
+      try (effect {
       const env = baseEnv({
-        FCM_ORIGIN: "https://fcm.example.test", FCM_PROJECT_ID: "grace-companion", FCM_AUTH_TOKEN: "test-fcm",
-        APNS_ORIGIN: "https://apns.example.test", APNS_AUTH_TOKEN: "test-apns",
+        FCM_ORIGIN: relay.origin, FCM_PROJECT_ID: "grace-companion", FCM_AUTH_TOKEN: "test-fcm",
+        APNS_ORIGIN: relay.origin, APNS_AUTH_TOKEN: "test-apns",
       })
-      const messages: string[] = []
-      const apple: Array<{ url: string; topic: string; type: string; body: string }> = []
-      const relay: typeof fetch = async (input, init) => {
-        recordDepth()
-        const url = String(input)
-        const body = typeof init?.body === "string" ? init.body : ""
-        if (url.startsWith("https://apns.example.test/")) {
-          const headers = Headers.fromInput(init?.headers)
-          apple.push({ url, topic: headers["apns-topic"] ?? "", type: headers["apns-push-type"] ?? "", body })
-          return jsonResponse(apple.length === 1 ? 503 : 200, {})
-        }
-        messages.push(body)
-        return jsonResponse(messages.length === 1 ? 503 : 200, {})
-      }
+      const messages = () => relay.requests.filter((r) => r.url === "/v1/projects/grace-companion/messages:send").map((r) => r.body)
+      const apple = () => relay.requests.filter((r) => r.url.startsWith("/3/device/")).map(({ url, headers, body }) => ({
+        url, topic: headers["apns-topic"], type: headers["apns-push-type"], body,
+      }))
       // spec/companion/notifications.md, "Story: Get a push only when something needs me, and never her private details"
       effect function expectAlert(index: number, category: string, body: string) {
-        const delivery = apple[index]
+        const delivery = apple()[index]
         const payload = parseJsonObject(delivery?.body ?? "")
         const eventId = payload.eventId
         try expectDeep(typeof eventId === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(eventId), true)
         try expectDeep([delivery?.url, delivery?.topic, delivery?.type], [
-          "https://apns.example.test/3/device/primary-iphone", "technology.graceful.companion", "alert",
+          "/3/device/primary-iphone", "technology.graceful.companion", "alert",
         ])
         const alert = { title: "Grace", body }
         try expectDeep(payload, { aps: { alert, category, "content-available": 1 }, eventId, category })
-        try expectDeep(parseJsonObject(messages[index] ?? ""), {
+        try expectDeep(parseJsonObject(messages()[index] ?? ""), {
           message: { token: "primary-phone", notification: alert, data: { eventId, category } },
         })
       }
-      const check = () => checkDueReminder(trackedDb, env, relay)
+      const check = () => checkDueReminder(trackedDb, env)
       const path = "/api/product/enclave/reminders"
       const primary = "acc_p7_primary"
       const senior = "acc_p7_senior"
@@ -629,8 +656,8 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
       try expectDeep(try check(), false, "No alert after 61 minutes")
       try TestClock.adjust("1 minute")
       try expectDeep(try check(), true, "Hold in quiet hours")
-      try expectDeep(messages, [])
-      try expectDeep(apple, [])
+      try expectDeep(messages(), [])
+      try expectDeep(apple(), [])
       const reply = try invokeRoute({
         method: "POST", path, account: senior, body: { action: "complete", id: "answered", outcomeDate: startDate, expectedRevision: saved.body.revision },
       })
@@ -638,27 +665,27 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
       try expectDeep((try prefs(false)).status, 200)
       try expectDeep(try check(), true, "Release only the unanswered occurrence")
       try expectDeep(try check(), false, "Do not double-send while retrying")
-      try expectDeep(messages.length, 1)
-      try expectDeep(messages[0]?.includes("missed_reminder"), true)
+      try expectDeep(messages().length, 1)
+      try expectDeep(messages()[0]?.includes("missed_reminder"), true)
       try expectAlert(0, "missed_reminder", "A reminder needs your attention.")
       try TestClock.adjust("2 minutes")
       try expectDeep(try check(), true, "Retry after a relay failure")
-      try expectDeep(messages[0], messages[1])
-      try expectDeep(apple[0], apple[1])
+      try expectDeep(messages()[0], messages()[1])
+      try expectDeep(apple()[0], apple()[1])
       try TestClock.adjust("2 minutes")
       try check()
-      try expectDeep(messages.length, 2)
-      try expectDeep(apple.length, 2)
+      try expectDeep(messages().length, 2)
+      try expectDeep(apple().length, 2)
       try TestClock.adjust("1 day")
       try expectDeep(try check(), true, "Use last contact on the following day")
-      try expectDeep(messages[2]?.includes("tablet_unreachable"), true)
+      try expectDeep(messages()[2]?.includes("tablet_unreachable"), true)
       try expectAlert(2, "tablet_unreachable", "We can’t reach the tablet.")
       try expectDeep((try prefs(false, false)).status, 200)
       try TestClock.adjust("11 hours")
       try expectDeep(try check(), true, "Respect the notification setting")
-      try expectDeep(messages.length, 3)
-      try expectDeep(apple.length, 3)
-      try expectDeep(messages.every((body) => body.includes("primary-phone") && !/Private|walking|hh_pass7|other-phone|2024-12-09/.test(body)), true)
+      try expectDeep(messages().length, 3)
+      try expectDeep(apple().length, 3)
+      try expectDeep(messages().every((body) => body.includes("primary-phone") && !/Private|walking|hh_pass7|other-phone|2024-12-09/.test(body)), true)
       try expectDeep(observedDepths, [0, 0, 0, 0, 0, 0])
       try expectDeep((try invokeRoute({ method: "POST", path, body: { action: "replaceAll", reminders: [] } })).status, 200)
       try TestClock.adjust("1 day")
@@ -687,6 +714,7 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
       try expectDeep(try devices(), [{ member_id: "editor", device_id: "phone", platform: "fcm" }, remaining])
       try expectDeep((try remove("acc_p7_editor", "editor")).status, 200)
       try expectDeep(try devices(), [remaining])
+      }).pipe(Effect.ensuring(Effect.promise(() => relay.close())))
     }
   })
 
@@ -755,6 +783,10 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
           dbOverride: trackedDb,
         })
         try expectDeep([quoteCall.status, quoteCall.body.error], [200, undefined], "quoteCall")
+        const voiceAfterQuote = try invokeRoute({ method: "GET", path: "/api/product/enclave/concierge/voice", account: "acc_p7_concierge" })
+        try expectDeep((voiceAfterQuote.body.currentCall as Record<string, unknown>).phase, "Dialing", "home services persisted voice state")
+        const endQuoteCall = try invokeRoute({ method: "POST", path: "/api/product/enclave/concierge/voice", body: { action: "end" }, account: "acc_p7_concierge", env: voiceEnv })
+        try expectDeep([endQuoteCall.status, endQuoteCall.body.error], [200, undefined], "end quote call before voiceDial")
         try expectDeep(observedDepths.length > 0 && observedDepths.every((d) => d === 0), true)
 
       const remUpsert = try invokeRoute({
@@ -986,17 +1018,9 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
     provide Layer.mergeAll(storeLayer({ kind: "pglite", file: undefined }), NodeFileSystem.layer) {
       const { trackedDb, observedDepths, recordDepth } = try setupTrackedPass7()
       const providerServer = try Effect.promise(() => startLoopbackProviderServer(recordDepth))
-      const externalFetch: typeof fetch = async (input) => {
-        recordDepth()
-        const url = String(input)
-        if (url.includes("/twirp/livekit.RoomService/CreateRoom")) {
-          return jsonResponse(200, { sid: "RM_join_1", name: "grace-call-hh_pass7" })
-        }
-        return jsonResponse(200, { ok: true })
-      }
       const fullEnv = baseEnv({
         GRACE_ENABLE_VIDEO_CALLING: "true",
-        LIVEKIT_BAA_URL: "https://livekit.graceforseniors.com",
+        LIVEKIT_BAA_URL: providerServer.origin,
         LIVEKIT_API_KEY: "lk_key_wave2",
         LIVEKIT_API_SECRET: "lk_secret_wave2_32bytes_minimum_ok",
         GOOGLE_PLACES_API_URL: providerServer.origin,
@@ -1004,6 +1028,8 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
         TELNYX_BAA_API_URL: providerServer.origin,
         TELNYX_BAA_API_KEY: "telnyx_test_key",
         TELNYX_CONNECTION_ID: "conn_wave2",
+        TELNYX_VOICE: "female",
+        TELNYX_POOL_DID: "+18005559999",
       })
       try (effect {
       const postCalling = (body: unknown, opts: { readonly account?: string; readonly headers?: Record<string, string> }) =>
@@ -1012,7 +1038,6 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
           path: "/api/product/enclave/calling",
           body,
           env: fullEnv,
-          deps: { externalFetch },
           dbOverride: trackedDb,
           ...opts,
         })
@@ -1023,14 +1048,6 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
 
       const uninvitedJoin = try postCalling({ action: "joinCall" }, { account: "acc_p7_helper" })
       try expectDeep(uninvitedJoin.status, 403, "uninvited helper cannot joinCall")
-
-      const joined = try postCalling({ action: "joinCall" }, { account: "acc_p7_primary" })
-      try expectDeep([joined.status, joined.body.error], [200, undefined], "primary joinCall")
-      const joinedState = joined.body.state as Record<string, unknown>
-      const joinedLk = joined.body.livekit as Record<string, unknown>
-      try expectDeep(joinedState.phase, "Ringing")
-      try expectDeep([joinedLk.identity, joinedLk.transport, joinedLk.roomName], ["primary", "livekit", "grace-call-hh_pass7"])
-      try expectDeep(typeof joinedLk.token === "string" && joinedLk.token.split(".").length === 3, true)
 
       const sendWebhook = (payload: Record<string, unknown>, authOverride?: string) => {
         const raw = JSON.stringify(payload)
@@ -1052,6 +1069,15 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
       try expectDeep(seniorJoinedWh.status, 200)
       const primaryJoinedWh = try sendWebhook({ event: "participant_joined", room: roomMeta, participant: { identity: "primary" } })
       try expectDeep([primaryJoinedWh.status, (primaryJoinedWh.body.state as Record<string, unknown>).phase], [200, "Live"])
+
+      const joined = try postCalling({ action: "joinCall" }, { account: "acc_p7_primary" })
+      try expectDeep([joined.status, joined.body.error], [200, undefined], "primary joinCall")
+      const joinedState = joined.body.state as Record<string, unknown>
+      const joinedLk = joined.body.livekit as Record<string, unknown>
+      try expectDeep(joinedState.phase, "Live")
+      try expectDeep([joinedLk.identity, joinedLk.transport, joinedLk.roomName], ["primary", "emulator", "grace-call-hh_pass7"])
+      try expectDeep(typeof joinedLk.token === "string" && joinedLk.token.split(".").length === 3, true)
+
       const linkLostWh = try sendWebhook({ event: "participant_connection_aborted", room: roomMeta, participant: { identity: "primary" } })
       try expectDeep([linkLostWh.status, (linkLostWh.body.state as Record<string, unknown>).reconnecting], [200, ["primary"]])
       const linkRestoredWh = try sendWebhook({ event: "participant_joined", room: roomMeta, participant: { identity: "primary" } })
@@ -1120,7 +1146,31 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
       const jobs = ((seniorHomeQuotes.body.state as Record<string, unknown>).jobs ?? []) as ReadonlyArray<Record<string, unknown>>
       try expectDeep(jobs[0]?.phase, "PricesReady")
       try expectDeep(Array.isArray(seniorHomeQuotes.body.candidates) && seniorHomeQuotes.body.candidates.length > 0, true)
-      try expectDeep(observedDepths.length >= 3 && observedDepths.every((d) => d === 0), true)
+      const dialCall = providerServer.requests.find((r) => r.url === "/v2/calls")
+      try expectDeep(parseJsonObject(dialCall?.body ?? "").from, "+18005559999", "requestQuotes uses TELNYX_POOL_DID not TELNYX_VOICE")
+      const voiceAfterQuotes = try invokeRoute({ method: "GET", path: "/api/product/enclave/concierge/voice", account: "acc_p7_concierge" })
+      try expectDeep((voiceAfterQuotes.body.currentCall as Record<string, unknown>).phase, "Dialing", "requestQuotes persisted voice state")
+      const shredObserved: number[] = []
+      const shredRes = try invokeRoute({
+        method: "POST",
+        path: "/api/product/enclave/privacy/shred",
+        body: {},
+        account: "acc_p7_primary",
+        env: fullEnv,
+        dbOverride: trackedDb,
+        deps: {
+          cryptoShredPort: {
+            async shredHousehold() {
+              recordDepth()
+              shredObserved.push(observedDepths[observedDepths.length - 1] ?? -1)
+              return { kmsScheduledDeletion: true, s3ObjectsPurged: true }
+            },
+          },
+        },
+      })
+      try expectDeep([shredRes.status, shredRes.body.hdekStatus], [200, "HdekDestroyed"], "two-phase shred completed")
+      try expectDeep(shredObserved, [0], "KMS/S3 shred runs outside DB advisory lock")
+      try expectDeep(observedDepths.length >= 4 && observedDepths.every((d) => d === 0), true)
       }).pipe(Effect.ensuring(Effect.promise(() => providerServer.close())))
     }
   })

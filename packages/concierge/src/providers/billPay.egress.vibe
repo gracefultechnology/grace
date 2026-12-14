@@ -33,11 +33,9 @@ module node {
       readonly idempotencyKey?: string
       readonly correlationId?: string
       readonly allowNotFound?: boolean
-      readonly fetchImpl?: typeof fetch
     },
   ): Promise<unknown> {
     const url = buildProviderUrl(apiUrl, path)
-    const doFetch = options?.fetchImpl ?? globalThis.fetch
     const headers: Record<string, string> = {
       authorization: `Bearer ${bearerToken}`,
       ...(options?.payload !== undefined ? { "content-type": "application/json" } : {}),
@@ -48,7 +46,7 @@ module node {
         ? { "X-Grace-Correlation-Id": options.correlationId }
         : {}),
     }
-    const response = await doFetch(url, {
+    const response = await globalThis.fetch(url, {
       method,
       headers,
       ...(options?.payload === undefined ? {} : { body: JSON.stringify(options.payload) }),
@@ -66,14 +64,12 @@ module node {
     payload: Readonly<Record<string, unknown>>,
     idempotencyKey: string,
     timeoutMs: number,
-    fetchImpl?: typeof fetch,
     correlationId?: string,
   ): Promise<string> {
     const raw = await requestAdapter(apiUrl, endpointPath, "POST", declassifyToCheckbookHeader(apiKey), timeoutMs, {
       payload,
       idempotencyKey,
       ...(correlationId === undefined ? {} : { correlationId }),
-      ...(fetchImpl === undefined ? {} : { fetchImpl }),
     })
     return parseBillPaymentRef(raw)
   }
@@ -84,7 +80,6 @@ module node {
     apiKey: SecretCheckbookApiKey,
     paymentRef: string,
     timeoutMs: number,
-    fetchImpl?: typeof fetch,
     correlationId?: string,
   ): Promise<FetchedBillPaymentStatus | undefined> {
     const raw = await requestAdapter(
@@ -96,7 +91,6 @@ module node {
       {
         allowNotFound: true,
         ...(correlationId === undefined ? {} : { correlationId }),
-        ...(fetchImpl === undefined ? {} : { fetchImpl }),
       },
     )
     return parseBillPaymentStatusResponse(raw)
@@ -108,7 +102,6 @@ module node {
     apiKey: SecretCheckbookApiKey,
     idempotencyKey: string,
     timeoutMs: number,
-    fetchImpl?: typeof fetch,
     correlationId?: string,
   ): Promise<readonly FetchedBillPaymentStatus[]> {
     const raw = await requestAdapter(
@@ -119,7 +112,6 @@ module node {
       timeoutMs,
       {
         ...(correlationId === undefined ? {} : { correlationId }),
-        ...(fetchImpl === undefined ? {} : { fetchImpl }),
       },
     )
     return parseBillPaymentListResponse(raw)
@@ -131,7 +123,6 @@ module node {
     apiKey: SecretCheckbookApiKey,
     paymentRef: string,
     timeoutMs: number,
-    fetchImpl?: typeof fetch,
     correlationId?: string,
   ): Promise<unknown> {
     return requestAdapter(
@@ -143,7 +134,6 @@ module node {
       {
         payload: {},
         ...(correlationId === undefined ? {} : { correlationId }),
-        ...(fetchImpl === undefined ? {} : { fetchImpl }),
       },
     )
   }
@@ -154,13 +144,11 @@ module node {
     apiKey: SecretPlaidApiKey,
     householdOpaqueId: string,
     timeoutMs: number,
-    fetchImpl?: typeof fetch,
     correlationId?: string,
   ): Promise<number> {
     const raw = await requestAdapter(apiUrl, "/v1/rolling-average", "POST", declassifyToPlaidHeader(apiKey), timeoutMs, {
       payload: { householdId: householdOpaqueId },
       ...(correlationId === undefined ? {} : { correlationId }),
-      ...(fetchImpl === undefined ? {} : { fetchImpl }),
     })
     return parsePlaidRollingAverage(raw)
   }
@@ -171,13 +159,11 @@ module node {
     apiKey: SecretPlaidApiKey,
     householdRef: string,
     timeoutMs: number,
-    fetchImpl?: typeof fetch,
     correlationId?: string,
   ): Promise<FetchedPlaidLinkToken> {
     const raw = await requestAdapter(apiUrl, "/v1/link/token", "POST", declassifyToPlaidHeader(apiKey), timeoutMs, {
       payload: { householdRef },
       ...(correlationId === undefined ? {} : { correlationId }),
-      ...(fetchImpl === undefined ? {} : { fetchImpl }),
     })
     return parsePlaidLinkTokenResponse(raw)
   }
@@ -188,13 +174,11 @@ module node {
     apiKey: SecretPlaidApiKey,
     publicToken: string,
     timeoutMs: number,
-    fetchImpl?: typeof fetch,
     correlationId?: string,
   ): Promise<FetchedPlaidItemExchange> {
     const raw = await requestAdapter(apiUrl, "/v1/item/exchange", "POST", declassifyToPlaidHeader(apiKey), timeoutMs, {
       payload: { publicToken },
       ...(correlationId === undefined ? {} : { correlationId }),
-      ...(fetchImpl === undefined ? {} : { fetchImpl }),
     })
     return parsePlaidItemExchangeResponse(raw)
   }
@@ -206,13 +190,11 @@ module node {
     itemRef: string,
     cursor: string | undefined,
     timeoutMs: number,
-    fetchImpl?: typeof fetch,
     correlationId?: string,
   ): Promise<FetchedPlaidTransactionsSync> {
     const raw = await requestAdapter(apiUrl, "/v1/transactions/sync", "POST", declassifyToPlaidHeader(apiKey), timeoutMs, {
       payload: { itemRef, ...(cursor === undefined ? {} : { cursor }) },
       ...(correlationId === undefined ? {} : { correlationId }),
-      ...(fetchImpl === undefined ? {} : { fetchImpl }),
     })
     return parsePlaidTransactionsSyncResponse(raw)
   }

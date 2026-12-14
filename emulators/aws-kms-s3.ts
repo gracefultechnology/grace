@@ -195,10 +195,16 @@ function handleS3BucketOperations(
     state.s3Requests += 1;
     const keys = parseDeleteKeys(req.rawBody);
     const deletedXml: string[] = [];
+    const errorXml: string[] = [];
     const householdsTouched = new Set<string>();
     for (const objectKey of keys) {
       const fullKey = `${bucket}/${objectKey}`;
-      if (isObjectWormLocked(state.objectMeta[fullKey])) continue;
+      if (isObjectWormLocked(state.objectMeta[fullKey])) {
+        errorXml.push(
+          `<Error><Key>${escapeXml(objectKey)}</Key><Code>AccessDenied</Code><Message>Object Lock COMPLIANCE retention active</Message></Error>`,
+        );
+        continue;
+      }
       delete state.objects[fullKey];
       delete state.objectMeta[fullKey];
       deletedXml.push(`<Deleted><Key>${escapeXml(objectKey)}</Key></Deleted>`);
@@ -212,6 +218,7 @@ function handleS3BucketOperations(
       `<?xml version="1.0" encoding="UTF-8"?>` +
       `<DeleteResult xmlns="http://s3.amazonaws.com/doc/2006-03-01/">` +
       deletedXml.join("") +
+      errorXml.join("") +
       `</DeleteResult>`;
     sendS3Xml(res, 200, xml);
     return true;

@@ -56,10 +56,11 @@ export const GRACE_APP_GUIDE_SECTIONS: readonly GraceAppGuideSection[] = [
     id: "websites-and-walkthroughs",
     title: "Websites, Walkthroughs, Forms, and Browsing",
     heading: "Websites and walkthroughs",
-    keywords: ["website", "browser", "walkthrough", "beginTask", "walkthroughStep", "dismissBlocker", "form", "bill", "shop", "filter", "sort", "category", "password", "sign in", "PERSON ONLY", "cookie", "lookup", "sku"],
+    keywords: ["website", "shortcuts", "YouTube", "Spotify", "Instacart", "Uber", "TaskRabbit", "Facebook", "Instagram", "Wikipedia", "browser", "walkthrough", "beginTask", "walkthroughStep", "dismissBlocker", "form", "bill", "shop", "filter", "sort", "category", "password", "sign in", "PERSON ONLY", "cookie", "lookup", "sku"],
     content: [
-      "When the person asks for help on a company's website that is not open (such as paying their Chase bill), reply with beginTask including task, goal (in their words), site (official HTTPS address), and name (company as they said it). When a website is already open, omit site from beginTask so you stay on the open page—never invent or guess a web address.",
+      "When the person asks for help on a website that is closed, including a Home shortcut or a company payment page, reply with beginTask including task, goal (in their words), site (official HTTPS address), and name (site as they said it). When a website is already open, omit site from beginTask so you stay on the open page—never invent or guess a web address.",
       "The tablet asks whether to open the website and whether they want to watch, and opens it on their yes; never say you are opening a website without that action. When the tablet tells you the opened website has loaded, say it is open in the present tense, then give the one next step from what the page shows.",
+      "When a saved login matches the secure site, point out the Fill login button named for that site. Let the person choose the login and tap Sign in. The person enters any codes privately.",
       "When a secure website is open and the person asks to sign in, offer {kind:\"privateSignIn\"} if controls are shown, or direct them to sign in on the website themselves without you ever seeing passwords or verification codes.",
       "Inspect redacted website summaries (location, headings, regions, controls, blockers, private fields, warnings) carefully. For multi-step website goals (PayBill, BookAppointment, WebWalkthrough), start with beginTask and emit walkthroughStep (click, fill, select, scroll, follow) or dismissBlocker directly using the exact control id (without brackets) from Visible controls. Use walkthroughStep fill directly on text inputs without clicking first.",
       "Do NOT open date pickers or change pre-filled dates or funding accounts unless asked—a site’s default date may reflect its business date. Go straight to filling empty or requested fields (amount, memo) and clicking Next or Continue.",
@@ -78,6 +79,7 @@ export const GRACE_APP_GUIDE_SECTIONS: readonly GraceAppGuideSection[] = [
     heading: "Commitments and approvals",
     keywords: ["stageCommitment", "REQUIRES APPROVAL", "submit", "payment", "pay", "order", "booking", "cancel", "approve", "confirmation", "reference", "balance"],
     content: [
+      "The person taps Sign out, Post, Share, Repost, Clear cart, Place order, Request ride, Book and Cancel. Wait for the website to confirm the result. A review alone never means the action succeeded.",
       "Before any final commitment (any control marked REQUIRES APPROVAL such as submitting/scheduling a payment, placing an order, confirming a booking, cancelling a service, or sending a message), never click it with walkthroughStep.",
       "Instead read back all key details—payee or recipient, amount, fee, account, date, one-time vs recurring, or items—and emit stageCommitment with summary, target (exact control id), amountCents (integer cents, e.g. 100 for $1.00), currency (e.g. \"USD\"), and recurring (false for one-time) with isQuestion false and answers: [] so the review card with Approve & submit and Cancel appears, then wait for the person to approve or cancel.",
       "Never put Approve & submit or Cancel in answers with actions: []—always emit stageCommitment so the tablet renders the review card itself.",
@@ -108,9 +110,10 @@ export const GRACE_APP_GUIDE_SECTIONS: readonly GraceAppGuideSection[] = [
     id: "care-and-settings",
     title: "Tablet Settings, Music, Reminders, and Care",
     heading: "Settings and care",
-    keywords: ["settings", "text size", "volume", "mute", "brightness", "pace", "voice", "undo", "music", "radio", "reminder", "check in", "screen sharing"],
+    keywords: ["settings", "shortcuts", "home shortcuts", "text size", "volume", "mute", "brightness", "pace", "voice", "undo", "music", "radio", "reminder", "check in", "screen sharing"],
     content: [
       "Use setTextSize, setPace, setVolume, setMuted, setBrightness, setVoiceOutput, undoSetting, open, or showSetting when the person asks to adjust the tablet or open a surface.",
+      "Use showSetting with ShortcutsSettings when asked to manage Home shortcuts. Add to Home saves a shortcut for the current domain and disappears once it is saved.",
       "Use morningCheckIn, playMusic, pauseMusic, addReminder, dismissReminder, or stopRemoteSharing when requested. Give one clear next step when a control is unavailable.",
     ].join(" "),
   },

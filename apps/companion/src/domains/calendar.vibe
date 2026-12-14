@@ -43,6 +43,7 @@ import {
   type ReminderRepeat,
 } from "../companionTypes.ts"
 import type { EnclaveAreaSnapshot, EnclaveClient, EnclaveCompanionSyncPayload, EnclaveReminderActionPayload, EnclaveReminderItem, EnclaveRemindersSnapshot } from "../enclaveClient.vibe"
+import { isVerifiedEnclaveAck } from "../enclaveAck.ts"
 import { recordSharedCalendarReceipt } from "../receipts.vibe"
 import type { ReactiveStore } from "./reactiveStore.ts"
 import { ActionRefused, actorFor, ensureAllowed, type CompanionSession } from "./session.vibe"
@@ -245,11 +246,14 @@ effect function persistCalendar(
     }
     throw error
   }
+  if (!isVerifiedEnclaveAck("enclaveAck" in saved ? saved.enclaveAck : saved)) {
+    throw new ActionRefused({ reason: "Couldn’t confirm the calendar update." })
+  }
   if ((try sessionSvc.get()) !== session ||
-      (saved && session.householdId && session.householdId !== saved.householdId)) {
+      ("householdId" in saved && session.householdId && session.householdId !== saved.householdId)) {
     throw new ActionRefused({ reason: "The signed-in account changed." })
   }
-  if (saved) {
+  if ("data" in saved) {
     const created = payload.action === "createSharedEvent" && typeof payload.data.id === "string" ? payload.data.id : undefined
     try sync(() => installCalendar(store, saved, created))
   }

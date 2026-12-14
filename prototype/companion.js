@@ -1689,7 +1689,7 @@
 
     if (act === "exec-rec-start") {
       S.executorRecovery = "DelayActive";
-      appendAudit("Anna", "BreakGlass", "Initiated 72h 2-of-2 Shamir Executor Vault Recovery");
+      appendAudit("Anna", "Vault", "Initiated 72h 2-of-2 Shamir Executor Vault Recovery");
       showToast("72h Executor Recovery started (vetoable)");
       render();
       return;
@@ -1697,7 +1697,7 @@
 
     if (act === "exec-rec-veto") {
       S.executorRecovery = "Idle";
-      appendAudit("Margaret", "BreakGlass", "Active VETO cancelled Executor Vault Recovery");
+      appendAudit("Margaret", "Vault", "Active VETO cancelled Executor Vault Recovery");
       showToast("Executor Vault Recovery vetoed");
       render();
       return;

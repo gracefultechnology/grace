@@ -54,7 +54,7 @@ export service GroceryMerchantProvider {
   createShoppingListLink?(req: ShoppingListLinkRequest): FetchedShoppingListLink!ProviderBoundaryError
 }
 
-export function makeGroceryMerchantProviderHttp(env: ConciergeProvidersHttpEnv, timeoutMs: number, fetchImpl?: typeof fetch) {
+export function makeGroceryMerchantProviderHttp(env: ConciergeProvidersHttpEnv, timeoutMs: number) {
   effect function requireGroceryConfig(operation: string) {
     return try requireSealedEndpointConfig(
       "GroceryMerchantProvider",
@@ -65,7 +65,6 @@ export function makeGroceryMerchantProviderHttp(env: ConciergeProvidersHttpEnv, 
       "Grocery merchant HTTPS API URL and API key are required",
     )
   }
-
   return Layer.succeed(GroceryMerchantProvider, {
     effect submitCart(req: GroceryCartSubmitRequest) {
       try requirePositiveInt("GroceryMerchantProvider", "submitCart", "totalCents", req.totalCents)
@@ -113,7 +112,6 @@ export function makeGroceryMerchantProviderHttp(env: ConciergeProvidersHttpEnv, 
           payload,
           idempotencyKey,
           timeoutMs,
-          fetchImpl,
           req.correlationId,
         ),
       )
@@ -159,7 +157,6 @@ export function makeGroceryMerchantProviderHttp(env: ConciergeProvidersHttpEnv, 
           payload,
           idempotencyKey,
           timeoutMs,
-          fetchImpl,
           req.correlationId,
         ),
       )

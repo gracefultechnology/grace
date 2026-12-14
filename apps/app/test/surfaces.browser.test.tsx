@@ -1,10 +1,13 @@
 // spec/shared/calling.md, "Story: Call someone from the tablet"; spec/shared/calling.md, "Story: Keep the call while using the tablet"; spec/shared/calling.md, "Story: Answer a call"; spec/app/calendar.md, "Story: Be reminded at the time and say I did it"; spec/app/files.md, "Story: Find and open something I saved"; spec/app/files.md, "Story: Look at my photos and have my papers read to me"; spec/app/files.md, "Story: Save, share and remove the chosen file"; spec/app/music.md, "Story: Listen to the radio"; spec/app/videos.md, "Story: Watch what my family sent"; spec/concierge/ridePlanning.md, "Story: Book a ride"; spec/concierge/groceryAndErrands.md, "Story: Restock the usual"; spec/concierge/homeServices.md, "Story: Find and hire help"; spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"; spec/shared/careCircle.md, "Story: Tell Susan something is wrong at home"; spec/shared/careCircle.md, "Story: Choose who can call me, view my screen, and control my screen independently"
+import { HomeScreen } from "@repo/ui";
 import { Effect, ManagedRuntime } from "effect";
 import { act } from "react";
+import { createRoot } from "react-dom/client";
 import { expect, it } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { application } from "../src/app.vibe";
 import { CarePlatform } from "../src/carePlatform.vibe";
+import { homePagesFor, type Shortcut } from "../src/shortcuts.vibe";
 import { seededCareBoundary, setTabletOnline } from "./careFixtures.ts";
 import { fakeEnclave } from "./fakeEnclave.ts";
 import { actOnScreen, mount, signInToGrace } from "./screen.tsx";
@@ -301,6 +304,15 @@ it("Rides booking, Delivery item edit/checkout, Services visit-day, HazardSheet,
   await expect.element(page.getByText(/Good (?:morning|afternoon|evening), Eleanor/)).toBeVisible();
 });
 
+// spec/app/shortcuts.md, "Story: Open everyday web apps from quarter tiles on Home"
+async function expectShortcut(name: string) {
+  const tile = page.getByRole("button", { name, exact: true });
+  await expect.element(tile).toBeVisible();
+  await expect.element(tile).toHaveAttribute("data-story", 'spec/app/shortcuts.md, "Story: Open everyday web apps from quarter tiles on Home"');
+  await expect.element(tile).toHaveAttribute("data-quint", "openShortcut");
+  return tile;
+}
+
 // spec/app/shell.md, "Story: Reach everyday tasks from Home"; spec/shared/calling.md, "Story: See video calling on Home"; spec/shared/careCircle.md, "Story: Choose who can call me, view my screen, and control my screen independently"
 it("Default-OFF videoCallingEnabled hides Video calling, Benefits, and screen control while exposing tablet parity settings", async () => {
   const enclave = fakeEnclave();
@@ -310,7 +322,12 @@ it("Default-OFF videoCallingEnabled hides Video calling, Benefits, and screen co
   await expect.element(page.getByRole("button", { name: /^Reminders\b/ })).toBeVisible();
   expect(page.getByRole("button", { name: /^Video calling\b/ }).query()).toBeNull();
 
+  // spec/app/shortcuts.md, "Story: Open everyday web apps from quarter tiles on Home"
+  await act(() => userEvent.click(page.getByRole("button", { name: "Page 3", exact: true })));
+  for (const name of ["YouTube Videos", "Spotify Music", "Instacart Delivery", "Uber Rides"]) await expectShortcut(name);
+
   await act(() => userEvent.click(page.getByRole("button", { name: "Page 4", exact: true })));
+  for (const name of ["TaskRabbit Home Services", "Facebook Social", "Instagram Social", "Wikipedia Encyclopedia"]) await expectShortcut(name);
   await expect.element(page.getByRole("button", { name: /^Documents\b/ })).toBeVisible();
   await expect.element(page.getByRole("button", { name: /^Rides\b/ })).toBeVisible();
   expect(page.getByRole("button", { name: /^Benefits\b/ }).query()).toBeNull();
@@ -329,4 +346,59 @@ it("Default-OFF videoCallingEnabled hides Video calling, Benefits, and screen co
   await expect.element(page.getByText("Claire")).toBeVisible();
   await expect.element(page.getByText("circle member invited")).toBeVisible();
   expect(enclave.requests.some((r) => r.path === "/api/product/enclave/calling")).toBe(false);
+});
+
+// spec/app/shortcuts.md, "Story: Add, edit, remove and reflow Home shortcuts without blank gaps"
+it("HomeScreen without Passwords reflows cleanly across N=0, 7, and 16 shortcuts (3, 4, and 5 pages)", async () => {
+  const host = document.createElement("div");
+  host.style.width = "1280px";
+  host.style.height = "800px";
+  document.body.append(host);
+  const root = createRoot(host);
+  const makeShortcuts = (count: number): Shortcut[] =>
+    Array.from({ length: count }, (_, idx) => ({
+      id: `s-${idx + 1}`,
+      title: `App ${idx + 1}`,
+      kind: "CustomShortcut",
+      subtitle: "Website",
+      domain: `app-${idx + 1}.example`,
+      previewDataUrl: "",
+      faviconDataUrl: "",
+      url: `https://app-${idx + 1}.example/`,
+    }));
+  const renderCount = async (count: number) => {
+    await act(async () => {
+      root.render(
+        <HomeScreen
+          greeting="Good afternoon"
+          calendar={{ weekday: "FRI", day: 11, events: [] }}
+          email={{ messages: [] }}
+          internet={{}}
+          videoCalling={{ title: "Video calling" }}
+          reminders={{ title: "Reminders" }}
+          photos={{ title: "Photos", photos: [] }}
+          reflowPages={homePagesFor(makeShortcuts(count), false)}
+          music={{ status: "Paused" }}
+          videos={{ title: "Videos" }}
+          delivery={{ title: "Delivery" }}
+          rides={{ title: "Rides" }}
+          services={{ title: "Services" }}
+          documents={{ title: "Documents" }}
+        />,
+      );
+      await Promise.resolve();
+    });
+    return host.querySelectorAll('[data-home-pager] button[aria-label^="Page "]').length;
+  };
+  try {
+    expect(await renderCount(0)).toBe(3);
+    expect(await renderCount(7)).toBe(4);
+    expect(await renderCount(16)).toBe(5);
+  } finally {
+    await act(async () => {
+      root.unmount();
+      await Promise.resolve();
+    });
+    host.remove();
+  }
 });

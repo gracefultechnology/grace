@@ -64,11 +64,11 @@ import {
   machineOver as careCircleMachineOver,
 } from "../gen/shared__careCircle.effect.vibe"
 import {
-  callServerAckSender,
   cloudRelayAckSender,
   enclaveRelayAckSender,
   seniorOwnerAckSender,
   tabletHostAckSender,
+  videoCallingConfigSenders,
 } from "./actors.auth.vibe"
 import {
   INITIAL_HOUSEHOLD_PARITY,
@@ -148,16 +148,14 @@ effect function syncVideoCallingFlag(
   circle: CareCircleMachine.Shape,
   on: boolean,
 ) {
-  const relay = enclaveRelayAckSender({ verifiedByEnclave: true })
-  if (relay !== undefined && canSyncCompanionVideoCalling(try pairing.get(), on, relay)) {
+  const { relay, server, senior } = videoCallingConfigSenders()
+  if (canSyncCompanionVideoCalling(try pairing.get(), on, relay)) {
     pairing.send({ type: "syncCompanionVideoCalling", on }, relay) catch effect () => undefined
   }
-  const server = callServerAckSender({ verifiedByEnclave: true })
-  if (server !== undefined && canSyncVideoCallingEnabled(try calling.get(), on, server)) {
+  if (canSyncVideoCallingEnabled(try calling.get(), on, server)) {
     calling.send({ type: "syncVideoCallingEnabled", on }, server) catch effect () => undefined
   }
-  const senior = seniorOwnerAckSender({ verifiedByEnclave: true })
-  if (senior !== undefined && canSetVideoCallingEnabled(try circle.get(), on, senior)) {
+  if (canSetVideoCallingEnabled(try circle.get(), on, senior)) {
     circle.send({ type: "setVideoCallingEnabled", on }, senior) catch effect () => undefined
   }
 }
@@ -189,7 +187,7 @@ function makeOperatorAndHydrationActions(
       if (digestSnap !== undefined) {
         hydrated = true
         const currentToday = try today.get()
-        const seniorSender = seniorOwnerAckSender({ verifiedByEnclave: true })
+        const seniorSender = seniorOwnerAckSender(digestSnap.enclaveAck)
         if (
           seniorSender !== undefined &&
           digestSnap.seniorName !== "" &&
@@ -200,8 +198,8 @@ function makeOperatorAndHydrationActions(
         const afterRename = try today.get()
         const hasTabletTelemetry =
           digestSnap.data.tabletReported === true || typeof digestSnap.data.lastSeenMin === "number"
-        const tabletHost = tabletHostAckSender({ verifiedByEnclave: true })
-        const cloudRelay = cloudRelayAckSender({ verifiedByEnclave: true })
+        const tabletHost = tabletHostAckSender(digestSnap.enclaveAck)
+        const cloudRelay = cloudRelayAckSender(digestSnap.enclaveAck)
         if (hasTabletTelemetry && digestSnap.online && tabletHost !== undefined) {
           const reportedMin = typeof digestSnap.data.lastSeenMin === "number" ? digestSnap.data.lastSeenMin : 540
           const lastSeenMin = Math.max(afterRename.health.lastSeenMin, reportedMin)
@@ -234,10 +232,10 @@ function makeOperatorAndHydrationActions(
       }
 
       const docsSnap = enclave.fetchDocuments() catch effect () => undefined
-      const relay = enclaveRelayAckSender({ verifiedByEnclave: true })
+      const relay = docsSnap !== undefined ? enclaveRelayAckSender(docsSnap.enclaveAck) : undefined
       if (docsSnap !== undefined && relay !== undefined) {
         hydrated = true
-        for (const doc of docsSnap) {
+        for (const doc of docsSnap.items) {
           const status = doc.quarantineStatus === "QuarantinedSecret"
             ? "QuarantinedSecret"
             : doc.quarantineStatus === "VerifiedDoc"
@@ -282,13 +280,16 @@ function makeOperatorAndHydrationActions(
       if (session.areas.includes("notifications")) {
         const notice = enclave.fetchNotifications() catch effect () => undefined
         if (notice && (!session.householdId || notice.householdId === session.householdId) && (try sessionSvc.get()) === session) {
-          try receiveNotifications(session, notifications, notifPrefsStore, notice.data)
+          try receiveNotifications(session, notifications, notifPrefsStore, notice.data, notice.enclaveAck)
           if (remSnap?.serverNowMs !== undefined && remSnap.revision !== undefined &&
               remSnap.householdId === notice.householdId && session.areas.includes("calendar") &&
               session.role === "PrimaryCaregiver") {
             const meta = try sync(() => calendarMetaStore.get())
             if (meta.remindersRevision === remSnap.revision && (try sessionSvc.get()) === session) {
-              receivePlanWatches(notifications, enclave, meta.reminders, remSnap.serverNowMs, remSnap.revision, notice.data, remSnap.tabletWatches) catch effect () => undefined
+              receivePlanWatches(
+                notifications, enclave, meta.reminders, remSnap.serverNowMs, remSnap.revision,
+                notice.data, remSnap.tabletWatches, remSnap.enclaveAck,
+              ) catch effect () => undefined
             }
           }
           hydrated = true
@@ -319,12 +320,6 @@ function makeOperatorAndHydrationActions(
     },
     effect syncConciergeVoice(payload: EnclaveConciergeVoiceActionPayload) {
       return try enclave.syncConciergeVoice(payload)
-    },
-    effect simulateCarrierInbound(payload: {
-      readonly inboundKind: "ColdUnmatchedInbound" | "MatchedRedialWindow"
-      readonly householdId?: string
-    }) {
-      return try enclave.simulateCarrierInbound(payload)
     },
     effect fetchHumanDesk() {
       return try enclave.fetchHumanDesk()

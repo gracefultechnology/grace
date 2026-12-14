@@ -135,9 +135,9 @@
   const TEXT_STEPS = ['Smaller', 'Normal', 'Larger', 'Largest'];
   const TEXT_WORDS = /\b(text|words?|letters|print|font|writing)\b/;
   const TIME_ASKS = /\bwhat time is it\b|\bwhat(’|')?s the time\b|\b(what|which) (day|date) is it\b|\bwhat(’|')?s (the date|today(’|')?s date)\b|\bwhat is (the date|today(’|')?s date)\b|\bwhat day is today\b/;
-  const DO_IT_FOR_ME = /\b(you do it|do it for me|you (do|book|send|order|submit|pay|place|finish|sign) (it|that|this|the \w+)|go ahead and (order|book|send|submit|pay|place|do it|finish)|(send|submit|book|order|pay|place|finish) it|place the order|(send|submit) the application|yes,? (go ahead|do it|send|submit|order|book))\b/;
-  const FINAL_BUTTONS = '[data-final], [data-t="ds-checkout"], [data-t="send"], [data-t="submit"], [data-t="bn-apply"], [data-t="ssa-submit"]';
-  const FINAL_VERBS = [[/^book/i, 'book the ride'], [/^(place order|check out)/i, 'place the order'], [/^submit payment/i, 'send the payment'], [/application/i, 'send the application'], [/^send/i, 'send it'], [/^hire/i, 'hire them'], [/^ask susan/i, 'ask Susan'], [/^refill/i, 'order the refill']];
+  const DO_IT_FOR_ME = /\b(you do it|do it for me|you (do|book|send|order|submit|pay|place|finish|sign|post|share|cancel|request) (it|that|this|the \w+)|go ahead and (order|book|send|submit|pay|place|do it|finish|post|share|request)|(send|submit|book|order|pay|place|finish|post|share) it|place the order|(send|submit) the application|yes,? (go ahead|do it|send|submit|order|book|post|share))\b/;
+  const FINAL_BUTTONS = '[data-final], [data-t="ds-checkout"], [data-t="send"], [data-t="submit"], [data-t="signin"], [data-t="bn-apply"], [data-t="ssa-submit"]';
+  const FINAL_VERBS = [[/^(sign in|log in)/i, 'sign in'], [/^(sign out|log out)/i, 'sign out'], [/^request/i, 'request it'], [/^confirm booking/i, 'confirm the booking'], [/^cancel/i, 'cancel it'], [/^(post|share|repost|reshare)/i, 'post it'], [/^pay/i, 'send the payment'], [/^book/i, 'book the ride'], [/^(place order|check out)/i, 'place the order'], [/^submit payment/i, 'send the payment'], [/application/i, 'send the application'], [/^send/i, 'send it'], [/^hire/i, 'hire them'], [/^ask susan/i, 'ask Susan'], [/^refill/i, 'order the refill']];
   const NOT_DONE_YET = { delivery: 'Your order isn’t placed yet.', rides: 'Your ride isn’t booked yet.', services: 'Nobody is booked yet.', email: 'Your email isn’t sent yet.', browser: 'Nothing is sent yet.' };
   const FALLBACK_SAY = VIDEO_CALLING_ENABLED
     ? 'I’m not sure what you need. You can say “Video call Susan” or “What’s left today?”'
@@ -1699,15 +1699,7 @@
     return out.slice(0, out.length - closing.length) + content + closing;
   }
 
-  function registerPlaceholders() {
-    for (const [id, entry] of Object.entries(CARD_TITLES)) {
-      if (entry.camillaApp) {
-        card(id, { glance: () => ({ status: '3 new photos from Susan' }) });
-        continue;
-      }
-      card(id, { glance: ui.notSetUpCard });
-      view(id, { title: entry.title, icon: entry.icon, render: () => ui.notSetUpPage(entry.icon) });
-    }
+  function registerCoreActions() {
     for (const answer of [putBackAnswer, deviceAnswer, abilitiesAnswer, sendPhotoAnswer, passwordAnswer]) cannedAnswers.push({ answer, events: false });
     act('notice-close', (key) => {
       closedNotices.add(key);
@@ -1860,5 +1852,5 @@
     pages: activeHomePages.map((page, index) => ({ name: page.name, cards: page.columns.flat(), label: pageLabel(index) })),
     start,
   };
-  registerPlaceholders();
+  registerCoreActions();
 })();

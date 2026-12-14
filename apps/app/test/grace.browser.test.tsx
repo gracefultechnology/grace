@@ -315,6 +315,16 @@ it('Ask Grace about my calendar (spec/app/agentActions.md, "Story: Ask Grace abo
   expect(await eyeCheck()).toBeDefined();
 });
 
+// spec/app/shortcuts.md, "Story: Add, edit, remove and reflow Home shortcuts without blank gaps"; spec/app/agentActions.md, "Grace opens a setting, and points only at what is on the screen"
+it("Grace opens Home shortcuts in Settings without changing the list", async () => {
+  const { say } = await start();
+  await say("Show me my shortcuts.", { text: "Here are your shortcuts.", actions: [{ kind: "showSetting", page: "ShortcutsSettings" }] });
+  const edit = page.getByRole("button", { name: "Edit YouTube", exact: true });
+  await expect.element(edit).toBeVisible();
+  await expect.element(edit).toHaveAttribute("data-story", 'spec/app/shortcuts.md, "Story: Add, edit, remove and reflow Home shortcuts without blank gaps"');
+  await expect.element(edit).toHaveAttribute("data-quint", "editShortcut");
+});
+
 it('Grace is told about my email accounts (spec/app/accounts.md, "Story: Connect the email I already use")', async () => {
   const { say, window, secret, visit, asked, calendar } = await start();
   const tea = async () => (await calendar(0)).entries.filter((c) => c.committed.title === "Tea with Susan" && c.phase === "Saved");

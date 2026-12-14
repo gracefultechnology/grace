@@ -86,9 +86,10 @@ const visibleButtonsAllLabeled = extract(({ document }) =>
     .every((button) => buttonLabelText(document, button) !== ""),
 );
 
-const noStartupErrorShown = extract(({ document }) =>
-  !(document.body.textContent ?? "").includes("Grace Companion couldn’t start. Try again."),
-);
+const noStartupErrorShown = extract(({ document }) => {
+  const text = document.body.textContent ?? "";
+  return !text.includes("Grace Companion ran into a problem. Try again.") && !text.includes("Grace Companion couldn’t start. Try again.");
+});
 
 const noGraceChatComposer = extract(({ document }) => {
   if (document.querySelector('section[aria-label="Grace"], textarea[aria-label="Message to Grace"]')) return false;

@@ -170,7 +170,6 @@ function renderHeader(route) {
             aria-label="Search"
             aria-expanded="${ui.searchOpen && suggestions.length > 0}"
             placeholder="${esc(placeholder)}"
-            value="${esc(ui.searchText)}"
           >
           ${
             ui.searchText
@@ -343,7 +342,7 @@ function renderStorefront(slug) {
       <main id="main-content" class="ic-main-content">
         <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:18px;gap:12px;">
           <div>
-            <h1 style="margin:0;font-size:24px;font-weight:800;">${esc(store.name)} — ${esc(ui.selectedAisle === "All" ? "Popular items" : ui.selectedAisle)}</h1>
+            <h1 style="margin:0;font-size:24px;font-weight:800;">${esc(store.name)} — <span id="ic-aisle-name"></span></h1>
             <p style="margin:4px 0 0;font-size:13px;color:#108910;font-weight:700;">⚡ ${esc(ui.state.serviceType === "pickup" ? store.pickupEta || "Pickup" : `${store.eta} · Deliver to ${ui.state.address.zip}`)}</p>
           </div>
           <a class="ic-btn-secondary" href="/" data-nav="/">All stores</a>
@@ -374,12 +373,12 @@ function renderSearch(query) {
   return `
     <main id="main-content" class="ic-container">
       <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:20px;">
-        <h1 class="ic-section-title" style="margin:0;">Results for "${esc(query || "all groceries")}"</h1>
+        <h1 class="ic-section-title" style="margin:0;">Results for "<span data-search-query></span>"</h1>
         <a class="ic-btn-secondary" href="/" data-nav="/">Back to stores</a>
       </div>
       ${
         byStore.length === 0
-          ? `<div class="ic-card"><p>No items matched "${esc(query)}". Try searching for "milk", "eggs", "bananas", or "bread".</p></div>`
+          ? `<div class="ic-card"><p>No items matched "<span data-search-query></span>". Try searching for "milk", "eggs", "bananas", or "bread".</p></div>`
           : byStore
               .map(
                 ({ store, items }) => `<section style="margin-bottom:32px;" data-testid="CrossRetailerResultRowWrapper">
@@ -751,6 +750,13 @@ function render() {
   else if (route.kind === "order") bodyHtml = renderOrderConfirmation(route.id);
 
   root.innerHTML = `${renderHeader(route)}${bodyHtml}${renderFooter()}${renderOverlays()}`;
+  if (route.kind === "search") {
+    root.querySelectorAll("[data-search-query]").forEach((label) => {
+      label.textContent = route.q || "all groceries";
+    });
+  }
+  const aisle = document.getElementById("ic-aisle-name");
+  if (aisle) aisle.textContent = ui.selectedAisle === "All" ? "Popular items" : ui.selectedAisle;
   bindEvents(route);
 }
 
@@ -801,6 +807,7 @@ function bindEvents(route) {
 
   const searchInput = document.getElementById("search-bar-input");
   if (searchInput) {
+    searchInput.value = ui.searchText;
     searchInput.addEventListener("input", () => {
       ui.searchText = searchInput.value;
       ui.searchOpen = ui.searchText.trim().length > 0;

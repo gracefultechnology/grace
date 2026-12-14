@@ -183,7 +183,7 @@ function fileContents({ port, enclave, careOption, latest, advance, keep, expose
                 return householdRequestAllowed(snap.householdReach, snap.householdReach.caller, "/api/product/enclave/documents")
               })
           if (typeof canDelete === "boolean" ? canDelete : (try canDelete)) {
-            enclave.deleteDocument({ docId: id }) catch () => undefined
+            enclave.deleteDocument(id) catch () => undefined
           }
         }
         const after = try SubscriptionRef.get(latest)

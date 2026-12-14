@@ -1,7 +1,10 @@
+import { platformLive } from "@repo/platform";
 import { createEffectDriverApp } from "@repo/shared";
+import { Layer } from "effect";
 import { effectDriver } from "vibestack/testing";
 import type { Driver, Options } from "../../gen/concierge__groceryAndErrands.conformance.ts";
-import { groceryDriverLayer, readGroceryDriver, receiveGroceryDriver } from "../../src/receipts.vibe";
+import { groceryLive, readGroceryService, receiveGroceryService } from "../../src/grocery.vibe";
+import { makeConciergeProvidersHttpLayer } from "../../src/providers.vibe";
 
 export const options: Options = {
   keys: ["household"],
@@ -14,10 +17,10 @@ export const options: Options = {
 };
 
 export const driver: Driver & AsyncDisposable = effectDriver(
-  groceryDriverLayer,
+  Layer.provide(groceryLive(), Layer.mergeAll(makeConciergeProvidersHttpLayer(), platformLive())),
   createEffectDriverApp({
     actors: ["SeniorOwner", "PrimaryCaregiver", "CaregiverEditor", "GroceryAgent", "MerchantObserver"] as const,
-    read: readGroceryDriver,
-    receive: receiveGroceryDriver,
+    read: readGroceryService,
+    receive: receiveGroceryService,
   }),
 );

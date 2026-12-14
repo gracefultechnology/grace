@@ -32,8 +32,8 @@ import {
   enclaveRevocationSender,
   phoneOsPermissionSender,
   seniorTabletPairingSender,
-  type VerifiedRelayEnvelope,
 } from "../actors.auth.vibe"
+import type { EnclaveAck } from "../enclaveAck.ts"
 import {
   ALL_CAREGIVER_ROLES,
   ALL_HOUSEHOLD_AREAS,
@@ -342,7 +342,7 @@ effect function pollSeniorPairingAnswer(ctx: PairingActionContext, draft: Pairin
   const memberMatches = typeof data.memberId === "string" && data.memberId.trim() === expectedMemberId
   const actionValid = data.action === undefined || data.action === "seniorAnswerJoin"
   if (!memberMatches || !actionValid || typeof data.yes !== "boolean") return false
-  const sender = seniorTabletPairingSender({ source: "SeniorTablet", verifiedByEnclave: true })
+  const sender = seniorTabletPairingSender(snap.enclaveAck)
   if (sender === undefined || !canSeniorAnswerJoin(current, data.yes, sender)) return false
   ctx.pairing.send({ type: "seniorAnswerJoin", yes: data.yes }, sender) catch effect () => undefined
   return true
@@ -556,14 +556,15 @@ export function makePairingActions(
       const trimmed = photoHash.trim()
       try ensureAllowed(trimmed !== "", "Choose a photo first.")
       const current = try pairing.get()
-      const sender = enclaveRelayAckSender({ verifiedByEnclave: true })
-      if (sender === undefined) throw new ActionRefused({ reason: "Your photo couldn't be verified." })
-      try ensureAllowed(canPhotoStored(current, sender), "Your photo is already saved.")
+      try ensureAllowed((current.stage === "PhotoStep" || current.stage === "Paired") && !current.hasPhoto, "Your photo is already saved.")
       const inviteToken = draft.activeInvite?.inviteToken ?? current.inviteCode
-      try enclave.syncPairing({
+      const ack = try enclave.syncPairing({
         action: "photoStored",
         data: { inviteCode: current.inviteCode, inviteToken, hash: trimmed },
       })
+      const sender = enclaveRelayAckSender(ack)
+      if (sender === undefined) throw new ActionRefused({ reason: "Your photo couldn't be verified." })
+      try ensureAllowed(canPhotoStored(current, sender), "Your photo is already saved.")
       try pairing.send({ type: "photoStored" }, sender)
       const session = try sessionSvc.get()
       if (session.kind === "Connected") {
@@ -632,15 +633,21 @@ export function makePairingActions(
       const data = session.kind === "Connected" && session.pushDeviceId
         ? { deviceId: session.pushDeviceId, householdId: session.householdId, memberId: session.memberId }
         : {}
-      try enclave.syncPairing({ action: "removeThisPhone", data })
+      const ack = try enclave.syncPairing({ action: "removeThisPhone", data })
+      try ensureAllowed(enclaveRelayAckSender(ack) !== undefined, "Couldn’t confirm this phone was removed.")
       if ((try sessionSvc.get()) !== session || draft.activeInvite !== invite) return
       const proven = try pairing.send({ type: "removeThisPhone" }, by)
       try recordPairingReceipt("remove-phone", proven)
       try resetLocalPairingState()
     },
-    effect revokeSession(envelope: VerifiedRelayEnvelope = { source: "EnclaveRelay", verifiedByEnclave: true }) {
+    effect revokeSession(ack?: EnclaveAck) {
       const current = try pairing.get()
-      const sender = enclaveRevocationSender(envelope)
+      const inviteToken = draft.activeInvite?.inviteToken ?? current.inviteCode
+      const verifiedAck = ack ?? (try enclave.syncPairing({
+        action: "revokeSession",
+        data: { inviteCode: current.inviteCode, inviteToken },
+      }))
+      const sender = enclaveRevocationSender(verifiedAck)
       if (sender === undefined) throw new ActionRefused({ reason: "Revocation couldn't be verified." })
       try ensureAllowed(canRevokeSession(current, sender), "This phone isn't paired yet.")
       try pairing.send({ type: "revokeSession" }, sender)

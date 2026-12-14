@@ -96,7 +96,7 @@ function hasCompleteHttpsConfig(apiUrl: string | undefined, apiKey: string | und
   return parseHttpsUrl(apiUrl) !== undefined && (apiKey?.trim() ?? "") !== ""
 }
 
-export function makeRideDispatchProviderHttp(env: ConciergeProvidersHttpEnv, timeoutMs: number, fetchImpl?: typeof fetch) {
+export function makeRideDispatchProviderHttp(env: ConciergeProvidersHttpEnv, timeoutMs: number) {
   effect function requireUberConfig(operation: string) {
     return try requireSealedEndpointConfig(
       "RideDispatchProvider",
@@ -155,13 +155,13 @@ export function makeRideDispatchProviderHttp(env: ConciergeProvidersHttpEnv, tim
             ? try (effect {
                 const config = try requireLyftConfig("dispatchTrip")
                 return try runProviderHttp("RideDispatchProvider", "dispatchTrip", () =>
-                  sendLyftHealthcareTrip(config.apiUrl, config.apiKey, payload, timeoutMs, fetchImpl, idempotencyKey, req.correlationId),
+                  sendLyftHealthcareTrip(config.apiUrl, config.apiKey, payload, timeoutMs, idempotencyKey, req.correlationId),
                 )
               })
             : try (effect {
                 const config = try requireUberConfig("dispatchTrip")
                 return try runProviderHttp("RideDispatchProvider", "dispatchTrip", () =>
-                  sendUberHealthTrip(config.apiUrl, config.apiKey, payload, timeoutMs, fetchImpl, idempotencyKey, req.correlationId),
+                  sendUberHealthTrip(config.apiUrl, config.apiKey, payload, timeoutMs, idempotencyKey, req.correlationId),
                 )
               })
           recordTripProvider(tripRef, req.provider)
@@ -198,12 +198,12 @@ export function makeRideDispatchProviderHttp(env: ConciergeProvidersHttpEnv, tim
           if (provider === "LyftConcierge") {
             const config = try requireLyftConfig("cancelTrip")
             try runProviderHttp("RideDispatchProvider", "cancelTrip", () =>
-              cancelLyftHealthcareTrip(config.apiUrl, config.apiKey, ref, timeoutMs, fetchImpl, cancelKey, correlationId),
+              cancelLyftHealthcareTrip(config.apiUrl, config.apiKey, ref, timeoutMs, cancelKey, correlationId),
             )
           } else {
             const config = try requireUberConfig("cancelTrip")
             try runProviderHttp("RideDispatchProvider", "cancelTrip", () =>
-              cancelUberHealthTrip(config.apiUrl, config.apiKey, ref, timeoutMs, fetchImpl, cancelKey, correlationId),
+              cancelUberHealthTrip(config.apiUrl, config.apiKey, ref, timeoutMs, cancelKey, correlationId),
             )
           }
           tripProviders.delete(ref)
@@ -218,7 +218,7 @@ export function makeRideDispatchProviderHttp(env: ConciergeProvidersHttpEnv, tim
             ...(req.pickupAt === undefined ? {} : { pickupAt: req.pickupAt }),
           }
           return try runProviderHttp("RideDispatchProvider", "quoteTrip", () =>
-            quoteUberHealthTrip(config.apiUrl, config.apiKey, payload, timeoutMs, fetchImpl, req.correlationId),
+            quoteUberHealthTrip(config.apiUrl, config.apiKey, payload, timeoutMs, req.correlationId),
           )
         },
         effect lookupTrip(req: RideLookupRequest) {
@@ -237,11 +237,11 @@ export function makeRideDispatchProviderHttp(env: ConciergeProvidersHttpEnv, tim
             if (tripRef !== "") {
               const safeRef = try requireSafePathSegmentId("RideDispatchProvider", "lookupTrip", "tripRef", tripRef)
               return try runProviderHttp("RideDispatchProvider", "lookupTrip", () =>
-                lookupLyftHealthcareTrip(config.apiUrl, config.apiKey, safeRef, timeoutMs, fetchImpl, req.correlationId),
+                lookupLyftHealthcareTrip(config.apiUrl, config.apiKey, safeRef, timeoutMs, req.correlationId),
               )
             }
             const matches = try runProviderHttp("RideDispatchProvider", "lookupTrip", () =>
-              lookupLyftHealthcareTripsByKey(config.apiUrl, config.apiKey, key, timeoutMs, fetchImpl, req.correlationId),
+              lookupLyftHealthcareTripsByKey(config.apiUrl, config.apiKey, key, timeoutMs, req.correlationId),
             )
             return matches[0]
           }
@@ -249,11 +249,11 @@ export function makeRideDispatchProviderHttp(env: ConciergeProvidersHttpEnv, tim
           if (tripRef !== "") {
             const safeRef = try requireSafePathSegmentId("RideDispatchProvider", "lookupTrip", "tripRef", tripRef)
             return try runProviderHttp("RideDispatchProvider", "lookupTrip", () =>
-              lookupUberHealthTrip(config.apiUrl, config.apiKey, safeRef, timeoutMs, fetchImpl, req.correlationId),
+              lookupUberHealthTrip(config.apiUrl, config.apiKey, safeRef, timeoutMs, req.correlationId),
             )
           }
           const matches = try runProviderHttp("RideDispatchProvider", "lookupTrip", () =>
-            lookupUberHealthTripsByKey(config.apiUrl, config.apiKey, key, timeoutMs, fetchImpl, req.correlationId),
+            lookupUberHealthTripsByKey(config.apiUrl, config.apiKey, key, timeoutMs, req.correlationId),
           )
           return matches[0]
         },

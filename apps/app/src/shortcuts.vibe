@@ -150,7 +150,7 @@ effect function loadPersistedShortcuts(store: KeyValueStore.KeyValueStore) {
   })
 }
 
-const storedShortcuts = Layer.effect(ShortcutsMachine, effect {
+export const storedShortcuts = Layer.effect(ShortcutsMachine, effect {
   const store = try KeyValueStore.KeyValueStore
   const items = try loadPersistedShortcuts(store)
   const start = items !== undefined && canHydrateShortcuts(initial, items, "ShortcutHost")
