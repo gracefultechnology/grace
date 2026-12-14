@@ -830,13 +830,13 @@ The fixed-width Rust shim for `std/num.md` has model proofs for its BigInt
 laws. Those laws have no generated Kani harnesses.
 With `"verus"`, author Verus proofs in the checked source.
 With `"crosshair"`, provide native CrossHair contracts or the Python
-directives below. An empty
-or inconclusive report fails. Use `"custom"` and `verifyCommand` for an
+directives below. An empty or inconclusive report fails. Use `"custom"` and `verifyCommand` for an
 external checker. Custom commands rerun because they can read arbitrary
 inputs. A named verifier cannot be replaced by a passing shell command.
 
 For a pure Python function in an owner's `src/**/*.py`, place one or more
-`#@ ensures` comments before its first statement. For example,
+`#@ ensures` comments before its first statement. Ruff’s spaced forms
+`# @ requires` and `# @ ensures` have the same meaning and review history. For example,
 
 ```python
 def smaller(x: int, y: int) -> int:
