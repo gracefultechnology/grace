@@ -1,3 +1,4 @@
+// spec/app/shell.md, "Story: Reach everyday tasks from Home"
 import type { ComponentProps } from "react";
 import { ChevronLeft, ChevronRight } from "lucide-react";
 import { cn, focusRing } from "../lib/cn.ts";
@@ -10,6 +11,7 @@ export type HomePagerProps = Omit<ComponentProps<"div">, "children"> & {
   count?: number;
   /** Asks for another page: a dot or an arrow was tapped. */
   onPageChange?: (page: number) => void;
+  step?: (page: number, forward: boolean, columns: number) => number;
   /** The accessible name of the arrow to the next page. */
   nextLabel?: string;
   /** The accessible name of the arrow to the previous page. */
@@ -30,17 +32,17 @@ export type HomePagerProps = Omit<ComponentProps<"div">, "children"> & {
  * @model spec/app/shell.md
  * @design packages/design-system/design.md#buttons
  */
-export function HomePager({ page, count = 2, onPageChange, nextLabel = "More apps", backLabel = "Previous page", pageLabel = "Page", pageLabels, compact = false, arrows = true, className, ...props }: HomePagerProps) {
+export function HomePager({ page, count = 2, onPageChange, step, nextLabel = "More apps", backLabel = "Previous page", pageLabel = "Page", pageLabels, compact = false, arrows = true, className, ...props }: HomePagerProps) {
   const arrow = cn("pointer-events-auto absolute size-[76px] p-0 text-chrome transition-none active:scale-96 motion-reduce:active:scale-100", compact ? "top-1/2 -translate-y-1/2" : "top-[402px]");
   return (
     <div className={cn("pointer-events-none absolute inset-0 z-[300]", className)} {...props}>
       {arrows && page > 0 && (
-        <Button variant="capsule" aria-label={backLabel} onClick={() => onPageChange?.(page - 1)} className={cn(arrow, "left-[156px]")}>
+        <Button data-story='spec/app/shell.md, "Story: Reach everyday tasks from Home"' data-quint="chooseHomePage" variant="capsule" aria-label={backLabel} onClick={() => onPageChange?.(step?.(page, false, count + 1) ?? page - 1)} className={cn(arrow, "left-[156px]")}>
           <ChevronLeft aria-hidden size={34} strokeWidth={2.6} />
         </Button>
       )}
       {arrows && page < count - 1 && (
-        <Button variant="capsule" aria-label={nextLabel} onClick={() => onPageChange?.(page + 1)} className={cn(arrow, "right-[18px]")}>
+        <Button data-story='spec/app/shell.md, "Story: Reach everyday tasks from Home"' data-quint="chooseHomePage" variant="capsule" aria-label={nextLabel} onClick={() => onPageChange?.(step?.(page, true, count + 1) ?? page + 1)} className={cn(arrow, "right-[18px]")}>
           <ChevronRight aria-hidden size={34} strokeWidth={2.6} />
         </Button>
       )}
@@ -53,6 +55,8 @@ export function HomePager({ page, count = 2, onPageChange, nextLabel = "More app
               <button
                 key={i}
                 type="button"
+                data-story='spec/app/shell.md, "Story: Reach everyday tasks from Home"'
+                data-quint="chooseHomePage"
                 aria-label={dotLabel}
                 aria-current={i === page || undefined}
                 onClick={() => onPageChange?.(i)}

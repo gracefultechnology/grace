@@ -944,7 +944,7 @@ it("Desktop host adapters wire runtime apiOrigin, Passwords vault, and PrivateVi
   const runtime = createAppRuntime(false);
   await mount(runtime);
 
-  await tap(page.getByRole("button", { name: "Page 5", exact: true }));
+  await tap(page.getByRole("button", { name: "Page 7", exact: true }));
   await tap(page.getByRole("button", { name: /^Passwords\b/ }));
   await expect.element(page.getByRole("button", { name: /Water Utility/ })).toBeVisible();
   expect(protects).toContainEqual({ view: "vault", active: true });

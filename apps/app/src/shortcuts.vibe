@@ -15,7 +15,6 @@ import {
   canSetHasPasswords,
   canSetHomePage,
   findShortcut,
-  homePagesFor,
   canHydrateShortcuts,
   hydrateShortcuts,
   initial,
@@ -26,12 +25,13 @@ import {
   type Shortcut,
   type Shortcuts,
 } from "../gen/app__shortcuts.effect.vibe"
+import { homeTrack } from "../gen/app__shell.ts"
 import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe"
 import { sentBy } from "./actors.auth.vibe"
 import { hasObservedLoginForm } from "./billPage.ts"
 import { isLoopbackHost, isSecureOrLoopbackUrl, hostBaseDomain, shortcutAddress } from "./origin.ts"
 
-export { hasObservedLoginForm, homePagesFor, maxShortcuts, missingDefaults }
+export { hasObservedLoginForm, homeTrack, maxShortcuts, missingDefaults }
 export type { Shortcut, Shortcuts, ToolbarAction }
 
 export const SHORTCUTS_STORAGE_KEY = "grace:home:shortcuts:v1"

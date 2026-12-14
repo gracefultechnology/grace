@@ -1,5 +1,9 @@
 (() => {
-  if (new URLSearchParams(location.search).get('layer') === 'off') return;
+  const homeNavigation = document.getElementById('gx-home-pages');
+  if (new URLSearchParams(location.search).get('layer') === 'off') {
+    homeNavigation.remove();
+    return;
+  }
   const VIDEO_CALLING_ENABLED = new URLSearchParams(location.search).get('calling') === '1';
   const G = window.GraceCore;
   const { S, X, HM, APPS, AXP, $, esc, axi, dLong } = G;
@@ -33,41 +37,31 @@
   const CAMILLA_TITLES = { Calendar: 'Calendar', Email: 'Email', internet: 'Internet' };
   const SHORTCUT_CLUSTER_PREFIX = 'shortcuts-';
   const SHORTCUT_CHUNK_SIZE = 4;
-  let activeHomePages = [
-    { name: 'MainCards', columns: [['Calendar'], ['Email', 'internet']] },
-    { name: 'CallsAndReminders', columns: VIDEO_CALLING_ENABLED ? [['video'], ['reminders']] : [['reminders']] },
-    { name: 'PhotosAndShortcuts', columns: [['photos'], ['documents']] },
-    { name: 'PasswordsPage', columns: [['passwords']] },
-  ];
+  let activeHomePages = [];
+  let homeColumns = [];
   const isShortcutCluster = (id) => String(id).startsWith(SHORTCUT_CLUSTER_PREFIX);
   const clusterIndexOf = (id) => Number(String(id).slice(SHORTCUT_CLUSTER_PREFIX.length));
   function computeHomePages() {
     const shortcuts = provided.get('shortcuts');
     const items = shortcuts && shortcuts.list ? shortcuts.list() : [];
-    const clusterCount = Math.ceil(items.length / SHORTCUT_CHUNK_SIZE);
-    const units = [['photos']];
-    for (let index = 0; index < clusterCount; index += 1) {
-      units.push([`${SHORTCUT_CLUSTER_PREFIX}${index}`]);
-    }
-    units.push(['documents']);
-    units.push(['passwords']);
-    const pages = [
-      { name: 'MainCards', columns: [['Calendar'], ['Email', 'internet']] },
-      { name: 'CallsAndReminders', columns: VIDEO_CALLING_ENABLED ? [['video'], ['reminders']] : [['reminders']] },
+    const clusters = Array.from({ length: Math.ceil(items.length / SHORTCUT_CHUNK_SIZE) }, (_, index) => [`${SHORTCUT_CLUSTER_PREFIX}${index}`]);
+    homeColumns = [
+      ['Calendar'], ['Email', 'internet'], ...(VIDEO_CALLING_ENABLED ? [['video']] : []),
+      ['reminders'], ['photos'], ...clusters, ['documents'], ['passwords'],
     ];
-    for (let offset = 0; offset < units.length; offset += 2) {
-      const columns = units.slice(offset, offset + 2);
-      pages.push({ name: `Page${pages.length + 1}`, columns });
-    }
-    return pages;
+    return homeColumns.slice(1).map((right, index) => ({
+      name: index === 0 ? 'MainCards' : `Page${index + 1}`,
+      columns: [homeColumns[index], right],
+    }));
   }
   const VIEW_WIDTH = 1042;
   const TALL_ROW = [0, 560];
   const STACKED_ROWS = [[0, 290], [310, 250]];
-  const DRUM = { pitch: 990, columns: [[0, 480], [500, 470]] };
-  const FLAT = { pitch: 1062, columns: [[0, 520], [540, 502]] };
-  const COMPACT = { pitch: 1062, step: 354, width: 334 };
-  const COMPACT_COLUMNS = 3;
+  const DRUM = { pitch: 495, width: 475 };
+  const FLAT = { pitch: 531, width: 511 };
+  const COMPACT = { pitch: 531, width: 511 };
+  const HOME_STORY = homeNavigation.dataset.story;
+  const SLIDE_MS = 600;
   const MAX_SCENARIOS = 8;
   const SCENARIO_ORDER = [
     ...(VIDEO_CALLING_ENABLED ? ['Susan calls'] : []),
@@ -224,7 +218,7 @@
     const entry = activeHomePages[index];
     return entry ? listWords(entry.columns.flat().map(titleOfCard)) : `Page ${index + 1}`;
   };
-  const pageOfCard = (id) => activeHomePages.findIndex((page) => page.columns.flat().includes(id));
+  const showsCard = (index, id) => activeHomePages[index]?.columns.flat().includes(id);
   const cardElement = (id) => document.querySelector(`#home .hgrid > .lc[data-app="${(CARD_TITLES[id] || {}).camillaApp || id}"]`);
   const nearestPage = (shift, shifts) => shifts.reduce((best, at, index) => Math.abs(at - shift) < Math.abs(shifts[best] - shift) ? index : best, 0);
   const currentPage = () => nearestPage(HM.shift, G.hmp());
@@ -365,7 +359,8 @@
   }
 
   function showPage(cardId) {
-    const page = Math.max(0, pageOfCard(cardId));
+    const here = currentPage();
+    const page = showsCard(here, cardId) ? here : Math.max(0, activeHomePages.findIndex((_, index) => showsCard(index, cardId)));
     if (S.view !== 'home') {
       S.view = 'home';
       G.render();
@@ -378,7 +373,7 @@
     if (S.view === id) return true;
     if (S.view !== 'home') return false;
     const element = cardElement(id);
-    return !!element && pageOfCard(id) === currentPage() && element.style.visibility !== 'hidden';
+    return !!element && showsCard(currentPage(), id) && element.style.visibility !== 'hidden';
   }
 
   function showingAbout(about) {
@@ -1183,10 +1178,36 @@
     }
   }
 
-  function boxOf(pageIndex, columnIndex, rowIndex, rowsInColumn, geometry) {
-    const [offset, width] = geometry.columns[columnIndex];
+  function boxOf(columnIndex, rowIndex, rowsInColumn, geometry) {
+    const left = columnIndex * geometry.pitch;
+    if (geometry === COMPACT) {
+      const width = (geometry.width - 20 * (rowsInColumn - 1)) / rowsInColumn;
+      return { left: left + rowIndex * (width + 20), top: 0, width, height: '100%' };
+    }
     const [top, height] = rowsInColumn === 1 ? TALL_ROW : STACKED_ROWS[rowIndex];
-    return { left: pageIndex * geometry.pitch + offset, top, width, height };
+    return { left, top, width: geometry.width, height };
+  }
+
+  function eachHomeCard(place) {
+    homeColumns.forEach((ids, column) => ids.forEach((id, row) => place(id, column, row, ids.length)));
+  }
+
+  function stepHome(direction) {
+    const shifts = G.hmp();
+    const target = clamp(HM.page + direction, 0, shifts.length - 1);
+    const from = HM.shift;
+    const to = shifts[target];
+    if (target === HM.page) return;
+    if (matchMedia('(prefers-reduced-motion: reduce)').matches) return G.hmGo(target, true);
+    cancelAnimationFrame(HM.raf);
+    HM.page = target;
+    const start = performance.now();
+    const frame = (now) => {
+      const t = clamp((now - start) / SLIDE_MS, 0, 1);
+      window.__hmApply(from + (to - from) * t * t * (3 - 2 * t));
+      if (t < 1) HM.raf = requestAnimationFrame(frame);
+    };
+    HM.raf = requestAnimationFrame(frame);
   }
 
   function setBox(element, box, important) {
@@ -1200,28 +1221,30 @@
     activeHomePages = computeHomePages();
     grid.querySelectorAll('.gx-cluster').forEach((node) => node.remove());
     const shortcuts = provided.get('shortcuts');
-    activeHomePages.forEach((page, pageIndex) => page.columns.forEach((ids, columnIndex) => ids.forEach((id, rowIndex) => {
+    eachHomeCard((id, columnIndex, rowIndex, rows) => {
       if (!isShortcutCluster(id)) return;
       const chunkIndex = clusterIndexOf(id);
-      const box = boxOf(pageIndex, columnIndex, rowIndex, ids.length, DRUM);
+      const box = boxOf(columnIndex, rowIndex, rows, DRUM);
       const style = `left:${box.left}px;top:${box.top}px;width:${box.width}px;height:${box.height}px`;
       const chunkItems = shortcuts && shortcuts.chunk ? shortcuts.chunk(chunkIndex) : [];
       const inner = shortcuts && shortcuts.renderCluster ? shortcuts.renderCluster(chunkIndex) : '';
-      grid.insertAdjacentHTML('beforeend', `<div class="lc gx-cluster" data-column="${columnIndex}" role="group" aria-label="${esc(titleOfCard(id))}" data-app="${esc(id)}" data-count="${chunkItems.length}" style="${style}">${inner}</div>`);
+      grid.insertAdjacentHTML('beforeend', `<div class="lc gx-cluster" role="group" aria-label="${esc(titleOfCard(id))}" data-app="${esc(id)}" data-count="${chunkItems.length}" style="${style}">${inner}</div>`);
       const element = cardElement(id);
       if (element) element.dataset.base = element.getAttribute('style');
-    })));
+    });
     if (window.LAYER) {
       window.LAYER.pages = activeHomePages.map((page, index) => ({ name: page.name, cards: page.columns.flat(), label: pageLabel(index) }));
     }
   }
 
   function reflowHome() {
+    const right = activeHomePages[HM.page]?.columns[1][0];
     syncShortcutClusters();
     if (!started) return;
     const shifts = call.hmGeom();
     G.setHmp(shifts);
-    HM.page = clamp(HM.page, 0, Math.max(0, shifts.length - 1));
+    const position = activeHomePages.findIndex((page) => page.columns[1][0] === right);
+    HM.page = position >= 0 ? position : clamp(HM.page, 0, shifts.length - 1);
     cancelAnimationFrame(HM.raf);
     window.__hmApply(shifts[HM.page]);
     paintHomeChrome();
@@ -1229,33 +1252,29 @@
   }
 
   function placeCards() {
-    if (HM.cmp) {
-      const gap = COMPACT.step - COMPACT.width;
-      const full = COMPACT.step * (COMPACT_COLUMNS - 1) + COMPACT.width;
-      activeHomePages.forEach((page, pageIndex) => {
-        const ids = page.columns.flat();
-        ids.forEach((id, order) => cardElement(id) && cardElement(id).toggleAttribute('data-gx-page-end', order === ids.length - 1 && pageIndex < activeHomePages.length - 1));
-        if (pageIndex === 0) return;
-        const width = Math.min(COMPACT.width * 1.5 + gap / 2, (full - gap * (ids.length - 1)) / ids.length);
-        ids.forEach((id, order) => setBox(cardElement(id), { left: pageIndex * COMPACT.pitch + order * (width + gap), top: 0, width, height: '100%' }, true));
-      });
-      return activeHomePages.map((page, pageIndex) => pageIndex * COMPACT.pitch);
-    }
-    const geometry = 'BDEFG'.includes(HM.mode) ? DRUM : FLAT;
-    activeHomePages.forEach((page, pageIndex) => {
-      if (pageIndex === 0) return;
-      page.columns.forEach((ids, columnIndex) => ids.forEach((id, rowIndex) => setBox(cardElement(id), boxOf(pageIndex, columnIndex, rowIndex, ids.length, geometry))));
+    const geometry = HM.cmp ? COMPACT : 'BDEFG'.includes(HM.mode) ? DRUM : FLAT;
+    eachHomeCard((id, column, row, rows) => {
+      const element = cardElement(id);
+      if (!element) return;
+      element.toggleAttribute('data-gx-page-end', row === rows - 1 && column > 0);
+      setBox(element, boxOf(column, row, rows, geometry), HM.cmp);
     });
-    return activeHomePages.map((page, pageIndex) => pageIndex * geometry.pitch);
+    return activeHomePages.map((_, index) => index * geometry.pitch);
   }
 
   function showCardsInView() {
     document.querySelectorAll('#home .hgrid > .lc').forEach((element) => {
+      const left = parseFloat(element.style.left) - HM.shift;
+      const right = left + parseFloat(element.style.width);
       if (element.classList.contains('gx-cluster')) {
+        element.dataset.column = left < (right - left) / 2 ? '0' : '1';
         element.querySelectorAll(':scope > .hlay ~ .hlay').forEach((layer) => { layer.inert = true; });
       }
-      const left = element.offsetLeft - HM.shift;
-      element.style.visibility = left < VIEW_WIDTH && left + element.offsetWidth > 0 ? '' : 'hidden';
+      if (element.classList.contains('gx-cluster') || element.dataset.app === 'passwords') {
+        element.inert = left < -1 || right > VIEW_WIDTH + 1;
+        element.setAttribute('aria-hidden', String(element.inert));
+      }
+      element.style.visibility = left < VIEW_WIDTH && right > 0 ? '' : 'hidden';
     });
   }
 
@@ -1264,7 +1283,7 @@
     const labels = activeHomePages.map((_, index) => pageLabel(index)).join('|');
     if (pager.querySelectorAll('.gx-dot').length !== count || pager.dataset.gxLabels !== labels) {
       pager.dataset.gxLabels = labels;
-      pager.innerHTML = activeHomePages.map((entry, index) => `<button class="gx-dot" data-hp="${index}" aria-label="Page ${index + 1} of ${count}: ${esc(pageLabel(index))}"></button>`).join('');
+      pager.innerHTML = activeHomePages.map((entry, index) => `<button class="gx-dot" data-story='${HOME_STORY}' data-quint="chooseHomePage" data-hp="${index}" aria-label="Page ${index + 1} of ${count}: ${esc(pageLabel(index))}"></button>`).join('');
     }
     pager.querySelectorAll('button').forEach((dot, index) => {
       dot.classList.toggle('on', index === page);
@@ -1297,9 +1316,9 @@
     arrow.style.setProperty('left', `${Math.max(railRight + 4, cardLeft - 28 - arrow.offsetWidth / 2)}px`, 'important');
   }
 
-  function cardMarkup(id, pageIndex, columnIndex, rowIndex, rowsInColumn) {
+  function cardMarkup(id, columnIndex, rowIndex, rowsInColumn) {
     const tall = rowsInColumn === 1;
-    const box = boxOf(pageIndex, columnIndex, rowIndex, rowsInColumn, DRUM);
+    const box = boxOf(columnIndex, rowIndex, rowsInColumn, DRUM);
     const style = `left:${box.left}px;top:${box.top}px;width:${box.width}px;height:${box.height}px`;
     const title = esc(titleOfCard(id));
     return `<button class="lc gx-card${tall ? ' gx-tall' : ''}" data-app="${id}" style="${style}" aria-label="${title}"><span class="sheen"><i></i></span><span class="spec"><i></i></span><span class="gx-art"></span><span class="gx-head"><span class="ttl">${title}</span><span class="st">Not set up</span></span><span class="gx-body" style="top:${tall ? 116 : 100}px"></span></button>`;
@@ -1308,12 +1327,14 @@
   function buildCards() {
     const grid = document.querySelector('#home .hgrid');
     activeHomePages = computeHomePages();
-    activeHomePages.forEach((page, pageIndex) => page.columns.forEach((ids, columnIndex) => ids.forEach((id, rowIndex) => {
+    eachHomeCard((id, columnIndex, rowIndex, rows) => {
       if (!CARD_TITLES[id] || cardElement(id)) return;
-      grid.insertAdjacentHTML('beforeend', cardMarkup(id, pageIndex, columnIndex, rowIndex, ids.length));
+      grid.insertAdjacentHTML('beforeend', cardMarkup(id, columnIndex, rowIndex, rows));
       const element = cardElement(id);
+      element.dataset.story = HOME_STORY;
+      element.dataset.quint = 'openSurface';
       element.dataset.base = element.getAttribute('style');
-    })));
+    });
     syncShortcutClusters();
   }
 
@@ -1766,9 +1787,16 @@
     $('pg').addEventListener('wheel', herSiteScroll, { passive: true });
     $('pg').addEventListener('touchmove', herSiteScroll, { passive: true });
     started = true;
+    $('home').append(homeNavigation);
+    for (const id of ['hArrowL', 'hArrowR', 'hPager']) {
+      const control = $(id);
+      control.dataset.story = HOME_STORY;
+      control.dataset.quint = homeNavigation.dataset.quint;
+      homeNavigation.append(control);
+    }
     takeovers.unshift(
-      { selector: '#hArrowR', handle: () => G.hmGo(Math.min(currentPage() + 1, G.hmp().length - 1)) },
-      { selector: '#hArrowL', handle: () => G.hmGo(Math.max(currentPage() - 1, 0)) },
+      { selector: '#hArrowR', handle: () => stepHome(1) },
+      { selector: '#hArrowL', handle: () => stepHome(-1) },
     );
     call.hmReset();
     G.render();

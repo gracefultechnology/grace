@@ -74,7 +74,7 @@ function caregiverRequests() {
   };
 }
 
-it('Reach all five Home pages and real surfaces while keeping the left rail clean (spec/app/shell.md, "Story: Reach everyday tasks from Home")', async () => {
+it('Reach all seven Home positions and real surfaces while keeping the left rail clean (spec/app/shell.md, "Story: Reach everyday tasks from Home")', async () => {
   const runtime = ManagedRuntime.make(application(undefined));
   await mount(runtime);
   const rail = page.getByRole("navigation", { name: "Rail" });
@@ -85,9 +85,30 @@ it('Reach all five Home pages and real surfaces while keeping the left rail clea
   await expect.element(page.getByRole("button", { name: "Page 1", exact: true })).toHaveAttribute("aria-current", "true");
   await expect.element(page.getByRole("button", { name: /^Internet\b/ })).toBeVisible();
 
-  const next = page.getByRole("button", { name: "More apps" });
+  const homeStory = 'spec/app/shell.md, "Story: Reach everyday tasks from Home"';
+  const next = page.getByRole("button", { name: "More apps", exact: true });
+  const previous = page.getByRole("button", { name: "Previous page", exact: true });
+  const cardFace = (name: RegExp) => page.getByRole("button", { name }).element().closest<HTMLElement>("[data-home-card]")!;
+  const bounds = (name: RegExp) => cardFace(name).getBoundingClientRect();
+  const first = bounds(/^Calendar\b/);
+  const second = bounds(/^Email\b/);
+  expect(second.left).toBeGreaterThan(first.right);
+  const motion = getComputedStyle(cardFace(/^Email\b/));
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    expect(motion.transitionProperty).toBe("none");
+  } else {
+    expect(motion.transitionProperty).toContain("transform");
+    expect(motion.transitionDuration).toBe("0.6s");
+  }
+  await expect.element(previous).not.toBeInTheDocument();
+  for (const control of [next, page.getByRole("button", { name: "Page 2", exact: true })]) {
+    await expect.element(control).toHaveAttribute("data-story", homeStory);
+    await expect.element(control).toHaveAttribute("data-quint", "chooseHomePage");
+  }
   await act(() => userEvent.click(next));
   await expect.element(page.getByRole("button", { name: "Page 2", exact: true })).toHaveAttribute("aria-current", "true");
+  await expect.poll(() => Math.abs(bounds(/^Email\b/).left - first.left)).toBeLessThan(2);
+  await expect.poll(() => Math.abs(bounds(/^Reminders\b/).left - second.left)).toBeLessThan(2);
   expect(page.getByRole("button", { name: /^Video calling\b/ }).query()).toBeNull();
   await expect.element(page.getByRole("button", { name: /^Reminders\b/ })).toBeVisible();
 
@@ -99,16 +120,35 @@ it('Reach all five Home pages and real surfaces while keeping the left rail clea
 
   await act(() => userEvent.click(next));
   await expect.element(page.getByRole("button", { name: "Page 4", exact: true })).toHaveAttribute("aria-current", "true");
+  await expect.element(page.getByRole("button", { name: /^YouTube\b/ })).toBeVisible();
+  await act(() => userEvent.click(next));
+  await expect.element(page.getByRole("button", { name: "Page 5", exact: true })).toHaveAttribute("aria-current", "true");
+  await expect.element(page.getByRole("button", { name: /^YouTube\b/ })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: /^TaskRabbit\b/ })).toBeVisible();
+  await act(() => userEvent.click(next));
+  await expect.element(page.getByRole("button", { name: "Page 6", exact: true })).toHaveAttribute("aria-current", "true");
   await expect.element(page.getByRole("button", { name: /^Documents\b/ })).toBeVisible();
   expect(page.getByRole("button", { name: /^Benefits\b/ }).query()).toBeNull();
   await expect.element(page.getByRole("button", { name: /^Rides\b/ })).toBeVisible();
   expect(page.getByRole("button", { name: /Emergency|SOS/i }).query()).toBeNull();
 
   await act(() => userEvent.click(next));
-  await expect.element(page.getByRole("button", { name: "Page 5", exact: true })).toHaveAttribute("aria-current", "true");
+  await expect.element(page.getByRole("button", { name: "Page 7", exact: true })).toHaveAttribute("aria-current", "true");
   await expect.element(page.getByRole("button", { name: /^Delivery\b/ })).toBeVisible();
   await expect.element(page.getByRole("button", { name: /^Services\b/ })).toBeVisible();
-  await expect.element(page.getByRole("button", { name: /^Passwords\b/ })).toBeVisible();
+  const passwords = page.getByRole("button", { name: /^Passwords\b/ });
+  await expect.element(passwords).toBeVisible();
+  await expect.element(passwords).toHaveAttribute("data-story", homeStory);
+  await expect.element(passwords).toHaveAttribute("data-quint", "openSurface");
+  await expect.poll(() => Math.abs(bounds(/^Passwords\b/).height - first.height)).toBeLessThan(2);
+  await expect.poll(() => Math.abs(bounds(/^Passwords\b/).left - second.left)).toBeLessThan(2);
+  await expect.element(next).not.toBeInTheDocument();
+  await expect.element(previous).toHaveAttribute("data-story", homeStory);
+  await expect.element(previous).toHaveAttribute("data-quint", "chooseHomePage");
+  await act(() => userEvent.click(previous));
+  await expect.element(page.getByRole("button", { name: "Page 6", exact: true })).toHaveAttribute("aria-current", "true");
+  await expect.element(passwords).not.toBeInTheDocument();
+  await expect.poll(() => Math.abs(bounds(/^Documents\b/).left - second.left)).toBeLessThan(2);
 
   await act(() => userEvent.click(page.getByRole("button", { name: "Page 3", exact: true })));
   await act(() => userEvent.click(page.getByRole("button", { name: /^Music\b/ })));

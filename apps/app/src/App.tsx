@@ -58,8 +58,8 @@ import { SetupOnboarding } from "./setupOnboarding.vibe";
 import { signalBars } from "./wifi.vibe";
 import { wifiPlugin } from "./surfacePlugin.ts";
 import { IncomingCallOverlay } from "./VideoCalling.tsx";
-import { homePagesFor } from "./shortcuts.vibe";
-import { clampShellHomePage, homePageIndex, homePhotosHint, homePhotosStatus, internetStatusShown, passwordsCard, type HomePage, type SavedPasswords } from "../gen/app__shell.ts";
+import { homeTrack } from "./shortcuts.vibe";
+import { clampShellHomePage, homePhotosHint, homePhotosStatus, homeSection, homeSlideMillis, homeStep, internetStatusShown, passwordsCard, type HomePage, type SavedPasswords } from "../gen/app__shell.ts";
 import {
   NoticeLayerContext,
   RuntimeContext,
@@ -588,7 +588,7 @@ function passwordsProps(saved: SavedPasswords, open: { disabled: boolean; onClic
   switch (view) {
     case "PlainPasswords": return open;
     case "OfferToSave": return { ...open, status: "None saved yet", offer: { message: "Grace can save them when you sign in." } };
-    case "KeptOnTablet": return { ...open, status: "Kept on this tablet", savedLabel: "Kept on this tablet" };
+    case "KeptOnTablet": return { ...open, status: "Kept on this tablet" };
     default: {
       const _exhaustive: never = view;
       return _exhaustive;
@@ -696,7 +696,9 @@ function HomeScreenConnected({
   // spec/app/shortcuts.md, "Story: Add, edit, remove and reflow Home shortcuts without blank gaps"
   const { shortcuts, openShortcut, setHomePage } = useHomeShortcuts();
   const { send: navigate } = useWorkspaceActions();
-  const reflowPages = useMemo(() => homePagesFor(shortcuts.items, passwords !== undefined), [shortcuts.items, passwords]);
+  const hasPasswords = passwords !== undefined;
+  const hasVideo = videoCalling !== undefined;
+  const panels = useMemo(() => homeTrack(shortcuts.items, hasPasswords, hasVideo), [shortcuts.items, hasPasswords, hasVideo]);
   const ours = owner === "Ours";
   const nowMs = now.getTime();
   const hour = now.getHours();
@@ -765,13 +767,15 @@ function HomeScreenConnected({
       delivery={delivery}
       services={services}
       passwords={passwords}
-      reflowPages={reflowPages}
+      panels={panels}
+      pager={{ step: homeStep }}
+      slideMillis={homeSlideMillis}
       onOpenShortcut={(item) => void openShortcut(item.id)}
       onEditShortcuts={() => void navigate(visitSettings).then(() => navigate({ type: "chooseSettingsPage", page: "ShortcutsSettings" }))}
-      page={clampShellHomePage(slice.homePage, shortcuts.items, passwords !== undefined)}
+      page={clampShellHomePage(slice.homePage, shortcuts.items, hasPasswords, hasVideo)}
       onPageChange={(page) => {
         if (!onPageChange(page)) return false;
-        void setHomePage(homePageIndex(page));
+        void setHomePage(homeSection(page, shortcuts.items.length));
         return true;
       }} />
     {dialog}
