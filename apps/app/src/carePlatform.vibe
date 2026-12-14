@@ -642,7 +642,7 @@ effect function hydrateConciergeVerticals(input: {
         homeServices.setServiceCap(enclaveServices.serviceCapCents, enclaveServices.askEveryTime, owner) catch () => undefined
       }
       for (const pro of enclaveServices.proPhones) {
-        if (!local.trustedPros.includes(pro.proId)) homeServices.addTrustedPro(pro.proId, pro.phone, owner) catch () => undefined
+        if (!local.proPhones.some((saved) => saved.proId === pro.proId)) homeServices.addTrustedPro(pro.proId, pro.phone, owner) catch () => undefined
       }
     }
   }

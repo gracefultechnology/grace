@@ -10,6 +10,8 @@ Money is in cents. Jobs and the businesses asked about each job are kept in two 
 
 ### Margaret can ask for help before set-up, the home address is needed only before a hire, and she or a caregiver sets the limit and the Trusted Pros
 
+If a Trusted Pro was saved before phone numbers were recorded, Margaret or her caregiver can supply the missing number once. Adding the same name again cannot replace an existing number.
+
 The person can ask for help before Services is set up: asking commits nothing and needs no address. The home address is needed only before a hire releases it, so no hire goes out until the person or a caregiver has confirmed it, which switches Services on; before then, with no job open, the Home card says "Not set up" with "Set it up here, or Susan can from her phone." The person or a caregiver sets the services spending limit and whether the caregiver is asked before every hire ("Ask me every time"), and adds Trusted Pros, each with a name and the phone number Grace calls. The home address is a secret: it reaches no field the rest of Grace reads, and it is kept only in the enclave. Changed by the owner's decision of 2026-12-07: before it, only a caregiver switched Services on, set the limit and added Trusted Pros ("so that Margaret never sets anything up"), no job could start before set-up (`alwaysNoJobBeforeSetUp`, now `alwaysNoAddressReleasedBeforeSetUp`), and a Trusted Pro was a name with no phone number.
 
 ```quint
@@ -112,7 +114,7 @@ pure def setServiceCap(s: Services, serviceCapCents: int, askEveryTime: bool, by
   { ...s, serviceCapCents: serviceCapCents, askEveryTime: askEveryTime }
 
 pure def canAddTrustedPro(s: Services, proId: str, phone: str, by: HomeActor): bool =
-  isHomeHousehold(by) and proId != "" and phone != "" and not(s.trustedPros.contains(proId))
+  isHomeHousehold(by) and proId != "" and phone != "" and s.proPhones.every(p => p.proId != proId)
 
 pure def addTrustedPro(s: Services, proId: str, phone: str, by: HomeActor): Services =
   { ...s, trustedPros: s.trustedPros.union(Set(proId)), proPhones: s.proPhones.append({ proId: proId, phone: phone }) }

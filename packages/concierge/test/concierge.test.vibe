@@ -1376,7 +1376,16 @@ it.effect(
       provide Layer.provideMerge(homeServicesLive(), Layer.provideMerge(outboundVoicePoolLive(), baseConciergeDeps())) {
         const home = try HomeServicesService
         try home.setUpServices("412 Maple Grove Lane Apt 3B", sentBy("PrimaryCaregiver"))
-        try home.addTrustedPro("trusted-plumbing-1", "+12065550100", sentBy("PrimaryCaregiver"))
+        const withPro = try home.addTrustedPro("trusted-plumbing-1", "+12065550100", sentBy("PrimaryCaregiver"))
+        const earlier = try decodeHomeServicesState(previousRecord(withPro))
+        provide Layer.provideMerge(homeServicesLive(earlier), homeDeps) {
+          const restored = try HomeServicesService
+          const updated = try restored.addTrustedPro("trusted-plumbing-1", "+12065550100", sentBy("SeniorOwner"))
+          try assertDeep(updated.trustedPros, withPro.trustedPros)
+          try assertDeep(updated.proPhones, withPro.proPhones)
+          try assertDeep(try captureErrorTag(restored.addTrustedPro("trusted-plumbing-1", "+12065550200", sentBy("PrimaryCaregiver"))), "Rejected")
+          try assertDeep((try restored.state()).proPhones, withPro.proPhones)
+        }
         try home.askForHelp({ jobId: "job-2", category: "Plumber", summary: "Kitchen faucet drip repair", by: sentBy("SeniorOwner") })
         try home.checkTrustedPros("job-2")
         try home.placeVendorQuoteCall({
