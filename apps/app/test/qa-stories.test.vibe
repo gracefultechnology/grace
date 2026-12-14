@@ -1264,13 +1264,13 @@ describe("Grace story-driven QA coverage", () => {
       const shortcuts = try HomeShortcuts
       const desk = try Workspace.Machine
       const initialState = try shortcuts.get()
-      const added = try shortcuts.addShortcut({ title: "Wikipedia", subtitle: "Encyclopedia", url: "https://www.wikipedia.org/" })
+      const added = try shortcuts.addShortcut({ title: "Weather", subtitle: "Forecast", url: "https://weather.example/" })
       const afterAdd = try shortcuts.get()
       const opened = try shortcuts.openShortcut("youtube")
       const afterOpen = try desk.get()
       const tab = afterOpen.browser.tabs.find((t) => t.id === afterOpen.browser.selected)!
       const toolbarAdd = computeBrowserToolbarState({
-        tab: { ...tab, history: ["", "https://weather.example/"], cursor: 1, load: "Loaded", secure: true },
+        tab: { ...tab, history: ["", "https://news.example/"], cursor: 1, load: "Loaded", secure: true },
         shortcuts: afterAdd,
         loginVisible: false,
         savedLogins: [],
@@ -1289,9 +1289,9 @@ describe("Grace story-driven QA coverage", () => {
         const fs = try FileSystem.FileSystem
         const enclaveText = try fs.readFileString(`${import.meta.dirname}/../../../spec/cloud/enclave.md`)
         try Effect.try(() => {
-          assert.equal(initialState.items.length, 7)
+          assert.equal(initialState.items.length, 8)
           assert.isTrue(added)
-          assert.equal(afterAdd.items.length, 8)
+          assert.equal(afterAdd.items.length, 9)
           assert.isTrue(opened)
           assert.equal(afterOpen.device.surface, "Browser")
           assert.equal(toolbarAdd.action, "AddToHomePill")
@@ -1299,6 +1299,7 @@ describe("Grace story-driven QA coverage", () => {
           assert.isFalse(afterRemove.items.some((s) => s.id === "youtube"))
           assert.isTrue(afterRestore.items.some((s) => s.id === "youtube"))
           assert.isTrue(afterRestore.items.some((s) => s.id === "wikipedia"))
+          assert.isTrue(afterRestore.items.some((s) => s.id === "weather"))
           assert.equal(homePageCount(initialState.items, true), 5)
           assert.equal(homePagesFor([], true).length, 4)
           assert.equal(homePagesFor([], false).length, 3)
