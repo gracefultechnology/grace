@@ -115,9 +115,12 @@ function makeDriverFetch(enclaveStatus: number): typeof fetch {
 
 function buildCheckbookWebhookRequest(valid: boolean): Request {
   const rawBody = JSON.stringify({
-    event: "check.update",
-    timestamp: new Date(DRIVER_NOW_MS).toISOString(),
-    data: { id: "cb-drv-1", status: "PAID", amount: 12.5, currency: "USD" },
+    type: "CHECK",
+    id: "cb-drv-1",
+    status: "PAID",
+    event_ts: new Date(DRIVER_NOW_MS).toISOString(),
+    amount: 12.5,
+    currency: "USD",
   })
   const nonce = String(DRIVER_NOW_SEC)
   const sig = valid

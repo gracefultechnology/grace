@@ -458,20 +458,15 @@ async function handleCheckbookControl(
         existing.status = lowered;
       }
     }
-    const nonce = asString(body.nonce)?.trim() || String(Math.floor(Date.now() / 1000));
+    const nonce = asString(body.nonce)?.trim() || "1243549809";
     const webhookSecret = asString(body.webhookSecret) ?? options.checkbookWebhookSecret ?? DEFAULT_CHECKBOOK_WEBHOOK_SECRET;
     const rawBody = JSON.stringify({
-      event: asString(body.event)?.trim() || "check.update",
-      timestamp: asString(body.timestamp)?.trim() || new Date().toISOString(),
-      data: {
-        id: checkId,
-        amount: existing?.amount ?? 42.5,
-        currency: "USD",
-        status: rawStatus,
-        recipient: existing?.recipient ?? "payee@example.com",
-        name: existing?.name ?? "Sample Payee",
-        created: existing?.created ?? new Date(1764000000000).toISOString(),
-      },
+      type: "CHECK",
+      id: checkId,
+      status: rawStatus,
+      event_ts: asString(body.timestamp)?.trim() || new Date().toISOString().slice(0, -1),
+      deposit_option: "ACH",
+      recipient: existing?.recipient ?? "payee@example.com",
     });
     const computedSig = createHmac("sha256", webhookSecret).update(`${rawBody}${nonce}`, "utf8").digest("hex");
     const signatureHeader = asString(body.signatureOverride) ?? `nonce=${nonce},signature=${computedSig}`;
