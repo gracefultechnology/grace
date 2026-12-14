@@ -33,6 +33,7 @@ import {
   useActionFeedback,
   useCalendarSelector,
   useCareCircleSelector,
+  useIdentitySession,
   usePairingSelector,
   useSeniorLabel,
   useSession,
@@ -42,7 +43,9 @@ import { ActivitySection } from "./ActivitySection.tsx";
 import { CircleSection } from "./CircleSection.tsx";
 import { DocumentsSection } from "./DocumentsSection.tsx";
 import { ExternalSyncSection } from "./ExternalSyncSection.tsx";
+import { HouseholdParitySection } from "./HouseholdParitySection.tsx";
 import { NotificationsSection } from "./NotificationsSection.tsx";
+import { PasswordsSection } from "./PasswordsSection.tsx";
 import { ServicesSettingsSection } from "./ServicesSettingsSection.tsx";
 
 type PeopleSubPage = "her-page" | "my-page";
@@ -331,6 +334,7 @@ function MyPagePersonalCards({
 export function VaultCircleTab() {
   const session = useSession();
   const vaultOpen = useVaultManagerSelector(vaultGateOpen);
+  const identity = useIdentitySession();
   const pairing = usePairingSelector(selectPairing);
   const circle = useCareCircleSelector(selectCircle);
   const calendar = useCalendarSelector(selectCalendar);
@@ -406,40 +410,44 @@ export function VaultCircleTab() {
               </Button>
             </div>
 
-            {vaultOpen ? (
-              <>
-                <div className="flex items-center justify-between gap-2 rounded-tile bg-surface-subtle px-4 py-2.5">
-                  <SignalBadge tone="ok" size="sm" dot>
-                    Unlocked
-                  </SignalBadge>
-                  <Button
-                    variant="outline"
-                    size="sm"
-                    disabled={busy}
-                    className="min-h-11 rounded-full"
-                    onClick={() => void run((shell) => shell.lockVault())}
-                  >
-                    <Lock aria-hidden size={15} />
-                    Lock
-                  </Button>
-                </div>
+            {editor !== undefined ? (
+              vaultOpen ? (
+                <>
+                  <div className="flex items-center justify-between gap-2 rounded-tile bg-surface-subtle px-4 py-2.5">
+                    <SignalBadge tone="ok" size="sm" dot>
+                      Unlocked
+                    </SignalBadge>
+                    <Button
+                      variant="outline"
+                      size="sm"
+                      disabled={busy}
+                      className="min-h-11 rounded-full"
+                      onClick={() => void run((shell) => shell.lockVault())}
+                    >
+                      <Lock aria-hidden size={15} />
+                      Lock
+                    </Button>
+                  </div>
 
-                <DocumentsSection seniorLabel={seniorLabel} />
-              </>
-            ) : (
-              <Button
-                variant="prominent"
-                size="md"
-                loading={busy}
-                disabled={busy}
-                className="min-h-12 self-start rounded-full text-control font-bold"
-                onClick={() => void run((shell) => shell.unlockVault())}
-              >
-                <Fingerprint aria-hidden size={18} />
-                Unlock with Face ID
-              </Button>
-            )}
+                  <DocumentsSection seniorLabel={seniorLabel} />
+                </>
+              ) : (
+                <Button
+                  variant="prominent"
+                  size="md"
+                  loading={busy}
+                  disabled={busy}
+                  className="min-h-12 self-start rounded-full text-control font-bold"
+                  onClick={() => void run((shell) => shell.unlockVault())}
+                >
+                  <Fingerprint aria-hidden size={18} />
+                  Unlock with Face ID
+                </Button>
+              )
+            ) : null}
 
+            <PasswordsSection />
+            <HouseholdParitySection seniorLabel={seniorLabel} />
             <ActivitySection />
           </section>
         </div>
@@ -472,6 +480,22 @@ export function VaultCircleTab() {
 
           <section aria-label="This phone" className="flex flex-col gap-3 rounded-card border border-border bg-card p-5 shadow-float">
             <h2 className="m-0 text-body font-bold text-foreground">This phone</h2>
+            {identity.auth.tag === "IdentitySignedIn" ? (
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-detail text-muted-foreground">
+                  Account{identity.email ? `: ${identity.email}` : " signed in"}
+                </span>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={busy}
+                  className="min-h-11 rounded-full"
+                  onClick={() => void run((shell) => shell.signOutAccount())}
+                >
+                  Sign out
+                </Button>
+              </div>
+            ) : null}
             {pairing.stage === "Paired" ? (
               <div className="flex flex-col gap-2">
                 <p className="m-0 text-detail text-muted-foreground">

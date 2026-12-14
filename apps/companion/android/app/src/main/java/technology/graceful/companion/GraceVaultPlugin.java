@@ -201,6 +201,68 @@ public class GraceVaultPlugin extends Plugin {
     }
 
     @PluginMethod
+    public void storeSession(PluginCall call) {
+        String sessionJson = call.getString("sessionJson", "");
+        if (sessionJson == null || sessionJson.trim().isEmpty()) {
+            call.reject("sessionJson is required");
+            return;
+        }
+        try {
+            SecretKey key = ensureMasterKey();
+            Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+            cipher.init(Cipher.ENCRYPT_MODE, key);
+            byte[] iv = cipher.getIV();
+            byte[] ciphertext = cipher.doFinal(sessionJson.getBytes(StandardCharsets.UTF_8));
+            SharedPreferences prefs = getContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            prefs.edit()
+                    .putString("companion_session_v2:iv", Base64.encodeToString(iv, Base64.NO_WRAP))
+                    .putString("companion_session_v2:ct", Base64.encodeToString(ciphertext, Base64.NO_WRAP))
+                    .apply();
+            JSObject result = new JSObject();
+            result.put("stored", true);
+            call.resolve(result);
+        } catch (Exception ex) {
+            call.reject("Failed to store session securely", ex);
+        }
+    }
+
+    @PluginMethod
+    public void loadSession(PluginCall call) {
+        try {
+            SharedPreferences prefs = getContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            String ivB64 = prefs.getString("companion_session_v2:iv", null);
+            String ctB64 = prefs.getString("companion_session_v2:ct", null);
+            JSObject result = new JSObject();
+            if (ivB64 == null || ctB64 == null) {
+                result.put("sessionJson", JSObject.NULL);
+                call.resolve(result);
+                return;
+            }
+            SecretKey key = ensureMasterKey();
+            Cipher cipher = Cipher.getInstance("AES/GCM/NoPadding");
+            cipher.init(Cipher.DECRYPT_MODE, key, new GCMParameterSpec(128, Base64.decode(ivB64, Base64.NO_WRAP)));
+            byte[] plaintext = cipher.doFinal(Base64.decode(ctB64, Base64.NO_WRAP));
+            result.put("sessionJson", new String(plaintext, StandardCharsets.UTF_8));
+            call.resolve(result);
+        } catch (Exception ex) {
+            SharedPreferences prefs = getContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+            prefs.edit().remove("companion_session_v2:iv").remove("companion_session_v2:ct").apply();
+            JSObject result = new JSObject();
+            result.put("sessionJson", JSObject.NULL);
+            call.resolve(result);
+        }
+    }
+
+    @PluginMethod
+    public void clearSession(PluginCall call) {
+        SharedPreferences prefs = getContext().getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE);
+        prefs.edit().remove("companion_session_v2:iv").remove("companion_session_v2:ct").apply();
+        JSObject result = new JSObject();
+        result.put("cleared", true);
+        call.resolve(result);
+    }
+
+    @PluginMethod
     public void deriveArgon2Key(PluginCall call) {
         String passphraseHex = call.getString("passphraseHex", "");
         String nonceHex = call.getString("nonceHex", "");

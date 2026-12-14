@@ -20,7 +20,7 @@ const SAVED = [
   { id: 'clinic', site: 'Main St Clinic', address: 'mainstclinic.org', user: 'mhill', secret: 'Lily-Recital-7' },
 ];
 const VAULT_WORDS = {
-  vaultClosed: { title: 'These passwords were saved by someone else', text: 'Susan can sort this out.', button: 'Video call Susan', icon: 'video', key: 'gx-ds-call-susan', target: 'pw-call-susan' },
+  vaultClosed: { title: 'These passwords were saved by someone else', text: 'Susan can sort this out.', button: LAYER.flags && LAYER.flags.videoCalling ? 'Video call Susan' : 'Ask Susan for help', icon: LAYER.flags && LAYER.flags.videoCalling ? 'video' : 'users', key: LAYER.flags && LAYER.flags.videoCalling ? 'gx-ds-call-susan' : 'gx-ask-setup:passwords:lock', target: 'pw-call-susan' },
   legacy: { title: 'Passwords from your old tablet', text: 'Move them to this tablet to keep using them.', button: 'Move them here', key: 'gx-pw-unlock', target: 'pw-open' },
   lostKey: { title: 'Can’t open these passwords', text: 'Grace can help you make a new one for each website.', button: 'Ask Grace to help', icon: 'sparkle', key: 'gx-pw-ask-grace', target: 'pw-ask-grace', tone: 'warn' },
 };
@@ -494,6 +494,18 @@ LAYER.provide('passwords', {
   openFrom: (back) => {
     vault.from = back;
     LAYER.open('passwords');
+  },
+  items: () => vault.items.map((item) => ({ ...item })),
+  addItem: ({ site, address, user, secret }) => {
+    if (!site || !user || !secret) return null;
+    const item = { id: `cpw-${vault.nextId++}`, site: String(site).trim(), address: String(address || '').trim() || `${String(site).trim().toLowerCase().replace(/\s+/g, '')}.com`, user: String(user).trim(), secret: String(secret).trim() };
+    vault.items.push(item);
+    return item;
+  },
+  deleteItem: (id) => {
+    const before = vault.items.length;
+    vault.items = vault.items.filter((item) => item.id !== id);
+    return vault.items.length < before;
   },
   hasAny: () => vault.items.length > 0,
   siteIn: (text) => (vault.items.find((item) => text.includes(item.site.toLowerCase())) || {}).id || null,

@@ -9,7 +9,7 @@ lemma inviteMember_ensures(c: CareCircle, memberId: string, name: string, role: 
   ensures (inv(c) ==> canInviteMember(c, memberId, name, role, by_) ==> alwaysOnlySeniorHoldsOwnerRole(inviteMember(c, memberId, name, role, by_)))
   ensures (inv(c) ==> canInviteMember(c, memberId, name, role, by_) ==> alwaysCountersNonNegative(inviteMember(c, memberId, name, role, by_)))
   ensures (inv(c) ==> canInviteMember(c, memberId, name, role, by_) ==> alwaysRevokedMemberHoldsNoPermissions(inviteMember(c, memberId, name, role, by_)))
-  ensures (inv(c) ==> canInviteMember(c, memberId, name, role, by_) ==> alwaysConciergeIsCallOnly(inviteMember(c, memberId, name, role, by_)))
+  ensures (inv(c) ==> canInviteMember(c, memberId, name, role, by_) ==> alwaysConciergeHasNoScreenPermissions(inviteMember(c, memberId, name, role, by_)))
   ensures (inv(c) ==> canInviteMember(c, memberId, name, role, by_) ==> alwaysSeniorHasAName(inviteMember(c, memberId, name, role, by_)))
   ensures (inv(c) ==> canInviteMember(c, memberId, name, role, by_) ==> alwaysAlertsNumbered(inviteMember(c, memberId, name, role, by_)))
   ensures (inv(c) ==> canInviteMember(c, memberId, name, role, by_) ==> alwaysOpenProblemHasItsAlert(inviteMember(c, memberId, name, role, by_)))
@@ -35,11 +35,12 @@ lemma inviteMember_ensures(c: CareCircle, memberId: string, name: string, role: 
     assert personOf(after, "senior") == personOf(c, "senior");
     forall id | id in after.knownIds
       ensures roleOf(after, id).SeniorOwner? ==> id == "senior"
-      ensures roleOf(after, id).ConciergeAgent? ==> personOf(after, id).access.CallOnly?
+      ensures roleOf(after, id).ConciergeAgent? ==> !personOf(after, id).canViewScreen && !personOf(after, id).canControlScreen
     {
       if id == memberId {
         assert roleOf(after, memberId) == role;
-        assert personOf(after, memberId).access == defaultAccess(role);
+        assert !personOf(after, memberId).canViewScreen;
+        assert !personOf(after, memberId).canControlScreen;
       } else {
         assert id in c.knownIds;
         assert ("$" + id)[1..] == id && ("$" + memberId)[1..] == memberId;
@@ -61,7 +62,7 @@ lemma reportHomeHazard_ensures(c: CareCircle, kind: HazardKind, by_: ActorRole)
   ensures (inv(c) ==> canReportHomeHazard(c, kind, by_) ==> alwaysOnlySeniorHoldsOwnerRole(reportHomeHazard(c, kind, by_)))
   ensures (inv(c) ==> canReportHomeHazard(c, kind, by_) ==> alwaysCountersNonNegative(reportHomeHazard(c, kind, by_)))
   ensures (inv(c) ==> canReportHomeHazard(c, kind, by_) ==> alwaysRevokedMemberHoldsNoPermissions(reportHomeHazard(c, kind, by_)))
-  ensures (inv(c) ==> canReportHomeHazard(c, kind, by_) ==> alwaysConciergeIsCallOnly(reportHomeHazard(c, kind, by_)))
+  ensures (inv(c) ==> canReportHomeHazard(c, kind, by_) ==> alwaysConciergeHasNoScreenPermissions(reportHomeHazard(c, kind, by_)))
   ensures (inv(c) ==> canReportHomeHazard(c, kind, by_) ==> alwaysSeniorHasAName(reportHomeHazard(c, kind, by_)))
   ensures (inv(c) ==> canReportHomeHazard(c, kind, by_) ==> alwaysAlertsNumbered(reportHomeHazard(c, kind, by_)))
   ensures (inv(c) ==> canReportHomeHazard(c, kind, by_) ==> alwaysOpenProblemHasItsAlert(reportHomeHazard(c, kind, by_)))

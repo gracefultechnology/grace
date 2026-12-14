@@ -1,5 +1,6 @@
 (() => {
   if (new URLSearchParams(location.search).get('layer') === 'off') return;
+  const VIDEO_CALLING_ENABLED = new URLSearchParams(location.search).get('calling') === '1';
   const G = window.GraceCore;
   const { S, X, HM, APPS, AXP, $, esc, axi, dLong } = G;
   const plainNotice = G.notice;
@@ -18,7 +19,7 @@
   });
 
   const CARD_TITLES = {
-    video: { title: 'Video calling', icon: 'video', offline: 'Needs the internet' },
+    ...(VIDEO_CALLING_ENABLED ? { video: { title: 'Video calling', icon: 'video', offline: 'Needs the internet' } } : {}),
     reminders: { title: 'Reminders', icon: 'bell', local: true },
     photos: { title: 'Photos', icon: 'image', camillaApp: 'Files' },
     documents: { title: 'Documents', icon: 'file' },
@@ -29,7 +30,7 @@
   const SHORTCUT_CHUNK_SIZE = 4;
   let activeHomePages = [
     { name: 'MainCards', columns: [['Calendar'], ['Email', 'internet']] },
-    { name: 'CallsAndReminders', columns: [['video'], ['reminders']] },
+    { name: 'CallsAndReminders', columns: VIDEO_CALLING_ENABLED ? [['video'], ['reminders']] : [['reminders']] },
     { name: 'PhotosAndShortcuts', columns: [['photos'], ['documents']] },
     { name: 'PasswordsPage', columns: [['passwords']] },
   ];
@@ -47,7 +48,7 @@
     units.push(['passwords']);
     const pages = [
       { name: 'MainCards', columns: [['Calendar'], ['Email', 'internet']] },
-      { name: 'CallsAndReminders', columns: [['video'], ['reminders']] },
+      { name: 'CallsAndReminders', columns: VIDEO_CALLING_ENABLED ? [['video'], ['reminders']] : [['reminders']] },
     ];
     for (let offset = 0; offset < units.length; offset += 2) {
       const columns = units.slice(offset, offset + 2);
@@ -63,19 +64,22 @@
   const COMPACT = { pitch: 1062, step: 354, width: 334 };
   const COMPACT_COLUMNS = 3;
   const MAX_SCENARIOS = 8;
-  const SCENARIO_ORDER = ['Susan calls', 'Pills are due', 'Susan adds a reminder', 'Margaret smells gas'];
+  const SCENARIO_ORDER = [
+    ...(VIDEO_CALLING_ENABLED ? ['Susan calls'] : []),
+    'Reminder is due', 'Susan adds a reminder', 'Margaret smells gas',
+  ];
   const ASK_SETUP = 'Ask Susan to set this up';
   const ASK_SETUP_MS = 1400;
   const SETUP_CARD_LINE = 'Susan can set this up from her phone.';
   const NEVER_MIND = /^\W*(never ?mind|cancel( that| it)?|stop( that| it)?|forget it)\W*$/;
   const CALL_RINGING = ['calling', 'ringing'];
-  const SETUP_NOUNS = { video: 'video calling' };
+  const SETUP_NOUNS = VIDEO_CALLING_ENABLED ? { video: 'video calling' } : {};
   const SETUP_VIEWS = {};
   const NEXT_STEPS = {
     calendar: 'Tap an appointment to open it, or tap Add for a new one.',
     email: 'Tap an email to read it, or tap Write for a new one.',
     browser: 'Tap Back at the top to go back, or tell me what you need on this page.',
-    video: 'Tap a face to video call them.',
+    ...(VIDEO_CALLING_ENABLED ? { video: 'Tap a face to video call them.' } : {}),
     reminders: 'Tap a reminder to see it, or tap Add for a new one.',
     Files: 'Tap a photo to see it bigger.',
     photos: 'Tap a photo to see it bigger.',
@@ -91,7 +95,7 @@
   const UNDO_VAGUE = /\b(oops|i made a mistake|my mistake|that(’|')?s wrong|wrong one)\b/;
   const PUT_BACK = /\b(put|bring)\b.{0,40}\bback\b|\bi want it back\b/;
   const POINTED_MS = 8000;
-  const OFFLINE_LINES = { video: 'Video calls need the internet.' };
+  const OFFLINE_LINES = VIDEO_CALLING_ENABLED ? { video: 'Video calls need the internet.' } : {};
   const HOME = { street: '48 Elm Street', town: 'Springfield', line: '48 Elm Street, Springfield' };
   const WEEKDAY = /\b(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)\b/;
   const NOTICE_EDGE = 24;
@@ -100,14 +104,14 @@
   const UNDO_HELD_MS = 10000;
   const RECENT_ADD_MS = 120000;
   const OPENERS = {
-    video: { text: 'Who would you like to call?', chips: ['Video call Susan'] },
+    ...(VIDEO_CALLING_ENABLED ? { video: { text: 'Who would you like to call?', chips: ['Video call Susan'] } } : {}),
     reminders: { text: 'What should I remind you about?', chips: ['Add a reminder', 'What’s left today?'] },
     documents: { text: 'Which paper are you looking for?', chips: ['Scan a paper'] },
     photos: { text: 'Which photos would you like to see?', chips: ['Show Susan’s photos'] },
     passwords: { text: 'Which password are you looking for?', chips: ['Find a password'] },
   };
   const SAID_AS = new Map([['add a reminder', 'remind me'], ['what’s left today?', 'my reminders today'], ['find a password', 'my passwords']]);
-  const MARKED_DONE = /\b(mark|i did|done|finished)\b.*\b(walk|water|pills)\b|\b(walk|water|pills)\b.*\b(done|finished)\b/;
+  const MARKED_DONE = /\b(mark|i did|done|finished)\b.*\b(walk|water|plants|trash|reminder)\b|\b(walk|water|plants|trash|reminder)\b.*\b(done|finished)\b/;
   const CANNED_FALLBACK = /Of course\. Tell me a little more, and I’ll help you with it\./g;
   const NAMED_BUTTON = /\bTap ([^.,;]+?)(?: when you’re ready)?[.,]/;
   const DOCK_GAP = 16;
@@ -120,16 +124,24 @@
   const FINAL_BUTTONS = '[data-final], [data-t="send"], [data-t="submit"], [data-t="signin"], [data-t="ssa-submit"]';
   const FINAL_VERBS = [[/^sign in|^log in/i, 'sign in'], [/^sign out|^log out/i, 'sign out'], [/^request|^confirm booking|^book/i, 'confirm it'], [/^cancel/i, 'cancel it'], [/^(place order|pay|check out)/i, 'place the order'], [/^submit payment/i, 'send the payment'], [/^(post|share|repost|reshare)/i, 'post it'], [/application/i, 'send the application'], [/^send/i, 'send it'], [/^ask susan/i, 'ask Susan'], [/^refill/i, 'order the refill']];
   const NOT_DONE_YET = { email: 'Your email isn’t sent yet.', browser: 'Nothing is sent yet.' };
-  const FALLBACK_SAY = 'I’m not sure what you need. You can say “Video call Susan”, “Open YouTube”, or “What’s left today?”';
+  const FALLBACK_SAY = VIDEO_CALLING_ENABLED
+    ? 'I’m not sure what you need. You can say “Video call Susan”, “Open YouTube”, or “What’s left today?”'
+    : 'I’m not sure what you need. You can say “Open YouTube”, “What’s left today?”, or “Order on Instacart.”';
   const DEVICE_ASKS = [
     { asks: TIME_ASKS, run: () => timeNow() },
-    { asks: /\b(can[’']?t see|cannot see|too small|hard to (read|see))\b/, run: () => withChips(stepText(1).replace('The words are bigger now.', 'I’ve made the words bigger.'), ['Video call Susan']) },
+    { asks: /\b(can[’']?t see|cannot see|too small|hard to (read|see))\b/, run: () => withChips(stepText(1).replace('The words are bigger now.', 'I’ve made the words bigger.'), VIDEO_CALLING_ENABLED ? ['Video call Susan'] : ['What’s left today?']) },
     { asks: /\b(louder|turn (it|the volume|the sound) up|turn up the (volume|sound)|volume up|can[’']?t hear)\b/, run: () => stepVolume(1) },
     { asks: /\b(softer|quieter|turn (it|the volume|the sound) down|turn down the (volume|sound)|volume down|too loud)\b/, run: () => stepVolume(-1) },
     { asks: (lower) => /\b(bigger|larger)\b/.test(lower) && (TEXT_WORDS.test(lower) || /^\W*(make it |a bit |even )?(bigger|larger)\W*$/.test(lower)), run: () => stepText(1) },
     { asks: (lower) => /\bsmaller\b/.test(lower) && (TEXT_WORDS.test(lower) || /^\W*(make it |a bit |even )?smaller\W*$/.test(lower)), run: () => stepText(-1) },
   ];
-  const ABILITIES = { asks: /\bwhat (else )?can you do\b|\bhow can you help\b|\bwhat do you do\b/, say: 'I can video call your family, remind you, read your email, and guide you on any website like YouTube, Spotify, Instacart, Uber, TaskRabbit, Facebook, Instagram, Wikipedia, or Chase.', chips: ['Video call Susan', 'Open YouTube', 'Order on Instacart'] };
+  const ABILITIES = {
+    asks: /\bwhat (else )?can you do\b|\bhow can you help\b|\bwhat do you do\b/,
+    say: VIDEO_CALLING_ENABLED
+      ? 'I can video call your family, remind you, read your email, and guide you on any website like YouTube, Spotify, Instacart, Uber, TaskRabbit, Facebook, Instagram, Wikipedia, or Chase.'
+      : 'I can remind you, read your email, and guide you on any website like YouTube, Spotify, Instacart, Uber, TaskRabbit, Facebook, Instagram, Wikipedia, or Chase.',
+    chips: VIDEO_CALLING_ENABLED ? ['Video call Susan', 'Open YouTube', 'Order on Instacart'] : ['What’s left today?', 'Open YouTube', 'Order on Instacart'],
+  };
   const FOLLOW_UPS = [[/Shall I get one for (.+?) on \w+\?/, (found) => [`Open Uber for ${found[1]}`]]];
   const CALENDAR_ASK = /\b(calendar|appointments?|schedule)\b|\bwhat(’|')?s (on )?(today|tomorrow|this week)\b/;
   const CALENDAR_ADD = /^\W*(?:please )?(?:add|put|i have|i(?:'|’)ve got)\b/i;
@@ -591,7 +603,7 @@
   }
 
   function nextStepHere() {
-    if (S.view === 'home') return 'Tap a card to open it, or tell me what you need, for example “call Susan” or “my pills”.';
+    if (S.view === 'home') return VIDEO_CALLING_ENABLED ? 'Tap a card to open it, or tell me what you need, for example “call Susan” or “my reminders”.' : 'Tap a card to open it, or tell me what you need, for example “my reminders” or “book a ride”.';
     if ($('apg').querySelector('[data-t="ask-setup"]')) return `You’re in ${viewTitle()}. It’s not set up yet. Tap ${ASK_SETUP}.`;
     const own = screenGreeting().text;
     if (/\btap\b/i.test(own)) return own;
@@ -1752,6 +1764,7 @@
   installHooks();
 
   window.LAYER = {
+    flags: { videoCalling: VIDEO_CALLING_ENABLED },
     G,
     ui,
     call,

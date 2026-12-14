@@ -1,4 +1,4 @@
-// spec/shared/vaultCrypto.md, "Plaintext secrets stay strictly inside SecretVaultItem and never leak to public state or unauthorized roles"
+// spec/shared/vaultCrypto.md, "Plaintext secrets stay strictly inside SecretVaultItem and are accessible only to senior and Admin"
 
 import { argon2, createCipheriv, randomBytes as nodeRandomBytes } from "node:crypto"
 import { promisify } from "node:util"

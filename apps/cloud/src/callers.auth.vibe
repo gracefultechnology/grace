@@ -52,8 +52,7 @@ export function callingSender(caller: ResolvedCaller) {
 }
 
 export function vaultSender(caller: ResolvedCaller) {
-  const actor = resolveVaultActor(caller.actorRole)
-  return actor === undefined ? undefined : sentBy(actor)
+  return sentBy(resolveVaultActor(caller.actorRole))
 }
 
 export function vaultExecutorSender(caller: ResolvedCaller) {

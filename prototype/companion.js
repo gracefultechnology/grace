@@ -1,6 +1,9 @@
 (() => {
   "use strict";
 
+  const VIDEO_CALLING_ENABLED = new URLSearchParams(location.search).get("calling") === "1";
+  const COMPANION_ROLES = ["Admin", "Nurse / Caregiver", "Family"];
+
   const ICONS = {
     sun: '<circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2M4.93 4.93l1.41 1.41M17.66 17.66l1.41 1.41M2 12h2M20 12h2M6.34 17.66l-1.41 1.41M19.07 4.93l-1.41 1.41"/>',
     moon: '<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>',
@@ -63,23 +66,28 @@
     { hash: "calendar", label: "#calendar" },
     { hash: "people", label: "#people" },
     { hash: "approvals", label: "#approvals" },
-    { hash: "benefits", label: "#benefits" },
-    { hash: "mirror", label: "#mirror" },
-    { hash: "vault", label: "#vault" },
+    { hash: "reminders", label: "#reminders" },
+    ...(VIDEO_CALLING_ENABLED ? [{ hash: "mirror", label: "#mirror" }] : []),
+    { hash: "vault", label: "#vault", adminOnly: true },
     { hash: "dark", label: "#dark" },
   ];
 
   function createInitialState() {
     return {
       dark: false,
+      activeRole: "Admin",
       tab: "home",
       homeSub: "today",
       servicesSub: "approvals",
-      benefitsSub: "programs",
       vaultSub: "circle",
       seniorName: "Margaret",
       careMode: "SharedCare",
       quietHours: false,
+      tabletSettings: {
+        textSize: "Normal",
+        volume: 70,
+        homeAddress: "48 Elm Street, Springfield",
+      },
       tablet: {
         wifi: "WifiConnected",
         batteryPct: 84,
@@ -88,7 +96,7 @@
       },
       rhythm: [
         { id: "r1", kind: "sun", title: "Woke up", time: "7:45 AM", tone: "ok" },
-        { id: "r2", kind: "pill", title: "Morning medications checked in", time: "8:30 AM", tone: "ok" },
+        { id: "r2", kind: "check", title: "Morning routine checked in", time: "8:30 AM", tone: "ok" },
         { id: "r3", kind: "utensils", title: "Breakfast logged", time: "9:00 AM", tone: "info" },
         { id: "r4", kind: "heart", title: "Morning check-in · Feeling good", time: "9:15 AM", tone: "lavender" },
       ],
@@ -128,12 +136,12 @@
         },
         {
           id: "ev3",
-          title: "Pick up Metformin refill",
+          title: "Library book club",
           day: "Thu, Dec 4",
-          time: "11:00 AM – 11:30 AM",
-          location: "Main St Pharmacy",
+          time: "11:00 AM – 12:00 PM",
+          location: "Springfield Library",
           transport: "Anna drives",
-          kind: "Reminder",
+          kind: "Appointment",
           by: "Anna",
           receipt: "Grace told Margaret",
           vetoed: false,
@@ -219,47 +227,11 @@
           status: "pending",
         },
       ],
-      meds: [
-        { id: "m1", name: "Lisinopril 10mg", slot: "Morning · 8:30 AM", status: "taken", refillStatus: "24 days left" },
-        { id: "m2", name: "Metformin 500mg", slot: "Midday · 12:00 PM", status: "due", refillStatus: "6 days left" },
-        { id: "m3", name: "Vitamin D3 1000 IU", slot: "Morning · 8:30 AM", status: "taken", refillStatus: "42 days left" },
+      reminders: [
+        { id: "rem1", title: "Water the plants", time: "8:30 AM", repeat: "Every day", status: "done", tellFamily: false },
+        { id: "rem2", title: "Glass of water", time: "12:00 PM", repeat: "Every day", status: "due", tellFamily: false },
+        { id: "rem3", title: "Evening walk", time: "5:30 PM", repeat: "Every day", status: "pending", tellFamily: false },
       ],
-      benefits: {
-        programs: [
-          {
-            id: "extra-help",
-            name: "Extra Help (Medicare Part D)",
-            status: "May help",
-            tone: "signal",
-            next: "Confirm 1 letter fact to finish screening",
-          },
-          {
-            id: "msp",
-            name: "Medicare Savings Program",
-            status: "Approved",
-            tone: "ok",
-            next: "Pays Part B premium · Renew by Nov 30, 2027",
-          },
-          {
-            id: "snap",
-            name: "Ohio Food Assistance",
-            status: "Ready",
-            tone: "info",
-            next: "Prepared for Margaret's review on tablet",
-          },
-        ],
-        facts: [
-          { id: "f1", label: "Medicare", value: "Part A & B since Mar 2019", source: "From her Medicare card", confirmed: true },
-          { id: "f2", label: "Monthly income", value: "$1,640 / month", source: "From her Social Security letter", confirmed: false },
-          { id: "f3", label: "Home heating", value: "Pays own gas heating", source: "Saved detail", confirmed: true },
-        ],
-        docs: [
-          { label: "Medicare card", ready: true },
-          { label: "Social Security letter", ready: true },
-          { label: "Heating bill", ready: true },
-          { label: "Bank statement", ready: false },
-        ],
-      },
       remote: {
         biometricVerified: true,
         active: false,
@@ -303,10 +275,10 @@
         },
       ],
       circle: [
-        { id: "c1", name: "Margaret", role: "SeniorOwner", relation: "Mom", status: "Active", avatar: "a1" },
-        { id: "c2", name: "Anna", role: "PrimaryCaregiver", relation: "Daughter", status: "Active", avatar: "a2" },
-        { id: "c3", name: "Tom", role: "CaregiverEditor", relation: "Son", status: "Active", avatar: "a3" },
-        { id: "c4", name: "Rosa", role: "CareHelper", relation: "Weekday aide", status: "Active", avatar: "a5" },
+        { id: "c1", name: "Margaret", role: "SeniorOwner", relation: "Mom", status: "Active", avatar: "a1", canSeeScreen: false, canControlScreen: false },
+        { id: "c2", name: "Anna", role: "Admin", relation: "Daughter", status: "Active", avatar: "a2", canSeeScreen: false, canControlScreen: false },
+        { id: "c3", name: "Tom", role: "Family", relation: "Son", status: "Active", avatar: "a3", canSeeScreen: false, canControlScreen: false },
+        { id: "c4", name: "Rosa", role: "Nurse / Caregiver", relation: "Weekday aide", status: "Active", avatar: "a5", canSeeScreen: false, canControlScreen: false },
       ],
       pushPreview: {
         lockText: "Grace · Open app for update",
@@ -371,24 +343,33 @@
         S.tab = "home";
         S.homeSub = "services";
         S.servicesSub = "approvals";
-      } else if (part === "benefits") {
+      } else if (part === "reminders") {
         S.tab = "home";
         S.homeSub = "services";
-        S.servicesSub = "benefits";
+        S.servicesSub = "reminders";
       } else if (part === "help") {
-        S.tab = "home";
-        S.homeSub = "help";
+        if (VIDEO_CALLING_ENABLED) {
+          S.tab = "home";
+          S.homeSub = "help";
+        }
       } else if (part === "mirror") {
-        S.tab = "home";
-        S.homeSub = "help";
-        S.remote.active = true;
-        S.remote.biometricVerified = true;
+        if (VIDEO_CALLING_ENABLED) {
+          S.tab = "home";
+          S.homeSub = "help";
+          S.remote.active = true;
+          S.remote.biometricVerified = true;
+        }
       } else if (part === "people") {
         S.tab = "people";
         S.vaultSub = "circle";
       } else if (part === "vault") {
-        S.tab = "people";
-        S.vaultSub = "passwords";
+        if (S.activeRole === "Admin") {
+          S.tab = "people";
+          S.vaultSub = "passwords";
+        } else {
+          S.tab = "people";
+          S.vaultSub = "circle";
+        }
       }
     }
   }
@@ -407,24 +388,26 @@
 
   function tabBadges() {
     const pendingApprovals = S.approvals.filter((a) => a.status === "pending").length;
+    const pwAlerts = S.activeRole === "Admin" ? S.passwords.filter((p) => p.needsRotation).length : 0;
     return {
-      home: (S.tablet.stuckTask ? 1 : 0) + pendingApprovals + (S.remote.active ? 1 : 0),
+      home: (S.tablet.stuckTask ? 1 : 0) + pendingApprovals + (VIDEO_CALLING_ENABLED && S.remote.active ? 1 : 0),
       calendar: 0,
-      people: S.passwords.filter((p) => p.needsRotation).length + S.documents.filter((d) => d.quarantined).length,
+      people: pwAlerts + S.documents.filter((d) => d.quarantined).length,
     };
   }
 
   function renderHomeTab() {
     const pendingCount = S.approvals.filter((a) => a.status === "pending").length;
+    if (!VIDEO_CALLING_ENABLED && S.homeSub === "help") S.homeSub = "today";
     return `
       <div data-proto-id="tab-home" style="display:flex;flex-direction:column;gap:12px;">
         <div class="p-seg" role="group" aria-label="Home sections" data-proto-id="home-subtabs">
           <button type="button" class="p-seg-btn ${S.homeSub === "today" ? "active" : ""}" aria-pressed="${S.homeSub === "today"}" data-act="home-sub" data-sub="today" data-proto-id="sub-today">Today</button>
           <button type="button" class="p-seg-btn ${S.homeSub === "services" ? "active" : ""}" aria-pressed="${S.homeSub === "services"}" data-act="home-sub" data-sub="services" data-proto-id="sub-services">Services (${pendingCount})</button>
-          <button type="button" class="p-seg-btn ${S.homeSub === "help" ? "active" : ""}" aria-pressed="${S.homeSub === "help"}" data-act="home-sub" data-sub="help" data-proto-id="sub-help">Help${S.remote.active ? " · Live" : ""}</button>
+          ${VIDEO_CALLING_ENABLED ? `<button type="button" class="p-seg-btn ${S.homeSub === "help" ? "active" : ""}" aria-pressed="${S.homeSub === "help"}" data-act="home-sub" data-sub="help" data-proto-id="sub-help">Help${S.remote.active ? " · Live" : ""}</button>` : ""}
         </div>
 
-        ${S.homeSub === "today" ? renderTodayTab() : S.homeSub === "services" ? renderServicesTab() : renderHelpTab()}
+        ${S.homeSub === "today" ? renderTodayTab() : S.homeSub === "services" ? renderServicesTab() : VIDEO_CALLING_ENABLED ? renderHelpTab() : renderTodayTab()}
       </div>
     `;
   }
@@ -464,7 +447,7 @@
             </div>
             <div>${esc(S.seniorName)} paused on <strong>${esc(S.tablet.stuckTask)}</strong></div>
             <div class="c-actions-row">
-              <button type="button" class="p-btn sm primary" data-act="open-mirror-now" data-proto-id="nudge-help-screen">${ico("monitor", 15)} Help on Screen</button>
+              ${VIDEO_CALLING_ENABLED ? `<button type="button" class="p-btn sm primary" data-act="open-mirror-now" data-proto-id="nudge-help-screen">${ico("monitor", 15)} Help on Screen</button>` : ""}
               <button type="button" class="p-btn sm" data-act="dismiss-stuck" data-proto-id="nudge-dismiss">Dismiss</button>
             </div>
           </section>
@@ -548,6 +531,7 @@
               ` : `
                 <div class="c-receipt">${ico("check", 14)} ${esc(ev.receipt)}</div>
                 <div class="c-actions-row">
+                  <button type="button" class="p-btn sm" data-act="open-sheet" data-sheet="edit-event" data-id="${esc(ev.id)}" data-proto-id="btn-edit-${esc(ev.id)}">Edit</button>
                   <button type="button" class="p-btn sm" data-act="sim-veto" data-id="${esc(ev.id)}" data-proto-id="btn-veto-${esc(ev.id)}">Sim Margaret Veto</button>
                   <button type="button" class="p-btn sm destructive-soft" data-act="open-sheet" data-sheet="del-event" data-id="${esc(ev.id)}" data-proto-id="btn-del-${esc(ev.id)}">Delete</button>
                 </div>
@@ -561,15 +545,15 @@
 
   function renderServicesTab() {
     const pendingCount = S.approvals.filter((a) => a.status === "pending").length;
+    if (S.servicesSub !== "approvals" && S.servicesSub !== "reminders") S.servicesSub = "approvals";
     return `
       <div data-proto-id="tab-services" style="display:flex;flex-direction:column;gap:12px;">
         <div class="p-seg" role="group" aria-label="Services sections" data-proto-id="services-subtabs">
           <button type="button" class="p-seg-btn ${S.servicesSub === "approvals" ? "active" : ""}" aria-pressed="${S.servicesSub === "approvals"}" data-act="services-sub" data-sub="approvals" data-proto-id="sub-approvals">Approvals (${pendingCount})</button>
-          <button type="button" class="p-seg-btn ${S.servicesSub === "meds" ? "active" : ""}" aria-pressed="${S.servicesSub === "meds"}" data-act="services-sub" data-sub="meds" data-proto-id="sub-meds">Meds</button>
-          <button type="button" class="p-seg-btn ${S.servicesSub === "benefits" ? "active" : ""}" aria-pressed="${S.servicesSub === "benefits"}" data-act="services-sub" data-sub="benefits" data-proto-id="sub-benefits">Benefits</button>
+          <button type="button" class="p-seg-btn ${S.servicesSub === "reminders" ? "active" : ""}" aria-pressed="${S.servicesSub === "reminders"}" data-act="services-sub" data-sub="reminders" data-proto-id="sub-reminders">Reminders &amp; Tablet</button>
         </div>
 
-        ${S.servicesSub === "approvals" ? renderApprovalsSub() : S.servicesSub === "meds" ? renderMedsSub() : renderBenefitsSub()}
+        ${S.servicesSub === "approvals" ? renderApprovalsSub() : renderRemindersSub()}
       </div>
     `;
   }
@@ -622,102 +606,59 @@
     }).join("");
   }
 
-  function renderMedsSub() {
+  function renderRemindersSub() {
     return `
-      <section class="p-card" data-proto-id="card-meds-list">
+      <section class="p-card" data-proto-id="card-reminders-list">
         <div class="p-card-hdr">
-          <h2 class="p-card-title">${ico("pill", 17)} Medications &amp; Refills</h2>
-          <button type="button" class="p-btn sm warn" data-act="sim-missed-med" data-proto-id="btn-sim-missed">Sim Missed</button>
+          <h2 class="p-card-title">${ico("clock", 17)} Reminders</h2>
+          <button type="button" class="p-btn sm primary" data-act="open-sheet" data-sheet="new-reminder" data-proto-id="btn-add-reminder">${ico("plus", 14)} Add</button>
         </div>
-        ${S.meds.map((m) => `
-          <div class="c-row">
-            <div class="c-row-lead">
-              <span class="c-row-icon ${m.status === "taken" ? "ok" : m.status === "missed" ? "destructive" : "warn"}">${ico("pill", 16)}</span>
-              <div class="c-row-body">
-                <div class="c-row-title">${esc(m.name)}</div>
-                <div class="c-row-sub">${esc(m.slot)} · ${esc(m.refillStatus)}</div>
+        ${S.reminders.length === 0 ? `<div class="p-muted">No reminders yet.</div>` : S.reminders.map((r) => `
+          <div class="c-row" style="flex-direction:column;align-items:stretch;gap:8px;" data-proto-id="reminder-row-${esc(r.id)}">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+              <div class="c-row-lead">
+                <span class="c-row-icon ${r.status === "done" ? "ok" : r.status === "due" ? "warn" : "info"}">${ico(r.status === "done" ? "check" : "clock", 16)}</span>
+                <div class="c-row-body">
+                  <div class="c-row-title">${esc(r.title)}</div>
+                  <div class="c-row-sub">${esc(r.time)} · ${esc(r.repeat)}${r.tellFamily ? " · Tell family" : ""}</div>
+                </div>
               </div>
+              <span class="p-badge ${r.status === "done" ? "ok" : r.status === "skipped" ? "neutral" : r.status === "snoozed" ? "info" : r.status === "due" ? "warn" : "signal"}">${esc(r.status)}</span>
             </div>
-            <div style="display:flex;align-items:center;gap:6px;">
-              ${m.id === "m2" && m.refillStatus !== "Refill queued" ? `
-                <button type="button" class="p-btn sm" data-act="refill-med" data-id="${esc(m.id)}" data-proto-id="btn-refill-m2">Refill</button>
-              ` : ""}
-              <span class="p-badge ${m.status === "taken" ? "ok" : m.status === "missed" ? "destructive" : "signal"}">${esc(m.status)}</span>
+            <div class="c-actions-row">
+              ${r.status !== "done" ? `<button type="button" class="p-btn sm ok" data-act="rem-done" data-id="${esc(r.id)}" data-proto-id="btn-rem-done-${esc(r.id)}">Done</button>` : ""}
+              ${r.status === "due" || r.status === "pending" ? `<button type="button" class="p-btn sm" data-act="rem-snooze" data-id="${esc(r.id)}">Snooze 15m</button>` : ""}
+              ${r.status !== "skipped" && r.status !== "done" ? `<button type="button" class="p-btn sm" data-act="rem-skip" data-id="${esc(r.id)}">Skip</button>` : ""}
+              <button type="button" class="p-btn sm" data-act="open-sheet" data-sheet="edit-reminder" data-id="${esc(r.id)}">Edit</button>
+              <button type="button" class="p-btn sm destructive-soft" data-act="rem-delete" data-id="${esc(r.id)}">Delete</button>
             </div>
           </div>
         `).join("")}
       </section>
 
-      <section class="p-card" data-proto-id="card-care-plan">
-        <h2 class="p-card-title">${ico("shield", 17)} Care Plan &amp; Alerts</h2>
-        <div class="p-seg" role="group" aria-label="Care plan mode">
-          ${[
-            ["Independent", "Independent"],
-            ["SharedCare", "Shared Care"],
-            ["MemorySupport", "Memory"],
-          ].map(([val, lbl]) => `
-            <button type="button" class="p-seg-btn ${S.careMode === val ? "active" : ""}" aria-pressed="${S.careMode === val}" data-act="set-care-mode" data-mode="${val}" data-proto-id="care-mode-${val.toLowerCase()}">${lbl}</button>
+      <section class="p-card" data-proto-id="card-tablet-settings">
+        <h2 class="p-card-title">${ico("shield", 17)} Tablet Settings &amp; Saved Details</h2>
+        <div class="p-seg" role="group" aria-label="Tablet text size">
+          ${["Normal", "Larger", "Largest"].map((sz) => `
+            <button type="button" class="p-seg-btn ${S.tabletSettings.textSize === sz ? "active" : ""}" aria-pressed="${S.tabletSettings.textSize === sz}" data-act="set-tablet-text" data-size="${sz}">${sz}</button>
           `).join("")}
+        </div>
+        <div class="c-row">
+          <div><strong>Tablet volume</strong><div class="p-muted">${S.tabletSettings.volume}%</div></div>
+          <div style="display:flex;gap:6px;">
+            <button type="button" class="p-btn sm" data-act="tablet-vol" data-delta="-10">-</button>
+            <button type="button" class="p-btn sm" data-act="tablet-vol" data-delta="10">+</button>
+          </div>
+        </div>
+        <div class="p-field">
+          <label for="tabletHomeAddr">Saved home address</label>
+          <input class="p-input" id="tabletHomeAddr" value="${esc(S.tabletSettings.homeAddress)}" placeholder="Home address">
         </div>
         <div class="p-switch-row" data-act="toggle-quiet" data-proto-id="switch-quiet-hours">
           <span><strong>Quiet hours</strong> · Hold non-urgent nudges</span>
           <button type="button" role="switch" class="p-switch" aria-checked="${S.quietHours}" aria-label="Quiet hours"><span class="p-switch-thumb"></span></button>
         </div>
       </section>
-    `;
-  }
-
-  function renderBenefitsSub() {
-    return `
-      <div class="p-seg" role="group" aria-label="Benefits sections" data-proto-id="benefits-subtabs">
-        ${[
-          ["programs", "Programs"],
-          ["info", "Her info"],
-          ["docs", "Documents"],
-        ].map(([id, lbl]) => `
-          <button type="button" class="p-seg-btn ${S.benefitsSub === id ? "active" : ""}" aria-pressed="${S.benefitsSub === id}" data-act="benefits-sub" data-sub="${id}" data-proto-id="bn-tab-${id}">${lbl}</button>
-        `).join("")}
-      </div>
-
-      ${S.benefitsSub === "programs" ? `
-        <section class="p-card" data-proto-id="card-benefits-programs">
-          <h2 class="p-card-title">${ico("heart", 17)} Benefits Eligibility</h2>
-          ${S.benefits.programs.map((p) => `
-            <div class="c-row">
-              <div class="c-row-body">
-                <div class="c-row-title">${esc(p.name)}</div>
-                <div class="c-row-sub">${esc(p.next)}</div>
-              </div>
-              <span class="p-badge ${p.tone}">${esc(p.status)}</span>
-            </div>
-          `).join("")}
-        </section>
-      ` : S.benefitsSub === "info" ? `
-        <section class="p-card" data-proto-id="card-benefits-facts">
-          <h2 class="p-card-title">${ico("file", 17)} Confirmed Facts &amp; Provenance</h2>
-          ${S.benefits.facts.map((f) => `
-            <div class="c-row">
-              <div class="c-row-body">
-                <div class="c-row-title">${esc(f.label)}: ${esc(f.value)}</div>
-                <div class="c-row-sub">${esc(f.source)}</div>
-              </div>
-              ${f.confirmed ? `<span class="p-badge ok">Confirmed</span>` : `
-                <button type="button" class="p-btn sm primary" data-act="confirm-fact" data-id="${esc(f.id)}" data-proto-id="btn-confirm-fact-${esc(f.id)}">Confirm</button>
-              `}
-            </div>
-          `).join("")}
-        </section>
-      ` : `
-        <section class="p-card" data-proto-id="card-benefits-docs">
-          <h2 class="p-card-title">${ico("file", 17)} Supporting Documents</h2>
-          ${S.benefits.docs.map((d) => `
-            <div class="c-row">
-              <div class="c-row-title">${esc(d.label)}</div>
-              <span class="p-badge ${d.ready ? "ok" : "warn"}">${d.ready ? "In Vault" : "Missing"}</span>
-            </div>
-          `).join("")}
-        </section>
-      `}
     `;
   }
 
@@ -814,6 +755,8 @@
   }
 
   function renderVaultTab() {
+    const isAdmin = S.activeRole === "Admin";
+    if (!isAdmin && S.vaultSub === "passwords") S.vaultSub = "circle";
     if (!S.vaultUnlocked) {
       return `
         <section class="p-card" data-proto-id="vault-locked-card">
@@ -824,27 +767,29 @@
       `;
     }
 
+    const subtabs = [
+      ...(isAdmin ? [["passwords", "Passwords"]] : []),
+      ["documents", "Docs"],
+      ["circle", "Circle"],
+      ["audit", "Audit"],
+    ];
+
     return `
       <div data-proto-id="tab-vault" style="display:flex;flex-direction:column;gap:12px;">
         <div class="p-card" style="padding:10px 14px;" data-proto-id="vault-status-bar">
           <div class="p-card-hdr">
-            <span class="p-badge ok"><span class="p-badge-dot"></span>Unlocked · KEK Epoch #${S.kekEpoch}</span>
+            <span class="p-badge ok"><span class="p-badge-dot"></span>${isAdmin ? `Admin · KEK Epoch #${S.kekEpoch}` : `${esc(S.activeRole)} · Passwords hidden`}</span>
             <button type="button" class="p-btn sm" data-act="vault-lock" data-proto-id="btn-vault-lock">${ico("lock", 14)} Lock</button>
           </div>
         </div>
 
         <div class="p-seg" role="group" aria-label="Vault sections" data-proto-id="vault-subtabs">
-          ${[
-            ["passwords", "Passwords"],
-            ["documents", "Docs"],
-            ["circle", "Circle"],
-            ["audit", "Audit"],
-          ].map(([id, lbl]) => `
+          ${subtabs.map(([id, lbl]) => `
             <button type="button" class="p-seg-btn ${S.vaultSub === id ? "active" : ""}" aria-pressed="${S.vaultSub === id}" data-act="vault-sub" data-sub="${id}" data-proto-id="vault-tab-${id}">${lbl}</button>
           `).join("")}
         </div>
 
-        ${S.vaultSub === "passwords" ? renderPasswordsSub()
+        ${S.vaultSub === "passwords" && isAdmin ? renderPasswordsSub()
           : S.vaultSub === "documents" ? renderDocumentsSub()
           : S.vaultSub === "circle" ? renderCircleSub()
           : renderAuditSub()}
@@ -931,19 +876,33 @@
         </div>
 
         ${S.circle.map((m) => `
-          <div class="c-row" data-proto-id="circle-member-${esc(m.id)}">
-            <div class="c-row-lead">
-              <span class="c-avatar ${esc(m.avatar)}">${esc(m.name.slice(0, 1))}</span>
-              <div class="c-row-body">
-                <div class="c-row-title">${esc(m.name)} · ${esc(m.relation)}</div>
-                <div class="c-row-sub">${esc(m.role)}</div>
+          <div class="c-row" style="flex-direction:column;align-items:stretch;gap:8px;" data-proto-id="circle-member-${esc(m.id)}">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;">
+              <div class="c-row-lead">
+                <span class="c-avatar ${esc(m.avatar)}">${esc(m.name.slice(0, 1))}</span>
+                <div class="c-row-body">
+                  <div class="c-row-title">${esc(m.name)} · ${esc(m.relation)}</div>
+                  <div class="c-row-sub">${esc(m.role)}</div>
+                </div>
               </div>
+              ${m.role === "Nurse / Caregiver" && m.status === "Active" ? `
+                <button type="button" class="p-btn sm destructive-soft" data-act="revoke-member" data-id="${esc(m.id)}" data-proto-id="btn-revoke-${esc(m.id)}">Revoke</button>
+              ` : `
+                <span class="p-badge ${m.status === "Revoked" ? "destructive" : "ok"}">${esc(m.status)}</span>
+              `}
             </div>
-            ${m.role === "CareHelper" && m.status === "Active" ? `
-              <button type="button" class="p-btn sm destructive-soft" data-act="revoke-member" data-id="${esc(m.id)}" data-proto-id="btn-revoke-${esc(m.id)}">Revoke</button>
-            ` : `
-              <span class="p-badge ${m.status === "Revoked" ? "destructive" : "ok"}">${esc(m.status)}</span>
-            `}
+            ${m.role !== "SeniorOwner" && m.status === "Active" ? `
+              <div class="p-switch-row" data-act="toggle-perm-see" data-id="${esc(m.id)}" data-proto-id="switch-see-${esc(m.id)}">
+                <span>Can see Margaret&rsquo;s screen</span>
+                <button type="button" role="switch" class="p-switch" aria-checked="${Boolean(m.canSeeScreen)}" aria-label="Can see screen"><span class="p-switch-thumb"></span></button>
+              </div>
+              ${VIDEO_CALLING_ENABLED ? `
+                <div class="p-switch-row" data-act="toggle-perm-control" data-id="${esc(m.id)}" data-proto-id="switch-control-${esc(m.id)}">
+                  <span>Can control Margaret&rsquo;s screen</span>
+                  <button type="button" role="switch" class="p-switch" aria-checked="${Boolean(m.canControlScreen)}" aria-label="Can control screen"><span class="p-switch-thumb"></span></button>
+                </div>
+              ` : ""}
+            ` : ""}
           </div>
         `).join("")}
       </section>
@@ -1020,26 +979,45 @@
         </div>
         <button type="button" class="p-btn primary full" data-act="cal-sim-import" data-proto-id="btn-cal-import">Simulate Incoming Google Event</button>
       `;
-    } else if (S.sheet.type === "new-event") {
+    } else if (S.sheet.type === "new-event" || S.sheet.type === "edit-event") {
+      const ev = S.sheet.type === "edit-event" ? S.events.find((x) => x.id === S.sheet.id) : null;
       body = `
         <div class="p-card-hdr">
-          <h2 class="p-card-title">New Shared Event</h2>
+          <h2 class="p-card-title">${ev ? "Edit Appointment" : "New Shared Event"}</h2>
           <button type="button" class="p-icon-btn" data-act="close-sheet" aria-label="Close">${ico("x", 16)}</button>
         </div>
-        <div class="p-field"><label for="neTitle">Title</label><input class="p-input" id="neTitle" value="Dental checkup with Dr. Lin"></div>
-        <div class="p-field"><label for="neLoc">Location</label><input class="p-input" id="neLoc" value="Riverside Dental"></div>
+        <div class="p-field"><label for="neTitle">Title</label><input class="p-input" id="neTitle" value="${esc(ev ? ev.title : "Dental checkup with Dr. Lin")}"></div>
+        <div class="p-field"><label for="neDay">Day</label><input class="p-input" id="neDay" value="${esc(ev ? ev.day : "Wed, Dec 3")}"></div>
+        <div class="p-field"><label for="neTime">Time</label><input class="p-input" id="neTime" value="${esc(ev ? ev.time : "1:00 PM – 2:00 PM")}"></div>
+        <div class="p-field"><label for="neLoc">Location</label><input class="p-input" id="neLoc" value="${esc(ev ? ev.location : "Riverside Dental")}"></div>
         <div class="p-field">
           <label for="neTrans">Transport</label>
           <select class="p-select" id="neTrans">
-            <option>Uber Health (WAV)</option>
-            <option>Anna drives</option>
-            <option>Tom drives</option>
+            ${["Uber Health (WAV)", "Anna drives", "Tom drives"].map((opt) => `<option ${ev && ev.transport === opt ? "selected" : ""}>${opt}</option>`).join("")}
+          </select>
+        </div>
+        ${ev ? "" : `<label style="display:flex;align-items:center;gap:8px;font-weight:600;"><input type="checkbox" id="neTell" checked> Tell Margaret via Grace</label>`}
+        <button type="button" class="p-btn primary full" data-act="cal-save-event" data-id="${esc(ev ? ev.id : "")}" data-proto-id="btn-save-event">${ev ? "Save Changes" : "Add &amp; Sync"}</button>
+      `;
+    } else if (S.sheet.type === "new-reminder" || S.sheet.type === "edit-reminder") {
+      const rem = S.sheet.type === "edit-reminder" ? S.reminders.find((x) => x.id === S.sheet.id) : null;
+      body = `
+        <div class="p-card-hdr">
+          <h2 class="p-card-title">${rem ? "Edit Reminder" : "New Reminder"}</h2>
+          <button type="button" class="p-icon-btn" data-act="close-sheet" aria-label="Close">${ico("x", 16)}</button>
+        </div>
+        <div class="p-field"><label for="nrTitle">What</label><input class="p-input" id="nrTitle" value="${esc(rem ? rem.title : "")}" placeholder="e.g. Water the plants"></div>
+        <div class="p-field"><label for="nrTime">Time</label><input class="p-input" id="nrTime" value="${esc(rem ? rem.time : "9:00 AM")}"></div>
+        <div class="p-field">
+          <label for="nrRepeat">Repeats</label>
+          <select class="p-select" id="nrRepeat">
+            ${["Every day", "Weekdays", "Once"].map((opt) => `<option ${rem && rem.repeat === opt ? "selected" : ""}>${opt}</option>`).join("")}
           </select>
         </div>
         <label style="display:flex;align-items:center;gap:8px;font-weight:600;">
-          <input type="checkbox" id="neTell" checked> Tell Margaret via Grace
+          <input type="checkbox" id="nrTell" ${rem && rem.tellFamily ? "checked" : ""}> Tell family if not done (off by default)
         </label>
-        <button type="button" class="p-btn primary full" data-act="cal-save-event" data-proto-id="btn-save-event">Add &amp; Sync</button>
+        <button type="button" class="p-btn primary full" data-act="rem-save" data-id="${esc(rem ? rem.id : "")}" data-proto-id="btn-save-reminder">Save Reminder</button>
       `;
     } else if (S.sheet.type === "del-event") {
       const ev = S.events.find((x) => x.id === S.sheet.id);
@@ -1056,13 +1034,13 @@
         </div>
         <button type="button" class="p-btn destructive full" data-act="cal-delete-confirm" data-id="${esc(S.sheet.id)}" data-proto-id="btn-confirm-del">Confirm Delete</button>
       `;
-    } else if (S.sheet.type === "new-pw") {
+    } else if (S.sheet.type === "new-pw" && S.activeRole === "Admin") {
       body = `
         <div class="p-card-hdr">
           <h2 class="p-card-title">Add E2EE Login</h2>
           <button type="button" class="p-icon-btn" data-act="close-sheet" aria-label="Close">${ico("x", 16)}</button>
         </div>
-        <div class="p-field"><label for="npTitle">Service</label><input class="p-input" id="npTitle" value="Oakwood Pharmacy Portal"></div>
+        <div class="p-field"><label for="npTitle">Service</label><input class="p-input" id="npTitle" value="Electric Company Portal"></div>
         <div class="p-field"><label for="npUser">Username</label><input class="p-input" id="npUser" value="margaret.h@mail.com"></div>
         <div class="p-muted">Wrapped on-device to HPKE KEK Epoch #${S.kekEpoch} (Autofill only).</div>
         <button type="button" class="p-btn primary full" data-act="pw-save" data-proto-id="btn-save-pw">Encrypt &amp; Save</button>
@@ -1097,7 +1075,7 @@
   }
 
   function renderSafeZone() {
-    if (!S.remote.active) return "";
+    if (!VIDEO_CALLING_ENABLED || !S.remote.active) return "";
     return `
       <div class="c-safe-zone" data-proto-id="companion-safe-zone">
         <button type="button" class="p-stop-pill" data-safe-zone="stop-sharing" data-act="remote-stop" data-proto-id="safe-zone-stop-sharing">
@@ -1138,14 +1116,14 @@
   function renderRouteBar() {
     const bar = document.getElementById("routeBar");
     if (!bar) return;
-    bar.innerHTML = ROUTE_CHIPS.map((c) => {
+    bar.innerHTML = ROUTE_CHIPS.filter((c) => !c.adminOnly || S.activeRole === "Admin").map((c) => {
       const isActive =
         (c.hash === "dark" && S.dark) ||
-        (c.hash === "mirror" && S.tab === "home" && S.homeSub === "help" && S.remote.active) ||
+        (c.hash === "mirror" && VIDEO_CALLING_ENABLED && S.tab === "home" && S.homeSub === "help" && S.remote.active) ||
         (c.hash === "approvals" && S.tab === "home" && S.homeSub === "services" && S.servicesSub === "approvals") ||
-        (c.hash === "benefits" && S.tab === "home" && S.homeSub === "services" && S.servicesSub === "benefits") ||
-        (c.hash === "vault" && S.tab === "people" && S.vaultSub === "passwords") ||
-        (c.hash === S.tab && !["mirror", "approvals", "benefits", "vault", "dark"].includes(c.hash));
+        (c.hash === "reminders" && S.tab === "home" && S.homeSub === "services" && S.servicesSub === "reminders") ||
+        (c.hash === "vault" && S.activeRole === "Admin" && S.tab === "people" && S.vaultSub === "passwords") ||
+        (c.hash === S.tab && !["mirror", "approvals", "reminders", "vault", "dark"].includes(c.hash));
       return `<button type="button" class="c-route-chip ${isActive ? "active" : ""}" data-act="jump-route" data-route="${c.hash}" data-proto-id="route-${c.hash}">${c.label}</button>`;
     }).join("");
   }
@@ -1183,13 +1161,21 @@
       <header class="c-header" data-proto-id="companion-header">
         <div class="c-header-left">
           <h2 class="c-header-name">${esc(S.seniorName)}</h2>
-          <span class="p-badge lavender" data-proto-id="companion-care-badge">${ico("shield", 13)} ${esc(careModeLabel(S.careMode))}</span>
+          <span class="p-badge lavender" data-proto-id="companion-care-badge">${ico("shield", 13)} ${esc(S.activeRole)}</span>
         </div>
         <div class="c-header-actions">
           <button type="button" class="p-icon-btn" data-act="open-sheet" data-sheet="send-to-mom" aria-label="Send to Mom" data-proto-id="hdr-send-to-mom">${ico("send", 16)}</button>
           <button type="button" class="p-icon-btn" data-act="toggle-theme" aria-label="Toggle theme" data-proto-id="hdr-theme-toggle">${ico(S.dark ? "sun" : "moon", 16)}</button>
         </div>
       </header>
+
+      <div style="padding:0 14px 8px;">
+        <div class="p-seg" role="group" aria-label="Companion role" data-proto-id="companion-role-switcher">
+          ${COMPANION_ROLES.map((r) => `
+            <button type="button" class="p-seg-btn ${S.activeRole === r ? "active" : ""}" aria-pressed="${S.activeRole === r}" data-act="set-role" data-role="${esc(r)}" data-proto-id="role-${esc(r.toLowerCase().replace(/[^a-z]+/g, "-"))}">${esc(r)}</button>
+          `).join("")}
+        </div>
+      </div>
 
       <div class="c-scroll" id="phoneScroll">${content}</div>
       ${renderSafeZone()}
@@ -1236,13 +1222,52 @@
       return;
     }
 
+    if (act === "set-role") {
+      const nextRole = target.dataset.role;
+      if (COMPANION_ROLES.includes(nextRole)) {
+        S.activeRole = nextRole;
+        if (S.activeRole !== "Admin") {
+          if (S.vaultSub === "passwords") S.vaultSub = "circle";
+          if (S.sheet && S.sheet.type === "new-pw") S.sheet = null;
+        }
+        showToast(`Switched companion role to ${S.activeRole}`);
+        render();
+      }
+      return;
+    }
+
+    if (act === "toggle-perm-see") {
+      const m = S.circle.find((x) => x.id === target.dataset.id);
+      if (m) {
+        m.canSeeScreen = !m.canSeeScreen;
+        appendAudit(S.activeRole, "Auth", `${m.name}: Can see screen = ${String(m.canSeeScreen)}`);
+        showToast(`${m.name}: Can see screen ${m.canSeeScreen ? "on" : "off"}`);
+        render();
+      }
+      return;
+    }
+
+    if (act === "toggle-perm-control") {
+      if (!VIDEO_CALLING_ENABLED) return;
+      const m = S.circle.find((x) => x.id === target.dataset.id);
+      if (m) {
+        m.canControlScreen = !m.canControlScreen;
+        appendAudit(S.activeRole, "Auth", `${m.name}: Can control screen = ${String(m.canControlScreen)}`);
+        showToast(`${m.name}: Can control screen ${m.canControlScreen ? "on" : "off"}`);
+        render();
+      }
+      return;
+    }
+
     if (act === "home-sub") {
+      if (target.dataset.sub === "help" && !VIDEO_CALLING_ENABLED) return;
       S.homeSub = target.dataset.sub;
       render();
       return;
     }
 
     if (act === "open-mirror-now") {
+      if (!VIDEO_CALLING_ENABLED) return;
       S.tab = "home";
       S.homeSub = "help";
       S.remote.active = true;
@@ -1322,27 +1347,100 @@
     }
 
     if (act === "cal-save-event") {
+      const editId = target.dataset.id || "";
       const title = (document.getElementById("neTitle")?.value || "").trim() || "Shared Event";
+      const day = (document.getElementById("neDay")?.value || "").trim() || "Wed, Dec 3";
+      const time = (document.getElementById("neTime")?.value || "").trim() || "1:00 PM – 2:00 PM";
       const location = (document.getElementById("neLoc")?.value || "").trim() || "Home";
       const transport = document.getElementById("neTrans")?.value || "Anna drives";
       const tell = Boolean(document.getElementById("neTell")?.checked);
-      S.events.unshift({
-        id: `ev${Date.now()}`,
-        title,
-        day: "Wed, Dec 3",
-        time: "1:00 PM – 2:00 PM",
-        location,
-        transport,
-        kind: "Appointment",
-        by: "Anna",
-        receipt: tell ? "Will tell Margaret" : "On calendar only",
-        vetoed: false,
-        deleted: false,
-        deleteReason: "",
-      });
+      if (editId) {
+        const existing = S.events.find((x) => x.id === editId);
+        if (existing) {
+          Object.assign(existing, { title, day, time, location, transport });
+          appendAudit(S.activeRole, "Phi", `Updated appointment "${title}"`);
+          showToast(`Updated "${title}"`);
+        }
+      } else {
+        S.events.unshift({
+          id: `ev${Date.now()}`,
+          title,
+          day,
+          time,
+          location,
+          transport,
+          kind: "Appointment",
+          by: "Anna",
+          receipt: tell ? "Will tell Margaret" : "On calendar only",
+          vetoed: false,
+          deleted: false,
+          deleteReason: "",
+        });
+        appendAudit(S.activeRole, "Phi", `Added shared event "${title}"`);
+        showToast(`Added "${title}" to Margaret's calendar`);
+      }
       S.sheet = null;
-      appendAudit("Anna", "Phi", `Added shared event "${title}"`);
-      showToast(`Added "${title}" to Margaret's calendar`);
+      render();
+      return;
+    }
+
+    if (act === "rem-save") {
+      const editId = target.dataset.id || "";
+      const title = (document.getElementById("nrTitle")?.value || "").trim();
+      if (!title) { showToast("Enter a reminder title"); return; }
+      const time = (document.getElementById("nrTime")?.value || "").trim() || "9:00 AM";
+      const repeat = document.getElementById("nrRepeat")?.value || "Every day";
+      const tellFamily = Boolean(document.getElementById("nrTell")?.checked);
+      if (editId) {
+        const existing = S.reminders.find((x) => x.id === editId);
+        if (existing) Object.assign(existing, { title, time, repeat, tellFamily });
+        showToast(`Updated reminder "${title}"`);
+      } else {
+        S.reminders.unshift({ id: `rem${Date.now()}`, title, time, repeat, status: "pending", tellFamily });
+        showToast(`Added reminder "${title}"`);
+      }
+      S.sheet = null;
+      render();
+      return;
+    }
+
+    if (act === "rem-done") {
+      const r = S.reminders.find((x) => x.id === target.dataset.id);
+      if (r) { r.status = "done"; showToast(`Marked "${r.title}" done`); render(); }
+      return;
+    }
+
+    if (act === "rem-skip") {
+      const r = S.reminders.find((x) => x.id === target.dataset.id);
+      if (r) { r.status = "skipped"; showToast(`Skipped "${r.title}" today`); render(); }
+      return;
+    }
+
+    if (act === "rem-snooze") {
+      const r = S.reminders.find((x) => x.id === target.dataset.id);
+      if (r) { r.status = "snoozed"; showToast(`Snoozed "${r.title}" for 15 minutes`); render(); }
+      return;
+    }
+
+    if (act === "rem-delete") {
+      const r = S.reminders.find((x) => x.id === target.dataset.id);
+      S.reminders = S.reminders.filter((x) => x.id !== target.dataset.id);
+      if (r) showToast(`Deleted "${r.title}"`);
+      render();
+      return;
+    }
+
+    if (act === "set-tablet-text") {
+      S.tabletSettings.textSize = target.dataset.size || "Normal";
+      showToast(`Tablet text size: ${S.tabletSettings.textSize}`);
+      render();
+      return;
+    }
+
+    if (act === "tablet-vol") {
+      const delta = Number(target.dataset.delta || 0);
+      S.tabletSettings.volume = Math.max(0, Math.min(100, S.tabletSettings.volume + delta));
+      showToast(`Tablet volume: ${S.tabletSettings.volume}%`);
       render();
       return;
     }
@@ -1379,12 +1477,6 @@
 
     if (act === "services-sub") {
       S.servicesSub = target.dataset.sub;
-      render();
-      return;
-    }
-
-    if (act === "benefits-sub") {
-      S.benefitsSub = target.dataset.sub;
       render();
       return;
     }
@@ -1432,29 +1524,6 @@
       return;
     }
 
-    if (act === "sim-missed-med") {
-      S.meds[1].status = "missed";
-      S.pushPreview = {
-        lockText: "Grace · Check medication update",
-        rawPayload: '{"tier":"ClinicalAlert","badge":1,"phi":null}',
-      };
-      appendAudit("GraceAgent", "Phi", "Missed-dose escalation routed via zero-PHI push");
-      showToast("ClinicalAlert: Metformin missed-dose alert sent");
-      render();
-      return;
-    }
-
-    if (act === "refill-med") {
-      const med = S.meds.find((m) => m.id === target.dataset.id);
-      if (med) {
-        med.refillStatus = "Refill queued";
-        appendAudit("ConciergeAgent", "VoiceCall", `Queued T-7 pharmacy IVR refill for ${med.name}`);
-        showToast(`Queued refill for ${med.name}`);
-        render();
-      }
-      return;
-    }
-
     if (act === "set-care-mode") {
       S.careMode = target.dataset.mode;
       appendAudit("Anna", "Auth", `CarePlanMode changed to ${S.careMode}`);
@@ -1470,27 +1539,15 @@
       return;
     }
 
-    if (act === "confirm-fact") {
-      const fact = S.benefits.facts.find((f) => f.id === target.dataset.id);
-      if (fact) {
-        fact.confirmed = true;
-        S.benefits.programs[0].status = "Likely qualifies";
-        S.benefits.programs[0].tone = "ok";
-        S.benefits.programs[0].next = "Ready for Margaret to review & submit";
-        appendAudit("Anna", "Phi", `Confirmed benefit fact: ${fact.label}`);
-        showToast("Confirmed fact — Extra Help updated");
-        render();
-      }
-      return;
-    }
-
     if (act === "remote-mode") {
+      if (!VIDEO_CALLING_ENABLED) return;
       S.remote.mode = target.dataset.mode;
       render();
       return;
     }
 
     if (act === "remote-start") {
+      if (!VIDEO_CALLING_ENABLED) return;
       S.remote.active = true;
       appendAudit("Anna", "RemoteControl", `Started ${S.remote.mode} live tablet mirror`);
       showToast(`Remote mirror active (${S.remote.mode})`);
@@ -1537,6 +1594,7 @@
     }
 
     if (act === "call-start") {
+      if (!VIDEO_CALLING_ENABLED) return;
       S.call.phase = "Active";
       const mode = target.dataset.mode;
       S.call.captions.push({ who: "Anna", text: mode === "DropIn" ? "Drop-in connected — hi Mom!" : "Video call connected." });
@@ -1590,12 +1648,14 @@
     }
 
     if (act === "vault-sub") {
+      if (target.dataset.sub === "passwords" && S.activeRole !== "Admin") return;
       S.vaultSub = target.dataset.sub;
       render();
       return;
     }
 
     if (act === "toggle-vault-mode") {
+      if (S.activeRole !== "Admin") return;
       S.vaultMode = S.vaultMode === "SeniorAutofillOnly" ? "SeniorFull" : "SeniorAutofillOnly";
       appendAudit("Anna", "Vault", `Switched senior VaultMode to ${S.vaultMode}`);
       showToast(`VaultMode: ${S.vaultMode}`);
@@ -1604,6 +1664,7 @@
     }
 
     if (act === "rotate-pw") {
+      if (S.activeRole !== "Admin") return;
       const pw = S.passwords.find((x) => x.id === target.dataset.id);
       if (pw) {
         pw.needsRotation = false;
@@ -1615,6 +1676,7 @@
     }
 
     if (act === "pw-save") {
+      if (S.activeRole !== "Admin") return;
       const title = (document.getElementById("npTitle")?.value || "").trim() || "New Login";
       const user = (document.getElementById("npUser")?.value || "").trim() || "margaret.h@mail.com";
       S.passwords.unshift({ id: `pw${Date.now()}`, title, subtitle: user, autofillOnly: true, needsRotation: false });
@@ -1717,6 +1779,8 @@
       S.call.rttDraft = el.value;
     } else if (el.id === "sendCaptionInput") {
       S.sendDraft.caption = el.value;
+    } else if (el.id === "tabletHomeAddr") {
+      S.tabletSettings.homeAddress = el.value;
     }
   });
 

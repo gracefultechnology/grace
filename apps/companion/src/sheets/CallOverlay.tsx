@@ -2,6 +2,7 @@
 import {
   Alert,
   Button,
+  Input,
   RemoteMirrorFrame,
   SegmentedControl,
   SignalBadge,
@@ -12,11 +13,12 @@ import {
   type SegmentedOption,
 } from "@repo/ui";
 import { Hand, Mic, MicOff, Monitor, PhoneIncoming, PhoneOff, UserPlus, Video, VideoOff, X } from "lucide-react";
-import { useRef, useState, type RefObject } from "react";
+import { useState, useSyncExternalStore, type KeyboardEvent, type WheelEvent } from "react";
 import {
   callButtonWords,
   controlPillWords,
   mirrorSaysPrivate,
+  showsCallAndScreenControlUi,
   showsFacesScreenSwitch,
 } from "../../gen/companion.ts";
 import {
@@ -30,11 +32,18 @@ import {
   canStopSeeing,
   canWithdrawAsk,
   outgoingRingWords,
+  seniorId,
   type Call,
 } from "../../gen/shared__calling.ts";
 import { personOf, type CareCircle } from "../../gen/shared__careCircle.ts";
 import { resolveCallerId } from "../companionTypes.ts";
-import { attachLocalPreview, attachRemoteLiveKitSession, type CallMediaSession } from "../livekitMedia.ts";
+import {
+  mediaStreamRef,
+  readCallMedia,
+  subscribeCallMedia,
+  type CallMediaSnapshot,
+  type RemoteCallParticipant,
+} from "../livekitMedia.ts";
 import {
   useActionFeedback,
   useCallingSelector,
@@ -65,6 +74,34 @@ function mirrorPhaseOf(call: Call): RemoteMirrorPhase {
   }
 }
 
+function participantName(identity: string, circle: CareCircle, nameForHer: string): string {
+  return identity === seniorId ? nameForHer : personOf(circle, identity).name || identity;
+}
+
+function RemoteTile({ participant, name }: { readonly participant: RemoteCallParticipant; readonly name: string }) {
+  return (
+    <div className="relative aspect-video w-full overflow-hidden rounded-tile bg-sleep" data-call-tile={participant.identity}>
+      {participant.video ? (
+        <video
+          aria-label={`${name}'s video`}
+          autoPlay
+          muted
+          playsInline
+          className="size-full object-cover"
+          ref={mediaStreamRef(participant.video)}
+        />
+      ) : (
+        <div role="img" aria-label={`${name}'s camera is off`} className="flex size-full items-center justify-center text-sleep-date">
+          <VideoOff aria-hidden size={28} />
+        </div>
+      )}
+      <span className="absolute bottom-2 left-2 rounded-full bg-sleep/80 px-2.5 py-0.5 text-detail font-bold text-sleep-ink">
+        {name}
+      </span>
+    </div>
+  );
+}
+
 function CallFacesStage({
   call,
   circle,
@@ -75,12 +112,10 @@ function CallFacesStage({
   camOff,
   busy,
   livekit,
+  media,
   addablePeople,
   addPickerOpen,
   onToggleAddPicker,
-  remoteVideoRef,
-  remoteAudioRef,
-  localSessionRef,
   run,
 }: {
   readonly call: Call;
@@ -92,43 +127,39 @@ function CallFacesStage({
   readonly camOff: boolean;
   readonly busy: boolean;
   readonly livekit: ReturnType<typeof useCallMediaState>["livekit"];
+  readonly media: CallMediaSnapshot;
   readonly addablePeople: readonly string[];
   readonly addPickerOpen: boolean;
   readonly onToggleAddPicker: () => void;
-  readonly remoteVideoRef: RefObject<HTMLVideoElement | null>;
-  readonly remoteAudioRef: RefObject<HTMLAudioElement | null>;
-  readonly localSessionRef: RefObject<CallMediaSession | null>;
   readonly run: ReturnType<typeof useActionFeedback>["run"];
 }) {
+  const tiles = media.participants;
   return (
     <div className="flex flex-1 flex-col gap-3 rounded-card border border-border/30 bg-card p-5 text-foreground shadow-float">
-      <div className="relative aspect-video w-full overflow-hidden rounded-tile bg-sleep">
-        <video
-          aria-label={`${nameForHer}'s video`}
-          autoPlay
-          playsInline
-          className="size-full object-cover"
-          ref={(el) => {
-            remoteVideoRef.current = el;
-            if (!el) return;
-            return attachRemoteLiveKitSession(livekit, el, remoteAudioRef.current);
-          }}
-        />
+      <div className="relative w-full">
+        <div className={tiles.length > 1 ? "grid grid-cols-2 gap-2" : "grid grid-cols-1 gap-2"} data-call-tiles={tiles.length}>
+          {tiles.length === 0 ? (
+            <div className="relative aspect-video w-full overflow-hidden rounded-tile bg-sleep">
+              <video aria-label={`${nameForHer}'s video`} autoPlay muted playsInline className="size-full object-cover" />
+            </div>
+          ) : (
+            tiles.map((participant) => (
+              <RemoteTile
+                key={participant.identity}
+                participant={participant}
+                name={participantName(participant.identity, circle, nameForHer)}
+              />
+            ))
+          )}
+        </div>
         <video
           aria-label="Your video preview"
           autoPlay
           muted
           playsInline
+          hidden={camOff}
           className="absolute right-3 bottom-3 h-24 w-32 rounded-tile border border-border/40 bg-panel object-cover shadow-float"
-          ref={(el) => {
-            if (!el) return;
-            const mediaSession = attachLocalPreview(el, micMuted, camOff);
-            localSessionRef.current = mediaSession;
-            return () => {
-              mediaSession.detach();
-              localSessionRef.current = null;
-            };
-          }}
+          ref={media.localVideo ? mediaStreamRef(media.localVideo) : undefined}
         />
       </div>
       <p className="m-0 text-control font-bold text-foreground">
@@ -223,7 +254,6 @@ function CallControlsBar({
   camOff,
   endWords,
   busy,
-  localSessionRef,
   onEndOrLeave,
   onCancel,
   onDecline,
@@ -236,7 +266,6 @@ function CallControlsBar({
   readonly camOff: boolean;
   readonly endWords: string;
   readonly busy: boolean;
-  readonly localSessionRef: RefObject<CallMediaSession | null>;
   readonly onEndOrLeave: () => void;
   readonly onCancel: () => void;
   readonly onDecline: () => void;
@@ -261,10 +290,7 @@ function CallControlsBar({
         size="md"
         disabled={busy}
         className="min-h-12 rounded-full bg-card text-control font-bold text-foreground"
-        onClick={() => {
-          localSessionRef.current?.applyTrackState(!micMuted, camOff);
-          void run((shell) => shell.setCallMic(micMuted));
-        }}
+        onClick={() => void run((shell) => shell.setCallMic(micMuted))}
       >
         {micMuted ? <MicOff aria-hidden size={18} /> : <Mic aria-hidden size={18} />}
         {micMuted ? "Unmute" : "Mute"}
@@ -274,10 +300,7 @@ function CallControlsBar({
         size="md"
         disabled={busy}
         className="min-h-12 rounded-full bg-card text-control font-bold text-foreground"
-        onClick={() => {
-          localSessionRef.current?.applyTrackState(micMuted, !camOff);
-          void run((shell) => shell.setCallCamera(camOff));
-        }}
+        onClick={() => void run((shell) => shell.setCallCamera(camOff))}
       >
         {camOff ? <VideoOff aria-hidden size={18} /> : <Video aria-hidden size={18} />}
         {camOff ? "Camera on" : "Camera off"}
@@ -380,6 +403,31 @@ function MinimizedCallBar({
   );
 }
 
+function RemoteCallAudio({
+  participants,
+  circle,
+  nameForHer,
+}: {
+  readonly participants: readonly RemoteCallParticipant[];
+  readonly circle: CareCircle;
+  readonly nameForHer: string;
+}) {
+  return (
+    <>
+      {participants.map((participant) =>
+        participant.audio ? (
+          <audio
+            key={participant.identity}
+            aria-label={`Audio from ${participantName(participant.identity, circle, nameForHer)}`}
+            autoPlay
+            ref={mediaStreamRef(participant.audio)}
+          />
+        ) : null,
+      )}
+    </>
+  );
+}
+
 function CallScreenMirrorStage({
   call,
   me,
@@ -389,8 +437,11 @@ function CallScreenMirrorStage({
   activePointer,
   pillWords,
   busy,
+  screenShare,
   onPointerPlace,
   onTakeoverTap,
+  onScroll,
+  onType,
   run,
 }: {
   readonly call: Call;
@@ -401,12 +452,32 @@ function CallScreenMirrorStage({
   readonly activePointer: RemotePointerCoord | undefined;
   readonly pillWords: string;
   readonly busy: boolean;
+  readonly screenShare: MediaStream | null;
   readonly onPointerPlace: (coord: RemotePointerCoord) => void;
   readonly onTakeoverTap: (coord: RemotePointerCoord) => void;
+  readonly onScroll: (dx: number, dy: number) => void;
+  readonly onType: (text: string) => void;
   readonly run: ReturnType<typeof useActionFeedback>["run"];
 }) {
+  const [draftText, setDraftText] = useState("");
+  const controlling = mirrorMode === "ActiveTakeover" && !isPrivate;
+  const handleWheel = (event: WheelEvent<HTMLDivElement>) => {
+    if (!controlling || busy || (event.deltaX === 0 && event.deltaY === 0)) return;
+    onScroll(Math.round(event.deltaX), Math.round(event.deltaY));
+  };
+  const handleKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.target instanceof HTMLInputElement || event.target instanceof HTMLTextAreaElement) return;
+    if (!controlling || event.key.length !== 1 || event.metaKey || event.ctrlKey || event.altKey) return;
+    event.preventDefault();
+    onType(event.key);
+  };
+  const submitDraftText = () => {
+    if (!controlling || busy || draftText === "") return;
+    onType(draftText);
+    setDraftText("");
+  };
   return (
-    <div className="flex flex-col gap-3">
+    <div className="flex flex-col gap-3" data-screen-control={controlling ? "takeover" : "view"} onWheel={handleWheel} onKeyDown={handleKeyDown}>
       {isPrivate ? (
         <Alert variant="info">{nameForHer} is on a private screen</Alert>
       ) : null}
@@ -417,6 +488,18 @@ function CallScreenMirrorStage({
         seniorName={nameForHer}
         countdownSec={call.countdownLeft}
         pointer={activePointer}
+        preview={
+          screenShare ? (
+            <video
+              aria-label={`${nameForHer}'s shared screen`}
+              autoPlay
+              muted
+              playsInline
+              className="size-full object-contain"
+              ref={mediaStreamRef(screenShare)}
+            />
+          ) : undefined
+        }
         sidebandSummary={
           call.controller === me
             ? "You have control of her screen"
@@ -446,6 +529,54 @@ function CallScreenMirrorStage({
             ) : (
               <span />
             )}
+            {controlling ? (
+              <div className="flex flex-wrap items-center gap-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={busy}
+                  className="min-h-11 rounded-full"
+                  onClick={() => onScroll(0, -180)}
+                >
+                  Scroll up
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  disabled={busy}
+                  className="min-h-11 rounded-full"
+                  onClick={() => onScroll(0, 180)}
+                >
+                  Scroll down
+                </Button>
+                <form
+                  className="flex items-center gap-1.5"
+                  onSubmit={(event) => {
+                    event.preventDefault();
+                    submitDraftText();
+                  }}
+                >
+                  <Input
+                    type="text"
+                    aria-label={`Type on ${nameForHer}'s screen`}
+                    value={draftText}
+                    disabled={busy}
+                    placeholder="Type for her"
+                    className="min-h-11 rounded-full text-detail"
+                    onChange={(event) => setDraftText(event.currentTarget.value)}
+                  />
+                  <Button
+                    type="submit"
+                    variant="outline"
+                    size="sm"
+                    disabled={busy || draftText === ""}
+                    className="min-h-11 rounded-full"
+                  >
+                    Send
+                  </Button>
+                </form>
+              </div>
+            ) : null}
           </div>
         }
       />
@@ -476,11 +607,10 @@ export function CallOverlay({
     coord: undefined,
   });
   const [addPickerOpen, setAddPickerOpen] = useState(false);
-  const localSessionRef = useRef<CallMediaSession | null>(null);
-  const remoteVideoRef = useRef<HTMLVideoElement | null>(null);
-  const remoteAudioRef = useRef<HTMLAudioElement | null>(null);
+  const media = useSyncExternalStore(subscribeCallMedia, readCallMedia, readCallMedia);
 
   if (session.kind !== "Connected") return null;
+  if (!showsCallAndScreenControlUi(call)) return null;
   if (call.phase !== "Ringing" && call.phase !== "Live") return null;
 
   const minimized = externalMinimized ?? localMinimized;
@@ -559,17 +689,20 @@ export function CallOverlay({
 
   if (minimized) {
     return (
-      <MinimizedCallBar
-        call={call}
-        me={me}
-        nameForHer={nameForHer}
-        canStopShare={canStopShare}
-        busy={busy}
-        endWords={endWords}
-        onExpand={() => setMinimized(false)}
-        onStopSharing={handleStopSharing}
-        onEndOrLeave={handleEndOrLeave}
-      />
+      <>
+        <RemoteCallAudio participants={media.participants} circle={circle} nameForHer={nameForHer} />
+        <MinimizedCallBar
+          call={call}
+          me={me}
+          nameForHer={nameForHer}
+          canStopShare={canStopShare}
+          busy={busy}
+          endWords={endWords}
+          onExpand={() => setMinimized(false)}
+          onStopSharing={handleStopSharing}
+          onEndOrLeave={handleEndOrLeave}
+        />
+      </>
     );
   }
 
@@ -631,16 +764,7 @@ export function CallOverlay({
           />
         ) : null}
 
-        <audio
-          aria-label={`Audio from ${nameForHer}`}
-          autoPlay
-          playsInline
-          ref={(el) => {
-            remoteAudioRef.current = el;
-            if (!el) return;
-            return attachRemoteLiveKitSession(callMedia.livekit, remoteVideoRef.current, el);
-          }}
-        />
+        <RemoteCallAudio participants={media.participants} circle={circle} nameForHer={nameForHer} />
 
         {activeView === "screen" && showSwitch ? (
           <CallScreenMirrorStage
@@ -652,6 +776,7 @@ export function CallOverlay({
             activePointer={activePointer}
             pillWords={pillWords}
             busy={busy}
+            screenShare={media.screenShare}
             onPointerPlace={(coord) => {
               setPointerState({ callId: call.callId, coord });
               void run((shell) => shell.sendScreenCommand({ kind: "Point", x: coord.x, y: coord.y }));
@@ -659,6 +784,14 @@ export function CallOverlay({
             onTakeoverTap={(coord) => {
               setPointerState({ callId: call.callId, coord });
               void run((shell) => shell.sendScreenCommand({ kind: "Tap", x: coord.x, y: coord.y }));
+            }}
+            onScroll={(dx, dy) => {
+              void run((shell) =>
+                shell.sendScreenCommand({ kind: "Scroll", dx, dy, ...(activePointer ?? {}) }),
+              );
+            }}
+            onType={(text) => {
+              void run((shell) => shell.sendScreenCommand({ kind: "TypeText", text }));
             }}
             run={run}
           />
@@ -673,12 +806,10 @@ export function CallOverlay({
             camOff={camOff}
             busy={busy}
             livekit={callMedia.livekit}
+            media={media}
             addablePeople={addablePeople}
             addPickerOpen={addPickerOpen}
             onToggleAddPicker={() => setAddPickerOpen((open) => !open)}
-            remoteVideoRef={remoteVideoRef}
-            remoteAudioRef={remoteAudioRef}
-            localSessionRef={localSessionRef}
             run={run}
           />
         )}
@@ -691,7 +822,6 @@ export function CallOverlay({
           camOff={camOff}
           endWords={endWords}
           busy={busy}
-          localSessionRef={localSessionRef}
           onEndOrLeave={handleEndOrLeave}
           onCancel={handleCancel}
           onDecline={handleDecline}

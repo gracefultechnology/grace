@@ -525,6 +525,73 @@ signed-in GraceAccount bridge and streams conversation audio to Grace Cloud.
 Speech plays with the assistant usage, which AOSP maps to the media volume. Mapping the percent the
 Settings show to a device step is the page's work.
 
+### Recording the offline onboarding voice
+
+Before the tablet is online and signed in to a Grace account, Grace can't use her cloud voice. So the
+set-up lines she says until then are recorded in that same voice (Cartesia `sonic-3.6`, Julia – Gentle
+Guide, 16 kHz, no speed or emotion, as the cloud's realtime speech). That covers Meet Grace, Get
+comfortable, Wi‑Fi, the Grace account up to sign-in, everything after a skipped Wi‑Fi step (email and
+calendar, About you, Working together, First try, Home) and the replies she can give at any time. Nothing she
+takes down is read back, so there are no single-character clips.
+
+`scripts/onboarding-voice.ts` defines the design catalogue, sentence splits and name-free fallbacks.
+The shipping tablet wizard also draws its prompts from `src/setupPrompts.json`, which the recorder reads
+so each recording matches the words on screen. The catalogue records the design prototype's sha256
+(`copiedFrom`). Where that file
+exists locally, `--prototype <path>` checks every line against it and reports if it has changed since.
+The script writes `public/onboarding-voice/`:
+
+- `clips/<sentence>.ogg`: one Ogg Opus clip per distinct sentence, as Grace speaks a sentence at a time,
+  650 ms apart.
+- `manifest.json`:
+  - `copiedFrom` and `fallbacks`, as in the script.
+  - `lines[key]`: `text`, its `sha256`, and the `clips` and `files` that say it, in order.
+  - `clips[id]`: `text`, its `sha256`, the audio's `audioSha256`, `durationMs`, and `heard`, the clip transcribed back, with `match`.
+
+A changed text no longer matches its `sha256`, so its clip is stale. The tablet sets pace and volume as
+it does online, so one set of clips covers every pace. Unchanged clips are kept; `--force` records all again.
+
+The Android build bundles these assets for first use before Wi-Fi or sign-in. In a web session the
+app caches the clips while connected. Set-up uses the selected volume and pace. Tap **Read aloud**
+to replay the prompt or start it when the browser requires a gesture.
+
+To regenerate the recordings on the machine holding Grace's Cartesia key, install:
+
+- Node 26.
+- `ffmpeg` with Opus, and `ffprobe` (macOS: `brew install ffmpeg`; Debian or Ubuntu:
+  `sudo apt install ffmpeg`). The script checks for both before it does anything else.
+
+Then:
+
+1. Open a checkout containing the current catalogue and run `cd apps/app`.
+2. `read -rs CARTESIA_API_KEY && export CARTESIA_API_KEY`, then paste the key and press Return. It is
+   read from that shell only: never paste it into a chat, an issue, a file or a command line, where it
+   would be kept.
+3. Run `node scripts/onboarding-voice.ts`.
+4. Play each clip the recorder lists as having a different transcript. To re-record a single sentence, run
+   `node scripts/onboarding-voice.ts --retake <clip-id>`.
+5. Run `node scripts/onboarding-voice.ts --check` and commit the updated `public/onboarding-voice/` with the catalogue change.
+
+The key is sent only to Cartesia and is never written to the manifest, a clip or the output.
+
+Some lines name a network or carry her name or words, which can't be recorded. With no internet Grace
+says the design's offline line instead, while the screen still shows them (`offlineSay` in the prototype, `fallbacks`
+in the script):
+
+| Line | Said offline |
+|---|---|
+| "Is it Smith family? Sunrise Community Center? Or Riverside Library?" | "Your Wi‑Fi networks are on the screen. Which one is yours?" |
+| "What's the password for {network}?" and "The password for {network}" | "What's the Wi‑Fi password?" |
+| "That password didn't work for {network}. …" | "That password didn't work. It's often on a sticker on your internet box. Shall we try again?" |
+| "I couldn't reach {network}. …" | "I couldn't reach that network. It may be too far from the tablet. Shall we try another network?" |
+| "I still can't reach {network}. …" | "I still can't reach it. Moving the tablet closer to your internet box can help." |
+| "Nice to meet you, {name}." | "Nice to meet you." |
+| The event she asked to add, read back: "{event}. Shall I add that?" | "Here's what I have. Is that right?" |
+| "This is your Home, {name}. …" | "This is your Home. …", the version with no name |
+
+"Your email and calendar are here. Nice to meet you, {name}." is not recorded (`notOffline`): it comes
+only after signing in to Google or Apple, which needs the internet.
+
 ### Why the host is as it is
 
 - The web UI is Capacitor's bridge WebView drawn over the website, which ElizaSurfaceManager keeps

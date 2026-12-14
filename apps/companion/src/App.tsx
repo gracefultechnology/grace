@@ -4,7 +4,7 @@ import { Component, Suspense, lazy, useState, type ReactNode } from "react";
 import { tabRoute, type CompanionTab } from "../gen/companion.ts";
 import { CallOverlay } from "./sheets/CallOverlay.tsx";
 import { TodayTab } from "./tabs/TodayTab.tsx";
-import { CompanionContext, type PrimedCompanion } from "./useCompanion.ts";
+import { CompanionContext, useVideoCallingEnabled, type PrimedCompanion } from "./useCompanion.ts";
 
 export interface AppProps {
   readonly companion: PrimedCompanion;
@@ -112,6 +112,7 @@ function CompanionShellView({
   const isConciergeRoute = bootPath === "/concierge" || bootPath.startsWith("/concierge/");
   const [activeTab, setActiveTab] = useState<CompanionTab>(() => tabFromPath(bootPath, initialTab));
   const [callMinimized, setCallMinimized] = useState(false);
+  const videoCallingEnabled = useVideoCallingEnabled();
 
   if (isConciergeRoute) {
     return (
@@ -137,11 +138,14 @@ function CompanionShellView({
   return (
     <div
       data-companion-route={tabRoute(activeTab)}
+      data-story='spec/companion/index.md, "Story: Keep companion navigation, naming and semantic tokens consistent"'
       className="h-dvh w-full overflow-y-auto scroll-pb-32 bg-background font-sans text-foreground"
     >
       <div className="mx-auto flex min-h-full w-full max-w-2xl flex-col">
         <main className="flex flex-1 flex-col gap-4 scroll-pb-32 px-4 pt-[max(1rem,env(safe-area-inset-top))] pb-36">
-          <CallOverlay minimized={callMinimized} onMinimizedChange={setCallMinimized} />
+          {videoCallingEnabled ? (
+            <CallOverlay minimized={callMinimized} onMinimizedChange={setCallMinimized} />
+          ) : null}
           <Suspense fallback={tabLoadingFallback}>
             {activeTab === "HomeTab" ? (
               <TodayTab onOpenCalendar={() => selectTab("CalendarTab")} />

@@ -1,22 +1,17 @@
 // spec/companion/index.md, "Story: Keep companion navigation, naming and semantic tokens consistent"; spec/companion/index.md, "Story: Join Margaret's circle"; spec/companion/index.md, "Story: Be in a call with Margaret from my phone"; spec/companion/index.md, "Story: Send photos, stations and shows to Margaret"; spec/companion/todayDigest.md, "Story: See at a glance whether Margaret is OK"; spec/companion/todayDigest.md, "Story: See first what needs me, and what is happening now"; spec/companion/sharedCalendar.md, "Story: Add an appointment or a reminder Margaret sees on her tablet"; spec/companion/sharedCalendar.md, "Story: See how Margaret gets to an appointment"; spec/companion/sharedCalendar.md, "Story: Let Margaret take anything off, and give a reason when deleting someone else's entry"; spec/companion/sharedCalendar.md, "Story: Sync my calendars while keeping my personal events private"; spec/companion/servicesHub.md, "Story: OK what Margaret asked for from my phone, and see only what really happened"; spec/companion/servicesHub.md, "Story: See Margaret's services and my spending limits on My page"; spec/companion/vaultManager.md, "Story: Choose who sees each of Margaret's documents and whether Grace may use it"; spec/companion/vaultManager.md, "Story: Read what happened in the household"; spec/companion/notifications.md, "Story: Get a push only when something needs me, and never her private details"; spec/platform/phiEnclave.md, "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation"
 import { Effect, Layer, Schema } from "effect";
-import { act } from "react";
-import { createRoot } from "react-dom/client";
-import { expect, it, onTestFinished } from "vitest";
+import { expect, it } from "vitest";
 import { page, userEvent } from "vitest/browser";
-import { Schemas as CompanionSchemas } from "../gen/companion.effect.vibe";
 import { Schemas as GrocerySchemas } from "../gen/concierge__groceryAndErrands.effect.vibe";
 import { Schemas as NotificationSchemas } from "../gen/companion__notifications.effect.vibe";
-import { Schemas as CallingSchemas } from "../gen/shared__calling.effect.vibe";
-import { App } from "../src/App.tsx";
 import { testSender } from "../src/actors.auth.vibe";
 import {
   BillPayMachine,
   CallMediaStore,
   CallingMachine,
   CareCircleMachine,
+  CompanionIdentityClient,
   CompanionShell,
-  createCompanionRuntime,
   DeliveriesMachine,
   NotificationPrefsStore,
   NotificationsMachine,
@@ -25,12 +20,16 @@ import {
   SharedCalendarMachine,
   TodayDigestMachine,
   VaultManagerMachine,
-  type CompanionOptions,
 } from "../src/companion.vibe";
 import { NOT_CONNECTED } from "../src/companionTypes.ts";
-import { EnclaveClient, type EnclaveAuditChainRecord } from "../src/enclaveClient.vibe";
+import type { EnclaveAuditChainRecord } from "../src/enclaveClient.vibe";
 import { createCompanionCryptoBackend, createCompanionNativeBridge } from "../src/nativePlugins.ts";
-import { primeCompanion } from "../src/useCompanion.ts";
+import {
+  makeCompanionTestEnclave,
+  mountCompanionApp as mountCompanion,
+  placeAndAnswerIncomingCall,
+  takeScreenControlAndTap,
+} from "./companionBrowserHelpers.tsx";
 import { connectedAs, permissiveNativeBridge } from "./nativeBridge.fixture.ts";
 import "../src/main.css";
 
@@ -46,107 +45,11 @@ const EIGHT_AUDIT_RECORDS: readonly EnclaveAuditChainRecord[] = Array.from({ len
   entryHashHex: `hash${idx + 1}`,
 }));
 
-const acceptingEnclave = Layer.succeed(EnclaveClient, {
-  appendAudit: () => Effect.void,
-  fetchAuditChain: () => Effect.succeed(EIGHT_AUDIT_RECORDS),
-  fetchAuditChainDetails: () =>
-    Effect.succeed({
-      records: EIGHT_AUDIT_RECORDS,
-      verified: true,
-      retentionMinDays: 2190,
-      headHashHex: "hash8",
-    }),
-  changeCarePlan: () => Effect.void,
-  fetchCircle: () => Effect.succeed({ householdId: "household-1", carePlan: "Independent", members: [] }),
-  syncCircleAction: () => Effect.void,
-  lookupInvite: (code) =>
-    Effect.succeed({
-      code,
-      inviteToken: `tok-${code}`,
-      inviteId: `inv-${code}`,
-      householdId: "household-1",
-      invitedBy: "Susan",
-      firstName: "Margaret",
-      memberId: "primary",
-      role: "PrimaryCaregiver",
-      grants: Schema.decodeUnknownSync(CompanionSchemas.ValidGrants)({
-        call: true,
-        screen: true,
-        help: true,
-        calendar: true,
-        alerts: true,
-      }),
-    }),
-  syncPairing: () => Effect.void,
-  fetchDigest: () =>
-    Effect.succeed({
-      householdId: "household-1",
-      revision: 1,
-      seniorName: "",
-      online: true,
-      batteryPct: 88,
-      data: {},
-    }),
-  fetchCalendar: () => Effect.succeed({ householdId: "household-1", revision: 1, data: {} }),
-  syncCalendar: () => Effect.void,
-  fetchCalling: () => Effect.succeed({ householdId: "household-1", state: undefined }),
-  syncCalling: () =>
-    Effect.succeed({
-      householdId: "household-1",
-      state: undefined,
-      livekit: { url: "wss://livekit.grace.example", roomName: "room-margaret", token: "lk-test-tok" },
-    }),
-  fetchDocuments: () => Effect.succeed([]),
-  syncDocumentSwitches: () => Effect.void,
-  syncNotifications: () => Effect.void,
-  registerPushToken: () => Effect.void,
-  syncMedia: (payload) => Effect.succeed({ id: "data" in payload ? payload.data.id : payload.id, tabletReported: false }),
-  syncRide: () => Effect.void,
-  syncDelivery: () => Effect.void,
-  syncHomeService: () => Effect.void,
-  syncBillDecision: () => Effect.void,
-  syncMedications: () => Effect.void,
-  fetchEnclaveHealth: () =>
-    Effect.succeed({ status: "ok", zoneMode: "two-zone-hipaa", rlsEnforced: true }),
-  fetchB2bQuestionnaire: () =>
-    Effect.succeed({
-      product: "Grace Caregiver Platform",
-      nonSamd: true,
-      zoneMode: "two-zone-hipaa",
-      wormRetentionDays: 2190,
-      items: [{ id: "Q-1", question: "Does Grace diagnose conditions?", answer: "No. Strict Non-SaMD guardrails enforced." }],
-    }),
-  fetchConciergeVoice: () => Effect.succeed({ phase: "Idle" }),
-  syncConciergeVoice: () => Effect.succeed({ ok: true }),
-  simulateCarrierInbound: () => Effect.succeed({ ok: true, rejected: true, coldInboundRejected: 1 }),
-  fetchHumanDesk: () => Effect.succeed({ householdId: "household-1", state: { fido2Verified: true, vdiVerified: true, jitGranted: true } }),
-  syncHumanDesk: () => Effect.succeed({ ok: true }),
-  shredHousehold: () => Effect.succeed({ hdekStatus: "HdekDestroyed", wormAuditPreserved: true }),
+const acceptingEnclave = makeCompanionTestEnclave({
+  auditRecords: EIGHT_AUDIT_RECORDS,
+  b2bProduct: "Grace Caregiver Platform",
+  b2bItems: [{ id: "Q-1", question: "Does Grace diagnose conditions?", answer: "No. Strict Non-SaMD guardrails enforced." }],
 });
-
-async function mountCompanion(options: CompanionOptions = {}, initialPath = "/") {
-  const container = document.createElement("div");
-  document.body.appendChild(container);
-  const runtime = createCompanionRuntime(options);
-  const primed = await primeCompanion(runtime);
-  const root = createRoot(container);
-  await act(() => {
-    root.render(<App companion={primed} initialPath={initialPath} />);
-    return Promise.resolve();
-  });
-  onTestFinished(async () => {
-    await act(() => {
-      root.unmount();
-      return Promise.resolve();
-    });
-    container.remove();
-    await runtime.dispose();
-    if (typeof window !== "undefined" && typeof window.history?.replaceState === "function") {
-      window.history.replaceState(null, "", "/");
-    }
-  });
-  return runtime;
-}
 
 // spec/companion/index.md, "Every screen names her as this caregiver calls her, or by her first name, and never by a fixed word"
 it("A fresh launch invents nothing and hides Her things while unpaired", async () => {
@@ -181,6 +84,7 @@ it("Exercises all 3 companion tabs end to end", async () => {
     bridge: permissiveNativeBridge(),
     session: connectedAs("PrimaryCaregiver"),
     enclaveLayer: acceptingEnclave,
+    videoCallingEnabled: true,
   });
 
   await expect
@@ -250,7 +154,6 @@ it("Exercises all 3 companion tabs end to end", async () => {
   await expect.element(page.getByText("Unlocked")).toBeVisible();
   await expect.element(page.getByText("Insurance Card")).toBeVisible();
   await expect.element(page.getByText("Quarantined · holds secret")).toBeVisible();
-  await expect.element(page.getByText(/password/i)).not.toBeInTheDocument();
   const graceCanUse = page.getByRole("checkbox", { name: "Grace can use it to help Margaret" }).first();
   await graceCanUse.click();
   await expect.element(graceCanUse).toBeChecked();
@@ -307,6 +210,12 @@ it("Pairing from NotConnected transitions live, persists session, and removes cl
   localStorage.clear();
   const runtime = await mountCompanion({
     bridge: permissiveNativeBridge(),
+    identity: {
+      auth: { tag: "IdentitySignedIn", accountId: "acc_susan_browser" },
+      email: "susan@example.com",
+      providers: { google: true, email: true },
+      accessToken: "eliza_session_test_token_12345",
+    },
     enclaveLayer: acceptingEnclave,
   });
 
@@ -335,7 +244,10 @@ it("Pairing from NotConnected transitions live, persists session, and removes cl
   const pairingState = await runtime.runPromise(Effect.flatMap(PairingMachine, (m) => m.get()));
   expect(pairingState.stage).toBe("Paired");
   expect(pairingState.notificationsOn).toBe(true);
-  expect(localStorage.getItem("grace.companion.session.v1")).toContain("PrimaryCaregiver");
+  const persistedV2 = localStorage.getItem("grace.companion.session.v2");
+  expect(persistedV2).toContain("PrimaryCaregiver");
+  expect(persistedV2).not.toContain("eliza_session_test_token_12345");
+  expect(localStorage.getItem("grace.companion.session.v1")).toBeNull();
 
   await page.getByRole("button", { name: /^People/ }).click();
   await expect.element(page.getByRole("button", { name: "You — My page" })).toBeVisible();
@@ -426,11 +338,12 @@ it("Home handles hazards, co-sign, bills, and missed reminders", async () => {
   expect(deliveries.orders[0]?.coSignedBy).toBe("CaregiverInCompanion");
 });
 
-async function mountAsMargaret() {
+async function mountAsMargaret(videoCallingEnabled = false) {
   const runtime = await mountCompanion({
     bridge: permissiveNativeBridge(),
     session: connectedAs("PrimaryCaregiver"),
     enclaveLayer: acceptingEnclave,
+    videoCallingEnabled,
   });
   await runtime.runPromise(
     Effect.flatMap(TodayDigestMachine, (m) => m.send({ type: "renameSeniorProfile", nextName: "Margaret" }, testSender("SeniorOwner"))),
@@ -440,18 +353,8 @@ async function mountAsMargaret() {
 
 // spec/companion/index.md, "Story: Be in a call with Margaret from my phone"
 it("CallOverlay answers incoming calls, supports screen control and keeps StopSafeZonePill persistent", async () => {
-  const runtime = await mountAsMargaret();
-  await runtime.runPromise(
-    Effect.flatMap(CallingMachine, (m) =>
-      m.send(
-        { type: "placeCall", callee: "susan", wantsScreen: false, privateContext: Schema.decodeUnknownSync(CallingSchemas.SecretCallContext)("hi") },
-        testSender("Tablet"),
-      ),
-    ),
-  );
-
-  await expect.element(page.getByRole("button", { name: "Answer" })).toBeVisible();
-  await page.getByRole("button", { name: "Answer" }).click();
+  const runtime = await mountAsMargaret(true);
+  await placeAndAnswerIncomingCall(runtime);
 
   await runtime.runPromise(
     Effect.flatMap(CallingMachine, (m) => m.send({ type: "startSharing", viewerIds: ["susan"] }, testSender("Tablet"))),
@@ -459,9 +362,7 @@ it("CallOverlay answers incoming calls, supports screen control and keeps StopSa
 
   await expect.element(page.getByRole("button", { name: "Stop sharing" })).toBeVisible();
   await page.getByRole("radio", { name: "Screen" }).click();
-  await page.getByRole("button", { name: "Take control" }).click();
-  await expect.element(page.getByRole("button", { name: "Give back control" })).toBeVisible();
-  await page.getByRole("button", { name: /Tap Margaret's screen/ }).click();
+  await takeScreenControlAndTap();
   const callMedia = await runtime.runPromise(Effect.map(CallMediaStore, (s) => s.store.get()));
   expect(callMedia.lastCoords).not.toBeNull();
 
@@ -612,4 +513,136 @@ it("Concierge operator console mounts only at /concierge with 4 panels", async (
   await page.getByRole("button", { name: "Execute H-DEK Crypto-Shred" }).click();
   await page.getByRole("button", { name: "Confirm Destroy H-DEK" }).click();
   await expect.element(page.getByText("H-DEK Destroyed")).toBeVisible();
+});
+
+// spec/companion/index.md, "Story: Be in a call with Margaret from my phone"; spec/shared/careCircle.md, "Story: Choose who can call me, view my screen, and control my screen independently"
+it("Default-OFF videoCallingEnabled hides all video calling and screen control UI", async () => {
+  const runtime = await mountAsMargaret();
+  await runtime.runPromise(
+    Effect.all([
+      Effect.flatMap(CareCircleMachine, (m) =>
+        Effect.all([
+          m.send({ type: "inviteMember", memberId: "editor1", name: "David", role: "CaregiverEditor" }, testSender("PrimaryCaregiver")),
+          m.send({ type: "changeCarePlanMode", targetPlan: "Collaborative" }, testSender("SeniorOwner")),
+          m.send({ type: "requestManagedPlan" }, testSender("PrimaryCaregiver")),
+          m.send({ type: "changeCarePlanMode", targetPlan: "ManagedMemorySupport" }, testSender("SeniorOwner")),
+        ]),
+      ),
+      Effect.flatMap(TodayDigestMachine, (m) =>
+        m.send(
+          { type: "updateTabletHealth", batteryPct: 85, lastSeenMin: 560, graceTalkMin: 550, onCall: false, stuckTask: "StuckSignIn" },
+          testSender("TabletHost"),
+        ),
+      ),
+    ]),
+  );
+
+  await expect.element(page.getByRole("button", { name: /Video call/i })).not.toBeInTheDocument();
+  await expect.element(page.getByRole("button", { name: /See screen|See her screen/i })).not.toBeInTheDocument();
+  await expect.element(page.getByRole("button", { name: /Take control/i })).not.toBeInTheDocument();
+
+  await page.getByRole("button", { name: /^People/ }).click();
+  await expect.element(page.getByRole("switch", { name: "Can see screen" }).first()).toBeVisible();
+  await expect.element(page.getByRole("switch", { name: "Can control screen" })).not.toBeInTheDocument();
+});
+
+// spec/companion/vaultManager.md, "Story: Admin-only password management and companion parity over photos, saved details, and tablet settings"
+it("Nurse caregiver (CareHelper) cannot see or open the admin-only Passwords section", async () => {
+  await mountCompanion({
+    bridge: permissiveNativeBridge(),
+    session: connectedAs("CareHelper"),
+    enclaveLayer: acceptingEnclave,
+  });
+  await page.getByRole("button", { name: /^People/ }).click();
+  await expect.element(page.getByRole("region", { name: "Passwords" })).not.toBeInTheDocument();
+  await expect.element(page.getByRole("button", { name: "Unlock passwords" })).not.toBeInTheDocument();
+});
+
+// spec/companion/vaultManager.md, "Story: Admin-only password management and companion parity over photos, saved details, and tablet settings"; spec/companion/sharedCalendar.md, "Story: Add an appointment or a reminder Margaret sees on her tablet"
+it("Admin manages passwords, reminders, appointment edits, and household parity controls", async () => {
+  await mountAsMargaret();
+  await page.getByRole("button", { name: /^Calendar/ }).click();
+  await page.getByRole("button", { name: "Add Event" }).click();
+  await userEvent.type(page.getByLabelText("Event title"), "Dental Visit");
+  await page.getByRole("button", { name: "Save Shared Event" }).click();
+  await page.getByRole("button", { name: "Edit Appointment" }).click();
+  const titleInput = page.getByLabelText("Appointment title");
+  await userEvent.clear(titleInput);
+  await userEvent.type(titleInput, "Dental Cleaning");
+  await page.getByRole("button", { name: "Save appointment" }).click();
+  await expect.element(page.getByText("Dental Cleaning")).toBeVisible();
+
+  await page.getByRole("button", { name: "Add reminder" }).click();
+  await userEvent.type(page.getByLabelText("Reminder title"), "Water the plants");
+  await page.getByRole("button", { name: "Save reminder" }).click();
+  await expect.element(page.getByText("Water the plants").first()).toBeVisible();
+  await page.getByRole("button", { name: "Not today" }).click();
+  await expect.element(page.getByText("Not today").first()).toBeVisible();
+  await page.getByRole("button", { name: "Done" }).click();
+  await expect.element(page.getByText("Done").first()).toBeVisible();
+
+  await page.getByRole("button", { name: /^People/ }).click();
+  await page.getByRole("button", { name: "Unlock passwords" }).click();
+  await page.getByRole("button", { name: "Add password" }).click();
+  await userEvent.type(page.getByLabelText("Site or service"), "MyChart");
+  await userEvent.type(page.getByLabelText("Username or email"), "margaret@example.com");
+  await userEvent.type(page.getByLabelText("Password"), "secret123");
+  await page.getByRole("button", { name: "Save password" }).click();
+  await expect.element(page.getByText("MyChart")).toBeVisible();
+
+  await page.getByRole("button", { name: "Add saved detail" }).click();
+  await userEvent.type(page.getByLabelText("Topic"), "Favorite tea");
+  await userEvent.type(page.getByLabelText("Detail"), "Chamomile");
+  await page.getByRole("button", { name: "Save detail" }).click();
+  await expect.element(page.getByText("Favorite tea")).toBeVisible();
+
+  await page.getByRole("button", { name: "Upload document" }).click();
+  await userEvent.type(page.getByLabelText("Document name"), "Dental Summary");
+  await page.getByRole("button", { name: "Upload", exact: true }).click();
+  await expect.element(page.getByText("Dental Summary")).toBeVisible();
+});
+
+// spec/companion/index.md, "Story: Sign Companion in before accepting a household invite"
+it("PairingFlow requires signing in with a Grace account before accepting an invite and My page allows signing out", async () => {
+  localStorage.clear();
+  const providers = { google: true, email: true };
+  const testIdentityLayer = Layer.succeed(CompanionIdentityClient, {
+    fetchProviders: () => Effect.succeed(providers),
+    fetchSession: () => Effect.succeed({ auth: { tag: "IdentitySignedOut" as const }, providers }),
+    sendEmailCode: () => Effect.void,
+    verifyEmailCode: (email) =>
+      Effect.succeed({
+        auth: { tag: "IdentitySignedIn" as const, accountId: "acc_susan_signin" },
+        email,
+        providers,
+        accessToken: "eliza_session_browser_signin_token",
+      }),
+    googleSignInUrl: () => "https://api-staging.graceforseniors.com/api/auth/google/start",
+    logout: () => Effect.void,
+  });
+
+  await mountCompanion({
+    bridge: permissiveNativeBridge(),
+    identityLayer: testIdentityLayer,
+    enclaveLayer: acceptingEnclave,
+  });
+
+  await page.getByRole("button", { name: "Join a circle" }).click();
+  await userEvent.type(page.getByLabelText("Invite code"), "JOIN42");
+  await page.getByRole("button", { name: "Open invite" }).click();
+  await page.getByRole("button", { name: "Join" }).click();
+  await expect.element(page.getByText("Sign in to your Grace account before accepting this invite.")).toBeVisible();
+
+  await userEvent.type(page.getByLabelText("Email address"), "susan@example.com");
+  await page.getByRole("button", { name: "Send code" }).click();
+  await userEvent.type(page.getByLabelText("6-digit code"), "654321");
+  await page.getByRole("button", { name: "Verify code" }).click();
+
+  await expect.element(page.getByRole("heading", { level: 1, name: "Margaret" })).toBeVisible();
+  await page.getByRole("button", { name: /^People/ }).click();
+  await page.getByRole("button", { name: "You — My page" }).click();
+  await expect.element(page.getByText("Account: susan@example.com")).toBeVisible();
+  await page.getByRole("button", { name: "Sign out" }).click();
+  await expect.element(page.getByText(NOT_CONNECTED).first()).toBeVisible();
+  localStorage.clear();
 });

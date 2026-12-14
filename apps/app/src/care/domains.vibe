@@ -1,12 +1,16 @@
-// spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"; spec/shared/careCircle.md, "Story: Tell Susan something is wrong at home"; spec/concierge/medicationsAndRefills.md, "Story: Refill a medicine with my own tap"
+// spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"; spec/shared/careCircle.md, "Story: Tell Susan something is wrong at home"; spec/shared/careCircle.md, "Story: Choose who can call me, view my screen, and control my screen independently"; spec/concierge/ridePlanning.md, "Story: Book a ride"; spec/concierge/groceryAndErrands.md, "Story: Restock the usual"; spec/concierge/medicationsAndRefills.md, "Story: Refill a medicine with my own tap"; spec/concierge/homeServices.md, "Story: Find and hire help"
 import {
   conciergeSentBy,
   type Fulfilment,
+  type GroceryService,
+  type HomeServicesService,
   type MedicationsService,
+  type RidePlanningService,
 } from "@repo/concierge"
 import {
-  type Access,
+  type ActorRole,
   type AlertConcern,
+  type AuditLogService,
   type CallingService,
   type CareCircleService,
   type HazardKind,
@@ -80,18 +84,21 @@ effect function encryptDocumentEnvelopeHex(req: {
 export function circleHandlers(
   circle: CareCircleService.Shape,
   remote: CallingService.Shape,
+  auditLog: AuditLogService.Shape,
+  householdIdRef: Ref.Ref<string>,
   enclave: EnclaveSyncClient,
   run: RunCareEffect,
 ) {
+  effect function recordAudit(category: "Auth" | "RemoteControl" | "Phi", actionCode: string) {
+    const householdId = (try Ref.get(householdIdRef)) || "tablet"
+    auditLog.append({ householdId, category, resultKind: "AllowAudit", actionCode, by: sharedSentBy("AuditSenior") }) catch () => undefined
+  }
   effect function syncCircleToCalling() {
     const c = try circle.state()
     const activeIds = c.knownIds.filter((id) => id !== "senior" && id !== "graceHelp" && statusOf(c, id) === "ActiveMember")
     const callableIds = activeIds.filter((id) => personOf(c, id).hasCompanion === true)
-    const seeIds = callableIds.filter((id) => {
-      const access = personOf(c, id).access
-      return access === "SeeScreen" || access === "HelpOnScreen"
-    })
-    const helpIds = seeIds.filter((id) => personOf(c, id).access === "HelpOnScreen")
+    const seeIds = callableIds.filter((id) => personOf(c, id).canViewScreen)
+    const helpIds = c.videoCallingEnabled ? seeIds.filter((id) => personOf(c, id).canControlScreen) : []
     const primaryCaregiverId = callableIds.find((id) => roleOf(c, id) === "PrimaryCaregiver") ?? activeIds.find((id) => roleOf(c, id) === "PrimaryCaregiver") ?? ""
     const primaryId = c.carePlan === "ManagedMemorySupport" && helpIds.includes(primaryCaregiverId) ? primaryCaregiverId : ""
     remote.send({
@@ -107,13 +114,37 @@ export function circleHandlers(
   return {
     syncCircleToCalling,
     handlers: {
-      setCircleAccess: (memberId: string, level: Access) => run(effect () => {
-        try circle.setAccess(memberId, level, sharedSentBy("SeniorOwner"))
+      setCircleScreenView: (memberId: string, allowed: boolean) => run(effect () => {
+        try circle.setScreenView(memberId, allowed, sharedSentBy("SeniorOwner"))
         try syncCircleToCalling()
+        try recordAudit("RemoteControl", allowed ? "circle.screen_view.enabled" : "circle.screen_view.disabled")
         if (enclave.configured) {
-          try enclave.postCircle({ action: "setAccess", memberId, level })
+          try enclave.postCircle({ action: "setScreenView", memberId, allowed })
         }
-      }, "Couldn’t update that person’s access"),
+      }, "Couldn’t update who can see your screen"),
+      setCircleScreenControl: (memberId: string, allowed: boolean) => run(effect () => {
+        try circle.setScreenControl(memberId, allowed, sharedSentBy("SeniorOwner"))
+        try syncCircleToCalling()
+        try recordAudit("RemoteControl", allowed ? "circle.screen_control.enabled" : "circle.screen_control.disabled")
+        if (enclave.configured) {
+          try enclave.postCircle({ action: "setScreenControl", memberId, allowed })
+        }
+      }, "Couldn’t update who can control your screen"),
+      inviteCircleMember: (memberId: string, name: string, role: ActorRole) => run(effect () => {
+        try circle.invite(memberId, name, role, sharedSentBy("SeniorOwner"))
+        try recordAudit("Auth", "circle.member.invited")
+        if (enclave.configured) {
+          try enclave.postCircle({ action: "inviteMember", memberId, name, role })
+        }
+      }, "Couldn’t invite that person"),
+      revokeCircleMember: (memberId: string) => run(effect () => {
+        try circle.revoke(memberId, sharedSentBy("SeniorOwner"))
+        try syncCircleToCalling()
+        try recordAudit("Auth", "circle.member.revoked")
+        if (enclave.configured) {
+          try enclave.postCircle({ action: "revokeMember", memberId })
+        }
+      }, "Couldn’t remove that person"),
       setCirclePhoto: (memberId: string, hash: string) => run(effect () => {
         try circle.setPhoto(memberId, hash, sharedSentBy("SeniorOwner"))
         if (enclave.configured) {
@@ -190,8 +221,12 @@ export function memoryAndReminderHandlers(
       id: r.id,
       title: r.title,
       timeIso: r.timeLabel,
-      kind: r.category,
+      recurrence: r.recurrence,
+      days: r.days.map(String),
+      tellFamily: r.tellFamily,
       done: r.outcome === "Done",
+      ...(r.outcome === "Done" || r.outcome === "Skipped" ? { outcome: r.outcome } : {}),
+      snoozes: r.snoozes,
       ...(r.snoozedUntilLabel !== "" ? { snoozedUntilIso: r.snoozedUntilLabel } : {}),
     }
   }
@@ -256,11 +291,9 @@ export function memoryAndReminderHandlers(
         id,
         planId: `plan-${id}`,
         title: cleanTitle,
-        category: input.category,
         timeLabel: input.timeLabel || "9:00 am",
         recurrence: input.recurrence,
         days: input.recurrence === "OnDays" ? (input.days && input.days.length > 0 ? input.days : [1, 3, 5]) : [],
-        medIds: input.category === "Medicine" ? (input.medIds ?? []) : [],
         tellFamily: input.tellFamily,
         outcome: "Upcoming",
         snoozes: 0,
@@ -280,11 +313,9 @@ export function memoryAndReminderHandlers(
           ? {
               ...r,
               title: cleanTitle,
-              category: input.category,
               timeLabel: input.timeLabel || r.timeLabel,
               recurrence: input.recurrence,
               days: input.recurrence === "OnDays" ? (input.days && input.days.length > 0 ? input.days : r.days) : [],
-              medIds: input.category === "Medicine" ? (input.medIds ?? r.medIds) : [],
               tellFamily: input.tellFamily,
             }
           : r
@@ -306,9 +337,8 @@ export function memoryAndReminderHandlers(
       const next = current.map((r) => (r.id === id ? { ...r, outcome: "Skipped" as const } : r))
       try Ref.set(remindersRef, next)
       if ((try Ref.get(dueReminderRef)) === id) try Ref.set(dueReminderRef, null)
-      const skipped = next.find((r) => r.id === id)
-      if (skipped !== undefined) {
-        try syncReminders({ action: "upsert", reminder: toEnclaveReminder(skipped) })
+      if (next.some((r) => r.id === id)) {
+        try syncReminders({ action: "skip", id })
       }
     }, "Couldn’t skip that reminder"),
     snoozeReminderLater: (id: string, untilLabel = "in 15 min") => run(effect () => {
@@ -347,12 +377,41 @@ export function memoryAndReminderHandlers(
 
 export function medicationHandlers(
   circle: CareCircleService.Shape,
+  rides: RidePlanningService.Shape,
+  grocery: GroceryService.Shape,
   medications: MedicationsService.Shape,
+  homeServices: HomeServicesService.Shape,
+  auditLog: AuditLogService.Shape,
   householdIdRef: Ref.Ref<string>,
   enclave: EnclaveSyncClient,
   run: RunCareEffect,
 ) {
   return {
+    updateSpendingLimits: (req: {
+      readonly ridesCents: number
+      readonly deliveryCents: number
+      readonly servicesCents: number
+      readonly askEveryTime: boolean
+    }) => run(effect () => {
+      const currentRides = try rides.state()
+      const currentDeliveries = try grocery.state()
+      const riderPhone = currentRides.riderPhone === "NoRiderPhone" ? "MobilePhone" : currentRides.riderPhone
+      try rides.configureRides(req.ridesCents, req.askEveryTime, currentRides.mobility, riderPhone, conciergeSentBy("PrimaryCaregiver"))
+      try grocery.configureGroceryPolicy({
+        spendCapCents: req.deliveryCents,
+        askEveryTime: req.askEveryTime,
+        policy: currentDeliveries.substitution,
+        by: conciergeSentBy("PrimaryCaregiver"),
+      })
+      try homeServices.setServiceCap(req.servicesCents, req.askEveryTime, conciergeSentBy("PrimaryCaregiver"))
+      const householdId = (try Ref.get(householdIdRef)) || "tablet"
+      auditLog.append({ householdId, category: "Auth", resultKind: "AllowAudit", actionCode: "spending_limits.updated", by: sharedSentBy("AuditSenior") }) catch () => undefined
+      if (enclave.configured) {
+        enclave.postConcierge("rides", { action: "configureRides", fareCapCents: req.ridesCents, askEveryTime: req.askEveryTime, mobility: currentRides.mobility, riderPhone }) catch () => undefined
+        enclave.postConcierge("grocery", { action: "configureGroceryPolicy", spendCapCents: req.deliveryCents, askEveryTime: req.askEveryTime, policy: currentDeliveries.substitution }) catch () => undefined
+        enclave.postConcierge("home-services", { action: "setServiceCap", serviceCapCents: req.servicesCents, askEveryTime: req.askEveryTime }) catch () => undefined
+      }
+    }, "Couldn’t update spending limits"),
     requestMedicationRefill: (medId: string, fulfilment: Fulfilment) => run(effect () => {
       const householdId = try Ref.get(householdIdRef)
       try medications.requestPharmacyRefill(householdId, medId, fulfilment, conciergeSentBy("SeniorOwner"))

@@ -1189,16 +1189,16 @@ pure val nextDeletionValues = deletionRequestValues
 pure val ownerValues = Set("", "ownerA", "ownerB")
 pure val calendarIdValues = Set("", "calendarA", "tablet")
 pure val timezoneValues = Set("", "America/New_York")
-pure val idValues = Set("", "visitA", "periodA", "seriesA", "missing", "pillsA", "pillsB")
+pure val idValues = Set("", "visitA", "periodA", "seriesA", "missing", "reminderA", "reminderB")
 pure val weeklyVisit: C::Calendar = C::save(C::approveSave(
   C::create(C::initial, { ...C::appointmentIdentity, occurrenceId: "seriesA" },
     { ...C::timedDetails, recurrence: C::Weekly, seriesId: "weeklySeries" }, C::CalendarUser),
   1, C::CalendarUser), 1, true, C::CalendarStore)
-pure val eveningPills: C::Calendar = C::save(C::approveSave(
-  C::create(C::initial, { ...C::reminderIdentity, occurrenceId: "pillsB" },
-    { ...C::pillsDetails, title: "Evening pills", startAt: 5, endAt: 5, seriesId: "eveningSeries" }, C::CalendarUser),
+pure val eveningReminder: C::Calendar = C::save(C::approveSave(
+  C::create(C::initial, { ...C::reminderIdentity, occurrenceId: "reminderB" },
+    { ...C::dailyReminderDetails, title: "Evening stretch", startAt: 5, endAt: 5, seriesId: "eveningSeries" }, C::CalendarUser),
   1, C::CalendarUser), 1, true, C::CalendarStore)
-pure val incomingValues = C::incomingValues.union(Set(weeklyVisit, eveningPills))
+pure val incomingValues = C::incomingValues.union(Set(weeklyVisit, eveningReminder))
 pure val reportValues = Set(
   { window: { ...emptyWindow, anchorDay: 7, selectedDay: 7, fromTime: 0, untilTime: 10 }, kind: Later, verified: true },
   { window: { ...emptyWindow, anchorDay: -7, selectedDay: -7, fromTime: -10, untilTime: 0 }, kind: Earlier, verified: true },

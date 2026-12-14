@@ -1,6 +1,8 @@
 package technology.graceful.grace;
 
+import android.Manifest;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.content.res.Configuration;
 import android.graphics.Color;
 import android.media.AudioManager;
@@ -17,7 +19,10 @@ import android.os.Looper;
 import android.view.Display;
 import android.view.KeyEvent;
 import android.view.WindowManager;
+import android.webkit.PermissionRequest;
 import androidx.activity.OnBackPressedCallback;
+import androidx.annotation.NonNull;
+import androidx.core.app.ActivityCompat;
 import androidx.core.content.ContextCompat;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
@@ -25,6 +30,11 @@ import androidx.core.view.WindowCompat;
 import androidx.core.view.WindowInsetsCompat;
 import androidx.core.view.WindowInsetsControllerCompat;
 import androidx.annotation.RequiresApi;
+import com.getcapacitor.Bridge;
+import com.getcapacitor.BridgeWebChromeClient;
+import java.util.ArrayList;
+import java.util.List;
+import java.util.Objects;
 import java.util.concurrent.ConcurrentHashMap;
 import ai.eliza.plugins.agent.embedded.EmbeddedAgentPlugin;
 import ai.eliza.plugins.browsersurface.ElizaBridgeActivity;
@@ -36,6 +46,7 @@ public class MainActivity extends ElizaBridgeActivity {
  private static final String HARDWARE_BACK = "window.dispatchEvent(new Event('hardware-back',{cancelable:true}))";
  private static final String LAUNCHER_HOME = "window.dispatchEvent(new Event('launcher-home'))";
  private static final long KILL_CHORD_HOLD_MS = 1000L;
+ private static final int MEDIA_PERMISSION_REQUEST_CODE = 4201;
 
  private enum VolumeGesture { NONE, TAP, HOLD, CHORD, KILLED }
 
@@ -43,6 +54,7 @@ public class MainActivity extends ElizaBridgeActivity {
  private final Handler mainHandler = new Handler(Looper.getMainLooper());
  private volatile WifiNetworkChange wifiNetwork;
  private boolean hostTransparent;
+ private PermissionRequest pendingMediaRequest;
  private boolean volumeUpPressed;
  private boolean volumeDownPressed;
  private VolumeGesture volumeGesture = VolumeGesture.NONE;
@@ -160,7 +172,24 @@ public class MainActivity extends ElizaBridgeActivity {
   GraceUpdaterPlugin.configureAndSchedule(this);
   preferSixtyHertz();
   findViewById(android.R.id.content).setBackgroundResource(R.color.paper);
-  getBridge().getWebView().setBackgroundColor(ContextCompat.getColor(this, R.color.paper));
+  var bridge = getBridge();
+  var webView = bridge.getWebView();
+  webView.setBackgroundColor(ContextCompat.getColor(this, R.color.paper));
+  webView.getSettings().setMediaPlaybackRequiresUserGesture(false);
+  webView.setWebChromeClient(new BridgeWebChromeClient(bridge) {
+   @Override public void onPermissionRequest(PermissionRequest request) {
+    if (!isTrustedAppOrigin(bridge, request.getOrigin())) {
+     super.onPermissionRequest(request);
+     return;
+    }
+    List<String> captureResources = filterMediaCaptureResources(request.getResources());
+    if (captureResources.isEmpty()) {
+     super.onPermissionRequest(request);
+     return;
+    }
+    runOnUiThread(() -> handleMediaPermissionRequest(request, captureResources));
+   }
+  });
   ViewCompat.setOnApplyWindowInsetsListener(getWindow().getDecorView(), (view, insets) -> {
    int edges = WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout();
    Insets bars = insets.getInsets(edges);
@@ -178,6 +207,65 @@ public class MainActivity extends ElizaBridgeActivity {
   });
   acceptAccountCallback(accountCallback);
   acceptAttachmentImport(attachmentTicket);
+ }
+
+ private static boolean isTrustedAppOrigin(Bridge bridge, Uri origin) {
+  if (bridge == null || origin == null) return false;
+  String serverUrl = bridge.getServerUrl();
+  if (serverUrl == null || serverUrl.isEmpty()) return false;
+  Uri trusted = Uri.parse(serverUrl);
+  return Objects.equals(trusted.getScheme(), origin.getScheme())
+    && Objects.equals(trusted.getHost(), origin.getHost())
+    && trusted.getPort() == origin.getPort();
+ }
+
+ private static List<String> filterMediaCaptureResources(String[] resources) {
+  List<String> filtered = new ArrayList<>();
+  if (resources == null) return filtered;
+  for (String resource : resources) {
+   if (PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(resource)
+     || PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(resource)) {
+    filtered.add(resource);
+   }
+  }
+  return filtered;
+ }
+
+ private void handleMediaPermissionRequest(PermissionRequest request, List<String> captureResources) {
+  List<String> missingAndroidPermissions = new ArrayList<>();
+  for (String resource : captureResources) {
+   String androidPermission = PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(resource)
+     ? Manifest.permission.CAMERA
+     : Manifest.permission.RECORD_AUDIO;
+   if (ContextCompat.checkSelfPermission(this, androidPermission) != PackageManager.PERMISSION_GRANTED) {
+    missingAndroidPermissions.add(androidPermission);
+   }
+  }
+  if (missingAndroidPermissions.isEmpty()) {
+   request.grant(captureResources.toArray(new String[0]));
+   return;
+  }
+  if (pendingMediaRequest != null) pendingMediaRequest.deny();
+  pendingMediaRequest = request;
+  ActivityCompat.requestPermissions(this, missingAndroidPermissions.toArray(new String[0]), MEDIA_PERMISSION_REQUEST_CODE);
+ }
+
+ @Override public void onRequestPermissionsResult(int requestCode, @NonNull String[] permissions, @NonNull int[] grantResults) {
+  super.onRequestPermissionsResult(requestCode, permissions, grantResults);
+  if (requestCode != MEDIA_PERMISSION_REQUEST_CODE || pendingMediaRequest == null) return;
+  PermissionRequest request = pendingMediaRequest;
+  pendingMediaRequest = null;
+  List<String> granted = new ArrayList<>();
+  for (String resource : filterMediaCaptureResources(request.getResources())) {
+   String androidPermission = PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(resource)
+     ? Manifest.permission.CAMERA
+     : Manifest.permission.RECORD_AUDIO;
+   if (ContextCompat.checkSelfPermission(this, androidPermission) == PackageManager.PERMISSION_GRANTED) {
+    granted.add(resource);
+   }
+  }
+  if (granted.isEmpty()) request.deny();
+  else request.grant(granted.toArray(new String[0]));
  }
 
  @Override public void onStart() {

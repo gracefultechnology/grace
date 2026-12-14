@@ -34,7 +34,7 @@ References: PRD MVP01–06, ANDROID01–10, ENG02–03; prototype `homeCards`,
 
 > As Margaret, I can open Calendar, Email or the Internet from the first page
 > of Home. With the next arrow, a swipe left or a page dot I reach Video
-> calling and Reminders (which holds my medicines and refills); then Photos
+> calling (when `videoCallingEnabled` is on) and Reminders (which holds my medicines and refills); then Photos
 > followed by quarter-tile web app shortcuts (YouTube, Spotify, Instacart,
 > Uber, TaskRabbit, Facebook, Instagram, Wikipedia and any websites I added from
 > the browser), then Documents, and Passwords last.
@@ -66,6 +66,7 @@ type Shell = {
   surface: Surface,
   returnSurface: Surface,
   connectivity: Connectivity,
+  videoCallingEnabled: bool,
   reasoningAvailable: bool,
   microphoneAllowed: bool,
   observationAllowed: bool,
@@ -75,7 +76,7 @@ type Shell = {
 
 pure val initial: Shell = {
   readiness: Starting, surface: Home, returnSurface: Home,
-  connectivity: Offline, reasoningAvailable: false,
+  connectivity: Offline, videoCallingEnabled: false, reasoningAvailable: false,
   microphoneAllowed: false, observationAllowed: false, homePage: MainCards,
   railPopover: NoPopover, settingsPage: TextSizeSettings, contextVersion: 0
 }
@@ -97,7 +98,7 @@ pure def sometimesStartupCanFail(s: Shell): bool = s.readiness == StartupFailed
 ### Home packs core cards and quarter-tile shortcut clusters cleanly across dynamic pages
 
 Page 1 is always Calendar beside Email over Internet; Page 2 is always Video
-calling beside Reminders. From Page 3 onward, Home reflows Photos, each 2×2
+calling (hidden while `videoCallingEnabled` is `false`, the default) beside Reminders. From Page 3 onward, Home reflows Photos, each 2×2
 (or 1×2 stacked vertically for two tiles) quarter-tile cluster from
 [Home shortcuts](./shortcuts.md), Documents, and Passwords, two
 columns to a page with zero blank gaps. Every core card opens its own app and
@@ -169,19 +170,35 @@ their destination in the browser. Paging
 is the person's swipe, arrow or dot, or Grace showing the page that holds the
 app she was asked about; Home never pages itself, and paging keeps the person
 on Home. Opening a card changes the navigation context and preserves
-permissions. Offline, Video calling does not open: its tap gives the notice
-"Video calls need the internet."
+permissions. When `videoCallingEnabled` is `false` (default), both video
+calling and remote screen control are hidden and disabled on the tablet:
+`VideoCallingCard` is hidden and `VideoCalling` cannot be opened. When
+`videoCallingEnabled` is `true` and offline, Video calling does not open: its
+tap gives the notice "Video calls need the internet."
 
 ```quint
 pure def isTaskSurface(destination: Surface): bool = destination != DeviceSettings
+pure def cardVisible(s: Shell, card: HomeCard): bool = card != VideoCallingCard or s.videoCallingEnabled
+pure def canSetVideoCallingEnabled(s: Shell, on: bool): bool = on != s.videoCallingEnabled
+pure def setVideoCallingEnabled(s: Shell, on: bool): Shell = {
+  ...s,
+  videoCallingEnabled: on,
+  surface: if (not(on) and s.surface == VideoCalling) Home else s.surface,
+  returnSurface: if (not(on) and s.returnSurface == VideoCalling) Home else s.returnSurface,
+  contextVersion: s.contextVersion + 1
+}
 pure def canOpenSurface(s: Shell, destination: Surface): bool =
   s.readiness == Ready and isTaskSurface(destination) and
-  (destination == VideoCalling implies s.connectivity == Online)
+  (destination == VideoCalling implies (s.videoCallingEnabled and s.connectivity == Online))
 pure def openSurface(s: Shell, destination: Surface): Shell = {
   ...s, surface: destination, returnSurface: destination,
   homePage: if (destination == Home) MainCards else s.homePage, railPopover: NoPopover,
   contextVersion: s.contextVersion + 1
 }
+pure def alwaysVideoCallingSurfaceRequiresFlag(s: Shell): bool =
+  (s.surface == VideoCalling or s.returnSurface == VideoCalling) implies s.videoCallingEnabled
+pure def lawVideoCallingDisabledHidesCallingAndControl(s: Shell): bool =
+  not(s.videoCallingEnabled) implies (not(cardVisible(s, VideoCallingCard)) and not(canOpenSurface(s, VideoCalling)))
 pure def lawVideoCallingOpensOnlyOnline(s: Shell): bool =
   (s.readiness == Ready and s.connectivity != Online) implies
     (not(canOpenSurface(s, VideoCalling)) and canOpenSurface(s, Reminders) and canOpenSurface(s, Photos))
@@ -191,6 +208,12 @@ pure def sometimesBrowserIsReachable(s: Shell): bool = s.surface == Browser
 pure def sometimesRemindersIsReachable(s: Shell): bool = s.surface == Reminders
 pure def sometimesVideoCallingIsReachable(s: Shell): bool = s.surface == VideoCalling
 pure def sometimesPasswordsIsReachable(s: Shell): bool = s.surface == Passwords
+pure val eval_witness_sometimesVideoCallingIsReachable = (
+  ("finishStartup", true),
+  ("setConnectivity", Online),
+  ("setVideoCallingEnabled", true),
+  ("openSurface", VideoCalling)
+)
 pure def canChooseHomePage(s: Shell, page: HomePage): bool = s.readiness == Ready and s.surface == Home
 pure def chooseHomePage(s: Shell, page: HomePage): Shell = {
   ...s, homePage: page, contextVersion: s.contextVersion + 1
@@ -216,9 +239,22 @@ no email or an account needs her to sign in again
 Settings button and on Settings' Email & calendar row: the need's home,
 which stays after its notice leaves, until she adds an email or signs in.
 
+People who help exposes Care Circle invite/revoke, Care Plan visibility, Spending limits, and the Activity / Audit log symmetrically with the Companion (with the independent `canViewScreen` and `canControlScreen` switches, hiding `canControlScreen` while `videoCallingEnabled` is `false`); What Grace remembers exposes Saved details and Clear browsing data.
+
 ```quint
 pure val settingsRows: List[SettingsPage] = List(TextSizeSettings, BrightnessSettings, VoiceSettings, NetworkSettings,
   AccountSettings, EmailCalendarSettings, ShortcutsSettings, PeopleWhoHelpSettings, RememberedSettings, AboutSettings)
+type TabletParityFeature = ManageCareCircle | ManageCarePlan | ManageSpendingLimits | ViewActivityAuditLog | ManageSavedDetails | ClearBrowsingData
+pure def tabletParitySettingsPage(feature: TabletParityFeature): SettingsPage = match feature {
+  | ManageCareCircle => PeopleWhoHelpSettings
+  | ManageCarePlan => PeopleWhoHelpSettings
+  | ManageSpendingLimits => PeopleWhoHelpSettings
+  | ViewActivityAuditLog => PeopleWhoHelpSettings
+  | ManageSavedDetails => RememberedSettings
+  | ClearBrowsingData => RememberedSettings
+}
+pure def lawTabletExposesAllCompanionParityFeatures(feature: TabletParityFeature): bool =
+  settingsRows.includes(tabletParitySettingsPage(feature))
 pure def lawSettingsEndWithPeopleRememberedAndAbout(page: SettingsPage): bool =
   settingsRows.nthOr(settingsRows.length() - 3, AboutSettings) == PeopleWhoHelpSettings and
     settingsRows.nthOr(settingsRows.length() - 2, AboutSettings) == RememberedSettings and
@@ -528,7 +564,7 @@ rather than repeating the shell's rules.
 
 ```quint
 pure def validShell(s: Shell): bool =
-  alwaysContextVersionIsNonnegative(s) and alwaysReturnDestinationIsAnApplication(s) and alwaysNetworkHelpIsForWifiWithoutInternet(s) and alwaysAskNoteOnlyWhileOffline(s)
+  alwaysContextVersionIsNonnegative(s) and alwaysReturnDestinationIsAnApplication(s) and alwaysNetworkHelpIsForWifiWithoutInternet(s) and alwaysAskNoteOnlyWhileOffline(s) and alwaysVideoCallingSurfaceRequiresFlag(s)
 ```
 
 ## Story: Keep the tablet to Grace

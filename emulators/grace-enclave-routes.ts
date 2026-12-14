@@ -3,6 +3,8 @@ import { asRecord, asString, type ParsedRequest } from "vibestack/emulate";
 import {
   CALL_SERVER_ONLY_EVENTS,
   CALLING_EVENT_TYPES,
+  DEFAULT_LIVEKIT_API_KEY,
+  DEFAULT_LIVEKIT_API_SECRET,
   GENESIS_AUDIT_HASH_HEX,
   MIN_WORM_RETENTION_DAYS,
   RECOVERY_DELAY_HOURS,
@@ -19,6 +21,7 @@ import {
   decodeConciergeHomeServicesBody,
   decodeConciergeHumanDeskBody,
   decodeConciergeMedicationsBody,
+  decodeConciergeOperationsBody,
   decodeConciergeRidesBody,
   decodeConciergeTaskBody,
   decodeConciergeVoiceBody,
@@ -38,11 +41,14 @@ import {
   hashChainEntry,
   isKnownCloudEndpoint,
   isZoneOneBaaEndpoint,
+  liveKitRoomNameForHousehold,
+  liveKitTransportFor,
   mintLiveKitToken,
   projectForZoneTwo,
   sha256Hex,
   signAwsSigV4Headers,
   verifyAuditChain,
+  verifyLiveKitWebhookAuth,
   type ActorRole,
   type AuditActor,
   type AuditCategory,
@@ -110,9 +116,11 @@ export interface EnclaveCircleMember {
   readonly name: string;
   readonly role: ActorRole;
   status: "InvitedMember" | "ActiveMember" | "RevokedMember";
-  access: "CallOnly" | "SeeScreen" | "HelpOnScreen";
   callsHer: string;
   photoHash: string;
+  hasCompanion: boolean;
+  canViewScreen: boolean;
+  canControlScreen: boolean;
   isVaultExecutor: boolean;
 }
 
@@ -130,6 +138,8 @@ export interface EnclaveHouseholdState {
   circleRevision: number;
   circleMembers: Record<string, EnclaveCircleMember>;
   circleExtras: Record<string, unknown>;
+  householdParity: Record<string, unknown>;
+  videoCallingEnabled: boolean;
   calling: Record<string, unknown>;
   vaultEnvelopes: Record<string, Record<string, unknown>>;
   vaultRecovery: {
@@ -200,6 +210,7 @@ export interface GraceEnclaveEmulatorOptions {
   readonly livekitOrigin?: string;
   readonly livekitApiKey?: string;
   readonly livekitApiSecret?: string;
+  readonly videoCallingEnabled?: boolean;
   readonly apnsOrigin?: string;
   readonly fcmOrigin?: string;
   readonly allowedStaticTokens?: Readonly<Record<string, StaticTokenEntry>>;
@@ -247,6 +258,12 @@ export function resolveAuditActor(role: EnclaveCallerRole): AuditActor | undefin
 
 export function isHouseholdAdmin(role: EnclaveCallerRole): boolean {
   return role === "SeniorOwner" || role === "PrimaryCaregiver" || role === "SystemService";
+}
+
+export function serverVideoCallingEnabled(options: GraceEnclaveEmulatorOptions): boolean {
+  if (options.videoCallingEnabled !== undefined) return options.videoCallingEnabled;
+  const raw = process.env.GRACE_ENABLE_VIDEO_CALLING?.trim().toLowerCase();
+  return raw === "true" || raw === "1";
 }
 
 export function appendAudit(
@@ -423,6 +440,7 @@ export function handleHealthRoute(ctx: RouteContext): boolean {
       legacyUnattestedSmsRemoved: true,
     },
     wormRetentionMinDays: MIN_WORM_RETENTION_DAYS,
+    features: { videoCallingEnabled: serverVideoCallingEnabled(ctx.options) },
   });
   return true;
 }
@@ -699,46 +717,69 @@ export async function handleCoreAndPrivacyRoutes(ctx: RouteContext): Promise<boo
   return false;
 }
 
+function personFor(m: EnclaveCircleMember) {
+  return {
+    name: m.name,
+    photo: m.photoHash.length > 0 ? { tag: "PhotoRef" as const, hash: m.photoHash } : { tag: "NoPhoto" as const },
+    hasCompanion: m.hasCompanion,
+    canViewScreen: m.canViewScreen,
+    canControlScreen: m.canControlScreen,
+    callsHer: m.callsHer,
+  };
+}
+
 function circleSnapshot(hh: EnclaveHouseholdState) {
   const knownIds = Object.keys(hh.circleMembers);
   const roles: Record<string, ActorRole> = {};
   const statuses: Record<string, string> = {};
+  const people: Record<string, ReturnType<typeof personFor>> = {};
   const members = knownIds.map((memberId) => {
     const m = hh.circleMembers[memberId];
     roles[memberId] = m.role;
     statuses[memberId] = m.status;
-    return {
-      memberId,
-      role: m.role,
-      status: m.status,
-      person: {
-        id: m.memberId,
-        name: m.name,
-        access: m.access,
-        callsHer: m.callsHer,
-        photoHash: m.photoHash,
-      },
-    };
+    const person = personFor(m);
+    people[memberId] = person;
+    return { memberId, role: m.role, status: m.status, person };
   });
   return {
     householdId: hh.householdId,
     carePlan: hh.carePlan,
     vaultMode: hh.vaultMode,
+    videoCallingEnabled: hh.videoCallingEnabled,
     members,
+    householdParity: hh.householdParity,
     state: {
       carePlan: hh.carePlan,
       vaultMode: hh.vaultMode,
+      videoCallingEnabled: hh.videoCallingEnabled,
       revision: hh.circleRevision,
       knownIds,
       roles,
       statuses,
+      people,
       ...hh.circleExtras,
     },
   };
 }
 
-function applyCircleMutation(ctx: RouteContext, body: ReturnType<typeof decodeCareCircleBody> extends Option.Option<infer T> ? T : never): { readonly ok: boolean; readonly issuedInvite?: { readonly memberId: string; readonly inviteToken: string } } {
-  const { hh, session, state } = ctx;
+type CircleMutationResult =
+  | { readonly ok: true; readonly issuedInvite?: { readonly memberId: string; readonly inviteToken: string } }
+  | { readonly ok: false; readonly error?: "feature_disabled" };
+
+function maySetScreenAccess(hh: EnclaveHouseholdState, role: EnclaveCallerRole): boolean {
+  return role === "SeniorOwner" || (role === "PrimaryCaregiver" && hh.carePlan === "ManagedMemorySupport");
+}
+
+function screenAccessTarget(hh: EnclaveHouseholdState, memberId: string): EnclaveCircleMember | undefined {
+  const m = hh.circleMembers[memberId];
+  if (!m || memberId === "senior" || m.role === "SeniorOwner" || m.role === "ConciergeAgent" || m.status === "RevokedMember") {
+    return undefined;
+  }
+  return m;
+}
+
+function applyCircleMutation(ctx: RouteContext, body: ReturnType<typeof decodeCareCircleBody> extends Option.Option<infer T> ? T : never): CircleMutationResult {
+  const { hh, session, state, options } = ctx;
   const role = session.actorRole;
   const seniorOnly = new Set([
     "declineManagedPlan",
@@ -753,22 +794,40 @@ function applyCircleMutation(ctx: RouteContext, body: ReturnType<typeof decodeCa
   const primaryOnly = new Set(["requestManagedPlan", "offerSeniorPhoto", "confirmSusanAlert"]);
   if (seniorOnly.has(body.action) && role !== "SeniorOwner" && role !== "SystemService") return { ok: false };
   if (primaryOnly.has(body.action) && role !== "PrimaryCaregiver" && role !== "SystemService") return { ok: false };
-  if ((body.action === "revoke" || body.action === "closeHomeHazard" || body.action === "closeHelpAlert") && !isHouseholdAdmin(role)) return { ok: false };
-  if (body.action === "proposeAction" && role !== "PrimaryCaregiver" && role !== "CaregiverEditor" && role !== "SystemService") return { ok: false };
-  if (body.action === "invite" && body.isVaultExecutor === true && body.role === "ConciergeAgent") return { ok: false };
+  if ((body.action === "revoke" || body.action === "revokeMember" || body.action === "closeHomeHazard" || body.action === "closeHelpAlert") && !isHouseholdAdmin(role)) return { ok: false };
+  if ((body.action === "proposeAction" || body.action === "editHouseholdParity") && role !== "SeniorOwner" && role !== "PrimaryCaregiver" && role !== "CaregiverEditor" && role !== "SystemService") return { ok: false };
+  if (body.action === "proposeAction" && role === "SeniorOwner") return { ok: false };
+  if ((body.action === "invite" || body.action === "inviteMember") && body.isVaultExecutor === true && body.role === "ConciergeAgent") return { ok: false };
+  if (body.action === "setScreenView" || body.action === "setScreenControl") {
+    if (!maySetScreenAccess(hh, role)) return { ok: false };
+    const target = screenAccessTarget(hh, body.memberId);
+    if (!target) return { ok: false };
+    if (body.action === "setScreenView" && target.canViewScreen === body.allowed) return { ok: false };
+    if (body.action === "setScreenControl" && (target.canControlScreen === body.allowed || (body.allowed && !hh.videoCallingEnabled))) {
+      return { ok: false };
+    }
+  }
+  if (body.action === "setVideoCallingEnabled") {
+    if (role !== "SeniorOwner" && role !== "PrimaryCaregiver") return { ok: false };
+    if (body.on && !serverVideoCallingEnabled(options)) return { ok: false, error: "feature_disabled" };
+    if (body.on === hh.videoCallingEnabled) return { ok: false };
+  }
 
   hh.circleRevision += 1;
   switch (body.action) {
-    case "invite": {
+    case "invite":
+    case "inviteMember": {
       const inviteToken = `inv_${sha256Hex(`${hh.householdId}:${body.memberId}:${String(hh.circleRevision)}`).slice(0, 24)}`;
       hh.circleMembers[body.memberId] = {
         memberId: body.memberId,
         name: body.name,
         role: body.role,
         status: "InvitedMember",
-        access: "CallOnly",
         callsHer: "Margaret",
         photoHash: "",
+        hasCompanion: false,
+        canViewScreen: false,
+        canControlScreen: false,
         isVaultExecutor: body.isVaultExecutor === true,
       };
       state.invites[inviteToken] = {
@@ -791,12 +850,16 @@ function applyCircleMutation(ctx: RouteContext, body: ReturnType<typeof decodeCa
       if (inv) inv.used = true;
       return { ok: true };
     }
-    case "revoke": {
+    case "revoke":
+    case "revokeMember": {
       const member = hh.circleMembers[body.memberId];
       if (member) member.status = "RevokedMember";
       hh.vaultEpoch += 1;
       return { ok: true };
     }
+    case "editHouseholdParity":
+      hh.householdParity = { ...hh.householdParity, [body.section]: body.data };
+      return { ok: true };
     case "changeCarePlan":
       hh.carePlan = body.targetPlan;
       return { ok: true };
@@ -809,11 +872,22 @@ function applyCircleMutation(ctx: RouteContext, body: ReturnType<typeof decodeCa
     case "setVaultMode":
       hh.vaultMode = body.targetVaultMode;
       return { ok: true };
-    case "setAccess": {
+    case "setScreenView": {
       const m = hh.circleMembers[body.memberId];
-      if (m) m.access = body.level;
+      if (m) m.canViewScreen = body.allowed;
+      hh.circleExtras.lastAccessChange = { memberId: body.memberId, permission: "ScreenViewPermission", allowed: body.allowed, changedBy: role, atRevision: hh.circleRevision };
       return { ok: true };
     }
+    case "setScreenControl": {
+      const m = hh.circleMembers[body.memberId];
+      if (m) m.canControlScreen = body.allowed;
+      hh.circleExtras.lastAccessChange = { memberId: body.memberId, permission: "ScreenControlPermission", allowed: body.allowed, changedBy: role, atRevision: hh.circleRevision };
+      return { ok: true };
+    }
+    case "setVideoCallingEnabled":
+      hh.videoCallingEnabled = body.on;
+      hh.calling.videoCallingEnabled = body.on;
+      return { ok: true };
     case "setPhoto": {
       const m = hh.circleMembers[body.memberId];
       if (m) m.photoHash = body.hash;
@@ -865,41 +939,81 @@ function applyCircleMutation(ctx: RouteContext, body: ReturnType<typeof decodeCa
     case "closeHelpAlert":
       hh.circleExtras.helpAlert = null;
       return { ok: true };
-    case "pairCompanion":
+    case "pairCompanion": {
+      const m = hh.circleMembers[body.memberId];
+      if (m) m.hasCompanion = true;
+      return { ok: true };
+    }
     case "proposeAction":
     case "seniorVeto":
       return { ok: true };
   }
 }
 
+function callingParticipantFor(session: EnclaveSessionInfo): string {
+  if (session.actorRole === "SeniorOwner") return "senior";
+  if (session.actorRole === "ConciergeAgent") return "graceHelp";
+  return session.memberId;
+}
+
+function callingList(calling: Record<string, unknown>, key: string): string[] {
+  const raw = calling[key];
+  return Array.isArray(raw) ? raw.filter((v): v is string => typeof v === "string") : [];
+}
+
+function settleCallingPhase(calling: Record<string, unknown>): void {
+  const joined = callingList(calling, "joined");
+  const phase = asString(calling.phase);
+  if ((phase === "Ringing" || phase === "Live") && joined.includes("senior") && joined.some((p) => p !== "senior")) {
+    calling.phase = "Live";
+  }
+}
+
+function endCall(calling: Record<string, unknown>, endReason: string): void {
+  calling.phase = "Ended";
+  calling.endReason = endReason;
+  calling.people = [];
+  calling.joined = [];
+  calling.sharePhase = "NotSharing";
+}
+
 async function buildLiveKitMetadata(hh: EnclaveHouseholdState, session: EnclaveSessionInfo, options: GraceEnclaveEmulatorOptions) {
   const phase = asString(hh.calling.phase);
   if (phase !== "Ringing" && phase !== "Live") return undefined;
-  const callId = typeof hh.calling.callId === "number" ? hh.calling.callId : 1;
-  const roomName = `grace-${hh.householdId}-call-${String(callId)}`;
+  const identity = callingParticipantFor(session);
+  if (!callingList(hh.calling, "people").includes(identity)) return undefined;
+  const roomName = liveKitRoomNameForHousehold(hh.householdId);
   const url = options.livekitOrigin ?? "wss://livekit.enclave.invalid";
   const token = await mintLiveKitToken({
     roomName,
-    identity: session.memberId,
+    identity,
     apiKey: options.livekitApiKey,
     apiSecret: options.livekitApiSecret,
   });
-  return { url, roomName, token };
+  return { url, roomName, token, identity, transport: liveKitTransportFor(url) };
 }
 
 async function ensureLiveKitMetadata(hh: EnclaveHouseholdState, session: EnclaveSessionInfo, options: GraceEnclaveEmulatorOptions) {
   const livekit = await buildLiveKitMetadata(hh, session, options);
   if (livekit && options.livekitOrigin) {
+    const serviceToken = await mintLiveKitToken({
+      roomName: livekit.roomName,
+      identity: "grace-enclave",
+      apiKey: options.livekitApiKey,
+      apiSecret: options.livekitApiSecret,
+      video: { roomCreate: true, roomList: true, room: livekit.roomName },
+    });
     await fetch(new URL("/twirp/livekit.RoomService/CreateRoom", options.livekitOrigin), {
       method: "POST",
-      headers: { "content-type": "application/json" },
-      body: JSON.stringify({ name: livekit.roomName }),
+      headers: { "content-type": "application/json", authorization: `Bearer ${serviceToken}` },
+      body: JSON.stringify({ name: livekit.roomName, empty_timeout: 300, max_participants: 4 }),
     }).catch(() => undefined);
   }
   return livekit;
 }
 
 function callingGlanceFor(calling: Record<string, unknown>) {
+  if (calling.videoCallingEnabled !== true) return { tag: "CallingDisabled" };
   const phase = asString(calling.phase) ?? "NoCall";
   const withWhom = asString(calling.withWhom) ?? "";
   if (phase === "Live") return { tag: "OnCallWith", onCallWho: withWhom };
@@ -949,19 +1063,21 @@ export async function handleCareCallingRoutes(ctx: RouteContext): Promise<boolea
       const result = applyCircleMutation(ctx, body);
       if (!result.ok) {
         return auditedDeny(ctx, "Auth", `circle.${body.action}.rejected`, 403, {
-          error: "care_circle_rejected",
+          error: result.error ?? "care_circle_rejected",
           action: body.action,
         });
       }
       const { record } = appendAudit(hh, "Auth", "AllowAudit", resolveAuditActor(session.actorRole) ?? "AuditEnclaveService", `circle.${body.action}`);
       const snap = circleSnapshot(hh);
-      reply(body.action === "invite" ? 201 : 200, {
+      reply(body.action === "invite" || body.action === "inviteMember" ? 201 : 200, {
         householdId,
         action: body.action,
         ...(result.issuedInvite ?? {}),
         carePlan: snap.carePlan,
         vaultMode: snap.vaultMode,
+        videoCallingEnabled: snap.videoCallingEnabled,
         members: snap.members,
+        householdParity: snap.householdParity,
         state: snap.state,
         auditSeq: record.seq,
       });
@@ -970,6 +1086,9 @@ export async function handleCareCallingRoutes(ctx: RouteContext): Promise<boolea
   }
 
   if (req.pathname === "/api/product/enclave/calling") {
+    if (!serverVideoCallingEnabled(options)) {
+      return auditedDeny(ctx, "RemoteControl", "calling.feature_disabled", 403, { error: "feature_disabled" });
+    }
     if (req.method === "GET") {
       const livekit = await buildLiveKitMetadata(hh, session, options);
       reply(200, {
@@ -998,22 +1117,19 @@ export async function handleCareCallingRoutes(ctx: RouteContext): Promise<boolea
       if ("action" in body) {
         if (body.action === "joinCall") {
           const phase = asString(hh.calling.phase);
-          if (phase !== "Ringing" && phase !== "Live") {
+          const who = callingParticipantFor(session);
+          const people = callingList(hh.calling, "people");
+          if ((phase !== "Ringing" && phase !== "Live") || !people.includes(who)) {
             return auditedDeny(ctx, "RemoteControl", "calling.joinCall.rejected", 403, { error: "calling_rejected" });
           }
-          const who = session.actorRole === "SeniorOwner"
-            ? "senior"
-            : session.actorRole === "ConciergeAgent"
-              ? "graceHelp"
-              : session.memberId;
-          const joined = Array.isArray(hh.calling.joined) ? [...(hh.calling.joined as string[])] : [];
-          if (who !== "senior" && (hh.calling.seniorAnswered === true || hh.calling.caller === "senior") && !joined.includes("senior")) {
+          const joined = callingList(hh.calling, "joined");
+          if (who === "senior" && phase === "Ringing" && hh.calling.caller !== "senior") hh.calling.seniorAnswered = true;
+          if (who !== "senior" && hh.calling.seniorAnswered === true && people.includes("senior") && !joined.includes("senior")) {
             joined.push("senior");
           }
-          if (!joined.includes(who)) joined.push(who);
+          if (!joined.includes(who) && (who !== "senior" || hh.calling.seniorAnswered === true)) joined.push(who);
           hh.calling.joined = joined;
-          if (who === "senior") hh.calling.seniorAnswered = true;
-          hh.calling.phase = "Live";
+          settleCallingPhase(hh.calling);
           const livekit = await ensureLiveKitMetadata(hh, session, options);
           return replyCallingState(resolveAuditActor(session.actorRole) ?? "AuditEnclaveService", "calling.joinCall", livekit);
         }
@@ -1024,14 +1140,28 @@ export async function handleCareCallingRoutes(ctx: RouteContext): Promise<boolea
             actorRole: session.actorRole,
           });
         }
-        if (body.action === "sfuJoined") {
-          const joined = Array.isArray(hh.calling.joined) ? [...(hh.calling.joined as string[])] : [];
+        if (body.action === "syncCircle") {
+          const members = Object.values(hh.circleMembers);
+          const callable = members.filter(
+            (m) => hh.videoCallingEnabled && m.memberId !== "senior" && m.status === "ActiveMember" && m.hasCompanion && m.role !== "ConciergeAgent",
+          );
+          const seeIds = callable.filter((m) => m.canViewScreen).map((m) => m.memberId);
+          const helpIds = callable.filter((m) => m.canControlScreen).map((m) => m.memberId);
+          const primaryCaregiverId = members.find((m) => m.role === "PrimaryCaregiver" && m.status === "ActiveMember")?.memberId ?? "";
+          hh.calling.callable = callable.map((m) => m.memberId);
+          hh.calling.seeScreen = seeIds;
+          hh.calling.helpOnScreen = helpIds;
+          hh.calling.primaryCaregiverId = primaryCaregiverId;
+          hh.calling.primaryId = helpIds.includes(primaryCaregiverId) ? primaryCaregiverId : "";
+          hh.calling.videoCallingEnabled = hh.videoCallingEnabled;
+        } else if (body.action === "sfuJoined") {
+          const joined = callingList(hh.calling, "joined");
           if (!joined.includes(body.who)) joined.push(body.who);
           hh.calling.joined = joined;
-          hh.calling.phase = "Live";
+          settleCallingPhase(hh.calling);
         } else if (body.action === "tickRing") {
           hh.calling.ringSec = body.elapsedSec;
-        } else if (body.action === "confirmMissedPush") {
+        } else {
           hh.calling.missedNotified = true;
         }
         return replyCallingState("AuditEnclaveService", `calling.${body.action}`, await buildLiveKitMetadata(hh, session, options));
@@ -1049,19 +1179,29 @@ export async function handleCareCallingRoutes(ctx: RouteContext): Promise<boolea
           actorRole: session.actorRole,
         });
       }
-      if (eventType === "placeCall" || eventType === "ringFromPhone") {
+      if (eventType === "syncVideoCallingEnabled") {
+        hh.calling.videoCallingEnabled = rawEvent?.on === true;
+      } else if (eventType === "placeCall" || eventType === "ringFromPhone") {
+        if (!hh.videoCallingEnabled) {
+          return auditedDeny(ctx, "RemoteControl", `calling.${eventType}.video_calling_disabled`, 403, { error: "calling_rejected" });
+        }
+        const other = eventType === "placeCall"
+          ? (asString(rawEvent?.callee) ?? asString(rawEvent?.who) ?? "susan")
+          : (asString(rawEvent?.who) ?? session.memberId);
         hh.calling.callId = (typeof hh.calling.callId === "number" ? hh.calling.callId : 0) + 1;
         hh.calling.phase = "Ringing";
-        hh.calling.caller = eventType === "placeCall" ? "senior" : (asString(rawEvent?.who) ?? session.memberId);
+        hh.calling.endReason = "NotEnded";
+        hh.calling.caller = eventType === "placeCall" ? "senior" : other;
         hh.calling.seniorAnswered = eventType === "placeCall";
-        hh.calling.withWhom = asString(rawEvent?.callee) ?? asString(rawEvent?.who) ?? "susan";
+        hh.calling.withWhom = other;
         hh.calling.wantsScreen = rawEvent?.wantsScreen === true;
+        hh.calling.people = ["senior", other];
+        hh.calling.joined = [];
       } else if (eventType === "answerCall") {
-        hh.calling.phase = "Live";
         hh.calling.seniorAnswered = true;
+        settleCallingPhase(hh.calling);
       } else if (eventType === "cancelCall" || eventType === "declineCall" || eventType === "leaveCall") {
-        hh.calling.phase = "Ended";
-        hh.calling.endReason = eventType === "declineCall" ? "Declined" : "HungUp";
+        endCall(hh.calling, eventType === "declineCall" ? "Declined" : "HungUp");
       } else if (eventType === "startSharing") {
         hh.calling.sharePhase = "Sharing";
       } else if (eventType === "stopSharing" || eventType === "seniorKillSwitch") {
@@ -1075,12 +1215,61 @@ export async function handleCareCallingRoutes(ctx: RouteContext): Promise<boolea
   return false;
 }
 
+export function handleLiveKitWebhook(
+  req: ParsedRequest,
+  state: GraceEnclaveEmulatorState,
+  options: GraceEnclaveEmulatorOptions,
+  reply: ReplyFn,
+): boolean {
+  if (req.method !== "POST" || req.pathname !== "/api/product/enclave/webhooks/livekit") return false;
+  const authorization = typeof req.headers.authorization === "string" ? req.headers.authorization : undefined;
+  const verified = verifyLiveKitWebhookAuth({
+    authorization,
+    rawBody: req.rawBytes,
+    apiKey: options.livekitApiKey ?? DEFAULT_LIVEKIT_API_KEY,
+    apiSecret: options.livekitApiSecret ?? DEFAULT_LIVEKIT_API_SECRET,
+  });
+  if (!verified) {
+    reply(401, { error: "livekit_webhook_unauthorized" });
+    return true;
+  }
+  const body = asRecord(req.body);
+  const event = asString(body?.event) ?? "";
+  const roomName = asString(asRecord(body?.room)?.name) ?? "";
+  const identity = asString(asRecord(body?.participant)?.identity) ?? "";
+  const hh = Object.values(state.households).find((h) => liveKitRoomNameForHousehold(h.householdId) === roomName);
+  const known = event === "participant_joined" || event === "participant_left" || event === "room_finished";
+  if (!known || !hh || (event !== "room_finished" && identity.length === 0)) {
+    reply(200, { ok: true, ignored: true });
+    return true;
+  }
+  const calling = hh.calling;
+  const phase = asString(calling.phase);
+  if (event === "participant_joined") {
+    if (phase === "Ringing" || phase === "Live") {
+      const joined = callingList(calling, "joined");
+      if (!joined.includes(identity)) joined.push(identity);
+      calling.joined = joined;
+      settleCallingPhase(calling);
+    }
+  } else if (event === "participant_left") {
+    const joined = callingList(calling, "joined").filter((p) => p !== identity);
+    calling.joined = joined;
+    if (phase === "Live" && joined.length < 2) endCall(calling, "HungUp");
+  } else if (phase !== "Ended") {
+    endCall(calling, asString(calling.endReason) === "NotEnded" ? "HungUp" : (asString(calling.endReason) ?? "HungUp"));
+  }
+  appendAudit(hh, "RemoteControl", "AllowAudit", "AuditEnclaveService", `calling.webhook.${event}`);
+  reply(200, { ok: true, handled: event });
+  return true;
+}
+
 export function handleVaultRoutes(ctx: RouteContext): boolean {
   const { req, hh, session, reply } = ctx;
   const { householdId } = hh;
 
   if (req.pathname === "/api/product/enclave/vault/envelopes") {
-    if (session.actorRole === "ConciergeAgent" || session.actorRole === "FamilyMember" || session.actorRole === "CareHelper") {
+    if (session.actorRole !== "SeniorOwner" && session.actorRole !== "PrimaryCaregiver") {
       return auditedDeny(ctx, "Vault", `vault.envelope.actor_denied.${session.actorRole}`, 403, {
         error: "vault_actor_denied",
         actorRole: session.actorRole,
@@ -1106,6 +1295,14 @@ export function handleVaultRoutes(ctx: RouteContext): boolean {
             stored: false,
             error: "invalid_wrapped_kek",
             reason: "household_or_member_scope_mismatch",
+          });
+        }
+        const recipient = hh.circleMembers[body.memberId];
+        if (!recipient || recipient.status !== "ActiveMember" || (recipient.role !== "SeniorOwner" && recipient.role !== "PrimaryCaregiver")) {
+          return auditedDeny(ctx, "Vault", "vault.kek_envelope.recipient_denied", 403, {
+            stored: false,
+            error: "vault_actor_denied",
+            reason: "recipient_not_active_vault_member",
           });
         }
         hh.vaultEnvelopes[`kek:${body.memberId}`] = { kind: "wrappedKek", memberId: body.memberId, envelope: body.envelope };
@@ -1635,6 +1832,25 @@ export async function handleConciergeRoutes(ctx: RouteContext): Promise<boolean>
     }
   }
 
+  if (req.pathname === "/api/product/enclave/concierge/operations") {
+    if (session.actorRole === "FamilyMember" || session.actorRole === "CareHelper") {
+      return auditedDeny(ctx, "Phi", "concierge.operations.role_denied", 403, { error: "forbidden_actor" });
+    }
+    if (req.method === "GET") {
+      reply(200, { householdId, operations: [] });
+      return true;
+    }
+    if (req.method === "POST") {
+      const body = parseBodyOrReject(ctx, decodeConciergeOperationsBody);
+      if (!body) return true;
+      if (body.action === "resolveManual" && session.actorRole !== "SystemService") {
+        return auditedDeny(ctx, "Phi", "concierge.operations.resolveManual.role_denied", 403, { error: "forbidden_actor", action: body.action });
+      }
+      reply(404, { error: "provider_operation_not_found", operationId: body.operationId });
+      return true;
+    }
+  }
+
   const verticalPrefix = "/api/product/enclave/concierge/";
   if (req.pathname.startsWith(verticalPrefix)) {
     const vertical = req.pathname.slice(verticalPrefix.length);
@@ -1810,6 +2026,12 @@ export function handleCompanionAndPlatformRoutes(ctx: RouteContext): boolean {
       return true;
     }
     if (req.method === "POST") {
+      if (session.actorRole === "FamilyMember" || session.actorRole === "ConciergeAgent") {
+        return auditedDeny(ctx, "Phi", `reminders.role_denied.${session.actorRole}`, 403, {
+          error: "forbidden_actor",
+          actorRole: session.actorRole,
+        });
+      }
       const body = parseBodyOrReject(ctx, decodeRemindersBody);
       if (!body) return true;
       if (body.expectedRevision !== undefined && body.expectedRevision !== hh.remindersRevision) {
@@ -1820,19 +2042,25 @@ export function handleCompanionAndPlatformRoutes(ctx: RouteContext): boolean {
         });
       }
       if (body.action === "upsert") {
-        hh.reminders[body.reminder.id] = { ...body.reminder };
+        hh.reminders[body.reminder.id] = { ...body.reminder, tellFamily: body.reminder.tellFamily ?? false };
       } else if (body.action === "complete") {
         const existing = hh.reminders[body.id];
-        if (existing) hh.reminders[body.id] = { ...existing, done: true };
+        if (existing) hh.reminders[body.id] = { ...existing, done: true, outcome: "Done" };
+      } else if (body.action === "skip") {
+        const existing = hh.reminders[body.id];
+        if (existing) hh.reminders[body.id] = { ...existing, done: false, outcome: "Skipped" };
       } else if (body.action === "snooze") {
         const existing = hh.reminders[body.id];
-        if (existing) hh.reminders[body.id] = { ...existing, snoozedUntilIso: body.snoozedUntilIso };
+        if (existing) {
+          const snoozes = typeof existing.snoozes === "number" ? existing.snoozes : 0;
+          hh.reminders[body.id] = { ...existing, snoozedUntilIso: body.snoozedUntilIso, snoozes: snoozes + 1 };
+        }
       } else if (body.action === "remove") {
         delete hh.reminders[body.id];
       } else {
         hh.reminders = {};
         for (const item of body.reminders) {
-          hh.reminders[item.id] = { ...item };
+          hh.reminders[item.id] = { ...item, tellFamily: item.tellFamily ?? false };
         }
       }
       hh.remindersRevision += 1;

@@ -1,9 +1,11 @@
-// spec/app/mailboxes.md, "A signed-in tablet’s Home Email card says No email added yet until Google mail may be read, then how many are new"; spec/app/calendars.md, "A signed-in tablet’s Home calendar card says what is planned from its Google calendar"; spec/app/notices.md, "One waiting notice shows, for the first cause in Camilla's order, then what waits on her answer"; spec/app/setup.md, "Story: Back up and recover my saved passwords"; spec/app/setup.md, "Story: Keep my passwords private when the tablet account changes"; spec/app/handoffs.md, "Story: Open an event from Home"; spec/app/handoffs.md, "Story: Close an app without losing what I was doing"
+// spec/app/mailboxes.md, "A signed-in tablet’s Home Email card says No email added yet until Google mail may be read, then how many are new"; spec/app/calendars.md, "A signed-in tablet’s Home calendar card says what is planned from its Google calendar"; spec/app/notices.md, "One waiting notice shows, for the first cause in Camilla's order, then what waits on her answer"; spec/app/setup.md, "Story: Back up and recover my saved passwords"; spec/app/setup.md, "Story: Keep my passwords private when the tablet account changes"; spec/app/setup.md, "Story: Reach my household through my own account"; spec/app/handoffs.md, "Story: Open an event from Home"; spec/app/handoffs.md, "Story: Close an app without losing what I was doing"
 import { Effect, Latch, ManagedRuntime, Schema } from "effect";
 import { act } from "react";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { cdp, page, userEvent } from "vitest/browser";
+import type { AccountStatus, TabletEnclaveRequest } from "../src/accountPlugin.ts";
 import { application } from "../src/app.vibe";
+import { CarePlatform } from "../src/carePlatform.vibe";
 import { AccountActions } from "../src/graceAccount.vibe";
 import type { PasswordVault } from "../src/passwords.vibe";
 import type { PasswordBackupPlugin } from "../src/surfacePlugin.ts";
@@ -765,4 +767,195 @@ it("Open a calendar event from Home and close Calendar", async () => {
   await expect.element(page.getByRole("button", { name: /^Email All caught up/ })).toBeVisible();
 
   await verifyQa();
+});
+
+async function renderConnectedTablet(options: Parameters<typeof application>[2]) {
+  const runtime = ManagedRuntime.make(application(undefined, undefined, options));
+  const view = tabletView(runtime);
+  onTestFinished(() => view.dispose());
+  await view.render();
+  await expect.poll(async () => {
+    const snap = await runtime.runPromise(Effect.flatMap(CarePlatform, (care) => care.snapshot()));
+    return { status: snap.householdReach.status, hasSusan: snap.circle.knownIds.includes("susan") };
+  }).toEqual({ status: "HouseholdConnected", hasSusan: true });
+  return runtime;
+}
+
+it("Signed-in tablet hydrates household through native custodian and denies an unrelated account on switch", async () => {
+  let currentAccount = "household-owner";
+  let leaseVersion = "owner-lease-1";
+  const sessionListeners = new Set<(status: AccountStatus) => void>();
+  const requests: TabletEnclaveRequest[] = [];
+  const runtime = await renderConnectedTablet({
+    native: true,
+    enclaveOrigin: "https://enclave.grace.test",
+    care: { pollIntervalMs: 0 },
+    account: {
+      status: () => Promise.resolve({
+        kind: "signedIn" as const,
+        voiceDisclosureScope: "verified-owner",
+        mailLease: { accountId: currentAccount, leaseVersion },
+      }),
+      beginSignIn: () => Promise.reject(new Error("Already signed in")),
+      cleanupLegacySignIn: () => Promise.reject(new Error("Already signed in")),
+      signOut: () => Promise.resolve(),
+      addListener: (_event, listener) => {
+        sessionListeners.add(listener);
+        return Promise.resolve({ remove: () => { sessionListeners.delete(listener); return Promise.resolve(); } });
+      },
+      enclaveRequest: (req) => {
+        requests.push(req);
+        if (req.accountId === "unrelated-account") {
+          return Promise.resolve({ status: 403, body: JSON.stringify({ error: "care_circle_membership_required" }) });
+        }
+        if (req.path === "/api/product/enclave/health") {
+          return Promise.resolve({
+            status: 200,
+            body: JSON.stringify({
+              status: "ok",
+              zoneMode: "two-zone-hipaa",
+              enclaveHostZone: "zone-1-aws-alb",
+              householdId: "hh-owner-1",
+            }),
+          });
+        }
+        if (req.path === "/api/product/enclave/circle") {
+          return Promise.resolve({
+            status: 200,
+            body: JSON.stringify({
+              householdId: "hh-owner-1",
+              members: [{ memberId: "susan", name: "Susan", role: "PrimaryCaregiver", hasCompanion: true }],
+            }),
+          });
+        }
+        return Promise.resolve({ status: 200, body: JSON.stringify({ ok: true }) });
+      },
+    },
+  });
+
+  expect(requests.every((r) => r.accountId === "household-owner")).toBe(true);
+
+  currentAccount = "unrelated-account";
+  leaseVersion = "stranger-lease-2";
+  const beforeSwitch = requests.length;
+  await act(() => {
+    const nextStatus: AccountStatus = { kind: "signedIn", voiceDisclosureScope: "other-owner", mailLease: { accountId: currentAccount, leaseVersion } };
+    for (const listener of sessionListeners) listener(nextStatus);
+    return Promise.resolve();
+  });
+  await expect.poll(async () => {
+    const snap = await runtime.runPromise(Effect.flatMap(CarePlatform, (care) => care.snapshot()));
+    return { caller: snap.householdReach.caller, status: snap.householdReach.status, hasSusan: snap.circle.knownIds.includes("susan") };
+  }).toEqual({ caller: "unrelated-account", status: "HouseholdDenied", hasSusan: false });
+
+  expect(requests.slice(beforeSwitch).filter((r) => r.accountId === "unrelated-account").map((r) => r.path)).toEqual(["/api/product/enclave/health"]);
+});
+
+it("Hosted browser tablet reaches the household API via session credentials with no bundled bearer token", async () => {
+  const enclaveCalls: { readonly path: string; readonly credentials?: RequestCredentials; readonly authorization: string | null }[] = [];
+  const network = window.fetch.bind(window);
+  const service = vi.spyOn(window, "fetch").mockImplementation(async (input, init) => {
+    const url = new URL(input instanceof Request ? input.url : input instanceof URL ? input.href : input, location.href);
+    if (url.pathname === "/api/auth/session") {
+      return Response.json({ account: { id: "web-owner", email: "web@grace.test" } });
+    }
+    if (url.pathname === "/api/v1/billing/limits") return Response.json(browserBillingSnapshot());
+    if (url.pathname === "/api/v1/subscriptions/plans") return Response.json({ plans: [] });
+    if (url.pathname === "/api/v1/eliza/google/status") {
+      return Response.json({ accountId: "web-owner", provider: "google", side: "owner", mode: "cloud_managed", configured: false, connected: false, grantedCapabilities: [], identity: null });
+    }
+    if (url.pathname.startsWith("/api/product/enclave/")) {
+      const headers = new Headers(init?.headers);
+      enclaveCalls.push({ path: url.pathname, credentials: init?.credentials, authorization: headers.get("Authorization") });
+      if (url.pathname === "/api/product/enclave/health") {
+        return Response.json({
+          status: "ok",
+          zoneMode: "two-zone-hipaa",
+          enclaveHostZone: "zone-1-aws-alb",
+          householdId: "web-hh-1",
+        });
+      }
+      if (url.pathname === "/api/product/enclave/circle") {
+        return Response.json({
+          householdId: "web-hh-1",
+          members: [{ memberId: "susan", name: "Susan", role: "PrimaryCaregiver", hasCompanion: true }],
+        });
+      }
+      return Response.json({ ok: true });
+    }
+    return network(input, init);
+  });
+  onTestFinished(() => service.mockRestore());
+
+  await renderConnectedTablet({
+    native: false,
+    enclaveOrigin: location.origin,
+    care: { pollIntervalMs: 0 },
+  });
+
+  expect(enclaveCalls.slice(0, 2).map((c) => c.path)).toEqual(["/api/product/enclave/health", "/api/product/enclave/circle"]);
+  expect(enclaveCalls.every((c) => c.credentials === "include" && c.authorization === null)).toBe(true);
+});
+
+it.each([true, false] as const)("Tablet confirms a pending Companion join with Yes or Not now using seniorAnswerJoin (yes=%s)", async (yes) => {
+  const pairingPosts: unknown[] = [];
+  let pairingRevision = 1;
+  const memberRequests = (hasCompanion: boolean) => ({
+    householdId: "hh-join-1",
+    members: [
+      { memberId: "senior", role: "SeniorOwner", status: "ActiveMember", person: { name: "Margaret", hasCompanion: false } },
+      { memberId: "susan", role: "PrimaryCaregiver", status: "ActiveMember", person: { name: "Susan", hasCompanion } },
+    ],
+  });
+  const runtime = ManagedRuntime.make(application(undefined, undefined, {
+    native: true,
+    enclaveOrigin: "https://enclave.grace.test",
+    care: { pollIntervalMs: 0 },
+    account: {
+      ...signedInTablet("pairing-owner", "pairing-lease-1"),
+      enclaveRequest: (req) => {
+        if (req.path === "/api/product/enclave/health") {
+          return Promise.resolve({
+            status: 200,
+            body: JSON.stringify({
+              status: "ok",
+              zoneMode: "two-zone-hipaa",
+              enclaveHostZone: "zone-1-aws-alb",
+              householdId: "hh-join-1",
+            }),
+          });
+        }
+        if (req.path === "/api/product/enclave/circle") {
+          return Promise.resolve({ status: 200, body: JSON.stringify(memberRequests(false)) });
+        }
+        if (req.path === "/api/product/enclave/companion/pairing" && req.method === "GET") {
+          return Promise.resolve({ status: 200, body: JSON.stringify({ area: "pairing", revision: pairingRevision, data: { inviteCode: "123456" } }) });
+        }
+        if (req.path === "/api/product/enclave/companion/pairing" && req.method === "POST") {
+          pairingPosts.push(req.body);
+          pairingRevision += 1;
+          return Promise.resolve({ status: 200, body: JSON.stringify({ ok: true, revision: pairingRevision, data: req.body }) });
+        }
+        return Promise.resolve({ status: 200, body: JSON.stringify({ ok: true }) });
+      },
+    },
+  }));
+  const view = tabletView(runtime);
+  onTestFinished(() => view.dispose());
+  await view.render();
+
+  await expect.element(page.getByRole("heading", { name: "Susan wants to join", exact: true })).toBeVisible();
+  await act(() => userEvent.click(page.getByRole("button", { name: yes ? "Yes" : "Not now", exact: true })));
+  await expect.element(page.getByRole("heading", { name: "Susan wants to join", exact: true })).not.toBeInTheDocument();
+  expect(pairingPosts).toEqual([
+    {
+      action: "seniorAnswerJoin",
+      data: {
+        action: "seniorAnswerJoin",
+        seniorAnswered: true,
+        memberId: "susan",
+        yes,
+      },
+    },
+  ]);
 });

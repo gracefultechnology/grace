@@ -81,7 +81,8 @@ export effect function receiveCareCircleDriver(raw: unknown, actor: ActorRole) {
   const proven = try m.receive(event, sentBy(actor))
   const grantChanged = event.type === "acceptInvite"
     || event.type === "revokeMember"
-    || event.type === "setAccess"
+    || event.type === "setScreenView"
+    || event.type === "setScreenControl"
     || event.type === "changeCarePlanMode"
     || event.type === "setVaultMode"
   const receipts: readonly CircleReceipt[] = grantChanged ? [try recordCareCircleReceipt(proven)] : []

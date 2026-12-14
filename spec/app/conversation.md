@@ -523,7 +523,12 @@ the mail in Email and enter requested information directly on the website.
 While a password or sign-in code box on the website has focus, Grace
 receives nothing of the page and no ambient inbox, mail account, target or
 mail activity information. Other detected private text is
-masked before sending. Each thing told keeps to its own line.
+masked before sending. When on-device PII redaction is enabled
+([localPii](./localPii.md)), personal details such as names, emails, phone
+numbers and addresses are additionally replaced with stable placeholders by the
+tablet's local PII model before outbound cloud requests and restored on
+replies; disabling that setting unloads the local PII model while keeping this
+deterministic secret detection and removal active. Each thing told keeps to its own line.
 
 ```quint
 pure val privateNotice = "[Private information removed]"

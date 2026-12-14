@@ -67,14 +67,14 @@ pure def wfZone1RequiresBaa(e: EnclaveEndpoint): Set[str] =
   if (e.zone == Zone1 and e.baaRequired and validAuditCategories.contains(e.auditCategory)) Set() else Set(e.path)
 ```
 
-### Anonymous access is permitted only on the liveness probe, the carrier voice webhook, and invite-code pairing lookup
+### Non-session access is permitted only on the liveness probe, invite-code pairing lookup, carrier voice webhook, and signed provider adapter event intake
 
 ```quint
 pure def wfNoAnonymousPhi(e: EnclaveEndpoint): Set[str] =
   if (e.allowAnonymous)
-    (if ((e.method == Get and e.path == "/health") or (e.method == Get and e.path == "/api/product/enclave/companion/pairing/invite") or e.as == "CarrierWebhook") Set() else Set(e.path))
+    (if ((e.method == Get and e.path == "/health") or (e.method == Get and e.path == "/api/product/enclave/companion/pairing/invite") or e.as == "CarrierWebhook" or e.as == "ProviderAdapter") Set() else Set(e.path))
   else
-    (if (e.path == "/health" or e.path == "/api/product/enclave/companion/pairing/invite" or e.as == "CarrierWebhook") Set(e.path) else Set())
+    (if (e.path == "/health" or e.path == "/api/product/enclave/companion/pairing/invite" or e.as == "CarrierWebhook" or e.as == "ProviderAdapter") Set(e.path) else Set())
 ```
 
 ### No two enclave endpoints in the project share a method and a path

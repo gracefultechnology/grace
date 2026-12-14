@@ -1,22 +1,32 @@
-// spec/shared/calling.md, "Story: Help on the screen during a call"; spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"; spec/shared/careCircle.md, "Story: Tell Susan something is wrong at home"; spec/concierge/medicationsAndRefills.md, "Story: Refill a medicine with my own tap"
-import type { Medicines } from "@repo/concierge"
+// spec/shared/calling.md, "Story: Help on the screen during a call"; spec/app/setup.md, "Story: Reach my household through my own account"; spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"; spec/shared/careCircle.md, "Story: Tell Susan something is wrong at home"
+import type { Deliveries, Medicines, Rides, Services } from "@repo/concierge"
 import type { DeviceHardening, NonSamdGuard, WellnessEnrichment } from "@repo/platform"
-import { type Call, type CareCircle, personOf, roleOf, statusOf } from "@repo/shared"
+import { type AuditLog, type Call, type CareCircle, personOf, roleOf, statusOf } from "@repo/shared"
 import type { SavedDetails } from "../../gen/app__savedDetails.effect.vibe"
+import type { HouseholdReach, PendingCompanionJoin } from "../../gen/app__setup.effect.vibe"
+import type { LiveCallView } from "./liveCall.ts"
 import type { TabletReminder } from "./reminders.ts"
+import type { RemotePointer } from "./screenControl.ts"
 
 export type LiveKitConnection = {
   readonly url: string
   readonly roomName: string
   readonly token: string
+  readonly transport?: "livekit"
 }
 
 export type CarePlatformSnapshot = {
   readonly remote: Call
   readonly livekit: LiveKitConnection | null
+  readonly liveCall: LiveCallView
+  readonly remotePointer: RemotePointer | null
   readonly circle: CareCircle
+  readonly auditLog: AuditLog
   readonly savedDetails: SavedDetails
+  readonly rides: Rides
+  readonly deliveries: Deliveries
   readonly medicines: Medicines
+  readonly services: Services
   readonly reminders: readonly TabletReminder[]
   readonly dueReminderId: string | null
   readonly nonSamd: NonSamdGuard
@@ -26,6 +36,8 @@ export type CarePlatformSnapshot = {
   readonly lastNotice: string | null
   readonly syncDegraded: boolean
   readonly syncError: string | null
+  readonly householdReach: HouseholdReach
+  readonly pendingPairing: PendingCompanionJoin | null
 }
 
 export type RefreshCare = (notice?: string | null) => CarePlatformSnapshot!!

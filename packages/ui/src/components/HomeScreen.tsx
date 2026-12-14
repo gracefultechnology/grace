@@ -42,9 +42,9 @@ export type HomeScreenProps = Omit<ComponentProps<"div">, "children"> & {
   email: HomeEmailCardProps;
   /** Page 1 bottom-right: Internet card with browser preview. */
   internet: InternetCardProps;
-  /** Page 2 left: Video calling card showing care circle or active call glance. */
-  videoCalling: HomeServiceCardProps;
-  /** Page 2 right: Reminders card showing today's reminders and medicines. */
+  /** Page 2 left: Video calling card showing care circle or active call glance (omitted when video calling is disabled). */
+  videoCalling?: HomeServiceCardProps;
+  /** Page 2 right: Reminders card showing today's reminders. */
   reminders: HomeServiceCardProps;
   /** Page 3 left: Photos card showing the newest saved photos. */
   photos: FilesCardProps;
@@ -325,6 +325,7 @@ export function HomeScreen({
   const full = layout === "full";
   const compact = layout === "compact";
   const hasPasswords = passwords !== undefined;
+  const hasVideoCalling = videoCalling !== undefined;
   const [measure, measured] = useSize<HTMLDivElement>();
   const box = measured ?? STAGE;
   const availableHeight = Math.max(0, box.height - bottomInset);
@@ -349,8 +350,8 @@ export function HomeScreen({
         list.push(...expandSlot(entry.right, entry.index, baseX + 500, 470));
       }
     }
-    return list;
-  }, [reflowPages]);
+    return hasVideoCalling ? list : list.filter((slot) => slot.key !== "videoCalling");
+  }, [hasVideoCalling, reflowPages]);
 
   const slotRects = useMemo(() => {
     const map = new Map<string, SlotRect>();
@@ -465,11 +466,10 @@ export function HomeScreen({
     event.stopPropagation();
     event.preventDefault();
   };
-
   const calendarNode = useMemo(() => <HomeCalendarCard {...calendar} compact={compact} className={cn("size-full", calendar.className)} />, [calendar, compact]);
   const emailNode = useMemo(() => <HomeEmailCard {...email} compact={compact} className={cn("size-full", email.className)} />, [email, compact]);
   const internetNode = useMemo(() => <InternetCard {...internet} compact={compact} className={cn("size-full", internet.className)} />, [internet, compact]);
-  const videoCallingNode = useMemo(() => <HomeServiceCard size="large" {...videoCalling} compact={compact} className={cn("size-full", videoCalling.className)} />, [videoCalling, compact]);
+  const videoCallingNode = useMemo(() => videoCalling && <HomeServiceCard size="large" {...videoCalling} compact={compact} className={cn("size-full", videoCalling.className)} />, [videoCalling, compact]);
   const remindersNode = useMemo(() => <HomeServiceCard size="large" {...reminders} compact={compact} className={cn("size-full", reminders.className)} />, [reminders, compact]);
   const photosNode = useMemo(() => <FilesCard title="Photos" {...photos} compact={compact} className={cn("size-full", photos.className)} />, [photos, compact]);
   const documentsNode = useMemo(() => <HomeServiceCard size="large" {...documents} compact={compact} className={cn("size-full", documents.className)} />, [documents, compact]);
@@ -525,6 +525,7 @@ export function HomeScreen({
         {!compact && banner ? <div className="absolute top-4 right-5 left-[614px] z-[310]">{banner}</div> : null}
         {layout !== "greeting" && (
           <div
+            key={`cards-${hasPasswords ? "p" : ""}-${hasVideoCalling ? "v" : ""}`}
             ref={settle}
             onTransitionEnd={(event) => {
               if (event.propertyName === "transform" && event.target instanceof HTMLElement && "homeCard" in event.target.dataset) delete event.currentTarget.dataset.turning;

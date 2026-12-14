@@ -521,6 +521,8 @@ describe('Phase 2 HIPAA Enclave SQL migrations, forced RLS, and WORM immutabilit
         "0207_grace_pass6_enclave.sql",
         "0208_drop_legacy_break_glass.sql",
         "0208_grace_pass7_hardening.sql",
+        "0209_grace_provider_operations.sql",
+        "0209_grace_screen_permissions.sql",
       ])
       try expectDeep(appliedSecond, [])
 
@@ -654,7 +656,7 @@ describe('Phase 2 HIPAA Enclave SQL migrations, forced RLS, and WORM immutabilit
     provide Layer.mergeAll(NodeFileSystem.layer, storeLayer({ kind: "pglite", file: undefined })) {
       const store = try Store
       const applied = try applyGraceMigrations(1795640000000, graceMigrationsDirectory())
-      try expectDeep(applied.length, 10)
+      try expectDeep(applied.length, 12)
 
       const hhId = "hh_rds_consolidated"
       try store.transaction(effect (tx) => {
@@ -745,7 +747,7 @@ describe('Phase 2 HIPAA Enclave SQL migrations, forced RLS, and WORM immutabilit
         `)
       })
       const upgraded = try applyGraceMigrations(1795640000000, graceMigrationsDirectory())
-      try expectDeep(upgraded.length, 10)
+      try expectDeep(upgraded.length, 12)
       try verifyCareCircleInviteTokenRls("hh_legacy_upgrade")
     }
 
@@ -769,7 +771,7 @@ describe('Phase 2 HIPAA Enclave SQL migrations, forced RLS, and WORM immutabilit
         )
       })
       const appliedPass2Only = try applyGraceMigrations(1795640000000, dir)
-      try expectDeep(appliedPass2Only, ["0204_grace_pass2_enclave_upgrades.sql", "0205_grace_enclave_hardening.sql", "0206_grace_household_creation_closed.sql", "0207_grace_pass6_enclave.sql", "0208_drop_legacy_break_glass.sql", "0208_grace_pass7_hardening.sql"])
+      try expectDeep(appliedPass2Only, ["0204_grace_pass2_enclave_upgrades.sql", "0205_grace_enclave_hardening.sql", "0206_grace_household_creation_closed.sql", "0207_grace_pass6_enclave.sql", "0208_drop_legacy_break_glass.sql", "0208_grace_pass7_hardening.sql", "0209_grace_provider_operations.sql", "0209_grace_screen_permissions.sql"])
 
       const upgradedCheck = try store.transaction(effect (tx) => {
         try tx.query("INSERT INTO grace_households (household_id, account_key, organization_id) VALUES ('hh_pre_p2_c', 'acc_c', 'hh_pre_p2_c')")
@@ -1286,6 +1288,19 @@ describe(`Phase 2 HIPAA Enclave routes: health, audit chain, PHI routing, Zone-2
       }
       try expectDeep(heldByTablet, { eliza: 200, key: [401, 401], lease: 401 })
 
+      const pilotEnv: EnclaveEnv = { ...defaultEnclaveEnv, ENCLAVE_ZONE_MODE: "synthetic-pilot", ZONE1_BAA_EXECUTED: "false" }
+      const pilotHealth = effect (token: string) => {
+        const { status, body } = try callEnclave("GET", "/api/product/enclave/health", undefined, { env: pilotEnv, token })
+        return [status, body.householdId ?? body.reason ?? body.error]
+      }
+      try expectDeep(try pilotHealth(deviceKey), [200, "hh_beta"])
+      try expectDeep(try pilotHealth(leaseToken), [401, "authentication_required"])
+      const unrelatedDeviceKey = `eliza_mobile_${"e".repeat(64)}`
+      try promise(() => eliza.deviceKey("acc_alpha", unrelatedDeviceKey))
+      try expectDeep(try pilotHealth(unrelatedDeviceKey), [403, "care_circle_membership_required"])
+      try expectDeep(try promise(() => eliza.revokeDevice(deviceKey)), 204)
+      try expectDeep(try pilotHealth(deviceKey), [401, "authentication_required"])
+
       const outage = effect () => {
         const known = { status: 200, headers: { "content-type": "application/json" }, body: JSON.stringify({ success: true, data: { id: "acc_beta", organization_id: "hh_beta" } }) }
         const stub = try promise(() => startElizaAnswering(known))
@@ -1578,12 +1593,36 @@ describe(`Phase 2 Enclave Care Circle, Zero-Knowledge Vault, and Concierge Voice
       try expectDeep((vaultList.body.envelopes as ReadonlyArray<unknown>).length, 1)
       const conciergeVaultListDenied = try callEnclave("GET", "/api/product/enclave/vault/envelopes", undefined, { account: "acc_alpha_concierge" })
       try expectDeep(conciergeVaultListDenied.status, 403)
+      const editorVaultListDenied = try callEnclave("GET", "/api/product/enclave/vault/envelopes", undefined, { account: "acc_alpha_editor" })
+      try expectDeep([editorVaultListDenied.status, editorVaultListDenied.body.error], [403, "vault_actor_denied"])
+      const editorVaultWriteDenied = try callEnclave("POST", "/api/product/enclave/vault/envelopes", sealedPayload, { account: "acc_alpha_editor" })
+      try expectDeep([editorVaultWriteDenied.status, editorVaultWriteDenied.body.error], [403, "vault_actor_denied"])
 
       const grantorKeys = try promise(() => defaultCryptoBackend.generateEd25519KeyPair())
       const recipientKeys = try promise(() => defaultCryptoBackend.generateX25519KeyPair())
-      const wrappedKek = try promise(() => defaultCryptoBackend.wrapHouseholdKek({
+      const editorWrappedKek = try promise(() => defaultCryptoBackend.wrapHouseholdKek({
         householdId: "hh_alpha",
         memberId: "daughter_1",
+        epoch: 1,
+        householdKek,
+        recipientPublicKeyDer: recipientKeys.publicKeyDer,
+        grantorKeyPair: grantorKeys,
+      }))
+      const editorKekGrantDenied = try callEnclave("POST", "/api/product/enclave/vault/envelopes", {
+        kind: "wrappedKek",
+        memberId: "daughter_1",
+        envelope: editorWrappedKek,
+      })
+      try expectDeep([editorKekGrantDenied.status, editorKekGrantDenied.body.error], [403, "vault_actor_denied"])
+
+      try store.transaction(effect (tx) => {
+        try tx.query(
+          "INSERT INTO grace_care_circle_members (household_id, member_id, actor_role, member_status, invited_by, account_key, display_name) VALUES ('hh_alpha', 'admin_2', 'PrimaryCaregiver', 'ActiveMember', 'primary', NULL, 'Admin Two')",
+        )
+      })
+      const wrappedKek = try promise(() => defaultCryptoBackend.wrapHouseholdKek({
+        householdId: "hh_alpha",
+        memberId: "admin_2",
         epoch: 1,
         householdKek,
         recipientPublicKeyDer: recipientKeys.publicKeyDer,
@@ -1592,7 +1631,7 @@ describe(`Phase 2 Enclave Care Circle, Zero-Knowledge Vault, and Concierge Voice
 
       const forgedKekSig = try callEnclave("POST", "/api/product/enclave/vault/envelopes", {
         kind: "wrappedKek",
-        memberId: "daughter_1",
+        memberId: "admin_2",
         envelope: { ...wrappedKek, signatureHex: "00".repeat(64) },
       })
       try expectDeep(forgedKekSig.status, 400)
@@ -1600,14 +1639,14 @@ describe(`Phase 2 Enclave Care Circle, Zero-Knowledge Vault, and Concierge Voice
 
       const wrongHouseholdKek = try callEnclave("POST", "/api/product/enclave/vault/envelopes", {
         kind: "wrappedKek",
-        memberId: "daughter_1",
+        memberId: "admin_2",
         envelope: { ...wrappedKek, householdId: "hh_beta" },
       })
       try expectDeep(wrongHouseholdKek.status, 400)
 
       const validKekGrant = try callEnclave("POST", "/api/product/enclave/vault/envelopes", {
         kind: "wrappedKek",
-        memberId: "daughter_1",
+        memberId: "admin_2",
         envelope: wrappedKek,
       })
       try expectDeep(validKekGrant.status, 201)
@@ -2368,9 +2407,21 @@ describe(`Pass 6 Enclave routes: CareCircle Pass 6, Calling, all 6 Concierge ver
         200,
       )
 
-      try expectDeep((try callEnclave("POST", "/api/product/enclave/circle", { action: "pairCompanion", memberId: "primary" })).status, 200)
-      try expectDeep((try callEnclave("POST", "/api/product/enclave/circle", { action: "pairCompanion", memberId: "editor_p6" }, { account: "acc_alpha_editor" })).status, 200)
-      try expectDeep((try callEnclave("POST", "/api/product/enclave/circle", { action: "setAccess", memberId: "editor_p6", level: "HelpOnScreen" }, { account: "acc_alpha_senior" })).status, 200)
+      const callingEnv: EnclaveEnv = { ...defaultEnclaveEnv, GRACE_ENABLE_VIDEO_CALLING: "true" }
+      try expectDeep((try callEnclave("POST", "/api/product/enclave/circle", { action: "pairCompanion", memberId: "primary" }, { env: callingEnv })).status, 200)
+      try expectDeep((try callEnclave("POST", "/api/product/enclave/circle", { action: "pairCompanion", memberId: "editor_p6" }, { account: "acc_alpha_editor", env: callingEnv })).status, 200)
+      const viewGranted = try callEnclave("POST", "/api/product/enclave/circle", { action: "setScreenView", memberId: "editor_p6", allowed: true }, { account: "acc_alpha_senior", env: callingEnv })
+      try expectDeep(viewGranted.status, 200)
+      const editorAfterView = ((viewGranted.body.state as Record<string, unknown>).people as Record<string, Record<string, unknown>>).editor_p6
+      try expectDeep([editorAfterView?.canViewScreen, editorAfterView?.canControlScreen], [true, false])
+      const controlGranted = try callEnclave("POST", "/api/product/enclave/circle", { action: "setScreenControl", memberId: "editor_p6", allowed: true }, { account: "acc_alpha_senior", env: callingEnv })
+      try expectDeep(controlGranted.status, 200)
+      const editorAfterControl = ((controlGranted.body.state as Record<string, unknown>).people as Record<string, Record<string, unknown>>).editor_p6
+      try expectDeep([editorAfterControl?.canViewScreen, editorAfterControl?.canControlScreen], [true, true])
+      const paritySaved = try callEnclave("POST", "/api/product/enclave/circle", { action: "editHouseholdParity", section: "ManageTabletAccessibility", data: { textScale: "large" } }, { account: "acc_alpha_editor" })
+      try expectDeep(paritySaved.status, 200)
+      const parityDenied = try callEnclave("POST", "/api/product/enclave/circle", { action: "editHouseholdParity", section: "ManageSavedDetails", data: { note: "blocked" } }, { account: "acc_alpha_concierge" })
+      try expectDeep(parityDenied.status, 403)
       try expectDeep((try callEnclave("POST", "/api/product/enclave/circle", { action: "setPhoto", memberId: "primary", hash: "a1b2" })).status, 200)
       try expectDeep((try callEnclave("POST", "/api/product/enclave/circle", { action: "offerSeniorPhoto", hash: "c3d4" })).status, 200)
       try expectDeep((try callEnclave("POST", "/api/product/enclave/circle", { action: "answerSeniorPhoto", use: true }, { account: "acc_alpha_senior" })).status, 200)
@@ -2386,7 +2437,7 @@ describe(`Pass 6 Enclave routes: CareCircle Pass 6, Calling, all 6 Concierge ver
       const circleAfter = try callEnclave("GET", "/api/product/enclave/circle")
       try expectDeep(circleAfter.status, 200)
 
-      const syncCircleForbidden = try callEnclave("POST", "/api/product/enclave/calling", { action: "syncCircle" })
+      const syncCircleForbidden = try callEnclave("POST", "/api/product/enclave/calling", { action: "syncCircle" }, { env: callingEnv })
       try expectDeep(syncCircleForbidden.status, 403)
       try expectDeep(syncCircleForbidden.body.error, "forbidden_actor")
 
@@ -2394,19 +2445,22 @@ describe(`Pass 6 Enclave routes: CareCircle Pass 6, Calling, all 6 Concierge ver
         "POST",
         "/api/product/enclave/calling",
         { action: "syncCircle" },
-        { headers: { "x-grace-system-secret": systemSecret } },
+        { headers: { "x-grace-system-secret": systemSecret }, env: callingEnv },
       )
       try expectDeep(syncedCall.status, 200)
       const placedCall = try callEnclave(
         "POST",
         "/api/product/enclave/calling",
         { event: { type: "placeCall", callee: "primary", wantsScreen: false, privateContext: "" } },
-        { account: "acc_alpha_senior" },
+        { account: "acc_alpha_senior", env: callingEnv },
       )
       try expectDeep(placedCall.status, 200)
-      const callState = try callEnclave("GET", "/api/product/enclave/calling", undefined, { account: "acc_alpha_senior" })
+      const callState = try callEnclave("GET", "/api/product/enclave/calling", undefined, { account: "acc_alpha_senior", env: callingEnv })
       try expectDeep(callState.status, 200)
       try expectDeep((callState.body.state as Record<string, unknown>).phase, "Ringing")
+
+      const benefitsRemoved = try callEnclave("GET", "/api/product/enclave/benefits", undefined, { account: "acc_alpha_senior" })
+      try expectDeep(benefitsRemoved.status, 404)
 
       for (const area of ["digest", "calendar", "services", "notifications", "pairing", "media"] as const) {
         const saved = try callEnclave("POST", `/api/product/enclave/companion/${area}`, { action: "save", data: { area, ok: true, id: `media-${area}`, tabletReported: false, online: true, batteryPct: 88 } })

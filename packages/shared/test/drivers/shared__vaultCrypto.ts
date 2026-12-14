@@ -18,7 +18,16 @@ export const options: Options = {
 export const driver: Driver & AsyncDisposable = effectDriver(
   vaultCryptoDriverLayer,
   createEffectDriverApp({
-    actors: ["VaultSenior", "VaultPrimaryCaregiver", "VaultCaregiverEditor", "VaultExecutor", "VaultConcierge", "VaultEnclave"] as const,
+    actors: [
+      "VaultSenior",
+      "VaultPrimaryCaregiver",
+      "VaultCaregiverEditor",
+      "VaultCareHelper",
+      "VaultFamilyMember",
+      "VaultExecutor",
+      "VaultConcierge",
+      "VaultEnclave",
+    ] as const,
     read: readVaultCryptoDriver,
     receive: receiveVaultCryptoDriver,
     withOutput: true,

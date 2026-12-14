@@ -129,6 +129,7 @@ export const deviceAgent = (model?: (history: readonly Said[], text: string) => 
   const requests: Parameters<EmbeddedAgent["requestStream"]>[0][] = [];
   const stopped: string[] = [];
   const warmed: string[] = [];
+  const piiToggles: boolean[] = [];
   const heardReports: { path: string; body: unknown }[] = [];
   const created: { id: string; roomId: string }[] = [];
   const refused: string[] = [];
@@ -137,6 +138,11 @@ export const deviceAgent = (model?: (history: readonly Said[], text: string) => 
   const agent: EmbeddedAgent = {
     getStatus: () => Promise.resolve({ state: "running" }),
     request: ({ path, body }) => {
+      if (path === "/api/privacy/local-pii") {
+        const enabled = typeof body === "object" && body !== null && "enabled" in body && body.enabled === true;
+        piiToggles.push(enabled);
+        return Promise.resolve({ status: 200, data: { enabled, loaded: enabled } });
+      }
       if (path === "/api/turns/warm") {
         warmed.push(path);
         return Promise.resolve({ status: 202, data: { started: true } });
@@ -181,7 +187,7 @@ export const deviceAgent = (model?: (history: readonly Said[], text: string) => 
     end(id, 200);
     return Promise.resolve();
   });
-  return { agent, requests, answer, listeners, stopped, warmed, heardReports, created, refused };
+  return { agent, requests, answer, listeners, stopped, warmed, piiToggles, heardReports, created, refused };
 };
 
 export const askForPasswords = async () => {

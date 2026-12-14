@@ -1,6 +1,7 @@
 // spec/concierge/outboundVoice.md, "Story: Place outbound calls from an A-attested shared pool without spoofing or a dedicated agent number"
 import { detectPhiLeak } from "@repo/platform"
 import {
+  ProviderHttpError,
   deterministicIdempotencyKey,
   isSafePathSegmentId,
   parseHttpsUrl,
@@ -10,6 +11,8 @@ export error ProviderBoundaryError {
   provider: string
   operation: string
   reason: string
+  httpStatus?: number
+  uncertain?: boolean
 }
 
 export effect function requireNonBlankField(
@@ -71,11 +74,20 @@ export effect function runProviderHttp<A>(
   return try tryPromise({
     try: task,
     catch: (cause) =>
-      new ProviderBoundaryError({
-        provider,
-        operation,
-        reason: cause instanceof Error ? cause.message : String(cause),
-      }),
+      cause instanceof ProviderHttpError
+        ? new ProviderBoundaryError({
+            provider,
+            operation,
+            reason: cause.message,
+            ...(cause.httpStatus === undefined ? {} : { httpStatus: cause.httpStatus }),
+            uncertain: cause.uncertain,
+          })
+        : new ProviderBoundaryError({
+            provider,
+            operation,
+            reason: cause instanceof Error ? cause.message : String(cause),
+            uncertain: true,
+          }),
   })
 }
 

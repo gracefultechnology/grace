@@ -1,7 +1,6 @@
 // spec/app/calendar.md, "Story: Be reminded at the time and say I did it"; spec/app/calendar.md, "The detail offers I did it only while it can be answered, and each outcome has one word"
 import {
   type OutcomeState,
-  type ReminderCategory,
   type ReminderRepeatsRecurrence,
   maxSnoozes,
 } from "../../gen/app__calendar.ts";
@@ -12,11 +11,9 @@ export type TabletReminder = {
   readonly id: string;
   readonly planId: string;
   readonly title: string;
-  readonly category: ReminderCategory;
   readonly timeLabel: string;
   readonly recurrence: ReminderRecurrence;
   readonly days: readonly number[];
-  readonly medIds: readonly string[];
   readonly tellFamily: boolean;
   readonly outcome: OutcomeState;
   readonly snoozes: number;
@@ -27,11 +24,9 @@ export type TabletReminder = {
 
 export type NewReminderInput = {
   readonly title: string;
-  readonly category: ReminderCategory;
   readonly timeLabel: string;
   readonly recurrence: ReminderRecurrence;
   readonly days?: readonly number[];
-  readonly medIds?: readonly string[];
   readonly tellFamily: boolean;
 };
 
@@ -62,21 +57,6 @@ export function reminderTabletStatus(reminder: TabletReminder, helperName = "you
       return "Skipped today";
     case "Missed":
       return "Not done yet";
-  }
-}
-
-export function reminderCategoryLabel(category: ReminderCategory): string {
-  switch (category) {
-    case "Medicine":
-      return "Pills";
-    case "Water":
-      return "Water";
-    case "Meal":
-      return "Meal";
-    case "Walk":
-      return "Walk";
-    case "Custom":
-      return "Other";
   }
 }
 

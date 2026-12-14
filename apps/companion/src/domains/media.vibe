@@ -139,6 +139,14 @@ export function makeMediaActions(
       })))
       return id
     },
+    effect removeMediaItem(itemId: string) {
+      try actorFor(sessionSvc, "media", ALL_CAREGIVER_ROLES)
+      try enclave.syncMedia({ action: "removeMediaItem", data: { kind: "PhotoClip", id: itemId } })
+      try sync(() => mediaStore.update((current) => ({
+        ...current,
+        items: current.items.filter((item) => item.id !== itemId),
+      })))
+    },
     effect confirmMediaOnTablet(itemId: string) {
       try sync(() => mediaStore.update((current) => ({
         items: current.items.map((item) => (item.id === itemId ? { ...item, tabletReported: true } : item)),

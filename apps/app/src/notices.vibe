@@ -135,7 +135,7 @@ effect function attachCareNoticeSync(
       }
 
       const desiredAsks = new Map<string, { kind: AskKind; app: NoticeApp; subject: string }>()
-      if (snapshot.remote.missedFrom !== "") {
+      if (snapshot.remote.videoCallingEnabled && snapshot.remote.missedFrom !== "") {
         const callerName = personOf(snapshot.circle, snapshot.remote.missedFrom).name || snapshot.remote.missedFrom
         desiredAsks.set(`missed:${snapshot.remote.missedFrom}`, {
           kind: "MissedCall",

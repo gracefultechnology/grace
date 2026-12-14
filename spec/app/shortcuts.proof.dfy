@@ -57,6 +57,15 @@ lemma lawNonEmptyClustersShowShortcutsHeaderAndEdit_ensures(items: seq<Shortcut>
   lawChunkingHasNoEmptyClusters_ensures(items);
 }
 
+lemma lawOpeningDefaultShortcutLoadsItsCanonicalUrl_ensures(id: string)
+  ensures (lawOpeningDefaultShortcutLoadsItsCanonicalUrl(id) == true)
+{
+  if hasShortcutId(defaultShortcuts, id) {
+    var s :| s in defaultShortcuts && s.id == id;
+    assert validShortcut(s);
+  }
+}
+
 lemma lawHomePagesStartWithFixedCoreAndHaveNoEmptyPages_ensures(items: seq<Shortcut>, hasPasswords: bool)
   ensures (lawHomePagesStartWithFixedCoreAndHaveNoEmptyPages(items, hasPasswords) == true)
 {

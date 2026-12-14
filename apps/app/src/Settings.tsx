@@ -1,11 +1,12 @@
-// spec/app/shell.md, "Settings and rail popovers preserve the surface underneath"; spec/app/websiteRequests.md, "Story: Stay signed in to my websites"; spec/app/websiteRequests.md, "Website sign-ins last across tabs and Close browser until browsing data is cleared after one confirmation"; spec/app/accounts.md, "Story: Connect the email I already use"; spec/shared/careCircle.md, "Story: Choose who can call me and see my screen"; spec/shared/careCircle.md, "Story: Set my calling photo"; spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"; spec/app/savedDetails.md, "Home and Grace greet her by her saved name and by nothing else"; spec/app/preferences.md, "Undo restores the last setting choice without changing the microphone"; spec/app/setup.md, "Story: Set up my tablet"
-// spec/app/wake.md, "Settings and the sleep screen say when wake detection is unavailable"; spec/app/updates.md, "Story: Keep Grace and Grace OS up to date safely"
-import { type Access, accessRank, personOf, roleOf, statusOf } from "@repo/shared";
-import { Alert, Avatar, Button, Dialog, DialogActions, DialogContent, DialogTitle, EmptyState, HomeShortcutBadge, Input, ListRow, PageHeading, PageText, Panel, RetryNotice, SettingsAbout, SettingsApp, type SettingsAppProps, SettingsBrightness, SettingsTextSize, SettingsVoice, SignalBadge, Spinner, type SettingsPage as PageName, type WakeState } from "@repo/ui";
+// spec/app/shell.md, "Settings and rail popovers preserve the surface underneath"; spec/app/websiteRequests.md, "Story: Stay signed in to my websites"; spec/app/websiteRequests.md, "Website sign-ins last across tabs and Close browser until browsing data is cleared after one confirmation"; spec/app/accounts.md, "Story: Connect the email I already use"; spec/shared/careCircle.md, "Story: Choose who can call me, view my screen, and control my screen independently"; spec/shared/careCircle.md, "Story: Set my calling photo"; spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"; spec/app/savedDetails.md, "Home and Grace greet her by her saved name and by nothing else"; spec/app/preferences.md, "Undo restores the last setting choice without changing the microphone"; spec/app/setup.md, "Story: Set up my tablet"
+// spec/app/wake.md, "Settings and the sleep screen say when wake detection is unavailable"; spec/app/updates.md, "Story: Keep Grace and Grace OS up to date safely"; spec/app/localPii.md, "Story: Enable or disable local PII redaction and load or unload its model"
+import { type ActorRole, personOf, roleOf, statusOf } from "@repo/shared";
+import { Alert, Avatar, Button, Dialog, DialogActions, DialogContent, DialogTitle, EmptyState, HomeShortcutBadge, Input, ListRow, PageHeading, PageText, Panel, RetryNotice, SettingsAbout, SettingsApp, type SettingsAppProps, SettingsBrightness, SettingsSwitchRow, SettingsTextSize, SettingsVoice, SignalBadge, Spinner, type SettingsPage as PageName, type WakeState } from "@repo/ui";
 import { Effect } from "effect";
 import { Check, CircleAlert, Download, KeyRound, RefreshCw, ShieldCheck, Trash, X } from "lucide-react";
 import { type ComponentProps, useState } from "react";
 import { voiceDisclosure } from "../gen/app__conversation.ts";
+import { piiRow, type PiiToggleRow } from "../gen/app__localPii.ts";
 import type { PersonalFact } from "../gen/app__memory.ts";
 import { brightnessChoice, type DisplayPreferences, type Pace, type TextSize } from "../gen/app__preferences.ts";
 import { greetingName } from "../gen/app__savedDetails.ts";
@@ -27,7 +28,7 @@ import { SavedDetailsService } from "./savedDetails.vibe";
 import { SetupOnboarding } from "./setupOnboarding.vibe";
 import { maxShortcuts, missingDefaults } from "./shortcuts.vibe";
 import { Updates, type UpdateView } from "./updates.vibe";
-import { homeEvents, shallowEqual, useAccounts, useCalendarKeys, useCarePlatform, useCarePlatformActions, useHomeShortcuts, useRuntime, useSavedDetails, useSetupSelector, useUpdates, useWakeStatus, useWebsiteRequests, useWorkspace, WithCalendars } from "./useApp.ts";
+import { homeEvents, shallowEqual, useAccounts, useCalendarKeys, useCarePlatform, useCarePlatformActions, useHomeShortcuts, useLocalPii, useRuntime, useSavedDetails, useSetupSelector, useUpdates, useWakeStatus, useWebsiteRequests, useWorkspace, WithCalendars } from "./useApp.ts";
 import { Wifi, WifiHelp } from "./Wifi.tsx";
 
 const names: Record<SettingsPage, PageName> = {
@@ -65,11 +66,31 @@ const textSizeOptions = Object.values(textSizes);
 const paceOptions: readonly Pace[] = ["Slower", "Normal", "Faster"];
 const sleepDevice = { type: "changeLifecycle", lifecycle: "SleepDevice" } as const;
 const speedOptions = paceOptions.map((pace) => ({ value: pace, label: pace }));
-const accessChoices: readonly { readonly value: Access; readonly label: string }[] = [
-  { value: "CallOnly", label: "Video calls only" },
-  { value: "SeeScreen", label: "Can see my screen" },
-  { value: "HelpOnScreen", label: "Can help on my screen" },
+const inviteRoles: readonly { readonly value: ActorRole; readonly label: string }[] = [
+  { value: "CaregiverEditor", label: "Family helper" },
+  { value: "CareHelper", label: "Care helper" },
+  { value: "FamilyMember", label: "Family member" },
 ];
+
+function roleLabel(role: ActorRole): string {
+  switch (role) {
+    case "PrimaryCaregiver": return "Primary caregiver";
+    case "CaregiverEditor": return "Family helper";
+    case "CareHelper": return "Care helper";
+    case "FamilyMember": return "Family member";
+    case "ConciergeAgent": return "Grace concierge";
+    case "SeniorOwner": return "You";
+  }
+}
+
+function dollarsOf(cents: number): string {
+  return String(Math.max(1, Math.round(cents / 100)));
+}
+
+function parseDollarsToCents(raw: string, fallbackCents: number): number {
+  const parsed = Number.parseInt(raw.trim(), 10);
+  return Number.isFinite(parsed) && parsed > 0 ? parsed * 100 : fallbackCents;
+}
 
 const knownFactLabels: Readonly<Record<string, string>> = {
   name: "Your name",
@@ -228,11 +249,172 @@ function HomeShortcutsSettingsPage() {
   );
 }
 
+function InviteCareCircleSection({ knownIds }: { knownIds: readonly string[] }) {
+  const { run } = useCarePlatformActions();
+  const [inviteName, setInviteName] = useState("");
+  const [inviteRole, setInviteRole] = useState<ActorRole>("CaregiverEditor");
+  return (
+    <section aria-label="Invite to Care Circle" className="flex flex-col gap-3">
+      <PageHeading level="section">Invite someone to help</PageHeading>
+      <Panel className="flex flex-col gap-4">
+        <div className="flex flex-col gap-1.5">
+          <label htmlFor="invite-member-name" className="text-body font-bold text-foreground">Name</label>
+          <Input
+            id="invite-member-name"
+            placeholder="For example: Claire"
+            value={inviteName}
+            onChange={(event) => setInviteName(event.currentTarget.value)}
+          />
+        </div>
+        <div className="flex flex-wrap gap-2" role="radiogroup" aria-label="Role for new helper">
+          {inviteRoles.map((option) => {
+            const selected = inviteRole === option.value;
+            return (
+              <Button
+                key={option.value}
+                role="radio"
+                aria-checked={selected}
+                variant="tinted"
+                size="pill"
+                className={selected ? "ring-2 ring-primary" : undefined}
+                onClick={() => setInviteRole(option.value)}
+              >
+                {option.label}
+              </Button>
+            );
+          })}
+        </div>
+        <div>
+          <Button
+            variant="prominent"
+            size="pill"
+            disabled={inviteName.trim() === ""}
+            onClick={() => {
+              const clean = inviteName.trim();
+              const slug = clean.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "member";
+              const memberId = knownIds.includes(slug) ? `${slug}-${knownIds.length + 1}` : slug;
+              void run((service) => service.inviteCircleMember(memberId, clean, inviteRole));
+              setInviteName("");
+            }}
+          >
+            Send invite
+          </Button>
+        </div>
+      </Panel>
+    </section>
+  );
+}
+
+function SpendingLimitsSection({ helperName }: { helperName: string }) {
+  const care = useCarePlatform();
+  const { run } = useCarePlatformActions();
+  const [ridesLimitDraft, setRidesLimitDraft] = useState<string | null>(null);
+  const [deliveryLimitDraft, setDeliveryLimitDraft] = useState<string | null>(null);
+  const [servicesLimitDraft, setServicesLimitDraft] = useState<string | null>(null);
+  const [askEveryTimeDraft, setAskEveryTimeDraft] = useState<boolean | null>(null);
+  const ridesDollars = ridesLimitDraft ?? dollarsOf(care.rides.fareCapCents);
+  const deliveryDollars = deliveryLimitDraft ?? dollarsOf(care.deliveries.spendCapCents);
+  const servicesDollars = servicesLimitDraft ?? dollarsOf(care.services.serviceCapCents);
+  const askEveryTime = askEveryTimeDraft ?? (care.rides.askEveryTime && care.deliveries.askEveryTime && care.services.askEveryTime);
+  return (
+    <section aria-label="Spending limits" className="flex flex-col gap-3">
+      <PageHeading level="section">Spending limits</PageHeading>
+      <Panel className="flex flex-col gap-4">
+        <div className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+          <div className="flex flex-col gap-1.5">
+            <label htmlFor="rides-limit-input" className="text-body font-bold text-foreground">Rides ($)</label>
+            <Input
+              id="rides-limit-input"
+              inputMode="numeric"
+              value={ridesDollars}
+              onChange={(event) => setRidesLimitDraft(event.currentTarget.value)}
+            />
+          </div>
+          <div className="flex flex-col gap-1.5">
+            <label htmlFor="delivery-limit-input" className="text-body font-bold text-foreground">Delivery ($)</label>
+            <Input
+              id="delivery-limit-input"
+              inputMode="numeric"
+              value={deliveryDollars}
+              onChange={(event) => setDeliveryLimitDraft(event.currentTarget.value)}
+            />
+          </div>
+          <div className="flex flex-col gap-1.5">
+            <label htmlFor="services-limit-input" className="text-body font-bold text-foreground">Home services ($)</label>
+            <Input
+              id="services-limit-input"
+              inputMode="numeric"
+              value={servicesDollars}
+              onChange={(event) => setServicesLimitDraft(event.currentTarget.value)}
+            />
+          </div>
+        </div>
+        <SettingsSwitchRow
+          title="Ask before every purchase"
+          subtitle={`Check with ${helperName} before booking rides, deliveries, or services.`}
+          checked={askEveryTime}
+          onCheckedChange={setAskEveryTimeDraft}
+        />
+        <div>
+          <Button
+            variant="prominent"
+            size="pill"
+            onClick={() => {
+              void run((service) => service.updateSpendingLimits({
+                ridesCents: parseDollarsToCents(ridesDollars, care.rides.fareCapCents),
+                deliveryCents: parseDollarsToCents(deliveryDollars, care.deliveries.spendCapCents),
+                servicesCents: parseDollarsToCents(servicesDollars, care.services.serviceCapCents),
+                askEveryTime,
+              }));
+              setRidesLimitDraft(null);
+              setDeliveryLimitDraft(null);
+              setServicesLimitDraft(null);
+              setAskEveryTimeDraft(null);
+            }}
+          >
+            Save spending limits
+          </Button>
+        </div>
+      </Panel>
+    </section>
+  );
+}
+
+function ActivityLogSection() {
+  const care = useCarePlatform();
+  const recentAuditEntries = [...care.auditLog.entries].reverse().slice(0, 10);
+  return (
+    <section aria-label="Activity log" className="flex flex-col gap-3">
+      <PageHeading level="section">Activity log</PageHeading>
+      {recentAuditEntries.length === 0 ? (
+        <EmptyState title="No recent activity yet" />
+      ) : (
+        <div className="flex flex-col gap-2.5">
+          {recentAuditEntries.map((entry) => (
+            <ListRow
+              key={entry.entrySeq}
+              title={entry.actionCode.replace(/[._-]+/g, " ")}
+              subtitle={`${entry.category} · #${entry.entrySeq}`}
+              trailing={<SignalBadge tone={entry.resultKind === "AllowAudit" ? "ok" : "warn"} size="sm">{entry.resultKind === "AllowAudit" ? "Recorded" : "Blocked"}</SignalBadge>}
+            />
+          ))}
+        </div>
+      )}
+    </section>
+  );
+}
+
 function PeopleWhoHelpPage() {
   const care = useCarePlatform();
   const { run } = useCarePlatformActions();
-  const [confirmAccessFor, setConfirmAccessFor] = useState<{ readonly id: string; readonly name: string; readonly target: Access } | null>(null);
+  const [confirmPermission, setConfirmPermission] = useState<{
+    readonly id: string;
+    readonly name: string;
+    readonly permission: "view" | "control";
+  } | null>(null);
+  const [confirmRevoke, setConfirmRevoke] = useState<{ readonly id: string; readonly name: string } | null>(null);
   const { circle } = care;
+  const videoCallingEnabled = care.remote.videoCallingEnabled;
   const helperName = primaryHelperNameOf(circle);
   const activeMembers = circle.knownIds
     .filter((id) => id !== "senior" && statusOf(circle, id) === "ActiveMember")
@@ -254,8 +436,22 @@ function PeopleWhoHelpPage() {
   return (
     <div className="flex flex-col gap-5 pb-6">
       <PageText tone="secondary">
-        Choose who can call you and whether they can see or help on your screen during a video call.
+        {videoCallingEnabled
+          ? "Choose who is in your Care Circle, whether they can see or control your screen, and your spending limits."
+          : "Choose who is in your Care Circle, whether they can see your screen, and your spending limits."}
       </PageText>
+
+      <Panel className="flex items-center justify-between gap-3">
+        <div>
+          <div className="text-body-lg font-bold text-foreground">Care plan</div>
+          <div className="text-body text-muted-foreground">
+            {circle.carePlan === "ManagedMemorySupport" ? "Managed memory support" : "Standard"}
+          </div>
+        </div>
+        <SignalBadge tone="info" size="sm">
+          {circle.carePlan === "ManagedMemorySupport" ? "Managed" : "Standard"}
+        </SignalBadge>
+      </Panel>
 
       {activeMembers.length === 0 && invitedMembers.length === 0 ? (
         <EmptyState title="No one added yet" />
@@ -269,38 +465,48 @@ function PeopleWhoHelpPage() {
                 <Avatar name={person.name} size={52} />
                 <div>
                   <div className="text-body-lg font-bold text-foreground">{person.name}</div>
-                  <div className="text-body text-muted-foreground">
-                    {role === "PrimaryCaregiver" ? "Primary caregiver" : role === "CaregiverEditor" ? "Family helper" : "Family member"}
-                  </div>
+                  <div className="text-body text-muted-foreground">{roleLabel(role)}</div>
                 </div>
-                {person.hasCompanion ? <SignalBadge tone="ok" size="sm" className="ml-auto">Connected</SignalBadge> : null}
+                <div className="ml-auto flex items-center gap-2">
+                  {person.hasCompanion ? <SignalBadge tone="ok" size="sm">Connected</SignalBadge> : null}
+                  {role !== "PrimaryCaregiver" ? (
+                    <Button variant="tinted-warn" size="pill" onClick={() => setConfirmRevoke({ id, name: person.name })}>
+                      Remove
+                    </Button>
+                  ) : null}
+                </div>
               </div>
 
-              <div className="flex flex-wrap gap-2.5" role="radiogroup" aria-label={`Screen access for ${person.name}`}>
-                {accessChoices.map((choice) => {
-                  const selected = person.access === choice.value;
-                  return (
-                    <Button
-                      key={choice.value}
-                      role="radio"
-                      aria-checked={selected}
-                      variant="tinted"
-                      size="pill"
-                      className={selected ? "ring-2 ring-primary" : undefined}
-                      onClick={() => {
-                        if (selected) return;
-                        if (accessRank(choice.value) > accessRank(person.access)) {
-                          setConfirmAccessFor({ id, name: person.name, target: choice.value });
+              {role !== "ConciergeAgent" ? (
+                <div className="flex flex-col gap-3">
+                  <SettingsSwitchRow
+                    title="Can see my screen"
+                    subtitle={`Let ${person.name} view your screen when you share it.`}
+                    checked={person.canViewScreen}
+                    onCheckedChange={(on) => {
+                      if (on) {
+                        setConfirmPermission({ id, name: person.name, permission: "view" });
+                      } else {
+                        void run((service) => service.setCircleScreenView(id, false));
+                      }
+                    }}
+                  />
+                  {videoCallingEnabled ? (
+                    <SettingsSwitchRow
+                      title="Can control my screen"
+                      subtitle={`Let ${person.name} tap or guide on your screen during a video call.`}
+                      checked={person.canControlScreen}
+                      onCheckedChange={(on) => {
+                        if (on) {
+                          setConfirmPermission({ id, name: person.name, permission: "control" });
                         } else {
-                          void run((service) => service.setCircleAccess(id, choice.value));
+                          void run((service) => service.setCircleScreenControl(id, false));
                         }
                       }}
-                    >
-                      {choice.label}
-                    </Button>
-                  );
-                })}
-              </div>
+                    />
+                  ) : null}
+                </div>
+              ) : null}
             </Panel>
           ))}
         </div>
@@ -315,13 +521,24 @@ function PeopleWhoHelpPage() {
                 key={id}
                 leading={<Avatar name={person.name} size={48} />}
                 title={person.name}
-                subtitle={role === "PrimaryCaregiver" ? "Primary caregiver" : role === "CaregiverEditor" ? "Family helper" : "Family member"}
-                trailing={<SignalBadge tone="info" size="sm">Invited</SignalBadge>}
+                subtitle={roleLabel(role)}
+                trailing={
+                  <div className="flex items-center gap-2">
+                    <SignalBadge tone="info" size="sm">Invited</SignalBadge>
+                    <Button variant="tinted-warn" size="pill" onClick={() => setConfirmRevoke({ id, name: person.name })}>
+                      Remove
+                    </Button>
+                  </div>
+                }
               />
             ))}
           </div>
         </section>
       ) : null}
+
+      <InviteCareCircleSection knownIds={circle.knownIds} />
+      <SpendingLimitsSection helperName={helperName} />
+      <ActivityLogSection />
 
       {circle.proposedSeniorPhoto !== "" ? (
         <Panel className="flex flex-col gap-3">
@@ -339,32 +556,59 @@ function PeopleWhoHelpPage() {
         </Panel>
       ) : null}
 
-      <Dialog open={confirmAccessFor !== null} onOpenChange={(open) => { if (!open) setConfirmAccessFor(null); }}>
+      <Dialog open={confirmPermission !== null} onOpenChange={(open) => { if (!open) setConfirmPermission(null); }}>
         <DialogContent className="gap-4">
           <DialogTitle>
-            {confirmAccessFor?.target === "SeeScreen"
-              ? `Let ${confirmAccessFor.name} see your screen?`
-              : `Let ${confirmAccessFor?.name} help on your screen?`}
+            {confirmPermission?.permission === "view"
+              ? `Let ${confirmPermission.name} see your screen?`
+              : `Let ${confirmPermission?.name} control your screen?`}
           </DialogTitle>
           <PageText tone="secondary">
-            {confirmAccessFor?.target === "SeeScreen"
-              ? `During a video call, ${confirmAccessFor.name} will be able to see your screen when you share it. Passwords, Documents, and these settings stay hidden, and you can tap Stop Sharing at any time.`
-              : `During a video call, ${confirmAccessFor?.name} will be able to tap on your screen when you share it. Passwords, Documents, and these settings stay hidden, and you can tap Stop Sharing at any time.`}
+            {confirmPermission?.permission === "view"
+              ? `When you share your screen, ${confirmPermission.name} will be able to see it. Passwords, Documents, and these settings stay hidden, and you can tap Stop Sharing at any time.`
+              : `During a video call, ${confirmPermission?.name} will be able to tap on your screen when you share it. Passwords, Documents, and these settings stay hidden, and you can tap Stop Sharing at any time.`}
           </PageText>
           <DialogActions>
             <Button
               variant="prominent"
               size="pill"
               onClick={() => {
-                if (confirmAccessFor) {
-                  void run((service) => service.setCircleAccess(confirmAccessFor.id, confirmAccessFor.target));
+                if (confirmPermission) {
+                  const target = confirmPermission;
+                  void run((service) => (target.permission === "view"
+                    ? service.setCircleScreenView(target.id, true)
+                    : service.setCircleScreenControl(target.id, true)));
                 }
-                setConfirmAccessFor(null);
+                setConfirmPermission(null);
               }}
             >
               Allow
             </Button>
-            <Button variant="tinted" size="pill" onClick={() => setConfirmAccessFor(null)}>Cancel</Button>
+            <Button variant="tinted" size="pill" onClick={() => setConfirmPermission(null)}>Cancel</Button>
+          </DialogActions>
+        </DialogContent>
+      </Dialog>
+
+      <Dialog open={confirmRevoke !== null} onOpenChange={(open) => { if (!open) setConfirmRevoke(null); }}>
+        <DialogContent className="gap-4">
+          <DialogTitle>Remove {confirmRevoke?.name ?? "this person"}?</DialogTitle>
+          <PageText tone="secondary">
+            {confirmRevoke ? `${confirmRevoke.name} will lose access to your Care Circle right away.` : ""}
+          </PageText>
+          <DialogActions>
+            <Button
+              variant="tinted-warn"
+              size="pill"
+              onClick={() => {
+                if (confirmRevoke) {
+                  void run((service) => service.revokeCircleMember(confirmRevoke.id));
+                }
+                setConfirmRevoke(null);
+              }}
+            >
+              Remove
+            </Button>
+            <Button variant="tinted" size="pill" onClick={() => setConfirmRevoke(null)}>Cancel</Button>
           </DialogActions>
         </DialogContent>
       </Dialog>
@@ -372,13 +616,23 @@ function PeopleWhoHelpPage() {
   );
 }
 
-function RememberedSettingsPage() {
+const localPiiBadge: Readonly<Record<PiiToggleRow, { readonly label: string; readonly tone: "ok" | "info" | "neutral" }>> = {
+  PiiRowLoaded: { label: "Model loaded", tone: "ok" },
+  PiiRowLoading: { label: "Loading model…", tone: "info" },
+  PiiRowUnloading: { label: "Unloading model…", tone: "info" },
+  PiiRowUnloaded: { label: "Model unloaded", tone: "neutral" },
+  PiiRowUnavailable: { label: "Unavailable on this device", tone: "neutral" },
+};
+
+function RememberedSettingsPage({ preferences, preview }: { preferences: DisplayPreferences; preview: (settings: DisplayPreferences) => void }) {
   const runtime = useRuntime();
   const saved = useSavedDetails();
+  const localPiiState = useLocalPii();
   const care = useCarePlatform();
   const { run } = useCarePlatformActions();
   const website = useWebsiteRequests();
   const { workspace, send } = useWorkspace();
+  const piiStatus = localPiiBadge[piiRow(localPiiState)];
   const [nameInput, setNameInput] = useState("");
   const [confirmForgetAll, setConfirmForgetAll] = useState(false);
   const [confirmForgetFact, setConfirmForgetFact] = useState<PersonalFact | null>(null);
@@ -532,6 +786,22 @@ function RememberedSettingsPage() {
             </Button>
           </Alert>
         ) : null}
+      </section>
+
+      <section aria-label="Privacy on this tablet" className="flex flex-col gap-3">
+        <div className="flex items-center justify-between gap-3">
+          <PageHeading level="section">Privacy on this tablet</PageHeading>
+          <SignalBadge tone={piiStatus.tone} size="sm">{piiStatus.label}</SignalBadge>
+        </div>
+        <SettingsSwitchRow
+          title="Local PII redaction"
+          subtitle="Runs a small model on this tablet to hide names, emails, and addresses before asking Grace Cloud, then restores them in replies. Turn off to unload the model and free memory."
+          checked={preferences.localPiiRedaction}
+          onCheckedChange={(localPiiRedaction) => preview({ ...preferences, localPiiRedaction })}
+        />
+        <PageText tone="secondary">
+          Passwords, payment cards, and verification codes are always kept off Grace Cloud, even when this switch is off.
+        </PageText>
       </section>
 
       <ListRow
@@ -871,7 +1141,7 @@ export function Settings({ hostedAppointment, ...props }: Pick<ComponentProps<"d
       ) : page === "PeopleWhoHelpSettings" ? (
         <PeopleWhoHelpPage />
       ) : page === "RememberedSettings" ? (
-        <RememberedSettingsPage />
+        <RememberedSettingsPage preferences={preferences} preview={preview} />
       ) : page === "AboutSettings" ? (
         <AboutSettingsPage canRerunSetup={canRerunSetup} />
       ) : <EmptyState title="Nothing here yet." />}

@@ -2,7 +2,7 @@
 import { initialCall, type Call } from "@repo/shared";
 
 export const liveCallWithAnna: Call = {
-  callId: 1, configured: true, supportStaffed: false, callable: ["anna", "tom", "ben"], seeScreen: ["anna", "tom"], helpOnScreen: ["anna"], managedPrimary: "", primaryCaregiver: "",
+  callId: 1, videoCallingEnabled: true, configured: true, supportStaffed: false, callable: ["anna", "tom", "ben"], seeScreen: ["anna", "tom"], helpOnScreen: ["anna"], managedPrimary: "", primaryCaregiver: "",
   quietHours: false, ringSilent: false,
   phase: "Live", endReason: "NotEnded", caller: "senior", withWhom: "anna", wantsScreen: false, ringSec: 0, ringDelivered: true,
   people: ["senior", "anna"], joined: ["senior", "anna"], seniorAnswered: true, micOff: [], camOff: [], reconnecting: [], joinAsked: [], lastAddedBy: "", lastAdded: "",

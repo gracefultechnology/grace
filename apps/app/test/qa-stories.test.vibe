@@ -1392,7 +1392,7 @@ describe("Grace story-driven QA coverage", () => {
     provide application(undefined) {
       const care = try CarePlatform
       const daySpan = startDay(5000)
-      try care.addTabletReminder({ title: "Cardiology checkup", category: "Custom", timeLabel: "2:00 PM", recurrence: "Once", tellFamily: false })
+      try care.addTabletReminder({ title: "Cardiology checkup", timeLabel: "2:00 PM", recurrence: "Once", tellFamily: false })
       const snap = try care.snapshot()
       const hasAdded = snap.reminders.some((r) => r.title === "Cardiology checkup")
       try Effect.try(() => {

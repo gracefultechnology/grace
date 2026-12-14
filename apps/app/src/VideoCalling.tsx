@@ -1,8 +1,8 @@
 // spec/shared/calling.md, "Story: Call someone from the tablet"; spec/shared/calling.md, "Story: Answer a call"; spec/shared/calling.md, "Story: Help on the screen during a call"; spec/shared/calling.md, "Story: Keep the call while using the tablet"; spec/shared/calling.md, "Story: Someone asks to join"; spec/shared/calling.md, "Story: Get help from Grace Help"
-import { connectLiveKitRoom, personOf } from "@repo/shared";
+import { personOf } from "@repo/shared";
 import { Alert, AppWindow, Avatar, Button, Dialog, DialogActions, DialogContent, DialogTitle, EmptyState, ListRow, PageHeading, PageText, Panel, SettingsSwitchRow, SignalBadge } from "@repo/ui";
 import { Mic, MicOff, MonitorUp, PhoneOff, UserPlus, Video, VideoOff } from "lucide-react";
-import { useCallback, useRef, useState } from "react";
+import { useCallback, useState } from "react";
 import { type CarePlatformSnapshot, isRemoteStopPillVisible } from "./carePlatform.vibe";
 import { OfflineSurfaceBanner } from "./NoInternet.tsx";
 import { OverPage } from "./PageLayer.tsx";
@@ -17,10 +17,81 @@ function personLabel(snapshot: CarePlatformSnapshot, id: string): string {
 
 function accessCaption(snapshot: CarePlatformSnapshot, id: string): string {
   if (id === "graceHelp") return "Support desk";
-  const access = personOf(snapshot.circle, id).access;
-  if (access === "HelpOnScreen") return "Can help on your screen";
-  if (access === "SeeScreen") return "Can see your screen";
+  const person = personOf(snapshot.circle, id);
+  const canControl = snapshot.remote.videoCallingEnabled && person.canControlScreen;
+  if (person.canViewScreen && canControl) return "Can see and control your screen";
+  if (canControl) return "Can control your screen";
+  if (person.canViewScreen) return "Can see your screen";
   return "Video calls only";
+}
+
+function attachMedia(el: HTMLMediaElement | null, stream: MediaStream | null) {
+  if (!el) return;
+  if (el.srcObject !== stream) el.srcObject = stream;
+  if (stream !== null) {
+    const playPromise = el.play();
+    if (playPromise !== undefined) void playPromise.catch(() => undefined);
+  }
+}
+
+function RemoteParticipantTile({
+  identity,
+  name,
+  video,
+  audio,
+  muted,
+  videoDisabled,
+  roomName,
+  url,
+}: {
+  identity: string;
+  name: string;
+  video: MediaStream | null;
+  audio: MediaStream | null;
+  muted: boolean;
+  videoDisabled: boolean;
+  roomName?: string;
+  url?: string;
+}) {
+  const bindVideo = useCallback((el: HTMLVideoElement | null) => {
+    attachMedia(el, video);
+  }, [video]);
+  const bindAudio = useCallback((el: HTMLAudioElement | null) => {
+    attachMedia(el, audio);
+  }, [audio]);
+
+  return (
+    <div
+      data-participant-tile={identity}
+      className="relative overflow-hidden rounded-row border border-border bg-card shadow-tile"
+    >
+      <video
+        ref={bindVideo}
+        autoPlay
+        playsInline
+        aria-label={`Video from ${name}`}
+        data-livekit-room={roomName}
+        data-livekit-url={url}
+        className="h-[240px] w-full bg-surface-subtle object-cover"
+      />
+      <audio ref={bindAudio} autoPlay aria-label={`Audio from ${name}`} />
+      {video === null ? (
+        <div className="pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-2">
+          <Avatar name={name} size={64} />
+          <div className="text-body-lg font-bold text-foreground">{name}</div>
+        </div>
+      ) : null}
+      <div className="absolute right-3 bottom-3 left-3 flex flex-wrap items-center justify-between gap-2">
+        <span className="rounded-full bg-card/90 px-3 py-1 text-caption font-bold text-foreground shadow-tile">
+          {name}
+        </span>
+        <div className="flex flex-wrap gap-1.5">
+          {muted ? <SignalBadge tone="neutral" size="sm">Muted</SignalBadge> : null}
+          {videoDisabled ? <SignalBadge tone="neutral" size="sm">Camera off</SignalBadge> : null}
+        </div>
+      </div>
+    </div>
+  );
 }
 
 function LiveCallStage({
@@ -35,53 +106,23 @@ function LiveCallStage({
   onOpenInvite: () => void;
 }) {
   const { run } = useCarePlatformActions();
-  const { remote, livekit } = snapshot;
-  const remoteAudioRef = useRef<HTMLAudioElement | null>(null);
+  const { remote, livekit, liveCall } = snapshot;
   const micMuted = remote.micOff.includes("senior");
   const camOff = remote.camOff.includes("senior");
   const sharing = isRemoteStopPillVisible(remote.sharePhase);
   const shareViewers = remote.joined.filter((id) => id !== "senior" && (remote.seeScreen.includes(id) || id === "graceHelp"));
   const graceHelpInCall = remote.joined.includes("graceHelp");
+  const remoteIds = remote.joined.filter((id) => id !== "senior").slice(0, 3);
+  const extraTileIds = liveCall.tiles
+    .map((tile) => tile.identity)
+    .filter((identity) => !remoteIds.includes(identity))
+    .slice(0, Math.max(0, 3 - remoteIds.length));
+  const participantIds = [...remoteIds, ...extraTileIds];
+  const displayParticipants = participantIds.length > 0 ? participantIds : [remote.withWhom || "primary"];
 
   const bindSelfVideo = useCallback((el: HTMLVideoElement | null) => {
-    if (!el || camOff) return;
-    const mediaDevices = navigator.mediaDevices;
-    if (typeof mediaDevices?.getUserMedia !== "function") return;
-    let active = true;
-    let attached: MediaStream | null = null;
-    void mediaDevices.getUserMedia({ video: true, audio: !micMuted }).then((stream) => {
-      if (!active) {
-        for (const track of stream.getTracks()) track.stop();
-        return;
-      }
-      attached = stream;
-      el.srcObject = stream;
-      const playPromise = el.play();
-      if (playPromise !== undefined) void playPromise.catch(() => undefined);
-    }, () => undefined);
-    return () => {
-      active = false;
-      el.srcObject = null;
-      if (attached) {
-        for (const track of attached.getTracks()) track.stop();
-      }
-    };
-  }, [camOff, micMuted]);
-
-  const bindRemoteMedia = useCallback((el: HTMLVideoElement | null) => {
-    if (!el || !livekit) return;
-    el.setAttribute("data-livekit-room", livekit.roomName);
-    el.setAttribute("data-livekit-url", livekit.url);
-    const session = connectLiveKitRoom({
-      connection: livekit,
-      remoteVideoEl: el,
-      remoteAudioEl: remoteAudioRef.current,
-      attachLocalMedia: !camOff,
-    });
-    return () => {
-      session.disconnect();
-    };
-  }, [livekit, camOff]);
+    attachMedia(el, camOff ? null : liveCall.local);
+  }, [camOff, liveCall.local]);
 
   return (
     <div className="flex flex-col gap-4">
@@ -90,7 +131,7 @@ function LiveCallStage({
           <div className="flex items-center gap-3">
             <SignalBadge tone="ok" size="sm">On call</SignalBadge>
             <PageHeading level="title">
-              {remote.joined.filter((id) => id !== "senior").map((id) => personLabel(snapshot, id)).join(", ") || activeWithName}
+              {remoteIds.map((id) => personLabel(snapshot, id)).join(", ") || activeWithName}
             </PageHeading>
           </div>
           {livekit ? <SignalBadge tone="info" size="sm">Encrypted video</SignalBadge> : null}
@@ -103,14 +144,24 @@ function LiveCallStage({
         ) : null}
 
         <div className="relative overflow-hidden rounded-row bg-card p-4 shadow-tile">
-          <video
-            ref={bindRemoteMedia}
-            autoPlay
-            playsInline
-            aria-label={`Video from ${activeWithName}`}
-            className="h-[260px] w-full rounded-row bg-surface-subtle object-cover"
-          />
-          <audio ref={remoteAudioRef} autoPlay aria-label={`Audio from ${activeWithName}`} />
+          <div className={displayParticipants.length > 1 ? "grid grid-cols-1 gap-3 sm:grid-cols-2" : "grid grid-cols-1 gap-3"}>
+            {displayParticipants.map((id, index) => {
+              const tile = liveCall.tiles.find((entry) => entry.identity === id) ?? (index === 0 ? liveCall.tiles[0] : undefined);
+              return (
+                <RemoteParticipantTile
+                  key={id}
+                  identity={id}
+                  name={personLabel(snapshot, id)}
+                  video={tile?.video ?? null}
+                  audio={tile?.audio ?? null}
+                  muted={remote.micOff.includes(id)}
+                  videoDisabled={remote.camOff.includes(id)}
+                  roomName={index === 0 ? livekit?.roomName : undefined}
+                  url={index === 0 ? livekit?.url : undefined}
+                />
+              );
+            })}
+          </div>
           <div className="absolute right-6 bottom-6 w-[160px] overflow-hidden rounded-row border border-border bg-card shadow-tile">
             {camOff ? (
               <div className="flex h-[108px] flex-col items-center justify-center gap-1 p-2 text-center">
@@ -130,8 +181,8 @@ function LiveCallStage({
           </div>
         </div>
 
-        <div className="grid grid-cols-2 gap-4 sm:grid-cols-3">
-          {remote.joined.map((id) => {
+        <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
+          {remote.joined.slice(0, 4).map((id) => {
             const name = personLabel(snapshot, id);
             const muted = remote.micOff.includes(id);
             const videoDisabled = remote.camOff.includes(id);
@@ -222,6 +273,7 @@ export function VideoCalling({ onClose, ...cover }: Covered & { onClose: () => v
   const [inviteOpen, setInviteOpen] = useState(false);
 
   const { remote } = snapshot;
+  if (!remote.videoCallingEnabled) return null;
   const callable = remote.callable;
   const inLiveCall = remote.phase === "Live";
   const isRinging = remote.phase === "Ringing";
@@ -373,11 +425,12 @@ export function IncomingCallOverlay() {
   const { run } = useCarePlatformActions();
   const { send } = useWorkspaceActions();
   const { remote, circle } = snapshot;
+  if (!remote.videoCallingEnabled) return null;
   const incoming = remote.phase === "Ringing" && remote.caller !== "" && remote.caller !== "senior";
   const callerName = incoming ? personLabel(snapshot, remote.caller) : "";
-  const callerAccess = incoming ? personOf(circle, remote.caller).access : "CallOnly";
-  const canShare = callerAccess === "SeeScreen" || callerAccess === "HelpOnScreen";
-  const canHelp = callerAccess === "HelpOnScreen";
+  const callerPerson = incoming ? personOf(circle, remote.caller) : undefined;
+  const canShare = callerPerson?.canViewScreen === true;
+  const canHelp = callerPerson?.canControlScreen === true;
 
   const accept = (mode: "talk" | "see" | "help") => {
     void run((care) => care.answerCall(mode));

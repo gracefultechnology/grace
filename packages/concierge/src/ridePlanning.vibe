@@ -40,7 +40,7 @@ import {
   RideDispatchProvider,
 } from "./providers.vibe"
 
-export { RidePlanningRejected, boardingBufferFor, decodeRidesState, rideForEvent, rideGlance, ridePlanningInitial }
+export { RidePlanningRejected, boardingBufferFor, canBookRide, canCancelRide, decodeRidesState, homeLegNeeded, rideForEvent, rideGlance, ridePlanningInitial }
 export type {
   Driver,
   Mobility,
@@ -112,6 +112,11 @@ function rideOf(rides: Rides, id: string): Ride | undefined {
   return rides.rides.find((r) => r.id === id)
 }
 
+export type RideDispatchOptions = {
+  readonly idempotencyKey?: string
+  readonly correlationId?: string
+}
+
 export service RidePlanningService {
   static readonly key = "@repo/concierge/RidePlanningService"
   state(): Rides!!
@@ -122,11 +127,11 @@ export service RidePlanningService {
   quoteRide(req: QuoteRideRequest): Rides!RidePlanningRejected
   askCaregiverToBook(id: string, by: Sender<RideActor>): Rides!RidePlanningRejected
   declineRide(id: string, by: Sender<RideActor>): Rides!RidePlanningRejected
-  bookRide(id: string, by: Sender<RideActor>): BookedTripResult!(RidePlanningRejected | ProviderBoundaryError)
+  bookRide(id: string, by: Sender<RideActor>, opts?: RideDispatchOptions): BookedTripResult!(RidePlanningRejected | ProviderBoundaryError)
   assignDriver(req: AssignDriverRequest): Rides!RidePlanningRejected
   reportRideEvent(id: string, vendorEvent: VendorRideEvent): Rides!RidePlanningRejected
   reportCancelFee(id: string, feeCents: number): Rides!RidePlanningRejected
-  cancelRide(id: string, by: Sender<RideActor>): CancelledRideResult!(RidePlanningRejected | ProviderBoundaryError)
+  cancelRide(id: string, by: Sender<RideActor>, opts?: RideDispatchOptions): CancelledRideResult!(RidePlanningRejected | ProviderBoundaryError)
   requoteRide(id: string, whenMin: number): Rides!RidePlanningRejected
   markNoLongerFits(calendarRef: string): Rides!RidePlanningRejected
   advanceRideClock(minutes: number): Rides!RidePlanningRejected
@@ -141,12 +146,20 @@ export const ridePlanningFromMachine = Layer.effect(
     const dispatchProvider = try RideDispatchProvider
     const gate = try Semaphore.make(1)
 
-    effect function dispatchLeg(ride: Ride, pickupTimeMin: number) {
+    effect function dispatchLeg(
+      ride: Ride,
+      pickupTimeMin: number,
+      idempotencyKey?: string,
+      correlationId?: string,
+    ) {
       return try dispatchProvider.dispatchTrip({
         provider: ride.quote.provider,
         pickupTimeMin: Math.max(pickupTimeMin, 1),
         mobilityClass: ride.mobility,
         driverNote: ride.driverNote,
+        ...(ride.quote.quoteRef !== "" ? { quoteRef: ride.quote.quoteRef } : {}),
+        ...(idempotencyKey === undefined ? {} : { idempotencyKey }),
+        ...(correlationId === undefined ? {} : { correlationId }),
       })
     }
 
@@ -197,7 +210,7 @@ export const ridePlanningFromMachine = Layer.effect(
       effect declineRide(id: string, by: Sender<RideActor>) {
         return try gate.withPermits(1)(rides.send<RideEvent>({ type: "declineRide", id }, by))
       },
-      effect bookRide(id: string, by: Sender<RideActor>) {
+      effect bookRide(id: string, by: Sender<RideActor>, opts?: RideDispatchOptions) {
         return try gate.withPermits(1)(
           effect {
             const current = try rides.get()
@@ -209,14 +222,16 @@ export const ridePlanningFromMachine = Layer.effect(
                 provider: "RideDispatchProvider",
                 operation: "dispatchTrip",
                 reason: "The ride cannot be booked now",
+                uncertain: false,
               })
             }
             uninterruptible {
-              const receipt = try dispatchLeg(ride, ride.pickupMin)
+              const receipt = try dispatchLeg(ride, ride.pickupMin, opts?.idempotencyKey, opts?.correlationId)
+              const homeKey = opts?.idempotencyKey === undefined ? undefined : `${opts.idempotencyKey}-home`
               const homeReceipt = homeId === ""
                 ? undefined
-                : dispatchLeg(ride, ride.returnAtMin) catch effect (err) => {
-                    try Effect.ignore(dispatchProvider.cancelTrip(receipt.tripRef))
+                : dispatchLeg(ride, ride.returnAtMin, homeKey, opts?.correlationId) catch effect (err) => {
+                    try Effect.ignore(dispatchProvider.cancelTrip(receipt.tripRef, ride.quote.provider, undefined, opts?.correlationId))
                     throw err
                   }
               const booked = try rides.send<RideEvent>({ type: "bookRide", id, homeId }, by)
@@ -240,19 +255,20 @@ export const ridePlanningFromMachine = Layer.effect(
       effect reportCancelFee(id: string, feeCents: number) {
         return try gate.withPermits(1)(rides.send<RideEvent>({ type: "reportCancelFee", id, feeCents }, sentBy("DriverWebhook")))
       },
-      effect cancelRide(id: string, by: Sender<RideActor>) {
+      effect cancelRide(id: string, by: Sender<RideActor>, opts?: RideDispatchOptions) {
         return try gate.withPermits(1)(
           effect {
-            const current = try rides.get()
-            const ride = rideOf(current, id)
-            if (ride === undefined || !canCancelRide(current, id, by)) {
+            const snapshot = try rides.get()
+            const targetRide = rideOf(snapshot, id)
+            if (targetRide === undefined || !canCancelRide(snapshot, id, by)) {
               const state = try rides.send<RideEvent>({ type: "cancelRide", id }, by)
               return { state, cancelled: [] }
             }
-            const legs = current.rides.filter((r) => (r.id === id || (r.leg === "RideHome" && r.returnOf === id)) && r.vendorRef !== "" && r.phase !== "Cancelled" && r.phase !== "OnTrip" && r.phase !== "Arrived")
+            const legs = snapshot.rides.filter((r) => (r.id === id || (r.leg === "RideHome" && r.returnOf === id)) && r.vendorRef !== "" && r.phase !== "Cancelled" && r.phase !== "OnTrip" && r.phase !== "Arrived")
             const cancelled: RideCancelReceipt[] = []
             for (const leg of legs) {
-              cancelled.push(try dispatchProvider.cancelTrip(leg.vendorRef))
+              const legKey = opts?.idempotencyKey === undefined ? undefined : `${opts.idempotencyKey}-${leg.id}`
+              cancelled.push(try dispatchProvider.cancelTrip(leg.vendorRef, leg.quote.provider, legKey, opts?.correlationId))
             }
             const state = try rides.send<RideEvent>({ type: "cancelRide", id }, by)
             try recordRideReceipt("ride-cancel", state)

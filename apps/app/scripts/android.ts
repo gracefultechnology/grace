@@ -71,6 +71,7 @@ const Policy = Schema.Struct({
 });
 const policy = Schema.decodeUnknownSync(Policy)(readJson(path.join(app, "agent/policy.json")));
 const pluginLoad = Object.keys(policy.plugins.load);
+const androidBundlePlugins = pluginLoad.filter((name) => name !== "@elizaos/plugin-local-inference");
 if (pluginLoad.some((name) => Object.hasOwn(policy.plugins.refuse, name)))
   throw new Error("Grace's device policy cannot load a plugin it refuses");
 if (Object.keys(policy.actions.grace).some((name) => Object.hasOwn(policy.actions.upstream.refuse, name)))
@@ -111,6 +112,12 @@ const wakeNotices = [
   { name: "sherpa-onnx-license.txt", sha256: "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30" },
 ];
 const wakeKeywords = "▁HE Y ▁GRA CE @HEY_GRACE\n";
+const localPiiAssets = "grace-pii";
+const localPiiModelFiles = [
+  { name: "nym-pii-multilingual-small-q8_0-emb-f16-body.gguf", sha256: "047dca00892e3aff00ccc500095ab6c95d1f42f94da8a40300862bf4abd7ccf9" },
+  { name: "bert-tiny-pii-router-q8_0.gguf", sha256: "906d9bc01a8928f158e0ef8779365e759723368aaa867580e6291f1af22fa294" },
+];
+const localPiiNativeLibraries = ["libelizainference.so", "libparadeevoicejni.so"];
 const wakeDownload = "https://github.com/k2-fsa/sherpa-onnx/releases/download/";
 const wakeLimit = 64 * 1024 * 1024;
 const exportedComponents: Readonly<Record<string, string | null>> = {
@@ -352,7 +359,7 @@ const agentBundleInputs = ["agent/entry.vibe", "agent/graceProductPlugin.vibe", 
 
 function agentBundleInputDigest() {
   const hash = createHash("sha256");
-  hash.update(JSON.stringify(pluginLoad));
+  hash.update(JSON.stringify(androidBundlePlugins));
   for (const relative of agentBundleInputs) {
     hash.update("\0");
     hash.update(relative);
@@ -425,7 +432,7 @@ function bundleAgent(commit: string, bundle: string) {
     bundle,
     commit,
     sourceRoot,
-    JSON.stringify(pluginLoad),
+    JSON.stringify(androidBundlePlugins),
     "apps/app/agent/entry.vibe",
   ], {
     cwd: path.join(upstream, "packages/agent-host"),
@@ -436,7 +443,7 @@ function bundleAgent(commit: string, bundle: string) {
 
 function bundleMatches(manifestFile: string, commit: string) {
   const pin = Schema.decodeUnknownSync(BundlePin)(readJson(manifestFile));
-  return pin.sourceCommit === commit && isDeepStrictEqual(pin.plugins, pluginLoad);
+  return pin.sourceCommit === commit && isDeepStrictEqual(pin.plugins, androidBundlePlugins);
 }
 
 function readStamp(file: string) {
@@ -491,18 +498,24 @@ function agentRuntime(abi: Abi) {
 
 function writeAgentData(directory: string, agentOrigin: string) {
   const host = Schema.decodeUnknownSync(Schema.Record(Schema.String, Schema.Unknown))(readJson(path.join(app, "android/agent.json")));
-  writeJson(path.join(directory, "host.json"), { ...host, cloud: { baseUrl: agentOrigin, smallModel: policy.model, largeModel: policy.model } });
+  writeJson(path.join(directory, "host.json"), {
+    ...host,
+    cloud: { baseUrl: agentOrigin, smallModel: policy.model, largeModel: policy.model },
+    privacy: { secretSwap: true, piiSwap: true, localPiiRedaction: false },
+  });
   writeJson(path.join(directory, "policy.json"), {
     schema: 1,
     actions: { allowed: policy.actions.upstream.allow, refused: policy.actions.upstream.refuse, grace: policy.actions.grace },
-    plugins: { load: pluginLoad },
+    plugins: { load: androidBundlePlugins },
   });
 }
 
-function requiredEnclaveOrigin(value: string | undefined, release: boolean) {
-  const url = URL.parse(value?.trim() ?? "");
+function optionalEnclaveOrigin(value: string | undefined, release: boolean) {
+  const trimmed = value?.trim() ?? "";
+  if (trimmed === "") return "";
+  const url = URL.parse(trimmed);
   if (!url || url.protocol !== "https:" || url.href !== `${url.origin}/` || (release && url.hostname.endsWith(".invalid")))
-    throw new Error("Set GRACE_ENCLAVE_ORIGIN to the enclave's https origin: without it the tablet cannot sync care circle, calling, or home hazard alerts");
+    throw new Error("GRACE_ENCLAVE_ORIGIN must be an https origin without path, query, or fragment (and non-.invalid for release builds)");
   return url.origin;
 }
 
@@ -531,7 +544,7 @@ function buildAndroid({
     throw new Error("--update-allow-loopback-http is only available in debug builds");
   }
   const selected = cloudProfiles[cloudProfile];
-  const enclaveOrigin = requiredEnclaveOrigin(process.env.GRACE_ENCLAVE_ORIGIN, release);
+  const enclaveOrigin = optionalEnclaveOrigin(process.env.GRACE_ENCLAVE_ORIGIN, release);
   const output = fixture?.output ?? apkOutput(cloudProfile);
   const project = gradleProject(output, cloudProfile);
   const webDir = cloudProfile === standaloneProfile ? androidPaths.web : `${output}/web`;
@@ -589,6 +602,7 @@ function buildAndroid({
         ...Object.entries({
           CLOUD_PROFILE: cloudProfile, CLOUD_ENVIRONMENT: selected.environment, CLOUD_API_ORIGIN: selected.apiOrigin,
           CLOUD_WEB_ORIGIN: selected.webOrigin, CLOUD_CALLBACK_PATH: selected.callbackPath,
+          ENCLAVE_API_ORIGIN: enclaveOrigin,
           GRACE_UPDATE_MANIFEST_URL: resolvedUpdateManifestUrl,
           GRACE_UPDATE_ALLOWED_HOSTS: resolvedUpdateHosts,
           GRACE_UPDATE_SIGNER_SHA256: resolvedSignerSha256,
@@ -723,6 +737,18 @@ function writeCheckedManifest(cloudProfile: CloudProfile, directory: string, epi
     const xml = execFileSync(aapt, ["dump", "xmltree", file, "AndroidManifest.xml"], { encoding: "utf8" });
     const facts = manifestFacts(xml, badging);
     const entries = readApkEntries(file);
+    const voiceRoot = "assets/public/onboarding-voice/";
+    const packagedVoice = unzipEntry(file, voiceRoot + "manifest.json");
+    if (!packagedVoice.equals(readFileSync(path.join(app, "public/onboarding-voice/manifest.json")))) {
+      throw new Error(`${name} contains a stale offline voice manifest`);
+    }
+    const voiceLines = Schema.decodeUnknownSync(Schema.Struct({
+      lines: Schema.Record(Schema.String, Schema.Struct({
+        files: Schema.NonEmptyArray(Schema.String.check(Schema.isPattern(/^clips\/[a-z0-9-]+\.ogg$/))),
+      })),
+    }))(JSON.parse(packagedVoice.toString("utf8"))).lines;
+    const voiceFiles = new Set(Object.values(voiceLines).flatMap((line) => line.files));
+    if (voiceFiles.size === 0) throw new Error(`${name} has no offline voice clips`);
     const abis = entries.flatMap((entry) => /^lib\/([^/]+)\/libeliza_node\.so$/.exec(entry)?.slice(1) ?? []);
     if (abis.length !== 1) throw new Error(`${name} does not carry one agent runtime: libeliza_node.so for ${abis.join(", ") || "no processor type"}`);
     const abi = Schema.decodeUnknownSync(Abi)(abis[0]);
@@ -749,9 +775,14 @@ function writeCheckedManifest(cloudProfile: CloudProfile, directory: string, epi
     }
     const maps = entries.filter((entry) => entry.startsWith("assets/") && entry.endsWith(".map"));
     if (maps.length) problems.push(`Source maps are packaged: ${maps.slice(0, 3).join(", ")}`);
-    const inferenceEntries = entries.filter((entry) => forbiddenApkEntries.test(entry) && !allowedWake.has(entry));
+    const allowedLocalPii = new Set<string>([
+      ...localPiiModelFiles.map((entry) => `assets/${localPiiAssets}/${entry.name}`),
+      ...localPiiNativeLibraries.map((library) => `lib/${abi}/${library}`),
+    ]);
+    const inferenceEntries = entries.filter((entry) => forbiddenApkEntries.test(entry) && !allowedWake.has(entry) && !allowedLocalPii.has(entry));
     if (inferenceEntries.length) problems.push(`An unapproved model or local inference file is packaged: ${inferenceEntries.slice(0, 3).join(", ")}`);
     for (const entry of requiredApkEntries) if (!entries.includes(entry)) problems.push(`${entry} is missing`);
+    for (const clip of voiceFiles) if (!entries.includes(voiceRoot + clip)) problems.push(`${clip} is missing`);
     if (problems.length) throw new Error(`${name} fails the distribution check: ${problems.join("; ")}`);
     checkNetworkSecurity({ file, aapt, aapt2, manifestReference: facts.application.networkSecurityConfig, episodeCertificate });
     if (entries.includes("res/raw/billworld_episode_ca.pem") !== episodeCertificate) {

@@ -433,7 +433,8 @@ it('Use Home and Settings above Grace (spec/app/shell.md, "Story: Reach everyday
   await tap("Home");
   await expect.element(button("Expand")).toBeVisible();
   await tap("More apps");
-  await expect.element(page.getByRole("button", { name: /^Video calling\b/ })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: /^Reminders\b/ })).toBeVisible();
+  expect(page.getByRole("button", { name: /^Video calling\b/ }).query()).toBeNull();
   await expect.element(button("Passwords")).not.toBeInTheDocument();
   await tap("More apps");
   await expect.element(page.getByRole("button", { name: /^Photos\b/ })).toBeVisible();
@@ -679,7 +680,7 @@ it('Ask for email help (spec/app/conversation.md, "A turn may start without her 
 // spec/platform/nonSamdGuardrails.md, "Story: Restrict consumer AI health and wellness outputs to non-diagnostic, non-dosing boundaries"
 it("Health questions and replies are screened on the tablet", async () => {
   const { agent, requests, answer, listeners } = deviceAgent();
-  const runtime = ManagedRuntime.make(application(undefined, undefined, { native: true, agent, care: seededCareBoundary() }));
+  const runtime = ManagedRuntime.make(application(undefined, undefined, { native: true, agent, care: seededCareBoundary(undefined, { videoCallingEnabled: true }) }));
   await mount(runtime);
   const workspace = await runtime.runPromise(Workspaces);
   const state = () => runtime.runSync(workspace.get()).assistant.conversation;

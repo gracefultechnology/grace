@@ -1,4 +1,4 @@
-// spec/platform/phiEnclave.md, "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation"; spec/shared/auditLog.md, "Story: Append tamper-evident audit records for every sensitive event"
+// spec/platform/phiEnclave.md, "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation"; spec/shared/auditLog.md, "Story: Append tamper-evident audit records for every sensitive event"; spec/shared/vaultCrypto.md, "Story: Pair the senior tablet and enforce zero-knowledge secret isolation"
 import type {
   BillGuardActor,
   BillPayProvider,
@@ -32,7 +32,11 @@ import {
   findForbiddenVaultPlaintextKeys,
 } from "./enclaveSchemas.ts"
 import { Schemas as EnclaveSecretSchemas } from "../gen/cloud__enclave.effect.vibe"
-import { verifyEnclaveSystemSecret, verifyEnclaveSystemSignature } from "./enclave/systemAuth.egress.vibe"
+import {
+  verifyEnclaveProviderEventSignature,
+  verifyEnclaveSystemSecret,
+  verifyEnclaveSystemSignature,
+} from "./enclave/systemAuth.egress.vibe"
 import { type ResolvedCaller, appendPersistedAudit, withHouseholdTransaction } from "./enclaveStore.vibe"
 import { jsonResponse, readBoundedJsonBody } from "./enclaveRequest.ts"
 
@@ -174,15 +178,19 @@ export function resolveEnclaveActor(role: ActorRole): EnclaveActor {
   return role === "SeniorOwner" || role === "PrimaryCaregiver" ? "CaregiverAdmin" : "HouseholdMember"
 }
 
-export function resolveVaultActor(role: ActorRole): VaultActor | undefined {
+export function resolveVaultActor(role: ActorRole): VaultActor {
   return match (role) {
     when "SeniorOwner": "VaultSenior";
     when "PrimaryCaregiver": "VaultPrimaryCaregiver";
     when "CaregiverEditor": "VaultCaregiverEditor";
     when "ConciergeAgent": "VaultConcierge";
-    when "FamilyMember": undefined;
-    when "CareHelper": undefined;
+    when "FamilyMember": "VaultFamilyMember";
+    when "CareHelper": "VaultCareHelper";
   }
+}
+
+export function isPasswordVaultAdmin(actor: VaultActor): actor is "VaultSenior" | "VaultPrimaryCaregiver" {
+  return actor === "VaultSenior" || actor === "VaultPrimaryCaregiver"
 }
 
 export function resolveConciergeActor(role: ActorRole, phase: string): ConciergeActor | undefined {
@@ -281,12 +289,16 @@ export function isZoneOneBaaConfigured(env: EnclaveEnv): boolean {
   return env.ZONE1_BAA_EXECUTED === "true" && (env.ENCLAVE_ZONE_MODE ?? "two-zone-hipaa") === "two-zone-hipaa"
 }
 
-export function hasTrustedSystemActor(request: Request, env: EnclaveEnv): boolean {
+function decodeConfiguredSystemSecret(env: EnclaveEnv) {
   const configuredRaw = env.ENCLAVE_SYSTEM_SECRET?.trim() ?? ""
-  if (configuredRaw.length === 0) return false
-  const configured = Option.getOrUndefined(
+  if (configuredRaw.length === 0) return undefined
+  return Option.getOrUndefined(
     Schema.decodeUnknownOption(EnclaveSecretSchemas.SecretEnclaveSystemSecret)(configuredRaw),
   )
+}
+
+export function hasTrustedSystemActor(request: Request, env: EnclaveEnv): boolean {
+  const configured = decodeConfiguredSystemSecret(env)
   if (configured === undefined) return false
   const presentedSecretRaw = request.headers.get("x-grace-system-secret")?.trim() ?? ""
   if (presentedSecretRaw.length > 0) {
@@ -302,6 +314,30 @@ export function hasTrustedSystemActor(request: Request, env: EnclaveEnv): boolea
     return verifyEnclaveSystemSignature(configured, actorHeader, timestampHeader, signatureHeader)
   }
   return false
+}
+
+export function verifySignedProviderAdapterEvent(
+  request: Request,
+  path: string,
+  rawBody: string,
+  env: EnclaveEnv,
+  nowSeconds: number,
+): boolean {
+  const configured = decodeConfiguredSystemSecret(env)
+  if (configured === undefined) return false
+  if ((request.headers.get("x-grace-system-actor")?.trim() ?? "") !== "ProviderAdapter") return false
+  const signatureHeader = request.headers.get("x-grace-system-signature")?.trim() ?? ""
+  const timestampHeader = request.headers.get("x-grace-system-timestamp")?.trim() ?? ""
+  if (signatureHeader.length === 0 || timestampHeader.length === 0) return false
+  return verifyEnclaveProviderEventSignature(
+    configured,
+    request.method,
+    path,
+    timestampHeader,
+    rawBody,
+    signatureHeader,
+    nowSeconds,
+  )
 }
 
 export effect function forbiddenActorDeny(

@@ -12,6 +12,7 @@ import { agentTextLimit, personSays, tabletShows, turnText } from "./agentTurn.t
 import { divertedWords, looker, render, sendable } from "./context.vibe"
 import { Conversation, helpAsked, hostStarted, makeOpeningOffers, noInternetText, purgePrivateMessages } from "./conversation.vibe"
 import { HealthGuard, healthBoundary } from "./healthGuard.vibe"
+import { LocalPii } from "./localPii.vibe"
 import { withhold } from "./private.ts"
 import { Machine as Setup } from "../gen/app__setup.effect.vibe"
 import { ManagedReads, guidedAuthority, guidedOwner } from "./managedReads.vibe"
@@ -204,6 +205,7 @@ export const graceTurns = (plugin: EmbeddedAgent | undefined) => Layer.effectDis
   const workspace = try Workspaces
   const controls = try ReplyControls
   const turns = try Conversation
+  const pii = try LocalPii
   const health = try HealthGuard
   const setup = try Setup
   const agent = try Agent
@@ -319,10 +321,14 @@ export const graceTurns = (plugin: EmbeddedAgent | undefined) => Layer.effectDis
     }
     // spec/app/workspace.md, "Her yes to Grace's help on a website lets Grace read it until that task ends or she closes Grace"
     if (try openingOffers.answer(words, token, source.origin, authority)) return
+    const piiSession = try pii.createSession()
+    const redactLocal = (value: string) => piiSession === undefined ? value : piiSession.redact(value)
+    const restoreLocal = (value: string) => piiSession === undefined ? value : piiSession.restore(value)
     const notes = try turns.contextNotes()
     const shown = render(try look(), try Clock.currentTimeMillis, notes.last, notes.news, try managed.guidedSelection())
-    const safeWords = words === undefined ? undefined : (try Effect.orDie(Effect.try(() => withhold({ text: words, passwords: [] }))))
-    const prompt = safeWords !== undefined ? `${personSays} ${JSON.stringify([...earlier, safeWords].join("\n"))}` : page !== undefined ? `${page}\n${hostStarted}` : `${help}\n${helpAsked}`
+    const safeWords = words === undefined ? undefined : redactLocal(try Effect.orDie(Effect.try(() => withhold({ text: words, passwords: [] }))))
+    const redactedEarlier = earlier.map(redactLocal)
+    const prompt = safeWords !== undefined ? `${personSays} ${JSON.stringify([...redactedEarlier, safeWords].join("\n"))}` : page !== undefined ? `${page}\n${hostStarted}` : `${help}\n${helpAsked}`
     const { text } = try Effect.orDie(Effect.try(() => turnText([tabletShows, healthBoundary, ...shown.text.split("\n")], prompt, agentTextLimit)))
     effect {
       const current = try Ref.get(opened)
@@ -330,11 +336,11 @@ export const graceTurns = (plugin: EmbeddedAgent | undefined) => Layer.effectDis
       const done = try Effect.ensuring(
         finalReply(embedded, conversation, text.trim(), effect (update) => {
           const { activity, raw } = update
-          const safeActivity = activity === undefined ? undefined : (try Effect.orDie(Effect.try(() => screenStreamingText(activity))))
+          const safeActivity = activity === undefined ? undefined : (try Effect.orDie(Effect.try(() => screenStreamingText(restoreLocal(activity)))))
           if (raw !== undefined) {
             const extracted = try Effect.orDie(Effect.try(() => extractStreamingReplyText(raw)))
             if (extracted !== undefined) {
-              const safeText = try Effect.orDie(Effect.try(() => screenStreamingText(extracted)))
+              const safeText = try Effect.orDie(Effect.try(() => screenStreamingText(restoreLocal(extracted))))
               if (safeText === undefined) {
                 try turns.setStreaming(undefined)
                 return
@@ -351,7 +357,12 @@ export const graceTurns = (plugin: EmbeddedAgent | undefined) => Layer.effectDis
       )
       const raw = done.fullText
       try Ref.set(opened, { conversation, messages: messages.length })
-      const reply = try Schema.decodeUnknownEffect(Reply)(raw)
+      const parsedReply = try Schema.decodeUnknownEffect(Reply)(raw)
+      const reply = piiSession === undefined
+        ? parsedReply
+        : parsedReply.isQuestion
+          ? { ...parsedReply, text: restoreLocal(parsedReply.text), answers: parsedReply.answers.map(restoreLocal) }
+          : { ...parsedReply, text: restoreLocal(parsedReply.text) }
       if (try health.replacesReply(token, reply)) return
       const unread = try Effect.orDie(Effect.try(() => unreadable(raw)))
       const safe = try Effect.orDie(Effect.try(() => withhold({ text: reply.text, passwords: [] })))

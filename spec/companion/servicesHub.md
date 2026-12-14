@@ -2,7 +2,7 @@
 
 The Companion keeps no requests of its own. Rides, deliveries and services live in the concierge's [ride](../concierge/ridePlanning.md), [delivery](../concierge/groceryAndErrands.md) and [services](../concierge/homeServices.md) records, and what Susan sees on her phone are views of them: a **Needs you** row and the co-sign sheet when something waits on her OK, the status line under it, and the group of her services on My page, titled with her name as this caregiver calls her and "'s services". The Companion never starts a vendor request on its own; the one exception is a ride she books from an appointment's Getting there row, which the ride records hold like any other ride.
 
-The co-sign sheet shows the total large, then two to four item lines, and for a home service the address only once the hire is approved. It has **Approve**, which asks for Face ID above Susan's limit, **Video call** her (named as this caregiver calls her), and **Not now**, which tells her tablet "Susan said not now". When Grace sends the request herself (a ride, a hire), Susan's Approve sends it, since she already chose it with her tap; when the last button sits on someone else's page (a store's Check out), Approve only lets her tap it there, on her tablet, and the Companion never opens that page. Grace drafts, reads back and points, and never submits anything. A vendor that is not set up says "Not set up", and nothing reads booked or ordered until the vendor's own reference has been seen.
+The co-sign sheet shows the total large, then two to four item lines, and for a home service the address only once the hire is approved. It has **Approve**, which asks for Face ID above Susan's limit, **Video call** her (named as this caregiver calls her), and **Not now**, which tells her tablet "Susan said not now". When Grace sends the request herself (a ride, a hire), Susan's Approve sends it, since she already chose it with her tap; when the last button sits on someone else's page (a store's Check out, an agency's form), Approve only lets her tap it there, on her tablet, and the Companion never opens that page. Grace drafts, reads back and points, and never submits anything. A vendor that is not set up says "Not set up", and nothing reads booked or ordered until the vendor's own reference has been seen.
 
 ## Story: OK what Margaret asked for from my phone, and see only what really happened
 
@@ -76,9 +76,9 @@ pure val bookedEvidenceValues = Set("", "pro-confirm-1")
 pure val approvedValues = Set(true, false)
 ```
 
-### Bills follow their own guardrail record on the co-sign sheet
+### Bills follow their own guardrail records on the co-sign sheet
 
-Bills awaiting Susan's OK read from the household [bill-pay guardrails](../concierge/billPayGuardrails.md) record and keep no separate local list on the Companion.
+Bills awaiting Susan's OK read from the household [bill-pay guardrails](../concierge/billPayGuardrails.md) record. The Companion keeps no separate local list.
 
 ```quint
 import billPayGuardrails as BP from "../concierge/billPayGuardrails"

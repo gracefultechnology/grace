@@ -2,7 +2,7 @@
 import { authenticated, type Sender } from "../gen/_machine.ts"
 import { parseSender as parsePairingSender, type PairingActor } from "../gen/companion.effect.vibe"
 import { parseSender as parseNotifySender, type NotifyActor } from "../gen/companion__notifications.effect.vibe"
-import { parseSender as parseCalendarSender, type CalendarRole, type MayEditCalendarRole } from "../gen/companion__sharedCalendar.effect.vibe"
+import { parseSender as parseCalendarSender, type CalendarRole } from "../gen/companion__sharedCalendar.effect.vibe"
 import { parseSender as parseDigestSender, type DigestActor } from "../gen/companion__todayDigest.effect.vibe"
 import { parseSender as parseVaultSender, type AttestationStatus, type VaultRole } from "../gen/companion__vaultManager.effect.vibe"
 import type { BillGuardActor } from "../gen/concierge__billPayGuardrails.effect.vibe"
@@ -95,6 +95,13 @@ export function enclaveRevocationSender(envelope: VerifiedRelayEnvelope): Sender
   return envelope.source === "EnclaveRelay" && envelope.verifiedByEnclave ? authenticated("EnclaveRelay") : undefined
 }
 
+export function seniorTabletPairingSender(envelope: {
+  readonly source: "SeniorTablet"
+  readonly verifiedByEnclave: true
+}): Sender<"SeniorTablet"> | undefined {
+  return envelope.source === "SeniorTablet" && envelope.verifiedByEnclave ? authenticated("SeniorTablet") : undefined
+}
+
 export function pushArrivalSender(envelope: VerifiedPushEnvelope): Sender<"PushArrival"> | undefined {
   return envelope.source === "PushArrival" && envelope.eventId.trim() !== "" ? authenticated("PushArrival") : undefined
 }
@@ -115,6 +122,10 @@ export function tabletHostAckSender(ack: VerifiedEnclaveAck): Sender<"TabletHost
 
 export function callServerAckSender(ack: VerifiedEnclaveAck): Sender<"CallServer"> | undefined {
   return ack.verifiedByEnclave ? authenticated("CallServer") : undefined
+}
+
+export function tabletRelayAckSender(ack: VerifiedEnclaveAck): Sender<"Tablet"> | undefined {
+  return ack.verifiedByEnclave ? authenticated("Tablet") : undefined
 }
 
 export function seniorOwnerAckSender(ack: VerifiedEnclaveAck): Sender<"SeniorOwner"> | undefined {
@@ -150,9 +161,15 @@ export function verifiedNotifyDriverSender(actor: NotifyActor): Sender<NotifyAct
   return authenticated(parsed ?? actor)
 }
 
-export function verifiedCalendarDriverSender(actor: MayEditCalendarRole): Sender<MayEditCalendarRole> {
+export type ActiveCalendarDriverRole = Exclude<CalendarRole, "FamilyMember">
+
+export function verifiedCalendarDriverSender(actor: ActiveCalendarDriverRole): Sender<ActiveCalendarDriverRole> {
   const parsed = parseCalendarSender(actor)
-  return authenticated(parsed === "SeniorOwner" || parsed === "PrimaryCaregiver" || parsed === "CaregiverEditor" ? parsed : actor)
+  return authenticated(
+    parsed === "SeniorOwner" || parsed === "PrimaryCaregiver" || parsed === "CaregiverEditor" || parsed === "CareHelper"
+      ? parsed
+      : actor,
+  )
 }
 
 export function verifiedDigestDriverSender(actor: DigestActor): Sender<DigestActor> {
@@ -160,9 +177,15 @@ export function verifiedDigestDriverSender(actor: DigestActor): Sender<DigestAct
   return authenticated(parsed ?? actor)
 }
 
-export function verifiedVaultDriverSender(actor: VaultRole): Sender<VaultRole> {
+export type ActiveVaultDriverRole = Exclude<VaultRole, "CareHelper" | "FamilyMember">
+
+export function verifiedVaultDriverSender(actor: ActiveVaultDriverRole): Sender<ActiveVaultDriverRole> {
   const parsed = parseVaultSender(actor)
-  return authenticated(parsed ?? actor)
+  return authenticated(
+    parsed === "PrimaryCaregiver" || parsed === "CaregiverEditor" || parsed === "AttestationHost" || parsed === "EnclaveRelay"
+      ? parsed
+      : actor,
+  )
 }
 
 export function testSender<const By extends CompanionDriverActor>(actor: By): Sender<By> {

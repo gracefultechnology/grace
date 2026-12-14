@@ -4,11 +4,15 @@ import { TestClock } from "effect/testing";
 import { act } from "react";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
+import { privateNotice } from "../gen/app__conversation.ts";
 import { defaults } from "../gen/app__preferences.ts";
 import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe";
 import { application } from "../src/app.vibe";
+import setupPrompts from "../src/setupPrompts.json" with { type: "json" };
 import type { WakePort } from "../src/graceSpeechPlatform.ts";
-import { actOnScreen, mount, tabletView, wakeBoundary } from "./screen.tsx";
+import type { LocalPiiPort } from "../src/localPii.vibe";
+import { deviceAgent, sentTurn } from "./appBrowserHelpers.tsx";
+import { actOnScreen, mockNetworkReach, mount, tabletView, wakeBoundary } from "./screen.tsx";
 import "../src/main.css";
 
 actOnScreen();
@@ -244,4 +248,146 @@ it('Adjust Grace without losing my choices: follow the tablet\'s volume keys (sp
   await expect.element(slider).toHaveAttribute("aria-valuenow", "73");
   await expect.poll(saved).toMatchObject({ muted: false, volume: 73 });
   expect(audio.step).toBe(11);
+});
+
+// spec/app/setup.md, "Story: Set up my tablet"; spec/app/setup.md, "Set-up reads its recorded lines offline and Talk practice needs cloud speech"
+it('reads the new tablet’s Wi-Fi and account steps before sign-in, and stops on mute or close', async () => {
+  await mockNetworkReach()(false);
+  const runtime = ManagedRuntime.make(application(undefined, undefined, { native: false, onboarding: true }));
+  await mount(runtime);
+  const setup = page.getByRole("region", { name: "Setting up" });
+  const read = setup.getByRole("button", { name: "Read aloud" });
+  const audio = () => setup.element().querySelector("audio");
+  const expectPlayback = (previousSource?: string) => expect.poll(() => {
+    const player = audio();
+    return player?.currentSrc && player.currentSrc !== previousSource ? player.currentTime : 0;
+  }, { timeout: 10_000 }).toBeGreaterThan(0);
+  await expect.element(setup.getByText(setupPrompts.WifiStep)).toBeVisible();
+  await expect.poll(() => audio()?.currentSrc.startsWith("blob:")).toBe(true);
+  await act(() => userEvent.click(read));
+  await expectPlayback();
+  const firstSource = audio()?.currentSrc;
+  await act(() => userEvent.click(setup.getByRole("button", { name: "Not now" })));
+  await expect.element(setup.getByText(setupPrompts.AccountStep)).toBeVisible();
+  await expectPlayback(firstSource);
+  expect(audio()?.currentSrc).toMatch(/^blob:/);
+  const machine = await runtime.runPromise(Workspaces);
+  const { preferences } = await runtime.runPromise(machine.get());
+  const configure = (muted: boolean) => act(() => runtime.runPromise(machine.send({
+    type: "changePreferences", settings: { ...preferences.session, muted, pace: "Faster", volume: 40 },
+  }, sentBy("Person"))).then(() => undefined));
+  const accountAudio = audio();
+  await configure(true);
+  await expect.element(read).not.toBeInTheDocument();
+  expect(accountAudio?.paused).toBe(true);
+  await configure(false);
+  await expect.poll(() => [audio()?.volume, audio()?.playbackRate]).toEqual([0.4, 1.15]);
+  await act(() => userEvent.click(read));
+  await expectPlayback();
+  const last = audio();
+  await act(() => userEvent.click(setup.getByRole("button", { name: "Close", exact: true })));
+  await expect.element(setup).not.toBeInTheDocument();
+  expect(last?.paused).toBe(true);
+  expect(last?.getAttribute("src")).toBeNull();
+});
+
+// spec/app/localPii.md, "Story: Enable or disable local PII redaction and load or unload its model"; spec/app/conversation.md, "Detected private content is removed before the conversation continues"
+it('Enable or disable local PII redaction and load or unload its model', async () => {
+  const stored: { revision: number; value: string | null } = {
+    revision: 1,
+    value: JSON.stringify({ ...defaults, localPiiRedaction: false }),
+  };
+  const saved = (): unknown => JSON.parse(stored.value ?? "{}");
+  let warmCalls = 0;
+  let unloadCalls = 0;
+  const piiPort: LocalPiiPort = {
+    warmPii: () => { warmCalls += 1; return Promise.resolve(); },
+    unloadPii: () => { unloadCalls += 1; return Promise.resolve(); },
+    createSession: () => {
+      const mapping = new Map<string, string>();
+      const swap = (text: string, value: string, token: string) => {
+        if (!text.includes(value)) return text;
+        mapping.set(token, value);
+        return text.replaceAll(value, token);
+      };
+      return {
+        redact: (text) => swap(swap(text, "Margaret Chen", "[PERSON_1]"), "margaret@example.org", "[EMAIL_1]"),
+        restore: (text) => {
+          let out = text;
+          for (const [token, value] of mapping) out = out.replaceAll(token, value);
+          return out;
+        },
+      };
+    },
+  };
+  const device = deviceAgent((_history, text) => {
+    const said = sentTurn({ text }).said ?? text;
+    return Promise.resolve(JSON.stringify({ text: `Drafting note for ${said}`, answers: [], actions: [] }));
+  });
+  const runtime = ManagedRuntime.make(application(undefined, undefined, {
+    native: true,
+    agent: device.agent,
+    localPii: piiPort,
+    preferences: {
+      read: () => Promise.resolve({ ...stored }),
+      write: ({ revision, value }) => {
+        if (revision !== stored.revision) return Promise.reject(new Error("stale revision"));
+        Object.assign(stored, { revision: revision + 1, value });
+        return Promise.resolve({ revision: stored.revision });
+      },
+    },
+  }));
+  await mount(runtime);
+  const click = (name: string) => act(() => userEvent.click(page.getByRole("button", { name, exact: true })));
+  await click("Settings");
+  await click("What Grace remembers");
+  const toggle = page.getByRole("switch", { name: "Local PII redaction" });
+  await expect.element(toggle).toHaveAttribute("aria-checked", "false");
+  await expect.element(page.getByText("Model unloaded")).toBeVisible();
+  expect(warmCalls).toBe(0);
+  expect(unloadCalls).toBe(0);
+  expect(device.piiToggles).toEqual([]);
+
+  await act(() => userEvent.click(toggle));
+  await expect.element(toggle).toHaveAttribute("aria-checked", "true");
+  await expect.poll(() => warmCalls).toBe(1);
+  await expect.poll(() => device.piiToggles).toEqual([true]);
+  await expect.element(page.getByText("Model loaded")).toBeVisible();
+  const sendToGraceFromSettings = async (expectedCount: number) => {
+    await click("Close Settings");
+    await click("Ask Grace");
+    await act(() => userEvent.type(page.getByRole("textbox", { name: "Message to Grace" }), "Email Margaret Chen at margaret@example.org"));
+    await click("Send");
+    await expect.poll(() => device.requests.length).toBe(expectedCount);
+  };
+
+  await expect.poll(saved).toMatchObject({ localPiiRedaction: true });
+  await sendToGraceFromSettings(1);
+  expect(sentTurn(device.requests[0].body).said).toBe("Email [PERSON_1] at [EMAIL_1]");
+  await expect.element(page.getByText("Drafting note for Email Margaret Chen at margaret@example.org")).toBeVisible();
+
+  await click("Close Grace");
+  await click("Settings");
+  await click("What Grace remembers");
+  await act(() => userEvent.click(toggle));
+  await expect.element(toggle).toHaveAttribute("aria-checked", "false");
+  await expect.poll(() => unloadCalls).toBe(1);
+  await expect.poll(() => device.piiToggles).toEqual([true, false]);
+  await expect.element(page.getByText("Model unloaded")).toBeVisible();
+  await expect.poll(saved).toMatchObject({ localPiiRedaction: false });
+
+  await sendToGraceFromSettings(2);
+  expect(sentTurn(device.requests[1].body).said).toBe("Email Margaret Chen at margaret@example.org");
+  await act(() => userEvent.type(page.getByRole("textbox", { name: "Message to Grace" }), "My SSN is 123-45-6789"));
+  await click("Send");
+  await expect.element(page.getByText(privateNotice)).toBeVisible();
+  expect(device.requests.length).toBe(2);
+
+  await click("Close Grace");
+  await click("Settings");
+  await click("What Grace remembers");
+  await act(() => userEvent.click(toggle));
+  await expect.poll(() => warmCalls).toBe(2);
+  await expect.poll(() => device.piiToggles).toEqual([true, false, true]);
+  await expect.element(page.getByText("Model loaded")).toBeVisible();
 });

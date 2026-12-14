@@ -102,7 +102,7 @@ function makeSpeechRuntime(wake: ReturnType<typeof makeFakeWakePort>) {
     native: false,
     cloud: { url: "https://cloud.example.test", key: "test" },
     wake: wake.port,
-    care: { call: liveCallWithAnna, remoteRequests: caregiverRequest },
+    care: { videoCallingEnabled: true, call: liveCallWithAnna, remoteRequests: caregiverRequest },
   }));
 }
 

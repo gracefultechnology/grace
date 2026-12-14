@@ -1,4 +1,4 @@
-import { createHash, createHmac } from "node:crypto";
+import { createHash, createHmac, timingSafeEqual } from "node:crypto";
 import { Option, Schema } from "effect";
 
 export const GENESIS_AUDIT_HASH_HEX = "0".repeat(64);
@@ -72,7 +72,6 @@ export const CarePlanModeSchema = Schema.Literals(["Independent", "Collaborative
 export type CarePlanMode = typeof CarePlanModeSchema.Type;
 export const VaultModeSchema = Schema.Literals(["SeniorFull", "SeniorAutofillOnly"]);
 export type VaultMode = typeof VaultModeSchema.Type;
-const AccessLevelSchema = Schema.Literals(["CallOnly", "SeeScreen", "HelpOnScreen"]);
 const HazardKindSchema = Schema.Literals(["GasSmell", "WaterWontStop", "SmokeOrSparks"]);
 const AlertConcernSchema = Schema.Literals(["HomeProblem", "HelpAsked"]);
 
@@ -122,9 +121,19 @@ export const PrivacyShredBodySchema = Schema.Struct({
 });
 
 export const CareCircleBodySchema = Schema.Union([
-  act("invite", { memberId: NonBlankText, name: NonBlankText, role: ActorRoleSchema, isVaultExecutor: opt(Schema.Boolean) }),
+  Schema.Struct({
+    action: Schema.Literals(["invite", "inviteMember"]),
+    memberId: NonBlankText,
+    name: NonBlankText,
+    role: ActorRoleSchema,
+    isVaultExecutor: opt(Schema.Boolean),
+  }),
   act("accept", { memberId: NonBlankText, inviteToken: NonBlankText }),
-  act("revoke", { memberId: NonBlankText }),
+  Schema.Struct({ action: Schema.Literals(["revoke", "revokeMember"]), memberId: NonBlankText }),
+  act("editHouseholdParity", {
+    section: Schema.Literals(["ManageSavedDetails", "ManageTabletAccessibility", "ManagePhotos"]),
+    data: Schema.Record(Schema.String, Schema.Unknown),
+  }),
   act("changeCarePlan", { targetPlan: CarePlanModeSchema }),
   bare("requestManagedPlan"),
   bare("declineManagedPlan"),
@@ -132,7 +141,9 @@ export const CareCircleBodySchema = Schema.Union([
   bare("proposeAction"),
   bare("seniorVeto"),
   act("pairCompanion", { memberId: NonBlankText }),
-  act("setAccess", { memberId: NonBlankText, level: AccessLevelSchema }),
+  act("setScreenView", { memberId: NonBlankText, allowed: Schema.Boolean }),
+  act("setScreenControl", { memberId: NonBlankText, allowed: Schema.Boolean }),
+  act("setVideoCallingEnabled", { on: Schema.Boolean }),
   act("setPhoto", { memberId: NonBlankText, hash: NonBlankText }),
   act("offerSeniorPhoto", { hash: NonBlankText }),
   act("answerSeniorPhoto", { use: Schema.Boolean }),
@@ -247,6 +258,7 @@ export const ConciergeVoiceBodySchema = Schema.Union([
 
 export const CALLING_EVENT_TYPES: ReadonlySet<string> = new Set([
   "syncCircle",
+  "syncVideoCallingEnabled",
   "syncSetUp",
   "placeCall",
   "ringFromPhone",
@@ -291,6 +303,7 @@ export const CALLING_EVENT_TYPES: ReadonlySet<string> = new Set([
 
 export const CALL_SERVER_ONLY_EVENTS: ReadonlySet<string> = new Set([
   "syncCircle",
+  "syncVideoCallingEnabled",
   "syncSetUp",
   "confirmRingDelivered",
   "sfuJoined",
@@ -344,6 +357,13 @@ export const ConciergeRidesBodySchema = Schema.Union([
     quoteRef: NonBlankText,
     expiresAt: PositiveInt,
   }),
+  act("requestProviderQuote", {
+    id: NonBlankText,
+    provider: RideProviderSchema,
+    pickup: Schema.Struct({ latitude: Schema.Number, longitude: Schema.Number, address: NonBlankText }),
+    dropoff: Schema.Struct({ latitude: Schema.Number, longitude: Schema.Number, address: NonBlankText }),
+    pickupAt: opt(NonBlankText),
+  }),
   act("askCaregiverToBook", { id: NonBlankText }),
   act("declineRide", { id: NonBlankText }),
   act("bookRide", { id: NonBlankText }),
@@ -382,6 +402,12 @@ export const ConciergeGroceryBodySchema = Schema.Union([
   act("approveGroceryCart", { id: NonBlankText, rev: PositiveInt }),
   act("declineGroceryCart", { id: NonBlankText }),
   act("submitGroceryCart", { id: NonBlankText, deliveryAddress: opt(NonBlankText), itemSkus: opt(Schema.Array(NonBlankText)) }),
+  act("createShoppingListLink", {
+    id: NonBlankText,
+    title: NonBlankText,
+    items: Schema.Array(Schema.Struct({ name: NonBlankText, quantity: Schema.Number, unit: opt(NonBlankText) })),
+    linkbackUrl: opt(NonBlankText),
+  }),
   act("confirmGroceryOrder", { id: NonBlankText, receiptRef: NonBlankText, windowEnd: NonNegativeInt }),
   act("observeOnTheWay", { id: NonBlankText }),
   act("observeDelivered", { id: NonBlankText, missingItems: NonNegativeInt }),
@@ -437,6 +463,9 @@ export const ConciergeBillPayBodySchema = Schema.Union([
   bare("dispatchPayment"),
   act("confirmBillPayment", { confirmationRef: NonBlankText }),
   bare("haltBillPayment"),
+  bare("createPlaidLinkToken"),
+  act("exchangePlaidPublicToken", { publicToken: NonBlankText }),
+  act("syncPlaidTransactions", { itemRef: NonBlankText, cursor: opt(NonBlankText) }),
 ]);
 
 const HomeServiceCategorySchema = Schema.Literals(["Plumber", "Cleaner", "Handyman", "YardWork", "Electrician", "Errands"]);
@@ -459,6 +488,7 @@ export const ConciergeHomeServicesBodySchema = Schema.Union([
   }),
   act("checkTrustedPros", { jobId: NonBlankText }),
   act("searchGooglePlaces", { jobId: NonBlankText, categoryQuery: NonBlankText }),
+  act("getPlaceDetails", { jobId: NonBlankText, placeId: NonBlankText }),
   act("placeVendorQuoteCall", { jobId: NonBlankText, proId: NonBlankText, source: opt(ProSourceSchema), poolDid: NonBlankText, destinationRef: NonBlankText }),
   act("recordVendorQuote", { jobId: NonBlankText, proId: NonBlankText, priceKind: PriceKindSchema, priceCents: NonNegativeInt, priceHiCents: NonNegativeInt, slot: PositiveInt }),
   act("recordNoQuote", { jobId: NonBlankText, proId: NonBlankText, saidNo: Schema.Boolean }),
@@ -490,6 +520,12 @@ export const ConciergeHumanDeskBodySchema = Schema.Union([
   bare("closeTicket"),
   bare("revokePosture"),
   bare("resetClosedSession"),
+]);
+
+export const ConciergeOperationsBodySchema = Schema.Union([
+  act("reconcile", { operationId: NonBlankText }),
+  act("markStaleUncertain", { operationId: NonBlankText }),
+  act("resolveManual", { operationId: NonBlankText, confirmed: Schema.Boolean, providerRef: opt(Schema.String), evidenceRef: NonBlankText }),
 ]);
 
 export const CompanionSyncBodySchema = Schema.Struct({
@@ -540,15 +576,23 @@ const ReminderItemFields = {
   id: NonBlankText,
   title: NonBlankText,
   timeIso: NonBlankText,
+  recurrence: opt(Schema.Literals(["Daily", "OnDays", "Once"])),
   kind: opt(NonBlankText),
   done: opt(Schema.Boolean),
   snoozedUntilIso: opt(Schema.String),
+  notes: opt(Schema.String),
+  photoRef: opt(Schema.String),
+  tellFamily: opt(Schema.Boolean),
+  days: opt(Schema.Array(NonBlankText)),
+  outcome: opt(Schema.Literals(["Done", "Skipped"])),
+  snoozes: opt(NonNegativeInt),
 } as const;
 export const ReminderItemSchema = Schema.Struct(ReminderItemFields);
 
 export const RemindersBodySchema = Schema.Union([
   act("upsert", { reminder: ReminderItemSchema, expectedRevision: opt(NonNegativeInt) }),
   act("complete", { id: NonBlankText, expectedRevision: opt(NonNegativeInt) }),
+  act("skip", { id: NonBlankText, expectedRevision: opt(NonNegativeInt) }),
   act("snooze", { id: NonBlankText, snoozedUntilIso: NonBlankText, expectedRevision: opt(NonNegativeInt) }),
   act("remove", { id: NonBlankText, expectedRevision: opt(NonNegativeInt) }),
   act("replaceAll", { reminders: Schema.Array(ReminderItemSchema), expectedRevision: opt(NonNegativeInt) }),
@@ -629,6 +673,7 @@ export const decodeConciergeMedicationsBody = Schema.decodeUnknownOption(Concier
 export const decodeConciergeBillPayBody = Schema.decodeUnknownOption(ConciergeBillPayBodySchema);
 export const decodeConciergeHomeServicesBody = Schema.decodeUnknownOption(ConciergeHomeServicesBodySchema);
 export const decodeConciergeHumanDeskBody = Schema.decodeUnknownOption(ConciergeHumanDeskBodySchema);
+export const decodeConciergeOperationsBody = Schema.decodeUnknownOption(ConciergeOperationsBodySchema);
 export const decodeCompanionSyncBody = Schema.decodeUnknownOption(CompanionSyncBodySchema);
 export const decodeCompanionPairingBody = Schema.decodeUnknownOption(CompanionPairingBodySchema);
 export const decodeCompanionPushTokenBody = Schema.decodeUnknownOption(CompanionPushTokenBodySchema);
@@ -956,6 +1001,8 @@ export function signAwsSigV4Headers(input: {
   };
 }
 
+export const DEFAULT_LIVEKIT_API_KEY = "emu-livekit-key";
+export const DEFAULT_LIVEKIT_API_SECRET = "emu-livekit-secret-for-hs256-jwt";
 const LIVEKIT_TEXT_ENCODER = new TextEncoder();
 
 export async function mintLiveKitToken(input: {
@@ -963,9 +1010,10 @@ export async function mintLiveKitToken(input: {
   readonly identity: string;
   readonly apiKey?: string;
   readonly apiSecret?: string;
+  readonly video?: Readonly<Record<string, unknown>>;
 }): Promise<string> {
-  const issuer = input.apiKey ?? "emu-livekit-key";
-  const signingMaterial = input.apiSecret ?? "emu-livekit-secret-for-hs256-jwt";
+  const issuer = input.apiKey ?? DEFAULT_LIVEKIT_API_KEY;
+  const signingMaterial = input.apiSecret ?? DEFAULT_LIVEKIT_API_SECRET;
   const nowSec = Math.floor(Date.now() / 1000);
   const header = Buffer.from(JSON.stringify({ alg: "HS256", typ: "JWT" }), "utf8").toString("base64url");
   const payload = Buffer.from(
@@ -975,11 +1023,12 @@ export async function mintLiveKitToken(input: {
       iat: nowSec,
       nbf: nowSec,
       exp: nowSec + 3600,
-      video: {
+      video: input.video ?? {
         roomJoin: true,
         room: input.roomName,
         canPublish: true,
         canSubscribe: true,
+        canPublishData: true,
       },
     }),
     "utf8",
@@ -995,4 +1044,52 @@ export async function mintLiveKitToken(input: {
   const signature = await globalThis.crypto.subtle.sign("HMAC", hmacKey, LIVEKIT_TEXT_ENCODER.encode(signingInput));
   const sig = Buffer.from(new Uint8Array(signature)).toString("base64url");
   return `${signingInput}.${sig}`;
+}
+
+export function liveKitRoomNameForHousehold(householdId: string): string {
+  return `grace-call-${householdId.replace(/[^A-Za-z0-9_-]/g, "_").slice(0, 64)}`;
+}
+
+export function liveKitTransportFor(url: string): "emulator" | "livekit" {
+  const parsed = URL.parse(url);
+  if (parsed === null) return "livekit";
+  const host = parsed.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+  const loopback = host === "localhost" || host === "127.0.0.1" || host === "::1";
+  return loopback || host.endsWith(".invalid") ? "emulator" : "livekit";
+}
+
+function parseJwtPart(part: string | undefined): Record<string, unknown> | undefined {
+  if (part === undefined || part.length === 0) return undefined;
+  try {
+    const parsed = JSON.parse(Buffer.from(part, "base64url").toString("utf8")) as unknown;
+    return typeof parsed === "object" && parsed !== null && !Array.isArray(parsed) ? (parsed as Record<string, unknown>) : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+export function verifyLiveKitWebhookAuth(input: {
+  readonly authorization: string | undefined;
+  readonly rawBody: Uint8Array;
+  readonly apiKey: string;
+  readonly apiSecret: string;
+  readonly nowSec?: number;
+}): boolean {
+  const header = input.authorization?.trim() ?? "";
+  const token = header.toLowerCase().startsWith("bearer ") ? header.slice(7).trim() : header;
+  const parts = token.split(".");
+  if (parts.length !== 3) return false;
+  const [headerB64, payloadB64, sigB64] = parts;
+  const jwtHeader = parseJwtPart(headerB64);
+  const claims = parseJwtPart(payloadB64);
+  if (jwtHeader?.alg !== "HS256" || claims === undefined || sigB64 === undefined) return false;
+  const expected = createHmac("sha256", input.apiSecret).update(`${headerB64 ?? ""}.${payloadB64 ?? ""}`).digest();
+  const provided = Buffer.from(sigB64, "base64url");
+  if (provided.length !== expected.length || !timingSafeEqual(provided, expected)) return false;
+  if (claims.iss !== input.apiKey) return false;
+  const nowSec = input.nowSec ?? Math.floor(Date.now() / 1000);
+  if (typeof claims.exp !== "number" || claims.exp <= nowSec) return false;
+  if (typeof claims.nbf === "number" && claims.nbf > nowSec + 5) return false;
+  const bodyHash = createHash("sha256").update(input.rawBody).digest("base64");
+  return claims.sha256 === bodyHash;
 }

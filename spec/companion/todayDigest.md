@@ -129,7 +129,7 @@ pure def stepDisplayNameNeverBlanked(before: TodayDigest, after: TodayDigest): b
 
 ### A reminder's outcome comes only from the tablet, and Home says it in the calendar's Companion words
 
-Only the tablet records how a reminder went, for a reminder it reported: asking, asks again, done, skipped or missed, and whether it was done by her or marked done by a caregiver. Home shows the calendar's Companion word for it, so the phone and the tablet never word an outcome differently and two different outcomes never read the same on Home, and a late Done after Missed is recorded like any other outcome.
+Reminders are plain generic reminders (no hardcoded medication categories). Only the tablet records how a reminder went, for a reminder it reported: asking, asks again, done, skipped or missed, and whether it was done by her or marked done/skipped/snoozed by a permitted companion (`PrimaryCaregiver`, `CaregiverEditor`, or `CareHelper`) through the shared calendar. Home shows the calendar's Companion word for it, so the phone and the tablet never word an outcome differently and two different outcomes never read the same on Home, and a late Done after Missed is recorded like any other outcome.
 
 ```quint
 pure def isMissedReminder(e: DigestEntry): bool = e.kind == ReminderItem and e.outcome.state == CAL::Missed

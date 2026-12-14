@@ -19,3 +19,4 @@ All workflows also enforce strict two-zone data separation: Zone-1 HIPAA BAA enc
 - [Household bill-pay guardrails, anomaly alerts and Checkbook dispatch](./billPayGuardrails.md)
 - [Services: find, price and hire home help with the person's own tap](./homeServices.md)
 - [HIPAA human-in-the-loop concierge desk and JIT context revocation](./humanDesk.md)
+- [Provider operations: approval, dispatch, uncertain outcome and confirmed outcome](./fulfillment.md)

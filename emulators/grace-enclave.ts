@@ -20,6 +20,7 @@ import {
   handleCoreAndPrivacyRoutes,
   handleDocumentsRoutes,
   handleHealthRoute,
+  handleLiveKitWebhook,
   handleVaultRoutes,
   type EnclaveAuditEntry,
   type EnclaveCompanionAreaRecord,
@@ -90,9 +91,11 @@ function createHousehold(householdId: string): EnclaveHouseholdState {
         name: "Margaret",
         role: "SeniorOwner",
         status: "ActiveMember",
-        access: "HelpOnScreen",
         callsHer: "Margaret",
         photoHash: "",
+        hasCompanion: false,
+        canViewScreen: false,
+        canControlScreen: false,
         isVaultExecutor: false,
       },
       susan: {
@@ -100,9 +103,11 @@ function createHousehold(householdId: string): EnclaveHouseholdState {
         name: "Susan",
         role: "PrimaryCaregiver",
         status: "ActiveMember",
-        access: "HelpOnScreen",
         callsHer: "Mom",
         photoHash: "",
+        hasCompanion: true,
+        canViewScreen: false,
+        canControlScreen: false,
         isVaultExecutor: true,
       },
     },
@@ -113,15 +118,26 @@ function createHousehold(householdId: string): EnclaveHouseholdState {
       homeHazard: null,
       helpAlert: null,
       alertsSent: 0,
+      lastAccessChange: null,
     },
+    householdParity: {},
+    videoCallingEnabled: false,
     calling: {
       callId: 0,
       configured: true,
+      videoCallingEnabled: false,
       phase: "NoCall",
       endReason: "NotEnded",
+      caller: "",
       withWhom: "",
       wantsScreen: false,
       ringSec: 0,
+      callable: [],
+      seeScreen: [],
+      helpOnScreen: [],
+      primaryId: "",
+      primaryCaregiverId: "",
+      people: [],
       joined: [],
       seniorAnswered: false,
       sharePhase: "NotSharing",
@@ -472,6 +488,7 @@ export async function createGraceEnclaveEmulator(
       }
       if (handleInviteLookup(req, state, reply)) return;
       if (handleCarrierWebhook(req, state, carrierSecret, reply)) return;
+      if (handleLiveKitWebhook(req, state, options, reply)) return;
 
       const nsHeader = typeof req.headers["x-emulator-namespace"] === "string" ? req.headers["x-emulator-namespace"] : undefined;
       const session = await resolveSession(req, extractSessionToken(req), nsHeader, options, systemActorSecret);

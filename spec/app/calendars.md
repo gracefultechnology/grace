@@ -361,8 +361,8 @@ says Nothing today, or No reminders yet when the tablet has no reminder at
 all, with Grace's offer "Ask Grace to set a reminder."
 
 ```quint
-type ReminderLine = { id: str, title: str, category: C::ReminderCategory, at: int }
-type NextLine = { id: str, title: str, category: C::ReminderCategory, at: int, more: int }
+type ReminderLine = { id: str, title: str, at: int }
+type NextLine = { id: str, title: str, at: int, more: int }
 type ReminderGlance = NoRemindersYet | NoRemindersToday | AllRemindersDone
   | ReminderDueNow(ReminderLine) | ReminderNotDoneYet(ReminderLine) | ReminderAsksAgain(ReminderLine)
   | NextReminder(NextLine)
@@ -385,14 +385,14 @@ pure def reminderGlance(calendars: List[CalendarSource], fromTime: int, untilTim
   val l = later.nthOr(0, C::initial)
   if (today.length() == 0) (if (anyReminder(calendars)) NoRemindersToday else NoRemindersYet)
   else if (due.length() > 0)
-    ReminderDueNow({ id: d.identity.occurrenceId, title: d.committed.title, category: d.committed.reminder.category, at: d.committed.startAt })
+    ReminderDueNow({ id: d.identity.occurrenceId, title: d.committed.title, at: d.committed.startAt })
   else if (missed.length() > 0)
-    ReminderNotDoneYet({ id: m.identity.occurrenceId, title: m.committed.title, category: m.committed.reminder.category, at: m.committed.startAt })
+    ReminderNotDoneYet({ id: m.identity.occurrenceId, title: m.committed.title, at: m.committed.startAt })
   else if (later.length() > 0)
-    ReminderAsksAgain({ id: l.identity.occurrenceId, title: l.committed.title, category: l.committed.reminder.category, at: l.remindAt })
+    ReminderAsksAgain({ id: l.identity.occurrenceId, title: l.committed.title, at: l.remindAt })
   else if (coming.length() > 0)
     NextReminder({ id: soonest.identity.occurrenceId, title: soonest.committed.title,
-      category: soonest.committed.reminder.category, at: soonest.committed.startAt, more: coming.length() - 1 })
+      at: soonest.committed.startAt, more: coming.length() - 1 })
   else AllRemindersDone
 pure def lawNothingTodayOnlyWithoutReminders(calendars: List[CalendarSource], fromTime: int, untilTime: int): bool =
   val glance = reminderGlance(calendars, fromTime, untilTime)
@@ -431,10 +431,10 @@ pure def reminderRow(calendars: List[CalendarSource], fromTime: int, untilTime: 
   val m = missed.nthOr(0, C::initial)
   if (today.length() == 0) NoReminderRow
   else if (missed.length() > 0)
-    ReminderLate({ id: m.identity.occurrenceId, title: m.committed.title, category: m.committed.reminder.category, at: m.committed.startAt })
+    ReminderLate({ id: m.identity.occurrenceId, title: m.committed.title, at: m.committed.startAt })
   else if (unfinished.length() > 0)
     RemindersUnderWay({ done: answered.length(), total: today.length(),
-      next: { id: first.identity.occurrenceId, title: first.committed.title, category: first.committed.reminder.category,
+      next: { id: first.identity.occurrenceId, title: first.committed.title,
         at: first.committed.startAt } })
   else RemindersAllDone({ total: today.length() })
 pure def lawReminderRowCountsWhatWasDone(calendars: List[CalendarSource], fromTime: int, untilTime: int): bool =
@@ -475,7 +475,7 @@ pure def sleepLine(registry: A::Accounts, calendars: List[CalendarSource], fromT
   val w = waiting.nthOr(0, C::initial)
   val r = firstRow(nextUp)
   if (waiting.length() > 0)
-    SleepReminder({ id: w.identity.occurrenceId, title: w.committed.title, category: w.committed.reminder.category, at: w.committed.startAt })
+    SleepReminder({ id: w.identity.occurrenceId, title: w.committed.title, at: w.committed.startAt })
   else if (rides.length() > 0) SleepRide({ id: rides.nthOr(0, C::initial).identity.occurrenceId, rideAt: rides.nthOr(0, C::initial).rideAt })
   else if (nextUp.length() > 0) SleepAppointment({ key: r.key, identity: r.identity, details: r.details, draft: r.draft })
   else SleepNothing
@@ -499,15 +499,15 @@ the summary row and the sleep screen count only saved reminders, so a
 draft is never counted, done or said to be set.
 
 ```quint
-type ReminderQuestion = { asking: bool, planId: str, title: str, category: C::ReminderCategory, at: int }
-pure val noReminderQuestion: ReminderQuestion = { asking: false, planId: "", title: "", category: C::Custom, at: 0 }
+type ReminderQuestion = { asking: bool, planId: str, title: str, at: int }
+pure val noReminderQuestion: ReminderQuestion = { asking: false, planId: "", title: "", at: 0 }
 pure def planSaved(calendars: List[CalendarSource], planId: str): bool =
   lead(calendars).view.entries.some(c => c.identity.kind == C::Reminder and c.hasSaved and c.phase != C::Deleted and
     c.committed.reminder.planId == planId)
 pure def reminderDraftRows(calendars: List[CalendarSource], question: ReminderQuestion, fromTime: int, untilTime: int): List[ReminderLine] =
   if (question.asking and question.planId != "" and question.at >= fromTime and question.at < untilTime and
       not(planSaved(calendars, question.planId)))
-    List({ id: question.planId, title: question.title, category: question.category, at: question.at })
+    List({ id: question.planId, title: question.title, at: question.at })
   else List()
 pure def lawDraftReminderOnlyWhileAskedAndUnsaved(calendars: List[CalendarSource], question: ReminderQuestion, fromTime: int, untilTime: int): bool =
   reminderDraftRows(calendars, question, fromTime, untilTime).length() > 0 implies
@@ -515,8 +515,8 @@ pure def lawDraftReminderOnlyWhileAskedAndUnsaved(calendars: List[CalendarSource
 pure def lawTheCardCountsOnlySavedReminders(calendars: List[CalendarSource], fromTime: int, untilTime: int): bool =
   todaysReminders(calendars, fromTime, untilTime).every(c => c.hasSaved and c.phase != C::Deleted and c.identity.kind == C::Reminder)
 pure val questionValues = Set(noReminderQuestion,
-  { asking: true, planId: "glassesPlan", title: "Glasses", category: C::Custom, at: 3 },
-  { asking: true, planId: "pillsPlan", title: "Morning pills", category: C::Medicine, at: 3 })
+  { asking: true, planId: "glassesPlan", title: "Glasses", at: 3 },
+  { asking: true, planId: "plantsPlan", title: "Water the plants", at: 3 })
 ```
 
 ## Story: Ask Grace to put an email’s appointment in my calendar

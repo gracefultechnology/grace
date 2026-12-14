@@ -405,3 +405,19 @@ pure val itemsValues = Set(
 - **TaskRabbit (`Home Services`)**: login/out (user taps), search a service, compare and select a tasker, confirm booking (user always taps Book / Confirm), and cancel booking (user always taps Cancel).
 - **Facebook & Instagram (`Social`)**: login/out (user taps), search people or posts, like a post, reshare/repost (user always taps Share / Repost), draft a comment (Grace may help type), and publish the comment (user always taps Post).
 - **Wikipedia (`Encyclopedia`)**: search articles with autocomplete, open an article, jump to Table of Contents sections, toggle appearance text size (Small / Standard / Large), sign in via password-manager login assist (user taps Log in), star/unstar Watchlist articles, open Random article, and sign out (user taps Log out).
+
+### Opening any of the eight default web app shortcuts records its canonical destination URL without mutating the shortcut list
+
+Tapping any of the eight default quarter tiles — YouTube, Spotify, Instacart, Uber, TaskRabbit, Facebook, Instagram or Wikipedia — opens that web app's canonical `https://` URL directly in Grace's assistive browser while leaving the Home shortcut list and current page intact.
+
+```quint
+pure def lawOpeningDefaultShortcutLoadsItsCanonicalUrl(id: str): bool =
+  defaultShortcuts.length() == 8 and
+  defaultShortcuts.includes(wikipediaShortcut) and
+  (hasShortcutId(defaultShortcuts, id) implies (
+    canOpenShortcut(initial, id, ShortcutPerson) and
+    openShortcut(initial, id, ShortcutPerson).items == defaultShortcuts and
+    openShortcut(initial, id, ShortcutPerson).homePage == initial.homePage and
+    openShortcut(initial, id, ShortcutPerson).lastOpenedUrl == findShortcut(defaultShortcuts, id).url
+  ))
+```

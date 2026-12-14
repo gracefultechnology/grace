@@ -1,7 +1,6 @@
 // spec/shared/vaultCrypto.md, "Story: Pair the senior tablet and enforce zero-knowledge secret isolation"; spec/shared/vaultCrypto.md, "Story: Execute or veto 72-hour 2-of-2 Shamir Executor Vault Recovery"
 import {
   type ShamirShare,
-  type VaultActor,
   VaultCryptoError,
   VaultCryptoRejected,
   VaultCryptoService,
@@ -20,6 +19,7 @@ import {
   decodeBodyWith,
   decodeCiphertextBody,
   enclaveJson,
+  isPasswordVaultAdmin,
   resolveAuditActor,
   resolveVaultActor,
   withReadOnlyHousehold,
@@ -47,13 +47,9 @@ effect function toShamirShare(input: { readonly index: 1 | 2; readonly bytesHex:
   return { index: input.index, bytes, commitmentHex: input.commitmentHex }
 }
 
-function isVaultRolePermitted(actor: VaultActor | undefined): actor is Exclude<VaultActor, "VaultConcierge"> {
-  return actor !== undefined && actor !== "VaultConcierge"
-}
-
 export effect function handleVaultEnvelopesGet(db: EnclaveDbClient, account: string) {
   return try withReadOnlyHousehold(db, account, (caller, tx) => effect {
-    if (!isVaultRolePermitted(resolveVaultActor(caller.actorRole))) {
+    if (!isPasswordVaultAdmin(resolveVaultActor(caller.actorRole))) {
       return try auditedDeny(tx, caller.householdId, "Vault", `vault.envelope.read_denied.${caller.actorRole}`, "AuditEnclaveService", 403, {
         error: "vault_actor_denied",
         actorRole: caller.actorRole,
@@ -85,7 +81,7 @@ export effect function handleVaultEnvelopesPost(request: Request, db: EnclaveDbC
   const body = parsed.body
   return try withHouseholdTransaction(db, account, (caller, tx) => effect {
     const vaultActor = vaultSender(caller)
-    if (!isVaultRolePermitted(vaultActor)) {
+    if (!isPasswordVaultAdmin(vaultActor)) {
       return try auditedDeny(tx, caller.householdId, "Vault", `vault.envelope.actor_denied.${caller.actorRole}`, "AuditEnclaveService", 403, {
         stored: false,
         error: "vault_actor_denied",
@@ -105,7 +101,7 @@ export effect function handleVaultEnvelopesPost(request: Request, db: EnclaveDbC
       if (
         targetMember === undefined ||
         targetMember.status !== "ActiveMember" ||
-        (targetMember.role !== "CaregiverEditor" && targetMember.role !== "PrimaryCaregiver" && targetMember.role !== "SeniorOwner")
+        (targetMember.role !== "PrimaryCaregiver" && targetMember.role !== "SeniorOwner")
       ) {
         return try auditedDeny(tx, caller.householdId, "Vault", "vault.kek_envelope.recipient_denied", "AuditEnclaveService", 403, {
           stored: false,
@@ -187,7 +183,6 @@ export effect function handleVaultEnvelopesPost(request: Request, db: EnclaveDbC
     }
     const actorPermitted =
       vaultActor === "VaultPrimaryCaregiver" ||
-      vaultActor === "VaultCaregiverEditor" ||
       (vaultActor === "VaultSenior" && header.seniorVaultMode === "SeniorFull")
     if (!actorPermitted) {
       return try auditedDeny(tx, caller.householdId, "Vault", `vault.envelope.actor_denied.${vaultActor}`, "AuditEnclaveService", 403, {
@@ -236,7 +231,6 @@ export effect function handleVaultRecoveryGet(db: EnclaveDbClient, account: stri
     const canReadRecovery =
       caller.actorRole === "SeniorOwner" ||
       caller.actorRole === "PrimaryCaregiver" ||
-      caller.actorRole === "CaregiverEditor" ||
       (caller.isVaultExecutor && caller.actorRole !== "ConciergeAgent")
     if (!canReadRecovery) {
       return try auditedDeny(tx, caller.householdId, "Vault", `vault.recovery.read_denied.${caller.actorRole}`, "AuditEnclaveService", 403, {
@@ -432,7 +426,7 @@ export effect function handleVaultRecoveryPost(request: Request, db: EnclaveDbCl
           })
         }
         const vetoActor = vaultSender(caller)
-        if (vetoActor === undefined || !isAdmitted(vetoActor, ["VaultSenior", "VaultPrimaryCaregiver"])) {
+        if (!isAdmitted(vetoActor, ["VaultSenior", "VaultPrimaryCaregiver"])) {
           return try auditedDeny(tx, caller.householdId, "Vault", "vault.recovery.veto_denied", "AuditEnclaveService", 403, {
             error: "vault_recovery_rejected",
             action: "veto",

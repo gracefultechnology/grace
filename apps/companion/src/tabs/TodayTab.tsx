@@ -12,7 +12,7 @@ import {
   SignalBadge,
 } from "@repo/ui";
 import { Exit } from "effect";
-import { CalendarDays, Camera, Check, Monitor, Phone, Pill, Send, Video } from "lucide-react";
+import { Bell, CalendarDays, Camera, Check, Monitor, Phone, Send, Video } from "lucide-react";
 import { useState } from "react";
 import type { OutcomeWord } from "../../gen/app__calendar.ts";
 import type { CompanionPairing } from "../../gen/companion.ts";
@@ -78,6 +78,7 @@ import {
   useSession,
   useTodayDigestSelector,
   useUiMetaState,
+  useVideoCallingEnabled,
 } from "../useCompanion.ts";
 
 const selectToday = (today: TodayDigest) => today;
@@ -241,6 +242,7 @@ function NeedsYouRow({
   today,
   circle,
   canDealtWith,
+  videoCallingEnabled,
   onVideoCall,
   onSeeScreen,
   onJoinCall,
@@ -253,6 +255,7 @@ function NeedsYouRow({
   readonly today: TodayDigest;
   readonly circle: CareCircle;
   readonly canDealtWith: boolean;
+  readonly videoCallingEnabled: boolean;
   readonly onVideoCall: () => void;
   readonly onSeeScreen: () => void;
   readonly onJoinCall: () => void;
@@ -261,7 +264,7 @@ function NeedsYouRow({
   readonly onOpenReminder: () => void;
 }) {
   const nameForHer = label || "her";
-  const helperActive = rowButton(need) === "JoinTheCall";
+  const helperActive = videoCallingEnabled && rowButton(need) === "JoinTheCall";
   const title = helperActive
     ? `${need.helperOnCall} is on a call with ${nameForHer}`
     : needText(need.kind, label, today, circle);
@@ -280,10 +283,12 @@ function NeedsYouRow({
           </Button>
         ) : need.kind === "HazardNeed" || need.kind === "SheAskedNeed" ? (
           <>
-            <Button variant="prominent" size="sm" className="min-h-11 rounded-full font-bold" onClick={onVideoCall}>
-              <Video aria-hidden size={16} />
-              Video call {nameForHer}
-            </Button>
+            {videoCallingEnabled ? (
+              <Button variant="prominent" size="sm" className="min-h-11 rounded-full font-bold" onClick={onVideoCall}>
+                <Video aria-hidden size={16} />
+                Video call {nameForHer}
+              </Button>
+            ) : null}
             {canDealtWith ? (
               <Button variant="outline" size="sm" className="min-h-11 rounded-full font-bold" onClick={onDealtWith}>
                 <Check aria-hidden size={16} />
@@ -292,10 +297,12 @@ function NeedsYouRow({
             ) : null}
           </>
         ) : need.kind === "MissedCallNeed" ? (
-          <Button variant="prominent" size="sm" className="min-h-11 rounded-full font-bold" onClick={onVideoCall}>
-            <Video aria-hidden size={16} />
-            Video call {nameForHer}
-          </Button>
+          videoCallingEnabled ? (
+            <Button variant="prominent" size="sm" className="min-h-11 rounded-full font-bold" onClick={onVideoCall}>
+              <Video aria-hidden size={16} />
+              Video call {nameForHer}
+            </Button>
+          ) : null
         ) : need.kind === "MissedReminderNeed" ? (
           <Button variant="outline" size="sm" className="min-h-11 rounded-full font-bold" onClick={onOpenReminder}>
             Open reminder
@@ -304,12 +311,12 @@ function NeedsYouRow({
           <Button variant="prominent" size="sm" className="min-h-11 rounded-full font-bold" onClick={onOpenCoSign}>
             Approve or decline
           </Button>
-        ) : (
+        ) : videoCallingEnabled ? (
           <Button variant="prominent" size="sm" className="min-h-11 rounded-full font-bold" onClick={onSeeScreen}>
             <Monitor aria-hidden size={16} />
             See her screen
           </Button>
-        )}
+        ) : null}
       </div>
     </li>
   );
@@ -332,7 +339,7 @@ function NowDetailDialog({
   readonly deliveries: Deliveries;
   readonly services: Services;
   readonly seniorLabel: string;
-  readonly onVideoCall: () => void;
+  readonly onVideoCall: (() => void) | undefined;
 }) {
   const session = useSession();
   const { error, busy, run } = useActionFeedback();
@@ -442,10 +449,12 @@ function NowDetailDialog({
               Cancel visit
             </Button>
           ) : null}
-          <Button variant="outline" size="md" className="min-h-12 rounded-full text-control font-bold" onClick={onVideoCall}>
-            <Video aria-hidden size={18} />
-            Video call {nameForHer}
-          </Button>
+          {onVideoCall ? (
+            <Button variant="outline" size="md" className="min-h-12 rounded-full text-control font-bold" onClick={onVideoCall}>
+              <Video aria-hidden size={18} />
+              Video call {nameForHer}
+            </Button>
+          ) : null}
         </DialogActions>
       </DialogContent>
     </Dialog>
@@ -475,7 +484,7 @@ function TodayHeroHeader({
   readonly canSeeScreen: boolean;
   readonly telHref: string;
   readonly busy: boolean;
-  readonly onVideoCall: () => void;
+  readonly onVideoCall: (() => void) | undefined;
   readonly onSeeScreen: () => void;
   readonly onSend: () => void;
 }) {
@@ -503,16 +512,18 @@ function TodayHeroHeader({
       </div>
       {label ? (
         <div className="flex flex-wrap gap-2">
-          <Button
-            variant="prominent"
-            size="sm"
-            disabled={busy || isOffline}
-            className="min-h-11 rounded-full font-bold"
-            onClick={onVideoCall}
-          >
-            <Video aria-hidden size={16} />
-            Video call {label}
-          </Button>
+          {onVideoCall ? (
+            <Button
+              variant="prominent"
+              size="sm"
+              disabled={busy || isOffline}
+              className="min-h-11 rounded-full font-bold"
+              onClick={onVideoCall}
+            >
+              <Video aria-hidden size={16} />
+              Video call {label}
+            </Button>
+          ) : null}
           {isOffline ? (
             <a
               href={telHref}
@@ -562,6 +573,7 @@ function TodayExtraDialogs({
   onCloseAppointment,
   onMarkDone,
   onOpenCalendar,
+  onVideoCall,
   photoDialogOpen,
   onPhotoDialogChange,
   busy,
@@ -580,6 +592,7 @@ function TodayExtraDialogs({
   readonly onCloseAppointment: () => void;
   readonly onMarkDone: (seqNum: number) => void;
   readonly onOpenCalendar?: () => void;
+  readonly onVideoCall: (() => void) | undefined;
   readonly photoDialogOpen: boolean;
   readonly onPhotoDialogChange: (open: boolean) => void;
   readonly busy: boolean;
@@ -625,18 +638,20 @@ function TodayExtraDialogs({
             >
               Add it again
             </Button>
-            <Button
-              variant="outline"
-              size="md"
-              className="min-h-12 rounded-full text-control font-bold"
-              onClick={() => {
-                onCloseReminder();
-                void run((shell) => shell.startVideoCall(false, "reminder"));
-              }}
-            >
-              <Video aria-hidden size={18} />
-              Video call {nameForHer}
-            </Button>
+            {onVideoCall ? (
+              <Button
+                variant="outline"
+                size="md"
+                className="min-h-12 rounded-full text-control font-bold"
+                onClick={() => {
+                  onCloseReminder();
+                  onVideoCall();
+                }}
+              >
+                <Video aria-hidden size={18} />
+                Video call {nameForHer}
+              </Button>
+            ) : null}
           </DialogActions>
         </DialogContent>
       </Dialog>
@@ -732,6 +747,7 @@ export function TodayTab({ onOpenCalendar }: { readonly onOpenCalendar?: () => v
   const aboutHer = useAboutHerState();
   const uiMeta = useUiMetaState();
   const label = useSeniorLabel();
+  const videoCallingEnabled = useVideoCallingEnabled();
   const { error, busy, run } = useActionFeedback();
 
   const [coSignTarget, setCoSignTarget] = useState<CoSignTarget | null>(null);
@@ -762,8 +778,9 @@ export function TodayTab({ onOpenCalendar }: { readonly onOpenCalendar?: () => v
   const isOffline = heroLine(today) === "HeroOfflineSince";
   const isOnlineReported = today.tabletReported && !isOffline;
   const memberId = resolveMemberId(session, circle);
-  const myAccess = personOf(circle, memberId).access;
-  const canSeeScreen = myAccess === "SeeScreen" || myAccess === "HelpOnScreen";
+  const canSeeScreen = videoCallingEnabled && personOf(circle, memberId).canViewScreen;
+  const videoCall = (reason: string) =>
+    videoCallingEnabled ? () => void run((shell) => shell.startVideoCall(false, reason)) : undefined;
   const telHref = aboutHer.phoneNumber.trim() !== "" ? `tel:${aboutHer.phoneNumber.trim()}` : "tel:";
 
   return (
@@ -781,7 +798,7 @@ export function TodayTab({ onOpenCalendar }: { readonly onOpenCalendar?: () => v
         canSeeScreen={canSeeScreen}
         telHref={telHref}
         busy={busy}
-        onVideoCall={() => void run((shell) => shell.startVideoCall(false, "check-in"))}
+        onVideoCall={videoCall("check-in")}
         onSeeScreen={() => void run((shell) => shell.startVideoCall(true, "screen-help"))}
         onSend={() => setSendOpen(true)}
       />
@@ -819,6 +836,7 @@ export function TodayTab({ onOpenCalendar }: { readonly onOpenCalendar?: () => v
                 today={today}
                 circle={circle}
                 canDealtWith={session.kind === "Connected" && showsDealtWith(circle, need.kind, session.role)}
+                videoCallingEnabled={videoCallingEnabled}
                 onVideoCall={() => void run((shell) => shell.startVideoCall(false, need.kind))}
                 onSeeScreen={() => void run((shell) => shell.startVideoCall(true, "stuck-help"))}
                 onJoinCall={() => void run((shell) => shell.askToJoinCall())}
@@ -895,7 +913,7 @@ export function TodayTab({ onOpenCalendar }: { readonly onOpenCalendar?: () => v
                   >
                     <span className="flex items-center gap-3 text-control font-bold text-foreground">
                       {entry.kind === "ReminderItem" ? (
-                        <Pill aria-hidden size={18} strokeWidth={2.2} />
+                        <Bell aria-hidden size={18} strokeWidth={2.2} />
                       ) : (
                         <CalendarDays aria-hidden size={18} strokeWidth={2.2} />
                       )}
@@ -928,6 +946,7 @@ export function TodayTab({ onOpenCalendar }: { readonly onOpenCalendar?: () => v
           });
         }}
         onOpenCalendar={onOpenCalendar}
+        onVideoCall={videoCall("reminder")}
         photoDialogOpen={photoDialogOpen}
         onPhotoDialogChange={setPhotoDialogOpen}
         busy={busy}
@@ -942,10 +961,14 @@ export function TodayTab({ onOpenCalendar }: { readonly onOpenCalendar?: () => v
         deliveries={deliveries}
         services={services}
         seniorLabel={label}
-        onVideoCall={() => {
-          setNowDialogOpen(false);
-          void run((shell) => shell.startVideoCall(false, "now-card"));
-        }}
+        onVideoCall={
+          videoCallingEnabled
+            ? () => {
+                setNowDialogOpen(false);
+                void run((shell) => shell.startVideoCall(false, "now-card"));
+              }
+            : undefined
+        }
       />
       <CoSignSheet target={coSignTarget} onClose={() => setCoSignTarget(null)} />
       <SendMediaSheet open={sendOpen} onOpenChange={setSendOpen} />

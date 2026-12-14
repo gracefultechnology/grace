@@ -1,4 +1,5 @@
 // spec/app/index.md, "Story: Manage my saved passwords privately"
+// spec/app/setup.md, "Story: Reach my household through my own account"
 // spec/app/wake.md, "Settings and the sleep screen say when wake detection is unavailable"
 // spec/app/shell.md, "Offline, Ask Grace opens a note instead of Grace"
 // spec/app/shell.md, "Story: Reach everyday tasks from Home"; spec/app/mailboxes.md, "Story: See all my email in one place"; spec/app/calendars.md, "Home and the sleep screen show the next saved appointments"; spec/app/workspace.md, "Home, native controls and Close have explicit interruption semantics"; spec/app/deviceKeys.md, "Story: Step back inside Grace before leaving"
@@ -297,7 +298,7 @@ const selectCanVisitHome = (w: Workspace | undefined) =>
   w !== undefined && enabled(w, visitHome, "Person");
 
 const selectRailCallLive = (snapshot: CarePlatformSnapshot) =>
-  snapshot.remote.phase === "Live" ? activeCallNameOf(snapshot) : null;
+  snapshot.remote.videoCallingEnabled && snapshot.remote.phase === "Live" ? activeCallNameOf(snapshot) : null;
 
 function VolumePopover({ anchor }: { anchor: number }) {
   const volume = useWorkspaceSelector(selectPreferencesSession);
@@ -444,11 +445,11 @@ function RailSection({ onGoHome }: { onGoHome: () => void }) {
     <>
       <Rail aria-label="Rail" className={slice.surface === "DeviceSettings" ? "max-sm:hidden" : undefined} battery={battery} time={time} period={period}
         date={railDate.format(now)}
-        status={<RailButton icon={wifi.icon} label="Wi-Fi" aria-label={wifi.label} {...toggle("WifiPopover", slice.canWifi)} />}
+        status={<RailButton icon={wifi.icon} label="Wi-Fi" aria-label={wifi.label} data-story='spec/app/shell.md, "Story: Reach everyday tasks from Home"' data-quint="togglePopover" {...toggle("WifiPopover", slice.canWifi)} />}
         callTile={liveCallName && slice.surface !== "VideoCalling" ? (
           <RailCallTile name={liveCallName} onClick={() => void send(visitVideoCalling)} />
         ) : undefined}
-        footer={<RailButton icon={<Gear {...tile} />} label="Settings" dot={needsYou} aria-description={needsYou ? "Needs you" : undefined} selected={!popoverOpen && !slice.covered && slice.surface === "DeviceSettings"} disabled={!slice.canSettings} onClick={() => void send(visitSettings)} />}
+        footer={<RailButton icon={<Gear {...tile} />} label="Settings" dot={needsYou} aria-description={needsYou ? "Needs you" : undefined} selected={!popoverOpen && !slice.covered && slice.surface === "DeviceSettings"} disabled={!slice.canSettings} data-story='spec/app/shell.md, "Story: Reach everyday tasks from Home"' data-quint="openNative" onClick={() => void send(visitSettings)} />}
         ask={slice.privateSurface ? undefined : <AskGraceButton selected={slice.online ? (!slice.websiteKeyboard && slice.graceOpen) : slice.railPopover === "AskPopover"} offline={!slice.online} glow={slice.graceOpen || !slice.online ? "off" : "rest"}
           onClick={(event) => {
             if (!slice.online) {
@@ -461,8 +462,8 @@ function RailSection({ onGoHome }: { onGoHome: () => void }) {
             if (slice.canOpenGrace) void send(openGraceEvent);
             else if (enabled(current(), showChatEvent, "Person")) void send(showChatEvent);
           }} />}>
-        <RailButton icon={<House {...tile} />} label="Home" selected={!popoverOpen && !slice.covered && slice.surface === "Home"} disabled={!slice.canHome} onClick={onGoHome} />
-        <RailButton icon={slice.muted ? <VolumeX {...tile} /> : <Volume2 {...tile} />} label="Volume" {...toggle("VolumePopover", slice.canVolume)} />
+        <RailButton icon={<House {...tile} />} label="Home" selected={!popoverOpen && !slice.covered && slice.surface === "Home"} disabled={!slice.canHome} data-story='spec/app/shell.md, "Story: Reach everyday tasks from Home"' data-quint="openSurface" onClick={onGoHome} />
+        <RailButton icon={slice.muted ? <VolumeX {...tile} /> : <Volume2 {...tile} />} label="Volume" data-story='spec/app/shell.md, "Story: Reach everyday tasks from Home"' data-quint="togglePopover" {...toggle("VolumePopover", slice.canVolume)} />
       </Rail>
       {popoverOpen && (
         <OverPage className={cn(besideRail, "inset-y-0 right-0 z-[20] bg-grace-ink/28")} onPointerDown={(event) => {
@@ -793,7 +794,10 @@ function HomeSurface({ top, bottom, docked, keyboard, covered }: { top: number; 
     ...visitProps.photos,
   }), [photos, hasFiles, visitProps.photos]);
 
-  const videoCallingProps = useMemo(() => buildVideoCallingCard(care, online, visitProps.videoCalling), [care, online, visitProps.videoCalling]);
+  const videoCallingProps = useMemo(
+    () => (care.remote.videoCallingEnabled ? buildVideoCallingCard(care, online, visitProps.videoCalling) : undefined),
+    [care, online, visitProps.videoCalling],
+  );
   const remindersProps = useMemo(() => buildRemindersCard(care, visitProps.reminders), [care, visitProps.reminders]);
   const documentsProps = useMemo(() => buildDocumentsCard(files, visitProps.documents), [files, visitProps.documents]);
   const homeGreetingName = savedGreetingName(savedDetailsState) || greetingNameOf(care) || undefined;
@@ -899,14 +903,18 @@ function FilesSurface({ mode, covered }: { mode: "photos" | "documents"; covered
 
 function RoutedSurface({ surface, covered }: { surface: Exclude<Surface, "Home" | "Browser" | "Calendar" | "Email" | "DeviceSettings" | "Passwords" | "Photos" | "Documents">; covered: boolean }) {
   const onClose = useCloseToHome();
+  const videoCallingEnabled = useCarePlatformSelector(selectVideoCallingEnabled);
   const cover = under(covered);
   switch (surface) {
-    case "VideoCalling": return <LazyVideoCalling {...cover} onClose={onClose} />;
+    case "VideoCalling": return videoCallingEnabled ? <LazyVideoCalling {...cover} onClose={onClose} /> : null;
     case "Reminders": return <LazyReminders {...cover} onClose={onClose} />;
   }
 }
 
+const selectVideoCallingEnabled = (snapshot: CarePlatformSnapshot) => snapshot.remote.videoCallingEnabled;
+
 const selectRemoteStopSlice = (snapshot: CarePlatformSnapshot) => ({
+  videoCallingEnabled: snapshot.remote.videoCallingEnabled,
   phase: snapshot.remote.sharePhase,
   countdownRemainingSec: snapshot.remote.countdownLeft,
 });
@@ -914,7 +922,7 @@ const selectRemoteStopSlice = (snapshot: CarePlatformSnapshot) => ({
 function RemoteStopSafeZone({ top }: { top: number }) {
   const slice = useCarePlatformSelector(selectRemoteStopSlice, shallowEqual);
   const { run } = useCarePlatformActions();
-  if (!isRemoteStopPillVisible(slice.phase)) return null;
+  if (!slice.videoCallingEnabled || !isRemoteStopPillVisible(slice.phase)) return null;
   return (
     <OverPage className="fixed left-1/2 z-50 -translate-x-1/2" style={{ top }}>
       <StopSafeZonePill
@@ -926,7 +934,74 @@ function RemoteStopSafeZone({ top }: { top: number }) {
   );
 }
 
+const selectRemotePointerSlice = (snapshot: CarePlatformSnapshot) => ({
+  videoCallingEnabled: snapshot.remote.videoCallingEnabled,
+  pointer: snapshot.remotePointer,
+  whoName: snapshot.remotePointer
+    ? (snapshot.circle.people[snapshot.remotePointer.who]?.name || snapshot.remotePointer.who)
+    : "",
+});
+
+function RemotePointerOverlay() {
+  const slice = useCarePlatformSelector(selectRemotePointerSlice, shallowEqual);
+  if (!slice.videoCallingEnabled || slice.pointer === null) return null;
+  return (
+    <div
+      role="status"
+      aria-label={`${slice.whoName} is pointing here`}
+      data-remote-pointer={slice.pointer.who}
+      className="pointer-events-none fixed z-[48] -translate-x-1/2 -translate-y-1/2"
+      style={{ left: `${slice.pointer.x}%`, top: `${slice.pointer.y}%` }}
+    >
+      <div className="flex items-center gap-2 rounded-full border-2 border-primary bg-card/95 px-3 py-1.5 text-caption font-bold text-foreground shadow-tile">
+        <span className="size-3 rounded-full bg-primary" aria-hidden />
+        <span>{slice.whoName}</span>
+      </div>
+    </div>
+  );
+}
+
+const selectPendingPairing = (snapshot: CarePlatformSnapshot) => snapshot.pendingPairing;
+
+function CompanionJoinOverlay() {
+  const pending = useCarePlatformSelector(selectPendingPairing);
+  const { run } = useCarePlatformActions();
+  const open = pending !== null;
+  const label = pending?.name ?? "Your family";
+  return (
+    <Dialog open={open} onOpenChange={(next) => { if (!next && pending !== null) void run((care) => care.answerCompanionJoin(pending.memberId, false)); }}>
+      {open && <OverPage aria-hidden className="fixed inset-0 z-[49] pointer-events-none" />}
+      <DialogContent className="gap-4">
+        <div className="flex flex-col items-center gap-3 text-center">
+          <Avatar name={label} size={88} />
+          <DialogTitle>{label} wants to join</DialogTitle>
+          <p className="m-0 text-body text-foreground">
+            {label} wants to join your Grace care circle from their phone.
+          </p>
+        </div>
+        <div className="mt-2 flex flex-wrap items-center justify-center gap-3">
+          <Button
+            variant="prominent"
+            size="pill"
+            onClick={() => { if (pending !== null) void run((care) => care.answerCompanionJoin(pending.memberId, true)); }}
+          >
+            Yes
+          </Button>
+          <Button
+            variant="tinted"
+            size="pill"
+            onClick={() => { if (pending !== null) void run((care) => care.answerCompanionJoin(pending.memberId, false)); }}
+          >
+            Not now
+          </Button>
+        </div>
+      </DialogContent>
+    </Dialog>
+  );
+}
+
 const selectRemoteApprovalSlice = (snapshot: CarePlatformSnapshot) => ({
+  videoCallingEnabled: snapshot.remote.videoCallingEnabled,
   phase: snapshot.remote.sharePhase,
   requester: snapshot.remote.shareAskedBy,
   helperName: primaryHelperNameOf(snapshot.circle),
@@ -938,7 +1013,7 @@ const selectRemoteApprovalSlice = (snapshot: CarePlatformSnapshot) => ({
 function RemoteApprovalOverlay() {
   const slice = useCarePlatformSelector(selectRemoteApprovalSlice, shallowEqual);
   const { run } = useCarePlatformActions();
-  const open = slice.phase === "ShareAsked";
+  const open = slice.videoCallingEnabled && slice.phase === "ShareAsked";
   const requesterLabel = slice.requesterName !== "" ? slice.requesterName : slice.helperName;
   return (
     <Dialog open={open} onOpenChange={(next) => { if (!next) void run((care) => care.declineRemoteHelp()); }}>
@@ -1072,12 +1147,14 @@ const selectScreenSlice = (workspace: Workspace | undefined) => {
   };
 };
 
-const selectRemoteApprovalOpen = (snapshot: CarePlatformSnapshot) => snapshot.remote.sharePhase === "ShareAsked";
+const selectRemoteApprovalOpen = (snapshot: CarePlatformSnapshot) =>
+  snapshot.remote.videoCallingEnabled && snapshot.remote.sharePhase === "ShareAsked";
 
 // spec/app/deviceKeys.md, "Back closes the nearest open thing first and leaves only from a resting Home"; spec/app/deviceKeys.md, "After launcher Home only Grace's own window is left for Back"; spec/app/assistant.md, "Story: Keep control of one task across windows and pauses"
 function Screen() {
   const runtime = useRuntime();
   const slice = useWorkspaceSelector(selectScreenSlice, sameOptionalSlice);
+  const videoCallingEnabled = useCarePlatformSelector(selectVideoCallingEnabled);
   const remoteApprovalOpen = useCarePlatformSelector(selectRemoteApprovalOpen);
   const top = 6;
   const keyboard = useKeyboardHeight();
@@ -1176,7 +1253,19 @@ function Screen() {
 
   return (
     <TextScaleBridge>
-      <div ref={bindKeys} data-benchmark-observable={slice.benchmarkObservable} className="fixed inset-0 overflow-clip font-sans text-foreground select-none">
+      <div
+        ref={bindKeys}
+        data-benchmark-observable={slice.benchmarkObservable}
+        className="fixed inset-0 overflow-clip font-sans text-foreground select-none"
+        onPointerDownCapture={(event) => {
+          if (!event.isTrusted || !videoCallingEnabled) return;
+          const actions = carePlatformActionsFor(runtime);
+          const remote = actions.current().remote;
+          if (remote.sharePhase === "Sharing" && remote.controller !== "senior") {
+            void actions.run((service) => service.seniorTouched());
+          }
+        }}
+      >
         <NoticeLayerContext value={noticeLayer}><PortalContainerProvider container={portalContainer}>
           <div className="contents" {...under(slice.sleeping || remoteApprovalOpen)}>
             <PageBackdrop className="absolute inset-0 bg-gradient-frame-soft" />
@@ -1193,11 +1282,13 @@ function Screen() {
           <div className="contents" {...under(remoteApprovalOpen)}>
             {slice.sleeping && <SleepOverlay />}
           </div>
-          <IncomingCallOverlay />
+          {videoCallingEnabled ? <IncomingCallOverlay /> : null}
           <ActiveHazardSheet />
           <DueReminderSheet />
-          <RemoteApprovalOverlay />
-          <RemoteStopSafeZone top={16} />
+          <CompanionJoinOverlay />
+          {videoCallingEnabled ? <RemoteApprovalOverlay /> : null}
+          {videoCallingEnabled ? <RemotePointerOverlay /> : null}
+          {videoCallingEnabled ? <RemoteStopSafeZone top={16} /> : null}
         </PortalContainerProvider></NoticeLayerContext>
       </div>
     </TextScaleBridge>

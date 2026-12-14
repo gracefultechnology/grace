@@ -46,6 +46,7 @@ import {
   useSeniorLabel,
   useServicesSelector,
   useUiMetaState,
+  useVideoCallingEnabled,
 } from "../useCompanion.ts";
 
 function sheetStatusText(
@@ -473,6 +474,7 @@ export function CoSignSheet({
   const deliveries = useDeliveriesSelector(selectWhole);
   const services = useServicesSelector(selectWhole);
   const billPay = useBillPaySelector(selectWhole);
+  const videoCallingEnabled = useVideoCallingEnabled();
   const uiMeta = useUiMetaState();
   const billState = useBillCoSignState();
   const aboutHer = useAboutHerState();
@@ -483,10 +485,7 @@ export function CoSignSheet({
 
   if (target === null) return null;
 
-  const targetKey =
-    target.kind === "hire"
-      ? `hire:${target.jobId}`
-      : `${target.kind}:${target.id ?? "current"}`;
+  const targetKey = target.kind === "hire" ? `hire:${target.jobId}` : `${target.kind}:${target.id ?? "current"}`;
   const limits = spendingLimits(rides, deliveries, services);
   const nameForHer = seniorLabel || "her";
   const runKeepOpen = (action: Parameters<typeof run>[0]) => {
@@ -496,7 +495,7 @@ export function CoSignSheet({
     });
   };
 
-  const callHerBtn = (
+  const callHerBtn = videoCallingEnabled ? (
     <Button
       variant="outline"
       size="md"
@@ -510,7 +509,7 @@ export function CoSignSheet({
       <Video aria-hidden size={18} />
       Video call {nameForHer}
     </Button>
-  );
+  ) : null;
   const ctx: CoSignSharedCtx = {
     nameForHer,
     error,

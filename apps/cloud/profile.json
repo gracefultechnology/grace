@@ -240,6 +240,7 @@
       "capabilities": [
         "inference",
         "speech",
+        "managedGoogle",
         "billing"
       ],
       "documents": {
@@ -319,6 +320,21 @@
             "vision": false,
             "defaultMaxTokens": 2048
           }
+        ]
+      },
+      "google": {
+        "clientId": "956889611717-i0igjld9e47qfi84l37o6218e785p3hv.apps.googleusercontent.com",
+        "serverClientId": "956889611717-i0igjld9e47qfi84l37o6218e785p3hv.apps.googleusercontent.com",
+        "clientSecretEnv": "GOOGLE_CLIENT_SECRET",
+        "nativeSignIn": true,
+        "accountsUrl": "https://accounts.google.com/o/oauth2/v2/auth",
+        "tokenUrl": "https://oauth2.googleapis.com/token",
+        "revokeUrl": "https://oauth2.googleapis.com/revoke",
+        "jwksUrl": "https://www.googleapis.com/oauth2/v3/certs",
+        "apiUrl": "https://www.googleapis.com",
+        "issuers": [
+          "https://accounts.google.com",
+          "accounts.google.com"
         ]
       },
       "billing": {

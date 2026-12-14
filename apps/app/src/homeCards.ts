@@ -79,14 +79,13 @@ export function buildRemindersCard(
   const helperName = primaryHelperNameOf(snapshot.circle);
   const doneCount = snapshot.reminders.filter((r) => r.outcome === "Done").length;
   const due = snapshot.reminders.filter((r) => r.outcome === "Reminded");
-  const lowMeds = snapshot.medicines.meds.filter((m) => m.daysSupplyRemaining <= 7);
   return {
     title: "Reminders",
     status: snapshot.reminders.length > 0
       ? `${doneCount} of ${snapshot.reminders.length} done today`
       : "Nothing planned today",
-    badge: due.length > 0 ? `${due.length} due` : lowMeds.length > 0 ? "Refill soon" : undefined,
-    badgeTone: due.length > 0 ? "signal" : "warn",
+    badge: due.length > 0 ? `${due.length} due` : undefined,
+    badgeTone: "signal",
     rows: snapshot.reminders.slice(0, 2).map((r) => ({
       id: r.id,
       label: r.title,

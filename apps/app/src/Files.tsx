@@ -331,7 +331,7 @@ function SelectedPhotoView({
               {model.slideshow ? <Square size={20} aria-hidden /> : <Play size={20} aria-hidden />}
               {model.slideshow ? "Stop slideshow" : "Slideshow"}
             </Button>
-            {sender && resolvedSenderId ? (
+            {dialogs.care.remote.videoCallingEnabled && sender && resolvedSenderId ? (
               <Button
                 variant="plain"
                 size="compact"
