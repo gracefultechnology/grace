@@ -88,10 +88,18 @@ it('Reach all seven Home positions and real surfaces while keeping the left rail
   const homeStory = 'spec/app/shell.md, "Story: Reach everyday tasks from Home"';
   const next = page.getByRole("button", { name: "More apps", exact: true });
   const previous = page.getByRole("button", { name: "Previous page", exact: true });
-  const bounds = (name: RegExp) => page.getByRole("button", { name }).element().closest("[data-home-card]")!.getBoundingClientRect();
+  const cardFace = (name: RegExp) => page.getByRole("button", { name }).element().closest<HTMLElement>("[data-home-card]")!;
+  const bounds = (name: RegExp) => cardFace(name).getBoundingClientRect();
   const first = bounds(/^Calendar\b/);
   const second = bounds(/^Email\b/);
   expect(second.left).toBeGreaterThan(first.right);
+  const motion = getComputedStyle(cardFace(/^Email\b/));
+  if (matchMedia("(prefers-reduced-motion: reduce)").matches) {
+    expect(motion.transitionProperty).toBe("none");
+  } else {
+    expect(motion.transitionProperty).toContain("transform");
+    expect(motion.transitionDuration).toBe("0.6s");
+  }
   await expect.element(previous).not.toBeInTheDocument();
   for (const control of [next, page.getByRole("button", { name: "Page 2", exact: true })]) {
     await expect.element(control).toHaveAttribute("data-story", homeStory);
