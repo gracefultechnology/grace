@@ -33,6 +33,7 @@ final class GracePasswordsOwner {
 
  private static void invalidateOwner() {
   generation++;
+  GraceKnownSecretRedactor.invalidate();
   if (closeCards != null) closeCards.run();
  }
 

@@ -45,6 +45,20 @@ public final class PrivateViewPlugin extends Plugin {
   }
  }
 
+ // spec/app/localPii.md, "Disabled state never keeps the PII model loaded or scanning, and secret protection stays active"
+ @PluginMethod public void redactKnownSecrets(PluginCall call) {
+  String text = call.getString("text", "");
+  Activity activity = getActivity();
+  if (activity == null || activity.isDestroyed() || activity.isFinishing() || text.isEmpty()) {
+   call.resolve(new JSObject().put("redacted", text).put("replacementCount", 0));
+   return;
+  }
+  GraceKnownSecretRedactor.Result result = GraceKnownSecretRedactor.redact(activity, text);
+  call.resolve(new JSObject()
+   .put("redacted", result.redacted)
+   .put("replacementCount", result.replacementCount));
+ }
+
  private PaymentCards cards;
 
  private void closeCards() {

@@ -10,8 +10,13 @@ import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe"
 import { sentBy } from "./actors.auth.vibe"
 import type { EmbeddedAgent } from "./agentPlugin.ts"
 import { nativePlatformFor, queryNativeCall, runNativeCall } from "./kinds/nativeBridge.vibe"
+import {
+  createLocalPiiSession,
+  type KnownSecretRedactionResult,
+} from "./localPiiSession.ts"
+import type { PrivateViewPlugin } from "./surfacePlugin.ts"
 
-const LOCAL_PII_ROUTE = "/api/privacy/local-pii"
+export type { KnownSecretRedactionResult }
 
 export interface LocalPiiSession {
   redact(text: string): string
@@ -22,6 +27,17 @@ export interface LocalPiiPort {
   warmPii(): Promise<void>
   unloadPii(): Promise<void>
   createSession?(): LocalPiiSession
+  redactKnownSecrets?(text: string): Promise<KnownSecretRedactionResult>
+}
+
+const LOCAL_PII_ROUTE = "/api/privacy/local-pii"
+const LOCAL_REDACT_KNOWN_ROUTE = "/api/privacy/redact-known"
+const WARM_TIMEOUT = "45 seconds"
+const UNLOAD_TIMEOUT = "10 seconds"
+const REDACT_KNOWN_TIMEOUT = "2 seconds"
+
+interface KnownSecretVaultSource {
+  readonly redactKnownSecrets?: (text: string) => Promise<KnownSecretRedactionResult>
 }
 
 schema AgentStatus { state: "unavailable" | "stopped" | "starting" | "running" | "failed" }
@@ -32,11 +48,19 @@ const ToggleResponse = Schema.Struct({
     loaded: Schema.optionalKey(Schema.Boolean),
   })),
 })
+const KnownSecretResponse = Schema.Struct({
+  status: Schema.Int,
+  data: Schema.optionalKey(Schema.Struct({
+    redacted: Schema.String,
+    replacementCount: Schema.Number,
+  })),
+})
 
 export service LocalPii {
   readonly state: SubscriptionRef.SubscriptionRef<LocalPiiState>
   get(): LocalPiiState!!
   createSession(): (LocalPiiSession | undefined)!!
+  redactKnownSecrets(text: string): string!!
 }
 
 effect function requestAgentPii(agent: EmbeddedAgent, enabled: boolean): boolean!! {
@@ -46,7 +70,7 @@ effect function requestAgentPii(agent: EmbeddedAgent, enabled: boolean): boolean
       nativePlatformFor(embeddedAgentRequestCall.instance),
       () => tryPromise(() => agent.request({ method: "POST", path: LOCAL_PII_ROUTE, body: { enabled } })),
     ),
-    "10 seconds",
+    enabled ? WARM_TIMEOUT : UNLOAD_TIMEOUT,
   ) catch () => undefined
   if (raw === undefined) return false
   const decoded = Schema.decodeUnknownOption(ToggleResponse)(raw)
@@ -56,24 +80,48 @@ effect function requestAgentPii(agent: EmbeddedAgent, enabled: boolean): boolean
     (!enabled || decoded.value.data?.loaded === true)
 }
 
+effect function requestAgentKnownRedaction(agent: EmbeddedAgent, text: string): string!! {
+  const raw = timeout(
+    runNativeCall(
+      embeddedAgentRequestCall.instance,
+      nativePlatformFor(embeddedAgentRequestCall.instance),
+      () => tryPromise(() => agent.request({ method: "POST", path: LOCAL_REDACT_KNOWN_ROUTE, body: { text } })),
+    ),
+    REDACT_KNOWN_TIMEOUT,
+  ) catch () => undefined
+  if (raw === undefined) return text
+  const decoded = Schema.decodeUnknownOption(KnownSecretResponse)(raw)
+  return Option.isSome(decoded) &&
+    decoded.value.status >= 200 &&
+    decoded.value.status < 300 &&
+    decoded.value.data !== undefined
+    ? decoded.value.data.redacted
+    : text
+}
+
 effect function runWarm(agent: EmbeddedAgent | undefined, port: LocalPiiPort | undefined): boolean!! {
   const portOk = port === undefined
     ? true
-    : (timeout(tryPromise(() => port.warmPii()), "10 seconds") catch () => null) !== null
+    : (timeout(tryPromise(() => port.warmPii()), WARM_TIMEOUT) catch () => null) !== null
   if (!portOk) return false
   return agent === undefined ? true : try requestAgentPii(agent, true)
 }
 
 effect function runUnload(agent: EmbeddedAgent | undefined, port: LocalPiiPort | undefined): void!! {
   if (port !== undefined) {
-    try Effect.ignore(timeout(tryPromise(() => port.unloadPii()), "10 seconds"))
+    try Effect.ignore(timeout(tryPromise(() => port.unloadPii()), UNLOAD_TIMEOUT))
   }
   if (agent !== undefined) {
     try Effect.ignore(requestAgentPii(agent, false))
   }
 }
 
-export const localPii = (agent: EmbeddedAgent | undefined, port: LocalPiiPort | undefined) => Layer.effect(LocalPii, effect {
+export const localPii = (
+  agent: EmbeddedAgent | undefined,
+  port: LocalPiiPort | undefined,
+  privateView?: PrivateViewPlugin,
+  vault?: KnownSecretVaultSource,
+) => Layer.effect(LocalPii, effect {
   const machine = try LocalPiiMachine
   const workspace = try Workspaces
   const stateRef = try SubscriptionRef.make<LocalPiiState>(try machine.get())
@@ -155,7 +203,30 @@ export const localPii = (agent: EmbeddedAgent | undefined, port: LocalPiiPort | 
     effect createSession() {
       const current = try machine.get()
       if (!scansLocally(current)) return undefined
-      return port?.createSession?.()
+      return port?.createSession?.() ?? (try Effect.orDie(Effect.try(() => createLocalPiiSession())))
+    },
+    effect redactKnownSecrets(text: string) {
+      if (text === "") return text
+      let current = text
+      const redactFromPort = port?.redactKnownSecrets
+      const redactFromVault = vault?.redactKnownSecrets
+      const redactFromPrivateView = privateView?.redactKnownSecrets
+      if (redactFromPort !== undefined) {
+        const result = timeout(tryPromise(() => redactFromPort(current)), REDACT_KNOWN_TIMEOUT) catch () => undefined
+        if (result !== undefined && typeof result.redacted === "string") current = result.redacted
+      }
+      if (redactFromVault !== undefined) {
+        const result = timeout(tryPromise(() => redactFromVault(current)), REDACT_KNOWN_TIMEOUT) catch () => undefined
+        if (result !== undefined && typeof result.redacted === "string") current = result.redacted
+      }
+      if (redactFromPrivateView !== undefined) {
+        const result = timeout(tryPromise(() => redactFromPrivateView({ text: current })), REDACT_KNOWN_TIMEOUT) catch () => undefined
+        if (result !== undefined && typeof result.redacted === "string") current = result.redacted
+      }
+      if (agent !== undefined && redactFromPort === undefined && redactFromVault === undefined && redactFromPrivateView === undefined) {
+        current = try requestAgentKnownRedaction(agent, current)
+      }
+      return current
     },
   }
 })

@@ -4,6 +4,7 @@ import ai.eliza.plugins.passwords.PasswordVaultAccess;
 import ai.eliza.plugins.securestore.nativeonly.JsonCredentialSlots;
 import android.app.Activity;
 import android.app.Dialog;
+import android.content.Context;
 import android.os.Build;
 import android.text.InputFilter;
 import android.text.InputType;
@@ -18,6 +19,9 @@ import android.widget.ScrollView;
 import android.widget.TextView;
 import java.io.File;
 import java.time.YearMonth;
+import java.util.ArrayList;
+import java.util.Collections;
+import java.util.List;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -161,6 +165,7 @@ final class PaymentCards {
    if (generation != GracePasswordsOwner.generation()) throw new IllegalStateException();
    if (cards.length() == 0) store.remove(owner);
    else store.write(owner, cards.toString());
+   GraceKnownSecretRedactor.invalidate();
   }
   list();
  }
@@ -233,6 +238,31 @@ final class PaymentCards {
    button("Cancel", this::list);
   });
   button("Cancel", this::list);
+ }
+
+ static List<String> cardNumbersForOwner(Context context) {
+  try {
+   if (context == null || !GracePasswordsOwner.admitted(context) || !PasswordVaultAccess.get(context).unlocked()) {
+    return Collections.emptyList();
+   }
+   var session = GracePasswordsOwner.stableSession(context);
+   if (session == null) return Collections.emptyList();
+   String owner = new JSONArray().put(BuildConfig.CLOUD_PROFILE).put(BuildConfig.CLOUD_API_ORIGIN)
+    .put(session.organizationId()).put(session.accountId()).toString();
+   var store = new JsonCredentialSlots(new File(context.getNoBackupFilesDir(), "payment-cards"),
+    "technology.graceful.grace.payment-cards.v1", slot -> owner.equals(slot) ? 65536 : 0);
+   String stored = store.read(owner);
+   if (stored == null) return Collections.emptyList();
+   var cards = new JSONArray(stored);
+   List<String> numbers = new ArrayList<>(cards.length());
+   for (int i = 0; i < cards.length(); i++) {
+    String number = cards.getJSONObject(i).optString("number", "");
+    if (!number.isEmpty()) numbers.add(number);
+   }
+   return numbers;
+  } catch (Exception unavailable) {
+   return Collections.emptyList();
+  }
  }
 
  static boolean validExpiration(String month, String year, YearMonth now) {
