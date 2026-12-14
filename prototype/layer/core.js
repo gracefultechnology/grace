@@ -1272,6 +1272,7 @@
       }
       if (element.classList.contains('gx-cluster') || element.dataset.app === 'passwords') {
         element.inert = left < -1 || right > VIEW_WIDTH + 1;
+        element.setAttribute('aria-hidden', String(element.inert));
       }
       element.style.visibility = left < VIEW_WIDTH && right > 0 ? '' : 'hidden';
     });
