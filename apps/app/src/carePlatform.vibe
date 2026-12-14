@@ -560,7 +560,6 @@ function parseHydratedReminders(remindersPayload: Record<string, unknown> | unde
       id: item.id,
       planId: typeof item.planId === "string" && item.planId ? item.planId : `plan-${item.id}`,
       history,
-      kind: typeof item.kind === "string" && item.kind ? item.kind : undefined,
       photoRef: typeof item.photoRef === "string" ? item.photoRef : undefined,
       title: item.title,
       timeLabel,

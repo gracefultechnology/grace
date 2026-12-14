@@ -3613,7 +3613,6 @@ export function handleCompanionAndPlatformRoutes(ctx: RouteContext): boolean {
           previous.recurrence === reminder.recurrence && JSON.stringify(previous.days) === JSON.stringify(reminder.days);
         hh.reminders[reminder.id] = {
           ...(previous?.photoRef ? { photoRef: previous.photoRef } : {}),
-          ...(previous?.kind ? { kind: previous.kind } : {}),
           ...reminder,
           markedByCaregiver: sameDay && previous?.markedByCaregiver === true,
           history,

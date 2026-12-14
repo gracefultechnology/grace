@@ -217,7 +217,6 @@ export interface EnclaveReminderItem {
   readonly startDate?: string
   readonly outcomeDate?: string
   readonly history?: Readonly<Record<string, "Done" | "Skipped" | "Missed">>
-  readonly kind?: string
   readonly recurrence?: "Daily" | "OnDays" | "Once"
   readonly days?: readonly string[]
   readonly notes?: string
@@ -709,7 +708,6 @@ function decodeRemindersResponse(raw: unknown): EnclaveRemindersSnapshot | undef
       ...(Option.isSome(history) ? { history: history.value } : {}),
       ...(typeof row.startDate === "string" ? { startDate: row.startDate } : {}),
       ...(typeof row.outcomeDate === "string" ? { outcomeDate: row.outcomeDate } : {}),
-      ...(typeof row.kind === "string" ? { kind: row.kind } : {}),
       recurrence,
       days,
       ...(typeof row.notes === "string" ? { notes: row.notes } : {}),

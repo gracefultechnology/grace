@@ -1987,7 +1987,7 @@ it.effect(
         const meta = (try CalendarMetaStore).store
         const plan = {
           id: "day-plan", title: "Morning tea", timeIso: "9:00 am", startDate: "2026-12-06",
-          recurrence: "Daily", outcomeDate: "2026-12-07", outcome: "Skipped", kind: "General", photoRef: "flowers",
+          recurrence: "Daily", outcomeDate: "2026-12-07", outcome: "Skipped", photoRef: "flowers",
         }
         const iso = "2026-12-08T09:00:00Z"
         try sync(() => { shared.reminders = { revision: 7, reminders: [plan, { ...plan, id: "legacy", timeIso: iso }] } })

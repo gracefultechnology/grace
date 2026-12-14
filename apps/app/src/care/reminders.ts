@@ -20,7 +20,6 @@ export type TabletReminder = {
   readonly startDate?: string;
   readonly outcomeDate?: string;
   readonly notes?: string;
-  readonly kind?: string;
   readonly photoRef?: string;
   readonly snoozedUntilIso?: string;
   readonly asked?: number;
