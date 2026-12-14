@@ -447,9 +447,24 @@ effect function handleWebhookRoute(
     const accepted = try sendAdapterEvent({ type: "acceptUberHealthWebhook" }, adapterCalledBy("UberHealthWebhook"))
     receipts.push(fileReceipt("cloud__providerAdapters", "uber-health-webhook-verified", accepted))
   }
+  // spec/concierge/ridePlanning.md, "Story: Ride day"
+  let event = verified.event
+  if (event.provider === "UberHealth" && (event.status === "arriving" || event.status === "in_progress") && isUberHealthConfigured(ctx.env)) {
+    const summary = try promise(() => getUberTrip(uberCallCtx(ctx), verified.event.providerRef))
+    if (summary.ok && summary.data.tripRef === event.providerRef && summary.data.status === event.status && summary.data.driver !== undefined) {
+      event = {
+        ...event,
+        evidence: {
+          resourceHrefPresent: event.evidence.resourceHrefPresent === true,
+          driver: summary.data.driver,
+          ...(summary.data.etaMin === undefined ? {} : { etaMin: summary.data.etaMin }),
+        },
+      }
+    }
+  }
   const forwarded = try forwardVerifiedProviderEvent({
     env: ctx.env,
-    event: verified.event,
+    event,
     by: caller,
     correlationId: ctx.correlationId,
     ...(ctx.deps === undefined ? {} : { deps: ctx.deps }),

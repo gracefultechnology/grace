@@ -1,5 +1,5 @@
 import { Fragment, type ReactNode } from "react";
-import { CircleUserRound, Info, Mail, Sparkles, Users, Wifi } from "lucide-react";
+import { CircleUserRound, Info, LayoutGrid, Mail, Sparkles, Users, Wifi } from "lucide-react";
 import { SpeakerIcon } from "../icons.tsx";
 import { cn } from "../lib/cn.ts";
 import { AppWindow, type AppWindowProps } from "./AppWindow.tsx";
@@ -16,6 +16,7 @@ export type SettingsPage =
   | "wifi"
   | "email-calendar"
   | "account"
+  | "home-shortcuts"
   | "people-who-help"
   | "remembered"
   | "about";
@@ -33,6 +34,7 @@ const icons: Record<SettingsPage, ReactNode> = {
   wifi: <Wifi size={26} strokeWidth={2} aria-hidden />,
   "email-calendar": <Mail size={26} strokeWidth={2} aria-hidden />,
   account: <CircleUserRound size={26} strokeWidth={2} aria-hidden />,
+  "home-shortcuts": <LayoutGrid size={26} strokeWidth={2} aria-hidden />,
   "people-who-help": <Users size={26} strokeWidth={2} aria-hidden />,
   remembered: <Sparkles size={26} strokeWidth={2} aria-hidden />,
   about: <Info size={26} strokeWidth={2} aria-hidden />,
@@ -47,6 +49,7 @@ const defaultLabels: Record<SettingsPage, string> = {
   wifi: "Wi-Fi",
   "email-calendar": "Email & calendar",
   account: "Account",
+  "home-shortcuts": "Home shortcuts",
   "people-who-help": "People who help",
   remembered: "What Grace remembers",
   about: "About this tablet",

@@ -53,10 +53,12 @@ import {
 } from "./enclaveSchemas.ts"
 import {
   appendPersistedAudit,
+  dbQuery,
   loadCallingState,
   loadCareCircleState,
   loadCompanionSync,
   loadPushTokens,
+  loadRemindersState,
   lookupCareCircleInviteByTokenHash,
   lookupInviteByTokenHash,
   persistCallingState,
@@ -656,7 +658,19 @@ effect function persistCompanionSyncPayload(
         "PrimaryCaregiver",
       )
     }
-    const storedData =
+    if (area === "notifications" && body.action === "fireReminderWatch" && body.data.planReceipt !== undefined) {
+      const receipt = body.data.planReceipt
+      try dbQuery(tx, "SELECT household_id FROM grace_households WHERE household_id = $1 FOR UPDATE", [caller.householdId])
+      const plans = try loadRemindersState(tx, caller.householdId)
+      const nowMin = Math.floor((try Clock.currentTimeMillis) / 60_000)
+      if (typeof receipt !== "object" || receipt === null || !("reminderRevision" in receipt) || receipt.reminderRevision !== plans.revision ||
+          !("dueMin" in receipt) || typeof receipt.dueMin !== "number" || nowMin < receipt.dueMin + 62) {
+        return try auditedDeny(tx, caller.householdId, "Auth", "companion.notifications.watch_conflict", "AuditEnclaveService", 409, {
+          error: "reminder_watch_conflict",
+        })
+      }
+    }
+    let storedData =
       area === "pairing" &&
       body.action !== undefined &&
       body.action !== "" &&
@@ -664,6 +678,31 @@ effect function persistCompanionSyncPayload(
       typeof body.data.action !== "string"
         ? { ...body.data, action: body.action }
         : body.data
+    if (area === "calendar") {
+      try dbQuery(tx, "SELECT household_id FROM grace_households WHERE household_id = $1 FOR UPDATE", [caller.householdId])
+      const current = try loadCompanionSync(tx, caller.householdId, area)
+      const seen: readonly unknown[] = Array.isArray(current.data.seen) ? current.data.seen : []
+      if (body.action === "sheSawIt") {
+        if (caller.actorRole !== "SeniorOwner") {
+          return try forbiddenActorDeny(tx, caller.householdId, "Auth", "companion.calendar.receipt.role_denied", body.action, "SeniorOwner")
+        }
+        const { id, atMin } = body.data
+        const events: readonly unknown[] = Array.isArray(current.data.events) ? current.data.events : []
+        const eligible = events.some((row) => typeof row === "object" && row !== null && "id" in row && row.id === id &&
+          "graceTells" in row && row.graceTells === true && (!("visibility" in row) || row.visibility === "SharedWithSenior") &&
+          (!("direction" in row) || row.direction === "BothWays" || row.direction === "IntoDayOnly"))
+        if (!eligible || typeof id !== "string" || !id || body.expectedRevision !== current.revision ||
+            typeof atMin !== "number" || !Number.isInteger(atMin) || atMin < 0 || atMin >= 1440 ||
+            seen.some((row) => typeof row === "object" && row !== null && "id" in row && row.id === id)) {
+          return try auditedDeny(tx, caller.householdId, "Auth", "companion.calendar.receipt.conflict", "AuditEnclaveService", 409, {
+            error: "calendar_receipt_conflict",
+          })
+        }
+        storedData = { ...current.data, seen: [...seen, { id, atMin }] }
+      } else if (seen.length || "seen" in storedData) {
+        storedData = { ...storedData, seen }
+      }
+    }
     const saved = try persistCompanionSync(tx, caller.householdId, area, storedData, body.expectedRevision)
     if (saved.conflict) {
       return try auditedDeny(tx, caller.householdId, "Auth", `companion.${area}.revision_conflict`, "AuditEnclaveService", 409, {

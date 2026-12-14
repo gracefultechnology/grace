@@ -17,10 +17,12 @@ import { Connector, NeedsSignIn, type DeletionReceipt, type GuidedDispatch, type
 import { followAccounts, Instances, tablet } from "./instances.vibe"
 import { messageRecord } from "../gen/app__email.effect.vibe"
 import { Machine as Notices } from "../gen/app__notices.effect.vibe"
+import { type EventRow, mayOpenHomeEvent } from "../gen/app__handoffs.effect.vibe"
 import { NoticeHost } from "./notices.vibe"
+import { CarePlatform } from "./carePlatform.vibe"
 import { Digest } from "effect/crypto"
 import { Machine as Setup } from "../gen/app__setup.effect.vibe"
-import { day, dayOf, hasLocalTime, instant, midnight, minutesInZone, navigation, startDay, windowOf } from "./calendarWindow.vibe"
+import { day, dayOf, firstOccurrenceTime, hasLocalTime, instant, midnight, minutesInZone, navigation, startDay, windowOf } from "./calendarWindow.vibe"
 import { surfaceOwner } from "./managedReads.vibe"
 import { webView } from "./surfacePlugin.ts"
 
@@ -67,11 +69,15 @@ const draftPlace = (v: CalendarView, c: Calendar) => placeIn(c.draft.seriesId, c
 
 const single = (c: Calendar) => c.committed.seriesId === "" && c.draft.seriesId === "" && c.draft.recurrence === "Once"
 
+// spec/app/calendar.md, "Story: Keep repeating entries distinct"
+const repeatedEnd = (d: EntryDetails, startAt: number, tz: string) => d.allDay
+  ? midnight(dayOf(startAt, tz) + dayOf(d.endAt, tz) - dayOf(d.startAt, tz), tz)
+  : startAt + (d.endAt - d.startAt)
+
 const repeatedOn = (d: EntryDetails, n: number, fallbackZone?: string) => {
   const tz = zone(d.timezone || fallbackZone)
-  const mins = minutesOf(d.startAt, tz)
-  const startAt = instant(n, mins, tz)
-  return { startAt, endAt: startAt + d.endAt - d.startAt }
+  const startAt = firstOccurrenceTime(n, minutesOf(d.startAt, tz), tz) + d.startAt % 60_000
+  return { startAt, endAt: repeatedEnd(d, startAt, tz) }
 }
 
 function schedulesOf(v: CalendarView, c: Calendar) {
@@ -86,9 +92,10 @@ function schedulesOf(v: CalendarView, c: Calendar) {
     const { committed } = members[i]
     if (id === c.identity.occurrenceId) return { id, include, startAt: d.startAt, endAt: d.endAt }
     if (!include) return { id, include, startAt: committed.startAt, endAt: committed.endAt }
-    return { id, include, ...placed ? repeatedOn(d, n, v.timezone) : { startAt: committed.startAt, endAt: committed.startAt + d.endAt - d.startAt } }
+    return { id, include, ...placed ? repeatedOn(d, n, v.timezone) : { startAt: committed.startAt, endAt: repeatedEnd(d, committed.startAt, tz) } }
   })
-  const verified = schedules.every((s, i) => !s.include || (s.endAt > s.startAt && (!plan[i].moved || dayOf(s.startAt, tz) === plan[i].day)))
+  const verified = schedules.every((s, i) => !s.include || (s.endAt > s.startAt && (!plan[i].moved ||
+    (dayOf(s.startAt, tz) === plan[i].day && minutesOf(s.startAt, tz) === minutesOf(d.startAt, tz)))))
   return { schedules, verified }
 }
 
@@ -111,7 +118,10 @@ const seriesAnchor = (v: CalendarView, d: EntryDetails) => ({ repeat: d.recurren
 function liveFrom(v: CalendarView, seriesId: string, from: number) {
   const { details: d } = seriesAt(v, seriesId)
   const gone = new Set([...v.cancelledIds, ...v.entries.filter((m) => m.phase === "Deleted").map((m) => m.identity.occurrenceId)])
-  return repeatsOf(seriesAnchor(v, d), { kind: "FromPlace", first: from, blocked: gone.size }).find(({ place }) => !gone.has(idAt(v, seriesId, place)))
+  const tz = zone(d.timezone || v.timezone)
+  const minutes = minutesOf(d.startAt, tz)
+  return repeatsOf(seriesAnchor(v, d), { kind: "FromPlace", first: from, blocked: gone.size + 1 })
+    .find(({ place, day }) => !gone.has(idAt(v, seriesId, place)) && hasLocalTime(day, minutes, tz))
 }
 
 function written(v: CalendarView, c: Calendar): Calendar {
@@ -144,20 +154,23 @@ const savedEntry = (v: CalendarView, id: string, details: EntryDetails) => save(
   owner: v.owner, calendarId: v.calendarId, occurrenceId: id, sourceRef: "", sourceAccount: 0, kind: "Appointment", billRef: "", billOrigin: "", billAccount: ""
 }, details, "CalendarUser"), 1, "CalendarUser"), 1, true, "CalendarStore")
 
+// spec/app/calendar.md, "Story: Keep repeating entries distinct"
 function repetitions(v: CalendarView, span: Reach): Published[] {
   return v.series.flatMap(({ version, details: d }) => {
     if (!keepsRepetition(v) || d.recurrence === "Once" || v.deletedSeries.includes(d.seriesId)) return []
+    if (v.entries.some((entry) => entry.committed.seriesId === d.seriesId && entry.identity.kind !== "Appointment")) return []
     const tz = zone(d.timezone || v.timezone)
     const duration = d.endAt - d.startAt
-    const first = dayOf(Math.max(midnight(0, tz), span.fromTime - duration), tz)
+    const first = d.allDay ? Math.max(0, dayOf(span.fromTime, tz) - (dayOf(d.endAt, tz) - dayOf(d.startAt, tz)))
+      : dayOf(Math.max(midnight(0, tz), span.fromTime - duration), tz)
     const until = dayOf(span.untilTime, tz) + 1
     const baseMinutes = minutesOf(d.startAt, tz)
     return repeatsOf(seriesAnchor(v, d), { kind: "DateRange", first, until }).flatMap(({ place, day: n }) => {
       const id = place === 0 ? d.seriesId : `${d.seriesId}@${place}`
       const { startAt, endAt } = repeatedOn(d, n, tz)
       if (startAt >= span.untilTime || endAt <= span.fromTime || v.cancelledIds.includes(id) || v.entries.some((m) => m.identity.occurrenceId === id)) return []
-      const springGap = !hasLocalTime(n, baseMinutes, tz)
-      const scheduleVerified = dayOf(startAt, tz) === n && (springGap || minutesOf(startAt, tz) === baseMinutes) && endAt > startAt
+      const scheduleVerified = dayOf(startAt, tz) === n && minutesOf(startAt, tz) === baseMinutes && endAt > startAt
+      if (!scheduleVerified) return []
       return [{ incoming: savedEntry(v, id, { ...d, startAt, endAt }), seriesVersion: version, scheduleVerified }]
     })
   })
@@ -186,7 +199,7 @@ export service CalendarNews {
   verifySaved(key: number, view: CalendarView, occurrence: string, expected: EntryDetails): string!!
   readonly notes: Watched<CalendarNote | undefined>
   readonly recoveredDrafts: Watched<{ task: string; occurrences: readonly string[] } | undefined>
-  open(key: number, id: string, how: Opening): void!!
+  open(key: number, id: string, how: Opening, homeRow?: EventRow): void!!
   edit(key: number, id: string): void!!
   add(day: number): void!!
   readonly reminderAt: (subject: string) => Reminded | undefined
@@ -308,8 +321,12 @@ const deletedBy = (host: NoticeHost.Shape) => effect (title: string) => {
   host.raise({ source: "Calendar", offer: "NoOffer", subject: `Deleted ${title}`, told: "Happened" }, true) catch () => undefined
 }
 
+// spec/concierge/ridePlanning.md, "Story: The appointment moved"
+export const rideCalendarRef = (key: number, id: string) => key === tablet ? id : `calendar/${key}/${id}`
+
 effect function keep(key: number, box: CalendarMachine.Shape, store: Store, publish: CalendarNews.Shape["publish"], span: Reach!!, workspace: Workspaces.Shape, recovery: GuidedRecovery.Shape, deleted: (title: string) => void!!) {
   const website = try WebsiteTask
+  const care = try Effect.serviceOption(CarePlatform)
   const sent = try Ref.make<ReadonlySet<string>>(new Set())
   const last = try Ref.make<CalendarView | undefined>(undefined)
   effect function first(mark: string) {
@@ -382,6 +399,19 @@ effect function keep(key: number, box: CalendarMachine.Shape, store: Store, publ
   try Stream.runForEach(box.changes, effect (v) => {
     const before = try Ref.getAndSet(last, v)
     if (before !== undefined) {
+      if (Option.isSome(care) && before.entries !== v.entries) {
+        const { rides, rideDraft } = try care.value.snapshot()
+        if (rideDraft || rides.rides.length) {
+          for (const entry of before.entries) {
+            if (!entry.hasSaved || entry.phase === "Deleted" || entry.identity.kind !== "Appointment") continue
+            const ref = rideCalendarRef(key, entry.identity.occurrenceId)
+            if (ref !== rideDraft?.calendarRef && !rides.rides.some((r) => !r.noLongerFits && r.calendarRef === ref)) continue
+            const after = entryAt(v, entry.identity.occurrenceId)
+            if (!after.hasSaved || after.phase === "Deleted" || after.committed.startAt !== entry.committed.startAt || after.committed.endAt !== entry.committed.endAt ||
+              after.committed.location !== entry.committed.location) try care.value.appointmentMoved(ref)
+          }
+        }
+      }
       const news = told(key, before, v)
       if (news.news !== "NoCalendarNews") try publish({ told: news })
     }
@@ -524,6 +554,37 @@ effect function coalesced(run: void!!) {
   })
 }
 
+// spec/app/notices.md, "Only the calendar dismisses an appointment or a reminder, and then it is gone everywhere"
+type ShowingAppointment = Reminded & { readonly occurrence: string }
+effect function reconcileAppointments(
+  due: readonly CalRow[], sources: readonly CalendarSource[], known: Map<string, ShowingAppointment>,
+  digest: typeof Digest.Digest.Service, notices: Notices.Shape, host: NoticeHost.Shape
+) {
+  const rows = new Map<string, CalRow>()
+  for (const r of due) {
+    const source = sources.find((s) => s.key === r.key)
+    if (!source) continue
+    const at = entryAt(source.view, r.identity.occurrenceId).remindAt
+    const key = JSON.stringify([r.key, r.identity.owner, r.identity.calendarId, r.identity.occurrenceId, r.details.startAt, at])
+    rows.set(key, r)
+  }
+  for (const [subject, at] of [...known]) {
+    if (rows.delete(at.occurrence)) continue
+    notices.send({ type: "dismissReminder", subject }, sentBy("App")) catch () => undefined
+    known.delete(subject)
+  }
+  const now = try Clock.currentTimeMillis
+  for (const [occurrence, r] of rows) {
+    const token = try Effect.catchDefect(digest.digestHex(Digest.sha256, new TextEncoder().encode(occurrence)), () => Effect.succeed(""))
+    const label = reminderSubject(r.details, now)
+    const taken = (try notices.get()).reminders
+    let subject = label
+    for (let i = 2; known.has(subject) || taken.includes(subject); i++) subject = `${label} (${i})`
+    known.set(subject, { key: r.key, id: r.identity.occurrenceId, occurrence })
+    if (!(try host.remindAppointment(subject, token))) known.delete(subject)
+  }
+}
+
 export const calendars = (linked: boolean) => Layer.effect(CalendarNews, effect {
   const digest = try Digest.Digest
   const connector = try Effect.serviceOption(Connector)
@@ -640,28 +701,13 @@ export const calendars = (linked: boolean) => Layer.effect(CalendarNews, effect 
   const rows = Stream.filter(Stream.mapEffect(Stream.fromPubSub(hub), heard), (row) => row !== undefined)
   try fork.scoped Stream.runDrain(Stream.switchMap(rows, (row) => Stream.fromEffect(ring(row))))
 
-  const known = new Map<string, Reminded>()
+  const known = new Map<string, ShowingAppointment>()
   const noticeReminders = try coalesced(effect {
     const a = try registry.get()
     const sources = try sourcesOf(a)
-    const due = surfaceOwner(try setup.get(), webView.window.location.hash) === "Ours" ? shownReminders(a, sources).sort((x, y) => x.details.startAt - y.details.startAt) : []
-    const same = (r: CalRow, at: Reminded) => r.key === at.key && r.identity.occurrenceId === at.id
-    for (const [subject, at] of [...known]) {
-      if (due.some((r) => same(r, at))) continue
-      notices.send({ type: "dismissReminder", subject }, sentBy("App")) catch () => undefined
-      known.delete(subject)
-    }
-    const now = try Clock.currentTimeMillis
-    for (const r of due) {
-      if ([...known.values()].some((at) => same(r, at))) continue
-      const label = reminderSubject(r.details, now)
-      const taken = (try notices.get()).reminders
-      let subject = label
-      for (let i = 2; known.has(subject) || taken.includes(subject); i++) subject = `${label} (${i})`
-      known.set(subject, { key: r.key, id: r.identity.occurrenceId })
-      const admitted = Effect.as(notices.send({ type: "remind", subject }, sentBy("App")), true) catch () => false
-      if (!admitted) known.delete(subject)
-    }
+    const ours = surfaceOwner(try setup.get(), webView.window.location.hash) === "Ours"
+    const due = shownReminders(a, sources).filter((r) => ours || r.key === tablet).sort((x, y) => x.details.startAt - y.details.startAt)
+    try reconcileAppointments(due, sources, known, digest, notices, host)
   })
 
   const earlier = try Ref.make(try proposals.get())
@@ -679,12 +725,15 @@ export const calendars = (linked: boolean) => Layer.effect(CalendarNews, effect 
 
   const arrival = { type: "visit", destination: "Calendar" } as const
 
-  effect function open(key: number, id: string, how: Opening) {
+  // spec/app/handoffs.md, "Story: Open an event from Home"
+  effect function open(key: number, id: string, how: Opening, homeRow?: EventRow) {
     const box = try boxOf(key)
     const w = try workspace.get()
     const arrive = w.device.surface !== "Calendar"
     if (box === undefined || (arrive && !admits(w, arrival, "Person"))) return
-    const plan = openingPlan(try lead.get(), try box.get(), key === tablet, dayOf(entryAt(try box.get(), id).committed.startAt), how, id)
+    const current = try box.get()
+    if (homeRow && (homeRow.occurrenceId !== id || !mayOpenHomeEvent(w.device, current, homeRow, "RegistryUser"))) return
+    const plan = openingPlan(try lead.get(), current, key === tablet, dayOf(entryAt(current, id).committed.startAt), how, id)
     if (plan === undefined) return
     for (const { onLead, event } of plan) {
       const sent = Effect.as((onLead ? lead : box).send(event, sentBy("ViewUser")), true) catch () => false

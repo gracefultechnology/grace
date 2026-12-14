@@ -732,6 +732,43 @@ function TodayExtraDialogs({
   );
 }
 
+// spec/concierge/billPayGuardrails.md, "Story: A bill that needs Susan's OK pauses at the review"
+function WebsiteBillNeed({ name }: { readonly name: string }) {
+  const { websiteReview } = useBillCoSignState();
+  const { run, error, busy } = useActionFeedback();
+  const [reviewing, setReviewing] = useState("");
+  if (!websiteReview) return null;
+  const { requestId, state } = websiteReview;
+  const amount = formatCents(state.serverRecord.amountCents);
+  const payee = state.serverRecord.payeeRef;
+  return (
+    <div className="flex flex-wrap items-center justify-between gap-2 rounded-row border border-border bg-panel px-4 py-3">
+      <div className="flex min-w-0 flex-col gap-1">
+        <strong className="text-control">Bill for {name} · {amount}</strong>
+        <span className="break-all text-detail text-muted-foreground">{payee}</span>
+      </div>
+      <Button variant="prominent" size="md" onClick={() => setReviewing(requestId)}>Review bill</Button>
+      <Dialog open={reviewing === requestId} onOpenChange={(open) => { if (!open) setReviewing(""); }}>
+        <DialogContent closeLabel="Close bill review">
+          <DialogTitle>Review this bill</DialogTitle>
+          <p className="m-0 break-all text-control">{payee}</p>
+          <strong className="text-body">{amount} including fees</strong>
+          <p className="m-0 text-detail">Your OK lets {name} continue. Only {name} can submit the payment on the website.</p>
+          {error ? <Alert variant="caution">{error}</Alert> : null}
+          <DialogActions>
+            <Button variant="outline" size="md" disabled={busy}
+              data-story='spec/concierge/billPayGuardrails.md, "Story: Dispatch portal or Checkbook.io payments with zero server PAN storage"'
+              data-quint="haltBillPayment" onClick={() => void run((shell) => shell.decideWebsiteBill(requestId, false))}>Not now</Button>
+            <Button variant="prominent" size="md" disabled={busy}
+              data-story='spec/concierge/billPayGuardrails.md, "Story: Dispatch portal or Checkbook.io payments with zero server PAN storage"'
+              data-quint="caregiverCoSignBill" onClick={() => void run((shell) => shell.decideWebsiteBill(requestId, true))}>Approve</Button>
+          </DialogActions>
+        </DialogContent>
+      </Dialog>
+    </div>
+  );
+}
+
 export function TodayTab({ onOpenCalendar }: { readonly onOpenCalendar?: () => void } = {}) {
   const session = useSession();
   const today = useTodayDigestSelector(selectToday);
@@ -770,6 +807,7 @@ export function TodayTab({ onOpenCalendar }: { readonly onOpenCalendar?: () => v
   }
 
   const needs = needsShown(today);
+  const websiteBill = roleIn(session, "services", EDITOR_ROLES) && billState.websiteReview;
   const nameForHer = label || "her";
   const dimmed = photoDimmed(today);
   const seniorPhoto = personOf(circle, "senior").photo;
@@ -822,8 +860,9 @@ export function TodayTab({ onOpenCalendar }: { readonly onOpenCalendar?: () => v
 
       <section aria-label="Needs you" className="flex flex-col gap-2">
         <h2 className="m-0 text-body font-bold text-foreground">Needs you</h2>
+        {websiteBill ? <WebsiteBillNeed key={websiteBill.requestId} name={label || "your family member"} /> : null}
         {nothingNeedsYou(today) ? (
-          <p className="m-0 text-detail text-muted-foreground">Nothing needs you</p>
+          websiteBill ? null : <p className="m-0 text-detail text-muted-foreground">Nothing needs you</p>
         ) : needs.length === 0 ? (
           <p className="m-0 text-detail text-muted-foreground">Waiting for her tablet to reconnect.</p>
         ) : (

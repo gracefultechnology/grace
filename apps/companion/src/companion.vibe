@@ -85,12 +85,12 @@ import {
   type CompanionUiMetaState,
   type HouseholdSession,
 } from "./companionTypes.ts"
-import { CalendarMetaStore, fromEnclaveReminder, makeCalendarActions } from "./domains/calendar.vibe"
+import { CalendarMetaStore, installCalendar, installReminders, makeCalendarActions } from "./domains/calendar.vibe"
 import { CallMediaStore, makeCallingActions, pollCallingWhileActive } from "./domains/calling.vibe"
 import { makeCircleActions } from "./domains/circle.vibe"
 import { makeDocumentActions } from "./domains/documents.vibe"
 import { MediaShareStore, makeMediaActions } from "./domains/media.vibe"
-import { NotificationPrefsStore, makeNotificationActions } from "./domains/notifications.vibe"
+import { NotificationPrefsStore, makeNotificationActions, receiveNotifications, receivePlanWatches } from "./domains/notifications.vibe"
 import { makePairingActions } from "./domains/pairing.vibe"
 import { createReactiveStore, type ReactiveStore } from "./domains/reactiveStore.ts"
 import { AboutHerStore, BillCoSignStore, makeServicesHubActions } from "./domains/servicesHub.vibe"
@@ -166,6 +166,9 @@ function makeOperatorAndHydrationActions(
   sessionSvc: CompanionSession.Shape,
   today: TodayDigestMachine.Shape,
   vault: VaultManagerMachine.Shape,
+  notifications: NotificationsMachine.Shape,
+  notifPrefsStore: ReactiveStore<CompanionNotificationPrefs>,
+  billStore: ReactiveStore<CompanionBillState>,
   calendarMetaStore: ReactiveStore<CompanionCalendarMeta>,
   callMediaStore: ReactiveStore<CompanionCallMediaState>,
   enclave: EnclaveClient.Shape,
@@ -249,22 +252,46 @@ function makeOperatorAndHydrationActions(
         }
       }
 
+      if (session.areas.includes("services") && (session.role === "PrimaryCaregiver" || session.role === "CaregiverEditor")) {
+        const before = try sync(() => billStore.get().websiteReview)
+        const review = enclave.fetchWebsiteBill() catch effect () => undefined
+        const now = try Clock.currentTimeMillis
+        if ((try sessionSvc.get()) === session) {
+          const websiteReview = review && (!session.householdId || review.householdId === session.householdId) &&
+            review.expiresAt > now && review.expiresAt <= now + 15 * 60 * 1000 &&
+            review.state.phase === "AwaitingCaregiverCoSign" ? review : undefined
+          if (websiteReview) hydrated = true
+          try sync(() => billStore.update((previous) =>
+            previous.websiteReview === before ? { ...previous, websiteReview } : previous,
+          ))
+        }
+      }
+
       const calSnap = enclave.fetchCalendar() catch effect () => undefined
-      if (calSnap !== undefined) {
+      if (calSnap && (!session.householdId || calSnap.householdId === session.householdId) && (try sessionSvc.get()) === session) {
         hydrated = true
+        try sync(() => installCalendar(calendarMetaStore, calSnap.data))
       }
 
       const remSnap = enclave.fetchReminders() catch effect () => undefined
-      if (remSnap !== undefined) {
+      if (remSnap && (!session.householdId || remSnap.householdId === session.householdId) && (try sessionSvc.get()) === session) {
         hydrated = true
-        const hydratedReminders = remSnap.map(fromEnclaveReminder)
-        if (hydratedReminders.length > 0) {
-          try sync(() =>
-            calendarMetaStore.update((prev) => ({
-              ...prev,
-              reminders: hydratedReminders,
-            })),
-          )
+        try sync(() => installReminders(calendarMetaStore, remSnap))
+      }
+
+      if (session.areas.includes("notifications")) {
+        const notice = enclave.fetchNotifications() catch effect () => undefined
+        if (notice && (!session.householdId || notice.householdId === session.householdId) && (try sessionSvc.get()) === session) {
+          try receiveNotifications(session, notifications, notifPrefsStore, notice.data)
+          if (remSnap?.serverNowMs !== undefined && remSnap.revision !== undefined &&
+              remSnap.householdId === notice.householdId && session.areas.includes("calendar") &&
+              session.role === "PrimaryCaregiver") {
+            const meta = try sync(() => calendarMetaStore.get())
+            if (meta.remindersRevision === remSnap.revision && (try sessionSvc.get()) === session) {
+              receivePlanWatches(notifications, enclave, meta.reminders, remSnap.serverNowMs, remSnap.revision, notice.data) catch effect () => undefined
+            }
+          }
+          hydrated = true
         }
       }
 
@@ -397,6 +424,9 @@ const companionShellLive = (bridge: CompanionNativeBridge, enablePolling: boolea
         sessionSvc,
         today,
         vault,
+        notifications,
+        notifPrefsStore,
+        billStore,
         calendarMetaStore,
         callMediaStore,
         enclave,

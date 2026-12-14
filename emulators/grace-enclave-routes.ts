@@ -1,5 +1,6 @@
+import { randomUUID } from "node:crypto";
 import { Option } from "effect";
-import { asRecord, asString, type ParsedRequest } from "vibestack/emulate";
+import { asRecord, asString, NAMESPACE_HEADER, type ParsedRequest } from "vibestack/emulate";
 import {
   CALL_SERVER_ONLY_EVENTS,
   CALLING_EVENT_TYPES,
@@ -29,6 +30,7 @@ import {
   decodeDocumentActionBody,
   decodePhiRouteBody,
   decodePrivacyShredBody,
+  decodeProviderEventBody,
   decodeRemindersBody,
   decodeVaultEnvelopeBody,
   decodeVaultRecoveryBody,
@@ -49,11 +51,14 @@ import {
   signAwsSigV4Headers,
   verifyAuditChain,
   verifyLiveKitWebhookAuth,
+  verifyProviderEvent,
   type ActorRole,
   type AuditActor,
   type AuditCategory,
   type AuditResultKind,
   type CarePlanMode,
+  type ConciergeOperationsBodySchema,
+  type ConciergeRidesBodySchema,
   type ChainedAuditRecord,
   type DocCategory,
   type DocVisibilityScope,
@@ -124,6 +129,27 @@ export interface EnclaveCircleMember {
   isVaultExecutor: boolean;
 }
 
+interface DispatchReceipt {
+  readonly tripRef: string;
+  readonly provider: string;
+  readonly pickupTimeMin: number;
+  readonly mobilityClass: string;
+}
+
+interface EnclaveRide {
+  readonly id: string;
+  pickupTimeMin: number;
+  returnAtMin?: number;
+  provider?: string;
+  quoteRef?: string;
+  amountCents?: number;
+  pending?: boolean;
+  cancelBy?: string;
+  cancelled?: boolean;
+  receipt?: DispatchReceipt;
+  homeReceipt?: DispatchReceipt;
+}
+
 export interface EnclaveHouseholdState {
   readonly householdId: string;
   readonly ownerHouseholdNum: number;
@@ -155,6 +181,11 @@ export interface EnclaveHouseholdState {
   conciergeVoice: Record<string, unknown>;
   conciergeVoiceHistory: Record<string, unknown>[];
   conciergeVerticals: Record<string, Record<string, unknown>>;
+  rideDispatch: EnclaveRide[];
+  rideState?: RideState;
+  providerOperations: RideOperation[];
+  providerEventInbox: string[];
+  websiteBill?: { memberId: string; requestId: string; expiresAt: number; state: ReturnType<typeof initialBillPolicy> };
   companion: Record<string, EnclaveCompanionAreaRecord>;
   pushTokens: EnclavePushTokenRecord[];
   reminders: Record<string, Record<string, unknown>>;
@@ -236,7 +267,7 @@ export interface RouteContext {
 }
 
 const COMPANION_AREAS = new Set(["digest", "calendar", "services", "notifications", "pairing", "media"]);
-const CARE_HELPER_BLOCKED_COMPANION_AREAS = new Set(["pairing", "notifications", "services"]);
+const SELF_PAIRING_ACTIONS = new Set(["joinCircle", "removeThisPhone", "photoStored", "skipPhoto", "notificationsAnswered", "skipNotifications", "askAgain", "cancelPairing"]);
 
 export function resolveAuditActor(role: EnclaveCallerRole): AuditActor | undefined {
   switch (role) {
@@ -498,6 +529,36 @@ export function handleAuditChainRoute(ctx: RouteContext): boolean {
   return true;
 }
 
+async function deliverPush(
+  ctx: RouteContext, destination: Pick<EnclavePushTokenRecord, "platform" | "token">,
+  payload: Readonly<Record<string, unknown>>,
+): Promise<number | null> {
+  const { token, platform } = destination;
+  const fcm = platform === "fcm";
+  const origin = fcm ? ctx.options.fcmOrigin : ctx.options.apnsOrigin;
+  if (!origin) return null;
+  const endpoint = new URL(fcm ? "/v1/projects/grace-companion/messages:send" : `/3/device/${encodeURIComponent(token)}`, origin);
+  if (!["localhost", "127.0.0.1", "[::1]"].includes(endpoint.hostname)) return null;
+  const headers: Record<string, string> = { "content-type": "application/json", authorization: "Bearer emu-push" };
+  if (ctx.req.explicitNamespace) headers[NAMESPACE_HEADER] = ctx.req.explicitNamespace;
+  if (!fcm) {
+    headers["apns-push-type"] = platform === "apns_voip" ? "voip" : "alert";
+    headers["apns-topic"] = "com.graceforseniors.companion" + (platform === "apns_voip" ? ".voip" : "");
+  }
+  const { category, eventId } = payload;
+  const body = fcm ? { message: { token, data: { eventId, category } } }
+    : { aps: { alert: { title: "Grace", body: category }, category, "content-available": 1 }, eventId, category };
+  try {
+    const response = await fetch(endpoint, {
+      method: "POST", redirect: "error", signal: AbortSignal.timeout(5000), headers, body: JSON.stringify(body),
+    });
+    await response.body?.cancel();
+    return response.status;
+  } catch {
+    return 0;
+  }
+}
+
 export async function handleCoreAndPrivacyRoutes(ctx: RouteContext): Promise<boolean> {
   const { req, hh, session, options, reply } = ctx;
   const { householdId } = hh;
@@ -641,6 +702,26 @@ export async function handleCoreAndPrivacyRoutes(ctx: RouteContext): Promise<boo
         out: [],
       });
     }
+    let pushStatus: number | undefined;
+    if (body.vendor === "ApnsFcmVendor") {
+      const destinations = body.pushToken === undefined ? hh.pushTokens : [
+        { platform: body.pushPlatform ?? (options.apnsOrigin ? "apns" : "fcm"), token: body.pushToken },
+      ];
+      const statuses = await Promise.all(destinations.map((target) => deliverPush(ctx, target, projected.payload)));
+      const configured = statuses.filter((status) => status !== null);
+      if (!configured.length) {
+        return auditedDeny(ctx, "Phi", `zone2.unconfigured.${body.vendor}`, 503, {
+          dispatched: false, error: "zone2_target_unconfigured", vendor: body.vendor, status: null,
+        });
+      }
+      const failure = configured.find((status) => status < 200 || status >= 300);
+      if (failure !== undefined) {
+        const { record } = appendAudit(hh, "Phi", "ErrorAudit", "AuditEnclaveService", `zone2.dispatch_failed.${body.vendor}`);
+        reply(502, { dispatched: false, error: "zone2_upstream_failed", vendor: body.vendor, status: failure || null, auditSeq: record.seq });
+        return true;
+      }
+      pushStatus = configured[0];
+    }
     hh.zoneTwoState.dispatchedCount += 1;
     if (body.vendor === "StripeVendor") hh.zoneTwoState.stripeSentCount += 1;
     if (body.vendor === "ApnsFcmVendor") hh.zoneTwoState.pushSentCount += 1;
@@ -653,6 +734,7 @@ export async function handleCoreAndPrivacyRoutes(ctx: RouteContext): Promise<boo
     reply(200, {
       dispatched: true,
       vendor: body.vendor,
+      status: pushStatus,
       decision: "DispatchedClean",
       projectedPayload: projected.payload,
       state: { ...hh.zoneTwoState },
@@ -685,6 +767,13 @@ export async function handleCoreAndPrivacyRoutes(ctx: RouteContext): Promise<boo
     hh.documents = {};
     hh.vaultEnvelopes = {};
     hh.conciergeTasks = {};
+    hh.rideDispatch = [];
+    delete hh.rideState;
+    hh.providerOperations = [];
+    hh.providerEventInbox = [];
+    delete hh.websiteBill;
+    hh.conciergeVerticals["bill-pay"] = initialBillPolicy();
+    hh.conciergeVerticals.rides = { trips: [] };
     hh.reminders = {};
     hh.remindersRevision = 0;
     const outcome = appendAudit(hh, "Phi", "AllowAudit", "AuditEnclaveService", "privacy.hdek.crypto_shred", true);
@@ -1592,11 +1681,11 @@ const CONCIERGE_ONLY_VERTICAL_ACTIONS: Readonly<Record<string, ReadonlySet<strin
   "home-services": new Set(["checkTrustedPros", "searchGooglePlaces", "placeVendorQuoteCall", "recordVendorQuote", "markNoneFound"]),
 };
 
-function decodeVerticalBody(vertical: string, ctx: RouteContext): { readonly action: string; readonly raw: Record<string, unknown> } | undefined {
+function decodeVerticalBody(vertical: string, ctx: RouteContext): { readonly action: string; readonly raw: Record<string, unknown>; readonly ride?: RideRequest } | undefined {
   switch (vertical) {
     case "rides": {
       const v = parseBodyOrReject(ctx, decodeConciergeRidesBody);
-      return v ? { action: v.action, raw: v as unknown as Record<string, unknown> } : undefined;
+      return v ? { action: v.action, raw: v, ride: v } : undefined;
     }
     case "grocery": {
       const v = parseBodyOrReject(ctx, decodeConciergeGroceryBody);
@@ -1623,42 +1712,584 @@ function decodeVerticalBody(vertical: string, ctx: RouteContext): { readonly act
   }
 }
 
+// spec/cloud/enclave.md, "Provider adapter events require the signed provider adapter sender"
+function rideOperation(ride: EnclaveRide, key: string, provider: string, action: string) {
+  return {
+    operationId: key, idempotencyKey: key, correlationId: key, vertical: "rides", subjectId: ride.id,
+    action, provider, approvalRevision: 1, amountCents: action === "bookRide" ? ride.amountCents ?? 0 : 0,
+    quoteRef: action === "bookRide" ? ride.quoteRef : ride.receipt?.tripRef, phase: "OpDispatching", providerRef: "", attempts: 1, evidenceRef: "",
+    statusRank: 0, appliedEvents: 0, ignoredEvents: 0, manuallyResolved: false, evidence: {},
+  };
+}
+
+type RideOperation = ReturnType<typeof rideOperation> & { lastError?: string };
+
+const providerTypes = {
+  Checkbook: /^(check|payment)\./,
+  UberHealth: /^(ride|trip|driver|guests\.trips)\./,
+  LyftConcierge: /^(ride|trip|driver)\./,
+  Instacart: /^(grocery|order|list)\./,
+  GroceryMerchant: /^(grocery|order|list)\./,
+};
+
+function providerStatus(status: string) {
+  const raw = status.trim().toLowerCase();
+  if (["accepted", "processing", "dispatched", "in_process"].includes(raw)) return { phase: "OpAccepted", statusRank: 1 };
+  if (["arriving", "in_progress", "mailed", "confirmed"].includes(raw)) return { phase: "OpConfirmed", statusRank: 2 };
+  if (["paid", "completed", "delivered"].includes(raw)) return { phase: "OpCompleted", statusRank: 3 };
+  if (["failed", "returned", "no_drivers_available"].includes(raw)) return { phase: "OpFailed", statusRank: 3 };
+  if (["voided", "cancelled", "canceled"].includes(raw)) return { phase: "OpCancelled", statusRank: 3 };
+  return undefined;
+}
+
+export function handleProviderEvent(req: ParsedRequest, state: GraceEnclaveEmulatorState, secret: string, reply: ReplyFn): void {
+  if (!verifyProviderEvent(req.headers, req.pathname, req.rawBytes, secret)) return reply(403, { error: "invalid_provider_event_signature" });
+  const decoded = decodeProviderEventBody(req.body);
+  if (Option.isNone(decoded)) return reply(400, { error: "invalid_request_body", detail: "schema_validation_failed" });
+  const { provider, providerRef, eventId, eventType, operationKey, status } = decoded.value;
+  if (!providerTypes[provider].test(eventType.trim().toLowerCase())) return reply(422, { error: "provider_event_type_mismatch", provider, eventType });
+  const outcome = providerStatus(status);
+  if (!outcome) return reply(422, { error: "unsupported_provider_status", status });
+  const matches = Object.values(state.households).flatMap((hh) =>
+    hh.providerOperations.filter((op) => op.provider === provider &&
+      (operationKey ? op.idempotencyKey === operationKey : op.providerRef === providerRef)).map((operation) => ({ hh, operation })));
+  const match = matches.length === 1 ? matches[0] :
+    matches.length === 2 && matches[0]?.hh === matches[1]?.hh ? matches.find((row) => row.operation.action === "bookRide") : undefined;
+  if (!match) return reply(404, { error: "provider_operation_not_found", provider, providerRef });
+  const { hh, operation } = match;
+  if (hh.hdekStatus !== "HdekActive") return reply(403, { error: "household_shredded" });
+  if (operation.phase === "OpAdmitted" || (operation.providerRef && operation.providerRef !== providerRef)) return reply(409, { error: "provider_operation_transition_rejected", operation });
+  const key = JSON.stringify([provider, eventId]);
+  const correlationId = operation.correlationId;
+  if (hh.providerEventInbox.includes(key)) return reply(200, { ok: true, duplicate: true, applied: false, operation, correlationId });
+  hh.providerEventInbox.push(key);
+  const applied = observeRide(hh, operation, providerRef, status, outcome, eventId, decoded.value.evidence);
+  const { record } = appendAudit(hh, "Phi", "AllowAudit", "AuditEnclaveService", `concierge.provider_event.${applied ? "applied" : "ignored"}`);
+  reply(200, { ok: true, duplicate: false, applied, operation, correlationId, auditSeq: record.seq });
+}
+
+// spec/concierge/fulfillment.md, "Callbacks and polling apply the same status transitions, ignore duplicates and never regress"
+function observeRide(
+  hh: EnclaveHouseholdState, operation: RideOperation, providerRef: string, status: string,
+  outcome: NonNullable<ReturnType<typeof providerStatus>>, evidenceRef: string, evidence?: Readonly<Record<string, unknown>>,
+) {
+  const applied = outcome.statusRank > operation.statusRank;
+  if (applied) {
+    Object.assign(operation, outcome, { evidenceRef, providerRef });
+    delete operation.lastError;
+    operation.appliedEvents += 1;
+  } else {
+    operation.ignoredEvents += 1;
+  }
+  const observed = status.trim().toLowerCase();
+  if (applied || (operation.phase === "OpConfirmed" && observed === "in_progress")) {
+    projectObservedRide(hh, operation, observed, evidence);
+  }
+  return applied;
+}
+
+// spec/concierge/ridePlanning.md, "Story: Ride day"
+function projectObservedRide(hh: EnclaveHouseholdState, operation: RideOperation, observed: string, evidence?: Readonly<Record<string, unknown>>) {
+  const { provider, providerRef } = operation;
+  if (operation.action === "cancelRide") {
+    const ride = hh.rideDispatch.find((item) => item.id === operation.subjectId && item.provider === provider && item.receipt?.tripRef === operation.quoteRef);
+    if (ride && ["OpCancelled", "OpConfirmed", "OpFailed"].includes(operation.phase)) {
+      ride.pending = false;
+      if (operation.phase !== "OpFailed") {
+        ride.cancelled = true;
+        if (hh.conciergeVerticals.rides) hh.conciergeVerticals.rides.trips = activeTrips(hh);
+        for (const row of hh.rideState?.rides ?? []) {
+          if ((row.id === ride.id || row.returnOf === ride.id) && ["Requested", "DriverAssigned", "CarHere"].includes(row.phase)) {
+            row.phase = "Cancelled";
+            row.liveEtaMin = 0;
+            row.cancelledBy = ride.cancelBy ?? row.cancelledBy;
+          }
+        }
+      }
+    }
+    return;
+  }
+  const ride = hh.rideDispatch.find((item) => item.id === operation.subjectId && item.provider === provider && item.quoteRef === operation.quoteRef);
+  if (ride && ride.returnAtMin === undefined) {
+    if (ride.pending && !ride.receipt && operation.phase !== "OpFailed" && operation.phase !== "OpCancelled") {
+      ride.receipt = { tripRef: providerRef, provider, pickupTimeMin: ride.pickupTimeMin, mobilityClass: "Standard" };
+      ride.pending = false;
+    }
+    if (operation.statusRank === 3) {
+      ride.cancelled = true;
+      ride.pending = false;
+    }
+    const target = hh.rideState?.rides.find((row) => row.id === ride.id);
+    if (hh.rideState && target && target.quote.provider === provider && target.quote.quoteRef === operation.quoteRef &&
+        (target.vendorRef === providerRef || (target.vendorRef === "" && ride.receipt?.tripRef === providerRef))) {
+      if ((operation.phase === "OpFailed" || operation.phase === "OpCancelled") && ["Requested", "DriverAssigned", "CarHere"].includes(target.phase)) {
+        target.phase = "NoCarCame";
+        target.noCarCause = observed === "no_drivers_available" ? "NoDriverAvailable" : ride.receipt ? "DriverWithdrew" : "ServiceRefused";
+        target.liveEtaMin = 0;
+        target.endedAt = hh.rideState.clock;
+      } else {
+        target.vendorRef = providerRef;
+        if (target.phase === "Requested") {
+          const driver = asRecord(evidence?.driver);
+          const etaMin = evidence?.etaMin ?? driver?.etaMin ?? 5;
+          const firstName = asString(driver?.firstName)?.trim();
+          const plate = asString(driver?.plate)?.trim();
+          const carModel = asString(driver?.carModel)?.trim();
+          if (firstName && plate && carModel && typeof etaMin === "number" && Number.isSafeInteger(etaMin) && etaMin >= 0) {
+            target.driver = { firstName, carModel, plate };
+            target.liveEtaMin = etaMin;
+            target.phase = "DriverAssigned";
+          }
+        }
+        if (observed === "arriving" && target.phase === "DriverAssigned") target.phase = "CarHere";
+        if (observed === "in_progress" && (target.phase === "CarHere" || target.phase === "DriverAssigned")) target.phase = "OnTrip";
+        if (observed === "completed" && target.phase === "OnTrip") {
+          target.phase = "Arrived";
+          target.endedAt = hh.rideState.clock;
+          target.liveEtaMin = 0;
+        }
+      }
+    }
+    const rides = hh.conciergeVerticals.rides;
+    if (rides) rides.trips = activeTrips(hh);
+  }
+}
+
+// spec/concierge/fulfillment.md, "Dispatch sends the stable key once per attempt, and an uncertain attempt is never resent blind"
+async function lookupRide(ctx: RouteContext, op: RideOperation, ref: string, key: string) {
+  const origin = op.provider === "LyftConcierge" ? ctx.options.lyftHealthcareOrigin : ctx.options.uberHealthOrigin;
+  if (!origin) return;
+  const suffix = ref ? `/${encodeURIComponent(ref)}` : `?idempotencyKey=${encodeURIComponent(key)}`;
+  const headers: Record<string, string> = { authorization: "Bearer emu-ride-key", "x-correlation-id": op.correlationId };
+  if (ctx.req.explicitNamespace) headers[NAMESPACE_HEADER] = ctx.req.explicitNamespace;
+  try {
+    const response = await fetch(`${origin}/v1/trips${suffix}`, { headers, signal: AbortSignal.timeout(5_000) });
+    if (ref && response.status === 404) return null;
+    if (response.status !== 200) return;
+    const payload = asRecord(await response.json() as unknown);
+    const matches = ref ? [payload] : payload?.trips;
+    if (!Array.isArray(matches)) return;
+    if (matches.length === 0) return null;
+    if (matches.length !== 1) return;
+    const trip = asRecord(matches[0]);
+    const tripRef = asString(trip?.tripRef)?.trim();
+    const status = asString(trip?.status)?.trim();
+    if (!tripRef || !status || trip?.provider !== op.provider || (ref ? tripRef !== ref : trip.idempotencyKey !== key) ||
+        (op.action === "bookRide" && trip.quoteRef !== op.quoteRef)) return;
+    return { tripRef, status, driver: trip.driver, etaMin: trip.etaMin };
+  } catch {
+    return;
+  }
+}
+
+function readmitBooking(hh: EnclaveHouseholdState, ride: EnclaveRide, operation: RideOperation) {
+  operation.phase = "OpAdmitted";
+  delete operation.lastError;
+  ride.pending = false;
+  const state = hh.rideState;
+  const row = state?.rides.find((item) => item.id === ride.id && item.quote.quoteRef === operation.quoteRef);
+  if (state && row?.phase === "Requested" && !row.vendorRef) {
+    row.phase = "Quoted";
+    row.requestedBy = "NoTap";
+    row.returnAuthorizedBy = "NoTap";
+    if (row.returnMode === "ReturnAt") {
+      state.rides = state.rides.filter((leg) => leg.returnOf !== row.id);
+      row.rideHomeId = "";
+    }
+  }
+}
+
+// spec/concierge/fulfillment.md, "Story: Settle uncertain and confirmed outcomes only from observed provider evidence"
+// spec/concierge/fulfillment.md, "An operations specialist resolves a stuck operation only with recorded evidence"
+async function handleRideOperation(ctx: RouteContext, body: typeof ConciergeOperationsBodySchema.Type): Promise<true> {
+  const { hh, reply, session } = ctx;
+  const { householdId } = hh;
+  const operation = hh.providerOperations.find((item) => item.operationId === body.operationId);
+  const respond = (status: number, value: Record<string, unknown>) => {
+    reply(status, value);
+    return true as const;
+  };
+  const missing = () => respond(404, { error: "provider_operation_not_found", operationId: body.operationId });
+  if (!operation) return missing();
+  const reject = () => respond(409, { error: "provider_operation_transition_rejected", operation });
+  const actor = resolveAuditActor(session.actorRole) ?? "AuditEnclaveService";
+  const success = (action: string, extra: Record<string, unknown> = {}) => {
+    const { record } = appendAudit(hh, "Phi", action === "marked_uncertain" ? "ErrorAudit" : "AllowAudit", actor, `concierge.operations.${action}`);
+    return respond(200, { householdId, operation, ...extra, auditSeq: record.seq });
+  };
+  if (body.action === "markStaleUncertain") {
+    if (operation.phase !== "OpDispatching") return reject();
+    operation.phase = "OpUncertain";
+    operation.lastError = "dispatch_stale_after_restart";
+    return success("marked_uncertain");
+  }
+  if (body.action === "resolveManual") {
+    const ref = body.providerRef?.trim() || operation.providerRef;
+    if (!["OpDispatching", "OpUncertain", "OpAccepted"].includes(operation.phase) ||
+        (body.confirmed && (!ref || (operation.providerRef && operation.providerRef !== ref)))) return reject();
+    if (body.confirmed) {
+      operation.providerRef = ref;
+      delete operation.lastError;
+    } else {
+      operation.lastError = `manual_failed:${body.evidenceRef}`;
+    }
+    operation.phase = body.confirmed ? "OpConfirmed" : "OpFailed";
+    operation.statusRank = body.confirmed ? 2 : 3;
+    operation.manuallyResolved = true;
+    operation.evidenceRef = body.evidenceRef.trim();
+    operation.evidence = { manualResolution: body.confirmed ? "confirmed" : "failed", manualEvidenceRef: operation.evidenceRef };
+    projectObservedRide(hh, operation, body.confirmed ? "confirmed" : "failed");
+    return success("resolve_manual");
+  }
+  const terminal = () => respond(200, { householdId, reconciled: false, reason: "already_terminal", operation });
+  if (operation.statusRank === 3) return terminal();
+  const ride = hh.rideDispatch.find((item) => item.id === operation.subjectId && item.provider === operation.provider);
+  if (!ride) return missing();
+  const cancel = operation.action === "cancelRide";
+  const ref = operation.providerRef || (cancel ? ride.receipt?.tripRef : "") || "";
+  const key = operation.idempotencyKey;
+  const attempt = operation.attempts;
+  const trip = await lookupRide(ctx, operation, ref, key);
+  const paired = ride.returnAtMin !== undefined;
+  const home = paired ? await lookupRide(ctx, operation, ride.homeReceipt?.tripRef ?? "", key + "-home") : null;
+  if (hh.hdekStatus !== "HdekActive" || !hh.providerOperations.includes(operation)) return missing();
+  if (operation.statusRank === 3) return terminal();
+  if (operation.attempts !== attempt) return reject();
+  if (trip === undefined || home === undefined) {
+    return auditedDeny(ctx, "Phi", "concierge.operations.reconcile.provider_error", 502, {
+      error: "provider_boundary_error", provider: operation.provider, operation: "lookupTrip", detail: "Ride lookup failed",
+    });
+  }
+  if (operation.phase === "OpDispatching") {
+    operation.phase = "OpUncertain";
+    operation.lastError = "reconciled_from_dispatching";
+  }
+  if (!trip && !home && !cancel && operation.phase === "OpUncertain" && !operation.providerRef) {
+    readmitBooking(hh, ride, operation);
+    return success("reconcile.not_found_readmitted", { reconciled: true, found: false, readmitted: true });
+  }
+  if (!trip || (paired && (!home || home.status !== trip.status || home.tripRef === trip.tripRef)) ||
+      (cancel && trip.status !== "cancelled")) {
+    return respond(200, { householdId, reconciled: false, found: false, operation });
+  }
+  if (operation.phase === "OpAdmitted" || (operation.providerRef && operation.providerRef !== trip.tripRef)) return reject();
+  const outcome = providerStatus(trip.status);
+  if (!outcome) return respond(422, { error: "unsupported_provider_status", status: trip.status, operation });
+  if (home && !cancel && ride.pending && ride.returnAtMin !== undefined) {
+    ride.pending = false;
+    ride.cancelled = outcome.statusRank === 3;
+    if (!ride.cancelled) {
+      const common = { provider: operation.provider, mobilityClass: "Standard" };
+      ride.receipt = { ...common, tripRef: trip.tripRef, pickupTimeMin: ride.pickupTimeMin };
+      ride.homeReceipt = { ...common, tripRef: home.tripRef, pickupTimeMin: ride.returnAtMin };
+      for (const row of hh.rideState?.rides ?? []) {
+        if (row.id === ride.id) row.vendorRef = trip.tripRef;
+        if (row.returnOf === ride.id) row.vendorRef = home.tripRef;
+      }
+    }
+    if (hh.conciergeVerticals.rides) hh.conciergeVerticals.rides.trips = activeTrips(hh);
+  }
+  const evidenceRef = `poll:${operation.provider}:${trip.tripRef}:${trip.status}`;
+  const applied = observeRide(hh, operation, trip.tripRef, trip.status, outcome, evidenceRef, trip);
+  return success("reconcile.observed", { reconciled: true, found: true, applied });
+}
+
+function activeTrips(hh: EnclaveHouseholdState) {
+  return hh.rideDispatch.flatMap((item) => !item.cancelled && item.receipt ? [
+    { id: item.id, ...item.receipt }, ...(item.homeReceipt ? [{ id: `${item.id}-home`, ...item.homeReceipt }] : []),
+  ] : []);
+}
+
+// spec/concierge/ridePlanning.md, "Story: Susan sets up rides"; spec/concierge/ridePlanning.md, "Story: Book a ride"
+type RideRequest = typeof ConciergeRidesBodySchema.Type;
+type RideState = {
+  vendors: string[];
+  riderPhone: string;
+  mobility: string;
+  fareCapCents: number;
+  askEveryTime: boolean;
+  clock: number;
+  rides: ReturnType<typeof preparedRide>[];
+};
+
+function initialRides(): RideState {
+  return { vendors: [], riderPhone: "NoRiderPhone", mobility: "Standard", fareCapCents: 5000, askEveryTime: false, clock: 0, rides: [] };
+}
+
+function preparedRide(state: RideState, req: Extract<RideRequest, { action: "prepareRide" }>) {
+  const { id, purpose, calendarRef, destination, whenMode, whenMin, travelMin, returnMode, driverNote } = req;
+  const checkInLeadMin = purpose === "MedicalAppointment" ? 15 : 0;
+  const boardingBufferMin = state.mobility === "Standard" ? 5 : 15;
+  const pickupMin = whenMode === "Now" ? state.clock : whenMode === "PickupAt" ? whenMin : whenMin - travelMin - checkInLeadMin - boardingBufferMin;
+  return {
+    id, purpose, calendarRef, destination, whenMode, whenMin, travelMin, returnMode, driverNote,
+    pickup: "Home", leg: "Outbound", returnOf: "", mobility: state.mobility, checkInLeadMin, boardingBufferMin, pickupMin,
+    returnAtMin: returnMode === "ReturnAt" ? req.returnAtMin : 0, phase: "Quoting",
+    quote: { provider: "UberHealth", fareCents: 0, fareMaxCents: 0, returnFareCents: 0, pickupEtaMin: 0, quoteRef: "", expiresAt: 0 },
+    driver: { firstName: "", carModel: "", plate: "" }, liveEtaMin: 0, preparedByGrace: false,
+    coSignNeeded: false, caregiverDeclined: false, requestedBy: "NoTap", returnAuthorizedBy: "NoTap", cancelledBy: "NoTap",
+    vendorRef: "", noCarCause: "NotMissed", noLongerFits: false, rideHomeId: "", attempts: 0, endedAt: 0, cancelFeeCents: 0,
+    privateMedicalNote: "",
+  };
+}
+
+function projectRide(state: RideState, req: RideRequest, caregiver: boolean): boolean {
+  if (req.action === "setUpRideVendor") {
+    if (!caregiver || state.vendors.includes(req.provider)) return false;
+    state.vendors.push(req.provider);
+    return true;
+  }
+  if (req.action === "configureRides") {
+    if (!caregiver || req.riderPhone === "NoRiderPhone") return false;
+    const { riderPhone, mobility, askEveryTime, fareCapCents } = req;
+    Object.assign(state, { riderPhone, mobility, askEveryTime, fareCapCents });
+    return true;
+  }
+  if (!("id" in req) || !state.vendors.length || state.riderPhone === "NoRiderPhone") return false;
+  const row = state.rides.find((item) => item.id === req.id);
+  if (req.action === "prepareRide") {
+    const ready = preparedRide(state, req);
+    if (row || ready.pickupMin < state.clock || ready.travelMin <= 0 ||
+        (ready.purpose === "MedicalAppointment" && ready.returnMode === "NoReturn") ||
+        (ready.returnMode === "ReturnAt" && ready.returnAtMin <= ready.pickupMin + ready.travelMin) ||
+        (ready.returnMode === "ReturnWhenReady" && state.riderPhone !== "MobilePhone")) return false;
+    state.rides.push(ready);
+    return true;
+  }
+  if (!row) return false;
+  // spec/concierge/ridePlanning.md, "Story: The ride home"
+  if (req.action === "triggerReadyToGoHome") {
+    if (row.leg !== "Outbound" || row.phase !== "Arrived" || row.returnMode !== "ReturnWhenReady" ||
+        row.rideHomeId || state.rides.some((item) => item.id === req.homeId)) return false;
+    row.rideHomeId = req.homeId;
+    const home = preparedRide(state, {
+      action: "prepareRide", id: req.homeId, destination: row.pickup, calendarRef: row.calendarRef, purpose: row.purpose,
+      whenMode: "Now", whenMin: state.clock, travelMin: row.travelMin, returnMode: "NoReturn", returnAtMin: 0, driverNote: row.driverNote,
+    });
+    state.rides.push({
+      ...home, leg: "RideHome", returnOf: row.id, pickup: row.destination, mobility: row.mobility, boardingBufferMin: row.boardingBufferMin,
+    });
+    return true;
+  }
+  if (req.action === "quoteRide") {
+    const { provider, fareCents, fareMaxCents, returnFareCents, pickupEtaMin, quoteRef, expiresAt } = req;
+    if (row.phase !== "Quoting" || !state.vendors.includes(provider) || fareCents <= 0 || fareMaxCents < fareCents ||
+        expiresAt <= state.clock || (row.returnMode === "NoReturn") !== (returnFareCents === 0)) return false;
+    row.quote = { provider, fareCents, fareMaxCents, returnFareCents, pickupEtaMin, quoteRef, expiresAt };
+    row.coSignNeeded = state.askEveryTime || fareMaxCents + returnFareCents > state.fareCapCents;
+    row.phase = "Quoted";
+    return true;
+  }
+  const tap = caregiver ? "CaregiverInCompanion" : "PersonOnTablet";
+  if (req.action === "cancelRide") {
+    if (!["Requested", "DriverAssigned", "CarHere"].includes(row.phase)) return false;
+    for (const leg of state.rides) {
+      if (leg.id === req.id || leg.returnOf === req.id) Object.assign(leg, { phase: "Cancelled", cancelledBy: tap, liveEtaMin: 0 });
+    }
+    return true;
+  }
+  if (req.action !== "bookRide" || row.phase !== "Quoted" || row.quote.expiresAt <= state.clock ||
+      row.noLongerFits || (row.coSignNeeded && !caregiver)) return false;
+  row.phase = "Requested";
+  row.requestedBy = tap;
+  row.attempts += 1;
+  if (row.returnMode !== "NoReturn") row.returnAuthorizedBy = tap;
+  if (row.returnMode === "ReturnAt") {
+    row.rideHomeId = `${row.id}-home`;
+    if (state.rides.some((leg) => leg.id === row.rideHomeId)) return false;
+    const fare = row.quote.returnFareCents;
+    state.rides.push({
+      ...row, id: row.rideHomeId, leg: "RideHome", returnOf: row.id, rideHomeId: "", pickup: row.destination, destination: row.pickup,
+      whenMode: "PickupAt", whenMin: row.returnAtMin, pickupMin: row.returnAtMin, returnMode: "NoReturn", returnAtMin: 0,
+      returnAuthorizedBy: "NoTap", quote: { ...row.quote, fareCents: fare, fareMaxCents: fare, returnFareCents: 0 },
+    });
+  }
+  return true;
+}
+
+// spec/concierge/ridePlanning.md, "Story: Book a ride"
+async function dispatchRide(ctx: RouteContext, data: RideRequest, state: Record<string, unknown>): Promise<boolean> {
+  const { req, hh, reply, options, session } = ctx;
+  const { householdId } = hh;
+  const { action } = data;
+  const id = "id" in data ? data.id : undefined;
+  let ride = hh.rideDispatch.find((item) => item.id === id);
+  const denied = () => auditedDeny(ctx, "Phi", `concierge.rides.${action}.rejected`, 409, {
+    error: "concierge_vertical_rejected", vertical: "rides", action,
+  });
+  // spec/concierge/ridePlanning.md, "Story: Susan sets up rides"; spec/concierge/ridePlanning.md, "Story: Ride day"
+  const setup = action === "setUpRideVendor" || action === "configureRides";
+  const current = hh.rideState ?? initialRides();
+  const booking = action === "bookRide" || action === "cancelRide";
+  const replay = ride?.pending || (action === "bookRide" ? ride?.receipt !== undefined : ride?.cancelled);
+  let next = hh.rideState;
+  const readyHome = action === "triggerReadyToGoHome";
+  if (setup || readyHome || hh.rideState || (action === "prepareRide" && !hh.rideDispatch.length)) {
+    const caregiver = session.actorRole === "PrimaryCaregiver" || session.actorRole === "CaregiverEditor";
+    if (!caregiver && (setup || session.actorRole !== "SeniorOwner")) {
+      return auditedDeny(ctx, "Phi", `concierge.rides.${action}.role_denied`, 403, { error: "concierge_rides_denied", action });
+    }
+    if (setup || readyHome || action === "prepareRide" || action === "quoteRide" || (booking && !replay)) {
+      next = structuredClone(current);
+      if (!projectRide(next, data, caregiver)) return denied();
+      if (setup || readyHome) {
+        hh.rideState = next;
+        const { record } = appendAudit(hh, "Phi", "AllowAudit", resolveAuditActor(session.actorRole) ?? "AuditEnclaveService", `concierge.rides.${action}`);
+        reply(200, { householdId, vertical: "rides", action, state: next, auditSeq: record.seq });
+        return true;
+      }
+    }
+  }
+  if (!id) return false;
+  if (action === "prepareRide" || action === "quoteRide") {
+    if (ride?.receipt || ride?.pending) return denied();
+    if (!ride) {
+      ride = { id, pickupTimeMin: Math.max(1, next?.rides.find((item) => item.id === id)?.pickupMin ?? 15) };
+      hh.rideDispatch.push(ride);
+    }
+    if (next) hh.rideState = next;
+    if (action === "prepareRide") {
+      ride.pickupTimeMin = Math.max(1, next?.rides.find((item) => item.id === id)?.pickupMin ??
+        (data.whenMin - (data.whenMode === "ArriveBy" ? data.travelMin : 0)));
+      if (data.returnMode === "ReturnAt") ride.returnAtMin = Number(data.returnAtMin);
+      else delete ride.returnAtMin;
+    } else {
+      ride.provider = String(data.provider);
+      ride.quoteRef = String(data.quoteRef);
+      ride.amountCents = Number(data.fareCents) + Number(data.returnFareCents ?? 0);
+    }
+    return false;
+  }
+  if (action !== "bookRide" && action !== "cancelRide") return false;
+  if (session.actorRole !== "SeniorOwner" && session.actorRole !== "PrimaryCaregiver" && session.actorRole !== "CaregiverEditor") {
+    return auditedDeny(ctx, "Phi", `concierge.rides.${action}.role_denied`, 403, { error: "concierge_rides_denied", action });
+  }
+  const provider = ride?.provider;
+  if (!ride || !provider || !ride.quoteRef || (action === "cancelRide" && !ride.receipt) || (action === "bookRide" && ride.cancelled)) return denied();
+  const origin = provider === "LyftConcierge" ? options.lyftHealthcareOrigin : options.uberHealthOrigin;
+  const rejected = () => auditedDeny(ctx, "Phi", `concierge.rides.${action}.provider_error`, 503, {
+    error: "concierge_provider_error", reason: "Ride dispatch was not accepted",
+  });
+  if (!origin) return rejected();
+  const key = sha256Hex(JSON.stringify([householdId, id, ride.quoteRef, action]));
+  const prior = hh.providerOperations.find((item) => item.operationId === key);
+  const operation = prior ?? rideOperation(ride, key, provider, action);
+  if (!prior) hh.providerOperations.push(operation);
+  else if (prior.phase === "OpAdmitted") {
+    if (prior.provider !== provider || (action === "bookRide" && prior.amountCents !== ride.amountCents)) return denied();
+    prior.phase = "OpDispatching";
+    prior.attempts += 1;
+  }
+  const uncertain = (deduplicated = false) => {
+    if (!deduplicated && operation.phase === "OpDispatching") operation.phase = "OpUncertain";
+    if (!deduplicated && action === "bookRide" && next && hh.rideState === current) hh.rideState = next;
+    reply(202, {
+      householdId, vertical: "rides", action, status: "uncertain_pending", pending: true,
+      reconciliationRequired: true, deduplicated, correlationId: key, state: hh.rideState ?? state, operation,
+    });
+    return true;
+  };
+  if (ride.pending) return uncertain(true);
+  if (operation.phase === "OpFailed") return rejected();
+  const refused = () => {
+    operation.phase = "OpFailed";
+    operation.statusRank = 3;
+    return rejected();
+  };
+  const headers: Record<string, string> = { authorization: "Bearer emu-ride-key", "content-type": "application/json" };
+  if (req.explicitNamespace) headers[NAMESPACE_HEADER] = req.explicitNamespace;
+  const quoteRef = ride.quoteRef;
+  async function send(tripRef: string | undefined, pickupTimeMin: number, suffix: string): Promise<DispatchReceipt | "refused" | "uncertain"> {
+    const path = tripRef ? `/v1/trips/${encodeURIComponent(tripRef)}/cancel` : "/v1/trips";
+    try {
+      const response = await fetch(`${origin}${path}`, {
+        method: "POST", headers: { ...headers, "idempotency-key": key + suffix },
+        body: JSON.stringify(tripRef ? { tripRef } : { provider, rideId: id, pickupTimeMin, quoteRef }),
+        signal: AbortSignal.timeout(5_000),
+      });
+      if (response.status >= 400 && response.status < 500) return "refused";
+      if (!response.ok || response.status === 202) return "uncertain";
+      const payload = asRecord(await response.json() as unknown);
+      const ref = asString(payload?.tripRef)?.trim();
+      if (!ref || payload?.pending === true || payload?.reconciliationRequired === true ||
+          payload?.status === "uncertain_pending" || payload?.ok === false || payload?.upstreamFallback === true ||
+          (tripRef && (ref !== tripRef || payload?.cancelled !== true))) return "uncertain";
+      return { tripRef: ref, provider: String(provider), pickupTimeMin, mobilityClass: asString(payload?.mobilityClass) ?? "Standard" };
+    } catch {
+      return "uncertain";
+    }
+  }
+  ride.pending = true;
+  if (action === "cancelRide") ride.cancelBy = session.actorRole === "SeniorOwner" ? "PersonOnTablet" : "CaregiverInCompanion";
+  if (action === "bookRide" && !ride.receipt) {
+    const first = await send(undefined, ride.pickupTimeMin, "");
+    if (first === "uncertain") return uncertain();
+    if (first === "refused") {
+      ride.pending = false;
+      return refused();
+    }
+    if (ride.returnAtMin !== undefined) {
+      const home = await send(undefined, ride.returnAtMin, "-home");
+      if (typeof home === "string" || home.tripRef === first.tripRef) {
+        const rollback = await send(first.tripRef, first.pickupTimeMin, "-rollback");
+        if (home !== "refused" || typeof rollback === "string") return uncertain();
+        ride.pending = false;
+        return refused();
+      }
+      ride.homeReceipt = home;
+    }
+    ride.receipt = first;
+  }
+  const receipts = [ride.receipt, ride.homeReceipt].filter((leg): leg is DispatchReceipt => leg !== undefined);
+  if (action === "cancelRide" && !ride.cancelled) {
+    for (const [index, leg] of receipts.entries()) {
+      const cancelled = await send(leg.tripRef, leg.pickupTimeMin, `-${index}`);
+      if (cancelled === "uncertain" || (index > 0 && cancelled === "refused")) return uncertain();
+      if (cancelled === "refused") {
+        ride.pending = false;
+        return refused();
+      }
+    }
+    ride.cancelled = true;
+  }
+  ride.pending = false;
+  if (operation.statusRank === 0) {
+    operation.providerRef = ride.receipt?.tripRef ?? "";
+    operation.phase = "OpAccepted";
+    operation.statusRank = 1;
+  }
+  if (next && !replay) {
+    if (action === "bookRide") {
+      for (const [index, leg] of receipts.entries()) {
+        const row = next.rides.find((item) => item.id === (index === 0 ? id : `${id}-home`));
+        if (row) row.vendorRef = leg.tripRef;
+      }
+    }
+    if (hh.rideState !== current) return uncertain();
+    hh.rideState = next;
+  }
+  const trips = activeTrips(hh);
+  state.trips = trips;
+  state.lastAction = action;
+  state.lastPayload = data;
+  const { record } = appendAudit(hh, "Phi", "AllowAudit", resolveAuditActor(session.actorRole) ?? "AuditEnclaveService", `concierge.rides.${action}`);
+  const result = action === "cancelRide"
+    ? { cancelled: receipts.map(({ tripRef }) => ({ tripRef, cancelled: true })) }
+    : { tripRef: ride.receipt?.tripRef, receipt: ride.receipt, ...(ride.homeReceipt ? { homeReceipt: ride.homeReceipt } : {}) };
+  reply(200, { householdId, vertical: "rides", action, state: hh.rideState ?? state, operation, correlationId: key, result: { ok: true, ...result },
+    glance: { activeCount: trips.length }, auditSeq: record.seq });
+  return true;
+}
+
 async function buildConciergeVerticalExtra(
   vertical: string,
   decoded: { readonly action: string; readonly raw: Record<string, unknown> },
   vState: Record<string, unknown>,
-  reqBody: unknown,
   options: RouteContext["options"],
 ): Promise<Record<string, unknown>> {
   const extra: Record<string, unknown> = {};
   if (vertical === "rides" && decoded.action === "quoteRide") {
     extra.quote = decoded.raw;
-    return extra;
-  }
-  if (vertical === "rides" && decoded.action === "bookRide") {
-    const provider = asString(asRecord(reqBody)?.provider) ?? "UberHealth";
-    const origin = provider === "LyftConcierge" ? options.lyftHealthcareOrigin : options.uberHealthOrigin;
-    let tripRef = provider === "LyftConcierge" ? `lyft-trip-${asString(decoded.raw.id) ?? "1"}` : `uber-trip-${asString(decoded.raw.id) ?? "1"}`;
-    if (origin) {
-      try {
-        const upstream = await fetch(`${origin}/v1/trips`, {
-          method: "POST",
-          headers: { authorization: "Bearer emu-ride-key", "content-type": "application/json" },
-          body: JSON.stringify({ provider, rideId: decoded.raw.id }),
-        });
-        if (upstream.ok) {
-          const upJson = asRecord((await upstream.json()) as unknown);
-          const ref = asString(upJson?.tripRef) ?? asString(upJson?.id);
-          if (ref) tripRef = ref;
-        }
-      } catch {
-        extra.upstreamFallback = true;
-      }
-    }
-    const trips = Array.isArray(vState.trips) ? [...(vState.trips as unknown[]), { id: decoded.raw.id, tripRef, provider }] : [{ id: decoded.raw.id, tripRef, provider }];
-    vState.trips = trips;
-    extra.tripRef = tripRef;
-    extra.glance = { activeCount: trips.length };
     return extra;
   }
   if (vertical === "home-services" && decoded.action === "searchGooglePlaces") {
@@ -1701,6 +2332,83 @@ async function buildConciergeVerticalExtra(
     extra.quote = { proId, priceKind, priceCents, priceHiCents, slot };
   }
   return extra;
+}
+
+// spec/concierge/billPayGuardrails.md, "Story: A bill that needs Susan's OK pauses at the review"
+export function initialBillPolicy() {
+  return {
+    phase: "BillIdle", carePlan: "Collaborative", householdAutoLimitCents: 20000, askEveryTime: false,
+    rollingAvgCents: 0, payeeVerified: false, portalSupported: true, spikeAnomaly: false, coSignRequired: false,
+    seniorApproved: false, caregiverCoSigned: false, paidBy: "NoTap", clientCardBuffer: "",
+    serverRecord: { payeeRef: "", fundingTokenRef: "", channel: "OnlinePortal", amountCents: 0, confirmationRef: "" },
+  };
+}
+
+function websiteReviewFor({ hh, session }: RouteContext) {
+  const web = hh.websiteBill;
+  if (!web) return undefined;
+  if (web.expiresAt <= Date.now()) {
+    delete hh.websiteBill;
+    return undefined;
+  }
+  if (session.actorRole === "PrimaryCaregiver" || session.actorRole === "CaregiverEditor" ||
+      (session.actorRole === "SeniorOwner" && session.memberId === web.memberId)) {
+    return { requestId: web.requestId, expiresAt: web.expiresAt, state: web.state };
+  }
+  return undefined;
+}
+
+function reviewWebsiteBill(ctx: RouteContext, action: string, data: Record<string, unknown>, state: Record<string, unknown>): boolean {
+  const { hh, session, reply } = ctx;
+  const vertical = "bill-pay";
+  const rejected = (error = "concierge_state_conflict") =>
+    auditedDeny(ctx, "Phi", `concierge.bill_pay.website.${action}.rejected`, 409, { error, vertical, action });
+  const denied = () => auditedDeny(ctx, "Phi", `concierge.bill_pay.website.${action}.role_denied`, 403, {
+    error: "concierge_bill_pay_denied", vertical, action, actorRole: session.actorRole,
+  });
+  if (action === "configureBillPolicy") {
+    if (session.actorRole !== "PrimaryCaregiver") return denied();
+    if (Number(data.autoLimitCents) <= 0 || state.phase !== "BillIdle") return rejected("concierge_vertical_rejected");
+    state.householdAutoLimitCents = data.autoLimitCents;
+    state.carePlan = data.carePlan;
+    state.askEveryTime = data.askEveryTime;
+    delete hh.websiteBill;
+  } else if (action === "evaluateWebsiteBill") {
+    if (session.actorRole !== "SeniorOwner") return denied();
+    const payeeRef = asString(data.payeeRef) ?? "";
+    const origin = URL.parse(payeeRef);
+    const amountCents = Number(data.amountCents);
+    if (origin?.protocol !== "https:" || origin.origin !== payeeRef || !Number.isSafeInteger(amountCents)) {
+      return rejected("concierge_vertical_rejected");
+    }
+    const ordinary = asRecord(state.serverRecord);
+    if (state.phase !== "BillIdle" && (state.phase !== "AwaitingCaregiverCoSign" ||
+        ordinary?.payeeRef !== payeeRef || ordinary.amountCents !== amountCents || ordinary.channel !== "OnlinePortal")) return rejected();
+    const requestId = randomUUID();
+    const base = initialBillPolicy();
+    hh.websiteBill = {
+      memberId: session.memberId,
+      requestId,
+      expiresAt: Date.now() + 15 * 60 * 1000,
+      state: {
+        ...base, phase: "AwaitingCaregiverCoSign", coSignRequired: true,
+        carePlan: asString(state.carePlan) ?? base.carePlan, askEveryTime: state.askEveryTime === true,
+        householdAutoLimitCents: Number(state.householdAutoLimitCents),
+        serverRecord: { ...base.serverRecord, amountCents, payeeRef, fundingTokenRef: "website:" + requestId },
+      },
+    };
+  } else if ((action === "caregiverCoSignBill" || action === "haltBillPayment") && data.websiteRequestId !== undefined) {
+    if (session.actorRole !== "PrimaryCaregiver" && session.actorRole !== "CaregiverEditor") return denied();
+    const review = websiteReviewFor(ctx);
+    if (!review || data.websiteRequestId !== review.requestId || review.state.phase !== "AwaitingCaregiverCoSign") return rejected();
+    review.state.caregiverCoSigned = action === "caregiverCoSignBill";
+    review.state.phase = review.state.caregiverCoSigned ? "BillReadyToDispatch" : "BillHalted";
+  } else {
+    return false;
+  }
+  const { record } = appendAudit(hh, "Phi", "AllowAudit", resolveAuditActor(session.actorRole) ?? "AuditEnclaveService", `concierge.bill_pay.${action}`);
+  reply(200, { householdId: hh.householdId, vertical, action, state, websiteReview: websiteReviewFor(ctx), auditSeq: record.seq });
+  return true;
 }
 
 export async function handleConciergeRoutes(ctx: RouteContext): Promise<boolean> {
@@ -1837,7 +2545,9 @@ export async function handleConciergeRoutes(ctx: RouteContext): Promise<boolean>
       return auditedDeny(ctx, "Phi", "concierge.operations.role_denied", 403, { error: "forbidden_actor" });
     }
     if (req.method === "GET") {
-      reply(200, { householdId, operations: [] });
+      const vertical = req.query.vertical;
+      const filtered = vertical && ["rides", "grocery", "bill-pay", "home-services"].includes(vertical);
+      reply(200, { householdId, operations: hh.providerOperations.filter((op) => !filtered || op.vertical === vertical) });
       return true;
     }
     if (req.method === "POST") {
@@ -1846,8 +2556,7 @@ export async function handleConciergeRoutes(ctx: RouteContext): Promise<boolean>
       if (body.action === "resolveManual" && session.actorRole !== "SystemService") {
         return auditedDeny(ctx, "Phi", "concierge.operations.resolveManual.role_denied", 403, { error: "forbidden_actor", action: body.action });
       }
-      reply(404, { error: "provider_operation_not_found", operationId: body.operationId });
-      return true;
+      return handleRideOperation(ctx, body);
     }
   }
 
@@ -1860,7 +2569,12 @@ export async function handleConciergeRoutes(ctx: RouteContext): Promise<boolean>
       return auditedDeny(ctx, "Phi", `concierge.${vertical}.role_denied`, 403, { error: "forbidden_actor", vertical });
     }
     if (req.method === "GET") {
-      reply(200, { householdId, vertical, state: vState });
+      if (vertical === "rides" && (hh.rideState || !hh.rideDispatch.length)) {
+        const trips = activeTrips(hh);
+        reply(200, { householdId, vertical, state: hh.rideState ?? initialRides(), glance: { activeCount: trips.length }, trips });
+        return true;
+      }
+      reply(200, { householdId, vertical, state: vState, ...(vertical === "bill-pay" ? { websiteReview: websiteReviewFor(ctx) } : {}) });
       return true;
     }
     if (req.method === "POST") {
@@ -1910,15 +2624,17 @@ export async function handleConciergeRoutes(ctx: RouteContext): Promise<boolean>
           actorRole: session.actorRole,
         });
       }
+      if (decoded.ride && await dispatchRide(ctx, decoded.ride, vState)) return true;
+      if (vertical === "bill-pay" && reviewWebsiteBill(ctx, decoded.action, decoded.raw, vState)) return true;
       vState.lastAction = decoded.action;
       vState.lastPayload = decoded.raw;
       const { record } = appendAudit(hh, "Phi", "AllowAudit", resolveAuditActor(session.actorRole) ?? "AuditEnclaveService", `concierge.${vertical}.${decoded.action}`);
-      const extra = await buildConciergeVerticalExtra(vertical, decoded, vState, req.body, options);
+      const extra = await buildConciergeVerticalExtra(vertical, decoded, vState, options);
       reply(200, {
         householdId,
         vertical,
         action: decoded.action,
-        state: vState,
+        state: vertical === "rides" && hh.rideState ? hh.rideState : vState,
         result: { ok: true, ...extra },
         ...extra,
         auditSeq: record.seq,
@@ -1961,7 +2677,9 @@ export function handleCompanionAndPlatformRoutes(ctx: RouteContext): boolean {
     if (!COMPANION_AREAS.has(area)) return false;
     const recordArea = hh.companion[area];
     if (!recordArea) return false;
-    if (session.actorRole === "ConciergeAgent") {
+    const admin = session.actorRole === "SeniorOwner" || session.actorRole === "PrimaryCaregiver";
+    const editor = session.actorRole === "CaregiverEditor";
+    if (session.actorRole === "ConciergeAgent" || (req.method === "GET" && area === "services" && !editor && !admin)) {
       return auditedDeny(ctx, "Auth", `companion.${area}.role_denied`, 403, { error: "companion_sync_denied", area });
     }
     if (req.method === "GET") {
@@ -1982,18 +2700,24 @@ export function handleCompanionAndPlatformRoutes(ctx: RouteContext): boolean {
       return true;
     }
     if (req.method === "POST") {
-      if (
-        (session.actorRole === "CareHelper" || session.actorRole === "FamilyMember") &&
-        CARE_HELPER_BLOCKED_COMPANION_AREAS.has(area)
-      ) {
+      const body = parseBodyOrReject(ctx, decodeCompanionSyncBody);
+      if (!body) return true;
+      const personal = area === "pairing" && SELF_PAIRING_ACTIONS.has(body.action ?? "");
+      const share = area === "media" && session.actorRole === "FamilyMember" && body.action === "sendPhotoOrClip";
+      if (!admin && !personal && !share && !(editor && area !== "pairing")) {
         return auditedDeny(ctx, "Auth", `companion.${area}.write.role_denied`, 403, {
           error: "forbidden_actor",
           area,
           actorRole: session.actorRole,
         });
       }
-      const body = parseBodyOrReject(ctx, decodeCompanionSyncBody);
-      if (!body) return true;
+      if (area === "notifications" && body.action === "fireReminderWatch" && body.data.planReceipt !== undefined) {
+        const receipt = body.data.planReceipt;
+        if (typeof receipt !== "object" || receipt === null || !("reminderRevision" in receipt) || receipt.reminderRevision !== hh.remindersRevision ||
+            !("dueMin" in receipt) || typeof receipt.dueMin !== "number" || Math.floor(Date.now() / 60_000) < receipt.dueMin + 62) {
+          return auditedDeny(ctx, "Auth", "companion.notifications.watch_conflict", 409, { error: "reminder_watch_conflict" });
+        }
+      }
       if (body.expectedRevision !== undefined && body.expectedRevision !== recordArea.revision) {
         reply(409, {
           error: "companion_sync_conflict",
@@ -2003,8 +2727,34 @@ export function handleCompanionAndPlatformRoutes(ctx: RouteContext): boolean {
         });
         return true;
       }
+      let data = body.data;
+      if (area === "calendar") {
+        const seen: readonly unknown[] = Array.isArray(recordArea.data.seen) ? recordArea.data.seen : [];
+        if (body.action === "sheSawIt") {
+          if (session.actorRole !== "SeniorOwner") {
+            return auditedDeny(ctx, "Auth", "companion.calendar.receipt.role_denied", 403, { error: "forbidden_actor" });
+          }
+          const { id, atMin } = body.data;
+          const events: readonly unknown[] = Array.isArray(recordArea.data.events) ? recordArea.data.events : [];
+          const eligible = events.some((row) => typeof row === "object" && row !== null && "id" in row && row.id === id &&
+            "graceTells" in row && row.graceTells === true && (!("visibility" in row) || row.visibility === "SharedWithSenior") &&
+            (!("direction" in row) || row.direction === "BothWays" || row.direction === "IntoDayOnly"));
+          if (!eligible || typeof id !== "string" || !id || body.expectedRevision !== recordArea.revision ||
+              typeof atMin !== "number" || !Number.isInteger(atMin) || atMin < 0 || atMin >= 1440 ||
+              seen.some((row) => typeof row === "object" && row !== null && "id" in row && row.id === id)) {
+            return auditedDeny(ctx, "Auth", "companion.calendar.receipt.conflict", 409, { error: "calendar_receipt_conflict" });
+          }
+          data = { seen: [...seen, { id, atMin }] };
+        } else if (seen.length || "seen" in data) {
+          data = { ...data, seen };
+        }
+      }
       recordArea.revision += 1;
-      recordArea.data = { ...recordArea.data, ...body.data };
+      recordArea.data = body.action === "sheSawIt" && area === "calendar"
+        ? { ...recordArea.data, ...data }
+        : area === "pairing" && body.action && body.action !== "save" && typeof data.action !== "string"
+          ? { ...data, action: body.action }
+          : data;
       const { record } = appendAudit(hh, "Auth", "AllowAudit", resolveAuditActor(session.actorRole) ?? "AuditEnclaveService", `companion.${area}.${body.action ?? "sync"}`);
       if (area === "media") {
         const mediaId =
@@ -2022,7 +2772,7 @@ export function handleCompanionAndPlatformRoutes(ctx: RouteContext): boolean {
 
   if (req.pathname === "/api/product/enclave/reminders") {
     if (req.method === "GET") {
-      reply(200, { householdId, revision: hh.remindersRevision, reminders: Object.values(hh.reminders) });
+      reply(200, { householdId, revision: hh.remindersRevision, serverNowMs: Date.now(), reminders: Object.values(hh.reminders) });
       return true;
     }
     if (req.method === "POST") {
@@ -2034,27 +2784,58 @@ export function handleCompanionAndPlatformRoutes(ctx: RouteContext): boolean {
       }
       const body = parseBodyOrReject(ctx, decodeRemindersBody);
       if (!body) return true;
-      if (body.expectedRevision !== undefined && body.expectedRevision !== hh.remindersRevision) {
+      const id = body.action === "replaceAll" ? undefined : body.action === "upsert" ? body.reminder.id : body.id;
+      const previous = id !== undefined && Object.hasOwn(hh.reminders, id) ? hh.reminders[id] : undefined;
+      const day = body.action === "upsert" ? body.reminder.outcomeDate : "outcomeDate" in body ? body.outcomeDate : undefined;
+      const sameDay = day === undefined || day === previous?.outcomeDate;
+      const snoozes = sameDay && typeof previous?.snoozes === "number" ? previous.snoozes : 0;
+      if (
+        (body.expectedRevision !== undefined && body.expectedRevision !== hh.remindersRevision) ||
+        (day !== undefined && typeof previous?.outcomeDate === "string" && day < previous.outcomeDate) ||
+        (sameDay && (body.action === "skip" || body.action === "snooze") &&
+          (previous?.done === true || previous?.outcome === "Done" || previous?.outcome === "Skipped")) ||
+        (body.action === "snooze" && snoozes >= 2)
+      ) {
         return auditedDeny(ctx, "Phi", `reminders.${body.action}.conflict`, 409, {
           error: "reminders_conflict",
           expectedRevision: body.expectedRevision,
           currentRevision: hh.remindersRevision,
         });
       }
+      const priorHistory = previous?.history;
+      const history: Record<string, unknown> = { ...(body.action === "upsert" ? body.reminder.history : {}), ...(typeof priorHistory === "object" && priorHistory !== null ? priorHistory : {}) };
       if (body.action === "upsert") {
-        hh.reminders[body.reminder.id] = { ...body.reminder, tellFamily: body.reminder.tellFamily ?? false };
-      } else if (body.action === "complete") {
-        const existing = hh.reminders[body.id];
-        if (existing) hh.reminders[body.id] = { ...existing, done: true, outcome: "Done" };
-      } else if (body.action === "skip") {
-        const existing = hh.reminders[body.id];
-        if (existing) hh.reminders[body.id] = { ...existing, done: false, outcome: "Skipped" };
-      } else if (body.action === "snooze") {
-        const existing = hh.reminders[body.id];
-        if (existing) {
-          const snoozes = typeof existing.snoozes === "number" ? existing.snoozes : 0;
-          hh.reminders[body.id] = { ...existing, snoozedUntilIso: body.snoozedUntilIso, snoozes: snoozes + 1 };
-        }
+        const reminder = body.reminder;
+        const result = reminder.outcome;
+        if (day && (result === "Missed" || result === "Done" || result === "Skipped")) history[day] = result;
+        const preserve = previous !== undefined && previous.outcomeDate !== undefined && day === undefined &&
+          previous.startDate === reminder.startDate && previous.timeIso === reminder.timeIso &&
+          previous.recurrence === reminder.recurrence && JSON.stringify(previous.days) === JSON.stringify(reminder.days);
+        hh.reminders[reminder.id] = {
+          ...(previous?.photoRef ? { photoRef: previous.photoRef } : {}),
+          ...(previous?.kind ? { kind: previous.kind } : {}),
+          ...reminder,
+          markedByCaregiver: sameDay && previous?.markedByCaregiver === true,
+          history,
+          tellFamily: reminder.tellFamily ?? false,
+          ...(preserve ? {
+            outcomeDate: previous.outcomeDate,
+            done: previous.done === true,
+            outcome: previous.outcome,
+            snoozes: previous.snoozes ?? 0,
+            snoozedUntilIso: previous.snoozedUntilIso,
+          } : {}),
+        };
+      } else if (body.action === "complete" || body.action === "skip" || body.action === "snooze") {
+        if (!previous) return auditedDeny(ctx, "Phi", `reminders.${body.action}.missing`, 404, { error: "reminder_not_found" });
+        if (day && body.action !== "snooze") history[day] = body.action === "complete" ? "Done" : "Skipped";
+        hh.reminders[body.id] = {
+          ...previous, history, markedByCaregiver: body.action === "complete" && session.actorRole !== "SeniorOwner",
+          outcomeDate: day ?? previous.outcomeDate, done: body.action === "complete",
+          outcome: body.action === "snooze" ? undefined : body.action === "complete" ? "Done" : "Skipped",
+          snoozedUntilIso: body.action === "snooze" ? body.snoozedUntilIso : undefined,
+          snoozes: body.action === "snooze" ? snoozes + 1 : snoozes,
+        };
       } else if (body.action === "remove") {
         delete hh.reminders[body.id];
       } else {
@@ -2076,6 +2857,12 @@ export function handleCompanionAndPlatformRoutes(ctx: RouteContext): boolean {
     }
   }
 
+  return handlePlatformServices(ctx);
+}
+
+function handlePlatformServices(ctx: RouteContext): boolean {
+  const { req, hh, session, reply } = ctx;
+  const { householdId } = hh;
   if (req.pathname === "/api/product/enclave/wellness") {
     if (req.method === "GET") {
       reply(200, { householdId, state: hh.wellness });

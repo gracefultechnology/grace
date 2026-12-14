@@ -9,7 +9,7 @@ import {
   RideDispatchProvider,
   type PlaceCandidate,
 } from "@repo/concierge"
-import type { EnclavePayload, EnclaveSyncClient } from "../enclaveClient.vibe"
+import { type EnclavePayload, EnclaveRequestError, type EnclaveSyncClient } from "../enclaveClient.vibe"
 
 export function stringField(record: EnclavePayload | undefined, key: string): string | undefined {
   const value = record?.[key]
@@ -31,7 +31,7 @@ function isObject(value: unknown): value is Record<string, unknown> {
 }
 
 export type ConciergeDispatchContext = {
-  nextRideId?: string
+  nextRide?: { readonly id: string; readonly homeLeg: boolean; homeTripRef?: string; cancelled?: boolean }
   nextOrderId?: string
   nextOrderAddress?: string
   nextOrderSkus?: readonly string[]
@@ -67,13 +67,14 @@ export function tabletConciergeProviders(enclave: EnclaveSyncClient, context: Co
         provider,
         operation,
         reason: err instanceof Error ? err.message : "Enclave request failed",
+        uncertain: operation === "dispatchTrip" && (!(err instanceof EnclaveRequestError) || err.status >= 500 || err.status === 408),
       })
     }
     if (response === undefined) {
       throw new ProviderBoundaryError({
         provider,
         operation,
-        reason: "No response from enclave",
+        reason: "No response from enclave", uncertain: operation === "dispatchTrip",
       })
     }
     return response
@@ -81,19 +82,32 @@ export function tabletConciergeProviders(enclave: EnclaveSyncClient, context: Co
 
   const rides = Layer.succeed(RideDispatchProvider, {
     effect dispatchTrip(req) {
-      const rideId = (context.nextRideId ?? "").trim()
-      if (rideId === "") {
+      const ride = context.nextRide
+      if (!ride || !ride.id.trim()) {
         throw new ProviderBoundaryError({
           provider: "TabletRideDispatchProvider",
           operation: "dispatchTrip",
           reason: "Ride identifier is missing",
         })
       }
-      const response = try postVertical("TabletRideDispatchProvider", "dispatchTrip", "rides", {
-        action: "bookRide",
-        id: rideId,
-      })
-      const tripRef = stringField(response, "tripRef") ?? stringField(response, "vendorRef") ?? rideId
+      let tripRef = ride.homeTripRef
+      if (tripRef === undefined) {
+        const response = try postVertical("TabletRideDispatchProvider", "dispatchTrip", "rides", {
+          action: "bookRide", id: ride.id,
+        })
+        const result = isObject(response.result) ? response.result : response
+        const receipt = isObject(result.receipt) ? result.receipt : result
+        tripRef = stringField(receipt, "tripRef") ?? stringField(receipt, "vendorRef")
+        const homeTripRef = isObject(result.homeReceipt) ? stringField(result.homeReceipt, "tripRef") : undefined
+        if (response.pending === true || response.reconciliationRequired === true || response.status === "uncertain_pending" ||
+          response.upstreamFallback === true || response.ok === false || !tripRef || (ride.homeLeg && (!homeTripRef || homeTripRef === tripRef))) {
+          throw new ProviderBoundaryError({
+            provider: "TabletRideDispatchProvider", operation: "dispatchTrip",
+            reason: "Missing confirmed ride receipt", uncertain: true,
+          })
+        }
+        if (ride.homeLeg) ride.homeTripRef = homeTripRef
+      }
       return {
         tripRef,
         provider: req.provider,
@@ -102,10 +116,19 @@ export function tabletConciergeProviders(enclave: EnclaveSyncClient, context: Co
       }
     },
     effect cancelTrip(tripRef) {
-      try postVertical("TabletRideDispatchProvider", "cancelTrip", "rides", {
-        action: "cancelRide",
-        id: tripRef,
-      })
+      const ride = context.nextRide
+      if (!ride?.cancelled) {
+        const response = try postVertical("TabletRideDispatchProvider", "cancelTrip", "rides", {
+          action: "cancelRide", id: ride?.id ?? tripRef,
+        })
+        if (response.pending === true || response.reconciliationRequired === true || response.status === "uncertain_pending" || response.ok === false) {
+          throw new ProviderBoundaryError({
+            provider: "TabletRideDispatchProvider", operation: "cancelTrip",
+            reason: "Cancellation is not confirmed", uncertain: true,
+          })
+        }
+        if (ride) ride.cancelled = true
+      }
       return { tripRef, cancelled: true as const }
     },
   })

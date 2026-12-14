@@ -24,8 +24,8 @@ and traces (SPEC.md, "One spec tree").
 
 The benchmark harness is its own workspace package, `apps/benchmark` (`@repo/benchmark`). It imports this
 app through the root barrel of `@repo/app`: the journey helpers in `test/journey.tsx` for Chromium and, for Node,
-the test project with its servers and site observation in `test/project.ts`. Its `test:browser` runs nothing until a
-benchmark input below is set.
+the test project with its servers and site observation in `test/project.ts`. Without an external input, `test:browser` exercises a reviewed Help link on a local TLS website.
+Set a benchmark input below to run the corresponding external cohort instead.
 
 Dispatch the CI workflow with BillWorld enabled to run the Fleet cohorts and
 the released statement task. Fleet runs four deterministic shards against the

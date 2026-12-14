@@ -94,7 +94,11 @@ effect function stageReviewableOrder(
 }
 
 interface EnclaveFixture {
+  websiteBill?: unknown
   status: number
+  notifications?: { readonly revision: number; readonly data: Readonly<Record<string, unknown>> }
+  calendar?: { readonly revision: number; readonly data: Readonly<Record<string, unknown>> }
+  reminders?: { readonly serverNowMs?: number; readonly revision: number; readonly reminders: readonly unknown[] }
   readonly requests: string[]
   readonly headers: Readonly<Record<string, string>>[]
   readonly authHeaders: (string | undefined)[]
@@ -202,7 +206,24 @@ function respondingEnclave(fixture: EnclaveFixture, rawSessionToken = "eliza_ses
           )
           if (Option.isSome(parsed)) fixture.bodies.push(parsed.value)
         }
-        const payload = mockEnclavePayload(req.method, req.url)
+        let payload = mockEnclavePayload(req.method, req.url)
+        if (req.url.endsWith("/concierge/bill-pay") && fixture.websiteBill) payload = fixture.websiteBill
+        if (req.url.endsWith("/companion/calendar") || req.url.endsWith("/companion/notifications")) {
+          const area = req.url.endsWith("/companion/calendar") ? "calendar" : "notifications"
+          if (req.method === "POST" && fixture.status === 200) {
+            const post = Schema.decodeUnknownOption(Schema.Struct({
+              data: Schema.Record(Schema.String, Schema.Unknown),
+              expectedRevision: Schema.Int,
+            }))(fixture.bodies.at(-1))
+            if (Option.isSome(post)) {
+              fixture[area] = { revision: post.value.expectedRevision + 1, data: post.value.data }
+            }
+          }
+          payload = { householdId: "household-1", area, ...(fixture[area] ?? { revision: 1, data: {} }) }
+        }
+        if (req.method === "GET" && req.url.endsWith("/reminders") && fixture.reminders) {
+          payload = { householdId: "household-1", ...fixture.reminders }
+        }
         return Effect.succeed(
           HttpClientResponse.fromWeb(
             req,
@@ -982,6 +1003,79 @@ it.effect(
           assert.strictEqual(limits.servicesCents, 12000)
         })
       }
+
+      // spec/concierge/billPayGuardrails.md, "Story: A bill that needs Susan's OK pauses at the review"
+      const website = enclaveFixture()
+      const requestId = "website-1"
+      const state = {
+        phase: "AwaitingCaregiverCoSign", carePlan: "Collaborative", householdAutoLimitCents: 20000, askEveryTime: false,
+        rollingAvgCents: 0, payeeVerified: false, portalSupported: true, spikeAnomaly: false, coSignRequired: true,
+        seniorApproved: false, caregiverCoSigned: false, paidBy: "NoTap", clientCardBuffer: "",
+        serverRecord: { payeeRef: "https://water.example", fundingTokenRef: "website:" + requestId,
+          channel: "OnlinePortal", amountCents: 8420, confirmationRef: "" },
+      }
+      const websiteReview = { requestId, expiresAt: (try Clock.currentTimeMillis) + 10 * 60 * 1000, state }
+      const policy = {
+        ...state, phase: "BillIdle", coSignRequired: false,
+        serverRecord: { ...state.serverRecord, payeeRef: "", fundingTokenRef: "", amountCents: 0 },
+      }
+      const wire = { householdId: "household-1", vertical: "bill-pay", state: policy, websiteReview }
+      provide connected(website) {
+        const shell = try CompanionShell
+        const store = (try BillCoSignStore).store
+        for (const invalid of [
+          { ...wire, householdId: "different" },
+          { ...wire, state: { ...policy, askEveryTime: true } },
+          { ...wire, websiteReview: { ...websiteReview, expiresAt: websiteReview.expiresAt + 900000 } },
+          { ...wire, websiteReview: { ...websiteReview, expiresAt: -1 } },
+          { ...wire, websiteReview: { ...websiteReview, requestId: "mismatched" } },
+        ]) {
+          try sync(() => { website.websiteBill = invalid })
+          try shell.hydrateFromEnclave()
+          try Effect.try(() => assert.strictEqual(store.get().websiteReview, undefined))
+        }
+        try sync(() => { website.websiteBill = wire })
+        try shell.hydrateFromEnclave()
+        const before = try sync(() => website.requests.length)
+        const stale = try exit(shell.decideWebsiteBill("old", true))
+        try Effect.try(() => {
+          assert.strictEqual(store.get().websiteReview?.requestId, requestId)
+          assert.strictEqual(Exit.isFailure(stale), true)
+          assert.strictEqual(website.requests.length, before)
+        })
+        const noDecision = try exit(shell.decideWebsiteBill(requestId, true))
+        try Effect.try(() => {
+          assert.strictEqual(Exit.isFailure(noDecision), true)
+          assert.strictEqual(store.get().websiteReview?.requestId, requestId)
+        })
+        const approved = { ...state, phase: "BillReadyToDispatch", caregiverCoSigned: true }
+        try sync(() => { website.websiteBill = { ...wire, websiteReview: { ...websiteReview, state: approved } } })
+        try shell.decideWebsiteBill(requestId, true)
+        try Effect.try(() => {
+          assert.strictEqual(store.get().websiteReview, undefined)
+          assert.deepStrictEqual(website.bodies.at(-1), { action: "caregiverCoSignBill", websiteRequestId: requestId })
+          assert.strictEqual(website.requests.length, before + 2)
+        })
+        const next = {
+          ...websiteReview, requestId: "website-2",
+          state: { ...state, serverRecord: { ...state.serverRecord, fundingTokenRef: "website:website-2" } },
+        }
+        try sync(() => { website.websiteBill = { ...wire, websiteReview: next } })
+        try shell.hydrateFromEnclave()
+        const declined = { ...next, state: { ...next.state, phase: "BillHalted" } }
+        try sync(() => { website.websiteBill = { ...wire, websiteReview: { ...declined, expiresAt: next.expiresAt + 1 } } })
+        const altered = try exit(shell.decideWebsiteBill(next.requestId, false))
+        try Effect.try(() => {
+          assert.strictEqual(Exit.isFailure(altered), true)
+          assert.strictEqual(store.get().websiteReview?.requestId, next.requestId)
+        })
+        try sync(() => { website.websiteBill = { ...wire, websiteReview: declined } })
+        try shell.decideWebsiteBill(next.requestId, false)
+        try Effect.try(() => {
+          assert.strictEqual(store.get().websiteReview, undefined)
+          assert.deepStrictEqual(website.bodies.at(-1), { action: "haltBillPayment", websiteRequestId: next.requestId })
+        })
+      }
     },
 )
 
@@ -1074,6 +1168,12 @@ it.effect(
           assert.strictEqual(unlockedDetail.includes("Margaret"), true)
           assert.strictEqual(todayAfter.needs.length, 0)
           assert.strictEqual(notifyAfter.queuedPushes.some((p) => p.category === "missed_reminder"), true)
+          assert.strictEqual(fixture.notifications?.data.missedRemindersOn, true)
+          assert.strictEqual(fixture.notifications?.data.rideUpdatesOn, true)
+          assert.deepStrictEqual(fixture.notifications?.data.watches, [
+            { occurrenceId: "occ-8am", dueMin: 480, answered: false, fired: true },
+            { occurrenceId: "occ-9am", dueMin: 540, answered: true, fired: false },
+          ])
           assert.strictEqual(notifyAfter.queuedPushes.some((p) => p.channel === "VoipPushKit" && p.pairedCallId === "call-1"), true)
           assert.strictEqual(lockCopy, "Mom hasn't answered her 8 am reminder")
           assert.strictEqual(Exit.isFailure(overLimitClip), true)
@@ -1083,6 +1183,66 @@ it.effect(
           assert.strictEqual(stationsAfterRemove, 5)
           assert.strictEqual(mediaAfter.items.length, 2)
         })
+      }
+      provide connected(fixture) {
+        const shell = try CompanionShell
+        const notify = try NotificationsMachine
+        try shell.hydrateFromEnclave()
+        try shell.hydrateFromEnclave()
+        const restored = try notify.get()
+        try Effect.try(() => {
+          assert.strictEqual(restored.rideUpdatesOn, true)
+          assert.deepStrictEqual(restored.watches, [{ occurrenceId: "occ-9am", dueMin: 540, answered: true, fired: false }])
+          assert.deepStrictEqual(restored.queuedPushes, [])
+        })
+      }
+      const planned = enclaveFixture()
+      const early = new Date(2026, 11, 7, 9, 1).getTime()
+      const due = {
+        id: "morning", title: "Morning walk", recurrence: "Daily", timeIso: "8:00 am",
+        startDate: "2026-12-07", tellFamily: true, outcomeDate: "2026-12-07", outcome: "Missed",
+      }
+      const another = { ...due, id: "other", title: "Deep breaths", outcome: "Reminded" }
+      provide connected(planned) {
+        const shell = try CompanionShell
+        const notify = try NotificationsMachine
+        try sync(() => {
+          planned.reminders = { revision: 1, serverNowMs: early, reminders: [
+            due, another, { ...due, id: "private", tellFamily: false }, { ...due, id: "later", startDate: "2026-12-08" },
+          ] }
+        })
+        try shell.hydrateFromEnclave()
+        const waiting = try notify.get()
+        try Effect.try(() => {
+          assert.strictEqual(waiting.watches.length, 2)
+          assert.deepStrictEqual(waiting.queuedPushes, [])
+        })
+        try sync(() => {
+          planned.reminders = { revision: 2, serverNowMs: early + 60_000, reminders: [due, { ...another, outcome: "Skipped" }] }
+        })
+        try shell.hydrateFromEnclave()
+        try shell.hydrateFromEnclave()
+        const fired = try notify.get()
+        try Effect.try(() => {
+          assert.deepStrictEqual(fired.queuedPushes.map((push) => push.category), ["missed_reminder"])
+          assert.strictEqual(fired.watches.filter((watch) => watch.answered).length, 1)
+          assert.strictEqual(fired.watches.filter((watch) => watch.fired).length, 1)
+          assert.strictEqual(JSON.stringify(planned.notifications).includes("Morning walk"), false)
+        })
+      }
+      provide connected(planned) {
+        const shell = try CompanionShell
+        const notify = try NotificationsMachine
+        try shell.hydrateFromEnclave()
+        const restored = try notify.get()
+        try Effect.try(() => assert.deepStrictEqual(restored.queuedPushes, []))
+        try sync(() => {
+          planned.reminders = { revision: 3, serverNowMs: early + 60_000 + 86_400_000,
+            reminders: [{ ...due, outcomeDate: "2026-12-07", outcome: "Done" }] }
+        })
+        try shell.hydrateFromEnclave()
+        const offline = try notify.get()
+        try Effect.try(() => assert.deepStrictEqual(offline.queuedPushes.map((push) => push.category), ["tablet_unreachable"]))
       }
     },
 )
@@ -1170,7 +1330,11 @@ it.effect(
             assert.strictEqual(sharedItem?.importedToShared, true)
             assert.strictEqual(outOnlyImported, false)
             assert.strictEqual(invalidGrantsFailed, true)
-            assert.strictEqual(COMPANION_ENCLAVE_ENDPOINTS.length, 32)
+            assert.strictEqual(COMPANION_ENCLAVE_ENDPOINTS.length, 34)
+            assert.strictEqual(COMPANION_ENCLAVE_ENDPOINTS.some((entry) =>
+              entry.method === "GET" && entry.path.endsWith("/concierge/bill-pay")), true)
+            assert.strictEqual(COMPANION_ENCLAVE_ENDPOINTS.some((entry) =>
+              entry.method === "GET" && entry.path.endsWith("/companion/notifications")), true)
             assert.strictEqual(declaredRoutes.size, 60)
             assert.deepStrictEqual(missingRoutes, [])
           })
@@ -1334,7 +1498,7 @@ it.effect(
           } else if (url.pathname.includes("/companion/")) {
             responsePayload = {
               householdId: "hh-1",
-              area: "sync",
+              area: url.pathname.split("/").at(-1),
               revision: 1,
               data: { seniorName: "Margaret", online: true, batteryPct: 90, id: "m-1", tabletReported: false },
             }
@@ -1564,11 +1728,74 @@ it.effect(
           assert.strictEqual(createdRem?.tellFamily, false)
           assert.strictEqual(snoozedRem?.outcome, "Snoozed")
           assert.strictEqual(snoozedRem?.snoozes, 1)
+          assert.strictEqual(Number.isFinite(Date.parse(snoozedRem?.snoozedUntilIso ?? "")), true)
           assert.strictEqual(skippedRem?.outcome, "Skipped")
+          assert.strictEqual(skippedRem?.snoozedUntilIso, "")
+          assert.strictEqual(fixture.bodies.some((body) => /"outcomeDate":"\d{4}-\d{2}-\d{2}"/.test(JSON.stringify(body))), true)
           assert.strictEqual(doneRem?.outcome, "Done")
           assert.strictEqual(remaining, false)
           assert.strictEqual(fixture.requests.some((r) => r.includes("/reminders")), true)
         })
+      }
+
+      const shared = enclaveFixture()
+      provide connected(shared) {
+        const shell = try CompanionShell
+        try shell.createCalendarEvent({ kind: "Appointment", title: "Dentist", place: "Clinic", graceTells: true, date: "2026-12-18", time: "14:00" })
+        try shell.createCalendarEvent({ kind: "FamilyVisit", title: "Tea", place: "Garden", graceTells: false, date: "2026-12-18", time: "15:00" })
+        try shell.editAppointment({ title: "Dental check", place: "Clinic", way: "FamilyDrives", time: "13:30" })
+        try shell.setGraceTells(false)
+        try shell.createReminder({ title: "Water the plants", repeats: "Once", startDate: "2026-12-18", time: "18:00" })
+        try Effect.try(() => {
+          assert.strictEqual(shared.calendar?.revision, 5)
+          assert.strictEqual(shared.bodies.some((body) => JSON.stringify(body).includes('"startDate":"2026-12-18"')), true)
+        })
+      }
+      provide connected(shared) {
+        const shell = try CompanionShell
+        const meta = (try CalendarMetaStore).store
+        const plan = {
+          id: "day-plan", title: "Morning tea", timeIso: "9:00 am", startDate: "2026-12-06",
+          recurrence: "Daily", outcomeDate: "2026-12-07", outcome: "Skipped", kind: "General", photoRef: "flowers",
+        }
+        const iso = "2026-12-08T09:00:00Z"
+        try sync(() => { shared.reminders = { revision: 7, reminders: [plan, { ...plan, id: "legacy", timeIso: iso }] } })
+        try shell.hydrateFromEnclave()
+        const first = try sync(() => meta.get())
+        try Effect.try(() => {
+          assert.deepStrictEqual(first.extraEvents.map((event) => [event.title, event.time, event.graceTells]), [
+            ["Dental check", "13:30", false], ["Tea", "15:00", false],
+          ])
+          assert.strictEqual(new Set(first.extraEvents.map((event) => event.id)).size, 2)
+          assert.strictEqual(first.reminders[0]?.outcomeDate, "2026-12-07")
+          assert.strictEqual(first.reminders[0]?.startDate, "2026-12-06")
+          assert.strictEqual(first.reminders[1]?.time, new Date(iso).toTimeString().slice(0, 5))
+          assert.strictEqual(first.reminders[1]?.startDate, "2026-12-06")
+        })
+        try sync(() => {
+          const events = first.extraEvents.map((item) => item.title === "Dental check" ? { ...item, graceTells: true } : item)
+          shared.calendar = {
+            revision: 7, data: { ...shared.calendar?.data, events, seen: [{ id: first.extraEvents[0]?.id, atMin: 600 }] },
+          }
+        })
+        try shell.hydrateFromEnclave()
+        try Effect.try(() => assert.strictEqual(meta.get().extraEvents[0]?.seenAtMin, 600))
+        try shell.editReminder({ id: plan.id, title: "Hot tea", time: "09:00", repeats: "Daily" })
+        try Effect.try(() => {
+          const edit = JSON.stringify(shared.bodies.at(-1))
+          assert.match(edit, /"expectedRevision":7/)
+          assert.match(edit, /"photoRef":"flowers"/)
+          assert.match(edit, /"outcomeDate":"2026-12-07"/)
+        })
+        try sync(() => { shared.reminders = { revision: 8, reminders: [] } })
+        try shell.hydrateFromEnclave()
+        try sync(() => { shared.reminders = { revision: 7, reminders: [plan] } })
+        try shell.hydrateFromEnclave()
+        try Effect.try(() => assert.deepStrictEqual(meta.get().reminders, []))
+        const tea = first.extraEvents.find((event) => event.title === "Tea")
+        if (tea !== undefined) try shell.removeExtraCalendarEvent(tea.id)
+        try shell.hydrateFromEnclave()
+        try Effect.try(() => assert.deepStrictEqual(meta.get().extraEvents.map((event) => event.title), ["Dental check"]))
       }
 
       const helperFixture = enclaveFixture()

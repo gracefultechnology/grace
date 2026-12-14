@@ -31,13 +31,36 @@
     passwords: { title: 'Passwords', icon: 'lock', local: true },
   };
   const CAMILLA_TITLES = { Calendar: 'Calendar', Email: 'Email', internet: 'Internet' };
-  const HOME_PAGES = [
+  const SHORTCUT_CLUSTER_PREFIX = 'shortcuts-';
+  const SHORTCUT_CHUNK_SIZE = 4;
+  let activeHomePages = [
     { name: 'MainCards', columns: [['Calendar'], ['Email', 'internet']] },
     { name: 'CallsAndReminders', columns: VIDEO_CALLING_ENABLED ? [['video'], ['reminders']] : [['reminders']] },
-    { name: 'PhotosAndMusic', columns: [['photos'], ['music', 'videos']] },
-    { name: 'DocumentsAndRides', columns: [['documents'], ['rides']] },
-    { name: 'DeliveryAndPasswords', columns: [['delivery', 'services'], ['passwords']] },
+    { name: 'PhotosAndShortcuts', columns: [['photos'], ['documents']] },
+    { name: 'PasswordsPage', columns: [['passwords']] },
   ];
+  const isShortcutCluster = (id) => String(id).startsWith(SHORTCUT_CLUSTER_PREFIX);
+  const clusterIndexOf = (id) => Number(String(id).slice(SHORTCUT_CLUSTER_PREFIX.length));
+  function computeHomePages() {
+    const shortcuts = provided.get('shortcuts');
+    const items = shortcuts && shortcuts.list ? shortcuts.list() : [];
+    const clusterCount = Math.ceil(items.length / SHORTCUT_CHUNK_SIZE);
+    const units = [['photos']];
+    for (let index = 0; index < clusterCount; index += 1) {
+      units.push([`${SHORTCUT_CLUSTER_PREFIX}${index}`]);
+    }
+    units.push(['documents']);
+    units.push(['passwords']);
+    const pages = [
+      { name: 'MainCards', columns: [['Calendar'], ['Email', 'internet']] },
+      { name: 'CallsAndReminders', columns: VIDEO_CALLING_ENABLED ? [['video'], ['reminders']] : [['reminders']] },
+    ];
+    for (let offset = 0; offset < units.length; offset += 2) {
+      const columns = units.slice(offset, offset + 2);
+      pages.push({ name: `Page${pages.length + 1}`, columns });
+    }
+    return pages;
+  }
   const VIEW_WIDTH = 1042;
   const TALL_ROW = [0, 560];
   const STACKED_ROWS = [[0, 290], [310, 250]];
@@ -87,7 +110,7 @@
   const WEEKDAY = /\b(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)\b/;
   const NOTICE_EDGE = 24;
   const NOTICE_GAP = 16;
-  const UNDO_MS = 30000;
+  const UNDO_MS = 10000;
   const UNDO_HELD_MS = 10000;
   const RECENT_ADD_MS = 120000;
   const OPENERS = {
@@ -188,10 +211,20 @@
   let interrupted = null;
   let lastView = null;
 
-  const titleOfCard = (id) => (CARD_TITLES[id] || {}).title || CAMILLA_TITLES[id] || id;
+  const titleOfCard = (id) => {
+    if (isShortcutCluster(id)) {
+      const shortcuts = provided.get('shortcuts');
+      const items = shortcuts && shortcuts.chunk ? shortcuts.chunk(clusterIndexOf(id)) : [];
+      return items.length ? listWords(items.map((item) => item.title)) : 'Shortcuts';
+    }
+    return (CARD_TITLES[id] || {}).title || CAMILLA_TITLES[id] || id;
+  };
   const listWords = (words) => words.length < 2 ? words.join('') : words.slice(0, -1).join(', ') + ' and ' + words[words.length - 1];
-  const pageLabel = (index) => listWords(HOME_PAGES[index].columns.flat().map(titleOfCard));
-  const pageOfCard = (id) => HOME_PAGES.findIndex((page) => page.columns.flat().includes(id));
+  const pageLabel = (index) => {
+    const entry = activeHomePages[index];
+    return entry ? listWords(entry.columns.flat().map(titleOfCard)) : `Page ${index + 1}`;
+  };
+  const pageOfCard = (id) => activeHomePages.findIndex((page) => page.columns.flat().includes(id));
   const cardElement = (id) => document.querySelector(`#home .hgrid > .lc[data-app="${(CARD_TITLES[id] || {}).camillaApp || id}"]`);
   const nearestPage = (shift, shifts) => shifts.reduce((best, at, index) => Math.abs(at - shift) < Math.abs(shifts[best] - shift) ? index : best, 0);
   const currentPage = () => nearestPage(HM.shift, G.hmp());
@@ -354,7 +387,7 @@
 
   function tell(shown, ms) {
     const notice = { i: axi('check', 30, 2.2), c: 'ok', b: [], x: 'ntcx', ...shown };
-    const duration = ms === undefined ? 8000 : ms;
+    const duration = ms === undefined ? 10000 : ms;
     if (shown.about && showingAbout(shown.about)) heldTells.push({ notice, duration });
     else G.notice(notice, duration);
   }
@@ -1161,29 +1194,66 @@
     for (const [property, value] of Object.entries(box)) element.style.setProperty(property, typeof value === 'number' ? `${value}px` : value, important ? 'important' : '');
   }
 
+  function syncShortcutClusters() {
+    const grid = document.querySelector('#home .hgrid');
+    if (!grid) return;
+    activeHomePages = computeHomePages();
+    grid.querySelectorAll('.gx-cluster').forEach((node) => node.remove());
+    const shortcuts = provided.get('shortcuts');
+    activeHomePages.forEach((page, pageIndex) => page.columns.forEach((ids, columnIndex) => ids.forEach((id, rowIndex) => {
+      if (!isShortcutCluster(id)) return;
+      const chunkIndex = clusterIndexOf(id);
+      const box = boxOf(pageIndex, columnIndex, rowIndex, ids.length, DRUM);
+      const style = `left:${box.left}px;top:${box.top}px;width:${box.width}px;height:${box.height}px`;
+      const chunkItems = shortcuts && shortcuts.chunk ? shortcuts.chunk(chunkIndex) : [];
+      const inner = shortcuts && shortcuts.renderCluster ? shortcuts.renderCluster(chunkIndex) : '';
+      grid.insertAdjacentHTML('beforeend', `<div class="lc gx-cluster" data-column="${columnIndex}" role="group" aria-label="${esc(titleOfCard(id))}" data-app="${esc(id)}" data-count="${chunkItems.length}" style="${style}">${inner}</div>`);
+      const element = cardElement(id);
+      if (element) element.dataset.base = element.getAttribute('style');
+    })));
+    if (window.LAYER) {
+      window.LAYER.pages = activeHomePages.map((page, index) => ({ name: page.name, cards: page.columns.flat(), label: pageLabel(index) }));
+    }
+  }
+
+  function reflowHome() {
+    syncShortcutClusters();
+    if (!started) return;
+    const shifts = call.hmGeom();
+    G.setHmp(shifts);
+    HM.page = clamp(HM.page, 0, Math.max(0, shifts.length - 1));
+    cancelAnimationFrame(HM.raf);
+    window.__hmApply(shifts[HM.page]);
+    paintHomeChrome();
+    fitLayerCards();
+  }
+
   function placeCards() {
     if (HM.cmp) {
       const gap = COMPACT.step - COMPACT.width;
       const full = COMPACT.step * (COMPACT_COLUMNS - 1) + COMPACT.width;
-      HOME_PAGES.forEach((page, pageIndex) => {
+      activeHomePages.forEach((page, pageIndex) => {
         const ids = page.columns.flat();
-        ids.forEach((id, order) => cardElement(id) && cardElement(id).toggleAttribute('data-gx-page-end', order === ids.length - 1 && pageIndex < HOME_PAGES.length - 1));
+        ids.forEach((id, order) => cardElement(id) && cardElement(id).toggleAttribute('data-gx-page-end', order === ids.length - 1 && pageIndex < activeHomePages.length - 1));
         if (pageIndex === 0) return;
         const width = Math.min(COMPACT.width * 1.5 + gap / 2, (full - gap * (ids.length - 1)) / ids.length);
         ids.forEach((id, order) => setBox(cardElement(id), { left: pageIndex * COMPACT.pitch + order * (width + gap), top: 0, width, height: '100%' }, true));
       });
-      return HOME_PAGES.map((page, pageIndex) => pageIndex * COMPACT.pitch);
+      return activeHomePages.map((page, pageIndex) => pageIndex * COMPACT.pitch);
     }
     const geometry = 'BDEFG'.includes(HM.mode) ? DRUM : FLAT;
-    HOME_PAGES.forEach((page, pageIndex) => {
+    activeHomePages.forEach((page, pageIndex) => {
       if (pageIndex === 0) return;
       page.columns.forEach((ids, columnIndex) => ids.forEach((id, rowIndex) => setBox(cardElement(id), boxOf(pageIndex, columnIndex, rowIndex, ids.length, geometry))));
     });
-    return HOME_PAGES.map((page, pageIndex) => pageIndex * geometry.pitch);
+    return activeHomePages.map((page, pageIndex) => pageIndex * geometry.pitch);
   }
 
   function showCardsInView() {
     document.querySelectorAll('#home .hgrid > .lc').forEach((element) => {
+      if (element.classList.contains('gx-cluster')) {
+        element.querySelectorAll(':scope > .hlay ~ .hlay').forEach((layer) => { layer.inert = true; });
+      }
       const left = element.offsetLeft - HM.shift;
       element.style.visibility = left < VIEW_WIDTH && left + element.offsetWidth > 0 ? '' : 'hidden';
     });
@@ -1191,8 +1261,10 @@
 
   function paintPager(count, page) {
     const pager = $('hPager');
-    if (pager.querySelectorAll('.gx-dot').length !== count) {
-      pager.innerHTML = HOME_PAGES.map((entry, index) => `<button class="gx-dot" data-hp="${index}" aria-label="Page ${index + 1} of ${count}: ${esc(pageLabel(index))}"></button>`).join('');
+    const labels = activeHomePages.map((_, index) => pageLabel(index)).join('|');
+    if (pager.querySelectorAll('.gx-dot').length !== count || pager.dataset.gxLabels !== labels) {
+      pager.dataset.gxLabels = labels;
+      pager.innerHTML = activeHomePages.map((entry, index) => `<button class="gx-dot" data-hp="${index}" aria-label="Page ${index + 1} of ${count}: ${esc(pageLabel(index))}"></button>`).join('');
     }
     pager.querySelectorAll('button').forEach((dot, index) => {
       dot.classList.toggle('on', index === page);
@@ -1235,12 +1307,14 @@
 
   function buildCards() {
     const grid = document.querySelector('#home .hgrid');
-    HOME_PAGES.forEach((page, pageIndex) => page.columns.forEach((ids, columnIndex) => ids.forEach((id, rowIndex) => {
+    activeHomePages = computeHomePages();
+    activeHomePages.forEach((page, pageIndex) => page.columns.forEach((ids, columnIndex) => ids.forEach((id, rowIndex) => {
       if (!CARD_TITLES[id] || cardElement(id)) return;
       grid.insertAdjacentHTML('beforeend', cardMarkup(id, pageIndex, columnIndex, rowIndex, ids.length));
       const element = cardElement(id);
       element.dataset.base = element.getAttribute('style');
     })));
+    syncShortcutClusters();
   }
 
   function buildScreenParts() {
@@ -1495,6 +1569,7 @@
       window.__hmApply(shifts[HM.page]);
     });
     hook('axHome', (original) => (app) => {
+      if (isShortcutCluster(app)) return true;
       const id = app === 'Files' ? 'photos' : app;
       if (!views.has(id)) return original(app);
       resetToFirstScreen(id);
@@ -1781,7 +1856,8 @@
     provide: (name, api) => provided.set(name, api),
     need: (name) => provided.get(name),
     hook,
-    pages: HOME_PAGES.map((page, index) => ({ name: page.name, cards: page.columns.flat(), label: pageLabel(index) })),
+    reflowHome,
+    pages: activeHomePages.map((page, index) => ({ name: page.name, cards: page.columns.flat(), label: pageLabel(index) })),
     start,
   };
   registerPlaceholders();

@@ -181,6 +181,7 @@ export const groceryFromMachine = Layer.effect(
       effect glance() {
         return deliveryGlance(try groceryMachine.get())
       },
+      // spec/concierge/groceryAndErrands.md, "Story: Susan sets up stores and the spending limit"
       effect setUpStore(kind: DeliveryKind, by: Sender<GroceryActor>) {
         return try observe({ type: "setUpStore", kind }, by)
       },

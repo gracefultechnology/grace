@@ -216,7 +216,7 @@ function markDone(occurrence, by) {
 
 function laterUntil(occurrence) {
   const until = now() + SNOOZE;
-  return until < occurrence.due + MISSED_AFTER ? until : null;
+  return (R.laters[occurrence.id] || 0) < 2 && until < occurrence.due + MISSED_AFTER ? until : null;
 }
 
 function findOccurrence(id) {
@@ -282,9 +282,9 @@ function dueSheet() {
     ? `<div style="display:flex;align-items:flex-start;gap:12px;padding:14px 20px;border-radius:22px;background:var(--gx-bubble);font:500 22px/30px Figtree,Arial,sans-serif;color:var(--gx-grace-ink)"><span style="display:flex;flex:none;margin-top:2px;color:var(--gx-primary)">${axi('sparkle', 24, 2)}</span><span>${esc(spokenLine(occurrence))}</span></div>`
     : `<div style="display:flex;align-items:flex-start;gap:12px;padding:14px 20px;border-radius:22px;background:var(--gx-bubble-system);font:500 22px/30px Figtree,Arial,sans-serif;color:var(--gx-foreground)"><span style="display:flex;flex:none;margin-top:2px;color:var(--gx-muted-foreground)">${axi('wifiOff', 24, 2.2)}</span><span>${esc(spokenLine(occurrence))}</span></div>`;
   const second = until
-    ? `<button class="a-btn" data-ax="gx-rem-later:${esc(occurrence.id)}" data-t="rem-later">${axi('clock', 22, 2.2)}Remind me in ${SNOOZE} minutes</button>`
+    ? `<button class="a-btn" data-story='spec/app/calendar.md, "Story: See a reminder and choose what to do"' data-quint="snooze" data-ax="gx-rem-later:${esc(occurrence.id)}" data-t="rem-later">${axi('clock', 22, 2.2)}Remind me in ${SNOOZE} minutes</button>`
     : `<button class="a-btn" data-ax="gx-rem-setaside:${esc(occurrence.id)}">Not now</button>`;
-  return `${voice}<div style="display:flex;align-items:center;gap:22px;margin-top:22px">${tile(120)}<div style="min-width:0"><h3 class="a-h" style="font-size:30px;line-height:38px">${esc(plan.title)}</h3><div class="a-s" style="margin-top:4px">${esc(now() - occurrence.at >= SNOOZE ? `Due at ${tLab(occurrence.at)}` : tLab(occurrence.at))}</div></div></div><div class="a-btns"><button class="a-btn prom" data-ax="gx-rem-done:${esc(occurrence.id)}" data-t="rem-done">${axi('check', 22, 2.4)}I did it</button>${second}</div>`;
+  return `${voice}<div style="display:flex;align-items:center;gap:22px;margin-top:22px">${tile(120)}<div style="min-width:0"><h3 class="a-h" style="font-size:30px;line-height:38px">${esc(plan.title)}</h3><div class="a-s" style="margin-top:4px">${esc(now() - occurrence.at >= SNOOZE ? `Due at ${tLab(occurrence.at)}` : tLab(occurrence.at))}</div></div></div><div class="a-btns"><button class="a-btn prom" data-story='spec/app/calendar.md, "Story: Be reminded at the time and say I did it"' data-quint="markDone" data-ax="gx-rem-done:${esc(occurrence.id)}" data-t="rem-done">${axi('check', 22, 2.4)}I did it</button>${second}<button class="a-btn" data-story='spec/app/calendar.md, "Story: Be reminded at the time and say I did it"' data-quint="skipReminder" data-ax="gx-rem-skipone:${esc(occurrence.id)}">Not today</button></div>`;
 }
 
 const CARD_ROWS = 3;
@@ -495,16 +495,10 @@ function todayLine() {
   return `Reminders today (kept apart from appointments): ${list.map((occurrence) => `${occurrence.plan.title} ${tLab(occurrence.at)} (${tabletWord(occurrence)})`).join('; ')}.`;
 }
 
-const missedInPast = (occurrence) => occurrence.plan.id === 'walk' && occurrence.day.getDay() === 2;
-
 function summaryFor(day) {
   const list = occurrencesOn(day).map((occurrence) => ({ ...occurrence, state: sameD(day, D0) ? stateOf(occurrence) : 'Pending' }));
   if (!list.length) return null;
-  if (day < D0) {
-    const missed = list.filter(missedInPast);
-    const titles = [...new Set(missed.map((occurrence) => occurrence.plan.title))];
-    return { sub: `${list.length - missed.length} of ${list.length} done${titles.length ? ` · ${listWords(titles)} not marked done` : ''}`, alert: missed.length > 0 };
-  }
+  if (day < D0) return { sub: `${list.length === 1 ? '1 reminder' : `${list.length} reminders`} · No recorded answers` };
   if (!sameD(day, D0)) return { sub: `${list.length === 1 ? '1 reminder' : `${list.length} reminders`} · First at ${tLab(list[0].at)}` };
   const open = list.filter(isOpen);
   const pending = list.find((occurrence) => occurrence.state === 'Pending');
@@ -512,8 +506,7 @@ function summaryFor(day) {
   const answered = list.filter((occurrence) => occurrence.state === 'Done' || occurrence.state === 'Skipped').length;
   if (answered === list.length) return { sub: 'All done' };
   const next = list.find((occurrence) => occurrence.state !== 'Done' && occurrence.state !== 'Skipped');
-  const doneCount = list.filter((occurrence) => occurrence.state === 'Done').length;
-  return { sub: `${doneCount} of ${list.length} done · Next: ${next.plan.title} ${next.state === 'Pending' ? `at ${tLab(next.at)}` : tabletWord(next).toLowerCase()}` };
+  return { sub: `${answered} of ${list.length} done · Next: ${next.plan.title} ${next.state === 'Pending' ? `at ${tLab(next.at)}` : tabletWord(next).toLowerCase()}` };
 }
 
 function savePlan(form, addedBy) {
@@ -782,6 +775,13 @@ act('show', (id) => {
 act('setaside', (id) => {
   R.setAside[id] = true;
 });
+act('skipone', (id) => {
+  const occurrence = sheetOccurrence();
+  if (!occurrence || occurrence.id !== id) return;
+  remember('skip');
+  R.outcomes[id] = { state: 'Skipped', at: now(), by: 'Margaret' };
+  tellWithUndo(`${occurrence.plan.title} skipped today`, '');
+});
 act('skip', (planId) => {
   const plan = planOf(planId);
   const open = today().filter((occurrence) => occurrence.plan === plan && (occurrence.state === 'Pending' || isOpen(occurrence)));
@@ -974,7 +974,7 @@ LAYER.hook('axState', (original) => function reminderContext() {
   return `${original.apply(this, arguments)} ${todayLine()}`;
 });
 
-LAYER.rule('*', 'Generic reminders live in the Reminders app ("reminders"), apart from appointments; never put one in the calendar. Every reminder has a plain free-text title, time(s), repeat ("Every day", "Some days", or "Once"), and an optional "Tell Susan if it’s not done" switch (default off). There is no special medicine category. To set one, draft it: "reminder": {"draft": {"title": "Water the plants", "times": ["08:00"], "repeat": "Every day" | "Some days" | "Once", "days": ["Monday"] (Some days only), "date": "YYYY-MM-DD" (Once only)}}. Repeat is "Once" (today, or tomorrow if the time has passed) unless she says every, daily, each or names repeating days. Keep her capital letters for names ("Call David"). It shows as "Not added yet"; read it back with chips "Yes, add it", "Change it", "Not now". Only after she says yes send "reminder": {"add": true}; after no, {"cancel": true}. Never say a reminder is set before it is added.');
+LAYER.rule('*', 'Generic reminders live in Reminders ("reminders"). Calendar shows a summary for the chosen day. Do not duplicate them as appointments. Every reminder has a plain free-text title, time(s), repeat ("Every day", "Some days", or "Once"), and an optional "Tell Susan if it’s not done" switch (default off). There is no special medicine category. To set one, draft it: "reminder": {"draft": {"title": "Water the plants", "times": ["08:00"], "repeat": "Every day" | "Some days" | "Once", "days": ["Monday"] (Some days only), "date": "YYYY-MM-DD" (Once only)}}. Repeat is "Once" (today, or tomorrow if the time has passed) unless she says every, daily, each or names repeating days. Keep her capital letters for names ("Call David"). It shows as "Not added yet"; read it back with chips "Yes, add it", "Change it", "Not now". Only after she says yes send "reminder": {"add": true}; after no, {"cancel": true}. Never say a reminder is set before it is added.');
 LAYER.rule('*', 'You never mark a reminder done; only Margaret’s own tap on “I did it” does. When she says she did one ("I did it"), send "reminder": {"point": true} and say "Tap I did it, and I’ll note it." If it is already marked done, say so with its time. "later" or "remind me again" while one is due: {"later": true}. A reminder already marked done today is never raised again that day. Reminders keep working without the internet.');
 LAYER.rule('reminders', 'Rows: tapping a row opens that reminder. In one reminder, “I did it” (rem-done) answers today’s, “Not today” (rem-skip) skips today, Edit and Delete change it. Point at what she should tap; never delete for her.');
 LAYER.rule('reminders', 'With the New or Edit reminder form open you may fill it: "reminder": {"form": {"title", "times", "repeat", "days"}} (same values as a draft); then point at Save (kind "instruction", "Tap Save"). Margaret taps Save herself.');

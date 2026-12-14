@@ -152,16 +152,61 @@ lemma UpcomingMember(registry: app__accounts_Accounts, calendars: seq<CalendarSo
   ContextMember(registry, calendars, fromTime, untilTime, r);
 }
 
+lemma lawTabletPlansSurviveGoogleChanges_ensures(managedCalendar: ManagedCalendar, tabletStarts: seq<int>, dayEnd: int)
+  ensures (lawTabletPlansSurviveGoogleChanges(managedCalendar, tabletStarts, dayEnd) == true)
+{
+  var display := combinedHomeCalendarStatus(managedCalendar, tabletStarts, dayEnd);
+  var today := exists at :: at in tabletStarts && at < dayEnd;
+  if |tabletStarts| == 0 {
+    assert tabletStarts == [];
+    assert !today;
+    assert display == managedHomeCalendarStatus(managedCalendar, dayEnd);
+    if managedCalendar.CalendarRead? {
+      assert tabletStarts + managedCalendar.starts == managedCalendar.starts;
+    }
+  } else if managedCalendar.CalendarRead? {
+    var combined := tabletStarts + managedCalendar.starts;
+    assert |combined| > 0;
+    assert display == CalendarSays(plannedStatus(combined, dayEnd));
+    if today {
+      var t :| t in tabletStarts && t < dayEnd;
+      assert t in combined;
+      assert exists at :: at in combined && at < dayEnd;
+      assert plannedStatus(combined, dayEnd) == CalendarToday;
+    }
+  } else if managedCalendar.CalendarNotAllowed? {
+    assert display == CalendarSays(plannedStatus(tabletStarts, dayEnd));
+  } else {
+    assert display == (if today then CalendarSays(CalendarToday) else CalendarSaysNothing);
+  }
+  assert display.CalendarSaysNothing? == (managedCalendar.CalendarNotRead? && !today);
+}
+
+lemma lawGeneralRemindersHaveNoAppointmentNotice_ensures(registry: app__accounts_Accounts, calendars: seq<CalendarSource>)
+  ensures (lawGeneralRemindersHaveNoAppointmentNotice(registry, calendars) == true)
+{
+  forall r | r in shownReminders(registry, calendars)
+    ensures !r.identity.kind.Reminder?
+  {
+    ReminderMember(registry, calendars, r);
+  }
+}
+
 lemma ReminderMember(registry: app__accounts_Accounts, calendars: seq<CalendarSource>, r: CalRow)
   requires r in shownReminders(registry, calendars)
-  ensures showsCalendar(registry, r.key)
+  ensures showsCalendar(registry, r.key) && !r.identity.kind.Reminder?
 {
   ProofLib.FoldLeftConcatMember((rows: seq<CalRow>, s: CalendarSource) => (rows + sourceReminders(registry, s)), (s: CalendarSource) => sourceReminders(registry, s), [], calendars, r);
   var i :| 0 <= i < |calendars| && r in sourceReminders(registry, calendars[i]);
   var s := calendars[i];
   assert showsCalendar(registry, s.key);
+  var due := app__calendarView_shownReminders(s.view);
+  var shown := ProofLib.Filter((c: app__calendar_Calendar) => c.hasSaved && !c.phase.Deleted? && !c.identity.kind.Reminder?, due);
   var rows := sourceReminders(registry, s);
+  assert |rows| == |shown| && forall j :: 0 <= j < |shown| ==> rows[j] == savedRow(s.key, shown[j]);
   var k :| 0 <= k < |rows| && rows[k] == r;
+  assert shown[k] in shown;
+  ProofLib.FilterMember((c: app__calendar_Calendar) => c.hasSaved && !c.phase.Deleted? && !c.identity.kind.Reminder?, due, shown[k]);
   assert rows[k].key == s.key;
 }
 

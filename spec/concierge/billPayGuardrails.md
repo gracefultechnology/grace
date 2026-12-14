@@ -191,6 +191,8 @@ pure def alwaysAnomalyOrNewPayeeRequiresCaregiverCoSign(b: BillPayPolicy): bool 
 
 Grace points at Submit payment only on a bill that needs no OK from the caregiver, or that the caregiver approved. While a bill waits for her OK, Grace's line reads "Waiting for Susan" instead.
 
+For a website review, the senior can send the HTTPS origin and total to the household bill-pay service. It evaluates the current policy and treats a previously unverified website as a new payee. The service stores a separate website review with a fresh opaque identifier, the requesting member and a 15-minute expiry. The primary caregiver or an editor can approve or decline the exact pending request once. A new review replaces the previous one. A policy change invalidates it. The payment provider never receives a website review, and no account number, card data or funding credential accompanies the request.
+
 ```quint
 pure def gracePointsAtSubmit(b: BillPayPolicy): bool =
   b.phase == BillEvaluated or b.phase == BillReadyToDispatch

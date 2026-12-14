@@ -43,6 +43,7 @@ import {
 } from "./enclaveSchemas.ts"
 import {
   appendPersistedAudit,
+  dbQuery,
   loadDeviceHardeningState,
   loadHouseholdB2bEnrolled,
   loadRemindersState,
@@ -60,6 +61,7 @@ export effect function handleRemindersGet(db: EnclaveDbClient, account: string) 
     return enclaveJson(200, {
       householdId: caller.householdId,
       revision: loaded.revision,
+      serverNowMs: try Clock.currentTimeMillis,
       reminders: loaded.reminders,
     })
   })
@@ -76,27 +78,77 @@ export effect function handleRemindersPost(request: Request, db: EnclaveDbClient
     if (!mayManageReminder) {
       return try forbiddenActorDeny(tx, caller.householdId, "Phi", `reminders.${body.action}.role_denied`, body.action, "CareHelper")
     }
+    try dbQuery(tx, "SELECT household_id FROM grace_households WHERE household_id = $1 FOR UPDATE", [caller.householdId])
     const current = try loadRemindersState(tx, caller.householdId)
+    const previous = body.action === "replaceAll" ? undefined : current.reminders.find((item) =>
+      item.id === (body.action === "upsert" ? body.reminder.id : body.id),
+    )
+    const day = body.action === "upsert" ? body.reminder.outcomeDate : "outcomeDate" in body ? body.outcomeDate : undefined
+    const sameDay = day === undefined || day === previous?.outcomeDate
+    const snoozes = sameDay ? previous?.snoozes ?? 0 : 0
+    if (
+      (body.expectedRevision !== undefined && current.revision !== body.expectedRevision) ||
+      (day !== undefined && previous?.outcomeDate !== undefined && day < previous.outcomeDate) ||
+      (sameDay && (body.action === "skip" || body.action === "snooze") &&
+        (previous?.done === true || previous?.outcome === "Done" || previous?.outcome === "Skipped")) ||
+      (body.action === "snooze" && snoozes >= 2)
+    ) {
+      return try auditedDeny(tx, caller.householdId, "Phi", `reminders.${body.action}.conflict`, "AuditEnclaveService", 409, {
+        error: "reminders_conflict",
+        expectedRevision: body.expectedRevision,
+        currentRevision: current.revision,
+      })
+    }
     let nextReminders: readonly ReminderItem[]
     if (body.action === "replaceAll") {
       nextReminders = body.reminders
     } else if (body.action === "upsert") {
-      const filtered = current.reminders.filter((item) => item.id !== body.reminder.id)
-      nextReminders = [...filtered, body.reminder]
-    } else if (body.action === "complete") {
-      nextReminders = current.reminders.map((item) =>
-        item.id === body.id ? { ...item, done: true, outcome: "Done" as const } : item,
-      )
-    } else if (body.action === "skip") {
-      nextReminders = current.reminders.map((item) =>
-        item.id === body.id ? { ...item, done: false, outcome: "Skipped" as const } : item,
-      )
-    } else if (body.action === "snooze") {
-      nextReminders = current.reminders.map((item) =>
-        item.id === body.id ? { ...item, snoozedUntilIso: body.snoozedUntilIso, snoozes: (item.snoozes ?? 0) + 1 } : item,
-      )
-    } else {
+      const history = { ...body.reminder.history, ...previous?.history }
+      const result = body.reminder.outcome
+      if (day && (result === "Missed" || result === "Done" || result === "Skipped")) history[day] = result
+      const reminder = {
+        ...(previous?.photoRef ? { photoRef: previous.photoRef } : {}),
+        ...(previous?.kind ? { kind: previous.kind } : {}),
+        ...body.reminder,
+        markedByCaregiver: sameDay && previous?.markedByCaregiver === true,
+        history,
+      }
+      const preserve = previous !== undefined && previous.outcomeDate !== undefined && day === undefined &&
+        previous.startDate === reminder.startDate && previous.timeIso === reminder.timeIso &&
+        previous.recurrence === reminder.recurrence && previous.days?.join() === reminder.days?.join()
+      const updated = preserve ? {
+        ...reminder,
+        outcomeDate: previous.outcomeDate,
+        done: previous.done === true,
+        snoozes: previous.snoozes ?? 0,
+        ...(previous.outcome ? { outcome: previous.outcome } : {}),
+        ...(previous.snoozedUntilIso ? { snoozedUntilIso: previous.snoozedUntilIso } : {}),
+      } : reminder
+      nextReminders = previous === undefined ? [...current.reminders, updated] :
+        current.reminders.map((item) => item.id === reminder.id ? updated : item)
+    } else if (body.action === "remove") {
       nextReminders = current.reminders.filter((item) => item.id !== body.id)
+    } else {
+      if (previous === undefined) {
+        return try auditedDeny(tx, caller.householdId, "Phi", `reminders.${body.action}.missing`, "AuditEnclaveService", 404, {
+          error: "reminder_not_found",
+        })
+      }
+      const { outcome: _outcome, snoozedUntilIso: _deadline, ...plan } = previous
+      const history = { ...previous.history }
+      if (day && body.action !== "snooze") history[day] = body.action === "complete" ? "Done" : "Skipped"
+      const updated: ReminderItem = {
+        ...plan,
+        history,
+        markedByCaregiver: body.action === "complete" && caller.actorRole !== "SeniorOwner",
+        ...(day ? { outcomeDate: day } : {}),
+        done: body.action === "complete",
+        snoozes: body.action === "snooze" ? snoozes + 1 : snoozes,
+        ...(body.action === "snooze"
+          ? { snoozedUntilIso: body.snoozedUntilIso }
+          : { outcome: body.action === "complete" ? "Done" as const : "Skipped" as const }),
+      }
+      nextReminders = current.reminders.map((item) => item.id === body.id ? updated : item)
     }
     const saved = try persistRemindersState(tx, caller.householdId, nextReminders, body.expectedRevision)
     if (saved.conflict) {

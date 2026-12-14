@@ -70,6 +70,8 @@ export * from "./components/HomeMusicCard.tsx";
 export * from "./components/HomePager.tsx";
 export * from "./components/HomeScreen.tsx";
 export * from "./components/HomeServiceCard.tsx";
+export * from "./components/HomeShortcutCluster.tsx";
+export * from "./components/HomeShortcutTile.tsx";
 export * from "./components/HomeWaiting.tsx";
 export * from "./components/Input.tsx";
 export * from "./components/InternetCard.tsx";
