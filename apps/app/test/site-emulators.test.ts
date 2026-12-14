@@ -51,6 +51,7 @@ it("opens each Home shortcut at its own website without signing in or changing t
     for (const twin of sites) {
       const destination = await openFromHome(twin.siteId);
       expect(destination.origin).toBe(new URL(twin.site.CANONICAL_URL).origin);
+      expect(destination.href).toBe(twin.site.CANONICAL_URL);
       expect(twin.site.HOSTNAMES).toContain(destination.hostname);
       const local = new URL(twin.origin);
       expect(local.hostname).toBe("127.0.0.1");
