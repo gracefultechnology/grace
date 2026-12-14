@@ -1,12 +1,12 @@
 # Zone-1 HIPAA Enclave HTTP surface
 
-The Zone-1 HIPAA PHI Enclave server (`apps/cloud`) exposes 60 HTTP routes:
+The Zone-1 HIPAA PHI Enclave server (`apps/cloud`) exposes 62 HTTP routes:
 one unauthenticated liveness probe (`GET /health`), one invite-code-scoped
 pairing lookup (`GET /api/product/enclave/companion/pairing/invite`), one
 shared-secret carrier inbound webhook
 (`POST /api/product/enclave/concierge/voice/carrier`), one signed provider
 adapter event intake (`POST /api/product/enclave/concierge/provider-events`),
-and 56 session-authenticated household PHI, compliance, care-circle, calling,
+and 58 session-authenticated household PHI, compliance, care-circle, calling,
 document, vault, reminders, wellness, device-hardening,
 concierge, provider operation, and companion sync routes. Every route is
 declared once as an `EnclaveEndpoint` instance checked at generation time for
@@ -241,6 +241,12 @@ pure def canSyncCompanionMedia(e: EnclaveGateway, by: EnclaveHttpActor): bool =
   by == SignedInSession
 
 pure def syncCompanionMedia(e: EnclaveGateway, by: EnclaveHttpActor): EnclaveGateway =
+  { ...e, companionSyncs: e.companionSyncs + 1 }
+
+pure def canSyncCompanionStations(e: EnclaveGateway, by: EnclaveHttpActor): bool =
+  by == SignedInSession
+
+pure def syncCompanionStations(e: EnclaveGateway, by: EnclaveHttpActor): EnclaveGateway =
   { ...e, companionSyncs: e.companionSyncs + 1 }
 
 pure def canSyncCompanionPushToken(e: EnclaveGateway, by: EnclaveHttpActor): bool =
@@ -564,6 +570,14 @@ pure val companionMediaGetRoute: EnclaveEndpoint = {
 }
 pure val companionMediaPostRoute: EnclaveEndpoint = {
   method: Post, path: "/api/product/enclave/companion/media", does: "syncCompanionMedia", as: senderName(SignedInSession), machine: reflected,
+  zone: Zone1, baaRequired: true, auditCategory: "Auth", allowAnonymous: false,
+}
+pure val companionStationsGetRoute: EnclaveEndpoint = {
+  method: Get, path: "/api/product/enclave/companion/stations", does: "", as: "", machine: reflected,
+  zone: Zone1, baaRequired: true, auditCategory: "Auth", allowAnonymous: false,
+}
+pure val companionStationsPostRoute: EnclaveEndpoint = {
+  method: Post, path: "/api/product/enclave/companion/stations", does: "syncCompanionStations", as: senderName(SignedInSession), machine: reflected,
   zone: Zone1, baaRequired: true, auditCategory: "Auth", allowAnonymous: false,
 }
 pure val companionPairingInviteRoute: EnclaveEndpoint = {

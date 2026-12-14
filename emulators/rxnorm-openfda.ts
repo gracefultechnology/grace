@@ -42,8 +42,8 @@ function createSeedDrugs(): Record<string, DrugCatalogEntry> {
       warnings: "Assess renal function before initiation and periodically thereafter; temporarily discontinue prior to iodinated contrast procedures.",
       boxedWarning: "WARNING: LACTIC ACIDOSIS. Postmarketing cases of metformin-associated lactic acidosis have resulted in death, hypothermia, hypotension, and resistant bradyarrhythmias.",
     },
-    "617314": {
-      rxcui: "617314",
+    "617310": {
+      rxcui: "617310",
       genericName: "atorvastatin 20 MG Oral Tablet",
       indications: "Indicated to reduce the risk of cardiovascular events and manage hyperlipidemia.",
       storage: "Store at 20°C to 25°C (68°F to 77°F).",
@@ -110,6 +110,24 @@ export async function createRxNormOpenFdaEmulator(
             suppress: "N",
             umlscui: "",
           },
+        });
+        return;
+      }
+
+      if (req.method === "GET" && req.pathname === "/REST/drugs.json") {
+        state.rxNormLookups += 1;
+        const name = (req.query.name ?? "").trim().toLowerCase();
+        const found = name === "" ? [] : Object.values(state.drugs).filter((drug) => drug.genericName.toLowerCase().startsWith(name));
+        sendJson(res, 200, {
+          drugGroup: found.length === 0
+            ? { name: null }
+            : {
+                name: null,
+                conceptGroup: [
+                  { tty: "SBD" },
+                  { tty: "SCD", conceptProperties: found.map((drug) => ({ rxcui: drug.rxcui, name: drug.genericName, tty: "SCD" })) },
+                ],
+              },
         });
         return;
       }

@@ -8,7 +8,10 @@ import {
   type RunningEmulator,
 } from "vibestack/emulate";
 
-const stations = ["news", "classical", "oldies", "bigband", "jazz", "country"];
+const stations = [
+  "news", "classical", "oldies", "bigband", "jazz", "country",
+  "npr-news", "classical-mpr", "wqxr", "wbgo", "wwoz", "bluegrass-country",
+];
 
 export interface RadioEmulatorState {
   played: string[];

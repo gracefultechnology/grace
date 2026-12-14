@@ -42,12 +42,14 @@ import {
 import {
   type CompanionSyncArea,
   type EnclaveDbClient,
+  type EnclaveDbQueryable,
   type EnclaveEnv,
   type LiveKitWebhookEvent,
   MAX_ENCLAVE_BODY_BYTES,
   decodeCallingBody,
   decodeCompanionPairingBody,
   decodeCompanionPushTokenBody,
+  decodeCompanionStationsData,
   decodeCompanionSyncBody,
 } from "./enclaveSchemas.ts"
 import {
@@ -114,7 +116,40 @@ function canWriteCompanionArea(role: ActorRole, area: CompanionSyncArea, action:
   if (area === "pairing") return action !== undefined && SELF_PAIRING_ACTIONS.has(action)
   if (role === "CaregiverEditor") return !OWNER_AND_PRIMARY_ONLY_AREAS.has(area)
   if (area === "media") return role === "FamilyMember" && action === "sendPhotoOrClip"
+  if (area === "stations") return role === "FamilyMember" || role === "CareHelper"
   return false
+}
+
+effect function stationsDataToSave(
+  tx: EnclaveDbQueryable,
+  householdId: string,
+  role: ActorRole,
+  data: Readonly<Record<string, unknown>>,
+) {
+  const decoded = decodeCompanionStationsData(data)
+  if (Option.isNone(decoded)) {
+    throw new InvalidRequestBody({ detail: "schema_validation_failed" })
+  }
+  const ids = new Set(decoded.value.stations.map((station) => station.id))
+  if (role === "SeniorOwner") {
+    return { stations: decoded.value.stations, onTablet: (decoded.value.onTablet ?? []).filter((id) => ids.has(id)) }
+  }
+  const stored = try loadCompanionSync(tx, householdId, "stations")
+  const storedStations = decodeCompanionStationsData(stored.data)
+  const kept = new Map((Option.isSome(storedStations) ? storedStations.value.stations : []).map((station) => [station.id, station]))
+  const honest = decoded.value.stations.every((station) => {
+    const was = kept.get(station.id)
+    if (was === undefined) return station.addedBy.trim() !== ""
+    return was.name === station.name && was.genre === station.genre && was.streamUrl === station.streamUrl && was.addedBy === station.addedBy
+  })
+  if (!honest) {
+    throw new InvalidRequestBody({ detail: "station_attribution_mismatch" })
+  }
+  const storedOnTablet = Array.isArray(stored.data.onTablet) ? stored.data.onTablet : []
+  return {
+    stations: decoded.value.stations,
+    onTablet: storedOnTablet.filter((id): id is string => typeof id === "string" && ids.has(id)),
+  }
 }
 
 function videoCallingDisabled(env: EnclaveEnv): Response | undefined {
@@ -712,6 +747,7 @@ effect function persistCompanionSyncPayload(
         storedData = { ...storedData, seen }
       }
     }
+    if (area === "stations") storedData = try stationsDataToSave(tx, caller.householdId, caller.actorRole, body.data)
     const saved = try persistCompanionSync(tx, caller.householdId, area, storedData, body.expectedRevision)
     if (saved.conflict) {
       return try auditedDeny(tx, caller.householdId, "Auth", `companion.${area}.revision_conflict`, "AuditEnclaveService", 409, {

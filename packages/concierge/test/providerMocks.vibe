@@ -152,6 +152,13 @@ const makeDrugLookupProviderMock = (options?: ConciergeProvidersMockOptions) =>
             source: "RxNormOpenFda" as const,
           }
         },
+        effect searchByName(term: string) {
+          try ensureMockAllowed(options?.failOperation, "DrugLookupProvider", "searchByName")
+          const clean = (try requireNonBlankField("DrugLookupProvider", "searchByName", "term", term)).toLowerCase()
+          return Object.values(DEFAULT_DRUG_LABELS)
+            .filter((label) => label.genericName.toLowerCase().includes(clean))
+            .map((label) => ({ rxcui: label.rxcui, name: label.genericName }))
+        },
       }
     },
   )

@@ -10,7 +10,7 @@ import {
   type RxNormOpenFdaOptions,
   isValidRxCui,
 } from "../providerHttp.ts"
-import { queryRxNormOpenFdaLabel } from "./drugs.egress.vibe"
+import { queryRxNormDrugsByName, queryRxNormOpenFdaLabel } from "./drugs.egress.vibe"
 
 const sealOpenFdaKey = (raw: string): SecretOpenFdaApiKey => Schema.decodeUnknownSync(Schemas.SecretOpenFdaApiKey)(raw)
 
@@ -22,9 +22,15 @@ export type DrugLabelInfo = {
   readonly source: "RxNormOpenFda"
 }
 
+export type DrugMatch = {
+  readonly rxcui: string
+  readonly name: string
+}
+
 export service DrugLookupProvider {
   static readonly key = "@repo/concierge/DrugLookupProvider"
   lookupByRxcui(rxcui: string): DrugLabelInfo!ProviderBoundaryError
+  searchByName(term: string): readonly DrugMatch[]!ProviderBoundaryError
 }
 
 export const makeRxNormOpenFdaDrugLookupProvider = (options?: RxNormOpenFdaOptions) => {
@@ -49,6 +55,12 @@ export const makeRxNormOpenFdaDrugLookupProvider = (options?: RxNormOpenFdaOptio
       }
       return try runProviderHttp("RxNormOpenFdaDrugLookupProvider", "lookupByRxcui", () =>
         queryRxNormOpenFdaLabel(clean, sealedKey, baseOptions),
+      )
+    },
+    effect searchByName(term: string) {
+      const clean = try requireNonBlankField("RxNormOpenFdaDrugLookupProvider", "searchByName", "term", term)
+      return try runProviderHttp("RxNormOpenFdaDrugLookupProvider", "searchByName", () =>
+        queryRxNormDrugsByName(clean, baseOptions),
       )
     },
   })

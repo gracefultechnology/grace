@@ -1,4 +1,4 @@
-// spec/cloud/enclave.md, "Story: Route Zone-1 HIPAA enclave endpoints with BAA and sender admission"; spec/platform/phiEnclave.md, "Story: Cryptographically shred a household's H-DEK on deletion while keeping 6-year WORM audits"; spec/platform/zoneTwoBoundary.md, "Story: Scrub all outbound Zone-2 requests with a fail-closed per-vendor allowlist"; spec/shared/calling.md, "Story: Call someone from the tablet"; spec/platform/wellnessAndEnrichment.md, "Story: Offer senior-paced proactive daily check-ins respecting quiet hours, snooze and opt-out"; spec/platform/deviceHardening.md, "Story: Verify platform attestation before issuing mTLS leases and block cleartext traffic"; spec/platform/nonSamdGuardrails.md, "Story: Export B2B clinician questionnaires strictly unscored and raw-capture-only"
+// spec/cloud/enclave.md, "Story: Route Zone-1 HIPAA enclave endpoints with BAA and sender admission"; spec/concierge/medicationsAndRefills.md, "Story: Keep the list of medicines and look up labels without identity"; spec/concierge/medicationsAndRefills.md, "The household takes a medicine off the list"; spec/concierge/medicationsAndRefills.md, "Story: Refill a medicine with my own tap"; spec/app/calendar.md, "Story: Be reminded at the time and say I did it"; spec/platform/phiEnclave.md, "Story: Cryptographically shred a household's H-DEK on deletion while keeping 6-year WORM audits"; spec/platform/zoneTwoBoundary.md, "Story: Scrub all outbound Zone-2 requests with a fail-closed per-vendor allowlist"; spec/shared/calling.md, "Story: Call someone from the tablet"; spec/platform/wellnessAndEnrichment.md, "Story: Offer senior-paced proactive daily check-ins respecting quiet hours, snooze and opt-out"; spec/platform/deviceHardening.md, "Story: Verify platform attestation before issuing mTLS leases and block cleartext traffic"; spec/platform/nonSamdGuardrails.md, "Story: Export B2B clinician questionnaires strictly unscored and raw-capture-only"
 import { afterAll, assert, beforeAll, describe, it } from "@effect/vitest"
 import { TestClock } from "effect/testing"
 import { checkDueReminder } from "../../src/reminderClock.vibe"
@@ -76,6 +76,13 @@ module node {
           }
           if (url.includes("/fail-upstream")) {
             reply({ error: "upstream_down" }, 500)
+            return
+          }
+          if (url.includes("/REST/drugs.json")) {
+            reply({ drugGroup: { name: null, conceptGroup: [{ tty: "SCD", conceptProperties: [
+              { rxcui: "314076", name: "lisinopril 10 MG Oral Tablet", tty: "SCD" },
+              { rxcui: "314077", name: "lisinopril 20 MG Oral Tablet", tty: "SCD" },
+            ] }] } })
             return
           }
           if (url.includes("/REST/rxcui/")) {
@@ -345,7 +352,7 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
         ["/api/product/enclave/concierge/grocery", { action: "observeDelivered", id: "g1", missingItems: 0 }, "acc_p7_helper"],
         ["/api/product/enclave/concierge/home-services", { action: "observeHomeProblem", kind: "GasSmell", open: true }, "acc_p7_senior"],
         ["/api/product/enclave/concierge/home-services", { action: "checkTrustedPros", jobId: "j1" }, "acc_p7_senior"],
-        ["/api/product/enclave/concierge/home-services", { action: "recordVendorQuote", jobId: "j1", proId: "p1", priceKind: "FixedPrice", priceCents: 12000, priceHiCents: 12000, slot: 1 }, "acc_p7_senior"],
+        ["/api/product/enclave/concierge/home-services", { action: "recordVendorQuote", jobId: "j1", proId: "p1", priceKind: "FixedPrice", priceCents: 12000, priceHiCents: 12000, slot: 1, evidenceRef: "transcript-1" }, "acc_p7_senior"],
         ["/api/product/enclave/concierge/tasks", { action: "observeProviderOutcome", taskId: "t1", confirmed: true, confirmationRef: "ok" }, "acc_p7_concierge"],
         ["/api/product/enclave/calling", { action: "syncCircle" }, "acc_p7_senior"],
         ["/api/product/enclave/calling", { action: "sfuJoined", who: "primary" }, "acc_p7_family"],
@@ -762,12 +769,38 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
         const ivrRefill = try invokeRoute({
           method: "POST",
           path: "/api/product/enclave/concierge/medications",
-          body: { action: "requestPharmacyRefill", medId: "m-p7", fulfilment: "Pickup", ivrCall: { poolDid: "+15550001111", pharmacyRef: "+15550002222" } },
+          body: { action: "requestPharmacyRefill", medId: "m-p7", fulfilment: "Pickup", ivrCall: { poolDid: "+15135550111", pharmacyRef: "+15135550122" } },
           account: "acc_p7_senior",
           env: voiceEnv,
           dbOverride: trackedDb,
         })
         try expectDeep([ivrRefill.status, ivrRefill.body.error], [200, undefined], "ivrRefill")
+        const searched = try invokeRoute({
+          method: "POST",
+          path: "/api/product/enclave/concierge/medications",
+          body: { action: "searchDrugs", term: "lisinopril 20" },
+          account: "acc_p7_senior",
+          env: voiceEnv,
+          dbOverride: trackedDb,
+        })
+        try expectDeep([searched.status, searched.body.matches], [200, [{ rxcui: "314077", name: "lisinopril 20 MG Oral Tablet" }]], "med.searchDrugs")
+        const counted = try invokeRoute({ method: "POST", path: "/api/product/enclave/concierge/medications", body: { action: "correctSupply", medId: "m-p7", daysSupply: 12 }, account: "acc_p7_senior" })
+        const noChannel = try invokeRoute({ method: "POST", path: "/api/product/enclave/concierge/medications", body: { action: "requestPharmacyRefill", medId: "m-p7", fulfilment: "Pickup" }, account: "acc_p7_senior" })
+        try expectDeep([noChannel.status, noChannel.body.error], [409, "concierge_medications_no_refill_channel"], "med.refill with no way to reach the pharmacy")
+        const delivers = try invokeRoute({ method: "POST", path: "/api/product/enclave/concierge/medications", body: { action: "setPharmacyDelivers", delivers: true }, account: "acc_p7_senior" })
+        const removedMed = try invokeRoute({ method: "POST", path: "/api/product/enclave/concierge/medications", body: { action: "removeMedicine", medId: "m-p7" }, account: "acc_p7_senior" })
+        try expectDeep(
+          [
+            counted.status,
+            ((counted.body.state as { meds: ReadonlyArray<{ daysSupplyRemaining: number }> }).meds[0])?.daysSupplyRemaining,
+            delivers.status,
+            (delivers.body.state as { pharmacyDelivers: boolean }).pharmacyDelivers,
+            removedMed.status,
+            (removedMed.body.state as { meds: ReadonlyArray<unknown> }).meds.length,
+          ],
+          [200, 12, 200, true, 200, 0],
+          "med.household edits",
+        )
 
         try expectDeep((try invokeRoute({ method: "POST", path: "/api/product/enclave/concierge/home-services", body: { action: "setUpServices", homeAddress: "123 Oak St" } })).status, 200, "setUpServices")
         try expectDeep((try invokeRoute({ method: "POST", path: "/api/product/enclave/concierge/home-services", body: { action: "askForHelp", jobId: "j-p7", category: "Plumber", summary: "Leaky sink" }, account: "acc_p7_senior" })).status, 200, "askForHelp")
@@ -777,7 +810,7 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
         const quoteCall = try invokeRoute({
           method: "POST",
           path: "/api/product/enclave/concierge/home-services",
-          body: { action: "placeVendorQuoteCall", jobId: "j-p7", proId: "p-1", source: "PlacesSearch", poolDid: "+15550001111", destinationRef: "+15550003333" },
+          body: { action: "placeVendorQuoteCall", jobId: "j-p7", proId: "p-1", businessName: "Riverside Plumbing", source: "PlacesSearch", poolDid: "+15135550100", destinationRef: "+12065550133" },
           account: "acc_p7_concierge",
           env: voiceEnv,
           dbOverride: trackedDb,
@@ -980,8 +1013,8 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
         path: "/api/product/enclave/concierge/voice",
         body: {
           action: "dial",
-          poolDid: "+15550001111",
-          destinationRef: "+15550004444",
+          poolDid: "+15135550111",
+          destinationRef: "+15135550144",
           brandedReason: "Clinic Appointment Confirmation",
           deliverDisclosure: true,
           consentChoice: "ConsentGranted",
@@ -1133,10 +1166,7 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
           jobId: "job-senior-1",
           category: "Plumber",
           summary: "Kitchen sink is dripping",
-          proId: "plumber-1",
-          priceKind: "PriceRange",
           priceCents: 12500,
-          slot: 1,
         },
         account: "acc_p7_senior",
         env: fullEnv,
@@ -1144,10 +1174,41 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
       })
       try expectDeep([seniorHomeQuotes.status, seniorHomeQuotes.body.error], [200, undefined], "senior requestQuotes")
       const jobs = ((seniorHomeQuotes.body.state as Record<string, unknown>).jobs ?? []) as ReadonlyArray<Record<string, unknown>>
-      try expectDeep(jobs[0]?.phase, "PricesReady")
+      const asks = ((seniorHomeQuotes.body.state as Record<string, unknown>).asks ?? []) as ReadonlyArray<unknown>
+      try expectDeep([jobs[0]?.phase, asks.length, seniorHomeQuotes.body.quote], ["Asking", 0, undefined])
       try expectDeep(Array.isArray(seniorHomeQuotes.body.candidates) && seniorHomeQuotes.body.candidates.length > 0, true)
+      const seniorTrusted = try invokeRoute({
+        method: "POST",
+        path: "/api/product/enclave/concierge/home-services",
+        body: { action: "addTrustedPro", proId: "Riverside Plumbing", phone: "+15135550111" },
+        account: "acc_p7_senior",
+      })
+      try expectDeep([seniorTrusted.status, seniorTrusted.body.error], [200, undefined], "senior addTrustedPro")
+      const askHome = (jobId: string, category: string, env: EnclaveEnv) => invokeRoute({
+        method: "POST",
+        path: "/api/product/enclave/concierge/home-services",
+        body: { action: "requestQuotes", jobId, category, summary: "Loose porch rail" },
+        account: "acc_p7_senior",
+        env,
+        dbOverride: trackedDb,
+      })
+      const asksFor = (res: { readonly body: Record<string, unknown> }, jobId: string) =>
+        (((res.body.state as Record<string, unknown>).asks ?? []) as ReadonlyArray<Record<string, unknown>>).filter((a) => a.jobId === jobId)
+      const noCallerId = try askHome("job-senior-2", "Handyman", fullEnv)
+      try expectDeep(
+        [noCallerId.status, asksFor(noCallerId, "job-senior-2").length, noCallerId.body.call, (noCallerId.body.glance as Record<string, unknown>).kind],
+        [200, 0, undefined, "NotConnectedYet"],
+        "no caller ID: no call, Not connected yet",
+      )
+      const dialed = try askHome("job-senior-3", "Cleaner", { ...fullEnv, TELNYX_FROM_NUMBER: "+15135550100" })
+      const dialedCall = dialed.body.call as Record<string, unknown>
+      try expectDeep(
+        [dialed.status, asksFor(dialed, "job-senior-3").map((a) => [a.businessName, a.source, a.status, a.priceCents, a.evidenceRef]), dialedCall.businessName, (dialedCall.receipt as Record<string, unknown>).poolDid],
+        [200, [["Riverside Plumbing", "TrustedPro", "Calling", 0, ""]], "Riverside Plumbing", "+15135550100"],
+        "trusted pro with a phone is called from Grace's number, with no price",
+      )
       const dialCall = providerServer.requests.find((r) => r.url === "/v2/calls")
-      try expectDeep(parseJsonObject(dialCall?.body ?? "").from, "+18005559999", "requestQuotes uses TELNYX_POOL_DID not TELNYX_VOICE")
+      try expectDeep(parseJsonObject(dialCall?.body ?? "").from, "+15135550100", "requestQuotes uses TELNYX_FROM_NUMBER not TELNYX_VOICE")
       const voiceAfterQuotes = try invokeRoute({ method: "GET", path: "/api/product/enclave/concierge/voice", account: "acc_p7_concierge" })
       try expectDeep((voiceAfterQuotes.body.currentCall as Record<string, unknown>).phase, "Dialing", "requestQuotes persisted voice state")
       const shredObserved: number[] = []

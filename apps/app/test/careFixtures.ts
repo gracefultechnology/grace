@@ -175,7 +175,8 @@ export function testServicesFixture(): Services {
     setUp: true,
     serviceCapCents: 20000,
     askEveryTime: false,
-    trustedPros: ["plumber-1", "electrician-1", "handyman-1", "cleaner-1", "yardwork-1", "errands-1"],
+    trustedPros: ["Mike's Plumbing"],
+    proPhones: [{ proId: "Mike's Plumbing", phone: "+15135550111" }],
   };
 }
 

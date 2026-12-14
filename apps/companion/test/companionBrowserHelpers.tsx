@@ -133,6 +133,13 @@ export function makeCompanionTestEnclave(overrides: TestEnclaveOverrides = {}) {
     syncNotifications: () => Effect.succeed(mintEnclaveAck("/api/product/enclave/companion/notifications")),
     registerPushToken: () => Effect.void,
     syncMedia: (payload) => Effect.succeed({ id: "data" in payload ? payload.data.id : payload.id, tabletReported: false }),
+    fetchStations: () =>
+      Effect.succeed({
+        revision: 1,
+        stations: [{ id: "wqxr", name: "WQXR New York", genre: "classical", streamUrl: "https://stream.wqxr.org/wqxr", addedBy: "" }],
+        onTablet: ["wqxr"],
+      }),
+    saveStations: (_action, expectedRevision, stations) => Effect.succeed({ revision: expectedRevision + 1, stations, onTablet: ["wqxr"] }),
     syncRide: () => Effect.void,
     syncDelivery: () => Effect.void,
     syncHomeService: () => Effect.void,

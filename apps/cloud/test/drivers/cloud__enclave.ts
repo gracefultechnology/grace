@@ -373,8 +373,8 @@ async function buildHttpCallForEvent(harness: DriverHarness, event: Event): Prom
         "/api/product/enclave/concierge/voice",
         {
           action: "dial",
-          poolDid: "+15550100001",
-          destinationRef: `+1555010${String(seq).padStart(4, "0")}`,
+          poolDid: "+15135550101",
+          destinationRef: `+1513555${String(seq % 10000).padStart(4, "0")}`,
           brandedReason: "Appointment Confirmation",
         },
         undefined,
@@ -452,6 +452,8 @@ async function buildHttpCallForEvent(harness: DriverHarness, event: Event): Prom
       return makeJson("POST", "/api/product/enclave/companion/notifications", { action: "save", data: { seq } });
     case "syncCompanionPairing":
       return makeJson("POST", "/api/product/enclave/companion/pairing", { action: "save", data: { seq } });
+    case "syncCompanionStations":
+      return makeJson("POST", "/api/product/enclave/companion/stations", { action: "save", data: { stations: [{ id: `s_${String(seq)}`, name: "WQXR New York", genre: "classical", streamUrl: "https://stream.wqxr.org/wqxr", addedBy: "Susan" }] } });
     case "syncCompanionMedia":
       return makeJson("POST", "/api/product/enclave/companion/media", { action: "save", data: { id: `m_${String(seq)}`, tabletReported: false } });
     case "syncCompanionPushToken":
@@ -559,6 +561,7 @@ const knownEventTypes = new Set<string>([
   "syncCompanionNotifications",
   "syncCompanionPairing",
   "syncCompanionMedia",
+  "syncCompanionStations",
   "syncCompanionPushToken",
   "mutateReminders",
   "mutateWellness",
@@ -661,6 +664,7 @@ export const options: Options = {
     syncCompanionNotifications: ["/api/product/enclave/companion/notifications"],
     syncCompanionPairing: ["/api/product/enclave/companion/pairing"],
     syncCompanionMedia: ["/api/product/enclave/companion/media"],
+    syncCompanionStations: ["/api/product/enclave/companion/stations"],
     syncCompanionPushToken: ["/api/product/enclave/companion/push-token"],
     mutateReminders: ["/api/product/enclave/reminders"],
     mutateWellness: ["/api/product/enclave/wellness"],

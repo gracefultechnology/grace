@@ -99,6 +99,11 @@ export type FetchedDrugLabel = {
   readonly source: "RxNormOpenFda"
 }
 
+export type FetchedDrugMatch = {
+  readonly rxcui: string
+  readonly name: string
+}
+
 export type FetchedPlaceCandidate = {
   readonly vendorId: string
   readonly displayName: string
@@ -181,6 +186,23 @@ const RxNormPropertiesSchema = Schema.Struct({
   ),
 })
 
+const RxNormDrugsSchema = Schema.Struct({
+  drugGroup: Schema.optionalKey(
+    Schema.Struct({
+      conceptGroup: Schema.optionalKey(
+        Schema.Array(
+          Schema.Struct({
+            tty: Schema.optionalKey(Schema.String),
+            conceptProperties: Schema.optionalKey(
+              Schema.Array(Schema.Struct({ rxcui: Schema.String, name: Schema.String, tty: Schema.optionalKey(Schema.String) })),
+            ),
+          }),
+        ),
+      ),
+    }),
+  ),
+})
+
 const OpenFdaLabelResponseSchema = Schema.Struct({
   results: Schema.optionalKey(
     Schema.Array(
@@ -246,6 +268,7 @@ const GooglePlacesSearchResponseSchema = Schema.Struct({
 })
 
 const decodeRxNormProperties = Schema.decodeUnknownOption(RxNormPropertiesSchema)
+const decodeRxNormDrugs = Schema.decodeUnknownOption(RxNormDrugsSchema)
 const decodeOpenFdaLabelResponse = Schema.decodeUnknownOption(OpenFdaLabelResponseSchema)
 const decodeTelnyxDialResponse = Schema.decodeUnknownOption(TelnyxDialResponseSchema)
 const decodeRideDispatchResponse = Schema.decodeUnknownOption(RideDispatchResponseSchema)
@@ -379,6 +402,25 @@ export function parseRxNormOpenFdaLabel(rxcui: string, rxNormRaw: unknown, openF
     storageGuidance,
     source: "RxNormOpenFda",
   }
+}
+
+export const MAX_DRUG_MATCHES = 12
+
+/** @throws {Error} */
+export function parseRxNormDrugMatches(raw: unknown, mustContain: readonly string[]): readonly FetchedDrugMatch[] {
+  const decoded = decodeRxNormDrugs(raw)
+  if (Option.isNone(decoded)) {
+    throw new Error("RxNorm drugs response failed schema validation")
+  }
+  const words = mustContain.map((word) => word.toLowerCase())
+  const groups = decoded.value.drugGroup?.conceptGroup ?? []
+  const products = [...groups.filter((g) => g.tty === "SCD"), ...groups.filter((g) => g.tty === "SBD")]
+  return products
+    .flatMap((g) => g.conceptProperties ?? [])
+    .filter((c) => isValidRxCui(c.rxcui) && c.name.trim() !== "")
+    .filter((c) => words.every((word) => c.name.toLowerCase().includes(word)))
+    .slice(0, MAX_DRUG_MATCHES)
+    .map((c) => ({ rxcui: c.rxcui, name: c.name.trim() }))
 }
 
 /** @throws {Error} */

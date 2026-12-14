@@ -389,9 +389,10 @@ const SubstitutionPolicySchema = Schema.Literals(["PickSimilar", "AskCaregiver",
 const ArrivalAnswerSchema = Schema.Literals(["AllCame", "NoneCame", "SomeMissing"]);
 
 export const ConciergeGroceryBodySchema = Schema.Union([
-  act("setUpStore", { kind: DeliveryKindSchema }),
+  act("setUpStore", { kind: DeliveryKindSchema, channel: GroceryChannelSchema }),
   act("configureGroceryPolicy", { spendCapCents: NonNegativeInt, askEveryTime: Schema.Boolean, policy: SubstitutionPolicySchema }),
   act("setStaple", { stapleName: NonBlankText, everyDays: PositiveInt }),
+  act("removeStaple", { stapleName: NonBlankText }),
   act("buildReviewableCart", {
     id: NonBlankText,
     kind: DeliveryKindSchema,
@@ -441,7 +442,11 @@ export const ConciergeMedicationsBodySchema = Schema.Union([
   }),
   act("evaluateMedicationGuidance", { clinicalAction: ClinicalActionSchema, queryText: NonBlankText, responseText: opt(Schema.String) }),
   act("lookupDrugInfo", { queryRxCui: NonBlankText }),
+  act("searchDrugs", { term: NonBlankText.check(Schema.isMaxLength(80)) }),
   act("advanceDaysSupply", { medId: NonBlankText, daysElapsed: PositiveInt }),
+  act("correctSupply", { medId: NonBlankText, daysSupply: NonNegativeInt }),
+  act("setPharmacyDelivers", { delivers: Schema.Boolean }),
+  act("removeMedicine", { medId: NonBlankText }),
   act("requestPharmacyRefill", {
     medId: NonBlankText,
     fulfilment: FulfilmentSchema,
@@ -479,25 +484,23 @@ const HomeServiceCategorySchema = Schema.Literals(["Plumber", "Cleaner", "Handym
 const PriceKindSchema = Schema.Literals(["FixedPrice", "PriceRange", "VisitFee"]);
 const ProSourceSchema = Schema.Literals(["TrustedPro", "PlacesSearch", "DeskFound"]);
 
+const UsPhoneNumber = Schema.String.check(Schema.isPattern(/^\+1[2-9]\d{2}[2-9]\d{6}$/));
+
 export const ConciergeHomeServicesBodySchema = Schema.Union([
   act("setUpServices", { homeAddress: NonBlankText }),
   act("setServiceCap", { serviceCapCents: NonNegativeInt, askEveryTime: Schema.Boolean }),
-  act("addTrustedPro", { proId: NonBlankText }),
+  act("addTrustedPro", { proId: NonBlankText, phone: UsPhoneNumber }),
   act("askForHelp", { jobId: NonBlankText, category: HomeServiceCategorySchema, summary: NonBlankText }),
   act("requestQuotes", {
     jobId: NonBlankText,
     category: HomeServiceCategorySchema,
     summary: NonBlankText,
-    proId: opt(NonBlankText),
-    priceKind: opt(PriceKindSchema),
-    priceCents: opt(NonNegativeInt),
-    slot: opt(PositiveInt),
   }),
   act("checkTrustedPros", { jobId: NonBlankText }),
   act("searchGooglePlaces", { jobId: NonBlankText, categoryQuery: NonBlankText }),
   act("getPlaceDetails", { jobId: NonBlankText, placeId: NonBlankText }),
-  act("placeVendorQuoteCall", { jobId: NonBlankText, proId: NonBlankText, source: ProSourceSchema, poolDid: NonBlankText, destinationRef: NonBlankText }),
-  act("recordVendorQuote", { jobId: NonBlankText, proId: NonBlankText, priceKind: PriceKindSchema, priceCents: NonNegativeInt, priceHiCents: NonNegativeInt, slot: PositiveInt }),
+  act("placeVendorQuoteCall", { jobId: NonBlankText, proId: NonBlankText, businessName: NonBlankText, source: opt(ProSourceSchema), poolDid: UsPhoneNumber, destinationRef: UsPhoneNumber }),
+  act("recordVendorQuote", { jobId: NonBlankText, proId: NonBlankText, priceKind: PriceKindSchema, priceCents: NonNegativeInt, priceHiCents: NonNegativeInt, slot: PositiveInt, evidenceRef: NonBlankText }),
   act("recordNoQuote", { jobId: NonBlankText, proId: NonBlankText, saidNo: Schema.Boolean }),
   act("markNoneFound", { jobId: NonBlankText }),
   act("askAPerson", { jobId: NonBlankText }),

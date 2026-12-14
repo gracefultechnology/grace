@@ -764,7 +764,9 @@ describe("develop external service and Grace Cloud emulators", () => {
     const base = emulators.env.VITE_RADIO_STREAM_ORIGIN;
     expect(base).toBe(emulators.radio.origin);
     const hashes = new Set<string>();
-    for (const station of ["news", "classical", "oldies", "bigband", "jazz", "country"]) {
+    const legacy = ["news", "classical", "oldies", "bigband", "jazz", "country"];
+    const defaults = ["npr-news", "classical-mpr", "wqxr", "wbgo", "wwoz", "bluegrass-country"];
+    for (const station of [...legacy, ...defaults]) {
       const url = `${base}/${station}.mp3`;
       const stream = await fetch(url);
       expect(stream.status).toBe(200);
@@ -778,8 +780,9 @@ describe("develop external service and Grace Cloud emulators", () => {
       expect(seek.headers.get("content-range")).toBe(`bytes 48-79/${bytes.length}`);
       expect(Buffer.from(await seek.arrayBuffer())).toEqual(bytes.subarray(48, 80));
     }
-    expect(hashes.size).toBe(6);
+    expect(hashes.size).toBe(12);
     expect((await fetch(`${base}/news.mp3`, { headers: { range: "bytes=99999999-" } })).status).toBe(416);
+    expect((await fetch(`${base}/npr-news.mp3`, { headers: { range: "bytes=99999999-" } })).status).toBe(416);
     expect((await fetch(`${base}/unavailable.mp3`)).status).toBe(404);
   });
 
@@ -2381,6 +2384,7 @@ describe("develop-next Phase 2 external service and Grace Cloud Enclave emulator
       }, unknown, unknown>;
       readonly DrugLookupProvider: Effect.Effect<{
         readonly lookupByRxcui: (rxcui: string) => Effect.Effect<{ readonly genericName: string }, unknown>;
+        readonly searchByName: (term: string) => Effect.Effect<readonly { readonly rxcui: string; readonly name: string }[], unknown>;
       }, unknown, unknown>;
       readonly PlaceSearchProvider: Effect.Effect<{
         readonly searchCategory: (q: string) => Effect.Effect<readonly { readonly vendorId: string }[], unknown>;
@@ -2430,6 +2434,8 @@ describe("develop-next Phase 2 external service and Grace Cloud Enclave emulator
         const avg = yield* bills.fetchRollingAverageCents("acct-grace-1");
         const warfarin = yield* drugs.lookupByRxcui("11289");
         const aspirin = yield* drugs.lookupByRxcui("1191");
+        const atorvastatin = yield* drugs.searchByName("atorvastatin 20");
+        const noDrug = yield* drugs.searchByName("lisinopril 40");
         const plumbers = yield* places.searchCategory("plumber");
         const emptyPlaces = yield* places.searchCategory("nonexistent-zz-trade");
         const call = yield* voice.dialFromSharedPool({
@@ -2453,6 +2459,8 @@ describe("develop-next Phase 2 external service and Grace Cloud Enclave emulator
           avg,
           warfarin,
           aspirin,
+          atorvastatin,
+          noDrug,
           plumbers,
           emptyPlaces,
           call,
@@ -2474,6 +2482,8 @@ describe("develop-next Phase 2 external service and Grace Cloud Enclave emulator
     expect(result.avg).toBe(14250);
     expect(result.warfarin.genericName).toContain("warfarin");
     expect(result.aspirin.genericName).toContain("aspirin");
+    expect(result.atorvastatin).toEqual([{ rxcui: "617310", name: "atorvastatin 20 MG Oral Tablet" }]);
+    expect(result.noDrug).toEqual([]);
     expect(result.plumbers.length).toBeGreaterThanOrEqual(2);
     expect(result.emptyPlaces).toEqual([]);
     expect(result.call.callRef).toMatch(/^v3_telnyx_call_/);
@@ -3110,10 +3120,6 @@ describe("develop-next Phase 2 external service and Grace Cloud Enclave emulator
         jobId: "emu-job-1",
         category: "Plumber",
         summary: "Kitchen faucet leak",
-        proId: "plumber-1",
-        priceKind: "PriceRange",
-        priceCents: 12000,
-        slot: 1,
       }),
     });
     expect(seniorHomeQuotesRes.status).toBe(200);
@@ -3439,7 +3445,7 @@ describe("develop-next Phase 2 external service and Grace Cloud Enclave emulator
       { path: "/api/product/enclave/concierge/voice", headers: agentHeaders, body: { action: "resumeFromHold" } },
       { path: "/api/product/enclave/concierge/voice", headers: agentHeaders, body: { action: "bridgeWarmConference", participantRef: "susan" } },
       { path: "/api/product/enclave/concierge/voice", headers: agentHeaders, body: { action: "escalateCallToHuman" } },
-      { path: "/api/product/enclave/concierge/home-services", headers: agentHeaders, body: { action: "placeVendorQuoteCall", jobId: "j1", proId: "p1", source: "TrustedPro", poolDid: "+15135550194", destinationRef: "+15135550122" } },
+      { path: "/api/product/enclave/concierge/home-services", headers: agentHeaders, body: { action: "placeVendorQuoteCall", jobId: "j1", proId: "p1", businessName: "Riverside Plumbing", source: "TrustedPro", poolDid: "+15135550194", destinationRef: "+15135550122" } },
       { path: "/api/product/enclave/concierge/medications", headers: agentHeaders, body: { action: "requestPharmacyRefill", medId: "m1", fulfilment: "Delivery", ivrCall: { poolDid: "+15135550194", pharmacyRef: "+15135550133" } } },
       { path: "/api/product/enclave/reminders", headers: seniorHeaders, body: { action: "upsert", reminder: { id: "rem-1", title: "Take evening walk", timeIso: "2026-12-06T18:00:00Z" } } },
       { path: "/api/product/enclave/wellness", headers: seniorHeaders, body: { action: "setQuietHours", active: true } },

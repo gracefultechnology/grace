@@ -56,6 +56,7 @@ export type CarePlatformSnapshot = {
   readonly rideDraft: RideBookingDraft | null
   readonly deliveries: Deliveries
   readonly medicines: Medicines
+  readonly refillChannel: boolean
   readonly services: Services
   readonly companionEvents: readonly CompanionCalendarEvent[]
   readonly reminders: readonly TabletReminder[]
