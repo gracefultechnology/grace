@@ -11,7 +11,10 @@ import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe";
 import { sentBy } from "../src/actors.auth.vibe";
 import { application } from "../src/app.vibe";
 import { CarePlatform } from "../src/carePlatform.vibe";
+import { HazardChooserDialog } from "../src/HazardSheet.tsx";
+import { PageMeasurer } from "../src/PageLayer.tsx";
 import { HomeShortcuts, SHORTCUTS_STORAGE_KEY } from "../src/shortcuts.vibe";
+import { RuntimeContext, type Runtime } from "../src/useApp.ts";
 import { seededCareBoundary, setTabletOnline } from "./careFixtures.ts";
 import { fakeEnclave } from "./fakeEnclave.ts";
 import { actOnScreen, mount, signInToGrace } from "./screen.tsx";
@@ -22,9 +25,9 @@ actOnScreen();
 async function mountOnline(options?: Parameters<typeof application>[2]) {
   localStorage.removeItem(SHORTCUTS_STORAGE_KEY);
   const runtime = ManagedRuntime.make(application(undefined, undefined, options));
-  await mount(runtime);
+  const tablet = await mount(runtime);
   await setTabletOnline(runtime, true);
-  return runtime;
+  return { runtime, tablet };
 }
 
 async function openHomeApp(pageNumber: number, cardPattern: RegExp, regionName: string) {
@@ -33,10 +36,26 @@ async function openHomeApp(pageNumber: number, cardPattern: RegExp, regionName: 
   await expect.element(page.getByRole("region", { name: regionName, exact: true })).toBeVisible();
 }
 
+async function expectShortcut(name: string) {
+  const tile = page.getByRole("button", { name, exact: true });
+  await expect.element(tile).toBeVisible();
+  await expect.element(tile).toHaveAttribute("data-story", 'spec/app/shortcuts.md, "Story: Open everyday web apps from quarter tiles on Home"');
+  await expect.element(tile).toHaveAttribute("data-quint", "openShortcut");
+  return tile;
+}
+
+async function expectInternetAt(runtime: Runtime, url: string) {
+  await expect.element(page.getByRole("region", { name: "Internet", exact: true })).toBeVisible();
+  await expect.poll(() => {
+    const ws = runtime.runSync(Effect.flatMap(Workspaces, (m) => m.get()));
+    return tabUrl(activeTab(ws.browser));
+  }).toBe(url);
+}
+
 // spec/shared/calling.md, "Story: Call someone from the tablet"; spec/shared/calling.md, "Story: Keep the call while using the tablet"; spec/shared/calling.md, "Story: Answer a call"; spec/shared/careCircle.md, "Story: Choose who can call me, view my screen, and control my screen independently"
 it("Video calling uses real media elements without Answer preview, sends Bearer auth to enclave, and updates People who help", async () => {
   const enclave = fakeEnclave();
-  const runtime = await mountOnline({ native: false, care: seededCareBoundary(enclave.client, { videoCallingEnabled: true }) });
+  const { runtime } = await mountOnline({ native: false, care: seededCareBoundary(enclave.client, { videoCallingEnabled: true }) });
 
   await openHomeApp(2, /^Video calling\b/, "Video calling");
 
@@ -85,7 +104,7 @@ it("Video calling uses real media elements without Answer preview, sends Bearer 
 // spec/app/calendar.md, "Story: Be reminded at the time and say I did it"
 it("Generic reminders support due actions, adding with weekday picker, editing, and delete-confirm/Undo without hardcoded medicines", async () => {
   const enclave = fakeEnclave();
-  const runtime = await mountOnline({ native: false, care: seededCareBoundary(enclave.client) });
+  const { runtime } = await mountOnline({ native: false, care: seededCareBoundary(enclave.client) });
 
   await openHomeApp(2, /^Reminders\b/, "Reminders");
   expect(document.querySelector('section[aria-label="Medicines"]')).toBeNull();
@@ -108,13 +127,10 @@ it("Generic reminders support due actions, adding with weekday picker, editing, 
 // spec/app/shortcuts.md, "Story: Open everyday web apps from quarter tiles on Home"; spec/app/shortcuts.md, "Story: Add, remove and reflow Home shortcuts without blank gaps"; spec/app/browserControls.md, "Story: Offer one clear contextual toolbar action for login assist or Home shortcuts"
 it("Quarter-tile shortcuts open in Browser, Add to Home validates and pins, Settings removes with reflow and restores defaults", async () => {
   const siteUrl = new URL("/browse/index.html", inject("site")).href;
-  const runtime = await mountOnline({ native: false, care: seededCareBoundary() });
+  const { runtime } = await mountOnline({ native: false, care: seededCareBoundary() });
 
   await act(() => userEvent.click(page.getByRole("button", { name: "Page 3", exact: true })));
-  await expect.element(page.getByRole("button", { name: /^YouTube\b/ })).toBeVisible();
-  await expect.element(page.getByRole("button", { name: /^Spotify\b/ })).toBeVisible();
-  await expect.element(page.getByRole("button", { name: /^Instacart\b/ })).toBeVisible();
-  await expect.element(page.getByRole("button", { name: /^Uber\b/ })).toBeVisible();
+  for (const name of ["YouTube Videos", "Spotify Music", "Instacart Delivery", "Uber Rides"]) await expectShortcut(name);
   const page3Cluster = document.querySelector<HTMLElement>('[data-home-card="shortcuts-0"] [data-shortcut-cluster]');
   expect(page3Cluster?.dataset.clusterGeometry).toBe("FullTwoByTwo");
   expect(page3Cluster?.dataset.fillDirection).toBe("RowMajor");
@@ -124,10 +140,7 @@ it("Quarter-tile shortcuts open in Browser, Add to Home validates and pins, Sett
   expect(page3Cluster?.querySelector('[data-shortcut-tile="youtube"] [data-shortcut-favicon]')).not.toBeNull();
 
   await act(() => userEvent.click(page.getByRole("button", { name: "Page 4", exact: true })));
-  await expect.element(page.getByRole("button", { name: /^TaskRabbit\b/ })).toBeVisible();
-  await expect.element(page.getByRole("button", { name: /^Facebook\b/ })).toBeVisible();
-  await expect.element(page.getByRole("button", { name: /^Instagram\b/ })).toBeVisible();
-  await expect.element(page.getByRole("button", { name: /^Wikipedia\b/ })).toBeVisible();
+  for (const name of ["TaskRabbit Home Services", "Facebook Social", "Instagram Social", "Wikipedia Encyclopedia"]) await expectShortcut(name);
   await expect.element(page.getByRole("button", { name: /^Documents\b/ })).toBeVisible();
   expect(page.getByRole("button", { name: /^Benefits\b/ }).query()).toBeNull();
 
@@ -138,12 +151,9 @@ it("Quarter-tile shortcuts open in Browser, Add to Home validates and pins, Sett
   await act(() => userEvent.click(page.getByRole("button", { name: "Close Settings" })));
 
   await act(() => userEvent.click(page.getByRole("button", { name: "Page 3", exact: true })));
-  await act(() => userEvent.click(page.getByRole("button", { name: /^YouTube\b/ })));
-  await expect.element(page.getByRole("region", { name: "Internet", exact: true })).toBeVisible();
-  await expect.poll(() => {
-    const ws = runtime.runSync(Effect.flatMap(Workspaces, (m) => m.get()));
-    return tabUrl(activeTab(ws.browser));
-  }).toBe("https://www.youtube.com/");
+  const youtube = await expectShortcut("YouTube Videos");
+  await act(() => userEvent.click(youtube));
+  await expectInternetAt(runtime, "https://www.youtube.com/");
 
   const address = page.getByRole("textbox", { name: "Address" });
   await act(() => address.fill(siteUrl));
@@ -286,7 +296,7 @@ it("Photos slideshow/counter/share/delete-undo and Documents read-aloud/share/de
   const doc1 = { id: "33333333-3333-4333-8333-333333333333", kind: "pdf" as const, name: "Clinic Summary.pdf", savedAt: 30, pages: 2, from: "Clinic" };
   let entries: Array<typeof photo1 | typeof photo2 | typeof doc1> = [photo1, photo2, doc1];
 
-  const runtime = await mountOnline({
+  const { runtime } = await mountOnline({
     native: true,
     care: seededCareBoundary(enclave.client),
     files: {
@@ -347,9 +357,18 @@ it("Photos slideshow/counter/share/delete-undo and Documents read-aloud/share/de
 // spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"; spec/shared/careCircle.md, "Story: Tell Susan something is wrong at home"
 it("HazardSheet TaskRabbit handoff and What Grace remembers", async () => {
   const enclave = fakeEnclave();
-  const runtime = await mountOnline({ native: false, care: seededCareBoundary(enclave.client) });
-
-  await act(() => runtime.runPromise(Effect.flatMap(CarePlatform, (care) => care.reportHomeHazard("WaterWontStop", true))));
+  const { runtime, tablet } = await mountOnline({ native: false, care: seededCareBoundary(enclave.client) });
+  let open = true;
+  await tablet.render(
+    <RuntimeContext value={runtime}>
+      <PageMeasurer runtime={runtime}>
+        <HazardChooserDialog open={open} onOpenChange={(next) => { open = next; }} />
+      </PageMeasurer>
+    </RuntimeContext>,
+  );
+  await act(() => userEvent.click(page.getByRole("button", { name: "Water won’t stop", exact: true })));
+  expect(open).toBe(false);
+  await tablet.render();
   await expect.element(page.getByText("Safety steps")).toBeVisible();
   await expect.element(page.getByRole("status").filter({ hasText: /letting Susan know/i })).toBeVisible();
   await expect.element(page.getByRole("button", { name: "Find a plumber now" })).toBeVisible();
@@ -362,11 +381,7 @@ it("HazardSheet TaskRabbit handoff and What Grace remembers", async () => {
   )));
   await expect.element(page.getByText("Susan’s phone got your message.")).toBeVisible();
   await act(() => userEvent.click(page.getByRole("button", { name: "Find a plumber now" })));
-  await expect.element(page.getByRole("region", { name: "Internet", exact: true })).toBeVisible();
-  await expect.poll(() => {
-    const ws = runtime.runSync(Effect.flatMap(Workspaces, (m) => m.get()));
-    return tabUrl(activeTab(ws.browser));
-  }).toBe("https://www.taskrabbit.com/");
+  await expectInternetAt(runtime, "https://www.taskrabbit.com/");
   await act(() => runtime.runPromise(Effect.flatMap(CarePlatform, (care) => care.closeHomeHazard())));
 
   const rail = page.getByRole("navigation", { name: "Rail" });
@@ -389,9 +404,14 @@ it("Default-OFF videoCallingEnabled hides Video calling, Benefits, and screen co
   await expect.element(page.getByRole("button", { name: /^Reminders\b/ })).toBeVisible();
   expect(page.getByRole("button", { name: /^Video calling\b/ }).query()).toBeNull();
 
+  // spec/app/shortcuts.md, "Story: Open everyday web apps from quarter tiles on Home"
+  await act(() => userEvent.click(page.getByRole("button", { name: "Page 3", exact: true })));
+  await expectShortcut("Uber Rides");
+
   await act(() => userEvent.click(page.getByRole("button", { name: "Page 4", exact: true })));
   await expect.element(page.getByRole("button", { name: /^Documents\b/ })).toBeVisible();
-  await expect.element(page.getByRole("button", { name: /^Rides\b/ })).toBeVisible();
+  await expectShortcut("TaskRabbit Home Services");
+  expect(page.getByRole("button", { name: /^Rides\b/ }).query()).toBeNull();
   expect(page.getByRole("button", { name: /^Benefits\b/ }).query()).toBeNull();
 
   const rail = page.getByRole("navigation", { name: "Rail" });

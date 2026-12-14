@@ -294,7 +294,6 @@ function placeCard(key: string, frame: CardFrame, content: ReactNode, { full, re
  * and a banner when there is news. Every page keeps Camilla's 480 / 20 / 470 column rhythm with
  * 52px of the next page peeking on the right.
  * @model spec/app/shell.md
- * @model spec/app/shortcuts.md
  * @design packages/design-system/design.md#glass
  * @design packages/design-system/design.md#screens
  */

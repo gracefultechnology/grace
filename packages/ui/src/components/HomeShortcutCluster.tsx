@@ -105,6 +105,8 @@ export function HomeShortcutCluster({
           <HomeShortcutTile
             key={key}
             shortcut={item}
+            data-story='spec/app/shortcuts.md, "Story: Open everyday web apps from quarter tiles on Home"'
+            data-quint="openShortcut"
             compact={compact}
             onClick={() => onOpenShortcut?.(item)}
           />

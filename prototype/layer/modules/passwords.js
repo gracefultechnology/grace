@@ -8,7 +8,7 @@ Object.assign(G.AXP, {
 
 const SAVED = [
   { id: 'chase', site: 'Chase', address: 'chase.com', user: 'margaret.h', secret: 'Tulips&Tea44' },
-  { id: 'youtube', site: 'YouTube', address: 'youtube.com', user: 'margaret.h@gmail.com', secret: 'GardenSongs42' },
+  { id: 'youtube', site: 'YouTube', address: 'youtube.com', user: 'margaret.h@gmail.com', secret: 'demo-only' },
   { id: 'spotify', site: 'Spotify', address: 'open.spotify.com', user: 'margaret.h@gmail.com', secret: 'SinatraEvening7' },
   { id: 'instacart', site: 'Instacart', address: 'instacart.com', user: 'margaret.h@gmail.com', secret: 'FreshPeaches9' },
   { id: 'uber', site: 'Uber', address: 'm.uber.com', user: 'margaret.h@gmail.com', secret: 'ElmStreet48' },

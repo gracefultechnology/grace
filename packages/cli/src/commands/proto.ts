@@ -377,9 +377,11 @@ interface HomeState {
   readonly view: string;
 }
 
+type HomeWindow = { GraceCore: { HM: { shift: number; cmp: boolean }; hmp: () => number[]; S: { view: string } } };
+
 async function homeState(page: Page): Promise<HomeState> {
   return page.evaluate(() => {
-    const core = (window as unknown as { GraceCore: { HM: { shift: number; cmp: boolean }; hmp: () => number[]; S: { view: string } } }).GraceCore;
+    const core = (window as unknown as HomeWindow).GraceCore;
     const shifts = core.hmp();
     const shift = core.HM.shift;
     const pageIndex = shifts.reduce((best, at, index) => (Math.abs(at - shift) < Math.abs((shifts[best] ?? 0) - shift) ? index : best), 0);
@@ -387,16 +389,23 @@ async function homeState(page: Page): Promise<HomeState> {
   });
 }
 
+async function waitForHomePage(page: Page, index: number): Promise<void> {
+  await page.waitForFunction((target) => {
+    const core = (window as unknown as HomeWindow).GraceCore;
+    return core.HM.shift === core.hmp()[target];
+  }, index, { timeout: 8000 });
+}
+
 async function goToPage(page: Page, index: number): Promise<void> {
   await page.evaluate((target) => (window as unknown as { GraceCore: { hmGo: (page: number) => void } }).GraceCore.hmGo(target), index);
-  await page.waitForTimeout(SETTLE_MS);
+  await waitForHomePage(page, index);
 }
 
 async function pageChecks(probe: ProbePage, shotsDir: string | undefined, shots: string[]): Promise<readonly CheckOutcome[]> {
   const { page } = probe;
   const failures: string[] = [];
   const expectPage = async (label: string, expected: number) => {
-    await page.waitForTimeout(SETTLE_MS);
+    await waitForHomePage(page, expected);
     const state = await homeState(page);
     if (state.page !== expected || Math.abs(state.shift - (state.shifts[expected] ?? -1)) > 2) failures.push(`${label}: expected page ${expected + 1}, saw page ${state.page + 1} at shift ${state.shift}`);
   };
@@ -479,10 +488,40 @@ async function deadCardCheck(probe: ProbePage): Promise<CheckOutcome> {
   const { page } = probe;
   const ids = await page.evaluate(() => (window as unknown as { LAYER: { pages: readonly { cards: readonly string[] }[] } }).LAYER.pages.slice(1).flatMap((entry) => entry.cards));
   const dead: string[] = [];
+  const defaults = [
+    ["YouTube: Videos", "Spotify: Music", "Instacart: Delivery", "Uber: Rides"],
+    ["TaskRabbit: Home Services", "Facebook: Social", "Instagram: Social", "Wikipedia: Encyclopedia"],
+  ];
+  for (const [index] of defaults.entries()) {
+    if (!ids.includes(`shortcuts-${index}`)) dead.push(`shortcuts-${index}`);
+  }
   for (const id of ids) {
     const index = await page.evaluate((cardId) => (window as unknown as { LAYER: { pages: readonly { cards: readonly string[] }[] } }).LAYER.pages.findIndex((entry) => entry.cards.includes(cardId)), id);
+    const card = page.locator(`#home .hgrid > .lc[data-app="${id === "photos" ? "Files" : id}"]`);
+    if (id.startsWith("shortcuts-")) {
+      await goToPage(page, index);
+      const shortcuts = card.locator('[data-quint="openShortcut"]:not([inert] *)');
+      const names = defaults[index - 2];
+      if (!names || await shortcuts.count() !== names.length) {
+        dead.push(id);
+        continue;
+      }
+      for (const [position, name] of names.entries()) {
+        await goToPage(page, index);
+        const tile = card.getByRole("button", { name, exact: true }).and(shortcuts.nth(position));
+        const target = name.split(":")[0].toLowerCase();
+        if (await tile.count() !== 1 || await tile.getAttribute("data-story") !== 'spec/app/shortcuts.md, "Story: Open everyday web apps from quarter tiles on Home"') {
+          dead.push(name);
+          continue;
+        }
+        await tile.click();
+        if ((await homeState(page)).view !== "browser" || await page.locator("#pg [data-gx-site]").getAttribute("data-gx-site") !== target) dead.push(name);
+        await page.click('#rail [data-rail="Home"]');
+      }
+      continue;
+    }
     await goToPage(page, index);
-    await page.click(`#home .hgrid > .lc[data-app="${id === "photos" ? "Files" : id}"]`, { position: CARD_CORNER });
+    await card.click({ position: CARD_CORNER });
     await page.waitForTimeout(250);
     const state = await homeState(page);
     const toast = (await page.locator("#toast").textContent()) ?? "";
@@ -501,6 +540,7 @@ async function ownerRulesCheck(probe: ProbePage): Promise<CheckOutcome> {
     return { visible: visible ? visible[0] : null, unmarked, problems: [...problems] };
   });
   const issues = [
+    ...(await probe.page.locator('#home [data-app="video"], .gx-cp [data-ax="gx-cp-call"], .gx-cp [data-ax="gx-cp-see"]').count() > 0 ? ["Calling controls visible before opt-in"] : []),
     ...(found.visible ? [`visible text contains "${found.visible}"`] : []),
     ...(found.unmarked ? [`${found.unmarked} final-action buttons have no data-t`] : []),
     ...found.problems.map((problem) => `layer problem: ${problem}`),
@@ -510,11 +550,30 @@ async function ownerRulesCheck(probe: ProbePage): Promise<CheckOutcome> {
 }
 
 async function mirrorCheck(browser: Browser, url: string): Promise<CheckOutcome> {
-  const probe = await openPage(browser, url);
+  const enabled = new URL(url);
+  enabled.searchParams.set("calling", "1");
+  const probe = await openPage(browser, enabled.href);
+  const { page } = probe;
+  const see = page.getByRole("switch", { name: /^Can see my screen/ });
+  const control = page.getByRole("switch", { name: /^Can control my screen/ });
+  await page.click('#rail [data-rail="Settings"]');
+  await page.click('#apg [data-ax="spage:People who help"]');
+  await page.click('#apg [data-ax="gx-people-open:Susan"]');
+  if (await see.getAttribute("aria-checked") !== "false" || await control.getAttribute("aria-checked") !== "false") {
+    throw new Error("Screen sharing permissions must start off");
+  }
+  await see.click();
+  await page.getByRole("dialog").getByRole("button", { name: "Allow", exact: true }).click();
+  if (await see.getAttribute("aria-checked") !== "true" || await control.getAttribute("aria-checked") !== "false") {
+    throw new Error("Susan needs viewing permission without control");
+  }
+  await page.click('#rail [data-rail="Home"]');
   for (const selector of ['.gx-cp [data-ax="gx-cp-call"]', '[data-ax="gx-call-answer"]', '.gx-cp [data-ax="gx-cp-see"]', '[data-ax="gx-share-yes"]']) {
     await probe.page.locator(selector).first().click();
     await probe.page.waitForTimeout(SETTLE_MS * 2);
   }
+  await page.locator("#gxCpMirror").waitFor({ state: "visible" });
+  if (await page.locator('.gx-cp [data-ax="gx-cp-take"]').count() !== 0) throw new Error("View-only access unexpectedly offered control");
   const { onlyTablet, onlyMirror } = await probe.page.evaluate(() => {
     const shown = (root: Node) => {
       const found = new Set<string>();
@@ -528,12 +587,14 @@ async function mirrorCheck(browser: Browser, url: string): Promise<CheckOutcome>
     };
     const mirror = document.getElementById("gxCpMirror")?.shadowRoot;
     const screenEl = document.getElementById("screen");
-    const tablet = screenEl ? shown(screenEl) : new Set<string>();
-    const copy = mirror ? shown(mirror) : new Set<string>();
+    if (!mirror || !screenEl) throw new Error("Sharing did not open both the tablet and its mirror");
+    const tablet = shown(screenEl);
+    const copy = shown(mirror);
+    if (copy.size === 0 || tablet.size === 0) throw new Error("An empty screen cannot verify sharing");
     return { onlyTablet: [...tablet].filter((text) => !copy.has(text)), onlyMirror: [...copy].filter((text) => !tablet.has(text)) };
   });
   await probe.page.close();
-  const ok = onlyTablet.length === 0 && onlyMirror.length === 0;
+  const ok = onlyTablet.length === 0 && onlyMirror.length === 0 && probe.errors.length === 0;
   return { name: "mirror", ok, detail: ok ? "With a share on, Susan's mirror shows the same text as Margaret's screen." : `Only on the tablet: ${onlyTablet.join(" / ") || "none"}; only in the mirror: ${onlyMirror.join(" / ") || "none"}` };
 }
 

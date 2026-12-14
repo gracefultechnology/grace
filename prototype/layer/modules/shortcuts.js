@@ -184,7 +184,7 @@ function shortcutTileHtml(item) {
   const fav = media && media.favicon
     ? `<span class="gx-qtile-fav" aria-hidden="true"><img src="${media.favicon}" alt="" draggable="false"></span>`
     : `<span class="gx-qtile-fav" style="background:${item.bg};color:${item.fg}" aria-hidden="true">${axi(item.icon || 'globe', 18, 2.2)}</span>`;
-  return `<button class="gx-qtile" data-ax="gx-shortcut-open:${esc(item.id)}" data-proto-id="home-shortcut-${esc(item.id)}" aria-label="${esc(`${item.title}: ${item.subtitle}`)}"><span class="gx-qtile-shot" aria-hidden="true">${shot}</span><span class="gx-qtile-foot"><span class="gx-qtile-meta"><span class="gx-qtile-name">${esc(item.title)}</span><span class="gx-qtile-sub">${esc(item.subtitle)}</span></span>${fav}</span></button>`;
+  return `<button class="gx-qtile" data-story='spec/app/shortcuts.md, "Story: Open everyday web apps from quarter tiles on Home"' data-quint="openShortcut" data-ax="gx-shortcut-open:${esc(item.id)}" data-proto-id="home-shortcut-${esc(item.id)}" aria-label="${esc(`${item.title}: ${item.subtitle}`)}"><span class="gx-qtile-shot" aria-hidden="true">${shot}</span><span class="gx-qtile-foot"><span class="gx-qtile-meta"><span class="gx-qtile-name">${esc(item.title)}</span><span class="gx-qtile-sub">${esc(item.subtitle)}</span></span>${fav}</span></button>`;
 }
 
 function renderCluster(chunkIndex) {
