@@ -614,11 +614,16 @@ describe("Browser guidance through the eight local website emulators", () => {
 
       await s.guideNavigationOrEdit((el) => /relaxing piano/iu.test(elementLabel(el)) && (el.tag === "a" || el.role === "link"), "Select relaxing piano video");
       await s.waitForUrlMatch(/\/watch\?v=/u);
+      await expect.poll(async () => (await fetchTwinState(twin)).state.player).toMatchObject({ videoId: "piano-rain-01", playing: true });
 
-      await s.guideNavigationOrEdit((el) => /^pause \(k\)$/iu.test(elementLabel(el)), "Pause video");
-      await expect.poll(async () => ((await fetchTwinState(twin)).state.player as { playing: boolean }).playing).toBe(false);
-      await s.guideNavigationOrEdit((el) => /^play \(k\)$/iu.test(elementLabel(el)), "Play video");
-      await expect.poll(async () => ((await fetchTwinState(twin)).state.player as { playing: boolean }).playing).toBe(true);
+      const setPlayback = async (playing: boolean) => {
+        const action = playing ? /^play \(k\)$/iu : /^pause \(k\)$/iu;
+        await s.guideNavigationOrEdit((el) => action.test(elementLabel(el)), playing ? "Play video" : "Pause video");
+        await expect.poll(async () => ((await fetchTwinState(twin)).state.player as { playing: boolean }).playing).toBe(playing);
+        await s.page.locator(playing ? '#ytp-play-btn[aria-label="Pause (k)"]' : '#ytp-play-btn[aria-label="Play (k)"]').waitFor();
+      };
+      await setPlayback(false);
+      await setPlayback(true);
 
       await s.guideNavigationOrEdit((el) => /^volume up$/iu.test(elementLabel(el)), "Volume up");
       const volAfterUp = ((await fetchTwinState(twin)).state.player as { volume: number }).volume;
@@ -639,16 +644,29 @@ describe("Browser guidance through the eight local website emulators", () => {
       expect(await verifyTwinTask(twin, "youtube-player-controls")).toBe(true);
       await s.screenshot("qa-01b-youtube-watch-controls");
       await s.guideNavigationOrEdit((el) => /^exit full screen \(f\)$/iu.test(elementLabel(el)), "Exit fullscreen");
+      await expect.poll(async () => (await fetchTwinState(twin)).state.player).toMatchObject({ fullscreen: false });
 
-      await s.guideNavigationOrEdit((el) => /like this video/iu.test(elementLabel(el)), "Like video");
-      await s.guideNavigationOrEdit((el) => /^save to playlist$/iu.test(elementLabel(el)) || /^save$/iu.test(elementLabel(el)), "Save to playlist");
-      await s.page.waitForSelector("#pl-opt-PL_FAV");
-      await s.guideNavigationOrEdit((el) => el.targetSelector?.includes("pl-opt-PL_FAV") === true, "Favorite this video");
+      await setPlayback(false);
+      await s.guideNavigationOrEdit((el) => /^like this video/iu.test(elementLabel(el)), "Like video");
+      await s.page.locator('#like-btn[aria-pressed="true"]').waitFor();
+      const saveVideo = async (id: "PL_FAV" | "WL", name: string, action: string) => {
+        await s.page.locator("#yt-toast").waitFor({ state: "hidden" });
+        await s.guideNavigationOrEdit((el) => /^save to playlist$/iu.test(elementLabel(el)) || /^save$/iu.test(elementLabel(el)), "Save to playlist");
+        await s.page.waitForSelector("#pl-opt-PL_FAV");
+        const checkbox = s.page.locator(`#pl-opt-${id}`);
+        expect(await checkbox.isChecked()).toBe(false);
+        await s.guideNavigationOrEdit((el) => el.targetSelector?.includes(`pl-opt-${id}`) === true, action);
+        await expect.poll(async () => readVideoLists((await fetchTwinState(twin)).state.playlists)[id].videoIds).toContain("piano-rain-01");
+        await expect.poll(() => s.page.locator("#yt-toast").textContent()).toBe(`Saved to ${name}`);
+        expect(await checkbox.isChecked()).toBe(true);
+        await s.page.click("#active-dialog #close-button button");
+        await s.page.locator("#dialog-backdrop").waitFor({ state: "hidden" });
+        await setPlayback(true);
+      };
+      await saveVideo("PL_FAV", "Favorites", "Favorite this video");
       await expect.poll(() => verifyTwinTask(twin, "youtube-search-play-favorite")).toBe(true);
-      await s.guideNavigationOrEdit((el) => el.targetSelector?.includes("pl-opt-WL") === true, "Save to Watch later");
-      await expect.poll(async () => readVideoLists((await fetchTwinState(twin)).state.playlists).WL.videoIds).toContain("piano-rain-01");
-      await s.page.click("#close-button");
-
+      await setPlayback(false);
+      await saveVideo("WL", "Watch later", "Save to Watch later");
       expect(await verifyTwinTask(twin, "youtube-search-play-favorite")).toBe(true);
 
       await s.guideNavigationOrEdit((el) => /^guide$/iu.test(elementLabel(el)), "Open Guide");
@@ -694,6 +712,7 @@ describe("Browser guidance through the eight local website emulators", () => {
       await expect.poll(async () => ((await fetchTwinState(twin)).state.player as { playing: boolean }).playing).toBe(false);
       await s.guideNavigationOrEdit((el) => /^play$/iu.test(elementLabel(el)), "Resume track");
       await expect.poll(async () => ((await fetchTwinState(twin)).state.player as { playing: boolean }).playing).toBe(true);
+      await s.page.locator('#npb-playpause[aria-label="Pause"]').waitFor();
 
       await s.guideNavigationOrEdit((el) => /^volume up$/iu.test(elementLabel(el)), "Spotify volume up");
       const volUp = ((await fetchTwinState(twin)).state.player as { volume: number }).volume;
@@ -721,7 +740,9 @@ describe("Browser guidance through the eight local website emulators", () => {
       await s.waitForUrlMatch(/\/playlist\//u);
       await s.guideNavigationOrEdit((el) => /edit details/iu.test(elementLabel(el)), "Edit playlist details");
       await s.graceRoutineFill((el) => el.targetSelector?.includes("playlist-edit-details-name-input") === true || /^name$/iu.test(elementLabel(el)), "Morning Tea", "Rename playlist");
+      await s.page.locator("#sp-toast").waitFor({ state: "hidden" });
       await s.gracePointAndPersonTap((el) => /^save$/iu.test(elementLabel(el)), { expectedConsequence: "Commit", title: "Save playlist name" });
+      await expect.poll(() => s.page.locator("#sp-toast").textContent()).toBe("Playlist details saved");
 
       await s.graceRoutineFill((el) => /what do you want to play/iu.test(elementLabel(el)), "gentle rain", "Search track to add");
       await s.page.focus("#sp-search-input");
@@ -740,12 +761,14 @@ describe("Browser guidance through the eight local website emulators", () => {
       await s.guideNavigationOrEdit((el) => el.tag === "a" && /morning tea/iu.test(elementLabel(el)), "Open Morning Tea");
       await s.waitForUrlMatch(/\/playlist\//u);
       await s.guideNavigationOrEdit((el) => /^play morning tea$/iu.test(elementLabel(el)), "Play Morning Tea playlist");
+      await s.page.locator('#npb-playpause[aria-label="Pause"]').waitFor();
       await s.screenshot("qa-02b-spotify-playlist");
 
       expect(await verifyTwinTask(twin, "spotify-search-play-like-playlist")).toBe(true);
       expect(await verifyTwinTask(twin, "spotify-create-rename-playlist")).toBe(true);
 
       await s.guideNavigationOrEdit((el) => /^pause$/iu.test(elementLabel(el)), "Pause before log out");
+      await s.page.locator('#npb-playpause[aria-label="Play"]').waitFor();
       await s.guideNavigationOrEdit((el) => /margaret holloway/iu.test(elementLabel(el)), "Open user menu");
       await signOutAsPerson(s, (el) => /^log out$/iu.test(elementLabel(el)), "Tap Log out");
       expect(await verifyTwinTask(twin, "spotify-logout")).toBe(true);
