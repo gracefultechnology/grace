@@ -1,6 +1,6 @@
 # Delivery: groceries and meals ordered by the person's own tap
 
-Delivery reorders the household's usual groceries or a meal. Grace builds a reviewable cart from the staples that are due and what the person says ("add bananas"), picks a delivery window around the calendar, and opens the store's own page with the cart filled when the person taps "Check out at Hillside Market". On that page every real button is the person's: Grace reads the store, total and window aloud and points ("You tap Place order there."), and the person taps. Susan, her caregiver, is asked first when the cart is over the delivery spending limit, holds a restricted item, or she asked to be asked every time; her Approve re-enables Check out, and the person still taps, because the last button is on the store's page, which only the tablet opens. An order counts as placed only when Grace sees the store's confirmation, and it moves on only on the store's own messages or the person's answer to "Did your groceries come?". A medicine refill is not a delivery order: the Delivery Medicine tile opens the one refill in [Medicines](./medicationsAndRefills.md). A kind shows only once a caregiver connected a store for it. Clinical dietary notes stay inside Grace and never reach a store. The Home card shows the most urgent order in one line, and nothing that ended before today.
+Delivery reorders the household's usual groceries or a meal. Grace builds a reviewable cart from the staples that are due and what the person says ("add bananas"), picks a delivery window around the calendar, and opens the store's own page with the cart filled when the person taps "Check out at Hillside Market". On that page every real button is the person's: Grace reads the store, total and window aloud and points ("You tap Place order there."), and the person taps. Susan, her caregiver, is asked first when the cart is over the delivery spending limit, holds a restricted item, or she asked to be asked every time; her Approve re-enables Check out, and the person still taps, because the last button is on the store's page, which only the tablet opens. An order counts as placed only when Grace sees the store's confirmation, and it moves on only on the store's own messages or the person's answer to "Did your groceries come?". A medicine refill is not a delivery order: the Delivery Medicine tile opens the one refill in [Medicines](./medicationsAndRefills.md). A kind shows only once a caregiver connected a store for it. Clinical dietary notes stay inside Grace and never reach a store. The delivery summary shows the most urgent order in one line, and nothing that ended before today.
 
 Times are minutes on one clock, and a day is 1440 minutes. Money is in cents. Each order is keyed by its id; at most one order of each kind is open at a time.
 
@@ -10,7 +10,7 @@ Times are minutes on one clock, and a day is 1440 minutes. Money is in cents. Ea
 
 ### Delivery says Not set up until a caregiver connects a store, and only a caregiver sets the limit
 
-A kind of delivery (groceries or meals) can be ordered, and shows its tile, only after a caregiver connects a store for it; with none connected the Home card says "Not set up" with "Susan can set this up from her phone." Only a caregiver sets the delivery spending limit, whether she is asked before every order ("Ask me every time"), and what the shopper does when an item is out ("Pick something similar", "Ask Susan", "Skip it and refund"), and lists the staples with how often each is bought.
+A kind of delivery (groceries or meals) can be ordered and shows its tile only after a caregiver connects a store for it. Until then, Delivery reports "Not set up" in its own setup flow. Home has no Delivery button at any stage. Only a caregiver sets the delivery spending limit, whether she is asked before every order ("Ask me every time"), and what the shopper does when an item is out ("Pick something similar", "Ask Susan", "Skip it and refund"), and lists the staples with how often each is bought.
 
 ```quint
 type SecretClinicalNote = str
@@ -411,13 +411,13 @@ pure def cancelGroceryOrder(d: Deliveries, id: str, by: GroceryActor): Deliverie
       if (o.id == id and (o.phase == Reviewing or o.phase == AwaitingCoSign or o.phase == AtCheckout)) { ...o, phase: Cancelled, endedAt: d.clock } else o) }
 ```
 
-## Story: See delivery on Home
+## Story: Check delivery status
 
-> As Margaret, I want the Delivery card to tell me in one line what matters now: finish my order, a problem, did it come, waiting for Susan, arriving, came today, ready to check out, or what is due to restock, and nothing from another day.
+> As Margaret, I want the delivery summary to tell me in one line what matters now: finish my order, a problem, did it come, waiting for Susan, arriving, came today, ready to check out, or what is due to restock, and nothing from another day.
 
-### The Home card shows the most urgent order under way or one that ended today, or what is due
+### The delivery summary shows the most urgent order under way or one that ended today, or what is due
 
-Most urgent first: "Finish your order" (left at the store's checkout), "Problem with your order", "Did your groceries come?", "Waiting for Susan", "Susan said not now", "Arriving 2–4 pm" (placed or on the way), "Came at 3:12 pm" (only on the day it came), "Ready to check out" (a cart being reviewed, with or without Susan's yes), then, when a staple is due within a day, how many are due ("Milk, eggs and 4 more are due"). Before any store is connected it says "Not set up" with "Susan can set this up from her phone.", and otherwise "Nothing on the way".
+Most urgent first: "Finish your order" (left at the store's checkout), "Problem with your order", "Did your groceries come?", "Waiting for Susan", "Susan said not now", "Arriving 2–4 pm" (placed or on the way), "Came at 3:12 pm" (only on the day it came), "Ready to check out" (a cart being reviewed, with or without Susan's yes), then, when a staple is due within a day, how many are due ("Milk, eggs and 4 more are due"). With no store connected, the summary says "Not set up". Once connected, an idle store shows "Nothing on the way". Neither state adds a Home button.
 
 ```quint
 type DeliveryGlanceKind =

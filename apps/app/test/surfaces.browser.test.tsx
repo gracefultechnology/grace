@@ -5,6 +5,8 @@ import { act } from "react";
 import { createRoot } from "react-dom/client";
 import { expect, it } from "vitest";
 import { page, userEvent } from "vitest/browser";
+import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe";
+import { Agent } from "../src/agent.vibe";
 import { application } from "../src/app.vibe";
 import { CarePlatform } from "../src/carePlatform.vibe";
 import { homeTrack, type Shortcut } from "../src/shortcuts.vibe";
@@ -262,14 +264,28 @@ it("Rides booking, Delivery item edit/checkout, Services visit-day, HazardSheet,
   expect(enclave.requests.some((r) => r.path === "/api/product/enclave/concierge/rides" && r.body.includes('"bookRide"'))).toBe(true);
   await act(() => userEvent.click(page.getByRole("button", { name: "Close Rides" })));
 
-  await openHomeApp(7, /^Delivery\b/, "Delivery");
+  // spec/app/shell.md, "Story: Reach everyday tasks from Home"
+  await act(() => userEvent.click(page.getByRole("button", { name: "Page 7", exact: true })));
+  await expect.element(page.getByRole("button", { name: /^Passwords\b/ })).toBeVisible();
+  expect(page.getByRole("button", { name: /^(Delivery|Services)\b/ }).query()).toBeNull();
+  const openWithGrace = async (surface: "Delivery" | "Services") => {
+    await act(() => runtime.runPromise(Effect.gen(function* () {
+      const { assistant } = yield* (yield* Workspaces).get();
+      const result = yield* (yield* Agent).apply([{ kind: "open", surface }], {
+        origin: "Typed", generation: assistant.conversation.generation, workVersion: assistant.workVersion,
+      });
+      expect(result[0]?.outcome).toBe("Applied");
+    })));
+    await expect.element(page.getByRole("region", { name: surface, exact: true })).toBeVisible();
+  };
+  await openWithGrace("Delivery");
   await act(() => userEvent.click(page.getByRole("button", { name: "Add 2% Milk (half gallon)" })));
   await act(() => userEvent.click(page.getByRole("button", { name: "Check out" })));
   await expect.element(page.getByText("Your orders")).toBeVisible();
   expect(enclave.requests.some((r) => r.path === "/api/product/enclave/concierge/grocery" && r.body.includes('"submitGroceryCart"'))).toBe(true);
   await act(() => userEvent.click(page.getByRole("button", { name: "Close Delivery" })));
 
-  await openHomeApp(7, /^Services\b/, "Services");
+  await openWithGrace("Services");
   await act(() => userEvent.click(page.getByRole("button", { name: "Check prices" })));
   await expect.element(page.getByRole("button", { name: "Hire" })).toBeVisible();
   await act(() => userEvent.click(page.getByRole("button", { name: "Hire" })));
@@ -377,18 +393,18 @@ it("HomeScreen without Passwords reflows cleanly across N=0, 7, and 16 shortcuts
           videoCalling={videoCallingEnabled ? { title: "Video calling" } : undefined}
           reminders={{ title: "Reminders" }}
           photos={{ title: "Photos", photos: [] }}
+          page="DocumentsAndRides"
           panels={homeTrack(makeShortcuts(count), false, videoCallingEnabled)}
           music={{ status: "Paused" }}
           videos={{ title: "Videos" }}
-          delivery={{ title: "Delivery" }}
           rides={{ title: "Rides" }}
-          services={{ title: "Services" }}
           documents={{ title: "Documents" }}
         />,
       );
       await Promise.resolve();
     });
     expect(host.querySelector('[data-home-card="passwords"]')).toBeNull();
+    expect(host.textContent).not.toMatch(/Delivery|Services/);
     expect(host.querySelector('[data-home-card="videoCalling"]') !== null).toBe(videoCallingEnabled);
     return host.querySelectorAll('[data-home-pager] button[aria-label^="Page "]').length;
   };

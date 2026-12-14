@@ -1,8 +1,8 @@
 // spec/app/shell.md, "Story: Reach everyday tasks from Home"; spec/shared/calling.md, "Story: See video calling on Home"; spec/app/music.md, "Story: Listen to the radio"; spec/app/music.md, "Story: See the radio on Home"; spec/app/videos.md, "Story: Watch what my family sent"; spec/app/videos.md, "Story: See videos on Home"; spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"
-import { deliveryGlance, rideGlance, servicesGlance } from "@repo/concierge";
-import { homePaused, personOf } from "@repo/shared";
+import { rideGlance } from "@repo/concierge";
+import { personOf } from "@repo/shared";
 import type { HomeMusicCardProps, HomeServiceCardProps } from "@repo/ui";
-import { deliveryLineIsLive, rideLineIsLive, servicesLineIsLive } from "../gen/app__shell.ts";
+import { rideLineIsLive } from "../gen/app__shell.ts";
 import { musicGlance } from "../gen/app__music.ts";
 import { videoGlance } from "../gen/app__videos.ts";
 import { type CarePlatformSnapshot, primaryHelperNameOf } from "./carePlatform.vibe";
@@ -235,7 +235,7 @@ export function buildDocumentsCard(
 
 type OpenCard = { readonly disabled: boolean; readonly onClick: () => void };
 
-// spec/app/shell.md, "Offline, the Rides, Delivery, Services and Video calling cards hide every line that says something is happening now"
+// spec/app/shell.md, "Offline, Rides, Delivery, Services and Video calling hide every line that says something is happening now"
 function offlineServiceCard(title: string, live: boolean, open: OpenCard): HomeServiceCardProps {
   return { title, status: live ? "Last updated a few minutes ago" : "Needs the internet", rows: [], ...open };
 }
@@ -263,51 +263,4 @@ export function buildRidesCard(
     rows: ride ? [{ id: ride.id, label: ride.destination, detail: ride.driver.firstName ? `Driver: ${ride.driver.firstName}` : status }] : [],
     ...open,
   };
-}
-
-// spec/concierge/groceryAndErrands.md, "Story: See delivery on Home"
-export function buildDeliveryCard(
-  snapshot: CarePlatformSnapshot,
-  online: boolean,
-  open: OpenCard,
-): HomeServiceCardProps {
-  const helperName = primaryHelperNameOf(snapshot.circle);
-  const glance = deliveryGlance(snapshot.deliveries);
-  if (!online && (glance.rank === 0 || deliveryLineIsLive(glance.kind))) return offlineServiceCard("Delivery", deliveryLineIsLive(glance.kind), open);
-  const low = snapshot.medicines.meds.find((med) => med.daysSupplyRemaining <= 7);
-  const status = {
-    DeliveryNotSetUp: "Not set up", NothingOnTheWay: low ? `${low.name} running low` : "Nothing on the way",
-    RestockDue: `${glance.dueCount} to restock`, ReadyToCheckOut: "Ready to check out", CameToday: "Came today",
-    Arriving: "On the way", CaregiverSaidNo: `${helperName} said not now`, WaitingForCaregiver: `Waiting for ${helperName}`,
-    DidItCome: "Did it come?", ProblemWithOrder: "Check your order", FinishYourOrder: "Finish your order",
-  }[glance.kind];
-  return { title: "Delivery", status, rows: [], ...open };
-}
-
-// spec/concierge/homeServices.md, "Story: See Services on Home"
-export function buildServicesCard(
-  snapshot: CarePlatformSnapshot,
-  online: boolean,
-  open: { readonly disabled: boolean; readonly onClick: () => void },
-): HomeServiceCardProps {
-  if (homePaused(snapshot.circle)) {
-    return {
-      title: "Services",
-      status: "Home problem open — visits paused",
-      badge: "Paused",
-      badgeTone: "warn",
-      rows: [],
-      ...open,
-    };
-  }
-  const helperName = primaryHelperNameOf(snapshot.circle);
-  const glance = servicesGlance(snapshot.services);
-  if (!online && (glance.rank === 0 || servicesLineIsLive(glance.kind))) return offlineServiceCard("Services", servicesLineIsLive(glance.kind), open);
-  const status = {
-    ServicesNotSetUp: "Not set up", NothingBooked: "Nothing booked", AskingPros: "Calling around",
-    DeskLooking: "Getting prices", PricesIn: "Prices are in", VisitBooked: "Visit booked", BookingPro: "Booking…",
-    VisitArrived: "They’re here", CancellingVisit: "Cancelling…", WaitingForCaregiverOk: `Waiting for ${helperName}`,
-    CaregiverSaidNoJob: `${helperName} said not now`, NoOneFree: "No one free", NoShowJob: "No one came", HomePaused: "Home paused",
-  }[glance.kind];
-  return { title: "Services", status, rows: [], ...open };
 }

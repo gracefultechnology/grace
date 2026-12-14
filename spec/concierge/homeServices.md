@@ -10,7 +10,7 @@ Money is in cents. Jobs and the businesses asked about each job are kept in two 
 
 ### Services says Not set up until a caregiver switches it on, and only a caregiver sets the limit and the Trusted Pros
 
-Before a caregiver switches Services on with the home address, no job can start and the Home card says "Not set up" with "Susan can set this up from her phone." Only a caregiver sets the services spending limit, whether she is asked before every hire ("Ask me every time"), and adds Trusted Pros. The home address is a secret: it reaches no field the rest of Grace reads.
+Before a caregiver switches Services on with the home address, no job can start. Services reports "Not set up" in its own setup flow. Home has no Services button at any stage. Only a caregiver sets the services spending limit, whether she is asked before every hire ("Ask me every time"), and adds Trusted Pros. The home address is a secret: it reaches no field the rest of Grace reads.
 
 ```quint
 import careCircle as CC from "../shared/careCircle"
@@ -536,13 +536,13 @@ pure def alwaysHazardKeepsTheFixingTradesJobUrgent(s: Services): bool =
   s.jobs.every(j => (isOpenJob(j.phase) and fixingTrade(s.openProblems, j.category)) implies j.urgent)
 ```
 
-## Story: See Services on Home
+## Story: Check service visit status
 
-> As Margaret, I want the Services card to tell me in one line what matters now: who Grace is calling, the price that is in, waiting for Susan, booking, the visit time, that they are here, or that Services is paused for a problem at home ("Home paused").
+> As Margaret, I want the Services summary to tell me in one line what matters now: who Grace is calling, the price that is in, waiting for Susan, booking, the visit time, that they are here, or that Services is paused for a problem at home ("Home paused").
 
-### The Home card shows the most urgent job
+### The Services summary shows the most urgent job
 
-Most urgent first: "Home paused" (a problem at home is open and no job fixes it), "Mike's didn't come", "No one could come", "Susan said not now", "Waiting for Susan", "Cancelling…", "Mike's arrived", "Booking Mike's…", the booked visit ("Mike's Plumbing · Thursday 10 am"), the prices that are in ("3 plumbers can come", or Grace's pick "Mike's · $180 total"), "A person from Grace's team is calling around", and "Grace is calling 3 plumbers"; an urgent job comes before every other job. With no open job it says "Nothing booked", and before set-up "Not set up" with "Susan can set this up from her phone."
+Most urgent first: "Home paused" (a problem at home is open and no job fixes it), "Mike's didn't come", "No one could come", "Susan said not now", "Waiting for Susan", "Cancelling…", "Mike's arrived", "Booking Mike's…", the booked visit ("Mike's Plumbing · Thursday 10 am"), the prices that are in ("3 plumbers can come", or Grace's pick "Mike's · $180 total"), "A person from Grace's team is calling around", and "Grace is calling 3 plumbers"; an urgent job comes before every other job. When Services is on and there is no open job, it says "Nothing booked". Before setup it says "Not set up". Neither state adds a Home button. An active problem at home still has its own alert.
 
 ```quint
 type ServicesGlanceKind =

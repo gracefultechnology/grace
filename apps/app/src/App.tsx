@@ -32,12 +32,10 @@ import { Grace } from "./Grace.tsx";
 import { ActiveHazardSheet } from "./HazardSheet.tsx";
 import {
   activeCallNameOf,
-  buildDeliveryCard,
   buildDocumentsCard,
   buildMusicCard,
   buildRemindersCard,
   buildRidesCard,
-  buildServicesCard,
   buildVideoCallingCard,
   buildVideosCard,
   greetingNameOf,
@@ -165,8 +163,6 @@ const visitDocuments: WorkspaceEvent = { type: "visit", destination: "Documents"
 const visitMusic: WorkspaceEvent = { type: "visit", destination: "Music" };
 const visitVideos: WorkspaceEvent = { type: "visit", destination: "Videos" };
 const visitRides: WorkspaceEvent = { type: "visit", destination: "Rides" };
-const visitDelivery: WorkspaceEvent = { type: "visit", destination: "Delivery" };
-const visitServices: WorkspaceEvent = { type: "visit", destination: "Services" };
 const visitPasswords: WorkspaceEvent = { type: "visit", destination: "Passwords" };
 const visitSettings: WorkspaceEvent = { type: "visit", destination: "DeviceSettings" };
 const openGraceEvent: WorkspaceEvent = { type: "openGrace" };
@@ -575,8 +571,6 @@ const selectHomeSlice = (workspace: Workspace | undefined) => {
     canMusic: enabled(workspace, visitMusic, "Person"),
     canVideos: enabled(workspace, visitVideos, "Person"),
     canRides: enabled(workspace, visitRides, "Person"),
-    canDelivery: enabled(workspace, visitDelivery, "Person"),
-    canServices: enabled(workspace, visitServices, "Person"),
     canPasswords: enabled(workspace, visitPasswords, "Person"),
     canAskGrace: canAskGrace(workspace),
   };
@@ -620,8 +614,6 @@ type HomeVisitProps = {
   readonly music: { readonly disabled: boolean; readonly onClick: () => void };
   readonly videos: { readonly disabled: boolean; readonly onClick: () => void };
   readonly rides: { readonly disabled: boolean; readonly onClick: () => void };
-  readonly delivery: { readonly disabled: boolean; readonly onClick: () => void };
-  readonly services: { readonly disabled: boolean; readonly onClick: () => void };
   readonly passwords: { readonly disabled: boolean; readonly onClick: () => void };
 };
 
@@ -652,8 +644,6 @@ function HomeScreenConnected({
   videos,
   documents,
   rides,
-  delivery,
-  services,
   passwords,
   readable,
   onAskGrace,
@@ -685,8 +675,6 @@ function HomeScreenConnected({
   videos: HomeScreenProps["videos"];
   documents: HomeScreenProps["documents"];
   rides: HomeScreenProps["rides"];
-  delivery: HomeScreenProps["delivery"];
-  services: HomeScreenProps["services"];
   passwords: HomeScreenProps["passwords"];
   readable: ManagedReadable;
   onAskGrace: (() => void) | undefined;
@@ -764,8 +752,6 @@ function HomeScreenConnected({
       videos={videos}
       documents={documents}
       rides={rides}
-      delivery={delivery}
-      services={services}
       passwords={passwords}
       panels={panels}
       pager={{ step: homeStep }}
@@ -832,8 +818,6 @@ function HomeSurface({ top, bottom, docked, keyboard, covered }: { top: number; 
   const canMusic = slice?.canMusic ?? false;
   const canVideos = slice?.canVideos ?? false;
   const canRides = slice?.canRides ?? false;
-  const canDelivery = slice?.canDelivery ?? false;
-  const canServices = slice?.canServices ?? false;
   const canPasswords = slice?.canPasswords ?? false;
   const visitProps = useMemo<HomeVisitProps>(() => ({
     calendar: { disabled: !canCalendar, onClick: openSurface("Calendar") },
@@ -846,10 +830,8 @@ function HomeSurface({ top, bottom, docked, keyboard, covered }: { top: number; 
     music: { disabled: !canMusic, onClick: openSurface("Music") },
     videos: { disabled: !canVideos, onClick: openSurface("Videos") },
     rides: { disabled: !canRides, onClick: openSurface("Rides") },
-    delivery: { disabled: !canDelivery, onClick: openSurface("Delivery") },
-    services: { disabled: !canServices, onClick: openSurface("Services") },
     passwords: { disabled: !canPasswords, onClick: openSurface("Passwords") },
-  }), [canCalendar, canEmail, canBrowser, canVideoCalling, canReminders, canPhotos, canDocuments, canMusic, canVideos, canRides, canDelivery, canServices, canPasswords, openSurface]);
+  }), [canCalendar, canEmail, canBrowser, canVideoCalling, canReminders, canPhotos, canDocuments, canMusic, canVideos, canRides, canPasswords, openSurface]);
 
   const connectivity = slice?.connectivity ?? "Offline";
   const online = slice?.online ?? false;
@@ -880,8 +862,6 @@ function HomeSurface({ top, bottom, docked, keyboard, covered }: { top: number; 
   const videosProps = useMemo(() => buildVideosCard(care, online, visitProps.videos), [care, online, visitProps.videos]);
   const documentsProps = useMemo(() => buildDocumentsCard(files, visitProps.documents), [files, visitProps.documents]);
   const ridesProps = useMemo(() => buildRidesCard(care, online, visitProps.rides), [care, online, visitProps.rides]);
-  const deliveryProps = useMemo(() => buildDeliveryCard(care, online, visitProps.delivery), [care, online, visitProps.delivery]);
-  const servicesProps = useMemo(() => buildServicesCard(care, online, visitProps.services), [care, online, visitProps.services]);
   const homeGreetingName = savedGreetingName(savedDetailsState) || greetingNameOf(care) || undefined;
 
   const passwordsCardProps = useMemo(
@@ -926,8 +906,6 @@ function HomeSurface({ top, bottom, docked, keyboard, covered }: { top: number; 
             videos={videosProps}
             documents={documentsProps}
             rides={ridesProps}
-            delivery={deliveryProps}
-            services={servicesProps}
             passwords={passwordsCardProps}
             readable={readable}
             onAskGrace={slice.canAskGrace ? () => void help("addToCalendar") : undefined}

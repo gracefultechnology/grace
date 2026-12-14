@@ -48,18 +48,6 @@ const documentsCard = {
   rows: [{ id: "visit", label: "Visit form.pdf", detail: "From Dr. Patel" }],
 };
 
-const deliveryCard = {
-  title: "Delivery",
-  status: "Groceries & refills",
-  rows: [{ id: "groceries", label: "Whole Foods", detail: "Usual list ready" }],
-};
-
-const servicesCard = {
-  title: "Services",
-  status: "Help around the house",
-  rows: [{ id: "plumber", label: "Plumber · Electrician · Handyman" }],
-};
-
 const home: HomeScreenProps = {
   panels: [
     { page: "MainCards", slot: { tag: "CalendarSlot" } },
@@ -90,8 +78,6 @@ const home: HomeScreenProps = {
   videos: videosCard,
   documents: documentsCard,
   rides: ridesCard,
-  delivery: deliveryCard,
-  services: servicesCard,
   passwords,
   onPageChange,
 };
@@ -133,7 +119,7 @@ export const meta: ComponentMeta<HomeScreenProps> = {
     "Page 5 Photos & Shortcuts": { ...home, page: "FirstShortcuts" },
     "Page 6 Shortcuts": { ...home, page: "SecondShortcuts" },
     "Page 7 Documents & Rides": { ...home, page: "DocumentsAndRides" },
-    "Page 8 Delivery & Passwords": { ...home, page: "DeliveryAndPasswords" },
+    "Page 8 Documents & Passwords": { ...home, page: "DeliveryAndPasswords" },
     "Layout Compact": compact,
     "Compact Page Calls": { ...compact, page: "CallsAndReminders" },
     "Layout Greeting": { ...home, layout: "greeting", className: "grace-compact bottom-[578px]" },
@@ -158,8 +144,9 @@ export const meta: ComponentMeta<HomeScreenProps> = {
   play: {
     Default: tapCalls("More apps", onPageChange, { args: ["VideoPage"], rest: true }),
     "Compact Page Calls": tapCalls("Previous page", onPageChange, { args: ["VideoPage"], rest: true }),
-    "Page 8 Delivery & Passwords": async ({ canvasElement }: { canvasElement: HTMLElement }) => {
+    "Page 8 Documents & Passwords": async ({ canvasElement }: { canvasElement: HTMLElement }) => {
       const canvas = within(canvasElement);
+      await expect(canvas.queryByRole("button", { name: /^(Delivery|Services)\b/ })).toBeNull();
       await expect(canvas.getByRole("button", { name: "Page 8" }).getAttribute("aria-current")).toBe("true");
       await userEvent.click(canvas.getByRole("button", { name: "Previous page" }));
       await expect(onPageChange).toHaveBeenCalledWith("DocumentsAndRides");
