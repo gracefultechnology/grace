@@ -163,6 +163,9 @@ it.each(inject("browserBenchmarks"))('Follow Grace to a benchmark link $titleId 
       expect(reviewed).toHaveLength(1);
     }
     await userEvent.click(page.getByRole("button", { name: "Collapse", exact: true }));
+    const panel = page.getByRole("region", { name: "Grace", exact: true });
+    await expect.element(panel).toHaveAttribute("data-size", "compact");
+    await expect.element(panel).not.toHaveAttribute("data-moving");
     await userEvent.click(page.getByRole("button", { name: "Start read plan" }));
     const showLink = page.getByRole("button", { name: "Show me the link" });
     const plan = page.getByRole("region", { name: "Task plan" });
