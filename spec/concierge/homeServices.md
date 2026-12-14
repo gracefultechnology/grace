@@ -405,9 +405,14 @@ pure def declineVendorQuote(s: Services, jobId: str, by: HomeActor): Services =
 
 ### A visit is booked only on the business's yes on the call, and a changed price or time needs a new tap
 
+When an older saved job has prices without evidence, Grace drops those prices and their pending approvals. A visit already hired keeps its history. If the business changes the terms or misses the visit and there are no supported prices left to offer, Grace goes back to asking for prices.
+
 On the booking call Grace offers exactly the tapped business, time and price. The business's yes, recorded on the call, books the visit, which then goes on the calendar; until then the job says "Booking…", never booked. If the business changes the price or the time on the call, nothing is booked: the new price and time, with that call's evidence, become a new revision and the job returns to prices ready, with the tap and any OK cleared, so a new tap is needed. Changed by the owner's decision of 2026-12-07: before it, changed terms could be recorded without the call's evidence.
 
 ```quint
+pure def availablePricePhase(s: Services, jobId: str): JobPhase =
+  if (s.asks.some(a => a.jobId == jobId and a.status == Priced)) PricesReady else Asking
+
 pure def canRecordBookingResult(s: Services, jobId: str, agreed: bool, evidenceRef: str, newPriceCents: int, newSlot: int, by: HomeActor): bool =
   by == ConciergeAgent and evidenceRef != "" and (not(agreed) implies (newPriceCents > 0 and newSlot > 0)) and
   s.jobs.some(j => j.id == jobId and j.phase == Booking and not(j.cancelling))
@@ -427,7 +432,7 @@ pure def recordBookingResult(s: Services, jobId: str, agreed: bool, evidenceRef:
     jobs: s.jobs.listMap(j =>
       if (j.id == jobId and j.phase == Booking and not(j.cancelling))
         (if (agreed) { ...j, phase: Booked, bookedEvidence: evidenceRef }
-         else { ...j, phase: PricesReady, tappedBy: NoTap, pickedPro: "", pickedSlot: 0, pickedRevision: 0, pickedPriceCents: 0,
+         else { ...j, phase: availablePricePhase(s, jobId), tappedBy: NoTap, pickedPro: "", pickedSlot: 0, pickedRevision: 0, pickedPriceCents: 0,
                 coSignNeeded: false, coSignedBy: NoTap, coSignedPro: "", coSignedRevision: 0 })
       else j) }
 }
@@ -483,7 +488,7 @@ pure def canOfferOtherPrices(s: Services, jobId: str, by: HomeActor): bool =
 pure def offerOtherPrices(s: Services, jobId: str, by: HomeActor): Services =
   { ...s, jobs: s.jobs.listMap(j =>
       if (j.id == jobId and j.phase == NoShow)
-        { ...j, phase: PricesReady, urgent: j.urgent or fixingTrade(s.openProblems, j.category), tappedBy: NoTap, pickedPro: "", pickedSlot: 0,
+        { ...j, phase: availablePricePhase(s, jobId), urgent: j.urgent or fixingTrade(s.openProblems, j.category), tappedBy: NoTap, pickedPro: "", pickedSlot: 0,
           pickedRevision: 0, pickedPriceCents: 0, coSignNeeded: false, coSignedBy: NoTap, coSignedPro: "", coSignedRevision: 0, bookedEvidence: "" }
       else j) }
 ```

@@ -421,7 +421,7 @@ export const homeServicesFromMachine = Layer.effect(
 )
 
 export const homeServicesLive = (start: Services = homeServicesInitial) =>
-  Layer.provide(homeServicesFromMachine, machine(start))
+  Layer.provide(Layer.fresh(homeServicesFromMachine), machine(start))
 
 export effect function readHomeServicesService() {
   return try (try HomeServicesService).state()

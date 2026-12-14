@@ -1339,6 +1339,7 @@ it.effect(
         try assertDeep([restored.jobs[0]?.phase, restored.jobs[0]?.coSignedBy], ["Asking", "NoTap"])
         provide Layer.provideMerge(homeServicesLive(restored), homeDeps) {
           const recovered = try HomeServicesService
+          try assertDeep(try recovered.state(), restored)
           try assertDeep(try captureErrorTag(recovered.releaseAddressAndDispatch("job-1", pro, sentBy("SeniorOwner"))), "Rejected")
           try assertDeep((try recovered.state()).jobs[0]?.addressReleased, false)
         }
@@ -1349,7 +1350,14 @@ it.effect(
           ["Booking", true, "PersonOnTablet"],
         )
 
-        const bounced = try home.recordBookingResult({ jobId: "job-1", agreed: false, evidenceRef: "call-rec-0", newPriceCents: 18500, newSlot: 2040 })
+        const changedTerms = { jobId: "job-1", agreed: false, evidenceRef: "call-rec-0", newPriceCents: 18500, newSlot: 2040 }
+        const previousHire = try decodeHomeServicesState(previousRecord(hired))
+        provide Layer.provideMerge(homeServicesLive(previousHire), homeDeps) {
+          const recovered = try HomeServicesService
+          const changed = try recovered.recordBookingResult(changedTerms)
+          try assertDeep([changed.jobs[0]?.phase, (try recovered.glance()).kind], ["Asking", "NotConnectedYet"])
+        }
+        const bounced = try home.recordBookingResult(changedTerms)
         try assertDeep(
           [jobOf(bounced, "job-1")?.phase, jobOf(bounced, "job-1")?.tappedBy, (try home.state()).asks.find((a) => a.proId === pro)?.slot],
           ["PricesReady", "NoTap", 2040],
@@ -1363,7 +1371,14 @@ it.effect(
         const approvedHire = try home.releaseAddressAndDispatch("job-1", pro, sentBy("PrimaryCaregiver"))
         try assertDeep([jobOf(approvedHire, "job-1")?.phase, jobOf(approvedHire, "job-1")?.tappedBy], ["Booking", "CaregiverInCompanion"])
         const booked = try home.recordBookingResult({ jobId: "job-1", agreed: true, evidenceRef: "call-rec-1", newPriceCents: 0, newSlot: 0 })
-        try assertDeep((try decodeHomeServicesState(previousRecord(booked))).jobs, booked.jobs)
+        const previousVisit = try decodeHomeServicesState(previousRecord(booked))
+        try assertDeep(previousVisit.jobs, booked.jobs)
+        provide Layer.provideMerge(homeServicesLive(previousVisit), homeDeps) {
+          const recovered = try HomeServicesService
+          try recovered.reportNoShow("job-1", sentBy("SeniorOwner"))
+          const retry = try recovered.offerOtherPrices("job-1", sentBy("SeniorOwner"))
+          try assertDeep([retry.jobs[0]?.phase, (try recovered.glance()).kind], ["Asking", "NotConnectedYet"])
+        }
         try assertDeep([jobOf(booked, "job-1")?.phase, jobOf(booked, "job-1")?.bookedEvidence], ["Booked", "call-rec-1"])
         try assertDeep(try captureErrorTag(home.completeService("job-1", "", sentBy("SeniorOwner"))), "Rejected")
         const here = try home.markArrived("job-1", sentBy("SeniorOwner"))
@@ -1380,6 +1395,7 @@ it.effect(
         const earlier = try decodeHomeServicesState(previousRecord(withPro))
         provide Layer.provideMerge(homeServicesLive(earlier), homeDeps) {
           const restored = try HomeServicesService
+          try assertDeep(try restored.state(), earlier)
           const updated = try restored.addTrustedPro("trusted-plumbing-1", "+12065550100", sentBy("SeniorOwner"))
           try assertDeep(updated.trustedPros, withPro.trustedPros)
           try assertDeep(updated.proPhones, withPro.proPhones)
