@@ -1317,7 +1317,7 @@ describe("Grace story-driven QA coverage", () => {
       try care.reportRadioList(true)
       const reachedSnap = try care.snapshot()
       const readyCard = try Effect.try(() => buildMusicCard(reachedSnap, true, open, () => undefined))
-      try care.playMusic("classical")
+      try care.playMusic("classical-mpr")
       const startingSnap = try care.snapshot()
       const startingCard = try Effect.try(() => buildMusicCard(startingSnap, true, open, () => undefined))
       try care.reportMusicPlaying()
@@ -1359,8 +1359,8 @@ describe("Grace story-driven QA coverage", () => {
             enclaveRoutes.add(`${(entry[1] ?? "").toUpperCase()} ${entry[2] ?? ""}`)
           }
           const drifted = APP_ENCLAVE_ENDPOINTS.filter((ep) => !enclaveRoutes.has(`${ep.method} ${ep.path}`))
-          assert.equal(APP_ENCLAVE_ENDPOINTS.length, 33)
-          assert.equal(enclaveRoutes.size, 60)
+          assert.equal(APP_ENCLAVE_ENDPOINTS.length, 35)
+          assert.equal(enclaveRoutes.size, 62)
           assert.deepStrictEqual(drifted, [])
         })
       }

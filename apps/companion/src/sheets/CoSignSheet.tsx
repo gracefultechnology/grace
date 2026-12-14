@@ -29,6 +29,7 @@ import { askOf, priceCeiling, type Services } from "../../gen/concierge__homeSer
 import type { Rides } from "../../gen/concierge__ridePlanning.ts";
 import {
   formatCents,
+  formatOrderTotal,
   formatProName,
   formatServiceCategory,
   formatShortMinute,
@@ -218,7 +219,7 @@ function OrderCoSignView({
             category="grocery"
             title={`${order.kind} order (${order.itemCount} items)`}
             vendor={vendorName}
-            amount={formatCents(order.totalCents)}
+            amount={formatOrderTotal(order)}
             anomalyLabel={
               order.restricted
                 ? "Restricted item"
@@ -227,8 +228,8 @@ function OrderCoSignView({
                   : undefined
             }
             items={[
-              { id: "items", label: `${order.itemCount} items`, amount: formatCents(order.totalCents) },
-              { id: "note", label: order.deliveryNote, amount: order.totalKnown ? "Exact" : "Estimate" },
+              { id: "items", label: `${order.itemCount} items`, amount: formatOrderTotal(order) },
+              { id: "note", label: order.deliveryNote, amount: order.totalKnown ? "Exact" : order.totalCents > 0 ? "Estimate" : "Not priced yet" },
             ]}
             privacyNote={`Approving lets ${ctx.nameForHer} tap Check out on her tablet.`}
             requireInspection={order.restricted}
@@ -243,7 +244,7 @@ function OrderCoSignView({
         ) : (
           <CoSignTerminalPanel
             headline={statusLabel}
-            detail={`${vendorName} · ${order.itemCount} items (${formatCents(order.totalCents)})`}
+            detail={`${vendorName} · ${order.itemCount} items (${formatOrderTotal(order)})`}
             canRetry={ctx.failedAction}
             onRetry={() => ctx.runKeepOpen((shell) => shell.approveOrder(order.id))}
             onClose={ctx.onClose}
@@ -278,7 +279,7 @@ function HireCoSignView({
   const status = hireSheetOf(job);
   const overLimit = approveNeedsFaceId("AHire", totalCents, limits);
   const showAddress = sheetShowsAddress(job.phase, job.addressReleased);
-  const vendorName = formatProName(proId || job.category);
+  const vendorName = ask.businessName || formatProName(proId || job.category);
   const categoryName = formatServiceCategory(job.category);
   const resolvedAddress = homeAddress.trim() || "Home address on file";
   const statusLabel = ctx.failedAction ? "Failed" : sheetStatusText(status, job.bookedEvidence, ctx.nameForHer, job.caregiverDeclined);

@@ -171,12 +171,16 @@ function makeOperatorAndHydrationActions(
   callMediaStore: ReactiveStore<CompanionCallMediaState>,
   enclave: EnclaveClient.Shape,
   videoCallingEnabled: boolean,
+  loadStations: () => void!unknown,
 ) {
   return {
     effect hydrateFromEnclave() {
       const session = try sessionSvc.get()
       if (session.kind !== "Connected") return false
       let hydrated = false
+
+      const stationsLoaded = Effect.as(loadStations(), true) catch () => false
+      if (stationsLoaded) hydrated = true
 
       const circleSnap = enclave.fetchCircle() catch effect () => undefined
       if (circleSnap !== undefined) {
@@ -403,6 +407,7 @@ const companionShellLive = (bridge: CompanionNativeBridge, enablePolling: boolea
       const identityStore = (try IdentityStore).store
 
       const circleActions = makeCircleActions(sessionSvc, today, circle, enclave)
+      const mediaActions = makeMediaActions(sessionSvc, mediaStore, circle, enclave)
       const pairingActions = makePairingActions(
         sessionSvc,
         resetter,
@@ -426,6 +431,7 @@ const companionShellLive = (bridge: CompanionNativeBridge, enablePolling: boolea
         callMediaStore,
         enclave,
         videoCallingEnabled,
+        mediaActions.loadStations,
       )
 
       try syncVideoCallingFlag(pairing, calling, circle, videoCallingEnabled)
@@ -464,7 +470,7 @@ const companionShellLive = (bridge: CompanionNativeBridge, enablePolling: boolea
           aboutHerStore,
           enclave,
         ),
-        ...makeMediaActions(sessionSvc, mediaStore, enclave),
+        ...mediaActions,
         ...makeVaultActions(sessionSvc, bridge, vault, activityLogStore, passwordVaultStore, parityStore, enclave),
         ...makeDocumentActions(sessionSvc, vault, enclave),
         ...makeCalendarActions(sessionSvc, calendar, rides, uiMetaStore, calendarMetaStore, enclave),

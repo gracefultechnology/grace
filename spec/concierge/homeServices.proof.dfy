@@ -1,16 +1,17 @@
-lemma recordVendorQuote_ensures(s: Services, jobId: string, proId: string, priceKind: PriceKind, priceCents: int, priceHiCents: int, slot: int, by_: HomeActor)
-  ensures (inv(s) ==> canRecordVendorQuote(s, jobId, proId, priceKind, priceCents, priceHiCents, slot, by_) ==> alwaysNoJobBeforeSetUp(recordVendorQuote(s, jobId, proId, priceKind, priceCents, priceHiCents, slot, by_)))
-  ensures (inv(s) ==> canRecordVendorQuote(s, jobId, proId, priceKind, priceCents, priceHiCents, slot, by_) ==> alwaysTrustedProsCheckedBeforeGooglePlaces(recordVendorQuote(s, jobId, proId, priceKind, priceCents, priceHiCents, slot, by_)))
-  ensures (inv(s) ==> canRecordVendorQuote(s, jobId, proId, priceKind, priceCents, priceHiCents, slot, by_) ==> alwaysAddressWithheldUntilVendorApproved(recordVendorQuote(s, jobId, proId, priceKind, priceCents, priceHiCents, slot, by_)))
-  ensures (inv(s) ==> canRecordVendorQuote(s, jobId, proId, priceKind, priceCents, priceHiCents, slot, by_) ==> alwaysBookedHasEvidence(recordVendorQuote(s, jobId, proId, priceKind, priceCents, priceHiCents, slot, by_)))
-  ensures (inv(s) ==> canRecordVendorQuote(s, jobId, proId, priceKind, priceCents, priceHiCents, slot, by_) ==> alwaysCancellingWaitsForTheCall(recordVendorQuote(s, jobId, proId, priceKind, priceCents, priceHiCents, slot, by_)))
-  ensures (inv(s) ==> canRecordVendorQuote(s, jobId, proId, priceKind, priceCents, priceHiCents, slot, by_) ==> alwaysHazardKeepsTheFixingTradesJobUrgent(recordVendorQuote(s, jobId, proId, priceKind, priceCents, priceHiCents, slot, by_)))
-  ensures (inv(s) ==> canRecordVendorQuote(s, jobId, proId, priceKind, priceCents, priceHiCents, slot, by_) ==> stepHomeProblemFollowsTheCareCircle(s, "recordVendorQuote", recordVendorQuote(s, jobId, proId, priceKind, priceCents, priceHiCents, slot, by_)))
+lemma recordVendorQuote_ensures(s: Services, jobId: string, proId: string, priceKind: PriceKind, priceCents: int, priceHiCents: int, slot: int, evidenceRef: string, by_: HomeActor)
+  ensures (inv(s) ==> canRecordVendorQuote(s, jobId, proId, priceKind, priceCents, priceHiCents, slot, evidenceRef, by_) ==> alwaysNoAddressReleasedBeforeSetUp(recordVendorQuote(s, jobId, proId, priceKind, priceCents, priceHiCents, slot, evidenceRef, by_)))
+  ensures (inv(s) ==> canRecordVendorQuote(s, jobId, proId, priceKind, priceCents, priceHiCents, slot, evidenceRef, by_) ==> alwaysTrustedProsCheckedBeforeGooglePlaces(recordVendorQuote(s, jobId, proId, priceKind, priceCents, priceHiCents, slot, evidenceRef, by_)))
+  ensures (inv(s) ==> canRecordVendorQuote(s, jobId, proId, priceKind, priceCents, priceHiCents, slot, evidenceRef, by_) ==> alwaysAddressWithheldUntilVendorApproved(recordVendorQuote(s, jobId, proId, priceKind, priceCents, priceHiCents, slot, evidenceRef, by_)))
+  ensures (inv(s) ==> canRecordVendorQuote(s, jobId, proId, priceKind, priceCents, priceHiCents, slot, evidenceRef, by_) ==> alwaysBookedHasEvidence(recordVendorQuote(s, jobId, proId, priceKind, priceCents, priceHiCents, slot, evidenceRef, by_)))
+  ensures (inv(s) ==> canRecordVendorQuote(s, jobId, proId, priceKind, priceCents, priceHiCents, slot, evidenceRef, by_) ==> alwaysCancellingWaitsForTheCall(recordVendorQuote(s, jobId, proId, priceKind, priceCents, priceHiCents, slot, evidenceRef, by_)))
+  ensures (inv(s) ==> canRecordVendorQuote(s, jobId, proId, priceKind, priceCents, priceHiCents, slot, evidenceRef, by_) ==> alwaysHazardKeepsTheFixingTradesJobUrgent(recordVendorQuote(s, jobId, proId, priceKind, priceCents, priceHiCents, slot, evidenceRef, by_)))
+  ensures (inv(s) ==> canRecordVendorQuote(s, jobId, proId, priceKind, priceCents, priceHiCents, slot, evidenceRef, by_) ==> stepHomeProblemFollowsTheCareCircle(s, "recordVendorQuote", recordVendorQuote(s, jobId, proId, priceKind, priceCents, priceHiCents, slot, evidenceRef, by_)))
 {
-  if inv(s) && canRecordVendorQuote(s, jobId, proId, priceKind, priceCents, priceHiCents, slot, by_) {
-    var a := recordVendorQuote(s, jobId, proId, priceKind, priceCents, priceHiCents, slot, by_);
+  if inv(s) && canRecordVendorQuote(s, jobId, proId, priceKind, priceCents, priceHiCents, slot, evidenceRef, by_) {
+    var a := recordVendorQuote(s, jobId, proId, priceKind, priceCents, priceHiCents, slot, evidenceRef, by_);
     forall y | y in a.jobs
       ensures (!(y.searchedPlaces) || y.trustedChecked)
+      ensures (a.setUp || !y.addressReleased)
       ensures (onlyATapHired(y) && addressOnlyAfterATap(y))
       ensures bookedWasObserved(y)
       ensures cancellingOnlyAHiredVisit(y)
@@ -33,7 +34,7 @@ lemma recordVendorQuote_ensures(s: Services, jobId: string, proId: string, price
 }
 
 lemma recordNoQuote_ensures(s: Services, jobId: string, proId: string, saidNo: bool, by_: HomeActor)
-  ensures (inv(s) ==> canRecordNoQuote(s, jobId, proId, saidNo, by_) ==> alwaysNoJobBeforeSetUp(recordNoQuote(s, jobId, proId, saidNo, by_)))
+  ensures (inv(s) ==> canRecordNoQuote(s, jobId, proId, saidNo, by_) ==> alwaysNoAddressReleasedBeforeSetUp(recordNoQuote(s, jobId, proId, saidNo, by_)))
   ensures (inv(s) ==> canRecordNoQuote(s, jobId, proId, saidNo, by_) ==> alwaysTrustedProsCheckedBeforeGooglePlaces(recordNoQuote(s, jobId, proId, saidNo, by_)))
   ensures (inv(s) ==> canRecordNoQuote(s, jobId, proId, saidNo, by_) ==> alwaysAddressWithheldUntilVendorApproved(recordNoQuote(s, jobId, proId, saidNo, by_)))
   ensures (inv(s) ==> canRecordNoQuote(s, jobId, proId, saidNo, by_) ==> alwaysBookedHasEvidence(recordNoQuote(s, jobId, proId, saidNo, by_)))
@@ -45,6 +46,7 @@ lemma recordNoQuote_ensures(s: Services, jobId: string, proId: string, saidNo: b
     var a := recordNoQuote(s, jobId, proId, saidNo, by_);
     forall y | y in a.jobs
       ensures (!(y.searchedPlaces) || y.trustedChecked)
+      ensures (a.setUp || !y.addressReleased)
       ensures (onlyATapHired(y) && addressOnlyAfterATap(y))
       ensures bookedWasObserved(y)
       ensures cancellingOnlyAHiredVisit(y)
@@ -67,7 +69,7 @@ lemma recordNoQuote_ensures(s: Services, jobId: string, proId: string, saidNo: b
 }
 
 lemma askAPerson_ensures(s: Services, jobId: string, by_: HomeActor)
-  ensures (inv(s) ==> canAskAPerson(s, jobId, by_) ==> alwaysNoJobBeforeSetUp(askAPerson(s, jobId, by_)))
+  ensures (inv(s) ==> canAskAPerson(s, jobId, by_) ==> alwaysNoAddressReleasedBeforeSetUp(askAPerson(s, jobId, by_)))
   ensures (inv(s) ==> canAskAPerson(s, jobId, by_) ==> alwaysTrustedProsCheckedBeforeGooglePlaces(askAPerson(s, jobId, by_)))
   ensures (inv(s) ==> canAskAPerson(s, jobId, by_) ==> alwaysAddressWithheldUntilVendorApproved(askAPerson(s, jobId, by_)))
   ensures (inv(s) ==> canAskAPerson(s, jobId, by_) ==> alwaysBookedHasEvidence(askAPerson(s, jobId, by_)))
@@ -79,6 +81,7 @@ lemma askAPerson_ensures(s: Services, jobId: string, by_: HomeActor)
     var a := askAPerson(s, jobId, by_);
     forall y | y in a.jobs
       ensures (!(y.searchedPlaces) || y.trustedChecked)
+      ensures (a.setUp || !y.addressReleased)
       ensures (onlyATapHired(y) && addressOnlyAfterATap(y))
       ensures bookedWasObserved(y)
       ensures cancellingOnlyAHiredVisit(y)
@@ -101,7 +104,7 @@ lemma askAPerson_ensures(s: Services, jobId: string, by_: HomeActor)
 }
 
 lemma releaseAddressAndDispatch_ensures(s: Services, jobId: string, proId: string, by_: HomeActor)
-  ensures (inv(s) ==> canReleaseAddressAndDispatch(s, jobId, proId, by_) ==> alwaysNoJobBeforeSetUp(releaseAddressAndDispatch(s, jobId, proId, by_)))
+  ensures (inv(s) ==> canReleaseAddressAndDispatch(s, jobId, proId, by_) ==> alwaysNoAddressReleasedBeforeSetUp(releaseAddressAndDispatch(s, jobId, proId, by_)))
   ensures (inv(s) ==> canReleaseAddressAndDispatch(s, jobId, proId, by_) ==> alwaysTrustedProsCheckedBeforeGooglePlaces(releaseAddressAndDispatch(s, jobId, proId, by_)))
   ensures (inv(s) ==> canReleaseAddressAndDispatch(s, jobId, proId, by_) ==> alwaysAddressWithheldUntilVendorApproved(releaseAddressAndDispatch(s, jobId, proId, by_)))
   ensures (inv(s) ==> canReleaseAddressAndDispatch(s, jobId, proId, by_) ==> alwaysBookedHasEvidence(releaseAddressAndDispatch(s, jobId, proId, by_)))
@@ -114,6 +117,7 @@ lemma releaseAddressAndDispatch_ensures(s: Services, jobId: string, proId: strin
     AskOfSound(s, jobId, proId);
     forall y | y in a.jobs
       ensures (!(y.searchedPlaces) || y.trustedChecked)
+      ensures (a.setUp || !y.addressReleased)
       ensures (onlyATapHired(y) && addressOnlyAfterATap(y))
       ensures bookedWasObserved(y)
       ensures cancellingOnlyAHiredVisit(y)
@@ -136,7 +140,7 @@ lemma releaseAddressAndDispatch_ensures(s: Services, jobId: string, proId: strin
 }
 
 lemma approveVendorQuote_ensures(s: Services, jobId: string, proId: string, by_: HomeActor)
-  ensures (inv(s) ==> canApproveVendorQuote(s, jobId, proId, by_) ==> alwaysNoJobBeforeSetUp(approveVendorQuote(s, jobId, proId, by_)))
+  ensures (inv(s) ==> canApproveVendorQuote(s, jobId, proId, by_) ==> alwaysNoAddressReleasedBeforeSetUp(approveVendorQuote(s, jobId, proId, by_)))
   ensures (inv(s) ==> canApproveVendorQuote(s, jobId, proId, by_) ==> alwaysTrustedProsCheckedBeforeGooglePlaces(approveVendorQuote(s, jobId, proId, by_)))
   ensures (inv(s) ==> canApproveVendorQuote(s, jobId, proId, by_) ==> alwaysAddressWithheldUntilVendorApproved(approveVendorQuote(s, jobId, proId, by_)))
   ensures (inv(s) ==> canApproveVendorQuote(s, jobId, proId, by_) ==> alwaysBookedHasEvidence(approveVendorQuote(s, jobId, proId, by_)))
@@ -149,6 +153,7 @@ lemma approveVendorQuote_ensures(s: Services, jobId: string, proId: string, by_:
     AskOfSound(s, jobId, proId);
     forall y | y in a.jobs
       ensures (!(y.searchedPlaces) || y.trustedChecked)
+      ensures (a.setUp || !y.addressReleased)
       ensures (onlyATapHired(y) && addressOnlyAfterATap(y))
       ensures bookedWasObserved(y)
       ensures cancellingOnlyAHiredVisit(y)
@@ -171,7 +176,7 @@ lemma approveVendorQuote_ensures(s: Services, jobId: string, proId: string, by_:
 }
 
 lemma requestHireCoSign_ensures(s: Services, jobId: string, proId: string, by_: HomeActor)
-  ensures (inv(s) ==> canRequestHireCoSign(s, jobId, proId, by_) ==> alwaysNoJobBeforeSetUp(requestHireCoSign(s, jobId, proId, by_)))
+  ensures (inv(s) ==> canRequestHireCoSign(s, jobId, proId, by_) ==> alwaysNoAddressReleasedBeforeSetUp(requestHireCoSign(s, jobId, proId, by_)))
   ensures (inv(s) ==> canRequestHireCoSign(s, jobId, proId, by_) ==> alwaysTrustedProsCheckedBeforeGooglePlaces(requestHireCoSign(s, jobId, proId, by_)))
   ensures (inv(s) ==> canRequestHireCoSign(s, jobId, proId, by_) ==> alwaysAddressWithheldUntilVendorApproved(requestHireCoSign(s, jobId, proId, by_)))
   ensures (inv(s) ==> canRequestHireCoSign(s, jobId, proId, by_) ==> alwaysBookedHasEvidence(requestHireCoSign(s, jobId, proId, by_)))
@@ -184,6 +189,7 @@ lemma requestHireCoSign_ensures(s: Services, jobId: string, proId: string, by_: 
     AskOfSound(s, jobId, proId);
     forall y | y in a.jobs
       ensures (!(y.searchedPlaces) || y.trustedChecked)
+      ensures (a.setUp || !y.addressReleased)
       ensures (onlyATapHired(y) && addressOnlyAfterATap(y))
       ensures bookedWasObserved(y)
       ensures cancellingOnlyAHiredVisit(y)
@@ -206,7 +212,7 @@ lemma requestHireCoSign_ensures(s: Services, jobId: string, proId: string, by_: 
 }
 
 lemma recordBookingResult_ensures(s: Services, jobId: string, agreed: bool, evidenceRef: string, newPriceCents: int, newSlot: int, by_: HomeActor)
-  ensures (inv(s) ==> canRecordBookingResult(s, jobId, agreed, evidenceRef, newPriceCents, newSlot, by_) ==> alwaysNoJobBeforeSetUp(recordBookingResult(s, jobId, agreed, evidenceRef, newPriceCents, newSlot, by_)))
+  ensures (inv(s) ==> canRecordBookingResult(s, jobId, agreed, evidenceRef, newPriceCents, newSlot, by_) ==> alwaysNoAddressReleasedBeforeSetUp(recordBookingResult(s, jobId, agreed, evidenceRef, newPriceCents, newSlot, by_)))
   ensures (inv(s) ==> canRecordBookingResult(s, jobId, agreed, evidenceRef, newPriceCents, newSlot, by_) ==> alwaysTrustedProsCheckedBeforeGooglePlaces(recordBookingResult(s, jobId, agreed, evidenceRef, newPriceCents, newSlot, by_)))
   ensures (inv(s) ==> canRecordBookingResult(s, jobId, agreed, evidenceRef, newPriceCents, newSlot, by_) ==> alwaysAddressWithheldUntilVendorApproved(recordBookingResult(s, jobId, agreed, evidenceRef, newPriceCents, newSlot, by_)))
   ensures (inv(s) ==> canRecordBookingResult(s, jobId, agreed, evidenceRef, newPriceCents, newSlot, by_) ==> alwaysBookedHasEvidence(recordBookingResult(s, jobId, agreed, evidenceRef, newPriceCents, newSlot, by_)))
@@ -218,6 +224,7 @@ lemma recordBookingResult_ensures(s: Services, jobId: string, agreed: bool, evid
     var a := recordBookingResult(s, jobId, agreed, evidenceRef, newPriceCents, newSlot, by_);
     forall y | y in a.jobs
       ensures (!(y.searchedPlaces) || y.trustedChecked)
+      ensures (a.setUp || !y.addressReleased)
       ensures (onlyATapHired(y) && addressOnlyAfterATap(y))
       ensures bookedWasObserved(y)
       ensures cancellingOnlyAHiredVisit(y)
@@ -240,7 +247,7 @@ lemma recordBookingResult_ensures(s: Services, jobId: string, agreed: bool, evid
 }
 
 lemma markArrived_ensures(s: Services, jobId: string, by_: HomeActor)
-  ensures (inv(s) ==> canMarkArrived(s, jobId, by_) ==> alwaysNoJobBeforeSetUp(markArrived(s, jobId, by_)))
+  ensures (inv(s) ==> canMarkArrived(s, jobId, by_) ==> alwaysNoAddressReleasedBeforeSetUp(markArrived(s, jobId, by_)))
   ensures (inv(s) ==> canMarkArrived(s, jobId, by_) ==> alwaysTrustedProsCheckedBeforeGooglePlaces(markArrived(s, jobId, by_)))
   ensures (inv(s) ==> canMarkArrived(s, jobId, by_) ==> alwaysAddressWithheldUntilVendorApproved(markArrived(s, jobId, by_)))
   ensures (inv(s) ==> canMarkArrived(s, jobId, by_) ==> alwaysBookedHasEvidence(markArrived(s, jobId, by_)))
@@ -252,6 +259,7 @@ lemma markArrived_ensures(s: Services, jobId: string, by_: HomeActor)
     var a := markArrived(s, jobId, by_);
     forall y | y in a.jobs
       ensures (!(y.searchedPlaces) || y.trustedChecked)
+      ensures (a.setUp || !y.addressReleased)
       ensures (onlyATapHired(y) && addressOnlyAfterATap(y))
       ensures bookedWasObserved(y)
       ensures cancellingOnlyAHiredVisit(y)
@@ -274,7 +282,7 @@ lemma markArrived_ensures(s: Services, jobId: string, by_: HomeActor)
 }
 
 lemma completeService_ensures(s: Services, jobId: string, invoiceRef: string, by_: HomeActor)
-  ensures (inv(s) ==> canCompleteService(s, jobId, invoiceRef, by_) ==> alwaysNoJobBeforeSetUp(completeService(s, jobId, invoiceRef, by_)))
+  ensures (inv(s) ==> canCompleteService(s, jobId, invoiceRef, by_) ==> alwaysNoAddressReleasedBeforeSetUp(completeService(s, jobId, invoiceRef, by_)))
   ensures (inv(s) ==> canCompleteService(s, jobId, invoiceRef, by_) ==> alwaysTrustedProsCheckedBeforeGooglePlaces(completeService(s, jobId, invoiceRef, by_)))
   ensures (inv(s) ==> canCompleteService(s, jobId, invoiceRef, by_) ==> alwaysAddressWithheldUntilVendorApproved(completeService(s, jobId, invoiceRef, by_)))
   ensures (inv(s) ==> canCompleteService(s, jobId, invoiceRef, by_) ==> alwaysBookedHasEvidence(completeService(s, jobId, invoiceRef, by_)))
@@ -286,6 +294,7 @@ lemma completeService_ensures(s: Services, jobId: string, invoiceRef: string, by
     var a := completeService(s, jobId, invoiceRef, by_);
     forall y | y in a.jobs
       ensures (!(y.searchedPlaces) || y.trustedChecked)
+      ensures (a.setUp || !y.addressReleased)
       ensures (onlyATapHired(y) && addressOnlyAfterATap(y))
       ensures bookedWasObserved(y)
       ensures cancellingOnlyAHiredVisit(y)
@@ -308,7 +317,7 @@ lemma completeService_ensures(s: Services, jobId: string, invoiceRef: string, by
 }
 
 lemma reportNoShow_ensures(s: Services, jobId: string, by_: HomeActor)
-  ensures (inv(s) ==> canReportNoShow(s, jobId, by_) ==> alwaysNoJobBeforeSetUp(reportNoShow(s, jobId, by_)))
+  ensures (inv(s) ==> canReportNoShow(s, jobId, by_) ==> alwaysNoAddressReleasedBeforeSetUp(reportNoShow(s, jobId, by_)))
   ensures (inv(s) ==> canReportNoShow(s, jobId, by_) ==> alwaysTrustedProsCheckedBeforeGooglePlaces(reportNoShow(s, jobId, by_)))
   ensures (inv(s) ==> canReportNoShow(s, jobId, by_) ==> alwaysAddressWithheldUntilVendorApproved(reportNoShow(s, jobId, by_)))
   ensures (inv(s) ==> canReportNoShow(s, jobId, by_) ==> alwaysBookedHasEvidence(reportNoShow(s, jobId, by_)))
@@ -320,6 +329,7 @@ lemma reportNoShow_ensures(s: Services, jobId: string, by_: HomeActor)
     var a := reportNoShow(s, jobId, by_);
     forall y | y in a.jobs
       ensures (!(y.searchedPlaces) || y.trustedChecked)
+      ensures (a.setUp || !y.addressReleased)
       ensures (onlyATapHired(y) && addressOnlyAfterATap(y))
       ensures bookedWasObserved(y)
       ensures cancellingOnlyAHiredVisit(y)
@@ -342,7 +352,7 @@ lemma reportNoShow_ensures(s: Services, jobId: string, by_: HomeActor)
 }
 
 lemma recordCancelResult_ensures(s: Services, jobId: string, confirmed: bool, by_: HomeActor)
-  ensures (inv(s) ==> canRecordCancelResult(s, jobId, confirmed, by_) ==> alwaysNoJobBeforeSetUp(recordCancelResult(s, jobId, confirmed, by_)))
+  ensures (inv(s) ==> canRecordCancelResult(s, jobId, confirmed, by_) ==> alwaysNoAddressReleasedBeforeSetUp(recordCancelResult(s, jobId, confirmed, by_)))
   ensures (inv(s) ==> canRecordCancelResult(s, jobId, confirmed, by_) ==> alwaysTrustedProsCheckedBeforeGooglePlaces(recordCancelResult(s, jobId, confirmed, by_)))
   ensures (inv(s) ==> canRecordCancelResult(s, jobId, confirmed, by_) ==> alwaysAddressWithheldUntilVendorApproved(recordCancelResult(s, jobId, confirmed, by_)))
   ensures (inv(s) ==> canRecordCancelResult(s, jobId, confirmed, by_) ==> alwaysBookedHasEvidence(recordCancelResult(s, jobId, confirmed, by_)))
@@ -354,6 +364,7 @@ lemma recordCancelResult_ensures(s: Services, jobId: string, confirmed: bool, by
     var a := recordCancelResult(s, jobId, confirmed, by_);
     forall y | y in a.jobs
       ensures (!(y.searchedPlaces) || y.trustedChecked)
+      ensures (a.setUp || !y.addressReleased)
       ensures (onlyATapHired(y) && addressOnlyAfterATap(y))
       ensures bookedWasObserved(y)
       ensures cancellingOnlyAHiredVisit(y)
@@ -376,7 +387,7 @@ lemma recordCancelResult_ensures(s: Services, jobId: string, confirmed: bool, by
 }
 
 lemma observeHomeProblem_ensures(s: Services, kind: shared__careCircle_HazardKind, open: bool, by_: HomeActor)
-  ensures (inv(s) ==> canObserveHomeProblem(s, kind, open, by_) ==> alwaysNoJobBeforeSetUp(observeHomeProblem(s, kind, open, by_)))
+  ensures (inv(s) ==> canObserveHomeProblem(s, kind, open, by_) ==> alwaysNoAddressReleasedBeforeSetUp(observeHomeProblem(s, kind, open, by_)))
   ensures (inv(s) ==> canObserveHomeProblem(s, kind, open, by_) ==> alwaysTrustedProsCheckedBeforeGooglePlaces(observeHomeProblem(s, kind, open, by_)))
   ensures (inv(s) ==> canObserveHomeProblem(s, kind, open, by_) ==> alwaysAddressWithheldUntilVendorApproved(observeHomeProblem(s, kind, open, by_)))
   ensures (inv(s) ==> canObserveHomeProblem(s, kind, open, by_) ==> alwaysBookedHasEvidence(observeHomeProblem(s, kind, open, by_)))
@@ -388,6 +399,7 @@ lemma observeHomeProblem_ensures(s: Services, kind: shared__careCircle_HazardKin
     var a := observeHomeProblem(s, kind, open, by_);
     forall y | y in a.jobs
       ensures (!(y.searchedPlaces) || y.trustedChecked)
+      ensures (a.setUp || !y.addressReleased)
       ensures (onlyATapHired(y) && addressOnlyAfterATap(y))
       ensures bookedWasObserved(y)
       ensures cancellingOnlyAHiredVisit(y)
@@ -410,7 +422,7 @@ lemma observeHomeProblem_ensures(s: Services, kind: shared__careCircle_HazardKin
 }
 
 lemma markNoneFound_ensures(s: Services, jobId: string, by_: HomeActor)
-  ensures (inv(s) ==> canMarkNoneFound(s, jobId, by_) ==> alwaysNoJobBeforeSetUp(markNoneFound(s, jobId, by_)))
+  ensures (inv(s) ==> canMarkNoneFound(s, jobId, by_) ==> alwaysNoAddressReleasedBeforeSetUp(markNoneFound(s, jobId, by_)))
   ensures (inv(s) ==> canMarkNoneFound(s, jobId, by_) ==> alwaysTrustedProsCheckedBeforeGooglePlaces(markNoneFound(s, jobId, by_)))
   ensures (inv(s) ==> canMarkNoneFound(s, jobId, by_) ==> alwaysAddressWithheldUntilVendorApproved(markNoneFound(s, jobId, by_)))
   ensures (inv(s) ==> canMarkNoneFound(s, jobId, by_) ==> alwaysBookedHasEvidence(markNoneFound(s, jobId, by_)))
@@ -422,6 +434,7 @@ lemma markNoneFound_ensures(s: Services, jobId: string, by_: HomeActor)
     var a := markNoneFound(s, jobId, by_);
     forall y | y in a.jobs
       ensures (!(y.searchedPlaces) || y.trustedChecked)
+      ensures (a.setUp || !y.addressReleased)
       ensures (onlyATapHired(y) && addressOnlyAfterATap(y))
       ensures bookedWasObserved(y)
       ensures cancellingOnlyAHiredVisit(y)
@@ -444,7 +457,7 @@ lemma markNoneFound_ensures(s: Services, jobId: string, by_: HomeActor)
 }
 
 lemma offerOtherPrices_ensures(s: Services, jobId: string, by_: HomeActor)
-  ensures (inv(s) ==> canOfferOtherPrices(s, jobId, by_) ==> alwaysNoJobBeforeSetUp(offerOtherPrices(s, jobId, by_)))
+  ensures (inv(s) ==> canOfferOtherPrices(s, jobId, by_) ==> alwaysNoAddressReleasedBeforeSetUp(offerOtherPrices(s, jobId, by_)))
   ensures (inv(s) ==> canOfferOtherPrices(s, jobId, by_) ==> alwaysTrustedProsCheckedBeforeGooglePlaces(offerOtherPrices(s, jobId, by_)))
   ensures (inv(s) ==> canOfferOtherPrices(s, jobId, by_) ==> alwaysAddressWithheldUntilVendorApproved(offerOtherPrices(s, jobId, by_)))
   ensures (inv(s) ==> canOfferOtherPrices(s, jobId, by_) ==> alwaysBookedHasEvidence(offerOtherPrices(s, jobId, by_)))
@@ -456,6 +469,7 @@ lemma offerOtherPrices_ensures(s: Services, jobId: string, by_: HomeActor)
     var a := offerOtherPrices(s, jobId, by_);
     forall y | y in a.jobs
       ensures (!(y.searchedPlaces) || y.trustedChecked)
+      ensures (a.setUp || !y.addressReleased)
       ensures (onlyATapHired(y) && addressOnlyAfterATap(y))
       ensures bookedWasObserved(y)
       ensures cancellingOnlyAHiredVisit(y)
@@ -478,7 +492,7 @@ lemma offerOtherPrices_ensures(s: Services, jobId: string, by_: HomeActor)
 }
 
 lemma cancelService_ensures(s: Services, jobId: string, by_: HomeActor)
-  ensures (inv(s) ==> canCancelService(s, jobId, by_) ==> alwaysNoJobBeforeSetUp(cancelService(s, jobId, by_)))
+  ensures (inv(s) ==> canCancelService(s, jobId, by_) ==> alwaysNoAddressReleasedBeforeSetUp(cancelService(s, jobId, by_)))
   ensures (inv(s) ==> canCancelService(s, jobId, by_) ==> alwaysTrustedProsCheckedBeforeGooglePlaces(cancelService(s, jobId, by_)))
   ensures (inv(s) ==> canCancelService(s, jobId, by_) ==> alwaysAddressWithheldUntilVendorApproved(cancelService(s, jobId, by_)))
   ensures (inv(s) ==> canCancelService(s, jobId, by_) ==> alwaysBookedHasEvidence(cancelService(s, jobId, by_)))
@@ -490,6 +504,7 @@ lemma cancelService_ensures(s: Services, jobId: string, by_: HomeActor)
     var a := cancelService(s, jobId, by_);
     forall y | y in a.jobs
       ensures (!(y.searchedPlaces) || y.trustedChecked)
+      ensures (a.setUp || !y.addressReleased)
       ensures (onlyATapHired(y) && addressOnlyAfterATap(y))
       ensures bookedWasObserved(y)
       ensures cancellingOnlyAHiredVisit(y)
@@ -512,7 +527,7 @@ lemma cancelService_ensures(s: Services, jobId: string, by_: HomeActor)
 }
 
 lemma declineVendorQuote_ensures(s: Services, jobId: string, by_: HomeActor)
-  ensures (inv(s) ==> canDeclineVendorQuote(s, jobId, by_) ==> alwaysNoJobBeforeSetUp(declineVendorQuote(s, jobId, by_)))
+  ensures (inv(s) ==> canDeclineVendorQuote(s, jobId, by_) ==> alwaysNoAddressReleasedBeforeSetUp(declineVendorQuote(s, jobId, by_)))
   ensures (inv(s) ==> canDeclineVendorQuote(s, jobId, by_) ==> alwaysTrustedProsCheckedBeforeGooglePlaces(declineVendorQuote(s, jobId, by_)))
   ensures (inv(s) ==> canDeclineVendorQuote(s, jobId, by_) ==> alwaysAddressWithheldUntilVendorApproved(declineVendorQuote(s, jobId, by_)))
   ensures (inv(s) ==> canDeclineVendorQuote(s, jobId, by_) ==> alwaysBookedHasEvidence(declineVendorQuote(s, jobId, by_)))
@@ -524,6 +539,7 @@ lemma declineVendorQuote_ensures(s: Services, jobId: string, by_: HomeActor)
     var a := declineVendorQuote(s, jobId, by_);
     forall y | y in a.jobs
       ensures (!(y.searchedPlaces) || y.trustedChecked)
+      ensures (a.setUp || !y.addressReleased)
       ensures (onlyATapHired(y) && addressOnlyAfterATap(y))
       ensures bookedWasObserved(y)
       ensures cancellingOnlyAHiredVisit(y)

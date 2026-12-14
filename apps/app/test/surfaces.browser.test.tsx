@@ -1,4 +1,5 @@
-// spec/shared/calling.md, "Story: Call someone from the tablet"; spec/shared/calling.md, "Story: Keep the call while using the tablet"; spec/shared/calling.md, "Story: Answer a call"; spec/app/calendar.md, "Story: Be reminded at the time and say I did it"; spec/app/files.md, "Story: Find and open something I saved"; spec/app/files.md, "Story: Look at my photos and have my papers read to me"; spec/app/files.md, "Story: Save, share and remove the chosen file"; spec/app/music.md, "Story: Listen to the radio"; spec/app/videos.md, "Story: Watch what my family sent"; spec/concierge/ridePlanning.md, "Story: Book a ride"; spec/concierge/groceryAndErrands.md, "Story: Restock the usual"; spec/concierge/homeServices.md, "Story: Find and hire help"; spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"; spec/shared/careCircle.md, "Story: Tell Susan something is wrong at home"; spec/shared/careCircle.md, "Story: Choose who can call me, view my screen, and control my screen independently"
+// spec/shared/calling.md, "Story: Call someone from the tablet"; spec/shared/calling.md, "Story: Keep the call while using the tablet"; spec/shared/calling.md, "Story: Answer a call"; spec/app/calendar.md, "Story: Be reminded at the time and say I did it"; spec/concierge/medicationsAndRefills.md, "Story: Keep the list of medicines and look up labels without identity"; spec/concierge/medicationsAndRefills.md, "Story: Refill a medicine with my own tap"; spec/app/files.md, "Story: Find and open something I saved"; spec/app/files.md, "Story: Look at my photos and have my papers read to me"; spec/app/files.md, "Story: Save, share and remove the chosen file"; spec/app/music.md, "Story: Listen to the radio"; spec/app/videos.md, "Story: Watch what my family sent"; spec/concierge/ridePlanning.md, "Story: Book a ride"; spec/concierge/groceryAndErrands.md, "Story: Set up stores and the spending limit"; spec/concierge/groceryAndErrands.md, "Story: Restock the usual"; spec/concierge/groceryAndErrands.md, "Story: See delivery on Home"; spec/concierge/homeServices.md, "Story: Find and hire help"; spec/concierge/homeServices.md, "Story: Margaret sets up Services"; spec/concierge/homeServices.md, "Story: Visit day"; spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"; spec/shared/careCircle.md, "Story: Tell Susan something is wrong at home"; spec/shared/careCircle.md, "Story: Choose who can call me, view my screen, and control my screen independently"; spec/app/shortcuts.md, "Story: Add, edit, remove and reflow Home shortcuts without blank gaps"
+import { groceryInitial, homeServicesInitial, medicationsInitial } from "@repo/concierge";
 import { HomeScreen } from "@repo/ui";
 import { Effect, ManagedRuntime } from "effect";
 import { act } from "react";
@@ -7,8 +8,9 @@ import { expect, it } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { application } from "../src/app.vibe";
 import { CarePlatform } from "../src/carePlatform.vibe";
-import { homePagesFor, type Shortcut } from "../src/shortcuts.vibe";
-import { seededCareBoundary, setTabletOnline } from "./careFixtures.ts";
+import { careStep } from "../src/replyControls.vibe";
+import { homeTrack, type Shortcut } from "../src/shortcuts.vibe";
+import { seededCareBoundary, setTabletOnline, testMedicinesFixture } from "./careFixtures.ts";
 import { fakeEnclave } from "./fakeEnclave.ts";
 import { actOnScreen, mount, signInToGrace } from "./screen.tsx";
 import "../src/main.css";
@@ -129,12 +131,107 @@ it("Generic reminders support due actions, adding with weekday picker, editing, 
   expect(requests.map((request) => (JSON.parse(request.body) as { action: string }).action)).toEqual(["complete", "upsert", "upsert", "remove", "upsert"]);
 });
 
-// spec/app/music.md, "Story: Listen to the radio"; spec/app/videos.md, "Story: Watch what my family sent"
-it("Music uses real audio element with StreamFailed retry and Videos uses real video element without Finish video button", async () => {
-  const enclave = fakeEnclave();
-  await mountOnline({ native: false, care: seededCareBoundary(enclave.client, { videoCallingEnabled: true }) });
+// spec/concierge/medicationsAndRefills.md, "Story: Keep the list of medicines and look up labels without identity"; spec/concierge/medicationsAndRefills.md, "The household takes a medicine off the list"; spec/concierge/medicationsAndRefills.md, "Every scheduled day that passes lowers the supply, the household can correct it, and the refill offer shows at 7 days or less"
+it("Margaret hydrates her medicines from the enclave and adds, corrects, removes, and sets pharmacy delivery", async () => {
+  const enclave = fakeEnclave(undefined, { medicines: testMedicinesFixture() });
+  const runtime = await mountOnline({ native: false, care: seededCareBoundary(enclave.client, { medicines: medicationsInitial }) });
 
-  await act(() => userEvent.click(page.getByRole("button", { name: "Page 3", exact: true })));
+  await openHomeApp(7, /^Delivery\b/, "Delivery");
+  await act(() => userEvent.click(page.getByRole("radio", { name: "Medicine refills" })));
+  await expect.element(page.getByText("Call your pharmacy to refill")).toBeVisible();
+  expect(page.getByRole("button", { name: "Refill" }).query()).toBeNull();
+  const medicinePosts = () => enclave.requests
+    .filter((r) => r.path === "/api/product/enclave/concierge/medications" && r.method === "POST")
+    .map((r) => JSON.parse(r.body) as Record<string, unknown>);
+
+  await act(() => userEvent.click(page.getByRole("button", { name: "Add a medicine" })));
+  await act(() => userEvent.type(page.getByLabelText("Name on the bottle"), "metformin 500"));
+  await act(() => userEvent.click(page.getByRole("button", { name: "Find it" })));
+  await act(() => userEvent.click(page.getByRole("radio", { name: "metformin hydrochloride 500 MG Oral Tablet" })));
+  await act(() => userEvent.clear(page.getByLabelText("How many days of pills do you have?")));
+  await act(() => userEvent.type(page.getByLabelText("How many days of pills do you have?"), "5"));
+  await act(() => userEvent.click(page.getByRole("button", { name: "Add metformin hydrochloride 500 MG Oral Tablet" })));
+  await expect.element(page.getByText("metformin hydrochloride 500 MG Oral Tablet")).toBeVisible();
+  expect(medicinePosts()).toContainEqual({
+    action: "addMedicine",
+    medId: "med-860975",
+    name: "metformin hydrochloride 500 MG Oral Tablet",
+    rxCui: "860975",
+    daysSupply: 5,
+    refillsLeft: 0,
+    controlled: false,
+    expectedCopay: 0,
+  });
+
+  await act(() => userEvent.click(page.getByRole("button", { name: "Change Lisinopril 10mg" })));
+  await act(() => userEvent.clear(page.getByLabelText("Days of pills left")));
+  await act(() => userEvent.type(page.getByLabelText("Days of pills left"), "20"));
+  await act(() => userEvent.click(page.getByRole("button", { name: "Save days left" })));
+  await expect.element(page.getByText("20 days left · 2 refills left")).toBeVisible();
+  await act(() => userEvent.click(page.getByRole("button", { name: "Take off my list" })));
+  await act(() => userEvent.click(page.getByRole("button", { name: "Take it off" })));
+  await expect.element(page.getByRole("button", { name: "Add a medicine" })).toBeVisible();
+  expect(page.getByText("Lisinopril 10mg").query()).toBeNull();
+
+  await act(() => userEvent.click(page.getByText("My pharmacy delivers")));
+  const snap = await runtime.runPromise(Effect.flatMap(CarePlatform, (care) => care.snapshot()));
+  expect(snap.medicines.pharmacyDelivers).toBe(true);
+  expect(snap.medicines.meds.map((m) => m.medId)).toEqual(["atorvastatin-20mg", "med-860975"]);
+  expect(medicinePosts()).toEqual(expect.arrayContaining([
+    { action: "correctSupply", medId: "lisinopril-10mg", daysSupply: 20 },
+    { action: "removeMedicine", medId: "lisinopril-10mg" },
+    { action: "setPharmacyDelivers", delivers: true },
+  ]));
+});
+
+// spec/concierge/medicationsAndRefills.md, "Story: Refill a medicine with my own tap"
+it("Refill shows only where Grace can reach the pharmacy, follows the enclave when it refuses, and asks how the refill arrived", async () => {
+  let refuseRefill = true;
+  const enclave = fakeEnclave((request) => (refuseRefill && request.body.includes('"requestPharmacyRefill"') ? 503 : 200), { refillChannel: true });
+  const runtime = await mountOnline({ native: false, care: seededCareBoundary(enclave.client) });
+  const snapshot = () => runtime.runPromise(Effect.flatMap(CarePlatform, (care) => care.snapshot()));
+
+  await openHomeApp(7, /^Delivery\b/, "Delivery");
+  await act(() => userEvent.click(page.getByRole("radio", { name: "Medicine refills" })));
+  const refill = page.getByRole("button", { name: "Refill" });
+  await expect.element(refill).toBeVisible();
+  expect(page.getByRole("radiogroup", { name: "How to get Lisinopril 10mg" }).query()).toBeNull();
+
+  await act(() => userEvent.click(refill));
+  await expect.element(page.getByText("Couldn’t ask the pharmacy for that refill")).toBeVisible();
+  expect((await snapshot()).medicines.meds[0]?.refillStatus).toBe("RefillIdle");
+
+  refuseRefill = false;
+  await act(() => userEvent.click(refill));
+  await expect.element(page.getByText("Refill asked")).toBeVisible();
+  expect(page.getByText("Refill requested").query()).toBeNull();
+
+  await act(() => runtime.runPromise(Effect.flatMap(CarePlatform, (care) => care.observePharmacyResponse("lisinopril-10mg", 1000, "rx-ready-1"))));
+  await act(() => userEvent.click(page.getByRole("button", { name: "I picked it up" })));
+  const after = (await snapshot()).medicines.meds[0];
+  expect([after?.refillStatus, after?.daysSupplyRemaining, after?.refillsRemaining]).toEqual(["RefillCompleted", 35, 1]);
+
+  await act(() => runtime.runPromise(Effect.flatMap(CarePlatform, (care) =>
+    Effect.andThen(care.correctMedicineSupply("lisinopril-10mg", 4), care.setPharmacyDelivers(true)),
+  )));
+  const howToGet = page.getByRole("radiogroup", { name: "How to get Lisinopril 10mg" });
+  await expect.element(howToGet.getByRole("radio", { name: "Bring it to me" })).toHaveAttribute("aria-checked", "true");
+  await expect.element(howToGet.getByRole("radio", { name: "I’ll pick it up" })).toHaveAttribute("aria-checked", "false");
+});
+
+// spec/app/music.md, "Story: Listen to the radio"; spec/app/videos.md, "Story: Watch what my family sent"
+it("Music uses real audio element with StreamFailed retry, lets her reorder and remove her stations, and Videos uses real video element without Finish video button", async () => {
+  const enclave = fakeEnclave(undefined, {
+    stations: [
+      { id: "npr-news", name: "NPR News", genre: "news", streamUrl: "https://npr-ice.streamguys1.com/live.mp3", addedBy: "" },
+      { id: "station-wfmt", name: "WFMT Chicago", genre: "", streamUrl: "https://wfmt.example/live", addedBy: "Susan" },
+      { id: "wbgo", name: "WBGO Jazz 88.3", genre: "jazz", streamUrl: "https://ais-sa8.cdnstream1.com/3630_128.mp3", addedBy: "" },
+    ],
+  });
+  const runtime = await mountOnline({ native: false, care: seededCareBoundary(enclave.client, { videoCallingEnabled: true }) });
+  await expect.poll(() => enclave.savedStations.data.onTablet).toEqual(["npr-news", "station-wfmt", "wbgo"]);
+
+  await act(() => userEvent.click(page.getByRole("button", { name: "Page 4", exact: true })));
   await act(() => userEvent.click(page.getByRole("button", { name: "Play", exact: true })));
   const audio = document.querySelector<HTMLAudioElement>('audio[aria-label="Radio audio"][data-station-id]');
   expect(audio).not.toBeNull();
@@ -152,9 +249,30 @@ it("Music uses real audio element with StreamFailed retry and Videos uses real v
     return Promise.resolve();
   });
   await expect.element(page.getByRole("button", { name: "Try again" })).toBeVisible();
+
+  await expect.element(page.getByText("Added by Susan")).toBeVisible();
+  expect(page.getByText(/Chosen by/).query()).toBeNull();
+  await act(() => userEvent.click(page.getByRole("button", { name: "Move to top: WBGO Jazz 88.3", exact: true })));
+  await act(() => userEvent.click(page.getByRole("button", { name: "Remove WFMT Chicago", exact: true })));
+  await act(() => userEvent.click(page.getByRole("button", { name: "Remove WFMT Chicago now", exact: true })));
+  await expect.element(page.getByText("WFMT Chicago")).not.toBeInTheDocument();
+  expect(enclave.savedStations.data).toEqual({
+    stations: [
+      { id: "wbgo", name: "WBGO Jazz 88.3", genre: "jazz", streamUrl: "https://ais-sa8.cdnstream1.com/3630_128.mp3", addedBy: "" },
+      { id: "npr-news", name: "NPR News", genre: "news", streamUrl: "https://npr-ice.streamguys1.com/live.mp3", addedBy: "" },
+    ],
+    onTablet: ["wbgo", "npr-news"],
+  });
+
+  const spoken = careStep({ kind: "removeStation", station: "jazz" }, await runtime.runPromise(Effect.flatMap(CarePlatform, (care) => care.snapshot())));
+  expect([spoken.title, spoken.available]).toEqual(["Remove WBGO Jazz 88.3", true]);
+  const afterSpoken = await act(() => runtime.runPromise(Effect.flatMap(CarePlatform, (care) => spoken.run(care))));
+  expect(afterSpoken.music.stations.map((s) => s.id)).toEqual(["npr-news"]);
+  expect(careStep({ kind: "removeStation", station: "NPR" }, afterSpoken).available).toBe(false);
+  await expect.element(page.getByRole("button", { name: "Remove NPR News", exact: true })).not.toBeInTheDocument();
   await act(() => userEvent.click(page.getByRole("button", { name: "Close Music" })));
 
-  await act(() => userEvent.click(page.getByRole("button", { name: "Page 3", exact: true })));
+  await act(() => userEvent.click(page.getByRole("button", { name: "Page 4", exact: true })));
   await act(() => userEvent.click(page.getByRole("button", { name: /^Videos\b/ })));
   await expect.element(page.getByRole("region", { name: "Videos", exact: true })).toBeVisible();
   await act(() => userEvent.click(page.getByRole("button", { name: "Watch" }).first()));
@@ -231,7 +349,7 @@ it("Photos slideshow/counter/share/delete-undo and Documents read-aloud/share/de
   await expect.element(page.getByRole("button", { name: "Recital.jpg" })).toBeVisible();
   await act(() => userEvent.click(page.getByRole("button", { name: "Close Photos" })));
 
-  await openHomeApp(4, /^Documents\b/, "Documents");
+  await openHomeApp(6, /^Documents\b/, "Documents");
   await act(() => userEvent.click(page.getByRole("button", { name: /Clinic Summary\.pdf/ })));
   await expect.element(page.getByRole("button", { name: "Read it to me" })).toHaveAttribute("aria-pressed", "false");
   await act(() => userEvent.click(page.getByRole("button", { name: "Read it to me" })));
@@ -249,12 +367,34 @@ it("Photos slideshow/counter/share/delete-undo and Documents read-aloud/share/de
   await expect.element(page.getByText("Clinic Summary.pdf")).toBeVisible();
 });
 
-// spec/concierge/ridePlanning.md, "Story: Book a ride"; spec/concierge/groceryAndErrands.md, "Story: Restock the usual"; spec/concierge/homeServices.md, "Story: Find and hire help"; spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"; spec/shared/careCircle.md, "Story: Tell Susan something is wrong at home"
+// spec/concierge/groceryAndErrands.md, "Story: Restock the usual"; spec/concierge/groceryAndErrands.md, "Story: See delivery on Home"
+it("Delivery starts from the household's grocery record in the enclave", async () => {
+  const enclave = fakeEnclave(undefined, {
+    grocery: {
+      ...groceryInitial,
+      storesSetUp: ["Groceries"],
+      storeChannels: ["InstacartList"],
+      staples: [{ name: "Eggs", everyDays: 7, lastDelivered: 0 }, { name: "Oat milk", everyDays: 14, lastDelivered: 0 }],
+      clock: 10080,
+    },
+  });
+  await mountOnline({ native: false, care: seededCareBoundary(enclave.client) });
+
+  await act(() => userEvent.click(page.getByRole("button", { name: "Page 7", exact: true })));
+  await expect.element(page.getByRole("button", { name: /^Delivery Eggs is due/ })).toBeVisible();
+  await act(() => userEvent.click(page.getByRole("button", { name: /^Delivery\b/ })));
+  await expect.element(page.getByText("From Instacart. The store shows the prices when you check out.")).toBeVisible();
+  await expect.element(page.getByText("Eggs", { exact: true })).toBeVisible();
+  await expect.element(page.getByText("Oat milk", { exact: true })).toBeVisible();
+  expect(page.getByRole("region", { name: "Set up groceries" }).query()).toBeNull();
+});
+
+// spec/concierge/ridePlanning.md, "Story: Book a ride"; spec/concierge/groceryAndErrands.md, "Story: Set up stores and the spending limit"; spec/concierge/groceryAndErrands.md, "Story: Restock the usual"; spec/concierge/groceryAndErrands.md, "Story: See delivery on Home"; spec/concierge/homeServices.md, "Story: Find and hire help"; spec/concierge/homeServices.md, "Story: Margaret sets up Services"; spec/concierge/homeServices.md, "Story: Visit day"; spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"; spec/shared/careCircle.md, "Story: Tell Susan something is wrong at home"
 it("Rides booking, Delivery item edit/checkout, Services visit-day, HazardSheet, and Remembered", async () => {
   const enclave = fakeEnclave();
   const runtime = await mountOnline({ native: false, care: seededCareBoundary(enclave.client) });
 
-  await openHomeApp(4, /^Rides\b/, "Rides");
+  await openHomeApp(6, /^Rides\b/, "Rides");
   await act(() => userEvent.click(page.getByRole("button", { name: "Check price" }).first()));
   await expect.element(page.getByRole("button", { name: "Book ride" })).toBeVisible();
   await act(() => userEvent.click(page.getByRole("button", { name: "Book ride" })));
@@ -262,20 +402,85 @@ it("Rides booking, Delivery item edit/checkout, Services visit-day, HazardSheet,
   expect(enclave.requests.some((r) => r.path === "/api/product/enclave/concierge/rides" && r.body.includes('"bookRide"'))).toBe(true);
   await act(() => userEvent.click(page.getByRole("button", { name: "Close Rides" })));
 
-  await openHomeApp(5, /^Delivery\b/, "Delivery");
-  await act(() => userEvent.click(page.getByRole("button", { name: "Add 2% Milk (half gallon)" })));
+  const groceryPosts = () => enclave.requests
+    .filter((r) => r.path === "/api/product/enclave/concierge/grocery" && r.method === "POST")
+    .map((r) => JSON.parse(r.body) as Record<string, unknown>);
+  await openHomeApp(7, /^Delivery\b/, "Delivery");
+  await expect.element(page.getByRole("region", { name: "Set up groceries" })).toBeVisible();
+  await act(() => userEvent.click(page.getByRole("radio", { name: "Kroger" })));
+  await act(() => userEvent.click(page.getByRole("button", { name: "Set up groceries" })));
+  await expect.element(page.getByText("From Kroger. The store shows the prices when you check out.")).toBeVisible();
+  expect(groceryPosts()).toEqual(expect.arrayContaining([
+    expect.objectContaining({ action: "setUpStore", kind: "Groceries", channel: "KrogerCart" }),
+    expect.objectContaining({ action: "configureGroceryPolicy", spendCapCents: 12000, askEveryTime: false }),
+  ]));
+  await act(() => userEvent.fill(page.getByLabelText("Add to your usual list"), "Milk"));
+  await act(() => userEvent.click(page.getByRole("button", { name: "Add to list" })));
+  await act(() => userEvent.fill(page.getByLabelText("Add to your usual list"), "Bread"));
+  await act(() => userEvent.click(page.getByRole("button", { name: "Add to list" })));
+  await act(() => userEvent.click(page.getByRole("button", { name: "Take Bread off your usual list" })));
+  await expect.element(page.getByText("Milk", { exact: true })).toBeVisible();
+  expect(page.getByText("Bread", { exact: true }).query()).toBeNull();
+  await act(() => userEvent.fill(page.getByLabelText("Add something just this once"), "Apples"));
+  await act(() => userEvent.click(page.getByRole("button", { name: "Add item" })));
+  await act(() => userEvent.click(page.getByRole("button", { name: "One more Apples" })));
+  await expect.element(page.getByText("3 items")).toBeVisible();
+  expect(page.getByRole("region", { name: "Your usual list" }).getByText(/\$/).query()).toBeNull();
+  await act(() => userEvent.fill(page.getByLabelText("Note for the driver"), "Leave it by the side door"));
   await act(() => userEvent.click(page.getByRole("button", { name: "Check out" })));
-  await expect.element(page.getByText("Your orders")).toBeVisible();
-  expect(enclave.requests.some((r) => r.path === "/api/product/enclave/concierge/grocery" && r.body.includes('"submitGroceryCart"'))).toBe(true);
+  await expect.element(page.getByText(/Ordering isn’t connected yet/)).toBeVisible();
+  await expect.element(page.getByText("Ready to check out")).toBeVisible();
+  expect(groceryPosts()).toEqual(expect.arrayContaining([
+    expect.objectContaining({ action: "setStaple", stapleName: "Milk", everyDays: 7 }),
+    expect.objectContaining({ action: "removeStaple", stapleName: "Bread" }),
+    expect.objectContaining({ action: "buildReviewableCart", channel: "KrogerCart", itemCount: 3, totalCents: 0, totalKnown: false, deliveryNote: "Leave it by the side door" }),
+  ]));
+  expect(groceryPosts().some((body) => body.action === "submitGroceryCart" || "deliveryAddress" in body)).toBe(false);
   await act(() => userEvent.click(page.getByRole("button", { name: "Close Delivery" })));
+  await act(() => userEvent.click(page.getByRole("button", { name: "Page 7", exact: true })));
+  await expect.element(page.getByRole("button", { name: /^Delivery Ready to check out/ })).toBeVisible();
+  await act(() => userEvent.click(page.getByRole("button", { name: /^Delivery\b/ })));
+  await act(() => userEvent.click(page.getByRole("button", { name: "Cancel order" })));
+  await expect.element(page.getByText("Nothing has been sent to the store, so this only clears the cart.")).toBeVisible();
+  await act(() => userEvent.click(page.getByRole("dialog").getByRole("button", { name: "Cancel order" })));
+  await expect.element(page.getByText("Cancelled")).toBeVisible();
+  expect(page.getByRole("button", { name: "Cancel order" }).query()).toBeNull();
+  await act(() => userEvent.click(page.getByRole("button", { name: "Close Delivery" })));
+  await act(() => userEvent.click(page.getByRole("button", { name: "Page 7", exact: true })));
+  await expect.element(page.getByRole("button", { name: /^Delivery Nothing on the way/ })).toBeVisible();
 
-  await openHomeApp(5, /^Services\b/, "Services");
+  await openHomeApp(7, /^Services\b/, "Services");
+  await act(() => userEvent.click(page.getByRole("radio", { name: "Electrician" })));
   await act(() => userEvent.click(page.getByRole("button", { name: "Check prices" })));
-  await expect.element(page.getByRole("button", { name: "Hire" })).toBeVisible();
+  await expect.element(page.getByText(/^Not connected yet/)).toBeVisible();
+  expect(enclave.requests.some((r) => r.body.includes('"requestQuotes"') && r.body.includes("priceCents"))).toBe(false);
+  await act(() => userEvent.click(page.getByRole("radio", { name: "Plumber" })));
+  await act(() => userEvent.click(page.getByRole("button", { name: "Check prices" })));
+  await expect.element(page.getByText("Grace is asking around.")).toBeVisible();
+  expect(page.getByRole("button", { name: "Hire" }).query()).toBeNull();
+  await act(() => runtime.runPromise(Effect.flatMap(CarePlatform, (care) =>
+    Effect.flatMap(care.snapshot(), (snap) => {
+      const job = snap.services.jobs.find((j) => j.category === "Plumber");
+      return care.observeVendorQuote({
+        jobId: job?.id ?? "",
+        proId: "Mike's Plumbing",
+        priceKind: "FixedPrice",
+        priceCents: 14500,
+        priceHiCents: 14500,
+        slot: 600,
+        evidenceRef: "transcript-1",
+      });
+    }),
+  )));
+  await expect.element(page.getByText("$145 total · On your trusted list")).toBeVisible();
   await act(() => userEvent.click(page.getByRole("button", { name: "Hire" })));
-  const confirmHire = page.getByRole("button", { name: "Confirm hire" }).query();
-  if (confirmHire) await act(() => userEvent.click(confirmHire));
-  await expect.element(page.getByText("Booked")).toBeVisible();
+  await act(() => userEvent.click(page.getByRole("button", { name: "Confirm hire" })));
+  await expect.element(page.getByText("Booking…")).toBeVisible();
+  await expect.element(page.getByText("Nothing is booked until Mike's Plumbing says yes.")).toBeVisible();
+  expect(page.getByText("Booked", { exact: true }).query()).toBeNull();
+  await act(() => userEvent.click(page.getByRole("button", { name: "Cancel" }).last()));
+  await act(() => userEvent.click(page.getByRole("button", { name: "Cancel request" })));
+  await expect.element(page.getByText("Mike's Plumbing hasn’t heard that you cancelled yet. Call them to be sure.")).toBeVisible();
 
   await act(() => userEvent.click(page.getByRole("button", { name: /Report a problem at home/ })));
   await act(() => userEvent.click(page.getByRole("button", { name: "Water won’t stop" })));
@@ -323,10 +528,10 @@ it("Default-OFF videoCallingEnabled hides Video calling, Benefits, and screen co
   expect(page.getByRole("button", { name: /^Video calling\b/ }).query()).toBeNull();
 
   // spec/app/shortcuts.md, "Story: Open everyday web apps from quarter tiles on Home"
-  await act(() => userEvent.click(page.getByRole("button", { name: "Page 3", exact: true })));
+  await act(() => userEvent.click(page.getByRole("button", { name: "Page 4", exact: true })));
   for (const name of ["YouTube Videos", "Spotify Music", "Instacart Delivery", "Uber Rides"]) await expectShortcut(name);
 
-  await act(() => userEvent.click(page.getByRole("button", { name: "Page 4", exact: true })));
+  await act(() => userEvent.click(page.getByRole("button", { name: "Page 6", exact: true })));
   for (const name of ["TaskRabbit Home Services", "Facebook Social", "Instagram Social", "Wikipedia Encyclopedia"]) await expectShortcut(name);
   await expect.element(page.getByRole("button", { name: /^Documents\b/ })).toBeVisible();
   await expect.element(page.getByRole("button", { name: /^Rides\b/ })).toBeVisible();
@@ -348,8 +553,35 @@ it("Default-OFF videoCallingEnabled hides Video calling, Benefits, and screen co
   expect(enclave.requests.some((r) => r.path === "/api/product/enclave/calling")).toBe(false);
 });
 
+// spec/concierge/homeServices.md, "Story: Margaret sets up Services"
+it("Services: Margaret asks before set-up, then saves her address, her limit and a trusted pro on the tablet", async () => {
+  const enclave = fakeEnclave();
+  await mountOnline({ native: false, care: seededCareBoundary(enclave.client, { services: homeServicesInitial }) });
+
+  await openHomeApp(7, /^Services\b/, "Services");
+  await expect.element(page.getByRole("heading", { name: "Set up Services" })).toBeVisible();
+  await act(() => userEvent.click(page.getByRole("button", { name: "Check prices" })));
+  await expect.element(page.getByText(/^Not connected yet/)).toBeVisible();
+
+  await act(() => userEvent.type(page.getByLabelText("Your home address"), "412 Maple Grove Lane"));
+  await act(() => userEvent.click(page.getByRole("button", { name: "Save my address" })));
+  await expect.element(page.getByRole("heading", { name: "Your Services settings" })).toBeVisible();
+  const posted = (action: string) => enclave.requests.filter((r) => r.path === "/api/product/enclave/concierge/home-services" && r.body.includes(`"${action}"`));
+  expect(posted("setUpServices").map((r) => JSON.parse(r.body) as unknown)).toEqual([{ action: "setUpServices", homeAddress: "412 Maple Grove Lane" }]);
+
+  await act(() => userEvent.type(page.getByLabelText(/^Ask .* before a job costs more than$/), "250"));
+  await act(() => userEvent.click(page.getByRole("button", { name: "Save my limit" })));
+  await expect.element(page.getByText("Now $250.")).toBeVisible();
+
+  await act(() => userEvent.type(page.getByLabelText("Business name"), "Mike's Plumbing"));
+  await act(() => userEvent.type(page.getByLabelText("Their phone number"), "(513) 555-0111"));
+  await act(() => userEvent.click(page.getByRole("button", { name: "Add this business" })));
+  await expect.element(page.getByRole("listitem").filter({ hasText: "Mike's Plumbing" })).toBeVisible();
+  expect(posted("addTrustedPro").map((r) => JSON.parse(r.body) as unknown)).toEqual([{ action: "addTrustedPro", proId: "Mike's Plumbing", phone: "+15135550111" }]);
+});
+
 // spec/app/shortcuts.md, "Story: Add, edit, remove and reflow Home shortcuts without blank gaps"
-it("HomeScreen without Passwords reflows cleanly across N=0, 7, and 16 shortcuts (3, 4, and 5 pages)", async () => {
+it("HomeScreen without Passwords reflows cleanly across N=0, 7, and 16 shortcuts with and without video calling", async () => {
   const host = document.createElement("div");
   host.style.width = "1280px";
   host.style.height = "800px";
@@ -366,7 +598,7 @@ it("HomeScreen without Passwords reflows cleanly across N=0, 7, and 16 shortcuts
       faviconDataUrl: "",
       url: `https://app-${idx + 1}.example/`,
     }));
-  const renderCount = async (count: number) => {
+  const renderCount = async (count: number, videoCallingEnabled: boolean) => {
     await act(async () => {
       root.render(
         <HomeScreen
@@ -374,10 +606,10 @@ it("HomeScreen without Passwords reflows cleanly across N=0, 7, and 16 shortcuts
           calendar={{ weekday: "FRI", day: 11, events: [] }}
           email={{ messages: [] }}
           internet={{}}
-          videoCalling={{ title: "Video calling" }}
+          videoCalling={videoCallingEnabled ? { title: "Video calling" } : undefined}
           reminders={{ title: "Reminders" }}
           photos={{ title: "Photos", photos: [] }}
-          reflowPages={homePagesFor(makeShortcuts(count), false)}
+          panels={homeTrack(makeShortcuts(count), false, videoCallingEnabled)}
           music={{ status: "Paused" }}
           videos={{ title: "Videos" }}
           delivery={{ title: "Delivery" }}
@@ -388,12 +620,16 @@ it("HomeScreen without Passwords reflows cleanly across N=0, 7, and 16 shortcuts
       );
       await Promise.resolve();
     });
+    expect(host.querySelector('[data-home-card="passwords"]')).toBeNull();
+    expect(host.querySelector('[data-home-card="videoCalling"]') !== null).toBe(videoCallingEnabled);
     return host.querySelectorAll('[data-home-pager] button[aria-label^="Page "]').length;
   };
   try {
-    expect(await renderCount(0)).toBe(3);
-    expect(await renderCount(7)).toBe(4);
-    expect(await renderCount(16)).toBe(5);
+    for (let count = 0; count <= 16; count += 1) {
+      const groups = Math.ceil(count / 4);
+      expect(await renderCount(count, false)).toBe(4 + groups);
+      expect(await renderCount(count, true)).toBe(5 + groups);
+    }
   } finally {
     await act(async () => {
       root.unmount();

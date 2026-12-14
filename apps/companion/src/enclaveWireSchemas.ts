@@ -35,6 +35,17 @@ export const CompanionSyncResponseSchema = Schema.Struct({
   data: Schema.Record(Schema.String, Schema.Unknown),
 });
 
+export const SavedStationsDataSchema = Schema.Struct({
+  stations: Schema.optionalKey(Schema.Array(Schema.Struct({
+    id: Schema.String,
+    name: Schema.String,
+    genre: Schema.String,
+    streamUrl: Schema.String,
+    addedBy: Schema.String,
+  }))),
+  onTablet: Schema.optionalKey(Schema.Array(Schema.String)),
+});
+
 export const CloudInviteLookupSchema = Schema.Struct({
   valid: Schema.optionalKey(Schema.Boolean),
   inviteId: Schema.optionalKey(Schema.String),

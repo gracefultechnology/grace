@@ -61,13 +61,14 @@ import {
   medicationsLive,
   outboundVoiceInitial,
   outboundVoicePoolLive,
+  phoneOf,
   rideGlance,
   ridePlanningInitial,
   ridePlanningLive,
   servicesGlance,
 } from "@repo/concierge"
 import { NonSamdRejected, PhiRouteDenied, ZoneTwoRejected, phiEnclaveLive, platformLive } from "@repo/platform"
-import { AuditLogRejected, auditLogLive } from "@repo/shared"
+import { AuditLogRejected, auditLogLive, isUsPhoneNumber } from "@repo/shared"
 import {
   billProviderObserver,
   billSender,
@@ -182,6 +183,9 @@ function replayDrugLookupLayer(label?: DrugLabelInfo) {
     effect lookupByRxcui() {
       if (label === undefined) throw unexpectedVerticalProviderCall("DrugLookupProvider", "lookupByRxcui")
       return label
+    },
+    effect searchByName() {
+      throw unexpectedVerticalProviderCall("DrugLookupProvider", "searchByName")
     },
   })
 }
@@ -691,6 +695,7 @@ function buildHomeQuoteCallArgs<A>(
   body: {
     readonly jobId: string
     readonly proId: string
+    readonly businessName: string
     readonly source: "TrustedPro" | "PlacesSearch" | "DeskFound"
     readonly poolDid: string
     readonly destinationRef: string
@@ -703,6 +708,7 @@ function buildHomeQuoteCallArgs<A>(
   return {
     jobId: body.jobId,
     proId: body.proId,
+    businessName: body.businessName,
     source: body.source,
     householdId,
     enclaveHouseholdId: phiLoaded?.state.ownerHousehold ?? 0,
@@ -1523,10 +1529,11 @@ export effect function handleConciergeGroceryPost(
           return { kind: "responded" as const, response }
         }
         const next = match (body) {
-          when { action: "setUpStore", let kind }: try grocery.setUpStore(kind, actor);
+          when { action: "setUpStore", let kind, let channel }: try grocery.setUpStore(kind, channel, actor);
           when { action: "configureGroceryPolicy", let spendCapCents, let askEveryTime, let policy }:
             try grocery.configureGroceryPolicy({ spendCapCents, askEveryTime, policy, by: actor });
           when { action: "setStaple", let stapleName, let everyDays }: try grocery.setStaple(stapleName, everyDays, actor);
+          when { action: "removeStaple", let stapleName }: try grocery.removeStaple(stapleName, actor);
           when {
             action: "buildReviewableCart",
             let id,
@@ -1750,6 +1757,31 @@ effect function handleMedicationsExternalPost(
     })
 }
 
+effect function handleMedicationsSearch(term: string, env: EnclaveEnv, db: EnclaveDbClient, account: string, deps: EnclaveDependencies) {
+  const allowed = try withReadOnlyHousehold(db, account, (caller, tx) => effect {
+    if (medSender(caller) === undefined) {
+      const response = try auditedDeny(tx, caller.householdId, "Phi", "concierge.medications.searchDrugs.role_denied", "AuditEnclaveService", 403, {
+        error: "concierge_medications_denied",
+        action: "searchDrugs",
+      })
+      return { kind: "responded" as const, response }
+    }
+    return { kind: "run" as const, householdId: caller.householdId }
+  })
+  if (allowed.kind === "responded") return allowed.response
+  effect function search() {
+    provide verticalProvidersLayer(env, deps) {
+      const drugs = try DrugLookupProvider
+      return try drugs.searchByName(term)
+    }
+  }
+  const matches = search() catch () => undefined
+  if (matches === undefined) {
+    return enclaveJson(502, { error: "concierge_medications_search_unavailable", action: "searchDrugs" })
+  }
+  return enclaveJson(200, { householdId: allowed.householdId, vertical: "medications", action: "searchDrugs", matches })
+}
+
 export effect function handleConciergeMedicationsPost(
   request: Request,
   env: EnclaveEnv,
@@ -1759,6 +1791,9 @@ export effect function handleConciergeMedicationsPost(
 ) {
   const body = try decodeBodyWith(request, decodeConciergeMedicationsBody)
   const trustedSystem = hasTrustedSystemActor(request, env)
+  if (body.action === "searchDrugs") {
+    return try handleMedicationsSearch(body.term, env, db, account, deps)
+  }
   if (body.action === "lookupDrugInfo" || (body.action === "requestPharmacyRefill" && body.ivrCall !== undefined)) {
     return try handleMedicationsExternalPost(body, env, db, account, deps)
   }
@@ -1774,6 +1809,12 @@ export effect function handleConciergeMedicationsPost(
     if (by === undefined && !trustedSystem) {
       return try auditedDeny(tx, caller.householdId, "Phi", `concierge.medications.${body.action}.role_denied`, "AuditEnclaveService", 403, {
         error: "concierge_medications_denied",
+        action: body.action,
+      })
+    }
+    if (body.action === "requestPharmacyRefill") {
+      return try auditedDeny(tx, caller.householdId, "Phi", "concierge.medications.requestPharmacyRefill.no_refill_channel", "AuditEnclaveService", 409, {
+        error: "concierge_medications_no_refill_channel",
         action: body.action,
       })
     }
@@ -1830,8 +1871,12 @@ export effect function handleConciergeMedicationsPost(
           };
           when { action: "advanceDaysSupply", let medId, let daysElapsed }:
             (try meds.advanceDaysSupply(caller.householdId, medId, daysElapsed, actor)).state;
-          when { action: "requestPharmacyRefill", let medId, let fulfilment }:
-            (try meds.requestPharmacyRefill(caller.householdId, medId, fulfilment, actor)).state;
+          when { action: "correctSupply", let medId, let daysSupply }:
+            (try meds.correctSupply(caller.householdId, medId, daysSupply, actor)).state;
+          when { action: "setPharmacyDelivers", let delivers }:
+            (try meds.setPharmacyDelivers(caller.householdId, delivers, actor)).state;
+          when { action: "removeMedicine", let medId }:
+            (try meds.removeMedicine(caller.householdId, medId, actor)).state;
           when { action: "reportPharmacyResponse", let medId, let observedCopay, let confirmationRef }:
             (try meds.reportPharmacyResponse({
               householdId: caller.householdId,
@@ -2499,7 +2544,8 @@ effect function handleHomeServicesRequestQuotesPost(
   const hasPlacesProvider =
     deps.conciergeProviders !== undefined ||
     (env.GOOGLE_PLACES_API_URL?.trim() ?? "") !== ""
-  const poolDid = env.TELNYX_POOL_DID?.trim() || "+18005550100"
+  const poolDid = env.TELNYX_FROM_NUMBER?.trim() ?? ""
+  const canDial = hasVoiceProvider && isUsPhoneNumber(poolDid)
 
   const externalOutcome = try captureExternalOutcome(effect {
     const startVoice = voiceStateForNewDial(prepared.voiceLoaded.state)
@@ -2507,65 +2553,32 @@ effect function handleHomeServicesRequestQuotesPost(
       const home = try HomeServicesService
       try home.askForHelp({ jobId: body.jobId, category: body.category, summary: body.summary, by: prepared.by })
       const afterTrusted = try home.checkTrustedPros(body.jobId)
-      const requestedProId = body.proId?.trim()
-      const requestedIsTrusted = requestedProId !== undefined && afterTrusted.trustedPros.includes(requestedProId)
-      const defaultTrusted = requestedProId === undefined ? afterTrusted.trustedPros[0] : undefined
+      const trustedPick = afterTrusted.trustedPros.find((proId) => isUsPhoneNumber(phoneOf(afterTrusted, proId)))
       let candidates: readonly PlaceCandidate[] = []
       let searchedPlaces = false
-      let chosenProId: string | undefined = requestedIsTrusted ? requestedProId : defaultTrusted
-      let chosenSource: "TrustedPro" | "PlacesSearch" = "TrustedPro"
-
-      if (chosenProId === undefined && hasPlacesProvider) {
-        const searched = try home.searchGooglePlaces({ jobId: body.jobId, categoryQuery: body.category })
-        candidates = searched.candidates
+      if (trustedPick === undefined && hasPlacesProvider) {
+        candidates = (try home.searchGooglePlaces({ jobId: body.jobId, categoryQuery: body.category })).candidates
         searchedPlaces = true
-        chosenProId = requestedProId ?? candidates[0]?.vendorId
-        chosenSource = "PlacesSearch"
       }
-
-      let dialReceipt: OutboundDialReceipt | undefined
-      let recordedQuote:
-        | {
-            readonly proId: string
-            readonly priceKind: "FixedPrice" | "PriceRange" | "VisitFee"
-            readonly priceCents: number
-            readonly priceHiCents: number
-            readonly slot: number
-          }
-        | undefined
-
-      if (chosenProId !== undefined && hasVoiceProvider) {
+      let dialed: { readonly proId: string; readonly destinationRef: string; readonly receipt: OutboundDialReceipt } | undefined
+      if (trustedPick !== undefined && canDial) {
+        const destinationRef = phoneOf(afterTrusted, trustedPick)
         const called = try home.placeVendorQuoteCall({
           jobId: body.jobId,
-          proId: chosenProId,
-          source: chosenSource,
+          proId: trustedPick,
+          businessName: trustedPick,
+          source: "TrustedPro",
           householdId: prepared.caller.householdId,
           enclaveHouseholdId: prepared.phiLoaded?.state.ownerHousehold ?? 0,
           kmsHouseholdId: kmsHouseholdForPhi(prepared.phiLoaded),
           baaExecuted: env.TELNYX_BAA_EXECUTED === "true",
           poolDid,
-          destinationRef: chosenProId,
+          destinationRef,
           by: agentActor,
         })
-        dialReceipt = called.call.receipt
-        if (body.priceCents !== undefined && body.priceCents > 0) {
-          const priceKind = body.priceKind ?? "PriceRange"
-          const priceHiCents = priceKind === "PriceRange" ? body.priceCents + 2500 : body.priceCents
-          const slot = body.slot ?? 1
-          try home.recordVendorQuote({
-            jobId: body.jobId,
-            proId: chosenProId,
-            priceKind,
-            priceCents: body.priceCents,
-            priceHiCents,
-            slot,
-            by: agentActor,
-          })
-          recordedQuote = { proId: chosenProId, priceKind, priceCents: body.priceCents, priceHiCents, slot }
-        }
+        dialed = { proId: trustedPick, destinationRef, receipt: called.call.receipt }
       }
-
-      return { candidates, searchedPlaces, chosenProId, chosenSource, dialReceipt, recordedQuote }
+      return { candidates, searchedPlaces, dialed }
     }
   })
 
@@ -2576,7 +2589,7 @@ effect function handleHomeServicesRequestQuotesPost(
     const fresh = loaded.fresh
     const ext = externalOutcome.value
     const freshVoice = try loadConciergeVoiceState(tx, caller.householdId)
-    if (ext.dialReceipt !== undefined && JSON.stringify(freshVoice.state) !== prepared.voiceSnapshotJson) {
+    if (ext.dialed !== undefined && JSON.stringify(freshVoice.state) !== prepared.voiceSnapshotJson) {
       return try denyVerticalConflict(tx, caller.householdId, "concierge.home_services.requestQuotes", "home-services", "requestQuotes")
     }
     const auditSink = createAuditPersistenceSink()
@@ -2586,7 +2599,7 @@ effect function handleHomeServicesRequestQuotesPost(
       auditSink,
       prepared.phiLoaded,
       ext.searchedPlaces ? replayPlaceSearchLayer(ext.candidates) : replayPlaceSearchLayer(),
-      ext.dialReceipt !== undefined ? replayOutboundVoiceLayer(ext.dialReceipt) : replayOutboundVoiceLayer(),
+      ext.dialed !== undefined ? replayOutboundVoiceLayer(ext.dialed.receipt) : replayOutboundVoiceLayer(),
       voiceStateForNewDial(freshVoice.state),
     )
     provide Layer.provideMerge(homeServicesLive(fresh), fullDeps) {
@@ -2598,55 +2611,39 @@ effect function handleHomeServicesRequestQuotesPost(
           next = (try home.searchGooglePlaces({ jobId: body.jobId, categoryQuery: body.category })).state
         }
         let calledVoice: { readonly state: OutboundCall; readonly callRef: string } | undefined
-        if (ext.dialReceipt !== undefined && ext.chosenProId !== undefined) {
+        if (ext.dialed !== undefined) {
           const called = try home.placeVendorQuoteCall({
             jobId: body.jobId,
-            proId: ext.chosenProId,
-            source: ext.chosenSource,
+            proId: ext.dialed.proId,
+            businessName: ext.dialed.proId,
+            source: "TrustedPro",
             householdId: caller.householdId,
             enclaveHouseholdId: prepared.phiLoaded?.state.ownerHousehold ?? 0,
             kmsHouseholdId: kmsHouseholdForPhi(prepared.phiLoaded),
             baaExecuted: env.TELNYX_BAA_EXECUTED === "true",
             poolDid,
-            destinationRef: ext.chosenProId,
+            destinationRef: ext.dialed.destinationRef,
             by: agentActor,
           })
           next = called.state
           calledVoice = { state: called.call.state, callRef: called.call.receipt.callRef }
-        }
-        if (ext.recordedQuote !== undefined) {
-          next = try home.recordVendorQuote({
-            jobId: body.jobId,
-            proId: ext.recordedQuote.proId,
-            priceKind: ext.recordedQuote.priceKind,
-            priceCents: ext.recordedQuote.priceCents,
-            priceHiCents: ext.recordedQuote.priceHiCents,
-            slot: ext.recordedQuote.slot,
-            by: agentActor,
-          })
         }
         if (auditSink.dbFailure !== undefined) throw auditSink.dbFailure
         if (calledVoice !== undefined) {
           try persistConciergeVoiceState(tx, caller.householdId, calledVoice.state, calledVoice.callRef, undefined)
         }
         const auditSeq = try persistAndAuditVertical(tx, caller, "home-services", "concierge.home_services.requestQuotes", next)
+        const call = ext.dialed === undefined
+          ? {}
+          : { call: { receipt: ext.dialed.receipt, proId: ext.dialed.proId, businessName: ext.dialed.proId, source: "TrustedPro" } }
         return verticalOkJson(
           caller.householdId,
           "home-services",
           "requestQuotes",
           next,
-          {
-            candidates: ext.candidates,
-            ...(ext.dialReceipt === undefined ? {} : { call: { receipt: ext.dialReceipt } }),
-            ...(ext.recordedQuote === undefined ? {} : { quote: ext.recordedQuote }),
-          },
+          { candidates: ext.candidates, searchedPlaces: ext.searchedPlaces, ...call },
           auditSeq,
-          {
-            glance: servicesGlance(next),
-            candidates: ext.candidates,
-            ...(ext.dialReceipt === undefined ? {} : { call: { receipt: ext.dialReceipt } }),
-            ...(ext.recordedQuote === undefined ? {} : { quote: ext.recordedQuote }),
-          },
+          { glance: servicesGlance(next), candidates: ext.candidates, searchedPlaces: ext.searchedPlaces, ...call },
         )
       } catch effect (err) => {
         if (auditSink.dbFailure !== undefined) throw auditSink.dbFailure
@@ -2757,12 +2754,12 @@ export effect function handleConciergeHomeServicesPost(
           when { action: "setUpServices", let homeAddress }: try home.setUpServices(homeAddress, actor);
           when { action: "setServiceCap", let serviceCapCents, let askEveryTime }:
             try home.setServiceCap(serviceCapCents, askEveryTime, actor);
-          when { action: "addTrustedPro", let proId }: try home.addTrustedPro(proId, actor);
+          when { action: "addTrustedPro", let proId, let phone }: try home.addTrustedPro(proId, phone, actor);
           when { action: "askForHelp", let jobId, let category, let summary }:
             try home.askForHelp({ jobId, category, summary, by: actor });
           when { action: "checkTrustedPros", let jobId }: try home.checkTrustedPros(jobId);
-          when { action: "recordVendorQuote", let jobId, let proId, let priceKind, let priceCents, let priceHiCents, let slot }:
-            try home.recordVendorQuote({ jobId, proId, priceKind, priceCents, priceHiCents, slot, by: actor });
+          when { action: "recordVendorQuote", let jobId, let proId, let priceKind, let priceCents, let priceHiCents, let slot, let evidenceRef }:
+            try home.recordVendorQuote({ jobId, proId, priceKind, priceCents, priceHiCents, slot, evidenceRef, by: actor });
           when { action: "recordNoQuote", let jobId, let proId, let saidNo }: try home.recordNoQuote(jobId, proId, saidNo, actor);
           when { action: "markNoneFound", let jobId }: try home.markNoneFound(jobId);
           when { action: "askAPerson", let jobId }: try home.askAPerson(jobId, actor);

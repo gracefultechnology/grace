@@ -28,12 +28,16 @@ import {
   canPlaceVendorQuoteCall,
   canSelectGooglePlacesVendor,
   decodeEvent,
-  decodeState as decodeHomeServicesState,
+  decodeState,
+  approvedAhead,
   initial as homeServicesInitial,
   isHomeCaregiver,
+  hireNeedsCoSign,
   isHomeHousehold,
   machine,
+  phoneOf,
   servicesGlance,
+  stillAsking,
 } from "../gen/concierge__homeServices.effect.vibe"
 
 type HomeServiceReceipt = Receipt<"concierge__homeServices", "home-service-dispatch" | "home-service-cancel", HomeServiceEvent["type"]>
@@ -54,7 +58,7 @@ import {
   type ProviderBoundaryError,
 } from "./providers.vibe"
 
-export { HomeServicesRejected, decodeHomeServicesState, homeServicesInitial, isHomeCaregiver, isHomeHousehold, servicesGlance }
+export { HomeServicesRejected, approvedAhead, homeServicesInitial, hireNeedsCoSign, isHomeCaregiver, isHomeHousehold, phoneOf, servicesGlance, stillAsking }
 export type {
   Category,
   HomeActor,
@@ -74,6 +78,34 @@ export error HomeServiceBoundaryBlocked {
 }
 
 export type HazardKind = Services["openProblems"][number]
+
+// spec/concierge/homeServices.md, "Prices fill in as calls finish, and no answer or no prices is said plainly"
+const beforeQuoteEvidence = Schema.is(Schema.Struct({
+  proPhones: Schema.optionalKey(Schema.Never),
+  asks: Schema.Array(Schema.Struct({
+    proId: Schema.String,
+    businessName: Schema.optionalKey(Schema.Never),
+    evidenceRef: Schema.optionalKey(Schema.Never),
+  })),
+}))
+
+export effect function decodeHomeServicesState(input: unknown) {
+  if (!beforeQuoteEvidence(input)) return try decodeState(input)
+  const record: unknown = {
+    ...input,
+    proPhones: [],
+    asks: input.asks.map((ask) => ({ ...ask, businessName: ask.proId, evidenceRef: "" })),
+  }
+  if (!Schema.is(Schemas.Services)(record)) return try decodeState(input)
+  return try decodeState({
+    ...record,
+    asks: record.asks.filter((ask) => ask.status !== "Priced"),
+    jobs: record.jobs.map((job) => job.phase === "PricesReady" || job.phase === "AwaitingCoSign"
+      ? { ...job, phase: "Asking", pickedPro: "", pickedRevision: 0, pickedPriceCents: 0, pickedSlot: 0,
+          coSignNeeded: false, coSignedBy: "NoTap", coSignedPro: "", coSignedRevision: 0, caregiverDeclined: false }
+      : job),
+  })
+}
 
 export type AskForHelpRequest = {
   readonly jobId: string
@@ -95,6 +127,7 @@ export type SearchedGooglePlacesResult = {
 export type PlaceVendorQuoteCallRequest = {
   readonly jobId: string
   readonly proId: string
+  readonly businessName: string
   readonly source: ProSource
   readonly householdId: string
   readonly enclaveHouseholdId?: number
@@ -117,6 +150,7 @@ export type RecordVendorQuoteRequest = {
   readonly priceCents: number
   readonly priceHiCents: number
   readonly slot: number
+  readonly evidenceRef: string
   readonly by: Sender<HomeActor>
 }
 
@@ -140,7 +174,7 @@ export service HomeServicesService {
   glance(): ServicesGlance!!
   setUpServices(homeAddress: string, by: Sender<HomeActor>): Services!HomeServicesRejected
   setServiceCap(serviceCapCents: number, askEveryTime: boolean, by: Sender<HomeActor>): Services!HomeServicesRejected
-  addTrustedPro(proId: string, by: Sender<HomeActor>): Services!HomeServicesRejected
+  addTrustedPro(proId: string, phone: string, by: Sender<HomeActor>): Services!HomeServicesRejected
   askForHelp(req: AskForHelpRequest): Services!(HomeServicesRejected | HomeServiceBoundaryBlocked)
   checkTrustedPros(jobId: string): Services!HomeServicesRejected
   searchGooglePlaces(req: SearchGooglePlacesVendorRequest): SearchedGooglePlacesResult!SearchGooglePlacesError
@@ -197,7 +231,7 @@ export const homeServicesFromMachine = Layer.effect(
       effect glance() {
         return servicesGlance(try homeMachine.get())
       },
-      // spec/concierge/homeServices.md, "Story: Susan sets up Services"
+      // spec/concierge/homeServices.md, "Story: Margaret sets up Services"
       effect setUpServices(homeAddress: string, by: Sender<HomeActor>) {
         const next = try send(
           { type: "setUpServices", homeAddress: Schema.decodeUnknownSync(Schemas.SecretHomeAddress)(homeAddress) },
@@ -209,8 +243,8 @@ export const homeServicesFromMachine = Layer.effect(
       effect setServiceCap(serviceCapCents: number, askEveryTime: boolean, by: Sender<HomeActor>) {
         return try send({ type: "setServiceCap", serviceCapCents, askEveryTime }, by)
       },
-      effect addTrustedPro(proId: string, by: Sender<HomeActor>) {
-        return try send({ type: "addTrustedPro", proId: proId.trim() }, by)
+      effect addTrustedPro(proId: string, phone: string, by: Sender<HomeActor>) {
+        return try send({ type: "addTrustedPro", proId: proId.trim(), phone: phone.trim() }, by)
       },
       effect askForHelp(req: AskForHelpRequest) {
         return try gate.withPermits(1)(
@@ -273,9 +307,9 @@ export const homeServicesFromMachine = Layer.effect(
         return try gate.withPermits(1)(
           effect {
             const current = try homeMachine.get()
-            const event = { type: "placeVendorQuoteCall" as const, jobId: req.jobId, proId: req.proId.trim(), source: req.source }
+            const event = { type: "placeVendorQuoteCall" as const, jobId: req.jobId, proId: req.proId.trim(), businessName: req.businessName.trim(), source: req.source }
             const job = jobOf(current, req.jobId)
-            if (job === undefined || !canPlaceVendorQuoteCall(current, req.jobId, event.proId, req.source, req.by)) {
+            if (job === undefined || !canPlaceVendorQuoteCall(current, req.jobId, event.proId, event.businessName, req.source, req.by)) {
               try homeMachine.send<HomeServiceEvent>(event, req.by)
               throw new HomeServiceBoundaryBlocked({ reason: "NoPlaceCandidatesFound", detail: "The quote call cannot be placed now" })
             }
@@ -308,6 +342,7 @@ export const homeServicesFromMachine = Layer.effect(
             priceCents: req.priceCents,
             priceHiCents: req.priceHiCents,
             slot: req.slot,
+            evidenceRef: req.evidenceRef.trim(),
           },
           req.by,
         )
@@ -386,7 +421,7 @@ export const homeServicesFromMachine = Layer.effect(
 )
 
 export const homeServicesLive = (start: Services = homeServicesInitial) =>
-  Layer.provide(homeServicesFromMachine, machine(start))
+  Layer.provide(Layer.fresh(homeServicesFromMachine), machine(start))
 
 export effect function readHomeServicesService() {
   return try (try HomeServicesService).state()

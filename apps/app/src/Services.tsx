@@ -1,33 +1,60 @@
-// spec/concierge/homeServices.md, "Story: Find and hire help"; spec/concierge/homeServices.md, "Story: Visit day"; spec/concierge/homeServices.md, "Story: A problem at home pauses other visits and keeps the job that fixes it"; spec/shared/careCircle.md, "Story: Tell Susan something is wrong at home"
-import type { Category, Job, JobPhase, ProAsk } from "@repo/concierge";
+// spec/concierge/homeServices.md, "Story: Find and hire help"; spec/concierge/homeServices.md, "Story: Margaret sets up Services"; spec/concierge/homeServices.md, "Story: Visit day"; spec/concierge/homeServices.md, "Story: A problem at home pauses other visits and keeps the job that fixes it"; spec/shared/careCircle.md, "Story: Tell Susan something is wrong at home"
+import { approvedAhead, hireNeedsCoSign, stillAsking, type Category, type Job, type JobPhase, type ProAsk, type ProSource, type Services as ServicesState } from "@repo/concierge";
 import { homePaused, visitPaused } from "@repo/shared";
 import { Alert, AppWindow, Button, Dialog, DialogActions, DialogContent, DialogTitle, Input, ListRow, PageHeading, PageText, Panel, SignalBadge } from "@repo/ui";
 import { Check, MessageCircleHeart, ShieldAlert, Wrench } from "lucide-react";
 import { useRef, useState } from "react";
 import { HazardChooserDialog } from "./HazardSheet.tsx";
 import { OfflineSurfaceBanner } from "./NoInternet.tsx";
+import { ServicesSetUp } from "./ServicesSetUp.tsx";
 import { type Covered, useCareSurface } from "./useApp.ts";
 
-const trades: readonly { readonly category: Category; readonly label: string; readonly defaultSummary: string; readonly quoteCents: number }[] = [
-  { category: "Plumber", label: "Plumber", defaultSummary: "Leaky kitchen faucet", quoteCents: 14500 },
-  { category: "Electrician", label: "Electrician", defaultSummary: "Hallway light switch", quoteCents: 16500 },
-  { category: "Handyman", label: "Handyman", defaultSummary: "Loose front porch rail", quoteCents: 12000 },
-  { category: "Cleaner", label: "Cleaner", defaultSummary: "Weekly house cleaning", quoteCents: 13500 },
-  { category: "YardWork", label: "Yard work", defaultSummary: "Lawn mowing and trimming", quoteCents: 9500 },
-  { category: "Errands", label: "Errands and help", defaultSummary: "Pick up supplies around town", quoteCents: 7500 },
+const trades: readonly { readonly category: Category; readonly label: string; readonly defaultSummary: string }[] = [
+  { category: "Plumber", label: "Plumber", defaultSummary: "Leaky kitchen faucet" },
+  { category: "Electrician", label: "Electrician", defaultSummary: "Hallway light switch" },
+  { category: "Handyman", label: "Handyman", defaultSummary: "Loose front porch rail" },
+  { category: "Cleaner", label: "Cleaner", defaultSummary: "Weekly house cleaning" },
+  { category: "YardWork", label: "Yard work", defaultSummary: "Lawn mowing and trimming" },
+  { category: "Errands", label: "Errands and help", defaultSummary: "Pick up supplies around town" },
 ];
 
 function money(cents: number): string {
   return `$${(cents / 100).toFixed(0)}`;
 }
 
-function jobBadge(phase: JobPhase, helperName: string): { readonly label: string; readonly tone: "ok" | "info" | "warn" | "neutral" } {
+function priceWords(ask: ProAsk): string {
+  if (ask.priceKind === "PriceRange") return `${money(ask.priceCents)}–${money(ask.priceHiCents)} total`;
+  if (ask.priceKind === "VisitFee") return `${money(ask.priceCents)} to come out, plus the repair`;
+  return `${money(ask.priceCents)} total`;
+}
+
+function foundWords(source: ProSource): string {
+  if (source === "TrustedPro") return "On your trusted list";
+  if (source === "PlacesSearch") return "Found on Google";
+  return "Found by Grace’s team";
+}
+
+function pickedName(services: ServicesState, job: Job): string {
+  return services.asks.find((a) => a.jobId === job.id && a.proId === job.pickedPro)?.businessName ?? "The business";
+}
+
+function jobLine(services: ServicesState, job: Job): string | undefined {
+  if (job.cancelling) return `${pickedName(services, job)} hasn’t heard that you cancelled yet. Call them to be sure.`;
+  if (job.phase === "Booking") return `Nothing is booked until ${pickedName(services, job)} says yes.`;
+  if (job.phase !== "Asking") return undefined;
+  if (job.legwork === "DeskCalls") return "A person from Grace’s team is calling around.";
+  return stillAsking(services, job.id) ? "Grace is asking around." : "Not connected yet. Grace can’t reach any businesses for you yet.";
+}
+
+function jobBadge(phase: JobPhase, cancelling: boolean, helperName: string): { readonly label: string; readonly tone: "ok" | "info" | "warn" | "neutral" } {
+  if (cancelling) return { label: "Cancelling…", tone: "warn" };
   switch (phase) {
     case "PricesReady":
-      return { label: "Quote ready", tone: "info" };
+      return { label: "Prices in", tone: "info" };
     case "AwaitingCoSign":
       return { label: `Waiting for ${helperName}`, tone: "warn" };
     case "Booking":
+      return { label: "Booking…", tone: "info" };
     case "Booked":
       return { label: "Booked", tone: "ok" };
     case "Arrived":
@@ -40,7 +67,7 @@ function jobBadge(phase: JobPhase, helperName: string): { readonly label: string
     case "Cancelled":
       return { label: "Cancelled", tone: "neutral" };
     case "Asking":
-      return { label: "Getting prices", tone: "info" };
+      return { label: "Asking", tone: "info" };
   }
 }
 
@@ -134,10 +161,6 @@ export function Services({ onClose, ...cover }: Covered & { onClose: () => void 
                       jobId,
                       category: selectedTrade.category,
                       summary: summary.trim() || selectedTrade.defaultSummary,
-                      proId: `${selectedTrade.category.toLowerCase()}-1`,
-                      priceKind: "PriceRange",
-                      priceCents: selectedTrade.quoteCents,
-                      slot: 1,
                     }),
                   );
                   setSummary("");
@@ -154,10 +177,9 @@ export function Services({ onClose, ...cover }: Covered & { onClose: () => void 
             <PageHeading level="title">Your requests</PageHeading>
             <div className="flex flex-col gap-3">
               {activeJobs.map((job) => {
-                const badge = jobBadge(job.phase, helperName);
-                const ask = snapshot.services.asks.find((a) => a.jobId === job.id);
-                const askCeiling = ask ? (ask.priceKind === "PriceRange" ? ask.priceHiCents : ask.priceCents) : 0;
-                const overCap = askCeiling > snapshot.services.serviceCapCents || snapshot.services.askEveryTime || (ask !== undefined && !snapshot.services.trustedPros.includes(ask.proId));
+                const badge = jobBadge(job.phase, job.cancelling, helperName);
+                const line = jobLine(snapshot.services, job);
+                const priced = snapshot.services.asks.filter((a) => a.jobId === job.id && a.status === "Priced");
                 return (
                   <Panel key={job.id} variant="white" className="flex flex-col gap-3 p-5 shadow-tile">
                     <div className="flex flex-wrap items-center justify-between gap-2">
@@ -165,24 +187,41 @@ export function Services({ onClose, ...cover }: Covered & { onClose: () => void 
                         <div className="text-body-lg font-bold text-foreground">{job.summary}</div>
                         <div className="text-body text-muted-foreground">
                           {trades.find((t) => t.category === job.category)?.label ?? job.category}
-                          {ask && ask.priceCents > 0 ? ` · Around ${money(ask.priceCents)}–${money(ask.priceHiCents)}` : ""}
                         </div>
                       </div>
                       <SignalBadge tone={badge.tone} size="sm">{badge.label}</SignalBadge>
                     </div>
+                    {line ? <PageText tone="secondary">{line}</PageText> : null}
+                    {job.phase === "PricesReady"
+                      ? priced.map((ask) => {
+                          const askFirst = hireNeedsCoSign(snapshot.services, ask) && !approvedAhead(job, ask);
+                          return (
+                            <div key={ask.proId} className="flex flex-wrap items-center justify-between gap-3">
+                              <div>
+                                <div className="text-body font-bold text-foreground">{ask.businessName}</div>
+                                <div className="text-body text-muted-foreground">
+                                  {priceWords(ask)} · {foundWords(ask.source)}
+                                </div>
+                              </div>
+                              {snapshot.services.setUp ? (
+                                <Button
+                                  variant="tinted"
+                                  size="pill"
+                                  disabled={!online}
+                                  onClick={() => setHireTarget({ job, ask, overCap: askFirst })}
+                                >
+                                  <Check size={20} aria-hidden />
+                                  {askFirst ? `Ask ${helperName} to OK it` : "Hire"}
+                                </Button>
+                              ) : (
+                                <PageText tone="secondary">Save your address below to hire.</PageText>
+                              )}
+                            </div>
+                          );
+                        })
+                      : null}
                     <div className="flex flex-wrap gap-3">
-                      {job.phase === "PricesReady" && ask ? (
-                        <Button
-                          variant="tinted"
-                          size="pill"
-                          disabled={!online}
-                          onClick={() => setHireTarget({ job, ask, overCap })}
-                        >
-                          <Check size={20} aria-hidden />
-                          {overCap ? `Ask ${helperName} to OK it` : "Hire"}
-                        </Button>
-                      ) : null}
-                      {job.phase === "Booked" ? (
+                      {job.phase === "Booked" && !job.cancelling ? (
                         <>
                           <Button variant="tinted" size="pill" onClick={() => void run((care) => care.markHomeServiceArrived(job.id))}>
                             They’re here
@@ -192,10 +231,10 @@ export function Services({ onClose, ...cover }: Covered & { onClose: () => void 
                           </Button>
                         </>
                       ) : null}
-                      {job.phase === "Booked" || job.phase === "Arrived" ? (
+                      {job.phase === "Arrived" ? (
                         <>
                           <Button variant="tinted" size="pill" onClick={() => void run((care) => care.completeHomeService(job.id))}>
-                            Mark complete
+                            It’s fixed
                           </Button>
                           <Button variant="tinted" size="pill" onClick={() => startFollowUp(job)}>
                             Not fixed yet
@@ -207,7 +246,7 @@ export function Services({ onClose, ...cover }: Covered & { onClose: () => void 
                           Check other prices
                         </Button>
                       ) : null}
-                      {job.phase !== "Done" ? (
+                      {job.phase !== "Done" && !job.cancelling ? (
                         <Button variant="tinted-warn" size="pill" onClick={() => setCancelTarget(job)}>
                           Cancel
                         </Button>
@@ -219,6 +258,8 @@ export function Services({ onClose, ...cover }: Covered & { onClose: () => void 
             </div>
           </section>
         ) : null}
+
+        <ServicesSetUp services={snapshot.services} />
 
         <section aria-label="Home safety" className="mt-4 flex flex-col gap-3 border-t border-border pt-5">
           <PageHeading level="section">Something urgent at home?</PageHeading>
@@ -283,13 +324,13 @@ function ServiceDialogs({
           <DialogTitle>
             {hireTarget?.overCap
               ? `Ask ${helperName} to OK hiring help?`
-              : `Hire help for ${hireTarget?.job.summary}?`}
+              : `Hire ${hireTarget?.ask.businessName ?? "help"}?`}
           </DialogTitle>
           <PageText tone="secondary">
             {hireTarget
               ? hireTarget.overCap
-                ? `Estimated around ${money(hireTarget.ask.priceCents)}–${money(hireTarget.ask.priceHiCents)}. ${helperName} will review and confirm before anyone is booked.`
-                : `Estimated around ${money(hireTarget.ask.priceCents)}–${money(hireTarget.ask.priceHiCents)}. Your home address will be shared with the business to schedule the visit.`
+                ? `${hireTarget.ask.businessName} said ${priceWords(hireTarget.ask)}. ${helperName} will look before anyone is booked.`
+                : `${hireTarget.ask.businessName} said ${priceWords(hireTarget.ask)}. They’ll get your address and phone number when they agree to the visit. You pay them after the work.`
               : ""}
           </PageText>
           <DialogActions>
@@ -313,7 +354,9 @@ function ServiceDialogs({
         <DialogContent className="gap-4">
           <DialogTitle>Cancel {cancelTarget?.summary}?</DialogTitle>
           <PageText tone="secondary">
-            This will cancel your service request. You can check prices again any time.
+            {cancelTarget?.phase === "Booking" || cancelTarget?.phase === "Booked"
+              ? "The visit stays on until the business hears. Call them to be sure they know."
+              : "This will cancel your service request. You can ask again any time."}
           </PageText>
           <DialogActions>
             <Button

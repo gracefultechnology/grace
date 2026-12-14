@@ -1,15 +1,17 @@
 # Music: radio on the tablet
 
-Music is radio. The tablet plays a station's stream from Radio Browser, a
-free directory that needs no account, and keeps playing while the person
-moves between apps. From the first start her stations are six tiles: local
-news, classical, oldies, big band, jazz and country, until Susan chooses
-others in the Companion. Margaret does not change the tiles on the tablet:
-asked to keep a station, Grace offers to ask Susan. Grace can play a station
-by voice ("Play some big band"): she searches the directory, tries the
-stream and plays one that works, naming the station and never a song she
-cannot see. The Home card and the app say the same words, from what the
-player reported. Music has no Videos row.
+Music is radio. The tablet plays each station's own public stream, straight
+from the broadcaster; Grace never relays the audio. From the first start her
+stations are six tiles, each named for the station it plays and the music
+it carries: NPR News, Classical MPR, WQXR New York, WBGO Jazz 88.3, WWOZ New
+Orleans and Bluegrass Country. They are her stations. On the tablet she can
+move a station to the top of her list or remove it, and she can ask Grace to
+remove one by name. A caregiver may add a station from the Companion, and
+the tile says who added it; a built-in tile names no one. Grace can play one
+of her stations by voice ("Play WQXR", "Play some jazz"), naming the station
+and never a song she cannot see. Finding new stations from a directory comes
+later. The Home card and the app say the same words, from what the player
+reported. Music has no Videos row.
 
 The tablet's audio element is the player. It alone says when sound is
 playing, when the stream gave a song title and when the stream failed; the
@@ -20,35 +22,43 @@ tells Music when a video starts or stops playing.
 ## Story: Listen to the radio
 
 > As Margaret, I want my stations ready the first time I open Music, to tap
-> a station and hear it, see what is on only when the station says, have the
-> music get out of the way when someone calls me or I watch a video, and see
-> "Not set up" only when the radio list can't be reached, with a way to try
-> again.
+> a station and hear it, keep, reorder or remove my stations myself, see
+> what is on only when the station says, have the music get out of the way
+> when someone calls me or I watch a video, and see "Not set up" only while
+> my station list can't be loaded, with a way to try again.
 
 ### The six default stations are there from the first start, and Not set up lasts only until the radio list answers
 
-At the first start the tablet holds the six default stations. Nothing
-plays until the radio list has answered once; while it never has, Music is
-not set up, and once a try has failed, Margaret can try again. The
-stations change only when Susan's choice reaches the tablet, which keeps
-the station playing.
+At the first start the tablet holds the six default stations; none of them
+names a helper. The radio list is her station list as saved for her
+household: it has answered once the tablet has read it, or at once when the
+tablet keeps no household record. Nothing plays until it has answered
+once; while it never has, Music is not set up, and once a try has failed,
+Margaret can try again. Her stations change only by an explicit choice:
+she moves a station to the top or removes one, or her saved list reaches
+the tablet, and only she and her caregivers change that saved list, a
+caregiver by adding or removing a station in the Companion. Removing a station
+is refused unless another station stays. Removing the station that is on stops it; a saved
+list that reaches the tablet keeps the station that is playing, and until
+that saved list is on the tablet, a change she makes is refused rather than
+writing over it.
 
 ```quint
 type MusicActor = Listener | MusicPlayer | MusicHost
 type Playback = Stopped | Loading | Playing | Paused | PausedForCall | PausedForVideo | StreamFailed
 type RadioList = Asking | Reached | CantReach
-type Station = { id: str, name: str, genre: str }
+type Station = { id: str, name: str, genre: str, addedBy: str }
 type Music = {
   radioList: RadioList, stations: List[Station], playback: Playback, station: str,
   title: str, ringing: bool, inCall: bool, videoPlaying: bool
 }
-pure val localNews: Station = { id: "news", name: "Local News", genre: "news" }
-pure val classical: Station = { id: "classical", name: "Classical 24", genre: "classical" }
-pure val oldies: Station = { id: "oldies", name: "Oldies", genre: "oldies" }
-pure val bigBand: Station = { id: "bigband", name: "Big Band Radio", genre: "big band" }
-pure val jazz: Station = { id: "jazz", name: "Jazz", genre: "jazz" }
-pure val country: Station = { id: "country", name: "Country", genre: "country" }
-pure val defaultStations: List[Station] = List(localNews, classical, oldies, bigBand, jazz, country)
+pure val nprNews: Station = { id: "npr-news", name: "NPR News", genre: "news", addedBy: "" }
+pure val classicalMpr: Station = { id: "classical-mpr", name: "Classical MPR", genre: "classical", addedBy: "" }
+pure val wqxr: Station = { id: "wqxr", name: "WQXR New York", genre: "classical", addedBy: "" }
+pure val wbgo: Station = { id: "wbgo", name: "WBGO Jazz 88.3", genre: "jazz", addedBy: "" }
+pure val wwoz: Station = { id: "wwoz", name: "WWOZ New Orleans", genre: "jazz and blues", addedBy: "" }
+pure val bluegrassCountry: Station = { id: "bluegrass-country", name: "Bluegrass Country", genre: "bluegrass", addedBy: "" }
+pure val defaultStations: List[Station] = List(nprNews, classicalMpr, wqxr, wbgo, wwoz, bluegrassCountry)
 pure val initial: Music = {
   radioList: Asking, stations: defaultStations, playback: Stopped, station: "",
   title: "", ringing: false, inCall: false, videoPlaying: false
@@ -64,16 +74,30 @@ pure def tryRadioListAgain(m: Music, by: MusicActor): Music = { ...m, radioList:
 pure def canChooseStations(m: Music, stations: List[Station], by: MusicActor): bool =
   by == MusicHost and validStations(stations) and (m.playback == Stopped or stations.some(s => s.id == m.station))
 pure def chooseStations(m: Music, stations: List[Station], by: MusicActor): Music = { ...m, stations: stations }
+pure def canRemoveStation(m: Music, id: str, by: MusicActor): bool =
+  by == Listener and hasStation(m, id) and m.stations.some(s => s.id != id)
+pure def removeStation(m: Music, id: str, by: MusicActor): Music =
+  if (id == m.station) { ...m, stations: m.stations.select(s => s.id != id), playback: Stopped, station: "", title: "" }
+  else { ...m, stations: m.stations.select(s => s.id != id) }
+pure def canMoveStationToTop(m: Music, id: str, by: MusicActor): bool =
+  by == Listener and hasStation(m, id) and m.stations.head().id != id
+pure def moveStationToTop(m: Music, id: str, by: MusicActor): Music =
+  { ...m, stations: m.stations.select(s => s.id == id).concat(m.stations.select(s => s.id != id)) }
 pure def alwaysStationsAreThere(m: Music): bool = validStations(m.stations)
 pure def stepRadioListAnswersOnce(before: Music, after: Music): bool =
   before.radioList == Reached implies after.radioList == Reached
-pure def stepStationsChangeOnlyBySusansChoice(before: Music, via: str, after: Music): bool =
-  after.stations != before.stations implies via == "chooseStations"
+pure def stepStationsChangeOnlyByAnExplicitChoice(before: Music, via: str, after: Music): bool =
+  after.stations != before.stations implies
+    (via == "removeStation" or via == "moveStationToTop" or via == "chooseStations")
 pure def lawSixDistinctStationsAtTheFirstStart(id: str): bool =
   initial.stations == defaultStations and defaultStations.length() == 6 and validStations(defaultStations) and
   defaultStations.select(s => s.id == id).length() <= 1
+pure def lawDefaultStationsNameNoHelper(id: str): bool =
+  defaultStations.select(s => s.id == id).every(s => s.addedBy == "")
 pure def sometimesRadioListCantBeReached(m: Music): bool = m.radioList == CantReach
 pure def sometimesSusanChoseStations(m: Music): bool = m.stations != defaultStations
+pure def sometimesACaregiverAddedAStation(m: Music): bool = m.stations.some(s => s.addedBy != "")
+pure def sometimesSheMovedAStation(m: Music): bool = m.stations.length() == 6 and m.stations != defaultStations
 ```
 
 ### Music shows Playing only once the player says sound is playing
@@ -185,7 +209,7 @@ stream gave, only while the player says it plays; Starting… while it
 loads; Paused, Paused for call or Paused for video for each pause; "This
 station isn't working" when the stream failed; and the last station, Not
 playing, otherwise. Until the radio list has answered they say Not set up,
-with "Can't reach the radio list" and Try again once a try failed.
+with "Can't load your stations" and Try again once a try failed.
 
 ```quint
 type LastStation = { last: str }
@@ -215,15 +239,20 @@ pure def lawNotSetUpOnlyUntilTheListAnswers(m: Music): bool =
 ### Samples
 
 ```quint
-pure val stationsValues = Set(List(bigBand, classical), List(), List({ ...bigBand, name: "" }), defaultStations)
-pure val idValues = Set("bigband", "classical", "missing")
+pure val susansStation: Station = { id: "wfmt", name: "WFMT Chicago", genre: "classical", addedBy: "Susan" }
+pure val stationsValues = Set(List(wbgo, classicalMpr), List(), List({ ...wbgo, name: "" }), defaultStations, List(susansStation, wbgo))
+pure val idValues = Set("wbgo", "classical-mpr", "missing")
 pure val reachedValues = Set(true, false)
 ```
 
-### Grace's music voice action binds only the listener-admitted play step
+### Grace's music voice actions bind only the listener-admitted play and remove steps
+
+Grace plays one of her stations when asked. Asked to remove one, Grace
+offers it under her reply, and the station goes only when Margaret taps it.
 
 ```quint
 import agentAction.* from "../kinds/agentAction"
 pure val playMusicAction: AgentAction = { name: "playMusic", machine: reflected, does: "play", as: senderName(Listener), irreversible: false }
 pure val pauseMusicAction: AgentAction = { name: "pauseMusic", machine: reflected, does: "pause", as: senderName(Listener), irreversible: false }
+pure val removeStationAction: AgentAction = { name: "removeStation", machine: reflected, does: "removeStation", as: senderName(Listener), irreversible: false }
 ```

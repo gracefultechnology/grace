@@ -553,6 +553,9 @@ it("opens the latest inbox message only for email delivery and returns to the sa
   await expect.poll(() => workspace().browser.tabs[0]?.load).toBe("Loaded");
   await tap(ui.getByRole("button", { name: "Ask Grace", exact: true }));
   await tap(ui.getByRole("button", { name: "Collapse", exact: true }));
+  const panel = ui.getByRole("region", { name: "Grace", exact: true });
+  await expect.element(panel).toHaveAttribute("data-size", "compact");
+  await expect.element(panel).not.toHaveAttribute("data-moving");
   const desk = await runtime.runPromise(Workspaces);
   const guide = await runtime.runPromise(Walkthrough);
   const w = workspace();
@@ -944,7 +947,7 @@ it("Desktop host adapters wire runtime apiOrigin, Passwords vault, and PrivateVi
   const runtime = createAppRuntime(false);
   await mount(runtime);
 
-  await tap(page.getByRole("button", { name: "Page 5", exact: true }));
+  await tap(page.getByRole("button", { name: "Page 7", exact: true }));
   await tap(page.getByRole("button", { name: /^Passwords\b/ }));
   await expect.element(page.getByRole("button", { name: /Water Utility/ })).toBeVisible();
   expect(protects).toContainEqual({ view: "vault", active: true });

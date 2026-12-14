@@ -222,9 +222,22 @@ function HumanDeskPanel({
         >
           {postureVerified ? "Posture Verified" : "Verify FIDO2 + VDI"}
         </Button>
+        <Button
+          variant="outline"
+          size="sm"
+          disabled={busy}
+          className="min-h-11 rounded-full border-destructive/35 text-destructive"
+          onClick={onVaultDenyTest}
+        >
+          <ShieldAlert aria-hidden size={15} />
+          Test Vault → DENY
+        </Button>
       </div>
 
       <div className="flex flex-col gap-2.5">
+        {tickets.length === 0 ? (
+          <p className="m-0 text-detail text-muted-foreground">No tickets in the queue. Nothing in Grace opens desk tickets yet.</p>
+        ) : null}
         {tickets.map((tk) => (
           <div key={tk.id} className="flex flex-col gap-2 rounded-row border border-border bg-panel p-3.5">
             <div className="flex flex-wrap items-center justify-between gap-2">
@@ -266,16 +279,6 @@ function HumanDeskPanel({
                   Close &amp; Revoke JIT
                 </Button>
               ) : null}
-              <Button
-                variant="outline"
-                size="sm"
-                disabled={busy}
-                className="min-h-11 rounded-full border-destructive/35 text-destructive"
-                onClick={onVaultDenyTest}
-              >
-                <ShieldAlert aria-hidden size={15} />
-                Test Vault → DENY
-              </Button>
             </div>
           </div>
         ))}
@@ -601,10 +604,7 @@ export function ConciergeConsole() {
   const [agentId, setAgentId] = useState("navigator-14");
   const [postureVerified, setPostureVerified] = useState(false);
   const [vaultDenyCount, setVaultDenyCount] = useState(0);
-  const [tickets, setTickets] = useState<readonly DeskTicket[]>([
-    { id: "HD-402", subject: "Clinic Follow-Up Scheduling", status: "Queued", claimedBy: "", contextSlice: "Clinic name, preferred afternoon slots, group ID only" },
-    { id: "HD-403", subject: "Pharmacy Refill Escalation", status: "Queued", claimedBy: "", contextSlice: "Prescription reference and pharmacy phone only" },
-  ]);
+  const [tickets, setTickets] = useState<readonly DeskTicket[]>([]);
   const [shredStatus, setShredStatus] = useState<"Active" | "Shredded">("Active");
   const [shredConfirmOpen, setShredConfirmOpen] = useState(false);
   const [confirmHouseholdId, setConfirmHouseholdId] = useState("");
@@ -690,12 +690,7 @@ export function ConciergeConsole() {
                 if (Exit.isSuccess(exit)) {
                   setVoiceRefused(true);
                   setVoiceStage("HoldMonitor");
-                  appendVoiceLine("System", "AI declined · routed unrecorded call to HIPAA Human Desk.", true);
-                  setTickets((prev) =>
-                    prev.some((tk) => tk.id === "HD-404")
-                      ? prev
-                      : [{ id: "HD-404", subject: "Unrecorded Transfer (Callee Refused AI)", status: "Queued", claimedBy: "", contextSlice: "Clinic phone and appointment date preference only" }, ...prev],
-                  );
+                  appendVoiceLine("System", "AI declined · this call needs a person, and no desk ticket was opened.", true);
                 }
               });
             }}

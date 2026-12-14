@@ -61,17 +61,21 @@ const servicesCard = {
 };
 
 const home: HomeScreenProps = {
-  reflowPages: [
-    { index: 0, left: { tag: "CalendarSlot" }, hasRight: true, right: { tag: "EmailInternetSlot" } },
-    { index: 1, left: { tag: "VideoCallingSlot" }, hasRight: true, right: { tag: "RemindersSlot" } },
-    { index: 2, left: { tag: "PhotosSlot" }, hasRight: true, right: { tag: "ShortcutClusterSlot", clusterIndex: 0, items: [
+  panels: [
+    { page: "MainCards", slot: { tag: "CalendarSlot" } },
+    { page: "MainCards", slot: { tag: "EmailInternetSlot" } },
+    { page: "VideoPage", slot: { tag: "VideoCallingSlot" } },
+    { page: "CallsAndReminders", slot: { tag: "RemindersSlot" } },
+    { page: "PhotosAndMusic", slot: { tag: "PhotosSlot" } },
+    { page: "FirstShortcuts", slot: { tag: "ShortcutClusterSlot", clusterIndex: 0, items: [
       { id: "youtube", title: "YouTube", url: "https://www.youtube.com/" }, { id: "spotify", title: "Spotify", url: "https://open.spotify.com/" },
       { id: "instacart", title: "Instacart", url: "https://www.instacart.com/" }, { id: "uber", title: "Uber", url: "https://m.uber.com/" },
     ] } },
-    { index: 3, left: { tag: "ShortcutClusterSlot", clusterIndex: 1, items: [
+    { page: "SecondShortcuts", slot: { tag: "ShortcutClusterSlot", clusterIndex: 1, items: [
       { id: "facebook", title: "Facebook", url: "https://www.facebook.com/" }, { id: "wikipedia", title: "Wikipedia", url: "https://www.wikipedia.org/" },
-    ] }, hasRight: true, right: { tag: "DocumentsSlot" } },
-    { index: 4, left: { tag: "PasswordsSlot" }, hasRight: false },
+    ] } },
+    { page: "DocumentsAndRides", slot: { tag: "DocumentsSlot" } },
+    { page: "DeliveryAndPasswords", slot: { tag: "PasswordsSlot" } },
   ],
   greeting: "Good evening",
   name: "Margaret",
@@ -123,10 +127,13 @@ const compact: HomeScreenProps = { ...home, layout: "compact", className: "grace
 export const meta: ComponentMeta<HomeScreenProps> = {
   args: home,
   examples: {
-    "Page 2 Calls & Reminders": { ...home, page: "CallsAndReminders" },
-    "Page 3 Photos & Music": { ...home, page: "PhotosAndMusic" },
-    "Page 4 Documents & Rides": { ...home, page: "DocumentsAndRides" },
-    "Page 5 Delivery & Passwords": { ...home, page: "DeliveryAndPasswords" },
+    "Page 2 Video calling": { ...home, page: "VideoPage" },
+    "Page 3 Calls & Reminders": { ...home, page: "CallsAndReminders" },
+    "Page 4 Photos & Music": { ...home, page: "PhotosAndMusic" },
+    "Page 5 Photos & Shortcuts": { ...home, page: "FirstShortcuts" },
+    "Page 6 Shortcuts": { ...home, page: "SecondShortcuts" },
+    "Page 7 Documents & Rides": { ...home, page: "DocumentsAndRides" },
+    "Page 8 Delivery & Passwords": { ...home, page: "DeliveryAndPasswords" },
     "Layout Compact": compact,
     "Compact Page Calls": { ...compact, page: "CallsAndReminders" },
     "Layout Greeting": { ...home, layout: "greeting", className: "grace-compact bottom-[578px]" },
@@ -149,11 +156,11 @@ export const meta: ComponentMeta<HomeScreenProps> = {
     </TabletScreen>
   ),
   play: {
-    Default: tapCalls("More apps", onPageChange, { args: ["CallsAndReminders"], rest: true }),
-    "Compact Page Calls": tapCalls("Previous page", onPageChange, { args: ["MainCards"], rest: true }),
-    "Page 5 Delivery & Passwords": async ({ canvasElement }: { canvasElement: HTMLElement }) => {
+    Default: tapCalls("More apps", onPageChange, { args: ["VideoPage"], rest: true }),
+    "Compact Page Calls": tapCalls("Previous page", onPageChange, { args: ["VideoPage"], rest: true }),
+    "Page 8 Delivery & Passwords": async ({ canvasElement }: { canvasElement: HTMLElement }) => {
       const canvas = within(canvasElement);
-      await expect(canvas.getByRole("button", { name: "Page 5" }).getAttribute("aria-current")).toBe("true");
+      await expect(canvas.getByRole("button", { name: "Page 8" }).getAttribute("aria-current")).toBe("true");
       await userEvent.click(canvas.getByRole("button", { name: "Previous page" }));
       await expect(onPageChange).toHaveBeenCalledWith("DocumentsAndRides");
       (document.activeElement as HTMLElement | null)?.blur();

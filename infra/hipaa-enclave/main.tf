@@ -1389,7 +1389,7 @@ resource "aws_ecs_task_definition" "enclave_api" {
       secrets = [
         for key in concat(
           ["DATABASE_URL", "TLS_CERT_PEM", "TLS_KEY_PEM"],
-          var.telnyx_baa_executed ? ["TELNYX_BAA_API_KEY", "TELNYX_CONNECTION_ID", "CARRIER_WEBHOOK_SECRET"] : []
+          var.telnyx_baa_executed ? ["TELNYX_BAA_API_KEY", "TELNYX_CONNECTION_ID", "TELNYX_FROM_NUMBER", "CARRIER_WEBHOOK_SECRET"] : []
         ) : { name = key, valueFrom = "${aws_secretsmanager_secret.enclave_runtime.arn}:${key}::" }
       ]
       logConfiguration = {

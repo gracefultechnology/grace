@@ -1,16 +1,18 @@
 # Services: find, price and hire home help with the person's own tap
 
-Services finds a plumber, cleaner, handyman, yard worker, electrician, or help with errands such as a dry-cleaning pickup. The person picks a kind of help or tells Grace what is wrong, and Grace turns that into a short job summary without personal health details. Grace asks the family's Trusted Pros first, then up to three well-rated local businesses found through Google Places, by calling them from Grace's shared outbound line with the summary and the ZIP code only ("Grace is calling 3 plumbers"; when a person from Grace's team takes over, "A person from Grace's team is calling around"); the street address and phone number stay withheld. Prices fill in as calls finish, each shown as a total ("$180 total", "$150–220 total", "$89 to come out, plus the repair"). The person hires with her own tap on Hire, after Grace reads back "They'll get your address and phone number. You pay Mike's after the work."; Susan, her caregiver, hires with hers in the Companion. Susan's OK is needed when a stranger would enter the home, the price is over the services limit, or she asked to be asked every time; she can approve a price as soon as it is in, and when Margaret asked first, Susan's Approve hires the one she chose. Grace then calls back with exactly the tapped terms and only then gives the address. If the price or time changes on that call nothing is booked, and a new tap is needed ("Mike's can't do Thursday. They offered Friday 9 am, same price."). A visit counts as booked only on the business's yes on the recorded call, and goes on the calendar; "They're here" records that they came, and the job is done only when she says it is fixed or the invoice arrives. Grace never pays a business: its invoice goes to Bills. A problem at home (a gas smell, water that won't stop, smoke or sparks) is reported, sent to Susan and closed only in the [care circle](../shared/careCircle.md); Services follows what the care circle reports, pausing the visits of other trades and keeping the job that fixes it going as urgent. Grace never calls 911 or claims help is coming.
+Services finds a plumber, cleaner, handyman, yard worker, electrician, or help with errands such as a dry-cleaning pickup. Margaret sets it up herself on the tablet (her home address, her limit, the pros she trusts), and Susan, her caregiver, can help from the Companion. The person picks a kind of help or tells Grace what is wrong, and Grace turns that into a short job summary without personal health details. Grace asks the family's Trusted Pros first, then up to three well-rated local businesses found through Google Places, by calling each business's own phone number from Grace's own number with the summary and the ZIP code only ("Grace is asking around"; when a person from Grace's team takes over, "A person from Grace's team is calling around"); the street address and phone number stay withheld. With no way to reach anyone yet, the job says "Not connected yet" and no price is shown. Prices fill in only from what a business said, each with the provider's evidence (the call's transcript, the marketplace's quote, or the note of the person from Grace's team who heard it), and each shown as a total with the business's name and how Grace found it ("$180 total", "$150–220 total", "$89 to come out, plus the repair"). The person hires with her own tap on Hire, after Grace reads back "They'll get your address and phone number. You pay Mike's after the work."; Susan, her caregiver, hires with hers in the Companion. Susan's OK is needed when a stranger would enter the home, the price is over the services limit, or she asked to be asked every time; she can approve a price as soon as it is in, and when Margaret asked first, Susan's Approve hires the one she chose. Grace then calls back with exactly the tapped terms and only then gives the address. If the price or time changes on that call nothing is booked, and a new tap is needed ("Mike's can't do Thursday. They offered Friday 9 am, same price."). A visit counts as booked only on the business's yes on the recorded call, and goes on the calendar; "They're here" records that they came, and the job is done only when she says it is fixed or the invoice arrives. Grace never pays a business: its invoice goes to Bills. A problem at home (a gas smell, water that won't stop, smoke or sparks) is reported, sent to Susan and closed only in the [care circle](../shared/careCircle.md); Services follows what the care circle reports, pausing the visits of other trades and keeping the job that fixes it going as urgent. Grace never calls 911 or claims help is coming.
 
 Money is in cents. Jobs and the businesses asked about each job are kept in two lists, each keyed by id.
 
-## Story: Susan sets up Services
+## Story: Margaret sets up Services
 
-> As Susan, I want to switch Services on, set how much a job may cost before I am asked and list the pros our family trusts, so that Margaret never sets anything up.
+> As Margaret, I want to confirm my home address, set how much a job may cost before Susan is asked and list the pros I trust, on my tablet, with Susan able to help from her phone, so that I can ask for help without waiting on anyone.
 
-### Services says Not set up until a caregiver switches it on, and only a caregiver sets the limit and the Trusted Pros
+### Margaret can ask for help before set-up, the home address is needed only before a hire, and she or a caregiver sets the limit and the Trusted Pros
 
-Before a caregiver switches Services on with the home address, no job can start and the Home card says "Not set up" with "Susan can set this up from her phone." Only a caregiver sets the services spending limit, whether she is asked before every hire ("Ask me every time"), and adds Trusted Pros. The home address is a secret: it reaches no field the rest of Grace reads.
+If a Trusted Pro was saved before phone numbers were recorded, Margaret or her caregiver can supply the missing number once. Adding the same name again cannot replace an existing number.
+
+The person can ask for help before Services is set up: asking commits nothing and needs no address. The home address is needed only before a hire releases it, so no hire goes out until the person or a caregiver has confirmed it, which switches Services on; before then, with no job open, the Home card says "Not set up" with "Set it up here, or Susan can from her phone." The person or a caregiver sets the services spending limit and whether the caregiver is asked before every hire ("Ask me every time"), and adds Trusted Pros, each with a name and the phone number Grace calls. The home address is a secret: it reaches no field the rest of Grace reads, and it is kept only in the enclave. Changed by the owner's decision of 2026-12-07: before it, only a caregiver switched Services on, set the limit and added Trusted Pros ("so that Margaret never sets anything up"), no job could start before set-up (`alwaysNoJobBeforeSetUp`, now `alwaysNoAddressReleasedBeforeSetUp`), and a Trusted Pro was a name with no phone number.
 
 ```quint
 import careCircle as CC from "../shared/careCircle"
@@ -29,14 +31,17 @@ type JobPhase = Asking | PricesReady | NoneFound | AwaitingCoSign | Booking | Bo
 type ProAsk = {
   jobId: str,
   proId: str,
+  businessName: str,
   source: ProSource,
   status: AskStatus,
   priceKind: PriceKind,
   priceCents: int,
   priceHiCents: int,
   slot: int,
-  revision: int
+  revision: int,
+  evidenceRef: str
 }
+type ProPhone = { proId: str, phone: str }
 type Job = {
   id: str,
   category: Category,
@@ -70,6 +75,7 @@ type Services = {
   serviceCapCents: int,
   askEveryTime: bool,
   trustedPros: Set[str],
+  proPhones: List[ProPhone],
   openProblems: Set[CC::HazardKind],
   homeAddress: SecretHomeAddress
 }
@@ -81,6 +87,7 @@ pure val initial: Services = {
   serviceCapCents: 15000,
   askEveryTime: false,
   trustedPros: Set(),
+  proPhones: List(),
   openProblems: Set(),
   homeAddress: ""
 }
@@ -95,25 +102,28 @@ pure def hireTapOf(by: HomeActor): Tapper =
   if (by == SeniorOwner) PersonOnTablet else if (isHomeCaregiver(by)) CaregiverInCompanion else NoTap
 
 pure def canSetUpServices(s: Services, by: HomeActor): bool =
-  isHomeCaregiver(by) and not(s.setUp)
+  isHomeHousehold(by) and not(s.setUp)
 
 pure def setUpServices(s: Services, homeAddress: SecretHomeAddress, by: HomeActor): Services =
   { ...s, setUp: true, homeAddress: homeAddress }
 
 pure def canSetServiceCap(s: Services, serviceCapCents: int, askEveryTime: bool, by: HomeActor): bool =
-  isHomeCaregiver(by) and serviceCapCents > 0
+  isHomeHousehold(by) and serviceCapCents > 0
 
 pure def setServiceCap(s: Services, serviceCapCents: int, askEveryTime: bool, by: HomeActor): Services =
   { ...s, serviceCapCents: serviceCapCents, askEveryTime: askEveryTime }
 
-pure def canAddTrustedPro(s: Services, proId: str, by: HomeActor): bool =
-  isHomeCaregiver(by) and proId != "" and not(s.trustedPros.contains(proId))
+pure def canAddTrustedPro(s: Services, proId: str, phone: str, by: HomeActor): bool =
+  isHomeHousehold(by) and proId != "" and phone != "" and s.proPhones.every(p => p.proId != proId)
 
-pure def addTrustedPro(s: Services, proId: str, by: HomeActor): Services =
-  { ...s, trustedPros: s.trustedPros.union(Set(proId)) }
+pure def addTrustedPro(s: Services, proId: str, phone: str, by: HomeActor): Services =
+  { ...s, trustedPros: s.trustedPros.union(Set(proId)), proPhones: s.proPhones.append({ proId: proId, phone: phone }) }
 
-pure def alwaysNoJobBeforeSetUp(s: Services): bool =
-  (not(s.setUp) implies s.jobs.length() == 0 and s.asks.length() == 0) and s.serviceCapCents > 0
+pure def phoneOf(s: Services, proId: str): str =
+  s.proPhones.select(p => p.proId == proId).listMap(p => p.phone).nthOr(0, "")
+
+pure def alwaysNoAddressReleasedBeforeSetUp(s: Services): bool =
+  (s.setUp or s.jobs.every(j => not(j.addressReleased))) and s.serviceCapCents > 0
 ```
 
 ## Story: Find and hire help
@@ -140,7 +150,7 @@ pure def jobHeld(s: Services, category: Category): bool =
 pure def hasJob(s: Services, jobId: str): bool = s.jobs.some(j => j.id == jobId)
 
 pure def canAskForHelp(s: Services, jobId: str, category: Category, summary: str, by: HomeActor): bool =
-  (isHomeHousehold(by) or by == ConciergeAgent) and s.setUp and not(jobHeld(s, category)) and
+  (isHomeHousehold(by) or by == ConciergeAgent) and not(jobHeld(s, category)) and
   jobId != "" and not(hasJob(s, jobId)) and summary != "" and
   not(s.jobs.some(j => j.category == category and isOpenJob(j.phase)))
 
@@ -175,7 +185,7 @@ pure def askForHelp(s: Services, jobId: str, category: Category, summary: str, b
 
 ### Trusted Pros are asked before Google Places, at most three businesses per job, from the shared line without the address
 
-Grace checks the family's Trusted Pros for the job before searching Google Places, and calls at most three businesses for one job, each once. A Trusted Pro is called only if the family listed it; a business from Google Places only after the Trusted Pros were checked; a business the person from Grace's team found only when the team has taken the legwork, and only by that person. No call goes out for a job whose visits a problem at home has paused. Each call carries the summary and the ZIP code, never the street address, which only a hire releases.
+Grace checks the family's Trusted Pros for the job before searching Google Places, and calls at most three businesses for one job, each once, each recorded with the business's name. A Trusted Pro is called only if the family listed it with a phone number; a business from Google Places only after the Trusted Pros were checked; a business the person from Grace's team found only when the team has taken the legwork, and only by that person. A call goes only to a phone number (+1 and ten digits) and only from Grace's own number: a business with no number, or Grace with no number to call from, gets no call, and the job says "Not connected yet". No call goes out for a job whose visits a problem at home has paused. Each call carries the summary and the ZIP code, never the street address, which only a hire releases. Changed by the owner's decision of 2026-12-07: before it, a Trusted Pro had no phone number, so its call was dialled to its name, and a call recorded no business name.
 
 ```quint
 pure def canCheckTrustedPros(s: Services, jobId: str, by: HomeActor): bool =
@@ -193,28 +203,30 @@ pure def selectGooglePlacesVendor(s: Services, jobId: str, by: HomeActor): Servi
 
 pure def sourceAllowed(s: Services, j: Job, proId: str, source: ProSource, by: HomeActor): bool =
   match source {
-    | TrustedPro => by == ConciergeAgent and j.trustedChecked and s.trustedPros.contains(proId)
+    | TrustedPro => by == ConciergeAgent and j.trustedChecked and s.trustedPros.contains(proId) and phoneOf(s, proId) != ""
     | PlacesSearch => by == ConciergeAgent and j.searchedPlaces
     | DeskFound => by == ConciergeHuman and j.legwork == DeskCalls
   }
 
-pure def canPlaceVendorQuoteCall(s: Services, jobId: str, proId: str, source: ProSource, by: HomeActor): bool =
-  jobId != "" and proId != "" and
+pure def canPlaceVendorQuoteCall(s: Services, jobId: str, proId: str, businessName: str, source: ProSource, by: HomeActor): bool =
+  jobId != "" and proId != "" and businessName != "" and
   s.jobs.some(j => j.id == jobId and j.phase == Asking and not(jobHeld(s, j.category)) and sourceAllowed(s, j, proId, source, by)) and
   not(s.asks.some(a => a.jobId == jobId and a.proId == proId)) and
   s.asks.select(a => a.jobId == jobId).length() < 3
 
-pure def placeVendorQuoteCall(s: Services, jobId: str, proId: str, source: ProSource, by: HomeActor): Services =
+pure def placeVendorQuoteCall(s: Services, jobId: str, proId: str, businessName: str, source: ProSource, by: HomeActor): Services =
   { ...s, asks: s.asks.append({
       jobId: jobId,
       proId: proId,
+      businessName: businessName,
       source: source,
       status: Calling,
       priceKind: FixedPrice,
       priceCents: 0,
       priceHiCents: 0,
       slot: 0,
-      revision: 0
+      revision: 0,
+      evidenceRef: ""
     }) }
 
 pure def priceCeiling(priceKind: PriceKind, priceCents: int, priceHiCents: int): int =
@@ -225,7 +237,10 @@ pure def quoteIsWhole(priceKind: PriceKind, priceCents: int, priceHiCents: int, 
 
 pure def askIsSound(a: ProAsk): bool =
   a.jobId != "" and a.proId != "" and a.revision >= 0 and
-  (a.status == Priced implies quoteIsWhole(a.priceKind, a.priceCents, a.priceHiCents, a.slot) and a.revision >= 1)
+  (a.status == Priced implies quoteIsWhole(a.priceKind, a.priceCents, a.priceHiCents, a.slot) and a.revision >= 1 and a.evidenceRef != "")
+
+pure def stillAsking(s: Services, jobId: str): bool =
+  s.asks.some(a => a.jobId == jobId and a.status == Calling)
 
 pure def alwaysTrustedProsCheckedBeforeGooglePlaces(s: Services): bool =
   s.jobs.every(j => j.searchedPlaces implies j.trustedChecked) and s.asks.every(a => askIsSound(a))
@@ -233,18 +248,18 @@ pure def alwaysTrustedProsCheckedBeforeGooglePlaces(s: Services): bool =
 
 ### Prices fill in as calls finish, and no answer or no prices is said plainly
 
-Each finished call records the business's price (a fixed price, a range or a fee to come out) and its earliest time, or that it did not answer or said no. The first price makes the job's prices ready. When no call is still going and none gave a price, no one was found ("No one could come"). The person, a caregiver or Grace can then hand the job to a person from Grace's team, who takes the legwork; Grace offers it ("Want a person from my team to look?") after no prices, or after two hours.
+Each finished call records the business's price (a fixed price, a range or a fee to come out) and its earliest time, or that it did not answer or said no. A price counts only with the provider's evidence of what the business said: the call's transcript id, the marketplace's quote id, or the desk note of the person from Grace's team who heard it. Neither the tablet nor Grace fills in a price of her own. The first price makes the job's prices ready. While Grace is still waiting on a business the job says "Grace is asking around"; while no business has been reached it says "Not connected yet", with no price. Changed by the owner's decision of 2026-12-07: before it, a price needed no evidence, and the tablet's own estimate for the trade was recorded as the business's price the moment the call was dialled. When no call is still going and none gave a price, no one was found ("No one could come"). The person, a caregiver or Grace can then hand the job to a person from Grace's team, who takes the legwork; Grace offers it ("Want a person from my team to look?") after no prices, or after two hours.
 
 ```quint
-pure def canRecordVendorQuote(s: Services, jobId: str, proId: str, priceKind: PriceKind, priceCents: int, priceHiCents: int, slot: int, by: HomeActor): bool =
-  (by == ConciergeAgent or by == ConciergeHuman) and quoteIsWhole(priceKind, priceCents, priceHiCents, slot) and
+pure def canRecordVendorQuote(s: Services, jobId: str, proId: str, priceKind: PriceKind, priceCents: int, priceHiCents: int, slot: int, evidenceRef: str, by: HomeActor): bool =
+  (by == ConciergeAgent or by == ConciergeHuman) and quoteIsWhole(priceKind, priceCents, priceHiCents, slot) and evidenceRef != "" and
   s.asks.some(a => a.jobId == jobId and a.proId == proId and a.status == Calling)
 
-pure def recordVendorQuote(s: Services, jobId: str, proId: str, priceKind: PriceKind, priceCents: int, priceHiCents: int, slot: int, by: HomeActor): Services =
+pure def recordVendorQuote(s: Services, jobId: str, proId: str, priceKind: PriceKind, priceCents: int, priceHiCents: int, slot: int, evidenceRef: str, by: HomeActor): Services =
   { ...s,
     asks: s.asks.listMap(a =>
       if (a.jobId == jobId and a.proId == proId and a.status == Calling)
-        { ...a, status: Priced, priceKind: priceKind, priceCents: priceCents, priceHiCents: priceHiCents, slot: slot, revision: a.revision + 1 }
+        { ...a, status: Priced, priceKind: priceKind, priceCents: priceCents, priceHiCents: priceHiCents, slot: slot, revision: a.revision + 1, evidenceRef: evidenceRef }
       else a),
     jobs: s.jobs.listMap(j => if (j.id == jobId and j.phase == Asking) { ...j, phase: PricesReady } else j) }
 
@@ -276,19 +291,21 @@ pure def askAPerson(s: Services, jobId: str, by: HomeActor): Services =
 
 ### Only the person's own tap, or a caregiver's in the Companion, hires and releases the address
 
-`releaseAddressAndDispatch` is the tap on Hire for one priced business, or the caregiver's Approve of the business the person chose. It needs the caregiver's OK when the business is not a Trusted Pro, the top of its price is over the services limit, or she asked to be asked every time: then the person's tap ("Ask Susan to OK it") asks her, and the caregiver's own tap hires ("Susan hired Mike's"), because the person already chose; a price the caregiver approved ahead lets the person's Hire go straight through. The tap records the business, time, price and revision, and releases the street address and callback number for the booking call. Grace and the person from Grace's team never hire, and no hire goes out for a job whose visits a problem at home has paused. Changed by the owner's decision of 2026-11-30 (DEC 21): before it, Grace's concierge agent released the address and dispatched the vendor once a caregiver had approved the quote.
+`releaseAddressAndDispatch` is the tap on Hire for one priced business, or the caregiver's Approve of the business the person chose, and only once the home address is confirmed (Hire before then asks the person to confirm it first). It needs the caregiver's OK when the business is not a Trusted Pro, the top of its price is over the services limit, or she asked to be asked every time: then the person's tap ("Ask Susan to OK it") asks her, and the caregiver's own tap hires ("Susan hired Mike's"), because the person already chose; a price the caregiver approved ahead lets the person's Hire go straight through. The tap records the business, time, price and revision, and releases the street address and callback number for the booking call. Grace and the person from Grace's team never hire, and no hire goes out for a job whose visits a problem at home has paused. Changed by the owner's decision of 2026-11-30 (DEC 21): before it, Grace's concierge agent released the address and dispatched the vendor once a caregiver had approved the quote.
 
 ```quint
 pure val noAsk: ProAsk = {
   jobId: "",
   proId: "",
+  businessName: "",
   source: TrustedPro,
   status: Calling,
   priceKind: FixedPrice,
   priceCents: 0,
   priceHiCents: 0,
   slot: 0,
-  revision: 0
+  revision: 0,
+  evidenceRef: ""
 }
 
 pure def askOf(s: Services, jobId: str, proId: str): ProAsk =
@@ -304,7 +321,7 @@ pure def hireCoSignHolds(s: Services, j: Job, a: ProAsk, by: HomeActor): bool =
   not(hireNeedsCoSign(s, a)) or isHomeCaregiver(by) or approvedAhead(j, a)
 
 pure def hireMayGo(s: Services, j: Job, proId: str, by: HomeActor): bool =
-  j.id != "" and (j.phase == PricesReady or (j.phase == AwaitingCoSign and isHomeCaregiver(by))) and
+  s.setUp and j.id != "" and (j.phase == PricesReady or (j.phase == AwaitingCoSign and isHomeCaregiver(by))) and
   not(jobHeld(s, j.category)) and not(j.cancelling) and askOf(s, j.id, proId).proId == proId and
   hireCoSignHolds(s, j, askOf(s, j.id, proId), by)
 
@@ -388,11 +405,16 @@ pure def declineVendorQuote(s: Services, jobId: str, by: HomeActor): Services =
 
 ### A visit is booked only on the business's yes on the call, and a changed price or time needs a new tap
 
-On the booking call Grace offers exactly the tapped business, time and price. The business's yes, recorded on the call, books the visit, which then goes on the calendar. If the business changes the price or the time on the call, nothing is booked: the new price and time become a new revision and the job returns to prices ready, with the tap and any OK cleared, so a new tap is needed.
+When an older saved job has prices without evidence, Grace drops those prices and their pending approvals. A visit already hired keeps its history. If the business changes the terms or misses the visit and there are no supported prices left to offer, Grace goes back to asking for prices.
+
+On the booking call Grace offers exactly the tapped business, time and price. The business's yes, recorded on the call, books the visit, which then goes on the calendar; until then the job says "Booking…", never booked. If the business changes the price or the time on the call, nothing is booked: the new price and time, with that call's evidence, become a new revision and the job returns to prices ready, with the tap and any OK cleared, so a new tap is needed. Changed by the owner's decision of 2026-12-07: before it, changed terms could be recorded without the call's evidence.
 
 ```quint
+pure def availablePricePhase(s: Services, jobId: str): JobPhase =
+  if (s.asks.some(a => a.jobId == jobId and a.status == Priced)) PricesReady else Asking
+
 pure def canRecordBookingResult(s: Services, jobId: str, agreed: bool, evidenceRef: str, newPriceCents: int, newSlot: int, by: HomeActor): bool =
-  by == ConciergeAgent and (agreed implies evidenceRef != "") and (not(agreed) implies (newPriceCents > 0 and newSlot > 0)) and
+  by == ConciergeAgent and evidenceRef != "" and (not(agreed) implies (newPriceCents > 0 and newSlot > 0)) and
   s.jobs.some(j => j.id == jobId and j.phase == Booking and not(j.cancelling))
 
 pure def recordBookingResult(s: Services, jobId: str, agreed: bool, evidenceRef: str, newPriceCents: int, newSlot: int, by: HomeActor): Services = {
@@ -404,12 +426,13 @@ pure def recordBookingResult(s: Services, jobId: str, agreed: bool, evidenceRef:
           priceCents: newPriceCents,
           priceHiCents: if (a.priceKind == PriceRange and a.priceHiCents < newPriceCents) newPriceCents else a.priceHiCents,
           slot: newSlot,
-          revision: a.revision + 1 }
+          revision: a.revision + 1,
+          evidenceRef: if (evidenceRef != "") evidenceRef else a.evidenceRef }
       else a),
     jobs: s.jobs.listMap(j =>
       if (j.id == jobId and j.phase == Booking and not(j.cancelling))
         (if (agreed) { ...j, phase: Booked, bookedEvidence: evidenceRef }
-         else { ...j, phase: PricesReady, tappedBy: NoTap, pickedPro: "", pickedSlot: 0, pickedRevision: 0, pickedPriceCents: 0,
+         else { ...j, phase: availablePricePhase(s, jobId), tappedBy: NoTap, pickedPro: "", pickedSlot: 0, pickedRevision: 0, pickedPriceCents: 0,
                 coSignNeeded: false, coSignedBy: NoTap, coSignedPro: "", coSignedRevision: 0 })
       else j) }
 }
@@ -465,14 +488,14 @@ pure def canOfferOtherPrices(s: Services, jobId: str, by: HomeActor): bool =
 pure def offerOtherPrices(s: Services, jobId: str, by: HomeActor): Services =
   { ...s, jobs: s.jobs.listMap(j =>
       if (j.id == jobId and j.phase == NoShow)
-        { ...j, phase: PricesReady, urgent: j.urgent or fixingTrade(s.openProblems, j.category), tappedBy: NoTap, pickedPro: "", pickedSlot: 0,
+        { ...j, phase: availablePricePhase(s, jobId), urgent: j.urgent or fixingTrade(s.openProblems, j.category), tappedBy: NoTap, pickedPro: "", pickedSlot: 0,
           pickedRevision: 0, pickedPriceCents: 0, coSignNeeded: false, coSignedBy: NoTap, coSignedPro: "", coSignedRevision: 0, bookedEvidence: "" }
       else j) }
 ```
 
 ### Cancelling a hired visit waits for the business to hear it
 
-Cancelling before a hire ends the job at once. Cancelling a booking or a booked visit shows "Cancelling…" and waits for Grace's call to the business; the visit stays on until the business has heard ("Mike's knows"). There is no pausing a visit on the person's word: a visit she does not want is cancelled. Changed by the plan of 2026-12-03 (SV-3): before it, the person could stop and resume a visit, which said "Visit paused" while the business still came.
+Cancelling before a hire ends the job at once. Cancelling a booking or a booked visit shows "Cancelling…" and waits for Grace's call to the business; the visit stays on until the business has heard ("Mike's knows"). While it waits the tablet says plainly that the business has not heard yet, so the person can call it herself rather than wait. There is no pausing a visit on the person's word: a visit she does not want is cancelled. Changed by the plan of 2026-12-03 (SV-3): before it, the person could stop and resume a visit, which said "Visit paused" while the business still came.
 
 ```quint
 pure def cancelsAtOnce(p: JobPhase): bool =
@@ -542,11 +565,11 @@ pure def alwaysHazardKeepsTheFixingTradesJobUrgent(s: Services): bool =
 
 ### The Home card shows the most urgent job
 
-Most urgent first: "Home paused" (a problem at home is open and no job fixes it), "Mike's didn't come", "No one could come", "Susan said not now", "Waiting for Susan", "Cancelling…", "Mike's arrived", "Booking Mike's…", the booked visit ("Mike's Plumbing · Thursday 10 am"), the prices that are in ("3 plumbers can come", or Grace's pick "Mike's · $180 total"), "A person from Grace's team is calling around", and "Grace is calling 3 plumbers"; an urgent job comes before every other job. With no open job it says "Nothing booked", and before set-up "Not set up" with "Susan can set this up from her phone."
+Most urgent first: "Home paused" (a problem at home is open and no job fixes it), "Mike's didn't come", "No one could come", "Susan said not now", "Waiting for Susan", "Cancelling…", "Mike's arrived", "Booking Mike's…", the booked visit ("Mike's Plumbing · Thursday 10 am"), the prices that are in ("3 plumbers can come", or Grace's pick "Mike's · $180 total"), "A person from Grace's team is calling around", "Grace is asking around" while a business is being asked, and "Not connected yet" when Grace has reached no business; an urgent job comes before every other job. With no open job it says "Nothing booked", and before set-up, with no open job, "Not set up" with "Set it up here, or Susan can from her phone." Changed by the owner's decision of 2026-12-07: before it, a job no business had been asked about read "Grace is calling 3 plumbers".
 
 ```quint
 type ServicesGlanceKind =
-  ServicesNotSetUp | NothingBooked | AskingPros | DeskLooking | PricesIn | VisitBooked | BookingPro | VisitArrived | CancellingVisit
+  ServicesNotSetUp | NothingBooked | NotConnectedYet | AskingPros | DeskLooking | PricesIn | VisitBooked | BookingPro | VisitArrived | CancellingVisit
   | WaitingForCaregiverOk | CaregiverSaidNoJob | NoOneFree | NoShowJob | HomePaused
 type ServicesGlance = { kind: ServicesGlanceKind, jobId: str, rank: int }
 
@@ -566,20 +589,33 @@ pure def jobGlanceKind(j: Job): ServicesGlance =
   else if (j.phase == Asking) { kind: AskingPros, jobId: j.id, rank: 2 }
   else nothingBooked
 
-pure def servicesGlanceOf(j: Job): ServicesGlance = {
-  val g = jobGlanceKind(j)
+pure def jobGlanceIn(s: Services, j: Job): ServicesGlance =
+  if (j.phase == Asking and j.legwork == GraceCalls and not(stillAsking(s, j.id))) { kind: NotConnectedYet, jobId: j.id, rank: 1 }
+  else jobGlanceKind(j)
+
+pure def servicesGlanceOf(s: Services, j: Job): ServicesGlance = {
+  val g = jobGlanceIn(s, j)
   if (j.urgent and isOpenJob(j.phase) and g.rank > 0) { ...g, rank: g.rank + 20 } else g
 }
 
 pure def servicesGlance(s: Services): ServicesGlance =
-  if (not(s.setUp)) { kind: ServicesNotSetUp, jobId: "", rank: 0 }
+  if (not(s.setUp) and not(s.jobs.some(j => isOpenJob(j.phase)))) { kind: ServicesNotSetUp, jobId: "", rank: 0 }
   else if (s.openProblems.size() > 0 and not(s.jobs.some(j => isOpenJob(j.phase) and fixingTrade(s.openProblems, j.category))))
     { kind: HomePaused, jobId: "", rank: 40 }
   else s.jobs.foldl(nothingBooked, (best, j) =>
-    if (servicesGlanceOf(j).rank > best.rank) servicesGlanceOf(j) else best)
+    if (servicesGlanceOf(s, j).rank > best.rank) servicesGlanceOf(s, j) else best)
 
 pure def sometimesHomeShowsVisitsPaused(s: Services): bool =
   servicesGlance(s).kind == HomePaused
+
+pure def sometimesHomeShowsNotConnectedYet(s: Services): bool =
+  servicesGlance(s).kind == NotConnectedYet
+
+pure def sometimesAskedBeforeSetUp(s: Services): bool =
+  not(s.setUp) and s.jobs.some(j => j.phase == Asking)
+
+pure def sometimesSetUpOnTheTablet(s: Services): bool =
+  s.setUp and s.trustedPros.contains("mike") and phoneOf(s, "mike") != "" and s.jobs.length() == 0
 ```
 
 ## Hires from the tablet and the Companion, approvals ahead, team legwork, changed terms, visits, cancels and problems at home are reachable
@@ -596,7 +632,9 @@ pure val priceCentsValues = Set(9500, 14000)
 pure val priceHiCentsValues = Set(0, 16000)
 pure val slotValues = Set(600)
 pure val newSlotValues = Set(0, 2040)
-pure val evidenceRefValues = Set("call-rec-1")
+pure val evidenceRefValues = Set("call-rec-1", "transcript-1", "desk-note-1")
+pure val phoneValues = Set("+15135550111")
+pure val businessNameValues = Set("Mike's Plumbing", "Oak Street Drains")
 pure val newPriceCentsValues = Set(14000, 16000)
 pure val invoiceRefValues = Set("", "inv-3091")
 
@@ -632,11 +670,11 @@ pure def sometimesNoOneFound(s: Services): bool =
 
 pure val eval_witness_sometimesHiredFromTheTablet = (
   ("setUpServices", "412 Maple Grove Lane Apt 3B", PrimaryCaregiver),
-  ("addTrustedPro", "mike", PrimaryCaregiver),
+  ("addTrustedPro", "mike", "+15135550111", PrimaryCaregiver),
   ("askForHelp", "job-1", Plumber, "Kitchen sink leaking", SeniorOwner),
   ("checkTrustedPros", "job-1", ConciergeAgent),
-  ("placeVendorQuoteCall", "job-1", "mike", TrustedPro, ConciergeAgent),
-  ("recordVendorQuote", "job-1", "mike", FixedPrice, 14000, 0, 600, ConciergeAgent),
+  ("placeVendorQuoteCall", "job-1", "mike", "Mike's Plumbing", TrustedPro, ConciergeAgent),
+  ("recordVendorQuote", "job-1", "mike", FixedPrice, 14000, 0, 600, "transcript-1", ConciergeAgent),
   ("releaseAddressAndDispatch", "job-1", "mike", SeniorOwner),
   ("recordBookingResult", "job-1", true, "call-rec-1", 16000, 0, ConciergeAgent),
   ("markArrived", "job-1", SeniorOwner),
@@ -648,8 +686,8 @@ pure val eval_witness_sometimesHiredFromTheCompanion = (
   ("askForHelp", "job-1", Plumber, "Kitchen sink leaking", SeniorOwner),
   ("checkTrustedPros", "job-1", ConciergeAgent),
   ("selectGooglePlacesVendor", "job-1", ConciergeAgent),
-  ("placeVendorQuoteCall", "job-1", "oak", PlacesSearch, ConciergeAgent),
-  ("recordVendorQuote", "job-1", "oak", VisitFee, 9500, 0, 600, ConciergeAgent),
+  ("placeVendorQuoteCall", "job-1", "oak", "Oak Street Drains", PlacesSearch, ConciergeAgent),
+  ("recordVendorQuote", "job-1", "oak", VisitFee, 9500, 0, 600, "transcript-1", ConciergeAgent),
   ("releaseAddressAndDispatch", "job-1", "oak", PrimaryCaregiver),
   ("recordBookingResult", "job-1", true, "call-rec-1", 16000, 0, ConciergeAgent)
 )
@@ -659,8 +697,8 @@ pure val eval_witness_sometimesApprovedAheadThenHiredByThePerson = (
   ("askForHelp", "job-1", Plumber, "Kitchen sink leaking", SeniorOwner),
   ("checkTrustedPros", "job-1", ConciergeAgent),
   ("selectGooglePlacesVendor", "job-1", ConciergeAgent),
-  ("placeVendorQuoteCall", "job-1", "oak", PlacesSearch, ConciergeAgent),
-  ("recordVendorQuote", "job-1", "oak", VisitFee, 9500, 0, 600, ConciergeAgent),
+  ("placeVendorQuoteCall", "job-1", "oak", "Oak Street Drains", PlacesSearch, ConciergeAgent),
+  ("recordVendorQuote", "job-1", "oak", VisitFee, 9500, 0, 600, "transcript-1", ConciergeAgent),
   ("approveVendorQuote", "job-1", "oak", PrimaryCaregiver),
   ("releaseAddressAndDispatch", "job-1", "oak", SeniorOwner),
   ("recordBookingResult", "job-1", true, "call-rec-1", 16000, 0, ConciergeAgent)
@@ -671,8 +709,8 @@ pure val eval_witness_sometimesCaregiverApproveHiredHerChoice = (
   ("askForHelp", "job-1", Plumber, "Kitchen sink leaking", SeniorOwner),
   ("checkTrustedPros", "job-1", ConciergeAgent),
   ("selectGooglePlacesVendor", "job-1", ConciergeAgent),
-  ("placeVendorQuoteCall", "job-1", "oak", PlacesSearch, ConciergeAgent),
-  ("recordVendorQuote", "job-1", "oak", VisitFee, 9500, 0, 600, ConciergeAgent),
+  ("placeVendorQuoteCall", "job-1", "oak", "Oak Street Drains", PlacesSearch, ConciergeAgent),
+  ("recordVendorQuote", "job-1", "oak", VisitFee, 9500, 0, 600, "transcript-1", ConciergeAgent),
   ("requestHireCoSign", "job-1", "oak", SeniorOwner),
   ("releaseAddressAndDispatch", "job-1", "oak", PrimaryCaregiver)
 )
@@ -681,28 +719,28 @@ pure val eval_witness_sometimesDeskTookTheLegwork = (
   ("setUpServices", "412 Maple Grove Lane Apt 3B", PrimaryCaregiver),
   ("askForHelp", "job-1", Plumber, "Kitchen sink leaking", SeniorOwner),
   ("askAPerson", "job-1", SeniorOwner),
-  ("placeVendorQuoteCall", "job-1", "oak", DeskFound, ConciergeHuman),
-  ("recordVendorQuote", "job-1", "oak", FixedPrice, 14000, 0, 600, ConciergeHuman)
+  ("placeVendorQuoteCall", "job-1", "oak", "Oak Street Drains", DeskFound, ConciergeHuman),
+  ("recordVendorQuote", "job-1", "oak", FixedPrice, 14000, 0, 600, "desk-note-1", ConciergeHuman)
 )
 
 pure val eval_witness_sometimesTermsChangedNeedANewTap = (
   ("setUpServices", "412 Maple Grove Lane Apt 3B", PrimaryCaregiver),
-  ("addTrustedPro", "mike", PrimaryCaregiver),
+  ("addTrustedPro", "mike", "+15135550111", PrimaryCaregiver),
   ("askForHelp", "job-1", Plumber, "Kitchen sink leaking", SeniorOwner),
   ("checkTrustedPros", "job-1", ConciergeAgent),
-  ("placeVendorQuoteCall", "job-1", "mike", TrustedPro, ConciergeAgent),
-  ("recordVendorQuote", "job-1", "mike", FixedPrice, 14000, 0, 600, ConciergeAgent),
+  ("placeVendorQuoteCall", "job-1", "mike", "Mike's Plumbing", TrustedPro, ConciergeAgent),
+  ("recordVendorQuote", "job-1", "mike", FixedPrice, 14000, 0, 600, "transcript-1", ConciergeAgent),
   ("releaseAddressAndDispatch", "job-1", "mike", SeniorOwner),
   ("recordBookingResult", "job-1", false, "call-rec-1", 14000, 2040, ConciergeAgent)
 )
 
 pure val eval_witness_sometimesVisitArrivedNotYetFixed = (
   ("setUpServices", "412 Maple Grove Lane Apt 3B", PrimaryCaregiver),
-  ("addTrustedPro", "mike", PrimaryCaregiver),
+  ("addTrustedPro", "mike", "+15135550111", PrimaryCaregiver),
   ("askForHelp", "job-1", Plumber, "Kitchen sink leaking", SeniorOwner),
   ("checkTrustedPros", "job-1", ConciergeAgent),
-  ("placeVendorQuoteCall", "job-1", "mike", TrustedPro, ConciergeAgent),
-  ("recordVendorQuote", "job-1", "mike", FixedPrice, 14000, 0, 600, ConciergeAgent),
+  ("placeVendorQuoteCall", "job-1", "mike", "Mike's Plumbing", TrustedPro, ConciergeAgent),
+  ("recordVendorQuote", "job-1", "mike", FixedPrice, 14000, 0, 600, "transcript-1", ConciergeAgent),
   ("releaseAddressAndDispatch", "job-1", "mike", SeniorOwner),
   ("recordBookingResult", "job-1", true, "call-rec-1", 16000, 0, ConciergeAgent),
   ("markArrived", "job-1", SeniorOwner)
@@ -710,11 +748,11 @@ pure val eval_witness_sometimesVisitArrivedNotYetFixed = (
 
 pure val eval_witness_sometimesFixingJobKeptDuringAFlood = (
   ("setUpServices", "412 Maple Grove Lane Apt 3B", PrimaryCaregiver),
-  ("addTrustedPro", "mike", PrimaryCaregiver),
+  ("addTrustedPro", "mike", "+15135550111", PrimaryCaregiver),
   ("askForHelp", "job-1", Plumber, "Kitchen sink leaking", SeniorOwner),
   ("checkTrustedPros", "job-1", ConciergeAgent),
-  ("placeVendorQuoteCall", "job-1", "mike", TrustedPro, ConciergeAgent),
-  ("recordVendorQuote", "job-1", "mike", FixedPrice, 14000, 0, 600, ConciergeAgent),
+  ("placeVendorQuoteCall", "job-1", "mike", "Mike's Plumbing", TrustedPro, ConciergeAgent),
+  ("recordVendorQuote", "job-1", "mike", FixedPrice, 14000, 0, 600, "transcript-1", ConciergeAgent),
   ("observeHomeProblem", CC::WaterWontStop, true, CareCircleRelay),
   ("releaseAddressAndDispatch", "job-1", "mike", SeniorOwner),
   ("recordBookingResult", "job-1", true, "call-rec-1", 16000, 0, ConciergeAgent)
@@ -722,11 +760,11 @@ pure val eval_witness_sometimesFixingJobKeptDuringAFlood = (
 
 pure val eval_witness_sometimesVisitCancelledAfterTheCall = (
   ("setUpServices", "412 Maple Grove Lane Apt 3B", PrimaryCaregiver),
-  ("addTrustedPro", "mike", PrimaryCaregiver),
+  ("addTrustedPro", "mike", "+15135550111", PrimaryCaregiver),
   ("askForHelp", "job-1", Plumber, "Kitchen sink leaking", SeniorOwner),
   ("checkTrustedPros", "job-1", ConciergeAgent),
-  ("placeVendorQuoteCall", "job-1", "mike", TrustedPro, ConciergeAgent),
-  ("recordVendorQuote", "job-1", "mike", FixedPrice, 14000, 0, 600, ConciergeAgent),
+  ("placeVendorQuoteCall", "job-1", "mike", "Mike's Plumbing", TrustedPro, ConciergeAgent),
+  ("recordVendorQuote", "job-1", "mike", FixedPrice, 14000, 0, 600, "transcript-1", ConciergeAgent),
   ("releaseAddressAndDispatch", "job-1", "mike", SeniorOwner),
   ("recordBookingResult", "job-1", true, "call-rec-1", 16000, 0, ConciergeAgent),
   ("cancelService", "job-1", SeniorOwner),
@@ -738,9 +776,24 @@ pure val eval_witness_sometimesNoOneFound = (
   ("askForHelp", "job-1", Plumber, "Kitchen sink leaking", SeniorOwner),
   ("checkTrustedPros", "job-1", ConciergeAgent),
   ("selectGooglePlacesVendor", "job-1", ConciergeAgent),
-  ("placeVendorQuoteCall", "job-1", "oak", PlacesSearch, ConciergeAgent),
+  ("placeVendorQuoteCall", "job-1", "oak", "Oak Street Drains", PlacesSearch, ConciergeAgent),
   ("recordNoQuote", "job-1", "oak", false, ConciergeAgent),
   ("markNoneFound", "job-1", ConciergeAgent)
+)
+
+pure val eval_witness_sometimesHomeShowsNotConnectedYet = (
+  ("askForHelp", "job-1", Plumber, "Kitchen sink leaking", SeniorOwner),
+  ("checkTrustedPros", "job-1", ConciergeAgent)
+)
+
+pure val eval_witness_sometimesAskedBeforeSetUp = (
+  ("askForHelp", "job-1", Plumber, "Kitchen sink leaking", SeniorOwner)
+)
+
+pure val eval_witness_sometimesSetUpOnTheTablet = (
+  ("setUpServices", "412 Maple Grove Lane Apt 3B", SeniorOwner),
+  ("setServiceCap", 15000, false, SeniorOwner),
+  ("addTrustedPro", "mike", "+15135550111", SeniorOwner)
 )
 
 pure val eval_witness_sometimesHomeShowsVisitsPaused = (

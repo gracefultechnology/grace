@@ -158,8 +158,8 @@ async function runServeSubcommand(
 
 export const emulateCommand = defineCommand({
   name: "emulate",
-  summary: "Serve the local emulator stack, audit external services, check status, capture API shapes, or verify parity",
-  usage: "pnpm cli emulate <serve|start|audit|status|capture|verify> [options] [--json]",
+  summary: "Serve Grace emulators, open shared website twins or inspect and verify external services",
+  usage: "pnpm cli emulate <twins [site ...]|serve|start|audit|status|capture|verify> [options] [--json]",
   flags: {
     manifest: {
       kind: "string",
@@ -175,7 +175,15 @@ export const emulateCommand = defineCommand({
     },
     url: {
       kind: "string",
-      description: "Live API URL for capture",
+      description: "Live API URL for capture or loopback origin for twins",
+    },
+    run: {
+      kind: "string",
+      description: "twins: isolated session name for the returned browser and API URLs",
+    },
+    browse: {
+      kind: "boolean",
+      description: "twins: verify each site in Chromium with Grace's Eliza walkthrough engine",
     },
     method: {
       kind: "string",
@@ -225,6 +233,37 @@ export const emulateCommand = defineCommand({
     },
   },
   run: async ({ flags, positionals }, ctx) => {
+    if (positionals[0] === "twins") {
+      const checkout = process.env.VIBESTACK_EMULATORS_DIR;
+      if (!checkout || !path.isAbsolute(checkout)) {
+        return { ok: false, exitCode: 2, message: "Set VIBESTACK_EMULATORS_DIR to the absolute path of a trusted vibestack-emulators checkout." };
+      }
+      const driver = async () => {
+        const { loadElizaWalkthrough } = await import("../lib/walkthrough-runner.ts");
+        return {
+          chromium: (await import("playwright")).chromium,
+          walkthrough: await loadElizaWalkthrough(ctx.rootDir),
+        };
+      };
+      function isWebsiteClient(value: unknown): value is {
+        websiteAgentCommand(options: {
+          sites: readonly string[];
+          run: string | undefined;
+          baseUrl: string | undefined;
+          driver: typeof driver | undefined;
+        }): Promise<CommandResult>;
+      } {
+        return typeof value === "object" && value !== null && "websiteAgentCommand" in value && typeof value.websiteAgentCommand === "function";
+      }
+      const client: unknown = await import(pathToFileURL(path.join(checkout, "qa/agent.mjs")).href);
+      if (!isWebsiteClient(client)) throw new Error("The emulator checkout is missing websiteAgentCommand.");
+      return client.websiteAgentCommand({
+        sites: positionals.slice(1),
+        run: flags.run,
+        baseUrl: flags.url,
+        driver: flags.browse ? driver : undefined,
+      });
+    }
     if (positionals[0] === "serve" || positionals[0] === "start") {
       return runServeSubcommand(
         {

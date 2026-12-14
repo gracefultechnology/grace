@@ -426,3 +426,28 @@ lemma cancelGroceryOrder_ensures(d: Deliveries, id: string, by_: GroceryActor)
     }
   }
 }
+
+lemma removeStaple_ensures(d: Deliveries, stapleName: string, by_: GroceryActor)
+  ensures (inv(d) ==> canRemoveStaple(d, stapleName, by_) ==> alwaysPositiveSpendCapAndValidCounts(removeStaple(d, stapleName, by_)))
+  ensures (inv(d) ==> canRemoveStaple(d, stapleName, by_) ==> alwaysCartIsSound(removeStaple(d, stapleName, by_)))
+  ensures (inv(d) ==> canRemoveStaple(d, stapleName, by_) ==> alwaysOnlyATapPlaces(removeStaple(d, stapleName, by_)))
+  ensures (inv(d) ==> canRemoveStaple(d, stapleName, by_) ==> alwaysConfirmedOrderHasReceipt(removeStaple(d, stapleName, by_)))
+  ensures (inv(d) ==> canRemoveStaple(d, stapleName, by_) ==> alwaysOrderOverCapRequiresCaregiverApproval(removeStaple(d, stapleName, by_)))
+  ensures (inv(d) ==> canRemoveStaple(d, stapleName, by_) ==> alwaysCardShowsOnlyAnOrderUnderWayOrToday(removeStaple(d, stapleName, by_)))
+{
+  if inv(d) && canRemoveStaple(d, stapleName, by_) {
+    removeStapleKeepsOnlyListedStaples(d, stapleName, by_);
+  }
+}
+
+lemma removeStapleKeepsOnlyListedStaples(d: Deliveries, stapleName: string, by_: GroceryActor)
+  ensures forall y :: y in removeStaple(d, stapleName, by_).staples ==> y in d.staples
+  decreases |d.staples|
+{
+  reveal Std.Collections.Seq.Filter();
+  if |d.staples| > 0 {
+    var rest := d.(staples := d.staples[1..]);
+    removeStapleKeepsOnlyListedStaples(rest, stapleName, by_);
+    assert forall y :: y in rest.staples ==> y in d.staples;
+  }
+}

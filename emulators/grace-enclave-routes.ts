@@ -321,7 +321,7 @@ export function replyInviteLookup(code: string, state: GraceEnclaveEmulatorState
   });
 }
 
-const COMPANION_AREAS = new Set(["digest", "calendar", "services", "notifications", "pairing", "media"]);
+const COMPANION_AREAS = new Set(["digest", "calendar", "services", "notifications", "pairing", "media", "stations"]);
 const SELF_PAIRING_ACTIONS = new Set(["joinCircle", "removeThisPhone", "photoStored", "skipPhoto", "notificationsAnswered", "skipNotifications", "askAgain", "cancelPairing"]);
 
 export function resolveAuditActor(role: EnclaveCallerRole): AuditActor | undefined {
@@ -2818,15 +2818,8 @@ async function buildConciergeVerticalExtra(
     return { extra };
   }
   if (vertical === "home-services" && decoded.action === "requestQuotes") {
-    const jobId = asString(decoded.raw.jobId) ?? "job-1";
-    const proId = asString(decoded.raw.proId) ?? `${(asString(decoded.raw.category) ?? "pro").toLowerCase()}-1`;
-    const priceCents = typeof decoded.raw.priceCents === "number" ? decoded.raw.priceCents : 12000;
-    const priceKind = asString(decoded.raw.priceKind) ?? "PriceRange";
-    const priceHiCents = priceKind === "PriceRange" ? priceCents + 2500 : priceCents;
-    const slot = typeof decoded.raw.slot === "number" ? decoded.raw.slot : 1;
-    extra.candidates = [{ vendorId: proId, displayName: proId, category: asString(decoded.raw.category) ?? "Plumber", ratingTenths: 48 }];
-    extra.call = { receipt: { callRef: `emu-quote-${jobId}`, poolDid: "+18005550100", attestation: "StirShakenA", brandedReason: "Home Service Quote Request" } };
-    extra.quote = { proId, priceKind, priceCents, priceHiCents, slot };
+    extra.candidates = [];
+    extra.searchedPlaces = false;
   }
   return { extra };
 }
@@ -3494,7 +3487,8 @@ export function handleCompanionAndPlatformRoutes(ctx: RouteContext): boolean {
       if (!body) return true;
       const personal = area === "pairing" && SELF_PAIRING_ACTIONS.has(body.action ?? "");
       const share = area === "media" && session.actorRole === "FamilyMember" && body.action === "sendPhotoOrClip";
-      if (!admin && !personal && !share && !(editor && area !== "pairing")) {
+      const stationEdit = area === "stations" && (session.actorRole === "FamilyMember" || session.actorRole === "CareHelper");
+      if (!admin && !personal && !share && !stationEdit && !(editor && area !== "pairing")) {
         return auditedDeny(ctx, "Auth", `companion.${area}.write.role_denied`, 403, {
           error: "forbidden_actor",
           area,

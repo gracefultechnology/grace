@@ -171,6 +171,7 @@
         "returns": [
           "playMusic",
           "pauseMusic",
+          "removeStation",
           "placeCall",
           "callFamily",
           "reportHomeHazard",

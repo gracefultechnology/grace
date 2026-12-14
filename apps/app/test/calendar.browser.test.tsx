@@ -1156,6 +1156,10 @@ it("An offline household keeps private alarm times during startup and refreshes 
   const schedules: AlarmSchedule[] = [];
   const account = "offline-owner";
   const householdId = "offline-household";
+  const sharedVisit = {
+    id: "tea", kind: "FamilyVisit", title: "Tea with Susan", place: "The garden",
+    date: "2099-12-18", time: "15:00", author: "PrimaryCaregiver", graceTells: false, way: "NotChosen",
+  };
   const reply = (body: object, status = 200) => Promise.resolve({ status, body: JSON.stringify(body) });
   let healthChecks = 0;
   let refused = 0;
@@ -1168,6 +1172,9 @@ it("An offline household keeps private alarm times during startup and refreshes 
       enclaveRequest: (request) => {
         if (request.path.endsWith("/health")) return ++healthChecks === 1
           ? reply({}, 503) : reply({ householdId, status: "ok", zoneMode: "two-zone-hipaa", enclaveHostZone: "zone-1-aws-alb" });
+        if (request.path.endsWith("/companion/calendar")) return reply({
+          householdId, area: "calendar", revision, data: { events: revision === 2 ? [sharedVisit] : [] },
+        });
         if (request.path.endsWith("/reminders") && revision > 2) {
           refused += 1;
           return reply({}, 403);
@@ -1203,12 +1210,14 @@ it("An offline household keeps private alarm times during startup and refreshes 
   await act(() => runtime.runPromise(TestClock.adjust("16 seconds")));
   await expect.poll(latest).toEqual({ account, alarms: [visit] });
   expect((await read()).reminders).toEqual([]);
+  await expect.poll(async () => (await read()).companionEvents).toEqual([{ ...sharedVisit, householdId }]);
   revision = 3;
   await act(() => runtime.runPromise(TestClock.adjust("31 seconds")));
   await expect.poll(() => refused).toBe(1);
   await expect.poll(async () => (await read()).householdReach.status).toBe("HouseholdDenied");
+  expect((await read()).companionEvents).toEqual([]);
   expect(latest()).toEqual({ account, alarms: [visit] });
-  expect(JSON.stringify(schedules)).not.toMatch(/Garden club|Walk in the park/);
+  expect(JSON.stringify(schedules)).not.toMatch(/Garden club|Walk in the park|Tea with Susan/);
 }, journey);
 
 // spec/app/calendarView.md, "Reminder native bridge calls use only GraceReminders and admitted calendar steps"
@@ -1413,8 +1422,8 @@ it.each([
   }));
   await mount(runtime);
   await setTabletOnline(runtime);
-  await expect.element(page.getByRole("button", { name: "Page 4", exact: true }), atCloud).toBeEnabled();
-  await click("Page 4");
+  await expect.element(page.getByRole("button", { name: "Page 6", exact: true }), atCloud).toBeEnabled();
+  await click("Page 6");
   const launch = page.getByRole("button", { name: /^Rides\b/ });
   await expect.element(launch, atCloud).toBeEnabled();
   await act(() => userEvent.click(launch));
@@ -1497,7 +1506,7 @@ it("A ride home requires a new confirmed estimate and a separate tap, even after
   const read = async () => (await runtime.runPromise(care.snapshot())).rides.rides;
   const requests = (action: string) => enclave.requests.filter((r) => r.path.endsWith("/rides") && r.body.includes(`"action":"${action}"`));
   await expect.poll(read, atCloud).toMatchObject([{ id: "clinic-there", phase: "Arrived" }]);
-  await click("Page 4");
+  await click("Page 6");
   await act(() => userEvent.click(page.getByRole("button", { name: /^Rides\b/ })));
   const action = page.getByRole("button", { name: "Ready to go home" });
   const book = page.getByRole("button", { name: "Book ride", exact: true });

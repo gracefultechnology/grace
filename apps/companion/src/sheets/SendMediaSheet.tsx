@@ -46,12 +46,14 @@ export function SendMediaSheet({
   if (!open) return null;
 
   const nameForHer = seniorLabel || "her";
+  const addedStations = media.stations.filter((station) => station.addedBy !== "").length;
   const parsedDuration = Number(durationSec);
   const clipValid = photoTitle.trim() !== "" && Number.isFinite(parsedDuration) && clipFits(Math.trunc(parsedDuration));
   const stationValid =
     stationName.trim() !== "" &&
     streamUrl.trim() !== "" &&
-    roomForStation(media.stations.length);
+    streamUrl.trim().startsWith("https://") &&
+    roomForStation(addedStations);
   const showValid = showTitle.trim() !== "" && isYoutubeUrl(youtubeUrl);
 
   return (
@@ -139,7 +141,7 @@ export function SendMediaSheet({
         {kind === "RadioStation" ? (
           <div className="flex flex-col gap-3">
             <p className="m-0 text-detail text-muted-foreground">
-              {media.stations.length} of {maxStations} favorite stations
+              {addedStations} of {maxStations} stations added from here
             </p>
             <div className="flex flex-col gap-1.5">
               <Label htmlFor="media-station-name">Station name</Label>
@@ -186,7 +188,12 @@ export function SendMediaSheet({
                     key={station.id}
                     className="flex items-center justify-between gap-2 rounded-row border border-border bg-panel px-3.5 py-2.5"
                   >
-                    <span className="text-detail font-bold text-foreground">{station.name}</span>
+                    <span className="flex flex-col">
+                      <span className="text-detail font-bold text-foreground">{station.name}</span>
+                      <span className="text-detail text-muted-foreground">
+                        {station.addedBy ? `Added by ${station.addedBy}` : `${nameForHer}’s station`}
+                      </span>
+                    </span>
                     <div className="flex items-center gap-2">
                       <SignalBadge tone={station.tabletReported ? "ok" : "info"} size="sm">
                         {sendWords(station.tabletReported)}
@@ -195,7 +202,7 @@ export function SendMediaSheet({
                         variant="outline"
                         size="sm"
                         aria-label={`Remove ${station.name}`}
-                        disabled={busy}
+                        disabled={busy || media.stations.length < 2}
                         className="min-h-11 min-w-11 rounded-full"
                         onClick={() => void run((shell) => shell.removeRadioStation(station.id))}
                       >

@@ -129,7 +129,8 @@ export function assemble(camilla: string, parts: { readonly exportLine: string; 
   const at = closureEndIndex(camilla);
   const withExport = `${camilla.slice(0, at)}${exportLine}\n${camilla.slice(at)}`;
   const body = withExport.slice(0, withExport.length - PAGE_END.length);
-  return `${body}${STYLE_OPEN}\n${parts.style}\n</style>\n<script id="grace-layer">\n${parts.script}\n${SCRIPT_CLOSE}${PAGE_END}`;
+  const pager = `<nav id="gx-home-pages" aria-label="Home pages" data-story='spec/app/shell.md, "Story: Reach everyday tasks from Home"' data-quint="chooseHomePage"></nav>`;
+  return `${body}${STYLE_OPEN}\n${parts.style}\n</style>\n${pager}\n<script id="grace-layer">\n${parts.script}\n${SCRIPT_CLOSE}${PAGE_END}`;
 }
 
 export function reduceToCamilla(built: string, exportLine: string): string {
@@ -217,7 +218,7 @@ export function checkBytes(camilla: string, built: string, sources: LayerSources
       ok: difference === null,
       detail:
         difference === null
-          ? "Removing the export line and the two appended blocks gives Camilla's file byte for byte."
+          ? "Removing the export line and the appended layer gives Camilla's file byte for byte."
           : `Differs from Camilla's file at byte ${difference.offset} (line ${difference.line}, column ${difference.column}): expected ${JSON.stringify(difference.expected)}, found ${JSON.stringify(difference.actual)}.`,
     },
     { name: "fresh", ok: fresh, detail: fresh ? "The built file matches the current layer sources." : "The built file is stale: run pnpm cli proto build." },
@@ -416,16 +417,33 @@ async function pageChecks(probe: ProbePage, shotsDir: string | undefined, shots:
     if (state.page !== expected || Math.abs(state.shift - (state.shifts[expected] ?? -1)) > 2) failures.push(`${label}: expected page ${expected + 1}, saw page ${state.page + 1} at shift ${state.shift}`);
   };
   const first = await homeState(page);
-  if (first.shifts.join(",") !== "0,990,1980,2970,3960") failures.push(`page shifts are ${first.shifts.join(",")}`);
-  for (let index = 1; index < 5; index += 1) {
-    await page.click("#hArrowR");
+  if (first.shifts.join(",") !== "0,495,990,1485,1980,2475,2970") failures.push(`page shifts are ${first.shifts.join(",")}`);
+  const checkBinding = async (control: ReturnType<Page["getByRole"]>, action: string) => {
+    if ((await control.getAttribute("data-story")) !== 'spec/app/shell.md, "Story: Reach everyday tasks from Home"' ||
+      (await control.getAttribute("data-quint")) !== action) failures.push(`Missing Home binding for ${action}`);
+  };
+  const navigation = page.getByRole("navigation", { name: "Home pages" });
+  await checkBinding(navigation, "chooseHomePage");
+  const next = navigation.getByRole("button", { name: /^Next page:/ });
+  const previous = navigation.getByRole("button", { name: /^(Previous page:|Back to the first page)/ });
+  await checkBinding(next, "chooseHomePage");
+  for (let index = 1; index < 7; index += 1) {
+    await next.click();
     await expectPage(`arrow to page ${index + 1}`, index);
   }
-  for (let index = 3; index >= 0; index -= 1) {
-    await page.click("#hArrowL");
+  const passwords = page.locator("#home .hgrid").getByRole("button", { name: /^Passwords\b/ });
+  await checkBinding(passwords, "openSurface");
+  const passwordBox = await passwords.boundingBox();
+  const documentsBox = await page.locator("#home .hgrid").getByRole("button", { name: /^Documents\b/ }).boundingBox();
+  if (!passwordBox || !documentsBox || Math.abs(passwordBox.height - documentsBox.height) > 2) failures.push("Passwords needs a full-height card");
+  await checkBinding(previous, "chooseHomePage");
+  for (let index = 5; index >= 0; index -= 1) {
+    await previous.click();
     await expectPage(`back arrow to page ${index + 1}`, index);
   }
-  await page.click('#hPager [data-hp="3"]');
+  const dot = navigation.getByRole("button", { name: /^Page 4 of 7:/ });
+  await checkBinding(dot, "chooseHomePage");
+  await dot.click();
   await expectPage("dot 4", 3);
   const grid = await page.locator("#home .hgrid").boundingBox();
   if (grid) {
@@ -449,17 +467,17 @@ async function pageChecks(probe: ProbePage, shotsDir: string | undefined, shots:
   const compact = await homeState(page);
   if (!compact.compact) failures.push("Grace compact did not make Home compact");
   if (compact.page !== 2) failures.push(`compact Home moved to page ${compact.page + 1}`);
-  if (compact.shifts.join(",") !== "0,1062,2124,3186,4248") failures.push(`compact page shifts are ${compact.shifts.join(",")}`);
+  if (compact.shifts.join(",") !== "0,531,1062,1593,2124,2655,3186") failures.push(`compact page shifts are ${compact.shifts.join(",")}`);
   await page.evaluate(() => (window as unknown as { GraceCore: { hideGrace: () => void } }).GraceCore.hideGrace());
   await page.waitForTimeout(900);
   const back = await homeState(page);
   if (back.compact || back.page !== 2) failures.push(`closing Grace left page ${back.page + 1} (compact ${String(back.compact)})`);
   const peeks: string[] = [];
-  for (let index = 0; index < 4; index += 1) {
+  for (let index = 0; index < 6; index += 1) {
     await goToPage(page, index);
     const peek = await page.evaluate((pageIndex) => {
       const layer = (window as unknown as { LAYER: { pages: readonly { cards: readonly string[] }[] } }).LAYER;
-      const next = layer.pages[pageIndex + 1]?.cards[0];
+      const next = layer.pages[pageIndex + 1]?.cards.at(-1);
       const element = document.querySelector(`#home .hgrid > .lc[data-app="${next === "photos" ? "Files" : next}"]`);
       const view = document.querySelector("#home .hgrid");
       if (!element || !view) return 0;
@@ -475,8 +493,8 @@ async function pageChecks(probe: ProbePage, shotsDir: string | undefined, shots:
     }
   }
   if (shotsDir) {
-    await goToPage(page, 4);
-    const file = path.join(shotsDir, "home-5.png");
+    await goToPage(page, 6);
+    const file = path.join(shotsDir, "home-7.png");
     await page.locator("#device").screenshot({ path: file });
     shots.push(file);
     await goToPage(page, 0);
@@ -485,14 +503,14 @@ async function pageChecks(probe: ProbePage, shotsDir: string | undefined, shots:
     {
       name: "fivePages",
       ok: failures.length === 0,
-      detail: failures.length === 0 ? `Arrows, dots, swipe and rail Home reach pages 1 to 5; compact keeps the page; peeks ${peeks.join(", ")}px.` : failures.join("; "),
+      detail: failures.length === 0 ? `Arrows, dots, swipe and rail Home reach positions 1 to 7. Compact mode keeps the position. Peeks measure ${peeks.join(", ")}px.` : failures.join("; "),
     },
   ];
 }
 
 async function deadCardCheck(probe: ProbePage): Promise<CheckOutcome> {
   const { page } = probe;
-  const ids = await page.evaluate(() => (window as unknown as { LAYER: { pages: readonly { cards: readonly string[] }[] } }).LAYER.pages.slice(1).flatMap((entry) => entry.cards));
+  const ids = await page.evaluate(() => [...new Set((window as unknown as { LAYER: { pages: readonly { cards: readonly string[] }[] } }).LAYER.pages.slice(1).flatMap((entry) => entry.cards))]);
   const dead: string[] = [];
   const defaults = [
     ["YouTube: Videos", "Spotify: Music", "Instacart: Delivery", "Uber: Rides"],
@@ -573,6 +591,9 @@ async function mirrorCheck(browser: Browser, url: string): Promise<CheckOutcome>
   if (await see.getAttribute("aria-checked") !== "true" || await control.getAttribute("aria-checked") !== "false") {
     throw new Error("Susan needs viewing permission without control");
   }
+  const notice = page.locator("#screen").getByRole("status").filter({ hasText: "Susan can see your screen" });
+  await notice.getByRole("button", { name: "Close", exact: true }).click();
+  await notice.waitFor({ state: "hidden" });
   await page.click('#rail [data-rail="Home"]');
   for (const selector of ['.gx-cp [data-ax="gx-cp-call"]', '[data-ax="gx-call-answer"]', '.gx-cp [data-ax="gx-cp-see"]', '[data-ax="gx-share-yes"]']) {
     await probe.page.locator(selector).first().click();
