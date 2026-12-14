@@ -180,7 +180,6 @@ function renderHome() {
             aria-autocomplete="list"
             placeholder="What do you need help with?"
             class="tr-search-input"
-            value="${esc(ui.searchText)}"
           >
           <button type="submit" data-testid="searchButton" aria-label="Search" class="tr-search-submit">
             <svg width="22" height="22" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="M20 20l-4-4"/></svg>
@@ -620,6 +619,7 @@ function bindEvents(route) {
 
   const homeSearch = document.getElementById("home-search-bar");
   if (homeSearch) {
+    homeSearch.value = ui.searchText;
     homeSearch.addEventListener("focus", () => {
       if (ui.searchOpen) return;
       ui.searchOpen = true;

@@ -200,7 +200,6 @@ function renderTopBanner() {
               placeholder="Search Facebook"
               aria-autocomplete="list"
               aria-expanded="${app.searchOpen ? 'true' : 'false'}"
-              value="${esc(app.route.query || '')}"
             >
           </div>
           ${
@@ -581,7 +580,7 @@ function renderSearchPage() {
             : ''
         }
         ${res.posts.map(renderPostCard).join('')}
-        ${empty ? `<div class="fb-entity-card"><p style="margin:0;color:var(--secondary-text);">No results found for “${esc(res.query)}”.</p></div>` : ''}
+        ${empty ? `<div class="fb-entity-card"><p style="margin:0;color:var(--secondary-text);">No results found for “<span id="fb-empty-query"></span>”.</p></div>` : ''}
       </main>
     </div>
   `;
@@ -641,6 +640,8 @@ function render() {
   }
   const body = app.route.view === 'search' ? renderSearchPage() : renderFeedShell();
   root.innerHTML = `${body}${renderShareDialog()}${app.toast ? `<div class="fb-toast" role="status">${esc(app.toast)}</div>` : ''}`;
+  const emptyQuery = document.getElementById('fb-empty-query');
+  if (emptyQuery) emptyQuery.textContent = app.searchResults?.query ?? app.route.query;
   bindEvents();
 }
 
@@ -684,6 +685,7 @@ function bindEvents() {
 
   const searchInput = document.getElementById('fb-search-input');
   if (searchInput) {
+    searchInput.value = app.route.query;
     searchInput.addEventListener('focus', () => {
       if (!app.searchOpen) {
         app.searchOpen = true;

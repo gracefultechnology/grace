@@ -22,7 +22,11 @@ type GraceTests = {
 };
 
 export const graceTests = ({ root, commands, provide, browser = {}, reporters }: GraceTests) => {
-  const base = project({ root, plugins: [tailwindcss()] });
+  const base = project({
+    root,
+    tests: ["test/**/*.test.{ts,tsx,vibe,mjs}", "generated/stories/stories.test.tsx"],
+    plugins: [tailwindcss()],
+  });
   return defineConfig(async (env) => {
     const config = await (typeof base === "function" ? base(env) : base);
     const projects = config.test?.projects?.map((entry) =>

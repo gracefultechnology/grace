@@ -42,7 +42,7 @@
 
   <script type="module">
     const params = new URLSearchParams(location.search);
-    const nextUrl = params.get('continue') || '/';
+    const nextPath = params.get('continue') || '/';
     const userForm = document.getElementById('step-username');
     const passForm = document.getElementById('step-password');
     const uIn = document.getElementById('username');
@@ -83,7 +83,13 @@
         pErr.textContent = data.error || 'Incorrect username or password.';
         return;
       }
-      location.assign(nextUrl.startsWith('/') ? nextUrl : '/');
+      const destination = nextPath.startsWith('/') ? URL.parse(nextPath, window.location.origin) : null;
+      if (destination && destination.origin === window.location.origin &&
+          destination.protocol === window.location.protocol && !destination.username && !destination.password) {
+        location.assign(destination.href);
+      } else {
+        location.assign('/');
+      }
     });
   </script>
 </body>

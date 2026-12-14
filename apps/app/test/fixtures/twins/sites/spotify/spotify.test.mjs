@@ -1,6 +1,6 @@
 // spec/app/shortcuts.md, "Story: Everyday assistive journeys across the seven default web apps"
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import { test } from 'vitest';
 import { validateSiteModule } from '../../src/contract.mjs';
 import { startTwinServer } from '../../src/server.mjs';
 import * as spotify from './index.mjs';

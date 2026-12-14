@@ -17,7 +17,6 @@ import {
   machine as shortcutsMachine,
   maxShortcuts,
   missingDefaults,
-  type ReflowPage,
   type Shortcut,
   type Shortcuts,
 } from "../gen/app__shortcuts.effect.vibe"
@@ -27,7 +26,7 @@ import { hasObservedLoginForm } from "./billPage.ts"
 import { isLoopbackHost, isSecureOrLoopbackUrl, sameSiteOrigin } from "./origin.ts"
 
 export { hasObservedLoginForm, homePageCount, homePagesFor, maxShortcuts, missingDefaults }
-export type { ReflowPage, Shortcut, Shortcuts, ToolbarAction }
+export type { Shortcut, Shortcuts, ToolbarAction }
 
 export const SHORTCUTS_STORAGE_KEY = "grace:home:shortcuts:v1"
 
@@ -204,6 +203,7 @@ export const homeShortcuts = Layer.provideMerge(
         try persistShortcuts(store, next.items)
         return true
       },
+      // spec/app/shortcuts.md, "Story: Everyday assistive journeys across the seven default web apps"
       openShortcut: effect (id) => {
         const current = try machine.get()
         if (!canOpenShortcut(current, id, "ShortcutPerson")) return false

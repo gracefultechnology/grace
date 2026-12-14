@@ -126,7 +126,8 @@ export const pageCues = Layer.effect(PageCues, effect {
     const billGuide = try Effect.orDie(Effect.try(() => graceGuide(guide)))
     const fillingNow = filling(found, seen)
     const billRequested = billGuide.tag === "GuideAt" || (fillingControl !== undefined && fillingNow !== undefined)
-    if (billRequested) {
+    const siteRequested = guide !== undefined || fillingControl !== undefined
+    if (billRequested || !siteRequested) {
       const done = (target: BillTarget) => found.get(target)?.done === true
       const view: PageView = {
         shown: [...found.keys()], mentions: try Effect.orDie(Effect.try(() => mentionedTargets(words))),
@@ -142,25 +143,11 @@ export const pageCues = Layer.effect(PageCues, effect {
         return pointed ? cue : noCue
       }
     }
-    if (guide !== undefined || fillingControl !== undefined) {
+    if (siteRequested) {
       return try showUniversal(id, seen, origin, expanded, outcomeVerified, guide, fillingControl)
     }
-    const done = (target: BillTarget) => found.get(target)?.done === true
-    const view: PageView = {
-      shown: [...found.keys()], mentions: try Effect.orDie(Effect.try(() => mentionedTargets(words))),
-      usernameTyped: done("UsernameBox"), passwordTyped: done("PasswordBox"), amountChosen: done("AmountChoice"), dateTyped: done("PayDate"),
-      filling: fillingNow ?? { tag: "NotFilling" }, fillBy: try walkthrough.fillAnswer(), outcomeVerified,
-      expanded, helping: w.assistant.activity !== "NoTask",
-    }
-    const cue = fillingNow === undefined ? noCue : try Effect.orDie(Effect.try(() => pickCue(view, billGuide)))
-    const node = cue.tag === "ShowCue" ? found.get(cue.target) : undefined
-    if (cue.tag === "NoCue" || node === undefined) {
-      try clearIfDrawn(id)
-      return noCue
-    }
-    const text = cue.title === "" ? titleOf(cue.target) : cue.title
-    const pointed = try drawPointer(id, seen, origin, `${seen.result.snapshotId}:${cue.target}:${cue.kind}`, node.nodeId, text, cue.detail, tones[cue.kind])
-    return pointed ? cue : noCue
+    try clearIfDrawn(id)
+    return noCue
   }
 
   return {
