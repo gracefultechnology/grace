@@ -60,6 +60,11 @@ test("A reminder sheet has its own actions and a calendar notice closes independ
     expect(await summary.textContent()).toContain("2 of 4");
     await press(page.locator("#apg"), "Reminders today", "reminderRow", 'spec/app/calendars.md, "Story: See today\'s reminders at a glance on Home"');
     await page.locator("#apg").getByText(/Skipped today/).first().waitFor();
+    await page.clock.setFixedTime(new Date("2026-12-15T20:25:00Z"));
+    await reminder.click();
+    await sheet.getByRole("heading", { name: "Check the mail" }).waitFor();
+    await press(sheet, "I did it", "markDone");
+    await notice.getByText(/Check the mail · Done/).waitFor();
     expect(errors).toEqual([]);
   } finally {
     await browser.close();
