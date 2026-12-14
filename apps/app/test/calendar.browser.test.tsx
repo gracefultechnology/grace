@@ -725,28 +725,43 @@ it('See a due reminder (spec/app/calendarView.md, "Story: See a due reminder and
   await addToday("Tea with Joan", "8 am");
   await click("Close Calendar");
   await expireToast("NoOffer");
-  await expect.element(reminded("Pill pickup")).toBeVisible();
+  await expect.element(reminded("2 appointments coming up")).toBeVisible();
+  await expect.element(reminded("First: Pill pickup")).toBeVisible();
   await expect.element(homeCalendarLauncher()).toHaveAccessibleName("Calendar Today");
   // spec/app/notices.md, "Story: Hear about an appointment wherever I am"
   const due = () => run(Effect.flatMap(Effect.service(Notices), (n) => Effect.map(n.get(), (x) => x.reminders)));
   const beforeClose = await due();
   expect(beforeClose).toHaveLength(2);
-  await act(() => userEvent.click(reminded("Pill pickup").getByRole("button", { name: "Close" })));
-  expect(await due()).toEqual(beforeClose);
-  await expect.element(reminded("Tea with Joan")).toBeVisible();
-  await expect.element(reminded("Pill pickup")).not.toBeInTheDocument();
   // spec/app/notices.md, "One waiting notice shows, for the first cause in Camilla's order, then what waits on her answer"
-  await reach(false);
-  await expect.element(reminded("Tea with Joan")).toBeVisible();
-  await expect.element(page.getByText("Not connected to the internet")).not.toBeInTheDocument();
+  const goOffline = async () => {
+    await reach(false);
+    await expect.poll(async () => {
+      await run(TestClock.adjust("1 second"));
+      return run(Effect.flatMap(Effect.service(Notices), (n) => Effect.map(n.get(), (state) => state.online)));
+    }).toBe(false);
+  };
+  await goOffline();
+  await expect.element(reminded("2 appointments coming up")).toBeVisible();
+  await expect.element(page.getByText("No internet right now")).not.toBeInTheDocument();
   // spec/app/notices.md, "Coming back online is told once, in a notice"
   await reach(true);
   await expect.poll(() => run(Effect.flatMap(Effect.service(Notices), (n) => Effect.map(n.get(), (state) => state.online)))).toBe(true);
-  const reconnected = page.getByText("Back online. Grace can talk again.");
+  const reconnected = page.getByRole("status").filter({ hasText: "Back online" });
   await expect.element(reconnected).not.toBeInTheDocument();
   await expireToast("NoOffer");
-  await expect.element(reminded("Tea with Joan")).toBeVisible();
-  await click("See details");
+  await expect.element(reminded("2 appointments coming up")).toBeVisible();
+  await act(() => userEvent.click(reminded("2 appointments coming up").getByRole("button", { name: "Close" })));
+  expect(await due()).toEqual(beforeClose);
+  await expect.element(reminded("2 appointments coming up")).not.toBeInTheDocument();
+  await expect.element(reconnected).not.toBeInTheDocument();
+  await goOffline();
+  await expect.element(page.getByRole("status").filter({ hasText: "No internet right now" })).toBeVisible();
+  await reach(true);
+  await expect.element(reconnected).toBeVisible();
+  await expireToast("NoOffer");
+  await expect.element(reconnected).not.toBeInTheDocument();
+  await tapHomeCalendar();
+  await act(() => userEvent.click(row("Tea with Joan", "On this tablet")));
   await expect.element(page.getByText(/8 am to 9 am/)).toBeVisible();
   await expect.element(page.getByText(/^Reminder day before/)).toBeVisible();
   await expect.element(page.getByRole("button", { name: "Snooze", exact: true })).not.toBeInTheDocument();
@@ -754,13 +769,6 @@ it('See a due reminder (spec/app/calendarView.md, "Story: See a due reminder and
   await click("Back to Calendar");
   await click("Close Calendar");
   await expect.element(page.getByRole("button", { name: "See details" })).not.toBeInTheDocument();
-  await expect.element(reconnected).not.toBeInTheDocument();
-  await reach(false);
-  await expect.element(page.getByRole("status").filter({ hasText: "Not connected to the internet" })).toBeVisible();
-  await reach(true);
-  await expect.element(reconnected).toBeVisible();
-  await expireToast("NoOffer");
-  await expect.element(reconnected).not.toBeInTheDocument();
   // spec/app/calendar.md, "Time only makes an enabled reminder eligible and never executes the task"
   expect(await due()).toEqual(beforeClose);
   await run(Effect.flatMap(Effect.service(NoticeHost), (host) => host.reply(Reply.Dismiss({ reminder: beforeClose[0] }))));

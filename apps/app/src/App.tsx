@@ -1,7 +1,7 @@
 // spec/app/index.md, "Story: Manage my saved passwords privately"
 // spec/app/setup.md, "Story: Reach my household through my own account"
 // spec/app/wake.md, "Settings and the sleep screen say when wake detection is unavailable"
-// spec/app/shell.md, "Offline, Ask Grace opens a note instead of Grace"
+// spec/app/shell.md, "Offline, Ask Grace opens her chat"
 // spec/app/shell.md, "Story: Reach everyday tasks from Home"; spec/app/mailboxes.md, "Story: See all my email in one place"; spec/app/calendars.md, "Home and the sleep screen show the next saved appointments"; spec/app/workspace.md, "Home, native controls and Close have explicit interruption semantics"; spec/app/deviceKeys.md, "Story: Step back inside Grace before leaving"
 import { AppWindow, AskGraceButton, Avatar, besideRail, Button, CaptionStrip, type CaptionStripProps, cn, Dialog, DialogContent, DialogTitle, GraceCursor, HomeScreen, type HomeScreenProps, ListRow, type MailPhoto, PortalContainerProvider, Rail, RailButton, RailCallTile, RailPopover, SleepScreen, Slider, Spinner, StopSafeZonePill, TextScale, WifiSignal, WifiSlash, WorkingLabel } from "@repo/ui";
 import { Effect } from "effect";
@@ -167,7 +167,6 @@ const visitRides: WorkspaceEvent = { type: "visit", destination: "Rides" };
 const visitPasswords: WorkspaceEvent = { type: "visit", destination: "Passwords" };
 const visitSettings: WorkspaceEvent = { type: "visit", destination: "DeviceSettings" };
 const openGraceEvent: WorkspaceEvent = { type: "openGrace" };
-const toggleAskEvent: WorkspaceEvent = { type: "togglePopover", popover: "AskPopover" };
 const toggleWifiEvent: WorkspaceEvent = { type: "togglePopover", popover: "WifiPopover" };
 const toggleVolumeEvent: WorkspaceEvent = { type: "togglePopover", popover: "VolumePopover" };
 const closeGraceEvent: WorkspaceEvent = { type: "closeGrace" };
@@ -378,33 +377,6 @@ function WifiPopover({ anchor, wifiSsid, strength }: { anchor: number; wifiSsid:
   );
 }
 
-// spec/app/shell.md, "Offline, Ask Grace opens a note instead of Grace"
-function AskPopover({ anchor }: { anchor: number }) {
-  const slice = useWorkspaceSelector(selectWifiPopoverSlice, sameOptionalSlice);
-  const { current, send } = useWorkspaceActions();
-  if (!slice) return null;
-  const layout = popoverLayout(anchor);
-  return (
-    <RailPopover
-      className="left-3"
-      {...layout}
-      title="Grace needs the internet"
-      onClose={() => { if (enabled(current(), dismissPopoverEvent, "Person")) void send(dismissPopoverEvent); }}
-      note="Connect to Wi-Fi so you can talk or type with Grace."
-      actions={
-        <Button
-          variant="prominent"
-          size="pill"
-          disabled={!slice.canStep}
-          onClick={() => void send(networkStepEvent(slice.connectivity))}
-        >
-          {networkStepWords(slice.connectivity)}
-        </Button>
-      }
-    />
-  );
-}
-
 const railSignal = networkReading((plugin) => plugin.getWifiState().then((state) => (state.connected && typeof state.rssi === "number" ? signalBars(state.rssi) : undefined)));
 
 const strengthWords = ["no", "weak", "good", "strong"];
@@ -468,14 +440,8 @@ function RailSection({ onGoHome }: { onGoHome: () => void }) {
           <RailCallTile name={liveCallName} onClick={() => void send(visitVideoCalling)} />
         ) : undefined}
         footer={<RailButton icon={<Gear {...tile} />} label="Settings" dot={needsYou} aria-description={needsYou ? "Needs you" : undefined} selected={!popoverOpen && !slice.covered && slice.surface === "DeviceSettings"} disabled={!slice.canSettings} data-story='spec/app/shell.md, "Story: Reach everyday tasks from Home"' data-quint="openNative" onClick={() => void send(visitSettings)} />}
-        ask={slice.privateSurface ? undefined : <AskGraceButton selected={slice.online ? (!slice.websiteKeyboard && slice.graceOpen) : slice.railPopover === "AskPopover"} offline={!slice.online} glow={slice.graceOpen || !slice.online ? "off" : "rest"}
-          onClick={(event) => {
-            if (!slice.online) {
-              const { top, height } = event.currentTarget.getBoundingClientRect();
-              setAnchor(top + height / 2);
-              if (enabled(current(), toggleAskEvent, "Person")) void send(toggleAskEvent);
-              return;
-            }
+        ask={slice.privateSurface ? undefined : <AskGraceButton selected={!slice.websiteKeyboard && slice.graceOpen} offline={!slice.online} glow={slice.graceOpen || !slice.online ? "off" : "rest"}
+          onClick={() => {
             if (enabled(current(), dismissPopoverEvent, "Person")) void send(dismissPopoverEvent);
             if (slice.canOpenGrace) void send(openGraceEvent);
             else if (enabled(current(), showChatEvent, "Person")) void send(showChatEvent);
@@ -489,7 +455,6 @@ function RailSection({ onGoHome }: { onGoHome: () => void }) {
         }}>
           <div ref={bindPopoverEscape} hidden />
           {slice.railPopover === "VolumePopover" ? <VolumePopover anchor={anchor} /> :
-            slice.railPopover === "AskPopover" ? <AskPopover anchor={anchor} /> :
             <WifiPopover anchor={anchor} wifiSsid={wifiSsid} strength={bars ? strengthName[bars] : undefined} />}
         </OverPage>
       )}

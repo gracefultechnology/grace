@@ -6,6 +6,8 @@ export type StreamingReply = {
   readonly token: number;
   readonly text: string;
   readonly activity?: string;
+  readonly interrupted?: boolean;
+  readonly afterMessages?: number;
 } | undefined;
 
 function decodeJsonPrefix(source: string, start: number): string {

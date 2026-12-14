@@ -172,9 +172,12 @@ const Transcript = memo(function Transcript({ messages, speaking, thinking, stre
           </Fragment>
         );
       })}
-      {thinking && (streaming?.text
+      {thinking && (streaming?.text && !streaming.interrupted
         ? <GraceBubble activity="working" activityLabel={streaming.activity || "Grace is answering"}>{streaming.text}</GraceBubble>
         : <GraceBubble activity="thinking" activityLabel={streaming?.activity || "Grace is thinking"} />)}
+      {!thinking && streaming?.interrupted && streaming.text && (
+        <GraceBubble stopped="Interrupted">{streaming.text.replace(/[.,;:!?…]+$/, "")}</GraceBubble>
+      )}
     </>
   );
 });
@@ -853,7 +856,7 @@ function GracePanel({ top, open, onClosed, onHeightChange }: { top: number; open
           <Transcript messages={conversation.messages}
             speaking={conversation.turn === "Speaking" && conversation.messages.at(-1)?.author === "GraceMessage" ? (spoken?.token === conversation.generation ? spoken.fraction : 0) : undefined}
             thinking={conversation.turn === "Thinking"}
-            streaming={conversation.turn === "Thinking" && streaming?.token === conversation.generation ? streaming : undefined}
+            streaming={streaming && (streaming.interrupted || (conversation.turn === "Thinking" && streaming.token === conversation.generation)) ? streaming : undefined}
             inserted={resolvedInserted} />
           {offered && offeredControls.length > 0 && (
             <AnswerChips>{offeredControls.map(({ label, index }) =>

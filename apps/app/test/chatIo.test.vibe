@@ -98,6 +98,16 @@ it.live("Path E product plugin configures core tools and searchable appGuideSect
     }, ["OWNER"])
     expect(readPlanSearch.success).toBe(true)
     expect(readPlanSearch.text).toContain("read-plans-and-files")
+
+    const billPaySearch = executeToolSearch(runtime, emptySearchMessage, [], {
+      query: "PayBill Chase bill continue submit guide",
+      kind: "app_guide",
+      limit: 3,
+    }, ["OWNER"])
+    expect(billPaySearch.success).toBe(true)
+    expect(billPaySearch.text).toContain("paying-a-bill")
+    expect(GRACE_DOMAIN_GUIDE_TEXT).toContain("Never open with Good, Great, Alright, Okay or Perfect")
+    expect(GRACE_DOMAIN_GUIDE_TEXT).toContain("never use walkthroughStep, stageCommitment or approveCommitment")
   })
 })
 

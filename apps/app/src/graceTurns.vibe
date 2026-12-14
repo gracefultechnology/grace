@@ -342,28 +342,26 @@ export const graceTurns = (plugin: EmbeddedAgent | undefined) => Layer.effectDis
       const conversation = current !== undefined && current.messages < messages.length ? current.conversation : (try timeout(createConversation(plugin), turnTimeout))
       const replyScreener = try Effect.orDie(Effect.try(() => createStreamingScreener()))
       const activityScreener = try Effect.orDie(Effect.try(() => createStreamingScreener()))
-      const done = try Effect.ensuring(
-        finalReply(embedded, conversation, text.trim(), effect (update) => {
-          const { activity, raw } = update
-          const safeActivity = activity === undefined ? undefined : (try Effect.orDie(Effect.try(() => activityScreener.screen(restoreLocal(activity)))))
-          if (raw !== undefined) {
-            const extracted = try Effect.orDie(Effect.try(() => extractStreamingReplyText(raw)))
-            if (extracted !== undefined) {
-              const safeText = try Effect.orDie(Effect.try(() => replyScreener.screen(restoreLocal(extracted))))
-              if (safeText === undefined) {
-                try turns.setStreaming(undefined)
-                return
-              }
-              try turns.setStreaming({ token, text: safeText, ...(safeActivity === undefined ? {} : { activity: safeActivity }) })
+      const done = try finalReply(embedded, conversation, text.trim(), effect (update) => {
+        const { activity, raw } = update
+        const safeActivity = activity === undefined ? undefined : (try Effect.orDie(Effect.try(() => activityScreener.screen(restoreLocal(activity)))))
+        if (raw !== undefined) {
+          const extracted = try Effect.orDie(Effect.try(() => extractStreamingReplyText(raw)))
+          if (extracted !== undefined) {
+            const safeText = try Effect.orDie(Effect.try(() => replyScreener.screen(restoreLocal(extracted))))
+            if (safeText === undefined) {
+              try turns.setStreaming(undefined)
               return
             }
+            try turns.setStreaming({ token, text: safeText, ...(safeActivity === undefined ? {} : { activity: safeActivity }) })
+            return
           }
-          if (safeActivity !== undefined) {
-            try turns.setStreaming({ token, text: "", activity: safeActivity })
-          }
-        }),
-        turns.setStreaming(undefined),
-      )
+        }
+        if (safeActivity !== undefined) {
+          try turns.setStreaming({ token, text: "", activity: safeActivity })
+        }
+      })
+      try turns.setStreaming(undefined)
       const raw = done.fullText
       try Ref.set(opened, { conversation, messages: messages.length })
       const parsedReply = try Schema.decodeUnknownEffect(Reply)(raw)

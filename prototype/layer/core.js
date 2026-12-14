@@ -103,7 +103,6 @@
   const HOME = { street: '48 Elm Street', town: 'Springfield', line: '48 Elm Street, Springfield' };
   const WEEKDAY = /\b(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)\b/;
   const NOTICE_EDGE = 24;
-  const NOTICE_GAP = 16;
   const UNDO_MS = 10000;
   const UNDO_HELD_MS = 10000;
   const RECENT_ADD_MS = 120000;
@@ -124,7 +123,6 @@
   const CANNED_FALLBACK = /Of course\. Tell me a little more, and I’ll help you with it\./g;
   const NAMED_BUTTON = /\bTap ([^.,;]+?)(?: when you’re ready)?[.,]/;
   const DOCK_GAP = 16;
-  const NOTICE_OBSTACLES = '#gwin, .gx-call-bar, .gx-call-incoming-btns, #apg .a-btn, #apg [data-final], #apg [role="switch"]';
   const VOLUME_STEP = 10;
   const TEXT_STEPS = ['Smaller', 'Normal', 'Larger', 'Largest'];
   const TEXT_WORDS = /\b(text|words?|letters|print|font|writing)\b/;
@@ -399,16 +397,6 @@
     G.notice(held.notice, held.duration);
   }
 
-  function obstacleUnder(box, element) {
-    const rect = element.getBoundingClientRect();
-    if (!rect.width || rect.left >= box.right || rect.right <= box.left || rect.top >= box.bottom || rect.bottom <= box.top) return null;
-    const x = (rect.left + rect.right) / 2;
-    const y = (rect.top + rect.bottom) / 2;
-    if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) return rect;
-    const hit = document.elementFromPoint(x, y);
-    return hit && element.contains(hit) ? rect : null;
-  }
-
   function settledBox(element) {
     const running = element.getAnimations().filter((animation) => animation.playState === 'running');
     const at = running.map((animation) => animation.currentTime);
@@ -428,25 +416,6 @@
     if (!note) return;
     note.style.bottom = `${NOTICE_EDGE}px`;
     note.style.top = '';
-    const screen = $('screen');
-    const screenBox = screen.getBoundingClientRect();
-    const scale = screenBox.height / screen.offsetHeight || 1;
-    const box = settledBox(note);
-    note.style.visibility = 'hidden';
-    const under = [...document.querySelectorAll(NOTICE_OBSTACLES)].map((element) => obstacleUnder(box, element)).filter(Boolean);
-    note.style.visibility = '';
-    if (!under.length) return;
-    const lift = (screenBox.bottom - Math.min(...under.map((rect) => rect.top))) / scale + NOTICE_GAP;
-    if (lift < screen.offsetHeight / 2) {
-      note.style.bottom = `${lift}px`;
-      return;
-    }
-    const graceBar = !$('gwin').hidden && $('gwin').classList.contains('exp') && $('gwin').querySelector('.hdr');
-    const bar = graceBar || (S.view === 'home' ? null : $('ahdr'));
-    const barBox = bar && bar.getBoundingClientRect();
-    const below = barBox && barBox.height ? (barBox.bottom - screenBox.top) / scale + NOTICE_GAP : NOTICE_EDGE;
-    note.style.bottom = 'auto';
-    note.style.top = `${below}px`;
   }
 
   const spoken = (said) => (said && typeof said === 'object' ? { text: said.text || '', chips: said.chips || null, point: said.point || null } : { text: said || '', chips: null, point: null });
