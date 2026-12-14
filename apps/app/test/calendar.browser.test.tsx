@@ -1156,6 +1156,10 @@ it("An offline household keeps private alarm times during startup and refreshes 
   const schedules: AlarmSchedule[] = [];
   const account = "offline-owner";
   const householdId = "offline-household";
+  const sharedVisit = {
+    id: "tea", kind: "FamilyVisit", title: "Tea with Susan", place: "The garden",
+    date: "2099-12-18", time: "15:00", author: "PrimaryCaregiver", graceTells: false, way: "NotChosen",
+  };
   const reply = (body: object, status = 200) => Promise.resolve({ status, body: JSON.stringify(body) });
   let healthChecks = 0;
   let refused = 0;
@@ -1168,6 +1172,9 @@ it("An offline household keeps private alarm times during startup and refreshes 
       enclaveRequest: (request) => {
         if (request.path.endsWith("/health")) return ++healthChecks === 1
           ? reply({}, 503) : reply({ householdId, status: "ok", zoneMode: "two-zone-hipaa", enclaveHostZone: "zone-1-aws-alb" });
+        if (request.path.endsWith("/companion/calendar")) return reply({
+          householdId, area: "calendar", revision, data: { events: revision === 2 ? [sharedVisit] : [] },
+        });
         if (request.path.endsWith("/reminders") && revision > 2) {
           refused += 1;
           return reply({}, 403);
@@ -1203,12 +1210,14 @@ it("An offline household keeps private alarm times during startup and refreshes 
   await act(() => runtime.runPromise(TestClock.adjust("16 seconds")));
   await expect.poll(latest).toEqual({ account, alarms: [visit] });
   expect((await read()).reminders).toEqual([]);
+  await expect.poll(async () => (await read()).companionEvents).toEqual([{ ...sharedVisit, householdId }]);
   revision = 3;
   await act(() => runtime.runPromise(TestClock.adjust("31 seconds")));
   await expect.poll(() => refused).toBe(1);
   await expect.poll(async () => (await read()).householdReach.status).toBe("HouseholdDenied");
+  expect((await read()).companionEvents).toEqual([]);
   expect(latest()).toEqual({ account, alarms: [visit] });
-  expect(JSON.stringify(schedules)).not.toMatch(/Garden club|Walk in the park/);
+  expect(JSON.stringify(schedules)).not.toMatch(/Garden club|Walk in the park|Tea with Susan/);
 }, journey);
 
 // spec/app/calendarView.md, "Reminder native bridge calls use only GraceReminders and admitted calendar steps"
