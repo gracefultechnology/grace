@@ -15,7 +15,7 @@ const SESSION_COOKIE = "uber_twin_session";
 export const SITE_ID = "uber";
 export const DISPLAY_NAME = "Uber";
 export const SUBTITLE = "Rides";
-export const CANONICAL_URL = "https://m.uber.com/go/home";
+export const CANONICAL_URL = "https://m.uber.com/";
 export const HOSTNAMES = Object.freeze([
   "m.uber.com",
   "www.uber.com",
