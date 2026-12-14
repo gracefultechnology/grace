@@ -439,13 +439,9 @@ it('Use Home and Settings above Grace (spec/app/shell.md, "Story: Reach everyday
   await expect.element(button("Passwords")).not.toBeInTheDocument();
   await tap("More apps");
   await expect.element(page.getByRole("button", { name: /^Photos\b/ })).toBeVisible();
-  await tap("More apps");
-  await tap("More apps");
+  for (let i = 0; i < 4; i += 1) await tap("More apps");
   await expect.element(button("Passwords")).toBeVisible();
-  await tap("Previous page");
-  await tap("Previous page");
-  await tap("Previous page");
-  await tap("Previous page");
+  for (let i = 0; i < 6; i += 1) await tap("Previous page");
   await tap("Close Grace");
   await tap("Ask Grace");
   await expect.element(button("Expand")).toBeVisible();
@@ -465,10 +461,7 @@ it('Use Home and Settings above Grace (spec/app/shell.md, "Story: Reach everyday
   await tap("Cancel");
 
   await tap("Home");
-  await tap("More apps");
-  await tap("More apps");
-  await tap("More apps");
-  await tap("More apps");
+  for (let i = 0; i < 6; i += 1) await tap("More apps");
   await tap("Expand");
   expect(await pressBack()).toBe(true);
   await expect.element(button("Expand")).toBeVisible();
@@ -610,7 +603,7 @@ it('Manage my saved passwords privately (spec/app/index.md, "Story: Manage my sa
   await act(() => userEvent.click(nextPage));
   const passwordsCard = page.getByRole("button", { name: /^Passwords\b/ });
   await expect.element(passwordsCard).not.toBeInTheDocument();
-  await act(() => userEvent.click(page.getByRole("button", { name: "Page 5", exact: true })));
+  await act(() => userEvent.click(page.getByRole("button", { name: "Page 7", exact: true })));
   await expect.element(passwordsCard).toBeVisible();
   await act(() => userEvent.click(page.getByRole("button", { name: "Previous page" })));
   await expect.element(passwordsCard).not.toBeInTheDocument();
@@ -628,7 +621,7 @@ it('Manage my saved passwords privately (spec/app/index.md, "Story: Manage my sa
 it('Use the current typed Passwords command when cloud speech is unavailable (spec/app/index.md, "Story: Manage my saved passwords privately")', async () => {
   const runtime = ManagedRuntime.make(application(undefined));
   await mount(runtime);
-  const card = page.getByRole("button", { name: "Page 5", exact: true });
+  const card = page.getByRole("button", { name: "Page 7", exact: true });
   await act(() => userEvent.click(card));
   await act(() => userEvent.click(page.getByRole("button", { name: "Ask Grace" })));
   const mic = page.getByRole("switch", { name: "Mic off" });
@@ -1595,7 +1588,7 @@ it('Return to owned Google mail and calendar (spec/app/setup.md, "Story: Read th
     await expect.element(page.getByRole("img", { name: "Piano.png" })).toHaveAttribute("src", "data:image/png;base64," + photos["Piano.png"]);
     await tap("Back to Photos");
     await tap("Close Photos");
-    await tap("Page 4");
+    await tap("Page 6");
     await tap(/^Documents/);
     await tap("Open " + pdf.name);
     await expect.poll(() => document.querySelector("object[type='application/pdf']")?.getAttribute("data"))
@@ -2472,7 +2465,7 @@ it('Follow one reviewed plan across apps (spec/app/workspace.md, "Story: Follow 
     await send("fill my password");
     await routeTo(page.getByText("Ask Grace to use a saved password.", { exact: true }));
     await tap(page.getByRole("button", { name: "Home", exact: true }));
-    await tap(page.getByRole("button", { name: "Page 5", exact: true }));
+    await tap(page.getByRole("button", { name: "Page 7", exact: true }));
     await tap(page.getByRole("button", { name: /^Passwords\b/ }));
     const privateRequests = (await modelRequests()).length;
     expect((await deliver("Unknown sender", "unknown@bank.test", "Unrecognized subject marker", "Regular fixture preview")).ok).toBe(true);
@@ -2977,7 +2970,7 @@ it("adds a site once across subdomains, edits and restores shortcuts, and opens 
     await expect.element(add).not.toBeInTheDocument();
     expect(button("On Home").query()).toBeNull();
     await press("Home");
-    await press("Page 4");
+    await press("Page 6");
     await expect.element(button(/^My news/)).toBeVisible();
     const leftTile = button(/^TaskRabbit/);
     await expect.element(leftTile).toHaveAttribute("data-story", openStory);
@@ -3014,7 +3007,7 @@ it("adds a site once across subdomains, edits and restores shortcuts, and opens 
   }
   const restart = fakePlugin(undefined, true);
   await mount(ManagedRuntime.make(application(restart.plugin)));
-  await press("Page 4");
+  await press("Page 6");
   await press(/^My newspaper/, "openShortcut", openStory);
   await expect.poll(() => restart.calls("createSurface").at(-1)?.url).toBe("https://example.org/");
 });

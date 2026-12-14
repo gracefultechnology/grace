@@ -44,7 +44,15 @@ it("Empty Home cards explain why, Rail stays clean, and offline Ask Grace opens 
   await expect.element(page.getByRole("status").getByText("Not connected to the internet")).toBeVisible();
   await act(() => userEvent.click(page.getByRole("status").getByRole("button", { name: "Close", exact: true })));
 
-  await act(() => userEvent.click(page.getByRole("button", { name: "Page 5", exact: true })));
+  await act(() => userEvent.click(page.getByRole("button", { name: "More apps", exact: true })));
+  await expect.element(page.getByRole("button", { name: "Page 2", exact: true })).toHaveAttribute("aria-current", "true");
+  await expect.element(page.getByRole("button", { name: "Email No email added yet" })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Video calling Last updated a few minutes ago" })).toBeVisible();
+  await act(() => userEvent.click(page.getByRole("button", { name: "Page 7", exact: true })));
+  await expect.element(page.getByRole("button", { name: /^Documents\b/ })).toBeVisible();
+  await act(() => userEvent.click(page.getByRole("button", { name: "More apps", exact: true })));
+  await expect.element(page.getByRole("button", { name: "Page 8", exact: true })).toHaveAttribute("aria-current", "true");
+  await expect.element(page.getByRole("button", { name: /^Passwords\b/ })).toBeVisible();
   await expect.element(page.getByRole("button", { name: "Delivery Needs the internet" })).toBeVisible();
   await expect.element(page.getByRole("button", { name: "Services Needs the internet" })).toBeVisible();
 

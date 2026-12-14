@@ -933,11 +933,11 @@ const SignInReport = Schema.Struct({
   google: Schema.Boolean,
 });
 const selectedHome = `[...document.querySelectorAll("button[aria-current=true]:enabled")].some((control) => control.textContent.trim() === "Home")`;
-type HomeControl = { label: string } | { text: string };
+type HomeControl = { label: string } | { homeCard: string };
 const HomePoint = Schema.NullOr(Schema.Struct({ x: Schema.Number, y: Schema.Number }));
 const homeControlPointFn = `function(controlName) {
   const control = [...document.querySelectorAll("button:enabled")].find((button) =>
-    "label" in controlName ? button.getAttribute("aria-label") === controlName.label : button.textContent.trim() === controlName.text);
+    "label" in controlName ? button.getAttribute("aria-label") === controlName.label : (button.dataset.quint === "openSurface" && button.closest("[data-home-card]")?.dataset.homeCard === controlName.homeCard));
   if (!control || control.closest("[inert]")) return null;
   const { left, top, width, height } = control.getBoundingClientRect();
   const x = left + width / 2, y = top + height / 2;
@@ -1816,19 +1816,23 @@ async function billworldPasswords(serial: typeof EmulatorSerial.Type, checkout: 
           await page.until(selectedHome, AbortSignal.any([signal, AbortSignal.timeout(420_000)]));
           await waitForNode((node) => node.packageName === identity.appId, "the foreground Grace app");
           process.stdout.write("The installed Grace Home is ready.\n");
-          step = "advance from the main cards to Files on Grace Home";
-          const nextToFiles = await page.waitForHomeControl({ label: "More apps" }, AbortSignal.timeout(120_000));
-          await page.tapAt(nextToFiles, AbortSignal.timeout(120_000));
-          step = "wait for Files on the second Grace Home page";
-          await page.waitForHomeControl({ label: "Previous page" }, AbortSignal.timeout(120_000));
-          await page.waitForHomeControl({ text: "Files" }, AbortSignal.timeout(120_000));
-          step = "advance from Files to Passwords on Grace Home";
-          const nextToPasswords = await page.waitForHomeControl({ label: "More apps" }, AbortSignal.timeout(120_000));
-          await page.tapAt(nextToPasswords, AbortSignal.timeout(120_000));
-          step = "wait for the Passwords card on Grace Home";
-          const passwords = await page.waitForHomeControl({ text: "Passwords" }, AbortSignal.timeout(120_000));
-          process.stdout.write("The Passwords card is ready on the third Grace Home page.\n");
-          step = "open Passwords from the third Grace Home page";
+          // spec/app/shell.md, "Story: Reach everyday tasks from Home"
+          step = "advance one column at a time to the last pair on Grace Home";
+          const paging = AbortSignal.any([signal, AbortSignal.timeout(120_000)]);
+          const stops = Schema.decodeUnknownSync(Schema.Number)(await page.value(`document.querySelectorAll('[data-home-pager] button[aria-label^="Page "]').length`, paging));
+          if (stops < 2) throw new Error("Grace Home needs more than one position");
+          for (let position = 2; position <= stops; position += 1) {
+            const next = await page.waitForHomeControl({ label: "More apps" }, paging);
+            await page.tapAt(next, paging);
+            await page.untilFn(`function(label) {
+              const active = document.querySelector('[data-home-pager] button[aria-current="true"]');
+              return active?.getAttribute("aria-label") === label && !document.querySelector("[data-turning]");
+            }`, [`Page ${position}`], paging);
+            await page.waitForHomeControl({ label: "Previous page" }, paging);
+          }
+          step = "open Passwords beside Documents on the last Grace Home page";
+          const passwords = await page.waitForHomeControl({ homeCard: "passwords" }, paging);
+          process.stdout.write("The Passwords card is ready on the last Grace Home page.\n");
           await page.tapAt(passwords, AbortSignal.timeout(120_000));
           step = "check that cloud recovery requires a device credential";
           await page.step({ call: "GraceAccount.showPasswordRecovery", refuses: "Password recovery is unavailable" });

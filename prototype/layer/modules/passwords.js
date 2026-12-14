@@ -72,10 +72,8 @@ moduleStyle.textContent = `
 .gx-pw-tap{display:inline-flex;align-items:center;gap:10px}
 #pg .sbtn2.gx-pw-fill-inline{display:flex;align-items:center;gap:8px;margin-top:12px;background:transparent;color:var(--gx-site-brand);box-shadow:inset 0 0 0 1px var(--gx-site-brand)}
 .gx-pw-faded{opacity:.45;display:block}
-.gx-pw-sites{display:flex;align-items:center;gap:14px;padding:10px 16px}
-.gx-pw-card-list{display:flex;flex-direction:column;gap:10px}
-.gx-pw-more{padding:2px 4px;font:600 20px/26px Figtree,Arial,sans-serif;color:var(--gx-muted-foreground)}
-.gx-pw-names{font:600 22px/28px Figtree,Arial,sans-serif;color:var(--gx-foreground);min-width:0;display:-webkit-box;-webkit-line-clamp:2;-webkit-box-orient:vertical;overflow:hidden}
+.gx-pw-home-lock{display:grid;place-items:center;flex:1;min-height:0}
+.gx-pw-home-lock svg{width:min(52%,200px);height:auto;max-height:100%}
 .gx-pw-msg{max-width:560px}
 `;
 document.head.append(moduleStyle);
@@ -84,12 +82,7 @@ function lockArt(size) {
   return `<svg width="${size}" height="${Math.round(size * 1.08)}" viewBox="0 0 230 250" role="img" aria-label="Lock"><path d="M60 112V78a55 55 0 0 1 110 0v34" fill="none" style="stroke:var(--gx-primary)" stroke-width="22" stroke-linecap="round"/><rect x="22" y="104" width="186" height="140" rx="34" style="fill:var(--gx-primary)"/><rect x="22" y="104" width="186" height="70" rx="34" style="fill:var(--gx-lavender);opacity:.35"/><circle cx="115" cy="162" r="17" style="fill:var(--gx-primary-foreground)"/><rect x="108" y="170" width="14" height="36" rx="7" style="fill:var(--gx-primary-foreground)"/></svg>`;
 }
 
-function sitesRow(compact) {
-  const named = vault.items.slice(0, compact ? 1 : 3);
-  const rest = vault.items.length - named.length;
-  const rows = named.map((item) => `<div class="lpanel gx-pw-sites">${siteAvatar(item, 40)}<span class="gx-pw-names">${esc(item.site)}</span></div>`).join('');
-  return `<div class="gx-pw-card-list">${rows}${rest > 0 && !compact ? `<div class="gx-pw-more">And ${rest} more</div>` : ''}</div>`;
-}
+const homeLock = () => `<span aria-hidden="true" class="gx-pw-home-lock">${lockArt(200)}</span>`;
 
 const PROBLEM_GLANCE = {
   vaultClosed: ['Saved by someone else', 'Susan can sort this out.'],
@@ -99,11 +92,11 @@ const PROBLEM_GLANCE = {
 const fadedLock = () => `<span class="gx-pw-faded">${lockArt(110)}</span>`;
 
 LAYER.card('passwords', {
-  glance: (context) => vault.problem && PROBLEM_GLANCE[vault.problem]
+  glance: () => vault.problem && PROBLEM_GLANCE[vault.problem]
     ? { status: PROBLEM_GLANCE[vault.problem][0], art: fadedLock(), body: LAYER.ui.ghost(false, 1) + LAYER.ui.quietLine(PROBLEM_GLANCE[vault.problem][1], 'lock') }
     : vault.items.length
-    ? { status: vault.backedUp ? `${vault.items.length} saved` : 'Not backed up', art: lockArt(110), body: sitesRow(context.compact) }
-    : { status: 'No passwords yet', art: fadedLock(), body: LAYER.ui.ghost(false, 1) + LAYER.ui.graceLine('Grace can save them when you sign in.') }
+    ? { status: 'Kept on this tablet', art: '', body: homeLock() }
+    : { status: 'None saved yet', art: '', body: homeLock() + LAYER.ui.graceLine('Grace can save them when you sign in.') }
 });
 
 function startOpening() {

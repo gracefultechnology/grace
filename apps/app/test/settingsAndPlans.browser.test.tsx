@@ -365,9 +365,14 @@ it('Use a standalone vault and private typed guidance (spec/app/index.md, "Story
   await expect.element(page.getByRole("button", { name: "Page 4", exact: true })).toHaveAttribute("aria-current", "true");
   await swipe("left");
   await expect.element(page.getByRole("button", { name: "Page 5", exact: true })).toHaveAttribute("aria-current", "true");
+  await swipe("left");
+  await expect.element(page.getByRole("button", { name: "Page 6", exact: true })).toHaveAttribute("aria-current", "true");
+  await expect.element(page.getByRole("button", { name: /^Passwords\b/ })).not.toBeInTheDocument();
+  await swipe("left");
+  await expect.element(page.getByRole("button", { name: "Page 7", exact: true })).toHaveAttribute("aria-current", "true");
   await expect.element(page.getByRole("button", { name: /^Passwords\b/ })).toBeVisible();
   await swipe("right");
-  await expect.element(page.getByRole("button", { name: "Page 4", exact: true })).toHaveAttribute("aria-current", "true");
+  await expect.element(page.getByRole("button", { name: "Page 6", exact: true })).toHaveAttribute("aria-current", "true");
   await act(() => userEvent.click(page.getByRole("button", { name: "More apps" })));
   await act(() => userEvent.click(page.getByRole("button", { name: /^Passwords\b/ })));
   await expect.element(page.getByRole("button", { name: "Add password" })).toBeEnabled();

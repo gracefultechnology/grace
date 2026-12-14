@@ -1090,7 +1090,7 @@ LAYER.states('Home shortcuts', () => [
     },
   },
   {
-    label: 'Keep 4 tiles (4 pages)',
+    label: 'Keep 4 tiles (one group)',
     run: () => {
       shortcuts.splice(0, shortcuts.length, ...DEFAULT_SHORTCUTS.slice(0, 4).map((entry) => ({ ...entry })));
       saveShortcuts();

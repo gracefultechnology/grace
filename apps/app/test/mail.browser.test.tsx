@@ -519,7 +519,7 @@ it("See all my email in one place", async () => {
   // spec/app/files.md, "Email it to someone else opens a draft without sending it"; spec/app/email.md, "Attachment actions preserve exact asset and message identity"; spec/app/email.md, "Back and Close keep a composer worth keeping and close an empty one"
   await expect.element(page.getByText("From Ruth · Lunch on Sunday?")).toBeVisible();
   await click(page.getByRole("button", { name: "Close Photos" }));
-  await click(page.getByRole("button", { name: "Page 4", exact: true }));
+  await click(page.getByRole("button", { name: "Page 6", exact: true }));
   await click(page.getByRole("button", { name: /^Documents/ }));
   await expect.element(page.getByText(/^From Main St Clinic · Saved /)).toBeVisible();
   await click(page.getByRole("button", { name: "Close Documents" }));

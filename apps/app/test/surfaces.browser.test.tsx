@@ -7,7 +7,7 @@ import { expect, it } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { application } from "../src/app.vibe";
 import { CarePlatform } from "../src/carePlatform.vibe";
-import { homePagesFor, type Shortcut } from "../src/shortcuts.vibe";
+import { homeTrack, type Shortcut } from "../src/shortcuts.vibe";
 import { seededCareBoundary, setTabletOnline } from "./careFixtures.ts";
 import { fakeEnclave } from "./fakeEnclave.ts";
 import { actOnScreen, mount, signInToGrace } from "./screen.tsx";
@@ -134,7 +134,7 @@ it("Music uses real audio element with StreamFailed retry and Videos uses real v
   const enclave = fakeEnclave();
   await mountOnline({ native: false, care: seededCareBoundary(enclave.client, { videoCallingEnabled: true }) });
 
-  await act(() => userEvent.click(page.getByRole("button", { name: "Page 3", exact: true })));
+  await act(() => userEvent.click(page.getByRole("button", { name: "Page 4", exact: true })));
   await act(() => userEvent.click(page.getByRole("button", { name: "Play", exact: true })));
   const audio = document.querySelector<HTMLAudioElement>('audio[aria-label="Radio audio"][data-station-id]');
   expect(audio).not.toBeNull();
@@ -154,7 +154,7 @@ it("Music uses real audio element with StreamFailed retry and Videos uses real v
   await expect.element(page.getByRole("button", { name: "Try again" })).toBeVisible();
   await act(() => userEvent.click(page.getByRole("button", { name: "Close Music" })));
 
-  await act(() => userEvent.click(page.getByRole("button", { name: "Page 3", exact: true })));
+  await act(() => userEvent.click(page.getByRole("button", { name: "Page 4", exact: true })));
   await act(() => userEvent.click(page.getByRole("button", { name: /^Videos\b/ })));
   await expect.element(page.getByRole("region", { name: "Videos", exact: true })).toBeVisible();
   await act(() => userEvent.click(page.getByRole("button", { name: "Watch" }).first()));
@@ -231,7 +231,7 @@ it("Photos slideshow/counter/share/delete-undo and Documents read-aloud/share/de
   await expect.element(page.getByRole("button", { name: "Recital.jpg" })).toBeVisible();
   await act(() => userEvent.click(page.getByRole("button", { name: "Close Photos" })));
 
-  await openHomeApp(4, /^Documents\b/, "Documents");
+  await openHomeApp(6, /^Documents\b/, "Documents");
   await act(() => userEvent.click(page.getByRole("button", { name: /Clinic Summary\.pdf/ })));
   await expect.element(page.getByRole("button", { name: "Read it to me" })).toHaveAttribute("aria-pressed", "false");
   await act(() => userEvent.click(page.getByRole("button", { name: "Read it to me" })));
@@ -254,7 +254,7 @@ it("Rides booking, Delivery item edit/checkout, Services visit-day, HazardSheet,
   const enclave = fakeEnclave();
   const runtime = await mountOnline({ native: false, care: seededCareBoundary(enclave.client) });
 
-  await openHomeApp(4, /^Rides\b/, "Rides");
+  await openHomeApp(6, /^Rides\b/, "Rides");
   await act(() => userEvent.click(page.getByRole("button", { name: "Check price" }).first()));
   await expect.element(page.getByRole("button", { name: "Book ride" })).toBeVisible();
   await act(() => userEvent.click(page.getByRole("button", { name: "Book ride" })));
@@ -262,14 +262,14 @@ it("Rides booking, Delivery item edit/checkout, Services visit-day, HazardSheet,
   expect(enclave.requests.some((r) => r.path === "/api/product/enclave/concierge/rides" && r.body.includes('"bookRide"'))).toBe(true);
   await act(() => userEvent.click(page.getByRole("button", { name: "Close Rides" })));
 
-  await openHomeApp(5, /^Delivery\b/, "Delivery");
+  await openHomeApp(7, /^Delivery\b/, "Delivery");
   await act(() => userEvent.click(page.getByRole("button", { name: "Add 2% Milk (half gallon)" })));
   await act(() => userEvent.click(page.getByRole("button", { name: "Check out" })));
   await expect.element(page.getByText("Your orders")).toBeVisible();
   expect(enclave.requests.some((r) => r.path === "/api/product/enclave/concierge/grocery" && r.body.includes('"submitGroceryCart"'))).toBe(true);
   await act(() => userEvent.click(page.getByRole("button", { name: "Close Delivery" })));
 
-  await openHomeApp(5, /^Services\b/, "Services");
+  await openHomeApp(7, /^Services\b/, "Services");
   await act(() => userEvent.click(page.getByRole("button", { name: "Check prices" })));
   await expect.element(page.getByRole("button", { name: "Hire" })).toBeVisible();
   await act(() => userEvent.click(page.getByRole("button", { name: "Hire" })));
@@ -323,10 +323,10 @@ it("Default-OFF videoCallingEnabled hides Video calling, Benefits, and screen co
   expect(page.getByRole("button", { name: /^Video calling\b/ }).query()).toBeNull();
 
   // spec/app/shortcuts.md, "Story: Open everyday web apps from quarter tiles on Home"
-  await act(() => userEvent.click(page.getByRole("button", { name: "Page 3", exact: true })));
+  await act(() => userEvent.click(page.getByRole("button", { name: "Page 4", exact: true })));
   for (const name of ["YouTube Videos", "Spotify Music", "Instacart Delivery", "Uber Rides"]) await expectShortcut(name);
 
-  await act(() => userEvent.click(page.getByRole("button", { name: "Page 4", exact: true })));
+  await act(() => userEvent.click(page.getByRole("button", { name: "Page 6", exact: true })));
   for (const name of ["TaskRabbit Home Services", "Facebook Social", "Instagram Social", "Wikipedia Encyclopedia"]) await expectShortcut(name);
   await expect.element(page.getByRole("button", { name: /^Documents\b/ })).toBeVisible();
   await expect.element(page.getByRole("button", { name: /^Rides\b/ })).toBeVisible();
@@ -349,7 +349,7 @@ it("Default-OFF videoCallingEnabled hides Video calling, Benefits, and screen co
 });
 
 // spec/app/shortcuts.md, "Story: Add, edit, remove and reflow Home shortcuts without blank gaps"
-it("HomeScreen without Passwords reflows cleanly across N=0, 7, and 16 shortcuts (3, 4, and 5 pages)", async () => {
+it("HomeScreen without Passwords reflows cleanly across N=0, 7, and 16 shortcuts with and without video calling", async () => {
   const host = document.createElement("div");
   host.style.width = "1280px";
   host.style.height = "800px";
@@ -366,7 +366,7 @@ it("HomeScreen without Passwords reflows cleanly across N=0, 7, and 16 shortcuts
       faviconDataUrl: "",
       url: `https://app-${idx + 1}.example/`,
     }));
-  const renderCount = async (count: number) => {
+  const renderCount = async (count: number, videoCallingEnabled: boolean) => {
     await act(async () => {
       root.render(
         <HomeScreen
@@ -374,10 +374,10 @@ it("HomeScreen without Passwords reflows cleanly across N=0, 7, and 16 shortcuts
           calendar={{ weekday: "FRI", day: 11, events: [] }}
           email={{ messages: [] }}
           internet={{}}
-          videoCalling={{ title: "Video calling" }}
+          videoCalling={videoCallingEnabled ? { title: "Video calling" } : undefined}
           reminders={{ title: "Reminders" }}
           photos={{ title: "Photos", photos: [] }}
-          reflowPages={homePagesFor(makeShortcuts(count), false)}
+          panels={homeTrack(makeShortcuts(count), false, videoCallingEnabled)}
           music={{ status: "Paused" }}
           videos={{ title: "Videos" }}
           delivery={{ title: "Delivery" }}
@@ -388,12 +388,16 @@ it("HomeScreen without Passwords reflows cleanly across N=0, 7, and 16 shortcuts
       );
       await Promise.resolve();
     });
+    expect(host.querySelector('[data-home-card="passwords"]')).toBeNull();
+    expect(host.querySelector('[data-home-card="videoCalling"]') !== null).toBe(videoCallingEnabled);
     return host.querySelectorAll('[data-home-pager] button[aria-label^="Page "]').length;
   };
   try {
-    expect(await renderCount(0)).toBe(3);
-    expect(await renderCount(7)).toBe(4);
-    expect(await renderCount(16)).toBe(5);
+    for (let count = 0; count <= 16; count += 1) {
+      const groups = Math.ceil(count / 4);
+      expect(await renderCount(count, false)).toBe(4 + groups);
+      expect(await renderCount(count, true)).toBe(5 + groups);
+    }
   } finally {
     await act(async () => {
       root.unmount();

@@ -25,12 +25,14 @@ const homePagerInBounds = extract(({ document }) => {
   const pager = document.querySelector<HTMLElement>("[data-home-pager]");
   if (!pager || !isShown(pager)) return true;
   const pageButtons = Array.from(pager.querySelectorAll<HTMLButtonElement>("button[aria-label^='Page ']")).filter(isShown);
-  if (pageButtons.length >= 3 && pageButtons.length <= 6) {
+  if (pageButtons.length >= 4 && pageButtons.length <= 10) {
     const stage = pager.parentElement;
     if (!stage?.querySelector('[data-home-card="photos"]')) return true;
     const groups = stage.querySelectorAll('[data-home-card^="shortcuts-"]').length;
     const passwords = stage.querySelector('[data-home-card="passwords"]') ? 1 : 0;
-    return pageButtons.length === 3 + Math.ceil((groups + passwords) / 2);
+    const video = stage.querySelector('[data-home-card="videoCalling"]') ? 1 : 0;
+    return pageButtons.length === 4 + groups + passwords + video &&
+      pageButtons.filter((button) => button.getAttribute("aria-current") === "true").length === 1;
   }
   if (pageButtons.length > 0) return false;
   const graceOpen = document.querySelector('section[aria-label="Grace"]');
