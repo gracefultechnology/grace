@@ -65,13 +65,19 @@ export async function dispatchPushNotification(input: {
   if (deviceToken.length === 0) {
     return { ok: false, configured: false, platform: input.platform, target: null, status: null, detail: "empty_push_token" }
   }
+  // spec/companion/notifications.md, "Story: Get a push only when something needs me, and never her private details"
+  const reminderAlert = input.category === "missed_reminder"
+    ? { title: "Grace", body: "A reminder needs your attention." }
+    : input.category === "tablet_unreachable"
+      ? { title: "Grace", body: "We can’t reach the tablet." }
+      : undefined
   if (input.platform === "apns" || input.platform === "apns_voip") {
     const apnsOrigin = parseAllowedEgressOrigin(input.env.APNS_ORIGIN)
     if (apnsOrigin === undefined) {
       return { ok: false, configured: false, platform: input.platform, target: null, status: null, detail: "apns_origin_unconfigured" }
     }
     const targetUrl = new URL(`/3/device/${encodeURIComponent(deviceToken)}`, apnsOrigin)
-    const bundleId = input.env.APNS_BUNDLE_ID?.trim() || "com.graceforseniors.companion"
+    const bundleId = input.env.APNS_BUNDLE_ID?.trim() || "technology.graceful.companion"
     const authToken = parsePushAuthToken(input.env.APNS_AUTH_TOKEN)
     const headers: Record<string, string> = {
       "content-type": "application/json",
@@ -81,7 +87,7 @@ export async function dispatchPushNotification(input: {
     }
     const payload = {
       aps: {
-        alert: { title: "Grace", body: input.category },
+        alert: reminderAlert ?? { title: "Grace", body: input.category },
         category: input.category,
         "content-available": 1,
       },
@@ -123,6 +129,7 @@ export async function dispatchPushNotification(input: {
   const payload = {
     message: {
       token: deviceToken,
+      ...(reminderAlert === undefined ? {} : { notification: reminderAlert }),
       data: {
         eventId: input.eventId,
         category: input.category,

@@ -422,7 +422,7 @@ export async function startAllGraceEmulators(
   const stopServices = async () => {
     await Promise.all([base.stopAll(), ...phase2.map((item) => item.stop())]);
   };
-  const websites = await startWebsiteEmulators().catch(async (error: unknown) => {
+  const websites = await startWebsiteEmulators(grocery).catch(async (error: unknown) => {
     await stopServices();
     throw error;
   });

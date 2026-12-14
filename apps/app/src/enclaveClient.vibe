@@ -280,7 +280,10 @@ export function createEnclaveClient(
       const http = try HttpClient.HttpClient
       const token = binding !== undefined ? undefined : currentSessionToken()
       const withAccept = HttpClientRequest.setHeader(HttpClientRequest.make(method)(origin + path), "Accept", "application/json")
-      const withAuth = token !== undefined ? withEnclaveSessionBearer(withAccept, token) : withAccept
+      const scoped = path === APP_ENCLAVE_PATHS.reminders
+        ? HttpClientRequest.setHeader(withAccept, "X-Grace-Tablet-Zone", Intl.DateTimeFormat().resolvedOptions().timeZone)
+        : withAccept
+      const withAuth = token !== undefined ? withEnclaveSessionBearer(scoped, token) : scoped
       const request = body === undefined ? withAuth : HttpClientRequest.bodyJsonUnsafe(withAuth, body)
       const response = try timeout(http.execute(request), "10 seconds")
       try verifyStillCurrent(path, issuedFor, issuedEpoch)

@@ -1,5 +1,6 @@
 // spec/platform/phiEnclave.md, "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation"
 import { Store, parseStoreLocation, storeLayer } from "@elizaos/cloud-worker"
+import { reminderClock } from "./reminderClock.vibe"
 import { createHttpCryptoShredPort } from "./enclave/cryptoShred.egress.vibe"
 import type { EnclaveDependencies } from "./enclaveRoutes.vibe"
 import type { CryptoShredPort } from "./enclaveRoutesShared.vibe"
@@ -399,8 +400,10 @@ async function runZoneOneEnclaveServer(): Promise<void> {
   const runtime = ManagedRuntime.make(Layer.merge(storeLayer(location), enclaveHttpLayer))
   const stop = onError(bootZoneOneEnclaveServer(env), () => runtime.disposeEffect)
   const server = await runtime.runPromise(stop)
+  const watcher = runtime.runFork(reminderClock(createStoreEnclaveDbClient(await runtime.runPromise(Store)), env))
   installShutdownSignals(async () => {
     Effect.runSync(Effect.logInfo(JSON.stringify({ event: "enclave_server_stopping" })))
+    await runtime.runPromise(Fiber.interrupt(watcher))
     await server.close()
     await runtime.dispose()
   })

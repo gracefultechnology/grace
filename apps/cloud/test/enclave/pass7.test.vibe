@@ -1,5 +1,7 @@
 // spec/cloud/enclave.md, "Story: Route Zone-1 HIPAA enclave endpoints with BAA and sender admission"; spec/platform/phiEnclave.md, "Story: Cryptographically shred a household's H-DEK on deletion while keeping 6-year WORM audits"; spec/platform/zoneTwoBoundary.md, "Story: Scrub all outbound Zone-2 requests with a fail-closed per-vendor allowlist"; spec/shared/calling.md, "Story: Call someone from the tablet"; spec/platform/wellnessAndEnrichment.md, "Story: Offer senior-paced proactive daily check-ins respecting quiet hours, snooze and opt-out"; spec/platform/deviceHardening.md, "Story: Verify platform attestation before issuing mTLS leases and block cleartext traffic"; spec/platform/nonSamdGuardrails.md, "Story: Export B2B clinician questionnaires strictly unscored and raw-capture-only"
 import { afterAll, assert, beforeAll, describe, it } from "@effect/vitest"
+import { TestClock } from "effect/testing"
+import { checkDueReminder } from "../../src/reminderClock.vibe"
 import { NodeFileSystem } from "@effect/platform-node"
 import { Store, storeLayer } from "@elizaos/cloud-worker"
 import { OutboundVoiceProvider } from "@repo/concierge"
@@ -27,7 +29,7 @@ module node {
   }
 
   /** @throws {never} */
-  export function startLoopbackProviderServer(onRequest: () => void): Promise<LoopbackProviderServer> {
+  export function startLoopbackProviderServer(onRequest: () => void, failFirstPush = false): Promise<LoopbackProviderServer> {
     return new Promise((resolve, reject) => {
       const requests: LoopbackRequestRecord[] = []
       const server = createServer((req, res) => {
@@ -56,6 +58,11 @@ module node {
           }
           if (url.includes("/twirp/livekit.RoomService/CreateRoom")) {
             reply({ sid: "RM_p7", name: "grace-call-hh_pass7" })
+            return
+          }
+          if (failFirstPush && (url.startsWith("/3/device/") || url.endsWith("/messages:send")) &&
+              requests.filter((request) => request.url === url).length === 1) {
+            reply({ error: "temporarily_unavailable" }, 503)
             return
           }
           if (url.includes("/3/device/")) {
@@ -306,6 +313,7 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
         try expectDeep(preflight.status, 204)
         try expectDeep(preflight.headers.get("access-control-allow-origin"), origin)
         try expectDeep(preflight.headers.get("access-control-allow-credentials"), "true")
+        try expectDeep(preflight.headers.get("access-control-allow-headers"), "Authorization, Content-Type, Idempotency-Key, X-Request-Id, X-Grace-Tablet-Zone")
       }
       const foreign = try invokeRoute({ method: "GET", path: "/api/product/enclave/health", origin: "https://evil.attacker.example" })
       try expectDeep(foreign.status, 403)
@@ -570,6 +578,143 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
       try expectDeep(zone2Fail.body.error, "zone2_upstream_failed")
       try expectDeep(zone2Fail.body.status, 500)
       }).pipe(Effect.ensuring(Effect.promise(() => egressServer.close())))
+    }
+  })
+
+  // spec/companion/notifications.md, "Story: Tell Susan when a reminder isn't answered"
+  it.effect("The enclave wakes for a tablet-zone reminder with Companion closed, rechecks answers and sends only an opaque alert", () => effect {
+    provide Layer.mergeAll(storeLayer({ kind: "pglite", file: undefined }), NodeFileSystem.layer) {
+      const { trackedDb, observedDepths, recordDepth } = try setupTrackedPass7()
+      const relay = try Effect.promise(() => startLoopbackProviderServer(recordDepth, true))
+      try (effect {
+      const env = baseEnv({
+        FCM_ORIGIN: relay.origin, FCM_PROJECT_ID: "grace-companion", FCM_AUTH_TOKEN: "test-fcm",
+        APNS_ORIGIN: relay.origin, APNS_AUTH_TOKEN: "test-apns",
+      })
+      const messages = () => relay.requests.filter((r) => r.url === "/v1/projects/grace-companion/messages:send").map((r) => r.body)
+      const apple = () => relay.requests.filter((r) => r.url.startsWith("/3/device/")).map(({ url, headers, body }) => ({
+        url, topic: headers["apns-topic"], type: headers["apns-push-type"], body,
+      }))
+      // spec/companion/notifications.md, "Story: Get a push only when something needs me, and never her private details"
+      effect function expectAlert(index: number, category: string, body: string) {
+        const delivery = apple()[index]
+        const payload = parseJsonObject(delivery?.body ?? "")
+        const eventId = payload.eventId
+        try expectDeep(typeof eventId === "string" && /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/i.test(eventId), true)
+        try expectDeep([delivery?.url, delivery?.topic, delivery?.type], [
+          "/3/device/primary-iphone", "technology.graceful.companion", "alert",
+        ])
+        const alert = { title: "Grace", body }
+        try expectDeep(payload, { aps: { alert, category, "content-available": 1 }, eventId, category })
+        try expectDeep(parseJsonObject(messages()[index] ?? ""), {
+          message: { token: "primary-phone", notification: alert, data: { eventId, category } },
+        })
+      }
+      const check = () => checkDueReminder(trackedDb, env)
+      const path = "/api/product/enclave/reminders"
+      const primary = "acc_p7_primary"
+      const senior = "acc_p7_senior"
+      const owner = (zone: string) => invokeRoute({ method: "GET", path, account: senior, headers: { "x-grace-tablet-zone": zone } })
+      const prefs = (quiet: boolean, missedRemindersOn = true) => invokeRoute({
+        method: "POST", path: "/api/product/enclave/companion/notifications",
+        body: { action: "save", data: { quiet, missedRemindersOn } }, account: primary,
+      })
+      const register = (account: string, token: string, platform = "fcm") => invokeRoute({
+        method: "POST", path: "/api/product/enclave/companion/push-token",
+        body: { deviceId: platform === "apns" ? "iphone" : "phone", platform, token }, account,
+      })
+      try expectDeep((try register(primary, "primary-phone")).status, 200)
+      try expectDeep((try register(primary, "primary-iphone", "apns")).status, 200)
+      try expectDeep((try register("acc_p7_editor", "other-phone")).status, 200)
+      try TestClock.setTime(Date.parse("2024-12-09T12:59:00Z"))
+      const startDate = "2024-12-09"
+      const plan = { title: "Private walk", notes: "Private notes", timeIso: "8:00 am", startDate, tellFamily: true, recurrence: "Once" }
+      const saved = try invokeRoute({
+        method: "POST", path, account: primary, headers: { "x-grace-tablet-zone": "Asia/Tokyo" },
+        body: { action: "replaceAll", reminders: [
+          { ...plan, id: "no-share", tellFamily: false },
+          { ...plan, id: "answered" }, { ...plan, id: "walking", recurrence: "Daily" },
+          { ...plan, id: "evening", recurrence: "OnDays", days: ["2"], timeIso: "19:00" },
+        ] },
+      })
+      try expectDeep(saved.status, 200)
+      const caregiver = () => invokeRoute({ method: "GET", path, account: primary })
+      try owner("bad/zone")
+      try expectDeep((try caregiver()).body.tabletWatches, undefined)
+      const linked = try owner("America/New_York")
+      try expectDeep(linked.body.serverNowMs, try Clock.currentTimeMillis, "The server reports the test clock")
+      try expectDeep([linked.body.tabletWatches, linked.body.revision], [undefined, saved.body.revision])
+      const dueMin = Date.parse("2024-12-09T13:00:00Z") / 60_000
+      try expectDeep((try caregiver()).body.tabletWatches, ["answered", "walking"].map((plan) =>
+        ({ plan, dueMin, ready: (dueMin + 62) * 60_000, lastContactMin: dueMin - 1 })))
+      try expectDeep(try check(), true, "Enroll the tablet clock")
+      try TestClock.adjust("60 minutes")
+      try expectDeep(try check(), false, "Keep listening before the deadline")
+      try expectDeep((try owner("America/New_York")).body.revision, saved.body.revision)
+      try expectDeep((try prefs(true)).status, 200)
+      try TestClock.adjust("2 minutes")
+      try expectDeep(try check(), false, "No alert after 61 minutes")
+      try TestClock.adjust("1 minute")
+      try expectDeep(try check(), true, "Hold in quiet hours")
+      try expectDeep(messages(), [])
+      try expectDeep(apple(), [])
+      const reply = try invokeRoute({
+        method: "POST", path, account: senior, body: { action: "complete", id: "answered", outcomeDate: startDate, expectedRevision: saved.body.revision },
+      })
+      try expectDeep(reply.status, 200)
+      try expectDeep((try prefs(false)).status, 200)
+      try expectDeep(try check(), true, "Release only the unanswered occurrence")
+      try expectDeep(try check(), false, "Do not double-send while retrying")
+      try expectDeep(messages().length, 1)
+      try expectDeep(messages()[0]?.includes("missed_reminder"), true)
+      try expectAlert(0, "missed_reminder", "A reminder needs your attention.")
+      try TestClock.adjust("2 minutes")
+      try expectDeep(try check(), true, "Retry after a relay failure")
+      try expectDeep(messages()[0], messages()[1])
+      try expectDeep(apple()[0], apple()[1])
+      try TestClock.adjust("2 minutes")
+      try check()
+      try expectDeep(messages().length, 2)
+      try expectDeep(apple().length, 2)
+      try TestClock.adjust("1 day")
+      try expectDeep(try check(), true, "Use last contact on the following day")
+      try expectDeep(messages()[2]?.includes("tablet_unreachable"), true)
+      try expectAlert(2, "tablet_unreachable", "We can’t reach the tablet.")
+      try expectDeep((try prefs(false, false)).status, 200)
+      try TestClock.adjust("11 hours")
+      try expectDeep(try check(), true, "Respect the notification setting")
+      try expectDeep(messages().length, 3)
+      try expectDeep(apple().length, 3)
+      try expectDeep(messages().every((body) => body.includes("primary-phone") && !/Private|walking|hh_pass7|other-phone|2024-12-09/.test(body)), true)
+      try expectDeep(observedDepths, [0, 0, 0, 0, 0, 0])
+      try expectDeep((try invokeRoute({ method: "POST", path, body: { action: "replaceAll", reminders: [] } })).status, 200)
+      try TestClock.adjust("1 day")
+      try expectDeep(try check(), false, "Cancel when the plan is removed")
+
+      // spec/companion/index.md, "Remove this phone forgets the circle, and the household can end the session"
+      const store = try Store
+      const devices = () => store.transaction(effect (tx) => try tx.query(
+        "SELECT member_id, device_id, platform FROM grace_push_tokens WHERE household_id = 'hh_pass7' ORDER BY member_id, device_id, platform",
+      ))
+      const remove = (account: string, memberId: string, expectedRevision?: number) => invokeRoute({
+        method: "POST", path: "/api/product/enclave/companion/pairing", account,
+        body: { action: "removeThisPhone", expectedRevision, data: { householdId: "hh_pass7", memberId, deviceId: "phone" } },
+      })
+      try expectDeep((try register(primary, "voip-phone", "apns_voip")).status, 200)
+      const initialDevices = try devices()
+      try expectDeep(initialDevices.length, 4)
+      try expectDeep((try remove(primary, "editor")).status, 409)
+      try expectDeep((try remove(primary, "primary", 12)).status, 409)
+      try expectDeep(try devices(), initialDevices)
+      const removed = try remove(primary, "primary")
+      try expectDeep([removed.status, removed.body.memberId, removed.body.removedDeviceId, removed.body.data], [
+        200, "primary", "phone", { action: "removeThisPhone" },
+      ])
+      const remaining = { member_id: "primary", device_id: "iphone", platform: "apns" }
+      try expectDeep(try devices(), [{ member_id: "editor", device_id: "phone", platform: "fcm" }, remaining])
+      try expectDeep((try remove("acc_p7_editor", "editor")).status, 200)
+      try expectDeep(try devices(), [remaining])
+      }).pipe(Effect.ensuring(Effect.promise(() => relay.close())))
     }
   })
 

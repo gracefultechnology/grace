@@ -227,8 +227,8 @@ export function makeCircleActions(
     },
     effect markReminderDone(seq: number) {
       try actorFor(sessionSvc, "today", REMINDER_ROLES)
-      const ack = try enclave.syncCalendar({ action: "markReminderDone", data: { seq, caregiverMarked: true } })
-      const host = tabletHostAckSender(ack)
+      const saved = try enclave.syncCalendar({ action: "markReminderDone", data: { seq, caregiverMarked: true } })
+      const host = tabletHostAckSender("enclaveAck" in saved ? saved.enclaveAck : saved)
       try ensureAllowed(
         host !== undefined && canRecordOutcome(try today.get(), seq, "Done", true, host),
         "That reminder can't be marked done right now.",

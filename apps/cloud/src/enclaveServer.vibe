@@ -117,7 +117,7 @@ function corsHeadersFor(
   }
   if (request.method === "OPTIONS") {
     headers["access-control-allow-methods"] = "GET, POST, DELETE, OPTIONS"
-    headers["access-control-allow-headers"] = "Authorization, Content-Type, Idempotency-Key, X-Request-Id"
+    headers["access-control-allow-headers"] = "Authorization, Content-Type, Idempotency-Key, X-Request-Id, X-Grace-Tablet-Zone"
   }
   return { foreign, headers }
 }
@@ -270,7 +270,7 @@ effect function respond(request: Request, options: EnclaveFetchOptions, allowedO
   if (token === undefined) return responseJson(401, { error: "authentication_required" }, requestId, cors)
   const admitted = effect {
     const session = try enclaveSession(env.PUBLIC_API_ORIGIN, token, try asksForHelp(request, url))
-    return attachHeaders(try promise(() => handleEnclaveRequest(request, url, env, db, session, deps)), requestId, cors)
+    return attachHeaders(try handleEnclaveRequest(request, url, env, db, session, deps), requestId, cors)
   }
   return admitted catch effect (refused) => match (refused) {
     when SessionRefused: responseJson(401, { error: "authentication_required" }, requestId, cors);

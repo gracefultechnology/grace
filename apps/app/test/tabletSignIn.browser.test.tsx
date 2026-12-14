@@ -1,5 +1,6 @@
 // spec/app/mailboxes.md, "A signed-in tablet’s Home Email card says No email added yet until Google mail may be read, then how many are new"; spec/app/calendars.md, "A signed-in tablet’s Home calendar card says what is planned from its Google calendar"; spec/app/notices.md, "One waiting notice shows, for the first cause in Camilla's order, then what waits on her answer"; spec/app/setup.md, "Story: Back up and recover my saved passwords"; spec/app/setup.md, "Story: Keep my passwords private when the tablet account changes"; spec/app/setup.md, "Story: Reach my household through my own account"; spec/app/handoffs.md, "Story: Open an event from Home"; spec/app/handoffs.md, "Story: Close an app without losing what I was doing"
-import { Effect, Latch, ManagedRuntime, Schema } from "effect";
+import { Effect, Latch, Layer, ManagedRuntime, Schema } from "effect";
+import { TestClock } from "effect/testing";
 import { act } from "react";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { cdp, page, userEvent } from "vitest/browser";
@@ -843,6 +844,57 @@ async function renderConnectedTablet(options: Parameters<typeof application>[2])
   }).toEqual({ status: "HouseholdConnected", hasSusan: true });
   return runtime;
 }
+
+// spec/app/calendar.md, "An occurrence not answered within the hour is missed, and the family hears only of one they asked to"
+it("Household reminder outcomes retry after a failed write and never replace a caregiver answer", async () => {
+  const householdId = "household-retry";
+  const date = "2026-12-07";
+  const now = new Date(date + "T09:30:00").getTime();
+  const appointment = { startDate: date, timeIso: "08:00", recurrence: "Once", tellFamily: true };
+  const walk = { ...appointment, id: "walk", title: "Walk to the park" };
+  const book = { ...appointment, id: "book", title: "Read a book" };
+  const writes: TabletEnclaveRequest[] = [];
+  const reply = (body: object, status = 200) => Promise.resolve({ status, body: JSON.stringify(body) });
+  let revision = 1;
+  const runtime = ManagedRuntime.make(application(undefined, undefined, {
+    native: true,
+    enclaveOrigin: "https://enclave.grace.test",
+    account: {
+      ...signedInTablet("retry-owner", "lease"),
+      enclaveRequest: (req) => {
+        if (req.path.endsWith("/health")) return reply({ householdId, status: "ok", zoneMode: "two-zone-hipaa", enclaveHostZone: "zone-1-aws-alb" });
+        if (!req.path.endsWith("/reminders")) return reply({ householdId });
+        if (req.method === "POST") {
+          writes.push(req);
+          if (writes.length !== 2) return reply({}, 503);
+          revision = 2;
+          return reply({ householdId, revision });
+        }
+        return reply({ householdId, revision, reminders: [
+          revision < 2 ? walk : { ...walk, outcomeDate: date, outcome: "Missed" },
+          revision < 3 ? book : { ...book, outcomeDate: date, outcome: "Done", markedByCaregiver: true },
+        ] });
+      },
+    },
+  }).pipe(Layer.provideMerge(Layer.effectDiscard(TestClock.setTime(now)).pipe(Layer.provideMerge(TestClock.layer())))));
+  const view = tabletView(runtime);
+  onTestFinished(() => view.dispose());
+  await view.render();
+  const care = await runtime.runPromise(Effect.service(CarePlatform));
+  await expect.poll(() => writes.length).toBe(1);
+  await act(() => runtime.runPromise(TestClock.adjust("16 seconds")));
+  await expect.poll(() => writes.length).toBe(3);
+  const first = { action: "upsert", expectedRevision: 1, reminder: { id: "walk", outcome: "Missed", outcomeDate: date } };
+  expect(writes.map((req) => req.body)).toMatchObject([first, first, {
+    action: "upsert", expectedRevision: 2, reminder: { id: "book", outcome: "Missed", outcomeDate: date },
+  }]);
+  revision = 3;
+  await act(() => runtime.runPromise(TestClock.adjust("31 seconds")));
+  await expect.poll(async () => (await runtime.runPromise(care.snapshot())).reminders[1]).toMatchObject({
+    id: "book", outcome: "Done", markedByCaregiver: true,
+  });
+  expect(writes).toHaveLength(3);
+});
 
 // spec/companion/sharedCalendar.md, "Story: Add an appointment or a reminder Margaret sees on her tablet"; spec/companion/sharedCalendar.md, "Story: Sync my calendars while keeping my personal events private"
 it("Signed-in tablet hydrates household through native custodian and denies an unrelated account on switch", async () => {

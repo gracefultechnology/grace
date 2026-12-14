@@ -47,6 +47,8 @@ final class GraceEnclaveRequest {
      connection.setReadTimeout(10000);
      connection.setRequestMethod(method);
      connection.setRequestProperty("Accept", "application/json");
+     if (path.equals("/api/product/enclave/reminders"))
+      connection.setRequestProperty("X-Grace-Tablet-Zone", java.util.TimeZone.getDefault().getID());
      connection.setRequestProperty("Authorization", "Bearer " + owner.token());
      if (body != null) {
       connection.setRequestProperty("Content-Type", "application/json");

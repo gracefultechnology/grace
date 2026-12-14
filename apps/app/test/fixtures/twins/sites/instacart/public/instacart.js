@@ -30,7 +30,6 @@ const ui = {
   authMode: "login",
   authError: "",
   checkoutError: "",
-  lastOrder: null,
 };
 
 function esc(value) {
@@ -88,7 +87,7 @@ async function apiPost(url, payload = {}) {
     body: JSON.stringify(payload),
   });
   const data = await res.json().catch(() => ({}));
-  if (!res.ok) throw new Error(data.error || `Request failed (${res.status})`);
+  if (!res.ok) throw Object.assign(new Error(data.error || `Request failed (${res.status})`), { status: res.status });
   return data;
 }
 
@@ -344,7 +343,7 @@ function renderStorefront(slug) {
         <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:18px;gap:12px;">
           <div>
             <h1 style="margin:0;font-size:24px;font-weight:800;">${esc(store.name)} — <span id="ic-aisle-name"></span></h1>
-            <p style="margin:4px 0 0;font-size:13px;color:#108910;font-weight:700;">⚡ ${esc(store.eta)} · ${esc(ui.state.serviceType === "pickup" ? "Pickup" : `Deliver to ${ui.state.address.zip}`)}</p>
+            <p style="margin:4px 0 0;font-size:13px;color:#108910;font-weight:700;">⚡ ${esc(ui.state.serviceType === "pickup" ? store.pickupEta || "Pickup" : `${store.eta} · Deliver to ${ui.state.address.zip}`)}</p>
           </div>
           <a class="ic-btn-secondary" href="/" data-nav="/">All stores</a>
         </div>
@@ -404,6 +403,9 @@ function renderSearch(query) {
 
 function renderCheckout() {
   const st = ui.state;
+  const pickup = st.serviceType === "pickup";
+  const service = pickup ? "Pickup" : "Delivery";
+  const store = ui.stores.find((s) => s.slug === st.cart[0]?.storeSlug);
   const tips = [
     { label: "$2", cents: 200 },
     { label: "$4", cents: 400 },
@@ -438,7 +440,10 @@ function renderCheckout() {
       }
       <div class="ic-checkout-grid">
         <div>
-          <section class="ic-card" aria-label="Delivery address">
+          ${pickup ? `<section class="ic-card" aria-label="Pickup location">
+            <h3>1. Pickup location</h3>
+            <p>Pickup at ${esc(store.name)}</p>
+          </section>` : `<section class="ic-card" aria-label="Delivery address">
             <h3>1. Delivery address</h3>
             <p style="margin:0 0 8px;font-weight:700;">${esc(st.address.street)}</p>
             <p style="margin:0 0 12px;color:#56595E;">${esc(st.address.cityStateZip)}</p>
@@ -446,11 +451,11 @@ function renderCheckout() {
               <label for="ic-delivery-instructions">Delivery instructions</label>
               <input id="ic-delivery-instructions" class="ic-input" aria-label="Delivery Instructions" value="${esc(st.address.instructions)}">
             </div>
-          </section>
+          </section>`}
 
-          <section class="ic-card" aria-label="Delivery time">
-            <h3>2. Delivery time</h3>
-            <div class="ic-radio-list" role="radiogroup" aria-label="Delivery window">
+          <section class="ic-card" aria-label="${service} time">
+            <h3>2. ${service} time</h3>
+            <div class="ic-radio-list" role="radiogroup" aria-label="${service} window">
               ${ui.deliveryWindows
                 .map(
                   (w) => `<label class="ic-radio-option ${st.deliveryWindow === w.id ? "selected" : ""}">
@@ -458,7 +463,7 @@ function renderCheckout() {
                       <input type="radio" name="deliveryWindow" value="${esc(w.id)}" ${st.deliveryWindow === w.id ? "checked" : ""}>
                       <strong>${esc(w.label)}</strong> · ${esc(w.subtitle)}
                     </span>
-                    <strong>${w.feeCents === 0 ? "Free" : money(w.feeCents)}</strong>
+                    <strong>${pickup || w.feeCents === 0 ? "Free" : money(w.feeCents)}</strong>
                   </label>`,
                 )
                 .join("")}
@@ -469,7 +474,7 @@ function renderCheckout() {
             <h3>3. Payment method</h3>
             <p style="margin:0;font-weight:700;">${esc(st.paymentMethod)}</p>
             <button type="button" id="ic-change-card" class="ic-tip-pill">Use Visa ending in ${st.paymentMethod.endsWith("4242") ? "0002" : "4242"}</button>
-            <p style="margin:4px 0 0;font-size:13px;color:#56595E;">Delivery fees, service fees, and any extra charges will be covered by your selected payment method.</p>
+            <p style="margin:4px 0 0;font-size:13px;color:#56595E;">Your selected payment method covers the order total, including fees.</p>
           </section>
 
           <section class="ic-card" aria-label="Shopper tip">
@@ -495,7 +500,7 @@ function renderCheckout() {
               .join("")}
           </div>
           <div class="ic-summary-row"><span>Subtotal</span><span>${money(st.subtotalCents)}</span></div>
-          <div class="ic-summary-row"><span>Delivery Fee</span><span>${st.deliveryFeeCents === 0 ? "Free" : money(st.deliveryFeeCents)}</span></div>
+          <div class="ic-summary-row"><span>${service} Fee</span><span>${st.deliveryFeeCents === 0 ? "Free" : money(st.deliveryFeeCents)}</span></div>
           <div class="ic-summary-row"><span>Service Fee</span><span>${money(st.serviceFeeCents)}</span></div>
           <div class="ic-summary-row"><span>Estimated tax</span><span>${money(st.taxCents)}</span></div>
           <div class="ic-summary-row"><span>Shopper tip</span><span>${money(st.tipCents)}</span></div>
@@ -514,7 +519,7 @@ function renderCheckout() {
 }
 
 function renderOrderConfirmation(orderId) {
-  const order = ui.state.orders.find((o) => o.id === orderId) || ui.lastOrder || ui.state.orders[0];
+  const order = ui.state.orders.find((o) => o.id === orderId);
   if (!order) {
     return `<main id="main-content" class="ic-container"><div class="ic-confirm-card"><h1>Order not found</h1><a class="ic-btn-primary" href="/" data-nav="/">Continue shopping</a></div></main>`;
   }
@@ -529,7 +534,9 @@ function renderOrderConfirmation(orderId) {
           ${order.items.map((i) => `<div class="ic-summary-row"><span>${i.qty} × ${esc(i.name)}</span><span>${money(i.lineCents)}</span></div>`).join("")}
           <div class="ic-summary-row total"><span>Total charged (${esc(order.paymentMethod)})</span><span>${money(order.totalCents)}</span></div>
         </div>
-        <p style="font-size:13px;color:#56595E;">Delivering to ${esc(order.address.street)}, ${esc(order.address.cityStateZip)} (${esc(order.address.instructions)}).</p>
+        <p style="font-size:13px;color:#56595E;">${order.serviceType === "pickup"
+          ? `Pickup at ${esc(order.storeName)}.`
+          : `Delivering to ${esc(order.address.street)}, ${esc(order.address.cityStateZip)} (${esc(order.address.instructions)}).`}</p>
         <a class="ic-btn-primary" href="/" data-nav="/">Continue shopping</a>
       </div>
     </main>
@@ -620,7 +627,7 @@ function renderOverlays() {
             st.cartItemCount > 0
               ? `<div class="ic-drawer-footer">
                   <div class="ic-summary-row"><span>Subtotal</span><strong>${money(st.subtotalCents)}</strong></div>
-                  <div class="ic-summary-row"><span>Delivery Fee</span><span>${st.deliveryFeeCents === 0 ? "Free" : money(st.deliveryFeeCents)}</span></div>
+                  <div class="ic-summary-row"><span>${st.serviceType === "pickup" ? "Pickup" : "Delivery"} Fee</span><span>${st.deliveryFeeCents === 0 ? "Free" : money(st.deliveryFeeCents)}</span></div>
                   <button type="button" id="ic-go-checkout" data-testid="go-to-checkout" class="ic-btn-primary" style="width:100%;height:48px;margin-top:12px;">
                     Go to checkout · ${money(st.subtotalCents)}
                   </button>
@@ -983,59 +990,54 @@ function bindEvents(route) {
     });
   }
 
-  root.querySelectorAll('input[name="deliveryWindow"]').forEach((radio) => {
-    radio.addEventListener("change", async () => {
-      const res = await apiPost("/api/instacart/checkout/update", { deliveryWindow: radio.value });
+  const placeOrderBtn = document.getElementById("ic-place-order-btn");
+  const changeCard = document.getElementById("ic-change-card");
+  const updateCheckout = async (changes) => {
+    if (placeOrderBtn) placeOrderBtn.disabled = true;
+    if (changeCard) changeCard.disabled = true;
+    try {
+      const res = await apiPost("/api/instacart/checkout/update", changes);
       ui.state = res.state;
-      render();
-    });
-  });
+      ui.checkoutError = "";
+    } catch (err) {
+      ui.checkoutError = err.message;
+    }
+    render();
+  };
 
+  root.querySelectorAll('input[name="deliveryWindow"]').forEach((radio) => {
+    radio.addEventListener("change", () => updateCheckout({ deliveryWindow: radio.value }));
+  });
   root.querySelectorAll("[data-tip-cents]").forEach((btn) => {
-    btn.addEventListener("click", async () => {
-      const res = await apiPost("/api/instacart/checkout/update", { tipCents: Number(btn.getAttribute("data-tip-cents")) });
-      ui.state = res.state;
-      render();
-    });
+    btn.addEventListener("click", () => updateCheckout({ tipCents: Number(btn.getAttribute("data-tip-cents")) }));
   });
 
   const instrInput = document.getElementById("ic-delivery-instructions");
   if (instrInput) {
-    instrInput.addEventListener("change", async () => {
-      const res = await apiPost("/api/instacart/checkout/update", { instructions: instrInput.value });
-      ui.state = res.state;
-    });
+    instrInput.addEventListener("change", () => updateCheckout({ instructions: instrInput.value }));
   }
 
-  const placeOrderBtn = document.getElementById("ic-place-order-btn");
-  const changeCard = document.getElementById("ic-change-card");
   if (changeCard) {
-    changeCard.addEventListener("click", async () => {
-      changeCard.disabled = true;
-      if (placeOrderBtn) placeOrderBtn.disabled = true;
+    changeCard.addEventListener("click", () => {
       const paymentMethod = ui.state.paymentMethod.endsWith("4242") ? "Visa •••• 0002" : "Visa •••• 4242";
-      try {
-        const res = await apiPost("/api/instacart/checkout/update", { paymentMethod });
-        ui.state = res.state;
-        ui.checkoutError = "";
-      } catch (err) {
-        ui.checkoutError = err.message;
-      }
-      render();
+      return updateCheckout({ paymentMethod });
     });
   }
   if (placeOrderBtn) {
+    const { checkoutRevision } = ui.state;
     placeOrderBtn.addEventListener("click", async () => {
       placeOrderBtn.disabled = true;
       if (changeCard) changeCard.disabled = true;
       ui.checkoutError = "";
       try {
-        const res = await apiPost("/api/instacart/checkout/place-order");
+        const res = await apiPost("/api/instacart/checkout/place-order", { checkoutRevision });
         ui.state = res.state;
-        ui.lastOrder = res.order;
         navigate(`/store/orders/${encodeURIComponent(res.order.id)}`);
       } catch (err) {
         ui.checkoutError = err.message;
+        if (err.status === 400 || err.status === 409) {
+          ui.state = (await apiGet("/api/instacart/bootstrap")).state;
+        }
         render();
       }
     });

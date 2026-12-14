@@ -257,7 +257,7 @@ const authenticatedEnclaveDispatchTable = buildEnclaveDispatchTable<EnclaveRoute
   [companionMediaGetRoute.instance, ({ db, account }) => handleCompanionSyncGet("media", db, account)],
   [companionMediaPostRoute.instance, ({ request, db, account }) => handleCompanionSyncPost("media", request, db, account)],
   [companionPushTokenPostRoute.instance, ({ request, db, account }) => handleCompanionPushTokenPost(request, db, account)],
-  [remindersGetRoute.instance, ({ db, account }) => handleRemindersGet(db, account)],
+  [remindersGetRoute.instance, ({ request, db, account }) => handleRemindersGet(request, db, account)],
   [remindersPostRoute.instance, ({ request, db, account }) => handleRemindersPost(request, db, account)],
   [wellnessGetRoute.instance, ({ db, account }) => handleWellnessGet(db, account)],
   [wellnessPostRoute.instance, ({ request, env, db, account }) => handleWellnessPost(request, env, db, account)],
@@ -331,15 +331,15 @@ export effect function handleCarrierEnclaveWebhookWithGateway(
   return { response, receipts: emptyEnclaveReceipts }
 }
 
-export function handleEnclaveRequest(
+export effect function handleEnclaveRequest(
   request: Request,
   url: URL,
   env: EnclaveEnv,
   db: EnclaveDbClient,
   session: EnclaveSession,
   deps: EnclaveDependencies = {},
-): Promise<Response> {
-  return runPromise(effect {
+) {
+  return try handleEnclaveError(enclaveRouteKey(request.method, url.pathname), () => effect {
     provide enclaveMachineLayer {
       const outcome = try handleEnclaveRequestWithGateway(request, url, env, db, session, deps)
       return outcome.response

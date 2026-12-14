@@ -5,6 +5,14 @@ import { test } from "vitest";
 import { startTwinServer } from "../../src/index.mjs";
 import instacartSite from "./index.mjs";
 
+async function checkoutReview(visit, origin) {
+  const response = await visit(`${origin}/api/instacart/bootstrap`);
+  assert.equal(response.status, 200);
+  const { state } = await response.json();
+  assert.ok(state.checkoutRevision);
+  return { checkoutRevision: state.checkoutRevision };
+}
+
 async function verifyMilk(visit, origin) {
   const response = await visit(`${origin}/__control/verify`, {
     method: "POST",
@@ -96,7 +104,7 @@ test("Instacart twin supports login, logout, search, store, cart add/remove/clea
     assert.equal((await other("checkout/place-order")).status, 401);
     assert.equal((await post("checkout/update", { paymentMethod: "unknown" })).status, 400);
     assert.equal((await post("checkout/update", { paymentMethod: "Visa •••• 0002" })).status, 200);
-    const decline = await post("checkout/place-order");
+    const decline = await post("checkout/place-order", await checkoutReview(visit, srv.origin));
     assert.equal(decline.status, 402);
     assert.match((await decline.json()).error, /declined/);
     const afterDecline = (await (await visit(`${srv.origin}/api/instacart/bootstrap`)).json()).state;
@@ -104,10 +112,19 @@ test("Instacart twin supports login, logout, search, store, cart add/remove/clea
     assert.equal(afterDecline.cartItemCount, 1);
     assert.equal((await verifyMilk(visit, srv.origin)).passed, false);
     assert.equal((await post("checkout/update", { paymentMethod: "Visa •••• 4242" })).status, 200);
+    const review = await checkoutReview(visit, srv.origin);
+    assert.equal((await post("checkout/place-order")).status, 409);
+    assert.equal((await post("checkout/update", { instructions: "Leave at door" })).status, 200);
+    assert.equal((await post("checkout/place-order", review)).status, 409);
+    const changed = (await (await visit(`${srv.origin}/api/instacart/bootstrap`)).json()).state;
+    assert.deepEqual(changed.orders, []);
+    assert.equal(changed.totalCents, 1661);
+    assert.equal((await post("checkout/update", { instructions: "Ring bell once" })).status, 200);
+    const confirmed = await checkoutReview(visit, srv.origin);
     const payRes = await visit(`${srv.origin}/api/instacart/checkout/place-order`, {
       method: "POST",
       headers: { "Content-Type": "application/json", Origin: srv.origin },
-      body: JSON.stringify({}),
+      body: JSON.stringify(confirmed),
     });
     assert.equal(payRes.status, 200);
     const payBody = await payRes.json();
@@ -134,7 +151,8 @@ test("Instacart twin supports login, logout, search, store, cart add/remove/clea
     assert.equal((await verifyMilk(visit, srv.origin)).passed, true);
 
     assert.equal((await post("cart/add", { productId: "ic-milk-ov" })).status, 200);
-    assert.equal((await post("checkout/place-order")).status, 200);
+    assert.equal((await post("checkout/place-order", confirmed)).status, 409);
+    assert.equal((await post("checkout/place-order", await checkoutReview(visit, srv.origin))).status, 200);
     const secondOrder = await verifyMilk(visit, srv.origin);
     assert.equal(secondOrder.details.orderCount, 2);
     assert.equal(secondOrder.passed, false);
@@ -171,7 +189,7 @@ test.each([
     for (const productId of cart) {
       assert.equal((await post("cart/add", { productId })).status, 200);
     }
-    const placed = await post("checkout/place-order");
+    const placed = await post("checkout/place-order", await checkoutReview(visit, srv.origin));
     assert.equal(placed.status, 200);
     assert.equal((await placed.json()).order.status, "Order confirmed");
     const result = await verifyMilk(visit, srv.origin);

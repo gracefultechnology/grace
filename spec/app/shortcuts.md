@@ -442,7 +442,9 @@ pure def lawAllEightSitesOpenOnlyAtThePersonsRequest(by: ShortcutActor): bool =
        openShortcut(initial, site.id, by).items == initial.items)))
 ~~~
 
-Opening a default shortcut keeps the current Home page. Wikipedia remains one of the eight destinations.
+### Opening any of the eight default web app shortcuts records its canonical destination URL without mutating the shortcut list
+
+Opening a default shortcut keeps the current Home page and the saved list. Wikipedia remains one of the eight destinations.
 
 ```quint
 pure def lawOpeningDefaultShortcutLoadsItsCanonicalUrl(id: str): bool =

@@ -1,4 +1,5 @@
 // spec/companion/index.md, "Story: Keep companion navigation, naming and semantic tokens consistent"; spec/companion/sharedCalendar.md, "Story: Add an appointment or a reminder Margaret sees on her tablet"; spec/companion/servicesHub.md, "Story: OK what Margaret asked for from my phone, and see only what really happened"; spec/companion/notifications.md, "Story: Get a push only when something needs me, and never her private details"
+import type { GettingThere } from "../gen/app__calendar.ts";
 import type { BillPayPolicy } from "../gen/concierge__billPayGuardrails.ts";
 import type { DigestActor } from "../gen/companion__todayDigest.ts";
 import type { CareCircle } from "../gen/shared__careCircle.ts";
@@ -39,6 +40,7 @@ export type HouseholdSession =
       readonly callerId?: string;
       readonly householdId?: string;
       readonly sessionToken?: string;
+      readonly pushDeviceId?: string;
     };
 
 export type MediaKind = "PhotoClip" | "RadioStation" | "VideoShow";
@@ -168,6 +170,7 @@ export interface CompanionNotificationPrefs {
 }
 
 export interface CalendarScheduleItem {
+  readonly way?: GettingThere;
   readonly id: string;
   readonly kind: "Appointment" | "FamilyVisit" | "OtherEvent";
   readonly title: string;
@@ -180,6 +183,7 @@ export interface CalendarScheduleItem {
 }
 
 export interface CompanionCalendarMeta {
+  readonly calendarRevision?: number;
   readonly activeEventId?: string;
   readonly remoteEvent?: CalendarScheduleItem | null;
   readonly activeDate: string;

@@ -615,7 +615,7 @@ export function walkthroughStatusLines(
 function reminderContext(s: Scene, now: number): string[] {
   const today = dayOf(now)
   const rows = remindersOn(s.reminders ?? [], today, today)
-  const lines = rows.length ? [`Today’s reminders: ${rows.map((r) => `${quoted(cleaned(r.title))} ${r.timeLabel} · ${reminderTabletStatus(r)}`).join("; ")}.`] : []
+  const lines = rows.length ? [`Today’s reminders: ${rows.map((r) => `${quoted(cleaned(r.title))} ${r.timeLabel}${r.outcome === "Upcoming" ? "" : ` · ${reminderTabletStatus(r)}`}`).join("; ")}.`] : []
   if (s.reminderDraft) lines.push(`Reminder awaiting confirmation: ${quoted(cleaned(s.reminderDraft.title))} at ${s.reminderDraft.timeLabel}. It has not been saved yet.`)
   return lines
 }

@@ -1136,9 +1136,11 @@ effect function watchCareSchedules(
   }
   if (!boundary.reminders) try fork.scoped Stream.runDrain(Stream.switchMap(planChanges, (plans) => Stream.fromEffect(watchDeadlines(plans))))
 
-  if (enclave.configured && !boundary.reminders) try fork.scoped Stream.runForEach(planChanges, (plans) => gate.withPermits(1)(effect {
+  // spec/app/calendar.md, "An occurrence not answered within the hour is missed, and the family hears only of one they asked to"
+  effect function reportOutcomes(plans: readonly TabletReminder[]) {
     const reach = try Ref.get(householdReachRef)
-    if (reach.status !== "HouseholdConnected" || !householdRequestAllowed(reach, reach.caller, "/api/product/enclave/reminders") ||
+    if (reach.status !== "HouseholdConnected" || (enclave.accountBound && reach.caller !== enclave.currentAccountId()) ||
+      !householdRequestAllowed(reach, reach.caller, "/api/product/enclave/reminders") ||
       !sharedReminders(enclave) || (try Ref.get(remindersRef)) !== plans) return
     const epoch = enclave.currentEpoch()
     for (const r of plans) {
@@ -1152,7 +1154,8 @@ effect function watchCareSchedules(
       try Ref.set(reminderRevision, reply.revision)
       remoteOutcomes.set(r.id, remoteOutcome(r))
     }
-  }))
+  }
+  if (enclave.configured && !boundary.reminders) try fork.scoped Stream.runForEach(planChanges, (plans) => gate.withPermits(1)(reportOutcomes(plans)))
 
   function receiveCalendar(payload: Record<string, unknown> | undefined, epoch: number) {
     return gate.withPermits(1)(effect {
@@ -1193,9 +1196,13 @@ effect function watchCareSchedules(
       const household = try Ref.get(householdIdRef)
       if (!household || String(payload.householdId) !== household || typeof payload.revision !== "number" || payload.revision < 0) return
       const revision = try Ref.get(reminderRevision)
-      if (revision !== undefined && payload.revision <= revision) return
-      const now = try Clock.currentTimeMillis
+      if (revision !== undefined && payload.revision < revision) return
       const existing = try Ref.get(remindersRef)
+      if (payload.revision === revision) {
+        try reportOutcomes(existing)
+        return
+      }
+      const now = try Clock.currentTimeMillis
       remoteOutcomes.clear()
       const received = parseHydratedReminders(payload, now).map((r) => {
         remoteOutcomes.set(r.id, remoteOutcome(r))

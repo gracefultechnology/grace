@@ -268,7 +268,7 @@ function makeOperatorAndHydrationActions(
       const calSnap = enclave.fetchCalendar() catch effect () => undefined
       if (calSnap && (!session.householdId || calSnap.householdId === session.householdId) && (try sessionSvc.get()) === session) {
         hydrated = true
-        try sync(() => installCalendar(calendarMetaStore, calSnap.data))
+        try sync(() => installCalendar(calendarMetaStore, calSnap))
       }
 
       const remSnap = enclave.fetchReminders() catch effect () => undefined
@@ -286,7 +286,10 @@ function makeOperatorAndHydrationActions(
               session.role === "PrimaryCaregiver") {
             const meta = try sync(() => calendarMetaStore.get())
             if (meta.remindersRevision === remSnap.revision && (try sessionSvc.get()) === session) {
-              receivePlanWatches(notifications, enclave, meta.reminders, remSnap.serverNowMs, remSnap.revision, notice.data, notice.enclaveAck) catch effect () => undefined
+              receivePlanWatches(
+                notifications, enclave, meta.reminders, remSnap.serverNowMs, remSnap.revision,
+                notice.data, remSnap.tabletWatches, remSnap.enclaveAck,
+              ) catch effect () => undefined
             }
           }
           hydrated = true

@@ -105,7 +105,7 @@ export function makeCompanionTestEnclave(overrides: TestEnclaveOverrides = {}) {
         enclaveAck: mintEnclaveAck("/api/product/enclave/companion/calendar"),
       }),
     syncCalendar: () => Effect.succeed(mintEnclaveAck("/api/product/enclave/companion/calendar")),
-    fetchReminders: () => Effect.succeed({ reminders: [] }),
+    fetchReminders: () => Effect.succeed({ reminders: [], enclaveAck: mintEnclaveAck("/api/product/enclave/reminders") }),
     syncReminders: () => Effect.succeed(undefined),
     fetchCalling: () =>
       Effect.sync(() => ({

@@ -1,3 +1,4 @@
+import { randomUUID } from "node:crypto";
 import {
   asNumber,
   asRecord,
@@ -63,11 +64,30 @@ export interface InstacartVendorLinkRecord {
   readonly item_count: number;
 }
 
+interface ShoppingListItem {
+  readonly name: string;
+  readonly quantity: number;
+  readonly unit: string;
+}
+
+function shoppingListItems(items: readonly unknown[], defaultQuantity?: number): ShoppingListItem[] | undefined {
+  const result: ShoppingListItem[] = [];
+  for (const item of items) {
+    const rec = asRecord(item);
+    const name = asString(rec?.name)?.trim();
+    const quantity = rec?.quantity === undefined ? defaultQuantity : asNumber(rec.quantity);
+    if (!name || quantity === undefined || !Number.isFinite(quantity) || quantity <= 0) return undefined;
+    result.push({ name, quantity, unit: asString(rec?.unit)?.trim() ?? "" });
+  }
+  return result;
+}
+
 export interface GroceryEmulatorState {
   seq: number;
   orders: Record<string, GroceryOrderRecord>;
   shoppingListLinks: Record<string, ShoppingListLinkRecord>;
   instacartLinks: Record<string, InstacartVendorLinkRecord>;
+  listItems: Record<string, readonly ShoppingListItem[]>;
   byIdempotencyKey: Record<string, IdempotentRecordEntry>;
 }
 
@@ -123,6 +143,7 @@ export async function createGroceryEmulator(
       orders: createSeedGroceryOrders(),
       shoppingListLinks: {},
       instacartLinks: {},
+      listItems: {},
       byIdempotencyKey: {},
     }),
     onControl: (req, res, ctx) => {
@@ -173,17 +194,13 @@ export async function createGroceryEmulator(
           sendJson(res, 400, { error: "invalid_line_items", message: "title and non-empty line_items are required" });
           return;
         }
-        for (const item of lineItems) {
-          const rec = asRecord(item);
-          const name = asString(rec?.name)?.trim();
-          const qty = asNumber(rec?.quantity);
-          if (!name || (qty !== undefined && (!Number.isFinite(qty) || qty <= 0))) {
-            sendJson(res, 400, { error: "invalid_line_item", message: "Each line item requires a valid name and positive quantity" });
-            return;
-          }
+        const parsed = shoppingListItems(lineItems, 1);
+        if (!parsed) {
+          sendJson(res, 400, { error: "invalid_line_item", message: "Each line item requires a valid name and positive quantity" });
+          return;
         }
         state.seq += 1;
-        const id = `ic-link-${String(state.seq)}`;
+        const id = `ic-link-${randomUUID()}`;
         const expiresInDays = asNumber(body.expires_in) ?? 7;
         const expiresAt = new Date(Date.now() + Math.max(1, expiresInDays) * 86_400_000).toISOString();
         const record: InstacartVendorLinkRecord = {
@@ -194,6 +211,7 @@ export async function createGroceryEmulator(
           item_count: lineItems.length,
         };
         state.instacartLinks[id] = record;
+        state.listItems[id] = parsed;
         if (idempotencyKey) state.byIdempotencyKey[idempotencyKey] = { id, fingerprint };
         sendJson(res, 200, record);
         return;
@@ -215,17 +233,13 @@ export async function createGroceryEmulator(
           sendJson(res, 400, { error: "invalid_shopping_list", message: "title and non-empty items are required" });
           return;
         }
-        for (const item of items) {
-          const rec = asRecord(item);
-          const name = asString(rec?.name)?.trim();
-          const quantity = asNumber(rec?.quantity);
-          if (!name || quantity === undefined || !Number.isFinite(quantity) || quantity <= 0) {
-            sendJson(res, 400, { error: "invalid_shopping_list_item" });
-            return;
-          }
+        const parsed = shoppingListItems(items);
+        if (!parsed) {
+          sendJson(res, 400, { error: "invalid_shopping_list_item" });
+          return;
         }
         state.seq += 1;
-        const linkRef = `groc-link-${String(state.seq)}`;
+        const linkRef = `groc-link-${randomUUID()}`;
         const linkbackUrl = asString(body.linkbackUrl)?.trim();
         const record: ShoppingListLinkRecord = {
           linkRef,
@@ -236,6 +250,7 @@ export async function createGroceryEmulator(
           ...(linkbackUrl ? { linkbackUrl } : {}),
         };
         state.shoppingListLinks[linkRef] = record;
+        state.listItems[linkRef] = parsed;
         if (idempotencyKey) state.byIdempotencyKey[idempotencyKey] = { id: linkRef, fingerprint };
         sendJson(res, 200, record);
         return;

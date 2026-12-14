@@ -39,6 +39,7 @@ import {
   HouseholdParityStore,
   IdentityStore,
   MediaShareStore,
+  NotificationPrefsStore,
   NotificationsMachine,
   PairingMachine,
   PasswordVaultStore,
@@ -55,12 +56,13 @@ import { parseEnclaveSessionToken } from "../src/enclave.egress.vibe"
 import {
   COMPANION_ENCLAVE_ENDPOINTS,
   EnclaveClient,
+  type EnclaveRemindersSnapshot,
   EnclaveRequestError,
   enclaveClientFromHttp,
   enclaveClientLive,
 } from "../src/enclaveClient.vibe"
 import { companionIdentityClientFromHttp } from "../src/identityClient.vibe"
-import { createCompanionNativeBridge } from "../src/nativePlugins.ts"
+import { createCompanionNativeBridge, decodePersistedSessionJson, encodeNativePersistedSession } from "../src/nativePlugins.ts"
 import { connectedAs, permissiveNativeBridge, secretOperations } from "./nativeBridge.fixture.ts"
 
 const ORIGIN = "https://enclave.grace.example/api/product/enclave"
@@ -94,11 +96,19 @@ effect function stageReviewableOrder(
 }
 
 interface EnclaveFixture {
+  push?: { receipt: unknown; status: number; started?: Deferred.Deferred<void>; release?: Deferred.Deferred<void> }
+  removedDeviceId?: string
+  healthHousehold?: string
   websiteBill?: unknown
   status: number
   notifications?: { readonly revision: number; readonly data: Readonly<Record<string, unknown>> }
-  calendar?: { readonly revision: number; readonly data: Readonly<Record<string, unknown>> }
-  reminders?: { readonly serverNowMs?: number; readonly revision: number; readonly reminders: readonly unknown[] }
+  calendar?: { readonly revision: number; readonly data: Readonly<Record<string, unknown>>; readonly householdId?: string }
+  reminders?: {
+    readonly serverNowMs?: number
+    readonly revision: number
+    readonly reminders: readonly unknown[]
+    readonly tabletWatches?: EnclaveRemindersSnapshot["tabletWatches"]
+  }
   readonly requests: string[]
   readonly headers: Readonly<Record<string, string>>[]
   readonly authHeaders: (string | undefined)[]
@@ -207,6 +217,12 @@ function respondingEnclave(fixture: EnclaveFixture, rawSessionToken = "eliza_ses
           if (Option.isSome(parsed)) fixture.bodies.push(parsed.value)
         }
         let payload = mockEnclavePayload(req.method, req.url)
+        if (req.method === "POST" && req.url.endsWith("/companion/pairing") && fixture.removedDeviceId) {
+          payload = {
+            householdId: "household-1", memberId: "primary", removedDeviceId: fixture.removedDeviceId,
+            area: "pairing", revision: 2, data: { action: "removeThisPhone" },
+          }
+        }
         if (req.url.endsWith("/concierge/bill-pay") && fixture.websiteBill) payload = fixture.websiteBill
         if (req.url.endsWith("/companion/calendar") || req.url.endsWith("/companion/notifications")) {
           const area = req.url.endsWith("/companion/calendar") ? "calendar" : "notifications"
@@ -224,12 +240,19 @@ function respondingEnclave(fixture: EnclaveFixture, rawSessionToken = "eliza_ses
         if (req.method === "GET" && req.url.endsWith("/reminders") && fixture.reminders) {
           payload = { householdId: "household-1", ...fixture.reminders }
         }
-        return Effect.succeed(
-          HttpClientResponse.fromWeb(
-            req,
-            HttpServerResponse.toWeb(HttpServerResponse.jsonUnsafe(payload, { status: fixture.status })),
-          ),
+        if (req.url.endsWith("/health") && fixture.healthHousehold) {
+          payload = { householdId: fixture.healthHousehold, memberId: "primary", actorRole: "PrimaryCaregiver" }
+        }
+        const push = req.url.endsWith("/companion/push-token") ? fixture.push : undefined
+        const reply = HttpClientResponse.fromWeb(
+          req,
+          HttpServerResponse.toWeb(HttpServerResponse.jsonUnsafe(push?.receipt ?? payload, { status: push?.status ?? fixture.status })),
         )
+        if (push?.started && push.release) {
+          Deferred.doneUnsafe(push.started, Effect.void)
+          return Effect.as(Deferred.await(push.release), reply)
+        }
+        return Effect.succeed(reply)
       }),
     ),
   )
@@ -673,8 +696,19 @@ it.effect(
   () =>
     effect {
       const fixture = enclaveFixture()
+      const receipt = {
+        registered: true, householdId: "household-1", memberId: "primary", deviceId: "phone-1", platform: "apns", auditSeq: 4,
+      }
+      fixture.push = { receipt, status: 200 }
+      const native = permissiveNativeBridge()
       provide companionApplication({
-        bridge: permissiveNativeBridge(),
+        bridge: {
+          ...native,
+          alerts: {
+            ...native.alerts,
+            requestPermission: () => Promise.resolve({ granted: true, deviceId: "phone-1", pushToken: "token-1", platform: "ios" as const }),
+          },
+        },
         identity: {
           auth: { tag: "IdentitySignedIn", accountId: "acc_susan_unit" },
           email: "susan@example.com",
@@ -691,6 +725,7 @@ it.effect(
         const cal = try SharedCalendarMachine
         const mediaStore = (try MediaShareStore).store
         const activityStore = (try ActivityLogStore).store
+        const prefs = (try NotificationPrefsStore).store
 
         const beforeSession = try sessionSvc.get()
         try shell.openInvite("JOIN42")
@@ -705,6 +740,8 @@ it.effect(
         const secondAskRefused = try exit(shell.askAgainToJoin())
         try pairing.send({ type: "seniorAnswerJoin", yes: true }, testSender("SeniorTablet"))
         try shell.requestPairingNotifications("Mom")
+        const registered = try sync(() => prefs.get())
+        const registration = try sync(() => fixture.bodies.at(-1))
 
         const pairedSession = try sessionSvc.get()
         const pairedState = try pairing.get()
@@ -716,13 +753,22 @@ it.effect(
         try shell.unlockVault()
         try shell.readActivityLog()
 
+        // spec/companion/index.md, "Remove this phone forgets the circle, and the household can end the session"
+        fixture.healthHousehold = "household-1"
+        try shell.refreshSessionHealth()
+        fixture.removedDeviceId = "other-phone"
+        const wrongPhone = try exit(shell.removeThisPhone())
+        const stillConnected = try sessionSvc.get()
+        fixture.removedDeviceId = "phone-1"
         try shell.removeThisPhone()
+        const removal = try sync(() => fixture.bodies.at(-1))
         const afterRemoveSession = try sessionSvc.get()
         const afterRemovePairing = try pairing.get()
         const afterRemoveToday = try today.get()
         const afterRemoveCal = try cal.get()
         const afterRemoveMedia = try sync(() => mediaStore.get())
         const afterRemoveActivity = try sync(() => activityStore.get())
+        const cleared = try sync(() => prefs.get())
 
         try shell.openInvite("JOIN42")
         try shell.joinCircle()
@@ -743,8 +789,24 @@ it.effect(
           assert.strictEqual(fixture.requests.includes(`POST ${ORIGIN}/companion/push-token`), true)
           assert.strictEqual(Exit.isFailure(secondAskRefused), true)
           assert.strictEqual(pairedSession.kind, "Connected")
+          if (pairedSession.kind === "Connected") {
+            const encoded = encodeNativePersistedSession(pairedSession)
+            const restored = decodePersistedSessionJson(encoded, "acc_susan_unit")
+            assert.strictEqual(restored.kind === "Connected" && restored.pushDeviceId, "phone-1")
+            assert.strictEqual(encoded.includes("token-1"), false)
+          }
           assert.strictEqual(pairedState.stage, "Paired")
           assert.strictEqual(pairedState.notificationsOn, true)
+          assert.strictEqual(registered.pushPermission, "granted")
+          assert.strictEqual(registered.pushTokenRegistered, true)
+          assert.deepStrictEqual(registration, { deviceId: "phone-1", platform: "apns", token: "token-1" })
+          assert.strictEqual(Exit.isFailure(wrongPhone), true)
+          assert.strictEqual(stillConnected.kind, "Connected")
+          assert.deepStrictEqual(removal, {
+            action: "removeThisPhone", data: { householdId: "household-1", memberId: "primary", deviceId: "phone-1" },
+          })
+          assert.strictEqual(cleared.pushPermission, "default")
+          assert.strictEqual(cleared.pushTokenRegistered, false)
           assert.strictEqual(callsHerFor(circleAfter, "primary"), "Mom")
           assert.strictEqual(personOf(circleAfter, "primary").photo.tag, "PhotoRef")
           assert.strictEqual(todayHydrated.seniorName, "Margaret")
@@ -757,6 +819,76 @@ it.effect(
           assert.strictEqual(rePairedSession.kind, "Connected")
           assert.strictEqual(afterNudge.photoNudgeCount, 1)
           assert.strictEqual(revokedSession.kind, "NotConnected")
+        })
+
+        // spec/companion/index.md, "Notifications are on only when the phone's own system granted them"
+        effect function reachPermission() {
+          try shell.openInvite("JOIN42")
+          try shell.joinCircle()
+          try shell.skipPairingPhoto()
+          try pairing.send({ type: "seniorAnswerJoin", yes: true }, testSender("SeniorTablet"))
+        }
+        for (const response of [
+          { status: 503, receipt },
+          { status: 200, receipt: { ok: true } },
+          { status: 200, receipt: { ...receipt, registered: false } },
+          { status: 200, receipt: { ...receipt, deviceId: "other-phone" } },
+          { status: 200, receipt: { ...receipt, householdId: "other-household" } },
+          { status: 200, receipt: { ...receipt, memberId: "other-member" } },
+          { status: 200, receipt: { ...receipt, platform: "fcm" } },
+        ]) {
+          fixture.push = response
+          try reachPermission()
+          try shell.requestPairingNotifications()
+          const failed = try sync(() => prefs.get())
+          try Effect.try(() => {
+            assert.strictEqual(failed.pushPermission, "granted")
+            assert.strictEqual(failed.pushTokenRegistered, false)
+          })
+          try shell.removeThisPhone()
+        }
+        fixture.push = { status: 201, receipt: { ...receipt, deviceId: "companion-device", platform: "fcm" } }
+        try reachPermission()
+        try shell.finishPairingNotifications(true, "Mom", "browser-token")
+        try Effect.try(() => {
+          assert.strictEqual(prefs.get().pushTokenRegistered, true)
+          assert.deepStrictEqual(fixture.bodies.at(-1), { deviceId: "companion-device", platform: "fcm", token: "browser-token" })
+        })
+        fixture.removedDeviceId = "companion-device"
+        try shell.removeThisPhone()
+        effect function startRegistration() {
+          const started = try Deferred.make<void>()
+          const release = try Deferred.make<void>()
+          fixture.push = { receipt, status: 200, started, release }
+          try reachPermission()
+          const pending = try Effect.forkChild(shell.requestPairingNotifications())
+          try Deferred.await(started)
+          return { pending, release }
+        }
+        fixture.removedDeviceId = "phone-1"
+        const inFlight = try startRegistration()
+        const removing = try Effect.forkChild(shell.removeThisPhone())
+        try Effect.yieldNow
+        const beforeRelease = try sync(() => fixture.requests.at(-1))
+        Deferred.doneUnsafe(inFlight.release, Effect.void)
+        try Fiber.join(inFlight.pending)
+        try Fiber.join(removing)
+        const afterFlight = try sessionSvc.get()
+        try Effect.try(() => {
+          assert.strictEqual(beforeRelease, `POST ${ORIGIN}/companion/push-token`)
+          assert.deepStrictEqual(fixture.bodies.at(-1), removal)
+          assert.strictEqual(afterFlight.kind, "NotConnected")
+        })
+        const { pending, release } = try startRegistration()
+        fixture.healthHousehold = "new-household"
+        try shell.refreshSessionHealth()
+        Deferred.doneUnsafe(release, Effect.void)
+        try Fiber.join(pending)
+        const next = try sessionSvc.get()
+        try Effect.try(() => {
+          assert.strictEqual(next.kind === "Connected" && next.householdId, "new-household")
+          assert.strictEqual(prefs.get().pushPermission, "default")
+          assert.strictEqual(prefs.get().pushTokenRegistered, false)
         })
       }
     },
@@ -1244,6 +1376,27 @@ it.effect(
         const offline = try notify.get()
         try Effect.try(() => assert.deepStrictEqual(offline.queuedPushes.map((push) => push.category), ["tablet_unreachable"]))
       }
+      const watched = enclaveFixture()
+      const tabletDueMin = Math.floor(new Date(2026, 11, 7, 5, 0).getTime() / 60_000)
+      provide connected(watched) {
+        const shell = try CompanionShell
+        const notify = try NotificationsMachine
+        try sync(() => {
+          watched.reminders = {
+            revision: 1, serverNowMs: (tabletDueMin + 62) * 60_000, reminders: [due],
+            tabletWatches: [{ plan: due.id, dueMin: tabletDueMin, lastContactMin: tabletDueMin, ready: 0 }],
+          }
+        })
+        try shell.hydrateFromEnclave()
+        const reported = try notify.get()
+        try shell.hydrateFromEnclave()
+        const refreshed = try notify.get()
+        try Effect.try(() => {
+          assert.deepStrictEqual(reported.queuedPushes.map((push) => [push.category, push.atMin]), [["missed_reminder", tabletDueMin]])
+          assert.deepStrictEqual(refreshed.queuedPushes, reported.queuedPushes)
+          assert.strictEqual(watched.requests.includes(`POST ${ORIGIN}/companion/notifications`), false)
+        })
+      }
     },
 )
 
@@ -1472,6 +1625,7 @@ it.effect(
   `Every Companion enclaveClient and servicesHub wire request matches apps/cloud/src/enclaveSchemas.ts 1:1 (spec/companion/servicesHub.md, "Story: OK what Margaret asked for from my phone, and see only what really happened")`,
   () =>
     effect {
+      const householdId = "household-1"
       const captured: ParityCapturedCall[] = []
       const httpLayer = Layer.succeed(
         HttpClient.HttpClient,
@@ -1490,7 +1644,7 @@ it.effect(
           if (url.pathname.endsWith("/companion/pairing/invite")) {
             responsePayload = {
               inviteId: "inv-1",
-              householdId: "hh-1",
+              householdId,
               memberId: "primary",
               role: "PrimaryCaregiver",
               seniorName: "Margaret",
@@ -1499,28 +1653,33 @@ it.effect(
               invitedBy: "Susan",
               grants: { call: true, screen: true, help: true, calendar: true, alerts: true },
             }
+          } else if (req.method === "POST" && url.pathname.endsWith("/companion/calendar")) {
+            const sent = Schema.decodeUnknownSync(Schema.Struct({
+              expectedRevision: Schema.Int, data: Schema.Record(Schema.String, Schema.Unknown),
+            }))(body)
+            responsePayload = { householdId, area: "calendar", revision: sent.expectedRevision + 1, data: sent.data }
           } else if (url.pathname.includes("/companion/")) {
             responsePayload = {
-              householdId: "hh-1",
+              householdId,
               area: url.pathname.split("/").at(-1),
               revision: 1,
               data: { seniorName: "Margaret", online: true, batteryPct: 90, id: "m-1", tabletReported: false },
             }
           } else if (url.pathname.endsWith("/reminders") && req.method === "GET") {
-            responsePayload = { householdId: "hh-1", reminders: [] }
+            responsePayload = { householdId, reminders: [] }
           } else if (url.pathname.endsWith("/calling")) {
             responsePayload = {
-              householdId: "hh-1",
+              householdId,
               glance: "Live",
               state: {},
               livekit: { url: "wss://lk.example", roomName: "r-1", token: "lk-tok" },
             }
           } else if (url.pathname.endsWith("/documents") && req.method === "GET") {
-            responsePayload = { householdId: "hh-1", documents: [] }
+            responsePayload = { householdId, documents: [] }
           } else if (url.pathname.endsWith("/circle") && req.method === "GET") {
-            responsePayload = { householdId: "hh-1", carePlan: "Independent", members: [] }
+            responsePayload = { householdId, carePlan: "Independent", members: [] }
           } else if (url.pathname.endsWith("/audit/chain")) {
-            responsePayload = { householdId: "hh-1", retentionMinDays: 2192, verification: { ok: true }, records: [] }
+            responsePayload = { householdId, retentionMinDays: 2192, verification: { ok: true }, records: [] }
           }
 
           return Effect.succeed(
@@ -1627,7 +1786,7 @@ it.effect(
         try shell.syncConciergeVoice({ action: "end" })
         try shell.syncHumanDesk({ action: "verifyAgentPosture", agentId: "nav-1", fido2Ok: true, vdiOk: true })
         try shell.syncHumanDesk({ action: "requestPasswordVaultAccess" })
-        try shell.shredHousehold("hh-1")
+        try shell.shredHousehold(householdId)
       }
 
       provide ExperimentalNodeFileSystem.layer {
@@ -1694,6 +1853,43 @@ it.effect(
         try shell.createCalendarEvent({ kind: "Appointment", title: "Dr. Patel", place: "Main St", graceTells: true, date: "2026-12-15", time: "10:00" })
         try shell.editAppointment({ title: "Dr. Patel Follow-up", place: "Oak Clinic", way: "FamilyDrives", date: "2026-12-16", time: "11:00" })
         const editedAppt = try cal.get()
+        const opened = try sync(() => calMeta.get())
+        const changed = { ...opened.remoteEvent, title: "Rescheduled visit", time: "14:00", way: "OnMyOwn" }
+        try sync(() => { fixture.calendar = { revision: 4, data: { events: [changed] } } })
+        const staleEdit = try refusal(shell.editAppointment({ title: "Old appointment", place: "Oak Clinic", way: "FamilyDrives" }))
+        const refreshed = try sync(() => calMeta.get())
+        const staleDelete = try refusal(shell.deleteCalendarEvent("", opened.calendarRevision))
+        const staleForm = try refusal(shell.editAppointment({
+          title: "Stale form", place: "Oak Clinic", way: "FamilyDrives", expectedRevision: opened.calendarRevision,
+        }))
+        try Effect.try(() => {
+          assert.strictEqual(opened.calendarRevision, 3)
+          assert.strictEqual(refreshed.calendarRevision, 4)
+          assert.strictEqual(refreshed.remoteEvent?.title, changed.title)
+          assert.strictEqual(refreshed.remoteEvent?.way, changed.way)
+          assert.strictEqual(refreshed.activeTime, changed.time)
+          for (const result of [staleEdit, staleDelete, staleForm]) {
+            assert.strictEqual(result, "The calendar changed. Review the latest appointment and try again.")
+          }
+          assert.strictEqual(fixture.requests.filter((r) => r === `POST ${ORIGIN}/companion/calendar`).length, 2)
+          assert.deepStrictEqual(fixture.calendar?.data.events, [changed])
+        })
+        try shell.editAppointment({
+          title: "Confirmed visit", place: "Oak Clinic", way: "OnMyOwn", expectedRevision: refreshed.calendarRevision,
+        })
+        try Effect.try(() => {
+          assert.strictEqual(fixture.calendar?.revision, 5)
+          assert.strictEqual(calMeta.get().remoteEvent?.title, "Confirmed visit")
+          assert.strictEqual(calMeta.get().activeTime, "14:00")
+        })
+
+        try sync(() => { fixture.calendar = { revision: 5, householdId: "other", data: { events: [changed] } } })
+        const wrongHousehold = try refusal(shell.deleteCalendarEvent(""))
+        try Effect.try(() => {
+          assert.strictEqual(wrongHousehold, "The signed-in account changed.")
+          assert.strictEqual(fixture.requests.filter((r) => r === `POST ${ORIGIN}/companion/calendar`).length, 3)
+          assert.strictEqual(calMeta.get().remoteEvent?.title, "Confirmed visit")
+        })
 
         const remId = try shell.createReminder({
           title: "Stretch shoulders",

@@ -3,6 +3,7 @@ import { defineConfig } from "vitest/config";
 import { project } from "vibestack/testing/vitest";
 
 const OPTIMIZED_EFFECT_SUBPATHS = [
+  "effect/Deferred",
   "effect/Duration",
   "effect/FiberHandle",
   "effect/Option",

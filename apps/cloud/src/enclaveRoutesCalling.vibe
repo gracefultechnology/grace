@@ -62,6 +62,7 @@ import {
   lookupInviteByTokenHash,
   persistCallingState,
   persistCompanionSync,
+  removePhonePushTokens,
   upsertPushToken,
   withCarrierHouseholdTransaction,
   withHouseholdTransaction,
@@ -657,7 +658,7 @@ effect function persistCompanionSyncPayload(
       try dbQuery(tx, "SELECT household_id FROM grace_households WHERE household_id = $1 FOR UPDATE", [caller.householdId])
       const plans = try loadRemindersState(tx, caller.householdId)
       const nowMin = Math.floor((try Clock.currentTimeMillis) / 60_000)
-      if (typeof receipt !== "object" || receipt === null || !("reminderRevision" in receipt) || receipt.reminderRevision !== plans.revision ||
+      if (plans.timeZone || typeof receipt !== "object" || receipt === null || !("reminderRevision" in receipt) || receipt.reminderRevision !== plans.revision ||
           !("dueMin" in receipt) || typeof receipt.dueMin !== "number" || nowMin < receipt.dueMin + 62) {
         return try auditedDeny(tx, caller.householdId, "Auth", "companion.notifications.watch_conflict", "AuditEnclaveService", 409, {
           error: "reminder_watch_conflict",
@@ -672,6 +673,20 @@ effect function persistCompanionSyncPayload(
       typeof body.data.action !== "string"
         ? { ...body.data, action: body.action }
         : body.data
+    // spec/companion/index.md, "Remove this phone forgets the circle, and the household can end the session"
+    let removedDeviceId: string | undefined
+    if (area === "pairing" && body.action === "removeThisPhone") {
+      const { deviceId, householdId, memberId } = body.data
+      if (deviceId !== undefined) {
+        if (typeof deviceId !== "string" || !deviceId.trim() || householdId !== caller.householdId || memberId !== caller.memberId) {
+          return try auditedDeny(tx, caller.householdId, "Auth", "companion.pairing.device_conflict", "AuditEnclaveService", 409, {
+            error: "companion_device_conflict",
+          })
+        }
+        removedDeviceId = deviceId
+      }
+      storedData = { action: "removeThisPhone" }
+    }
     if (area === "calendar") {
       try dbQuery(tx, "SELECT household_id FROM grace_households WHERE household_id = $1 FOR UPDATE", [caller.householdId])
       const current = try loadCompanionSync(tx, caller.householdId, area)
@@ -706,6 +721,7 @@ effect function persistCompanionSyncPayload(
         currentRevision: saved.currentRevision,
       })
     }
+    if (removedDeviceId !== undefined) try removePhonePushTokens(tx, caller, removedDeviceId)
     const audit = try appendPersistedAudit(tx, caller.householdId, {
       category: "Auth",
       resultKind: "AllowAudit",
@@ -730,6 +746,7 @@ effect function persistCompanionSyncPayload(
     }
     return enclaveJson(200, {
       householdId: caller.householdId,
+      ...(removedDeviceId === undefined ? {} : { removedDeviceId, memberId: caller.memberId }),
       area,
       revision: saved.revision,
       data: saved.data,
