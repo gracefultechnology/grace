@@ -2064,6 +2064,52 @@ describe("develop-next Phase 2 external service and Grace Cloud Enclave emulator
     expect(await state()).toMatchObject({ state: { wrongTurns: [] } });
   });
 
+  // spec/app/shortcuts.md, "Story: Everyday assistive journeys across the eight default web apps"
+  // spec/concierge/groceryAndErrands.md, "Story: Restock the usual"
+  test.each([
+    { route: "/v1/shopping-list-links", field: "items", urlKey: "url", namespace: undefined },
+    { route: "/idp/v1/products/products_link", field: "line_items", urlKey: "products_link_url", namespace: "vendor" },
+  ])("Instacart shopping lists from $route open only in the issuing namespace and never auto-order", async ({ route, field, urlKey, namespace }) => {
+    const headers: Record<string, string> = namespace ? { [NAMESPACE_HEADER]: namespace } : {};
+    const origin = emulators.websites.instacart;
+    const open = (path: string, scope = headers) => fetch(origin + path, { headers: scope, redirect: "error" });
+    const items = [{ name: "Whole Milk", quantity: 2, unit: "bottles" }, { name: "<Bread>", quantity: 1 }];
+    const create = () => fetch(emulators.grocery.origin + route, {
+      method: "POST", redirect: "error",
+      headers: { ...headers, authorization: "Bearer emu-test-key", "content-type": "application/json", "Idempotency-Key": "milk" },
+      body: JSON.stringify({ title: "Milk & <more>", [field]: items, linkbackUrl: "https://outside.invalid" }),
+    });
+    const issued = await create();
+    expect(issued.status).toBe(200);
+    const receipt: unknown = await issued.json();
+    expect(receipt).not.toHaveProperty(field);
+    const link = new URL(Schema.decodeUnknownSync(Schema.Struct({ [urlKey]: Schema.String }))(receipt)[urlKey]);
+    expect(link.origin).toBe("https://www.instacart.com");
+    expect(emulators.websiteHosts[link.hostname]).toBe(origin);
+    expect(await (await create()).json()).toMatchObject({ [urlKey]: link.href, idempotentReplay: true });
+    expect((await open(link.pathname, { [NAMESPACE_HEADER]: "other" })).status).toBe(404);
+    const page = await open(link.pathname);
+    expect(page.status).toBe(200);
+    const html = await page.text();
+    expect(html).toContain("<h1>Milk &amp; &lt;more&gt;</h1>");
+    expect(html).toContain("2 bottles");
+    expect(html).toContain("&lt;Bread&gt;");
+    expect(html).not.toContain("outside.invalid");
+    const search = /href="(\/store\/s\?k=[^"]+)"/.exec(html)?.[1];
+    expect(search).toBe("/store/s?k=Whole+Milk");
+    expect(await (await open(String(search))).text()).toContain("instacart-root");
+    expect(await (await open("/__control/state")).json()).toMatchObject({ state: { cart: [], orders: [] } });
+    if (namespace) {
+      const links = emulators.grocery.getState(namespace).instacartLinks;
+      const id = path.basename(link.pathname);
+      links[id] = { ...links[id], expires_at: new Date(0).toISOString() };
+      expect((await open(link.pathname)).status).toBe(404);
+    }
+    emulators.grocery.reset(namespace);
+    expect((await create()).ok).toBe(true);
+    expect((await open(link.pathname)).status).toBe(404);
+  });
+
   test("Uber Health, Lyft Healthcare, Grocery, Checkbook/Plaid, RxNorm/openFDA, and Google Places emulators serve full contracts, progression, idempotency 409, and seed data", async () => {
     const auth = { authorization: "Bearer emu-test-key", "content-type": "application/json" };
 
@@ -3568,6 +3614,19 @@ describe("develop-next Phase 2 external service and Grace Cloud Enclave emulator
     expect((await send("companion/push-token", { platform: "apns", token: validApnsToken })).status).toBe(201);
     expect((await send("companion/push-token", { platform: "fcm", token: "earlier-device" })).status).toBe(201);
     expect((await send("companion/push-token", { platform: "fcm", token: "active-device" })).status).toBe(201);
+    // spec/companion/index.md, "Remove this phone forgets the circle, and the household can end the session"
+    const added = await send("companion/push-token", { platform: "fcm", token: "removed-device", deviceId: "old-phone" });
+    expect(added.status).toBe(201);
+    const { householdId, memberId } = (await added.json()) as { householdId: string; memberId: string };
+    const removePhone = (member: string) => send("companion/pairing", {
+      action: "removeThisPhone", data: { householdId, memberId: member, deviceId: "old-phone" },
+    });
+    expect((await removePhone("another-member")).status).toBe(409);
+    const removed = await removePhone(memberId);
+    expect(removed.status).toBe(200);
+    const receipt = (await removed.json()) as { data: unknown };
+    expect(receipt).toMatchObject({ householdId, memberId, removedDeviceId: "old-phone" });
+    expect(receipt.data).toEqual({ action: "removeThisPhone" });
     expect((await send("zone2/dispatch", { ...dispatch, payload: { ...payload, title: "Private appointment" } })).status).toBe(422);
     const gone = await send("zone2/dispatch", { ...dispatch, pushToken: "unregistered-1", pushPlatform: "fcm" });
     expect(gone.status).toBe(502);

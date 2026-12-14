@@ -15,6 +15,7 @@ import { loadAuditRecords, persistedAuditLogLayer } from "../../src/enclaveStore
 import { applyGraceMigrations, graceMigrationsDirectory } from "../../src/graceMigrations.vibe"
 import { createStoreEnclaveDbClient, startEnclaveHttpServer } from "../../src/server.vibe"
 import { startElizaCloud, type CloudAccount } from "./elizaCloud.vibe"
+import { enclaveUpgradeMigrations, initialEnclaveMigrations } from "./migrationNames.vibe"
 
 module node {
   import http from "node:http"
@@ -223,6 +224,7 @@ const rlsTables = [
   "grace_concierge_verticals",
   "grace_companion_sync",
   "grace_reminders_state",
+  "grace_reminder_wakes",
   "grace_wellness_state",
   "grace_device_hardening_state",
   "grace_push_tokens",
@@ -293,14 +295,8 @@ effect function rowCounts(tables: readonly string[]) {
 effect function loadLegacyPrePass2Migrations() {
   const fs = try FileSystem.FileSystem
   const dir = graceMigrationsDirectory()
-  const names = [
-    "0200_grace_households_rls.sql",
-    "0201_grace_audit_worm.sql",
-    "0202_grace_vault_envelopes.sql",
-    "0203_grace_documents_concierge.sql",
-  ] as const
   const scripts: Array<{ readonly name: string; readonly sql: string }> = []
-  for (const name of names) {
+  for (const name of initialEnclaveMigrations) {
     scripts.push({ name, sql: try fs.readFileString(`${dir}/${name}`) })
   }
   return { dir, scripts: scripts as ReadonlyArray<{ readonly name: string; readonly sql: string }> }
@@ -510,20 +506,7 @@ describe('Phase 2 HIPAA Enclave SQL migrations, forced RLS, and WORM immutabilit
     provide Layer.mergeAll(NodeFileSystem.layer, storeLayer({ kind: "pglite", file: undefined })) {
       const store = try Store
       const { appliedFirst, appliedSecond } = try setupEnclaveDatabase()
-      try expectDeep(appliedFirst, [
-        "0200_grace_households_rls.sql",
-        "0201_grace_audit_worm.sql",
-        "0202_grace_vault_envelopes.sql",
-        "0203_grace_documents_concierge.sql",
-        "0204_grace_pass2_enclave_upgrades.sql",
-        "0205_grace_enclave_hardening.sql",
-        "0206_grace_household_creation_closed.sql",
-        "0207_grace_pass6_enclave.sql",
-        "0208_drop_legacy_break_glass.sql",
-        "0208_grace_pass7_hardening.sql",
-        "0209_grace_provider_operations.sql",
-        "0209_grace_screen_permissions.sql",
-      ])
+      try expectDeep(appliedFirst, [...initialEnclaveMigrations, ...enclaveUpgradeMigrations])
       try expectDeep(appliedSecond, [])
 
       const rlsSummary = try store.transaction(effect (tx) => {
@@ -656,7 +639,7 @@ describe('Phase 2 HIPAA Enclave SQL migrations, forced RLS, and WORM immutabilit
     provide Layer.mergeAll(NodeFileSystem.layer, storeLayer({ kind: "pglite", file: undefined })) {
       const store = try Store
       const applied = try applyGraceMigrations(1795640000000, graceMigrationsDirectory())
-      try expectDeep(applied.length, 12)
+      try expectDeep(applied.length, 13)
 
       const hhId = "hh_rds_consolidated"
       try store.transaction(effect (tx) => {
@@ -747,7 +730,7 @@ describe('Phase 2 HIPAA Enclave SQL migrations, forced RLS, and WORM immutabilit
         `)
       })
       const upgraded = try applyGraceMigrations(1795640000000, graceMigrationsDirectory())
-      try expectDeep(upgraded.length, 12)
+      try expectDeep(upgraded.length, 13)
       try verifyCareCircleInviteTokenRls("hh_legacy_upgrade")
     }
 
@@ -771,7 +754,7 @@ describe('Phase 2 HIPAA Enclave SQL migrations, forced RLS, and WORM immutabilit
         )
       })
       const appliedPass2Only = try applyGraceMigrations(1795640000000, dir)
-      try expectDeep(appliedPass2Only, ["0204_grace_pass2_enclave_upgrades.sql", "0205_grace_enclave_hardening.sql", "0206_grace_household_creation_closed.sql", "0207_grace_pass6_enclave.sql", "0208_drop_legacy_break_glass.sql", "0208_grace_pass7_hardening.sql", "0209_grace_provider_operations.sql", "0209_grace_screen_permissions.sql"])
+      try expectDeep(appliedPass2Only, enclaveUpgradeMigrations)
 
       const upgradedCheck = try store.transaction(effect (tx) => {
         try tx.query("INSERT INTO grace_households (household_id, account_key, organization_id) VALUES ('hh_pre_p2_c', 'acc_c', 'hh_pre_p2_c')")

@@ -1951,6 +1951,15 @@ export effect function upsertPushToken(
   )
 }
 
+// spec/companion/index.md, "Remove this phone forgets the circle, and the household can end the session"
+export effect function removePhonePushTokens(db: EnclaveDbQueryable, caller: ResolvedCaller, deviceId: string) {
+  try dbQueryAsEnclaveSystem(
+    db,
+    "DELETE FROM grace_push_tokens WHERE household_id = $1 AND member_id = $2 AND device_id = $3",
+    [caller.householdId, caller.memberId, deviceId],
+  )
+}
+
 export effect function loadPushTokens(
   db: EnclaveDbQueryable,
   householdId: string,
@@ -1979,10 +1988,17 @@ export effect function loadPushTokens(
   return tokens
 }
 
-export effect function loadRemindersState(db: EnclaveDbQueryable, householdId: string) {
+interface StoredReminders {
+  readonly revision: number
+  readonly reminders: readonly ReminderItem[]
+  readonly timeZone?: string
+  readonly tabletSeenMs?: number
+}
+
+export effect function loadRemindersState(db: EnclaveDbQueryable, householdId: string): StoredReminders!EnclaveDbError {
   const row = (try dbQuery(
     db,
-    "SELECT revision, state_json FROM grace_reminders_state WHERE household_id = $1 LIMIT 1",
+    "SELECT revision, state_json, time_zone, tablet_seen_ms FROM grace_reminders_state WHERE household_id = $1 LIMIT 1",
     [householdId],
   )).rows[0]
   if (row === undefined) {
@@ -1992,7 +2008,72 @@ export effect function loadRemindersState(db: EnclaveDbQueryable, householdId: s
   return {
     revision: readInt(row, "revision", 0),
     reminders: Option.isSome(parsed) ? parsed.value.reminders : ([] as readonly ReminderItem[]),
+    ...(row.time_zone === null || row.time_zone === undefined ? {} : { timeZone: try decodeText(row, "time_zone") }),
+    ...(row.tablet_seen_ms === null || row.tablet_seen_ms === undefined ? {} : { tabletSeenMs: try decodeInt(row, "tablet_seen_ms") }),
   }
+}
+
+// spec/cloud/enclave.md, "Story: Route Zone-1 HIPAA enclave endpoints with BAA and sender admission"
+export effect function recordReminderTabletContact(
+  tx: EnclaveDbQueryable, householdId: string, tabletSeenMs: number, timeZone?: string,
+) {
+  try dbQuery(
+    tx,
+    "UPDATE grace_reminders_state SET tablet_seen_ms = $2, time_zone = COALESCE($3, time_zone) WHERE household_id = $1 AND app_current_actor_role() = 'SeniorOwner' AND (tablet_seen_ms IS NULL OR tablet_seen_ms <= $2)",
+    [householdId, tabletSeenMs, timeZone ?? null],
+  )
+}
+
+export effect function scheduleReminderWake(tx: EnclaveDbQueryable, householdId: string, wakeAtMs: number | undefined) {
+  if (wakeAtMs === undefined) {
+    try dbQueryAsEnclaveSystem(tx, "DELETE FROM grace_reminder_wakes WHERE household_id = $1", [householdId])
+  } else {
+    try dbQueryAsEnclaveSystem(
+      tx,
+      "INSERT INTO grace_reminder_wakes (household_id, wake_at_ms) VALUES ($1, $2) ON CONFLICT (household_id) DO UPDATE SET wake_at_ms = EXCLUDED.wake_at_ms WHERE grace_reminder_wakes.wake_at_ms <> EXCLUDED.wake_at_ms",
+      [householdId, wakeAtMs],
+    )
+  }
+}
+
+// spec/platform/phiEnclave.md, "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation"
+effect function nextDueReminderWake(tx: EnclaveDbQueryable, nowMs: number) {
+  try dbQuery(
+    tx,
+    "SELECT set_config('app.current_actor_role', 'EnclaveSystem', true), set_config('app.current_household_id', '', true), set_config('app.reminder_clock', 'claim', true)",
+  )
+  const due = (try dbQuery(
+    tx,
+    "SELECT household_id, wake_at_ms FROM grace_reminder_wakes WHERE wake_at_ms <= $1 ORDER BY wake_at_ms, household_id LIMIT 1",
+    [nowMs],
+  )).rows[0]
+  if (due === undefined) return undefined
+  return { householdId: try decodeText(due, "household_id"), wakeAtMs: try decodeInt(due, "wake_at_ms") }
+}
+
+export effect function withDueReminderWake<A, E>(
+  db: EnclaveDbClient, nowMs: number, body: (tx: EnclaveDbQueryable, householdId: string) => A!E,
+) {
+  return try runInDbTransaction(db, (tx) => effect {
+    const due = try nextDueReminderWake(tx, nowMs)
+    if (due === undefined) return { kind: "empty" as const }
+    const { householdId, wakeAtMs } = due
+    const key = try lockHouseholdAndReadHdek(tx, householdId)
+    const claimed = (try dbQuery(
+      tx,
+      "DELETE FROM grace_reminder_wakes WHERE household_id = $1 AND wake_at_ms = $2 RETURNING household_id",
+      [householdId, wakeAtMs],
+    )).rows[0]
+    if (claimed === undefined || key?.hdek_status !== "HdekActive") return { kind: "skipped" as const }
+    const value = try body(tx, householdId)
+    return { kind: "ok" as const, value }
+  })
+}
+
+export effect function withReminderHousehold<A, E>(
+  db: EnclaveDbClient, householdId: string, body: (tx: EnclaveDbQueryable) => A!E,
+) {
+  return try withCarrierHouseholdTransaction(db, householdId, body)
 }
 
 export effect function persistRemindersState(

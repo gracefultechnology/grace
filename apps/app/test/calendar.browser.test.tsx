@@ -799,7 +799,9 @@ it("A one-time reminder belongs to its day and wakes with Reminders closed, with
   await act(() => userEvent.click(page.getByRole("radio", { name: "Once" })));
   await act(() => userEvent.fill(page.getByLabelText("Time", { exact: true }), "08:01"));
   await click("Save reminder");
-  await expect.element(page.getByText("Water the orchids", { exact: true }).first()).toBeVisible();
+  const upcoming = page.getByRole("region", { name: "Today", exact: true });
+  await expect.element(upcoming.getByRole("button", { name: "Water the orchids Once at 08:01", exact: true })).toBeVisible();
+  expect(upcoming.element().textContent.match(/08:01/g)).toHaveLength(1);
   await click("Close Reminders");
   await click("Page 1");
   await tapHomeCalendar();

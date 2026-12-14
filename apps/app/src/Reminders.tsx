@@ -252,12 +252,14 @@ function ReminderDetailView({
         <Panel className="flex flex-col gap-3">
           <div className="flex items-center justify-between gap-3">
             <PageHeading level="section">Reminder</PageHeading>
-            <SignalBadge
-              tone={reminder.outcome === "Done" ? "ok" : reminder.outcome === "Reminded" ? "signal" : "neutral"}
-              size="sm"
-            >
-              {reminderTabletStatus(reminder, helperName)}
-            </SignalBadge>
+            {reminder.outcome !== "Upcoming" && (
+              <SignalBadge
+                tone={reminder.outcome === "Done" ? "ok" : reminder.outcome === "Reminded" ? "signal" : "neutral"}
+                size="sm"
+              >
+                {reminderTabletStatus(reminder, helperName)}
+              </SignalBadge>
+            )}
           </div>
           {lastNotice && <Alert variant="caution">{lastNotice}</Alert>}
           <PageText>{reminderRecurrenceLabel(reminder)}{reminder.startDate ? ` · ${reminder.startDate}` : ""}</PageText>
@@ -420,7 +422,8 @@ export function Reminders({ onClose, ...cover }: Covered & { onClose: () => void
                     >
                       <span className="block text-lead leading-[30px] font-bold text-chrome">{reminder.title}</span>
                       <span className="mt-0.5 block text-body leading-[26px] font-medium text-muted-foreground">
-                        {reminderRecurrenceLabel(reminder)} · {reminderTabletStatus(reminder, helperName)}
+                        {reminderRecurrenceLabel(reminder)}
+                        {reminderOffersDone(reminder) && ` · ${reminderTabletStatus(reminder, helperName)}`}
                       </span>
                     </button>
                     <div className="flex flex-none items-center gap-2">
@@ -432,7 +435,7 @@ export function Reminders({ onClose, ...cover }: Covered & { onClose: () => void
                         >
                           I did it
                         </Button>
-                      ) : (
+                      ) : reminder.outcome !== "Upcoming" && (
                         <SignalBadge tone={reminder.outcome === "Done" ? "ok" : "neutral"} size="sm">
                           {reminderTabletStatus(reminder, helperName)}
                         </SignalBadge>

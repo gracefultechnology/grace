@@ -41,7 +41,7 @@ import {
 } from "../companionTypes.ts"
 import { recordNotificationsReceipt } from "../receipts.vibe"
 import type { CompanionNativeBridge } from "../nativePlugins.ts"
-import type { EnclaveClient } from "../enclaveClient.vibe"
+import type { EnclaveClient, EnclaveRemindersSnapshot } from "../enclaveClient.vibe"
 import { invokeNativeCall } from "../kinds/nativeBridge.vibe"
 import { ActionRefused, ensureAllowed, type CompanionSession } from "./session.vibe"
 import type { ReactiveStore } from "./reactiveStore.ts"
@@ -103,6 +103,7 @@ export effect function receivePlanWatches(
   serverNowMs: number,
   reminderRevision: number,
   stored: Readonly<Record<string, unknown>>,
+  tabletWatches: EnclaveRemindersSnapshot["tabletWatches"],
 ) {
   const notifier = verifiedRelayNotifySender({ source: "EnclaveNotifier", verifiedByEnclave: true })
   const reporter = verifiedRelayNotifySender({ source: "TabletReporter", verifiedByEnclave: true })
@@ -121,32 +122,48 @@ export effect function receivePlanWatches(
     }
   }
   const pending = new Set<string>()
-  const today = new Date(serverNowMs)
-  const previous = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1)
-  for (const day of [formatDateIso(previous), formatDateIso(today)]) {
-    for (const plan of plans) {
-      if (!plan.tellFamily || !reminderOnDay(plan, day)) continue
-      const item = reminderForDay(plan, day)
-      const minute = parseClockMinute(item.time)
-      if (minute === undefined || item.outcome === "Done" || item.outcome === "Skipped") continue
-      const due = new Date(`${day}T00:00:00`)
-      due.setMinutes(minute)
-      const dueMin = Math.floor(due.getTime() / 60_000)
-      if (!Number.isSafeInteger(dueMin) || dueMin < 0 || (day !== formatDateIso(today) && toMin - dueMin > 122)) continue
-      if ((item.outcome === "Reminded" || item.outcome === "Missed") && canReportTabletContact(try notifications.get(), dueMin, reporter)) {
-        try notifications.send({ type: "reportTabletContact", atMin: dueMin }, reporter)
+  const occurrences = []
+  if (tabletWatches !== undefined) {
+    for (const item of tabletWatches) {
+      if (!Number.isSafeInteger(item.dueMin) || !Number.isSafeInteger(item.ready) || !Number.isSafeInteger(item.lastContactMin) ||
+        !plans.some((p) => p.tellFamily && p.id === item.plan)) continue
+      occurrences.push(item)
+    }
+  } else {
+    const today = new Date(serverNowMs)
+    const previous = new Date(today.getFullYear(), today.getMonth(), today.getDate() - 1)
+    for (const day of [formatDateIso(previous), formatDateIso(today)]) {
+      for (const plan of plans) {
+        if (!plan.tellFamily || !reminderOnDay(plan, day)) continue
+        const item = reminderForDay(plan, day)
+        const minute = parseClockMinute(item.time)
+        if (minute === undefined || item.outcome === "Done" || item.outcome === "Skipped") continue
+        const due = new Date(`${day}T00:00:00`)
+        due.setMinutes(minute)
+        const dueMin = Math.floor(due.getTime() / 60_000)
+        if (!Number.isSafeInteger(dueMin) || dueMin < 0 || (day !== formatDateIso(today) && toMin - dueMin > 122)) continue
+        const lastContactMin = item.outcome === "Reminded" || item.outcome === "Missed" ? dueMin : 0
+        const ready = item.outcome === "Snoozed" ? Date.parse(item.snoozedUntilIso) : 0
+        occurrences.push({ plan: plan.id, dueMin, lastContactMin, ready })
       }
-      const occurrenceId = `plan/${plan.id}/${dueMin}`
-      if (fired.has(occurrenceId)) continue
-      if (canWatchReminder(try notifications.get(), occurrenceId, dueMin, notifier)) {
-        try notifications.send({ type: "watchReminder", occurrenceId, dueMin }, notifier)
-      }
-      pending.add(occurrenceId)
-      if (item.outcome === "Snoozed" && Date.parse(item.snoozedUntilIso) > serverNowMs) continue
-      if (canFireReminderWatch(try notifications.get(), occurrenceId, clock)) {
+    }
+  }
+  for (const { plan, dueMin, lastContactMin, ready } of occurrences) {
+    if (canReportTabletContact(try notifications.get(), lastContactMin, reporter)) {
+      try notifications.send({ type: "reportTabletContact", atMin: lastContactMin }, reporter)
+    }
+    const occurrenceId = `plan/${plan}/${dueMin}`
+    if (fired.has(occurrenceId)) continue
+    if (canWatchReminder(try notifications.get(), occurrenceId, dueMin, notifier)) {
+      try notifications.send({ type: "watchReminder", occurrenceId, dueMin }, notifier)
+    }
+    pending.add(occurrenceId)
+    if (ready > serverNowMs) continue
+    if (canFireReminderWatch(try notifications.get(), occurrenceId, clock)) {
+      if (tabletWatches === undefined) {
         try enclave.syncNotifications({ action: "fireReminderWatch", data: { occurrenceId, dueMin, reminderRevision } })
-        try notifications.send({ type: "fireReminderWatch", occurrenceId }, clock)
       }
+      try notifications.send({ type: "fireReminderWatch", occurrenceId }, clock)
     }
   }
   for (const watch of (try notifications.get()).watches) {

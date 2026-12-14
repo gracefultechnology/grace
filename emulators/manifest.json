@@ -12,7 +12,7 @@
         "emulators/index.ts"
       ],
       "status": "unverified",
-      "contractHash": "f8bca74d6ec61e7c2b68574b5ac8905abd4e1df4b299dc92c810253b011d896f",
+      "contractHash": "a8cb3f9dc99a0e050d27f4e79afcaa3415e8945a80c86d0dea27978cb24e944f",
       "notes": "AWS S3 XML namespace alias covered by the AWS S3 PHI bucket emulator."
     },
     {
@@ -26,7 +26,7 @@
         "emulators/push.ts"
       ],
       "status": "unverified",
-      "contractHash": "e35548f4ce02a86be3ed2deba116f4cbbbff7a211307acce7abf38e9fec0d7df",
+      "contractHash": "be45d4cfe9dbd385b04f85ecad1bc0a30d5cb8241030eb4e4283dc6b2e57c358",
       "notes": "Stateful Apple Push Notification service (APNs) HTTP/2 emulator (POST /3/device/:token with apns-id and BadDeviceToken/Unregistered checks)."
     },
     {
@@ -41,7 +41,7 @@
         "emulators/seed-data.ts"
       ],
       "status": "unverified",
-      "contractHash": "cd0d1e3fa7c674100be9ff1a88470483bd96063414e8c0c96a505f7c2bd8c651",
+      "contractHash": "45928723bed13f68da33e5464133404e17a15884af11315fcb4823a063b0945c",
       "notes": "Stateful Mozilla/Thunderbird and domain autoconfig XML emulator with seeded consumer ISP and SRV-only domains."
     },
     {
@@ -56,7 +56,7 @@
         "emulators/telnyx.ts"
       ],
       "status": "unverified",
-      "contractHash": "e4a0dd958cbff95cd4790f47aa2ed6a54b8622699aea34071618f21bfcdd2ec9",
+      "contractHash": "f9a618098a9052a10118257dc7de30575c2c55b2ee332854cad8db451def35f1",
       "notes": "Carrier inbound webhook emulator (/__control/inbound-webhook with x-grace-carrier-secret)."
     },
     {
@@ -70,7 +70,7 @@
         "emulators/index.ts"
       ],
       "status": "unverified",
-      "contractHash": "8d0714d62ad291ca0ac608b370de97e5d08446e2fa4d84d91dd8ba3cf53f4621",
+      "contractHash": "1b7793d44ccb06ee2bc915aac266b051500b54c316416e523ced3ffdbe506aec",
       "notes": "Deterministic Cartesia HTTP + RFC 6455 WebSocket TTS/STT emulator using RIFF/WAVE and raw PCM16 fixtures with /__control/transcript."
     },
     {
@@ -85,8 +85,8 @@
         "emulators/shared.ts"
       ],
       "status": "verified",
-      "contractHash": "158d1685afe4d4fb664347ef338bdc3c62d98b3c8578381554c14774cf0bb51d",
-      "verifiedAt": "2026-12-14T00:33:52.143Z",
+      "contractHash": "f5573a47f1a761412c5a0d331f7fca9f9a164571914d9c1d84a9aa8c3fd1ec9b",
+      "verifiedAt": "2026-12-14T03:16:22.001Z",
       "verifiedEndpoints": [
         "GET /v1/models",
         "POST /v1/chat/completions"
@@ -107,7 +107,7 @@
         "emulators/shared.ts"
       ],
       "status": "unverified",
-      "contractHash": "ad0beabad9c37048324d95caa4c137b947c78f78c2f59dc465376aaf75966e58",
+      "contractHash": "92622b7abefd4127ee6e07f7c00d7f52f939aa93cb104694d76fb786c0b099ab",
       "notes": "Stateful Checkbook Grace-contract and vendor-shaped sandbox emulator (/v3/check/digital, /v3/check/physical, /v3/check/:id, /v3/payments, /v3/payments/:ref/void, /__control/send-webhook)."
     },
     {
@@ -122,7 +122,7 @@
         "emulators/shared.ts"
       ],
       "status": "unverified",
-      "contractHash": "424b8b41bcb65fe0aed16612f18c444e15c03e17f8c6c70985eb46d9bb4f306b",
+      "contractHash": "a4c2a5e20926129a90b2d324f63aaed023449f307c67204c104a1c0cd0658e19",
       "notes": "Stateful Cloudflare Workers AI REST emulator (accounts, embeddings, Clairic extraction, Clef decisions, and Qwen chat completions)."
     },
     {
@@ -137,7 +137,7 @@
         "emulators/shared.ts"
       ],
       "status": "unverified",
-      "contractHash": "8369a26abdfa2c9a1921423aa857bb24a9b9209492e1ed3d8f16dacb59102612",
+      "contractHash": "2be8c5fc763925de84b6cfdb77e48a2d11ba327f99a7f9d938df0160557bebf0",
       "notes": "Stateful captive-portal and /generate_204 connectivity probe emulator with portal reset on mode changes."
     },
     {
@@ -151,7 +151,7 @@
         "emulators/index.ts"
       ],
       "status": "unverified",
-      "contractHash": "f590d4a3861503666bbb80903a8ef1a9b54030f9716f58e5e822ab7dbbd6aaf8",
+      "contractHash": "a74efccc9a2a663fe719edb0d992c5f35dcfaa9481387bb73ba1ae4a42a034b8",
       "notes": "Default Google Places base URL constant covered by google-places emulator."
     },
     {
@@ -165,7 +165,7 @@
         "emulators/rxnorm-openfda.ts"
       ],
       "status": "unverified",
-      "contractHash": "72110ea2ada7febc01bd5f2f16987b3eefbfba851f297bf4228c06342d19fd22",
+      "contractHash": "09255ab50649e01bfb8a7f44f0a941b7342de1f5a2530eea58e4b6d944a687c8",
       "notes": "Default openFDA base URL constant covered by rxnorm-openfda emulator."
     },
     {
@@ -179,7 +179,7 @@
         "emulators/rxnorm-openfda.ts"
       ],
       "status": "unverified",
-      "contractHash": "72110ea2ada7febc01bd5f2f16987b3eefbfba851f297bf4228c06342d19fd22",
+      "contractHash": "09255ab50649e01bfb8a7f44f0a941b7342de1f5a2530eea58e4b6d944a687c8",
       "notes": "Default RxNav base URL constant covered by rxnorm-openfda emulator."
     },
     {
@@ -194,7 +194,7 @@
         "emulators/seed-data.ts"
       ],
       "status": "unverified",
-      "contractHash": "cd0d1e3fa7c674100be9ff1a88470483bd96063414e8c0c96a505f7c2bd8c651",
+      "contractHash": "45928723bed13f68da33e5464133404e17a15884af11315fcb4823a063b0945c",
       "notes": "Stateful DNS-over-HTTPS SRV resolver emulator for email server discovery."
     },
     {
@@ -216,7 +216,7 @@
         "emulators/websites.ts"
       ],
       "status": "unverified",
-      "contractHash": "682bfa82014a19fe027708b6a8b978547166c43c3ec4a793f8f94eaf7ff35b36",
+      "contractHash": "1231860c66a4f0389afd87ddefae2eff4da03c6e20f223769ddd413dcce7fc91",
       "notes": "Loopback website fixture with seeded journeys and /__control/tasks, state, verify and reset controls."
     },
     {
@@ -230,7 +230,7 @@
         "emulators/push.ts"
       ],
       "status": "unverified",
-      "contractHash": "e35548f4ce02a86be3ed2deba116f4cbbbff7a211307acce7abf38e9fec0d7df",
+      "contractHash": "be45d4cfe9dbd385b04f85ecad1bc0a30d5cb8241030eb4e4283dc6b2e57c358",
       "notes": "Stateful Firebase Cloud Messaging (FCM) HTTP v1 emulator (POST /v1/projects/:project/messages:send with Bearer auth and UNREGISTERED checks)."
     },
     {
@@ -244,7 +244,7 @@
         "emulators/rxnorm-openfda.ts"
       ],
       "status": "unverified",
-      "contractHash": "72110ea2ada7febc01bd5f2f16987b3eefbfba851f297bf4228c06342d19fd22",
+      "contractHash": "09255ab50649e01bfb8a7f44f0a941b7342de1f5a2530eea58e4b6d944a687c8",
       "notes": "Deterministic FDA host alias covered by rxnorm-openfda emulator."
     },
     {
@@ -262,7 +262,7 @@
         "emulators/shared.ts"
       ],
       "status": "unverified",
-      "contractHash": "7fdef7fb8e6343f1d5446915f3a0cc032b3117dd7403a755ed264c7514e686f0",
+      "contractHash": "a59821a71dbf8a2d47015a120546687160bfb6d5d3ccd07fef442ed5e52a775a",
       "notes": "Stateful Google OAuth2/OIDC (PKCE, /v1/userinfo), full Gmail v1 (profile, history, labels, threads, messages, suspicion, attachments, drafts, /__control/inject), and Calendar v3 (If-Match/etag, RRULE) emulator."
     },
     {
@@ -276,7 +276,7 @@
         "emulators/index.ts"
       ],
       "status": "unverified",
-      "contractHash": "f590d4a3861503666bbb80903a8ef1a9b54030f9716f58e5e822ab7dbbd6aaf8",
+      "contractHash": "a74efccc9a2a663fe719edb0d992c5f35dcfaa9481387bb73ba1ae4a42a034b8",
       "notes": "Stateful Google Places Text Search v1 emulator (/v1/places:searchText with X-Goog-Api-Key and X-Goog-FieldMask)."
     },
     {
@@ -293,7 +293,7 @@
         "emulators/seed-data.ts"
       ],
       "status": "unverified",
-      "contractHash": "9f4f284ce805fbe1ad2b449eb72ddd63a95e92557e1d6aa3b5e85007abd98422",
+      "contractHash": "c2cf0c4a525b38937cb86822a59ab74ef5e4257ed5d6a96d9a43702633256008",
       "notes": "Stateful Grace Cloud Zone-1 HIPAA Enclave emulator covering all /api/product/enclave/* routes, Grace Cloud auth, Cloudflare edge rejection, WORM audit chain, Pass 6 circle, calling, LiveKit webhooks, concierge verticals, companion sync, and KMS/S3 crypto-shredding."
     },
     {
@@ -316,7 +316,7 @@
         "emulators/shared.ts"
       ],
       "status": "unverified",
-      "contractHash": "1ef3ae7a8124c6af61734f49971feeef71d7d4af79605b9e518ed790e9a25b47",
+      "contractHash": "658ca0e5caa71cf825758020f8fb197833dc777eca0e3acab1291dc7280061e5",
       "notes": "Stateful HTTP + binary WebSocket Grace Cloud Worker emulator (also exposes VITE_GRACE_CLOUD_WEB_ORIGIN) with email OTP, 2FA/SMS OTP, password backup, refresh cookies, Stripe webhooks, Gmail/Calendar/non-Google CRUD, and speech/LLM presets."
     },
     {
@@ -332,7 +332,7 @@
         "emulators/shared.ts"
       ],
       "status": "unverified",
-      "contractHash": "74fd2bc77bd35551821b5a56f3da4af3432a6fb24f278da4cd244093bc9036ea",
+      "contractHash": "7fbd4f1d229321bbc4dc4e7a5a30f1b73740f5a0d7089b3b368373ba826846da",
       "notes": "Stateful Grocery & Instacart emulator (/v1/shopping-list-links, /v1/orders, and vendor /idp/v1/products/products_link with Bearer auth and Idempotency-Key replay)."
     },
     {
@@ -348,7 +348,7 @@
         "emulators/shared.ts"
       ],
       "status": "unverified",
-      "contractHash": "74fd2bc77bd35551821b5a56f3da4af3432a6fb24f278da4cd244093bc9036ea",
+      "contractHash": "7fbd4f1d229321bbc4dc4e7a5a30f1b73740f5a0d7089b3b368373ba826846da",
       "notes": "Vendor-shaped Instacart Developer Platform sandbox emulator (/idp/v1/products/products_link)."
     },
     {
@@ -369,7 +369,7 @@
         "emulators/websites.ts"
       ],
       "status": "unverified",
-      "contractHash": "c3ca2baa1a2eab450db47febf4901342ff2de9d646a6d5970c700965f9288b79",
+      "contractHash": "147cc6b811da25a456a77d99cbd7cd33e83f45799d6e744267d2e9cfb5f121ea",
       "notes": "Loopback website fixture with seeded journeys and /__control/tasks, state, verify and reset controls."
     },
     {
@@ -392,7 +392,7 @@
         "emulators/websites.ts"
       ],
       "status": "unverified",
-      "contractHash": "a57d21ff47f05d60341fa42026a29fdd1b5170fba2bf474798f1d16305117da5",
+      "contractHash": "5241fd94c4c514e05e8d01fabbf1dfd5b213fc99b49ccc1ce7f9d8bb9f3646af",
       "notes": "Loopback website fixture with seeded journeys and /__control/tasks, state, verify and reset controls."
     },
     {
@@ -407,7 +407,7 @@
         "emulators/seed-data.ts"
       ],
       "status": "unverified",
-      "contractHash": "80f58255a2ef7234d412822c0704297b1c0381d2453c8f30b41f75861e4b7366",
+      "contractHash": "40adb27f50b3df60d06b2183ec68483f6850d269d51d316fdaf6c3fbde9cff56",
       "notes": "Stateful AWS KMS emulator (TrentService.ScheduleKeyDeletion, DescribeKey, CreateKey) for H-DEK crypto-shredding."
     },
     {
@@ -420,7 +420,7 @@
         "emulators/radio.ts"
       ],
       "status": "unverified",
-      "contractHash": "0408fa3e63d4374ec502c16c081b9771e227cf99fd0ae0a7ee4d95d589ff07a7",
+      "contractHash": "9a46275c61899988f055747a26a69e11e8669e35eb01e2a687dcb71a2a2e3f32",
       "notes": "Oldies station audio served locally as deterministic WAV with byte-range support."
     },
     {
@@ -434,7 +434,7 @@
         "emulators/livekit.ts"
       ],
       "status": "unverified",
-      "contractHash": "9ac74c7775a8627bb07c675453025f5c518f4ca0670fc471cd0b1ade5d590267",
+      "contractHash": "326ce0dae46e8554392c000135771654ef88140690f4607fa709a66542054157",
       "notes": "LiveKit API key alias covered by the LiveKit BAA SFU emulator."
     },
     {
@@ -449,7 +449,7 @@
         "emulators/seed-data.ts"
       ],
       "status": "unverified",
-      "contractHash": "2bc8f1a85f7d0d07af0d1c4fc8b01919929086572a39edd18ca56ac452eef198",
+      "contractHash": "d3e2c9a45266e7af7aa2541e4cf426c3490b1b166cfe09968c5dc11149fa9981",
       "notes": "Stateful LiveKit BAA SFU HTTP RoomService + RFC 6455 WebSocket signaling emulator."
     },
     {
@@ -464,7 +464,7 @@
         "emulators/shared.ts"
       ],
       "status": "unverified",
-      "contractHash": "f795a2176904c305a2ba3c471683d7eb61d9039de457b31493647f743b57e7f9",
+      "contractHash": "aeacd1bf9aed41d94fac3d716693beb4c43ee4f32ea4008cc20af07002161ba2",
       "notes": "Stateful Lyft Healthcare /v1/trips dispatch and cancellation emulator with Bearer auth."
     },
     {
@@ -481,7 +481,7 @@
         "emulators/shared.ts"
       ],
       "status": "unverified",
-      "contractHash": "44a46b1e6ab27f25ce51e59e1721de0c4b5bcf20178bc8c5aea651995f5a0590",
+      "contractHash": "88b61375dae78302bf0dbaeb5b2419bf5daf996bedebd95453d4c987348557c8",
       "notes": "Stateful Outlook/Graph, Yahoo, iCloud, AOL, and generic IMAP/SMTP/CalDAV provider emulator with OAuth consent pages, drafts, calendar CRUD, and 2FA/app-password fixtures."
     },
     {
@@ -495,7 +495,7 @@
         "emulators/rxnorm-openfda.ts"
       ],
       "status": "unverified",
-      "contractHash": "72110ea2ada7febc01bd5f2f16987b3eefbfba851f297bf4228c06342d19fd22",
+      "contractHash": "09255ab50649e01bfb8a7f44f0a941b7342de1f5a2530eea58e4b6d944a687c8",
       "notes": "Deterministic NIH RxNav host alias covered by rxnorm-openfda emulator."
     },
     {
@@ -510,7 +510,7 @@
         "emulators/shared.ts"
       ],
       "status": "unverified",
-      "contractHash": "b94a1bbbd7982264f3f79a4128bd3953a3252d4b54b68bfa6aeabd0c39433788",
+      "contractHash": "56548f693ae7e549dcc5e4d26f365a02e96635aace4b0306984a94c3d35cb5fc",
       "notes": "OpenAI-compatible Ollama local LLM emulator (/v1/chat/completions, /v1/models, /api/tags)."
     },
     {
@@ -525,7 +525,7 @@
         "emulators/shared.ts"
       ],
       "status": "unverified",
-      "contractHash": "b94a1bbbd7982264f3f79a4128bd3953a3252d4b54b68bfa6aeabd0c39433788",
+      "contractHash": "56548f693ae7e549dcc5e4d26f365a02e96635aace4b0306984a94c3d35cb5fc",
       "notes": "Stateful OpenAI chat completions (JSON + json_object + SSE), responses, embeddings, and models emulator."
     },
     {
@@ -539,7 +539,7 @@
         "emulators/rxnorm-openfda.ts"
       ],
       "status": "unverified",
-      "contractHash": "72110ea2ada7febc01bd5f2f16987b3eefbfba851f297bf4228c06342d19fd22",
+      "contractHash": "09255ab50649e01bfb8a7f44f0a941b7342de1f5a2530eea58e4b6d944a687c8",
       "notes": "Deterministic openFDA /drug/label.json monograph lookup emulator."
     },
     {
@@ -555,7 +555,7 @@
         "emulators/shared.ts"
       ],
       "status": "unverified",
-      "contractHash": "ad0beabad9c37048324d95caa4c137b947c78f78c2f59dc465376aaf75966e58",
+      "contractHash": "92622b7abefd4127ee6e07f7c00d7f52f939aa93cb104694d76fb786c0b099ab",
       "notes": "Stateful Plaid Grace-contract and vendor-shaped sandbox emulator (/v1/link/token, /v1/item/exchange, /v1/transactions/sync, /v1/rolling-average, /link/token/create, /item/public_token/exchange, /transactions/sync)."
     },
     {
@@ -568,7 +568,7 @@
         "emulators/radio.ts"
       ],
       "status": "unverified",
-      "contractHash": "0408fa3e63d4374ec502c16c081b9771e227cf99fd0ae0a7ee4d95d589ff07a7",
+      "contractHash": "9a46275c61899988f055747a26a69e11e8669e35eb01e2a687dcb71a2a2e3f32",
       "notes": "Classical station audio served locally as deterministic WAV with byte-range support."
     },
     {
@@ -582,7 +582,7 @@
         "emulators/redis-rest.ts"
       ],
       "status": "unverified",
-      "contractHash": "568491ed25a6e07ab994f16e377753375118fe747fa373ecce2a6ffc0eab0c10",
+      "contractHash": "65d87d0d00b27b1c8b637a0280d427d4de1778967a842173c69b6341eb13d402",
       "notes": "Stateful Upstash/Redis REST emulator supporting strings, hashes, MGET, SET NX, EVAL/EVAL_RO, pipeline, custom execute delegates, and /__control/command-fault."
     },
     {
@@ -596,7 +596,7 @@
         "emulators/rxnorm-openfda.ts"
       ],
       "status": "unverified",
-      "contractHash": "72110ea2ada7febc01bd5f2f16987b3eefbfba851f297bf4228c06342d19fd22",
+      "contractHash": "09255ab50649e01bfb8a7f44f0a941b7342de1f5a2530eea58e4b6d944a687c8",
       "notes": "Deterministic NLM RxNav /REST/rxcui/:rxcui/properties.json drug lookup emulator."
     },
     {
@@ -611,7 +611,7 @@
         "emulators/seed-data.ts"
       ],
       "status": "unverified",
-      "contractHash": "80f58255a2ef7234d412822c0704297b1c0381d2453c8f30b41f75861e4b7366",
+      "contractHash": "40adb27f50b3df60d06b2183ec68483f6850d269d51d316fdaf6c3fbde9cff56",
       "notes": "Stateful AWS S3 PHI bucket emulator (PUT/GET/DELETE objects and household prefix purge)."
     },
     {
@@ -624,7 +624,7 @@
         "emulators/radio.ts"
       ],
       "status": "unverified",
-      "contractHash": "0408fa3e63d4374ec502c16c081b9771e227cf99fd0ae0a7ee4d95d589ff07a7",
+      "contractHash": "9a46275c61899988f055747a26a69e11e8669e35eb01e2a687dcb71a2a2e3f32",
       "notes": "Big band, jazz and country station audio served locally as deterministic WAV with byte-range support."
     },
     {
@@ -647,7 +647,7 @@
         "emulators/websites.ts"
       ],
       "status": "unverified",
-      "contractHash": "ef53233c552a8438506fd20e73eca7b9d984cba3e1a6440c019e9c329fdc4c78",
+      "contractHash": "36fc12a80fa990a864e4404ef145bd1afcac9a6ad8656f2664955c1f15d1a8da",
       "notes": "Loopback website fixture with seeded journeys and /__control/tasks, state, verify and reset controls."
     },
     {
@@ -660,7 +660,7 @@
         "emulators/radio.ts"
       ],
       "status": "unverified",
-      "contractHash": "0408fa3e63d4374ec502c16c081b9771e227cf99fd0ae0a7ee4d95d589ff07a7",
+      "contractHash": "9a46275c61899988f055747a26a69e11e8669e35eb01e2a687dcb71a2a2e3f32",
       "notes": "News station audio served locally as deterministic WAV with byte-range support."
     },
     {
@@ -676,7 +676,7 @@
         "emulators/stripe.ts"
       ],
       "status": "unverified",
-      "contractHash": "adc26a9002a6deed8b73c34b2fea1bb1e1c9dec8d0ce3189ea6310b69b98caec",
+      "contractHash": "e2d1f07a4867b0b1d889318e9298f36197e89415cdce94ec0a8d5b948b6aeb14",
       "notes": "Stateful Stripe customers, prices, checkout (/c/pay and /checkout/pay), billing portal (/p/session and /billing/portal), seeded subscriptions, and signed webhook delivery via /__control/webhook."
     },
     {
@@ -697,7 +697,7 @@
         "emulators/websites.ts"
       ],
       "status": "unverified",
-      "contractHash": "22a87b7cf8fefb295038e8c54bd82ad97dc25836f427ccae1e1b8d842bed4e31",
+      "contractHash": "668ff88579a350c04a274d18c68b1afce40eb4789909d4caf02ec5ecbf6e7509",
       "notes": "Loopback website fixture with seeded journeys and /__control/tasks, state, verify and reset controls."
     },
     {
@@ -712,7 +712,7 @@
         "emulators/telnyx.ts"
       ],
       "status": "unverified",
-      "contractHash": "e4a0dd958cbff95cd4790f47aa2ed6a54b8622699aea34071618f21bfcdd2ec9",
+      "contractHash": "f9a618098a9052a10118257dc7de30575c2c55b2ee332854cad8db451def35f1",
       "notes": "Stateful Telnyx Call Control v2 emulator (/v2/calls, speak, transcription_stop/start, hold/unhold, bridge, hangup, inbound webhook)."
     },
     {
@@ -727,7 +727,7 @@
         "emulators/uber-health.ts"
       ],
       "status": "unverified",
-      "contractHash": "3de38a3f3daa5b779ec805f4c5d7d9c54b0ec9b629f7c9e07075f21f5e984372",
+      "contractHash": "7e6cbb194d543d0a76b6b1961ee5cf72945e0f2bf8df0107d7b0e2ccfd24c06c",
       "notes": "Vendor-shaped Uber OAuth and Health sandbox emulator (/oauth/v2/token, /v1/health/trips/estimates, /v1/health/trips, signed webhook)."
     },
     {
@@ -742,7 +742,7 @@
         "emulators/uber-health.ts"
       ],
       "status": "unverified",
-      "contractHash": "3de38a3f3daa5b779ec805f4c5d7d9c54b0ec9b629f7c9e07075f21f5e984372",
+      "contractHash": "7e6cbb194d543d0a76b6b1961ee5cf72945e0f2bf8df0107d7b0e2ccfd24c06c",
       "notes": "Stateful Uber Health Grace-contract and vendor-shaped sandbox emulator (/v1/quotes, /v1/trips, /oauth/v2/token, /v1/health/trips/estimates, /v1/health/trips, /__control/send-webhook)."
     },
     {
@@ -763,7 +763,7 @@
         "emulators/websites.ts"
       ],
       "status": "unverified",
-      "contractHash": "17b2be9aaf669dc56d2880bc0aeb9a99582a7d932773e20d0de236806d976751",
+      "contractHash": "3055336946192e8f837d7a87231ec4b1ee24b542b31e1af15c19d6e25309b9f7",
       "notes": "Loopback website fixture with seeded journeys and /__control/tasks, state, verify and reset controls."
     },
     {
@@ -784,7 +784,7 @@
         "emulators/websites.ts"
       ],
       "status": "unverified",
-      "contractHash": "3d983bd6a85a6f92ffd24e9a6b4dba1783858c130324f72472722bb31a937346",
+      "contractHash": "9fbe9be3003b5996d45f9a66fbfd0940eea7f155754e322815c8272add7e585f",
       "notes": "Loopback website fixture with seeded journeys and /__control/tasks, state, verify and reset controls."
     },
     {
@@ -807,7 +807,7 @@
         "emulators/websites.ts"
       ],
       "status": "unverified",
-      "contractHash": "0f6ede37e70d0789d02d4b90032042aba80e03f5ae09c0a7a1b4856f7992ea03",
+      "contractHash": "45be81ce3c0384aefa5558c2ea6e342ee0b4047e189b30aef5222d79d3d93ca9",
       "notes": "Loopback website fixture with seeded journeys and /__control/tasks, state, verify and reset controls."
     }
   ],

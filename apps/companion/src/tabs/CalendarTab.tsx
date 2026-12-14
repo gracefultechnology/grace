@@ -742,6 +742,7 @@ function ActiveCalendarEventCard({
   readonly busy: boolean;
   readonly onToggleGraceTells: (checked: boolean) => void;
   readonly onEditAppointment: (input: {
+    readonly expectedRevision?: number;
     readonly title: string;
     readonly place: string;
     readonly way: GettingThere;
@@ -752,6 +753,7 @@ function ActiveCalendarEventCard({
   readonly onDeleteClick: () => void;
 }) {
   const [editing, setEditing] = useState(false);
+  const [editRevision, setEditRevision] = useState<number>();
   const [editTitle, setEditTitle] = useState(calendar.title);
   const [editPlace, setEditPlace] = useState(calendar.place);
   const [editDate, setEditDate] = useState(calendarMeta.activeDate);
@@ -764,6 +766,7 @@ function ActiveCalendarEventCard({
     canEditAppointment(calendar, editTitle.trim() || calendar.title, editPlace.trim(), editWay, author);
 
   const startEditing = () => {
+    setEditRevision(calendarMeta.calendarRevision);
     setEditTitle(calendar.title);
     setEditPlace(calendar.place);
     setEditDate(calendarMeta.activeDate);
@@ -838,6 +841,7 @@ function ActiveCalendarEventCard({
                 className="min-h-11 rounded-full font-bold"
                 onClick={() => {
                   void onEditAppointment({
+                    expectedRevision: editRevision,
                     title: editTitle.trim(),
                     place: editPlace.trim(),
                     way: editWay,
@@ -961,6 +965,7 @@ export function CalendarTab() {
     ...currentCalendar,
     title: remote.title,
     place: remote.place,
+    gettingThere: remote.way ?? currentCalendar.gettingThere,
     graceTells: remote.graceTells,
     ...(remote.seenAtMin !== undefined ? { graceReceipt: "SheSawIt" as const, receiptAtMin: remote.seenAtMin } : {}),
   } : currentCalendar;
@@ -976,6 +981,7 @@ export function CalendarTab() {
   const [composerOpen, setComposerOpen] = useState(false);
   const [historyOpen, setHistoryOpen] = useState(false);
   const [deleteDialogOpen, setDeleteDialogOpen] = useState(false);
+  const [deleteRevision, setDeleteRevision] = useState<number>();
   const [selectedPreset, setSelectedPreset] = useState<string>("");
   const [customReason, setCustomReason] = useState("");
 
@@ -992,10 +998,11 @@ export function CalendarTab() {
     if (needsDeleteReason || linkedRideId !== "") {
       setSelectedPreset("");
       setCustomReason("");
+      setDeleteRevision(calendarMeta.calendarRevision);
       setDeleteDialogOpen(true);
       return;
     }
-    void run((shell) => shell.deleteCalendarEvent(""));
+    void run((shell) => shell.deleteCalendarEvent("", calendarMeta.calendarRevision));
   };
 
   if (!areaConnected(session, "calendar")) {
@@ -1076,7 +1083,7 @@ export function CalendarTab() {
             author={author}
             activeAuthor={activeAuthor}
             seniorLabel={seniorLabel}
-            eventWhenMin={uiMeta.calendarEventWhenMin}
+            eventWhenMin={parseTimeInput(calendarMeta.activeTime) ?? uiMeta.calendarEventWhenMin}
             totalDayRows={totalDayRows}
             canToggleGraceTells={canToggleGraceTells}
             busy={busy}
@@ -1119,7 +1126,7 @@ export function CalendarTab() {
                     size="sm"
                     aria-label={`Remove ${item.title}`}
                     className="min-h-11 rounded-full border-destructive/35 text-destructive"
-                    onClick={() => void run((shell) => shell.removeExtraCalendarEvent(item.id))}
+                    onClick={() => void run((shell) => shell.removeExtraCalendarEvent(item.id, calendarMeta.calendarRevision))}
                   >
                     <Trash2 aria-hidden size={15} />
                     Remove
@@ -1185,7 +1192,7 @@ export function CalendarTab() {
         canConfirmDelete={canConfirmDelete}
         busy={busy}
         onConfirm={() => {
-          void run((shell) => shell.deleteCalendarEvent(needsDeleteReason ? effectiveReason : "")).then((exit) => {
+          void run((shell) => shell.deleteCalendarEvent(needsDeleteReason ? effectiveReason : "", deleteRevision)).then((exit) => {
             if (Exit.isSuccess(exit)) setDeleteDialogOpen(false);
           });
         }}

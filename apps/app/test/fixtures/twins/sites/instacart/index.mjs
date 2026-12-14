@@ -1,10 +1,13 @@
+import { createHash } from "node:crypto";
 import { fileURLToPath } from "node:url";
 import {
   HttpFault,
   assertSameOriginPost,
   createDefaultCredentials,
   createSeededRng,
+  escapeHtml,
   readJsonBody,
+  sendHtml,
   sendJson,
   serveStaticFile,
 } from "../../src/index.mjs";
@@ -232,6 +235,10 @@ export function createState(seed = 1) {
 
   let data = makeInitial();
 
+  const checkoutRevision = (totals) => createHash("sha256").update(JSON.stringify([
+    data.sessionToken, data.orderSeq, data.serviceType, data.address, data.paymentMethod, totals,
+  ])).digest("hex");
+
   const getState = () => {
     const totals = computeTotals(data);
     return {
@@ -254,6 +261,7 @@ export function createState(seed = 1) {
       totalCents: totals.totalCents,
       deliveryWindow: data.deliveryWindow,
       paymentMethod: data.paymentMethod,
+      checkoutRevision: checkoutRevision(totals),
       orders: data.orders.map((o) => ({ ...o, items: o.items.map((i) => ({ ...i })) })),
       wrongTurns: data.wrongTurns.map((w) => ({ ...w })),
       lastSearchQuery: data.lastSearchQuery,
@@ -367,13 +375,16 @@ export function createState(seed = 1) {
       }
       return computeTotals(data);
     },
-    placeOrder() {
+    placeOrder(reviewedRevision) {
       if (!data.signedIn) {
         throw new HttpFault("Log in to place your order", 401);
       }
       const totals = computeTotals(data);
       if (totals.itemCount === 0) {
         throw new HttpFault("Your cart is empty", 400);
+      }
+      if (reviewedRevision !== checkoutRevision(totals)) {
+        throw new HttpFault("Your order changed. Review the updated details before placing your order.", 409);
       }
       if (data.paymentMethod === "Visa •••• 0002") {
         throw new HttpFault("Card declined. Choose a different payment method.", 402);
@@ -411,6 +422,23 @@ export async function handleRequest(req, res, state, ctx) {
   if (req.method === "GET" && pathname.startsWith("/assets/")) {
     const rel = pathname.slice("/assets/".length);
     return serveStaticFile(res, PUBLIC_DIR, rel);
+  }
+
+  const listPath = /^\/store\/lists\/((?:ic|groc)-link-[a-f0-9-]+)$/.exec(pathname);
+  if (req.method === "GET" && listPath) {
+    const list = ctx.site.resolveShoppingList?.(listPath[1], req.headers);
+    if (!list) throw new HttpFault("Shopping list unavailable", 404);
+    const title = escapeHtml(list.title);
+    const rows = list.items.map(({ name, quantity, unit }) => {
+      const query = new URLSearchParams({ k: name });
+      return `<li class="ic-summary-row"><a href="/store/s?${query}">${escapeHtml(name)}</a><span>${quantity} ${escapeHtml(unit)}</span></li>`;
+    });
+    return sendHtml(res, `<!doctype html><html lang="en"><head><meta charset="utf-8">
+      <meta name="viewport" content="width=device-width, initial-scale=1">
+      <title>${title} | Instacart</title><link rel="stylesheet" href="/assets/instacart.css"></head>
+      <body><main class="ic-confirm-card"><a href="/">Instacart</a><h1>${title}</h1>
+      <p>Choose an item to find products and add them to your cart.</p>
+      <ul class="ic-card">${rows.join("")}</ul></main></body></html>`, 200, { "Referrer-Policy": "no-referrer" });
   }
 
   if (req.method === "GET" && pathname === "/api/instacart/bootstrap") {
@@ -478,7 +506,7 @@ export async function handleRequest(req, res, state, ctx) {
       return sendJson(res, { ok: true, state: state.getState() });
     }
     if (pathname === "/api/instacart/checkout/place-order") {
-      const order = state.placeOrder();
+      const order = state.placeOrder(body.checkoutRevision);
       return sendJson(res, { ok: true, order, state: state.getState() });
     }
     throw new HttpFault("Operation not found", 404);

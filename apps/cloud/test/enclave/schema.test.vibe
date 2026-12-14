@@ -12,9 +12,11 @@ import { postTelnyxBaaJson } from "../../src/enclave/telnyx.egress.vibe"
 import { sha256HexUtf8 } from "../../src/enclaveCrypto.ts"
 import { jsonResponse, sessionToken } from "../../src/enclaveRequest.ts"
 import { NoEnclaveRoute, admitEnclaveRoute, enclaveMutationRoutes, handleEnclaveRequest, handleEnclaveRequestWithGateway } from "../../src/enclaveRoutes.vibe"
+import { dbQuery, loadRemindersState, recordReminderTabletContact, scheduleReminderWake, withDueReminderWake, withHouseholdTransaction, withReminderHousehold } from "../../src/enclaveStore.vibe"
 import { applyGraceMigrations, graceMigrationsDirectory, revokeGraceAppCloudReads, setGraceAppCredential } from "../../src/graceMigrations.vibe"
 import { NotThisSender } from "../../src/kinds/endpoint.vibe"
 import { createStoreEnclaveDbClient } from "../../src/server.vibe"
+import { enclaveUpgradeMigrations } from "./migrationNames.vibe"
 
 module node {
   import http from "node:http"
@@ -86,6 +88,61 @@ effect function runAs(role: string, householdId: string, sql: string, params: re
   })
 }
 
+effect function checkReminderWakeIsolation() {
+  const store = try Store
+  const db = createStoreEnclaveDbClient(store)
+  const future = 8100000000000000
+  try run("INSERT INTO grace_reminders_state (household_id) VALUES ('hh_old_a'), ('hh_old_b')")
+  try run("INSERT INTO grace_reminder_wakes (household_id, wake_at_ms) VALUES ('hh_old_a', 2), ('hh_old_b', $1)", [future])
+  const asCaregiver = try connectedAs("grace_app", withHouseholdTransaction(db, member.account, (caller, tx) => effect {
+    try scheduleReminderWake(tx, caller.householdId, 900)
+    try scheduleReminderWake(tx, caller.householdId, undefined)
+    try scheduleReminderWake(tx, caller.householdId, 800)
+    try scheduleReminderWake(tx, caller.householdId, 1000)
+    try recordReminderTabletContact(tx, caller.householdId, 700, "Etc/UTC")
+    return {
+      role: (try dbQuery(tx, "SELECT app_current_actor_role() AS role")).rows[0]?.role,
+      wakes: (try dbQuery(tx, "SELECT household_id FROM grace_reminder_wakes")).rows,
+      state: try loadRemindersState(tx, caller.householdId),
+    }
+  }))
+  try expectDeep(asCaregiver, { role: "PrimaryCaregiver", wakes: [], state: { revision: 1, reminders: [] } })
+  try run("INSERT INTO grace_care_circle_members (household_id, member_id, actor_role, member_status, invited_by, account_key) VALUES ($1, 'senior', 'SeniorOwner', 'ActiveMember', 'test', 'acc_schema_senior')", [household])
+  const asSenior = try connectedAs("grace_app", withHouseholdTransaction(db, "acc_schema_senior", (caller, tx) => effect {
+    try recordReminderTabletContact(tx, caller.householdId, 500, "Etc/UTC")
+    try recordReminderTabletContact(tx, caller.householdId, 499, "America/New_York")
+    try recordReminderTabletContact(tx, caller.householdId, 600)
+    return try loadRemindersState(tx, caller.householdId)
+  }))
+  try expectDeep(asSenior, { revision: 1, reminders: [], timeZone: "Etc/UTC", tabletSeenMs: 600 })
+  try expectDeep(try runAs("EnclaveSystem", "", "SELECT household_id FROM grace_reminder_wakes"), [])
+  try expectDeep(try runAs("EnclaveSystem", household, "SELECT household_id FROM grace_reminder_wakes"), [{ household_id: household }])
+  try expectDeep(try runAs("EnclaveSystem", household, "DELETE FROM grace_reminder_wakes WHERE household_id = 'hh_old_b' RETURNING household_id"), [])
+  const clock = try store.transaction(effect (tx) => {
+    try tx.query("SET LOCAL ROLE grace_app")
+    try tx.query("SELECT set_config('app.current_household_id', '', true), set_config('app.current_actor_role', 'EnclaveSystem', true), set_config('app.reminder_clock', 'claim', true)")
+    return {
+      due: (try tx.query("SELECT household_id FROM grace_reminder_wakes ORDER BY wake_at_ms")).map((row) => row.household_id),
+      privateRows: try tx.query("SELECT household_id FROM grace_reminders_state"),
+      deleted: try tx.query("DELETE FROM grace_reminder_wakes RETURNING household_id"),
+    }
+  })
+  try expectDeep(clock, { due: ["hh_old_a", household], privateRows: [], deleted: [] })
+  try expectDeep(try connectedAs("grace_app", withDueReminderWake(db, 5000, (_, id) => Effect.succeed(id))), { kind: "skipped" })
+  try expectDeep(try connectedAs("grace_app", withDueReminderWake(db, 999, (_, id) => Effect.succeed(id))), { kind: "empty" })
+  try run("INSERT INTO grace_household_keys (household_id, kms_key_arn, hdek_status) VALUES ('hh_old_b', 'alias/grace-hdek-old-b', 'HdekShredPending')")
+  try expectDeep(Exit.isFailure(try connectedAs("grace_app", exit(withReminderHousehold(db, "hh_old_b", () => Effect.succeed(true))))), true)
+  const failed = try connectedAs("grace_app", exit(withDueReminderWake(db, 5000, (tx, id) =>
+    dbQuery(tx, "UPDATE grace_reminders_state SET reminder_deliveries = '{}'::jsonb WHERE household_id = $1", [id]))))
+  try expectDeep(Exit.isFailure(failed), true)
+  const retried = try connectedAs("grace_app", withDueReminderWake(db, 5000, (tx, id) => effect {
+    try scheduleReminderWake(tx, id, future)
+    return (try dbQuery(tx, "SELECT household_id FROM grace_reminders_state")).rows
+  }))
+  try expectDeep(retried, { kind: "ok", value: [{ household_id: household }] })
+  try expectDeep(try connectedAs("grace_app", withDueReminderWake(db, future, (_, id) => Effect.succeed(id))), { kind: "empty" })
+}
+
 effect function ownDatabase() {
   try run("CREATE ROLE grace_owner LOGIN CREATEROLE NOSUPERUSER NOBYPASSRLS")
   const database = toText((try run("SELECT current_database() AS name"))[0]?.name)
@@ -106,17 +163,17 @@ effect function post(path: string, body: unknown, shred = false) {
   const store = try Store
   const url = new URL(`https://enclave.example.test/api/product/enclave/${path}`)
   const request = try HttpClientRequest.toWeb(try HttpClientRequest.post(url).pipe(HttpClientRequest.bodyJson(body)))
-  return try promise(() => handleEnclaveRequest(
+  return try handleEnclaveRequest(
     request,
     url,
     { ENCLAVE_ZONE_MODE: "two-zone-hipaa", WEB_ORIGIN: "https://app.example.test", PUBLIC_API_ORIGIN: "https://api.example.test", ZONE1_BAA_EXECUTED: "true" },
     createStoreEnclaveDbClient(store),
     member,
     shred ? { cryptoShredPort: { shredHousehold: () => Promise.resolve({ kmsScheduledDeletion: true, s3ObjectsPurged: true }) } } : {},
-  ))
+  )
 }
 
-describe(`The enclave schema (spec/platform/phiEnclave.md, "Story: Cryptographically shred a household's H-DEK on deletion while keeping 6-year WORM audits"; spec/shared/auditLog.md, "Story: Enforce immutable 6-year HIPAA WORM retention floor")`, () => {
+describe(`The enclave schema (spec/platform/phiEnclave.md, "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation"; spec/platform/phiEnclave.md, "Story: Cryptographically shred a household's H-DEK on deletion while keeping 6-year WORM audits"; spec/shared/auditLog.md, "Story: Enforce immutable 6-year HIPAA WORM retention floor")`, () => {
   it.effect("migrates as an owner that cannot bypass RLS, holds the audit chain, and a shred empties every household table", () => effect {
     provide Layer.mergeAll(NodeFileSystem.layer, storeLayer({ kind: "pglite", file: undefined })) {
       try ownDatabase()
@@ -126,7 +183,7 @@ describe(`The enclave schema (spec/platform/phiEnclave.md, "Story: Cryptographic
       }
       try runAs("PrimaryCaregiver", "hh_old_a", "INSERT INTO grace_documents (household_id, document_id, doc_category, visibility_scope, agent_context_allowed, indexed_for_rag, quarantine_status, ciphertext_blob) VALUES ('hh_old_a', 'doc', 'GeneralDocument', 'SeniorAndCaregiver', TRUE, TRUE, 'PendingOcr', 'x')")
 
-      try expectDeep(try connectedAs("grace_owner", applyGraceMigrations(2)), ["0204_grace_pass2_enclave_upgrades.sql", "0205_grace_enclave_hardening.sql", "0206_grace_household_creation_closed.sql", "0207_grace_pass6_enclave.sql", "0208_drop_legacy_break_glass.sql", "0208_grace_pass7_hardening.sql", "0209_grace_provider_operations.sql", "0209_grace_screen_permissions.sql"])
+      try expectDeep(try connectedAs("grace_owner", applyGraceMigrations(2)), enclaveUpgradeMigrations)
       try expectDeep(try connectedAs("grace_owner", applyGraceMigrations(3)), [])
       try expectDeep(
         try run("SELECT proname FROM pg_proc WHERE proname = 'app_current_break_glass_active'"),
@@ -208,6 +265,7 @@ describe(`The enclave schema (spec/platform/phiEnclave.md, "Story: Cryptographic
       try run("INSERT INTO grace_provider_event_inbox (provider, event_id, household_id, operation_id, provider_ref, event_type, observed_status, occurred_at, evidence_json, applied) VALUES ('Checkbook', 'evt-shred-1', $1, 'op-shred-1', 'cb-shred-1', 'check.paid', 'SawCompleted', NOW(), '{}'::jsonb, TRUE)", [household])
       try run("INSERT INTO grace_companion_sync (household_id, area, revision, data_json) VALUES ($1, 'digest', 1, '{}'::jsonb)", [household])
       try run("INSERT INTO grace_reminders_state (household_id, state_json, revision) VALUES ($1, '{\"reminders\":[]}'::jsonb, 1)", [household])
+      try checkReminderWakeIsolation()
       try run("INSERT INTO grace_wellness_state (household_id, state_json, revision) VALUES ($1, '{}'::jsonb, 1)", [household])
       try run("INSERT INTO grace_device_hardening_state (household_id, device_id, state_json, revision) VALUES ($1, 'primary-tablet', '{}'::jsonb, 1)", [household])
       try run("INSERT INTO grace_push_tokens (household_id, member_id, device_id, platform, token) VALUES ($1, 'primary', 'ios-1', 'apns', 'tok-apns-1')", [household])

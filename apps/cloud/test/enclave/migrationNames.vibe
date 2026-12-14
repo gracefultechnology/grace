@@ -1,0 +1,18 @@
+export const initialEnclaveMigrations = [
+  "0200_grace_households_rls.sql",
+  "0201_grace_audit_worm.sql",
+  "0202_grace_vault_envelopes.sql",
+  "0203_grace_documents_concierge.sql",
+] as const
+
+export const enclaveUpgradeMigrations = [
+  "0204_grace_pass2_enclave_upgrades.sql",
+  "0205_grace_enclave_hardening.sql",
+  "0206_grace_household_creation_closed.sql",
+  "0207_grace_pass6_enclave.sql",
+  "0208_drop_legacy_break_glass.sql",
+  "0208_grace_pass7_hardening.sql",
+  "0209_grace_provider_operations.sql",
+  "0209_grace_screen_permissions.sql",
+  "0210_grace_reminder_clock.sql",
+] as const

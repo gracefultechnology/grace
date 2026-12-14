@@ -1,0 +1,163 @@
+// spec/companion/notifications.md, "Story: Tell Susan when a reminder isn't answered"; spec/companion/notifications.md, "Story: Get a push only when something needs me, and never her private details"
+import { dispatchHouseholdPushBatch } from "./enclave/push.egress.vibe"
+import { generateRequestId } from "./enclaveRequest.ts"
+import type { EnclaveDbClient, EnclaveDbQueryable, EnclaveEnv, ReminderItem } from "./enclaveSchemas.ts"
+import {
+  appendPersistedAudit,
+  dbQuery,
+  loadCompanionSync,
+  loadPushTokens,
+  loadRemindersState,
+  scheduleReminderWake,
+  withDueReminderWake,
+  withReminderHousehold,
+} from "./enclaveStore.vibe"
+
+const minute = 60_000
+const day = 1440 * minute
+const delay = 62 * minute
+
+schema Receipt {
+  readonly plan: string
+  readonly due: number
+  readonly eventId: string
+  readonly sent: boolean
+  readonly retryAt: number
+}
+const receipts = Schema.fromJsonString(Schema.Array(Receipt))
+
+effect function deliveries(tx: EnclaveDbQueryable, householdId: string) {
+  const row = (try dbQuery(tx, "SELECT reminder_deliveries::text AS ledger FROM grace_reminders_state WHERE household_id = $1 FOR UPDATE", [householdId])).rows[0]
+  return try Schema.decodeUnknownEffect(receipts)(row?.ledger)
+}
+
+effect function writeDeliveries(tx: EnclaveDbQueryable, householdId: string, rows: readonly Receipt[]) {
+  try dbQuery(tx, "UPDATE grace_reminders_state SET reminder_deliveries = $2::jsonb WHERE household_id = $1", [householdId, JSON.stringify(rows)])
+}
+
+function clockMinutes(text: string, timeZone: string): number | undefined {
+  const match = /^(\d{1,2}):(\d{2})\s*(am|pm)?$/i.exec(text.trim())
+  if (!match) {
+    if (!/^\d{4}-\d{2}-\d{2}T/.test(text)) return undefined
+    const instant = Option.getOrUndefined(DateTime.makeZoned(text, { timeZone }))
+    if (instant === undefined) return undefined
+    const parts = DateTime.toParts(instant)
+    return parts.hour * 60 + parts.minute
+  }
+  const hour = Number(match[1])
+  const minutes = Number(match[2])
+  const period = match[3]?.toLowerCase()
+  if (hour > 23 || minutes > 59 || (period && (hour < 1 || hour > 12))) return undefined
+  return (period ? hour % 12 + (period === "pm" ? 12 : 0) : hour) * 60 + minutes
+}
+
+function occurrences(plans: readonly ReminderItem[], timeZone: string, now: number) {
+  const local = Option.getOrUndefined(DateTime.makeZoned(now, { timeZone }))
+  const items: { plan: string; due: number; ready: number }[] = []
+  if (local === undefined) return items
+  const today = Date.parse(DateTime.formatIsoDate(local))
+  for (const plan of plans) {
+    if (!plan.tellFamily) continue
+    const at = clockMinutes(plan.timeIso, timeZone)
+    if (at === undefined) continue
+    const start = plan.startDate ?? plan.timeIso.match(/^\d{4}-\d{2}-\d{2}(?=T)/)?.[0]
+    if (plan.recurrence === "Once" && !start) continue
+    const first = Math.max(today - day, start ? Date.parse(start) : today - day)
+    for (let offset = 0; offset <= 8; offset++) {
+      const date = first + offset * day
+      const iso = new Date(date).toISOString().slice(0, 10)
+      if (plan.recurrence === "Once" && iso !== start) break
+      if (plan.recurrence === "OnDays" && !plan.days?.includes(String(new Date(date).getUTCDay()))) continue
+      const same = !plan.outcomeDate || plan.outcomeDate === iso
+      const result = plan.history?.[iso] ?? (same ? plan.outcome : undefined)
+      if (result === "Skipped" || result === "Done" || (same && plan.done)) continue
+      const occurrence = Option.getOrUndefined(DateTime.makeZoned(date + at * minute, { timeZone, adjustForTimeZone: true }))
+      if (!occurrence || DateTime.formatIsoDate(occurrence) !== iso) continue
+      const due = DateTime.toEpochMillis(occurrence)
+      if (now - due >= day) continue
+      const snoozed = same && plan.snoozedUntilIso ? Date.parse(plan.snoozedUntilIso) : 0
+      const ready = Math.max(due + delay, Number.isFinite(snoozed) ? snoozed : 0)
+      items.push({ plan: plan.id, due, ready })
+      if (ready > now && due > now) break
+    }
+  }
+  return items
+}
+
+export function tabletWatches(plans: readonly ReminderItem[], timeZone: string, now: number, lastSeen: number) {
+  const today = Option.getOrUndefined(DateTime.makeZoned(now, { timeZone }))
+  if (!today) return []
+  const end = DateTime.toEpochMillis(DateTime.add(DateTime.startOf(today, "day"), { days: 1 }))
+  return occurrences(plans, timeZone, now)
+    .filter((item) => item.due < end)
+    .map((item) => ({
+      plan: item.plan,
+      dueMin: Math.floor(item.due / minute),
+      ready: item.ready,
+      lastContactMin: Math.floor(lastSeen / minute),
+    }))
+}
+
+effect function prepare(tx: EnclaveDbQueryable, householdId: string, now: number) {
+  const plans = try loadRemindersState(tx, householdId)
+  if (!plans.timeZone) return undefined
+  const items = occurrences(plans.reminders, plans.timeZone, now)
+  if (!items.length) return undefined
+  const prior = (try deliveries(tx, householdId)).filter((r) => now - r.due < 2 * day)
+  const pending = items.flatMap((item) => {
+    const record = prior.find((r) => r.due === item.due && r.plan === item.plan)
+    return record?.sent ? [] : [{ ...item, record, ready: Math.max(item.ready, record?.retryAt ?? 0) }]
+  }).sort((a, b) => a.ready - b.ready)
+  const item = pending[0]
+  if (!item) return undefined
+  if (item.ready > now) {
+    try scheduleReminderWake(tx, householdId, item.ready)
+    return undefined
+  }
+  const { data } = try loadCompanionSync(tx, householdId, "notifications")
+  const members = (try dbQuery(tx, "SELECT member_id FROM grace_care_circle_members WHERE household_id = $1 AND actor_role = 'PrimaryCaregiver' AND member_status = 'ActiveMember' AND has_companion", [householdId])).rows
+  const tokens = (try loadPushTokens(tx, householdId)).filter((t) => t.platform !== "apns_voip" && members.some((m) => m.member_id === t.memberId))
+  if (data.quiet === true || data.missedRemindersOn === false || tokens.length === 0) {
+    try scheduleReminderWake(tx, householdId, now + minute)
+    return undefined
+  }
+  const eventId = item.record?.eventId ?? generateRequestId()
+  const lease = { plan: item.plan, due: item.due, eventId, sent: false, retryAt: now + 2 * minute }
+  try writeDeliveries(tx, householdId, [...prior.filter((r) => r !== item.record), lease])
+  try scheduleReminderWake(tx, householdId, Math.min(lease.retryAt, pending[1]?.ready ?? Infinity))
+  const category = (plans.tabletSeenMs ?? -1) >= item.due ? "missed_reminder" : "tablet_unreachable"
+  try appendPersistedAudit(tx, householdId, {
+    category: "Phi", resultKind: "AllowAudit", actionCode: "reminders.watch", by: "AuditEnclaveService",
+  })
+  return { householdId, tokens, eventId, category }
+}
+
+export effect function checkDueReminder(db: EnclaveDbClient, env: EnclaveEnv, fetchImpl?: typeof fetch) {
+  if (env.ZONE1_BAA_EXECUTED !== "true" || (env.ENCLAVE_ZONE_MODE ?? "two-zone-hipaa") !== "two-zone-hipaa") return false
+  const now = try Clock.currentTimeMillis
+  const result = try withDueReminderWake(db, now, (tx, id) => prepare(tx, id, now))
+  if (result.kind !== "ok" || !result.value) return result.kind !== "empty"
+  const { householdId, tokens, eventId, category } = result.value
+  const sent = try promise(() => dispatchHouseholdPushBatch({
+    env, tokens, eventId, category, ...(fetchImpl ? { fetchImpl } : {}),
+  }))
+  if (sent.some((s) => s.ok)) {
+    try withReminderHousehold(db, householdId, (tx) => effect {
+      const rows = try deliveries(tx, householdId)
+      try writeDeliveries(tx, householdId, rows.map((r) => r.eventId === eventId ? { ...r, sent: true } : r))
+    })
+  }
+  return true
+}
+
+export function reminderClock(db: EnclaveDbClient, env: EnclaveEnv) {
+  return Stream.runForEach(Stream.tick(Duration.seconds(15)), () => effect {
+    for (let count = 0; count < 64; count++) {
+      const more = checkDueReminder(db, env) catch effect () => {
+        try logWarning(JSON.stringify({ event: "reminder_clock_failed" }))
+        return false
+      }
+      if (!more) break
+    }
+  })
+}

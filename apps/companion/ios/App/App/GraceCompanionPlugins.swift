@@ -310,6 +310,29 @@ public class GraceAlertsPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "requestPermission", returnType: CAPPluginReturnPromise),
     ]
 
+    @MainActor private static var pending: [UUID: CAPPluginCall] = [:]
+    private static let installationId: String = {
+        let key = "grace_companion_installation_id"
+        if let id = UserDefaults.standard.string(forKey: key), !id.isEmpty { return id }
+        let id = UUID().uuidString
+        UserDefaults.standard.set(id, forKey: key)
+        return id
+    }()
+
+    private static func resolvePermission(_ call: CAPPluginCall, granted: Bool, token: Data? = nil) {
+        var result: [String: Any] = ["granted": granted, "platform": "ios", "deviceId": installationId]
+        if let token, !token.isEmpty {
+            result["pushToken"] = token.map { String(format: "%02x", $0) }.joined()
+        }
+        call.resolve(result)
+    }
+
+    @MainActor static func finishRegistration(_ token: Data?) {
+        let requests = pending
+        pending.removeAll()
+        for call in requests.values { resolvePermission(call, granted: true, token: token) }
+    }
+
     @objc func setQuietHours(_ call: CAPPluginCall) {
         let active = call.getBool("active") ?? false
         UserDefaults.standard.set(active, forKey: "grace_companion_quiet_hours")
@@ -319,13 +342,17 @@ public class GraceAlertsPlugin: CAPPlugin, CAPBridgedPlugin {
     @objc func requestPermission(_ call: CAPPluginCall) {
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound, .badge]) { granted, _ in
             DispatchQueue.main.async {
-                if granted {
-                    UIApplication.shared.registerForRemoteNotifications()
+                guard granted else {
+                    Self.resolvePermission(call, granted: false)
+                    return
                 }
-                call.resolve([
-                    "granted": granted,
-                    "platform": "ios",
-                ])
+                let request = UUID()
+                Self.pending[request] = call
+                DispatchQueue.main.asyncAfter(deadline: .now() + 5) {
+                    guard let waiting = Self.pending.removeValue(forKey: request) else { return }
+                    Self.resolvePermission(waiting, granted: true)
+                }
+                if Self.pending.count == 1 { UIApplication.shared.registerForRemoteNotifications() }
             }
         }
     }

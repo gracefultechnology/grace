@@ -205,8 +205,16 @@ export interface EnclaveReminderItem {
   readonly snoozedUntilIso?: string
 }
 
+schema TabletWatch {
+  readonly plan: string
+  readonly dueMin: number
+  readonly ready: number
+  readonly lastContactMin: number
+}
+
 export interface EnclaveRemindersSnapshot {
   readonly serverNowMs?: number
+  readonly tabletWatches?: readonly TabletWatch[]
   readonly householdId?: string
   readonly revision?: number
   readonly reminders: readonly EnclaveReminderItem[]
@@ -284,7 +292,23 @@ export type EnclaveMediaActionPayload =
       readonly expectedRevision?: number
     }
 
+schema RemovedPhoneReceipt {
+  readonly householdId: string
+  readonly memberId: string
+  readonly removedDeviceId: string
+}
+
+schema PushTokenReceipt {
+  readonly householdId: string
+  readonly memberId: string
+  readonly deviceId: string
+  readonly platform: string
+  readonly registered: boolean
+}
+
 export interface EnclavePushTokenPayload {
+  readonly householdId?: string
+  readonly memberId?: string
   readonly token: string
   readonly platform: "ios" | "android" | "web" | "apns" | "apns_voip" | "fcm"
   readonly deviceId?: string
@@ -429,7 +453,7 @@ export service EnclaveClient {
   syncPairing(payload: EnclavePairingActionPayload | EnclaveCompanionSyncPayload): void!EnclaveRequestError
   fetchDigest(): EnclaveDigestSnapshot!EnclaveRequestError
   fetchCalendar(): EnclaveAreaSnapshot!EnclaveRequestError
-  syncCalendar(payload: EnclaveCalendarActionPayload | EnclaveCompanionSyncPayload): void!EnclaveRequestError
+  syncCalendar(payload: EnclaveCalendarActionPayload | EnclaveCompanionSyncPayload, householdId?: string): (EnclaveAreaSnapshot | void)!EnclaveRequestError
   fetchReminders(): EnclaveRemindersSnapshot!EnclaveRequestError
   syncReminders(payload: EnclaveReminderActionPayload): ReminderAck!EnclaveRequestError
   fetchCalling(): EnclaveCallingSnapshot!EnclaveRequestError
@@ -664,6 +688,9 @@ function decodeRemindersResponse(raw: unknown): EnclaveRemindersSnapshot | undef
   }
   return {
     reminders: items,
+    ...(rec.tabletWatches === undefined ? {} : {
+      tabletWatches: Option.getOrElse(Schema.decodeUnknownOption(Schema.Array(TabletWatch))(rec.tabletWatches), () => []),
+    }),
     ...(typeof rec.serverNowMs === "number" && Number.isSafeInteger(rec.serverNowMs) && rec.serverNowMs > 0 ? { serverNowMs: rec.serverNowMs } : {}),
     ...(typeof rec.householdId === "string" ? { householdId: rec.householdId } : {}),
     ...(typeof rec.revision === "number" && Number.isSafeInteger(rec.revision) && rec.revision >= 0 ? { revision: rec.revision } : {}),
@@ -794,9 +821,8 @@ function makeEnclaveTransport(
     }
   }
 
-  effect function fetchArea(area: "calendar" | "notifications") {
+  effect function readArea(area: "calendar" | "notifications", response: HttpClientResponse.HttpClientResponse) {
     const endpoint = ROUTE_PATHS[area]
-    const response = try execute(endpoint, HttpClientRequest.get(`${origin}${endpoint}`))
     const raw = try readJson(endpoint, response, area)
     const envelope = Schema.decodeUnknownEffect(CompanionSyncResponseSchema)(raw) catch effect () => {
       throw new EnclaveRequestError({ endpoint, status: response.status, reason: `Unexpected ${area} payload` })
@@ -806,12 +832,16 @@ function makeEnclaveTransport(
     }
     return { householdId: envelope.householdId, revision: envelope.revision, data: envelope.data }
   }
+  effect function fetchArea(area: "calendar" | "notifications") {
+    const endpoint = ROUTE_PATHS[area]
+    return try readArea(area, try execute(endpoint, HttpClientRequest.get(`${origin}${endpoint}`)))
+  }
   function sessionGuard() {
     if (typeof tokenSource !== "function") return () => true
     const initial = tokenSource()
     return () => tokenSource() === initial
   }
-  return { execute, postJson, readJson, fetchArea, sessionGuard }
+  return { execute, postJson, readJson, readArea, fetchArea, sessionGuard }
 }
 
 type EnclaveTransport = ReturnType<typeof makeEnclaveTransport>
@@ -932,8 +962,17 @@ function makeEnclaveCoreMethods(origin: string, transport: EnclaveTransport) {
         },
         effect syncPairing(payload: EnclavePairingActionPayload | EnclaveCompanionSyncPayload) {
           const body = makeSyncBody(payload as unknown as Readonly<Record<string, unknown>>)
+          const sameSession = transport.sessionGuard()
           const response = try postJson(ROUTE_PATHS.pairing, body)
           const raw = response.json catch effect () => ({})
+          const data = asRecord(body.data)
+          if (body.action === "removeThisPhone" && data.deviceId !== undefined) {
+            const receipt = Schema.decodeUnknownOption(RemovedPhoneReceipt)(raw)
+            if (!sameSession() || Option.isNone(receipt) || receipt.value.removedDeviceId !== data.deviceId ||
+                receipt.value.memberId !== data.memberId || receipt.value.householdId !== data.householdId) {
+              throw new EnclaveRequestError({ endpoint: ROUTE_PATHS.pairing, status: response.status, reason: "Couldn’t confirm this phone was removed." })
+            }
+          }
           const parsed = Schema.decodeUnknownOption(CompanionSyncResponseSchema)(raw)
           if (Option.isNone(parsed)) return
         },
@@ -955,12 +994,17 @@ function makeEnclaveCoreMethods(origin: string, transport: EnclaveTransport) {
           }
         },
         fetchCalendar: () => transport.fetchArea("calendar"),
-        effect syncCalendar(payload: EnclaveCalendarActionPayload | EnclaveCompanionSyncPayload) {
+        effect syncCalendar(payload: EnclaveCalendarActionPayload | EnclaveCompanionSyncPayload, householdId?: string) {
           const endpoint = ROUTE_PATHS.calendar
           const sameSession = transport.sessionGuard()
           const snapshot = try transport.fetchArea("calendar")
-          if (!sameSession()) throw new EnclaveRequestError({ endpoint, status: 409, reason: "The signed-in account changed." })
+          if (!sameSession() || (householdId && snapshot.householdId !== householdId)) {
+            throw new EnclaveRequestError({ endpoint, status: 409, reason: "The signed-in account changed." })
+          }
           const body = makeSyncBody(payload as unknown as Readonly<Record<string, unknown>>)
+          if (body.expectedRevision !== undefined && body.expectedRevision !== snapshot.revision) {
+            throw new EnclaveRequestError({ endpoint, status: 409, reason: "The calendar changed. Review the latest appointment and try again." })
+          }
           const change = asRecord(body.data)
           const id = change.id
           const action = body.action
@@ -985,8 +1029,12 @@ function makeEnclaveCoreMethods(origin: string, transport: EnclaveTransport) {
           } else {
             next = { ...data, ...change }
           }
-          try postJson(endpoint, { action, expectedRevision: body.expectedRevision ?? snapshot.revision, data: next })
-          if (!sameSession()) throw new EnclaveRequestError({ endpoint, status: 409, reason: "The signed-in account changed." })
+          const response = try postJson(endpoint, { action, expectedRevision: snapshot.revision, data: next })
+          const saved = try transport.readArea("calendar", response)
+          if (!sameSession() || saved.householdId !== snapshot.householdId || saved.revision <= snapshot.revision) {
+            throw new EnclaveRequestError({ endpoint, status: 409, reason: "Couldn’t confirm the calendar update." })
+          }
+          return saved
         },
         effect fetchReminders() {
           const endpoint = ROUTE_PATHS.reminders
@@ -1133,17 +1181,24 @@ function makeEnclaveServicesAndOperatorMethods(origin: string, transport: Enclav
           if (!sameSession()) throw new EnclaveRequestError({ endpoint, status: 409, reason: "The signed-in account changed." })
         },
         effect registerPushToken(payload: EnclavePushTokenPayload) {
+          const endpoint = ROUTE_PATHS.pushToken
+          const sameSession = transport.sessionGuard()
+          const deviceId = payload.deviceId?.trim() || "companion-device"
           const wirePlatform =
             payload.platform === "ios"
               ? "apns"
               : payload.platform === "android" || payload.platform === "web"
                 ? "fcm"
                 : payload.platform
-          try postJson(ROUTE_PATHS.pushToken, {
-            deviceId: payload.deviceId?.trim() || "companion-device",
-            platform: wirePlatform,
-            token: payload.token,
-          })
+          const response = try postJson(endpoint, { deviceId, platform: wirePlatform, token: payload.token })
+          const receipt = Schema.decodeUnknownOption(PushTokenReceipt)(try readJson(endpoint, response, "notification registration"))
+          if (!sameSession() || Option.isNone(receipt) || !receipt.value.registered ||
+              receipt.value.deviceId !== deviceId || receipt.value.platform !== wirePlatform ||
+              !receipt.value.householdId.trim() || !receipt.value.memberId.trim() ||
+              (payload.householdId && payload.householdId !== receipt.value.householdId) ||
+              (payload.memberId && payload.memberId !== receipt.value.memberId)) {
+            throw new EnclaveRequestError({ endpoint, status: response.status, reason: "Couldn’t confirm notification registration." })
+          }
         },
         effect syncMedia(payload: EnclaveMediaActionPayload) {
           const endpoint = ROUTE_PATHS.media

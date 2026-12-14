@@ -73,6 +73,7 @@ export interface GraceAlertsPlugin {
   readonly requestPermission: () => Promise<{
     readonly granted: boolean;
     readonly pushToken?: string;
+    readonly deviceId?: string;
     readonly platform?: "ios" | "android" | "web";
   }>;
 }
@@ -297,6 +298,7 @@ const PersistedSessionSchema = Schema.Struct({
   callerId: Schema.optionalKey(Schema.String),
   householdId: Schema.optionalKey(Schema.String),
   sessionToken: Schema.optionalKey(Schema.String),
+  pushDeviceId: Schema.optionalKey(Schema.String),
 });
 
 function clearLegacyLocalStorageSession(): void {
@@ -334,6 +336,7 @@ export function decodePersistedSessionJson(raw: string | null | undefined, expec
     householdId: savedHouseholdId,
     ...(v.callerId !== undefined ? { callerId: v.callerId } : {}),
     ...(v.sessionToken !== undefined ? { sessionToken: v.sessionToken } : {}),
+    ...(v.pushDeviceId?.trim() ? { pushDeviceId: v.pushDeviceId } : {}),
   };
 }
 
@@ -392,6 +395,7 @@ export function encodeNativePersistedSession(session: Extract<HouseholdSession, 
     ...(session.memberId !== undefined ? { memberId: session.memberId } : {}),
     ...(session.callerId !== undefined ? { callerId: session.callerId } : {}),
     ...(session.householdId !== undefined ? { householdId: session.householdId } : {}),
+    ...(session.pushDeviceId !== undefined ? { pushDeviceId: session.pushDeviceId } : {}),
     ...(serializedToken !== undefined && serializedToken !== "" ? { sessionToken: serializedToken } : {}),
   });
 }

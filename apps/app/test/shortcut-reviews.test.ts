@@ -200,10 +200,45 @@ it("Instacart shows the masked card and exact total before the person taps and o
     const receipt = await page.locator(".ic-summary-row.total").innerText();
     expect(receipt).toContain(masked);
     expect(receipt).toContain("$15.61");
+    expect(await page.locator(".ic-confirm-card").innerText()).toContain("Delivering to 742 Evergreen Terrace");
     expect(await state()).toMatchObject({ cartItemCount: 0, orders: [{ status: "Order confirmed", totalCents: 1561, paymentMethod: masked }] });
     await page.reload();
     await page.locator('[aria-label="Order confirmed"]').waitFor();
     expect((await state()).orders).toHaveLength(1);
+  }), 30_000);
+
+it("Instacart refuses a stale delivery checkout, then shows only the reviewed pickup receipt", () =>
+  visit("instacart", async ({ page, state, prepare, point }) => {
+    await prepare("cart/add", { productId: "ic-milk-ov" });
+    await page.goto("/store/checkout");
+    const submit = page.locator("#ic-place-order-btn");
+    expect(await submit.innerText()).toContain("Pay $15.61");
+    const other = await page.context().newPage();
+    await other.goto("/store/wegmans/storefront");
+    await other.getByRole("button", { name: "Pickup", exact: true }).click();
+    await other.getByRole("button", { name: "Pickup", exact: true, pressed: true }).waitFor();
+    expect(await other.getByRole("main").innerText()).toContain("Pickup ready in 45 min");
+    await other.close();
+    expect(await submit.innerText()).toContain("Pay $15.61");
+    const refused = page.waitForResponse((response) => response.url().endsWith("/api/instacart/checkout/place-order"));
+    await submit.click();
+    expect((await refused).status()).toBe(409);
+    await page.getByRole("alert").filter({ hasText: "Your order changed" }).waitFor();
+    expect(await state()).toMatchObject({ cartItemCount: 1, orders: [], serviceType: "pickup", totalCents: 1162 });
+    expect(await page.getByRole("region", { name: "Pickup location" }).innerText()).toContain("Wegmans");
+    expect(await submit.innerText()).toContain("Pay $11.62");
+    await point(submit, "Place order", (review) => {
+      expect(review).toMatchObject({ orders: [], serviceType: "pickup", deliveryFeeCents: 0, totalCents: 1162 });
+    });
+    await page.locator('[aria-label="Order confirmed"]').waitFor();
+    const receipt = await page.locator(".ic-confirm-card").innerText();
+    expect(receipt).toContain("Pickup at Wegmans");
+    expect(receipt).toContain("$11.62");
+    expect(receipt).not.toContain("Evergreen Terrace");
+    await page.goto("/store/orders/IC-unknown");
+    await page.getByRole("heading", { name: "Order not found" }).waitFor();
+    expect(await page.locator('[aria-label="Order confirmed"]').count()).toBe(0);
+    expect(await state()).toMatchObject({ cartItemCount: 0, orders: [{ serviceType: "pickup", totalCents: 1162 }] });
   }), 30_000);
 
 const Quote = Schema.Struct({ id: Schema.String, name: Schema.String, fareCents: Schema.Int });

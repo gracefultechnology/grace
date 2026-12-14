@@ -42,7 +42,7 @@ import {
   type CompanionUiMetaState,
   type ReminderRepeat,
 } from "../companionTypes.ts"
-import type { EnclaveClient, EnclaveReminderActionPayload, EnclaveReminderItem, EnclaveRemindersSnapshot } from "../enclaveClient.vibe"
+import type { EnclaveAreaSnapshot, EnclaveClient, EnclaveCompanionSyncPayload, EnclaveReminderActionPayload, EnclaveReminderItem, EnclaveRemindersSnapshot } from "../enclaveClient.vibe"
 import { recordSharedCalendarReceipt } from "../receipts.vibe"
 import type { ReactiveStore } from "./reactiveStore.ts"
 import { ActionRefused, actorFor, ensureAllowed, type CompanionSession } from "./session.vibe"
@@ -69,6 +69,7 @@ interface CreateCalendarEventInput {
 }
 
 interface EditAppointmentInput {
+  readonly expectedRevision?: number
   readonly title: string
   readonly place: string
   readonly way: GettingThere
@@ -78,6 +79,7 @@ interface EditAppointmentInput {
 }
 
 interface EditExtraEventInput {
+  readonly expectedRevision?: number
   readonly eventId: string
   readonly title: string
   readonly place: string
@@ -190,12 +192,14 @@ const scheduledEvent = Schema.Struct({
   time: Schema.String,
   date: Schema.String,
   graceTells: Schema.Boolean,
+  way: Schema.optionalKey(Schema.Literals(["NotChosen", "CarService", "FamilyDrives", "OnMyOwn"])),
   visibility: Schema.optionalKey(Schema.Literal("SharedWithSenior")),
   direction: Schema.optionalKey(Schema.Literals(["IntoDayOnly", "BothWays"])),
 })
 
-export function installCalendar(store: ReactiveStore<CompanionCalendarMeta>, data: Readonly<Record<string, unknown>>) {
-  if (!Array.isArray(data.events)) return
+export function installCalendar(store: ReactiveStore<CompanionCalendarMeta>, snapshot: EnclaveAreaSnapshot, created?: string) {
+  const { data, revision } = snapshot
+  if (revision < (store.get().calendarRevision ?? -1) || (data.events !== undefined && !Array.isArray(data.events))) return
   const events: CalendarScheduleItem[] = []
   const seen = new Map<string, number>()
   if (Array.isArray(data.seen)) {
@@ -204,7 +208,7 @@ export function installCalendar(store: ReactiveStore<CompanionCalendarMeta>, dat
       if (Option.isSome(parsed)) seen.set(parsed.value.id, parsed.value.atMin)
     }
   }
-  for (const item of data.events) {
+  for (const item of data.events ?? []) {
     const parsed = Schema.decodeUnknownOption(scheduledEvent)(item)
     if (Option.isSome(parsed)) {
       const seenAtMin = seen.get(parsed.value.id)
@@ -212,14 +216,43 @@ export function installCalendar(store: ReactiveStore<CompanionCalendarMeta>, dat
     }
   }
   store.update((meta) => {
-    const active = events.find((event) => event.id === meta.activeEventId)
+    const activeEventId = created ?? meta.activeEventId
+    const active = events.find((event) => event.id === activeEventId)
     return {
       ...meta,
-      ...(meta.activeEventId ? { remoteEvent: active ?? null } : {}),
+      calendarRevision: revision,
+      ...(activeEventId ? { activeEventId, remoteEvent: active ?? null } : {}),
       ...(active ? { activeDate: active.date, activeTime: active.time } : {}),
-      extraEvents: events.filter((event) => event.id !== meta.activeEventId),
+      extraEvents: events.filter((event) => event.id !== activeEventId),
     }
   })
+}
+
+effect function persistCalendar(
+  sessionSvc: CompanionSession.Shape,
+  store: ReactiveStore<CompanionCalendarMeta>,
+  enclave: EnclaveClient.Shape,
+  payload: EnclaveCompanionSyncPayload,
+) {
+  const session = try sessionSvc.get()
+  if (session.kind !== "Connected") throw new ActionRefused({ reason: "The signed-in account changed." })
+  const expectedRevision = payload.expectedRevision ?? (try sync(() => store.get().calendarRevision))
+  const saved = enclave.syncCalendar({ ...payload, expectedRevision }, session.householdId) catch effect (error) => {
+    if (error.status !== 409 || (try sessionSvc.get()) !== session) throw error
+    const latest = enclave.fetchCalendar() catch () => undefined
+    if (latest && (!session.householdId || latest.householdId === session.householdId) && (try sessionSvc.get()) === session) {
+      try sync(() => installCalendar(store, latest))
+    }
+    throw error
+  }
+  if ((try sessionSvc.get()) !== session ||
+      (saved && session.householdId && session.householdId !== saved.householdId)) {
+    throw new ActionRefused({ reason: "The signed-in account changed." })
+  }
+  if (saved) {
+    const created = payload.action === "createSharedEvent" && typeof payload.data.id === "string" ? payload.data.id : undefined
+    try sync(() => installCalendar(store, saved, created))
+  }
 }
 
 export function installReminders(
@@ -343,7 +376,7 @@ export function makeCalendarActions(
       if (current.phase !== "NoEvent") {
         const extraId = `cal-${newId()}`
         const kind = input.kind
-        try enclave.syncCalendar({
+        try persistCalendar(sessionSvc, calendarMetaStore, enclave, {
           action: "addAdditionalEvent",
           data: { id: extraId, author: by, title, kind, place, way, ...scheduleTiming },
         })
@@ -351,7 +384,7 @@ export function makeCalendarActions(
           calendarMetaStore.update((meta) => ({
             ...meta,
             extraEvents: [
-              ...meta.extraEvents,
+              ...meta.extraEvents.filter((item) => item.id !== extraId),
               {
                 id: extraId,
                 kind,
@@ -372,7 +405,7 @@ export function makeCalendarActions(
         "Enter a title for this event.",
       )
       const id = `cal-${newId()}`
-      try enclave.syncCalendar({
+      try persistCalendar(sessionSvc, calendarMetaStore, enclave, {
         action: "createSharedEvent",
         data: { id, author: by, kind: input.kind, title, place, way, ...scheduleTiming },
       })
@@ -613,8 +646,8 @@ function makeScheduleMutationActions(
       )
       const eventDate = input.date?.trim()
       const eventTime = input.time?.trim()
-      try enclave.syncCalendar({
-        action: "editAppointment",
+      try persistCalendar(sessionSvc, calendarMetaStore, enclave, {
+        action: "editAppointment", expectedRevision: input.expectedRevision,
         data: {
           id: try sync(() => calendarMetaStore.get().activeEventId),
           title,
@@ -645,8 +678,8 @@ function makeScheduleMutationActions(
       const place = input.place.trim()
       const date = input.date?.trim()
       const time = input.time?.trim()
-      try enclave.syncCalendar({
-        action: "editAdditionalEvent",
+      try persistCalendar(sessionSvc, calendarMetaStore, enclave, {
+        action: "editAdditionalEvent", expectedRevision: input.expectedRevision,
         data: { id: input.eventId, title, place, ...(date !== undefined ? { date } : {}), ...(time !== undefined ? { time } : {}) },
       })
       try sync(() =>
@@ -666,9 +699,9 @@ function makeScheduleMutationActions(
         })),
       )
     },
-    effect removeExtraCalendarEvent(eventId: string) {
+    effect removeExtraCalendarEvent(eventId: string, expectedRevision?: number) {
       try actorFor(sessionSvc, "calendar", EDITOR_ROLES)
-      try enclave.syncCalendar({ action: "deleteAdditionalEvent", data: { id: eventId } })
+      try persistCalendar(sessionSvc, calendarMetaStore, enclave, { action: "deleteAdditionalEvent", expectedRevision, data: { id: eventId } })
       try sync(() =>
         calendarMetaStore.update((meta) => ({
           ...meta,
@@ -685,7 +718,7 @@ function makeScheduleMutationActions(
         canSetGettingThere(cal, way, rideLinked, by),
         rideLinked ? "Cancel the linked ride before changing how she gets there." : "Can't change Getting there right now.",
       )
-      try enclave.syncCalendar({ action: "setGettingThere", data: { id: try sync(() => calendarMetaStore.get().activeEventId), way, eventRef: ref } })
+      try persistCalendar(sessionSvc, calendarMetaStore, enclave, { action: "setGettingThere", data: { id: try sync(() => calendarMetaStore.get().activeEventId), way, eventRef: ref } })
       try calendar.send({ type: "setGettingThere", way, rideLinked }, by)
     },
     effect setGraceTells(graceTells: boolean) {
@@ -694,13 +727,13 @@ function makeScheduleMutationActions(
         canSetGraceTells(try calendar.get(), graceTells, by),
         "Grace notice preference can't be changed after she responded.",
       )
-      try enclave.syncCalendar({ action: "setGraceTells", data: { id: try sync(() => calendarMetaStore.get().activeEventId), graceTells } })
+      try persistCalendar(sessionSvc, calendarMetaStore, enclave, { action: "setGraceTells", data: { id: try sync(() => calendarMetaStore.get().activeEventId), graceTells } })
       try calendar.send({ type: "setGraceTells", graceTells }, by)
       try sync(() => calendarMetaStore.update((meta) => ({
         ...meta, ...(meta.remoteEvent ? { remoteEvent: { ...meta.remoteEvent, graceTells } } : {}),
       })))
     },
-    effect deleteCalendarEvent(reason: string) {
+    effect deleteCalendarEvent(reason: string, expectedRevision?: number) {
       const by = try actorFor(sessionSvc, "calendar", EDITOR_ROLES)
       const trimmed = reason.trim()
       const current = try calendar.get()
@@ -712,7 +745,7 @@ function makeScheduleMutationActions(
       if (current.kind === "Reminder" && meta.activeReminderId !== "") {
         try persistReminder(calendarMetaStore, enclave, { action: "remove", id: meta.activeReminderId })
       } else {
-        try enclave.syncCalendar({ action: "deleteSharedEvent", data: { id: meta.activeEventId, reason: trimmed } })
+        try persistCalendar(sessionSvc, calendarMetaStore, enclave, { action: "deleteSharedEvent", expectedRevision, data: { id: meta.activeEventId, reason: trimmed } })
       }
       const proven = try calendar.send({ type: "deleteSharedEvent", reason: trimmed }, by)
       try sync(() => {
@@ -733,7 +766,7 @@ function makeScheduleMutationActions(
         canConnectExternalSync(try calendar.get(), provider, direction, by),
         "A calendar is already connected.",
       )
-      try enclave.syncCalendar({ action: "connectExternalSync", data: { provider, direction } })
+      try persistCalendar(sessionSvc, calendarMetaStore, enclave, { action: "connectExternalSync", data: { provider, direction } })
       const proven = try calendar.send({ type: "connectExternalSync", provider, direction }, by)
       try recordSharedCalendarReceipt("connect-calendar-sync", proven)
     },
@@ -744,7 +777,7 @@ function makeScheduleMutationActions(
         canSyncExternalItem(try calendar.get(), trimmed, visibility, by),
         "Connect a calendar before syncing items.",
       )
-      try enclave.syncCalendar({ action: "syncExternalItem", data: { extId: trimmed, visibility } })
+      try persistCalendar(sessionSvc, calendarMetaStore, enclave, { action: "syncExternalItem", data: { extId: trimmed, visibility } })
       try calendar.send({ type: "syncExternalItem", extId: trimmed, visibility }, by)
     },
   }

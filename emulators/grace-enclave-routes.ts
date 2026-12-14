@@ -2657,7 +2657,7 @@ export function handleCompanionAndPlatformRoutes(ctx: RouteContext): boolean {
     const body = parseBodyOrReject(ctx, decodeCompanionPushTokenBody);
     if (!body) return true;
     hh.pushTokens = [
-      ...hh.pushTokens.filter((t) => !(t.memberId === session.memberId && t.platform === body.platform)),
+      ...hh.pushTokens.filter((t) => !(t.memberId === session.memberId && t.platform === body.platform && t.deviceId === body.deviceId)),
       {
         memberId: session.memberId,
         platform: body.platform,
@@ -2667,7 +2667,7 @@ export function handleCompanionAndPlatformRoutes(ctx: RouteContext): boolean {
       },
     ];
     const { record } = appendAudit(hh, "Auth", "AllowAudit", resolveAuditActor(session.actorRole) ?? "AuditEnclaveService", "companion.push_token.registered");
-    reply(201, { householdId, registered: true, platform: body.platform, memberId: session.memberId, auditSeq: record.seq });
+    reply(201, { householdId, registered: true, deviceId: body.deviceId, platform: body.platform, memberId: session.memberId, auditSeq: record.seq });
     return true;
   }
 
@@ -2728,6 +2728,19 @@ export function handleCompanionAndPlatformRoutes(ctx: RouteContext): boolean {
         return true;
       }
       let data = body.data;
+      // spec/companion/index.md, "Remove this phone forgets the circle, and the household can end the session"
+      let removedDeviceId: string | undefined;
+      if (area === "pairing" && body.action === "removeThisPhone") {
+        const { deviceId } = body.data;
+        if (deviceId !== undefined) {
+          if (typeof deviceId !== "string" || !deviceId.trim() || body.data.householdId !== householdId || body.data.memberId !== session.memberId) {
+            return auditedDeny(ctx, "Auth", "companion.pairing.device_conflict", 409, { error: "companion_device_conflict" });
+          }
+          hh.pushTokens = hh.pushTokens.filter((t) => t.memberId !== session.memberId || t.deviceId !== deviceId);
+          removedDeviceId = deviceId;
+        }
+        data = { action: "removeThisPhone" };
+      }
       if (area === "calendar") {
         const seen: readonly unknown[] = Array.isArray(recordArea.data.seen) ? recordArea.data.seen : [];
         if (body.action === "sheSawIt") {
@@ -2765,7 +2778,10 @@ export function handleCompanionAndPlatformRoutes(ctx: RouteContext): boolean {
         reply(200, { id: mediaId, tabletReported, householdId, area, revision: recordArea.revision, data: recordArea.data, auditSeq: record.seq });
         return true;
       }
-      reply(200, { householdId, area, revision: recordArea.revision, data: recordArea.data, auditSeq: record.seq });
+      reply(200, {
+        householdId, area, revision: recordArea.revision, data: recordArea.data, auditSeq: record.seq,
+        ...(removedDeviceId === undefined ? {} : { removedDeviceId, memberId: session.memberId }),
+      });
       return true;
     }
   }
