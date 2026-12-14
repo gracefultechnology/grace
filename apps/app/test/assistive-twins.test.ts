@@ -696,13 +696,15 @@ describe("Browser guidance through the eight local website emulators", () => {
         await s.page.locator(playing ? '#ytp-play-btn[aria-label="Pause (k)"]' : '#ytp-play-btn[aria-label="Play (k)"]').waitFor();
       };
       await setPlayback(false);
-      await setPlayback(true);
-
+      const volume = async () => Schema.decodeUnknownSync(Schema.Struct({ volume: Schema.Number }))((await fetchTwinState(twin)).state.player).volume;
+      const initialVolume = await volume();
       await s.guideNavigationOrEdit((el) => /^volume up$/iu.test(elementLabel(el)), "Volume up");
-      const volAfterUp = ((await fetchTwinState(twin)).state.player as { volume: number }).volume;
+      await expect.poll(volume).toBeGreaterThan(initialVolume);
+      const volAfterUp = await volume();
+      await s.page.locator(`#ytp-volume-panel[aria-valuenow="${volAfterUp}"]`).waitFor();
       await s.guideNavigationOrEdit((el) => /^volume down$/iu.test(elementLabel(el)), "Volume down");
-      const volAfterDown = ((await fetchTwinState(twin)).state.player as { volume: number }).volume;
-      expect(volAfterDown).toBeLessThan(volAfterUp);
+      await expect.poll(volume).toBeLessThan(volAfterUp);
+      await s.page.locator(`#ytp-volume-panel[aria-valuenow="${await volume()}"]`).waitFor();
 
       await s.guideNavigationOrEdit((el) => /^mute \(m\)$/iu.test(elementLabel(el)), "Mute");
       await expect.poll(async () => ((await fetchTwinState(twin)).state.player as { muted: boolean }).muted).toBe(true);
@@ -714,12 +716,13 @@ describe("Browser guidance through the eight local website emulators", () => {
 
       await s.guideNavigationOrEdit((el) => /^full screen \(f\)$/iu.test(elementLabel(el)), "Fullscreen");
       await expect.poll(async () => ((await fetchTwinState(twin)).state.player as { fullscreen: boolean }).fullscreen).toBe(true);
+      await setPlayback(true);
       expect(await verifyTwinTask(twin, "youtube-player-controls")).toBe(true);
       await s.screenshot("qa-01b-youtube-watch-controls");
+      await setPlayback(false);
       await s.guideNavigationOrEdit((el) => /^exit full screen \(f\)$/iu.test(elementLabel(el)), "Exit fullscreen");
       await expect.poll(async () => (await fetchTwinState(twin)).state.player).toMatchObject({ fullscreen: false });
 
-      await setPlayback(false);
       await s.guideNavigationOrEdit((el) => /^like this video/iu.test(elementLabel(el)), "Like video");
       await s.page.locator('#like-btn[aria-pressed="true"]').waitFor();
       const saveVideo = async (id: "PL_FAV" | "WL", name: string, action: string) => {
@@ -741,6 +744,8 @@ describe("Browser guidance through the eight local website emulators", () => {
       await setPlayback(false);
       await saveVideo("WL", "Watch later", "Save to Watch later");
       expect(await verifyTwinTask(twin, "youtube-search-play-favorite")).toBe(true);
+      await setPlayback(false);
+      await s.page.locator("#yt-toast").waitFor({ state: "hidden" });
 
       await s.guideNavigationOrEdit((el) => /^guide$/iu.test(elementLabel(el)), "Open Guide");
       await s.guideNavigationOrEdit((el) => /liked videos/iu.test(elementLabel(el)) && el.href?.includes("/playlist?list=LL") === true, "View Liked videos");
@@ -1167,6 +1172,8 @@ describe("Browser guidance through the eight local website emulators", () => {
       await expect.poll(async () => ((await fetchTwinState(twin)).state.posts as unknown[]).length).toBe(postsBeforeShare + 1);
       await s.page.locator('[role="dialog"]').waitFor({ state: "detached" });
 
+      const toast = s.page.locator(".fb-toast");
+      await toast.waitFor({ state: "detached" });
       expect(await verifyTwinTask(twin, "facebook-search-and-share")).toBe(true);
       await s.guideNavigationOrEdit((el) => /^home$/iu.test(elementLabel(el)), "Return to the garden post");
       const commentTargetPostId = "post-sarah-garden";
@@ -1194,6 +1201,8 @@ describe("Browser guidance through the eight local website emulators", () => {
       await expect
         .poll(async () => (((await fetchTwinState(twin)).state.posts as { id: string; comments: unknown[] }[]).find((p) => p.id === commentTargetPostId)?.comments.length) ?? 0)
         .toBe(commentsBefore + 1);
+      await expect.poll(() => composer.textContent()).toBe("");
+      await toast.waitFor({ state: "detached" });
       expect(await verifyTwinTask(twin, "facebook-like-and-comment")).toBe(true);
 
       await s.page.evaluate(() => window.scrollTo(0, 0));
