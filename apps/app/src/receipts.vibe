@@ -11,6 +11,7 @@ import { decodeEvent as decodeFilesEvent, findFileAction, machine as filesMachin
 import { decodeEvent as decodeLocalPiiEvent, machine as localPiiMachine, Machine as LocalPiiMachine, type Event as LocalPiiEvent, type PiiActor } from "../gen/app__localPii.effect.vibe"
 import { decodeEvent as decodeMailChoicesEvent, machine as mailChoicesMachine, Machine as MailChoicesMachine, type Event as MailChoicesEvent } from "../gen/app__mailboxes.effect.vibe"
 import type { MemoryActor } from "../gen/app__memory.effect.vibe"
+import { Machine as ShortcutsMachine, type Event as ShortcutsEvent, type ShortcutActor } from "../gen/app__shortcuts.effect.vibe"
 import { decodeEvent as decodeMusicEvent, machine as musicMachine, Machine as MusicMachine, playMusicAction, type Event as MusicEvent, type MusicActor } from "../gen/app__music.effect.vibe"
 import { decodeEvent as decodeNetworkEvent, machine as networkMachine, Machine as NetworkMachine, type Event as NetworkEvent, type NetworkActor } from "../gen/app__network.effect.vibe"
 import { decodeEvent as decodeNoticesEvent, machine as noticesMachine, Machine as NoticesMachine, type Event as NoticeEvent, type NoticeActor } from "../gen/app__notices.effect.vibe"
@@ -336,6 +337,18 @@ export effect function receiveVault(raw: unknown, actor: VaultActor) {
   const receipts: readonly VaultReceipt[] = event.type === "unlockPasswords"
     ? [try recordVaultReceipt("vault-unlock", proven)]
     : []
+  return { state: proven, receipts }
+}
+
+// spec/app/shortcuts.md, "Story: Open everyday web apps from quarter tiles on Home"
+export effect function readShortcuts() {
+  return try (try ShortcutsMachine).get()
+}
+
+export effect function receiveShortcuts(raw: unknown, actor: ShortcutActor) {
+  const shortcuts = try ShortcutsMachine
+  const proven = try shortcuts.receive(raw, sentBy(actor))
+  const receipts: readonly Receipt<"app__shortcuts", never, ShortcutsEvent["type"]>[] = []
   return { state: proven, receipts }
 }
 

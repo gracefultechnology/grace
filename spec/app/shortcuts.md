@@ -441,3 +441,17 @@ pure def lawAllEightSitesOpenOnlyAtThePersonsRequest(by: ShortcutActor): bool =
       (openShortcut(initial, site.id, by).lastOpenedUrl == site.url and
        openShortcut(initial, site.id, by).items == initial.items)))
 ~~~
+
+Opening a default shortcut keeps the current Home page. Wikipedia remains one of the eight destinations.
+
+```quint
+pure def lawOpeningDefaultShortcutLoadsItsCanonicalUrl(id: str): bool =
+  defaultShortcuts.length() == 8 and
+  defaultShortcuts.includes(wikipediaShortcut) and
+  (hasShortcutId(defaultShortcuts, id) implies (
+    canOpenShortcut(initial, id, ShortcutPerson) and
+    openShortcut(initial, id, ShortcutPerson).items == defaultShortcuts and
+    openShortcut(initial, id, ShortcutPerson).homePage == initial.homePage and
+    openShortcut(initial, id, ShortcutPerson).lastOpenedUrl == findShortcut(defaultShortcuts, id).url
+  ))
+```

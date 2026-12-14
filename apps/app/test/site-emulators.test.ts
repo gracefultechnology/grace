@@ -35,7 +35,7 @@ async function openFromHome(id: string) {
     if (!tab) throw new Error(`No active tab for ${id}`);
     expect(tab.load).toBe("Loading");
     const url = tab.history[tab.cursor];
-    expect(await runtime.runPromise(shortcuts.get())).toMatchObject({ items: before.items, lastOpenedUrl: url });
+    expect(await runtime.runPromise(shortcuts.get())).toMatchObject({ items: before.items, homePage: before.homePage, lastOpenedUrl: url });
     return new URL(url);
   } finally {
     await runtime.dispose();

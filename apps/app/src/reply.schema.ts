@@ -69,7 +69,7 @@ export const Action = Schema.Union([
   action("showSetting", {
     page: of<SettingsPage>()([
       "TextSizeSettings", "BrightnessSettings", "VoiceSettings", "NetworkSettings", "AccountSettings",
-      "EmailCalendarSettings", "PeopleWhoHelpSettings", "RememberedSettings", "AboutSettings",
+      "EmailCalendarSettings", "PeopleWhoHelpSettings", "ShortcutsSettings", "RememberedSettings", "AboutSettings",
     ]),
   }),
   action("setTextSize", { size: of<TextSize>()(["Smaller", "StandardText", "Larger", "Largest"]) }),
