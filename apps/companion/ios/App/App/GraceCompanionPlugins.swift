@@ -1,7 +1,6 @@
 import AVFoundation
 import CallKit
 import Capacitor
-import CommonCrypto
 import CryptoKit
 import DeviceCheck
 import Foundation
@@ -10,7 +9,360 @@ import PushKit
 import Security
 import UIKit
 import UserNotifications
-import VisionKit
+
+final class GraceVoipCoordinator: NSObject, CXProviderDelegate, PKPushRegistryDelegate {
+    static let shared = GraceVoipCoordinator()
+
+    private let provider: CXProvider
+    private let callController = CXCallController()
+    private let stateQueue = DispatchQueue(label: "technology.graceful.companion.voip")
+    private var pushRegistry: PKPushRegistry?
+    private var callsById: [String: UUID] = [:]
+    private var callIdsByUUID: [UUID: String] = [:]
+    private var callMediaById: [String: String] = [:]
+    private var mutedCalls: Set<String> = []
+    private var cameraDisabledCalls: Set<String> = []
+    private var voipPushTokenHex: String?
+    private var configured = false
+    weak var activePlugin: GraceVoipPlugin?
+
+    private override init() {
+        let config = CXProviderConfiguration()
+        config.supportsVideo = true
+        config.maximumCallGroups = 1
+        config.maximumCallsPerCallGroup = 1
+        config.includesCallsInRecents = false
+        config.supportedHandleTypes = [.generic]
+        self.provider = CXProvider(configuration: config)
+        super.init()
+        self.provider.setDelegate(self, queue: nil)
+    }
+
+    func configureIfNeeded() {
+        DispatchQueue.main.async { [weak self] in
+            guard let self, !self.configured else { return }
+            self.configured = true
+            let registry = PKPushRegistry(queue: DispatchQueue.main)
+            registry.delegate = self
+            registry.desiredPushTypes = [.voIP]
+            self.pushRegistry = registry
+        }
+    }
+
+    func currentVoipPushToken() -> String? {
+        stateQueue.sync { voipPushTokenHex }
+    }
+
+    func hasActiveCall(_ callId: String) -> Bool {
+        stateQueue.sync { callsById[callId] != nil }
+    }
+
+    func startTrustedCall(callId: String, media: String, completion: @escaping (Result<UUID, Error>) -> Void) {
+        configureIfNeeded()
+        let isVideo = (media == "VideoCall")
+        let uuid = stateQueue.sync { () -> UUID in
+            if let existing = callsById[callId] {
+                callMediaById[callId] = media
+                return existing
+            }
+            let created = UUID()
+            callsById[callId] = created
+            callIdsByUUID[created] = callId
+            callMediaById[callId] = media
+            return created
+        }
+
+        let handle = CXHandle(type: .generic, value: callId)
+        let action = CXStartCallAction(call: uuid, handle: handle)
+        action.isVideo = isVideo
+        action.contactIdentifier = "Grace Family Call"
+
+        configureAudioSession(isVideo: isVideo)
+        callController.request(CXTransaction(action: action)) { [weak self] error in
+            if let error {
+                let isSimulatorUnsupported = (error as NSError).domain == CXErrorDomainRequestTransaction
+                if !isSimulatorUnsupported {
+                    self?.removeCall(callId: callId)
+                    completion(.failure(error))
+                    return
+                }
+            }
+            completion(.success(uuid))
+        }
+    }
+
+    func reportIncomingCall(
+        callId: String,
+        callerName: String,
+        isVideo: Bool,
+        completion: @escaping (Result<UUID, Error>) -> Void
+    ) {
+        configureIfNeeded()
+        let uuid = stateQueue.sync { () -> UUID in
+            if let existing = callsById[callId] {
+                callMediaById[callId] = isVideo ? "VideoCall" : "VoiceOnly"
+                return existing
+            }
+            let created = UUID()
+            callsById[callId] = created
+            callIdsByUUID[created] = callId
+            callMediaById[callId] = isVideo ? "VideoCall" : "VoiceOnly"
+            return created
+        }
+
+        let update = CXCallUpdate()
+        update.remoteHandle = CXHandle(type: .generic, value: callId)
+        update.localizedCallerName = callerName.isEmpty ? "Grace Family Call" : callerName
+        update.hasVideo = isVideo
+        update.supportsGrouping = false
+        update.supportsUngrouping = false
+        update.supportsHolding = false
+        update.supportsDTMF = false
+
+        provider.reportNewIncomingCall(with: uuid, update: update) { [weak self] error in
+            if let error {
+                self?.removeCall(callId: callId)
+                completion(.failure(error))
+                return
+            }
+            self?.emitEvent("voipIncomingCall", data: [
+                "callId": callId,
+                "uuid": uuid.uuidString,
+                "media": isVideo ? "VideoCall" : "VoiceOnly",
+            ])
+            completion(.success(uuid))
+        }
+    }
+
+    func answerCall(callId: String, completion: @escaping (Result<UUID, Error>) -> Void) {
+        configureIfNeeded()
+        let (uuid, isVideo) = stateQueue.sync { () -> (UUID, Bool) in
+            let id = callsById[callId] ?? {
+                let created = UUID()
+                callsById[callId] = created
+                callIdsByUUID[created] = callId
+                callMediaById[callId] = "VideoCall"
+                return created
+            }()
+            return (id, (callMediaById[callId] ?? "VideoCall") == "VideoCall")
+        }
+
+        configureAudioSession(isVideo: isVideo)
+        let action = CXAnswerCallAction(call: uuid)
+        callController.request(CXTransaction(action: action)) { _ in
+            completion(.success(uuid))
+        }
+    }
+
+    func setMic(callId: String, on: Bool, completion: @escaping (Bool) -> Void) {
+        let uuid = stateQueue.sync { () -> UUID? in
+            if on {
+                mutedCalls.remove(callId)
+            } else {
+                mutedCalls.insert(callId)
+            }
+            return callsById[callId]
+        }
+
+        guard let uuid else {
+            completion(on)
+            return
+        }
+        let action = CXSetMutedCallAction(call: uuid, muted: !on)
+        callController.request(CXTransaction(action: action)) { _ in
+            completion(on)
+        }
+    }
+
+    func setCamera(callId: String, on: Bool) -> Bool {
+        stateQueue.sync {
+            if on {
+                cameraDisabledCalls.remove(callId)
+            } else {
+                cameraDisabledCalls.insert(callId)
+            }
+        }
+        if hasActiveCall(callId) {
+            configureAudioSession(isVideo: on)
+        }
+        emitEvent("voipCameraChanged", data: [
+            "callId": callId,
+            "on": on,
+        ])
+        return on
+    }
+
+    func endCall(callId: String, completion: @escaping () -> Void) {
+        let uuid = removeCall(callId: callId)
+        guard let uuid else {
+            deactivateAudioSessionIfIdle()
+            completion()
+            return
+        }
+        let action = CXEndCallAction(call: uuid)
+        callController.request(CXTransaction(action: action)) { [weak self] _ in
+            self?.deactivateAudioSessionIfIdle()
+            completion()
+        }
+    }
+
+    @discardableResult
+    private func removeCall(callId: String) -> UUID? {
+        stateQueue.sync {
+            mutedCalls.remove(callId)
+            cameraDisabledCalls.remove(callId)
+            callMediaById.removeValue(forKey: callId)
+            guard let uuid = callsById.removeValue(forKey: callId) else { return nil }
+            callIdsByUUID.removeValue(forKey: uuid)
+            return uuid
+        }
+    }
+
+    private func removeCall(uuid: UUID) -> String? {
+        stateQueue.sync {
+            guard let callId = callIdsByUUID.removeValue(forKey: uuid) else { return nil }
+            callsById.removeValue(forKey: callId)
+            callMediaById.removeValue(forKey: callId)
+            mutedCalls.remove(callId)
+            cameraDisabledCalls.remove(callId)
+            return callId
+        }
+    }
+
+    private func configureAudioSession(isVideo: Bool) {
+        let session = AVAudioSession.sharedInstance()
+        let mode: AVAudioSession.Mode = isVideo ? .videoChat : .voiceChat
+        var options: AVAudioSession.CategoryOptions = [.allowBluetooth]
+        if isVideo {
+            options.insert(.defaultToSpeaker)
+        }
+        try? session.setCategory(.playAndRecord, mode: mode, options: options)
+        try? session.setActive(true)
+    }
+
+    private func deactivateAudioSessionIfIdle() {
+        let isIdle = stateQueue.sync { callsById.isEmpty }
+        guard isIdle else { return }
+        try? AVAudioSession.sharedInstance().setActive(false, options: [.notifyOthersOnDeactivation])
+    }
+
+    private func emitEvent(_ name: String, data: [String: Any]) {
+        DispatchQueue.main.async { [weak self] in
+            self?.activePlugin?.notifyListeners(name, data: data)
+        }
+    }
+
+    // MARK: - CXProviderDelegate
+
+    func providerDidReset(_ provider: CXProvider) {
+        stateQueue.sync {
+            callsById.removeAll()
+            callIdsByUUID.removeAll()
+            callMediaById.removeAll()
+            mutedCalls.removeAll()
+            cameraDisabledCalls.removeAll()
+        }
+        deactivateAudioSessionIfIdle()
+    }
+
+    func provider(_ provider: CXProvider, perform action: CXStartCallAction) {
+        let callId = stateQueue.sync { callIdsByUUID[action.callUUID] ?? action.handle.value }
+        configureAudioSession(isVideo: action.isVideo)
+        provider.reportOutgoingCall(with: action.callUUID, startedConnectingAt: Date())
+        provider.reportOutgoingCall(with: action.callUUID, connectedAt: Date())
+        emitEvent("voipCallStarted", data: [
+            "callId": callId,
+            "media": action.isVideo ? "VideoCall" : "VoiceOnly",
+        ])
+        action.fulfill()
+    }
+
+    func provider(_ provider: CXProvider, perform action: CXAnswerCallAction) {
+        let (callId, isVideo) = stateQueue.sync { () -> (String, Bool) in
+            let id = callIdsByUUID[action.callUUID] ?? action.callUUID.uuidString
+            return (id, (callMediaById[id] ?? "VideoCall") == "VideoCall")
+        }
+        configureAudioSession(isVideo: isVideo)
+        emitEvent("voipCallAnswered", data: ["callId": callId])
+        action.fulfill()
+    }
+
+    func provider(_ provider: CXProvider, perform action: CXEndCallAction) {
+        let callId = removeCall(uuid: action.callUUID) ?? action.callUUID.uuidString
+        deactivateAudioSessionIfIdle()
+        emitEvent("voipCallEnded", data: ["callId": callId])
+        action.fulfill()
+    }
+
+    func provider(_ provider: CXProvider, perform action: CXSetMutedCallAction) {
+        let callId = stateQueue.sync { () -> String in
+            let id = callIdsByUUID[action.callUUID] ?? action.callUUID.uuidString
+            if action.isMuted {
+                mutedCalls.insert(id)
+            } else {
+                mutedCalls.remove(id)
+            }
+            return id
+        }
+        emitEvent("voipMicChanged", data: [
+            "callId": callId,
+            "on": !action.isMuted,
+        ])
+        action.fulfill()
+    }
+
+    func provider(_ provider: CXProvider, didActivate audioSession: AVAudioSession) {
+        emitEvent("voipAudioActivated", data: ["active": true])
+    }
+
+    func provider(_ provider: CXProvider, didDeactivate audioSession: AVAudioSession) {
+        emitEvent("voipAudioDeactivated", data: ["active": false])
+    }
+
+    // MARK: - PKPushRegistryDelegate
+
+    func pushRegistry(_ registry: PKPushRegistry, didUpdate pushCredentials: PKPushCredentials, for type: PKPushType) {
+        guard type == .voIP else { return }
+        let tokenHex = pushCredentials.token.map { String(format: "%02x", $0) }.joined()
+        stateQueue.sync {
+            voipPushTokenHex = tokenHex
+        }
+        emitEvent("voipPushToken", data: [
+            "token": tokenHex,
+            "platform": "ios_voip",
+        ])
+    }
+
+    func pushRegistry(_ registry: PKPushRegistry, didInvalidatePushTokenFor type: PKPushType) {
+        guard type == .voIP else { return }
+        stateQueue.sync {
+            voipPushTokenHex = nil
+        }
+    }
+
+    func pushRegistry(
+        _ registry: PKPushRegistry,
+        didReceiveIncomingPushWith payload: PKPushPayload,
+        for type: PKPushType,
+        completion: @escaping () -> Void
+    ) {
+        guard type == .voIP else {
+            completion()
+            return
+        }
+        let dict = payload.dictionaryPayload
+        let callId = (dict["callId"] as? String)?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let resolvedCallId = (callId?.isEmpty == false) ? callId! : "voip-\(UUID().uuidString)"
+        let media = (dict["media"] as? String) ?? "VideoCall"
+        let isVideo = (media != "VoiceOnly")
+        // Zero-PHI lock-screen caller label; never trust arbitrary push body text.
+        let callerLabel = "Grace Family Call"
+
+        reportIncomingCall(callId: resolvedCallId, callerName: callerLabel, isVideo: isVideo) { _ in
+            completion()
+        }
+    }
+}
 
 @objc(GraceVoipPlugin)
 public class GraceVoipPlugin: CAPPlugin, CAPBridgedPlugin {
@@ -21,11 +373,18 @@ public class GraceVoipPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "answerCall", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "sendRttMessage", returnType: CAPPluginReturnPromise),
         CAPPluginMethod(name: "endCall", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "setMic", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "setCamera", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "reportIncomingCall", returnType: CAPPluginReturnPromise),
+        CAPPluginMethod(name: "getVoipPushToken", returnType: CAPPluginReturnPromise),
     ]
 
-    private let callController = CXCallController()
-    private var activeCalls: [String: UUID] = [:]
     private var rttSeq = 0
+
+    override public func load() {
+        GraceVoipCoordinator.shared.activePlugin = self
+        GraceVoipCoordinator.shared.configureIfNeeded()
+    }
 
     @objc func startTrustedCall(_ call: CAPPluginCall) {
         guard let callId = call.getString("callId"), !callId.trimmingCharacters(in: .whitespaces).isEmpty else {
@@ -33,17 +392,18 @@ public class GraceVoipPlugin: CAPPlugin, CAPBridgedPlugin {
             return
         }
         let media = call.getString("media") ?? "VideoCall"
-        let uuid = UUID()
-        activeCalls[callId] = uuid
-        let handle = CXHandle(type: .generic, value: callId)
-        let action = CXStartCallAction(call: uuid, handle: handle)
-        action.isVideo = (media == "VideoCall")
-        callController.request(CXTransaction(action: action)) { _ in }
-        call.resolve([
-            "accepted": true,
-            "callId": callId,
-            "channel": "LiveKitBaaSfu",
-        ])
+        GraceVoipCoordinator.shared.startTrustedCall(callId: callId, media: media) { result in
+            switch result {
+            case .success:
+                call.resolve([
+                    "accepted": true,
+                    "callId": callId,
+                    "channel": "LiveKitBaaSfu",
+                ])
+            case .failure(let error):
+                call.reject("Failed to start CallKit call: \(error.localizedDescription)")
+            }
+        }
     }
 
     @objc func answerCall(_ call: CAPPluginCall) {
@@ -51,14 +411,12 @@ public class GraceVoipPlugin: CAPPlugin, CAPBridgedPlugin {
             call.reject("callId is required")
             return
         }
-        let uuid = activeCalls[callId] ?? UUID()
-        activeCalls[callId] = uuid
-        let action = CXAnswerCallAction(call: uuid)
-        callController.request(CXTransaction(action: action)) { _ in }
-        call.resolve([
-            "accepted": true,
-            "callId": callId,
-        ])
+        GraceVoipCoordinator.shared.answerCall(callId: callId) { _ in
+            call.resolve([
+                "accepted": true,
+                "callId": callId,
+            ])
+        }
     }
 
     @objc func sendRttMessage(_ call: CAPPluginCall) {
@@ -71,18 +429,70 @@ public class GraceVoipPlugin: CAPPlugin, CAPBridgedPlugin {
         }
         rttSeq += 1
         call.resolve([
-            "delivered": activeCalls[callId] != nil,
+            "delivered": GraceVoipCoordinator.shared.hasActiveCall(callId),
             "seq": rttSeq,
+        ])
+    }
+
+    @objc func setMic(_ call: CAPPluginCall) {
+        let callId = call.getString("callId") ?? ""
+        let on = call.getBool("on") ?? true
+        GraceVoipCoordinator.shared.setMic(callId: callId, on: on) { finalOn in
+            call.resolve([
+                "on": finalOn,
+                "callId": callId,
+            ])
+        }
+    }
+
+    @objc func setCamera(_ call: CAPPluginCall) {
+        let callId = call.getString("callId") ?? ""
+        let on = call.getBool("on") ?? true
+        let finalOn = GraceVoipCoordinator.shared.setCamera(callId: callId, on: on)
+        call.resolve([
+            "on": finalOn,
+            "callId": callId,
+        ])
+    }
+
+    @objc func reportIncomingCall(_ call: CAPPluginCall) {
+        guard let callId = call.getString("callId"), !callId.trimmingCharacters(in: .whitespaces).isEmpty else {
+            call.reject("callId is required")
+            return
+        }
+        let media = call.getString("media") ?? "VideoCall"
+        let callerName = call.getString("callerName") ?? "Grace Family Call"
+        GraceVoipCoordinator.shared.reportIncomingCall(
+            callId: callId,
+            callerName: callerName,
+            isVideo: media != "VoiceOnly"
+        ) { result in
+            switch result {
+            case .success(let uuid):
+                call.resolve([
+                    "reported": true,
+                    "callId": callId,
+                    "uuid": uuid.uuidString,
+                ])
+            case .failure(let error):
+                call.reject("Failed to report incoming call: \(error.localizedDescription)")
+            }
+        }
+    }
+
+    @objc func getVoipPushToken(_ call: CAPPluginCall) {
+        let token = GraceVoipCoordinator.shared.currentVoipPushToken()
+        call.resolve([
+            "token": token ?? NSNull(),
+            "platform": "ios_voip",
         ])
     }
 
     @objc func endCall(_ call: CAPPluginCall) {
         let callId = call.getString("callId") ?? ""
-        if let uuid = activeCalls.removeValue(forKey: callId) {
-            let action = CXEndCallAction(call: uuid)
-            callController.request(CXTransaction(action: action)) { _ in }
+        GraceVoipCoordinator.shared.endCall(callId: callId) {
+            call.resolve(["ended": true])
         }
-        call.resolve(["ended": true])
     }
 }
 
@@ -144,12 +554,142 @@ public class GraceVaultPlugin: CAPPlugin, CAPBridgedPlugin {
         CAPPluginMethod(name: "deriveArgon2Key", returnType: CAPPluginReturnPromise),
     ]
 
+    private static let appAttestService = "technology.graceful.companion.appattest"
+    private static let appAttestKeyAccount = "app_attest_key_id_v1"
+    private static let appAttestObjectAccount = "app_attest_object_v1"
+    private static let kdfQueue = DispatchQueue(
+        label: "technology.graceful.companion.argon2id",
+        qos: .userInitiated
+    )
+
     @objc func verifyDeviceAttestation(_ call: CAPPluginCall) {
-        let supported = DCAppAttestService.shared.isSupported
-        call.resolve([
-            "status": supported ? "AttestationVerified" : "AttestationFailed",
-            "provider": "AppAttest",
-        ])
+        let service = DCAppAttestService.shared
+        guard service.isSupported else {
+            call.resolve([
+                "status": "AttestationFailed",
+                "provider": "AppAttest",
+                "supported": false,
+                "attested": false,
+                "reason": "app_attest_unsupported",
+            ])
+            return
+        }
+
+        let challengeData: Data
+        if let challengeHex = call.getString("challengeHex"),
+           let decoded = Self.dataFromHex(challengeHex),
+           !decoded.isEmpty {
+            challengeData = decoded
+        } else if let challenge = call.getString("challenge"), !challenge.isEmpty {
+            challengeData = Data(challenge.utf8)
+        } else {
+            var randomBytes = [UInt8](repeating: 0, count: 32)
+            let status = SecRandomCopyBytes(kSecRandomDefault, randomBytes.count, &randomBytes)
+            guard status == errSecSuccess else {
+                call.resolve([
+                    "status": "AttestationFailed",
+                    "provider": "AppAttest",
+                    "supported": true,
+                    "attested": false,
+                    "reason": "challenge_entropy_failed",
+                ])
+                return
+            }
+            challengeData = Data(randomBytes)
+        }
+
+        let clientDataHash = Data(SHA256.hash(data: challengeData))
+        let challengeHashHex = clientDataHash.map { String(format: "%02x", $0) }.joined()
+
+        if let existingKeyId = Self.readKeychainString(service: Self.appAttestService, account: Self.appAttestKeyAccount),
+           let existingAttestation = Self.readKeychainData(service: Self.appAttestService, account: Self.appAttestObjectAccount) {
+            service.generateAssertion(existingKeyId, clientDataHash: clientDataHash) { assertion, error in
+                if let assertion, error == nil {
+                    call.resolve([
+                        "status": "AttestationVerified",
+                        "provider": "AppAttest",
+                        "supported": true,
+                        "attested": true,
+                        "keyId": existingKeyId,
+                        "attestationObjectBase64": existingAttestation.base64EncodedString(),
+                        "assertionBase64": assertion.base64EncodedString(),
+                        "challengeHashHex": challengeHashHex,
+                    ])
+                    return
+                }
+                Self.deleteKeychainItem(service: Self.appAttestService, account: Self.appAttestKeyAccount)
+                Self.deleteKeychainItem(service: Self.appAttestService, account: Self.appAttestObjectAccount)
+                Self.generateAndAttestKey(
+                    service: service,
+                    clientDataHash: clientDataHash,
+                    challengeHashHex: challengeHashHex,
+                    call: call
+                )
+            }
+            return
+        }
+
+        Self.generateAndAttestKey(
+            service: service,
+            clientDataHash: clientDataHash,
+            challengeHashHex: challengeHashHex,
+            call: call
+        )
+    }
+
+    private static func generateAndAttestKey(
+        service: DCAppAttestService,
+        clientDataHash: Data,
+        challengeHashHex: String,
+        call: CAPPluginCall
+    ) {
+        service.generateKey { keyId, keyError in
+            guard let keyId, !keyId.isEmpty, keyError == nil else {
+                call.resolve([
+                    "status": "AttestationFailed",
+                    "provider": "AppAttest",
+                    "supported": true,
+                    "attested": false,
+                    "reason": keyError?.localizedDescription ?? "app_attest_generate_key_failed",
+                ])
+                return
+            }
+
+            service.attestKey(keyId, clientDataHash: clientDataHash) { attestationObject, attestError in
+                guard let attestationObject, !attestationObject.isEmpty, attestError == nil else {
+                    call.resolve([
+                        "status": "AttestationFailed",
+                        "provider": "AppAttest",
+                        "supported": true,
+                        "attested": false,
+                        "keyId": keyId,
+                        "reason": attestError?.localizedDescription ?? "app_attest_attest_key_failed",
+                    ])
+                    return
+                }
+
+                Self.storeKeychainData(
+                    Data(keyId.utf8),
+                    service: Self.appAttestService,
+                    account: Self.appAttestKeyAccount
+                )
+                Self.storeKeychainData(
+                    attestationObject,
+                    service: Self.appAttestService,
+                    account: Self.appAttestObjectAccount
+                )
+
+                call.resolve([
+                    "status": "AttestationVerified",
+                    "provider": "AppAttest",
+                    "supported": true,
+                    "attested": true,
+                    "keyId": keyId,
+                    "attestationObjectBase64": attestationObject.base64EncodedString(),
+                    "challengeHashHex": challengeHashHex,
+                ])
+            }
+        }
     }
 
     @objc func authenticateBiometric(_ call: CAPPluginCall) {
@@ -254,37 +794,105 @@ public class GraceVaultPlugin: CAPPlugin, CAPBridgedPlugin {
     }
 
     @objc func deriveArgon2Key(_ call: CAPPluginCall) {
-        guard let passphraseHex = call.getString("passphraseHex"),
-              let nonceHex = call.getString("nonceHex"),
-              let saltData = Self.dataFromHex(nonceHex),
-              !passphraseHex.isEmpty else {
-            call.reject("passphraseHex and nonceHex are required")
+        let passwordData: Data?
+        if let passphraseHex = call.getString("passphraseHex"), !passphraseHex.isEmpty {
+            passwordData = Self.dataFromHex(passphraseHex)
+        } else if let passphrase = call.getString("passphrase"), !passphrase.isEmpty {
+            passwordData = Data(passphrase.utf8)
+        } else {
+            passwordData = nil
+        }
+
+        let saltData: Data?
+        if let nonceHex = call.getString("nonceHex"), !nonceHex.isEmpty {
+            saltData = Self.dataFromHex(nonceHex)
+        } else if let saltHex = call.getString("saltHex"), !saltHex.isEmpty {
+            saltData = Self.dataFromHex(saltHex)
+        } else if let salt = call.getString("salt"), !salt.isEmpty {
+            if let decoded = Self.dataFromHex(salt), decoded.count >= 8 {
+                saltData = decoded
+            } else {
+                saltData = Data(salt.utf8)
+            }
+        } else {
+            saltData = nil
+        }
+
+        guard let password = passwordData, !password.isEmpty,
+              let salt = saltData, salt.count >= 8 else {
+            call.reject("Valid passphrase/passphraseHex and salt/nonceHex (>= 8 bytes) are required")
             return
         }
-        let passes = max(1, call.getInt("passes") ?? 3)
-        let iterations = UInt32(max(100_000, passes * 50_000))
-        var derived = [UInt8](repeating: 0, count: 32)
-        let status = passphraseHex.withCString { passPtr in
-            saltData.withUnsafeBytes { saltPtr in
-                CCKeyDerivationPBKDF(
-                    CCPBKDFAlgorithm(kCCPBKDF2),
-                    passPtr,
-                    passphraseHex.utf8.count,
-                    saltPtr.bindMemory(to: UInt8.self).baseAddress,
-                    saltData.count,
-                    CCPseudoRandomAlgorithm(kCCPRFHmacAlgSHA256),
-                    iterations,
-                    &derived,
-                    derived.count
+
+        let memoryKiB = call.getInt("memoryKiB") ?? call.getInt("memory") ?? 65_536
+        let iterations = call.getInt("iterations") ?? call.getInt("passes") ?? 3
+        let parallelism = call.getInt("parallelism") ?? 1
+        let hashLength = call.getInt("hashLength") ?? call.getInt("tagLength") ?? 32
+
+        Self.kdfQueue.async {
+            do {
+                let derived = try GraceArgon2id.derive(
+                    password: password,
+                    salt: salt,
+                    memoryKiB: memoryKiB,
+                    iterations: iterations,
+                    parallelism: parallelism,
+                    hashLength: hashLength
                 )
+                let keyHex = derived.map { String(format: "%02x", $0) }.joined()
+                call.resolve([
+                    "keyHex": keyHex,
+                    "algorithm": "argon2id",
+                    "memoryKiB": memoryKiB,
+                    "iterations": iterations,
+                    "parallelism": parallelism,
+                    "hashLength": hashLength,
+                ])
+            } catch {
+                call.reject("Argon2id key derivation failed: \(error.localizedDescription)")
             }
         }
-        guard status == kCCSuccess else {
-            call.reject("Key derivation failed")
-            return
-        }
-        let keyHex = derived.map { String(format: "%02x", $0) }.joined()
-        call.resolve(["keyHex": keyHex])
+    }
+
+    private static func storeKeychainData(_ data: Data, service: String, account: String) {
+        let baseQuery: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+        ]
+        SecItemDelete(baseQuery as CFDictionary)
+        var addQuery = baseQuery
+        addQuery[kSecValueData as String] = data
+        addQuery[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
+        SecItemAdd(addQuery as CFDictionary, nil)
+    }
+
+    private static func readKeychainData(service: String, account: String) -> Data? {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+            kSecReturnData as String: true,
+            kSecMatchLimit as String: kSecMatchLimitOne,
+        ]
+        var item: CFTypeRef?
+        let status = SecItemCopyMatching(query as CFDictionary, &item)
+        guard status == errSecSuccess, let data = item as? Data else { return nil }
+        return data
+    }
+
+    private static func readKeychainString(service: String, account: String) -> String? {
+        guard let data = readKeychainData(service: service, account: account) else { return nil }
+        return String(data: data, encoding: .utf8)
+    }
+
+    private static func deleteKeychainItem(service: String, account: String) {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrService as String: service,
+            kSecAttrAccount as String: account,
+        ]
+        SecItemDelete(query as CFDictionary)
     }
 
     private static func dataFromHex(_ hex: String) -> Data? {
@@ -412,15 +1020,5 @@ public class GraceScannerPlugin: CAPPlugin, CAPBridgedPlugin, UIImagePickerContr
             "mimeType": "image/jpeg",
             "label": "Captured photo",
         ])
-    }
-}
-
-public class GraceBridgeViewController: CAPBridgeViewController {
-    override open func capacitorDidLoad() {
-        bridge?.registerPluginInstance(GraceVoipPlugin())
-        bridge?.registerPluginInstance(GraceRtcPlugin())
-        bridge?.registerPluginInstance(GraceVaultPlugin())
-        bridge?.registerPluginInstance(GraceAlertsPlugin())
-        bridge?.registerPluginInstance(GraceScannerPlugin())
     }
 }
