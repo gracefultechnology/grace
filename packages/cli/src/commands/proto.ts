@@ -129,7 +129,8 @@ export function assemble(camilla: string, parts: { readonly exportLine: string; 
   const at = closureEndIndex(camilla);
   const withExport = `${camilla.slice(0, at)}${exportLine}\n${camilla.slice(at)}`;
   const body = withExport.slice(0, withExport.length - PAGE_END.length);
-  return `${body}${STYLE_OPEN}\n${parts.style}\n</style>\n<script id="grace-layer">\n${parts.script}\n${SCRIPT_CLOSE}${PAGE_END}`;
+  const pager = `<nav id="gx-home-pages" aria-label="Home pages" data-story='spec/app/shell.md, "Story: Reach everyday tasks from Home"' data-quint="chooseHomePage"></nav>`;
+  return `${body}${STYLE_OPEN}\n${parts.style}\n</style>\n${pager}\n<script id="grace-layer">\n${parts.script}\n${SCRIPT_CLOSE}${PAGE_END}`;
 }
 
 export function reduceToCamilla(built: string, exportLine: string): string {
@@ -217,7 +218,7 @@ export function checkBytes(camilla: string, built: string, sources: LayerSources
       ok: difference === null,
       detail:
         difference === null
-          ? "Removing the export line and the two appended blocks gives Camilla's file byte for byte."
+          ? "Removing the export line and the appended layer gives Camilla's file byte for byte."
           : `Differs from Camilla's file at byte ${difference.offset} (line ${difference.line}, column ${difference.column}): expected ${JSON.stringify(difference.expected)}, found ${JSON.stringify(difference.actual)}.`,
     },
     { name: "fresh", ok: fresh, detail: fresh ? "The built file matches the current layer sources." : "The built file is stale: run pnpm cli proto build." },
@@ -421,8 +422,10 @@ async function pageChecks(probe: ProbePage, shotsDir: string | undefined, shots:
     if ((await control.getAttribute("data-story")) !== 'spec/app/shell.md, "Story: Reach everyday tasks from Home"' ||
       (await control.getAttribute("data-quint")) !== action) failures.push(`Missing Home binding for ${action}`);
   };
-  const next = page.getByRole("button", { name: /^Next page:/ });
-  const previous = page.getByRole("button", { name: /^(Previous page:|Back to the first page)/ });
+  const navigation = page.getByRole("navigation", { name: "Home pages" });
+  await checkBinding(navigation, "chooseHomePage");
+  const next = navigation.getByRole("button", { name: /^Next page:/ });
+  const previous = navigation.getByRole("button", { name: /^(Previous page:|Back to the first page)/ });
   await checkBinding(next, "chooseHomePage");
   for (let index = 1; index < 7; index += 1) {
     await next.click();
@@ -438,7 +441,7 @@ async function pageChecks(probe: ProbePage, shotsDir: string | undefined, shots:
     await previous.click();
     await expectPage(`back arrow to page ${index + 1}`, index);
   }
-  const dot = page.getByRole("button", { name: /^Page 4 of 7:/ });
+  const dot = navigation.getByRole("button", { name: /^Page 4 of 7:/ });
   await checkBinding(dot, "chooseHomePage");
   await dot.click();
   await expectPage("dot 4", 3);

@@ -1,5 +1,9 @@
 (() => {
-  if (new URLSearchParams(location.search).get('layer') === 'off') return;
+  const homeNavigation = document.getElementById('gx-home-pages');
+  if (new URLSearchParams(location.search).get('layer') === 'off') {
+    homeNavigation.remove();
+    return;
+  }
   const VIDEO_CALLING_ENABLED = new URLSearchParams(location.search).get('calling') === '1';
   const G = window.GraceCore;
   const { S, X, HM, APPS, AXP, $, esc, axi, dLong } = G;
@@ -56,7 +60,7 @@
   const DRUM = { pitch: 495, width: 475 };
   const FLAT = { pitch: 531, width: 511 };
   const COMPACT = { pitch: 531, width: 511 };
-  const HOME_STORY = 'spec/app/shell.md, "Story: Reach everyday tasks from Home"';
+  const HOME_STORY = homeNavigation.dataset.story;
   const SLIDE_MS = 600;
   const MAX_SCENARIOS = 8;
   const SCENARIO_ORDER = [
@@ -1782,9 +1786,12 @@
     $('pg').addEventListener('wheel', herSiteScroll, { passive: true });
     $('pg').addEventListener('touchmove', herSiteScroll, { passive: true });
     started = true;
-    for (const id of ['hArrowR', 'hArrowL', 'hPager']) {
-      $(id).dataset.story = HOME_STORY;
-      $(id).dataset.quint = 'chooseHomePage';
+    $('home').append(homeNavigation);
+    for (const id of ['hArrowL', 'hArrowR', 'hPager']) {
+      const control = $(id);
+      control.dataset.story = HOME_STORY;
+      control.dataset.quint = homeNavigation.dataset.quint;
+      homeNavigation.append(control);
     }
     takeovers.unshift(
       { selector: '#hArrowR', handle: () => stepHome(1) },
