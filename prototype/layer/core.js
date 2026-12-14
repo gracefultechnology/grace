@@ -214,7 +214,7 @@
     const entry = activeHomePages[index];
     return entry ? listWords(entry.columns.flat().map(titleOfCard)) : `Page ${index + 1}`;
   };
-  const pageOfCard = (id) => activeHomePages.findIndex((page) => page.columns.flat().includes(id));
+  const showsCard = (index, id) => activeHomePages[index]?.columns.flat().includes(id);
   const cardElement = (id) => document.querySelector(`#home .hgrid > .lc[data-app="${(CARD_TITLES[id] || {}).camillaApp || id}"]`);
   const nearestPage = (shift, shifts) => shifts.reduce((best, at, index) => Math.abs(at - shift) < Math.abs(shifts[best] - shift) ? index : best, 0);
   const currentPage = () => nearestPage(HM.shift, G.hmp());
@@ -355,7 +355,8 @@
   }
 
   function showPage(cardId) {
-    const page = Math.max(0, pageOfCard(cardId));
+    const here = currentPage();
+    const page = showsCard(here, cardId) ? here : Math.max(0, activeHomePages.findIndex((_, index) => showsCard(index, cardId)));
     if (S.view !== 'home') {
       S.view = 'home';
       G.render();
@@ -368,7 +369,7 @@
     if (S.view === id) return true;
     if (S.view !== 'home') return false;
     const element = cardElement(id);
-    return !!element && pageOfCard(id) === currentPage() && element.style.visibility !== 'hidden';
+    return !!element && showsCard(currentPage(), id) && element.style.visibility !== 'hidden';
   }
 
   function showingAbout(about) {
@@ -1223,7 +1224,7 @@
       const style = `left:${box.left}px;top:${box.top}px;width:${box.width}px;height:${box.height}px`;
       const chunkItems = shortcuts && shortcuts.chunk ? shortcuts.chunk(chunkIndex) : [];
       const inner = shortcuts && shortcuts.renderCluster ? shortcuts.renderCluster(chunkIndex) : '';
-      grid.insertAdjacentHTML('beforeend', `<div class="lc gx-cluster" data-column="${columnIndex}" role="group" aria-label="${esc(titleOfCard(id))}" data-app="${esc(id)}" data-count="${chunkItems.length}" style="${style}">${inner}</div>`);
+      grid.insertAdjacentHTML('beforeend', `<div class="lc gx-cluster" role="group" aria-label="${esc(titleOfCard(id))}" data-app="${esc(id)}" data-count="${chunkItems.length}" style="${style}">${inner}</div>`);
       const element = cardElement(id);
       if (element) element.dataset.base = element.getAttribute('style');
     });
@@ -1257,10 +1258,11 @@
 
   function showCardsInView() {
     document.querySelectorAll('#home .hgrid > .lc').forEach((element) => {
+      const left = element.offsetLeft - HM.shift;
       if (element.classList.contains('gx-cluster')) {
+        element.dataset.column = left < element.offsetWidth / 2 ? '0' : '1';
         element.querySelectorAll(':scope > .hlay ~ .hlay').forEach((layer) => { layer.inert = true; });
       }
-      const left = element.offsetLeft - HM.shift;
       if (element.classList.contains('gx-cluster') || element.dataset.app === 'passwords') {
         element.inert = left < -1 || left + element.offsetWidth > VIEW_WIDTH + 1;
       }
