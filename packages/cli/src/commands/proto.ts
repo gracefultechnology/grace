@@ -573,6 +573,9 @@ async function mirrorCheck(browser: Browser, url: string): Promise<CheckOutcome>
   if (await see.getAttribute("aria-checked") !== "true" || await control.getAttribute("aria-checked") !== "false") {
     throw new Error("Susan needs viewing permission without control");
   }
+  const notice = page.locator("#screen").getByRole("status").filter({ hasText: "Susan can see your screen" });
+  await notice.getByRole("button", { name: "Close", exact: true }).click();
+  await notice.waitFor({ state: "hidden" });
   await page.click('#rail [data-rail="Home"]');
   for (const selector of ['.gx-cp [data-ax="gx-cp-call"]', '[data-ax="gx-call-answer"]', '.gx-cp [data-ax="gx-cp-see"]', '[data-ax="gx-share-yes"]']) {
     await probe.page.locator(selector).first().click();
