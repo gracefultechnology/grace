@@ -39,6 +39,8 @@ export type CalendarAppProps = Omit<AppWindowProps, "title" | "icon" | "actions"
   dayHeading: string;
   /** The chosen day's events, in the week view. */
   dayEvents: CalendarEventItem[];
+  /** Optional summary row shown under the chosen day's events, such as Reminders. */
+  daySummary?: ReactNode;
   /** What the chosen day says when it has none. */
   emptyLabel?: string;
   /** The events of the next two weeks, in the week view. */
@@ -90,6 +92,7 @@ export function CalendarApp({
   onSelectDay,
   dayHeading,
   dayEvents,
+  daySummary,
   emptyLabel = "Nothing planned",
   upcoming,
   upcomingHeading = "Coming up",
@@ -210,6 +213,7 @@ export function CalendarApp({
             {dayEvents.length === 0 && <PageText tone="secondary">{emptyLabel}</PageText>}
           </div>
           {rows(dayEvents)}
+          {daySummary != null && <div className="mt-3">{daySummary}</div>}
           {upcoming.length > 0 && (
             <>
               <PageHeading level="title" className="mt-6 mb-3.5">

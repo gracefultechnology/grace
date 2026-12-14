@@ -81,22 +81,20 @@ export function webPage() {
       pointAt: () => Effect.fail(new PageFailed({ cause: "This browser cannot annotate another website." })),
       clearGuide: () => sync(() => undefined),
       claim: () => sync(() => { for (const left of document.querySelectorAll("iframe[data-page]")) left.remove() }),
-      create: (id, url, manualSignIn) => manualSignIn
-        ? Effect.fail(new PageFailed({ cause: "Private sign-in requires Android" }))
-        : sync(() => {
-          remove(id)
-          const element = document.createElement("iframe")
-          element.dataset.page = id
-          element.title = "Website"
-          element.sandbox.add("allow-scripts", "allow-same-origin", "allow-forms", "allow-popups", "allow-downloads")
-          element.hidden = true
-          Object.assign(element.style, { position: "fixed", border: "0", left: "0", top: "0", width: "0", height: "0", pointerEvents: "none" })
-          const frame: Frame = { element, history: [url], at: 0, navigation: "Idle" }
-          element.addEventListener("load", () => loaded(id, frame))
-          frames.set(id, frame)
-          go(id, frame, url)
-          websites.append(element)
-        }),
+      create: (id, url) => sync(() => {
+        remove(id)
+        const element = document.createElement("iframe")
+        element.dataset.page = id
+        element.title = "Website"
+        element.sandbox.add("allow-scripts", "allow-same-origin", "allow-forms", "allow-popups", "allow-downloads")
+        element.hidden = true
+        Object.assign(element.style, { position: "fixed", border: "0", left: "0", top: "0", width: "0", height: "0", pointerEvents: "none" })
+        const frame: Frame = { element, history: [url], at: 0, navigation: "Idle" }
+        element.addEventListener("load", () => loaded(id, frame))
+        frames.set(id, frame)
+        go(id, frame, url)
+        websites.append(element)
+      }),
       place: (id, page, corners) => on(id, (frame) => {
         Object.assign(frame.element.style, {
           left: `${page.x}px`, top: `${page.y}px`, width: `${page.width}px`, height: `${page.height}px`,

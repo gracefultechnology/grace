@@ -79,6 +79,11 @@ const EXTERNAL_RESOURCE_PATTERNS: readonly RegExp[] = [
 ];
 const OPAQUE_ORIGIN_API_PATTERN = /\b(localStorage|sessionStorage|history\s*\.\s*pushState|history\s*\.\s*replaceState)\b/g;
 const SCANNABLE_EXTENSIONS = new Set([".html", ".htm", ".css", ".js", ".mjs"]);
+const EXEMPT_REFERENCE_HTML_FILES: ReadonlySet<string> = new Set([
+  "prototype/Grace Prototype.html",
+  "prototype/Grace Redesign Prototype.html",
+  "prototype/Grace Full Platform Prototype.html",
+]);
 
 function toPosix(relPath: string): string {
   return relPath.split(path.sep).join("/");
@@ -270,9 +275,10 @@ export function generatePrototypeTokensCss(tokens: Tokens, fontFaces: readonly F
     ...rootCustomProps.map(([name, value]) => `${name}: ${value};`),
   ];
 
-  const shadowRebindDeclarations = [
+  const schemeRebindDeclarations = [
     ...formatPrefixedEntries("shadow-", tokens.shadow),
     ...formatPrefixedEntries("drop-shadow-", tokens.dropShadow),
+    ...formatPrefixedEntries("gradient-", tokens.gradient),
   ].map(([name, value]) => `${name}: ${value};`);
 
   const keyframeEntries: [string, string][] = Object.entries(tokens.keyframes);
@@ -286,7 +292,12 @@ export function generatePrototypeTokensCss(tokens: Tokens, fontFaces: readonly F
     formatBlock(".light", formatSchemeDeclarations(tokens, "light")),
     formatBlock(".dark", formatSchemeDeclarations(tokens, "dark")),
     `@media (prefers-color-scheme: dark) {\n${formatBlock(":root:not(.light)", formatSchemeDeclarations(tokens, "dark"), "  ")}}\n`,
-    ...(shadowRebindDeclarations.length > 0 ? [formatBlock(".light", shadowRebindDeclarations)] : []),
+    ...(schemeRebindDeclarations.length > 0
+      ? [
+          formatBlock(".light", schemeRebindDeclarations),
+          formatBlock(".dark", schemeRebindDeclarations),
+        ]
+      : []),
     ...keyframeEntries.map(([name, stops]) => `@keyframes ${name} { ${stops} }\n`),
   ];
 
@@ -607,7 +618,11 @@ export function runPrototypeSync(options: { readonly rootDir: string; readonly c
 
   const scannedFiles: string[] = [];
   for (const relPath of walked.regularFiles) {
-    if (relPath === PROTOTYPE_TOKENS_REL_PATH || relPath.startsWith(PROTOTYPE_FONTS_REL_PREFIX)) {
+    if (
+      relPath === PROTOTYPE_TOKENS_REL_PATH ||
+      relPath.startsWith(PROTOTYPE_FONTS_REL_PREFIX) ||
+      EXEMPT_REFERENCE_HTML_FILES.has(relPath)
+    ) {
       continue;
     }
     const ext = path.extname(relPath).toLowerCase();

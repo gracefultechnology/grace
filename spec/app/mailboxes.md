@@ -117,8 +117,7 @@ row; the shell shows the first two in the list’s newest-first order
 (`prototype/index.html:1946–1949`). A hidden account’s unread email
 is never counted and never shown. Tapping the card while offline is the
 notices’ concern, not this card’s. The first shown account that needs her to
-sign in again is the one the notice names, and no email added is the
-banner’s Add email.
+sign in again is the one Home’s banner names.
 
 ```quint
 type HomeMailStatus = NoEmailAdded | HomeNeedsSignIn | LastUpdated | NewCount({ count: int }) | AllCaughtUp
@@ -456,8 +455,8 @@ pure def lawStartFromIsAChoice(registry: A::Accounts, sources: List[MailSource],
 
 ### Writing starts at Who is it to?, and Cc and Bcc show once opened or used
 
-Write, Forward and Share from Files open the recipient picker for To before
-the composer (`prototype/index.html:2009–2011`). That first
+Write, Forward and Share from Photos or Documents open the recipient picker for To before
+the composer (`prototype/Grace Prototype.html:2009–2011`). That first
 picker’s Back reads "Inbox" and discards the new email. Write opens it in the
 account a new email starts from, and the first person she picks there moves
 an email with nothing attached to the account that person starts from

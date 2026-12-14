@@ -1,4 +1,4 @@
-// spec/kinds/nativeBridge.md, "Every native call targets one of Grace's 11 registered Capacitor plugins"; spec/kinds/nativeBridge.md, "A native call's sender is admitted by its step's guard, or empty where it drives no step or its machine names no sender"
+// spec/kinds/nativeBridge.md, "Every native call targets one of Grace's 17 registered Capacitor plugins"; spec/kinds/nativeBridge.md, "A native call's sender is admitted by its step's guard, or empty where it drives no step or its machine names no sender"
 import { Capacitor } from "@capacitor/core"
 import type { Accepted, Bound, Sender } from "../../gen/_machine.ts"
 import { instances as calendarViewInstances } from "../../gen/app__calendarView.effect.vibe"

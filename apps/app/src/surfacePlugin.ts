@@ -31,10 +31,20 @@ export type PasswordVaultClient = Pick<
 >;
 
 export type PrivateVerificationApp = "email" | "messages";
+export type PrivateViewKind = "vault" | "browser" | "account" | "remoteRedacted";
+export type RemoteKillTrigger = "StopSafeZonePill" | "HardwareVolumeChord1s" | "LocalVoiceStopCommand";
+export type RemoteKillSwitchEvent = { readonly trigger: RemoteKillTrigger; readonly teardownMs: number };
 
-export type PrivateViewClient = {
-  protect(input: { view: "vault" | "browser" | "account"; active: boolean }): Promise<void>;
+export type PrivateViewPlugin = {
+  matchingLogin?(input: { origin: string }): Promise<unknown>;
+  managePaymentCards?(options?: { dismiss: boolean }): Promise<void>;
+  protect(input: { view: PrivateViewKind; active: boolean }): Promise<void>;
   setHostSurface?(input: { transparent: boolean }): Promise<void>;
+  terminateRemoteSession?(input: { trigger: RemoteKillTrigger }): Promise<{ teardownMs: number }>;
+  addListener?(event: "remoteKillSwitch", listener: (event: RemoteKillSwitchEvent) => void): Promise<PluginListenerHandle>;
+};
+
+export type PrivateViewClient = PrivateViewPlugin & {
   openVerificationApp(input: { app: PrivateVerificationApp }): Promise<void>;
 };
 
@@ -157,9 +167,8 @@ export const devicePlugin = Capacitor.isNativePlatform() ? registerPlugin<ElizaS
 export const passwordClient = Capacitor.isPluginAvailable("ElizaPasswords")
   ? createPasswordsClient(registerPlugin<ElizaPasswordsPlugin>("ElizaPasswords")) : undefined;
 
-export type OpenPrivateVerificationApp = PrivateViewClient["openVerificationApp"];
-
 export const androidHost = Capacitor.isNativePlatform();
+export const paymentCardsAvailable = Capacitor.getPlatform() === "android" && Capacitor.isPluginAvailable("GracePrivateView");
 export const privateViewPlugin = androidHost ? registerPlugin<PrivateViewClient>("GracePrivateView") : undefined;
 
 /** @throws {never} */

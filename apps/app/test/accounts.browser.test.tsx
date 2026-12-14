@@ -4,6 +4,7 @@ import { act } from "react";
 import { afterAll, beforeAll, beforeEach, assert, expect, inject, it, onTestFinished } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { application } from "../src/app.vibe";
+import { helpAsked } from "../src/conversation.vibe";
 import type { WiFiPlugin } from "../src/surfacePlugin.ts";
 import { client, expire, otherPassword, outage, ownerName, reply, sentMail, signIn } from "./cloud.vibe";
 import { actOnScreen, browserAccountResponse, tabletView } from "./screen.tsx";
@@ -34,7 +35,7 @@ const unanswered: (() => void)[] = [];
 const grace = { signedIn: true };
 const settingsWeb = ({ hostname, pathname }: URL) => {
   if (hostname === "autoconfig.thunderbird.net") return pathname === "/v1.1/riverview.net" ? new Response(riverviewSettings, { headers: { "content-type": "text/xml" } }) : new Response(null, { status: 404 });
-  return hostname === "dns.google" || hostname.endsWith("riverview.net") ? new Response(null, { status: 404 }) : undefined;
+  return hostname === "dns.google" || hostname === "riverview.net" || hostname.endsWith(".riverview.net") ? new Response(null, { status: 404 }) : undefined;
 };
 const providerPages: string[] = [];
 const toasts: string[] = [];
@@ -182,9 +183,8 @@ async function signInToGrace() {
 }
 
 it("Connect the email I already use", async () => {
-  // spec/app/accounts.md, "Accounts start empty and each address is on the tablet once"; spec/app/mailboxes.md, "The Home Email card says No email added yet, who needs to sign in, Last updated only while it can’t update, or how many are new"; spec/app/notices.md, "One notice says what needs her, a reminder first, and leaves after 10 seconds"
+  // spec/app/accounts.md, "Accounts start empty and each address is on the tablet once"; spec/app/mailboxes.md, "The Home Email card says No email added yet, who needs to sign in, Last updated only while it can’t update, or how many are new"; spec/app/notices.md, "One waiting notice shows, for the first cause in Camilla's order, then what waits on her answer"
   await expect.element(emailCard()).toHaveAccessibleName("Email No email added yet");
-  await expect.element(page.getByText("Add your email")).toBeVisible();
 
   // spec/app/accounts.md, "Only the current sign-in attempt can add or renew an account"
   await openEmailSettings();
@@ -218,7 +218,6 @@ it("Connect the email I already use", async () => {
   await expect.element(use("Email")).not.toBeChecked();
   await closeSettings();
   await expect.element(emailCard()).toHaveAccessibleName("Email No email added yet");
-  await expect.element(page.getByText("Add your email")).toBeVisible();
   // spec/app/mailboxes.md, "The Home Email card says No email added yet, who needs to sign in, Last updated only while it can’t update, or how many are new"
   await tap(emailCard());
   await expect.element(settings().getByRole("button", { name: "Email & calendar" })).toHaveAttribute("aria-current", "page");
@@ -292,6 +291,7 @@ it("Connect the email I already use", async () => {
   await tap(servers.getByRole("button", { name: "Ask Grace" }));
   const composer = page.getByRole("textbox", { name: "Message to Grace" });
   await expect.element(composer).toBeVisible();
+  await expect.element(page.getByText(reply(helpAsked))).toBeVisible();
   const asked = "What are mail servers?";
   await act(() => composer.fill(asked));
   await tap(page.getByRole("region", { name: "Grace" }).getByRole("button", { name: "Send" }));
@@ -377,7 +377,7 @@ it("Choose what each email brings and take it off the tablet", async () => {
   await tap(page.getByRole("button", { name: "Back to Email & calendar" }));
   await expect.element(row(outlook)).toBeVisible();
 
-  // spec/app/accounts.md, "Signing in again renews the same account"; spec/app/notices.md, "One notice says what needs her, a reminder first, and leaves after 10 seconds"
+  // spec/app/accounts.md, "Signing in again renews the same account"; spec/app/notices.md, "One waiting notice shows, for the first cause in Camilla's order, then what waits on her answer"
   await Effect.runPromise(Effect.provide(expire(cloud, secret, outlook), client));
   await closeSettings();
   await tap(page.getByRole("button", { name: /^Email/ }));

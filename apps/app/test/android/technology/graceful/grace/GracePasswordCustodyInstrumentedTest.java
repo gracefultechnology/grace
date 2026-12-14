@@ -15,6 +15,7 @@ import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
+import org.json.JSONArray;
 import org.json.JSONObject;
 import org.junit.Rule;
 import org.junit.Test;
@@ -29,15 +30,52 @@ public final class GracePasswordCustodyInstrumentedTest {
  private final Context target = InstrumentationRegistry.getInstrumentation().getTargetContext();
  @Rule public final TemporaryFolder files = new TemporaryFolder(target.getCacheDir());
 
+ // spec/app/calendarView.md, "Reminder native bridge calls use only GraceReminders and admitted calendar steps"
+ @Test public void pendingReadKeepsOnlyTheSameOwnersPlanTimes() throws Exception {
+  var plan = new JSONObject().put("at", 100L).put("weekly", true);
+  var old = new JSONObject().put("at", 200L).put("weekly", false).put("fixed", true);
+  var changed = new JSONObject().put("at", 300L).put("weekly", false).put("fixed", true);
+  var initial = TabletReminderAlarms.scheduleFor("first", new JSONArray().put(plan).put(old), null);
+  String saved = initial.put("zone", "America/Chicago").toString();
+  var pending = TabletReminderAlarms.scheduleFor("first", new JSONArray().put(changed), saved);
+  assertEquals("America/Chicago", pending.getString("zone"));
+  var alarms = pending.getJSONArray("alarms");
+  assertEquals(2, alarms.length());
+  assertEquals(300L, alarms.getJSONObject(0).getLong("at"));
+  assertEquals(100L, alarms.getJSONObject(1).getLong("at"));
+  assertTrue(alarms.getJSONObject(1).getBoolean("weekly"));
+  assertEquals(1, TabletReminderAlarms.scheduleFor("first", new JSONArray(), saved).getJSONArray("alarms").length());
+  assertEquals(0, TabletReminderAlarms.scheduleFor("second", new JSONArray(), saved).getJSONArray("alarms").length());
+  assertEquals(0, TabletReminderAlarms.scheduleFor("first", new JSONArray(), null).getJSONArray("alarms").length());
+  assertThrows(IllegalStateException.class, () -> TabletReminderAlarms.scheduleFor("first", new JSONArray().put(plan), saved));
+ }
+
+ // spec/app/index.md, "Payment cards stay in the private Android vault"
+ @Test public void cardNumbersNeedAValidChecksumAndLength() {
+  var now = java.time.YearMonth.of(2030, 6);
+  assertTrue(PaymentCards.validExpiration("06", "2030", now));
+  assertTrue(PaymentCards.validExpiration("1", "2031", now));
+  assertFalse(PaymentCards.validExpiration("05", "2030", now));
+  assertFalse(PaymentCards.validExpiration("13", "2031", now));
+  assertFalse(PaymentCards.validExpiration("", "2031", now));
+  assertFalse(PaymentCards.validExpiration("10", "xx", now));
+  assertTrue(PaymentCards.validNumber("4242".repeat(4)));
+  assertFalse(PaymentCards.validNumber("4242".repeat(3) + "4241"));
+  assertFalse(PaymentCards.validNumber("0".repeat(16)));
+  assertFalse(PaymentCards.validNumber("4242".repeat(2)));
+  assertFalse(PaymentCards.validNumber("4242".repeat(5)));
+  assertFalse(PaymentCards.validNumber("4242".repeat(3) + " 4242"));
+ }
+
  @Test public void replacingTheDeviceCredentialKeepsItsPreviouslyBoundVaultLocked() throws Exception {
   Context context = new ContextWrapper(target) {
    @Override public File getNoBackupFilesDir() { return files.getRoot(); }
    @Override public Context getApplicationContext() { return this; }
   };
   var sessions = new JsonCredentialSlots(new File(files.getRoot(), "eliza-cloud-device-account"),
-    "eliza-cloud-device-account.v1", slot -> 1024);
+    "eliza-cloud-device-account.v1", slot -> slot != null ? 1024 : 0);
   var owners = new JsonCredentialSlots(new File(files.getRoot(), "standalone-password-account"),
-    "technology.graceful.grace.password.standalone-owner.v1", slot -> 1024);
+    "technology.graceful.grace.password.standalone-owner.v1", slot -> slot != null ? 1024 : 0);
   var identity = new JSONObject().put("accountId", UUID.randomUUID().toString())
     .put("organizationId", UUID.randomUUID().toString());
   var credential = new JSONObject(identity.toString()).put("expiresAt", System.currentTimeMillis() + TimeUnit.HOURS.toMillis(1));

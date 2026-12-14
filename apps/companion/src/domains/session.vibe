@@ -1,0 +1,128 @@
+// spec/companion/index.md, "Story: Keep companion navigation, naming and semantic tokens consistent"; spec/companion/index.md, "Remove this phone forgets the circle, and the household can end the session"; spec/companion/index.md, "Accepting a household invite requires a signed-in Grace account and clears incompatible persisted sessions"
+import type { Sender } from "../../gen/_machine.ts"
+import {
+  vaultClearSession,
+  vaultLoadSession,
+} from "../../gen/companion.effect.vibe"
+import { sessionSender } from "../actors.auth.vibe"
+import {
+  NOT_CONNECTED,
+  areaConnected,
+  type CaregiverRole,
+  type HouseholdArea,
+  type HouseholdSession,
+} from "../companionTypes.ts"
+import {
+  parseEnclaveSessionToken,
+  storeSessionInNativeVault,
+} from "../enclave.egress.vibe"
+import type { CompanionIdentitySession } from "../identityClient.vibe"
+import { invokeNativeCall } from "../kinds/nativeBridge.vibe"
+import {
+  decodePersistedSessionJson,
+  loadPersistedSession,
+  persistSession,
+  type CompanionNativeBridge,
+} from "../nativePlugins.ts"
+import { createReactiveStore, type ReactiveStore } from "./reactiveStore.ts"
+
+export error ActionRefused { reason: string }
+
+export { loadPersistedSession }
+
+export service IdentityStore {
+  static readonly key = "@repo/companion/IdentityStore"
+  readonly store: ReactiveStore<CompanionIdentitySession>
+}
+
+export service CompanionSession {
+  static readonly key = "@repo/companion/CompanionSession"
+  get(): HouseholdSession!!
+  set(next: HouseholdSession): void!!
+  readonly snapshot: () => HouseholdSession
+  readonly subscribe: (listener: () => void) => () => void
+  readonly changes: Stream.Stream<HouseholdSession>
+}
+
+export service HouseholdResetter {
+  static readonly key = "@repo/companion/HouseholdResetter"
+  wipeAll(): void!!
+}
+
+export effect function savePersistedCompanionSession(
+  bridge: CompanionNativeBridge,
+  session: HouseholdSession,
+): void!! {
+  if (session.kind === "NotConnected") {
+    try sync(() => persistSession(session))
+    const clear = bridge.vault.clearSession
+    if (clear !== undefined) {
+      invokeNativeCall(vaultClearSession, () => clear()) catch effect () => undefined
+    }
+    return
+  }
+  const parsedToken = parseEnclaveSessionToken(session.sessionToken)
+  if (try storeSessionInNativeVault(bridge, session, parsedToken)) {
+    try sync(() => persistSession({ ...session, sessionToken: undefined }))
+    return
+  }
+  try sync(() => persistSession(session))
+}
+
+export effect function readPersistedCompanionSession(
+  bridge: CompanionNativeBridge,
+  expectedAccountId?: string,
+): HouseholdSession!! {
+  const load = bridge.vault.loadSession
+  if (load !== undefined) {
+    const loaded = invokeNativeCall(vaultLoadSession, () => load()) catch effect () => undefined
+    if (loaded !== undefined && loaded.sessionJson !== null) {
+      const parsed = decodePersistedSessionJson(loaded.sessionJson, expectedAccountId)
+      if (parsed.kind === "Connected") return parsed
+      const clear = bridge.vault.clearSession
+      if (clear !== undefined) {
+        invokeNativeCall(vaultClearSession, () => clear()) catch effect () => undefined
+      }
+    }
+  }
+  return try sync(() => loadPersistedSession(expectedAccountId))
+}
+
+export function companionSessionLive(
+  initial: HouseholdSession = { kind: "NotConnected" },
+  mirror: ReactiveStore<HouseholdSession> = createReactiveStore<HouseholdSession>(initial),
+) {
+  return Layer.effect(
+    CompanionSession,
+    effect {
+      const ref = try SubscriptionRef.make<HouseholdSession>(initial)
+      return {
+        get: () => SubscriptionRef.get(ref),
+        effect set(next: HouseholdSession) {
+          try SubscriptionRef.set(ref, next)
+          try sync(() => mirror.set(next))
+        },
+        snapshot: mirror.get,
+        subscribe: mirror.subscribe,
+        changes: SubscriptionRef.changes(ref),
+      }
+    },
+  )
+}
+
+export effect function actorFor<R extends CaregiverRole>(
+  sessionSvc: CompanionSession.Shape,
+  area: HouseholdArea,
+  allowed: readonly R[],
+): Sender<R>!ActionRefused {
+  const session = try sessionSvc.get()
+  const sender = sessionSender(session, area, allowed)
+  if (sender !== undefined) return sender
+  throw new ActionRefused({
+    reason: areaConnected(session, area) ? "Your role in this household can't do that." : NOT_CONNECTED,
+  })
+}
+
+export effect function ensureAllowed(allowed: boolean, reason: string): void!ActionRefused {
+  if (!allowed) throw new ActionRefused({ reason })
+}

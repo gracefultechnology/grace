@@ -35,6 +35,15 @@ Calendar switch on. Switching it off or removing the account hides its
 appointments and keeps them where they are; switching it back on shows them
 again.
 
+Connecting Google Calendar keeps the built-in calendar available, including
+while Google is unavailable. Show the source of each appointment. Read
+Google changes back into that source and send approved changes to the same
+account and occurrence with the version the person reviewed. Never upload a
+private tablet appointment, a general reminder or its outcome to Google
+when connecting, refreshing or changing accounts. A Google appointment’s
+alert stays with that occurrence. [Calendar view](./calendarView.md)
+distinguishes a Grace alert from an explicit provider override.
+
 ```quint
 import accounts as A from "./accounts"
 import mailboxes as M from "./mailboxes"
@@ -66,7 +75,10 @@ tablet’s calendar alone, so navigation is never repeated in each account’s
 calendar: Calendar’s days are the tablet calendar’s window, whatever window
 an account’s calendar holds. Each shown calendar gives its saved appointments
 that fall in those days, with the saved details of one being edited; a
-deleted appointment never shows. A row is in the days chosen exactly when it
+deleted appointment never shows, and neither does a reminder, which the
+selected day sums up in one row of its own (below). The week’s dots, the
+month’s cells, Coming up, Home’s Calendar card and what Grace is shown of
+the calendar are made from these rows, so none of them shows a reminder. A row is in the days chosen exactly when it
 starts before their end and ends after their start. What Grace is shown and
 what Home counts from are not Calendar’s days: the shell gives their times.
 
@@ -77,7 +89,8 @@ pure def overlaps(details: C::EntryDetails, fromTime: int, untilTime: int): bool
   fromTime < untilTime and details.startAt < untilTime and details.endAt > fromTime
 pure def sourceRows(registry: A::Accounts, s: CalendarSource, fromTime: int, untilTime: int): List[CalRow] =
   if (showsCalendar(registry, s.key))
-    C::visibleEntries(s.view.entries, s.view.owner, s.view.calendarId, fromTime, untilTime).listMap(c => savedRow(s.key, c))
+    C::visibleEntries(s.view.entries, s.view.owner, s.view.calendarId, fromTime, untilTime)
+      .select(c => c.identity.kind != C::Reminder).listMap(c => savedRow(s.key, c))
   else List()
 pure def calendarContext(registry: A::Accounts, calendars: List[CalendarSource], fromTime: int, untilTime: int): List[CalRow] =
   calendars.foldl(List(), (rows, s) => rows.concat(sourceRows(registry, s, fromTime, untilTime)))
@@ -85,7 +98,7 @@ pure def lawRowsUseOneWindow(registry: A::Accounts, calendars: List[CalendarSour
   val days = chosenDays(calendars)
   dayRows(registry, calendars, pending).every(r => overlaps(r.details, days.fromTime, days.untilTime))
 pure def lawSavedRowsAreSavedAppointments(registry: A::Accounts, calendars: List[CalendarSource], fromTime: int, untilTime: int): bool =
-  calendarContext(registry, calendars, fromTime, untilTime).every(r => not(r.draft) and
+  calendarContext(registry, calendars, fromTime, untilTime).every(r => not(r.draft) and r.identity.kind != C::Reminder and
     calendars.some(s => s.key == r.key and
       s.view.entries.some(c => c.identity == r.identity and c.hasSaved and c.phase != C::Deleted)))
 ```
@@ -125,13 +138,15 @@ pure def lawBannerFollowsAccounts(registry: A::Accounts): bool =
 
 Home’s calendar card and the sleep screen show the appointments of the shown
 calendars that are saved and start at or after the time given, never an
-appointment earlier today, a draft or Grace’s unanswered question.
+appointment earlier today, a draft, Grace’s unanswered question or a
+reminder: with five reminders a day, Dr. Patel would otherwise fall off.
 
 ```quint
 pure def upcoming(registry: A::Accounts, calendars: List[CalendarSource], fromTime: int, untilTime: int): List[CalRow] =
   calendarContext(registry, calendars, fromTime, untilTime).select(r => r.details.startAt >= fromTime)
 pure def lawNextAppointmentsAreSavedAndFuture(registry: A::Accounts, calendars: List[CalendarSource], fromTime: int, untilTime: int): bool =
   upcoming(registry, calendars, fromTime, untilTime).every(r => not(r.draft) and r.details.startAt >= fromTime and
+    r.identity.kind != C::Reminder and
     showsCalendar(registry, r.key) and
     calendars.some(s => s.key == r.key and
       s.view.entries.some(c => c.identity == r.identity and c.hasSaved and c.phase != C::Deleted)))
@@ -149,9 +164,9 @@ when it last did. Calendar still reports its own feed's sign-in
 state when that account's Email is off. Only then does it say "Last updated". Otherwise it
 says "Today" when a shown upcoming appointment starts today, "Nothing today"
 when the next is on a later day, and "Nothing planned" when none is coming
-(`prototype/index.html:1942–1945`). With nothing planned, faded rows
+(`homeCards`). With nothing planned, faded rows
 keep the card’s shape and Grace’s offer, her sparkle on a lavender row, reads
-"Ask Grace to add to your calendar.". The offer is its own button beside the
+"Ask Grace to add an appointment.". The offer is its own button beside the
 card's: tapping it opens Grace to help add something to the calendar, a turn
 that is hers ([Conversation](./conversation.md)), while the rest of the card
 opens Calendar. The card has no offer while it can’t update, since the
@@ -196,6 +211,12 @@ Calendar. It says nothing and has no offer while the calendar is being read,
 could not be read, or Grace cannot tell whether it may be read, and it never
 says "Last updated". An appointment read from Google has not ended.
 
+Keep the tablet’s upcoming appointments alongside that Google result. An
+appointment today on either source makes the combined card say "Today".
+When Google cannot be read, a known tablet appointment still shows. If the
+only known appointments are later, keep the status and empty-calendar offer
+blank until the Google read succeeds. Unread events could still be due today.
+
 ```quint
 type ManagedCalendar = CalendarNotAllowed | CalendarNotRead | CalendarRead({ starts: List[int] })
 type ManagedCalendarStatus = CalendarSaysNothing | CalendarSays({ status: HomeCalendarStatus })
@@ -208,6 +229,26 @@ pure def managedHomeCalendarStatus(managedCalendar: ManagedCalendar, dayEnd: int
   | CalendarRead(read) => CalendarSays({ status: plannedStatus(read.starts, dayEnd) })
   | CalendarNotRead => CalendarSaysNothing
 }
+pure def combinedHomeCalendarStatus(managedCalendar: ManagedCalendar, tabletStarts: List[int], dayEnd: int): ManagedCalendarStatus =
+  if (tabletStarts.length() == 0) managedHomeCalendarStatus(managedCalendar, dayEnd)
+  else match managedCalendar {
+    | CalendarRead(read) => CalendarSays({ status: plannedStatus(tabletStarts.concat(read.starts), dayEnd) })
+    | CalendarNotRead => if (tabletStarts.some(at => at < dayEnd)) CalendarSays({ status: CalendarToday }) else CalendarSaysNothing
+    | CalendarNotAllowed => CalendarSays({ status: plannedStatus(tabletStarts, dayEnd) })
+  }
+pure def lawTabletPlansSurviveGoogleChanges(managedCalendar: ManagedCalendar, tabletStarts: List[int], dayEnd: int): bool = {
+  val display = combinedHomeCalendarStatus(managedCalendar, tabletStarts, dayEnd)
+  (tabletStarts.some(at => at < dayEnd) implies display == CalendarSays({ status: CalendarToday })) and
+  (tabletStarts.length() > 0 implies display != CalendarSays({ status: NothingPlanned })) and
+  (tabletStarts.length() == 0 implies display == managedHomeCalendarStatus(managedCalendar, dayEnd)) and
+  (display == CalendarSaysNothing iff (managedCalendar == CalendarNotRead and tabletStarts.every(at => at >= dayEnd))) and
+  (match managedCalendar {
+    | CalendarRead(read) => display == CalendarSays({ status: plannedStatus(tabletStarts.concat(read.starts), dayEnd) })
+    | CalendarNotAllowed => display == CalendarSays({ status: plannedStatus(tabletStarts, dayEnd) })
+    | CalendarNotRead => display == CalendarSaysNothing or display == CalendarSays({ status: CalendarToday })
+  })
+}
+pure val tabletStartsValues = Set(List(), List(-1), List(0, 30), List(45))
 pure def noneToShow(managedCalendar: ManagedCalendar): bool = match managedCalendar {
   | CalendarNotAllowed => true
   | CalendarRead(read) => read.starts.length() == 0
@@ -230,13 +271,19 @@ the sleep screen or in what Grace is shown, no due reminder and nothing open
 on screen. Grace is shown the saved appointments of the shown calendars only.
 The appointment open on screen belongs to the first shown calendar that is
 open with one selected; with none, it belongs to no calendar (-1).
+Only appointments and bill heads-ups enter the waiting notice list. A
+general reminder belongs solely to the [due sheet](./notices.md), even
+when it appears in the selected day’s summary.
 
 ```quint
 pure def sourceReminders(registry: A::Accounts, s: CalendarSource): List[CalRow] =
-  if (showsCalendar(registry, s.key)) V::shownReminders(s.view).select(c => c.hasSaved and c.phase != C::Deleted).listMap(c => savedRow(s.key, c))
+  if (showsCalendar(registry, s.key)) V::shownReminders(s.view).select(c =>
+    c.hasSaved and c.phase != C::Deleted and c.identity.kind != C::Reminder).listMap(c => savedRow(s.key, c))
   else List()
 pure def shownReminders(registry: A::Accounts, calendars: List[CalendarSource]): List[CalRow] =
   calendars.foldl(List(), (rows, s) => rows.concat(sourceReminders(registry, s)))
+pure def lawGeneralRemindersHaveNoAppointmentNotice(registry: A::Accounts, calendars: List[CalendarSource]): bool =
+  shownReminders(registry, calendars).every(r => r.identity.kind != C::Reminder)
 pure def openSelected(registry: A::Accounts, calendars: List[CalendarSource]): int =
   calendars.select(s => showsCalendar(registry, s.key) and s.view.opened and s.view.selectedId != "").nthOr(0, noCalendar).key
 pure def lawHiddenCalendarShowsNothing(registry: A::Accounts, calendars: List[CalendarSource], pending: P::Pending, fromTime: int, untilTime: int, key: int): bool =
@@ -321,6 +368,223 @@ pure def lawRingMarksAJustSavedAppointment(key: int, before: V::CalendarView, af
   val ring = confirmRing(told(key, before, after))
   ring.shown implies (ring.key == key and
     after.entries.some(c => c.identity.occurrenceId == ring.id and c.phase == C::Saved and not(before.entries.includes(c))))
+```
+
+## Story: See today's reminders at a glance on Home
+
+> As Margaret, I want the Reminders card on Home to tell me truthfully what is
+> due now, what I have not done yet, when Grace asks again, what comes next,
+> or that I am all done; Calendar to show my appointments and sum up my
+> reminders in one row; the sleep screen to show the one thing that matters
+> next; and a reminder I ask Grace for to show as not added yet until I say
+> yes.
+
+Calendar shows appointments, and Reminders shows reminders. In Calendar's
+selected day, Camilla's `calRow` shape holds one Reminders row: on the left
+the day, then "Reminders" and "3 of 5 done · Next: Water at 3 pm", "All
+done" or "Morning pills not done yet"; tapping it opens Reminders. Grace is
+shown the appointments first, then today's reminders on a line of their own.
+The sleep screen keeps `drawSleep`'s one line and no buttons: a reminder
+waiting on her ("Morning pills · not done yet"), else her ride today ("Your
+car comes at 9:20 am"), else her next appointment.
+
+### The Reminders card shows one state of today's reminders, and never one that is not so
+
+Today's reminders are the saved, undeleted reminders of the tablet's
+calendar whose time falls in the day the shell gives. A reminder lives only
+in the tablet's calendar, never in an email account's. The card shows, in
+this order: one that Grace is asking about now (Due now); else one missed
+(Not done yet); else one she put off with Later (Asks again at 8:15, the
+time it comes back); else the next one to come, the earliest, with how many
+more come after it today ("2 more today", "Last one today"); else All done
+when every reminder of the day was done or skipped. With none today it
+says Nothing today, or No reminders yet when the tablet has no reminder at
+all, with Grace's offer "Ask Grace to set a reminder."
+
+```quint
+type ReminderLine = { id: str, title: str, at: int }
+type NextLine = { id: str, title: str, at: int, more: int }
+type ReminderGlance = NoRemindersYet | NoRemindersToday | AllRemindersDone
+  | ReminderDueNow(ReminderLine) | ReminderNotDoneYet(ReminderLine) | ReminderAsksAgain(ReminderLine)
+  | NextReminder(NextLine)
+pure def anyReminder(calendars: List[CalendarSource]): bool =
+  lead(calendars).view.entries.some(c => c.identity.kind == C::Reminder and c.hasSaved and c.phase != C::Deleted)
+pure def todaysReminders(calendars: List[CalendarSource], fromTime: int, untilTime: int): List[C::Calendar] =
+  lead(calendars).view.entries.select(c => c.identity.kind == C::Reminder and c.hasSaved and c.phase != C::Deleted and
+    c.committed.startAt >= fromTime and c.committed.startAt < untilTime)
+pure def earliest(reminders: List[C::Calendar]): C::Calendar =
+  reminders.foldl(reminders.nthOr(0, C::initial), (best, c) => if (c.committed.startAt < best.committed.startAt) c else best)
+pure def reminderGlance(calendars: List[CalendarSource], fromTime: int, untilTime: int): ReminderGlance =
+  val today = todaysReminders(calendars, fromTime, untilTime)
+  val due = today.select(c => c.outcome.state == C::Reminded)
+  val missed = today.select(c => c.outcome.state == C::Missed)
+  val later = today.select(c => c.outcome.state == C::Snoozed)
+  val coming = today.select(c => c.outcome.state == C::Upcoming)
+  val soonest = earliest(coming)
+  val d = due.nthOr(0, C::initial)
+  val m = missed.nthOr(0, C::initial)
+  val l = later.nthOr(0, C::initial)
+  if (today.length() == 0) (if (anyReminder(calendars)) NoRemindersToday else NoRemindersYet)
+  else if (due.length() > 0)
+    ReminderDueNow({ id: d.identity.occurrenceId, title: d.committed.title, at: d.committed.startAt })
+  else if (missed.length() > 0)
+    ReminderNotDoneYet({ id: m.identity.occurrenceId, title: m.committed.title, at: m.committed.startAt })
+  else if (later.length() > 0)
+    ReminderAsksAgain({ id: l.identity.occurrenceId, title: l.committed.title, at: l.remindAt })
+  else if (coming.length() > 0)
+    NextReminder({ id: soonest.identity.occurrenceId, title: soonest.committed.title,
+      at: soonest.committed.startAt, more: coming.length() - 1 })
+  else AllRemindersDone
+pure def lawNothingTodayOnlyWithoutReminders(calendars: List[CalendarSource], fromTime: int, untilTime: int): bool =
+  val glance = reminderGlance(calendars, fromTime, untilTime)
+  ((glance == NoRemindersToday or glance == NoRemindersYet) iff (todaysReminders(calendars, fromTime, untilTime).length() == 0)) and
+  (glance == NoRemindersYet implies not(anyReminder(calendars)))
+pure def lawAllDoneOnlyWhenEveryReminderIsAnswered(calendars: List[CalendarSource], fromTime: int, untilTime: int): bool =
+  reminderGlance(calendars, fromTime, untilTime) == AllRemindersDone implies
+    todaysReminders(calendars, fromTime, untilTime).every(c => c.outcome.state == C::Done or c.outcome.state == C::Skipped)
+pure def lawAsksAgainNamesWhenItComesBack(calendars: List[CalendarSource], fromTime: int, untilTime: int): bool =
+  val glance = reminderGlance(calendars, fromTime, untilTime)
+  match glance {
+    | ReminderAsksAgain(line) => todaysReminders(calendars, fromTime, untilTime).some(c =>
+        c.identity.occurrenceId == line.id and c.outcome.state == C::Snoozed and c.remindAt == line.at)
+    | _ => true
+  }
+```
+
+### The selected day sums up its reminders in one row, and Grace sees them on a line of their own
+
+The row counts the day's reminders done or skipped against all of them. It
+names the first one missed, as not done yet; else, while one is still to
+come or being asked about, the earliest of those, as next; else it says all
+done. A day with no reminder has no row. Grace is shown the same summary,
+apart from the appointments.
+
+Use the same day selection with or without Google. A plan starts on a local
+calendar date. Once applies only on that date, Every day starts there, and
+Some days uses the selected weekdays from then on. A plan's identifier
+survives editing and never comes from the number of rows. The tablet stores
+the plan across restarts. A completion, skip or snooze belongs to one
+occurrence. Tomorrow's row cannot inherit today's answer. With no recorded
+answer for a past date Grace must not report it done. A due occurrence joins
+the notification queue even while Reminders is closed. It leaves on an
+answer, removal or schedule change and returns at its snooze deadline.
+Caregivers and the tablet exchange the same dates and an absolute snooze
+deadline. The tablet keeps the previous local state when a shared write
+fails and reports the problem.
+
+```quint
+pure def reminderOccursOn(recurrence: C::Recurrence, weekdays: List[int], firstDay: int, selectedDay: int, weekday: int): bool =
+  selectedDay >= firstDay and weekday >= 0 and weekday <= 6 and
+    (recurrence == C::Daily or (recurrence == C::Once and selectedDay == firstDay) or
+      (recurrence == C::OnDays and weekdays.includes(weekday)))
+pure def lawRemindersRespectDateAndWeekday(firstDay: int, selectedDay: int, weekday: int): bool = {
+  val validDay = weekday >= 0 and weekday <= 6
+  (reminderOccursOn(C::Once, List(), firstDay, selectedDay, weekday) iff (validDay and selectedDay == firstDay)) and
+  (reminderOccursOn(C::Daily, List(), firstDay, selectedDay, weekday) iff (validDay and selectedDay >= firstDay)) and
+  (reminderOccursOn(C::OnDays, List(1, 4), firstDay, selectedDay, weekday) iff
+    (selectedDay >= firstDay and (weekday == 1 or weekday == 4)))
+}
+pure val firstDayValues = Set(0, 5)
+pure val selectedDayValues = Set(-1, 0, 1, 4, 5, 6)
+pure val weekdayValues = Set(-1, 0, 1, 4, 6, 7)
+type ReminderProgress = { done: int, total: int, next: ReminderLine }
+type ReminderRow = NoReminderRow | RemindersAllDone({ total: int }) | ReminderLate(ReminderLine)
+  | RemindersUnderWay(ReminderProgress)
+pure def reminderRow(calendars: List[CalendarSource], fromTime: int, untilTime: int): ReminderRow =
+  val today = todaysReminders(calendars, fromTime, untilTime)
+  val answered = today.select(c => c.outcome.state == C::Done or c.outcome.state == C::Skipped)
+  val missed = today.select(c => c.outcome.state == C::Missed)
+  val unfinished = today.select(c => not(C::finished(c.outcome)))
+  val first = earliest(unfinished)
+  val m = missed.nthOr(0, C::initial)
+  if (today.length() == 0) NoReminderRow
+  else if (missed.length() > 0)
+    ReminderLate({ id: m.identity.occurrenceId, title: m.committed.title, at: m.committed.startAt })
+  else if (unfinished.length() > 0)
+    RemindersUnderWay({ done: answered.length(), total: today.length(),
+      next: { id: first.identity.occurrenceId, title: first.committed.title,
+        at: first.committed.startAt } })
+  else RemindersAllDone({ total: today.length() })
+pure def lawReminderRowCountsWhatWasDone(calendars: List[CalendarSource], fromTime: int, untilTime: int): bool =
+  val row = reminderRow(calendars, fromTime, untilTime)
+  val today = todaysReminders(calendars, fromTime, untilTime)
+  (row == NoReminderRow iff today.length() == 0) and
+  (match row {
+    | RemindersUnderWay(p) => p.total == today.length() and p.done < p.total and
+        p.done == today.select(c => c.outcome.state == C::Done or c.outcome.state == C::Skipped).length()
+    | RemindersAllDone(x) => today.every(c => c.outcome.state == C::Done or c.outcome.state == C::Skipped)
+    | _ => true
+  })
+```
+
+### The sleep screen's one line is a reminder waiting on her, else her ride today, else her next appointment
+
+A reminder waiting on her is one Grace is asking about, put off or missed
+today. Her ride today is one linked to a shown appointment, with its pick-up
+still to come before the day ends. Her next appointment is the earliest of
+the saved appointments still to come, never a reminder.
+
+```quint
+type RideLine = { id: str, rideAt: int }
+type SleepLine = SleepNothing | SleepReminder(ReminderLine) | SleepRide(RideLine) | SleepAppointment(CalRow)
+pure def sourceRides(registry: A::Accounts, s: CalendarSource, fromTime: int, dayEnd: int): List[C::Calendar] =
+  if (showsCalendar(registry, s.key))
+    s.view.entries.select(c => c.rideAt >= fromTime and c.rideAt < dayEnd and c.rideAt > 0 and c.phase == C::Saved)
+  else List()
+pure def ridesToday(registry: A::Accounts, calendars: List[CalendarSource], fromTime: int, dayEnd: int): List[C::Calendar] =
+  calendars.foldl(List(), (rides, s) => rides.concat(sourceRides(registry, s, fromTime, dayEnd)))
+pure def firstRow(rows: List[CalRow]): CalRow =
+  rows.foldl(rows.nthOr(0, { key: -1, identity: C::noIdentity, details: C::noDetails, draft: false }),
+    (best, r) => if (r.details.startAt < best.details.startAt) r else best)
+pure def sleepLine(registry: A::Accounts, calendars: List[CalendarSource], fromTime: int, untilTime: int, dayStart: int, dayEnd: int): SleepLine =
+  val waiting = todaysReminders(calendars, dayStart, dayEnd).select(c => C::beingAsked(c.outcome) or c.outcome.state == C::Missed)
+  val rides = ridesToday(registry, calendars, fromTime, dayEnd)
+  val nextUp = upcoming(registry, calendars, fromTime, untilTime)
+  val w = waiting.nthOr(0, C::initial)
+  val r = firstRow(nextUp)
+  if (waiting.length() > 0)
+    SleepReminder({ id: w.identity.occurrenceId, title: w.committed.title, at: w.committed.startAt })
+  else if (rides.length() > 0) SleepRide({ id: rides.nthOr(0, C::initial).identity.occurrenceId, rideAt: rides.nthOr(0, C::initial).rideAt })
+  else if (nextUp.length() > 0) SleepAppointment({ key: r.key, identity: r.identity, details: r.details, draft: r.draft })
+  else SleepNothing
+pure def lawSleepLineNeverShowsAReminderAsAnAppointment(registry: A::Accounts, calendars: List[CalendarSource], fromTime: int, untilTime: int, dayStart: int, dayEnd: int): bool =
+  val line = sleepLine(registry, calendars, fromTime, untilTime, dayStart, dayEnd)
+  match line {
+    | SleepAppointment(r) => r.identity.kind != C::Reminder and not(r.draft) and r.details.startAt >= fromTime
+    | SleepRide(x) => x.rideAt >= fromTime and x.rideAt < dayEnd
+    | _ => true
+  }
+```
+
+### A reminder Grace is asking about shows in Today as not added yet, and counts for nothing until it is saved
+
+When Margaret asks Grace for a reminder, or Grace offers one, Reminders'
+Today shows it as a draft, "Not added yet · Grace is asking you", with
+Yes, add it, Change the time and No; only Yes, add it, or her own Save in
+the form, saves it. The draft is shown only while Grace is asking and no
+saved reminder has its plan yet, on the day its time falls in. The card,
+the summary row and the sleep screen count only saved reminders, so a
+draft is never counted, done or said to be set.
+
+```quint
+type ReminderQuestion = { asking: bool, planId: str, title: str, at: int }
+pure val noReminderQuestion: ReminderQuestion = { asking: false, planId: "", title: "", at: 0 }
+pure def planSaved(calendars: List[CalendarSource], planId: str): bool =
+  lead(calendars).view.entries.some(c => c.identity.kind == C::Reminder and c.hasSaved and c.phase != C::Deleted and
+    c.committed.reminder.planId == planId)
+pure def reminderDraftRows(calendars: List[CalendarSource], question: ReminderQuestion, fromTime: int, untilTime: int): List[ReminderLine] =
+  if (question.asking and question.planId != "" and question.at >= fromTime and question.at < untilTime and
+      not(planSaved(calendars, question.planId)))
+    List({ id: question.planId, title: question.title, at: question.at })
+  else List()
+pure def lawDraftReminderOnlyWhileAskedAndUnsaved(calendars: List[CalendarSource], question: ReminderQuestion, fromTime: int, untilTime: int): bool =
+  reminderDraftRows(calendars, question, fromTime, untilTime).length() > 0 implies
+    (question.asking and not(planSaved(calendars, question.planId)))
+pure def lawTheCardCountsOnlySavedReminders(calendars: List[CalendarSource], fromTime: int, untilTime: int): bool =
+  todaysReminders(calendars, fromTime, untilTime).every(c => c.hasSaved and c.phase != C::Deleted and c.identity.kind == C::Reminder)
+pure val questionValues = Set(noReminderQuestion,
+  { asking: true, planId: "glassesPlan", title: "Glasses", at: 3 },
+  { asking: true, planId: "plantsPlan", title: "Water the plants", at: 3 })
 ```
 
 ## Story: Ask Grace to put an email’s appointment in my calendar
@@ -410,6 +674,45 @@ pure def lawEmailAppointmentIsOneTheCalendarTakes(registry: A::Accounts, calenda
   val asked = { ...pending, ask: P::AddAsk({ target: target.key, review: review }) }
   fromMessageAllowed(registry, calendars, sources, pending, review) implies
     V::canConfirmAppointment(target.view, confirmationOf(asked), V::ViewConsent)
+```
+
+### Under an email about an appointment, one row says it is in her calendar or offers Add to calendar, which only starts Grace's question
+
+Under the open email's subject, one calm row says "In your calendar ·
+Tomorrow at 10 am" when a shown calendar holds a saved appointment from
+that email, and tapping it opens that appointment. Otherwise, while Grace
+may ask to add the appointment, the row is a glass Add to calendar, which
+starts Grace's question; it never saves anything on its own. Any other email
+has no row.
+
+```quint
+type EmailCalendarRow = NoCalendarRow | InYourCalendar(CalRow) | OfferAddToCalendar
+pure def sourceSavedFromEmail(registry: A::Accounts, s: CalendarSource, account: int, ref: str): List[CalRow] =
+  if (showsCalendar(registry, s.key))
+    s.view.entries.select(c => matchesEmail(c.identity, account, ref) and c.hasSaved and c.phase != C::Deleted)
+      .listMap(c => savedRow(s.key, c))
+  else List()
+pure def savedFromEmail(registry: A::Accounts, calendars: List[CalendarSource], account: int, ref: str): List[CalRow] =
+  calendars.foldl(List(), (rows, s) => rows.concat(sourceSavedFromEmail(registry, s, account, ref)))
+pure def emailCalendarRow(registry: A::Accounts, calendars: List[CalendarSource], sources: List[M::MailSource],
+    pending: P::Pending, review: V::AppointmentReview): EmailCalendarRow =
+  val mail = openMail(registry, sources)
+  val saved = savedFromEmail(registry, calendars, mail.account, mail.mailbox.messageRef)
+  val r = saved.nthOr(0, { key: -1, identity: C::noIdentity, details: C::noDetails, draft: false })
+  if (M::showsMail(registry, mail.account) and mail.mailbox.view == E::Message and saved.length() > 0)
+    InYourCalendar({ key: r.key, identity: r.identity, details: r.details, draft: r.draft })
+  else if (fromMessageAllowed(registry, calendars, sources, pending, review)) OfferAddToCalendar
+  else NoCalendarRow
+pure def lawInYourCalendarOnlyWhenSaved(registry: A::Accounts, calendars: List[CalendarSource], sources: List[M::MailSource],
+    pending: P::Pending, review: V::AppointmentReview): bool =
+  val row = emailCalendarRow(registry, calendars, sources, pending, review)
+  match row {
+    | InYourCalendar(r) => showsCalendar(registry, r.key) and not(r.draft) and
+        matchesEmail(r.identity, openMail(registry, sources).account, openMail(registry, sources).mailbox.messageRef) and
+        calendars.some(s => s.key == r.key and s.view.entries.some(c => c.identity == r.identity and c.hasSaved and c.phase != C::Deleted))
+    | OfferAddToCalendar => fromMessageAllowed(registry, calendars, sources, pending, review)
+    | NoCalendarRow => true
+  }
 ```
 
 ### While Grace asks, the appointment shows on its day as not added yet

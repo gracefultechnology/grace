@@ -41,7 +41,7 @@ export const meta: ComponentMeta<PdfViewerProps> = {
   },
   decorator: mailScreen,
   play: {
-    Default: tapCalls("Save to Files", save, { rest: true }),
-    "Can’t show": retriesUnshown("Save to Files", retry),
+    Default: tapCalls("Save to Documents", save, { rest: true }),
+    "Can’t show": retriesUnshown("Save to Documents", retry),
   },
 };

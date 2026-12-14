@@ -2,7 +2,8 @@
 
 A call across a native bridge from Grace's UI or shell to a host Capacitor
 plugin, adopting Vibestack's `NativeCall` kind (`vibestack/std/kinds/nativeBridge.md`)
-and restricting plugin names to Grace's 11 registered Capacitor plugins. Each
+and restricting plugin names to Grace's 17 registered Capacitor plugins (11 on the
+tablet and 6 on the Companion). Each
 owning machine spec declares its bridge calls as instances via
 `import nativeBridge.* from "../kinds/nativeBridge"`, and gen checks every
 instance against the rules below before emitting code.
@@ -41,10 +42,16 @@ pure val gracePlugins: Set[str] = Set(
   "ElizaSurfaceManager",
   "ElizaPasswords",
   "ElizaWiFi",
+  "GraceCall",
+  "GraceVoip",
+  "GraceRtc",
+  "GraceVault",
+  "GraceAlerts",
+  "Camera",
 )
 ```
 
-### Every native call targets one of Grace's 11 registered Capacitor plugins
+### Every native call targets one of Grace's 17 registered Capacitor plugins
 
 ```quint
 pure def wfKnownPlugin(c: NativeCall): Set[(str, str)] =

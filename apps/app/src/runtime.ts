@@ -1,9 +1,11 @@
+// spec/app/setup.md, "Story: Reach my household through my own account"
 import { ManagedRuntime, Schema } from "effect";
 import { Schemas as ConversationSchemas } from "../gen/app__conversation.effect.vibe";
 import { agentPlugin } from "./agentPlugin.ts";
 import { application } from "./app.vibe";
+import { resolveTabletEnclaveOrigin } from "./enclaveClient.vibe";
 import { createInferenceDecisionsClient } from "./inference.egress.vibe";
-import { desktopHost, devicePlugin, passwordClient, wifiPlugin } from "./surfacePlugin.ts";
+import { activeAccountPlugin, desktopHost, devicePlugin, passwordClient, wifiPlugin } from "./surfacePlugin.ts";
 import type { Runtime } from "./useApp.ts";
 
 export function createAppRuntime(native: boolean): Runtime {
@@ -15,16 +17,27 @@ export function createAppRuntime(native: boolean): Runtime {
       inferenceKey,
     );
     const privateView = desktop.privateView;
+    const enclaveOrigin = resolveTabletEnclaveOrigin();
     return ManagedRuntime.make(application(desktop.surface, wifiPlugin, {
       native: false,
       cloud: desktop.cloud,
+      enclaveOrigin,
       guideDecision,
       agent: agentPlugin,
       vault: desktop.vault ?? passwordClient,
       files: desktop.files,
       account: desktop.account,
-      openPrivateVerificationApp: privateView ? (input) => privateView.openVerificationApp(input) : undefined,
+      privateView,
     }));
   }
-  return ManagedRuntime.make(application(devicePlugin, wifiPlugin, { native, onboarding: native, agent: agentPlugin, vault: passwordClient }));
+  const account = native ? activeAccountPlugin() : undefined;
+  const enclaveOrigin = resolveTabletEnclaveOrigin();
+  return ManagedRuntime.make(application(devicePlugin, wifiPlugin, {
+    native,
+    onboarding: native,
+    account,
+    enclaveOrigin,
+    agent: agentPlugin,
+    vault: passwordClient,
+  }));
 }

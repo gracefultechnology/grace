@@ -1,0 +1,94 @@
+// spec/app/billCues.md, "Story: Guide me on any website with the same clear rings"; spec/app/execution.md, "Story: Get help on the website I chose"; spec/app/commitment.md, "Story: Hear the website's review and tap its button myself"
+import { activeTab } from "../gen/app__browser.effect.vibe"
+import { machine as workspaceMachine, Machine as Workspaces } from "../gen/app__workspace.effect.vibe"
+import { sentBy } from "../src/actors.auth.vibe"
+import { NativePage, nativePage } from "../src/nativePage.vibe"
+import { PageId } from "../src/nativePage.schema.ts"
+import { PageCues, pageCues } from "../src/pageCues.vibe"
+import type { SurfacePlugin } from "../src/surfacePlugin.ts"
+import { buildWalkthroughReview, Walkthrough, walkthrough } from "../src/walkthrough.vibe"
+
+export function walkthroughServices(plugin: SurfacePlugin) {
+  const surface = Layer.merge(workspaceMachine(), nativePage(plugin))
+  return Layer.provideMerge(walkthrough, surface)
+}
+
+function guidedServices(plugin: SurfacePlugin) {
+  return Layer.provideMerge(pageCues, walkthroughServices(plugin))
+}
+
+effect function openGraceForWebsite() {
+  const desk = try Workspaces
+  const guide = try Walkthrough
+  const page = try NativePage
+  try desk.send({ type: "setAvailability", availability: { connection: "Online", reasoning: true, microphone: false, observation: false } }, sentBy("Host"))
+  try desk.send({ type: "changeLifecycle", lifecycle: "StartupSucceeded" }, sentBy("Host"))
+  try desk.send({ type: "openGrace" }, sentBy("Person"))
+  try desk.send({ type: "interact", input: { tag: "Resize", expanded: false } }, sentBy("Person"))
+  return { desk, guide, page }
+}
+
+export effect function startWebsiteReview(url: string, title: string) {
+  const { desk, guide, page } = try openGraceForWebsite()
+  try desk.send({ type: "visit", destination: "Browser" }, sentBy("Person"))
+  const opened = try desk.get()
+  try desk.send({ type: "askAboutPage", pageQuestion: { deviceVersion: opened.device.contextVersion, browserRevision: opened.browser.revision } }, sentBy("Person"))
+  try desk.send({ type: "changePage", browserInput: { tag: "Navigate", url } }, sentBy("Person"))
+  const loading = try desk.get()
+  const id = loading.browser.tabs[0].id
+  try page.create(PageId.make(`tab-${id}`), url, false)
+  try desk.send({ type: "receiveLoad", loadReport: { id, version: loading.browser.revision, result: "Loaded", secure: url.startsWith("https://"), endedAt: url } }, sentBy("Host"))
+  const started = try guide.begin({ kind: "WebWalkthrough", goal: title, owner: "fixture", account: "test" })
+  return { desk, guide, started }
+}
+
+export function guideSiteControl(plugin: SurfacePlugin, url: string, target: string, title: string, value?: string) {
+  return runPromise(Effect.provide(effect {
+    const { desk, guide, started } = try startWebsiteReview(url, title)
+    const cues = try PageCues
+    const result = try guide.step(value === undefined ? { operation: "click", target } : { operation: "fill", target, value })
+    if (result.kind === "NeedsCommitApproval") {
+      const review = buildWalkthroughReview({ workspace: try desk.get(), summaryPage: try guide.currentSummary(), owner: "fixture", target, summary: result.label })
+      if (!review || !(try guide.stageCommitment(review))) return { started, result, cue: undefined, dispatched: (try desk.get()).commitment.dispatched, proposal: undefined, reviewIssue: review ? "staging refused" : "no review" }
+      const premature = try cues.afterReply(title, { kind: "guide", target, emphasis: "instruction", title })
+      if (premature.tag !== "NoCue" || !(try guide.approveCommitment())) return { started, result, cue: undefined, dispatched: (try desk.get()).commitment.dispatched, proposal: undefined, reviewIssue: premature.tag === "NoCue" ? "approval refused" : "premature cue" }
+    }
+    const cue = result.kind === "Applied" ? undefined : try cues.afterReply(title, { kind: "guide", target, emphasis: "instruction", title })
+    const final = (try desk.get()).commitment
+    return { started, result, cue, dispatched: final.dispatched, proposal: final.proposal, reviewIssue: undefined }
+  }, guidedServices(plugin)))
+}
+
+// spec/app/workspace.md, "Her yes to Grace's help on a website lets Grace read it until that task ends or she closes Grace"
+// spec/app/billCues.md, "Story: Guide me on any website with the same clear rings"
+export function guideTaskLogin(plugin: SurfacePlugin, url: string, reload: (cue: string, target: string, result: string) => Promise<void>, leave: () => Promise<void>) {
+  return runPromise(Effect.provide(effect {
+    const { desk, guide, page } = try openGraceForWebsite()
+    const cues = try PageCues
+    const opened = try Effect.forkChild(Stream.runHead(guide.opened))
+    try Effect.yieldNow
+    const started = try guide.begin({ kind: "WebWalkthrough", goal: "Open the library", owner: "fixture", site: url, watch: false })
+    try Stream.runHead(Stream.filter(desk.changes, (w) => w.taskReading !== "" && activeTab(w.browser).load === "Loading"))
+    const loading = activeTab((try desk.get()).browser)
+    try page.create(PageId.make(`tab-${loading.id}`), url, false)
+    try desk.send({ type: "receiveLoad", loadReport: { id: loading.id, version: loading.loadVersion, result: "Loaded", secure: true, endedAt: url } }, sentBy("Host"))
+    try Fiber.join(opened)
+    const first = try guide.pageObservation()
+    const current = try desk.get()
+    const tab = activeTab(current.browser)
+    const target = first?.result.elements.find((item) => item.type === "password")?.id ?? ""
+    const result = try guide.step({ operation: "fill", target, value: "must-stay-local" })
+    const hint = { kind: "guide", target, emphasis: "instruction", title: "Choose your saved login" } as const
+    const cue = try cues.afterReply("", hint)
+    try Effect.promise(() => reload(cue.tag, target, result.kind))
+    const stale = try cues.afterReply("", hint)
+    const fresh = try guide.pageObservation()
+    const currentTarget = fresh?.result.elements.find((item) => item.type === "password")?.id ?? ""
+    const resumed = try cues.afterReply("", { ...hint, target: currentTarget })
+    try desk.send({ type: "closeGrace" }, sentBy("Person"))
+    try Effect.promise(leave)
+    const closed = try cues.afterReply("", hint)
+    const afterClose = try guide.observe()
+    return { started, tab, first, result, cue, stale, resumed, closed, afterClose, observation: current.device.observationAllowed }
+  }, guidedServices(plugin)))
+}

@@ -1,0 +1,14 @@
+// spec/platform/phiEnclave.md, "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation"; spec/platform/zoneTwoBoundary.md, "Story: Scrub all outbound Zone-2 requests with a fail-closed per-vendor allowlist"; spec/platform/nonSamdGuardrails.md, "Story: Restrict consumer AI health and wellness outputs to non-diagnostic, non-dosing boundaries"; spec/platform/deviceHardening.md, "Story: Verify platform attestation before issuing mTLS leases and block cleartext traffic"
+import { fileReceipt, type Accepted, type Receipt } from "../gen/_machine.ts"
+
+function platformRecorder<Spec extends string, Name extends string>(spec: Spec) {
+  return effect function <E extends { readonly type: string }>(name: Name, proof: Accepted<Spec, E>): Receipt<Spec, Name, E["type"]>!! {
+    return try Effect.orDie(Effect.try({ try: () => fileReceipt(spec, name, proof), catch: (err) => err }))
+  }
+}
+
+export const recordPhiEnclaveReceipt = platformRecorder<"platform__phiEnclave", "phi-access" | "crypto-shred">("platform__phiEnclave")
+export const recordZoneTwoReceipt = platformRecorder<"platform__zoneTwoBoundary", "zone2-dispatch" | "zone2-block">("platform__zoneTwoBoundary")
+export const recordNonSamdReceipt = platformRecorder<"platform__nonSamdGuardrails", "non-samd-block" | "non-samd-b2b-export">("platform__nonSamdGuardrails")
+export const recordDeviceHardeningReceipt = platformRecorder<"platform__deviceHardening", "attestation-verified" | "keystore-wipe">("platform__deviceHardening")
+export const recordWellnessReceipt = platformRecorder<"platform__wellnessAndEnrichment", "wellness-checkin-offer" | "wellness-module-open" | "wellness-layout-block">("platform__wellnessAndEnrichment")

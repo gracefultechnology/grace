@@ -1,0 +1,26 @@
+// spec/app/savedDetails.md, "Enclave session tokens stay secret behind the tablet's egress sink"
+import { HttpClientRequest } from "effect/http"
+import {
+  Schemas,
+  declassifyEnclaveSessionTokenPresent,
+  declassifyToEnclaveBearerHeader,
+  type SecretEnclaveSessionToken,
+} from "../gen/app__savedDetails.effect.vibe"
+
+const decodeTabletEnclaveToken = Schema.decodeUnknownOption(Schemas.SecretEnclaveSessionToken)
+
+export function withEnclaveSessionBearer(
+  request: HttpClientRequest.HttpClientRequest,
+  token: SecretEnclaveSessionToken,
+): HttpClientRequest.HttpClientRequest {
+  return HttpClientRequest.bearerToken(request, declassifyToEnclaveBearerHeader(token))
+}
+
+export function parseEnclaveSessionToken(raw: string | undefined): SecretEnclaveSessionToken | undefined {
+  if (raw === undefined) return undefined
+  const candidate = raw.trim()
+  if (candidate.length === 0) return undefined
+  const parsed = decodeTabletEnclaveToken(candidate)
+  if (Option.isNone(parsed)) return undefined
+  return declassifyEnclaveSessionTokenPresent(parsed.value) ? parsed.value : undefined
+}

@@ -63,7 +63,7 @@ final class SharedGraceCredentials {
   receiptSlot = "shared-ack:" + environment;
   retiringSlot = "shared-retire:" + environment;
   slots = new JsonCredentialSlots(new File(context.getNoBackupFilesDir(), "shared-cloud-account-" + BuildConfig.CLOUD_PROFILE),
-    "technology.graceful.grace.shared-account.v1." + BuildConfig.CLOUD_PROFILE, slot -> 16384);
+    "technology.graceful.grace.shared-account.v1." + BuildConfig.CLOUD_PROFILE, slot -> slot != null ? 16384 : 0);
  }
 
  Owner legacyOwner() throws Exception {

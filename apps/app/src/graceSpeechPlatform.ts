@@ -6,8 +6,9 @@ export interface WakePort {
   status(): Promise<unknown>;
   requestPermission(): Promise<unknown>;
   configure(input: { generation: number | null }): Promise<void>;
+  setRemoteStopArmed?(input: { active: boolean }): Promise<void>;
   chime(): Promise<void>;
-  addListener(event: "wakeDetected" | "wakeStatus", callback: (value: unknown) => void): Promise<{ remove(): Promise<void> }>;
+  addListener(event: "wakeDetected" | "wakeStatus" | "localVoiceStop", callback: (value: unknown) => void): Promise<{ remove(): Promise<void> }>;
 }
 
 export const wakePlugin = Capacitor.isPluginAvailable("GraceWake")
@@ -273,4 +274,20 @@ export function releaseSpeechSocket(socket: WebSocket, signal: AbortSignal): Pro
       }
     }
   });
+}
+
+export function cancelBrowserSpeech(): void {
+  webView.window.speechSynthesis?.cancel();
+}
+
+export function speakBrowserText(text: string, volume: number, rate: number, localReminder = false): boolean {
+  const synth = webView.window.speechSynthesis;
+  if (!synth || typeof synth.speak !== "function" || typeof SpeechSynthesisUtterance === "undefined") return !localReminder;
+  const voice = localReminder ? synth.getVoices?.().find((v) => v.localService && v.lang.startsWith("en")) : undefined;
+  const utterance = new SpeechSynthesisUtterance(localReminder && !voice ? "You have a reminder." : text);
+  if (voice) utterance.voice = voice;
+  utterance.volume = volume;
+  utterance.rate = rate;
+  synth.speak(utterance);
+  return true;
 }

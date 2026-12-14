@@ -12,7 +12,11 @@ The user-approved “Hey Grace” preference controls whether the separate wake
 lifecycle may detect the wake phrase, including on Grace’s sleep screen. Voice
 Settings offers microphone permission when the Android detector is available.
 Conversation still owns active request capture; the wake model owns detection,
-permission and transient wake state. The UI uses design tokens
+permission and transient wake state. The durable `localPiiRedaction` preference
+controls whether Grace loads its lightweight on-device PII redaction model
+([localPii](./localPii.md)) to replace personal details before cloud requests
+and restore them on replies; turning it off immediately unloads the model while
+leaving deterministic secret withholding active. The UI uses design tokens
 and measures legibility on hardware; this model does not prescribe new pixels.
 
 ## Story: Adjust Grace without losing my choices
@@ -37,7 +41,7 @@ not browser execution speed. The prototype's three rates are 80%, 100% and
 type PreferenceActor = PreferenceUser | PreferenceStore
 type Pace = Slower | Normal | Faster
 type TextSize = Smaller | StandardText | Larger | Largest
-type DisplayPreferences = { voiceOutput: bool, pace: Pace, textSize: TextSize, volume: int, muted: bool, brightness: int, nightDimming: bool, wakeEnabled: bool }
+type DisplayPreferences = { voiceOutput: bool, pace: Pace, textSize: TextSize, volume: int, muted: bool, brightness: int, nightDimming: bool, wakeEnabled: bool, localPiiRedaction: bool }
 type SavePhase = NoSave | Saving | SaveFailed
 type Preferences = {
   session: DisplayPreferences, durable: DisplayPreferences,
@@ -45,7 +49,7 @@ type Preferences = {
 }
 type PreferenceEffect = PlaySample({ pace: Pace, volume: int, muted: bool })
 type PreferenceResult = { state: Preferences, out: List[PreferenceEffect] }
-pure val defaults: DisplayPreferences = { voiceOutput: true, pace: Normal, textSize: StandardText, volume: 60, muted: false, brightness: 100, nightDimming: true, wakeEnabled: true }
+pure val defaults: DisplayPreferences = { voiceOutput: true, pace: Normal, textSize: StandardText, volume: 60, muted: false, brightness: 100, nightDimming: true, wakeEnabled: true, localPiiRedaction: true }
 pure val initial: Preferences = {
   session: defaults, durable: defaults, snapshot: defaults, previous: defaults, canUndo: false,
   revision: 0, requestedRevision: 0, saving: NoSave
@@ -208,6 +212,37 @@ pure def sample(p: Preferences, by: PreferenceActor): PreferenceResult =
   { state: p, out: List(PlaySample({ pace: p.session.pace, volume: p.session.volume, muted: p.session.muted })) }
 ```
 
+### At every text size, a card's status line ends in "…" and no number or title shrinks to fit
+
+Every word on a Home card and in an app grows with the chosen text size, up
+to Largest at 130 percent. A card keeps its title and big numbers, an arrival
+time or a reminder's time, at the chosen size and never shrinks them to fit;
+a status line that no longer fits stays one line and ends in "…", and its
+full words are its accessible name.
+
+```quint
+type CardText = CardTitle | StatusText | BigNumber
+pure def shownPercent(text: CardText, settings: DisplayPreferences): int = textScalePercent(settings)
+pure def endsInEllipsisWhenLong(text: CardText): bool = text == StatusText
+pure def lawOnlyAStatusLineIsCutAndNothingShrinks(text: CardText, settings: DisplayPreferences): bool =
+  shownPercent(text, settings) == textScalePercent(settings) and shownPercent(text, settings) >= 90 and
+    (endsInEllipsisWhenLong(text) iff text == StatusText)
+```
+
+### Every tablet control is at least 64 pixels, with 16 between neighbours
+
+A button, row, card or page dot Margaret taps on the tablet is at least 64
+pixels in each direction, and at least 16 pixels from the next control; a
+page dot smaller to the eye gets a 64-pixel area to tap.
+
+```quint
+pure def tabletTargetFits(sizePx: int, gapPx: int): bool = sizePx >= 64 and gapPx >= 16
+pure def lawASmallOrCrowdedTargetDoesNotFit(sizePx: int, gapPx: int): bool =
+  (sizePx < 64 or gapPx < 16) iff not(tabletTargetFits(sizePx, gapPx))
+pure val sizePxValues = Set(44, 63, 64, 80)
+pure val gapPxValues = Set(8, 15, 16, 24)
+```
+
 ### Preview, persistence and a recoverable save failure are reachable
 
 The samples describe test choices only; generated preferences accept every
@@ -218,7 +253,7 @@ pure val amountValues = Set(-1, 0, 20, 50, 60, 100, 101)
 pure val hourValues = Set(0, 6, 7, 20, 21, 23, 24)
 pure val settingsValues = Set(
   defaults,
-  { ...defaults, voiceOutput: false, wakeEnabled: false },
+  { ...defaults, voiceOutput: false, wakeEnabled: false, localPiiRedaction: false },
   { ...defaults, pace: Slower, textSize: Larger, brightness: 40 },
   { ...defaults, brightness: 21 },
   { ...defaults, pace: Faster, textSize: Largest, volume: 0, muted: true },
@@ -228,6 +263,7 @@ pure val settingsValues = Set(
 )
 pure def sometimesEnlargedPreview(p: Preferences): bool = (p.session.textSize == Larger or p.session.textSize == Largest) and needsSaving(p)
 pure def sometimesVoiceOffSaved(p: Preferences): bool = not(p.durable.voiceOutput)
+pure def sometimesLocalPiiOffSaved(p: Preferences): bool = not(p.durable.localPiiRedaction)
 pure def sometimesRecoverableFailure(p: Preferences): bool = p.saving == SaveFailed
 pure def sometimesChangedWhileSaving(p: Preferences): bool = p.saving == Saving and p.session != p.snapshot
 pure def sometimesRevertedWhileSaving(p: Preferences): bool =

@@ -8,10 +8,12 @@ back with Ask Grace, then Grace's own question, "What would you like to
 do?". Set-up uses English and one voice. It offers no language or wake-word picker.
 
 This follows PRD ONB-01 to ONB-03 (`prototype/prd.md:923–927`), with three
-changes. Wi-Fi comes first because Grace needs a connection to think. To
-answer a question, Grace also needs a connected email account and a usable
-cloud account. ONB-01 lets only the sign-in be skipped; here every step
-but the explanation can be put off, each at a stated cost.
+changes. Wi-Fi comes first, because thinking and
+speech run in the cloud. Email is optional: Grace thinks once the cloud
+account behind speech and reasoning is usable and the tablet is online, so
+Not now on the email step leaves only Email and Calendar empty. ONB-01 lets
+only the sign-in be skipped; here every step but the explanation can be put
+off, each at a stated cost.
 
 Set-up is its own record. Its fixed written lines have recordings of
 Grace's Cartesia voice bundled with the tablet, including the steps before
@@ -34,8 +36,8 @@ Each step is pending, done (answered, or already true) or put off with Not
 now. The facts are what the host reports: whether the tablet is online, whether an email account is connected, whether the cloud account
 is signed in and usable (signed in, and not needing attention), whether she
 has a saved name, and whether cloud speech is available. Grace can think
-only while an email account is connected, the cloud account is usable and
-the tablet is online. The hand-over is the place after the last step, where
+while the cloud account is usable and the tablet is online, with or without
+an email account. The hand-over is the place after the last step, where
 set-up is ending.
 
 ```quint
@@ -59,7 +61,7 @@ pure def nextStep(st: SetupStage): SetupStage =
   else if (st == PaceStep) TextSizeStep else if (st == TextSizeStep) ExplainStep else if (st == ExplainStep) TalkStep
   else if (st == TalkStep) TypeStep else if (st == TypeStep) CloseStep else if (st == CloseStep) ReopenStep else HandOverStep
 pure val noFacts: SetupFacts = { online: false, accountConnected: false, cloudUsable: false, named: false, speechAvailable: false }
-pure def graceThinks(f: SetupFacts): bool = f.accountConnected and f.cloudUsable and f.online
+pure def graceThinks(f: SetupFacts): bool = f.cloudUsable and f.online
 pure def outcomeOf(p: SetupProgress, st: SetupStage): StepOutcome = p.outcomes.getOr(orderOf(st), Pending)
 pure def withOutcome(p: SetupProgress, st: SetupStage, answered: bool): int -> StepOutcome = p.outcomes.put(orderOf(st), outcomeFor(answered))
 pure def outcomeFor(answered: bool): StepOutcome = if (answered) Done else PutOff
@@ -103,9 +105,9 @@ pure def settledProgress(p: SetupProgress, f: SetupFacts): SetupProgress =
 
 ### Once started, the current step is never one already true
 
-Discovered by the proof: without it, nothing showed that Not now on the
-account step happens only while no account is connected, so a put-off
-account could have stood beside a connected one.
+Discovered by the proof: without it, nothing showed that Not now on a step
+happens only while its outcome is not yet true, so a put-off step could have
+stood beside a fact that already settles it.
 
 ```quint
 pure def alwaysTheCurrentStepIsNotAlreadyTrue(s: Setup): bool =
@@ -234,14 +236,12 @@ pure def ringOn(s: Setup): RingTarget =
 
 ### Every step but the explanation can be put off, at a stated cost, and is offered again in one place
 
-Not now on Wi-Fi moves on, and the account step then waits for the
-internet, so offline set-up stops there: her name, pace and text size come
-after it. The account step offers Wi-Fi again, as the one thing it needs.
-Not now on the account takes her to Home, where the browser, Settings and
-the Wi-Fi page work by hand and Grace's window says she needs an account to
-help; Email and Calendar stay empty. Set-up stays on Home until she taps
-Carry on setting up, its one way back; once an account is connected the
-account step is settled, and carrying on starts at the step after it. Not
+Not now on Wi-Fi moves on, and the email step offers Wi-Fi again, as the
+one thing connecting an email needs; the hand-over waits on Home for the
+internet. Not now on the email step moves on to her name: Grace still helps
+with everything but email, Email and Calendar stay empty, and Email offers
+Connect your email whenever she wants it; once an account is connected the
+email step is settled. Not
 now on the name means Grace greets her without one, and her name can be
 given later in Settings. On pace or text size, the live preview is undone,
 the current setting stays, and Settings has the same choice. On a practice
@@ -251,50 +251,61 @@ the only way on. Not now on the last practice step reaches the hand-over as
 answering it does. The explanation of what Grace does has only Next.
 
 ```quint
-type SkipCost = NeedsInternet | GraceCannotHelp | GreetsWithoutName | KeepsCurrentSetting | LearnsLater | NotSkippable
-type OfferedAgain = OnTheAccountStep | CarryOnSettingUp | InSettings | InGracesWindow | NotOffered
+type SkipCost = NeedsInternet | NoEmailYet | GreetsWithoutName | KeepsCurrentSetting | LearnsLater | NotSkippable
+type OfferedAgain = OnTheAccountStep | InEmail | InSettings | InGracesWindow | NotOffered
 pure def skipCost(st: SetupStage): SkipCost =
-  if (st == WifiStep) NeedsInternet else if (st == AccountStep) GraceCannotHelp
+  if (st == WifiStep) NeedsInternet else if (st == AccountStep) NoEmailYet
   else if (st == NameStep) GreetsWithoutName else if (st == PaceStep or st == TextSizeStep) KeepsCurrentSetting
   else if (st == TalkStep or st == TypeStep or st == CloseStep or st == ReopenStep) LearnsLater else NotSkippable
 pure def offeredAgain(st: SetupStage): OfferedAgain =
-  if (st == WifiStep) OnTheAccountStep else if (st == AccountStep) CarryOnSettingUp
+  if (st == WifiStep) OnTheAccountStep else if (st == AccountStep) InEmail
   else if (st == NameStep or st == PaceStep or st == TextSizeStep) InSettings
   else if (st == TalkStep or st == TypeStep or st == CloseStep or st == ReopenStep) InGracesWindow else NotOffered
 pure def canSkip(s: Setup, st: SetupStage): bool = s.phase == Answering and st == s.progress.step and skipCost(st) != NotSkippable
-pure def skip(s: Setup, st: SetupStage): Setup =
-  if (st == AccountStep)
-    { ...s, phase: Away, wentAway: true, progress: { ...s.progress, outcomes: withOutcome(s.progress, st, false) } }
-  else moveOn(st, s, false)
+pure def skip(s: Setup, st: SetupStage): Setup = moveOn(st, s, false)
 pure def accountPutOff(s: Setup): bool = outcomeOf(s.progress, AccountStep) == PutOff
 pure def lawEveryPutOffStepIsOfferedAgain(st: SetupStage): bool =
   (skipCost(st) == NotSkippable) == (offeredAgain(st) == NotOffered)
 ```
 
-### Set-up never passes the account step without an account
+### Grace helps without an email account
 
-Nothing claims Grace can help before she can think and speak. The account
-step says plainly what connecting lets Grace do: read her email and
-calendar to help her, and send an email, move one to Trash or change an
-event only when she says so. An account put off is still missing, and
-set-up is still at its step; while the account step is current it is never
-yet done.
+The email step says plainly what connecting lets Grace do: read her email
+and calendar to help her, and send an email, move one to Trash or change an
+event only when she says so. Whether Grace can think never depends on an
+email account: only on the cloud account being usable and the tablet being
+online.
 
 ```quint
-pure def stepAccountIsPassedOnlyWithAnAccount(before: Setup, after: Setup): bool =
-  (before.progress.step == AccountStep and after.progress.step != AccountStep) implies after.facts.accountConnected
-pure def alwaysPutOffAccountIsStillMissing(s: Setup): bool =
-  accountPutOff(s) implies (not(s.facts.accountConnected) and s.progress.step == AccountStep)
+pure def factsWith(online: bool, connected: bool, usable: bool): SetupFacts =
+  { online: online, accountConnected: connected, cloudUsable: usable, named: false, speechAvailable: false }
+pure def lawGraceThinksWithoutEmail(online: bool, connected: bool, usable: bool): bool =
+  graceThinks(factsWith(online, connected, usable)) == graceThinks(factsWith(online, not(connected), usable)) and
+  (graceThinks(factsWith(online, connected, usable)) iff (usable and online))
+```
+
+### A put-off email step is still missing, and the email step is done only with an account
+
+Not now on the email step never claims an account: while it stays put off
+no email account is connected, and the moment one is connected the step is
+done. The email step is marked done only while an email account is
+connected, so set-up never says her email is connected when it is not.
+
+```quint
+pure def alwaysPutOffEmailIsStillMissing(s: Setup): bool =
+  accountPutOff(s) implies not(s.facts.accountConnected)
+pure def stepEmailIsDoneOnlyWithAnAccount(before: Setup, after: Setup): bool =
+  (outcomeOf(before.progress, AccountStep) != Done and outcomeOf(after.progress, AccountStep) == Done) implies
+    after.facts.accountConnected
 ```
 
 ### Set-up ends only while Grace can think
 
 The hand-over opens a conversation in which Grace must think, so it is
-saved and ended only while an email account is connected, the cloud
-account is usable and the tablet is online. Reaching the hand-over at any
-other time leaves her on Home, which says what is missing (the internet, an
-account, or an account that needs attention), and Carry on setting up comes
-back when Grace can think.
+saved and ended only while the cloud account is usable and the tablet is
+online. Reaching the hand-over at any other time leaves her on Home, which
+says what is missing (the internet, or an account that needs attention),
+and Carry on setting up comes back when Grace can think.
 
 ```quint
 pure def alwaysTheEndIsSavedOnlyWhileGraceCanThink(s: Setup): bool =
@@ -430,7 +441,7 @@ pure def lawSetUpChoicesArePreferencePreviews(settings: P::DisplayPreferences, p
 
 ### Every way through set-up is reachable
 
-A finished set-up, a failed save, a put-off account, a put-off Wi-Fi step,
+A finished set-up, a failed save, set-up carrying on with email put off, a put-off Wi-Fi step,
 a resumed set-up, Talk tried aloud, and
 set-up waiting on Home at the hand-over for Grace to be able to think are
 all reachable.
@@ -447,7 +458,8 @@ pure val weight_retryEnd = 16
 pure val weight_runAgain = 16
 pure def sometimesFinished(s: Setup): bool = s.phase == Ended
 pure def sometimesSaveFailed(s: Setup): bool = s.phase == EndFailed
-pure def sometimesAccountPutOff(s: Setup): bool = s.phase == Away and accountPutOff(s)
+pure def sometimesCarriesOnWithoutEmail(s: Setup): bool =
+  accountPutOff(s) and not(s.facts.accountConnected) and orderOf(s.progress.step) > orderOf(AccountStep)
 pure def sometimesWifiPutOff(s: Setup): bool = outcomeOf(s.progress, WifiStep) == PutOff
 pure def sometimesResumed(s: Setup): bool = s.phase == Answering and s.wentAway and orderOf(s.progress.step) > orderOf(AccountStep)
 pure def sometimesTalkTriedAloud(s: Setup): bool = outcomeOf(s.progress, TalkStep) == Done
@@ -967,6 +979,142 @@ pure def lawOnlyWhatConsentCoversIsEnabled(googleOwner: GraceAccount, link: Goog
   (maySendManagedMail(googleOwner, link, accountId, grant) implies sendingCovered(link))
 pure def stepTheGoogleLinkChangesOnlyByReport(before: Setup, via: str, after: Setup): bool =
   after.googleLink != before.googleLink implies (via == "reportGraceAccount" or via == "reportGraceService")
+```
+
+
+## Story: Reach my household through my own account
+
+> As a person using Grace, my tablet reaches my household's care circle and
+> services only as the Grace account signed in on it, and confirms pending
+> Companion joins only for the family member shown.
+
+### Household requests belong to the account signed in when they were asked
+
+Care, calling, services and files reach the household service through one
+transport. On Android each request goes through the native account
+custodian to the household origin the build was configured with, using the
+credential the custodian holds at that moment. The hosted web page sends its
+request with its own browser session, and neither the page nor the build ever
+holds a bundled household credential. Each request names the account shown
+when it was asked, and its reply applies only while that account is still the
+one shown. After sign-out, an account switch, an expired credential or a
+restart, a reply to the earlier account is dropped and the household that
+account reached is forgotten. When the household service refuses the account
+shown, or nobody is signed in on a configured build, no further household
+request beyond the health check leaves the tablet for that session.
+
+```quint
+type HouseholdReachStatus = HouseholdLocal | HouseholdUnchecked | HouseholdConnected | HouseholdDenied
+type HouseholdReach = { caller: str, status: HouseholdReachStatus }
+pure val householdHealthRoute: str = "/api/product/enclave/health"
+pure def householdCaller(account: GraceAccount): str =
+  val details = accountDetails(account)
+  match details {
+    | TabletAccountKnown(info) => info.accountId
+    | TabletAccountUnavailable => tabletMailAccountId(account)
+  }
+pure def householdReplyApplies(issuedFor: str, activeCaller: str): bool =
+  issuedFor != "" and issuedFor == activeCaller
+pure def householdReachFor(caller: str, configured: bool): HouseholdReach = {
+  caller: caller,
+  status: if (not(configured)) HouseholdLocal else if (caller == "") HouseholdDenied else HouseholdUnchecked,
+}
+pure def householdAnswered(reach: HouseholdReach, caller: str): HouseholdReach =
+  if (reach.caller == caller and caller != "" and reach.status != HouseholdLocal)
+    { caller: caller, status: HouseholdConnected }
+  else reach
+pure def householdRefused(reach: HouseholdReach, caller: str): HouseholdReach =
+  if (reach.caller == caller and reach.status != HouseholdLocal)
+    { caller: caller, status: HouseholdDenied }
+  else reach
+pure def householdRequestAllowed(reach: HouseholdReach, caller: str, path: str): bool =
+  val status = reach.status
+  caller != "" and reach.caller == caller and match status {
+    | HouseholdLocal => false
+    | HouseholdUnchecked => true
+    | HouseholdConnected => true
+    | HouseholdDenied => path == householdHealthRoute
+  }
+pure def lawAReplyAppliesOnlyToTheAccountThatAskedForIt(issuedFor: str, activeCaller: str): bool =
+  householdReplyApplies(issuedFor, activeCaller) implies (activeCaller == issuedFor and activeCaller != "")
+pure def lawASignedOutTabletAppliesNoHouseholdReply(issuedFor: str, account: GraceAccount): bool =
+  (accountDetails(account) == TabletAccountUnavailable and tabletMailAccountId(account) == "") implies
+    not(householdReplyApplies(issuedFor, householdCaller(account)))
+pure def lawEveryAccountStartsWithoutAConnectedAnswer(caller: str, configured: bool): bool =
+  val reach = householdReachFor(caller, configured)
+  reach.caller == caller and reach.status != HouseholdConnected
+pure def lawAnAnswerForAnotherAccountChangesNothing(reach: HouseholdReach, caller: str): bool =
+  reach.caller != caller implies
+    (householdAnswered(reach, caller) == reach and householdRefused(reach, caller) == reach)
+pure def lawOnlyTheHealthCheckLeavesARefusedTablet(reach: HouseholdReach, caller: str, path: str): bool =
+  (reach.status == HouseholdDenied and householdRequestAllowed(reach, caller, path)) implies path == householdHealthRoute
+pure val issuedForValues: Set[str] = Set("", "known", "other")
+pure val activeCallerValues: Set[str] = Set("", "known", "other")
+pure val callerValues: Set[str] = Set("", "known", "other")
+pure val configuredValues: Set[bool] = Set(false, true)
+pure val reachValues: Set[HouseholdReach] = Set(
+  householdReachFor("known", false),
+  householdReachFor("known", true),
+  householdReachFor("", true),
+  { caller: "known", status: HouseholdDenied },
+  { caller: "known", status: HouseholdConnected },
+  { caller: "other", status: HouseholdConnected }
+)
+pure val pathValues: Set[str] = Set("/api/product/enclave/health", "/api/product/enclave/circle", "/api/product/enclave/documents")
+```
+
+### Confirming a family member's Companion join answers only the pending member
+
+When a household member accepts an invitation on their phone, the tablet asks
+the person whether that member may join with Yes or Not now, and records the
+answer on the household pairing channel (`seniorAnswerJoin`) for that member
+only. The tablet never prompts for the senior herself, for someone who is not
+an active member, for someone whose Companion is already paired, or again for
+an answer already recorded at the current pairing revision.
+
+```quint
+type PendingCompanionJoin = { memberId: str, name: str, revision: int }
+pure val noPendingCompanionJoin: PendingCompanionJoin = { memberId: "", name: "", revision: 0 }
+pure def hasPendingCompanionJoin(joinRequest: PendingCompanionJoin): bool =
+  joinRequest.memberId != "" and joinRequest.name != ""
+pure def shouldPromptCompanionJoin(
+  memberId: str,
+  memberName: str,
+  memberActive: bool,
+  hasCompanion: bool,
+  answeredMemberId: str,
+  answeredRevision: int,
+  pairingRevision: int,
+): bool =
+  memberId != "" and memberId != "senior" and memberName != "" and memberActive and not(hasCompanion) and
+  not(answeredMemberId == memberId and answeredRevision >= pairingRevision)
+pure def mayAnswerCompanionJoin(joinRequest: PendingCompanionJoin, memberId: str): bool =
+  hasPendingCompanionJoin(joinRequest) and joinRequest.memberId == memberId
+pure def lawSeniorOrAlreadyPairedMemberNeverPrompts(
+  memberId: str,
+  memberName: str,
+  memberActive: bool,
+  hasCompanion: bool,
+  answeredMemberId: str,
+  answeredRevision: int,
+  pairingRevision: int,
+): bool =
+  (memberId == "senior" or not(memberActive) or hasCompanion) implies
+    not(shouldPromptCompanionJoin(memberId, memberName, memberActive, hasCompanion, answeredMemberId, answeredRevision, pairingRevision))
+pure def lawOnlyTheShownPendingMemberCanBeAnswered(joinRequest: PendingCompanionJoin, memberId: str): bool =
+  mayAnswerCompanionJoin(joinRequest, memberId) implies (joinRequest.memberId == memberId and joinRequest.memberId != "")
+pure val memberIdValues: Set[str] = Set("", "senior", "susan", "david")
+pure val memberNameValues: Set[str] = Set("", "Susan", "David")
+pure val memberActiveValues: Set[bool] = Set(false, true)
+pure val hasCompanionValues: Set[bool] = Set(false, true)
+pure val answeredMemberIdValues: Set[str] = Set("", "susan", "david")
+pure val answeredRevisionValues: Set[int] = Set(0, 1, 2)
+pure val pairingRevisionValues: Set[int] = Set(0, 1, 2)
+pure val joinRequestValues: Set[PendingCompanionJoin] = Set(
+  noPendingCompanionJoin,
+  { memberId: "susan", name: "Susan", revision: 1 },
+  { memberId: "david", name: "David", revision: 2 }
+)
 ```
 
 
@@ -1630,8 +1778,11 @@ pure val graceAccountDisconnectGoogleCall: NativeCall = { plugin: "GraceAccount"
 pure val graceAccountSendSignInCodeCall: NativeCall = { plugin: "GraceAccount", method: "sendSignInCode", does: "", as: "", platforms: Set(Android, Desktop), permissions: Set(Network), machine: reflected }
 pure val graceAccountVerifySignInCodeCall: NativeCall = { plugin: "GraceAccount", method: "verifySignInCode", does: "reportGraceAccount", as: "", platforms: Set(Android, Desktop), permissions: Set(Network, Keychain), machine: reflected }
 pure val graceAccountReadGoogleCall: NativeCall = { plugin: "GraceAccount", method: "readGoogle", does: "", as: "", platforms: Set(Android, Desktop), permissions: Set(Network), machine: reflected }
+pure val graceAccountEnclaveRequestCall: NativeCall = { plugin: "GraceAccount", method: "enclaveRequest", does: "", as: "", platforms: Set(Android, Desktop), permissions: Set(Network), machine: reflected }
 pure val graceAccountStartSpeechCall: NativeCall = { plugin: "GraceAccount", method: "startSpeech", does: "", as: "", platforms: Set(Android, Desktop), permissions: Set(Network), machine: reflected }
 pure val graceAccountStopSpeechCall: NativeCall = { plugin: "GraceAccount", method: "stopSpeech", does: "", as: "", platforms: Set(Android, Desktop), permissions: Set(Network), machine: reflected }
+pure val matchingLoginCall: NativeCall = { plugin: "GracePrivateView", method: "matchingLogin", does: "", as: "", platforms: Set(Android), permissions: Set(Keychain), machine: reflected }
+pure val managePaymentCardsCall: NativeCall = { plugin: "GracePrivateView", method: "managePaymentCards", does: "", as: "", platforms: Set(Android), permissions: Set(Keychain), machine: reflected }
 pure val passwordsStatusCall: NativeCall = { plugin: "ElizaPasswords", method: "status", does: "", as: "", platforms: Set(Android, Desktop), permissions: Set(Keychain), machine: reflected }
 pure val passwordsUnlockCall: NativeCall = { plugin: "ElizaPasswords", method: "unlock", does: "", as: "", platforms: Set(Android, Desktop), permissions: Set(Biometrics, Keychain), machine: reflected }
 pure val passwordsLockCall: NativeCall = { plugin: "ElizaPasswords", method: "lock", does: "", as: "", platforms: Set(Android, Desktop), permissions: Set(Keychain), machine: reflected }

@@ -16,6 +16,8 @@ export type HomePagerProps = Omit<ComponentProps<"div">, "children"> & {
   backLabel?: string;
   /** The accessible name of a dot, before its number: "Page". */
   pageLabel?: string;
+  /** Optional descriptive names per page (e.g. "Calendar, Email and Internet"), announced as "Page X of Y: ...". */
+  pageLabels?: readonly string[];
   /** Above Grace's compact window, only the arrows appear, centered vertically. */
   compact?: boolean;
   /** The round arrows at the edges; left out when the cards are hidden. */
@@ -28,8 +30,8 @@ export type HomePagerProps = Omit<ComponentProps<"div">, "children"> & {
  * @model spec/app/shell.md
  * @design packages/design-system/design.md#buttons
  */
-export function HomePager({ page, count = 2, onPageChange, nextLabel = "More apps", backLabel = "Previous page", pageLabel = "Page", compact = false, arrows = true, className, ...props }: HomePagerProps) {
-  const arrow = cn("pointer-events-auto absolute size-[76px] p-0 text-chrome transition-none active:scale-96", compact ? "top-1/2 -translate-y-1/2" : "top-[402px]");
+export function HomePager({ page, count = 2, onPageChange, nextLabel = "More apps", backLabel = "Previous page", pageLabel = "Page", pageLabels, compact = false, arrows = true, className, ...props }: HomePagerProps) {
+  const arrow = cn("pointer-events-auto absolute size-[76px] p-0 text-chrome transition-none active:scale-96 motion-reduce:active:scale-100", compact ? "top-1/2 -translate-y-1/2" : "top-[402px]");
   return (
     <div className={cn("pointer-events-none absolute inset-0 z-[300]", className)} {...props}>
       {arrows && page > 0 && (
@@ -44,34 +46,38 @@ export function HomePager({ page, count = 2, onPageChange, nextLabel = "More app
       )}
       {!compact && (
         <div className="absolute bottom-[18px] left-[182px] flex w-[1042px] items-center justify-center gap-1.5">
-          {Array.from({ length: count }, (_, i) => (
-            <button
-              key={i}
-              type="button"
-              aria-label={`${pageLabel} ${i + 1}`}
-              aria-current={i === page || undefined}
-              onClick={() => onPageChange?.(i)}
-              className={cn(
-                focusRing,
-                "pointer-events-auto relative flex size-11 cursor-pointer items-center justify-center rounded-full",
-              )}
-            >
-              <span
-                aria-hidden
+          {Array.from({ length: count }, (_, i) => {
+            const description = pageLabels?.[i]?.trim();
+            const dotLabel = description ? `${pageLabel} ${i + 1} of ${count}: ${description}` : `${pageLabel} ${i + 1}`;
+            return (
+              <button
+                key={i}
+                type="button"
+                aria-label={dotLabel}
+                aria-current={i === page || undefined}
+                onClick={() => onPageChange?.(i)}
                 className={cn(
-                  "size-4 rounded-full bg-pager transition-opacity duration-slow ease-css-default motion-reduce:transition-none",
-                  i === page && "opacity-0",
+                  focusRing,
+                  "pointer-events-auto relative flex size-11 cursor-pointer items-center justify-center rounded-full",
                 )}
-              />
-              <span
-                aria-hidden
-                className={cn(
-                  "absolute h-4 w-11 rounded-full bg-primary transition-[transform,opacity] duration-slow ease-settle motion-reduce:transition-none",
-                  i === page ? "scale-x-100 opacity-100" : "scale-x-[.36] opacity-0",
-                )}
-              />
-            </button>
-          ))}
+              >
+                <span
+                  aria-hidden
+                  className={cn(
+                    "size-4 rounded-full bg-pager transition-opacity duration-slow ease-css-default motion-reduce:transition-none",
+                    i === page && "opacity-0",
+                  )}
+                />
+                <span
+                  aria-hidden
+                  className={cn(
+                    "absolute h-4 w-11 rounded-full bg-primary transition-[transform,opacity] duration-slow ease-settle motion-reduce:transition-none",
+                    i === page ? "scale-x-100 opacity-100" : "scale-x-[.36] opacity-0",
+                  )}
+                />
+              </button>
+            );
+          })}
         </div>
       )}
     </div>

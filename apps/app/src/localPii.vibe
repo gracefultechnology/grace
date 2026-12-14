@@ -1,0 +1,163 @@
+// spec/app/localPii.md, "Story: Enable or disable local PII redaction and load or unload its model"; spec/app/localPii.md, "Toggling local PII redaction loads the model when enabled and unloads it when disabled"; spec/app/localPii.md, "Disabled state never keeps the PII model loaded or scanning, and secret protection stays active"
+import { embeddedAgentRequestCall, embeddedAgentStatusCall } from "../gen/app__conversation.effect.vibe"
+import {
+  Machine as LocalPiiMachine,
+  scansLocally,
+  type LocalPiiState,
+  type PiiEffect,
+} from "../gen/app__localPii.effect.vibe"
+import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe"
+import { sentBy } from "./actors.auth.vibe"
+import type { EmbeddedAgent } from "./agentPlugin.ts"
+import { nativePlatformFor, queryNativeCall, runNativeCall } from "./kinds/nativeBridge.vibe"
+
+const LOCAL_PII_ROUTE = "/api/privacy/local-pii"
+
+export interface LocalPiiSession {
+  redact(text: string): string
+  restore(text: string): string
+}
+
+export interface LocalPiiPort {
+  warmPii(): Promise<void>
+  unloadPii(): Promise<void>
+  createSession?(): LocalPiiSession
+}
+
+schema AgentStatus { state: "unavailable" | "stopped" | "starting" | "running" | "failed" }
+const ToggleResponse = Schema.Struct({
+  status: Schema.Int,
+  data: Schema.optionalKey(Schema.Struct({
+    enabled: Schema.optionalKey(Schema.Boolean),
+    loaded: Schema.optionalKey(Schema.Boolean),
+  })),
+})
+
+export service LocalPii {
+  readonly state: SubscriptionRef.SubscriptionRef<LocalPiiState>
+  get(): LocalPiiState!!
+  createSession(): (LocalPiiSession | undefined)!!
+}
+
+effect function requestAgentPii(agent: EmbeddedAgent, enabled: boolean): boolean!! {
+  const raw = timeout(
+    runNativeCall(
+      embeddedAgentRequestCall.instance,
+      nativePlatformFor(embeddedAgentRequestCall.instance),
+      () => tryPromise(() => agent.request({ method: "POST", path: LOCAL_PII_ROUTE, body: { enabled } })),
+    ),
+    "10 seconds",
+  ) catch () => undefined
+  if (raw === undefined) return false
+  const decoded = Schema.decodeUnknownOption(ToggleResponse)(raw)
+  return Option.isSome(decoded) &&
+    decoded.value.status >= 200 &&
+    decoded.value.status < 300 &&
+    (!enabled || decoded.value.data?.loaded === true)
+}
+
+effect function runWarm(agent: EmbeddedAgent | undefined, port: LocalPiiPort | undefined): boolean!! {
+  const portOk = port === undefined
+    ? true
+    : (timeout(tryPromise(() => port.warmPii()), "10 seconds") catch () => null) !== null
+  if (!portOk) return false
+  return agent === undefined ? true : try requestAgentPii(agent, true)
+}
+
+effect function runUnload(agent: EmbeddedAgent | undefined, port: LocalPiiPort | undefined): void!! {
+  if (port !== undefined) {
+    try Effect.ignore(timeout(tryPromise(() => port.unloadPii()), "10 seconds"))
+  }
+  if (agent !== undefined) {
+    try Effect.ignore(requestAgentPii(agent, false))
+  }
+}
+
+export const localPii = (agent: EmbeddedAgent | undefined, port: LocalPiiPort | undefined) => Layer.effect(LocalPii, effect {
+  const machine = try LocalPiiMachine
+  const workspace = try Workspaces
+  const stateRef = try SubscriptionRef.make<LocalPiiState>(try machine.get())
+
+  effect function publish() {
+    const next = try machine.get()
+    try SubscriptionRef.set(stateRef, next)
+    return next
+  }
+
+  effect function dispatchEffects(effects: readonly PiiEffect[]) {
+    for (const item of effects) {
+      if (item.tag === "WarmPiiModel") {
+        const generation = item.generation
+        try fork.scoped effect {
+          const succeeded = try runWarm(agent, port)
+          machine.send({ type: "finishWarm", generation, succeeded }, sentBy("PiiHost")) catch () => undefined
+          try publish()
+        }
+      } else {
+        const generation = item.generation
+        try fork.scoped effect {
+          try runUnload(agent, port)
+          machine.send({ type: "finishUnload", generation }, sentBy("PiiHost")) catch () => undefined
+          try publish()
+        }
+      }
+    }
+  }
+
+  effect function syncAvailability(available: boolean) {
+    const on = (try workspace.get()).preferences.session.localPiiRedaction
+    const step = machine.send({ type: "syncAvailability", available, on }, sentBy("PiiHost")) catch () => undefined
+    if (step !== undefined) {
+      try publish()
+      try dispatchEffects(step.out)
+    }
+  }
+
+  effect function syncEnabled(on: boolean) {
+    const step = machine.send({ type: "setEnabled", on }, sentBy("PiiPerson")) catch () => undefined
+    if (step !== undefined) {
+      try publish()
+      try dispatchEffects(step.out)
+    }
+  }
+
+  if (port !== undefined) {
+    try syncAvailability(true)
+  } else if (agent !== undefined) {
+    const statuses = Stream.callback<unknown>((queue) => effect {
+      try acquireRelease(
+        Effect.orDie(tryPromise(() => agent.addListener("status", (status) => { Queue.offerUnsafe(queue, status) }))),
+        (handle) => Effect.ignore(tryPromise(() => handle.remove())),
+      )
+      const initial = queryNativeCall(
+        embeddedAgentStatusCall.instance,
+        nativePlatformFor(embeddedAgentStatusCall.instance),
+        () => tryPromise(() => agent.getStatus()),
+      ) catch () => undefined
+      Queue.offerUnsafe(queue, initial)
+    })
+    try fork.scoped Stream.runForEach(statuses, effect (raw) => {
+      const parsed = Schema.decodeUnknownEffect(AgentStatus)(raw) catch () => undefined
+      try syncAvailability(parsed?.state === "running")
+    })
+  } else {
+    try publish()
+  }
+
+  const chosen = Stream.changes(Stream.map(workspace.changes, ({ preferences }) => preferences.session.localPiiRedaction))
+  try fork.scoped Stream.runForEach(chosen, syncEnabled)
+
+  return {
+    state: stateRef,
+    effect get() {
+      return try machine.get()
+    },
+    effect createSession() {
+      const current = try machine.get()
+      if (!scansLocally(current)) return undefined
+      return port?.createSession?.()
+    },
+  }
+})
+
+export { type LocalPiiState }

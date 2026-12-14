@@ -1,0 +1,67 @@
+<!doctype html>
+<html lang="en" class="encore-dark-theme">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Spotify - Web Player: Listen to Music Online</title>
+  <link rel="stylesheet" href="/spotify-assets/spotify.css">
+  <script type="module" src="/spotify-assets/spotify.js"></script>
+</head>
+<body class="encore-dark-theme">
+  <div id="main" class="Root__top-container">
+    <div id="global-nav-bar" data-testid="global-nav-bar">
+      <div class="sp-nav-left">
+        <a href="/" data-nav="true" aria-label="Spotify" style="display:inline-flex;align-items:center;padding:4px 8px;">
+          <svg width="32" height="32" viewBox="0 0 24 24" fill="#FFFFFF" aria-hidden="true">
+            <path d="M12 1a11 11 0 1 0 0 22 11 11 0 0 0 0-22zm5.04 15.87a.82.82 0 0 1-1.13.27c-3.1-1.9-7-2.32-11.6-1.27a.82.82 0 0 1-.37-1.6c5.03-1.15 9.35-.66 12.83 1.47.38.24.5.74.27 1.13zm1.35-3a1.03 1.03 0 0 1-1.41.34c-3.55-2.18-8.96-2.81-13.16-1.54a1.03 1.03 0 1 1-.6-1.97c4.8-1.46 10.76-.75 14.83 1.75.48.3.63.93.34 1.42zm.12-3.12c-4.26-2.53-11.29-2.76-15.35-1.53a1.24 1.24 0 1 1-.72-2.37c4.66-1.42 12.42-1.14 17.32 1.77a1.24 1.24 0 0 1-1.25 2.13z"/>
+          </svg>
+        </a>
+      </div>
+
+      <div class="sp-nav-center">
+        <button id="home-btn" type="button" data-testid="home-button" class="sp-circle-btn" aria-label="Home">
+          <svg width="22" height="22" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M13.5 1.515a3 3 0 0 0-3 0L3 5.845a2 2 0 0 0-1 1.732V21a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1v-6h4v6a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1V7.577a2 2 0 0 0-1-1.732l-7.5-4.33z"/></svg>
+        </button>
+        <form id="sp-search-form" class="sp-search-form" role="search">
+          <button type="submit" data-testid="search-icon" class="sp-icon-btn" aria-label="Search">
+            <svg width="20" height="20" viewBox="0 0 24 24" fill="currentColor" aria-hidden="true"><path d="M10.533 1.27893C5.35215 1.27893 1.12598 5.41887 1.12598 10.5579C1.12598 15.697 5.35215 19.8369 10.533 19.8369C12.767 19.8369 14.8235 19.0671 16.4402 17.7794L20.7929 22.132C21.1834 22.5226 21.8166 22.5226 22.2071 22.132C22.5976 21.7415 22.5976 21.1083 22.2071 20.7178L17.8634 16.3741C19.1616 14.7849 19.94 12.7634 19.94 10.5579C19.94 5.41887 15.7138 1.27893 10.533 1.27893ZM3.12598 10.5579C3.12598 6.55226 6.42768 3.27893 10.533 3.27893C14.6383 3.27893 17.94 6.55226 17.94 10.5579C17.94 14.5636 14.6383 17.8369 10.533 17.8369C6.42768 17.8369 3.12598 14.5636 3.12598 10.5579Z"/></svg>
+          </button>
+          <input id="sp-search-input" class="sp-search-input" data-testid="search-input"
+                 type="search" role="combobox" autocomplete="off" spellcheck="false"
+                 placeholder="What do you want to play?" aria-label="What do you want to play?">
+          <button id="sp-clear-btn" type="button" data-testid="clear-button" class="sp-icon-btn" aria-label="Clear search field" hidden>×</button>
+          <button id="sp-browse-btn" type="button" data-testid="browse-button" class="sp-icon-btn" aria-label="Browse" title="Browse">⊞</button>
+        </form>
+      </div>
+
+      <div id="sp-nav-right" class="sp-nav-right"></div>
+    </div>
+
+    <div id="Desktop_LeftSidebar_Id">
+      <nav aria-label="Main" style="height:100%;">
+        <div class="YourLibraryX" data-testid="your-library" aria-label="Your Library">
+          <header class="sp-lib-header">
+            <h1>Your Library</h1>
+            <button id="lib-create-btn" type="button" class="sp-lib-create-btn" aria-label="Create" title="Create playlist">+ Create</button>
+          </header>
+          <div id="sp-lib-list" class="sp-lib-list"></div>
+        </div>
+      </nav>
+    </div>
+
+    <main id="main-view" class="Root__main-view" data-testid="main-view"></main>
+
+    <div id="sp-footer-slot" class="sp-footer-slot"></div>
+  </div>
+
+  <div id="user-widget-menu" class="sp-menu" data-testid="user-widget-menu" role="menu" hidden></div>
+  <div id="context-menu" class="sp-menu" data-testid="context-menu" role="menu" hidden></div>
+  <div id="context-submenu" class="sp-menu" role="menu" hidden></div>
+
+  <div id="sp-modal-backdrop" class="sp-modal-backdrop" hidden>
+    <div id="sp-modal-host"></div>
+  </div>
+
+  <div id="sp-toast" class="sp-toast" role="status" aria-live="polite" hidden></div>
+</body>
+</html>

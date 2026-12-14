@@ -23,7 +23,7 @@ export type PhotoViewerLabels = {
 };
 
 const viewerLabels: PhotoViewerLabels = {
-  save: "Save to Files",
+  save: "Save to Photos",
   forward: "Forward",
   previous: "Previous photo",
   next: "Next photo",
@@ -47,7 +47,7 @@ export type PhotoViewerProps = Omit<AppWindowProps, "icon" | "nav" | "actions" |
   onPrevious?: () => void;
   /** Shows the photo after. */
   onNext?: () => void;
-  /** Saves it to Files, the one next step; without it Save to Files is shown but cannot be pressed. */
+  /** Saves it to Photos, the one next step; without it Save to Photos is shown but cannot be pressed. */
   onSave?: () => void;
   /** Forwards it in a new email; without it Forward is not offered. */
   onForward?: () => void;
@@ -57,7 +57,7 @@ export type PhotoViewerProps = Omit<AppWindowProps, "icon" | "nav" | "actions" |
   onRetry?: () => void;
   /** What a failure says, in place of "This attachment couldn’t be shown. Try again.". */
   errorLabel?: ReactNode;
-  /** What saving it to Files actually did, under the photo. */
+  /** What saving it to Photos actually did, under the photo. */
   saveStatus?: MailSaveStatus;
   /** Tries the failed save again. */
   onRetrySave?: () => void;
@@ -68,7 +68,7 @@ export type PhotoViewerProps = Omit<AppWindowProps, "icon" | "nav" | "actions" |
 };
 
 /**
- * A photo from an email, large, with arrows to the others and Save to Files as the one next step
+ * A photo from an email, large, with arrows to the others and Save to Photos as the one next step
  * (prototype `mailView()`, viewer, `.a-view`); the photo and arrows are the Files viewer's.
  * @model spec/app/email.md
  * @design packages/design-system/design.md#windows

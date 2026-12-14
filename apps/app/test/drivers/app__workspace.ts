@@ -6,9 +6,7 @@ export const options: Options = {
   ...tabletWalks,
   receipts: {
     savePreferences: ["save-preferences"],
-    submitCommitment: ["submit-commitment"],
-    approveCommitment: ["approveCommitment"],
-    approveSpokenCommitment: ["approveSpokenCommitment"],
+    confirmCommitment: ["submit-commitment"],
   },
 };
 

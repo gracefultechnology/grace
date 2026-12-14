@@ -139,15 +139,15 @@ lemma forgetDetail_ensures(d: SavedDetails, factKey: string, version: int, by_: 
   }
 }
 
-lemma forgetAll_ensures(d: SavedDetails, by_: app__memory_MemoryActor)
-  ensures (inv(d) ==> canForgetAll(d, by_) ==> alwaysEveryDetailIsValid(forgetAll(d, by_)))
-  ensures (inv(d) ==> canForgetAll(d, by_) ==> alwaysOneFactPerKey(forgetAll(d, by_)))
-  ensures (inv(d) ==> canForgetAll(d, by_) ==> alwaysNameUsesTheNameKey(forgetAll(d, by_)))
-  ensures (inv(d) ==> canForgetAll(d, by_) ==> stepDetailFillUsesCurrentApproval(d, forgetAll(d, by_), []))
+lemma forgetAll_ensures(d: SavedDetails, answer: ForgetAnswer, by_: app__memory_MemoryActor)
+  ensures (inv(d) ==> canForgetAll(d, answer, by_) ==> alwaysEveryDetailIsValid(forgetAll(d, answer, by_)))
+  ensures (inv(d) ==> canForgetAll(d, answer, by_) ==> alwaysOneFactPerKey(forgetAll(d, answer, by_)))
+  ensures (inv(d) ==> canForgetAll(d, answer, by_) ==> alwaysNameUsesTheNameKey(forgetAll(d, answer, by_)))
+  ensures (inv(d) ==> canForgetAll(d, answer, by_) ==> stepDetailFillUsesCurrentApproval(d, forgetAll(d, answer, by_), []))
 {
-  if inv(d) && canForgetAll(d, by_) {
+  if inv(d) && canForgetAll(d, answer, by_) {
     OneKeyMeansDistinct(d);
-    var after := forgetAll(d, by_);
+    var after := forgetAll(d, answer, by_);
     assert forall i :: 0 <= i < |d.facts| ==> after.facts[i].factKey == d.facts[i].factKey;
     DistinctMeansOneKey(after);
   }
@@ -261,7 +261,7 @@ lemma lawDeletedDetailIsNotSaved_ensures(d: SavedDetails, factKey: string, versi
 lemma lawClearedDetailIsNotSaved_ensures(d: SavedDetails, factKey: string)
   ensures (lawClearedDetailIsNotSaved(d, factKey) == true)
 {
-  var after := forgetAll(d, app__memory_MemoryActor.MemoryUser);
+  var after := forgetAll(d, ForgetAnswer.ForgetEverything, app__memory_MemoryActor.MemoryUser);
   forall h | h in after.facts
     ensures h.factKey == "" || h.status.Deleted?
   {
@@ -288,7 +288,7 @@ lemma lawDeletedDetailDropsItsFill_ensures(d: SavedDetails, factKey: string, ver
 lemma lawClearAllDropsEveryFill_ensures(d: SavedDetails)
   ensures (lawClearAllDropsEveryFill(d) == true)
 {
-  var after := forgetAll(d, app__memory_MemoryActor.MemoryUser);
+  var after := forgetAll(d, ForgetAnswer.ForgetEverything, app__memory_MemoryActor.MemoryUser);
   forall h | h in after.facts
     ensures h.factKey == "" || !h.queued
   {
@@ -299,7 +299,7 @@ lemma lawClearAllDropsEveryFill_ensures(d: SavedDetails)
 lemma lawClearedNameIsNotGreeted_ensures(d: SavedDetails)
   ensures (lawClearedNameIsNotGreeted(d) == true)
 {
-  var after := forgetAll(d, app__memory_MemoryActor.MemoryUser);
+  var after := forgetAll(d, ForgetAnswer.ForgetEverything, app__memory_MemoryActor.MemoryUser);
   forall h | h in after.facts
     ensures h.factKey == "" || h.status.Deleted?
   {

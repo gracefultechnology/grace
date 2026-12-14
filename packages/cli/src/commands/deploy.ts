@@ -28,9 +28,13 @@ function resolveAlchemyConfig(rootDir: string): string | undefined {
 }
 
 function isAppUrl(candidate: string): boolean {
-  return !candidate.includes("alchemy.run")
-    && !candidate.includes("cloudflare.com/client/v4")
-    && !candidate.includes("dash.cloudflare.com");
+  const parsed = URL.parse(candidate);
+  if (!parsed || (parsed.protocol !== "http:" && parsed.protocol !== "https:")) return false;
+  const host = parsed.hostname.toLowerCase();
+  if (host === "alchemy.run" || host.endsWith(".alchemy.run")) return false;
+  if (host === "dash.cloudflare.com") return false;
+  if ((host === "cloudflare.com" || host.endsWith(".cloudflare.com")) && parsed.pathname.startsWith("/client/v4")) return false;
+  return true;
 }
 
 function extractDeployedUrl(output: string): string | undefined {

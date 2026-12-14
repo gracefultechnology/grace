@@ -2,11 +2,17 @@
   "schema": 1,
   "service": "technology.graceful.grace.GraceAgentService",
   "notification": { "channel": "Grace", "title": "Grace", "text": "Grace is here when you need her" },
+  "environment": {
+    "ELIZA_CORE_TOOLS": "IGNORE,NONE,REPLY"
+  },
   "routes": [
     { "method": "GET", "path": "/api/status" },
     { "method": "POST", "path": "/api/conversations" },
     { "method": "POST", "path": "/api/conversations/{id}/messages" },
     { "method": "POST", "path": "/api/conversations/{id}/messages/stream", "stream": true },
+    { "method": "POST", "path": "/api/conversations/{id}/messages/{messageId}/heard" },
+    { "method": "POST", "path": "/api/privacy/local-pii" },
+    { "method": "POST", "path": "/api/turns/warm" },
     { "method": "POST", "path": "/api/turns/{room}/abort" }
   ]
 }

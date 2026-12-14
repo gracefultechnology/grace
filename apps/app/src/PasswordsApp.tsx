@@ -3,11 +3,11 @@ import { Button, Dialog, DialogActions, DialogClose, DialogContent, DialogTitle,
 import { Effect } from "effect";
 import { ChevronRight, KeyRound, Plus } from "lucide-react";
 import { useCallback, useMemo, useRef, useState } from "react";
-import { type LoginSummary, type PasswordGuide, type VaultIssue, type VaultNotice } from "../gen/app.ts";
+import { mayManagePaymentCards, type LoginSummary, type PasswordGuide, type VaultIssue, type VaultNotice } from "../gen/app.ts";
 import { useMachine } from "../gen/app.react.ts";
 import { sentBy } from "./actors.auth.vibe";
 import { Passwords, type PasswordAction } from "./passwords.vibe";
-import { useAutofillSetupAvailable, useRuntime } from "./useApp.ts";
+import { useAutofillSetupAvailable, useRuntime, useSetupSelector } from "./useApp.ts";
 
 const collator = new Intl.Collator();
 
@@ -84,13 +84,13 @@ function OpenLogins({ entries, selected, choose, act, guide, finishGuide }: Open
           </div>
           <Button variant="tinted" size="pill" onClick={() => act({ kind: "Edit", id: entry.id, revision: entry.revision })}>Edit</Button>
           <Dialog key={entry.id}>
-            <DialogTrigger asChild><Button variant="tinted" size="pill">Delete</Button></DialogTrigger>
+            <DialogTrigger asChild><Button variant="tinted-warn" size="pill">Delete</Button></DialogTrigger>
             <DialogContent>
               <DialogTitle>Delete this saved password?</DialogTitle>
               <p className="text-body">This will remove {entry.label} from Passwords.</p>
               <DialogActions>
                 <DialogClose asChild><Button variant="tinted" size="pill">Cancel</Button></DialogClose>
-                <DialogClose asChild><Button variant="tinted" size="pill" onClick={() => act({ kind: "Delete", id: entry.id, revision: entry.revision })}>Delete saved password</Button></DialogClose>
+                <DialogClose asChild><Button variant="tinted-warn" size="pill" onClick={() => act({ kind: "Delete", id: entry.id, revision: entry.revision })}>Delete saved password</Button></DialogClose>
               </DialogActions>
             </DialogContent>
           </Dialog>
@@ -133,6 +133,8 @@ export function PasswordsApp() {
   const runtime = useRuntime();
   const { state, can, send } = useMachine(runtime);
   const act = useCallback((action: PasswordAction) => void runtime.runPromiseExit(Effect.flatMap(Effect.service(Passwords), (service) => service.act(action))), [runtime]);
+  const paymentCardsAvailable = runtime.runSync(Effect.map(Passwords, (service) => service.paymentCardsAvailable));
+  const signedIn = useSetupSelector((setup) => setup?.graceAccount.tag === "GraceDeviceSignedIn");
   const vault = state?.vault;
   const guide = state?.guide ?? "NoPasswordGuide";
   const finishGuide = useCallback(() => void runtime.runPromiseExit(Effect.flatMap(Effect.service(Passwords), (service) => service.finishGuide())), [runtime]);
@@ -142,7 +144,7 @@ export function PasswordsApp() {
   }, [can, send]);
 
   return (
-    <div className="flex flex-col gap-5 p-6">
+    <div className="flex flex-col gap-5">
       {(!vault || vault.tag === "ClosedPasswords" || vault.tag === "CheckingVault") && <p role="status" className="text-body">Checking Passwords…</p>}
       {vault?.tag === "UnavailableVault" && (
         <EmptyState title={vaultMessage[vault.reason]}>
@@ -151,6 +153,11 @@ export function PasswordsApp() {
       )}
       {vault?.tag === "LockedVault" && <p role="status" className="text-body">Waiting for Passwords…</p>}
       {vault?.tag === "OpenVault" && <OpenLogins entries={vault.entries} selected={vault.selected} choose={choose} act={act} guide={guide} finishGuide={finishGuide} />}
+      {state && mayManagePaymentCards(state, signedIn && paymentCardsAvailable, "PasswordsPerson") && vault?.tag === "OpenVault" && !vault.selected && (
+        <Button className="self-start" variant="tinted" size="pill"
+          data-story='spec/app/index.md, "Story: Manage my saved passwords privately"' data-quint="mayManagePaymentCards"
+          onClick={() => act({ kind: "Cards" })}>Payment cards</Button>
+      )}
       {state && state.notice !== "QuietVault" && <p role="status" className="text-body">{noticeText[state.notice]}</p>}
       {state?.backupReady && <Button className="self-start" variant="tinted" size="pill" onClick={() => act({ kind: "Backup" })}>Backup and recovery</Button>}
     </div>

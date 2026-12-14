@@ -1,4 +1,4 @@
-// spec/app/calendarView.md, "Navigation clears detail and only accepts a validated calendar interval"; spec/app/calendarView.md, "Saving a repeating event updates its whole series through the same form"
+// spec/app/calendarView.md, "Navigation clears detail and only accepts a validated calendar interval"; spec/app/calendarView.md, "Saving a repeating event updates its whole series through the same form"; spec/app/calendar.md, "A reminder has a time, a plan and its days, and no end"
 import { Arbitrary, Schema } from "effect";
 import { contract } from "vibestack/testing";
 import { civilOf, dayNumber, monday, moved, type Move, planned, repetitions, shifted, shown } from "./schedule.ts";
@@ -81,7 +81,7 @@ export const series = contract({
 export const repeated = contract({
   input: days,
   run: ({ n, k, month }: Days) => repetitions(
-    { repeat: month ? "Monthly" : "Weekly", day: n, place: 1000 + within(k, 6) },
+    { repeat: month ? "Monthly" : "Weekly", day: n, place: 1000 + within(k, 6), weekdays: [] },
     { kind: "DateRange", first: n - 100, until: n + 400 },
   ),
   invariant: ({ n, k, month }, found) => {
@@ -93,5 +93,17 @@ export const repeated = contract({
         ? [{ place: 1000 + within(k, 6) + offset, day: at }] : [];
     });
     return found.length === expected.length && found.every((r, i) => r.place === expected[i].place && r.day === expected[i].day);
+  },
+});
+
+export const someDays = contract({
+  input: days,
+  run: ({ n, k }: Days) => {
+    const weekdays = [0, 1, 2, 3, 4, 5, 6].filter((d) => ((within(k, 128) >> d) & 1) === 1);
+    return { weekdays, found: repetitions({ repeat: "OnDays", day: n, place: 1000, weekdays }, { kind: "DateRange", first: n - 30, until: n + 60 }) };
+  },
+  invariant: ({ n }, { weekdays, found }) => {
+    const expected = Array.from({ length: 90 }, (_, i) => n - 30 + i).filter((at) => weekdays.includes(utc(at).getUTCDay()));
+    return found.length === expected.length && found.every((r, i) => r.day === expected[i] && r.place === 1000 + r.day - n);
   },
 });

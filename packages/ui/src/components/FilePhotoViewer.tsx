@@ -53,6 +53,10 @@ export type FilePhotoViewerProps = Omit<AppWindowProps, "icon" | "nav" | "action
   shareLabel?: string;
   /** The Delete button's words. */
   deleteLabel?: string;
+  /** Optional extra header controls such as `"Video call Susan"` or `"Slideshow"`. */
+  extraActions?: ReactNode;
+  /** Optional caption or sender capsule rendered below the photo stage. */
+  caption?: ReactNode;
   /** Why deleting the photo failed; the photo stays, with Try again under it. */
   deleteError?: ReactNode;
   /** Called by Try again on `deleteError`. */
@@ -80,6 +84,8 @@ export function FilePhotoViewer({
   onDelete,
   shareLabel = "Share",
   deleteLabel = "Delete",
+  extraActions,
+  caption,
   deleteError,
   onRetryDelete,
   retryLabel,
@@ -89,6 +95,7 @@ export function FilePhotoViewer({
     <AppWindow
       actions={
         <>
+          {extraActions}
           {onShare && <Button variant="plain" size="compact" className={headerPill} onClick={onShare}>
             <Forward {...pill} />
             {shareLabel}
@@ -103,6 +110,7 @@ export function FilePhotoViewer({
     >
       <div className="flex h-full flex-col items-center justify-center gap-4">
         <PhotoStage src={src} alt={alt} onPrevious={first ? undefined : onPrevious} onNext={last ? undefined : onNext} previousLabel={previousLabel} nextLabel={nextLabel} />
+        {caption}
         {deleteError != null && (
           <RetryNotice className="w-[780px]" onRetry={onRetryDelete} retryLabel={retryLabel}>
             {deleteError}

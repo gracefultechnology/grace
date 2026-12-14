@@ -1,0 +1,4 @@
+export * from "./core.vibe"
+import { bindCryptoExports } from "./core.vibe"
+import { nodeCryptoBackend } from "./nodeCrypto.ts"
+export const { defaultCryptoBackend, createCryptoBackend, auditLogLive, vaultCryptoLive } = bindCryptoExports(nodeCryptoBackend, () => nodeCryptoBackend)

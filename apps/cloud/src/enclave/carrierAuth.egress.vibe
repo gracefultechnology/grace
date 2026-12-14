@@ -1,0 +1,21 @@
+// spec/cloud/enclave.md, "Story: Keep Zone-1 enclave session, carrier, KMS, and S3 credentials secret behind egress sinks"
+import { timingSafeEqualStrings } from "@repo/shared"
+import {
+  declassifyCarrierSecretPresent,
+  declassifyToCarrierVerify,
+  type SecretCarrierWebhookSecret,
+} from "../../gen/cloud__enclave.effect.vibe"
+
+export function verifyCarrierWebhookSecret(
+  configured: SecretCarrierWebhookSecret,
+  presented: SecretCarrierWebhookSecret,
+): boolean {
+  return (
+    declassifyCarrierSecretPresent(configured) &&
+    declassifyCarrierSecretPresent(presented) &&
+    timingSafeEqualStrings(
+      declassifyToCarrierVerify(configured),
+      declassifyToCarrierVerify(presented),
+    )
+  )
+}

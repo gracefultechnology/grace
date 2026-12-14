@@ -1,13 +1,24 @@
 # Grace MVP product contract
 
-The current request includes email, calendar, Files, browser and bill payment launched from calendar. Older single-site or pitch-only exclusions do not limit this rebuild. The replacement `prototype/index.html` provides the design and application flows for Home, the rail, Email, Calendar, Files, settings, browser and compact/expanded Grace. Its actual application flows supersede the earlier bill-pay-only prototype; mock provider and storage success are replaced with explicit integration outcomes.
+The current request includes email, the calendar with reminders, Photos, Documents, Music, Videos, video calling, Rides, Delivery, Services, Passwords, the browser and bill payment launched from the calendar. Older single-site or pitch-only exclusions do not limit this rebuild. Camilla's prototype, `prototype/Grace Prototype.html`, provides the design and application flows for Home, the rail, Email, Calendar, Photos and Documents (her Files), Settings, the browser and compact and expanded Grace, and stays as she designed it; the new apps build on it in her style. Specs cite her file by function name (`homeCards`, `drawBanner`, `calView`, `calForm`, `mailView`, `filesView`, `setView`) and use her labels verbatim. Her flows supersede the earlier bill-pay-only prototype; mock provider and storage success are replaced with explicit integration outcomes, and nothing says a thing is done before its result is observed.
 
 The visual direction is the prototype's Figtree typography, soft gradient frame, glass surfaces, lilac conversation and familiar browser. Keep the calendar, email and internet previews, persistent labeled Ask Grace entry, compact bottom assistance, expanded chat, website keyboard state and caption strip. No provider page is restyled. Layout dimensions are responsive to measured usable space and native keyboard insets; prototype canvas dimensions are references, not fixed runtime assumptions. Exact tokens, visual comparison, accessible labels and hardware readability are implementation acceptance criteria.
 
+Home keeps Calendar beside Email and Internet, then Reminders and optional
+Video calling. Photos, [website shortcuts](./shortcuts.md), Documents and
+Passwords follow. A shortcut opens its website in the browser. Only the
+person taps a website's sign-in, payment, booking, order or publishing control.
+Back from any other Home page returns to the first. Existing native services
+stay available. Each card reports only what its owner observed. A service
+that needs setup says “Not set up” and offers “Ask Susan to set this up”.
+Grace can prepare and read back a request. Only Margaret or an authorized
+person using Companion can submit a native service request.
+
+- [Home shortcuts and web app journeys](./shortcuts.md)
 - [Device readiness, Home and native settings](./shell.md)
 - [Grace updates on Grace OS and tablets](./updates.md)
 - [Set-up of a new tablet, resumable across restarts](./setup.md)
-- [Wi-Fi selection, private sign-in and connection recovery](./network.md)
+- [Wi-Fi selection, private password entry and connection recovery](./network.md)
 - [Browser tabs, navigation and current-page state](./browser.md)
 - [Browser controls and current host observations](./browserControls.md)
 - [The website drawn under Grace and touch routing](./surface.md)
@@ -17,21 +28,24 @@ The visual direction is the prototype's Figtree typography, soft gradient frame,
 - [Hey Grace, sleep wake and unanswered listening](./wake.md)
 - [One assistance task, compact and expanded presentation](./assistant.md)
 - [Shared conversation controls and service-result routing](./interaction.md)
-- [Toasts, banners and Android notifications](./notices.md)
+- [Notices, sheets and Android notifications](./notices.md)
 - [Approved personal memory and deletion](./memory.md)
 - [Saved details: the list she approves, sees and deletes](./savedDetails.md)
 - [Voice output, pace and readable text preferences](./preferences.md)
+- [Local personal-detail redaction on the tablet](./localPii.md)
 - [Turn requests, consent used once and who may act](./request.md)
 - [Email accounts, provider sign-in, uses and removal](./accounts.md)
 - [Email connection, reading, attachments and reviewed sending](./email.md)
 - [Message folders, read status, Trash and restoration](./emailItem.md)
-- [Calendar occurrences, recurrence and reminders](./calendar.md)
+- [Calendar occurrences, recurrence, reminders and what happened to each](./calendar.md)
 - [Week and month views, current occurrences and recurring deletion](./calendarView.md)
 - [The calendar question Grace is waiting on and her yes](./proposal.md)
 - [All inboxes, Outbox, account banners and the From address](./mailboxes.md)
-- [Calendars together, tags, the connect banner and an appointment from an email](./calendars.md)
+- [Calendars together, tags, the connect banner, an appointment from an email and today's reminders on Home](./calendars.md)
 - [What Grace may do with email and the calendar, each action routed to its guarded event](./agentActions.md)
-- [Saved photos, documents and Email sharing](./files.md)
+- [Photos and Documents over one library, and Email sharing](./files.md)
+- [Music: radio that shows Playing only when it plays](./music.md)
+- [Videos: family clips and chosen shows](./videos.md)
 - [The vocabulary of a task: its kind, subject and terms](./task.md)
 - [The task kinds: what each needs, its facts and its fill](./taskKinds.md)
 - [A bill as a task kind: its facts and fitting payment](./billKind.md)
@@ -53,11 +67,11 @@ The application in `apps/app` is a Capacitor Android application. The MVP ships 
 
 ## Story: Manage my saved passwords privately
 
-> I can open Passwords from the last Home page, beside Files, and immediately find,
+> I can open Passwords from the last Home page and immediately find,
 > add, change or delete a saved sign-in, even if my tablet has no screen lock.
 > I can tap to show or copy a password. When I ask Grace to sign in on a website,
 > Android lets me choose a matching account. Grace can point to these controls
-> without receiving a password.
+> without receiving a password. I can also manage payment cards privately on my tablet.
 
 ### Passwords displays sign-in details only while the vault is available
 
@@ -169,6 +183,25 @@ pure val reasonValues = Set(LegacyAuthorization, UnsupportedVault, LostVaultKey,
 pure val idValues = Set("", "saved", "unknown")
 ~~~
 
+### Payment cards stay in the private Android vault
+
+Payment cards opens a protected native sheet from Passwords for the signed-in
+tablet owner. The sheet shows only the last four digits in the list. I can
+add a card, view or change it and confirm deletion. Android encrypts the
+number and expiration on this tablet, outside password backups. The sheet
+never collects a security code. No card data passes to Grace, the browser
+bridge, the clipboard or cloud services. When a site needs a new card, I enter
+it myself. I may also select a payment method already saved on that site.
+Leaving Passwords, changing accounts or backgrounding Grace closes the sheet.
+
+~~~quint
+pure def mayManagePaymentCards(v: PasswordView, nativeAvailable: bool, by: VaultActor): bool =
+  by == PasswordsPerson and nativeAvailable and isOpenVault(v.vault)
+pure def lawPaymentCardsNeedAPrivateVault(v: PasswordView, nativeAvailable: bool, by: VaultActor): bool =
+  mayManagePaymentCards(v, nativeAvailable, by) implies
+    (by == PasswordsPerson and nativeAvailable and isOpenVault(v.vault))
+~~~
+
 ### Showing, copying and deleting a sign-in use the revision the person chose
 
 If another native action updates the sign-in first, Passwords shows the
@@ -183,7 +216,7 @@ pure val chosenValues = Set(exampleLogin, { ...exampleLogin, revision: 2 })
 pure val latestValues = Set(exampleLogin, { ...exampleLogin, revision: 2 })
 ~~~
 
-### Grace can describe private sign-in without operating the vault
+### Grace can describe signing in without operating the vault
 
 The regular Ask Grace field and microphone accept requests for password help.
 Grace uses the current typed request or a complete human utterance to point
@@ -199,15 +232,18 @@ During a voice conversation, a recognized password request goes
 directly from the final human utterance to password guidance. The request
 stays out of the conversation history and the reasoning agent.
 
-On the Passwords Home card the person may type a local command or explicitly
-start Cloud speech under their signed-in Grace account. The person sees the
-disclosure before first use. Cloud speech receives the microphone audio for a
-single command. Only the current complete utterance can select a known guide
-command. An unmatched or retired utterance is discarded. Neither the recording
-nor its transcript is added to the chat or sent to the reasoning agent. Leaving
-the card, changing accounts, typing, going offline or hiding Grace retires
-capture. Entering or leaving this card clears the unsent draft. When speech is
-unavailable the person can still type. The private Passwords screen keeps its microphone off.
+On the last Home page, beside the Passwords card, Grace answers as on every
+other page. A recognized password phrase, typed or spoken anywhere Grace
+listens, goes to password guidance on the tablet. The guide may listen for one
+command by Cloud speech under the signed-in Grace account, after the person
+has seen the disclosure before first use. Cloud speech receives the microphone
+audio for that single command. Only the current complete utterance can select
+a known guide command. An unmatched or retired utterance is discarded. Neither
+the recording nor its transcript is added to the chat or sent to the reasoning
+agent. Changing accounts, typing, going offline, hiding Grace or opening
+Passwords retires capture. Entering or leaving Passwords clears the unsent
+draft. When speech is unavailable the person can still type. The private
+Passwords screen keeps its microphone off.
 Password guidance recognizes a short list of spoken or typed phrases, such
 as “Open Passwords,” “Where can I find my saved passwords?”, “Show my password,”
 “Copy my password,” and “Use a saved password.” The person chooses the

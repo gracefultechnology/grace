@@ -1,0 +1,212 @@
+// spec/concierge/billPayGuardrails.md, "Story: Dispatch portal or Checkbook.io payments with zero server PAN storage"
+import { Schemas, type CheckDeliveryMode, type SecretCheckbookApiKey, type SecretPlaidApiKey } from "../../gen/concierge__billPayGuardrails.effect.vibe"
+import {
+  ProviderBoundaryError,
+  requireNonBlankField,
+  requirePositiveInt,
+  requireSafePathSegmentId,
+  requireSealedEndpointConfig,
+  requireZeroPhiField,
+  resolveIdempotencyKey,
+  runProviderHttp,
+} from "./boundary.vibe"
+import type {
+  FetchedBillPaymentStatus,
+  FetchedPlaidItemExchange,
+  FetchedPlaidLinkToken,
+  FetchedPlaidTransactionsSync,
+} from "../providerHttp.ts"
+import {
+  createPlaidLinkTokenRequest,
+  exchangePlaidPublicTokenRequest,
+  lookupCheckbookPayment,
+  lookupCheckbookPaymentsByKey,
+  queryPlaidRollingAverage,
+  sendCheckbookPayment,
+  syncPlaidTransactionsRequest,
+  voidCheckbookPayment,
+} from "./billPay.egress.vibe"
+import type { ConciergeProvidersHttpEnv } from "./env.ts"
+
+const sealCheckbookKey = (raw: string): SecretCheckbookApiKey => Schema.decodeUnknownSync(Schemas.SecretCheckbookApiKey)(raw)
+const sealPlaidKey = (raw: string): SecretPlaidApiKey => Schema.decodeUnknownSync(Schemas.SecretPlaidApiKey)(raw)
+
+export type PortalPaymentRequest = {
+  readonly payeeRef: string
+  readonly amountCents: number
+  readonly fundingTokenRef: string
+  readonly idempotencyKey?: string
+  readonly correlationId?: string
+}
+
+export type CheckbookCheckRequest = {
+  readonly payeeRef: string
+  readonly amountCents: number
+  readonly checkMode: CheckDeliveryMode
+  readonly idempotencyKey?: string
+  readonly correlationId?: string
+}
+
+export type BillDispatchReceipt = {
+  readonly paymentRef: string
+  readonly payeeRef: string
+  readonly amountCents: number
+  readonly rail: "OnlinePortal" | CheckDeliveryMode
+}
+
+export type BillPaymentLookupRequest = {
+  readonly paymentRef?: string
+  readonly idempotencyKey?: string
+  readonly correlationId?: string
+}
+
+export service BillPayProvider {
+  static readonly key = "@repo/concierge/BillPayProvider"
+  dispatchPortalPayment(req: PortalPaymentRequest): BillDispatchReceipt!ProviderBoundaryError
+  dispatchCheckbookCheck(req: CheckbookCheckRequest): BillDispatchReceipt!ProviderBoundaryError
+  fetchRollingAverageCents(householdOpaqueId: string): number!ProviderBoundaryError
+  lookupPayment?(req: BillPaymentLookupRequest): (FetchedBillPaymentStatus | undefined)!ProviderBoundaryError
+  voidPayment?(paymentRef: string, correlationId?: string): void!ProviderBoundaryError
+  createPlaidLinkToken?(householdRef: string, correlationId?: string): FetchedPlaidLinkToken!ProviderBoundaryError
+  exchangePlaidPublicToken?(publicToken: string, correlationId?: string): FetchedPlaidItemExchange!ProviderBoundaryError
+  syncPlaidTransactions?(itemRef: string, cursor?: string, correlationId?: string): FetchedPlaidTransactionsSync!ProviderBoundaryError
+}
+
+export function makeBillPayProviderHttp(env: ConciergeProvidersHttpEnv, timeoutMs: number) {
+  effect function requireCheckbookConfig(operation: string, message: string) {
+    return try requireSealedEndpointConfig(
+      "BillPayProvider",
+      operation,
+      env.CHECKBOOK_API_URL,
+      env.CHECKBOOK_API_KEY,
+      sealCheckbookKey,
+      message,
+    )
+  }
+
+  effect function requirePlaidConfig(operation: string) {
+    return try requireSealedEndpointConfig(
+      "BillPayProvider",
+      operation,
+      env.PLAID_API_URL,
+      env.PLAID_API_KEY,
+      sealPlaidKey,
+      "Plaid HTTPS API URL and API key are required",
+    )
+  }
+  return Layer.succeed(BillPayProvider, {
+    effect dispatchPortalPayment(req: PortalPaymentRequest) {
+      const payeeRef = try requireNonBlankField("BillPayProvider", "dispatchPortalPayment", "payeeRef", req.payeeRef)
+      const fundingTokenRef = try requireNonBlankField("BillPayProvider", "dispatchPortalPayment", "fundingTokenRef", req.fundingTokenRef)
+      try requirePositiveInt("BillPayProvider", "dispatchPortalPayment", "amountCents", req.amountCents)
+      const idempotencyKey = try resolveIdempotencyKey(
+        "BillPayProvider",
+        "dispatchPortalPayment",
+        req.idempotencyKey,
+        "bill-portal",
+        [payeeRef, req.amountCents, fundingTokenRef],
+      )
+      const config = try requireCheckbookConfig(
+        "dispatchPortalPayment",
+        "Bill-pay HTTPS API URL and API key are required",
+      )
+      const paymentRef = try runProviderHttp("BillPayProvider", "dispatchPortalPayment", () =>
+        sendCheckbookPayment(
+          config.apiUrl,
+          config.apiKey,
+          "/v3/payment/portal",
+          { payeeRef, amountCents: req.amountCents, fundingTokenRef },
+          idempotencyKey,
+          timeoutMs,
+          req.correlationId,
+        ),
+      )
+      return { paymentRef, payeeRef, amountCents: req.amountCents, rail: "OnlinePortal" as const }
+    },
+    effect dispatchCheckbookCheck(req: CheckbookCheckRequest) {
+      const payeeRef = try requireNonBlankField("BillPayProvider", "dispatchCheckbookCheck", "payeeRef", req.payeeRef)
+      try requirePositiveInt("BillPayProvider", "dispatchCheckbookCheck", "amountCents", req.amountCents)
+      const idempotencyKey = try resolveIdempotencyKey(
+        "BillPayProvider",
+        "dispatchCheckbookCheck",
+        req.idempotencyKey,
+        "bill-check",
+        [payeeRef, req.amountCents, req.checkMode],
+      )
+      const config = try requireCheckbookConfig(
+        "dispatchCheckbookCheck",
+        "Checkbook.io HTTPS API URL and API key are required",
+      )
+      const paymentRef = try runProviderHttp("BillPayProvider", "dispatchCheckbookCheck", () =>
+        sendCheckbookPayment(
+          config.apiUrl,
+          config.apiKey,
+          req.checkMode === "PhysicalMailedCheck" ? "/v3/check/physical" : "/v3/check/digital",
+          { recipient: payeeRef, amountCents: req.amountCents, deliveryMode: req.checkMode },
+          idempotencyKey,
+          timeoutMs,
+          req.correlationId,
+        ),
+      )
+      return { paymentRef, payeeRef, amountCents: req.amountCents, rail: req.checkMode }
+    },
+    effect fetchRollingAverageCents(householdOpaqueId: string) {
+      const hh = try requireZeroPhiField("BillPayProvider", "fetchRollingAverageCents", "householdOpaqueId", householdOpaqueId)
+      const config = try requirePlaidConfig("fetchRollingAverageCents")
+      return try runProviderHttp("BillPayProvider", "fetchRollingAverageCents", () =>
+        queryPlaidRollingAverage(config.apiUrl, config.apiKey, hh, timeoutMs),
+      )
+    },
+    effect lookupPayment(req: BillPaymentLookupRequest) {
+      const ref = req.paymentRef?.trim() ?? ""
+      const key = req.idempotencyKey?.trim() ?? ""
+      if (ref === "" && key === "") {
+        throw new ProviderBoundaryError({
+          provider: "BillPayProvider",
+          operation: "lookupPayment",
+          reason: "Either paymentRef or idempotencyKey is required for payment lookup",
+          uncertain: false,
+        })
+      }
+      const config = try requireCheckbookConfig("lookupPayment", "Checkbook.io HTTPS API URL and API key are required")
+      if (ref !== "") {
+        const safeRef = try requireSafePathSegmentId("BillPayProvider", "lookupPayment", "paymentRef", ref)
+        return try runProviderHttp("BillPayProvider", "lookupPayment", () =>
+          lookupCheckbookPayment(config.apiUrl, config.apiKey, safeRef, timeoutMs, req.correlationId),
+        )
+      }
+      const matches = try runProviderHttp("BillPayProvider", "lookupPayment", () =>
+        lookupCheckbookPaymentsByKey(config.apiUrl, config.apiKey, key, timeoutMs, req.correlationId),
+      )
+      return matches[0]
+    },
+    effect voidPayment(paymentRef: string, correlationId?: string) {
+      const safeRef = try requireSafePathSegmentId("BillPayProvider", "voidPayment", "paymentRef", paymentRef)
+      const config = try requireCheckbookConfig("voidPayment", "Checkbook.io HTTPS API URL and API key are required")
+      try runProviderHttp("BillPayProvider", "voidPayment", () =>
+        voidCheckbookPayment(config.apiUrl, config.apiKey, safeRef, timeoutMs, correlationId),
+      )
+    },
+    effect createPlaidLinkToken(householdRef: string, correlationId?: string) {
+      const hh = try requireZeroPhiField("BillPayProvider", "createPlaidLinkToken", "householdRef", householdRef)
+      const config = try requirePlaidConfig("createPlaidLinkToken")
+      return try runProviderHttp("BillPayProvider", "createPlaidLinkToken", () =>
+        createPlaidLinkTokenRequest(config.apiUrl, config.apiKey, hh, timeoutMs, correlationId),
+      )
+    },
+    effect exchangePlaidPublicToken(publicToken: string, correlationId?: string) {
+      const cleanToken = try requireNonBlankField("BillPayProvider", "exchangePlaidPublicToken", "publicToken", publicToken)
+      const config = try requirePlaidConfig("exchangePlaidPublicToken")
+      return try runProviderHttp("BillPayProvider", "exchangePlaidPublicToken", () =>
+        exchangePlaidPublicTokenRequest(config.apiUrl, config.apiKey, cleanToken, timeoutMs, correlationId),
+      )
+    },
+    effect syncPlaidTransactions(itemRef: string, cursor?: string, correlationId?: string) {
+      const cleanItem = try requireNonBlankField("BillPayProvider", "syncPlaidTransactions", "itemRef", itemRef)
+      const config = try requirePlaidConfig("syncPlaidTransactions")
+      return try runProviderHttp("BillPayProvider", "syncPlaidTransactions", () =>
+        syncPlaidTransactionsRequest(config.apiUrl, config.apiKey, cleanItem, cursor, timeoutMs, correlationId),
+      )
+    },
+  })
+}

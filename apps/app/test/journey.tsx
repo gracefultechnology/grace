@@ -109,10 +109,9 @@ export async function startBrowserReadPlan(
   const ask = ui.getByRole("button", { name: "Ask Grace", exact: true });
   if (askWith === "keyboard") await userEvent.type(ask, "{Enter}");
   else await userEvent.click(ask);
-  await userEvent.click(ui.getByRole("button", { name: "Allow Grace to read this browser", exact: true }));
-  await expect.element(ui.getByRole("button", { name: "Turn off browser reading", exact: true })).toBeVisible();
   await userEvent.fill(ui.getByRole("textbox", { name: "Message to Grace" }), question);
   await userEvent.click(ui.getByRole("button", { name: "Send", exact: true }));
+  await expect.poll(() => workspace().device.observationAllowed).toBe(true);
   await expect.element(ui.getByRole("region", { name: "Review read plan" })).toBeVisible();
   await userEvent.click(ui.getByRole("button", { name: "Collapse", exact: true }));
   const grace = ui.getByRole("region", { name: "Grace", exact: true });

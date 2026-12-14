@@ -1,4 +1,4 @@
-# Cues on the bill payment pages
+# Cues on bill payment pages and other websites
 
 While Margaret pays a bill on the provider's website, Grace marks the one thing on the page she should look at or tap next, as the prototype does (prototype/Grace Prototype.html:1220–1250, 1580–1615). This library decides which mark that is from what the page shows now; the shell finds the targets on the page, draws the mark there and never taps for her. It holds no state: the person's answer to the fill offer is the [preparation's](./prep.md), and the verified outcome is the [commitment's](./commitment.md).
 
@@ -234,5 +234,228 @@ pure val quietNewPage: PageMoment = { billUnderWay: true, newPage: true, chatOpe
 pure val mValues = Set(
   quietNewPage, { ...quietNewPage, billUnderWay: false }, { ...quietNewPage, newPage: false },
   { ...quietNewPage, chatOpen: false }, { ...quietNewPage, graceQuiet: false }, { ...quietNewPage, sheSpokeSince: true }
+)
+```
+
+## Story: Guide me on any website with the same clear rings
+
+> As Margaret, I want the same help on YouTube, Spotify, Instacart, Uber,
+> TaskRabbit, Facebook, Instagram, Wikipedia and websites I choose. I want
+> Grace to point to the next step and wait for me to sign in or commit.
+
+### Grace points at observed controls and leaves sign-in and consequential actions to me
+
+A cue refers to a single enabled, visible node in the current document. An
+ambiguous label is insufficient. An expanded conversation hides cues. Grace
+brings an offscreen target into view before pointing to it. A violet ring
+points to an interactive control or marks a figure for reading. Instructions
+belong to interactive controls. Only a verified outcome for this task can
+produce a green mark. A working ring requires permission to fill an ordinary
+field. Passwords, codes and card details never take that route.
+
+Sign-in, sign-out and verification are personal, including two-step login.
+The same applies to paying, ordering, clearing a cart, requesting or cancelling
+a ride or service, submitting comments, posting, sharing and deleting. Grace
+can help review terms and show which control to tap. A new page resumes an
+active guided conversation only while chat is open, Grace is quiet and the
+person has not spoken since the page loaded.
+
+```quint
+type SiteControlKind = SiteRead | SiteInput | SiteOrdinaryAction | SiteSignInField | SiteAuthAction | SiteCommitAction
+type SiteElement = { nodeId: str, kind: SiteControlKind, label: str, visible: bool, inViewport: bool }
+type SitePageView = {
+  elements: List[SiteElement], fillingNodeId: str, fillConsented: bool, outcomeVerified: bool, expanded: bool
+}
+type SiteGuideRequest = NoSiteGuide | PointSiteNode({ nodeId: str, asked: CueKind, words: str })
+type SiteCue =
+  | NoSiteCue
+  | ShowSiteCue({ nodeId: str, kind: CueKind, words: str })
+  | ScrollToSiteNode({ nodeId: str, words: str })
+type UniversalPageMoment = { guideActive: bool, newPage: bool, chatOpen: bool, graceQuiet: bool, sheSpokeSince: bool }
+
+pure val emptySiteElement: SiteElement = { nodeId: "", kind: SiteRead, label: "", visible: false, inViewport: false }
+
+pure def sitePersonOnlyTap(controlKind: SiteControlKind): bool =
+  controlKind == SiteAuthAction or controlKind == SiteCommitAction
+
+pure def siteGraceMayFill(controlKind: SiteControlKind): bool =
+  controlKind == SiteInput
+
+pure def siteGraceMayTap(controlKind: SiteControlKind): bool =
+  controlKind == SiteOrdinaryAction
+
+pure def siteElementNamed(siteView: SitePageView, nodeId: str): SiteElement =
+  val matches = siteView.elements.select(el => el.nodeId == nodeId)
+  if (matches.length() == 1) matches.nthOr(0, emptySiteElement) else emptySiteElement
+
+pure def observedVisibleNode(siteView: SitePageView, nodeId: str): bool = {
+  val el = siteElementNamed(siteView, nodeId)
+  nodeId != "" and el.nodeId == nodeId and el.visible
+}
+
+pure def observedInViewportNode(siteView: SitePageView, nodeId: str): bool = {
+  val el = siteElementNamed(siteView, nodeId)
+  nodeId != "" and el.nodeId == nodeId and el.visible and el.inViewport
+}
+
+pure def siteCueForGuide(siteView: SitePageView, nodeId: str, asked: CueKind, words: str): SiteCue = {
+  val el = siteElementNamed(siteView, nodeId)
+  if (not(observedVisibleNode(siteView, nodeId))) NoSiteCue
+  else if (not(observedInViewportNode(siteView, nodeId)))
+    ScrollToSiteNode({ nodeId: nodeId, words: if (el.kind == SiteRead) "" else words })
+  else if (asked == Working) ShowSiteCue({ nodeId: nodeId, kind: Point, words: "" })
+  else if (asked == Confirm and not(siteView.outcomeVerified)) (
+    if (el.kind == SiteRead) ShowSiteCue({ nodeId: nodeId, kind: Point, words: "" })
+    else ShowSiteCue({ nodeId: nodeId, kind: Instruction, words: words })
+  )
+  else if (asked == Instruction and el.kind == SiteRead)
+    ShowSiteCue({ nodeId: nodeId, kind: Point, words: "" })
+  else ShowSiteCue({
+    nodeId: nodeId,
+    kind: asked,
+    words: if (asked == Point) "" else words
+  })
+}
+
+pure def pickSiteCue(siteView: SitePageView, siteGuide: SiteGuideRequest): SiteCue =
+  if (siteView.expanded) NoSiteCue
+  else if (siteView.fillingNodeId != "") (
+    if (siteView.fillConsented and observedVisibleNode(siteView, siteView.fillingNodeId) and
+        siteGraceMayFill(siteElementNamed(siteView, siteView.fillingNodeId).kind)) (
+      if (observedInViewportNode(siteView, siteView.fillingNodeId))
+        ShowSiteCue({ nodeId: siteView.fillingNodeId, kind: Working, words: "" })
+      else
+        ScrollToSiteNode({ nodeId: siteView.fillingNodeId, words: "" })
+    )
+    else NoSiteCue
+  )
+  else match siteGuide {
+    | NoSiteGuide => NoSiteCue
+    | PointSiteNode(g) => siteCueForGuide(siteView, g.nodeId, g.asked, g.words)
+  }
+
+pure def universalPageStartsTurn(um: UniversalPageMoment): bool =
+  um.guideActive and um.newPage and um.chatOpen and um.graceQuiet and not(um.sheSpokeSince)
+
+pure def lawSiteCueOnlyOnObservedVisibleNode(siteView: SitePageView, siteGuide: SiteGuideRequest): bool = {
+  val cue = pickSiteCue(siteView, siteGuide)
+  match cue {
+    | NoSiteCue => true
+    | ShowSiteCue(c) => observedInViewportNode(siteView, c.nodeId)
+    | ScrollToSiteNode(s) => observedVisibleNode(siteView, s.nodeId) and not(observedInViewportNode(siteView, s.nodeId))
+  }
+}
+
+pure def isScrollCueFor(cue: SiteCue, nodeId: str): bool = match cue {
+  | ScrollToSiteNode(s) => s.nodeId == nodeId
+  | _ => false
+}
+
+pure def lawExpandedWindowHidesSiteCue(siteView: SitePageView, siteGuide: SiteGuideRequest): bool =
+  siteView.expanded implies pickSiteCue(siteView, siteGuide) == NoSiteCue
+
+pure def lawOffscreenObservedNodeRequestsScroll(siteView: SitePageView, siteGuide: SiteGuideRequest): bool = {
+  val cue = pickSiteCue(siteView, siteGuide)
+  (not(siteView.expanded) and siteView.fillingNodeId == "") implies (match siteGuide {
+    | NoSiteGuide => true
+    | PointSiteNode(g) =>
+        (observedVisibleNode(siteView, g.nodeId) and not(observedInViewportNode(siteView, g.nodeId))) implies
+          isScrollCueFor(cue, g.nodeId)
+  })
+}
+
+pure def lawSitePointIsRingAlone(siteView: SitePageView, siteGuide: SiteGuideRequest): bool = {
+  val cue = pickSiteCue(siteView, siteGuide)
+  match cue {
+    | ShowSiteCue(c) => c.kind == Point implies c.words == ""
+    | _ => true
+  }
+}
+
+pure def lawOnlyInteractiveSiteNodesGetTapInstruction(siteView: SitePageView, siteGuide: SiteGuideRequest): bool = {
+  val cue = pickSiteCue(siteView, siteGuide)
+  match cue {
+    | ShowSiteCue(c) => c.kind == Instruction implies siteElementNamed(siteView, c.nodeId).kind != SiteRead
+    | _ => true
+  }
+}
+
+pure def lawSiteGreenOnlyAfterVerifiedOutcome(siteView: SitePageView, siteGuide: SiteGuideRequest): bool = {
+  val cue = pickSiteCue(siteView, siteGuide)
+  match cue {
+    | ShowSiteCue(c) => c.kind == Confirm implies siteView.outcomeVerified
+    | _ => true
+  }
+}
+
+pure def lawSiteWorkingOnlyOnConsentedNonSecretInput(siteView: SitePageView, siteGuide: SiteGuideRequest): bool = {
+  val cue = pickSiteCue(siteView, siteGuide)
+  match cue {
+    | ShowSiteCue(c) =>
+        c.kind == Working implies (
+          siteView.fillConsented and
+          siteView.fillingNodeId == c.nodeId and
+          siteGraceMayFill(siteElementNamed(siteView, c.nodeId).kind) and
+          c.words == ""
+        )
+    | _ => true
+  }
+}
+
+pure def lawAuthAndCommitAreAlwaysPersonsTap(controlKind: SiteControlKind): bool =
+  ((controlKind == SiteAuthAction or controlKind == SiteCommitAction) implies (sitePersonOnlyTap(controlKind) and not(siteGraceMayTap(controlKind)) and not(siteGraceMayFill(controlKind)))) and
+  (controlKind == SiteSignInField implies (not(siteGraceMayFill(controlKind)) and not(siteGraceMayTap(controlKind))))
+
+pure def lawUniversalPageTurnNeedsActiveGuideAndSilence(um: UniversalPageMoment): bool =
+  (not(um.guideActive) implies not(universalPageStartsTurn(um))) and
+  (um.sheSpokeSince implies not(universalPageStartsTurn(um)))
+
+pure val sampleSiteElements: List[SiteElement] = List(
+  { nodeId: "search-box", kind: SiteInput, label: "Search", visible: true, inViewport: true },
+  { nodeId: "below-fold-note", kind: SiteInput, label: "Delivery note", visible: true, inViewport: false },
+  { nodeId: "play-btn", kind: SiteOrdinaryAction, label: "Play", visible: true, inViewport: true },
+  { nodeId: "password-box", kind: SiteSignInField, label: "Password", visible: true, inViewport: true },
+  { nodeId: "sign-in-btn", kind: SiteAuthAction, label: "Sign in", visible: true, inViewport: true },
+  { nodeId: "pay-btn", kind: SiteCommitAction, label: "Place order", visible: true, inViewport: true },
+  { nodeId: "below-fold-pay", kind: SiteCommitAction, label: "Confirm booking", visible: true, inViewport: false },
+  { nodeId: "order-total", kind: SiteRead, label: "$42.10", visible: true, inViewport: true },
+  { nodeId: "hidden-btn", kind: SiteOrdinaryAction, label: "Hidden", visible: false, inViewport: false }
+)
+
+pure val baseSiteView: SitePageView = {
+  elements: sampleSiteElements, fillingNodeId: "", fillConsented: false, outcomeVerified: false, expanded: false
+}
+
+pure val siteViewValues = Set(
+  baseSiteView,
+  { ...baseSiteView, elements: sampleSiteElements.append(sampleSiteElements.nth(0)) },
+  { ...baseSiteView, expanded: true },
+  { ...baseSiteView, expanded: true, fillingNodeId: "search-box", fillConsented: true },
+  { ...baseSiteView, outcomeVerified: true },
+  { ...baseSiteView, fillingNodeId: "search-box", fillConsented: true },
+  { ...baseSiteView, fillingNodeId: "below-fold-note", fillConsented: true },
+  { ...baseSiteView, fillingNodeId: "search-box", fillConsented: false },
+  { ...baseSiteView, fillingNodeId: "password-box", fillConsented: true },
+  { ...baseSiteView, fillingNodeId: "pay-btn", fillConsented: true }
+)
+
+pure val siteGuideValues = Set(
+  NoSiteGuide,
+  PointSiteNode({ nodeId: "sign-in-btn", asked: Instruction, words: "Tap Sign in" }),
+  PointSiteNode({ nodeId: "pay-btn", asked: Instruction, words: "Tap Place order" }),
+  PointSiteNode({ nodeId: "below-fold-pay", asked: Instruction, words: "Tap Confirm booking" }),
+  PointSiteNode({ nodeId: "pay-btn", asked: Confirm, words: "Order placed" }),
+  PointSiteNode({ nodeId: "order-total", asked: Instruction, words: "Tap total" }),
+  PointSiteNode({ nodeId: "order-total", asked: Confirm, words: "Order total" }),
+  PointSiteNode({ nodeId: "search-box", asked: Working, words: "Typing" }),
+  PointSiteNode({ nodeId: "hidden-btn", asked: Instruction, words: "Tap" })
+)
+
+pure val controlKindValues = Set(SiteRead, SiteInput, SiteOrdinaryAction, SiteSignInField, SiteAuthAction, SiteCommitAction)
+pure val umValues = Set(
+  { guideActive: true, newPage: true, chatOpen: true, graceQuiet: true, sheSpokeSince: false },
+  { guideActive: false, newPage: true, chatOpen: true, graceQuiet: true, sheSpokeSince: false },
+  { guideActive: true, newPage: true, chatOpen: true, graceQuiet: true, sheSpokeSince: true },
+  { guideActive: true, newPage: false, chatOpen: true, graceQuiet: true, sheSpokeSince: false }
 )
 ```

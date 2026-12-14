@@ -14,7 +14,7 @@ export function Checkbox({ invalid = false, className, ...props }: CheckboxProps
       aria-invalid={invalid || undefined}
       className={cn(
         focusRing,
-        "peer inline-flex size-7 shrink-0 items-center justify-center rounded-sm bg-card shadow-field disabled:cursor-not-allowed disabled:opacity-40 aria-invalid:shadow-none aria-invalid:ring-[2.5px] aria-invalid:ring-destructive data-[state=checked]:bg-primary data-[state=checked]:text-primary-foreground data-[state=checked]:shadow-none",
+        "peer relative inline-flex size-7 shrink-0 items-center justify-center rounded-sm bg-card shadow-field after:absolute after:-inset-2 disabled:cursor-not-allowed disabled:opacity-40 aria-invalid:shadow-none aria-invalid:ring-[2.5px] aria-invalid:ring-destructive data-[state=checked]:bg-primary data-[state=checked]:text-primary-foreground data-[state=checked]:shadow-none",
         className,
       )}
       {...props}

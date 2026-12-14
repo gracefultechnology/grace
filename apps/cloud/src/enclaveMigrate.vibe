@@ -1,0 +1,22 @@
+// spec/platform/phiEnclave.md, "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation"
+import { storeLayer } from "@elizaos/cloud-worker"
+import { NodeFileSystem } from "@effect/platform-node"
+import { applyGraceMigrations, setGraceAppCredential } from "./graceMigrations.vibe"
+
+const migration = effect {
+  const host = try Config.String("RDS_HOST")
+  const port = try Config.withDefault(Config.String("RDS_PORT"), "5432")
+  const database = try Config.String("RDS_DATABASE")
+  const sslmode = try Config.withDefault(Config.Literals(["verify-full", "disable"], "RDS_SSLMODE"), "verify-full")
+  const username = encodeURIComponent(try Config.String("MIGRATOR_USERNAME"))
+  const password = encodeURIComponent(Redacted.value(try Config.Redacted("MIGRATOR_PASSWORD")))
+  const appDatabaseUrl = Redacted.value(try Config.Redacted("DATABASE_URL"))
+  const now = try Clock.currentTimeMillis
+  provide storeLayer({ kind: "pg", url: `postgres://${username}:${password}@${host}:${port}/${database}?sslmode=${sslmode}` }) {
+    const migrations = try applyGraceMigrations(now)
+    try setGraceAppCredential(appDatabaseUrl)
+    try annotateLogs(logInfo("Enclave database is ready"), { migrations })
+  }
+}
+
+await Effect.runPromise(Effect.provide(migration, NodeFileSystem.layer))

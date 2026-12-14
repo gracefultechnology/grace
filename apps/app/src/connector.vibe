@@ -3,8 +3,8 @@ import type { WebsiteTask } from "./websiteTask.vibe"
 import { Digest } from "effect/crypto"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import { Schemas as AccountSchemas, type OtherReport, type Provider, type SecretEmailPassword, type SheetReport, type Use } from "../gen/app__accounts.effect.vibe"
-import { approveDelete, approveSave, beginEdit, confirmDelete, create, edit, initial as noEntry, requestDelete, save, validDetails, validIdentity, type Calendar, type EntryDetails, type Recurrence, type ValidDetails, type ValidIdentity } from "../gen/app__calendar.effect.vibe"
-import { seriesAt, type CalendarView, type DeleteScope } from "../gen/app__calendarView.effect.vibe"
+import { approveDelete, approveSave, beginEdit, confirmDelete, create, edit, initial as noEntry, noReminder, requestDelete, save, validDetails, validIdentity, type Calendar, type EntryDetails, type Recurrence, type ValidDetails, type ValidIdentity } from "../gen/app__calendar.effect.vibe"
+import { sendReminderOverride, seriesAt, type CalendarView, type DeleteScope } from "../gen/app__calendarView.effect.vibe"
 import { Schemas as ConversationSchemas } from "../gen/app__conversation.effect.vibe"
 import type { DraftSnapshot, ListingScope, ReadReceipt, Recipient, ReplyHeader, SendStatus } from "../gen/app__email.effect.vibe"
 import { validIdentity as validMessageIdentity, type ChangeReceipt, type Folder, type MessageChange, type MetadataReceipt, type ValidIdentity as ValidMessageIdentity } from "../gen/app__emailItem.effect.vibe"
@@ -308,12 +308,20 @@ function seriesOf(zones: ReadonlySet<string>, view: CalendarView, timed: readonl
 function details(e: ProviderEvent, startAt: number, endAt: number, timezone: string, kept: Kept): EntryDetails {
   return {
     title: e.title, location: e.location, notes: e.description, startAt, endAt, timezone, allDay: e.isAllDay,
-    participant: kept.participant, seriesId: kept.seriesId, recurrence: kept.recurrence, reminderEnabled: kept.reminderEnabled, leadTime: kept.leadTime, important: kept.important
+    participant: kept.participant, seriesId: kept.seriesId, recurrence: kept.recurrence, reminderEnabled: kept.reminderEnabled, leadTime: kept.leadTime, important: kept.important,
+    reminder: noReminder
   }
 }
 
+function sameReminder(a: EntryDetails["reminder"], b: EntryDetails["reminder"]) {
+  return a === b || (
+    a.planId === b.planId && a.tellFamily === b.tellFamily && a.photoRef === b.photoRef &&
+    a.days.length === b.days.length && a.days.every((d, i) => d === b.days[i])
+  )
+}
+
 function sameDetails(a: EntryDetails, b: EntryDetails) {
-  return (Object.keys(a) as (keyof EntryDetails)[]).every((k) => a[k] === b[k])
+  return (Object.keys(a) as (keyof EntryDetails)[]).every((k) => k === "reminder" ? sameReminder(a.reminder, b.reminder) : a[k] === b[k])
 }
 
 const seriesVersionOf = (view: CalendarView, seriesId: string) => seriesId === "" ? 0 : Math.max(0, seriesAt(view, seriesId).version)
@@ -337,7 +345,7 @@ function refreshed(known: Calendar | undefined, view: CalendarView, e: ProviderE
 
 const deleted = (known: Calendar) => confirmDelete(approveDelete(requestDelete(known, "CalendarUser"), "CalendarUser"), true, "CalendarStore")
 
-function published(zones: ReadonlySet<string>, view: CalendarView, events: readonly ProviderEvent[], defaults: readonly Reminder[], bindings: ReadonlyMap<string, Calendar>, waiting: ReadonlySet<Calendar>): Published[] {
+function published(zones: ReadonlySet<string>, view: CalendarView, events: readonly ProviderEvent[], defaults: readonly Reminder[], bindings: ReadonlyMap<string, Calendar>, waiting: ReadonlySet<Calendar>, overrides: boolean): Published[] {
   const own = view.entries.filter((c) => c.identity.owner === view.owner && c.identity.calendarId === view.calendarId)
   const ownById = new Map(own.map((c) => [c.identity.occurrenceId, c]))
   const eventIds = new Set(events.map((e) => e.externalId))
@@ -349,7 +357,7 @@ function published(zones: ReadonlySet<string>, view: CalendarView, events: reado
   const knownOf = (e: ProviderEvent) => ownById.get(e.externalId)
   const keptOf = ({ e }: Timed): Kept => {
     const was = (knownOf(e) ?? bindings.get(e.externalId))?.committed ?? providerFields(e, defaults)
-    return { ...was, seriesId: "", recurrence: "Once" }
+    return { ...was, ...overrides && e.reminders && !e.reminders.useDefault ? reminderOf(e, defaults) : {}, seriesId: "", recurrence: "Once" }
   }
   const series = seriesOf(zones, view, timed, keptOf)
   const changed = timed.flatMap((t) => {
@@ -675,6 +683,11 @@ function connectedCalendar(link: CloudLink, account: AccountRef, zones: Readonly
   grantOf: (account: AccountRef) => string!ConnectorFailure): CalendarConnection {
   const { call, fetched, get } = transport
   const at = routes[account.provider].calendar
+  const overrideGrants = new Map<string, string>()
+  const alertChanged = (entry: Calendar) => entry.committed.reminderEnabled !== entry.draft.reminderEnabled || entry.committed.leadTime !== entry.draft.leadTime
+  const sendsOverride = (entry: Calendar, grantId: string) => entry.hasSaved && entry.identity.owner === account.address &&
+    entry.committed.seriesId === "" && sendReminderOverride(account.provider === "Gmail" ? "DirectGoogleAlert" : "OtherAccountAlert",
+      overrideGrants.get(entry.identity.calendarId) === grantId && grantId !== "", alertChanged(entry), entry.version)
   const url = (path: string) => `${link.url}${at}${path}`
   const createBinding = creates.bind(account, effect (body, key) => {
     const request = HttpClientRequest.setHeader(HttpClientRequest.bodyJsonUnsafe(HttpClientRequest.post(url("/events")), body), "Idempotency-Key", key)
@@ -771,7 +784,10 @@ function connectedCalendar(link: CloudLink, account: AccountRef, zones: Readonly
     const fields = entry.committed.seriesId === "" ? event(entry) : undefined
     const target = fields === undefined ? (entry.committed.seriesId === "" ? undefined : try seriesChange(entry, view)) : { id, version: entry.version, fields }
     if (target === undefined) throw new ProviderRefused({ status: 422 })
-    const request = atRevision(HttpClientRequest.bodyJsonUnsafe(HttpClientRequest.patch(url(`/events/${encodeURIComponent(target.id)}`)), { ...target.fields, calendarId, grantId }), target.version)
+    const alerts = sendsOverride(entry, grantId)
+      ? { reminders: { useDefault: false, overrides: entry.draft.reminderEnabled ? [{ method: "popup", minutes: entry.draft.leadTime / 60_000 }] : [] } }
+      : {}
+    const request = atRevision(HttpClientRequest.bodyJsonUnsafe(HttpClientRequest.patch(url(`/events/${encodeURIComponent(target.id)}`)), { ...target.fields, ...alerts, calendarId, grantId }), target.version)
     const { event: saved } = try fetched(Effect.succeed(request), Stored)
     if (saved.calendarId !== calendarId || saved.externalId !== target.id) throw new ProviderRefused({ status: 409 })
     return { id, version: target.id === id ? versionOf(saved) : "" }
@@ -792,6 +808,7 @@ function connectedCalendar(link: CloudLink, account: AccountRef, zones: Readonly
     const events = pages.flatMap((page) => page.events).filter((e) => e.calendarId === view.calendarId)
     return {
       cut,
+      overrides: account.provider === "Gmail" && cut === undefined && pages.length > 0 && pages.every((p) => p.supportsReminderOverrides === true),
       events: cut === undefined ? events : events.filter((e) => !e.seriesId),
       defaults: pages.find((page) => page.defaultReminders !== undefined)?.defaultReminders ?? []
     }
@@ -800,7 +817,9 @@ function connectedCalendar(link: CloudLink, account: AccountRef, zones: Readonly
   return {
     feed: (view) => Stream.unwrap(effect {
       const grantId = try grantOf(account)
-      const { events: feed, defaults, cut } = try readEvents(view, view.window.fromTime, view.window.untilTime, grantId)
+      const { events: feed, defaults, cut, overrides } = try readEvents(view, view.window.fromTime, view.window.untilTime, grantId)
+      if (overrides) overrideGrants.set(view.calendarId, grantId)
+      else overrideGrants.delete(view.calendarId)
       const bindings = new Map<string, Calendar>()
       const waiting = new Set<Calendar>()
       for (const c of view.entries) {
@@ -815,7 +834,7 @@ function connectedCalendar(link: CloudLink, account: AccountRef, zones: Readonly
         } else if (bound._tag === "Pending" || (c.phase === "Saved" && legacyCalendarDraft.test(c.identity.occurrenceId))) waiting.add(c)
       }
       try creates.pruneCompleted(account, view)
-      const occurrences = Stream.fromIterable(published(zones, view, feed, defaults, bindings, cut === undefined ? waiting : new Set(view.entries)))
+      const occurrences = Stream.fromIterable(published(zones, view, feed, defaults, bindings, cut === undefined ? waiting : new Set(view.entries), overrides))
       return cut === undefined ? occurrences : Stream.concat(occurrences, Stream.fail(cut))
     }),
     isGuidedCreateFenced: (identity, task) => creates.isFenced(account, identity, task),
@@ -843,7 +862,9 @@ function connectedCalendar(link: CloudLink, account: AccountRef, zones: Readonly
       const single = entry.hasSaved && entry.committed.seriesId === ""
       const first = single && entry.version === "" ? 412 : try attempt(entry)
       if (typeof first !== "number") return first
-      const { now, retry } = single ? try unchanged(entry, first) : { now: undefined, retry: undefined }
+      const current = single ? try unchanged(entry, first) : { now: undefined, retry: undefined }
+      const now = current.now
+      const retry = alertChanged(entry) && overrideGrants.has(entry.identity.calendarId) ? undefined : current.retry
       const status = retry === undefined ? first : try attempt({ ...entry, version: retry })
       if (typeof status !== "number") return status
       const outdated = status !== 412 || !single ? undefined : retry === undefined ? now : try reread(entry)

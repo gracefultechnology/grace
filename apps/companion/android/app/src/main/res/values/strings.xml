@@ -1,0 +1,7 @@
+<?xml version='1.0' encoding='utf-8'?>
+<resources>
+    <string name="app_name">Grace Companion</string>
+    <string name="title_activity_main">Grace Companion</string>
+    <string name="package_name">technology.graceful.companion</string>
+    <string name="custom_url_scheme">technology.graceful.companion</string>
+</resources>

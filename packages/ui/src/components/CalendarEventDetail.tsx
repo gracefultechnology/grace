@@ -34,6 +34,8 @@ export type CalendarEventDetailProps = ComponentProps<"div"> & {
   deleteLabel?: string;
   /** A note above the details, such as her change not being made because the event changed elsewhere first. */
   notice?: ReactNode;
+  /** Optional Getting there section for an appointment (car service, family drives, on my own, or linked ride). */
+  gettingThere?: ReactNode;
   /** The bill a bill occurrence was saved from: already confirmed, so Open bill beside its payment status. */
   bill?: Omit<BillOfferProps, "confirmed" | "onConfirm" | "onDismiss">;
 };
@@ -59,6 +61,7 @@ export function CalendarEventDetail({
   onDelete,
   editLabel = "Edit",
   deleteLabel = "Delete",
+  gettingThere,
   bill,
   notice,
   className,
@@ -109,6 +112,7 @@ export function CalendarEventDetail({
             ) : null,
           )}
         </ul>
+        {gettingThere != null && <div className="mt-5 border-t border-border pt-4">{gettingThere}</div>}
       </Panel>
       {bill && <BillOffer confirmed {...bill} className="mt-3.5 max-w-[880px]" />}
       {(onEdit ?? onDelete) && (

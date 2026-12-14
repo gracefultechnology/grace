@@ -39,6 +39,8 @@ export type WifiHelpPageProps = ComponentProps<"section"> & {
   checkLabel?: string;
   /** The words of Choose another network. */
   chooseAnotherLabel?: string;
+  /** Reminder about calling from a phone while offline. */
+  callNote?: string;
 };
 
 /**
@@ -60,6 +62,7 @@ export function WifiHelpPage({
   stepsLabel = "Try this",
   checkLabel = "Check again",
   chooseAnotherLabel = "Choose another network",
+  callNote = "Video calls need the internet. You can still call Susan from your phone.",
   className,
   ...props
 }: WifiHelpPageProps) {
@@ -80,6 +83,7 @@ export function WifiHelpPage({
           </li>
         ))}
       </ol>
+      {callNote ? <PageText tone="secondary" className="mt-4">{callNote}</PageText> : null}
       <div className="mt-5 flex flex-wrap gap-3">
         <Button variant="prominent" size="pill" disabled={check === "checking" || !onCheck} onClick={onCheck}>
           <RotateCw aria-hidden size={22} strokeWidth={2.2} />

@@ -1,0 +1,25 @@
+import { activeTab } from "../gen/app__browser.effect.vibe"
+import { canReceiveProgress, type Machine as Workspaces } from "../gen/app__workspace.effect.vibe"
+import { sentBy } from "../src/actors.auth.vibe"
+
+export effect function reportCorrelatedLoad(desk: Workspaces.Shape, kind: "OrdinaryProgress" | "CommitmentProgress", destination: string) {
+  const w = try desk.get()
+  const { execution, assistant, device, browser, commitment } = w
+  const progress = {
+    kind,
+    destination,
+    owner: execution.owner,
+    task: assistant.taskId,
+    deviceVersion: device.contextVersion,
+    browserRevision: browser.revision,
+    taskVersion: assistant.workVersion,
+    generation: execution.generation,
+    observation: execution.observation,
+    commitmentRevision: commitment.revision,
+    attempt: commitment.attempt,
+  }
+  if (!canReceiveProgress(w, progress, "Host")) return
+  const moved = try Effect.orDie(desk.send({ type: "receiveProgress", progress }, sentBy("Host")))
+  const tab = activeTab(moved.state.browser)
+  try Effect.orDie(desk.send({ type: "receiveLoad", loadReport: { id: tab.id, version: tab.loadVersion, result: "Loaded", secure: true, endedAt: destination } }, sentBy("Host")))
+}

@@ -1,0 +1,992 @@
+import { assert, describe, it } from "@effect/vitest"
+import * as shared from "../src/index.vibe"
+import * as browserShared from "../src/browser.vibe"
+
+// spec/shared/careCircle.md, "Story: Invite and verify members of the senior's care circle"; spec/shared/careCircle.md, "Story: Enforce role permissions and senior autonomy veto"; spec/shared/careCircle.md, "Story: Change care plan mode and vault protection mode with proper authority"; spec/shared/careCircle.md, "Story: Choose who can call me, view my screen, and control my screen independently"; spec/shared/careCircle.md, "Story: Set my calling photo"
+describe("CareCircleService RBAC, care modes, independent screen permissions, and senior autonomy veto", () => {
+  it.effect("enforces invite lifecycle, role boundaries, Admin-only passwords, independent screen permissions, default-OFF flag, photos, senior veto, and revocation", () =>
+    effect {
+      provide shared.careCircleLive() {
+        const circle = try shared.CareCircleService
+        try circle.invite("editor1", "Ed", "CaregiverEditor", shared.sentBy("PrimaryCaregiver"))
+        try circle.invite("helper1", "Nora", "CareHelper", shared.sentBy("PrimaryCaregiver"))
+        try circle.invite("concierge1", "Desk", "ConciergeAgent", shared.sentBy("PrimaryCaregiver"))
+
+        const pendingCanView = try circle.canAct("editor1", "ViewDigest")
+        try Effect.try(() => assert.strictEqual(pendingCanView, false))
+
+        try circle.accept("editor1", shared.sentBy("CaregiverEditor"))
+        try circle.accept("helper1", shared.sentBy("CareHelper"))
+        try circle.accept("concierge1", shared.sentBy("ConciergeAgent"))
+
+        const primaryPerms = {
+          docs: try circle.canAct("primary", "ManageDocuments"),
+          passwords: try circle.canAct("primary", "ManagePasswords"),
+          spend: try circle.canAct("primary", "ApproveSpend"),
+          audit: try circle.canAct("primary", "ViewAuditLog"),
+        }
+        const editorPerms = {
+          digest: try circle.canAct("editor1", "ViewDigest"),
+          calendar: try circle.canAct("editor1", "EditCalendar"),
+          docs: try circle.canAct("editor1", "ManageDocuments"),
+          passwords: try circle.canAct("editor1", "ManagePasswords"),
+          spend: try circle.canAct("editor1", "ApproveSpend"),
+          audit: try circle.canAct("editor1", "ViewAuditLog"),
+        }
+        const helperPerms = {
+          digest: try circle.canAct("helper1", "ViewDigest"),
+          calendar: try circle.canAct("helper1", "EditCalendar"),
+          docs: try circle.canAct("helper1", "ManageDocuments"),
+          passwords: try circle.canAct("helper1", "ManagePasswords"),
+          spend: try circle.canAct("helper1", "ApproveSpend"),
+          audit: try circle.canAct("helper1", "ViewAuditLog"),
+        }
+        const conciergePerms = {
+          digest: try circle.canAct("concierge1", "ViewDigest"),
+          docs: try circle.canAct("concierge1", "ManageDocuments"),
+          passwords: try circle.canAct("concierge1", "ManagePasswords"),
+          spend: try circle.canAct("concierge1", "ApproveSpend"),
+        }
+        try Effect.try(() => {
+          assert.deepStrictEqual(primaryPerms, { docs: true, passwords: true, spend: true, audit: true })
+          assert.deepStrictEqual(editorPerms, { digest: true, calendar: true, docs: true, passwords: false, spend: false, audit: false })
+          assert.deepStrictEqual(helperPerms, { digest: true, calendar: true, docs: false, passwords: false, spend: false, audit: false })
+          assert.deepStrictEqual(conciergePerms, { digest: false, docs: false, passwords: false, spend: false })
+        })
+
+        const unpairedCallable = try circle.isCallable("editor1")
+        const paired = try circle.pairCompanion("editor1", shared.sentBy("CaregiverEditor"))
+        const flagOffCallable = try circle.isCallable("editor1")
+        const flagOffControlDenied = try exit(circle.setScreenControl("editor1", true, shared.sentBy("SeniorOwner")))
+        try circle.setVideoCallingEnabled(true, shared.sentBy("SeniorOwner"))
+        const pairedCallable = try circle.isCallable("editor1")
+        try circle.pairCompanion("concierge1", shared.sentBy("ConciergeAgent"))
+        const conciergeCallable = try circle.isCallable("concierge1")
+        const conciergeRaiseDenied = try exit(circle.setScreenView("concierge1", true, shared.sentBy("SeniorOwner")))
+        const primaryAccessDenied = try exit(circle.setScreenControl("editor1", true, shared.sentBy("PrimaryCaregiver")))
+        const viewedOnly = try circle.setScreenView("editor1", true, shared.sentBy("SeniorOwner"))
+        const raised = try circle.setScreenControl("editor1", true, shared.sentBy("SeniorOwner"))
+        const photoBySomeoneElse = try exit(circle.setPhoto("editor1", "a1b2", shared.sentBy("PrimaryCaregiver")))
+        const photo = try circle.setPhoto("editor1", "a1b2", shared.sentBy("CaregiverEditor"))
+        try Effect.try(() => {
+          assert.strictEqual(unpairedCallable, false)
+          assert.strictEqual(flagOffCallable, false)
+          assert.strictEqual(Exit.isFailure(flagOffControlDenied), true)
+          assert.deepStrictEqual(shared.personOf(paired, "editor1"), {
+            name: "Ed",
+            photo: { tag: "NoPhoto" },
+            hasCompanion: true,
+            canViewScreen: false,
+            canControlScreen: false,
+            callsHer: "",
+          })
+          assert.strictEqual(pairedCallable, true)
+          assert.strictEqual(conciergeCallable, false)
+          assert.strictEqual(Exit.isFailure(conciergeRaiseDenied), true)
+          assert.strictEqual(Exit.isFailure(primaryAccessDenied), true)
+          assert.strictEqual(shared.personOf(viewedOnly, "editor1").canViewScreen, true)
+          assert.strictEqual(shared.personOf(viewedOnly, "editor1").canControlScreen, false)
+          assert.deepStrictEqual(raised.lastAccessChange, {
+            tag: "AccessChanged",
+            memberId: "editor1",
+            permission: "ScreenControlPermission",
+            allowed: true,
+            changedBy: "SeniorOwner",
+            atRevision: raised.revision,
+          })
+          assert.strictEqual(shared.effectiveCanControlScreen(raised, "editor1"), true)
+          assert.strictEqual(Exit.isFailure(photoBySomeoneElse), true)
+          assert.deepStrictEqual(shared.personOf(photo, "editor1").photo, { tag: "PhotoRef", hash: "a1b2" })
+        })
+
+        const primaryCannotLeaveIndependent = try exit(circle.changeCarePlan("ManagedMemorySupport", shared.sentBy("PrimaryCaregiver")))
+        try Effect.try(() => assert.strictEqual(Exit.isFailure(primaryCannotLeaveIndependent), true))
+
+        try circle.changeCarePlan("Collaborative", shared.sentBy("SeniorOwner"))
+        const primaryCannotRaise = try exit(circle.changeCarePlan("ManagedMemorySupport", shared.sentBy("PrimaryCaregiver")))
+        const firstRequest = try circle.requestManagedPlan(shared.sentBy("PrimaryCaregiver"))
+        const declinedPlan = try circle.declineManagedPlan(shared.sentBy("SeniorOwner"))
+        const requested = try circle.requestManagedPlan(shared.sentBy("PrimaryCaregiver"))
+        const managed = try circle.changeCarePlan("ManagedMemorySupport", shared.sentBy("SeniorOwner"))
+        const autofillOnly = try circle.setVaultMode("SeniorAutofillOnly", shared.sentBy("PrimaryCaregiver"))
+        const managedPrimaryAccess = try circle.setScreenControl("editor1", false, shared.sentBy("PrimaryCaregiver"))
+        try Effect.try(() => {
+          assert.strictEqual(Exit.isFailure(primaryCannotRaise), true)
+          assert.strictEqual(firstRequest.managedPlanRequested, true)
+          assert.strictEqual(declinedPlan.managedPlanRequested, false)
+          assert.strictEqual(declinedPlan.carePlan, "Collaborative")
+          assert.strictEqual(requested.managedPlanRequested, true)
+          assert.strictEqual(managed.carePlan, "ManagedMemorySupport")
+          assert.strictEqual(managed.managedPlanRequested, false)
+          assert.strictEqual(autofillOnly.vaultMode, "SeniorAutofillOnly")
+          assert.strictEqual(shared.personOf(managedPrimaryAccess, "editor1").canViewScreen, true)
+          assert.strictEqual(shared.personOf(managedPrimaryAccess, "editor1").canControlScreen, false)
+        })
+
+        const proposed = try circle.proposeAction(shared.sentBy("CaregiverEditor"))
+        const vetoed = try circle.seniorVeto(shared.sentBy("SeniorOwner"))
+        try Effect.try(() => {
+          assert.strictEqual(proposed.pendingCaregiverAction, true)
+          assert.strictEqual(vetoed.pendingCaregiverAction, false)
+          assert.strictEqual(vetoed.seniorVetoCount, 1)
+        })
+
+        try circle.revoke("editor1", shared.sentBy("PrimaryCaregiver"))
+        const revokedCanView = try circle.canAct("editor1", "ViewDigest")
+        const revokedCallable = try circle.isCallable("editor1")
+        const cannotRevokeSenior = try exit(circle.revoke("senior", shared.sentBy("PrimaryCaregiver")))
+        try Effect.try(() => {
+          assert.strictEqual(revokedCanView, false)
+          assert.strictEqual(revokedCallable, false)
+          assert.strictEqual(Exit.isFailure(cannotRevokeSenior), true)
+        })
+      }
+    },
+  )
+})
+
+// spec/shared/auditLog.md, "Story: Append tamper-evident audit records for every sensitive event"; spec/shared/auditLog.md, "Story: Guarantee zero secrets or raw PHI enter public audit entries"; spec/shared/auditLog.md, "Story: Enforce immutable 6-year HIPAA WORM retention floor"
+describe("AuditLogService SHA-256 hash chain, Merkle sealing, secret purge, and 6-year retention", () => {
+  it.effect("appends hash-chained entries, purges raw payloads, seals Merkle roots, and detects tampering", () =>
+    effect {
+      const hydrated = try effect {
+        provide shared.auditLogLive() {
+          const audit = try shared.AuditLogService
+          const secretPhi = "SECRET-PHI-PATIENT-DIAGNOSIS-991"
+          const first = try audit.append({
+            householdId: "hh-101",
+            category: "Phi",
+            resultKind: "AllowAudit",
+            actionCode: "phi.read",
+            rawPayload: secretPhi,
+            by: shared.sentBy("AuditPrimaryCaregiver"),
+          })
+          const second = try audit.append({
+            householdId: "hh-101",
+            category: "RemoteControl",
+            resultKind: "AllowAudit",
+            actionCode: "remote.kill",
+            rawPayload: "SECRET-CALL-NOTE",
+            by: shared.sentBy("AuditSenior"),
+          })
+
+          const sealed = try audit.sealBatch(shared.sentBy("AuditEnclaveService"))
+          const verified = try audit.verifyChain(sealed.merkleRootHex)
+          const records = try audit.chain()
+          const recordsSnapshot = try audit.chain()
+
+          const tamperedRecords = [
+            records[0],
+            { ...records[1], actionCode: "tampered.action" },
+          ]
+          const tamperCheck = shared.verifyAuditChain(shared.defaultCryptoBackend.sha256Hex, tamperedRecords, sealed.merkleRootHex)
+          let matchHashCalls = 0
+          const matchCountCheck = shared.verifyAuditChain(
+            (input) => {
+              matchHashCalls += 1
+              return shared.defaultCryptoBackend.sha256Hex(input)
+            },
+            records,
+            sealed.merkleRootHex,
+          )
+          let mismatchHashCalls = 0
+          const wrongRootCheck = shared.verifyAuditChain(
+            (input) => {
+              mismatchHashCalls += 1
+              return shared.defaultCryptoBackend.sha256Hex(input)
+            },
+            records,
+            "f".repeat(64),
+          )
+
+          const dropRetention = try exit(audit.extendRetention(2191, shared.sentBy("AuditPrimaryCaregiver")))
+          const extended = try audit.extendRetention(3650, shared.sentBy("AuditPrimaryCaregiver"))
+          const blankActionRaw = "SECRET-REJECTED-ACTION-PHI-884"
+          const blankActionRejected = try exit(
+            audit.append({
+              householdId: "hh-101",
+              category: "Phi",
+              resultKind: "DenyAudit",
+              actionCode: "",
+              rawPayload: blankActionRaw,
+              by: shared.sentBy("AuditPrimaryCaregiver"),
+            }),
+          )
+          const blankHouseholdRejected = try exit(
+            audit.append({
+              householdId: "   ",
+              category: "Phi",
+              resultKind: "DenyAudit",
+              actionCode: "phi.read",
+              rawPayload: "SECRET-BLANK-HH-PHI-992",
+              by: shared.sentBy("AuditPrimaryCaregiver"),
+            }),
+          )
+          const postRejectChain = try audit.verifyChain()
+          const hydratedState = try audit.state()
+          const hydratedRecords = try audit.chain()
+
+          const oddRoot3 = shared.computeMerkleRoot(shared.defaultCryptoBackend.sha256Hex, ["a", "b", "c"])
+          const evenRoot4 = shared.computeMerkleRoot(shared.defaultCryptoBackend.sha256Hex, ["a", "b", "c", "c"])
+          const outOfRangeIso = shared.formatIsoTimestamp(1e20)
+
+          try Effect.try(() => {
+            assert.strictEqual(first.state.ephemeralRaw, shared.sealAuditPayload(""))
+            assert.strictEqual(second.state.ephemeralRaw, shared.sealAuditPayload(""))
+            assert.strictEqual(JSON.stringify(records).includes(secretPhi), false)
+            assert.strictEqual(first.record.prevHashHex, shared.GENESIS_AUDIT_HASH_HEX)
+            assert.strictEqual(second.record.prevHashHex, first.record.entryHashHex)
+            assert.strictEqual(sealed.uptoSeq, 2)
+            assert.strictEqual(verified.ok, true)
+            assert.strictEqual(verified.expectedRootMatched, true)
+            assert.strictEqual(tamperCheck.ok, false)
+            assert.strictEqual(tamperCheck.brokenAtSeq, 2)
+            assert.strictEqual(tamperCheck.reason, "entry_hash_mismatch")
+            assert.strictEqual(matchCountCheck.ok, true)
+            assert.strictEqual(wrongRootCheck.ok, false)
+            assert.strictEqual(wrongRootCheck.reason, "merkle_root_mismatch")
+            assert.strictEqual(wrongRootCheck.merkleRootHex, sealed.merkleRootHex)
+            assert.strictEqual(mismatchHashCalls, matchHashCalls)
+            assert.notStrictEqual(records, recordsSnapshot)
+            assert.deepStrictEqual(records, recordsSnapshot)
+            assert.strictEqual(Exit.isFailure(dropRetention), true)
+            assert.strictEqual(extended.state.retentionDays, 3650)
+            assert.strictEqual(Exit.isFailure(blankActionRejected), true)
+            assert.strictEqual(JSON.stringify(blankActionRejected).includes(blankActionRaw), false)
+            assert.strictEqual(Exit.isFailure(blankHouseholdRejected), true)
+            assert.strictEqual(JSON.stringify(blankHouseholdRejected).includes("SECRET-BLANK-HH-PHI-992"), false)
+            assert.strictEqual(postRejectChain.ok, true)
+            assert.strictEqual(postRejectChain.count, 2)
+            assert.notStrictEqual(oddRoot3, evenRoot4)
+            assert.strictEqual(outOfRangeIso, "1970-01-01T00:00:00.000Z")
+            assert.strictEqual(shared.sha256Hex(""), shared.defaultCryptoBackend.sha256Hex(""))
+            assert.strictEqual(shared.sha256Hex("abc"), shared.defaultCryptoBackend.sha256Hex("abc"))
+            assert.strictEqual(
+              shared.sha256Hex("abc"),
+              "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+            )
+          })
+          return { state: hydratedState, records: hydratedRecords }
+        }
+      }
+
+      provide shared.auditLogLive(shared.defaultCryptoBackend, hydrated.state, hydrated.records) {
+        const resumedAudit = try shared.AuditLogService
+        const third = try resumedAudit.append({
+          householdId: "hh-101",
+          category: "Auth",
+          resultKind: "AllowAudit",
+          actionCode: "auth.hydrated",
+          by: shared.sentBy("AuditEnclaveService"),
+        })
+        const resumedSealed = try resumedAudit.sealBatch(shared.sentBy("AuditEnclaveService"))
+        const resumedCheck = try resumedAudit.verifyChain(resumedSealed.merkleRootHex)
+        try Effect.try(() => {
+          assert.strictEqual(third.record.seq, 3)
+          assert.strictEqual(third.record.prevHashHex, hydrated.records[1].entryHashHex)
+          assert.strictEqual(resumedCheck.ok, true)
+          assert.strictEqual(resumedCheck.count, 3)
+        })
+      }
+    },
+  )
+})
+
+// spec/shared/vaultCrypto.md, "Story: Pair the senior tablet and enforce zero-knowledge secret isolation"; spec/shared/vaultCrypto.md, "Story: Rotate vault epoch on member revocation and flag external credentials"; spec/shared/vaultCrypto.md, "Story: Execute or veto 72-hour 2-of-2 Shamir Executor Vault Recovery"
+describe("VaultCryptoService Argon2id, HPKE/Ed25519, AES-256-GCM, and 72h Shamir recovery", () => {
+  it.effect("runs real Node Argon2id, HPKE/Ed25519 wrapping, AES-256-GCM item sealing, revocation, and Shamir 2-of-2 recovery", () =>
+    effect {
+      provide shared.vaultCryptoLive() {
+        const vault = try shared.VaultCryptoService
+        const nonce = try Effect.try(() => shared.defaultCryptoBackend.randomBytes(16))
+        const [derivedA, derivedB] = try tryPromise(() =>
+          Promise.all([
+            shared.defaultCryptoBackend.kdf("grace-caregiver-passphrase", nonce, shared.MOBILE_FLOOR_ARGON2_PROFILE),
+            shared.defaultCryptoBackend.kdf("grace-caregiver-passphrase", nonce, shared.MOBILE_FLOOR_ARGON2_PROFILE),
+          ]),
+        )
+        const derivedViaVault = try vault.deriveKey(shared.sealVaultPassphrase("grace-caregiver-passphrase"), nonce, shared.MOBILE_FLOOR_ARGON2_PROFILE)
+        const allByteValues = Uint8Array.from({ length: 256 }, (_, idx) => idx)
+        const allBytesHex = shared.bytesToHex(allByteValues)
+        const decodedLower = try Effect.try(() => shared.hexToBytes(allBytesHex))
+        const decodedUpper = try Effect.try(() => shared.hexToBytes(allBytesHex.toUpperCase()))
+        const decodedEmpty = try Effect.try(() => shared.hexToBytes(""))
+        const oddHexFail = try exit(Effect.try(() => shared.hexToBytes("abc")))
+        const badCharHexFail = try exit(Effect.try(() => shared.hexToBytes("0g")))
+        const exactBuf = shared.toArrayBuffer(allByteValues)
+        const subView = allByteValues.subarray(4, 12)
+        const copiedSubBuf = shared.toArrayBuffer(subView)
+        const weakProfileFail = try exit(
+          vault.deriveKey(shared.sealVaultPassphrase("grace-caregiver-passphrase"), nonce, {
+            variant: "argon2id",
+            memory: 1024,
+            passes: 1,
+            parallelism: 1,
+            tagLength: 32,
+          }),
+        )
+
+        const grantorKeys = try tryPromise(() => shared.defaultCryptoBackend.generateEd25519KeyPair())
+        const editorKeys = try tryPromise(() => shared.defaultCryptoBackend.generateX25519KeyPair())
+        const householdKek = try Effect.try(() => shared.defaultCryptoBackend.randomBytes(32))
+
+        const wrapped = try tryPromise(() =>
+          shared.defaultCryptoBackend.wrapHouseholdKek({
+            householdId: "hh-101",
+            memberId: "editor1",
+            epoch: 1,
+            householdKek,
+            recipientPublicKeyDer: editorKeys.publicKeyDer,
+            grantorKeyPair: grantorKeys,
+          }),
+        )
+        const unwrappedNode = try tryPromise(() =>
+          shared.defaultCryptoBackend.unwrapHouseholdKek({
+            envelope: wrapped,
+            recipientPrivateKeyDer: editorKeys.privateKeyDer,
+            expectedGrantorPublicKeyDer: grantorKeys.publicKeyDer,
+          }),
+        )
+        const unwrappedBrowser = try tryPromise(() =>
+          browserShared.defaultCryptoBackend.unwrapHouseholdKek({
+            envelope: wrapped,
+            recipientPrivateKeyDer: editorKeys.privateKeyDer,
+            expectedGrantorPublicKeyDer: grantorKeys.publicKeyDer,
+          }),
+        )
+        const tamperedSig = try exit(
+          tryPromise(() =>
+            shared.defaultCryptoBackend.unwrapHouseholdKek({
+              envelope: { ...wrapped, signatureHex: "00".repeat(64) },
+              recipientPrivateKeyDer: editorKeys.privateKeyDer,
+              expectedGrantorPublicKeyDer: grantorKeys.publicKeyDer,
+            }),
+          ),
+        )
+
+        try vault.pairSeniorTablet(shared.sentBy("VaultPrimaryCaregiver"))
+        const emptyHouseholdGrantDenied = try exit(
+          vault.grantMemberKey("editor1", { ...wrapped, householdId: "" }, shared.sentBy("VaultPrimaryCaregiver")),
+        )
+        try vault.grantMemberKey("editor1", wrapped, shared.sentBy("VaultPrimaryCaregiver"))
+
+        const secretValue = "bank-secret-password-7712"
+        const sealedSecret = shared.sealVaultItem(secretValue)
+        const storedOne = try vault.storeSealedItem("item-1", "https://bank.example", sealedSecret, householdKek, shared.sentBy("VaultPrimaryCaregiver"))
+        const storedTwo = try vault.storeSealedItem("item-2", "https://bank.example", sealedSecret, householdKek, shared.sentBy("VaultPrimaryCaregiver"))
+        const aadOriginSealed = try vault.storeSealedItem("acct:1", "https://trusted.example", sealedSecret, householdKek, shared.sentBy("VaultPrimaryCaregiver"))
+        const aadSwapDenied = try exit(
+          vault.openSealedItem(
+            { ...aadOriginSealed.sealed, itemId: "acct", origin: "1:https://trusted.example" },
+            householdKek,
+          ),
+        )
+        const openedBytes = try vault.openSealedItem(storedOne.sealed, householdKek)
+        const openedByBrowser = try tryPromise(() =>
+          browserShared.defaultCryptoBackend.openVaultItem({ sealed: storedOne.sealed, householdKek }),
+        )
+        const truncatedTagDenied = try exit(
+          vault.openSealedItem({ ...storedOne.sealed, authTagHex: storedOne.sealed.authTagHex.slice(0, 8) }, householdKek),
+        )
+        const wrappedByBrowser = try tryPromise(() =>
+          browserShared.defaultCryptoBackend.wrapHouseholdKek({
+            householdId: "hh-101",
+            memberId: "editor1",
+            epoch: 1,
+            householdKek,
+            recipientPublicKeyDer: editorKeys.publicKeyDer,
+            grantorKeyPair: grantorKeys,
+          }),
+        )
+        const browserWrapUnwrappedByNode = try tryPromise(() =>
+          shared.defaultCryptoBackend.unwrapHouseholdKek({
+            envelope: wrappedByBrowser,
+            recipientPrivateKeyDer: editorKeys.privateKeyDer,
+            expectedGrantorPublicKeyDer: grantorKeys.publicKeyDer,
+          }),
+        )
+
+        const autofillRes = try vault.autofill("https://bank.example", shared.sentBy("VaultSenior"))
+        const blockedReveal = try exit(vault.reveal(shared.sentBy("VaultSenior")))
+        const conciergeSecretRaw = "concierge-rejected-secret-9921"
+        const conciergeSecret = shared.sealVaultItem(conciergeSecretRaw)
+        const conciergeDenied = try exit(
+          vault.storeSealedItem("item-bad", "https://bank.example", conciergeSecret, householdKek, shared.sentBy("VaultConcierge")),
+        )
+        const conciergeRevealDenied = try exit(vault.reveal(shared.sentBy("VaultConcierge")))
+        const editorStoreDenied = try exit(
+          vault.storeSealedItem("item-ed", "https://bank.example", conciergeSecret, householdKek, shared.sentBy("VaultCaregiverEditor")),
+        )
+        const helperAutofillDenied = try exit(vault.autofill("https://bank.example", shared.sentBy("VaultCareHelper")))
+        const familyRevealDenied = try exit(vault.reveal(shared.sentBy("VaultFamilyMember")))
+        const stateAfterStore = try vault.state()
+
+        try vault.setSeniorVaultMode("SeniorFull", shared.sentBy("VaultPrimaryCaregiver"))
+        const seniorRevealed = try vault.reveal(shared.sentBy("VaultSenior"))
+
+        const rotated = try vault.revokeMemberAndRotateEpoch("editor1", shared.sentBy("VaultPrimaryCaregiver"))
+        const staleEpochOpenDenied = try exit(vault.openSealedItem(storedOne.sealed, householdKek))
+        const clearedOne = try vault.clearRotatedFlag(shared.sentBy("VaultPrimaryCaregiver"))
+        try Effect.try(() => {
+          assert.strictEqual(Exit.isFailure(staleEpochOpenDenied), true)
+          assert.isDefined(shared.verifyArgon2Floor(shared.MOBILE_FLOOR_ARGON2_PROFILE))
+          assert.isUndefined(shared.verifyArgon2Floor({ ...shared.MOBILE_FLOOR_ARGON2_PROFILE, memory: 1024 }))
+        })
+
+        const [shortShare] = try Effect.try(() =>
+          shared.splitSecret2of2(new Uint8Array(16).fill(7), shared.defaultCryptoBackend.randomBytes),
+        )
+        const unescrowedRecoveryDenied = try exit(vault.initiateRecovery(shortShare, shared.sentBy("VaultExecutor")))
+        const split = try vault.splitRecoveryKey(householdKek)
+        const mismatchedLengthRecoveryDenied = try exit(vault.initiateRecovery(shortShare, shared.sentBy("VaultExecutor")))
+        const tamperedShareRejected = try exit(
+          vault.initiateRecovery(
+            { ...split.executorShare, bytes: new Uint8Array(split.executorShare.bytes.map((b) => b ^ 1)) },
+            shared.sentBy("VaultExecutor"),
+          ),
+        )
+        try vault.initiateRecovery(split.executorShare, shared.sentBy("VaultExecutor"))
+        try vault.advanceRecoveryClock(24, shared.sentBy("VaultEnclave"))
+        const earlyComplete = try exit(vault.completeRecovery(shared.sentBy("VaultEnclave")))
+        const vetoed = try vault.vetoRecovery(shared.sentBy("VaultSenior"))
+
+        try vault.initiateRecovery(split.executorShare, shared.sentBy("VaultExecutor"))
+        try vault.advanceRecoveryClock(72, shared.sentBy("VaultEnclave"))
+        const completed = try vault.completeRecovery(shared.sentBy("VaultEnclave"))
+
+        try Effect.try(() => {
+          assert.strictEqual(derivedA.byteLength, 32)
+          assert.strictEqual(derivedA.some((b) => b !== 0), true)
+          assert.strictEqual(shared.bytesToHex(derivedA), shared.bytesToHex(derivedB))
+          assert.strictEqual(shared.bytesToHex(derivedA), shared.bytesToHex(derivedViaVault))
+          assert.strictEqual(allBytesHex.length, 512)
+          assert.strictEqual(allBytesHex.startsWith("000102"), true)
+          assert.strictEqual(allBytesHex.endsWith("fdfeff"), true)
+          assert.deepStrictEqual(decodedLower, allByteValues)
+          assert.deepStrictEqual(decodedUpper, allByteValues)
+          assert.strictEqual(decodedEmpty.byteLength, 0)
+          assert.strictEqual(Exit.isFailure(oddHexFail), true)
+          assert.strictEqual(Exit.isFailure(badCharHexFail), true)
+          assert.strictEqual(exactBuf, allByteValues.buffer)
+          assert.notStrictEqual(copiedSubBuf, allByteValues.buffer)
+          assert.deepStrictEqual(new Uint8Array(copiedSubBuf), subView)
+          assert.strictEqual(Exit.isFailure(weakProfileFail), true)
+          assert.strictEqual(Exit.isFailure(emptyHouseholdGrantDenied), true)
+          assert.strictEqual(shared.bytesToHex(unwrappedNode), shared.bytesToHex(householdKek))
+          assert.strictEqual(shared.bytesToHex(unwrappedBrowser), shared.bytesToHex(householdKek))
+          assert.strictEqual(Exit.isFailure(tamperedSig), true)
+          assert.strictEqual(Exit.isFailure(aadSwapDenied), true)
+          assert.notStrictEqual(storedOne.sealed.ciphertextHex, storedTwo.sealed.ciphertextHex)
+          assert.strictEqual(shared.bytesToUtf8(openedBytes), secretValue)
+          assert.strictEqual(shared.bytesToUtf8(openedByBrowser), secretValue)
+          assert.strictEqual(Exit.isFailure(truncatedTagDenied), true)
+          assert.strictEqual(shared.bytesToHex(browserWrapUnwrappedByNode), shared.bytesToHex(householdKek))
+          assert.strictEqual(Exit.isFailure(unescrowedRecoveryDenied), true)
+          assert.strictEqual(Exit.isFailure(mismatchedLengthRecoveryDenied), true)
+          assert.strictEqual(Exit.isFailure(tamperedShareRejected), true)
+          assert.strictEqual(JSON.stringify(storedOne.sealed).includes(secretValue), false)
+          assert.strictEqual(JSON.stringify(storedOne.step).includes(secretValue), false)
+          assert.strictEqual(JSON.stringify(stateAfterStore).includes(secretValue), false)
+          assert.strictEqual(JSON.stringify(conciergeDenied).includes(secretValue), false)
+          assert.strictEqual(JSON.stringify(conciergeDenied).includes(conciergeSecretRaw), false)
+          assert.strictEqual(JSON.stringify(conciergeRevealDenied).includes(secretValue), false)
+          assert.strictEqual(autofillRes.out.some((eff) => eff.tag === "NativeAutofill"), true)
+          assert.strictEqual(autofillRes.out.some((eff) => eff.tag === "NativeReveal"), false)
+          assert.strictEqual(Exit.isFailure(blockedReveal), true)
+          assert.strictEqual(Exit.isFailure(conciergeDenied), true)
+          assert.strictEqual(Exit.isFailure(conciergeRevealDenied), true)
+          assert.strictEqual(Exit.isFailure(editorStoreDenied), true)
+          assert.strictEqual(Exit.isFailure(helperAutofillDenied), true)
+          assert.strictEqual(Exit.isFailure(familyRevealDenied), true)
+          assert.strictEqual(seniorRevealed.out.some((eff) => eff.tag === "NativeReveal"), true)
+          assert.strictEqual(rotated.state.epoch, 2)
+          assert.strictEqual(rotated.state.needsRotationCount, 3)
+          assert.strictEqual(clearedOne.state.needsRotationCount, 2)
+          assert.strictEqual(Exit.isFailure(earlyComplete), true)
+          assert.strictEqual(vetoed.state.recoveryPhase, "RecoveryVetoed")
+          assert.strictEqual(vetoed.state.recoveryVetoCount, 1)
+          assert.strictEqual(completed.step.state.recoveryPhase, "RecoveryCompleted")
+          assert.strictEqual(shared.bytesToHex(completed.recoveredKek), shared.bytesToHex(householdKek))
+        })
+      }
+    },
+  )
+
+  it.effect("keeps RecoveryPending72h intact when completeRecovery lacks 2-of-2 shares", () =>
+    effect {
+      const pending72hState = try effect {
+        provide shared.vaultCryptoLive() {
+          const vault = try shared.VaultCryptoService
+          const kek = try Effect.try(() => shared.defaultCryptoBackend.randomBytes(32))
+          const split = try vault.splitRecoveryKey(kek)
+          try vault.initiateRecovery(split.executorShare, shared.sentBy("VaultExecutor"))
+          try vault.advanceRecoveryClock(72, shared.sentBy("VaultEnclave"))
+          return try vault.state()
+        }
+      }
+      provide shared.vaultCryptoLive(shared.defaultCryptoBackend, pending72hState) {
+        const hydratedVault = try shared.VaultCryptoService
+        const failedHydratedComplete = try exit(hydratedVault.completeRecovery(shared.sentBy("VaultEnclave")))
+        const stateAfterFailedComplete = try hydratedVault.state()
+        try Effect.try(() => {
+          assert.strictEqual(Exit.isFailure(failedHydratedComplete), true)
+          assert.strictEqual(stateAfterFailedComplete.recoveryPhase, "RecoveryPending72h")
+        })
+      }
+    },
+  )
+
+  it.effect("fails with typed UnsupportedBrowserKdf without native delegate and succeeds with delegate", () =>
+    effect {
+      const nonce = try Effect.try(() => browserShared.defaultCryptoBackend.randomBytes(16))
+      provide browserShared.vaultCryptoLive() {
+        const browserVault = try browserShared.VaultCryptoService
+        const outcome = browserVault.deriveKey(browserShared.sealVaultPassphrase("passphrase"), nonce) catch (err) => err._tag
+        try Effect.try(() => assert.strictEqual(outcome, "UnsupportedBrowserKdf"))
+      }
+
+      const delegated = browserShared.createCryptoBackend({
+        kdf: (passphrase, salt, profile) => shared.defaultCryptoBackend.kdf(passphrase, salt, profile),
+        kdfSealed: (passphrase, salt, profile) => shared.defaultCryptoBackend.kdfSealed(passphrase, salt, profile),
+        wrapHouseholdKek: (input) => shared.defaultCryptoBackend.wrapHouseholdKek(input),
+        unwrapHouseholdKek: () => new Uint8Array(16),
+      })
+      const grantorKeys = try tryPromise(() => shared.defaultCryptoBackend.generateEd25519KeyPair())
+      const recipientKeys = try tryPromise(() => shared.defaultCryptoBackend.generateX25519KeyPair())
+      const kek = try Effect.try(() => shared.defaultCryptoBackend.randomBytes(32))
+      const badDelegateWrap = try exit(
+        tryPromise(() =>
+          delegated.wrapHouseholdKek({
+            householdId: "",
+            memberId: "editor1",
+            epoch: 1,
+            householdKek: kek,
+            recipientPublicKeyDer: recipientKeys.publicKeyDer,
+            grantorKeyPair: grantorKeys,
+          }),
+        ),
+      )
+      const validDelegateWrapped = try tryPromise(() =>
+        delegated.wrapHouseholdKek({
+          householdId: "hh-101",
+          memberId: "editor1",
+          epoch: 1,
+          householdKek: kek,
+          recipientPublicKeyDer: recipientKeys.publicKeyDer,
+          grantorKeyPair: grantorKeys,
+        }),
+      )
+      const badDelegateUnwrap = try exit(
+        tryPromise(() =>
+          delegated.unwrapHouseholdKek({
+            envelope: validDelegateWrapped,
+            recipientPrivateKeyDer: recipientKeys.privateKeyDer,
+            expectedGrantorPublicKeyDer: grantorKeys.publicKeyDer,
+          }),
+        ),
+      )
+      provide browserShared.vaultCryptoLive(delegated) {
+        const delegatedVault = try browserShared.VaultCryptoService
+        const key = try delegatedVault.deriveKey(browserShared.sealVaultPassphrase("passphrase"), nonce, shared.MOBILE_FLOOR_ARGON2_PROFILE)
+        try Effect.try(() => {
+          assert.strictEqual(key.byteLength, 32)
+          assert.strictEqual(Exit.isFailure(badDelegateWrap), true)
+          assert.strictEqual(Exit.isFailure(badDelegateUnwrap), true)
+        })
+      }
+    },
+  )
+})
+
+// spec/shared/documentVault.md, "Story: Ingest, sanitize, quarantine secrets, and verify household documents"; spec/shared/documentVault.md, "Story: Enforce five visibility scopes and 15-minute step-up read leases"
+describe("DocumentVaultService secret-leak quarantine, visibility scopes, and 15-minute step-up lease", () => {
+  it.effect("quarantines leaked credentials and enforces caregiver-only and step-up lease retrieval gates", () =>
+    effect {
+      provide shared.documentVaultLive() {
+        const docs = try shared.DocumentVaultService
+        const leakedSample = [
+          "My Password Sheet",
+          "Password: MyBankLogin99!",
+          "ATM PIN: 4829",
+          "Card 4111 1111 1111 1111 CVV 731",
+          "SSN 123-45-6789",
+          "Recovery Phrase: alpha bravo charlie",
+          `Token ${["sk", "live", "51H9xYzAbCdEfGhIjKlMnOpQr"].join("_")}`,
+        ].join("\n")
+
+        try docs.ingest({
+          category: "GeneralDocument",
+          visibility: "SeniorAndCaregiver",
+          highSensitivity: false,
+          rawText: leakedSample,
+          by: shared.sentBy("DocSenior"),
+        })
+        const quarantined = try docs.sanitizeAndOcr(leakedSample, shared.sentBy("DocEnclavePipeline"))
+        const quarantinedFlags = try docs.retrievalFlags(true)
+
+        const shortVisaScan = shared.scanForLeakedSecrets("Visa 4222222222222")
+        const prefixedZipPanScan = shared.scanForLeakedSecrets("Zip 30301 4111 1111 1111 1111")
+        const prefixedPhonePanScan = shared.scanForLeakedSecrets("555-1234 4111-1111-1111-1111")
+        const trailingDigitsPanScan = shared.scanForLeakedSecrets("4111 1111 1111 1111 30301")
+        const mastercard2SeriesScan = shared.scanForLeakedSecrets("Card 2221 0000 0000 0009")
+        const nonBinDigitsScan = shared.scanForLeakedSecrets("Order 1111 1111 1111 1114 and 8000 0000 0000 0002")
+        try Effect.try(() => {
+          assert.strictEqual(shared.isLuhnValid("4111111111111111"), true)
+          assert.strictEqual(shared.isLuhnValid("0000000000000000"), false)
+          assert.strictEqual(shared.isLuhnValid("411111111111111a"), false)
+          assert.strictEqual(shared.isLuhnValid("411111111111"), false)
+          assert.strictEqual(shared.isLuhnValid("41111111111111111111"), false)
+          assert.strictEqual(nonBinDigitsScan.secretDetected, false)
+          assert.strictEqual(shortVisaScan.secretDetected, true)
+          assert.deepStrictEqual(shortVisaScan.matchedKinds, ["payment_card_pan"])
+          assert.strictEqual(prefixedZipPanScan.secretDetected, true)
+          assert.deepStrictEqual(prefixedZipPanScan.matchedKinds, ["payment_card_pan"])
+          assert.strictEqual(prefixedPhonePanScan.secretDetected, true)
+          assert.deepStrictEqual(prefixedPhonePanScan.matchedKinds, ["payment_card_pan"])
+          assert.strictEqual(trailingDigitsPanScan.secretDetected, true)
+          assert.deepStrictEqual(trailingDigitsPanScan.matchedKinds, ["payment_card_pan"])
+          assert.strictEqual(mastercard2SeriesScan.secretDetected, true)
+          assert.deepStrictEqual(mastercard2SeriesScan.matchedKinds, ["payment_card_pan"])
+          assert.strictEqual(quarantined.scan.secretDetected, true)
+          assert.deepStrictEqual(quarantined.scan.matchedKinds, [
+            "password_sheet",
+            "pin_code",
+            "payment_card_pan",
+            "card_cvv",
+            "ssn",
+            "recovery_seed",
+            "api_token",
+          ])
+          assert.strictEqual(quarantined.state.docStatus, "QuarantinedSecret")
+          assert.strictEqual(quarantined.state.indexedForRag, false)
+          assert.strictEqual(quarantinedFlags.eligibleForExternalCall, false)
+        })
+
+        const cleanInsurance = "BlueCross PPO Member ID XYZ-99412 Group 44810 Copay $25"
+        try docs.ingest({
+          category: "InsuranceCard",
+          visibility: "SeniorAndCaregiver",
+          highSensitivity: false,
+          rawText: cleanInsurance,
+          by: shared.sentBy("DocPrimaryCaregiver"),
+        })
+        const cleanOcr = try docs.sanitizeAndOcr(cleanInsurance, shared.sentBy("DocEnclavePipeline"))
+        try docs.verify({ allowAgentContext: true, allowExternalCall: true, by: shared.sentBy("DocPrimaryCaregiver") })
+        const verifiedFlags = try docs.retrievalFlags(true)
+
+        try docs.updateScopes({
+          visibility: "CaregiverOnly",
+          allowAgentContext: true,
+          allowExternalCall: false,
+          highSensitivity: true,
+          by: shared.sentBy("DocPrimaryCaregiver"),
+        })
+        const pointerFlags = try docs.retrievalFlags(false)
+        const seniorBlockedFlags = try docs.retrievalFlags(true)
+        const overCapLease = try exit(docs.grantStepUpLease(20, shared.sentBy("DocPrimaryCaregiver")))
+        try docs.grantStepUpLease(15, shared.sentBy("DocPrimaryCaregiver"))
+        const leasedCaregiverFlags = try docs.retrievalFlags(false)
+        const leasedSeniorFlags = try docs.retrievalFlags(true)
+        try docs.tickStepUpLease(15, shared.sentBy("DocEnclavePipeline"))
+        const expiredFlags = try docs.retrievalFlags(false)
+        const archived = try docs.archive(shared.sentBy("DocPrimaryCaregiver"))
+
+        try Effect.try(() => {
+          assert.strictEqual(cleanOcr.scan.secretDetected, false)
+          assert.strictEqual(cleanOcr.state.docStatus, "ExtractedUnverified")
+          assert.strictEqual(verifiedFlags.visibleToSeniorPrompt, true)
+          assert.strictEqual(verifiedFlags.seniorMayOpen, true)
+          assert.strictEqual(verifiedFlags.eligibleForExternalCall, true)
+          assert.strictEqual(pointerFlags.existencePointerOnly, true)
+          assert.strictEqual(pointerFlags.seniorMayOpen, false)
+          assert.strictEqual(pointerFlags.eligibleForAgentRetrieval, false)
+          assert.strictEqual(seniorBlockedFlags.visibleToSeniorPrompt, false)
+          assert.strictEqual(shared.seniorMayOpen(archived), false)
+          assert.strictEqual(Exit.isFailure(overCapLease), true)
+          assert.strictEqual(leasedCaregiverFlags.eligibleForAgentRetrieval, true)
+          assert.strictEqual(leasedSeniorFlags.eligibleForAgentRetrieval, false)
+          assert.strictEqual(expiredFlags.existencePointerOnly, true)
+          assert.strictEqual(archived.docStatus, "ArchivedDoc")
+        })
+      }
+    },
+  )
+})
+
+// spec/shared/calling.md, "Story: Call someone from the tablet"; spec/shared/calling.md, "Story: Answer a call"; spec/shared/calling.md, "Story: Help on the screen during a call"; spec/shared/calling.md, "Story: Stop sharing at once and keep talking"; spec/shared/calling.md, "Story: Keep the call while using the tablet"
+describe("CallingService video calls with screen help", () => {
+  it.effect("Call someone from the tablet, share the screen, hand over control, hide protected screens, and stop sharing while the call goes on", () =>
+    effect {
+      provide shared.callingLive() {
+        const calls = try shared.CallingService
+        const defaultDisabledGlance = shared.callingGlance(try calls.state(), "susan")
+        const disabledCallDenied = try exit(
+          calls.send(
+            { type: "placeCall", callee: "susan", wantsScreen: false, privateContext: shared.sealCallContext("note") },
+            shared.sentBy("Tablet"),
+          ),
+        )
+        try Effect.try(() => {
+          assert.strictEqual(defaultDisabledGlance.tag, "CallingDisabled")
+          assert.strictEqual(Exit.isFailure(disabledCallDenied), true)
+        })
+        try calls.send({ type: "syncVideoCallingEnabled", on: true }, shared.sentBy("CallServer"))
+        const strangerDenied = try exit(
+          calls.send({ type: "ringFromPhone", who: "stranger1", wantsScreen: false, privateContext: shared.sealCallContext("note") }, shared.sentBy("Phone")),
+        )
+        const graceDenied = try exit(
+          calls.receive({ type: "placeCall", callee: "susan", wantsScreen: false, privateContext: "note" }, shared.sentBy("GraceAgent")),
+        )
+        const placed = try calls.send(
+          { type: "placeCall", callee: "susan", wantsScreen: false, privateContext: shared.sealCallContext("PRIVATE-BLOOD-PRESSURE-CHECK") },
+          shared.sentBy("Tablet"),
+        )
+        const tabletJoined = try calls.send({ type: "sfuJoined", who: "senior" }, shared.sentBy("CallServer"))
+        const live = try calls.send({ type: "sfuJoined", who: "susan" }, shared.sentBy("CallServer"))
+        const phoneCannotShare = try exit(calls.receive({ type: "startSharing", viewerIds: ["susan"] }, shared.sentBy("Phone")))
+        const callOnlyDenied = try exit(calls.send({ type: "startSharing", viewerIds: ["lily"] }, shared.sentBy("Tablet")))
+        const added = try calls.send({ type: "invitePerson", who: "senior", person: "lily" }, shared.sentBy("Tablet"))
+        try calls.send({ type: "sfuJoined", who: "lily" }, shared.sentBy("CallServer"))
+        const asked = try calls.send({ type: "askScreen", who: "susan" }, shared.sentBy("Phone"))
+        const sharing = try calls.send({ type: "startSharing", viewerIds: ["susan"] }, shared.sentBy("Tablet"))
+        const epoch = sharing.state.viewportEpoch
+        const pointed = try calls.receive(
+          { type: "sendScreenMsg", who: "susan", msg: { kind: "Tap", targetViewportEpoch: epoch, target: "PlainTarget" } },
+          shared.sentBy("Phone"),
+        )
+        try calls.send({ type: "confirmBiometric", who: "susan" }, shared.sentBy("Phone"))
+        const inControl = try calls.send({ type: "takeControl", who: "susan" }, shared.sentBy("Phone"))
+        const tapped = try calls.receive(
+          { type: "sendScreenMsg", who: "susan", msg: { kind: "Tap", targetViewportEpoch: epoch, target: "PlainTarget" } },
+          shared.sentBy("Phone"),
+        )
+        const stopPill = try calls.receive(
+          { type: "sendScreenMsg", who: "susan", msg: { kind: "Tap", targetViewportEpoch: epoch, target: "StopPillZone" } },
+          shared.sentBy("Phone"),
+        )
+        const passwords = try calls.send({ type: "showScreen", kind: "PasswordsScreen" }, shared.sentBy("Tablet"))
+        const hidden = try calls.receive(
+          {
+            type: "sendScreenMsg",
+            who: "susan",
+            msg: { kind: "Point", targetViewportEpoch: passwords.state.viewportEpoch, target: "PlainTarget" },
+          },
+          shared.sentBy("Phone"),
+        )
+        const home = try calls.send({ type: "showScreen", kind: "OrdinaryScreen" }, shared.sentBy("Tablet"))
+        const stale = try calls.receive(
+          { type: "sendScreenMsg", who: "susan", msg: { kind: "Point", targetViewportEpoch: epoch, target: "PlainTarget" } },
+          shared.sentBy("Phone"),
+        )
+        const slowKillDenied = try exit(
+          calls.send({ type: "seniorKillSwitch", trigger: "StopSafeZonePill", teardownMs: 150 }, shared.sentBy("Tablet")),
+        )
+        const killed = try calls.send(
+          { type: "seniorKillSwitch", trigger: "HardwareVolumeChord1s", teardownMs: 42 },
+          shared.sentBy("Tablet"),
+        )
+        const susanLeft = try calls.send({ type: "leaveCall", who: "susan" }, shared.sentBy("Phone"))
+        const ended = try calls.send({ type: "leaveCall", who: "lily" }, shared.sentBy("Phone"))
+        const malformed = try exit(calls.receive({ type: "sendScreenMsg", who: "susan" }, shared.sentBy("Phone")))
+
+        try Effect.try(() => {
+          assert.strictEqual(Exit.isFailure(strangerDenied), true)
+          assert.strictEqual(Exit.isFailure(graceDenied), true)
+          assert.deepStrictEqual(placed.out, [{ tag: "RingPushSent", callId: 1, opaqueCategory: "incoming_call" }])
+          assert.strictEqual(JSON.stringify(placed.out).includes("BLOOD-PRESSURE"), false)
+          assert.strictEqual(tabletJoined.state.phase, "Ringing")
+          assert.strictEqual(live.state.phase, "Live")
+          assert.strictEqual(Exit.isFailure(phoneCannotShare), true)
+          assert.strictEqual(Exit.isFailure(callOnlyDenied), true)
+          assert.deepStrictEqual(added.out, [{ tag: "RingPushSent", callId: 1, opaqueCategory: "incoming_call" }])
+          assert.strictEqual(asked.state.sharePhase, "ShareAsked")
+          assert.strictEqual(sharing.state.sharePhase, "Sharing")
+          assert.strictEqual(sharing.state.controller, "senior")
+          assert.strictEqual(pointed.state.lastCommandStatus, "PointedOnly")
+          assert.deepStrictEqual(pointed.out, [])
+          assert.strictEqual(inControl.state.controller, "susan")
+          assert.strictEqual(tapped.state.lastCommandStatus, "AcceptedCommand")
+          assert.deepStrictEqual(tapped.out, [{ tag: "InputDispatched", epoch }])
+          assert.strictEqual(stopPill.state.lastCommandStatus, "RejectedSafeZonePill")
+          assert.strictEqual(passwords.state.videoRedacted, true)
+          assert.strictEqual(passwords.state.controller, "senior")
+          assert.strictEqual(hidden.state.lastCommandStatus, "RejectedProtectedSurface")
+          assert.strictEqual(home.state.videoRedacted, false)
+          assert.strictEqual(stale.state.lastCommandStatus, "RejectedStaleViewport")
+          assert.strictEqual(Exit.isFailure(slowKillDenied), true)
+          assert.strictEqual(killed.state.sharePhase, "NotSharing")
+          assert.strictEqual(killed.state.phase, "Live")
+          assert.strictEqual(killed.state.lastKillTeardownMs, 42)
+          assert.strictEqual(susanLeft.state.phase, "Live")
+          assert.strictEqual(ended.state.phase, "Ended")
+          assert.strictEqual(ended.state.endReason, "HungUp")
+          assert.strictEqual(Exit.isFailure(malformed), true)
+        })
+      }
+    },
+  )
+
+  it.effect("Answer a call from a helper who asks to see the screen, and miss a call only with a confirmed push (spec/shared/calling.md, \"Story: Answer a call\")", () =>
+    effect {
+      provide shared.callingLive() {
+        const calls = try shared.CallingService
+        try calls.send({ type: "syncVideoCallingEnabled", on: true }, shared.sentBy("CallServer"))
+        try calls.send(
+          { type: "syncCircle", callableIds: ["susan", "david"], seeIds: ["susan", "david"], helpIds: ["susan"], primaryId: "susan", primaryCaregiverId: "susan" },
+          shared.sentBy("CallServer"),
+        )
+        const ring = try calls.send({ type: "ringFromPhone", who: "susan", wantsScreen: true, privateContext: shared.sealCallContext("help") }, shared.sentBy("Phone"))
+        const tabletEarly = try exit(calls.send({ type: "sfuJoined", who: "senior" }, shared.sentBy("CallServer")))
+        try calls.send({ type: "answerCall" }, shared.sentBy("Tablet"))
+        try calls.send({ type: "sfuJoined", who: "susan" }, shared.sentBy("CallServer"))
+        const live = try calls.send({ type: "sfuJoined", who: "senior" }, shared.sentBy("CallServer"))
+        const notNow = try calls.send({ type: "refuseShare" }, shared.sentBy("Tablet"))
+        try calls.send({ type: "askScreen", who: "susan" }, shared.sentBy("Phone"))
+        const counted = try calls.send({ type: "tickShare", elapsedSec: 6 }, shared.sentBy("Tablet"))
+        try calls.send({ type: "leaveCall", who: "senior" }, shared.sentBy("Tablet"))
+        try calls.send({ type: "placeCall", callee: "david", wantsScreen: false, privateContext: shared.sealCallContext("hello") }, shared.sentBy("Tablet"))
+        const missed = try calls.send({ type: "tickRing", elapsedSec: 60 }, shared.sentBy("CallServer"))
+        const toldDavid = try calls.send({ type: "confirmMissedPush" }, shared.sentBy("CallServer"))
+        try Effect.try(() => {
+          assert.deepStrictEqual(ring.out, [{ tag: "RingPushSent", callId: 1, opaqueCategory: "incoming_call" }])
+          assert.strictEqual(Exit.isFailure(tabletEarly), true)
+          assert.strictEqual(live.state.phase, "Live")
+          assert.strictEqual(live.state.sharePhase, "ShareCountdown")
+          assert.strictEqual(live.state.countdownLeft, 6)
+          assert.strictEqual(notNow.state.sharePhase, "NotSharing")
+          assert.strictEqual(counted.state.sharePhase, "Sharing")
+          assert.deepStrictEqual(counted.state.viewers, ["susan"])
+          assert.strictEqual(missed.state.endReason, "Missed")
+          assert.strictEqual(missed.state.missedNotified, false)
+          assert.deepStrictEqual(missed.out, [{ tag: "MissedCallPushSent", missedCallId: 2 }])
+          assert.strictEqual(toldDavid.state.missedNotified, true)
+        })
+      }
+    },
+  )
+
+  it.effect("CallingService.receive files call-ring-connect receipts and covers Grace Help, join requests, audio/video toggles, and control transitions (spec/shared/calling.md, \"Story: Get help from Grace Help\"; spec/shared/calling.md, \"Story: Someone asks to join\")", () =>
+    effect {
+      provide shared.callingLive() {
+        const calls = try shared.CallingService
+        try calls.receive({ type: "syncVideoCallingEnabled", on: true }, shared.sentBy("CallServer"))
+        try calls.receive({ type: "syncSetUp", ready: true, staffed: true }, shared.sentBy("CallServer"))
+        try calls.receive(
+          { type: "syncCircle", callableIds: ["susan", "david"], seeIds: ["susan"], helpIds: ["susan"], primaryId: "susan", primaryCaregiverId: "susan" },
+          shared.sentBy("CallServer"),
+        )
+        const placed = try calls.receiveWithReceipts(
+          { type: "placeCall", callee: "susan", wantsScreen: false, privateContext: shared.sealCallContext("chat") },
+          shared.sentBy("Tablet"),
+        )
+        try calls.receive({ type: "confirmRingDelivered" }, shared.sentBy("CallServer"))
+        try calls.receive({ type: "sfuJoined", who: "senior" }, shared.sentBy("CallServer"))
+        try calls.receive({ type: "sfuJoined", who: "susan" }, shared.sentBy("CallServer"))
+        const micOff = try calls.receive({ type: "setMic", who: "senior", on: false }, shared.sentBy("Tablet"))
+        const camOff = try calls.receive({ type: "setCamera", who: "senior", on: false }, shared.sentBy("Tablet"))
+        const joinAsked = try calls.receive({ type: "askToJoin", who: "david" }, shared.sentBy("Phone"))
+        const joinTurnedDown = try calls.receive({ type: "turnDownJoin", person: "david" }, shared.sentBy("Tablet"))
+        try calls.receive({ type: "invitePerson", who: "senior", person: "david" }, shared.sentBy("Tablet"))
+        const expiredInvite = try calls.receive({ type: "expireInvite", person: "david" }, shared.sentBy("CallServer"))
+        const askScr = try calls.receive({ type: "askScreen", who: "susan" }, shared.sentBy("Phone"))
+        const withdrawnAsk = try calls.receive({ type: "withdrawAsk", who: "susan" }, shared.sentBy("Phone"))
+        const started = try calls.receiveWithReceipts({ type: "startSharing", viewerIds: ["susan"] }, shared.sentBy("Tablet"))
+        try calls.receive({ type: "confirmBiometric", who: "susan" }, shared.sentBy("Phone"))
+        try calls.receive({ type: "takeControl", who: "susan" }, shared.sentBy("Phone"))
+        const gaveBack = try calls.receive({ type: "giveBackControl", who: "susan" }, shared.sentBy("Phone"))
+        const stoppedSeeing = try calls.receive({ type: "stopSeeing", who: "susan" }, shared.sentBy("Phone"))
+        const ended = try calls.receive({ type: "leaveCall", who: "senior" }, shared.sentBy("Tablet"))
+        const support = try calls.receive(
+          { type: "placeCall", callee: "graceHelp", wantsScreen: false, privateContext: shared.sealCallContext("setup help") },
+          shared.sentBy("Tablet"),
+        )
+        const supportCancelled = try calls.receive({ type: "cancelCall", who: "senior" }, shared.sentBy("Tablet"))
+        try Effect.try(() => {
+          assert.strictEqual(placed.receipts.length, 1)
+          assert.strictEqual(started.receipts.length, 1)
+          assert.strictEqual(micOff.state.micOff.includes("senior"), true)
+          assert.strictEqual(camOff.state.camOff.includes("senior"), true)
+          assert.strictEqual(joinAsked.state.joinAsked.includes("david"), true)
+          assert.strictEqual(joinTurnedDown.state.joinAsked.includes("david"), false)
+          assert.strictEqual(expiredInvite.state.people.includes("david"), false)
+          assert.strictEqual(askScr.state.shareAskedBy, "susan")
+          assert.strictEqual(withdrawnAsk.state.shareAskedBy, "")
+          assert.strictEqual(gaveBack.state.controller, "senior")
+          assert.strictEqual(stoppedSeeing.state.sharePhase, "NotSharing")
+          assert.strictEqual(ended.state.phase, "Ended")
+          assert.strictEqual(support.state.withWhom, "graceHelp")
+          assert.strictEqual(supportCancelled.state.phase, "Ended")
+        })
+      }
+    },
+  )
+})
+
+// spec/shared/careCircle.md, "Story: Set my calling photo"; spec/shared/careCircle.md, "Story: Choose what my phone calls her"; spec/shared/careCircle.md, "Story: Tell Susan something is wrong at home"
+describe("CareCircleService Pass 6 photos, callsHer, home hazards, and Susan alerts", () => {
+  it.effect("manages offered senior photos, callsHer labels, home hazard visit pauses, and Susan alert delivery states", () =>
+    effect {
+      provide shared.careCircleLive() {
+        const circle = try shared.CareCircleService
+        const initialCallsHer = shared.callsHerFor(try circle.state(), "primary")
+        const chosenCallsHer = try circle.chooseCallsHer("primary", "Mom", shared.sentBy("PrimaryCaregiver"))
+        const blankCallsHerDenied = try exit(circle.chooseCallsHer("primary", "", shared.sentBy("PrimaryCaregiver")))
+        const seniorCallsHerDenied = try exit(circle.chooseCallsHer("senior", "Margaret", shared.sentBy("PrimaryCaregiver")))
+
+        const offered = try circle.offerSeniorPhoto("p123", shared.sentBy("PrimaryCaregiver"))
+        const declined = try circle.answerSeniorPhoto(false, shared.sentBy("SeniorOwner"))
+        const reoffered = try circle.offerSeniorPhoto("p456", shared.sentBy("PrimaryCaregiver"))
+        const accepted = try circle.answerSeniorPhoto(true, shared.sentBy("SeniorOwner"))
+
+        const waterReported = try circle.reportHomeHazard("WaterWontStop", shared.sentBy("SeniorOwner"))
+        const waterPlumberPaused = shared.visitPaused(waterReported.openProblems, "PlumberVisit")
+        const waterOtherPaused = shared.visitPaused(waterReported.openProblems, "OtherVisit")
+        const offlineAlert = try circle.susanAlertOffline("HomeProblem", shared.sentBy("SeniorOwner"))
+        const backOnlineAlert = try circle.susanAlertBackOnline("HomeProblem", shared.sentBy("SeniorOwner"))
+        const timedOutAlert = try circle.susanAlertTimedOut("HomeProblem", shared.sentBy("SeniorOwner"))
+        const wrongNumberDenied = try exit(circle.confirmSusanAlert("HomeProblem", 99, shared.sentBy("PrimaryCaregiver")))
+        const confirmedHazard = try circle.confirmSusanAlert("HomeProblem", 1, shared.sentBy("PrimaryCaregiver"))
+
+        const gasAdded = try circle.reportHomeHazard("GasSmell", shared.sentBy("SeniorOwner"))
+        const gasPlumberPaused = shared.visitPaused(gasAdded.openProblems, "PlumberVisit")
+        const hazardClosed = try circle.closeHomeHazard(shared.sentBy("PrimaryCaregiver"))
+        const closeAgainDenied = try exit(circle.closeHomeHazard(shared.sentBy("SeniorOwner")))
+
+        const helpAsked = try circle.askSusanForHelp(shared.sentBy("SeniorOwner"))
+        const helpConfirmed = try circle.confirmSusanAlert("HelpAsked", 3, shared.sentBy("PrimaryCaregiver"))
+        const helpClosed = try circle.closeHelpAlert(shared.sentBy("SeniorOwner"))
+
+        try Effect.try(() => {
+          assert.strictEqual(initialCallsHer, "Margaret")
+          assert.strictEqual(shared.callsHerFor(chosenCallsHer, "primary"), "Mom")
+          assert.strictEqual(Exit.isFailure(blankCallsHerDenied), true)
+          assert.strictEqual(Exit.isFailure(seniorCallsHerDenied), true)
+          assert.strictEqual(offered.proposedSeniorPhoto, "p123")
+          assert.strictEqual(declined.proposedSeniorPhoto, "")
+          assert.deepStrictEqual(shared.photoOf(declined, "senior"), { tag: "NoPhoto" })
+          assert.strictEqual(reoffered.proposedSeniorPhoto, "p456")
+          assert.deepStrictEqual(shared.photoOf(accepted, "senior"), { tag: "PhotoRef", hash: "p456" })
+          assert.strictEqual(shared.homePaused(waterReported), true)
+          assert.strictEqual(waterPlumberPaused, false)
+          assert.strictEqual(waterOtherPaused, true)
+          assert.strictEqual(shared.alertLine("HomeProblem", shared.alertOf(waterReported, "HomeProblem")), "LeaveNowTellingSusan")
+          assert.strictEqual(shared.alertLine("HomeProblem", shared.alertOf(offlineAlert, "HomeProblem")), "NoInternetCallSusan")
+          assert.strictEqual(shared.alertLine("HomeProblem", shared.alertOf(backOnlineAlert, "HomeProblem")), "LeaveNowTellingSusan")
+          assert.strictEqual(shared.alertLine("HomeProblem", shared.alertOf(timedOutAlert, "HomeProblem")), "CouldNotReachSusan")
+          assert.strictEqual(Exit.isFailure(wrongNumberDenied), true)
+          assert.strictEqual(shared.alertLine("HomeProblem", shared.alertOf(confirmedHazard, "HomeProblem")), "SusanHasYourMessage")
+          assert.strictEqual(gasAdded.openProblems.includes("WaterWontStop"), true)
+          assert.strictEqual(gasAdded.openProblems.includes("GasSmell"), true)
+          assert.strictEqual(gasPlumberPaused, true)
+          assert.strictEqual(shared.homePaused(hazardClosed), false)
+          assert.deepStrictEqual(shared.alertOf(hazardClosed, "HomeProblem"), { tag: "NoAlert" })
+          assert.strictEqual(Exit.isFailure(closeAgainDenied), true)
+          assert.strictEqual(shared.homePaused(helpAsked), false)
+          assert.strictEqual(shared.alertLine("HelpAsked", shared.alertOf(helpAsked, "HelpAsked")), "UseYourPhoneTellingSusan")
+          assert.strictEqual(shared.alertLine("HelpAsked", shared.alertOf(helpConfirmed, "HelpAsked")), "SusanHasYourMessage")
+          assert.deepStrictEqual(shared.alertOf(helpClosed, "HelpAsked"), { tag: "NoAlert" })
+        })
+      }
+    },
+  )
+})

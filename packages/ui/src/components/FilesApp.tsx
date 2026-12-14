@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { AppWindow, type AppWindowProps } from "./AppWindow.tsx";
 import { FileDocumentRow } from "./FileDocumentRow.tsx";
 import { FileTile } from "./FileTile.tsx";
@@ -24,6 +25,8 @@ export interface FilesDocument {
   id: string;
   name: string;
   detail?: string;
+  kind?: string;
+  unread?: boolean;
 }
 
 export type FilesTab = "photos" | "documents";
@@ -58,6 +61,10 @@ const filesAppLabels: FilesAppLabels = {
 export type FilesAppProps = Omit<AppWindowProps, "title" | "icon" | "nav" | "children"> & {
   /** Which list shows. */
   tab: FilesTab;
+  /** Hides the segmented tab switch when Photos or Documents opens as its own standalone app. */
+  hideTabs?: boolean;
+  /** Optional icon in the window header, replacing the default folder icon. */
+  icon?: ReactNode;
   /** `loading` the library is being read; `failed` it could not be, and Try again reads it again; `ready` it shows. */
   status?: "loading" | "failed" | "ready";
   /** Called by Try again after the library failed to load. */
@@ -75,6 +82,10 @@ export type FilesAppProps = Omit<AppWindowProps, "title" | "icon" | "nav" | "chi
   photoGroups: FilesPhotoGroup[];
   /** The documents, newest first. */
   documents: FilesDocument[];
+  /** Optional empty state when there are no saved photos. */
+  emptyPhotos?: ReactNode;
+  /** Optional empty state when there are no saved documents. */
+  emptyDocuments?: ReactNode;
   /** Called with the photo a person taps. */
   onOpenPhoto?: (id: string) => void;
   /** Called with the document whose Open a person taps. */
@@ -93,9 +104,13 @@ export type FilesAppProps = Omit<AppWindowProps, "title" | "icon" | "nav" | "chi
  */
 export function FilesApp({
   tab,
+  hideTabs = false,
+  icon,
   onTabChange,
   photoGroups,
   documents,
+  emptyPhotos,
+  emptyDocuments,
   onOpenPhoto,
   onOpenDocument,
   status = "ready",
@@ -111,29 +126,32 @@ export function FilesApp({
   const l = { ...filesAppLabels, ...labels };
   const ring = (id: string, radius: number) =>
     id === highlightId && <GuideRing gap={8} radius={radius + 8} motion="pulse" />;
+  const defaultIcon = (
+    <svg aria-hidden width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
+    </svg>
+  );
   return (
     <AppWindow
       title={title}
-      icon={
-        <svg aria-hidden width="26" height="26" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-          <path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z" />
-        </svg>
-      }
+      icon={icon ?? defaultIcon}
       {...props}
     >
-      <div className="mb-[18px] flex items-center gap-4">
-        <SegmentedControl
-          aria-label={title}
-          className="w-[432px] p-1.5 [&>button]:h-13"
-          options={[
-            { value: "photos", label: l.photos },
-            { value: "documents", label: l.documents },
-          ]}
-          value={tab}
-          onValueChange={(next) => next && onTabChange?.(next as FilesTab)}
-        />
-        <PageText tone="secondary" className="ml-auto">{l.hint}</PageText>
-      </div>
+      {!hideTabs && (
+        <div className="mb-[18px] flex items-center gap-4">
+          <SegmentedControl
+            aria-label={title}
+            className="w-[432px] p-1.5 [&>button]:h-13"
+            options={[
+              { value: "photos", label: l.photos },
+              { value: "documents", label: l.documents },
+            ]}
+            value={tab}
+            onValueChange={(next) => next && onTabChange?.(next as FilesTab)}
+          />
+          <PageText tone="secondary" className="ml-auto">{l.hint}</PageText>
+        </div>
+      )}
       {noMatch != null && <PageText tone="secondary" className="mb-[18px]">{l.noMatch.replace("{query}", noMatch)}</PageText>}
       {matches && matches.length > 1 && (
         <section aria-label={l.whichOne} className="mb-[22px]">
@@ -154,35 +172,41 @@ export function FilesApp({
           ))}
         </div>
       ) : tab === "photos"
-        ? photoGroups.map((group, index) => (
-            <section key={group.title} aria-label={group.title} className={index ? "mt-[22px]" : undefined}>
-              <PageHeading level="title" className={group.from ? "mb-1" : "mb-3"}>{group.title}</PageHeading>
-              {group.from ? <PageText tone="secondary" className="mb-3">{group.from}</PageText> : null}
-              <div className="grid grid-cols-4 gap-3.5">
-                {group.photos.map((photo) => (
-                  <div key={photo.id} className={photo.id === highlightId ? "relative" : "relative [content-visibility:auto] [contain-intrinsic-size:auto_150px]"}>
-                    <FileTile src={photo.src} label={photo.label} aria-current={photo.id === highlightId || undefined} className="w-full" onClick={() => onOpenPhoto?.(photo.id)} />
-                    {ring(photo.id, 18)}
+        ? photoGroups.length === 0 && emptyPhotos != null
+          ? emptyPhotos
+          : photoGroups.map((group, index) => (
+              <section key={group.title} aria-label={group.title} className={index ? "mt-[22px]" : undefined}>
+                <PageHeading level="title" className={group.from ? "mb-1" : "mb-3"}>{group.title}</PageHeading>
+                {group.from ? <PageText tone="secondary" className="mb-3">{group.from}</PageText> : null}
+                <div className="grid grid-cols-4 gap-3.5">
+                  {group.photos.map((photo) => (
+                    <div key={photo.id} className={photo.id === highlightId ? "relative" : "relative [content-visibility:auto] [contain-intrinsic-size:auto_150px]"}>
+                      <FileTile src={photo.src} label={photo.label} aria-current={photo.id === highlightId || undefined} className="w-full" onClick={() => onOpenPhoto?.(photo.id)} />
+                      {ring(photo.id, 18)}
+                    </div>
+                  ))}
+                </div>
+              </section>
+            ))
+        : documents.length === 0 && emptyDocuments != null
+          ? emptyDocuments
+          : (
+              <div className="flex flex-col gap-3">
+                {documents.map((document) => (
+                  <div key={document.id} className={document.id === highlightId ? "relative" : "relative [content-visibility:auto] [contain-intrinsic-size:auto_92px]"}>
+                    <FileDocumentRow
+                      name={document.name}
+                      detail={document.detail}
+                      kind={document.kind}
+                      unread={document.unread}
+                      aria-current={document.id === highlightId || undefined}
+                      onOpen={() => onOpenDocument?.(document.id)}
+                    />
+                    {ring(document.id, 22)}
                   </div>
                 ))}
               </div>
-            </section>
-          ))
-        : (
-            <div className="flex flex-col gap-3">
-              {documents.map((document) => (
-                <div key={document.id} className={document.id === highlightId ? "relative" : "relative [content-visibility:auto] [contain-intrinsic-size:auto_92px]"}>
-                  <FileDocumentRow
-                    name={document.name}
-                    detail={document.detail}
-                    aria-current={document.id === highlightId || undefined}
-                    onOpen={() => onOpenDocument?.(document.id)}
-                  />
-                  {ring(document.id, 22)}
-                </div>
-              ))}
-            </div>
-          )}
+            )}
     </AppWindow>
   );
 }

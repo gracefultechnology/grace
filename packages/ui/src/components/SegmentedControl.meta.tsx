@@ -8,6 +8,7 @@ export const meta: ComponentMeta<SegmentedControlProps> = {
   args: { "aria-label": "Text size", options: sizes, defaultValue: "Normal" },
   examples: {
     "In a field": { "aria-label": "Repeats", size: "sm", className: "w-[527px]", options: ["Never", "Every week", "Every month"].map((t) => ({ value: t, label: t })), defaultValue: "Never" },
+    "Mobile Care Plan": { "aria-label": "Care Plan Mode", size: "sm", className: "w-[316px]", options: ["Independent", "Collaborative", "Managed"].map((t) => ({ value: t, label: t })), defaultValue: "Collaborative" },
   },
   decorator: (story) => <div className="w-[852px] bg-background p-6">{story()}</div>,
   play: {
@@ -19,6 +20,10 @@ export const meta: ComponentMeta<SegmentedControlProps> = {
       await expect(args.onValueChange).toHaveBeenCalledTimes(1);
       await userEvent.click(canvas.getByRole("radio", { name: "Normal" }));
       await expect(args.onValueChange).toHaveBeenLastCalledWith("Normal");
+    },
+    "Mobile Care Plan": async ({ canvasElement }: { canvasElement: HTMLElement }) => {
+      const group = within(canvasElement).getByRole("radiogroup", { name: "Care Plan Mode" });
+      await expect(group.scrollWidth).toBeLessThanOrEqual(group.clientWidth);
     },
   },
 };

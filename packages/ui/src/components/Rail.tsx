@@ -14,6 +14,8 @@ export type RailProps = ComponentProps<"nav"> & {
   date: string;
   /** Status buttons under the clock, above the first divider: Wi-Fi. */
   status?: ReactNode;
+  /** Optional active call tile shown when a video call continues behind another app. */
+  callTile?: ReactNode;
   /** The footer buttons, at the bottom above the last divider: Settings. */
   footer?: ReactNode;
   /** What closes the rail under the last divider: the Ask Grace button. */
@@ -26,7 +28,7 @@ export type RailProps = ComponentProps<"nav"> & {
  * @model spec/app/shell.md
  * @design packages/design-system/design.md#glass
  */
-export function Rail({ battery, batteryLabel, time, period, date, status, footer, ask, className, children, ...props }: RailProps) {
+export function Rail({ battery, batteryLabel, time, period, date, status, callTile, footer, ask, className, children, ...props }: RailProps) {
   return (
     <nav
       className={cn(
@@ -42,6 +44,7 @@ export function Rail({ battery, batteryLabel, time, period, date, status, footer
       {status ? <div className="mt-3 flex flex-col gap-3">{status}</div> : null}
       <RailDivider className="my-4" />
       <div className="flex flex-col gap-3">{children}</div>
+      {callTile ? <div className="mt-3 flex flex-col items-center">{callTile}</div> : null}
       <div className="flex-1" />
       {footer ? <div className="flex flex-col gap-3">{footer}</div> : null}
       <RailDivider className="mt-[18px] mb-[22px]" />

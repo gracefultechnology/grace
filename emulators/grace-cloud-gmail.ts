@@ -31,6 +31,7 @@ import {
   resolveGoogleAuthOrigin,
   resolveSession,
   sessionAndRefreshCookies,
+  settleConnection,
   sha256Hex,
   type GraceCloudEmulatorOptions,
   type GraceCloudEmulatorState,
@@ -223,6 +224,14 @@ async function handleGoogleConnectionRoutes(
   if (req.method === "GET" && req.pathname === "/api/v1/eliza/google/connect/callback") {
     const code = req.query.code ?? "";
     const oauthState = req.query.state ?? "";
+    const saved = state.googleOauthStates[oauthState];
+    if (!saved || (saved.sessionId && state.connectionSessions[saved.sessionId]?.status !== "pending")) {
+      jsonReply(req, res, 409, { error: "session_closed" });
+      return true;
+    }
+    delete state.googleOauthStates[oauthState];
+    let token: string | undefined;
+    let email: string | undefined;
     const fetchImpl = options.fetchImpl ?? globalThis.fetch;
     if (options.googleOrigin && code) {
       const headers: Record<string, string> = { "content-type": "application/x-www-form-urlencoded" };
@@ -241,30 +250,30 @@ async function handleGoogleConnectionRoutes(
         const tokenJson = asRecord(await tokenRes.json());
         const accessToken = asString(tokenJson?.access_token);
         if (accessToken) {
-          state.googleAccessToken = accessToken;
+          token = accessToken;
           const infoRes = await fetchImpl(`${options.googleOrigin}/v1/userinfo`, {
             headers: { authorization: `Bearer ${accessToken}` },
           });
           if (infoRes.ok) {
             const info = asRecord(await infoRes.json());
-            const email = asString(info?.email);
-            if (email) state.googleEmail = email;
+            email = asString(info?.email);
           }
         }
       }
     }
-    state.googleConnected = true;
-    const saved = state.googleOauthStates[oauthState];
-    if (saved?.sessionId && state.connectionSessions[saved.sessionId]) {
-      const existing = state.connectionSessions[saved.sessionId];
-      state.connectionSessions[saved.sessionId] = {
-        ...existing,
-        status: "allowed",
-        address: state.googleEmail,
-      };
+    if (!token || !email || req.query.error) {
+      if (saved.sessionId) settleConnection(state, saved.sessionId, "refused");
+      jsonReply(req, res, 400, { error: "google_consent_failed" });
+      return true;
     }
-    delete state.googleOauthStates[oauthState];
-    if (saved?.passwordBackup || saved?.webSignIn) {
+    if (saved.sessionId && !settleConnection(state, saved.sessionId, "allowed", email)) {
+      jsonReply(req, res, 409, { error: "session_closed" });
+      return true;
+    }
+    state.googleAccessToken = token;
+    state.googleEmail = email;
+    state.googleConnected = true;
+    if (saved.passwordBackup || saved.webSignIn) {
       const { session, refresh } = issueSessionPair(state, state.googleEmail, {
         accountId: saved.accountId,
         displayName: "Grace Member",
@@ -301,6 +310,8 @@ async function handleGoogleConnectionRoutes(
     }
     state.googleAccessToken = undefined;
     state.googleConnected = false;
+    state.calendarReminders = {};
+    state.calendarIdempotency = {};
     jsonReply(req, res, 200, { ok: true, connected: false });
     return true;
   }

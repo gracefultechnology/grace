@@ -1,0 +1,58 @@
+// spec/concierge/outboundVoice.md, "Story: Place outbound calls from an A-attested shared pool without spoofing or a dedicated agent number"; spec/concierge/medicationsAndRefills.md, "Story: Keep the list of medicines and look up labels without identity"; spec/concierge/ridePlanning.md, "Story: Book a ride"; spec/concierge/groceryAndErrands.md, "Story: Restock the usual"; spec/concierge/billPayGuardrails.md, "Story: Dispatch portal or Checkbook.io payments with zero server PAN storage"; spec/concierge/homeServices.md, "Story: Find and hire help"
+import { type RxNormOpenFdaOptions, parseHttpTimeoutMs } from "./providerHttp.ts"
+import { makeOutboundVoiceProviderHttp } from "./providers/voice.vibe"
+import { makeRxNormOpenFdaDrugLookupProvider } from "./providers/drugs.vibe"
+import { makeRideDispatchProviderHttp } from "./providers/rides.vibe"
+import { makeGroceryMerchantProviderHttp } from "./providers/grocery.vibe"
+import { makeBillPayProviderHttp } from "./providers/billPay.vibe"
+import { makePlaceSearchProviderHttp } from "./providers/places.vibe"
+import type { ConciergeProvidersHttpEnv } from "./providers/env.ts"
+
+export {
+  GOOGLE_PLACES_FIELD_MASK,
+  RXCUI_VALIDATION_ERROR,
+  isAllowedProviderUrl,
+  isSafePathSegmentId,
+  isValidRxCui,
+  redactSensitiveFields,
+  verifyPathSegmentId,
+  verifyProviderUrl,
+  verifyRxcui,
+  type FetchedBillPaymentStatus,
+  type FetchedPlaidItemExchange,
+  type FetchedPlaidLinkToken,
+  type FetchedPlaidTransaction,
+  type FetchedPlaidTransactionsSync,
+  type FetchedRideQuote,
+  type FetchedRideStatus,
+  type FetchedShoppingListLink,
+  type RxNormOpenFdaOptions,
+} from "./providerHttp.ts"
+export { ProviderBoundaryError } from "./providers/boundary.vibe"
+export type { ConciergeProvidersHttpEnv } from "./providers/env.ts"
+export { type SharedPoolDialRequest, type OutboundDialReceipt, type DisclosureReceipt, type HoldMonitorReceipt, type ConferenceBridgeReceipt, type VoicemailReceipt, type HangupReceipt, OutboundVoiceProvider } from "./providers/voice.vibe"
+export { type DrugLabelInfo, DrugLookupProvider, makeRxNormOpenFdaDrugLookupProvider } from "./providers/drugs.vibe"
+export { type ActiveRideProvider, type RideLocation, type RideQuoteRequest, type RideDispatchRequest, type RideDispatchReceipt, type RideCancelReceipt, type RideLookupRequest, RideDispatchProvider } from "./providers/rides.vibe"
+export { type GroceryCartSubmitRequest, type GrocerySubmissionReceipt, type ShoppingListItemInput, type ShoppingListLinkRequest, GroceryMerchantProvider } from "./providers/grocery.vibe"
+export { type PortalPaymentRequest, type CheckbookCheckRequest, type BillDispatchReceipt, type BillPaymentLookupRequest, BillPayProvider } from "./providers/billPay.vibe"
+export { type PlaceCandidate, type PlaceDetails, PlaceSearchProvider } from "./providers/places.vibe"
+
+export const makeConciergeProvidersHttpLayer = (
+  env: ConciergeProvidersHttpEnv = {},
+) => {
+  const timeoutMs = parseHttpTimeoutMs(env.CONCIERGE_HTTP_TIMEOUT_MS)
+  const drugOptions: RxNormOpenFdaOptions = {
+    ...(env.RXNAV_BASE_URL === undefined ? {} : { rxNavBaseUrl: env.RXNAV_BASE_URL }),
+    ...(env.OPENFDA_BASE_URL === undefined ? {} : { openFdaBaseUrl: env.OPENFDA_BASE_URL }),
+    ...(env.OPENFDA_API_KEY === undefined ? {} : { openFdaApiKey: env.OPENFDA_API_KEY }),
+    timeoutMs,
+  }
+  return Layer.mergeAll(
+    makeOutboundVoiceProviderHttp(env, timeoutMs),
+    makeRxNormOpenFdaDrugLookupProvider(drugOptions),
+    makeRideDispatchProviderHttp(env, timeoutMs),
+    makeGroceryMerchantProviderHttp(env, timeoutMs),
+    makeBillPayProviderHttp(env, timeoutMs),
+    makePlaceSearchProviderHttp(env, timeoutMs),
+  )
+}

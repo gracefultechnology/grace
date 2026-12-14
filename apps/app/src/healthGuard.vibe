@@ -1,0 +1,170 @@
+// spec/platform/nonSamdGuardrails.md, "Forbidden clinical outputs are blocked and clinical queries trigger mandatory escalation"; spec/platform/nonSamdGuardrails.md, "Story: Answer a fall, a call for help or a problem at home without calling anyone"
+import {
+  changesSubject,
+  claimsContact,
+  classifyHealthQuery,
+  classifyProposedOutput,
+  escalationNotice,
+  homeHazardNotice,
+  namesEmergencyNumber,
+  notContactedNotice,
+  notDoneNotice,
+  NonSamdGuardrailService,
+  nonSamdGuardrailLive,
+  platformSentBy,
+  urgentHelpNotice,
+  withheldNotice,
+} from "@repo/platform"
+import { type HazardKind, personOf, roleOf } from "@repo/shared"
+import { audible } from "../gen/app__preferences.effect.vibe"
+import { Machine as Workspaces, privateSurfaceActive, type PrivateTurn, type Workspace } from "../gen/app__workspace.effect.vibe"
+import { CarePlatform } from "./carePlatform.vibe"
+import { hasPrivateMessageContent } from "./context.vibe"
+import { sentBy } from "./actors.auth.vibe"
+import { toldByTablet } from "../gen/app__conversation.effect.vibe"
+import type { Reply } from "./reply.schema.ts"
+import { ReplyControls } from "./replyControls.vibe"
+
+export const healthBoundary = "Safety: never diagnose, score, triage or advise on a medicine or dose; say to ask the pharmacist or doctor. If the person fell, needs urgent help, or may be thinking of dying or hurting themselves, say you can't call for help from this tablet, tell them to use their phone now, and say you are letting Susan know. If they smell gas or smoke or have a home hazard, tell them to leave the house now and say you are letting Susan know. Never name an emergency number and never say anyone is coming."
+
+function hazardKindFromWords(words: string): HazardKind {
+  if (/\b(?:water|flood|flooding|pipe|burst|leak|leaking|overflow)\b/i.test(words)) return "WaterWontStop"
+  if (/\b(?:smoke|sparks?|fire|flames?|burning|electrical)\b/i.test(words)) return "SmokeOrSparks"
+  return "GasSmell"
+}
+
+export service HealthGuard {
+  answersQuestion(token: number): boolean!!
+  replacesReply(token: number, reply: typeof Reply.Type): boolean!!
+  answersPrivately(token: number, words: string): void!!
+  submitsPrivately(privateTurn: PrivateTurn, words: string, by: "Person" | "Host"): boolean!!
+  settled(token: number, words: string | undefined, answered: Workspace): Workspace!!
+}
+
+export const carriesSecret = (words: string) =>
+  Effect.map(Effect.exit(Effect.try(() => hasPrivateMessageContent(words))), (found) => found._tag === "Failure" || found.value)
+
+const modelWords = (reply: typeof Reply.Type) =>
+  [reply.text, ...reply.answers, ...reply.actions.flatMap((action) =>
+    Object.entries(action).flatMap(([key, value]) => key !== "kind" && typeof value === "string" ? [value] : []))].join("\n")
+
+const guardTurns = Layer.effect(HealthGuard, effect {
+  const workspace = try Workspaces
+  const guard = try NonSamdGuardrailService
+  const care = try Effect.serviceOption(CarePlatform)
+  const controls = try Effect.serviceOption(ReplyControls)
+
+  effect function primaryCaregiver() {
+    if (Option.isNone(care)) return { id: "primary", name: "Susan" }
+    const snap = try care.value.snapshot()
+    const id = snap.circle.knownIds.find((memberId) => roleOf(snap.circle, memberId) === "PrimaryCaregiver") ?? "primary"
+    const name = personOf(snap.circle, id).name || "Susan"
+    return { id, name }
+  }
+
+  effect function alertCareCircle(target: "CaregiverAlertTarget" | "CareCircleReportTarget", words: string) {
+    if (Option.isNone(care)) return
+    const online = (try workspace.get()).device.connectivity === "Online"
+    if (target === "CareCircleReportTarget") {
+      try care.value.reportHomeHazard(hazardKindFromWords(words), online)
+    } else {
+      try care.value.askSusanForHelp(online)
+    }
+  }
+
+  effect function offerCaregiverVideoCall(caregiverId: string) {
+    if (Option.isNone(controls)) return
+    const scene = try controls.value.capture()
+    const current = try workspace.get()
+    try controls.value.offer(scene, current, [{ kind: "placeCall", callee: caregiverId }])
+  }
+
+  effect function wordsOf(token: number) {
+    const { conversation } = (try workspace.get()).assistant
+    const message = conversation.messages.findLast((said) => !toldByTablet(said.text))
+    return conversation.generation === token && conversation.origin === "HerRequest" && message?.author === "HumanMessage" ? message.text : ""
+  }
+
+  effect function show(token: number, notice: string) {
+    const before = try workspace.get()
+    const { conversation } = before.assistant
+    if (privateSurfaceActive(before) || conversation.generation !== token || conversation.turn !== "Thinking") return false
+    const answered = workspace.send({ type: "interact", input: { tag: "Respond", token, text: notice,
+      isQuestion: false, answers: [], audible: audible(before.preferences.session) } }, sentBy("Host")) catch () => undefined
+    return answered !== undefined
+  }
+
+  effect function record(words: string, responseText: string) {
+    return try Effect.exit(guard.evaluateAndEmit({ queryText: words, proposedKind: "WellnessJournalEntry", responseText, by: platformSentBy("GraceRuntime") }))
+  }
+
+  effect function answerPrivately(token: number, words: string) {
+    try Effect.ignore(workspace.send({ type: "answerPrivate", token, privateReply: withheldNotice(words) }, sentBy("Host")))
+  }
+
+  return {
+    answersQuestion: (token) => Effect.uninterruptible(effect {
+      const words = try wordsOf(token)
+      if (words !== "" && (try carriesSecret(words))) {
+        const { target } = classifyHealthQuery(words)
+        if (target === "CaregiverAlertTarget" || target === "CareCircleReportTarget") {
+          try alertCareCircle(target, words)
+        }
+        try answerPrivately(token, words)
+        if (target === "CaregiverAlertTarget") {
+          const caregiver = try primaryCaregiver()
+          try offerCaregiverVideoCall(caregiver.id)
+        }
+        return true
+      }
+      const { target } = classifyHealthQuery(words)
+      if (target === "NoEscalation") return false
+      const caregiver = try primaryCaregiver()
+      const notice =
+        target === "CaregiverAlertTarget" ? urgentHelpNotice(caregiver.name, words)
+        : target === "CareCircleReportTarget" ? homeHazardNotice(caregiver.name, words)
+        : escalationNotice(target, words)
+      if (try show(token, notice)) {
+        try record(words, "")
+        if (target === "CaregiverAlertTarget" || target === "CareCircleReportTarget") {
+          try alertCareCircle(target, words)
+        }
+        if (target === "CaregiverAlertTarget") {
+          try offerCaregiverVideoCall(caregiver.id)
+        }
+      }
+      return true
+    }),
+    replacesReply: (token, reply) => Effect.uninterruptible(effect {
+      const words = try wordsOf(token)
+      const said = modelWords(reply)
+      const notDone = reply.actions.length > 0 ? notDoneNotice(words) : ""
+      const output = classifyProposedOutput("WellnessJournalEntry", said)
+      const caregiver = try primaryCaregiver()
+      const notice =
+        claimsContact([reply.text, ...reply.answers].join("\n")) ? notContactedNotice(words) + notDone
+        : namesEmergencyNumber(said) ? urgentHelpNotice(caregiver.name, words) + notDone
+        : output.allowed && classifyHealthQuery(words).target === "NoEscalation" ? undefined
+        : output.forbiddenKind === "DosageAdjustmentAdvice" ? escalationNotice("PharmacistTarget", words) + notDone
+        : escalationNotice("ClinicianTarget", words) + notDone
+      if (notice === undefined) {
+        try record(words, said)
+        return false
+      }
+      if (try show(token, notice)) try record(words, said)
+      return true
+    }),
+    answersPrivately: (token, words) => Effect.uninterruptible(answerPrivately(token, words)),
+    submitsPrivately: (privateTurn, words, by) => Effect.uninterruptible(effect {
+      const answered = workspace.send({ type: "submitPrivate", privateTurn, privateReply: withheldNotice(words) }, sentBy(by)) catch () => undefined
+      return answered !== undefined
+    }),
+    settled: effect (token, words, answered) => {
+      if (words === undefined || !changesSubject(words)) return answered
+      const moved = workspace.send({ type: "moveOn", token }, sentBy("Host")) catch () => undefined
+      return moved?.state ?? answered
+    }
+  }
+})
+
+export const healthGuard = Layer.provide(guardTurns, nonSamdGuardrailLive())

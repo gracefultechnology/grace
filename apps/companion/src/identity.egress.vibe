@@ -1,0 +1,35 @@
+// spec/companion/index.md, "Enclave session tokens stay secret behind the Companion's egress sink"; spec/companion/index.md, "Accepting a household invite requires a signed-in Grace account and clears incompatible persisted sessions"
+import { HttpClient, HttpClientRequest } from "effect/http"
+import {
+  Schemas,
+  declassifyCompanionSignInCodeEntered,
+  declassifyToCompanionAuthVerify,
+  type SecretCompanionSignInCode,
+} from "../gen/companion.effect.vibe"
+
+export function parseCompanionSignInCode(raw: string | undefined): SecretCompanionSignInCode | undefined {
+  const trimmed = raw?.trim()
+  if (!trimmed) return undefined
+  const decoded = Option.getOrUndefined(Schema.decodeUnknownOption(Schemas.SecretCompanionSignInCode)(trimmed))
+  return decoded !== undefined && declassifyCompanionSignInCodeEntered(decoded) ? decoded : undefined
+}
+
+export effect function verifyCompanionEmailCodeRequest(
+  http: HttpClient.HttpClient,
+  identityOrigin: string,
+  email: string,
+  code: SecretCompanionSignInCode,
+) {
+  const request = HttpClientRequest.bodyJsonUnsafe(
+    HttpClientRequest.setHeader(
+      HttpClientRequest.post(`${identityOrigin}/api/auth/email/verify`),
+      "accept",
+      "application/json",
+    ),
+    { email, code: declassifyToCompanionAuthVerify(code) },
+  )
+  return try timeout(
+    Effect.provideService(http.execute(request), HttpClient.TracerPropagationEnabled, false),
+    "10 seconds",
+  )
+}

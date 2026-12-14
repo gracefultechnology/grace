@@ -128,7 +128,7 @@ it('Managed tablet installs update silently (spec/app/updates.md, "Story: Keep G
   });
 
   await expect.element(page.getByText("Grace tablet · 0.1.0 · Managed tablet")).toBeVisible();
-  await expect.element(page.getByText("Everything is up to date.")).toBeVisible();
+  await expect.element(page.getByText(/Everything is up to date\./)).toBeVisible();
   await expect.element(page.getByText("System updates")).not.toBeInTheDocument();
 
   await tapMatch(/^Check for updates/);
@@ -155,7 +155,7 @@ it('Managed tablet installs update silently (spec/app/updates.md, "Story: Keep G
 
   await tapMatch(/^Install update/);
   await expect.element(page.getByText("Grace tablet · 0.1.1 · Managed tablet")).toBeVisible();
-  await expect.element(page.getByText("Everything is up to date.")).toBeVisible();
+  await expect.element(page.getByText(/Everything is up to date\./)).toBeVisible();
   expect(updater.installCalls()).toBe(1);
 });
 
@@ -178,7 +178,7 @@ it('Rejects bad signer and downgrade (spec/app/updates.md, "Only a newer candida
   for (const offer of rejectedOffers) {
     updater.setHandlers({ check: () => offer });
     await tapMatch(/^Check for updates/);
-    await expect.element(page.getByText("Everything is up to date.")).toBeVisible();
+    await expect.element(page.getByText(/Everything is up to date\./)).toBeVisible();
     await expect.element(page.getByRole("button", { name: /^Install update/ })).not.toBeInTheDocument();
   }
 });
@@ -265,7 +265,7 @@ it('Standard APK prompts for install permission (spec/app/updates.md, "Silent in
 
   await tapMatch(/^Install update/);
   await expect.element(page.getByText("Grace tablet · 0.1.1")).toBeVisible();
-  await expect.element(page.getByText("Everything is up to date.")).toBeVisible();
+  await expect.element(page.getByText(/Everything is up to date\./)).toBeVisible();
   expect(updater.installCalls()).toBe(1);
 });
 

@@ -19,6 +19,22 @@ final class GracePasswordsOwner {
  private static volatile boolean changingAccount;
  private static volatile long generation;
  private static Enrollment enrollment;
+ private static Runnable closeCards;
+
+ static synchronized boolean claimCards(long expected, Runnable close) {
+  if (generation != expected || changingAccount || enrollment != null || closeCards != null) return false;
+  closeCards = close;
+  return true;
+ }
+
+ static synchronized void releaseCards(Runnable close) {
+  if (closeCards == close) closeCards = null;
+ }
+
+ private static void invalidateOwner() {
+  generation++;
+  if (closeCards != null) closeCards.run();
+ }
 
  static final class Enrollment implements AutoCloseable {
   @Override public void close() {
@@ -33,7 +49,7 @@ final class GracePasswordsOwner {
   synchronized (GracePasswordsOwner.class) {
    if (enrollment != null || changingAccount) throw new IllegalStateException("Sign-in is already in progress");
    enrollment = lease;
-   generation++;
+   invalidateOwner();
   }
   try {
    PasswordVaultAccess.get(context).lockAndClose();
@@ -48,7 +64,7 @@ final class GracePasswordsOwner {
 
  private static JsonCredentialSlots custody(Context context) {
   return new JsonCredentialSlots(new File(context.getNoBackupFilesDir(), "standalone-password-account"),
-    "technology.graceful.grace.password.standalone-owner.v1", slot -> 1024);
+    "technology.graceful.grace.password.standalone-owner.v1", slot -> slot != null ? 1024 : 0);
  }
 
  private static boolean hasNoPriorOwner(Context context) {
@@ -154,7 +170,8 @@ final class GracePasswordsOwner {
  }
 
  static void enteringAccountChange(Context context) throws Exception {
-  synchronized (GracePasswordsOwner.class) { changingAccount = true; generation++; }
+  synchronized (GracePasswordsOwner.class) { changingAccount = true; invalidateOwner(); }
+  TabletReminderAlarms.clearNotice(context);
   PasswordVaultAccess.get(context).lockAndClose();
  }
 

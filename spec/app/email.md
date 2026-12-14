@@ -633,6 +633,23 @@ pure def sometimesScamWarningShown(m: Mailbox): bool = showsScamWarning(m)
 pure def sometimesFlaggedLinkHeld(m: Mailbox): bool = m.link.status == LinkHeld
 ```
 
+### A confirmed bill never flagged as a scam shows one bill row with Help me pay this bill
+
+Under the subject of a confirmed bill email, one calm row says "A bill from
+Riverside Electric · $84.20 due Dec 12" with the glass pill Help me pay this
+bill, which opens the task from this email ([handoffs](./handoffs.md)). A
+message flagged as a scam shows the warning and never a bill row. An email
+about an appointment shows instead the calendar's row, "In your calendar ·
+Tomorrow at 10 am" or Add to calendar, as [calendars](./calendars.md) decides;
+it never saves anything on its own.
+
+```quint
+pure def showsBillRow(m: Mailbox): bool = billReady(m) and not(showsScamWarning(m)) and m.warning.evidence == ""
+pure def lawAFlaggedMessageShowsNoBillRow(m: Mailbox): bool =
+  m.warning.evidence != "" implies not(showsBillRow(m))
+pure def sometimesABillRowIsShown(m: Mailbox): bool = showsBillRow(m)
+```
+
 ## Story: Write or reply and confirm before sending
 
 > As a user, I want to review the actual recipient and message, correct them,
@@ -719,7 +736,7 @@ What the composer is asking her is the mailbox's, so Grace is told it too
 (`prototype/index.html:2228`): the recipient picker and which row
 it fills, whether she tapped Add next to "Cc/Bcc", and whether she is
 choosing a photo or a file to attach (lines 2016–2021, 2329–2340). Write,
-Forward (Grace's too) and Share from Files open the new email at its
+Forward (Grace's too) and Share from Photos or Documents open the new email at its
 recipient picker (`PickNewEmail`). Otherwise only the person opens or closes
 them, only while she can edit the draft: + next to To, Cc or Bcc opens the
 picker for that row, and Back closes it. Choosing or giving a recipient
@@ -1049,9 +1066,9 @@ atomically fences writes by that serial and retains deletion tombstones, so a
 delayed older Save cannot resurrect a deleted draft after restart. The composer may
 close while storage is pending but another draft cannot overwrite it. Failure
 reopens the recoverable draft. Saving gives the provider each attachment's own
-bytes, a photo taken on the tablet or a file from Files included, so the saved
+bytes, a photo taken on the tablet or a file from Photos or Documents included, so the saved
 draft holds them. Saving prepares the attachments as sending does, so a draft
-holding one that cannot be sent (its bytes gone from Files, or a kind or size
+holding one that cannot be sent (its bytes gone from the library, or a kind or size
 email cannot carry) is never saved without it: the save fails, the draft stays
 on the tablet exactly as it was and reopens, and the composer names each
 attachment that cannot go and why: a kind email cannot carry or bytes no longer
@@ -1258,7 +1275,7 @@ pure def sometimesSentDraftAwaitsRemoval(m: Mailbox): bool = m.sentDrafts.size()
 The gallery shows the selected photo and moves only within this message's
 ordered photos; after it moves past the first photo, Back still returns to its
 message. PDF Back returns to its message. Save one, Save all, Forward and
-Files sharing carry immutable source/content IDs. File names are
+sharing from Photos or Documents carry immutable source/content IDs. File names are
 labels. The atomic message-read manifest supplies all assets in provider order, with
 unique immutable IDs and sources. Forwarding a whole message always copies this
 complete manifest; individual-attachment forwarding copies only the selection,
@@ -1275,9 +1292,12 @@ and stays editable. The person can remove or replace incompatible attachments
 before saving to the provider or sending. Grace keeps the original filenames
 and formats.
 
-Saving is dispatched to [Files](./files.md). `mayExportAttachments`
-is the source authorization check before the host constructs its `FileImport`;
-only Files' durable acknowledgment permits “Saved to Files”. There is no Print:
+Saving is dispatched to the library ([files](./files.md)): a photo goes to
+Photos and any other attachment to Documents, so Save all is "Save all to
+Photos" for photos, a photo's button is "Save to Photos" and a PDF's "Save to
+Documents". `mayExportAttachments` is the source authorization check before
+the host constructs its `FileImport`; only the library's durable
+acknowledgment permits "Saved to Photos" or "Saved to Documents". There is no Print:
 the prototype offers none. Preview uses actual content, pages and errors, not the
 prototype's fixed two-page sample. Dangerous links/content cannot authorize an
 action, including when a scam warning is displayed.
@@ -1338,6 +1358,17 @@ pure def sometimesBackFromLaterPhoto(m: Mailbox): bool =
 pure def sometimesForwardedViewedAttachment(m: Mailbox): bool =
   m.composeVisible and m.view == Attachment and m.draftVersion == 0 and
   m.draftAttachments.length() == 1 and m.draftAttachments == selectedAssets(m, Set(m.attachmentRef))
+```
+
+### A saved photo goes to Photos and any other saved attachment to Documents
+
+The save button names where the file will go, and the notice after the
+library's acknowledgment names the same place.
+
+```quint
+type SavedTo = ToPhotos | ToDocuments
+pure def savedTo(asset: F::SavedFile): SavedTo = if (asset.kind == F::Photo) ToPhotos else ToDocuments
+pure def lawOnlyAPhotoIsSavedToPhotos(asset: F::SavedFile): bool = (savedTo(asset) == ToPhotos) iff (asset.kind == F::Photo)
 ```
 
 ### A mailbox is valid when it meets every rule above

@@ -1,0 +1,244 @@
+// @vitest-environment happy-dom
+// spec/app/conversation.md, "Story: Talk or type without losing the conversation"; spec/app/agentActions.md, "Only Margaret's own current turn makes Grace act, on any screen"; spec/app/conversation.md, "Detected private content is removed before the conversation continues"; spec/app/localPii.md, "Story: Enable or disable local PII redaction and load or unload its model"
+import { it } from "@effect/vitest"
+import { expect } from "vitest"
+import { executeToolSearch, plannerProfileOf, type configurePlannerProfile } from "../../../vendor/eliza/packages/agent-host/src/conversation/planner-profile.vibe"
+import { parseEmbeddedAgentData } from "../../../vendor/eliza/packages/os/android/embedded-agent-config.mjs"
+import { GRACE_APP_GUIDE_SECTIONS, GRACE_DOMAIN_GUIDE_TEXT } from "../agent/appGuide.ts"
+import character from "../agent/character.json" with { type: "json" }
+import { applyGracePlannerProfile, applyLocalPiiSetting, GRACE_CORE_TOOLS, GRACE_PRODUCT_PLUGIN_NAME, graceProductPlugin, LOCAL_PII_ENABLED_SETTING, LOCAL_PII_ROUTE_PATH, PII_ENTITY_RECOGNIZER_SERVICE_NAME } from "../agent/graceProductPlugin.vibe"
+import policy from "../agent/policy.json" with { type: "json" }
+import agentConfig from "../android/agent.json" with { type: "json" }
+import { initial as initialAccounts } from "../gen/app__accounts.ts"
+import { initial as initialMailChoices } from "../gen/app__mailboxes.ts"
+import { initial as initialProposal } from "../gen/app__proposal.ts"
+import { initial as initialWorkspace } from "../gen/app__workspace.ts"
+import { render, vocabulary, type Scene } from "../src/context.vibe"
+import { Action, Reply, tapOnlyCareActions } from "../src/reply.schema.ts"
+import { extractStreamingReplyText, safeStreamingText, screenStreamingText } from "../src/streamText.ts"
+
+type PlannerRuntime = Parameters<typeof configurePlannerProfile>[0]
+type ToolSearchRuntime = Parameters<typeof executeToolSearch>[0]
+type ToolSearchMessage = Parameters<typeof executeToolSearch>[1]
+
+function fakePlannerRuntime(initPromise?: Promise<void>) {
+  return {
+    getSetting: () => undefined,
+    ...(initPromise === undefined ? {} : { initPromise }),
+  } as unknown as PlannerRuntime & ToolSearchRuntime
+}
+
+const emptySearchMessage = {
+  id: "00000000-0000-4000-8000-000000000001",
+  entityId: "00000000-0000-4000-8000-000000000002",
+  roomId: "00000000-0000-4000-8000-000000000003",
+  content: { text: "", source: "device" },
+} as unknown as ToolSearchMessage
+
+it.live("streamText incrementally decodes JSON text fields without exposing raw JSON syntax or unsafe content", () => effect {
+  try Effect.try(() => {
+    expect(extractStreamingReplyText("")).toBeUndefined()
+    expect(extractStreamingReplyText("{")).toBeUndefined()
+    expect(extractStreamingReplyText('{"actions": [], "text": ')).toBeUndefined()
+    expect(extractStreamingReplyText('{"text": "')).toBeUndefined()
+    expect(extractStreamingReplyText('{"text": "Hello')).toBe("Hello")
+    expect(extractStreamingReplyText('{"text": "It\\u2019s ready\\nTap \\"Next\\"')).toBe('It’s ready\nTap "Next"')
+    expect(extractStreamingReplyText('{"text": "Trailing backslash\\')).toBe("Trailing backslash")
+    expect(extractStreamingReplyText('```json\n{"isQuestion": false, "text": "Your calendar is clear."')).toBe("Your calendar is clear.")
+    expect(extractStreamingReplyText("Plain text reply")).toBe("Plain text reply")
+
+    expect(safeStreamingText('{"text": "Good morning! How can I help?"}')).toBe("Good morning! How can I help?")
+    expect(safeStreamingText('{"text": "Your password is secret123"}')).toBeUndefined()
+    expect(safeStreamingText('{"text": "Call 911 right away."}')).toBeUndefined()
+    expect(safeStreamingText('{"text": "I called your daughter for you."}')).toBeUndefined()
+    expect(screenStreamingText("You should take 500mg ibuprofen twice daily to treat this.")).toBeUndefined()
+  })
+})
+
+it.live("Path E product plugin configures core tools and searchable appGuideSections and survives initPromise", () => effect {
+  try tryPromise(async () => {
+    let resolveInit: (() => void) | undefined
+    const initPromise = new Promise<void>((resolve) => { resolveInit = resolve })
+    const runtime = fakePlannerRuntime(initPromise)
+
+    await graceProductPlugin.init?.({}, runtime)
+    const initialProfile = plannerProfileOf(runtime)
+    expect(initialProfile.coreTools).toEqual([...GRACE_CORE_TOOLS])
+    expect(initialProfile.appGuideSections?.map((section) => section.id)).toEqual(
+      GRACE_APP_GUIDE_SECTIONS.map((section) => section.id),
+    )
+
+    applyGracePlannerProfile(runtime)
+    resolveInit?.()
+    await initPromise
+    await Promise.resolve()
+    expect(plannerProfileOf(runtime).coreTools).toEqual(["IGNORE", "NONE", "REPLY"])
+
+    const browserSearch = executeToolSearch(runtime, emptySearchMessage, [], {
+      query: "walkthrough browser commitment point highlight",
+      kind: "app_guide",
+      limit: 3,
+    }, ["OWNER"])
+    expect(browserSearch.success).toBe(true)
+    expect(browserSearch.text).toContain("websites-and-walkthroughs")
+
+    const calendarSearch = executeToolSearch(runtime, emptySearchMessage, [], {
+      query: "appointment calendar reminder",
+      kind: "app_guide",
+      limit: 3,
+    }, ["OWNER"])
+    expect(calendarSearch.success).toBe(true)
+    expect(calendarSearch.text).toContain("calendar-rules")
+
+    const readPlanSearch = executeToolSearch(runtime, emptySearchMessage, [], {
+      query: "proposeReadPlan statement bill pay",
+      kind: "app_guide",
+      limit: 3,
+    }, ["OWNER"])
+    expect(readPlanSearch.success).toBe(true)
+    expect(readPlanSearch.text).toContain("read-plans-and-files")
+  })
+})
+
+it.live("character.json, policy.json, and android/agent.json stay compact, reconciled, and Path E ready", () => effect {
+  try Effect.try(() => {
+    expect(character.system.length).toBeLessThan(2500)
+    expect(character.system).toContain("tool_search")
+    expect(character.system).toContain("app_guide")
+    expect(character.system).toContain("mode=voice")
+    expect(character.system).toContain("mode=typed")
+    expect(GRACE_DOMAIN_GUIDE_TEXT.length).toBeGreaterThan(500)
+    expect(character.system).not.toMatch(/sk-[A-Za-z0-9]|AIza|AKIA|-----BEGIN/)
+
+    expect(GRACE_PRODUCT_PLUGIN_NAME).toBe("@repo/app")
+    expect(Object.keys(policy.plugins.load)).toEqual([GRACE_PRODUCT_PLUGIN_NAME, "@elizaos/plugin-local-inference"])
+    expect(Object.hasOwn(policy.plugins.refuse, "@elizaos/plugin-local-inference")).toBe(false)
+    expect(Object.keys(policy.actions.upstream.plannerTools)).toEqual(expect.arrayContaining(["tool_search", "run_action", "get_live_context"]))
+
+    const parsedAgent = parseEmbeddedAgentData({
+      host: {
+        ...agentConfig,
+        cloud: { baseUrl: "https://api.grace.test", smallModel: policy.model, largeModel: policy.model },
+        privacy: { secretSwap: true, piiSwap: true, localPiiRedaction: false },
+      },
+      character,
+      policy: {
+        schema: 1,
+        actions: { allowed: policy.actions.upstream.allow, refused: policy.actions.upstream.refuse, grace: policy.actions.grace },
+        plugins: { load: Object.keys(policy.plugins.load) },
+      },
+    })
+    const routes = Schema.decodeUnknownSync(Schema.Struct({
+      routes: Schema.Array(Schema.Struct({ method: Schema.String, path: Schema.instanceOf(RegExp) })),
+    }))(parsedAgent).routes
+    expect(routes.some((route) => route.method === "POST" && route.path.test("/api/turns/warm"))).toBe(true)
+    expect(routes.some((route) => route.method === "POST" && route.path.test(LOCAL_PII_ROUTE_PATH))).toBe(true)
+    expect(routes.some((route) => route.method === "POST" && route.path.test("/api/conversations/c1/messages/m1/heard"))).toBe(true)
+
+    const policyGraceKinds = new Set(Object.values(policy.actions.grace).flatMap((group) => group.returns))
+    const schemaActionKinds = Action.members.map((member) => {
+      const kindField = member.fields.kind
+      return "literal" in kindField ? String(kindField.literal) : ""
+    }).filter(Boolean)
+    for (const kind of schemaActionKinds) {
+      expect(policyGraceKinds.has(kind), `Missing ${kind} in policy.actions.grace`).toBe(true)
+    }
+
+    expect(agentConfig.environment.ELIZA_CORE_TOOLS).toBe("IGNORE,NONE,REPLY")
+    expect(agentConfig.routes).toContainEqual({ method: "POST", path: LOCAL_PII_ROUTE_PATH })
+    expect(agentConfig.routes).toContainEqual({ method: "POST", path: "/api/turns/warm" })
+    expect(agentConfig.routes).toContainEqual({ method: "POST", path: "/api/conversations/{id}/messages/{messageId}/heard" })
+  })
+})
+
+it.live("graceProductPlugin local PII toggle route loads on enable and unloads on disable", () => effect {
+  try tryPromise(async () => {
+    const settings = new Map<string, string | boolean | null>()
+    const calls: string[] = []
+    const runtime = {
+      ...fakePlannerRuntime(),
+      setSetting: (key: string, value: string | boolean | null) => { settings.set(key, value) },
+      getService: (name: string) => name === PII_ENTITY_RECOGNIZER_SERVICE_NAME
+        ? { setEnabled: (enabled: boolean) => { calls.push(enabled ? "load" : "unload"); return Promise.resolve() } }
+        : null,
+    }
+    expect(PII_ENTITY_RECOGNIZER_SERVICE_NAME).toBe("pii_entity_recognizer")
+    const disabled = await applyLocalPiiSetting(runtime, false)
+    expect(disabled).toEqual({ enabled: false, loaded: false })
+    expect(settings.get(LOCAL_PII_ENABLED_SETTING)).toBe("false")
+    const enabled = await applyLocalPiiSetting(runtime, true)
+    expect(enabled).toEqual({ enabled: true, loaded: true })
+    expect(settings.get(LOCAL_PII_ENABLED_SETTING)).toBe("true")
+    expect(calls).toEqual(["unload", "load"])
+
+    const deferredRuntime = {
+      ...fakePlannerRuntime(),
+      setSetting: (key: string, value: string | boolean | null) => { settings.set(key, value) },
+      getService: () => null,
+      getServiceLoadPromise: (name: string) => Promise.resolve(
+        name === PII_ENTITY_RECOGNIZER_SERVICE_NAME
+          ? { setEnabled: (on: boolean) => { calls.push(on ? "deferred-load" : "deferred-unload"); return Promise.resolve() } }
+          : null,
+      ),
+    }
+    expect(await applyLocalPiiSetting(deferredRuntime, true)).toEqual({ enabled: true, loaded: true })
+    expect(calls).toEqual(["unload", "load", "deferred-load"])
+
+    const missingServiceRuntime = {
+      ...fakePlannerRuntime(),
+      setSetting: (key: string, value: string | boolean | null) => { settings.set(key, value) },
+      getService: () => null,
+    }
+    expect(await applyLocalPiiSetting(missingServiceRuntime, true)).toEqual({ enabled: true, loaded: false })
+    expect(await applyLocalPiiSetting(undefined, true)).toEqual({ enabled: true, loaded: false })
+  })
+})
+
+it.live("Path A vocabulary drops forbidden and redundant legacy aliases while keeping Reply decoding compatible", () => effect {
+  try Effect.try(() => {
+    for (const forbidden of tapOnlyCareActions) {
+      expect(vocabulary).not.toContain(`"kind":"${forbidden}"`)
+    }
+    for (const alias of ["draftMessage", "deleteAppointment", "confirmAppointment", "cancelAppointment", "fill", "ReachNamedPage", "SortPublicListing", "SearchPublicSite", "ReadLatestRecord"]) {
+      expect(vocabulary).not.toContain(`"kind":"${alias}"`)
+    }
+
+    const decoded = Schema.decodeUnknownSync(Reply)(JSON.stringify({
+      text: "I prepared that draft.",
+      isQuestion: false,
+      answers: [],
+      actions: [
+        { kind: "draftMessage", to: "susan@family.test", subject: "Hello", body: "Hi!" },
+        { kind: "confirmAppointment" },
+      ],
+    }))
+    expect(decoded.actions.map((action) => action.kind)).toEqual(["draftMessage", "confirmAppointment"])
+  })
+})
+
+it.live("render omits always() inbox and calendar dump during an active browser walkthrough", () => effect {
+  try Effect.try(() => {
+    const baseScene = (surface: "Home" | "Browser", phase: "Idle" | "Observed"): Scene => ({
+      workspace: {
+        ...initialWorkspace,
+        device: { ...initialWorkspace.device, surface },
+        execution: { ...initialWorkspace.execution, phase },
+      },
+      registry: initialAccounts,
+      mail: [],
+      choices: initialMailChoices,
+      calendars: [],
+      pending: initialProposal,
+      content: () => undefined,
+      savedDetails: [],
+    })
+
+    const homeText = render(baseScene("Home", "Idle"), Date.UTC(2026, 11, 9, 14, 30), { notDone: [], unread: [] }, [], { kind: "legacy" }).text
+    expect(homeText).toContain("Email accounts on the tablet:")
+    expect(homeText).toContain("The person’s calendar for the next two weeks:")
+
+    const walkthroughText = render(baseScene("Browser", "Observed"), Date.UTC(2026, 11, 9, 14, 30), { notDone: [], unread: [] }, [], { kind: "legacy" }).text
+    expect(walkthroughText).not.toContain("Email accounts on the tablet:")
+    expect(walkthroughText).not.toContain("The person’s calendar for the next two weeks:")
+  })
+})
