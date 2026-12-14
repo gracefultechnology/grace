@@ -381,7 +381,7 @@ export function loadPlaywright<TPage = PlaywrightPage>(rootDir: string): Playwri
   return loaded as PlaywrightModule<TPage>;
 }
 
-async function loadElizaWalkthrough(rootDir: string): Promise<ElizaWalkthroughModule> {
+export async function loadElizaWalkthrough(rootDir: string): Promise<ElizaWalkthroughModule> {
   const enginePath = path.join(rootDir, "vendor/eliza/packages/os/browser/src/walkthrough-engine.mjs");
   const mod: unknown = await import(pathToFileURL(enginePath).href);
   if (
