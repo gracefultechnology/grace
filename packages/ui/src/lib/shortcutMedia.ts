@@ -48,15 +48,6 @@ export const DEFAULT_SHORTCUT_MEDIA: Readonly<Record<DefaultShortcutMediaId, Sho
   },
 };
 
-export function defaultShortcutMediaFor(input: { readonly id: string; readonly url: string; readonly origin?: string }): ShortcutMedia | undefined {
-  const key = `${input.id} ${input.origin ?? ""} ${input.url}`.toLowerCase();
-  if (key.includes("youtube")) return DEFAULT_SHORTCUT_MEDIA.youtube;
-  if (key.includes("spotify")) return DEFAULT_SHORTCUT_MEDIA.spotify;
-  if (key.includes("instacart")) return DEFAULT_SHORTCUT_MEDIA.instacart;
-  if (key.includes("uber")) return DEFAULT_SHORTCUT_MEDIA.uber;
-  if (key.includes("taskrabbit")) return DEFAULT_SHORTCUT_MEDIA.taskrabbit;
-  if (key.includes("facebook")) return DEFAULT_SHORTCUT_MEDIA.facebook;
-  if (key.includes("instagram")) return DEFAULT_SHORTCUT_MEDIA.instagram;
-  if (key.includes("wikipedia")) return DEFAULT_SHORTCUT_MEDIA.wikipedia;
-  return undefined;
+export function defaultShortcutMediaFor(input: { readonly id: string }): ShortcutMedia | undefined {
+  return Object.entries(DEFAULT_SHORTCUT_MEDIA).find(([id]) => input.id === id)?.[1];
 }

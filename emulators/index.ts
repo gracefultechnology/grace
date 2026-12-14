@@ -17,19 +17,21 @@ import {
   type GraceCloudLlmAuditEvent,
   type GraceCloudLlmUpstream,
 } from "./grace-cloud.ts";
-import { createGraceEnclaveEmulator, type GraceEnclaveEmulatorState } from "./grace-enclave.ts";
+import { createGraceEnclaveEmulator, EMULATOR_SYSTEM_SECRET, type GraceEnclaveEmulatorState } from "./grace-enclave.ts";
 import { createGroceryEmulator, type GroceryEmulatorState } from "./grocery.ts";
 import { createLiveKitEmulator, type LiveKitEmulatorState } from "./livekit.ts";
 import { createLyftHealthcareEmulator, type LyftHealthcareEmulatorState } from "./lyft-healthcare.ts";
 import { createMailProvidersEmulator, type MailProvidersEmulatorState } from "./mail-providers.ts";
 import { createOpenAiEmulator, type OpenAiEmulatorState } from "./openai.ts";
 import { createPushEmulator, type PushEmulatorState } from "./push.ts";
+import { createRadioEmulator, type RadioEmulatorState } from "./radio.ts";
 import { createRedisRestEmulator, type RedisRestEmulatorState } from "./redis-rest.ts";
 import { createRxNormOpenFdaEmulator, type RxNormOpenFdaEmulatorState } from "./rxnorm-openfda.ts";
 import { buildSeedGuide, type EmulatorSeedGuide } from "./seed-data.ts";
 import { createStripeEmulator, type StripeEmulatorState } from "./stripe.ts";
 import { createTelnyxEmulator, type TelnyxEmulatorState } from "./telnyx.ts";
 import { createUberHealthEmulator, type UberHealthEmulatorState } from "./uber-health.ts";
+import { startWebsiteEmulators } from "./websites.ts";
 
 export {
   createAwsKmsS3Emulator,
@@ -126,6 +128,7 @@ export {
   type PushEmulatorOptions,
   type PushEmulatorState,
 } from "./push.ts";
+export { createRadioEmulator, type RadioEmulatorState } from "./radio.ts";
 export {
   armRedisCommandFault,
   createRedisRestEmulator,
@@ -187,6 +190,7 @@ export interface DevelopEmulators {
   readonly stripe: RunningEmulator<StripeEmulatorState>;
   readonly dnsAutoconfig: RunningEmulator<DnsAutoconfigEmulatorState>;
   readonly connectivity: RunningEmulator<ConnectivityEmulatorState>;
+  readonly radio: RunningEmulator<RadioEmulatorState>;
   readonly redisRest: RunningEmulator<RedisRestEmulatorState>;
   readonly cloudflareAi: RunningEmulator<CloudflareAiEmulatorState>;
   readonly openai: RunningEmulator<OpenAiEmulatorState>;
@@ -201,6 +205,8 @@ export interface DevelopEmulators {
 }
 
 export interface AllGraceEmulators extends DevelopEmulators {
+  readonly websites: Readonly<Record<string, string>>;
+  readonly websiteHosts: Readonly<Record<string, string>>;
   readonly uberHealth: RunningEmulator<UberHealthEmulatorState>;
   readonly lyftHealthcare: RunningEmulator<LyftHealthcareEmulatorState>;
   readonly telnyx: RunningEmulator<TelnyxEmulatorState>;
@@ -226,6 +232,7 @@ export async function startDevelopEmulators(
     stripe,
     dnsAutoconfig,
     connectivity,
+    radio,
     redisRest,
     cloudflareAi,
     openai,
@@ -241,6 +248,7 @@ export async function startDevelopEmulators(
     createStripeEmulator(),
     createDnsAutoconfigEmulator(),
     createConnectivityEmulator(),
+    createRadioEmulator(),
     createRedisRestEmulator(),
     createCloudflareAiEmulator(),
     createOpenAiEmulator(),
@@ -277,6 +285,7 @@ export async function startDevelopEmulators(
     stripe,
     dnsAutoconfig,
     connectivity,
+    radio,
     redisRest,
     cloudflareAi,
     openai,
@@ -300,6 +309,7 @@ export async function startDevelopEmulators(
     VITE_AUTOCONFIG_BASE_URL: dnsAutoconfig.origin,
     CONNECTIVITY_CHECK_BASE_URL: connectivity.origin,
     VITE_CONNECTIVITY_CHECK_BASE_URL: connectivity.origin,
+    VITE_RADIO_STREAM_ORIGIN: radio.origin,
     INFERENCE_CACHE_REST_URL: redisRest.origin,
     CLOUDFLARE_API_BASE_URL: `${cloudflareAi.origin}/client/v4`,
     OPENAI_BASE_URL: `${openai.origin}/v1`,
@@ -326,6 +336,7 @@ export async function startDevelopEmulators(
     stripe,
     dnsAutoconfig,
     connectivity,
+    radio,
     redisRest,
     cloudflareAi,
     openai,
@@ -407,8 +418,17 @@ export async function startAllGraceEmulators(
     graceEnclave,
   ];
 
+  const stopServices = async () => {
+    await Promise.all([base.stopAll(), ...phase2.map((item) => item.stop())]);
+  };
+  const websites = await startWebsiteEmulators().catch(async (error: unknown) => {
+    await stopServices();
+    throw error;
+  });
+
   const env: Readonly<Record<string, string>> = {
     ...base.env,
+    ...websites.env,
     UBER_HEALTH_API_URL: uberHealth.origin,
     UBER_HEALTH_API_KEY: "emu-uber-health-key",
     LYFT_HEALTHCARE_API_URL: lyftHealthcare.origin,
@@ -422,6 +442,8 @@ export async function startAllGraceEmulators(
     RXNAV_BASE_URL: rxnormOpenfda.origin,
     OPENFDA_BASE_URL: rxnormOpenfda.origin,
     OPENFDA_API_KEY: "emu-openfda-key",
+    INSTACART_BASE_URL: grocery.origin,
+    UBER_AUTH_URL: uberHealth.origin,
     GROCERY_API_URL: grocery.origin,
     GROCERY_API_KEY: "emu-grocery-key",
     CHECKBOOK_API_URL: checkbookPlaid.origin,
@@ -437,7 +459,11 @@ export async function startAllGraceEmulators(
     S3_API_KEY: "emu-s3-key",
     S3_PHI_BUCKET: "grace-phi-enclave",
     APNS_ORIGIN: push.origin,
+    APNS_AUTH_TOKEN: "emu-apns-token",
     FCM_ORIGIN: push.origin,
+    FCM_AUTH_TOKEN: "emu-fcm-token",
+    ENCLAVE_ORIGIN: graceEnclave.origin,
+    ENCLAVE_SYSTEM_SECRET: EMULATOR_SYSTEM_SECRET,
     GRACE_ENCLAVE_ORIGIN: graceEnclave.origin,
     GRACE_ENCLAVE_URL: graceEnclave.origin,
     VITE_ENCLAVE_API_ORIGIN: graceEnclave.origin,
@@ -481,13 +507,16 @@ export async function startAllGraceEmulators(
     graceEnclave,
     seedInfo,
     env,
-    origins: [...base.origins, ...phase2.map((item) => item.origin)],
+    websites: websites.origins,
+    websiteHosts: websites.hosts,
+    origins: [...base.origins, ...phase2.map((item) => item.origin), ...Object.values(websites.origins)],
     resetAll: (namespace?: string) => {
       base.resetAll(namespace);
       for (const item of phase2) item.reset(namespace);
+      if (namespace === undefined) websites.resetAll();
     },
     stopAll: async () => {
-      await Promise.all([base.stopAll(), ...phase2.map((item) => item.stop())]);
+      await Promise.all([stopServices(), websites.stopAll()]);
     },
   };
 }

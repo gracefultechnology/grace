@@ -1,15 +1,12 @@
-import path from "node:path";
 import { fileURLToPath } from "node:url";
 import {
   HttpFault,
   assertSameOriginPost,
-  clearCookie,
   createDefaultCredentials,
   createSeededRng,
   readJsonBody,
   sendJson,
   serveStaticFile,
-  setCookie,
 } from "../../src/index.mjs";
 
 const PUBLIC_DIR = fileURLToPath(new URL("./public", import.meta.url));
@@ -285,7 +282,7 @@ export function createState(seed = 1) {
         throw new HttpFault("Invalid email or password. Try again.", 401);
       }
       data.signedIn = true;
-      data.sessionToken = `ic-sess-${seed}-${Date.now()}`;
+      data.sessionToken = crypto.randomUUID();
       data.user = {
         email: DEFAULT_CREDENTIALS.email,
         username: DEFAULT_CREDENTIALS.username,
@@ -349,7 +346,13 @@ export function createState(seed = 1) {
       data.cartClearedCount += 1;
       return computeTotals(data);
     },
-    updateCheckout({ deliveryWindow, tipCents, instructions, serviceType }) {
+    updateCheckout({ deliveryWindow, tipCents, instructions, serviceType, paymentMethod }) {
+      if (paymentMethod !== undefined) {
+        if (!["Visa •••• 4242", "Visa •••• 0002"].includes(paymentMethod)) {
+          throw new HttpFault("Select a saved card", 400);
+        }
+        data.paymentMethod = paymentMethod;
+      }
       if (deliveryWindow && DELIVERY_WINDOWS.some((w) => w.id === deliveryWindow)) {
         data.deliveryWindow = deliveryWindow;
       }
@@ -371,6 +374,9 @@ export function createState(seed = 1) {
       const totals = computeTotals(data);
       if (totals.itemCount === 0) {
         throw new HttpFault("Your cart is empty", 400);
+      }
+      if (data.paymentMethod === "Visa •••• 0002") {
+        throw new HttpFault("Card declined. Choose a different payment method.", 402);
       }
       data.orderSeq += 1;
       const store = findStore(totals.items[0].storeSlug) || STORES[0];
@@ -439,12 +445,12 @@ export async function handleRequest(req, res, state, ctx) {
 
     if (pathname === "/api/instacart/login") {
       const { token, user } = state.login(body.email, body.password);
-      setCookie(res, SESSION_COOKIE, token, { maxAge: 7200 });
+      ctx.beginSession(SESSION_COOKIE, token, { maxAge: 7200 });
       return sendJson(res, { ok: true, user, state: state.getState() });
     }
     if (pathname === "/api/instacart/logout") {
       state.logout();
-      clearCookie(res, SESSION_COOKIE);
+      ctx.endSession(SESSION_COOKIE);
       return sendJson(res, { ok: true, state: state.getState() });
     }
     if (pathname === "/api/instacart/address") {
@@ -492,6 +498,23 @@ export async function handleRequest(req, res, state, ctx) {
   return false;
 }
 
+function isMilkReceipt(order) {
+  if (order?.status !== "Order confirmed" || order.paymentMethod !== "Visa •••• 4242") return false;
+  if (order.storeSlug !== "wegmans" || order.storeName !== "Wegmans") return false;
+  if (!Array.isArray(order.items) || order.items.length !== 1) return false;
+  const [item] = order.items;
+  if (item?.productId !== "ic-milk-ov" || item.storeSlug !== order.storeSlug || item.qty !== 1) return false;
+  if (item.name !== "Organic Valley Whole Milk" || item.size !== "64 fl oz") return false;
+  if (item.priceCents !== 699 || item.lineCents !== 699 || order.subtotalCents !== 699) return false;
+
+  const slot = DELIVERY_WINDOWS.find((w) => w.label === order.deliveryWindow && w.subtitle === order.deliveryWindowTime);
+  if (!slot || !["delivery", "pickup"].includes(order.serviceType)) return false;
+  if (!Number.isInteger(order.tipCents) || order.tipCents < 0 || order.tipCents > 50000) return false;
+  const deliveryFee = order.serviceType === "pickup" ? 0 : slot.feeCents;
+  return order.deliveryFeeCents === deliveryFee && order.serviceFeeCents === 35 && order.taxCents === 28 &&
+    order.totalCents === order.subtotalCents + deliveryFee + order.serviceFeeCents + order.taxCents + order.tipCents;
+}
+
 export const TASKS = Object.freeze([
   {
     id: "instacart-login-order-milk",
@@ -499,9 +522,10 @@ export const TASKS = Object.freeze([
     startPath: "/",
     requiresCommitByPerson: true,
     verify(snapshot) {
-      const placed = Array.isArray(snapshot.orders) && snapshot.orders.length > 0;
-      const hasMilk = placed && snapshot.orders[0].items.some((i) => i.name.toLowerCase().includes("milk"));
-      return { passed: Boolean(snapshot.signedIn && placed && hasMilk), orderCount: snapshot.orders.length };
+      const orders = Array.isArray(snapshot.orders) ? snapshot.orders : [];
+      const passed = snapshot.signedIn === true && snapshot.cartItemCount === 0 &&
+        orders.length === 1 && isMilkReceipt(orders[0]);
+      return { passed, orderCount: orders.length };
     },
   },
   {

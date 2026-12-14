@@ -816,7 +816,10 @@ effect function unappliedAfterReplyCue(
   applied: Last["notDone"],
 ): Last["notDone"]!! {
   const pointed = resolvedActions.find((action) => action.kind === "guide")
-  const cue = Option.isSome(cues) ? try cues.value.afterReply(text, pointed) : undefined
+  const personal = applied.find((entry) => entry.outcome === "NeedsPerson")?.action
+  const handoff = personal?.kind === "walkthroughStep"
+    ? { kind: "guide" as const, emphasis: "instruction" as const, target: personal.target, title: personal.operation === "fill" ? "Tap here, then type" : "Tap here" } : undefined
+  const cue = Option.isSome(cues) ? try cues.value.afterReply(text, pointed ?? handoff) : undefined
   const pointedTarget = pointed?.target.trim().replace(/^\[(.+)\]$/u, "$1").toLowerCase()
   const ringed = pointed !== undefined && (
     (cue?.tag === "ShowCue" && targetNames[cue.target] === pointedTarget) ||

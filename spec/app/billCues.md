@@ -1,4 +1,4 @@
-# Cues on the bill payment pages
+# Cues on bill payment pages and other websites
 
 While Margaret pays a bill on the provider's website, Grace marks the one thing on the page she should look at or tap next, as the prototype does (prototype/Grace Prototype.html:1220–1250, 1580–1615). This library decides which mark that is from what the page shows now; the shell finds the targets on the page, draws the mark there and never taps for her. It holds no state: the person's answer to the fill offer is the [preparation's](./prep.md), and the verified outcome is the [commitment's](./commitment.md).
 
@@ -239,13 +239,26 @@ pure val mValues = Set(
 
 ## Story: Guide me on any website with the same clear rings
 
-> As Margaret using YouTube, Spotify, Instacart, Uber, TaskRabbit, Facebook, Instagram or any other website, I want Grace to ring the exact box or button on the page she is talking about — with a short tap label when it is my turn, a working ring only while she fills an ordinary box I agreed to, and a green done mark only after a verified outcome — and never tap Sign in, Sign out, Pay, Place order, Request ride, Cancel ride, Book task, Cancel booking, Post, Share, Repost, Reshare or Delete for me.
+> As Margaret, I want the same help on YouTube, Spotify, Instacart, Uber,
+> TaskRabbit, Facebook, Instagram, Wikipedia and websites I choose. I want
+> Grace to point to the next step and wait for me to sign in or commit.
 
-### Any observed visible element on any website can be ringed or scrolled into view, while sign-in and commit controls stay strictly the person's tap
+### Grace points at observed controls and leaves sign-in and consequential actions to me
 
-This generalizes the bill-payment cue rules to arbitrary websites without changing any bill-payment rule above. The browser bridge reports observed elements (`nodeId`, semantic control kind, label, whether `visible`, and whether currently `inViewport`). When Grace's window is expanded (`expanded == true`), the underlying page is hidden so `pickSiteCue` emits `NoSiteCue`. When a visible target lies outside the current viewport (`not(inViewport)`), Grace emits `ScrollToSiteNode` (`GuideOffscreenTarget` directional pill / scroll into view) before ringing it. When in viewport, Grace draws a violet `Instruction` ring with a short label ONLY on interactive elements (`controlKind != SiteRead`), a `Point` ring alone (no words) for read-only figures (`SiteRead`) or look-at hints, a `Working` ring with no label only while Grace is filling a consented non-secret input (`SiteInput`), and a green `Confirm` ring only after a verified real page outcome (`outcomeVerified`). Visibility, viewport, and control-kind checks always resolve through the exact same `siteElementNamed` lookup so duplicate `nodeId` entries cannot desync them.
+A cue refers to a single enabled, visible node in the current document. An
+ambiguous label is insufficient. An expanded conversation hides cues. Grace
+brings an offscreen target into view before pointing to it. A violet ring
+points to an interactive control or marks a figure for reading. Instructions
+belong to interactive controls. Only a verified outcome for this task can
+produce a green mark. A working ring requires permission to fill an ordinary
+field. Passwords, codes and card details never take that route.
 
-For two-step sign-ins (such as Google/YouTube email then password, or Spotify username then password) and one-time sign-in codes (cross-linked to [browser controls](./browserControls.md) `codeHelp` → `CheckMyEmail`), sign-in/password/OTP fields are classified as `SiteSignInField` (never filled by Grace's LLM; assisted via Passwords or `CheckMyEmail`) and sign-in/sign-out submit buttons as `SiteAuthAction` (`ByPerson`). Commit buttons (`SiteCommitAction`: Pay, Place order, Request ride, Confirm/Cancel ride, Book/Cancel task, Post, Share, Repost, Reshare, Clear cart, Delete) are likewise strictly `ByPerson`. Whenever a guided walkthrough is active on any website and the person's tap loads a new page while Grace's chat is open and quiet, Grace keeps pace automatically unless the person spoke since the load.
+Sign-in, sign-out and verification are personal, including two-step login.
+The same applies to paying, ordering, clearing a cart, requesting or cancelling
+a ride or service, submitting comments, posting, sharing and deleting. Grace
+can help review terms and show which control to tap. A new page resumes an
+active guided conversation only while chat is open, Grace is quiet and the
+person has not spoken since the page loaded.
 
 ```quint
 type SiteControlKind = SiteRead | SiteInput | SiteOrdinaryAction | SiteSignInField | SiteAuthAction | SiteCommitAction
@@ -272,7 +285,8 @@ pure def siteGraceMayTap(controlKind: SiteControlKind): bool =
   controlKind == SiteOrdinaryAction
 
 pure def siteElementNamed(siteView: SitePageView, nodeId: str): SiteElement =
-  siteView.elements.select(el => el.nodeId == nodeId).nthOr(0, emptySiteElement)
+  val matches = siteView.elements.select(el => el.nodeId == nodeId)
+  if (matches.length() == 1) matches.nthOr(0, emptySiteElement) else emptySiteElement
 
 pure def observedVisibleNode(siteView: SitePageView, nodeId: str): bool = {
   val el = siteElementNamed(siteView, nodeId)
@@ -414,6 +428,7 @@ pure val baseSiteView: SitePageView = {
 
 pure val siteViewValues = Set(
   baseSiteView,
+  { ...baseSiteView, elements: sampleSiteElements.append(sampleSiteElements.nth(0)) },
   { ...baseSiteView, expanded: true },
   { ...baseSiteView, expanded: true, fillingNodeId: "search-box", fillConsented: true },
   { ...baseSiteView, outcomeVerified: true },

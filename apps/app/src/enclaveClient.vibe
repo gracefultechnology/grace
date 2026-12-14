@@ -358,7 +358,7 @@ export function createEnclaveClient(
   }
 }
 
-function accountSessionFingerprint(account: GraceAccount): string {
+export function accountSessionFingerprint(account: GraceAccount): string {
   const caller = householdCaller(account)
   if (caller === "") return ""
   if (account.tag === "GraceDeviceSignedIn") {

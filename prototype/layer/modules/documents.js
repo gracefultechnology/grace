@@ -285,10 +285,10 @@ const statementPaper = (when) => ({
   spoken: () => `This is your Riverside Bank statement, from ${when}. Your checking balance is $2,140.18.`,
 });
 
-const LETTER_AMOUNT = 1412;
+const LETTER_BENEFIT = 1412;
 
-function letterAmount() {
-  return `$${LETTER_AMOUNT.toLocaleString('en-US')}.00`;
+function letterBenefit() {
+  return `$${LETTER_BENEFIT.toLocaleString('en-US')}.00`;
 }
 
 const letterPaper = (when) => ({
@@ -298,9 +298,9 @@ const letterPaper = (when) => ({
   title: 'Social Security letter',
   scan: true,
   read: false,
-  gist: () => `Your Social Security letter · ${letterAmount()} a month in 2026`,
-  pages: () => [`${pageHead('var(--gx-info)', 'Social Security Administration', 'Your Social Security letter · Margaret Hill')}${line('Monthly payment for 2026', letterAmount())}${line('Letter date', when)}${bars([90, 70, 80])}`],
-  spoken: () => `This is your Social Security letter. Your monthly payment is ${letterAmount()} in 2026.`,
+  gist: () => `Your Social Security letter · ${letterBenefit()} a month in 2026`,
+  pages: () => [`${pageHead('var(--gx-info)', 'Social Security Administration', 'Your benefit letter · Margaret Hill')}${line('Monthly benefit for 2026', letterBenefit())}${line('Letter date', when)}${bars([90, 70, 80])}`],
+  spoken: () => `This is your Social Security benefit letter. Your benefit is ${letterBenefit()} a month in 2026.`,
 });
 
 const heatingPaper = (when) => ({

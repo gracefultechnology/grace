@@ -5,8 +5,11 @@ import { fileURLToPath, pathToFileURL } from "node:url";
 import { assertJsonSerializable, validateSiteModule, validateStateHandle } from "./contract.mjs";
 import {
   DEFAULT_CSP,
+  assertSameOriginPost,
   HttpFault,
   parseCookies,
+  setCookie,
+  clearCookie,
   readJsonBody,
   recordWrongTurn,
   renderWrongTurnStub,
@@ -35,11 +38,14 @@ export async function startTwinServer({
   seed = 1,
   csp = DEFAULT_CSP,
 } = {}) {
+  if (host !== "127.0.0.1") throw new TypeError("Website emulators require loopback");
   validateSiteModule(site);
   let activeSeed = seed;
+  let session;
   let state = validateStateHandle(site.createState(activeSeed), site.SITE_ID);
 
   const reset = (nextSeed) => {
+    session = undefined;
     if (nextSeed !== undefined && nextSeed !== activeSeed) {
       activeSeed = nextSeed;
       state = validateStateHandle(site.createState(activeSeed), site.SITE_ID);
@@ -54,8 +60,11 @@ export async function startTwinServer({
       res.setHeader("X-Content-Type-Options", "nosniff");
       res.setHeader("Content-Security-Policy", csp);
 
+      if (req.headers.host !== `${host}:${req.socket.localPort}`) throw new HttpFault("Unexpected emulator host", 403);
+      assertSameOriginPost(req);
       const origin = requestOrigin(req);
       const url = new URL(req.url || "/", origin);
+      if (url.origin !== origin) throw new HttpFault("Unexpected emulator origin", 403);
 
       if (req.method === "GET" && url.pathname === "/__control/health") {
         return sendJson(res, { ok: true, siteId: site.SITE_ID });
@@ -98,12 +107,24 @@ export async function startTwinServer({
         });
       }
 
+      const cookies = parseCookies(req);
+      if (session && cookies[session.name] !== session.value) {
+        throw new HttpFault("This emulator is in use by another browser.", 401);
+      }
       const ctx = {
         url,
         origin,
         site,
         seed: activeSeed,
-        cookies: parseCookies(req),
+        cookies,
+        beginSession(name, value = crypto.randomUUID(), options) {
+          session = { name, value };
+          setCookie(res, name, value, options);
+        },
+        endSession(name) {
+          session = undefined;
+          clearCookie(res, name);
+        },
         requestOrigin: origin,
       };
 

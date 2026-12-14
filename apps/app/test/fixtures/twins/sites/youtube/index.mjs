@@ -1,14 +1,12 @@
 import { fileURLToPath } from 'node:url';
 import {
   assertSameOriginPost,
-  clearCookie,
   readJsonBody,
   redirect,
   renderWrongTurnStub,
   sendHtml,
   sendJson,
   serveStaticFile,
-  setCookie,
 } from '../../src/http.mjs';
 import {
   CANONICAL_URL,
@@ -60,7 +58,7 @@ export async function handleRequest(req, res, state, ctx) {
 
   if (req.method === 'GET' && pathname === '/logout') {
     state.signOut();
-    clearCookie(res, SESSION_COOKIE);
+    ctx.endSession(SESSION_COOKIE);
     return redirect(res, '/');
   }
 
@@ -68,6 +66,14 @@ export async function handleRequest(req, res, state, ctx) {
     const slug = decodeURIComponent(pathname.slice('/stub/'.length)) || 'unknown';
     state.recordWrongTurn(slug, req.headers.referer || '');
     return sendHtml(res, renderWrongTurnStub(DISPLAY_NAME, slug, { homePath: '/' }));
+  }
+
+  if (req.method === 'GET') {
+    const shortLink = /^\/([a-zA-Z0-9_-]+)\/?$/.exec(pathname);
+    if (shortLink && state.findVideo(shortLink[1])) return redirect(res, `/watch?v=${shortLink[1]}`);
+    if (pathname === '/watch' && !state.findVideo(searchParams.get('v'))) {
+      return sendJson(res, { error: 'Video unavailable' }, 404);
+    }
   }
 
   if (req.method === 'GET' && SPA_ROUTES.has(pathname)) {
@@ -101,13 +107,13 @@ export async function handleRequest(req, res, state, ctx) {
       if (!result.ok) {
         return sendJson(res, { error: result.error }, 401);
       }
-      setCookie(res, SESSION_COOKIE, 'signed-in', { maxAge: 3600 });
+      ctx.beginSession(SESSION_COOKIE, undefined, { maxAge: 3600 });
       return sendJson(res, { ok: true, user: result.user, state: state.getState() });
     }
 
     if (req.method === 'POST' && pathname === '/api/youtube/auth/signout') {
       state.signOut();
-      clearCookie(res, SESSION_COOKIE);
+      ctx.endSession(SESSION_COOKIE);
       return sendJson(res, { ok: true, state: state.getState() });
     }
 
@@ -127,7 +133,7 @@ export async function handleRequest(req, res, state, ctx) {
     if (req.method === 'POST' && pathname === '/api/youtube/player') {
       const body = await readJsonBody(req);
       const resPlayer = state.updatePlayer(body);
-      return sendJson(res, resPlayer);
+      return sendJson(res, resPlayer, resPlayer.ok ? 200 : 400);
     }
 
     if (req.method === 'POST' && pathname === '/api/youtube/like') {

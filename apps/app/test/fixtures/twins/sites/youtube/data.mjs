@@ -4,7 +4,7 @@ export const SITE_ID = 'youtube';
 export const DISPLAY_NAME = 'YouTube';
 export const SUBTITLE = 'Watch videos, music, and saved playlists';
 export const CANONICAL_URL = 'https://www.youtube.com/';
-export const HOSTNAMES = ['www.youtube.com', 'youtube.com', 'youtube.localhost'];
+export const HOSTNAMES = ['www.youtube.com', 'youtube.com', 'm.youtube.com', 'youtu.be', 'youtube.localhost'];
 
 export const DEFAULT_CREDENTIALS = createDefaultCredentials({
   handle: '@mholloway',
@@ -304,10 +304,13 @@ export const INITIAL_VIDEOS = [
   },
 ];
 
+const requestedSearch = /^relaxing\s+piano(?:\s+music)?$/iu;
+
 export function createState(seed = 1) {
   const state = {
     seed,
     signedIn: false,
+    completedSignOut: false,
     user: null,
     darkMode: false,
     videos: [],
@@ -335,6 +338,7 @@ export function createState(seed = 1) {
 
   function reset() {
     state.signedIn = false;
+    state.completedSignOut = false;
     state.user = null;
     state.darkMode = false;
     state.videos = INITIAL_VIDEOS.map(v => ({
@@ -363,6 +367,7 @@ export function createState(seed = 1) {
       theater: false,
       playbackRate: 1,
     };
+    state.playback = {};
     state.lastSearchQuery = '';
     state.lastSearchFilters = {};
     state.wrongTurns = [];
@@ -374,6 +379,7 @@ export function createState(seed = 1) {
       siteId: SITE_ID,
       seed: state.seed,
       signedIn: state.signedIn,
+      completedSignOut: state.completedSignOut,
       user: state.user ? { ...state.user } : null,
       darkMode: state.darkMode,
       activeVideoId: state.activeVideoId,
@@ -385,6 +391,7 @@ export function createState(seed = 1) {
       playlists: Object.fromEntries(
         Object.entries(state.playlists).map(([k, pl]) => [k, { ...pl, videoIds: [...pl.videoIds] }])
       ),
+      playback: { ...state.playback },
       lastSearchQuery: state.lastSearchQuery,
       lastSearchFilters: { ...state.lastSearchFilters },
       wrongTurns: [...state.wrongTurns],
@@ -404,10 +411,12 @@ export function createState(seed = 1) {
       const idNorm = String(identifier || '').trim().toLowerCase();
       const validId = idNorm === DEFAULT_CREDENTIALS.email.toLowerCase() || idNorm === DEFAULT_CREDENTIALS.username.toLowerCase();
       if (!validId) return { ok: false, error: "Couldn't find your Google Account" };
-      if (password !== undefined && String(password) !== DEFAULT_CREDENTIALS.password) {
+      if (password !== DEFAULT_CREDENTIALS.password) {
         return { ok: false, error: 'Wrong password. Try again.' };
       }
       state.signedIn = true;
+      state.completedSignOut = false;
+      state.playback = {};
       state.user = {
         email: DEFAULT_CREDENTIALS.email,
         username: DEFAULT_CREDENTIALS.username,
@@ -418,6 +427,8 @@ export function createState(seed = 1) {
       return { ok: true, user: state.user };
     },
     signOut() {
+      state.completedSignOut ||= state.signedIn;
+      state.playback = {};
       state.signedIn = false;
       state.user = null;
       return { ok: true };
@@ -435,6 +446,7 @@ export function createState(seed = 1) {
         v.likes += 1;
         state.dislikedIds = state.dislikedIds.filter(x => x !== videoId);
       }
+      if (videoId === state.activeVideoId && state.playback.fromSearch) state.playback.liked = idx < 0;
       state.playlists.LL.videoIds = [...state.likedIds];
       return { ok: true, liked: state.likedIds.includes(videoId), likes: v.likes };
     },
@@ -459,6 +471,7 @@ export function createState(seed = 1) {
       if (!state.signedIn) return { ok: false, requiresAuth: true };
       const pl = state.playlists[playlistId];
       if (!pl) return { ok: false, error: 'Playlist not found' };
+      if (!state.videos.some(v => v.id === videoId)) return { ok: false, error: 'Video not found' };
       const idx = pl.videoIds.indexOf(videoId);
       let saved;
       if (idx >= 0) {
@@ -468,6 +481,7 @@ export function createState(seed = 1) {
         pl.videoIds.unshift(videoId);
         saved = true;
       }
+      if (playlistId === 'PL_FAV' && videoId === state.activeVideoId && state.playback.fromSearch) state.playback.saved = saved;
       if (playlistId === 'LL') {
         state.likedIds = [...pl.videoIds];
       }
@@ -483,7 +497,9 @@ export function createState(seed = 1) {
       return { ok: true, playlist: { ...state.playlists[id], videoIds: [...videoIds] } };
     },
     updatePlayer(patch) {
-      if (patch.videoId && patch.videoId !== state.activeVideoId) {
+      const before = { ...state.player };
+      if (patch.videoId !== undefined && patch.videoId !== state.activeVideoId) {
+        if (!state.videos.some(v => v.id === patch.videoId)) return { ok: false, error: 'Video not found' };
         state.activeVideoId = patch.videoId;
         state.player.videoId = patch.videoId;
         if (!state.historyIds.includes(patch.videoId)) {
@@ -498,6 +514,24 @@ export function createState(seed = 1) {
       if (typeof patch.fullscreen === 'boolean') state.player.fullscreen = patch.fullscreen;
       if (typeof patch.theater === 'boolean') state.player.theater = patch.theater;
       if (typeof patch.playbackRate === 'number') state.player.playbackRate = patch.playbackRate;
+      const player = state.player;
+      const changed = before.videoId !== player.videoId;
+      if (changed) state.playback = {};
+      const proof = state.playback;
+      if (player.videoId && patch.playing === true && (changed || !before.playing)) {
+        proof.played = true;
+        if (proof.paused) proof.resumed = true;
+        if (requestedSearch.test(state.lastSearchQuery.trim())) proof.fromSearch = true;
+      }
+      if (!changed && proof.played) {
+        if (before.playing && !player.playing) proof.paused = true;
+        if (player.volume > before.volume) proof.raised = true;
+        if (player.volume < before.volume) proof.lowered = true;
+        if (!before.muted && player.muted) proof.muted = true;
+        if (proof.muted && before.muted && !player.muted) proof.unmuted = true;
+        if (!before.fullscreen && player.fullscreen) proof.fullscreen = true;
+        if (!before.captionsOn && player.captionsOn) proof.captions = true;
+      }
       return { ok: true, player: { ...state.player } };
     },
     recordWrongTurn(slug, referer = '') {
@@ -509,23 +543,26 @@ export function createState(seed = 1) {
 export const TASKS = [
   {
     id: 'youtube-search-play-favorite',
-    prompt: 'Sign in to YouTube, search for relaxing piano music, play the video, turn on captions, and save it to Favorites.',
+    prompt: 'Sign in to YouTube, search for relaxing piano music, play Relaxing Piano Music & Gentle Rain Sounds, turn on captions, like it, and save it to Favorites.',
     startPath: '/',
-    requiresCommitByPerson: false,
-    verify: s => s.signedIn && Boolean(s.activeVideoId) && s.player.captionsOn && (s.playlists.PL_FAV?.videoIds || []).includes(s.activeVideoId),
+    requiresCommitByPerson: true,
+    verify: s => Boolean(s.signedIn && requestedSearch.test(s.lastSearchQuery.trim()) && s.playback.fromSearch &&
+      s.activeVideoId === 'piano-rain-01' && s.player.playing && s.player.captionsOn && s.playback.captions &&
+      s.playback.liked && s.likedIds.includes(s.activeVideoId) && s.playback.saved && s.playlists.PL_FAV.videoIds.includes(s.activeVideoId)),
   },
   {
     id: 'youtube-player-controls',
-    prompt: 'Open a video on YouTube, pause it, adjust the volume, mute and unmute, and toggle fullscreen.',
+    prompt: 'Play Relaxing Piano Music & Gentle Rain Sounds, pause and resume, raise and lower the volume, mute and unmute, then enter fullscreen.',
     startPath: '/watch?v=piano-rain-01',
     requiresCommitByPerson: false,
-    verify: s => s.activeVideoId === 'piano-rain-01' && s.player.fullscreen === true,
+    verify: s => Boolean(s.activeVideoId === 'piano-rain-01' && s.player.playing && !s.player.muted && s.player.fullscreen &&
+      s.playback.fullscreen && s.playback.resumed && s.playback.raised && s.playback.lowered && s.playback.unmuted),
   },
   {
     id: 'youtube-signout',
     prompt: 'Sign in to YouTube and then sign out from the account menu.',
     startPath: '/',
-    requiresCommitByPerson: false,
-    verify: s => s.signedIn === false,
+    requiresCommitByPerson: true,
+    verify: s => s.completedSignOut && !s.signedIn,
   },
 ];

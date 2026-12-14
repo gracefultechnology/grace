@@ -4,7 +4,6 @@ import { createDefaultCredentials, createSeededRng } from "../../src/contract.mj
 import {
   HttpFault,
   assertSameOriginPost,
-  clearCookie,
   parseCookies,
   readJsonBody,
   recordWrongTurn,
@@ -13,7 +12,6 @@ import {
   sendHtml,
   sendJson,
   serveStaticFile,
-  setCookie,
 } from "../../src/http.mjs";
 
 const PUBLIC_DIR = path.join(path.dirname(fileURLToPath(import.meta.url)), "public");
@@ -233,9 +231,12 @@ export function createState(seed = 1) {
       user: null,
       currentPath: "/wiki/Main_Page",
       currentArticle: null,
+      articleSearch: "",
       searchQuery: "",
       searchHistory: [],
       watchlist: ["Tea"],
+      watchlistAdditions: [],
+      viewedAdditions: [],
       textSize: "standard",
       widthMode: "standard",
       theme: "day",
@@ -263,6 +264,8 @@ export function createState(seed = 1) {
         return false;
       }
       data.signedIn = true;
+      data.watchlistAdditions = [];
+      data.viewedAdditions = [];
       data.user = {
         username: DEFAULT_CREDENTIALS.username,
         displayName: DEFAULT_CREDENTIALS.displayName,
@@ -277,6 +280,8 @@ export function createState(seed = 1) {
     visitArticle(slug) {
       const article = findArticle(slug);
       if (article) {
+        data.articleSearch = data.currentPath === "/wiki/Special:Search" &&
+          article.title.toLowerCase().includes(data.searchQuery.toLowerCase()) ? data.searchQuery : "";
         data.currentArticle = article.slug;
         data.currentPath = `/wiki/${article.slug}`;
       }
@@ -284,6 +289,9 @@ export function createState(seed = 1) {
     },
     search(query) {
       const q = String(query || "").trim();
+      data.currentPath = "/wiki/Special:Search";
+      data.currentArticle = null;
+      data.articleSearch = "";
       data.searchQuery = q;
       if (q && !data.searchHistory.includes(q)) {
         data.searchHistory.push(q);
@@ -308,11 +316,19 @@ export function createState(seed = 1) {
       if (!article) throw new HttpFault("Article not found", 404);
       const exists = data.watchlist.includes(article.slug);
       if (exists) {
+        data.watchlistAdditions = data.watchlistAdditions.filter((s) => s !== article.slug);
+        data.viewedAdditions = data.viewedAdditions.filter((s) => s !== article.slug);
         data.watchlist = data.watchlist.filter((s) => s !== article.slug);
       } else {
+        data.watchlistAdditions.push(article.slug);
         data.watchlist = [...data.watchlist, article.slug];
       }
       return { watched: !exists, watchlist: [...data.watchlist] };
+    },
+    visitWatchlist() {
+      data.currentPath = "/wiki/Special:Watchlist";
+      data.currentArticle = null;
+      if (data.signedIn) data.viewedAdditions = [...data.watchlistAdditions];
     },
     setAppearance({ textSize, widthMode, theme }) {
       if (textSize && ["small", "standard", "large"].includes(textSize)) {
@@ -326,12 +342,17 @@ export function createState(seed = 1) {
       }
     },
     recordTocJump(slug, sectionId) {
-      data.tocJumps.push({ slug: String(slug || ""), sectionId: String(sectionId || "") });
+      const article = ARTICLES.find((item) => item.slug === slug && item.slug === data.currentArticle);
+      if (!article || (sectionId !== "top" && !article.sections.some((section) => section.id === sectionId))) {
+        throw new HttpFault("Unknown section on the current article", 400);
+      }
+      data.tocJumps.push({ slug, sectionId, query: data.articleSearch });
     },
     pickRandomArticle() {
       data.randomClicks += 1;
       const idx = Math.floor(rng() * ARTICLES.length);
       const chosen = ARTICLES[idx] || ARTICLES[0];
+      data.articleSearch = "";
       data.currentArticle = chosen.slug;
       data.currentPath = `/wiki/${chosen.slug}`;
       return chosen;
@@ -398,7 +419,7 @@ export async function handleRequest(req, res, state, ctx) {
     if (!state.signIn(body.username, body.password)) {
       throw new HttpFault("Incorrect username or password entered. Please try again.", 401);
     }
-    setCookie(res, "wiki_twin_session", `wiki-${DEFAULT_CREDENTIALS.username}`);
+    ctx.beginSession("wiki_twin_session");
     sendJson(res, { ok: true, state: state.getState() });
     return true;
   }
@@ -406,7 +427,7 @@ export async function handleRequest(req, res, state, ctx) {
   if (req.method === "POST" && pathname === "/api/wikipedia/logout") {
     assertSameOriginPost(req);
     state.signOut();
-    clearCookie(res, "wiki_twin_session");
+    ctx.endSession("wiki_twin_session");
     sendJson(res, { ok: true, state: state.getState() });
     return true;
   }
@@ -452,6 +473,7 @@ export async function handleRequest(req, res, state, ctx) {
       pathname === "/w/index.php" ||
       pathname.startsWith("/wiki/"))
   ) {
+    if (pathname === "/wiki/Special:Watchlist") state.visitWatchlist();
     if (pathname.startsWith("/wiki/") && !pathname.startsWith("/wiki/Special:") && pathname !== "/wiki/Main_Page") {
       state.visitArticle(pathname.slice("/wiki/".length));
     }
@@ -472,7 +494,9 @@ export const TASKS = Object.freeze([
         snapshot.currentArticle === "Solar_System" &&
           snapshot.textSize === "large" &&
           Array.isArray(snapshot.tocJumps) &&
-          snapshot.tocJumps.length >= 1,
+          snapshot.tocJumps.some(({ slug, sectionId, query }) =>
+            slug === snapshot.currentArticle && query && query === snapshot.articleSearch && snapshot.searchHistory?.includes(query) &&
+            findArticle(slug).sections.some((section) => section.id === sectionId)),
       );
     },
   },
@@ -485,6 +509,8 @@ export const TASKS = Object.freeze([
       return Boolean(
         Array.isArray(snapshot.watchlist) &&
           snapshot.watchlist.includes("Solar_System") &&
+          snapshot.watchlistAdditions?.includes("Solar_System") &&
+          snapshot.viewedAdditions?.includes("Solar_System") &&
           snapshot.signedIn === false,
       );
     },

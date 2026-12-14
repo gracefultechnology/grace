@@ -332,7 +332,7 @@ export function createState(seed = 1) {
         return { ok: false, error: 'The email or password you entered is incorrect.' };
       }
       state.signedIn = true;
-      state.sessionToken = `fb-sess-${state.seed}-${state.auditLog.length + 1}`;
+      state.sessionToken = crypto.randomUUID();
       state.auditLog.push({ type: 'login', identifier: id });
       return { ok: true, sessionToken: state.sessionToken, user: state.user };
     },
@@ -486,7 +486,7 @@ export const TASKS = [
     id: 'facebook-sign-out',
     prompt: 'Open the Your profile account menu in the top right and log out of Facebook.',
     startPath: '/',
-    requiresCommitByPerson: false,
+    requiresCommitByPerson: true,
     verify(snapshot) {
       return Boolean(!snapshot.signedIn && snapshot.auditLog.some((e) => e.type === 'logout'));
     },

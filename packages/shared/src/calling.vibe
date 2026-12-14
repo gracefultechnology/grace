@@ -110,6 +110,7 @@ export const callingLive = (start?: Call) =>
         }
         return {
           state: svc.get,
+          // spec/shared/calling.md, "Story: Keep calls quiet at night"
           send: (event, by) =>
             effect {
               const proven = try svc.send(event, by)

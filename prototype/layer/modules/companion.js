@@ -60,6 +60,18 @@ const LIVE_NOW = (line) => ['delivery', 'services', 'rides', 'drive'].includes(l
 const concierge = () => LAYER.need('concierge');
 const SERVICES = [
   ...(CALLING_ON ? [{ id: 'video', label: 'Video calling', icon: 'video', hers: true, providers: ['Grace video calling'], signIn: false, address: false, isOn: () => callState().setUp, turn: (on) => callingApi() && callingApi().setSetUp(on) }] : []),
+  { id: 'rides', label: 'Rides', icon: 'car', providers: ['Uber', 'Lyft'], signIn: true, address: true, isOn: () => !!ridesApi() && ridesApi().isSetUp(), turn: (on) => ridesApi() && ridesApi().setUp(on) },
+  { id: 'delivery', label: 'Delivery', detail: 'Groceries', icon: 'basket', providers: ['Hillside Market'], signIn: true, address: true, parts: [
+    { id: 'groceries', label: 'Groceries', provider: 'Hillside Market' },
+  ], partOn: (part) => !!concierge() && !!concierge().setup.delivery[part], turnPart: (part, on) => {
+    if (concierge()) concierge().setup.delivery[part] = on;
+  }, isOn: () => !!concierge() && !!concierge().setup.delivery.groceries, turn: (on) => {
+    if (concierge()) concierge().setup.delivery.groceries = on;
+  } },
+  { id: 'services', label: 'Services', detail: 'Plumbers, cleaners and helpers', icon: 'wrench', providers: ['Grace’s team'], signIn: true, address: true, isOn: () => !!concierge() && concierge().setup.services, turn: (on) => {
+    if (on) dispatch('gx-cmp-setup:services');
+    else if (concierge()) concierge().setup.services = false;
+  } },
   { id: 'calendar', label: 'Calendar sync', icon: 'cal', mine: true, providers: ['Google'], signIn: true, address: false, isOn: () => phone.calendarSync, turn: (on) => { phone.calendarSync = on; } },
 ];
 const serviceOf = (id) => SERVICES.find((entry) => entry.id === (id === 'calling' ? 'video' : id)) || null;

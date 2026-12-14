@@ -35,6 +35,15 @@ Calendar switch on. Switching it off or removing the account hides its
 appointments and keeps them where they are; switching it back on shows them
 again.
 
+Connecting Google Calendar keeps the built-in calendar available, including
+while Google is unavailable. Show the source of each appointment. Read
+Google changes back into that source and send approved changes to the same
+account and occurrence with the version the person reviewed. Never upload a
+private tablet appointment, a general reminder or its outcome to Google
+when connecting, refreshing or changing accounts. A Google appointment’s
+alert stays with that occurrence. [Calendar view](./calendarView.md)
+distinguishes a Grace alert from an explicit provider override.
+
 ```quint
 import accounts as A from "./accounts"
 import mailboxes as M from "./mailboxes"
@@ -202,6 +211,12 @@ Calendar. It says nothing and has no offer while the calendar is being read,
 could not be read, or Grace cannot tell whether it may be read, and it never
 says "Last updated". An appointment read from Google has not ended.
 
+Keep the tablet’s upcoming appointments alongside that Google result. An
+appointment today on either source makes the combined card say "Today".
+When Google cannot be read, a known tablet appointment still shows. If the
+only known appointments are later, keep the status and empty-calendar offer
+blank until the Google read succeeds. Unread events could still be due today.
+
 ```quint
 type ManagedCalendar = CalendarNotAllowed | CalendarNotRead | CalendarRead({ starts: List[int] })
 type ManagedCalendarStatus = CalendarSaysNothing | CalendarSays({ status: HomeCalendarStatus })
@@ -214,6 +229,26 @@ pure def managedHomeCalendarStatus(managedCalendar: ManagedCalendar, dayEnd: int
   | CalendarRead(read) => CalendarSays({ status: plannedStatus(read.starts, dayEnd) })
   | CalendarNotRead => CalendarSaysNothing
 }
+pure def combinedHomeCalendarStatus(managedCalendar: ManagedCalendar, tabletStarts: List[int], dayEnd: int): ManagedCalendarStatus =
+  if (tabletStarts.length() == 0) managedHomeCalendarStatus(managedCalendar, dayEnd)
+  else match managedCalendar {
+    | CalendarRead(read) => CalendarSays({ status: plannedStatus(tabletStarts.concat(read.starts), dayEnd) })
+    | CalendarNotRead => if (tabletStarts.some(at => at < dayEnd)) CalendarSays({ status: CalendarToday }) else CalendarSaysNothing
+    | CalendarNotAllowed => CalendarSays({ status: plannedStatus(tabletStarts, dayEnd) })
+  }
+pure def lawTabletPlansSurviveGoogleChanges(managedCalendar: ManagedCalendar, tabletStarts: List[int], dayEnd: int): bool = {
+  val display = combinedHomeCalendarStatus(managedCalendar, tabletStarts, dayEnd)
+  (tabletStarts.some(at => at < dayEnd) implies display == CalendarSays({ status: CalendarToday })) and
+  (tabletStarts.length() > 0 implies display != CalendarSays({ status: NothingPlanned })) and
+  (tabletStarts.length() == 0 implies display == managedHomeCalendarStatus(managedCalendar, dayEnd)) and
+  (display == CalendarSaysNothing iff (managedCalendar == CalendarNotRead and tabletStarts.every(at => at >= dayEnd))) and
+  (match managedCalendar {
+    | CalendarRead(read) => display == CalendarSays({ status: plannedStatus(tabletStarts.concat(read.starts), dayEnd) })
+    | CalendarNotAllowed => display == CalendarSays({ status: plannedStatus(tabletStarts, dayEnd) })
+    | CalendarNotRead => display == CalendarSaysNothing or display == CalendarSays({ status: CalendarToday })
+  })
+}
+pure val tabletStartsValues = Set(List(), List(-1), List(0, 30), List(45))
 pure def noneToShow(managedCalendar: ManagedCalendar): bool = match managedCalendar {
   | CalendarNotAllowed => true
   | CalendarRead(read) => read.starts.length() == 0
@@ -236,13 +271,19 @@ the sleep screen or in what Grace is shown, no due reminder and nothing open
 on screen. Grace is shown the saved appointments of the shown calendars only.
 The appointment open on screen belongs to the first shown calendar that is
 open with one selected; with none, it belongs to no calendar (-1).
+Only appointments and bill heads-ups enter the waiting notice list. A
+general reminder belongs solely to the [due sheet](./notices.md), even
+when it appears in the selected day’s summary.
 
 ```quint
 pure def sourceReminders(registry: A::Accounts, s: CalendarSource): List[CalRow] =
-  if (showsCalendar(registry, s.key)) V::shownReminders(s.view).select(c => c.hasSaved and c.phase != C::Deleted).listMap(c => savedRow(s.key, c))
+  if (showsCalendar(registry, s.key)) V::shownReminders(s.view).select(c =>
+    c.hasSaved and c.phase != C::Deleted and c.identity.kind != C::Reminder).listMap(c => savedRow(s.key, c))
   else List()
 pure def shownReminders(registry: A::Accounts, calendars: List[CalendarSource]): List[CalRow] =
   calendars.foldl(List(), (rows, s) => rows.concat(sourceReminders(registry, s)))
+pure def lawGeneralRemindersHaveNoAppointmentNotice(registry: A::Accounts, calendars: List[CalendarSource]): bool =
+  shownReminders(registry, calendars).every(r => r.identity.kind != C::Reminder)
 pure def openSelected(registry: A::Accounts, calendars: List[CalendarSource]): int =
   calendars.select(s => showsCalendar(registry, s.key) and s.view.opened and s.view.selectedId != "").nthOr(0, noCalendar).key
 pure def lawHiddenCalendarShowsNothing(registry: A::Accounts, calendars: List[CalendarSource], pending: P::Pending, fromTime: int, untilTime: int, key: int): bool =
@@ -418,7 +459,34 @@ come or being asked about, the earliest of those, as next; else it says all
 done. A day with no reminder has no row. Grace is shown the same summary,
 apart from the appointments.
 
+Use the same day selection with or without Google. A plan starts on a local
+calendar date. Once applies only on that date, Every day starts there, and
+Some days uses the selected weekdays from then on. A plan's identifier
+survives editing and never comes from the number of rows. The tablet stores
+the plan across restarts. A completion, skip or snooze belongs to one
+occurrence. Tomorrow's row cannot inherit today's answer. With no recorded
+answer for a past date Grace must not report it done. A due occurrence joins
+the notification queue even while Reminders is closed. It leaves on an
+answer, removal or schedule change and returns at its snooze deadline.
+Caregivers and the tablet exchange the same dates and an absolute snooze
+deadline. The tablet keeps the previous local state when a shared write
+fails and reports the problem.
+
 ```quint
+pure def reminderOccursOn(recurrence: C::Recurrence, weekdays: List[int], firstDay: int, selectedDay: int, weekday: int): bool =
+  selectedDay >= firstDay and weekday >= 0 and weekday <= 6 and
+    (recurrence == C::Daily or (recurrence == C::Once and selectedDay == firstDay) or
+      (recurrence == C::OnDays and weekdays.includes(weekday)))
+pure def lawRemindersRespectDateAndWeekday(firstDay: int, selectedDay: int, weekday: int): bool = {
+  val validDay = weekday >= 0 and weekday <= 6
+  (reminderOccursOn(C::Once, List(), firstDay, selectedDay, weekday) iff (validDay and selectedDay == firstDay)) and
+  (reminderOccursOn(C::Daily, List(), firstDay, selectedDay, weekday) iff (validDay and selectedDay >= firstDay)) and
+  (reminderOccursOn(C::OnDays, List(1, 4), firstDay, selectedDay, weekday) iff
+    (selectedDay >= firstDay and (weekday == 1 or weekday == 4)))
+}
+pure val firstDayValues = Set(0, 5)
+pure val selectedDayValues = Set(-1, 0, 1, 4, 5, 6)
+pure val weekdayValues = Set(-1, 0, 1, 4, 6, 7)
 type ReminderProgress = { done: int, total: int, next: ReminderLine }
 type ReminderRow = NoReminderRow | RemindersAllDone({ total: int }) | ReminderLate(ReminderLine)
   | RemindersUnderWay(ReminderProgress)

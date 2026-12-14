@@ -8,12 +8,13 @@ owner, in the order Camilla's prototype gives them (`drawBanner`):
    slim strip instead.
 2. **Sheets**, one at a time, over any screen and over the browser: "Your car
    is here", then a due reminder. A sheet wakes the sleeping screen.
-3. **A notice, just happened**: the dark pill at the bottom of the screen,
-   Camilla's `.ntc` ("Moved to Trash" with Undo, "Saved to Documents", "Back
+3. **A notice, just happened**: the white notice card centered 24 pixels
+   above the bottom edge of the screen ("Moved to Trash" with Undo, "Saved to Documents", "Back
    online"), first come, first shown.
 4. **A notice, waiting on her**, in the same place when nothing just
    happened, the first of: Grace's line about an alert to Susan, Camilla's
-   appointment heads-up, no internet, an account to sign in to again; then, in the order they came, a missed call,
+   appointment heads-up, no internet, an account to sign in to again and
+   email setup on Home. Next come, in order, a missed call,
    a change Susan made, a question only Margaret can answer, and Susan's
    answer to something she asked.
 
@@ -74,14 +75,16 @@ type Notice = { id: int, source: Source, offer: Offer, subject: str, told: Told 
 type Notices = {
   shown: List[Notice], waiting: List[Notice], nextId: int,
   place: Place, expanded: bool, blocked: bool, online: bool, signIn: str, noEmail: bool,
-  reminders: List[str], androidNotifications: List[str], spoken: int,
+  emailDays: int, emailToldToday: bool,
+  reminders: List[str], closedAppointments: List[str], androidNotifications: List[str], spoken: int,
   dueSheet: List[str], speakReminders: bool, inCall: bool,
   managed: bool, carHere: bool, asks: List[HerAsk], app: NoticeApp, susanAlert: SusanAlertLine
 }
 pure val initial: Notices = {
   shown: List(), waiting: List(), nextId: 0,
   place: Home, expanded: false, blocked: false, online: true, signIn: "", noEmail: false,
-  reminders: List(), androidNotifications: List(), spoken: 0,
+  emailDays: 0, emailToldToday: false,
+  reminders: List(), closedAppointments: List(), androidNotifications: List(), spoken: 0,
   dueSheet: List(), speakReminders: true, inCall: false,
   managed: false, carHere: false, asks: List(), app: NoApp, susanAlert: NoSusanAlert
 }
@@ -153,33 +156,36 @@ pure def alwaysEachNoticeHasItsOwnNumber(n: Notices): bool =
 
 ### A notice stays its whole lifetime unless the person closes it or acts
 
-A notice without an action stays 8 seconds and one with Undo stays 10
-seconds. The host's timer closes only the notice showing now, and never
-before that notice's lifetime; the time counts from when it was last shown.
-The person may close the notice showing or press its Undo at any time.
-Pressing Undo closes the notice, and the host sends it to the notice's
-source. Every closed Undo notice is reported to its source, which then
-withdraws that Undo.
+Every toast leaves by itself after 10 seconds, long enough to read and act on
+without hurry. One that another toast waits behind stays at least 3 seconds,
+then gives way, so a second action is never kept waiting long. The host's
+timer closes only the toast showing now, and the time counts from when it was
+last shown. The person may close the toast showing or press its action at any
+time, and pressing the action closes it. The host sends the action to the
+toast's source: Undo to Email's or Settings' undo. Every closed Undo toast is
+reported to its source, which then withdraws that Undo.
 
 ```quint
-pure def lifetimeMs(offer: Offer): int = if (offer == NoOffer) 8000 else 10000
+pure def lifetimeMs(offer: Offer): int = 10000
+pure val shownAtLeastMs = 3000
 pure def isShown(n: Notices, id: int): bool = n.shown.some(x => x.id == id)
 pure def canExpire(n: Notices, id: int, elapsed: int, by: NoticeActor): bool =
-  by == Host and isShown(n, id) and n.shown.every(x => elapsed >= lifetimeMs(x.offer))
+  by == Host and isShown(n, id) and
+  n.shown.every(x => elapsed >= lifetimeMs(x.offer) or (elapsed >= shownAtLeastMs and n.waiting.length() > 0))
 pure def expire(n: Notices, id: int, elapsed: int, by: NoticeActor): Notices = withShown(List(), n)
 pure def canAct(n: Notices, id: int, by: NoticeActor): bool =
   by == Person and n.shown.some(x => x.id == id and x.offer != NoOffer)
 pure def act(n: Notices, id: int, by: NoticeActor): Notices = withShown(List(), n)
 pure def canCloseToast(n: Notices, id: int, by: NoticeActor): bool = by == Person and isShown(n, id)
 pure def closeToast(n: Notices, id: int, by: NoticeActor): Notices = withShown(List(), n)
-pure def lawActionsStayLonger(offer: Offer): bool =
-  offer != NoOffer implies lifetimeMs(offer) > lifetimeMs(NoOffer)
+pure def lawEveryToastLeavesAfterTenSeconds(offer: Offer): bool = lifetimeMs(offer) == 10000
 pure def lawOnlyTheShownToastCloses(n: Notices, id: int, elapsed: int, by: NoticeActor): bool =
   not(isShown(n, id)) implies not(canExpire(n, id, elapsed, by))
 pure def lawNoToastClosesEarly(n: Notices, id: int, elapsed: int, by: NoticeActor): bool =
-  n.shown.some(x => elapsed < lifetimeMs(x.offer)) implies not(canExpire(n, id, elapsed, by))
+  (elapsed < shownAtLeastMs or (n.waiting.length() == 0 and n.shown.some(x => elapsed < lifetimeMs(x.offer)))) implies
+    not(canExpire(n, id, elapsed, by))
 pure val idValues = Set(0, 1, 2)
-pure val elapsedValues = Set(1000, 8000, 10000)
+pure val elapsedValues = Set(1000, 3000, 10000)
 ```
 
 ### A source takes back a notice that no longer applies
@@ -252,16 +258,22 @@ sheet is up. It is the first of:
   confirms it, "I couldn't reach Susan. Please call her from a phone." when
   it could not be delivered, and "I can't reach Susan without the internet.
   Please call her from a phone." while the tablet has no internet; it is
-  Grace's reply shown on every screen, including the browser, while her window
+  Grace's reply shown on every screen, Services included, while her window
   is not open, and stays until the care circle closes the alert;
-- the appointment that came due first and is not yet dismissed, with its
-  title, day, time and place, See details and Later; Later asks the calendar
-  to bring it back once more before the start, as the appointment's own
-  reminder setting says ([the calendar](./calendar.md));
+- the first appointment whose due notice she has not closed, with its
+  title, day, time and place, See details and ✕. Both buttons close this
+  showing. See details opens the exact occurrence in
+  [the calendar](./calendar.md). Neither action snoozes the appointment.
 - the tablet is not connected: "Not connected to the internet" with Connect,
   which opens Settings › Wi‑Fi, or Get help ([the shell](./shell.md));
 - an account whose shown Email or Calendar needs her to sign in again: "<Name>
   needs you to sign in" with Sign in;
+- “Add your email” on Home when no mailbox shows its mail, with Add email
+  opening Settings › Email & calendar › Add an email. Offer this once a day
+  for the first three days without email. She can close it or open setup
+  at any time. Otherwise it leaves after ten seconds. Settings continues
+  to say “Needs you” until her email is available. At local midnight the
+  host starts a new day. A mailbox that starts showing mail resets the count.
 - what waits on her answer, in the order it came: a missed call ("Missed call
   from David · 9:41 am" with Call back), a change Susan made ("Susan added
   Evening pills · Every day at 8 pm" with OK and Take it off), a question only
@@ -274,22 +286,28 @@ screen, which already shows it. The host tells this owner which account to
 name, as it tells it whether the tablet is online and which app is in front.
 [Email across accounts](./mailboxes.md) decides which shown mailbox needs
 sign-in and [Calendars across accounts](./calendars.md) supplies the account
-for a shown calendar. A waiting notice stays until what it reports ends; it
-has no timer. Her answer goes to the app the notice belongs to, which settles
+for a shown calendar. Apart from email setup and the appointment controls
+above, a waiting notice stays until what it reports ends. Her answer goes to the app the notice belongs to, which settles
 it here once it has recorded her answer.
 
 ```quint
 type SusanAlertLine = NoSusanAlert | LeaveNowTellingSusan | UseYourPhoneTellingSusan | SusanHasYourMessage
   | CouldNotReachSusan | NoInternetCallSusan
 type Waiting = NoWaiting | SusanAlertWaiting({ line: SusanAlertLine }) | AppointmentWaiting({ appointment: str })
-  | OfflineWaiting | SignInWaiting({ account: str }) | AskWaiting({ ask: HerAsk })
+  | OfflineWaiting | SignInWaiting({ account: str }) | AddEmailWaiting | AskWaiting({ ask: HerAsk })
 pure def visibleAsks(n: Notices): List[HerAsk] = n.asks.select(a => a.app != n.app)
+pure def openAppointments(n: Notices): List[str] =
+  n.reminders.select(r => not(n.closedAppointments.includes(r)))
+pure val setUpDays = 3
+pure def emailSetupDue(n: Notices): bool =
+  n.place == Home and n.noEmail and n.emailDays < setUpDays and not(n.emailToldToday)
 pure def waitingNotice(n: Notices): Waiting =
   if (not(inFront(n)) or n.expanded or n.blocked or sheetShows(n) != NoSheet or n.shown.length() > 0) NoWaiting
   else if (n.susanAlert != NoSusanAlert) SusanAlertWaiting({ line: n.susanAlert })
-  else if (n.reminders.length() > 0) AppointmentWaiting({ appointment: n.reminders.head() })
+  else if (openAppointments(n).length() > 0) AppointmentWaiting({ appointment: openAppointments(n).head() })
   else if (not(n.online)) OfflineWaiting
   else if (n.signIn != "") SignInWaiting({ account: n.signIn })
+  else if (emailSetupDue(n)) AddEmailWaiting
   else if (visibleAsks(n).length() > 0) AskWaiting({ ask: visibleAsks(n).head() })
   else NoWaiting
 pure def isAskWaiting(w: Waiting): bool = match w { | AskWaiting(_) => true | _ => false }
@@ -301,7 +319,15 @@ pure def askShown(w: Waiting): HerAsk = match w {
 pure def canExpand(n: Notices, expanded: bool, by: NoticeActor): bool = by == Host
 pure def expand(n: Notices, expanded: bool, by: NoticeActor): Notices = { ...n, expanded: expanded }
 pure def canObserveAccounts(n: Notices, signIn: str, noEmail: bool, by: NoticeActor): bool = by == Host
-pure def observeAccounts(n: Notices, signIn: str, noEmail: bool, by: NoticeActor): Notices = { ...n, signIn: signIn, noEmail: noEmail }
+pure def observeAccounts(n: Notices, signIn: str, noEmail: bool, by: NoticeActor): Notices =
+  { ...n, signIn: signIn, noEmail: noEmail, emailDays: if (noEmail) n.emailDays else 0,
+    emailToldToday: noEmail and n.emailToldToday }
+pure def canStartDay(n: Notices, by: NoticeActor): bool = by == Host
+pure def startDay(n: Notices, by: NoticeActor): Notices =
+  { ...n, emailToldToday: false, emailDays: if (n.noEmail) n.emailDays + 1 else 0 }
+pure def canCloseEmailSetup(n: Notices, elapsed: int, by: NoticeActor): bool =
+  waitingNotice(n) == AddEmailWaiting and (by == Person or (by == Host and elapsed >= lifetimeMs(NoOffer)))
+pure def closeEmailSetup(n: Notices, elapsed: int, by: NoticeActor): Notices = { ...n, emailToldToday: true }
 pure def settingsNeedsYou(n: Notices): bool = n.signIn != "" or n.noEmail
 pure def canObserveSusanAlert(n: Notices, alertLine: SusanAlertLine, by: NoticeActor): bool =
   by == App and alertLine != n.susanAlert
@@ -317,9 +343,14 @@ pure def settleAsk(n: Notices, id: int, by: NoticeActor): Notices = { ...n, asks
 pure def alwaysOneCauseInOrder(n: Notices): bool =
   val w = waitingNotice(n)
   (n.susanAlert != NoSusanAlert implies (w == NoWaiting or w == SusanAlertWaiting({ line: n.susanAlert }))) and
-  (w == OfflineWaiting implies n.reminders.length() == 0) and
-  (isSignInWaiting(w) implies (n.online and n.reminders.length() == 0)) and
-  (isAskWaiting(w) implies (n.online and n.signIn == "" and n.reminders.length() == 0))
+  (w == OfflineWaiting implies openAppointments(n).length() == 0) and
+  (isSignInWaiting(w) implies (n.online and openAppointments(n).length() == 0)) and
+  (w == AddEmailWaiting implies (n.online and n.signIn == "" and openAppointments(n).length() == 0 and emailSetupDue(n))) and
+  (isAskWaiting(w) implies (n.online and n.signIn == "" and openAppointments(n).length() == 0 and not(emailSetupDue(n))))
+pure def lawClosingEmailSetupKeepsSettingsIndicator(n: Notices, elapsed: int, by: NoticeActor): bool =
+  canCloseEmailSetup(n, elapsed, by) implies
+    (settingsNeedsYou(closeEmailSetup(n, elapsed, by)) and waitingNotice(closeEmailSetup(n, elapsed, by)) != AddEmailWaiting)
+pure def sometimesEmailSetupWaits(n: Notices): bool = waitingNotice(n) == AddEmailWaiting
 pure def alwaysAWaitingNoticeNeverRepeatsTheAppOnScreen(n: Notices): bool =
   isAskWaiting(waitingNotice(n)) implies askShown(waitingNotice(n)).app != n.app
 pure def alwaysOneSlotForNotices(n: Notices): bool =
@@ -341,17 +372,25 @@ pure val alertLineValues = Set(NoSusanAlert, LeaveNowTellingSusan, UseYourPhoneT
 
 ### Coming back online is told once, in a notice
 
-When the connection returns, the no-internet notice goes and the notice "Back
-online" says so once. Nothing else raises "Back online". Losing the
+When the connection returns, the no-internet notice goes. "Back online"
+appears once if the space is free. An appointment, due sheet, decision,
+other notice or need takes priority. Drop the news in that case, so it
+cannot interrupt a reminder or appear after the reminder. Nothing else
+raises "Back online". Losing the
 connection, or hearing again that it is still up or still down, raises no
 notice of its own: the waiting notice says it, and Email and the browser say
 it where they need it.
 
 ```quint
 pure def canObserveConnection(n: Notices, online: bool, by: NoticeActor): bool = by == Host
+pure def roomForNews(n: Notices): bool =
+  inFront(n) and not(n.blocked) and not(n.expanded) and queued(n).length() == 0 and
+    sheetShows(n) == NoSheet and waitingNotice({ ...n, online: true }) == NoWaiting
 pure def observeConnection(n: Notices, online: bool, by: NoticeActor): Notices =
-  if (online and not(n.online)) withNotice(Connectivity, NoOffer, "online", Happened, { ...n, online: true })
+  if (online and not(n.online) and roomForNews(n)) withNotice(Connectivity, NoOffer, "online", Happened, { ...n, online: true })
   else { ...n, online: online }
+pure def lawReconnectionNeverInterruptsAnAppointment(n: Notices): bool =
+  openAppointments(n).length() > 0 implies queued(observeConnection(n, true, Host)) == queued(n)
 pure def sometimesBackOnline(n: Notices): bool = n.online and queued(n).some(x => isBackOnline(x))
 pure def stepBackOnlineIsToldOnce(before: Notices, via: str, after: Notices): bool =
   (via == "observeConnection" and not(after.online and not(before.online))) implies
@@ -371,9 +410,10 @@ pure def stepOnlyReconnectingSaysBackOnline(before: Notices, via: str, after: No
 
 ### A due reminder is a sheet of its own, one at a time, that wakes the screen
 
-A reminder, the calendar's entry kind for what she does every day, that
-comes due joins the due sheets in the order it came due; an appointment's
-heads-up is the waiting notice instead. "Your car is here", reported by
+A one-time or repeating reminder joins the due sheets in the order it came
+due. An appointment has a waiting notice. One occurrence can occupy only
+one of those places. The identity includes its source and occurrence so
+two items with the same title can be answered independently. "Your car is here", reported by
 [rides](../concierge/ridePlanning.md), comes before any reminder. The first
 sheet shows over Home, any other screen or the browser, while no decision is
 open and no call is on; the next shows when it is answered. A sheet that
@@ -464,7 +504,7 @@ manages posts nothing to Android.
 
 ```quint
 pure def canRemind(n: Notices, subject: str, by: NoticeActor): bool =
-  by == App and subject != "" and not(n.reminders.includes(subject))
+  by == App and subject != "" and not(isDue(n, subject))
 pure def remind(n: Notices, subject: str, by: NoticeActor): Notices = {
   val due = { ...n, reminders: n.reminders.append(subject) }
   if (n.place == Background and not(n.managed)) { ...due, androidNotifications: n.androidNotifications.append(subject) }
@@ -492,21 +532,25 @@ pure def sometimesAManagedTabletHasSomethingDue(n: Notices): bool = n.managed an
 
 ### Only the calendar dismisses an appointment or a reminder, and then it is gone everywhere
 
-See details and Later on an appointment's notice, like a tap on its Android
-notification, ask the calendar view; the person's answer on a
-reminder's sheet, or Susan's in the Companion, is the calendar view's to
-record. The appointment or reminder leaves here only when the calendar view
-dismisses it, which it refuses while a deletion question is open, being
-stored or failed. Closing or acting on a notice, or its timer running out,
-dismisses nothing here. When the calendar view dismisses one it is gone
-everywhere at once: from the notice place, from its sheet and from Android's
-notifications.
+✕ and See details close just the current showing. They leave the calendar
+and its due state intact, including on a managed tablet. Moving between
+screens and receiving the same list again do not repeat a closed notice.
+When Calendar withdraws that occurrence, its closed status goes with it.
+A later Remind me time can then announce it again. An answer on a general
+reminder's sheet or in the Companion is recorded by its source. Only the
+source's confirmation takes a due item out of the notice list, its sheet
+and Android notifications.
 
 ```quint
+pure def canCloseAppointment(n: Notices, subject: str, by: NoticeActor): bool =
+  by == Person and waitingNotice(n) == AppointmentWaiting({ appointment: subject })
+pure def closeAppointment(n: Notices, subject: str, by: NoticeActor): Notices =
+  { ...n, closedAppointments: n.closedAppointments.append(subject) }
 pure def canDismissReminder(n: Notices, subject: str, by: NoticeActor): bool =
   by == App and isDue(n, subject)
 pure def withoutReminder(subject: str, n: Notices): Notices = { ...n,
   reminders: n.reminders.select(r => r != subject),
+  closedAppointments: n.closedAppointments.select(r => r != subject),
   androidNotifications: n.androidNotifications.select(r => r != subject),
   dueSheet: n.dueSheet.select(r => r != subject) }
 pure def dismissReminder(n: Notices, subject: str, by: NoticeActor): Notices = withoutReminder(subject, n)
@@ -514,6 +558,9 @@ pure def reminderGone(n: Notices, subject: str): bool =
   not(isDue(n, subject)) and not(n.androidNotifications.includes(subject))
 pure def lawDismissedEverywhere(n: Notices, subject: str, by: NoticeActor): bool =
   canDismissReminder(n, subject, by) implies reminderGone(dismissReminder(n, subject, by), subject)
+pure def lawClosingKeepsAppointmentDue(n: Notices, subject: str, by: NoticeActor): bool =
+  closeAppointment(n, subject, by).reminders == n.reminders and
+    closeAppointment(n, subject, by).androidNotifications == n.androidNotifications
 pure def lawOnlyTheCalendarDismisses(n: Notices, id: int, elapsed: int, by: NoticeActor): bool =
   expire(n, id, elapsed, by).reminders == n.reminders and act(n, id, by).reminders == n.reminders and
     closeToast(n, id, by).reminders == n.reminders

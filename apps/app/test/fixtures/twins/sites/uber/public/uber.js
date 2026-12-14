@@ -360,6 +360,7 @@ function renderDispatchingPanel() {
 
   return `
     <section class="ub-panel" data-testid="trip-request-confirming-card" role="status" aria-live="polite">
+      ${ui.errorMsg ? `<div class="ub-alert" role="alert">${esc(ui.errorMsg)}</div>` : ""}
       <span class="ub-status-pill">${esc(ride.productName)} · Confirmed</span>
       <h1 style="margin:0 0 6px;">Your driver arrives in ${ride.etaMin} min</h1>
       <p style="margin:0 0 16px;color:#525252;font-size:14px;">Trip ${esc(ride.id)} · ${money(ride.fareCents)} (${esc(ride.paymentMethod)})</p>
@@ -630,12 +631,23 @@ function bindEvents(route) {
 
   const confirmCancel = document.getElementById("ub-confirm-cancel-ride");
   if (confirmCancel) {
+    const rideId = ui.state.activeRide?.id;
     confirmCancel.addEventListener("click", async () => {
-      const res = await apiPost("/api/uber/cancel", { reason: "Rider canceled" });
-      ui.state = res.state;
-      ui.modal = null;
-      ui.canceledBanner = true;
-      navigate("/go/home");
+      confirmCancel.disabled = true;
+      ui.errorMsg = "";
+      try {
+        const res = await apiPost("/api/uber/cancel", { rideId, reason: "Rider canceled" });
+        ui.state = res.state;
+        ui.modal = null;
+        ui.canceledBanner = true;
+        navigate("/go/home");
+      } catch (err) {
+        ui.modal = null;
+        ui.canceledBanner = false;
+        ui.errorMsg = err.message;
+        ui.state = (await apiGet("/api/uber/bootstrap")).state;
+        render();
+      }
     });
   }
 

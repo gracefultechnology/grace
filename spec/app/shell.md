@@ -1,19 +1,18 @@
 # Grace device and Home
 
 Home is Camilla's progressive-blur carousel in `prototype/Grace Prototype.html`
-(`homeCards`, `hmGeom`, `hmApply`), holding two columns of cards per page across
-dynamic pages that reflow around the person's quarter-tile web app shortcuts
-([Home shortcuts](./shortcuts.md)). Every page keeps her column rhythm: the first
-column 480 pixels wide, a 20-pixel gap, the second 470 wide, the next page
-starting 990 pixels on, so the next page peeks in 52 pixels at the edge, which is
-her "there's more" sign. The person moves through the pages with her arrows,
+(`homeCards`, `hmGeom`, `hmApply`), with up to two columns of cards per page
+and [Home shortcuts](./shortcuts.md). Every page has her column rhythm: the first column 480
+pixels wide, a 20-pixel gap, the second 470 wide, the next page starting 990
+pixels on, so the next page peeks in 52 pixels at the edge, which is her
+"there's more" sign. The person moves through the pages with her arrows,
 horizontal swipes and the page dots. The rail keeps Ask Grace available and
 provides separate Home and Close browser controls. Apps use icon headers;
 Settings' header names the open page with its icon, never "Settings", and the
 Account page is named Set up Grace until the tablet is signed in. Settings
 lists Text size, Brightness, Grace's voice, Wi-Fi, Account, Email & calendar,
-Home shortcuts, People who help, What Grace remembers and About this tablet;
-Volume and Wi-Fi also open rail popovers over the current app.
+Home shortcuts, People who help, What Grace remembers and About this tablet; Volume and Wi-Fi
+also open rail popovers over the current app.
 
 This module owns device readiness and the selected surface. The assistant
 owns its conversation, task and microphone. `contextVersion` changes when
@@ -34,30 +33,29 @@ References: PRD MVP01–06, ANDROID01–10, ENG02–03; prototype `homeCards`,
 
 > As Margaret, I can open Calendar, Email or the Internet from the first page
 > of Home. With the next arrow, a swipe left or a page dot I reach Video
-> calling (when `videoCallingEnabled` is on) and Reminders (which holds my medicines and refills); then Photos
-> followed by quarter-tile web app shortcuts (YouTube, Spotify, Instacart,
-> Uber, TaskRabbit, Facebook, Instagram, Wikipedia and any websites I added from
-> the browser), then Documents, and Passwords last.
-> The previous arrow or a swipe right goes back a page, and Home or Back takes
-> me to the first page in one step. Each core card opens its own app, each
-> quarter-tile shortcut opens its website in the browser with Grace's on-screen
-> guide, and returning Home keeps my conversation and what each app holds.
+> calling when enabled, Reminders, Photos, my website shortcuts, Documents and
+> Passwords. The previous arrow or a swipe right goes back a page, and Home
+> or Back takes me to the first page in one step. Each card opens its own app,
+> and returning Home keeps my conversation and what each app holds.
 > With Grace open at the bottom, every page keeps the same cards, in narrower
 > columns above her window, and the page I am looking at stays the one I see
-> when Grace opens or closes. In Settings, I can manage Home shortcuts, scroll
-> the list to About this tablet and scroll the selected page to its last
-> control while Grace stays open.
+> when Grace opens or closes. I can edit my Home shortcuts in Settings, scroll to About
+> this tablet and scroll the selected page to its last control while Grace
+> stays open.
 
 ### Startup distinguishes a usable shell from a recoverable startup failure
 
 ```quint
+import ridePlanning as RP from "../concierge/ridePlanning"
+import groceryAndErrands as GE from "../concierge/groceryAndErrands"
+import homeServices as HS from "../concierge/homeServices"
 import calling as CL from "../shared/calling"
 import shortcuts as SC from "./shortcuts"
 type Readiness = Starting | Ready | StartupFailed | Sleeping
-type Surface = Home | Calendar | Email | Browser | VideoCalling | Reminders | Photos | Documents
-  | Passwords | DeviceSettings
+type Surface = Home | Calendar | Email | Browser | VideoCalling | Reminders | Photos | Documents | Music | Videos
+  | Rides | Delivery | Services | Passwords | DeviceSettings
 type Connectivity = Offline | Scanning | NoNetworks | Connecting | Online | CaptivePortal | WrongPassword | ConnectionFailed | WifiOnly
-type HomePage = MainCards | CallsAndReminders | Page3 | Page4 | Page5 | Page6
+type HomePage = MainCards | CallsAndReminders | PhotosAndMusic | DocumentsAndRides | DeliveryAndPasswords | ShortcutOverflow
 type RailPopover = NoPopover | WifiPopover | VolumePopover | AskPopover
 type SettingsPage = TextSizeSettings | BrightnessSettings | VoiceSettings | NetworkSettings | NetworkHelpSettings | EmailCalendarSettings | AccountSettings
   | ShortcutsSettings | PeopleWhoHelpSettings | RememberedSettings | AboutSettings
@@ -95,38 +93,53 @@ pure def sometimesReadyAtHome(s: Shell): bool = s.readiness == Ready and s.surfa
 pure def sometimesStartupCanFail(s: Shell): bool = s.readiness == StartupFailed
 ```
 
-### Home packs core cards and quarter-tile shortcut clusters cleanly across dynamic pages
+### Home's five pages hold their cards in the owner's order, two columns to a page
 
-Page 1 is always Calendar beside Email over Internet; Page 2 is always Video
-calling (hidden while `videoCallingEnabled` is `false`, the default) beside Reminders. From Page 3 onward, Home reflows Photos, each 2×2
-(or 1×2 stacked vertically for two tiles) quarter-tile cluster from
-[Home shortcuts](./shortcuts.md), Documents, and Passwords, two
-columns to a page with zero blank gaps. Every core card opens its own app and
-no two core cards open the same app. When removing shortcuts shrinks the page
-count, `clampShellHomePage` clamps the visible Home page to the last remaining
-page so the person is never stranded on a vanished page.
+Keep the five native page identities and their app destinations so a saved
+route or in-progress service still opens the correct app. Home displays the
+website tiles in place of separate Music, Videos, Rides, Delivery and Services
+cards. The [shortcut model](./shortcuts.md) packs the visible columns and
+supplies the count for the pager. With all eight defaults the first page
+has Calendar with Email and Internet, the second has Reminders with Video
+calling only when enabled, the third has Photos and four shortcuts, the fourth
+has four shortcuts and Documents, and the fifth has Passwords if available.
+Only the shortcut layout can require a sixth page. Clamp after any removal.
 
 ```quint
-type HomeCard = CalendarCard | EmailCard | InternetCard | VideoCallingCard | RemindersCard | PhotosCard
-  | DocumentsCard | PasswordsCard
-pure val homePages: List[HomePage] = List(MainCards, CallsAndReminders, Page3, Page4, Page5, Page6)
+type HomeCard = CalendarCard | EmailCard | InternetCard | VideoCallingCard | RemindersCard | PhotosCard | MusicCard
+  | VideosCard | DocumentsCard | RidesCard | DeliveryCard | ServicesCard | PasswordsCard
+type HomeColumn = { page: HomePage, cards: List[HomeCard] }
+pure val homePages: List[HomePage] = List(MainCards, CallsAndReminders, PhotosAndMusic, DocumentsAndRides, DeliveryAndPasswords)
 pure def homePageIndex(page: HomePage): int = match page {
   | MainCards => 0
   | CallsAndReminders => 1
-  | Page3 => 2
-  | Page4 => 3
-  | Page5 => 4
-  | Page6 => 5
+  | PhotosAndMusic => 2
+  | DocumentsAndRides => 3
+  | DeliveryAndPasswords => 4
+  | ShortcutOverflow => 5
 }
 pure def homePageOfIndex(idx: int): HomePage =
-  if (idx <= 0) MainCards
-  else if (idx == 1) CallsAndReminders
-  else if (idx == 2) Page3
-  else if (idx == 3) Page4
-  else if (idx == 4) Page5
-  else Page6
+  if (idx <= 0) MainCards else homePages.nthOr(idx, ShortcutOverflow)
 pure def clampShellHomePage(page: HomePage, items: List[SC::Shortcut], hasPasswords: bool): HomePage =
   homePageOfIndex(SC::clampHomePage(homePageIndex(page), items, hasPasswords))
+pure def lawShellHomePageIndexRoundTrips(page: HomePage): bool =
+  homePageOfIndex(homePageIndex(page)) == page
+pure def lawClampedShellPageStaysInBounds(page: HomePage, items: List[SC::Shortcut], hasPasswords: bool): bool = {
+  val clamped = clampShellHomePage(page, items, hasPasswords)
+  homePageIndex(clamped) >= 0 and homePageIndex(clamped) < SC::homePageCount(items, hasPasswords)
+}
+pure val itemsValues = SC::itemsValues
+pure val homeColumns: List[HomeColumn] = List(
+  { page: MainCards, cards: List(CalendarCard) },
+  { page: MainCards, cards: List(EmailCard, InternetCard) },
+  { page: CallsAndReminders, cards: List(VideoCallingCard) },
+  { page: CallsAndReminders, cards: List(RemindersCard) },
+  { page: PhotosAndMusic, cards: List(PhotosCard) },
+  { page: PhotosAndMusic, cards: List(MusicCard, VideosCard) },
+  { page: DocumentsAndRides, cards: List(DocumentsCard) },
+  { page: DocumentsAndRides, cards: List(RidesCard) },
+  { page: DeliveryAndPasswords, cards: List(DeliveryCard, ServicesCard) },
+  { page: DeliveryAndPasswords, cards: List(PasswordsCard) })
 pure def cardOpens(card: HomeCard): Surface = match card {
   | CalendarCard => Calendar
   | EmailCard => Email
@@ -134,29 +147,32 @@ pure def cardOpens(card: HomeCard): Surface = match card {
   | VideoCallingCard => VideoCalling
   | RemindersCard => Reminders
   | PhotosCard => Photos
+  | MusicCard => Music
+  | VideosCard => Videos
   | DocumentsCard => Documents
+  | RidesCard => Rides
+  | DeliveryCard => Delivery
+  | ServicesCard => Services
   | PasswordsCard => Passwords
 }
-pure def cardSlot(card: HomeCard): SC::HomeSlot = match card {
-  | CalendarCard => SC::CalendarSlot
-  | EmailCard => SC::EmailInternetSlot
-  | InternetCard => SC::EmailInternetSlot
-  | VideoCallingCard => SC::VideoCallingSlot
-  | RemindersCard => SC::RemindersSlot
-  | PhotosCard => SC::PhotosSlot
-  | DocumentsCard => SC::DocumentsSlot
-  | PasswordsCard => SC::PasswordsSlot
-}
-pure def lawEachCoreCardOpensItsOwnApp(card: HomeCard, other: HomeCard): bool =
-  cardOpens(card) != Home and cardOpens(card) != DeviceSettings and
+pure def columnsOn(page: HomePage): List[HomeColumn] = homeColumns.select(c => c.page == page)
+pure def pageOf(card: HomeCard): HomePage =
+  homeColumns.foldl(MainCards, (found, c) => if (c.cards.includes(card)) c.page else found)
+pure def lawEveryPageHasTwoColumnsOfOneOrTwoCards(page: HomePage): bool =
+  if (page == ShortcutOverflow)
+    columnsOn(page).length() == 0 and homePageIndex(page) == SC::maxHomePages - 1 and
+    SC::homePageCountForCount(SC::maxShortcuts, true) == SC::maxHomePages
+  else homePages.includes(page) and columnsOn(page).length() == 2 and
+    columnsOn(page).every(c => c.cards.length() == 1 or c.cards.length() == 2)
+pure def lawEachCardStandsOnOnePageAndOpensItsOwnApp(card: HomeCard, other: HomeCard): bool =
+  homeColumns.select(c => c.cards.includes(card)).length() == 1 and
+    cardOpens(card) != Home and cardOpens(card) != DeviceSettings and
     (card != other implies cardOpens(card) != cardOpens(other))
-pure def lawShellHomePageIndexRoundTrips(page: HomePage): bool =
-  homePages.includes(page) and homePageOfIndex(homePageIndex(page)) == page
-pure def lawClampedShellPageStaysInBounds(page: HomePage, items: List[SC::Shortcut], hasPasswords: bool): bool = {
-  val clamped = clampShellHomePage(page, items, hasPasswords)
-  homePageIndex(clamped) >= 0 and homePageIndex(clamped) < SC::homePageCount(items, hasPasswords)
-}
-pure val itemsValues = SC::itemsValues
+pure def lawThePagesFollowTheOwnersOrder(card: HomeCard): bool =
+  homeColumns.listMap(c => c.page) ==
+    List(MainCards, MainCards, CallsAndReminders, CallsAndReminders, PhotosAndMusic, PhotosAndMusic,
+      DocumentsAndRides, DocumentsAndRides, DeliveryAndPasswords, DeliveryAndPasswords) and
+  columnsOn(pageOf(card)).some(c => c.cards.includes(card))
 ```
 
 ### Home cards open their named surface without activating a microphone or controller
@@ -165,8 +181,9 @@ Calendar displays real upcoming appointments, Email displays real unread
 messages, and Internet previews the retained browser state. Sample names,
 dates, messages and balances from the prototype are not product defaults.
 The whole card is the button, from the page that shows it or the edge where
-it peeks in; quarter-tile shortcuts each act as one whole-tile button opening
-their destination in the browser. Paging
+it peeks in. A shortcut group and the private Passwords card become interactive
+only on their own page. Their clipped previews stay out of the focus order.
+The one control inside the Music card is Play or Pause. Paging
 is the person's swipe, arrow or dot, or Grace showing the page that holds the
 app she was asked about; Home never pages itself, and paging keeps the person
 on Home. Opening a card changes the navigation context and preserves
@@ -219,7 +236,7 @@ pure def chooseHomePage(s: Shell, page: HomePage): Shell = {
   ...s, homePage: page, contextVersion: s.contextVersion + 1
 }
 pure def sometimesSecondHomePageIsReachable(s: Shell): bool = s.surface == Home and s.homePage == CallsAndReminders
-pure def sometimesLastHomePageIsReachable(s: Shell): bool = s.surface == Home and s.homePage == Page5
+pure def sometimesLastHomePageIsReachable(s: Shell): bool = s.surface == Home and s.homePage == DeliveryAndPasswords
 ```
 
 ### Settings and rail popovers preserve the surface underneath
@@ -256,8 +273,8 @@ pure def tabletParitySettingsPage(feature: TabletParityFeature): SettingsPage = 
 pure def lawTabletExposesAllCompanionParityFeatures(feature: TabletParityFeature): bool =
   settingsRows.includes(tabletParitySettingsPage(feature))
 pure def lawSettingsEndWithPeopleRememberedAndAbout(page: SettingsPage): bool =
-  settingsRows.nthOr(settingsRows.length() - 3, AboutSettings) == PeopleWhoHelpSettings and
-    settingsRows.nthOr(settingsRows.length() - 2, AboutSettings) == RememberedSettings and
+  settingsRows.nthOr(6, AboutSettings) == ShortcutsSettings and
+    settingsRows.nthOr(7, AboutSettings) == PeopleWhoHelpSettings and settingsRows.nthOr(8, AboutSettings) == RememberedSettings and
     settingsRows.nthOr(settingsRows.length() - 1, TextSizeSettings) == AboutSettings and
     (settingsRows.includes(page) iff page != NetworkHelpSettings)
 pure def isNativeSurface(destination: Surface): bool =
@@ -435,12 +452,13 @@ pure def lawOfflineInternetIsQuiet(connectivity: Connectivity): bool =
 ### Offline, a card fed by the internet keeps what it last showed and never shows something happening now
 
 While the tablet is not connected, every card whose news comes over the
-internet (Video calling, Photos and Documents) keeps what it last
-showed and says, as Camilla's cards do, "Last updated a few minutes ago". None
-of them shows a live state: no call under way. Video calling keeps its faces.
+internet (Video calling, Photos, Music, Videos, Documents, Rides,
+Delivery and Services) keeps what it last showed and says, as Camilla's
+cards do, "Last updated a few minutes ago". None of them shows a live state:
+no car on the way, no call under way, no delivery arriving; a ride booked for
+later still shows its day, time and place. Video calling keeps its faces.
 Calendar, Email and Internet keep their own offline words, and Reminders and
-Passwords, which live on the tablet, work as they do online. Quarter-tile web
-app shortcuts remain tappable and open the browser's offline page with Connect.
+Passwords, which live on the tablet, work as they do online.
 
 ```quint
 pure def fedByTheInternet(card: HomeCard): bool =
@@ -458,18 +476,38 @@ pure def lawLocalCardsWorkOffline(connectivity: Connectivity, glanceIsLive: bool
     not(cardSaysLastUpdated(PasswordsCard, connectivity))
 ```
 
-### Offline, the Video calling card hides every line that says something is happening now
+### Offline, the Rides, Delivery, Services and Video calling cards hide every line that says something is happening now
 
-Video calling takes its line from its own glance ([video calling](../shared/calling.md)).
-While the tablet is not connected, a line that says something is happening now is
-not shown, and the card says only "Last updated a few minutes ago" in its place:
-for Video calling "On a call with David" and "Calling David…". A missed call line
-stays as it was. Online, every line shows.
+Each of these four cards takes its line from its own glance: [rides](../concierge/ridePlanning.md),
+[delivery](../concierge/groceryAndErrands.md), [services](../concierge/homeServices.md) and
+[video calling](../shared/calling.md). While the tablet is not connected, a line that says something is
+happening now is not shown, and the card says only "Last updated a few minutes ago" in its place:
+for Rides "Your car is here", "On the way", "Car in 6 min" and "Booking your ride…"; for Delivery
+"Arriving 2–4 pm"; for Services "Mike's arrived", "Booking Mike's…", "Cancelling…" and Grace or her
+team calling around; for Video calling "On a call with David" and "Calling David…". Every other line,
+a ride booked for Friday or a missed call included, stays as it was. Online, every line shows.
 
 ```quint
+pure def rideLineIsLive(kind: RP::RideGlanceKind): bool =
+  kind == RP::GlanceCarHere or kind == RP::GlanceOnTheWay or kind == RP::GlanceCarComing or kind == RP::GlanceBooking
+pure def deliveryLineIsLive(kind: GE::DeliveryGlanceKind): bool = kind == GE::Arriving
+pure def servicesLineIsLive(kind: HS::ServicesGlanceKind): bool =
+  kind == HS::VisitArrived or kind == HS::BookingPro or kind == HS::CancellingVisit or
+    kind == HS::AskingPros or kind == HS::DeskLooking
 pure def callingLineIsLive(glance: CL::CallingGlance, callWith: str): bool =
   glance == CL::OnCallWith({ onCallWho: callWith }) or glance == CL::CallingOut({ callingWho: callWith })
 pure def lineShown(connectivity: Connectivity, live: bool): bool = connectivity == Online or not(live)
+pure def lawOfflineRidesShowNoLiveLine(rideKind: RP::RideGlanceKind, connectivity: Connectivity): bool =
+  (connectivity != Online and lineShown(connectivity, rideLineIsLive(rideKind)) implies not(rideLineIsLive(rideKind))) and
+  (connectivity == Online implies lineShown(connectivity, rideLineIsLive(rideKind))) and
+  not(rideLineIsLive(RP::GlanceBooked))
+pure def lawOfflineDeliveryShowsNoLiveLine(deliveryKind: GE::DeliveryGlanceKind, connectivity: Connectivity): bool =
+  (connectivity != Online and lineShown(connectivity, deliveryLineIsLive(deliveryKind)) implies not(deliveryLineIsLive(deliveryKind))) and
+  (connectivity == Online implies lineShown(connectivity, deliveryLineIsLive(deliveryKind)))
+pure def lawOfflineServicesShowNoLiveLine(servicesKind: HS::ServicesGlanceKind, connectivity: Connectivity): bool =
+  (connectivity != Online and lineShown(connectivity, servicesLineIsLive(servicesKind)) implies not(servicesLineIsLive(servicesKind))) and
+  (connectivity == Online implies lineShown(connectivity, servicesLineIsLive(servicesKind))) and
+  not(servicesLineIsLive(HS::VisitBooked))
 pure def lawOfflineCallingShowsNoLiveLine(glance: CL::CallingGlance, callWith: str, connectivity: Connectivity): bool =
   (connectivity != Online and lineShown(connectivity, callingLineIsLive(glance, callWith)) implies not(callingLineIsLive(glance, callWith))) and
   (connectivity == Online implies lineShown(connectivity, callingLineIsLive(glance, callWith))) and

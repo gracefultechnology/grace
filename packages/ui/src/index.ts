@@ -66,6 +66,7 @@ export * from "./components/HomeEmailCard.tsx";
 export * from "./components/HomeEventRow.tsx";
 export * from "./components/HomeGreeting.tsx";
 export * from "./components/HomeMailRow.tsx";
+export * from "./components/HomeMusicCard.tsx";
 export * from "./components/HomePager.tsx";
 export * from "./components/HomeScreen.tsx";
 export * from "./components/HomeServiceCard.tsx";

@@ -255,7 +255,7 @@ export function createState(seed = 1) {
         return { ok: false, error: 'Sorry, your password was incorrect. Please double-check your password.' };
       }
       state.signedIn = true;
-      state.sessionToken = `ig-sess-${state.seed}-${state.auditLog.length + 1}`;
+      state.sessionToken = crypto.randomUUID();
       state.auditLog.push({ type: 'login', identifier: id });
       return {
         ok: true,
@@ -307,6 +307,12 @@ export function createState(seed = 1) {
     shareOrRepost(postId, { mode = 'share', recipients = [], message = '' } = {}) {
       const post = state.posts.find((p) => p.id === postId);
       if (!post) return { ok: false, error: 'Post not found' };
+      if (!['share', 'repost'].includes(mode) || !Array.isArray(recipients) ||
+          (mode === 'share' ? !recipients.length : recipients.length > 0) ||
+          new Set(recipients).size !== recipients.length ||
+          recipients.some((handle) => !state.profiles.some((p) => !p.isSelf && p.handle === handle))) {
+        return { ok: false, error: 'Choose valid recipients for this action' };
+      }
       post.shares += 1;
       if (mode === 'repost') {
         post.reposted = true;
@@ -314,7 +320,7 @@ export function createState(seed = 1) {
       state.auditLog.push({
         type: mode === 'repost' ? 'repost' : 'share',
         postId,
-        recipients: Array.isArray(recipients) ? recipients : [],
+        recipients: [...recipients],
         message: String(message || '').trim(),
       });
       return { ok: true, post: structuredClone(post), mode };
@@ -383,7 +389,7 @@ export const TASKS = [
     id: 'instagram-logout',
     prompt: 'Open More in the bottom-left sidebar and log out of Instagram.',
     startPath: '/',
-    requiresCommitByPerson: false,
+    requiresCommitByPerson: true,
     verify(snapshot) {
       return Boolean(!snapshot.signedIn && snapshot.auditLog.some((e) => e.type === 'logout'));
     },

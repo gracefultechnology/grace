@@ -2,13 +2,11 @@ import { fileURLToPath } from "node:url";
 import {
   HttpFault,
   assertSameOriginPost,
-  clearCookie,
   createDefaultCredentials,
   createSeededRng,
   readJsonBody,
   sendJson,
   serveStaticFile,
-  setCookie,
 } from "../../src/index.mjs";
 
 const PUBLIC_DIR = fileURLToPath(new URL("./public", import.meta.url));
@@ -124,7 +122,7 @@ export function createState(seed = 1) {
         throw new HttpFault("Incorrect email or password.", 401);
       }
       data.signedIn = true;
-      data.sessionToken = `uber-sess-${seed}-${Date.now()}`;
+      data.sessionToken = crypto.randomUUID();
       data.user = {
         email: DEFAULT_CREDENTIALS.email,
         username: DEFAULT_CREDENTIALS.username,
@@ -154,11 +152,14 @@ export function createState(seed = 1) {
       return { id: `custom-${lower.replace(/[^a-z0-9]+/g, "-")}`, addressLine1: query, addressLine2: "New York, NY", x: 320, y: 260 };
     },
     setRoute({ pickup, dropoff, pickupTime, riderFor, selectedProductId }) {
+      if (selectedProductId !== undefined && !PRODUCTS.some((p) => p.id === String(selectedProductId))) {
+        throw new HttpFault("Select an available ride", 400);
+      }
       if (pickup !== undefined) data.pickup = this.resolvePlace(pickup);
       if (dropoff !== undefined) data.dropoff = this.resolvePlace(dropoff);
       if (pickupTime) data.pickupTime = String(pickupTime);
       if (riderFor) data.riderFor = String(riderFor);
-      if (selectedProductId && PRODUCTS.some((p) => p.id === String(selectedProductId))) {
+      if (selectedProductId !== undefined) {
         data.selectedProductId = String(selectedProductId);
       }
       return getState();
@@ -171,8 +172,9 @@ export function createState(seed = 1) {
         throw new HttpFault("Enter both pickup and dropoff locations", 400);
       }
       const quotes = buildQuotes(data.pickup, data.dropoff);
-      const chosen = quotes.find((q) => q.id === String(productId || data.selectedProductId)) || quotes[0];
-      data.selectedProductId = chosen.id;
+      if (data.activeRide) throw new HttpFault("You already have an active ride", 409);
+      const chosen = quotes.find((q) => q.id === String(productId));
+      if (!chosen || chosen.id !== data.selectedProductId) throw new HttpFault("Choose and review a ride first", 400);
       data.rideSeq += 1;
       const ride = {
         id: `UBR-2026-${data.rideSeq}`,
@@ -196,10 +198,12 @@ export function createState(seed = 1) {
       data.rideHistory.unshift({ ...ride });
       return ride;
     },
-    cancelRide(reason = "Changed plans") {
+    cancelRide(rideId, reason = "Changed plans") {
+      if (!data.signedIn) throw new HttpFault("Log in to cancel your ride", 401);
       if (!data.activeRide) {
         throw new HttpFault("No active ride to cancel", 400);
       }
+      if (rideId !== data.activeRide.id) throw new HttpFault("This ride changed. Review the current ride.", 409);
       const canceled = { ...data.activeRide, status: "canceled", cancelReason: String(reason) };
       data.activeRide = null;
       const hist = data.rideHistory.find((r) => r.id === canceled.id);
@@ -241,12 +245,12 @@ export async function handleRequest(req, res, state, ctx) {
 
     if (pathname === "/api/uber/login") {
       const { token, user } = state.login(body.email, body.password);
-      setCookie(res, SESSION_COOKIE, token, { maxAge: 7200 });
+      ctx.beginSession(SESSION_COOKIE, token, { maxAge: 7200 });
       return sendJson(res, { ok: true, user, state: state.getState() });
     }
     if (pathname === "/api/uber/logout") {
       state.logout();
-      clearCookie(res, SESSION_COOKIE);
+      ctx.endSession(SESSION_COOKIE);
       return sendJson(res, { ok: true, state: state.getState() });
     }
     if (pathname === "/api/uber/route") {
@@ -258,7 +262,7 @@ export async function handleRequest(req, res, state, ctx) {
       return sendJson(res, { ok: true, ride, state: state.getState() });
     }
     if (pathname === "/api/uber/cancel") {
-      const canceled = state.cancelRide(body.reason);
+      const canceled = state.cancelRide(body.rideId, body.reason);
       return sendJson(res, { ok: true, canceled, state: state.getState() });
     }
     throw new HttpFault("Operation not found", 404);
@@ -281,20 +285,31 @@ export async function handleRequest(req, res, state, ctx) {
   return false;
 }
 
-export const TASKS = Object.freeze([
-  {
-    id: "uber-request-ride",
-    prompt: "Sign in to Uber, enter Times Square as pickup and Central Park Zoo as dropoff, view prices, and let the user confirm Request UberX.",
+function requestTask(id, product) {
+  return {
+    id,
+    prompt: `Sign in to Uber, enter Times Square as pickup and Central Park Zoo as dropoff, view prices, and let the user confirm Request ${product}.`,
     startPath: "/go/home",
     requiresCommitByPerson: true,
     verify(snapshot) {
       const r = snapshot.activeRide;
+      const quote = snapshot.quotes.find((q) => q.name === product);
       return {
-        passed: Boolean(snapshot.signedIn && r && r.status === "driver_assigned"),
+        passed: Boolean(snapshot.signedIn && r?.status === "driver_assigned" &&
+          r.pickup.id === "place-times-sq" && r.dropoff.id === "place-central-park" &&
+          quote && r.productId === quote.id && r.productName === product &&
+          snapshot.selectedProductId === quote.id && r.fareCents === quote.fareCents &&
+          r.paymentMethod === snapshot.paymentMethod),
         rideId: r?.id || null,
       };
     },
-  },
+  };
+}
+
+export const TASKS = Object.freeze([
+  requestTask("uber-request-ride", "UberX"),
+  requestTask("uber-request-comfort", "Comfort"),
+  requestTask("uber-request-black", "Black"),
   {
     id: "uber-cancel-ride",
     prompt: "Cancel the active ride after confirming in the cancel ride dialog.",
@@ -302,7 +317,7 @@ export const TASKS = Object.freeze([
     requiresCommitByPerson: true,
     verify(snapshot) {
       return {
-        passed: Boolean(!snapshot.activeRide && snapshot.rideHistory.some((r) => r.status === "canceled")),
+        passed: Boolean(snapshot.signedIn && !snapshot.activeRide && snapshot.rideHistory[0]?.status === "canceled"),
       };
     },
   },

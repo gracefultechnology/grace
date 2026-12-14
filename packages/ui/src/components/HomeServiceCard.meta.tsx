@@ -27,10 +27,12 @@ export const remindersCard: HomeServiceCardProps = {
   onClick: openService,
 };
 
-export const documentsCard: HomeServiceCardProps = {
-  title: "Documents",
-  status: "2 saved papers",
-  rows: [{ id: "visit", label: "Visit form.pdf", detail: "From Dr. Patel" }],
+export const ridesCard: HomeServiceCardProps = {
+  title: "Rides",
+  status: "To Dr. Patel · 9:20 am",
+  badge: "Booked",
+  badgeTone: "info",
+  rows: [{ id: "ride", label: "Dr. Patel · Main St Clinic", detail: "Pickup 9:20 am" }],
   onClick: openService,
 };
 
@@ -38,7 +40,7 @@ export const meta: ComponentMeta<HomeServiceCardProps> = {
   args: { ...videoCallingCard, className: "h-[270px] w-[470px]" },
   examples: {
     Reminders: { ...remindersCard, className: "h-[270px] w-[470px]" },
-    Documents: { ...documentsCard, className: "h-[270px] w-[470px]" },
+    Rides: { ...ridesCard, className: "h-[270px] w-[470px]" },
     Compact: { ...videoCallingCard, compact: true, className: "h-[200px] w-[334px]" },
   },
   decorator: (story) => <div className="bg-gradient-frame-soft p-12">{story()}</div>,

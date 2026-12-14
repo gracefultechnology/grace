@@ -54,6 +54,11 @@ export async function createOpenAiEmulator(
   options: OpenAiEmulatorOptions = {},
 ): Promise<RunningEmulator<OpenAiEmulatorState>> {
   const defaultModel = options.defaultModel ?? "gpt-4.1-mini";
+  const ollamaModels = ["qwen3:8b", "qwen2.5:14b"];
+  const models = [...new Set([defaultModel, "gpt-4o-mini", ...ollamaModels])].map((id) => ({
+    id,
+    ownedBy: ollamaModels.includes(id) ? "ollama" : "openai",
+  }));
 
   return createEmulatorServer<OpenAiEmulatorState>({
     options,
@@ -63,11 +68,11 @@ export async function createOpenAiEmulator(
       if (requireBearerAuth(req, res, options.requireAuth, { error: { message: "Unauthorized", type: "invalid_request_error" } })) {
         return;
       }
-      if (handleModelsList(req, res, [{ id: defaultModel, ownedBy: "openai" }, { id: "qwen3:8b", ownedBy: "ollama" }])) {
+      if (handleModelsList(req, res, models)) {
         return;
       }
       if (req.method === "GET" && req.pathname === "/api/tags") {
-        sendJson(res, 200, { models: [{ name: "qwen3:8b", model: "qwen3:8b" }] });
+        sendJson(res, 200, { models: ollamaModels.map((model) => ({ name: model, model })) });
         return;
       }
       const body = asRecord(req.body);

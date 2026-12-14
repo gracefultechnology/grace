@@ -46,7 +46,7 @@ export const WireEvent = Schema.Struct({
   attendees: Schema.Array(Schema.Struct({ email: NullableText, displayName: NullableText, self: Flag })),
   seriesId: optional(NullableText), reminders: optional(Schema.Struct({ useDefault: Flag, overrides: optional(Reminders) })),
 })
-export const Feed = Schema.Struct({ events: Schema.Array(WireEvent), defaultReminders: optional(Reminders), nextPageToken: optional(NullableText) })
+export const Feed = Schema.Struct({ events: Schema.Array(WireEvent), supportsReminderOverrides: optional(Flag), defaultReminders: optional(Reminders), nextPageToken: optional(NullableText) })
 export const Stored = Schema.Struct({ event: WireEvent })
 const SessionId = Text.check(Schema.isPattern(/^[A-Za-z0-9_-]{1,128}$/))
 export const Session = Schema.Struct({ sessionId: SessionId, pageUrl: Text, embeddable: optional(Flag) })

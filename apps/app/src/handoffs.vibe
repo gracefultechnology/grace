@@ -1,4 +1,5 @@
 // spec/app/handoffs.md, "Story: Open the same task from any surface"; spec/app/handoffs.md, "Story: Share the photo I am viewing through my chosen mailbox"
+import { commitmentForSource } from "./commitmentStatus.ts"
 import { sentBy } from "./actors.auth.vibe"
 import {
   Machine as HandoffRegistry,
@@ -9,6 +10,7 @@ import {
   currentCalendarSource,
   emailSource,
   machine as handoffMachine,
+  offersHelpToPay,
   trySharePhoto,
   validOpening,
   type PhotoHandoff,
@@ -46,8 +48,11 @@ export const handoffs = Layer.provide(
       return (registry.send({ type: "chooseOwner", owner }, sentBy("RegistryUser")) catch () => undefined) !== undefined
     }
 
+    // spec/app/handoffs.md, "Story: Start paying a bill from the bill itself"
     effect function openTask(opening: TaskOpening) {
       if (!validOpening(opening)) return false
+      const bill = opening.source.key.kind === "BillPay"
+      if (bill && !offersHelpToPay(opening.source, commitmentForSource(opening.source, try workspace.get()))) return false
       const owner = opening.source.key.owner
       if (!(try ensureOwner(owner))) return false
       const current = try registry.get()
@@ -64,11 +69,14 @@ export const handoffs = Layer.provide(
       const resolved = registry.send({ type: "resolve", expectedVersion: requested.state.requestVersion, recordRef }, sentBy("RegistryStore")) catch () => undefined
       if (resolved === undefined) return false
       const origin = opening.source.key.origin
-      if (origin) {
-        workspace.send({ type: "visit", destination: "Browser" }, sentBy("Person")) catch () => undefined
-        workspace.send({ type: "changePage", browserInput: { tag: "Navigate", url: origin } }, sentBy("Person")) catch () => undefined
+      const latest = try workspace.get()
+      if (!origin || latest.device.contextVersion !== opening.context.deviceVersion ||
+          (bill && !offersHelpToPay(opening.source, commitmentForSource(opening.source, latest)))) return false
+      if (latest.device.surface !== "Browser") {
+        const opened = workspace.send({ type: "visit", destination: "Browser" }, sentBy("Person")) catch () => undefined
+        if (!opened) return false
       }
-      return true
+      return (workspace.send({ type: "changePage", browserInput: { tag: "Navigate", url: origin } }, sentBy("Person")) catch () => undefined) !== undefined
     }
 
     try fork.scoped Stream.runForEach(

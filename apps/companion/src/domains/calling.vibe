@@ -341,6 +341,7 @@ export function makeCallingActions(
       try calling.send({ type: "setCamera", who: me, on }, device)
       try reconcileCallMedia(sessionSvc, calling, circle, callMediaStore)
     },
+    // spec/shared/calling.md, "Story: Keep calls quiet at night"
     effect ringAnyway() {
       const { me, device } = try requirePhoneCaller()
       try ensureAllowed(canRingAnyway(try calling.get(), me, device), "Can't ring out loud right now.")

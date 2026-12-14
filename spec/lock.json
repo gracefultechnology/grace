@@ -129,6 +129,359 @@
         "8e7c879a28cf"
       ]
     },
+    "spec/concierge/ridePlanning.md": {
+      "@document": [
+        "e72216d76771"
+      ],
+      "## Story: Susan sets up rides": [
+        "c509d0f92fb4"
+      ],
+      "Story: Susan sets up rides / Rides say Not set up until a caregiver connects a ride service and gives a phone for the driver": [
+        "ca8cb042a8e1",
+        "3b9fc53a5031"
+      ],
+      "## Story: Book a ride": [
+        "d9d4678cf1ed"
+      ],
+      "Story: Book a ride / Grace and the household may set a ride up, which leaves it waiting for the ride service's price": [
+        "c5dd8e5b47d2",
+        "994ed7266d55",
+        "995c9d801ce4"
+      ],
+      "Story: Book a ride / Grace offers one ride at a time, for an appointment at most three days ahead": [
+        "314af046a4ba",
+        "141c7df5989d",
+        "603ef820fd84"
+      ],
+      "Story: Book a ride / The fare shown is the ride service's own quote, and Susan is asked when it is over the limit": [
+        "56b3621daa4e",
+        "6cf54f48af24",
+        "603ef820fd84"
+      ],
+      "Story: Book a ride / Only the person's own tap, or a caregiver's in the Companion, books a ride, and the ride home with it": [
+        "3795817d1b4f",
+        "56bd3a79e8dc",
+        "5a15ff902c6f"
+      ],
+      "Story: Book a ride / A ride is cancelled only by a person's tap, never automatically, and cancelling the ride there cancels the ride home": [
+        "e5b509c95d6c",
+        "4972b5410792",
+        "603ef820fd84"
+      ],
+      "## Story: Susan approves a ride": [
+        "9e373f0a6cad"
+      ],
+      "Story: Susan approves a ride / A caregiver's Not now returns the ride to her with that shown": [
+        "75273c97d776",
+        "236568b44162",
+        "603ef820fd84"
+      ],
+      "## Story: Ride day": [
+        "83baab3601bf"
+      ],
+      "Story: Ride day / The ride service's reports alone move a booked ride through booking, the car coming, the car here, the trip and the arrival": [
+        "6a6b6cc00125",
+        "89d77f834024",
+        "603ef820fd84"
+      ],
+      "## Story: The ride home": [
+        "2c8a069d420b"
+      ],
+      "Story: The ride home / A ride home when she is ready is started by her text to the ride service, or gets a new price and a tap": [
+        "b78c0c849e79",
+        "329220a2f931",
+        "ee67acbeb221"
+      ],
+      "## Story: No car came": [
+        "41b31b2614a4"
+      ],
+      "Story: No car came / After no car came Grace may fetch a new price, and trying again is a new tap": [
+        "5ab93d39bc2e",
+        "49c1b21f157f",
+        "ee67acbeb221"
+      ],
+      "## Story: The appointment moved": [
+        "1b13552fb0bf"
+      ],
+      "Story: The appointment moved / A moved appointment flags its rides and changes nothing else": [
+        "397960719a2e",
+        "7c347d4a6872",
+        "603ef820fd84"
+      ],
+      "## Story: See my ride on Home and on my calendar": [
+        "afe9d2cd2561"
+      ],
+      "Story: See my ride on Home and on my calendar / The Home card shows the most urgent ride under way, or one that ended today": [
+        "ab92c2cfcee5",
+        "909115f379a4",
+        "995c9d801ce4"
+      ],
+      "## Rides people book, approve, ride home in, retry and cancel are all reachable": [
+        "e3b0c44298fc"
+      ],
+      "Rides people book, approve, ride home in, retry and cancel are all reachable / Each kind of ride is reachable": [
+        "e3b0c44298fc",
+        "0a3cdafd8e6b",
+        "e341c9bcb71a"
+      ]
+    },
+    "spec/concierge/groceryAndErrands.md": {
+      "@document": [
+        "9f939228cfe0"
+      ],
+      "## Story: Susan sets up stores and the spending limit": [
+        "297be0c7096d"
+      ],
+      "Story: Susan sets up stores and the spending limit / Delivery says Not set up until a caregiver connects a store, and only a caregiver sets the limit": [
+        "20928efb3e40",
+        "75ca474130ab"
+      ],
+      "## Story: Restock the usual": [
+        "cfb97acbe2b3"
+      ],
+      "Story: Restock the usual / Grace may build and change a cart, which only reviews it": [
+        "e4c4673af404",
+        "551f4f9b26a4",
+        "cb36a05711db"
+      ],
+      "Story: Restock the usual / Only the person's own tap starts checkout, on the store's page on her tablet": [
+        "83d3d76c5612",
+        "8399e2b47373",
+        "cb36a05711db"
+      ],
+      "Story: Restock the usual / An order counts as placed only on the store's confirmation, and moves on only on what is observed": [
+        "c3c80d9176bf",
+        "6d334ead1017",
+        "cb36a05711db"
+      ],
+      "Story: Restock the usual / A problem with an order is settled by the person's Got it or the store's refund": [
+        "6810a27307a7",
+        "e7fe3b53a6a3",
+        "cb36a05711db"
+      ],
+      "## Story: Over the limit": [
+        "076a0be33982"
+      ],
+      "Story: Over the limit / An OK covers one revision of the cart, and Not now returns it to the person": [
+        "640f16bdb90a",
+        "056aac421111",
+        "cb36a05711db"
+      ],
+      "Story: Over the limit / The person or a caregiver can cancel an order before the store has it": [
+        "067bccce56a6",
+        "9510cd3b2854",
+        "cb36a05711db"
+      ],
+      "## Story: See delivery on Home": [
+        "cccf28022ab1"
+      ],
+      "Story: See delivery on Home / The Home card shows the most urgent order under way or one that ended today, or what is due": [
+        "4af2b48addf5",
+        "2b561c88a290",
+        "5bea81ea5b0c"
+      ],
+      "## Orders placed, approved, confirmed by the person, missing items, settled and cancelled are reachable": [
+        "e3b0c44298fc"
+      ],
+      "Orders placed, approved, confirmed by the person, missing items, settled and cancelled are reachable / Each kind of order is reachable": [
+        "e3b0c44298fc",
+        "1bed2ae1768e",
+        "8ff48961acd3"
+      ]
+    },
+    "spec/shared/careCircle.md": {
+      "@document": [
+        "152cd8097b93"
+      ],
+      "## Story: Invite and verify members of the senior's care circle": [
+        "18cce316725c"
+      ],
+      "Story: Invite and verify members of the senior's care circle / The senior owner always exists and only the senior or primary caregiver may invite": [
+        "42f32d4ec30d",
+        "0f90cc006972"
+      ],
+      "## Story: Enforce role permissions and senior autonomy veto": [
+        "5883f8657ee7"
+      ],
+      "Story: Enforce role permissions and senior autonomy veto / Role permissions exclude revoked members, restrict passwords strictly to senior and Admin, and bar the concierge from documents, passwords or spend control": [
+        "5573dec6ba91",
+        "716769e2f67f",
+        "22458f39e610"
+      ],
+      "Story: Enforce role permissions and senior autonomy veto / The senior owner can always veto a pending caregiver action": [
+        "3b01e37154b0",
+        "9f93799075ef",
+        "22458f39e610"
+      ],
+      "## Story: Change care plan mode and vault protection mode with proper authority": [
+        "74059bfaa707"
+      ],
+      "Story: Change care plan mode and vault protection mode with proper authority / Moving out of Independent mode requires the senior owner while Collaborative or ManagedMemorySupport allows primary caregiver adjustments": [
+        "4b2a8a1558a4",
+        "ffdf2e1446d5",
+        "22458f39e610"
+      ],
+      "Story: Change care plan mode and vault protection mode with proper authority / Raising the care plan to Managed needs the senior's own yes": [
+        "82ac19a33984",
+        "07680983211c",
+        "f1e51401a44c"
+      ],
+      "Story: Change care plan mode and vault protection mode with proper authority / Each care plan has one short name": [
+        "4724f8b86a89",
+        "3e51b269a101",
+        "22458f39e610"
+      ],
+      "## Story: Choose who can call me, view my screen, and control my screen independently": [
+        "4e4856566c3d"
+      ],
+      "Story: Choose who can call me, view my screen, and control my screen independently / Every person starts with both screen viewing and screen control off, and the feature flag defaults to off": [
+        "5c0d69ed68ef",
+        "ad0baed2ac38",
+        "22458f39e610"
+      ],
+      "Story: Choose who can call me, view my screen, and control my screen independently / A person is callable only when video calling is enabled, active, paired with the Companion, and not the concierge": [
+        "4e6526a45d51",
+        "bbed40f46453",
+        "7b503f34560f"
+      ],
+      "Story: Choose who can call me, view my screen, and control my screen independently / Only the senior, or the primary caregiver under the Managed care plan, toggles screen viewing or screen control independently, and every change is announced": [
+        "66668df222a5",
+        "840bfd8e56a3",
+        "22458f39e610"
+      ],
+      "## Story: Set my calling photo": [
+        "fc8337e85010"
+      ],
+      "Story: Set my calling photo / A calling photo changes only from that person's own confirmed upload": [
+        "04624ea6de1a",
+        "da3c236a7f47",
+        "22458f39e610"
+      ],
+      "Story: Set my calling photo / Margaret's photo changes only by her own upload or her yes to the photo Susan offered": [
+        "911322d461bd",
+        "ba16f5b268c3",
+        "22458f39e610"
+      ],
+      "## Story: Choose what my phone calls her": [
+        "6e2c5bfd5a75"
+      ],
+      "Story: Choose what my phone calls her / Each helper's phone calls her by the word that helper chose, or by her first name": [
+        "59ba6f014dca",
+        "7d2863d855ca",
+        "22458f39e610"
+      ],
+      "## Story: Tell Susan something is wrong at home": [
+        "7f767b5bbbf2"
+      ],
+      "Story: Tell Susan something is wrong at home / Only the senior's tablet reports a problem at home, it is never refused to her, a second report keeps the first open, and each report alerts Susan's phone": [
+        "62c99a8b7052",
+        "61071eea5ca2",
+        "22458f39e610"
+      ],
+      "Story: Tell Susan something is wrong at home / A fall or a call for help alerts Susan's phone the same way": [
+        "277624f0b805",
+        "f0ccc03013cc",
+        "8754f034e17f"
+      ],
+      "Story: Tell Susan something is wrong at home / Grace says Susan has the message only after Susan's phone confirms it, says she could not reach her otherwise, and says at once when there is no internet": [
+        "13abe8065b18",
+        "e8b07341d9c2",
+        "8754f034e17f"
+      ],
+      "Story: Tell Susan something is wrong at home / While a problem at home is open, a visit goes on only when its trade fixes every open problem, and a gas smell pauses every visit": [
+        "33af243f2aad",
+        "929a33b74fca",
+        "8754f034e17f"
+      ],
+      "Story: Tell Susan something is wrong at home / A problem at home stays open until Margaret or Susan closes it, and so does a call for help": [
+        "858e426e4345",
+        "4e3682ccc76e",
+        "8754f034e17f"
+      ]
+    },
+    "spec/concierge/homeServices.md": {
+      "@document": [
+        "ef0e7306ae80"
+      ],
+      "## Story: Susan sets up Services": [
+        "52c159973daa"
+      ],
+      "Story: Susan sets up Services / Services says Not set up until a caregiver switches it on, and only a caregiver sets the limit and the Trusted Pros": [
+        "0175c6c9d70a",
+        "51d468b7c186",
+        "22458f39e610"
+      ],
+      "## Story: Find and hire help": [
+        "880b967355f4"
+      ],
+      "Story: Find and hire help / A job starts from a spoken need or a tile and commits nothing": [
+        "885bfc345eab",
+        "ed6ecd08b4b5",
+        "af6db0685d16"
+      ],
+      "Story: Find and hire help / Trusted Pros are asked before Google Places, at most three businesses per job, from the shared line without the address": [
+        "25154d71ff2c",
+        "15caeb70f2c4",
+        "cd4b319a3025"
+      ],
+      "Story: Find and hire help / Prices fill in as calls finish, and no answer or no prices is said plainly": [
+        "cff74b8e35aa",
+        "a0e56356e3e5",
+        "3445abf26172"
+      ],
+      "Story: Find and hire help / Only the person's own tap, or a caregiver's in the Companion, hires and releases the address": [
+        "a08bff97b3b2",
+        "257de6f1a931",
+        "3445abf26172"
+      ],
+      "Story: Find and hire help / A caregiver can approve a price as soon as it is in, and Not now returns the job to the person": [
+        "3e194b7541ce",
+        "5fdb902b829a",
+        "3dc6d22404a9"
+      ],
+      "Story: Find and hire help / A visit is booked only on the business's yes on the call, and a changed price or time needs a new tap": [
+        "c427f0768bb9",
+        "2348abd78984",
+        "3550ff34afe5"
+      ],
+      "## Story: Visit day": [
+        "a0577af15275"
+      ],
+      "Story: Visit day / \"They're here\" records the visit, and only \"It's fixed\" or the invoice completes it": [
+        "b83a8011f3af",
+        "65b58069377e",
+        "cd4b319a3025"
+      ],
+      "Story: Visit day / Cancelling a hired visit waits for the business to hear it": [
+        "4054a0a5dfc7",
+        "63d186b3462a",
+        "3550ff34afe5"
+      ],
+      "## Story: A problem at home pauses other visits and keeps the job that fixes it": [
+        "f9fa95c0546b"
+      ],
+      "Story: A problem at home pauses other visits and keeps the job that fixes it / A problem at home pauses other trades' visits and keeps the fixing trade's job going as urgent": [
+        "322c6bb319c4",
+        "5e5fbf3572e4",
+        "cd4b319a3025"
+      ],
+      "## Story: See Services on Home": [
+        "60dec6829918"
+      ],
+      "Story: See Services on Home / The Home card shows the most urgent job": [
+        "3b0e2a6b17ae",
+        "bd16907106d7",
+        "cd4b319a3025"
+      ],
+      "## Hires from the tablet and the Companion, approvals ahead, team legwork, changed terms, visits, cancels and problems at home are reachable": [
+        "e3b0c44298fc"
+      ],
+      "Hires from the tablet and the Companion, approvals ahead, team legwork, changed terms, visits, cancels and problems at home are reachable / Each kind of job is reachable": [
+        "e3b0c44298fc",
+        "a5f46f00801f",
+        "3550ff34afe5"
+      ]
+    },
     "spec/shared/calling.md": {
       "@document": [
         "d647e8c396cb"
@@ -292,31 +645,31 @@
     },
     "spec/app/shortcuts.md": {
       "@document": [
-        "2466ee78e771"
+        "1e71a97ba33a"
       ],
       "## Story: Open everyday web apps from quarter tiles on Home": [
         "331db4872667"
       ],
-      "Story: Open everyday web apps from quarter tiles on Home / Eight default shortcuts start ready with preview and favicon metadata, bounded and deduplicated by id and origin": [
-        "e5fd3ffc9a28",
-        "9e2c02cfdb88",
-        "bf91619b8a35"
+      "Story: Open everyday web apps from quarter tiles on Home / Eight default shortcuts start ready with preview and favicon metadata, bounded and deduplicated by id and domain": [
+        "afa754ae37c9",
+        "358c5a6da50e",
+        "60355398f44a"
       ],
-      "## Story: Add, remove and reflow Home shortcuts without blank gaps": [
-        "3356174b7ddf"
+      "## Story: Add, edit, remove and reflow Home shortcuts without blank gaps": [
+        "3a6534257602"
       ],
-      "Story: Add, remove and reflow Home shortcuts without blank gaps / Quarter tiles pack under a Shortcuts header with an Edit button into 2×2 main-card slots (row-major for 3–4, vertical 1×2 for 2) and Home reflows deterministically": [
-        "cbeb2260e969",
-        "f937219ea35b",
-        "81f1bb99e1b7"
+      "Story: Add, edit, remove and reflow Home shortcuts without blank gaps / Quarter tiles pack under a Shortcuts header with an Edit button into 2×2 main-card slots (row-major for 3–4, vertical 1×2 for 2) and Home reflows deterministically": [
+        "fa91113536e2",
+        "bddc1a06f824",
+        "bc63d35fca4a"
       ],
-      "## Story: Everyday assistive journeys across the seven default web apps": [
+      "## Story: Everyday assistive journeys across the eight default web apps": [
         "2d08b8eced62"
       ],
-      "Story: Everyday assistive journeys across the seven default web apps / Opening any of the eight default web app shortcuts records its canonical destination URL without mutating the shortcut list": [
-        "96483257d0c7",
-        "79240bd105a7",
-        "1157fff2a60b"
+      "Story: Everyday assistive journeys across the eight default web apps / Each default shortcut opens only its own website when the person taps": [
+        "322bf478f277",
+        "795936ef4dde",
+        "c2238d8f16ab"
       ]
     },
     "spec/kinds/nativeBridge.md": {
@@ -364,29 +717,29 @@
     },
     "spec/app/shell.md": {
       "@document": [
-        "d36d17e3d1ce"
+        "fc4d232709d4"
       ],
       "## Story: Reach everyday tasks from Home": [
-        "a93f10b7d7a2"
+        "18a018d3908b"
       ],
       "Story: Reach everyday tasks from Home / Startup distinguishes a usable shell from a recoverable startup failure": [
         "e3b0c44298fc",
-        "e4114372f5d6"
+        "4ab790cc1b84"
       ],
-      "Story: Reach everyday tasks from Home / Home packs core cards and quarter-tile shortcut clusters cleanly across dynamic pages": [
-        "30409389e29a",
-        "b283a1b1c0a9",
-        "bf3ee201b32e"
+      "Story: Reach everyday tasks from Home / Home's five pages hold their cards in the owner's order, two columns to a page": [
+        "af56cb3bb9c7",
+        "dec40dd8887d",
+        "95d12c509404"
       ],
       "Story: Reach everyday tasks from Home / Home cards open their named surface without activating a microphone or controller": [
-        "3b9a8c6455c9",
-        "294c50161aca",
-        "734600342fce"
+        "42d2a5bec859",
+        "3696f05a8efd",
+        "7dd43b785b66"
       ],
       "Story: Reach everyday tasks from Home / Settings and rail popovers preserve the surface underneath": [
         "ab566d2cb4a0",
-        "b31d8b798bef",
-        "ae409d0f3dcb"
+        "39d3cbdb30e3",
+        "4be3c06e343b"
       ],
       "Story: Reach everyday tasks from Home / About this tablet says when updates were last checked only after the host checked": [
         "7856568f13cf",
@@ -395,12 +748,12 @@
       "Story: Reach everyday tasks from Home / Wi-Fi with no internet offers Get help, every other lost connection offers Connect": [
         "d3a6a87d7115",
         "9e9cab02e036",
-        "d8773bfac5aa"
+        "1e7d2fb87343"
       ],
       "Story: Reach everyday tasks from Home / Offline, Ask Grace opens a note instead of Grace": [
         "d04d5283eac5",
         "92252eb52f1b",
-        "d8773bfac5aa"
+        "1e7d2fb87343"
       ],
       "## Story: Know why a Home card is empty": [
         "95dfcbe36fc7"
@@ -416,17 +769,17 @@
       "Story: Know why a Home card is empty / Offline, Internet has no status and still opens the browser": [
         "68cc0d87033b",
         "fcf3f34d5e0b",
-        "9a030a891eca"
+        "ffb9327f0b3b"
       ],
       "Story: Know why a Home card is empty / Offline, a card fed by the internet keeps what it last showed and never shows something happening now": [
-        "3116e984612b",
+        "e57055966b55",
         "09500eda74f3",
-        "734600342fce"
+        "7dd43b785b66"
       ],
-      "Story: Know why a Home card is empty / Offline, the Video calling card hides every line that says something is happening now": [
-        "982a19bd91f0",
-        "c19e775e4559",
-        "9addfb9fa1bb"
+      "Story: Know why a Home card is empty / Offline, the Rides, Delivery, Services and Video calling cards hide every line that says something is happening now": [
+        "0a1f5b1b2214",
+        "dc34901b5363",
+        "b0007f2c0228"
       ],
       "## Story: Keep control through interruptions": [
         "e6f15410f9f7"
@@ -434,22 +787,22 @@
       "Story: Keep control through interruptions / Sleep and restart invalidate the prior device context": [
         "cf570a2c9905",
         "f242dfebd72c",
-        "9a030a891eca"
+        "ffb9327f0b3b"
       ],
       "Story: Keep control through interruptions / Network and service failures remain distinct from a failed device shell": [
         "183752dfc6e1",
         "5d227480c8ba",
-        "9a030a891eca"
+        "ffb9327f0b3b"
       ],
       "Story: Keep control through interruptions / Permission availability is separate from active recording or observation": [
         "6b0743bc731c",
         "69970bb94024",
-        "9a030a891eca"
+        "ffb9327f0b3b"
       ],
       "Story: Keep control through interruptions / A shell is valid when it meets every rule above": [
         "668bd22f2547",
         "9f4fc673e85d",
-        "7e5e01ce25a1"
+        "fed29bbe9cbb"
       ],
       "## Story: Keep the tablet to Grace": [
         "daae230216cc"
@@ -598,7 +951,7 @@
         "c6e286000a0c"
       ],
       "Story: Adjust the page without stale assistance / Grace's browser reply actions bind only declared browser steps": [
-        "dd1a55048482",
+        "e3b0c44298fc",
         "f76ecfc557d7",
         "e964da75a072"
       ]
@@ -943,7 +1296,7 @@
         "5e79fba24792"
       ],
       "Story: Get help on the website I chose / Each step has a consequence class, and Grace takes only the steps that are hers": [
-        "91030c55f405",
+        "f69a8c936297",
         "09c8abfb7a96",
         "4416f0de2455"
       ],
@@ -1079,7 +1432,7 @@
         "1542fe8e64d1"
       ],
       "Story: A bill that needs Susan's OK waits at the review / Grace asks for Susan's OK and points at the button only once Susan says yes": [
-        "98a4dd3f9ac5",
+        "973f47b785cc",
         "ad85f5bc3735",
         "1eb6ef520726"
       ],
@@ -1268,7 +1621,7 @@
         "eb9600843868"
       ],
       "## Story: Grace knows what is on my screen, and nothing private on it": [
-        "f1587a5eff7e"
+        "fc9dbee1079a"
       ],
       "Story: Grace knows what is on my screen, and nothing private on it / Grace's description of the screen never carries a password or card number, or a medicine name on a protected screen": [
         "bf4468b08cd3",
@@ -1300,16 +1653,16 @@
         "7c98e5e3bf78"
       ],
       "## Story: Offer one clear contextual toolbar action for login assist or Home shortcuts": [
-        "9c85c025104f"
+        "da711b8365c0"
       ],
       "Story: Offer one clear contextual toolbar action for login assist or Home shortcuts / The browser toolbar shows at most one contextual pill, prioritizing secure login assist over Home shortcut actions": [
-        "139aa1d93032",
-        "525d4bf50799"
+        "c5f32e4e2b50",
+        "6b9fd1b3ed79"
       ]
     },
     "spec/app/files.md": {
       "@document": [
-        "35b430f370e1"
+        "60d05f6f3b64"
       ],
       "## Story: Find and open something I saved": [
         "d97998e71491"
@@ -1324,7 +1677,7 @@
         "4eace79f4eca"
       ],
       "Story: Find and open something I saved / Opening a file verifies that exact content before presenting a preview": [
-        "6afdf8b510f8",
+        "792e0ff09d03",
         "d7a3a4718469",
         "4eace79f4eca"
       ],
@@ -1609,7 +1962,7 @@
     },
     "spec/app/calendar.md": {
       "@document": [
-        "76d4f79b3e2d"
+        "41c4e0ca94cf"
       ],
       "## Story: Add and correct an appointment or bill reminder": [
         "8738e40efa51"
@@ -1645,10 +1998,10 @@
         "30b47239065f"
       ],
       "## Story: See a reminder and choose what to do": [
-        "5789a102038e"
+        "96407a984245"
       ],
       "Story: See a reminder and choose what to do / Time only makes an enabled reminder eligible and never executes the task": [
-        "27a78b8f3c29",
+        "5ec7a7b010e4",
         "67cb20374fd4",
         "08b8ba85926d"
       ],
@@ -1696,7 +2049,7 @@
         "30b47239065f"
       ],
       "## Story: Get to an appointment": [
-        "e84eb28499d1"
+        "fbe7a2343eb9"
       ],
       "Story: Get to an appointment / An appointment says how she gets there, and offers Get a ride only while a car may be needed": [
         "340b36a9a4d7",
@@ -1755,93 +2108,93 @@
       "Story: Browse my calendar and open an exact occurrence / A calendar collection binds one owner and validates published occurrences": [
         "7cd192c041dd",
         "9c13ce6cd9a9",
-        "8ce6ca5d9a08"
+        "45624f2bc000"
       ],
       "Story: Browse my calendar and open an exact occurrence / An account's calendar is bound by its store before Calendar opens": [
         "e7fec48a1583",
         "3f67bf3a5849",
-        "944ed2f9eb1a"
+        "ab9dcee98c45"
       ],
       "Story: Browse my calendar and open an exact occurrence / A provider calendar remembers when its feed needs sign-in": [
         "94a6c80c7418",
         "d0f8b4c478bc",
-        "1b9d3af14c47"
+        "31e85ba842fb"
       ],
       "Story: Browse my calendar and open an exact occurrence / Navigation clears detail and only accepts a validated calendar interval": [
         "eab68b05c97e",
         "34e30e34ac3a",
-        "944ed2f9eb1a"
+        "ab9dcee98c45"
       ],
       "Story: Browse my calendar and open an exact occurrence / Coming up lists saved events after the selected day": [
         "eb0a91fdf8ca",
         "c3c25aa26b91",
-        "fbcc0903a82c"
+        "d41b517feb91"
       ],
       "## Story: Edit the selected occurrence and receive its reminders": [
         "c47c3fa0147b"
       ],
       "Story: Edit the selected occurrence and receive its reminders / Owned occurrence actions preserve one identity and one reminder lifecycle": [
-        "7bd4f98e2503",
+        "25a8c4e4ff13",
         "8e99171633e4",
-        "e8dcdd12b141"
+        "5f41196e9c4a"
       ],
       "Story: Edit the selected occurrence and receive its reminders / An email account's calendar is asked to keep only what its company keeps": [
-        "af0c585dfa5a",
-        "f281a699bf9b",
+        "8da5dd133e01",
+        "9d7863e972ef",
         "ae3a2383e6b1"
       ],
       "Story: Edit the selected occurrence and receive its reminders / A repeating appointment renamed at the company stays one repeating appointment": [
         "b0965e08c0c7",
         "21503abba5a7",
-        "62067afb2068"
+        "1eb91273fa3d"
       ],
       "Story: Edit the selected occurrence and receive its reminders / A change at the company names the revision it read and never overwrites a newer one": [
         "f459c4593e10",
         "95029e2e0ff8",
-        "944ed2f9eb1a"
+        "ab9dcee98c45"
       ],
       "Story: Edit the selected occurrence and receive its reminders / The form opens its Day or its Time list, one at a time": [
         "d3f8d8ea62d6",
         "e7d77c47639e",
-        "ee03d0e529d1"
+        "594128160657"
       ],
       "Story: Edit the selected occurrence and receive its reminders / A provider's create receipt names the saved occurrence": [
         "735193141e71",
         "d5293d937fc9",
-        "944ed2f9eb1a"
+        "ab9dcee98c45"
       ],
       "Story: Edit the selected occurrence and receive its reminders / An exact confirmed appointment enters the calendar without opening it": [
         "53fbd984aed5",
         "4083c91d0a81",
-        "f3ad1db3d333"
+        "39862a0e48aa"
       ],
       "Story: Edit the selected occurrence and receive its reminders / Grace's change takes effect only for the exact change the person agreed to": [
         "8cc4bce7b7ab",
         "ed88eeb14d9f",
-        "f3ad1db3d333"
+        "39862a0e48aa"
       ],
       "Story: Edit the selected occurrence and receive its reminders / A bill occurrence enters only from verified bill evidence": [
         "ac57c3fcd5e5",
         "ef7c76989955",
-        "7d1a50f3e66b"
+        "355f96be4479"
       ],
       "Story: Edit the selected occurrence and receive its reminders / Saving a repeating event updates its whole series through the same form": [
         "f0dc5d5d930d",
         "1f0c9322e83d",
-        "5431e1340664"
+        "8cc0bb87a62f"
       ],
       "Story: Edit the selected occurrence and receive its reminders / Closing Calendar cancels unsubmitted edits and retains submitted writes": [
         "85f9680c0e8c",
         "ac1120d6cddf",
-        "ee03d0e529d1"
+        "594128160657"
       ],
       "## Story: See a due reminder and open its event": [
-        "dec4f30db8a2"
+        "39a170222257"
       ],
       "Story: See a due reminder and open its event / A shown reminder appears on Home or as a notice and See details opens its event": [
-        "82a29e607340",
+        "9e70975b6da8",
         "07ea45424994",
-        "ee03d0e529d1"
+        "594128160657"
       ],
       "## Story: Open the bill behind a calendar entry": [
         "fa53720edc49"
@@ -1849,7 +2202,7 @@
       "Story: Open the bill behind a calendar entry / A saved bill's detail offers Open bill with its payment status": [
         "b2dc3a3081bf",
         "8ec9266a34d5",
-        "79ad10e6628a"
+        "b932a41e5c3a"
       ],
       "## Story: Delete this occurrence or the whole repeating event": [
         "fad968000851"
@@ -1857,27 +2210,27 @@
       "Story: Delete this occurrence or the whole repeating event / The deletion question binds its selected occurrence and explicit scope": [
         "3494314ed864",
         "2fa9fd287104",
-        "ee03d0e529d1"
+        "594128160657"
       ],
       "Story: Delete this occurrence or the whole repeating event / Grace's deletion takes effect only for the occurrence and scope the person agreed to": [
         "a75c4f91fad6",
         "4a8baf8d76dd",
-        "944ed2f9eb1a"
+        "ab9dcee98c45"
       ],
       "Story: Delete this occurrence or the whole repeating event / Samples exercise ordinary and recurring entries without limiting real dates": [
         "e3b0c44298fc",
         "ce1dc8404e43",
-        "e1fb9fd5b50a"
+        "0360de0d51c4"
       ],
       "Story: Delete this occurrence or the whole repeating event / Grace's calendar reply actions bind only admitted calendar steps": [
         "e3b0c44298fc",
         "4ed4fdd24a47",
-        "579d5dffe5ba"
+        "47e250431182"
       ],
       "Story: Delete this occurrence or the whole repeating event / Reminder native bridge calls use only GraceReminders and admitted calendar steps": [
-        "e3b0c44298fc",
-        "ab42e6996a3c",
-        "ae442df51ec0"
+        "87af924c964c",
+        "8159c9cd3cd2",
+        "ea0af064fa45"
       ]
     },
     "spec/app/handoffs.md": {
@@ -1890,32 +2243,32 @@
       "Story: Open the same task from any surface / Domain projections retain the same task subject": [
         "07f6f99ad2c4",
         "9965aa268350",
-        "bf72211d7ace"
+        "d81a813e57c4"
       ],
       "Story: Open the same task from any surface / Owner changes cancel pending handoffs but preserve references to unresolved commitments": [
         "0297d2b8da3c",
         "0c38412ddc9a",
-        "d505af2df76c"
+        "1dbb7122515f"
       ],
       "Story: Open the same task from any surface / Selecting a task records its source and waits for the canonical durable mapping": [
         "8eb2ee0d538a",
         "2aa0b6b7536f",
-        "d505af2df76c"
+        "1dbb7122515f"
       ],
       "Story: Open the same task from any surface / One task subject resolves to exactly one commitment record across all entry points": [
         "632700da2de4",
         "d142c1d24d91",
-        "d505af2df76c"
+        "1dbb7122515f"
       ],
       "Story: Open the same task from any surface / A resolved task is presented only in the still-current source context": [
         "e0adbd0f9f67",
         "08ab999890fe",
-        "a7678232843a"
+        "7a82c58ac81b"
       ],
       "Story: Open the same task from any surface / Canceling a handoff does not delete a commitment record": [
         "e3b0c44298fc",
         "0ca2fc56382b",
-        "a90bf8bd0c9f"
+        "7cffe17d889d"
       ],
       "## Story: Start paying a bill from the bill itself": [
         "c0fd142b9af1"
@@ -1923,7 +2276,7 @@
       "Story: Start paying a bill from the bill itself / Help me pay this bill shows only on a verified bill with no payment made, under way or unsure": [
         "79136c2d0e13",
         "2ce43f639929",
-        "d5f4441ae6d5"
+        "5f0274347dba"
       ],
       "## Story: Return to the task and see its actual result": [
         "9840c4554825"
@@ -1931,17 +2284,17 @@
       "Story: Return to the task and see its actual result / Every source displays only the result of its matching commitment": [
         "62e7560ad6e2",
         "1528bc6d615b",
-        "a05dbca13122"
+        "0bedb75ce74d"
       ],
       "Story: Return to the task and see its actual result / Every source of one subject shows the same one result line, drawn from its commitment": [
         "5fa8799d5630",
         "7f7c7cfbbc3b",
-        "d4088f41be66"
+        "effb91289eed"
       ],
       "Story: Return to the task and see its actual result / Every entry point of one subject reaches the one commitment kept for it, and no other subject shares its record": [
         "32ec41d7fc53",
         "af456cf48d6c",
-        "2f8d3efb27cf"
+        "4f5cc2d36857"
       ],
       "## Story: Keep my private screens to myself while I share my screen": [
         "5a2ba82fc24a"
@@ -1949,7 +2302,7 @@
       "Story: Keep my private screens to myself while I share my screen / The tablet names the kind of screen showing, and Passwords, Documents and People who help are protected": [
         "76ec704286dc",
         "09d454e2e51b",
-        "7c0a8a1f0f34"
+        "b148bc6c2f7d"
       ],
       "## Story: Share the photo I am viewing through my chosen mailbox": [
         "de90c90277dc"
@@ -1957,7 +2310,7 @@
       "Story: Share the photo I am viewing through my chosen mailbox / Photos closes the preview only when Email accepts that exact photo into a new draft": [
         "676ec0922bf2",
         "012b0a18b3de",
-        "835ca1d954f7"
+        "3fe696d273d9"
       ],
       "## Story: Open a link from an email in my browser": [
         "acab52aea645"
@@ -1965,7 +2318,7 @@
       "Story: Open a link from an email in my browser / A link Email released opens in a new Browser tab, and no other link does": [
         "a22eb883ed68",
         "cd5bd23616fc",
-        "416ba7dc30c0"
+        "52f77ea0bad1"
       ],
       "## Story: Open an event from Home": [
         "2b25b360349a"
@@ -1973,7 +2326,7 @@
       "Story: Open an event from Home / A Home event row opens its own occurrence in Calendar, and a stale row opens nothing": [
         "67b4f0dff1f1",
         "99d9577a3009",
-        "21a14aa700f2"
+        "d73a731e4429"
       ],
       "## Story: Close an app without losing what I was doing": [
         "7b5099416133"
@@ -1981,7 +2334,7 @@
       "Story: Close an app without losing what I was doing / Close lets the visible app put its own state away before going Home": [
         "328aede497ea",
         "838152e9182c",
-        "e2b587e37c4c"
+        "f18d0a400474"
       ]
     },
     "spec/app/websiteRequests.md": {
@@ -2090,57 +2443,57 @@
       "Story: Leave and return without hidden work / The workspace contains the actual device, page, conversation and operation": [
         "6ddce4e37738",
         "43329165f184",
-        "adc46f80a90b"
+        "8af3e53ee36d"
       ],
       "Story: Leave and return without hidden work / Device changes and permission changes stop work before the new context is used": [
         "fbd13af4a6b6",
         "b86533399dbd",
-        "6e74ababa6d9"
+        "0a3eb61b9549"
       ],
       "Story: Leave and return without hidden work / Her question about the page lets Grace read it until she leaves the browser or closes Grace": [
         "80638a9b9000",
         "14284a877d0c",
-        "5527efbb343c"
+        "54c3e6599e27"
       ],
       "Story: Leave and return without hidden work / Her yes to Grace's help on a website lets Grace read it until that task ends or she closes Grace": [
         "132def839c83",
         "faf367ff4089",
-        "5527efbb343c"
+        "54c3e6599e27"
       ],
       "Story: Leave and return without hidden work / Home, native controls and Close have explicit interruption semantics": [
         "f0dc71642262",
         "9c7d147f0590",
-        "96794f2d709e"
+        "d05b385b8599"
       ],
       "Story: Leave and return without hidden work / A turn whose words hold a secret is answered in the step that removes it": [
         "03bbe9711fe3",
         "06c633f24bd0",
-        "beccb6e5d7f8"
+        "587923f28d03"
       ],
       "Story: Leave and return without hidden work / A released email link opens Browser and its fresh tab together": [
         "d231180dd21d",
         "182b9dafd61a",
-        "d9ad7192805d"
+        "d52f1213d28b"
       ],
       "Story: Leave and return without hidden work / Conversation input and geometry use the same owned assistant state": [
         "48fd0c8538ab",
         "29044701daca",
-        "d7e29f226e22"
+        "127fc9fe204c"
       ],
       "Story: Leave and return without hidden work / Guidance is visible only on its current surface and target": [
         "58aac33519e0",
         "f3eba51ae396",
-        "6d6c406765f6"
+        "8dd24707a8a5"
       ],
       "Story: Leave and return without hidden work / Home pages and rail overlays invalidate the covered page": [
         "15e5f00d31dc",
         "a5dc18bfdeaa",
-        "5527efbb343c"
+        "54c3e6599e27"
       ],
       "Story: Leave and return without hidden work / Opening or closing Grace keeps the Home page in view": [
         "12855f75becf",
         "578df0f12214",
-        "5527efbb343c"
+        "54c3e6599e27"
       ],
       "Story: Leave and return without hidden work / Opening Grace during a call moves the call to the rail and keeps her quiet": [
         "34bad96761eb",
@@ -2149,12 +2502,12 @@
       "Story: Leave and return without hidden work / An enabled wake phrase listens without resuming a website task": [
         "0f8707261d74",
         "9dab540f2f38",
-        "5a55ecdbca3e"
+        "45f67dc9a983"
       ],
       "Story: Leave and return without hidden work / Preference changes invalidate wake timers and use the same durable settings": [
         "5a4b027ee309",
         "6ec4762a6e1e",
-        "adcdb3c88322"
+        "0ba0ab3f89ba"
       ],
       "## Story: Resume against the current website": [
         "e790f633ce5e"
@@ -2162,42 +2515,42 @@
       "Story: Resume against the current website / Starting and changing pages use the browser's real navigation state": [
         "b9a13a71185b",
         "32ba3ba47728",
-        "625b09b47ec6"
+        "4f8d1b7fbea9"
       ],
       "Story: Resume against the current website / Starting a task on the already-loaded page keeps that page open": [
         "28ee06640cc1",
         "2c6c90799059",
-        "96794f2d709e"
+        "d05b385b8599"
       ],
       "Story: Resume against the current website / Correlated website progress is observed without asking the person to resume": [
         "f1be4aaa8d49",
         "2c35065f54d2",
-        "7e16fee83140"
+        "ab76001a62cd"
       ],
       "Story: Resume against the current website / A page that moves by itself where the person is not looking only records where it went": [
         "9e4b7487701e",
         "deb6a786d7a6",
-        "bf3e003f802b"
+        "50feaac23444"
       ],
       "Story: Resume against the current website / Reconciliation binds the current page and device versions to the one task": [
         "bbc44ef1a28b",
         "aab15ddeb85e",
-        "96794f2d709e"
+        "d05b385b8599"
       ],
       "Story: Resume against the current website / A page on another origin, or a step that is the person's, blocks the task where she can see it": [
         "bb1a12ad5d6b",
         "a8f254bb50cd",
-        "4a80207c0c7f"
+        "1ccb2bd2da9e"
       ],
       "Story: Resume against the current website / Dispatch checks the context again and readback establishes the result": [
         "19ed52a7a4a6",
         "f760b90c384f",
-        "254bb0a835b7"
+        "32d99192758f"
       ],
       "Story: Resume against the current website / An ordinary website goal finishes only on an observation quoting its fact": [
         "c1622c29d465",
         "ab27dbcbd7bc",
-        "8b8d1a002397"
+        "85e3141f7311"
       ],
       "## Story: Follow one reviewed plan across apps": [
         "b3a0b2ddaac5"
@@ -2205,47 +2558,47 @@
       "Story: Follow one reviewed plan across apps / The person starts a sequence of outcomes without opening a website": [
         "fb447440ce0d",
         "830074ab5aaa",
-        "2102ceb961a1"
+        "0f9687c8630f"
       ],
       "Story: Follow one reviewed plan across apps / An authenticated restart restores the reviewed plan paused at its next outcome": [
         "38e238135fff",
         "85e0df73c9cc",
-        "f0e63a5ddb4e"
+        "528f228d3955"
       ],
       "Story: Follow one reviewed plan across apps / Under Grace's words, a plan shows only which step she is on": [
         "db7c2a455a4d",
         "ab8c5d8901f3",
-        "96794f2d709e"
+        "d05b385b8599"
       ],
       "Story: Follow one reviewed plan across apps / A read plan offered in chat waits for the person to start it": [
         "fb6974378f74",
         "234db07435d0",
-        "016738c63407"
+        "26588d5e939c"
       ],
       "Story: Follow one reviewed plan across apps / Only the person can revise the next public page or category to its observed label": [
         "4eb1334b9b8c",
         "93322cb59160",
-        "0d638f7d9ee9"
+        "1d2fdf948a4f"
       ],
       "Story: Follow one reviewed plan across apps / Only a current observation of the next outcome advances the plan": [
         "c138bf4aeee1",
         "b93a4299b3d5",
-        "d1889174f97b"
+        "22010ec0faf6"
       ],
       "Story: Follow one reviewed plan across apps / The person searches the reviewed site and Grace checks that exact query": [
         "b616447fb9e3",
         "c2affb733c0a",
-        "b93af5abad4d"
+        "5808272a1e28"
       ],
       "Story: Follow one reviewed plan across apps / The latest matching record must be selected on its collection and verified on arrival": [
         "ad3372434e9a",
         "bfc1ffc7b3b7",
-        "693bc41671ed"
+        "02f443ba417b"
       ],
       "Story: Follow one reviewed plan across apps / A calendar save must come from the selected email and a separately approved write": [
         "7ea0e12ccfe2",
         "d98d6e0d2952",
-        "4530a475fde2"
+        "6507e43849df"
       ],
       "## Story: Tap the website's button myself, and keep what may have happened": [
         "137b35739fb8"
@@ -2253,32 +2606,32 @@
       "Story: Tap the website's button myself, and keep what may have happened / The active bill is bound to the observed owner and origin once": [
         "bf71316c5b23",
         "f1e5e87081e1",
-        "96794f2d709e"
+        "d05b385b8599"
       ],
       "Story: Tap the website's button myself, and keep what may have happened / Review readback and durable journaling precede her yes": [
         "1cba08761e3e",
         "65da3d810af5",
-        "45c57598acb9"
+        "a6ddad0eab13"
       ],
       "Story: Tap the website's button myself, and keep what may have happened / Whether Susan's OK is needed is checked for the saved window, and her answer is relayed to it": [
         "077e3475c66c",
         "e8256668309c",
-        "e8be208a3e94"
+        "b11a57a696bc"
       ],
       "Story: Tap the website's button myself, and keep what may have happened / Her yes to the read-back lets Grace point at the website's own button, and submits nothing": [
         "d2ec0e94c0bc",
         "819bae912232",
-        "41a9b17f2e90"
+        "02dc61d286ea"
       ],
       "Story: Tap the website's button myself, and keep what may have happened / Only her observed tap on the website's button submits, checked against the current workspace": [
         "5ab56fbd1452",
         "d6b681a84f8f",
-        "c41e9d029ca5"
+        "16faf6530790"
       ],
       "Story: Tap the website's button myself, and keep what may have happened / Verified provider outcomes finish the task while storage retains the payment record": [
         "a197214497d1",
         "ad3d76566ab6",
-        "d7da580144ac"
+        "6e7dc27ef439"
       ],
       "## Story: Open an available control from Grace's reply": [
         "5357d94da22f"
@@ -2286,12 +2639,12 @@
       "Story: Open an available control from Grace's reply / A reply offers controls for its current turn and visible context": [
         "a12a5f667987",
         "928cec021db0",
-        "5527efbb343c"
+        "54c3e6599e27"
       ],
       "Story: Open an available control from Grace's reply / Workspace reply actions drive person-admitted workspace steps": [
         "326f4f28574b",
         "b11a758ebbd8",
-        "ab12d8d9c5d6"
+        "f390b5c86f8b"
       ],
       "## Story: Wait for my answer to a website": [
         "ca38fb613fc4"
@@ -2299,12 +2652,12 @@
       "Story: Wait for my answer to a website / No task step is taken while a website's question holds the person, and the task goes on after her answer": [
         "15fa6f80ad86",
         "a1b757a4759e",
-        "b03c5800c496"
+        "f4c4950e1123"
       ],
       "Story: Wait for my answer to a website / Grace's routed workspace actions bind only admitted host steps": [
         "e3b0c44298fc",
         "8f9b901b08e3",
-        "ab12d8d9c5d6"
+        "f390b5c86f8b"
       ]
     },
     "spec/app/actuation.md": {
@@ -2317,12 +2670,12 @@
       "Story: Stop old website actions before they reach the page / The actuator must still have the exact current browser command": [
         "556996f22314",
         "a1443c636190",
-        "96794f2d709e"
+        "d05b385b8599"
       ],
       "Story: Stop old website actions before they reach the page / Finite examples include current commands and requests fenced by Stop": [
         "a0135173b595",
         "0d79934d1d4d",
-        "98b9794cfbd9"
+        "74b56b75e9d6"
       ]
     },
     "spec/app/request.md": {
@@ -2460,32 +2813,32 @@
       "Story: Say yes to exactly what Grace proposes for my calendar / A proposal comes only from her current turn": [
         "fd54039728d1",
         "94c2bc55b06f",
-        "33e5791fbef9"
+        "ceacdd294a62"
       ],
       "Story: Say yes to exactly what Grace proposes for my calendar / Her yes counts once, for the revision she was shown": [
         "9db674f21a50",
         "1b5a4446bba2",
-        "b3b8e806d328"
+        "cc9346440a7b"
       ],
       "Story: Say yes to exactly what Grace proposes for my calendar / An agreed question stays exactly as agreed until the calendar answers": [
         "972dfc39e8b6",
         "103118c78a73",
-        "b3b8e806d328"
+        "cc9346440a7b"
       ],
       "Story: Say yes to exactly what Grace proposes for my calendar / A correction, a No or a new conversation drops a question she has not agreed to": [
         "40575048af38",
         "e288ab1ae72c",
-        "b3b8e806d328"
+        "cc9346440a7b"
       ],
       "Story: Say yes to exactly what Grace proposes for my calendar / Samples ask for each kind of calendar question and answer from each kind of turn": [
         "e3b0c44298fc",
         "e4ff8f19e67d",
-        "b3b8e806d328"
+        "cc9346440a7b"
       ],
       "Story: Say yes to exactly what Grace proposes for my calendar / Grace's routed proposal actions bind only admitted proposal steps": [
         "e3b0c44298fc",
         "3f069a4f1149",
-        "7208c8b4cb37"
+        "ca4498be8436"
       ]
     },
     "spec/app/calendars.md": {
@@ -2496,14 +2849,14 @@
         "810b21c85f9a"
       ],
       "Story: See every calendar together and know where each appointment lives / The tablet’s calendar always shows, and an email’s only while its Calendar is on": [
-        "c2c4c5429bd4",
+        "1f29d8a5b773",
         "0ebe92ffde21",
-        "3c1981b54460"
+        "55f65ddecad8"
       ],
       "Story: See every calendar together and know where each appointment lives / Week and Month follow the tablet’s calendar, and every shown calendar fills the chosen days": [
         "556e7b7a95bb",
         "f9a3cb885c3c",
-        "98d30a50bb61"
+        "be90a82985ab"
       ],
       "Story: See every calendar together and know where each appointment lives / Tags show only when an email’s calendar is on": [
         "a883b125e156",
@@ -2518,27 +2871,27 @@
       "Story: See every calendar together and know where each appointment lives / Home and the sleep screen show the next saved appointments": [
         "c7e829fcbd82",
         "fd59ce9c4652",
-        "a433ef53f7c3"
+        "bb9ef8480242"
       ],
       "Story: See every calendar together and know where each appointment lives / Home’s calendar card says who needs to sign in, Last updated only while it can’t update, and otherwise what is planned": [
         "775de38acdb8",
         "37b299c91f90",
-        "e00d60be38a4"
+        "790ace2966bb"
       ],
       "Story: See every calendar together and know where each appointment lives / A signed-in tablet’s Home calendar card says what is planned from its Google calendar": [
-        "af8e6dd64662",
-        "bcbbef078b95",
-        "10291554e8bd"
+        "ba2e030eaef0",
+        "0218cf303275",
+        "ae8de787840d"
       ],
       "Story: See every calendar together and know where each appointment lives / A switched-off account’s appointments and reminders show nowhere, to her or to Grace": [
-        "d6ad73a498f5",
-        "6eeabd4cc92b",
-        "5ed376b04fa4"
+        "f50ff13a66e5",
+        "0802b1173dfe",
+        "198071a131cf"
       ],
       "Story: See every calendar together and know where each appointment lives / Grace is told what changed in a calendar, and being told authorizes nothing": [
         "97ce5b5e0d13",
         "93aa68803053",
-        "1e5dab859437"
+        "88c67c2ed7fb"
       ],
       "## Story: See today's reminders at a glance on Home": [
         "5d21689b8a90"
@@ -2546,22 +2899,22 @@
       "Story: See today's reminders at a glance on Home / The Reminders card shows one state of today's reminders, and never one that is not so": [
         "20582a53881a",
         "42ec4156d247",
-        "a433ef53f7c3"
+        "bb9ef8480242"
       ],
       "Story: See today's reminders at a glance on Home / The selected day sums up its reminders in one row, and Grace sees them on a line of their own": [
-        "63dac888097f",
-        "844031c83d9b",
-        "1547798d765a"
+        "fbb469b5f1d4",
+        "db60dcbf18c0",
+        "e5a1717f4b89"
       ],
       "Story: See today's reminders at a glance on Home / The sleep screen's one line is a reminder waiting on her, else her ride today, else her next appointment": [
         "74b5c486f2fa",
         "d9c061d174b1",
-        "657377bcb1c9"
+        "ffdf91d378c0"
       ],
       "Story: See today's reminders at a glance on Home / A reminder Grace is asking about shows in Today as not added yet, and counts for nothing until it is saved": [
         "1dd1484a2e0b",
         "a8b9c7cc5b2c",
-        "1547798d765a"
+        "e5a1717f4b89"
       ],
       "## Story: Ask Grace to put an email’s appointment in my calendar": [
         "342b24fffc67"
@@ -2569,37 +2922,37 @@
       "Story: Ask Grace to put an email’s appointment in my calendar / An appointment from an email goes to that email’s calendar, else to the tablet’s": [
         "20007c5046f3",
         "5299854c9061",
-        "8e729bef6442"
+        "ee1aeec56c69"
       ],
       "Story: Ask Grace to put an email’s appointment in my calendar / An appointment from an email names that email, goes to its account’s calendar, and is asked once": [
         "108316f782c8",
         "1209a37b09d9",
-        "a3f2150a1cdc"
+        "775f43e0b628"
       ],
       "Story: Ask Grace to put an email’s appointment in my calendar / Under an email about an appointment, one row says it is in her calendar or offers Add to calendar, which only starts Grace's question": [
         "f80813b29bbe",
         "953b0cdfd4d4",
-        "efd2bac95297"
+        "aa4a46a01887"
       ],
       "Story: Ask Grace to put an email’s appointment in my calendar / While Grace asks, the appointment shows on its day as not added yet": [
         "89d46e398642",
         "1f1460cf068c",
-        "c1211a93e6c6"
+        "51f3678b7ab3"
       ],
       "Story: Ask Grace to put an email’s appointment in my calendar / Calendar turns to the day of Grace’s question and of what was just added, but never past an edit": [
         "88a841737e87",
         "c61430ce76ea",
-        "1da45bc9ce07"
+        "7b577d69624c"
       ],
       "Story: Ask Grace to put an email’s appointment in my calendar / Her yes is applied as the exact question she was asked": [
         "493823cf414f",
         "23e5ba5c5822",
-        "b3b8e806d328"
+        "cc9346440a7b"
       ],
       "Story: Ask Grace to put an email’s appointment in my calendar / Samples are real calendars, mailboxes and questions": [
         "b3ae421c8c85",
         "d75333020437",
-        "58ac76908230"
+        "278840ec39c4"
       ]
     },
     "spec/app/agentActions.md": {
@@ -2612,22 +2965,22 @@
       "Story: Ask Grace to help with my email / Only Margaret's own current turn makes Grace act, on any screen": [
         "fd3699ef2f02",
         "e4b4748b87d1",
-        "5055fee19311"
+        "12918157d1d6"
       ],
       "Story: Ask Grace to help with my email / Grace's email actions go to that account's mailbox and pass its own guard": [
         "b089ca800a48",
         "e8ab7666dd49",
-        "aaaa7dd724ac"
+        "40e3c2e2a903"
       ],
       "Story: Ask Grace to help with my email / Grace changes the folder or the inbox only to one Margaret can see": [
         "84a3e3f50a95",
         "8d1a285196e7",
-        "b021bab1dc61"
+        "dc6396abf9db"
       ],
       "Story: Ask Grace to help with my email / Grace opens a setting, and points only at what is on the screen": [
         "e194d860e717",
         "254802b09b11",
-        "87e87156cc79"
+        "761b6e20f9b0"
       ],
       "## Story: Ask Grace about my calendar": [
         "8f243fc97a87"
@@ -2635,22 +2988,22 @@
       "Story: Ask Grace about my calendar / Grace only asks about a calendar that shows, with a question that calendar would take": [
         "d846e9606453",
         "9ac842dd906d",
-        "2febbd188a44"
+        "8b12da11c81e"
       ],
       "Story: Ask Grace about my calendar / An appointment from an email is asked only as the calendar rules allow": [
         "51b0db00f5e5",
         "74fd5f7e8707",
-        "e3da2b8f8010"
+        "bc6e9b112865"
       ],
       "Story: Ask Grace about my calendar / Her yes is taken only for a question waiting on her, and her No drops it": [
         "295119a041c8",
         "262df57ec953",
-        "b9bbac4a3a5e"
+        "72826a91b4a0"
       ],
       "Story: Ask Grace about my calendar / Samples are the tablet as Margaret reads, asks, agrees and switches a calendar off": [
         "ad45b0f8a41b",
         "501d08406611",
-        "6bf4ede88113"
+        "30d7109ec9d3"
       ]
     },
     "spec/app/billKind.md": {
@@ -2848,7 +3201,7 @@
     },
     "spec/app/billCues.md": {
       "@document": [
-        "0e6fc75bc9c1"
+        "dd78925c1c39"
       ],
       "## Story: See on the page what to look at or tap next": [
         "80dc568bc9f2"
@@ -2886,11 +3239,11 @@
         "242b9cf414fd"
       ],
       "## Story: Guide me on any website with the same clear rings": [
-        "046c7343fb66"
+        "49e57a8287a2"
       ],
-      "Story: Guide me on any website with the same clear rings / Any observed visible element on any website can be ringed or scrolled into view, while sign-in and commit controls stay strictly the person's tap": [
-        "64a0a5fd42a9",
-        "4a6dfffa3a6e",
+      "Story: Guide me on any website with the same clear rings / Grace points at observed controls and leaves sign-in and consequential actions to me": [
+        "15e9df57f944",
+        "26c131c846f1",
         "acd43a901bc4"
       ]
     },
@@ -2921,12 +3274,12 @@
       "Story: Keep the page still while Grace covers it / The page shows only on the ready browser surface while Grace is not expanded": [
         "98beae3f24f3",
         "84f93abea3bc",
-        "c91d34d87e28"
+        "164d10b2065e"
       ],
       "Story: Keep the page still while Grace covers it / The sleep screen covers the page, which is hidden and paused while the device sleeps": [
         "8b45aecc7c33",
         "38187f2d47b2",
-        "5bd21343b8ee"
+        "5ddaed6bb7ad"
       ],
       "Story: Keep the page still while Grace covers it / The page is paused while Grace's window is in the background": [
         "7e77495a3233",
@@ -2979,35 +3332,35 @@
     },
     "spec/app/notices.md": {
       "@document": [
-        "44ad5b7dfe3e"
+        "534e6bdc93f5"
       ],
       "## Story: See one message at a time, in the order things happened": [
         "1d7ca815e800"
       ],
       "Story: See one message at a time, in the order things happened / One notice shows at a time and the others wait their turn in order": [
         "d8aa1a74cceb",
-        "f6b1948588a3",
-        "9355ee36aaf2"
+        "2028eed5d4a6",
+        "c69dda9fcbd0"
       ],
       "Story: See one message at a time, in the order things happened / A notice says something is done only when its source observed it": [
         "fe419ee4b04f",
         "2c9d8efbdd8a",
-        "74815d7892f6"
+        "5f0e405a2fc8"
       ],
       "Story: See one message at a time, in the order things happened / Each notice has its own number, below the next one to be given": [
         "c59036f925d2",
         "181ba8512148",
-        "74815d7892f6"
+        "5f0e405a2fc8"
       ],
       "Story: See one message at a time, in the order things happened / A notice stays its whole lifetime unless the person closes it or acts": [
-        "e51384a92864",
-        "ca76ec919c97",
-        "74815d7892f6"
+        "5e848d77ffac",
+        "bb0b1a7cda5d",
+        "2c7ba658be42"
       ],
       "Story: See one message at a time, in the order things happened / A source takes back a notice that no longer applies": [
         "ec7112b7d896",
         "f00e5993b02a",
-        "74815d7892f6"
+        "5f0e405a2fc8"
       ],
       "## Story: Never have a decision covered": [
         "3d6e5672d258"
@@ -3015,51 +3368,51 @@
       "Story: Never have a decision covered / No notice or sheet shows over a review or a website's question": [
         "55bd72fa39f2",
         "01adfcd07ddf",
-        "74815d7892f6"
+        "5f0e405a2fc8"
       ],
       "## Story: See what is waiting on me": [
         "9d0e04da3cbb"
       ],
       "Story: See what is waiting on me / One waiting notice shows, for the first cause in Camilla's order, then what waits on her answer": [
-        "6bf383a62f8e",
-        "5ef47aeb93b2",
-        "d515faeb5806"
+        "81b82b82c200",
+        "7d1dede0ca2c",
+        "58721b723035"
       ],
       "Story: See what is waiting on me / Coming back online is told once, in a notice": [
-        "6afc238ba126",
-        "aa062e1f0b80",
-        "74815d7892f6"
+        "39b1e8a86a8c",
+        "14dd40126c4a",
+        "5f0e405a2fc8"
       ],
       "## Story: A due reminder wakes the tablet into its sheet": [
         "f8df60ef406a"
       ],
       "Story: A due reminder wakes the tablet into its sheet / A due reminder is a sheet of its own, one at a time, that wakes the screen": [
-        "aed4dbf42c14",
+        "e1aac6c38327",
         "58b531479080",
-        "754f6d943982"
+        "89a44ced9be6"
       ],
       "Story: A due reminder wakes the tablet into its sheet / Grace speaks only when the person asks, or to say the reminder on its sheet": [
         "0b69a9164616",
         "5d3c70fdff2f",
-        "74815d7892f6"
+        "5f0e405a2fc8"
       ],
       "## Story: Hear about an appointment wherever I am": [
         "899ddc3f9377"
       ],
       "Story: Hear about an appointment wherever I am / A due appointment waits in the notice place, and reaches Android only on a tablet Grace does not manage": [
         "aa6fa32bd33d",
-        "e99221f44e48",
-        "95402702c405"
+        "1941dbe557ec",
+        "3f0bdfb25acc"
       ],
       "Story: Hear about an appointment wherever I am / Only the calendar dismisses an appointment or a reminder, and then it is gone everywhere": [
-        "ec7817c8b07c",
-        "149ef5e91d30",
-        "d9210c7e2f98"
+        "d61ee544034b",
+        "eced8a3d7497",
+        "5f0e405a2fc8"
       ],
       "Story: Hear about an appointment wherever I am / Only what is due reaches Android, and a new one only while Grace is in the background": [
         "999804fe1b8e",
         "ed20c9fb3877",
-        "9c067fc2b40f"
+        "2dd4e03b8a05"
       ]
     },
     "spec/app/deviceKeys.md": {
@@ -3071,18 +3424,18 @@
       ],
       "Story: Step back inside Grace before leaving / Back closes the nearest open thing first and leaves only from a resting Home": [
         "ac68ed1ac38e",
-        "46a391feeb5c",
-        "746cee1a129e"
+        "9a81801ea118",
+        "570a4f7bfea1"
       ],
       "Story: Step back inside Grace before leaving / Back leaves a fullscreen video before anything but a call": [
         "6d34cfb151bd",
         "3e0752e0f115",
-        "e26e51f11374"
+        "566b99ef542a"
       ],
       "Story: Step back inside Grace before leaving / Back and Home never end a call, answer a sheet or throw away a review": [
         "2f2ab5a86f44",
         "ed1f5d449d50",
-        "5951649054b0"
+        "919a7df02550"
       ],
       "Story: Step back inside Grace before leaving / Back on a website moves only the history of the tab in front": [
         "d3edacf40fda",
@@ -3092,7 +3445,7 @@
       "Story: Step back inside Grace before leaving / Each Back action is one event its guard allows": [
         "73cdd65f68c5",
         "63a26e4a7fd1",
-        "9dfbfeff94c0"
+        "2381f3aaf60c"
       ],
       "## Story: Return to Home from the launcher": [
         "dfd667d21fbb"
@@ -3100,7 +3453,7 @@
       "Story: Return to Home from the launcher / After launcher Home only Grace's own window is left for Back": [
         "21e2ed860349",
         "a6cfed25bd87",
-        "db594e691904"
+        "57a25d2adfb1"
       ],
       "## Story: Answer a website before Grace goes on": [
         "724912abc462"
@@ -3113,14 +3466,19 @@
     },
     "spec/app/index.md": {
       "@document": [
-        "30d4c9391e0d"
+        "ad5e48e01438"
       ],
       "## Story: Manage my saved passwords privately": [
-        "984790825cad"
+        "f4151ab2e72b"
       ],
       "Story: Manage my saved passwords privately / Passwords displays sign-in details only while the vault is available": [
         "1773300a76f5",
         "f6e68127f5fc"
+      ],
+      "Story: Manage my saved passwords privately / Payment cards stay in the private Android vault": [
+        "73a64650a3e9",
+        "a16e0c710a2c",
+        "b6c24e328711"
       ],
       "Story: Manage my saved passwords privately / Showing, copying and deleting a sign-in use the revision the person chose": [
         "25208fbecfe4",
@@ -3297,17 +3655,17 @@
       "Story: Forget or correct a detail before a queued fill reaches the website / A saved fill also requires the current command's task, origin and field kind": [
         "2170a6e7c63c",
         "5b750613dbfb",
-        "1cdbc9626348"
+        "b087f4db8f17"
       ],
       "Story: Forget or correct a detail before a queued fill reaches the website / Correction and deletion revoke the old command without changing Workspace": [
         "34c04369728e",
         "ea246e88bf00",
-        "c491d4769c62"
+        "431fa5b0ffcd"
       ],
       "Story: Forget or correct a detail before a queued fill reaches the website / A queued fill is checked against the current detail in her saved details": [
         "a49ad47b3ba3",
         "8ae9a54cee27",
-        "4ff61cd46f8e"
+        "91cbf820f7fb"
       ],
       "## Story: Fill a booking or sign-up form for me": [
         "4caaf984d235"
@@ -3315,12 +3673,62 @@
       "Story: Fill a booking or sign-up form for me / A form field is filled from her own answer or from a current saved detail": [
         "a775e57839fb",
         "4a34211aad1b",
-        "edecc353eccf"
+        "f0d483cb3244"
       ],
       "Story: Fill a booking or sign-up form for me / Finite examples retain the original receipt after correction and deletion": [
         "290d8f510576",
         "6fe978988562",
-        "63643ac27711"
+        "e2052d9ede44"
+      ]
+    },
+    "spec/app/music.md": {
+      "@document": [
+        "6e87bd4059de"
+      ],
+      "## Story: Listen to the radio": [
+        "bedca9ae8923"
+      ],
+      "Story: Listen to the radio / The six default stations are there from the first start, and Not set up lasts only until the radio list answers": [
+        "f2f012ec4a9e",
+        "d1574cb058dd"
+      ],
+      "Story: Listen to the radio / Music shows Playing only once the player says sound is playing": [
+        "d6a2eae706c3",
+        "192df1fa7000",
+        "1b142cb86432"
+      ],
+      "Story: Listen to the radio / A song's title shows only when the stream gives it, and only while it plays": [
+        "5e56bd576066",
+        "3211c1bc4126",
+        "1b142cb86432"
+      ],
+      "Story: Listen to the radio / A ringing call turns the music down, a call pauses it, and its end plays it again": [
+        "2baae18febd4",
+        "ff1bc7b1e010",
+        "1b142cb86432"
+      ],
+      "Story: Listen to the radio / One sound at a time: a video pauses the radio, and the radio stays paused after it": [
+        "31514eba226a",
+        "bcef49bfccc5",
+        "1b142cb86432"
+      ],
+      "## Story: See the radio on Home": [
+        "dde82e9d0aa0"
+      ],
+      "Story: See the radio on Home / Music says only what the player reported, and Not set up only until the radio list answers": [
+        "50d2ecdcc0d3",
+        "bd015d0dd133",
+        "1b142cb86432"
+      ],
+      "Story: See the radio on Home / Samples": [
+        "e3b0c44298fc",
+        "4a9a7fe6322d",
+        "1b142cb86432"
+      ],
+      "Story: See the radio on Home / Grace's music voice action binds only the listener-admitted play step": [
+        "e3b0c44298fc",
+        "85bfebd5358d",
+        "fca8abaf6a81"
       ]
     },
     "spec/app/network.md": {
@@ -3383,92 +3791,92 @@
       "Story: Set up my tablet / Set-up has an ordered list of steps and a current one": [
         "d35e76bdcd15",
         "1187cba426f1",
-        "b646be133cfd"
+        "2e0895c99f0c"
       ],
       "Story: Set up my tablet / A new tablet starts in set-up": [
         "f576d9ce3412",
         "d41f1dff6699",
-        "e0078e41c1ad"
+        "dfd589246f4c"
       ],
       "Story: Set up my tablet / A step whose outcome is already true is passed": [
         "d8f5491ec586",
         "f930b120b01c",
-        "e0078e41c1ad"
+        "dfd589246f4c"
       ],
       "Story: Set up my tablet / Once started, the current step is never one already true": [
         "9bc39653d847",
         "ed3173e12630",
-        "a96934e2929f"
+        "51f4d8cf0088"
       ],
       "Story: Set up my tablet / The progress count fits the steps of this build": [
         "970067b0d9b0",
         "9208bc952fbe",
-        "e0078e41c1ad"
+        "dfd589246f4c"
       ],
       "Story: Set up my tablet / The host's report starts set-up, and a restart keeps the step": [
         "95a81a481c3a",
         "15766baa7c46",
-        "a96934e2929f"
+        "51f4d8cf0088"
       ],
       "Story: Set up my tablet / Connectivity, the accounts, her name and speech are facts reported to set-up": [
         "dc08775eda7b",
         "3d5b650ef1ab",
-        "82a67cbd5325"
+        "4d57ee21f94c"
       ],
       "Story: Set up my tablet / Within a run, a step advances only on its own answer, a skip, or its outcome coming true": [
         "123b8bface2e",
         "215f170899b8",
-        "536bc4aa5ef8"
+        "b8d079caa4ac"
       ],
       "Story: Set up my tablet / Each practice step rings at most one control": [
         "0e468a2dc3b8",
         "5e0df7d061d7",
-        "8af90515fc53"
+        "dbab8d09fb63"
       ],
       "Story: Set up my tablet / Every step but the explanation can be put off, at a stated cost, and is offered again in one place": [
         "86cb5e62a75d",
         "f98dd7534272",
-        "3baecc5b4886"
+        "c543ad8fde02"
       ],
       "Story: Set up my tablet / Grace helps without an email account": [
         "4e075e5f2be9",
         "311d224a4586",
-        "e0078e41c1ad"
+        "dfd589246f4c"
       ],
       "Story: Set up my tablet / A put-off email step is still missing, and the email step is done only with an account": [
         "1898246c8902",
         "baefeb9dde5b",
-        "2dec4052c2ec"
+        "b905402a2e77"
       ],
       "Story: Set up my tablet / Set-up ends only while Grace can think": [
         "e8f87a560f5e",
         "35ace2cadd58",
-        "e0078e41c1ad"
+        "dfd589246f4c"
       ],
       "Story: Set up my tablet / Set-up reads its recorded lines offline and Talk practice needs cloud speech": [
         "e167e2da98b2",
         "096baa4ea7b2",
-        "3394bd3bad3a"
+        "f674d195254a"
       ],
       "Story: Set up my tablet / Every step before the current one is answered, put off or already true": [
         "9d35adfd0a19",
         "e9d5df55d45f",
-        "e0078e41c1ad"
+        "dfd589246f4c"
       ],
       "Story: Set up my tablet / Leaving mid-way resumes at the same step": [
         "044618069d57",
         "c0490fe30b4a",
-        "3baecc5b4886"
+        "c543ad8fde02"
       ],
       "Story: Set up my tablet / Set-up ends while Grace can think and she keeps going": [
         "739a4a5f6faa",
         "8c55dbd61103",
-        "e0078e41c1ad"
+        "dfd589246f4c"
       ],
       "Story: Set up my tablet / Each run of set-up ends exactly once, on the store's current acknowledgement": [
         "3d9f7a6470cd",
         "f3121ae9861c",
-        "a96934e2929f"
+        "51f4d8cf0088"
       ],
       "Story: Set up my tablet / Set-up answers for pace and text size are preference previews": [
         "1bf586a8b44b",
@@ -3478,7 +3886,7 @@
       "Story: Set up my tablet / Every way through set-up is reachable": [
         "7cc03cf2bcf7",
         "1f37fb85c8c6",
-        "2dec4052c2ec"
+        "b905402a2e77"
       ],
       "## Story: Sign in to Grace and manage my subscription": [
         "50d6a8c9e095"
@@ -3494,32 +3902,32 @@
       "Story: Sign in to Grace and manage my subscription / Subscription actions belong to the Grace account that is signed in": [
         "a5d3aea7fccf",
         "0bbc11bf15c1",
-        "b21f46eb68a6"
+        "d22284a3182e"
       ],
       "Story: Sign in to Grace and manage my subscription / A signed-in account with an inactive subscription can redeem a membership code": [
         "f94eb9ba107e",
         "e6cdc93f0d23",
-        "e0078e41c1ad"
+        "dfd589246f4c"
       ],
       "Story: Sign in to Grace and manage my subscription / Google sign-in stays with the surface that started it": [
         "ad666e20481d",
         "93ced859ec65",
-        "e0078e41c1ad"
+        "dfd589246f4c"
       ],
       "Story: Sign in to Grace and manage my subscription / A supported email code can sign in on the tablet": [
         "de13b053fcca",
         "3336ce58266a",
-        "e0078e41c1ad"
+        "dfd589246f4c"
       ],
       "Story: Sign in to Grace and manage my subscription / An enrolled tablet offers one sign-in to update mail and calendar access": [
         "42d3f450e612",
         "2d47eb3514de",
-        "e0078e41c1ad"
+        "dfd589246f4c"
       ],
       "Story: Sign in to Grace and manage my subscription / Google mail and calendar access requires separate consent for the Grace account": [
         "d91e0e76ec5c",
         "452361232973",
-        "9947f0ab6f97"
+        "085ddd4a3e45"
       ],
       "## Story: Reach my household through my own account": [
         "1c66999dddcf"
@@ -3527,7 +3935,7 @@
       "Story: Reach my household through my own account / Household requests belong to the account signed in when they were asked": [
         "9a08ae4c30f4",
         "af5ff1f1d00c",
-        "e0078e41c1ad"
+        "dfd589246f4c"
       ],
       "Story: Reach my household through my own account / Confirming a family member's Companion join answers only the pending member": [
         "5e1f30f5a51b",
@@ -3539,17 +3947,17 @@
       "Story: Read the Google mail and calendar I connected / Managed reads show only the matching signed-in account and the capability it granted": [
         "205783ede3df",
         "f69d00460e0b",
-        "7ef3e8e38871"
+        "c9e6db9d60ba"
       ],
       "Story: Read the Google mail and calendar I connected / A managed draft can be sent only through the current owner grant": [
         "d72715747a4b",
         "0be9cfc3d992",
-        "2c0674343d53"
+        "52798f6be9f0"
       ],
       "Story: Read the Google mail and calendar I connected / Trash and Calendar changes use the exact selected version": [
         "566790938e6e",
         "d17530d030a5",
-        "e0078e41c1ad"
+        "dfd589246f4c"
       ],
       "## Story: Approve a password backup in my browser": [
         "ff43f9f58a3d"
@@ -3602,7 +4010,7 @@
       ],
       "Story: Back up and recover my saved passwords / Account and password native bridge calls use only registered plugins and admitted steps": [
         "e3b0c44298fc",
-        "282bed212c56",
+        "e0e9c07df7de",
         "4fb541dee923"
       ]
     },
@@ -3616,12 +4024,12 @@
       "Story: Review the payment I actually chose / A conversion preserves the live preparation and captured context": [
         "7f2672cc0140",
         "d56adfff5b34",
-        "c1d82e73801b"
+        "3e50096f6237"
       ],
       "Story: Review the payment I actually chose / Finite examples cover a current handoff and retired source or destination versions": [
         "5c50d7926f68",
         "cbf61b2bb505",
-        "1f6887e701c8"
+        "748c353fb35f"
       ],
       "## Story: Grace types into a task's form only after I said yes": [
         "02734bae7447"
@@ -3629,7 +4037,7 @@
       "Story: Grace types into a task's form only after I said yes / A fill of a task's form needs the person's yes to the fill offer for the task being prepared": [
         "a8b6b64d2247",
         "b8539fd281f1",
-        "8c1f582e27a5"
+        "e9febf244d5f"
       ],
       "## Story: See where my task stands": [
         "111029e1576d"
@@ -3637,12 +4045,12 @@
       "Story: See where my task stands / The step shown is on the task's plan: the preparation's step until the hand-off, then the commitment's": [
         "3dda08ca087d",
         "6fc24f4e29ad",
-        "0ed50da9a83f"
+        "9550e7c553fb"
       ],
       "Story: See where my task stands / The task is done only once a positive outcome and its reference are saved": [
         "6af62cf8f34d",
         "5197d2b8d26d",
-        "e594592c473d"
+        "5bd463b3a3c3"
       ]
     },
     "spec/app/taskCalendar.md": {
@@ -3660,7 +4068,7 @@
       "Story: My booked visit goes on my calendar / The added entry is an appointment at exactly the booked time": [
         "30a315f68f11",
         "55601ef7f4d6",
-        "e93e595f3453"
+        "e800bbe22fd3"
       ]
     },
     "spec/app/updates.md": {
@@ -3692,6 +4100,60 @@
       "Story: Keep Grace and Grace OS up to date safely / Examples cover Grace OS, managed device owner, standalone APK, downgrades and bad signers": [
         "e3b0c44298fc",
         "0c2d93e30386"
+      ]
+    },
+    "spec/app/videos.md": {
+      "@document": [
+        "580caeb19cba"
+      ],
+      "## Story: Watch what my family sent": [
+        "e52c1bb08f09"
+      ],
+      "Story: Watch what my family sent / A video plays only once the player says so, and the end screen only after it ended": [
+        "9fa17040d0f7",
+        "72f163beb4d9"
+      ],
+      "Story: Watch what my family sent / Every clip from the library has an id": [
+        "c38fcd58138c",
+        "baf7d6bb63b8",
+        "73b3795f3c61"
+      ],
+      "Story: Watch what my family sent / Captions are on unless she turns them off": [
+        "d85740d226eb",
+        "d3914f0198e7",
+        "73b3795f3c61"
+      ],
+      "Story: Watch what my family sent / Only a show a family member added can play, and a call pauses what plays": [
+        "b258b1c59a00",
+        "eebec634e255",
+        "73b3795f3c61"
+      ],
+      "Story: Watch what my family sent / The end screen's Next names the video that comes next, and there is none after the last": [
+        "1d140a4d1dc3",
+        "5814292fc11a",
+        "73b3795f3c61"
+      ],
+      "Story: Watch what my family sent / One sound at a time: the radio starting closes a paused video": [
+        "996679579ae9",
+        "9156a7a18b57",
+        "73b3795f3c61"
+      ],
+      "## Story: See videos on Home": [
+        "588398375e10"
+      ],
+      "Story: See videos on Home / The Videos card shows the newest clip, new until watched, else the first show, and Not set up until it is": [
+        "b6fb6d58e91e",
+        "ca5f12607946",
+        "73b3795f3c61"
+      ],
+      "Story: See videos on Home / Samples": [
+        "e3b0c44298fc",
+        "fa9a148d261c"
+      ],
+      "Story: See videos on Home / Grace's video action binds only the viewer-admitted play step": [
+        "e3b0c44298fc",
+        "cf53aac04898",
+        "b28f8890bfd7"
       ]
     },
     "spec/kinds/enclaveEndpoint.md": {
@@ -3996,116 +4458,6 @@
         "8ec3e3ecdcac"
       ]
     },
-    "spec/shared/careCircle.md": {
-      "@document": [
-        "152cd8097b93"
-      ],
-      "## Story: Invite and verify members of the senior's care circle": [
-        "18cce316725c"
-      ],
-      "Story: Invite and verify members of the senior's care circle / The senior owner always exists and only the senior or primary caregiver may invite": [
-        "42f32d4ec30d",
-        "0f90cc006972"
-      ],
-      "## Story: Enforce role permissions and senior autonomy veto": [
-        "5883f8657ee7"
-      ],
-      "Story: Enforce role permissions and senior autonomy veto / Role permissions exclude revoked members, restrict passwords strictly to senior and Admin, and bar the concierge from documents, passwords or spend control": [
-        "5573dec6ba91",
-        "716769e2f67f",
-        "22458f39e610"
-      ],
-      "Story: Enforce role permissions and senior autonomy veto / The senior owner can always veto a pending caregiver action": [
-        "3b01e37154b0",
-        "9f93799075ef",
-        "22458f39e610"
-      ],
-      "## Story: Change care plan mode and vault protection mode with proper authority": [
-        "74059bfaa707"
-      ],
-      "Story: Change care plan mode and vault protection mode with proper authority / Moving out of Independent mode requires the senior owner while Collaborative or ManagedMemorySupport allows primary caregiver adjustments": [
-        "4b2a8a1558a4",
-        "ffdf2e1446d5",
-        "22458f39e610"
-      ],
-      "Story: Change care plan mode and vault protection mode with proper authority / Raising the care plan to Managed needs the senior's own yes": [
-        "82ac19a33984",
-        "07680983211c",
-        "f1e51401a44c"
-      ],
-      "Story: Change care plan mode and vault protection mode with proper authority / Each care plan has one short name": [
-        "4724f8b86a89",
-        "3e51b269a101",
-        "22458f39e610"
-      ],
-      "## Story: Choose who can call me, view my screen, and control my screen independently": [
-        "4e4856566c3d"
-      ],
-      "Story: Choose who can call me, view my screen, and control my screen independently / Every person starts with both screen viewing and screen control off, and the feature flag defaults to off": [
-        "5c0d69ed68ef",
-        "ad0baed2ac38",
-        "22458f39e610"
-      ],
-      "Story: Choose who can call me, view my screen, and control my screen independently / A person is callable only when video calling is enabled, active, paired with the Companion, and not the concierge": [
-        "4e6526a45d51",
-        "bbed40f46453",
-        "7b503f34560f"
-      ],
-      "Story: Choose who can call me, view my screen, and control my screen independently / Only the senior, or the primary caregiver under the Managed care plan, toggles screen viewing or screen control independently, and every change is announced": [
-        "66668df222a5",
-        "840bfd8e56a3",
-        "22458f39e610"
-      ],
-      "## Story: Set my calling photo": [
-        "fc8337e85010"
-      ],
-      "Story: Set my calling photo / A calling photo changes only from that person's own confirmed upload": [
-        "04624ea6de1a",
-        "da3c236a7f47",
-        "22458f39e610"
-      ],
-      "Story: Set my calling photo / Margaret's photo changes only by her own upload or her yes to the photo Susan offered": [
-        "911322d461bd",
-        "ba16f5b268c3",
-        "22458f39e610"
-      ],
-      "## Story: Choose what my phone calls her": [
-        "6e2c5bfd5a75"
-      ],
-      "Story: Choose what my phone calls her / Each helper's phone calls her by the word that helper chose, or by her first name": [
-        "59ba6f014dca",
-        "7d2863d855ca",
-        "22458f39e610"
-      ],
-      "## Story: Tell Susan something is wrong at home": [
-        "7f767b5bbbf2"
-      ],
-      "Story: Tell Susan something is wrong at home / Only the senior's tablet reports a problem at home, it is never refused to her, a second report keeps the first open, and each report alerts Susan's phone": [
-        "62c99a8b7052",
-        "61071eea5ca2",
-        "22458f39e610"
-      ],
-      "Story: Tell Susan something is wrong at home / A fall or a call for help alerts Susan's phone the same way": [
-        "277624f0b805",
-        "f0ccc03013cc",
-        "8754f034e17f"
-      ],
-      "Story: Tell Susan something is wrong at home / Grace says Susan has the message only after Susan's phone confirms it, says she could not reach her otherwise, and says at once when there is no internet": [
-        "13abe8065b18",
-        "e8b07341d9c2",
-        "8754f034e17f"
-      ],
-      "Story: Tell Susan something is wrong at home / While a problem at home is open, a visit goes on only when its trade fixes every open problem, and a gas smell pauses every visit": [
-        "33af243f2aad",
-        "929a33b74fca",
-        "8754f034e17f"
-      ],
-      "Story: Tell Susan something is wrong at home / A problem at home stays open until Margaret or Susan closes it, and so does a call for help": [
-        "858e426e4345",
-        "4e3682ccc76e",
-        "8754f034e17f"
-      ]
-    },
     "spec/companion/index.md": {
       "@document": [
         "db64c9c8f0e8"
@@ -4257,249 +4609,6 @@
         "6c2df0068773"
       ]
     },
-    "spec/concierge/ridePlanning.md": {
-      "@document": [
-        "e72216d76771"
-      ],
-      "## Story: Susan sets up rides": [
-        "c509d0f92fb4"
-      ],
-      "Story: Susan sets up rides / Rides say Not set up until a caregiver connects a ride service and gives a phone for the driver": [
-        "ca8cb042a8e1",
-        "3b9fc53a5031"
-      ],
-      "## Story: Book a ride": [
-        "d9d4678cf1ed"
-      ],
-      "Story: Book a ride / Grace and the household may set a ride up, which leaves it waiting for the ride service's price": [
-        "c5dd8e5b47d2",
-        "994ed7266d55",
-        "995c9d801ce4"
-      ],
-      "Story: Book a ride / Grace offers one ride at a time, for an appointment at most three days ahead": [
-        "314af046a4ba",
-        "141c7df5989d",
-        "603ef820fd84"
-      ],
-      "Story: Book a ride / The fare shown is the ride service's own quote, and Susan is asked when it is over the limit": [
-        "56b3621daa4e",
-        "6cf54f48af24",
-        "603ef820fd84"
-      ],
-      "Story: Book a ride / Only the person's own tap, or a caregiver's in the Companion, books a ride, and the ride home with it": [
-        "3795817d1b4f",
-        "56bd3a79e8dc",
-        "5a15ff902c6f"
-      ],
-      "Story: Book a ride / A ride is cancelled only by a person's tap, never automatically, and cancelling the ride there cancels the ride home": [
-        "e5b509c95d6c",
-        "4972b5410792",
-        "603ef820fd84"
-      ],
-      "## Story: Susan approves a ride": [
-        "9e373f0a6cad"
-      ],
-      "Story: Susan approves a ride / A caregiver's Not now returns the ride to her with that shown": [
-        "75273c97d776",
-        "236568b44162",
-        "603ef820fd84"
-      ],
-      "## Story: Ride day": [
-        "83baab3601bf"
-      ],
-      "Story: Ride day / The ride service's reports alone move a booked ride through booking, the car coming, the car here, the trip and the arrival": [
-        "6a6b6cc00125",
-        "89d77f834024",
-        "603ef820fd84"
-      ],
-      "## Story: The ride home": [
-        "2c8a069d420b"
-      ],
-      "Story: The ride home / A ride home when she is ready is started by her text to the ride service, or gets a new price and a tap": [
-        "b78c0c849e79",
-        "329220a2f931",
-        "ee67acbeb221"
-      ],
-      "## Story: No car came": [
-        "41b31b2614a4"
-      ],
-      "Story: No car came / After no car came Grace may fetch a new price, and trying again is a new tap": [
-        "5ab93d39bc2e",
-        "49c1b21f157f",
-        "ee67acbeb221"
-      ],
-      "## Story: The appointment moved": [
-        "1b13552fb0bf"
-      ],
-      "Story: The appointment moved / A moved appointment flags its rides and changes nothing else": [
-        "397960719a2e",
-        "7c347d4a6872",
-        "603ef820fd84"
-      ],
-      "## Story: See my ride on Home and on my calendar": [
-        "afe9d2cd2561"
-      ],
-      "Story: See my ride on Home and on my calendar / The Home card shows the most urgent ride under way, or one that ended today": [
-        "ab92c2cfcee5",
-        "909115f379a4",
-        "995c9d801ce4"
-      ],
-      "## Rides people book, approve, ride home in, retry and cancel are all reachable": [
-        "e3b0c44298fc"
-      ],
-      "Rides people book, approve, ride home in, retry and cancel are all reachable / Each kind of ride is reachable": [
-        "e3b0c44298fc",
-        "0a3cdafd8e6b",
-        "e341c9bcb71a"
-      ]
-    },
-    "spec/concierge/groceryAndErrands.md": {
-      "@document": [
-        "9f939228cfe0"
-      ],
-      "## Story: Susan sets up stores and the spending limit": [
-        "297be0c7096d"
-      ],
-      "Story: Susan sets up stores and the spending limit / Delivery says Not set up until a caregiver connects a store, and only a caregiver sets the limit": [
-        "20928efb3e40",
-        "75ca474130ab"
-      ],
-      "## Story: Restock the usual": [
-        "cfb97acbe2b3"
-      ],
-      "Story: Restock the usual / Grace may build and change a cart, which only reviews it": [
-        "e4c4673af404",
-        "551f4f9b26a4",
-        "cb36a05711db"
-      ],
-      "Story: Restock the usual / Only the person's own tap starts checkout, on the store's page on her tablet": [
-        "83d3d76c5612",
-        "8399e2b47373",
-        "cb36a05711db"
-      ],
-      "Story: Restock the usual / An order counts as placed only on the store's confirmation, and moves on only on what is observed": [
-        "c3c80d9176bf",
-        "6d334ead1017",
-        "cb36a05711db"
-      ],
-      "Story: Restock the usual / A problem with an order is settled by the person's Got it or the store's refund": [
-        "6810a27307a7",
-        "e7fe3b53a6a3",
-        "cb36a05711db"
-      ],
-      "## Story: Over the limit": [
-        "076a0be33982"
-      ],
-      "Story: Over the limit / An OK covers one revision of the cart, and Not now returns it to the person": [
-        "640f16bdb90a",
-        "056aac421111",
-        "cb36a05711db"
-      ],
-      "Story: Over the limit / The person or a caregiver can cancel an order before the store has it": [
-        "067bccce56a6",
-        "9510cd3b2854",
-        "cb36a05711db"
-      ],
-      "## Story: See delivery on Home": [
-        "cccf28022ab1"
-      ],
-      "Story: See delivery on Home / The Home card shows the most urgent order under way or one that ended today, or what is due": [
-        "4af2b48addf5",
-        "2b561c88a290",
-        "5bea81ea5b0c"
-      ],
-      "## Orders placed, approved, confirmed by the person, missing items, settled and cancelled are reachable": [
-        "e3b0c44298fc"
-      ],
-      "Orders placed, approved, confirmed by the person, missing items, settled and cancelled are reachable / Each kind of order is reachable": [
-        "e3b0c44298fc",
-        "1bed2ae1768e",
-        "8ff48961acd3"
-      ]
-    },
-    "spec/concierge/homeServices.md": {
-      "@document": [
-        "ef0e7306ae80"
-      ],
-      "## Story: Susan sets up Services": [
-        "52c159973daa"
-      ],
-      "Story: Susan sets up Services / Services says Not set up until a caregiver switches it on, and only a caregiver sets the limit and the Trusted Pros": [
-        "0175c6c9d70a",
-        "51d468b7c186",
-        "22458f39e610"
-      ],
-      "## Story: Find and hire help": [
-        "880b967355f4"
-      ],
-      "Story: Find and hire help / A job starts from a spoken need or a tile and commits nothing": [
-        "885bfc345eab",
-        "ed6ecd08b4b5",
-        "af6db0685d16"
-      ],
-      "Story: Find and hire help / Trusted Pros are asked before Google Places, at most three businesses per job, from the shared line without the address": [
-        "25154d71ff2c",
-        "15caeb70f2c4",
-        "cd4b319a3025"
-      ],
-      "Story: Find and hire help / Prices fill in as calls finish, and no answer or no prices is said plainly": [
-        "cff74b8e35aa",
-        "a0e56356e3e5",
-        "3445abf26172"
-      ],
-      "Story: Find and hire help / Only the person's own tap, or a caregiver's in the Companion, hires and releases the address": [
-        "a08bff97b3b2",
-        "257de6f1a931",
-        "3445abf26172"
-      ],
-      "Story: Find and hire help / A caregiver can approve a price as soon as it is in, and Not now returns the job to the person": [
-        "3e194b7541ce",
-        "5fdb902b829a",
-        "3dc6d22404a9"
-      ],
-      "Story: Find and hire help / A visit is booked only on the business's yes on the call, and a changed price or time needs a new tap": [
-        "c427f0768bb9",
-        "2348abd78984",
-        "3550ff34afe5"
-      ],
-      "## Story: Visit day": [
-        "a0577af15275"
-      ],
-      "Story: Visit day / \"They're here\" records the visit, and only \"It's fixed\" or the invoice completes it": [
-        "b83a8011f3af",
-        "65b58069377e",
-        "cd4b319a3025"
-      ],
-      "Story: Visit day / Cancelling a hired visit waits for the business to hear it": [
-        "4054a0a5dfc7",
-        "63d186b3462a",
-        "3550ff34afe5"
-      ],
-      "## Story: A problem at home pauses other visits and keeps the job that fixes it": [
-        "f9fa95c0546b"
-      ],
-      "Story: A problem at home pauses other visits and keeps the job that fixes it / A problem at home pauses other trades' visits and keeps the fixing trade's job going as urgent": [
-        "322c6bb319c4",
-        "5e5fbf3572e4",
-        "cd4b319a3025"
-      ],
-      "## Story: See Services on Home": [
-        "60dec6829918"
-      ],
-      "Story: See Services on Home / The Home card shows the most urgent job": [
-        "3b0e2a6b17ae",
-        "bd16907106d7",
-        "cd4b319a3025"
-      ],
-      "## Hires from the tablet and the Companion, approvals ahead, team legwork, changed terms, visits, cancels and problems at home are reachable": [
-        "e3b0c44298fc"
-      ],
-      "Hires from the tablet and the Companion, approvals ahead, team legwork, changed terms, visits, cancels and problems at home are reachable / Each kind of job is reachable": [
-        "e3b0c44298fc",
-        "a5f46f00801f",
-        "3550ff34afe5"
-      ]
-    },
     "spec/companion/sharedCalendar.md": {
       "@document": [
         "ce7be7d89a58"
@@ -4571,7 +4680,7 @@
         "589194379fdd"
       ],
       "Story: A bill that needs Susan's OK pauses at the review / Grace points at Submit payment only on a bill that needs no OK, or that Susan approved": [
-        "b0a787133262",
+        "b7fba35b4d4a",
         "1e148e5a19dd",
         "8f34637841ac"
       ],

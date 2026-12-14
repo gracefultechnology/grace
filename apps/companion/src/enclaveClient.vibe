@@ -10,7 +10,7 @@ import {
   type SecretEnclaveSessionToken,
   type ValidGrants,
 } from "../gen/companion.effect.vibe"
-import type { BillCarePlan } from "../gen/concierge__billPayGuardrails.effect.vibe"
+import { type BillCarePlan, parseState as parseBillPolicy } from "../gen/concierge__billPayGuardrails.effect.vibe"
 import type { DeliveryKind, SubstitutionPolicy } from "../gen/concierge__groceryAndErrands.effect.vibe"
 import type { Mobility, ReturnMode, RideProvider, RiderPhone, TripPurpose, WhenMode } from "../gen/concierge__ridePlanning.effect.vibe"
 import type { Event as CallingEvent } from "../gen/shared__calling.effect.vibe"
@@ -19,6 +19,7 @@ import {
   type CaregiverRole,
   type CompanionAuditRecord,
   type LiveKitConnection,
+  type WebsiteBillReview,
 } from "./companionTypes.ts"
 import { parseEnclaveSessionToken, withEnclaveSessionBearer } from "./enclave.egress.vibe"
 import {
@@ -109,7 +110,7 @@ export interface EnclaveDigestSnapshot {
   readonly data: Readonly<Record<string, unknown>>
 }
 
-export interface EnclaveCalendarSnapshot {
+export interface EnclaveAreaSnapshot {
   readonly householdId: string
   readonly revision: number
   readonly data: Readonly<Record<string, unknown>>
@@ -189,23 +190,37 @@ export interface EnclaveReminderItem {
   readonly id: string
   readonly title: string
   readonly timeIso: string
+  readonly startDate?: string
+  readonly outcomeDate?: string
+  readonly history?: Readonly<Record<string, "Done" | "Skipped" | "Missed">>
+  readonly kind?: string
   readonly recurrence?: "Daily" | "OnDays" | "Once"
   readonly days?: readonly string[]
   readonly notes?: string
   readonly photoRef?: string
   readonly tellFamily?: boolean
   readonly done?: boolean
-  readonly outcome?: "Done" | "Skipped" | "Snoozed" | "Upcoming"
+  readonly outcome?: "Done" | "Skipped" | "Snoozed" | "Upcoming" | "Reminded" | "Missed"
   readonly snoozes?: number
   readonly snoozedUntilIso?: string
 }
 
-export type EnclaveReminderActionPayload =
+export interface EnclaveRemindersSnapshot {
+  readonly serverNowMs?: number
+  readonly householdId?: string
+  readonly revision?: number
+  readonly reminders: readonly EnclaveReminderItem[]
+}
+
+type ReminderAck = EnclaveRemindersSnapshot | undefined
+
+export type EnclaveReminderActionPayload = (
   | { readonly action: "upsert"; readonly reminder: EnclaveReminderItem }
-  | { readonly action: "complete"; readonly id: string }
-  | { readonly action: "skip"; readonly id: string }
-  | { readonly action: "snooze"; readonly id: string; readonly snoozedUntilIso: string }
+  | { readonly action: "complete"; readonly id: string; readonly outcomeDate?: string }
+  | { readonly action: "skip"; readonly id: string; readonly outcomeDate?: string }
+  | { readonly action: "snooze"; readonly id: string; readonly outcomeDate?: string; readonly snoozedUntilIso: string }
   | { readonly action: "remove"; readonly id: string }
+) & { readonly expectedRevision?: number }
 
 export type EnclaveDocumentSwitchPayload =
   | {
@@ -413,20 +428,23 @@ export service EnclaveClient {
   fetchPairing(): EnclavePairingSnapshot!EnclaveRequestError
   syncPairing(payload: EnclavePairingActionPayload | EnclaveCompanionSyncPayload): void!EnclaveRequestError
   fetchDigest(): EnclaveDigestSnapshot!EnclaveRequestError
-  fetchCalendar(): EnclaveCalendarSnapshot!EnclaveRequestError
+  fetchCalendar(): EnclaveAreaSnapshot!EnclaveRequestError
   syncCalendar(payload: EnclaveCalendarActionPayload | EnclaveCompanionSyncPayload): void!EnclaveRequestError
-  fetchReminders(): readonly EnclaveReminderItem[]!EnclaveRequestError
-  syncReminders(payload: EnclaveReminderActionPayload): void!EnclaveRequestError
+  fetchReminders(): EnclaveRemindersSnapshot!EnclaveRequestError
+  syncReminders(payload: EnclaveReminderActionPayload): ReminderAck!EnclaveRequestError
   fetchCalling(): EnclaveCallingSnapshot!EnclaveRequestError
   syncCalling(payload: EnclaveCallingActionPayload): EnclaveCallingSnapshot!EnclaveRequestError
   fetchDocuments(): readonly EnclaveDocumentSnapshotItem[]!EnclaveRequestError
   syncDocumentSwitches(payload: EnclaveDocumentSwitchPayload): void!EnclaveRequestError
+  fetchNotifications(): EnclaveAreaSnapshot!EnclaveRequestError
   syncNotifications(payload: EnclaveNotificationActionPayload | EnclaveCompanionSyncPayload): void!EnclaveRequestError
   registerPushToken(payload: EnclavePushTokenPayload): void!EnclaveRequestError
   syncMedia(payload: EnclaveMediaActionPayload): EnclaveMediaReceipt!EnclaveRequestError
   syncRide(payload: EnclaveRideActionPayload): void!EnclaveRequestError
   syncDelivery(payload: EnclaveGroceryActionPayload): void!EnclaveRequestError
   syncHomeService(payload: EnclaveHomeServiceActionPayload): void!EnclaveRequestError
+  fetchWebsiteBill(): (WebsiteBillReview | undefined)!EnclaveRequestError
+  reviewWebsiteBill(websiteRequestId: string, approve: boolean): WebsiteBillReview!EnclaveRequestError
   syncBillDecision(payload: EnclaveBillPayActionPayload): void!EnclaveRequestError
   syncMedications(payload: EnclaveMedicationsActionPayload): void!EnclaveRequestError
   fetchEnclaveHealth(): Readonly<Record<string, unknown>>!EnclaveRequestError
@@ -516,11 +534,13 @@ export const COMPANION_ENCLAVE_ENDPOINTS = [
   { method: "POST", path: ROUTE_PATHS.calling },
   { method: "GET", path: ROUTE_PATHS.documents },
   { method: "POST", path: ROUTE_PATHS.documents },
+  { method: "GET", path: ROUTE_PATHS.notifications },
   { method: "POST", path: ROUTE_PATHS.notifications },
   { method: "POST", path: ROUTE_PATHS.media },
   { method: "POST", path: ROUTE_PATHS.rides },
   { method: "POST", path: ROUTE_PATHS.grocery },
   { method: "POST", path: ROUTE_PATHS.homeServices },
+  { method: "GET", path: ROUTE_PATHS.billPay },
   { method: "POST", path: ROUTE_PATHS.billPay },
   { method: "POST", path: ROUTE_PATHS.medications },
   { method: "GET", path: ROUTE_PATHS.conciergeVoice },
@@ -553,12 +573,15 @@ function refusingShape(reason: string): EnclaveClient.Shape {
     syncCalling: () => reject(ROUTE_PATHS.calling),
     fetchDocuments: () => reject(ROUTE_PATHS.documents),
     syncDocumentSwitches: () => reject(ROUTE_PATHS.documents),
+    fetchNotifications: () => reject(ROUTE_PATHS.notifications),
     syncNotifications: () => reject(ROUTE_PATHS.notifications),
     registerPushToken: () => reject(ROUTE_PATHS.pushToken),
     syncMedia: () => reject(ROUTE_PATHS.media),
     syncRide: () => reject(ROUTE_PATHS.rides),
     syncDelivery: () => reject(ROUTE_PATHS.grocery),
     syncHomeService: () => reject(ROUTE_PATHS.homeServices),
+    fetchWebsiteBill: () => reject(ROUTE_PATHS.billPay),
+    reviewWebsiteBill: () => reject(ROUTE_PATHS.billPay),
     syncBillDecision: () => reject(ROUTE_PATHS.billPay),
     syncMedications: () => reject(ROUTE_PATHS.medications),
     fetchEnclaveHealth: () => reject(ROUTE_PATHS.health),
@@ -596,14 +619,15 @@ function parseCaregiverRole(raw: string | undefined): CaregiverRole | undefined 
   return undefined
 }
 
-function decodeRemindersResponse(raw: unknown): readonly EnclaveReminderItem[] {
+function decodeRemindersResponse(raw: unknown): EnclaveRemindersSnapshot | undefined {
   const rec = asRecord(raw)
-  const list = Array.isArray(rec.reminders) ? rec.reminders : Array.isArray(raw) ? raw : []
+  const list = Array.isArray(rec.reminders) ? rec.reminders : Array.isArray(raw) ? raw : undefined
+  if (list === undefined) return undefined
   const items: EnclaveReminderItem[] = []
   for (const entry of list) {
     const row = asRecord(entry)
     if (typeof row.id !== "string" || row.id.trim() === "" || typeof row.title !== "string" || row.title.trim() === "") {
-      continue
+      return undefined
     }
     const timeIso = typeof row.timeIso === "string" ? row.timeIso : typeof row.time === "string" ? row.time : "09:00"
     const recurrence = row.recurrence === "OnDays" || row.recurrence === "Once" ? row.recurrence : "Daily"
@@ -613,15 +637,20 @@ function decodeRemindersResponse(raw: unknown): readonly EnclaveReminderItem[] {
     const outcome =
       row.outcome === "Done" || row.done === true
         ? "Done"
-        : row.outcome === "Skipped"
-          ? "Skipped"
+        : row.outcome === "Skipped" || row.outcome === "Missed" || row.outcome === "Reminded"
+          ? row.outcome
           : row.outcome === "Snoozed" || (typeof row.snoozedUntilIso === "string" && row.snoozedUntilIso !== "")
             ? "Snoozed"
             : "Upcoming"
+    const history = Schema.decodeUnknownOption(Schema.Record(Schema.String, Schema.Literals(["Done", "Skipped", "Missed"])))(row.history)
     items.push({
       id: row.id,
       title: row.title,
       timeIso,
+      ...(Option.isSome(history) ? { history: history.value } : {}),
+      ...(typeof row.startDate === "string" ? { startDate: row.startDate } : {}),
+      ...(typeof row.outcomeDate === "string" ? { outcomeDate: row.outcomeDate } : {}),
+      ...(typeof row.kind === "string" ? { kind: row.kind } : {}),
       recurrence,
       days,
       ...(typeof row.notes === "string" ? { notes: row.notes } : {}),
@@ -633,7 +662,12 @@ function decodeRemindersResponse(raw: unknown): readonly EnclaveReminderItem[] {
       ...(typeof row.snoozedUntilIso === "string" ? { snoozedUntilIso: row.snoozedUntilIso } : {}),
     })
   }
-  return items
+  return {
+    reminders: items,
+    ...(typeof rec.serverNowMs === "number" && Number.isSafeInteger(rec.serverNowMs) && rec.serverNowMs > 0 ? { serverNowMs: rec.serverNowMs } : {}),
+    ...(typeof rec.householdId === "string" ? { householdId: rec.householdId } : {}),
+    ...(typeof rec.revision === "number" && Number.isSafeInteger(rec.revision) && rec.revision >= 0 ? { revision: rec.revision } : {}),
+  }
 }
 
 function makeSyncBody(
@@ -665,6 +699,8 @@ function resolveSessionToken(source: EnclaveSessionTokenSource | undefined): Sec
 }
 
 function formatEnclaveRejection(status: number, errorCode?: string, detailReason?: string): string {
+  if (errorCode === "reminders_conflict") return "The reminders changed on another device. Check the latest list and try again."
+  if (errorCode === "reminder_not_found") return "That reminder has been removed."
   if (status === 410 || errorCode === "expired" || detailReason === "invite_expired") {
     return "This invite has expired. Ask for a new invite from her tablet."
   }
@@ -758,7 +794,24 @@ function makeEnclaveTransport(
     }
   }
 
-  return { execute, postJson, readJson }
+  effect function fetchArea(area: "calendar" | "notifications") {
+    const endpoint = ROUTE_PATHS[area]
+    const response = try execute(endpoint, HttpClientRequest.get(`${origin}${endpoint}`))
+    const raw = try readJson(endpoint, response, area)
+    const envelope = Schema.decodeUnknownEffect(CompanionSyncResponseSchema)(raw) catch effect () => {
+      throw new EnclaveRequestError({ endpoint, status: response.status, reason: `Unexpected ${area} payload` })
+    }
+    if (envelope.area !== area) {
+      throw new EnclaveRequestError({ endpoint, status: response.status, reason: `Unexpected ${area} response` })
+    }
+    return { householdId: envelope.householdId, revision: envelope.revision, data: envelope.data }
+  }
+  function sessionGuard() {
+    if (typeof tokenSource !== "function") return () => true
+    const initial = tokenSource()
+    return () => tokenSource() === initial
+  }
+  return { execute, postJson, readJson, fetchArea, sessionGuard }
 }
 
 type EnclaveTransport = ReturnType<typeof makeEnclaveTransport>
@@ -901,31 +954,57 @@ function makeEnclaveCoreMethods(origin: string, transport: EnclaveTransport) {
             data,
           }
         },
-        effect fetchCalendar() {
-          const endpoint = ROUTE_PATHS.calendar
-          const response = try execute(endpoint, HttpClientRequest.get(`${origin}${endpoint}`))
-          const raw = try readJson(endpoint, response, "calendar")
-          const envelope = Schema.decodeUnknownEffect(CompanionSyncResponseSchema)(raw) catch effect () => {
-            throw new EnclaveRequestError({ endpoint, status: response.status, reason: "Unexpected calendar payload" })
-          }
-          return {
-            householdId: envelope.householdId,
-            revision: envelope.revision,
-            data: envelope.data,
-          }
-        },
+        fetchCalendar: () => transport.fetchArea("calendar"),
         effect syncCalendar(payload: EnclaveCalendarActionPayload | EnclaveCompanionSyncPayload) {
+          const endpoint = ROUTE_PATHS.calendar
+          const sameSession = transport.sessionGuard()
+          const snapshot = try transport.fetchArea("calendar")
+          if (!sameSession()) throw new EnclaveRequestError({ endpoint, status: 409, reason: "The signed-in account changed." })
           const body = makeSyncBody(payload as unknown as Readonly<Record<string, unknown>>)
-          try postJson(ROUTE_PATHS.calendar, body)
+          const change = asRecord(body.data)
+          const id = change.id
+          const action = body.action
+          const data = snapshot.data
+          let next: Readonly<Record<string, unknown>>
+          if (typeof id === "string" && id !== "") {
+            const events: readonly unknown[] = Array.isArray(data.events) ? data.events : []
+            const index = events.findIndex((event) => asRecord(event).id === id)
+            if (action === "setGraceTells" && Array.isArray(data.seen) && data.seen.some((entry) => asRecord(entry).id === id)) {
+              throw new EnclaveRequestError({ endpoint, status: 409, reason: "That notice was already acknowledged." })
+            }
+            const adding = action === "createSharedEvent" || action === "addAdditionalEvent"
+            const deleting = action === "deleteSharedEvent" || action === "deleteAdditionalEvent"
+            if ((adding && index >= 0) || (!adding && index < 0 && data.events !== undefined)) {
+              throw new EnclaveRequestError({ endpoint, status: 409, reason: "This calendar entry changed. Check the latest list and try again." })
+            }
+            const updated = adding
+              ? [...events, change]
+              : deleting ? events.filter((_, i) => i !== index)
+              : events.map((event, i) => i === index ? { ...asRecord(event), ...change } : event)
+            next = { ...data, events: updated, ...(deleting ? { lastRemoval: change } : {}) }
+          } else {
+            next = { ...data, ...change }
+          }
+          try postJson(endpoint, { action, expectedRevision: body.expectedRevision ?? snapshot.revision, data: next })
+          if (!sameSession()) throw new EnclaveRequestError({ endpoint, status: 409, reason: "The signed-in account changed." })
         },
         effect fetchReminders() {
           const endpoint = ROUTE_PATHS.reminders
           const response = try execute(endpoint, HttpClientRequest.get(`${origin}${endpoint}`))
           const raw = try readJson(endpoint, response, "reminders")
-          return decodeRemindersResponse(raw)
+          const snapshot = decodeRemindersResponse(raw)
+          if (snapshot === undefined) {
+            throw new EnclaveRequestError({ endpoint, status: response.status, reason: "Unexpected reminders payload" })
+          }
+          return snapshot
         },
         effect syncReminders(payload: EnclaveReminderActionPayload) {
-          try postJson(ROUTE_PATHS.reminders, payload)
+          const endpoint = ROUTE_PATHS.reminders
+          const sameSession = transport.sessionGuard()
+          const response = try postJson(endpoint, payload)
+          const raw = try readJson(endpoint, response, "reminders")
+          if (!sameSession()) throw new EnclaveRequestError({ endpoint, status: 409, reason: "The signed-in account changed." })
+          return decodeRemindersResponse(raw)
         },
         effect fetchCalling() {
           const endpoint = ROUTE_PATHS.calling
@@ -955,6 +1034,27 @@ function makeEnclaveCoreMethods(origin: string, transport: EnclaveTransport) {
           }
         },
   }
+}
+
+// spec/concierge/billPayGuardrails.md, "Story: A bill that needs Susan's OK pauses at the review"
+function readWebsiteBill(input: unknown): WebsiteBillReview | undefined {
+  const envelope = asRecord(input)
+  const householdId = envelope.householdId
+  if (envelope.vertical !== "bill-pay" || typeof householdId !== "string" || !householdId.trim()) return undefined
+  const { requestId, expiresAt, state: raw } = asRecord(envelope.websiteReview)
+  if (typeof requestId !== "string" || !requestId.trim() || typeof expiresAt !== "number" || !Number.isSafeInteger(expiresAt)) return undefined
+  const policy = parseBillPolicy(envelope.state)
+  const state = parseBillPolicy(raw)
+  if (!policy || !state || state.householdAutoLimitCents !== policy.householdAutoLimitCents ||
+      state.carePlan !== policy.carePlan || state.askEveryTime !== policy.askEveryTime ||
+      state.seniorApproved || state.paidBy !== "NoTap" || state.serverRecord.confirmationRef !== "" ||
+      state.caregiverCoSigned !== (state.phase === "BillReadyToDispatch") ||
+      !state.coSignRequired || !state.portalSupported || asRecord(raw).clientCardBuffer !== "" ||
+      !Number.isSafeInteger(state.serverRecord.amountCents) || state.serverRecord.amountCents <= 0 ||
+      state.serverRecord.channel !== "OnlinePortal" || state.serverRecord.fundingTokenRef !== `website:${requestId}`) return undefined
+  const payee = URL.parse(state.serverRecord.payeeRef)
+  if (payee?.protocol !== "https:" || payee.origin !== state.serverRecord.payeeRef) return undefined
+  return { householdId, requestId, expiresAt, state }
 }
 
 function makeEnclaveServicesAndOperatorMethods(origin: string, transport: EnclaveTransport) {
@@ -989,9 +1089,48 @@ function makeEnclaveServicesAndOperatorMethods(origin: string, transport: Enclav
             highSensitivity: payload.highSensitivity ?? false,
           })
         },
+        fetchNotifications: () => transport.fetchArea("notifications"),
         effect syncNotifications(payload: EnclaveNotificationActionPayload | EnclaveCompanionSyncPayload) {
+          const endpoint = ROUTE_PATHS.notifications
+          const sameSession = transport.sessionGuard()
+          const snapshot = try transport.fetchArea("notifications")
+          if (!sameSession()) throw new EnclaveRequestError({ endpoint, status: 409, reason: "The signed-in account changed." })
           const body = makeSyncBody(payload as unknown as Readonly<Record<string, unknown>>)
-          try postJson(ROUTE_PATHS.notifications, body)
+          const change = asRecord(body.data)
+          const action = body.action
+          const data = { ...snapshot.data }
+          delete data.planReceipt
+          if (action === "setRideUpdates") data.rideUpdatesOn = change.on
+          else if (action === "setMissedReminders") data.missedRemindersOn = change.on
+          else if (action === "watchReminder" || action === "reminderAnswered" || action === "fireReminderWatch") {
+            const watches: readonly unknown[] = Array.isArray(data.watches) ? data.watches : []
+            const prior = watches.find((entry) => asRecord(entry).occurrenceId === change.occurrenceId)
+            const previous = asRecord(prior)
+            if (action === "watchReminder") {
+              if (!prior) data.watches = [...watches, { ...change, answered: false, fired: false }]
+            } else if (action === "fireReminderWatch" && typeof change.reminderRevision === "number" && typeof change.dueMin === "number") {
+              if (prior || data.missedRemindersOn === false) {
+                throw new EnclaveRequestError({ endpoint, status: 409, reason: "That reminder alert is no longer pending." })
+              }
+              const dueMin = change.dueMin
+              const recent = watches.filter((entry) => {
+                const old = asRecord(entry)
+                return old.fired !== true || typeof old.dueMin !== "number" || old.dueMin >= dueMin - 2880
+              })
+              data.watches = [...recent, { occurrenceId: change.occurrenceId, dueMin, answered: false, fired: true }]
+              data.planReceipt = change
+            } else {
+              if (action === "fireReminderWatch" && (!prior || previous.answered === true || previous.fired === true || data.missedRemindersOn === false)) {
+                throw new EnclaveRequestError({ endpoint, status: 409, reason: "That reminder alert is no longer pending." })
+              }
+              const field = action === "reminderAnswered" ? "answered" : "fired"
+              data.watches = watches.map((entry) => entry === prior ? { ...previous, [field]: true } : entry)
+            }
+          } else {
+            Object.assign(data, change)
+          }
+          try postJson(endpoint, { action, expectedRevision: body.expectedRevision ?? snapshot.revision, data })
+          if (!sameSession()) throw new EnclaveRequestError({ endpoint, status: 409, reason: "The signed-in account changed." })
         },
         effect registerPushToken(payload: EnclavePushTokenPayload) {
           const wirePlatform =
@@ -1032,6 +1171,25 @@ function makeEnclaveServicesAndOperatorMethods(origin: string, transport: Enclav
         },
         effect syncHomeService(payload: EnclaveHomeServiceActionPayload) {
           try postJson(ROUTE_PATHS.homeServices, payload)
+        },
+        effect fetchWebsiteBill() {
+          const endpoint = ROUTE_PATHS.billPay
+          const response = try execute(endpoint, HttpClientRequest.get(`${origin}${endpoint}`))
+          return readWebsiteBill(try readJson(endpoint, response, "website bill review"))
+        },
+        effect reviewWebsiteBill(websiteRequestId: string, approve: boolean) {
+          const endpoint = ROUTE_PATHS.billPay
+          const sameSession = transport.sessionGuard()
+          const response = try postJson(endpoint, {
+            action: approve ? "caregiverCoSignBill" : "haltBillPayment",
+            websiteRequestId,
+          })
+          const review = readWebsiteBill(try readJson(endpoint, response, "website bill decision"))
+          if (!sameSession() || !review || review.requestId !== websiteRequestId ||
+              (approve ? review.state.phase !== "BillReadyToDispatch" || !review.state.caregiverCoSigned : review.state.phase !== "BillHalted")) {
+            throw new EnclaveRequestError({ endpoint, status: 409, reason: "This bill changed. Review the latest request." })
+          }
+          return review
         },
         effect syncBillDecision(payload: EnclaveBillPayActionPayload) {
           try postJson(ROUTE_PATHS.billPay, payload)

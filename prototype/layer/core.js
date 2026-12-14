@@ -22,7 +22,12 @@
     ...(VIDEO_CALLING_ENABLED ? { video: { title: 'Video calling', icon: 'video', offline: 'Needs the internet' } } : {}),
     reminders: { title: 'Reminders', icon: 'bell', local: true },
     photos: { title: 'Photos', icon: 'image', camillaApp: 'Files' },
+    music: { title: 'Music', icon: 'music' },
+    videos: { title: 'Videos', icon: 'film', offline: 'Needs the internet' },
     documents: { title: 'Documents', icon: 'file' },
+    rides: { title: 'Rides', icon: 'car', offline: 'Needs the internet' },
+    delivery: { title: 'Delivery', icon: 'basket', offline: 'Needs the internet' },
+    services: { title: 'Services', icon: 'wrench', offline: 'Needs the internet' },
     passwords: { title: 'Passwords', icon: 'lock', local: true },
   };
   const CAMILLA_TITLES = { Calendar: 'Calendar', Email: 'Email', internet: 'Internet' };
@@ -66,15 +71,15 @@
   const MAX_SCENARIOS = 8;
   const SCENARIO_ORDER = [
     ...(VIDEO_CALLING_ENABLED ? ['Susan calls'] : []),
-    'Reminder is due', 'Susan adds a reminder', 'Margaret smells gas',
+    'Reminder is due', 'The car is coming', 'Groceries arrive', 'Susan adds a reminder', 'A service isn’t set up', 'Margaret smells gas',
   ];
   const ASK_SETUP = 'Ask Susan to set this up';
   const ASK_SETUP_MS = 1400;
   const SETUP_CARD_LINE = 'Susan can set this up from her phone.';
   const NEVER_MIND = /^\W*(never ?mind|cancel( that| it)?|stop( that| it)?|forget it)\W*$/;
   const CALL_RINGING = ['calling', 'ringing'];
-  const SETUP_NOUNS = VIDEO_CALLING_ENABLED ? { video: 'video calling' } : {};
-  const SETUP_VIEWS = {};
+  const SETUP_NOUNS = { videos: 'your videos', delivery: 'grocery delivery', groceries: 'grocery delivery', meals: 'meal delivery', services: 'home services', rides: 'rides', ...(VIDEO_CALLING_ENABLED ? { video: 'video calling' } : {}), music: 'your radio stations' };
+  const SETUP_VIEWS = { groceries: 'delivery', meals: 'delivery' };
   const NEXT_STEPS = {
     calendar: 'Tap an appointment to open it, or tap Add for a new one.',
     email: 'Tap an email to read it, or tap Write for a new one.',
@@ -83,7 +88,12 @@
     reminders: 'Tap a reminder to see it, or tap Add for a new one.',
     Files: 'Tap a photo to see it bigger.',
     photos: 'Tap a photo to see it bigger.',
+    music: 'Tap Play, or tap a station to hear it.',
+    videos: 'Tap a video to watch it.',
     documents: 'Tap a paper to open it, or tap Scan a paper to add one.',
+    rides: 'Tap where you want to go.',
+    delivery: 'Tap Check out at Hillside Market when your list looks right, or tap a grocery below to add it.',
+    services: 'Tap what you need help with.',
     passwords: 'Tap a website to see its password.',
     settings: 'Tap a setting on the left to change it.',
   };
@@ -95,17 +105,22 @@
   const UNDO_VAGUE = /\b(oops|i made a mistake|my mistake|that(’|')?s wrong|wrong one)\b/;
   const PUT_BACK = /\b(put|bring)\b.{0,40}\bback\b|\bi want it back\b/;
   const POINTED_MS = 8000;
-  const OFFLINE_LINES = VIDEO_CALLING_ENABLED ? { video: 'Video calls need the internet.' } : {};
+  const OFFLINE_LINES = { music: 'The radio needs the internet.', videos: 'Videos need the internet.', rides: 'Booking a ride needs the internet.', delivery: 'Ordering needs the internet.', services: 'Finding help needs the internet.', ...(VIDEO_CALLING_ENABLED ? { video: 'Video calls need the internet.' } : {}) };
   const HOME = { street: '48 Elm Street', town: 'Springfield', line: '48 Elm Street, Springfield' };
   const WEEKDAY = /\b(Monday|Tuesday|Wednesday|Thursday|Friday|Saturday|Sunday)\b/;
   const NOTICE_EDGE = 24;
   const NOTICE_GAP = 16;
-  const UNDO_MS = 30000;
+  const UNDO_MS = 10000;
   const UNDO_HELD_MS = 10000;
   const RECENT_ADD_MS = 120000;
   const OPENERS = {
     ...(VIDEO_CALLING_ENABLED ? { video: { text: 'Who would you like to call?', chips: ['Video call Susan'] } } : {}),
     reminders: { text: 'What should I remind you about?', chips: ['Add a reminder', 'What’s left today?'] },
+    music: { text: 'What would you like to hear?', chips: ['Play Oldies 101'] },
+    videos: { text: 'What would you like to watch?', chips: ['Show the newest video'] },
+    delivery: { text: 'I can help you order groceries.', chips: ['Order groceries'] },
+    services: { text: 'Tell me what you need help with.', chips: ['Find a plumber'] },
+    rides: { text: 'Where would you like to go?', chips: ['A ride to Dr. Patel'] },
     documents: { text: 'Which paper are you looking for?', chips: ['Scan a paper'] },
     photos: { text: 'Which photos would you like to see?', chips: ['Show Susan’s photos'] },
     passwords: { text: 'Which password are you looking for?', chips: ['Find a password'] },
@@ -121,12 +136,12 @@
   const TEXT_WORDS = /\b(text|words?|letters|print|font|writing)\b/;
   const TIME_ASKS = /\bwhat time is it\b|\bwhat(’|')?s the time\b|\b(what|which) (day|date) is it\b|\bwhat(’|')?s (the date|today(’|')?s date)\b|\bwhat is (the date|today(’|')?s date)\b|\bwhat day is today\b/;
   const DO_IT_FOR_ME = /\b(you do it|do it for me|you (do|book|send|order|submit|pay|place|finish|sign|post|share|cancel|request) (it|that|this|the \w+)|go ahead and (order|book|send|submit|pay|place|do it|finish|post|share|request)|(send|submit|book|order|pay|place|finish|post|share) it|place the order|(send|submit) the application|yes,? (go ahead|do it|send|submit|order|book|post|share))\b/;
-  const FINAL_BUTTONS = '[data-final], [data-t="send"], [data-t="submit"], [data-t="signin"], [data-t="ssa-submit"]';
-  const FINAL_VERBS = [[/^sign in|^log in/i, 'sign in'], [/^sign out|^log out/i, 'sign out'], [/^request|^confirm booking|^book/i, 'confirm it'], [/^cancel/i, 'cancel it'], [/^(place order|pay|check out)/i, 'place the order'], [/^submit payment/i, 'send the payment'], [/^(post|share|repost|reshare)/i, 'post it'], [/application/i, 'send the application'], [/^send/i, 'send it'], [/^ask susan/i, 'ask Susan'], [/^refill/i, 'order the refill']];
-  const NOT_DONE_YET = { email: 'Your email isn’t sent yet.', browser: 'Nothing is sent yet.' };
+  const FINAL_BUTTONS = '[data-final], [data-t="ds-checkout"], [data-t="send"], [data-t="submit"], [data-t="signin"], [data-t="bn-apply"], [data-t="ssa-submit"]';
+  const FINAL_VERBS = [[/^(sign in|log in)/i, 'sign in'], [/^(sign out|log out)/i, 'sign out'], [/^request/i, 'request it'], [/^confirm booking/i, 'confirm the booking'], [/^cancel/i, 'cancel it'], [/^(post|share|repost|reshare)/i, 'post it'], [/^pay/i, 'send the payment'], [/^book/i, 'book the ride'], [/^(place order|check out)/i, 'place the order'], [/^submit payment/i, 'send the payment'], [/application/i, 'send the application'], [/^send/i, 'send it'], [/^hire/i, 'hire them'], [/^ask susan/i, 'ask Susan'], [/^refill/i, 'order the refill']];
+  const NOT_DONE_YET = { delivery: 'Your order isn’t placed yet.', rides: 'Your ride isn’t booked yet.', services: 'Nobody is booked yet.', email: 'Your email isn’t sent yet.', browser: 'Nothing is sent yet.' };
   const FALLBACK_SAY = VIDEO_CALLING_ENABLED
-    ? 'I’m not sure what you need. You can say “Video call Susan”, “Open YouTube”, or “What’s left today?”'
-    : 'I’m not sure what you need. You can say “Open YouTube”, “What’s left today?”, or “Order on Instacart.”';
+    ? 'I’m not sure what you need. You can say “Video call Susan” or “What’s left today?”'
+    : 'I’m not sure what you need. You can say “What’s left today?” or “Book a ride.”';
   const DEVICE_ASKS = [
     { asks: TIME_ASKS, run: () => timeNow() },
     { asks: /\b(can[’']?t see|cannot see|too small|hard to (read|see))\b/, run: () => withChips(stepText(1).replace('The words are bigger now.', 'I’ve made the words bigger.'), VIDEO_CALLING_ENABLED ? ['Video call Susan'] : ['What’s left today?']) },
@@ -138,17 +153,20 @@
   const ABILITIES = {
     asks: /\bwhat (else )?can you do\b|\bhow can you help\b|\bwhat do you do\b/,
     say: VIDEO_CALLING_ENABLED
-      ? 'I can video call your family, remind you, read your email, and guide you on any website like YouTube, Spotify, Instacart, Uber, TaskRabbit, Facebook, Instagram, Wikipedia, or Chase.'
-      : 'I can remind you, read your email, and guide you on any website like YouTube, Spotify, Instacart, Uber, TaskRabbit, Facebook, Instagram, Wikipedia, or Chase.',
-    chips: VIDEO_CALLING_ENABLED ? ['Video call Susan', 'Open YouTube', 'Order on Instacart'] : ['What’s left today?', 'Open YouTube', 'Order on Instacart'],
+      ? 'I can video call your family, remind you, book rides, order groceries, find a plumber, read your email and help with bills.'
+      : 'I can remind you, book rides, order groceries, find a plumber, read your email and help with bills.',
+    chips: VIDEO_CALLING_ENABLED ? ['Video call Susan', 'Book a ride', 'Order groceries'] : ['What’s left today?', 'Book a ride', 'Order groceries'],
   };
-  const FOLLOW_UPS = [[/Shall I get one for (.+?) on \w+\?/, (found) => [`Open Uber for ${found[1]}`]]];
+  const FOLLOW_UPS = [[/Shall I get one for (.+?) on \w+\?/, (found) => [`Book the ride to ${found[1]}`]]];
   const CALENDAR_ASK = /\b(calendar|appointments?|schedule)\b|\bwhat(’|')?s (on )?(today|tomorrow|this week)\b/;
   const CALENDAR_ADD = /^\W*(?:please )?(?:add|put|i have|i(?:'|’)ve got)\b/i;
   const STATE_SCREENS = [
     [/^Grace Help is (closed|open)/, 'video', 'Grace Help'],
+    [/^Radio /, 'music'],
+    [/^Videos |^No videos yet$/, 'videos'],
     [/passwords|^Passwords /i, 'passwords'],
     [/^Photos /, 'photos'],
+    [/^Rides (not )?set up$/, 'rides'],
   ];
 
   const cards = new Map();
@@ -369,7 +387,7 @@
 
   function tell(shown, ms) {
     const notice = { i: axi('check', 30, 2.2), c: 'ok', b: [], x: 'ntcx', ...shown };
-    const duration = ms === undefined ? 8000 : ms;
+    const duration = ms === undefined ? 10000 : ms;
     if (shown.about && showingAbout(shown.about)) heldTells.push({ notice, duration });
     else G.notice(notice, duration);
   }
@@ -1189,7 +1207,7 @@
       const style = `left:${box.left}px;top:${box.top}px;width:${box.width}px;height:${box.height}px`;
       const chunkItems = shortcuts && shortcuts.chunk ? shortcuts.chunk(chunkIndex) : [];
       const inner = shortcuts && shortcuts.renderCluster ? shortcuts.renderCluster(chunkIndex) : '';
-      grid.insertAdjacentHTML('beforeend', `<div class="lc gx-cluster" role="group" aria-label="${esc(titleOfCard(id))}" data-app="${esc(id)}" data-count="${chunkItems.length}" style="${style}">${inner}</div>`);
+      grid.insertAdjacentHTML('beforeend', `<div class="lc gx-cluster" data-column="${columnIndex}" role="group" aria-label="${esc(titleOfCard(id))}" data-app="${esc(id)}" data-count="${chunkItems.length}" style="${style}">${inner}</div>`);
       const element = cardElement(id);
       if (element) element.dataset.base = element.getAttribute('style');
     })));
@@ -1233,6 +1251,9 @@
 
   function showCardsInView() {
     document.querySelectorAll('#home .hgrid > .lc').forEach((element) => {
+      if (element.classList.contains('gx-cluster')) {
+        element.querySelectorAll(':scope > .hlay ~ .hlay').forEach((layer) => { layer.inert = true; });
+      }
       const left = element.offsetLeft - HM.shift;
       element.style.visibility = left < VIEW_WIDTH && left + element.offsetWidth > 0 ? '' : 'hidden';
     });

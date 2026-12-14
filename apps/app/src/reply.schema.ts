@@ -30,6 +30,8 @@ const careActions = [
   action("morningCheckIn", { mood: Schema.Literals(["Feeling Well", "A Little Tired", "Need Check-In"]) }),
   action("approveRemoteHelp", {}),
   action("stopRemoteSharing", {}),
+  action("playMusic", { station: Schema.optionalKey(Words), stationId: Schema.optionalKey(Words) }),
+  action("pauseMusic", {}),
   action("placeCall", { callee: Words }),
   action("callFamily", { who: Words }),
   action("reportHomeHazard", { hazard: Schema.Literals(["GasSmell", "WaterWontStop", "SmokeOrSparks"]) }),
@@ -38,6 +40,9 @@ const careActions = [
   action("addReminder", {
     title: Words,
     timeLabel: Schema.optionalKey(Words),
+    startDate: Schema.optionalKey(Day),
+    days: Schema.optionalKey(Schema.Array(Schema.Int.check(Schema.isBetween({ minimum: 0, maximum: 6 }))).annotate({ description: "weekdays for OnDays, Sunday 0 through Saturday 6" })),
+    notes: Schema.optionalKey(Words),
     recurrence: Schema.optionalKey(Schema.Literals(["Daily", "OnDays", "Once"])),
     tellFamily: Schema.optionalKey(Schema.Boolean),
   }),
@@ -58,7 +63,7 @@ export const Action = Schema.Union([
   action("open", {
     surface: of<Surface>()([
       "Home", "Calendar", "Email", "Browser", "Photos", "Documents", "DeviceSettings",
-      "VideoCalling", "Reminders", "Passwords",
+      "VideoCalling", "Reminders", "Music", "Videos", "Rides", "Delivery", "Services", "Passwords",
     ]),
   }),
   action("showSetting", {

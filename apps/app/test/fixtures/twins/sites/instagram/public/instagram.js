@@ -1,4 +1,4 @@
-// Authentic Instagram Polaris Digital Twin SPA (zero external network calls)
+
 import {
   SVG_CLOSE,
   SVG_COMMENT,
@@ -581,6 +581,7 @@ function renderShareDialog() {
             class="ig-primary-cta"
             type="button"
             aria-label="${isRepost ? 'Repost' : 'Share'}"
+            ${!isRepost && app.shareRecipients.size === 0 ? 'disabled' : ''}
             data-action="confirm-share"
             data-post-id="${esc(post.id)}"
           >${isRepost ? 'Repost' : 'Share'}</button>
@@ -745,6 +746,8 @@ function bindEvents() {
         render();
       } else if (act === 'share-mode') {
         app.shareMode = el.getAttribute('data-mode') || 'share';
+        app.shareRecipients.clear();
+        app.shareMessage = '';
         render();
       } else if (act === 'toggle-recipient') {
         const handle = el.getAttribute('data-handle');

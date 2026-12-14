@@ -103,6 +103,11 @@ export function mockNetworkReach() {
   });
 }
 
+export function isolateTabletStorage() {
+  beforeEach(() => localStorage.clear());
+  afterAll(() => localStorage.clear());
+}
+
 export function actOnScreen() {
   beforeAll(async () => { environment.IS_REACT_ACT_ENVIRONMENT = true; await page.viewport(1280, 800); });
   beforeEach(() => page.viewport(1280, 800));

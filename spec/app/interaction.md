@@ -207,7 +207,7 @@ pure val inputValues = Set(DismissGuidance({ revision: 1 }), ShowGuidance({ revi
 ## Story: Grace knows what is on my screen, and nothing private on it
 
 > As Margaret, I want Grace to know in one line what I am looking at
-> ("Browser: Uber ride to Dr. Patel, Friday at 9:20 am, not booked yet."), so she
+> ("Rides: ride to Dr. Patel, Friday at 9:20 am, not booked yet."), so she
 > can help with it, without ever being told a password, a card number, or a
 > medicine name on a screen I keep private.
 

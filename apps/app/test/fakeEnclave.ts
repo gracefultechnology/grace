@@ -10,7 +10,7 @@ export type FakeEnclaveRequest = {
 
 export function fakeEnclave(
   answer: (request: FakeEnclaveRequest, count: number) => number | Promise<number> = () => 200,
-  options: { readonly sessionToken?: string } = {},
+  options: { readonly sessionToken?: string; readonly rideBooking?: Readonly<Record<string, unknown>>; readonly rideStatus?: () => Readonly<Record<string, unknown>>; readonly ridePrice?: (data: Readonly<Record<string, unknown>>) => unknown; readonly websiteBill?: (request: FakeEnclaveRequest) => unknown } = {},
 ) {
   const str = (value: unknown, fallback: string) => (typeof value === "string" && value !== "" ? value : fallback);
   const requests: FakeEnclaveRequest[] = [];
@@ -59,9 +59,18 @@ export function fakeEnclave(
         { status },
       );
     }
+    if (path === "/api/product/enclave/concierge/bill-pay" && options.websiteBill) {
+      return Response.json(options.websiteBill(entry), { status });
+    }
     if (path === "/api/product/enclave/concierge/rides") {
       auditSeq += 1;
       const parsedBody = body !== "" ? JSON.parse(body) as Record<string, unknown> : {};
+      if (method === "GET" && options.rideStatus) return Response.json(options.rideStatus(), { status });
+      if (options.ridePrice && (parsedBody.action === "triggerReadyToGoHome" || parsedBody.action === "quoteRide")) {
+        const result = parsedBody.action === "quoteRide" ? { quote: options.ridePrice(parsedBody) } : undefined;
+        return Response.json({ householdId: "household-1", vertical: "rides", action: parsedBody.action, auditSeq, result }, { status });
+      }
+      if (parsedBody.action === "bookRide" && options.rideBooking) return Response.json(options.rideBooking, { status });
       if (parsedBody.action === "bookRide" || method === "GET") {
         return Response.json(
           {

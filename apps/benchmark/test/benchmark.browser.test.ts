@@ -139,11 +139,13 @@ it.each(inject("browserBenchmarks"))('Follow Grace to a benchmark link $titleId 
     outcome.start = { url: initial.url, documentId: initial.documentId };
     expect(initial.url).toBe(new URL(startUrl).href);
     await userEvent.click(page.getByRole("button", { name: "Ask Grace" }));
-    await userEvent.click(page.getByRole("button", { name: "Allow Grace to read this browser", exact: true }));
-    await expect.element(page.getByRole("button", { name: "Turn off browser reading", exact: true })).toBeVisible();
-    outcome.observationPermission = "person granted browser reading in Grace";
+    expect(workspace().device.observationAllowed).toBe(false);
+    await expect.element(page.getByRole("button", { name: "Allow Grace to read this browser", exact: true })).not.toBeInTheDocument();
     await userEvent.fill(page.getByRole("textbox", { name: "Message to Grace" }), intent);
     await userEvent.click(page.getByRole("button", { name: "Send", exact: true }));
+    await expect.poll(() => workspace().device.observationAllowed).toBe(true);
+    await expect.element(page.getByRole("button", { name: "Turn off browser reading", exact: true })).not.toBeInTheDocument();
+    outcome.observationPermission = "person asked Grace about the current page";
     await expect.element(page.getByRole("region", { name: "Review read plan" })).toBeVisible();
     const reviewed = workspace().review.request.steps;
     const named = reviewed.find(step => step.tag === "ReachNamedPage");

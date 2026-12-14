@@ -1,5 +1,5 @@
 // spec/app/setup.md, "Story: Sign in to Grace and manage my subscription"; spec/app/setup.md, "Story: Read the Google mail and calendar I connected"; spec/app/conversation.md, "Story: Talk with Grace through her cloud voice"; spec/app/accounts.md, "Story: Connect the email I already use"; spec/app/network.md, "Story: Join the network I choose"; spec/app/mailboxes.md, "Story: See all my email in one place"; spec/concierge/ridePlanning.md, "Story: Book a ride"; spec/concierge/outboundVoice.md, "Story: Place outbound calls from an A-attested shared pool without spoofing or a dedicated agent number"; spec/concierge/medicationsAndRefills.md, "Story: Keep the list of medicines and look up labels without identity"; spec/concierge/groceryAndErrands.md, "Story: Restock the usual"; spec/concierge/billPayGuardrails.md, "Story: Dispatch portal or Checkbook.io payments with zero server PAN storage"; spec/concierge/homeServices.md, "Story: Find and hire help"; spec/platform/phiEnclave.md, "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation"; spec/platform/phiEnclave.md, "Story: Cryptographically shred a household's H-DEK on deletion while keeping 6-year WORM audits"
-import { createHash } from "node:crypto";
+import { createHash, createHmac } from "node:crypto";
 import fs from "node:fs";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
@@ -599,6 +599,14 @@ describe("develop external service and Grace Cloud emulators", () => {
       })
     ).json()) as { readonly sessionId: string; readonly pageUrl: string };
     expect(connSess.pageUrl).toContain("/oauth/outlook");
+    expect(new URL(connSess.pageUrl).origin).toBe(emulators.mailProviders.origin);
+    const approved = await fetch(connSess.pageUrl, {
+      method: "POST", headers: ns, body: new URLSearchParams({ choice: "allow" }), redirect: "manual",
+    });
+    expect(approved.status).toBe(303);
+    const callback = new URL(approved.headers.get("location") ?? "");
+    expect(callback.origin).toBe(base);
+    expect((await fetch(callback, { headers: ns, redirect: "error" })).status).toBe(200);
     const connOutcome = (await (
       await fetch(`${base}/api/v1/eliza/connections/sessions/${encodeURIComponent(connSess.sessionId)}`, { headers: authHeaders })
     ).json()) as { readonly status: string; readonly address: string };
@@ -680,6 +688,42 @@ describe("develop external service and Grace Cloud emulators", () => {
     });
     expect(cfEmbed.status).toBe(200);
     expect(await cfEmbed.json()).toMatchObject({ success: true });
+
+    // spec/app/conversation.md, "Story: Talk or type without losing the conversation"
+    const base = emulators.env.OLLAMA_BASE_URL;
+    expect(base).toBe(`${emulators.openai.origin}/v1`);
+    expect(emulators.env.OPENAI_BASE_URL).toBe(base);
+    const catalog = await fetch(`${base}/models`);
+    expect(catalog.status).toBe(200);
+    const { data } = Schema.decodeUnknownSync(Schema.Struct({
+      data: Schema.Array(Schema.Struct({ id: Schema.String, owned_by: Schema.String })),
+    }))(await catalog.json());
+    expect(data).toContainEqual({ id: "gpt-4o-mini", owned_by: "openai" });
+    expect(data).toContainEqual({ id: "gpt-4.1-mini", owned_by: "openai" });
+    const tags = await fetch(new URL("/api/tags", base));
+    expect(tags.status).toBe(200);
+    const { models } = Schema.decodeUnknownSync(Schema.Struct({
+      models: Schema.Array(Schema.Struct({ name: Schema.String, model: Schema.String })),
+    }))(await tags.json());
+    for (const model of ["qwen3:8b", "qwen2.5:14b"]) {
+      expect(data).toContainEqual({ id: model, owned_by: "ollama" });
+      expect(models).toContainEqual({ name: model, model });
+    }
+    const ollama = createEmulatorControlClient(emulators.openai.origin);
+    await ollama.armFault({ method: "POST", path: "/v1/chat/completions", status: 503, remaining: 1 });
+    const chat = () => fetch(`${base}/chat/completions`, {
+      method: "POST",
+      headers: { "content-type": "application/json" },
+      body: JSON.stringify({ model: "qwen2.5:14b", messages: [{ role: "user", content: "Review my calendar" }] }),
+    });
+    expect((await chat()).status).toBe(503);
+    const recovered = await chat();
+    expect(recovered.status).toBe(200);
+    expect(await recovered.json()).toMatchObject({
+      object: "chat.completion",
+      model: "qwen2.5:14b",
+      choices: [{ message: { role: "assistant", content: "OpenAI emulated reply: Review my calendar" } }],
+    });
   });
 
   test("Cartesia voice emulator serves RIFF/WAVE TTS, tagged STT, and WebSocket audio/transcript streaming", async () => {
@@ -713,6 +757,30 @@ describe("develop external service and Grace Cloud emulators", () => {
     const taggedWav = createWavFixture({ durationMs: 60, transcriptTag: "Open my calendar" });
     const sttFrames = await wsRoundTrip(`${wsBase}/stt/websocket`, taggedWav, 1);
     expect(JSON.parse(sttFrames[0] ?? "{}")).toMatchObject({ type: "transcript", text: "Open my calendar" });
+  });
+
+  // spec/app/music.md, "Story: Listen to the radio"
+  test("the six default radio streams serve distinct playable, seekable audio and reject missing stations", async () => {
+    const base = emulators.env.VITE_RADIO_STREAM_ORIGIN;
+    expect(base).toBe(emulators.radio.origin);
+    const hashes = new Set<string>();
+    for (const station of ["news", "classical", "oldies", "bigband", "jazz", "country"]) {
+      const url = `${base}/${station}.mp3`;
+      const stream = await fetch(url);
+      expect(stream.status).toBe(200);
+      expect(stream.headers.get("content-type")).toBe("audio/wav");
+      const bytes = Buffer.from(await stream.arrayBuffer());
+      expect(bytes.subarray(0, 4).toString()).toBe("RIFF");
+      expect(bytes.subarray(8, 12).toString()).toBe("WAVE");
+      hashes.add(createHash("sha256").update(bytes).digest("hex"));
+      const seek = await fetch(url, { headers: { range: "bytes=48-79" } });
+      expect(seek.status).toBe(206);
+      expect(seek.headers.get("content-range")).toBe(`bytes 48-79/${bytes.length}`);
+      expect(Buffer.from(await seek.arrayBuffer())).toEqual(bytes.subarray(48, 80));
+    }
+    expect(hashes.size).toBe(6);
+    expect((await fetch(`${base}/news.mp3`, { headers: { range: "bytes=99999999-" } })).status).toBe(416);
+    expect((await fetch(`${base}/unavailable.mp3`)).status).toBe(404);
   });
 
   test("Google OAuth/Gmail/Calendar v1/v3, Mail Providers, Stripe, DNS/Autoconfig, Connectivity, and Redis REST emulators enforce stateful behavior", async () => {
@@ -1213,6 +1281,180 @@ describe("develop external service and Grace Cloud emulators", () => {
     expect(logoutRes.headers.getSetCookie().length).toBeGreaterThanOrEqual(4);
   });
 
+  // spec/app/setup.md, "Story: Read the Google mail and calendar I connected"
+  // spec/app/calendarView.md, "Story: See a due reminder and open its event"
+  test("two Grace sessions keep separate calendar receipts and reminders for the same Google occurrence", async () => {
+    const api = `${emulators.graceCloud.origin}/api/v1`;
+    const calendar = `${api}/eliza/google/calendar`;
+    const schedule = `${api}/calendar-reminders/device`;
+    const signIn = await fetch(`${api}/app-auth/mobile/google`, {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ email: "second@example.invalid" }),
+    });
+    expect(signIn.status).toBe(200);
+    const second = Schema.decodeUnknownSync(Schema.Struct({ accountId: Schema.NonEmptyString, token: Schema.NonEmptyString }))(await signIn.json());
+    expect(second.accountId).not.toBe(emulators.defaultAccountId);
+    const client = (accountId: string, token: string) => {
+      const headers = { authorization: `Bearer ${token}`, "content-type": "application/json" };
+      const grantId = emulators.defaultGoogleGrantId;
+      return {
+        headers,
+        async create(title: string) {
+          const res = await fetch(`${calendar}/events`, {
+            method: "POST", headers: { ...headers, "idempotency-key": "shared-local-request" },
+            body: JSON.stringify({ title, startAt: "2099-05-06T12:00:00Z", endAt: "2099-05-06T13:00:00Z" }),
+          });
+          expect(res.status).toBe(201);
+          return Schema.decodeUnknownSync(Schema.Struct({
+            event: Schema.Struct({ externalId: Schema.NonEmptyString, etag: Schema.NonEmptyString }),
+          }))(await res.json()).event;
+        },
+        choose(occurrenceId: string, version: string, minutes: number) {
+          return fetch(`${calendar}/reminder`, {
+            method: "POST", headers, body: JSON.stringify({ accountId, grantId, occurrenceId, version, minutes }),
+          });
+        },
+        async read(url: string) {
+          const res = await fetch(url, { headers });
+          expect(res.status).toBe(200);
+          return res.json() as Promise<unknown>;
+        },
+      };
+    };
+    const a = client(emulators.defaultAccountId, emulators.defaultSessionToken);
+    const b = client(second.accountId, second.token);
+    const event = await a.create("Afternoon walk");
+    expect((await b.create("Book club")).externalId).not.toBe(event.externalId);
+    expect(await a.create("Afternoon walk")).toEqual(event);
+    const { externalId: id, etag } = event;
+    const verify = `${schedule}?verify=${id}`;
+    const details = `${calendar}/reminder/event?occurrenceId=${id}`;
+    expect((await a.choose(id, etag, 60)).status).toBe(200);
+    expect((await fetch(details, { headers: b.headers })).status).toBe(404);
+    expect((await b.choose(id, etag, 0)).status).toBe(409);
+    expect((await b.choose(id, etag, 1440)).status).toBe(200);
+    expect(await a.read(verify)).toMatchObject({ occurrenceId: id, minutes: 60 });
+    expect(await b.read(verify)).toMatchObject({ occurrenceId: id, minutes: 1440 });
+    expect(await a.read(details)).toMatchObject({ accountId: emulators.defaultAccountId, occurrenceId: id });
+    expect((await a.choose(id, etag, 0)).status).toBe(200);
+    expect(await a.read(schedule)).toEqual({ reminders: [], nextPage: null });
+    expect(await b.read(verify)).toMatchObject({ occurrenceId: id, minutes: 1440 });
+    expect((await a.choose(id, etag, 60)).status).toBe(200);
+    const edit = await fetch(`${calendar}/events/${id}`, {
+      method: "PATCH", headers: { ...a.headers, "if-match": etag }, body: JSON.stringify({ title: "Walk in the park" }),
+    });
+    expect(edit.status).toBe(200);
+    expect(await a.read(schedule)).toEqual({ reminders: [], nextPage: null });
+    expect(await b.read(schedule)).toMatchObject({ reminders: [{ occurrenceId: id, minutes: 1440 }] });
+    expect((await fetch(verify, { headers: b.headers })).status).toBe(409);
+  });
+
+  // spec/app/setup.md, "Story: Read the Google mail and calendar I connected"
+  // spec/app/calendarView.md, "Story: Browse my calendar and open an exact occurrence"
+  test("a managed recurring appointment schedules and verifies the selected visit only, including provider changes", async () => {
+    const base = `${emulators.graceCloud.origin}/api/v1`;
+    const calendar = `${base}/eliza/google/calendar`;
+    const schedule = `${base}/calendar-reminders/device`;
+    const headers = { authorization: `Bearer ${emulators.defaultSessionToken}`, "content-type": "application/json" };
+    const owner = { accountId: emulators.defaultAccountId, grantId: emulators.defaultGoogleGrantId };
+    const post = (route: string, fields: Record<string, unknown>) =>
+      fetch(`${calendar}/${route}`, { method: "POST", headers, body: JSON.stringify({ ...owner, ...fields }) });
+    const read = async (url: string) => {
+      const response = await fetch(url, { headers });
+      expect(response.status).toBe(200);
+      return response.json() as Promise<unknown>;
+    };
+    const operationId = "803daa34-8156-461a-bda0-a54aeaa271ab";
+    const seriesId = operationId.replaceAll("-", "");
+    const draft = {
+      operationId, action: "create",
+      event: {
+        title: "Family visit", location: "Home", startAt: "2099-03-05T15:00:00.000Z", endAt: "2099-03-05T16:00:00.000Z",
+        repeat: { frequency: "Weekly", timeZone: "America/New_York" },
+      },
+    };
+    expect((await post("change", {
+      ...draft, event: { ...draft.event, repeat: { frequency: "Weekly", timeZone: "Unknown/Zone" } },
+    })).status).toBe(400);
+    expect((await post("events", { ...draft.event, recurrence: ["RRULE:FREQ=OTHER"] })).status).toBe(400);
+    expect((await post("events", { ...draft.event, startAt: "bad-date" })).status).toBe(400);
+    const created = await post("change", draft);
+    expect(created.status).toBe(200);
+    expect(await created.json()).toMatchObject({ itemId: seriesId });
+    expect((await post("change", draft)).status).toBe(409);
+    const feedUrl = `${calendar}/feed?grantId=${owner.grantId}&timeMin=2099-03-05T00:00:00Z&timeMax=2099-03-25T00:00:00Z`;
+    const feed = Schema.decodeUnknownSync(Schema.Struct({
+      events: Schema.Array(Schema.Struct({ externalId: Schema.String, etag: Schema.String, startAt: Schema.String, seriesId: Schema.String })),
+    }))(await read(feedUrl));
+    expect(feed.events).toHaveLength(3);
+    expect(feed.events[0].startAt).toBe("2099-03-05T15:00:00.000Z");
+    const { externalId: occurrenceId, etag: version, startAt } = feed.events[2];
+    expect(startAt).toBe("2099-03-19T14:00:00.000Z");
+    expect(feed.events[2].seriesId).toBe(seriesId);
+    const query = `?occurrenceId=${occurrenceId}&grantId=${owner.grantId}`;
+    expect(await read(`${calendar}/series${query}`)).toMatchObject({ occurrenceId, event: { externalId: seriesId } });
+    const eventUrl = `${calendar}/events/${occurrenceId}`;
+    expect(await read(eventUrl)).toMatchObject({ event: { externalId: occurrenceId, startAt } });
+    const choose = (minutes: number) => post("reminder", { occurrenceId, version, minutes });
+    expect((await choose(15)).status).toBe(400);
+    expect((await post("reminder", { occurrenceId, version, minutes: 60, grantId: "different" })).status).toBe(409);
+    expect(await read(schedule)).toEqual({ reminders: [], nextPage: null });
+    const saved = await choose(60);
+    const binding = { occurrenceId, version, minutes: 60, fireAt: Date.parse(startAt) - 3_600_000 };
+    expect(await saved.json()).toMatchObject({ ...owner, ...binding, status: "saved" });
+    const row = { ...binding, grantId: owner.grantId, title: draft.event.title };
+    expect(await read(schedule)).toEqual({ reminders: [row], nextPage: null });
+    const verification = `${schedule}?verify=${occurrenceId}`;
+    expect(await read(verification)).toEqual(row);
+    expect(await read(`${calendar}/reminder/event${query}`)).toMatchObject({ event: { externalId: occurrenceId, startAt } });
+    expect((await choose(0)).status).toBe(200);
+    expect((await fetch(verification, { headers })).status).toBe(404);
+    expect((await choose(60)).status).toBe(200);
+    const upstream = await fetch(`${emulators.google.origin}/calendar/v3/calendars/primary/events/${occurrenceId}`, {
+      method: "PATCH", headers: { "content-type": "application/json", authorization: "Bearer ya29.emu-default-token", "if-match": version },
+      body: JSON.stringify({ summary: "Changed outside Grace" }),
+    });
+    expect(upstream.status).toBe(200);
+    expect((await fetch(verification, { headers })).status).toBe(409);
+    expect((await fetch(`${calendar}/reminder/event${query}`, { headers })).status).toBe(409);
+    expect((await fetch(eventUrl, { method: "DELETE", headers: { ...headers, "if-match": version } })).status).toBe(412);
+    const current = Schema.decodeUnknownSync(Schema.Struct({ event: Schema.Struct({ etag: Schema.String }) }))(await read(eventUrl));
+    const overrides = { useDefault: false, overrides: [{ method: "popup", minutes: 60 }] };
+    const changed = await fetch(eventUrl, {
+      method: "PATCH", headers: { ...headers, "if-match": current.event.etag },
+      body: JSON.stringify({ title: "New time", reminders: overrides }),
+    });
+    expect(changed.status).toBe(200);
+    expect(await read(schedule)).toEqual({ reminders: [], nextPage: null });
+    expect(await read(feedUrl)).toMatchObject({
+      events: [{ title: draft.event.title }, { title: draft.event.title }, { title: "New time", reminders: overrides, externalId: occurrenceId }],
+    });
+    expect((await fetch(`${schedule}?page=invalid`, { headers })).status).toBe(400);
+    expect((await fetch(`${schedule}?page=${"0".repeat(64)}:64`, { headers })).status).toBe(409);
+    expect((await fetch(schedule)).status).toBe(401);
+
+    expect((await post("events", {
+      title: "Morning walk", startAt: "2098-05-01T12:00:00Z", endAt: "2098-05-01T12:30:00Z", recurrence: ["RRULE:FREQ=DAILY;COUNT=65"],
+    })).status).toBe(201);
+    const expanded = Schema.decodeUnknownSync(Schema.Struct({
+      events: Schema.Array(Schema.Struct({ externalId: Schema.String, etag: Schema.String })),
+    }))(await read(`${calendar}/feed?timeMin=2098-05-01T00:00:00Z&timeMax=2098-07-20T00:00:00Z`));
+    expect(expanded.events).toHaveLength(65);
+    for (const { externalId, etag } of expanded.events) {
+      const result = await post("reminder", { occurrenceId: externalId, version: etag, minutes: 1440 });
+      expect(result.status).toBe(200);
+      await result.body?.cancel();
+    }
+    const firstPage = Schema.decodeUnknownSync(Schema.Struct({
+      reminders: Schema.Array(Schema.Struct({ occurrenceId: Schema.String })), nextPage: Schema.String,
+    }))(await read(schedule));
+    expect(firstPage.reminders).toHaveLength(64);
+    const pageUrl = `${schedule}?page=${encodeURIComponent(firstPage.nextPage)}`;
+    expect(await read(pageUrl)).toMatchObject({ reminders: [{ occurrenceId: expanded.events[64].externalId }], nextPage: null });
+    const first = expanded.events[0];
+    expect((await post("reminder", { occurrenceId: first.externalId, version: first.etag, minutes: 0 })).status).toBe(200);
+    expect((await fetch(pageUrl, { headers })).status).toBe(409);
+  });
+
   test("seeded rich fixtures, PDF pages, phishing links/suspicion, RRULE calendar, non-Google CRUD, speech buffering, LLM/CF/Redis fidelity work end-to-end", async () => {
     const base = emulators.graceCloud.origin;
     const ns = { [NAMESPACE_HEADER]: "rich-fidelity-journey" };
@@ -1279,6 +1521,9 @@ describe("develop external service and Grace Cloud emulators", () => {
     const allDay = calFeed.events.find((e) => e.externalId === "evt-3");
     expect(allDay?.isAllDay).toBe(true);
     expect(allDay?.timezone).toBe("America/New_York");
+    expect(allDay).toMatchObject({ startAt: "2026-12-18", endAt: "2026-12-19" });
+    const beforeMidnight = await fetch(`${base}/api/v1/eliza/google/calendar/feed?timeZone=America/New_York&timeMin=2026-12-19T04:45:00Z&timeMax=2026-12-19T05:00:00Z`, { headers: authHeaders });
+    expect(await beforeMidnight.json()).toMatchObject({ events: [{ externalId: "evt-3" }] });
 
     const firstOccurrence = seriesOccurrences[0];
     expect(firstOccurrence).toBeDefined();
@@ -1359,6 +1604,15 @@ describe("develop external service and Grace Cloud emulators", () => {
     expect(oauthHtml.status).toBe(200);
     expect(await oauthHtml.text()).toContain("Sign in with yahoo");
 
+    const connecting = await fetch(`${base}/api/v1/eliza/connections/yahoo/sessions`, {
+      method: "POST", headers: authHeaders, body: JSON.stringify({ loginHint: "member@yahoo.example" }),
+    });
+    const yahoo = Schema.decodeUnknownSync(Session)(await connecting.json());
+    expect(new URL(yahoo.pageUrl).origin).toBe(base);
+    const approval = await fetch(yahoo.pageUrl, {
+      method: "POST", headers: ns, body: new URLSearchParams({ choice: "allow" }), redirect: "error",
+    });
+    expect(await approval.json()).toMatchObject({ status: "allowed" });
     const yahooCalCreate = await fetch(`${base}/api/v1/eliza/calendar/yahoo/events`, {
       method: "POST",
       headers: authHeaders,
@@ -1372,6 +1626,23 @@ describe("develop external service and Grace Cloud emulators", () => {
       body: JSON.stringify({ title: "Conflict" }),
     });
     expect(yahooStale.status).toBe(412);
+
+    const providerControl = createEmulatorControlClient(emulators.mailProviders.origin, ns[NAMESPACE_HEADER]);
+    const yahooUrl = `${base}/api/v1/eliza/calendar/yahoo`;
+    const reminders = { useDefault: false, overrides: [{ method: "popup", minutes: 30 }] };
+    const yahooUpdated = await fetch(`${yahooUrl}/events/${encodeURIComponent(yahooEvt.externalId)}`, {
+      method: "PATCH",
+      headers: { ...authHeaders, "if-match": yahooEvt.etag },
+      body: JSON.stringify({ title: "Water roses", timeZone: "Europe/London", reminders }),
+    });
+    expect(yahooUpdated.status).toBe(200);
+    await providerControl.armFault({ method: "GET", path: "/api/v1/eliza/calendar/yahoo", status: 503, remaining: 1 });
+    expect((await fetch(`${yahooUrl}/feed`, { headers: authHeaders })).status).toBe(502);
+    const retry = await fetch(`${yahooUrl}/feed`, { headers: authHeaders });
+    const yahooFeed = Schema.decodeUnknownSync(Schema.Struct({ events: Schema.Array(Schema.Unknown) }))(await retry.json());
+    expect(yahooFeed.events).toContainEqual(expect.objectContaining({
+      title: "Water roses", externalId: yahooEvt.externalId, timezone: "Europe/London", reminders,
+    }));
 
     await fetch(`${base}/__control/speech-mode`, {
       method: "POST",
@@ -1751,6 +2022,48 @@ describe("develop-next Phase 2 external service and Grace Cloud Enclave emulator
     await emulators.stopAll();
   });
 
+  // spec/app/shortcuts.md, "Story: Everyday assistive journeys across the eight default web apps"
+  test("website emulators advertise real journeys and keep their state across isolated API resets", async () => {
+    expect(new Set(emulators.origins).size).toBe(emulators.origins.length);
+    expect(Object.keys(emulators.websites)).toHaveLength(8);
+    for (const [id, origin] of Object.entries(emulators.websites)) {
+      expect(Object.values(emulators.websiteHosts)).toContain(origin);
+      const health = await fetch(`${origin}/__control/health`, { redirect: "error" });
+      expect(await health.json()).toEqual({ ok: true, siteId: id });
+      const tasks = await fetch(`${origin}/__control/tasks`, { redirect: "error" });
+      const catalog = Schema.decodeUnknownSync(Schema.Struct({
+        siteId: Schema.String,
+        tasks: Schema.Array(Schema.Struct({ id: Schema.NonEmptyString, startPath: Schema.String })),
+      }))(await tasks.json());
+      expect(catalog.siteId).toBe(id);
+      expect(catalog.tasks.length).toBeGreaterThan(0);
+      for (const task of catalog.tasks) expect(task.startPath).toMatch(/^\//);
+    }
+    const youtube = emulators.websites.youtube;
+    expect(emulators.websiteHosts["m.youtube.com"]).toBe(youtube);
+    expect(emulators.websiteHosts["youtu.be"]).toBe(youtube);
+    const shortLink = await fetch(`${youtube}/aqz-KE-bpKQ?si=fixture`, { redirect: "manual" });
+    expect(shortLink.status).toBe(302);
+    expect(shortLink.headers.get("location")).toBe("/watch?v=aqz-KE-bpKQ");
+    for (const path of ["/unknown-video", "/watch?v=unknown-video"]) {
+      expect((await fetch(youtube + path, { redirect: "error" })).status).toBe(404);
+    }
+    const uber = emulators.websites.uber;
+    const state = async () => {
+      const response = await fetch(`${uber}/__control/state`);
+      return Schema.decodeUnknownSync(Schema.Struct({
+        state: Schema.Struct({ wrongTurns: Schema.Array(Schema.Struct({ slug: Schema.String })) }),
+      }))(await response.json());
+    };
+    const turn = await fetch(`${uber}/stub/missed-ride`);
+    expect(turn.ok).toBe(true);
+    await turn.text();
+    emulators.resetAll("isolated-api-client");
+    expect(await state()).toMatchObject({ state: { wrongTurns: [{ slug: "missed-ride" }] } });
+    emulators.resetAll();
+    expect(await state()).toMatchObject({ state: { wrongTurns: [] } });
+  });
+
   test("Uber Health, Lyft Healthcare, Grocery, Checkbook/Plaid, RxNorm/openFDA, and Google Places emulators serve full contracts, progression, idempotency 409, and seed data", async () => {
     const auth = { authorization: "Bearer emu-test-key", "content-type": "application/json" };
 
@@ -1852,6 +2165,23 @@ describe("develop-next Phase 2 external service and Grace Cloud Enclave emulator
       body: "{}",
     });
     expect(grocCancel.status).toBe(200);
+    for (const channel of ["KrogerCart", "MealSite"]) {
+      const payload = { ...grocPayload, channel, itemSkus: ["sku-bread"] };
+      const order = await (await postGroceryOrder(payload, channel)).json() as { orderRef: string };
+      expect(order).toMatchObject({ channel, merchant: channel, status: "placed", itemSkus: payload.itemSkus });
+      const progress = () => fetch(`${emulators.grocery.origin}/__control/advance`, {
+        method: "POST", headers: auth, body: JSON.stringify({ orderRef: order.orderRef }),
+      });
+      for (const status of ["shopping", "substitution_requested", "out_for_delivery", "delivered"]) {
+        expect(await (await progress()).json()).toMatchObject({ orderRef: order.orderRef, status });
+      }
+      expect((await progress()).status).toBe(409);
+      const receipt = await fetch(`${emulators.grocery.origin}/v1/orders/${order.orderRef}`, { headers: auth });
+      expect(await receipt.json()).toMatchObject({ status: "delivered", channel, totalCents: payload.totalCents });
+      expect((await fetch(`${emulators.grocery.origin}/v1/orders/${order.orderRef}/cancel`, {
+        method: "POST", headers: auth, body: "{}",
+      })).status).toBe(409);
+    }
 
     const portalPay = (await (
       await fetch(`${emulators.checkbookPlaid.origin}/v3/payment/portal`, {
@@ -1978,14 +2308,17 @@ describe("develop-next Phase 2 external service and Grace Cloud Enclave emulator
   test("env exports VITE_ENCLAVE_API_ORIGIN, APNS_ORIGIN, and FCM_ORIGIN", () => {
     expect(emulators.env.VITE_ENCLAVE_API_ORIGIN).toBe(emulators.graceEnclave.origin);
     expect(emulators.env.GRACE_ENCLAVE_ORIGIN).toBe(emulators.graceEnclave.origin);
+    expect(emulators.env.ENCLAVE_ORIGIN).toBe(emulators.graceEnclave.origin);
+    expect(emulators.env.ENCLAVE_SYSTEM_SECRET).toBeTruthy();
     expect(emulators.env.GRACE_ENCLAVE_URL).toBe(emulators.graceEnclave.origin);
     expect(emulators.env.APNS_ORIGIN).toBe(emulators.push.origin);
     expect(emulators.env.FCM_ORIGIN).toBe(emulators.push.origin);
     expect("VITE_GRACE_ENCLAVE_ORIGIN" in emulators.env).toBe(false);
   });
 
+  const conciergeDist = pathToFileURL(path.resolve(import.meta.dirname, "../../packages/concierge/dist/src/index.js")).href;
+
   test("makeConciergeProvidersHttpLayer(emulators.env) drives all 6 Phase 2 provider emulators end-to-end", async () => {
-    const conciergeDist = pathToFileURL(path.resolve(import.meta.dirname, "../../packages/concierge/dist/src/index.js")).href;
     const concierge = (await import(conciergeDist)) as {
       readonly makeConciergeProvidersHttpLayer: (env: Readonly<Record<string, string>>) => unknown;
       readonly RideDispatchProvider: Effect.Effect<{
@@ -2286,6 +2619,231 @@ describe("develop-next Phase 2 external service and Grace Cloud Enclave emulator
     expect(emergencyGone.status).toBe(404);
   });
 
+  function deliver(data: unknown, secondsAgo = 0, tamper = false) {
+    const providerPath = "/api/product/enclave/concierge/provider-events";
+    const body = JSON.stringify(data);
+    const timestamp = String(Math.floor(Date.now() / 1000) - secondsAgo);
+    const digest = createHash("sha256").update(body).digest("hex");
+    const mac = createHmac("sha256", emulators.env.ENCLAVE_SYSTEM_SECRET ?? "")
+      .update(`POST\n${providerPath}\n${timestamp}\n${digest}`).digest("hex");
+    return fetch(emulators.graceEnclave.origin + providerPath, {
+      method: "POST",
+      headers: {
+        "content-type": "application/json", "x-grace-system-actor": "ProviderAdapter",
+        "x-grace-system-timestamp": timestamp, "x-grace-system-signature": `sha256=${mac}`,
+      },
+      body: tamper ? body + " " : body,
+    });
+  }
+
+  // spec/concierge/ridePlanning.md, "Story: Susan sets up rides"; spec/concierge/ridePlanning.md, "Story: Book a ride"; spec/concierge/ridePlanning.md, "Story: Ride day"
+  test("the tablet reads only the household's configured rides and service receipts after a fresh connection", async () => {
+    const { decodeRidesState } = (await import(conciergeDist)) as {
+      readonly decodeRidesState: (state: unknown) => Effect.Effect<unknown, unknown>;
+    };
+    const session = await issueEnclaveSession();
+    const normal = { authorization: `Bearer ${session.token}`, "content-type": "application/json" };
+    const caregiver = { ...normal, "x-grace-actor-role": "PrimaryCaregiver" };
+    const path = `${emulators.graceEnclave.origin}/api/product/enclave/concierge/rides`;
+    const send = (data: unknown, headers = normal) => fetch(path, { method: "POST", headers, body: JSON.stringify(data) });
+    const read = async (headers = normal) => {
+      const res = await fetch(path, { headers });
+      expect(res.status).toBe(200);
+      const payload = await res.json() as { state: Record<string, unknown> };
+      expect(Object.keys(payload.state).sort()).toEqual(["askEveryTime", "clock", "fareCapCents", "mobility", "riderPhone", "rides", "vendors"]);
+      expect(await Effect.runPromise(decodeRidesState(payload.state))).toEqual(payload.state);
+      return payload.state;
+    };
+    expect(await read()).toMatchObject({ rides: [], vendors: [], riderPhone: "NoRiderPhone" });
+    const setup = { action: "setUpRideVendor", provider: "UberHealth" };
+    const prepare = {
+      action: "prepareRide", id: "to-library", purpose: "Errand", destination: "Library", calendarRef: "calendar-visit",
+      whenMode: "ArriveBy", whenMin: 510, travelMin: 20, returnMode: "ReturnAt", returnAtMin: 660, driverNote: "Front door",
+    };
+    expect((await send(setup)).status).toBe(403);
+    expect((await send(prepare)).status).toBe(409);
+    expect((await send(setup, caregiver)).status).toBe(200);
+    expect((await send({ action: "configureRides", fareCapCents: 5000, askEveryTime: false, mobility: "Standard", riderPhone: "MobilePhone" }, caregiver)).status).toBe(200);
+    expect(await read()).toMatchObject({ rides: [], vendors: ["UberHealth"], riderPhone: "MobilePhone" });
+    expect((await send(prepare)).status).toBe(200);
+    const quote = {
+      action: "quoteRide", id: prepare.id, provider: "UberHealth", fareCents: 1900, fareMaxCents: 2200,
+      returnFareCents: 1900, pickupEtaMin: 5, quoteRef: "quote-library", expiresAt: 600,
+    };
+    expect((await send(quote)).status).toBe(200);
+    const booked = await send({ action: "bookRide", id: prepare.id });
+    expect(booked.status).toBe(200);
+    const { result } = await booked.json() as { result: { receipt: { tripRef: string }; homeReceipt: { tripRef: string } } };
+    expect(result.receipt.tripRef).toMatch(/^uber-trip-/);
+    expect(result.homeReceipt.tripRef).not.toBe(result.receipt.tripRef);
+    expect(await read()).toMatchObject({ rides: [
+      { id: prepare.id, destination: "Library", calendarRef: "calendar-visit", leg: "Outbound", phase: "Requested",
+        quote: { provider: "UberHealth", quoteRef: quote.quoteRef }, vendorRef: result.receipt.tripRef, pickupMin: 485 },
+      { id: "to-library-home", leg: "RideHome", phase: "Requested", vendorRef: result.homeReceipt.tripRef },
+    ] });
+    const other = await issueEnclaveSession("different@example.invalid");
+    expect(await read({ ...normal, authorization: `Bearer ${other.token}` })).toMatchObject({ rides: [], vendors: [] });
+    expect((await send({ action: "cancelRide", id: prepare.id })).status).toBe(200);
+    expect(await read()).toMatchObject({ rides: [{ phase: "Cancelled" }, { phase: "Cancelled" }] });
+    const delayed = "to-park";
+    expect((await send({ ...prepare, id: delayed, returnMode: "NoReturn", destination: "Park" })).status).toBe(200);
+    expect((await send({ ...quote, id: delayed, returnFareCents: 0, quoteRef: "quote-park" })).status).toBe(200);
+    const service = createEmulatorControlClient(emulators.uberHealth.origin);
+    await service.armFault({ method: "POST", path: "/v1/trips", status: 202, remaining: 1 });
+    const wait = await send({ action: "bookRide", id: delayed });
+    expect(wait.status).toBe(202);
+    const pending = await wait.json() as { operation: { idempotencyKey: string } };
+    expect((await read()).rides).toContainEqual(expect.objectContaining({ id: delayed, phase: "Requested", vendorRef: "" }));
+    const dispatch = await fetch(`${emulators.uberHealth.origin}/v1/trips`, {
+      method: "POST", headers: { ...normal, "idempotency-key": pending.operation.idempotencyKey },
+      body: JSON.stringify({ provider: "UberHealth", rideId: delayed, quoteRef: "quote-park", pickupTimeMin: 485 }),
+    });
+    const ack = await dispatch.json() as { tripRef: string };
+    expect(ack.tripRef).toMatch(/^uber-trip-/);
+    const arrived = await deliver({
+      provider: "UberHealth", providerRef: ack.tripRef, operationKey: pending.operation.idempotencyKey,
+      eventType: "trip.status", status: "arriving", eventId: "arrived", occurredAt: new Date().toISOString(),
+      evidence: { driver: { firstName: "Sam", carModel: "Camry", plate: "ABC", etaMin: 1 } },
+    });
+    expect(arrived.status).toBe(200);
+    expect((await read()).rides).toContainEqual(expect.objectContaining({ id: delayed, phase: "CarHere", vendorRef: ack.tripRef }));
+    const pickup = {
+      provider: "UberHealth", providerRef: ack.tripRef, operationKey: pending.operation.idempotencyKey,
+      eventType: "trip.status", status: "in_progress", eventId: "picked-up", occurredAt: new Date().toISOString(),
+    };
+    expect((await deliver({ ...pickup, providerRef: result.receipt.tripRef })).status).toBe(409);
+    expect((await deliver({ ...pickup, operationKey: "wrong-key" })).status).toBe(404);
+    expect((await read()).rides).toContainEqual(expect.objectContaining({ id: delayed, phase: "CarHere" }));
+    expect(await (await deliver(pickup)).json()).toMatchObject({ applied: false, duplicate: false, operation: { phase: "OpConfirmed" } });
+    expect((await read()).rides).toContainEqual(expect.objectContaining({ id: delayed, phase: "OnTrip", vendorRef: ack.tripRef }));
+    expect(await (await deliver(pickup)).json()).toMatchObject({ applied: false, duplicate: true });
+    expect((await deliver({ ...pickup, status: "arriving", eventId: "late-arriving" })).status).toBe(200);
+    expect((await read()).rides).toContainEqual(expect.objectContaining({ id: delayed, phase: "OnTrip" }));
+    expect((await deliver({ ...pickup, status: "completed", eventId: "dropped-off" })).status).toBe(200);
+    expect((await deliver({ ...pickup, eventId: "late-pickup" })).status).toBe(200);
+    expect((await read()).rides).toContainEqual(expect.objectContaining({ id: delayed, phase: "Arrived", vendorRef: ack.tripRef }));
+
+    // spec/concierge/ridePlanning.md, "Story: The ride home"
+    const ready = { action: "triggerReadyToGoHome", id: "to-clinic", homeId: "to-clinic-home" };
+    expect((await send({ ...ready, id: delayed })).status).toBe(409);
+    expect((await send({
+      ...prepare, id: ready.id, destination: "Clinic", purpose: "MedicalAppointment", returnMode: "ReturnWhenReady", whenMode: "Now",
+    })).status).toBe(200);
+    expect((await send({ ...quote, id: ready.id, quoteRef: "quote-clinic" })).status).toBe(200);
+    const outbound = await send({ action: "bookRide", id: ready.id });
+    expect(outbound.status).toBe(200);
+    const visit = await outbound.json() as { result: { receipt: { tripRef: string }; homeReceipt?: unknown } };
+    expect(visit.result.homeReceipt).toBeUndefined();
+    expect((await send(ready)).status).toBe(409);
+    for (const status of ["arriving", "in_progress", "completed"]) {
+      expect((await deliver({
+        provider: "UberHealth", providerRef: visit.result.receipt.tripRef, eventType: "trip.status", status,
+        eventId: `clinic-${status}`, occurredAt: new Date().toISOString(),
+        evidence: { driver: { firstName: "Sam", carModel: "Camry", plate: "ABC" }, etaMin: 2 },
+      })).status).toBe(200);
+    }
+    expect((await send({ ...ready, homeId: delayed })).status).toBe(409);
+    expect((await send(ready)).status).toBe(200);
+    expect((await send(ready)).status).toBe(409);
+    expect((await read()).rides).toContainEqual(expect.objectContaining({
+      id: ready.homeId, leg: "RideHome", returnOf: ready.id, pickup: "Clinic", destination: "Home", phase: "Quoting", vendorRef: "",
+    }));
+    const homeTap = { action: "bookRide", id: ready.homeId };
+    expect((await send(homeTap)).status).toBe(409);
+    const homeQuote = await send({ ...quote, id: ready.homeId, quoteRef: "quote-home", fareCents: 1600, returnFareCents: 0 });
+    expect(await homeQuote.json()).toMatchObject({ result: { quote: { id: ready.homeId, quoteRef: "quote-home", fareCents: 1600 } } });
+    expect((await read()).rides).toContainEqual(expect.objectContaining({ id: ready.homeId, phase: "Quoted", vendorRef: "" }));
+    const bookedHome = await send(homeTap);
+    expect(bookedHome.status).toBe(200);
+    const home = await bookedHome.json() as { result: { receipt: { tripRef: string } } };
+    expect(home.result.receipt.tripRef).toMatch(/^uber-trip-/);
+    expect(home.result.receipt.tripRef).not.toBe(visit.result.receipt.tripRef);
+    expect((await read()).rides).toContainEqual(expect.objectContaining({
+      id: ready.homeId, phase: "Requested", vendorRef: home.result.receipt.tripRef, requestedBy: "PersonOnTablet",
+    }));
+
+    // spec/concierge/fulfillment.md, "Story: Dispatch an approved provider write exactly once"
+    // spec/concierge/fulfillment.md, "Story: Settle uncertain and confirmed outcomes only from observed provider evidence"
+    const operations = path.replace(/rides$/, "operations");
+    const recover = (data: unknown, headers: Record<string, string> = normal) =>
+      fetch(operations, { method: "POST", headers, body: JSON.stringify(data) });
+    const desk = { ...caregiver, "x-grace-system-secret": emulators.env.ENCLAVE_SYSTEM_SECRET ?? "" };
+    const request = async (id: string, provider: string) => {
+      const origin = provider === "UberHealth" ? emulators.uberHealth.origin : emulators.lyftHealthcare.origin;
+      const control = createEmulatorControlClient(origin);
+      expect((await send({ ...prepare, id, returnMode: "NoReturn" })).status).toBe(200);
+      expect((await send({ ...quote, id, provider, quoteRef: id, returnFareCents: 0 })).status).toBe(200);
+      const tap = { action: "bookRide", id };
+      await control.armFault({ method: "POST", path: "/v1/trips", status: 503, remaining: 1 });
+      const unavailable = await send(tap);
+      expect(unavailable.status).toBe(202);
+      const { operation } = await unavailable.json() as { operation: { operationId: string; idempotencyKey: string } };
+      expect(operation).toMatchObject({ phase: "OpUncertain", attempts: 1, provider });
+      expect(await (await send(tap)).json()).toMatchObject({ deduplicated: true, operation });
+      return { control, origin, tap, poll: { action: "reconcile", operationId: operation.operationId }, key: operation.idempotencyKey };
+    };
+    const { control, tap, poll, key } = await request("retry-trip", "UberHealth");
+    expect((await recover(poll, { ...normal, authorization: `Bearer ${other.token}` })).status).toBe(404);
+    expect((await recover(poll, { ...normal, "x-grace-actor-role": "FamilyMember" })).status).toBe(403);
+    expect((await recover({ ...poll, action: "markStaleUncertain" })).status).toBe(409);
+    const confirm = { ...poll, action: "resolveManual", confirmed: true, evidenceRef: "desk-case" };
+    expect((await recover(confirm, caregiver)).status).toBe(403);
+    expect((await recover(confirm, desk)).status).toBe(409);
+    expect((await recover({ ...confirm, evidenceRef: " " }, desk)).status).toBe(400);
+    await control.armFault({ method: "GET", path: "/v1/trips", status: 503, remaining: 1 });
+    expect((await recover(poll)).status).toBe(502);
+    expect((await send(tap)).status).toBe(202);
+    expect(await (await recover(poll)).json()).toMatchObject({
+      reconciled: true, found: false, readmitted: true, operation: { phase: "OpAdmitted", attempts: 1, idempotencyKey: key },
+    });
+    expect((await read()).rides).toContainEqual(expect.objectContaining({ id: tap.id, phase: "Quoted" }));
+    const retry = await (await send(tap)).json() as { result: { tripRef: string } };
+    expect(retry).toMatchObject({ operation: { phase: "OpAccepted", attempts: 2, idempotencyKey: key, operationId: poll.operationId } });
+    expect((await recover({ ...confirm, providerRef: "unrelated" }, desk)).status).toBe(409);
+    expect(await (await recover(confirm, desk)).json()).toMatchObject({
+      operation: { phase: "OpConfirmed", providerRef: retry.result.tripRef, manuallyResolved: true, evidenceRef: "desk-case" },
+    });
+    expect((await recover({ ...confirm, confirmed: false }, desk)).status).toBe(409);
+    expect(await (await recover(poll)).json()).toMatchObject({
+      reconciled: true, found: true, applied: false, operation: { phase: "OpConfirmed", ignoredEvents: 1, evidenceRef: "desk-case" },
+    });
+    const cancelPath = "/v1/trips/" + retry.result.tripRef + "/cancel";
+    await control.armFault({ method: "POST", path: cancelPath, status: 503, remaining: 1 });
+    const cancelling = await send({ action: "cancelRide", id: tap.id });
+    expect(cancelling.status).toBe(202);
+    const cancellation = await cancelling.json() as { operation: { operationId: string } };
+    const reconcileCancel = { ...poll, operationId: cancellation.operation.operationId };
+    expect(await (await recover(reconcileCancel)).json()).toMatchObject({ reconciled: false, operation: { phase: "OpUncertain" } });
+    expect((await fetch(emulators.uberHealth.origin + cancelPath, { method: "POST", headers: normal, body: "{}" })).status).toBe(200);
+    expect(await (await recover(reconcileCancel)).json()).toMatchObject({ applied: true, operation: { phase: "OpCancelled", providerRef: retry.result.tripRef } });
+    expect((await read()).rides).toContainEqual(expect.objectContaining({ id: tap.id, phase: "Cancelled", cancelledBy: "PersonOnTablet" }));
+    expect((await send({ ...setup, provider: "LyftConcierge" }, caregiver)).status).toBe(200);
+    const lyft = await request("lost-ack", "LyftConcierge");
+    const accepted = await fetch(lyft.origin + "/v1/trips", {
+      method: "POST", headers: { ...normal, "idempotency-key": lyft.key },
+      body: JSON.stringify({ provider: "LyftConcierge", quoteRef: lyft.tap.id, pickupTimeMin: 485 }),
+    });
+    const { tripRef } = await accepted.json() as { tripRef: string };
+    expect(tripRef).toMatch(/^lyft-trip-/);
+    expect(await (await recover(lyft.poll)).json()).toMatchObject({
+      reconciled: true, found: true, applied: true, operation: { phase: "OpAccepted", providerRef: tripRef, attempts: 1 },
+    });
+    expect((await read()).rides).toContainEqual(expect.objectContaining({ id: lyft.tap.id, phase: "DriverAssigned", vendorRef: tripRef }));
+    expect(await (await send(lyft.tap)).json()).toMatchObject({ result: { tripRef }, operation: { attempts: 1 } });
+    for (const [status, phase] of [["in_progress", "OnTrip"], ["completed", "Arrived"]]) {
+      const next = await fetch(lyft.origin + "/__control/advance", { method: "POST", headers: normal, body: JSON.stringify({ tripRef, status }) });
+      expect(next.status).toBe(200);
+      expect(await (await recover(lyft.poll)).json()).toMatchObject({ applied: true, operation: { evidenceRef: `poll:LyftConcierge:${tripRef}:${status}` } });
+      expect((await read()).rides).toContainEqual(expect.objectContaining({ id: lyft.tap.id, phase, vendorRef: tripRef }));
+    }
+    expect(await (await recover(lyft.poll)).json()).toMatchObject({ reconciled: false, reason: "already_terminal" });
+    const failed = await request("failed-at-desk", "UberHealth");
+    expect(await (await recover({ ...confirm, operationId: failed.poll.operationId, confirmed: false }, desk)).json()).toMatchObject({
+      operation: { phase: "OpFailed", manuallyResolved: true, evidenceRef: "desk-case" },
+    });
+    expect((await read()).rides).toContainEqual(expect.objectContaining({ id: failed.tap.id, phase: "NoCarCame" }));
+  });
+
   test("Grace Enclave enforces exact Circle, Calling default-off, Documents, Vault, and Companion contracts", async () => {
     const session = await issueEnclaveSession();
     const seniorHeaders = { authorization: `Bearer ${session.token}`, "content-type": "application/json" };
@@ -2392,6 +2950,15 @@ describe("develop-next Phase 2 external service and Grace Cloud Enclave emulator
     });
     expect(seniorRideQuoteRes.status).toBe(200);
 
+    const ride = (action: string, id: string, fields: Record<string, unknown> = {}) =>
+      fetch(`${base}/api/product/enclave/concierge/rides`, {
+        method: "POST", headers: seniorHeaders, body: JSON.stringify({ action, id, ...fields }),
+      });
+    const quote = (id: string, provider = "UberHealth") => ride("quoteRide", id, {
+      provider, fareCents: 1900, fareMaxCents: 2200, returnFareCents: 0, pickupEtaMin: 5, quoteRef: `q-${id}`, expiresAt: 120,
+    });
+    expect((await ride("bookRide", "not-quoted")).status).toBe(409);
+    expect((await quote(SEED_PHASE2.rides.enclaveRideId)).status).toBe(200);
     const ridesBook = (await (
       await fetch(`${base}/api/product/enclave/concierge/rides`, {
         method: "POST",
@@ -2402,6 +2969,89 @@ describe("develop-next Phase 2 external service and Grace Cloud Enclave emulator
     expect(ridesBook.vertical).toBe("rides");
     expect(ridesBook.glance.activeCount).toBeGreaterThanOrEqual(1);
     expect(ridesBook.result.tripRef).toMatch(/^uber-trip-/);
+    expect(ridesBook.result).toMatchObject({ receipt: { tripRef: ridesBook.result.tripRef, provider: "UberHealth" } });
+    expect(await (await ride("bookRide", SEED_PHASE2.rides.enclaveRideId)).json()).toMatchObject({
+      result: { receipt: { tripRef: ridesBook.result.tripRef } }, glance: { activeCount: 1 },
+    });
+    const control = createEmulatorControlClient(emulators.uberHealth.origin);
+    for (const [id, status] of [["refused", 400], ["uncertain", 503], ["pending", 202]] as const) {
+      expect((await quote(id)).status).toBe(200);
+      await control.armFault({ method: "POST", path: "/v1/trips", status, remaining: 1 });
+      const response = await ride("bookRide", id);
+      const result: unknown = await response.json();
+      expect(response.status).toBe(status === 400 ? 503 : 202);
+      expect(result).not.toHaveProperty("result");
+      expect(result).not.toHaveProperty("tripRef");
+      if (status === 400) {
+        expect(result).toMatchObject({ error: "concierge_provider_error" });
+      } else {
+        expect(result).toMatchObject({ status: "uncertain_pending", pending: true, reconciliationRequired: true });
+        expect((await ride("bookRide", id)).status).toBe(202);
+      }
+    }
+    const tripState = await fetch(`${base}/api/product/enclave/concierge/rides`, { headers: seniorHeaders });
+    expect(await tripState.json()).toMatchObject({ state: { trips: [{ tripRef: ridesBook.result.tripRef }] } });
+    const roundTrip = "round-trip";
+    expect((await ride("prepareRide", roundTrip, {
+      purpose: "Errand", destination: "Library", calendarRef: "", whenMode: "PickupAt", whenMin: 510,
+      travelMin: 15, returnMode: "ReturnAt", returnAtMin: 660, driverNote: "Front entrance",
+    })).status).toBe(200);
+    expect((await quote(roundTrip, "LyftConcierge")).status).toBe(200);
+    const confirmed = await (await ride("bookRide", roundTrip)).json() as {
+      operation: { idempotencyKey: string };
+      result: { receipt: { tripRef: string }; homeReceipt: { tripRef: string } };
+    };
+    const { receipt, homeReceipt } = confirmed.result;
+    expect(receipt.tripRef).toMatch(/^lyft-trip-/);
+    expect(receipt).toMatchObject({ pickupTimeMin: 510 });
+    expect(homeReceipt.tripRef).toMatch(/^lyft-trip-/);
+    expect(homeReceipt).toMatchObject({ pickupTimeMin: 660 });
+    expect(homeReceipt.tripRef).not.toBe(receipt.tripRef);
+    const cancelled = await ride("cancelRide", roundTrip);
+    expect(await cancelled.json()).toMatchObject({
+      result: { cancelled: [receipt, homeReceipt].map(({ tripRef }) => ({ tripRef, cancelled: true })) },
+      glance: { activeCount: 1 },
+    });
+    for (const leg of [receipt, homeReceipt]) {
+      const providerState = await fetch(`${emulators.lyftHealthcare.origin}/v1/trips/${leg.tripRef}`, { headers: seniorHeaders });
+      expect(await providerState.json()).toMatchObject({ tripRef: leg.tripRef, status: "cancelled" });
+    }
+
+    // spec/cloud/enclave.md, "Provider adapter events require the signed provider adapter sender"
+    const event = {
+      provider: "UberHealth", providerRef: ridesBook.result.tripRef, eventType: "trip.status",
+      eventId: "driver-arriving", occurredAt: new Date().toISOString(), status: "arriving",
+      evidence: { privateData: "not for response" },
+    };
+    const lyftEvent = {
+      ...event, provider: "LyftConcierge", providerRef: receipt.tripRef, operationKey: confirmed.operation.idempotencyKey,
+      eventId: "lyft-cancelled", status: "cancelled",
+    };
+    expect((await deliver({ ...lyftEvent, providerRef: homeReceipt.tripRef })).status).toBe(409);
+    expect(await (await deliver(lyftEvent)).json()).toMatchObject({
+      applied: true, operation: { provider: "LyftConcierge", phase: "OpCancelled", providerRef: receipt.tripRef },
+    });
+    expect((await deliver(event, 0, true)).status).toBe(403);
+    expect((await deliver(event, 301)).status).toBe(403);
+    expect((await deliver({})).status).toBe(400);
+    expect((await deliver({ ...event, providerRef: "unknown" })).status).toBe(404);
+    expect((await deliver({ ...event, eventType: "payment.completed" })).status).toBe(422);
+    expect((await deliver({ ...event, status: "unknown" })).status).toBe(422);
+    const arrived: unknown = await (await deliver(event)).json();
+    expect(arrived).toMatchObject({ applied: true, duplicate: false, operation: { phase: "OpConfirmed", evidenceRef: event.eventId } });
+    expect(JSON.stringify(arrived)).not.toContain("not for response");
+    expect(await (await deliver(event)).json()).toMatchObject({ applied: false, duplicate: true, operation: { appliedEvents: 1 } });
+    expect(await (await deliver({ ...event, eventId: "ride-done", status: "completed" })).json()).toMatchObject({
+      applied: true, operation: { phase: "OpCompleted", appliedEvents: 2 },
+    });
+    expect(await (await deliver({ ...event, eventId: "ride-late" })).json()).toMatchObject({
+      applied: false, operation: { phase: "OpCompleted", ignoredEvents: 1 },
+    });
+    const operations = await fetch(`${base}/api/product/enclave/concierge/operations?vertical=rides`, { headers: seniorHeaders });
+    const listed = await operations.json() as { operations: unknown[] };
+    expect(listed.operations).toContainEqual(expect.objectContaining({ providerRef: event.providerRef, phase: "OpCompleted" }));
+    const currentRides = await fetch(`${base}/api/product/enclave/concierge/rides`, { headers: seniorHeaders });
+    expect(await currentRides.json()).toMatchObject({ state: { trips: [] } });
 
     const seniorHomeQuotesRes = await fetch(`${base}/api/product/enclave/concierge/home-services`, {
       method: "POST",
@@ -2906,6 +3556,30 @@ describe("develop-next Phase 2 external service and Grace Cloud Enclave emulator
       body: JSON.stringify({ message: { token: "unregistered-device-1" } }),
     });
     expect(fcmUnreg.status).toBe(404);
+
+    // spec/platform/zoneTwoBoundary.md, "Story: Scrub all outbound Zone-2 requests with a fail-closed per-vendor allowlist"
+    const session = await issueEnclaveSession();
+    const headers = { authorization: `Bearer ${session.token}`, "content-type": "application/json" };
+    const send = (path: string, body: Record<string, unknown>) =>
+      fetch(`${emulators.graceEnclave.origin}/api/product/enclave/${path}`, { method: "POST", headers, body: JSON.stringify(body) });
+    const payload = { eventId: "evt-42", category: "calendar_update" };
+    const dispatch = { vendor: "ApnsFcmVendor", payload };
+    expect((await send("zone2/dispatch", dispatch)).status).toBe(503);
+    expect((await send("companion/push-token", { platform: "apns", token: validApnsToken })).status).toBe(201);
+    expect((await send("companion/push-token", { platform: "fcm", token: "earlier-device" })).status).toBe(201);
+    expect((await send("companion/push-token", { platform: "fcm", token: "active-device" })).status).toBe(201);
+    expect((await send("zone2/dispatch", { ...dispatch, payload: { ...payload, title: "Private appointment" } })).status).toBe(422);
+    const gone = await send("zone2/dispatch", { ...dispatch, pushToken: "unregistered-1", pushPlatform: "fcm" });
+    expect(gone.status).toBe(502);
+    expect(await gone.json()).toMatchObject({ dispatched: false, status: 404 });
+    const sent = await send("zone2/dispatch", dispatch);
+    expect(sent.status).toBe(200);
+    expect(await sent.json()).toMatchObject({ dispatched: true, status: 200, state: { pushSentCount: 1 } });
+    const deliveries = await fetch(`${pushOrigin}/__control/deliveries`);
+    expect(await deliveries.json()).toMatchObject({
+      apnsDeliveries: [{ pushType: "voip" }, { deviceToken: validApnsToken, pushType: "alert", payload }],
+      fcmDeliveries: [{ target: "fcm-tok-1" }, { target: "active-device", payload: { data: payload } }],
+    });
   });
 
   test("Grace Enclave enforces screen permissions, videoCallingEnabled flag, admin-only vault, reminder skip/roles, and LiveKit webhooks", async () => {
@@ -3228,12 +3902,96 @@ describe("develop-next Phase 2 external service and Grace Cloud Enclave emulator
         expect(await deniedRem.json()).toMatchObject({ error: "forbidden_actor" });
       }
 
+      // spec/concierge/billPayGuardrails.md, "Story: A bill that needs Susan's OK pauses at the review"
+      const websiteBillUrl = `${base}/api/product/enclave/concierge/bill-pay`;
+      const websiteBill = (headers: typeof seniorHeaders, body: unknown) =>
+        fetch(websiteBillUrl, { method: "POST", headers, body: JSON.stringify(body) });
+      const evaluate = { action: "evaluateWebsiteBill", payeeRef: "https://water.example", amountCents: 8420 };
+      const requestWebsiteBill = async () => {
+        const res = await websiteBill(seniorHeaders, evaluate);
+        expect(res.status).toBe(200);
+        const body = await res.json() as { websiteReview: { requestId: string; expiresAt: number } };
+        expect(body.websiteReview.expiresAt).toBeGreaterThan(Date.now());
+        expect(body).toMatchObject({
+          state: { phase: "BillIdle" },
+          websiteReview: { state: {
+            phase: "AwaitingCaregiverCoSign", coSignRequired: true, clientCardBuffer: "",
+            serverRecord: { amountCents: 8420, payeeRef: evaluate.payeeRef, fundingTokenRef: `website:${body.websiteReview.requestId}` },
+          } },
+        });
+        return body.websiteReview.requestId;
+      };
+      expect((await websiteBill(primaryHeaders, evaluate)).status).toBe(403);
+      expect((await websiteBill(seniorHeaders, { ...evaluate, payeeRef: "http://water.example" })).status).toBe(409);
+      const staleReview = await requestWebsiteBill();
+      const websiteRequestId = await requestWebsiteBill();
+      expect(websiteRequestId).not.toBe(staleReview);
+      const approval = { action: "caregiverCoSignBill", websiteRequestId };
+      const halt = { action: "haltBillPayment", websiteRequestId };
+      expect(await (await fetch(websiteBillUrl, { headers: editorHeaders })).json()).toMatchObject({ websiteReview: { requestId: websiteRequestId } });
+      expect(await (await fetch(websiteBillUrl, { headers: agentHeaders })).json()).not.toHaveProperty("websiteReview");
+      for (const headers of [seniorHeaders, agentHeaders, familyHeaders, helperHeaders]) {
+        expect((await websiteBill(headers, approval)).status).toBe(403);
+      }
+      expect((await websiteBill(primaryHeaders, { ...approval, websiteRequestId: staleReview })).status).toBe(409);
+      const approved = await websiteBill(editorHeaders, approval);
+      expect(await approved.json()).toMatchObject({
+        websiteReview: { requestId: websiteRequestId, state: { phase: "BillReadyToDispatch", caregiverCoSigned: true } },
+      });
+      expect((await websiteBill(primaryHeaders, halt)).status).toBe(409);
+      const refused = await websiteBill(primaryHeaders, { ...halt, websiteRequestId: await requestWebsiteBill() });
+      expect(await refused.json()).toMatchObject({ websiteReview: { state: { phase: "BillHalted", caregiverCoSigned: false } } });
+      const pending = await requestWebsiteBill();
+      const configurePolicy = { action: "configureBillPolicy", autoLimitCents: 2000, askEveryTime: true, carePlan: "Collaborative" };
+      expect((await websiteBill(editorHeaders, configurePolicy)).status).toBe(403);
+      expect((await websiteBill(primaryHeaders, configurePolicy)).status).toBe(200);
+      expect((await websiteBill(primaryHeaders, { ...approval, websiteRequestId: pending })).status).toBe(409);
+      await requestWebsiteBill();
+      expect(await (await fetch(websiteBillUrl, { headers: primaryHeaders })).json()).toMatchObject({
+        websiteReview: { state: { householdAutoLimitCents: 2000, askEveryTime: true } },
+      });
+
+      const calendar = async (headers: typeof seniorHeaders, body: unknown) =>
+        fetch(`${base}/api/product/enclave/companion/calendar`, { method: "POST", headers, body: JSON.stringify(body) });
+      const events = [{ id: "visit", graceTells: true }, { id: "private", visibility: "Personal", graceTells: true }];
+      for (const headers of [helperHeaders, familyHeaders]) {
+        expect((await calendar(headers, { action: "createSharedEvent", data: { events } })).status).toBe(403);
+        expect((await fetch(`${base}/api/product/enclave/companion/services`, { headers })).status).toBe(403);
+      }
+      const createdEvent = await calendar(primaryHeaders, { action: "createSharedEvent", data: { events, seen: [{ id: "visit", atMin: 1 }] } });
+      const createdBody = await createdEvent.json() as { revision: number };
+      expect(createdBody).toMatchObject({ data: { events, seen: [] } });
+      const ack = { action: "sheSawIt", expectedRevision: createdBody.revision, data: { id: "visit", atMin: 620 } };
+      expect((await calendar(primaryHeaders, ack)).status).toBe(403);
+      expect((await calendar(seniorHeaders, { ...ack, data: { id: "private", atMin: 620 } })).status).toBe(409);
+      expect(await (await calendar(seniorHeaders, ack)).json()).toMatchObject({ data: { events, seen: [ack.data] } });
+      expect((await calendar(seniorHeaders, ack)).status).toBe(409);
+      const readCalendar = await fetch(`${base}/api/product/enclave/companion/calendar`, { headers: primaryHeaders });
+      expect(await readCalendar.json()).toMatchObject({
+        area: "calendar", revision: createdBody.revision + 1, data: { events, seen: [ack.data] },
+      });
+      const notificationUrl = `${base}/api/product/enclave/companion/notifications`;
+      const watches = [
+        { occurrenceId: "occ-a", dueMin: 545, fired: true, answered: false },
+        { occurrenceId: "occ-b", dueMin: 665, fired: false, answered: true },
+      ];
+      const preferences = {
+        quiet: true, quietFrom: "21:00", quietTo: "08:00", missedRemindersOn: false, rideUpdatesOn: true, watches,
+      };
+      const savePreferences = (headers: typeof seniorHeaders) => fetch(notificationUrl, {
+        method: "POST", headers, body: JSON.stringify({ action: "setMissedReminders", expectedRevision: 0, data: preferences }),
+      });
+      expect((await savePreferences(helperHeaders)).status).toBe(403);
+      expect((await savePreferences(primaryHeaders)).status).toBe(200);
+      expect((await savePreferences(editorHeaders)).status).toBe(409);
+      const restored = await fetch(notificationUrl, { headers: seniorHeaders });
+      expect(await restored.json()).toMatchObject({ area: "notifications", revision: 1, data: preferences });
       const helperUpsert = await fetch(`${base}/api/product/enclave/reminders`, {
         method: "POST",
         headers: helperHeaders,
         body: JSON.stringify({
           action: "upsert",
-          reminder: { id: "rem-walk", title: "Evening walk", timeIso: "18:00", recurrence: "OnDays", days: ["1", "3", "5"], notes: "Bring hat" },
+          reminder: { id: "rem-walk", title: "Evening walk", timeIso: "18:00", startDate: "2026-12-01", recurrence: "OnDays", days: ["1", "3", "5"], notes: "Bring hat" },
         }),
       });
       expect(helperUpsert.status).toBe(200);
@@ -3254,22 +4012,59 @@ describe("develop-next Phase 2 external service and Grace Cloud Enclave emulator
       const seniorSkip = await fetch(`${base}/api/product/enclave/reminders`, {
         method: "POST",
         headers: seniorHeaders,
-        body: JSON.stringify({ action: "skip", id: "rem-walk" }),
+        body: JSON.stringify({ action: "skip", id: "rem-walk", outcomeDate: "2026-12-07" }),
       });
       expect(seniorSkip.status).toBe(200);
-      expect(await seniorSkip.json()).toMatchObject({
-        reminders: [{ id: "rem-walk", done: false, outcome: "Skipped" }],
+      const skipped = await seniorSkip.json() as unknown;
+      expect(skipped).toMatchObject({
+        reminders: [{ id: "rem-walk", done: false, outcome: "Skipped", startDate: "2026-12-01", outcomeDate: "2026-12-07" }],
       });
+      expect(skipped).not.toHaveProperty("reminders.0.snoozedUntilIso");
+      const nextDay = await fetch(`${base}/api/product/enclave/reminders`, {
+        method: "POST", headers: editorHeaders,
+        body: JSON.stringify({ action: "snooze", id: "rem-walk", outcomeDate: "2026-12-09", snoozedUntilIso: "2026-12-09T18:15:00Z" }),
+      });
+      expect(nextDay.status).toBe(200);
+      const synced = await (await fetch(`${base}/api/product/enclave/reminders`, { headers: seniorHeaders })).json() as unknown;
+      expect(synced).toMatchObject({ reminders: [{ done: false, outcomeDate: "2026-12-09", snoozes: 1 }] });
+      expect(synced).not.toHaveProperty("reminders.0.outcome");
+      expect(synced).toHaveProperty("serverNowMs", expect.any(Number));
 
       const primaryComplete = await fetch(`${base}/api/product/enclave/reminders`, {
         method: "POST",
         headers: primaryHeaders,
-        body: JSON.stringify({ action: "complete", id: "rem-walk" }),
+        body: JSON.stringify({ action: "complete", id: "rem-walk", outcomeDate: "2026-12-09" }),
       });
       expect(primaryComplete.status).toBe(200);
-      expect(await primaryComplete.json()).toMatchObject({
-        reminders: [{ id: "rem-walk", done: true, outcome: "Done" }],
+      const completed = await primaryComplete.json() as unknown;
+      expect(completed).toMatchObject({
+        reminders: [{ id: "rem-walk", done: true, outcome: "Done", outcomeDate: "2026-12-09" }],
       });
+      expect(completed).not.toHaveProperty("reminders.0.snoozedUntilIso");
+      for (const [body, status] of [
+        [{ action: "skip", id: "rem-walk", outcomeDate: "2026-12-07" }, 409],
+        [{ action: "snooze", id: "rem-walk", outcomeDate: "2026-12-09", snoozedUntilIso: "2026-12-09T18:30:00Z" }, 409],
+        [{ action: "snooze", id: "rem-walk", outcomeDate: "2026-12-11", snoozedUntilIso: "In 15 minutes" }, 400],
+        [{ action: "skip", id: "rem-walk", outcomeDate: "2026-02-30" }, 400],
+        [{ action: "complete", id: "removed", outcomeDate: "2026-12-11" }, 404],
+      ] as const) {
+        const refused = await fetch(`${base}/api/product/enclave/reminders`, {
+          method: "POST", headers: editorHeaders, body: JSON.stringify(body),
+        });
+        expect(refused.status).toBe(status);
+      }
+      for (const planReceipt of [{ reminderRevision: 4, dueMin: 0 }, { reminderRevision: 5, dueMin: 4_000_000_000 }]) {
+        const refused = await fetch(`${base}/api/product/enclave/companion/notifications`, {
+          method: "POST", headers: primaryHeaders, body: JSON.stringify({ action: "fireReminderWatch", data: { planReceipt } }),
+        });
+        expect(refused.status).toBe(409);
+        expect(await refused.json()).toMatchObject({ error: "reminder_watch_conflict" });
+      }
+      const stillDone = await fetch(`${base}/api/product/enclave/reminders`, { headers: seniorHeaders });
+      expect(await stillDone.json()).toMatchObject({ revision: 5, reminders: [{
+        outcome: "Done", outcomeDate: "2026-12-09", markedByCaregiver: true,
+        history: { "2026-12-07": "Skipped", "2026-12-09": "Done" },
+      }] });
     } finally {
       await enabledEnclave.stop();
     }
@@ -3292,7 +4087,7 @@ describe("develop-next Phase 2 external service and Grace Cloud Enclave emulator
     }
 
     const manifest = JSON.parse(fs.readFileSync(path.join(repoRoot, "emulators/manifest.json"), "utf8")) as {
-      readonly entries: readonly { readonly service: string; readonly status: string; readonly capturesDir?: string }[];
+      readonly entries: readonly { readonly service: string; readonly status: string; readonly capturesDir?: string; readonly files: readonly string[]; readonly baseUrlEnv: string }[];
     };
     const services = new Set(manifest.entries.map((e) => e.service));
     expect(services.has("apns")).toBe(true);
@@ -3300,7 +4095,14 @@ describe("develop-next Phase 2 external service and Grace Cloud Enclave emulator
     expect(services.has("cerebras")).toBe(true);
     expect(services.has("instacart")).toBe(true);
     expect(services.has("uber")).toBe(true);
+    expect(services.size).toBe(manifest.entries.length);
+    const routed = new Set<string>();
     for (const entry of manifest.entries) {
+      const url = new URL(emulators.env[entry.baseUrlEnv]);
+      expect(emulators.origins, entry.service).toContain(url.origin);
+      expect(["127.0.0.1", "localhost", "[::1]"]).toContain(url.hostname);
+      routed.add(url.origin);
+      for (const file of entry.files) expect(fs.existsSync(path.join(repoRoot, file)), entry.service).toBe(true);
       if (entry.capturesDir !== undefined) {
         expect(entry.capturesDir).not.toContain("/tmp/");
         expect(entry.capturesDir).not.toContain("/var/folders/");
@@ -3311,6 +4113,7 @@ describe("develop-next Phase 2 external service and Grace Cloud Enclave emulator
         expect(entry.capturesDir).toBeDefined();
       }
     }
+    expect(routed).toEqual(new Set(emulators.origins));
   });
 
   test("Grace adapter contract endpoints on checkbook-plaid, grocery, and uber-health emulators support quotes, links, Plaid sync, and idempotency queries", async () => {
@@ -3364,6 +4167,15 @@ describe("develop-next Phase 2 external service and Grace Cloud Enclave emulator
       })
     ).json()) as { readonly linkRef: string; readonly url: string };
     expect(shopLink.url).toContain("instacart.com");
+    const list = (quantity: number) => fetch(`${emulators.grocery.origin}/idp/v1/products/products_link`, {
+      method: "POST", headers: { ...auth, "Idempotency-Key": "vendor-pantry" },
+      body: JSON.stringify({ title: "Pantry", line_items: [{ name: "Milk", quantity }] }),
+    });
+    expect((await list(0)).status).toBe(400);
+    const vendorLink = await (await list(2)).json() as { id: string };
+    expect(vendorLink).toMatchObject({ item_count: 1, products_link_url: `https://www.instacart.com/store/lists/${vendorLink.id}` });
+    expect(await (await list(2)).json()).toMatchObject({ id: vendorLink.id, idempotentReplay: true });
+    expect((await list(3)).status).toBe(409);
 
     const quote = (await (
       await fetch(`${emulators.uberHealth.origin}/v1/quotes`, {

@@ -1,4 +1,4 @@
-/* Authentic Facebook Comet / FDS Light Mode Tokens (captured from www.facebook.com) */
+
 :root,
 .__fb-light-mode:root,
 .__fb-light-mode {
@@ -61,7 +61,6 @@ button, input {
   font-family: inherit;
 }
 
-/* ==================== LOGIN PAGE ==================== */
 .fb-login-page {
   min-height: 100vh;
   display: flex;
@@ -241,7 +240,6 @@ button, input {
   text-decoration: underline;
 }
 
-/* ==================== TOP NAVIGATION BAR ==================== */
 .fb-banner {
   position: fixed;
   top: 0;
@@ -436,7 +434,6 @@ button, input {
   display: block;
 }
 
-/* ==================== ACCOUNT MENU DROPDOWN ==================== */
 .fb-account-menu {
   position: fixed;
   top: 60px;
@@ -507,7 +504,6 @@ button, input {
   flex-shrink: 0;
 }
 
-/* ==================== MAIN 3-COLUMN FEED SHELL ==================== */
 .fb-shell {
   padding-top: calc(var(--header-height) + 16px);
   padding-bottom: 48px;
@@ -612,7 +608,6 @@ button, input {
   text-decoration: underline;
 }
 
-/* ==================== FEED POST CARD (role="article") ==================== */
 .fb-feed-col {
   display: flex;
   flex-direction: column;
@@ -774,7 +769,6 @@ button, input {
   color: var(--accent);
 }
 
-/* ==================== COMMENTS & COMPOSER ==================== */
 .fb-comments-section {
   padding: 8px 16px 14px;
   display: flex;
@@ -874,7 +868,6 @@ button, input {
   cursor: not-allowed;
 }
 
-/* ==================== SHARE DIALOG ==================== */
 .fb-dialog-backdrop {
   position: fixed;
   inset: 0;
@@ -994,7 +987,6 @@ button, input {
   background: var(--primary-button-hover);
 }
 
-/* ==================== SEARCH RESULTS PAGE ==================== */
 .fb-search-layout {
   padding-top: var(--header-height);
   display: grid;

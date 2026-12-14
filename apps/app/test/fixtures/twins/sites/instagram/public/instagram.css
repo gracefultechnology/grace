@@ -1,4 +1,4 @@
-/* Authentic Instagram Polaris / IGDS Light Mode Tokens (captured from www.instagram.com) */
+
 :root,
 .__ig-light-mode,
 ._aa4c {
@@ -51,7 +51,6 @@ button, input, textarea {
   font-family: inherit;
 }
 
-/* ==================== LOGIN PAGE ==================== */
 .ig-login-page {
   min-height: 100vh;
   display: flex;
@@ -202,7 +201,6 @@ button, input, textarea {
   gap: 12px 18px;
 }
 
-/* ==================== APP SHELL & LEFT SIDEBAR ==================== */
 .ig-shell {
   display: flex;
   min-height: 100vh;
@@ -279,7 +277,6 @@ button, input, textarea {
   flex-shrink: 0;
 }
 
-/* ==================== MORE POPOVER MENU ==================== */
 .ig-more-menu {
   position: fixed;
   left: 12px;
@@ -318,7 +315,6 @@ button, input, textarea {
   margin: 6px -8px;
 }
 
-/* ==================== SEARCH DRAWER ==================== */
 .ig-search-drawer {
   position: fixed;
   top: 0;
@@ -408,7 +404,6 @@ button, input, textarea {
   border-radius: 50%;
 }
 
-/* ==================== MAIN CONTENT AREA ==================== */
 .ig-main {
   margin-left: var(--nav-medium-width);
   flex: 1;
@@ -493,7 +488,6 @@ button, input, textarea {
   cursor: pointer;
 }
 
-/* ==================== FEED POST CARD (<article>) ==================== */
 .ig-post {
   border-bottom: 1px solid var(--ig-separator);
   padding-bottom: 16px;
@@ -663,7 +657,6 @@ button, input, textarea {
   cursor: not-allowed;
 }
 
-/* ==================== PROFILE & EXPLORE ==================== */
 .ig-profile-wrap {
   max-width: 935px;
   width: 100%;
@@ -768,7 +761,6 @@ button, input, textarea {
   display: block;
 }
 
-/* ==================== SHARE / REPOST DIALOG ==================== */
 .ig-dialog-backdrop {
   position: fixed;
   inset: 0;

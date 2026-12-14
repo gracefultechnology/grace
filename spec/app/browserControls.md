@@ -167,14 +167,18 @@ pure def lawCheckMyEmailNeedsACodeByEmailAndAMailbox(sentBy: CodeSentBy, mailbox
 
 ## Story: Offer one clear contextual toolbar action for login assist or Home shortcuts
 
-> As Margaret browsing any website (including YouTube, Spotify, Instacart, Uber, TaskRabbit, Facebook, Instagram or Wikipedia), I want the browser toolbar to stay uncluttered with at most one helpful pill: offering my saved login when a secure sign-in form is on screen, or letting me add or remove the current website as a quarter-tile shortcut on Home.
+> As Margaret browsing any website (including YouTube, Spotify, Instacart, Uber, TaskRabbit, Facebook, Instagram or Wikipedia), I want the browser toolbar to stay uncluttered with at most one helpful pill: offering my saved login when a secure sign-in form is on screen, or letting me add the current website as a shortcut on Home.
 
 ### The browser toolbar shows at most one contextual pill, prioritizing secure login assist over Home shortcut actions
 
-On any loaded secure (`https://`) or local loopback test page, when a sign-in form is visible the toolbar prioritizes password-manager login assist (`FillSavedLoginPill` when a matching saved login exists in Passwords, or `OpenPasswordsPill` otherwise — never exposing plaintext passwords to Grace and always leaving the site's Sign in tap to the person). When no sign-in form is visible, the toolbar shows `OnHomePill` if the current website is already saved as a Home quarter-tile shortcut (offering safe 2-step removal, even at the 16-shortcut cap), `AddToHomePill` when space remains under `maxShortcuts` (opening the Name + Label dialog with non-blank Name validation), or `ShortcutsFullPill` when at the 16-shortcut cap (showing calm capacity feedback rather than silently failing). Insecure or unloaded pages show no contextual pill.
+A loaded HTTPS or loopback test page may offer help with a visible login form.
+Android handles account selection and filling. Grace never reads a password.
+Otherwise, Add to Home saves a single shortcut, only when space remains and
+the domain is missing. There is no second Shortcuts action, saved badge or
+removal button in the browser. Editing and removal live in Home shortcuts.
 
 ```quint
-type ToolbarAction = NoToolbarAction | FillSavedLoginPill | OpenPasswordsPill | AddToHomePill | OnHomePill | ShortcutsFullPill
+type ToolbarAction = NoToolbarAction | FillSavedLoginPill | OpenPasswordsPill | AddToHomePill
 
 pure def browserToolbarAction(
   loaded: bool,
@@ -187,9 +191,8 @@ pure def browserToolbarAction(
   if (not(loaded) or not(secureOrLoopback)) NoToolbarAction
   else if (loginVisible and hasSavedLogin) FillSavedLoginPill
   else if (loginVisible) OpenPasswordsPill
-  else if (alreadyOnHome) OnHomePill
-  else if (canAddMore) AddToHomePill
-  else ShortcutsFullPill
+  else if (not(alreadyOnHome) and canAddMore) AddToHomePill
+  else NoToolbarAction
 
 pure def lawLoginAssistNeverAppearsOnInsecurePage(
   loaded: bool, secureOrLoopback: bool, loginVisible: bool, hasSavedLogin: bool, alreadyOnHome: bool, canAddMore: bool
@@ -211,7 +214,7 @@ pure def lawAddToHomeRequiresSecureLoadedPageNotAlreadySaved(
   (browserToolbarAction(loaded, secureOrLoopback, loginVisible, hasSavedLogin, alreadyOnHome, canAddMore) == AddToHomePill) iff
     (loaded and secureOrLoopback and not(loginVisible) and not(alreadyOnHome) and canAddMore)
 
-pure def lawCapacityNeverOffersAddButKeepsOnHomeRemoval(hasSavedLogin: bool): bool =
-  browserToolbarAction(true, true, false, hasSavedLogin, false, false) == ShortcutsFullPill and
-  browserToolbarAction(true, true, false, hasSavedLogin, true, false) == OnHomePill
+pure def lawSavedAndFullPagesHideShortcutActions(hasSavedLogin: bool): bool =
+  browserToolbarAction(true, true, false, hasSavedLogin, false, false) == NoToolbarAction and
+  browserToolbarAction(true, true, false, hasSavedLogin, true, true) == NoToolbarAction
 ```

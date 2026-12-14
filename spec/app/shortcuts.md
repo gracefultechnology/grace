@@ -1,20 +1,28 @@
 # Home quarter-tile web app shortcuts and reflow
 
-Home replaces separate bespoke tabs for videos, music, delivery, rides and home services with quarter-tile web app shortcuts that open directly inside Grace's browser with her on-screen assistive guide. Four quarter tiles fit in one main-card column slot as a 2×2 grid; two tiles stack vertically as a 1×2 half-slot. The person can open any shortcut, add new websites from the browser, remove unwanted shortcuts safely from Settings or the browser, or restore any removed default shortcuts, and Home reflows deterministically without empty slots or empty pages.
+Home keeps the built-in services available alongside quarter-tile web app shortcuts that open directly inside Grace's browser with her on-screen assistive guide. Four quarter tiles fit in one main-card column slot as a 2×2 grid; two tiles stack vertically as a 1×2 half-slot. The person can open any shortcut, add new websites from the browser, remove unwanted shortcuts safely from Settings, or restore any removed default shortcuts, and Home reflows deterministically without empty slots or empty pages.
 
 ## Story: Open everyday web apps from quarter tiles on Home
 
 > As Margaret, I want quarter tiles on Home for YouTube (Videos), Spotify (Music), Instacart (Delivery), Uber (Rides), TaskRabbit (Home Services), Facebook (Social), Instagram (Social) and Wikipedia (Encyclopedia), each showing a real website preview with the site's favicon in the bottom-right corner, so that tapping any tile opens that service straight in Grace's browser where Grace can highlight, scroll, help fill forms and guide me while I tap every sign-in, payment, booking, order, ride or post button myself.
 
-### Eight default shortcuts start ready with preview and favicon metadata, bounded and deduplicated by id and origin
+### Eight default shortcuts start ready with preview and favicon metadata, bounded and deduplicated by id and domain
 
-Every shortcut carries a nonempty identifier, display title, subtitle, destination URL, canonical origin, and optional screenshot preview (`previewDataUrl`) and bottom-right favicon (`faviconDataUrl`) data URLs (empty strings on the eight defaults resolve to their bundled twin screenshot previews and brand favicons; custom shortcuts added from the browser store any provided preview/favicon or fall back cleanly). Up to `maxShortcuts` (16) shortcuts may sit on Home. No two shortcuts share an identifier or canonical origin. Opening a shortcut requires that it exist in the list and records its URL as the destination to open in the [browser](./browser.md). Adding a custom shortcut from the browser requires a secure `https://` or local loopback test destination (`urlAllowed == true`, verified by the browser URL parser at the boundary), distinct id and origin, and available capacity.
+Add to Home and Home shortcuts share one persisted list. Use the registrable domain
+(including private suffixes), or the exact hostname when there is none. Paths,
+ports, letter case and subdomains of the same site cannot add a second tile.
+This grouping never authorizes a credential fill. A secure URL with embedded
+credentials is refused. Validate the destination again on reload. Editing
+changes the name and label in place without changing the destination or order.
+Removal requires confirmation. Cancel leaves the list unchanged.
+
+Every shortcut carries a nonempty identifier, display title, subtitle, destination URL, canonical domain, and optional screenshot preview (`previewDataUrl`) and bottom-right favicon (`faviconDataUrl`) data URLs (empty strings on the eight defaults resolve to their bundled twin screenshot previews and brand favicons; custom shortcuts added from the browser only store bounded, inline raster images or fall back to the site name without contacting a website). Up to `maxShortcuts` (16) shortcuts may sit on Home. No two shortcuts share an identifier or canonical domain. Opening a shortcut requires that it exist in the list and records its URL as the destination to open in the [browser](./browser.md). Adding a custom shortcut from the browser requires a secure `https://` or local loopback test destination (`urlAllowed == true`, verified by the browser URL parser at the boundary), distinct id and domain, and available capacity.
 
 ```quint
 type ShortcutActor = ShortcutPerson | ShortcutHost
 type ShortcutKind = DefaultShortcut | CustomShortcut
 type Shortcut = {
-  id: str, title: str, subtitle: str, url: str, origin: str, kind: ShortcutKind,
+  id: str, title: str, subtitle: str, url: str, domain: str, kind: ShortcutKind,
   previewDataUrl: str, faviconDataUrl: str
 }
 type Shortcuts = { items: List[Shortcut], hasPasswords: bool, homePage: int, lastOpenedUrl: str }
@@ -22,48 +30,48 @@ type Shortcuts = { items: List[Shortcut], hasPasswords: bool, homePage: int, las
 pure val maxShortcuts: int = 16
 pure val quarterClusterSize: int = 4
 pure val emptyShortcut: Shortcut = {
-  id: "", title: "", subtitle: "", url: "", origin: "", kind: CustomShortcut,
+  id: "", title: "", subtitle: "", url: "", domain: "", kind: CustomShortcut,
   previewDataUrl: "", faviconDataUrl: ""
 }
 
 pure val youtubeShortcut: Shortcut = {
   id: "youtube", title: "YouTube", subtitle: "Videos",
-  url: "https://www.youtube.com/", origin: "https://www.youtube.com", kind: DefaultShortcut,
+  url: "https://www.youtube.com/", domain: "youtube.com", kind: DefaultShortcut,
   previewDataUrl: "", faviconDataUrl: ""
 }
 pure val spotifyShortcut: Shortcut = {
   id: "spotify", title: "Spotify", subtitle: "Music",
-  url: "https://open.spotify.com/", origin: "https://open.spotify.com", kind: DefaultShortcut,
+  url: "https://open.spotify.com/", domain: "spotify.com", kind: DefaultShortcut,
   previewDataUrl: "", faviconDataUrl: ""
 }
 pure val instacartShortcut: Shortcut = {
   id: "instacart", title: "Instacart", subtitle: "Delivery",
-  url: "https://www.instacart.com/", origin: "https://www.instacart.com", kind: DefaultShortcut,
+  url: "https://www.instacart.com/", domain: "instacart.com", kind: DefaultShortcut,
   previewDataUrl: "", faviconDataUrl: ""
 }
 pure val uberShortcut: Shortcut = {
   id: "uber", title: "Uber", subtitle: "Rides",
-  url: "https://m.uber.com/", origin: "https://m.uber.com", kind: DefaultShortcut,
+  url: "https://m.uber.com/", domain: "uber.com", kind: DefaultShortcut,
   previewDataUrl: "", faviconDataUrl: ""
 }
 pure val taskrabbitShortcut: Shortcut = {
   id: "taskrabbit", title: "TaskRabbit", subtitle: "Home Services",
-  url: "https://www.taskrabbit.com/", origin: "https://www.taskrabbit.com", kind: DefaultShortcut,
+  url: "https://www.taskrabbit.com/", domain: "taskrabbit.com", kind: DefaultShortcut,
   previewDataUrl: "", faviconDataUrl: ""
 }
 pure val facebookShortcut: Shortcut = {
   id: "facebook", title: "Facebook", subtitle: "Social",
-  url: "https://www.facebook.com/", origin: "https://www.facebook.com", kind: DefaultShortcut,
+  url: "https://www.facebook.com/", domain: "facebook.com", kind: DefaultShortcut,
   previewDataUrl: "", faviconDataUrl: ""
 }
 pure val instagramShortcut: Shortcut = {
   id: "instagram", title: "Instagram", subtitle: "Social",
-  url: "https://www.instagram.com/", origin: "https://www.instagram.com", kind: DefaultShortcut,
+  url: "https://www.instagram.com/", domain: "instagram.com", kind: DefaultShortcut,
   previewDataUrl: "", faviconDataUrl: ""
 }
 pure val wikipediaShortcut: Shortcut = {
   id: "wikipedia", title: "Wikipedia", subtitle: "Encyclopedia",
-  url: "https://en.wikipedia.org/", origin: "https://en.wikipedia.org", kind: DefaultShortcut,
+  url: "https://en.wikipedia.org/", domain: "wikipedia.org", kind: DefaultShortcut,
   previewDataUrl: "", faviconDataUrl: ""
 }
 
@@ -81,13 +89,13 @@ pure val defaultShortcuts: List[Shortcut] = List(
 pure val initial: Shortcuts = { items: defaultShortcuts, hasPasswords: true, homePage: 0, lastOpenedUrl: "" }
 
 pure def validShortcut(entry: Shortcut): bool =
-  entry.id != "" and entry.title != "" and entry.url != "" and entry.origin != ""
+  entry.id != "" and entry.title != "" and entry.url != "" and entry.domain != ""
 
 pure def hasShortcutId(items: List[Shortcut], id: str): bool =
   items.some(s => s.id == id)
 
-pure def hasShortcutOrigin(items: List[Shortcut], origin: str): bool =
-  items.some(s => s.origin == origin)
+pure def hasShortcutDomain(items: List[Shortcut], domain: str): bool =
+  items.some(s => s.domain == domain)
 
 pure def findShortcut(items: List[Shortcut], id: str): Shortcut =
   items.select(s => s.id == id).nthOr(0, emptyShortcut)
@@ -95,48 +103,13 @@ pure def findShortcut(items: List[Shortcut], id: str): Shortcut =
 pure def dedupeShortcuts(items: List[Shortcut]): List[Shortcut] =
   items.foldl(List(), (acc, entry) =>
     if (acc.length() < maxShortcuts and validShortcut(entry) and
-        not(acc.some(s => s.id == entry.id or s.origin == entry.origin)))
+        not(acc.some(s => s.id == entry.id or s.domain == entry.domain)))
       acc.append(entry)
     else acc
   )
 
 pure def missingDefaults(items: List[Shortcut]): List[Shortcut] =
-  defaultShortcuts.select(d => not(items.some(s => s.id == d.id or s.origin == d.origin)))
-
-pure def canAddShortcut(
-  st: Shortcuts, id: str, title: str, subtitle: str, url: str, origin: str,
-  previewDataUrl: str, faviconDataUrl: str, urlAllowed: bool, by: ShortcutActor
-): bool =
-  by == ShortcutPerson and urlAllowed and st.items.length() < maxShortcuts and
-  id != "" and title != "" and url != "" and origin != "" and
-  not(hasShortcutId(st.items, id)) and not(hasShortcutOrigin(st.items, origin))
-
-pure def addShortcut(
-  st: Shortcuts, id: str, title: str, subtitle: str, url: str, origin: str,
-  previewDataUrl: str, faviconDataUrl: str, urlAllowed: bool, by: ShortcutActor
-): Shortcuts = {
-  val updated = st.items.append({
-    id: id, title: title, subtitle: subtitle, url: url, origin: origin, kind: CustomShortcut,
-    previewDataUrl: previewDataUrl, faviconDataUrl: faviconDataUrl
-  })
-  { ...st, items: updated, homePage: clampHomePage(st.homePage, updated, st.hasPasswords) }
-}
-
-pure def canRemoveShortcut(st: Shortcuts, id: str, by: ShortcutActor): bool =
-  by == ShortcutPerson and id != "" and hasShortcutId(st.items, id)
-
-pure def removeShortcut(st: Shortcuts, id: str, by: ShortcutActor): Shortcuts = {
-  val updated = st.items.select(s => s.id != id)
-  { ...st, items: updated, homePage: clampHomePage(st.homePage, updated, st.hasPasswords) }
-}
-
-pure def canRestoreDefaultShortcuts(st: Shortcuts, by: ShortcutActor): bool =
-  by == ShortcutPerson and missingDefaults(st.items).length() > 0 and st.items.length() < maxShortcuts
-
-pure def restoreDefaultShortcuts(st: Shortcuts, by: ShortcutActor): Shortcuts = {
-  val updated = dedupeShortcuts(st.items.concat(missingDefaults(st.items)))
-  { ...st, items: updated, homePage: clampHomePage(st.homePage, updated, st.hasPasswords) }
-}
+  defaultShortcuts.select(d => not(items.some(s => s.id == d.id or s.domain == d.domain)))
 
 pure def canOpenShortcut(st: Shortcuts, id: str, by: ShortcutActor): bool =
   by == ShortcutPerson and id != "" and hasShortcutId(st.items, id)
@@ -167,10 +140,10 @@ pure def hydrateShortcuts(st: Shortcuts, items: List[Shortcut], by: ShortcutActo
 pure def alwaysShortcutsValidAndBounded(st: Shortcuts): bool =
   st.items.length() <= maxShortcuts and st.items.every(s => validShortcut(s))
 
-pure def alwaysShortcutIdsAndOriginsUnique(st: Shortcuts): bool =
+pure def alwaysShortcutIdsAndDomainsUnique(st: Shortcuts): bool =
   st.items.every(s =>
     st.items.select(other => other.id == s.id).length() == 1 and
-    st.items.select(other => other.origin == s.origin).length() == 1
+    st.items.select(other => other.domain == s.domain).length() == 1
   )
 
 pure def alwaysHomePageInBounds(st: Shortcuts): bool =
@@ -199,18 +172,66 @@ pure def sometimesAllShortcutsRemoved(st: Shortcuts): bool =
 
 pure def sometimesDefaultsRestored(st: Shortcuts): bool =
   st.items.length() >= 8 and st.items.some(s => s.kind == CustomShortcut) and
-  defaultShortcuts.every(d => st.items.some(s => s.id == d.id or s.origin == d.origin))
+  defaultShortcuts.every(d => st.items.some(s => s.id == d.id or s.domain == d.domain))
 ```
 
-## Story: Add, remove and reflow Home shortcuts without blank gaps
+## Story: Add, edit, remove and reflow Home shortcuts without blank gaps
 
-> As Margaret, when I add a website from the browser or remove a shortcut I do not use in Settings, I want Home to pack the remaining quarter tiles cleanly into 2×2 groups (or 1×2 stacked vertically for two tiles) and adjust the Home pages without leaving awkward blank slots or stranding me on a vanished page.
+> As Margaret, when I add a website from the browser, change its name or label, or remove a shortcut I do not use in Settings, I want Home to pack the remaining quarter tiles cleanly into 2×2 groups (or 1×2 stacked vertically for two tiles) and adjust the Home pages without leaving awkward blank slots or stranding me on a vanished page.
 
 ### Quarter tiles pack under a Shortcuts header with an Edit button into 2×2 main-card slots (row-major for 3–4, vertical 1×2 for 2) and Home reflows deterministically
 
-Pages 1 and 2 hold the fixed core cards: Calendar beside Email over Internet on Page 1, and Video calling beside Reminders (which keeps Medicines and Refills) on Page 2. From Page 3 onward, Home packs Photos, then each chunk of up to four quarter tiles, then Documents, and Passwords when the password vault card is shown (`hasPasswords == true`). Each non-empty shortcut cluster block renders a top header row (`clusterHeaderTitle == "Shortcuts"` on the left and an `"Edit"` button on the right that opens `Settings → Home shortcuts`), with the up-to-four tiles slightly shorter inside the same overall card column height so the cluster aligns cleanly with full-height main cards. Inside a cluster, 3 or 4 tiles fill **row-major** (`[0, 1]` top row, `[2, 3]` bottom row — so Page 3 groups YouTube | Spotify over Instacart | Uber and Page 4 groups TaskRabbit | Facebook over Instagram | Wikipedia), while 2 tiles stack **vertically (`1×2`)** (`[0]` top, `[1]` bottom) as an exact half-card column. Restoring defaults when custom shortcuts already occupy most slots performs a partial restore up to `maxShortcuts` (16), always growing the list and never dropping any existing shortcut (custom or default). When `hasPasswords == true`, `N = 0..4` yields 4 pages, `N = 5..12` yields 5 pages, and `N = 13..16` yields 6 pages; when `hasPasswords == false`, `PasswordsSlot` is omitted from `homeSlots` and Home compacts to 3 (`N = 0`), 4 (`N = 1..8`), or 5 (`N = 9..16`) pages with zero blank slots (UI consumers of `homePagesFor` MUST gate `page.right` on `page.hasRight`, because `PasswordsSlot` is used only as the dummy placeholder when `hasRight == false`). Removing shortcuts or hiding Passwords clamps `homePage` to `min(homePage, homePageCount - 1)`.
+Pages 1 and 2 hold the fixed core cards: Calendar beside Email over Internet on Page 1, and Reminders with Video calling only when enabled on Page 2. From Page 3 onward, Home packs Photos, then each chunk of up to four quarter tiles, then Documents, and Passwords when the password vault card is shown (`hasPasswords == true`). Each non-empty shortcut cluster block renders a top header row (`clusterHeaderTitle == "Shortcuts"` on the left and an `"Edit"` button on the right that opens `Settings → Home shortcuts`), with the up-to-four tiles slightly shorter inside the same overall card column height so the cluster aligns cleanly with full-height main cards. Inside a cluster, 3 or 4 tiles fill **row-major** (`[0, 1]` top row, `[2, 3]` bottom row — so Page 3 groups YouTube | Spotify over Instacart | Uber and Page 4 groups TaskRabbit | Facebook over Instagram | Wikipedia), while 2 tiles stack **vertically (`1×2`)** (`[0]` top, `[1]` bottom) as an exact half-card column. Restoring defaults when custom shortcuts already occupy most slots performs a partial restore up to `maxShortcuts` (16), always growing the list and never dropping any existing shortcut (custom or default). When `hasPasswords == true`, `N = 0..4` yields 4 pages, `N = 5..12` yields 5 pages, and `N = 13..16` yields 6 pages; when `hasPasswords == false`, `PasswordsSlot` is omitted from `homeSlots` and Home compacts to 3 (`N = 0`), 4 (`N = 1..8`), or 5 (`N = 9..16`) pages with zero blank slots (UI consumers of `homePagesFor` MUST gate `page.right` on `page.hasRight`, because `PasswordsSlot` is used only as the dummy placeholder when `hasRight == false`). Removing shortcuts or hiding Passwords clamps `homePage` to `min(homePage, homePageCount - 1)`.
 
 ```quint
+pure def canAddShortcut(
+  st: Shortcuts, id: str, title: str, subtitle: str, url: str, domain: str,
+  previewDataUrl: str, faviconDataUrl: str, urlAllowed: bool, by: ShortcutActor
+): bool =
+  by == ShortcutPerson and urlAllowed and st.items.length() < maxShortcuts and
+  id != "" and title != "" and url != "" and domain != "" and
+  not(hasShortcutId(st.items, id)) and not(hasShortcutDomain(st.items, domain))
+
+pure def addShortcut(
+  st: Shortcuts, id: str, title: str, subtitle: str, url: str, domain: str,
+  previewDataUrl: str, faviconDataUrl: str, urlAllowed: bool, by: ShortcutActor
+): Shortcuts = {
+  val updated = st.items.append({
+    id: id, title: title, subtitle: subtitle, url: url, domain: domain, kind: CustomShortcut,
+    previewDataUrl: previewDataUrl, faviconDataUrl: faviconDataUrl
+  })
+  { ...st, items: updated, homePage: clampHomePage(st.homePage, updated, st.hasPasswords) }
+}
+
+pure def canEditShortcut(st: Shortcuts, id: str, title: str, subtitle: str, by: ShortcutActor): bool =
+  by == ShortcutPerson and title != "" and hasShortcutId(st.items, id)
+
+pure def editShortcut(st: Shortcuts, id: str, title: str, subtitle: str, by: ShortcutActor): Shortcuts =
+  { ...st, items: st.items.listMap(s => if (s.id == id) { ...s, title: title, subtitle: subtitle } else s) }
+
+pure def stepEditKeepsDestinations(before: Shortcuts, via: str, after: Shortcuts): bool =
+  via == "editShortcut" implies (
+    after.items.listMap(s => s.id) == before.items.listMap(s => s.id) and
+    after.items.listMap(s => s.url) == before.items.listMap(s => s.url) and
+    after.items.listMap(s => s.domain) == before.items.listMap(s => s.domain)
+  )
+
+pure def canRemoveShortcut(st: Shortcuts, id: str, by: ShortcutActor): bool =
+  by == ShortcutPerson and id != "" and hasShortcutId(st.items, id)
+
+pure def removeShortcut(st: Shortcuts, id: str, by: ShortcutActor): Shortcuts = {
+  val updated = st.items.select(s => s.id != id)
+  { ...st, items: updated, homePage: clampHomePage(st.homePage, updated, st.hasPasswords) }
+}
+
+pure def canRestoreDefaultShortcuts(st: Shortcuts, by: ShortcutActor): bool =
+  by == ShortcutPerson and missingDefaults(st.items).length() > 0 and st.items.length() < maxShortcuts
+
+pure def restoreDefaultShortcuts(st: Shortcuts, by: ShortcutActor): Shortcuts = {
+  val updated = dedupeShortcuts(st.items.concat(missingDefaults(st.items)))
+  { ...st, items: updated, homePage: clampHomePage(st.homePage, updated, st.hasPasswords) }
+}
+
 type ClusterGeometry = EmptyCluster | SingleQuarter | VerticalPair | ThreeQuarters | FullTwoByTwo
 type ClusterFillDirection = RowMajor | VerticalColumn
 type ChunkAcc = { full: List[List[Shortcut]], current: List[Shortcut] }
@@ -366,12 +387,12 @@ pure def sometimesHomePageClamped(st: Shortcuts): bool =
 
 pure val customWeatherShortcut: Shortcut = {
   id: "weather", title: "Weather", subtitle: "Forecast",
-  url: "https://weather.example/", origin: "https://weather.example", kind: CustomShortcut,
+  url: "https://weather.example/", domain: "weather.example", kind: CustomShortcut,
   previewDataUrl: "", faviconDataUrl: ""
 }
 pure val customNewsShortcut: Shortcut = {
   id: "news", title: "Local News", subtitle: "News",
-  url: "https://news.example/", origin: "https://news.example", kind: CustomShortcut,
+  url: "https://news.example/", domain: "news.example", kind: CustomShortcut,
   previewDataUrl: "", faviconDataUrl: ""
 }
 
@@ -379,7 +400,7 @@ pure val idValues = Set("", "youtube", "spotify", "wikipedia", "weather", "news"
 pure val titleValues = Set("", "Weather", "Local News")
 pure val subtitleValues = Set("", "Forecast", "Website")
 pure val urlValues = Set("", "https://weather.example/", "https://news.example/", "https://www.youtube.com/")
-pure val originValues = Set("", "https://weather.example", "https://news.example", "https://www.youtube.com")
+pure val domainValues = Set("", "weather.example", "news.example", "youtube.com")
 pure val previewDataUrlValues = Set("", "data:image/webp;base64,preview")
 pure val faviconDataUrlValues = Set("", "data:image/svg+xml;base64,favicon")
 pure val pageValues = Set(-1, 0, 1, 2, 3, 4, 5, 6)
@@ -394,7 +415,7 @@ pure val itemsValues = Set(
 )
 ```
 
-## Story: Everyday assistive journeys across the seven default web apps
+## Story: Everyday assistive journeys across the eight default web apps
 
 > As Margaret using any of the eight default quarter tiles — YouTube, Spotify, Instacart, Uber, TaskRabbit, Facebook, Instagram or Wikipedia — I want Grace to help me find what I want, fill ordinary search or detail fields when I ask, offer my saved login when a sign-in screen appears, and always point at every Sign in, Pay, Request ride, Confirm booking, Cancel, Post or Share button so my own tap makes every consequential decision.
 
@@ -406,9 +427,22 @@ pure val itemsValues = Set(
 - **Facebook & Instagram (`Social`)**: login/out (user taps), search people or posts, like a post, reshare/repost (user always taps Share / Repost), draft a comment (Grace may help type), and publish the comment (user always taps Post).
 - **Wikipedia (`Encyclopedia`)**: search articles with autocomplete, open an article, jump to Table of Contents sections, toggle appearance text size (Small / Standard / Large), sign in via password-manager login assist (user taps Log in), star/unstar Watchlist articles, open Random article, and sign out (user taps Log out).
 
-### Opening any of the eight default web app shortcuts records its canonical destination URL without mutating the shortcut list
+### Each default shortcut opens only its own website when the person taps
 
-Tapping any of the eight default quarter tiles — YouTube, Spotify, Instacart, Uber, TaskRabbit, Facebook, Instagram or Wikipedia — opens that web app's canonical `https://` URL directly in Grace's assistive browser while leaving the Home shortcut list and current page intact.
+Opening a tile only navigates to its destination. It never changes another
+tile or signs the person in. The [website guide](./billCues.md) uses only
+controls on the current page and leaves each final action to the person.
+
+~~~quint
+pure def lawAllEightSitesOpenOnlyAtThePersonsRequest(by: ShortcutActor): bool =
+  defaultShortcuts.length() == 8 and defaultShortcuts.every(site =>
+    (canOpenShortcut(initial, site.id, by) iff by == ShortcutPerson) and
+    (canOpenShortcut(initial, site.id, by) implies
+      (openShortcut(initial, site.id, by).lastOpenedUrl == site.url and
+       openShortcut(initial, site.id, by).items == initial.items)))
+~~~
+
+Opening a default shortcut keeps the current Home page. Wikipedia remains one of the eight destinations.
 
 ```quint
 pure def lawOpeningDefaultShortcutLoadsItsCanonicalUrl(id: str): bool =

@@ -35,10 +35,11 @@ const ui = {
 
 function esc(value) {
   return String(value ?? "")
-    .replaceAll("&", "&amp;")
-    .replaceAll("<", "&lt;")
-    .replaceAll(">", "&gt;")
-    .replaceAll('"', "&quot;");
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
 }
 
 function money(cents) {
@@ -468,6 +469,7 @@ function renderCheckout() {
           <section class="ic-card" aria-label="Payment method">
             <h3>3. Payment method</h3>
             <p style="margin:0;font-weight:700;">${esc(st.paymentMethod)}</p>
+            <button type="button" id="ic-change-card" class="ic-tip-pill">Use Visa ending in ${st.paymentMethod.endsWith("4242") ? "0002" : "4242"}</button>
             <p style="margin:4px 0 0;font-size:13px;color:#56595E;">Delivery fees, service fees, and any extra charges will be covered by your selected payment method.</p>
           </section>
 
@@ -999,8 +1001,26 @@ function bindEvents(route) {
   }
 
   const placeOrderBtn = document.getElementById("ic-place-order-btn");
+  const changeCard = document.getElementById("ic-change-card");
+  if (changeCard) {
+    changeCard.addEventListener("click", async () => {
+      changeCard.disabled = true;
+      if (placeOrderBtn) placeOrderBtn.disabled = true;
+      const paymentMethod = ui.state.paymentMethod.endsWith("4242") ? "Visa •••• 0002" : "Visa •••• 4242";
+      try {
+        const res = await apiPost("/api/instacart/checkout/update", { paymentMethod });
+        ui.state = res.state;
+        ui.checkoutError = "";
+      } catch (err) {
+        ui.checkoutError = err.message;
+      }
+      render();
+    });
+  }
   if (placeOrderBtn) {
     placeOrderBtn.addEventListener("click", async () => {
+      placeOrderBtn.disabled = true;
+      if (changeCard) changeCard.disabled = true;
       ui.checkoutError = "";
       try {
         const res = await apiPost("/api/instacart/checkout/place-order");

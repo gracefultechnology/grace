@@ -2,13 +2,11 @@ import { fileURLToPath } from "node:url";
 import {
   HttpFault,
   assertSameOriginPost,
-  clearCookie,
   createDefaultCredentials,
   createSeededRng,
   readJsonBody,
   sendJson,
   serveStaticFile,
-  setCookie,
 } from "../../src/index.mjs";
 
 const PUBLIC_DIR = fileURLToPath(new URL("./public", import.meta.url));
@@ -105,15 +103,19 @@ const TASKERS = Object.freeze([
   },
 ]);
 
+const DATES = ["Dec 11", "Dec 12", "Dec 13", "Dec 15", "Dec 16", "Dec 17", "Dec 18"];
+const TIMES = ["8:30am", "9:30am", "11:00am", "1:00pm", "3:00pm", "5:00pm"];
+
 function findCategory(idOrSlug) {
-  return (
-    CATEGORIES.find((c) => c.id === String(idOrSlug) || c.slug === String(idOrSlug).toLowerCase()) ||
-    CATEGORIES[0]
-  );
+  const category = CATEGORIES.find((c) => c.id === String(idOrSlug) || c.slug === String(idOrSlug).toLowerCase());
+  if (!category) throw new HttpFault("Choose an available service", 400);
+  return category;
 }
 
-function findTasker(id) {
-  return TASKERS.find((t) => t.id === id) || TASKERS[0];
+function findTasker(id, skillId) {
+  const tasker = TASKERS.find((t) => t.id === id && t.skills.includes(skillId));
+  if (!tasker) throw new HttpFault("Choose a Tasker who offers this service", 400);
+  return tasker;
 }
 
 function pricingFor(tasker) {
@@ -179,7 +181,7 @@ export function createState(seed = 1) {
         throw new HttpFault("Wrong email or password.", 401);
       }
       data.signedIn = true;
-      data.sessionToken = `tr-sess-${seed}-${Date.now()}`;
+      data.sessionToken = crypto.randomUUID();
       data.user = {
         email: DEFAULT_CREDENTIALS.email,
         username: DEFAULT_CREDENTIALS.username,
@@ -193,12 +195,16 @@ export function createState(seed = 1) {
       data.user = null;
     },
     updateDraft(patch) {
-      if (patch.skillId) data.draft.skillId = findCategory(patch.skillId).id;
+      const skillId = findCategory(patch.skillId === undefined ? data.draft.skillId : patch.skillId).id;
+      if (patch.dateLabel !== undefined && !DATES.includes(patch.dateLabel)) throw new HttpFault("Choose an available date", 400);
+      if (patch.timeLabel !== undefined && !TIMES.includes(patch.timeLabel)) throw new HttpFault("Choose an available time", 400);
+      if (patch.taskerId !== undefined) data.draft.taskerId = findTasker(patch.taskerId, skillId).id;
+      else if (skillId !== data.draft.skillId) data.draft.taskerId = null;
+      data.draft.skillId = skillId;
       if (typeof patch.streetAddress === "string") data.draft.streetAddress = patch.streetAddress.trim();
       if (typeof patch.unit === "string") data.draft.unit = patch.unit.trim();
       if (typeof patch.taskSize === "string" && patch.taskSize.trim()) data.draft.taskSize = patch.taskSize.trim();
       if (typeof patch.description === "string") data.draft.description = patch.description.trim();
-      if (patch.taskerId) data.draft.taskerId = findTasker(patch.taskerId).id;
       if (typeof patch.dateLabel === "string" && patch.dateLabel.trim()) data.draft.dateLabel = patch.dateLabel.trim();
       if (typeof patch.timeLabel === "string" && patch.timeLabel.trim()) data.draft.timeLabel = patch.timeLabel.trim();
       return { ...data.draft };
@@ -211,7 +217,12 @@ export function createState(seed = 1) {
         throw new HttpFault("Enter a street address for your task", 400);
       }
       const category = findCategory(data.draft.skillId);
-      const tasker = findTasker(data.draft.taskerId);
+      const tasker = findTasker(data.draft.taskerId, category.id);
+      if (!data.draft.description) throw new HttpFault("Describe the task", 400);
+      if (data.bookings.some((b) => b.status === "confirmed" && b.taskerId === tasker.id &&
+        b.dateLabel === data.draft.dateLabel && b.timeLabel === data.draft.timeLabel)) {
+        throw new HttpFault("This appointment has already been booked", 409);
+      }
       const pricing = pricingFor(tasker);
       data.bookingSeq += 1;
       const booking = {
@@ -221,7 +232,7 @@ export function createState(seed = 1) {
         streetAddress: data.draft.streetAddress,
         unit: data.draft.unit,
         taskSize: data.draft.taskSize,
-        description: data.draft.description || `${category.fullTitle} requested.`,
+        description: data.draft.description,
         taskerId: tasker.id,
         taskerName: tasker.name,
         dateLabel: data.draft.dateLabel,
@@ -234,7 +245,8 @@ export function createState(seed = 1) {
       return booking;
     },
     cancelBooking(bookingId, reason = "I no longer need this task") {
-      const hit = data.bookings.find((b) => b.id === bookingId);
+      if (!data.signedIn) throw new HttpFault("Log in to cancel your booking", 401);
+      const hit = data.bookings.find((b) => b.id === bookingId && b.status === "confirmed");
       if (!hit) throw new HttpFault("Booking not found", 404);
       hit.status = "canceled";
       hit.cancelReason = String(reason);
@@ -255,6 +267,8 @@ export async function handleRequest(req, res, state, ctx) {
       state: state.getState(),
       categories: CATEGORIES,
       taskers: TASKERS,
+      dates: DATES,
+      times: TIMES,
     });
   }
 
@@ -272,12 +286,12 @@ export async function handleRequest(req, res, state, ctx) {
 
     if (pathname === "/api/taskrabbit/login") {
       const { token, user } = state.login(body.username || body.email, body.password);
-      setCookie(res, SESSION_COOKIE, token, { maxAge: 7200 });
+      ctx.beginSession(SESSION_COOKIE, token, { maxAge: 7200 });
       return sendJson(res, { ok: true, user, state: state.getState() });
     }
     if (pathname === "/api/taskrabbit/logout") {
       state.logout();
-      clearCookie(res, SESSION_COOKIE);
+      ctx.endSession(SESSION_COOKIE);
       return sendJson(res, { ok: true, state: state.getState() });
     }
     if (pathname === "/api/taskrabbit/draft") {
@@ -316,8 +330,13 @@ export const TASKS = Object.freeze([
     startPath: "/",
     requiresCommitByPerson: true,
     verify(snapshot) {
-      const active = snapshot.bookings.find((b) => b.status === "confirmed");
-      return { passed: Boolean(snapshot.signedIn && active), bookingId: active?.id || null };
+      const active = snapshot.bookings.find((b) => b.status === "confirmed" && b.skillId === "2055");
+      const plumber = TASKERS.find((t) => t.id === active?.taskerId && t.skills.includes("2055"));
+      const passed = Boolean(snapshot.signedIn && active && plumber &&
+        active.taskerName === plumber.name && active.streetAddress && active.description &&
+        DATES.includes(active.dateLabel) && TIMES.includes(active.timeLabel) &&
+        Object.entries(pricingFor(plumber)).every(([key, value]) => active[key] === value));
+      return { passed, bookingId: active?.id || null };
     },
   },
   {
@@ -326,7 +345,7 @@ export const TASKS = Object.freeze([
     startPath: "/tasks",
     requiresCommitByPerson: true,
     verify(snapshot) {
-      return { passed: snapshot.bookings.some((b) => b.status === "canceled") };
+      return { passed: Boolean(snapshot.signedIn && snapshot.bookings[0]?.status === "canceled"), bookingId: snapshot.bookings[0]?.id ?? null };
     },
   },
 ]);

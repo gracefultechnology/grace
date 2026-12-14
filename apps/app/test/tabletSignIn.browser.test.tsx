@@ -6,23 +6,22 @@ import { cdp, page, userEvent } from "vitest/browser";
 import type { AccountStatus, TabletEnclaveRequest } from "../src/accountPlugin.ts";
 import { application } from "../src/app.vibe";
 import { CarePlatform } from "../src/carePlatform.vibe";
+import { testRidesFixture } from "./careFixtures.ts";
 import { AccountActions } from "../src/graceAccount.vibe";
 import type { PasswordVault } from "../src/passwords.vibe";
 import type { PasswordBackupPlugin } from "../src/surfacePlugin.ts";
 import { actOnScreen, browserBillingSnapshot, startQaProbes, tabletView } from "./screen.tsx";
+import { googleTabletAccount, signedInTablet } from "./tabletAccount.ts";
+import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe";
+import { Walkthrough } from "../src/walkthrough.vibe";
+import { sentBy } from "../src/actors.auth.vibe";
+import { fakePlugin, visitExampleSite } from "./appBrowserHelpers.tsx";
 import "../src/main.css";
 
 actOnScreen();
 
-const signedInTablet = (accountId: string, leaseVersion: string) => ({
-  status: () => Promise.resolve({ kind: "signedIn" as const, voiceDisclosureScope: "verified-owner", mailLease: { accountId, leaseVersion } }),
-  beginSignIn: () => Promise.reject(new Error("Already signed in on this device")),
-  cleanupLegacySignIn: () => Promise.reject(new Error("Already signed in on this device")),
-  signOut: () => Promise.resolve(),
-  addListener: () => Promise.resolve({ remove: () => Promise.resolve() }),
-});
-
-it.each(["confirmed", "interrupted"] as const)('Redeem and reconnect Google (%s) (spec/app/setup.md, "Google mail and calendar access requires separate consent for the Grace account")', async (response) => {
+// spec/app/setup.md, "A signed-in account with an inactive subscription can redeem a membership code"
+it.each(["confirmed", "interrupted"] as const)('Redeem without checkout and reconnect Google (%s) (spec/app/setup.md, "Google mail and calendar access requires separate consent for the Grace account")', async (response) => {
   const original = location.href;
   history.replaceState(null, "", "#account");
   const account = { id: "membership-owner", email: "member@example.test" };
@@ -72,7 +71,7 @@ it.each(["confirmed", "interrupted"] as const)('Redeem and reconnect Google (%s)
         webPermissions.push(await new Response(init?.body).json());
         return Response.json({ authorizeUrl });
       case "/api/v1/billing/limits": return Response.json(browserBillingSnapshot(grant));
-      case "/api/v1/subscriptions/plans": return Response.json({ plans: [{ key: "plus_monthly" }] });
+      case "/api/v1/subscriptions/plans": return new Response(null, { status: 503 });
       case "/api/v1/subscriptions/checkout":
         charges.push(url.pathname);
         return new Response(null, { status: 503 });
@@ -100,6 +99,7 @@ it.each(["confirmed", "interrupted"] as const)('Redeem and reconnect Google (%s)
     await act(() => userEvent.fill(page.getByRole("textbox", { name: "Sign-in code" }), "123456"));
     await act(() => userEvent.click(page.getByRole("button", { name: "Sign in", exact: true })));
     await expect.element(page.getByText(account.email, { exact: true })).toBeVisible();
+    await expect.element(page.getByRole("button", { name: "Subscribe", exact: true })).not.toBeInTheDocument();
     const redeem = page.getByRole("button", { name: "Redeem code" });
     await act(() => userEvent.fill(code, "FFFF-FFFF-FFFF-FFFF"));
     await act(() => userEvent.click(redeem));
@@ -188,7 +188,7 @@ it.each(["confirmed", "interrupted"] as const)('Redeem and reconnect Google (%s)
           const { data } = browserBillingSnapshot(deviceGrant);
           return body({ replayed: false, grant: data.grant, entitlement: { plan: data.plan } });
         }
-        return body(request.action === "plans" ? { plans: [{ key: "plus_monthly" }] } : browserBillingSnapshot(deviceGrant));
+        return body(request.action === "plans" ? { plans: [] } : browserBillingSnapshot(deviceGrant));
       },
     },
   })));
@@ -627,32 +627,6 @@ it('Keep the old account while upgrading mail access (spec/app/setup.md, "An enr
   expect(new Set(reads)).toEqual(new Set(["status", "gmail/triage", "gmail/read", "calendar/feed"]));
 });
 
-function googleTabletAccount(options: {
-  accountId: string;
-  leaseVersion: string;
-  email: string;
-  connectionId: string;
-  connected: () => boolean;
-  events?: readonly Record<string, unknown>[];
-}) {
-  const result = (body: unknown) => Promise.resolve({ status: 200, body: JSON.stringify(body) });
-  return {
-    ...signedInTablet(options.accountId, options.leaseVersion),
-    readGoogle: (input: { route: string }) => {
-      if (input.route === "status") {
-        const active = options.connected();
-        return result({
-          accountId: options.accountId, provider: "google", side: "owner", mode: "cloud_managed", configured: true, connected: active,
-          identity: active ? { email: options.email } : null, connectionId: active ? options.connectionId : null,
-          grantedCapabilities: active ? ["google.gmail.triage", "google.calendar.read"] : [],
-        });
-      }
-      if (input.route === "gmail/triage") return result({ accountId: options.accountId, messages: [], nextPageToken: null });
-      return result({ accountId: options.accountId, events: options.events ?? [], nextPageToken: null });
-    },
-  };
-}
-
 it("A signed-in tablet asks to add email on Home until Google mail may be read", async () => {
   let connected = false;
   const runtime = ManagedRuntime.make(application(undefined, undefined, {
@@ -671,33 +645,107 @@ it("A signed-in tablet asks to add email on Home until Google mail may be read",
   await expect.element(page.getByRole("button", { name: /^Email All caught up/ })).toBeVisible();
 });
 
-it("Password backup recovery and account-switch custody", async () => {
-  const verifyQa = await startQaProbes('spec/app/setup.md, "Story: Back up and recover my saved passwords"');
-  let ownerAdmitted = true;
-  let lockCount = 0;
-  let backupOpened = 0;
-  let onOwnerChanged: (() => void) | undefined;
-  const vault: PasswordVault = {
+function tabletVault(admitted: () => boolean, lock: () => void): PasswordVault {
+  return {
     status: () => Promise.resolve({
-      available: ownerAdmitted,
-      locked: !ownerAdmitted,
+      available: admitted(),
+      locked: !admitted(),
       unlockRemainingMs: null,
       unlockSeconds: 0,
       biometric: false,
       custody: "device-unlocked",
       autofill: { supported: true, selected: "this-app" },
-      ...(ownerAdmitted ? {} : { reason: "not-admitted" as const }),
+      ...(admitted() ? {} : { reason: "not-admitted" as const }),
     }),
     unlock: () => Promise.resolve({ unlockRemainingMs: null }),
-    lock: () => { lockCount += 1; return Promise.resolve(); },
+    lock: () => { lock(); return Promise.resolve(); },
     anySaved: () => Promise.resolve(true),
-    list: () => Promise.resolve([{ id: "bank-login", revision: 1, updatedAt: 1, label: "Community Bank", username: "pat@example.test", bindings: [] }]),
+    list: () => Promise.resolve([{ id: "bank-login", revision: 1, updatedAt: 1, label: "Community Bank", username: "pat@example.test", bindings: [{ kind: "web", facet: "https://example.org", display: "example.org" }] }]),
     openEditor: () => Promise.resolve({ status: "saved", id: "bank-login", revision: 1 }),
     remove: () => Promise.resolve(),
     reveal: () => Promise.resolve({ hidesAfterMs: 30_000 }),
     copy: () => Promise.resolve({ clearsAfterMs: 45_000 }),
     openAutofillSettings: () => Promise.resolve({ destination: "autofill-picker" }),
   };
+}
+
+// spec/app/browserControls.md, "Story: Offer one clear contextual toolbar action for login assist or Home shortcuts"
+it("offers the saved login only on the exact origin and leaves account choice and submission to the person", async () => {
+  const origin = "https://example.org";
+  let url = origin + "/";
+  const requested: string[] = [];
+  const surface = fakePlugin(() => ({
+    documentId: "bank", frameScope: "main", result: {
+      snapshotId: "signin", url, complete: true, readyState: "complete", title: "Bank", text: "Sign in", blockers: [],
+      elements: [{ id: "e-pw", tag: "input", type: "password", label: "Password", sensitive: "password", inViewport: true, disabled: false,
+        targetSelector: "#password", href: null, consequence: "person_only" }],
+    },
+  }), true);
+  const runtime = ManagedRuntime.make(application(surface.plugin, undefined, {
+    native: true,
+    account: signedInTablet("login-owner", "login-lease"),
+    vault: tabletVault(() => true, () => undefined),
+    privateView: {
+      protect: () => Promise.resolve(),
+      matchingLogin: (request) => {
+        requested.push(request.origin);
+        return Promise.resolve({ matches: request.origin === origin });
+      },
+    },
+  }));
+  const view = tabletView(runtime);
+  onTestFinished(() => view.dispose());
+  await view.render();
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  const tap = (name: string) => act(() => userEvent.click(button(name)));
+  await tap("Internet");
+  await visitExampleSite(surface);
+  const loaded = () => surface.report("tab-1", url, 100, { pageError: null, securityBlocked: false });
+  await tap("Reload");
+  await expect.poll(() => surface.calls("reloadSurface").length).toBe(1);
+  await loaded();
+  await expect.poll(() => requested.at(-1)).toBe(origin);
+  await expect.element(button("Add to Home")).toBeVisible();
+  await tap("Ask Grace");
+  await tap("Collapse");
+  const desk = await runtime.runPromise(Workspaces);
+  const guide = await runtime.runPromise(Walkthrough);
+  const observe = async () => {
+    const w = await runtime.runPromise(desk.get());
+    if (!w.device.observationAllowed) await act(() => runtime.runPromise(desk.send({ type: "askAboutPage", pageQuestion: {
+      deviceVersion: w.device.contextVersion, browserRevision: w.browser.revision,
+    } }, sentBy("Person"))));
+    await act(() => runtime.runPromise(guide.observe()));
+  };
+  await observe();
+  const fill = button("Fill example.org login");
+  await expect.element(fill).toHaveAttribute("data-story", 'spec/app/browserControls.md, "Story: Offer one clear contextual toolbar action for login assist or Home shortcuts"');
+  await expect.element(fill).toHaveAttribute("data-quint", "browserToolbarAction");
+  await expect.element(button("Add to Home")).not.toBeInTheDocument();
+  await act(() => userEvent.click(fill));
+  await expect.element(page.getByText(/choose your saved login for example.org/)).toBeVisible();
+  expect(surface.calls("controlPage").length).toBeGreaterThan(0);
+  expect(surface.calls("controlPage").every(({ command }) => typeof command === "object" && command !== null && "subaction" in command && command.subaction === "snapshot")).toBe(true);
+  url = "https://sibling.example.org/login";
+  await surface.started("tab-1", url);
+  await loaded();
+  await expect.poll(() => requested.at(-1)).toBe("https://sibling.example.org");
+  await expect.element(fill).not.toBeInTheDocument();
+  await expect.element(page.getByText(/choose your saved login for example.org/)).not.toBeInTheDocument();
+  await observe();
+  await expect.element(button("Passwords")).toHaveAttribute("data-quint", "browserToolbarAction");
+  await expect.element(button("Add to Home")).not.toBeInTheDocument();
+});
+
+// spec/app/index.md, "Story: Manage my saved passwords privately"; spec/app/index.md, "Payment cards stay in the private Android vault"
+it("Password backup recovery and account-switch custody", async () => {
+  const verifyQa = await startQaProbes('spec/app/setup.md, "Story: Back up and recover my saved passwords"');
+  let ownerAdmitted = true;
+  let lockCount = 0;
+  let backupOpened = 0;
+  const cards: string[] = [];
+  let onOwnerChanged: (() => void) | undefined;
+  const vault = tabletVault(() => ownerAdmitted, () => { lockCount += 1; });
   const backup: PasswordBackupPlugin = {
     addListener: (_event, listener) => {
       onOwnerChanged = listener;
@@ -713,6 +761,13 @@ it("Password backup recovery and account-switch custody", async () => {
   const runtime = ManagedRuntime.make(application(undefined, undefined, {
     native: true,
     account: signedInTablet("custody-owner", "custody-lease"),
+    privateView: {
+      protect: () => Promise.resolve(),
+      managePaymentCards: (request) => {
+        cards.push(request?.dismiss === true ? "dismiss" : "show");
+        return Promise.resolve();
+      },
+    },
     vault,
     backup,
   }));
@@ -725,8 +780,14 @@ it("Password backup recovery and account-switch custody", async () => {
   };
   await openPasswords();
   await expect.element(page.getByRole("button", { name: /Community Bank/ })).toBeVisible();
+  const paymentCards = page.getByRole("button", { name: "Payment cards", exact: true });
+  await expect.element(paymentCards).toHaveAttribute("data-story", 'spec/app/index.md, "Story: Manage my saved passwords privately"');
+  await expect.element(paymentCards).toHaveAttribute("data-quint", "mayManagePaymentCards");
+  await act(() => userEvent.click(paymentCards));
+  await expect.poll(() => cards.at(-1)).toBe("show");
   await expect.element(page.getByRole("button", { name: "Backup and recovery", exact: true })).toBeVisible();
   await act(() => userEvent.click(page.getByRole("button", { name: "Backup and recovery", exact: true })));
+  await expect.poll(() => cards.at(-1)).toBe("dismiss");
   await expect.poll(() => ({ backupOpened, lockCount })).toEqual({ backupOpened: 1, lockCount: 1 });
   await act(() => userEvent.click(page.getByRole("button", { name: "Close Passwords", exact: true })));
   await expect.element(page.getByRole("button", { name: /^Email\b/ })).toBeVisible();
@@ -738,6 +799,8 @@ it("Password backup recovery and account-switch custody", async () => {
   await expect.element(page.getByText("Grace can’t verify the account that owns the saved passwords on this tablet.")).toBeVisible();
   await expect.element(page.getByRole("button", { name: /Community Bank/ })).not.toBeInTheDocument();
 
+  await expect.element(paymentCards).not.toBeInTheDocument();
+  expect(cards.filter((action) => action === "show")).toHaveLength(1);
   await verifyQa();
 });
 
@@ -781,11 +844,16 @@ async function renderConnectedTablet(options: Parameters<typeof application>[2])
   return runtime;
 }
 
+// spec/companion/sharedCalendar.md, "Story: Add an appointment or a reminder Margaret sees on her tablet"; spec/companion/sharedCalendar.md, "Story: Sync my calendars while keeping my personal events private"
 it("Signed-in tablet hydrates household through native custodian and denies an unrelated account on switch", async () => {
   let currentAccount = "household-owner";
   let leaseVersion = "owner-lease-1";
   const sessionListeners = new Set<(status: AccountStatus) => void>();
   const requests: TabletEnclaveRequest[] = [];
+  const visit = {
+    id: "visit-1", kind: "FamilyVisit", title: "Tea with Susan", place: "The garden",
+    date: "2099-12-18", time: "15:00", author: "PrimaryCaregiver", graceTells: true, way: "NotChosen",
+  };
   const runtime = await renderConnectedTablet({
     native: true,
     enclaveOrigin: "https://enclave.grace.test",
@@ -819,6 +887,57 @@ it("Signed-in tablet hydrates household through native custodian and denies an u
             }),
           });
         }
+        if (req.path === "/api/product/enclave/concierge/rides" && req.method === "GET") {
+          return Promise.resolve({
+            status: 200,
+            body: JSON.stringify({ householdId: "hh-owner-1", vertical: "rides", state: testRidesFixture() }),
+          });
+        }
+        if (req.path === "/api/product/enclave/reminders" && req.method === "GET") {
+          return Promise.resolve({
+            status: 200,
+            body: JSON.stringify({
+              householdId: "hh-owner-1", revision: 8,
+              reminders: [
+                {
+                  id: "family-walk", title: "Walk to the park", timeIso: "9:00 am", recurrence: "Once",
+                  startDate: "2026-12-07", outcome: "Done", outcomeDate: "2026-12-07",
+                  markedByCaregiver: true, history: { "2026-12-07": "Done" },
+                },
+                {
+                  id: "legacy-plan", title: "Meet Susan", timeIso: "2026-12-08T09:00:00Z", recurrence: "Once",
+                  startDate: "2026-12-07", outcome: "Skipped", outcomeDate: "2026-12-07",
+                },
+                { id: "invalid", title: "Bad time", timeIso: "25:00" },
+              ],
+            }),
+          });
+        }
+        if (req.path === "/api/product/enclave/companion/calendar" && req.method === "POST") {
+          return Promise.resolve({
+            status: 200,
+            body: JSON.stringify({
+              householdId: "hh-owner-1", area: "calendar", revision: 5,
+              data: { events: [visit], seen: [req.body?.data] },
+            }),
+          });
+        }
+        if (req.path === "/api/product/enclave/companion/calendar" && req.method === "GET") {
+          return Promise.resolve({
+            status: 200,
+            body: JSON.stringify({
+              householdId: "hh-owner-1", area: "calendar", revision: 4,
+              data: {
+                events: [
+                  visit,
+                  { ...visit, id: "private", visibility: "Personal" },
+                  { ...visit, id: "outbound", direction: "OutToProviderOnly" },
+                  { ...visit, id: "impossible", date: "2026-02-30" },
+                ],
+              },
+            }),
+          });
+        }
         if (req.path === "/api/product/enclave/circle") {
           return Promise.resolve({
             status: 200,
@@ -833,7 +952,36 @@ it("Signed-in tablet hydrates household through native custodian and denies an u
     },
   });
 
+  const sharedEvents = async () => (await runtime.runPromise(Effect.flatMap(CarePlatform, (care) => care.snapshot()))).companionEvents;
+  const sharedReminders = async () => (await runtime.runPromise(Effect.flatMap(CarePlatform, (care) => care.snapshot()))).reminders;
+  // spec/concierge/ridePlanning.md, "Story: Susan sets up rides"
+  const sharedRides = async () => (await runtime.runPromise(Effect.flatMap(CarePlatform, (care) => care.snapshot()))).rides;
+  await expect.poll(sharedRides).toMatchObject({ vendors: ["UberHealth"], riderPhone: "MobilePhone", fareCapCents: 5000 });
+  expect(requests.filter((req) => req.path.endsWith("/rides")).map((req) => req.method)).toEqual(["GET"]);
+  await expect.poll(sharedEvents).toEqual([{ ...visit, householdId: "hh-owner-1" }]);
+  await expect.poll(sharedReminders).toMatchObject([{
+    id: "family-walk", title: "Walk to the park", outcome: "Done", outcomeDate: "2026-12-07",
+    markedByCaregiver: true, history: { "2026-12-07": "Done" },
+  }, {
+    id: "legacy-plan", title: "Meet Susan", outcome: "Skipped", startDate: "2026-12-07", outcomeDate: "2026-12-07",
+  }]);
+  expect((await sharedReminders())[1]?.timeLabel).not.toContain("T09:00");
+  expect(requests.filter((req) => req.path.endsWith("/reminders")).map((req) => req.method)).toEqual(["GET"]);
+  expect(requests.filter((req) => req.path.endsWith("/companion/calendar")).map((req) => req.method)).toEqual(["GET"]);
   expect(requests.every((r) => r.accountId === "household-owner")).toBe(true);
+
+  const notice = page.getByRole("status").filter({ hasText: "Tea with Susan" });
+  const ok = notice.getByRole("button", { name: "OK", exact: true });
+  await expect.element(ok).toHaveAttribute("data-story", 'spec/companion/sharedCalendar.md, "Story: Add an appointment or a reminder Margaret sees on her tablet"');
+  await expect.element(ok).toHaveAttribute("data-quint", "sheSawIt");
+  await act(() => userEvent.click(ok));
+  await expect.element(notice).not.toBeInTheDocument();
+  await expect.poll(async () => (await sharedEvents())[0]?.seenAtMin).toBeTypeOf("number");
+  const seenAtMin = (await sharedEvents())[0].seenAtMin;
+  await expect.poll(sharedEvents).toMatchObject([{ ...visit, seenAtMin }]);
+  expect(requests.filter((r) => r.path.endsWith("/companion/calendar") && r.method === "POST")).toMatchObject([{
+    accountId: "household-owner", body: { action: "sheSawIt", expectedRevision: 4, data: { id: visit.id, atMin: seenAtMin } },
+  }]);
 
   currentAccount = "unrelated-account";
   leaseVersion = "stranger-lease-2";
@@ -848,6 +996,9 @@ it("Signed-in tablet hydrates household through native custodian and denies an u
     return { caller: snap.householdReach.caller, status: snap.householdReach.status, hasSusan: snap.circle.knownIds.includes("susan") };
   }).toEqual({ caller: "unrelated-account", status: "HouseholdDenied", hasSusan: false });
 
+  expect(await sharedEvents()).toEqual([]);
+  expect(await sharedReminders()).toEqual([]);
+  expect(await sharedRides()).toMatchObject({ vendors: [], rides: [], riderPhone: "NoRiderPhone" });
   expect(requests.slice(beforeSwitch).filter((r) => r.accountId === "unrelated-account").map((r) => r.path)).toEqual(["/api/product/enclave/health"]);
 });
 

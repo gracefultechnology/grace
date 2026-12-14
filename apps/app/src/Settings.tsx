@@ -1,3 +1,4 @@
+import { maxShortcuts, missingDefaults } from "./shortcuts.vibe";
 // spec/app/shell.md, "Settings and rail popovers preserve the surface underneath"; spec/app/websiteRequests.md, "Story: Stay signed in to my websites"; spec/app/websiteRequests.md, "Website sign-ins last across tabs and Close browser until browsing data is cleared after one confirmation"; spec/app/accounts.md, "Story: Connect the email I already use"; spec/shared/careCircle.md, "Story: Choose who can call me, view my screen, and control my screen independently"; spec/shared/careCircle.md, "Story: Set my calling photo"; spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"; spec/app/savedDetails.md, "Home and Grace greet her by her saved name and by nothing else"; spec/app/preferences.md, "Undo restores the last setting choice without changing the microphone"; spec/app/setup.md, "Story: Set up my tablet"
 // spec/app/wake.md, "Settings and the sleep screen say when wake detection is unavailable"; spec/app/updates.md, "Story: Keep Grace and Grace OS up to date safely"; spec/app/localPii.md, "Story: Enable or disable local PII redaction and load or unload its model"
 import { type ActorRole, personOf, roleOf, statusOf } from "@repo/shared";
@@ -26,10 +27,62 @@ import { WindowNotice } from "./Notices.tsx";
 import { retryPreferences, sampleVoice } from "./preferences.vibe";
 import { SavedDetailsService } from "./savedDetails.vibe";
 import { SetupOnboarding } from "./setupOnboarding.vibe";
-import { maxShortcuts, missingDefaults } from "./shortcuts.vibe";
 import { Updates, type UpdateView } from "./updates.vibe";
 import { homeEvents, shallowEqual, useAccounts, useCalendarKeys, useCarePlatform, useCarePlatformActions, useHomeShortcuts, useLocalPii, useRuntime, useSavedDetails, useSetupSelector, useUpdates, useWakeStatus, useWebsiteRequests, useWorkspace, WithCalendars } from "./useApp.ts";
 import { Wifi, WifiHelp } from "./Wifi.tsx";
+
+// spec/app/shortcuts.md, "Story: Add, edit, remove and reflow Home shortcuts without blank gaps"
+function HomeShortcutsSettingsPage() {
+  const { shortcuts, editShortcut, removeShortcut, restoreDefaultShortcuts } = useHomeShortcuts();
+  const [editor, setEditor] = useState<{ id: string; name: string; label: string; removing: boolean }>();
+  const [error, setError] = useState("");
+  const missing = missingDefaults(shortcuts.items);
+  const finish = (saved: boolean) => {
+    if (saved) setEditor(undefined);
+    setError(saved ? "" : "Couldn’t save your changes. Please try again.");
+  };
+  return (
+    <section className="flex flex-col gap-4 pb-32" data-story='spec/app/shortcuts.md, "Story: Add, edit, remove and reflow Home shortcuts without blank gaps"' data-quint="editShortcut">
+      <PageText tone="secondary">To add a website, open it in Internet and choose Add to Home. You have {shortcuts.items.length} of {maxShortcuts} shortcuts.</PageText>
+      {shortcuts.items.map((item) => {
+        const start = (removing: boolean) => {
+          setError("");
+          setEditor({ id: item.id, name: item.title, label: item.subtitle, removing });
+        };
+        return (
+          <ListRow key={item.id} leading={<HomeShortcutBadge shortcut={item} size="sm" />} title={item.title}
+            subtitle={item.subtitle ? [item.subtitle, item.domain].join(" · ") : item.domain}
+            trailing={<div className="flex gap-2">
+              <Button variant="tinted" size="pill" data-story='spec/app/shortcuts.md, "Story: Add, edit, remove and reflow Home shortcuts without blank gaps"' data-quint="editShortcut" aria-label={"Edit " + item.title} onClick={() => start(false)}>Edit</Button>
+              <Button variant="tinted-warn" size="pill" data-story='spec/app/shortcuts.md, "Story: Add, edit, remove and reflow Home shortcuts without blank gaps"' data-quint="removeShortcut" aria-label={"Remove " + item.title} onClick={() => start(true)}>Remove</Button>
+            </div>} />
+        );
+      })}
+      {missing.length > 0 && <div>
+        <Button variant="tinted" size="pill" data-story='spec/app/shortcuts.md, "Story: Add, edit, remove and reflow Home shortcuts without blank gaps"' data-quint="restoreDefaultShortcuts" disabled={shortcuts.items.length >= maxShortcuts}
+          onClick={() => void restoreDefaultShortcuts().then(finish)}>Restore default shortcuts</Button>
+      </div>}
+      {error && !editor && <p role="alert">{error}</p>}
+      {editor && <Dialog open onOpenChange={(open) => { if (!open) setEditor(undefined); }}>
+        <DialogContent className="gap-4">
+          <DialogTitle>{editor.removing ? "Remove " + editor.name + " from Home?" : "Edit shortcut"}</DialogTitle>
+          {editor.removing ? <PageText>This only removes the shortcut. Your account and saved passwords stay the same.</PageText> : (
+            <div className="flex flex-col gap-3">
+              <label className="flex flex-col gap-1.5 text-body font-bold text-foreground">Name<Input aria-label="Name" value={editor.name} onChange={(e) => setEditor({ ...editor, name: e.currentTarget.value })} /></label>
+              <label className="flex flex-col gap-1.5 text-body font-bold text-foreground">Label<Input aria-label="Label" value={editor.label} onChange={(e) => setEditor({ ...editor, label: e.currentTarget.value })} /></label>
+            </div>
+          )}
+          {error && <p role="alert" className="text-body font-semibold text-destructive">{error}</p>}
+          <DialogActions>
+            {editor.removing ? <Button size="pill" variant="tinted-warn" data-story='spec/app/shortcuts.md, "Story: Add, edit, remove and reflow Home shortcuts without blank gaps"' data-quint="removeShortcut" onClick={() => void removeShortcut(editor.id).then(finish)}>Remove</Button>
+              : <Button size="pill" variant="prominent" data-story='spec/app/shortcuts.md, "Story: Add, edit, remove and reflow Home shortcuts without blank gaps"' data-quint="editShortcut" disabled={!editor.name.trim()} onClick={() => void editShortcut(editor.id, editor.name, editor.label).then(finish)}>Save changes</Button>}
+            <Button size="pill" variant="tinted" onClick={() => { setEditor(undefined); setError(""); }}>Cancel</Button>
+          </DialogActions>
+        </DialogContent>
+      </Dialog>}
+    </section>
+  );
+}
 
 const names: Record<SettingsPage, PageName> = {
   TextSizeSettings: "text-size",
@@ -171,82 +224,6 @@ function TextSizePanel({ personName, owner, hostedAppointment, value, onChange }
     };
   })() : fallback;
   return <SettingsTextSize sizes={textSizeOptions} value={value} greeting={greeting} {...hostedPreview} onValueChange={onChange} />;
-}
-
-function HomeShortcutsSettingsPage() {
-  const { shortcuts, removeShortcut, restoreDefaultShortcuts } = useHomeShortcuts();
-  const [confirmRemoveId, setConfirmRemoveId] = useState<string | null>(null);
-  const missing = missingDefaults(shortcuts.items);
-  const canRestore = missing.length > 0 && shortcuts.items.length < maxShortcuts;
-
-  return (
-    <div className="flex flex-col gap-5 pb-6">
-      <PageText tone="secondary">
-        Web app quarter tiles appear on Home and open in Grace’s browser. Removing a shortcut never leaves a blank gap. ({shortcuts.items.length} of {maxShortcuts})
-      </PageText>
-
-      {shortcuts.items.length === 0 ? (
-        <EmptyState title="No web app shortcuts on Home" />
-      ) : (
-        <div className="flex flex-col gap-2.5">
-          {shortcuts.items.map((item) => {
-            const confirming = confirmRemoveId === item.id;
-            return (
-              <ListRow
-                key={item.id}
-                leading={<HomeShortcutBadge shortcut={item} size="sm" />}
-                title={item.title}
-                subtitle={item.subtitle ? `${item.subtitle} · ${item.origin.replace(/^https?:\/\//u, "")}` : item.origin.replace(/^https?:\/\//u, "")}
-                trailing={
-                  confirming ? (
-                    <div className="flex items-center gap-2">
-                      <Button
-                        variant="tinted-warn"
-                        size="pill"
-                        onClick={() => {
-                          setConfirmRemoveId(null);
-                          void removeShortcut(item.id);
-                        }}
-                      >
-                        Remove from Home
-                      </Button>
-                      <Button variant="tinted" size="pill" onClick={() => setConfirmRemoveId(null)}>
-                        Cancel
-                      </Button>
-                    </div>
-                  ) : (
-                    <Button variant="tinted" size="pill" onClick={() => setConfirmRemoveId(item.id)}>
-                      Remove
-                    </Button>
-                  )
-                }
-              />
-            );
-          })}
-        </div>
-      )}
-
-      {missing.length > 0 ? (
-        <div className="flex flex-col gap-2">
-          <div>
-            <Button
-              variant={shortcuts.items.length === 0 ? "prominent" : "tinted"}
-              size="pill"
-              disabled={!canRestore}
-              onClick={() => void restoreDefaultShortcuts()}
-            >
-              Restore default shortcuts
-            </Button>
-          </div>
-          {!canRestore ? (
-            <PageText tone="secondary">
-              Remove a shortcut first to restore missing defaults (limit {maxShortcuts}).
-            </PageText>
-          ) : null}
-        </div>
-      ) : null}
-    </div>
-  );
 }
 
 function InviteCareCircleSection({ knownIds }: { knownIds: readonly string[] }) {

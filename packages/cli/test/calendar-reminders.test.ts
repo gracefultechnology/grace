@@ -1,0 +1,101 @@
+import { chromium, type Locator } from "playwright";
+import { expect, test } from "vitest";
+import { prototypePage } from "./prototype-browser.ts";
+
+const calendarOptions = { timeout: 7000, fixedTimeUtc: "2026-12-15T08:05:00Z" };
+const story = 'spec/app/calendar.md, "Story: Be reminded at the time and say I did it"';
+
+async function press(surface: Locator, name: string, action: string, source = story) {
+  const button = surface.getByRole("button", { name, exact: true });
+  await button.waitFor({ state: "visible" });
+  expect(await button.getAttribute("data-story")).toBe(source);
+  expect(await button.getAttribute("data-quint")).toBe(action);
+  await button.click();
+}
+
+// spec/app/calendar.md, "Story: Be reminded at the time and say I did it"
+// spec/app/calendar.md, "Story: See a reminder and choose what to do"
+// spec/app/calendarView.md, "Story: See a due reminder and open its event"
+// spec/app/notices.md, "Story: Hear about an appointment wherever I am"
+// spec/app/notices.md, "Story: A due reminder wakes the tablet into its sheet"
+// spec/app/calendars.md, "Story: See today's reminders at a glance on Home"
+test("A reminder sheet has its own actions and a calendar notice closes independently", async () => {
+  const browser = await chromium.launch();
+  try {
+    const { page, errors } = await prototypePage(browser, calendarOptions);
+    const appointment = page.getByRole("button", { name: "A reminder is due", exact: true });
+    const reminder = page.getByRole("button", { name: "Reminder is due", exact: true });
+    const notice = page.locator("#axBan");
+    const sheet = page.locator("#gxSheet");
+    await appointment.click();
+    expect(await notice.getByRole("button", { name: "Later" }).count()).toBe(0);
+    await press(notice, "Close", "closeAppointment", 'spec/app/notices.md, "Story: Hear about an appointment wherever I am"');
+    expect(await notice.getByRole("button", { name: "See details" }).count()).toBe(0);
+    await appointment.click();
+    await press(notice, "See details", "openReminder", 'spec/app/calendarView.md, "Story: See a due reminder and open its event"');
+    await page.locator("#apg").getByText(/Dr. Patel/).first().waitFor();
+    expect(await notice.getByRole("button", { name: "See details" }).count()).toBe(0);
+    await page.locator("#awin").getByRole("button", { name: "Back", exact: true }).click();
+    await page.getByRole("button", { name: "Reminders today" }).waitFor();
+    await appointment.click();
+    await reminder.click();
+    await sheet.getByRole("heading", { name: "Water the plants" }).waitFor();
+    expect(await notice.getByRole("button", { name: "See details" }).count()).toBe(0);
+    for (let attempt = 0; attempt < 2; attempt++) {
+      await press(sheet, "Remind me in 15 minutes", "snooze", 'spec/app/calendar.md, "Story: See a reminder and choose what to do"');
+      expect(await sheet.getByRole("heading").count()).toBe(0);
+      await reminder.click();
+    }
+    expect(await sheet.getByRole("button", { name: "Remind me in 15 minutes" }).count()).toBe(0);
+    await press(sheet, "I did it", "markDone");
+    await notice.getByText(/Water the plants · Done/).waitFor();
+    await reminder.click();
+    await sheet.getByRole("heading", { name: "Glass of water" }).waitFor();
+    await press(sheet, "Not today", "skipReminder");
+    await notice.getByText("Glass of water skipped today").waitFor();
+    await notice.getByRole("button", { name: "Close" }).click();
+    await press(notice, "Close", "closeAppointment", 'spec/app/notices.md, "Story: Hear about an appointment wherever I am"');
+    const summary = page.getByRole("button", { name: "Reminders today" });
+    await summary.waitFor();
+    expect(await summary.textContent()).toContain("2 of 4");
+    await press(page.locator("#apg"), "Reminders today", "reminderRow", 'spec/app/calendars.md, "Story: See today\'s reminders at a glance on Home"');
+    await page.locator("#apg").getByText(/Skipped today/).first().waitFor();
+    expect(errors).toEqual([]);
+  } finally {
+    await browser.close();
+  }
+}, 60_000);
+
+// spec/app/handoffs.md, "Story: Open an event from Home"
+// spec/app/calendar.md, "Story: Browse my calendar and select the right occurrence"
+// spec/app/calendar.md, "Story: Get to an appointment"
+test("A Home appointment reopens from Calendar and a ride stays a draft until a separate tap", async () => {
+  const browser = await chromium.launch();
+  try {
+    const { page, errors } = await prototypePage(browser, calendarOptions);
+    await page.locator('#rail [data-rail="Home"]').click();
+    const card = page.locator("#home").getByRole("button", { name: /^Calendar:/ });
+    const appointment = card.locator("[data-ev]").filter({ hasText: "Dr. Patel" });
+    expect(await appointment.getAttribute("data-story")).toBe('spec/app/handoffs.md, "Story: Open an event from Home"');
+    expect(await appointment.getAttribute("data-quint")).toBe("openHomeEvent");
+    await appointment.click();
+    const details = page.locator("#apg");
+    await details.getByText(/214 Main Street/).first().waitFor();
+    const choices = details.getByRole("group", { name: "Getting there" });
+    const source = 'spec/app/calendar.md, "Story: Get to an appointment"';
+    await press(choices, "I’ll get there myself", "chooseGettingThere", source);
+    await page.locator("#awin").getByRole("button", { name: "Back", exact: true }).click();
+    const event = details.locator('[data-ax^="ev:"]').filter({ hasText: "Dr. Patel" });
+    expect(await event.getAttribute("data-story")).toBe('spec/app/calendar.md, "Story: Browse my calendar and select the right occurrence"');
+    expect(await event.getAttribute("data-quint")).toBe("visibleEntries");
+    await event.click();
+    expect(await choices.getByRole("button", { name: "I’ll get there myself" }).getAttribute("aria-pressed")).toBe("true");
+    await press(choices, "Book a ride", "offersRide", source);
+    await page.locator('[data-t="rides-pickup"]').waitFor();
+    await page.locator('[data-t="rides-book"]').waitFor();
+    expect(await page.getByText(/Your rides? (?:is|are) booked/).count()).toBe(0);
+    expect(errors).toEqual([]);
+  } finally {
+    await browser.close();
+  }
+}, 60_000);

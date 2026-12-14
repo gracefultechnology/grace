@@ -1,4 +1,4 @@
-/* YouTube Digital Twin CSS — exact tokens from live youtube.com capture */
+
 html {
   font-size: 62.5%;
   font-family: "Roboto", "Arial", sans-serif;
@@ -64,7 +64,6 @@ button:focus-visible, a:focus-visible, input:focus-visible, [tabindex]:focus-vis
   outline-offset: 2px;
 }
 
-/* Masthead */
 ytd-masthead {
   display: block;
   position: fixed;
@@ -128,7 +127,6 @@ ytd-topbar-logo-renderer a#logo {
   margin-left: 2px;
 }
 
-/* Searchbox */
 yt-searchbox {
   display: flex;
   align-items: center;
@@ -232,7 +230,6 @@ yt-searchbox {
 }
 #voice-search-button button:hover { background: var(--yt-spec-10-percent-layer); }
 
-/* Sign in & Avatar */
 .yt-signin-btn {
   display: inline-flex;
   align-items: center;
@@ -262,7 +259,6 @@ yt-searchbox {
   justify-content: center;
 }
 
-/* Mini Guide */
 ytd-mini-guide-renderer {
   display: flex;
   flex-direction: column;
@@ -292,7 +288,6 @@ ytd-mini-guide-entry-renderer[active] a {
   background: var(--yt-spec-additive-background);
 }
 
-/* Full Guide Drawer */
 tp-yt-app-drawer {
   position: fixed;
   inset: 0;
@@ -359,7 +354,6 @@ ytd-guide-signin-promo-renderer {
 }
 ytd-guide-signin-promo-renderer p { margin: 0 0 12px; }
 
-/* Main Page Manager */
 #page-manager {
   padding-top: var(--ytd-masthead-height);
   padding-left: var(--ytd-mini-guide-width);
@@ -367,7 +361,6 @@ ytd-guide-signin-promo-renderer p { margin: 0 0 12px; }
 }
 #page-manager.watch-mode { padding-left: 0; }
 
-/* Filter Chip Bar */
 ytd-feed-filter-chip-bar-renderer {
   display: flex;
   align-items: center;
@@ -399,7 +392,6 @@ yt-chip-cloud-chip-renderer[selected] {
   color: var(--yt-spec-base-background);
 }
 
-/* Home Grid */
 ytd-rich-grid-renderer {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
@@ -456,7 +448,6 @@ ytd-rich-item-renderer { display: block; }
 }
 .yt-card-sub { font-size: 1.3rem; color: var(--yt-spec-text-secondary); line-height: 1.8rem; }
 
-/* Search Results */
 ytd-search { display: block; max-width: 1096px; margin: 0 auto; padding: 12px 24px 48px; }
 ytd-search-sub-menu-renderer {
   display: flex;
@@ -498,7 +489,6 @@ ytd-video-renderer a#video-title {
 .yt-search-channel { display: flex; align-items: center; gap: 8px; margin: 10px 0; font-size: 1.3rem; color: var(--yt-spec-text-secondary); }
 .yt-search-desc { font-size: 1.3rem; color: var(--yt-spec-text-secondary); }
 
-/* Watch Page */
 ytd-watch-flexy {
   display: flex;
   gap: 24px;
@@ -512,7 +502,6 @@ ytd-watch-flexy[theater] #primary { width: 100%; max-width: 100%; }
 ytd-watch-flexy #primary { flex: 1 1 820px; min-width: 0; }
 ytd-watch-flexy #secondary { flex: 0 0 380px; min-width: 0; }
 
-/* HTML5 Video Player (#movie_player) */
 #movie_player {
   position: relative;
   width: 100%;
@@ -701,7 +690,6 @@ ytd-watch-flexy #secondary { flex: 0 0 380px; min-width: 0; }
 }
 .ytp-menuitem:hover { background: rgba(255, 255, 255, 0.12); }
 
-/* Watch Metadata & Actions */
 ytd-watch-metadata { display: block; margin-top: 12px; }
 ytd-watch-metadata h1 {
   font-size: 2rem;
@@ -763,7 +751,6 @@ segmented-like-dislike-button-view-model { display: inline-flex; align-items: ce
   font-size: 1.4rem;
 }
 
-/* Related Videos Sidebar */
 ytd-compact-video-renderer {
   display: flex;
   gap: 8px;
@@ -778,7 +765,6 @@ ytd-compact-video-renderer .yt-compact-title {
   margin-bottom: 4px;
 }
 
-/* Comments */
 ytd-comments { display: block; margin-top: 24px; }
 .yt-comment-row { display: flex; gap: 12px; margin-bottom: 16px; }
 .yt-comment-form { display: flex; gap: 12px; margin-bottom: 20px; align-items: center; }
@@ -792,7 +778,6 @@ ytd-comments { display: block; margin-top: 24px; }
   color: var(--yt-spec-text-primary);
 }
 
-/* Playlists & Library View */
 .yt-playlist-layout {
   display: flex;
   gap: 24px;
@@ -818,7 +803,6 @@ ytd-playlist-video-renderer {
 ytd-playlist-video-renderer:hover { background: var(--yt-spec-additive-background); }
 ytd-playlist-video-renderer .yt-thumb-wrap { flex: 0 0 160px; border-radius: 8px; }
 
-/* Popups, Dropdowns & Modals */
 ytd-popup-container { position: fixed; inset: 0; pointer-events: none; z-index: 2500; }
 tp-yt-iron-dropdown {
   position: fixed;
@@ -940,7 +924,6 @@ ytd-playlist-add-to-option-renderer input[type="checkbox"] {
 }
 .yt-toast[hidden] { display: none; }
 
-/* Google Sign-In Page (/signin) */
 .g-signin-body {
   min-height: 100vh;
   display: flex;

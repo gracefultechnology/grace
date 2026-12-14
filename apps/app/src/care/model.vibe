@@ -1,10 +1,13 @@
-// spec/shared/calling.md, "Story: Help on the screen during a call"; spec/app/setup.md, "Story: Reach my household through my own account"; spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"; spec/shared/careCircle.md, "Story: Tell Susan something is wrong at home"
-import type { Deliveries, Medicines, Rides, Services } from "@repo/concierge"
+// spec/shared/calling.md, "Story: Help on the screen during a call"; spec/app/setup.md, "Story: Reach my household through my own account"; spec/app/music.md, "Story: Listen to the radio"; spec/app/videos.md, "Story: Watch what my family sent"; spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"; spec/shared/careCircle.md, "Story: Tell Susan something is wrong at home"
+import type { Deliveries, Medicines, Rides, Services, TripPurpose } from "@repo/concierge"
 import type { DeviceHardening, NonSamdGuard, WellnessEnrichment } from "@repo/platform"
 import { type AuditLog, type Call, type CareCircle, personOf, roleOf, statusOf } from "@repo/shared"
+import type { Music } from "../../gen/app__music.effect.vibe"
 import type { SavedDetails } from "../../gen/app__savedDetails.effect.vibe"
 import type { HouseholdReach, PendingCompanionJoin } from "../../gen/app__setup.effect.vibe"
+import type { Videos } from "../../gen/app__videos.effect.vibe"
 import type { LiveCallView } from "./liveCall.ts"
+import type { CompanionCalendarEvent } from "./companionCalendar.ts"
 import type { TabletReminder } from "./reminders.ts"
 import type { RemotePointer } from "./screenControl.ts"
 
@@ -15,6 +18,28 @@ export type LiveKitConnection = {
   readonly transport?: "livekit"
 }
 
+export type VideoClipInfo = {
+  readonly title: string
+  readonly sender: string
+  readonly senderId: string
+  readonly duration: string
+  readonly url?: string
+  readonly captionsUrl?: string
+}
+
+// spec/concierge/ridePlanning.md, "Story: Book a ride"
+export function pendingRideFor(rides: Rides, destination: string, calendarRef: string) {
+  const place = destination.trim().toLowerCase()
+  return rides.rides.some((r) => r.phase === "Requested" && r.vendorRef === "" &&
+    ((calendarRef !== "" && r.calendarRef === calendarRef) || r.destination.trim().toLowerCase() === place))
+}
+
+export type RideBookingDraft = {
+  readonly destination: string
+  readonly calendarRef: string
+  readonly purpose: TripPurpose
+  readonly whenMin?: number
+}
 export type CarePlatformSnapshot = {
   readonly remote: Call
   readonly livekit: LiveKitConnection | null
@@ -22,12 +47,19 @@ export type CarePlatformSnapshot = {
   readonly remotePointer: RemotePointer | null
   readonly circle: CareCircle
   readonly auditLog: AuditLog
+  readonly music: Music
+  readonly stationUrls: Readonly<Record<string, string>>
+  readonly videos: Videos
+  readonly clipsMeta: Readonly<Record<string, VideoClipInfo>>
   readonly savedDetails: SavedDetails
   readonly rides: Rides
+  readonly rideDraft: RideBookingDraft | null
   readonly deliveries: Deliveries
   readonly medicines: Medicines
   readonly services: Services
+  readonly companionEvents: readonly CompanionCalendarEvent[]
   readonly reminders: readonly TabletReminder[]
+  readonly reminderDraft: TabletReminder | null
   readonly dueReminderId: string | null
   readonly nonSamd: NonSamdGuard
   readonly wellness: WellnessEnrichment

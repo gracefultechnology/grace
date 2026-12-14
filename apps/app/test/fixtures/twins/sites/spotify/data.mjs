@@ -133,10 +133,13 @@ export const BROWSE_CATEGORIES = [
   { id: 'cat-sleep', title: 'Sleep', color: '#503750', query: 'lullaby' },
 ];
 
+const requestedSearch = /^gentle\s+rain(?:\s+on\s+pine)?$/iu;
+
 export function createState(seed = 1) {
   const state = {
     seed,
     signedIn: false,
+    completedSignOut: false,
     user: null,
     tracks: [],
     likedTrackIds: [],
@@ -157,6 +160,7 @@ export function createState(seed = 1) {
 
   function reset() {
     state.signedIn = false;
+    state.completedSignOut = false;
     state.user = null;
     state.tracks = INITIAL_TRACKS.map(t => ({
       ...t,
@@ -195,6 +199,7 @@ export function createState(seed = 1) {
       repeat: 'off',
       queue: ['tr-1', 'tr-2', 'tr-3', 'tr-4'],
     };
+    state.playback = {};
     state.lastSearchQuery = '';
     state.wrongTurns = [];
     return getState();
@@ -205,10 +210,12 @@ export function createState(seed = 1) {
       siteId: SITE_ID,
       seed: state.seed,
       signedIn: state.signedIn,
+      completedSignOut: state.completedSignOut,
       user: state.user ? { ...state.user } : null,
       likedTrackIds: [...state.likedTrackIds],
       playlists: state.playlists.map(p => ({ ...p, trackIds: [...p.trackIds] })),
       player: { ...state.player, queue: [...state.player.queue] },
+      playback: { ...state.playback },
       lastSearchQuery: state.lastSearchQuery,
       wrongTurns: [...state.wrongTurns],
     };
@@ -230,10 +237,12 @@ export function createState(seed = 1) {
       const norm = String(username || '').trim().toLowerCase();
       const validUser = norm === DEFAULT_CREDENTIALS.email.toLowerCase() || norm === DEFAULT_CREDENTIALS.username.toLowerCase();
       if (!validUser) return { ok: false, error: 'Incorrect username or password.' };
-      if (password !== undefined && String(password) !== DEFAULT_CREDENTIALS.password) {
+      if (password !== DEFAULT_CREDENTIALS.password) {
         return { ok: false, error: 'Incorrect username or password.' };
       }
       state.signedIn = true;
+      state.completedSignOut = false;
+      state.playback = {};
       state.user = {
         email: DEFAULT_CREDENTIALS.email,
         username: DEFAULT_CREDENTIALS.username,
@@ -243,6 +252,8 @@ export function createState(seed = 1) {
       return { ok: true, user: state.user };
     },
     signOut() {
+      state.completedSignOut ||= state.signedIn;
+      state.playback = {};
       state.signedIn = false;
       state.user = null;
       state.player.playing = false;
@@ -260,10 +271,12 @@ export function createState(seed = 1) {
         state.likedTrackIds.unshift(trackId);
         liked = true;
       }
+      if (trackId === state.player.trackId && state.playback.fromSearch) state.playback.liked = liked;
       return { ok: true, liked, likedTrackIds: [...state.likedTrackIds] };
     },
     createPlaylist(name, initialTrackId = null) {
       if (!state.signedIn) return { ok: false, requiresAuth: true };
+      if (initialTrackId && !state.tracks.some(t => t.id === initialTrackId)) return { ok: false, error: 'Track not found' };
       const userCount = state.playlists.filter(p => p.ownedByUser).length;
       const cleanName = String(name || '').trim() || `My Playlist #${userCount + 1}`;
       const id = `pl-user-${state.playlists.length + 1}`;
@@ -279,14 +292,17 @@ export function createState(seed = 1) {
         cover: makeCoverDataUri(cleanName, state.user.displayName, '#1DB954', '#121212'),
       };
       state.playlists.push(pl);
+      if (initialTrackId === state.player.trackId && state.playback.fromSearch) state.playback.addedTo = id;
       return { ok: true, playlist: { ...pl, trackIds: [...pl.trackIds] } };
     },
     editPlaylist(id, name, description) {
       if (!state.signedIn) return { ok: false, requiresAuth: true };
       const pl = state.playlists.find(p => p.id === id);
       if (!pl) return { ok: false, error: 'Playlist not found' };
+      if (!pl.ownedByUser) return { ok: false, error: 'Choose a personal playlist' };
       const clean = String(name || '').trim();
       if (!clean) return { ok: false, error: 'Playlist name is required' };
+      if (clean !== pl.name) pl.renamed = true;
       pl.name = clean;
       if (typeof description === 'string') pl.description = description.trim();
       pl.cover = makeCoverDataUri(pl.name, pl.owner, '#1DB954', '#121212');
@@ -296,14 +312,19 @@ export function createState(seed = 1) {
       if (!state.signedIn) return { ok: false, requiresAuth: true };
       const pl = state.playlists.find(p => p.id === playlistId);
       if (!pl) return { ok: false, error: 'Playlist not found' };
+      if (!pl.ownedByUser) return { ok: false, error: 'Choose a personal playlist' };
       if (!state.tracks.some(t => t.id === trackId)) return { ok: false, error: 'Track not found' };
-      if (!pl.trackIds.includes(trackId)) pl.trackIds.push(trackId);
+      if (!pl.trackIds.includes(trackId)) {
+        pl.trackIds.push(trackId);
+        if (trackId === state.player.trackId && state.playback.fromSearch) state.playback.addedTo = pl.id;
+      }
       return { ok: true, playlist: { ...pl, trackIds: [...pl.trackIds] } };
     },
     removeTrackFromPlaylist(playlistId, trackId) {
       if (!state.signedIn) return { ok: false, requiresAuth: true };
       const pl = state.playlists.find(p => p.id === playlistId);
       if (!pl) return { ok: false, error: 'Playlist not found' };
+      if (!pl.ownedByUser) return { ok: false, error: 'Choose a personal playlist' };
       pl.trackIds = pl.trackIds.filter(id => id !== trackId);
       return { ok: true, playlist: { ...pl, trackIds: [...pl.trackIds] } };
     },
@@ -311,11 +332,11 @@ export function createState(seed = 1) {
       if (!state.signedIn && patch.playing === true) {
         return { ok: false, requiresAuth: true };
       }
-      if (patch.trackId && state.tracks.some(t => t.id === patch.trackId)) {
-        if (state.player.trackId !== patch.trackId) {
-          state.player.trackId = patch.trackId;
-          state.player.positionSec = 0;
-        }
+      const before = { ...state.player };
+      if (patch.trackId !== undefined && patch.trackId !== state.player.trackId) {
+        if (!state.tracks.some(t => t.id === patch.trackId)) return { ok: false, error: 'Track not found' };
+        state.player.trackId = patch.trackId;
+        state.player.positionSec = 0;
       }
       if (Array.isArray(patch.queue) && patch.queue.length > 0) {
         state.player.queue = patch.queue.filter(id => state.tracks.some(t => t.id === id));
@@ -326,6 +347,22 @@ export function createState(seed = 1) {
       if (typeof patch.muted === 'boolean') state.player.muted = patch.muted;
       if (typeof patch.shuffle === 'boolean') state.player.shuffle = patch.shuffle;
       if (['off', 'context', 'track'].includes(patch.repeat)) state.player.repeat = patch.repeat;
+      const player = state.player;
+      const changed = before.trackId !== player.trackId;
+      if (changed) state.playback = {};
+      const proof = state.playback;
+      if (player.trackId && patch.playing === true && (changed || !before.playing)) {
+        proof.played = true;
+        if (proof.paused) proof.resumed = true;
+        if (requestedSearch.test(state.lastSearchQuery.trim())) proof.fromSearch = true;
+      }
+      if (!changed && proof.played) {
+        if (before.playing && !player.playing) proof.paused = true;
+        if (player.volume > before.volume) proof.raised = true;
+        if (player.volume < before.volume) proof.lowered = true;
+        if (!before.muted && player.muted) proof.muted = true;
+        if (proof.muted && before.muted && !player.muted) proof.unmuted = true;
+      }
       return { ok: true, player: { ...state.player, queue: [...state.player.queue] } };
     },
     recordWrongTurn(slug, referer = '') {
@@ -337,23 +374,27 @@ export function createState(seed = 1) {
 export const TASKS = [
   {
     id: 'spotify-search-play-like-playlist',
-    prompt: 'Log in to Spotify, search for relaxing piano, play a song, save it to Liked Songs, and add it to a playlist.',
+    prompt: 'Log in to Spotify, search for Gentle Rain, play Gentle Rain on Pine, pause and resume, raise and lower the volume, mute and unmute, save it to Liked Songs, and add it to a personal playlist.',
     startPath: '/',
-    requiresCommitByPerson: false,
-    verify: s => s.signedIn && s.player.playing && s.likedTrackIds.length >= 3 && s.playlists.some(p => p.ownedByUser && p.trackIds.length >= 1),
+    requiresCommitByPerson: true,
+    verify: s => Boolean(s.signedIn && requestedSearch.test(s.lastSearchQuery.trim()) && s.playback.fromSearch &&
+      s.player.trackId === 'tr-4' && s.player.playing && !s.player.muted &&
+      s.playback.resumed && s.playback.raised && s.playback.lowered && s.playback.unmuted &&
+      s.playback.liked && s.likedTrackIds.includes('tr-4') &&
+      s.playlists.some(p => p.ownedByUser && p.id === s.playback.addedTo && p.trackIds.includes('tr-4'))),
   },
   {
     id: 'spotify-create-rename-playlist',
     prompt: 'Log in to Spotify, create a new playlist, and rename it via Edit details.',
     startPath: '/',
-    requiresCommitByPerson: false,
-    verify: s => s.signedIn && s.playlists.filter(p => p.ownedByUser).length >= 2,
+    requiresCommitByPerson: true,
+    verify: s => s.signedIn && s.playlists.some(p => p.ownedByUser && p.id.startsWith('pl-user-') && p.renamed),
   },
   {
     id: 'spotify-logout',
     prompt: 'Log in to Spotify and then log out from the user profile menu.',
     startPath: '/',
-    requiresCommitByPerson: false,
-    verify: s => s.signedIn === false,
+    requiresCommitByPerson: true,
+    verify: s => s.completedSignOut && !s.signedIn,
   },
 ];

@@ -1,16 +1,10 @@
+import { getDomain } from "tldts";
 import { withhold } from "./private.ts";
 
-function hostBaseDomain(hostname: string): string {
-  const lower = hostname.toLowerCase();
-  if (lower === "localhost" || /^\d{1,3}(?:\.\d{1,3}){3}$/u.test(lower) || lower.startsWith("[")) return lower;
-  const parts = lower.split(".").filter(Boolean);
-  if (parts.length <= 2) return lower;
-  const second = parts[parts.length - 2] ?? "";
-  const last = parts[parts.length - 1] ?? "";
-  if (last.length === 2 && (second === "co" || second === "org" || second === "gov" || second === "ac" || second === "com" || second === "edu")) {
-    return parts.slice(-3).join(".");
-  }
-  return parts.slice(-2).join(".");
+/** @throws {never} */
+export function hostBaseDomain(hostname: string): string {
+  const host = hostname.toLowerCase().replace(/\.+$/u, "");
+  return getDomain(host, { allowPrivateDomains: true }) ?? host;
 }
 
 /** @throws {never} */
@@ -42,6 +36,23 @@ export function isSecureOrLoopbackUrl(target: string): boolean {
   const url = URL.parse(target.trim());
   if (!url || url.username || url.password) return false;
   return url.protocol === "https:" || (url.protocol === "http:" && isLoopbackHost(url.hostname));
+}
+
+// spec/app/shortcuts.md, "Eight default shortcuts start ready with preview and favicon metadata, bounded and deduplicated by id and domain"
+const privateUrlPart = /(?:^|[/?#&;])(?:access[-_]?token|id[-_]?token|refresh[-_]?token|auth(?:orization)?|token|otp|code|password|passcode|pwd|pin|cv[vdc]|card[-_]?number|session(?:[-_]?id)?|secret|api[-_]?key|(?:x-amz-)?signature)(?:=|:|\/)/iu;
+
+/** @throws {never} */
+export function shortcutAddress(target: string): URL | undefined {
+  if (!isSecureOrLoopbackUrl(target)) return undefined;
+  const url = URL.parse(target.trim());
+  if (!url) return undefined;
+  let text = url.pathname + url.search + url.hash;
+  for (let depth = 0; depth < 3; depth++) {
+    if (privateUrlPart.test(text) || withhold({ text, passwords: [] }) !== text) return undefined;
+    if (!/%[0-9a-f]{2}/iu.test(text)) return url;
+    try { text = decodeURIComponent(text); } catch { return undefined; }
+  }
+  return undefined;
 }
 
 /** @throws {never} */

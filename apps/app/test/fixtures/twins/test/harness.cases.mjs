@@ -1,9 +1,9 @@
-// spec/app/shortcuts.md, "Story: Everyday assistive journeys across the seven default web apps"
+// spec/app/shortcuts.md, "Story: Everyday assistive journeys across the eight default web apps"
 import assert from "node:assert/strict";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { describe, it } from "node:test";
+import { describe, it } from "vitest";
 import {
   DEFAULT_CSP,
   HttpFault,
@@ -122,7 +122,7 @@ function createSampleSite(siteId, staticDir) {
 }
 
 describe("@repo/twins harness", () => {
-  // spec/app/shortcuts.md, "Story: Everyday assistive journeys across the seven default web apps"
+  // spec/app/shortcuts.md, "Story: Everyday assistive journeys across the eight default web apps"
   it("validates site module contracts and deterministic RNG", () => {
     const tmp = mkdtempSync(path.join(tmpdir(), "twins-contract-"));
     try {
@@ -139,7 +139,7 @@ describe("@repo/twins harness", () => {
     }
   });
 
-  // spec/app/shortcuts.md, "Story: Everyday assistive journeys across the seven default web apps"
+  // spec/app/shortcuts.md, "Story: Everyday assistive journeys across the eight default web apps"
   it("serves security headers, static assets without traversal, cookies, same-origin checks, control endpoints, and wrong-turn stubs", async () => {
     const tmp = mkdtempSync(path.join(tmpdir(), "twins-server-"));
     mkdirSync(path.join(tmp, "public"), { recursive: true });
@@ -147,6 +147,7 @@ describe("@repo/twins harness", () => {
     writeFileSync(path.join(tmp, "secret.txt"), "top-secret\n", "utf8");
 
     const site = createSampleSite("youtube", path.join(tmp, "public"));
+    await assert.rejects(startTwinServer({ site, host: "0.0.0.0" }), /require loopback/);
     const handle = await startTwinServer({ site, seed: 7 });
 
     try {
@@ -173,6 +174,13 @@ describe("@repo/twins harness", () => {
         body: JSON.stringify({ password: site.DEFAULT_CREDENTIALS.password }),
       });
       assert.equal(crossOriginRes.status, 403);
+
+      const unauthorizedReset = await fetch(`${handle.url}/__control/reset`, {
+        method: "POST",
+        headers: { Origin: "https://unrelated.example", "Content-Type": "application/json" },
+        body: "{}",
+      });
+      assert.equal(unauthorizedReset.status, 403);
 
       const badLoginRes = await fetch(`${handle.url}/api/login`, {
         method: "POST",
@@ -260,7 +268,7 @@ describe("@repo/twins harness", () => {
     }
   });
 
-  // spec/app/shortcuts.md, "Story: Everyday assistive journeys across the seven default web apps"
+  // spec/app/shortcuts.md, "Story: Everyday assistive journeys across the eight default web apps"
   it("starts and closes multiple twin servers via startAllTwinServers", async () => {
     const tmp = mkdtempSync(path.join(tmpdir(), "twins-all-"));
     try {
@@ -287,7 +295,7 @@ describe("@repo/twins harness", () => {
     }
   });
 
-  // spec/app/shortcuts.md, "Story: Everyday assistive journeys across the seven default web apps"
+  // spec/app/shortcuts.md, "Story: Everyday assistive journeys across the eight default web apps"
   it("auto-discovers and boots all 7 digital twins with control endpoints and wrong-turn resets", async () => {
     const discovered = await discoverSiteModules();
     assert.deepEqual(

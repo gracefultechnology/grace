@@ -13,6 +13,8 @@ interface ServedEmulators {
   readonly stripe: { readonly origin: string };
   readonly dnsAutoconfig: { readonly origin: string };
   readonly connectivity: { readonly origin: string };
+  readonly radio: { readonly origin: string };
+  readonly push: { readonly origin: string };
   readonly redisRest: { readonly origin: string };
   readonly cloudflareAi: { readonly origin: string };
   readonly openai: { readonly origin: string };
@@ -31,7 +33,8 @@ interface ServedEmulators {
   readonly defaultGoogleGrantId: string;
   readonly seedInfo: Record<string, unknown>;
   readonly env: Readonly<Record<string, string>>;
-  readonly origins: readonly string[];
+  readonly websites: Readonly<Record<string, string>>;
+  readonly websiteHosts: Readonly<Record<string, string>>;
   readonly stopAll: () => Promise<void>;
 }
 
@@ -62,6 +65,8 @@ async function runServeSubcommand(
       stripe: emulators.stripe.origin,
       dnsAutoconfig: emulators.dnsAutoconfig.origin,
       connectivity: emulators.connectivity.origin,
+      radio: emulators.radio.origin,
+      push: emulators.push.origin,
       redisRest: emulators.redisRest.origin,
       cloudflareAi: emulators.cloudflareAi.origin,
       openai: emulators.openai.origin,
@@ -76,6 +81,8 @@ async function runServeSubcommand(
       awsKmsS3: emulators.awsKmsS3.origin,
       graceEnclave: emulators.graceEnclave.origin,
     },
+    websites: emulators.websites,
+    websiteHosts: emulators.websiteHosts,
     env: {
       ...emulators.env,
       VITE_GOOGLE_API_BASE_URL: emulators.google.origin,
@@ -87,13 +94,14 @@ async function runServeSubcommand(
     defaultSessionToken: emulators.defaultSessionToken,
   };
 
+  const counts = `${String(Object.keys(payload.services).length)} services and ${String(Object.keys(payload.websites).length)} websites`;
   if (flags.once) {
     await emulators.stopAll();
     return {
       ok: true,
       data: payload,
       lines: [
-        `Grace emulators verified and stopped (--once): ${String(emulators.origins.length)} services`,
+        `Grace emulators verified and stopped (--once): ${counts}`,
         ...Object.entries(payload.env).map(([k, v]) => `  ${k}=${v}`),
       ],
     };
@@ -102,8 +110,12 @@ async function runServeSubcommand(
   if (ctx.json) {
     ctx.io.writeOut(`${JSON.stringify(payload, null, 2)}\n`);
   } else {
-    ctx.io.writeOut(`Grace local emulator stack ready (${String(emulators.origins.length)} services):\n`);
+    ctx.io.writeOut(`Grace local emulator stack ready (${counts}):\n`);
     for (const [name, origin] of Object.entries(payload.services)) {
+      ctx.io.writeOut(`  ${name.padEnd(16)} ${origin}\n`);
+    }
+    ctx.io.writeOut("\nWebsite emulators (GET /__control/tasks for available journeys):\n");
+    for (const [name, origin] of Object.entries(payload.websites)) {
       ctx.io.writeOut(`  ${name.padEnd(16)} ${origin}\n`);
     }
     ctx.io.writeOut("\nEnvironment variables:\n");
@@ -141,7 +153,7 @@ async function runServeSubcommand(
     process.on("SIGTERM", finish);
   });
   await emulators.stopAll();
-  return { ok: true, data: { stopped: true, services: payload.services } };
+  return { ok: true, data: { stopped: true, services: payload.services, websites: payload.websites } };
 }
 
 export const emulateCommand = defineCommand({

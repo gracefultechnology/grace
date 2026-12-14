@@ -18,6 +18,7 @@ import { withhold } from "./private.ts"
 import type { Action, CareAction } from "./reply.schema.ts"
 import { CarePlatform, type CarePlatformSnapshot, isRemoteSessionStoppable, primaryHelperNameOf, resolveCircleMemberId } from "./carePlatform.vibe"
 import { FileLibrary } from "./fileLibrary.vibe"
+import { PageCues } from "./pageCues.vibe"
 import { buildWalkthroughReview, Walkthrough } from "./walkthrough.vibe"
 import { walkthroughStepPayload, type WalkthroughStepOperation, type WalkthroughTaskKind } from "./walkthrough.schema.ts"
 
@@ -70,12 +71,17 @@ const surfaceName: Record<Surface, string> = {
   DeviceSettings: "Settings",
   VideoCalling: "Video calling",
   Reminders: "Reminders",
+  Music: "Music",
+  Videos: "Videos",
+  Rides: "Rides",
+  Delivery: "Delivery",
+  Services: "Services",
   Passwords: "Passwords",
 }
 const settingName: Record<SettingsPage, string> = {
   TextSizeSettings: "Text size", BrightnessSettings: "Brightness", VoiceSettings: "Voice", NetworkSettings: "Wi-Fi", NetworkHelpSettings: "Wi-Fi",
-  AccountSettings: "Account", EmailCalendarSettings: "Email and Calendar", PeopleWhoHelpSettings: "People who help",
-  ShortcutsSettings: "Home shortcuts", RememberedSettings: "What Grace remembers", AboutSettings: "About this tablet",
+  AccountSettings: "Account", EmailCalendarSettings: "Email and Calendar", ShortcutsSettings: "Home shortcuts", PeopleWhoHelpSettings: "People who help",
+  RememberedSettings: "What Grace remembers", AboutSettings: "About this tablet",
 }
 
 export type CareStep = {
@@ -96,13 +102,22 @@ const careActionStep = (
 
 const careActionKinds: ReadonlySet<string> = new Set([
   "morningCheckIn", "approveRemoteHelp", "stopRemoteSharing",
-  "placeCall", "callFamily",
+  "playMusic", "pauseMusic", "placeCall", "callFamily",
   "reportHomeHazard", "askSusanForHelp", "askFamilyForHelp", "addReminder",
 ])
 
 const urgentHelpActions: ReadonlySet<string> = new Set(["reportHomeHazard", "askSusanForHelp", "askFamilyForHelp"])
 export function isCareAction(action: Suggested): action is CareAction {
   return careActionKinds.has(action.kind)
+}
+
+function matchStation(query: string, s: CarePlatformSnapshot) {
+  const needle = query.trim().toLowerCase()
+  return s.music.stations.find((st) =>
+    st.id.toLowerCase() === needle ||
+    st.name.toLowerCase().includes(needle) ||
+    st.genre.toLowerCase().includes(needle),
+  )
 }
 
 function matchCallable(query: string, s: CarePlatformSnapshot): { readonly id: string; readonly name: string } | undefined {
@@ -131,6 +146,19 @@ export function careStep(action: CareAction, s: CarePlatformSnapshot): CareStep 
     when { kind: "morningCheckIn", let mood }: careActionStep("Reminders", "Check in: " + mood, (care) => care.completeMorningCheckIn(mood), { available: canCheckIn });
     when { kind: "approveRemoteHelp" }: careActionStep("VideoCalling", "Approve screen sharing", (care) => care.approveRemoteHelp(), { openSurface: false, available: s.remote.videoCallingEnabled && s.remote.sharePhase === "ShareAsked" });
     when { kind: "stopRemoteSharing" }: careActionStep("VideoCalling", "Stop sharing my screen", (care) => care.killRemoteSession("LocalVoiceStopCommand"), { openSurface: false, available: s.remote.videoCallingEnabled && isRemoteSessionStoppable(s.remote.sharePhase) });
+    when { kind: "playMusic" }: (() => {
+      const requested = action.station ?? action.stationId
+      const matched = requested !== undefined
+        ? matchStation(requested, s)
+        : s.music.stations.find((st) => st.id === (s.music.station || s.music.stations[0]?.id))
+      return careActionStep(
+        "Music",
+        matched ? "Play " + matched.name : "Play radio",
+        (care) => matched ? care.playMusic(matched.id) : care.snapshot(),
+        { available: matched !== undefined && s.music.radioList === "Reached" && !s.music.inCall && !s.music.videoPlaying },
+      )
+    })();
+    when { kind: "pauseMusic" }: careActionStep("Music", "Pause radio", (care) => care.pauseMusic(), { openSurface: false, available: s.music.playback === "Playing" });
     when { kind: "placeCall", let callee }: (() => {
       const target = matchCallable(callee, s)
       return careActionStep(
@@ -150,33 +178,34 @@ export function careStep(action: CareAction, s: CarePlatformSnapshot): CareStep 
       )
     })();
     when { kind: "reportHomeHazard", let hazard }: careActionStep(
-      "Home",
+      "Services",
       "Report home problem",
       (care) => care.reportHomeHazard(hazard, true),
       { openSurface: false, urgent: true },
     );
     when { kind: "askSusanForHelp" }: careActionStep(
-      "Home",
+      "Services",
       "Let " + helperName + " know",
       (care) => care.askSusanForHelp(true),
       { openSurface: false, urgent: true },
     );
     when { kind: "askFamilyForHelp" }: careActionStep(
-      "Home",
+      "Services",
       "Ask " + helperName + " for help",
       (care) => care.askSusanForHelp(true),
       { openSurface: false, urgent: true },
     );
+    // spec/app/calendars.md, "A reminder Grace is asking about shows in Today as not added yet, and counts for nothing until it is saved"
     when { kind: "addReminder", let title }: careActionStep(
       "Reminders",
       "Add reminder: " + title,
-      (care) => care.addTabletReminder({
-        title,
+      (care) => care.proposeTabletReminder({
+        title, startDate: action.startDate, days: action.days, notes: action.notes,
         timeLabel: action.timeLabel ?? "9:00 am",
         recurrence: action.recurrence ?? "Once",
         tellFamily: action.tellFamily ?? false,
       }),
-      { available: title.trim() !== "" },
+      { available: s.reminderDraft === null && title.trim() !== "" && (action.recurrence !== "OnDays" || !!action.days?.length) },
     );
   }
 }
@@ -367,6 +396,7 @@ export const replyControls = Layer.effect(ReplyControls, effect {
   const notices = try Effect.serviceOption(NoticeHost)
   const noticeState = try Effect.serviceOption(Notices)
   const walkthrough = try Effect.serviceOption(Walkthrough)
+  const cues = try Effect.serviceOption(PageCues)
   const active = try SubscriptionRef.make<Offer | undefined>(undefined)
   const serial = try Ref.make(0)
   const gate = try Semaphore.make(1)
@@ -433,6 +463,7 @@ export const replyControls = Layer.effect(ReplyControls, effect {
         const shown = try managed.get()
         return shown.kind === "calendar" && shown.proposed?.number === choice.number && (try managed.send({ kind: "dismissProposal" }))
       }
+      // spec/app/request.md, "Story: Each yes counts once, for what she was shown"
       case "confirmProposal": {
         if (Option.isNone(proposals)) return false
         const current = try proposals.value.get()
@@ -499,9 +530,9 @@ export const replyControls = Layer.effect(ReplyControls, effect {
         return review !== undefined && (try walkthrough.value.stageCommitment(review))
       }
       case "approveCommitment":
-        return Option.isSome(walkthrough) && (try walkthrough.value.approveCommitment())
+        return Option.isSome(cues) && (try cues.value.approve())
       case "declineCommitment":
-        return Option.isSome(walkthrough) && (try walkthrough.value.declineCommitment())
+        return Option.isSome(cues) && (try cues.value.decline())
     }
   }
   const shown = (offer: Offer | undefined): ReplyOffer | undefined => offer && {

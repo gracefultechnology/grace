@@ -190,7 +190,18 @@ pure def alwaysObservedContextExists(x: Execution): bool =
 
 ### Each step has a consequence class, and Grace takes only the steps that are hers
 
-The bridge classifies every target it names, from the control itself and never from what the page says about it. A routine step (read, move on, an ordinary button or option: `OrdinaryBrowse`, `OrdinaryPlayback` covering play/pause/volume up/down/mute/unmute/captions/fullscreen, `OrdinarySearch`, and `OrdinaryCartEdit` covering single-item add/remove, favorites/likes, and playlist create/add/view/play) Grace may take. An ask-first step (`FillNonSecret`, filling in a non-secret search/pickup/dropoff/comment draft detail) she takes only with the person's yes, which is the value reference: a value the person gave or a saved detail she approved for this site. A person-only step (`AuthSignInOut` covering Sign in/Log in/Sign out/Log out/Continue with Google or Apple, `PrivatePasswordOrCode` covering passwords and OTP codes, or a site's consent/permission) and a commit (`PayOrPlaceOrder`, `RequestOrCancelRide`, `BookOrCancelService`, `SocialPostOrShare` covering Post/comment submit/Share/Repost/Reshare, and `DestructiveClearOrDelete` covering Clear cart or Delete) are strictly the person's to tap. A commit is always her own tap on the website's button: Grace points at it and never taps it, on this route or any other, and the [commitment](./commitment.md) only observes her tap. A target out of Grace's reach is tapped by the person whatever its class. A step Grace may not take is only pointed at.
+Grace may navigate, search, control playback, manage playlists and edit
+one shopping cart item at a time. She fills ordinary fields, including a ride
+destination or comment draft, only from the person's request or a detail
+approved for that site. She checks the control, its form and the bridge's
+classification. A vague label such as Save never overrides a commitment.
+
+Only the person signs in or out, accepts permissions or enters a password,
+code or card. Android Passwords can offer a matching login. Orders, payments,
+rides, bookings, cancellations, social posts, comment submissions, sharing,
+deletion and clearing a cart require the person's tap on the site. The
+[commitment](./commitment.md) records that tap. Anything out of reach is
+also left to the person.
 
 ```quint
 pure val noTarget: PageTarget = { id: "", consequence: PersonOnly, inReach: false }

@@ -1798,7 +1798,7 @@ export effect function loadConciergeVerticalState<S, E>(
   householdId: string,
   vertical: ConciergeVerticalName,
   initial: S,
-  decode: (input: unknown) => S!E,
+  decode: (input: unknown, websiteReview?: unknown) => S!E,
 ): S!EnclaveDbError {
   const row = (try dbQuery(
     db,
@@ -1807,7 +1807,10 @@ export effect function loadConciergeVerticalState<S, E>(
   )).rows[0]
   if (row === undefined) return initial
   const raw = parseJsonColumn(row.state_json)
-  return decode(raw) catch effect () => {
+  // spec/concierge/billPayGuardrails.md, "Story: A bill that needs Susan's OK pauses at the review"
+  const bill = vertical === "bill-pay" ? Option.getOrUndefined(decodeJsonRecord(raw)) : undefined
+  const { websiteReview, ...providerState } = bill ?? {}
+  return decode(bill ? providerState : raw, websiteReview) catch effect () => {
     throw new EnclaveDbError({ operation: `load_concierge_${vertical}`, detail: "corrupted_vertical_state" })
   }
 }
@@ -1850,6 +1853,7 @@ export effect function persistCompanionSync(
   expectedRevision?: number,
 ) {
   if (expectedRevision !== undefined) {
+    try dbQuery(db, "SELECT household_id FROM grace_households WHERE household_id = $1 FOR UPDATE", [householdId])
     const existing = try loadCompanionSync(db, householdId, area)
     if (existing.revision !== expectedRevision) {
       return { conflict: true as const, currentRevision: existing.revision }

@@ -1,6 +1,7 @@
 // spec/concierge/ridePlanning.md, "Story: Book a ride"; spec/concierge/groceryAndErrands.md, "Story: Restock the usual"; spec/concierge/medicationsAndRefills.md, "Story: Keep the list of medicines and look up labels without identity"; spec/concierge/billPayGuardrails.md, "Story: Enforce household spending limits, >25% spike anomalies and caregiver co-sign"; spec/concierge/homeServices.md, "Story: Find and hire help"; spec/concierge/humanDesk.md, "Story: Verify FIDO2 and VDI posture and grant JIT task-scoped context"
 import {
   type BillDispatchReceipt,
+  type BillPayPolicy,
   BillPayBoundaryBlocked,
   BillPayGuardrailService,
   BillPayProvider,
@@ -77,6 +78,7 @@ import {
   pharmacyObserver,
   rideSender,
 } from "./callers.auth.vibe"
+import { generateRequestId } from "./enclaveRequest.ts"
 import { dispatchHouseholdPushBatch } from "./enclave/push.egress.vibe"
 import {
   type OperationAdmissionOutcome,
@@ -1859,6 +1861,39 @@ export effect function handleConciergeMedicationsPost(
   })
 }
 
+// spec/concierge/billPayGuardrails.md, "Story: A bill that needs Susan's OK pauses at the review"
+const websiteBillEnvelope = Schema.Struct({
+  memberId: Schema.NonEmptyString,
+  requestId: Schema.NonEmptyString,
+  expiresAt: Schema.Int,
+  state: Schema.Unknown,
+})
+
+type WebsiteBill = {
+  readonly memberId: string
+  readonly requestId: string
+  readonly expiresAt: number
+  readonly state: BillPayPolicy
+}
+
+effect function loadHouseholdBills(tx: Parameters<typeof loadConciergeVerticalState>[0], householdId: string) {
+  const empty: { state: BillPayPolicy; websiteReview?: WebsiteBill } = { state: billPayInitial }
+  return try loadConciergeVerticalState(tx, householdId, "bill-pay", empty, (input, website) => effect {
+    const state = try decodeBillPayState(input)
+    const envelope = Option.getOrUndefined(Schema.decodeUnknownOption(websiteBillEnvelope)(website))
+    if (!envelope || envelope.expiresAt <= (try Clock.currentTimeMillis)) return { state }
+    const web = try decodeBillPayState(envelope.state)
+    if (web.askEveryTime !== state.askEveryTime || web.householdAutoLimitCents !== state.householdAutoLimitCents ||
+        web.carePlan !== state.carePlan || web.serverRecord.fundingTokenRef !== "website:" + envelope.requestId ||
+        !web.coSignRequired || web.serverRecord.channel !== "OnlinePortal" || web.clientCardBuffer !== billPayInitial.clientCardBuffer) return { state }
+    return { state, websiteReview: { ...envelope, state: web } }
+  })
+}
+
+function publicWebsiteReview(web: WebsiteBill) {
+  return { requestId: web.requestId, expiresAt: web.expiresAt, state: web.state }
+}
+
 export effect function handleConciergeBillPayGet(db: EnclaveDbClient, account: string) {
   return try withReadOnlyHousehold(db, account, (caller, tx) => effect {
     if (caller.actorRole === "FamilyMember" || caller.actorRole === "CareHelper") {
@@ -1866,16 +1901,94 @@ export effect function handleConciergeBillPayGet(db: EnclaveDbClient, account: s
         error: "concierge_bill_pay_denied",
       })
     }
-    const state = try loadConciergeVerticalState(tx, caller.householdId, "bill-pay", billPayInitial, decodeBillPayState)
+    const { state, websiteReview } = try loadHouseholdBills(tx, caller.householdId)
+    const canRead = websiteReview && ((caller.actorRole === "SeniorOwner" && websiteReview.memberId === caller.memberId) ||
+      caller.actorRole === "PrimaryCaregiver" || caller.actorRole === "CaregiverEditor")
     return enclaveJson(200, {
       householdId: caller.householdId,
       vertical: "bill-pay",
       state,
+      ...(websiteReview && canRead ? { websiteReview: publicWebsiteReview(websiteReview) } : {}),
     })
   })
 }
 
 type ConciergeBillPayBody = Option.Option.Value<ReturnType<typeof decodeConciergeBillPayBody>>
+
+// spec/concierge/billPayGuardrails.md, "Story: A bill that needs Susan's OK pauses at the review"
+effect function handleWebsiteBill(
+  body: Extract<ConciergeBillPayBody, { readonly action: "evaluateWebsiteBill" | "caregiverCoSignBill" | "haltBillPayment" }>,
+  env: EnclaveEnv,
+  db: EnclaveDbClient,
+  account: string,
+  deps: EnclaveDependencies,
+) {
+  const committed = try withHouseholdTransaction(db, account, (caller, tx) => effect {
+    const { householdId, actorRole } = caller
+    const by = billSender(caller)
+    const allowed = body.action === "evaluateWebsiteBill" ? actorRole === "SeniorOwner"
+      : actorRole === "PrimaryCaregiver" || actorRole === "CaregiverEditor"
+    if (!by || !allowed) return try denyVerticalRole(tx, householdId, "concierge.bill_pay.website", "concierge_bill_pay_denied", body.action)
+    const { state, websiteReview: prior } = try loadHouseholdBills(tx, householdId)
+    let base: BillPayPolicy
+    let requestId: string
+    let memberId: string
+    let expiresAt: number
+    if (body.action === "evaluateWebsiteBill") {
+      const origin = URL.parse(body.payeeRef)
+      if (origin?.protocol !== "https:" || origin.origin !== body.payeeRef || !Number.isSafeInteger(body.amountCents)) {
+        return { kind: "responded" as const, response: try rejectVerticalTransition(tx, householdId, "bill-pay", body.action) }
+      }
+      if (state.phase !== "BillIdle" && (state.phase !== "AwaitingCaregiverCoSign" || state.serverRecord.payeeRef !== body.payeeRef ||
+          state.serverRecord.amountCents !== body.amountCents || state.serverRecord.channel !== "OnlinePortal")) {
+        return { kind: "responded" as const, response: try denyVerticalConflict(tx, householdId, "concierge.bill_pay.website", "bill-pay", body.action) }
+      }
+      memberId = caller.memberId
+      requestId = generateRequestId()
+      expiresAt = (try Clock.currentTimeMillis) + 15 * 60 * 1000
+      base = { ...billPayInitial, askEveryTime: state.askEveryTime, householdAutoLimitCents: state.householdAutoLimitCents, carePlan: state.carePlan }
+    } else {
+      if (!prior || body.websiteRequestId !== prior.requestId || prior.state.phase !== "AwaitingCaregiverCoSign") {
+        return { kind: "responded" as const, response: try denyVerticalConflict(tx, householdId, "concierge.bill_pay.website", "bill-pay", body.action) }
+      }
+      memberId = prior.memberId
+      requestId = prior.requestId
+      expiresAt = prior.expiresAt
+      base = prior.state
+    }
+    const auditSink = createAuditPersistenceSink()
+    const provider = buildPersistedBillPayLayer(replayBillPayLayer({}), tx, householdId, auditSink)
+    provide Layer.provideMerge(billPayGuardrailLive(base), provider) {
+      const billPay = try BillPayGuardrailService
+      return effect {
+        const result = body.action === "evaluateWebsiteBill" ? try billPay.evaluateBill({
+          householdId, by, payeeRef: body.payeeRef, amountCents: body.amountCents,
+          rollingAvgCents: state.rollingAvgCents, usePlaidRollingAvg: false, payeeVerified: state.payeeVerified,
+          portalSupported: true, preferDigitalCheck: false, fundingTokenRef: "website:" + requestId,
+        }) : body.action === "caregiverCoSignBill"
+          ? try billPay.caregiverCoSignBill(householdId, by)
+          : try billPay.haltBillPayment(householdId, by)
+        if (auditSink.dbFailure !== undefined) throw auditSink.dbFailure
+        const web = { memberId, requestId, expiresAt, state: result.state }
+        try persistConciergeVerticalState(tx, householdId, "bill-pay", { ...state, websiteReview: web })
+        const tokens = try loadOtherMemberPushTokens(tx, householdId, caller.memberId, body.action === "evaluateWebsiteBill")
+        return { kind: "ok" as const, householdId, state, websiteReview: publicWebsiteReview(web), tokens, auditSeq: auditSink.lastAuditSeq }
+      } catch effect (err) => {
+        if (auditSink.dbFailure !== undefined) throw auditSink.dbFailure
+        const denied = try denyBillPayBoundaryOrCommon(tx, householdId, body.action, err)
+        if (denied !== undefined) return { kind: "responded" as const, response: denied }
+        throw err
+      }
+    }
+  })
+  if (committed.kind === "responded") return committed.response
+  if (committed.auditSeq !== undefined) {
+    try dispatchCoSignPushes(env, deps, committed.tokens, "bill-website-cosign", committed.householdId, committed.auditSeq)
+  }
+  return verticalOkJson(committed.householdId, "bill-pay", body.action, committed.state, undefined, committed.auditSeq, {
+    websiteReview: committed.websiteReview,
+  })
+}
 
 effect function handleBillPayPlaidActionPost(
   body: Extract<ConciergeBillPayBody, { readonly action: "createPlaidLinkToken" | "exchangePlaidPublicToken" | "syncPlaidTransactions" }>,
@@ -2048,6 +2161,10 @@ export effect function handleConciergeBillPayPost(
   deps: EnclaveDependencies,
 ) {
   const body = try decodeBodyWith(request, decodeConciergeBillPayBody)
+  if (body.action === "evaluateWebsiteBill" ||
+      ((body.action === "caregiverCoSignBill" || body.action === "haltBillPayment") && body.websiteRequestId !== undefined)) {
+    return try handleWebsiteBill(body, env, db, account, deps)
+  }
   const trustedSystem = hasTrustedSystemActor(request, env)
   if (body.action === "createPlaidLinkToken" || body.action === "exchangePlaidPublicToken" || body.action === "syncPlaidTransactions") {
     return try handleBillPayPlaidActionPost(body, request, env, db, account, deps)

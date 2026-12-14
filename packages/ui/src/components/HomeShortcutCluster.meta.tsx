@@ -2,53 +2,20 @@ import { fn } from "storybook/test";
 import type { ComponentMeta } from "vibestack/stories";
 import { tapCalls } from "./Button.meta.tsx";
 import type { HomeShortcutClusterProps } from "./HomeShortcutCluster.tsx";
-import { defaultShortcutItems } from "./HomeShortcutTile.meta.tsx";
+import { libraryShortcut, videoShortcut } from "./HomeShortcutTile.meta.tsx";
 
-const openShortcut = fn();
-const editShortcuts = fn();
+const open = fn();
+const edit = fn();
 
 export const meta: ComponentMeta<HomeShortcutClusterProps> = {
-  args: {
-    items: defaultShortcutItems.slice(0, 4),
-    onOpenShortcut: openShortcut,
-    onEdit: editShortcuts,
-    className: "h-[560px] w-[470px]",
-  },
+  args: { items: [videoShortcut, libraryShortcut], onOpenShortcut: open, onEdit: edit },
   examples: {
-    "Second Cluster": {
-      items: defaultShortcutItems.slice(4, 8),
-      onOpenShortcut: openShortcut,
-      onEdit: editShortcuts,
-      className: "h-[560px] w-[480px]",
-    },
-    "Three Quarters": {
-      items: defaultShortcutItems.slice(4, 7),
-      onOpenShortcut: openShortcut,
-      onEdit: editShortcuts,
-      className: "h-[560px] w-[480px]",
-    },
-    "Vertical Pair": {
-      items: defaultShortcutItems.slice(0, 2),
-      onOpenShortcut: openShortcut,
-      onEdit: editShortcuts,
-      className: "h-[560px] w-[470px]",
-    },
-    "Single Quarter": {
-      items: defaultShortcutItems.slice(0, 1),
-      onOpenShortcut: openShortcut,
-      onEdit: editShortcuts,
-      className: "h-[560px] w-[470px]",
-    },
-    Compact: {
-      items: defaultShortcutItems.slice(0, 4),
-      onOpenShortcut: openShortcut,
-      onEdit: editShortcuts,
-      compact: true,
-      className: "h-[210px] w-[470px]",
-    },
+    Single: { items: [libraryShortcut] },
+    Compact: { compact: true },
   },
-  decorator: (story) => <div className="bg-gradient-frame-soft p-12">{story()}</div>,
+  decorator: (story) => <div className="h-[360px] w-[470px] bg-gradient-frame-soft p-5">{story()}</div>,
   play: {
-    Default: tapCalls("YouTube Videos", openShortcut, { args: [defaultShortcutItems[0]], rest: true }),
+    Default: tapCalls("Library", open, { args: [libraryShortcut], rest: true }),
+    Single: tapCalls("Edit shortcuts", edit, { rest: true }),
   },
 };

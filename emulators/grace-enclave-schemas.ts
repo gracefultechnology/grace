@@ -109,11 +109,15 @@ export const ZoneTwoVendorSchema = Schema.Literals([
 ]);
 export type ZoneTwoVendor = typeof ZoneTwoVendorSchema.Type;
 
+const PushPlatformSchema = Schema.Literals(["apns", "apns_voip", "fcm"]);
 export const ZoneTwoDispatchBodySchema = Schema.Struct({
   vendor: ZoneTwoVendorSchema,
   payload: Schema.Unknown,
   attachedPhi: Schema.optionalKey(Schema.String),
   zoneOnePhi: Schema.optionalKey(Schema.String),
+  targetPath: opt(NonBlankText),
+  pushToken: opt(NonBlankText),
+  pushPlatform: opt(PushPlatformSchema),
 });
 
 export const PrivacyShredBodySchema = Schema.Struct({
@@ -458,11 +462,12 @@ export const ConciergeBillPayBodySchema = Schema.Union([
     preferDigitalCheck: Schema.Boolean,
     fundingTokenRef: NonBlankText,
   }),
+  act("evaluateWebsiteBill", { payeeRef: NonBlankText, amountCents: PositiveInt }),
   bare("seniorApproveBill"),
-  bare("caregiverCoSignBill"),
+  act("caregiverCoSignBill", { websiteRequestId: opt(NonBlankText) }),
   bare("dispatchPayment"),
   act("confirmBillPayment", { confirmationRef: NonBlankText }),
-  bare("haltBillPayment"),
+  act("haltBillPayment", { websiteRequestId: opt(NonBlankText) }),
   bare("createPlaidLinkToken"),
   act("exchangePlaidPublicToken", { publicToken: NonBlankText }),
   act("syncPlaidTransactions", { itemRef: NonBlankText, cursor: opt(NonBlankText) }),
@@ -522,6 +527,26 @@ export const ConciergeHumanDeskBodySchema = Schema.Union([
   bare("resetClosedSession"),
 ]);
 
+// spec/cloud/enclave.md, "Provider adapter events require the signed provider adapter sender"
+export const ProviderEventBodySchema = Schema.Struct({
+  provider: Schema.Literals(["Checkbook", "UberHealth", "LyftConcierge", "Instacart", "GroceryMerchant"]),
+  eventId: NonBlankText, providerRef: NonBlankText, operationKey: opt(NonBlankText),
+  eventType: NonBlankText, status: NonBlankText, occurredAt: NonBlankText,
+  evidence: opt(Schema.Record(Schema.String, Schema.Unknown)),
+});
+
+export function verifyProviderEvent(
+  headers: Readonly<Record<string, string | string[] | undefined>>, path: string, bytes: Uint8Array, secret: string,
+): boolean {
+  const ts = headers["x-grace-system-timestamp"];
+  const sig = headers["x-grace-system-signature"];
+  if (!secret || headers["x-grace-system-actor"] !== "ProviderAdapter" ||
+      typeof ts !== "string" || !/^\d{1,12}$/.test(ts) || Math.abs(Math.floor(Date.now() / 1000) - Number(ts)) > 300 ||
+      typeof sig !== "string" || !/^(?:sha256=)?[0-9a-f]{64}$/i.test(sig)) return false;
+  const expected = hmacSha256(secret, `POST\n${path}\n${ts}\n${sha256Hex(bytes)}`);
+  return timingSafeEqual(expected, Buffer.from(sig.replace(/^sha256=/i, ""), "hex"));
+}
+
 export const ConciergeOperationsBodySchema = Schema.Union([
   act("reconcile", { operationId: NonBlankText }),
   act("markStaleUncertain", { operationId: NonBlankText }),
@@ -535,7 +560,7 @@ export const CompanionSyncBodySchema = Schema.Struct({
 });
 
 export const CompanionPushTokenBodySchema = Schema.Struct({
-  platform: Schema.Literals(["apns", "apns_voip", "fcm"]),
+  platform: PushPlatformSchema,
   token: NonBlankText,
   deviceId: opt(NonBlankText),
   voip: opt(Schema.Boolean),
@@ -572,28 +597,41 @@ export const DocumentActionBodySchema = Schema.Union([
   act("archive", { documentId: NonBlankText }),
 ]);
 
+const ReminderDay = Schema.String.check(
+  Schema.isPattern(/^\d{4}-\d{2}-\d{2}$/),
+  Schema.makeFilter((day: string) => new Date(`${day}T00:00:00Z`).toJSON() === `${day}T00:00:00.000Z`),
+);
+const ReminderDeadline = Schema.String.check(
+  Schema.isPattern(/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d+)?(?:Z|[+-]\d{2}:\d{2})$/),
+  Schema.makeFilter((text: string) => Number.isFinite(Date.parse(text))),
+);
+
 const ReminderItemFields = {
   id: NonBlankText,
   title: NonBlankText,
   timeIso: NonBlankText,
+  startDate: opt(ReminderDay),
+  outcomeDate: opt(ReminderDay),
   recurrence: opt(Schema.Literals(["Daily", "OnDays", "Once"])),
   kind: opt(NonBlankText),
   done: opt(Schema.Boolean),
-  snoozedUntilIso: opt(Schema.String),
+  snoozedUntilIso: opt(ReminderDeadline),
   notes: opt(Schema.String),
   photoRef: opt(Schema.String),
   tellFamily: opt(Schema.Boolean),
   days: opt(Schema.Array(NonBlankText)),
-  outcome: opt(Schema.Literals(["Done", "Skipped"])),
+  outcome: opt(Schema.Literals(["Done", "Skipped", "Reminded", "Missed", "Upcoming", "Snoozed"])),
+  markedByCaregiver: opt(Schema.Boolean),
+  history: opt(Schema.Record(ReminderDay, Schema.Literals(["Done", "Skipped", "Missed"]))),
   snoozes: opt(NonNegativeInt),
 } as const;
 export const ReminderItemSchema = Schema.Struct(ReminderItemFields);
 
 export const RemindersBodySchema = Schema.Union([
   act("upsert", { reminder: ReminderItemSchema, expectedRevision: opt(NonNegativeInt) }),
-  act("complete", { id: NonBlankText, expectedRevision: opt(NonNegativeInt) }),
-  act("skip", { id: NonBlankText, expectedRevision: opt(NonNegativeInt) }),
-  act("snooze", { id: NonBlankText, snoozedUntilIso: NonBlankText, expectedRevision: opt(NonNegativeInt) }),
+  act("complete", { id: NonBlankText, outcomeDate: opt(ReminderDay), expectedRevision: opt(NonNegativeInt) }),
+  act("skip", { id: NonBlankText, outcomeDate: opt(ReminderDay), expectedRevision: opt(NonNegativeInt) }),
+  act("snooze", { id: NonBlankText, outcomeDate: opt(ReminderDay), snoozedUntilIso: ReminderDeadline, expectedRevision: opt(NonNegativeInt) }),
   act("remove", { id: NonBlankText, expectedRevision: opt(NonNegativeInt) }),
   act("replaceAll", { reminders: Schema.Array(ReminderItemSchema), expectedRevision: opt(NonNegativeInt) }),
 ]);
@@ -673,6 +711,7 @@ export const decodeConciergeMedicationsBody = Schema.decodeUnknownOption(Concier
 export const decodeConciergeBillPayBody = Schema.decodeUnknownOption(ConciergeBillPayBodySchema);
 export const decodeConciergeHomeServicesBody = Schema.decodeUnknownOption(ConciergeHomeServicesBodySchema);
 export const decodeConciergeHumanDeskBody = Schema.decodeUnknownOption(ConciergeHumanDeskBodySchema);
+export const decodeProviderEventBody = Schema.decodeUnknownOption(ProviderEventBodySchema);
 export const decodeConciergeOperationsBody = Schema.decodeUnknownOption(ConciergeOperationsBodySchema);
 export const decodeCompanionSyncBody = Schema.decodeUnknownOption(CompanionSyncBodySchema);
 export const decodeCompanionPairingBody = Schema.decodeUnknownOption(CompanionPairingBodySchema);

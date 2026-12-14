@@ -84,7 +84,7 @@ function currentRoute() {
 }
 
 async function navigate(href) {
-  if (href.startsWith("/stub/") || href === "/wiki/Special:Random") {
+  if (href.startsWith("/stub/") || href === "/wiki/Special:Random" || href === "/wiki/Special:Watchlist") {
     location.assign(href);
     return;
   }

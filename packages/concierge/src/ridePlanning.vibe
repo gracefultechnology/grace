@@ -128,6 +128,7 @@ export service RidePlanningService {
   askCaregiverToBook(id: string, by: Sender<RideActor>): Rides!RidePlanningRejected
   declineRide(id: string, by: Sender<RideActor>): Rides!RidePlanningRejected
   bookRide(id: string, by: Sender<RideActor>, opts?: RideDispatchOptions): BookedTripResult!(RidePlanningRejected | ProviderBoundaryError)
+  acceptRequest(id: string, vendorRef: string): Rides!RidePlanningRejected
   assignDriver(req: AssignDriverRequest): Rides!RidePlanningRejected
   reportRideEvent(id: string, vendorEvent: VendorRideEvent): Rides!RidePlanningRejected
   reportCancelFee(id: string, feeCents: number): Rides!RidePlanningRejected
@@ -170,6 +171,7 @@ export const ridePlanningFromMachine = Layer.effect(
       effect glance() {
         return rideGlance(try rides.get())
       },
+      // spec/concierge/ridePlanning.md, "Story: Susan sets up rides"
       effect setUpRideVendor(provider: RideProvider, by: Sender<RideActor>) {
         return try gate.withPermits(1)(rides.send<RideEvent>({ type: "setUpRideVendor", provider }, by))
       },
@@ -207,9 +209,11 @@ export const ridePlanningFromMachine = Layer.effect(
       effect askCaregiverToBook(id: string, by: Sender<RideActor>) {
         return try gate.withPermits(1)(rides.send<RideEvent>({ type: "askCaregiverToBook", id }, by))
       },
+      // spec/concierge/ridePlanning.md, "Story: Susan approves a ride"
       effect declineRide(id: string, by: Sender<RideActor>) {
         return try gate.withPermits(1)(rides.send<RideEvent>({ type: "declineRide", id }, by))
       },
+      // spec/concierge/ridePlanning.md, "Story: Susan approves a ride"
       effect bookRide(id: string, by: Sender<RideActor>, opts?: RideDispatchOptions) {
         return try gate.withPermits(1)(
           effect {
@@ -226,7 +230,10 @@ export const ridePlanningFromMachine = Layer.effect(
               })
             }
             uninterruptible {
-              const receipt = try dispatchLeg(ride, ride.pickupMin, opts?.idempotencyKey, opts?.correlationId)
+              const receipt = dispatchLeg(ride, ride.pickupMin, opts?.idempotencyKey, opts?.correlationId) catch effect (err) => {
+                if (err.uncertain === true) try rides.send<RideEvent>({ type: "bookRide", id, homeId }, by)
+                throw err
+              }
               const homeKey = opts?.idempotencyKey === undefined ? undefined : `${opts.idempotencyKey}-home`
               const homeReceipt = homeId === ""
                 ? undefined
@@ -245,6 +252,10 @@ export const ridePlanningFromMachine = Layer.effect(
             }
           },
         )
+      },
+      // spec/concierge/ridePlanning.md, "The ride service's reports alone move a booked ride through booking, the car coming, the car here, the trip and the arrival"
+      effect acceptRequest(id: string, vendorRef: string) {
+        return try gate.withPermits(1)(rides.send<RideEvent>({ type: "acceptRequest", id, vendorRef }, sentBy("DriverWebhook")))
       },
       effect assignDriver(req: AssignDriverRequest) {
         return try gate.withPermits(1)(rides.send<RideEvent>({ type: "assignDriver", ...req }, sentBy("DriverWebhook")))
@@ -279,6 +290,7 @@ export const ridePlanningFromMachine = Layer.effect(
       effect requoteRide(id: string, whenMin: number) {
         return try gate.withPermits(1)(rides.send<RideEvent>({ type: "requoteRide", id, whenMin }, sentBy("RideOrchestrator")))
       },
+      // spec/concierge/ridePlanning.md, "Story: The appointment moved"
       effect markNoLongerFits(calendarRef: string) {
         return try gate.withPermits(1)(rides.send<RideEvent>({ type: "markNoLongerFits", calendarRef }, sentBy("RideOrchestrator")))
       },

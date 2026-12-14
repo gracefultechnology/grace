@@ -1,6 +1,6 @@
-// spec/app/shortcuts.md, "Story: Everyday assistive journeys across the seven default web apps"
+// spec/app/shortcuts.md, "Story: Everyday assistive journeys across the eight default web apps"
 import assert from 'node:assert/strict';
-import test from 'node:test';
+import { test } from "vitest";
 import { startTwinServer } from '../../src/server.mjs';
 import * as instagramSite from './index.mjs';
 
@@ -9,11 +9,11 @@ function cookieHeader(res) {
   return setCookie.map((c) => c.split(';')[0]).join('; ');
 }
 
-// spec/app/shortcuts.md, "Story: Everyday assistive journeys across the seven default web apps"
+// spec/app/shortcuts.md, "Story: Everyday assistive journeys across the eight default web apps"
 test('Instagram twin: full login, search, profile follow, like/unlike, save, comment, share/repost, logout, and wrong-turn flows', async () => {
   const srv = await startTwinServer({ site: instagramSite, seed: 11 });
   try {
-    // 1. HTML/CSS/JS/Icons assets & CSP
+
     const htmlRes = await fetch(`${srv.origin}/accounts/login/`);
     assert.equal(htmlRes.status, 200);
     assert.match(htmlRes.headers.get('content-security-policy') || '', /frame-ancestors 'none'/);
@@ -29,7 +29,6 @@ test('Instagram twin: full login, search, profile follow, like/unlike, save, com
     assert.match(iconsJs, /aria-label=\\"Share\\"/);
     assert.match(iconsJs, /aria-label=\\"Save\\"/);
 
-    // 2. Unauthenticated guard
     const unauth = await fetch(`${srv.origin}/api/instagram/posts/ig-sarah-pie/like`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Origin: srv.origin },
@@ -37,7 +36,6 @@ test('Instagram twin: full login, search, profile follow, like/unlike, save, com
     });
     assert.equal(unauth.status, 401);
 
-    // 3. Invalid login rejected
     const badLogin = await fetch(`${srv.origin}/api/instagram/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Origin: srv.origin },
@@ -45,7 +43,6 @@ test('Instagram twin: full login, search, profile follow, like/unlike, save, com
     });
     assert.equal(badLogin.status, 401);
 
-    // 4. Valid login (accepts username OR email)
     const goodLogin = await fetch(`${srv.origin}/api/instagram/login`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Origin: srv.origin },
@@ -57,7 +54,6 @@ test('Instagram twin: full login, search, profile follow, like/unlike, save, com
     assert.equal(goodLogin.status, 200);
     const cookie = cookieHeader(goodLogin);
 
-    // 5. Like & Save toggles
     const likeRes = await fetch(`${srv.origin}/api/instagram/posts/ig-sarah-pie/like`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Origin: srv.origin, Cookie: cookie },
@@ -74,7 +70,6 @@ test('Instagram twin: full login, search, profile follow, like/unlike, save, com
     });
     assert.equal((await saveRes.json()).post.saved, true);
 
-    // 6. Post comment
     const commentRes = await fetch(`${srv.origin}/api/instagram/posts/ig-sarah-pie/comments`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Origin: srv.origin, Cookie: cookie },
@@ -92,7 +87,6 @@ test('Instagram twin: full login, search, profile follow, like/unlike, save, com
     });
     assert.equal((await v1.json()).passed, true);
 
-    // 7. Search accounts & posts
     const searchData = await (
       await fetch(`${srv.origin}/api/instagram/search?q=nasa`, { headers: { Cookie: cookie } })
     ).json();
@@ -100,7 +94,18 @@ test('Instagram twin: full login, search, profile follow, like/unlike, save, com
     assert.equal(searchData.accounts[0].handle, 'nasa');
     assert.equal(searchData.posts.length, 1);
 
-    // 8. Share / Repost post
+    for (const invalid of [
+      { mode: 'share' }, { recipients: 'sarah.holloway' }, { recipients: ['mholloway'] },
+      { recipients: ['sarah.holloway', 'sarah.holloway'] }, { recipients: ['sarah.holloway', 'unknown'] },
+      { mode: 'repost', recipients: ['sarah.holloway'] }, { mode: 'unknown', recipients: ['sarah.holloway'] },
+    ]) {
+      const refused = await fetch(`${srv.origin}/api/instagram/posts/ig-nasa-nebula/share`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Origin: srv.origin, Cookie: cookie },
+        body: JSON.stringify(invalid),
+      });
+      assert.equal(refused.status, 400);
+    }
     const repostRes = await fetch(`${srv.origin}/api/instagram/posts/ig-nasa-nebula/share`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Origin: srv.origin, Cookie: cookie },
@@ -118,7 +123,6 @@ test('Instagram twin: full login, search, profile follow, like/unlike, save, com
     });
     assert.equal((await v2.json()).passed, true);
 
-    // 9. Follow toggle on profile
     const followRes = await fetch(`${srv.origin}/api/instagram/profiles/portland.gardens/follow`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Origin: srv.origin, Cookie: cookie },
@@ -126,12 +130,10 @@ test('Instagram twin: full login, search, profile follow, like/unlike, save, com
     });
     assert.equal((await followRes.json()).profile.isFollowed, true);
 
-    // 10. Wrong-turn stub logging
     const stubRes = await fetch(`${srv.origin}/stub/reels`, { headers: { Cookie: cookie } });
     assert.equal(stubRes.status, 200);
     assert.match(await stubRes.text(), /data-twin-stub="true"/);
 
-    // 11. Logout + verify task 3
     const logoutRes = await fetch(`${srv.origin}/api/instagram/logout`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', Origin: srv.origin, Cookie: cookie },
@@ -151,7 +153,6 @@ test('Instagram twin: full login, search, profile follow, like/unlike, save, com
     assert.equal(snap.wrongTurns.length, 1);
     assert.equal(snap.wrongTurns[0].slug, 'reels');
 
-    // 12. Reset
     await fetch(`${srv.origin}/__control/reset`, { method: 'POST', headers: { Origin: srv.origin } });
     const { state: resetSnap } = await (await fetch(`${srv.origin}/__control/state`)).json();
     assert.equal(resetSnap.wrongTurns.length, 0);

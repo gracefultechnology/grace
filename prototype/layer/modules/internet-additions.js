@@ -159,10 +159,16 @@ function paintBrowser() {
   const pg = $('pg');
   const other = LAYER.need('site');
   if (browserState.active && (S.page !== 'newtab' || S.browserClosed || (other && other.showing()))) browserState.active = null;
-  if (other && other.showing()) return;
+  if (other && other.showing()) {
+    document.querySelector('#bwin .gx-bz-ctx')?.remove();
+    return;
+  }
   const page = activePage();
   $('bwin').classList.toggle('gx-ext', !!page);
-  if (!X.online) return;
+  if (!X.online) {
+    document.querySelector('#bwin .gx-bz-ctx')?.remove();
+    return;
+  }
   if (!page) {
     if (S.page === 'newtab') paintRecent(pg);
     const shortcuts = LAYER.need('shortcuts');

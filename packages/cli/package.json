@@ -15,13 +15,14 @@
     "@repo/platform": "workspace:*",
     "@repo/shared": "workspace:*",
     "effect": "4.1.1",
-    "playwright": "catalog:"
+    "playwright": "catalog:",
+    "tldts": "7.5.1"
   },
   "devDependencies": {
     "@types/node": "catalog:",
     "typescript": "catalog:",
     "uqr": "catalog:",
-    "vibestack": "https://github.com/lalalune/vibestack/releases/download/v0.4.6/vibestack-0.4.6.tgz",
+    "vibestack": "https://github.com/lalalune/vibestack/releases/download/v0.4.7/vibestack-0.4.7.tgz",
     "vite": "catalog:",
     "vitest": "catalog:"
   }

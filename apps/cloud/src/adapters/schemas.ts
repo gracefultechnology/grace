@@ -102,15 +102,12 @@ export const CheckbookVendorListSchema = Schema.Struct({
 })
 
 export const CheckbookWebhookPayloadSchema = Schema.Struct({
-  event: Schema.optionalKey(Schema.String),
-  timestamp: Schema.optionalKey(Schema.String),
-  data: Schema.Struct({
-    id: Schema.NonEmptyString,
-    status: Schema.NonEmptyString,
-    amount: Schema.optionalKey(Schema.Finite),
-    currency: Schema.optionalKey(Schema.String),
-    created: Schema.optionalKey(Schema.String),
-  }),
+  type: Schema.Literal("CHECK"),
+  id: Schema.NonEmptyString,
+  status: Schema.NonEmptyString,
+  event_ts: Schema.NonEmptyString,
+  amount: Schema.optionalKey(Schema.Finite),
+  currency: Schema.optionalKey(Schema.String),
 })
 
 export const PlaidLinkTokenRequestSchema = Schema.Struct({
@@ -355,10 +352,10 @@ export const ForwardedProviderEventSchema = Schema.Struct({
   eventType: Schema.NonEmptyString,
   status: Schema.NonEmptyString,
   occurredAt: Schema.NonEmptyString,
-  evidence: Schema.Record(
-    Schema.String,
-    Schema.Union([Schema.String, Schema.Number, Schema.Boolean]),
-  ),
+  evidence: Schema.Union([
+    Schema.Struct({ resourceHrefPresent: Schema.Boolean, driver: UberTripDriverSchema, etaMin: Schema.optionalKey(NonNegativeInt) }),
+    Schema.Record(Schema.String, Schema.Union([Schema.String, Schema.Number, Schema.Boolean])),
+  ]),
 })
 
 export type ForwardedProviderEvent = typeof ForwardedProviderEventSchema.Type

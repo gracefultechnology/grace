@@ -749,7 +749,6 @@ function renderWatch() {
   });
   document.getElementById('settings-cc-btn').addEventListener('click', toggleCaptions);
 
-  // Actions bar
   document.getElementById('subscribe-btn').addEventListener('click', async e => {
     if (!app.state.signedIn) return openSignInPrompt('Want to subscribe to this channel?', 'Sign in to subscribe to this channel.', e.currentTarget);
     const res = await api('/api/youtube/subscribe', { method: 'POST', body: JSON.stringify({ channel: video.channel }) });
@@ -904,7 +903,6 @@ function renderWatch() {
     });
   }
 
-  // Expose shortcut handlers on watch page
   app.watchHandlers = { togglePlay, toggleMute, setVolume, toggleCaptions, toggleFullscreen, toggleTheater };
   app.playerTimer = setInterval(() => {
     if (!app.state.player.playing) return;

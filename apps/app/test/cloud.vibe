@@ -101,6 +101,7 @@ type Account = {
   outage: boolean
   mailFault?: Outage["mailFault"]
   calendarFault?: Outage["calendarFault"]
+  supportsReminderOverrides?: boolean
   calendarCreateRequests: number
   sendLookups: string[]
   draftDeletes: string[]
@@ -149,7 +150,7 @@ schema Attendee { email: Mailbox; displayName?: Filled; optional?: boolean }
 schema Reminder { method: "popup" | "email"; minutes: number }
 schema Reminders { useDefault: boolean; overrides?: Reminder[] }
 schema NewAppointment { side?: "owner" | "agent"; grantId?: Filled; calendarId?: Filled; title: Filled; description?: string; location?: string; startAt: Instant; endAt: Instant; timeZone: Filled; attendees?: Attendee[]; recurrence?: Filled[]; reminders?: Reminders }
-schema AppointmentChange { side?: "owner" | "agent"; grantId?: Filled; calendarId?: Filled; title?: Filled; description?: string; location?: string; startAt?: Instant; endAt?: Instant; timeZone?: Filled; attendees?: Attendee[] }
+schema AppointmentChange { side?: "owner" | "agent"; grantId?: Filled; calendarId?: Filled; title?: Filled; description?: string; location?: string; startAt?: Instant; endAt?: Instant; timeZone?: Filled; attendees?: Attendee[]; reminders?: Reminders }
 schema Selected { grantId: Uuid }
 schema FeedQuery { pageToken?: string; timeMin: Instant; timeMax: Instant; grantId?: string; calendarId?: string; timeZone?: string }
 schema MessageQuery { messageId: string; grantId?: string }
@@ -169,7 +170,7 @@ schema PageChoice { address: string; choice: "allow" | "cancel" | "unfinished" }
 schema OtherConnect { name?: string; address: string; password: string; incoming?: string; outgoing?: string }
 schema IncomingMail { to: Mailbox; from: Filled; fromEmail: Mailbox; subject: string; body: string }
 schema Expiry { address: string }
-schema Outage { down: boolean; mailFault?: "dispatch" | "lookupMissing" | "deleteDraft" | "sendResponse" | "garbledSend" | "changeResponse" | "itemChanged"; calendarFault?: "pagedFeed" | "cutFeed" | "repeatedFeed" | "createResponse" | "beforeCreate" | "refuseCreate" | "reauthCreate" | "conflictCreate" }
+schema Outage { down: boolean; supportsReminderOverrides?: boolean; mailFault?: "dispatch" | "lookupMissing" | "deleteDraft" | "sendResponse" | "garbledSend" | "changeResponse" | "itemChanged"; calendarFault?: "pagedFeed" | "cutFeed" | "repeatedFeed" | "createResponse" | "beforeCreate" | "refuseCreate" | "reauthCreate" | "conflictCreate" }
 schema ChatContext { includes: string[]; excludes: string[] }
 schema Scripted { said?: string; context?: ChatContext; responseFormat?: "json_object"; answer: string }
 schema ScriptedDecision { goalIncludes: Filled; labels: Filled[] }
@@ -990,7 +991,11 @@ effect function store(site: string, makeControl?: CloudControlFactory) {
     const repeated = account.calendarFault === "repeatedFeed"
     if (cut && from > 0) throw new Unavailable()
     const until = account.calendarFault === "pagedFeed" || cut || repeated ? from + 1 : events.length
-    return try HttpServerResponse.json({ calendarId: calendar, events: events.slice(from, until), syncedAt: try now(), nextPageToken: repeated ? "0" : until < events.length ? String(until) : null })
+    return try HttpServerResponse.json({
+      calendarId: calendar, events: events.slice(from, until), syncedAt: try now(),
+      ...fixed === "google" && account.supportsReminderOverrides ? { supportsReminderOverrides: true } : {},
+      nextPageToken: repeated ? "0" : until < events.length ? String(until) : null
+    })
   }
 
   effect function addAppointment(fixed?: Slug) {
@@ -1090,9 +1095,13 @@ effect function store(site: string, makeControl?: CloudControlFactory) {
   effect function moveAppointment(fixed?: Slug) {
     const body = try HttpServerRequest.schemaBodyJson(AppointmentChange)
     const { key, grantId, found } = try existing(fixed, body.grantId, body.calendarId)
+    if (body.reminders !== undefined && (fixed !== "google" || !(try caller()).supportsReminderOverrides)) {
+      return try HttpServerResponse.json({ error: "invalid_request", outcome: "not_accepted" }, { status: 400 })
+    }
     const etag = `"${try next()}"`
     const moved: Appointment = {
-      ...found, title: body.title?.trim() ?? found.title, description: body.description ?? found.description, location: body.location ?? found.location,
+      ...found, ...body.reminders === undefined ? {} : { reminders: body.reminders },
+      title: body.title?.trim() ?? found.title, description: body.description ?? found.description, location: body.location ?? found.location,
       startAt: body.startAt === undefined ? found.startAt : new Date(body.startAt).toISOString(), endAt: body.endAt === undefined ? found.endAt : new Date(body.endAt).toISOString(),
       timezone: body.timeZone?.trim() ?? found.timezone, isAllDay: found.isAllDay && body.startAt === undefined && body.endAt === undefined, etag, metadata: { ...found.metadata, etag }
     }
@@ -1320,8 +1329,8 @@ effect function store(site: string, makeControl?: CloudControlFactory) {
 
   effect function outage() {
     const { key } = try signedIn()
-    const { down, mailFault, calendarFault } = try HttpServerRequest.schemaBodyJson(Outage)
-    try change(key, (a) => ({ ...a, outage: down, mailFault, calendarFault }))
+    const { down, mailFault, calendarFault, supportsReminderOverrides } = try HttpServerRequest.schemaBodyJson(Outage)
+    try change(key, (a) => ({ ...a, outage: down, mailFault, calendarFault, supportsReminderOverrides: supportsReminderOverrides ?? a.supportsReminderOverrides }))
     return try HttpServerResponse.json({ ok: true })
   }
 
@@ -1587,6 +1596,10 @@ export effect function script(cloud: string, key: string, replies: readonly Scri
 
 export effect function expire(cloud: string, key: string, address: string) {
   try post(cloud, "/fake/expire", { address }, key)
+}
+
+export effect function advertiseReminderOverrides(cloud: string, key: string) {
+  try post(cloud, "/fake/outage", { down: false, supportsReminderOverrides: true }, key)
 }
 
 export effect function outage(cloud: string, key: string, down: boolean, fault?: Outage["mailFault"] | Outage["calendarFault"]) {

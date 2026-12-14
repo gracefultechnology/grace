@@ -4,7 +4,7 @@ import { type Setup as SetupState, Machine as Setup, isSelectedVersion, isTheSel
 import { guidedDetails, Machine as Workspaces, type GuidedStep, type ReleasedEmailLink } from "../gen/app__workspace.effect.vibe"
 import { graceRemindersEnableCall, initial as initialCalendarView, type Navigation, type ViewWindow } from "../gen/app__calendarView.effect.vibe"
 import { nativePlatformFor, queryNativeCall } from "./kinds/nativeBridge.vibe"
-import { dayOf, midnight, navigation } from "./calendarWindow.vibe"
+import { day, dayOf, midnight, navigation } from "./calendarWindow.vibe"
 import type { Recurrence } from "../gen/app__calendar.effect.vibe"
 import type { SavedFile } from "../gen/app__files.effect.vibe"
 import { Library } from "./files.vibe"
@@ -14,7 +14,11 @@ import { namesCode, withhold } from "./private.ts"
 import { type GoogleChange, type GoogleRead, isTabletGoogleRead, googleRoute } from "./cloudRequests.vibe"
 import { messageLinkParts } from "./messageLinks.vibe"
 import { webView } from "./surfacePlugin.ts"
-import { Walkthrough } from "./walkthrough.vibe"
+import { Walkthrough, observedOnActiveTab, type ObservedPage } from "./walkthrough.vibe"
+import { websiteCodeHelp } from "./walkthrough.schema.ts"
+import { Machine as Accounts, mailAccounts } from "../gen/app__accounts.effect.vibe"
+import { type MailSource, mailContext } from "../gen/app__mailboxes.effect.vibe"
+import { Instances, tablet } from "./instances.vibe"
 
 export type ReadView = "Email" | "Calendar"
 const retained = "grace-hosted-read"
@@ -159,7 +163,7 @@ export function inboxTrashVersion(mail: Mail) {
   const row = mail.selected?.message
   return trashableVersion(mail.folder === "trash", row?.labels?.includes("INBOX") === true, row?.labels?.includes("TRASH") === true, row?.metadata?.historyId ?? "")
 }
-type Calendar = ReadIdentity & { window: ViewWindow; proposed?: StagedWork; reviewing?: AppointmentChange; kind: "calendar"; rows: readonly EventRow[]; next: string | null; from: string; until: string; selected?: EventRow; series?: EventRow }
+type Calendar = ReadIdentity & { window: ViewWindow; stale?: boolean; proposed?: StagedWork; reviewing?: AppointmentChange; kind: "calendar"; rows: readonly EventRow[]; next: string | null; from: string; until: string; selected?: EventRow; series?: EventRow }
 export type ManagedSnapshot =
   | { kind: "closed" }
   | { kind: "waiting"; view: ReadView; reason: Waiting }
@@ -216,6 +220,50 @@ export function guidedOwner(authority: GuidedAuthority, steps: readonly GuidedSt
 }
 
 export type HomeCards = { accountId: string; grant: string; mail: readonly MailRow[] | undefined; unread: number; events: readonly EventRow[] | undefined }
+
+// spec/app/browserControls.md, "Story: Find a sign-in code"
+export effect function openWebsiteEmail(previous: ObservedPage) {
+  const desk = try Workspaces
+  const guide = try Walkthrough
+  const managed = try ManagedReads
+  const registry = try (try Accounts).get()
+  const setup = try (try Setup).get()
+  const hosted = try managed.ownsSurfaces()
+  const hasMail = hosted ? mayReadManaged(setup.graceAccount, setup.googleLink, "ManagedEmail") : mailAccounts(registry).length > 0
+  if (!hasMail || !observedOnActiveTab(previous, try desk.get()) || !(try guide.observe())) return
+  const seen = try guide.pageObservation()
+  const current = try desk.get()
+  if (!seen || !observedOnActiveTab(seen, current) || !observedOnActiveTab(previous, current) || seen.documentId !== previous.documentId ||
+      seen.result.url !== previous.result.url || websiteCodeHelp(seen, hasMail) !== "CheckMyEmail" || hosted !== (try managed.ownsSurfaces())) return
+  const visited = desk.send({ type: "visit", destination: "Email" }, sentBy("Person")) catch () => undefined
+  if (!visited) return
+  const version = visited.state.device.contextVersion
+  if (hosted) {
+    const next = try Stream.runHead(Stream.filter(Stream.zipLatest(managed.state, desk.changes),
+      ([item, w]) => w.device.contextVersion !== version || item.kind === "mail" || item.kind === "failed" || item.kind === "waiting"))
+    const mail = Option.isSome(next) ? next.value[0] : undefined
+    if (mail?.kind !== "mail" || mail.folder !== "inbox" || mail.search || mail.accountId !== managedReadAccountId(setup.graceAccount) ||
+        setup.googleLink.tag !== "GoogleLinkConnected" || mail.grant !== setup.googleLink.grant || (try desk.get()).device.contextVersion !== version) return version
+    const newest = mail.rows.toSorted((a, b) => Date.parse(b.receivedAt) - Date.parse(a.receivedAt))[0]
+    if (newest) try managed.send({ kind: "open", id: newest.externalId })
+    return version
+  }
+  const shelf = try Instances
+  const sources: MailSource[] = []
+  for (const account of mailAccounts(registry)) {
+    const box = shelf.mail(account.id) catch () => undefined
+    if (box) sources.push({ account: account.id, mailbox: try box.get() })
+  }
+  const first = mailContext(registry, sources).filter((row) => row.record.folder === "InboxFolder")
+    .toSorted((a, b) => (shelf.content(b.account, b.record.identity.ref)?.receivedAt ?? 0) - (shelf.content(a.account, a.record.identity.ref)?.receivedAt ?? 0))[0]
+  if (!first || (try desk.get()).device.contextVersion !== version) return version
+  const box = shelf.mail(first.account) catch () => undefined
+  if (!box) return version
+  const now = try box.get()
+  if (now.owner !== first.record.identity.owner || now.account !== first.record.identity.account || now.provider !== first.record.identity.provider) return version
+  box.send({ type: "readMail", kind: "OpenMessage", ref: first.record.identity.ref, approved: true }, sentBy("MailUser")) catch () => undefined
+  return version
+}
 
 export service ManagedReads {
   readonly state: Stream.Stream<ManagedSnapshot>
@@ -376,7 +424,7 @@ effect function scopeOf(native: boolean, view: ReadView, account: SetupState, in
   return { kind: "ready", view, accountId, leaseVersion, grant: account.googleLink.tag === "GoogleLinkConnected" ? account.googleLink.grant : "" }
 }
 
-effect function fetchPage(authorization: AccountActions.Shape, scope: ReadyScope, prior?: Mail | Calendar, next?: string, home?: ReturnType<typeof range>) {
+effect function fetchPage(authorization: AccountActions.Shape, scope: ReadyScope, prior?: Mail | Calendar, next?: string, home?: ReturnType<typeof range>, chosen?: ViewWindow) {
   const paging = { pageToken: next, grantId: scope.grant }
   if (scope.view === "Email") {
     const folder = prior?.kind === "mail" ? prior.folder : "inbox"
@@ -390,7 +438,7 @@ effect function fetchPage(authorization: AccountActions.Shape, scope: ReadyScope
     const trashed = prior?.kind === "mail" && prior.accountId === scope.accountId && prior.grant === scope.grant ? prior.trashed : undefined
     return { kind: "mail" as const, accountId: scope.accountId, grant: scope.grant, leaseVersion: scope.leaseVersion, folder, search, counts: loaded.counts ?? (prior?.kind === "mail" ? prior.counts : undefined), rows, next: loaded.nextPageToken, trashed }
   }
-  const window = prior?.kind === "calendar" ? prior.window : navigation(initialCalendarView.window, "Today", dayOf(try Clock.currentTimeMillis)).window
+  const window = chosen ?? (prior?.kind === "calendar" ? prior.window : navigation(initialCalendarView.window, "Today", dayOf(try Clock.currentTimeMillis)).window)
   const interval = next && prior?.kind === "calendar" ? prior : home
   const from = interval?.from ?? new Date(window.fromTime).toISOString()
   const until = interval?.until ?? new Date(window.mode === "MonthView" ? window.untilTime : Math.max(window.untilTime, midnight(window.selectedDay + 15))).toISOString()
@@ -797,6 +845,8 @@ export const managedReads = (native: boolean) => Layer.effect(ManagedReads, effe
   const setup = try Setup
   const authorization = try AccountActions
   const files = try Library
+  const shelf = try Instances
+  const lead = try Effect.orDie(shelf.calendar(tablet))
   const deskView = Stream.changesWith(
     Stream.map(desk.changes, (w) => ({ surface: w.device.surface, readiness: w.device.readiness, settingsPage: w.device.settingsPage })),
     (a, b) => a.surface === b.surface && a.readiness === b.readiness && a.settingsPage === b.settingsPage
@@ -871,7 +921,12 @@ export const managedReads = (native: boolean) => Layer.effect(ManagedReads, effe
     const previous = try SubscriptionRef.get(latest)
     const prior = !home && (previous.kind === "mail" || previous.kind === "calendar") && sameReadIdentity(previous, scope) ? previous : undefined
     try publish({ kind: "loading", view: scope.view, accountId: scope.accountId })
-    const result = fetchPage(authorization, scope, prior, undefined, home ? range(try Clock.currentTimeMillis) : undefined) catch () => ({ kind: "failed", view: scope.view, accountId: scope.accountId } as const)
+    const local = scope.view === "Calendar" ? (try lead.get()) : undefined
+    const window = local?.opened && local.window.untilTime - local.window.fromTime >= day ? local.window : undefined
+    const result = fetchPage(authorization, scope, prior, undefined, home ? range(try Clock.currentTimeMillis) : undefined, window) catch () => (
+      prior?.kind === "calendar" && prior.stale && !prior.selected && !prior.proposed && !prior.reviewing && window ? { ...prior, window, next: null }
+        : { kind: "failed", view: scope.view, accountId: scope.accountId } as const
+    )
     if (home && result.kind === "calendar" && scope.accountId === home.accountId && scope.grant === home.grant && (try still(scope))) {
       const selected = result.rows.find((row) => row.externalId === home.id && (row.etag ?? null) === home.version)
       return try publish({ ...result, selected })
@@ -963,12 +1018,21 @@ export const managedReads = (native: boolean) => Layer.effect(ManagedReads, effe
       try publish(shown.kind === "calendar" ? { ...shown, selected: undefined, series: undefined, proposed: undefined, reviewing: undefined } : { ...shown, selected: undefined, attachment: undefined, proposed: undefined })
       return true
     }
-    if (command.kind === "mailFolder" || command.kind === "calendarWindow") {
-      if (command.accountId !== scope.accountId || command.grant !== scope.grant) return false
-      const prior = command.kind === "mailFolder" && shown.kind === "mail" ? { ...shown, folder: command.folder, search: command.search }
-        : command.kind === "calendarWindow" && shown.kind === "calendar" ? { ...shown, window: navigation(shown.window, command.move, command.day).window } : undefined
-      if (prior === undefined) return false
-      const page = try fetchPage(authorization, scope, prior)
+    // spec/app/calendars.md, "Week and Month follow the tablet’s calendar, and every shown calendar fills the chosen days"
+    if (command.kind === "calendarWindow") {
+      if (shown.kind !== "calendar" || command.accountId !== scope.accountId || command.grant !== scope.grant) return false
+      const local = try lead.get()
+      const report = navigation(local.window, command.move, command.day, local.timezone)
+      try lead.send({ type: "navigate", report }, sentBy("ViewUser"), (v) => v.selectedId === "" && v.window === local.window)
+      const prior = { ...shown, window: report.window }
+      const page = fetchPage(authorization, scope, prior) catch () => ({ ...prior, stale: true, next: null })
+      if (!(try still(scope)) || (try SubscriptionRef.get(latest)) !== shown) return false
+      try publish(page)
+      return true
+    }
+    if (command.kind === "mailFolder") {
+      if (shown.kind !== "mail" || command.accountId !== scope.accountId || command.grant !== scope.grant) return false
+      const page = try fetchPage(authorization, scope, { ...shown, folder: command.folder, search: command.search })
       if (!(try still(scope)) || (try SubscriptionRef.get(latest)) !== shown) return false
       try publish(page)
       return true

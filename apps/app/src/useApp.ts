@@ -50,22 +50,23 @@ import type { MailContent } from "./connector.vibe";
 import { Instances, type Updated } from "./instances.vibe";
 import { type Board, Mail } from "./mail.vibe";
 import { CarePlatform, type CarePlatformSnapshot, primaryHelperNameOf } from "./carePlatform.vibe";
-import { HomeShortcuts, type AddShortcutInput, type SavedLoginSummary, type Shortcuts } from "./shortcuts.vibe";
+import { HomeShortcuts, type AddShortcutInput, type Shortcuts } from "./shortcuts.vibe";
 import { PageHost } from "./page.vibe";
 import type { PriorReport } from "../gen/app__commitment.ts";
 import type { ClashConsent, FillBy, Prep } from "../gen/app__prep.ts";
-import type { LinkObservation } from "./nativePage.schema.ts";
-import { type GraceHand, type ValidatedTerms, Walkthrough } from "./walkthrough.vibe";
+import { PageCues } from "./pageCues.vibe";
+import { type GraceHand, type ObservedPage, type ValidatedTerms, Walkthrough } from "./walkthrough.vibe";
 import type { NoticeServices } from "./notices.vibe";
 import { SavedDetailsService } from "./savedDetails.vibe";
 import type { SavedDetails } from "../gen/app__savedDetails.ts";
 import type { SetupOnboarding } from "./setupOnboarding.vibe";
 import type { Handoffs } from "./handoffs.vibe";
+import type { EventRow } from "../gen/app__handoffs.ts";
 import type { EntryDetails } from "../gen/app__calendar.ts";
-import { type CalendarSource, type CalRow, homeCalendarHint, homeCalendarSignIn, homeCalendarStatus, type HomeCalendarStatus, type ManagedCalendar, managedHomeCalendarStatus, shownReminders, tabletKey, upcoming } from "../gen/app__calendars.ts";
+import { type CalendarSource, type CalRow, homeCalendarHint, homeCalendarSignIn, homeCalendarStatus, type HomeCalendarStatus, type ManagedCalendar, combinedHomeCalendarStatus, plannedStatus, shownReminders, sleepLine, tabletKey, upcoming } from "../gen/app__calendars.ts";
 import { type HomeMailStatus, type MailSource, type Row as MailRow, homeRows, homeSignIn, homeStatus, type ManagedInbox, managedHomeEmails, managedHomeStatus, showsMail } from "../gen/app__mailboxes.ts";
 
-export type Runtime = ManagedRuntime.ManagedRuntime<Workspaces | PageLayers | WebsiteRequests | PageHost | Keyboard | Setup | SetupOnboarding | SavedDetailsService | Handoffs | AccountActions | ManagedReads | FileLibrary | SpeechActions | LocalPii | Updates | PasswordView | Passwords | ReplyControls | Agent | Conversation | BrowserGuide | GuidedRecovery | Walkthrough | CalendarNews | Accounts | Proposal | Instances | SignIns | NoticeServices | Library | MailChoices | CarePlatform | HomeShortcuts | ShortcutsMachine, never>;
+export type Runtime = ManagedRuntime.ManagedRuntime<Workspaces | PageLayers | WebsiteRequests | PageHost | Keyboard | Setup | SetupOnboarding | SavedDetailsService | Handoffs | AccountActions | ManagedReads | FileLibrary | SpeechActions | LocalPii | Updates | PasswordView | Passwords | ReplyControls | Agent | Conversation | BrowserGuide | GuidedRecovery | Walkthrough | PageCues | CalendarNews | Accounts | Proposal | Instances | SignIns | NoticeServices | Library | MailChoices | CarePlatform | HomeShortcuts | ShortcutsMachine, never>;
 type RuntimeEnv = Runtime extends ManagedRuntime.ManagedRuntime<infer Env, never> ? Env : never;
 
 export const RuntimeContext = createContext<Runtime | null>(null);
@@ -271,12 +272,10 @@ const autofillSetupChanges = Stream.unwrap(Effect.map(Passwords, (passwords) => 
 const savedPasswordsChanges = Stream.unwrap(Effect.map(Passwords, (passwords) => passwords.saved));
 const replyOfferChanges = Stream.unwrap(Effect.map(ReplyControls, (controls) => controls.state));
 const graceHandChanges = Stream.unwrap(Effect.map(Walkthrough, (walkthrough) => walkthrough.hand));
-const pageObservationChanges = Stream.unwrap(Effect.map(Walkthrough, (walkthrough) => walkthrough.observationChanges));
 const walkthroughPrepChanges = Stream.unwrap(Effect.map(Walkthrough, (walkthrough) => walkthrough.prepChanges));
 const wakeStatusChanges = Stream.unwrap(Effect.map(SpeechActions, (speech) => SubscriptionRef.changes(speech.wakeStatus)));
 const localPiiChanges = Stream.unwrap(Effect.map(LocalPii, (service) => SubscriptionRef.changes(service.state)));
 const carePlatformChanges = Stream.unwrap(Effect.map(CarePlatform, (care) => care.changes));
-const shortcutsChanges = Stream.unwrap(Effect.map(HomeShortcuts, (shortcuts) => shortcuts.changes));
 const updatesViewChanges = Stream.unwrap(Effect.map(Updates, (service) => SubscriptionRef.changes(service.view)));
 const heardChanges = Stream.unwrap(Effect.map(SpeechActions, (speech) => SubscriptionRef.changes(speech.heard)));
 const spokenChanges = Stream.unwrap(Effect.map(SpeechActions, (speech) => SubscriptionRef.changes(speech.spoken)));
@@ -298,12 +297,10 @@ const managedReadsStores = new WeakMap<Runtime, ValueStore<ManagedSnapshot>>();
 const managedHomeStores = new WeakMap<Runtime, ValueStore<HomeCards | undefined>>();
 const replyOfferStores = new WeakMap<Runtime, ValueStore<ReplyOffer | undefined>>();
 const graceHandStores = new WeakMap<Runtime, ValueStore<GraceHand | undefined>>();
-const pageObservationStores = new WeakMap<Runtime, ValueStore<LinkObservation | undefined>>();
 const walkthroughPrepStores = new WeakMap<Runtime, ValueStore<Prep>>();
 const wakeStatusStores = new WeakMap<Runtime, ValueStore<WakeStatus>>();
 const localPiiStores = new WeakMap<Runtime, ValueStore<LocalPiiState>>();
 const carePlatformStores = new WeakMap<Runtime, ValueStore<CarePlatformSnapshot>>();
-const shortcutsStores = new WeakMap<Runtime, ValueStore<Shortcuts>>();
 const updatesViewStores = new WeakMap<Runtime, ValueStore<UpdateView>>();
 const heardStores = new WeakMap<Runtime, ValueStore<Heard>>();
 const spokenStores = new WeakMap<Runtime, ValueStore<Spoken>>();
@@ -313,6 +310,10 @@ const minuteStores = new WeakMap<Runtime, SubscriptionStore<Date>>();
 const pageHostCache = new WeakMap<Runtime, PageHost["Service"]>();
 const instancesCache = new WeakMap<Runtime, Instances["Service"]>();
 const carePlatformCache = new WeakMap<Runtime, CarePlatform["Service"]>();
+const pageObservationChanges = Stream.unwrap(Effect.map(Walkthrough, (walkthrough) => walkthrough.observationChanges));
+const shortcutsChanges = Stream.unwrap(Effect.map(HomeShortcuts, (shortcuts) => shortcuts.changes));
+const pageObservationStores = new WeakMap<Runtime, ValueStore<ObservedPage | undefined>>();
+const shortcutsStores = new WeakMap<Runtime, ValueStore<Shortcuts>>();
 const shortcutsCache = new WeakMap<Runtime, HomeShortcuts["Service"]>();
 
 function pageHostFor(runtime: Runtime): PageHost["Service"] {
@@ -392,7 +393,7 @@ function pageObservationStoreFor(runtime: Runtime) {
   return createReadStreamStore(pageObservationStores, runtime, () => runtime.runSync(Effect.flatMap(Walkthrough, (walkthrough) => walkthrough.pageObservation())), pageObservationChanges);
 }
 
-export function usePageObservation(): LinkObservation | undefined {
+export function usePageObservation(): ObservedPage | undefined {
   const store = pageObservationStoreFor(useRuntime());
   return useSyncExternalStore(store.subscribe, store.get, store.get);
 }
@@ -437,6 +438,7 @@ export function useHomeShortcuts() {
   return useMemo(() => ({
     shortcuts,
     addShortcut: (input: AddShortcutInput) => runtime.runPromise(service.addShortcut(input)),
+    editShortcut: (id: string, title: string, subtitle: string) => runtime.runPromise(service.editShortcut(id, title, subtitle)),
     removeShortcut: (id: string) => runtime.runPromise(service.removeShortcut(id)),
     restoreDefaultShortcuts: () => runtime.runPromise(service.restoreDefaultShortcuts()),
     openShortcut: (id: string) => runtime.runPromise(service.openShortcut(id)),
@@ -445,23 +447,12 @@ export function useHomeShortcuts() {
   }), [shortcuts, runtime, service]);
 }
 
-const emptySavedLogins: readonly SavedLoginSummary[] = [];
+const savedOriginChanges = Stream.unwrap(Effect.map(Passwords, (passwords) => passwords.loginOrigin));
+const savedOriginStores = new WeakMap<Runtime, ValueStore<string>>();
 
-const selectSavedLogins = (state: PasswordViewState | undefined): readonly SavedLoginSummary[] => {
-  if (!state || state.vault.tag !== "OpenVault" || state.vault.entries.length === 0) return emptySavedLogins;
-  return state.vault.entries.map((entry) => ({
-    id: entry.id,
-    label: entry.label,
-    username: entry.username,
-    bindings: entry.bindings.flatMap((binding) => [binding.facet, binding.display]),
-  }));
-};
-
-const sameSavedLogins = (a: readonly SavedLoginSummary[], b: readonly SavedLoginSummary[]): boolean =>
-  a.length === b.length && a.every((entry, idx) => entry.id === b[idx]?.id && entry.label === b[idx]?.label && entry.username === b[idx]?.username);
-
-export function useSavedLoginSummaries(): readonly SavedLoginSummary[] {
-  return useStoreSelector(passwordViewStoreFor(useRuntime()), selectSavedLogins, sameSavedLogins);
+export function useLoginOrigin(): string {
+  const store = createValueStreamStore<string>(savedOriginStores, useRuntime(), "", savedOriginChanges);
+  return useSyncExternalStore(store.subscribe, store.get, store.get);
 }
 
 function workspaceStoreFor(runtime: Runtime) {
@@ -717,6 +708,7 @@ type WorkspaceActions = {
   readonly confirmGuidedName: (correction: GuidedNameCorrection) => Promise<boolean>;
   readonly continueWalkthrough: () => Promise<boolean>;
   readonly approveWalkthroughCommitment: () => Promise<boolean>;
+  readonly checkBillApproval: () => Promise<boolean>;
   readonly declineWalkthroughCommitment: () => Promise<boolean>;
   readonly observeCommitmentTap: () => Promise<boolean>;
   readonly reconcilePriorCommitment: (prior: PriorReport) => Promise<boolean>;
@@ -765,8 +757,9 @@ export function workspaceActionsFor(runtime: Runtime): WorkspaceActions {
       ? Effect.flatMap(Effect.service(Conversation), (conversation) => conversation.confirmSortName(correction))
       : Effect.flatMap(Effect.service(BrowserGuide), (guide) => guide.confirmName(correction))),
     continueWalkthrough: () => runtime.runPromise(Effect.flatMap(Effect.service(Walkthrough), (w) => w.continueTask())),
-    approveWalkthroughCommitment: () => runtime.runPromise(Effect.flatMap(Effect.service(Walkthrough), (w) => w.approveCommitment())),
-    declineWalkthroughCommitment: () => runtime.runPromise(Effect.flatMap(Effect.service(Walkthrough), (w) => w.declineCommitment())),
+    checkBillApproval: () => runtime.runPromise(Effect.flatMap(Effect.service(Walkthrough), (w) => w.checkBillApproval())),
+    approveWalkthroughCommitment: () => runtime.runPromise(Effect.flatMap(Effect.service(PageCues), (cues) => cues.approve())),
+    declineWalkthroughCommitment: () => runtime.runPromise(Effect.flatMap(Effect.service(PageCues), (cues) => cues.decline())),
     observeCommitmentTap: () => runtime.runPromise(Effect.flatMap(Effect.service(Walkthrough), (w) => w.observeCommitmentTap())),
     reconcilePriorCommitment: (prior: PriorReport) => runtime.runPromise(Effect.flatMap(Effect.service(Walkthrough), (w) => w.reconcilePriorCommitment(prior))),
     completeWalkthrough: (evidence: string) => runtime.runPromise(Effect.flatMap(Effect.service(Walkthrough), (w) => w.complete(evidence))),
@@ -800,6 +793,7 @@ export function useWorkspace() {
       workspace,
       can,
       send: actions.send,
+      // spec/app/assistant.md, "Story: Dismiss guidance without stopping the task"
       guide: <Target extends string>(idOf: (target: string) => Target | undefined) =>
         guideOn(workspace, idOf, workspace && offer({ type: "interact", input: { tag: "DismissGuidance", revision: workspace.assistant.guidance.revision } })),
       askGrace: (need: Help) => workspace !== undefined && canAskGrace(workspace) ? () => void actions.help(need) : undefined,
@@ -812,6 +806,7 @@ export function useWorkspace() {
       confirmGuidedName: actions.confirmGuidedName,
       continueWalkthrough: actions.continueWalkthrough,
       approveWalkthroughCommitment: actions.approveWalkthroughCommitment,
+      checkBillApproval: actions.checkBillApproval,
       declineWalkthroughCommitment: actions.declineWalkthroughCommitment,
       observeCommitmentTap: actions.observeCommitmentTap,
       reconcilePriorCommitment: actions.reconcilePriorCommitment,
@@ -1095,7 +1090,7 @@ function useMailbox(id: number) {
   }, [id, state, can, send]);
 }
 
-function useCalendar(key: number) {
+export function useCalendar(key: number) {
   const runtime = useInstances().calendarRuntime(key);
   const { state, can, send } = useCalendarMachine(runtime);
   return useMemo(() => state && {
@@ -1240,7 +1235,7 @@ export function useFilesHome(): FileHome | undefined {
 }
 
 export type CalendarActions = {
-  readonly open: (key: number, id: string, how: Opening) => void;
+  readonly open: (key: number, id: string, how: Opening, homeRow?: EventRow) => void;
   readonly edit: (key: number, id: string) => void;
   readonly add: (day: number) => void;
   readonly reminderAt: CalendarNews["Service"]["reminderAt"];
@@ -1258,7 +1253,7 @@ export function useCalendarActions(): CalendarActions | undefined {
     return undefined;
   }
   const actions: CalendarActions = {
-    open: (key: number, id: string, how: Opening) => void runtime.runPromise(news.open(key, id, how)),
+    open: (key: number, id: string, how: Opening, homeRow?: EventRow) => void runtime.runPromise(news.open(key, id, how, homeRow)),
     edit: (key: number, id: string) => void runtime.runPromise(news.edit(key, id)),
     add: (day: number) => void runtime.runPromise(news.add(day)),
     reminderAt: news.reminderAt,
@@ -1288,17 +1283,28 @@ const calendarStatusText: Record<Exclude<HomeCalendarStatus, "CalendarLastUpdate
   NothingPlanned: "Nothing planned",
 };
 
-export function homeEvents(registry: AccountsState, views: readonly CalendarInstance[], now: number, actions: CalendarActions | undefined): HomeEvent[] {
+// spec/app/handoffs.md, "Story: Open an event from Home"
+export function homeEvents(registry: AccountsState, views: readonly CalendarInstance[], now: number, actions: CalendarActions | undefined): (HomeEvent & { at: number })[] {
   const today = dayOf(now);
   return upcoming(registry, calendarSourcesOf(views), now, now + horizon).sort(byStart).slice(0, 3).map((r) => ({
     id: `${r.key}/${r.identity.occurrenceId}`,
+    "data-story": 'spec/app/handoffs.md, "Story: Open an event from Home"',
+    "data-quint": "openHomeEvent",
+    at: r.details.startAt,
     weekday: shortDay(dayOf(r.details.startAt), today).toUpperCase(),
     time: timeLabel(r.details.startAt),
     title: r.details.title,
     detail: whoWhere(r.details) || undefined,
     next: r.details.important,
     onClick: actions && opensOccurrence(views, r, "Occurrence")
-      ? (e: { stopPropagation: () => void }) => { e.stopPropagation(); actions.open(r.key, r.identity.occurrenceId, "Occurrence"); }
+      ? (e: { stopPropagation: () => void }) => {
+          e.stopPropagation();
+          const view = views.find((v) => v.key === r.key)?.state;
+          if (!view) return;
+          const { owner, calendarId, occurrenceId } = r.identity;
+          actions.open(r.key, occurrenceId, "Occurrence", { owner, calendarId, occurrenceId,
+            generation: view.generation, revision: entryAt(view, occurrenceId).revision });
+        }
       : undefined,
   }));
 }
@@ -1310,17 +1316,22 @@ export function homeCalendar(
   now: number,
   updated: UpdatedAt,
   actions: CalendarActions | undefined,
+  shared: (HomeEvent & { at: number })[] = [],
 ): { events: HomeEvent[]; status: string; statusTone?: "needs"; hint?: string } {
   const today = dayOf(now);
   const sources = calendarSourcesOf(views);
-  const status = homeCalendarStatus(registry, sources, online, now, now + horizon, midnight(today), midnight(today + 1));
+  const direct = homeCalendarStatus(registry, sources, online, now, now + horizon, midnight(today), midnight(today + 1));
+  const upcomingEvents = [...homeEvents(registry, views, now, actions), ...shared].sort((a, b) => a.at - b.at).slice(0, 3);
+  const events = upcomingEvents.map(({ at: _at, ...event }) => event);
+  const status = !shared.length || direct === "CalendarLastUpdated" || direct === "CalendarNeedsSignIn" ? direct
+    : plannedStatus(upcomingEvents.map((e) => e.at), midnight(today + 1));
   const accounts = views.filter((v) => v.key !== tabletKey && registry.accounts.some((a) => a.id === v.key && a.use.calendar)).map((v) => v.key);
   if (status === "CalendarNeedsSignIn") {
     const named = registry.accounts.find((a) => a.id === homeCalendarSignIn(registry, sources));
-    return { events: homeEvents(registry, views, now, actions), status: `${named?.name || named?.address || "An account"} needs you to sign in`, statusTone: "needs" };
+    return { events, status: `${named?.name || named?.address || "An account"} needs you to sign in`, statusTone: "needs" };
   }
   return {
-    events: homeEvents(registry, views, now, actions),
+    events,
     status: status === "CalendarLastUpdated" ? lastUpdated(oldest("calendar", accounts, updated), now) : calendarStatusText[status],
     hint: homeCalendarHint(status) ? "Ask Grace to add to your calendar." : undefined,
   };
@@ -1346,9 +1357,15 @@ export function reminderNotice(registry: AccountsState, views: readonly Calendar
   };
 }
 
-export function nextAppointment(registry: AccountsState, views: readonly CalendarInstance[], now: number): string | undefined {
-  const [next] = upcoming(registry, calendarSourcesOf(views), now, now + horizon).sort(byStart);
-  return next && `${relative(dayOf(next.details.startAt), dayOf(now))}: ${next.details.title}, ${timeLabel(next.details.startAt)}`;
+// spec/app/calendars.md, "The sleep screen's one line is a reminder waiting on her, else her ride today, else her next appointment"
+export function nextAppointment(registry: AccountsState, views: readonly CalendarInstance[], now: number, external?: { at: number; text: string | undefined }): string | undefined {
+  const today = dayOf(now);
+  const next = sleepLine(registry, calendarSourcesOf(views), now, now + horizon, midnight(today), midnight(today + 1));
+  if (next.tag === "SleepReminder") return `${next.title} · not done yet`;
+  if (next.tag === "SleepRide") return `Your car comes at ${timeLabel(next.rideAt)}`;
+  if (next.tag === "SleepNothing") return external?.text;
+  if (external && external.at < next.details.startAt) return external.text;
+  return `${relative(dayOf(next.details.startAt), today)}: ${next.details.title}, ${next.details.allDay ? "All day" : timeLabel(next.details.startAt)}`;
 }
 
 const mailTones = [1, 2, 3, 4, 5, 6] as const;
@@ -1417,10 +1434,10 @@ export function managedHomeMail(cards: HomeCards | undefined, readable: boolean 
 }
 
 // spec/app/calendars.md, "A signed-in tablet’s Home calendar card says what is planned from its Google calendar"
-export function managedHomeCalendar(starts: readonly number[] | undefined, readable: boolean | undefined, now: number): { status?: string; hint?: string } {
+export function managedHomeCalendar(starts: readonly number[] | undefined, readable: boolean | undefined, now: number, local: number[] = []): { status?: string; hint?: string } {
   const calendar: ManagedCalendar = readable === false ? { tag: "CalendarNotAllowed" }
     : readable && starts ? { tag: "CalendarRead", starts: [...starts] } : { tag: "CalendarNotRead" };
-  const says = managedHomeCalendarStatus(calendar, midnight(dayOf(now) + 1));
+  const says = combinedHomeCalendarStatus(calendar, local, midnight(dayOf(now) + 1));
   if (says.tag === "CalendarSaysNothing") return {};
   const { status } = says;
   return {

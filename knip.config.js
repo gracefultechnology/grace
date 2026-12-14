@@ -15,8 +15,7 @@ import vibelang from "vibelang/knip"
 export default {
   compilers: { vibe: vibelang, vibex: vibelang },
   "ignore": [
-    "vendor/**",
-    "apps/app/test/fixtures/twins/**"
+    "vendor/**"
   ],
   "ignoreExportsUsedInFile": true,
   "workspaces": {

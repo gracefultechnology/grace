@@ -675,6 +675,61 @@ describe(`Reliable Fulfillment & Signed Provider Callbacks (spec/concierge/fulfi
     }),
   )
 
+  // spec/concierge/billPayGuardrails.md, "Story: A bill that needs Susan's OK pauses at the review"
+  it.effect("binds a caregiver answer to one current website bill without granting payment-provider authority", () =>
+    runWithFulfillmentStore((upstream) => effect {
+      const handler = try buildHandler(makeEnv(upstream.origin))
+      const post = (body: unknown, account = "acc_f_senior") => callHandler(handler, { method: "POST", path: billPayPath, account, body })
+      const read = (account = "acc_f_senior") => callHandler(handler, { method: "GET", path: billPayPath, account })
+      const request = { action: "evaluateWebsiteBill", payeeRef: "https://utility.example", amountCents: 8450 }
+      const policy = { action: "configureBillPolicy", autoLimitCents: 5400, askEveryTime: true, carePlan: "Collaborative" }
+      const review = Schema.decodeUnknownEffect(Schema.Struct({
+        requestId: Schema.NonEmptyString,
+        expiresAt: Schema.Int,
+        state: Schema.Struct({
+          phase: Schema.String,
+          caregiverCoSigned: Schema.Boolean,
+          householdAutoLimitCents: Schema.Int,
+          serverRecord: Schema.Struct({ payeeRef: Schema.String, amountCents: Schema.Int, fundingTokenRef: Schema.String }),
+        }),
+      }))
+      try expectDeep((try post(policy, "acc_f_primary")).status, 200)
+      try expectDeep((try post(request, "acc_f_primary")).status, 403)
+      try expectDeep((try post({ ...request, payeeRef: "https://utility.example/pay?private=1" })).status, 409)
+      const started = try post(request)
+      try expectDeep(started.status, 200)
+      const first = try review(started.body.websiteReview)
+      try expectDeep(first.state.phase, "AwaitingCaregiverCoSign")
+      try expectDeep(first.state.householdAutoLimitCents, 5400)
+      try expectDeep(first.state.serverRecord, {
+        payeeRef: request.payeeRef, amountCents: request.amountCents, fundingTokenRef: "website:" + first.requestId,
+      })
+      try expectDeep(try review((try read("acc_f_primary")).body.websiteReview), first)
+      try expectDeep((try read("acc_f_family")).status, 403)
+      const answer = { action: "caregiverCoSignBill", websiteRequestId: first.requestId }
+      try expectDeep((try post(answer)).status, 403)
+      try expectDeep((try post(answer, "acc_f_family")).status, 403)
+      const refused = try post({ ...answer, action: "haltBillPayment" }, "acc_f_primary")
+      try expectDeep((try review(refused.body.websiteReview)).state.phase, "BillHalted")
+      try expectDeep((try post(answer, "acc_f_primary")).status, 409)
+      const fresh = try review((try post(request)).body.websiteReview)
+      try expectDeep(fresh.requestId === first.requestId, false)
+      try expectDeep((try post(answer, "acc_f_primary")).status, 409)
+      const yes = { ...answer, websiteRequestId: fresh.requestId }
+      try expectDeep((try post(yes, "acc_f_primary")).status, 200)
+      try expectDeep((try post(yes, "acc_f_primary")).status, 409)
+      const approved = try review((try read()).body.websiteReview)
+      try expectDeep(approved.requestId, fresh.requestId)
+      try expectDeep(approved.state.phase, "BillReadyToDispatch")
+      try expectDeep(approved.state.caregiverCoSigned, true)
+      try expectDeep((try post({ action: "dispatchPayment" })).status, 409)
+      try expectDeep(upstream.calls.length, 0)
+      try expectDeep((try post({ ...policy, autoLimitCents: 100 }, "acc_f_primary")).status, 200)
+      try expectDeep((try read()).body.websiteReview, undefined)
+      try expectDeep((try post(yes, "acc_f_primary")).status, 409)
+    }),
+  )
+
   it.effect("handles callback-before-ack, duplicate/out-of-order events, signature verification, redaction, accept-then-timeout reconciliation, not-found re-dispatch, and manual recovery", () =>
     runWithFulfillmentStore((upstream) => effect {
       const handler = try buildHandler(makeEnv(upstream.origin))
@@ -865,6 +920,41 @@ describe(`Reliable Fulfillment & Signed Provider Callbacks (spec/concierge/fulfi
           try expectDeep(booked.status, 200)
           const rideOp = booked.body.operation as Record<string, unknown>
           try expectDeep(rideOp.phase, "OpAccepted")
+          // spec/concierge/ridePlanning.md, "Story: Ride day"
+          const observeRide = effect (status: string, eventId: string, expectedPhase: string) => {
+            const outcome = try tryPromise(() =>
+              emus.triggerWebhook(emus.uberHealthOrigin, {
+                targetUrl: `${adapter.url}/webhooks/uber-health`,
+                requestId: rideOp.providerRef,
+                status,
+                eventId,
+              }),
+            )
+            try expectDeep(outcome.status, 200)
+            const snapshot = try callHandler(handler, { method: "GET", path: ridesPath })
+            try expectDeep(snapshot.status, 200)
+            const state = snapshot.body.state as { rides: readonly { id: string; phase: string; vendorRef: string }[] }
+            const ride = state.rides.find((row) => row.id === "ride-e2e-1")
+            try expectDeep(ride?.vendorRef, rideOp.providerRef)
+            try expectDeep(ride?.phase, expectedPhase)
+          }
+          try observeRide("arriving", "uber-e2e-arriving", "CarHere")
+          const mismatched = effect (providerRef: unknown, operationKey: unknown) => {
+            const raw = JSON.stringify({
+              provider: "UberHealth", eventId: "uber-e2e-picked-up", eventType: "trip.status", status: "in_progress",
+              providerRef, operationKey, occurredAt: "2026-01-01T00:00:00Z",
+            })
+            return try callHandler(handler, {
+              method: "POST", path: providerEventsPath, rawBody: raw, unauthenticated: true,
+              headers: signedProviderEventHeaders(systemSecret, providerEventsPath, raw),
+            })
+          }
+          try expectDeep((try mismatched(rideOp.providerRef, "not-this-booking")).status, 404)
+          try expectDeep((try mismatched("not-this-trip", rideOp.idempotencyKey)).status, 409)
+          try observeRide("arriving", "uber-e2e-arriving", "CarHere")
+          try observeRide("in_progress", "uber-e2e-picked-up", "OnTrip")
+          try observeRide("in_progress", "uber-e2e-picked-up", "OnTrip")
+          try observeRide("arriving", "uber-e2e-late-arrival", "OnTrip")
           const uberWh = try tryPromise(() =>
             emus.triggerWebhook(emus.uberHealthOrigin, {
               targetUrl: `${adapter.url}/webhooks/uber-health`,
@@ -874,6 +964,8 @@ describe(`Reliable Fulfillment & Signed Provider Callbacks (spec/concierge/fulfi
             }),
           )
           try expectDeep(uberWh.status, 200)
+          try observeRide("completed", "uber-e2e-done-1", "Arrived")
+          try observeRide("in_progress", "uber-e2e-late-pickup", "Arrived")
 
           try expectDeep((try callHandler(handler, { method: "POST", path: "/api/product/enclave/concierge/grocery", account: "acc_f_primary", body: { action: "setUpStore", kind: "Groceries" } })).status, 200)
           try expectDeep((try callHandler(handler, { method: "POST", path: "/api/product/enclave/concierge/grocery", body: { action: "buildReviewableCart", id: "g-e2e-1", kind: "Groceries", channel: "InstacartList", itemCount: 1, totalCents: 1200, totalKnown: true, restricted: false, deliveryNote: "Front" } })).status, 200)

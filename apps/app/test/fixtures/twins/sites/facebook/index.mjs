@@ -2,7 +2,6 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   assertSameOriginPost,
-  clearCookie,
   HttpFault,
   readJsonBody,
   recordWrongTurn,
@@ -10,7 +9,6 @@ import {
   sendHtml,
   sendJson,
   serveStaticFile,
-  setCookie,
 } from '../../src/http.mjs';
 import {
   CANONICAL_URL,
@@ -113,14 +111,14 @@ export async function handleRequest(req, res, state, ctx) {
       sendJson(res, { error: result.error }, 401);
       return true;
     }
-    setCookie(res, SESSION_COOKIE, result.sessionToken);
+    ctx.beginSession(SESSION_COOKIE, result.sessionToken);
     sendJson(res, { ok: true, user: result.user });
     return true;
   }
 
   if (req.method === 'POST' && pathname === '/api/facebook/logout') {
     state.logout();
-    clearCookie(res, SESSION_COOKIE);
+    ctx.endSession(SESSION_COOKIE);
     sendJson(res, { ok: true });
     return true;
   }

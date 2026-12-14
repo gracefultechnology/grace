@@ -14,8 +14,12 @@ import { hostStarted, pageMoved } from "../src/conversation.vibe";
 import { day, dayOf, midnight } from "../src/calendar.vibe";
 import { resolveApiOrigin } from "../src/graceAccount.vibe";
 import { Instances } from "../src/instances.vibe";
+import { Walkthrough } from "../src/walkthrough.vibe";
 import { createAppRuntime } from "../src/runtime.ts";
 import type { GraceDesktopHost, PasswordVaultClient, PrivateViewClient } from "../src/surfacePlugin.ts";
+import { billPayInitial } from "@repo/concierge";
+import { fakeEnclave } from "./fakeEnclave.ts";
+import { seededCareBoundary } from "./careFixtures.ts";
 import { client, modelTurns, otherPassword, script, signIn } from "./cloud.vibe";
 import { pageCommand } from "@elizaos/os/browser/runtime/page-command.mjs";
 import { pageGuidance } from "@elizaos/os/browser/runtime/page-guidance.mjs";
@@ -311,6 +315,16 @@ it('Ask Grace about my calendar (spec/app/agentActions.md, "Story: Ask Grace abo
   expect(await eyeCheck()).toBeDefined();
 });
 
+// spec/app/shortcuts.md, "Story: Add, edit, remove and reflow Home shortcuts without blank gaps"; spec/app/agentActions.md, "Grace opens a setting, and points only at what is on the screen"
+it("Grace opens Home shortcuts in Settings without changing the list", async () => {
+  const { say } = await start();
+  await say("Show me my shortcuts.", { text: "Here are your shortcuts.", actions: [{ kind: "showSetting", page: "ShortcutsSettings" }] });
+  const edit = page.getByRole("button", { name: "Edit YouTube", exact: true });
+  await expect.element(edit).toBeVisible();
+  await expect.element(edit).toHaveAttribute("data-story", 'spec/app/shortcuts.md, "Story: Add, edit, remove and reflow Home shortcuts without blank gaps"');
+  await expect.element(edit).toHaveAttribute("data-quint", "editShortcut");
+});
+
 it('Grace is told about my email accounts (spec/app/accounts.md, "Story: Connect the email I already use")', async () => {
   const { say, window, secret, visit, asked, calendar } = await start();
   const tea = async () => (await calendar(0)).entries.filter((c) => c.committed.title === "Tea with Susan" && c.phase === "Saved");
@@ -323,6 +337,7 @@ it('Grace is told about my email accounts (spec/app/accounts.md, "Story: Connect
 
   // spec/app/agentActions.md, "Grace opens a setting, and points only at what is on the screen"
   await say("Open my email settings.", { text: "Here are your email settings.", actions: [{ kind: "showSetting", page: "EmailCalendarSettings" }] });
+  // spec/app/assistant.md, "Story: Dismiss guidance without stopping the task"
   await say("Where is my Gmail?", { text: "Your Gmail is the first email in the list.", actions: [{ kind: "guide", target: "acc-1", emphasis: "instruction", title: "Tap your Gmail" }] });
   await expect.element(page.getByText("Tap your Gmail")).toBeVisible();
   await tap(page.getByRole("button", { name: "Close this tip" }));
@@ -505,8 +520,93 @@ it.each(emergencyMoments)('No emergency control is offered in chat through %s (s
   await journey[moment]();
 });
 
+// spec/app/browserControls.md, "Story: Find a sign-in code"
+// spec/app/workspace.md, "Story: Leave and return without hidden work"
+it("opens the latest inbox message only for email delivery and returns to the same code page", async () => {
+  const { secret } = await Effect.runPromise(Effect.provide(signIn(cloud), client));
+  localStorage.clear();
+  localStorage.setItem("accounts", JSON.stringify(kept(false)));
+  onTestFinished(() => localStorage.clear());
+  const url = "https://login.library.example/verify";
+  let delivery = "We sent a sign-in code to your phone by text.";
+  let documentId = "verify-1";
+  const actions: string[] = [];
+  const surface = androidPagePluginAtItsBoundary({
+    controlPage: ({ command }) => {
+      if (command.subaction !== "snapshot") actions.push(command.subaction);
+      return Promise.resolve({
+        documentId, frameScope: "main",
+        result: {
+          snapshotId: "challenge", url, complete: true, readyState: "complete", title: "Verify", text: delivery, blockers: [],
+          elements: [{ id: "e-otp", tag: "input", type: "text", label: "Sign-in code", sensitive: "one-time-code", inViewport: true, disabled: false,
+            targetSelector: "#code", href: null, consequence: "person_only" }],
+        },
+      });
+    },
+  });
+  const { ui, runtime, workspace } = await launch(surface.plugin, { url: cloud, key: secret });
+  await expect.element(ui.getByRole("button", { name: /^Email/ })).toHaveAccessibleDescription(/Riverside Power/);
+  await tap(ui.getByRole("button", { name: "Internet", exact: true }));
+  await act(() => ui.getByRole("textbox", { name: "Address" }).fill(url));
+  await tap(ui.getByRole("button", { name: "Go", exact: true }));
+  surface.finished(url);
+  await expect.poll(() => workspace().browser.tabs[0]?.load).toBe("Loaded");
+  await tap(ui.getByRole("button", { name: "Ask Grace", exact: true }));
+  await tap(ui.getByRole("button", { name: "Collapse", exact: true }));
+  const desk = await runtime.runPromise(Workspaces);
+  const guide = await runtime.runPromise(Walkthrough);
+  const w = workspace();
+  await act(() => runtime.runPromise(desk.send({ type: "askAboutPage", pageQuestion: { deviceVersion: w.device.contextVersion, browserRevision: w.browser.revision } }, sentBy("Person"))));
+  const refresh = () => act(() => runtime.runPromise(guide.observe()));
+  await refresh();
+  const check = ui.getByRole("button", { name: "Check my email", exact: true });
+  // spec/app/browserControls.md, "Story: Offer one clear contextual toolbar action for login assist or Home shortcuts"
+  const passwords = ui.getByRole("button", { name: "Passwords", exact: true });
+  await expect.element(passwords).toHaveAttribute("data-story", 'spec/app/browserControls.md, "Story: Offer one clear contextual toolbar action for login assist or Home shortcuts"');
+  await expect.element(passwords).toHaveAttribute("data-quint", "browserToolbarAction");
+  const story = 'spec/app/browserControls.md, "Story: Find a sign-in code"';
+  const phone = ui.getByText("Look on your phone for a text with a code.");
+  await expect.element(phone).toHaveAttribute("data-story", story);
+  await expect.element(phone).toHaveAttribute("data-quint", "codeHelp");
+  expect(check.query()).toBeNull();
+  delivery = "We sent you a verification code.";
+  await refresh();
+  expect(phone.query()).toBeNull();
+  expect(check.query()).toBeNull();
+  delivery = "We sent the sign-in code to your email.";
+  await refresh();
+  await expect.element(check).toHaveAttribute("data-story", story);
+  await expect.element(check).toHaveAttribute("data-quint", "codeHelp");
+  documentId = "verify-2";
+  await tap(check);
+  await expect.poll(() => runtime.runPromise(guide.pageObservation()).then((seen) => seen?.documentId)).toBe("verify-2");
+  expect(workspace().device.surface).toBe("Browser");
+  await tap(check);
+  await expect.poll(() => workspace().device.surface).toBe("Email");
+  await expect.element(ui.getByText("Your Riverside Power bill is ready", { exact: true })).toBeVisible();
+  const back = ui.getByRole("button", { name: "Back to website", exact: true });
+  await expect.element(back).toHaveAttribute("data-story", 'spec/app/workspace.md, "Story: Leave and return without hidden work"');
+  await expect.element(back).toHaveAttribute("data-quint", "visit");
+  await tap(back);
+  await expect.poll(() => workspace().device.surface).toBe("Browser");
+  expect(workspace().browser.tabs[0]?.history).toContain(url);
+  await expect.element(passwords).not.toBeInTheDocument();
+  expect(actions).not.toContain("fill");
+  expect(actions).not.toContain("click");
+});
+
 // spec/app/workspace.md, "Her yes to the read-back lets Grace point at the website's own button, and submits nothing"
-it("Walkthrough UI approval", async () => {
+// spec/app/commitment.md, "Story: Hear the website's review and tap its button myself"
+// spec/app/workspace.md, "Story: Tap the website's button myself, and keep what may have happened"; spec/app/workspace.md, "Story: Leave and return without hidden work"
+it("Walkthrough UI approval", () => walkthroughApproval(false));
+
+// spec/app/commitment.md, "Story: A bill that needs Susan's OK waits at the review"
+// spec/app/workspace.md, "Story: Tap the website's button myself, and keep what may have happened"
+it("Walkthrough UI approval waits for the matching caregiver answer and still requires my own tap", () => walkthroughApproval(true));
+
+async function walkthroughApproval(household: boolean) {
+  const pointed: string[] = [];
+  const dispatched: string[] = [];
   const { secret } = await Effect.runPromise(Effect.provide(signIn(cloud), client));
   let stage: "login" | "review" | "confirmed" = "login";
   let domRevision = 1;
@@ -526,6 +626,7 @@ it("Walkthrough UI approval", async () => {
             url: urlFor(),
             complete: true,
             readyState: "complete",
+            ...(household && stage === "review" ? { text: "City Water. Total $124.50" } : {}),
             title: stage === "confirmed" ? "Payment Confirmed" : "Portal Pay",
             domRevision,
             blockers: [],
@@ -551,7 +652,11 @@ it("Walkthrough UI approval", async () => {
           },
         });
       }
-      if (command.subaction === "guide") return Promise.resolve({ documentId: `doc-${stage}`, frameScope: "main", result: { accepted: true } });
+      if (command.subaction === "guide") {
+        if (command.guidance?.kind === "show") pointed.push(command.guidance.nodeId);
+        return Promise.resolve({ documentId: "doc-" + stage, frameScope: "main", result: { accepted: true } });
+      }
+      dispatched.push(command.subaction);
       domRevision += 1;
       stage = "confirmed";
       surface.started(urlFor());
@@ -563,7 +668,25 @@ it("Walkthrough UI approval", async () => {
       });
     },
   });
-  const { ui, runtime, workspace } = await launch(surface.plugin, { url: cloud, key: secret });
+  const expiresAt = Date.now() + 5 * 60 * 1000;
+  let requested = false;
+  let approved = false;
+  const enclave = fakeEnclave(undefined, { websiteBill: (request) => {
+    if (request.method === "POST") requested = true;
+    return {
+      vertical: "bill-pay", householdId: "home", state: billPayInitial,
+      ...(requested ? { websiteReview: {
+        requestId: "website-1", expiresAt,
+        state: {
+          ...billPayInitial, phase: approved ? "BillReadyToDispatch" : "AwaitingCaregiverCoSign",
+          coSignRequired: true, caregiverCoSigned: approved,
+          serverRecord: { ...billPayInitial.serverRecord, payeeRef: "https://portal.example", amountCents: 12450, fundingTokenRef: "website:website-1" },
+        },
+      } } : {}),
+    };
+  } });
+  const link = { url: cloud, key: secret };
+  const { ui, runtime, workspace } = await launch(surface.plugin, household ? { native: false, cloud: link, care: seededCareBoundary(enclave.client) } : link);
   await expect.poll(() => document.querySelector("[data-grace-websites]")).not.toBeNull();
   await tap(ui.getByRole("button", { name: "Internet", exact: true }));
   await act(() => ui.getByRole("textbox", { name: "Address" }).fill("https://portal.example/pay"));
@@ -598,7 +721,7 @@ it("Walkthrough UI approval", async () => {
   }, {
     said: "I am signed in and on the review page.",
     answer: JSON.stringify({
-      text: "Review the $124.50 order and tap Approve & submit when ready.",
+      text: "Please check the $124.50 order. Does this look right?",
       isQuestion: false,
       answers: [],
       actions: [{
@@ -625,6 +748,7 @@ it("Walkthrough UI approval", async () => {
   await tap(ui.getByRole("button", { name: "Send", exact: true }));
   await expect.element(ui.getByRole("button", { name: "I'm done — continue", exact: true })).toBeVisible();
   expect(surface.called("navigate").length).toBe(navigatesBeforeBegin);
+  await expect.poll(() => pointed).toEqual(["e-pass"]);
   expect(ui.getByText(/Okay, I’m opening/).query()).toBeNull();
 
   stage = "review";
@@ -635,12 +759,14 @@ it("Walkthrough UI approval", async () => {
   const continueButton = ui.getByRole("button", { name: "Continue task", exact: true });
   await expect.element(continueButton).toBeVisible();
   await expect.poll(() => {
-    const graceBox = document.querySelector("[aria-label='Grace']")?.getBoundingClientRect();
+    const graceBox = document.querySelector("[aria-label='Grace'][data-size=compact]:not([data-moving])")?.getBoundingClientRect();
     const resumeBtn = ui.getByRole("button", { name: "Resume Grace", exact: true }).query();
     const pausedBadge = Array.from(document.querySelectorAll("[role='status']")).find((el) => el.textContent?.trim() === "Paused");
-    const continueBox = continueButton.query()?.getBoundingClientRect();
+    const button = continueButton.query();
+    const continueBox = button?.getBoundingClientRect();
     const bubbleBox = ui.getByText("Please sign in yourself on the website, then let me know when you are ready.").query()?.getBoundingClientRect();
-    if (!graceBox || !resumeBtn || !pausedBadge || !continueBox || !bubbleBox) return false;
+    if (!graceBox || !resumeBtn || !pausedBadge || !button || !continueBox || !bubbleBox) return false;
+    if (!button.contains(document.elementFromPoint(continueBox.left + continueBox.width / 2, continueBox.top + continueBox.height / 2))) return false;
     const style = getComputedStyle(resumeBtn);
     const bg = style.backgroundColor;
     const pausedBox = pausedBadge.getBoundingClientRect();
@@ -666,7 +792,44 @@ it("Walkthrough UI approval", async () => {
     const btnBox = approveButton.query()?.getBoundingClientRect();
     return Boolean(graceBox && cardBox && btnBox && cardBox.top >= graceBox.top + 88 && btnBox.bottom <= graceBox.bottom - 80);
   }).toBe(true);
+  const reviewStory = "spec/app/commitment.md, \"Story: Hear the website's review and tap its button myself\"";
+  await expect.element(reviewCard).toHaveAttribute("data-story", reviewStory);
+  await expect.element(reviewCard).toHaveAttribute("data-quint", "review");
+  const story = "spec/app/workspace.md, \"Story: Tap the website's button myself, and keep what may have happened\"";
+  const cancelButton = ui.getByRole("button", { name: "Cancel", exact: true });
+  await expect.element(cancelButton).toHaveAttribute("data-story", 'spec/app/workspace.md, "Story: Leave and return without hidden work"');
+  await expect.element(cancelButton).toHaveAttribute("data-quint", "abandonTask");
+  await expect.element(approveButton).toHaveAttribute("data-story", story);
+  await expect.element(approveButton).toHaveAttribute("data-quint", "confirmCommitment");
+  expect(pointed).not.toContain("e-submit");
+  expect(dispatched).toEqual([]);
+  if (household) {
+    await expect.element(approveButton).toBeDisabled();
+    const ask = ui.getByRole("button", { name: "Ask my caregiver", exact: true });
+    await expect.element(ask).toHaveAttribute("data-story", story);
+    await expect.element(ask).toHaveAttribute("data-quint", "askSusan");
+    await tap(ask);
+    await expect.element(ui.getByText("Waiting for your caregiver", { exact: true })).toBeVisible();
+    const check = ui.getByRole("button", { name: "Check for a reply", exact: true });
+    await expect.element(check).toHaveAttribute("data-story", story);
+    await expect.element(check).toHaveAttribute("data-quint", "receiveSusansAnswer");
+    expect(enclave.requests.filter((r) => r.method === "POST" && r.path.endsWith("/bill-pay")).map((r) => JSON.parse(r.body) as unknown))
+      .toEqual([{ action: "evaluateWebsiteBill", payeeRef: "https://portal.example", amountCents: 12450 }]);
+    await tap(check);
+    await expect.element(check).toBeEnabled();
+    await expect.element(approveButton).toBeDisabled();
+    approved = true;
+    await tap(check);
+    await expect.element(approveButton).toBeEnabled();
+    expect(pointed).not.toContain("e-submit");
+    expect(dispatched).toEqual([]);
+  }
   await tap(approveButton);
+  await expect.poll(() => pointed.filter((target) => target === "e-submit")).toEqual(["e-submit"]);
+  const observedTap = ui.getByRole("button", { name: "I already tapped Place order $124.50", exact: true });
+  await expect.element(observedTap).toHaveAttribute("data-story", story);
+  await expect.element(observedTap).toHaveAttribute("data-quint", "observeCommitmentTap");
+  expect(dispatched).toEqual([]);
   await expect.poll(() => ({
     stage: workspace().commitment.stage,
     confirmed: workspace().commitment.confirmed,
@@ -681,7 +844,7 @@ it("Walkthrough UI approval", async () => {
     const log = document.querySelector("[role='log']");
     return log?.textContent?.includes("$4,819.50") ?? false;
   }).toBe(true);
-});
+}
 
 // spec/app/workspace.md, "Her yes to Grace's help on a website lets Grace read it until that task ends or she closes Grace"; spec/app/conversation.md, "A turn may start without her words, marked with where it came from"
 it("Grace opens a company's website on her yes, as the prototype shows", async () => {
@@ -970,7 +1133,8 @@ it('Cues on the sample bill pages (spec/app/billCues.md, "Story: See on the page
     await Effect.runPromise(Effect.provide(script(cloud, secret, [{ said: hostStarted, answer: JSON.stringify({ isQuestion: false, answers: [], ...reply }) }]), client));
     await visit(name, url);
     await expect.element(ui.getByText(reply.text)).toBeVisible();
-    await expect.poll(() => shown.length).toBeGreaterThan(before);
+    await expect.poll(() => shown.slice(before).at(-1)?.guidance.kind).toBe(name === "confirmation" ? "hide" : "show");
+    if (name !== "confirmation") expect(shown.at(-1)?.accepted).toBe(true);
     expect(workspace().assistant.conversation.origin).toBe("PageEvent");
     expect(toldGrace()).toContain(pageMoved);
   };
@@ -983,7 +1147,8 @@ it('Cues on the sample bill pages (spec/app/billCues.md, "Story: See on the page
       await tap(ui.getByRole("button", { name: "Send", exact: true }));
     }
     await expect.element(ui.getByText(reply.text)).toBeVisible();
-    await expect.poll(() => shown.length).toBeGreaterThan(before);
+    await expect.poll(() => shown.slice(before).at(-1)?.guidance.kind).toBe("show");
+    expect(shown.at(-1)?.accepted).toBe(true);
   };
 
   const { ui, workspace } = await launch(surface.plugin, { url: cloud, key: secret });

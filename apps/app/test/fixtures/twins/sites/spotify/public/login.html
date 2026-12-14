@@ -83,7 +83,13 @@
         pErr.textContent = data.error || 'Incorrect username or password.';
         return;
       }
-      location.assign(nextUrl.startsWith('/') ? nextUrl : '/');
+      const destination = URL.parse(nextUrl, window.location.origin);
+      if (destination && destination.origin === window.location.origin &&
+          destination.protocol === window.location.protocol && !destination.username && !destination.password) {
+        location.assign(destination.href);
+      } else {
+        location.assign('/');
+      }
     });
   </script>
 </body>

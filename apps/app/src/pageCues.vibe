@@ -1,13 +1,14 @@
 // spec/app/billCues.md, "Story: See on the page what to look at or tap next"; spec/app/billCues.md, "Green means the payment is done, and nothing else turns green"; spec/app/billCues.md, "Grace's working ring follows only the person's yes to the fill offer"; spec/app/billCues.md, "Story: Guide me on any website with the same clear rings"
 import { activeTab, tabUrl } from "../gen/app__browser.effect.vibe"
 import { doneOutcome, pickCue, pickSiteCue, titleOf, type BillTarget, type Cue, type CueKind, type Filling, type PageView, type SiteCue, type SitePageView } from "../gen/app__billCues.ts"
-import { Machine as Workspaces, privateSurfaceActive } from "../gen/app__workspace.effect.vibe"
-import { billTargets, graceGuide, mentionedTargets, siteElementsOf, siteGuideRequest, type FoundTargets } from "./billPage.ts"
+import { Machine as Workspaces, mayReadBrowser, privateSurfaceActive, type Workspace } from "../gen/app__workspace.effect.vibe"
+import { billTargets, graceGuide, mentionedTargets, siteElementsOf, siteGuideRequest, siteNodeIdFor, type FoundTargets } from "./billPage.ts"
 import { NativePage, type PagePointer } from "./nativePage.vibe"
 import { PageId, type LinkObservation } from "./nativePage.schema.ts"
 import type { Action } from "./reply.schema.ts"
 import { withhold } from "./private.ts"
-import { Walkthrough } from "./walkthrough.vibe"
+import { type ObservedPage, observedOnActiveTab, Walkthrough } from "./walkthrough.vibe"
+import { safeLocation } from "./walkthrough.schema.ts"
 
 export type GuideAction = Extract<typeof Action.Type, { kind: "guide" }>
 export type PageCueResult = Cue | SiteCue
@@ -15,38 +16,43 @@ export type PageCueResult = Cue | SiteCue
 export service PageCues {
   afterReply(words: string, guide: GuideAction | undefined): PageCueResult!!
   working(control: string): PageCueResult!!
+  approve(): boolean!!
+  decline(): boolean!!
 }
 
 const tones: Readonly<Record<CueKind, NonNullable<PagePointer["tone"]>>> = { Point: "instruction", Instruction: "instruction", Confirm: "success", Working: "active" }
 const noCue: Cue = { tag: "NoCue" }
 
 function fillingAt(found: FoundTargets, seen: LinkObservation, control: string): Filling | undefined {
-  const named = control.trim().toLowerCase()
-  const element = seen.result.elements.find((item) => item.id === control) ?? seen.result.elements.find((item) => (item.label ?? "").trim().toLowerCase() === named)
-  const target = [...found].find(([, at]) => at.nodeId === element?.id)?.[0]
+  const nodeId = siteNodeIdFor(seen, control)
+  const target = [...found].find(([, at]) => at.nodeId === nodeId)?.[0]
   return target === undefined ? undefined : { tag: "FillingIn", target }
 }
 
-function siteNodeIdFor(seen: LinkObservation, control: string): string {
-  const normalized = control.trim().replace(/^\[(.+)\]$/u, "$1")
-  const named = normalized.toLowerCase()
-  const element =
-    seen.result.elements.find((item) => item.disabled !== true && item.id === normalized) ??
-    seen.result.elements.find((item) => item.disabled !== true && (item.label ?? "").trim().toLowerCase() === named)
-  return element?.id ?? ""
+// spec/app/workspace.md, "Her yes to Grace's help on a website lets Grace read it until that task ends or she closes Grace"
+function activePage(w: Workspace) {
+  const tab = activeTab(w.browser)
+  if (w.device.surface !== "Browser" || privateSurfaceActive(w) || !mayReadBrowser(w) || tab.load !== "Loaded") return ""
+  return `${tab.id}:${tab.loadVersion}:${w.device.contextVersion}:${w.browser.revision}:${w.assistant.taskId}:${tabUrl(tab)}`
 }
 
 export const pageCues = Layer.effect(PageCues, effect {
   const desk = try Workspaces
   const page = try NativePage
   const walkthrough = try Walkthrough
-  const drawn = try Ref.make<PageId | undefined>(undefined)
+  const drawn = try Ref.make<{ id: PageId; key: string } | undefined>(undefined)
 
-  effect function clearIfDrawn(id: PageId) {
-    if ((try Ref.getAndSet(drawn, undefined)) === id) try Effect.ignore(page.clearGuide(id))
+  effect function clearDrawn() {
+    const last = try Ref.getAndSet(drawn, undefined)
+    if (last) try Effect.ignore(page.clearGuide(last.id))
   }
 
-  effect function drawPointer(id: PageId, seen: LinkObservation, origin: string, cueId: string, nodeId: string, text: string, detail: string, tone: NonNullable<PagePointer["tone"]>): boolean!! {
+  try fork.scoped Stream.runForEach(Stream.changes(Stream.map(desk.changes, activePage)), effect () => {
+    const last = try Ref.get(drawn)
+    if (last && last.key !== activePage(try desk.get())) try clearDrawn()
+  })
+
+  effect function drawPointer(id: PageId, seen: ObservedPage, origin: string, cueId: string, nodeId: string, text: string, detail: string, tone: NonNullable<PagePointer["tone"]>): boolean!! {
     const cleanText = try Effect.orDie(Effect.try(() => withhold({ text, passwords: [] })))
     const cleanDetail = detail === "" ? "" : try Effect.orDie(Effect.try(() => withhold({ text: detail, passwords: [] })))
     const pointer: PagePointer = {
@@ -56,14 +62,25 @@ export const pageCues = Layer.effect(PageCues, effect {
       ...(cleanDetail === "" ? {} : { detail: cleanDetail }),
       tone, assistantName: "Grace",
     }
+    const current = try desk.get()
+    const key = activePage(current)
+    const tab = activeTab(current.browser)
+    if (!key || !observedOnActiveTab(seen, current) || id !== `tab-${tab.id}` || safeLocation(tabUrl(tab)) !== seen.result.url) {
+      try clearDrawn()
+      return false
+    }
     const pointed = page.pointAt(id, seen.documentId, pointer) catch () => false
-    if (pointed) try Ref.set(drawn, id)
-    return pointed
+    if (pointed) try Ref.set(drawn, { id, key })
+    if (!pointed || key !== activePage(try desk.get())) {
+      try clearDrawn()
+      return false
+    }
+    return true
   }
 
   effect function showUniversal(
     id: PageId,
-    seen: LinkObservation,
+    seen: ObservedPage,
     origin: string,
     expanded: boolean,
     outcomeVerified: boolean,
@@ -71,7 +88,7 @@ export const pageCues = Layer.effect(PageCues, effect {
     fillingControl: string | undefined,
   ): PageCueResult!! {
     const elements = try Effect.orDie(Effect.try(() => siteElementsOf(seen)))
-    const fillingNodeId = fillingControl === undefined ? "" : siteNodeIdFor(seen, fillingControl)
+    const fillingNodeId = fillingControl === undefined ? "" : try Effect.orDie(Effect.try(() => siteNodeIdFor(seen, fillingControl)))
     const fillBy = try walkthrough.fillAnswer()
     const fillConsented = fillBy === "GraceFills" && fillingNodeId !== ""
     const siteView: SitePageView = {
@@ -84,7 +101,7 @@ export const pageCues = Layer.effect(PageCues, effect {
     const request = try Effect.orDie(Effect.try(() => siteGuideRequest(seen, guide)))
     const siteCue = try Effect.orDie(Effect.try(() => pickSiteCue(siteView, request)))
     if (siteCue.tag === "NoSiteCue") {
-      try clearIfDrawn(id)
+      try clearDrawn()
       return noCue
     }
     if (siteCue.tag === "ScrollToSiteNode") {
@@ -106,6 +123,7 @@ export const pageCues = Layer.effect(PageCues, effect {
     return pointed ? siteCue : noCue
   }
 
+  // spec/app/execution.md, "Story: Interrupt or navigate without stale actions"
   effect function show(
     words: string,
     guide: GuideAction | undefined,
@@ -114,36 +132,41 @@ export const pageCues = Layer.effect(PageCues, effect {
   ): PageCueResult!! {
     const w = try desk.get()
     const tab = activeTab(w.browser)
-    if (w.device.surface !== "Browser" || privateSurfaceActive(w) || !w.device.observationAllowed || tab.load !== "Loaded") return noCue
+    const key = activePage(w)
+    if (!key) {
+      try clearDrawn()
+      return noCue
+    }
     const id = PageId.make(`tab-${tab.id}`)
     const origin = URL.parse(tabUrl(tab))?.origin
-    try walkthrough.observe()
-    const seen = try walkthrough.pageObservation()
-    if (seen === undefined || origin === undefined || URL.parse(seen.result.url)?.origin !== origin) return noCue
-    const found = try Effect.orDie(Effect.try(() => billTargets(seen)))
-    const outcomeVerified = try Effect.orDie(Effect.try(() => doneOutcome(w.commitment)))
-    const expanded = w.assistant.presentation === "Expanded"
-    const billGuide = try Effect.orDie(Effect.try(() => graceGuide(guide)))
-    const fillingNow = filling(found, seen)
-    const billRequested = billGuide.tag === "GuideAt" || (fillingControl !== undefined && fillingNow !== undefined)
-    if (billRequested) {
-      const done = (target: BillTarget) => found.get(target)?.done === true
-      const view: PageView = {
-        shown: [...found.keys()], mentions: try Effect.orDie(Effect.try(() => mentionedTargets(words))),
-        usernameTyped: done("UsernameBox"), passwordTyped: done("PasswordBox"), amountChosen: done("AmountChoice"), dateTyped: done("PayDate"),
-        filling: fillingNow ?? { tag: "NotFilling" }, fillBy: try walkthrough.fillAnswer(), outcomeVerified,
-        expanded, helping: w.assistant.activity !== "NoTask",
-      }
-      const cue = fillingNow === undefined ? noCue : try Effect.orDie(Effect.try(() => pickCue(view, billGuide)))
-      const node = cue.tag === "ShowCue" ? found.get(cue.target) : undefined
-      if (cue.tag === "ShowCue" && node !== undefined) {
-        const text = cue.title === "" ? titleOf(cue.target) : cue.title
-        const pointed = try drawPointer(id, seen, origin, `${seen.result.snapshotId}:${cue.target}:${cue.kind}`, node.nodeId, text, cue.detail, tones[cue.kind])
-        return pointed ? cue : noCue
-      }
+    const previous = guide || fillingControl ? try walkthrough.pageObservation() : undefined
+    const summary = try walkthrough.observe()
+    const seen = summary === undefined ? undefined : try walkthrough.pageObservation()
+    if (!summary || !seen || !observedOnActiveTab(seen, w) || origin === undefined || URL.parse(seen.result.url)?.origin !== origin ||
+        key !== activePage(try desk.get()) || summary.snapshotId !== seen.result.snapshotId ||
+        (previous && (previous.tabId !== seen.tabId || previous.loadVersion !== seen.loadVersion || previous.documentId !== seen.documentId || previous.result.url !== seen.result.url))) {
+      try clearDrawn()
+      return noCue
     }
-    if (guide !== undefined || fillingControl !== undefined) {
-      return try showUniversal(id, seen, origin, expanded, outcomeVerified, guide, fillingControl)
+    const confirmed = try walkthrough.confirmedTarget()
+    const request: GuideAction | undefined = confirmed && !fillingControl && guide === undefined
+      ? { kind: "guide", target: confirmed.id, emphasis: "instruction", title: "Tap here" } : guide
+    const requested = request === undefined ? "" : siteNodeIdFor(seen, request.target)
+    const mustReview = summary.targets.some((item) => item.id === requested && item.consequence === "Commit")
+    if (mustReview && requested !== confirmed?.id) {
+      try clearDrawn()
+      return noCue
+    }
+    const outcomeVerified = w.commitment.key.origin === origin && (try Effect.orDie(Effect.try(() => doneOutcome(w.commitment))))
+    const expanded = w.assistant.presentation === "Expanded"
+    if (!(try walkthrough.billTask())) {
+      return try showUniversal(id, seen, origin, expanded, outcomeVerified, request, fillingControl)
+    }
+    const found = try Effect.orDie(Effect.try(() => billTargets(seen)))
+    const billGuide = try Effect.orDie(Effect.try(() => graceGuide(request)))
+    const fillingNow = filling(found, seen)
+    if ((request !== undefined && billGuide.tag === "NoGuide") || (fillingControl !== undefined && fillingNow === undefined)) {
+      return try showUniversal(id, seen, origin, expanded, outcomeVerified, request, fillingControl)
     }
     const done = (target: BillTarget) => found.get(target)?.done === true
     const view: PageView = {
@@ -154,8 +177,9 @@ export const pageCues = Layer.effect(PageCues, effect {
     }
     const cue = fillingNow === undefined ? noCue : try Effect.orDie(Effect.try(() => pickCue(view, billGuide)))
     const node = cue.tag === "ShowCue" ? found.get(cue.target) : undefined
-    if (cue.tag === "NoCue" || node === undefined) {
-      try clearIfDrawn(id)
+    if (cue.tag === "NoCue" || node === undefined || (cue.target === "SubmitPayment" && confirmed?.id !== node.nodeId &&
+        (w.commitment.stage !== "Empty" || (try walkthrough.billPolicyApplies())))) {
+      try clearDrawn()
       return noCue
     }
     const text = cue.title === "" ? titleOf(cue.target) : cue.title
@@ -164,6 +188,15 @@ export const pageCues = Layer.effect(PageCues, effect {
   }
 
   return {
+    approve: effect () => {
+      if (!(try walkthrough.approveCommitment())) return false
+      try show("", undefined, () => ({ tag: "NotFilling" }))
+      return true
+    },
+    decline: effect () => {
+      try clearDrawn()
+      return try walkthrough.declineCommitment()
+    },
     afterReply: (words, guide) => show(words, guide, () => ({ tag: "NotFilling" })),
     working: (control) => show("", undefined, (found, seen) => fillingAt(found, seen, control), control),
   }

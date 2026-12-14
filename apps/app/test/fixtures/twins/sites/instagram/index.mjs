@@ -2,7 +2,6 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   assertSameOriginPost,
-  clearCookie,
   HttpFault,
   readJsonBody,
   recordWrongTurn,
@@ -10,7 +9,6 @@ import {
   sendHtml,
   sendJson,
   serveStaticFile,
-  setCookie,
 } from '../../src/http.mjs';
 import {
   CANONICAL_URL,
@@ -103,14 +101,14 @@ export async function handleRequest(req, res, state, ctx) {
       sendJson(res, { error: result.error }, 401);
       return true;
     }
-    setCookie(res, SESSION_COOKIE, result.sessionToken);
+    ctx.beginSession(SESSION_COOKIE, result.sessionToken);
     sendJson(res, { ok: true, user: result.user });
     return true;
   }
 
   if (req.method === 'POST' && pathname === '/api/instagram/logout') {
     state.logout();
-    clearCookie(res, SESSION_COOKIE);
+    ctx.endSession(SESSION_COOKIE);
     sendJson(res, { ok: true });
     return true;
   }
@@ -148,11 +146,11 @@ export async function handleRequest(req, res, state, ctx) {
     requireSignedIn(state, cookies);
     const body = await readJsonBody(req);
     const result = state.shareOrRepost(decodeURIComponent(shareMatch[1]), {
-      mode: body.mode || 'share',
-      recipients: body.recipients || [],
+      mode: body.mode,
+      recipients: body.recipients,
       message: body.message || '',
     });
-    if (!result.ok) throw new HttpFault(result.error, 404);
+    if (!result.ok) throw new HttpFault(result.error, result.error === 'Post not found' ? 404 : 400);
     sendJson(res, result, 201);
     return true;
   }

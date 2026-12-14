@@ -2,7 +2,7 @@
 import { personPresses, type BillTarget, type CueKind, type GraceGuide, type SiteControlKind, type SiteElement, type SiteGuideRequest } from "../gen/app__billCues.ts"
 import type { FillBy } from "../gen/app__prep.ts"
 import type { LinkObservation } from "./nativePage.schema.ts"
-import { classifyControl, isEditableControl } from "./walkthrough.schema.ts"
+import { classifyControl, collectPrivateFormContext, hasLoginIdentifier, isAuthOrOtpInput, isEditableControl } from "./walkthrough.schema.ts"
 import { foldApostrophes } from "./words.ts"
 
 type PageElement = LinkObservation["result"]["elements"][number]
@@ -111,28 +111,22 @@ export function personOnlyPress(observation: LinkObservation, nodeId: string): b
   return target !== undefined && personPresses(target)
 }
 
-const otpOrAuthFieldWords = /\b(?:password|passcode|verification\s+code|one[- ]time\s+code|otp|security\s+code)\b/iu
 const authButtonWords = /\b(?:sign\s+in|log\s+in|sign\s+out|log\s+out|continue\s+with\s+(?:google|apple|facebook))\b/iu
 
-function siteControlKindOf(element: PageElement, hasAuthForm: boolean): SiteControlKind {
+function siteControlKindOf(element: PageElement, context: ReturnType<typeof collectPrivateFormContext>): SiteControlKind {
   const words = wordsOf(element)
   const type = typeOf(element)
-  const sens = (element.sensitive ?? "").toLowerCase()
-  if (secret(element) || sens === "one-time-code" || sens === "otp" || sens === "verification-code" ||
-      (typedField(element) && otpOrAuthFieldWords.test(words))) {
-    return "SiteSignInField"
-  }
-  const classified = classifyControl(element)
+  const classified = classifyControl(element, context)
   if (classified.consequence === "Commit") return "SiteCommitAction"
   if (classified.consequence === "PersonOnly") {
-    if (isEditableControl(element)) return "SiteSignInField"
-    if (authButtonWords.test(words) || hasAuthForm) return "SiteAuthAction"
+    if (isEditableControl(element) || element.tag === "select") return "SiteSignInField"
+    if (authButtonWords.test(words) || context.hasAuthInputs) return "SiteAuthAction"
     return "SiteCommitAction"
   }
   if (isEditableControl(element) || element.tag === "select" || element.role === "combobox") {
-    return hasAuthForm && /^(?:email|username|phone)/iu.test(words) ? "SiteSignInField" : "SiteInput"
+    return "SiteInput"
   }
-  if (pressable(element) || type === "checkbox" || type === "radio" || element.role === "checkbox" || element.role === "radio" || element.role === "switch" || element.role === "tab" || element.role === "menuitem") {
+  if (pressable(element) || type === "checkbox" || type === "radio" || element.role === "checkbox" || element.role === "radio" || element.role === "switch" || element.role === "tab" || element.role === "menuitem" || element.role === "option" || element.role === "listbox") {
     return "SiteOrdinaryAction"
   }
   return "SiteRead"
@@ -142,14 +136,13 @@ function siteControlKindOf(element: PageElement, hasAuthForm: boolean): SiteCont
 /** @throws {never} */
 export function siteElementsOf(observation: LinkObservation): SiteElement[] {
   const elements = observation.result.elements
-  const passwordForms = new Set(elements.filter((el) => el.disabled !== true && secret(el)).map((el) => el.form?.index))
+  const context = collectPrivateFormContext(observation.result)
   return elements
     .filter((element) => element.disabled !== true)
     .map((element): SiteElement => {
-      const hasAuthForm = element.form != null && passwordForms.has(element.form.index)
       return {
         nodeId: element.id,
-        kind: siteControlKindOf(element, hasAuthForm),
+        kind: siteControlKindOf(element, context),
         label: wordsOf(element),
         visible: true,
         inViewport: element.inViewport,
@@ -158,21 +151,25 @@ export function siteElementsOf(observation: LinkObservation): SiteElement[] {
 }
 
 /** @throws {never} */
+export function siteNodeIdFor(observation: LinkObservation, target: string): string {
+  const normalized = target.trim().replace(/^\[(.+)\]$/u, "$1")
+  if (!normalized) return ""
+  const elements = observation.result.elements
+  const byId = elements.filter((item) => item.id === normalized)
+  const matches = byId.length > 0 ? byId : elements.filter((item) => !item.disabled && wordsOf(item).toLowerCase() === normalized.toLowerCase())
+  return matches.length === 1 && !matches[0].disabled ? matches[0].id : ""
+}
+
 export function siteGuideRequest(
   observation: LinkObservation,
   guide: { readonly target: string; readonly emphasis: "point" | "instruction" | "confirm"; readonly title: string; readonly detail?: string } | undefined,
 ): SiteGuideRequest {
   if (guide === undefined) return { tag: "NoSiteGuide" }
-  const normalized = guide.target.trim().replace(/^\[(.+)\]$/u, "$1")
-  if (normalized === "") return { tag: "NoSiteGuide" }
-  const lowerTarget = normalized.toLowerCase()
-  const matched =
-    observation.result.elements.find((item) => item.disabled !== true && item.id === normalized) ??
-    observation.result.elements.find((item) => item.disabled !== true && wordsOf(item).toLowerCase() === lowerTarget)
-  if (matched === undefined) return { tag: "NoSiteGuide" }
+  const nodeId = siteNodeIdFor(observation, guide.target)
+  if (!nodeId) return { tag: "NoSiteGuide" }
   return {
     tag: "PointSiteNode",
-    nodeId: matched.id,
+    nodeId,
     asked: kinds[guide.emphasis],
     words: fewWords(guide.title),
   }
@@ -184,9 +181,6 @@ export function hasObservedLoginForm(observation: LinkObservation | undefined): 
   if (observation.result.structuredRegions?.forms?.some((form) => form.hasPassword === true || form.hasOtp === true)) {
     return true
   }
-  return observation.result.elements.some((el) =>
-    el.disabled !== true &&
-    (secret(el) || el.sensitive === "one-time-code" || el.sensitive === "otp" ||
-      (typedField(el) && otpOrAuthFieldWords.test(wordsOf(el)))),
-  )
+  return hasLoginIdentifier(observation.result) ||
+    observation.result.elements.some((el) => !el.disabled && isAuthOrOtpInput(el))
 }

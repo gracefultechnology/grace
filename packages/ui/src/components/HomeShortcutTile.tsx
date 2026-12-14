@@ -1,3 +1,5 @@
+// spec/app/shortcuts.md, "Story: Open everyday web apps from quarter tiles on Home"
+// spec/app/shortcuts.md, "Story: Add, edit, remove and reflow Home shortcuts without blank gaps"
 import type { ComponentProps } from "react";
 import { BookOpen, Camera, Car, Globe, Music, Play, ShoppingBasket, Users, Wrench } from "lucide-react";
 import { cn, focusRing } from "../lib/cn.ts";
@@ -6,37 +8,24 @@ import { defaultShortcutMediaFor } from "../lib/shortcutMedia.ts";
 export type HomeShortcutKind = "DefaultShortcut" | "CustomShortcut";
 
 export type HomeShortcutItem = {
-  /** Stable identifier for the shortcut (e.g. `"youtube"`). */
   id: string;
-  /** Primary display title shown in bold on the quarter tile. */
   title: string;
-  /** Optional 1-line category or supporting label under the title. */
   subtitle?: string;
-  /** Destination URL opened in Grace's browser when tapped. */
   url: string;
-  /** Canonical origin used for deduplication and password matching. */
   origin?: string;
-  /** Whether this shortcut is a default everyday web app or user-added. */
   kind?: HomeShortcutKind;
-  /** Optional captured screenshot preview data URL (overrides bundled default preview when non-empty). */
   previewDataUrl?: string;
-  /** Optional captured site favicon data URL (overrides bundled default favicon when non-empty). */
   faviconDataUrl?: string;
 };
 
 export type HomeShortcutBadgeProps = {
-  /** The shortcut whose recognizable icon badge should be rendered. */
   shortcut: Pick<HomeShortcutItem, "id" | "url" | "origin" | "faviconDataUrl">;
-  /** Badge sizing: `"sm"` for Settings rows, `"md"` for compact Home tiles, `"lg"` for full quarter tiles. */
   size?: "sm" | "md" | "lg";
-  /** Optional additional class names for the badge container. */
   className?: string;
 };
 
 export type HomeShortcutTileProps = Omit<ComponentProps<"button">, "title"> & {
-  /** The shortcut metadata displayed on this quarter tile. */
   shortcut: HomeShortcutItem;
-  /** Compact presentation when Grace's bottom dock reduces Home's height. */
   compact?: boolean;
 };
 
@@ -46,50 +35,50 @@ type ShortcutVisual = {
 };
 
 function shortcutVisual(shortcut: Pick<HomeShortcutItem, "id" | "url" | "origin">): ShortcutVisual {
-  const key = `${shortcut.id} ${shortcut.origin ?? ""} ${shortcut.url}`.toLowerCase();
-  if (key.includes("youtube")) {
+  const key = shortcut.id;
+  if (key === "youtube") {
     return {
       badgeClass: "bg-destructive-soft text-destructive",
       renderIcon: (size) => <Play aria-hidden size={size} strokeWidth={2.2} />,
     };
   }
-  if (key.includes("spotify")) {
+  if (key === "spotify") {
     return {
       badgeClass: "bg-ok-soft text-ok",
       renderIcon: (size) => <Music aria-hidden size={size} strokeWidth={2.2} />,
     };
   }
-  if (key.includes("instacart")) {
+  if (key === "instacart") {
     return {
       badgeClass: "bg-warn-soft text-warn",
       renderIcon: (size) => <ShoppingBasket aria-hidden size={size} strokeWidth={2.2} />,
     };
   }
-  if (key.includes("uber")) {
+  if (key === "uber") {
     return {
       badgeClass: "bg-secondary text-foreground",
       renderIcon: (size) => <Car aria-hidden size={size} strokeWidth={2.2} />,
     };
   }
-  if (key.includes("taskrabbit")) {
+  if (key === "taskrabbit") {
     return {
       badgeClass: "bg-ok-soft text-ok",
       renderIcon: (size) => <Wrench aria-hidden size={size} strokeWidth={2.2} />,
     };
   }
-  if (key.includes("facebook")) {
+  if (key === "facebook") {
     return {
       badgeClass: "bg-info-soft text-info",
       renderIcon: (size) => <Users aria-hidden size={size} strokeWidth={2.2} />,
     };
   }
-  if (key.includes("instagram")) {
+  if (key === "instagram") {
     return {
       badgeClass: "bg-lavender-soft text-primary",
       renderIcon: (size) => <Camera aria-hidden size={size} strokeWidth={2.2} />,
     };
   }
-  if (key.includes("wikipedia")) {
+  if (key === "wikipedia") {
     return {
       badgeClass: "bg-secondary text-foreground",
       renderIcon: (size) => <BookOpen aria-hidden size={size} strokeWidth={2.2} />,
@@ -112,12 +101,6 @@ const badgeSizing: Record<NonNullable<HomeShortcutBadgeProps["size"]>, { box: st
   lg: { box: "size-14", icon: 28, img: "size-8" },
 };
 
-/**
- * Recognizable favicon/icon badge shared between Home quarter tiles and Settings → Home shortcuts
- * so each everyday web app keeps the same visual identity everywhere (`spec/app/shortcuts.md`).
- * @model spec/app/shortcuts.md
- * @design packages/design-system/design.md#glass
- */
 export function HomeShortcutBadge({ shortcut, size = "lg", className }: HomeShortcutBadgeProps) {
   const visual = shortcutVisual(shortcut);
   const dims = badgeSizing[size];
@@ -168,9 +151,6 @@ function FallbackWebPreview({ shortcut }: { shortcut: HomeShortcutItem }) {
 }
 
 /**
- * One quarter-tile web app shortcut on Home (`spec/app/shortcuts.md`): a single tappable
- * rounded card displaying a real website screenshot preview, bold name + 1-line subtitle,
- * and the site's favicon badge in the bottom-right corner — never a bare delete icon on Home.
  * @model spec/app/shortcuts.md
  * @design packages/design-system/design.md#glass
  */
@@ -274,7 +254,7 @@ export function HomeShortcutTile({
           data-shortcut-favicon=""
           aria-hidden
           className={cn(
-            "flex size-9 shrink-0 items-center justify-center overflow-hidden rounded-md shadow-badge ring-1 ring-border/70",
+            "flex size-9 shrink-0 items-center justify-center overflow-hidden rounded-md shadow-sm ring-1 ring-border/70",
             faviconSrc ? "bg-card" : visual.badgeClass,
           )}
         >

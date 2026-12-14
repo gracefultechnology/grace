@@ -13,10 +13,12 @@ import { Exit } from "effect";
 import { Bell, Check, Clock, Pencil, Plus, SkipForward, Trash2, X } from "lucide-react";
 import { useState } from "react";
 import { maxSnoozes } from "../../gen/app__calendar.ts";
-import type { SharedCalendar } from "../../gen/companion__sharedCalendar.ts";
 import {
   REMINDER_ROLES,
   WEEKDAY_NAMES,
+  formatDateIso,
+  reminderForDay,
+  reminderOnDay,
   reminderOutcomeWords,
   reminderScheduleWords,
   roleIn,
@@ -34,6 +36,7 @@ const REPEAT_OPTIONS: SegmentedOption[] = [
 interface ReminderFormValues {
   readonly title: string;
   readonly time: string;
+  readonly startDate: string;
   readonly repeats: ReminderRepeat;
   readonly days: readonly number[];
   readonly notes: string;
@@ -74,6 +77,7 @@ export function WeekdayPicker({
 
 function ReminderEditorForm({
   heading,
+  action,
   submitLabel,
   initial,
   busy,
@@ -81,6 +85,7 @@ function ReminderEditorForm({
   onCancel,
 }: {
   readonly heading: string;
+  readonly action: "createReminder" | "editReminder";
   readonly submitLabel: string;
   readonly initial: ReminderFormValues;
   readonly busy: boolean;
@@ -89,13 +94,30 @@ function ReminderEditorForm({
 }) {
   const [title, setTitle] = useState(initial.title);
   const [time, setTime] = useState(initial.time);
+  const [startDate, setStartDate] = useState(initial.startDate);
   const [repeats, setRepeats] = useState<ReminderRepeat>(initial.repeats);
   const [days, setDays] = useState<readonly number[]>(initial.days);
   const [notes, setNotes] = useState(initial.notes);
   const [tellFamily, setTellFamily] = useState(initial.tellFamily);
 
   const selectedDays = repeats === "OnDays" ? days : [];
-  const valid = title.trim() !== "" && (repeats !== "OnDays" || selectedDays.length > 0);
+  const valid = startDate !== "" && time !== "" && title.trim() !== "" && (repeats !== "OnDays" || selectedDays.length > 0);
+  const submit = {
+    variant: "prominent",
+    size: "md",
+    loading: busy,
+    disabled: busy || !valid,
+    className: "min-h-12 self-start rounded-full text-control font-bold",
+    onClick: () => onSubmit({
+      title: title.trim(),
+      time: time.trim() || "09:00",
+      startDate,
+      repeats,
+      days: selectedDays,
+      notes: notes.trim(),
+      tellFamily,
+    }),
+  } as const;
 
   return (
     <div className="flex flex-col gap-3 rounded-tile border border-border bg-surface-subtle p-4">
@@ -114,6 +136,16 @@ function ReminderEditorForm({
             placeholder="Water the plants"
             value={title}
             onChange={(event) => setTitle(event.currentTarget.value)}
+            className="h-12 text-detail"
+          />
+        </div>
+        <div className="flex flex-col gap-1">
+          <Label htmlFor="rem-form-start">Start date</Label>
+          <Input
+            id="rem-form-start"
+            type="date"
+            value={startDate}
+            onChange={(event) => setStartDate(event.currentTarget.value)}
             className="h-12 text-detail"
           />
         </div>
@@ -158,25 +190,15 @@ function ReminderEditorForm({
         />
         <span>Tell family if not done</span>
       </label>
-      <Button
-        variant="prominent"
-        size="md"
-        loading={busy}
-        disabled={busy || !valid}
-        className="min-h-12 self-start rounded-full text-control font-bold"
-        onClick={() =>
-          onSubmit({
-            title: title.trim(),
-            time: time.trim() || "09:00",
-            repeats,
-            days: selectedDays,
-            notes: notes.trim(),
-            tellFamily,
-          })
-        }
-      >
-        {submitLabel}
-      </Button>
+      {action === "createReminder" ? (
+        <Button {...submit}
+          data-story='spec/companion/sharedCalendar.md, "Story: Add an appointment or a reminder Margaret sees on her tablet"'
+          data-quint="createReminder">{submitLabel}</Button>
+      ) : (
+        <Button {...submit}
+          data-story='spec/companion/sharedCalendar.md, "Story: Add an appointment or a reminder Margaret sees on her tablet"'
+          data-quint="editReminder">{submitLabel}</Button>
+      )}
     </div>
   );
 }
@@ -185,20 +207,18 @@ function outcomeTone(outcome: CompanionReminder["outcome"]): "ok" | "warn" | "in
   switch (outcome) {
     case "Done":
       return "ok";
+    case "Missed":
     case "Snoozed":
       return "warn";
     case "Skipped":
       return "neutral";
+    case "Reminded":
     case "Upcoming":
       return "info";
   }
 }
 
-export function RemindersSection({
-  calendar,
-}: {
-  readonly calendar: SharedCalendar;
-}) {
+export function RemindersSection({ selectedDate }: { readonly selectedDate: string }) {
   const session = useSession();
   const calendarMeta = useCalendarMeta();
   const { error, busy, run } = useActionFeedback();
@@ -206,33 +226,9 @@ export function RemindersSection({
   const [editingId, setEditingId] = useState<string | null>(null);
 
   const canManage = roleIn(session, "calendar", REMINDER_ROLES) !== undefined;
-  const synthesizedActive: readonly CompanionReminder[] =
-    calendar.phase === "ActiveEvent" &&
-    calendar.kind === "Reminder" &&
-    calendarMeta.activeReminderId === "" &&
-    !calendarMeta.reminders.some((item) => item.id === "active-rem")
-      ? [
-          {
-            id: "active-rem",
-            title: calendar.title,
-            time: calendarMeta.activeTime || "09:00",
-            repeats: calendar.repeats === "OnDays" || calendar.repeats === "Once" ? calendar.repeats : "Daily",
-            days: calendar.days,
-            notes: calendar.notes,
-            photoRef: calendar.photoRef,
-            tellFamily: calendar.tellFamily,
-            outcome:
-              calendar.reminderOutcome === "Done" ||
-              calendar.reminderOutcome === "Skipped" ||
-              calendar.reminderOutcome === "Snoozed"
-                ? calendar.reminderOutcome
-                : "Upcoming",
-            snoozes: calendar.reminderSnoozes,
-            snoozedUntilIso: "",
-          },
-        ]
-      : [];
-  const allReminders = [...synthesizedActive, ...calendarMeta.reminders];
+  const [openedOn] = useState(() => formatDateIso(new Date()));
+  const today = calendarMeta.reminderDay ?? openedOn;
+  const allReminders = calendarMeta.reminders.map((item) => reminderForDay(item, today));
 
   return (
     <section
@@ -264,11 +260,13 @@ export function RemindersSection({
 
       {adding && canManage ? (
         <ReminderEditorForm
+          action="createReminder"
           heading="New reminder"
           submitLabel="Save reminder"
           initial={{
             title: "",
             time: "09:00",
+            startDate: selectedDate,
             repeats: "Daily",
             days: [1, 3, 5],
             notes: "",
@@ -297,7 +295,8 @@ export function RemindersSection({
             const isEditing = editingId === rem.id;
             const isDone = rem.outcome === "Done";
             const isSkipped = rem.outcome === "Skipped";
-            const canSnooze = !isDone && !isSkipped && rem.snoozes < maxSnoozes;
+            const scheduledToday = reminderOnDay(rem, today);
+            const canSnooze = scheduledToday && !isDone && !isSkipped && rem.snoozes < maxSnoozes;
             return (
               <li
                 key={rem.id}
@@ -305,11 +304,13 @@ export function RemindersSection({
               >
                 {isEditing && canManage ? (
                   <ReminderEditorForm
+                    action="editReminder"
                     heading={`Edit ${rem.title}`}
                     submitLabel="Save changes"
                     initial={{
                       title: rem.title,
                       time: rem.time,
+                      startDate: rem.startDate ?? today,
                       repeats: rem.repeats,
                       days: rem.days.length > 0 ? rem.days : [1, 3, 5],
                       notes: rem.notes,
@@ -330,6 +331,9 @@ export function RemindersSection({
                         <span className="text-control font-bold text-foreground">{rem.title}</span>
                         <span className="text-detail text-muted-foreground">
                           {reminderScheduleWords(rem)}
+                          {rem.outcome === "Snoozed" && rem.snoozedUntilIso !== ""
+                            ? ` · Until ${new Date(rem.snoozedUntilIso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`
+                            : ""}
                           {rem.tellFamily ? " · Tells family if missed" : ""}
                         </span>
                         {rem.notes ? (
@@ -342,24 +346,28 @@ export function RemindersSection({
                     </div>
                     {canManage ? (
                       <div className="flex flex-wrap gap-2">
-                        {!isDone ? (
+                        {scheduledToday && !isDone ? (
                           <Button
                             variant="prominent"
                             size="sm"
                             disabled={busy}
                             className="min-h-11 rounded-full"
+                            data-story='spec/companion/sharedCalendar.md, "Story: Add an appointment or a reminder Margaret sees on her tablet"'
+                            data-quint="markReminderDone"
                             onClick={() => void run((shell) => shell.completeReminder(rem.id))}
                           >
                             <Check aria-hidden size={15} />
                             Done
                           </Button>
                         ) : null}
-                        {!isDone && !isSkipped ? (
+                        {scheduledToday && !isDone && !isSkipped ? (
                           <Button
                             variant="outline"
                             size="sm"
                             disabled={busy}
                             className="min-h-11 rounded-full"
+                            data-story='spec/companion/sharedCalendar.md, "Story: Add an appointment or a reminder Margaret sees on her tablet"'
+                            data-quint="skipReminder"
                             onClick={() => void run((shell) => shell.skipReminder(rem.id))}
                           >
                             <SkipForward aria-hidden size={15} />
@@ -372,6 +380,8 @@ export function RemindersSection({
                             size="sm"
                             disabled={busy}
                             className="min-h-11 rounded-full"
+                            data-story='spec/companion/sharedCalendar.md, "Story: Add an appointment or a reminder Margaret sees on her tablet"'
+                            data-quint="snoozeReminder"
                             onClick={() => void run((shell) => shell.snoozeReminder(rem.id))}
                           >
                             <Clock aria-hidden size={15} />
@@ -398,6 +408,8 @@ export function RemindersSection({
                           disabled={busy}
                           aria-label={`Delete ${rem.title}`}
                           className="min-h-11 rounded-full border-destructive/35 text-destructive"
+                          data-story='spec/companion/sharedCalendar.md, "Story: Add an appointment or a reminder Margaret sees on her tablet"'
+                          data-quint="deleteReminder"
                           onClick={() => void run((shell) => shell.deleteReminder(rem.id, "Removed from reminders"))}
                         >
                           <Trash2 aria-hidden size={15} />

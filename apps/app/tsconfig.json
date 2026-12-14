@@ -41,9 +41,6 @@
     "gen/*.vibe",
     "*.config.ts"
   ],
-  "exclude": [
-    "test/fixtures"
-  ],
   "vibe": {
     "sidecarDir": ".vibe/declarations"
   }

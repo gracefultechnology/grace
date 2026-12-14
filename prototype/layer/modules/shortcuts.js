@@ -36,6 +36,7 @@ const EXTRA_SITES = [
   { id: 'allrecipes', title: 'Allrecipes', subtitle: 'Recipes', url: 'https://www.allrecipes.com/', host: 'allrecipes.com', icon: 'globe', bg: toneBg('--gx-warn'), fg: 'var(--gx-warn)', letter: 'A', brand: 'Allrecipes' },
 ];
 
+const billSite = { id: 'chase', title: 'Chase', subtitle: 'Banking', url: 'https://www.chase.com/', host: 'chase.com', icon: 'globe', bg: toneBg('--gx-info'), fg: 'var(--gx-info)', letter: 'C', brand: 'Chase' };
 const shortcuts = DEFAULT_SHORTCUTS.map((entry) => ({ ...entry }));
 const dialogState = { kind: null, siteId: null, title: '', subtitle: '', url: '', host: '', error: '' };
 const settingsState = { confirmRemoveId: null };
@@ -152,8 +153,12 @@ document.head.append(shortcutsStyle);
 
 const normalizeHost = (raw) => String(raw || '').trim().toLowerCase().replace(/^https?:\/\//, '').replace(/^www\./, '').replace(/\/.*$/, '');
 const findShortcutById = (id) => shortcuts.find((entry) => entry.id === id) || null;
-const findShortcutByHost = (host) => shortcuts.find((entry) => normalizeHost(entry.host) === normalizeHost(host)) || null;
-const knownSiteById = (id) => DEFAULT_SHORTCUTS.find((entry) => entry.id === id) || EXTRA_SITES.find((entry) => entry.id === id) || findShortcutById(id);
+function shortcutDomain(raw) {
+  const host = normalizeHost(raw).replace(/:\d+$/, '').replace(/\.$/, '');
+  return getDomain(host, { allowPrivateDomains: true }) || host;
+}
+const findShortcutByHost = (host) => shortcuts.find((entry) => shortcutDomain(entry.host) === shortcutDomain(host)) || null;
+const knownSiteById = (id) => findShortcutById(id) || DEFAULT_SHORTCUTS.find((entry) => entry.id === id) || EXTRA_SITES.find((entry) => entry.id === id);
 
 function resetPageScroll() {
   if ($('pg')) $('pg').scrollTop = 0;
@@ -163,17 +168,8 @@ function resetPageScroll() {
 function mediaFor(item) {
   const bag = LAYER.need('shortcutPreviews');
   if (!bag) return null;
-  if (bag[item.id]) return bag[item.id];
-  const host = normalizeHost(item.host || item.url);
-  if (host.includes('youtube')) return bag.youtube || null;
-  if (host.includes('spotify')) return bag.spotify || null;
-  if (host.includes('instacart')) return bag.instacart || null;
-  if (host.includes('uber')) return bag.uber || null;
-  if (host.includes('taskrabbit')) return bag.taskrabbit || null;
-  if (host.includes('facebook')) return bag.facebook || null;
-  if (host.includes('instagram')) return bag.instagram || null;
-  if (host.includes('wikipedia')) return bag.wikipedia || null;
-  return null;
+  const site = DEFAULT_SHORTCUTS.find((entry) => entry.host === item.host);
+  return site ? bag[site.id] : null;
 }
 
 function shortcutTileHtml(item) {
@@ -184,31 +180,28 @@ function shortcutTileHtml(item) {
   const fav = media && media.favicon
     ? `<span class="gx-qtile-fav" aria-hidden="true"><img src="${media.favicon}" alt="" draggable="false"></span>`
     : `<span class="gx-qtile-fav" style="background:${item.bg};color:${item.fg}" aria-hidden="true">${axi(item.icon || 'globe', 18, 2.2)}</span>`;
-  return `<button class="gx-qtile" data-ax="gx-shortcut-open:${esc(item.id)}" data-proto-id="home-shortcut-${esc(item.id)}" aria-label="${esc(`${item.title}: ${item.subtitle}`)}"><span class="gx-qtile-shot" aria-hidden="true">${shot}</span><span class="gx-qtile-foot"><span class="gx-qtile-meta"><span class="gx-qtile-name">${esc(item.title)}</span><span class="gx-qtile-sub">${esc(item.subtitle)}</span></span>${fav}</span></button>`;
+  return `<button class="gx-qtile" data-story='spec/app/shortcuts.md, "Story: Open everyday web apps from quarter tiles on Home"' data-quint="openShortcut" data-ax="gx-shortcut-open:${esc(item.id)}" data-proto-id="home-shortcut-${esc(item.id)}" aria-label="${esc(`${item.title}: ${item.subtitle}`)}"><span class="gx-qtile-shot" aria-hidden="true">${shot}</span><span class="gx-qtile-foot"><span class="gx-qtile-meta"><span class="gx-qtile-name">${esc(item.title)}</span><span class="gx-qtile-sub">${esc(item.subtitle)}</span></span>${fav}</span></button>`;
 }
 
 function renderCluster(chunkIndex) {
   const slice = shortcuts.slice(chunkIndex * 4, chunkIndex * 4 + 4);
-  return `<div class="gx-cluster-head"><span class="gx-cluster-title">Shortcuts</span><button class="gx-cluster-edit" data-ax="gx-shortcut-edit" aria-label="Edit shortcuts">${axi('pencil', 16, 2.2)}<span>Edit</span></button></div><div class="gx-cluster-grid">${slice.map(shortcutTileHtml).join('')}</div>`;
+  return `<div class="gx-cluster-head"><span class="gx-cluster-title">Shortcuts</span><button class="gx-cluster-edit" data-story='spec/app/shortcuts.md, "Story: Add, edit, remove and reflow Home shortcuts without blank gaps"' data-quint="editShortcut" data-ax="gx-shortcut-edit" aria-label="Edit shortcuts">${axi('pencil', 16, 2.2)}<span>Edit</span></button></div><div class="gx-cluster-grid" data-story='spec/app/shortcuts.md, "Story: Everyday assistive journeys across the eight default web apps"' data-quint="lawAllEightSitesOpenOnlyAtThePersonsRequest">${slice.map(shortcutTileHtml).join('')}</div>`;
 }
 
 function loginView(site, st) {
-  const pw = LAYER.need('passwords');
-  const saved = pw && pw.lookupByHost ? pw.lookupByHost(site.host) : null;
-  const filled = !!(st.user && st.pass);
   return `<div class="gx-ws">
     <div class="gx-ws-top">
       <div class="gx-ws-brand"><span class="gx-ws-icon" style="background:${site.bg};color:${site.fg}">${axi(site.icon, 24, 2.2)}</span><div><h2 class="gx-ws-title">${esc(site.title)}</h2><div class="gx-ws-sub">${esc(site.host)}</div></div></div>
       <button class="gx-ws-btn sm" data-ax="gx-ws-skip-login:${esc(site.id)}">Continue without signing in</button>
     </div>
-    <div class="gx-ws-login">
+    <div class="gx-ws-login" data-story='spec/app/billCues.md, "Story: Guide me on any website with the same clear rings"' data-quint="pickSiteCue">
       <h3 style="margin:0 0 8px;font:700 24px/30px Figtree,Arial,sans-serif">Sign in to ${esc(site.title)}</h3>
-      <p style="margin:0 0 16px;font:500 17px/24px Figtree,Arial,sans-serif;color:var(--gx-muted-foreground)">Grace can fill your saved login from Passwords. You always tap Sign in yourself.</p>
+      <p style="margin:0 0 16px;font:500 17px/24px Figtree,Arial,sans-serif;color:var(--gx-muted-foreground)">Choose a saved login from Passwords. You tap Sign in yourself.</p>
       <div class="gx-ws-field"><label for="gx-u-${esc(site.id)}">Email or username</label><input id="gx-u-${esc(site.id)}" class="gx-ws-input" data-gx-ws-field="${esc(site.id)}:user" data-t="ws-user" value="${esc(st.user)}" placeholder="margaret.h@gmail.com" autocomplete="username"></div>
       <div class="gx-ws-field"><label for="gx-p-${esc(site.id)}">Password</label><input id="gx-p-${esc(site.id)}" class="gx-ws-input" type="password" data-gx-ws-field="${esc(site.id)}:pass" data-t="ws-pass" value="${esc(st.pass)}" placeholder="Enter password" autocomplete="current-password"></div>
       <div class="gx-ws-bar" style="margin-bottom:0">
-        <button class="gx-ws-btn prom" data-ax="gx-ws-signin:${esc(site.id)}" data-t="ws-signin" data-final="1">Sign in</button>
-        ${saved && !filled ? `<button class="gx-ws-btn" data-ax="gx-ws-fill-login:${esc(site.id)}" data-t="ws-pwfill">${axi('key', 20, 2.2)}Fill ${esc(site.title)} login</button>` : ''}
+        ${st.loginError ? `<p role="alert">${esc(st.loginError)}</p>` : ''}
+        <button class="gx-ws-btn prom" data-story='spec/app/billCues.md, "Story: Guide me on any website with the same clear rings"' data-quint="sitePersonOnlyTap" data-ax="gx-ws-signin:${esc(site.id)}" data-t="ws-signin" data-final="1">Sign in</button>
       </div>
     </div>
   </div>`;
@@ -216,7 +209,7 @@ function loginView(site, st) {
 
 function accountChip(site, st) {
   if (st.signedIn) {
-    return `<div style="display:flex;align-items:center;gap:10px"><span class="gx-ws-sub">Signed in as ${esc(st.user || 'margaret.h')}</span><button class="gx-ws-btn sm" data-ax="gx-ws-signout:${esc(site.id)}" data-t="ws-signout" data-final="1">Sign out</button></div>`;
+    return `<div style="display:flex;align-items:center;gap:10px"><span class="gx-ws-sub">Signed in as ${esc(st.user || 'margaret.h')}</span><button class="gx-ws-btn sm" data-story='spec/app/billCues.md, "Story: Guide me on any website with the same clear rings"' data-quint="sitePersonOnlyTap" data-ax="gx-ws-signout:${esc(site.id)}" data-t="ws-signout" data-final="1">Sign out</button></div>`;
   }
   return `<button class="gx-ws-btn sm" data-ax="gx-ws-open-login:${esc(site.id)}" data-t="ws-open-login">Sign in</button>`;
 }
@@ -547,6 +540,13 @@ function guideForSite(site) {
   return null;
 }
 
+function signInGuide(site) {
+  const saved = LAYER.need('passwords')?.lookupByHost(site.host);
+  return saved
+    ? `Here’s ${site.title}. Tap Fill ${site.title} login, then tap Sign in yourself.`
+    : `Here’s ${site.title}. Open Passwords or enter your details, then tap Sign in yourself.`;
+}
+
 function makeBrowserSpec(site) {
   return {
     id: site.id,
@@ -577,7 +577,7 @@ function makeBrowserSpec(site) {
       const pages = LAYER.need('browserPages');
       if (!st || !pages) return;
       if (st.showLogin && !st.signedIn) {
-        pages.reply(`[Event] Margaret opened ${site.title} from Home.`, `Here’s ${site.title}. Tap Fill ${site.title} login, then tap Sign in yourself.`, { open: false });
+        pages.reply(`[Event] Margaret opened ${site.title} from Home.`, signInGuide(site), { open: false });
       }
     },
   };
@@ -591,15 +591,15 @@ function openShortcutSite(id, options = {}) {
     LAYER.tell({ i: axi('wifi', 30, 2.2), c: 'err', t: 'No internet right now', l: `${site.title} needs the internet.` });
     return;
   }
+  if (site.host === billSite.host) {
+    pages.open(billSite.id);
+    return;
+  }
   if (id === 'uber' && options.destination) {
     webState.uber.destination = options.destination;
-    webState.uber.showLogin = false;
-    webState.uber.signedIn = true;
   }
   if (id === 'taskrabbit' && options.search) {
     webState.taskrabbit.query = options.search;
-    webState.taskrabbit.showLogin = false;
-    webState.taskrabbit.signedIn = true;
   }
   pages.open(site.id, makeBrowserSpec(site));
 }
@@ -607,6 +607,7 @@ function openShortcutSite(id, options = {}) {
 function activeBrowserSite() {
   const pages = LAYER.need('browserPages');
   const active = pages && pages.activePage ? pages.activePage() : null;
+  if (!active && S.page === 'account') return billSite;
   if (!active || !active.host) return null;
   return knownSiteById(active.id) || { id: active.id, title: active.name, subtitle: active.subtitle || 'Website', url: active.url || `https://${active.host}/`, host: active.host, icon: 'globe', bg: 'var(--gx-accent)', fg: 'var(--gx-primary)', letter: active.letter || active.name[0] || 'W' };
 }
@@ -625,12 +626,14 @@ function paintToolbar() {
   const savedLogin = st && st.showLogin && !st.signedIn && !(st.user && st.pass) && pw && pw.lookupByHost ? pw.lookupByHost(site.host) : null;
   let html = '';
   if (savedLogin) {
-    html = `<button class="gx-bz-ctx gx-bz-login" data-ax="gx-ws-fill-login:${esc(site.id)}">${axi('key', 18, 2.2)}Fill ${esc(site.title)} login</button>`;
+    html = `<button class="gx-bz-ctx gx-bz-login" data-t="ws-pwfill" data-story='spec/app/browserControls.md, "Story: Offer one clear contextual toolbar action for login assist or Home shortcuts"' data-quint="browserToolbarAction" data-ax="gx-ws-fill-login:${esc(site.id)}">${axi('key', 18, 2.2)}Fill ${esc(site.title)} login</button>`;
+  } else if (st && st.showLogin && !st.signedIn && !(st.user && st.pass)) {
+    html = `<button class="gx-bz-ctx gx-bz-login" data-story='spec/app/browserControls.md, "Story: Offer one clear contextual toolbar action for login assist or Home shortcuts"' data-quint="browserToolbarAction" data-ax="gx-shortcut-passwords">Open Passwords</button>`;
+  } else if (!findShortcutByHost(site.host) && shortcuts.length < MAX_SHORTCUTS && /^https:\/\//i.test(site.url)) {
+    html = `<button class="gx-bz-ctx gx-bz-home" data-story='spec/app/browserControls.md, "Story: Offer one clear contextual toolbar action for login assist or Home shortcuts"' data-quint="browserToolbarAction" data-ax="gx-shortcut-add-open:${esc(site.id)}">${axi('plus', 18, 2.4)}Add to Home</button>`;
   } else {
-    const onHome = !!findShortcutByHost(site.host);
-    html = onHome
-      ? `<button class="gx-bz-ctx gx-bz-saved" data-ax="gx-shortcut-remove-ask:${esc(site.id)}">${axi('check', 18, 2.4)}On Home</button>`
-      : `<button class="gx-bz-ctx gx-bz-home" data-ax="gx-shortcut-add-open:${esc(site.id)}">${axi('plus', 18, 2.4)}Add to Home</button>`;
+    if (existing) existing.remove();
+    return;
   }
   if (existing) {
     if (existing.outerHTML !== html) existing.outerHTML = html;
@@ -639,9 +642,49 @@ function paintToolbar() {
   }
 }
 
-function addShortcutEntry({ id, title, subtitle, url, host }) {
-  const cleanHost = normalizeHost(host || url);
-  if (!cleanHost) return { ok: false, reason: 'invalid' };
+const shortcutStorage = 'grace:prototype:home-shortcuts:1';
+function shortcutFrom(input) {
+  if (!input || typeof input.url !== 'string' || typeof input.title !== 'string' || !input.title.trim()) return null;
+  const parsed = URL.parse(input.url);
+  if (!parsed || parsed.username || parsed.password || parsed.protocol !== 'https:') return null;
+  const host = normalizeHost(parsed.hostname);
+  const title = input.title.trim();
+  const preset = [...DEFAULT_SHORTCUTS, ...EXTRA_SITES, billSite].find((site) => site.host === host);
+  return {
+    ...(preset || { id: 'custom-' + host, icon: 'globe', bg: 'var(--gx-accent)', fg: 'var(--gx-primary)', letter: title[0].toUpperCase(), brand: title }),
+    title,
+    subtitle: typeof input.subtitle === 'string' && input.subtitle.trim() || host,
+    host,
+    url: parsed.href,
+  };
+}
+
+function loadShortcuts() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(shortcutStorage));
+    if (!Array.isArray(saved) || saved.length > MAX_SHORTCUTS) return;
+    const entries = saved.map(shortcutFrom);
+    if (entries.some((item) => !item) || new Set(entries.map((item) => shortcutDomain(item.host))).size !== entries.length) return;
+    shortcuts.splice(0, shortcuts.length, ...entries);
+  } catch {
+    return;
+  }
+}
+loadShortcuts();
+
+function saveShortcuts() {
+  LAYER.reflowHome();
+  try {
+    localStorage.setItem(shortcutStorage, JSON.stringify(shortcuts.map(({ title, subtitle, url }) => ({ title, subtitle, url }))));
+  } catch {
+    LAYER.tell({ t: 'Changes are only available until you close the preview.' });
+  }
+}
+
+function addShortcutEntry(input) {
+  const entry = shortcutFrom(input);
+  if (!entry) return { ok: false, reason: 'invalid' };
+  const cleanHost = entry.host;
   if (findShortcutByHost(cleanHost)) {
     LAYER.tell({ i: axi('check', 30, 2.2), c: '', t: 'Already on Home', l: cleanHost });
     return { ok: false, reason: 'duplicate' };
@@ -650,23 +693,8 @@ function addShortcutEntry({ id, title, subtitle, url, host }) {
     LAYER.tell({ i: axi('globe', 30, 2.2), c: '', t: `Home shortcuts is full (${MAX_SHORTCUTS})`, l: 'Remove a shortcut in Settings → Home shortcuts to add a new one.' });
     return { ok: false, reason: 'full' };
   }
-  const preset = knownSiteById(id);
-  const slug = (id || cleanHost.replace(/[^a-z0-9]+/g, '-')).toLowerCase();
-  const cleanTitle = String(title || '').trim();
-  const entry = {
-    id: findShortcutById(slug) ? `${slug}-${shortcuts.length + 1}` : slug,
-    title: cleanTitle || cleanHost,
-    subtitle: String(subtitle || 'Website').trim() || 'Website',
-    url: url && /^https:\/\//i.test(url) ? url : `https://${cleanHost}/`,
-    host: cleanHost,
-    icon: preset ? preset.icon : 'globe',
-    bg: preset ? preset.bg : 'var(--gx-accent)',
-    fg: preset ? preset.fg : 'var(--gx-primary)',
-    letter: ((cleanTitle || cleanHost)[0] || 'W').toUpperCase(),
-    brand: cleanTitle || cleanHost,
-  };
   shortcuts.push(entry);
-  LAYER.reflowHome();
+  saveShortcuts();
   LAYER.tell({ t: `Added ${entry.title} to Home`, l: entry.subtitle });
   return { ok: true, entry };
 }
@@ -676,7 +704,7 @@ function removeShortcutById(id) {
   if (index < 0) return false;
   const [removed] = shortcuts.splice(index, 1);
   settingsState.confirmRemoveId = null;
-  LAYER.reflowHome();
+  saveShortcuts();
   LAYER.tell({ t: `Removed ${removed.title} from Home`, l: 'You can add it again anytime.' });
   return true;
 }
@@ -690,26 +718,20 @@ function restoreDefaultShortcuts() {
     }
   });
   if (added > 0) {
-    LAYER.reflowHome();
+    saveShortcuts();
     LAYER.tell({ t: 'Default shortcuts restored', l: `${shortcuts.length} shortcuts on Home` });
   }
 }
 
 LAYER.dialog('shortcut-add', () => {
-  if (dialogState.kind === 'add') {
-    return `<div class="a-h">Add to Home</div>
-      <div class="a-b" style="margin-top:8px">Adds a quarter-tile shortcut for ${esc(dialogState.host)}.</div>
+  if (dialogState.kind === 'add' || dialogState.kind === 'edit') {
+    const editing = dialogState.kind === 'edit';
+    return `<div class="a-h">${editing ? 'Edit shortcut' : 'Add to Home'}</div>
+      <div class="a-b" style="margin-top:8px">${esc(dialogState.host)}</div>
       <div class="gx-dlg-f"><label for="gx-sc-name">Name</label><input id="gx-sc-name" class="gx-ws-input" data-gx-sc-input="title" value="${esc(dialogState.title)}"></div>
       <div class="gx-dlg-f"><label for="gx-sc-sub">Label</label><input id="gx-sc-sub" class="gx-ws-input" data-gx-sc-input="subtitle" value="${esc(dialogState.subtitle)}"></div>
       ${dialogState.error ? `<div class="gx-ws-err" role="alert">${esc(dialogState.error)}</div>` : ''}
-      <div class="a-btns" style="margin-top:20px"><button class="a-btn prom" data-ax="gx-shortcut-add-save">Add to Home</button><button class="a-btn" data-ax="gx-shortcut-dlg-close">Cancel</button></div>`;
-  }
-  if (dialogState.kind === 'remove') {
-    const existing = findShortcutByHost(dialogState.host);
-    if (!existing) return '';
-    return `<div class="a-h">Remove ${esc(existing.title)} from Home?</div>
-      <div class="a-b" style="margin-top:10px">You can still open ${esc(existing.host)} in Internet or add it back anytime.</div>
-      <div class="a-btns" style="margin-top:22px"><button class="a-btn warn" data-ax="gx-shortcut-remove-confirm:${esc(existing.id)}">Remove ${esc(existing.title)}</button><button class="a-btn" data-ax="gx-shortcut-dlg-close">Cancel</button></div>`;
+      <div class="a-btns" style="margin-top:20px"><button class="a-btn prom" data-story='spec/app/shortcuts.md, "Story: Add, edit, remove and reflow Home shortcuts without blank gaps"' data-quint="${editing ? 'editShortcut' : 'addShortcut'}" data-ax="gx-shortcut-add-save">${editing ? 'Save changes' : 'Add to Home'}</button><button class="a-btn" data-ax="gx-shortcut-dlg-close">Cancel</button></div>`;
   }
   return '';
 });
@@ -728,15 +750,15 @@ LAYER.settings('Home shortcuts', {
           ${badge}
           <div class="gx-set-sc-info"><div class="gx-set-sc-title">${esc(item.title)}</div><div class="gx-set-sc-sub">${esc(item.subtitle)} · ${esc(item.host)}</div></div>
           <div class="gx-set-sc-acts">${settingsState.confirmRemoveId === item.id
-            ? `<button class="gx-ws-btn sm warn" data-ax="gx-shortcut-set-remove:${esc(item.id)}">Remove</button><button class="gx-ws-btn sm" data-ax="gx-shortcut-set-cancel">Cancel</button>`
-            : `<button class="gx-ws-btn sm" data-ax="gx-shortcut-set-confirm:${esc(item.id)}">Remove</button>`}</div>
+            ? `<button class="gx-ws-btn sm warn" data-story='spec/app/shortcuts.md, "Story: Add, edit, remove and reflow Home shortcuts without blank gaps"' data-quint="removeShortcut" data-ax="gx-shortcut-set-remove:${esc(item.id)}">Remove</button><button class="gx-ws-btn sm" data-ax="gx-shortcut-set-cancel">Cancel</button>`
+            : `<button class="gx-ws-btn sm" data-story='spec/app/shortcuts.md, "Story: Add, edit, remove and reflow Home shortcuts without blank gaps"' data-quint="editShortcut" data-ax="gx-shortcut-rename:${esc(item.id)}" aria-label="Edit ${esc(item.title)}">Edit</button><button class="gx-ws-btn sm" aria-label="Remove ${esc(item.title)}" data-ax="gx-shortcut-set-confirm:${esc(item.id)}">Remove</button>`}</div>
         </div>`;
         }).join('')
       : '<div class="gx-ws-card"><div class="gx-set-sc-title">No shortcuts on Home</div><div class="gx-set-sc-sub" style="margin-top:6px">Open any website in Internet and tap Add to Home, or restore defaults below.</div></div>';
-    return `<div style="max-width:760px">
-      <p class="a-s" style="margin:0 0 18px">Web apps appear as quarter tiles on Home (4 per card slot). Removing a shortcut cleanly reflows your Home pages.</p>
+    return `<div style="max-width:760px;padding-bottom:128px">
+      <p class="a-s" style="margin:0 0 18px">${shortcuts.length} of ${MAX_SHORTCUTS} shortcuts. ${shortcuts.length === MAX_SHORTCUTS ? 'Remove a shortcut to make room.' : 'To add a website, open it in Internet and tap Add to Home.'}</p>
       ${rows}
-      ${missingDefaults ? `<div style="margin-top:18px"><button class="a-btn prom" data-ax="gx-shortcut-restore">Restore default shortcuts</button></div>` : ''}
+      ${missingDefaults && shortcuts.length < MAX_SHORTCUTS ? `<div style="margin-top:18px"><button class="a-btn prom" data-story='spec/app/shortcuts.md, "Story: Add, edit, remove and reflow Home shortcuts without blank gaps"' data-quint="restoreDefaultShortcuts" data-ax="gx-shortcut-restore">Restore default shortcuts</button></div>` : ''}
     </div>`;
   },
 });
@@ -753,7 +775,7 @@ document.addEventListener('input', (event) => {
   const wsInput = event.target.closest && event.target.closest('[data-gx-ws-field]');
   if (wsInput) {
     const [siteId, field] = wsInput.dataset.gxWsField.split(':');
-    if (webState[siteId]) webState[siteId][field] = wsInput.value;
+    if (webState[siteId]) webState[siteId][field] = field === 'pass' && wsInput.value ? '••••••••••' : wsInput.value;
   }
 });
 
@@ -777,20 +799,28 @@ LAYER.act('shortcut-add-save', () => {
     $('axScrim').innerHTML = '';
     return;
   }
-  addShortcutEntry({ id: dialogState.siteId, title: dialogState.title, subtitle: dialogState.subtitle, url: dialogState.url, host: dialogState.host });
+  if (dialogState.kind === 'edit') {
+    const entry = findShortcutById(dialogState.siteId);
+    if (!entry) return;
+    entry.title = dialogState.title.trim();
+    entry.subtitle = dialogState.subtitle.trim() || entry.host;
+    saveShortcuts();
+  } else {
+    if (activeBrowserSite()?.url !== dialogState.url || !addShortcutEntry({ id: dialogState.siteId, title: dialogState.title, subtitle: dialogState.subtitle, url: dialogState.url, host: dialogState.host }).ok) {
+      dialogState.error = 'Check the website and try again.';
+      return;
+    }
+  }
   dialogState.kind = null;
   dialogState.error = '';
   $('axScrim').innerHTML = '';
 });
-LAYER.act('shortcut-remove-ask', () => {
-  const site = activeBrowserSite();
+LAYER.act('shortcut-passwords', () => LAYER.open('passwords'));
+LAYER.act('shortcut-rename', (id) => {
+  const site = findShortcutById(id);
   if (!site) return false;
-  Object.assign(dialogState, { kind: 'remove', siteId: site.id, host: site.host, error: '' });
-});
-LAYER.act('shortcut-remove-confirm', (id) => {
-  removeShortcutById(id);
-  dialogState.kind = null;
-  $('axScrim').innerHTML = '';
+  settingsState.confirmRemoveId = null;
+  Object.assign(dialogState, { kind: 'edit', siteId: id, title: site.title, subtitle: site.subtitle, url: site.url, host: site.host, error: '' });
 });
 LAYER.act('shortcut-dlg-close', () => {
   dialogState.kind = null;
@@ -804,7 +834,7 @@ LAYER.act('shortcut-set-cancel', () => {
   settingsState.confirmRemoveId = null;
 });
 LAYER.act('shortcut-set-remove', (id) => {
-  removeShortcutById(id);
+  if (settingsState.confirmRemoveId === id) removeShortcutById(id);
 });
 LAYER.act('shortcut-restore', () => {
   restoreDefaultShortcuts();
@@ -816,6 +846,7 @@ LAYER.act('ws-fill-login', (siteId) => {
   const pw = LAYER.need('passwords');
   const saved = site && pw && pw.lookupByHost ? pw.lookupByHost(site.host) : null;
   if (!st || !saved) return false;
+  st.loginError = '';
   st.user = saved.user;
   st.pass = '••••••••••';
   resetPageScroll();
@@ -826,9 +857,14 @@ LAYER.act('ws-signin', (siteId) => {
   const st = webState[siteId];
   const site = knownSiteById(siteId);
   if (!st || !site) return false;
+  if (!st.user.trim() || !st.pass) {
+    st.loginError = 'Choose your saved login or enter your username and password.';
+    return;
+  }
   st.signedIn = true;
   st.showLogin = false;
-  st.user = st.user || 'margaret.h@gmail.com';
+  st.loginError = '';
+  st.pass = '';
   st.status = `Signed in to ${site.title}.`;
   resetPageScroll();
 });
@@ -1019,9 +1055,10 @@ EXTRA_SITES.forEach((site) => {
 
 const newTabObserver = new MutationObserver(() => {
   const recent = $('pg') && $('pg').querySelector('.gx-recent');
-  if (!recent || recent.querySelector('[data-ax="gx-shortcut-open:allrecipes"]')) return;
+  if (!recent) return;
   EXTRA_SITES.forEach((site) => {
-    recent.insertAdjacentHTML('beforeend', `<button class="gx-tile" data-ax="gx-shortcut-open:${esc(site.id)}" aria-label="${esc(`${site.title}, ${site.host}`)}"><span class="gx-fav" style="background:${site.fg}">${esc(site.letter)}</span>${esc(site.title)}</button>`);
+    if (recent.querySelector(`[data-ax="gx-shortcut-open:${site.id}"], [data-ax="gx-site:${site.id}"]`)) return;
+    recent.insertAdjacentHTML('beforeend', `<button class="gx-tile" data-story='spec/app/shortcuts.md, "Story: Open everyday web apps from quarter tiles on Home"' data-quint="openShortcut" data-ax="gx-shortcut-open:${esc(site.id)}" aria-label="${esc(`${site.title}, ${site.host}`)}"><span class="gx-fav" style="background:${site.fg}">${esc(site.letter)}</span>${esc(site.title)}</button>`);
   });
 });
 if ($('pg')) newTabObserver.observe($('pg'), { childList: true, subtree: true });
@@ -1032,7 +1069,7 @@ LAYER.canned((lower) => {
   if (!X.online) return `${match.title} needs the internet.`;
   openShortcutSite(match.id);
   const st = webState[match.id];
-  if (st && st.showLogin && !st.signedIn) return `Here’s ${match.title}. Tap Fill ${match.title} login, then tap Sign in yourself.`;
+  if (st && st.showLogin && !st.signedIn) return signInGuide(match);
   return `Here’s ${match.title}. I’ll highlight each step for you, and you tap any final button yourself.`;
 });
 
@@ -1043,7 +1080,7 @@ LAYER.states('Home shortcuts', () => [
     label: 'Defaults (8 tiles)',
     run: () => {
       shortcuts.splice(0, shortcuts.length, ...DEFAULT_SHORTCUTS.map((entry) => ({ ...entry })));
-      LAYER.reflowHome();
+      saveShortcuts();
     },
   },
   {
@@ -1056,21 +1093,21 @@ LAYER.states('Home shortcuts', () => [
     label: 'Keep 4 tiles (4 pages)',
     run: () => {
       shortcuts.splice(0, shortcuts.length, ...DEFAULT_SHORTCUTS.slice(0, 4).map((entry) => ({ ...entry })));
-      LAYER.reflowHome();
+      saveShortcuts();
     },
   },
   {
     label: 'Keep 2 tiles (1×2 stack)',
     run: () => {
       shortcuts.splice(0, shortcuts.length, ...DEFAULT_SHORTCUTS.slice(0, 2).map((entry) => ({ ...entry })));
-      LAYER.reflowHome();
+      saveShortcuts();
     },
   },
   {
     label: 'Remove all shortcuts (0)',
     run: () => {
       shortcuts.splice(0, shortcuts.length);
-      LAYER.reflowHome();
+      saveShortcuts();
     },
   },
 ]);

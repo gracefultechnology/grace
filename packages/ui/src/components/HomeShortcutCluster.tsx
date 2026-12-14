@@ -1,20 +1,16 @@
+// spec/app/shortcuts.md, "Story: Open everyday web apps from quarter tiles on Home"
+// spec/app/shortcuts.md, "Story: Add, edit, remove and reflow Home shortcuts without blank gaps"
 import type { ComponentProps } from "react";
 import { Pencil } from "lucide-react";
 import { cn, focusRing, withKeys } from "../lib/cn.ts";
 import { HomeShortcutTile, type HomeShortcutItem } from "./HomeShortcutTile.tsx";
 
 export type HomeShortcutClusterProps = Omit<ComponentProps<"div">, "children"> & {
-  /** Up to 4 shortcuts packed into one main-card Home column slot. */
   items: readonly HomeShortcutItem[];
-  /** Called when the person taps a shortcut tile. */
   onOpenShortcut?: (shortcut: HomeShortcutItem) => void;
-  /** Called when the person taps the top-right Edit button to open Settings → Home shortcuts. */
   onEdit?: () => void;
-  /** Header label on the left of the cluster header row. */
   headerLabel?: string;
-  /** Button label on the right of the cluster header row. */
   editLabel?: string;
-  /** Compact presentation when Grace's bottom dock is open. */
   compact?: boolean;
 };
 
@@ -34,10 +30,6 @@ function directionOf(count: number): ClusterFillDirection {
 }
 
 /**
- * A Home main-card column slot holding a `"Shortcuts"` header + `"Edit"` button above
- * 1 to 4 quarter-tile web app shortcuts (`spec/app/shortcuts.md`).
- * Packs 3 or 4 tiles row-major in a 2×2 grid, and stacks 2 tiles vertically as a 1×2 half-slot,
- * keeping the total slot height flush with neighboring full-height Home cards.
  * @model spec/app/shortcuts.md
  * @design packages/design-system/design.md#glass
  */
@@ -59,6 +51,7 @@ export function HomeShortcutCluster({
     <div
       role="group"
       aria-label={headerLabel}
+      data-story='spec/app/shortcuts.md, "Story: Everyday assistive journeys across the eight default web apps"' data-quint="lawAllEightSitesOpenOnlyAtThePersonsRequest"
       data-shortcut-cluster=""
       data-count={count}
       data-cluster-geometry={geometry}
@@ -84,6 +77,7 @@ export function HomeShortcutCluster({
           onClick={onEdit}
           disabled={!onEdit}
           aria-label="Edit shortcuts"
+          data-story='spec/app/shortcuts.md, "Story: Add, edit, remove and reflow Home shortcuts without blank gaps"' data-quint="editShortcut"
           className={cn(
             focusRing,
             "inline-flex cursor-pointer items-center justify-center gap-1.5 rounded-full bg-glass/72 font-semibold text-primary shadow-capsule backdrop-blur-capsule backdrop-saturate-160 transition-transform duration-press ease-spring hover:bg-card active:scale-[.97] disabled:cursor-default disabled:opacity-55 motion-reduce:transition-none",
@@ -104,6 +98,7 @@ export function HomeShortcutCluster({
         {withKeys(visible, (item) => item.id).map(({ item, key }) => (
           <HomeShortcutTile
             key={key}
+            data-story='spec/app/shortcuts.md, "Story: Open everyday web apps from quarter tiles on Home"' data-quint="openShortcut"
             shortcut={item}
             compact={compact}
             onClick={() => onOpenShortcut?.(item)}

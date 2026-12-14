@@ -280,7 +280,8 @@ LAYER.rule('*', 'A problem at home (a gas smell, smoke or sparks, water that won
 
 LAYER.scenario('Margaret smells gas', () => {
   if (!X.online) {
-    report('gas');
+    LAYER.open('services');
+    hazard.choosing = true;
     return;
   }
   G.openGrace();
@@ -290,7 +291,10 @@ LAYER.scenario('Margaret smells gas', () => {
 });
 
 let safetySheetClosedFor = 0;
-const canFindNow = () => X.online && !!KINDS[hazard.kind].findNow && !!LAYER.need('shortcuts');
+const canFindNow = () => {
+  const services = LAYER.need('services');
+  return X.online && !!KINDS[hazard.kind].findNow && !!services && services.isSetUp();
+};
 LAYER.sheet('hazard-safety', {
   rank: -1,
   render: () => {
@@ -313,6 +317,6 @@ LAYER.act('hz-safety-close', () => {
 });
 LAYER.act('hz-find-now', () => {
   safetySheetClosedFor = hazard.attempt;
-  const shortcuts = LAYER.need('shortcuts');
-  if (shortcuts && shortcuts.open) shortcuts.open('taskrabbit', { search: 'Plumber' });
+  LAYER.open('services');
+  LAYER.run('sv-find-now');
 });

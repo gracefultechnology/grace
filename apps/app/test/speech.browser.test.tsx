@@ -19,9 +19,9 @@ import "../src/main.css";
 actOnScreen();
 
 const wakeJourney = "Wake using the phrase";
-const speechJourneys = ["Talk and hear a reply", "Answer a spoken question", "Keep private card inputs out of chat", "Open Passwords by voice", "Answer a spoken emergency without a dialer"] as const;
+type SpeechJourney = "Talk and hear a reply" | "Answer a spoken question" | "Keep private card inputs out of chat" | "Open Passwords by voice" | "Answer a spoken emergency without a dialer";
 
-async function meteredSpeech(journey: typeof speechJourneys[number] | typeof wakeJourney) {
+async function meteredSpeech(journey: SpeechJourney | typeof wakeJourney) {
   const sessionId = "a0fe147c-3ee9-4e45-8104-e31cd1a2b6d7";
   const token = "8".repeat(42) + "A";
   const speechPath = "/api/v1/voice/speech";
@@ -224,7 +224,7 @@ async function meteredSpeech(journey: typeof speechJourneys[number] | typeof wak
     const revoke = mint + "/" + sessionId + "/revoke";
     const speechSession = [mint, revoke];
     const consentedSession = [consent, ...speechSession];
-    const choosePage = (page: "MainCards" | "Page5") => runtime.runPromise(Effect.flatMap(Workspaces, (machine) =>
+    const choosePage = (page: "MainCards" | "DeliveryAndPasswords") => runtime.runPromise(Effect.flatMap(Workspaces, (machine) =>
       machine.send({ type: "chooseHomePage", page }, sentBy("Person"))));
     const refresh = () => act(async () => { await runtime.runPromise(Effect.flatMap(AccountActions, (account) => account.run({ kind: "refresh" }))); });
     if (wake) {
@@ -636,7 +636,7 @@ async function meteredSpeech(journey: typeof speechJourneys[number] | typeof wak
 
       return;
     }
-    await act(() => choosePage("Page5").then(() => undefined));
+    await act(() => choosePage("DeliveryAndPasswords").then(() => undefined));
     await press(ask);
     await greeted();
     nextTranscript = "Where can I find my saved passwords?";
@@ -651,7 +651,7 @@ async function meteredSpeech(journey: typeof speechJourneys[number] | typeof wak
     await expect.element(page.getByRole("textbox", { name: "Message to Grace" })).not.toBeInTheDocument();
     const inputCount = audio.mock.calls.length;
     await press(page.getByRole("button", { name: "Close Passwords" }));
-    await act(() => choosePage("Page5").then(() => undefined));
+    await act(() => choosePage("DeliveryAndPasswords").then(() => undefined));
     accountId = undefined;
     speechLeaseUnavailable = true;
     await refresh();
@@ -681,7 +681,20 @@ async function meteredSpeech(journey: typeof speechJourneys[number] | typeof wak
   }
 }
 
-it.each(speechJourneys)('%s via metered speech (spec/app/conversation.md, "Story: Talk or type without losing the conversation")', meteredSpeech);
+// spec/app/conversation.md, "Story: Talk with Grace through her cloud voice"
+it('Talk and hear a reply via metered speech (spec/app/conversation.md, "Story: Talk or type without losing the conversation")', () => meteredSpeech("Talk and hear a reply"));
+
+// spec/app/conversation.md, "Story: Talk with Grace through her cloud voice"; spec/app/workspace.md, "Story: Leave and return without hidden work"
+it('Answer a spoken question via metered speech (spec/app/conversation.md, "Story: Talk or type without losing the conversation")', () => meteredSpeech("Answer a spoken question"));
+
+// spec/app/workspace.md, "Story: Leave and return without hidden work"
+it('Keep private card inputs out of chat via metered speech (spec/app/conversation.md, "Story: Talk or type without losing the conversation")', () => meteredSpeech("Keep private card inputs out of chat"));
+
+it('Open Passwords by voice via metered speech (spec/app/conversation.md, "Story: Talk or type without losing the conversation")', () => meteredSpeech("Open Passwords by voice"));
+
+// spec/platform/nonSamdGuardrails.md, "Story: Answer a fall, a call for help or a problem at home without calling anyone"; spec/app/workspace.md, "Story: Open an available control from Grace's reply"
+it('Answer a spoken emergency without a dialer via metered speech (spec/app/conversation.md, "Story: Talk or type without losing the conversation")', () => meteredSpeech("Answer a spoken emergency without a dialer"));
+
 it('Wake by voice (spec/app/wake.md, "Story: Call Grace from any app or while the screen sleeps")', () => meteredSpeech(wakeJourney));
 
 

@@ -1,10 +1,21 @@
-// spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"; spec/shared/careCircle.md, "Story: Tell Susan something is wrong at home"; spec/shared/careCircle.md, "Story: Choose who can call me, view my screen, and control my screen independently"; spec/concierge/ridePlanning.md, "Story: Book a ride"; spec/concierge/groceryAndErrands.md, "Story: Restock the usual"; spec/concierge/medicationsAndRefills.md, "Story: Refill a medicine with my own tap"; spec/concierge/homeServices.md, "Story: Find and hire help"
+// spec/app/music.md, "Story: Listen to the radio"; spec/app/videos.md, "Story: Watch what my family sent"; spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"; spec/shared/careCircle.md, "Story: Tell Susan something is wrong at home"; spec/shared/careCircle.md, "Story: Choose who can call me, view my screen, and control my screen independently"; spec/concierge/ridePlanning.md, "Story: Book a ride"; spec/concierge/groceryAndErrands.md, "Story: Restock the usual"; spec/concierge/medicationsAndRefills.md, "Story: Refill a medicine with my own tap"; spec/concierge/homeServices.md, "Story: Find and hire help"
 import {
   conciergeSentBy,
+  decodeRidesState,
+  homeLegNeeded,
+  type RideProvider,
+  type TripPurpose,
+  type WhenMode,
+  type ReturnMode,
+  type PriceKind,
+  type DeliveryKind,
   type Fulfilment,
+  type GroceryChannel,
+  type Category,
   type GroceryService,
   type HomeServicesService,
   type MedicationsService,
+  type PlaceCandidate,
   type RidePlanningService,
 } from "@repo/concierge"
 import {
@@ -25,13 +36,15 @@ import {
   zeroize,
 } from "@repo/shared"
 import type { FactProposal } from "../../gen/app__memory.effect.vibe"
+import { Schemas as MusicSchemas, playMusicAction, type Machine as MusicMachine, type Station, type ValidStations } from "../../gen/app__music.effect.vibe"
 import type { Machine as SavedDetailsMachine } from "../../gen/app__savedDetails.effect.vibe"
-import type { ReminderPlugin } from "../accountPlugin.ts"
+import { playVideoAction, type Machine as VideosMachine } from "../../gen/app__videos.effect.vibe"
 import { sentBy } from "../actors.auth.vibe"
 import type { EnclavePayload, EnclaveSyncClient } from "../enclaveClient.vibe"
-import { primaryHelperNameOf, type RunCareEffect } from "./model.vibe"
-import { numberField as readNumber, stringField as readString } from "./providers.vibe"
-import { maxReminderSnoozes, type NewReminderInput, type TabletReminder } from "./reminders.ts"
+import { dispatchAgentAction } from "../kinds/agentAction.vibe"
+import { recordMusicReceipt, recordVideosReceipt } from "../receipts.vibe"
+import { pendingRideFor, primaryHelperNameOf, type RideBookingDraft, type RunCareEffect } from "./model.vibe"
+import { numberField as readNumber, stringField as readString, type ConciergeDispatchContext } from "./providers.vibe"
 
 function hasConfirmedAlert(payload: EnclavePayload | undefined): boolean {
   if (payload === undefined) return false
@@ -44,7 +57,13 @@ function isObject(value: unknown): value is Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value)
 }
 
+function readBoolean(record: Record<string, unknown> | undefined, key: string): boolean | undefined {
+  const value = record?.[key]
+  return typeof value === "boolean" ? value : undefined
+}
+
 error EnclaveNotConnected {}
+error RideUnconfirmed {}
 
 effect function encryptDocumentEnvelopeHex(req: {
   readonly id: string
@@ -84,6 +103,7 @@ effect function encryptDocumentEnvelopeHex(req: {
 export function circleHandlers(
   circle: CareCircleService.Shape,
   remote: CallingService.Shape,
+  homeServices: HomeServicesService.Shape,
   auditLog: AuditLogService.Shape,
   householdIdRef: Ref.Ref<string>,
   enclave: EnclaveSyncClient,
@@ -159,6 +179,7 @@ export function circleHandlers(
       }, "Couldn’t update your calling photo"),
       reportHomeHazard: (kind: HazardKind, online: boolean) => run(effect () => {
         const reported = try circle.reportHomeHazard(kind, sharedSentBy("SeniorOwner"))
+        homeServices.observeHomeProblem(kind, true) catch () => undefined
         if (!online) {
           circle.susanAlertOffline("HomeProblem", sharedSentBy("SeniorOwner")) catch () => undefined
         } else if (enclave.configured) {
@@ -193,7 +214,11 @@ export function circleHandlers(
         try circle.confirmSusanAlert(concern, alertNumber, sharedSentBy("PrimaryCaregiver"))
       }, "Couldn’t confirm Susan’s alert"),
       closeHomeHazard: () => run(effect () => {
+        const before = try circle.state()
         try circle.closeHomeHazard(sharedSentBy("SeniorOwner"))
+        for (const hazardKind of before.openProblems) {
+          homeServices.observeHomeProblem(hazardKind, false) catch () => undefined
+        }
         if (enclave.configured) {
           try enclave.postCircle({ action: "closeHomeHazard" })
         }
@@ -208,38 +233,123 @@ export function circleHandlers(
   }
 }
 
-export function memoryAndReminderHandlers(
-  savedDetails: SavedDetailsMachine.Shape,
-  remindersRef: Ref.Ref<readonly TabletReminder[]>,
-  dueReminderRef: Ref.Ref<string | null>,
+export function mediaHandlers(
+  music: MusicMachine.Shape,
+  videos: VideosMachine.Shape,
   enclave: EnclaveSyncClient,
-  reminderPlugin: ReminderPlugin | undefined,
   run: RunCareEffect,
 ) {
-  function toEnclaveReminder(r: TabletReminder): Record<string, unknown> {
-    return {
-      id: r.id,
-      title: r.title,
-      timeIso: r.timeLabel,
-      recurrence: r.recurrence,
-      days: r.days.map(String),
-      tellFamily: r.tellFamily,
-      done: r.outcome === "Done",
-      ...(r.outcome === "Done" || r.outcome === "Skipped" ? { outcome: r.outcome } : {}),
-      snoozes: r.snoozes,
-      ...(r.snoozedUntilLabel !== "" ? { snoozedUntilIso: r.snoozedUntilLabel } : {}),
-    }
+  return {
+    playMusic: (stationId: string) => run(effect () => {
+      const proven = try dispatchAgentAction(
+        playMusicAction,
+        { type: playMusicAction.instance.does, id: stationId },
+        sentBy(playMusicAction.instance.as),
+        (event, by) => music.send(event, by),
+      )
+      try recordMusicReceipt("play-music", proven)
+    }, "Couldn’t start that radio station"),
+    reportMusicPlaying: () => run(effect () => {
+      const m = try music.get()
+      if (m.playback === "Loading" || m.playback === "StreamFailed") {
+        try music.send({ type: "reportPlaying" }, sentBy("MusicPlayer"))
+      }
+      videos.send({ type: "observeRadio", playing: true }, sentBy("VideoHost")) catch () => undefined
+    }),
+    reportMusicFailed: () => run(effect () => {
+      try music.send({ type: "reportStreamFailed" }, sentBy("MusicPlayer"))
+      videos.send({ type: "observeRadio", playing: false }, sentBy("VideoHost")) catch () => undefined
+    }),
+    reportMusicStreamFailed: () => run(effect () => {
+      try music.send({ type: "reportStreamFailed" }, sentBy("MusicPlayer"))
+      videos.send({ type: "observeRadio", playing: false }, sentBy("VideoHost")) catch () => undefined
+    }),
+    reportMusicTitle: (title: string) => run(effect () => {
+      try music.send({ type: "reportTitle", title }, sentBy("MusicPlayer"))
+    }),
+    pauseMusic: () => run(effect () => {
+      try music.send({ type: "pause" }, sentBy("Listener"))
+      videos.send({ type: "observeRadio", playing: false }, sentBy("VideoHost")) catch () => undefined
+    }, "Music isn’t playing"),
+    resumeMusic: () => run(effect () => {
+      try music.send({ type: "resume" }, sentBy("Listener"))
+      videos.send({ type: "observeRadio", playing: true }, sentBy("VideoHost")) catch () => undefined
+    }, "Couldn’t resume music"),
+    stopMusic: () => run(effect () => {
+      try music.send({ type: "stopMusic" }, sentBy("Listener"))
+      videos.send({ type: "observeRadio", playing: false }, sentBy("VideoHost")) catch () => undefined
+    }, "Music is already stopped"),
+    tryRadioListAgain: () => run(effect () => {
+      try music.send({ type: "tryRadioListAgain" }, sentBy("Listener"))
+      const reached = !enclave.configured || (Effect.as(enclave.getCompanion("media"), true) catch () => false)
+      try music.send({ type: "reportRadioList", reached }, sentBy("MusicHost"))
+    }, "Couldn’t reach the radio list"),
+    reportRadioList: (reached: boolean) => run(effect () => {
+      try music.send({ type: "reportRadioList", reached }, sentBy("MusicHost"))
+    }, "Couldn’t update radio list status"),
+    chooseStations: (stations: readonly Station[]) => run(effect () => {
+      const checked: ValidStations = try Schema.decodeUnknownEffect(MusicSchemas.ValidStations)([...stations])
+      const proven = try music.send({ type: "chooseStations", stations: checked }, sentBy("MusicHost"))
+      try recordMusicReceipt("choose-stations", proven)
+    }, "Couldn’t update stations"),
+    observeVideoClips: (clips: readonly string[]) => run(effect () => {
+      const clean = clips.filter((id) => id.trim() !== "")
+      try videos.send({ type: "observeClips", clips: clean }, sentBy("VideoHost"))
+    }, "Couldn’t update family clips"),
+    playVideo: (id: string) => run(effect () => {
+      const m = try music.get()
+      if (!m.videoPlaying) music.send({ type: "observeVideo", playing: true }, sentBy("MusicHost")) catch () => undefined
+      const proven = try dispatchAgentAction(
+        playVideoAction,
+        { type: playVideoAction.instance.does, id },
+        sentBy(playVideoAction.instance.as),
+        (event, by) => videos.send(event, by),
+      )
+      try recordVideosReceipt("play-video", proven)
+    }, "Couldn’t play that video right now"),
+    reportVideoPlaying: () => run(effect () => {
+      const v = try videos.get()
+      if (v.playback === "VideoLoading") {
+        try videos.send({ type: "reportVideoPlaying" }, sentBy("VideoPlayer"))
+      }
+    }),
+    reportVideoFailed: () => run(effect () => {
+      try videos.send({ type: "reportVideoFailed" }, sentBy("VideoPlayer"))
+      const m = try music.get()
+      if (m.videoPlaying) music.send({ type: "observeVideo", playing: false }, sentBy("MusicHost")) catch () => undefined
+    }),
+    pauseVideo: () => run(effect () => {
+      try videos.send({ type: "pauseVideo" }, sentBy("Viewer"))
+      const m = try music.get()
+      if (m.videoPlaying) music.send({ type: "observeVideo", playing: false }, sentBy("MusicHost")) catch () => undefined
+    }, "Video isn’t playing"),
+    resumeVideo: () => run(effect () => {
+      const m = try music.get()
+      if (!m.videoPlaying) music.send({ type: "observeVideo", playing: true }, sentBy("MusicHost")) catch () => undefined
+      try videos.send({ type: "resumeVideo" }, sentBy("Viewer"))
+    }, "Couldn’t resume that video"),
+    endVideo: () => run(effect () => {
+      try videos.send({ type: "reportVideoEnded" }, sentBy("VideoPlayer"))
+      const m = try music.get()
+      if (m.videoPlaying) music.send({ type: "observeVideo", playing: false }, sentBy("MusicHost")) catch () => undefined
+    }, "Couldn’t end that video"),
+    closeVideo: () => run(effect () => {
+      try videos.send({ type: "closeVideo" }, sentBy("Viewer"))
+      const m = try music.get()
+      if (m.videoPlaying) music.send({ type: "observeVideo", playing: false }, sentBy("MusicHost")) catch () => undefined
+    }, "No video is open"),
+    setVideoCaptions: (captions: boolean) => run(effect () => {
+      const proven = try videos.send({ type: "setCaptions", captions }, sentBy("Viewer"))
+      try recordVideosReceipt("set-video-captions", proven)
+    }, "Couldn’t change captions"),
   }
+}
 
-  effect function syncReminders(body: Record<string, unknown>) {
-    if (enclave.configured) {
-      try enclave.postReminders(body)
-    }
-    if (reminderPlugin !== undefined) {
-      tryPromise(() => reminderPlugin.enableManagedReminders()) catch () => undefined
-    }
-  }
-
+export function memoryHandlers(
+  savedDetails: SavedDetailsMachine.Shape,
+  enclave: EnclaveSyncClient,
+  run: RunCareEffect,
+) {
   return {
     proposeSavedDetail: (proposedFact: FactProposal) => run(effect () => {
       try savedDetails.send({ type: "proposeDetail", proposedFact }, sentBy("MemoryUser"))
@@ -282,109 +392,22 @@ export function memoryAndReminderHandlers(
         },
       })
     }, "Couldn’t share with family right now"),
-    addTabletReminder: (input: NewReminderInput) => run(effect () => {
-      const cleanTitle = input.title.trim()
-      if (cleanTitle === "") return
-      const existing = try Ref.get(remindersRef)
-      const id = `rem-${existing.length + 1}`
-      const added: TabletReminder = {
-        id,
-        planId: `plan-${id}`,
-        title: cleanTitle,
-        timeLabel: input.timeLabel || "9:00 am",
-        recurrence: input.recurrence,
-        days: input.recurrence === "OnDays" ? (input.days && input.days.length > 0 ? input.days : [1, 3, 5]) : [],
-        tellFamily: input.tellFamily,
-        outcome: "Upcoming",
-        snoozes: 0,
-        snoozedUntilLabel: "",
-        doneAtLabel: "",
-        markedByCaregiver: false,
-      }
-      try Ref.set(remindersRef, [...existing, added])
-      try syncReminders({ action: "upsert", reminder: toEnclaveReminder(added) })
-    }, "Couldn’t add that reminder"),
-    editTabletReminder: (id: string, input: NewReminderInput) => run(effect () => {
-      const cleanTitle = input.title.trim()
-      if (cleanTitle === "") return
-      const existing = try Ref.get(remindersRef)
-      const updated = existing.map((r) => (
-        r.id === id
-          ? {
-              ...r,
-              title: cleanTitle,
-              timeLabel: input.timeLabel || r.timeLabel,
-              recurrence: input.recurrence,
-              days: input.recurrence === "OnDays" ? (input.days && input.days.length > 0 ? input.days : r.days) : [],
-              tellFamily: input.tellFamily,
-            }
-          : r
-      ))
-      try Ref.set(remindersRef, updated)
-      const edited = updated.find((r) => r.id === id)
-      if (edited !== undefined) {
-        try syncReminders({ action: "upsert", reminder: toEnclaveReminder(edited) })
-      }
-    }, "Couldn’t update that reminder"),
-    markReminderDone: (id: string, doneAtLabel = "just now") => run(effect () => {
-      const current = try Ref.get(remindersRef)
-      try Ref.set(remindersRef, current.map((r) => (r.id === id ? { ...r, outcome: "Done" as const, doneAtLabel } : r)))
-      if ((try Ref.get(dueReminderRef)) === id) try Ref.set(dueReminderRef, null)
-      try syncReminders({ action: "complete", id })
-    }, "Couldn’t mark that reminder done"),
-    skipReminderToday: (id: string) => run(effect () => {
-      const current = try Ref.get(remindersRef)
-      const next = current.map((r) => (r.id === id ? { ...r, outcome: "Skipped" as const } : r))
-      try Ref.set(remindersRef, next)
-      if ((try Ref.get(dueReminderRef)) === id) try Ref.set(dueReminderRef, null)
-      if (next.some((r) => r.id === id)) {
-        try syncReminders({ action: "skip", id })
-      }
-    }, "Couldn’t skip that reminder"),
-    snoozeReminderLater: (id: string, untilLabel = "in 15 min") => run(effect () => {
-      const current = try Ref.get(remindersRef)
-      try Ref.set(remindersRef, current.map((r) => (
-        r.id === id && r.snoozes < maxReminderSnoozes
-          ? { ...r, outcome: "Snoozed" as const, snoozes: r.snoozes + 1, snoozedUntilLabel: untilLabel }
-          : r
-      )))
-      if ((try Ref.get(dueReminderRef)) === id) try Ref.set(dueReminderRef, null)
-      try syncReminders({ action: "snooze", id, snoozedUntilIso: untilLabel })
-    }, "Couldn’t snooze that reminder"),
-    deleteTabletReminder: (id: string) => run(effect () => {
-      const current = try Ref.get(remindersRef)
-      try Ref.set(remindersRef, current.filter((r) => r.id !== id))
-      if ((try Ref.get(dueReminderRef)) === id) try Ref.set(dueReminderRef, null)
-      try syncReminders({ action: "remove", id })
-    }, "Couldn’t delete that reminder"),
-    restoreTabletReminder: (reminder: TabletReminder) => run(effect () => {
-      const current = try Ref.get(remindersRef)
-      if (current.some((r) => r.id === reminder.id)) return
-      try Ref.set(remindersRef, [...current, reminder])
-      try syncReminders({ action: "upsert", reminder: toEnclaveReminder(reminder) })
-    }, "Couldn’t restore that reminder"),
-    triggerReminderDue: (id: string) => run(effect () => {
-      const current = try Ref.get(remindersRef)
-      if (!current.some((r) => r.id === id)) return
-      try Ref.set(remindersRef, current.map((r) => (r.id === id ? { ...r, outcome: "Reminded" as const } : r)))
-      try Ref.set(dueReminderRef, id)
-    }),
-    dismissDueReminderSheet: () => run(effect () => {
-      try Ref.set(dueReminderRef, null)
-    }),
   }
 }
 
-export function medicationHandlers(
+export function conciergeHandlers(
   circle: CareCircleService.Shape,
   rides: RidePlanningService.Shape,
   grocery: GroceryService.Shape,
   medications: MedicationsService.Shape,
   homeServices: HomeServicesService.Shape,
   auditLog: AuditLogService.Shape,
+  rideDraftRef: Ref.Ref<RideBookingDraft | null>,
   householdIdRef: Ref.Ref<string>,
   enclave: EnclaveSyncClient,
+  dispatchContext: ConciergeDispatchContext,
   run: RunCareEffect,
+  recordSyncDegraded?: (area: string | null) => void!!,
 ) {
   return {
     updateSpendingLimits: (req: {
@@ -412,6 +435,315 @@ export function medicationHandlers(
         enclave.postConcierge("home-services", { action: "setServiceCap", serviceCapCents: req.servicesCents, askEveryTime: req.askEveryTime }) catch () => undefined
       }
     }, "Couldn’t update spending limits"),
+    ...rideAndGroceryHandlers({ rides, grocery, rideDraftRef, householdIdRef, enclave, dispatchContext, run, recordSyncDegraded }),
+    ...medAndHomeServiceHandlers(circle, medications, homeServices, householdIdRef, enclave, dispatchContext, run),
+  }
+}
+
+// spec/concierge/ridePlanning.md, "Story: The ride home"
+schema ReturnQuote {
+  id: Schema.NonEmptyString
+  provider: "UberHealth" | "LyftConcierge"
+  fareCents: Schema.Int
+  fareMaxCents: Schema.Int
+  returnFareCents: Schema.Int
+  pickupEtaMin: Schema.Int
+  quoteRef: Schema.NonEmptyString
+  expiresAt: Schema.Int
+}
+
+effect function priceRideHome(
+  rides: RidePlanningService.Shape, enclave: EnclaveSyncClient, householdIdRef: Ref.Ref<string>, id: string, homeId: string,
+) {
+  const owner = try Ref.get(householdIdRef)
+  const epoch = enclave.currentEpoch()
+  const confirmed = (reply: EnclavePayload | undefined, action: string) => reply !== undefined && reply.action === action &&
+    reply.vertical === "rides" && String(reply.householdId) === owner && epoch === enclave.currentEpoch() &&
+    reply.ok !== false && !reply.pending && !reply.reconciliationRequired && reply.status !== "uncertain_pending" && !reply.upstreamFallback
+  const current = try rides.state()
+  const outbound = current.rides.find((r) => r.id === id && r.leg === "Outbound" && r.phase === "Arrived" && r.returnMode === "ReturnWhenReady")
+  if (!enclave.configured || !owner || !outbound || !homeId || outbound.quote.returnFareCents <= 0) throw new RideUnconfirmed()
+  let linked = current
+  if (!outbound.rideHomeId) {
+    linked = try rides.triggerReadyToGoHome(id, homeId, conciergeSentBy("SeniorOwner"))
+    const reply = try enclave.postConcierge("rides", { action: "triggerReadyToGoHome", id, homeId })
+    if (!confirmed(reply, "triggerReadyToGoHome")) throw new RideUnconfirmed()
+  } else if (outbound.rideHomeId !== homeId) throw new RideUnconfirmed()
+  const home = linked.rides.find((r) => r.id === homeId && r.leg === "RideHome" && r.returnOf === id)
+  if (!home || home.phase !== "Quoting" || home.noLongerFits) return
+  const provider = outbound.quote.provider
+  const estimate = outbound.quote.returnFareCents
+  const quoteRef = `quote-${home.id}`
+  const reply = try enclave.postConcierge("rides", {
+    action: "quoteRide", id: home.id, provider, fareCents: estimate, fareMaxCents: estimate,
+    returnFareCents: 0, pickupEtaMin: outbound.quote.pickupEtaMin, quoteRef, expiresAt: linked.clock + 60,
+  })
+  if (!reply || !confirmed(reply, "quoteRide")) throw new RideUnconfirmed()
+  const result = isObject(reply.result) ? reply.result : reply
+  const quote = try Schema.decodeUnknownEffect(ReturnQuote)(result.quote)
+  if (quote.id !== homeId || quote.provider !== provider || quote.quoteRef !== quoteRef || quoteRef === outbound.quote.quoteRef ||
+    quote.returnFareCents !== 0 || quote.fareCents <= 0 || quote.expiresAt <= linked.clock) throw new RideUnconfirmed()
+  try rides.quoteRide(quote)
+}
+
+function rideAndGroceryHandlers(deps: {
+  readonly rides: RidePlanningService.Shape
+  readonly grocery: GroceryService.Shape
+  readonly rideDraftRef: Ref.Ref<RideBookingDraft | null>
+  readonly householdIdRef: Ref.Ref<string>
+  readonly enclave: EnclaveSyncClient
+  readonly dispatchContext: ConciergeDispatchContext
+  readonly run: RunCareEffect
+  readonly recordSyncDegraded?: (area: string | null) => void!!
+}) {
+  const { rides, grocery, rideDraftRef, householdIdRef, enclave, dispatchContext, run, recordSyncDegraded } = deps
+  // spec/concierge/ridePlanning.md, "Story: Ride day"
+  effect function checkRideRequest() {
+    const active = (try rides.state()).rides.filter((r) => r.phase === "Requested" && !r.vendorRef)
+    if (!active.length) return
+    const household = try Ref.get(householdIdRef)
+    const payload = try enclave.getConcierge("rides")
+    if (!household || !payload || String(payload.householdId) !== household || payload.pending === true ||
+      payload.reconciliationRequired === true || payload.status === "uncertain_pending") throw new RideUnconfirmed()
+    const confirmed = try decodeRidesState(payload.state)
+    for (const current of active) {
+      const row = confirmed.rides.find((r) => r.id === current.id && r.leg === current.leg && r.calendarRef === current.calendarRef &&
+        r.destination === current.destination && r.quote.provider === current.quote.provider && r.quote.quoteRef === current.quote.quoteRef)
+      if (!row) continue
+      if (row.phase === "NoCarCame" && row.noCarCause === "ServiceRefused") try rides.reportRideEvent(row.id, "RequestRefused")
+      else if (row.vendorRef.trim() && (row.phase === "Requested" || row.phase === "DriverAssigned" || row.phase === "CarHere")) {
+        try rides.acceptRequest(row.id, row.vendorRef)
+        if (row.phase !== "Requested") {
+          try rides.assignDriver({ id: row.id, firstName: row.driver.firstName, carModel: row.driver.carModel, plate: row.driver.plate, etaMin: row.liveEtaMin })
+          if (row.phase === "CarHere") try rides.reportRideEvent(row.id, "CarArrived")
+        }
+      }
+    }
+  }
+
+  effect function applyDriverFromResponse(rideId: string, response: EnclavePayload | undefined) {
+    if (!response) return
+    const driver = isObject(response.driver) ? response.driver : undefined
+    const firstName = readString(driver, "firstName")
+    const carModel = readString(driver, "carModel")
+    const plate = readString(driver, "plate")
+    const etaMin = readNumber(driver, "etaMin")
+    if (firstName !== undefined && carModel !== undefined && plate !== undefined && etaMin !== undefined) {
+      rides.assignDriver({ id: rideId, firstName, carModel, plate, etaMin }) catch () => undefined
+    }
+  }
+
+  return {
+    setRideBookingDraft: (draft: RideBookingDraft | null) => run(effect () => {
+      try Ref.set(rideDraftRef, draft)
+    }),
+    prepareAndQuoteRide: (req: {
+      readonly id: string
+      readonly destination: string
+      readonly purpose: TripPurpose
+      readonly calendarRef: string
+      readonly whenMode: WhenMode
+      readonly whenMin: number
+      readonly returnMode: ReturnMode
+      readonly fareCents: number
+      readonly provider: RideProvider
+    }) => run(effect () => {
+      if (pendingRideFor(try rides.state(), req.destination, req.calendarRef)) throw new RideUnconfirmed()
+      const rideBody = {
+        id: req.id,
+        purpose: req.purpose,
+        destination: req.destination,
+        calendarRef: req.calendarRef,
+        whenMode: req.whenMode,
+        whenMin: req.whenMin,
+        travelMin: 20,
+        returnMode: req.returnMode,
+        returnAtMin: req.whenMin + 90,
+        driverNote: "Front entrance pickup",
+      }
+      try rides.prepareRide({ ...rideBody, medicalNote: "", by: conciergeSentBy("SeniorOwner") })
+      let fareCents = req.fareCents
+      let fareMaxCents = req.fareCents + 300
+      let pickupEtaMin = 8
+      let quoteRef = `quote-${req.id}`
+      if (enclave.configured) {
+        try enclave.postConcierge("rides", { action: "prepareRide", ...rideBody })
+        const quoted = try enclave.postConcierge("rides", {
+          action: "quoteRide",
+          id: req.id,
+          provider: req.provider,
+          fareCents,
+          fareMaxCents,
+          returnFareCents: req.returnMode === "NoReturn" ? 0 : fareCents,
+          pickupEtaMin,
+          quoteRef,
+          expiresAt: req.whenMin + 60,
+        })
+        const remoteQuote = isObject(quoted?.quote) ? quoted.quote : quoted
+        fareCents = readNumber(remoteQuote, "fareCents") ?? fareCents
+        fareMaxCents = readNumber(remoteQuote, "fareMaxCents") ?? fareMaxCents
+        pickupEtaMin = readNumber(remoteQuote, "pickupEtaMin") ?? pickupEtaMin
+        quoteRef = readString(remoteQuote, "quoteRef") ?? quoteRef
+      }
+      try rides.quoteRide({
+        id: req.id,
+        provider: req.provider,
+        fareCents,
+        fareMaxCents,
+        returnFareCents: req.returnMode === "NoReturn" ? 0 : fareCents,
+        pickupEtaMin,
+        quoteRef,
+        expiresAt: req.whenMin + 60,
+      })
+      try Ref.set(rideDraftRef, null)
+    }, "Couldn’t check ride prices right now"),
+    // spec/concierge/ridePlanning.md, "Story: The appointment moved"
+    appointmentMoved: (calendarRef: string) => run(effect () => {
+      if ((try Ref.get(rideDraftRef))?.calendarRef === calendarRef) try Ref.set(rideDraftRef, null)
+      rides.markNoLongerFits(calendarRef) catch () => undefined
+    }),
+    checkRideRequest: () => run(checkRideRequest, "Grace couldn’t confirm the ride. Check with the ride service before booking again."),
+    bookRide: (id: string) => run(effect () => {
+      const current = try rides.state()
+      const ride = current.rides.find((r) => r.id === id)
+      if (ride && pendingRideFor(current, ride.destination, ride.calendarRef)) throw new RideUnconfirmed()
+      dispatchContext.nextRide = { id, homeLeg: ride !== undefined && homeLegNeeded(ride) }
+      try rides.bookRide(id, conciergeSentBy("SeniorOwner"))
+      if (enclave.configured) {
+        const response = enclave.getConcierge("rides") catch effect () => {
+          if (recordSyncDegraded !== undefined) try recordSyncDegraded("rides")
+          return undefined
+        }
+        try applyDriverFromResponse(id, response)
+      }
+    }, "Grace couldn’t confirm the ride. Check with the ride service before booking again."),
+    observeRideDriver: (req: {
+      readonly id: string
+      readonly firstName: string
+      readonly carModel: string
+      readonly plate: string
+      readonly etaMin: number
+    }) => run(effect () => {
+      try rides.assignDriver(req)
+    }, "Couldn’t update ride driver"),
+    askCaregiverToBookRide: (id: string) => run(effect () => {
+      try rides.askCaregiverToBook(id, conciergeSentBy("SeniorOwner"))
+      if (enclave.configured) {
+        try enclave.postConcierge("rides", { action: "askCaregiverToBook", id })
+      }
+    }, "Couldn’t ask your family to OK that ride"),
+    cancelRide: (id: string) => run(effect () => {
+      const pending = (try rides.state()).rides.some((r) => (r.id === id || r.returnOf === id) && r.phase === "Requested" && !r.vendorRef)
+      if (pending) {
+        try checkRideRequest()
+        if ((try rides.state()).rides.some((r) => (r.id === id || r.returnOf === id) && r.phase === "Requested" && !r.vendorRef)) throw new RideUnconfirmed()
+      }
+      dispatchContext.nextRide = { id, homeLeg: false }
+      const result = try rides.cancelRide(id, conciergeSentBy("SeniorOwner"))
+      if (enclave.configured && result.cancelled.length === 0) {
+        try enclave.postConcierge("rides", { action: "cancelRide", id })
+      }
+    }, "Couldn’t cancel that ride"),
+    triggerReadyToGoHome: (id: string, homeId: string) => run(
+      () => priceRideHome(rides, enclave, householdIdRef, id, homeId),
+      "The return price is unavailable. No ride home has been booked.",
+    ),
+    reportRideHereAck: (id: string, status: "comingOut" | "needAMinute") => run(effect () => {
+      if (status === "comingOut") {
+        rides.reportRideEvent(id, "PickedUp") catch () => undefined
+      }
+      if (enclave.configured) {
+        try enclave.appendAudit({
+          category: "Phi",
+          resultKind: "AllowAudit",
+          actionCode: status === "comingOut" ? "ride.here_ack.coming_out" : "ride.here_ack.need_a_minute",
+        })
+      }
+    }),
+    buildAndSubmitGroceryOrder: (req: {
+      readonly id: string
+      readonly kind: DeliveryKind
+      readonly channel: GroceryChannel
+      readonly itemCount: number
+      readonly totalCents: number
+      readonly askCaregiver: boolean
+      readonly itemSkus?: readonly string[]
+    }) => run(effect () => {
+      const householdId = try Ref.get(householdIdRef)
+      const skus = req.itemSkus && req.itemSkus.length > 0 ? [...req.itemSkus] : ["order-items"]
+      const cartBody = {
+        id: req.id,
+        kind: req.kind,
+        channel: req.channel,
+        itemCount: req.itemCount,
+        totalCents: req.totalCents,
+        totalKnown: true,
+        restricted: false,
+        deliveryNote: "Leave by the front door and ring the bell",
+      }
+      try grocery.buildReviewableCart({ ...cartBody, clinicalNote: "", by: conciergeSentBy("SeniorOwner") })
+      if (enclave.configured) {
+        try enclave.postConcierge("grocery", { action: "buildReviewableCart", ...cartBody })
+      }
+      if (req.askCaregiver) {
+        try grocery.requestCoSign(req.id, conciergeSentBy("SeniorOwner"))
+        if (enclave.configured) {
+          try enclave.postConcierge("grocery", { action: "requestCoSign", id: req.id })
+        }
+      } else {
+        dispatchContext.nextOrderId = req.id
+        dispatchContext.nextOrderAddress = "Home address on file"
+        dispatchContext.nextOrderSkus = skus
+        const submitted = try grocery.submitGroceryCart({
+          id: req.id,
+          householdId,
+          deliveryAddress: "Home address on file",
+          itemSkus: skus,
+          by: conciergeSentBy("SeniorOwner"),
+        })
+        if (enclave.configured) {
+          const response = enclave.getConcierge("grocery") catch effect () => {
+            if (recordSyncDegraded !== undefined) try recordSyncDegraded("grocery")
+            return undefined
+          }
+          const receiptRef = readString(response, "receiptRef")
+          const windowEnd = readNumber(response, "windowEnd")
+          if (receiptRef !== undefined) {
+            grocery.confirmGroceryOrder(req.id, receiptRef, windowEnd ?? 180) catch () => undefined
+          } else if (submitted.receipt.orderRef !== "" && submitted.receipt.orderRef !== req.id) {
+            grocery.confirmGroceryOrder(req.id, submitted.receipt.orderRef, 180) catch () => undefined
+          }
+        }
+      }
+    }, "Couldn’t place that delivery order"),
+    observeGroceryConfirmed: (id: string, receiptRef: string, windowEndMin: number) => run(effect () => {
+      try grocery.confirmGroceryOrder(id, receiptRef, windowEndMin)
+    }, "Couldn’t confirm delivery order"),
+    answerGroceryDidItCome: (id: string, answer: "AllCame" | "SomeMissing" | "NoneCame") => run(effect () => {
+      try grocery.answerDidItCome(id, answer, conciergeSentBy("SeniorOwner"))
+      if (enclave.configured) {
+        try enclave.postConcierge("grocery", { action: "answerDidItCome", id, answer })
+      }
+    }, "Couldn’t save your answer"),
+    cancelGroceryOrder: (id: string) => run(effect () => {
+      try grocery.cancelGroceryOrder(id, conciergeSentBy("SeniorOwner"))
+      if (enclave.configured) {
+        try enclave.postConcierge("grocery", { action: "cancelGroceryOrder", id })
+      }
+    }, "Couldn’t cancel that order"),
+  }
+}
+
+function medAndHomeServiceHandlers(
+  circle: CareCircleService.Shape,
+  medications: MedicationsService.Shape,
+  homeServices: HomeServicesService.Shape,
+  householdIdRef: Ref.Ref<string>,
+  enclave: EnclaveSyncClient,
+  dispatchContext: ConciergeDispatchContext,
+  run: RunCareEffect,
+) {
+  return {
     requestMedicationRefill: (medId: string, fulfilment: Fulfilment) => run(effect () => {
       const householdId = try Ref.get(householdIdRef)
       try medications.requestPharmacyRefill(householdId, medId, fulfilment, conciergeSentBy("SeniorOwner"))
@@ -451,6 +783,177 @@ export function medicationHandlers(
         try enclave.postConcierge("medications", { action: "completeRefill", medId })
       }
     }, "Couldn’t update medicine supply"),
+    askForHomeService: (req: {
+      readonly jobId: string
+      readonly category: Category
+      readonly summary: string
+      readonly proId: string
+      readonly priceKind: PriceKind
+      readonly priceCents: number
+      readonly slot: number
+    }) => run(effect () => {
+      dispatchContext.nextJobId = req.jobId
+      let quoteResponse: EnclavePayload | undefined
+      if (enclave.configured) {
+        quoteResponse = try enclave.postConcierge("home-services", {
+          action: "requestQuotes",
+          jobId: req.jobId,
+          category: req.category,
+          summary: req.summary,
+          proId: req.proId,
+          priceKind: req.priceKind,
+          priceCents: req.priceCents,
+          slot: req.slot,
+        })
+        const rawCandidates = Array.isArray(quoteResponse?.candidates) ? quoteResponse.candidates : []
+        const parsedCandidates: PlaceCandidate[] = []
+        for (const item of rawCandidates) {
+          if (!isObject(item)) continue
+          const vendorId = readString(item, "vendorId")
+          const displayName = readString(item, "displayName")
+          const category = readString(item, "category") ?? req.category
+          const ratingTenths = readNumber(item, "ratingTenths") ?? 45
+          if (vendorId !== undefined && displayName !== undefined) {
+            parsedCandidates.push({ vendorId, displayName, category, ratingTenths })
+          }
+        }
+        const callObj = isObject(quoteResponse?.call) && isObject(quoteResponse.call.receipt) ? quoteResponse.call.receipt : undefined
+        const callRef = readString(callObj, "callRef") ?? `quote-${req.jobId}`
+        const poolDid = readString(callObj, "poolDid") ?? "+18005550100"
+        dispatchContext.serverHomeQuote = {
+          jobId: req.jobId,
+          candidates:
+            parsedCandidates.length > 0
+              ? parsedCandidates
+              : [{ vendorId: req.proId, displayName: req.proId, category: req.category, ratingTenths: 48 }],
+          callRef,
+          poolDid,
+        }
+      }
+      const applied = effect {
+        try homeServices.askForHelp({
+          jobId: req.jobId,
+          category: req.category,
+          summary: req.summary,
+          by: conciergeSentBy("SeniorOwner"),
+        })
+        try homeServices.checkTrustedPros(req.jobId)
+        const isTrusted = (try homeServices.state()).trustedPros.includes(req.proId)
+        if (!isTrusted) {
+          try homeServices.searchGooglePlaces({ jobId: req.jobId, categoryQuery: req.category })
+        }
+        if (enclave.configured) {
+          const quoteObj = isObject(quoteResponse?.quote) ? quoteResponse.quote : undefined
+          const quotedPro = readString(quoteObj, "proId")
+          const quotedCents = readNumber(quoteObj, "priceCents")
+          if (quotedPro !== undefined && quotedCents !== undefined) {
+            const quotedHiCents = readNumber(quoteObj, "priceHiCents") ?? (req.priceKind === "PriceRange" ? quotedCents + 2500 : quotedCents)
+            const quotedSlot = readNumber(quoteObj, "slot") ?? req.slot
+            try homeServices.placeVendorQuoteCall({
+              jobId: req.jobId,
+              proId: quotedPro,
+              source: isTrusted ? "TrustedPro" : "PlacesSearch",
+              householdId: try Ref.get(householdIdRef),
+              enclaveHouseholdId: 1,
+              kmsHouseholdId: 1,
+              baaExecuted: true,
+              poolDid: dispatchContext.serverHomeQuote?.poolDid ?? "+18005550100",
+              destinationRef: quotedPro,
+              by: conciergeSentBy("ConciergeAgent"),
+            })
+            try homeServices.recordVendorQuote({
+              jobId: req.jobId,
+              proId: quotedPro,
+              priceKind: req.priceKind,
+              priceCents: quotedCents,
+              priceHiCents: quotedHiCents,
+              slot: quotedSlot,
+              by: conciergeSentBy("ConciergeAgent"),
+            })
+          }
+        }
+      }
+      try Effect.ensuring(applied, sync(() => { dispatchContext.serverHomeQuote = undefined }))
+    }, "Couldn’t get quotes for that service"),
+    observeVendorQuote: (req: {
+      readonly jobId: string
+      readonly proId: string
+      readonly priceKind: PriceKind
+      readonly priceCents: number
+      readonly priceHiCents: number
+      readonly slot: number
+    }) => run(effect () => {
+      try homeServices.recordVendorQuote({
+        ...req,
+        by: conciergeSentBy("ConciergeAgent"),
+      })
+    }, "Couldn’t record service quote"),
+    hireHomeService: (jobId: string, proId: string, askCaregiver: boolean) => run(effect () => {
+      if (askCaregiver) {
+        try homeServices.requestHireCoSign(jobId, proId, conciergeSentBy("SeniorOwner"))
+        if (enclave.configured) {
+          try enclave.postConcierge("home-services", { action: "requestHireCoSign", jobId, proId })
+        }
+      } else {
+        try homeServices.releaseAddressAndDispatch(jobId, proId, conciergeSentBy("SeniorOwner"))
+        if (enclave.configured) {
+          const response = try enclave.postConcierge("home-services", {
+            action: "releaseAddressAndDispatch",
+            jobId,
+            proId,
+          })
+          const evidenceRef = readString(response, "evidenceRef")
+          const agreed = readBoolean(response, "agreed")
+          if (evidenceRef !== undefined && agreed === true) {
+            homeServices.recordBookingResult({
+              jobId,
+              agreed: true,
+              evidenceRef,
+              newPriceCents: 0,
+              newSlot: 0,
+            }) catch () => undefined
+          }
+        }
+      }
+    }, "Couldn’t hire that service"),
+    observeServiceBooked: (jobId: string, evidenceRef: string) => run(effect () => {
+      try homeServices.recordBookingResult({
+        jobId,
+        agreed: true,
+        evidenceRef,
+        newPriceCents: 0,
+        newSlot: 0,
+      })
+    }, "Couldn’t record service booking"),
+    markHomeServiceArrived: (jobId: string) => run(effect () => {
+      try homeServices.markArrived(jobId, conciergeSentBy("SeniorOwner"))
+      if (enclave.configured) {
+        try enclave.postConcierge("home-services", { action: "markArrived", jobId })
+      }
+    }, "Couldn’t mark that visit as arrived"),
+    reportHomeServiceNoShow: (jobId: string) => run(effect () => {
+      try homeServices.reportNoShow(jobId, conciergeSentBy("SeniorOwner"))
+      if (enclave.configured) {
+        try enclave.postConcierge("home-services", { action: "reportNoShow", jobId })
+      }
+    }, "Couldn’t report a missed visit"),
+    completeHomeService: (jobId: string) => run(effect () => {
+      homeServices.markArrived(jobId, conciergeSentBy("SeniorOwner")) catch () => undefined
+      const invoiceRef = `inv-${jobId}`
+      try homeServices.completeService(jobId, invoiceRef, conciergeSentBy("SeniorOwner"))
+      if (enclave.configured) {
+        try enclave.postConcierge("home-services", { action: "completeService", jobId, invoiceRef })
+      }
+    }, "Couldn’t mark that visit complete"),
+    cancelHomeService: (jobId: string) => run(effect () => {
+      try homeServices.cancelService(jobId, conciergeSentBy("SeniorOwner"))
+      if (enclave.configured) {
+        const response = try enclave.postConcierge("home-services", { action: "cancelService", jobId })
+        if (readBoolean(response, "confirmed") === true) {
+          homeServices.recordCancelResult(jobId, true) catch () => undefined
+        }
+      }
+    }, "Couldn’t cancel that service"),
     primaryHelperLabel: () => effect { return primaryHelperNameOf(try circle.state()) },
   }
 }

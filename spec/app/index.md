@@ -1,20 +1,20 @@
 # Grace MVP product contract
 
-The current request includes email, the calendar with reminders, Photos, Documents, video calling, Passwords, quarter-tile web app shortcuts on Home (YouTube, Spotify, Instacart, Uber, TaskRabbit, Facebook, Instagram, Wikipedia and custom browser shortcuts), the browser with universal on-screen assistive guidance across any website, and bill payment launched from the calendar. Older single-site or pitch-only exclusions do not limit this rebuild. Camilla's prototype, `prototype/Grace Prototype.html`, provides the design and application flows for Home, the rail, Email, Calendar, Photos and Documents (her Files), Settings, the browser and compact and expanded Grace, and stays as she designed it; the new apps build on it in her style. Specs cite her file by function name (`homeCards`, `drawBanner`, `calView`, `calForm`, `mailView`, `filesView`, `setView`) and use her labels verbatim. Her flows supersede the earlier bill-pay-only prototype; mock provider and storage success are replaced with explicit integration outcomes, and nothing says a thing is done before its result is observed.
+The current request includes email, the calendar with reminders, Photos, Documents, Music, Videos, video calling, Rides, Delivery, Services, Passwords, the browser and bill payment launched from the calendar. Older single-site or pitch-only exclusions do not limit this rebuild. Camilla's prototype, `prototype/Grace Prototype.html`, provides the design and application flows for Home, the rail, Email, Calendar, Photos and Documents (her Files), Settings, the browser and compact and expanded Grace, and stays as she designed it; the new apps build on it in her style. Specs cite her file by function name (`homeCards`, `drawBanner`, `calView`, `calForm`, `mailView`, `filesView`, `setView`) and use her labels verbatim. Her flows supersede the earlier bill-pay-only prototype; mock provider and storage success are replaced with explicit integration outcomes, and nothing says a thing is done before its result is observed.
 
 The visual direction is the prototype's Figtree typography, soft gradient frame, glass surfaces, lilac conversation and familiar browser. Keep the calendar, email and internet previews, persistent labeled Ask Grace entry, compact bottom assistance, expanded chat, website keyboard state and caption strip. No provider page is restyled. Layout dimensions are responsive to measured usable space and native keyboard insets; prototype canvas dimensions are references, not fixed runtime assumptions. Exact tokens, visual comparison, accessible labels and hardware readability are implementation acceptance criteria.
 
-Home's cards reflow cleanly across pages: Page 1 holds Calendar beside Email
-over Internet; Page 2 holds Video calling beside Reminders; Page 3 onward pack
-Photos, quarter-tile web app shortcut clusters (each with a Shortcuts header and
-Edit button over up to 4 tiles in a 2×2 grid per main card slot, or 2 stacked
-vertically), Documents, and Passwords last. Each card says only what its owner observed, and Back from any page but
-the first returns to the first. Only Margaret's own tap submits a sign-in,
-sign-out, payment, booking, order, ride, hire, post, share or application:
-Grace highlights, scrolls, helps fill ordinary non-secret fields, offers
-password-manager login assist on secure sign-in forms, reads back and points
-at the website's own button.
+Home keeps Calendar beside Email and Internet, then Reminders and optional
+Video calling. Photos, [website shortcuts](./shortcuts.md), Documents and
+Passwords follow. A shortcut opens its website in the browser. Only the
+person taps a website's sign-in, payment, booking, order or publishing control.
+Back from any other Home page returns to the first. Existing native services
+stay available. Each card reports only what its owner observed. A service
+that needs setup says “Not set up” and offers “Ask Susan to set this up”.
+Grace can prepare and read back a request. Only Margaret or an authorized
+person using Companion can submit a native service request.
 
+- [Home shortcuts and web app journeys](./shortcuts.md)
 - [Device readiness, Home and native settings](./shell.md)
 - [Grace updates on Grace OS and tablets](./updates.md)
 - [Set-up of a new tablet, resumable across restarts](./setup.md)
@@ -44,11 +44,12 @@ at the website's own button.
 - [Calendars together, tags, the connect banner, an appointment from an email and today's reminders on Home](./calendars.md)
 - [What Grace may do with email and the calendar, each action routed to its guarded event](./agentActions.md)
 - [Photos and Documents over one library, and Email sharing](./files.md)
-- [Home quarter-tile web app shortcuts and reflow](./shortcuts.md)
+- [Music: radio that shows Playing only when it plays](./music.md)
+- [Videos: family clips and chosen shows](./videos.md)
 - [The vocabulary of a task: its kind, subject and terms](./task.md)
 - [The task kinds: what each needs, its facts and its fill](./taskKinds.md)
 - [A bill as a task kind: its facts and fitting payment](./billKind.md)
-- [On-screen assistive cues on bill payment and everyday websites](./billCues.md)
+- [Cues on the bill payment pages: what Grace rings next](./billCues.md)
 - [A visit as a task kind: its facts and fitting booking](./bookingKind.md)
 - [Generic evidence-grounded website operations](./execution.md)
 - [Bill discovery, choices and verified preparation](./prep.md)
@@ -70,7 +71,7 @@ The application in `apps/app` is a Capacitor Android application. The MVP ships 
 > add, change or delete a saved sign-in, even if my tablet has no screen lock.
 > I can tap to show or copy a password. When I ask Grace to sign in on a website,
 > Android lets me choose a matching account. Grace can point to these controls
-> without receiving a password.
+> without receiving a password. I can also manage payment cards privately on my tablet.
 
 ### Passwords displays sign-in details only while the vault is available
 
@@ -180,6 +181,25 @@ pure val exampleLogin: LoginSummary = {
 pure val entriesValues = Set(List(), List(exampleLogin))
 pure val reasonValues = Set(LegacyAuthorization, UnsupportedVault, LostVaultKey, VaultClosed)
 pure val idValues = Set("", "saved", "unknown")
+~~~
+
+### Payment cards stay in the private Android vault
+
+Payment cards opens a protected native sheet from Passwords for the signed-in
+tablet owner. The sheet shows only the last four digits in the list. I can
+add a card, view or change it and confirm deletion. Android encrypts the
+number and expiration on this tablet, outside password backups. The sheet
+never collects a security code. No card data passes to Grace, the browser
+bridge, the clipboard or cloud services. When a site needs a new card, I enter
+it myself. I may also select a payment method already saved on that site.
+Leaving Passwords, changing accounts or backgrounding Grace closes the sheet.
+
+~~~quint
+pure def mayManagePaymentCards(v: PasswordView, nativeAvailable: bool, by: VaultActor): bool =
+  by == PasswordsPerson and nativeAvailable and isOpenVault(v.vault)
+pure def lawPaymentCardsNeedAPrivateVault(v: PasswordView, nativeAvailable: bool, by: VaultActor): bool =
+  mayManagePaymentCards(v, nativeAvailable, by) implies
+    (by == PasswordsPerson and nativeAvailable and isOpenVault(v.vault))
 ~~~
 
 ### Showing, copying and deleting a sign-in use the revision the person chose

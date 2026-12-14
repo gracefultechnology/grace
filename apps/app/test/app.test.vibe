@@ -16,6 +16,8 @@ import { accountReadResponse, type AccountBridge, type TabletEnclaveRequest } fr
 import { createLiveCall } from "../src/care/liveCall.ts"
 import { CarePlatform, carePlatform, type RemoteHelpRequest } from "../src/carePlatform.vibe"
 import { createEnclaveClient, householdEnclave, resolveTabletEnclaveOrigin } from "../src/enclaveClient.vibe"
+import { managePaymentCardsCall } from "../gen/app__setup.effect.vibe"
+import { mayManagePaymentCards, closePasswords, initial as closedPasswordView, lockPasswords, openPasswords, passwordOwnerChanged, reportLogins } from "../gen/app.effect.vibe"
 import { invokeNativeCall, nativeBridgeCalls, queryNativeCall } from "../src/kinds/nativeBridge.vibe"
 import type { PrivateViewPlugin, RemoteKillSwitchEvent } from "../src/surfacePlugin.ts"
 import { instances, Instances, tablet } from "../src/instances.vibe"
@@ -858,6 +860,25 @@ it.live('Zone-1 enclave client skips network calls when unconfigured and sends c
     ],
     customInitsValid: true,
   }))
+})
+
+// spec/app/index.md, "Story: Manage my saved passwords privately"; spec/app/index.md, "Payment cards stay in the private Android vault"
+it.effect("Only the person in an open Android vault can manage payment cards", () => effect {
+  const checking = openPasswords(closedPasswordView, "PasswordsHost")
+  const opened = reportLogins(checking, checking.generation, [], "QuietVault", "PasswordsHost")
+  const cardSheet = managePaymentCardsCall.instance
+  const onAndroid = try queryNativeCall(cardSheet, "Android", effect () => true)
+  const onWeb = try queryNativeCall(cardSheet, "Web", effect () => true)
+  const onDesktop = try queryNativeCall(cardSheet, "Desktop", effect () => true)
+  try Effect.try(() => {
+    assert.deepStrictEqual([cardSheet.plugin, cardSheet.method, onAndroid, onWeb, onDesktop], ["GracePrivateView", "managePaymentCards", true, undefined, undefined])
+    assert.isTrue(mayManagePaymentCards(opened, true, "PasswordsPerson"))
+    assert.isFalse(mayManagePaymentCards(opened, true, "PasswordsHost"))
+    assert.isFalse(mayManagePaymentCards(opened, false, "PasswordsPerson"))
+    for (const state of [closedPasswordView, checking, lockPasswords(opened, "PasswordsHost"), closePasswords(opened, "PasswordsHost"), passwordOwnerChanged(opened, "PasswordsHost")]) {
+      assert.isFalse(mayManagePaymentCards(state, true, "PasswordsPerson"))
+    }
+  })
 })
 
 it.effect("Every native call targets one of Grace's 11 registered Capacitor plugins and lowers through nativeBridge", effect () => {

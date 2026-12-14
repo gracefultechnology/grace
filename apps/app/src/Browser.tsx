@@ -1,7 +1,7 @@
 // spec/app/browser.md, "The padlock shows only on a page that loaded over a secure connection"
-// spec/app/browser.md, "Story: Browse and return to the page I left"; spec/app/browser.md, "Opened offline, the browser shows the offline page, never a blank page"; spec/app/browserControls.md, "Story: Use every browser control without bypassing Grace's interruption boundary"; spec/app/browserControls.md, "Story: Offer one clear contextual toolbar action for login assist or Home shortcuts"; spec/app/shortcuts.md, "Story: Add, remove and reflow Home shortcuts without blank gaps"; spec/app/browser.md, "Typed text that is not a web address searches with the default provider"; spec/app/browser.md, "Overflow retains the selected tab and the most recently used other tabs in opening order"; spec/app/browser.md, "A page that moves by itself keeps the address the person is typing"; spec/app/browser.md, "Load results must match the tab and request that produced them"; spec/app/browser.md, "Address entry preserves a draft and empty Go gives a visible explanation"; spec/app/browser.md, "Recent websites can be removed individually or cleared after one confirmation"
+// spec/app/browser.md, "Story: Browse and return to the page I left"; spec/app/browser.md, "Opened offline, the browser shows the offline page, never a blank page"; spec/app/browserControls.md, "Story: Use every browser control without bypassing Grace's interruption boundary"; spec/app/browserControls.md, "Story: Offer one clear contextual toolbar action for login assist or Home shortcuts"; spec/app/shortcuts.md, "Story: Add, edit, remove and reflow Home shortcuts without blank gaps"; spec/app/browser.md, "Typed text that is not a web address searches with the default provider"; spec/app/browser.md, "Overflow retains the selected tab and the most recently used other tabs in opening order"; spec/app/browser.md, "A page that moves by itself keeps the address the person is typing"; spec/app/browser.md, "Load results must match the tab and request that produced them"; spec/app/browser.md, "Address entry preserves a draft and empty Go gives a visible explanation"; spec/app/browser.md, "Recent websites can be removed individually or cleared after one confirmation"
 import { AddressBar, BrowserPageState, BrowserTabStrip, BrowserToolbar, BrowserWindow, Button, Dialog, DialogActions, DialogContent, DialogTitle, Input, NewTabPage, PageText } from "@repo/ui";
-import { Check, KeyRound, LayoutGrid, Plus } from "lucide-react";
+import { KeyRound, Plus } from "lucide-react";
 import { type ComponentProps, useMemo, useRef, useState } from "react";
 import type { BrowserInput } from "../gen/app__browserControls.ts";
 import { type Load, type Tab, type TypedAddress, activeTab, addressDestination, overflowTabs, pageView, showsSecureIndicator, tabUrl, visibleTabs } from "../gen/app__browser.ts";
@@ -11,10 +11,11 @@ import { networkStepEvent } from "./noInternet.ts";
 import { OverPage, PageArea } from "./PageLayer.tsx";
 import { useWatch } from "./pageWatch.ts";
 import { Part } from "./page.vibe";
-import { computeBrowserToolbarState, hasObservedLoginForm, maxShortcuts } from "./shortcuts.vibe";
-import { useDraft, useGraceHand, useHomeShortcuts, usePageObservation, usePasswordGuide, useSavedLoginSummaries, useWorkspace } from "./useApp.ts";
+import { computeBrowserToolbarState, hasObservedLoginForm } from "./shortcuts.vibe";
+import { useDraft, useGraceHand, useHomeShortcuts, usePageObservation, usePasswordGuide, useLoginOrigin, useWorkspace } from "./useApp.ts";
 import { site } from "./origin.ts";
 import { WebsiteRequests } from "./WebsiteRequests.tsx";
+import { observedOnActiveTab } from "./walkthrough.vibe";
 
 const tabStrip = Part.Strip();
 
@@ -63,12 +64,11 @@ function defaultShortcutTitle(hostname: string): string {
   return clean.charAt(0).toUpperCase() + clean.slice(1);
 }
 
-type ShortcutDialogMode = "none" | "add" | "remove" | "full";
+type ShortcutDialogMode = "none" | "add";
 
 function BrowserShortcutDialogs({
   mode,
   hostname,
-  matchingTitle,
   name,
   label,
   error,
@@ -76,12 +76,9 @@ function BrowserShortcutDialogs({
   onLabelChange,
   onClose,
   onSave,
-  onConfirmRemove,
-  onOpenSettings,
 }: {
   mode: ShortcutDialogMode;
   hostname: string;
-  matchingTitle: string;
   name: string;
   label: string;
   error: string;
@@ -89,8 +86,6 @@ function BrowserShortcutDialogs({
   onLabelChange: (value: string) => void;
   onClose: () => void;
   onSave: () => void;
-  onConfirmRemove: () => void;
-  onOpenSettings: () => void;
 }) {
   return (
     <>
@@ -98,7 +93,7 @@ function BrowserShortcutDialogs({
         <DialogContent className="gap-4">
           <DialogTitle>Add to Home</DialogTitle>
           <PageText tone="secondary">
-            Save a quarter-tile shortcut for {hostname || "this website"} on your Home screen.
+            Save {hostname} as a shortcut on Home.
           </PageText>
           <div className="flex flex-col gap-3">
             <div className="flex flex-col gap-1.5">
@@ -125,32 +120,8 @@ function BrowserShortcutDialogs({
             ) : null}
           </div>
           <DialogActions>
-            <Button variant="prominent" size="pill" onClick={onSave}>Save shortcut</Button>
+            <Button variant="prominent" size="pill" onClick={onSave} data-story='spec/app/shortcuts.md, "Story: Add, edit, remove and reflow Home shortcuts without blank gaps"' data-quint="addShortcut">Add to Home</Button>
             <Button variant="tinted" size="pill" onClick={onClose}>Cancel</Button>
-          </DialogActions>
-        </DialogContent>
-      </Dialog>
-      <Dialog open={mode === "remove"} onOpenChange={(open) => { if (!open) onClose(); }}>
-        <DialogContent className="gap-4">
-          <DialogTitle>Remove {matchingTitle} from Home?</DialogTitle>
-          <PageText tone="secondary">
-            Your Home pages will reflow cleanly with no blank gap. You can add it back any time.
-          </PageText>
-          <DialogActions>
-            <Button variant="tinted-warn" size="pill" onClick={onConfirmRemove}>Remove from Home</Button>
-            <Button variant="tinted" size="pill" onClick={onClose}>Keep on Home</Button>
-          </DialogActions>
-        </DialogContent>
-      </Dialog>
-      <Dialog open={mode === "full"} onOpenChange={(open) => { if (!open) onClose(); }}>
-        <DialogContent className="gap-4">
-          <DialogTitle>Home shortcuts is full</DialogTitle>
-          <PageText tone="secondary">
-            Home holds up to {maxShortcuts} web app shortcuts. Remove one in Settings → Home shortcuts to add another.
-          </PageText>
-          <DialogActions>
-            <Button variant="prominent" size="pill" onClick={onOpenSettings}>Open Home shortcuts</Button>
-            <Button variant="tinted" size="pill" onClick={onClose}>Close</Button>
           </DialogActions>
         </DialogContent>
       </Dialog>
@@ -164,8 +135,8 @@ export function Browser(props: Pick<ComponentProps<"section">, "style" | "inert"
   const strip = useWatch(tabStrip);
   const { guide, guideLoginFill } = usePasswordGuide();
   const { workspace, can, send, closeBrowser, opensWebsites } = useWorkspace();
-  const { shortcuts, addShortcut, removeShortcut } = useHomeShortcuts();
-  const savedLogins = useSavedLoginSummaries();
+  const { shortcuts, addShortcut } = useHomeShortcuts();
+  const loginOrigin = useLoginOrigin();
   const observation = usePageObservation();
   const browser = workspace?.browser;
   const active = browser && activeTab(browser);
@@ -174,10 +145,11 @@ export function Browser(props: Pick<ComponentProps<"section">, "style" | "inert"
   const fieldRef = useRef<HTMLInputElement>(null);
   const [listingTabs, setListingTabs] = useState(false);
   const [shortcutDialog, setShortcutDialog] = useState<ShortcutDialogMode>("none");
+  const [destinationUrl, setDestinationUrl] = useState("");
   const [shortcutName, setShortcutName] = useState("");
   const [shortcutLabel, setShortcutLabel] = useState("");
   const [shortcutError, setShortcutError] = useState("");
-  const [shortcutNotice, setShortcutNotice] = useState<string | null>(null);
+  const [notice, setNotice] = useState<{ page: string; text: string } | null>(null);
 
   const visible = useMemo(() => (browser ? visibleTabs(browser).map(tabItem) : []), [browser]);
   const overflow = useMemo(() => (browser ? overflowTabs(browser).map(tabItem) : []), [browser]);
@@ -190,6 +162,9 @@ export function Browser(props: Pick<ComponentProps<"section">, "style" | "inert"
   const offered = (browserInput: BrowserInput) => can({ type: "changePage", browserInput });
   const edit = (browserInput: BrowserInput) => { if (offered(browserInput)) void send({ type: "changePage", browserInput }); };
   const activeUrl = tabUrl(active);
+  const pageKey = `${active.id}:${active.loadVersion}:${activeUrl}`;
+  const shortcutNotice = notice?.page === pageKey ? notice.text : null;
+  const setShortcutNotice = (text: string | null) => setNotice(text === null ? null : { page: pageKey, text });
   const going: BrowserInput = url === undefined ? { tag: "ExplainEmptyAddress" } : url === activeUrl ? { tag: "Reload" } : { tag: "Navigate", url };
   const go = () => {
     edit(going);
@@ -201,17 +176,17 @@ export function Browser(props: Pick<ComponentProps<"section">, "style" | "inert"
   const secureAddress = showsSecureIndicator(browser) ? activeUrl : undefined;
   const failure = failures[active.load];
   const view = pageView(active, workspace.device.connectivity === "Online" || workspace.device.connectivity === "CaptivePortal");
-  const activeOrigin = URL.parse(activeUrl)?.origin ?? "";
-  const observedOrigin = observation ? (URL.parse(observation.result.url)?.origin ?? "") : "";
-  const observedLogin = observation !== undefined && (observedOrigin === "" || observedOrigin === activeOrigin) && hasObservedLoginForm(observation);
-  const loginVisible = active.privateField || guide === "FillPasswordGuide" || observedLogin;
+  const activeParsed = URL.parse(activeUrl);
+  const observedUrl = observation ? URL.parse(observation.result.url) : null;
+  const observedLogin = observation !== undefined && observedOnActiveTab(observation, workspace) &&
+    observedUrl !== null && observedUrl.href === activeParsed?.href && hasObservedLoginForm(observation);
+  const loginVisible = active.privateField || observedLogin;
   const toolbarState = computeBrowserToolbarState({
     tab: active,
     shortcuts,
     loginVisible,
-    savedLogins,
+    loginOrigin,
   });
-  const activeParsed = URL.parse(activeUrl);
   const isSecurePage =
     (activeParsed?.protocol === "https:" && !activeParsed.username && !activeParsed.password) ||
     toolbarState.action !== "NoToolbarAction";
@@ -221,8 +196,8 @@ export function Browser(props: Pick<ComponentProps<"section">, "style" | "inert"
 
   const startInPlaceLoginFill = () => {
     const label = toolbarState.savedLoginLabel ?? toolbarState.hostname;
-    void guideLoginFill().then(() => {
-      setShortcutNotice(`Ready to fill ${label} login — tap Sign in yourself.`);
+    void guideLoginFill().then((ready) => {
+      setShortcutNotice(ready ? `Tap the password field and choose your saved login for ${label}. Then tap Sign in.` : "Tap the password field to choose a saved login.");
     });
   };
 
@@ -234,21 +209,12 @@ export function Browser(props: Pick<ComponentProps<"section">, "style" | "inert"
     }
   };
 
-  const openShortcutsSettings = () => {
-    setShortcutDialog("none");
-    if (can({ type: "visit", destination: "DeviceSettings" })) {
-      void send({ type: "visit", destination: "DeviceSettings" }).then(() =>
-        send({ type: "chooseSettingsPage", page: "ShortcutsSettings" }),
-      );
-    }
-  };
-
   const trailingControl = (() => {
     switch (toolbarState.action) {
       case "FillSavedLoginPill": {
         const label = `Fill ${toolbarState.savedLoginLabel ?? toolbarState.hostname} login`;
         return (
-          <Button variant="prominent" size="compact" aria-label={label} className="shrink-0 px-3 lg:px-4" onClick={startInPlaceLoginFill}>
+          <Button variant="prominent" size="compact" aria-label={label} data-story='spec/app/browserControls.md, "Story: Offer one clear contextual toolbar action for login assist or Home shortcuts"' data-quint="browserToolbarAction" className="shrink-0 px-3 lg:px-4" onClick={startInPlaceLoginFill}>
             <KeyRound size={20} aria-hidden />
             <span className="hidden lg:inline">{label}</span>
           </Button>
@@ -256,7 +222,7 @@ export function Browser(props: Pick<ComponentProps<"section">, "style" | "inert"
       }
       case "OpenPasswordsPill":
         return (
-          <Button variant="tinted" size="compact" aria-label="Passwords" className="shrink-0 px-3 lg:px-4" onClick={openPasswordsOrGrace}>
+          <Button variant="tinted" size="compact" aria-label="Passwords" data-story='spec/app/browserControls.md, "Story: Offer one clear contextual toolbar action for login assist or Home shortcuts"' data-quint="browserToolbarAction" className="shrink-0 px-3 lg:px-4" onClick={openPasswordsOrGrace}>
             <KeyRound size={20} aria-hidden />
             <span className="hidden lg:inline">Passwords</span>
           </Button>
@@ -267,8 +233,10 @@ export function Browser(props: Pick<ComponentProps<"section">, "style" | "inert"
             variant="tinted"
             size="compact"
             aria-label="Add to Home"
+            data-story='spec/app/browserControls.md, "Story: Offer one clear contextual toolbar action for login assist or Home shortcuts"' data-quint="browserToolbarAction"
             className="shrink-0 px-3 lg:px-4"
             onClick={() => {
+              setDestinationUrl(activeUrl);
               setShortcutName(defaultShortcutTitle(toolbarState.hostname));
               setShortcutLabel("Website");
               setShortcutError("");
@@ -279,26 +247,16 @@ export function Browser(props: Pick<ComponentProps<"section">, "style" | "inert"
             <span className="hidden lg:inline">Add to Home</span>
           </Button>
         );
-      case "OnHomePill":
-        return (
-          <Button variant="tinted" size="compact" aria-label="On Home" className="shrink-0 bg-ok-soft px-3 text-ok lg:px-4" onClick={() => setShortcutDialog("remove")}>
-            <Check size={20} aria-hidden />
-            <span className="hidden lg:inline">On Home</span>
-          </Button>
-        );
-      case "ShortcutsFullPill":
-        return (
-          <Button variant="tinted" size="compact" aria-label="Home full" className="shrink-0 px-3 lg:px-4" onClick={() => setShortcutDialog("full")}>
-            <LayoutGrid size={20} aria-hidden />
-            <span className="hidden lg:inline">Home full</span>
-          </Button>
-        );
       case "NoToolbarAction":
         return undefined;
     }
   })();
 
   const saveShortcut = () => {
+    if (destinationUrl !== activeUrl || toolbarState.action !== "AddToHomePill") {
+      setShortcutError("The page changed. Close this window and try again.");
+      return;
+    }
     const cleanName = shortcutName.trim();
     if (cleanName === "") {
       setShortcutError("Enter a name for this shortcut.");
@@ -313,18 +271,6 @@ export function Browser(props: Pick<ComponentProps<"section">, "style" | "inert"
       } else {
         setShortcutError("This website couldn’t be added to Home.");
       }
-    });
-  };
-
-  const confirmRemoveShortcut = () => {
-    const match = toolbarState.matchingShortcut;
-    if (!match) {
-      setShortcutDialog("none");
-      return;
-    }
-    void removeShortcut(match.id).then((removed) => {
-      setShortcutDialog("none");
-      if (removed) setShortcutNotice(`Removed ${match.title} from Home.`);
     });
   };
 
@@ -384,7 +330,6 @@ export function Browser(props: Pick<ComponentProps<"section">, "style" | "inert"
       <BrowserShortcutDialogs
         mode={shortcutDialog}
         hostname={toolbarState.hostname}
-        matchingTitle={toolbarState.matchingShortcut?.title ?? "shortcut"}
         name={shortcutName}
         label={shortcutLabel}
         error={shortcutError}
@@ -395,8 +340,6 @@ export function Browser(props: Pick<ComponentProps<"section">, "style" | "inert"
         onLabelChange={setShortcutLabel}
         onClose={() => setShortcutDialog("none")}
         onSave={saveShortcut}
-        onConfirmRemove={confirmRemoveShortcut}
-        onOpenSettings={openShortcutsSettings}
       />
       {shortcutNotice !== null ? <WindowNotice onClose={() => setShortcutNotice(null)}>{shortcutNotice}</WindowNotice> : null}
     </BrowserWindow>

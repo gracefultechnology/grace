@@ -1,14 +1,12 @@
 import { fileURLToPath } from 'node:url';
 import {
   assertSameOriginPost,
-  clearCookie,
   readJsonBody,
   redirect,
   renderWrongTurnStub,
   sendHtml,
   sendJson,
   serveStaticFile,
-  setCookie,
 } from '../../src/http.mjs';
 import {
   BROWSE_CATEGORIES,
@@ -59,7 +57,7 @@ export async function handleRequest(req, res, state, ctx) {
 
   if (req.method === 'GET' && pathname === '/logout') {
     state.signOut();
-    clearCookie(res, SESSION_COOKIE);
+    ctx.endSession(SESSION_COOKIE);
     return redirect(res, '/');
   }
 
@@ -99,13 +97,13 @@ export async function handleRequest(req, res, state, ctx) {
       const body = await readJsonBody(req);
       const out = state.signIn(body.username, body.password);
       if (!out.ok) return sendJson(res, { error: out.error }, 401);
-      setCookie(res, SESSION_COOKIE, 'signed-in', { maxAge: 3600 });
+      ctx.beginSession(SESSION_COOKIE, undefined, { maxAge: 3600 });
       return sendJson(res, { ok: true, user: out.user, state: state.getState() });
     }
 
     if (req.method === 'POST' && pathname === '/api/spotify/auth/logout') {
       state.signOut();
-      clearCookie(res, SESSION_COOKIE);
+      ctx.endSession(SESSION_COOKIE);
       return sendJson(res, { ok: true, state: state.getState() });
     }
 

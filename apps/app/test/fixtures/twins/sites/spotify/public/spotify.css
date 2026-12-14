@@ -1,4 +1,4 @@
-/* Spotify Web Player Digital Twin CSS — exact Encore Dark Theme tokens */
+
 :root, .encore-dark-theme {
   --background-root: #000000;
   --background-base: #121212;
@@ -44,7 +44,6 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
   outline-offset: 2px;
 }
 
-/* Desktop Grid Shell */
 .Root__top-container {
   display: grid;
   grid-template-areas:
@@ -60,7 +59,6 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
   overflow: hidden;
 }
 
-/* Global Nav Bar */
 #global-nav-bar {
   grid-area: global-nav;
   display: flex;
@@ -172,7 +170,6 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
   justify-content: center;
 }
 
-/* Left Sidebar — Your Library */
 #Desktop_LeftSidebar_Id {
   grid-area: left-sidebar;
   background: var(--background-base);
@@ -235,7 +232,6 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 .sp-lib-title { font-size: 15px; font-weight: 500; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .sp-lib-sub { font-size: 13px; color: var(--text-subdued); }
 
-/* Main View */
 .Root__main-view {
   grid-area: main-view;
   background: linear-gradient(180deg, #1f1f1f 0%, var(--background-base) 260px);
@@ -245,7 +241,6 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
   position: relative;
 }
 
-/* Home Shelves & Cards */
 .sp-shelf { margin-bottom: 32px; }
 .sp-shelf-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 14px; }
 .sp-shelf-header h2 { font-family: var(--encore-title-font-stack); font-size: 22px; font-weight: 700; margin: 0; }
@@ -281,7 +276,6 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 .sp-card-title { font-size: 15px; font-weight: 700; display: block; margin-bottom: 4px; }
 .sp-card-sub { font-size: 13px; color: var(--text-subdued); }
 
-/* Search Chips & Top Result */
 .sp-chips { display: flex; gap: 8px; margin-bottom: 20px; flex-wrap: wrap; }
 .sp-chip {
   height: 32px;
@@ -310,7 +304,6 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 }
 .sp-top-result:hover { background: var(--background-elevated-highlight); }
 
-/* Tracklist */
 .sp-tracklist-head {
   display: grid;
   grid-template-columns: 36px minmax(200px, 4fr) minmax(120px, 2fr) 90px 80px;
@@ -339,7 +332,6 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 .sp-row-actions { display: flex; align-items: center; justify-content: flex-end; gap: 6px; }
 .sp-save-btn[aria-checked="true"] { color: var(--essential-bright-accent); }
 
-/* Playlist Header & Action Bar */
 .sp-entity-header {
   display: flex;
   align-items: flex-end;
@@ -375,7 +367,6 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
   padding: 12px 0 20px;
 }
 
-/* Now Playing Bottom Bar & Signup Bar */
 .sp-footer-slot { grid-area: now-playing-bar; }
 .sp-signup-bar {
   height: 100%;
@@ -433,7 +424,6 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 .sp-npb-right { display: flex; align-items: center; justify-content: flex-end; gap: 8px; }
 .sp-vol-wrap { display: inline-flex; align-items: center; gap: 6px; }
 
-/* Menus & Modals */
 .sp-menu {
   position: fixed;
   background: #282828;
@@ -503,7 +493,6 @@ button:focus-visible, a:focus-visible, input:focus-visible, textarea:focus-visib
 }
 .sp-toast[hidden] { display: none; }
 
-/* Login Page (accounts.spotify.com/en/login) */
 .sp-login-body {
   min-height: 100vh;
   background: linear-gradient(180deg, #2a2a2a 0%, #000000 100%);
