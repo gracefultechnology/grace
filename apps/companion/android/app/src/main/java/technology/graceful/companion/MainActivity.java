@@ -33,10 +33,7 @@ public class MainActivity extends BridgeActivity {
             this::handleMediaPermissionResult
         );
         super.onCreate(savedInstanceState);
-        Bridge bridge = getBridge();
-        if (bridge != null && bridge.getWebView() != null) {
-            bridge.getWebView().setWebChromeClient(new TrustedMediaChromeClient(bridge));
-        }
+        installMediaClient(getBridge());
     }
 
     @Override
@@ -120,57 +117,59 @@ public class MainActivity extends BridgeActivity {
         return -1;
     }
 
-    private final class TrustedMediaChromeClient extends BridgeWebChromeClient {
-        private final Bridge appBridge;
-
-        TrustedMediaChromeClient(Bridge bridge) {
-            super(bridge);
-            this.appBridge = bridge;
+    private void installMediaClient(Bridge appBridge) {
+        if (appBridge == null || appBridge.getWebView() == null) {
+            return;
         }
+        appBridge.getWebView().setWebChromeClient(new BridgeWebChromeClient(appBridge) {
+            @Override
+            public void onPermissionRequest(PermissionRequest request) {
+                handleMediaRequest(request, appBridge);
+            }
+        });
+    }
 
-        @Override
-        public void onPermissionRequest(PermissionRequest request) {
-            if (request == null || !isTrustedAppOrigin(request.getOrigin(), appBridge)) {
-                if (request != null) {
-                    request.deny();
-                }
-                return;
-            }
-            String[] requested = request.getResources();
-            if (requested == null) {
+    private void handleMediaRequest(PermissionRequest request, Bridge appBridge) {
+        if (request == null || !isTrustedAppOrigin(request.getOrigin(), appBridge)) {
+            if (request != null) {
                 request.deny();
-                return;
             }
-            List<String> allowed = new ArrayList<>();
-            List<String> missingPermissions = new ArrayList<>();
-            for (String resource : requested) {
-                if (PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(resource)) {
-                    allowed.add(resource);
-                    if (ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.CAMERA)
-                        != PackageManager.PERMISSION_GRANTED) {
-                        missingPermissions.add(Manifest.permission.CAMERA);
-                    }
-                } else if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(resource)) {
-                    allowed.add(resource);
-                    if (ContextCompat.checkSelfPermission(MainActivity.this, Manifest.permission.RECORD_AUDIO)
-                        != PackageManager.PERMISSION_GRANTED) {
-                        missingPermissions.add(Manifest.permission.RECORD_AUDIO);
-                    }
-                }
-            }
-            if (allowed.isEmpty()) {
-                request.deny();
-                return;
-            }
-            String[] grantedResources = allowed.toArray(new String[0]);
-            if (missingPermissions.isEmpty()) {
-                request.grant(grantedResources);
-                return;
-            }
-            clearPendingMediaRequest();
-            pendingMediaRequest = request;
-            pendingMediaResources = grantedResources;
-            mediaPermissionLauncher.launch(missingPermissions.toArray(new String[0]));
+            return;
         }
+        String[] requested = request.getResources();
+        if (requested == null) {
+            request.deny();
+            return;
+        }
+        List<String> allowed = new ArrayList<>();
+        List<String> missingPermissions = new ArrayList<>();
+        for (String resource : requested) {
+            if (PermissionRequest.RESOURCE_VIDEO_CAPTURE.equals(resource)) {
+                allowed.add(resource);
+                if (ContextCompat.checkSelfPermission(this, Manifest.permission.CAMERA)
+                    != PackageManager.PERMISSION_GRANTED) {
+                    missingPermissions.add(Manifest.permission.CAMERA);
+                }
+            } else if (PermissionRequest.RESOURCE_AUDIO_CAPTURE.equals(resource)) {
+                allowed.add(resource);
+                if (ContextCompat.checkSelfPermission(this, Manifest.permission.RECORD_AUDIO)
+                    != PackageManager.PERMISSION_GRANTED) {
+                    missingPermissions.add(Manifest.permission.RECORD_AUDIO);
+                }
+            }
+        }
+        if (allowed.isEmpty()) {
+            request.deny();
+            return;
+        }
+        String[] grantedResources = allowed.toArray(new String[0]);
+        if (missingPermissions.isEmpty()) {
+            request.grant(grantedResources);
+            return;
+        }
+        clearPendingMediaRequest();
+        pendingMediaRequest = request;
+        pendingMediaResources = grantedResources;
+        mediaPermissionLauncher.launch(missingPermissions.toArray(new String[0]));
     }
 }
