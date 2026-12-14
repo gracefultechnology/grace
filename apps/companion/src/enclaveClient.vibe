@@ -1043,8 +1043,13 @@ function readWebsiteBill(input: unknown): WebsiteBillReview | undefined {
   if (envelope.vertical !== "bill-pay" || typeof householdId !== "string" || !householdId.trim()) return undefined
   const { requestId, expiresAt, state: raw } = asRecord(envelope.websiteReview)
   if (typeof requestId !== "string" || !requestId.trim() || typeof expiresAt !== "number" || !Number.isSafeInteger(expiresAt)) return undefined
+  const policy = parseBillPolicy(envelope.state)
   const state = parseBillPolicy(raw)
-  if (!state || !state.coSignRequired || !state.portalSupported || asRecord(raw).clientCardBuffer !== "" ||
+  if (!policy || !state || state.householdAutoLimitCents !== policy.householdAutoLimitCents ||
+      state.carePlan !== policy.carePlan || state.askEveryTime !== policy.askEveryTime ||
+      state.seniorApproved || state.paidBy !== "NoTap" || state.serverRecord.confirmationRef !== "" ||
+      state.caregiverCoSigned !== (state.phase === "BillReadyToDispatch") ||
+      !state.coSignRequired || !state.portalSupported || asRecord(raw).clientCardBuffer !== "" ||
       !Number.isSafeInteger(state.serverRecord.amountCents) || state.serverRecord.amountCents <= 0 ||
       state.serverRecord.channel !== "OnlinePortal" || state.serverRecord.fundingTokenRef !== `website:${requestId}`) return undefined
   const payee = URL.parse(state.serverRecord.payeeRef)

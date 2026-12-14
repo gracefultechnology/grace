@@ -233,6 +233,7 @@ export function installReminders(
     ...meta,
     reminders,
     ...(snapshot.revision !== undefined ? { remindersRevision: snapshot.revision } : {}),
+    ...(snapshot.serverNowMs !== undefined ? { reminderDay: formatDateIso(new Date(snapshot.serverNowMs)) } : {}),
     activeReminderId: reminders.some((item) => item.id === meta.activeReminderId) ? meta.activeReminderId : "",
   }))
 }

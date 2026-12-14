@@ -5,7 +5,7 @@ name: android
 # host.json names, which CI does not hold; an unsigned release APK installs nowhere.
 on:
   pull_request:
-    branches: [develop, main]
+    branches: [develop, develop-next, main]
     paths: &inputs
       - apps/app/**
       - spec/**

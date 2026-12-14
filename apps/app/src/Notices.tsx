@@ -10,7 +10,7 @@ import { noteHasTheStep } from "../gen/app__shell.ts";
 import { enabled, type Workspace } from "../gen/app__workspace.ts";
 import { sentBy } from "./actors.auth.vibe";
 import { useAddEmail } from "./needs.ts";
-import { useFamilyCalendar } from "./Calendar.tsx";
+import { useFamilyCalendar } from "./useFamilyCalendar.tsx";
 import { primaryHelperNameOf } from "./carePlatform.vibe";
 import { NetworkMark } from "./NoInternet.tsx";
 import { networkStepEvent, networkStepWords } from "./noInternet.ts";

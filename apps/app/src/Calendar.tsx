@@ -1,5 +1,5 @@
 // spec/app/calendarView.md, "Story: Browse my calendar and open an exact occurrence"; spec/app/calendarView.md, "Story: Delete this occurrence or the whole repeating event"; spec/app/calendarView.md, "Owned occurrence actions preserve one identity and one reminder lifecycle"; spec/app/calendarView.md, "The form opens its Day or its Time list, one at a time"; spec/app/calendar.md, "Story: Add and correct an appointment or bill reminder"; spec/app/calendar.md, "Story: See a reminder and choose what to do"; spec/app/calendars.md, "Story: See every calendar together and know where each appointment lives"; spec/app/calendars.md, "Tags show only when an email’s calendar is on"; spec/app/calendars.md, "The connect banner shows until an email’s calendar is on or she says Not now"; spec/app/calendars.md, "While Grace asks, the appointment shows on its day as not added yet"; spec/app/calendars.md, "Home and the sleep screen show the next saved appointments"; spec/app/calendarView.md, "A shown reminder appears on Home or as a notice and See details opens its event"; spec/app/calendars.md, "Grace is told what changed in a calendar, and being told authorizes nothing"; spec/app/workspace.md, "Guidance is visible only on its current surface and target"; spec/app/calendarView.md, "A change at the company names the revision it read and never overwrites a newer one"
-import { Banner, BannerButton, BrowserDialog, BrowserDialogText, Button, CalendarApp, type CalendarAppProps, CalendarDeleteDialog, type CalendarEventItem, CalendarGlyph, PaymentStatusBadge } from "@repo/ui";
+import { Banner, BannerButton, Button, CalendarApp, type CalendarAppProps, CalendarDeleteDialog, type CalendarEventItem, CalendarGlyph, PaymentStatusBadge } from "@repo/ui";
 import { Effect, Exit } from "effect";
 import { Bell, Car } from "lucide-react";
 import { useMemo, useState } from "react";
@@ -16,6 +16,7 @@ import type { Event as WorkspaceEvent } from "../gen/app__workspace.ts";
 import { adding, CalendarNews, dayOf, editingPlan, hour, instant, midnight, minutesOf, navigation, rideCalendarRef, shownDays, timeLabel } from "./calendar.vibe";
 import { calendarGrid, emptyMonth, emptyWeek, formatLongDate, formatRelative, shortDay, shortMonthDay } from "./calendarDisplay.ts";
 import { createDayStarts } from "./calendarWindow.vibe";
+import { useFamilyCalendar } from "./useFamilyCalendar.tsx";
 import { primaryHelperNameOf } from "./carePlatform.vibe";
 import { Handoffs } from "./handoffs.vibe";
 import { site } from "./origin.ts";
@@ -97,24 +98,6 @@ function bucketRows(rows: readonly CalRow[], minDay: number, maxDay: number): Ma
 }
 
 // spec/app/calendars.md, "Story: See today's reminders at a glance on Home"
-// spec/companion/sharedCalendar.md, "Story: Add an appointment or a reminder Margaret sees on her tablet"
-export function useFamilyCalendar() {
-  const { companionEvents } = useCarePlatform();
-  const [opened, open] = useState("");
-  const family = useMemo(() => companionEvents.map((row) => ({
-    ...row, key: `companion/${row.householdId}/${row.id}`, at: new Date(`${row.date}T${row.time}:00`).getTime(),
-  })).sort((a, b) => a.at - b.at), [companionEvents]);
-  const event = family.find((row) => row.key === opened);
-  const close = () => open("");
-  const dialog = event && <BrowserDialog title={event.title} onEscape={close}
-    actions={<Button variant="prominent" size="pill" onClick={close}>Close</Button>}>
-    <BrowserDialogText>{formatLongDate(dayOf(event.at))} · {timeLabel(event.at)}</BrowserDialogText>
-    {event.place && <BrowserDialogText>{event.place}</BrowserDialogText>}
-    <BrowserDialogText>Shared by {event.author || "your family"} in Companion</BrowserDialogText>
-  </BrowserDialog>;
-  return { family, open, dialog };
-}
-
 export function CalendarReminderRow({ selected, today }: { selected: number; today: number }) {
   const care = useCarePlatform();
   const { can, send } = useWorkspace();

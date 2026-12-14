@@ -6,6 +6,7 @@ import { cdp, page, userEvent } from "vitest/browser";
 import type { AccountStatus, TabletEnclaveRequest } from "../src/accountPlugin.ts";
 import { application } from "../src/app.vibe";
 import { CarePlatform } from "../src/carePlatform.vibe";
+import { testRidesFixture } from "./careFixtures.ts";
 import { AccountActions } from "../src/graceAccount.vibe";
 import type { PasswordVault } from "../src/passwords.vibe";
 import type { PasswordBackupPlugin } from "../src/surfacePlugin.ts";
@@ -841,6 +842,12 @@ it("Signed-in tablet hydrates household through native custodian and denies an u
             }),
           });
         }
+        if (req.path === "/api/product/enclave/concierge/rides" && req.method === "GET") {
+          return Promise.resolve({
+            status: 200,
+            body: JSON.stringify({ householdId: "hh-owner-1", vertical: "rides", state: testRidesFixture() }),
+          });
+        }
         if (req.path === "/api/product/enclave/reminders" && req.method === "GET") {
           return Promise.resolve({
             status: 200,
@@ -902,6 +909,10 @@ it("Signed-in tablet hydrates household through native custodian and denies an u
 
   const sharedEvents = async () => (await runtime.runPromise(Effect.flatMap(CarePlatform, (care) => care.snapshot()))).companionEvents;
   const sharedReminders = async () => (await runtime.runPromise(Effect.flatMap(CarePlatform, (care) => care.snapshot()))).reminders;
+  // spec/concierge/ridePlanning.md, "Story: Susan sets up rides"
+  const sharedRides = async () => (await runtime.runPromise(Effect.flatMap(CarePlatform, (care) => care.snapshot()))).rides;
+  await expect.poll(sharedRides).toMatchObject({ vendors: ["UberHealth"], riderPhone: "MobilePhone", fareCapCents: 5000 });
+  expect(requests.filter((req) => req.path.endsWith("/rides")).map((req) => req.method)).toEqual(["GET"]);
   await expect.poll(sharedEvents).toEqual([{ ...visit, householdId: "hh-owner-1" }]);
   await expect.poll(sharedReminders).toMatchObject([{
     id: "family-walk", title: "Walk to the park", outcome: "Done", outcomeDate: "2026-12-07",
@@ -920,9 +931,11 @@ it("Signed-in tablet hydrates household through native custodian and denies an u
   await expect.element(ok).toHaveAttribute("data-quint", "sheSawIt");
   await act(() => userEvent.click(ok));
   await expect.element(notice).not.toBeInTheDocument();
-  await expect.poll(sharedEvents).toMatchObject([{ ...visit, seenAtMin: expect.any(Number) }]);
+  await expect.poll(async () => (await sharedEvents())[0]?.seenAtMin).toBeTypeOf("number");
+  const seenAtMin = (await sharedEvents())[0].seenAtMin;
+  await expect.poll(sharedEvents).toMatchObject([{ ...visit, seenAtMin }]);
   expect(requests.filter((r) => r.path.endsWith("/companion/calendar") && r.method === "POST")).toMatchObject([{
-    accountId: "household-owner", body: { action: "sheSawIt", expectedRevision: 4, data: { id: visit.id, atMin: expect.any(Number) } },
+    accountId: "household-owner", body: { action: "sheSawIt", expectedRevision: 4, data: { id: visit.id, atMin: seenAtMin } },
   }]);
 
   currentAccount = "unrelated-account";
@@ -940,6 +953,7 @@ it("Signed-in tablet hydrates household through native custodian and denies an u
 
   expect(await sharedEvents()).toEqual([]);
   expect(await sharedReminders()).toEqual([]);
+  expect(await sharedRides()).toMatchObject({ vendors: [], rides: [], riderPhone: "NoRiderPhone" });
   expect(requests.slice(beforeSwitch).filter((r) => r.accountId === "unrelated-account").map((r) => r.path)).toEqual(["/api/product/enclave/health"]);
 });
 

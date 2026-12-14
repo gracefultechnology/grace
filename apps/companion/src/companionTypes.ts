@@ -188,6 +188,7 @@ export interface CompanionCalendarMeta {
   readonly reminders: readonly CompanionReminder[];
   readonly activeReminderId: string;
   readonly remindersRevision?: number;
+  readonly reminderDay?: string;
 }
 
 export type ReminderRepeat = "Daily" | "OnDays" | "Once";

@@ -53,7 +53,7 @@ function ReminderForm({
 }) {
   const today = useToday();
   const { lastNotice } = useCarePlatform();
-  const [startDate, setStartDate] = useState(initial?.startDate ?? reminderDate(today));
+  const [startDate, setStartDate] = useState(() => initial?.startDate ?? reminderDate(today));
   const [notes, setNotes] = useState(initial?.notes ?? "");
   const [title, setTitle] = useState(initial?.title ?? "");
   const [timeLabel, setTimeLabel] = useState(initial?.timeLabel ?? "9:00 am");

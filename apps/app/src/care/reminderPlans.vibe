@@ -1,5 +1,5 @@
 // spec/app/calendar.md, "Story: Be reminded at the time and say I did it"; spec/app/calendar.md, "Story: See a reminder and choose what to do"; spec/app/calendars.md, "The selected day sums up its reminders in one row, and Grace sees them on a line of their own"
-import * as KeyValueStore from "effect/persistence/KeyValueStore"
+import type * as KeyValueStore from "effect/persistence/KeyValueStore"
 import { dayOf } from "../calendarWindow.vibe"
 import type { EnclaveSyncClient } from "../enclaveClient.vibe"
 import { answerReminder, clearedAnswer, reminderClock, reminderDate, reminderDay, reminderMinutes, reminderOn, type NewReminderInput, type TabletReminder } from "./reminders.ts"

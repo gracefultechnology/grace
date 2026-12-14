@@ -226,7 +226,8 @@ export function RemindersSection({ selectedDate }: { readonly selectedDate: stri
   const [editingId, setEditingId] = useState<string | null>(null);
 
   const canManage = roleIn(session, "calendar", REMINDER_ROLES) !== undefined;
-  const today = formatDateIso(new Date());
+  const [openedOn] = useState(() => formatDateIso(new Date()));
+  const today = calendarMeta.reminderDay ?? openedOn;
   const allReminders = calendarMeta.reminders.map((item) => reminderForDay(item, today));
 
   return (

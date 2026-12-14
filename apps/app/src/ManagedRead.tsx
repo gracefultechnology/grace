@@ -8,7 +8,8 @@ import { type GraceAccount, type Setup, managedReadAccountId, mayChangeManaged, 
 import { actionableMailBody, inboxTrashVersion, keepMailDraft, localMailDraft, ManagedReads, type EventRow, type LocalMailDraft, type MailReply, type ManagedFolder, type ManagedSnapshot, type ManagedWrite, type AppointmentChange, type ReadView } from "./managedReads.vibe";
 import { messageLinkParts } from "./messageLinks.vibe";
 import { calendarGrid } from "./calendarDisplay.ts";
-import { CalendarReminderRow, useFamilyCalendar } from "./Calendar.tsx";
+import { CalendarReminderRow } from "./Calendar.tsx";
+import { useFamilyCalendar } from "./useFamilyCalendar.tsx";
 import { navigation } from "./calendar.vibe";
 import { createDayStarts, dayOf, instant, shownDays } from "./calendarWindow.vibe";
 import type { Navigation } from "../gen/app__calendarView.ts";

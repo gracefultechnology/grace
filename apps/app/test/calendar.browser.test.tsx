@@ -882,6 +882,82 @@ it("Grace offers a dated reminder for review and keeps only a confirmed weekday 
   await expect.element(page.getByRole("region", { name: "Other reminders" }).getByText("Bring library books")).toBeVisible();
 }, 30_000);
 
+// spec/app/calendarView.md, "Story: See a due reminder and open its event"
+// spec/app/notices.md, "Story: Hear about an appointment wherever I am"
+it("A built-in appointment survives restart and produces one notice, without a general reminder", async () => {
+  const { open, now } = localReminderClock();
+  const runtime = open();
+  const initial = tabletView(runtime);
+  const title = "Garden visit";
+  try {
+    await initial.render();
+    await tapHomeCalendar();
+    await click("Add");
+    await act(() => userEvent.fill(page.getByRole("textbox", { name: "What" }), title));
+    await click("Change Time");
+    await click("10 am");
+    await act(() => userEvent.click(page.getByRole("radio", { name: "1 hour before" })));
+    await click("Save");
+    await expect.element(row(title), atCloud).toBeVisible();
+    await expect.element(row(title)).not.toHaveAccessibleName(/On this tablet/);
+    await click("Close Calendar");
+    expect((await runtime.runPromise(Effect.flatMap(Notices, (m) => m.get()))).reminders).toEqual([]);
+  } finally {
+    await initial.dispose();
+  }
+  vi.setSystemTime(now + hour);
+  const reopened = open(now + hour);
+  const restored = tabletView(reopened);
+  let active = restored;
+  onTestFinished(() => active.dispose());
+  await restored.render();
+  const notice = page.getByRole("status").filter({ hasText: title });
+  await expect.element(notice, atCloud).toBeVisible();
+  const tablet = await reopened.runPromise(Effect.flatMap(Instances, (instances) => instances.calendar(0)));
+  const [item] = (await reopened.runPromise(tablet.get())).entries;
+  expect(item).toMatchObject({ identity: { owner: "tablet", calendarId: "tablet" }, committed: { title, startAt: now + 2 * hour, leadTime: hour }, reminder: "ReminderShown" });
+  await act(() => reopened.runPromise(TestClock.adjust("1 minute")));
+  const queue = () => reopened.runPromise(Effect.flatMap(Notices, (m) => m.get()));
+  expect((await queue()).reminders).toHaveLength(1);
+  expect(await reopened.runPromise(Effect.flatMap(CarePlatform, (care) => care.snapshot()))).toMatchObject({ reminders: [], dueReminderId: null });
+  await click("See details");
+  await expect.element(page.getByRole("heading", { name: title }), atCloud).toBeVisible();
+  expect((await reopened.runPromise(tablet.get())).selectedId).toBe(item.identity.occurrenceId);
+  await click("Close Calendar");
+  await act(() => reopened.runPromise(TestClock.adjust("1 minute")));
+  await expect.element(notice).not.toBeInTheDocument();
+  expect((await queue()).reminders).toHaveLength(1);
+  // spec/app/notices.md, "Only the calendar dismisses an appointment or a reminder, and then it is gone everywhere"
+  await restored.dispose();
+  const at = now + hour + 2 * 60_000;
+  vi.setSystemTime(at);
+  const resumed = open(at);
+  active = tabletView(resumed);
+  await active.render();
+  const observed = () => resumed.runPromise(Effect.flatMap(Notices, (m) => m.get()));
+  await expect.poll(async () => (await observed()).reminders, atCloud).toHaveLength(1);
+  const latest = await observed();
+  expect(latest.closedAppointments).toEqual(latest.reminders);
+  await expect.element(notice).not.toBeInTheDocument();
+  const storedKey = "notices/closed-appointments";
+  expect(localStorage.getItem(storedKey)).toMatch(/^\["[a-f0-9]{64}"\]$/);
+  await tapHomeCalendar();
+  await act(() => userEvent.click(row(title)));
+  await click("Edit");
+  await click("Change Time");
+  await click("11 am");
+  await click("Save");
+  await expect.poll(async () => (await observed()).reminders, atCloud).toEqual([]);
+  expect((await observed()).closedAppointments).toEqual([]);
+  expect(localStorage.getItem(storedKey)).toBeNull();
+  await click("Close Calendar");
+  await active.dispose();
+  vi.setSystemTime(now + 2 * hour);
+  active = tabletView(open(now + 2 * hour));
+  await active.render();
+  await expect.element(page.getByRole("status").filter({ hasText: title }), atCloud).toBeVisible();
+}, journey);
+
 // spec/app/calendar.md, "Story: Be reminded at the time and say I did it"; spec/app/notices.md, "Story: A due reminder wakes the tablet into its sheet"
 it.each([false, true])("A local reminder reaches Home at its deadline (restart %s)", async (restart) => {
   const { open, now } = localReminderClock();
@@ -1137,6 +1213,21 @@ it("An appointment offers an optional ride and its delete warning waits for the 
   await click("Delete");
   await expect.element(warning).toBeVisible();
   await click("Keep it");
+  // spec/concierge/ridePlanning.md, "Story: The appointment moved"
+  await click("Edit");
+  await click("Change Time");
+  await click("11 am");
+  await click("Save");
+  await expect.poll(async () => (await runtime.runPromise(care.snapshot())).rides.rides.map((r) => r.noLongerFits)).toEqual([true, true]);
+  expect((await runtime.runPromise(care.snapshot())).rides.rides.map((r) => r.phase)).toEqual(accepted.map((r) => r.phase));
+  expect(enclave.requests.some((r) => r.body.includes('"cancelRide"'))).toBe(false);
+  const changed = page.getByRole("button", { name: "Appointment changed · Check ride" });
+  await expect.element(changed).toHaveAttribute("data-story", 'spec/concierge/ridePlanning.md, "Story: The appointment moved"');
+  await expect.element(changed).toHaveAttribute("data-quint", "mayNoLongerFit");
+  await act(() => userEvent.click(changed));
+  await expect.element(page.getByText("Your appointment changed. Check your ride before you travel.").first()).toBeVisible();
+  await click("Close Rides");
+  await act(() => userEvent.click(fromHome));
   await act(() => runtime.runPromise(care.cancelRide(accepted[0].id)));
   await expect.element(getRide).toBeVisible();
   await expect.element(booked).not.toBeInTheDocument();
@@ -1155,24 +1246,34 @@ it.each([
   let observed: Record<string, unknown> = {};
   const enclave = fakeEnclave(undefined, { rideBooking: response, rideStatus: () => observed });
   const runtime = ManagedRuntime.make(application(undefined, undefined, {
-    native: false, care: seededCareBoundary(enclave.client, { reminders: [], householdId: "1" }),
+    native: false, care: seededCareBoundary(enclave.client, { reminders: [], householdId: "household-1" }),
   }));
   await mount(runtime);
   await setTabletOnline(runtime);
+  await expect.element(page.getByRole("button", { name: "Page 4", exact: true }), atCloud).toBeEnabled();
   await click("Page 4");
-  await click(/^Rides\b/);
-  await act(() => userEvent.click(page.getByRole("button", { name: "Check price" }).first()));
-  await click("Book ride");
-  await expect.poll(() => enclave.requests.filter((r) => r.body.includes('"bookRide"')).length).toBe(1);
+  const launch = page.getByRole("button", { name: /^Rides\b/ });
+  await expect.element(launch, atCloud).toBeEnabled();
+  await act(() => userEvent.click(launch));
   const care = await runtime.runPromise(Effect.service(CarePlatform));
-  const check = page.getByRole("button", { name: "Check ride status" });
-  await expect.element(check).toBeVisible();
-  const snapshot = await runtime.runPromise(care.snapshot());
+  const read = () => runtime.runPromise(care.snapshot());
+  await expect.element(page.getByRole("region", { name: "Rides", exact: true }), atCloud).toBeVisible();
+  const quote = page.getByRole("button", { name: "Check price" }).first();
+  await expect.element(quote, atCloud).toBeEnabled();
+  await act(() => userEvent.click(quote));
+  await expect.poll(async () => (await read()).rides.rides.map((r) => r.phase), atCloud).toEqual(["Quoted"]);
+  await expect.element(page.getByRole("button", { name: "Book ride", exact: true }), atCloud).toBeEnabled();
+  await click("Book ride");
+  await expect.poll(() => enclave.requests.filter((r) => r.body.includes('"bookRide"')).length, atCloud).toBe(1);
+  await expect.poll(async () => (await read()).rides.rides.map((r) => r.phase), atCloud).toEqual(["Requested"]);
+  const snapshot = await read();
   expect(snapshot.rides.rides).toMatchObject([{ phase: "Requested", vendorRef: "", attempts: 1 }]);
+  const check = page.getByRole("button", { name: "Check ride status" });
+  await expect.element(check, atCloud).toBeVisible();
   await expect.element(page.getByText(/Driver: Elena/)).not.toBeInTheDocument();
   await expect.element(page.getByText("Booked", { exact: true })).not.toBeInTheDocument();
   await expect.element(page.getByRole("button", { name: "Book ride", exact: true })).not.toBeInTheDocument();
-  await expect.element(page.getByRole("button", { name: "Check price" }).first()).toBeDisabled();
+  await expect.element(quote, atCloud).toBeDisabled();
   const [ride] = snapshot.rides.rides;
   await act(() => runtime.runPromise(care.bookRide(ride.id)));
   await act(() => runtime.runPromise(care.prepareAndQuoteRide({
@@ -1189,10 +1290,10 @@ it.each([
   await act(() => userEvent.click(check));
   await expect.poll(() => enclave.requests.some((r) => r.method === "GET" && r.path.endsWith("/rides"))).toBe(true);
   expect((await runtime.runPromise(care.snapshot())).rides.rides[0].vendorRef).toBe("");
-  observed = { householdId: 1, state };
+  observed = { householdId: "household-1", state };
   await act(() => userEvent.click(check));
-  await expect.element(page.getByText("Booked", { exact: true })).toBeVisible();
-  expect((await runtime.runPromise(care.snapshot())).rides.rides[0].vendorRef).toBe("matched-receipt");
+  await expect.poll(async () => (await read()).rides.rides[0].vendorRef, atCloud).toBe("matched-receipt");
+  await expect.element(page.getByText("Booked", { exact: true }), atCloud).toBeVisible();
   expect(enclave.requests.filter((r) => r.body.includes('"bookRide"'))).toHaveLength(1);
 }, journey);
 
@@ -1229,7 +1330,7 @@ it("A calendar bill shows its payment status and opens only its verified website
   await click("Keep it");
   await act(() => userEvent.click(open));
   await expect.poll(() => state().device.surface).toBe("Browser");
-  expect(state().browser.tabs.some((t) => t.history[t.cursor]?.startsWith(billOrigin))).toBe(true);
+  expect(state().browser.tabs.some((t) => URL.canParse(t.history[t.cursor]) && new URL(t.history[t.cursor]).origin === billOrigin)).toBe(true);
   expect(state().commitment).toEqual(before);
   // spec/app/calendar.md, "Story: Keep repeating entries distinct"
   const cycle = (await runtime.runPromise(tablet.get())).entries.filter((entry) => entry.committed.seriesId === "water-cycle");

@@ -407,7 +407,7 @@ effect function keep(key: number, box: CalendarMachine.Shape, store: Store, publ
             const ref = rideCalendarRef(key, entry.identity.occurrenceId)
             if (ref !== rideDraft?.calendarRef && !rides.rides.some((r) => !r.noLongerFits && r.calendarRef === ref)) continue
             const after = entryAt(v, entry.identity.occurrenceId)
-            if (!after.hasSaved || after.committed.startAt !== entry.committed.startAt || after.committed.endAt !== entry.committed.endAt ||
+            if (!after.hasSaved || after.phase === "Deleted" || after.committed.startAt !== entry.committed.startAt || after.committed.endAt !== entry.committed.endAt ||
               after.committed.location !== entry.committed.location) try care.value.appointmentMoved(ref)
           }
         }
@@ -554,6 +554,37 @@ effect function coalesced(run: void!!) {
   })
 }
 
+// spec/app/notices.md, "Only the calendar dismisses an appointment or a reminder, and then it is gone everywhere"
+type ShowingAppointment = Reminded & { readonly occurrence: string }
+effect function reconcileAppointments(
+  due: readonly CalRow[], sources: readonly CalendarSource[], known: Map<string, ShowingAppointment>,
+  digest: typeof Digest.Digest.Service, notices: Notices.Shape, host: NoticeHost.Shape
+) {
+  const rows = new Map<string, CalRow>()
+  for (const r of due) {
+    const source = sources.find((s) => s.key === r.key)
+    if (!source) continue
+    const at = entryAt(source.view, r.identity.occurrenceId).remindAt
+    const key = JSON.stringify([r.key, r.identity.owner, r.identity.calendarId, r.identity.occurrenceId, r.details.startAt, at])
+    rows.set(key, r)
+  }
+  for (const [subject, at] of [...known]) {
+    if (rows.delete(at.occurrence)) continue
+    notices.send({ type: "dismissReminder", subject }, sentBy("App")) catch () => undefined
+    known.delete(subject)
+  }
+  const now = try Clock.currentTimeMillis
+  for (const [occurrence, r] of rows) {
+    const token = try Effect.catchDefect(digest.digestHex(Digest.sha256, new TextEncoder().encode(occurrence)), () => Effect.succeed(""))
+    const label = reminderSubject(r.details, now)
+    const taken = (try notices.get()).reminders
+    let subject = label
+    for (let i = 2; known.has(subject) || taken.includes(subject); i++) subject = `${label} (${i})`
+    known.set(subject, { key: r.key, id: r.identity.occurrenceId, occurrence })
+    if (!(try host.remindAppointment(subject, token))) known.delete(subject)
+  }
+}
+
 export const calendars = (linked: boolean) => Layer.effect(CalendarNews, effect {
   const digest = try Digest.Digest
   const connector = try Effect.serviceOption(Connector)
@@ -670,29 +701,13 @@ export const calendars = (linked: boolean) => Layer.effect(CalendarNews, effect 
   const rows = Stream.filter(Stream.mapEffect(Stream.fromPubSub(hub), heard), (row) => row !== undefined)
   try fork.scoped Stream.runDrain(Stream.switchMap(rows, (row) => Stream.fromEffect(ring(row))))
 
-  const known = new Map<string, Reminded>()
+  const known = new Map<string, ShowingAppointment>()
   const noticeReminders = try coalesced(effect {
     const a = try registry.get()
     const sources = try sourcesOf(a)
     const ours = surfaceOwner(try setup.get(), webView.window.location.hash) === "Ours"
     const due = shownReminders(a, sources).filter((r) => ours || r.key === tablet).sort((x, y) => x.details.startAt - y.details.startAt)
-    const same = (r: CalRow, at: Reminded) => r.key === at.key && r.identity.occurrenceId === at.id
-    for (const [subject, at] of [...known]) {
-      if (due.some((r) => same(r, at))) continue
-      notices.send({ type: "dismissReminder", subject }, sentBy("App")) catch () => undefined
-      known.delete(subject)
-    }
-    const now = try Clock.currentTimeMillis
-    for (const r of due) {
-      if ([...known.values()].some((at) => same(r, at))) continue
-      const label = reminderSubject(r.details, now)
-      const taken = (try notices.get()).reminders
-      let subject = label
-      for (let i = 2; known.has(subject) || taken.includes(subject); i++) subject = `${label} (${i})`
-      known.set(subject, { key: r.key, id: r.identity.occurrenceId })
-      const admitted = Effect.as(notices.send({ type: "remind", subject }, sentBy("App")), true) catch () => false
-      if (!admitted) known.delete(subject)
-    }
+    try reconcileAppointments(due, sources, known, digest, notices, host)
   })
 
   const earlier = try Ref.make(try proposals.get())

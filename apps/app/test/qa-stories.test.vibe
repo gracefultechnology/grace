@@ -32,6 +32,7 @@ import { accounts } from "../src/accounts.vibe"
 import { sentBy } from "../src/actors.auth.vibe"
 import { Agent, settingSteps, visitSteps } from "../src/agent.vibe"
 import { application } from "../src/app.vibe"
+import { detectBillInMessage } from "../src/mail.vibe"
 import { CalendarNews } from "../src/calendar.vibe"
 import { dayOf, instant, shownDays, startDay } from "../src/calendarWindow.vibe"
 import { CarePlatform } from "../src/carePlatform.vibe"
@@ -673,6 +674,7 @@ describe("Grace story-driven QA coverage", () => {
 
   // spec/app/handoffs.md, "Story: Open the same task from any surface"
   // spec/app/handoffs.md, "Story: Start paying a bill from the bill itself"
+  // spec/app/email.md, "A bill handoff retains verified source identity and never starts a payment"
   it.effect("handoffs resolves a confirmed email bill through the registry and opens Browser", () => effect {
     const layer = Layer.provideMerge(handoffs, Layer.mergeAll(Workspace.machine(), Setup.machine(), Email.machine()))
     provide layer {
@@ -690,7 +692,21 @@ describe("Grace story-driven QA coverage", () => {
       try box.send({ type: "readResult", readReceipt: { generation: searching.generation, succeeded: true, assets: [], suspicion: "" } }, sentBy("MailConnector"))
       const opening = try box.send({ type: "readMail", kind: "OpenMessage", ref: "msg-1", approved: true }, sentBy("MailUser"))
       const openedMsg = try box.send({ type: "readResult", readReceipt: { generation: opening.generation, succeeded: true, assets: [], suspicion: "" } }, sentBy("MailConnector"))
-      try box.send({ type: "receiveBill", generation: openedMsg.generation, ref: "msg-1", billRef: "bill-1", origin: "https://utility.example", billAccount: "acct-1", verified: true }, sentBy("MailConnector"))
+      const candidate = (body: string, fromAddress = "billing@utility.example") =>
+        detectBillInMessage({ ref: "bill-1", subject: "Your water bill", body, fromAddress }, "acct-1")
+      const bill = candidate("Help https://other.example/faq Pay it at https://utility.example/pay?statement=monthly")
+      try Effect.try(() => {
+        assert.deepEqual(bill, { billRef: "bill-1", origin: "https://utility.example", billAccount: "acct-1" })
+        assert.isUndefined(candidate("Pay at https://utility.example.unrelated.example/pay"))
+        assert.isUndefined(candidate("Pay at https://utility.example:8443/pay"))
+        assert.isUndefined(candidate("Pay at https://reader:password@utility.example/pay"))
+        assert.isUndefined(candidate("Help center https://utility.example/help"))
+        assert.isUndefined(candidate("Use https://pay.utility.example or https://utility.example/bill"))
+        assert.isUndefined(candidate("Pay at https://other.github.io/pay", "billing@utility.github.io"))
+        assert.isUndefined(candidate("Pay at https://utility.example/pay", "unverified"))
+      })
+      if (!bill) return
+      try box.send({ type: "receiveBill", generation: openedMsg.generation, ref: "msg-1", ...bill, verified: true }, sentBy("MailConnector"))
       const withBill = try box.get()
       try box.send({ type: "confirmBill", selection: Email.billSelection(withBill), confirmed: true }, sentBy("MailUser"))
       const handoffService = try Handoffs

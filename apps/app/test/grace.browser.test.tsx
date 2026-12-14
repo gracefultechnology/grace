@@ -542,6 +542,7 @@ it("opens the latest inbox message only for email delivery and returns to the sa
   surface.finished(url);
   await expect.poll(() => workspace().browser.tabs[0]?.load).toBe("Loaded");
   await tap(ui.getByRole("button", { name: "Ask Grace", exact: true }));
+  await tap(ui.getByRole("button", { name: "Collapse", exact: true }));
   const desk = await runtime.runPromise(Workspaces);
   const guide = await runtime.runPromise(Walkthrough);
   const w = workspace();
@@ -1120,7 +1121,8 @@ it('Cues on the sample bill pages (spec/app/billCues.md, "Story: See on the page
     await Effect.runPromise(Effect.provide(script(cloud, secret, [{ said: hostStarted, answer: JSON.stringify({ isQuestion: false, answers: [], ...reply }) }]), client));
     await visit(name, url);
     await expect.element(ui.getByText(reply.text)).toBeVisible();
-    await expect.poll(() => shown.length).toBeGreaterThan(before);
+    await expect.poll(() => shown.slice(before).at(-1)?.guidance.kind).toBe(name === "confirmation" ? "hide" : "show");
+    if (name !== "confirmation") expect(shown.at(-1)?.accepted).toBe(true);
     expect(workspace().assistant.conversation.origin).toBe("PageEvent");
     expect(toldGrace()).toContain(pageMoved);
   };
@@ -1133,7 +1135,8 @@ it('Cues on the sample bill pages (spec/app/billCues.md, "Story: See on the page
       await tap(ui.getByRole("button", { name: "Send", exact: true }));
     }
     await expect.element(ui.getByText(reply.text)).toBeVisible();
-    await expect.poll(() => shown.length).toBeGreaterThan(before);
+    await expect.poll(() => shown.slice(before).at(-1)?.guidance.kind).toBe("show");
+    expect(shown.at(-1)?.accepted).toBe(true);
   };
 
   const { ui, workspace } = await launch(surface.plugin, { url: cloud, key: secret });

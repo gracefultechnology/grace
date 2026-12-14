@@ -258,7 +258,9 @@ function makeOperatorAndHydrationActions(
         const now = try Clock.currentTimeMillis
         if ((try sessionSvc.get()) === session) {
           const websiteReview = review && (!session.householdId || review.householdId === session.householdId) &&
-            review.expiresAt > now && review.state.phase === "AwaitingCaregiverCoSign" ? review : undefined
+            review.expiresAt > now && review.expiresAt <= now + 15 * 60 * 1000 &&
+            review.state.phase === "AwaitingCaregiverCoSign" ? review : undefined
+          if (websiteReview) hydrated = true
           try sync(() => billStore.update((previous) =>
             previous.websiteReview === before ? { ...previous, websiteReview } : previous,
           ))

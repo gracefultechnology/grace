@@ -141,7 +141,9 @@ function makeBillCoSignActions(
         (try sync(() => billStore.get().websiteReview?.requestId)) === requestId, "This bill changed. Review the latest request.")
       const ack = try enclave.reviewWebsiteBill(requestId, approve)
       try ensureAllowed((try sessionSvc.get()) === session && ack.householdId === review.householdId &&
-        ack.state.serverRecord.payeeRef === state.serverRecord.payeeRef &&
+        ack.requestId === requestId && ack.expiresAt === review.expiresAt && ack.expiresAt > (try Clock.currentTimeMillis) &&
+        ack.state.householdAutoLimitCents === state.householdAutoLimitCents && ack.state.askEveryTime === state.askEveryTime &&
+        ack.state.carePlan === state.carePlan && ack.state.serverRecord.payeeRef === state.serverRecord.payeeRef &&
         ack.state.serverRecord.amountCents === state.serverRecord.amountCents, "I couldn’t verify the bill decision.")
       try sync(() => billStore.update((previous) =>
         previous.websiteReview?.requestId === requestId ? { ...previous, websiteReview: undefined } : previous,

@@ -1014,13 +1014,19 @@ it.effect(
         serverRecord: { payeeRef: "https://water.example", fundingTokenRef: "website:" + requestId,
           channel: "OnlinePortal", amountCents: 8420, confirmationRef: "" },
       }
-      const websiteReview = { requestId, expiresAt: 4102444800000, state }
-      const wire = { householdId: "household-1", vertical: "bill-pay", websiteReview }
+      const websiteReview = { requestId, expiresAt: (try Clock.currentTimeMillis) + 10 * 60 * 1000, state }
+      const policy = {
+        ...state, phase: "BillIdle", coSignRequired: false,
+        serverRecord: { ...state.serverRecord, payeeRef: "", fundingTokenRef: "", amountCents: 0 },
+      }
+      const wire = { householdId: "household-1", vertical: "bill-pay", state: policy, websiteReview }
       provide connected(website) {
         const shell = try CompanionShell
         const store = (try BillCoSignStore).store
         for (const invalid of [
           { ...wire, householdId: "different" },
+          { ...wire, state: { ...policy, askEveryTime: true } },
+          { ...wire, websiteReview: { ...websiteReview, expiresAt: websiteReview.expiresAt + 900000 } },
           { ...wire, websiteReview: { ...websiteReview, expiresAt: -1 } },
           { ...wire, websiteReview: { ...websiteReview, requestId: "mismatched" } },
         ]) {
@@ -1049,6 +1055,25 @@ it.effect(
           assert.strictEqual(store.get().websiteReview, undefined)
           assert.deepStrictEqual(website.bodies.at(-1), { action: "caregiverCoSignBill", websiteRequestId: requestId })
           assert.strictEqual(website.requests.length, before + 2)
+        })
+        const next = {
+          ...websiteReview, requestId: "website-2",
+          state: { ...state, serverRecord: { ...state.serverRecord, fundingTokenRef: "website:website-2" } },
+        }
+        try sync(() => { website.websiteBill = { ...wire, websiteReview: next } })
+        try shell.hydrateFromEnclave()
+        const declined = { ...next, state: { ...next.state, phase: "BillHalted" } }
+        try sync(() => { website.websiteBill = { ...wire, websiteReview: { ...declined, expiresAt: next.expiresAt + 1 } } })
+        const altered = try exit(shell.decideWebsiteBill(next.requestId, false))
+        try Effect.try(() => {
+          assert.strictEqual(Exit.isFailure(altered), true)
+          assert.strictEqual(store.get().websiteReview?.requestId, next.requestId)
+        })
+        try sync(() => { website.websiteBill = { ...wire, websiteReview: declined } })
+        try shell.decideWebsiteBill(next.requestId, false)
+        try Effect.try(() => {
+          assert.strictEqual(store.get().websiteReview, undefined)
+          assert.deepStrictEqual(website.bodies.at(-1), { action: "haltBillPayment", websiteRequestId: next.requestId })
         })
       }
     },

@@ -39,6 +39,7 @@ export service NoticeHost {
   close(id: number): void!!
   askHer(kind: AskKind, app: NoticeApp, subject: string): (number | undefined)!!
   settleAsk(id: number): void!!
+  remindAppointment(subject: string, occurrence: string): boolean!!
   remindDue(subject: string): void!!
   dismissDue(subject: string): void!!
   readAloud(): boolean!!
@@ -210,7 +211,46 @@ effect function attachCareNoticeSync(
   try fork.scoped Stream.runForEach(care.changes, (snapshot) => syncCare(snapshot))
 }
 
-const host = (wifi: WiFiPlugin | undefined, reminderPort?: ReminderPlugin) => Layer.effect(NoticeHost, effect {
+function accountNoticeStreams(accounts: Accounts.Shape, setups: Setup.Shape, shelf: Instances.Shape) {
+  effect function causesOf(registry: Registry) {
+    const mail: Stream.Stream<MailSource>[] = []
+    const calendars: Stream.Stream<CalendarSource>[] = []
+    for (const account of registry.accounts) {
+      if (account.use.mail) {
+        const box = shelf.mail(account.id) catch () => undefined
+        if (box !== undefined) mail.push(Stream.map(box.changes, (mailbox) => ({ account: account.id, mailbox })))
+      }
+      if (account.use.calendar) {
+        const calendar = shelf.calendar(account.id) catch () => undefined
+        if (calendar !== undefined) calendars.push(Stream.map(calendar.changes, (view) => ({ key: account.id, view })))
+      }
+    }
+    const sources: Stream.Stream<readonly MailSource[]> = mail.length === 0 ? Stream.make([]) : Stream.zipLatestAll(...mail)
+    const views: Stream.Stream<readonly CalendarSource[]> = calendars.length === 0 ? Stream.make([]) : Stream.zipLatestAll(...calendars)
+    return Stream.map(Stream.zipLatest(sources, views), ([currentMail, currentCalendars]) => {
+      const mailId = homeSignIn(registry, [...currentMail])
+      const id = mailId === 0 ? homeCalendarSignIn(registry, [...currentCalendars]) : mailId
+      const named = registry.accounts.find((a) => a.id === id)
+      return { signIn: named === undefined ? "" : named.name || named.address, noEmail: showsConnect(registry) }
+    })
+  }
+  const owners = Stream.changes(Stream.map(setups.changes, (s) => surfaceOwner(s, webView.window.location.hash)))
+  const tablet = Stream.switchMap(accounts.changes, (registry) => Stream.unwrap(causesOf(registry)))
+  const hosted = Stream.map(setups.changes, (s) => ({ signIn: "", noEmail: managedMailMissing(s) }))
+  const causes = Stream.changesWith(Stream.switchMap(owners, (owner) => owner === "Ours" ? tablet : owner === "Hosted" ? hosted : Stream.empty), (a, b) => a.signIn === b.signIn && a.noEmail === b.noEmail)
+  const mailReviewStreams = Stream.switchMap(accounts.changes, (registry) => Stream.unwrap(effect {
+    const watching: Stream.Stream<boolean>[] = []
+    for (const account of registry.accounts) {
+      if (!account.use.mail) continue
+      const box = shelf.mail(account.id) catch () => undefined
+      if (box !== undefined) watching.push(Stream.map(box.changes, (m) => m.sendStatus === "Reviewing"))
+    }
+    return watching.length === 0 ? Stream.make(false) : Stream.map(Stream.zipLatestAll(...watching), (flags) => flags.some(Boolean))
+  }))
+  return { causes, mailReviewStreams }
+}
+
+const host = (appointments: Map<string, string>, wifi: WiFiPlugin | undefined, reminderPort?: ReminderPlugin) => Layer.effect(NoticeHost, effect {
   const notices = try Notices
   const workspace = try Workspaces
   const requests = try WebsiteRequests
@@ -279,32 +319,7 @@ const host = (wifi: WiFiPlugin | undefined, reminderPort?: ReminderPlugin) => La
 
   const connection = Stream.changes(Stream.concat(Stream.fromEffect(connected(wifi)), Stream.drop(Stream.changes(Stream.map(workspace.changes, (w) => w.device.connectivity === "Online")), 1)))
   try fork.scoped Stream.runForEach(connection, (online) => Effect.orDie(notices.send({ type: "observeConnection", online }, sentBy("Host"))))
-  effect function causesOf(registry: Registry) {
-    const mail: Stream.Stream<MailSource>[] = []
-    const calendars: Stream.Stream<CalendarSource>[] = []
-    for (const account of registry.accounts) {
-      if (account.use.mail) {
-        const box = shelf.mail(account.id) catch () => undefined
-        if (box !== undefined) mail.push(Stream.map(box.changes, (mailbox) => ({ account: account.id, mailbox })))
-      }
-      if (account.use.calendar) {
-        const calendar = shelf.calendar(account.id) catch () => undefined
-        if (calendar !== undefined) calendars.push(Stream.map(calendar.changes, (view) => ({ key: account.id, view })))
-      }
-    }
-    const sources: Stream.Stream<readonly MailSource[]> = mail.length === 0 ? Stream.make([]) : Stream.zipLatestAll(...mail)
-    const views: Stream.Stream<readonly CalendarSource[]> = calendars.length === 0 ? Stream.make([]) : Stream.zipLatestAll(...calendars)
-    return Stream.map(Stream.zipLatest(sources, views), ([currentMail, currentCalendars]) => {
-      const mailId = homeSignIn(registry, [...currentMail])
-      const id = mailId === 0 ? homeCalendarSignIn(registry, [...currentCalendars]) : mailId
-      const named = registry.accounts.find((a) => a.id === id)
-      return { signIn: named === undefined ? "" : named.name || named.address, noEmail: showsConnect(registry) }
-    })
-  }
-  const owners = Stream.changes(Stream.map(setups.changes, (s) => surfaceOwner(s, webView.window.location.hash)))
-  const tablet = Stream.switchMap(accounts.changes, (registry) => Stream.unwrap(causesOf(registry)))
-  const hosted = Stream.map(setups.changes, (s) => ({ signIn: "", noEmail: managedMailMissing(s) }))
-  const causes = Stream.changesWith(Stream.switchMap(owners, (owner) => owner === "Ours" ? tablet : owner === "Hosted" ? hosted : Stream.empty), (a, b) => a.signIn === b.signIn && a.noEmail === b.noEmail)
+  const { causes, mailReviewStreams } = accountNoticeStreams(accounts, setups, shelf)
   try fork.scoped Stream.runForEach(causes, ({ signIn, noEmail }) => Effect.orDie(notices.send({ type: "observeAccounts", signIn, noEmail }, sentBy("Host"))))
   const workspaceView = Stream.changesWith(
     Stream.map(workspace.changes, ({ device, assistant, commitment }) => ({
@@ -317,15 +332,6 @@ const host = (wifi: WiFiPlugin | undefined, reminderPort?: ReminderPlugin) => La
   )
   const requestBlocked = Stream.changes(Stream.map(requests.changes, (r) => presented(r).id !== 0))
   const proposalBlocked = Stream.changes(Stream.map(proposals.changes, (q) => asking(q) && q.agreed === 0))
-  const mailReviewStreams = Stream.switchMap(accounts.changes, (registry) => Stream.unwrap(effect {
-    const watching: Stream.Stream<boolean>[] = []
-    for (const account of registry.accounts) {
-      if (!account.use.mail) continue
-      const box = shelf.mail(account.id) catch () => undefined
-      if (box !== undefined) watching.push(Stream.map(box.changes, (m) => m.sendStatus === "Reviewing"))
-    }
-    return watching.length === 0 ? Stream.make(false) : Stream.map(Stream.zipLatestAll(...watching), (flags) => flags.some(Boolean))
-  }))
   const scene = Stream.mergeAll([
     Stream.as(workspaceView, undefined),
     Stream.as(requestBlocked, undefined),
@@ -459,6 +465,15 @@ const host = (wifi: WiFiPlugin | undefined, reminderPort?: ReminderPlugin) => La
         try PubSub.publish(replies, Reply.SettleAsk({ id, app: existing.app, kind: existing.kind, subject: existing.subject }))
       }
     },
+    effect remindAppointment(subject: string, occurrence: string) {
+      return try serial(effect {
+        if (appointments.has(subject)) return false
+        if (occurrence) appointments.set(subject, occurrence)
+        const admitted = Effect.as(notices.send({ type: "remind", subject }, sentBy("App")), true) catch () => false
+        if (!admitted) appointments.delete(subject)
+        return admitted
+      })
+    },
     effect remindDue(subject: string) {
       serial(notices.send({ type: "remindDue", subject }, sentBy("App"))) catch () => undefined
     },
@@ -490,7 +505,10 @@ effect function connected(wifi: WiFiPlugin | undefined): boolean!! {
 
 // spec/app/notices.md, "One waiting notice shows, for the first cause in Camilla's order, then what waits on her answer"
 const setupDays = Schema.fromJsonString(Schema.Struct({ first: Schema.Int, told: Schema.NullOr(Schema.Int) }))
-const setupMachine = Layer.effect(Notices, effect {
+// spec/app/notices.md, "Only the calendar dismisses an appointment or a reminder, and then it is gone everywhere"
+const closedLimit = 256
+const closedOccurrences = Schema.fromJsonString(Schema.Array(Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/))))
+const setupMachine = (appointments: Map<string, string>) => Layer.effect(Notices, effect {
   const storage = Option.getOrUndefined(try Effect.serviceOption(KeyValueStore.KeyValueStore))
   const key = "notices/email-setup"
   const raw = storage ? (storage.get(key) catch () => undefined) : undefined
@@ -500,8 +518,30 @@ const setupMachine = Layer.effect(Notices, effect {
   const voiceKey = "notices/reminder-voice"
   const voice = storage ? (storage.get(voiceKey) catch () => undefined) : undefined
   const state = try Ref.make({ ...initial, emailDays: elapsed, emailToldToday: saved?.told === today, speakReminders: voice !== "off" })
-  return try machineOver(() => Ref.get(state), effect (next) => {
+  const closedKey = "notices/closed-appointments"
+  const held = storage ? (storage.get(closedKey) catch () => undefined) : undefined
+  const closed = new Set<string>(Option.getOrUndefined(Schema.decodeUnknownOption(closedOccurrences)(held))?.slice(-closedLimit))
+  effect function load() {
+    const current = try Ref.get(state)
+    const restored = [...appointments].filter(([subject, id]) => closed.has(id) && !current.closedAppointments.includes(subject)).map(([subject]) => subject)
+    return restored.length === 0 ? current : { ...current, closedAppointments: [...current.closedAppointments, ...restored] }
+  }
+  return try machineOver(load, effect (next) => {
     const previous = try Ref.get(state)
+    let changed = false
+    for (const [subject, id] of appointments) {
+      if (previous.reminders.includes(subject) && !next.reminders.includes(subject)) {
+        appointments.delete(subject)
+        if (closed.delete(id)) changed = true
+      } else if (next.closedAppointments.includes(subject) && !closed.has(id)) {
+        closed.add(id)
+        changed = true
+      }
+    }
+    if (storage && changed) {
+      if (closed.size) storage.set(closedKey, JSON.stringify([...closed].slice(-closedLimit))) catch () => undefined
+      else storage.remove(closedKey) catch () => undefined
+    }
     if (storage && previous.speakReminders !== next.speakReminders) {
       storage.set(voiceKey, next.speakReminders ? "on" : "off") catch () => undefined
     }
@@ -517,4 +557,7 @@ const setupMachine = Layer.effect(Notices, effect {
   })
 })
 
-export const notices = (wifi: WiFiPlugin | undefined, reminders?: ReminderPlugin) => Layer.provideMerge(host(wifi, reminders), setupMachine)
+export const notices = (wifi: WiFiPlugin | undefined, reminders?: ReminderPlugin) => Layer.unwrap(effect {
+  const appointments = new Map<string, string>()
+  return Layer.provideMerge(host(appointments, wifi, reminders), setupMachine(appointments))
+})
