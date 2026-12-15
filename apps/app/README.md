@@ -422,7 +422,7 @@ pnpm --filter @repo/app android --abi arm64-v8a --website-twins "$(node "$TWINS/
 node "$TWINS/qa/android.mjs" grace "$SESSION" "$TEST_APK" --hold
 ```
 
-On x86_64, use `--abi x86_64`. Set `TEST_APK` to the path printed by the build. This standalone debug APK trusts only the session's temporary public issuer on `127.0.0.1` and is kept out of the usual Android distribution. Rebuild for each new session. The second command opens Internet on a fresh Android emulator, visits each of the 17 local websites and leaves the directory open for practice. Press Enter to discard the device or omit `--hold` to close automatically. Use only made-up data. No account is required.
+On x86_64, use `--abi x86_64`. Set `TEST_APK` to the path printed by the build. This standalone debug APK trusts only the session's temporary public issuer on `127.0.0.1` and is kept out of the usual Android distribution. Rebuild for each new session. The second command opens Internet on a fresh Android emulator, visits each of the 17 local websites and leaves the directory open for practice. Press Enter to discard the device. Omit `--hold` for the automated read-only tour. It opens a demo account on each site, searches, checks the selected result against the visible page and saved state, then closes the device. Use only made-up data. No account is required.
 
 ### The agent
 
