@@ -28,7 +28,7 @@ export effect function localPlans(store: KeyValueStore.KeyValueStore | undefined
 
 export function serializedReminder(r: TabletReminder) {
   return {
-    id: r.id, title: r.title, timeIso: r.timeLabel, startDate: r.startDate, history: r.history, kind: r.kind, photoRef: r.photoRef,
+    id: r.id, title: r.title, timeIso: r.timeLabel, startDate: r.startDate, history: r.history, photoRef: r.photoRef,
     recurrence: r.recurrence, days: r.days.map(String), tellFamily: r.tellFamily, notes: r.notes,
     ...(r.outcomeDate ? { outcomeDate: r.outcomeDate, done: r.outcome === "Done", outcome: r.outcome,
       snoozes: r.snoozes, snoozedUntilIso: r.snoozedUntilIso } : {}),

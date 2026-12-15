@@ -814,7 +814,6 @@ export const ReminderItemSchema = Schema.Struct({
   startDate: Schema.optionalKey(ReminderDay),
   outcomeDate: Schema.optionalKey(ReminderDay),
   recurrence: Schema.optionalKey(Schema.Literals(["Daily", "OnDays", "Once"])),
-  kind: Schema.optionalKey(NonBlankText),
   notes: Schema.optionalKey(Schema.String),
   photoRef: Schema.optionalKey(Schema.String),
   tellFamily: Schema.optionalKey(Schema.Boolean),

@@ -382,10 +382,10 @@ pure def lawRingMarksAJustSavedAppointment(key: int, before: V::CalendarView, af
 Calendar shows appointments, and Reminders shows reminders. In Calendar's
 selected day, Camilla's `calRow` shape holds one Reminders row: on the left
 the day, then "Reminders" and "3 of 5 done · Next: Water at 3 pm", "All
-done" or "Morning pills not done yet"; tapping it opens Reminders. Grace is
+done" or "Water the plants not done yet"; tapping it opens Reminders. Grace is
 shown the appointments first, then today's reminders on a line of their own.
 The sleep screen keeps `drawSleep`'s one line and no buttons: a reminder
-waiting on her ("Morning pills · not done yet"), else her ride today ("Your
+waiting on her ("Water the plants · not done yet"), else her ride today ("Your
 car comes at 9:20 am"), else her next appointment.
 
 ### The Reminders card shows one state of today's reminders, and never one that is not so
