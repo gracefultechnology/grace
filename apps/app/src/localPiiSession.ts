@@ -289,26 +289,20 @@ export function createKnownSecretRedactor(secrets: readonly string[]): KnownSecr
     const state = queue[head];
     head += 1;
     const current = nodes[state];
+    const linkChild = (code: number, next: number) => {
+      const failState = acTransition(nodes, current.fail, code);
+      nodes[next].fail = failState;
+      if (nodes[failState].matchLength > nodes[next].matchLength) {
+        nodes[next].matchLength = nodes[failState].matchLength;
+      }
+      queue.push(next);
+    };
     for (let code = 0; code < 128; code += 1) {
       const next = current.ascii[code];
-      if (next !== -1) {
-        const failState = acTransition(nodes, current.fail, code);
-        nodes[next].fail = failState;
-        if (nodes[failState].matchLength > nodes[next].matchLength) {
-          nodes[next].matchLength = nodes[failState].matchLength;
-        }
-        queue.push(next);
-      }
+      if (next !== -1) linkChild(code, next);
     }
     if (current.extra !== undefined) {
-      for (const [code, next] of current.extra) {
-        const failState = acTransition(nodes, current.fail, code);
-        nodes[next].fail = failState;
-        if (nodes[failState].matchLength > nodes[next].matchLength) {
-          nodes[next].matchLength = nodes[failState].matchLength;
-        }
-        queue.push(next);
-      }
+      for (const [code, next] of current.extra) linkChild(code, next);
     }
   }
 
