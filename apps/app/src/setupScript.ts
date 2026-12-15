@@ -481,8 +481,8 @@ export const nodes: Record<NodeId, Node> = {
   },
   email: {
     step: 3,
-    intro: () => "Next, your email and calendar.",
-    say: () => "Do you use Google or Apple for them? I can bring both in, so I can read your email to you and keep track of your appointments.",
+    intro: () => "Let’s bring your calendar and email in.",
+    say: () => "Do you use Google or Apple?",
     show: () => "Do you use Google or Apple?",
     options: () => [
       { label: "Google", match: /google|gmail|android|try again/u, go: (): Step => ({ to: "emailSignIn", patch: { provider: "Google" }, act: { kind: "google" } }) },

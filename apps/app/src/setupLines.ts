@@ -45,7 +45,7 @@ export const stepCopy: Record<SetupStage, { readonly line: string; readonly show
   ComfortStep: { line: "Is the writing easy to read?", show: "Is the writing easy to read?" },
   WifiStep: { line: "Next, let’s get you online. Which one is your Wi‑Fi?", show: "Which one is your Wi‑Fi?" },
   AccountStep: { line: "Now, your Grace account. What’s your mobile number?", show: "What’s your mobile phone number?" },
-  EmailStep: { line: "Next, your email and calendar. Do you use Google or Apple for them? I can bring both in, so I can read your email to you and keep track of your appointments.", show: "Do you use Google or Apple?" },
+  EmailStep: { line: "Let’s bring your calendar and email in. Do you use Google or Apple?", show: "Do you use Google or Apple?" },
   NameStep: { line: "Now, a little about you. What should I call you?", show: "What should I call you?" },
   TogetherStep: { line: "Next, how to ask me for help, any time. Just say, Hey Grace. Try it now.", show: "Say “Hey Grace”" },
   FirstTryStep: { line: "Let’s practice a task together. Ask me, what’s on my calendar today?", show: `Ask me “${firstQuestion}”` },
