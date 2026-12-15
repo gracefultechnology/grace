@@ -586,32 +586,26 @@ pure def stepVoiceToldIsKept(before: Setup, after: Setup): bool = before.voiceTo
 ### Google's sign-in opens over Email and calendar, and Back or Not now leaves it
 
 On Email and calendar, once she chooses Google while the tablet is online,
-and her Grace account is not yet made, the one Google sign-in on the
-tablet's own account picker both makes her Grace account from her Google
-account and, in the same consent, connects her email and calendar with the
-same permissions Grace's own connection asks for; Email and calendar then
-passes once the account is reported connected. If she signs in but turns
-the email and calendar access down, Grace goes on to Google's own sign-in
-for them as below. If the sign-in does not finish, Grace says it failed and
-offers Try again and Do this later; set-up shows nothing borrowed from
-Settings. The moment she chooses Google, Grace starts opening Google's own
-sign-in over set-up, says only "I'll open Google's sign-in now.", and shows
-her Google answer turning until Google comes back. She does every tap and
-all the typing there, however long Google's pages take, including adding a
-Google account to a tablet that has none. While it is open, set-up says no
-new line, never prompts her again, never opens Google a second time, and
-takes no other answer; a sign-in still in progress is never a failure. It closes in one of three ways, and
-set-up says one reply for each. Signed in: "That worked. Your email and
-calendar are connected.", and Email and calendar passes once the account is
-reported connected. Left, by Android's Back or by her saying Not now, which
-makes Grace close it: Grace says "All right. We can do this later, or
-someone can help you.", Email and calendar is put off at its stated cost,
-and set-up moves on to About you. Failed: Grace says nothing was connected
-and offers Try again and Not now; while the tablet is offline she says that
-Google needs the internet. While it is open she can still talk to Grace: Android
-shows that the microphone is in use, "Not now", "Skip this" or "Do it later"
-close it as Back does, and anything else is answered as [help that stays
-out of her transcript](./conversation.md#help-during-googles-sign-in-stays-out-of-her-transcript).
+and her Grace account is not yet made, Grace opens her account page in
+Chrome's side sheet beside set-up, as "Google sign-in stays with the surface
+that started it" says. There Google's web sign-in makes her Grace account,
+she can connect her email and calendar with the permissions Grace's own
+connection asks for, and she confirms signing in on the tablet, which closes
+the sheet. Email and calendar passes once the account is reported connected.
+If she comes back signed in without connecting them, Grace opens the same
+page in the side sheet again for Google's consent to them. Set-up shows
+nothing borrowed from Settings. The moment she chooses Google, Grace starts
+opening the sheet, says only "I'll open Google's sign-in now.", and shows her
+Google answer turning until the sheet closes. She does every tap and all the
+typing there, however long Google's pages take. While it is open, set-up says
+no new line, never prompts her again, never opens it a second time, and takes
+no other answer; a sign-in still in progress is never a failure. It closes in
+one of two ways, and set-up says one reply for each. Signed in and connected:
+"That worked. Your email and calendar are connected.", and Email and calendar
+passes. Closed without that, by the sheet's close button or Android's Back,
+or after Google showed an error: Grace says nothing was connected and offers
+Try again and Do this later; while the tablet is offline she says that
+Google needs the internet.
 
 ```quint
 pure def canOpenGoogle(s: Setup): bool =
@@ -1085,25 +1079,30 @@ pure def lawMembershipCodesRequireAnInactiveAccount(account: GraceAccount): bool
 
 ### Google sign-in stays with the surface that started it
 
-Sign in with Google on the tablet opens the Android Google account picker.
-The person can choose the account they want, including one they need to add
-to Android. Right after she picks it, the same Google sheet asks her for
-the email and calendar permissions Grace's own connection asks for, and
-Grace passes Google's one-use code with the sign-in so that one consent
-also connects her email and calendar; turning that part down still signs
-her in, with nothing connected. Grace receives the result in the app and checks its own session.
-Cancelling the picker or finding it unavailable leaves the person in Grace.
-The tablet does not open Grace's public account page to sign in. Sign-in
-started on the public web page uses Google's web flow and returns to Grace
-on the web. A browser approval already started on an older tablet still
-requires the existing explicit confirmation and verified return.
+Sign in with Google on the tablet, from set-up or from Account settings,
+opens Grace's account page in Chrome's side sheet beside Grace, carrying the
+tablet's own sign-in request. There she signs in with Google's web sign-in,
+which makes her Grace account, and confirms signing in on the tablet, which
+brings her back to Grace with the tablet signed in. Her Google account is
+never added to Android, so a work account cannot ask the tablet for a screen
+lock. She connects her email and calendar on that same page in the side
+sheet, with Google's own consent for the permissions Grace's own connection
+asks for, which the service keeps exactly as it keeps that connection; this
+is a second Google screen until Google's sign-in can ask for those
+permissions itself. Grace checks its own session when the sheet closes.
+Closing the sheet or finding no browser to show it leaves the person in
+Grace. The tablet never runs Google's web sign-in inside Grace and never
+uses Android's account picker to sign in. Sign-in started on the public web
+page uses Google's web flow and returns to Grace on the web; the sheet's
+return to the tablet still requires her explicit confirmation and a verified
+return.
 
 ```quint
 type GoogleSignInEntry = TabletGoogleEntry | WebGoogleEntry
-type GoogleSignInSurface = AndroidGooglePicker | BrowserGoogleFlow
+type GoogleSignInSurface = AndroidGooglePicker | ChromeSignInSheet | BrowserGoogleFlow
 pure def mayStartGoogleSignIn(entry: GoogleSignInEntry, surface: GoogleSignInSurface, account: GraceAccount): bool =
   match entry {
-    | TabletGoogleEntry => surface == AndroidGooglePicker and mayBeginDeviceSignIn(account)
+    | TabletGoogleEntry => surface == ChromeSignInSheet and mayBeginDeviceSignIn(account)
     | WebGoogleEntry => surface == BrowserGoogleFlow and (match account {
         | GraceSignedOut(providers) => providers.google
         | _ => false
@@ -1111,7 +1110,9 @@ pure def mayStartGoogleSignIn(entry: GoogleSignInEntry, surface: GoogleSignInSur
   }
 pure def lawGoogleSignInCannotChangeEntry(account: GraceAccount): bool =
   not(mayStartGoogleSignIn(TabletGoogleEntry, BrowserGoogleFlow, account)) and
-  not(mayStartGoogleSignIn(WebGoogleEntry, AndroidGooglePicker, account))
+  not(mayStartGoogleSignIn(TabletGoogleEntry, AndroidGooglePicker, account)) and
+  not(mayStartGoogleSignIn(WebGoogleEntry, AndroidGooglePicker, account)) and
+  not(mayStartGoogleSignIn(WebGoogleEntry, ChromeSignInSheet, account))
 ```
 
 ### A supported email code can sign in on the tablet
@@ -1946,6 +1947,7 @@ pure def lawOnlyMatchingRemovalAcknowledgementClearsCopy(stores: PasswordStores,
 import nativeBridge.* from "../kinds/nativeBridge"
 pure val graceAccountStatusCall: NativeCall = { plugin: "GraceAccount", method: "status", does: "reportGraceAccount", as: "", platforms: Set(Android, Desktop), permissions: Set(Keychain), machine: reflected }
 pure val graceAccountBeginSignInCall: NativeCall = { plugin: "GraceAccount", method: "beginSignIn", does: "", as: "", platforms: Set(Android, Desktop), permissions: Set(Network), machine: reflected }
+pure val graceAccountOpenAccountPageCall: NativeCall = { plugin: "GraceAccount", method: "openAccountPage", does: "", as: "", platforms: Set(Android), permissions: Set(Network), machine: reflected }
 pure val graceAccountSignOutCall: NativeCall = { plugin: "GraceAccount", method: "signOut", does: "reportGraceAccount", as: "", platforms: Set(Android, Desktop), permissions: Set(Keychain), machine: reflected }
 pure val graceAccountCleanupLegacyCall: NativeCall = { plugin: "GraceAccount", method: "cleanupLegacySignIn", does: "reportGraceAccount", as: "", platforms: Set(Android, Desktop), permissions: Set(Keychain), machine: reflected }
 pure val graceAccountConnectGoogleCall: NativeCall = { plugin: "GraceAccount", method: "connectGoogle", does: "reportGraceAccount", as: "", platforms: Set(Android, Desktop), permissions: Set(Network), machine: reflected }

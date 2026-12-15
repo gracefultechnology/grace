@@ -8,7 +8,7 @@ import {
   validDeviceCallbackCode,
 } from "./accountAuth.egress.vibe"
 import {
-  graceAccountBeginSignInCall, graceAccountCleanupLegacyCall, graceAccountCloseGoogleCall, graceAccountConnectGoogleCall, graceAccountDisconnectGoogleCall, graceAccountReadGoogleCall, graceAccountSendSignInCodeCall, graceAccountSignOutCall, graceAccountStatusCall,
+  graceAccountBeginSignInCall, graceAccountCleanupLegacyCall, graceAccountCloseGoogleCall, graceAccountConnectGoogleCall, graceAccountDisconnectGoogleCall, graceAccountOpenAccountPageCall, graceAccountReadGoogleCall, graceAccountSendSignInCodeCall, graceAccountSignOutCall, graceAccountStatusCall,
   type GoogleLink, type GraceAccount, accountDetails, accountDetailsShown, googleAddress, googlePermissions, type GracePlan, type MailLeaseUpgradePhase, Schemas as SetupSchemas, type SecretRedemptionCode, type SecretSignInCode, type TabletAccountDetails, type TabletMailAuthority, hasActiveSubscription, isTheRequestsOwnReturn, Machine as Setup, mayBeginMailLeaseUpgrade, mayCancelMailLeaseUpgrade, mayCleanupLegacySignIn, mayOfferGoogleLink, mayOpenBillingPortal, mayRedeemMembershipCode, mayStartCheckout, mayStartGoogleConsent, mayStartGoogleSignIn, mayUseTabletEmailCode, tabletAccount, tabletSignInConfirmed, webAccountId
 } from "../gen/app__setup.effect.vibe"
 import { gracePrivateViewProtectCall } from "../gen/app__shell.effect.vibe"
@@ -107,7 +107,7 @@ const clearDevice = () => Effect.try(() => webView.window.sessionStorage.removeI
 export type CodeProvider = "email" | "sms"
 type UpgradeOperation = { kind: "beginLeaseUpgrade" } | { kind: "cancelLeaseUpgrade" }
 type AccountOperation =
-  | { kind: "refresh" | "signIn" | "signOut" | "cleanupLegacySignIn" | "checkout" | "portal" | "cancelDevice" | "disconnectGoogle" | "cancelSignInCode" }
+  | { kind: "refresh" | "signIn" | "signOut" | "cleanupLegacySignIn" | "checkout" | "portal" | "cancelDevice" | "disconnectGoogle" | "cancelSignInCode" | "openAccountPage" }
   | { kind: "authorizeDevice"; expectedAccountId: string }
   | { kind: "sendCode"; provider: CodeProvider; address: string }
   | { kind: "redeemMembershipCode"; code: SecretRedemptionCode; expectedAccountId: string }
@@ -424,7 +424,7 @@ export const graceAccount = (native: boolean, hasLocalConnector: boolean, plugin
         return true
       }
       const current = try refresh()
-      if (operation.kind === "signIn" && mayStartGoogleSignIn("TabletGoogleEntry", "AndroidGooglePicker", current)) return Effect.as(queryNativeCall(
+      if (operation.kind === "signIn" && mayStartGoogleSignIn("TabletGoogleEntry", "ChromeSignInSheet", current)) return Effect.as(queryNativeCall(
         graceAccountBeginSignInCall.instance,
         nativePlatformFor(graceAccountBeginSignInCall.instance),
         () => tryPromise(() => plugin.beginSignIn()),
@@ -451,6 +451,11 @@ export const graceAccount = (native: boolean, hasLocalConnector: boolean, plugin
         return verified.kind === "signedIn" && (try refresh()).tag === "GraceDeviceSignedIn"
       }
       if (current.tag !== "GraceDeviceSignedIn") return false
+      if (operation.kind === "openAccountPage") {
+        if (plugin.openAccountPage === undefined || !mayOfferGoogleLink(current, (try setup.get()).googleLink)) return false
+        try queryNativeCall(graceAccountOpenAccountPageCall.instance, nativePlatformFor(graceAccountOpenAccountPageCall.instance), () => tryPromise(() => plugin.openAccountPage?.() ?? Promise.resolve()))
+        return accountDetails(try refresh()).tag === "TabletAccountKnown" && (try setup.get()).googleLink.tag === "GoogleLinkConnected"
+      }
       if (operation.kind === "connectGoogle" || operation.kind === "disconnectGoogle") {
         const member = accountDetails(current)
         const link = (try setup.get()).googleLink
@@ -567,7 +572,7 @@ export const graceAccount = (native: boolean, hasLocalConnector: boolean, plugin
       try accepted(transport, "/api/auth/logout", "POST")
       return (try refresh(true)).tag === "GraceSignedOut"
     }
-    if (operation.kind === "checkout" ? !mayStartCheckout(account) : !mayOpenBillingPortal(account)) return false
+    if (operation.kind === "openAccountPage" || (operation.kind === "checkout" ? !mayStartCheckout(account) : !mayOpenBillingPortal(account))) return false
     try openBilling(transport, operation.kind)
     return true
   }
