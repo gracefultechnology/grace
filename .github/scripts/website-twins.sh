@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-revision=172b69b181689fe4841835a090063a2199aa18a1
+revision=5ff92f38dbb4d9785b73306e85a19be0bfa77c0a
 if [[ ! -c /dev/kvm ]]; then
   echo "::notice::The Android website tour requires a runner with hardware virtualization."
   echo 'Android website tour skipped. No /dev/kvm on this runner.' >> "$GITHUB_STEP_SUMMARY"
