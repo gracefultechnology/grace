@@ -9,11 +9,13 @@ if [[ ! -c /dev/kvm ]]; then
 fi
 work=$(mktemp -d "$RUNNER_TEMP/grace-twins.XXXXXXXX")
 server=
+granted=0
 cleanup() {
   if [[ -n "$server" ]]; then
     kill "$server" 2>/dev/null || true
     wait "$server" || true
   fi
+  if [[ $granted = 1 ]]; then sudo -n /usr/bin/setfacl -x "u:$UID" /dev/kvm; fi
   chmod -R u+w "$work"
   rm -rf "$work"
 }
@@ -41,11 +43,18 @@ certificate=$("${isolated[@]}" node "$twins/qa/android.mjs" --certificate "$work
 pnpm --filter @repo/app android --abi x86_64 --website-twins "$certificate"
 mapfile -t apks < <(find apps/app/artifacts/website-twins -name launcher-debug.apk -newer "$work/session.json" -type f)
 test "${#apks[@]}" = 1
-run=()
 if [[ ! -w /dev/kvm ]]; then
-  test "$(stat -c '%G' /dev/kvm)" = kvm
-  run=(sudo -n -u "$(id -un)" -g kvm --)
+  test "$RUNNER_ENVIRONMENT" = github-hosted
+  if [[ ! -x /usr/bin/setfacl ]]; then
+    sudo -n apt-get update -qq
+    sudo -n apt-get install -y acl
+  fi
+  acl=$(/usr/bin/getfacl -ncp /dev/kvm)
+  if grep -q "^user:$UID:" <<< "$acl"; then exit 1; fi
+  sudo -n /usr/bin/setfacl -m "u:$UID:rw" /dev/kvm
+  granted=1
 fi
-"${run[@]}" "${isolated[@]}" "ANDROID_HOME=$ANDROID_HOME" "JAVA_HOME=$JAVA_HOME" \
+[[ -r /dev/kvm && -w /dev/kvm ]]
+"${isolated[@]}" "ANDROID_HOME=$ANDROID_HOME" "JAVA_HOME=$JAVA_HOME" \
   node "$twins/qa/android.mjs" grace "$work/session.json" "${apks[0]}"
 echo "Grace opened all 17 website simulators on Android 35 at $revision." >> "$GITHUB_STEP_SUMMARY"
