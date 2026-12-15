@@ -157,7 +157,7 @@ it("Use the website under Grace's controls", async () => {
   await expect.poll(async () => {
     await native.route();
     const [routed, placed, at] = [native.calls("setOcclusionRects").at(-1)?.rects, native.calls("setBounds").at(-1)!, rectOf(compact, true)];
-    return JSON.stringify([routed, (placed.y as number) + (placed.height as number)]) === JSON.stringify([[{ ...at, cornerRadius: 0 }], at.y - 6]);
+    return native.unanswered() === 0 && JSON.stringify([routed, (placed.y as number) + (placed.height as number)]) === JSON.stringify([[{ ...at, cornerRadius: 0 }], at.y - 6]);
   }).toBe(true);
   await expect.element(page.getByRole("region", { name: "Grace" })).toBeVisible();
   // A control that moves, as when the keyboard opens, stays drawn, and painted, where it is routed until its new rect is routed beside it.

@@ -27,7 +27,7 @@ async function openOnlineInternet() {
 }
 
 // spec/app/shell.md, "Story: Know why a Home card is empty"; spec/app/shell.md, "Story: Keep the tablet to Grace"; spec/app/request.md, "Story: Only her own words ask Grace to act"
-it("Empty Home cards explain why, Rail stays clean, and offline Ask Grace opens AskPopover without sending a request", async () => {
+it("Empty Home cards explain why, Rail stays clean, and offline Ask Grace opens Grace's quiet chat without sending a request", async () => {
   Object.defineProperty(navigator, "onLine", { configurable: true, get: () => false });
   onTestFinished(() => { Reflect.deleteProperty(navigator, "onLine"); });
   const runtime = ManagedRuntime.make(application(undefined, undefined, { native: false, care: { videoCallingEnabled: true } }));
@@ -41,7 +41,7 @@ it("Empty Home cards explain why, Rail stays clean, and offline Ask Grace opens 
   await expect.element(page.getByRole("button", { name: "Calendar Nothing planned" })).toBeVisible();
   await expect.element(page.getByRole("button", { name: "Email No email added yet" })).toBeVisible();
   await expect.element(page.getByRole("button", { name: "Video calling Last updated a few minutes ago" })).toBeVisible();
-  await expect.element(page.getByRole("status").getByText("Not connected to the internet")).toBeVisible();
+  await expect.element(page.getByRole("status").getByText("No internet right now"), { timeout: 5_000 }).toBeVisible();
   await act(() => userEvent.click(page.getByRole("status").getByRole("button", { name: "Close", exact: true })));
 
   await act(() => userEvent.click(page.getByRole("button", { name: "More apps", exact: true })));
@@ -58,8 +58,10 @@ it("Empty Home cards explain why, Rail stays clean, and offline Ask Grace opens 
 
   const rail = page.getByRole("navigation", { name: "Rail" });
   await act(() => userEvent.click(rail.getByRole("button", { name: /Ask Grace/i })));
-  await expect.element(page.getByText("Grace needs the internet")).toBeVisible();
-  expect(page.getByRole("region", { name: "Grace", exact: true }).query()).toBeNull();
+  const grace = page.getByRole("region", { name: "Grace", exact: true });
+  await expect.element(grace).toBeVisible();
+  expect(page.getByText("Grace needs the internet").query()).toBeNull();
+  await act(() => userEvent.click(page.getByRole("button", { name: "Close Grace", exact: true })));
 
   await act(() => {
     window.dispatchEvent(new Event("launcher-home"));

@@ -1044,9 +1044,7 @@ it('Review an unsent reply (spec/app/email.md, "Only the current approved draft 
   await host("Offline");
   const sentNotice = page.getByRole("status").filter({ hasText: "was sent" }).getByRole("button", { name: "Close", exact: true });
   if (sentNotice.query()) await click(sentNotice);
-  const offlineNotice = page.getByRole("status").filter({ hasText: "Not connected to the internet" }).getByRole("button", { name: "Close", exact: true });
-  await expect.element(offlineNotice).toBeVisible();
-  await click(offlineNotice);
+  await expect.element(page.getByRole("status").filter({ hasText: "Grace and email need it." })).not.toBeInTheDocument();
   await replyAgain("This one is refused.");
   await click(send);
   await writeTo("Susan");

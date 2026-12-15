@@ -886,16 +886,27 @@ effect function makeStreamingState(workspace: Workspaces.Shape) {
     }
     const current = try workspace.get()
     if (privateSurfaceActive(current) || current.assistant.conversation.generation !== next.token || current.assistant.conversation.turn !== "Thinking") return
-    try SubscriptionRef.set(streaming, next)
+    try SubscriptionRef.set(streaming, { ...next, interrupted: false, afterMessages: current.assistant.conversation.messages.length })
   }
-  effect function clearStreaming(token: number) {
-    try SubscriptionRef.update(streaming, (curr) => curr?.token === token ? undefined : curr)
+  effect function clearStreaming(token: number, keepInterrupted = false) {
+    try SubscriptionRef.update(streaming, (curr) => {
+      if (curr?.token !== token) return curr
+      if (keepInterrupted && curr.text !== "") return { ...curr, interrupted: true, activity: undefined }
+      return undefined
+    })
   }
   try fork.scoped Stream.runForEach(workspace.changes, effect (w) => {
     const live = try SubscriptionRef.get(streaming)
     if (live === undefined) return
-    if (privateSurfaceActive(w) || w.assistant.conversation.turn !== "Thinking" || w.assistant.conversation.generation !== live.token) {
+    const { messages, turn, generation } = w.assistant.conversation
+    const responded = messages.length > (live.afterMessages ?? 0) && messages.at(-1)?.author === "GraceMessage"
+    if (privateSurfaceActive(w) || messages.length === 0 || responded) {
       try SubscriptionRef.set(streaming, undefined)
+      return
+    }
+    if (!live.interrupted && (turn !== "Thinking" || generation !== live.token)) {
+      if (live.text !== "") try SubscriptionRef.set(streaming, { ...live, interrupted: true, activity: undefined })
+      else try SubscriptionRef.set(streaming, undefined)
     }
   })
   return { streaming, setStreaming, clearStreaming }
@@ -1134,12 +1145,16 @@ export const conversation = (link: CloudLink | "browser" | undefined) => Layer.e
           try setStreaming(safeText === undefined ? undefined : { token, text: safeText })
         }), "60 seconds") catch () => undefined
       },
-      clearStreaming(token),
+      clearStreaming(token, true),
     )
-    if ("accountId" in access && webAccountId((try setup.get()).graceAccount) !== access.accountId) return
+    if ("accountId" in access && webAccountId((try setup.get()).graceAccount) !== access.accountId) {
+      try clearStreaming(token)
+      return
+    }
     const said = result?.text === undefined ? undefined : (piiSession === undefined ? result.text : piiSession.restore(result.text))
     const reply = try decoded(said)
     if (said === undefined || reply === undefined || result === undefined) return try fail(token, w.assistant.workVersion)
+    try clearStreaming(token)
     if (try health.replacesReply(token, reply)) return
     const unread = try Effect.orDie(Effect.try(() => unreadable(said)))
     try Effect.uninterruptible(respond(token, w.assistant.workVersion, origin === "AskedForHelp" ? undefined : words, reply, unread, snapshot.next, authority, result.telemetry))
