@@ -16,6 +16,7 @@ import { generateAndroidConsumerHost } from "@elizaos/os/android/consumer-host.m
 import { manifestFacts, parseApkSignerDigest } from "@elizaos/os";
 import { resolveAndroidSdkRoot, resolveJavaHome } from "@elizaos/os/android/toolchain.ts";
 import config, { androidPaths, CloudProfile, cloudProfiles, standaloneProfile } from "../capacitor.config.ts";
+import { stageWebsiteBrowser } from "./website-twins.ts";
 
 const app = path.resolve(import.meta.dirname, "..");
 const upstream = path.resolve(app, "../../vendor/eliza");
@@ -372,6 +373,7 @@ const Benchmark = Schema.Struct({
 });
 type Benchmark = typeof Benchmark.Type;
 type BenchmarkRun = { input: Benchmark; receipt: string };
+const fixtureId = Schema.String.check(Schema.isPattern(/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/));
 const Arguments = Schema.Struct({
   "cloud-profile": Schema.optional(CloudProfile),
   release: Schema.optional(Schema.Boolean),
@@ -386,7 +388,9 @@ const Arguments = Schema.Struct({
   emulator: Schema.optional(Schema.NonEmptyString),
   exercise: Schema.optional(Schema.String.check(Schema.isPattern(/^[a-z0-9-]+$/))),
   "billworld-passwords": Schema.optional(Schema.NonEmptyString),
-  "verify-billworld-run": Schema.optional(Schema.String.check(Schema.isPattern(/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/))),
+  "verify-billworld-run": Schema.optional(fixtureId),
+  "verify-website-run": Schema.optional(fixtureId),
+  "website-twins": Schema.optional(Schema.NonEmptyString),
   benchmark: Schema.optional(Schema.NonEmptyString),
   receipt: Schema.optional(Schema.NonEmptyString),
 });
@@ -595,6 +599,7 @@ function optionalEnclaveOrigin(value: string | undefined, release: boolean) {
   return url.origin;
 }
 
+type TestIssuer = "billworld" | "website";
 function buildAndroid({
   release = false,
   abi,
@@ -609,13 +614,14 @@ function buildAndroid({
   release?: boolean;
   abi: Abi;
   cloudProfile?: CloudProfile;
-  fixture?: { output: string; resources: string };
+  fixture?: { kind: TestIssuer; output: string; resources: string };
   versionCodeOverride?: number;
   versionNameOverride?: string;
   updateManifestUrl?: string;
   updateAllowedHosts?: string;
   updateAllowLoopbackHttp?: boolean;
 }) {
+  if (release && fixture) throw new Error("Local test CA resources are debug-only");
   if (release && updateAllowLoopbackHttp) {
     throw new Error("--update-allow-loopback-http is only available in debug builds");
   }
@@ -725,7 +731,7 @@ function buildAndroid({
         ...(release ? [] : [{ gradleTasks: [":eliza-browser-surface:assembleDebugAndroidTest"] }]),
       ],
       verify: { command: process.execPath, args: [import.meta.filename, "--cloud-profile", cloudProfile,
-        ...(fixture ? ["--verify-billworld-run", path.basename(fixture.output)] : ["--verify"])] },
+        ...(fixture ? [fixture.kind === "website" ? "--verify-website-run" : "--verify-billworld-run", path.basename(fixture.output)] : ["--verify"])] },
     });
   } catch (error) {
     discardApks(path.join(app, output));
@@ -776,17 +782,17 @@ function checkPolicy(bundle: string) {
   return declared.size;
 }
 
-function writeApkManifest(cloudProfile: CloudProfile, directory = path.join(app, apkOutput(cloudProfile)), episodeCertificate = false) {
+function writeApkManifest(cloudProfile: CloudProfile, directory = path.join(app, apkOutput(cloudProfile)), issuer?: TestIssuer) {
   try {
-    writeCheckedManifest(cloudProfile, directory, episodeCertificate);
+    writeCheckedManifest(cloudProfile, directory, issuer);
   } catch (error) {
     discardApks(directory);
     throw error;
   }
 }
 
-function checkNetworkSecurity({ file, aapt, aapt2, manifestReference, episodeCertificate }: {
-  file: string; aapt: string; aapt2: string; manifestReference: unknown; episodeCertificate: boolean;
+function checkNetworkSecurity({ file, aapt, aapt2, manifestReference, issuer }: {
+  file: string; aapt: string; aapt2: string; manifestReference: unknown; issuer: TestIssuer | undefined;
 }) {
   const resources = execFileSync(aapt2, ["dump", "resources", file], { encoding: "utf8", maxBuffer: 8 * 1024 * 1024 });
   const resource = /^ {4}resource (0x[\da-f]+) xml\/network_security\n((?: {6}[^\n]+\n)*)/m.exec(resources);
@@ -797,12 +803,22 @@ function checkNetworkSecurity({ file, aapt, aapt2, manifestReference, episodeCer
   const xml = execFileSync(aapt, ["dump", "xmltree", file, resourcePath], { encoding: "utf8" })
     .trimEnd().replace(/ \(line=\d+\)$/gm, "");
   const base = "E: network-security-config\n  E: base-config\n    A: cleartextTrafficPermitted=(type 0x12)";
+  if (issuer === "website") {
+    const ca = /^ {4}resource (0x[\da-f]+) raw\/twins_test_ca$/m.exec(resources)?.[1];
+    if (!ca || xml !== [
+      base + "0x0", "    E: trust-anchors", "  E: domain-config",
+      "    A: cleartextTrafficPermitted=(type 0x12)0x0", "    E: domain",
+      "      A: includeSubdomains=(type 0x12)0x0", '      C: "127.0.0.1"',
+      "    E: trust-anchors", "      E: certificates", "        A: src=@" + ca,
+    ].join("\n")) throw new Error("Expected only the local simulator CA for 127.0.0.1");
+    return;
+  }
   const valid = !xml.includes("cleartextTrafficPermitted=(type 0x12)0xffffffff")
-    && (episodeCertificate ? xml.startsWith(`${base}0x0\n`) : xml === `${base}0x0`);
+    && (issuer === "billworld" ? xml.startsWith(`${base}0x0\n`) : xml === `${base}0x0`);
   if (!valid) throw new Error(`${path.basename(file)} has an unexpected network security configuration`);
 }
 
-function writeCheckedManifest(cloudProfile: CloudProfile, directory: string, episodeCertificate: boolean) {
+function writeCheckedManifest(cloudProfile: CloudProfile, directory: string, issuer?: TestIssuer) {
   const apksigner = buildTool("apksigner");
   const aapt = buildTool("aapt");
   const aapt2 = buildTool("aapt2");
@@ -863,8 +879,9 @@ function writeCheckedManifest(cloudProfile: CloudProfile, directory: string, epi
     for (const entry of requiredApkEntries) if (!entries.includes(entry)) problems.push(`${entry} is missing`);
     for (const clip of voiceFiles) if (!entries.includes(voiceRoot + clip)) problems.push(`${clip} is missing`);
     if (problems.length) throw new Error(`${name} fails the distribution check: ${problems.join("; ")}`);
-    checkNetworkSecurity({ file, aapt, aapt2, manifestReference: facts.application.networkSecurityConfig, episodeCertificate });
-    if (entries.includes("res/raw/billworld_episode_ca.pem") !== episodeCertificate) {
+    checkNetworkSecurity({ file, aapt, aapt2, manifestReference: facts.application.networkSecurityConfig, issuer });
+    if (entries.includes("res/raw/billworld_episode_ca.pem") !== (issuer === "billworld") ||
+      entries.includes("res/raw/twins_test_ca.pem") !== (issuer === "website") || (issuer && name.includes("-release"))) {
       throw new Error(`${name} has the wrong certificate resources for this build`);
     }
     const agentHost = Schema.decodeUnknownSync(Schema.Struct({ cloud: Schema.Struct({ baseUrl: Schema.String }) }))(
@@ -1835,7 +1852,7 @@ async function billworldPasswords(serial: typeof EmulatorSerial.Type, checkout: 
         writeFileSync(path.join(app, resources, "xml/network_security.xml"),
           '<network-security-config><base-config cleartextTrafficPermitted="false"/><domain-config cleartextTrafficPermitted="false"><domain>localhost</domain><domain>127.0.0.1</domain><trust-anchors><certificates src="@raw/billworld_episode_ca"/></trust-anchors></domain-config></network-security-config>');
         try {
-          buildAndroid({ abi, fixture: { output, resources } });
+          buildAndroid({ abi, fixture: { kind: "billworld", output, resources } });
         } catch (error) {
           buildFailure = error instanceof Error ? error : new Error("Could not build the fixture APK");
           throw buildFailure;
@@ -2048,6 +2065,8 @@ if (import.meta.main) {
       exercise: { type: "string" },
       "billworld-passwords": { type: "string" },
       "verify-billworld-run": { type: "string" },
+      "verify-website-run": { type: "string" },
+      "website-twins": { type: "string" },
       benchmark: { type: "string" },
       receipt: { type: "string" },
     },
@@ -2067,9 +2086,15 @@ if (import.meta.main) {
     exercise,
     "billworld-passwords": billworld,
     "verify-billworld-run": fixtureRun,
+    "verify-website-run": websiteRun,
+    "website-twins": websiteTwins,
     benchmark,
     receipt,
   } = Schema.decodeUnknownSync(Arguments)(options);
+  if (websiteTwins && Object.keys(options).some(key => key !== "website-twins" && key !== "abi"))
+    throw new Error("Use --website-twins with only the simulator certificate and an optional --abi");
+  if (websiteRun && (cloudProfile !== standaloneProfile || Object.keys(options).some(key => key !== "verify-website-run" && key !== "cloud-profile")))
+    throw new Error("Only a standalone debug build can verify a website test APK");
   const versionCodeOverride = rawVersionCode === undefined ? undefined : Number(rawVersionCode);
   if (cloudProfiles[cloudProfile].environment === "staging" && release) throw new Error("Staging cloud profiles are only available in debug APKs");
   if (release && updateAllowLoopbackHttp) throw new Error("--update-allow-loopback-http is only available in debug builds");
@@ -2109,8 +2134,19 @@ if (import.meta.main) {
       process.off("SIGTERM", cancel);
       target.stop();
     }
-  } else if (fixtureRun) writeApkManifest(cloudProfile, path.join(artifacts, "billworld-passwords", fixtureRun), true);
-  else if (verify) writeApkManifest(cloudProfile);
+  } else if (fixtureRun) writeApkManifest(cloudProfile, path.join(artifacts, "billworld-passwords", fixtureRun), "billworld");
+  else if (websiteRun) writeApkManifest(cloudProfile, path.join(artifacts, "website-twins", websiteRun), "website");
+  // spec/app/browser.md, "Story: Enter a website and understand loading or failure"
+  else if (websiteTwins) {
+    androidHome();
+    const fixture = stageWebsiteBrowser(websiteTwins, app);
+    try {
+      buildAndroid({ abi, fixture });
+      process.stdout.write(path.join(app, fixture.output, "launcher-debug.apk") + "\n");
+    } finally {
+      rmSync(path.join(app, fixture.resources), { recursive: true, force: true });
+    }
+  } else if (verify) writeApkManifest(cloudProfile);
   else {
     buildAndroid({
       release,

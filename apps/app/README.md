@@ -413,6 +413,17 @@ The website is ElizaSurfaceManager's `below-host` surface, a WebView under the t
 WebView. Android Back is dispatched to the web UI as a cancelable `hardware-back` event; unconsumed,
 Grace dispatches `launcher-home`.
 
+### Practice with the local website directory
+
+Use a disposable tablet with the [shared website simulators](https://github.com/SlopDotCash/vibestack-emulators) in device mode. Set `TWINS` to the simulator checkout and `SESSION` to the session record created with `PORT=0 node qa/device.mjs > session.json`. Keep that device server running. Install the default Android API 35 image for the host CPU and the Android 36 build tools.
+
+```sh
+pnpm --filter @repo/app android --abi arm64-v8a --website-twins "$(node "$TWINS/qa/android.mjs" --certificate "$SESSION")"
+node "$TWINS/qa/android.mjs" grace "$SESSION" "$TEST_APK" --hold
+```
+
+On x86_64, use `--abi x86_64`. Set `TEST_APK` to the path printed by the build. This standalone debug APK trusts only the session's temporary public issuer on `127.0.0.1` and is kept out of the usual Android distribution. Rebuild for each new session. The second command opens Internet on a fresh Android emulator, visits each of the 17 local websites and leaves the directory open for practice. Press Enter to discard the device. Omit `--hold` for the automated read-only tour. It opens a demo account on each site, searches, checks the selected result against the visible page and saved state, then closes the device. Use only made-up data. No account is required.
+
 ### The agent
 
 The Android host starts Eliza OS's `EmbeddedAgentService` as a `specialUse` foreground service.
