@@ -284,6 +284,15 @@ export function createKnownSecretRedactor(secrets: readonly string[]): KnownSecr
     }
   }
 
+  const linkFailure = (currentFail: number, code: number, next: number) => {
+    const failState = acTransition(nodes, currentFail, code);
+    nodes[next].fail = failState;
+    if (nodes[failState].matchLength > nodes[next].matchLength) {
+      nodes[next].matchLength = nodes[failState].matchLength;
+    }
+    queue.push(next);
+  };
+
   let head = 0;
   while (head < queue.length) {
     const state = queue[head];
@@ -291,24 +300,10 @@ export function createKnownSecretRedactor(secrets: readonly string[]): KnownSecr
     const current = nodes[state];
     for (let code = 0; code < 128; code += 1) {
       const next = current.ascii[code];
-      if (next !== -1) {
-        const failState = acTransition(nodes, current.fail, code);
-        nodes[next].fail = failState;
-        if (nodes[failState].matchLength > nodes[next].matchLength) {
-          nodes[next].matchLength = nodes[failState].matchLength;
-        }
-        queue.push(next);
-      }
+      if (next !== -1) linkFailure(current.fail, code, next);
     }
     if (current.extra !== undefined) {
-      for (const [code, next] of current.extra) {
-        const failState = acTransition(nodes, current.fail, code);
-        nodes[next].fail = failState;
-        if (nodes[failState].matchLength > nodes[next].matchLength) {
-          nodes[next].matchLength = nodes[failState].matchLength;
-        }
-        queue.push(next);
-      }
+      for (const [code, next] of current.extra) linkFailure(current.fail, code, next);
     }
   }
 
