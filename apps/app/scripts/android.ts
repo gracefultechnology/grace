@@ -71,7 +71,7 @@ const Policy = Schema.Struct({
 });
 const policy = Schema.decodeUnknownSync(Policy)(readJson(path.join(app, "agent/policy.json")));
 const pluginLoad = Object.keys(policy.plugins.load);
-const androidBundlePlugins = pluginLoad;
+const androidBundlePlugins = pluginLoad.filter((name) => name !== "@elizaos/plugin-local-inference");
 if (pluginLoad.some((name) => Object.hasOwn(policy.plugins.refuse, name)))
   throw new Error("Grace's device policy cannot load a plugin it refuses");
 if (Object.keys(policy.actions.grace).some((name) => Object.hasOwn(policy.actions.upstream.refuse, name)))
