@@ -17,7 +17,7 @@
   "copiedFrom": {
     "file": "packages/ui/src/flows/VoiceOnboarding.tsx",
     "branch": "grace/onboarding-design, local only",
-    "sha256": "e566ecb389277c54cf5370aa22c7cabf0b5d3ca2280e1d838fbb2142cce14c3a"
+    "sha256": "ca2bca7fbe11208d0f2d0ccf8f66be7dcaa1b7cda247fe4473b670c7fd12ce32"
   },
   "fallbacks": [
     {
@@ -1675,30 +1675,28 @@
     "email.intro": {
       "group": "afterWifiSkip",
       "kind": "literal",
-      "text": "Next, your email and calendar.",
-      "sha256": "a63a4528955e094826f8b13e63d4c93017233d5f8ffb842bed4ac27b0dfb67fe",
+      "text": "Let’s bring your calendar and email in.",
+      "sha256": "8157c628da53e10f738486794a51f1d3c3469a12cc0957f3d86393e4d2673218",
       "clips": [
-        "next-your-email-and-calendar"
+        "let-s-bring-your-calendar-and-email-in"
       ],
       "files": [
-        "clips/next-your-email-and-calendar.ogg"
+        "clips/let-s-bring-your-calendar-and-email-in.ogg"
       ],
-      "durationMs": 2327
+      "durationMs": 2167
     },
     "email.say": {
       "group": "afterWifiSkip",
       "kind": "literal",
-      "text": "Do you use Google or Apple for them? I can bring both in, so I can read your email to you and keep track of your appointments.",
-      "sha256": "46efb8dd0d76bf546c06b815cf3ecb91b2c920ed82e5bac4510c7a1d3420ab58",
+      "text": "Do you use Google or Apple?",
+      "sha256": "00576d5902ac19f27a96d9713a9821012222647d24dbc6fb7c3cf52b56b19c13",
       "clips": [
-        "do-you-use-google-or-apple-for-them",
-        "i-can-bring-both-in-so-i-can-read-your-email-to-you-and-keep"
+        "do-you-use-google-or-apple"
       ],
       "files": [
-        "clips/do-you-use-google-or-apple-for-them.ogg",
-        "clips/i-can-bring-both-in-so-i-can-read-your-email-to-you-and-keep.ogg"
+        "clips/do-you-use-google-or-apple.ogg"
       ],
-      "durationMs": 6814
+      "durationMs": 2007
     },
     "email.show": {
       "group": "afterWifiSkip",
@@ -2813,17 +2811,6 @@
       "match": true,
       "check": "transcript"
     },
-    "do-you-use-google-or-apple-for-them": {
-      "id": "do-you-use-google-or-apple-for-them",
-      "file": "clips/do-you-use-google-or-apple-for-them.ogg",
-      "text": "Do you use Google or Apple for them?",
-      "sha256": "0fba0467209e9e0ef79253f054360e780ac44906d84ced60a43bdde805159091",
-      "audioSha256": "c8f4238df1f9c8f0207a57b21c1b60d57cbd5e6b80c82268fa63351711494fbc",
-      "durationMs": 2087,
-      "heard": "Do you use Google or Apple for them?",
-      "match": true,
-      "check": "transcript"
-    },
     "done": {
       "id": "done",
       "file": "clips/done.ogg",
@@ -2997,17 +2984,6 @@
       "audioSha256": "9540cd20e3d06dcd22c346c04dbfa165f0f6100d41e1f4ecdafdf487e7f01db7",
       "durationMs": 2327,
       "heard": "I can always read things out loud for you.",
-      "match": true,
-      "check": "transcript"
-    },
-    "i-can-bring-both-in-so-i-can-read-your-email-to-you-and-keep": {
-      "id": "i-can-bring-both-in-so-i-can-read-your-email-to-you-and-keep",
-      "file": "clips/i-can-bring-both-in-so-i-can-read-your-email-to-you-and-keep.ogg",
-      "text": "I can bring both in, so I can read your email to you and keep track of your appointments.",
-      "sha256": "2598e4cc89405a1cec714dba66f9ba4e7afaa3474706edf08189b43457cebf38",
-      "audioSha256": "10269fe0f2c6fcc1f03f2501b7a233686f3a702235d03581cfccf14030733397",
-      "durationMs": 4727,
-      "heard": "I can bring both in so I can read your email to you and keep track of your appointments.",
       "match": true,
       "check": "transcript"
     },
@@ -3495,6 +3471,17 @@
       "match": true,
       "check": "transcript"
     },
+    "let-s-bring-your-calendar-and-email-in": {
+      "id": "let-s-bring-your-calendar-and-email-in",
+      "file": "clips/let-s-bring-your-calendar-and-email-in.ogg",
+      "text": "Let’s bring your calendar and email in.",
+      "sha256": "8157c628da53e10f738486794a51f1d3c3469a12cc0957f3d86393e4d2673218",
+      "audioSha256": "4882c5709871ba11242e062f88fade53933ea7713f35ac4e5613dcc1b4230239",
+      "durationMs": 2167,
+      "heard": "Let's bring your calendar and email in.",
+      "match": true,
+      "check": "transcript"
+    },
     "let-s-check-your-number": {
       "id": "let-s-check-your-number",
       "file": "clips/let-s-check-your-number.ogg",
@@ -3657,17 +3644,6 @@
       "audioSha256": "823c5ed294601389b437146b13e3a9583ac6a0aeae36abb8ab2c9389d31124e3",
       "durationMs": 2087,
       "heard": "Next, let's get you online.",
-      "match": true,
-      "check": "transcript"
-    },
-    "next-your-email-and-calendar": {
-      "id": "next-your-email-and-calendar",
-      "file": "clips/next-your-email-and-calendar.ogg",
-      "text": "Next, your email and calendar.",
-      "sha256": "a63a4528955e094826f8b13e63d4c93017233d5f8ffb842bed4ac27b0dfb67fe",
-      "audioSha256": "28d9255d663d5c9b789793773393aba6fe258f0ed665a58aa7fae259cee57e9a",
-      "durationMs": 2327,
-      "heard": "Next, your email and calendar.",
       "match": true,
       "check": "transcript"
     },

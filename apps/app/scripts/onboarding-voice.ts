@@ -13,7 +13,7 @@ type Clip = { id: string; file: string; text: string; sha256: string; audioSha25
 
 const appRoot = path.resolve(import.meta.dirname, "..");
 const out = path.join(appRoot, "public/onboarding-voice");
-const copiedFrom = { file: "packages/ui/src/flows/VoiceOnboarding.tsx", branch: "grace/onboarding-design, local only", sha256: "e566ecb389277c54cf5370aa22c7cabf0b5d3ca2280e1d838fbb2142cce14c3a" };
+const copiedFrom = { file: "packages/ui/src/flows/VoiceOnboarding.tsx", branch: "grace/onboarding-design, local only", sha256: "ca2bca7fbe11208d0f2d0ccf8f66be7dcaa1b7cda247fe4473b670c7fd12ce32" };
 const options = parseArgs({ options: { check: { type: "boolean", default: false }, force: { type: "boolean", default: false }, prototype: { type: "string" }, retake: { type: "string" } } }).values;
 const voice = {
   provider: "cartesia",
@@ -166,8 +166,8 @@ const groups: Record<Group, Line[]> = {
     { key: "account.skip.after", text: "We can make your account later." },
   ],
   afterWifiSkip: [
-    { key: "email.intro", text: "Next, your email and calendar." },
-    { key: "email.say", text: "Do you use Google or Apple for them? I can bring both in, so I can read your email to you and keep track of your appointments." },
+    { key: "email.intro", text: "Let’s bring your calendar and email in." },
+    { key: "email.say", text: "Do you use Google or Apple?" },
     { key: "email.show", text: "Do you use Google or Apple?" },
     { key: "email.reply.somethingElse", text: "That’s all right. Someone can help you add that later." },
     { key: "email.reply.notNow", text: "That’s fine. You can add it any time in Settings." },
