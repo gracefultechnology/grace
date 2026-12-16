@@ -10,7 +10,7 @@ import { AccountActions } from "./graceAccount.vibe"
 import { Conversation } from "./conversation.vibe"
 import { SavedDetailsService } from "./savedDetails.vibe"
 import { SetupOnboarding } from "./setupOnboarding.vibe"
-import { type Act, type NodeId, type Outcome, type Piece, type Step, type Talk, afterOutcome, asksLate, heardInPlace, canGoBack, googleOpensDirectly, chatter, heardSoFar, keepsPassword, ctxOf, decide, entryOf, expand, joinOutcome, lastOf, liveOf, moved, nodeNow, nodeOf, nudged, sentences, pacePercentOf, piecesOf, questionOf, spellsAloud, spokenText, startTalk, submitted, textSizeOf, toggled, typedInPlace, wentBack, withPassword, wordCount } from "./setupScript.ts"
+import { type Act, type NodeId, type Outcome, type Piece, type Step, type Talk, afterOutcome, asksLate, heardInPlace, canGoBack, googleOpensDirectly, chatter, heardSoFar, ctxOf, decide, entryOf, expand, joinOutcome, lastOf, liveOf, moved, nodeNow, nodeOf, nudged, sentences, pacePercentOf, piecesOf, questionOf, spellsAloud, spokenText, startTalk, submitted, textSizeOf, toggled, typedInPlace, wentBack, wordCount } from "./setupScript.ts"
 import { webView } from "./surfacePlugin.ts"
 import { sentBy } from "./actors.auth.vibe"
 
@@ -374,17 +374,13 @@ export const setupSpeech = (native: boolean) => Layer.effect(SetupSpeech, effect
     const from = (try calc(() => lastOf(before))).id
     const voiceOn = before.live.voice
     const moving = try calc(() => step === "back" ? wentBack(before) : moved(before, step, (target, here, heard) => checksVolumeFirst(nodeOf[target], nodeOf[here], voiceOn, heard, false, joining)))
-    const to = (try calc(() => lastOf(moving))).id
-    const kept = try calc(() => keepsPassword(from))
-    const keeping = try calc(() => keepsPassword(to))
-    const after = kept && !keeping ? (try calc(() => withPassword(moving, ""))) : moving
-    try SubscriptionRef.set(talk, { ...after, reply: undefined, busy: false, status: "talking", line: "" })
+    try SubscriptionRef.set(talk, { ...moving, reply: undefined, busy: false, status: "talking", line: "" })
     if (step !== "back") {
       const patch = step.patch ?? {}
       if (step.voice !== undefined && step.voice !== voiceOn) voiceByStep = true
       try setPrefs(workspace, { volume: patch.volume, scale: patch.scale, pace: patch.pace, voice: step.voice })
     }
-    const landed = try calc(() => lastOf(after))
+    const landed = try calc(() => lastOf(moving))
     try syncStage(services, from, landed.id, step !== "back" && step.skips === true, landed.ctx.skipped)
     try refreshLive()
     const now = try SubscriptionRef.get(talk)

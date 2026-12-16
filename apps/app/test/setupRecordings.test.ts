@@ -16,7 +16,7 @@ const boxSaid: Record<string, readonly string[]> = {
   name: ["Margaret", "my name is Margaret"], spell: ["s m i t h", "done", "start again", "delete"], password: ["done"],
   digits: ["5 5 5", "5 5 5 1 2 3 4 5 6 7", "done", "delete", "start over", "1 2 3 4 5 6 done"], code: ["1 2 3", "done"],
 };
-const outcomesFor: Record<string, readonly Outcome[]> = { choose: ["joined", "wrong", "far"], join: ["joined", "wrong", "far"], wait: ["joined", "far"], sendCode: ["done", "failed"], verify: ["done", "failed"], redeem: ["done", "failed"], google: ["signedIn", "offline", "failed", "left"] };
+const outcomesFor: Record<string, readonly Outcome[]> = { choose: ["joined", "wrong", "far"], join: ["joined", "wrong", "far"], sendCode: ["done", "failed"], verify: ["done", "failed"], redeem: ["done", "failed"], google: ["signedIn", "offline", "failed", "left"] };
 const live0: Live = { scale: 100, pace: "Normal", volume: 60, voice: true, online: false, account: false, wifi: "list", networks };
 
 type Heard = { readonly sentence: string; readonly offline: string | undefined; readonly screen: string; readonly path: string };

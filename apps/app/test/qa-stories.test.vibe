@@ -35,11 +35,45 @@ import { confirmPasswordApproval } from "../src/passwordBackupConsent.vibe"
 import { Passwords } from "../src/passwords.vibe"
 import { SavedDetailsService, savedDetails } from "../src/savedDetails.vibe"
 import { SetupOnboarding, setupOnboarding } from "../src/setupOnboarding.vibe"
-import { type Talk, afterOutcome, canGoBack, chatter, chipsOf, ctxOf, decide, heardInPlace, heardSoFar, submitted, expand, keepsPassword, lastOf, moved, nodeOf, nodes, nudgeLine, spokenSpelling, startTalk, typedInPlace, wentBack } from "../src/setupScript.ts"
+import { type Outcome, type Talk, afterOutcome, canGoBack, chatter, chipsOf, ctxOf, decide, heardInPlace, heardSoFar, submitted, expand, keepsPassword, lastOf, moved, nodeNow, nodeOf, nodes, nudgeLine, spokenSpelling, startTalk, typedInPlace, wentBack } from "../src/setupScript.ts"
 import { clipOf, paddingOf, recordingsFor } from "../src/recordedVoice.ts"
 import { webView } from "../src/surfacePlugin.ts"
 import { buildBillReview, buildBookingReview, spokenCommitmentApproval, Walkthrough, walkthrough } from "../src/walkthrough.vibe"
 import { websiteTask } from "../src/websiteTask.vibe"
+
+type Turn = { readonly say?: string; readonly tap?: string; readonly type?: string; readonly outcome?: Outcome }
+function setupJourney(turns: readonly Turn[]): { readonly screens: readonly string[]; readonly passwords: readonly string[]; readonly joined: readonly string[] } {
+  const networks = [{ name: "Synthetic Home", locked: true, signal: 3 }]
+  let talk: Talk = { ...startTalk({ scale: 100, pace: "Normal", volume: 60, voice: true, online: false, account: false, wifi: "list", networks }), started: true }
+  const screens = [lastOf(talk).id as string]
+  const passwords: string[] = []
+  const joined: string[] = []
+  const move = (step: Parameters<typeof moved>[1], joining: boolean) => moved(talk, step, (target, here, heard) => Setup.checksVolumeFirst(nodeOf[target], nodeOf[here], talk.live.voice, heard, false, joining))
+  for (const turn of turns) {
+    const here = lastOf(talk).id
+    const node = nodeNow(talk)
+    if (turn.type !== undefined) {
+      const typed = `${ctxOf(talk).password}${turn.type}`
+      talk = typedInPlace(talk, typed)
+      continue
+    }
+    if (turn.say !== undefined) {
+      const kept = heardInPlace(talk, turn.say)
+      if (kept !== undefined) { talk = kept; continue }
+    }
+    const step = turn.tap === "Done" ? submitted(node, ctxOf(talk), ctxOf(talk).password) : decide(node, here, ctxOf(talk), turn.tap ?? turn.say ?? "", turn.tap !== undefined, canGoBack(talk))?.step
+    if (step === undefined) continue
+    if (step === "back") { talk = wentBack(talk); screens.push(lastOf(talk).id); continue }
+    if (step.act?.kind === "join") joined.push(step.act.password)
+    const outcome = step.act === undefined ? undefined : turn.outcome ?? "done"
+    const after = outcome === undefined ? step : afterOutcome(step, outcome, { ...ctxOf(talk), ...step.patch }, here)
+    talk = move(after, step.act?.kind === "join" || step.act?.kind === "choose")
+    talk = { ...talk, live: { ...talk.live, ...(after.voice === undefined ? {} : { voice: after.voice }), ...(after.patch?.volume === undefined ? {} : { volume: after.patch.volume }), ...(outcome === "joined" ? { online: true } : {}) } }
+    screens.push(lastOf(talk).id)
+    passwords.push(ctxOf(talk).password)
+  }
+  return { screens, passwords, joined }
+}
 
 function makeBaseNativePage(
   events: Stream.Stream<PageEvent>,
@@ -993,6 +1027,17 @@ describe("Grace story-driven QA coverage", () => {
         const again = decide(nodes.wifiWrong, "wifiWrong", ctxOf(wrong), "Try again", true, true)?.step
         return again === undefined || again === "back" ? undefined : ctxOf(moved(wrong, again, () => false)).password
       }))
+      const startToHome = (wifi: readonly Turn[]) => setupJourney([
+        { tap: "Louder" }, { tap: "That’s good" }, { tap: "Yes" },
+        { tap: "Synthetic Home" },
+        ...wifi,
+        { tap: "Google", outcome: "signedIn" },
+        { say: "My name is Margaret" },
+        { say: "Hey Grace" },
+      ])
+      const typedJourney = try Effect.orDie(Effect.try(() => startToHome([{ type: "synthetic24" }, { tap: "Done", outcome: "joined" }])))
+      const spokenThenTyped = try Effect.orDie(Effect.try(() => startToHome([{ say: "s y n" }, { say: "t h" }, { type: "etic24" }, { tap: "Done", outcome: "joined" }])))
+      const wrongThenRight = try Effect.orDie(Effect.try(() => startToHome([{ type: "synthetic9" }, { tap: "Done", outcome: "wrong" }, { tap: "Try again" }, { say: "delete" }, { type: "24" }, { tap: "Done", outcome: "joined" }])))
       const offlineSignedIn = try Effect.orDie(Effect.try(() => decide(nodes.reading, "reading", { ...ctx, online: false, account: true, wifi: "list" }, "Yes", false, true)))
       const putOff = try Effect.orDie(Effect.try(() => decide(nodes.email, "email", ctx, "Not now", false, true)))
       const heardNotNow = try onboarding.hearNotNow("EmailStep")
@@ -1223,6 +1268,15 @@ describe("Grace story-driven QA coverage", () => {
         assert.deepEqual(typedThenSpoken, ["Syn", "Synth", "Synth", "Synt", { to: "email", patch: { password: "Syntetic 24" }, say: "You’re connected!", act: { kind: "join", password: "Syntetic 24" } }])
         assert.deepEqual(spokenDone, { to: "email", patch: { password: "synthetic24" }, say: "You’re connected!", act: { kind: "join", password: "synthetic24" } })
         assert.equal(triedAgain, "synthetic9")
+        const route = ["meet", "hearAgain", "reading", "wifi", "password", "email", "name", "together", "done"]
+        assert.deepEqual(typedJourney.screens.filter((id, at, all) => all.indexOf(id) === at), route)
+        assert.deepEqual(typedJourney.joined, ["synthetic24"])
+        assert.deepEqual(spokenThenTyped.joined, ["synthetic24"])
+        assert.deepEqual(spokenThenTyped.screens.filter((id, at, all) => all.indexOf(id) === at), route)
+        assert.deepEqual(wrongThenRight.joined, ["synthetic9", "synthetic24"])
+        assert.deepEqual(wrongThenRight.screens.slice(3), ["wifi", "password", "wifiWrong", "password", "password", "email", "name", "together", "done"])
+        assert.isFalse([typedJourney, spokenThenTyped, wrongThenRight].some((journey) => journey.screens.slice(3).some((id) => id.startsWith("hear"))))
+        assert.deepEqual(wrongThenRight.passwords.slice(-4), ["", "", "", ""])
         assert.equal(afterOutcome({ to: "code", act: { kind: "sendCode", phone: "5551234567" } }, "failed", ctx, "connected").to, "name")
         assert.deepEqual([decide(nodes.wifiLooking, "wifiLooking", ctx, "skip", false, true)?.step, decide(nodes.wifiLooking, "wifiLooking", ctx, "Synthetic Home", false, true)], [nodes.wifiLooking.skip?.(ctx), undefined])
         assert.deepEqual(nodes.wifiLooking.auto?.({ ...ctx, online: true }), { to: "email", say: "You’re connected!" })

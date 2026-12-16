@@ -679,8 +679,9 @@ export function moved(talk: Talk, chosen: Step, checksVolume: (target: NodeId, h
   const step: Step = chosen.voice === undefined && checksVolume(chosen.to, here.id, next.heard)
     ? { ...chosen, to: "hearLater", patch: { ...chosen.patch, resumeAt: chosen.to, resumeSay: chosen.say, resumeOffline: chosen.offline }, say: undefined, offline: undefined, after: undefined, brief: undefined }
     : chosen;
+  const kept = keepsPassword(step.to) ? talk.trail : talk.trail.map((entry) => ({ ...entry, ctx: { ...entry.ctx, password: "" } }));
   return freshTurn(talk, {
-    trail: [...talk.trail, { id: step.to, ctx: { ...here.ctx, ...step.patch } }],
+    trail: [...kept, { id: step.to, ctx: { ...here.ctx, ...step.patch, ...(keepsPassword(step.to) ? {} : { password: "" }) } }],
     lead: step.say, leadOffline: step.offline, after: step.after, returning: false, brief: Boolean(step.brief), nudge: 0,
   });
 }
@@ -735,7 +736,6 @@ export const expand = (pieces: readonly Line[]): Piece[] => pieces.flatMap((piec
 export const asksLate = (talk: Talk) => !talk.returning && !talk.brief;
 export const nudged = (talk: Talk): Talk => freshTurn(talk, { nudge: talk.nudge + 1, lead: nudgeLine(nodeNow(talk), ctxOf(talk), talk.nudge), leadOffline: nudgeLine(nodeNow(talk), ctxOf(talk), talk.nudge, true), returning: false, brief: true });
 export const landedOn = (talk: Talk, id: NodeId): Talk => ({ ...talk, trail: [...talk.trail.slice(0, -1), { ...lastOf(talk), id }] });
-export const withPassword = (talk: Talk, password: string): Talk => ({ ...talk, trail: [...talk.trail.slice(0, -1), { ...lastOf(talk), ctx: { ...lastOf(talk).ctx, password } }] });
 export const typedInPlace = (talk: Talk, value: string): Talk => {
   const field = nodeNow(talk).field;
   return field === undefined ? talk : { ...talk, trail: [...talk.trail.slice(0, -1), { ...lastOf(talk), ctx: { ...lastOf(talk).ctx, [field]: value } }] };
