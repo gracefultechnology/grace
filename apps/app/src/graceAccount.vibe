@@ -36,7 +36,7 @@ const upgradePhase = {
 schema Providers { google: boolean; email: boolean; sms: boolean }
 const gracePlus = "plus_monthly"
 const PlanCatalog = Schema.Struct({ plans: Schema.Array(Schema.Struct({ key: Schema.String })) })
-const TabletProfile = Schema.Struct({ success: Schema.Literal(true), data: Schema.Struct({ id: Schema.NonEmptyString, email: Schema.optional(Schema.String) }) })
+const TabletProfile = Schema.Struct({ success: Schema.Literal(true), data: Schema.Struct({ id: Schema.NonEmptyString, email: Schema.optional(Schema.String), name: Schema.optional(Schema.String) }) })
 const DeviceResponse = Schema.Struct({ status: Schema.Int.check(Schema.isBetween({ minimum: 200, maximum: 599 })), body: Schema.String })
 const TabletConsent = Schema.Struct({ kind: Schema.Literals(["connected", "cancelled"]) })
 const TabletSignInMethods = Schema.Struct({ emailCode: Schema.Boolean })
@@ -267,7 +267,7 @@ export effect function nativeBrowserGuideLease() {
 effect function readAccount(setup: Setup.Shape, confirmedLogout: boolean): GraceAccount!unknown {
   const account = confirmedLogout ? null : (try session(webTransport)).account
   const identity = account === null ? { tag: "GraceSignedOut", google: false, emailCode: false, smsCode: false } as const :
-    { tag: "GraceSignedIn", accountId: account.id, email: account.email ?? "", plan: "PlanUnknown" } as const
+    { tag: "GraceSignedIn", accountId: account.id, email: account.email ?? "", name: "", plan: "PlanUnknown" } as const
   const previous = (try setup.get()).graceAccount
   if (previous.tag !== identity.tag || webAccountId(previous) !== webAccountId(identity))
     try setup.send({ type: "reportGraceService", report: identity, link: { tag: "GoogleLinkUnknown" } })
@@ -363,7 +363,7 @@ effect function tabletDetails(plugin: AccountBridge, lease: MailLeaseUpgradePhas
     const { data } = try decode(try tabletAccountRequest(plugin, { action: "profile" }), TabletProfile)
     if (lease.tag === "LeaseMailReady" && lease.accountId !== data.id) throw new AccountRequestFailed()
     const plan = try readPlan(tabletAccountRequest(plugin, { action: "billing", accountId: data.id }), tabletAccountRequest(plugin, { action: "plans", accountId: data.id }))
-    return { tag: "TabletAccountKnown", accountId: data.id, email: data.email ?? "", plan } as const
+    return { tag: "TabletAccountKnown", accountId: data.id, email: data.email ?? "", name: data.name ?? "", plan } as const
   } catch () => ({ tag: "TabletAccountUnavailable" })
 }
 

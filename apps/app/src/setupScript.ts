@@ -2,7 +2,7 @@
 import { type DisplayPreferences, type Pace, textScalePercent } from "../gen/app__preferences.ts";
 import type { NetworkJoin } from "../gen/app__network.ts";
 import type { Setup } from "../gen/app__setup.ts";
-import { type SetupNode, choiceAfter, googleSettings, quietestVolume, volumeAfter, wifiStart } from "../gen/app__setup.ts";
+import { type SetupNode, accountDetails, accountName, choiceAfter, googleSettings, quietestVolume, volumeAfter, wifiStart } from "../gen/app__setup.ts";
 
 export type Network = { readonly name: string; readonly locked: boolean; readonly signal: number };
 export type WifiNow = "off" | "looking" | "none" | "list";
@@ -31,6 +31,8 @@ export type Ctx = {
   account: boolean;
   skipped: string[];
   heard: boolean;
+  given?: string;
+  email?: string;
   resumeAt?: NodeId;
   resumeSay?: string;
   resumeOffline?: string;
@@ -151,10 +153,9 @@ const spellStep = (said: string, sofar: string, here: NodeId, field: "name" | "p
   return value === sofar ? undefined : { to: here, patch: { [field]: value }, brief: true };
 };
 
-const notAName = /\b(yes|yeah|no|nope|ok|okay|maybe|um+|uh+|hmm+|er+|what|why|don'?t know|not sure|hey|grace|tell me|calendar|google|apple|help|stuck|again|skip|on|at|monday|tuesday|wednesday|thursday|friday|saturday|sunday|today|tomorrow|tonight|appointment|o'?clock|louder|softer|quieter|bigger|smaller|faster|slower|\d+)\b/iu;
-const namePrefix = /^(you can |please )?(call me|my name is|my name's|i'm|i am|it's|it is|just)\s+/iu;
+const notAName = /\b(yes|yeah|no|nope|ok|okay|maybe|um+|uh+|hmm+|er+|what|why|don'?t know|not sure|hey|grace|tell me|calendar|google|apple|help|stuck|again|skip)\b/iu;
 const nameFrom = (said: string) =>
-  notAName.test(said) || said.replace(namePrefix, "").trim().split(/\s+/u).length > 3 ? "" : said
+  notAName.test(said) ? "" : said
     .replace(/^(you can |please )?(call me|my name is|my name's|i'm|i am|it's|it is|just)\s+/iu, "")
     .replace(/[.!?]/gu, "")
     .trim()
@@ -250,6 +251,17 @@ const wifiOptions = (ctx: Ctx): Option[] => [
 const offlineSkip = (ctx: Ctx, after: string): Step => skipConnected(ctx, ["wifi", "account"], after);
 
 const afterAccount = (_ctx: Ctx, say?: string): Step => ({ to: "name", say });
+export const clearGiven = (given: string | undefined, email: string | undefined): string | undefined => {
+  const name = given?.trim() ?? "";
+  const start = email?.split("@")[0]?.toLowerCase() ?? "";
+  return /^\p{L}[\p{L}'’-]+$/u.test(name) && name.toLowerCase() !== start ? name.charAt(0).toUpperCase() + name.slice(1) : undefined;
+};
+const signedIn = (ctx: Ctx): Step => {
+  const name = clearGiven(ctx.given, ctx.email);
+  return name
+    ? { to: "together", patch: { name }, say: `Your email and calendar are here. Nice to meet you, ${name}.`, offline: "Your email and calendar are here. Nice to meet you.", act: { kind: "name", name } }
+    : { to: "name", say: "Your email and calendar are here." };
+};
 const signLater = (ctx: Ctx): Step => ({ to: "name", patch: { skipped: [...ctx.skipped, "email", "account"] }, say: "All right. We can do this later, or someone can help you." });
 const skipAboutYou = (): Step => ({ to: "together", skips: true });
 const skipConnected = (ctx: Ctx, passed: string[], after: string): Step => ({ to: "email", patch: { skipped: [...ctx.skipped, ...passed] }, after, skips: true });
@@ -634,7 +646,7 @@ export const keepsPassword = (id: NodeId) => id === "password" || id === "wifiWr
 export const spellsAloud = (node: Node, id: NodeId) => node.mode === "spell" || node.mode === "password" || id === "plan";
 
 export type Entry = { readonly id: NodeId; readonly ctx: Ctx };
-export type Live = Pick<Ctx, "scale" | "pace" | "volume" | "voice" | "online" | "account" | "wifi" | "networks">;
+export type Live = Pick<Ctx, "scale" | "pace" | "volume" | "voice" | "online" | "account" | "wifi" | "networks" | "given" | "email">;
 export type Reply = { readonly words: string; readonly chip?: string; readonly phase: "fill" | "fly" | "leave"; readonly quiet?: boolean; readonly held?: boolean };
 export type Status = "idle" | "talking" | "listening";
 export type Talk = {
@@ -746,9 +758,13 @@ export const entryOf = (stage: string, ctx: Ctx): NodeId =>
 
 export const wifiNowOf = (network: NetworkJoin | undefined): WifiNow =>
   network === undefined ? "none" : network.discovery.tag === "WifiOff" ? "off" : network.discovery.tag === "Scanning" ? "looking" : network.discovery.tag === "NoNetworks" ? "none" : "list";
+const emailOf = (setup: Setup) => {
+  const details = accountDetails(setup.graceAccount);
+  return details.tag === "TabletAccountKnown" ? details.email : "";
+};
 export const liveOf = (prefs: DisplayPreferences, setup: Setup, network: NetworkJoin | undefined, networks: readonly Network[]): Live => ({
   scale: textScalePercent(prefs), pace: prefs.pace, volume: prefs.volume, voice: prefs.voiceOutput,
-  online: setup.facts.online, account: setup.facts.cloudUsable, wifi: wifiNowOf(network), networks: [...networks].sort((a, b) => b.signal - a.signal),
+  online: setup.facts.online, account: setup.facts.cloudUsable, given: accountName(setup.graceAccount), email: emailOf(setup), wifi: wifiNowOf(network), networks: [...networks].sort((a, b) => b.signal - a.signal),
 });
 export const joinOutcome = (network: NetworkJoin | undefined): Outcome | undefined =>
   network === undefined ? "failed" : network.phase === "JoinComplete" || network.phase === "JoinUnconfirmed" || network.phase === "PortalEntry" ? "joined"
@@ -767,7 +783,7 @@ export function afterOutcome(step: Step, outcome: Outcome, ctx: Ctx, here: NodeI
   if (act.kind === "verify") return outcome === "failed" ? { to: "code", patch: { code: "", codeFailed: true }, act: { kind: "sendCode", phone: ctx.phone } } : { ...step, patch: { ...step.patch, codeFailed: false } };
   if (act.kind === "redeem") return outcome === "failed" ? { to: "plan", patch: { plan: "" }, say: "That code didn’t work. Let’s try again." } : step;
   if (act.kind === "google") {
-    if (outcome === "signedIn") return { to: "name", say: "Your email and calendar are here." };
+    if (outcome === "signedIn") return signedIn(ctx);
     if (outcome === "offline") return { to: "name", patch: { skipped: [...ctx.skipped, "email", "account"] }, say: "Google needs the internet, and the tablet isn’t online right now. We can do this later.", skips: true };
     if (outcome === "failed") return { to: "googleAgain", say: "Something went wrong with Google’s sign-in, and nothing was connected. Would you like to try again, or do this later?", brief: true };
     if (outcome === "closed") return { to: "googleAgain" };

@@ -35,7 +35,7 @@ import { confirmPasswordApproval } from "../src/passwordBackupConsent.vibe"
 import { Passwords } from "../src/passwords.vibe"
 import { SavedDetailsService, savedDetails } from "../src/savedDetails.vibe"
 import { SetupOnboarding, setupOnboarding } from "../src/setupOnboarding.vibe"
-import { type Outcome, type Talk, afterOutcome, canGoBack, chatter, chipsOf, ctxOf, decide, heardInPlace, heardSoFar, submitted, expand, keepsPassword, lastOf, moved, nodeNow, nodeOf, nodes, nudgeLine, spokenSpelling, startTalk, typedInPlace, wentBack } from "../src/setupScript.ts"
+import { type Outcome, type Talk, afterOutcome, canGoBack, chatter, chipsOf, ctxOf, decide, heardInPlace, heardSoFar, submitted, expand, keepsPassword, lastOf, moved, nodeNow, nodeOf, nodes, nudgeLine, clearGiven, spokenSpelling, startTalk, typedInPlace, wentBack } from "../src/setupScript.ts"
 import { clipOf, paddingOf, recordingsFor } from "../src/recordedVoice.ts"
 import { webView } from "../src/surfacePlugin.ts"
 import { buildBillReview, buildBookingReview, spokenCommitmentApproval, Walkthrough, walkthrough } from "../src/walkthrough.vibe"
@@ -1226,7 +1226,7 @@ describe("Grace story-driven QA coverage", () => {
           { to: "code", patch: { phone: "5551234567", code: "", codeResent: false }, act: { kind: "sendCode", phone: "5551234567" } },
           "When it’s right, say done.",
           { to: "name", patch: { skipped: ["account"] }, say: "I can’t send texts yet, so let’s make your account later.", skips: true },
-          { to: "name", say: "Sorry, I didn’t catch that. What’s your name?", offline: "Sorry, I didn’t catch that. What’s your name?", brief: true },
+          { to: "together", patch: { name: "Doctor On" }, say: "Nice to meet you, Doctor.", offline: "Nice to meet you.", act: { kind: "name", name: "Doctor On" } },
           "That password didn’t work. It’s often on a sticker on your internet box. Shall we try again?",
           "What’s the Wi‑Fi password?",
         ])
@@ -1268,6 +1268,12 @@ describe("Grace story-driven QA coverage", () => {
         assert.deepEqual(typedThenSpoken, ["Syn", "Synth", "Synth", "Synt", { to: "email", patch: { password: "Syntetic 24" }, say: "You’re connected!", act: { kind: "join", password: "Syntetic 24" } }])
         assert.deepEqual(spokenDone, { to: "email", patch: { password: "synthetic24" }, say: "You’re connected!", act: { kind: "join", password: "synthetic24" } })
         assert.equal(triedAgain, "synthetic9")
+        const google = { to: "emailSignIn" as const, act: { kind: "google" as const } }
+        assert.deepEqual(afterOutcome(google, "signedIn", { ...ctx, given: "margaret", email: "person@example.com" }, "emailSignIn"), { to: "together", patch: { name: "Margaret" }, say: "Your email and calendar are here. Nice to meet you, Margaret.", offline: "Your email and calendar are here. Nice to meet you.", act: { kind: "name", name: "Margaret" } })
+        assert.deepEqual([clearGiven("person", "person@example.com"), clearGiven("Mary Ann", ""), clearGiven("", ""), clearGiven("O’Brien", "")], [undefined, undefined, undefined, "O’Brien"])
+        assert.deepEqual(afterOutcome(google, "signedIn", { ...ctx, given: "person", email: "person@example.com" }, "emailSignIn"), { to: "name", say: "Your email and calendar are here." })
+        assert.isTrue(recordingsFor("Your email and calendar are here. Nice to meet you, Margaret.", ["Your email and calendar are here.", "Nice to meet you."]) !== undefined)
+        assert.deepEqual(["I don't know", "Um", "Hey Grace", "No"].map((said) => (decide(nodes.name, "name", ctx, said, false, true)?.step as { to: string }).to), ["name", "name", "name", "name"])
         const route = ["meet", "hearAgain", "reading", "wifi", "password", "email", "name", "together", "done"]
         assert.deepEqual(typedJourney.screens.filter((id, at, all) => all.indexOf(id) === at), route)
         assert.deepEqual(typedJourney.joined, ["synthetic24"])

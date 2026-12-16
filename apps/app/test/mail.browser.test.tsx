@@ -1253,7 +1253,7 @@ it('Take a photo for an email on the tablet (spec/app/files.md, "A photo taken o
   await view.render();
   await expect.poll(async () => (await runtime.runPromise(Effect.flatMap(Setup, (setup) => setup.get()))).graceAccount.tag).toBe("AccountUnavailable");
   await act(() => runtime.runPromise(Effect.flatMap(Setup, (setup) => setup.send({ type: "reportGraceService",
-    report: { tag: "GraceSignedIn", accountId: "tablet-owner", email: gmail, plan: "PlanUnknown" }, link: { tag: "GoogleLinkUnknown" } }))));
+    report: { tag: "GraceSignedIn", accountId: "tablet-owner", email: gmail, name: "", plan: "PlanUnknown" }, link: { tag: "GoogleLinkUnknown" } }))));
   await click(page.getByRole("button", { name: /^Email/ }));
   await expect.element(email(/Main St Clinic/)).toBeVisible();
   await writeTo("Susan");

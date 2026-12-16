@@ -104,8 +104,8 @@ account is usable, Email and calendar when an email account is connected,
 and About you when she has a saved name. A step put off with Not now is
 cleared the moment its outcome comes true: coming online clears a put-off
 Wi-Fi step. Passing never goes beyond About you, and never repeats a
-finished step. Her name is asked rather than taken from the email account,
-because the cloud reports only the account's address.
+finished step. Her name is taken from her Grace account only when Google
+gave it a clear first name, and asked otherwise.
 
 ```quint
 pure def passes(st: SetupStage, f: SetupFacts): bool =
@@ -396,9 +396,8 @@ done. The number goes straight to a text, the code to her account, which is
 then ready; while either is on its way Done shows it is working and the
 box holds still. While the tablet cannot send texts, Grace says so without
 blaming the number, puts the account off to later and goes on to About
-you. Words with a day, a
-time or a number in them, or more than three words, are not taken as a
-name. Set-up asks for no
+you. An answer or filler ("No", "I don't know", "Um", "Hey Grace") is not
+taken as a name, and a name keeps its first two words. Set-up asks for no
 membership card: the subscription comes with the tablet. A mistake is put right on the screen that
 follows: a second "I didn't get a text" goes back to the number, still filled
 in, to check it.
@@ -625,7 +624,11 @@ no new line, never prompts her again, never opens it a second time, and takes
 no other answer; a sign-in still in progress is never a failure. It closes in
 one of three ways, and set-up says one reply for each, after which her
 Google answer stops turning. Signed in and connected: "That worked. Your
-email and calendar are connected.", and Email and calendar passes. Closed
+email and calendar are connected.", and Email and calendar passes. When
+her Grace account has a clear first name from Google, one word of letters
+that is not the start of her email address, Grace says "Your email and
+calendar are here. Nice to meet you," and that name, keeps it as her name
+and goes on to Working together; otherwise she asks her name. Closed
 by her, with the sheet's close button or Android's Back, is her choice and
 not an error: Grace asks only "Would you like to try again, or do this
 later?" and offers Try again and Do this later. Handed back after Google's
@@ -914,7 +917,7 @@ is unavailable. Cleanup does not verify an owner.
 
 ```quint
 type GracePlan = PlanUnknown | PlanInactive | PlanInactiveBlocked | PlanActive | PlanInactiveManaged | PlanInactiveManagedCheckout | PlanActiveManaged
-type GraceMember = { accountId: str, email: str, plan: GracePlan }
+type GraceMember = { accountId: str, email: str, name: str, plan: GracePlan }
 type TabletAccountDetails = TabletAccountUnavailable | TabletAccountKnown(GraceMember)
 type TabletMailAuthority = { accountId: str, leaseVersion: str }
 type MailLeaseUpgradePhase = LeaseUpgradeNotRequired | LeaseUpgradeRequired | LeaseUpgradeSignInPending | LeaseUpgradeAcknowledgmentPending | LeaseMailReady(TabletMailAuthority)
@@ -923,10 +926,16 @@ pure def tabletAccount(lease: MailLeaseUpgradePhase, details: TabletAccountDetai
   GraceDeviceSignedIn({ mailLeaseUpgrade: lease, details: details })
 pure val signedInTablet: GraceAccount = tabletAccount(LeaseUpgradeNotRequired, TabletAccountUnavailable)
 pure def accountDetails(account: GraceAccount): TabletAccountDetails = match account {
-  | GraceSignedIn(info) => TabletAccountKnown({ accountId: info.accountId, email: info.email, plan: info.plan })
+  | GraceSignedIn(info) => TabletAccountKnown({ accountId: info.accountId, email: info.email, name: info.name, plan: info.plan })
   | GraceDeviceSignedIn(tablet) => tablet.details
   | _ => TabletAccountUnavailable
 }
+pure def accountName(account: GraceAccount): str =
+  val details = accountDetails(account)
+  match details {
+    | TabletAccountKnown(info) => info.name
+    | TabletAccountUnavailable => ""
+  }
 pure def subscriptionPlan(account: GraceAccount): GracePlan =
   val details = accountDetails(account)
   match details {
@@ -967,7 +976,7 @@ pure def mayCheckAccountAgain(account: GraceAccount): bool = match account {
   | _ => false
 }
 pure def lawAFailedCheckOffersToCheckAgain(accountId: str, email: str): bool =
-  mayCheckAccountAgain(AccountUnavailable) and mayCheckAccountAgain(GraceSignedIn({ accountId: accountId, email: email, plan: PlanUnknown }))
+  mayCheckAccountAgain(AccountUnavailable) and mayCheckAccountAgain(GraceSignedIn({ accountId: accountId, email: email, name: "", plan: PlanUnknown }))
 pure def isTabletSignedIn(account: GraceAccount): bool = match account {
   | GraceDeviceSignedIn(_) => true
   | _ => false
@@ -1042,16 +1051,16 @@ pure val reportValues: Set[GraceAccount] = Set(
   tabletAccount(LeaseUpgradeRequired, TabletAccountUnavailable),
   tabletAccount(LeaseUpgradeSignInPending, TabletAccountUnavailable),
   tabletAccount(LeaseUpgradeAcknowledgmentPending, TabletAccountUnavailable),
-  tabletAccount(LeaseMailReady({ accountId: "known", leaseVersion: "first" }), TabletAccountKnown({ accountId: "known", email: "person@example.com", plan: PlanInactive })),
-  tabletAccount(LeaseMailReady({ accountId: "other", leaseVersion: "second" }), TabletAccountKnown({ accountId: "other", email: "other@example.com", plan: PlanActive })),
+  tabletAccount(LeaseMailReady({ accountId: "known", leaseVersion: "first" }), TabletAccountKnown({ accountId: "known", email: "person@example.com", name: "", plan: PlanInactive })),
+  tabletAccount(LeaseMailReady({ accountId: "other", leaseVersion: "second" }), TabletAccountKnown({ accountId: "other", email: "other@example.com", name: "", plan: PlanActive })),
   GraceSignedOut({ google: true, emailCode: true, smsCode: false }),
-  GraceSignedIn({ accountId: "known", email: "person@example.com", plan: PlanInactive }),
-  GraceSignedIn({ accountId: "known", email: "person@example.com", plan: PlanInactiveManaged }),
-  GraceSignedIn({ accountId: "known", email: "person@example.com", plan: PlanInactiveManagedCheckout }),
-  GraceSignedIn({ accountId: "known", email: "person@example.com", plan: PlanInactiveBlocked }),
-  GraceSignedIn({ accountId: "known", email: "person@example.com", plan: PlanUnknown }),
-  GraceSignedIn({ accountId: "other", email: "", plan: PlanActive }),
-  GraceSignedIn({ accountId: "other", email: "", plan: PlanActiveManaged })
+  GraceSignedIn({ accountId: "known", email: "person@example.com", name: "", plan: PlanInactive }),
+  GraceSignedIn({ accountId: "known", email: "person@example.com", name: "", plan: PlanInactiveManaged }),
+  GraceSignedIn({ accountId: "known", email: "person@example.com", name: "", plan: PlanInactiveManagedCheckout }),
+  GraceSignedIn({ accountId: "known", email: "person@example.com", name: "", plan: PlanInactiveBlocked }),
+  GraceSignedIn({ accountId: "known", email: "person@example.com", name: "", plan: PlanUnknown }),
+  GraceSignedIn({ accountId: "other", email: "", name: "", plan: PlanActive }),
+  GraceSignedIn({ accountId: "other", email: "", name: "", plan: PlanActiveManaged })
 )
 pure val accountValues: Set[GraceAccount] = reportValues
 pure val accountIdValues: Set[str] = Set("", "known", "other")
@@ -1064,7 +1073,7 @@ pure def lawAnActivePlanDoesNotOfferCheckout(account: GraceAccount): bool =
     | _ => true
   }
 pure def lawAReturningCustomerMayManageAndSubscribeAgain(accountId: str, email: str): bool =
-  val returning = GraceSignedIn({ accountId: accountId, email: email, plan: PlanInactiveManagedCheckout })
+  val returning = GraceSignedIn({ accountId: accountId, email: email, name: "", plan: PlanInactiveManagedCheckout })
   mayStartCheckout(returning) and mayOpenBillingPortal(returning)
 pure def accountDetailsShown(device: S::Shell): bool =
   device.surface == S::DeviceSettings and device.settingsPage == S::AccountSettings
@@ -1301,12 +1310,12 @@ pure def googleOffersConnection(link: GoogleLink): bool = match link {
 pure def lawGoogleIsOfferedOnlyToItsKnownOwner(googleOwner: GraceAccount, link: GoogleLink): bool =
   mayOfferGoogleLink(googleOwner, link) iff (googleOwnerKnown(googleOwner) and googleOffersConnection(link))
 pure val googleOwnerValues: Set[GraceAccount] = accountValues.union(Set(
-  tabletAccount(LeaseMailReady({ accountId: "known", leaseVersion: "first" }), TabletAccountKnown({ accountId: "known", email: "", plan: PlanActive })),
-  tabletAccount(LeaseMailReady({ accountId: "other", leaseVersion: "first" }), TabletAccountKnown({ accountId: "known", email: "person@example.com", plan: PlanActive })),
-  tabletAccount(LeaseMailReady({ accountId: "known", leaseVersion: "" }), TabletAccountKnown({ accountId: "known", email: "person@example.com", plan: PlanActive })),
+  tabletAccount(LeaseMailReady({ accountId: "known", leaseVersion: "first" }), TabletAccountKnown({ accountId: "known", email: "", name: "", plan: PlanActive })),
+  tabletAccount(LeaseMailReady({ accountId: "other", leaseVersion: "first" }), TabletAccountKnown({ accountId: "known", email: "person@example.com", name: "", plan: PlanActive })),
+  tabletAccount(LeaseMailReady({ accountId: "known", leaseVersion: "" }), TabletAccountKnown({ accountId: "known", email: "person@example.com", name: "", plan: PlanActive })),
   tabletAccount(LeaseMailReady({ accountId: "known", leaseVersion: "first" }), TabletAccountUnavailable),
-  tabletAccount(LeaseUpgradeRequired, TabletAccountKnown({ accountId: "known", email: "person@example.com", plan: PlanActive })),
-  GraceSignedIn({ accountId: "", email: "", plan: PlanUnknown })))
+  tabletAccount(LeaseUpgradeRequired, TabletAccountKnown({ accountId: "known", email: "person@example.com", name: "", plan: PlanActive })),
+  GraceSignedIn({ accountId: "", email: "", name: "", plan: PlanUnknown })))
 type GooglePermissions = { mail: bool, calendar: bool, sendMail: bool, trashMail: bool, writeCalendar: bool }
 pure val googlePermissions: GooglePermissions = { mail: true, calendar: true, sendMail: true, trashMail: true, writeCalendar: true }
 pure def isSetUp(account: GraceAccount): bool = match account {
