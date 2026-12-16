@@ -185,7 +185,7 @@ function SetupScreen({ setup }: { setup: Setup }) {
 
   return (
     <div className="fixed inset-0 z-25 overflow-hidden bg-gradient-frame-soft font-sans text-grace-ink">
-      <div className="absolute inset-0 flex flex-col items-center px-16 pt-12 pb-10 transition-[padding] duration-300">
+      <div className={cn("absolute inset-0 flex flex-col items-center px-16 pt-12 pb-10 transition-[padding] duration-300", busy && last.id === "emailSignIn" && "pr-[calc(50vw+40px)] pl-10")}>
         <div className="flex w-full flex-none items-center gap-6">
           <div className="flex min-w-max flex-1 basis-0">
             {canGoBack(talk) && (

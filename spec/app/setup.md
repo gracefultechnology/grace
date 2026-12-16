@@ -586,14 +586,16 @@ pure def stepVoiceToldIsKept(before: Setup, after: Setup): bool = before.voiceTo
 ### Google's sign-in opens over Email and calendar, and Back or Not now leaves it
 
 On Email and calendar, once she chooses Google while the tablet is online,
-and her Grace account is not yet made, Grace opens her account page in
-Chrome's side sheet beside set-up, as "Google sign-in stays with the surface
-that started it" says. There Google's web sign-in makes her Grace account,
-she can connect her email and calendar with the permissions Grace's own
-connection asks for, and she confirms signing in on the tablet, which closes
-the sheet. Email and calendar passes once the account is reported connected.
-If she comes back signed in without connecting them, Grace opens the same
-page in the side sheet again for Google's consent to them. Set-up shows
+and her Grace account is not yet made, Grace opens Chrome's side sheet
+beside set-up straight on Google's own sign-in page, as "Google sign-in
+stays with the surface that started it" says. Google's web sign-in makes
+her Grace account, then Google asks her to connect her email and calendar
+with the permissions Grace's own connection asks for, and the sheet closes
+on its own with the tablet signed in; no page of Grace's comes in between.
+While the sheet is open, set-up's Back, progress and voice row, its
+question and her Google answer sit in the part of the screen beside it. Email and calendar passes once the account is reported connected.
+If she comes back signed in without connecting them, Grace opens the side
+sheet again straight on Google's consent to them. Set-up shows
 nothing borrowed from Settings. The moment she chooses Google, Grace starts
 opening the sheet, says only "I'll open Google's sign-in now.", and shows her
 Google answer turning until the sheet closes. She does every tap and all the
@@ -850,8 +852,11 @@ account shown comes from one of these two reports, each carrying only what
 its source may report. Another service, a checkout return and a browser
 tab's sign-in have no way to change the account, so none of them establishes
 a session, and with it a plan; this is the step rule's promise, not a
-separate law. A tablet asking to sign in is confirmed only by the person's
-own choice, while a web account is signed in, and the confirmation holds
+separate law. A tablet asking to sign in is confirmed only by the person:
+by her own choice, or by finishing the Google sign-in that the tablet's
+request itself started in that browser tab, as "Google sign-in stays with
+the surface that started it" says; either way while a web account is
+signed in, and the confirmation holds
 only while the reports name that signed-in account: any other report, even
 one that the account could not be checked, asks her again. She confirms for
 the account she is shown, and may confirm again for that same account while
@@ -1090,8 +1095,18 @@ sheet, with Google's own consent for the permissions Grace's own connection
 asks for, which the service keeps exactly as it keeps that connection; this
 is a second Google screen until Google's sign-in can ask for those
 permissions itself. Grace checks its own session when the sheet closes.
-Closing the sheet or finding no browser to show it leaves the person in
-Grace. The tablet never runs Google's web sign-in inside Grace and never
+The page shows none of Grace's own screens on the way: given the tablet's
+request while signed out, it goes straight to Google's sign-in; back from
+Google, it goes straight to Google's consent for email and calendar when
+they are not connected yet, and then approves the tablet and hands back to
+it. Back from Google still signed out, because Google's sign-in failed or
+she left it, the page hands straight back to the tablet, which offers Try
+again or Do this later. It approves on its own only after a Google sign-in that this same
+request started in that tab, so a link that carries some other tablet's
+request still needs her explicit choice on the page. Opened by a signed-in
+tablet to connect email and calendar, the page goes straight to Google's
+consent and then hands back to the tablet. Closing the sheet or finding no
+browser to show it leaves the person in Grace. The tablet never runs Google's web sign-in inside Grace and never
 uses Android's account picker to sign in. Sign-in started on the public web
 page uses Google's web flow and returns to Grace on the web; the sheet's
 return to the tablet still requires her explicit confirmation and a verified
@@ -1113,6 +1128,37 @@ pure def lawGoogleSignInCannotChangeEntry(account: GraceAccount): bool =
   not(mayStartGoogleSignIn(TabletGoogleEntry, AndroidGooglePicker, account)) and
   not(mayStartGoogleSignIn(WebGoogleEntry, AndroidGooglePicker, account)) and
   not(mayStartGoogleSignIn(WebGoogleEntry, ChromeSignInSheet, account))
+type TabletWebStep = NoTabletWebStep | TabletWebSignIn | TabletWebConsent
+type TabletWebNext = StayOnPage | StartGoogleSignIn | StartGoogleConsent | ApproveTablet | ReturnToTablet
+pure def googleConsentNeeded(link: GoogleLink): bool = match link {
+  | GoogleLinkReady => true
+  | _ => false
+}
+pure def tabletWebNext(account: GraceAccount, link: GoogleLink, asked: bool, connectAsked: bool, at: TabletWebStep): TabletWebNext =
+  match account {
+    | GraceSignedOut(providers) =>
+        if (at == TabletWebSignIn) ReturnToTablet
+        else if (asked and providers.google and at == NoTabletWebStep) StartGoogleSignIn
+        else StayOnPage
+    | GraceSignedIn(_) =>
+        if (at == TabletWebSignIn) (if (googleConsentNeeded(link)) StartGoogleConsent else if (asked) ApproveTablet else StayOnPage)
+        else if (at == TabletWebConsent) (if (asked) ApproveTablet else ReturnToTablet)
+        else if (connectAsked and googleConsentNeeded(link)) StartGoogleConsent
+        else StayOnPage
+    | _ => StayOnPage
+  }
+pure def nextTabletWebStep(chosen: TabletWebNext, at: TabletWebStep): TabletWebStep = match chosen {
+  | StartGoogleSignIn => TabletWebSignIn
+  | StartGoogleConsent => TabletWebConsent
+  | ApproveTablet => NoTabletWebStep
+  | ReturnToTablet => NoTabletWebStep
+  | StayOnPage => at
+}
+pure def lawTheTabletIsApprovedOnlyAfterItsOwnSignIn(account: GraceAccount, link: GoogleLink, asked: bool, connectAsked: bool): bool =
+  tabletWebNext(account, link, asked, connectAsked, NoTabletWebStep) != ApproveTablet
+pure def lawNoGoogleScreenWithoutAnAccountToTouch(link: GoogleLink, asked: bool, connectAsked: bool, at: TabletWebStep): bool =
+  tabletWebNext(CheckingAccount, link, asked, connectAsked, at) == StayOnPage and
+  tabletWebNext(AccountUnavailable, link, asked, connectAsked, at) == StayOnPage
 ```
 
 ### A supported email code can sign in on the tablet

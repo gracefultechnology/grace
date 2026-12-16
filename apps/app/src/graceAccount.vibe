@@ -9,7 +9,7 @@ import {
 } from "./accountAuth.egress.vibe"
 import {
   graceAccountBeginSignInCall, graceAccountCleanupLegacyCall, graceAccountCloseGoogleCall, graceAccountConnectGoogleCall, graceAccountDisconnectGoogleCall, graceAccountOpenAccountPageCall, graceAccountReadGoogleCall, graceAccountSendSignInCodeCall, graceAccountSignOutCall, graceAccountStatusCall,
-  type GoogleLink, type GraceAccount, accountDetails, accountDetailsShown, googleAddress, googlePermissions, type GracePlan, type MailLeaseUpgradePhase, Schemas as SetupSchemas, type SecretRedemptionCode, type SecretSignInCode, type TabletAccountDetails, type TabletMailAuthority, hasActiveSubscription, isTheRequestsOwnReturn, Machine as Setup, mayBeginMailLeaseUpgrade, mayCancelMailLeaseUpgrade, mayCleanupLegacySignIn, mayOfferGoogleLink, mayOpenBillingPortal, mayRedeemMembershipCode, mayStartCheckout, mayStartGoogleConsent, mayStartGoogleSignIn, mayUseTabletEmailCode, tabletAccount, tabletSignInConfirmed, webAccountId
+  type GoogleLink, type GraceAccount, accountDetails, accountDetailsShown, googleAddress, googlePermissions, type GracePlan, type MailLeaseUpgradePhase, Schemas as SetupSchemas, type SecretRedemptionCode, type SecretSignInCode, type TabletAccountDetails, type TabletMailAuthority, hasActiveSubscription, isTheRequestsOwnReturn, Machine as Setup, mayBeginMailLeaseUpgrade, mayCancelMailLeaseUpgrade, mayCleanupLegacySignIn, mayOfferGoogleLink, mayOpenBillingPortal, mayRedeemMembershipCode, mayStartCheckout, mayStartGoogleConsent, mayStartGoogleSignIn, mayUseTabletEmailCode, nextTabletWebStep, tabletAccount, tabletSignInConfirmed, tabletWebNext, type TabletWebStep, webAccountId
 } from "../gen/app__setup.effect.vibe"
 import { gracePrivateViewProtectCall } from "../gen/app__shell.effect.vibe"
 import { nativePlatformFor, queryNativeCall, runNativeCall } from "./kinds/nativeBridge.vibe"
@@ -103,6 +103,43 @@ effect function pendingDevice() {
 }
 
 const clearDevice = () => Effect.try(() => webView.window.sessionStorage.removeItem(deviceAttemptKey))
+
+const tabletVisitKey = "grace-tablet-visit"
+const tabletVisitSteps: readonly TabletWebStep[] = ["NoTabletWebStep", "TabletWebSignIn", "TabletWebConsent"]
+effect function tabletVisitStep() {
+  const saved = Effect.try(() => webView.window.sessionStorage.getItem(tabletVisitKey)) catch () => null
+  return tabletVisitSteps.find((step) => step === saved) ?? "NoTabletWebStep"
+}
+effect function tabletConnectAsked() {
+  return Effect.try(() => new URL(webView.window.location.href).searchParams.get("connect") === "google") catch () => false
+}
+
+effect function tabletVisitOpen(asked: boolean) {
+  return asked || (try tabletConnectAsked()) || (try tabletVisitStep()) !== "NoTabletWebStep"
+}
+
+effect function tabletVisit(setup: Setup.Shape, asked: boolean, perform: (operation: AccountOperation) => boolean!unknown) {
+  const at = try tabletVisitStep()
+  const connectAsked = try tabletConnectAsked()
+  if (connectAsked) {
+    Effect.try(() => {
+      const url = new URL(webView.window.location.href)
+      url.searchParams.delete("connect")
+      webView.window.history.replaceState(undefined, "", url)
+    }) catch () => undefined
+  }
+  const state = try setup.get()
+  const chosen = tabletWebNext(state.graceAccount, state.googleLink, asked, connectAsked, at)
+  Effect.try(() => webView.window.sessionStorage.setItem(tabletVisitKey, nextTabletWebStep(chosen, at))) catch () => undefined
+  if (chosen === "StartGoogleSignIn") return try perform({ kind: "signIn" })
+  if (chosen === "StartGoogleConsent") return try perform({ kind: "connectGoogle", expectedEmail: "" })
+  if (chosen === "ApproveTablet") return try perform({ kind: "authorizeDevice", expectedAccountId: webAccountId(state.graceAccount) })
+  if (chosen === "ReturnToTablet") {
+    try webTransport.openExternal(new URL("/android/auth/callback#closed", webOrigin))
+    return true
+  }
+  return false
+}
 
 export type CodeProvider = "email" | "sms"
 type UpgradeOperation = { kind: "beginLeaseUpgrade" } | { kind: "cancelLeaseUpgrade" }
@@ -373,9 +410,8 @@ export const graceAccount = (native: boolean, hasLocalConnector: boolean, plugin
   const gate = try Semaphore.make(1)
   const tabletHandoff = try Semaphore.make(1)
   const attempt = try Ref.make(native ? undefined : (try pendingDevice()))
-  if ((try Ref.get(attempt)) !== undefined) {
-    setup.send({ type: "reportTabletSignIn", waiting: true }) catch () => undefined
-  }
+  const asked = (try Ref.get(attempt)) !== undefined
+  if (asked) setup.send({ type: "reportTabletSignIn", waiting: true }) catch () => undefined
   effect function dismissDevice() {
     try Ref.set(attempt, undefined)
     clearDevice() catch () => undefined
@@ -577,7 +613,8 @@ export const graceAccount = (native: boolean, hasLocalConnector: boolean, plugin
     return true
   }
 
-  try fork.scoped gate.withPermit(refresh())
+  if (native || !(try tabletVisitOpen(asked))) try fork.scoped gate.withPermit(refresh())
+  else if (gate.withPermit(effect { try refresh(); return try tabletVisit(setup, asked, perform) }) catch () => false) try Effect.never
   const privacy = activePrivateView()
   if (privacy !== undefined) {
     try fork.scoped Stream.runForEach(Stream.changes(Stream.map(workspace.changes, (w) => accountDetailsShown(w.device))),

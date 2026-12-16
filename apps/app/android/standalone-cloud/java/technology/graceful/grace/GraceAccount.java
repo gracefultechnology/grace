@@ -254,7 +254,7 @@ public final class GraceAccount extends Plugin {
    try {
     CloudDeviceAccount account = account(getContext());
     if (account.credential() == null) { call.reject("Sign in on this tablet first"); return; }
-    Uri page = account.manageAccount();
+    Uri page = account.manageAccount().buildUpon().appendQueryParameter("connect", "google").build();
     var activity = getActivity();
     if (activity == null || activity.isFinishing() || activity.isDestroyed()) throw new IllegalStateException("Activity unavailable");
     Log.i(GOOGLE_TAG, "opening the account page for email and calendar");
