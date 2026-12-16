@@ -10,7 +10,7 @@ export type Act =
   | { readonly kind: "choose"; readonly network: string } | { readonly kind: "join" } | { readonly kind: "turnOn" } | { readonly kind: "lookAgain" }
   | { readonly kind: "sendCode"; readonly phone: string } | { readonly kind: "verify"; readonly code: string } | { readonly kind: "redeem"; readonly plan: string }
   | { readonly kind: "google" } | { readonly kind: "name"; readonly name: string } | { readonly kind: "wait" } | { readonly kind: "ask" };
-export type Outcome = "done" | "joined" | "wrong" | "far" | "failed" | "signedIn" | "left" | "offline";
+export type Outcome = "done" | "joined" | "wrong" | "far" | "failed" | "signedIn" | "left" | "closed" | "offline";
 
 export type Ctx = {
   scale: number;
@@ -40,7 +40,7 @@ export type Ctx = {
   networks: readonly Network[];
 };
 
-export type NodeId = "meet" | "meetMore" | "hear" | "hearAgain" | "reading" | "readingAgain" | "name" | "wifi" | "wifiOff" | "wifiLooking" | "wifiNone" | "wifiHelp" | "password" | "connected" | "code" | "plan" | "email" | "emailSignIn" | "wifiWrong" | "wifiFar" | "together" | "soundOff" | "hearLater" | "firstTry" | "firstAnswer" | "firstAdd" | "firstAddCheck" | "done";
+export type NodeId = "meet" | "meetMore" | "hear" | "hearAgain" | "reading" | "readingAgain" | "name" | "wifi" | "wifiOff" | "wifiLooking" | "wifiNone" | "wifiHelp" | "password" | "connected" | "code" | "plan" | "email" | "emailSignIn" | "googleAgain" | "wifiWrong" | "wifiFar" | "together" | "soundOff" | "hearLater" | "firstTry" | "firstAnswer" | "firstAdd" | "firstAddCheck" | "done";
 export type Step = { to: NodeId; patch?: Partial<Ctx>; say?: string; offline?: string; after?: string; voice?: boolean; brief?: boolean; act?: Act; skips?: boolean };
 export type Option = { label: string; match: RegExp; go: (ctx: Ctx) => Step; hidden?: boolean };
 type Mode = "choice" | "name" | "spell" | "digits" | "password" | "code" | "wake";
@@ -75,7 +75,7 @@ export const steps = ["Meet Grace", "Get comfortable", "Get connected", "Email a
 export const nodeOf: Record<NodeId, SetupNode> = {
   meet: "AtMeet", meetMore: "AtMeetMore", hear: "AtHear", hearAgain: "AtHearAgain", soundOff: "AtSoundOff", hearLater: "AtHearLater", reading: "AtReading", readingAgain: "AtReadingAgain",
   wifi: "AtWifi", wifiOff: "AtWifiOff", wifiLooking: "AtWifiLooking", wifiNone: "AtWifiNone", wifiHelp: "AtWifiHelp", password: "AtPassword", wifiWrong: "AtWifiWrong", wifiFar: "AtWifiFar",
-  connected: "AtPhone", code: "AtCode", plan: "AtPlan", email: "AtEmail", emailSignIn: "AtEmailSignIn",
+  connected: "AtPhone", code: "AtCode", plan: "AtPlan", email: "AtEmail", emailSignIn: "AtEmailSignIn", googleAgain: "AtEmail",
   name: "AtName", together: "AtTogether", firstTry: "AtFirstTry", firstAnswer: "AtFirstAnswer", firstAdd: "AtFirstAdd", firstAddCheck: "AtFirstAddCheck", done: "AtHome",
 };
 
@@ -499,6 +499,16 @@ export const nodes: Record<NodeId, Node> = {
     options: () => [{ label: "Do this later", match: /later|not now|skip/u, go: (ctx) => ({ ...signLater(ctx), skips: true }) }],
     skip: (ctx) => ({ to: "name", patch: { skipped: [...ctx.skipped, "email", "account"] }, after: "You can add your email and calendar any time in Settings.", skips: true }),
   },
+  googleAgain: {
+    step: 3,
+    say: () => "Would you like to try again, or do this later?",
+    show: () => "Would you like to try again, or do this later?",
+    options: () => [
+      { label: "Try again", match: /try again|again|yes|google/u, go: (): Step => ({ to: "emailSignIn", act: { kind: "google" } }) },
+      { label: "Do this later", match: /later|not now|no\b|skip/u, go: (ctx) => ({ ...signLater(ctx), skips: true }) },
+    ],
+    skip: (ctx) => ({ to: "name", patch: { skipped: [...ctx.skipped, "email", "account"] }, after: "You can add your email and calendar any time in Settings.", skips: true }),
+  },
   together: {
     step: 5,
     mode: "wake",
@@ -812,7 +822,8 @@ export function afterOutcome(step: Step, outcome: Outcome, ctx: Ctx, here: NodeI
   if (act.kind === "google") {
     if (outcome === "signedIn") return { to: "name", say: "Your email and calendar are here." };
     if (outcome === "offline") return { to: "name", patch: { skipped: [...ctx.skipped, "email", "account"] }, say: "Google needs the internet, and the tablet isn’t online right now. We can do this later.", skips: true };
-    if (outcome === "failed") return { to: "email", say: "Something went wrong with Google’s sign-in, and nothing was connected. Would you like to try again, or do this later?", brief: true };
+    if (outcome === "failed") return { to: "googleAgain", say: "Something went wrong with Google’s sign-in, and nothing was connected. Would you like to try again, or do this later?", brief: true };
+    if (outcome === "closed") return { to: "googleAgain" };
     return { ...signLater(ctx), skips: true };
   }
   return step;

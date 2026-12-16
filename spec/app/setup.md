@@ -602,12 +602,15 @@ Google answer turning until the sheet closes. She does every tap and all the
 typing there, however long Google's pages take. While it is open, set-up says
 no new line, never prompts her again, never opens it a second time, and takes
 no other answer; a sign-in still in progress is never a failure. It closes in
-one of two ways, and set-up says one reply for each. Signed in and connected:
-"That worked. Your email and calendar are connected.", and Email and calendar
-passes. Closed without that, by the sheet's close button or Android's Back,
-or after Google showed an error: Grace says nothing was connected and offers
-Try again and Do this later; while the tablet is offline she says that
-Google needs the internet.
+one of three ways, and set-up says one reply for each, after which her
+Google answer stops turning. Signed in and connected: "That worked. Your
+email and calendar are connected.", and Email and calendar passes. Closed
+by her, with the sheet's close button or Android's Back, is her choice and
+not an error: Grace asks only "Would you like to try again, or do this
+later?" and offers Try again and Do this later. Handed back after Google's
+sign-in failed: Grace says something went wrong and nothing was connected,
+and offers the same two. While the tablet is offline she says that Google
+needs the internet.
 
 ```quint
 pure def canOpenGoogle(s: Setup): bool =
@@ -1095,17 +1098,19 @@ sheet, with Google's own consent for the permissions Grace's own connection
 asks for, which the service keeps exactly as it keeps that connection; this
 is a second Google screen until Google's sign-in can ask for those
 permissions itself. Grace checks its own session when the sheet closes.
-The page shows none of Grace's own screens on the way: given the tablet's
-request while signed out, it goes straight to Google's sign-in; back from
-Google, it goes straight to Google's consent for email and calendar when
-they are not connected yet, and then approves the tablet and hands back to
-it. Back from Google still signed out, because Google's sign-in failed or
-she left it, the page hands straight back to the tablet, which offers Try
-again or Do this later. It approves on its own only after a Google sign-in that this same
-request started in that tab, so a link that carries some other tablet's
-request still needs her explicit choice on the page. Opened by a signed-in
-tablet to connect email and calendar, the page goes straight to Google's
-consent and then hands back to the tablet. Closing the sheet or finding no
+The sheet never shows a page of Grace's own: no Settings, no account page,
+no question and no button. Given the tablet's request, the page goes
+straight to Google's sign-in, even when that browser is already signed in
+to Grace, so the tablet is approved only after a Google sign-in this same
+request started. Back from Google, it goes straight to Google's consent for
+email and calendar when they are not connected yet, then approves the
+tablet and hands back to it. Opened by a signed-in tablet to connect email
+and calendar, it goes straight to Google's consent and then hands back.
+Anything else, such as Google's sign-in failing, an account Grace cannot
+check, or an approval the service refuses, hands straight back to the
+tablet, which then offers Try again or Do this later. The hand-back names
+the tablet's own app, so the browser gives it to Grace rather than opening
+it as a page. Closing the sheet or finding no
 browser to show it leaves the person in Grace. The tablet never runs Google's web sign-in inside Grace and never
 uses Android's account picker to sign in. Sign-in started on the public web
 page uses Google's web flow and returns to Grace on the web; the sheet's
@@ -1136,16 +1141,14 @@ pure def googleConsentNeeded(link: GoogleLink): bool = match link {
 }
 pure def tabletWebNext(account: GraceAccount, link: GoogleLink, asked: bool, connectAsked: bool, at: TabletWebStep): TabletWebNext =
   match account {
-    | GraceSignedOut(providers) =>
-        if (at == TabletWebSignIn) ReturnToTablet
-        else if (asked and providers.google and at == NoTabletWebStep) StartGoogleSignIn
-        else StayOnPage
+    | GraceSignedOut(providers) => if (asked and providers.google and at == NoTabletWebStep) StartGoogleSignIn else ReturnToTablet
     | GraceSignedIn(_) =>
-        if (at == TabletWebSignIn) (if (googleConsentNeeded(link)) StartGoogleConsent else if (asked) ApproveTablet else StayOnPage)
-        else if (at == TabletWebConsent) (if (asked) ApproveTablet else ReturnToTablet)
-        else if (connectAsked and googleConsentNeeded(link)) StartGoogleConsent
-        else StayOnPage
-    | _ => StayOnPage
+        if (asked and at == NoTabletWebStep) StartGoogleSignIn
+        else if (at == TabletWebSignIn and googleConsentNeeded(link)) StartGoogleConsent
+        else if (asked and at != NoTabletWebStep) ApproveTablet
+        else if (connectAsked and at == NoTabletWebStep and googleConsentNeeded(link)) StartGoogleConsent
+        else ReturnToTablet
+    | _ => ReturnToTablet
   }
 pure def nextTabletWebStep(chosen: TabletWebNext, at: TabletWebStep): TabletWebStep = match chosen {
   | StartGoogleSignIn => TabletWebSignIn
@@ -1157,8 +1160,10 @@ pure def nextTabletWebStep(chosen: TabletWebNext, at: TabletWebStep): TabletWebS
 pure def lawTheTabletIsApprovedOnlyAfterItsOwnSignIn(account: GraceAccount, link: GoogleLink, asked: bool, connectAsked: bool): bool =
   tabletWebNext(account, link, asked, connectAsked, NoTabletWebStep) != ApproveTablet
 pure def lawNoGoogleScreenWithoutAnAccountToTouch(link: GoogleLink, asked: bool, connectAsked: bool, at: TabletWebStep): bool =
-  tabletWebNext(CheckingAccount, link, asked, connectAsked, at) == StayOnPage and
-  tabletWebNext(AccountUnavailable, link, asked, connectAsked, at) == StayOnPage
+  tabletWebNext(CheckingAccount, link, asked, connectAsked, at) == ReturnToTablet and
+  tabletWebNext(AccountUnavailable, link, asked, connectAsked, at) == ReturnToTablet
+pure def lawATabletVisitNeverStaysOnGracesPage(account: GraceAccount, link: GoogleLink, asked: bool, connectAsked: bool, at: TabletWebStep): bool =
+  tabletWebNext(account, link, asked, connectAsked, at) != StayOnPage
 ```
 
 ### A supported email code can sign in on the tablet

@@ -147,6 +147,7 @@ public final class GraceAccount extends Plugin {
 
  private record Picker(CloudDeviceAccount.NativeGoogleAttempt attempt, CancellationSignal signal, PluginCall call, boolean leaseUpgrade, GracePasswordsOwner.Enrollment enrollment) {}
  private volatile Picker picker;
+ private volatile boolean handedBack;
 
  static CloudDeviceAccount.Session session(Context context) throws Exception {
   CloudDeviceAccount account = account(context);
@@ -285,6 +286,7 @@ public final class GraceAccount extends Plugin {
       .build();
   sheet.intent.setPackage(chrome).setData(start);
   try {
+   handedBack = false;
    startActivityForResult(call, sheet.intent, "sheetClosed");
    Log.i(GOOGLE_TAG, "opened the sheet in " + chrome);
   } catch (RuntimeException unavailable) {
@@ -295,13 +297,13 @@ public final class GraceAccount extends Plugin {
 
  @ActivityCallback private void sheetClosed(PluginCall call, ActivityResult result) {
   if (call == null) return;
-  new Handler(Looper.getMainLooper()).post(() -> ACCOUNT.execute(() -> {
+  new Handler(Looper.getMainLooper()).postDelayed(() -> ACCOUNT.execute(() -> {
    boolean signedIn = false;
    try { signedIn = account(getContext()).credential() != null; }
    catch (Exception unavailable) { }
-   Log.i(GOOGLE_TAG, "sheet closed, tablet " + (signedIn ? "signed in" : "signed out"));
-   call.resolve();
-  }));
+   Log.i(GOOGLE_TAG, "sheet closed " + (handedBack ? "by the page" : "by her") + ", tablet " + (signedIn ? "signed in" : "signed out"));
+   if (handedBack) call.resolve(); else call.reject("Closed");
+  }), 500);
  }
 
  @PluginMethod public void cancelSignInCode(PluginCall call) {
@@ -499,6 +501,8 @@ public final class GraceAccount extends Plugin {
 
  void acceptCallback(Uri data) {
   if (CloudPasswordBackup.isBackupReturn(data)) { acceptPasswordBackup(data); return; }
+  handedBack = true;
+  if (data.getQueryParameters("code").size() != 1) { Log.i(GOOGLE_TAG, "handed back without a sign-in"); return; }
   ACCOUNT.execute(() -> {
    boolean upgradeReturn = false;
    try {

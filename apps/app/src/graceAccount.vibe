@@ -131,14 +131,23 @@ effect function tabletVisit(setup: Setup.Shape, asked: boolean, perform: (operat
   const state = try setup.get()
   const chosen = tabletWebNext(state.graceAccount, state.googleLink, asked, connectAsked, at)
   Effect.try(() => webView.window.sessionStorage.setItem(tabletVisitKey, nextTabletWebStep(chosen, at))) catch () => undefined
-  if (chosen === "StartGoogleSignIn") return try perform({ kind: "signIn" })
-  if (chosen === "StartGoogleConsent") return try perform({ kind: "connectGoogle", expectedEmail: "" })
-  if (chosen === "ApproveTablet") return try perform({ kind: "authorizeDevice", expectedAccountId: webAccountId(state.graceAccount) })
-  if (chosen === "ReturnToTablet") {
-    try webTransport.openExternal(new URL("/android/auth/callback#closed", webOrigin))
+  if (chosen === "StartGoogleSignIn") {
+    try webTransport.begin()
     return true
   }
+  if (chosen === "StartGoogleConsent") return try perform({ kind: "connectGoogle", expectedEmail: "" })
+  if (chosen === "ApproveTablet") return try perform({ kind: "authorizeDevice", expectedAccountId: webAccountId(state.graceAccount) })
   return false
+}
+
+const tabletPackage = "technology.graceful.grace"
+const forTablet = (url: URL) => /Android/u.test(webView.window.navigator.userAgent)
+  ? new URL(`intent://${url.host}${url.pathname}${url.search}#Intent;scheme=https;package=${tabletPackage};end`)
+  : url
+const returnToTablet = () => webTransport.openExternal(forTablet(new URL("/android/auth/callback?ended=google", webOrigin)))
+effect function leaveForTablet(visit: boolean!unknown) {
+  if (!(visit catch () => false)) returnToTablet() catch () => undefined
+  try Effect.never
 }
 
 export type CodeProvider = "email" | "sms"
@@ -566,7 +575,7 @@ export const graceAccount = (native: boolean, hasLocalConnector: boolean, plugin
       )) return false
       return try tabletHandoff.withPermit(effect {
         if (!(try stillConfirmed())) return false
-        try transport.openExternal(destination)
+        try transport.openExternal(forTablet(destination))
         try dismissDevice()
         return true
       })
@@ -614,7 +623,7 @@ export const graceAccount = (native: boolean, hasLocalConnector: boolean, plugin
   }
 
   if (native || !(try tabletVisitOpen(asked))) try fork.scoped gate.withPermit(refresh())
-  else if (gate.withPermit(effect { try refresh(); return try tabletVisit(setup, asked, perform) }) catch () => false) try Effect.never
+  else try leaveForTablet(gate.withPermit(effect { try refresh(); return try tabletVisit(setup, asked, perform) }))
   const privacy = activePrivateView()
   if (privacy !== undefined) {
     try fork.scoped Stream.runForEach(Stream.changes(Stream.map(workspace.changes, (w) => accountDetailsShown(w.device))),

@@ -124,7 +124,7 @@ effect function openGoogle(s: Services, talk: SubscriptionRef.SubscriptionRef<Ta
     const signedOut = (try s.setup.get())
     if (!returned || mayStartGoogleSignIn("TabletGoogleEntry", "ChromeSignInSheet", signedOut.graceAccount)) {
       s.setup.send({ type: "googleReturned" }) catch () => undefined
-      return try googleEnded(talk, jobs, signedOut.facts.online ? "failed" : "offline")
+      return try googleEnded(talk, jobs, !signedOut.facts.online ? "offline" : returned ? "failed" : "closed")
     }
     const settled = Stream.filter(Stream.concat(Stream.fromEffect(s.setup.get()), s.setup.changes), (now) => now.googleLink.tag === "GoogleLinkConnected" || googleOpensDirectly(now))
     const ready = try Effect.timeoutOrElse(Stream.runHead(settled), { duration: accountReadyMs, orElse: () => Effect.succeed(Option.none()) })
@@ -138,7 +138,7 @@ effect function openGoogle(s: Services, talk: SubscriptionRef.SubscriptionRef<Ta
   const direct = try calc(() => googleOpensDirectly(current))
   const connected = direct && (s.accounts.run({ kind: "openAccountPage" }) catch () => false)
   const after = try s.setup.get()
-  const outcome: Outcome = connected && after.googleLink.tag === "GoogleLinkConnected" ? "signedIn" : after.facts.online ? "failed" : "offline"
+  const outcome: Outcome = connected && after.googleLink.tag === "GoogleLinkConnected" ? "signedIn" : after.facts.online ? (direct ? "closed" : "failed") : "offline"
   s.setup.send({ type: "googleReturned" }) catch () => undefined
   try googleEnded(talk, jobs, outcome)
 }
