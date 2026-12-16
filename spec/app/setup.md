@@ -377,6 +377,12 @@ question first check the volume once, then go where it was going; never
 over a Wi‑Fi join or its result, which stays on its own Wi‑Fi step. The volume moves 20 at a time between 20 and 100,
 and the text size and pace a size at a time within Settings' own choices.
 
+The Wi‑Fi password is one box that her spoken letters and her typing both
+fill, and she can edit it with the keyboard at any time. It shows the
+password as she types or says it, so she can check it against the sticker;
+Hide beside it covers it and Show brings it back, without closing the
+keyboard.
+
 There is no read-back. A name or a spoken Wi‑Fi password goes on the moment
 it is finished: her name to Working together, the password straight to
 joining. A mobile number or the texted code never goes by itself: the

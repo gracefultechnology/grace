@@ -1,7 +1,7 @@
 // spec/app/setup.md, "Inside a step, Grace follows the voice onboarding script"; spec/app/setup.md, "Working together is answered by voice alone, with no dock"; spec/app/setup.md, "Google's sign-in opens over Email and calendar, and Back or Not now leaves it"; spec/app/network.md, "The password goes from Grace's field to Android only, and Show never shares it with Grace"
 import { AnswerChip, AnswerChips, Button, GraceOrb, Input, Progress, Spinner, UserBubble, WifiNetworkRow, cn } from "@repo/ui";
 import { Effect } from "effect";
-import { ChevronDown, ChevronLeft, ChevronUp, Volume2, VolumeX } from "lucide-react";
+import { ChevronDown, ChevronLeft, ChevronUp, Eye, EyeOff, Volume2, VolumeX } from "lucide-react";
 import { type FormEvent, type ReactNode, useCallback, useReducer, useRef, useState, useSyncExternalStore } from "react";
 import { type Setup, canRetryEnd, showsSetUp } from "../gen/app__setup.ts";
 import { SetupOnboarding } from "./setupOnboarding.vibe";
@@ -89,6 +89,7 @@ function SetupScreen({ setup }: { setup: Setup }) {
   const talk = useSetupTalk();
   const speech = (fn: (service: SetupSpeech["Service"]) => Effect.Effect<unknown>) => void runtime.runPromise(Effect.flatMap(SetupSpeech, fn));
   const [typed, setTyped] = useState("");
+  const [hidden, setHidden] = useState(false);
   const [typedFor, setTypedFor] = useState(() => ({ epoch: talk.epoch, id: lastOf(talk).id }));
   const chipsRef = useRef<HTMLDivElement>(null);
   const [lift, setLift] = useState(0);
@@ -216,7 +217,7 @@ function SetupScreen({ setup }: { setup: Setup }) {
               <Input
                 value={typed}
                 disabled={busy}
-                type={secret ? "password" : "text"}
+                type={secret && hidden ? "password" : "text"}
                 onChange={(event) => {
                   const value = event.target.value;
                   speech((s) => s.typing(value));
@@ -229,6 +230,21 @@ function SetupScreen({ setup }: { setup: Setup }) {
                 aria-label={node.label?.(ctx) ?? "Your answer"}
                 className="h-[2.4em] flex-1 px-7 text-title font-semibold tracking-wide"
               />
+              {secret && (
+                <Button
+                  type="button"
+                  variant="capsule"
+                  size="pill"
+                  aria-pressed={hidden}
+                  onPointerDown={(event) => event.preventDefault()}
+                  onMouseDown={(event) => event.preventDefault()}
+                  onClick={() => setHidden((now) => !now)}
+                  className="h-[2.8em] gap-3 px-8 text-lead"
+                >
+                  {hidden ? <Eye aria-hidden className="size-[1.1em]" /> : <EyeOff aria-hidden className="size-[1.1em]" />}
+                  {hidden ? "Show" : "Hide"}
+                </Button>
+              )}
               <Button
                 type="submit"
                 variant="main"
