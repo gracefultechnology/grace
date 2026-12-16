@@ -1,5 +1,5 @@
 // spec/app/setup.md, "Inside a step, Grace follows the voice onboarding script"; spec/app/setup.md, "Every step but Meet Grace can be put off, at a stated cost, and is offered again in one place"; spec/app/setup.md, "Get connected says what went wrong with the Wi-Fi in Grace's words"; spec/app/setup.md, "Google's sign-in opens over Email and calendar, and Back or Not now leaves it"; spec/app/network.md, "Story: Join the network I choose"
-import { Machine as Setup, Schemas as SetupSchemas, answerFillMs, answerLeavesMs, answerMovesMs, beforeListeningMs, accountReadyMs, canOpenGoogle, mayStartGoogleSignIn, gapBetweenRecordingsMs, nudgeAfterMs, nudgeLimit, orderOf, quietMoveMs, readingMs, sentenceGapMs, showsSetUp, stageOfNode, waitingScreenMs } from "../gen/app__setup.effect.vibe"
+import { Machine as Setup, Schemas as SetupSchemas, answerFillMs, answerLeavesMs, answerMovesMs, beforeListeningMs, accountReadyMs, canOpenGoogle, checksVolumeFirst, mayStartGoogleSignIn, gapBetweenRecordingsMs, nudgeAfterMs, nudgeLimit, orderOf, quietMoveMs, readingMs, sentenceGapMs, showsSetUp, stageOfNode, waitingScreenMs } from "../gen/app__setup.effect.vibe"
 import { speechRatePercent, volumeChoice } from "../gen/app__preferences.effect.vibe"
 import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe"
 import { type DeviceVoice, deviceVoice, tapLabel } from "./deviceVoice.ts"
@@ -134,6 +134,7 @@ effect function openGoogle(s: Services, talk: SubscriptionRef.SubscriptionRef<Ta
 }
 
 effect function syncStage(s: Services, from: NodeId, to: NodeId, skips: boolean, skipped: readonly string[]) {
+  if (from === "hearLater" || to === "hearLater") return
   const fromStage = stageOfNode(nodeOf[from])
   const toStage = stageOfNode(nodeOf[to])
   for (let guard = 0; guard < 9; guard++) {
@@ -378,7 +379,7 @@ export const setupSpeech = (native: boolean) => Layer.effect(SetupSpeech, effect
     const from = (try calc(() => lastOf(before))).id
     const voiceOn = before.live.voice
     const state = try setup.get()
-    const moving = try calc(() => step === "back" ? wentBack(before, state) : moved(before, step))
+    const moving = try calc(() => step === "back" ? wentBack(before, state) : moved(before, step, (target, here, heard) => checksVolumeFirst(nodeOf[target], nodeOf[here], voiceOn, heard, false)))
     const to = (try calc(() => lastOf(moving))).id
     const kept = try calc(() => keepsPassword(from))
     const keeping = try calc(() => keepsPassword(to))
@@ -393,7 +394,7 @@ export const setupSpeech = (native: boolean) => Layer.effect(SetupSpeech, effect
     const landed = try calc(() => lastOf(after))
     try syncStage(services, from, landed.id, step !== "back" && step.skips === true, landed.ctx.skipped)
     const settled = try setup.get()
-    if (step !== "back" && nodes[landed.id].auto === undefined && orderOf(settled.progress.step) > orderOf(stageOfNode(nodeOf[landed.id]))) {
+    if (step !== "back" && nodes[landed.id].detour !== true && nodes[landed.id].auto === undefined && orderOf(settled.progress.step) > orderOf(stageOfNode(nodeOf[landed.id]))) {
       const ahead = try calc(() => entryOf(settled.progress.step, landed.ctx))
       if (ahead !== landed.id) try SubscriptionRef.update(talk, (t) => landedOn(t, ahead))
     }
@@ -538,7 +539,7 @@ export const setupSpeech = (native: boolean) => Layer.effect(SetupSpeech, effect
     if (t.live.voice !== handled) return try toggle(t.live.voice)
     const last = try calc(() => lastOf(t))
     const stage = stageOfNode(nodeOf[last.id])
-    if (shown && nodes[last.id].auto === undefined && orderOf(state.progress.step) > orderOf(stage)) {
+    if (shown && nodes[last.id].detour !== true && nodes[last.id].auto === undefined && orderOf(state.progress.step) > orderOf(stage)) {
       const to = try calc(() => entryOf(state.progress.step, ctxOf(t)))
       if (to !== last.id) try apply({ to })
     }
