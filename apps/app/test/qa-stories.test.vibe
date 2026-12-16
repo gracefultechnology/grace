@@ -1226,7 +1226,7 @@ describe("Grace story-driven QA coverage", () => {
           { to: "code", patch: { phone: "5551234567", code: "", codeResent: false }, act: { kind: "sendCode", phone: "5551234567" } },
           "When it’s right, say done.",
           { to: "name", patch: { skipped: ["account"] }, say: "I can’t send texts yet, so let’s make your account later.", skips: true },
-          { to: "together", patch: { name: "Doctor On" }, say: "Nice to meet you, Doctor.", offline: "Nice to meet you.", act: { kind: "name", name: "Doctor On" } },
+          { to: "name", say: "Sorry, I didn’t catch that. What’s your name?", offline: "Sorry, I didn’t catch that. What’s your name?", brief: true },
           "That password didn’t work. It’s often on a sticker on your internet box. Shall we try again?",
           "What’s the Wi‑Fi password?",
         ])

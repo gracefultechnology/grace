@@ -396,8 +396,9 @@ done. The number goes straight to a text, the code to her account, which is
 then ready; while either is on its way Done shows it is working and the
 box holds still. While the tablet cannot send texts, Grace says so without
 blaming the number, puts the account off to later and goes on to About
-you. An answer or filler ("No", "I don't know", "Um", "Hey Grace") is not
-taken as a name, and a name keeps its first two words. Set-up asks for no
+you. Words with a day, a
+time or a number in them, or more than three words, are not taken as a
+name. Set-up asks for no
 membership card: the subscription comes with the tablet. A mistake is put right on the screen that
 follows: a second "I didn't get a text" goes back to the number, still filled
 in, to check it.

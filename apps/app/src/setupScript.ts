@@ -153,9 +153,10 @@ const spellStep = (said: string, sofar: string, here: NodeId, field: "name" | "p
   return value === sofar ? undefined : { to: here, patch: { [field]: value }, brief: true };
 };
 
-const notAName = /\b(yes|yeah|no|nope|ok|okay|maybe|um+|uh+|hmm+|er+|what|why|don'?t know|not sure|hey|grace|tell me|calendar|google|apple|help|stuck|again|skip)\b/iu;
+const notAName = /\b(yes|yeah|no|nope|ok|okay|maybe|um+|uh+|hmm+|er+|what|why|don'?t know|not sure|hey|grace|tell me|calendar|google|apple|help|stuck|again|skip|on|at|monday|tuesday|wednesday|thursday|friday|saturday|sunday|today|tomorrow|tonight|appointment|o'?clock|louder|softer|quieter|bigger|smaller|faster|slower|\d+)\b/iu;
+const namePrefix = /^(you can |please )?(call me|my name is|my name's|i'm|i am|it's|it is|just)\s+/iu;
 const nameFrom = (said: string) =>
-  notAName.test(said) ? "" : said
+  notAName.test(said) || said.replace(namePrefix, "").trim().split(/\s+/u).length > 3 ? "" : said
     .replace(/^(you can |please )?(call me|my name is|my name's|i'm|i am|it's|it is|just)\s+/iu, "")
     .replace(/[.!?]/gu, "")
     .trim()
