@@ -29,14 +29,18 @@ final class GraceSpelledPassword {
   Map.entry("dash", "-"), Map.entry("hyphen", "-"), Map.entry("underscore", "_"), Map.entry("at", "@"), Map.entry("dot", "."),
   Map.entry("period", "."), Map.entry("space", " "), Map.entry("exclamation", "!"), Map.entry("hash", "#"), Map.entry("star", "*"));
  private final StringBuilder held = new StringBuilder();
+ private String refusal = "";
 
  int length() { return held.length(); }
+
+ String refusal() { return refusal; }
 
  void clear() { held.setLength(0); }
 
  String held() { return held.toString(); }
 
  Kind hear(String said) {
+  refusal = "";
   String text = String.join(" ", words(said));
   List<String> all = words(said);
   if (!all.isEmpty() && START_OVER_WORDS.containsAll(all) && START_OVER.matcher(text).matches()) {
@@ -49,12 +53,24 @@ final class GraceSpelledPassword {
   }
   var tail = FINISH_TAIL.matcher(text);
   boolean finished = tail.find();
-  String letters = spelled(finished ? text.substring(0, tail.start()) : text);
-  if (letters == null) return Kind.UNCHANGED;
+  String spoken = finished ? text.substring(0, tail.start()) : text;
+  String letters = spelled(spoken);
+  if (letters == null) {
+   refusal = "word " + refusedAt(spoken) + " of " + spoken.trim().split("\\s+").length + " is not a letter, digit or symbol name";
+   return Kind.UNCHANGED;
+  }
   int before = held.length();
   held.append(letters);
   if (finished) return held.length() > 0 ? Kind.DONE : Kind.NOTHING_YET;
   return held.length() == before ? Kind.UNCHANGED : Kind.ADDED;
+ }
+
+ private static int refusedAt(String text) {
+  String[] words = text.trim().split("\\s+");
+  for (int i = 0; i < words.length; i++) {
+   if (spelled(words[i]) == null) return i + 1;
+  }
+  return 0;
  }
 
  private static List<String> words(String said) {

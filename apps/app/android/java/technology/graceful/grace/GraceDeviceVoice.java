@@ -230,9 +230,11 @@ final class GraceDeviceVoice {
   String said = words == null || words.isEmpty() || words.get(0).isBlank() ? lastPartial : words.get(0);
   lastPartial = "";
   if (spelling) {
-   if (!said.isBlank()) Log.i(TAG, how + " while spelling, " + said.length() + " characters heard");
+   if (!said.isBlank()) Log.i(TAG, how + " while spelling, " + said.length() + " characters heard, listening=" + listening);
    if (!listening || said.isBlank()) return;
+   int before = spelled.length();
    var kind = spelled.hear(said);
+   Log.i(TAG, "spelling " + kind.name() + ", held " + before + " -> " + spelled.length() + (spelled.refusal().isEmpty() ? "" : ", " + spelled.refusal()));
    if (kind != GraceSpelledPassword.Kind.UNCHANGED) events.spelled(spelled.length(), kind.name());
    return;
   }
