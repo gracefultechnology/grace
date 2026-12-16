@@ -964,6 +964,7 @@ describe("Grace story-driven QA coverage", () => {
       const onboarding = try SetupOnboarding
       const setup = try Setup.Machine
       const details = try SavedDetailsService
+      try setup.send({ type: "reportGraceAccount", report: Setup.signedInTablet, link: { tag: "GoogleLinkUnknown" } })
       const started = try onboarding.start()
       const afterStart = try setup.get()
       const met = try onboarding.answer("MeetStep")
@@ -1094,8 +1095,6 @@ describe("Grace story-driven QA coverage", () => {
       const together = try Effect.orDie(Effect.try(() => decide(nodes.together, "together", ctx, "Hey Grace", false, true)))
       const heardTogether = try onboarding.hear("TogetherStep")
       const afterTogether = try setup.get()
-      const skippedFirstTry = try onboarding.skip("FirstTryStep")
-      const afterFirstTry = try setup.get()
       try Effect.try(() => {
         assert.isTrue(started)
         assert.equal(afterStart.progress.step, "MeetStep")
@@ -1147,8 +1146,8 @@ describe("Grace story-driven QA coverage", () => {
           { to: "password", say: "Say each letter or number, like capital S, m, i, t, h. Say delete to take one off, or done when you’ve finished. What’s the Wi‑Fi password?", brief: true },
           { to: "name", say: "That’s all right, take your time. You can also type it. What should I call you?", brief: true },
           undefined,
-          { to: "firstTry", say: "I’ll always ask before I do anything, and nothing happens unless you say yes.", skips: true },
-          { to: "email", say: "Something went wrong with Google’s sign-in, and nothing was connected. Would you like to try again, or do this later?", brief: true },
+          { to: "done", say: "I’ll always ask before I do anything, and nothing happens unless you say yes.", skips: true },
+          { to: "googleAgain", say: "Something went wrong with Google’s sign-in, and nothing was connected. Would you like to try again, or do this later?", brief: true },
           { to: "emailSignIn", patch: { provider: "Google" }, act: { kind: "google" } },
           ["Shall we try another network?", "You can also tap an answer. Shall we try another network?", "What’s your name?", "You can also type it. What’s your name?"],
         ])
@@ -1207,13 +1206,11 @@ describe("Grace story-driven QA coverage", () => {
         assert.isFalse(tappedTogether)
         assert.isTrue(Setup.canSkip(afterName, "TogetherStep"))
         assert.equal(Setup.outcomeOf(Setup.skip(afterName, "TogetherStep").progress, "TogetherStep"), "PutOff")
-        assert.equal(Setup.skip(afterName, "TogetherStep").progress.step, "FirstTryStep")
-        assert.equal((together?.step as { to: string }).to, "firstTry")
+        assert.equal(Setup.skip(afterName, "TogetherStep").progress.step, "HandOverStep")
+        assert.equal((together?.step as { to: string }).to, "done")
         assert.isTrue(heardTogether)
-        assert.equal(afterTogether.progress.step, "FirstTryStep")
-        assert.isTrue(skippedFirstTry)
-        assert.equal(afterFirstTry.progress.step, "HandOverStep")
-        assert.equal(shownLine({ ...afterFirstTry, phase: "Ending" }, {}).text, `${stepCopy.HandOverStep.line} ${skippedWaiting}`)
+        assert.equal(afterTogether.progress.step, "HandOverStep")
+        assert.equal(shownLine({ ...afterTogether, phase: "Ending" }, {}).text, `${stepCopy.HandOverStep.line} ${skippedWaiting}`)
       })
     }
   })

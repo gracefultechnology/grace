@@ -105,7 +105,7 @@ describe("Every sentence Grace says in set-up has a recording", () => {
   const allowed = new Set(liveOnly.map((one) => one.sentence));
 
   it("walks every screen", () => {
-    assert.deepEqual(Object.keys(nodes).filter((id) => !reached.has(id)), ["plan", "firstAnswer", "firstAdd", "firstAddCheck"]);
+    assert.deepEqual(Object.keys(nodes).filter((id) => !reached.has(id)), ["plan"]);
   });
 
   it("finds a recording for each sentence, or its recorded nameless wording", () => {

@@ -9,7 +9,7 @@ export type WifiNow = "off" | "looking" | "none" | "list";
 export type Act =
   | { readonly kind: "choose"; readonly network: string } | { readonly kind: "join" } | { readonly kind: "turnOn" } | { readonly kind: "lookAgain" }
   | { readonly kind: "sendCode"; readonly phone: string } | { readonly kind: "verify"; readonly code: string } | { readonly kind: "redeem"; readonly plan: string }
-  | { readonly kind: "google" } | { readonly kind: "name"; readonly name: string } | { readonly kind: "wait" } | { readonly kind: "ask" };
+  | { readonly kind: "google" } | { readonly kind: "name"; readonly name: string } | { readonly kind: "wait" };
 export type Outcome = "done" | "joined" | "wrong" | "far" | "failed" | "signedIn" | "left" | "closed" | "offline";
 
 export type Ctx = {
@@ -34,13 +34,12 @@ export type Ctx = {
   resumeAt?: NodeId;
   resumeSay?: string;
   resumeOffline?: string;
-  event?: string;
   lookedAgain?: boolean;
   wifi: WifiNow;
   networks: readonly Network[];
 };
 
-export type NodeId = "meet" | "meetMore" | "hear" | "hearAgain" | "reading" | "readingAgain" | "name" | "wifi" | "wifiOff" | "wifiLooking" | "wifiNone" | "wifiHelp" | "password" | "connected" | "code" | "plan" | "email" | "emailSignIn" | "googleAgain" | "wifiWrong" | "wifiFar" | "together" | "soundOff" | "hearLater" | "firstTry" | "firstAnswer" | "firstAdd" | "firstAddCheck" | "done";
+export type NodeId = "meet" | "meetMore" | "hear" | "hearAgain" | "reading" | "readingAgain" | "name" | "wifi" | "wifiOff" | "wifiLooking" | "wifiNone" | "wifiHelp" | "password" | "connected" | "code" | "plan" | "email" | "emailSignIn" | "googleAgain" | "wifiWrong" | "wifiFar" | "together" | "soundOff" | "hearLater" | "done";
 export type Step = { to: NodeId; patch?: Partial<Ctx>; say?: string; offline?: string; after?: string; voice?: boolean; brief?: boolean; act?: Act; skips?: boolean };
 export type Option = { label: string; match: RegExp; go: (ctx: Ctx) => Step; hidden?: boolean };
 type Mode = "choice" | "name" | "spell" | "digits" | "password" | "code" | "wake";
@@ -70,13 +69,13 @@ export type Node = {
 type Said = "say" | "again" | "back" | "show" | "aloud";
 const nameless = (node: Node, key: Exclude<Said, "aloud">, ctx: Ctx) => node.offline?.[key]?.(ctx) ?? node[key]?.(ctx);
 
-export const steps = ["Meet Grace", "Get comfortable", "Get connected", "Email and calendar", "About you", "Working together", "First try"];
+export const steps = ["Meet Grace", "Get comfortable", "Get connected", "Email and calendar", "About you", "Working together"];
 
 export const nodeOf: Record<NodeId, SetupNode> = {
   meet: "AtMeet", meetMore: "AtMeetMore", hear: "AtHear", hearAgain: "AtHearAgain", soundOff: "AtSoundOff", hearLater: "AtHearLater", reading: "AtReading", readingAgain: "AtReadingAgain",
   wifi: "AtWifi", wifiOff: "AtWifiOff", wifiLooking: "AtWifiLooking", wifiNone: "AtWifiNone", wifiHelp: "AtWifiHelp", password: "AtPassword", wifiWrong: "AtWifiWrong", wifiFar: "AtWifiFar",
   connected: "AtPhone", code: "AtCode", plan: "AtPlan", email: "AtEmail", emailSignIn: "AtEmailSignIn", googleAgain: "AtEmail",
-  name: "AtName", together: "AtTogether", firstTry: "AtFirstTry", firstAnswer: "AtFirstAnswer", firstAdd: "AtFirstAdd", firstAddCheck: "AtFirstAddCheck", done: "AtHome",
+  name: "AtName", together: "AtTogether", done: "AtHome",
 };
 
 const yes = /\b(yes|yeah|yep|yup|sure|ok|okay|correct|right|good|great|fine|perfect|that'?s it|i can(?!'?t| ?not)|uh huh)\b/u;
@@ -251,21 +250,10 @@ const offlineSkip = (ctx: Ctx, after: string): Step => skipConnected(ctx, ["wifi
 
 const afterAccount = (_ctx: Ctx, say?: string): Step => ({ to: "name", say });
 const signLater = (ctx: Ctx): Step => ({ to: "name", patch: { skipped: [...ctx.skipped, "email", "account"] }, say: "All right. We can do this later, or someone can help you." });
-const hasCalendar = (ctx: Ctx) => Boolean(ctx.provider) && !ctx.skipped.includes("email");
 const skipAboutYou = (): Step => ({ to: "together", skips: true });
 const skipConnected = (ctx: Ctx, passed: string[], after: string): Step => ({ to: "email", patch: { skipped: [...ctx.skipped, ...passed] }, after, skips: true });
-const promise = (): Step => ({ to: "firstTry", say: "I heard you! Say Hey Grace any time, from anywhere. One more thing. I’ll always ask before I do anything. Nothing happens unless you say yes." });
-const skipTogether = (): Step => ({ to: "firstTry", say: "I’ll always ask before I do anything, and nothing happens unless you say yes.", skips: true });
-
-const asEntry = (said: string) =>
-  said
-    .trim()
-    .replace(/^(please\s+)?((can|could|would) you\s+)?(add|put|set( up)?|make|create|draw|schedule)(\s+me)?(\s+(a|an|the))?\s+/iu, "")
-    .replace(/^remind me (to|about)\s+/iu, "Reminder to ")
-    .replace(/\s+(to|on|in) (my|the) calendar\b/iu, "")
-    .replace(/\b([ap])\.m\.?/giu, "$1m")
-    .replace(/[.!?]+$/u, "")
-    .replace(/^./u, (c) => c.toUpperCase());
+const promise = (): Step => ({ to: "done", say: "I heard you! Say Hey Grace any time, from anywhere. One more thing. I’ll always ask before I do anything. Nothing happens unless you say yes." });
+const skipTogether = (): Step => ({ to: "done", say: "I’ll always ask before I do anything, and nothing happens unless you say yes.", skips: true });
 
 export const answerKey = (node: Node): Node["field"] => node.field ?? (node === nodes.name ? "name" : undefined);
 const firstNames = (ctx: Ctx) => ctx.networks.slice(0, 3).map((network) => network.name);
@@ -520,50 +508,8 @@ export const nodes: Record<NodeId, Node> = {
     again: () => "Say, Hey Grace.",
     skip: skipTogether,
   },
-  firstTry: {
-    step: 6,
-    intro: () => "Let’s practice a task together.",
-    say: () => "Ask me, what’s on my calendar today?",
-    show: () => "Ask me “What’s on my calendar today?”",
-    options: () => [{ label: "What’s on my calendar today?", hidden: true, match: /what'?s on|today|plans|schedule|calendar|doing/u, go: () => ({ to: "done", act: { kind: "ask" } }) }],
-    again: () => "Try saying, what’s on my calendar today?",
-    skip: () => ({ to: "done", skips: true }),
-  },
-  firstAnswer: {
-    step: 6,
-    say: (ctx) => (hasCalendar(ctx) ? "Nothing is planned today. Shall we add something?" : "Nothing is planned today. Shall we add something?"),
-    show: () => "Nothing planned today",
-    back: () => "Shall we add something to your calendar?",
-    options: () => [
-      { label: "Yes", match: /^(yes|yeah|sure|ok|okay|please)\b/u, go: () => ({ to: "firstAdd" }) },
-      { label: "Not now", match: /not now|no|later|that'?s all/u, go: () => ({ to: "done" }) },
-    ],
-    free: (said) => (said.trim().split(/\s+/u).length > 2 ? { to: "firstAddCheck", patch: { event: said.trim() } } : undefined),
-    skip: () => ({ to: "done", skips: true }),
-  },
-  firstAdd: {
-    step: 6,
-    mode: "name",
-    say: () => "What should I add? You could say, doctor on Tuesday at ten.",
-    show: () => "What should I add?",
-    free: (said) => ({ to: "firstAddCheck", patch: { event: asEntry(said) } }),
-    skip: () => ({ to: "done", skips: true }),
-  },
-  firstAddCheck: {
-    step: 6,
-    aloud: (ctx) => `${ctx.event ?? ""}.`,
-    say: () => "Shall I add that?",
-    show: () => "Shall I add this?",
-    offline: { aloud: () => "Here’s what I have.", say: () => "Is that right?" },
-    value: (ctx) => ctx.event,
-    options: () => [
-      { label: "Yes", match: yes, go: () => ({ to: "done", say: "Done. It’s on your calendar." }) },
-      { label: "No", match: no, go: () => ({ to: "firstAdd", patch: { event: undefined } }) },
-    ],
-    skip: () => ({ to: "done", skips: true }),
-  },
   done: {
-    step: 7,
+    step: 6,
     home: true,
     say: (ctx) => `This is your Home${ctx.name ? `, ${ctx.name.split(" ")[0] ?? ""}` : ""}. Whenever you want me, just say Hey Grace.${ctx.skipped.length ? " What we skipped is waiting in Settings." : ""}`,
     show: () => "Welcome to your Home",
@@ -795,7 +741,7 @@ export const landedOn = (talk: Talk, id: NodeId): Talk => ({ ...talk, trail: [..
 export const withSpoken = (talk: Talk, spoken: number): Talk => ({ ...talk, trail: [...talk.trail.slice(0, -1), { ...lastOf(talk), ctx: { ...lastOf(talk).ctx, spoken } }] });
 export const entryOf = (stage: string, ctx: Ctx): NodeId =>
   stage === "MeetStep" ? "meet" : stage === "ComfortStep" ? "reading" : stage === "WifiStep" || stage === "AccountStep" ? connectFrom(ctx)
-  : stage === "EmailStep" ? "email" : stage === "NameStep" ? "name" : stage === "TogetherStep" ? "together" : stage === "FirstTryStep" ? "firstTry" : "done";
+  : stage === "EmailStep" ? "email" : stage === "NameStep" ? "name" : stage === "TogetherStep" ? "together" : "done";
 
 export const wifiNowOf = (network: NetworkJoin | undefined): WifiNow =>
   network === undefined ? "none" : network.discovery.tag === "WifiOff" ? "off" : network.discovery.tag === "Scanning" ? "looking" : network.discovery.tag === "NoNetworks" ? "none" : "list";

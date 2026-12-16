@@ -74,7 +74,7 @@ export const setupOnboarding = Layer.effect(SetupOnboarding, effect {
     const connected = a.accounts.some((item) => item.use.mail || item.use.calendar) || current.googleLink.tag === "GoogleLinkConnected"
     const usable = cloudReady(current) || w.device.reasoningAvailable
     const named = (try details.greetingName()) !== ""
-    const available = w.device.reasoningAvailable && online
+    const available = w.device.reasoningAvailable && online && (current.graceAccount.tag === "GraceSignedIn" || current.graceAccount.tag === "GraceDeviceSignedIn")
     if (current.facts.online !== online && canConnectivityChanged(current, online)) {
       setup.send({ type: "connectivityChanged", online }) catch () => undefined
     }

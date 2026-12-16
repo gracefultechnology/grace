@@ -92,16 +92,6 @@ effect function perform(s: Services, act: Act, step: Step, phone: string) {
     const saved = s.details.saveName(act.name) catch () => false
     return (saved ? "done" : "failed") as Outcome
   }
-  if (act.kind === "ask") {
-    const answered = try s.onboarding.answer("FirstTryStep")
-    if (answered) {
-      s.workspace.send({ type: "openGrace" }, sentBy("Person")) catch () => undefined
-      s.workspace.send({ type: "interact", input: { tag: "EditDraft", text: "What’s on my calendar today?" } }, sentBy("Person")) catch () => undefined
-      const { draftRevision } = (try s.workspace.get()).assistant.conversation
-      s.replies.say({ tag: "SendDraft", revision: draftRevision }) catch () => false
-    }
-    return "done" as Outcome
-  }
   return "done" as Outcome
 }
 
@@ -157,7 +147,7 @@ effect function syncStage(s: Services, from: NodeId, to: NodeId, skips: boolean,
     }
     if (orderOf(at) >= orderOf(toStage)) return
     const putOff = skips || skipped.includes(at === "WifiStep" ? "wifi" : at === "AccountStep" ? "account" : at === "EmailStep" ? "email" : "")
-    const passed = putOff ? (try s.onboarding.skip(at)) : ((try s.onboarding.answer(at)) || (try s.onboarding.skip(at)))
+    const passed = putOff ? (try s.onboarding.skip(at)) : ((try s.onboarding.answer(at)) || (at === "TogetherStep" && (try s.onboarding.hear(at))) || (try s.onboarding.skip(at)))
     if (!passed) return
   }
 }

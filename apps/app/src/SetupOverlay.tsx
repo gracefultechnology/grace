@@ -152,7 +152,7 @@ function SetupScreen({ setup }: { setup: Setup }) {
   const { networks: found, chips: chipList } = chipsOf(node, ctx);
   const talkingView = status === "talking" || Boolean(reply?.held);
   const introducing = last.id === "meet" && talkingView && line !== undefined && (nodes.meet.intro?.(ctx) ?? "").includes(line);
-  const listeningWords = last.id === "together" || last.id === "firstTry" ? undefined : node.field || node.mode === "password" || node.mode === "spell" || node.mode === "digits" || node.mode === "name" ? "Listening. Say it, or type it." : found.length > 0 ? "Listening. Say its name, or tap it." : "Listening. Say an answer, or tap one.";
+  const listeningWords = last.id === "together" ? undefined : node.field || node.mode === "password" || node.mode === "spell" || node.mode === "digits" || node.mode === "name" ? "Listening. Say it, or type it." : found.length > 0 ? "Listening. Say its name, or tap it." : "Listening. Say an answer, or tap one.";
   const hearing = ctx.voice && status === "listening";
   const quietWords = listeningWords?.replace(/^Listening\. Say it, or type it\.$/u, "Type it, or tap Voice off to talk.").replace(/^Listening\. Say its name, or tap it\.$/u, "Tap your Wi‑Fi, or tap Voice off to talk.").replace(/^Listening\. Say an answer, or tap one\.$/u, "Tap an answer, or tap Voice off to talk.");
   const sample = last.id === "reading" || last.id === "readingAgain";

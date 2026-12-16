@@ -1,10 +1,11 @@
 # Set up a new tablet
 
 A new tablet walks its owner through a short, voice-first set-up before
-Home, in seven steps: Meet Grace; Get comfortable (is the writing easy to
+Home, in six steps: Meet Grace; Get comfortable (is the writing easy to
 read); Get connected (her Wi-Fi, then her Grace account); Email and calendar
-(Google or Apple); About you (what to call her); Working together ("Hey
-Grace"); and First try ("What's on my calendar today?"). Set-up uses English
+(Google or Apple); About you (what to call her); and Working together ("Hey
+Grace"), the last. Practising a task is her first chat with Grace, after
+set-up, not a step of it. Set-up uses English
 and one voice. It offers no language or wake-word picker.
 
 This follows the voice onboarding design (owner decision, December 9;
@@ -40,7 +41,8 @@ there is the same preview and acknowledged save that Settings uses.
 Each step is pending, done (answered, or already true) or put off with Not
 now. The facts are what the host reports: whether the tablet is online, whether an email account is connected, whether the cloud account
 is signed in and usable (signed in, and not needing attention), whether she
-has a saved name, and whether cloud speech is available. Grace can think
+has a saved name, and whether cloud speech is available, which needs a
+signed-in Grace account for its speech lease. Grace can think
 only while an email account is connected, the cloud account is usable and
 the tablet is online. The hand-over is the place after the last step, where
 set-up is ending. Each step belongs to one of the seven steps she sees;
@@ -55,7 +57,7 @@ code, shown as part of Email and calendar, and then go on to About you.
 import preferences as P from "./preferences"
 import shell as S from "./shell"
 import network as N from "./network"
-type SetupStage = MeetStep | ComfortStep | WifiStep | AccountStep | EmailStep | NameStep | TogetherStep | FirstTryStep | HandOverStep
+type SetupStage = MeetStep | ComfortStep | WifiStep | AccountStep | EmailStep | NameStep | TogetherStep | HandOverStep
 type SetupPhase = Unstarted | Answering | Away | Ending | EndFailed | Ended
 type SetupFacts = { online: bool, accountConnected: bool, cloudUsable: bool, named: bool, speechAvailable: bool }
 type StepOutcome = Pending | Done | PutOff
@@ -63,17 +65,17 @@ type SetupProgress = { step: SetupStage, outcomes: int -> StepOutcome }
 type Setup = { phase: SetupPhase, progress: SetupProgress, facts: SetupFacts, wentAway: bool, voiceTold: bool, googleOpen: bool, endToken: int, backs: int, graceAccount: GraceAccount, tabletSignIn: TabletSignIn, googleLink: GoogleLink }
 type SetupEffect = | AskWhatToDo
 type SetupResult = { state: Setup, out: List[SetupEffect] }
-pure val allSetupSteps: List[SetupStage] = List(MeetStep, ComfortStep, WifiStep, AccountStep, EmailStep, NameStep, TogetherStep, FirstTryStep, HandOverStep)
+pure val allSetupSteps: List[SetupStage] = List(MeetStep, ComfortStep, WifiStep, AccountStep, EmailStep, NameStep, TogetherStep, HandOverStep)
 pure def orderOf(st: SetupStage): int =
   if (st == MeetStep) 0 else if (st == ComfortStep) 1 else if (st == WifiStep) 2 else if (st == AccountStep) 3
-  else if (st == EmailStep) 4 else if (st == NameStep) 5 else if (st == TogetherStep) 6 else if (st == FirstTryStep) 7 else 8
+  else if (st == EmailStep) 4 else if (st == NameStep) 5 else if (st == TogetherStep) 6 else 7
 pure def nextStep(st: SetupStage): SetupStage =
   if (st == MeetStep) ComfortStep else if (st == ComfortStep) WifiStep else if (st == WifiStep) AccountStep
   else if (st == AccountStep) EmailStep else if (st == EmailStep) NameStep else if (st == NameStep) TogetherStep
-  else if (st == TogetherStep) FirstTryStep else HandOverStep
+  else HandOverStep
 pure def shownStepOf(st: SetupStage): int =
   if (st == MeetStep) 1 else if (st == ComfortStep) 2 else if (st == WifiStep or st == AccountStep) 3
-  else if (st == EmailStep) 4 else if (st == NameStep) 5 else if (st == TogetherStep) 6 else if (st == FirstTryStep) 7 else 8
+  else if (st == EmailStep) 4 else if (st == NameStep) 5 else if (st == TogetherStep) 6 else 7
 pure val noFacts: SetupFacts = { online: false, accountConnected: false, cloudUsable: false, named: false, speechAvailable: false }
 pure def graceThinks(f: SetupFacts): bool = f.accountConnected and f.cloudUsable and f.online
 pure def outcomeOf(p: SetupProgress, st: SetupStage): StepOutcome = p.outcomes.getOr(orderOf(st), Pending)
@@ -234,7 +236,7 @@ pure def speechChanged(s: Setup, available: bool): Setup = { ...s, facts: { ...s
 
 ### Within a run, a step advances only on its own answer, a skip, or its outcome coming true
 
-Meet Grace, Get comfortable, Working together and First try are answered by
+Meet Grace, Get comfortable and Working together are answered by
 their own control. Meet Grace greets her and asks whether she can hear Grace: Louder and Softer change the volume, and Yes answers the step. Get
 comfortable asks whether the writing is easy to read: Bigger and Smaller
 change the text size, which the shell sends as a preview and saves only
@@ -244,9 +246,7 @@ Back to either first question after a change keeps the change, so it
 offers That's good, the two changes, and Still hard at the end of the
 range, as the follow-up does.
 Working together asks her to say "Hey Grace", and is answered when she has
-been heard saying anything; a tap does not answer it. First try asks her to ask "What's on my calendar today?" and is
-answered by asking it, while Grace can think; the question is then Grace's
-first in the ordinary conversation. A tap anywhere else, or an answer meant
+been heard saying anything; a tap does not answer it. A tap anywhere else, or an answer meant
 for another step, is refused. Wi-Fi, the Grace account and Email and
 calendar are answered by their outcome coming true, and About you by the
 memory model saving her name. Answering the last step reaches the hand-over
@@ -259,7 +259,7 @@ starts over.
 
 ```quint
 pure def answerable(st: SetupStage): bool =
-  st == MeetStep or st == ComfortStep or st == TogetherStep or st == FirstTryStep
+  st == MeetStep or st == ComfortStep or st == TogetherStep
 pure def reachHandOver(q: SetupProgress, s: Setup): Setup =
   if (graceThinks(s.facts)) { ...s, progress: q, phase: Ending, endToken: s.endToken + 1 }
   else { ...s, progress: q, phase: Away, wentAway: true }
@@ -269,14 +269,14 @@ pure def moveOn(st: SetupStage, s: Setup, answered: bool): Setup =
   if (q.step == HandOverStep) reachHandOver(q, s) else { ...s, progress: q }
 pure def canAnswer(s: Setup, st: SetupStage): bool =
   s.phase == Answering and not(s.googleOpen) and st == s.progress.step and answerable(st) and
-    st != TogetherStep and (st != FirstTryStep or graceThinks(s.facts))
+    st != TogetherStep
 pure def answer(s: Setup, st: SetupStage): Setup = moveOn(st, s, true)
 pure def stepOnlyItsAnswerASkipOrItsOutcomeAdvances(before: Setup, via: str, after: Setup): bool =
   after.progress.step != before.progress.step implies
     (via == "answer" or via == "skip" or via == "hearAnswer" or via == "hearNotNow" or via == "googleLeft" or via == "runAgain" or
       via == "back" or passes(before.progress.step, after.facts))
 pure def previousStep(st: SetupStage): SetupStage =
-  if (st == HandOverStep) FirstTryStep else if (st == FirstTryStep) TogetherStep else if (st == TogetherStep) NameStep
+  if (st == HandOverStep) TogetherStep else if (st == TogetherStep) NameStep
   else if (st == NameStep) EmailStep else if (st == EmailStep) AccountStep else if (st == AccountStep) WifiStep
   else if (st == WifiStep) ComfortStep else MeetStep
 pure def backTo(st: SetupStage, f: SetupFacts): SetupStage =
@@ -388,13 +388,13 @@ what she can do, "Listening. Say it, or type it." on a screen with a box,
 "Listening. Say its name, or tap it." on the Wi-Fi list, and "Listening.
 Say an answer, or tap one." elsewhere, with five small bars that move with
 her voice. Its space is kept while the microphone is closed, so nothing
-moves. Working together and First try have no such line.
+moves. Working together has no such line.
 
 ```quint
 type SetupNode = AtMeet | AtMeetMore | AtHear | AtHearAgain | AtSoundOff | AtHearLater | AtReading | AtReadingAgain |
   AtWifi | AtWifiOff | AtWifiLooking | AtWifiNone | AtWifiHelp | AtPassword | AtWifiWrong | AtWifiFar |
   AtPhone | AtCode | AtPlan | AtEmail | AtEmailSignIn | AtName |
-  AtTogether | AtFirstTry | AtFirstAnswer | AtFirstAdd | AtFirstAddCheck | AtHome
+  AtTogether | AtHome
 pure def stageOfNode(n: SetupNode): SetupStage =
   if (n == AtMeet or n == AtMeetMore) MeetStep
   else if (Set(AtHear, AtHearAgain, AtSoundOff, AtHearLater, AtReading, AtReadingAgain).contains(n)) ComfortStep
@@ -403,8 +403,7 @@ pure def stageOfNode(n: SetupNode): SetupStage =
   else if (n == AtEmail or n == AtEmailSignIn) EmailStep
   else if (n == AtName) NameStep
   else if (n == AtTogether) TogetherStep
-  else if (n == AtHome) HandOverStep
-  else FirstTryStep
+  else HandOverStep
 pure def asksAboutHearing(n: SetupNode): bool = Set(AtMeet, AtMeetMore, AtHear, AtHearAgain).contains(n)
 pure def sideTrip(n: SetupNode): bool = n == AtHearLater
 pure def movesOnByItself(n: SetupNode): bool = n == AtWifiOff or n == AtWifiLooking
@@ -456,11 +455,10 @@ Not now on Email and calendar means Grace cannot read her email or
 appointments yet; Settings offers it again. Not now on About you means
 Grace greets her without a name, which can be given later in Settings. On
 Get comfortable, the live preview is undone, the current setting stays, and
-Settings has the same choice. On Working together and First try, she
-learns it later in Grace's own window, where it still works; while speech
-is unavailable Not now is the only way on from Working together, and while
-Grace cannot think the only way on from First try. Not now on First try
-reaches the hand-over as answering it does. Meet Grace has only Next.
+Settings has the same choice. On Working together, she learns it later
+in Grace's own window, where it still works; while set-up cannot listen
+Not now is the only way on from it. Not now on Working together reaches
+the hand-over as answering it does. Meet Grace has only Next.
 
 ```quint
 type SkipCost = NeedsInternet | GraceCannotHelp | NoEmailYet | GreetsWithoutName | KeepsCurrentSetting | LearnsLater | NotSkippable
@@ -469,11 +467,11 @@ pure def skipCost(st: SetupStage): SkipCost =
   if (st == WifiStep) NeedsInternet else if (st == AccountStep) GraceCannotHelp
   else if (st == EmailStep) NoEmailYet else if (st == NameStep) GreetsWithoutName
   else if (st == ComfortStep) KeepsCurrentSetting
-  else if (st == TogetherStep or st == FirstTryStep) LearnsLater else NotSkippable
+  else if (st == TogetherStep) LearnsLater else NotSkippable
 pure def offeredAgain(st: SetupStage): OfferedAgain =
   if (st == WifiStep) OnTheAccountStep else if (st == AccountStep) CarryOnSettingUp
   else if (st == EmailStep or st == NameStep or st == ComfortStep) InSettings
-  else if (st == TogetherStep or st == FirstTryStep) InGracesWindow else NotOffered
+  else if (st == TogetherStep) InGracesWindow else NotOffered
 pure def canSkip(s: Setup, st: SetupStage): bool =
   s.phase == Answering and not(s.googleOpen) and st == s.progress.step and skipCost(st) != NotSkippable
 pure def skip(s: Setup, st: SetupStage): Setup = moveOn(st, s, false)
@@ -553,7 +551,7 @@ saying that while the microphone is on her voice goes to Grace's cloud to
 be understood. Once that line has been spoken, set-up keeps that it was
 said, for this and every later run, and listens on every step it reads
 aloud; before that it does not send her voice to the cloud. While the
-tablet's own voice speaks set-up, before Working together, set-up listens
+tablet's own voice speaks set-up, through Working together, set-up listens
 with the tablet's own speech recognition, which keeps her voice on the
 tablet, so it needs no such sentence; a tablet without on-device
 recognition does not listen then. A heard reply acts exactly as tapping the answer it names:
@@ -565,21 +563,20 @@ for it; otherwise Not now is the way on. Words that name no answer change
 nothing: Grace says the line once more and then waits for a tap.
 
 ```quint
-pure def hearsOnDevice(s: Setup): bool = speaksOnDevice(s) and orderOf(s.progress.step) < orderOf(TogetherStep)
+pure def hearsOnDevice(s: Setup): bool = speaksOnDevice(s) and orderOf(s.progress.step) <= orderOf(TogetherStep)
 pure def listens(s: Setup): bool = (readsAloud(s) and s.voiceTold) or hearsOnDevice(s)
 pure def canToldWhereVoiceGoes(s: Setup): bool = readsAloud(s) and not(s.voiceTold)
 pure def toldWhereVoiceGoes(s: Setup): Setup = { ...s, voiceTold: true }
 pure def canHearAnswer(s: Setup, st: SetupStage): bool =
-  listens(s) and s.phase == Answering and not(s.googleOpen) and st == s.progress.step and answerable(st) and
-    (st != FirstTryStep or graceThinks(s.facts))
+  listens(s) and s.phase == Answering and not(s.googleOpen) and st == s.progress.step and answerable(st)
 pure def hearAnswer(s: Setup, st: SetupStage): Setup = moveOn(st, s, true)
 pure def canHearNotNow(s: Setup, st: SetupStage): bool = listens(s) and canSkip(s, st)
 pure def hearNotNow(s: Setup, st: SetupStage): Setup = skip(s, st)
 pure def stepSetUpHearsOnlyAfterSayingWhereHerVoiceGoes(before: Setup, via: str, after: Setup): bool =
   (via == "hearAnswer" or via == "hearNotNow") implies ((before.voiceTold and readsAloud(before)) or hearsOnDevice(before))
 pure def stepTalkIsTriedOnlyWhileGraceSpeaks(before: Setup, via: str, after: Setup): bool =
-  (before.progress.step == TogetherStep and after.progress.step == FirstTryStep and outcomeOf(after.progress, TogetherStep) == Done) implies
-    (via == "hearAnswer" and readsAloud(before))
+  (before.progress.step == TogetherStep and after.progress.step != TogetherStep and outcomeOf(after.progress, TogetherStep) == Done) implies
+    (via == "hearAnswer" and listens(before))
 pure def stepVoiceToldIsKept(before: Setup, after: Setup): bool = before.voiceTold implies after.voiceTold
 ```
 
@@ -688,8 +685,8 @@ pure def leadsToSetUpEnds(s: Setup, later: Setup): bool =
 
 The end is kept only when the store acknowledges the current request. Then,
 and only then, set-up hands over: Grace's window opens on the ordinary
-conversation, where her First try question, or "What would you like to
-do?", starts a task. A failed save says so and offers Retry; an acknowledgement for an
+conversation, where "What would you like to do?" starts her first chat
+with Grace. A failed save says so and offers Retry; an acknowledgement for an
 earlier request is refused. Each request carries its own token, and tokens
 only count up. Saving, a failed save and the end all stand at the
 hand-over, which is never a question. Once ended, set-up stays ended until

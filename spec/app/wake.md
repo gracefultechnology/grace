@@ -32,6 +32,12 @@ The native host reports unavailable detection instead of pretending it works.
 When Grace cannot answer, the [workspace](./workspace.md) gives the
 `ExplainUnavailable` signal in place of the chime and starts no wake
 interaction; this module never emits it.
+While set-up shows, the wake detector is not armed: set-up's own on-device
+listening hears "Hey Grace" on Working together, and the detector would
+take the microphone from it. A wake on a tablet with no Grace account opens
+Grace and says plainly that she cannot talk until her account is set up,
+and that she can type or finish it in Settings; it never says Grace's voice
+service is unreachable.
 
 ```quint
 type WakeActor = WakeUser | WakeHost

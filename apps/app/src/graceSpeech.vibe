@@ -2,7 +2,7 @@
 import { Machine as PasswordViews, type GuideMic } from "../gen/app.effect.vibe"
 import { Schemas as ConversationSchemas, apply as applyConversation, currentQuestionText, echoTailMs, failureWhile, firstWordLimitMs, initial as initialConversation, sendsHerVoice, showsHeardWords, speechFailureText, type SecretSpeechToken, unclearSpokenAnswer, voiceDisclosure } from "../gen/app__conversation.effect.vibe"
 import type { SpeechFailure } from "../gen/app__conversation.ts"
-import { graceAccountStartSpeechCall, graceAccountStopSpeechCall, Machine as Setup, type Setup as SetupState } from "../gen/app__setup.effect.vibe"
+import { graceAccountStartSpeechCall, graceAccountStopSpeechCall, Machine as Setup, type Setup as SetupState, showsSetUp } from "../gen/app__setup.effect.vibe"
 import { graceWakeChimeCall, graceWakeConfigureCall, graceWakeRequestPermissionCall, graceWakeStatusCall } from "../gen/app__wake.effect.vibe"
 import { nativePlatformFor, queryNativeCall, runNativeCall } from "./kinds/nativeBridge.vibe"
 import { Machine as Workspaces, canDetectWake, listeningAfterWake, localPasswordCommands, priorWindow, privateSurfaceActive, type Workspace } from "../gen/app__workspace.effect.vibe"
@@ -44,6 +44,7 @@ type WakeArm = { generation: number; interaction: number }
 type WakeUpdate = { kind: "status"; value: unknown } | { kind: "detection"; value: unknown } | { kind: "reconcile" }
 const speechStartupLimit = "20 seconds"
 const wakeServiceUnavailable = "I can’t reach my voice service right now. You can still type."
+const wakeNeedsAccount = "I can’t talk until your Grace account is set up. You can still type, or finish it in Settings."
 const noWake: WakeStatus = { available: false, permitted: false, armed: false }
 export type VoiceNotice = { scope: string | undefined; use: VoiceUse }
 export type Heard = { token: number; words: string } | undefined
@@ -697,7 +698,7 @@ effect function watchSpeechSessions<R>(workspace: Workspaces.Shape, start: (curr
   }))) : Stream.empty))
 }
 
-function wakeUpdates(wake: WakePort, workspace: Workspaces.Shape) {
+function wakeUpdates(wake: WakePort, workspace: Workspaces.Shape, setup: Setup.Shape) {
   const nativeUpdates = Stream.callback<WakeUpdate>((queue) => Effect.ignore(effect {
     try runNativeCall(graceWakeConfigureCall.instance, nativePlatformFor(graceWakeConfigureCall.instance), () => tryPromise(() => wake.configure({ generation: null })))
     for (const [event, kind] of [["wakeDetected", "detection"], ["wakeStatus", "status"]] as const) {
@@ -712,6 +713,7 @@ function wakeUpdates(wake: WakePort, workspace: Workspaces.Shape) {
   return Stream.mergeAll([
     nativeUpdates,
     Stream.map(workspace.changes, (): WakeUpdate => ({ kind: "reconcile" })),
+    Stream.map(Stream.changes(Stream.map(setup.changes, showsSetUp)), (): WakeUpdate => ({ kind: "reconcile" })),
     Stream.mapEffect(Stream.fromEventListener(webView.document, "visibilitychange"), effect (): WakeUpdate!! => {
       const value = queryNativeCall(graceWakeStatusCall.instance, nativePlatformFor(graceWakeStatusCall.instance), () => tryPromise(() => wake.status())) catch () => undefined
       return { kind: "status", value }
@@ -765,7 +767,7 @@ export const graceSpeech = (native: boolean, wake?: WakePort) => Layer.effect(Sp
     if (!wake) return
     const status = try SubscriptionRef.get(wakeStatus)
     const state = try workspace.get()
-    if (!eligibleWake(state, status) || !(try pageVisible()) || (try Ref.get(mic)) !== null) {
+    if (!eligibleWake(state, status) || showsSetUp(try setup.get()) || !(try pageVisible()) || (try Ref.get(mic)) !== null) {
       try pauseWake()
       return
     }
@@ -802,6 +804,7 @@ export const graceSpeech = (native: boolean, wake?: WakePort) => Layer.effect(Sp
     const accepted = workspace.send({ type: "detectWake", detection }, sentBy("Host")) catch () => undefined
     if (!accepted || accepted.state.wake.phase !== "AwaitingSpeech") return
     const exchange = accepted.state.wake
+    if ((try voiceNoticeScope(native, setup)) === undefined) return try failWake(workspace, exchange, wakeNeedsAccount)
     const current = try workspace.get()
     if (current.wake.generation !== exchange.generation || !current.assistant.conversation.voice || !(try pageVisible())) return
     const opened = timeout(tryPromise((signal) => openMicrophone(signal, heldAudioBytes)), "4 seconds") catch () => null
@@ -817,7 +820,7 @@ export const graceSpeech = (native: boolean, wake?: WakePort) => Layer.effect(Sp
     try setMic({ microphone: opened })
   }
   if (wake !== undefined) {
-    try fork.scoped Effect.ignore(Stream.runForEach(wakeUpdates(wake, workspace), (update) => opening.withPermits(1)(effect {
+    try fork.scoped Effect.ignore(Stream.runForEach(wakeUpdates(wake, workspace, setup), (update) => opening.withPermits(1)(effect {
       if (update.kind === "status") try updateWakeStatus(update.value)
       if (update.kind === "detection") try startWake(update.value)
       try syncWake()

@@ -16,7 +16,6 @@ export type SetupVoice = {
 export type SetupLine = { readonly key: string; readonly text: string; readonly show: string; readonly value?: string; readonly answers: readonly string[]; readonly freeAnswer: boolean };
 
 export const sentences = (text: string): readonly string[] => text.match(/[^.!?…]+[.!?…]*["”’]?/gu)?.map((part) => part.trim()).filter(Boolean) ?? [text];
-export const firstQuestion = "What’s on my calendar today?";
 export const voiceLine = "While the microphone is on, your voice goes to Grace’s cloud to be understood.";
 export const notNow = "Not now";
 export const tryAgain = "Try again";
@@ -48,7 +47,6 @@ export const stepCopy: Record<SetupStage, { readonly line: string; readonly show
   EmailStep: { line: "Let’s bring your calendar and email in. Do you use Google or Apple?", show: "Do you use Google or Apple?" },
   NameStep: { line: "Now, a little about you. What should I call you?", show: "What should I call you?" },
   TogetherStep: { line: "Next, how to ask me for help, any time. Just say, Hey Grace. Try it now.", show: "Say “Hey Grace”" },
-  FirstTryStep: { line: "Let’s practice a task together. Ask me, what’s on my calendar today?", show: `Ask me “${firstQuestion}”` },
   HandOverStep: { line: "This is your Home. Whenever you want me, just say Hey Grace.", show: "Welcome to your Home" },
 };
 
@@ -160,7 +158,7 @@ export const skipCostCopy: Record<SkipCost, string> = {
 
 export const nameCheck = (name: string) => `${name}. Did I get that right?`;
 
-const puttable: readonly SetupStage[] = ["ComfortStep", "WifiStep", "AccountStep", "EmailStep", "NameStep", "TogetherStep", "FirstTryStep"];
+const puttable: readonly SetupStage[] = ["ComfortStep", "WifiStep", "AccountStep", "EmailStep", "NameStep", "TogetherStep"];
 
 type Stated = Omit<SetupLine, "answers"> & { readonly offered: readonly string[] };
 
@@ -190,7 +188,6 @@ function stepLine(setup: Setup, voice: SetupVoice): Stated {
   if (step === "NameStep" && voice.nameHeard !== undefined) return { key: `NameStep:${voice.nameHeard}`, text: nameCheck(voice.nameHeard), show: "Did I get that right?", value: voice.nameHeard, offered: ["Yes", "No"], freeAnswer: false };
   if (step === "NameStep" && voice.spell !== undefined) return { key: "NameStep:spell", text: spellLine.text, show: spellLine.show, value: voice.spell === "" ? undefined : voice.spell, offered: [], freeAnswer: true };
   if (step === "NameStep" || step === "TogetherStep") return plain(step, line, show, [], true);
-  if (step === "FirstTryStep") return plain(step, line, show, [firstQuestion]);
   if (step === "HandOverStep") {
     const skipped = puttable.some((st) => outcomeOf(setup.progress, st) === "PutOff");
     return plain(step, skipped ? `${line} ${skippedWaiting}` : line, show, []);
