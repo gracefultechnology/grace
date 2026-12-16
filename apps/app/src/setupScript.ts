@@ -2,7 +2,7 @@
 import { type DisplayPreferences, type Pace, textScalePercent } from "../gen/app__preferences.ts";
 import type { NetworkJoin } from "../gen/app__network.ts";
 import type { Setup } from "../gen/app__setup.ts";
-import { type SetupNode, backTo, choiceAfter, quietestVolume, stageOfNode, volumeAfter, wifiStart } from "../gen/app__setup.ts";
+import { type SetupNode, choiceAfter, googleSettings, quietestVolume, volumeAfter, wifiStart } from "../gen/app__setup.ts";
 
 export type Network = { readonly name: string; readonly locked: boolean; readonly signal: number };
 export type WifiNow = "off" | "looking" | "none" | "list";
@@ -476,7 +476,7 @@ export const nodes: Record<NodeId, Node> = {
     say: () => "Do you use Google or Apple?",
     show: () => "Do you use Google or Apple?",
     options: () => [
-      { label: "Google", match: /google|gmail|android|try again/u, go: (): Step => ({ to: "emailSignIn", patch: { provider: "Google" }, act: { kind: "google" } }) },
+      { label: "Google", match: /google|gmail|android/u, go: (): Step => ({ to: "emailSignIn", patch: { provider: "Google" }, act: { kind: "google" } }) },
       { label: "Apple", match: /apple|icloud|iphone|mac/u, go: (ctx): Step => ({ to: "name", patch: { skipped: [...ctx.skipped, "email"] }, say: "Apple sign-in isn’t here yet. Someone can add your Apple email in Settings later.", skips: true }) },
       { label: "Something else", match: /something else|other|yahoo|outlook|hotmail|aol|comcast|neither/u, go: (ctx) => ({ to: "connected", patch: { skipped: [...ctx.skipped, "email"] }, say: "That’s all right. Someone can help you add that later.", skips: true }) },
       { label: "Not now", match: /not now|no\b|later|skip/u, go: (ctx) => ({ to: "name", patch: { skipped: [...ctx.skipped, "email", "account"] }, say: "That’s fine. You can add it any time in Settings.", skips: true }) },
@@ -551,7 +551,6 @@ export type Decision = { readonly step: Step | "back"; readonly chip?: string; r
 export function decide(node: Node, here: NodeId, ctx: Ctx, words: string, fromTap: boolean, canGoBack: boolean): Decision {
   const text = words.toLowerCase().replace(/[’]/gu, "'").trim();
   if (!text) return undefined;
-  if (node.auto && !fromTap) return undefined;
   const thenAsk = (step: Step): Step => {
     const question = shortAsk(node, ctx, false);
     const nameless = shortAsk(node, ctx, true);
@@ -576,6 +575,7 @@ export function decide(node: Node, here: NodeId, ctx: Ctx, words: string, fromTa
     { match: stuck, when: true, then: () => command(thenAsk({ to: here, say: node.help?.(ctx) ?? `That’s all right, take your time.${orTap(node, ctx) ? ` ${orTap(node, ctx)}` : ""}` })) },
   ];
   const said = fromTap ? undefined : commands.filter((one) => one.when).map((one) => ({ one, at: lastAt(one.match, text) })).filter((found) => found.at >= 0).sort((a, b) => b.at - a.at)[0];
+  if (node.auto && !fromTap) return said?.one.then();
   if (said && (!hit || said.at > hit.at)) return said.one.then();
   if (picked) return say(picked.go(ctx));
   const free = node.free?.(words, ctx);
@@ -625,6 +625,10 @@ export const heardInPlace = (talk: Talk, words: string): Talk | undefined => {
   if (Object.keys(patch).some((key) => key !== field)) return undefined;
   const ctx = { ...last.ctx, ...patch };
   return { ...talk, trail: [...talk.trail.slice(0, -1), { ...last, ctx }], partial: String(ctx[field] ?? "") };
+};
+export const googleOpensDirectly = (setup: Setup): boolean => {
+  const shown = googleSettings(setup.graceAccount, setup.googleLink, "EmailCalendarSettings");
+  return shown.tag === "ConnectGoogle" && !shown.asksAddress;
 };
 export const keepsPassword = (id: NodeId) => id === "password" || id === "wifiWrong" || id === "wifiFar";
 export const spellsAloud = (node: Node, id: NodeId) => node.mode === "spell" || node.mode === "password" || id === "plan";
@@ -681,14 +685,10 @@ export function moved(talk: Talk, chosen: Step, checksVolume: (target: NodeId, h
   });
 }
 
-export const canGoBack = (talk: Talk) => talk.trail.length > 1 || stageOfNode(nodeOf[lastOf(talk).id]) !== "MeetStep";
-export function wentBack(talk: Talk, setup: Setup): Talk {
+export const canGoBack = (talk: Talk) => talk.trail.length > 1;
+export function wentBack(talk: Talk): Talk {
   const now = talk.trail[talk.trail.length - 1];
   const before = talk.trail[talk.trail.length - 2];
-  if (now && !before && canGoBack(talk)) {
-    const to = entryOf(backTo(stageOfNode(nodeOf[now.id]), setup.facts), ctxOf(talk));
-    return freshTurn(talk, { trail: [{ id: to, ctx: now.ctx }], returning: true, lead: undefined, after: undefined, brief: false, nudge: 0 });
-  }
   if (!now || !before) return talk;
   const key = answerKey(nodes[before.id]);
   const kept: Entry = { ...before, ctx: { ...before.ctx, ...(key ? { [key]: now.ctx[key] } : {}) } };
@@ -763,7 +763,7 @@ export function afterOutcome(step: Step, outcome: Outcome, ctx: Ctx, here: NodeI
     if (outcome === "wrong") return { to: "wifiWrong" };
     return here === "wifiFar" ? { to: "wifiFar", say: `I still can’t reach ${ctx.network ?? "it"}. Moving the tablet closer to your internet box can help.`, offline: "I still can’t reach it. Moving the tablet closer to your internet box can help.", brief: true } : { to: "wifiFar" };
   }
-  if (act.kind === "sendCode") return outcome === "failed" ? { to: "email", patch: { skipped: [...ctx.skipped, "account"] }, say: "I can’t send texts yet, so let’s make your account later.", skips: true } : step;
+  if (act.kind === "sendCode") return outcome === "failed" ? { to: "name", patch: { skipped: [...ctx.skipped, "account"] }, say: "I can’t send texts yet, so let’s make your account later.", skips: true } : step;
   if (act.kind === "verify") return outcome === "failed" ? { to: "code", patch: { code: "", codeFailed: true }, act: { kind: "sendCode", phone: ctx.phone } } : { ...step, patch: { ...step.patch, codeFailed: false } };
   if (act.kind === "redeem") return outcome === "failed" ? { to: "plan", patch: { plan: "" }, say: "That code didn’t work. Let’s try again." } : step;
   if (act.kind === "google") {

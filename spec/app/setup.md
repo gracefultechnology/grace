@@ -265,9 +265,10 @@ calendar are answered by their outcome coming true, and About you by the
 memory model saving her name. Answering the last step reaches the hand-over
 and, while Grace can think, asks the store to keep that set-up has ended;
 otherwise she goes to Home, where set-up waits. Within a run the step goes
-back only when she taps Back, on every step after Meet Grace while set-up
-asks: Back returns to the nearest earlier step that is not already true,
-and that step and every one after it are asked again. Only Run set-up again
+back only when she taps Back, which goes back one screen within this run,
+so a run that resumes on a later step starts without Back: the step
+returns to the nearest earlier step that is not already true, and that
+step and every one after it are asked again. Only Run set-up again
 starts over.
 
 ```quint
@@ -388,7 +389,8 @@ that Grace says how many it needs, and a pause only reminds her to say
 done. The number goes straight to a text, the code to her account, which is
 then ready; while either is on its way Done shows it is working and the
 box holds still. While the tablet cannot send texts, Grace says so without
-blaming the number and puts the account off to later. Words with a day, a
+blaming the number, puts the account off to later and goes on to About
+you. Words with a day, a
 time or a number in them, or more than three words, are not taken as a
 name. Set-up asks for no
 membership card: the subscription comes with the tablet. A mistake is put right on the screen that

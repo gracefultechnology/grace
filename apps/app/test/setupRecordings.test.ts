@@ -1,6 +1,6 @@
 // spec/app/setup.md, "Set-up is written, and spoken once she is connected and cloud speech is available"
 import { assert, describe, it } from "@effect/vitest";
-import { checksVolumeFirst, initial } from "../gen/app__setup.ts";
+import { checksVolumeFirst } from "../gen/app__setup.ts";
 import { clipOf, recordingsFor } from "../src/recordedVoice.ts";
 import { type Live, type Outcome, type Step, type Talk, afterOutcome, asksLate, chipsOf, ctxOf, decide, expand, lastOf, moved, nodeOf, nodes, nudged, piecesOf, questionOf, sentences, shownNode, startTalk, submitted, wentBack } from "../src/setupScript.ts";
 
@@ -78,7 +78,7 @@ function walk(): { readonly heard: readonly Heard[]; readonly reached: ReadonlyS
       const decided = tap && words === "Skip" && node.skip ? { step: node.skip(ctx) } : decide(node, id, ctx, words, tap, talk.trail.length > 1);
       if (decided === undefined) continue;
       if (decided.step === "back") {
-        if (talk.trail.length > 1) push(wentBack(talk, initial), `${here}: ${tap ? "[tap] " : ""}${words}`);
+        if (talk.trail.length > 1) push(wentBack(talk), `${here}: ${tap ? "[tap] " : ""}${words}`);
         continue;
       }
       take(decided.step, `${tap ? "[tap] " : ""}${words}`);
