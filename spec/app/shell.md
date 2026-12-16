@@ -415,6 +415,29 @@ pure val tabletValues: Set[Tablet] = Set({ managed: true, heldForSupport: false 
 pure val androidAppValues: Set[AndroidApp] = Set(GraceApp, WebBrowser, GoogleSignIn, AppStore, AndroidSettings, OtherApps)
 ```
 
+### On a managed tablet only Grace Passwords offers to save a password
+
+After any sign-in in Chrome or its sheet over Grace, the offer to save the
+password comes from Grace Passwords through Android's own autofill save
+confirmation, and the password reaches the vault only through that
+confirmation and Grace's native save screen, never through Grace's web
+code, its agent or its logs. Chrome's own password manager never offers: on
+a tablet Grace manages, Grace sets Chrome's managed policy that turns its
+password manager off. Android gives a device owner no way to choose the
+autofill service, so Grace OS makes Grace Passwords the tablet's autofill
+service; on a tablet without Grace OS it is chosen in Android's settings.
+Chrome passes sign-in forms to Android's autofill only once "Autofill using
+another service" is chosen in Chrome's settings, under Autofill services.
+A tablet Grace does not manage keeps Chrome's own choice.
+
+```quint
+type PasswordSaver = GracePasswordsSave | ChromePasswordManager
+pure def offersToSavePasswords(tablet: Tablet, saver: PasswordSaver): bool =
+  saver == GracePasswordsSave or not(tablet.managed)
+pure def lawAManagedTabletLetsOnlyGracePasswordsOfferToSave(tablet: Tablet, saver: PasswordSaver): bool =
+  (tablet.managed and offersToSavePasswords(tablet, saver)) implies saver == GracePasswordsSave
+```
+
 ### A pinned tablet keeps the power menu and Home, and nothing that shares the screen
 
 While Grace is pinned, the power button's menu still restarts or turns off

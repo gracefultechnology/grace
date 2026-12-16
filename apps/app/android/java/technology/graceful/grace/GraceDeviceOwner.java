@@ -1,4 +1,4 @@
-// spec/app/shell.md, "A pinned tablet starts only Grace, the web browser and Google's sign-in"; spec/app/shell.md, "A pinned tablet keeps the power menu and Home, and nothing that shares the screen"; spec/app/shell.md, "A managed tablet refuses safe mode and apps from outside an app store"; spec/app/shell.md, "Support with the tablet in hand can unpin Grace until she next starts"
+// spec/app/shell.md, "A pinned tablet starts only Grace, the web browser and Google's sign-in"; spec/app/shell.md, "On a managed tablet only Grace Passwords offers to save a password"; spec/app/shell.md, "A pinned tablet keeps the power menu and Home, and nothing that shares the screen"; spec/app/shell.md, "A managed tablet refuses safe mode and apps from outside an app store"; spec/app/shell.md, "Support with the tablet in hand can unpin Grace until she next starts"
 package technology.graceful.grace;
 
 import android.Manifest;
@@ -13,6 +13,7 @@ import android.content.pm.PackageManager;
 import android.content.pm.ResolveInfo;
 import android.net.Uri;
 import android.os.Build;
+import android.os.Bundle;
 import android.os.UserManager;
 import java.util.TreeSet;
 
@@ -44,6 +45,9 @@ public final class GraceDeviceOwner extends DeviceAdminReceiver {
   }
   if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) policy.setLocationEnabled(admin, true);
   policy.addUserRestriction(admin, UserManager.DISALLOW_CONFIG_LOCATION);
+  Bundle chrome = new Bundle();
+  chrome.putBoolean("PasswordManagerEnabled", false);
+  policy.setApplicationRestrictions(admin, "com.android.chrome", chrome);
   if (Build.VERSION.SDK_INT < Build.VERSION_CODES.Q) return;
   policy.addUserRestriction(admin, UserManager.DISALLOW_SAFE_BOOT);
   policy.addUserRestriction(admin, UserManager.DISALLOW_INSTALL_UNKNOWN_SOURCES_GLOBALLY);
