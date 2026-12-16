@@ -186,7 +186,20 @@ network Android could not reach says Grace couldn't reach it and offers
 another. Joining shows that she is connecting. The line is read from the
 Wi-Fi page and changes nothing in it.
 
+Get comfortable always leads to the Wi-Fi step, before Email and calendar,
+whatever her Grace account: an account never skips it. Offline, she picks
+her network as usual: with Wi‑Fi off it is turned on, with networks listed
+she chooses one, and otherwise Grace looks. Already online, the step still
+shows: Grace says "Next, let's get you online." and "You're connected!",
+and moves on to Email and calendar by herself. The model counts the
+already-true step as passed, as "A step whose outcome is already true is
+passed" says; she still hears it.
+
 ```quint
+pure def wifiStart(online: bool, wifiOn: bool, listed: bool): SetupNode =
+  if (online) AtWifiLooking else if (not(wifiOn)) AtWifiOff else if (listed) AtWifi else AtWifiLooking
+pure def lawGetComfortableAlwaysLeadsToWifi(online: bool, wifiOn: bool, listed: bool): bool =
+  stageOfNode(wifiStart(online, wifiOn, listed)) == WifiStep
 type WifiLine = WifiAsk | WifiTurningOn | WifiLooking | WifiNone | WifiPassword | WifiJoining | WifiWrong | WifiFar
 pure def wifiLine(join: N::NetworkJoin): WifiLine =
   if (join.phase == N::PrivateEntry) (if (join.errors > 0 and join.explanation != "") WifiWrong else WifiPassword)

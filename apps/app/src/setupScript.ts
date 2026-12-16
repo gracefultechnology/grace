@@ -2,7 +2,7 @@
 import { type DisplayPreferences, type Pace, textScalePercent } from "../gen/app__preferences.ts";
 import type { NetworkJoin } from "../gen/app__network.ts";
 import type { Setup } from "../gen/app__setup.ts";
-import { type SetupNode, backTo, choiceAfter, quietestVolume, stageOfNode, volumeAfter } from "../gen/app__setup.ts";
+import { type SetupNode, backTo, choiceAfter, quietestVolume, stageOfNode, volumeAfter, wifiStart } from "../gen/app__setup.ts";
 
 export type Network = { readonly name: string; readonly locked: boolean; readonly signal: number };
 export type WifiNow = "off" | "looking" | "none" | "list";
@@ -205,7 +205,8 @@ export const lesson = (ctx: Ctx) => {
   if (!ctx.voice) return "Any time, just ask me to make the writing bigger or smaller.";
   return sizeAt(ctx) >= textSizes.length - 1 ? "Any time, just tell me to speak louder or slower, or to make the writing smaller." : "Any time, just tell me to speak louder or slower, or to make the writing bigger.";
 };
-const connectFrom = (ctx: Ctx): NodeId => (ctx.online ? "email" : ctx.wifi === "off" ? "wifiOff" : ctx.wifi === "list" ? "wifi" : "wifiLooking");
+const wifiNodes: Partial<Record<SetupNode, NodeId>> = { AtWifiLooking: "wifiLooking", AtWifiOff: "wifiOff", AtWifi: "wifi" };
+const connectFrom = (ctx: Ctx): NodeId => wifiNodes[wifiStart(ctx.online, ctx.wifi !== "off", ctx.wifi === "list")] ?? "wifiLooking";
 const toName = (ctx: Ctx, say?: string, ask = lesson(ctx)): Step => ({ to: connectFrom(ctx), say: [say, ask].filter(Boolean).join(" "), act: ctx.wifi === "off" && !ctx.online ? { kind: "turnOn" } : undefined });
 
 const bigger = /\b(bigger|larger|can'?t read|hard to read|too small)\b/u;
@@ -371,7 +372,7 @@ export const nodes: Record<NodeId, Node> = {
     intro: () => "Next, let’s get you online.",
     say: () => "Let me look for your Wi‑Fi.",
     show: () => "Looking for Wi‑Fi",
-    auto: (ctx) => (ctx.online ? { to: connectFrom(ctx), say: "You’re connected!" } : ctx.wifi === "none" ? { to: "wifiNone" } : { to: "wifi", say: "Which one is your Wi‑Fi?", brief: true }),
+    auto: (ctx) => (ctx.online ? { to: "email", say: "You’re connected!" } : ctx.wifi === "none" ? { to: "wifiNone" } : { to: "wifi", say: "Which one is your Wi‑Fi?", brief: true }),
     skip: (ctx) => offlineSkip(ctx, "We’ll get you online later."),
   },
   wifiNone: {
