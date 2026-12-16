@@ -1,6 +1,6 @@
 // spec/app/network.md, "Story: Join the network I choose"
-import { Effect, ManagedRuntime, Stream } from "effect";
-import { Machine } from "../gen/app__network.effect.vibe";
+import { Effect, ManagedRuntime, Schema, Stream } from "effect";
+import { Machine, Schemas as NetworkSchemas } from "../gen/app__network.effect.vibe";
 import type { Event, NetworkJoin } from "../gen/app__network.ts";
 import { sentBy } from "./actors.auth.vibe";
 import { graceWifi } from "./preferencesPlugin.ts";
@@ -45,13 +45,9 @@ export const deviceWifiStore = (() => {
       const runtime = active;
       if (runtime) await runtime.runPromise(Effect.flatMap(Effect.service(WifiPage), (page) => page.turnOn()));
     },
-    reportSpoken: async (ready: boolean) => {
+    join: async (password: string) => {
       const runtime = active;
-      if (runtime) await runtime.runPromise(Effect.flatMap(Effect.service(Machine), (machine) => Effect.flatMap(machine.get(), (n) => n.phase === "PrivateEntry" && n.entryReady !== ready ? Effect.ignore(machine.send({ type: "reportEntry", version: n.version, ready }, sentBy("Person"))) : Effect.void)));
-    },
-    joinSpoken: async () => {
-      const runtime = active;
-      if (runtime) await runtime.runPromise(Effect.flatMap(Effect.service(WifiPage), (page) => page.joinSpoken()));
+      if (runtime) await runtime.runPromise(Effect.flatMap(Effect.service(WifiPage), (page) => page.join(Schema.decodeUnknownSync(NetworkSchemas.SecretWifiPassword)(password))));
     },
     lookAgain: async () => {
       const runtime = active;

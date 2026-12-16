@@ -2,7 +2,7 @@
 import { assert, describe, it } from "@effect/vitest";
 import { checksVolumeFirst, initial } from "../gen/app__setup.ts";
 import { clipOf, recordingsFor } from "../src/recordedVoice.ts";
-import { type Live, type Outcome, type Step, type Talk, afterOutcome, asksLate, chipsOf, ctxOf, decide, expand, lastOf, moved, nodeOf, nodes, nudged, piecesOf, questionOf, sentences, shownNode, spelledStep, startTalk, submitted, wentBack } from "../src/setupScript.ts";
+import { type Live, type Outcome, type Step, type Talk, afterOutcome, asksLate, chipsOf, ctxOf, decide, expand, lastOf, moved, nodeOf, nodes, nudged, piecesOf, questionOf, sentences, shownNode, startTalk, submitted, wentBack } from "../src/setupScript.ts";
 
 const networks = [
   { name: "Synthetic Home", locked: true, signal: 3 },
@@ -52,9 +52,10 @@ function walk(): { readonly heard: readonly Heard[]; readonly reached: ReadonlyS
   const apply = (talk: Talk, step: Step): Talk => {
     const patch = step.patch ?? {};
     const live: Live = { ...talk.live, ...(step.voice === undefined ? {} : { voice: step.voice }), ...(patch.scale === undefined ? {} : { scale: patch.scale }), ...(patch.volume === undefined ? {} : { volume: patch.volume }), ...(patch.pace === undefined ? {} : { pace: patch.pace }), ...(patch.online === true ? { online: true } : {}) };
-    return moved({ ...talk, live }, step, (target, here, heard) => checksVolumeFirst(nodeOf[target], nodeOf[here], talk.live.voice, heard, false));
+    return moved({ ...talk, live }, step, (target, here, heard) => checksVolumeFirst(nodeOf[target], nodeOf[here], talk.live.voice, heard, false, false));
   };
   for (const live of [live0, { ...live0, wifi: "off" as const }, { ...live0, wifi: "none" as const, networks: [] }, { ...live0, online: true }, { ...live0, online: true, account: true }, { ...live0, voice: false }]) push({ ...startTalk(live), started: true }, "start");
+  push({ ...startTalk(live0, "reading"), started: true }, "voice off from the start, then on");
   for (let next = queue.shift(); next !== undefined; next = queue.shift()) {
     const { talk, path } = next;
     const id = lastOf(talk).id;
@@ -91,9 +92,9 @@ function walk(): { readonly heard: readonly Heard[]; readonly reached: ReadonlyS
       const step = submitted(node, ctx, typed);
       if (step) take(step, `[typed] ${typed}`);
     }
-    if (id === "password") for (const kind of ["TAKEN_OFF", "STARTED_OVER", "NOTHING_YET", "DONE"]) {
-      const step = spelledStep(kind, 3);
-      if (step) take(step, `[spelled] ${kind}`);
+    if (id === "password") for (const said of ["delete", "start over", "done", "s y n done"]) {
+      const step = node.free?.(said, { ...ctx, password: "syn" });
+      if (step) take(step, `[spelled] ${said}`);
     }
   }
   return { heard: [...heard.values()], reached };

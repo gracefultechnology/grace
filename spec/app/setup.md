@@ -367,10 +367,13 @@ about as long as she would take to say it, and the answers are tapped.
 Under the question a muted line says how to answer and that tapping Voice
 off brings her voice back: type it, tap your Wi‑Fi, or tap an answer.
 Switching it mid-sentence keeps her on the same screen and sentence. A
-question about hearing her becomes the question about turning her voice on,
-and when her voice comes on for the first time after Get comfortable, the
-next answer that moves to a new question first checks the volume once, then
-goes where it was going. The volume moves 20 at a time between 20 and 100,
+question about hearing her becomes the question about turning her voice on.
+Answering it, keeping her voice off, or skipping it all count as answering
+the question about hearing her, which then never comes back unless she goes
+Back to it. Only if her voice was off from the start and comes on for the
+first time after Get comfortable does the next answer that moves to a new
+question first check the volume once, then go where it was going; never
+over a Wi‑Fi join or its result, which stays on its own Wi‑Fi step. The volume moves 20 at a time between 20 and 100,
 and the text size and pace a size at a time within Settings' own choices.
 
 There is no read-back. A name or a spoken Wi‑Fi password goes on the moment
@@ -421,8 +424,8 @@ pure def asksAboutHearing(n: SetupNode): bool = Set(AtMeet, AtMeetMore, AtHear, 
 pure def sideTrip(n: SetupNode): bool = n == AtHearLater
 pure def movesOnByItself(n: SetupNode): bool = n == AtWifiOff or n == AtWifiLooking
 pure def nodeShown(n: SetupNode, voiceOn: bool): SetupNode = if (not(voiceOn) and asksAboutHearing(n)) AtSoundOff else n
-pure def checksVolumeFirst(target: SetupNode, here: SetupNode, voiceOn: bool, heard: bool, setsVoice: bool): bool =
-  voiceOn and not(setsVoice) and not(heard) and not(asksAboutHearing(target)) and target != AtHome and
+pure def checksVolumeFirst(target: SetupNode, here: SetupNode, voiceOn: bool, heard: bool, setsVoice: bool, joining: bool): bool =
+  voiceOn and not(setsVoice) and not(joining) and not(heard) and not(asksAboutHearing(target)) and target != AtHome and
     not(sideTrip(target)) and target != AtSoundOff and target != here
 pure def listensOn(n: SetupNode, voiceOn: bool): bool = voiceOn and n != AtHome and not(movesOnByItself(n))
 pure def skipChipShown(canPutOff: bool, anAnswerPutsOff: bool): bool = canPutOff and not(anAnswerPutsOff)
@@ -451,9 +454,9 @@ pure def lawTheVolumeStaysAudible(volume: int, by: int): bool =
     (volumeAfter(volume, by) >= quietestVolume and volumeAfter(volume, by) <= loudestVolume)
 pure def lawVoiceOffNeverAsksWhetherSheHearsOrListens(n: SetupNode): bool =
   not(asksAboutHearing(nodeShown(n, false))) and not(listensOn(n, false))
-pure def lawTheVolumeCheckLeadsOnwardOnly(target: SetupNode, here: SetupNode, heard: bool, setsVoice: bool): bool =
-  checksVolumeFirst(target, here, true, heard, setsVoice) implies
-    (not(asksAboutHearing(target)) and not(sideTrip(target)) and target != here and not(heard))
+pure def lawTheVolumeCheckLeadsOnwardOnly(target: SetupNode, here: SetupNode, heard: bool, setsVoice: bool, joining: bool): bool =
+  checksVolumeFirst(target, here, true, heard, setsVoice, joining) implies
+    (not(asksAboutHearing(target)) and not(sideTrip(target)) and target != here and not(heard) and not(joining))
 pure def lawSkipIsNeverOfferedTwice(canPutOff: bool, anAnswerPutsOff: bool): bool =
   skipChipShown(canPutOff, anAnswerPutsOff) implies not(anAnswerPutsOff)
 ```

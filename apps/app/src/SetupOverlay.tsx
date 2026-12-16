@@ -1,17 +1,14 @@
 // spec/app/setup.md, "Inside a step, Grace follows the voice onboarding script"; spec/app/setup.md, "Working together is answered by voice alone, with no dock"; spec/app/setup.md, "Google's sign-in opens over Email and calendar, and Back or Not now leaves it"; spec/app/network.md, "The password goes from Grace's field to Android only, and Show never shares it with Grace"
 import { AnswerChip, AnswerChips, Button, GraceOrb, Input, Progress, Spinner, UserBubble, WifiNetworkRow, cn } from "@repo/ui";
-import { Effect, Schema } from "effect";
+import { Effect } from "effect";
 import { ChevronDown, ChevronLeft, ChevronUp, Volume2, VolumeX } from "lucide-react";
 import { type FormEvent, type ReactNode, useCallback, useReducer, useRef, useState, useSyncExternalStore } from "react";
-import { Schemas as NetworkSchemas } from "../gen/app__network.effect.vibe";
 import { type Setup, canRetryEnd, showsSetUp } from "../gen/app__setup.ts";
 import { SetupOnboarding } from "./setupOnboarding.vibe";
-import { boxed, canGoBack, chipsOf, ctxOf, keepsPassword, lastOf, nodeNow, nodes, progressAt, steps } from "./setupScript.ts";
+import { boxed, canGoBack, chipsOf, ctxOf, lastOf, nodeNow, nodes, progressAt, steps } from "./setupScript.ts";
 import { SetupSpeech } from "./setupSpeech.vibe";
 import { useRuntime, useSetupSelector, useSetupTalk } from "./useApp.ts";
-import { WifiPage } from "./wifi.vibe";
 import { barWeights, voiceLevel } from "./voiceLevel.ts";
-import { deviceWifiStore } from "./wifiStore.ts";
 
 const focusRing = "outline-none focus-visible:outline-3 focus-visible:outline-offset-3 focus-visible:outline-solid focus-visible:outline-ring";
 const backButton = "inline-flex h-14 shrink-0 cursor-pointer whitespace-nowrap items-center gap-2 rounded-full bg-card pr-7 pl-4 text-lead font-semibold text-foreground shadow-sm transition-transform active:scale-97";
@@ -90,7 +87,6 @@ function VoiceBars({ active }: { active: boolean }) {
 function SetupScreen({ setup }: { setup: Setup }) {
   const runtime = useRuntime();
   const talk = useSetupTalk();
-  const device = useSyncExternalStore(deviceWifiStore.subscribe, deviceWifiStore.get, deviceWifiStore.get);
   const speech = (fn: (service: SetupSpeech["Service"]) => Effect.Effect<unknown>) => void runtime.runPromise(Effect.flatMap(SetupSpeech, fn));
   const [typed, setTyped] = useState("");
   const [typedFor, setTypedFor] = useState(() => ({ epoch: talk.epoch, id: lastOf(talk).id }));
@@ -130,7 +126,7 @@ function SetupScreen({ setup }: { setup: Setup }) {
   }
   if (typedFor.epoch !== talk.epoch) {
     setTypedFor({ epoch: talk.epoch, id: last.id });
-    if (!(keepsPassword(typedFor.id) && keepsPassword(last.id))) setTyped(field ? String(ctx[field] ?? "") : "");
+    setTyped(field ? String(ctx[field] ?? "") : "");
   }
 
   if (setup.phase === "Ending" || setup.phase === "EndFailed") {
@@ -173,13 +169,7 @@ function SetupScreen({ setup }: { setup: Setup }) {
     event?.preventDefault();
     const words = typed.trim();
     if (!words || reply) return;
-    if (secret) {
-      if (!device) return;
-      const password = Schema.decodeUnknownSync(NetworkSchemas.SecretWifiPassword)(typed);
-      void device.runPromise(Effect.flatMap(Effect.service(WifiPage), (page) => page.join(password))).then(() => speech((s) => s.joinedTyped()));
-      return;
-    }
-    speech((s) => s.submit(words));
+    speech((s) => s.submit(typed));
   };
   const at = progressAt(talk);
 
@@ -221,17 +211,18 @@ function SetupScreen({ setup }: { setup: Setup }) {
               </div>
             </div>
           )}
-          {typing && !reply?.held && (!talkingView || brief || returning) && !(secret && ctx.spoken > 0) && (
+          {typing && !reply?.held && (!talkingView || brief || returning) && (
             <form ref={boxRef} onSubmit={submit} className="flex w-full max-w-[860px] items-center gap-4 motion-safe:[animation:grace-line_450ms_ease-out]">
               <Input
                 value={typed}
                 disabled={busy}
                 type={secret ? "password" : "text"}
                 onChange={(event) => {
-                  speech((s) => s.typing());
-                  setTyped(event.target.value);
+                  const value = event.target.value;
+                  speech((s) => s.typing(value));
+                  setTyped(value);
                 }}
-                onFocus={() => speech((s) => s.typing())}
+                onFocus={() => speech((s) => s.typing(typed))}
                 inputMode={numbers ? "numeric" : "text"}
                 autoComplete="off"
                 placeholder={node.label?.(ctx) ?? "Type your answer"}
@@ -251,11 +242,6 @@ function SetupScreen({ setup }: { setup: Setup }) {
                 Done
               </Button>
             </form>
-          )}
-          {secret && ctx.spoken > 0 && (
-            <div aria-label={`${String(ctx.spoken)} characters`} className="max-w-[860px] rounded-window bg-card text-display px-10 py-5 leading-tight font-semibold tracking-[0.3em] text-foreground shadow-sm">
-              {"•".repeat(ctx.spoken)}
-            </div>
           )}
           {value !== undefined && (
             <div className="max-w-[860px] rounded-window bg-card text-display px-10 py-5 leading-tight font-semibold tracking-wide text-balance text-foreground shadow-sm" aria-live="polite">

@@ -231,11 +231,7 @@ final class GraceDeviceVoice {
   lastPartial = "";
   if (spelling) {
    if (!said.isBlank()) Log.i(TAG, how + " while spelling, " + said.length() + " characters heard, listening=" + listening);
-   if (!listening || said.isBlank()) return;
-   int before = spelled.length();
-   var kind = spelled.hear(said);
-   Log.i(TAG, "spelling " + kind.name() + ", held " + before + " -> " + spelled.length() + (spelled.refusal().isEmpty() ? "" : ", " + spelled.refusal()));
-   if (kind != GraceSpelledPassword.Kind.UNCHANGED) events.spelled(spelled.length(), kind.name());
+   if (listening && !said.isBlank()) events.heard(said);
    return;
   }
   if (!said.isBlank()) Log.i(TAG, how + " \"" + said + "\" digits=" + said.replaceAll("\\D", "") + " listening=" + listening);

@@ -3,7 +3,6 @@ import { Machine as Setup, Schemas as SetupSchemas, answerFillMs, answerLeavesMs
 import { speechRatePercent, volumeChoice } from "../gen/app__preferences.effect.vibe"
 import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe"
 import { type DeviceVoice, deviceVoice, tapLabel } from "./deviceVoice.ts"
-import type { SpelledKind } from "./deviceVoice.ts"
 import { browserVoice } from "./browserVoice.ts"
 import { type RecordedVoice, paddingOf, recordedVoice, recordingsFor } from "./recordedVoice.ts"
 import { deviceWifiStore } from "./wifiStore.ts"
@@ -12,7 +11,7 @@ import { Conversation } from "./conversation.vibe"
 import { SavedDetailsService } from "./savedDetails.vibe"
 import { SetupOnboarding } from "./setupOnboarding.vibe"
 import { googleOpensDirectly } from "./setupLines.ts"
-import { type Act, type NodeId, type Outcome, type Piece, type Step, type Talk, afterOutcome, asksLate, heardInPlace, spelledStep, canGoBack, chatter, heardSoFar, keepsPassword, ctxOf, decide, entryOf, expand, joinOutcome, landedOn, lastOf, liveOf, moved, nodeNow, nodeOf, nodes, nudged, sentences, pacePercentOf, piecesOf, questionOf, spellsAloud, spokenText, startTalk, submitted, textSizeOf, toggled, wentBack, withSpoken, wordCount } from "./setupScript.ts"
+import { type Act, type NodeId, type Outcome, type Piece, type Step, type Talk, afterOutcome, asksLate, heardInPlace, canGoBack, chatter, heardSoFar, keepsPassword, ctxOf, decide, entryOf, expand, joinOutcome, lastOf, liveOf, moved, nodeNow, nodeOf, nudged, sentences, pacePercentOf, piecesOf, questionOf, spellsAloud, spokenText, startTalk, submitted, textSizeOf, toggled, typedInPlace, wentBack, withPassword, wordCount } from "./setupScript.ts"
 import { webView } from "./surfacePlugin.ts"
 import { sentBy } from "./actors.auth.vibe"
 
@@ -23,13 +22,12 @@ export service SetupSpeech {
   back(): void!!
   toggleVoice(): void!!
   submit(typed: string): void!!
-  typing(): void!!
-  joinedTyped(): void!!
+  typing(value: string): void!!
 }
 
 type Resume = { parts: readonly Piece[]; index: number; late: boolean }
 type Job = { kind: "turn"; from?: Resume } | { kind: "go"; step: Step | "back"; chip?: string; quiet: boolean } | { kind: "quiet" } | { kind: "outcome"; step: Step }
-type Heard = { kind: "heard"; words: string } | { kind: "partial"; words: string } | { kind: "capturing"; on: boolean } | { kind: "spelled"; count: number; what: SpelledKind } | { kind: "caption"; line: string | undefined }
+type Heard = { kind: "heard"; words: string } | { kind: "partial"; words: string } | { kind: "capturing"; on: boolean } | { kind: "caption"; line: string | undefined }
 
 const calc = <A>(f: () => A) => Effect.orDie(Effect.try(f))
 
@@ -68,10 +66,9 @@ effect function perform(s: Services, act: Act, step: Step, phone: string) {
     return try waitForJoin()
   }
   if (act.kind === "join") {
-    tryPromise(() => deviceWifiStore.joinSpoken()) catch () => undefined
+    tryPromise(() => deviceWifiStore.join(act.password)) catch () => undefined
     return try waitForJoin()
   }
-  if (act.kind === "wait") return try waitForJoin()
   if (act.kind === "sendCode") {
     const sent = s.accounts.run({ kind: "sendCode", provider: "sms", address: `+1${act.phone}` }) catch () => false
     return (sent ? "done" : "failed") as Outcome
@@ -175,7 +172,7 @@ type TurnDeps = {
   scope: Scope.Scope
   m: Mutable
   update: (f: (t: Talk) => Talk) => void!!
-  apply: (step: Step | "back") => void!!
+  apply: (step: Step | "back", joining: boolean) => void!!
   answer: (words: string, fromTap: boolean) => void!!
   openGoogle: () => void!!
 }
@@ -307,7 +304,7 @@ effect function listen(d: TurnDeps) {
     }
     const now = try SubscriptionRef.get(d.talk)
     const step = try calc(() => auto(ctxOf(now)))
-    try d.apply(step)
+    try d.apply(step, false)
     return
   }
   if (node.home || !t.live.voice) {
@@ -322,7 +319,6 @@ effect function listen(d: TurnDeps) {
       heard: (words) => { Queue.offerUnsafe(d.events, { kind: "heard", words }) },
       partial: (words) => { Queue.offerUnsafe(d.events, { kind: "partial", words }) },
       capturing: (on) => { Queue.offerUnsafe(d.events, { kind: "capturing", on }) },
-      spelled: (count, what) => { Queue.offerUnsafe(d.events, { kind: "spelled", count, what }) },
     }, spell)) catch () => undefined
   }
   if (t.nudge < nudgeLimit && last.id !== "emailSignIn") {
@@ -374,17 +370,16 @@ export const setupSpeech = (native: boolean) => Layer.effect(SetupSpeech, effect
     try update((t) => ({ ...t, live }))
   }
 
-  effect function apply(step: Step | "back") {
+  effect function apply(step: Step | "back", joining: boolean) {
     const before = try SubscriptionRef.get(talk)
     const from = (try calc(() => lastOf(before))).id
     const voiceOn = before.live.voice
     const state = try setup.get()
-    const moving = try calc(() => step === "back" ? wentBack(before, state) : moved(before, step, (target, here, heard) => checksVolumeFirst(nodeOf[target], nodeOf[here], voiceOn, heard, false)))
+    const moving = try calc(() => step === "back" ? wentBack(before, state) : moved(before, step, (target, here, heard) => checksVolumeFirst(nodeOf[target], nodeOf[here], voiceOn, heard, false, joining)))
     const to = (try calc(() => lastOf(moving))).id
     const kept = try calc(() => keepsPassword(from))
     const keeping = try calc(() => keepsPassword(to))
-    const after = kept || !keeping ? moving : (try calc(() => withSpoken(moving, 0)))
-    if (kept && !keeping && io !== undefined) tryPromise(() => io.clearSpelled()) catch () => undefined
+    const after = kept && !keeping ? (try calc(() => withPassword(moving, ""))) : moving
     try SubscriptionRef.set(talk, { ...after, reply: undefined, busy: false, status: "talking", line: "" })
     if (step !== "back") {
       const patch = step.patch ?? {}
@@ -393,24 +388,10 @@ export const setupSpeech = (native: boolean) => Layer.effect(SetupSpeech, effect
     }
     const landed = try calc(() => lastOf(after))
     try syncStage(services, from, landed.id, step !== "back" && step.skips === true, landed.ctx.skipped)
-    const settled = try setup.get()
-    if (step !== "back" && nodes[landed.id].detour !== true && nodes[landed.id].auto === undefined && orderOf(settled.progress.step) > orderOf(stageOfNode(nodeOf[landed.id]))) {
-      const ahead = try calc(() => entryOf(settled.progress.step, landed.ctx))
-      if (ahead !== landed.id) try SubscriptionRef.update(talk, (t) => landedOn(t, ahead))
-    }
     try refreshLive()
     const now = try SubscriptionRef.get(talk)
     if (now.live.voice !== handled) try toggle(now.live.voice)
     else try Queue.offer(jobs, { kind: "turn" })
-  }
-
-  effect function spelledEvent(count: number, what: SpelledKind) {
-    tryPromise(() => deviceWifiStore.reportSpoken(count > 0)) catch () => undefined
-    const t = try SubscriptionRef.get(talk)
-    if ((try calc(() => lastOf(t))).id !== "password") return
-    try update((now) => withSpoken(now, count))
-    const step = try calc(() => spelledStep(what, count))
-    if (step !== undefined) try go(step, "", undefined, true)
   }
 
   effect function go(step: Step | "back", words: string, chip: string | undefined, quiet: boolean) {
@@ -440,11 +421,11 @@ export const setupSpeech = (native: boolean) => Layer.effect(SetupSpeech, effect
       try update((now) => ({ ...now, reply: now.reply === undefined ? undefined : { ...now.reply, phase: "leave" } }))
       try Effect.sleep(answerMovesMs(filled) - answerLeavesMs(filled))
     }
-    if (acting === undefined || step === "back") return try apply(step)
+    if (acting === undefined || step === "back") return try apply(step, false)
     const outcome = try Fiber.join(acting)
     const latest = try SubscriptionRef.get(talk)
     const ctx = try calc(() => ctxOf(latest))
-    try apply(try calc(() => afterOutcome(step, outcome, ctx, here)))
+    try apply(try calc(() => afterOutcome(step, outcome, ctx, here)), act?.kind === "join" || act?.kind === "choose")
   }
 
   effect function toggle(speaks: boolean) {
@@ -489,7 +470,7 @@ export const setupSpeech = (native: boolean) => Layer.effect(SetupSpeech, effect
   effect function run(job: Job) {
     if (job.kind === "turn") return try runTurn(deps, job.from)
     if (job.kind === "go") return try runGo(job.step, job.chip, job.quiet)
-    if (job.kind === "outcome") return try apply(job.step)
+    if (job.kind === "outcome") return try apply(job.step, false)
     try hush(deps)
     try update((now) => ({ ...now, status: "idle" }))
   }
@@ -499,7 +480,6 @@ export const setupSpeech = (native: boolean) => Layer.effect(SetupSpeech, effect
   try fork.scoped Stream.runForEach(Stream.fromQueue(events), effect (event) => {
     if (event.kind === "caption") try update((t) => ({ ...t, line: event.line }))
     else if (event.kind === "capturing") try update((t) => ({ ...t, status: event.on && t.status !== "talking" && t.reply === undefined ? "listening" : t.status === "listening" ? "idle" : t.status }))
-    else if (event.kind === "spelled") try spelledEvent(event.count, event.what)
     else if (event.kind === "partial") {
       m.heardHere += 1
       try update((t) => heardSoFar(t, event.words))
@@ -537,12 +517,6 @@ export const setupSpeech = (native: boolean) => Layer.effect(SetupSpeech, effect
     }
     if (!t.started || t.reply !== undefined) return
     if (t.live.voice !== handled) return try toggle(t.live.voice)
-    const last = try calc(() => lastOf(t))
-    const stage = stageOfNode(nodeOf[last.id])
-    if (shown && nodes[last.id].detour !== true && nodes[last.id].auto === undefined && orderOf(state.progress.step) > orderOf(stage)) {
-      const to = try calc(() => entryOf(state.progress.step, ctxOf(t)))
-      if (to !== last.id) try apply({ to })
-    }
   })
 
   const device = deviceVoice
@@ -574,14 +548,15 @@ export const setupSpeech = (native: boolean) => Layer.effect(SetupSpeech, effect
     const t = try SubscriptionRef.get(talk)
     const words = typed.trim()
     if (words === "" || t.reply !== undefined) return
-    const step = try calc(() => submitted(nodeNow(t), ctxOf(t), words))
+    const node = try calc(() => nodeNow(t))
+    const step = try calc(() => submitted(node, ctxOf(t), node.mode === "password" ? typed : words))
     if (step !== undefined) try go(step, words, undefined, true)
     else try answer(words, false)
   }
 
-  effect function joinedTyped() {
-    m.typingNow = false
-    try go({ to: "email", act: { kind: "wait" } }, "", undefined, true)
+  effect function typed(value: string) {
+    m.typingNow = true
+    try update((t) => typedInPlace(t, value))
   }
 
   return {
@@ -591,7 +566,6 @@ export const setupSpeech = (native: boolean) => Layer.effect(SetupSpeech, effect
     back: () => back(),
     toggleVoice: () => toggleVoice(),
     submit: (typed) => submit(typed),
-    typing: () => Effect.sync(() => { m.typingNow = true }),
-    joinedTyped: () => joinedTyped(),
+    typing: (value) => typed(value),
   }
 })
