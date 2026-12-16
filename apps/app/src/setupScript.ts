@@ -205,7 +205,7 @@ export const lesson = (ctx: Ctx) => {
   if (!ctx.voice) return "Any time, just ask me to make the writing bigger or smaller.";
   return sizeAt(ctx) >= textSizes.length - 1 ? "Any time, just tell me to speak louder or slower, or to make the writing smaller." : "Any time, just tell me to speak louder or slower, or to make the writing bigger.";
 };
-const connectFrom = (ctx: Ctx): NodeId => (ctx.account || ctx.online ? "email" : ctx.wifi === "off" ? "wifiOff" : ctx.wifi === "list" ? "wifi" : "wifiLooking");
+const connectFrom = (ctx: Ctx): NodeId => (ctx.online ? "email" : ctx.wifi === "off" ? "wifiOff" : ctx.wifi === "list" ? "wifi" : "wifiLooking");
 const toName = (ctx: Ctx, say?: string, ask = lesson(ctx)): Step => ({ to: connectFrom(ctx), say: [say, ask].filter(Boolean).join(" "), act: ctx.wifi === "off" && !ctx.online ? { kind: "turnOn" } : undefined });
 
 const bigger = /\b(bigger|larger|can'?t read|hard to read|too small)\b/u;
