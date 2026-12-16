@@ -367,10 +367,10 @@ about as long as she would take to say it, and the answers are tapped.
 Under the question a muted line says how to answer and that tapping Voice
 off brings her voice back: type it, tap your Wi‑Fi, or tap an answer.
 Switching it mid-sentence keeps her on the same screen and sentence. A
-question about hearing her becomes the question about turning her voice on,
-and when her voice comes on for the first time after Get comfortable, the
-next answer that moves to a new question first checks the volume once, then
-goes where it was going. The volume moves 20 at a time between 20 and 100,
+question about hearing her becomes the question about turning her voice on.
+Once she has answered the question about hearing her, kept her voice off,
+or skipped it, set-up never asks it again unless she goes Back to it:
+turning her voice on later changes nothing but the voice. The volume moves 20 at a time between 20 and 100,
 and the text size and pace a size at a time within Settings' own choices.
 
 There is no read-back. A name or a spoken Wi‑Fi password goes on the moment
@@ -404,13 +404,13 @@ her voice. Its space is kept while the microphone is closed, so nothing
 moves. Working together has no such line.
 
 ```quint
-type SetupNode = AtMeet | AtMeetMore | AtHear | AtHearAgain | AtSoundOff | AtHearLater | AtReading | AtReadingAgain |
+type SetupNode = AtMeet | AtMeetMore | AtHear | AtHearAgain | AtSoundOff | AtReading | AtReadingAgain |
   AtWifi | AtWifiOff | AtWifiLooking | AtWifiNone | AtWifiHelp | AtPassword | AtWifiWrong | AtWifiFar |
   AtPhone | AtCode | AtPlan | AtEmail | AtEmailSignIn | AtName |
   AtTogether | AtHome
 pure def stageOfNode(n: SetupNode): SetupStage =
   if (n == AtMeet or n == AtMeetMore) MeetStep
-  else if (Set(AtHear, AtHearAgain, AtSoundOff, AtHearLater, AtReading, AtReadingAgain).contains(n)) ComfortStep
+  else if (Set(AtHear, AtHearAgain, AtSoundOff, AtReading, AtReadingAgain).contains(n)) ComfortStep
   else if (Set(AtWifi, AtWifiOff, AtWifiLooking, AtWifiNone, AtWifiHelp, AtPassword, AtWifiWrong, AtWifiFar).contains(n)) WifiStep
   else if (Set(AtPhone, AtCode, AtPlan).contains(n)) AccountStep
   else if (n == AtEmail or n == AtEmailSignIn) EmailStep
@@ -418,12 +418,8 @@ pure def stageOfNode(n: SetupNode): SetupStage =
   else if (n == AtTogether) TogetherStep
   else HandOverStep
 pure def asksAboutHearing(n: SetupNode): bool = Set(AtMeet, AtMeetMore, AtHear, AtHearAgain).contains(n)
-pure def sideTrip(n: SetupNode): bool = n == AtHearLater
 pure def movesOnByItself(n: SetupNode): bool = n == AtWifiOff or n == AtWifiLooking
 pure def nodeShown(n: SetupNode, voiceOn: bool): SetupNode = if (not(voiceOn) and asksAboutHearing(n)) AtSoundOff else n
-pure def checksVolumeFirst(target: SetupNode, here: SetupNode, voiceOn: bool, heard: bool, setsVoice: bool): bool =
-  voiceOn and not(setsVoice) and not(heard) and not(asksAboutHearing(target)) and target != AtHome and
-    not(sideTrip(target)) and target != AtSoundOff and target != here
 pure def listensOn(n: SetupNode, voiceOn: bool): bool = voiceOn and n != AtHome and not(movesOnByItself(n))
 pure def skipChipShown(canPutOff: bool, anAnswerPutsOff: bool): bool = canPutOff and not(anAnswerPutsOff)
 pure val quietestVolume: int = 20
@@ -451,9 +447,6 @@ pure def lawTheVolumeStaysAudible(volume: int, by: int): bool =
     (volumeAfter(volume, by) >= quietestVolume and volumeAfter(volume, by) <= loudestVolume)
 pure def lawVoiceOffNeverAsksWhetherSheHearsOrListens(n: SetupNode): bool =
   not(asksAboutHearing(nodeShown(n, false))) and not(listensOn(n, false))
-pure def lawTheVolumeCheckLeadsOnwardOnly(target: SetupNode, here: SetupNode, heard: bool, setsVoice: bool): bool =
-  checksVolumeFirst(target, here, true, heard, setsVoice) implies
-    (not(asksAboutHearing(target)) and not(sideTrip(target)) and target != here and not(heard))
 pure def lawSkipIsNeverOfferedTwice(canPutOff: bool, anAnswerPutsOff: bool): bool =
   skipChipShown(canPutOff, anAnswerPutsOff) implies not(anAnswerPutsOff)
 ```

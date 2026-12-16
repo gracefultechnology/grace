@@ -36,7 +36,7 @@ import { Passwords } from "../src/passwords.vibe"
 import { SavedDetailsService, savedDetails } from "../src/savedDetails.vibe"
 import { SetupOnboarding, setupOnboarding } from "../src/setupOnboarding.vibe"
 import { googleReplies, notNow, shownLine, skippedWaiting, stepCopy, tryAgain, voiceLine } from "../src/setupLines.ts"
-import { afterOutcome, canGoBack, chatter, ctxOf, decide, heardInPlace, heardSoFar, submitted, expand, keepsPassword, lastOf, nodes, nudgeLine, spokenSpelling, startTalk, wentBack } from "../src/setupScript.ts"
+import { afterOutcome, canGoBack, chatter, ctxOf, decide, heardInPlace, heardSoFar, submitted, expand, keepsPassword, lastOf, moved, nodes, nudgeLine, spokenSpelling, startTalk, wentBack } from "../src/setupScript.ts"
 import { clipOf, paddingOf, recordingsFor } from "../src/recordedVoice.ts"
 import { webView } from "../src/surfacePlugin.ts"
 import { buildBillReview, buildBookingReview, spokenCommitmentApproval, Walkthrough, walkthrough } from "../src/walkthrough.vibe"
@@ -979,6 +979,8 @@ describe("Grace story-driven QA coverage", () => {
       const toldLine = try Effect.orDie(Effect.try(() => shownLine(told, { toldOn: "EmailStep" })))
       const ctx = try Effect.orDie(Effect.try(() => ctxOf(startTalk({ scale: 100, pace: "Normal", volume: 60, voice: true, online: true, account: true, wifi: "list", networks: [] }))))
       const chose = try Effect.orDie(Effect.try(() => decide(nodes.email, "email", ctx, "Google, please", false, true)))
+      const keptOff = try Effect.orDie(Effect.try(() => startTalk({ scale: 100, pace: "Normal", volume: 60, voice: true, online: false, account: false, wifi: "list", networks: [] }, "password")))
+      const afterVoiceOn = try Effect.orDie(Effect.try(() => lastOf(moved(keptOff, { to: "wifiWrong" })).id))
       const offlineSignedIn = try Effect.orDie(Effect.try(() => decide(nodes.reading, "reading", { ...ctx, online: false, account: true, wifi: "list" }, "Yes", false, true)))
       const putOff = try Effect.orDie(Effect.try(() => decide(nodes.email, "email", ctx, "Not now", false, true)))
       const heardNotNow = try onboarding.hearNotNow("EmailStep")
@@ -1210,6 +1212,7 @@ describe("Grace story-driven QA coverage", () => {
         assert.equal(Setup.skip(afterName, "TogetherStep").progress.step, "HandOverStep")
         assert.equal((together?.step as { to: string }).to, "done")
         assert.equal((offlineSignedIn?.step as { to: string }).to, "wifi")
+        assert.equal(afterVoiceOn, "wifiWrong")
         assert.deepEqual(nodes.wifiLooking.auto?.({ ...ctx, online: true }), { to: "email", say: "You’re connected!" })
         assert.isTrue(heardTogether)
         assert.equal(afterTogether.progress.step, "HandOverStep")

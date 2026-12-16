@@ -93,6 +93,7 @@ function SetupScreen({ setup }: { setup: Setup }) {
   const device = useSyncExternalStore(deviceWifiStore.subscribe, deviceWifiStore.get, deviceWifiStore.get);
   const speech = (fn: (service: SetupSpeech["Service"]) => Effect.Effect<unknown>) => void runtime.runPromise(Effect.flatMap(SetupSpeech, fn));
   const [typed, setTyped] = useState("");
+  const [joiningAt, setJoiningAt] = useState<number | undefined>(undefined);
   const [typedFor, setTypedFor] = useState(() => ({ epoch: talk.epoch, id: lastOf(talk).id }));
   const chipsRef = useRef<HTMLDivElement>(null);
   const [lift, setLift] = useState(0);
@@ -174,9 +175,10 @@ function SetupScreen({ setup }: { setup: Setup }) {
     const words = typed.trim();
     if (!words || reply) return;
     if (secret) {
-      if (!device) return;
+      if (!device || joiningAt === talk.epoch) return;
+      setJoiningAt(talk.epoch);
       const password = Schema.decodeUnknownSync(NetworkSchemas.SecretWifiPassword)(typed);
-      void device.runPromise(Effect.flatMap(Effect.service(WifiPage), (page) => page.join(password))).then(() => speech((s) => s.joinedTyped()));
+      void device.runPromise(Effect.flatMap(Effect.service(WifiPage), (page) => page.join(password))).then(() => speech((s) => s.joinedTyped()), () => setJoiningAt(undefined));
       return;
     }
     speech((s) => s.submit(words));

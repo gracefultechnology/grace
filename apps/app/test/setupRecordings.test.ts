@@ -1,8 +1,8 @@
 // spec/app/setup.md, "Set-up is written, and spoken once she is connected and cloud speech is available"
 import { assert, describe, it } from "@effect/vitest";
-import { checksVolumeFirst, initial } from "../gen/app__setup.ts";
+import { initial } from "../gen/app__setup.ts";
 import { clipOf, recordingsFor } from "../src/recordedVoice.ts";
-import { type Live, type Outcome, type Step, type Talk, afterOutcome, asksLate, chipsOf, ctxOf, decide, expand, lastOf, moved, nodeOf, nodes, nudged, piecesOf, questionOf, sentences, shownNode, spelledStep, startTalk, submitted, wentBack } from "../src/setupScript.ts";
+import { type Live, type Outcome, type Step, type Talk, afterOutcome, asksLate, chipsOf, ctxOf, decide, expand, lastOf, moved, nodes, nudged, piecesOf, questionOf, sentences, shownNode, spelledStep, startTalk, submitted, wentBack } from "../src/setupScript.ts";
 
 const networks = [
   { name: "Synthetic Home", locked: true, signal: 3 },
@@ -26,7 +26,7 @@ const keyOf = (t: Talk) => {
   const id = lastOf(t).id;
   const before = t.trail.length > 1 ? t.trail[t.trail.length - 2]?.id : "";
   const early = ["meet", "meetMore", "hear", "hearAgain", "reading", "readingAgain", "soundOff"].includes(id);
-  return JSON.stringify([id, before, early ? [c.scale, c.volume, c.pace] : [c.scale === c.start.scale, c.volume === c.start.volume], c.voice, c.heard, c.skipped.length > 0, c.online, c.account, c.network === "Synthetic Far", c.codeFailed, c.codeResent, c.resumeAt, Boolean(c.name), c.wifi, c.lookedAgain, c.phone.length, c.code.length, c.provider]);
+  return JSON.stringify([id, before, early ? [c.scale, c.volume, c.pace] : [c.scale === c.start.scale, c.volume === c.start.volume], c.voice, c.heard, c.skipped.length > 0, c.online, c.account, c.network === "Synthetic Far", c.codeFailed, c.codeResent, Boolean(c.name), c.wifi, c.lookedAgain, c.phone.length, c.code.length, c.provider]);
 };
 
 function walk(): { readonly heard: readonly Heard[]; readonly reached: ReadonlySet<string> } {
@@ -52,7 +52,7 @@ function walk(): { readonly heard: readonly Heard[]; readonly reached: ReadonlyS
   const apply = (talk: Talk, step: Step): Talk => {
     const patch = step.patch ?? {};
     const live: Live = { ...talk.live, ...(step.voice === undefined ? {} : { voice: step.voice }), ...(patch.scale === undefined ? {} : { scale: patch.scale }), ...(patch.volume === undefined ? {} : { volume: patch.volume }), ...(patch.pace === undefined ? {} : { pace: patch.pace }), ...(patch.online === true ? { online: true } : {}) };
-    return moved({ ...talk, live }, step, (target, here, heard) => checksVolumeFirst(nodeOf[target], nodeOf[here], talk.live.voice, heard, false));
+    return moved({ ...talk, live }, step);
   };
   for (const live of [live0, { ...live0, wifi: "off" as const }, { ...live0, wifi: "none" as const, networks: [] }, { ...live0, online: true }, { ...live0, online: true, account: true }, { ...live0, voice: false }]) push({ ...startTalk(live), started: true }, "start");
   for (let next = queue.shift(); next !== undefined; next = queue.shift()) {

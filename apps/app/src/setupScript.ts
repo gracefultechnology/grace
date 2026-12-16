@@ -31,15 +31,12 @@ export type Ctx = {
   account: boolean;
   skipped: string[];
   heard: boolean;
-  resumeAt?: NodeId;
-  resumeSay?: string;
-  resumeOffline?: string;
   lookedAgain?: boolean;
   wifi: WifiNow;
   networks: readonly Network[];
 };
 
-export type NodeId = "meet" | "meetMore" | "hear" | "hearAgain" | "reading" | "readingAgain" | "name" | "wifi" | "wifiOff" | "wifiLooking" | "wifiNone" | "wifiHelp" | "password" | "connected" | "code" | "plan" | "email" | "emailSignIn" | "googleAgain" | "wifiWrong" | "wifiFar" | "together" | "soundOff" | "hearLater" | "done";
+export type NodeId = "meet" | "meetMore" | "hear" | "hearAgain" | "reading" | "readingAgain" | "name" | "wifi" | "wifiOff" | "wifiLooking" | "wifiNone" | "wifiHelp" | "password" | "connected" | "code" | "plan" | "email" | "emailSignIn" | "googleAgain" | "wifiWrong" | "wifiFar" | "together" | "soundOff" | "done";
 export type Step = { to: NodeId; patch?: Partial<Ctx>; say?: string; offline?: string; after?: string; voice?: boolean; brief?: boolean; act?: Act; skips?: boolean };
 export type Option = { label: string; match: RegExp; go: (ctx: Ctx) => Step; hidden?: boolean };
 type Mode = "choice" | "name" | "spell" | "digits" | "password" | "code" | "wake";
@@ -62,7 +59,6 @@ export type Node = {
   help?: (ctx: Ctx) => string;
   home?: boolean;
   hearing?: boolean;
-  detour?: boolean;
   auto?: (ctx: Ctx) => Step;
   offline?: Partial<Record<Said, (ctx: Ctx) => string>>;
 };
@@ -72,7 +68,7 @@ const nameless = (node: Node, key: Exclude<Said, "aloud">, ctx: Ctx) => node.off
 export const steps = ["Meet Grace", "Get comfortable", "Get connected", "Email and calendar", "About you", "Working together"];
 
 export const nodeOf: Record<NodeId, SetupNode> = {
-  meet: "AtMeet", meetMore: "AtMeetMore", hear: "AtHear", hearAgain: "AtHearAgain", soundOff: "AtSoundOff", hearLater: "AtHearLater", reading: "AtReading", readingAgain: "AtReadingAgain",
+  meet: "AtMeet", meetMore: "AtMeetMore", hear: "AtHear", hearAgain: "AtHearAgain", soundOff: "AtSoundOff", reading: "AtReading", readingAgain: "AtReadingAgain",
   wifi: "AtWifi", wifiOff: "AtWifiOff", wifiLooking: "AtWifiLooking", wifiNone: "AtWifiNone", wifiHelp: "AtWifiHelp", password: "AtPassword", wifiWrong: "AtWifiWrong", wifiFar: "AtWifiFar",
   connected: "AtPhone", code: "AtCode", plan: "AtPlan", email: "AtEmail", emailSignIn: "AtEmailSignIn", googleAgain: "AtEmail",
   name: "AtName", together: "AtTogether", done: "AtHome",
@@ -306,17 +302,6 @@ export const nodes: Record<NodeId, Node> = {
     ],
     again: () => "Shall I turn my voice on?",
     skip: () => ({ to: "reading" }),
-  },
-  hearLater: {
-    step: 1,
-    detour: true,
-    say: (ctx) => (ctx.volume === ctx.start.volume ? "Can you hear me all right?" : hearQuestion(ctx)),
-    show: (ctx) => (ctx.volume === ctx.start.volume ? "Can you hear me all right?" : hearQuestion(ctx)),
-    options: (ctx) => {
-      const back = (now: Ctx, say?: string): Step => ({ to: now.resumeAt ?? "name", patch: { heard: true, resumeAt: undefined, resumeSay: undefined, resumeOffline: undefined }, say: [say ?? "Good.", now.resumeSay].filter(Boolean).join(" "), ...(now.resumeOffline === undefined ? {} : { offline: [say ?? "Good.", now.resumeOffline].filter(Boolean).join(" ") }) });
-      return hearOptions(ctx, true, back, "hearLater");
-    },
-    skip: (ctx) => ({ to: ctx.resumeAt ?? "name", patch: { heard: true, resumeAt: undefined, resumeSay: undefined, resumeOffline: undefined }, say: ctx.resumeSay, offline: ctx.resumeOffline }),
   },
   reading: {
     step: 1,
@@ -664,7 +649,7 @@ export const startTalk = (live: Live, at: NodeId = "meet"): Talk => ({
 export const lastOf = (talk: Talk): Entry => talk.trail[talk.trail.length - 1] ?? { id: "meet", ctx: { ...talk.live, ...blank, start: { volume: talk.live.volume, scale: talk.live.scale } } };
 export const ctxOf = (talk: Talk): Ctx => ({ ...lastOf(talk).ctx, ...talk.live });
 export const nodeNow = (talk: Talk): Node => shownNode(lastOf(talk).id, talk.live.voice);
-export const progressAt = (talk: Talk) => nodes[[...talk.trail].reverse().find((entry) => !nodes[entry.id].detour)?.id ?? "meet"].step;
+export const progressAt = (talk: Talk) => nodes[lastOf(talk).id].step;
 export const freshTurn = (talk: Talk, patch: Partial<Talk>): Talk => ({ ...talk, leadOffline: undefined, partial: undefined, ...patch, epoch: talk.epoch + 1 });
 export const heardSoFar = (talk: Talk, words: string): Talk => {
   const node = nodeNow(talk);
@@ -673,12 +658,8 @@ export const heardSoFar = (talk: Talk, words: string): Talk => {
   return { ...talk, partial: (ctxOf(talk)[field] + digits(words)).slice(0, field === "code" ? 6 : 10) };
 };
 
-export function moved(talk: Talk, chosen: Step, checksVolume: (target: NodeId, here: NodeId, heard: boolean) => boolean): Talk {
+export function moved(talk: Talk, step: Step): Talk {
   const here = lastOf(talk);
-  const next = { ...here.ctx, ...talk.live, ...chosen.patch };
-  const step: Step = chosen.voice === undefined && checksVolume(chosen.to, here.id, next.heard)
-    ? { ...chosen, to: "hearLater", patch: { ...chosen.patch, resumeAt: chosen.to, resumeSay: chosen.say, resumeOffline: chosen.offline }, say: undefined, offline: undefined, after: undefined, brief: undefined }
-    : chosen;
   return freshTurn(talk, {
     trail: [...talk.trail, { id: step.to, ctx: { ...here.ctx, ...step.patch } }],
     lead: step.say, leadOffline: step.offline, after: step.after, returning: false, brief: Boolean(step.brief), nudge: 0,
@@ -710,7 +691,6 @@ export function toggled(talk: Talk, speaks: boolean, resumable: boolean, asking:
     if (speaks) return { talk: freshTurn(talk, again(true)), then: "turn" };
     return { talk: freshTurn(talk, { lead: nodes.soundOff.say(ctxOf(talk)), returning: false, brief: true, nudge: 0 }), then: "turn" };
   }
-  if (last.id === "hearLater" && !speaks) return { talk: freshTurn(talk, { ...again(true), trail: talk.trail.slice(0, -1) }), then: "turn" };
   if (resumable) return { talk, then: "resume" };
   if (!speaks) return { talk, then: "hush" };
   return { talk: freshTurn(talk, again(true)), then: "turn" };
