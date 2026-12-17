@@ -1,5 +1,5 @@
 // spec/app/setup.md, "Inside a step, Grace follows the voice onboarding script"; spec/app/setup.md, "Working together is answered by voice alone, with no dock"; spec/app/setup.md, "Google's sign-in opens over Email and calendar, and Back or Not now leaves it"; spec/app/network.md, "The password goes from Grace's field to Android only, and Show never shares it with Grace"
-import { AnswerChip, AnswerChips, Button, GraceOrb, Input, ListRow, Progress, Spinner, UserBubble, WifiNetworkRow, cn } from "@repo/ui";
+import { AnswerChip, AnswerChips, Button, GraceOrb, Input, Progress, Spinner, Switch, UserBubble, WifiNetworkRow, cn } from "@repo/ui";
 import { Effect } from "effect";
 import { ChevronDown, ChevronLeft, ChevronUp, CircleHelp, Volume2, VolumeX } from "lucide-react";
 import { type FormEvent, type ReactNode, useCallback, useReducer, useRef, useState, useSyncExternalStore } from "react";
@@ -12,6 +12,7 @@ import { barWeights, voiceLevel } from "./voiceLevel.ts";
 
 const focusRing = "outline-none focus-visible:outline-3 focus-visible:outline-offset-3 focus-visible:outline-solid focus-visible:outline-ring";
 const backButton = "inline-flex h-16 shrink-0 cursor-pointer whitespace-nowrap items-center gap-2 rounded-full bg-card pr-7 pl-4 text-lead font-semibold text-foreground shadow-sm transition-transform active:scale-97";
+const outlined = "border-2 border-solid border-primary/25 bg-transparent text-primary shadow-none";
 
 function SampleWriting({ shown }: { shown: boolean }) {
   return (
@@ -28,55 +29,57 @@ function SampleWriting({ shown }: { shown: boolean }) {
   );
 }
 
-function UnsureRows({ answers, chosen, pick }: { answers: readonly string[]; chosen: string | undefined; pick: (label: string) => void }) {
+function Corner({ answers, skipping, shown, chosen, pick }: { answers: readonly string[]; skipping: boolean; shown: boolean; chosen: string | undefined; pick: (label: string, skip: boolean) => void }) {
   return (
-    <div className="mt-3 flex w-full flex-col gap-4 pr-2">
+    <div style={{ visibility: shown ? undefined : "hidden" }} className={cn("absolute right-16 bottom-12 z-10 flex items-center gap-4", shown && "motion-safe:[animation:grace-line_450ms_ease-out]")}>
       {answers.map((label) => (
-        <ListRow key={label} title={label} leading={<CircleHelp aria-hidden size={28} strokeWidth={2} className="flex-none text-muted-foreground" />} chevron onClick={() => pick(label)} className={cn("min-h-[76px] border-2 border-solid border-user-ink/60 bg-transparent transition-opacity duration-300 [&_.font-bold]:font-medium", chosen !== undefined && chosen !== label && "pointer-events-none opacity-0")} />
+        <button key={label} type="button" data-label={label} onClick={() => chosen === undefined && pick(label, false)} className={cn(focusRing, backButton, outlined, "pr-7 pl-5 transition-opacity duration-300", chosen !== undefined && chosen !== label && "pointer-events-none opacity-0")}>
+          <CircleHelp aria-hidden size={26} strokeWidth={2.2} />
+          {label}
+        </button>
       ))}
+      {skipping && <button type="button" onClick={() => chosen === undefined && pick("Skip", true)} className={cn(focusRing, backButton, outlined, "px-8 transition-opacity duration-300", chosen !== undefined && "pointer-events-none opacity-0")}>Skip</button>}
     </div>
   );
 }
 
-function NetworkList({ children }: { children: ReactNode }) {
-  const [edges, setEdges] = useState({ up: false, down: false });
-  const [list, setList] = useState<HTMLDivElement | null>(null);
+function NetworkList({ rows, locked, children }: { rows: readonly ReactNode[]; locked: boolean; children: ReactNode }) {
+  const [at, setAt] = useState(0);
   const [most, setMost] = useState<number>();
+  const pages = Math.ceil(rows.length / 3);
   const measure = (element: HTMLDivElement | null) => {
-    if (!element) return;
-    const row = element.firstElementChild as HTMLElement | null;
-    if (row && element.children.length > 3) {
-      const style = getComputedStyle(element);
-      const max = Math.ceil(row.offsetHeight * 3 + (parseFloat(style.rowGap) || 0) * 2 + parseFloat(style.paddingTop) + parseFloat(style.paddingBottom));
-      if (max !== most) setMost(max);
-    }
-    const up = element.scrollTop > 2;
-    const down = element.scrollTop + element.clientHeight < element.scrollHeight - 2;
-    if (up !== edges.up || down !== edges.down) setEdges({ up, down });
+    const row = element?.firstElementChild;
+    if (!element || !(row instanceof HTMLElement)) return;
+    const style = getComputedStyle(element);
+    const max = Math.ceil(row.offsetHeight * 3 + (parseFloat(style.rowGap) || 0) * 2 + parseFloat(style.paddingTop) + parseFloat(style.paddingBottom));
+    if (max !== most) setMost(max);
   };
-  const page = (by: number) => {
-    if (!list) return;
-    const end = list.scrollHeight - list.clientHeight;
-    const top = list.scrollTop + by * (list.clientHeight - 48);
-    list.scrollTo({ top: top < 80 ? 0 : top > end - 80 ? end : top, behavior: "smooth" });
+  const turn = (by: -1 | 1) => {
+    const open = by < 0 ? at > 0 : at < pages - 1;
+    return (
+      <button type="button" tabIndex={open ? undefined : -1} aria-hidden={open ? undefined : true} onClick={() => !locked && open && setAt(at + by)} style={{ visibility: open ? undefined : "hidden" }} className={cn(focusRing, backButton, "text-primary", by < 0 ? "justify-self-start" : "justify-self-end pr-5 pl-7")}>
+        {by < 0 && <ChevronUp aria-hidden size={26} strokeWidth={2.4} />}
+        {by < 0 ? "Previous page" : "Next page"}
+        {by > 0 && <ChevronDown aria-hidden size={26} strokeWidth={2.4} />}
+      </button>
+    );
   };
   return (
-    <div className="relative flex min-h-0 w-full shrink flex-col">
-      <div ref={(element) => { if (element !== list) setList(element); measure(element); }} onScroll={(event) => measure(event.currentTarget)} style={{ maxHeight: most }} role="list" aria-label="Wi‑Fi networks nearby"
-        className="-m-1 flex min-h-0 w-full shrink flex-col gap-4 overflow-y-auto p-1 text-left [scrollbar-width:none]">
-        {children}
+    <>
+      {children}
+      <div className="relative flex w-full shrink-0 flex-col">
+        <div ref={measure} style={{ minHeight: most }} role="list" aria-label="Wi‑Fi networks nearby" className="-m-1 flex w-full flex-col gap-4 p-1 text-left">
+          {rows.slice(at * 3, at * 3 + 3)}
+        </div>
       </div>
-      {edges.up && (
-        <Button variant="capsule" aria-label="Show the networks above" onClick={() => page(-1)} className="absolute -top-3 left-1/2 size-16 -translate-x-1/2 p-0 text-chrome transition-none active:scale-96">
-          <ChevronUp aria-hidden size={32} strokeWidth={2.6} />
-        </Button>
+      {pages > 1 && (
+        <div className="mt-1 grid w-full grid-cols-[1fr_auto_1fr] items-center pr-2">
+          {turn(-1)}
+          <span className="text-body-lg font-medium text-muted-foreground tabular-nums">Page {at + 1} of {pages}</span>
+          {turn(1)}
+        </div>
       )}
-      {edges.down && (
-        <Button variant="capsule" aria-label="Show more networks below" onClick={() => page(1)} className="absolute -bottom-3 left-1/2 size-16 -translate-x-1/2 p-0 text-chrome transition-none active:scale-96">
-          <ChevronDown aria-hidden size={32} strokeWidth={2.6} />
-        </Button>
-      )}
-    </div>
+    </>
   );
 }
 
@@ -215,20 +218,21 @@ function SetupScreen({ setup }: { setup: Setup }) {
         <div className="flex w-full flex-none items-center gap-6">
           <div className="flex min-w-max flex-1 basis-0">
             {canGoBack(talk) && (
-              <button type="button" onClick={() => !reply && speech((s) => s.back())} className={cn(focusRing, backButton)}>
+              <button type="button" onClick={() => !reply && speech((s) => s.back())} className={cn(focusRing, backButton, outlined)}>
                 <ChevronLeft aria-hidden className="size-8" strokeWidth={2.4} /> Back
               </button>
             )}
           </div>
           <Progress value={at + 1} max={steps.length} aria-label="Set-up progress" aria-valuetext={`${steps[at] ?? ""}, step ${String(at + 1)} of ${String(steps.length)}`} className="h-3 min-w-24 flex-[0_1_440px] bg-primary/20" />
           <div className="flex min-w-max flex-1 basis-0 justify-end gap-3">
-            <button type="button" aria-pressed={!ctx.voice} onClick={() => speech((s) => s.toggleVoice())} className={cn(focusRing, backButton, "pr-6 pl-5")}>
+            <label className={cn(backButton, outlined, "gap-4 pr-4 pl-5")}>
               {ctx.voice ? <Volume2 aria-hidden className="size-7" strokeWidth={2.2} /> : <VolumeX aria-hidden className="size-7" strokeWidth={2.2} />}
-              {ctx.voice ? "Voice on" : "Voice off"}
-            </button>
+              Voice
+              <Switch size="sm" checked={ctx.voice} onCheckedChange={() => speech((s) => s.toggleVoice())} aria-label="Grace’s voice" />
+            </label>
           </div>
         </div>
-        {skipping && !reply?.held && !sheet && <button type="button" onClick={() => !reply && pick("Skip", true)} style={{ visibility: answering ? undefined : "hidden" }} className={cn(focusRing, backButton, "absolute right-16 bottom-12 z-10 px-8 transition-opacity duration-300", answering && "motion-safe:[animation:grace-line_450ms_ease-out]", reply && "pointer-events-none opacity-0")}>Skip</button>}
+        {(skipping || (found.length > 0 && chipList.length > 0)) && !reply?.held && !sheet && <Corner answers={found.length > 0 ? chipList.map((chip) => chip.label) : []} skipping={skipping} shown={answering} chosen={reply ? (reply.chip ?? "") : undefined} pick={pick} />}
         <div data-lifts style={{ paddingTop: 24, transform: shift ? `translateY(${String(-shift)}px)` : undefined }} onTransitionEnd={(event) => event.target === event.currentTarget && settle()} className="flex min-h-0 w-full max-w-[920px] flex-1 flex-col items-center justify-center gap-6 text-center transition-[transform] duration-300 ease-out">
           <style>{"@keyframes grace-line{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}"}</style>
           {meeting && <div aria-hidden className={cn("pointer-events-none transition-opacity duration-500 ease-out", !introducing && "opacity-0")}><GraceOrb glow="welcome" size={132} animated /></div>}
@@ -303,17 +307,20 @@ function SetupScreen({ setup }: { setup: Setup }) {
           </div>
           {found.length > 0 && !reply?.held && (
             <div style={{ visibility: answering ? undefined : "hidden" }} className={cn("flex min-h-0 w-full max-w-[868px] shrink flex-col items-center gap-3 transition-opacity duration-300 ease-out", answering && "motion-safe:[animation:grace-line_450ms_ease-out]", reply && "pointer-events-none opacity-0")}>
-              <NetworkList>
-                {found.map((network) => (
-                  <div role="listitem" key={network.name}>
-                    <WifiNetworkRow name={network.name} signal={network.signal} locked={network.locked} onClick={() => pick(network.name, false)} className="bg-card shadow-sm" />
-                  </div>
-                ))}
+              <NetworkList key={`${String(talk.epoch)}:${last.id}`} locked={Boolean(reply)} rows={found.map((network) => (
+                <div role="listitem" key={network.name}>
+                  <WifiNetworkRow name={network.name} signal={network.signal} locked={network.locked} onClick={() => pick(network.name, false)} className="bg-card shadow-sm" />
+                </div>
+              ))}>
+                {ctx.voice && listeningWords ? (
+                  <div role="status" style={{ visibility: hearing && !reply ? "visible" : "hidden" }} className="mb-1 flex text-body-lg items-center justify-center gap-2.5 font-medium text-primary"><VoiceBars active={hearing} />{listeningWords}</div>
+                ) : !ctx.voice && quietWords && !talkingView ? (
+                  <div role="status" className="mb-1 flex text-body-lg items-center justify-center font-medium text-muted-foreground">{quietWords}</div>
+                ) : null}
               </NetworkList>
-              {chipList.length > 0 && <UnsureRows answers={chipList.map((chip) => chip.label)} chosen={reply?.chip ?? reply?.words} pick={(label) => !reply && pick(label, false)} />}
             </div>
           )}
-          {(chipList.length > 0 || listeningWords || quietWords) && !reply?.held && !sheet && (
+          {(chipList.length > 0 || listeningWords || quietWords) && found.length === 0 && !reply?.held && !sheet && (
             <div ref={chipsRef} style={{ visibility: answering ? undefined : "hidden" }} className={cn("mt-4", answering && "motion-safe:[animation:grace-line_450ms_ease-out]")}>
               {!ctx.voice && quietWords && !talkingView && (
                 <div role="status" className={cn("mb-4 flex text-body-lg items-center justify-center font-medium text-muted-foreground transition-opacity duration-300", reply && "opacity-0")}>
@@ -326,7 +333,7 @@ function SetupScreen({ setup }: { setup: Setup }) {
                   {listeningWords}
                 </div>
               )}
-              {found.length === 0 && <AnswerChips className="justify-center">
+              <AnswerChips className="justify-center">
                 {chipList.map((option) => {
                   const mine = reply?.chip === option.label;
                   return (
@@ -346,7 +353,7 @@ function SetupScreen({ setup }: { setup: Setup }) {
                     </AnswerChip>
                   );
                 })}
-              </AnswerChips>}
+              </AnswerChips>
             </div>
           )}
         </div>

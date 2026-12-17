@@ -470,6 +470,7 @@ onboarding prototype shows them with **Design proposals: on**.
 | 4 | Proposed | No, applies Buttons |
 | 5 | Proposed | No, applies Switch |
 | 6 | Proposed | No, a size step |
+| 7 | Proposed | Yes, lists that do not fit |
 
 ### 1. Set-up's heading stays still while Grace speaks (withdrawn Dec 17)
 
@@ -516,6 +517,68 @@ onboarding prototype shows them with **Design proposals: on**.
 - **Today.** The listening line is `text-body-lg`, `primary`, with the bars.
 - **Proposed.** The same line, colour and bars at `text-lead`, the size of Grace's words, with `font-semibold`.
 - **Why.** In a voice-first step, whether Grace is listening is the main state on the screen.
+
+### 7. A list that does not fit: a page at a time
+
+- **Today.** Dec 9: a round glass arrow on each edge with more, which moves the area a screenful. On set-up's Wi‑Fi
+  list the arrow sits on the third network and has no words.
+- **What the research says** (Dec 17). The evidence is small and partly old, so these are leanings, not laws:
+  - Older people read a page at a time; younger people scroll a line at a time. A page asks less of memory
+    ([usability.gov, ch. 8](https://webharvest.gov/peth04/20041015014936/http:/usability.gov/pdfs/chapter8.pdf);
+    [HFI](https://www.humanfactors.com/newsletters/paging_vs_scrolling.asp)).
+  - Scrolling gestures need fine motor control, and scrollbars suit touch poorly
+    ([Touch screens for the older user](https://doras.dcu.ie/16870/1/InTech-Touch_screens_for_the_older_user.pdf);
+    [Findlater et al., CHI 2013](https://makeabilitylab.cs.washington.edu/media/publications/Findlater_AgeRelatedDifferencesInPerformanceWithTouchscreensComparedToTraditionalMouseInput_CHI2013.pdf)).
+  - Buttons that stay visible beat buttons she has to find
+    ([Survey Practice](https://www.surveypractice.org/api/v1/articles/36775-comparison-of-three-navigation-button-designs-in-mobile-survey-for-older-adults.pdf)).
+  - Plain lists beat galleries and cards
+    ([Li and Luximon](https://ira.lib.polyu.edu.hk/bitstream/10397/105044/1/Li_Older_Adults_Use.pdf)).
+  - GrandPad, designed with an advisory group of people 75 to over 100, uses the same worded arrows to see more in
+    every app, and swiping works too
+    ([user guide](https://grandpad-static.com/downloads/2021/07/grandpad_user_guide_en_us.pdf)).
+- **Proposed rule.**
+  - **A page at a time.** A list that does not fit shows the whole items that fit, never part of one. A page is what
+    fits at her text size, so the rule holds at any size.
+  - **A page line under the list.** Directly under it, 16px below its last item and spanning it edge to edge:
+    "Previous page" at its left edge, "Next page" at its right, the count ("Page 1 of 2", `muted-foreground`,
+    `text-body-lg`, fixed-width digits) centred between them. The page buttons take the list's own material: white (`card`), `primary` words,
+    `shadow-sm`, 64px, as the items are.
+    Each keeps its place on every page and is hidden where it has nowhere to go, so nothing on the line moves (D6).
+    The same line under every list, so she learns it once (D8).
+  - **Listening words first.** The listening line sits under the question and 16px above the first item, as
+    Spacing puts it above every other step's answers: she reads how to answer before the answers.
+  - **The button ladder on set-up (Dec 17).** Importance sets the fill; every button stays a bounded pill with a word (D4).
+    - *Primary:* solid `primary`, white words. Only the one step forward (Done, Connect). Never a page button, which
+      would outrank her answer and look like set-up's Next.
+      Always solid, never shown switched off (D4): Done with an empty box stays solid, and tapped, Grace says "Type
+      it in the box first, then tap Done." and the keyboard opens. A pale Done faded into set-up's background.
+    - *The list's own controls:* Previous page and Next page are filled white, the items' material, so they read as
+      part of the list and rank above everything outlined.
+    - *Everything else:* no fill, no shadow, a 2px `primary` edge at 25% and `primary` words. Back, Voice, "I don't
+      know" and Skip. At 25% the edge is about as strong as a card's, so the words carry it and it never outweighs
+      the answers (at 70% it did).
+    - *No quieter tier.* Bare words fail D4, and glass reads as solid white on set-up's pale background, so it
+      outranked the outline. Glass stays a material for controls over busy content (photos, web pages), not a rank.
+    - Among outlined buttons, place says what each is for: the frame's top corners, the bottom-right corner.
+  - **The list's other ways forward sit in the corner.** Answers that are not items, such as Wi‑Fi's "I don't know",
+    sit in the bottom-right corner before Skip, both outlined: both are what she does when the list doesn't help. The
+    safer one comes first. The column holds only the question, the listening line, the list and its page line.
+  - **Tried and dropped (Dec 17).** At the screen's bottom the control sat apart from its list and read as a twin
+    of Skip. With the count at the line's far left it read as unrelated to its button. Buttons grouped on the right
+    moved between pages. "I don't know" as its own outlined row added a fourth kind of thing to the stack. Tinted
+    page buttons faded into the lavender background and ranked below the corner. A dark (70%) outline outweighed
+    the answers. Plain-word Back and Skip were not clearly buttons. Every non-primary button outlined ranked
+    finding her network level with giving up.
+  - **Nothing on the list.** No control sits on an item or between items, and no list draws a scrollbar.
+  - **Nothing moves.** The list keeps a full page's height on a short last page, so the line under it stays put (D6). A list that fits shows no page line.
+  - **Swiping still works,** a page at a time.
+  - **Fit first.** The likeliest items come first, so most people never turn a page.
+- **Changes.** For vertical lists it replaces the Dec 9 round arrows. Home's sideways pager keeps its arrows.
+  It also changes Wi‑Fi's set-up paragraph ("I don't know" becomes an outlined pill beside Skip, not a row), the
+  Skip rule in Spacing (the corner can hold the list's other ways forward, and Skip is outlined) and Back and Voice
+  on set-up (outlined, no longer glass).
+- **Open.** The button words are the designer's to settle. The prototype shows it on set-up's Wi‑Fi list with
+  **Design proposals: on**.
 
 ## Changing it
 

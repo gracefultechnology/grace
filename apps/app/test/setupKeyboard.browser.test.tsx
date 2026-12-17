@@ -14,7 +14,7 @@ it("lifts a typed box once above the keyboard and holds it there", async () => {
   await mockNetworkReach()(true);
   const runtime = ManagedRuntime.make(application(undefined, undefined, { native: false, onboarding: true }));
   await mount(runtime);
-  await act(() => userEvent.click(page.getByRole("button", { name: "Voice on" })));
+  await act(() => userEvent.click(page.getByRole("switch", { name: "Grace’s voice" })));
   await act(() => userEvent.click(page.getByRole("button", { name: "Keep it off for now" })));
   await act(() => userEvent.click(page.getByRole("button", { name: "Yes" })));
   await act(() => userEvent.click(page.getByRole("button", { name: "Something else" })));

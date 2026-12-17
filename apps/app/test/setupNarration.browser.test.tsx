@@ -18,7 +18,7 @@ it("says the first lines in Grace’s recorded voice and stops when her voice is
   await act(() => userEvent.click(page.getByRole("progressbar", { name: "Set-up progress" })));
   await expect.poll(() => audio()?.currentSrc.startsWith("blob:")).toBe(true);
   await expect.poll(() => audio()?.currentTime ?? 0).toBeGreaterThan(0);
-  await act(() => userEvent.click(page.getByRole("button", { name: "Voice on" })));
+  await act(() => userEvent.click(page.getByRole("switch", { name: "Grace’s voice" })));
   await expect.poll(() => audio()?.paused).toBe(true);
 });
 

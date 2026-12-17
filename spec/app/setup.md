@@ -416,12 +416,21 @@ follows: a second "I didn't get a text" goes back to the number, still filled
 in, to check it.
 
 Skip is a way out, not an answer: on every screen that can be put off,
-except where an answer already puts it off, it is its own button in Back's
-style in the bottom-right corner, 64 px from the side and 48 px from the
-bottom, shown with the answers and faded on a reply. Saying "skip" works the
-same. On the Wi-Fi list the other answers ("I don't know") are outlined rows
-24 px under the networks, edge to edge with them and always in view, and no
-answer chips show there. Her orb only introduces
+except where an answer already puts it off, it is its own button in the
+bottom-right corner, 64 px from the side and 48 px from the bottom, shown
+with the answers and faded on a reply. Saying "skip" works the same. Back,
+Voice (a small switch inside its pill), Skip and the Wi-Fi list's other
+answers are outlined: no fill or shadow and a thin primary edge. Only the
+one step forward (Done) is solid primary. On the Wi-Fi list the other
+answers ("I don't know") sit in the bottom-right corner just before Skip,
+16 px from it, and no answer chips show there. The list shows a page of
+three networks at a time, with no arrows or scrollbar, and keeps a full
+page's height on a short last page. When there are more, a line 16 px
+under the list spans it edge to edge: "Previous page" at its left,
+"Page N of M" centred and "Next page" at its right, white like the networks.
+Each keeps its place on every page and is hidden where there is nowhere to
+go, so nothing moves between pages. Her listening line sits under the
+question and 16 px above the first network. Her orb only introduces
 her: it shows while she says "Hello. I'm Grace. I'm going to help you set
 up your tablet." and on Home, and nowhere else. On her first screen it fades
 out in 500 ms but keeps its place, so her words never move.

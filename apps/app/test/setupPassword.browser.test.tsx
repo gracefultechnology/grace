@@ -8,6 +8,7 @@ import { page, userEvent } from "vitest/browser";
 import "../src/main.css";
 
 const home: WiFiNetwork = { ssid: "Synthetic Home", bssid: "02:11:22:33:44:66", rssi: -50, frequency: 2412, capabilities: "", secured: true, security: "wpa2" };
+const nearby: WiFiNetwork[] = [home, ...["Cafe", "Library", "Garden", "Studio"].map((place, at) => ({ ...home, ssid: `Synthetic ${place}`, bssid: `02:11:22:33:44:7${String(at)}`, rssi: -60 - at * 5 }))];
 const tablet = { ssid: null as string | null, joins: [] as string[], heard: undefined as ((event: unknown) => void) | undefined, listening: 0 };
 const wifi: WiFiPlugin = {
   checkPermissions: () => Promise.resolve({ location: "granted" }),
@@ -16,7 +17,7 @@ const wifi: WiFiPlugin = {
   openInternetPanel: () => Promise.resolve(),
   getWifiState: () => Promise.resolve({ enabled: true, connected: tablet.ssid !== null, rssi: null }),
   getConnectedNetwork: () => Promise.resolve({ network: tablet.ssid === null ? null : home }),
-  listAvailableNetworks: () => Promise.resolve({ networks: [home] }),
+  listAvailableNetworks: () => Promise.resolve({ networks: nearby }),
   connectToNetwork: () => Promise.resolve({ success: false }),
   disconnectFromNetwork: () => Promise.resolve({ success: true }),
   getConnectivity: () => Promise.resolve({ online: tablet.ssid !== null, validated: tablet.ssid !== null, captivePortal: false, ssid: tablet.ssid }),
@@ -64,18 +65,48 @@ it("shows the Wi-Fi password as she types or says it, hides it on Hide, and keep
   await expect.element(page.getByText("Which one is your Wi‑Fi?").first(), { timeout: 60000 }).toBeVisible();
   const unsure = page.getByRole("button", { name: "I don’t know", exact: true });
   await expect.element(unsure, { timeout: 30000 }).toBeVisible();
-  const network = page.getByRole("listitem").filter({ hasText: "Synthetic Home" }).element().getBoundingClientRect();
-  const row = unsure.element().parentElement;
-  const edges = row?.getBoundingClientRect();
-  const clear = document.body.appendChild(Object.assign(document.createElement("div"), { className: "bg-transparent" }));
+  const overlay = document.querySelector(".fixed.inset-0.z-25");
+  const rows = () => [...(overlay?.querySelectorAll("[role=listitem]") ?? [])].map((row) => row.getBoundingClientRect());
+  const rect = (element: Element | null | undefined) => element?.getBoundingClientRect() ?? new DOMRect();
+  const probe = (className: string) => getComputedStyle(document.body.appendChild(Object.assign(document.createElement("div"), { className })));
+  const [white, clear, ink, flat] = [probe("bg-card").backgroundColor, probe("bg-transparent").backgroundColor, probe("text-primary").color, probe("shadow-none").boxShadow];
+  const looks = (element: Element | null | undefined) => (element ? [getComputedStyle(element).backgroundColor, getComputedStyle(element).color, getComputedStyle(element).borderTopWidth, getComputedStyle(element).boxShadow === flat ? "flat" : "raised", String(Math.round(rect(element).height))].join(" ") : "");
+  const listening = [...(overlay?.querySelectorAll("[role=status]") ?? [])].find((line) => line.textContent.includes("Say its name, or tap it."));
+  const turn = (words: string) => [...(overlay?.querySelectorAll("button") ?? [])].find((button) => button.textContent.trim() === words) ?? null;
+  const [previous, next] = [turn("Previous page"), turn("Next page")];
+  const count = page.getByText("Page 1 of 2", { exact: true }).element();
+  const skip = page.getByRole("button", { name: "Skip", exact: true }).element();
+  const lineTop = rect(next).top;
   expect({
-    below: Math.round((edges?.top ?? 0) - network.bottom),
-    sides: [Math.round((edges?.left ?? 0) - network.left), Math.round((edges?.right ?? 0) - network.right)],
-    fill: row ? getComputedStyle(row).backgroundColor : "",
-    outline: row ? getComputedStyle(row).borderTopWidth : "",
-    bubbles: document.querySelectorAll(".fixed.inset-0.z-25 [data-label] svg path").length,
-  }).toEqual({ below: 24, sides: [0, 0], fill: getComputedStyle(clear).backgroundColor, outline: "2px", bubbles: 0 });
-  clear.remove();
+    listening: Math.round((rows()[0]?.top ?? 0) - rect(listening).bottom),
+    shown: rows().length,
+    line: Math.round(rect(next).top - (rows()[2]?.bottom ?? 0)),
+    centred: Math.abs(Math.round(rect(count).left + rect(count).width / 2 - ((rows()[0]?.left ?? 0) + (rows()[0]?.right ?? 0)) / 2)),
+    sides: [Math.round(rect(previous).left - (rows()[0]?.left ?? 0)), Math.round(rect(next).right - (rows()[0]?.right ?? 0))],
+    turns: [previous && getComputedStyle(previous).visibility, next && getComputedStyle(next).visibility],
+    pages: looks(next),
+    arrows: overlay?.querySelectorAll("[aria-label='Show more networks below'], [aria-label='Show the networks above']").length,
+    corner: [Math.round(innerWidth - rect(skip).right), Math.round(innerHeight - rect(skip).bottom), Math.round(rect(skip).left - rect(unsure.element()).right)],
+    outlined: [unsure.element(), skip, page.getByRole("button", { name: "Back", exact: true }).element(), page.getByRole("switch", { name: "Grace’s voice" }).element().closest("label")].map(looks),
+    answers: [...(overlay?.querySelectorAll("[data-label]") ?? [])].map((answer) => answer.getAttribute("data-label")),
+  }).toEqual({
+    listening: 16,
+    shown: 3,
+    line: 16,
+    centred: 0,
+    sides: [0, 0],
+    turns: ["hidden", "visible"],
+    pages: `${white} ${ink} 0px raised 64`,
+    arrows: 0,
+    corner: [64, 48, 16],
+    outlined: [0, 1, 2, 3].map(() => `${clear} ${ink} 2px flat 64`),
+    answers: ["I don’t know"],
+  });
+  await act(() => userEvent.click(page.getByRole("button", { name: "Next page", exact: true })));
+  await expect.element(page.getByText("Page 2 of 2", { exact: true })).toBeVisible();
+  expect({ shown: rows().length, turns: [previous && getComputedStyle(previous).visibility, next && getComputedStyle(next).visibility], still: Math.abs(Math.round(rect(next).top - lineTop)) }).toEqual({ shown: 2, turns: ["visible", "hidden"], still: 0 });
+  await act(() => userEvent.click(page.getByRole("button", { name: "Previous page", exact: true })));
+  await expect.element(page.getByText("Page 1 of 2", { exact: true })).toBeVisible();
   await act(() => userEvent.click(unsure));
   await expect.element(page.getByText("Is it one of these?").first(), { timeout: 30000 }).toBeVisible();
   await act(() => userEvent.click(page.getByRole("button", { name: /Synthetic Home/u })));
