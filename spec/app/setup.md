@@ -440,9 +440,13 @@ go, so nothing moves between pages. Her orb only introduces
 her: it shows while she says "Hello. I'm Grace. I'm going to help you set
 up your tablet." and on Home, and nowhere else. On her first screen it sits
 above the question, takes no room in the centred group and fades out in
-500 ms, so her words never move. Until her voice starts on a screen that
-opens with an introduction, the heading shows the introduction's first
-sentence, never the question.
+500 ms, so her words never move. Until her voice starts on a screen, the
+heading shows the first sentence she will say there, never the resting
+question, unless she is coming back to a question already asked or answering
+briefly. The answers, and on Get comfortable the sample writing, come with the
+sentence that asks: of a spoken question, only the sentences from the first
+one that ends in "?" count as asking, and the lines before it show nothing to
+answer and leave no empty hole in the middle of the screen.
 
 Each screen centres its words and answers in the space under the header, at
 least 24 px below it, in one order on every step: the question (and on the

@@ -781,8 +781,14 @@ const paired = (text: string, offline: string | undefined): readonly { readonly 
   const differs = shown.length - from === said.length - from;
   return shown.map((one, index) => ({ text: one, offline: index < from || differs ? said[index] : index === from ? said.slice(from).join(" ") : "" }));
 };
-export const questionOf = (talk: Talk): Piece[] => paired(nodeNow(talk).say(ctxOf(talk)), nodeNow(talk).offline?.say?.(ctxOf(talk))).map((one) => ({ ...one, shown: true, question: true }));
-export const expand = (pieces: readonly Line[]): Piece[] => pieces.flatMap((piece) => (piece.text ? paired(piece.text, piece.offline).map((one) => ({ ...one, shown: piece.shown, question: Boolean(piece.question) })) : []));
+const askingFrom = (parts: readonly { readonly text: string }[]) => Math.max(0, parts.findIndex((part) => part.text.trim().endsWith("?")));
+const asked = (text: string, offline: string | undefined, shown: boolean, question: boolean): Piece[] => {
+  const parts = paired(text, offline);
+  const from = askingFrom(parts);
+  return parts.map((one, at) => ({ ...one, shown, question: question && at >= from }));
+};
+export const questionOf = (talk: Talk): Piece[] => asked(nodeNow(talk).say(ctxOf(talk)), nodeNow(talk).offline?.say?.(ctxOf(talk)), true, true);
+export const expand = (pieces: readonly Line[]): Piece[] => pieces.flatMap((piece) => (piece.text ? asked(piece.text, piece.offline, piece.shown, Boolean(piece.question)) : []));
 export const asksLate = (talk: Talk) => !talk.returning && !talk.brief;
 export const nudged = (talk: Talk): Talk => freshTurn(talk, { nudge: talk.nudge + 1, lead: nudgeLine(nodeNow(talk), ctxOf(talk), talk.nudge), leadOffline: nudgeLine(nodeNow(talk), ctxOf(talk), talk.nudge, true), returning: false, brief: true });
 export const landedOn = (talk: Talk, id: NodeId): Talk => ({ ...talk, trail: [...talk.trail.slice(0, -1), { ...lastOf(talk), id }] });

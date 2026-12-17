@@ -1,10 +1,10 @@
 // spec/app/setup.md, "Story: Set up my tablet"; spec/app/setup.md, "Inside a step, Grace follows the voice onboarding script"
 import { registerPlugin } from "@capacitor/core";
 import type { WiFiNetwork, WiFiPlugin } from "@elizaos/os-bridges";
-import { ManagedRuntime } from "effect";
+import { ManagedRuntime, Schema } from "effect";
 import { act } from "react";
 import { expect, it, vi } from "vitest";
-import { page, userEvent } from "vitest/browser";
+import { commands, page, userEvent } from "vitest/browser";
 import "../src/main.css";
 
 const home: WiFiNetwork = { ssid: "Synthetic Home", bssid: "02:11:22:33:44:66", rssi: -50, frequency: 2412, capabilities: "", secured: true, security: "wpa2" };
@@ -35,7 +35,7 @@ const device = {
   },
   turnOnWifi: () => Promise.resolve(),
   forgetWifi: () => Promise.resolve(),
-  voiceStatus: () => Promise.resolve({ speaks: false, hears: true }),
+  voiceStatus: () => Promise.resolve({ speaks: true, hears: true }),
   speak: () => Promise.resolve({ done: true }),
   stopSpeaking: () => Promise.resolve(),
   listen: () => { tablet.listening += 1; return Promise.resolve(); },
@@ -47,7 +47,7 @@ const device = {
 registerPlugin("ElizaWiFi", { web: () => wifi });
 registerPlugin("GraceDevice", { web: () => device });
 
-const rule = { centre: 4, questionToListening: 24, listeningToAnswers: 16, tolerance: 3, minButton: 64, still: 2 };
+const rule = { centre: 4, questionToListening: 24, listeningToAnswers: 16, tolerance: 3, minButton: 64, still: 2, hole: 80 };
 const typedOrList = new Set(["wifi", "password", "phone", "name"]);
 type Result = { readonly step: string; readonly rule: string; readonly ok: boolean; readonly seen: string };
 
@@ -112,11 +112,16 @@ function measure() {
   };
 }
 
-function judge(step: string, moved: number, check: (rule: string, ok: boolean, seen: string) => void) {
+function judge(step: string, { moved, hole, moments }: { moved: number; hole: number; moments: readonly Moment[] }, check: (rule: string, ok: boolean, seen: string) => void) {
   const m = measure();
   if (!m) return check("screen found", false, "no set-up screen");
   check(`nothing moves (≤${String(rule.still)}px)`, moved <= rule.still, `${String(moved)}px`);
-  check(`group centred (±${String(rule.centre)}px)`, Math.abs(m.centre) <= rule.centre, `${String(m.centre)}px`);
+  const asks = moments.findIndex((moment) => moment.heading.trim().endsWith("?"));
+  const early = [...new Set(moments.slice(0, asks >= 0 ? asks : moments.length - 1).filter((moment) => moment.answers || moment.sample).map((moment) => moment.heading))];
+  check("answers come with the question, not before", early.length === 0, early.join(" | ") || "with the question");
+  if (moments.some((moment) => moment.sample)) check("sample and answers appear together", moments.every((moment) => moment.sample === moment.answers), moments.filter((moment) => moment.sample !== moment.answers).map((moment) => `${moment.heading} sample=${String(moment.sample)}`).join(" | ") || "together");
+  check(`no hole over ${String(rule.hole)}px while she talks`, hole <= rule.hole, `${String(hole)}px`);
+  check(`group centred (±${String(rule.centre)}px)`, Math.abs(m.centre) <= rule.centre, `${String(m.centre)}px on “${heading()}”`);
   if (m.questionToListening !== undefined) check(`${String(rule.questionToListening)}px question → listening`, Math.abs(m.questionToListening - rule.questionToListening) <= rule.tolerance, `${String(m.questionToListening)}px`);
   if (m.listeningToAnswers !== undefined) check(`${String(rule.listeningToAnswers)}px listening → answers`, Math.abs(m.listeningToAnswers - rule.listeningToAnswers) <= rule.tolerance + 1, `${String(m.listeningToAnswers)}px`);
   const small = m.buttons.filter((button) => button.height < rule.minButton && !button.row);
@@ -153,11 +158,18 @@ async function settle(from: string, ready: () => boolean) {
   let listeningSince = 0;
   let quietOn = "";
   let quietSince = Date.now();
-  for (const started = Date.now(); Date.now() - started < 45000; await pause(100)) {
+  const moments: Moment[] = [];
+  let hole = 0;
+  for (const started = Date.now(); Date.now() - started < 90000; await pause(100)) {
     const words = heading();
     if (answersNow() === from || words === "") continue;
-    if (answersNow() !== screenOf) [screenOf, places.length] = [answersNow(), 0];
+    if (answersNow() !== screenOf) [screenOf, places.length, moments.length, hole] = [answersNow(), 0, 0, 0];
     places.push(placeOf(overlay()?.querySelector("h1")));
+    const answering = [...(overlay()?.querySelectorAll("[data-label]:not([data-label=Skip]), [role=list], form input") ?? [])].filter(placed);
+    const sample = overlay()?.querySelector("[aria-label='Sample writing']");
+    moments.push({ heading: words, answers: answering.length > 0, sample: sample !== null && sample !== undefined && placed(sample) });
+
+    if (!listeningLine()) hole = Math.max(hole, gapNow());
     const audio = document.querySelector("audio");
     const now = `${words}|${String(audio?.paused ?? true)}`;
     if (now !== quietOn) [quietOn, quietSince] = [now, Date.now()];
@@ -167,7 +179,23 @@ async function settle(from: string, ready: () => boolean) {
     const answers = [...(overlay()?.querySelectorAll("[data-label], [role=listitem], form, button") ?? [])].some((element) => shown(element) && !element.closest("header") && /^(?!Back$)/u.test(element.textContent.trim()) && element.closest("[data-lifts], .absolute.right-16") !== null);
     if (listeningSince === 0 && (audio?.paused ?? true) && (answers || words === "Just say, “Hey Grace.”") && Date.now() - quietSince > 2500) break;
   }
-  return places.length > 0 ? Math.max(...places) - Math.min(...places) : 0;
+  return { moved: places.length > 0 ? Math.max(...places) - Math.min(...places) : 0, hole, moments };
+}
+
+const placed = (element: Element) => element.getBoundingClientRect().height > 0 && getComputedStyle(element).visibility !== "hidden";
+type Moment = { readonly heading: string; readonly answers: boolean; readonly sample: boolean };
+function gapNow() {
+  const column = overlay()?.querySelector("[data-lifts]");
+  const parts = [...(column?.querySelectorAll("h1, [aria-label='Sample writing'], [role=status], input, [role=list], [data-label], button") ?? [])];
+  const boxes = parts.filter(shown).map((part) => part.getBoundingClientRect()).sort((a, b) => a.top - b.top);
+  const slots = parts.filter((part) => part.getAttribute("role") === "status" && !shown(part)).map((part) => part.getBoundingClientRect());
+  let [largest, reach] = [0, boxes[0]?.bottom ?? 0];
+  for (const box of boxes.slice(1)) {
+    const slot = slots.find((one) => one.height > 0 && one.top >= reach && one.bottom <= box.top);
+    largest = Math.max(largest, ...(slot ? [slot.top - reach, box.top - slot.bottom] : [box.top - reach]));
+    reach = Math.max(reach, box.bottom);
+  }
+  return Math.round(largest);
 }
 
 async function walk(online: boolean, journey: (step: Step, tools: Tools) => Promise<void>) {
@@ -175,10 +203,14 @@ async function walk(online: boolean, journey: (step: Step, tools: Tools) => Prom
   const { mockNetworkReach, mount } = await import("./screen.tsx");
   await page.viewport(1280, 800);
   await mockNetworkReach()(online);
-  const slow = vi.spyOn(HTMLMediaElement.prototype, "play").mockImplementationOnce(function playSlowly(this: HTMLMediaElement) {
-    return pause(1200).then(() => this.play());
+  const original = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, "play")?.value as (this: HTMLMediaElement) => Promise<void>;
+  let plays = 0;
+  const slow = vi.spyOn(HTMLMediaElement.prototype, "play").mockImplementation(function playLate(this: HTMLMediaElement) {
+    plays += 1;
+    return pause(plays === 1 ? 1200 : 400).then(() => original.call(this));
   });
   const results: Result[] = [];
+  const script: Record<string, string[]> = {};
   const openings: string[] = [];
   const watch = new MutationObserver(() => {
     const words = heading();
@@ -196,9 +228,12 @@ async function walk(online: boolean, journey: (step: Step, tools: Tools) => Prom
   const boxed = (words: string) => heading().toLowerCase().includes(words) && [...(overlay()?.querySelectorAll("form") ?? [])].some(shown);
   let last = "";
   const step: Step = async (name, ready, then) => {
-    const moved = await settle(last, ready);
+    const settled = await settle(last, ready);
     await pause(600);
-    judge(name, moved, (rule, ok, said) => results.push({ step: name, rule, ok, seen: said }));
+    judge(name, settled, (rule, ok, said) => results.push({ step: name, rule, ok, seen: said }));
+    const statuses = [...(overlay()?.querySelectorAll("[role=status]") ?? [])].map((line) => line.textContent.trim()).filter(Boolean);
+    const labels = [...(overlay()?.querySelectorAll("button, label") ?? [])].filter(shown).filter((element) => !(element.tagName === "BUTTON" && element.closest("label"))).map((element) => element.textContent.trim()).filter(Boolean);
+    script[name] = [...new Set([...settled.moments.map((moment) => moment.heading), ...statuses, ...labels])];
     last = answersNow();
     await then();
   };
@@ -210,16 +245,48 @@ async function walk(online: boolean, journey: (step: Step, tools: Tools) => Prom
   results.push({ step: "opening", rule: "she says who she is before she asks", ok: intro >= 0 && intro < question, seen: openings.join(" → ") });
   await step("reading", () => seen("Yes") && heading().includes("easy to read"), () => tap("Yes"));
   await journey(step, { tap, type, seen, boxed, results });
+  results.push({ step: "voice", rule: "her recorded voice played, every sentence late", ok: plays > 0, seen: `${String(plays)} clips` });
   slow.mockRestore();
-  return results;
+  return { results, script };
 }
 
 type Tools = { readonly tap: (name: string | RegExp) => Promise<void>; readonly type: (words: string) => Promise<void>; readonly seen: (name: string) => boolean; readonly boxed: (words: string) => boolean; readonly results: Result[] };
 type Step = (name: string, ready: () => boolean, then: () => Promise<unknown>) => Promise<void>;
+const Approved = Schema.Struct({ walks: Schema.Record(Schema.String, Schema.Record(Schema.String, Schema.Array(Schema.String))), written: Schema.Array(Schema.String) });
+const approvedFile = "test/setupScript.approved.json";
+const candidateFile = ".cache/setup-script.candidate.json";
+const parsed = (text: string) => Schema.decodeUnknownSync(Approved)(JSON.parse(text));
+
+async function writtenLines() {
+  const source = await commands.readFile("src/setupScript.ts");
+  const start = source.indexOf("export const nodes: Record<NodeId, Node> = {");
+  const block = source.slice(start, source.indexOf("\n};\n", start));
+  const inNodes = [...block.matchAll(/"((?:[^"\\]|\\.)*)"|`((?:[^`\\]|\\.)*)`/gu)].map((found) => found[1] ?? found[2] ?? "").filter((text) => /[A-Za-z]/u.test(text) && /[A-Z’'?.!,]/u.test(text) && /\s/u.test(text));
+  const elsewhere = [...source.matchAll(/\bsay: "((?:[^"\\]|\\.)*)"/gu)].map((found) => found[1] ?? "");
+  return [...new Set([...inNodes, ...elsewhere])].sort();
+}
+
+async function holdScript(walked: string, script: Readonly<Record<string, readonly string[]>>, results: Result[]) {
+  const written = await writtenLines();
+  const candidate = await commands.readFile(candidateFile).then(parsed, () => ({ walks: {}, written: [] }));
+  await commands.writeFile(candidateFile, `${JSON.stringify({ walks: { ...candidate.walks, [walked]: script }, written }, null, 2)}\n`);
+  const approved = await commands.readFile(approvedFile).then(parsed, () => undefined);
+  if (!approved) {
+    results.push({ step: "script", rule: "an approved script exists", ok: false, seen: "none yet: .cache/setup-script.candidate.json holds this walk; copy it to test/setupScript.approved.json only on the user’s sign-off" });
+    return;
+  }
+  const linesOf = (walk: Readonly<Record<string, readonly string[]>>, lines: readonly string[]) => new Set([...Object.entries(walk).flatMap(([screen, shownThere]) => shownThere.map((line) => `${screen} shows: ${line}`)), ...lines.map((line) => `written: ${line}`)]);
+  const was = linesOf(approved.walks[walked] ?? {}, approved.written);
+  const is = linesOf(script, written);
+  for (const line of was) if (!is.has(line)) results.push({ step: "script", rule: "line removed or changed", ok: false, seen: line });
+  for (const line of is) if (!was.has(line)) results.push({ step: "script", rule: "line added or changed", ok: false, seen: line });
+  results.push({ step: "script", rule: "every line matches the approved script", ok: true, seen: `${String(is.size)} lines` });
+}
+
 const failures = (results: readonly Result[]) => ({ failed: results.filter((result) => !result.ok).map((result) => `${result.step}: ${result.rule} (${result.seen})`), steps: [...new Set(results.map((result) => result.step))] });
 
 it("holds the Wi‑Fi steps to the layout rules, with a slow voice and an open microphone", async () => {
-  const results = await walk(false, async (step, { tap, type, seen, boxed, results: out }) => {
+  const { results, script } = await walk(false, async (step, { tap, type, seen, boxed, results: out }) => {
     await step("wifi", () => seen("Next page"), async () => {
       const line = () => [...(overlay()?.querySelectorAll("button, span") ?? [])].filter((element) => /page$|^Page \d of \d$/u.test(element.textContent.trim())).map((element) => Math.round(element.getBoundingClientRect().left)).join("/");
       const before = line();
@@ -233,15 +300,17 @@ it("holds the Wi‑Fi steps to the layout rules, with a slow voice and an open m
     await step("wifiFar", () => seen("Choose another network"), () => tap("Choose another network"));
     await step("wifi again", () => seen("Next page"), () => Promise.resolve());
   });
-  expect(failures(results)).toEqual({ failed: [], steps: ["meet", "opening", "reading", "wifi", "wifi page 2", "password", "wifiFar", "wifi again"] });
+  await holdScript("wifi", script, results);
+  expect(failures(results)).toEqual({ failed: [], steps: ["meet", "opening", "reading", "wifi", "wifi page 2", "password", "wifiFar", "wifi again", "voice", "script"] });
 }, 600000);
 
 it("holds the account steps to the layout rules, with a slow voice and an open microphone", async () => {
-  const results = await walk(true, async (step, { tap, type, seen, boxed }) => {
+  const { results, script } = await walk(true, async (step, { tap, type, seen, boxed }) => {
     await step("account", () => seen("Something else"), () => tap("Something else"));
     await step("phone", () => boxed("phone"), () => type("5551234567"));
     await step("name", () => boxed("call you"), () => type("Margaret"));
     await step("together", () => heading() === "Say “Hey Grace”", () => Promise.resolve());
   });
-  expect(failures(results)).toEqual({ failed: [], steps: ["meet", "opening", "reading", "account", "phone", "name", "together"] });
+  await holdScript("account", script, results);
+  expect(failures(results)).toEqual({ failed: [], steps: ["meet", "opening", "reading", "account", "phone", "name", "together", "voice", "script"] });
 }, 600000);

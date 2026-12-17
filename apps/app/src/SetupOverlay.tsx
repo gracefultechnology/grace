@@ -185,13 +185,14 @@ function SetupScreen({ setup }: { setup: Setup }) {
   const chipList = offered.filter((chip) => !chip.skip);
   const skipping = offered.length !== chipList.length;
   const talkingView = status === "talking" || Boolean(reply?.held);
-  const opening = !talkingView && status === "idle" && talk.asked !== true && node.intro ? sentences(node.intro(ctx))[0] : undefined;
-  const heading = talk.waiting === "slow" ? "This is taking longer than usual. I’m still getting your account." : talk.waiting ? "One moment…" : !talk.started || (talkingView && line === "") ? lastHeading : talkingView && line !== undefined ? line : (opening ?? node.show(ctx));
+  const firstWords = talk.lead ?? node.intro?.(ctx) ?? node.say(ctx);
+  const opening = talk.started && line === "" && talk.asked !== true && !talk.returning && !talk.brief && !reply?.held ? sentences(firstWords)[0] : undefined;
+  const heading = talk.waiting === "slow" ? "This is taking longer than usual. I’m still getting your account." : talk.waiting ? "One moment…" : !talk.started ? lastHeading : (opening ?? (talkingView && line === "" ? lastHeading : talkingView && line !== undefined ? line : node.show(ctx)));
   if (heading && heading !== lastHeading) setLastHeading(heading);
   const answering = talk.started && (status !== "talking" || Boolean(reply) || talk.asked === true);
   const meeting = last.id === "meet" || last.id === "meetMore";
   const boxShown = !talkingView || brief || returning || answering;
-  const sampleShown = last.id === "readingAgain" || !talkingView || line === node.show(ctx);
+  const sampleShown = last.id === "readingAgain" || (!talkingView && opening === undefined) || line === node.show(ctx);
   const introducing = last.id === "meet" && talkingView && line !== undefined && (nodes.meet.intro?.(ctx) ?? "").includes(line);
   const listeningWords = last.id === "together" || node.auto ? undefined : node.field || node.mode === "password" || node.mode === "spell" || node.mode === "digits" || node.mode === "name" ? "Listening. Say it, or type it." : found.length > 0 ? "Listening. Say its name, or tap it." : "Listening. Say an answer, or tap one.";
   const hearing = ctx.voice && status === "listening";
