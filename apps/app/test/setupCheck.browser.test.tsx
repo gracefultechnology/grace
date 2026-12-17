@@ -117,10 +117,12 @@ function judge(step: string, { moved, hole, moments }: { moved: number; hole: nu
   if (!m) return check("screen found", false, "no set-up screen");
   check(`nothing moves (≤${String(rule.still)}px)`, moved <= rule.still, `${String(moved)}px`);
   const asks = moments.findIndex((moment) => moment.heading.trim().endsWith("?"));
-  const early = [...new Set(moments.slice(0, asks >= 0 ? asks : moments.length - 1).filter((moment) => moment.answers || moment.sample).map((moment) => moment.heading))];
+  const early = [...new Set(moments.slice(0, asks >= 0 ? asks : moments.length - 1).filter((moment) => moment.answers).map((moment) => moment.heading))];
   check("answers come with the question, not before", early.length === 0, early.join(" | ") || "with the question");
   if (moments.some((moment) => moment.sample)) check("the reading card keeps its room before it shows", moments.every((moment) => moment.room), moments.filter((moment) => !moment.room).map((moment) => moment.heading).join(" | ") || "kept");
-  if (moments.some((moment) => moment.sample)) check("sample and answers appear together", moments.every((moment) => moment.sample === moment.answers), moments.filter((moment) => moment.sample !== moment.answers).map((moment) => `${moment.heading} sample=${String(moment.sample)}`).join(" | ") || "together");
+  const shows = moments.findIndex((moment) => moment.heading.startsWith("Here’s how writing looks"));
+  if (step === "reading") check("the reading card comes with “Here’s how writing looks…” and stays", shows >= 0 && moments.every((moment, at) => moment.sample === at >= shows), moments.filter((moment, at) => moment.sample !== at >= shows).map((moment) => `${moment.heading} card=${String(moment.sample)}`).join(" | ") || "from “Here’s how” on");
+  if (step === "reading") check("no card with “Good.”", moments.some((moment) => moment.heading === "Good.") && !moments.some((moment) => moment.heading === "Good." && moment.sample), "none");
   check(`no hole over ${String(rule.hole)}px while she talks`, hole <= rule.hole, `${String(hole)}px`);
   check(`group centred (±${String(rule.centre)}px)`, Math.abs(m.centre) <= rule.centre, `${String(m.centre)}px on “${heading()}”`);
   if (m.questionToListening !== undefined) check(`${String(rule.questionToListening)}px question → listening`, Math.abs(m.questionToListening - rule.questionToListening) <= rule.tolerance, `${String(m.questionToListening)}px`);

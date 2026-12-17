@@ -192,7 +192,7 @@ function SetupScreen({ setup }: { setup: Setup }) {
   const answering = talk.started && (status !== "talking" || Boolean(reply) || talk.asked === true);
   const meeting = last.id === "meet" || last.id === "meetMore";
   const boxShown = !talkingView || brief || returning || answering;
-  const sampleShown = last.id === "readingAgain" || (!talkingView && opening === undefined) || line === node.show(ctx);
+  const sampleShown = last.id === "readingAgain" || (!talkingView && opening === undefined) || sentences(node.say(ctx)).includes(heading);
   const introducing = last.id === "meet" && talkingView && line !== undefined && (nodes.meet.intro?.(ctx) ?? "").includes(line);
   const listeningWords = last.id === "together" || node.auto ? undefined : node.field || node.mode === "password" || node.mode === "spell" || node.mode === "digits" || node.mode === "name" ? "Listening. Say it, or type it." : found.length > 0 ? "Listening. Say its name, or tap it." : "Listening. Say an answer, or tap one.";
   const hearing = ctx.voice && status === "listening";
