@@ -630,6 +630,8 @@ export function decide(node: Node, here: NodeId, ctx: Ctx, words: string, fromTa
   return say({ to: here, say: `Sorry, I didn’t catch that. ${(node.again ?? node.back ?? node.show)(ctx)}`, offline: `Sorry, I didn’t catch that. ${nameless(node, missed, ctx) ?? ""}`, brief: true });
 }
 
+export const emptyDone = (here: NodeId): Step => ({ to: here, say: "Type it in the box first, then tap Done.", brief: true });
+
 export function submitted(node: Node, ctx: Ctx, typed: string): Step | undefined {
   const field = node.field;
   return field

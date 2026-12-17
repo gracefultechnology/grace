@@ -113,6 +113,14 @@ it("shows the Wi-Fi password as she types or says it, hides it on Hide, and keep
   const box = page.getByRole("textbox", { name: "Wi‑Fi password" });
   await expect.element(box, { timeout: 30000 }).toBeVisible();
   const input = () => document.querySelector<HTMLInputElement>("form input");
+  const done = page.getByRole("button", { name: "Done", exact: true });
+  const solid = probe("bg-primary").backgroundColor;
+  expect([done.element().hasAttribute("disabled"), getComputedStyle(done.element()).backgroundColor]).toEqual([false, solid]);
+  input()?.blur();
+  await act(() => userEvent.click(done));
+  await expect.element(page.getByText("Type it in the box first, then tap Done.").first(), { timeout: 30000 }).toBeVisible();
+  expect([document.activeElement, tablet.joins]).toEqual([input(), []]);
+  await expect.element(page.getByRole("heading", { name: "The password for Synthetic Home" }), { timeout: 30000 }).toBeVisible();
   await act(() => userEvent.type(box, "Syn"));
   expect(input()?.type).toBe("text");
   expect(input()?.value).toBe("Syn");

@@ -10,7 +10,7 @@ import { AccountActions } from "./graceAccount.vibe"
 import { Conversation } from "./conversation.vibe"
 import { SavedDetailsService } from "./savedDetails.vibe"
 import { SetupOnboarding } from "./setupOnboarding.vibe"
-import { type Act, type NodeId, type Outcome, type Piece, type Step, type Talk, afterOutcome, asksLate, heardInPlace, canGoBack, googleOpensDirectly, chatter, heardSoFar, ctxOf, decide, entryOf, expand, joinOutcome, lastOf, liveOf, moved, nodeNow, nodeOf, nudged, sentences, pacePercentOf, piecesOf, questionOf, spellsAloud, spokenText, startTalk, submitted, textSizeOf, toggled, typedInPlace, wentBack, wordCount } from "./setupScript.ts"
+import { type Act, type NodeId, type Outcome, type Piece, type Step, type Talk, afterOutcome, asksLate, heardInPlace, canGoBack, googleOpensDirectly, chatter, heardSoFar, ctxOf, decide, emptyDone, entryOf, expand, joinOutcome, lastOf, liveOf, moved, nodeNow, nodeOf, nudged, sentences, pacePercentOf, piecesOf, questionOf, spellsAloud, spokenText, startTalk, submitted, textSizeOf, toggled, typedInPlace, wentBack, wordCount } from "./setupScript.ts"
 import { webView } from "./surfacePlugin.ts"
 import { sentBy } from "./actors.auth.vibe"
 
@@ -399,7 +399,7 @@ export const setupSpeech = (native: boolean) => Layer.effect(SetupSpeech, effect
   effect function go(step: Step | "back", words: string, chip: string | undefined, quiet: boolean) {
     const t = try SubscriptionRef.get(talk)
     if (t.reply !== undefined) return
-    const held = t.status === "talking"
+    const held = t.status === "talking" && words !== ""
     try update((now) => ({ ...now, status: "idle", reply: quiet ? { words, phase: "leave", quiet: true, held } : { words, chip, phase: chip !== undefined ? "fill" : "fly" } }))
     try Queue.offer(jobs, { kind: "go", step, chip, quiet })
   }
@@ -549,7 +549,8 @@ export const setupSpeech = (native: boolean) => Layer.effect(SetupSpeech, effect
     m.typingNow = false
     const t = try SubscriptionRef.get(talk)
     const words = typed.trim()
-    if (words === "" || t.reply !== undefined) return
+    if (t.reply !== undefined) return
+    if (words === "") return try go(try calc(() => emptyDone(lastOf(t).id)), "", undefined, true)
     const node = try calc(() => nodeNow(t))
     const step = try calc(() => submitted(node, ctxOf(t), node.mode === "password" ? typed : words))
     if (step !== undefined) try go(step, words, undefined, true)

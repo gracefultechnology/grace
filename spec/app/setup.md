@@ -421,7 +421,10 @@ bottom-right corner, 64 px from the side and 48 px from the bottom, shown
 with the answers and faded on a reply. Saying "skip" works the same. Back,
 Voice (a small switch inside its pill), Skip and the Wi-Fi list's other
 answers are outlined: no fill or shadow and a thin primary edge. Only the
-one step forward (Done) is solid primary. On the Wi-Fi list the other
+one step forward (Done) is solid primary, and it is never switched off: Done
+with an empty box keeps the box open for typing and Grace says briefly
+"Type it in the box first, then tap Done." before asking again. On the
+Wi-Fi list the other
 answers ("I don't know") sit in the bottom-right corner just before Skip,
 16 px from it, and no answer chips show there. The list shows a page of
 three networks at a time, with no arrows or scrollbar, and keeps a full

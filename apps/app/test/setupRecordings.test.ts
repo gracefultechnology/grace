@@ -2,7 +2,7 @@
 import { assert, describe, it } from "@effect/vitest";
 import { checksVolumeFirst } from "../gen/app__setup.ts";
 import { clipOf, recordingsFor } from "../src/recordedVoice.ts";
-import { type Live, type Outcome, type Step, type Talk, afterOutcome, asksLate, chipsOf, ctxOf, decide, expand, lastOf, moved, nodeOf, nodes, nudged, piecesOf, questionOf, sentences, shownNode, startTalk, submitted, wentBack } from "../src/setupScript.ts";
+import { type Live, type Outcome, type Step, type Talk, afterOutcome, asksLate, chipsOf, ctxOf, decide, emptyDone, expand, lastOf, moved, nodeOf, nodes, nudged, piecesOf, questionOf, sentences, shownNode, startTalk, submitted, wentBack } from "../src/setupScript.ts";
 
 const networks = [
   { name: "Synthetic Home", locked: true, signal: 3 },
@@ -91,6 +91,7 @@ function walk(): { readonly heard: readonly Heard[]; readonly reached: ReadonlyS
       const typed = node.field === "phone" ? "5551234567" : node.field === "code" ? "123456" : node.mode === "password" ? "synthetic24" : "Margaret";
       const step = submitted(node, ctx, typed);
       if (step) take(step, `[typed] ${typed}`);
+      take(emptyDone(id), "[tap] Done with the box empty");
     }
     if (id === "password") for (const said of ["delete", "start over", "done", "s y n done"]) {
       const step = node.free?.(said, { ...ctx, password: "syn" });

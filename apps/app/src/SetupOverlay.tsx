@@ -206,8 +206,8 @@ function SetupScreen({ setup }: { setup: Setup }) {
   const pick = (label: string, skip: boolean) => speech((s) => (skip ? s.skip() : s.answer(label, true)));
   const submit = (event?: FormEvent) => {
     event?.preventDefault();
-    const words = typed.trim();
-    if (!words || reply) return;
+    if (reply) return;
+    if (!typed.trim()) event?.currentTarget.querySelector("input")?.focus();
     speech((s) => s.submit(typed));
   };
   const at = progressAt(talk);
@@ -280,7 +280,6 @@ function SetupScreen({ setup }: { setup: Setup }) {
                 type="submit"
                 variant="main"
                 size="pill"
-                disabled={!typed.trim()}
                 loading={busy}
                 onPointerDown={(event) => event.preventDefault()}
                 onMouseDown={(event) => event.preventDefault()}

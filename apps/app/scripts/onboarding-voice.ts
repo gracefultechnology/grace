@@ -134,6 +134,7 @@ const groups: Record<Group, Line[]> = {
     { key: "any.stuck", kind: "composed", text: "That’s all right, take your time. You can also tap an answer." },
     { key: "any.stuck.box", kind: "composed", text: "That’s all right, take your time. You can also type it." },
     { key: "any.notCaught.lead", kind: "split", text: "Sorry, I didn’t catch that." },
+    { key: "any.emptyDone", text: "Type it in the box first, then tap Done." },
     { key: "any.nudge1.lead", kind: "split", text: "Take your time." },
     { key: "any.nudge2.lead", kind: "split", text: "You can also tap an answer." },
   ],
