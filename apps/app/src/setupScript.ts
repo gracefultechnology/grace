@@ -645,8 +645,8 @@ export type Chip = { readonly label: string; readonly skip: boolean };
 export function chipsOf(node: Node, ctx: Ctx): { readonly networks: readonly Network[]; readonly chips: readonly Chip[] } {
   const offered = (node.options?.(ctx) ?? []).filter((option) => !option.hidden);
   const found = offered.flatMap((option) => ctx.networks.filter((network) => network.name === option.label));
-  const visible = offered.filter((option) => !ctx.networks.some((network) => network.name === option.label));
-  const skipChip = Boolean(node.skip) && !offered.some((option) => option.match.test("skip"));
+  const visible = offered.filter((option) => !ctx.networks.some((network) => network.name === option.label) && !(node.skip && option.label === "Not now"));
+  const skipChip = Boolean(node.skip) && !visible.some((option) => option.match.test("skip"));
   return { networks: found, chips: [...visible.map((option) => ({ label: option.label, skip: false })), ...(skipChip ? [{ label: "Skip", skip: true }] : [])] };
 }
 

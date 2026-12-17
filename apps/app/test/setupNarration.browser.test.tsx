@@ -85,11 +85,14 @@ it("keeps each screen’s words and answers in one place from her first word unt
   await mount(runtime);
   const walked: [string, string[]][] = [];
   const corners: string[] = [];
+  const order: string[] = [];
   for (const answer of ["Yes", "Yes", undefined]) {
     await expect.poll(settled, { timeout: 60000, interval: 100 }).toBe(true);
     note();
     const skip = page.getByRole("button", { name: "Skip", exact: true }).element().getBoundingClientRect();
     corners.push(`${String(Math.round(innerWidth - skip.right))}/${String(Math.round(innerHeight - skip.bottom))}/${String(Math.round(skip.height))}`);
+    const top = (element: Element | null | undefined) => element?.getBoundingClientRect() ?? new DOMRect();
+    order.push(`${String(Math.round(top(overlay()?.querySelector("[role=status]")).top - Math.max(top(overlay()?.querySelector("h1")).bottom, top(overlay()?.querySelector("[aria-label='Sample writing']")).bottom)))}/${String(Math.round(top(overlay()?.querySelector("[data-label]")).top - top(overlay()?.querySelector("[role=status]")).bottom))}`);
     walked.push([shown, [...places]]);
     if (!answer) break;
     const labels = () => [...(overlay()?.querySelectorAll("[data-label]") ?? [])].map((chip) => chip.getAttribute("data-label")).join("|");
@@ -104,4 +107,5 @@ it("keeps each screen’s words and answers in one place from her first word unt
   watch.disconnect();
   expect(walked.map(([words, at]) => [words, at])).toEqual(walked.map(([words, at]) => [words, at.slice(0, 1)]));
   expect(corners).toEqual(walked.map(() => "64/48/64"));
+  expect(order).toEqual(walked.map(() => "24/16"));
 }, 180000);

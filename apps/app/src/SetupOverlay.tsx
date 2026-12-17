@@ -1,7 +1,7 @@
 // spec/app/setup.md, "Inside a step, Grace follows the voice onboarding script"; spec/app/setup.md, "Working together is answered by voice alone, with no dock"; spec/app/setup.md, "Google's sign-in opens over Email and calendar, and Back or Not now leaves it"; spec/app/network.md, "The password goes from Grace's field to Android only, and Show never shares it with Grace"
 import { AnswerChip, AnswerChips, Button, GraceOrb, Input, Progress, Spinner, Switch, UserBubble, WifiNetworkRow, cn } from "@repo/ui";
 import { Effect } from "effect";
-import { ChevronDown, ChevronLeft, ChevronUp, CircleHelp, Volume2, VolumeX } from "lucide-react";
+import { ChevronDown, ChevronLeft, ChevronUp, Volume2, VolumeX } from "lucide-react";
 import { type FormEvent, type ReactNode, useCallback, useReducer, useRef, useState, useSyncExternalStore } from "react";
 import { type Setup, canRetryEnd, showsSetUp } from "../gen/app__setup.ts";
 import { SetupOnboarding } from "./setupOnboarding.vibe";
@@ -33,14 +33,19 @@ function Corner({ answers, skipping, shown, chosen, pick }: { answers: readonly 
   return (
     <div style={{ visibility: shown ? undefined : "hidden" }} className={cn("absolute right-16 bottom-12 z-10 flex items-center gap-4", shown && "motion-safe:[animation:grace-line_450ms_ease-out]")}>
       {answers.map((label) => (
-        <button key={label} type="button" data-label={label} onClick={() => chosen === undefined && pick(label, false)} className={cn(focusRing, backButton, outlined, "pr-7 pl-5 transition-opacity duration-300", chosen !== undefined && chosen !== label && "pointer-events-none opacity-0")}>
-          <CircleHelp aria-hidden size={26} strokeWidth={2.2} />
+        <button key={label} type="button" data-label={label} onClick={() => chosen === undefined && pick(label, false)} className={cn(focusRing, backButton, outlined, "px-8 transition-opacity duration-300", chosen !== undefined && chosen !== label && "pointer-events-none opacity-0")}>
           {label}
         </button>
       ))}
       {skipping && <button type="button" onClick={() => chosen === undefined && pick("Skip", true)} className={cn(focusRing, backButton, outlined, "px-8 transition-opacity duration-300", chosen !== undefined && "pointer-events-none opacity-0")}>Skip</button>}
     </div>
   );
+}
+
+function ListeningLine({ voice, listening, quiet, hearing, replying, talking, className }: { voice: boolean; listening: string | undefined; quiet: string | undefined; hearing: boolean; replying: boolean; talking: boolean; className: string }) {
+  if (voice && listening) return <div role="status" style={{ visibility: hearing && !replying ? "visible" : "hidden" }} className={cn("flex text-body-lg items-center justify-center gap-2.5 font-medium text-primary", className)}><VoiceBars active={hearing} />{listening}</div>;
+  if (!voice && quiet && !talking) return <div role="status" className={cn("flex text-body-lg items-center justify-center font-medium text-muted-foreground transition-opacity duration-300", replying && "opacity-0", className)}>{quiet}</div>;
+  return null;
 }
 
 function NetworkList({ rows, locked, children }: { rows: readonly ReactNode[]; locked: boolean; children: ReactNode }) {
@@ -211,6 +216,8 @@ function SetupScreen({ setup }: { setup: Setup }) {
     speech((s) => s.submit(typed));
   };
   const at = progressAt(talk);
+  const cornerWays = found.length > 0 || typing;
+  const listening = (className: string) => <ListeningLine voice={ctx.voice} listening={listeningWords} quiet={quietWords} hearing={hearing} replying={Boolean(reply)} talking={talkingView} className={className} />;
 
   return (
     <div className="fixed inset-0 z-25 overflow-hidden bg-gradient-frame-soft font-sans text-grace-ink">
@@ -232,18 +239,19 @@ function SetupScreen({ setup }: { setup: Setup }) {
             </label>
           </div>
         </div>
-        {(skipping || (found.length > 0 && chipList.length > 0)) && !reply?.held && !sheet && <Corner answers={found.length > 0 ? chipList.map((chip) => chip.label) : []} skipping={skipping} shown={answering} chosen={reply ? (reply.chip ?? "") : undefined} pick={pick} />}
+        {(skipping || (cornerWays && chipList.length > 0)) && !reply?.held && !sheet && <Corner answers={cornerWays ? chipList.map((chip) => chip.label) : []} skipping={skipping} shown={answering} chosen={reply ? (reply.chip ?? "") : undefined} pick={pick} />}
         <div data-lifts style={{ paddingTop: 24, transform: shift ? `translateY(${String(-shift)}px)` : undefined }} onTransitionEnd={(event) => event.target === event.currentTarget && settle()} className="flex min-h-0 w-full max-w-[920px] flex-1 flex-col items-center justify-center gap-6 text-center transition-[transform] duration-300 ease-out">
           <style>{"@keyframes grace-line{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}"}</style>
           {meeting && <div aria-hidden className={cn("pointer-events-none transition-opacity duration-500 ease-out", !introducing && "opacity-0")}><GraceOrb glow="welcome" size={132} animated /></div>}
           <div className="relative flex w-full flex-col items-center gap-6">
-          <h1 key={heading} className={cn("m-0 max-w-[860px] text-display leading-[1.15] font-semibold text-balance text-foreground motion-safe:[animation:grace-line_450ms_ease-out]", found.length === 0 && "min-h-[2.3em]")}>
+          <h1 key={heading} className={cn("m-0 max-w-[860px] text-display leading-[1.15] font-semibold text-balance text-foreground motion-safe:[animation:grace-line_450ms_ease-out]", found.length === 0 && "grid min-h-[2.3em] content-end")}>
             {heading}
           </h1>
           {talk.waiting && <Spinner size="lg" label="Waiting for your account" className="size-12" />}
           {sample && !showKeyboard && (
             <SampleWriting shown={sampleShown} />
           )}
+          {typing && !reply?.held && listening("-mb-2")}
           {typing && !reply?.held && (
             <form ref={boxRef} onSubmit={submit} style={{ visibility: boxShown ? undefined : "hidden" }} className={cn("flex w-full max-w-[860px] items-center gap-4", boxShown && "motion-safe:[animation:grace-line_450ms_ease-out]")}>
               <div className="relative flex-1">
@@ -261,21 +269,10 @@ function SetupScreen({ setup }: { setup: Setup }) {
                 autoComplete="off"
                 placeholder={node.label?.(ctx) ?? "Type your answer"}
                 aria-label={node.label?.(ctx) ?? "Your answer"}
-                className={cn("h-16 w-full px-7 text-title font-semibold tracking-wide", secret && "pr-32")}
+                className="h-16 w-full px-7 text-title font-semibold tracking-wide"
               />
-              {secret && (
-                <button
-                  type="button"
-                  aria-pressed={hidden}
-                  onPointerDown={(event) => event.preventDefault()}
-                  onMouseDown={(event) => event.preventDefault()}
-                  onClick={() => setHidden((now) => !now)}
-                  className={cn(focusRing, "absolute top-1/2 right-3 -translate-y-1/2 cursor-pointer rounded-full px-4 py-2 text-control font-semibold text-primary")}
-                >
-                  {hidden ? "Show" : "Hide"}
-                </button>
-              )}
               </div>
+              {secret && <button type="button" aria-pressed={hidden} onPointerDown={(event) => event.preventDefault()} onMouseDown={(event) => event.preventDefault()} onClick={() => setHidden((now) => !now)} className={cn(focusRing, backButton, outlined, "px-7")}>{hidden ? "Show" : "Hide"}</button>}
               <Button
                 type="submit"
                 variant="main"
@@ -311,27 +308,13 @@ function SetupScreen({ setup }: { setup: Setup }) {
                   <WifiNetworkRow name={network.name} signal={network.signal} locked={network.locked} onClick={() => pick(network.name, false)} className="bg-card shadow-sm" />
                 </div>
               ))}>
-                {ctx.voice && listeningWords ? (
-                  <div role="status" style={{ visibility: hearing && !reply ? "visible" : "hidden" }} className="mb-1 flex text-body-lg items-center justify-center gap-2.5 font-medium text-primary"><VoiceBars active={hearing} />{listeningWords}</div>
-                ) : !ctx.voice && quietWords && !talkingView ? (
-                  <div role="status" className="mb-1 flex text-body-lg items-center justify-center font-medium text-muted-foreground">{quietWords}</div>
-                ) : null}
+                {listening("mb-1")}
               </NetworkList>
             </div>
           )}
-          {(chipList.length > 0 || listeningWords || quietWords) && found.length === 0 && !reply?.held && !sheet && (
-            <div ref={chipsRef} style={{ visibility: answering ? undefined : "hidden" }} className={cn("mt-4", answering && "motion-safe:[animation:grace-line_450ms_ease-out]")}>
-              {!ctx.voice && quietWords && !talkingView && (
-                <div role="status" className={cn("mb-4 flex text-body-lg items-center justify-center font-medium text-muted-foreground transition-opacity duration-300", reply && "opacity-0")}>
-                  {quietWords}
-                </div>
-              )}
-              {ctx.voice && listeningWords && (
-                <div role="status" style={{ visibility: hearing && !reply ? "visible" : "hidden" }} className="mb-4 flex text-body-lg items-center justify-center gap-2.5 font-medium text-primary">
-                  <VoiceBars active={hearing} />
-                  {listeningWords}
-                </div>
-              )}
+          {(chipList.length > 0 || listeningWords || quietWords) && !cornerWays && !reply?.held && !sheet && (
+            <div ref={chipsRef} style={{ visibility: answering ? undefined : "hidden" }} className={cn(answering && "motion-safe:[animation:grace-line_450ms_ease-out]")}>
+              {listening("mb-4")}
               <AnswerChips className="justify-center">
                 {chipList.map((option) => {
                   const mine = reply?.chip === option.label;

@@ -78,7 +78,8 @@ it("shows the Wi-Fi password as she types or says it, hides it on Hide, and keep
   const skip = page.getByRole("button", { name: "Skip", exact: true }).element();
   const lineTop = rect(next).top;
   expect({
-    listening: Math.round((rows()[0]?.top ?? 0) - rect(listening).bottom),
+    listening: [Math.round(rect(listening).top - rect(overlay?.querySelector("h1")).bottom), Math.round((rows()[0]?.top ?? 0) - rect(listening).bottom)],
+    icons: unsure.element().querySelectorAll("svg").length,
     shown: rows().length,
     line: Math.round(rect(next).top - (rows()[2]?.bottom ?? 0)),
     centred: Math.abs(Math.round(rect(count).left + rect(count).width / 2 - ((rows()[0]?.left ?? 0) + (rows()[0]?.right ?? 0)) / 2)),
@@ -90,7 +91,8 @@ it("shows the Wi-Fi password as she types or says it, hides it on Hide, and keep
     outlined: [unsure.element(), skip, page.getByRole("button", { name: "Back", exact: true }).element(), page.getByRole("switch", { name: "Grace’s voice" }).element().closest("label")].map(looks),
     answers: [...(overlay?.querySelectorAll("[data-label]") ?? [])].map((answer) => answer.getAttribute("data-label")),
   }).toEqual({
-    listening: 16,
+    listening: [24, 16],
+    icons: 0,
     shown: 3,
     line: 16,
     centred: 0,
@@ -114,6 +116,24 @@ it("shows the Wi-Fi password as she types or says it, hides it on Hide, and keep
   await expect.element(box, { timeout: 30000 }).toBeVisible();
   const input = () => document.querySelector<HTMLInputElement>("form input");
   const done = page.getByRole("button", { name: "Done", exact: true });
+  const hide = page.getByRole("button", { name: "Hide", exact: true }).element();
+  const hint = [...(overlay?.querySelectorAll("[role=status]") ?? [])].find((line) => line.textContent.includes("Say it, or type it."));
+  const way = page.getByRole("button", { name: "I don’t know it", exact: true }).element();
+  const field = rect(input());
+  const placed = (element: Element | null | undefined, bottom = false) => {
+    let top = bottom && element instanceof HTMLElement ? element.offsetHeight : 0;
+    for (let at = element instanceof HTMLElement ? element : null; at; at = at.offsetParent instanceof HTMLElement ? at.offsetParent : null) top += at.offsetTop;
+    return top;
+  };
+  expect({
+    order: [placed(hint) - placed(overlay?.querySelector("h1"), true), placed(box.element().closest("form")) - placed(hint, true)],
+    hide: [looks(hide), field.right < rect(hide).left && rect(hide).right < rect(done.element()).left, Math.round(field.height)],
+    corner: [looks(way), way.querySelectorAll("svg").length, Math.round(rect(page.getByRole("button", { name: "Skip", exact: true }).element()).left - rect(way).right)],
+  }).toEqual({
+    order: [24, 16],
+    hide: [`${clear} ${ink} 2px flat 64`, true, 64],
+    corner: [`${clear} ${ink} 2px flat 64`, 0, 16],
+  });
   const solid = probe("bg-primary").backgroundColor;
   expect([done.element().hasAttribute("disabled"), getComputedStyle(done.element()).backgroundColor]).toEqual([false, solid]);
   input()?.blur();

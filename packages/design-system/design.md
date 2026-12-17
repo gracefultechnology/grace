@@ -545,8 +545,18 @@ onboarding prototype shows them with **Design proposals: on**.
     `shadow-sm`, 64px, as the items are.
     Each keeps its place on every page and is hidden where it has nowhere to go, so nothing on the line moves (D6).
     The same line under every list, so she learns it once (D8).
-  - **Listening words first.** The listening line sits under the question and 16px above the first item, as
-    Spacing puts it above every other step's answers: she reads how to answer before the answers.
+  - **One order on every set-up step (Dec 17).** The question; 24px under it the listening line (or, with Voice
+    off, its quiet words); 16px under that what she answers with: the list, the box with its buttons, or the answer
+    bubbles. She reads how to answer before what she answers with. The question reserves no empty second line:
+    the screen centres on what is there (an empty line above sat the group 36px low; below, it opened a 69–85px
+    gap). At the default size every set-up heading fits one line, so nothing moves.
+  - **Answers in the middle, ways out in the corner.** Where the answer is typed or picked from a list, anything else
+    she can say is a way out ("I don't know it", "I don't have a mobile", "I didn't get a text", Wi‑Fi's "I don't
+    know"): an outlined pill in the bottom-right corner before Skip, safer one first, no icon. Where the bubbles are
+    the answers (Try again, Choose another network, Google, Apple), they stay bubbles under the listening line.
+    A step with Skip shows no answer that only puts it off: email's "Not now" is Skip (saying it still works).
+  - **Hide sits beside the password box,** an outlined 64px pill between the box and Done, so the box, Hide and
+    Done line up at 64px (D4). Inside the box a 64px pill needed an 80px box, taller than Done.
   - **The button ladder on set-up (Dec 17).** Importance sets the fill; every button stays a bounded pill with a word (D4).
     - *Primary:* solid `primary`, white words. Only the one step forward (Done, Connect). Never a page button, which
       would outrank her answer and look like set-up's Next.
@@ -554,8 +564,8 @@ onboarding prototype shows them with **Design proposals: on**.
       it in the box first, then tap Done." and the keyboard opens. A pale Done faded into set-up's background.
     - *The list's own controls:* Previous page and Next page are filled white, the items' material, so they read as
       part of the list and rank above everything outlined.
-    - *Everything else:* no fill, no shadow, a 2px `primary` edge at 25% and `primary` words. Back, Voice, "I don't
-      know" and Skip. At 25% the edge is about as strong as a card's, so the words carry it and it never outweighs
+    - *Everything else:* no fill, no shadow, a 2px `primary` edge at 25% and `primary` words. Back, Voice, Hide,
+      the corner's ways out and Skip. At 25% the edge is about as strong as a card's, so the words carry it and it never outweighs
       the answers (at 70% it did).
     - *No quieter tier.* Bare words fail D4, and glass reads as solid white on set-up's pale background, so it
       outranked the outline. Glass stays a material for controls over busy content (photos, web pages), not a rank.
@@ -576,7 +586,9 @@ onboarding prototype shows them with **Design proposals: on**.
 - **Changes.** For vertical lists it replaces the Dec 9 round arrows. Home's sideways pager keeps its arrows.
   It also changes Wi‑Fi's set-up paragraph ("I don't know" becomes an outlined pill beside Skip, not a row), the
   Skip rule in Spacing (the corner can hold the list's other ways forward, and Skip is outlined) and Back and Voice
-  on set-up (outlined, no longer glass).
+  on set-up (outlined, no longer glass), Forms' Show/Hide (beside the password box on set-up, not inside it),
+  Spacing's heading room (above a one-line question, not below), and the password, mobile number, text code and
+  email steps (ways out to the corner; no "Not now" answer).
 - **Open.** The button words are the designer's to settle. The prototype shows it on set-up's Wi‑Fi list with
   **Design proposals: on**.
 

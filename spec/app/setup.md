@@ -419,33 +419,38 @@ Skip is a way out, not an answer: on every screen that can be put off,
 except where an answer already puts it off, it is its own button in the
 bottom-right corner, 64 px from the side and 48 px from the bottom, shown
 with the answers and faded on a reply. Saying "skip" works the same. Back,
-Voice (a small switch inside its pill), Skip and the Wi-Fi list's other
-answers are outlined: no fill or shadow and a thin primary edge. Only the
+Voice (a small switch inside its pill), Skip, Hide and the ways out are
+outlined: no fill or shadow and a thin primary edge. Only the
 one step forward (Done) is solid primary, and it is never switched off: Done
 with an empty box keeps the box open for typing and Grace says briefly
-"Type it in the box first, then tap Done." before asking again. On the
-Wi-Fi list the other
-answers ("I don't know") sit in the bottom-right corner just before Skip,
-16 px from it, and no answer chips show there. The list shows a page of
+"Type it in the box first, then tap Done." before asking again. Where the
+answer is typed or picked from the Wi-Fi list, every other answer is a way
+out ("I don't know it", "I don't have a mobile", "I didn't get a text",
+Wi-Fi's "I don't know"): a pill with no icon in the bottom-right corner
+just before Skip, 16 px from it, and no answer chips show there. On other
+steps the answers stay answer chips. A step that can be skipped shows no
+"Not now" answer; Skip stands for it and saying "not now" still works.
+Hide is a 64 px pill between the password box and Done. The list shows a page of
 three networks at a time, with no arrows or scrollbar, and keeps a full
 page's height on a short last page. When there are more, a line 16 px
 under the list spans it edge to edge: "Previous page" at its left,
 "Page N of M" centred and "Next page" at its right, white like the networks.
 Each keeps its place on every page and is hidden where there is nowhere to
-go, so nothing moves between pages. Her listening line sits under the
-question and 16 px above the first network. Her orb only introduces
+go, so nothing moves between pages. Her orb only introduces
 her: it shows while she says "Hello. I'm Grace. I'm going to help you set
 up your tablet." and on Home, and nowhere else. On her first screen it fades
 out in 500 ms but keeps its place, so her words never move.
 
 Each screen centres its words and answers in the space under the header, at
-least 24 px below it, at the design system's spacing: 24 px under the
-heading, 40 px from what she reads or fills to the answers, and 16 px from
-the listening line to the answers. Everything the screen will show keeps its
+least 24 px below it, in one order on every step: the question (and on the
+reading step the writing she judges), 24 px under it the listening line,
+and 16 px under that what she answers with, the list, the box with its
+buttons or the answer chips. Everything the screen will show keeps its
 room from her first word, hidden until its moment, and the heading keeps room
-for two lines, so nothing on a screen moves until she has answered. Every
+for two lines, the spare one above a one-line question, so nothing on a
+screen moves until she has answered. Every
 answer, box and button is 64 px tall. While her voice is on and
-the microphone is open, a line above the answers says she is listening and
+the microphone is open, the listening line says she is listening and
 what she can do, "Listening. Say it, or type it." on a screen with a box,
 "Listening. Say its name, or tap it." on the Wi-Fi list, and "Listening.
 Say an answer, or tap one." elsewhere, with five small bars that move with

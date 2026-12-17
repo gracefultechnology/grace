@@ -1197,6 +1197,7 @@ describe("Grace story-driven QA coverage", () => {
         assert.isFalse(Setup.canHearNotNow(googleOpen, "EmailStep"))
         assert.isFalse(Setup.speaksNow(googleOpen))
         assert.notInclude(chipsOf(nodes.emailSignIn, ctx).chips.map((chip) => chip.label), "Not now")
+        assert.deepEqual(chipsOf(nodes.email, ctx).chips.map((chip) => chip.label), ["Google", "Apple", "Something else", "Skip"])
         const leftGoogle = Setup.googleLeft(googleOpen)
         assert.isFalse(leftGoogle.googleOpen)
         assert.equal(leftGoogle.progress.step, "NameStep")
