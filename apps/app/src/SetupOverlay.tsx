@@ -1,7 +1,7 @@
 // spec/app/setup.md, "Inside a step, Grace follows the voice onboarding script"; spec/app/setup.md, "Working together is answered by voice alone, with no dock"; spec/app/setup.md, "Google's sign-in opens over Email and calendar, and Back or Not now leaves it"; spec/app/network.md, "The password goes from Grace's field to Android only, and Show never shares it with Grace"
 import { AnswerChip, AnswerChips, Button, GraceOrb, Input, Progress, Spinner, UserBubble, WifiNetworkRow, cn } from "@repo/ui";
 import { Effect } from "effect";
-import { ChevronDown, ChevronLeft, ChevronUp, Eye, EyeOff, Volume2, VolumeX } from "lucide-react";
+import { ChevronDown, ChevronLeft, ChevronUp, Volume2, VolumeX } from "lucide-react";
 import { type FormEvent, type ReactNode, useCallback, useReducer, useRef, useState, useSyncExternalStore } from "react";
 import { type Setup, canRetryEnd, showsSetUp } from "../gen/app__setup.ts";
 import { SetupOnboarding } from "./setupOnboarding.vibe";
@@ -217,6 +217,7 @@ function SetupScreen({ setup }: { setup: Setup }) {
           )}
           {typing && !reply?.held && (!talkingView || brief || returning) && (
             <form ref={boxRef} onSubmit={submit} className="flex w-full max-w-[860px] items-center gap-4 motion-safe:[animation:grace-line_450ms_ease-out]">
+              <div className="relative flex-1">
               <Input
                 value={typed}
                 disabled={busy}
@@ -231,23 +232,21 @@ function SetupScreen({ setup }: { setup: Setup }) {
                 autoComplete="off"
                 placeholder={node.label?.(ctx) ?? "Type your answer"}
                 aria-label={node.label?.(ctx) ?? "Your answer"}
-                className="h-[2.4em] flex-1 px-7 text-title font-semibold tracking-wide"
+                className={cn("h-[2.4em] w-full px-7 text-title font-semibold tracking-wide", secret && "pr-32")}
               />
               {secret && (
-                <Button
+                <button
                   type="button"
-                  variant="capsule"
-                  size="pill"
                   aria-pressed={hidden}
                   onPointerDown={(event) => event.preventDefault()}
                   onMouseDown={(event) => event.preventDefault()}
                   onClick={() => setHidden((now) => !now)}
-                  className="h-[2.8em] gap-3 px-8 text-lead"
+                  className={cn(focusRing, "absolute top-1/2 right-3 -translate-y-1/2 cursor-pointer rounded-full px-4 py-2 text-control font-semibold text-primary")}
                 >
-                  {hidden ? <Eye aria-hidden className="size-[1.1em]" /> : <EyeOff aria-hidden className="size-[1.1em]" />}
                   {hidden ? "Show" : "Hide"}
-                </Button>
+                </button>
               )}
+              </div>
               <Button
                 type="submit"
                 variant="main"
