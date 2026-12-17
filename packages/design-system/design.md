@@ -1,7 +1,7 @@
 # Design system
 
-The principles every design and copy decision follows are in [principles.md](principles.md); proposed changes to
-this file wait in [proposals.md](proposals.md).
+Every design and copy decision follows the [Principles](#principles); proposed changes to this file wait in
+[Proposals](#proposals).
 
 Grace's tablet: one indigo on lilac light and clear glass. A fixed 1280×800 product surface, from
 `prototype/index.html`. Color carries meaning; position and weight carry hierarchy.
@@ -13,7 +13,7 @@ Grace's tablet: one indigo on lilac light and clear glass. A fixed 1280×800 pro
   for the rail and window buttons, `muted-foreground` for what matters less. Each pair meets WCAG AA, except two of the prototype's own pale
   inks, kept exactly by choice: `outside-day` for days outside the month and `alert` on the week strip's Today. Each
   is marked `data-prototype-ink`, the one place axe skips contrast. Every word she is meant to read meets AA
-  (principles.md D3): Grace's unspoken words are in full ink, never `pale`, which is left for decoration such as
+  ([D3](#d3-readable-by-ageing-eyes)): Grace's unspoken words are in full ink, never `pale`, which is left for decoration such as
   an empty card's icon.
 - **Meaning.** `primary` (indigo) is the one next step, the selected label and the focus ring. `guide` is
   Grace pointing; `ok` done; `alert` today and what is due; `info` a neutral notice (the link blue);
@@ -32,6 +32,142 @@ Name a value by its token (`bg-primary`, `var(--primary)`), never by its value; 
 mixes its colour from one (`color-mix(in srgb, var(--primary) 12%, transparent)`). Where a literal color
 is unavoidable, such as a chart series or third-party markup, say why on the line above:
 `// eslint-disable-next-line design-system/no-literal-colors -- chart series`.
+
+## Principles
+
+A draft of the guardrails for every Grace exploration, for the designer to edit. Each principle is anchored in
+how ageing changes use of a tablet, and in what this project already decided. **Source** says whether it keeps
+an existing rule, changes one, or is new. Nothing here is adopted until the designer accepts it. Accepted principles
+govern the rest of this file, and [Proposals](#proposals) records each change to the design language.
+
+### Who we design for
+
+Margaret, 75 to 90, sets the tablet up and uses it on her own. We assume some of these, never all, and never treat age
+as one profile:
+
+- **Eyes:** less contrast sensitivity, more glare, slower focus. Small or pale text is lost first.
+- **Ears:** some hearing loss. Speech needs captions, volume and pace she controls.
+- **Hands:** less precise taps, tremor, dry fingertips. Small targets, drags and long presses fail.
+- **Memory and attention:** less working memory. What was said is forgotten; what is shown can be re-read.
+- **Confidence:** fear of breaking something or being tricked, and less familiarity with app conventions such as
+  icons, gestures and hidden menus.
+
+The goal: **she finishes without help.**
+
+### Design principles
+
+#### D1. One thing at a time
+
+One question and one main action per screen. Everything else is quieter or hidden. *Source: keeps PRD §1, "Present
+one clear next step".*
+
+#### D2. Read it, don't remember it
+
+Everything Grace says that matters is on screen, and it stays there until she moves on. Text never changes while
+she might still be reading it. *Source: keeps PRD §3, "Do not rely on … a user remembering spoken instructions";
+changes set-up's heading, which today swaps one sentence at a time (proposal 1).*
+
+#### D3. Readable by ageing eyes
+
+Every word she is meant to read meets 4.5:1. Meaningful shapes meet 3:1. No thin weights, no pale instructions, and
+text scales without truncating. *Source: keeps PRD Visual direction and §11. Adopted Dec 17, ending this file's `pale`
+exception for Grace's unspoken words.*
+
+#### D4. Looks tappable, is tappable
+
+Every action is a bounded control with a word on it, at least 64px tall, with space around it. No icon-only
+essentials, no gestures, long presses or time limits. Nothing is ever disabled: an action that doesn't apply isn't
+shown, and one that needs something first explains it when tapped. *Source: keeps PRD Visual direction, §1 "Explain
+rather than disable", this file Buttons.*
+
+#### D5. Always show whose turn it is
+
+Listening, speaking, working and waiting each look different and say so in words, never by colour or animation
+alone. A wait longer than a moment explains itself. *Source: keeps PRD §1 "Make control and responsibility
+visible", §11.*
+
+#### D6. Nothing moves unless she did something
+
+Controls stay where they were. Motion only explains a change she caused, and it respects Reduce Motion. The
+keyboard never covers the box she is typing in or its button. *Source: keeps PRD Visual direction; adds the keyboard
+rule from the Dec 16 tablet testing.*
+
+#### D7. Safe to try
+
+Back always works. Skip and "Not now" are as easy as Yes and cost nothing: what she skips waits in Settings. Nothing
+irreversible happens without her own tap. *Source: keeps PRD §1 "Ask before acting", the equal-weight answers, and
+the Nov 30 rule that only Margaret taps Submit.*
+
+#### D8. Same meaning, same look
+
+One component per meaning, from this file. A new look for an existing meaning is a proposal, never a one-off.
+*Source: keeps this file "Color carries meaning; position and weight carry hierarchy".*
+
+#### D9. Grace stays with her on other people's pages
+
+When Google's or a website's page appears, it keeps its own design. Grace's side points to the one thing to do there,
+in her words and at her text size. *Source: keeps this file Forms, the last line; adds the guidance-half rule from
+the Dec 9 sign-in decision.*
+
+### Copy principles
+
+#### C1. One idea per sentence, one question per turn
+
+Short sentences. If Grace asks something, it is her last sentence. *Source: keeps PRD §3 and C35.*
+
+#### C2. Plain, adult words
+
+Use everyday words ("internet box", not "router"). No jargon, and no "just", "simply" or "easy". No praise for
+routine steps. *Source: keeps PRD Do's and don'ts, "Respect the person".*
+
+#### C3. Name what's on screen exactly
+
+A button is quoted with its exact label, and a thing has one name everywhere. *Source: keeps C35, "One name per
+concept, using the app's own words".*
+
+#### C4. Every problem says what happens next
+
+Say what happened, that nothing is lost when that's true, and the one thing to do. Never "Something went wrong" on
+its own. *Source: keeps PRD §10, the failure contract.*
+
+#### C5. Grace is "I"; the tablet is never "we"
+
+Grace speaks as herself. What she cannot say, such as that she needs the internet, is the tablet's grey note.
+*Source: keeps C35 and this file Grace. Open: set-up's "Let's" lines; decide whether "let's" counts as "we".*
+
+#### C6. Privacy only when asking permission
+
+Privacy is the default, so Grace never says she won't see something. She mentions it only to ask permission when she
+could see something sensitive. *Source: keeps this file Forms and the Dec 1 decision.*
+
+#### C7. Spoken and shown match
+
+Every spoken set-up line has a recording, and what's on screen is the same words. *Source: keeps the Dec 11
+recordings rule.*
+
+### Rules for every exploration
+
+1. Read these principles and the rules below first.
+2. Build only from tokens and existing components.
+3. Exploring layout never changes copy. Reformat the script's words; never rewrite, shorten or drop them.
+4. A change to the design language goes in [Proposals](#proposals) as today's rule, the proposed rule and why.
+5. Check the exploration against D1–D9 and C1–C7 before showing it, and say which principle it changes.
+6. Ask the designer one decision at a time.
+
+### Conflicts to settle
+
+These are where the project's own files disagree today:
+
+1. **Pale text: settled Dec 17.** The PRD wins: every word she is meant to read meets AA, and Grace's unspoken words
+   are in full ink. this file is updated.
+2. **Progress: not a principle, already decided.** The Dec 7 decision stands: set-up shows one quiet progress
+   line with no step names. The PRD's "no progress tracker" was written for tasks such as paying a bill, where the
+   steps vary. The PRD now says so (Dec 17).
+3. **Microphone:** PRD §1 says "The mic is off until she taps Talk"; the Nov 23 decision put the mic on by default.
+   Proposed: the Nov 23 decision wins, and the PRD line is updated.
+4. **Text size:** PRD §11 sets default text at 26sp and step headings at 32sp; this file sets `text-body` at 20 and
+   `text-display` at 40. One must be the source.
+5. **Names:** the PRD says "Eliza"; the product is Grace.
 
 ## Glass
 
@@ -297,6 +433,66 @@ The parts below the screens copy these rules and lines of the prototype.
 | `MailAttachment` | `.a-att`, `.a-att .ft` (544–545) |
 | `Rail` | `.rail` (52, 305, 652) |
 | `RailPopover` | `.rpop` (506–515), drawn by `drawPop()` (1851) |
+
+## Proposals
+
+Proposed changes to the rules in this file, each kept here until the designer accepts or declines it. A
+proposal is built only from existing tokens and components. Where it changes the design language, it says which rule
+it changes and gives the new definition, so an accepted proposal can be copied into this file word for word. The
+onboarding prototype shows them with **Design proposals: on**.
+
+| # | Status | Changes the language? |
+| --- | --- | --- |
+| 1 | Proposed | Yes, set-up's heading |
+| 2 | Accepted Dec 17, in this file | Yes, `pale` |
+| 3 | Proposed | Yes, answer chips |
+| 4 | Proposed | No, applies Buttons |
+| 5 | Proposed | No, applies Switch |
+| 6 | Proposed | No, a size step |
+
+### 1. Set-up's heading stays still while Grace speaks
+
+- **Today.** Each sentence Grace says replaces the step's heading while she says it.
+- **Proposed rule.** A set-up step's heading is its question or instruction (`text-display`, `foreground`) and does
+  not change while Grace speaks. What she says gathers under it at her word size (`text-lead`, `grace-ink`), one
+  sentence added as she says it. Only the script's existing words, reformatted: every sentence the screen
+  already shows while she speaks appears, in order, none dropped, shortened or rewritten.
+- **Why.** A slow reader loses a sentence that is swapped out before she finishes it.
+
+### 2. Grace's unspoken words: `pale` (accepted Dec 17)
+
+- **Was.** `pale` (this file, Text) was kept below AA on purpose for Grace's unspoken words.
+- **Rule now.** Every word she is meant to read meets AA. While Grace speaks, her whole reply is in full ink, so she
+  can read ahead. `pale` is left for decoration only.
+- **Correction.** I first cited the tablet's faded "Just say, Hey Grace." as `pale`. The tablet's heading is
+  `foreground`; that screenshot most likely caught its fade-in or the screen leaving. The rule still stands for
+  `GraceBubble`, which drew the unspoken rest of her reply in `pale`.
+
+### 3. Answer chips: a solid edge
+
+- **Today.** "Answer chips are Margaret's words not yet said: white, outlined in her ink, with her tail"; the
+  outline is dashed (`AnswerChip`, `stroke-dasharray 12 7`).
+- **Proposed rule.** The same chip, with the same 2px edge in `user-ink` at 70% and the same tail, drawn solid. Her
+  tail and white fill say "not yet said"; the dash goes.
+- **Why.** A dashed edge usually reads as a placeholder or something that cannot be tapped.
+
+### 4. Set-up's Back and Voice are capsules
+
+- **Today.** Set-up draws them as `bg-card` with `shadow-sm`, its own style.
+- **Proposed.** this file, Buttons: "a control floating over content … is glass or capsule". They take the capsule
+  look (`bg-glass/82`, `shadow-capsule`, `grace-ink`), as other floating controls do.
+
+### 5. Voice is a switch inside its pill
+
+- **Today.** A pill whose words flip between "Voice on" and "Voice off", which can read as the action.
+- **Proposed.** The pill says "Voice" and holds `Switch` at `size="sm"`, which Switch.tsx defines for "the track
+  inside one of Grace's pills". The switch shows the state.
+
+### 6. Listening at Grace's word size
+
+- **Today.** The listening line is `text-body-lg`, `primary`, with the bars.
+- **Proposed.** The same line, colour and bars at `text-lead`, the size of Grace's words, with `font-semibold`.
+- **Why.** In a voice-first step, whether Grace is listening is the main state on the screen.
 
 ## Changing it
 

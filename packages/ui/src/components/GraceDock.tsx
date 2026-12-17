@@ -134,7 +134,7 @@ export function GraceDock({
           "flex min-h-16 min-w-0 flex-1 cursor-text items-center gap-3 rounded-full bg-linear-to-b from-glass/80 via-glass/66 to-glass/72 py-4 pr-4 pl-6 data-multi:items-end data-multi:rounded-window",
           liquidGlass,
           "focus-within:shadow-field-focus",
-          quiet && "opacity-70",
+          quiet && "from-glass/45 via-glass/35 to-glass/40",
         )}
       >
         {!quiet && hears && (listening || !draft) && <VoiceBars state={listening ? "live" : "idle"} />}

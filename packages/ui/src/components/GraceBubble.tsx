@@ -10,7 +10,7 @@ import { VoiceBars } from "./VoiceBars.tsx";
 export type GraceBubbleProps = Omit<ComponentProps<"div">, "children"> & {
   /** What Grace has said so far, in full ink. */
   children?: ReactNode;
-  /** The rest of her reply, not yet spoken, in the same full ink as what she has said (principles.md D3: no pale words). */
+  /** The rest of her reply, not yet spoken, in the same full ink as what she has said (design.md, Principles D3: no pale words). */
   rest?: string;
   /** What she is doing beside her words: voice bars while `speaking`, dots while `thinking`, a spinner while `working`. */
   activity?: "speaking" | "thinking" | "working";
@@ -30,7 +30,7 @@ export type GraceBubbleProps = Omit<ComponentProps<"div">, "children"> & {
 
 /**
  * One of Grace's messages: her lilac bubble with a tail on the left (prototype `.gb` in `.chat-white`, `TAIL_L`).
- * While she speaks, her whole reply is in full ink, so she can read ahead (principles.md D3, Dec 17).
+ * While she speaks, her whole reply is in full ink, so she can read ahead (design.md, Principles D3, Dec 17).
  * `tone="system"` is grey: the tablet’s own words about her, such as that she needs the internet.
  * @model spec/app/conversation.md
  * @design packages/design-system/design.md#grace
