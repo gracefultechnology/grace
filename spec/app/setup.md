@@ -419,8 +419,9 @@ Skip is a way out, not an answer: on every screen that can be put off,
 except where an answer already puts it off, it is its own button in Back's
 style in the bottom-right corner, 64 px from the side and 48 px from the
 bottom, shown with the answers and faded on a reply. Saying "skip" works the
-same. On the Wi-Fi list the other answers ("I don't know") are tinted rows
-under the networks, always in view, and no answer chips show there. Her orb only introduces
+same. On the Wi-Fi list the other answers ("I don't know") are outlined rows
+24 px under the networks, edge to edge with them and always in view, and no
+answer chips show there. Her orb only introduces
 her: it shows while she says "Hello. I'm Grace. I'm going to help you set
 up your tablet." and on Home, and nowhere else. On her first screen it fades
 out in 500 ms but keeps its place, so her words never move.

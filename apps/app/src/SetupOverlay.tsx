@@ -30,9 +30,9 @@ function SampleWriting({ shown }: { shown: boolean }) {
 
 function UnsureRows({ answers, chosen, pick }: { answers: readonly string[]; chosen: string | undefined; pick: (label: string) => void }) {
   return (
-    <div className="mt-1 flex w-full flex-col gap-4 px-1">
+    <div className="mt-3 flex w-full flex-col gap-4 pr-2">
       {answers.map((label) => (
-        <ListRow key={label} title={label} leading={<CircleHelp aria-hidden size={30} strokeWidth={2.2} className="flex-none" />} onClick={() => pick(label)} className={cn("min-h-[76px] bg-accent text-accent-foreground transition-opacity duration-300 [&_*]:text-accent-foreground", chosen !== undefined && chosen !== label && "pointer-events-none opacity-0")} />
+        <ListRow key={label} title={label} leading={<CircleHelp aria-hidden size={28} strokeWidth={2} className="flex-none text-muted-foreground" />} chevron onClick={() => pick(label)} className={cn("min-h-[76px] border-2 border-solid border-user-ink/60 bg-transparent transition-opacity duration-300 [&_.font-bold]:font-medium", chosen !== undefined && chosen !== label && "pointer-events-none opacity-0")} />
       ))}
     </div>
   );

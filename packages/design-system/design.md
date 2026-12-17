@@ -317,6 +317,11 @@ action is Forget this network (`tinted-warn`), confirmed in a dialog. A network'
 The rail's Wi‑Fi mark follows the same states: the signal arcs lit to the network's strength while connected, lit
 in turn while joining, struck through in `destructive` while there is no internet.
 
+In set-up the networks list is the answer, so its other answers ("I don't know") are rows of the same list, quieter
+than a network so hers leads: an outline on the background (no fill, no shadow, 2px `user-ink` at 60%, 3.7:1),
+medium words, a grey help icon where a network has its signal, and the chevron; 24px below the list, under the scrolling networks so they are always in view (Dec 17); no answer
+bubbles sit under a list.
+
 ## Offline
 
 One mark, one fix, quiet consequences, as iOS shows it: the status bar carries the mark, and an app says only what

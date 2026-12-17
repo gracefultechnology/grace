@@ -66,14 +66,16 @@ it("shows the Wi-Fi password as she types or says it, hides it on Hide, and keep
   await expect.element(unsure, { timeout: 30000 }).toBeVisible();
   const network = page.getByRole("listitem").filter({ hasText: "Synthetic Home" }).element().getBoundingClientRect();
   const row = unsure.element().parentElement;
-  const tint = document.body.appendChild(Object.assign(document.createElement("div"), { className: "bg-accent" }));
+  const edges = row?.getBoundingClientRect();
+  const clear = document.body.appendChild(Object.assign(document.createElement("div"), { className: "bg-transparent" }));
   expect({
-    below: Math.round((row?.getBoundingClientRect().top ?? 0) - network.bottom),
-    wide: Math.round(row?.getBoundingClientRect().width ?? 0) === Math.round(network.width),
-    tinted: row ? getComputedStyle(row).backgroundColor : "",
+    below: Math.round((edges?.top ?? 0) - network.bottom),
+    sides: [Math.round((edges?.left ?? 0) - network.left), Math.round((edges?.right ?? 0) - network.right)],
+    fill: row ? getComputedStyle(row).backgroundColor : "",
+    outline: row ? getComputedStyle(row).borderTopWidth : "",
     bubbles: document.querySelectorAll(".fixed.inset-0.z-25 [data-label] svg path").length,
-  }).toEqual({ below: 16, wide: true, tinted: getComputedStyle(tint).backgroundColor, bubbles: 0 });
-  tint.remove();
+  }).toEqual({ below: 24, sides: [0, 0], fill: getComputedStyle(clear).backgroundColor, outline: "2px", bubbles: 0 });
+  clear.remove();
   await act(() => userEvent.click(unsure));
   await expect.element(page.getByText("Is it one of these?").first(), { timeout: 30000 }).toBeVisible();
   await act(() => userEvent.click(page.getByRole("button", { name: /Synthetic Home/u })));
