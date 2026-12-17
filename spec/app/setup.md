@@ -438,8 +438,11 @@ under the list spans it edge to edge: "Previous page" at its left,
 Each keeps its place on every page and is hidden where there is nowhere to
 go, so nothing moves between pages. Her orb only introduces
 her: it shows while she says "Hello. I'm Grace. I'm going to help you set
-up your tablet." and on Home, and nowhere else. On her first screen it fades
-out in 500 ms but keeps its place, so her words never move.
+up your tablet." and on Home, and nowhere else. On her first screen it sits
+above the question, takes no room in the centred group and fades out in
+500 ms, so her words never move. Until her voice starts on a screen that
+opens with an introduction, the heading shows the introduction's first
+sentence, never the question.
 
 Each screen centres its words and answers in the space under the header, at
 least 24 px below it, in one order on every step: the question (and on the

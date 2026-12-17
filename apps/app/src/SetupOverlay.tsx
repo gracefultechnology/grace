@@ -5,7 +5,7 @@ import { ChevronDown, ChevronLeft, ChevronUp, Volume2, VolumeX } from "lucide-re
 import { type FormEvent, type ReactNode, useCallback, useReducer, useRef, useState, useSyncExternalStore } from "react";
 import { type Setup, canRetryEnd, showsSetUp } from "../gen/app__setup.ts";
 import { SetupOnboarding } from "./setupOnboarding.vibe";
-import { boxed, canGoBack, chipsOf, ctxOf, lastOf, nodeNow, nodes, progressAt, steps } from "./setupScript.ts";
+import { boxed, canGoBack, chipsOf, ctxOf, lastOf, nodeNow, nodes, progressAt, sentences, steps } from "./setupScript.ts";
 import { SetupSpeech } from "./setupSpeech.vibe";
 import { useRuntime, useSetupSelector, useSetupTalk } from "./useApp.ts";
 import { barWeights, voiceLevel } from "./voiceLevel.ts";
@@ -185,7 +185,8 @@ function SetupScreen({ setup }: { setup: Setup }) {
   const chipList = offered.filter((chip) => !chip.skip);
   const skipping = offered.length !== chipList.length;
   const talkingView = status === "talking" || Boolean(reply?.held);
-  const heading = talk.waiting === "slow" ? "This is taking longer than usual. I’m still getting your account." : talk.waiting ? "One moment…" : !talk.started || (talkingView && line === "") ? lastHeading : talkingView && line !== undefined ? line : node.show(ctx);
+  const opening = !talkingView && status === "idle" && talk.asked !== true && node.intro ? sentences(node.intro(ctx))[0] : undefined;
+  const heading = talk.waiting === "slow" ? "This is taking longer than usual. I’m still getting your account." : talk.waiting ? "One moment…" : !talk.started || (talkingView && line === "") ? lastHeading : talkingView && line !== undefined ? line : (opening ?? node.show(ctx));
   if (heading && heading !== lastHeading) setLastHeading(heading);
   const answering = talk.started && (status !== "talking" || Boolean(reply) || talk.asked === true);
   const meeting = last.id === "meet" || last.id === "meetMore";
@@ -242,8 +243,8 @@ function SetupScreen({ setup }: { setup: Setup }) {
         {(skipping || (cornerWays && chipList.length > 0)) && !reply?.held && !sheet && <Corner answers={cornerWays ? chipList.map((chip) => chip.label) : []} skipping={skipping} shown={answering} chosen={reply ? (reply.chip ?? "") : undefined} pick={pick} />}
         <div data-lifts style={{ paddingTop: 24, transform: shift ? `translateY(${String(-shift)}px)` : undefined }} onTransitionEnd={(event) => event.target === event.currentTarget && settle()} className="flex min-h-0 w-full max-w-[920px] flex-1 flex-col items-center justify-center gap-6 text-center transition-[transform] duration-300 ease-out">
           <style>{"@keyframes grace-line{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}"}</style>
-          {meeting && <div aria-hidden className={cn("pointer-events-none transition-opacity duration-500 ease-out", !introducing && "opacity-0")}><GraceOrb glow="welcome" size={132} animated /></div>}
           <div className="relative flex w-full flex-col items-center gap-6">
+          {meeting && <div aria-hidden className={cn("pointer-events-none absolute bottom-full left-1/2 mb-6 -translate-x-1/2 transition-opacity duration-500 ease-out", !introducing && "opacity-0")}><GraceOrb glow="welcome" size={132} animated /></div>}
           <h1 key={heading} className="m-0 max-w-[860px] text-display leading-[1.15] font-semibold text-balance text-foreground motion-safe:[animation:grace-line_450ms_ease-out]">
             {heading}
           </h1>

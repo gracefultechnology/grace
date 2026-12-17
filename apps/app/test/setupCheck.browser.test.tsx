@@ -1,0 +1,247 @@
+// spec/app/setup.md, "Story: Set up my tablet"; spec/app/setup.md, "Inside a step, Grace follows the voice onboarding script"
+import { registerPlugin } from "@capacitor/core";
+import type { WiFiNetwork, WiFiPlugin } from "@elizaos/os-bridges";
+import { ManagedRuntime } from "effect";
+import { act } from "react";
+import { expect, it, vi } from "vitest";
+import { page, userEvent } from "vitest/browser";
+import "../src/main.css";
+
+const home: WiFiNetwork = { ssid: "Synthetic Home", bssid: "02:11:22:33:44:66", rssi: -50, frequency: 2412, capabilities: "", secured: true, security: "wpa2" };
+const nearby: WiFiNetwork[] = [home, ...["Cafe", "Library", "Garden", "Studio"].map((place, at) => ({ ...home, ssid: `Synthetic ${place}`, bssid: `02:11:22:33:44:8${String(at)}`, rssi: -60 - at * 5 }))];
+const tablet = { ssid: null as string | null, listening: 0 };
+const wifi: WiFiPlugin = {
+  checkPermissions: () => Promise.resolve({ location: "granted" }),
+  requestPermissions: () => Promise.resolve({ location: "granted" }),
+  getCapabilities: () => Promise.resolve({ sdk: 34, approvedJoin: true, internetPanel: true }),
+  openInternetPanel: () => Promise.resolve(),
+  getWifiState: () => Promise.resolve({ enabled: true, connected: tablet.ssid !== null, rssi: null }),
+  getConnectedNetwork: () => Promise.resolve({ network: tablet.ssid === null ? null : home }),
+  listAvailableNetworks: () => Promise.resolve({ networks: nearby }),
+  connectToNetwork: () => Promise.resolve({ success: false }),
+  disconnectFromNetwork: () => Promise.resolve({ success: true }),
+  getConnectivity: () => Promise.resolve({ online: tablet.ssid !== null, validated: tablet.ssid !== null, captivePortal: false, ssid: tablet.ssid }),
+  addNetworkWithApproval: () => Promise.reject(new Error("Grace joins networks herself")),
+};
+const device = {
+  getDevice: () => Promise.reject(new Error("no display on a browser test")),
+  setBrightness: () => Promise.resolve({}),
+  setVolume: () => Promise.resolve({}),
+  getWifiSignIn: () => Promise.resolve({ required: false, validated: tablet.ssid !== null, access: tablet.ssid === null ? [] : [home] }),
+  joinWifi: (options: { ssid: string; password?: string }) => {
+    if (options.password?.toLowerCase() !== "synthetic24") return Promise.resolve({ status: "wrongPassword" });
+    tablet.ssid = options.ssid;
+    return Promise.resolve({ status: "connected" });
+  },
+  turnOnWifi: () => Promise.resolve(),
+  forgetWifi: () => Promise.resolve(),
+  voiceStatus: () => Promise.resolve({ speaks: false, hears: true }),
+  speak: () => Promise.resolve({ done: true }),
+  stopSpeaking: () => Promise.resolve(),
+  listen: () => { tablet.listening += 1; return Promise.resolve(); },
+  stopListening: () => Promise.resolve(),
+  clearSpelled: () => Promise.resolve(),
+  noteTap: () => Promise.resolve(),
+  addListener: () => Promise.resolve({ remove: () => Promise.resolve() }),
+};
+registerPlugin("ElizaWiFi", { web: () => wifi });
+registerPlugin("GraceDevice", { web: () => device });
+
+const rule = { centre: 4, questionToListening: 24, listeningToAnswers: 16, tolerance: 3, minButton: 64, still: 2 };
+const typedOrList = new Set(["wifi", "password", "phone", "name"]);
+type Result = { readonly step: string; readonly rule: string; readonly ok: boolean; readonly seen: string };
+
+const overlay = () => document.querySelector(".fixed.inset-0.z-25");
+const heading = () => overlay()?.querySelector("h1")?.textContent ?? "";
+const shown = (element: Element) => {
+  const style = getComputedStyle(element);
+  return element.getBoundingClientRect().height > 0 && style.visibility !== "hidden" && Number(style.opacity) > 0.05;
+};
+const placeOf = (element: Element | null | undefined) => {
+  let top = 0;
+  for (let at = element instanceof HTMLElement ? element : null; at; at = at.offsetParent instanceof HTMLElement ? at.offsetParent : null) top += at.offsetTop;
+  return top;
+};
+const listeningLine = () => [...(overlay()?.querySelectorAll("[role=status]") ?? [])].find((line) => /Listening|Tap |Type /u.test(line.textContent) && shown(line));
+const probe = (className: string) => getComputedStyle(document.body.appendChild(Object.assign(document.createElement("div"), { className }))).backgroundColor;
+
+function measure() {
+  const screen = overlay();
+  const column = screen?.querySelector("[data-lifts]");
+  const title = screen?.querySelector("h1");
+  if (!screen || !column || !title) return undefined;
+  const words = document.createRange();
+  words.selectNodeContents(title);
+  const text = words.getBoundingClientRect();
+  const sample = screen.querySelector("[aria-label='Sample writing']");
+  const above = Math.max(text.bottom, sample && shown(sample) ? sample.getBoundingClientRect().bottom : 0);
+  const listening = listeningLine();
+  const answers = [...column.querySelectorAll("input, [role=list] > *, [data-label], button")].filter(shown);
+  const answerTops = answers.map((answer) => answer.getBoundingClientRect().top);
+  const content = [title, sample, listening, ...answers].filter((part): part is Element => part instanceof Element && shown(part)).map((part) => part.getBoundingClientRect());
+  const bottom = Math.max(...content.map((part) => part.bottom));
+  const room = column.getBoundingClientRect();
+  const [primary, white] = [probe("bg-primary"), probe("bg-card")];
+  const buttons = [...screen.querySelectorAll("button, label")].filter(shown).filter((element) => !(element.tagName === "BUTTON" && element.closest("label")));
+  const cornerBottom = Math.max(0, ...buttons.filter((element) => element.textContent.trim() === "Skip").map((element) => element.getBoundingClientRect().bottom));
+  return {
+    centre: Math.round((text.top + bottom) / 2 - (room.top + 24 + room.bottom) / 2),
+    questionToListening: listening ? Math.round(listening.getBoundingClientRect().top - above) : undefined,
+    listeningToAnswers: listening && answerTops.length > 0 ? Math.round(Math.min(...answerTops) - listening.getBoundingClientRect().bottom) : undefined,
+    cornerBottom: cornerBottom > 0 ? Math.round(cornerBottom) : undefined,
+    buttons: buttons.map((element) => {
+      const style = getComputedStyle(element);
+      const box = element.getBoundingClientRect();
+      const alpha = /\/\s*([\d.]+)\)|rgba\([^)]*,\s*([\d.]+)\)/u.exec(style.backgroundColor);
+      const filled = !(alpha && Number(alpha[1] ?? alpha[2]) < 0.05);
+      return {
+        label: (element.textContent.trim() || element.getAttribute("aria-label") || "").slice(0, 30),
+        height: Math.round(box.height),
+        filled,
+        primary: filled && style.backgroundColor === primary,
+        white: filled && style.backgroundColor === white,
+        edge: parseFloat(style.borderTopWidth),
+        bubble: element.querySelector("svg path") !== null && element.querySelector("svg.lucide") === null,
+        inColumn: column.contains(element),
+        submit: element instanceof HTMLButtonElement && element.type === "submit",
+        disabled: element instanceof HTMLButtonElement && element.disabled,
+        bottom: Math.round(box.bottom),
+        row: element.closest("[role=list]") !== null,
+      };
+    }),
+  };
+}
+
+function judge(step: string, moved: number, check: (rule: string, ok: boolean, seen: string) => void) {
+  const m = measure();
+  if (!m) return check("screen found", false, "no set-up screen");
+  check(`nothing moves (≤${String(rule.still)}px)`, moved <= rule.still, `${String(moved)}px`);
+  check(`group centred (±${String(rule.centre)}px)`, Math.abs(m.centre) <= rule.centre, `${String(m.centre)}px`);
+  if (m.questionToListening !== undefined) check(`${String(rule.questionToListening)}px question → listening`, Math.abs(m.questionToListening - rule.questionToListening) <= rule.tolerance, `${String(m.questionToListening)}px`);
+  if (m.listeningToAnswers !== undefined) check(`${String(rule.listeningToAnswers)}px listening → answers`, Math.abs(m.listeningToAnswers - rule.listeningToAnswers) <= rule.tolerance + 1, `${String(m.listeningToAnswers)}px`);
+  const small = m.buttons.filter((button) => button.height < rule.minButton && !button.row);
+  check(`every button ≥${String(rule.minButton)}px`, small.length === 0, small.map((button) => `${button.label} ${String(button.height)}px`).join(", ") || "all");
+  const bare = m.buttons.filter((button) => !button.filled && !button.edge && !button.bubble && !button.row);
+  check("every button bounded", bare.length === 0, bare.map((button) => button.label).join(", ") || "all");
+  const wrongPrimary = m.buttons.filter((button) => button.primary && !button.submit);
+  check("solid primary only for the step forward", wrongPrimary.length === 0, wrongPrimary.map((button) => button.label).join(", ") || "ok");
+  const done = m.buttons.filter((button) => button.label === "Done");
+  if (done.length > 0) check("Done solid, never off", done.every((button) => button.primary && !button.disabled), done.map((button) => `${button.primary ? "solid" : "pale"}${button.disabled ? " disabled" : ""}`).join());
+  const frame = m.buttons.filter((button) => !button.inColumn && !button.bubble);
+  const notOutlined = frame.filter((button) => button.filled || button.edge < 2);
+  check("frame buttons outlined", notOutlined.length === 0, notOutlined.map((button) => button.label).join(", ") || "ok");
+  const pages = m.buttons.filter((button) => /page$/u.test(button.label));
+  if (pages.length > 0) check("page buttons white", pages.every((button) => button.white), pages.map((button) => button.label).join());
+  if (typedOrList.has(step)) {
+    const bubbles = m.buttons.filter((button) => button.bubble && button.inColumn);
+    check("ways out in the corner, not the middle", bubbles.length === 0, bubbles.map((button) => button.label).join(", ") || "corner");
+  }
+  const cornerOff = m.buttons.filter((button) => !button.inColumn && m.cornerBottom !== undefined && button.bottom > 600 && button.bottom !== m.cornerBottom);
+  check("corner buttons on one line", cornerOff.length === 0, cornerOff.map((button) => button.label).join(", ") || "ok");
+  if (m.buttons.some((button) => button.label === "Skip")) check("no “Not now” beside Skip", !m.buttons.some((button) => button.label === "Not now"), "ok");
+}
+
+const pause = async (ms: number) => {
+  const until = Date.now() + ms;
+  await expect.poll(() => Date.now() >= until, { timeout: ms + 5000, interval: Math.min(ms, 50) }).toBe(true);
+};
+
+const answersNow = () => [...(overlay()?.querySelectorAll("[data-label], [role=listitem], form, h1 + * button") ?? [])].map((answer) => answer.getAttribute("data-label") ?? answer.tagName).join("|");
+async function settle(from: string, ready: () => boolean) {
+  let screenOf = "";
+  const places: number[] = [];
+  let listeningSince = 0;
+  let quietOn = "";
+  let quietSince = Date.now();
+  for (const started = Date.now(); Date.now() - started < 45000; await pause(100)) {
+    const words = heading();
+    if (answersNow() === from || words === "") continue;
+    if (answersNow() !== screenOf) [screenOf, places.length] = [answersNow(), 0];
+    places.push(placeOf(overlay()?.querySelector("h1")));
+    const audio = document.querySelector("audio");
+    const now = `${words}|${String(audio?.paused ?? true)}`;
+    if (now !== quietOn) [quietOn, quietSince] = [now, Date.now()];
+    if (!ready()) continue;
+    if (listeningLine() && listeningSince === 0) listeningSince = Date.now();
+    if (listeningSince > 0 && Date.now() - listeningSince > 900) break;
+    const answers = [...(overlay()?.querySelectorAll("[data-label], [role=listitem], form, button") ?? [])].some((element) => shown(element) && !element.closest("header") && /^(?!Back$)/u.test(element.textContent.trim()) && element.closest("[data-lifts], .absolute.right-16") !== null);
+    if (listeningSince === 0 && (audio?.paused ?? true) && (answers || words === "Just say, “Hey Grace.”") && Date.now() - quietSince > 2500) break;
+  }
+  return places.length > 0 ? Math.max(...places) - Math.min(...places) : 0;
+}
+
+async function walk(online: boolean, journey: (step: Step, tools: Tools) => Promise<void>) {
+  const { application } = await import("../src/app.vibe");
+  const { mockNetworkReach, mount } = await import("./screen.tsx");
+  await page.viewport(1280, 800);
+  await mockNetworkReach()(online);
+  const slow = vi.spyOn(HTMLMediaElement.prototype, "play").mockImplementationOnce(function playSlowly(this: HTMLMediaElement) {
+    return pause(1200).then(() => this.play());
+  });
+  const results: Result[] = [];
+  const openings: string[] = [];
+  const watch = new MutationObserver(() => {
+    const words = heading();
+    if (words && openings.at(-1) !== words && openings.length < 12) openings.push(words);
+  });
+  watch.observe(document.body, { subtree: true, childList: true, characterData: true });
+  const runtime = ManagedRuntime.make(application(undefined, undefined, { native: false, onboarding: true }));
+  await mount(runtime);
+  const tap = (name: string | RegExp) => act(() => userEvent.click(page.getByRole("button", { name, exact: typeof name === "string" }), { timeout: 20000 }));
+  const type = async (words: string) => {
+    await act(() => userEvent.fill(page.getByRole("textbox"), words, { timeout: 10000 }));
+    await tap("Done");
+  };
+  const seen = (name: string) => [...(overlay()?.querySelectorAll("button") ?? [])].some((button) => button.textContent.trim() === name && shown(button));
+  const boxed = (words: string) => heading().toLowerCase().includes(words) && [...(overlay()?.querySelectorAll("form") ?? [])].some(shown);
+  let last = "";
+  const step: Step = async (name, ready, then) => {
+    const moved = await settle(last, ready);
+    await pause(600);
+    judge(name, moved, (rule, ok, said) => results.push({ step: name, rule, ok, seen: said }));
+    last = answersNow();
+    await then();
+  };
+  await step("meet", () => seen("Yes"), () => tap("Yes"));
+  watch.disconnect();
+  const question = openings.findIndex((words) => words.endsWith("?"));
+  const intro = openings.findIndex((words) => words.includes("Grace"));
+  results.push({ step: "opening", rule: "Grace says hello before any question", ok: openings[0] === "Hello.", seen: openings.join(" → ") });
+  results.push({ step: "opening", rule: "she says who she is before she asks", ok: intro >= 0 && intro < question, seen: openings.join(" → ") });
+  await step("reading", () => seen("Yes") && heading().includes("easy to read"), () => tap("Yes"));
+  await journey(step, { tap, type, seen, boxed, results });
+  slow.mockRestore();
+  return results;
+}
+
+type Tools = { readonly tap: (name: string | RegExp) => Promise<void>; readonly type: (words: string) => Promise<void>; readonly seen: (name: string) => boolean; readonly boxed: (words: string) => boolean; readonly results: Result[] };
+type Step = (name: string, ready: () => boolean, then: () => Promise<unknown>) => Promise<void>;
+const failures = (results: readonly Result[]) => ({ failed: results.filter((result) => !result.ok).map((result) => `${result.step}: ${result.rule} (${result.seen})`), steps: [...new Set(results.map((result) => result.step))] });
+
+it("holds the Wi‑Fi steps to the layout rules, with a slow voice and an open microphone", async () => {
+  const results = await walk(false, async (step, { tap, type, seen, boxed, results: out }) => {
+    await step("wifi", () => seen("Next page"), async () => {
+      const line = () => [...(overlay()?.querySelectorAll("button, span") ?? [])].filter((element) => /page$|^Page \d of \d$/u.test(element.textContent.trim())).map((element) => Math.round(element.getBoundingClientRect().left)).join("/");
+      const before = line();
+      await tap("Next page");
+      await pause(400);
+      out.push({ step: "wifi page 2", rule: "page line keeps its places", ok: before === line(), seen: `${before} → ${line()}` });
+      await tap("Previous page");
+      await tap(/Synthetic Home/u);
+    });
+    await step("password", () => boxed("password"), () => type("synthetic9"));
+    await step("wifiFar", () => seen("Choose another network"), () => tap("Choose another network"));
+    await step("wifi again", () => seen("Next page"), () => Promise.resolve());
+  });
+  expect(failures(results)).toEqual({ failed: [], steps: ["meet", "opening", "reading", "wifi", "wifi page 2", "password", "wifiFar", "wifi again"] });
+}, 600000);
+
+it("holds the account steps to the layout rules, with a slow voice and an open microphone", async () => {
+  const results = await walk(true, async (step, { tap, type, seen, boxed }) => {
+    await step("account", () => seen("Something else"), () => tap("Something else"));
+    await step("phone", () => boxed("phone"), () => type("5551234567"));
+    await step("name", () => boxed("call you"), () => type("Margaret"));
+    await step("together", () => heading() === "Say “Hey Grace”", () => Promise.resolve());
+  });
+  expect(failures(results)).toEqual({ failed: [], steps: ["meet", "opening", "reading", "account", "phone", "name", "together"] });
+}, 600000);
