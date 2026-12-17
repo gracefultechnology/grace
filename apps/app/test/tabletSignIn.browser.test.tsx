@@ -5,6 +5,9 @@ import { expect, it, onTestFinished, vi } from "vitest";
 import { cdp, page, userEvent } from "vitest/browser";
 import { application } from "../src/app.vibe";
 import { AccountActions } from "../src/graceAccount.vibe";
+import { App } from "../src/App.tsx";
+import { webView } from "../src/surfacePlugin.ts";
+import { createRoot } from "react-dom/client";
 import type { PasswordVault } from "../src/passwords.vibe";
 import type { PasswordBackupPlugin } from "../src/surfacePlugin.ts";
 import { actOnScreen, browserBillingSnapshot, startQaProbes, tabletView } from "./screen.tsx";
@@ -217,139 +220,83 @@ it.each(["confirmed", "interrupted"] as const)('Redeem and reconnect Google (%s)
   });
 });
 
-it('Retry tablet sign-in (spec/app/setup.md, "Story: Sign in to Grace and manage my subscription")', async () => {
+it('Hand the tablet only its own verified return (spec/app/setup.md, "Story: Sign in to Grace and manage my subscription"; spec/app/setup.md, "Google sign-in stays with the surface that started it")', async () => {
   const original = location.href;
-  const pending = sessionStorage.getItem("grace-device-sign-in");
+  const saved = ["grace-device-sign-in", "grace-tablet-visit"].map((key) => [key, sessionStorage.getItem(key)] as const);
   const challenge = "a".repeat(43);
-  const state = "b".repeat(43);
-  const destination = new URL(original);
-  destination.searchParams.set("device_challenge", challenge);
-  destination.searchParams.set("device_state", state);
-  history.replaceState(null, "", destination);
-  const callback = new URL("https://app.graceforseniors.com/android/auth/callback");
-  callback.searchParams.set("state", state);
-  callback.searchParams.set("code", "c".repeat(64));
-  const proof = callback.pathname + callback.search;
-  const ambiguous = new URL(callback);
-  ambiguous.searchParams.append("code", "d".repeat(64));
-  const rejectedRedirects = [
-    new URL(proof, "http://localhost:5173"),
-    new URL(proof, "https://elsewhere.example.test"),
-    ambiguous,
-  ];
-  const returns: string[] = [];
-  const returned = Latch.makeUnsafe();
-  const browser = cdp();
-  const captureReturn = async ({ request, requestId }: { request: { url: string }; requestId: string }) => {
-    returns.push(request.url);
-    await browser.send("Fetch.fulfillRequest", { requestId, responseCode: 204 });
-    returned.openUnsafe();
-  };
-  browser.on("Fetch.requestPaused", captureReturn);
+  const went: string[] = [];
+  const browser = webView.window;
+  const navigation = { get href() { return location.href; }, assign: (url: string | URL) => { went.push(String(url)); } };
+  webView.window = new Proxy(window, { get: (target, key) => (key === "location" ? navigation : Reflect.get(target, key) as unknown) });
   let accountId = "tablet-owner";
+  let reply: (state: string) => Response = () => new Response(null, { status: 503 });
   const authorizations: unknown[] = [];
-  const authorizationArrived = Latch.makeUnsafe();
-  let beforeReply: ((path: string) => Promise<void>) | undefined;
+  let loggedOut = 0;
   const network = window.fetch.bind(window);
   const service = vi.spyOn(window, "fetch").mockImplementation(async (input, init) => {
     const path = typeof input === "string" ? new URL(input, location.href).pathname : "";
-    await beforeReply?.(path);
     if (path === "/api/auth/session") return Response.json({ account: { id: accountId, email: accountId + "@example.test" } });
+    if (path === "/api/auth/logout") { loggedOut += 1; return new Response(null, { status: 204 }); }
     if (path === "/api/v1/billing/limits") return Response.json(browserBillingSnapshot());
-    if (path === "/api/v1/eliza/google/status") return Response.json({ accountId, provider: "google", side: "owner", mode: "cloud_managed", configured: false, connected: false, grantedCapabilities: [], identity: null });
+    if (path === "/api/v1/eliza/google/status") return Response.json({ accountId, provider: "google", side: "owner", mode: "cloud_managed", configured: true, connected: true, grantedCapabilities: ["google.basic_identity", "google.gmail.triage", "google.calendar.read"], identity: null });
     if (path !== "/api/auth/device/authorize") return network(input, init);
-    authorizations.push(await new Response(init?.body).json());
-    authorizationArrived.openUnsafe();
-    if (authorizations.length === 1) return new Response(null, { status: 503 });
-    return Response.json({ redirectUrl: (rejectedRedirects[authorizations.length - 2] ?? callback).href });
+    const body = await new Response(init?.body).json() as { state: string };
+    authorizations.push(body);
+    return reply(body.state);
   });
+  const runtimes: { dispose: () => Promise<void> }[] = [];
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
   onTestFinished(async () => {
-    browser.off("Fetch.requestPaused", captureReturn);
+    await act(() => Promise.resolve(root.unmount()));
+    await Promise.all(runtimes.map((one) => one.dispose()));
     service.mockRestore();
+    webView.window = browser;
+    host.remove();
     history.replaceState(null, "", original);
-    if (pending === null) sessionStorage.removeItem("grace-device-sign-in");
-    else sessionStorage.setItem("grace-device-sign-in", pending);
-    await browser.send("Fetch.disable");
+    for (const [key, value] of saved) if (value === null) sessionStorage.removeItem(key); else sessionStorage.setItem(key, value);
   });
-  await browser.send("Fetch.enable", { patterns: [{ urlPattern: "*/android/auth/callback*", resourceType: "Document" }] });
-  let runtime = ManagedRuntime.make(application(undefined));
-  let view = tabletView(runtime);
-  onTestFinished(() => view.dispose());
-  await view.render();
+  const callback = (state: string, origin = "https://app.graceforseniors.com", codes = ["c".repeat(64)]) => {
+    const url = new URL("/android/auth/callback", origin);
+    url.searchParams.set("state", state);
+    for (const code of codes) url.searchParams.append("code", code);
+    return url;
+  };
+  const backFromGoogle = async (state: string) => {
+    const before = { went: went.length, authorized: authorizations.length, loggedOut };
+    history.replaceState(null, "", new URL(original).pathname + "#account");
+    sessionStorage.setItem("grace-device-sign-in", JSON.stringify({ challenge, state }));
+    sessionStorage.setItem("grace-tablet-visit", "TabletWebSignIn");
+    const runtime = ManagedRuntime.make(application(undefined));
+    runtimes.push(runtime);
+    await act(() => Promise.resolve(root.render(<App key={state} runtime={runtime} />)));
+    await expect.poll(() => went.length).toBe(before.went + 1);
+    expect(page.getByRole("button", { name: "Sign in on tablet" }).query()).toBeNull();
+    return { to: went.at(-1), authorized: authorizations.slice(before.authorized), loggedOut: loggedOut - before.loggedOut };
+  };
+  const refused = "https://app.graceforseniors.com/android/auth/callback?ended=google";
+  const state = (letter: string) => letter.repeat(43);
 
-  const signIn = page.getByRole("button", { name: "Sign in on tablet" });
-  const firstChoice = { challenge, state, expectedAccountId: accountId };
-  await act(() => userEvent.click(signIn));
-  await expect.element(page.getByRole("alert")).toBeVisible();
-  await expect.element(signIn).toBeEnabled();
-  const retries = [firstChoice];
-  expect(authorizations).toEqual(retries);
-  for (let retried = 0; retried < rejectedRedirects.length; retried++) {
-    authorizationArrived.closeUnsafe();
-    await act(() => userEvent.click(signIn));
-    await Effect.runPromise(authorizationArrived.await);
-    retries.push(firstChoice);
-    expect(authorizations).toEqual(retries);
-    await expect.element(page.getByRole("button", { name: "Cancel tablet sign-in" })).toBeVisible();
-    await expect.element(signIn).toBeEnabled();
-    expect(returns).toEqual([]);
+  expect(await backFromGoogle(state("b"))).toEqual({ to: refused, authorized: [{ challenge, state: state("b"), expectedAccountId: "tablet-owner" }], loggedOut: 1 });
+  const unsafe: readonly ((asked: string) => URL)[] = [
+    (asked) => callback(asked, "http://localhost:5173"),
+    (asked) => callback(asked, "https://elsewhere.example.test"),
+    (asked) => callback(asked, undefined, ["c".repeat(64), "d".repeat(64)]),
+    () => callback(state("z")),
+    (asked) => callback(asked, undefined, ["short"]),
+  ];
+  for (const [index, redirect] of unsafe.entries()) {
+    const asked = state(String.fromCharCode(101 + index));
+    reply = (sent) => Response.json({ redirectUrl: redirect(sent).href });
+    const visit = await backFromGoogle(asked);
+    expect(visit).toEqual({ to: refused, authorized: [{ challenge, state: asked, expectedAccountId: "tablet-owner" }], loggedOut: 1 });
   }
 
   accountId = "second-owner";
-  await act(() => userEvent.click(signIn));
-  await expect.element(page.getByText("Sign in on your tablet as second-owner@example.test?")).toBeVisible();
-  await expect.element(signIn).toBeEnabled();
-  expect(authorizations).toEqual(retries);
-  await act(() => userEvent.click(signIn));
-  await Effect.runPromise(returned.await);
-  expect(returns).toEqual([callback.href]);
-  expect(authorizations).toEqual([...retries, { challenge, state, expectedAccountId: accountId }]);
-  await expect.element(signIn).not.toBeInTheDocument();
-  const dispatched = [...returns];
-
-  const cancel = page.getByRole("button", { name: "Cancel tablet sign-in" });
-  const click = (name: string) => act(() => userEvent.click(page.getByRole("button", { name, exact: true })));
-  for (const path of ["/api/auth/session", "/api/auth/device/authorize"]) {
-    await view.dispose();
-    const nextState = (path.endsWith("session") ? "e" : "f").repeat(43);
-    destination.searchParams.set("device_state", nextState);
-    callback.searchParams.set("state", nextState);
-    history.replaceState(null, "", destination);
-    runtime = ManagedRuntime.make(application(undefined));
-    view = tabletView(runtime);
-    await view.render();
-    await expect.element(signIn).toBeEnabled();
-    const sent = authorizations.length;
-    const arrived = Latch.makeUnsafe();
-    const reply = Latch.makeUnsafe();
-    beforeReply = async (requested) => {
-      if (requested !== path) return;
-      beforeReply = undefined;
-      arrived.openUnsafe();
-      await Effect.runPromise(reply.await);
-    };
-    try {
-      await act(() => userEvent.click(signIn));
-      await Effect.runPromise(arrived.await);
-      await expect.element(signIn).toBeDisabled();
-      await expect.element(cancel).toBeEnabled();
-      if (path.endsWith("authorize")) {
-        await click("Text size");
-        await expect.element(cancel).not.toBeInTheDocument();
-        await click("Account");
-      }
-      await act(() => userEvent.click(cancel));
-      await expect.element(cancel).not.toBeInTheDocument();
-    } finally {
-      beforeReply = undefined;
-      reply.openUnsafe();
-    }
-    await act(() => runtime.runPromise(Effect.flatMap(AccountActions, (actions) => actions.run({ kind: "refresh" }))));
-    await expect.element(page.getByRole("button", { name: "Sign out", exact: true })).toBeEnabled();
-    expect(authorizations.slice(sent)).toEqual(path.endsWith("session") ? [] : [{ challenge, state: nextState, expectedAccountId: accountId }]);
-    expect(returns).toEqual(dispatched);
-    expect(page.getByRole("alert").query()).toBeNull();
-  }
+  reply = (sent) => Response.json({ redirectUrl: callback(sent).href });
+  const approved = await backFromGoogle(state("k"));
+  expect(approved).toEqual({ to: callback(state("k")).href, authorized: [{ challenge, state: state("k"), expectedAccountId: "second-owner" }], loggedOut: 1 });
+  expect(went.filter((url) => url.includes("code="))).toEqual([callback(state("k")).href]);
 });
 
 it('Retry tablet sign-in inside Grace (spec/app/setup.md, "Google sign-in stays with the surface that started it"; spec/app/setup.md, "A supported email code can sign in on the tablet")', async () => {
