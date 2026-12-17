@@ -144,9 +144,13 @@ const tabletPackage = "technology.graceful.grace"
 const forTablet = (url: URL) => /Android/u.test(webView.window.navigator.userAgent)
   ? new URL(`intent://${url.host}${url.pathname}${url.search}#Intent;scheme=https;package=${tabletPackage};end`)
   : url
-const returnToTablet = () => webTransport.openExternal(forTablet(new URL("/android/auth/callback?ended=google", webOrigin)))
+// spec/app/setup.md, "Google sign-in stays with the surface that started it"
+effect function handBack(transport: Transport, url: URL) {
+  accepted(transport, "/api/auth/logout", "POST") catch () => undefined
+  try transport.openExternal(url)
+}
 effect function leaveForTablet(visit: boolean!unknown) {
-  if (!(visit catch () => false)) returnToTablet() catch () => undefined
+  if (!(visit catch () => false)) handBack(webTransport, forTablet(new URL("/android/auth/callback?ended=google", webOrigin))) catch () => undefined
   try Effect.never
 }
 
@@ -575,7 +579,7 @@ export const graceAccount = (native: boolean, hasLocalConnector: boolean, plugin
       )) return false
       return try tabletHandoff.withPermit(effect {
         if (!(try stillConfirmed())) return false
-        try transport.openExternal(forTablet(destination))
+        try handBack(transport, forTablet(destination))
         try dismissDevice()
         return true
       })

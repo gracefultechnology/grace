@@ -36,6 +36,7 @@ import java.util.concurrent.Executors;
 @CapacitorPlugin(name = "GraceAccount")
 public final class GraceAccount extends Plugin {
  private static final String GOOGLE_TAG = "GraceAccount";
+ private static final String EPHEMERAL = "androidx.browser.customtabs.extra.ENABLE_EPHEMERAL_BROWSING";
  private static final ExecutorService ACCOUNT = Executors.newSingleThreadExecutor();
  private static final ExecutorService RECOVERY = Executors.newSingleThreadExecutor();
  private static final String CLOUD_ORIGIN = BuildConfig.CLOUD_API_ORIGIN;
@@ -284,7 +285,7 @@ public final class GraceAccount extends Plugin {
       .setBookmarksButtonEnabled(false)
       .setDownloadButtonEnabled(false)
       .build();
-  sheet.intent.setPackage(chrome).setData(start);
+  sheet.intent.setPackage(chrome).setData(start).putExtra(EPHEMERAL, true);
   try {
    handedBack = false;
    startActivityForResult(call, sheet.intent, "sheetClosed");

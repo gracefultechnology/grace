@@ -478,10 +478,15 @@ it('A tablet sign-in always goes through Google, never Grace\'s Settings (spec/a
   const navigation = { get href() { return location.href; }, assign: (url: string | URL) => { went.push(String(url)); } };
   webView.window = new Proxy(window, { get: (target, key) => (key === "location" ? navigation : Reflect.get(target, key) as unknown) });
   const authorized: unknown[] = [];
+  let webSignedIn = true;
+  let loggedOut = 0;
   const network = window.fetch.bind(window);
   const service = vi.spyOn(window, "fetch").mockImplementation(async (input, init) => {
     const path = typeof input === "string" ? new URL(input, location.href).pathname : "";
-    if (path === "/api/auth/session") return Response.json({ account: { id: "tablet-owner", email: "tablet-owner@example.test" } });
+    if (path === "/api/auth/session") return Response.json({ account: webSignedIn ? { id: "tablet-owner", email: "tablet-owner@example.test" } : null });
+    if (path === "/api/auth/providers") return Response.json({ google: true, email: false, sms: false });
+    if (path === "/api/auth/refresh") return Response.json({ error: "authentication_required" }, { status: 401 });
+    if (path === "/api/auth/logout") { loggedOut += 1; webSignedIn = false; return new Response(null, { status: 204 }); }
     if (path === "/api/auth/device/authorize") {
       authorized.push(await new Response(init?.body).json());
       return Response.json({ redirectUrl: "https://example.test/elsewhere" });
@@ -516,7 +521,26 @@ it('A tablet sign-in always goes through Google, never Grace\'s Settings (spec/a
   await expect.poll(() => authorized).toEqual([expect.objectContaining({ state: "b".repeat(43), expectedAccountId: "tablet-owner" })]);
   await expect.poll(() => went.length).toBe(2);
   expect(went[1]).toContain("/android/auth/callback");
+  expect([loggedOut, webSignedIn]).toEqual([1, false]);
   await expect.element(page.getByRole("button", { name: "Sign in on tablet" })).not.toBeInTheDocument();
+
+  const signedOutAgain = new URL(original);
+  signedOutAgain.searchParams.set("device_challenge", "c".repeat(43));
+  signedOutAgain.searchParams.set("device_state", "d".repeat(43));
+  signedOutAgain.hash = "account";
+  history.replaceState(null, "", signedOutAgain);
+  await visit("again");
+  await expect.poll(() => went).toEqual([`${apiOrigin}/api/auth/google/start`, went[1], `${apiOrigin}/api/auth/google/start`]);
+  await expect.element(page.getByRole("button", { name: "Continue with Google" })).not.toBeInTheDocument();
+
+  sessionStorage.removeItem("grace-device-sign-in");
+  sessionStorage.removeItem("grace-tablet-visit");
+  const connect = new URL(original);
+  connect.searchParams.set("connect", "google");
+  connect.hash = "account";
+  history.replaceState(null, "", connect);
+  await visit("connect");
+  await expect.poll(() => went.slice(3)).toEqual([`${apiOrigin}/api/auth/google/start`]);
 });
 
 it('Approve the shown account before returning to the tablet (spec/app/setup.md, "Story: Approve a password backup in my browser")', async () => {

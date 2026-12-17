@@ -1148,7 +1148,10 @@ to Grace, so the tablet is approved only after a Google sign-in this same
 request started. Back from Google, it goes straight to Google's consent for
 email and calendar when they are not connected yet, then approves the
 tablet and hands back to it. Opened by a signed-in tablet to connect email
-and calendar, it goes straight to Google's consent and then hands back.
+and calendar, it goes straight to Google's sign-in, then to Google's consent,
+and then hands back. Before any hand-back the page ends the web session that
+the visit used, on the service as well as in the browser, so nothing in the
+browser stays signed in to Grace for the next sign-in.
 Anything else, such as Google's sign-in failing, an account Grace cannot
 check, or an approval the service refuses, hands straight back to the
 tablet, which then offers Try again or Do this later. The hand-back names
@@ -1184,7 +1187,7 @@ pure def googleConsentNeeded(link: GoogleLink): bool = match link {
 }
 pure def tabletWebNext(account: GraceAccount, link: GoogleLink, asked: bool, connectAsked: bool, at: TabletWebStep): TabletWebNext =
   match account {
-    | GraceSignedOut(providers) => if (asked and providers.google and at == NoTabletWebStep) StartGoogleSignIn else ReturnToTablet
+    | GraceSignedOut(providers) => if ((asked or connectAsked) and providers.google and at == NoTabletWebStep) StartGoogleSignIn else ReturnToTablet
     | GraceSignedIn(_) =>
         if (asked and at == NoTabletWebStep) StartGoogleSignIn
         else if (at == TabletWebSignIn and googleConsentNeeded(link)) StartGoogleConsent
