@@ -263,7 +263,9 @@ Back to either first question after a change keeps the change, so it
 offers That's good, the two changes, and Still hard at the end of the
 range, as the follow-up does.
 Working together asks her to say "Hey Grace", and is answered when she has
-been heard saying anything; a tap does not answer it. A tap anywhere else, or an answer meant
+been heard saying anything; a tap does not answer it. Heard, Grace shows "I
+heard you!" on its own screen while she says it, and goes on to Home after
+her line like a waiting screen. A tap anywhere else, or an answer meant
 for another step, is refused. Wi-Fi, the Grace account and Email and
 calendar are answered by their outcome coming true, and About you by the
 memory model saving her name. Answering the last step reaches the hand-over
@@ -343,7 +345,8 @@ shorter question, twice at most: first "Take your time." and the short
 question, then what else she can do ("You can also type it." in a box,
 "You can also tap an answer." where there are answers) and the short
 question again. A waiting screen (turning Wi‑Fi on, looking for networks)
-moves on by itself 1.8 s after her line; it never asks again or answers
+moves on by itself 1.8 s after her line, or 3.5 s after it is shown with
+her voice off; it never asks again or answers
 "Sorry, I didn't catch that".
 
 Asking her to say that again, slow down, speed up or help repeats only
@@ -457,6 +460,7 @@ pure val quietMoveMs: int = 250
 pure val nudgeAfterMs: int = 20000
 pure val nudgeLimit: int = 2
 pure val waitingScreenMs: int = 1800
+pure val quietWaitingScreenMs: int = 3500
 pure val accountReadyMs: int = 30000
 pure val accountSlowMs: int = 10000
 pure def readingMs(words: int, pacePercent: int): int = 500 + words * 40000 / (if (pacePercent > 0) pacePercent else 100)

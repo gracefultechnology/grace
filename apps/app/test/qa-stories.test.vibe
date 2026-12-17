@@ -71,6 +71,8 @@ function setupJourney(turns: readonly Turn[]): { readonly screens: readonly stri
     talk = { ...talk, live: { ...talk.live, ...(after.voice === undefined ? {} : { voice: after.voice }), ...(after.patch?.volume === undefined ? {} : { volume: after.patch.volume }), ...(outcome === "joined" ? { online: true } : {}) } }
     screens.push(lastOf(talk).id)
     passwords.push(ctxOf(talk).password)
+    const auto = nodeNow(talk).auto
+    if (auto !== undefined) { talk = move(auto(ctxOf(talk)), false); screens.push(lastOf(talk).id) }
   }
   return { screens, passwords, joined }
 }
@@ -1282,7 +1284,8 @@ describe("Grace story-driven QA coverage", () => {
         assert.isTrue(Setup.canSkip(afterName, "TogetherStep"))
         assert.equal(Setup.outcomeOf(Setup.skip(afterName, "TogetherStep").progress, "TogetherStep"), "PutOff")
         assert.equal(Setup.skip(afterName, "TogetherStep").progress.step, "HandOverStep")
-        assert.equal((together?.step as { to: string }).to, "done")
+        assert.equal((together?.step as { to: string }).to, "heard")
+        assert.deepEqual([nodes.heard.show(ctx), nodes.heard.say(ctx), nodes.heard.auto?.(ctx)], ["I heard you!", "I heard you! Say Hey Grace any time, from anywhere. One more thing. I’ll always ask before I do anything. Nothing happens unless you say yes.", { to: "done" }])
         assert.equal((offlineSignedIn?.step as { to: string }).to, "wifi")
         assert.deepEqual(keptOff, { to: "reading", patch: { heard: true }, say: "All right. I’ll show my words on the screen." })
         assert.deepEqual(overJoin, ["wifiWrong", "hearLater"])
@@ -1296,14 +1299,14 @@ describe("Grace story-driven QA coverage", () => {
         assert.deepEqual(afterOutcome(google, "signedIn", { ...ctx, given: "person", email: "person@example.com" }, "emailSignIn"), { to: "name", say: "Your email and calendar are here." })
         assert.isTrue(recordingsFor("Your email and calendar are here. Nice to meet you, Margaret.", ["Your email and calendar are here.", "Nice to meet you."]) !== undefined)
         assert.deepEqual(["I don't know", "Um", "Hey Grace", "No"].map((said) => (decide(nodes.name, "name", ctx, said, false, true)?.step as { to: string }).to), ["name", "name", "name", "name"])
-        const route = ["meet", "hearAgain", "reading", "wifi", "password", "email", "name", "together", "done"]
+        const route = ["meet", "hearAgain", "reading", "wifi", "password", "email", "name", "together", "heard", "done"]
         assert.deepEqual(typedJourney.screens.filter((id, at, all) => all.indexOf(id) === at), route)
         assert.deepEqual(typedJourney.joined, ["synthetic24"])
         assert.deepEqual(spokenThenTyped.joined, ["synthetic24"])
         assert.deepEqual(spokenThenTyped.screens.filter((id, at, all) => all.indexOf(id) === at), route)
         assert.deepEqual(wrongThenRight.joined, ["synthetic9", "synthetic24"])
-        assert.deepEqual(wrongThenRight.screens.slice(3), ["wifi", "password", "wifiWrong", "password", "password", "email", "name", "together", "done"])
-        assert.isFalse([typedJourney, spokenThenTyped, wrongThenRight].some((journey) => journey.screens.slice(3).some((id) => id.startsWith("hear"))))
+        assert.deepEqual(wrongThenRight.screens.slice(3), ["wifi", "password", "wifiWrong", "password", "password", "email", "name", "together", "heard", "done"])
+        assert.isFalse([typedJourney, spokenThenTyped, wrongThenRight].some((journey) => journey.screens.slice(3).some((id) => id.startsWith("hear") && id !== "heard")))
         assert.deepEqual(wrongThenRight.passwords.slice(-4), ["", "", "", ""])
         assert.equal(afterOutcome({ to: "code", act: { kind: "sendCode", phone: "5551234567" } }, "failed", ctx, "connected").to, "name")
         assert.deepEqual([decide(nodes.wifiLooking, "wifiLooking", ctx, "skip", false, true)?.step, decide(nodes.wifiLooking, "wifiLooking", ctx, "Synthetic Home", false, true)], [nodes.wifiLooking.skip?.(ctx), undefined])

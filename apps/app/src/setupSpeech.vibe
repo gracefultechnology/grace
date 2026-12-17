@@ -1,5 +1,5 @@
 // spec/app/setup.md, "Inside a step, Grace follows the voice onboarding script"; spec/app/setup.md, "Every step but Meet Grace can be put off, at a stated cost, and is offered again in one place"; spec/app/setup.md, "Get connected says what went wrong with the Wi-Fi in Grace's words"; spec/app/setup.md, "Google's sign-in opens over Email and calendar, and Back or Not now leaves it"; spec/app/network.md, "Story: Join the network I choose"
-import { Machine as Setup, Schemas as SetupSchemas, answerFillMs, answerLeavesMs, answerMovesMs, beforeListeningMs, accountReadyMs, accountSlowMs, canOpenGoogle, checksVolumeFirst, mayStartGoogleSignIn, gapBetweenRecordingsMs, nudgeAfterMs, nudgeLimit, orderOf, quietMoveMs, readingMs, sentenceGapMs, showsSetUp, stageOfNode, waitingScreenMs } from "../gen/app__setup.effect.vibe"
+import { Machine as Setup, Schemas as SetupSchemas, answerFillMs, answerLeavesMs, answerMovesMs, beforeListeningMs, accountReadyMs, accountSlowMs, canOpenGoogle, checksVolumeFirst, mayStartGoogleSignIn, gapBetweenRecordingsMs, nudgeAfterMs, nudgeLimit, orderOf, quietMoveMs, readingMs, sentenceGapMs, showsSetUp, stageOfNode, waitingScreenMs, quietWaitingScreenMs } from "../gen/app__setup.effect.vibe"
 import { speechRatePercent, volumeChoice } from "../gen/app__preferences.effect.vibe"
 import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe"
 import { type DeviceVoice, deviceVoice, tapLabel } from "./deviceVoice.ts"
@@ -304,7 +304,7 @@ effect function listen(d: TurnDeps) {
   const auto = node.auto
   if (auto !== undefined) {
     try d.update((now) => ({ ...now, status: "idle" }))
-    try Effect.sleep(waitingScreenMs)
+    try Effect.sleep(t.live.voice ? waitingScreenMs : quietWaitingScreenMs)
     if (last.id === "wifiLooking") {
       const settled = Stream.filter(Stream.map(SubscriptionRef.changes(d.talk), (now) => now.live.wifi), (wifi) => wifi !== "looking" && wifi !== "off")
       try Effect.timeoutOrElse(Stream.runHead(settled), { duration: 20_000, orElse: () => Effect.succeed(Option.none()) })

@@ -41,7 +41,7 @@ export type Ctx = {
   networks: readonly Network[];
 };
 
-export type NodeId = "meet" | "meetMore" | "hear" | "hearAgain" | "reading" | "readingAgain" | "name" | "wifi" | "wifiOff" | "wifiLooking" | "wifiNone" | "wifiHelp" | "password" | "connected" | "code" | "plan" | "email" | "emailSignIn" | "googleAgain" | "wifiWrong" | "wifiFar" | "together" | "soundOff" | "hearLater" | "done";
+export type NodeId = "meet" | "meetMore" | "hear" | "hearAgain" | "reading" | "readingAgain" | "name" | "wifi" | "wifiOff" | "wifiLooking" | "wifiNone" | "wifiHelp" | "password" | "connected" | "code" | "plan" | "email" | "emailSignIn" | "googleAgain" | "wifiWrong" | "wifiFar" | "together" | "heard" | "soundOff" | "hearLater" | "done";
 export type Step = { to: NodeId; patch?: Partial<Ctx>; say?: string; offline?: string; after?: string; voice?: boolean; brief?: boolean; act?: Act; skips?: boolean };
 export type Option = { label: string; match: RegExp; go: (ctx: Ctx) => Step; hidden?: boolean };
 type Mode = "choice" | "name" | "spell" | "digits" | "password" | "code" | "wake";
@@ -77,7 +77,7 @@ export const nodeOf: Record<NodeId, SetupNode> = {
   meet: "AtMeet", meetMore: "AtMeetMore", hear: "AtHear", hearAgain: "AtHearAgain", soundOff: "AtSoundOff", hearLater: "AtHearLater", reading: "AtReading", readingAgain: "AtReadingAgain",
   wifi: "AtWifi", wifiOff: "AtWifiOff", wifiLooking: "AtWifiLooking", wifiNone: "AtWifiNone", wifiHelp: "AtWifiHelp", password: "AtPassword", wifiWrong: "AtWifiWrong", wifiFar: "AtWifiFar",
   connected: "AtPhone", code: "AtCode", plan: "AtPlan", email: "AtEmail", emailSignIn: "AtEmailSignIn", googleAgain: "AtEmail",
-  name: "AtName", together: "AtTogether", done: "AtHome",
+  name: "AtName", together: "AtTogether", heard: "AtTogether", done: "AtHome",
 };
 
 const yes = /\b(yes|yeah|yep|yup|sure|ok|okay|correct|right|good|great|fine|perfect|that'?s it|i can(?!'?t| ?not)|uh huh)\b/u;
@@ -291,7 +291,7 @@ const signedIn = (ctx: Ctx): Step => {
 const signLater = (ctx: Ctx): Step => ({ to: "name", patch: { skipped: [...ctx.skipped, "email", "account"] }, say: "All right. We can do this later, or someone can help you." });
 const skipAboutYou = (): Step => ({ to: "together", skips: true });
 const skipConnected = (ctx: Ctx, passed: string[], after: string): Step => ({ to: "email", patch: { skipped: [...ctx.skipped, ...passed] }, after, skips: true });
-const promise = (): Step => ({ to: "done", say: "I heard you! Say Hey Grace any time, from anywhere. One more thing. I’ll always ask before I do anything. Nothing happens unless you say yes." });
+const promise = (): Step => ({ to: "heard" });
 const skipTogether = (): Step => ({ to: "done", say: "I’ll always ask before I do anything, and nothing happens unless you say yes.", skips: true });
 
 export const answerKey = (node: Node): Node["field"] => node.field ?? (node === nodes.name ? "name" : undefined);
@@ -550,6 +550,12 @@ export const nodes: Record<NodeId, Node> = {
     options: () => [{ label: "Hey Grace", hidden: true, match: /^hey grace$/u, go: promise }],
     again: () => "Say, Hey Grace.",
     skip: skipTogether,
+  },
+  heard: {
+    step: 5,
+    say: () => "I heard you! Say Hey Grace any time, from anywhere. One more thing. I’ll always ask before I do anything. Nothing happens unless you say yes.",
+    show: () => "I heard you!",
+    auto: () => ({ to: "done" }),
   },
   done: {
     step: 6,
