@@ -1131,23 +1131,24 @@ pure def lawMembershipCodesRequireAnInactiveAccount(account: GraceAccount): bool
 ### Google sign-in stays with the surface that started it
 
 Sign in with Google on the tablet, from set-up or from Account settings,
-opens Grace's account page in Chrome's side sheet beside Grace, carrying the
-tablet's own sign-in request. There she signs in with Google's web sign-in,
-which makes her Grace account, and confirms signing in on the tablet, which
-brings her back to Grace with the tablet signed in. Her Google account is
+opens the Cloud's own Google sign-in in Chrome's side sheet beside Grace,
+carrying the tablet's own sign-in request. There she signs in with Google,
+which makes her Grace account, and the Cloud hands the tablet's code straight
+back to Grace, with no page of Grace's own in between and no web session left
+in the browser. Her Google account is
 never added to Android, so a work account cannot ask the tablet for a screen
-lock. She connects her email and calendar on that same page in the side
+lock. She connects her email and calendar on Grace's account page in the side
 sheet, with Google's own consent for the permissions Grace's own connection
 asks for, which the service keeps exactly as it keeps that connection; this
 is a second Google screen until Google's sign-in can ask for those
 permissions itself. Grace checks its own session when the sheet closes.
 The sheet never shows a page of Grace's own: no Settings, no account page,
-no question and no button. Given the tablet's request, the page goes
-straight to Google's sign-in, even when that browser is already signed in
-to Grace, so the tablet is approved only after a Google sign-in this same
-request started. Back from Google, it goes straight to Google's consent for
-email and calendar when they are not connected yet, then approves the
-tablet and hands back to it. Opened by a signed-in tablet to connect email
+no question and no button. The tablet is approved only after a Google
+sign-in this same request started, and only on its verified return with its
+own state. Should the account page be given a tablet's request, it goes
+straight to Google's sign-in, then to Google's consent for email and calendar
+when they are not connected yet, then approves the tablet and hands back to
+it. Opened by a signed-in tablet to connect email
 and calendar, it goes straight to Google's sign-in, then to Google's consent,
 and then hands back. Before any hand-back the page ends the web session that
 the visit used, on the service as well as in the browser, so nothing in the

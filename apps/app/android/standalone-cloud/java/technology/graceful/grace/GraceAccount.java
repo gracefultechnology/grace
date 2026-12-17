@@ -240,7 +240,7 @@ public final class GraceAccount extends Plugin {
     account.retryRevocation();
     if (finishAcknowledgment(account)) { publishStatus(account); call.resolve(); return; }
     closePicker(account);
-    Uri start = account.begin();
+    Uri start = GraceSignInStart.onCloud(account.begin(), CLOUD_ORIGIN);
     var activity = getActivity();
     if (activity == null || activity.isFinishing() || activity.isDestroyed()) throw new IllegalStateException("Activity unavailable");
     activity.runOnUiThread(() -> openSheet(call, start));
