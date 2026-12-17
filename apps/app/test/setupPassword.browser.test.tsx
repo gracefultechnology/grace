@@ -62,6 +62,20 @@ it("shows the Wi-Fi password as she types or says it, hides it on Hide, and keep
   await expect.element(page.getByText("Is this easy to read?").first(), { timeout: 30000 }).toBeVisible();
   await tap("Yes");
   await expect.element(page.getByText("Which one is your Wi‑Fi?").first(), { timeout: 60000 }).toBeVisible();
+  const unsure = page.getByRole("button", { name: "I don’t know", exact: true });
+  await expect.element(unsure, { timeout: 30000 }).toBeVisible();
+  const network = page.getByRole("listitem").filter({ hasText: "Synthetic Home" }).element().getBoundingClientRect();
+  const row = unsure.element().parentElement;
+  const tint = document.body.appendChild(Object.assign(document.createElement("div"), { className: "bg-accent" }));
+  expect({
+    below: Math.round((row?.getBoundingClientRect().top ?? 0) - network.bottom),
+    wide: Math.round(row?.getBoundingClientRect().width ?? 0) === Math.round(network.width),
+    tinted: row ? getComputedStyle(row).backgroundColor : "",
+    bubbles: document.querySelectorAll(".fixed.inset-0.z-25 [data-label] svg path").length,
+  }).toEqual({ below: 16, wide: true, tinted: getComputedStyle(tint).backgroundColor, bubbles: 0 });
+  tint.remove();
+  await act(() => userEvent.click(unsure));
+  await expect.element(page.getByText("Is it one of these?").first(), { timeout: 30000 }).toBeVisible();
   await act(() => userEvent.click(page.getByRole("button", { name: /Synthetic Home/u })));
   const box = page.getByRole("textbox", { name: "Wi‑Fi password" });
   await expect.element(box, { timeout: 30000 }).toBeVisible();

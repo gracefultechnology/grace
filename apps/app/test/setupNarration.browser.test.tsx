@@ -84,9 +84,12 @@ it("keeps each screen’s words and answers in one place from her first word unt
   const runtime = ManagedRuntime.make(application(undefined, undefined, { native: false, onboarding: true }));
   await mount(runtime);
   const walked: [string, string[]][] = [];
+  const corners: string[] = [];
   for (const answer of ["Yes", "Yes", undefined]) {
     await expect.poll(settled, { timeout: 60000, interval: 100 }).toBe(true);
     note();
+    const skip = page.getByRole("button", { name: "Skip", exact: true }).element().getBoundingClientRect();
+    corners.push(`${String(Math.round(innerWidth - skip.right))}/${String(Math.round(innerHeight - skip.bottom))}/${String(Math.round(skip.height))}`);
     walked.push([shown, [...places]]);
     if (!answer) break;
     const labels = () => [...(overlay()?.querySelectorAll("[data-label]") ?? [])].map((chip) => chip.getAttribute("data-label")).join("|");
@@ -100,4 +103,5 @@ it("keeps each screen’s words and answers in one place from her first word unt
   }
   watch.disconnect();
   expect(walked.map(([words, at]) => [words, at])).toEqual(walked.map(([words, at]) => [words, at.slice(0, 1)]));
+  expect(corners).toEqual(walked.map(() => "64/48/64"));
 }, 180000);
