@@ -557,6 +557,15 @@ onboarding prototype shows them with **Design proposals: on**.
     A step with Skip shows no answer that only puts it off: email's "Not now" is Skip (saying it still works).
   - **Hide sits beside the password box,** an outlined 64px pill between the box and Done, so the box, Hide and
     Done line up at 64px (D4). Inside the box a 64px pill needed an 80px box, taller than Done.
+  - **Grace's orb takes no room.** It floats 24px above the question while she introduces herself and fades;
+    the question, listening line and answers centre without it (its kept room sat the resting screen 101px low).
+  - **The opening.** Until her voice starts, the screen shows what she is about to say, never the question after it:
+    "Hello." comes first even when a browser voice is slow to start.
+  - **Checked, not eyeballed (Dec 17).** `pnpm check:setup` (packages/ui) runs the opening and every set-up step in a
+    browser and measures each rule here as a number: centred group, 24px question to listening line, 16px listening
+    line to answers, nothing moving, every button bounded and at least 64px, solid primary only for the step forward,
+    Done never off, frame buttons outlined, page buttons white, ways out in the corner, no "Not now" beside Skip.
+    A rule counts as kept only when the check passes; a new rule gets a number there in the same change.
   - **The button ladder on set-up (Dec 17).** Importance sets the fill; every button stays a bounded pill with a word (D4).
     - *Primary:* solid `primary`, white words. Only the one step forward (Done, Connect). Never a page button, which
       would outrank her answer and look like set-up's Next.

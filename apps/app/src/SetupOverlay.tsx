@@ -244,7 +244,7 @@ function SetupScreen({ setup }: { setup: Setup }) {
           <style>{"@keyframes grace-line{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}"}</style>
           {meeting && <div aria-hidden className={cn("pointer-events-none transition-opacity duration-500 ease-out", !introducing && "opacity-0")}><GraceOrb glow="welcome" size={132} animated /></div>}
           <div className="relative flex w-full flex-col items-center gap-6">
-          <h1 key={heading} className={cn("m-0 max-w-[860px] text-display leading-[1.15] font-semibold text-balance text-foreground motion-safe:[animation:grace-line_450ms_ease-out]", found.length === 0 && "grid min-h-[2.3em] content-end")}>
+          <h1 key={heading} className="m-0 max-w-[860px] text-display leading-[1.15] font-semibold text-balance text-foreground motion-safe:[animation:grace-line_450ms_ease-out]">
             {heading}
           </h1>
           {talk.waiting && <Spinner size="lg" label="Waiting for your account" className="size-12" />}

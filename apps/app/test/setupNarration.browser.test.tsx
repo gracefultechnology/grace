@@ -86,6 +86,7 @@ it("keeps each screen’s words and answers in one place from her first word unt
   const walked: [string, string[]][] = [];
   const corners: string[] = [];
   const order: string[] = [];
+  const centred: boolean[] = [];
   for (const answer of ["Yes", "Yes", undefined]) {
     await expect.poll(settled, { timeout: 60000, interval: 100 }).toBe(true);
     note();
@@ -93,6 +94,13 @@ it("keeps each screen’s words and answers in one place from her first word unt
     corners.push(`${String(Math.round(innerWidth - skip.right))}/${String(Math.round(innerHeight - skip.bottom))}/${String(Math.round(skip.height))}`);
     const top = (element: Element | null | undefined) => element?.getBoundingClientRect() ?? new DOMRect();
     order.push(`${String(Math.round(top(overlay()?.querySelector("[role=status]")).top - Math.max(top(overlay()?.querySelector("h1")).bottom, top(overlay()?.querySelector("[aria-label='Sample writing']")).bottom)))}/${String(Math.round(top(overlay()?.querySelector("[data-label]")).top - top(overlay()?.querySelector("[role=status]")).bottom))}`);
+    const column = overlay()?.querySelector("[data-lifts]");
+    const parts = [...(column?.children ?? [])].filter((part) => part.tagName !== "STYLE");
+    const words = document.createRange();
+    words.selectNodeContents(overlay()?.querySelector("h1") ?? document.body);
+    const tops = [words.getBoundingClientRect().top, ...parts.filter((part) => !part.querySelector("h1")).map((part) => part.getBoundingClientRect()).filter((part) => part.height > 0).map((part) => part.top)];
+    const room = top(column);
+    centred.push(1 >= Math.abs(Math.round((Math.min(...tops) + Math.max(...parts.map((part) => part.getBoundingClientRect().bottom))) / 2 - (room.top + 24 + room.bottom) / 2)));
     walked.push([shown, [...places]]);
     if (!answer) break;
     const labels = () => [...(overlay()?.querySelectorAll("[data-label]") ?? [])].map((chip) => chip.getAttribute("data-label")).join("|");
@@ -108,4 +116,5 @@ it("keeps each screen’s words and answers in one place from her first word unt
   expect(walked.map(([words, at]) => [words, at])).toEqual(walked.map(([words, at]) => [words, at.slice(0, 1)]));
   expect(corners).toEqual(walked.map(() => "64/48/64"));
   expect(order).toEqual(walked.map(() => "24/16"));
+  expect(centred).toEqual(walked.map(() => true));
 }, 180000);

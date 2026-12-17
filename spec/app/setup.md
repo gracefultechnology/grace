@@ -446,9 +446,10 @@ least 24 px below it, in one order on every step: the question (and on the
 reading step the writing she judges), 24 px under it the listening line,
 and 16 px under that what she answers with, the list, the box with its
 buttons or the answer chips. Everything the screen will show keeps its
-room from her first word, hidden until its moment, and the heading keeps room
-for two lines, the spare one above a one-line question, so nothing on a
-screen moves until she has answered. Every
+room from her first word, hidden until its moment. The question keeps no
+spare line, so the question, listening line and answers centre as one
+group; at the default text size every set-up question fits on one line, so
+nothing on a screen moves until she has answered. Every
 answer, box and button is 64 px tall. While her voice is on and
 the microphone is open, the listening line says she is listening and
 what she can do, "Listening. Say it, or type it." on a screen with a box,
