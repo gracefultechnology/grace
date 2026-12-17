@@ -446,7 +446,11 @@ question, unless she is coming back to a question already asked or answering
 briefly. The answers, and on Get comfortable the sample writing, come with the
 sentence that asks: of a spoken question, only the sentences from the first
 one that ends in "?" count as asking, and the lines before it show nothing to
-answer and leave no empty hole in the middle of the screen.
+answer and leave no empty hole in the middle of the screen. Room kept for
+what comes with the question is not a hole: the listening line keeps its slot
+while she talks, and on Get comfortable the sample writing keeps its room
+while she says "Here's how writing looks on your tablet." and fills it at
+"Is this easy to read?", so nothing moves.
 
 Each screen centres its words and answers in the space under the header, at
 least 24 px below it, in one order on every step: the question (and on the

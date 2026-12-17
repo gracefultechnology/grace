@@ -119,6 +119,7 @@ function judge(step: string, { moved, hole, moments }: { moved: number; hole: nu
   const asks = moments.findIndex((moment) => moment.heading.trim().endsWith("?"));
   const early = [...new Set(moments.slice(0, asks >= 0 ? asks : moments.length - 1).filter((moment) => moment.answers || moment.sample).map((moment) => moment.heading))];
   check("answers come with the question, not before", early.length === 0, early.join(" | ") || "with the question");
+  if (moments.some((moment) => moment.sample)) check("the reading card keeps its room before it shows", moments.every((moment) => moment.room), moments.filter((moment) => !moment.room).map((moment) => moment.heading).join(" | ") || "kept");
   if (moments.some((moment) => moment.sample)) check("sample and answers appear together", moments.every((moment) => moment.sample === moment.answers), moments.filter((moment) => moment.sample !== moment.answers).map((moment) => `${moment.heading} sample=${String(moment.sample)}`).join(" | ") || "together");
   check(`no hole over ${String(rule.hole)}px while she talks`, hole <= rule.hole, `${String(hole)}px`);
   check(`group centred (±${String(rule.centre)}px)`, Math.abs(m.centre) <= rule.centre, `${String(m.centre)}px on “${heading()}”`);
@@ -167,7 +168,7 @@ async function settle(from: string, ready: () => boolean) {
     places.push(placeOf(overlay()?.querySelector("h1")));
     const answering = [...(overlay()?.querySelectorAll("[data-label]:not([data-label=Skip]), [role=list], form input") ?? [])].filter(placed);
     const sample = overlay()?.querySelector("[aria-label='Sample writing']");
-    moments.push({ heading: words, answers: answering.length > 0, sample: sample !== null && sample !== undefined && placed(sample) });
+    moments.push({ heading: words, answers: answering.length > 0, sample: sample !== null && sample !== undefined && placed(sample), room: (sample?.getBoundingClientRect().height ?? 0) > 0 });
 
     if (!listeningLine()) hole = Math.max(hole, gapNow());
     const audio = document.querySelector("audio");
@@ -183,16 +184,16 @@ async function settle(from: string, ready: () => boolean) {
 }
 
 const placed = (element: Element) => element.getBoundingClientRect().height > 0 && getComputedStyle(element).visibility !== "hidden";
-type Moment = { readonly heading: string; readonly answers: boolean; readonly sample: boolean };
+type Moment = { readonly heading: string; readonly answers: boolean; readonly sample: boolean; readonly room: boolean };
 function gapNow() {
   const column = overlay()?.querySelector("[data-lifts]");
   const parts = [...(column?.querySelectorAll("h1, [aria-label='Sample writing'], [role=status], input, [role=list], [data-label], button") ?? [])];
   const boxes = parts.filter(shown).map((part) => part.getBoundingClientRect()).sort((a, b) => a.top - b.top);
-  const slots = parts.filter((part) => part.getAttribute("role") === "status" && !shown(part)).map((part) => part.getBoundingClientRect());
+  const kept = parts.filter((part) => (part.getAttribute("role") === "status" || part.getAttribute("aria-label") === "Sample writing") && !shown(part)).map((part) => part.getBoundingClientRect()).filter((room) => room.height > 0);
   let [largest, reach] = [0, boxes[0]?.bottom ?? 0];
   for (const box of boxes.slice(1)) {
-    const slot = slots.find((one) => one.height > 0 && one.top >= reach && one.bottom <= box.top);
-    largest = Math.max(largest, ...(slot ? [slot.top - reach, box.top - slot.bottom] : [box.top - reach]));
+    for (const room of kept.filter((one) => one.top >= reach && one.bottom <= box.top).sort((a, b) => a.top - b.top)) [largest, reach] = [Math.max(largest, room.top - reach), room.bottom];
+    largest = Math.max(largest, box.top - reach);
     reach = Math.max(reach, box.bottom);
   }
   return Math.round(largest);
