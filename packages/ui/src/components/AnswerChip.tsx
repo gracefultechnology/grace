@@ -19,7 +19,7 @@ export function AnswerChip({ className, children, ...props }: AnswerChipProps) {
       type="button"
       className={cn(
         focusRing,
-        "group/chip relative isolate mr-2 h-[52px] shrink-0 cursor-pointer rounded-window bg-transparent px-8 text-lead leading-8 font-medium whitespace-nowrap text-user-ink transition-transform duration-press ease-spring active:scale-97 motion-reduce:active:scale-100",
+        "group/chip relative isolate mr-2 h-16 shrink-0 cursor-pointer rounded-window bg-transparent px-8 text-lead leading-8 font-medium whitespace-nowrap text-user-ink transition-transform duration-press ease-spring active:scale-97 motion-reduce:active:scale-100",
         className,
       )}
       {...props}

@@ -419,8 +419,15 @@ Skip is the last answer chip, unfilled, on every screen that can be put
 off, except where an answer already puts it off. Her orb only introduces
 her: it shows while she says "Hello. I'm Grace. I'm going to help you set
 up your tablet." and on Home, and nowhere else. On her first screen it fades
-out in 500 ms but keeps its place, so her words never move, and that screen
-keeps no answer room below them. While her voice is on and
+out in 500 ms but keeps its place, so her words never move.
+
+Each screen centres its words and answers in the space under the header, at
+least 24 px below it, at the design system's spacing: 24 px under the
+heading, 40 px from what she reads or fills to the answers, and 16 px from
+the listening line to the answers. Everything the screen will show keeps its
+room from her first word, hidden until its moment, and the heading keeps room
+for two lines, so nothing on a screen moves until she has answered. Every
+answer, box and button is 64 px tall. While her voice is on and
 the microphone is open, a line above the answers says she is listening and
 what she can do, "Listening. Say it, or type it." on a screen with a box,
 "Listening. Say its name, or tap it." on the Wi-Fi list, and "Listening.

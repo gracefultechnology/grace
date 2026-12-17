@@ -163,11 +163,11 @@ These are where the project's own files disagree today:
 2. **Progress: not a principle, already decided.** The Dec 7 decision stands: set-up shows one quiet progress
    line with no step names. The PRD's "no progress tracker" was written for tasks such as paying a bill, where the
    steps vary. The PRD now says so (Dec 17).
-3. **Microphone:** PRD §1 says "The mic is off until she taps Talk"; the Nov 23 decision put the mic on by default.
-   Proposed: the Nov 23 decision wins, and the PRD line is updated.
-4. **Text size:** PRD §11 sets default text at 26sp and step headings at 32sp; this file sets `text-body` at 20 and
-   `text-display` at 40. One must be the source.
-5. **Names:** the PRD says "Eliza"; the product is Grace.
+3. **Microphone: not a principle, already decided.** The Nov 23 decision stands: the mic is on by default. The PRD
+   now says so (Dec 17).
+4. **Text size: settled Dec 17.** design.md's sizes are the source: `text-body` 20, `text-lead` 24, `text-display`
+   40, buttons 64 tall. The PRD now says so.
+5. **Names: settled Dec 17.** The PRD now says Grace, and calls her "she".
 
 ## Glass
 
@@ -186,6 +186,22 @@ A control floating over content, such as a header's or the browser toolbar's, is
 or capsule (`shadow-capsule`), with `warn` for its destructive form. Plain (no fill) is for ✕. Pressed: tinted and
 capsule sink to 0.97, glass and prominent grow to 1.05. Icon-only buttons are round. Disabled text is `grace-ink` at
 38%; a disabled tinted or prominent button fades to 40%.
+
+## Spacing
+
+Five steps, and no other gap (adopted Dec 17):
+
+| Step | Use |
+| --- | --- |
+| 8px | Inside one control: an icon and its word |
+| 16px | Between items of one group: rows of a list, a field and its button, the listening words and the answers under them |
+| 24px | Between a heading and what is under it; between buttons in a row |
+| 40px | Between groups: what she reads or fills, then the answers |
+| 64px | The screen's side margins |
+
+Standardize the relationships, not the positions (Dec 17): the steps, sizes and components are the same everywhere, and each set-up screen centres its group in the space under the header, 24px below it at least. The group's size is set by everything the screen will show, hidden until its moment, so nothing moves while she is on the screen. Answers sit under what they answer, at these steps, never on a fixed line apart from it. Within a screen nothing
+moves: set-up's heading keeps room for two lines while Grace speaks. Answer chips are buttons, so 64px tall like every
+other. Skip is a way out, not an answer (Dec 17): it belongs to the screen's frame, not its content. It sits in the bottom-right corner, 64px from the side and 48px from the bottom, mirroring Back in the top-left, in Back's style (white pill, `shadow-sm`, 64px). The centred column holds only the question and what answers it.
 
 ## Selected
 
@@ -443,21 +459,23 @@ onboarding prototype shows them with **Design proposals: on**.
 
 | # | Status | Changes the language? |
 | --- | --- | --- |
-| 1 | Proposed | Yes, set-up's heading |
+| 1 | Withdrawn Dec 17 | Yes, set-up's heading |
 | 2 | Accepted Dec 17, in this file | Yes, `pale` |
 | 3 | Proposed | Yes, answer chips |
 | 4 | Proposed | No, applies Buttons |
 | 5 | Proposed | No, applies Switch |
 | 6 | Proposed | No, a size step |
 
-### 1. Set-up's heading stays still while Grace speaks
+### 1. Set-up's heading stays still while Grace speaks (withdrawn Dec 17)
 
-- **Today.** Each sentence Grace says replaces the step's heading while she says it.
-- **Proposed rule.** A set-up step's heading is its question or instruction (`text-display`, `foreground`) and does
-  not change while Grace speaks. What she says gathers under it at her word size (`text-lead`, `grace-ink`), one
-  sentence added as she says it. Only the script's existing words, reformatted: every sentence the screen
-  already shows while she speaks appears, in order, none dropped, shortened or rewritten.
-- **Why.** A slow reader loses a sentence that is swapped out before she finishes it.
+- **Idea.** Keep the heading still and gather Grace's sentences around it, so a slow reader never loses one.
+- **Why withdrawn.** Built two ways, it failed both:
+  - With the caption under the heading, the question showed before her greeting ("Can you hear me all right?" above
+    "Hello. I'm Grace.").
+  - With the caption above the heading, in speaking order, the question appeared twice: in her sentence and again as
+    the heading.
+  Keeping every scripted word means the spoken question and the short heading repeat each other. Today's design, one
+  sentence at a time and settling on the short heading, avoids both.
 
 ### 2. Grace's unspoken words: `pale` (accepted Dec 17)
 

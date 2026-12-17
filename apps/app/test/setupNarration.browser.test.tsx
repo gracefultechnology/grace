@@ -28,7 +28,7 @@ it("holds her words on screen from “Hello.” on, keeps them in place, and sho
   const note = () => {
     const heading = document.querySelector(".fixed.inset-0.z-25 h1");
     if (!heading) return;
-    const answers = [...document.querySelectorAll("button")].some((button) => button.textContent === "Yes");
+    const answers = [...document.querySelectorAll("button")].some((button) => button.textContent === "Yes" && button.checkVisibility({ visibilityProperty: true }));
     let top = 0;
     for (let at = heading instanceof HTMLElement ? heading : null; at; at = at.offsetParent instanceof HTMLElement ? at.offsetParent : null) top += at.offsetTop;
     const now = { heading: heading.textContent ?? "", top, answers };
@@ -53,3 +53,51 @@ it("holds her words on screen from “Hello.” on, keeps them in place, and sho
     drift: Math.max(...tops) - Math.min(...tops),
   }).toEqual({ first: "Hello.", blankAfter: 0, answersFrom: "First, can you hear me all right?", drift: 0 });
 }, 120000);
+
+it("keeps each screen’s words and answers in one place from her first word until she listens", async () => {
+  await mockNetworkReach()(false);
+  const topOf = (element: Element | null | undefined) => {
+    let top = 0;
+    for (let at = element instanceof HTMLElement ? element : null; at; at = at.offsetParent instanceof HTMLElement ? at.offsetParent : null) top += at.offsetTop;
+    return element ? top : -1;
+  };
+  const overlay = () => document.querySelector(".fixed.inset-0.z-25");
+  let shown = "";
+  let places = new Set<string>();
+  const note = () => {
+    const words = overlay()?.querySelector("h1")?.textContent ?? "";
+    if (words === "" && shown === "") return;
+    if (shown === "") shown = words;
+    places.add(`${String(topOf(overlay()?.querySelector("h1")))}/${String(topOf(overlay()?.querySelector("[data-label]")))}`);
+  };
+  const watch = new MutationObserver(note);
+  watch.observe(document.body, { subtree: true, childList: true, characterData: true, attributes: true });
+  let quietSince = 0;
+  let quietOn = "";
+  const settled = () => {
+    const chip = overlay()?.querySelector("[data-label]")?.parentElement?.parentElement;
+    const answers = chip instanceof HTMLElement && getComputedStyle(chip).visibility !== "hidden";
+    const now = `${overlay()?.querySelector("h1")?.textContent ?? ""}|${String(answers)}|${String(document.querySelector("audio")?.paused ?? true)}`;
+    if (now !== quietOn) [quietOn, quietSince] = [now, Date.now()];
+    return answers && now.endsWith("|true|true") && Date.now() - quietSince > 2500;
+  };
+  const runtime = ManagedRuntime.make(application(undefined, undefined, { native: false, onboarding: true }));
+  await mount(runtime);
+  const walked: [string, string[]][] = [];
+  for (const answer of ["Yes", "Yes", undefined]) {
+    await expect.poll(settled, { timeout: 60000, interval: 100 }).toBe(true);
+    note();
+    walked.push([shown, [...places]]);
+    if (!answer) break;
+    const labels = () => [...(overlay()?.querySelectorAll("[data-label]") ?? [])].map((chip) => chip.getAttribute("data-label")).join("|");
+    const asked = labels();
+    await act(() => userEvent.click(page.getByRole("button", { name: answer, exact: true })));
+    await expect.poll(() => labels() !== asked && labels() !== "", { timeout: 30000 }).toBe(true);
+    const before = overlay()?.querySelector("h1")?.textContent ?? "";
+    await expect.poll(() => overlay()?.querySelector("h1")?.textContent !== before, { timeout: 30000 }).toBe(true);
+    [shown, places] = ["", new Set()];
+    note();
+  }
+  watch.disconnect();
+  expect(walked.map(([words, at]) => [words, at])).toEqual(walked.map(([words, at]) => [words, at.slice(0, 1)]));
+}, 180000);
