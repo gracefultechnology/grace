@@ -119,6 +119,7 @@ function SetupScreen({ setup }: { setup: Setup }) {
   const node = nodeNow(talk);
   const ctx = ctxOf(talk);
   const { reply, status, line, brief, returning, busy = false } = talk;
+  const sheet = setup.googleOpen && last.id === "emailSignIn";
   const field = node.field;
   const [partialFor, setPartialFor] = useState(talk.partial);
   if (partialFor !== talk.partial) {
@@ -148,6 +149,7 @@ function SetupScreen({ setup }: { setup: Setup }) {
   const value = node.value?.(ctx);
   const { networks: found, chips: chipList } = chipsOf(node, ctx);
   const talkingView = status === "talking" || Boolean(reply?.held);
+  const heading = talk.waiting === "slow" ? "This is taking longer than usual. I’m still getting your account." : talk.waiting ? "One moment…" : talkingView && line !== undefined ? line : node.show(ctx);
   const introducing = last.id === "meet" && talkingView && line !== undefined && (nodes.meet.intro?.(ctx) ?? "").includes(line);
   const listeningWords = last.id === "together" ? undefined : node.field || node.mode === "password" || node.mode === "spell" || node.mode === "digits" || node.mode === "name" ? "Listening. Say it, or type it." : found.length > 0 ? "Listening. Say its name, or tap it." : "Listening. Say an answer, or tap one.";
   const hearing = ctx.voice && status === "listening";
@@ -176,7 +178,7 @@ function SetupScreen({ setup }: { setup: Setup }) {
 
   return (
     <div className="fixed inset-0 z-25 overflow-hidden bg-gradient-frame-soft font-sans text-grace-ink">
-      <div className={cn("absolute inset-0 flex flex-col items-center px-16 pt-12 pb-10 transition-[padding] duration-300", busy && last.id === "emailSignIn" && "pr-[calc(50vw+40px)] pl-10")}>
+      <div className={cn("absolute inset-0 flex flex-col items-center px-16 pt-12 pb-10 transition-[padding] duration-300", sheet && "pr-[calc(50vw+40px)] pl-10")}>
         <div className="flex w-full flex-none items-center gap-6">
           <div className="flex min-w-max flex-1 basis-0">
             {canGoBack(talk) && (
@@ -197,9 +199,10 @@ function SetupScreen({ setup }: { setup: Setup }) {
           <style>{"@keyframes grace-line{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}"}</style>
           {introducing && <GraceOrb glow="welcome" size={132} animated />}
           <div style={{ minHeight: found.length === 0 ? 302 : undefined }} className="flex w-full flex-col items-center gap-6">
-          <h1 key={talkingView && line !== undefined ? line : node.show(ctx)} className={cn("m-0 max-w-[860px] text-display leading-[1.15] font-semibold text-balance text-foreground motion-safe:[animation:grace-line_450ms_ease-out]", found.length === 0 && !sample && "min-h-[2.3em]")}>
-            {talkingView && line !== undefined ? line : node.show(ctx)}
+          <h1 key={heading} className={cn("m-0 max-w-[860px] text-display leading-[1.15] font-semibold text-balance text-foreground motion-safe:[animation:grace-line_450ms_ease-out]", found.length === 0 && !sample && "min-h-[2.3em]")}>
+            {heading}
           </h1>
+          {talk.waiting && <Spinner size="lg" label="Waiting for your account" className="size-12" />}
           {sample && !showKeyboard && (last.id === "readingAgain" || !talkingView || line === node.show(ctx)) && (
             <div aria-label="Sample writing" className="w-full max-w-[600px] divide-y divide-border rounded-window bg-card px-8 text-left text-foreground shadow-sm motion-safe:[animation:grace-line_450ms_ease-out]">
               <div className="py-5">
@@ -285,15 +288,7 @@ function SetupScreen({ setup }: { setup: Setup }) {
               </NetworkList>
             </div>
           )}
-          {busy && last.id === "emailSignIn" && (
-            <AnswerChips className="justify-center">
-              <AnswerChip disabled aria-busy className="pointer-events-none [&_path]:fill-user-ink [&_path]:stroke-user-ink [&_path]:[stroke-dasharray:none] [&_span]:flex [&_span]:items-center [&_span]:gap-3 [&_span]:text-primary-foreground">
-                <Spinner size="sm" aria-hidden />
-                Google
-              </AnswerChip>
-            </AnswerChips>
-          )}
-          {chipList.length > 0 && !reply?.held && (status !== "talking" || reply) && !(busy && last.id === "emailSignIn") && (
+          {chipList.length > 0 && !reply?.held && (status !== "talking" || reply) && !sheet && (
             <div ref={chipsRef} className={cn("motion-safe:[animation:grace-line_450ms_ease-out]", found.length > 0 && "mt-4")}>
               {!ctx.voice && quietWords && !talkingView && (
                 <div role="status" className={cn("mb-3 flex text-body-lg items-center justify-center font-medium text-muted-foreground transition-opacity duration-300", reply && "opacity-0")}>

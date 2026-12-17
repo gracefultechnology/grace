@@ -526,7 +526,7 @@ export const nodes: Record<NodeId, Node> = {
   emailSignIn: {
     step: 3,
     say: () => "I’ll open Google’s sign-in now.",
-    show: () => "Sign in to Google",
+    show: () => "Type your email, then tap Next",
     options: () => [{ label: "Do this later", match: /later|not now|skip/u, go: (ctx) => ({ ...signLater(ctx), skips: true }) }],
     skip: (ctx) => ({ to: "name", patch: { skipped: [...ctx.skipped, "email", "account"] }, after: "You can add your email and calendar any time in Settings.", skips: true }),
   },
@@ -679,6 +679,7 @@ export type Reply = { readonly words: string; readonly chip?: string; readonly p
 export type Status = "idle" | "talking" | "listening";
 export type Talk = {
   readonly started: boolean;
+  readonly waiting?: "account" | "slow";
   readonly trail: readonly Entry[];
   readonly live: Live;
   readonly status: Status;

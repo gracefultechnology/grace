@@ -1,5 +1,5 @@
 // spec/app/setup.md, "Inside a step, Grace follows the voice onboarding script"; spec/app/setup.md, "Every step but Meet Grace can be put off, at a stated cost, and is offered again in one place"; spec/app/setup.md, "Get connected says what went wrong with the Wi-Fi in Grace's words"; spec/app/setup.md, "Google's sign-in opens over Email and calendar, and Back or Not now leaves it"; spec/app/network.md, "Story: Join the network I choose"
-import { Machine as Setup, Schemas as SetupSchemas, answerFillMs, answerLeavesMs, answerMovesMs, beforeListeningMs, accountReadyMs, canOpenGoogle, checksVolumeFirst, mayStartGoogleSignIn, gapBetweenRecordingsMs, nudgeAfterMs, nudgeLimit, orderOf, quietMoveMs, readingMs, sentenceGapMs, showsSetUp, stageOfNode, waitingScreenMs } from "../gen/app__setup.effect.vibe"
+import { Machine as Setup, Schemas as SetupSchemas, answerFillMs, answerLeavesMs, answerMovesMs, beforeListeningMs, accountReadyMs, accountSlowMs, canOpenGoogle, checksVolumeFirst, mayStartGoogleSignIn, gapBetweenRecordingsMs, nudgeAfterMs, nudgeLimit, orderOf, quietMoveMs, readingMs, sentenceGapMs, showsSetUp, stageOfNode, waitingScreenMs } from "../gen/app__setup.effect.vibe"
 import { speechRatePercent, volumeChoice } from "../gen/app__preferences.effect.vibe"
 import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe"
 import { type DeviceVoice, deviceVoice, tapLabel } from "./deviceVoice.ts"
@@ -92,6 +92,7 @@ effect function perform(s: Services, act: Act, step: Step, phone: string) {
 }
 
 effect function googleEnded(s: Services, talk: SubscriptionRef.SubscriptionRef<Talk>, jobs: Queue.Queue<Job>, outcome: Outcome) {
+  try SubscriptionRef.update(talk, (now) => ({ ...now, waiting: undefined }))
   const t = try SubscriptionRef.get(talk)
   if ((try calc(() => lastOf(t))).id !== "emailSignIn") return
   const step = try calc(() => afterOutcome({ to: "emailSignIn", act: { kind: "google" } }, outcome, ctxOf(t), "emailSignIn"))
@@ -107,14 +108,20 @@ effect function openGoogle(s: Services, talk: SubscriptionRef.SubscriptionRef<Ta
   if (opened === undefined) return try googleEnded(s, talk, jobs, "failed")
   if (mayStartGoogleSignIn("TabletGoogleEntry", "ChromeSignInSheet", before.graceAccount)) {
     const returned = s.accounts.run({ kind: "signIn" }) catch () => false
-    if (returned) s.accounts.run({ kind: "refresh" }) catch () => false
+    if (returned) {
+      s.setup.send({ type: "googleReturned" }) catch () => undefined
+      try SubscriptionRef.update(talk, (now) => ({ ...now, waiting: "account" as const }))
+      s.accounts.run({ kind: "refresh" }) catch () => false
+    }
     const signedOut = (try s.setup.get())
     if (!returned || mayStartGoogleSignIn("TabletGoogleEntry", "ChromeSignInSheet", signedOut.graceAccount)) {
       s.setup.send({ type: "googleReturned" }) catch () => undefined
       return try googleEnded(s, talk, jobs, !signedOut.facts.online ? "offline" : returned ? "failed" : "closed")
     }
     const settled = Stream.filter(Stream.concat(Stream.fromEffect(s.setup.get()), s.setup.changes), (now) => now.googleLink.tag === "GoogleLinkConnected" || googleOpensDirectly(now))
-    const ready = try Effect.timeoutOrElse(Stream.runHead(settled), { duration: accountReadyMs, orElse: () => Effect.succeed(Option.none()) })
+    const soon = try Effect.timeoutOrElse(Stream.runHead(settled), { duration: accountSlowMs, orElse: () => Effect.succeed(Option.none()) })
+    if (Option.isNone(soon)) try SubscriptionRef.update(talk, (now) => ({ ...now, waiting: "slow" as const }))
+    const ready = Option.isSome(soon) ? soon : try Effect.timeoutOrElse(Stream.runHead(settled), { duration: accountReadyMs - accountSlowMs, orElse: () => Effect.succeed(Option.none()) })
     const signedUp = try s.setup.get()
     if (Option.isNone(ready) || signedUp.googleLink.tag === "GoogleLinkConnected") {
       s.setup.send({ type: "googleReturned" }) catch () => undefined

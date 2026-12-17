@@ -458,6 +458,7 @@ pure val nudgeAfterMs: int = 20000
 pure val nudgeLimit: int = 2
 pure val waitingScreenMs: int = 1800
 pure val accountReadyMs: int = 30000
+pure val accountSlowMs: int = 10000
 pure def readingMs(words: int, pacePercent: int): int = 500 + words * 40000 / (if (pacePercent > 0) pacePercent else 100)
 pure val volumeValues: Set[int] = Set(0, 20, 40, 60, 80, 100, 120)
 pure val byValues: Set[int] = Set(-20, 20, -1, 1)
@@ -622,13 +623,16 @@ question and her Google answer sit in the part of the screen beside it. Email an
 If she comes back signed in without connecting them, Grace opens the side
 sheet again straight on Google's consent to them. Set-up shows
 nothing borrowed from Settings. The moment she chooses Google, Grace starts
-opening the sheet, says only "I'll open Google's sign-in now.", and shows her
-Google answer turning until the sheet closes. She does every tap and all the
+opening the sheet and says only "I'll open Google's sign-in now.". While
+the sheet is open set-up keeps to the half of the screen beside it and shows
+only "Type your email, then tap Next", with no answers and nothing turning. She does every tap and all the
 typing there, however long Google's pages take. While it is open, set-up says
 no new line, never prompts her again, never opens it a second time, and takes
 no other answer; a sign-in still in progress is never a failure. It closes in
-one of three ways, and set-up says one reply for each, after which her
-Google answer stops turning. Signed in and connected: "That worked. Your
+one of three ways, and set-up says one reply for each. Handed back, set-up
+fills the screen again at once and shows "One moment…" turning while it
+waits for her account; after ten seconds it shows that this is taking
+longer than usual, and it never waits silently. Signed in and connected: "That worked. Your
 email and calendar are connected.", and Email and calendar passes. When
 her Grace account has a clear first name from Google, one word of letters
 that is not the start of her email address, Grace says "Your email and

@@ -1289,6 +1289,7 @@ describe("Grace story-driven QA coverage", () => {
         assert.deepEqual(typedThenSpoken, ["Syn", "Synth", "Synth", "Synt", { to: "email", patch: { password: "Syntetic 24" }, say: "You’re connected!", act: { kind: "join", password: "Syntetic 24" } }])
         assert.deepEqual(spokenDone, { to: "email", patch: { password: "synthetic24" }, say: "You’re connected!", act: { kind: "join", password: "synthetic24" } })
         assert.equal(triedAgain, "synthetic9")
+        assert.deepEqual([nodes.emailSignIn.say(ctx), nodes.emailSignIn.show(ctx)], ["I’ll open Google’s sign-in now.", "Type your email, then tap Next"])
         const google = { to: "emailSignIn" as const, act: { kind: "google" as const } }
         assert.deepEqual(afterOutcome(google, "signedIn", { ...ctx, given: "margaret", email: "person@example.com" }, "emailSignIn"), { to: "together", patch: { name: "Margaret" }, say: "Your email and calendar are here. Nice to meet you, Margaret.", offline: "Your email and calendar are here. Nice to meet you.", act: { kind: "name", name: "Margaret" } })
         assert.deepEqual([clearGiven("person", "person@example.com"), clearGiven("Mary Ann", ""), clearGiven("", ""), clearGiven("O’Brien", "")], [undefined, undefined, undefined, "O’Brien"])

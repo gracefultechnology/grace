@@ -16,6 +16,7 @@ import { PasswordBackupConsent } from "../src/PasswordBackupConsent.tsx";
 import { application } from "../src/app.vibe";
 import { Conversation } from "../src/conversation.vibe";
 import { AccountActions, apiOrigin } from "../src/graceAccount.vibe";
+import { webView } from "../src/surfacePlugin.ts";
 import type { PasswordVault } from "../src/passwords.vibe";
 import { client, modelTurns, otherPassword, outage, reply, script, signIn } from "./cloud.vibe";
 import { actOnScreen, browserAccountResponse, browserBillingSnapshot, mount, signInToGrace, tapHomeCalendar, tabletView } from "./screen.tsx";
@@ -464,43 +465,58 @@ function approvedBackupReturn() {
   return returned;
 }
 
-it('Keep a cancelled tablet sign-in closed on return (spec/app/setup.md, "Story: Sign in to Grace and manage my subscription")', async () => {
+it('A tablet sign-in always goes through Google, never Grace\'s Settings (spec/app/setup.md, "Story: Sign in to Grace and manage my subscription")', async () => {
   const original = location.href;
-  const pending = sessionStorage.getItem("grace-device-sign-in");
+  const saved = ["grace-device-sign-in", "grace-tablet-visit"].map((key) => [key, sessionStorage.getItem(key)] as const);
   const destination = new URL(original);
   destination.searchParams.set("device_challenge", "a".repeat(43));
   destination.searchParams.set("device_state", "b".repeat(43));
   destination.hash = "account";
   history.replaceState(null, "", destination);
-  const first = ManagedRuntime.make(application(undefined));
-  const reopened = ManagedRuntime.make(application(undefined));
-  const host = document.body.appendChild(document.createElement("div"));
-  const root = createRoot(host);
+  const went: string[] = [];
+  const browser = webView.window;
+  const navigation = { get href() { return location.href; }, assign: (url: string | URL) => { went.push(String(url)); } };
+  webView.window = new Proxy(window, { get: (target, key) => (key === "location" ? navigation : Reflect.get(target, key) as unknown) });
+  const authorized: unknown[] = [];
   const network = window.fetch.bind(window);
-  const service = vi.spyOn(window, "fetch").mockImplementation((input, init) => {
-    if (typeof input === "string" && new URL(input, location.href).pathname === "/api/auth/session") {
-      return Promise.resolve(Response.json({ account: { id: "tablet-owner", email: "tablet-owner@example.test" } }));
+  const service = vi.spyOn(window, "fetch").mockImplementation(async (input, init) => {
+    const path = typeof input === "string" ? new URL(input, location.href).pathname : "";
+    if (path === "/api/auth/session") return Response.json({ account: { id: "tablet-owner", email: "tablet-owner@example.test" } });
+    if (path === "/api/auth/device/authorize") {
+      authorized.push(await new Response(init?.body).json());
+      return Response.json({ redirectUrl: "https://example.test/elsewhere" });
     }
     return network(input, init);
   });
+  const runtimes: { dispose: () => Promise<void> }[] = [];
+  const host = document.body.appendChild(document.createElement("div"));
+  const root = createRoot(host);
   onTestFinished(async () => {
     await act(() => Promise.resolve(root.unmount()));
-    await Promise.all([first.dispose(), reopened.dispose()]);
+    await Promise.all(runtimes.map((one) => one.dispose()));
     service.mockRestore();
+    webView.window = browser;
     host.remove();
     history.replaceState(null, "", original);
-    if (pending === null) sessionStorage.removeItem("grace-device-sign-in");
-    else sessionStorage.setItem("grace-device-sign-in", pending);
+    for (const [key, value] of saved) if (value === null) sessionStorage.removeItem(key); else sessionStorage.setItem(key, value);
   });
 
-  await act(() => Promise.resolve(root.render(<App key="first" runtime={first} />)));
-  const cancel = page.getByRole("button", { name: "Cancel tablet sign-in" });
-  await expect.element(cancel).toBeVisible();
-  await act(() => userEvent.click(cancel));
-  await expect.element(cancel).not.toBeInTheDocument();
-  await act(() => Promise.resolve(root.render(<App key="reopened" runtime={reopened} />)));
-  await expect.element(page.getByText("tablet-owner@example.test", { exact: true })).toBeVisible();
-  await expect.element(cancel).not.toBeInTheDocument();
+  const visit = async (key: string) => {
+    const runtime = ManagedRuntime.make(application(undefined));
+    runtimes.push(runtime);
+    await act(() => Promise.resolve(root.render(<App key={key} runtime={runtime} />)));
+  };
+  await visit("asked");
+  await expect.poll(() => went).toEqual([`${apiOrigin}/api/auth/google/start`]);
+  await expect.element(page.getByRole("button", { name: "Sign in on tablet" })).not.toBeInTheDocument();
+  await expect.element(page.getByRole("button", { name: "Cancel tablet sign-in" })).not.toBeInTheDocument();
+  await expect.element(page.getByRole("navigation", { name: "Settings" })).not.toBeInTheDocument();
+
+  await visit("returned");
+  await expect.poll(() => authorized).toEqual([expect.objectContaining({ state: "b".repeat(43), expectedAccountId: "tablet-owner" })]);
+  await expect.poll(() => went.length).toBe(2);
+  expect(went[1]).toContain("/android/auth/callback");
+  await expect.element(page.getByRole("button", { name: "Sign in on tablet" })).not.toBeInTheDocument();
 });
 
 it('Approve the shown account before returning to the tablet (spec/app/setup.md, "Story: Approve a password backup in my browser")', async () => {
