@@ -26,7 +26,7 @@ export service SetupSpeech {
 
 type Resume = { parts: readonly Piece[]; index: number; late: boolean }
 type Job = { kind: "turn"; from?: Resume } | { kind: "go"; step: Step | "back"; chip?: string; quiet: boolean } | { kind: "quiet" } | { kind: "outcome"; step: Step }
-type Heard = { kind: "heard"; words: string } | { kind: "partial"; words: string } | { kind: "capturing"; on: boolean } | { kind: "caption"; line: string | undefined }
+type Heard = { kind: "heard"; words: string } | { kind: "partial"; words: string } | { kind: "capturing"; on: boolean } | { kind: "caption"; line: string | undefined; asked: boolean }
 
 const calc = <A>(f: () => A) => Effect.orDie(Effect.try(f))
 
@@ -205,12 +205,12 @@ effect function speakOne(d: TurnDeps, piece: Piece) {
   const device = d.io
   const prefs = (try d.workspace.get()).preferences.session
   if (device === undefined || !d.status.speaks) {
-    if (shown) try d.update((t) => ({ ...t, line: text }))
+    if (shown) try d.update((t) => ({ ...t, line: text, asked: t.asked === true || piece.question }))
     try Effect.sleep(try calc(() => readingMs(wordCount(text), pacePercentOf[prefs.pace])))
     return undefined
   }
   const rate = speechRatePercent(prefs) / 100
-  const caption = () => { Queue.offerUnsafe(d.events, { kind: "caption", line: shown ? text : undefined }) }
+  const caption = () => { Queue.offerUnsafe(d.events, { kind: "caption", line: shown ? text : undefined, asked: shown && piece.question }) }
   const recorded = d.recorded
   const files = try recordingsOf(piece)
   if (recorded !== undefined && files !== undefined) {
@@ -275,7 +275,7 @@ effect function runTurn(d: TurnDeps, from: Resume | undefined) {
     d.m.resume = { parts, index, late }
     if (!voiceOn) {
       const prefs = (try d.workspace.get()).preferences.session
-      try d.update((now) => ({ ...now, line: piece.shown ? piece.text : undefined }))
+      try d.update((now) => ({ ...now, line: piece.shown ? piece.text : undefined, asked: now.asked === true || (piece.shown && piece.question) }))
       try Effect.sleep(try calc(() => readingMs(wordCount(piece.text), pacePercentOf[prefs.pace])))
     } else {
       if (index === 0 && piece.shown) try d.update((now) => ({ ...now, line: "" }))
@@ -382,7 +382,7 @@ export const setupSpeech = (native: boolean) => Layer.effect(SetupSpeech, effect
     const from = (try calc(() => lastOf(before))).id
     const voiceOn = before.live.voice
     const moving = try calc(() => step === "back" ? wentBack(before) : moved(before, step, (target, here, heard) => checksVolumeFirst(nodeOf[target], nodeOf[here], voiceOn, heard, false, joining)))
-    try SubscriptionRef.set(talk, { ...moving, reply: undefined, busy: false, status: "talking", line: "" })
+    try SubscriptionRef.set(talk, { ...moving, reply: undefined, busy: false, status: "talking", line: "", asked: false })
     if (step !== "back") {
       const patch = step.patch ?? {}
       if (step.voice !== undefined && step.voice !== voiceOn) voiceByStep = true
@@ -480,7 +480,7 @@ export const setupSpeech = (native: boolean) => Layer.effect(SetupSpeech, effect
   try fork.scoped Stream.runDrain(Stream.switchMap(Stream.fromQueue(jobs), (job) => Stream.fromEffect(Effect.ignore(scoped(run(job))))))
 
   try fork.scoped Stream.runForEach(Stream.fromQueue(events), effect (event) => {
-    if (event.kind === "caption") try update((t) => ({ ...t, line: event.line }))
+    if (event.kind === "caption") try update((t) => ({ ...t, line: event.line, asked: t.asked === true || event.asked }))
     else if (event.kind === "capturing") try update((t) => ({ ...t, status: event.on && t.status !== "talking" && t.reply === undefined ? "listening" : t.status === "listening" ? "idle" : t.status }))
     else if (event.kind === "partial") {
       m.heardHere += 1
@@ -512,7 +512,7 @@ export const setupSpeech = (native: boolean) => Layer.effect(SetupSpeech, effect
     if (shown && !t.started) {
       const live = try liveNow()
       const at = try calc(() => entryOf(state.progress.step, { ...lastOf(t).ctx, ...live }))
-      try SubscriptionRef.set(talk, { ...(try calc(() => startTalk(live, at))), started: true })
+      try SubscriptionRef.set(talk, { ...(try calc(() => startTalk(live, at))), started: true, status: "talking", line: "" })
       handled = live.voice
       try Queue.offer(jobs, { kind: "turn" })
       return

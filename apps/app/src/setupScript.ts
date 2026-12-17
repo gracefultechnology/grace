@@ -690,6 +690,7 @@ export type Talk = {
   readonly live: Live;
   readonly status: Status;
   readonly line?: string;
+  readonly asked?: boolean;
   readonly reply?: Reply;
   readonly nudge: number;
   readonly lead?: string;

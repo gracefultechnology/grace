@@ -332,10 +332,15 @@ why, and Not now is the way on.
 Each step is a short conversation, one screen at a time, as the voice
 onboarding prototype (`packages/ui/src/flows/VoiceOnboarding.tsx`) has it.
 Grace says a screen's line a sentence at a time, each shown as her voice
-starts it, with a breath of 650 ms between sentences and 200 ms before she
+starts it; until her voice starts, the words last on screen stay, and before
+her first sentence the heading is blank, so no screen is ever empty and her
+question never shows before "Hello.". A breath of 650 ms between sentences and 200 ms before she
 listens. Between two recorded sentences the breath is what she hears: the
 wait is shortened by the silence at the end of the first recording and at
-the start of the next, measured once per recording, and never below none. The answers appear once she has finished. A tapped or spoken answer
+the start of the next, measured once per recording, and never below none. The answers, the Wi-Fi
+list and the box appear as she starts asking the screen's question, so "tap
+an answer" is said with them on screen; the microphone and its Listening line
+wait until she has finished. A tapped or spoken answer
 fills its chip, which glides into her reply bubble, shown over where the
 answers were once they have faded, so the answers sit one gap under the
 question and the bubble takes no room of its own; it rests, and fades before Grace goes on: 250 ms to fill, gone at 1.35 s and
@@ -413,7 +418,9 @@ in, to check it.
 Skip is the last answer chip, unfilled, on every screen that can be put
 off, except where an answer already puts it off. Her orb only introduces
 her: it shows while she says "Hello. I'm Grace. I'm going to help you set
-up your tablet." and on Home, and nowhere else. While her voice is on and
+up your tablet." and on Home, and nowhere else. On her first screen it fades
+out in 500 ms but keeps its place, so her words never move, and that screen
+keeps no answer room below them. While her voice is on and
 the microphone is open, a line above the answers says she is listening and
 what she can do, "Listening. Say it, or type it." on a screen with a box,
 "Listening. Say its name, or tap it." on the Wi-Fi list, and "Listening.

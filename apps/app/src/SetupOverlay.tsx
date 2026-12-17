@@ -89,6 +89,7 @@ function SetupScreen({ setup }: { setup: Setup }) {
   const talk = useSetupTalk();
   const speech = (fn: (service: SetupSpeech["Service"]) => Effect.Effect<unknown>) => void runtime.runPromise(Effect.flatMap(SetupSpeech, fn));
   const [typed, setTyped] = useState("");
+  const [lastHeading, setLastHeading] = useState("");
   const [hidden, setHidden] = useState(false);
   const [typedFor, setTypedFor] = useState(() => ({ epoch: talk.epoch, id: lastOf(talk).id }));
   const chipsRef = useRef<HTMLDivElement>(null);
@@ -149,7 +150,11 @@ function SetupScreen({ setup }: { setup: Setup }) {
   const value = node.value?.(ctx);
   const { networks: found, chips: chipList } = chipsOf(node, ctx);
   const talkingView = status === "talking" || Boolean(reply?.held);
-  const heading = talk.waiting === "slow" ? "This is taking longer than usual. I’m still getting your account." : talk.waiting ? "One moment…" : talkingView && line !== undefined ? line : node.show(ctx);
+  const held = !talk.started || (talkingView && line === "");
+  const heading = talk.waiting === "slow" ? "This is taking longer than usual. I’m still getting your account." : talk.waiting ? "One moment…" : held ? lastHeading : talkingView && line !== undefined ? line : node.show(ctx);
+  if (heading && heading !== lastHeading) setLastHeading(heading);
+  const answering = talk.started && (status !== "talking" || Boolean(reply) || talk.asked === true);
+  const meeting = last.id === "meet" || last.id === "meetMore";
   const introducing = last.id === "meet" && talkingView && line !== undefined && (nodes.meet.intro?.(ctx) ?? "").includes(line);
   const listeningWords = last.id === "together" ? undefined : node.field || node.mode === "password" || node.mode === "spell" || node.mode === "digits" || node.mode === "name" ? "Listening. Say it, or type it." : found.length > 0 ? "Listening. Say its name, or tap it." : "Listening. Say an answer, or tap one.";
   const hearing = ctx.voice && status === "listening";
@@ -197,8 +202,8 @@ function SetupScreen({ setup }: { setup: Setup }) {
         </div>
         <div data-lifts style={{ paddingTop: 120, transform: shift ? `translateY(${String(-shift)}px)` : undefined }} onTransitionEnd={(event) => event.target === event.currentTarget && settle()} className="flex min-h-0 w-full max-w-[920px] flex-1 flex-col items-center justify-start gap-6 text-center transition-[padding-top,transform] duration-300 ease-out">
           <style>{"@keyframes grace-line{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}"}</style>
-          {introducing && <GraceOrb glow="welcome" size={132} animated />}
-          <div style={{ minHeight: found.length === 0 ? 302 : undefined }} className="flex w-full flex-col items-center gap-6">
+          {meeting && <div aria-hidden className={cn("transition-opacity duration-500 ease-out", !introducing && "opacity-0")}><GraceOrb glow="welcome" size={132} animated /></div>}
+          <div style={{ minHeight: found.length === 0 && !meeting ? 302 : undefined }} className="flex w-full flex-col items-center gap-6">
           <h1 key={heading} className={cn("m-0 max-w-[860px] text-display leading-[1.15] font-semibold text-balance text-foreground motion-safe:[animation:grace-line_450ms_ease-out]", found.length === 0 && !sample && "min-h-[2.3em]")}>
             {heading}
           </h1>
@@ -215,7 +220,7 @@ function SetupScreen({ setup }: { setup: Setup }) {
               </div>
             </div>
           )}
-          {typing && !reply?.held && (!talkingView || brief || returning) && (
+          {typing && !reply?.held && (!talkingView || brief || returning || answering) && (
             <form ref={boxRef} onSubmit={submit} className="flex w-full max-w-[860px] items-center gap-4 motion-safe:[animation:grace-line_450ms_ease-out]">
               <div className="relative flex-1">
               <Input
@@ -276,7 +281,7 @@ function SetupScreen({ setup }: { setup: Setup }) {
             </div>
           )}
           </div>
-          {found.length > 0 && !reply?.held && (status !== "talking" || reply) && (
+          {found.length > 0 && !reply?.held && answering && (
             <div className={cn("flex min-h-0 w-full max-w-[868px] shrink flex-col items-center gap-3 transition-opacity duration-300 ease-out motion-safe:[animation:grace-line_450ms_ease-out]", reply && "pointer-events-none opacity-0")}>
               <NetworkList>
                 {found.map((network) => (
@@ -287,7 +292,7 @@ function SetupScreen({ setup }: { setup: Setup }) {
               </NetworkList>
             </div>
           )}
-          {chipList.length > 0 && !reply?.held && (status !== "talking" || reply) && !sheet && (
+          {chipList.length > 0 && !reply?.held && answering && !sheet && (
             <div ref={chipsRef} className={cn("motion-safe:[animation:grace-line_450ms_ease-out]", found.length > 0 && "mt-4")}>
               {!ctx.voice && quietWords && !talkingView && (
                 <div role="status" className={cn("mb-3 flex text-body-lg items-center justify-center font-medium text-muted-foreground transition-opacity duration-300", reply && "opacity-0")}>
