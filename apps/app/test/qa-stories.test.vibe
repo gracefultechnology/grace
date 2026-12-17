@@ -35,7 +35,7 @@ import { confirmPasswordApproval } from "../src/passwordBackupConsent.vibe"
 import { Passwords } from "../src/passwords.vibe"
 import { SavedDetailsService, savedDetails } from "../src/savedDetails.vibe"
 import { SetupOnboarding, setupOnboarding } from "../src/setupOnboarding.vibe"
-import { type Outcome, type Talk, afterOutcome, canGoBack, chatter, chipsOf, ctxOf, decide, heardInPlace, heardSoFar, submitted, expand, keepsPassword, lastOf, moved, nodeNow, nodeOf, nodes, nudgeLine, clearGiven, spokenSpelling, startTalk, typedInPlace, wentBack } from "../src/setupScript.ts"
+import { type Outcome, type Talk, afterOutcome, canGoBack, chatter, chipsOf, ctxOf, decide, heardInPlace, heardSoFar, submitted, expand, keepsPassword, lastOf, moved, nodeNow, nodeOf, nodes, nudgeLine, clearGiven, closestNetwork, spokenSpelling, startTalk, typedInPlace, wentBack } from "../src/setupScript.ts"
 import { clipOf, paddingOf, recordingsFor } from "../src/recordedVoice.ts"
 import { webView } from "../src/surfacePlugin.ts"
 import { buildBillReview, buildBookingReview, spokenCommitmentApproval, Walkthrough, walkthrough } from "../src/walkthrough.vibe"
@@ -1050,6 +1050,27 @@ describe("Grace story-driven QA coverage", () => {
       const loudest = try Effect.orDie(Effect.try(() => ([[80, "louder"], [100, "louder"]] as const).map(([volume, said]) => decide(nodes.hearAgain, "hearAgain", { ...ctx, volume }, said, false, true)?.step)))
       const skipped = try Effect.orDie(Effect.try(() => [nodes.hear.skip?.(ctx), nodes.hearAgain.skip?.(ctx), nodes.soundOff.skip?.(ctx), nodes.reading.skip?.({ ...ctx, volume: 100 })]))
       const missed = try Effect.orDie(Effect.try(() => decide(nodes.wifi, "wifi", { ...ctx, networks: [{ name: "Synthetic Home", locked: true, signal: 3 }, { name: "Cafe Guest", locked: false, signal: 2 }] }, "blah blah", false, true)?.step as { say: string; offline?: string }))
+      const listed = [{ name: "Smith family", locked: true, signal: 3 }, { name: "Mautner", locked: true, signal: 3 }, { name: "Xfinity", locked: false, signal: 2 }]
+      const heardOnWifi = (said: string, networks = listed) => (decide(nodes.wifi, "wifi", { ...ctx, networks }, said, false, true)?.step as { to: string; patch?: { network?: string; password?: string }; act?: { kind: string; network?: string } })
+      const near = [{ name: "Synthetic Home", locked: true, signal: 3 }, { name: "Synthetic Hone", locked: true, signal: 3 }]
+      const fuzzy = try Effect.orDie(Effect.try(() => ({
+        misheard: heardOnWifi("Mitiner"),
+        inWords: heardOnWifi("it's Mitiner"),
+        open: heardOnWifi("Xfinitty").to,
+        nothing: heardOnWifi("banana").to,
+        tied: heardOnWifi("Synthetic Home", near).patch?.network,
+        close: heardOnWifi("Synthetic Hom", near).to,
+        helper: [closestNetwork("Mitiner", listed), closestNetwork("banana", listed), closestNetwork("Synthetic Hom", near)],
+      })))
+      assert.deepEqual(fuzzy, {
+        misheard: { to: "password", patch: { network: "Mautner", password: "" }, act: { kind: "choose", network: "Mautner" } },
+        inWords: { to: "password", patch: { network: "Mautner", password: "" }, act: { kind: "choose", network: "Mautner" } },
+        open: "email",
+        nothing: "wifi",
+        tied: "Synthetic Home",
+        close: "wifi",
+        helper: ["Mautner", undefined, undefined],
+      })
       const spokenOffline = try Effect.orDie(Effect.try(() => [
         expand([{ text: missed.say, offline: missed.offline, shown: true }]).map((piece) => [piece.text, piece.offline]),
         (decide(nodes.name, "name", ctx, "My name is margaret.", false, true)?.step as { offline?: string }).offline,

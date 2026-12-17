@@ -245,8 +245,33 @@ export const paceStep = (ctx: Ctx, by: number, here: NodeId): Step => {
 
 const escaped = (text: string) => text.toLowerCase().replace(/[.*+?^${}()|[\]\\]/gu, "\\$&");
 export const spokenName = (name: string) => new RegExp(`\\b${[...name.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "")].map(escaped).join("[\\s\\p{P}_]*")}\\b`, "u");
+const plainWords = (text: string) => text.toLowerCase().split(/\s+/u).map((word) => word.replace(/[^\p{L}\p{N}]/gu, "")).filter(Boolean);
+const skeleton = (text: string) => text.replace(/[aeiouy]/gu, "").replace(/(.)\1+/gu, "$1");
+const editDistance = (a: string, b: string) => {
+  let row = Array.from({ length: b.length + 1 }, (_, at) => at);
+  for (const [i, ca] of [...a].entries()) row = [...b].reduce((next, cb, j) => [...next, Math.min((row[j + 1] ?? 0) + 1, (next[j] ?? 0) + 1, (row[j] ?? 0) + (ca === cb ? 0 : 1))], [i + 1]);
+  return row[b.length] ?? 0;
+};
+const similar = (a: string, b: string) => (a && b ? 1 - editDistance(a, b) / Math.max(a.length, b.length) : 0);
+const soundsLike = (heard: string, name: string) => Math.max(similar(heard, name), similar(skeleton(heard), skeleton(name)));
+export const closestNetwork = (said: string, networks: readonly { readonly name: string }[]): string | undefined => {
+  const words = plainWords(said);
+  const scored = networks.map((network) => {
+    const name = plainWords(network.name);
+    const runs = [words.join(""), ...words.flatMap((_, at) => (at + name.length <= words.length ? [words.slice(at, at + name.length).join("")] : []))];
+    return { name: network.name, score: Math.max(...runs.map((run) => soundsLike(run, name.join("")))) };
+  }).sort((a, b) => b.score - a.score);
+  const [best, next] = scored;
+  return best && best.score >= 0.6 && best.score - (next?.score ?? 0) >= 0.15 ? best.name : undefined;
+};
+const chosen = (network: Network): Step => (network.locked ? { to: "password", patch: { network: network.name, password: "" }, act: { kind: "choose", network: network.name } } : { to: "email", patch: { network: network.name }, act: { kind: "choose", network: network.name } });
+const heardNetwork = (said: string, ctx: Ctx): Step | undefined => {
+  const name = closestNetwork(said, ctx.networks);
+  const network = ctx.networks.find((one) => one.name === name);
+  return network && chosen(network);
+};
 const wifiOptions = (ctx: Ctx): Option[] => [
-  ...ctx.networks.map((network) => ({ label: network.name, match: spokenName(network.name), go: (): Step => (network.locked ? { to: "password", patch: { network: network.name, password: "" }, act: { kind: "choose", network: network.name } } : { to: "email", patch: { network: network.name }, act: { kind: "choose", network: network.name } }) })),
+  ...ctx.networks.map((network) => ({ label: network.name, match: spokenName(network.name), go: (): Step => chosen(network) })),
   { label: "I don’t know", match: /don'?t know|not sure|no idea|which/u, go: () => ({ to: "wifiHelp" }) },
 ];
 const offlineSkip = (ctx: Ctx, after: string): Step => skipConnected(ctx, ["wifi", "account"], after);
@@ -365,6 +390,7 @@ export const nodes: Record<NodeId, Node> = {
     say: () => "Which one is your Wi‑Fi?",
     show: () => "Which one is your Wi‑Fi?",
     options: (ctx) => wifiOptions(ctx),
+    free: heardNetwork,
     skip: (ctx) => offlineSkip(ctx, "We’ll get you online later."),
     again: (ctx) => {
       const names = firstNames(ctx);
@@ -404,6 +430,7 @@ export const nodes: Record<NodeId, Node> = {
     say: () => "That’s all right. Look for a sticker on your internet box. Is one of these names on it?",
     show: () => "Is it one of these?",
     options: (ctx) => wifiOptions(ctx),
+    free: heardNetwork,
     skip: (ctx) => offlineSkip(ctx, "We’ll get you online later."),
   },
   password: {

@@ -180,7 +180,11 @@ would; while the tablet looks for networks she says she is looking, and the
 list replaces that line by itself as soon as the scan reports; when none is
 nearby she asks whether the internet box is on and offers Look again, or
 "I don't have Wi‑Fi", which skips the step. While it waits for her to
-choose, she asks which one is her Wi-Fi; a password the network refused
+choose, she asks which one is her Wi-Fi. A name she says that matches no
+network exactly picks the network on the screen whose name sounds closest,
+by its letters or by its consonants, as a tap would; when nothing is close,
+or two names are about as close, she names the networks again rather than
+guess. A password the network refused
 brings back the password box with "That password didn't work", and a
 network Android could not reach says Grace couldn't reach it and offers
 another. Joining shows that she is connecting. The line is read from the
