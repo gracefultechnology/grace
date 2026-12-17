@@ -1,5 +1,8 @@
 # Design system
 
+The principles every design and copy decision follows are in [principles.md](principles.md); proposed changes to
+this file wait in [proposals.md](proposals.md).
+
 Grace's tablet: one indigo on lilac light and clear glass. A fixed 1280×800 product surface, from
 `prototype/index.html`. Color carries meaning; position and weight carry hierarchy.
 
@@ -7,9 +10,11 @@ Grace's tablet: one indigo on lilac light and clear glass. A fixed 1280×800 pro
   over it; app windows and Grace's window are white (`background`). `panel` is a row or panel on white; `card` a white
   panel on glass; `sidebar` a side list inside a window.
 - **Text.** `foreground` in apps and on Home, `grace-ink` in Grace's window and on glass buttons, `chrome`
-  for the rail and window buttons, `muted-foreground` for what matters less. Each pair meets WCAG AA, except three of the prototype's own pale
-  inks, kept exactly by choice: `pale` for Grace's unspoken words, `outside-day` for days outside the month and
-  `alert` on the week strip's Today. Each is marked `data-prototype-ink`, the one place axe skips contrast.
+  for the rail and window buttons, `muted-foreground` for what matters less. Each pair meets WCAG AA, except two of the prototype's own pale
+  inks, kept exactly by choice: `outside-day` for days outside the month and `alert` on the week strip's Today. Each
+  is marked `data-prototype-ink`, the one place axe skips contrast. Every word she is meant to read meets AA
+  (principles.md D3): Grace's unspoken words are in full ink, never `pale`, which is left for decoration such as
+  an empty card's icon.
 - **Meaning.** `primary` (indigo) is the one next step, the selected label and the focus ring. `guide` is
   Grace pointing; `ok` done; `alert` today and what is due; `info` a neutral notice (the link blue);
   `destructive` a warning about safety. `input`, a control's edge, stands 3:1 on what it sits on.
