@@ -17,7 +17,7 @@
   "copiedFrom": {
     "file": "packages/ui/src/flows/VoiceOnboarding.tsx",
     "branch": "grace/onboarding-design, local only",
-    "sha256": "ca2bca7fbe11208d0f2d0ccf8f66be7dcaa1b7cda247fe4473b670c7fd12ce32"
+    "sha256": "a7511981e10e776f6b15e4d612a853dbac8a4a0827c7410a949ad3e290f8671a"
   },
   "fallbacks": [
     {
@@ -266,17 +266,15 @@
     "meet.say": {
       "group": "beforeWifi",
       "kind": "literal",
-      "text": "First, can you hear me all right? You can just tell me, or tap an answer.",
-      "sha256": "91bb6af81c5c95110d8eb63e96cad7a6e5149874226ca3d2bae1c2d141b1fc65",
+      "text": "First, can you hear me all right?",
+      "sha256": "43b3b81d7148ac777a158f4dc813a3b863d7d03fd80b9b5eb699b5aa2c292f28",
       "clips": [
-        "first-can-you-hear-me-all-right",
-        "you-can-just-tell-me-or-tap-an-answer"
+        "first-can-you-hear-me-all-right"
       ],
       "files": [
-        "clips/first-can-you-hear-me-all-right.ogg",
-        "clips/you-can-just-tell-me-or-tap-an-answer.ogg"
+        "clips/first-can-you-hear-me-all-right.ogg"
       ],
-      "durationMs": 4894
+      "durationMs": 2247
     },
     "meet.again": {
       "group": "beforeWifi",
@@ -1199,17 +1197,17 @@
     "any.hushed": {
       "group": "anyTime",
       "kind": "literal",
-      "text": "All right, I’ll stay quiet. Tap Voice off at the top when you’d like to talk again.",
-      "sha256": "12be0791d78184b458f1e91e3ae7e0ecc6e61ddfbfa32cb427b2fe95f9327983",
+      "text": "All right, I’ll stay quiet. Tap Voice at the top when you’d like to talk again.",
+      "sha256": "f6a5f3b9081334c1efd48d6087c0f8a13821d56aa9b24133f78e51398d89174f",
       "clips": [
         "all-right-i-ll-stay-quiet",
-        "tap-voice-off-at-the-top-when-you-d-like-to-talk-again"
+        "tap-voice-at-the-top-when-you-d-like-to-talk-again"
       ],
       "files": [
         "clips/all-right-i-ll-stay-quiet.ogg",
-        "clips/tap-voice-off-at-the-top-when-you-d-like-to-talk-again.ogg"
+        "clips/tap-voice-at-the-top-when-you-d-like-to-talk-again.ogg"
       ],
-      "durationMs": 4654
+      "durationMs": 4574
     },
     "any.hushed.onVolume": {
       "group": "anyTime",
@@ -1281,6 +1279,19 @@
         "clips/sorry-i-didn-t-catch-that.ogg"
       ],
       "durationMs": 2087
+    },
+    "any.emptyDone": {
+      "group": "anyTime",
+      "kind": "literal",
+      "text": "Type it in the box first, then tap Done.",
+      "sha256": "0d0ba5b25c38c39e8ae2b9a282de03268d90f2b1031bbcc5ef5bbba19cae6171",
+      "clips": [
+        "type-it-in-the-box-first-then-tap-done"
+      ],
+      "files": [
+        "clips/type-it-in-the-box-first-then-tap-done.ogg"
+      ],
+      "durationMs": 2727
     },
     "any.nudge1.lead": {
       "group": "anyTime",
@@ -4402,18 +4413,18 @@
       "leadMs": 141,
       "tailMs": 199
     },
-    "tap-voice-off-at-the-top-when-you-d-like-to-talk-again": {
-      "id": "tap-voice-off-at-the-top-when-you-d-like-to-talk-again",
-      "file": "clips/tap-voice-off-at-the-top-when-you-d-like-to-talk-again.ogg",
-      "text": "Tap Voice off at the top when you’d like to talk again.",
-      "sha256": "debb874c9af92cf65218690f035dca075c1e443ba99f889803cf968374331058",
-      "audioSha256": "a2c484e8d9d87af11133569fd51e75c2c81955539a52fa45e56d38870427d449",
-      "durationMs": 2567,
-      "heard": "Tap 'Voice Off' at the top when you'd like to talk again.",
+    "tap-voice-at-the-top-when-you-d-like-to-talk-again": {
+      "id": "tap-voice-at-the-top-when-you-d-like-to-talk-again",
+      "file": "clips/tap-voice-at-the-top-when-you-d-like-to-talk-again.ogg",
+      "text": "Tap Voice at the top when you’d like to talk again.",
+      "sha256": "a0e84f35c64a5f76ab1f1fb2ec21af2c9d3aaaf71a96a876be96fa2050c8ea13",
+      "audioSha256": "4125c28fe4eca4fcbff3c0ee88d08201f3676f8a7c0a2fdffa273c8e378b6bce",
+      "durationMs": 2487,
+      "leadMs": 160,
+      "tailMs": 112,
+      "heard": "Tap 'Voice' at the top when you'd like to talk again.",
       "match": false,
-      "check": "transcript",
-      "leadMs": 152,
-      "tailMs": 68
+      "check": "transcript"
     },
     "that-code-didn-t-work": {
       "id": "that-code-didn-t-work",
@@ -4752,6 +4763,19 @@
       "check": "transcript",
       "leadMs": 137,
       "tailMs": 146
+    },
+    "type-it-in-the-box-first-then-tap-done": {
+      "id": "type-it-in-the-box-first-then-tap-done",
+      "file": "clips/type-it-in-the-box-first-then-tap-done.ogg",
+      "text": "Type it in the box first, then tap Done.",
+      "sha256": "0d0ba5b25c38c39e8ae2b9a282de03268d90f2b1031bbcc5ef5bbba19cae6171",
+      "audioSha256": "9f0a17ea45bc36b0c05aea7c4b9757af21925b0fa92c191ef7ff8ffd2b515e7f",
+      "durationMs": 2727,
+      "leadMs": 122,
+      "tailMs": 145,
+      "heard": "Type it in the box first, then tap Done.",
+      "match": true,
+      "check": "transcript"
     },
     "type-it-in-the-box-then-tap-next": {
       "id": "type-it-in-the-box-then-tap-next",
@@ -5246,19 +5270,6 @@
       "check": "transcript",
       "leadMs": 155,
       "tailMs": 164
-    },
-    "you-can-just-tell-me-or-tap-an-answer": {
-      "id": "you-can-just-tell-me-or-tap-an-answer",
-      "file": "clips/you-can-just-tell-me-or-tap-an-answer.ogg",
-      "text": "You can just tell me, or tap an answer.",
-      "sha256": "502c45f7c7badadc38fcdcdf3a0b597fdedc4c4552a834457fbc4a8d7c84173a",
-      "audioSha256": "c4feb275e95c526fe58229667c97a63c87e3eba0d88bc0a90d78ec25c0a1937f",
-      "durationMs": 2647,
-      "heard": "You can just tell me, or tap an answer.",
-      "match": true,
-      "check": "transcript",
-      "leadMs": 153,
-      "tailMs": 128
     },
     "you-can-sign-in-later": {
       "id": "you-can-sign-in-later",

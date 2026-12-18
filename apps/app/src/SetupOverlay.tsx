@@ -13,11 +13,16 @@ import { barWeights, voiceLevel } from "./voiceLevel.ts";
 const focusRing = "outline-none focus-visible:outline-3 focus-visible:outline-offset-3 focus-visible:outline-solid focus-visible:outline-ring";
 const buttonIcon = "size-7 flex-none";
 const backButton = "inline-flex h-16 shrink-0 cursor-pointer whitespace-nowrap items-center gap-2 rounded-full bg-card pr-7 pl-4 text-lead font-semibold text-foreground shadow-sm transition-transform active:scale-97";
+const bodyTop = 88;
 const outlined = "border-2 border-solid border-primary/25 bg-transparent text-primary shadow-none";
+
+const until = (shown: boolean) => (shown ? undefined : { display: "none" });
+const fadeIn = "motion-safe:[animation:grace-line_450ms_ease-out]";
+const breath = (index: number) => `${String(-Math.round(((((0.25 - index * 0.18) % 1) + 1) % 1) * 1100))}ms`;
 
 function SampleWriting({ shown }: { shown: boolean }) {
   return (
-    <div aria-label="Sample writing" style={{ visibility: shown ? undefined : "hidden" }} className={cn("w-full max-w-[600px] divide-y divide-border rounded-window bg-card px-8 text-left text-foreground shadow-sm", shown && "motion-safe:[animation:grace-line_450ms_ease-out]")}>
+    <div aria-label="Sample writing" style={until(shown)} className={cn("w-full max-w-[600px] divide-y divide-border rounded-window bg-card px-8 text-left text-foreground shadow-sm", shown && fadeIn)}>
       <div className="py-5">
         <p className="m-0 text-body-lg leading-snug font-semibold">Lunch with Sarah</p>
         <p className="m-0 text-body leading-snug text-muted-foreground">Today at 12:30, Rosie’s Café</p>
@@ -30,26 +35,30 @@ function SampleWriting({ shown }: { shown: boolean }) {
   );
 }
 
-function Corner({ answers, skipping, shown, chosen, pick }: { answers: readonly string[]; skipping: boolean; shown: boolean; chosen: string | undefined; pick: (label: string, skip: boolean) => void }) {
+function LowerNav({ answers, skipping, shown, chosen, pick }: { answers: readonly string[]; skipping: boolean; shown: boolean; chosen: string | undefined; pick: (label: string, skip: boolean) => void }) {
   return (
-    <div style={{ visibility: shown ? undefined : "hidden" }} className={cn("absolute right-16 bottom-12 z-10 flex items-center gap-4", shown && "motion-safe:[animation:grace-line_450ms_ease-out]")}>
-      {answers.map((label) => (
-        <button key={label} type="button" data-label={label} onClick={() => chosen === undefined && pick(label, false)} className={cn(focusRing, backButton, outlined, "px-8 transition-opacity duration-300", chosen !== undefined && chosen !== label && "pointer-events-none opacity-0")}>
-          {label}
-        </button>
-      ))}
-      {skipping && <button type="button" onClick={() => chosen === undefined && pick("Skip", true)} className={cn(focusRing, backButton, outlined, "px-8 transition-opacity duration-300", chosen !== undefined && "pointer-events-none opacity-0")}>Skip</button>}
+    <div className="z-10 mt-6 flex h-16 w-full flex-none items-center justify-end gap-4">
+      {(skipping || answers.length > 0) && (
+        <div style={{ visibility: shown ? undefined : "hidden" }} className={cn("flex items-center gap-4", shown && fadeIn)}>
+          {answers.map((label) => (
+            <button key={label} type="button" data-label={label} onClick={() => chosen === undefined && pick(label, false)} className={cn(focusRing, backButton, outlined, "px-8 transition-opacity duration-300", chosen !== undefined && chosen !== label && "pointer-events-none opacity-0")}>
+              {label}
+            </button>
+          ))}
+          {skipping && <button type="button" onClick={() => chosen === undefined && pick("Skip", true)} className={cn(focusRing, backButton, outlined, "px-8 transition-opacity duration-300", chosen !== undefined && "pointer-events-none opacity-0")}>Skip</button>}
+        </div>
+      )}
     </div>
   );
 }
 
-function ListeningLine({ voice, listening, quiet, hearing, replying, talking, className }: { voice: boolean; listening: string | undefined; quiet: string | undefined; hearing: boolean; replying: boolean; talking: boolean; className: string }) {
-  if (voice && listening) return <div role="status" style={{ visibility: hearing && !replying ? "visible" : "hidden" }} className={cn("flex text-body-lg items-center justify-center gap-2.5 font-medium text-primary", className)}><VoiceBars active={hearing} />{listening}</div>;
-  if (!voice && quiet && !talking) return <div role="status" className={cn("flex text-body-lg items-center justify-center font-medium text-muted-foreground transition-opacity duration-300", replying && "opacity-0", className)}>{quiet}</div>;
+function ListeningLine({ voice, listening, quiet, hearing, replying, talking, gap }: { voice: boolean; listening: string | undefined; quiet: string | undefined; hearing: boolean; replying: boolean; talking: boolean; gap: boolean }) {
+  if (voice && listening) return <div role="status" style={{ visibility: hearing && !replying ? "visible" : "hidden" }} className={cn("flex text-lead items-center justify-center gap-3 font-medium text-foreground", gap && "mb-4")}><VoiceBars active={hearing} />{listening}</div>;
+  if (!voice && quiet && !talking) return <div role="status" className={cn("flex text-body-lg items-center justify-center font-medium text-muted-foreground transition-opacity duration-300", replying && "opacity-0", gap && "mb-4")}>{quiet}</div>;
   return null;
 }
 
-function NetworkList({ rows, locked, children }: { rows: readonly ReactNode[]; locked: boolean; children: ReactNode }) {
+function NetworkList({ rows, locked }: { rows: readonly ReactNode[]; locked: boolean }) {
   const [at, setAt] = useState(0);
   const [most, setMost] = useState<number>();
   const pages = Math.ceil(rows.length / 3);
@@ -65,14 +74,13 @@ function NetworkList({ rows, locked, children }: { rows: readonly ReactNode[]; l
     return (
       <button type="button" tabIndex={open ? undefined : -1} aria-hidden={open ? undefined : true} onClick={() => !locked && open && setAt(at + by)} style={{ visibility: open ? undefined : "hidden" }} className={cn(focusRing, backButton, "text-primary", by < 0 ? "justify-self-start" : "justify-self-end pr-5 pl-7")}>
         {by < 0 && <ChevronUp aria-hidden className={cn(buttonIcon, "-mr-[2px]")} strokeWidth={2.4} />}
-        {by < 0 ? "Previous page" : "Next page"}
+        {by < 0 ? "Previous" : "Next"}
         {by > 0 && <ChevronDown aria-hidden className={cn(buttonIcon, "-ml-[2px]")} strokeWidth={2.4} />}
       </button>
     );
   };
   return (
     <>
-      {children}
       <div className="relative flex w-full shrink-0 flex-col">
         <div ref={measure} style={{ minHeight: most }} role="list" aria-label="Wi‑Fi networks nearby" className="-m-1 flex w-full flex-col gap-4 p-1 text-left">
           {rows.slice(at * 3, at * 3 + 3)}
@@ -112,7 +120,7 @@ function VoiceBars({ active }: { active: boolean }) {
   return (
     <span aria-hidden className="inline-flex h-5 flex-none items-center gap-[3px]">
       {barWeights.map((weight, index) => (
-        <span key={weight} style={{ height: active ? (heights[index] ?? 2.5) : 2.5 }} className="h-[2.5px] w-[2.5px] flex-none rounded-full bg-current transition-[height] duration-75 ease-linear motion-reduce:!h-[2.5px]" />
+        <span key={weight} style={{ minHeight: active ? (heights[index] ?? 2.5) : undefined, animationDelay: breath(index) }} className={cn("h-[2.5px] max-h-5 w-[3px] flex-none rounded-full bg-current transition-[min-height] duration-75 ease-linear motion-reduce:!min-h-[2.5px]", active && "motion-safe:[animation:grace-breath_1100ms_ease-in-out_infinite]")} />
       ))}
     </span>
   );
@@ -124,6 +132,8 @@ function SetupScreen({ setup }: { setup: Setup }) {
   const speech = (fn: (service: SetupSpeech["Service"]) => Effect.Effect<unknown>) => void runtime.runPromise(Effect.flatMap(SetupSpeech, fn));
   const [typed, setTyped] = useState("");
   const [lastHeading, setLastHeading] = useState("");
+  const [lessonOn, setLessonOn] = useState<string>();
+  const [readyOn, setReadyOn] = useState<string>();
   const [hidden, setHidden] = useState(false);
   const [typedFor, setTypedFor] = useState(() => ({ epoch: talk.epoch, id: lastOf(talk).id }));
   const chipsRef = useRef<HTMLDivElement>(null);
@@ -153,7 +163,7 @@ function SetupScreen({ setup }: { setup: Setup }) {
   const last = lastOf(talk);
   const node = nodeNow(talk);
   const ctx = ctxOf(talk);
-  const { reply, status, line, brief, returning, busy = false } = talk;
+  const { reply, status, line, busy = false } = talk;
   const sheet = setup.googleOpen && last.id === "emailSignIn";
   const field = node.field;
   const [partialFor, setPartialFor] = useState(talk.partial);
@@ -190,13 +200,16 @@ function SetupScreen({ setup }: { setup: Setup }) {
   const opening = talk.started && line === "" && talk.asked !== true && !talk.returning && !talk.brief && !reply?.held ? sentences(firstWords)[0] : undefined;
   const heading = talk.waiting === "slow" ? "This is taking longer than usual. I’m still getting your account." : talk.waiting ? "One moment…" : !talk.started ? lastHeading : (opening ?? (talkingView && line === "" ? lastHeading : talkingView && line !== undefined ? line : node.show(ctx)));
   if (heading && heading !== lastHeading) setLastHeading(heading);
-  const answering = talk.started && (status !== "talking" || Boolean(reply) || talk.asked === true);
-  const meeting = last.id === "meet" || last.id === "meetMore";
-  const boxShown = !talkingView || brief || returning || answering;
-  const sampleShown = last.id === "readingAgain" || (!talkingView && opening === undefined) || sentences(node.say(ctx)).includes(heading);
+  if (talk.started && status !== "talking" && talk.waiting === undefined && readyOn !== last.id) setReadyOn(last.id);
+  const answering = talk.started && (readyOn === last.id || Boolean(reply));
+  const alone = talk.alone === true && Boolean(reply);
+  const boxShown = answering;
+  const sampleShown = !alone && (last.id === "readingAgain" || (!talkingView && opening === undefined) || sentences(node.say(ctx)).includes(heading));
   const introducing = last.id === "meet" && talkingView && line !== undefined && (nodes.meet.intro?.(ctx) ?? "").includes(line);
-  const listeningWords = last.id === "together" || node.auto ? undefined : node.field || node.mode === "password" || node.mode === "spell" || node.mode === "digits" || node.mode === "name" ? "Listening. Say it, or type it." : found.length > 0 ? "Listening. Say its name, or tap it." : "Listening. Say an answer, or tap one.";
-  const hearing = ctx.voice && status === "listening";
+  const listeningWords = last.id === "together" || node.auto || node.home ? undefined : node.field || node.mode === "password" || node.mode === "spell" || node.mode === "digits" || node.mode === "name" ? "Listening. Say it, or type it." : found.length > 0 ? "Listening. Say its name, or tap it." : "Listening. Say an answer, or tap one.";
+  const hearing = ctx.voice && talk.started && status !== "talking" && !reply && listeningWords !== undefined;
+  if (hearing && lessonOn === undefined) setLessonOn(last.id);
+  const listeningShown = lessonOn !== undefined && lessonOn !== last.id ? "I’m listening." : listeningWords?.replace(/^Listening\./u, "I’m listening.");
   const quietWords = listeningWords === undefined ? undefined : listeningWords === "Listening. Say it, or type it." ? "Voice is off. Type your answer." : "Voice is off. Tap your answers.";
   const sample = last.id === "reading" || last.id === "readingAgain";
   const secret = last.id === "password";
@@ -208,7 +221,7 @@ function SetupScreen({ setup }: { setup: Setup }) {
     const column = form?.closest<HTMLElement>("[data-lifts]");
     if (!form || !column) return;
     const moved = new DOMMatrixReadOnly(getComputedStyle(column).transform).m42 + new DOMMatrixReadOnly(getComputedStyle(form).transform).m42;
-    const want = showKeyboard ? Math.max(0, Math.ceil(form.getBoundingClientRect().bottom - moved - (above - 32))) : 0;
+    const want = showKeyboard ? Math.max(0, Math.ceil(form.getBoundingClientRect().bottom - moved - (above - 40))) : 0;
     if (want !== lift) setLift(want);
   };
   const pick = (label: string, skip: boolean) => speech((s) => (skip ? s.skip() : s.answer(label, true)));
@@ -220,11 +233,11 @@ function SetupScreen({ setup }: { setup: Setup }) {
   };
   const at = progressAt(talk);
   const cornerWays = found.length > 0 || typing;
-  const listening = (className: string) => <ListeningLine voice={ctx.voice} listening={listeningWords} quiet={quietWords} hearing={hearing} replying={Boolean(reply)} talking={talkingView} className={className} />;
+  const bubbles = chipList.length > 0 && found.length === 0 && !cornerWays;
 
   return (
     <div className="fixed inset-0 z-25 overflow-hidden bg-gradient-frame-soft font-sans text-grace-ink">
-      <div className={cn("absolute inset-0 flex flex-col items-center px-16 pt-12 pb-10 transition-[padding] duration-300", sheet && "pr-[calc(50vw+40px)] pl-10")}>
+      <div className={cn("absolute inset-0 flex flex-col items-center px-16 pt-12 pb-12 transition-[padding] duration-300", sheet && "pr-[calc(50vw+40px)] pl-10")}>
         <div className="flex w-full flex-none items-center gap-6">
           <div className="flex min-w-max flex-1 basis-0">
             {canGoBack(talk) && (
@@ -233,7 +246,7 @@ function SetupScreen({ setup }: { setup: Setup }) {
               </button>
             )}
           </div>
-          <Progress value={at + 1} max={steps.length} aria-label="Set-up progress" aria-valuetext={`${steps[at] ?? ""}, step ${String(at + 1)} of ${String(steps.length)}`} className="h-3 min-w-24 flex-[0_1_440px] bg-primary/20" />
+          <Progress value={at + 1} max={steps.length} aria-label="Set-up progress" aria-valuetext={`${steps[at] ?? ""}, step ${String(at + 1)} of ${String(steps.length)}`} className="h-3 w-[440px] flex-none bg-primary/20" />
           <div className="flex min-w-max flex-1 basis-0 justify-end gap-3">
             <label className={cn(backButton, outlined, "gap-4 pr-4 pl-5")}>
               {ctx.voice ? <Volume2 aria-hidden className={cn(buttonIcon, "-mr-[5px]")} strokeWidth={2.4} /> : <VolumeX aria-hidden className={cn(buttonIcon, "-mr-[5px]")} strokeWidth={2.4} />}
@@ -242,109 +255,105 @@ function SetupScreen({ setup }: { setup: Setup }) {
             </label>
           </div>
         </div>
-        {(skipping || (cornerWays && chipList.length > 0)) && !reply?.held && !sheet && <Corner answers={cornerWays ? chipList.map((chip) => chip.label) : []} skipping={skipping} shown={answering} chosen={reply ? (reply.chip ?? "") : undefined} pick={pick} />}
-        <div data-lifts style={{ paddingTop: 24, transform: shift ? `translateY(${String(-shift)}px)` : undefined }} onTransitionEnd={(event) => event.target === event.currentTarget && settle()} className="flex min-h-0 w-full max-w-[920px] flex-1 flex-col items-center justify-center gap-6 text-center transition-[transform] duration-300 ease-out">
-          <style>{"@keyframes grace-line{from{opacity:0;transform:translateY(10px)}to{opacity:1;transform:none}}"}</style>
-          <div className="relative flex w-full flex-col items-center gap-6">
-          {meeting && <div aria-hidden className={cn("pointer-events-none absolute bottom-full left-1/2 mb-6 -translate-x-1/2 transition-opacity duration-500 ease-out", !introducing && "opacity-0")}><GraceOrb glow="welcome" size={132} animated /></div>}
-          <h1 key={heading} className="m-0 max-w-[860px] text-display leading-[1.15] font-semibold text-balance text-foreground motion-safe:[animation:grace-line_450ms_ease-out]">
+        <div data-lifts style={{ paddingTop: bodyTop, transform: shift ? `translateY(${String(-shift)}px)` : undefined }} onTransitionEnd={(event) => event.target === event.currentTarget && settle()} className="flex min-h-0 w-full max-w-[920px] flex-1 flex-col items-center justify-start gap-6 text-center transition-[transform] duration-300 ease-out">
+          <style>{"@keyframes grace-line{from{opacity:0}to{opacity:1}}@keyframes grace-breath{0%,100%{height:2.5px}50%{height:15.5px}}"}</style>
+          <h1 key={heading} className={cn("m-0 max-w-[860px] text-display leading-[1.15] font-semibold text-balance text-foreground", fadeIn)}>
             {heading}
           </h1>
-          {talk.waiting && <Spinner size="lg" label="Waiting for your account" className="size-12" />}
-          {sample && !showKeyboard && (
-            <SampleWriting shown={sampleShown} />
-          )}
-          {typing && !reply?.held && listening("-mb-2")}
-          {typing && !reply?.held && (
-            <form ref={boxRef} onSubmit={submit} style={{ visibility: boxShown ? undefined : "hidden" }} className={cn("flex w-full max-w-[860px] items-center gap-4", boxShown && "motion-safe:[animation:grace-line_450ms_ease-out]")}>
-              <div className="relative flex-1">
-              <Input
-                value={typed}
-                disabled={busy}
-                type={secret && hidden ? "password" : "text"}
-                onChange={(event) => {
-                  const value = event.target.value;
-                  speech((s) => s.typing(value));
-                  setTyped(value);
-                }}
-                onFocus={() => speech((s) => s.typing(typed))}
-                inputMode={numbers ? "numeric" : "text"}
-                autoComplete="off"
-                placeholder={node.label?.(ctx) ?? "Type your answer"}
-                aria-label={node.label?.(ctx) ?? "Your answer"}
-                className="h-16 w-full px-7 text-title font-semibold tracking-wide"
-              />
+          <div className="flex min-h-0 w-full flex-1 flex-col items-center justify-center gap-6">
+            {introducing && <div aria-hidden className={cn("pointer-events-none", fadeIn)}><GraceOrb glow="welcome" size={168} animated /></div>}
+            {talk.waiting && <Spinner size="lg" label="Waiting for your account" className="size-12" />}
+            {sample && !showKeyboard && !alone && <SampleWriting shown={sampleShown} />}
+            {typing && !reply?.held && !alone && (
+              <form ref={boxRef} onSubmit={submit} style={until(boxShown)} className={cn("flex w-full max-w-[860px] items-center gap-4", boxShown && fadeIn)}>
+                <div className="relative flex-1">
+                  <Input
+                    value={typed}
+                    disabled={busy}
+                    type={secret && hidden ? "password" : "text"}
+                    onChange={(event) => {
+                      const value = event.target.value;
+                      speech((s) => s.typing(value));
+                      setTyped(value);
+                    }}
+                    onFocus={() => speech((s) => s.typing(typed))}
+                    inputMode={numbers ? "numeric" : "text"}
+                    autoComplete="off"
+                    placeholder={node.label?.(ctx) ?? "Type your answer"}
+                    aria-label={node.label?.(ctx) ?? "Your answer"}
+                    className="h-16 w-full px-7 text-title font-semibold tracking-wide"
+                  />
+                </div>
+                {secret && (
+                  <button type="button" aria-pressed={hidden} onPointerDown={(event) => event.preventDefault()} onMouseDown={(event) => event.preventDefault()} onClick={() => setHidden((now) => !now)} className={cn(focusRing, backButton, outlined, "px-7")}>
+                    <span className="grid">
+                      <span className="col-start-1 row-start-1">{hidden ? "Show" : "Hide"}</span>
+                      <span aria-hidden className="invisible col-start-1 row-start-1">{hidden ? "Hide" : "Show"}</span>
+                    </span>
+                  </button>
+                )}
+                <Button type="submit" variant="main" size="pill" loading={busy} onPointerDown={(event) => event.preventDefault()} onMouseDown={(event) => event.preventDefault()} className="h-16 px-10 text-lead">
+                  Done
+                </Button>
+              </form>
+            )}
+            {value !== undefined && !alone && (
+              <div className="max-w-[860px] rounded-window bg-card text-display px-10 py-5 leading-tight font-semibold tracking-wide text-balance text-foreground shadow-sm" aria-live="polite">
+                {value}
               </div>
-              {secret && <button type="button" aria-pressed={hidden} onPointerDown={(event) => event.preventDefault()} onMouseDown={(event) => event.preventDefault()} onClick={() => setHidden((now) => !now)} className={cn(focusRing, backButton, outlined, "px-7")}>{hidden ? "Show" : "Hide"}</button>}
-              <Button
-                type="submit"
-                variant="main"
-                size="pill"
-                loading={busy}
-                onPointerDown={(event) => event.preventDefault()}
-                onMouseDown={(event) => event.preventDefault()}
-                className="h-16 px-10 text-lead"
-              >
-                Done
-              </Button>
-            </form>
-          )}
-          {value !== undefined && (
-            <div className="max-w-[860px] rounded-window bg-card text-display px-10 py-5 leading-tight font-semibold tracking-wide text-balance text-foreground shadow-sm" aria-live="polite">
-              {value}
-            </div>
-          )}
-          {(found.length === 0 || reply) && (
-            <div className="relative -mb-6 h-0 w-full max-w-[860px]">
-              {reply && !reply.quiet && reply.phase !== "fill" && (
-                <div ref={bubbleRef} data-chip={reply.chip} className={cn("absolute top-0 right-0 origin-center transition-[opacity,transform] duration-300 ease-out", reply.phase === "leave" && "-translate-y-1.5 opacity-0")}>
+            )}
+            {found.length > 0 && !reply?.held && !alone && (
+              <div style={until(answering)} className={cn("flex min-h-0 w-full max-w-[868px] shrink flex-col items-center gap-3 transition-opacity duration-300 ease-out", answering && fadeIn, reply && "pointer-events-none opacity-0")}>
+                <NetworkList key={`${String(talk.epoch)}:${last.id}`} locked={Boolean(reply)} rows={found.map((network) => (
+                  <div role="listitem" key={network.name}>
+                    <WifiNetworkRow name={network.name} signal={network.signal} locked={network.locked} onClick={() => pick(network.name, false)} className="bg-card shadow-sm" />
+                  </div>
+                ))} />
+              </div>
+            )}
+          </div>
+          <div className="relative w-full flex-none">
+            {(chipList.length > 0 || listeningWords || quietWords) && !sheet && (
+              <div ref={chipsRef} style={answering && !reply?.held && !alone ? undefined : { visibility: "hidden" }} className={cn(answering && fadeIn)}>
+                <ListeningLine voice={ctx.voice} listening={listeningShown} quiet={quietWords} hearing={hearing} replying={Boolean(reply)} talking={talkingView} gap={found.length === 0} />
+                {!bubbles && found.length === 0 && <div aria-hidden className="h-16" />}
+                {bubbles && (
+                  <AnswerChips className="justify-center">
+                    {chipList.map((option) => {
+                      const mine = reply?.chip === option.label;
+                      return (
+                        <AnswerChip
+                          key={option.label}
+                          data-label={option.label}
+                          onClick={() => !reply && pick(option.label, option.skip)}
+                          className={cn(
+                            "transition-[opacity,transform] duration-[400ms] ease-out [&_path]:transition-[fill,stroke] [&_path]:duration-200 [&_span]:transition-colors [&_span]:duration-200",
+                            "[&_path]:fill-card [&_path]:[stroke-dasharray:none]",
+                            !mine && "[&_path]:stroke-primary/25",
+                            mine && "[&_path]:fill-user-ink [&_path]:stroke-user-ink [&_span]:text-primary-foreground",
+                            mine && reply && reply.phase !== "fill" && "opacity-0 duration-0",
+                            reply && !mine && "pointer-events-none scale-95 opacity-0",
+                          )}
+                        >
+                          {option.label}
+                        </AnswerChip>
+                      );
+                    })}
+                  </AnswerChips>
+                )}
+              </div>
+            )}
+            {reply && !reply.quiet && reply.phase !== "fill" && (
+              <div className="pointer-events-none absolute inset-x-0 bottom-0 mx-auto h-0 w-full max-w-[860px]">
+                <div ref={bubbleRef} data-chip={reply.chip} className={cn("absolute right-0 bottom-0 origin-center transition-[opacity,transform] duration-300 ease-out", reply.phase === "leave" && "-translate-y-1.5 opacity-0")}>
                   <UserBubble>{reply.chip ?? reply.words}</UserBubble>
                 </div>
-              )}
-            </div>
-          )}
+              </div>
+            )}
           </div>
-          {found.length > 0 && !reply?.held && (
-            <div style={{ visibility: answering ? undefined : "hidden" }} className={cn("flex min-h-0 w-full max-w-[868px] shrink flex-col items-center gap-3 transition-opacity duration-300 ease-out", answering && "motion-safe:[animation:grace-line_450ms_ease-out]", reply && "pointer-events-none opacity-0")}>
-              <NetworkList key={`${String(talk.epoch)}:${last.id}`} locked={Boolean(reply)} rows={found.map((network) => (
-                <div role="listitem" key={network.name}>
-                  <WifiNetworkRow name={network.name} signal={network.signal} locked={network.locked} onClick={() => pick(network.name, false)} className="bg-card shadow-sm" />
-                </div>
-              ))}>
-                {listening("mb-1")}
-              </NetworkList>
-            </div>
-          )}
-          {(chipList.length > 0 || listeningWords || quietWords) && !cornerWays && !reply?.held && !sheet && (
-            <div ref={chipsRef} style={{ visibility: answering ? undefined : "hidden" }} className={cn(answering && "motion-safe:[animation:grace-line_450ms_ease-out]")}>
-              {listening("mb-4")}
-              <AnswerChips className="justify-center">
-                {chipList.map((option) => {
-                  const mine = reply?.chip === option.label;
-                  return (
-                    <AnswerChip
-                      key={option.label}
-                      data-label={option.label}
-                      onClick={() => !reply && pick(option.label, option.skip)}
-                      className={cn(
-                        "transition-[opacity,transform] duration-[400ms] ease-out [&_path]:transition-[fill,stroke] [&_path]:duration-200 [&_span]:transition-colors [&_span]:duration-200",
-                        "[&_path]:fill-card",
-                        mine && "[&_path]:fill-user-ink [&_path]:stroke-user-ink [&_path]:[stroke-dasharray:none] [&_span]:text-primary-foreground",
-                        mine && reply && reply.phase !== "fill" && "opacity-0 duration-0",
-                        reply && !mine && "pointer-events-none scale-95 opacity-0",
-                      )}
-                    >
-                      {option.label}
-                    </AnswerChip>
-                  );
-                })}
-              </AnswerChips>
-            </div>
-          )}
         </div>
-        {!showKeyboard && <div className="mt-4 flex w-full max-w-[920px] flex-none flex-col items-center gap-3">
-          <span className="flex min-h-[1.6em] items-center justify-center gap-3 text-center text-body font-semibold text-foreground" aria-live="polite" />
-        </div>}
+        {!sheet && <LowerNav answers={cornerWays && !reply?.held ? chipList.map((chip) => chip.label) : []} skipping={skipping && !reply?.held} shown={answering && !alone} chosen={reply ? (reply.chip ?? "") : undefined} pick={pick} />}
+        <div className="sr-only"><span aria-live="polite" /></div>
       </div>
     </div>
   );

@@ -16,9 +16,9 @@ it("lifts a typed box once above the keyboard and holds it there", async () => {
   await mount(runtime);
   await act(() => userEvent.click(page.getByRole("switch", { name: "Grace’s voice" })));
   await act(() => userEvent.click(page.getByRole("button", { name: "Keep it off for now" })));
-  await act(() => userEvent.click(page.getByRole("button", { name: "Yes" })));
+  await act(() => userEvent.click(page.getByRole("button", { name: "That’s good" })));
   await act(() => userEvent.click(page.getByRole("button", { name: "Something else" })));
-  await expect.poll(() => document.querySelector("form input") !== null, { timeout: 30000 }).toBe(true);
+  await expect.poll(() => document.querySelector("form")?.checkVisibility() === true, { timeout: 30000 }).toBe(true);
   const keyboard = 356;
   await act(() => Promise.resolve(Object.assign(document.documentElement.dataset, { ime: String(keyboard) })).then(() => { window.dispatchEvent(new Event("graceime")); }));
   const lift = () => document.querySelector<HTMLElement>("[data-lifts]")?.style.transform ?? "";
@@ -30,5 +30,5 @@ it("lifts a typed box once above the keyboard and holds it there", async () => {
   await expect.poll(() => { seen.add(lift()); samples += 1; return samples >= 20 || seen.size > 1; }, { timeout: 5000, interval: 100 }).toBe(true);
   expect(JSON.stringify([...seen])).toBe(JSON.stringify([held]));
   const bottom = document.querySelector("form")?.getBoundingClientRect().bottom ?? Infinity;
-  expect(window.innerHeight - keyboard - bottom).toBeGreaterThanOrEqual(31);
+  expect(window.innerHeight - keyboard - bottom).toBeGreaterThanOrEqual(37);
 }, 120000);

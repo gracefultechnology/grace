@@ -1030,7 +1030,7 @@ describe("Grace story-driven QA coverage", () => {
         return again === undefined || again === "back" ? undefined : ctxOf(moved(wrong, again, () => false)).password
       }))
       const startToHome = (wifi: readonly Turn[]) => setupJourney([
-        { tap: "Louder" }, { tap: "That’s good" }, { tap: "Yes" },
+        { tap: "Louder" }, { tap: "That’s good" }, { tap: "That’s good" },
         { tap: "Synthetic Home" },
         ...wifi,
         { tap: "Google", outcome: "signedIn" },

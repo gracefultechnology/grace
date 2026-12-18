@@ -61,7 +61,7 @@ it("shows the Wi-Fi password as she types or says it, hides it on Hide, and keep
   const tap = (name: string) => act(() => userEvent.click(page.getByRole("button", { name, exact: true })));
   await tap("Yes");
   await expect.element(page.getByText("Is this easy to read?").first(), { timeout: 30000 }).toBeVisible();
-  await tap("Yes");
+  await tap("That’s good");
   await expect.element(page.getByText("Which one is your Wi‑Fi?").first(), { timeout: 60000 }).toBeVisible();
   const unsure = page.getByRole("button", { name: "I don’t know", exact: true });
   await expect.element(unsure, { timeout: 30000 }).toBeVisible();
@@ -71,14 +71,14 @@ it("shows the Wi-Fi password as she types or says it, hides it on Hide, and keep
   const probe = (className: string) => getComputedStyle(document.body.appendChild(Object.assign(document.createElement("div"), { className })));
   const [white, clear, ink, flat] = [probe("bg-card").backgroundColor, probe("bg-transparent").backgroundColor, probe("text-primary").color, probe("shadow-none").boxShadow];
   const looks = (element: Element | null | undefined) => (element ? [getComputedStyle(element).backgroundColor, getComputedStyle(element).color, getComputedStyle(element).borderTopWidth, getComputedStyle(element).boxShadow === flat ? "flat" : "raised", String(Math.round(rect(element).height))].join(" ") : "");
-  const listening = [...(overlay?.querySelectorAll("[role=status]") ?? [])].find((line) => line.textContent.includes("Say its name, or tap it."));
+  const listening = [...(overlay?.querySelectorAll("[role=status]") ?? [])].find((line) => line.textContent.includes("listening"));
   const turn = (words: string) => [...(overlay?.querySelectorAll("button") ?? [])].find((button) => button.textContent.trim() === words) ?? null;
-  const [previous, next] = [turn("Previous page"), turn("Next page")];
+  const [previous, next] = [turn("Previous"), turn("Next")];
   const count = page.getByText("Page 1 of 2", { exact: true }).element();
   const skip = page.getByRole("button", { name: "Skip", exact: true }).element();
   const lineTop = rect(next).top;
   expect({
-    listening: [Math.round(rect(listening).top - rect(overlay?.querySelector("h1")).bottom), Math.round((rows()[0]?.top ?? 0) - rect(listening).bottom)],
+    listening: [rect(listening).top >= rect(count).bottom, Math.abs(Math.round(rect(listening).left + rect(listening).width / 2 - innerWidth / 2)) <= 1],
     icons: unsure.element().querySelectorAll("svg").length,
     shown: rows().length,
     line: Math.round(rect(next).top - (rows()[2]?.bottom ?? 0)),
@@ -91,7 +91,7 @@ it("shows the Wi-Fi password as she types or says it, hides it on Hide, and keep
     outlined: [unsure.element(), skip, page.getByRole("button", { name: "Back", exact: true }).element(), page.getByRole("switch", { name: "Grace’s voice" }).element().closest("label")].map(looks),
     answers: [...(overlay?.querySelectorAll("[data-label]") ?? [])].map((answer) => answer.getAttribute("data-label")),
   }).toEqual({
-    listening: [24, 16],
+    listening: [true, true],
     icons: 0,
     shown: 3,
     line: 16,
@@ -104,10 +104,10 @@ it("shows the Wi-Fi password as she types or says it, hides it on Hide, and keep
     outlined: [0, 1, 2, 3].map(() => `${clear} ${ink} 2px flat 64`),
     answers: ["I don’t know"],
   });
-  await act(() => userEvent.click(page.getByRole("button", { name: "Next page", exact: true })));
+  await act(() => userEvent.click(page.getByRole("button", { name: "Next", exact: true })));
   await expect.element(page.getByText("Page 2 of 2", { exact: true })).toBeVisible();
   expect({ shown: rows().length, turns: [previous && getComputedStyle(previous).visibility, next && getComputedStyle(next).visibility], still: Math.abs(Math.round(rect(next).top - lineTop)) }).toEqual({ shown: 2, turns: ["visible", "hidden"], still: 0 });
-  await act(() => userEvent.click(page.getByRole("button", { name: "Previous page", exact: true })));
+  await act(() => userEvent.click(page.getByRole("button", { name: "Previous", exact: true })));
   await expect.element(page.getByText("Page 1 of 2", { exact: true })).toBeVisible();
   await act(() => userEvent.click(unsure));
   await expect.element(page.getByText("Is it one of these?").first(), { timeout: 30000 }).toBeVisible();
@@ -117,7 +117,7 @@ it("shows the Wi-Fi password as she types or says it, hides it on Hide, and keep
   const input = () => document.querySelector<HTMLInputElement>("form input");
   const done = page.getByRole("button", { name: "Done", exact: true });
   const hide = page.getByRole("button", { name: "Hide", exact: true }).element();
-  const hint = [...(overlay?.querySelectorAll("[role=status]") ?? [])].find((line) => line.textContent.includes("Say it, or type it."));
+  const hint = [...(overlay?.querySelectorAll("[role=status]") ?? [])].find((line) => line.textContent.includes("listening"));
   const way = page.getByRole("button", { name: "I don’t know it", exact: true }).element();
   const field = rect(input());
   const placed = (element: Element | null | undefined, bottom = false) => {
@@ -126,11 +126,11 @@ it("shows the Wi-Fi password as she types or says it, hides it on Hide, and keep
     return top;
   };
   expect({
-    order: [placed(hint) - placed(overlay?.querySelector("h1"), true), placed(box.element().closest("form")) - placed(hint, true)],
+    order: [placed(hint) > placed(box.element().closest("form"), true), placed(box.element().closest("form")) > placed(overlay?.querySelector("h1"), true)],
     hide: [looks(hide), field.right < rect(hide).left && rect(hide).right < rect(done.element()).left, Math.round(field.height)],
     corner: [looks(way), way.querySelectorAll("svg").length, Math.round(rect(page.getByRole("button", { name: "Skip", exact: true }).element()).left - rect(way).right)],
   }).toEqual({
-    order: [24, 16],
+    order: [true, true],
     hide: [`${clear} ${ink} 2px flat 64`, true, 64],
     corner: [`${clear} ${ink} 2px flat 64`, 0, 16],
   });

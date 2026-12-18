@@ -10,7 +10,7 @@ import { AccountActions } from "./graceAccount.vibe"
 import { Conversation } from "./conversation.vibe"
 import { SavedDetailsService } from "./savedDetails.vibe"
 import { SetupOnboarding } from "./setupOnboarding.vibe"
-import { type Act, type NodeId, type Outcome, type Piece, type Step, type Talk, afterOutcome, asksLate, heardInPlace, canGoBack, googleOpensDirectly, chatter, heardSoFar, ctxOf, decide, emptyDone, entryOf, expand, joinOutcome, lastOf, liveOf, moved, nodeNow, nodeOf, nudged, sentences, pacePercentOf, piecesOf, questionOf, spellsAloud, spokenText, startTalk, submitted, textSizeOf, toggled, typedInPlace, wentBack, wordCount } from "./setupScript.ts"
+import { type Act, type NodeId, type Outcome, type Piece, type Step, type Talk, afterOutcome, asksLate, heardInPlace, canGoBack, googleOpensDirectly, chatter, heardSoFar, ctxOf, decide, emptyDone, entryOf, expand, joinOutcome, lastOf, liveOf, moved, nodeNow, nodeOf, nudged, sentences, pacePercentOf, piecesOf, questionOf, replyAlone, spellsAloud, spokenText, startTalk, submitted, textSizeOf, toggled, typedInPlace, wentBack, wordCount } from "./setupScript.ts"
 import { webView } from "./surfacePlugin.ts"
 import { sentBy } from "./actors.auth.vibe"
 
@@ -167,7 +167,7 @@ effect function setPrefs(workspace: Services["workspace"], patch: { volume?: num
   if (settings !== prefs) workspace.send({ type: "changePreferences", settings }, sentBy("Person")) catch () => undefined
 }
 
-type Mutable = { resume: Resume | undefined; asking: boolean; typingNow: boolean; hearingStop: (() => Promise<void>) | undefined; heardHere: number }
+type Mutable = { resume: Resume | undefined; asking: boolean; typingNow: boolean; hearingStop: (() => Promise<void>) | undefined; heardHere: number; alone: boolean }
 type TurnDeps = {
   talk: SubscriptionRef.SubscriptionRef<Talk>
   jobs: Queue.Queue<Job>
@@ -205,7 +205,7 @@ effect function speakOne(d: TurnDeps, piece: Piece) {
   const device = d.io
   const prefs = (try d.workspace.get()).preferences.session
   if (device === undefined || !d.status.speaks) {
-    if (shown) try d.update((t) => ({ ...t, line: text, asked: t.asked === true || piece.question }))
+    if (shown) try d.update((t) => ({ ...t, line: text, asked: t.asked === true || piece.question, ...(d.m.alone ? { alone: true, status: "talking" } : {}) }))
     try Effect.sleep(try calc(() => readingMs(wordCount(text), pacePercentOf[prefs.pace])))
     return undefined
   }
@@ -358,7 +358,7 @@ export const setupSpeech = (native: boolean) => Layer.effect(SetupSpeech, effect
   const talk = try SubscriptionRef.make<Talk>(try calc(() => startTalk({ scale: 100, pace: "Normal", volume: 60, voice: true, online: false, account: false, wifi: "none", networks: [] })))
   const jobs = try Queue.unbounded<Job>()
   const events = try Queue.unbounded<Heard>()
-  const m: Mutable = { resume: undefined, asking: false, typingNow: false, hearingStop: undefined, heardHere: 0 }
+  const m: Mutable = { resume: undefined, asking: false, typingNow: false, hearingStop: undefined, heardHere: 0, alone: false }
   let voiceByStep = false
   let handled = (try workspace.get()).preferences.session.voiceOutput
 
@@ -382,7 +382,7 @@ export const setupSpeech = (native: boolean) => Layer.effect(SetupSpeech, effect
     const from = (try calc(() => lastOf(before))).id
     const voiceOn = before.live.voice
     const moving = try calc(() => step === "back" ? wentBack(before) : moved(before, step, (target, here, heard) => checksVolumeFirst(nodeOf[target], nodeOf[here], voiceOn, heard, false, joining)))
-    try SubscriptionRef.set(talk, { ...moving, reply: undefined, busy: false, status: "talking", line: "", asked: false })
+    try SubscriptionRef.set(talk, { ...moving, reply: undefined, busy: false, status: "talking", line: "", asked: false, alone: false })
     if (step !== "back") {
       const patch = step.patch ?? {}
       if (step.voice !== undefined && step.voice !== voiceOn) voiceByStep = true
@@ -423,11 +423,31 @@ export const setupSpeech = (native: boolean) => Layer.effect(SetupSpeech, effect
       try update((now) => ({ ...now, reply: now.reply === undefined ? undefined : { ...now.reply, phase: "leave" } }))
       try Effect.sleep(answerMovesMs(filled) - answerLeavesMs(filled))
     }
-    if (acting === undefined || step === "back") return try apply(step, false)
+    if (acting === undefined || step === "back") return try onward(step, here, false)
     const outcome = try Fiber.join(acting)
     const latest = try SubscriptionRef.get(talk)
     const ctx = try calc(() => ctxOf(latest))
-    try apply(try calc(() => afterOutcome(step, outcome, ctx, here)), act?.kind === "join" || act?.kind === "choose")
+    try onward(try calc(() => afterOutcome(step, outcome, ctx, here)), here, act?.kind === "join" || act?.kind === "choose")
+  }
+
+  effect function onward(step: Step | "back", here: NodeId, joining: boolean) {
+    if (step === "back") return try apply(step, joining)
+    const parts = try calc(() => replyAlone(step, here))
+    if (parts.length === 0) return try apply(step, joining)
+    try update((now) => ({ ...now, busy: false }))
+    m.alone = true
+    for (const [index, piece] of parts.entries()) {
+      if ((try SubscriptionRef.get(talk)).live.voice) {
+        const tail = try speakOne(deps, piece)
+        try Effect.sleep(index + 1 >= parts.length ? beforeListeningMs : tail === undefined ? sentenceGapMs : Math.round(gapBetweenRecordingsMs(tail, 0)))
+      } else {
+        const prefs = (try workspace.get()).preferences.session
+        try update((now) => ({ ...now, line: piece.text, alone: true, status: "talking" }))
+        try Effect.sleep(try calc(() => readingMs(wordCount(piece.text), pacePercentOf[prefs.pace])))
+      }
+    }
+    m.alone = false
+    try apply({ ...step, say: undefined, offline: undefined }, joining)
   }
 
   effect function toggle(speaks: boolean) {
@@ -444,6 +464,7 @@ export const setupSpeech = (native: boolean) => Layer.effect(SetupSpeech, effect
     const from = m.resume
     if (r.then === "resume" && from !== undefined) try Queue.offer(jobs, { kind: "turn", from })
     else if (r.then === "turn") try Queue.offer(jobs, { kind: "turn" })
+    else if (r.then === "listen") try Queue.offer(jobs, { kind: "turn", from: { parts: [], index: 0, late: false } })
     else if (!speaks) try Queue.offer(jobs, { kind: "quiet" })
   }
 
@@ -480,7 +501,7 @@ export const setupSpeech = (native: boolean) => Layer.effect(SetupSpeech, effect
   try fork.scoped Stream.runDrain(Stream.switchMap(Stream.fromQueue(jobs), (job) => Stream.fromEffect(Effect.ignore(scoped(run(job))))))
 
   try fork.scoped Stream.runForEach(Stream.fromQueue(events), effect (event) => {
-    if (event.kind === "caption") try update((t) => ({ ...t, line: event.line, asked: t.asked === true || event.asked }))
+    if (event.kind === "caption") try update((t) => ({ ...t, line: event.line, asked: t.asked === true || event.asked, ...(m.alone ? { alone: true, status: "talking" } : {}) }))
     else if (event.kind === "capturing") try update((t) => ({ ...t, status: event.on && t.status !== "talking" && t.reply === undefined ? "listening" : t.status === "listening" ? "idle" : t.status }))
     else if (event.kind === "partial") {
       m.heardHere += 1

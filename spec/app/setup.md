@@ -257,11 +257,15 @@ Meet Grace, Get comfortable and Working together are answered by
 their own control. Meet Grace greets her and asks whether she can hear Grace: Louder and Softer change the volume, and Yes answers the step. Get
 comfortable asks whether the writing is easy to read: Bigger and Smaller
 change the text size, which the shell sends as a preview and saves only
-once the preferences store acknowledges it, and Yes answers the step.
-While either question offers Yes, saying no means Louder or Bigger. Coming
+once the preferences store acknowledges it, and That's good answers the step.
+Every reading screen offers the same three answers in the same places, That's
+good, Bigger and Smaller, so Bigger never moves; at the smallest size Smaller
+says so, and Bigger to the largest size moves on. While the hearing question
+offers Yes, and on the first reading question, saying no means Louder or
+Bigger, and on the first reading question yes means That's good. Coming
 Back to either first question after a change keeps the change, so it
-offers That's good, the two changes, and Still hard at the end of the
-range, as the follow-up does.
+offers what the follow-up offers, and Still hard at the end of the
+range.
 Working together asks her to say "Hey Grace", and is answered when she has
 been heard saying anything; a tap does not answer it. Heard, Grace shows "I
 heard you!" on its own screen while she says it, and goes on to Home after
@@ -338,13 +342,19 @@ question never shows before "Hello.". A breath of 650 ms between sentences and 2
 listens. Between two recorded sentences the breath is what she hears: the
 wait is shortened by the silence at the end of the first recording and at
 the start of the next, measured once per recording, and never below none. The answers, the Wi-Fi
-list and the box appear as she starts asking the screen's question, so "tap
-an answer" is said with them on screen; the microphone and its Listening line
-wait until she has finished. A tapped or spoken answer
+list and the box arrive together with the listening line, once she has
+finished asking the screen's question, and stay through a re-ask until she
+leaves the screen. A tapped or spoken answer
 fills its chip, which glides into her reply bubble, shown over where the
-answers were once they have faded, so the answers sit one gap under the
-question and the bubble takes no room of its own; it rests, and fades before Grace goes on: 250 ms to fill, gone at 1.35 s and
-moved on at 1.7 s (1 s and 1.35 s with no chip). Moving with no answer to
+answers were once they have faded, so the bubble takes no room of its own;
+it rests, and fades before Grace goes on: 250 ms to fill, gone at 1.35 s and
+moved on at 1.7 s (1 s and 1.35 s with no chip). Grace's reply stays on the
+screen it answers: "Good." is said under "Can you hear me all right?" and
+"Any time, just tell me…" on the reading check, each in the question's
+place, which holds the question until the reply replaces it; the answers,
+box, list and sample writing go as the reply appears, and the next screen
+opens with its own words. A short re-ask on the same screen, a change of
+voice, and going Back open the next screen as before. Moving with no answer to
 show (Back, a typed box) waits 250 ms. Twenty seconds of quiet brings a
 shorter question, twice at most: first "Take your time." and the short
 question, then what else she can do ("You can also type it." in a box,
@@ -374,15 +384,17 @@ the writing step she says only what can still be changed, and reaching
 the largest size with Bigger says it is the largest size and that she
 can read things out loud or speak louder or slower.
 
-The top right says only Voice on or Voice off. Voice off is a text
+The top right says only Voice, with its switch. Voice off is a text
 conversation: Grace neither speaks nor listens, each sentence stays up for
 about as long as she would take to say it, and the answers are tapped.
-In the listening line's place, 24 px under the question, a muted line says
-only that her voice is off and how to answer: "Voice is off. Tap your
-answers." where she taps an answer or her Wi‑Fi, and "Voice is off. Type your
-answer." where she types in a box. Asked to stay quiet, she says to tap Voice
-at the top to talk again.
-Switching it mid-sentence keeps her on the same screen and sentence. A
+In the listening line's place a grey line says only that her voice is off
+and how to answer: "Voice is off. Tap your answers." where she taps an
+answer or her Wi‑Fi, and "Voice is off. Type your answer." where she types
+in a box. The line follows the switch at once, every time it is flipped.
+Asked to stay quiet, she says to tap Voice at the top to talk again.
+Switching it mid-sentence keeps her on the same screen and sentence;
+switched back on once she has asked, she listens at once and does not ask
+again aloud. A
 question about hearing her becomes the question about turning her voice on.
 Answering it, keeping her voice off, or skipping it all count as answering
 the question about hearing her, which then never comes back unless she goes
@@ -442,41 +454,45 @@ steps the answers stay answer chips. A step that can be skipped shows no
 Hide is a 64 px pill between the password box and Done. The list shows a page of
 three networks at a time, with no arrows or scrollbar, and keeps a full
 page's height on a short last page. When there are more, a line 16 px
-under the list spans it edge to edge: "Previous page" at its left,
-"Page N of M" centred and "Next page" at its right, white like the networks.
+under the list spans it edge to edge: "Previous" at its left,
+"Page N of M" centred and "Next" at its right, white like the networks.
 Each keeps its place on every page and is hidden where there is nowhere to
 go, so nothing moves between pages. Her orb only introduces
 her: it shows while she says "Hello. I'm Grace. I'm going to help you set
-up your tablet." and on Home, and nowhere else. On her first screen it sits
-above the question, takes no room in the centred group and fades out in
-500 ms, so her words never move. Until her voice starts on a screen, the
+up your tablet." and on Home, and nowhere else. On her first screen it is
+168 px, in the middle of the body under her words, and goes when the
+introduction ends, so her words never move. Until her voice starts on a screen, the
 heading shows the first sentence she will say there, never the resting
 question, unless she is coming back to a question already asked or answering
-briefly. The answers come with the sentence that asks: of a spoken question, only the sentences from the first
+briefly. The answers come only once she has asked: of a spoken question, only the sentences from the first
 one that ends in "?" count as asking, and the lines before it show nothing to
-answer and leave no empty hole in the middle of the screen. Room kept for
-what comes with the question is not a hole: the listening line keeps its slot
-while she talks, and on Get comfortable the sample writing keeps its room
-while she says "Good.", so nothing moves. The sample writing comes with
-"Here's how writing looks on your tablet." and stays for "Is this easy to
-read?"; it never shows with "Good." or anything earlier.
+answer. The sample writing comes with "Here's how writing looks on your
+tablet." and stays for "Is this easy to read?"; it never shows with "Good."
+or anything earlier, and leaves with her answer.
 
-Each screen centres its words and answers in the space under the header, at
-least 24 px below it, in one order on every step: the question (and on the
-reading step the writing she judges), 24 px under it the listening line,
-and 16 px under that what she answers with, the list, the box with its
-buttons or the answer chips. Everything the screen will show keeps its
-room from her first word, hidden until its moment. The question keeps no
-spare line, so the question, listening line and answers centre as one
-group; at the default text size every set-up question fits on one line, so
-nothing on a screen moves until she has answered. Every
-answer, box and button is 64 px tall. While her voice is on and
-the microphone is open, the listening line says she is listening and
-what she can do, "Listening. Say it, or type it." on a screen with a box,
-"Listening. Say its name, or tap it." on the Wi-Fi list, and "Listening.
-Say an answer, or tap one." elsewhere, with five small bars that move with
-her voice. Its space is kept while the microphone is closed, so nothing
-moves. Working together has no such line.
+Every set-up screen is three rows: the upper nav (Back, a progress bar a
+fixed 440 px wide, Voice), the body, and the lower nav (the corner's ways
+out and Skip, its bottom edge 48 px from the screen's), each its own height
+so the body never meets either. Bigger grows the nav buttons' words, never
+the progress bar. Grace's words sit in one place on every screen, the body
+starting 88 px under the upper nav, and nothing slides: what arrives fades
+in, opacity only, over 450 ms. At the bottom of the body is the answers'
+one place: the listening line, and 16 px under it the answer chips. That
+row keeps its room from her first word, hidden until the answers come, so
+nothing shifts when they appear; where she answers in a box, the room
+stays empty. What the question is about (the sample writing, the box with
+its buttons, the Wi‑Fi list) sits centred between her words and the
+answers' place; the Wi‑Fi list uses the answers' room for its rows, and its
+listening line sits under the page line. Every answer, box and button is
+64 px tall, and every answer chip has the same edge as Back, Voice and
+Skip: primary at 25 %, 2 px, solid. While her voice is on and it is her
+turn to answer, the listening line shows in dark ink, medium weight: the
+first time, "I'm listening. Say an answer, or tap one." ("Say it, or type
+it." on a box, "Say its name, or tap it." on the Wi‑Fi list), and after
+that "I'm listening." alone. Beside it five dots 3 px wide breathe in a
+wave even while she is quiet, and rise with her voice. With no microphone
+her voice stays on and the line still shows. Working together has no such
+line.
 
 ```quint
 type SetupNode = AtMeet | AtMeetMore | AtHear | AtHearAgain | AtSoundOff | AtHearLater | AtReading | AtReadingAgain |

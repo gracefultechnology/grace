@@ -51,7 +51,7 @@ it("holds her words on screen from “Hello.” on, keeps them in place, and sho
     blankAfter: seen.slice(spoken).filter((entry) => entry.heading === "").length,
     answersFrom: firstScreen.find((entry) => entry.answers)?.heading,
     drift: Math.max(...tops) - Math.min(...tops),
-  }).toEqual({ first: "Hello.", blankAfter: 0, answersFrom: "First, can you hear me all right?", drift: 0 });
+  }).toEqual({ first: "Hello.", blankAfter: 0, answersFrom: "Can you hear me all right?", drift: 0 });
 }, 120000);
 
 it("keeps each screen’s words and answers in one place from her first word until she listens", async () => {
@@ -86,21 +86,15 @@ it("keeps each screen’s words and answers in one place from her first word unt
   const walked: [string, string[]][] = [];
   const corners: string[] = [];
   const order: string[] = [];
-  const centred: boolean[] = [];
-  for (const answer of ["Yes", "Yes", undefined]) {
+  const wordsAt: number[] = [];
+  for (const answer of ["Yes", "That’s good", undefined]) {
     await expect.poll(settled, { timeout: 60000, interval: 100 }).toBe(true);
     note();
     const skip = page.getByRole("button", { name: "Skip", exact: true }).element().getBoundingClientRect();
     corners.push(`${String(Math.round(innerWidth - skip.right))}/${String(Math.round(innerHeight - skip.bottom))}/${String(Math.round(skip.height))}`);
     const top = (element: Element | null | undefined) => element?.getBoundingClientRect() ?? new DOMRect();
-    order.push(`${String(Math.round(top(overlay()?.querySelector("[role=status]")).top - Math.max(top(overlay()?.querySelector("h1")).bottom, top(overlay()?.querySelector("[aria-label='Sample writing']")).bottom)))}/${String(Math.round(top(overlay()?.querySelector("[data-label]")).top - top(overlay()?.querySelector("[role=status]")).bottom))}`);
-    const column = overlay()?.querySelector("[data-lifts]");
-    const parts = [...(column?.children ?? [])].filter((part) => part.tagName !== "STYLE");
-    const words = document.createRange();
-    words.selectNodeContents(overlay()?.querySelector("h1") ?? document.body);
-    const tops = [words.getBoundingClientRect().top, ...parts.filter((part) => !part.querySelector("h1")).map((part) => part.getBoundingClientRect()).filter((part) => part.height > 0).map((part) => part.top)];
-    const room = top(column);
-    centred.push(1 >= Math.abs(Math.round((Math.min(...tops) + Math.max(...parts.map((part) => part.getBoundingClientRect().bottom))) / 2 - (room.top + 24 + room.bottom) / 2)));
+    order.push(String(Math.round(top(overlay()?.querySelector("[data-label]")).top - top(overlay()?.querySelector("[role=status]")).bottom)));
+    wordsAt.push(Math.round(top(overlay()?.querySelector("h1")).top));
     walked.push([shown, [...places]]);
     if (!answer) break;
     const labels = () => [...(overlay()?.querySelectorAll("[data-label]") ?? [])].map((chip) => chip.getAttribute("data-label")).join("|");
@@ -115,6 +109,6 @@ it("keeps each screen’s words and answers in one place from her first word unt
   watch.disconnect();
   expect(walked.map(([words, at]) => [words, at])).toEqual(walked.map(([words, at]) => [words, at.slice(0, 1)]));
   expect(corners).toEqual(walked.map(() => "64/48/64"));
-  expect(order).toEqual(walked.map(() => "24/16"));
-  expect(centred).toEqual(walked.map(() => true));
+  expect(order).toEqual(walked.map(() => "16"));
+  expect(wordsAt).toEqual(walked.map(() => 200));
 }, 180000);

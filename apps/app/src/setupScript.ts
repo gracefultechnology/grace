@@ -230,9 +230,9 @@ const sizeOptions = (ctx: Ctx, asked: boolean): Option[] => {
   const first = asked && ctx.scale === ctx.start.scale;
   const yesOrNo = first || sizeAt(ctx) >= textSizes.length - 1 || sizeAt(ctx) <= 0;
   return [
-  yesOrNo ? { label: "Yes", match: yes, go: (now) => toName(now) } : { label: "That’s good", match: good, go: (now) => toName(now) },
-  { label: "Bigger", match: yesOrNo ? biggerOrNo : bigger, hidden: sizeAt(ctx) >= textSizes.length - 1, go: (now) => (sizeAt(now) + 1 >= textSizes.length - 1 ? largest(now) : sizeStep(now, 1)) },
-  { label: "Smaller", match: smaller, hidden: first || sizeAt(ctx) <= 0, go: (now) => sizeStep(now, -1) },
+  { label: "That’s good", match: yesOrNo ? new RegExp(`${good.source}|${yes.source}`, "u") : good, go: (now) => toName(now) },
+  { label: "Bigger", match: yesOrNo ? biggerOrNo : bigger, go: (now) => (sizeAt(now) + 1 >= textSizes.length - 1 ? largest(now) : sizeStep(now, 1)) },
+  { label: "Smaller", match: smaller, go: (now) => sizeStep(now, -1) },
   ...(!first && sizeAt(ctx) >= textSizes.length - 1 ? [{ label: "Still hard to read", match: /still|hard to read|can'?t read|no\b/u, go: (now: Ctx): Step => toName(now, "That’s all right. I can always read things out loud for you.") }] : []),
   ];
 };
@@ -302,7 +302,7 @@ export const nodes: Record<NodeId, Node> = {
   meet: {
     step: 0,
     intro: () => "Hello. I’m Grace. I’m going to help you set up your tablet.",
-    say: () => "First, can you hear me all right? You can just tell me, or tap an answer.",
+    say: () => "First, can you hear me all right?",
     show: () => "Can you hear me all right?",
     options: (ctx) => [...hearOptions(ctx, true), { label: "Who are you?", hidden: true, match: /who are you|what can you|what do you do|what are you/u, go: () => ({ to: "meetMore" }) }],
     again: () => "Can you hear me? Just say yes.",
@@ -694,6 +694,7 @@ export type Talk = {
   readonly status: Status;
   readonly line?: string;
   readonly asked?: boolean;
+  readonly alone?: boolean;
   readonly reply?: Reply;
   readonly nudge: number;
   readonly lead?: string;
@@ -747,7 +748,7 @@ export function wentBack(talk: Talk): Talk {
   return freshTurn(talk, { trail: [...talk.trail.slice(0, -2), kept], returning: true, lead: undefined, after: undefined, brief: false, nudge: 0 });
 }
 
-export type Toggled = { readonly talk: Talk; readonly then: "resume" | "turn" | "hush" | "nothing" };
+export type Toggled = { readonly talk: Talk; readonly then: "resume" | "turn" | "listen" | "hush" | "nothing" };
 export function toggled(talk: Talk, speaks: boolean, resumable: boolean, asking: boolean): Toggled {
   const last = lastOf(talk);
   const base = nodes[last.id];
@@ -761,6 +762,7 @@ export function toggled(talk: Talk, speaks: boolean, resumable: boolean, asking:
   if (last.id === "hearLater" && !speaks) return { talk: freshTurn(talk, { ...again(true), trail: talk.trail.slice(0, -1) }), then: "turn" };
   if (resumable) return { talk, then: "resume" };
   if (!speaks) return { talk, then: "hush" };
+  if (talk.asked === true) return { talk, then: "listen" };
   return { talk: freshTurn(talk, again(true)), then: "turn" };
 }
 
@@ -782,6 +784,8 @@ const paired = (text: string, offline: string | undefined): readonly { readonly 
   const differs = shown.length - from === said.length - from;
   return shown.map((one, index) => ({ text: one, offline: index < from || differs ? said[index] : index === from ? said.slice(from).join(" ") : "" }));
 };
+export const replyAlone = (step: Step, here: NodeId): readonly Piece[] =>
+  step.say === undefined || step.say === "" || step.brief === true || step.voice !== undefined || step.to === here ? [] : paired(step.say, step.offline).map((one) => ({ ...one, shown: true, question: false }));
 const askingFrom = (parts: readonly { readonly text: string }[]) => Math.max(0, parts.findIndex((part) => part.text.trim().endsWith("?")));
 const asked = (text: string, offline: string | undefined, shown: boolean, question: boolean): Piece[] => {
   const parts = paired(text, offline);
