@@ -289,6 +289,7 @@ const signedIn = (ctx: Ctx): Step => {
     : { to: "name", say: "Your email and calendar are here." };
 };
 const signLater = (ctx: Ctx): Step => ({ to: "name", patch: { skipped: [...ctx.skipped, "email", "account"] }, say: "All right. We can do this later, or someone can help you." });
+const skipComfortable = (ctx: Ctx): Step => ({ ...toName(ctx), skips: true });
 const skipAboutYou = (): Step => ({ to: "together", skips: true });
 const skipConnected = (ctx: Ctx, passed: string[], after: string): Step => ({ to: "email", patch: { skipped: [...ctx.skipped, ...passed] }, after, skips: true });
 const promise = (): Step => ({ to: "heard" });
@@ -305,7 +306,7 @@ export const nodes: Record<NodeId, Node> = {
     show: () => "Can you hear me all right?",
     options: (ctx) => [...hearOptions(ctx, true), { label: "Who are you?", hidden: true, match: /who are you|what can you|what do you do|what are you/u, go: () => ({ to: "meetMore" }) }],
     again: () => "Can you hear me? Just say yes.",
-    skip: () => ({ to: "reading", patch: { heard: true }, skips: true }),
+    skip: (ctx) => ({ ...skipComfortable(ctx), patch: { heard: true } }),
     hearing: true,
   },
   meetMore: {
@@ -314,7 +315,7 @@ export const nodes: Record<NodeId, Node> = {
     say: () => "Can you hear me all right?",
     show: () => "Can you hear me all right?",
     options: (ctx) => hearOptions(ctx, true),
-    skip: () => ({ to: "reading", patch: { heard: true }, skips: true }),
+    skip: (ctx) => ({ ...skipComfortable(ctx), patch: { heard: true } }),
     hearing: true,
   },
   hear: {
@@ -323,7 +324,7 @@ export const nodes: Record<NodeId, Node> = {
     show: () => "Can you hear me all right?",
     options: (ctx) => hearOptions(ctx, true),
     again: () => "Can you hear me? Just say yes.",
-    skip: () => ({ to: "reading", patch: { heard: true } }),
+    skip: (ctx) => ({ ...skipComfortable(ctx), patch: { heard: true } }),
     hearing: true,
   },
   hearAgain: {
@@ -331,7 +332,7 @@ export const nodes: Record<NodeId, Node> = {
     say: (ctx) => hearQuestion(ctx),
     show: (ctx) => hearQuestion(ctx),
     options: (ctx) => hearOptions(ctx, false),
-    skip: () => ({ to: "reading", patch: { heard: true } }),
+    skip: (ctx) => ({ ...skipComfortable(ctx), patch: { heard: true } }),
     hearing: true,
   },
   soundOff: {
@@ -343,7 +344,7 @@ export const nodes: Record<NodeId, Node> = {
       { label: "Keep it off for now", match: /keep it off|off|not now|no|later|rather not/u, go: () => ({ to: "reading", patch: { heard: true }, say: "All right. I’ll show my words on the screen." }) },
     ],
     again: () => "Shall I turn my voice on?",
-    skip: () => ({ to: "reading", patch: { heard: true } }),
+    skip: (ctx) => ({ ...skipComfortable(ctx), patch: { heard: true } }),
   },
   hearLater: {
     step: 1,
@@ -361,14 +362,14 @@ export const nodes: Record<NodeId, Node> = {
     say: () => "Here’s how writing looks on your tablet. Is this easy to read?",
     show: () => "Is this easy to read?",
     options: (ctx) => sizeOptions(ctx, true),
-    skip: (ctx) => ({ ...toName(ctx), skips: true }),
+    skip: skipComfortable,
   },
   readingAgain: {
     step: 1,
     say: (ctx) => readQuestion(ctx),
     show: (ctx) => readQuestion(ctx),
     options: (ctx) => sizeOptions(ctx, false),
-    skip: (ctx) => ({ ...toName(ctx), skips: true }),
+    skip: skipComfortable,
   },
   name: {
     step: 4,

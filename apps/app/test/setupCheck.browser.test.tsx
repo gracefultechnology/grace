@@ -317,3 +317,46 @@ it("holds the account steps to the layout rules, with a slow voice and an open m
   await holdScript("account", script, results);
   expect(failures(results)).toEqual({ failed: [], steps: ["meet", "opening", "reading", "account", "phone", "name", "together", "voice", "script"] });
 }, 600000);
+
+const stepNow = () => {
+  const bar = overlay()?.querySelector("[aria-label='Set-up progress']");
+  const [, at, of] = /step (\d+) of (\d+)/u.exec(bar?.getAttribute("aria-valuetext") ?? "") ?? [];
+  return at !== undefined && of !== undefined && Number(at) <= Number(of) ? Number(at) : Number.POSITIVE_INFINITY;
+};
+const seenNow = (name: string) => [...(overlay()?.querySelectorAll("button") ?? [])].some((button) => button.textContent.trim() === name && shown(button));
+const skipShown = () => [...(overlay()?.querySelectorAll("button") ?? [])].some((button) => button.textContent.trim() === "Skip" && shown(button));
+
+async function skipThrough(online: boolean, before: readonly ((tap: (name: string | RegExp) => Promise<void>) => Promise<void>)[]) {
+  const { application } = await import("../src/app.vibe");
+  const { mockNetworkReach, mount } = await import("./screen.tsx");
+  await page.viewport(1280, 800);
+  await mockNetworkReach()(online);
+  const runtime = ManagedRuntime.make(application(undefined, undefined, { native: false, onboarding: true }));
+  await mount(runtime);
+  const tap = (name: string | RegExp) => act(() => userEvent.click(page.getByRole("button", { name, exact: typeof name === "string" }), { timeout: 30000 }));
+  const moves: string[] = [];
+  for (let at = 0; at < 12 && stepNow() !== Number.POSITIVE_INFINITY; at += 1) {
+    await before[at]?.(tap);
+    await expect.poll(skipShown, { timeout: 30000, message: `no Skip on “${heading()}” after ${moves.join("; ")}` }).toBe(true);
+    const [from, words] = [stepNow(), heading()];
+    await tap("Skip");
+    await expect.poll(stepNow, { timeout: 20000 }).toBeGreaterThan(from);
+    moves.push(`${words}: step ${String(from)} → ${stepNow() === Number.POSITIVE_INFINITY ? "Home" : String(stepNow())}`);
+  }
+  return moves;
+}
+
+it("leaves the whole step on Skip from each step's first screen, to Home after the last", async () => {
+  const moves = await skipThrough(false, []);
+  expect(moves.at(-1)).toMatch(/→ Home$/u);
+  expect(moves[0]).toMatch(/: step 1 → 3$/u);
+}, 300000);
+
+it("leaves the whole step on Skip from screens inside a step", async () => {
+  const moves = await skipThrough(false, [
+    async (tap) => { await expect.poll(() => seenNow("Yes"), { timeout: 30000 }).toBe(true); await tap("Yes"); await expect.poll(() => heading().includes("easy to read"), { timeout: 30000 }).toBe(true); },
+    async (tap) => { await tap(/Synthetic Home/u); await expect.poll(() => heading().toLowerCase().includes("password"), { timeout: 30000 }).toBe(true); },
+  ]);
+  expect(moves.slice(0, 2)).toEqual([expect.stringMatching(/easy to read\?: step 2 → 3$/u), expect.stringMatching(/password.*: step 3 → [4-6]$/u)]);
+  expect(moves.at(-1)).toMatch(/→ Home$/u);
+}, 300000);

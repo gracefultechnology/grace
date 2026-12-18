@@ -1050,7 +1050,12 @@ describe("Grace story-driven QA coverage", () => {
       const recheck = try Effect.orDie(Effect.try(() => decide(nodes.code, "code", { ...ctx, phone: "5551234567", codeResent: true }, "I didn't get a text", false, true)))
       const again = try Effect.orDie(Effect.try(() => decide(nodes.wifiWrong, "wifiWrong", { ...ctx, network: "Synthetic Home", password: "synthetic9" }, "try again", false, true)))
       const loudest = try Effect.orDie(Effect.try(() => ([[80, "louder"], [100, "louder"]] as const).map(([volume, said]) => decide(nodes.hearAgain, "hearAgain", { ...ctx, volume }, said, false, true)?.step)))
-      const skipped = try Effect.orDie(Effect.try(() => [nodes.hear.skip?.(ctx), nodes.hearAgain.skip?.(ctx), nodes.soundOff.skip?.(ctx), nodes.reading.skip?.({ ...ctx, volume: 100 })]))
+      const skipped = try Effect.orDie(Effect.try(() => [nodes.hear.skip?.(ctx), nodes.hearAgain.skip?.(ctx), nodes.soundOff.skip?.(ctx), nodes.reading.skip?.({ ...ctx, volume: 100 }), nodes.meet.skip?.(ctx), nodes.meetMore.skip?.(ctx)]))
+      const leavesStep = try Effect.orDie(Effect.try(() => (Object.keys(nodes) as (keyof typeof nodes)[]).filter((id) => nodes[id].skip !== undefined && nodes[id].detour !== true).map((id) => {
+        const to = nodes[id].skip?.(ctx).to
+        return to === undefined || to === "done" || nodes[to].step > nodes[id].step ? undefined : `${id} → ${to}`
+      }).filter((left) => left !== undefined)))
+      const saidSkip = try Effect.orDie(Effect.try(() => (["meet", "hear", "hearAgain"] as const).flatMap((id) => ["skip", "not now"].map((said) => decide(nodes[id], id, ctx, said, false, true)?.step))))
       const missed = try Effect.orDie(Effect.try(() => decide(nodes.wifi, "wifi", { ...ctx, networks: [{ name: "Synthetic Home", locked: true, signal: 3 }, { name: "Cafe Guest", locked: false, signal: 2 }] }, "blah blah", false, true)?.step as { say: string; offline?: string }))
       const listed = [{ name: "Smith family", locked: true, signal: 3 }, { name: "Mautner", locked: true, signal: 3 }, { name: "Xfinity", locked: false, signal: 2 }]
       const heardOnWifi = (said: string, networks = listed) => (decide(nodes.wifi, "wifi", { ...ctx, networks }, said, false, true)?.step as { to: string; patch?: { network?: string; password?: string }; act?: { kind: string; network?: string } })
@@ -1257,7 +1262,11 @@ describe("Grace story-driven QA coverage", () => {
         assert.deepEqual(backAgain, [["That’s good", "Bigger", "Smaller"], ["That’s good", "Louder", "Softer"]])
         assert.deepEqual(saidNo, [{ scale: 115 }, { volume: 80 }])
         assert.deepEqual(loudest, [{ to: "reading", say: "This is as loud as I can go. My words will always be on the screen too.", patch: { heard: true, volume: 100 } }, { to: "reading", say: "I’m already as loud as I can go. My words will always be on the screen too.", patch: { heard: true, volume: 100 } }])
-        assert.deepEqual(skipped.slice(0, 3), [{ to: "reading", patch: { heard: true } }, { to: "reading", patch: { heard: true } }, { to: "reading", patch: { heard: true } }])
+        assert.deepEqual([...skipped.slice(0, 3), ...skipped.slice(4)].map((step) => [step?.to, step?.patch?.heard, step?.skips]), Array.from({ length: 5 }, () => [skipped[3]?.to, true, true]))
+        assert.notEqual(skipped[3]?.to, "reading")
+        assert.deepEqual(leavesStep, [])
+        assert.deepEqual(saidSkip, Array.from({ length: 6 }, () => nodes.meet.skip?.(ctx)))
+        assert.deepEqual([nodes.meet.skip?.(ctx).to, nodes.meet.skip?.(ctx).say], [nodes.reading.skip?.(ctx).to, nodes.reading.skip?.(ctx).say])
         assert.equal(skipped[3]?.say, "Any time, just tell me to speak louder or slower, or to make the writing bigger.")
         assert.deepEqual(spokenOffline, [[["Sorry, I didn’t catch that.", "Sorry, I didn’t catch that."], ["Is it Synthetic Home?", "Your Wi‑Fi networks are on the screen."], ["Or Cafe Guest?", "Which one is yours?"]], "Nice to meet you."])
         assert.deepEqual(recordings, [true, true, true, true, true, true, true, false])

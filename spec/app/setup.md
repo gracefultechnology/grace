@@ -418,7 +418,12 @@ in, to check it.
 Skip is a way out, not an answer: on every screen that can be put off,
 except where an answer already puts it off, it is its own button in the
 bottom-right corner, 64 px from the side and 48 px from the bottom, shown
-with the answers and faded on a reply. Saying "skip" works the same. Back,
+with the answers and faded on a reply. Saying "skip" works the same. Skip
+leaves the whole step, from whichever of its screens she is on, to the next
+step's first screen, or Home after the last: on Meet Grace and on the
+questions about hearing her it goes past the reading check too, to Get
+connected, and counts as answering the question about hearing her. A side
+trip off a step keeps its own way back. Back,
 Voice (a small switch inside its pill), Skip, Hide and the ways out are
 outlined: no fill or shadow and a thin primary edge. Only the
 one step forward (Done) is solid primary, and it is never switched off: Done
