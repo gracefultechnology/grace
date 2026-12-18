@@ -377,8 +377,11 @@ can read things out loud or speak louder or slower.
 The top right says only Voice on or Voice off. Voice off is a text
 conversation: Grace neither speaks nor listens, each sentence stays up for
 about as long as she would take to say it, and the answers are tapped.
-Under the question a muted line says how to answer and that tapping Voice
-off brings her voice back: type it, tap your Wi‑Fi, or tap an answer.
+In the listening line's place, 24 px under the question, a muted line says
+only that her voice is off and how to answer: "Voice is off. Tap your
+answers." where she taps an answer or her Wi‑Fi, and "Voice is off. Type your
+answer." where she types in a box. Asked to stay quiet, she says to tap Voice
+at the top to talk again.
 Switching it mid-sentence keeps her on the same screen and sentence. A
 question about hearing her becomes the question about turning her voice on.
 Answering it, keeping her voice off, or skipping it all count as answering

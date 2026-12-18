@@ -128,7 +128,7 @@ const groups: Record<Group, Line[]> = {
     { key: "any.pace.alreadyQuickest", text: "This is already my quickest." },
     { key: "any.pace.slower", text: "I’ll slow down." },
     { key: "any.pace.quicker", text: "All right, a little quicker." },
-    { key: "any.hushed", text: "All right, I’ll stay quiet. Tap Voice off at the top when you’d like to talk again." },
+    { key: "any.hushed", text: "All right, I’ll stay quiet. Tap Voice at the top when you’d like to talk again." },
     { key: "any.hushed.onVolume", text: "All right, I’ll stay quiet. My words will always be on the screen." },
     { key: "any.unhushed", text: "I’m back." },
     { key: "any.stuck", kind: "composed", text: "That’s all right, take your time. You can also tap an answer." },

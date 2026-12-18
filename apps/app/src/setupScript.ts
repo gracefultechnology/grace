@@ -615,7 +615,7 @@ export function decide(node: Node, here: NodeId, ctx: Ctx, words: string, fromTa
   const commands: readonly { readonly match: RegExp; readonly when: boolean; readonly then: () => Decision }[] = [
     { match: back, when: canGoBack, then: () => command("back", true) },
     { match: notNow, when: Boolean(node.skip), then: () => command(node.skip?.(ctx) ?? { to: here }, true) },
-    { match: hushed, when: true, then: () => command(node.hearing ? { to: "reading", patch: { heard: true }, voice: false, say: "All right, I’ll stay quiet. My words will always be on the screen." } : { to: here, voice: false, say: "All right, I’ll stay quiet. Tap Voice off at the top when you’d like to talk again.", brief: true }) },
+    { match: hushed, when: true, then: () => command(node.hearing ? { to: "reading", patch: { heard: true }, voice: false, say: "All right, I’ll stay quiet. My words will always be on the screen." } : { to: here, voice: false, say: "All right, I’ll stay quiet. Tap Voice at the top when you’d like to talk again.", brief: true }) },
     { match: unhushed, when: !ctx.voice, then: () => command({ to: here, voice: true, say: "I’m back." }) },
     { match: faster, when: true, then: () => command(thenAsk(paceStep(ctx, 1, here))) },
     { match: slower, when: true, then: () => command(thenAsk(paceStep(ctx, -1, here))) },

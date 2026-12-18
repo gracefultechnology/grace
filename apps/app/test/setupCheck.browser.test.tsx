@@ -380,3 +380,48 @@ it("leaves the whole step on Skip from screens inside a step", async () => {
   expect(moves.slice(0, 2)).toEqual([expect.stringMatching(/easy to read\?: step 2 → 3$/u), expect.stringMatching(/password.*: step 3 → [4-6]$/u)]);
   expect(moves.at(-1)).toMatch(/→ Home$/u);
 }, 300000);
+
+async function voiceOff(online: boolean, screens: readonly { readonly name: string; readonly ready: () => boolean; readonly then: (tap: (name: string | RegExp) => Promise<void>) => Promise<void> }[]) {
+  const { application } = await import("../src/app.vibe");
+  const { mockNetworkReach, mount } = await import("./screen.tsx");
+  await page.viewport(1280, 800);
+  await mockNetworkReach()(online);
+  const runtime = ManagedRuntime.make(application(undefined, undefined, { native: false, onboarding: true }));
+  await mount(runtime);
+  const tap = (name: string | RegExp) => act(() => userEvent.click(page.getByRole("button", { name, exact: typeof name === "string" }), { timeout: 30000 }));
+  const quietLine = () => [...(overlay()?.querySelectorAll("[role=status]") ?? [])].find((line) => shown(line) && line.textContent.trim().startsWith("Voice is off"));
+  await expect.poll(() => seenNow("Yes"), { timeout: 30000 }).toBe(true);
+  await tap("Yes");
+  await expect.poll(() => heading().includes("easy to read") && seenNow("Yes"), { timeout: 30000 }).toBe(true);
+  await tap("Yes");
+  const seenThere: string[] = [];
+  await expect.poll(() => screens[0]?.ready() ?? false, { timeout: 40000 }).toBe(true);
+  await act(() => userEvent.click(page.getByRole("switch", { name: "Grace’s voice" })));
+  for (const screen of screens) {
+    await expect.poll(() => screen.ready() && quietLine() !== undefined, { timeout: 40000, message: `${screen.name}: no voice-off line under “${heading()}”` }).toBe(true);
+    await pause(600);
+    const line = quietLine();
+    const question = overlay()?.querySelector("h1")?.getBoundingClientRect();
+    const gap = Math.round((line?.getBoundingClientRect().top ?? 0) - (question?.bottom ?? 0));
+    seenThere.push(`${screen.name}: ${line?.textContent.trim() ?? ""} ${Math.abs(gap - 24) <= 3 ? "24px" : `${String(gap)}px`}`);
+    await screen.then(tap);
+  }
+  return seenThere;
+}
+
+it("says voice is off in the listening line's place, 24px under the question, on tap, list and box steps", async () => {
+  const offline = await voiceOff(false, [
+    { name: "wifi", ready: () => seenNow("Next page"), then: (tap) => tap(/Synthetic Home/u) },
+    { name: "password", ready: () => heading().toLowerCase().includes("password"), then: () => Promise.resolve() },
+  ]);
+  expect(offline).toEqual(["wifi: Voice is off. Tap your answers. 24px", "password: Voice is off. Type your answer. 24px"]);
+}, 300000);
+
+it("says voice is off on the account and name steps", async () => {
+  const online = await voiceOff(true, [
+    { name: "email", ready: () => seenNow("Something else"), then: (tap) => tap("Something else") },
+    { name: "phone", ready: () => heading().toLowerCase().includes("phone"), then: async () => { await act(() => userEvent.fill(page.getByRole("textbox"), "5551234567")); await act(() => userEvent.click(page.getByRole("button", { name: "Done", exact: true }))); } },
+    { name: "name", ready: () => heading().toLowerCase().includes("call you"), then: () => Promise.resolve() },
+  ]);
+  expect(online).toEqual(["email: Voice is off. Tap your answers. 24px", "phone: Voice is off. Type your answer. 24px", "name: Voice is off. Type your answer. 24px"]);
+}, 300000);

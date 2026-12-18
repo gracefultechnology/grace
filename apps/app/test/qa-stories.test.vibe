@@ -1222,7 +1222,7 @@ describe("Grace story-driven QA coverage", () => {
         assert.deepEqual(audit, [
           { to: "wifiWrong", say: "Of course. That password didn’t work. Shall we try again?", brief: true },
           { to: "reading", patch: { heard: true }, voice: false, say: "All right, I’ll stay quiet. My words will always be on the screen." },
-          { to: "wifi", voice: false, say: "All right, I’ll stay quiet. Tap Voice off at the top when you’d like to talk again.", brief: true },
+          { to: "wifi", voice: false, say: "All right, I’ll stay quiet. Tap Voice at the top when you’d like to talk again.", brief: true },
           { to: "name", say: "Sorry, I didn’t catch that. What’s your name?", offline: "Sorry, I didn’t catch that. What’s your name?", brief: true },
           { to: "reading", say: "Sorry, I didn’t catch that. Is this easy to read?", offline: "Sorry, I didn’t catch that. Is this easy to read?", brief: true },
           { to: "wifiLooking", say: "Any time, just tell me to speak louder or slower, or to make the writing bigger.", act: undefined },
