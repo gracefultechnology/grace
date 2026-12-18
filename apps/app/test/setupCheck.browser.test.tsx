@@ -112,6 +112,23 @@ function measure() {
   };
 }
 
+function iconsNow() {
+  return [...(overlay()?.querySelectorAll("button, label") ?? [])].filter((element) => shown(element) && element.querySelector("svg.lucide") && !element.closest("[role=list]")).flatMap((element) => {
+    const svg = element.querySelector<SVGSVGElement>("svg.lucide");
+    const text = [element, ...element.querySelectorAll("*")].flatMap((node) => [...node.childNodes]).find((node) => node.nodeType === Node.TEXT_NODE && node.textContent?.trim());
+    if (!svg || !text) return [];
+    const range = document.createRange();
+    range.selectNodeContents(text);
+    const [words, box] = [range.getBoundingClientRect(), svg.getBoundingClientRect()];
+    const scale = box.width / 24;
+    const stroke = parseFloat(svg.getAttribute("stroke-width") ?? "2") / 2;
+    const ink = [...svg.children].filter((part) => part instanceof SVGGraphicsElement).map((part) => part.getBBox());
+    const left = box.left + (Math.min(...ink.map((part) => part.x)) - stroke) * scale;
+    const right = box.left + (Math.max(...ink.map((part) => part.x + part.width)) + stroke) * scale;
+    return [{ label: text.textContent?.trim() ?? "", size: Math.round(box.width), gap: Math.round(box.left < words.left ? words.left - right : left - words.right) }];
+  });
+}
+
 function judge(step: string, { moved, hole, moments }: { moved: number; hole: number; moments: readonly Moment[] }, check: (rule: string, ok: boolean, seen: string) => void) {
   const m = measure();
   if (!m) return check("screen found", false, "no set-up screen");
@@ -123,6 +140,9 @@ function judge(step: string, { moved, hole, moments }: { moved: number; hole: nu
   const shows = moments.findIndex((moment) => moment.heading.startsWith("Here’s how writing looks"));
   if (step === "reading") check("the reading card comes with “Here’s how writing looks…” and stays", shows >= 0 && moments.every((moment, at) => moment.sample === at >= shows), moments.filter((moment, at) => moment.sample !== at >= shows).map((moment) => `${moment.heading} card=${String(moment.sample)}`).join(" | ") || "from “Here’s how” on");
   if (step === "reading") check("no card with “Good.”", moments.some((moment) => moment.heading === "Good.") && !moments.some((moment) => moment.heading === "Good." && moment.sample), "none");
+  const icons = iconsNow();
+  const offIcons = icons.filter((icon) => icon.size !== 28 || Math.abs(icon.gap - 12) > 1);
+  if (icons.length > 0) check("button icons 28px, 12px from their word", offIcons.length === 0, (offIcons.length ? offIcons : icons).map((icon) => `${icon.label} ${String(icon.size)}px/${String(icon.gap)}px`).join(", "));
   check(`no hole over ${String(rule.hole)}px while she talks`, hole <= rule.hole, `${String(hole)}px`);
   check(`group centred (±${String(rule.centre)}px)`, Math.abs(m.centre) <= rule.centre, `${String(m.centre)}px on “${heading()}”`);
   if (m.questionToListening !== undefined) check(`${String(rule.questionToListening)}px question → listening`, Math.abs(m.questionToListening - rule.questionToListening) <= rule.tolerance, `${String(m.questionToListening)}px`);

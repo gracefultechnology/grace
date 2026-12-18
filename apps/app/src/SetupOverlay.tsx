@@ -11,6 +11,7 @@ import { useRuntime, useSetupSelector, useSetupTalk } from "./useApp.ts";
 import { barWeights, voiceLevel } from "./voiceLevel.ts";
 
 const focusRing = "outline-none focus-visible:outline-3 focus-visible:outline-offset-3 focus-visible:outline-solid focus-visible:outline-ring";
+const buttonIcon = "size-7 flex-none";
 const backButton = "inline-flex h-16 shrink-0 cursor-pointer whitespace-nowrap items-center gap-2 rounded-full bg-card pr-7 pl-4 text-lead font-semibold text-foreground shadow-sm transition-transform active:scale-97";
 const outlined = "border-2 border-solid border-primary/25 bg-transparent text-primary shadow-none";
 
@@ -63,9 +64,9 @@ function NetworkList({ rows, locked, children }: { rows: readonly ReactNode[]; l
     const open = by < 0 ? at > 0 : at < pages - 1;
     return (
       <button type="button" tabIndex={open ? undefined : -1} aria-hidden={open ? undefined : true} onClick={() => !locked && open && setAt(at + by)} style={{ visibility: open ? undefined : "hidden" }} className={cn(focusRing, backButton, "text-primary", by < 0 ? "justify-self-start" : "justify-self-end pr-5 pl-7")}>
-        {by < 0 && <ChevronUp aria-hidden size={26} strokeWidth={2.4} />}
+        {by < 0 && <ChevronUp aria-hidden className={cn(buttonIcon, "-mr-[2px]")} strokeWidth={2.4} />}
         {by < 0 ? "Previous page" : "Next page"}
-        {by > 0 && <ChevronDown aria-hidden size={26} strokeWidth={2.4} />}
+        {by > 0 && <ChevronDown aria-hidden className={cn(buttonIcon, "-ml-[2px]")} strokeWidth={2.4} />}
       </button>
     );
   };
@@ -228,14 +229,14 @@ function SetupScreen({ setup }: { setup: Setup }) {
           <div className="flex min-w-max flex-1 basis-0">
             {canGoBack(talk) && (
               <button type="button" onClick={() => !reply && speech((s) => s.back())} className={cn(focusRing, backButton, outlined)}>
-                <ChevronLeft aria-hidden className="size-8" strokeWidth={2.4} /> Back
+                <ChevronLeft aria-hidden className={cn(buttonIcon, "-mr-[5px]")} strokeWidth={2.4} /> Back
               </button>
             )}
           </div>
           <Progress value={at + 1} max={steps.length} aria-label="Set-up progress" aria-valuetext={`${steps[at] ?? ""}, step ${String(at + 1)} of ${String(steps.length)}`} className="h-3 min-w-24 flex-[0_1_440px] bg-primary/20" />
           <div className="flex min-w-max flex-1 basis-0 justify-end gap-3">
             <label className={cn(backButton, outlined, "gap-4 pr-4 pl-5")}>
-              {ctx.voice ? <Volume2 aria-hidden className="size-7" strokeWidth={2.2} /> : <VolumeX aria-hidden className="size-7" strokeWidth={2.2} />}
+              {ctx.voice ? <Volume2 aria-hidden className={cn(buttonIcon, "-mr-[5px]")} strokeWidth={2.4} /> : <VolumeX aria-hidden className={cn(buttonIcon, "-mr-[5px]")} strokeWidth={2.4} />}
               Voice
               <Switch size="sm" checked={ctx.voice} onCheckedChange={() => speech((s) => s.toggleVoice())} aria-label="Grace’s voice" />
             </label>

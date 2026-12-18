@@ -425,7 +425,8 @@ questions about hearing her it goes past the reading check too, to Get
 connected, and counts as answering the question about hearing her. A side
 trip off a step keeps its own way back. Back,
 Voice (a small switch inside its pill), Skip, Hide and the ways out are
-outlined: no fill or shadow and a thin primary edge. Only the
+outlined: no fill or shadow and a thin primary edge. Every icon on a button is
+28 px, 12 px from its word, measured to the drawn stroke, not the icon's box. Only the
 one step forward (Done) is solid primary, and it is never switched off: Done
 with an empty box keeps the box open for typing and Grace says briefly
 "Type it in the box first, then tap Done." before asking again. Where the
