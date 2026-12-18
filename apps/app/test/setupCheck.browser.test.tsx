@@ -52,7 +52,7 @@ afterEach(() => {
 registerPlugin("ElizaWiFi", { web: () => wifi });
 registerPlugin("GraceDevice", { web: () => device });
 
-const rule = { centre: 4, wordsAt: 200, listeningToAnswers: 16, tolerance: 3, minButton: 64, still: 2, navBottom: 752, bar: 440 };
+const rule = { centre: 4, wordsAt: 200, listeningToAnswers: 16, tolerance: 3, minButton: 64, still: 2, navBottom: 752, bar: 440, above: [16, 24] as const };
 const places: { line?: number } = {};
 const typedOrList = new Set(["wifi", "password", "phone", "name"]);
 type Result = { readonly step: string; readonly rule: string; readonly ok: boolean; readonly seen: string };
@@ -78,9 +78,14 @@ const strokeOf = (className: string) => {
   return getComputedStyle(path).stroke;
 };
 
+const aboveIt = (line: Element) => {
+  const under = [...(overlay()?.querySelectorAll("form, [role=listitem]") ?? [])].find(shown);
+  return under === undefined ? undefined : Math.round(under.getBoundingClientRect().top - line.getBoundingClientRect().bottom);
+};
+
 function measure() {
   const screen = overlay();
-  const column = screen?.querySelector("[data-lifts]");
+  const column = screen?.querySelector("[data-column]");
   const title = screen?.querySelector("h1");
   if (!screen || !column || !title) return undefined;
   const listening = listeningLine();
@@ -93,7 +98,8 @@ function measure() {
   const cornerBottom = Math.max(0, ...buttons.filter((element) => element.textContent.trim() === "Skip").map((element) => element.getBoundingClientRect().bottom));
   return {
     wordsAt: Math.round(title.getBoundingClientRect().top),
-    lineAt: listening && column.querySelector("[role=list]") === null ? Math.round(listening.getBoundingClientRect().top) : undefined,
+    lineAt: listening && !listed ? Math.round(listening.getBoundingClientRect().top) : undefined,
+    lineAbove: listening && listed ? aboveIt(listening) : undefined,
     listeningToAnswers: listening && answerTops.length > 0 && !listed ? Math.round(Math.min(...answerTops) - listening.getBoundingClientRect().bottom) : undefined,
     bar: Math.round(screen.querySelector("[aria-label='Set-up progress']")?.getBoundingClientRect().width ?? 0),
     bubbles: [...column.querySelectorAll("[data-label] svg path")].filter((path) => path.closest("[data-label]") !== null && shown(path.closest("[data-label]") ?? path)).map((path) => { const style = getComputedStyle(path); return { label: path.closest("[data-label]")?.getAttribute("data-label") ?? "", edged: style.stroke === edge && parseFloat(style.strokeWidth) === 2 && (style.strokeDasharray === "none" || style.strokeDasharray === "") }; }),
@@ -153,6 +159,7 @@ function judge(step: string, { moved, moments }: { moved: number; moments: reado
   const offIcons = icons.filter((icon) => icon.size !== 28 || Math.abs(icon.gap - 12) > 1);
   if (icons.length > 0) check("button icons 28px, 12px from their word", offIcons.length === 0, (offIcons.length ? offIcons : icons).map((icon) => `${icon.label} ${String(icon.size)}px/${String(icon.gap)}px`).join(", "));
   check(`Grace’s words in their one place (${String(rule.wordsAt)}px from the top)`, Math.abs(m.wordsAt - rule.wordsAt) <= rule.centre, `${String(m.wordsAt)}px on “${heading()}”`);
+  if (m.lineAbove !== undefined) check("the listening line right above the list or box", m.lineAbove >= rule.above[0] - rule.tolerance && m.lineAbove <= rule.above[1] + rule.tolerance, `${String(m.lineAbove)}px`);
   if (m.lineAt !== undefined) {
     places.line ??= m.lineAt;
     check(`the listening line in its one place (${String(places.line)}px)`, Math.abs(m.lineAt - places.line) <= rule.centre, `${String(m.lineAt)}px`);
@@ -350,6 +357,12 @@ it("holds the Wi‑Fi steps to the layout rules, with a slow voice and an open m
       out.push({ step: "wifi", rule: "Wi‑Fi opens with its own words", ok: shownSoFar.wifi?.[0] === "Next, let’s get you online.", seen: shownSoFar.wifi?.[0] ?? "" });
       out.push({ step: "wifi", rule: "after the first question the line is “I’m listening.” alone", ok: lineText() === "I’m listening.", seen: lineText() || "no line" });
       const line = () => [...(overlay()?.querySelectorAll("button, span") ?? [])].filter((element) => /^(Previous|Next)$|^Page \d of \d$/u.test(element.textContent.trim())).map((element) => Math.round(element.getBoundingClientRect().left)).join("/");
+      const rows = [...(overlay()?.querySelectorAll("[role=listitem]") ?? [])];
+      out.push({ step: "wifi", rule: "network rows without a chevron, names semibold", ok: rows.length > 0 && rows.every((row) => row.querySelector(".lucide-chevron-right") === null && getComputedStyle(row.querySelector(".text-lead") ?? row).fontWeight === "600"), seen: rows.map((row) => `${row.textContent.trim()} ${row.querySelector(".lucide-chevron-right") ? "chevron" : ""} ${getComputedStyle(row.querySelector(".text-lead") ?? row).fontWeight}`).join(", ") });
+      const count = [...(overlay()?.querySelectorAll("span") ?? [])].find((element) => /^Page \d of \d$/u.test(element.textContent.trim()));
+      const voiceLine = listeningLine();
+      const styled = (element: Element | undefined) => (element ? ((style) => `${style.fontSize} ${style.fontWeight} ${style.color}`)(getComputedStyle(element)) : "none");
+      out.push({ step: "wifi", rule: "the page line in the listening line's style", ok: count !== undefined && styled(count) === styled(voiceLine), seen: `${styled(count)} vs ${styled(voiceLine)}` });
       const before = line();
       await tap("Next");
       await pause(400);
@@ -357,7 +370,10 @@ it("holds the Wi‑Fi steps to the layout rules, with a slow voice and an open m
       await tap("Previous");
       await tap(/Synthetic Home/u);
     });
-    await step("password", () => boxed("password"), () => type("synthetic9"));
+    await step("password", () => boxed("password"), async () => {
+      out.push({ step: "password", rule: "the box says how to spell it", ok: lineText() === "I’m listening. Say it one letter or number at a time.", seen: lineText() || "no line" });
+      await type("synthetic9");
+    });
     await step("wifiFar", () => seen("Choose another network"), () => tap("Choose another network"));
     await step("wifi again", () => seen("Next"), () => Promise.resolve());
   });
@@ -451,7 +467,9 @@ async function voiceOff(online: boolean, screens: readonly { readonly name: stri
     await pause(600);
     const at = Math.round(listeningLine()?.getBoundingClientRect().top ?? 0);
     const listed = overlay()?.querySelector("[role=list]") !== null;
-    seenThere.push(`${screen.name}: ${lineText()}${listed ? "" : Math.abs(at - place) <= rule.centre ? " in its place" : ` at ${String(at)}px, not ${String(place)}px`}`);
+    const line = listeningLine();
+    const above = line && overlay()?.querySelector("form") ? aboveIt(line) : undefined;
+    seenThere.push(`${screen.name}: ${lineText()}${listed ? "" : above !== undefined ? (above >= 0 && above <= rule.above[1] + rule.tolerance ? " above its box" : ` ${String(above)}px above its box`) : Math.abs(at - place) <= rule.centre ? " in its place" : ` at ${String(at)}px, not ${String(place)}px`}`);
     if (screen.name === "wifi") {
       const before = plays;
       const lines: string[] = [];
@@ -473,7 +491,7 @@ it("says voice is off in the listening line's place, on tap, list and box steps,
     { name: "wifi", ready: () => seenNow("Next"), then: (tap) => tap(/Synthetic Home/u) },
     { name: "password", ready: () => heading().toLowerCase().includes("password"), then: () => Promise.resolve() },
   ]);
-  expect(offline).toEqual(["wifi: Voice is off. Tap your answers.", "flips: I’m listening → Voice is off → I’m listening → Voice is off → I’m listening → Voice is off", "aloud on flipping: 0", "password: Voice is off. Type your answer. in its place"]);
+  expect(offline).toEqual(["wifi: Voice is off. Tap your answers.", "flips: I’m listening → Voice is off → I’m listening → Voice is off → I’m listening → Voice is off", "aloud on flipping: 0", "password: Voice is off. Type your answer. above its box"]);
 }, 300000);
 
 it("says voice is off on the account and name steps", async () => {
@@ -482,7 +500,7 @@ it("says voice is off on the account and name steps", async () => {
     { name: "phone", ready: () => heading().toLowerCase().includes("phone"), then: async () => { await act(() => userEvent.fill(page.getByRole("textbox"), "5551234567")); await act(() => userEvent.click(page.getByRole("button", { name: "Done", exact: true }))); } },
     { name: "name", ready: () => heading().toLowerCase().includes("call you"), then: () => Promise.resolve() },
   ]);
-  expect(online).toEqual(["email: Voice is off. Tap your answers. in its place", "phone: Voice is off. Type your answer. in its place", "name: Voice is off. Type your answer. in its place"]);
+  expect(online).toEqual(["email: Voice is off. Tap your answers. in its place", "phone: Voice is off. Type your answer. above its box", "name: Voice is off. Type your answer. above its box"]);
 }, 300000);
 
 it("keeps Voice on and the listening line with no microphone", async () => {
@@ -506,5 +524,5 @@ it("keeps Voice on and the listening line with no microphone", async () => {
   await tap(/Synthetic Home/u);
   await expect.poll(() => heading().toLowerCase().includes("password") && listeningLine() !== undefined, { timeout: 40000 }).toBe(true);
   seenThere.push(`password: ${lineText()}, Voice ${switched() ?? ""}`);
-  expect(seenThere).toEqual(["meet: I’m listening. Say an answer, or tap one., Voice true", "wifi: I’m listening., Voice true", "password: I’m listening., Voice true"]);
+  expect(seenThere).toEqual(["meet: I’m listening. Say an answer, or tap one., Voice true", "wifi: I’m listening., Voice true", "password: I’m listening. Say it one letter or number at a time., Voice true"]);
 }, 300000);

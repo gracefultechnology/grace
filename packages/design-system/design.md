@@ -84,12 +84,29 @@ rather than disable", this file Buttons.*
 
 Listening, speaking, working and waiting each look different and say so in words, never by colour or animation
 alone. A wait longer than a moment explains itself. *Source: keeps PRD §1 "Make control and responsibility
-visible", §11.*
+visible", §11.* The listening line is in her voice, "I'm listening.", with the lesson after it the first time ("Say an answer, or tap
+one."); beside it five dots breathe while she is quiet (a wave across the five, up to about 15px, every 1.1s) and rise with her voice (Dec 18). It is dark ink
+(`foreground`, medium, so it sits behind the question), never the button labels' `primary`, so it never reads as something to tap. On a password box it always says how: "I'm listening. Say it one letter or number at a time." (on screen only; Dec 18). On the Wi‑Fi list and a box, the list or box is the answer, so the line sits right above it (Dec 18).
+
+**One screen, few styles (Dec 18).** Under the question a set-up screen uses one secondary text style (the listening line's: dark
+ink, medium; "Page 1 of 2" too), one button style for every way out (the outlined pill), and white for what belongs to the
+answers: the Wi‑Fi rows, the bubbles, and the list's own Previous and Next (outlined, Next stacked over Skip and read as a
+way out). Rows carry only icons with information (signal, lock), no
+chevrons. On a website Grace's ring needs no label: her words on the left say what to do, and the ring comes with them.
+
+**Not a button for every outcome (Dec 18).** Talking is how she tells Grace what isn't on the screen ("I don't know my
+email", "later"). Grace understands those and answers them, but the screen shows only the answers to the question and
+Skip. A way out that does what Skip does is never a second button.
 
 #### D6. Nothing moves unless she did something
 
-Controls stay where they were. Motion only explains a change she caused, and it respects Reduce Motion. The
-keyboard never covers the box she is typing in or its button. *Source: keeps PRD Visual direction; adds the keyboard
+Controls stay where they were: an answer keeps its place from one screen to the next (the reading check shows "That's
+good", "Bigger" and "Smaller" every time, Dec 18). Grace's words always sit in one place, the same on every screen, except where she introduces herself: there her orb
+sits above them (Dec 18). The page is three rows: the upper nav, the body under it, and the lower nav (Skip, and "I don't
+know" where it shows), each its own height, so the body never meets either. Motion only
+explains a change she caused; what arrives fades in, in its own place, and nothing slides to make room. It respects
+Reduce Motion. The keyboard never covers the box she is typing
+in or its button. *Source: keeps PRD Visual direction; adds the keyboard
 rule from the Dec 16 tablet testing.*
 
 #### D7. Safe to try
@@ -108,6 +125,16 @@ One component per meaning, from this file. A new look for an existing meaning is
 When Google's or a website's page appears, it keeps its own design. Grace's side points to the one thing to do there,
 in her words and at her text size. *Source: keeps this file Forms, the last line; adds the guidance-half rule from
 the Dec 9 sign-in decision.*
+
+#### D10. Arrive together, ready to use
+
+Things that work together appear together, at the moment they can be used, already in their place: the question's
+answers and the listening line come as one, when she has finished asking. Never a gap between two things she can see.
+If two things can't appear at the same moment, neither shows until both can. Her words sit at the top of the
+column in their one place (D6), and what comes next fades in beneath them, so nothing moves when it arrives. A reply
+stays on the screen it answers, in the question's place ("Good."), and the next screen opens with its own words.
+*Source: the Dec 18 Wi‑Fi gap, the "Good." opening the next screen, and the Dec 18 choice of Apple's set-up model
+(one place for the words, fades not slides) over centring and rising; ties together D6, Spacing and C8.*
 
 ### Copy principles
 
@@ -145,13 +172,24 @@ could see something sensitive. *Source: keeps this file Forms and the Dec 1 deci
 Every spoken set-up line has a recording, and what's on screen is the same words. *Source: keeps the Dec 11
 recordings rule.*
 
+#### C8. Words earn their place
+
+At every moment she can answer three questions: what is happening, what can I do, and what happens next. Cover a
+piece of copy: if the screen (its layout, its buttons and Grace's voice) still answers all three, the copy goes; if
+one goes unanswered, add the fewest words that answer it. When leaving words out could leave her stuck or unsure,
+keep them: a moment of reading costs less than being lost. It holds for every kind of copy: headings, notes,
+labels, errors and instructions. Words show only while they are true: "Listening" only while she is listened to.
+The same situation gets the same words on every screen, and the part that differs says only what differs, such as
+tapping or typing. So with her voice off every set-up screen says "Voice is off." (the Dec 10 standard), then "Tap
+your answers." or "Type your answer.", in the listening line's place. *Source: the designer, Dec 17.*
+
 ### Rules for every exploration
 
 1. Read these principles and the rules below first.
 2. Build only from tokens and existing components.
 3. Exploring layout never changes copy. Reformat the script's words; never rewrite, shorten or drop them.
 4. A change to the design language goes in [Proposals](#proposals) as today's rule, the proposed rule and why.
-5. Check the exploration against D1–D9 and C1–C7 before showing it, and say which principle it changes.
+5. Check the exploration against D1–D10 and C1–C8 before showing it, and say which principle it changes.
 6. Ask the designer one decision at a time.
 
 ### Conflicts to settle
@@ -193,10 +231,10 @@ Five steps, and no other gap (adopted Dec 17):
 
 | Step | Use |
 | --- | --- |
-| 8px | Inside one control: an icon and its word |
+| 12px | Inside one control: an icon and its word, measured to what is drawn, not the icon's box; every button icon is 28px (Dec 17) |
 | 16px | Between items of one group: rows of a list, a field and its button, the listening words and the answers under them |
 | 24px | Between a heading and what is under it; between buttons in a row |
-| 40px | Between groups: what she reads or fills, then the answers |
+| 40px | Between groups: what she reads or fills, then the answers; the box she types in and the keyboard under it (Dec 18) |
 | 64px | The screen's side margins |
 
 Standardize the relationships, not the positions (Dec 17): the steps, sizes and components are the same everywhere, and each set-up screen centres its group in the space under the header, 24px below it at least. The group's size is set by everything the screen will show, hidden until its moment, so nothing moves while she is on the screen. Answers sit under what they answer, at these steps, never on a fixed line apart from it. Within a screen nothing
@@ -540,7 +578,7 @@ onboarding prototype shows them with **Design proposals: on**.
   - **A page at a time.** A list that does not fit shows the whole items that fit, never part of one. A page is what
     fits at her text size, so the rule holds at any size.
   - **A page line under the list.** Directly under it, 16px below its last item and spanning it edge to edge:
-    "Previous page" at its left edge, "Next page" at its right, the count ("Page 1 of 2", `muted-foreground`,
+    "Previous" at its left edge, "Next" at its right (the count already says "page"), the count ("Page 1 of 2", `muted-foreground`,
     `text-body-lg`, fixed-width digits) centred between them. The page buttons take the list's own material: white (`card`), `primary` words,
     `shadow-sm`, 64px, as the items are.
     Each keeps its place on every page and is hidden where it has nowhere to go, so nothing on the line moves (D6).
@@ -559,19 +597,38 @@ onboarding prototype shows them with **Design proposals: on**.
     Done line up at 64px (D4). Inside the box a 64px pill needed an 80px box, taller than Done.
   - **Grace's orb takes no room.** It floats 24px above the question while she introduces herself and fades;
     the question, listening line and answers centre without it (its kept room sat the resting screen 101px low).
-  - **The opening.** Until her voice starts, the screen shows what she is about to say, never the question after it:
-    "Hello." comes first even when a browser voice is slow to start.
+  - **The opening, on every screen.** Until her voice starts, the screen shows the first sentence she is about to say,
+    never the resting title or a question she hasn't reached: "Hello." comes first, "Next, let's get you online." before the Wi‑Fi question.
+  - **Skip leaves the step (Dec 17).** Screens belong to a step (the progress line's six), and Skip on any of a step's
+    screens goes on to the next step, never to another screen of the same one: on "Can you hear me all right?" it
+    goes past the reading check to Wi‑Fi, as Skip on the reading check does. Saying "skip" or "not now" does the same.
+  - **The answers and the listening line arrive together (Dec 18, D10).** Both come when she has finished asking, at
+    the standard 24px and 16px, so she never sees an empty line between the question and the answers. Their room
+    waits below the question, so nothing moves when they arrive. Once there they stay through a re-ask. This replaces
+    Dec 17's kept listening slot, which left an 85px gap above the Wi‑Fi list while she talked.
+  - **A reply stays on the screen it answers (Dec 18, D10).** "Good." is said under "Can you hear me all right?", and
+    "Any time, just tell me…" on the reading check, with her answer leaving; the next screen opens with its own words
+    ("Here's how writing looks on your tablet.", "Next, let's get you online."). A short re-ask that carries the next
+    screen's question ("All right. Which one is your Wi‑Fi?") and a change of voice open the next screen, as before.
+  - **What she points to is there when she points (Dec 17).** The reading card comes with "Here's how writing looks
+    on your tablet." ("here" needs something to point at) and stays for "Is this easy to read?"; never with "Good."
+    or anything before it. The answers still wait for the question. This replaces Dec 10's "the card comes with the question".
+  - **Answers come with the asking sentence (Dec 9/10; Dec 18).** Chips, lists and the box appear when she has finished
+    the sentence that asks ("What's your mobile number?"), never with the lines that lead up to it ("Now, your Grace account.").
   - **Checked, not eyeballed (Dec 17).** `pnpm check:setup` (packages/ui) runs the opening and every set-up step in a
     browser and measures each rule here as a number: centred group, 24px question to listening line, 16px listening
-    line to answers, nothing moving, every button bounded and at least 64px, solid primary only for the step forward,
-    Done never off, frame buttons outlined, page buttons white, ways out in the corner, no "Not now" beside Skip.
-    A rule counts as kept only when the check passes; a new rule gets a number there in the same change.
+    line to answers, nothing moving, answers and sample only from the asking sentence (also walked from "Yes" into
+    the reading step, with every sentence slow to start), no empty gap over 80px between things she can see, answers and listening line arriving together, each reply on the screen it answers, every button bounded and at least 64px, solid primary only for the step forward,
+    Done never off, frame buttons outlined, page buttons white, button icons 28px and 12px from their word, ways out in the corner, no "Not now" beside Skip.
+    A rule counts as kept only when the check passes; a new rule gets a number there in the same change. It also holds
+    the script: every line she hears or sees on the walk, and every line written in the flow, must match
+    `scripts/setup-script.approved.json`; a changed line fails until the designer approves it (`--approve`).
   - **The button ladder on set-up (Dec 17).** Importance sets the fill; every button stays a bounded pill with a word (D4).
     - *Primary:* solid `primary`, white words. Only the one step forward (Done, Connect). Never a page button, which
       would outrank her answer and look like set-up's Next.
       Always solid, never shown switched off (D4): Done with an empty box stays solid, and tapped, Grace says "Type
       it in the box first, then tap Done." and the keyboard opens. A pale Done faded into set-up's background.
-    - *The list's own controls:* Previous page and Next page are filled white, the items' material, so they read as
+    - *The list's own controls:* Previous and Next are filled white, the items' material, so they read as
       part of the list and rank above everything outlined.
     - *Everything else:* no fill, no shadow, a 2px `primary` edge at 25% and `primary` words. Back, Voice, Hide,
       the corner's ways out and Skip. At 25% the edge is about as strong as a card's, so the words carry it and it never outweighs

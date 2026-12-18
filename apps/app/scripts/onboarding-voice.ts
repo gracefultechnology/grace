@@ -13,7 +13,7 @@ type Clip = { id: string; file: string; text: string; sha256: string; audioSha25
 
 const appRoot = path.resolve(import.meta.dirname, "..");
 const out = path.join(appRoot, "public/onboarding-voice");
-const copiedFrom = { file: "packages/ui/src/flows/VoiceOnboarding.tsx", branch: "grace/onboarding-design, local only", sha256: "a7511981e10e776f6b15e4d612a853dbac8a4a0827c7410a949ad3e290f8671a" };
+const copiedFrom = { file: "packages/ui/src/flows/VoiceOnboarding.tsx", branch: "grace/onboarding-design, local only", sha256: "2c913e057ff0aaec0c4bee155d8f5ae4e2d8a998cdfc41ebfc10c68c35051c19" };
 const options = parseArgs({ options: { check: { type: "boolean", default: false }, measure: { type: "boolean", default: false }, force: { type: "boolean", default: false }, prototype: { type: "string" }, retake: { type: "string" } } }).values;
 const voice = {
   provider: "cartesia",
@@ -59,7 +59,7 @@ const groups: Record<Group, Line[]> = {
   setup: Object.entries(setupPrompts).filter(([stage]) => stage !== "NameStep").map(([stage, text]) => ({ key: `setup.${stage}`, text })),
   beforeWifi: [
     { key: "meet.intro", text: "Hello. I’m Grace. I’m going to help you set up your tablet." },
-    { key: "meet.say", text: "First, can you hear me all right?" },
+    { key: "meet.say", text: "Can you hear me all right?" },
     { key: "meet.again", text: "Can you hear me? Just say yes." },
     { key: "meetMore.intro", text: "I help with everyday things. Your email, your appointments, your bills, and your family." },
     { key: "hear.say", text: "Can you hear me all right?" },

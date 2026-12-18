@@ -69,7 +69,7 @@ it("shows the Wi-Fi password as she types or says it, hides it on Hide, and keep
   const rows = () => [...(overlay?.querySelectorAll("[role=listitem]") ?? [])].map((row) => row.getBoundingClientRect());
   const rect = (element: Element | null | undefined) => element?.getBoundingClientRect() ?? new DOMRect();
   const probe = (className: string) => getComputedStyle(document.body.appendChild(Object.assign(document.createElement("div"), { className })));
-  const [white, clear, ink, flat] = [probe("bg-card").backgroundColor, probe("bg-transparent").backgroundColor, probe("text-primary").color, probe("shadow-none").boxShadow];
+  const [white, clear, ink, words, flat] = [probe("bg-card").backgroundColor, probe("bg-transparent").backgroundColor, probe("text-primary").color, probe("text-foreground").color, probe("shadow-none").boxShadow];
   const looks = (element: Element | null | undefined) => (element ? [getComputedStyle(element).backgroundColor, getComputedStyle(element).color, getComputedStyle(element).borderTopWidth, getComputedStyle(element).boxShadow === flat ? "flat" : "raised", String(Math.round(rect(element).height))].join(" ") : "");
   const listening = [...(overlay?.querySelectorAll("[role=status]") ?? [])].find((line) => line.textContent.includes("listening"));
   const turn = (words: string) => [...(overlay?.querySelectorAll("button") ?? [])].find((button) => button.textContent.trim() === words) ?? null;
@@ -78,7 +78,7 @@ it("shows the Wi-Fi password as she types or says it, hides it on Hide, and keep
   const skip = page.getByRole("button", { name: "Skip", exact: true }).element();
   const lineTop = rect(next).top;
   expect({
-    listening: [rect(listening).top >= rect(count).bottom, Math.abs(Math.round(rect(listening).left + rect(listening).width / 2 - innerWidth / 2)) <= 1],
+    listening: [Math.round((rows()[0]?.top ?? 0) - rect(listening).bottom), Math.abs(Math.round(rect(listening).left + rect(listening).width / 2 - innerWidth / 2)) <= 1],
     icons: unsure.element().querySelectorAll("svg").length,
     shown: rows().length,
     line: Math.round(rect(next).top - (rows()[2]?.bottom ?? 0)),
@@ -91,14 +91,14 @@ it("shows the Wi-Fi password as she types or says it, hides it on Hide, and keep
     outlined: [unsure.element(), skip, page.getByRole("button", { name: "Back", exact: true }).element(), page.getByRole("switch", { name: "Grace’s voice" }).element().closest("label")].map(looks),
     answers: [...(overlay?.querySelectorAll("[data-label]") ?? [])].map((answer) => answer.getAttribute("data-label")),
   }).toEqual({
-    listening: [true, true],
+    listening: [16, true],
     icons: 0,
     shown: 3,
     line: 16,
     centred: 0,
     sides: [0, 0],
     turns: ["hidden", "visible"],
-    pages: `${white} ${ink} 0px raised 64`,
+    pages: `${white} ${words} 0px raised 64`,
     arrows: 0,
     corner: [64, 48, 16],
     outlined: [0, 1, 2, 3].map(() => `${clear} ${ink} 2px flat 64`),
@@ -126,7 +126,7 @@ it("shows the Wi-Fi password as she types or says it, hides it on Hide, and keep
     return top;
   };
   expect({
-    order: [placed(hint) > placed(box.element().closest("form"), true), placed(box.element().closest("form")) > placed(overlay?.querySelector("h1"), true)],
+    order: [placed(hint, true) <= placed(box.element().closest("form")), placed(box.element().closest("form")) > placed(overlay?.querySelector("h1"), true)],
     hide: [looks(hide), field.right < rect(hide).left && rect(hide).right < rect(done.element()).left, Math.round(field.height)],
     corner: [looks(way), way.querySelectorAll("svg").length, Math.round(rect(page.getByRole("button", { name: "Skip", exact: true }).element()).left - rect(way).right)],
   }).toEqual({

@@ -302,7 +302,7 @@ export const nodes: Record<NodeId, Node> = {
   meet: {
     step: 0,
     intro: () => "Hello. I’m Grace. I’m going to help you set up your tablet.",
-    say: () => "First, can you hear me all right?",
+    say: () => "Can you hear me all right?",
     show: () => "Can you hear me all right?",
     options: (ctx) => [...hearOptions(ctx, true), { label: "Who are you?", hidden: true, match: /who are you|what can you|what do you do|what are you/u, go: () => ({ to: "meetMore" }) }],
     again: () => "Can you hear me? Just say yes.",
@@ -319,7 +319,7 @@ export const nodes: Record<NodeId, Node> = {
     hearing: true,
   },
   hear: {
-    step: 1,
+    step: 0,
     say: () => "Can you hear me all right?",
     show: () => "Can you hear me all right?",
     options: (ctx) => hearOptions(ctx, true),
@@ -328,7 +328,7 @@ export const nodes: Record<NodeId, Node> = {
     hearing: true,
   },
   hearAgain: {
-    step: 1,
+    step: 0,
     say: (ctx) => hearQuestion(ctx),
     show: (ctx) => hearQuestion(ctx),
     options: (ctx) => hearOptions(ctx, false),
@@ -336,7 +336,7 @@ export const nodes: Record<NodeId, Node> = {
     hearing: true,
   },
   soundOff: {
-    step: 1,
+    step: 0,
     say: () => "My voice is off. Let’s turn it on, so we can find a volume that’s comfortable for you.",
     show: () => "Let’s turn my voice on, so we can set the volume",
     options: () => [
@@ -528,7 +528,7 @@ export const nodes: Record<NodeId, Node> = {
     step: 3,
     say: () => "I’ll open Google’s sign-in now.",
     show: () => "Type your email, then tap Next",
-    options: () => [{ label: "Do this later", match: /later|not now|skip/u, go: (ctx) => ({ ...signLater(ctx), skips: true }) }],
+    options: () => [{ label: "Do this later", match: /later|not now/u, hidden: true, go: (ctx) => ({ ...signLater(ctx), skips: true }) }],
     skip: (ctx) => ({ to: "name", patch: { skipped: [...ctx.skipped, "email", "account"] }, after: "You can add your email and calendar any time in Settings.", skips: true }),
   },
   googleAgain: {

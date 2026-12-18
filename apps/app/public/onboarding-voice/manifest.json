@@ -17,7 +17,7 @@
   "copiedFrom": {
     "file": "packages/ui/src/flows/VoiceOnboarding.tsx",
     "branch": "grace/onboarding-design, local only",
-    "sha256": "a7511981e10e776f6b15e4d612a853dbac8a4a0827c7410a949ad3e290f8671a"
+    "sha256": "2c913e057ff0aaec0c4bee155d8f5ae4e2d8a998cdfc41ebfc10c68c35051c19"
   },
   "fallbacks": [
     {
@@ -266,15 +266,15 @@
     "meet.say": {
       "group": "beforeWifi",
       "kind": "literal",
-      "text": "First, can you hear me all right?",
-      "sha256": "43b3b81d7148ac777a158f4dc813a3b863d7d03fd80b9b5eb699b5aa2c292f28",
+      "text": "Can you hear me all right?",
+      "sha256": "d804f59059b90b9235ac93c6bae00e1954e1cd85b95215622a48aaa404852c20",
       "clips": [
-        "first-can-you-hear-me-all-right"
+        "can-you-hear-me-all-right"
       ],
       "files": [
-        "clips/first-can-you-hear-me-all-right.ogg"
+        "clips/can-you-hear-me-all-right.ogg"
       ],
-      "durationMs": 2247
+      "durationMs": 1287
     },
     "meet.again": {
       "group": "beforeWifi",
@@ -2878,19 +2878,6 @@
       "check": "transcript",
       "leadMs": 120,
       "tailMs": 120
-    },
-    "first-can-you-hear-me-all-right": {
-      "id": "first-can-you-hear-me-all-right",
-      "file": "clips/first-can-you-hear-me-all-right.ogg",
-      "text": "First, can you hear me all right?",
-      "sha256": "43b3b81d7148ac777a158f4dc813a3b863d7d03fd80b9b5eb699b5aa2c292f28",
-      "audioSha256": "ab10f351fe661d5b15abb1d5e9fc695d93a896a2c33806425b193bf419f617cf",
-      "durationMs": 2247,
-      "heard": "First, can you hear me alright?",
-      "match": false,
-      "check": "transcript",
-      "leadMs": 158,
-      "tailMs": 164
     },
     "first-let-s-connect-this-tablet-to-your-wi-fi": {
       "id": "first-let-s-connect-this-tablet-to-your-wi-fi",

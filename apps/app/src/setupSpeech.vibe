@@ -400,7 +400,7 @@ export const setupSpeech = (native: boolean) => Layer.effect(SetupSpeech, effect
     const t = try SubscriptionRef.get(talk)
     if (t.reply !== undefined) return
     const held = t.status === "talking" && words !== ""
-    try update((now) => ({ ...now, status: "idle", reply: quiet ? { words, phase: "leave", quiet: true, held } : { words, chip, phase: chip !== undefined ? "fill" : "fly" } }))
+    try update((now) => ({ ...now, status: "idle", line: "", reply: quiet ? { words, phase: "leave", quiet: true, held } : { words, chip, phase: chip !== undefined ? "fill" : "fly" } }))
     try Queue.offer(jobs, { kind: "go", step, chip, quiet })
   }
 
@@ -553,7 +553,10 @@ export const setupSpeech = (native: boolean) => Layer.effect(SetupSpeech, effect
     const putOff = (try calc(() => nodeNow(t))).skip
     if (putOff === undefined || t.reply !== undefined) return
     const step = try calc(() => putOff(ctxOf(t)))
+    const leaving = (try calc(() => lastOf(t))).id === "emailSignIn" && (try setup.get()).googleOpen
+    if (leaving) setup.send({ type: "googleLeft" }) catch () => undefined
     try go(step, "Skip", "Skip", false)
+    if (leaving) try accounts.closeGoogle()
   }
 
   effect function back() {

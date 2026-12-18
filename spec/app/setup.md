@@ -408,7 +408,9 @@ The Wi‑Fi password is one box that her spoken letters and her typing both
 fill, and she can edit it with the keyboard at any time. It shows the
 password as she types or says it, so she can check it against the sticker;
 Hide beside it covers it and Show brings it back, without closing the
-keyboard.
+keyboard. When the keyboard opens over any of set-up's boxes, only the box
+and its listening line rise, until the box sits 40 px above the keyboard;
+Grace's words never move.
 
 There is no read-back. A name or a spoken Wi‑Fi password goes on the moment
 it is finished: her name to Working together, the password straight to
@@ -467,29 +469,42 @@ question, unless she is coming back to a question already asked or answering
 briefly. The answers come only once she has asked: of a spoken question, only the sentences from the first
 one that ends in "?" count as asking, and the lines before it show nothing to
 answer. The sample writing comes with "Here's how writing looks on your
-tablet." and stays for "Is this easy to read?"; it never shows with "Good."
-or anything earlier, and leaves with her answer.
+tablet." and stays for "Is this easy to read?" and for "This is the largest
+size." or "This is the smallest size."; it never shows with "Good." or
+anything earlier, and leaves with her answer. When she answers, the line
+she last said is cleared, so her words stay what was on the screen until
+her reply replaces them, and her opening words never show while a reply is
+pending.
 
 Every set-up screen is three rows: the upper nav (Back, a progress bar a
 fixed 440 px wide, Voice), the body, and the lower nav (the corner's ways
 out and Skip, its bottom edge 48 px from the screen's), each its own height
 so the body never meets either. Bigger grows the nav buttons' words, never
-the progress bar. Grace's words sit in one place on every screen, the body
-starting 88 px under the upper nav, and nothing slides: what arrives fades
+the progress bar. The bar counts the hearing check, with Louder and
+Softer, as part of Meet Grace and moves on when "Is this easy to read?"
+begins. On Google's sign-in the listening line sits right under her
+words. Grace's words sit in one place on every screen, the body
+starting 88 px under the upper nav (that room gives way only when the text
+is bigger than normal, so nothing overlaps; at normal size it holds), and
+nothing slides: what arrives fades
 in, opacity only, over 450 ms. At the bottom of the body is the answers'
 one place: the listening line, and 16 px under it the answer chips. That
 row keeps its room from her first word, hidden until the answers come, so
-nothing shifts when they appear; where she answers in a box, the room
-stays empty. What the question is about (the sample writing, the box with
-its buttons, the Wi‑Fi list) sits centred between her words and the
-answers' place; the Wi‑Fi list uses the answers' room for its rows, and its
-listening line sits under the page line. Every answer, box and button is
+nothing shifts when they appear. What the question is about (the sample
+writing, the box with its buttons, the Wi‑Fi list) sits centred between her
+words and the answers' place. Where the answer is the Wi‑Fi list or a box,
+the listening line sits right above it and the answers' row takes no room.
+The Wi‑Fi rows have no chevron, their names in semibold, and "Page 1 of 2"
+reads in the listening line's style between white Previous and Next. Every answer, box and button is
 64 px tall, and every answer chip has the same edge as Back, Voice and
 Skip: primary at 25 %, 2 px, solid. While her voice is on and it is her
 turn to answer, the listening line shows in dark ink, medium weight: the
 first time, "I'm listening. Say an answer, or tap one." ("Say it, or type
 it." on a box, "Say its name, or tap it." on the Wi‑Fi list), and after
-that "I'm listening." alone. Beside it five dots 3 px wide breathe in a
+that "I'm listening." alone; the Wi‑Fi password's box always reads "I'm
+listening. Say it one letter or number at a time.", on screen only. The
+grey voice-off line sits where the listening line would. The progress bar
+narrows beside Google's sheet so Voice stays in view. Beside it five dots 3 px wide breathe in a
 wave even while she is quiet, and rise with her voice. With no microphone
 her voice stays on and the line still shows. Working together has no such
 line.
@@ -696,7 +711,10 @@ her Grace account, then Google asks her to connect her email and calendar
 with the permissions Grace's own connection asks for, and the sheet closes
 on its own with the tablet signed in; no page of Grace's comes in between.
 While the sheet is open, set-up's Back, progress and voice row, its
-question and her Google answer sit in the part of the screen beside it. Email and calendar passes once the account is reported connected.
+question and her Google answer sit in the part of the screen beside it,
+with Skip in the corner as on every other screen: Skip closes the sheet and
+puts Email and calendar off, and saying "later" or "not now" does the same,
+with no Do this later button. Email and calendar passes once the account is reported connected.
 If she comes back signed in without connecting them, Grace opens the side
 sheet again straight on Google's consent to them. Set-up shows
 nothing borrowed from Settings. The moment she chooses Google, Grace starts
