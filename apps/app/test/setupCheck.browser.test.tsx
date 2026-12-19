@@ -498,9 +498,11 @@ it("says voice is off on the account and name steps", async () => {
   const online = await voiceOff(true, [
     { name: "email", ready: () => seenNow("Something else"), then: (tap) => tap("Something else") },
     { name: "phone", ready: () => heading().toLowerCase().includes("phone"), then: async () => { await act(() => userEvent.fill(page.getByRole("textbox"), "5551234567")); await act(() => userEvent.click(page.getByRole("button", { name: "Done", exact: true }))); } },
-    { name: "name", ready: () => heading().toLowerCase().includes("call you"), then: () => Promise.resolve() },
+    { name: "name", ready: () => heading().toLowerCase().includes("call you"), then: async () => { await act(() => userEvent.fill(page.getByRole("textbox"), "Margaret")); await act(() => userEvent.click(page.getByRole("button", { name: "Done", exact: true }))); } },
   ]);
   expect(online).toEqual(["email: Voice is off. Tap your answers. in its place", "phone: Voice is off. Type your answer. above its box", "name: Voice is off. Type your answer. above its box"]);
+  await expect.poll(heading, { timeout: 40000 }).toBe("Say “Hey Grace” whenever you want to talk to me");
+  await expect.poll(stepNow, { timeout: 40000, message: `still on “${heading()}”` }).toBe(Number.POSITIVE_INFINITY);
 }, 300000);
 
 it("keeps Voice on and the listening line with no microphone", async () => {

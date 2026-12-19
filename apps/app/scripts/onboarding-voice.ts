@@ -13,7 +13,7 @@ type Clip = { id: string; file: string; text: string; sha256: string; audioSha25
 
 const appRoot = path.resolve(import.meta.dirname, "..");
 const out = path.join(appRoot, "public/onboarding-voice");
-const copiedFrom = { file: "packages/ui/src/flows/VoiceOnboarding.tsx", branch: "grace/onboarding-design, local only", sha256: "2c913e057ff0aaec0c4bee155d8f5ae4e2d8a998cdfc41ebfc10c68c35051c19" };
+const copiedFrom = { file: "packages/ui/src/flows/VoiceOnboarding.tsx", branch: "grace/onboarding-design, local only", sha256: "4dac6e365885a6324214965ceecd739694491f2a5f35dabef6a4e2492e890177" };
 const options = parseArgs({ options: { check: { type: "boolean", default: false }, measure: { type: "boolean", default: false }, force: { type: "boolean", default: false }, prototype: { type: "string" }, retake: { type: "string" } } }).values;
 const voice = {
   provider: "cartesia",
@@ -98,7 +98,6 @@ const groups: Record<Group, Line[]> = {
     { key: "wifiNone.show", text: "I can’t find any Wi‑Fi" },
     { key: "wifiNone.back", text: "Shall I look again?" },
     { key: "wifiNone.reply.lookAgain", text: "Let me look again." },
-    { key: "wifiNone.reply.noWifi", text: "That’s all right. We’ll get you online later." },
     { key: "wifiHelp.say", text: "That’s all right. Look for a sticker on your internet box. Is one of these names on it?" },
     { key: "wifiHelp.show", text: "Is it one of these?" },
     { key: "password.say", text: "What’s the Wi‑Fi password?" },
@@ -120,7 +119,7 @@ const groups: Record<Group, Line[]> = {
     { key: "wifi.again.offline", text: "Your Wi‑Fi networks are on the screen. Which one is yours?" },
     { key: "password.offline", text: "What’s the Wi‑Fi password?" },
     { key: "wifi.reply.connected", text: "You’re connected!" },
-    { key: "wifi.skip.after", text: "We’ll get you online later." },
+    { key: "wifi.skip.after", text: "Without Wi‑Fi, I can’t make your account, and you can’t use me yet. We can get you online later." },
   ],
   anyTime: [
     { key: "any.repeat", text: "Of course." },
@@ -210,9 +209,10 @@ const groups: Record<Group, Line[]> = {
     { key: "together.intro", text: "Next, how to ask me for help, any time." },
     { key: "together.say", text: "Just say, Hey Grace. Try it now." },
     { key: "together.show", text: "Say “Hey Grace”" },
+    { key: "together.say.quiet", text: "Whenever you want to talk to me, just say Hey Grace." },
+    { key: "together.show.quiet", text: "Say “Hey Grace” whenever you want to talk to me" },
     { key: "together.again", text: "Say, Hey Grace." },
-    { key: "together.reply.heard", text: "I heard you! Say Hey Grace any time, from anywhere. One more thing. I’ll always ask before I do anything. Nothing happens unless you say yes." },
-    { key: "together.skip.after", text: "I’ll always ask before I do anything, and nothing happens unless you say yes." },
+    { key: "together.reply.heard", text: "I heard you! Say Hey Grace any time, from anywhere." },
     { key: "firstTry.intro", text: "Let’s practice a task together." },
     { key: "firstTry.say", text: "Ask me, what’s on my calendar today?" },
     { key: "firstTry.show", text: "Ask me “What’s on my calendar today?”" },

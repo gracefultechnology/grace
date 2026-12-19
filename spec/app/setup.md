@@ -13,7 +13,8 @@ This follows the voice onboarding design (owner decision, December 9;
 ONB-03's ten-step order. Getting connected comes early because thinking and
 speech run in the cloud. Every step but Meet Grace can be put off, each at a
 stated cost; putting off Wi-Fi or the Grace account no longer stops set-up,
-which carries on to Email and calendar and waits only at the hand-over.
+which carries on to About you or Email and calendar and waits only at the
+hand-over.
 
 Set-up is its own record, not a conversation. Every step is a fixed line
 with a few big answers, and no step needs Grace to reason. Every line is
@@ -269,7 +270,9 @@ range.
 Working together asks her to say "Hey Grace", and is answered when she has
 been heard saying anything; a tap does not answer it. Heard, Grace shows "I
 heard you!" on its own screen while she says it, and goes on to Home after
-her line like a waiting screen. A tap anywhere else, or an answer meant
+her line like a waiting screen. With Grace's voice off she can't try it, so
+Grace tells her instead: the screen reads "Say “Hey Grace” whenever you
+want to talk to me", and goes on to Home by itself like a waiting screen. A tap anywhere else, or an answer meant
 for another step, is refused. Wi-Fi, the Grace account and Email and
 calendar are answered by their outcome coming true, and About you by the
 memory model saving her name. Answering the last step reaches the hand-over
@@ -568,8 +571,11 @@ pure def lawSkipIsNeverOfferedTwice(canPutOff: bool, anAnswerPutsOff: bool): boo
 
 ### Every step but Meet Grace can be put off, at a stated cost, and is offered again in one place
 
-Not now on Wi-Fi moves on to the Grace account, which needs the internet,
-and offers Wi-Fi again. Not now on the Grace account moves on to Email and
+Not now on Wi-Fi, or "I don't have Wi‑Fi", puts off the Grace account and
+Email and calendar with it, since both need the internet, and moves on to
+About you: Grace says that without Wi‑Fi she can't make her account and she
+can't use Grace yet, and that they can get online later. Not now on
+the Grace account moves on to Email and
 calendar: Grace cannot help until the account is set up, and set-up waits
 on Home at the end, where Carry on setting up finishes it once she can.
 Not now on Email and calendar means Grace cannot read her email or
@@ -579,7 +585,7 @@ Get comfortable, the live preview is undone, the current setting stays, and
 Settings has the same choice. On Working together, she learns it later
 in Grace's own window, where it still works; while set-up cannot listen
 Not now is the only way on from it. Not now on Working together reaches
-the hand-over as answering it does. Meet Grace has only Next.
+the hand-over as answering it does, with no line of its own. Meet Grace has only Next.
 
 ```quint
 type SkipCost = NeedsInternet | GraceCannotHelp | NoEmailYet | GreetsWithoutName | KeepsCurrentSetting | LearnsLater | NotSkippable

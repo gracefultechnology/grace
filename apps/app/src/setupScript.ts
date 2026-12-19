@@ -66,6 +66,7 @@ export type Node = {
   hearing?: boolean;
   detour?: boolean;
   auto?: (ctx: Ctx) => Step;
+  quietAuto?: (ctx: Ctx) => Step;
   offline?: Partial<Record<Said, (ctx: Ctx) => string>>;
 };
 type Said = "say" | "again" | "back" | "show" | "aloud";
@@ -274,7 +275,7 @@ const wifiOptions = (ctx: Ctx): Option[] => [
   ...ctx.networks.map((network) => ({ label: network.name, match: spokenName(network.name), go: (): Step => chosen(network) })),
   { label: "I don’t know", match: /don'?t know|not sure|no idea|which/u, go: () => ({ to: "wifiHelp" }) },
 ];
-const offlineSkip = (ctx: Ctx, after: string): Step => skipConnected(ctx, ["wifi", "account"], after);
+const offlineSkip = (ctx: Ctx): Step => ({ to: "name", patch: { skipped: [...ctx.skipped, "wifi", "account", "email"] }, after: "Without Wi‑Fi, I can’t make your account, and you can’t use me yet. We can get you online later.", skips: true });
 
 const afterAccount = (_ctx: Ctx, say?: string): Step => ({ to: "name", say });
 export const clearGiven = (given: string | undefined, email: string | undefined): string | undefined => {
@@ -293,7 +294,7 @@ const skipComfortable = (ctx: Ctx): Step => ({ ...toName(ctx), skips: true });
 const skipAboutYou = (): Step => ({ to: "together", skips: true });
 const skipConnected = (ctx: Ctx, passed: string[], after: string): Step => ({ to: "email", patch: { skipped: [...ctx.skipped, ...passed] }, after, skips: true });
 const promise = (): Step => ({ to: "heard" });
-const skipTogether = (): Step => ({ to: "done", say: "I’ll always ask before I do anything, and nothing happens unless you say yes.", skips: true });
+const skipTogether = (): Step => ({ to: "done", skips: true });
 
 export const answerKey = (node: Node): Node["field"] => node.field ?? (node === nodes.name ? "name" : undefined);
 const firstNames = (ctx: Ctx) => ctx.networks.slice(0, 3).map((network) => network.name);
@@ -392,7 +393,7 @@ export const nodes: Record<NodeId, Node> = {
     show: () => "Which one is your Wi‑Fi?",
     options: (ctx) => wifiOptions(ctx),
     free: heardNetwork,
-    skip: (ctx) => offlineSkip(ctx, "We’ll get you online later."),
+    skip: (ctx) => offlineSkip(ctx),
     again: (ctx) => {
       const names = firstNames(ctx);
       return names.length > 1 ? `Is it ${names.slice(0, -1).join("? ")}? Or ${names.at(-1) ?? ""}?` : `Is it ${names[0] ?? "one of these"}?`;
@@ -405,7 +406,7 @@ export const nodes: Record<NodeId, Node> = {
     say: () => "Your Wi‑Fi was switched off, so I’m turning it on.",
     show: () => "Turning on Wi‑Fi",
     auto: () => ({ to: "wifiLooking", say: "Let me look for your Wi‑Fi.", brief: true }),
-    skip: (ctx) => offlineSkip(ctx, "We’ll get you online later."),
+    skip: (ctx) => offlineSkip(ctx),
   },
   wifiLooking: {
     step: 2,
@@ -413,7 +414,7 @@ export const nodes: Record<NodeId, Node> = {
     say: () => "Let me look for your Wi‑Fi.",
     show: () => "Looking for Wi‑Fi",
     auto: (ctx) => (ctx.online ? { to: "email", say: "You’re connected!" } : ctx.wifi === "none" ? { to: "wifiNone" } : { to: "wifi", say: "Which one is your Wi‑Fi?", brief: true }),
-    skip: (ctx) => offlineSkip(ctx, "We’ll get you online later."),
+    skip: (ctx) => offlineSkip(ctx),
   },
   wifiNone: {
     step: 2,
@@ -422,9 +423,9 @@ export const nodes: Record<NodeId, Node> = {
     back: () => "Shall I look again?",
     options: (ctx) => [
       { label: "Look again", match: /look again|again|try again|yes|ok|okay|sure|it'?s on/u, go: () => ({ to: "wifiLooking", patch: { lookedAgain: true }, say: "Let me look again.", brief: true, act: { kind: "lookAgain" } }) },
-      { label: "I don’t have Wi‑Fi", match: /don'?t have|no wi-?fi|no internet|haven'?t got/u, go: () => offlineSkip(ctx, "That’s all right. We’ll get you online later.") },
+      { label: "I don’t have Wi‑Fi", match: /don'?t have|no wi-?fi|no internet|haven'?t got/u, go: () => offlineSkip(ctx) },
     ],
-    skip: (ctx) => offlineSkip(ctx, "We’ll get you online later."),
+    skip: (ctx) => offlineSkip(ctx),
   },
   wifiHelp: {
     step: 2,
@@ -432,7 +433,7 @@ export const nodes: Record<NodeId, Node> = {
     show: () => "Is it one of these?",
     options: (ctx) => wifiOptions(ctx),
     free: heardNetwork,
-    skip: (ctx) => offlineSkip(ctx, "We’ll get you online later."),
+    skip: (ctx) => offlineSkip(ctx),
   },
   password: {
     step: 2,
@@ -447,7 +448,7 @@ export const nodes: Record<NodeId, Node> = {
     free: (said, ctx) => spellStep(said, ctx.password, "password", "password", (password) => ({ to: "email", patch: { password }, say: "You’re connected!", act: { kind: "join", password } }), (value) => value),
     options: () => [{ label: "I don’t know it", match: /don'?t know|no idea|where is it|can'?t find/u, go: () => ({ to: "password", say: "That’s all right. It’s often on a sticker on your internet box. When you find it, say it one letter at a time, or tap Skip.", brief: true }) }],
     help: () => "Say each letter or number, like capital S, m, i, t, h. Say delete to take one off, or done when you’ve finished.",
-    skip: (ctx) => offlineSkip(ctx, "We’ll get you online later."),
+    skip: (ctx) => offlineSkip(ctx),
   },
   wifiWrong: {
     step: 2,
@@ -460,7 +461,7 @@ export const nodes: Record<NodeId, Node> = {
       { label: "Try again", match: /try again|again|yes|ok|okay|sure/u, go: () => ({ to: "password", say: "Go ahead. Say delete to take a letter off, or done when it’s right.", brief: true }) },
       { label: "Choose another network", match: /another|different|other|wrong network|choose/u, go: () => ({ to: "wifi", patch: { network: undefined, password: "" }, say: "All right. Which one is your Wi‑Fi?", brief: true }) },
     ],
-    skip: (ctx) => offlineSkip(ctx, "We’ll get you online later."),
+    skip: (ctx) => offlineSkip(ctx),
   },
   wifiFar: {
     step: 2,
@@ -473,7 +474,7 @@ export const nodes: Record<NodeId, Node> = {
       { label: "Choose another network", match: /another|different|other|yes|ok|okay|sure|choose/u, go: () => ({ to: "wifi", patch: { network: undefined, password: "" }, say: "All right. Which one is your Wi‑Fi?", brief: true }) },
       { label: "Try again", match: /try again|again/u, go: (ctx) => ({ to: "email", act: { kind: "choose", network: ctx.network ?? "" } }) },
     ],
-    skip: (ctx) => offlineSkip(ctx, "We’ll get you online later."),
+    skip: (ctx) => offlineSkip(ctx),
   },
   connected: {
     step: 3,
@@ -545,8 +546,9 @@ export const nodes: Record<NodeId, Node> = {
     step: 5,
     mode: "wake",
     intro: () => "Next, how to ask me for help, any time.",
-    say: () => "Just say, Hey Grace. Try it now.",
-    show: () => "Say “Hey Grace”",
+    say: (ctx) => (ctx.voice ? "Just say, Hey Grace. Try it now." : "Whenever you want to talk to me, just say Hey Grace."),
+    show: (ctx) => (ctx.voice ? "Say “Hey Grace”" : "Say “Hey Grace” whenever you want to talk to me"),
+    quietAuto: () => ({ to: "done" }),
     free: (said) => (/\b(hey|hay|hi|a|okay|ok)?\s*grace\b/iu.test(said) ? promise() : undefined),
     options: () => [{ label: "Hey Grace", hidden: true, match: /^hey grace$/u, go: promise }],
     again: () => "Say, Hey Grace.",
@@ -554,7 +556,7 @@ export const nodes: Record<NodeId, Node> = {
   },
   heard: {
     step: 5,
-    say: () => "I heard you! Say Hey Grace any time, from anywhere. One more thing. I’ll always ask before I do anything. Nothing happens unless you say yes.",
+    say: () => "I heard you! Say Hey Grace any time, from anywhere.",
     show: () => "I heard you!",
     auto: () => ({ to: "done" }),
   },
@@ -589,7 +591,8 @@ const stuck = /\b(i'?m stuck|help|don'?t understand|confused|what do i do)\b/u;
 
 export const shownNode = (id: NodeId, voiceOn: boolean): Node => {
   const base = nodes[id];
-  return !voiceOn && base.hearing ? { ...nodes.soundOff, step: base.step, intro: base.intro, skip: base.skip } : base;
+  if (!voiceOn && base.hearing) return { ...nodes.soundOff, step: base.step, intro: base.intro, skip: base.skip };
+  return !voiceOn && base.quietAuto ? { ...base, auto: base.quietAuto } : base;
 };
 export const boxed = (node: Node) => Boolean(node.mode && node.mode !== "choice" && node.mode !== "wake");
 

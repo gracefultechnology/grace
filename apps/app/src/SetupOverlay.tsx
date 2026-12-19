@@ -239,7 +239,7 @@ function SetupScreen({ setup }: { setup: Setup }) {
   return (
     <div className="fixed inset-0 z-25 overflow-hidden bg-gradient-frame-soft font-sans text-grace-ink">
       <div className={cn("absolute inset-0 flex flex-col items-center px-16 pt-12 pb-12 transition-[padding] duration-300", sheet && "pr-[calc(50vw+40px)] pl-10")}>
-        <div className="flex w-full flex-none items-center gap-6">
+        <div className="flex w-full flex-none items-center gap-6 [transform:translateZ(0)] isolate">
           <div className="flex min-w-max flex-1 basis-0">
             {canGoBack(talk) && (
               <button type="button" onClick={() => !reply && speech((s) => s.back())} className={cn(focusRing, backButton, outlined)}>
@@ -247,7 +247,7 @@ function SetupScreen({ setup }: { setup: Setup }) {
               </button>
             )}
           </div>
-          <Progress value={at + 1} max={steps.length} aria-label="Set-up progress" aria-valuetext={`${steps[at] ?? ""}, step ${String(at + 1)} of ${String(steps.length)}`} className="h-3 w-[440px] min-w-0 shrink bg-primary/20" />
+          <Progress value={at + 1} max={steps.length} aria-label="Set-up progress" aria-valuetext={`${steps[at] ?? ""}, step ${String(at + 1)} of ${String(steps.length)}`} className="h-3 w-[440px] min-w-0 shrink bg-primary/20 [&>*]:will-change-transform" />
           <div className="flex min-w-max flex-1 basis-0 justify-end gap-3">
             <label className={cn(backButton, outlined, "gap-4 pr-4 pl-5")}>
               {ctx.voice ? <Volume2 aria-hidden className={cn(buttonIcon, "-mr-[5px]")} strokeWidth={2.4} /> : <VolumeX aria-hidden className={cn(buttonIcon, "-mr-[5px]")} strokeWidth={2.4} />}

@@ -35,7 +35,7 @@ import { confirmPasswordApproval } from "../src/passwordBackupConsent.vibe"
 import { Passwords } from "../src/passwords.vibe"
 import { SavedDetailsService, savedDetails } from "../src/savedDetails.vibe"
 import { SetupOnboarding, setupOnboarding } from "../src/setupOnboarding.vibe"
-import { type Outcome, type Talk, afterOutcome, canGoBack, chatter, chipsOf, ctxOf, decide, heardInPlace, heardSoFar, submitted, expand, keepsPassword, lastOf, moved, nodeNow, nodeOf, nodes, nudgeLine, clearGiven, closestNetwork, spokenSpelling, startTalk, typedInPlace, wentBack } from "../src/setupScript.ts"
+import { type Outcome, type Talk, afterOutcome, canGoBack, chatter, chipsOf, ctxOf, decide, heardInPlace, heardSoFar, submitted, expand, keepsPassword, lastOf, moved, nodeNow, nodeOf, nodes, shownNode, nudgeLine, clearGiven, closestNetwork, spokenSpelling, startTalk, typedInPlace, wentBack } from "../src/setupScript.ts"
 import { clipOf, paddingOf, recordingsFor } from "../src/recordedVoice.ts"
 import { webView } from "../src/surfacePlugin.ts"
 import { buildBillReview, buildBookingReview, spokenCommitmentApproval, Walkthrough, walkthrough } from "../src/walkthrough.vibe"
@@ -1231,7 +1231,7 @@ describe("Grace story-driven QA coverage", () => {
           { to: "password", say: "Say each letter or number, like capital S, m, i, t, h. Say delete to take one off, or done when you’ve finished. What’s the Wi‑Fi password?", brief: true },
           { to: "name", say: "That’s all right, take your time. You can also type it. What should I call you?", brief: true },
           undefined,
-          { to: "done", say: "I’ll always ask before I do anything, and nothing happens unless you say yes.", skips: true },
+          { to: "done", skips: true },
           { to: "googleAgain", say: "Something went wrong with Google’s sign-in, and nothing was connected. Would you like to try again, or do this later?", brief: true },
           { to: "email", say: "Sorry, I didn’t catch that. Do you use Google or Apple?", offline: "Sorry, I didn’t catch that. Do you use Google or Apple?", brief: true },
           ["Shall we try another network?", "You can also tap an answer. Shall we try another network?", "What’s your name?", "You can also type it. What’s your name?"],
@@ -1296,7 +1296,7 @@ describe("Grace story-driven QA coverage", () => {
         assert.equal(Setup.outcomeOf(Setup.skip(afterName, "TogetherStep").progress, "TogetherStep"), "PutOff")
         assert.equal(Setup.skip(afterName, "TogetherStep").progress.step, "HandOverStep")
         assert.equal((together?.step as { to: string }).to, "heard")
-        assert.deepEqual([nodes.heard.show(ctx), nodes.heard.say(ctx), nodes.heard.auto?.(ctx)], ["I heard you!", "I heard you! Say Hey Grace any time, from anywhere. One more thing. I’ll always ask before I do anything. Nothing happens unless you say yes.", { to: "done" }])
+        assert.deepEqual([nodes.heard.show(ctx), nodes.heard.say(ctx), nodes.heard.auto?.(ctx)], ["I heard you!", "I heard you! Say Hey Grace any time, from anywhere.", { to: "done" }])
         assert.equal((offlineSignedIn?.step as { to: string }).to, "wifi")
         assert.deepEqual(keptOff, { to: "reading", patch: { heard: true }, say: "All right. I’ll show my words on the screen." })
         assert.deepEqual(overJoin, ["wifiWrong", "hearLater"])
@@ -1322,6 +1322,11 @@ describe("Grace story-driven QA coverage", () => {
         assert.equal(afterOutcome({ to: "code", act: { kind: "sendCode", phone: "5551234567" } }, "failed", ctx, "connected").to, "name")
         assert.deepEqual([decide(nodes.wifiLooking, "wifiLooking", ctx, "skip", false, true)?.step, decide(nodes.wifiLooking, "wifiLooking", ctx, "Synthetic Home", false, true)], [nodes.wifiLooking.skip?.(ctx), undefined])
         assert.deepEqual(nodes.wifiLooking.auto?.({ ...ctx, online: true }), { to: "email", say: "You’re connected!" })
+        const offlineSkip = { to: "name", patch: { skipped: ["wifi", "account", "email"] }, after: "Without Wi‑Fi, I can’t make your account, and you can’t use me yet. We can get you online later.", skips: true }
+        assert.deepEqual([nodes.wifi.skip?.(ctx), nodes.password.skip?.(ctx), nodes.wifiNone.options?.(ctx).find((one) => one.label === "I don’t have Wi‑Fi")?.go(ctx)], [offlineSkip, offlineSkip, offlineSkip])
+        assert.deepEqual(nodes.plan.skip?.(ctx), { to: "email", patch: { skipped: ["plan"] }, after: "We can add the code later.", skips: true })
+        const quiet = shownNode("together", false)
+        assert.deepEqual([quiet.show?.({ ...ctx, voice: false }), quiet.say?.({ ...ctx, voice: false }), quiet.auto?.(ctx), shownNode("together", true).auto], ["Say “Hey Grace” whenever you want to talk to me", "Whenever you want to talk to me, just say Hey Grace.", { to: "done" }, undefined])
         assert.isTrue(heardTogether)
         assert.equal(afterTogether.progress.step, "HandOverStep")
       })

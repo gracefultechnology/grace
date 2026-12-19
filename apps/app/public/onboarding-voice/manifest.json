@@ -796,21 +796,6 @@
       ],
       "durationMs": 1127
     },
-    "wifiNone.reply.noWifi": {
-      "group": "wifi",
-      "kind": "literal",
-      "text": "That’s all right. We’ll get you online later.",
-      "sha256": "ec794e41da47dce5ae698c1c7eb5d7f0e329464e63c87ef9b49c07459d2b73ce",
-      "clips": [
-        "that-s-all-right",
-        "we-ll-get-you-online-later"
-      ],
-      "files": [
-        "clips/that-s-all-right.ogg",
-        "clips/we-ll-get-you-online-later.ogg"
-      ],
-      "durationMs": 2654
-    },
     "wifiHelp.say": {
       "group": "wifi",
       "kind": "literal",
@@ -1119,15 +1104,17 @@
     "wifi.skip.after": {
       "group": "wifi",
       "kind": "literal",
-      "text": "We’ll get you online later.",
-      "sha256": "48c2d2f568b2ff9e1796ded8bf5e3fb5601460500a4539ac72a287e87056146f",
+      "text": "Without Wi‑Fi, I can’t make your account, and you can’t use me yet. We can get you online later.",
+      "sha256": "246ebcd457fd2e4f02e14f3cb576b546c0d823bace52bb74f3fef298419fcee2",
       "clips": [
-        "we-ll-get-you-online-later"
+        "without-wi-fi-i-can-t-make-your-account-and-you-can-t-use-me",
+        "we-can-get-you-online-later"
       ],
       "files": [
-        "clips/we-ll-get-you-online-later.ogg"
+        "clips/without-wi-fi-i-can-t-make-your-account-and-you-can-t-use-me.ogg",
+        "clips/we-can-get-you-online-later.ogg"
       ],
-      "durationMs": 1607
+      "durationMs": 6174
     },
     "any.repeat": {
       "group": "anyTime",
@@ -2309,6 +2296,32 @@
       ],
       "durationMs": 1207
     },
+    "together.say.quiet": {
+      "group": "afterWifiSkip",
+      "kind": "literal",
+      "text": "Whenever you want to talk to me, just say Hey Grace.",
+      "sha256": "902601463483611821d99fcc7f63b8d3bbe8c605b34e2e8dc997536f150f0ee1",
+      "clips": [
+        "whenever-you-want-to-talk-to-me-just-say-hey-grace"
+      ],
+      "files": [
+        "clips/whenever-you-want-to-talk-to-me-just-say-hey-grace.ogg"
+      ],
+      "durationMs": 3127
+    },
+    "together.show.quiet": {
+      "group": "afterWifiSkip",
+      "kind": "literal",
+      "text": "Say “Hey Grace” whenever you want to talk to me",
+      "sha256": "96346e2033f4c4abc9fd5897b11ac3b3ed2aa52878603ec2db4e2b179f200392",
+      "clips": [
+        "say-hey-grace-whenever-you-want-to-talk-to-me"
+      ],
+      "files": [
+        "clips/say-hey-grace-whenever-you-want-to-talk-to-me.ogg"
+      ],
+      "durationMs": 2407
+    },
     "together.again": {
       "group": "afterWifiSkip",
       "kind": "literal",
@@ -2325,36 +2338,17 @@
     "together.reply.heard": {
       "group": "afterWifiSkip",
       "kind": "literal",
-      "text": "I heard you! Say Hey Grace any time, from anywhere. One more thing. I’ll always ask before I do anything. Nothing happens unless you say yes.",
-      "sha256": "7d1222f2046699b2c68581a2c651908fd22c92004e5e596c224cd35ad08edddb",
+      "text": "I heard you! Say Hey Grace any time, from anywhere.",
+      "sha256": "fac33a3ff8ddc245466e5fd73679e981a0b5a3d47b19d1ade03fb7c021edd29a",
       "clips": [
         "i-heard-you",
-        "say-hey-grace-any-time-from-anywhere",
-        "one-more-thing",
-        "i-ll-always-ask-before-i-do-anything",
-        "nothing-happens-unless-you-say-yes"
+        "say-hey-grace-any-time-from-anywhere"
       ],
       "files": [
         "clips/i-heard-you.ogg",
-        "clips/say-hey-grace-any-time-from-anywhere.ogg",
-        "clips/one-more-thing.ogg",
-        "clips/i-ll-always-ask-before-i-do-anything.ogg",
-        "clips/nothing-happens-unless-you-say-yes.ogg"
+        "clips/say-hey-grace-any-time-from-anywhere.ogg"
       ],
-      "durationMs": 9955
-    },
-    "together.skip.after": {
-      "group": "afterWifiSkip",
-      "kind": "literal",
-      "text": "I’ll always ask before I do anything, and nothing happens unless you say yes.",
-      "sha256": "3d107d1470557b93f4f7959ec82ed46ff6561184eea7fb7aff048dc642ce21e1",
-      "clips": [
-        "i-ll-always-ask-before-i-do-anything-and-nothing-happens-unl"
-      ],
-      "files": [
-        "clips/i-ll-always-ask-before-i-do-anything-and-nothing-happens-unl.ogg"
-      ],
-      "durationMs": 4967
+      "durationMs": 4174
     },
     "firstTry.intro": {
       "group": "afterWifiSkip",
@@ -3178,32 +3172,6 @@
       "leadMs": 118,
       "tailMs": 146
     },
-    "i-ll-always-ask-before-i-do-anything": {
-      "id": "i-ll-always-ask-before-i-do-anything",
-      "file": "clips/i-ll-always-ask-before-i-do-anything.ogg",
-      "text": "I’ll always ask before I do anything.",
-      "sha256": "d53f8034def5d3f6cd661050dc9df0ad5a3bbc6c2b5a72f10d2204b2dcefa0e8",
-      "audioSha256": "6a25f3990fa9b02f33e31ca4a1537d41db077e112ca91223d0f7975972f31477",
-      "durationMs": 2247,
-      "heard": "I'll always ask before I do anything.",
-      "match": true,
-      "check": "transcript",
-      "leadMs": 108,
-      "tailMs": 109
-    },
-    "i-ll-always-ask-before-i-do-anything-and-nothing-happens-unl": {
-      "id": "i-ll-always-ask-before-i-do-anything-and-nothing-happens-unl",
-      "file": "clips/i-ll-always-ask-before-i-do-anything-and-nothing-happens-unl.ogg",
-      "text": "I’ll always ask before I do anything, and nothing happens unless you say yes.",
-      "sha256": "3d107d1470557b93f4f7959ec82ed46ff6561184eea7fb7aff048dc642ce21e1",
-      "audioSha256": "37ce4e0a415237cd3ec4325c0eddf29e42aa00e44e609bb4e09a589e0054fba4",
-      "durationMs": 4967,
-      "heard": "I'll always ask before I do anything, and nothing happens unless you say yes.",
-      "match": true,
-      "check": "transcript",
-      "leadMs": 139,
-      "tailMs": 169
-    },
     "i-ll-open-google-s-sign-in-now": {
       "id": "i-ll-open-google-s-sign-in-now",
       "file": "clips/i-ll-open-google-s-sign-in-now.ogg",
@@ -3854,19 +3822,6 @@
       "leadMs": 134,
       "tailMs": 147
     },
-    "nothing-happens-unless-you-say-yes": {
-      "id": "nothing-happens-unless-you-say-yes",
-      "file": "clips/nothing-happens-unless-you-say-yes.ogg",
-      "text": "Nothing happens unless you say yes.",
-      "sha256": "8c09367828d3d6d484dbf1cfebd36663719b43ba570c95d6857ac3b63bda3d72",
-      "audioSha256": "e93a905bc9806423b4c164dadd2a2e4f2a0bb70520c9c9a5eb81776e4c602351",
-      "durationMs": 2487,
-      "heard": "Nothing happens unless you say yes.",
-      "match": true,
-      "check": "transcript",
-      "leadMs": 129,
-      "tailMs": 123
-    },
     "nothing-is-planned-today": {
       "id": "nothing-is-planned-today",
       "file": "clips/nothing-is-planned-today.ogg",
@@ -3957,19 +3912,6 @@
       "check": "transcript",
       "leadMs": 90,
       "tailMs": 162
-    },
-    "one-more-thing": {
-      "id": "one-more-thing",
-      "file": "clips/one-more-thing.ogg",
-      "text": "One more thing.",
-      "sha256": "015908eb4d0ed2956bef1243efd8a7f05a953f01ae3fab9b525118329d9cf786",
-      "audioSha256": "9a010bd2330d4fe1100b58dab2688acf2467f3ddfb957ac118710cf8df177e89",
-      "durationMs": 1047,
-      "heard": "One more thing.",
-      "match": true,
-      "check": "transcript",
-      "leadMs": 152,
-      "tailMs": 133
     },
     "read-it-one-letter-or-number-at-a-time-then-say-done": {
       "id": "read-it-one-letter-or-number-at-a-time-then-say-done",
@@ -4074,6 +4016,19 @@
       "check": "transcript",
       "leadMs": 155,
       "tailMs": 126
+    },
+    "say-hey-grace-whenever-you-want-to-talk-to-me": {
+      "id": "say-hey-grace-whenever-you-want-to-talk-to-me",
+      "file": "clips/say-hey-grace-whenever-you-want-to-talk-to-me.ogg",
+      "text": "Say “Hey Grace” whenever you want to talk to me",
+      "sha256": "96346e2033f4c4abc9fd5897b11ac3b3ed2aa52878603ec2db4e2b179f200392",
+      "audioSha256": "9a19d9f01736b02a0974516948d6c3ef157b8b10dd4643c3195bee16b32127f7",
+      "durationMs": 2407,
+      "leadMs": 123,
+      "tailMs": 184,
+      "heard": "Say 'Hey Grace' whenever you want to talk to me.",
+      "match": false,
+      "check": "transcript"
     },
     "say-it-one-letter-at-a-time-then-say-done": {
       "id": "say-it-one-letter-at-a-time-then-say-done",
@@ -4920,6 +4875,19 @@
       "leadMs": 171,
       "tailMs": 98
     },
+    "we-can-get-you-online-later": {
+      "id": "we-can-get-you-online-later",
+      "file": "clips/we-can-get-you-online-later.ogg",
+      "text": "We can get you online later.",
+      "sha256": "068d3f8679e6411d8bfba5a53ae66dd3fbaa73baef77838109c30c08b355484f",
+      "audioSha256": "2c105e8b58cc6ae67fd550bf54510661a9581bc630d0800209d3884d8c43adef",
+      "durationMs": 1767,
+      "leadMs": 172,
+      "tailMs": 147,
+      "heard": "We can get you online later.",
+      "match": true,
+      "check": "transcript"
+    },
     "we-can-make-your-account-later": {
       "id": "we-can-make-your-account-later",
       "file": "clips/we-can-make-your-account-later.ogg",
@@ -4932,19 +4900,6 @@
       "check": "transcript",
       "leadMs": 143,
       "tailMs": 100
-    },
-    "we-ll-get-you-online-later": {
-      "id": "we-ll-get-you-online-later",
-      "file": "clips/we-ll-get-you-online-later.ogg",
-      "text": "We’ll get you online later.",
-      "sha256": "48c2d2f568b2ff9e1796ded8bf5e3fb5601460500a4539ac72a287e87056146f",
-      "audioSha256": "27f2788708959ab59d3ce215ee1f86ac7517f7f0a6042e040ec5cdf162db6a99",
-      "durationMs": 1607,
-      "heard": "We'll get you online later.",
-      "match": true,
-      "check": "transcript",
-      "leadMs": 150,
-      "tailMs": 105
     },
     "welcome-to-your-home": {
       "id": "welcome-to-your-home",
@@ -5154,6 +5109,19 @@
       "leadMs": 225,
       "tailMs": 125
     },
+    "whenever-you-want-to-talk-to-me-just-say-hey-grace": {
+      "id": "whenever-you-want-to-talk-to-me-just-say-hey-grace",
+      "file": "clips/whenever-you-want-to-talk-to-me-just-say-hey-grace.ogg",
+      "text": "Whenever you want to talk to me, just say Hey Grace.",
+      "sha256": "902601463483611821d99fcc7f63b8d3bbe8c605b34e2e8dc997536f150f0ee1",
+      "audioSha256": "985a51856d48aaa0c1d3f2bd6ae409050f5273c12967d6f20a7606f408a54290",
+      "durationMs": 3127,
+      "leadMs": 199,
+      "tailMs": 98,
+      "heard": "Whenever you want to talk to me, just say 'Hey Grace'.",
+      "match": false,
+      "check": "transcript"
+    },
     "which-one-is-your-wi-fi": {
       "id": "which-one-is-your-wi-fi",
       "file": "clips/which-one-is-your-wi-fi.ogg",
@@ -5192,6 +5160,19 @@
       "check": "transcript",
       "leadMs": 131,
       "tailMs": 166
+    },
+    "without-wi-fi-i-can-t-make-your-account-and-you-can-t-use-me": {
+      "id": "without-wi-fi-i-can-t-make-your-account-and-you-can-t-use-me",
+      "file": "clips/without-wi-fi-i-can-t-make-your-account-and-you-can-t-use-me.ogg",
+      "text": "Without Wi‑Fi, I can’t make your account, and you can’t use me yet.",
+      "sha256": "4022021b0d6fc4c734520fcf256ac9bca4e1285c6f55698adc7a408b162db1cf",
+      "audioSha256": "e7bbdcef5e5bd87a770ad247caca2a46fd17b6d246eec1002d463ef123d1123d",
+      "durationMs": 4407,
+      "leadMs": 143,
+      "tailMs": 166,
+      "heard": "Without Wi-Fi, I can't make your account and you can't use me yet.",
+      "match": true,
+      "check": "transcript"
     },
     "would-you-like-to-try-again-or-do-this-later": {
       "id": "would-you-like-to-try-again-or-do-this-later",
