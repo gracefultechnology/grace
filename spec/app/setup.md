@@ -507,7 +507,8 @@ turn to answer, the listening line shows in dark ink, medium weight: the
 first time, "I'm listening. Say an answer, or tap one." ("Say it, or type
 it." on a box, "Say its name, or tap it." on the Wi‑Fi list), and after
 that "I'm listening." alone; the Wi‑Fi password's box always reads "I'm
-listening. Say it one letter or number at a time.", on screen only. The
+listening. Say each letter or number. Say "capital A" for a capital A.",
+on screen only. The
 grey voice-off line sits where the listening line would. The progress bar
 narrows beside Google's sheet so Voice stays in view. Beside it five dots 3 px wide breathe in a
 wave even while she is quiet, and rise with her voice. With no microphone

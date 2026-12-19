@@ -210,7 +210,7 @@ function SetupScreen({ setup }: { setup: Setup }) {
   const listeningWords = last.id === "together" || node.auto || node.home ? undefined : node.field || node.mode === "password" || node.mode === "spell" || node.mode === "digits" || node.mode === "name" ? "Listening. Say it, or type it." : found.length > 0 ? "Listening. Say its name, or tap it." : "Listening. Say an answer, or tap one.";
   const hearing = ctx.voice && talk.started && status !== "talking" && !reply && listeningWords !== undefined;
   if (hearing && lessonOn === undefined) setLessonOn(last.id);
-  const listeningShown = node.mode === "password" && listeningWords ? "I’m listening. Say it one letter or number at a time." : lessonOn !== undefined && lessonOn !== last.id ? "I’m listening." : listeningWords?.replace(/^Listening\./u, "I’m listening.");
+  const listeningShown = node.mode === "password" && listeningWords ? "I’m listening. Say each letter or number. Say “capital A” for a capital A." : lessonOn !== undefined && lessonOn !== last.id ? "I’m listening." : listeningWords?.replace(/^Listening\./u, "I’m listening.");
   const quietWords = listeningWords === undefined ? undefined : listeningWords === "Listening. Say it, or type it." ? "Voice is off. Type your answer." : "Voice is off. Tap your answers.";
   const sample = last.id === "reading" || last.id === "readingAgain";
   const secret = last.id === "password";

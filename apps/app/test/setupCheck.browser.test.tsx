@@ -371,7 +371,7 @@ it("holds the Wi‑Fi steps to the layout rules, with a slow voice and an open m
       await tap(/Synthetic Home/u);
     });
     await step("password", () => boxed("password"), async () => {
-      out.push({ step: "password", rule: "the box says how to spell it", ok: lineText() === "I’m listening. Say it one letter or number at a time.", seen: lineText() || "no line" });
+      out.push({ step: "password", rule: "the box says how to spell it", ok: lineText() === "I’m listening. Say each letter or number. Say “capital A” for a capital A.", seen: lineText() || "no line" });
       await type("synthetic9");
     });
     await step("wifiFar", () => seen("Choose another network"), () => tap("Choose another network"));
@@ -526,5 +526,5 @@ it("keeps Voice on and the listening line with no microphone", async () => {
   await tap(/Synthetic Home/u);
   await expect.poll(() => heading().toLowerCase().includes("password") && listeningLine() !== undefined, { timeout: 40000 }).toBe(true);
   seenThere.push(`password: ${lineText()}, Voice ${switched() ?? ""}`);
-  expect(seenThere).toEqual(["meet: I’m listening. Say an answer, or tap one., Voice true", "wifi: I’m listening., Voice true", "password: I’m listening. Say it one letter or number at a time., Voice true"]);
+  expect(seenThere).toEqual(["meet: I’m listening. Say an answer, or tap one., Voice true", "wifi: I’m listening., Voice true", "password: I’m listening. Say each letter or number. Say “capital A” for a capital A., Voice true"]);
 }, 300000);
