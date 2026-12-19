@@ -13,7 +13,7 @@ type Clip = { id: string; file: string; text: string; sha256: string; audioSha25
 
 const appRoot = path.resolve(import.meta.dirname, "..");
 const out = path.join(appRoot, "public/onboarding-voice");
-const copiedFrom = { file: "packages/ui/src/flows/VoiceOnboarding.tsx", branch: "grace/onboarding-design, local only", sha256: "4dac6e365885a6324214965ceecd739694491f2a5f35dabef6a4e2492e890177" };
+const copiedFrom = { file: "packages/ui/src/flows/VoiceOnboarding.tsx", branch: "grace/onboarding-design, local only", sha256: "6f9e82b6463788cecb504bfacf76a78b2916ff49f94b90e35c148a021f63911f" };
 const options = parseArgs({ options: { check: { type: "boolean", default: false }, measure: { type: "boolean", default: false }, force: { type: "boolean", default: false }, prototype: { type: "string" }, retake: { type: "string" } } }).values;
 const voice = {
   provider: "cartesia",
@@ -50,6 +50,8 @@ const fallbacks: { key: string; prototype: string; offline: string }[] = [
   { key: "firstAddCheck.aloud", prototype: "{what she asked to add}. Shall I add that?", offline: "firstAddCheck.say.offline" },
   { key: "done.say.withName", prototype: "This is your Home, {first name}. Whenever you want me, just say Hey Grace.", offline: "done.say" },
   { key: "done.say.withName.skipped", prototype: "This is your Home, {first name}. Whenever you want me, just say Hey Grace. What we skipped is waiting in Settings.", offline: "done.say.skipped" },
+  { key: "done.say.withName.woke", prototype: "This is your Home, {first name}.", offline: "done.say.woke" },
+  { key: "done.say.withName.woke.skipped", prototype: "This is your Home, {first name}. What we skipped is waiting in Settings.", offline: "done.say.woke.skipped" },
 ];
 
 const notOffline = [{ key: "signedIn.withName", prototype: "Your email and calendar are here. Nice to meet you, {first name}.", why: "comes only after a sign-in, which needs the internet" }];
@@ -187,7 +189,7 @@ const groups: Record<Group, Line[]> = {
     { key: "emailPhone.help", text: "Tap the box, type your email address, then tap Next." },
     { key: "emailPhone.again", text: "Take your time. Type your email, then tap Next." },
     { key: "emailPhone.reply.noEmail", text: "That’s all right. Someone can help you find it later." },
-    { key: "sign.reply.later", text: "All right. We can do this later, or someone can help you." },
+    { key: "sign.reply.later", text: "All right. You can add your email and calendar any time in Settings." },
     { key: "signPassword.say", text: "Now your password. Type it in the box, then tap Next." },
     { key: "signPassword.show", text: "Type your password, then tap Next" },
     { key: "signPassword.help", text: "Tap the box and type your password. When it’s in, tap Next." },
@@ -228,6 +230,8 @@ const groups: Record<Group, Line[]> = {
     { key: "firstAddCheck.reply.yes", text: "Done. It’s on your calendar." },
     { key: "done.say", kind: "composed", text: "This is your Home. Whenever you want me, just say Hey Grace." },
     { key: "done.say.skipped", kind: "composed", text: "This is your Home. Whenever you want me, just say Hey Grace. What we skipped is waiting in Settings." },
+    { key: "done.say.woke", kind: "composed", text: "This is your Home." },
+    { key: "done.say.woke.skipped", kind: "composed", text: "This is your Home. What we skipped is waiting in Settings." },
     { key: "done.show", text: "Welcome to your Home" },
   ],
 };

@@ -31,6 +31,7 @@ export type Ctx = {
   account: boolean;
   skipped: string[];
   heard: boolean;
+  woke?: boolean;
   given?: string;
   email?: string;
   resumeAt?: NodeId;
@@ -289,11 +290,11 @@ const signedIn = (ctx: Ctx): Step => {
     ? { to: "together", patch: { name }, say: `Your email and calendar are here. Nice to meet you, ${name}.`, offline: "Your email and calendar are here. Nice to meet you.", act: { kind: "name", name } }
     : { to: "name", say: "Your email and calendar are here." };
 };
-const signLater = (ctx: Ctx): Step => ({ to: "name", patch: { skipped: [...ctx.skipped, "email", "account"] }, say: "All right. We can do this later, or someone can help you." });
+const signLater = (ctx: Ctx): Step => ({ to: "name", patch: { skipped: [...ctx.skipped, "email", "account"] }, say: "All right. You can add your email and calendar any time in Settings." });
 const skipComfortable = (ctx: Ctx): Step => ({ ...toName(ctx), skips: true });
 const skipAboutYou = (): Step => ({ to: "together", skips: true });
 const skipConnected = (ctx: Ctx, passed: string[], after: string): Step => ({ to: "email", patch: { skipped: [...ctx.skipped, ...passed] }, after, skips: true });
-const promise = (): Step => ({ to: "heard" });
+const promise = (): Step => ({ to: "heard", patch: { woke: true } });
 const skipTogether = (): Step => ({ to: "done", skips: true });
 
 export const answerKey = (node: Node): Node["field"] => node.field ?? (node === nodes.name ? "name" : undefined);
@@ -548,7 +549,7 @@ export const nodes: Record<NodeId, Node> = {
     intro: () => "Next, how to ask me for help, any time.",
     say: (ctx) => (ctx.voice ? "Just say, Hey Grace. Try it now." : "Whenever you want to talk to me, just say Hey Grace."),
     show: (ctx) => (ctx.voice ? "Say “Hey Grace”" : "Say “Hey Grace” whenever you want to talk to me"),
-    quietAuto: () => ({ to: "done" }),
+    quietAuto: () => ({ to: "done", patch: { woke: true } }),
     free: (said) => (/\b(hey|hay|hi|a|okay|ok)?\s*grace\b/iu.test(said) ? promise() : undefined),
     options: () => [{ label: "Hey Grace", hidden: true, match: /^hey grace$/u, go: promise }],
     again: () => "Say, Hey Grace.",
@@ -563,7 +564,7 @@ export const nodes: Record<NodeId, Node> = {
   done: {
     step: 6,
     home: true,
-    say: (ctx) => `This is your Home${ctx.name ? `, ${ctx.name.split(" ")[0] ?? ""}` : ""}. Whenever you want me, just say Hey Grace.${ctx.skipped.length ? " What we skipped is waiting in Settings." : ""}`,
+    say: (ctx) => `This is your Home${ctx.name ? `, ${ctx.name.split(" ")[0] ?? ""}` : ""}.${ctx.woke ? "" : " Whenever you want me, just say Hey Grace."}${ctx.skipped.length ? " What we skipped is waiting in Settings." : ""}`,
     show: () => "Welcome to your Home",
     offline: { say: (ctx) => nodes.done.say({ ...ctx, name: undefined }) },
   },

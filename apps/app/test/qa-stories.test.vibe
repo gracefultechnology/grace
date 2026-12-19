@@ -1325,8 +1325,11 @@ describe("Grace story-driven QA coverage", () => {
         const offlineSkip = { to: "name", patch: { skipped: ["wifi", "account", "email"] }, after: "Without Wi‑Fi, I can’t make your account, and you can’t use me yet. We can get you online later.", skips: true }
         assert.deepEqual([nodes.wifi.skip?.(ctx), nodes.password.skip?.(ctx), nodes.wifiNone.options?.(ctx).find((one) => one.label === "I don’t have Wi‑Fi")?.go(ctx)], [offlineSkip, offlineSkip, offlineSkip])
         assert.deepEqual(nodes.plan.skip?.(ctx), { to: "email", patch: { skipped: ["plan"] }, after: "We can add the code later.", skips: true })
+        assert.deepEqual(decide(nodes.emailSignIn, "emailSignIn", ctx, "not now", false, true)?.step, { to: "name", patch: { skipped: ["email", "account"] }, say: "All right. You can add your email and calendar any time in Settings.", skips: true })
+        assert.deepEqual([nodes.done.say({ ...ctx, name: "Margaret", skipped: [] }), nodes.done.say({ ...ctx, name: "Margaret", skipped: [], woke: true }), nodes.done.say({ ...ctx, skipped: ["email"], woke: true })], ["This is your Home, Margaret. Whenever you want me, just say Hey Grace.", "This is your Home, Margaret.", "This is your Home. What we skipped is waiting in Settings."])
+        assert.deepEqual([decide(nodes.together, "together", ctx, "Hey Grace", false, true)?.step, shownNode("together", false).auto?.(ctx), nodes.together.skip?.(ctx).patch], [{ to: "heard", patch: { woke: true } }, { to: "done", patch: { woke: true } }, undefined])
         const quiet = shownNode("together", false)
-        assert.deepEqual([quiet.show?.({ ...ctx, voice: false }), quiet.say?.({ ...ctx, voice: false }), quiet.auto?.(ctx), shownNode("together", true).auto], ["Say “Hey Grace” whenever you want to talk to me", "Whenever you want to talk to me, just say Hey Grace.", { to: "done" }, undefined])
+        assert.deepEqual([quiet.show?.({ ...ctx, voice: false }), quiet.say?.({ ...ctx, voice: false }), quiet.auto?.(ctx), shownNode("together", true).auto], ["Say “Hey Grace” whenever you want to talk to me", "Whenever you want to talk to me, just say Hey Grace.", { to: "done", patch: { woke: true } }, undefined])
         assert.isTrue(heardTogether)
         assert.equal(afterTogether.progress.step, "HandOverStep")
       })

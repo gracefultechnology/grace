@@ -44,6 +44,12 @@ it("holds her words on screen from “Hello.” on, keeps them in place, and sho
   await act(() => userEvent.click(page.getByRole("button", { name: "Yes", exact: true })));
   await expect.element(page.getByRole("button", { name: "Bigger", exact: true }), { timeout: 60000 }).toBeVisible();
   watch.disconnect();
+  const sizeOf = (selector: string) => Number.parseFloat(getComputedStyle(document.querySelector(selector) ?? document.body).fontSize);
+  const [wordsBefore, barBefore] = [sizeOf(".fixed.inset-0.z-25 h1"), sizeOf(".fixed.inset-0.z-25 [role=switch]")];
+  const tapped = Date.now();
+  await act(() => userEvent.click(page.getByRole("button", { name: "Bigger", exact: true })));
+  await expect.poll(() => sizeOf(".fixed.inset-0.z-25 h1") > wordsBefore && sizeOf(".fixed.inset-0.z-25 [role=switch]") >= barBefore, { timeout: 5000 }).toBe(true);
+  const biggerAfterMs = Date.now() - tapped;
   const spoken = seen.findIndex((entry) => entry.heading !== "");
   const tops = firstScreen.filter((entry) => entry.heading !== "").map((entry) => entry.top);
   expect({
@@ -51,7 +57,8 @@ it("holds her words on screen from “Hello.” on, keeps them in place, and sho
     blankAfter: seen.slice(spoken).filter((entry) => entry.heading === "").length,
     answersFrom: firstScreen.find((entry) => entry.answers)?.heading,
     drift: Math.max(...tops) - Math.min(...tops),
-  }).toEqual({ first: "Hello.", blankAfter: 0, answersFrom: "Can you hear me all right?", drift: 0 });
+    biggerAtTap: biggerAfterMs < 900,
+  }).toEqual({ first: "Hello.", blankAfter: 0, answersFrom: "Can you hear me all right?", drift: 0, biggerAtTap: true });
 }, 120000);
 
 it("keeps each screen’s words and answers in one place from her first word until she listens", async () => {

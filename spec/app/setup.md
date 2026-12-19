@@ -259,6 +259,8 @@ their own control. Meet Grace greets her and asks whether she can hear Grace: Lo
 comfortable asks whether the writing is easy to read: Bigger and Smaller
 change the text size, which the shell sends as a preview and saves only
 once the preferences store acknowledges it, and That's good answers the step.
+The new size shows on the whole screen, the top bar included, the moment she
+taps or says it, before Grace's reply.
 Every reading screen offers the same three answers in the same places, That's
 good, Bigger and Smaller, so Bigger never moves; at the smallest size Smaller
 says so, and Bigger to the largest size moves on. While the hearing question
@@ -585,7 +587,10 @@ Get comfortable, the live preview is undone, the current setting stays, and
 Settings has the same choice. On Working together, she learns it later
 in Grace's own window, where it still works; while set-up cannot listen
 Not now is the only way on from it. Not now on Working together reaches
-the hand-over as answering it does, with no line of its own. Meet Grace has only Next.
+the hand-over as answering it does, with no line of its own. Home's welcome
+tells her to say Hey Grace only when she has not already been told on
+Working together: after Hey Grace was heard, or told with the voice off, it
+leaves that line out. Meet Grace has only Next.
 
 ```quint
 type SkipCost = NeedsInternet | GraceCannotHelp | NoEmailYet | GreetsWithoutName | KeepsCurrentSetting | LearnsLater | NotSkippable
@@ -720,7 +725,8 @@ While the sheet is open, set-up's Back, progress and voice row, its
 question and her Google answer sit in the part of the screen beside it,
 with Skip in the corner as on every other screen: Skip closes the sheet and
 puts Email and calendar off, and saying "later" or "not now" does the same,
-with no Do this later button. Email and calendar passes once the account is reported connected.
+with no Do this later button; Grace then says she can add her email and
+calendar any time in Settings. Email and calendar passes once the account is reported connected.
 If she comes back signed in without connecting them, Grace opens the side
 sheet again straight on Google's consent to them. Set-up shows
 nothing borrowed from Settings. The moment she chooses Google, Grace starts

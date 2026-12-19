@@ -17,7 +17,7 @@
   "copiedFrom": {
     "file": "packages/ui/src/flows/VoiceOnboarding.tsx",
     "branch": "grace/onboarding-design, local only",
-    "sha256": "2c913e057ff0aaec0c4bee155d8f5ae4e2d8a998cdfc41ebfc10c68c35051c19"
+    "sha256": "6f9e82b6463788cecb504bfacf76a78b2916ff49f94b90e35c148a021f63911f"
   },
   "fallbacks": [
     {
@@ -74,6 +74,16 @@
       "key": "done.say.withName.skipped",
       "prototype": "This is your Home, {first name}. Whenever you want me, just say Hey Grace. What we skipped is waiting in Settings.",
       "offline": "done.say.skipped"
+    },
+    {
+      "key": "done.say.withName.woke",
+      "prototype": "This is your Home, {first name}.",
+      "offline": "done.say.woke"
+    },
+    {
+      "key": "done.say.withName.woke.skipped",
+      "prototype": "This is your Home, {first name}. What we skipped is waiting in Settings.",
+      "offline": "done.say.woke.skipped"
     }
   ],
   "notOffline": [
@@ -1995,17 +2005,17 @@
     "sign.reply.later": {
       "group": "afterWifiSkip",
       "kind": "literal",
-      "text": "All right. We can do this later, or someone can help you.",
-      "sha256": "a212b7a5e037106dd1e672c3b6fe00dd0334be7d9dc8c8447b9f262d27fa3ccd",
+      "text": "All right. You can add your email and calendar any time in Settings.",
+      "sha256": "0c1adffdeb384d227108acfbb9b5a0b8a7f9d7806859a76ed03d47d7ea3db218",
       "clips": [
         "all-right",
-        "we-can-do-this-later-or-someone-can-help-you"
+        "you-can-add-your-email-and-calendar-any-time-in-settings"
       ],
       "files": [
         "clips/all-right.ogg",
-        "clips/we-can-do-this-later-or-someone-can-help-you.ogg"
+        "clips/you-can-add-your-email-and-calendar-any-time-in-settings.ogg"
       ],
-      "durationMs": 3854
+      "durationMs": 4574
     },
     "signPassword.say": {
       "group": "afterWifiSkip",
@@ -2558,6 +2568,34 @@
         "clips/what-we-skipped-is-waiting-in-settings.ogg"
       ],
       "durationMs": 6501
+    },
+    "done.say.woke": {
+      "group": "afterWifiSkip",
+      "kind": "composed",
+      "text": "This is your Home.",
+      "sha256": "5a7840931af3b98e7e8912105fdd97f4fc477684774680cb194a3fc7be622d05",
+      "clips": [
+        "this-is-your-home"
+      ],
+      "files": [
+        "clips/this-is-your-home.ogg"
+      ],
+      "durationMs": 1287
+    },
+    "done.say.woke.skipped": {
+      "group": "afterWifiSkip",
+      "kind": "composed",
+      "text": "This is your Home. What we skipped is waiting in Settings.",
+      "sha256": "350972c5095e1398918c524beaecc8813936971a9521ff7563cbadbf030b9d52",
+      "clips": [
+        "this-is-your-home",
+        "what-we-skipped-is-waiting-in-settings"
+      ],
+      "files": [
+        "clips/this-is-your-home.ogg",
+        "clips/what-we-skipped-is-waiting-in-settings.ogg"
+      ],
+      "durationMs": 3774
     },
     "done.show": {
       "group": "afterWifiSkip",
@@ -4861,19 +4899,6 @@
       "check": "transcript",
       "leadMs": 149,
       "tailMs": 99
-    },
-    "we-can-do-this-later-or-someone-can-help-you": {
-      "id": "we-can-do-this-later-or-someone-can-help-you",
-      "file": "clips/we-can-do-this-later-or-someone-can-help-you.ogg",
-      "text": "We can do this later, or someone can help you.",
-      "sha256": "7420bad7f444c3c9150277d8baa2caca68bf213bdfff1e719bebb8684bd1e60c",
-      "audioSha256": "3a295839d26a43398c219ec167b27509138e8753cf2b34b29f03166ca213a064",
-      "durationMs": 2887,
-      "heard": "We can do this later or someone can help you.",
-      "match": true,
-      "check": "transcript",
-      "leadMs": 171,
-      "tailMs": 98
     },
     "we-can-get-you-online-later": {
       "id": "we-can-get-you-online-later",

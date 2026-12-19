@@ -401,6 +401,11 @@ export const setupSpeech = (native: boolean) => Layer.effect(SetupSpeech, effect
     if (t.reply !== undefined) return
     const held = t.status === "talking" && words !== ""
     try update((now) => ({ ...now, status: "idle", line: "", reply: quiet ? { words, phase: "leave", quiet: true, held } : { words, chip, phase: chip !== undefined ? "fill" : "fly" } }))
+    const scale = step === "back" ? undefined : step.patch?.scale
+    if (scale !== undefined) {
+      try setPrefs(workspace, { scale })
+      try refreshLive()
+    }
     try Queue.offer(jobs, { kind: "go", step, chip, quiet })
   }
 
