@@ -742,7 +742,8 @@ export function workspaceActionsFor(runtime: Runtime): WorkspaceActions {
     return sendRaw(event, by);
   };
   const help = async (need: Help) => {
-    await runtime.runPromise(Effect.flatMap(Effect.service(Conversation), (c) => c.help(need)));
+    const status = runtime.runSync(Effect.flatMap(SpeechActions, (speech) => SubscriptionRef.get(speech.wakeStatus)));
+    await runtime.runPromise(Effect.flatMap(Effect.service(Conversation), (c) => c.help(need, status.saving)));
   };
   const actions: WorkspaceActions = {
     send,

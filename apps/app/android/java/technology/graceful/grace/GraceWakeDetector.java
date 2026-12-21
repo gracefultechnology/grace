@@ -55,6 +55,7 @@ final class GraceWakeDetector implements AutoCloseable {
   probe.release();
  }
 
+ // spec/app/wake.md, "Settings and the sleep screen say when wake detection is unavailable"
  @SuppressLint("MissingPermission")
  String listen(Capture capture, BooleanSupplier playback) {
   if (capture.cancelled) return null;

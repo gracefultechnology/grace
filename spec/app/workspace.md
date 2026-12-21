@@ -368,6 +368,12 @@ after Grace may be shown. Unlocking alone does not resume the task.
 Opening Grace requests the embedded agent even if it is currently stopped.
 An ongoing exchange, a live commitment or an operation still running keeps
 that request. A paused task or a saved receipt alone does not.
+If a tap asks for help with the current screen while the battery has paused
+the agent, the request can wait up to 20 seconds for that agent to start.
+Only the change from unavailable to ready may intervene. Closing Grace,
+leaving the screen, editing the draft, changing accounts or losing the
+connection cancels the request. Grace never turns on the microphone to
+complete a waiting request.
 
 Discovered by requirements review: applying the same pause to Restart retained
 an executable pre-crash task, contrary to ANDROID 09. Restart clears the active
@@ -487,6 +493,17 @@ pure def setAvailability(w: Workspace, availability: Availability, by: Workspace
     availability.reasoning == w.device.reasoningAvailable and availability.observation == w.device.observationAllowed
   { ...interrupted(device, w.browser, w), microphoneReports:
     if (microphoneOnly) w.microphoneReports + device.contextVersion - w.device.contextVersion else w.microphoneReports }
+pure val batteryHelpWaitMs: int = 20000
+pure def batteryHelpCurrent(opened: Workspace, current: Workspace): bool =
+  val d = opened.device
+  val expected = if (current.device.reasoningAvailable) setAvailability(opened, {
+    connection: d.connectivity, reasoning: true, microphone: d.microphoneAllowed, observation: d.observationAllowed
+  }, Host) else opened
+  not(d.reasoningAvailable) and d.connectivity == S::Online and d.readiness == S::Ready and
+    A::isVisible(opened.assistant) and C::canHostTurn(opened.assistant.conversation, C::AskedForHelp, C::ConversationUser) and
+    not(privateSurfaceActive(current)) and not(localPasswordCommands(d)) and
+    current.device == expected.device and current.assistant == expected.assistant and
+    current.browser.revision == opened.browser.revision
 ```
 
 ### Her question about the page lets Grace read it until she leaves the browser or closes Grace

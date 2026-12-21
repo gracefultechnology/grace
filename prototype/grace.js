@@ -1646,6 +1646,7 @@ function axHeyGrace(){if(X.saving)return;if(!X.online&&!S.open){if(X.sleep){X.sl
 
 $('axHeyB').addEventListener('click',()=>axHeyGrace());
 $('axSleepB').addEventListener('click',()=>axSleep());
+// spec/app/shell.md, "Low battery pauses background work and lets Android sleep"; spec/app/wake.md, "Settings and the sleep screen say when wake detection is unavailable"
 $('axBatteryB').addEventListener('click',()=>{
  X.saving=!X.saving;
  const percent=X.saving?15:20,icon=document.querySelector('[data-proto-id="rail-battery"]');

@@ -24,7 +24,7 @@ import type { GraceAction } from "../src/agent.vibe";
 import { client, modelTurns, photos, reply, script, signIn, turns } from "./cloud.vibe";
 import { pageCommand } from "@elizaos/os/browser/runtime/page-command.mjs";
 import readVisiblePage from "@elizaos/os/android/browser-surface/resources/read-page.js?raw";
-import { actOnScreen, browserAccountResponse, browserBillingSnapshot, emergencyJourney, emergencyMoments, homeCalendarLauncher, mount, tapHomeCalendar, tabletView } from "./screen.tsx";
+import { actOnScreen, browserAccountResponse, browserBillingSnapshot, emergencyJourney, emergencyMoments, homeCalendarLauncher, mount, tapHomeCalendar, tabletView, wakeBoundary } from "./screen.tsx";
 import { askForPasswords, cloudReadPlan, deviceAgent, fakePlugin, foregroundVault, graceWindow, hello, pressBack, revealAndEditPassword, sentTurn, shown, visitExampleSite } from "./appBrowserHelpers.tsx";
 import { builtInCalendar, seededCareBoundary } from "./careFixtures.ts";
 import "../src/main.css";
@@ -637,9 +637,11 @@ it('Use the current typed Passwords command when cloud speech is unavailable (sp
   await expect.element(page.getByRole("button", { name: "Close Passwords" })).toBeVisible();
 });
 
-it('Ask for email help (spec/app/conversation.md, "A turn may start without her words, marked with where it came from")', async () => {
-  const { agent, requests, answer } = deviceAgent();
-  const runtime = ManagedRuntime.make(application(undefined, undefined, { native: true, agent }));
+// spec/app/workspace.md, "Device changes and permission changes stop work before the new context is used"; spec/app/shell.md, "Low battery pauses background work and lets Android sleep"
+it.each([false, true])('Ask for email help (spec/app/conversation.md, "A turn may start without her words, marked with where it came from") with a paused agent %s', async (paused) => {
+  const { agent, requests, answer, listeners } = deviceAgent();
+  const wake = wakeBoundary(true);
+  const runtime = ManagedRuntime.make(application(undefined, undefined, { native: true, agent, wake: paused ? wake.port : undefined }));
   const view = tabletView(runtime);
   await view.render();
   try {
@@ -648,8 +650,41 @@ it('Ask for email help (spec/app/conversation.md, "A turn may start without her 
     await expect.poll(() => runtime.runSync(workspace.get()).device.reasoningAvailable).toBe(true);
     await act(() => runtime.runPromise(workspace.send({ type: "visit", destination: "Email" }, sentBy("Person"))));
     const help = page.getByRole("button", { name: "Ask Grace to help" });
+    const status = async (state: "running" | "stopped" | "starting") => {
+      await act(() => Promise.resolve(listeners.get("status")?.({ state })));
+      await expect.poll(() => runtime.runSync(workspace.get()).device.reasoningAvailable).toBe(state === "running");
+    };
+    if (paused) {
+      await expect.poll(wake.armed).not.toBeNull();
+      await wake.report(true);
+      await expect.poll(wake.armed).toBeNull();
+      await status("stopped");
+      await act(() => help.click());
+      await status("starting");
+      await act(() => page.getByRole("button", { name: "Close Grace", exact: true }).click());
+      await status("running");
+      expect(requests).toHaveLength(0);
+      await status("stopped");
+      await act(() => help.click());
+      const draft = page.getByRole("textbox", { name: "Message to Grace" });
+      await act(() => userEvent.type(draft, "New question"));
+      await expect.poll(() => conversation().draft).toBe("New question");
+      await status("running");
+      await expect.element(draft).toHaveValue("New question");
+      expect(requests).toHaveLength(0);
+      await act(() => userEvent.clear(draft));
+      await act(() => page.getByRole("button", { name: "Close Grace", exact: true }).click());
+      await status("stopped");
+    }
     await act(() => help.click());
+    if (paused) {
+      await status("starting");
+      expect(requests).toHaveLength(0);
+      await status("running");
+      await status("running");
+    }
     await expect.poll(() => sentTurn(requests[0]?.body).text).toContain("help connecting their email");
+    expect(requests).toHaveLength(1);
     expect(sentTurn(requests[0].body).said).toBeUndefined();
     expect(conversation().messages).toEqual([]);
     await answer(0, { text: "Which email do you use?", isQuestion: true, answers: ["Gmail", "Outlook"] });

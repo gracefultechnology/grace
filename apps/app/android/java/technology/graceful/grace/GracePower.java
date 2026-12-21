@@ -42,7 +42,7 @@ final class GracePower extends BroadcastReceiver {
    saving = next;
    history.edit().putBoolean("saving", saving).apply();
    if (visible != null) visible.batteryChanged();
-  } else if (!saving) return;
+  } else if (!saving && !Intent.ACTION_SCREEN_ON.equals(intent.getAction())) return;
   reconcile(context);
  }
 

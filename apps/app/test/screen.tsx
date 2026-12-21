@@ -169,6 +169,7 @@ export function wakeBoundary(granted = false) {
     }),
     detect: (value = generation) => {
       if (value === null) throw new Error("Wake needs to be armed before it detects a phrase");
+      if (value === generation) generation = null;
       return act(() => Promise.resolve(listeners.get("wakeDetected")?.({ generation: value })));
     },
   };

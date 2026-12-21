@@ -138,10 +138,12 @@ public final class GraceWakePlugin extends Plugin {
    return;
   }
   onMain(() -> {
-   if (remoteStopArmed && !active) captureFailed = false;
+   boolean retry = remoteStopArmed && !active && captureFailed;
+   if (retry) captureFailed = false;
    remoteStopArmed = active;
    loadModelIfNeeded();
-   reconcile();
+   if (retry) reportAndReconcile();
+   else reconcile();
    if (!active && capture != null && capture.cancelled) stops.add(call);
    else call.resolve();
   });

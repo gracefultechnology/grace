@@ -1513,11 +1513,13 @@ async function observePower(serial: typeof EmulatorSerial.Type, expected: typeof
   let matched = false;
   for (;;) {
     const report = await shell(serial, inspect, 10);
-    if (!report.includes("ACTIVITY MANAGER SERVICES") || !/RECORD_AUDIO:|No operations/.test(report))
+    const service = report.split(/^\s*\* ServiceRecord\{/m).slice(1)
+      .find((record) => record.split("\n", 1)[0]?.includes(`${identity.appId}/.GraceAgentService`));
+    if (!report.includes("ACTIVITY MANAGER SERVICES") || (!service && !report.includes("(nothing)")) || !/RECORD_AUDIO:|No operations/.test(report))
       throw new Error(`Incomplete Android power observations on ${serial}: ${report}`);
     const observed = {
       screen: /mWakefulness=(\w+)/.exec(report)?.[1],
-      agent: report.includes("isForeground=true") ? "foreground" : report.includes("ServiceRecord{") ? "present" : "stopped",
+      agent: service === undefined ? "stopped" : service.includes("isForeground=true") ? "foreground" : "present",
       recording: /RECORD_AUDIO:.*\(running\)/.test(report),
     };
     const matches = isDeepStrictEqual(observed, expected);
