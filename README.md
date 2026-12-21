@@ -132,6 +132,22 @@ names, and logs how many as `carriedGrants`. Drain the old Worker first. It cann
 read a rewritten grant, and the current Worker answers a tablet whose grant is not
 rewritten with `503`. If the old Worker wrote after the migration, run it again.
 
+A push to `develop` that changes `vendor/eliza`, `apps/app` or `apps/cloud` deploys
+staging by itself and runs no migration. Before merging an Eliza update that renames
+stored values, count the affected staging rows and keys, with `REDISCLI_AUTH` set as
+above. Repeat the check before deploying production, which is started by hand:
+
+```sh
+psql "$DATABASE_URL" -c "SELECT count(*) FROM device_grants WHERE state->'phase'->>'tag' = 'LegacyActive' OR state->'origin'->>'tag' = 'LegacyGrant'"
+redis-cli --raw --user replay-inventory --scan --pattern '*legacy:replay:*'
+```
+
+If either finds anything, disable the `deploy-cloud` workflow before merging, drain
+the old Worker, run the migration and retire commands from the new release, enable
+the workflow and start the deployment by hand. A retry of a request whose hold an earlier
+release imported as `legacy-chargeable`, `legacy-free` or `legacy-conflict` is
+refused after the update. Send it as a new request.
+
 The reference documentation for Vibestack follows.
 
 <div align="center">
