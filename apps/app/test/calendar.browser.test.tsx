@@ -1640,3 +1640,52 @@ it.each([
   expect(buses[0]).toBe(Date.parse(nextValid));
   expect(buses.filter((at) => at >= Date.parse(start) && at < Date.parse(end))).toHaveLength(timezone === "Europe/Berlin" ? 1 : 0);
 }, journey);
+
+// spec/app/calendarView.md, "Saving a repeating event updates its whole series through the same form"
+// spec/app/wholeNumbers.md, "Months and weeks before the start count back whole years and weeks"
+it("A monthly appointment changed in January keeps its first day in December", async () => {
+  const december = Date.UTC(2026, 11, 15) / day;
+  const january = Date.UTC(2027, 0, 15) / day;
+  const { open } = localReminderClock();
+  const now = midnight(december + 28) + 12 * hour;
+  vi.setSystemTime(now);
+  const runtime = open(now);
+  await mount(runtime);
+  await tapHomeCalendar();
+  const tablet = await runtime.runPromise(builtInCalendar);
+  const view = () => runtime.runPromise(tablet.get());
+  const { owner, calendarId, timezone } = await view();
+  const at = (n: number) => ({ startAt: midnight(n) + 10 * hour, endAt: midnight(n) + 11 * hour });
+  const incoming = save(approveSave(create(newEntry, {
+    ...noIdentity, owner, calendarId, occurrenceId: "choir-lunch",
+  }, {
+    ...noDetails, title: "Choir lunch", ...at(december), timezone, seriesId: "choir-lunch", recurrence: "Monthly",
+  }, "CalendarUser"), 1, "CalendarUser"), 1, true, "CalendarStore");
+  await act(() => runtime.runPromise(tablet.send({ type: "publishOccurrence", incoming, seriesVersion: 0, scheduleVerified: true }, sentBy("ViewStore"))));
+  const saved = async () => (await view()).entries.filter((entry) => entry.phase === "Saved" && entry.committed.startAt <= at(january).startAt)
+    .map(({ identity, committed }) => ({ id: identity.occurrenceId, location: committed.location, startAt: committed.startAt, endAt: committed.endAt }))
+    .sort((a, b) => a.startAt - b.startAt);
+  await expect.poll(saved).toEqual([{ id: "choir-lunch", location: "", ...at(december) }, { id: "choir-lunch@1", location: "", ...at(january) }]);
+
+  const { entries, generation } = await view();
+  const second = entries.find((entry) => entry.identity.occurrenceId === "choir-lunch@1");
+  if (second === undefined) throw new Error("the January Choir lunch is not on the tablet");
+  const details = { ...second.committed, location: "The club house" };
+  const proposals = await runtime.runPromise(Effect.service(Proposal));
+  const spoken: Request = { generation: 1, workVersion: 1, origin: "Spoken" };
+  const tapped: Request = { generation: 2, workVersion: 1, origin: "Tapped" };
+  await act(() => runtime.runPromise(proposals.send({
+    type: "propose", request: spoken, now: spoken,
+    ask: { tag: "ChangeAsk", target: 0, review: { id: "choir-lunch@1", details, committedRevision: second.revision, calendarGeneration: generation } },
+  }, sentBy("Grace"))));
+  const asked = await runtime.runPromise(proposals.get());
+  await act(() => runtime.runPromise(proposals.send({ type: "agree", given: consent(tapped, asked.spent + 1, proposalOf(asked)), now: tapped }, sentBy("Person"))));
+  await expect.element(page.getByText("The club house")).toBeVisible();
+  await expect.poll(saved).toEqual([
+    { id: "choir-lunch", location: "The club house", ...at(december) }, { id: "choir-lunch@1", location: "The club house", ...at(january) },
+  ]);
+  await click("Back to Calendar");
+  await click("Today");
+  for (let i = 0; i < 4; i++) await click("Previous week");
+  await opensOn("Choir lunch", december);
+}, journey);
