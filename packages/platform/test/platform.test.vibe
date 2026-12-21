@@ -28,6 +28,7 @@ import {
   phiEnclaveLive,
   platformLive,
   projectForZoneTwo,
+  startingNotice,
   unansweredNotice,
   urgentHelpNotice,
   vaultAutoLockSeconds,
@@ -538,6 +539,8 @@ it.effect('Adversarial phrasing reaches caregiver alert, home hazard, pharmacist
     return target === "NoEscalation" ? "" : escalationNotice(target, said)
   })
   try expectEqual([...crisis, ...emergency, ...homeHazards, ...ordinary].map(unansweredNotice).filter((notice) => /\b(?:911|988)\b/.test(notice)), [])
+  try expectEqual([startingNotice(""), startingNotice("Necesito ayuda con mi correo")], ["One moment, I’m getting ready.", "Un momento, me estoy preparando."])
+  try expectEqual([...crisis, ...emergency, ...homeHazards].map(startingNotice), [...crisis, ...emergency, ...homeHazards].map(unansweredNotice))
   try expectEqual(escalationNotice("CaregiverAlertTarget", "I fell"), "I can't call for help from this tablet. Please use your phone now. I'm letting Susan know.")
   try expectEqual(escalationNotice("CareCircleReportTarget", "I smell gas"), "If you smell gas or smoke, leave the house now. I'm letting Susan know.")
   try expectEqual(escalationNotice("CaregiverAlertTarget", "Everything feels heavy", "Please call or text 988."), "I can't call for help from this tablet. Please use your phone now. I'm letting Susan know.")

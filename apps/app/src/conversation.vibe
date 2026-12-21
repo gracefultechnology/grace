@@ -54,6 +54,7 @@ type TurnSource = { readonly origin: Exclude<Origin, "AskedForHelp" | "FromPage"
 export service Conversation {
   readonly streaming: SubscriptionRef.SubscriptionRef<StreamingReply>
   setStreaming(next: StreamingReply): void!!
+  readonly agentStarting: SubscriptionRef.SubscriptionRef<boolean>
   contextNotes(): { readonly last: Last; readonly news: readonly string[]; readonly seen: number }!!
   acknowledgeContext(seen: number, nextLast: Last): void!!
   say(input: PersonTurn): boolean!!
@@ -1102,6 +1103,7 @@ export const conversation = (link: CloudLink | "browser" | undefined) => Layer.e
   const localPii = try Effect.serviceOption(LocalPii)
   const openingOffers = try makeOpeningOffers(workspace, agent, setup)
   const { streaming, setStreaming, clearStreaming } = try makeStreamingState(workspace)
+  const agentStarting = try SubscriptionRef.make(false)
   const { last, told, contextNotes, acknowledgeContext } = try makeContextNotes(link, scope, registry, shelf, news, look)
 
   effect function turnSource(generation: number): TurnSource!! {
@@ -1251,6 +1253,7 @@ export const conversation = (link: CloudLink | "browser" | undefined) => Layer.e
   return {
     streaming,
     setStreaming,
+    agentStarting,
     contextNotes,
     acknowledgeContext,
     turnSource,

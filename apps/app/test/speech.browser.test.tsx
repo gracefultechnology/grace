@@ -19,7 +19,7 @@ import "../src/main.css";
 actOnScreen();
 
 const wakeJourney = "Wake using the phrase";
-type SpeechJourney = "Talk and hear a reply" | "Answer a spoken question" | "Keep private card inputs out of chat" | "Open Passwords by voice" | "Answer a spoken emergency without a dialer";
+type SpeechJourney = "Talk and hear a reply" | "Answer a spoken question" | "Keep private card inputs out of chat" | "Open Passwords by voice" | "Answer a spoken emergency without a dialer" | "Listen once a starting agent is ready";
 
 async function meteredSpeech(journey: SpeechJourney | typeof wakeJourney) {
   const sessionId = "a0fe147c-3ee9-4e45-8104-e31cd1a2b6d7";
@@ -194,7 +194,7 @@ async function meteredSpeech(journey: SpeechJourney | typeof wakeJourney) {
   }
   vi.stubGlobal("WebSocket", FixtureSocket);
   const wake = journey === wakeJourney ? wakeBoundary() : undefined;
-  const { agent, requests, answer, created, refused } = deviceAgent(wake ? undefined : () => Promise.resolve(replies.shift() ?? voiceOutput));
+  const { agent, listeners, requests, answer, created, refused } = deviceAgent(wake ? undefined : () => Promise.resolve(replies.shift() ?? voiceOutput));
   const app = application(undefined, undefined, { native: false, agent, wake: wake?.port });
   const runtime = ManagedRuntime.make(app.pipe(Layer.provideMerge(wake ? TestClock.layer() : Layer.empty)));
   const host = document.body.appendChild(document.createElement("div"));
@@ -606,6 +606,56 @@ async function meteredSpeech(journey: SpeechJourney | typeof wakeJourney) {
       expect(requests).toEqual([]);
       return;
     }
+    if (journey === "Listen once a starting agent is ready") {
+      // spec/app/workspace.md, "Opening Grace while her agent starts says she is getting ready, then listens"
+      const conversation = () => workspace().assistant.conversation;
+      const report = (state: "stopped" | "starting" | "running" | "failed") => act(() => Promise.resolve(listeners.get("status")?.({ state })));
+      const starting = page.getByText("One moment, I’m getting ready.");
+      const failed = page.getByText(/can’t answer.*use your phone/);
+      const close = page.getByRole("button", { name: "Close Grace" });
+      nextTranscript = "";
+      await press(ask);
+      await greeted();
+      await press(talkControl);
+      await press(continueTalk);
+      await expect.poll(() => [conversation().turn, conversation().voice]).toEqual(["Listening", true]);
+      await press(close);
+      await expect.poll(() => captures.map((track) => track.readyState)).toEqual(["ended"]);
+
+      await report("starting");
+      await press(ask);
+      await expect.element(starting).toBeVisible();
+      await expect.element(starting).toHaveAttribute("data-story", 'spec/app/workspace.md, "Story: Leave and return without hidden work"');
+      await expect.element(starting).toHaveAttribute("data-quint", "gettingReady");
+      await expect.element(failed).not.toBeInTheDocument();
+      expect([conversation().voice, captures.length]).toEqual([false, 1]);
+      await report("failed");
+      await expect.element(failed).toBeVisible();
+      await expect.element(starting).not.toBeInTheDocument();
+      await report("starting");
+      await expect.element(starting).toBeVisible();
+      await report("running");
+      await expect.poll(() => [conversation().turn, conversation().voice, captures.map((track) => track.readyState)])
+        .toEqual(["Listening", true, ["ended", "live"]]);
+      await expect.element(starting).not.toBeInTheDocument();
+      await expect.element(failed).not.toBeInTheDocument();
+      await stopMic(2);
+      await report("starting");
+      await report("running");
+      await expect.poll(() => workspace().device.reasoningAvailable).toBe(true);
+      expect([conversation().voice, captures.length]).toEqual([false, 2]);
+      await press(close);
+
+      await report("starting");
+      await press(ask);
+      await press(page.getByRole("textbox", { name: "Message to Grace" }));
+      await expect.poll(() => workspace().assistant.keyboard).toBe("ChatKeyboard");
+      await report("running");
+      await expect.poll(() => workspace().device.reasoningAvailable).toBe(true);
+      await Effect.runPromise(Effect.sleep("1 second"));
+      expect([conversation().voice, captures.length]).toEqual([false, 2]);
+      return;
+    }
     if (journey === "Keep private card inputs out of chat") {
       nextTranscript = "";
       await press(ask);
@@ -692,6 +742,9 @@ it('Talk and hear a reply via metered speech (spec/app/conversation.md, "Story: 
 
 // spec/app/conversation.md, "Story: Talk with Grace through her cloud voice"; spec/app/workspace.md, "Story: Leave and return without hidden work"
 it('Answer a spoken question via metered speech (spec/app/conversation.md, "Story: Talk or type without losing the conversation")', () => meteredSpeech("Answer a spoken question"));
+
+// spec/app/workspace.md, "Story: Leave and return without hidden work"
+it('Listen once a starting agent is ready (spec/app/conversation.md, "Story: Talk or type without losing the conversation")', () => meteredSpeech("Listen once a starting agent is ready"));
 
 // spec/app/workspace.md, "Story: Leave and return without hidden work"
 it('Keep private card inputs out of chat via metered speech (spec/app/conversation.md, "Story: Talk or type without losing the conversation")', () => meteredSpeech("Keep private card inputs out of chat"));
