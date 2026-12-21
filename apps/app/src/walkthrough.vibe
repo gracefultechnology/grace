@@ -1298,8 +1298,11 @@ effect function executeStep(deps: WalkthroughDeps, request: StepWalkthroughReque
   if (request.operation !== "scroll") {
     const siteElements = try Effect.orDie(Effect.try(() => siteElementsOf(raw)))
     const matching = siteElements.filter((item) => item.nodeId === resolvedId)
-    if (matching.length !== 1 || !element?.targetSelector) {
+    if (matching.length !== 1) {
       return try refuseStep(deps, baseTrace, startedAt, "That control is no longer uniquely visible on the website.")
+    }
+    if (!element?.targetSelector) {
+      return try refuseStep(deps, baseTrace, startedAt, "Grace can’t use this control on the website. Ask the person to tap it themselves.")
     }
     const enteringData = request.operation === "fill" || request.operation === "select"
     if (enteringData && (URL.parse(tabUrl(activeTab(w0.browser)))?.origin !== current.origin ||
