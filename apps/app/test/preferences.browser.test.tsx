@@ -1,5 +1,5 @@
 import { sentBy } from "../src/actors.auth.vibe";
-import { Layer, ManagedRuntime } from "effect";
+import { Effect, Layer, ManagedRuntime } from "effect";
 import { TestClock } from "effect/testing";
 import { act } from "react";
 import { expect, it, onTestFinished, vi } from "vitest";
@@ -8,11 +8,13 @@ import { privateNotice } from "../gen/app__conversation.ts";
 import { defaults } from "../gen/app__preferences.ts";
 import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe";
 import { application } from "../src/app.vibe";
+import { CarePlatform, type CareBoundary } from "../src/carePlatform.vibe";
 import setupPrompts from "../src/setupPrompts.json" with { type: "json" };
 import type { WakePort } from "../src/graceSpeechPlatform.ts";
 import type { LocalPiiPort } from "../src/localPii.vibe";
 import { createKnownSecretRedactor, KNOWN_SECRET_PLACEHOLDER } from "../src/localPiiSession.ts";
 import { deviceAgent, sentTurn } from "./appBrowserHelpers.tsx";
+import { liveCallWithAnna } from "./liveCall.ts";
 import { actOnScreen, mockNetworkReach, mount, tabletView, wakeBoundary } from "./screen.tsx";
 import "../src/main.css";
 
@@ -77,6 +79,7 @@ function deferred() {
 }
 
 function tablet(stored: { revision: number; value: string | null }, wake?: WakePort) {
+  const demands: { agent: boolean; idle: boolean }[] = [];
   const store = { acceptsWrites: true, refused: 0 };
   const audio = { step: 9, min: 0, max: 15, muted: false };
   const screen = { brightness: 100 };
@@ -85,10 +88,13 @@ function tablet(stored: { revision: number; value: string | null }, wake?: WakeP
   let report = () => {};
   let nextRead: (() => Promise<ReturnType<typeof device>>) | undefined;
   const clock = Layer.effectDiscard(TestClock.setTime(new Date(2026, 10, 20, 12).getTime())).pipe(Layer.provideMerge(TestClock.layer()));
-  const start = () => ManagedRuntime.make(application(undefined, undefined, {
+  const start = (agent?: ReturnType<typeof deviceAgent>["agent"], care?: CareBoundary) => ManagedRuntime.make(application(undefined, undefined, {
     native: true,
     wake,
+    agent,
+    care,
     display: {
+      setPowerDemand: (demand) => { demands.push(demand); return Promise.resolve(); },
       getDevice: () => {
         const pending = nextRead;
         nextRead = undefined;
@@ -119,7 +125,7 @@ function tablet(stored: { revision: number; value: string | null }, wake?: WakeP
     return { taken: taken.promise, release: () => released.resolve() };
   };
   const saved = (): unknown => JSON.parse(stored.value ?? "{}");
-  return { store, audio, screen, device, listening: listening.promise, report: () => report(), holdRead, start, saved };
+  return { store, audio, screen, device, listening: listening.promise, report: () => report(), holdRead, start, saved, demand: () => demands.at(-1) };
 }
 
 it('Keep mute after a failed save and restart (spec/app/preferences.md, "Only the current storage acknowledgement confirms persistence")', async () => {
@@ -150,20 +156,57 @@ it('Keep mute after a failed save and restart (spec/app/preferences.md, "Only th
   await expect.poll(() => audio.step).toBe(3);
 });
 
+// spec/app/shell.md, "Story: Keep control through interruptions"; spec/app/wake.md, "Settings and the sleep screen say when wake detection is unavailable"
 it('Call Grace from any app or while the screen sleeps (spec/app/wake.md, "Story: Call Grace from any app or while the screen sleeps")', async () => {
   const wake = wakeBoundary();
   const click = (name: string) => act(() => userEvent.click(page.getByRole("button", { name, exact: true })));
-  const { start, saved, store } = tablet({ revision: 1, value: JSON.stringify({ ...defaults, wakeEnabled: false }) }, wake.port);
+  const { start, saved, store, demand } = tablet({ revision: 1, value: JSON.stringify({ ...defaults, wakeEnabled: false }) }, wake.port);
   await mount(start());
+  const story = 'spec/app/shell.md, "Story: Keep control through interruptions"';
+  const rail = page.getByRole("navigation", { name: "Rail" });
+  await expect.element(rail).toHaveAttribute("data-story", story);
+  await expect.element(rail).toHaveAttribute("data-quint", "conserveBattery");
+  await expect.poll(demand).toEqual({ agent: false, idle: true });
   await click("Settings");
   await click("Grace’s voice");
+  await expect.poll(demand).toEqual({ agent: false, idle: false });
+  const settings = page.getByRole("region", { name: "Grace’s voice" });
+  await expect.element(settings).toHaveAttribute("data-story", 'spec/app/wake.md, "Story: Call Grace from any app or while the screen sleeps"');
+  await expect.element(settings).toHaveAttribute("data-quint", "mayArmWake");
   const toggle = page.getByRole("switch", { name: "Listen for “Hey Grace”" });
+  await expect.element(toggle).toHaveAttribute("data-story", 'spec/app/preferences.md, "Story: Adjust Grace without losing my choices"');
+  await expect.element(toggle).toHaveAttribute("data-quint", "preview");
   await expect.element(toggle).toBeEnabled();
   await act(() => userEvent.click(toggle));
   await expect.poll(saved).toMatchObject({ wakeEnabled: true });
   expect([wake.armed(), wake.permitted()]).toEqual([null, false]);
   await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
   await click("Allow microphone");
+  await expect.poll(wake.armed).not.toBeNull();
+  const beforeLow = wake.armed();
+  if (beforeLow === null) throw new Error("Wake must be armed before the battery drops");
+  await wake.report(true);
+  await expect.poll(wake.armed).toBeNull();
+  await expect.element(page.getByText("Paused to save battery. You can still tap Ask Grace.")).toBeVisible();
+  await expect.element(toggle).toBeChecked();
+  await expect.element(toggle).toBeEnabled();
+  expect(saved()).toMatchObject({ wakeEnabled: true });
+  await wake.detect(beforeLow);
+  expect(wake.chimes()).toBe(0);
+  const showSleep = page.getByRole("button", { name: "Show sleep screen", exact: true });
+  await expect.element(showSleep).toHaveAttribute("data-story", story);
+  await expect.element(showSleep).toHaveAttribute("data-quint", "sleep");
+  await click("Show sleep screen");
+  await expect.poll(demand).toEqual({ agent: false, idle: true });
+  const sleepScreen = page.getByRole("button", { name: "Wake Grace", exact: true });
+  await expect.element(sleepScreen).toHaveAccessibleDescription("Touch the screen to wake it");
+  await wake.report(false);
+  await expect.poll(wake.armed).not.toBeNull();
+  expect(wake.armed()).not.toBe(beforeLow);
+  await wake.detect(beforeLow);
+  await expect.element(sleepScreen).toHaveAccessibleDescription("Say “Hey Grace”, or touch the screen");
+  expect(wake.chimes()).toBe(0);
+  await click("Wake Grace");
   await expect.poll(wake.armed).not.toBeNull();
   const earlier = wake.armed();
   if (earlier === null) throw new Error("Wake needs to be armed before it can be disabled");
@@ -175,8 +218,11 @@ it('Call Grace from any app or while the screen sleeps (spec/app/wake.md, "Story
   store.acceptsWrites = true;
   await click("Try again");
   await expect.poll(saved).toMatchObject({ wakeEnabled: false });
+  await wake.report(true);
+  await wake.report(false);
+  await expect.element(toggle).not.toBeChecked();
+  expect(wake.armed()).toBeNull();
   await click("Show sleep screen");
-  const sleepScreen = page.getByRole("button", { name: "Wake Grace", exact: true });
   await expect.element(sleepScreen).toBeVisible();
   await wake.detect(earlier);
   await expect.element(sleepScreen).toBeVisible();
@@ -203,12 +249,42 @@ it('Call Grace from any app or while the screen sleeps (spec/app/wake.md, "Story
   await expect.element(page.getByRole("button", { name: "Close Grace" })).toBeVisible();
 });
 
+// spec/app/shell.md, "Low battery pauses background work and lets Android sleep"; spec/app/workspace.md, "Device changes and permission changes stop work before the new context is used"
 it('“Hey Grace” works out of the box on a tablet that grants the microphone (spec/app/wake.md, "Story: Call Grace from any app or while the screen sleeps")', async () => {
   const wake = wakeBoundary(true);
-  const { start } = tablet({ revision: 0, value: null }, wake.port);
-  await mount(start());
+  const { start, demand } = tablet({ revision: 0, value: null }, wake.port);
+  const { agent, warmed, listeners } = deviceAgent();
+  await mount(start(agent));
   await expect.poll(wake.armed).not.toBeNull();
   await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+  await wake.report(true);
+  await expect.poll(wake.armed).toBeNull();
+  await act(() => Promise.resolve(listeners.get("status")?.({ state: "stopped" })));
+  await act(() => userEvent.click(page.getByRole("button", { name: "Ask Grace", exact: true })));
+  await expect.poll(demand).toEqual({ agent: true, idle: false });
+  await act(() => Promise.resolve(listeners.get("status")?.({ state: "running" })));
+  await expect.element(page.getByRole("button", { name: "Close Grace", exact: true })).toBeVisible();
+  await expect.element(page.getByRole("switch", { name: "Mic off" })).toBeEnabled();
+  expect(warmed).toEqual([]);
+  await act(() => userEvent.click(page.getByRole("button", { name: "Close Grace", exact: true })));
+  await expect.poll(demand).toEqual({ agent: false, idle: true });
+  expect(wake.armed()).toBeNull();
+  await wake.report(false);
+  await expect.poll(wake.armed).not.toBeNull();
+});
+
+// spec/app/shell.md, "Story: Keep control through interruptions"; spec/app/shell.md, "Low battery pauses background work and lets Android sleep"
+it("A call on Home prevents forced sleep without starting the idle agent", async () => {
+  const wake = wakeBoundary(true);
+  const { start, demand } = tablet({ revision: 0, value: null }, wake.port);
+  const runtime = start(undefined, { videoCallingEnabled: true, call: liveCallWithAnna });
+  await mount(runtime);
+  await expect.poll(wake.armed).not.toBeNull();
+  await wake.report(true);
+  await expect.poll(wake.armed).toBeNull();
+  await expect.poll(demand).toEqual({ agent: false, idle: false });
+  await act(() => runtime.runPromise(Effect.flatMap(CarePlatform, (care) => care.hangUp())));
+  await expect.poll(demand).toEqual({ agent: false, idle: true });
 });
 
 it('Adjust Grace without losing my choices: follow the tablet\'s volume keys (spec/app/preferences.md, "Story: Adjust Grace without losing my choices")', async () => {

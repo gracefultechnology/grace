@@ -25,9 +25,18 @@ public class GraceAgentService extends EmbeddedAgentService {
  private volatile Object inferenceHost;
 
  @Override public void onCreate() { super.onCreate(); alive = true; }
+ // spec/app/shell.md, "Low battery pauses background work and lets Android sleep"
+ @Override public synchronized int onStartCommand(Intent intent, int flags, int startId) {
+  if (!GracePower.get(this).allowsAgent()) {
+   if (stopSelfResult(startId)) alive = false;
+   return START_NOT_STICKY;
+  }
+  alive = true;
+  return super.onStartCommand(intent, flags, startId);
+ }
+
  @Override public void onDestroy() {
   try {
-   stopLocalPiiHost();
    super.onDestroy();
   } finally {
    alive = false;
@@ -35,7 +44,10 @@ public class GraceAgentService extends EmbeddedAgentService {
  }
 
  @Override protected void launch(NativeRuntimeSession.Scope scope) throws Exception {
+  scope.check();
   startLocalPiiHostIfAvailable();
+  scope.onClose(this::stopLocalPiiHost);
+  scope.check();
   super.launch(scope);
  }
 
@@ -101,8 +113,13 @@ public class GraceAgentService extends EmbeddedAgentService {
   return Notification.Builder.recoverBuilder(this, super.runtimeNotification()).setSmallIcon(R.drawable.notification_icon).build();
  }
 
+ static void suspend(Context context) {
+  alive = false;
+  context.stopService(new Intent(context, GraceAgentService.class));
+ }
+
  static void resume(Context context) {
-  if (GracePasswordsOwner.accountChanging()) return;
+  if (GracePasswordsOwner.accountChanging() || !GracePower.get(context).allowsAgent()) return;
   if (restartOwed) restart(context);
   else if (!alive) start(context, null);
  }
@@ -126,11 +143,15 @@ public class GraceAgentService extends EmbeddedAgentService {
    }
   } catch (Exception unconfirmed) { }
   restartOwed = false;
-  context.stopService(new Intent(context, GraceAgentService.class));
+  suspend(context);
  }
 
  static void restart(Context context) {
   restartOwed = true;
+  if (!GracePower.get(context).allowsAgent()) {
+   suspend(context);
+   return;
+  }
   if (start(context, "restart")) restartOwed = false;
   else prepareRestartFor(GraceAgentService.class);
  }

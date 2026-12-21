@@ -224,10 +224,13 @@ it('Kill active and counting-down remote sessions under 150ms via StopSafeZonePi
 it('Remote approval overlay, hardware-back, WakePort stop, and no invented quotes (spec/app/deviceKeys.md, "Story: Step back inside Grace before leaving")', async () => {
   const listeners = new Map<string, (value: unknown) => void>();
   const armedStates: boolean[] = [];
+  let saving = false;
+  let wakeGeneration: number | null = null;
+  const status = () => Promise.resolve({ available: true, permitted: true, saving });
   const wake: WakePort = {
-    status: () => Promise.resolve({ available: true, permitted: true }),
-    requestPermission: () => Promise.resolve({ available: true, permitted: true }),
-    configure: () => Promise.resolve(),
+    status,
+    requestPermission: status,
+    configure: ({ generation }) => { wakeGeneration = generation; return Promise.resolve(); },
     setRemoteStopArmed: ({ active }) => {
       armedStates.push(active);
       return Promise.resolve();
@@ -286,11 +289,19 @@ it('Remote approval overlay, hardware-back, WakePort stop, and no invented quote
   await act(() => userEvent.click(page.getByRole("button", { name: "Approve Sharing" })));
   await expect.element(page.getByRole("button", { name: "Stop Sharing" })).toBeVisible();
 
+  // spec/app/wake.md, "Settings and the sleep screen say when wake detection is unavailable"; spec/shared/calling.md, "Story: Stop sharing at once and keep talking"
+  await expect.poll(() => wakeGeneration).not.toBeNull();
+  saving = true;
+  await act(async () => { listeners.get("wakeStatus")?.(await status()); });
+  await expect.poll(() => wakeGeneration).toBeNull();
+  expect(armedStates.at(-1)).toBe(true);
   await act(() => {
     listeners.get("localVoiceStop")?.({ phrase: "Hey Grace, stop sharing" });
     return Promise.resolve();
   });
   await expect.poll(async () => (await runtime.runPromise(Effect.flatMap(CarePlatform, (care) => care.snapshot()))).remote.sharePhase).toBe("NotSharing");
+  await expect.poll(() => armedStates.at(-1)).toBe(false);
+  expect(wakeGeneration).toBeNull();
 
   await act(() => runtime.runPromise(Effect.flatMap(Workspaces, (machine) =>
     machine.send({ type: "visit", destination: "Services" }, sentBy("Person")))));

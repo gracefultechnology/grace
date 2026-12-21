@@ -7,8 +7,9 @@ owns the durable on/off choice. This module owns one wake interaction and its
 timers. [Workspace](./workspace.md) joins it to the device and conversation.
 
 The detector runs while Grace is in the foreground, including on Grace’s own
-sleep screen. It stops when Android locks the tablet or Grace leaves the
-foreground. Pre-trigger audio stays in the detector's memory and never goes to
+sleep screen, while the tablet has enough charge. It stops when Android
+turns off the display, Grace leaves the foreground or the tablet starts
+[saving power](./shell.md). Pre-trigger audio stays in the detector's memory and never goes to
 Grace Cloud. The host suspends the detector during Grace and device playback,
 active conversation capture and private views, checks microphone access and
 binds detections to the current interaction. Speech after a wake enters
@@ -103,11 +104,24 @@ pure def sometimesWakeFinished(w: Wake): bool = w.phase == Dormant and w.generat
 ### Settings and the sleep screen say when wake detection is unavailable
 
 The saved choice turns detection on or off. Settings shows unavailable when
-the tablet has no detector and offers microphone permission when needed. The sleep screen offers the wake phrase when the detector is armed.
-Otherwise it says to touch the screen.
+the tablet has no detector and offers microphone permission when needed.
+While saving power, Settings explains the temporary pause. The switch still
+reflects the person's choice. The sleep screen offers the wake phrase only
+when armed. Otherwise it says to touch the screen.
+
+On low battery, cancel ordinary wake capture and ignore late detections.
+Keep the person's microphone permission, manual Talk and any active
+conversation. During screen sharing only the local stop command can be
+recognized by the idle microphone. Recovery may arm a fresh detection only
+if the current settings and microphone permission allow one.
 
 ```quint
 type WakeRow = WakeOn | WakeOff | WakeUnavailable
+pure def mayArmWake(chosen: bool, available: bool, permitted: bool, saving: bool): bool =
+  chosen and available and permitted and not(saving)
+pure def lawPowerSavingNeverArmsWake(chosen: bool, available: bool, permitted: bool): bool =
+  not(mayArmWake(chosen, available, permitted, true)) and
+  (mayArmWake(chosen, available, permitted, false) iff (chosen and available and permitted))
 pure def wakeRow(chosen: bool, available: bool): WakeRow =
   if (not(available)) WakeUnavailable else if (chosen) WakeOn else WakeOff
 pure def sleepHint(chosen: bool, available: bool): str =

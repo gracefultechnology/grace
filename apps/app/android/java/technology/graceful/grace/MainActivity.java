@@ -16,8 +16,10 @@ import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.os.PowerManager;
 import android.view.Display;
 import android.view.KeyEvent;
+import android.view.MotionEvent;
 import android.view.WindowManager;
 import android.webkit.PermissionRequest;
 import androidx.activity.OnBackPressedCallback;
@@ -52,6 +54,11 @@ public class MainActivity extends ElizaBridgeActivity {
 
  private final NetworkChange defaultNetwork = new NetworkChange();
  private final Handler mainHandler = new Handler(Looper.getMainLooper());
+ private final Runnable sleepDisplay = this::sleepIfIdle;
+ private boolean agentRequested;
+ private boolean idle;
+ private boolean resumed;
+ private boolean touching;
  private volatile WifiNetworkChange wifiNetwork;
  private boolean hostTransparent;
  private PermissionRequest pendingMediaRequest;
@@ -278,16 +285,26 @@ public class MainActivity extends ElizaBridgeActivity {
    .addTransportType(NetworkCapabilities.TRANSPORT_WIFI)
    .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
    .build(), wifiNetwork);
-  GraceAgentService.resume(this);
+  GracePower.get(this).start(this);
   ManagedCalendarReminders.reconcile(this);
  }
 
  @Override public void onResume() {
   super.onResume();
   GraceDeviceOwner.pin(this);
+  resumed = true;
+  scheduleSleep();
+ }
+
+ @Override public void onPause() {
+  resumed = false;
+  touching = false;
+  mainHandler.removeCallbacks(sleepDisplay);
+  super.onPause();
  }
 
  @Override public void onStop() {
+  GracePower.get(this).stop(this);
   clearVolumeChord();
   ConnectivityManager connectivity = getSystemService(ConnectivityManager.class);
   WifiNetworkChange wifi = wifiNetwork;
@@ -299,6 +316,57 @@ public class MainActivity extends ElizaBridgeActivity {
   try { connectivity.unregisterNetworkCallback(defaultNetwork); } catch (IllegalArgumentException ignored) { }
   defaultNetwork.clear();
   super.onStop();
+ }
+
+ // spec/app/shell.md, "Low battery pauses background work and lets Android sleep"
+ boolean agentRequested() { return agentRequested; }
+
+ void setPowerDemand(boolean agent, boolean allowSleep) {
+  if (agentRequested == agent && idle == allowSleep) return;
+  agentRequested = agent;
+  idle = allowSleep;
+  GracePower power = GracePower.get(this);
+  if (power.saving()) power.reconcile(this);
+  scheduleSleep();
+ }
+
+ void batteryChanged() {
+  var bridge = getBridge();
+  var handle = bridge == null ? null : bridge.getPlugin("GraceWake");
+  if (handle != null && handle.getInstance() instanceof GraceWakePlugin wake) wake.batteryChanged();
+  scheduleSleep();
+ }
+
+ private boolean maySleep() {
+  return idle && !agentRequested && resumed && !touching && hasWindowFocus() && !isFinishing()
+   && GracePower.get(this).saving() && getSystemService(PowerManager.class).isInteractive();
+ }
+
+ private void scheduleSleep() {
+  mainHandler.removeCallbacks(sleepDisplay);
+  if (!maySleep()) return;
+  getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+  mainHandler.postDelayed(sleepDisplay, BuildConfig.LOW_BATTERY_IDLE_MS);
+ }
+
+ private void sleepIfIdle() {
+  if (!maySleep()) return;
+  AudioManager audio = getSystemService(AudioManager.class);
+  if (audio.isMusicActive() || audio.getMode() != AudioManager.MODE_NORMAL) scheduleSleep();
+  else GraceDeviceOwner.sleepDisplay(this);
+ }
+
+ @Override public void onUserInteraction() {
+  super.onUserInteraction();
+  scheduleSleep();
+ }
+
+ @Override public boolean dispatchTouchEvent(MotionEvent event) {
+  switch (event.getActionMasked()) {
+   case MotionEvent.ACTION_DOWN -> { touching = true; mainHandler.removeCallbacks(sleepDisplay); }
+   case MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> { touching = false; scheduleSleep(); }
+  }
+  return super.dispatchTouchEvent(event);
  }
 
  private void preferSixtyHertz() {
@@ -316,6 +384,7 @@ public class MainActivity extends ElizaBridgeActivity {
 
  @Override public void onWindowFocusChanged(boolean hasFocus) {
   super.onWindowFocusChanged(hasFocus);
+  scheduleSleep();
   if (!hasFocus) {
    clearVolumeChord();
    return;
@@ -335,6 +404,7 @@ public class MainActivity extends ElizaBridgeActivity {
  @Override public boolean dispatchKeyEvent(KeyEvent event) {
   int key = event.getKeyCode();
   if (key != KeyEvent.KEYCODE_VOLUME_UP && key != KeyEvent.KEYCODE_VOLUME_DOWN) return super.dispatchKeyEvent(event);
+  onUserInteraction();
   int action = event.getAction();
   if (action == KeyEvent.ACTION_DOWN) {
    if (key == KeyEvent.KEYCODE_VOLUME_UP) volumeUpPressed = true;

@@ -6,7 +6,7 @@ import { Machine as PasswordViews, type GuideMic } from "../gen/app.effect.vibe"
 import { Schemas as ConversationSchemas, apply as applyConversation, currentQuestionText, echoTailMs, failureWhile, firstWordLimitMs, initial as initialConversation, sendsHerVoice, showsHeardWords, speechFailureText, type SecretSpeechToken, unclearSpokenAnswer, voiceDisclosure } from "../gen/app__conversation.effect.vibe"
 import type { SpeechFailure } from "../gen/app__conversation.ts"
 import { graceAccountStartSpeechCall, graceAccountStopSpeechCall, Machine as Setup, type Setup as SetupState } from "../gen/app__setup.effect.vibe"
-import { graceWakeChimeCall, graceWakeConfigureCall, graceWakeRequestPermissionCall, graceWakeStatusCall } from "../gen/app__wake.effect.vibe"
+import { graceWakeChimeCall, graceWakeConfigureCall, graceWakeRequestPermissionCall, graceWakeStatusCall, mayArmWake } from "../gen/app__wake.effect.vibe"
 import { nativePlatformFor, queryNativeCall, runNativeCall } from "./kinds/nativeBridge.vibe"
 import { Machine as Workspaces, canDetectWake, listeningAfterWake, localPasswordCommands, priorWindow, privateSurfaceActive, type Workspace } from "../gen/app__workspace.effect.vibe"
 import { Conversation, noInternetText, tellNoInternet } from "./conversation.vibe"
@@ -31,7 +31,7 @@ schema Ready { t: "ready"; version: 1; sampleRate: 16000; channels: 1 }
 schema Input { t: "stt"; event: Transcript }
 schema Complete { t: "complete"; id: string }
 schema UnavailableEvent { t: "error"; code: string; reason?: string }
-schema NativeWakeStatus { available: boolean; permitted: boolean }
+schema NativeWakeStatus { available: boolean; permitted: boolean; saving?: boolean }
 schema NativeWakeDetection { generation: Schema.Int }
 schema NativeLocalVoiceStop { phrase?: string }
 
@@ -692,8 +692,8 @@ effect function pageVisible() {
 
 function eligibleWake(state: Workspace, status: WakeStatus) {
   const { device, assistant } = state
-  return status.available && status.permitted &&
-    state.preferences.session.wakeEnabled && device.microphoneAllowed &&
+  return mayArmWake(state.preferences.session.wakeEnabled, status.available, status.permitted, status.saving === true) &&
+    device.microphoneAllowed &&
     (device.readiness === "Ready" || device.readiness === "Sleeping") && state.wake.phase === "Dormant" &&
     !privateSurfaceActive(state) && !localPasswordCommands(device) && !assistant.conversation.voice &&
     assistant.conversation.turn !== "Speaking" && assistant.conversation.turn !== "Paused"
@@ -899,7 +899,7 @@ export const graceSpeech = (native: boolean, wake?: WakePort) => Layer.effect(Sp
     if (!wake || !arm) return true
     try SubscriptionRef.update(wakeStatus, (status) => ({ ...status, armed: false }))
     const stopped = (runNativeCall(graceWakeConfigureCall.instance, nativePlatformFor(graceWakeConfigureCall.instance), () => tryPromise(() => wake.configure({ generation: null }))) |> Effect.as(%, true)) catch () => false
-    if (stopped) arm = undefined
+    if (stopped || (try SubscriptionRef.get(wakeStatus)).saving) arm = undefined
     return stopped
   }
   effect function suspendRemoteStop() {
@@ -940,7 +940,7 @@ export const graceSpeech = (native: boolean, wake?: WakePort) => Layer.effect(Sp
   effect function updateWakeStatus(value: unknown) {
     const status = Schema.decodeUnknownEffect(NativeWakeStatus)(value) catch () => noWake
     const previous = try SubscriptionRef.get(wakeStatus)
-    try SubscriptionRef.set(wakeStatus, { ...status, armed: previous.armed && status.available && status.permitted })
+    try SubscriptionRef.set(wakeStatus, { ...status, armed: mayArmWake(previous.armed, status.available, status.permitted, status.saving === true) })
     if (status.available || previous.available) try reportMic(status.permitted && (try pageVisible()))
   }
   effect function startWake(value: unknown) {
@@ -1066,7 +1066,11 @@ export const graceSpeech = (native: boolean, wake?: WakePort) => Layer.effect(Sp
   try fork.scoped onEachOpening(workspace, (token) => listen(undefined, token), replies, openingCapture, cutOff)
   try fork.scoped watchConnection(workspace, said, cutOff, micLost)
   try fork.scoped watchReturn(workspace, replies, cutOff, micLost, listen())
-  if (native) try fork.scoped keepSpeechReady(workspace)
+  // spec/app/shell.md, "Low battery pauses background work and lets Android sleep"
+  if (native) {
+    const saving = Stream.changes(Stream.map(SubscriptionRef.changes(wakeStatus), (s) => s.saving === true))
+    try fork.scoped Stream.runDrain(Stream.switchMap(saving, (low) => low ? Stream.empty : Stream.fromEffect(scoped(keepSpeechReady(workspace)))))
+  }
   const speech = createReadAloudControls(workspace)
   const { readAloud, stopReadAloud } = speech
   const notices = try Effect.serviceOption(Notices)

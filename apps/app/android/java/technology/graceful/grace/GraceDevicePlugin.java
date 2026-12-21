@@ -64,6 +64,24 @@ public class GraceDevicePlugin extends Plugin {
   audio.adjustStreamVolume(MEDIA, up ? AudioManager.ADJUST_RAISE : AudioManager.ADJUST_LOWER, 0);
  }
 
+ // spec/app/shell.md, "Low battery pauses background work and lets Android sleep"
+ @PluginMethod public void setPowerDemand(PluginCall call) {
+  Boolean agent = call.getBoolean("agent");
+  Boolean idle = call.getBoolean("idle");
+  if (agent == null || idle == null || (agent && idle)) {
+   call.reject("Invalid power demand", "invalid-demand");
+   return;
+  }
+  getBridge().executeOnMainThread(() -> {
+   if (!(getActivity() instanceof MainActivity activity) || activity.isDestroyed()) {
+    call.reject("Device unavailable", "device_unavailable");
+    return;
+   }
+   activity.setPowerDemand(agent, idle);
+   call.resolve();
+  });
+ }
+
  @PluginMethod public void getDevice(PluginCall call) {
   getBridge().executeOnMainThread(() -> {
    Activity activity = getActivity();
@@ -195,8 +213,9 @@ public class GraceDevicePlugin extends Plugin {
 
  private JSObject battery() {
   BatteryManager battery = getContext().getSystemService(BatteryManager.class);
-  int percent = battery.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY);
-  JSObject facts = new JSObject().put("charging", battery.isCharging());
+  GracePower power = GracePower.get(getContext());
+  int percent = power.percent();
+  JSObject facts = new JSObject().put("charging", battery.isCharging()).put("saving", power.saving());
   return percent < 0 ? facts : facts.put("percent", percent);
  }
 }

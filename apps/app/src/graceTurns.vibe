@@ -12,6 +12,7 @@ import { agentTextLimit, personSays, tabletShows, turnText } from "./agentTurn.t
 import { divertedWords, looker, render, sendable } from "./context.vibe"
 import { Conversation, helpAsked, hostStarted, makeOpeningOffers, noInternetText, purgePrivateMessages } from "./conversation.vibe"
 import { HealthGuard, healthBoundary } from "./healthGuard.vibe"
+import { SpeechActions } from "./graceSpeech.vibe"
 import { LocalPii } from "./localPii.vibe"
 import { withhold } from "./private.ts"
 import { Machine as Setup } from "../gen/app__setup.effect.vibe"
@@ -205,6 +206,7 @@ export const graceTurns = (plugin: EmbeddedAgent | undefined) => Layer.effectDis
   const workspace = try Workspaces
   const controls = try ReplyControls
   const turns = try Conversation
+  const speech = try SpeechActions
   const pii = try LocalPii
   const health = try HealthGuard
   const setup = try Setup
@@ -222,6 +224,7 @@ export const graceTurns = (plugin: EmbeddedAgent | undefined) => Layer.effectDis
   }
 
   effect function warmIfReady() {
+    if ((try SubscriptionRef.get(speech.wakeStatus)).saving) return
     const state = try workspace.get()
     if (!state.device.reasoningAvailable || state.device.connectivity !== "Online" || privateSurfaceActive(state) || state.assistant.presentation === "Closed") return
     const now = try Clock.currentTimeMillis

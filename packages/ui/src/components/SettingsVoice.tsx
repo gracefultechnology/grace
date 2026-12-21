@@ -25,7 +25,7 @@ export type SettingsVoiceProps = Omit<ComponentProps<"section">, "onChange"> & {
   onFixWake?: () => void;
 };
 
-export type WakeState = "on" | "off" | "unavailable" | "noMicrophone";
+export type WakeState = "on" | "off" | "unavailable" | "noMicrophone" | "saving";
 
 const foreground = "Works in Grace, including her sleep screen.";
 
@@ -34,6 +34,7 @@ const wakeReasons: Record<WakeState, string | null> = {
   off: null,
   unavailable: "Not available on this device.",
   noMicrophone: "Grace can’t listen until the tablet lets her use the microphone.",
+  saving: "Paused to save battery. You can still tap Ask Grace.",
 };
 
 const speedLabel = "How fast she speaks";
@@ -76,8 +77,9 @@ export function SettingsVoice({
       <SettingsSwitchRow
         className="mt-2.5"
         title="Listen for “Hey Grace”"
+        switchBinding={{ "data-story": 'spec/app/preferences.md, "Story: Adjust Grace without losing my choices"', "data-quint": "preview" }}
         subtitle={reason ? <span className="text-label-ink">{reason}</span> : foreground}
-        checked={wake === "on" || wake === "noMicrophone"}
+        checked={wake === "on" || wake === "noMicrophone" || wake === "saving"}
         onCheckedChange={onWakeChange}
         disabled={wake === "unavailable" || onWakeChange === undefined}
       />

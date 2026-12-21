@@ -904,7 +904,7 @@ const dLong=d=>WK[d.getDay()].replace('Sun','Sunday').replace('Mon','Monday').re
 const dRel=d=>{const n=Math.round((d-D0)/864e5);return n===0?'Today':n===1?'Tomorrow':n>1&&n<7?dLong(d).split(',')[0]:dLong(d);};
 const monday=d=>addD(d,-((d.getDay()+6)%7));
 let axId=10;
-const X={view:null,ts:'Normal',vol:60,muted:false,bright:100,wake:true,online:true,sleep:false,fix:false,banner:null,listenT:null,wakeFrom:null,
+const X={view:null,ts:'Normal',vol:60,muted:false,bright:100,wake:true,saving:false,online:true,sleep:false,fix:false,banner:null,listenT:null,wakeFrom:null,
  cal:{mode:'week',anchor:D0,sel:D0,detail:null,form:null,dlg:null,pick:null,
   events:[{id:1,acct:'gmail',title:'Doctor’s appointment',day:addD(D0,1),start:600,end:660,where:'Main St clinic · 214 Main Street',who:'Dr. Patel',remind:'Day before',repeat:'Never',red:true,note:'From the clinic’s email · Visit form attached'},
           {id:2,acct:'gmail',title:'Lunch with Susan',day:addD(D0,3),start:720,end:810,where:'She’ll pick you up',remind:'1 hour before',repeat:'Never'},
@@ -1348,7 +1348,7 @@ function setView(){const P=X.set.page,PIC={'Account':'users','Text size':'type',
  if(P==='Grace’s voice'){const sp=S.speed;r=``+`<div class="a-row" style="margin-top:18px;min-height:76px"><div class="a-ttl">Hear Grace</div><button class="a-btn" style="margin-left:auto;height:52px" data-ax="tryvoice:Grace">${axi('play',20,2.2)}Play a sample</button></div>`+
   `<div class="a-h2" style="margin-top:20px">How fast she speaks</div><div class="a-seg" style="margin-top:10px">${[['Slower',.8],['Normal',1],['Faster',1.15]].map(([t,v])=>`<button class="spdo${Math.abs(sp-v)<.01?' sel':''}" data-ax="speed:${v}">${t}</button>`).join('')}</div>`+
   `<div class="a-row" style="margin-top:14px;min-height:76px" data-ax="sound"><div class="a-ttl">Grace speaks out loud</div><span class="a-sw${S.sound?'':' off'}"></span></div>`+
-  `<div class="a-row" style="margin-top:10px;min-height:96px" data-ax="wake" data-t="wake"><div><div class="a-ttl">Listen for “Hey Grace”</div><div class="a-sub">Works any time, even when the screen is asleep. Turn off to use Ask Grace only.</div></div><span class="a-sw${X.wake?'':' off'}"></span></div>`;}
+  `<div class="a-row" style="margin-top:10px;min-height:96px" data-ax="wake" data-t="wake" role="switch" tabindex="0" aria-label="Listen for “Hey Grace”" aria-checked="${X.wake}" data-story='spec/app/preferences.md, "Story: Adjust Grace without losing my choices"' data-quint="preview"><div><div class="a-ttl">Listen for “Hey Grace”</div><div class="a-sub">${X.saving&&X.wake?'Paused to save battery. You can still tap Ask Grace.':'Works in Grace, including her sleep screen.'}</div></div><span class="a-sw${X.wake?'':' off'}"></span></div>`;}
  if(P==='Account')r=mePage();
  if(P==='Wi-Fi')r=wifiPage();
  if(P==='Email & calendar')r=accPage();
@@ -1629,10 +1629,10 @@ $('home').addEventListener('click',e=>{const p=e.target.closest('[data-ev]');if(
 function drawSleep(){const el=$('axSleep');el.hidden=!X.sleep;if(!X.sleep)return;const now=new Date(),h=now.getHours(),m=now.getMinutes();
  const nx=vEv().filter(e=>e.day>=D0&&!e.draft).sort((a,b)=>a.day-b.day||a.start-b.start)[0];
  const orb=$('askRing').outerHTML.replace(' id="askRing"','').replace('orb-w','orb-w halo');
- el.innerHTML=`<div class="t">${((h+11)%12)+1}:${String(m).padStart(2,'0')}</div><div class="d">${esc(dLong(now))}</div>${nx?`<div class="n">${axi('cal',28,2)}${esc(dRel(nx.day))}: ${esc(nx.title)}, ${tLab(nx.start)}</div>`:''}<div class="h">${orb}${X.wake?'Say “Hey Grace”, or touch the screen':'Touch the screen to wake it'}</div>`;}
+ el.innerHTML=`<div class="t">${((h+11)%12)+1}:${String(m).padStart(2,'0')}</div><div class="d">${esc(dLong(now))}</div>${nx?`<div class="n">${axi('cal',28,2)}${esc(dRel(nx.day))}: ${esc(nx.title)}, ${tLab(nx.start)}</div>`:''}<div class="h">${orb}${X.wake&&!X.saving?'Say “Hey Grace”, or touch the screen':'Touch the screen to wake it'}</div>`;}
 function axSleep(){X.sleep=true;X.pop=null;drawPop();if(S.open)hideGrace();drawSleep();render();}
 function axWakeUp(viaVoice){X.sleep=false;drawSleep();render();}
-function axHeyGrace(){if(!X.online&&!S.open){if(X.sleep){X.sleep=false;drawSleep();}openOffline();return;}if(!X.online){tellNet();render();return;}if(!X.wake){axToast('“Hey Grace” is off in Settings');return;}
+function axHeyGrace(){if(X.saving)return;if(!X.online&&!S.open){if(X.sleep){X.sleep=false;drawSleep();}openOffline();return;}if(!X.online){tellNet();render();return;}if(!X.wake){axToast('“Hey Grace” is off in Settings');return;}
  const wasSleep=X.sleep,from={view:S.view,open:S.open,expanded:S.expanded};if(wasSleep){X.sleep=false;drawSleep();if(S.view!=='home'&&!APPS.includes(S.view)&&S.view!=='browser')S.view='home';}
  try{const a=new AudioContext(),o=a.createOscillator(),g=a.createGain();o.frequency.value=880;g.gain.value=.08*(X.muted?0:X.vol/100);o.connect(g);g.connect(a.destination);o.start();g.gain.exponentialRampToValueAtTime(.0001,a.currentTime+.35);o.stop(a.currentTime+.4);}catch(e){}
  if(S.open){ /* already open: nothing moves; she stops and listens */ if(S.g&&S.g.state==='speaking'){try{interrupt(true);}catch(e){}}}
@@ -1646,6 +1646,18 @@ function axHeyGrace(){if(!X.online&&!S.open){if(X.sleep){X.sleep=false;drawSleep
 
 $('axHeyB').addEventListener('click',()=>axHeyGrace());
 $('axSleepB').addEventListener('click',()=>axSleep());
+$('axBatteryB').addEventListener('click',()=>{
+ X.saving=!X.saving;
+ const percent=X.saving?15:20,icon=document.querySelector('[data-proto-id="rail-battery"]');
+ icon.setAttribute('aria-label','Battery '+percent+' percent');
+ icon.querySelector('rect:nth-child(2)').setAttribute('width',percent/5);
+ $('axBatteryB').textContent=X.saving?'Charge to 20%':'Drop to 15%';
+ $('axHeyB').disabled=X.saving;
+ drawSleep();render();
+});
+$('screen').addEventListener('keydown',e=>{
+ if(e.target.matches('[data-ax="wake"]')&&(e.key===' '||e.key==='Enter')){e.preventDefault();e.target.click();}
+});
 function drawNetB(){$('axNetB').textContent=X.online?'Wi-Fi drops':'The internet comes back';$('axInetB').disabled=!X.online;$('nbDown').textContent=$('axNetB').textContent;$('nbInet').disabled=!X.online&&X.cause==='inet';$('nbDay').disabled=false;$('nbTalk').disabled=!S.open||!X.online;$('nbAsk').disabled=!S.open;$('nbTalk').title=S.open?'':'Open Ask Grace first';}
 $('axNetB').addEventListener('click',()=>X.online?netDown('wifi'):netUp());
 $('axInetB').addEventListener('click',()=>netDown('inet'));

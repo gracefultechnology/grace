@@ -10,6 +10,7 @@ import android.content.pm.PackageManager;
 import android.media.AudioAttributes;
 import android.media.AudioManager;
 import android.media.MediaPlayer;
+import android.os.PowerManager;
 import android.util.Log;
 import androidx.core.content.ContextCompat;
 import com.getcapacitor.JSObject;
@@ -42,6 +43,8 @@ public final class GraceWakePlugin extends Plugin {
  private Long generation;
  private boolean remoteStopArmed;
  private MediaPlayer chime;
+ private boolean hasMicrophone;
+ private boolean modelRequested;
  private boolean modelReady;
  private boolean captureFailed;
  private boolean resumed;
@@ -57,10 +60,17 @@ public final class GraceWakePlugin extends Plugin {
   audio = getContext().getSystemService(AudioManager.class);
   keyguard = getContext().getSystemService(KeyguardManager.class);
   IntentFilter filter = new IntentFilter(Intent.ACTION_USER_PRESENT);
+  filter.addAction(Intent.ACTION_SCREEN_ON);
   filter.addAction(Intent.ACTION_SCREEN_OFF);
   ContextCompat.registerReceiver(getContext(), screenReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED);
   screenReceiverRegistered = true;
-  if (!getContext().getPackageManager().hasSystemFeature(PackageManager.FEATURE_MICROPHONE)) return;
+  hasMicrophone = getContext().getPackageManager().hasSystemFeature(PackageManager.FEATURE_MICROPHONE);
+  loadModelIfNeeded();
+ }
+
+ private void loadModelIfNeeded() {
+  if (destroyed || modelRequested || !hasMicrophone || (saving() && !remoteStopArmed)) return;
+  modelRequested = true;
   worker.execute(() -> {
    try {
     detector = new GraceWakeDetector(getContext().getAssets());
@@ -71,6 +81,7 @@ public final class GraceWakePlugin extends Plugin {
     });
    } catch (RuntimeException | LinkageError failure) {
     Log.w("GraceWake", "Local keyword model could not start", failure);
+    onMain(() -> { if (!destroyed) reportAndReconcile(); });
    }
   });
  }
@@ -110,6 +121,10 @@ public final class GraceWakePlugin extends Plugin {
    return;
   }
   onMain(() -> {
+   if (saving()) {
+    call.reject("Wake detection is paused to save battery", "battery-low");
+    return;
+   }
    generation = number.longValue();
    reconcile();
    call.resolve();
@@ -123,7 +138,9 @@ public final class GraceWakePlugin extends Plugin {
    return;
   }
   onMain(() -> {
+   if (remoteStopArmed && !active) captureFailed = false;
    remoteStopArmed = active;
+   loadModelIfNeeded();
    reconcile();
    if (!active && capture != null && capture.cancelled) stops.add(call);
    else call.resolve();
@@ -132,7 +149,7 @@ public final class GraceWakePlugin extends Plugin {
 
  @PluginMethod public void chime(PluginCall call) {
   onMain(() -> {
-   if (!resumed || audio.isStreamMute(AudioManager.STREAM_MUSIC) || audio.getStreamVolume(AudioManager.STREAM_MUSIC) == 0) {
+   if (saving() || !resumed || audio.isStreamMute(AudioManager.STREAM_MUSIC) || audio.getStreamVolume(AudioManager.STREAM_MUSIC) == 0) {
     call.resolve();
     return;
    }
@@ -157,8 +174,7 @@ public final class GraceWakePlugin extends Plugin {
 
  @Override protected void handleOnResume() {
   resumed = true;
-  captureFailed = false;
-  reportAndReconcile();
+  batteryChanged();
  }
 
  @Override protected void handleOnPause() {
@@ -189,11 +205,24 @@ public final class GraceWakePlugin extends Plugin {
  }
 
  private boolean available() {
-  return modelReady && !captureFailed;
+  return !captureFailed && (modelReady || (hasMicrophone && !modelRequested && saving()));
+ }
+
+ // spec/app/wake.md, "Settings and the sleep screen say when wake detection is unavailable"
+ private boolean saving() { return GracePower.get(getContext()).saving(); }
+
+ void batteryChanged() {
+  captureFailed = false;
+  loadModelIfNeeded();
+  if (saving()) {
+   generation = null;
+   finishChime();
+  }
+  reportAndReconcile();
  }
 
  private JSObject currentStatus() {
-  return new JSObject().put("available", available()).put("permitted", permitted());
+  return new JSObject().put("available", available()).put("permitted", permitted()).put("saving", saving());
  }
 
  private void reportAndReconcile() {
@@ -202,11 +231,16 @@ public final class GraceWakePlugin extends Plugin {
  }
 
  private boolean ready() {
-  return !destroyed && available() && resumed && (chime == null || remoteStopArmed) && permitted() && !keyguard.isKeyguardLocked();
+  return !destroyed && modelReady && available() && resumed && (chime == null || remoteStopArmed) && permitted()
+   && getContext().getSystemService(PowerManager.class).isInteractive() && !keyguard.isKeyguardLocked();
  }
 
  private void reconcile() {
-  Long wanted = ready() ? (generation != null ? generation : (remoteStopArmed ? -1L : null)) : null;
+  Long wanted = null;
+  if (ready()) {
+   if (!saving()) wanted = generation;
+   if (wanted == null && remoteStopArmed) wanted = -1L;
+  }
   if (capture != null) {
    if (wanted == null || capture.generation != wanted || capture.listenStopPhrase != remoteStopArmed) {
     capture.cancelled = true;
@@ -256,7 +290,7 @@ public final class GraceWakePlugin extends Plugin {
      privacy.tearDownLocalSharing("LocalVoiceStopCommand");
     }
     notifyListeners("localVoiceStop", new JSObject().put("phrase", "Hey Grace, stop sharing"));
-   } else if (GraceWakeDetector.WAKE_KEYWORD.equals(keyword) && generation != null && generation == session.generation && ready() && !playbackActive()) {
+   } else if (GraceWakeDetector.WAKE_KEYWORD.equals(keyword) && !saving() && generation != null && generation == session.generation && ready() && !playbackActive()) {
     generation = null;
     notifyListeners("wakeDetected", new JSObject().put("generation", session.generation));
    }

@@ -253,6 +253,9 @@ async function meteredSpeech(journey: SpeechJourney | typeof wakeJourney) {
         captured: recordedFrames > 0,
         refused,
       }), { timeout: 10_000 }).toEqual({ input: voiceInput, turn: "Thinking", captured: true, refused: [] });
+      // spec/app/wake.md, "Settings and the sleep screen say when wake detection is unavailable"
+      await wake.report(true);
+      expect([workspace().device.microphoneAllowed, workspace().assistant.conversation.voice]).toEqual([true, true]);
       await answer(0, { text: voiceOutput });
       await act(async () => {
         await expect.poll(() => ({
@@ -265,6 +268,9 @@ async function meteredSpeech(journey: SpeechJourney | typeof wakeJourney) {
       await expect.poll(() => calls).toEqual(speechSession);
       expect(wake.chimes()).toBe(1);
       await press(button("Close Grace"));
+      expect(wake.armed()).toBeNull();
+      await wake.report(false);
+      await expect.poll(wake.armed).not.toBeNull();
       const beforeSilence = recordedFrames;
       relayReady = Latch.makeUnsafe();
       warming.set(mint, 4);

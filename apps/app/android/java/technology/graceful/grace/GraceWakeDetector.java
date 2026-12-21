@@ -59,7 +59,7 @@ final class GraceWakeDetector implements AutoCloseable {
  String listen(Capture capture, BooleanSupplier playback) {
   if (capture.cancelled) return null;
   var stream = capture.listenStopPhrase ? spotter.createStream(STOP_SHARING_SPEC) : spotter.createStream("");
-  if (stream.getPtr() == 0L && capture.listenStopPhrase) {
+  if (stream.getPtr() == 0L && capture.listenStopPhrase && capture.generation >= 0) {
    Log.w(TAG, "Stop-sharing phrase stream unavailable; listening for the wake phrase only");
    stream = spotter.createStream("");
   }
@@ -94,7 +94,7 @@ final class GraceWakeDetector implements AutoCloseable {
      String keyword = spotter.getResult(stream).getKeyword();
      if (STOP_SHARING_KEYWORD.equals(keyword) && capture.listenStopPhrase) return STOP_SHARING_KEYWORD;
      if (WAKE_KEYWORD.equals(keyword)) {
-      if (!playing) return WAKE_KEYWORD;
+      if (!playing && capture.generation >= 0) return WAKE_KEYWORD;
       spotter.reset(stream);
      }
     }

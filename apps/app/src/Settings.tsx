@@ -1031,10 +1031,10 @@ function VoiceSettings({ preferences, preview, personName, sampleAllowed }: {
   const runtime = useRuntime();
   const status = useWakeStatus();
   const wake: WakeState = !status.available ? "unavailable" : !preferences.wakeEnabled ? "off" :
-    !status.permitted ? "noMicrophone" : "on";
+    !status.permitted ? "noMicrophone" : status.saving ? "saving" : "on";
   const allowMicrophone = () => runtime.runFork(Effect.flatMap(SpeechActions, (speech) => speech.allowWakeMicrophone()));
   return <>
-    <SettingsVoice speeds={speedOptions} speed={preferences.pace}
+    <SettingsVoice data-story='spec/app/wake.md, "Story: Call Grace from any app or while the screen sleeps"' data-quint="mayArmWake" speeds={speedOptions} speed={preferences.pace}
       onPlaySample={sampleAllowed ? () => void runtime.runPromise(sampleVoice(personName)) : undefined}
       onSpeedChange={(pace) => {
         if (pace === "Slower" || pace === "Normal" || pace === "Faster") preview({ ...preferences, pace });
@@ -1113,7 +1113,7 @@ export function Settings({ hostedAppointment, ...props }: Pick<ComponentProps<"d
       ) : page === "VoiceSettings" ? (
         <>
           <VoiceSettings preferences={preferences} preview={preview} personName={personName} sampleAllowed={can({ type: "samplePreferences" })} />
-          {can(sleepDevice) && <Button variant="tinted" size="pill" className="mt-4" onClick={() => void send(sleepDevice)}>Show sleep screen</Button>}
+          {can(sleepDevice) && <Button data-story='spec/app/shell.md, "Story: Keep control through interruptions"' data-quint="sleep" variant="tinted" size="pill" className="mt-4" onClick={() => void send(sleepDevice)}>Show sleep screen</Button>}
         </>
       ) : page === "PeopleWhoHelpSettings" ? (
         <PeopleWhoHelpPage />

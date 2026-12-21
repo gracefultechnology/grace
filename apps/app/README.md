@@ -334,6 +334,17 @@ signing variables, and `--exercise` is refused, since a release build's page has
 socket. An emulator holding Grace signed by another key (debug after release, or the reverse) has
 her uninstalled, data and all, before the install.
 
+Use `--exercise low-battery` on a disposable Android emulator to test the
+15% cutoff and 20% recovery point, including on USB power. The test checks
+the microphone through Android AppOps, the foreground agent through the
+activity manager, and physical display sleep through the power manager. It
+sets the system timeout to three minutes so normal timeout cannot satisfy
+the one-minute sleep check. It also reinstalls the same debug APK over
+Grace and checks that the process changed while charge was still below 20%.
+It restores the original screen timeout and resets Android's simulated
+battery when it finishes. As with other device exercises, Grace remains
+Home and the device owner.
+
 `--exercise <name>` then walks `test/device/<name>.json` in Grace's WebView over its debugging
 socket: an array of steps, each `{ "tap": "<accessible name>" }`, `{ "type": "<text>", "into":
 "<accessible name>" }`, `{ "press": "Enter" }` or `{ "expect": "<text on screen>" }`, each given two
@@ -518,8 +529,22 @@ Grace is visible, or choose **Show sleep screen** and then say it there.
 When Grace shows she’s listening, say your request. The wake switch stops or
 resumes detection after set-up.
 
-The local detector listens for the phrase while Grace is in the foreground.
-It discards audio before the trigger and pauses while the device plays audio.
+The local detector listens for the phrase while Grace is in the foreground
+and the display is on. It discards audio before the trigger and pauses while
+the device plays audio.
+
+At 15% charge or below, Grace pauses “Hey Grace”, speech preparation and
+the idle embedded agent. This includes tablets on a charger. Tap **Ask Grace**
+for help. The agent starts on demand. Closing Grace lets it stop again.
+Reminders, calls and the local command to stop sharing remain available.
+At 20% charge Grace follows the saved wake preference again.
+
+On managed tablets without a PIN, password or pattern, Grace asks Android
+to turn the display off after one minute of inactivity on Home or the
+sleep screen while saving power. Calls, playback, sharing, urgent prompts
+and work in progress prevent that request. Other tablets use Android's
+normal screen timeout. Grace leaves that timeout unchanged.
+
 After Talk or a wake, Grace requests a short-lived speech session through the
 signed-in GraceAccount bridge and streams conversation audio to Grace Cloud.
 

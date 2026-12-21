@@ -365,6 +365,10 @@ application access until OS authentication permits it. The model relies on the
 host supplying `WakeDevice` or an admitted `WakeDetection.context.ready` only
 after Grace may be shown. Unlocking alone does not resume the task.
 
+Opening Grace requests the embedded agent even if it is currently stopped.
+An ongoing exchange, a live commitment or an operation still running keeps
+that request. A paused task or a saved receipt alone does not.
+
 Discovered by requirements review: applying the same pause to Restart retained
 an executable pre-crash task, contrary to ANDROID 09. Restart clears the active
 task, conversation, unsent chat draft and guidance, any question a website was
@@ -463,6 +467,11 @@ pure def lawRestartKeepsCommitmentRecords(w: Workspace, by: WorkspaceActor): boo
     after.otherCommitments.length() == w.otherCommitments.length() and
     w.otherCommitments.every(prior => after.otherCommitments.some(restored => sameDurableCommitmentRecord(prior, restored))) and
     after.otherCommitments.every(p => p.result == p.durable.result and not(p.live) and not(p.fresh))
+pure def needsAgent(w: Workspace): bool =
+  val c = w.assistant.conversation
+  A::isVisible(w.assistant) or c.voice or c.turn == C::Listening or c.turn == C::Thinking or
+    c.turn == C::Speaking or w.wake.phase != W::Dormant or X::canPause(w.execution, X::BrowserBridge) or
+    CM::canStop(w.commitment, T::Host)
 pure def canSetAvailability(w: Workspace, availability: Availability, by: WorkspaceActor): bool =
   by == Host and (availability.observation implies w.device.observationAllowed) and
   (availability.connection != w.device.connectivity or

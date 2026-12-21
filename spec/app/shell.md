@@ -612,6 +612,54 @@ pure def sometimesSleepingKeepsTheSurface(s: Shell): bool =
   s.readiness == Sleeping and s.surface == Browser
 ```
 
+### Low battery pauses background work and lets Android sleep
+
+At 15% or below, even on a weak charger, Grace saves power until the tablet
+reports at least 20%. An unknown reading leaves the last decision alone.
+The Android host checks at startup and on battery changes, including while
+Grace is in the background. A power change never turns on the screen.
+
+While saving power, Grace stops the idle embedded agent and skips speculative
+voice and agent preparation. Opening Grace for help can start the agent in
+the foreground. Closing her or leaving the tablet to sleep stops idle work
+again. Android restarts and credential refreshes respect the same limit.
+An active exchange, an operation in progress and a pending payment keep
+their safeguards. Scheduled reminders, incoming calls and the local command
+to stop sharing remain available.
+
+After a minute without interaction on an idle Home or Grace sleep screen,
+Grace lets the display turn off. On a managed tablet without a screen
+credential she asks Android to sleep the display. Other tablets follow
+Android's own timeout. Grace never changes the system timeout, requests
+extra privileges or locks another app. Input cancels the pending sleep.
+An open conversation, a call, sharing, an urgent sheet, playback or active
+work prevents a forced sleep. Android can always sleep sooner on its own.
+
+```quint
+import nativeBridge.* from "../kinds/nativeBridge"
+pure val graceDevicePowerDemandCall: NativeCall = { plugin: "GraceDevice", method: "setPowerDemand", does: "", as: "", platforms: Set(Android), permissions: Set(None), machine: reflected }
+pure val lowBatteryPercent: int = 15
+pure val recoveredBatteryPercent: int = 20
+pure val lowBatteryIdleMs: int = 60000
+pure def conserveBattery(previous: bool, percent: int): bool =
+  if (percent < 0 or percent > 100) previous
+  else percent <= lowBatteryPercent or (previous and percent < recoveredBatteryPercent)
+pure def lawBatteryRecoveryNeedsCharge(previous: bool, percent: int): bool =
+  ((percent >= 0 and percent <= 15) implies conserveBattery(previous, percent)) and
+  ((percent >= 20 and percent <= 100) implies not(conserveBattery(previous, percent))) and
+  ((percent < 0 or percent > 100 or (percent > 15 and percent < 20)) implies
+    conserveBattery(previous, percent) == previous)
+type PowerDemand = { agent: bool, idle: bool }
+pure def powerDemand(s: Shell, requested: bool, busy: bool): PowerDemand = {
+  agent: s.readiness == Ready and requested,
+  idle: not(requested) and not(busy) and (s.readiness == Sleeping or
+    (s.readiness == Ready and s.surface == Home and s.railPopover == NoPopover))
+}
+pure def lawActiveUsePreventsForcedSleep(s: Shell, requested: bool, busy: bool): bool =
+  ((requested or busy) implies not(powerDemand(s, requested, busy).idle)) and
+  (powerDemand(s, requested, busy).agent implies s.readiness == Ready and requested)
+```
+
 ### Network and service failures remain distinct from a failed device shell
 
 Wi-Fi may be off, scanning, find no networks, connecting, connected, captive,
@@ -783,7 +831,6 @@ pure def lawOnlySupportUnpinsAManagedTablet(tablet: Tablet): bool =
 ### Private view native bridge calls use only GracePrivateView
 
 ```quint
-import nativeBridge.* from "../kinds/nativeBridge"
 pure val gracePrivateViewProtectCall: NativeCall = { plugin: "GracePrivateView", method: "protect", does: "", as: "", platforms: Set(Android, Desktop), permissions: Set(None), machine: reflected }
 pure val gracePrivateViewVerificationCall: NativeCall = { plugin: "GracePrivateView", method: "openVerificationApp", does: "", as: "", platforms: Set(Android, Desktop), permissions: Set(None), machine: reflected }
 ```

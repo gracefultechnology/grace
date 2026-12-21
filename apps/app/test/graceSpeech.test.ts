@@ -26,7 +26,7 @@ function stubAccountFetch() {
   });
 }
 
-function makeFakeWakePort(options: { readonly blockConfigureWhenRemoteStopArmed?: boolean } = {}) {
+function makeFakeWakePort(options: { readonly blockConfigureWhenRemoteStopArmed?: boolean; readonly saving?: boolean } = {}) {
   const events: string[] = [];
   let remoteStopArmed = false;
   let resolveArmed: (() => void) | undefined;
@@ -35,8 +35,8 @@ function makeFakeWakePort(options: { readonly blockConfigureWhenRemoteStopArmed?
     armedPromise = new Promise<void>((resolve) => { resolveArmed = resolve; });
   };
   const port: WakePort = {
-    status: () => Promise.resolve({ available: true, permitted: true }),
-    requestPermission: () => Promise.resolve({ available: true, permitted: true }),
+    status: () => Promise.resolve({ available: true, permitted: true, saving: options.saving === true }),
+    requestPermission: () => Promise.resolve({ available: true, permitted: true, saving: options.saving === true }),
     configure: ({ generation }) => {
       events.push(`configure:${String(generation)}`);
       if (options.blockConfigureWhenRemoteStopArmed && generation === null && remoteStopArmed) {
@@ -128,9 +128,9 @@ it('graceSpeech scope teardown disarms remoteStopArmed before configure(null) wi
   expect(elapsedMs).toBeLessThan(1500);
 });
 
-it('graceSpeech suspends native remoteStopArmed while WebView mic is open and re-arms on close (spec/app/wake.md, "Story: Call Grace from any app or while the screen sleeps"; spec/shared/calling.md, "Story: Stop sharing at once and keep talking")', async () => {
+it.each([false, true])('graceSpeech suspends native remoteStopArmed while WebView mic is open and re-arms on close (spec/app/wake.md, "Story: Call Grace from any app or while the screen sleeps"; spec/shared/calling.md, "Story: Stop sharing at once and keep talking") with saving=%s', async (saving) => {
   stubAccountFetch();
-  const wake = makeFakeWakePort({ blockConfigureWhenRemoteStopArmed: true });
+  const wake = makeFakeWakePort({ blockConfigureWhenRemoteStopArmed: true, saving });
   const restoreMic = stubWebViewMic(wake.events);
   const runtime = makeSpeechRuntime(wake);
   try {
@@ -145,6 +145,7 @@ it('graceSpeech suspends native remoteStopArmed while WebView mic is open and re
     await wake.waitUntilArmed();
     expect(wake.isRemoteStopArmed()).toBe(true);
 
+    if (saving) expect(wake.events.some((event) => /^configure:[0-9]/.test(event))).toBe(false);
     const beforeTalk = wake.events.length;
     localStorage.setItem("grace/voice-disclosure/talk", voiceDisclosure);
     const notice = await runtime.runPromise(Effect.flatMap(SpeechActions, (speech) => speech.talk({ scope: undefined, use: "talk" })));
