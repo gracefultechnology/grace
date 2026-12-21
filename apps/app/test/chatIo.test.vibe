@@ -74,6 +74,8 @@ it.live("Path E product plugin configures core tools and searchable appGuideSect
     await initPromise
     await Promise.resolve()
     expect(plannerProfileOf(runtime).coreTools).toEqual(["IGNORE", "NONE", "REPLY"])
+    expect(plannerProfileOf(runtime).streamCleanRepliesImmediately).toBe(true)
+    expect(plannerProfileOf(runtime).useHostCues).toBeUndefined()
 
     const browserSearch = executeToolSearch(runtime, emptySearchMessage, [], {
       query: "walkthrough browser commitment point highlight",

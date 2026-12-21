@@ -135,6 +135,7 @@ export function applyGracePlannerProfile(runtime: PlannerRuntime): void {
     configurePlannerProfile(runtime, {
       coreTools: GRACE_CORE_TOOLS,
       appGuideSections: GRACE_APP_GUIDE_SECTIONS,
+      streamCleanRepliesImmediately: true,
     })
   }
   apply()
