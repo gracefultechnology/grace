@@ -127,6 +127,11 @@ upgrade. Restart any tablet pairing that was still in progress. If the new
 Worker has accepted writes, preserve them and reconcile any provider effects
 before recovering.
 
+The migration command also rewrites device grants stored with an earlier release's
+names, and logs how many as `carriedGrants`. Drain the old Worker first. It cannot
+read a rewritten grant, and the current Worker answers a tablet whose grant is not
+rewritten with `503`. If the old Worker wrote after the migration, run it again.
+
 The reference documentation for Vibestack follows.
 
 <div align="center">
