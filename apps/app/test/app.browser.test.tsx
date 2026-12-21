@@ -641,10 +641,15 @@ it('Use the current typed Passwords command when cloud speech is unavailable (sp
 it.each([false, true])('Ask for email help (spec/app/conversation.md, "A turn may start without her words, marked with where it came from") with a paused agent %s', async (paused) => {
   const { agent, requests, answer, listeners } = deviceAgent();
   const wake = wakeBoundary(true);
-  const runtime = ManagedRuntime.make(application(undefined, undefined, { native: true, agent, wake: paused ? wake.port : undefined }));
+  const runtime = ManagedRuntime.make(application(undefined, undefined, { native: true, agent, ...(paused ? { wake: wake.port, onboarding: true } : {}) }));
   const view = tabletView(runtime);
   await view.render();
   try {
+    if (paused) {
+      const setup = page.getByRole("region", { name: "Setting up" });
+      await act(() => setup.getByRole("button", { name: "Close", exact: true }).click());
+      await expect.element(setup).not.toBeInTheDocument();
+    }
     const workspace = await runtime.runPromise(Workspaces);
     const conversation = () => runtime.runSync(workspace.get()).assistant.conversation;
     await expect.poll(() => runtime.runSync(workspace.get()).device.reasoningAvailable).toBe(true);

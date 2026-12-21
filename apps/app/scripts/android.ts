@@ -1091,6 +1091,7 @@ async function evaluateStepExpression(send: DevToolsSender, expression: string, 
     if (typeof rawVal === "string" || typeof rawVal === "number" || typeof rawVal === "boolean") return String(rawVal);
     return details.exception?.description ?? details.text;
   };
+  await send({ method: "Runtime.enable", params: {}, schema: Nothing, signal });
   const compiled = await send({
     method: "Runtime.compileScript",
     params: { expression, sourceURL: "grace-exercise-step.js", persistScript: true },
@@ -1112,6 +1113,8 @@ async function evaluateStepExpression(send: DevToolsSender, expression: string, 
     ? { rejects: await readException(executed.exceptionDetails) }
     : { returns: executed.result.value ?? null };
 }
+
+class WebViewClosed extends Error {}
 
 async function devTools(url: string, signal: AbortSignal, cloudProfile: CloudProfile = standaloneProfile) {
   signal.throwIfAborted();
@@ -1152,7 +1155,7 @@ async function devTools(url: string, signal: AbortSignal, cloudProfile: CloudPro
     if (reply.error) waiter?.reject(new Error(reply.error.message));
     else waiter?.resolve(reply.result);
   });
-  const closed = () => new Error("Grace's WebView closed its debugging socket");
+  const closed = () => new WebViewClosed("Grace's WebView closed its debugging socket");
   socket.addEventListener("close", () => rejectAll(closed()));
   let next = 0;
   type Call<S> = { method: string; params: object; schema: S; signal: AbortSignal };
@@ -1513,13 +1516,13 @@ async function observePower(serial: typeof EmulatorSerial.Type, expected: typeof
   let matched = false;
   for (;;) {
     const report = await shell(serial, inspect, 10);
-    const service = report.split(/^\s*\* ServiceRecord\{/m).slice(1)
+    const service = report.split(/^[ \t]*\* /m).slice(1)
       .find((record) => record.split("\n", 1)[0]?.includes(`${identity.appId}/.GraceAgentService`));
     if (!report.includes("ACTIVITY MANAGER SERVICES") || (!service && !report.includes("(nothing)")) || !/RECORD_AUDIO:|No operations/.test(report))
       throw new Error(`Incomplete Android power observations on ${serial}: ${report}`);
     const observed = {
       screen: /mWakefulness=(\w+)/.exec(report)?.[1],
-      agent: service === undefined ? "stopped" : service.includes("isForeground=true") ? "foreground" : "present",
+      agent: service === undefined ? "stopped" : service.startsWith("ServiceRecord{") && service.includes("isForeground=true") ? "foreground" : "present",
       recording: /RECORD_AUDIO:.*\(running\)/.test(report),
     };
     const matches = isDeepStrictEqual(observed, expected);
@@ -1634,8 +1637,8 @@ async function walk(serial: typeof EmulatorSerial.Type, exercise: ReadonlyArray<
   const apk = path.join(app, apkOutput(cloudProfile), `${variant}-${release ? "release" : "debug"}.apk`);
   await installGrace(serial, apk);
   await makeDeviceOwner(serial);
-  await shell(serial, `cmd package set-home-activity ${activity}`);
   const resolveHome = "cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME | tail -n 1";
+  if ((await shell(serial, resolveHome)).trim() !== activity) await shell(serial, `cmd package set-home-activity ${activity}`);
   await shell(serial, `until [ "$(${resolveHome})" = ${activity} ]; do sleep 1; done`, 600)
     .catch(async (error: unknown) => failing(`Waiting for Home to resolve to Grace rather than ${(await shell(serial, resolveHome).catch(String)).trim()}`)(error));
   const webView = /Current WebView package \(name, version\): \((.*)\)/.exec(await shell(serial, "dumpsys webviewupdate"))?.[1];
@@ -1659,8 +1662,14 @@ async function walk(serial: typeof EmulatorSerial.Type, exercise: ReadonlyArray<
 }
 
 async function visit(serial: typeof EmulatorSerial.Type, exercise: ReadonlyArray<InSession>, release: boolean, cloudProfile: CloudProfile, benchmark?: BenchmarkRun) {
-  const started = await shell(serial, "am start -W -a android.intent.action.MAIN -c android.intent.category.HOME", 120);
-  if (!started.includes(`Activity: ${activity}`)) throw new Error(`Grace is not Home on ${serial}:\n${started}`);
+  const inspectingPower = exercise.some((step) => "power" in step);
+  const alreadyHome = inspectingPower && (await shell(serial, "dumpsys activity activities | grep topResumedActivity || true")).includes(activity);
+  if (!alreadyHome) {
+    const started = await shell(serial, "am start -W -a android.intent.action.MAIN -c android.intent.category.HOME", 120);
+    if (!started.includes(`Activity: ${activity}`)) throw new Error(`Grace is not Home on ${serial}:\n${started}`);
+  }
+  if (inspectingPower) await shell(serial,
+    `until dumpsys window | grep -F mCurrentFocus= | grep -qF '${identity.appId}/'; do sleep 1; done`, 180);
   if (release) {
     const running = (await shell(serial, `for i in $(seq 120); do pidof ${identity.appId} && exit; sleep 1; done`, 180)).trim();
     if (!/^\d+$/.test(running)) throw new Error(`Expected one process of Grace's release build on ${serial}, found "${running}"`);
@@ -1668,14 +1677,15 @@ async function visit(serial: typeof EmulatorSerial.Type, exercise: ReadonlyArray
   }
   const debuggable = `grep -q "webview_devtools_remote_$pid$" /proc/net/unix && echo "$pid" && exit`;
   const waitForPid = `for i in $(seq 120); do pid=$(pidof ${identity.appId}); case "$pid" in *" "*) echo "$pid"; exit;; "") ;; *) ${debuggable};; esac; sleep 1; done`;
-  await withGracePage(serial, waitForPid, async (page, pid, listTargets) => {
+  let starting = inspectingPower;
+  const session = () => withGracePage(serial, waitForPid, async (page, pid, listTargets) => {
     const showing = (what: string) => async (error: unknown) =>
       failing(`${what}${await page.describe().then((shown) => ` (the page shows ${shown})`, () => "")}`)(error);
-    const inspectingPower = exercise.some((step) => "power" in step);
     if (inspectingPower) {
       const setup = `Boolean(document.querySelector('section[aria-label="Setting up"]'))`;
       const ready = AbortSignal.timeout(180_000);
       await page.until(`document.readyState === "complete" && (${setup} || ${selectedHome})`, ready);
+      starting = false;
       if (await page.value(setup, ready) === true) await page.step({ tap: "Close" }, ready);
       await page.until(`!${setup}`, ready);
     }
@@ -1692,6 +1702,12 @@ async function visit(serial: typeof EmulatorSerial.Type, exercise: ReadonlyArray
     }
     if (benchmark) await runBenchmark(benchmark, page, listTargets);
   }, 180, cloudProfile);
+  try {
+    await session();
+  } catch (error) {
+    if (!starting || !(error instanceof WebViewClosed)) throw error;
+    await session();
+  }
 }
 
 async function withGracePage(serial: typeof EmulatorSerial.Type, waitForPid: string, run: (page: Awaited<ReturnType<typeof devTools>>, pid: string, listTargets: () => Promise<typeof Targets.Type>) => Promise<void>, socketTimeoutSeconds = 180, cloudProfile: CloudProfile = standaloneProfile) {

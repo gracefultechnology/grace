@@ -15,7 +15,7 @@ import type { Interaction } from "../gen/app__interaction.effect.vibe"
 import { openSource, showsMail, told as mailTold } from "../gen/app__mailboxes.effect.vibe"
 import { audible } from "../gen/app__preferences.effect.vibe"
 import { fromPerson, type Origin } from "../gen/app__request.effect.vibe"
-import { accountDetails, Machine as Setup, webAccountId } from "../gen/app__setup.effect.vibe"
+import { accountDetails, type GraceAccount, Machine as Setup, managedReadAccountId, webAccountId } from "../gen/app__setup.effect.vibe"
 import { allowsManagedGuidedReading, batteryHelpCurrent, batteryHelpWaitMs, canConfirmGuidedNameCorrection, guidedDetails, guidedLinkObserved, hasNext, localPasswordCommands, Machine as Workspaces, mayGuideReadLink, needsRecoveredPublicTab, nextOutcome, priorGuidedMail, privateSurfaceActive, publicResultLoad, resumeAvailable, replyControlContext, replyControlsCurrent, usedSource, type Event, type GuidedEvidenceUse, type GuidedMail, type GuidedNameCorrection, type GuidedObservation, type GuidedStep, type PrivateTurn, type Workspace } from "../gen/app__workspace.effect.vibe"
 import { Agent, type GraceAction } from "./agent.vibe"
 import { BrowserGuide } from "./browserGuide.vibe"
@@ -135,20 +135,21 @@ const staticSystem = {
 error Unanswered { status: number }
 
 // spec/app/workspace.md, "Device changes and permission changes stop work before the new context is used"; spec/app/conversation.md, "A turn may start without her words, marked with where it came from"
+function helpOwner(account: GraceAccount) {
+  const details = accountDetails(account)
+  return account.tag + ":" + (details.tag === "TabletAccountKnown" ? details.accountId : managedReadAccountId(account))
+}
+
 effect function openForHelp(workspace: Workspaces.Shape, helping: Ref.Ref<boolean>, need: Help, accounts: Accounts.Shape, setup: Setup.Shape, saving: boolean, ask: (context: string, current?: (state: Workspace) => boolean) => Effect.Effect<boolean>) {
   const text = helpWith(need, try accounts.get())
   const context = try Effect.orDie(Effect.try(() => withhold({ text, passwords: [] })))
   if (try Ref.getAndSet(helping, true)) return
   try Effect.ensuring(effect {
-    const owner = effect () => {
-      const account = (try setup.get()).graceAccount
-      const details = accountDetails(account)
-      return details.tag === "TabletAccountKnown" ? details.accountId : account.tag
-    }
-    const requestedBy = saving ? try owner() : undefined
+    const requestedBy = saving ? helpOwner((try setup.get()).graceAccount) : undefined
     workspace.send({ type: "openGrace" }, sentBy("Person")) catch () => undefined
     workspace.send({ type: "interact", input: { tag: "Resize", expanded: false } }, sentBy("Person")) catch () => undefined
     const opened = try workspace.get()
+    if (saving && requestedBy !== helpOwner((try setup.get()).graceAccount)) return
     if (!saving || opened.device.reasoningAvailable) {
       try ask(context)
       return
@@ -156,12 +157,13 @@ effect function openForHelp(workspace: Workspaces.Shape, helping: Ref.Ref<boolea
     const current = (state: Workspace) => batteryHelpCurrent(opened, state) && !webView.hidden()
     if (!current(opened)) return
     const settled = Stream.filter(workspace.changes, (w) => w.device.reasoningAvailable || !current(w))
+    const changedOwner = Stream.filter(setup.changes, (s) => helpOwner(s.graceAccount) !== requestedBy)
     const left = Stream.merge(Stream.fromEventListener(webView.document, "visibilitychange"),
-      Stream.merge(Stream.drop(setup.changes, 1), Stream.drop(accounts.changes, 1)))
+      Stream.merge(changedOwner, Stream.drop(accounts.changes, 1)))
     const outcome = Stream.merge(Stream.map(settled, current), Stream.map(left, () => false))
     const ready = Effect.timeout(Stream.runHead(outcome), batteryHelpWaitMs) catch () => undefined
     if (ready !== undefined && Option.isSome(ready) && ready.value &&
-        requestedBy === (try owner()) && text === helpWith(need, try accounts.get())) try ask(context, current)
+        requestedBy === helpOwner((try setup.get()).graceAccount) && text === helpWith(need, try accounts.get())) try ask(context, current)
   }, Ref.set(helping, false))
 }
 

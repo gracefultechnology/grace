@@ -494,16 +494,16 @@ pure def setAvailability(w: Workspace, availability: Availability, by: Workspace
   { ...interrupted(device, w.browser, w), microphoneReports:
     if (microphoneOnly) w.microphoneReports + device.contextVersion - w.device.contextVersion else w.microphoneReports }
 pure val batteryHelpWaitMs: int = 20000
-pure def batteryHelpCurrent(opened: Workspace, current: Workspace): bool =
+pure def batteryHelpCurrent(opened: Workspace, after: Workspace): bool =
   val d = opened.device
-  val expected = if (current.device.reasoningAvailable) setAvailability(opened, {
+  val expected = if (after.device.reasoningAvailable) setAvailability(opened, {
     connection: d.connectivity, reasoning: true, microphone: d.microphoneAllowed, observation: d.observationAllowed
   }, Host) else opened
   not(d.reasoningAvailable) and d.connectivity == S::Online and d.readiness == S::Ready and
     A::isVisible(opened.assistant) and C::canHostTurn(opened.assistant.conversation, C::AskedForHelp, C::ConversationUser) and
-    not(privateSurfaceActive(current)) and not(localPasswordCommands(d)) and
-    current.device == expected.device and current.assistant == expected.assistant and
-    current.browser.revision == opened.browser.revision
+    not(privateSurfaceActive(after)) and not(localPasswordCommands(d)) and
+    after.device == expected.device and after.assistant == expected.assistant and
+    after.browser.revision == opened.browser.revision
 ```
 
 ### Her question about the page lets Grace read it until she leaves the browser or closes Grace
