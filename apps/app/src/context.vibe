@@ -22,7 +22,7 @@ import { namesCode, withhold } from "./private.ts"
 import { CarePlatform } from "./carePlatform.vibe"
 import { remindersOn, reminderTabletStatus, type TabletReminder } from "./care/reminders.ts"
 import { dayOf } from "./calendarWindow.vibe"
-import { Action, tapOnlyCareActions } from "./reply.schema.ts"
+import { actionKinds } from "./actionVocabulary.ts"
 import { SavedDetailsService } from "./savedDetails.vibe"
 import { commitmentTokensOf, observedOnActiveTab, Walkthrough } from "./walkthrough.vibe"
 import { formatRedactedPageLines, MAX_REDACTED_CONTROLS, type NotedPageDetail, type RedactedPageSummary, type WalkthroughTrajectoryEntry } from "./walkthrough.schema.ts"
@@ -148,39 +148,6 @@ const outcomes: Record<Outcome, string> = {
   NeedsCommitApproval: "requires a current review of the terms. Wait for the tablet to allow the next step",
   BlockedOrigin: "was stopped because the website moved to another domain"
 }
-
-schema Field { type?: string; enum?: string[]; description?: string }
-schema Kind { properties: Record<string, Field>; required: string[] }
-schema Kinds { anyOf: Kind[] }
-
-function shape(f: Field): string {
-  if (f.enum !== undefined) return f.enum.join(" | ")
-  return f.description ?? (f.type === "string" ? "words" : f.type ?? "words")
-}
-
-const described = (kind: Kind) =>
-  `{${Object.entries(kind.properties).map(([name, f]) => name === "kind" ? `"kind": "${shape(f)}"` : `"${name}${kind.required.includes(name) ? "" : "?"}": ${shape(f)}`).join(", ")}}`
-
-const kinds = Option.getOrElse(Schema.decodeUnknownOption(Kinds)(Schema.toJsonSchemaDocument(Action).schema), () => ({ anyOf: [] }))
-const known = new Set(kinds.anyOf.flatMap((kind) => kind.properties.kind?.enum ?? []))
-const omittedFromPromptVocabulary: ReadonlySet<string> = new Set([
-  ...tapOnlyCareActions,
-  "draftMessage",
-  "deleteAppointment",
-  "confirmAppointment",
-  "cancelAppointment",
-  "fill",
-  "ReachNamedPage",
-  "SortPublicListing",
-  "SearchPublicSite",
-  "ReadLatestRecord",
-])
-const promptKinds = kinds.anyOf.filter((kind) => {
-  const name = kind.properties.kind?.enum?.[0]
-  return name === undefined || !omittedFromPromptVocabulary.has(name)
-})
-
-export const vocabulary = `Each action is one object in "actions": ${promptKinds.map(described).join("; ")}. A field marked ? may be left out. An action written any other way is not done.`
 
 const mailTarget = (account: number, ref: string) => `mail:${account}:${ref}`
 const eventTarget = (key: number, id: string) => `event:${key}:${id}`
@@ -514,7 +481,7 @@ export function screen(s: Scene): Part {
 
 export type Last = { readonly notDone: readonly Applied[]; readonly unread: readonly string[] }
 
-const unreadReport = (kind: string) => known.has(kind)
+const unreadReport = (kind: string) => actionKinds.has(kind)
   ? `${kind} could not be read, so it was not done: write each field exactly as described, dates as YYYY-MM-DD and times as HH:MM`
   : `${kind} is not an action you can take, so it was not done`
 

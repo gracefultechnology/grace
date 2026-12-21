@@ -1,6 +1,7 @@
-// spec/app/conversation.md, "Story: Talk or type without losing the conversation"; spec/app/agentActions.md, "Only Margaret's own current turn makes Grace act, on any screen"; spec/app/localPii.md, "Story: Enable or disable local PII redaction and load or unload its model"
+// spec/app/workspace.md, "Grace's agent on the tablet is told every action the tablet can offer, and no other"; spec/app/conversation.md, "Story: Talk or type without losing the conversation"; spec/app/agentActions.md, "Only Margaret's own current turn makes Grace act, on any screen"; spec/app/localPii.md, "Story: Enable or disable local PII redaction and load or unload its model"
 import { configurePlannerProfile } from "../../../vendor/eliza/packages/agent-host/src/conversation/planner-profile.vibe"
 import type { AgentPlugin } from "../../../vendor/eliza/packages/agent-host/src/host/module.vibe"
+import { tabletVocabulary } from "../src/actionVocabulary.ts"
 import { GRACE_APP_GUIDE_SECTIONS } from "./appGuide.ts"
 
 export const GRACE_PRODUCT_PLUGIN_NAME = "@repo/app"
@@ -136,6 +137,8 @@ export function applyGracePlannerProfile(runtime: PlannerRuntime): void {
       coreTools: GRACE_CORE_TOOLS,
       appGuideSections: GRACE_APP_GUIDE_SECTIONS,
     })
+    const system = runtime.character.system ?? ""
+    if (!system.includes(tabletVocabulary)) runtime.character.system = [system, tabletVocabulary].filter(Boolean).join("\n\n")
   }
   apply()
   const init = runtimeInitPromise(runtime)
@@ -146,7 +149,7 @@ export function applyGracePlannerProfile(runtime: PlannerRuntime): void {
 
 export const graceProductPlugin: AgentPlugin = {
   name: GRACE_PRODUCT_PLUGIN_NAME,
-  description: "Grace Path E planner profile, local PII model toggle, and searchable tablet procedure guide.",
+  description: "Grace Path E planner profile, exact tablet action list, local PII model toggle, and searchable tablet procedure guide.",
   init: (_config, runtime) => {
     activeGraceRuntime = runtime as unknown as LocalPiiRuntime
     applyGracePlannerProfile(runtime)

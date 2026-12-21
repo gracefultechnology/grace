@@ -1,5 +1,5 @@
 // @vitest-environment happy-dom
-// spec/app/conversation.md, "Story: Talk or type without losing the conversation"; spec/app/agentActions.md, "Only Margaret's own current turn makes Grace act, on any screen"; spec/app/conversation.md, "Detected private content is removed before the conversation continues"; spec/app/localPii.md, "Story: Enable or disable local PII redaction and load or unload its model"
+// spec/app/conversation.md, "Story: Talk or type without losing the conversation"; spec/app/workspace.md, "Grace's agent on the tablet is told every action the tablet can offer, and no other"; spec/app/agentActions.md, "Only Margaret's own current turn makes Grace act, on any screen"; spec/app/conversation.md, "Detected private content is removed before the conversation continues"; spec/app/localPii.md, "Story: Enable or disable local PII redaction and load or unload its model"
 import { it } from "@effect/vitest"
 import { expect } from "vitest"
 import { executeToolSearch, plannerProfileOf, type configurePlannerProfile } from "../../../vendor/eliza/packages/agent-host/src/conversation/planner-profile.vibe"
@@ -12,8 +12,9 @@ import agentConfig from "../android/agent.json" with { type: "json" }
 import { initial as initialAccounts } from "../gen/app__accounts.ts"
 import { initial as initialMailChoices } from "../gen/app__mailboxes.ts"
 import { initial as initialProposal } from "../gen/app__proposal.ts"
-import { initial as initialWorkspace } from "../gen/app__workspace.ts"
-import { render, vocabulary, type Scene } from "../src/context.vibe"
+import { initial as initialWorkspace, replyActionsWithoutAControl, tabletAgentIsTold, tapOnlyReplyActions } from "../gen/app__workspace.ts"
+import { actionKinds, kindsWithoutTabletControl, tabletVocabulary, vocabulary } from "../src/actionVocabulary.ts"
+import { render, type Scene } from "../src/context.vibe"
 import { createKnownSecretRedactor, createLocalPiiSession, KNOWN_SECRET_PLACEHOLDER } from "../src/localPiiSession.ts"
 import { Action, Reply, tapOnlyCareActions } from "../src/reply.schema.ts"
 import { createStreamingScreener, extractStreamingReplyText, safeStreamingText, screenStreamingText } from "../src/streamText.ts"
@@ -25,6 +26,7 @@ type ToolSearchMessage = Parameters<typeof executeToolSearch>[1]
 function fakePlannerRuntime(initPromise?: Promise<void>) {
   return {
     getSetting: () => undefined,
+    character: { name: character.name, system: character.system },
     ...(initPromise === undefined ? {} : { initPromise }),
   } as unknown as PlannerRuntime & ToolSearchRuntime
 }
@@ -74,6 +76,7 @@ it.live("Path E product plugin configures core tools and searchable appGuideSect
     await initPromise
     await Promise.resolve()
     expect(plannerProfileOf(runtime).coreTools).toEqual(["IGNORE", "NONE", "REPLY"])
+    expect(runtime.character.system).toBe(`${character.system}\n\n${tabletVocabulary}`)
 
     const browserSearch = executeToolSearch(runtime, emptySearchMessage, [], {
       query: "walkthrough browser commitment point highlight",
@@ -324,13 +327,35 @@ it.live("localPiiSession pseudonymizes structured PII and createKnownSecretRedac
   })
 })
 
+it.live("The tablet's agent is told each action it can offer once, with its allowed values, and Path A keeps its own list", () => effect {
+  try Effect.try(() => {
+    const times = (list: string, kind: string) => list.split(`"kind": "${kind}"`).length - 1
+    for (const kind of actionKinds) {
+      expect(times(tabletVocabulary, kind), kind).toBe(tabletAgentIsTold(kind) ? 1 : 0)
+    }
+    expect([...kindsWithoutTabletControl].toSorted()).toEqual([...replyActionsWithoutAControl].toSorted())
+    expect([...tapOnlyCareActions].toSorted()).toEqual([...tapOnlyReplyActions].toSorted())
+    for (const kind of tapOnlyCareActions) {
+      expect(times(vocabulary, kind), kind).toBe(0)
+    }
+    expect(vocabulary).toContain('"kind": "forwardMessage"')
+
+    expect(tabletVocabulary).toContain('{"kind": "beginTask", "task": PayBill | BookAppointment | WebWalkthrough, "goal?": words, "site?": words')
+    expect(tabletVocabulary).toContain('{"kind": "walkthroughStep", "operation": click | fill | select | scroll | follow | dismissBlocker, "target": words')
+    expect(tabletVocabulary).toContain('{"kind": "SortPublicListing", "target": words, "direction": PriceAscending | PriceDescending}')
+    expect(tabletVocabulary).not.toMatch(/ReadMail|ReadCalendar|SaveMailAppointment/)
+    expect(tabletVocabulary).toContain("Only the person’s own tap submits a payment, a booking or an order.")
+    expect(tabletVocabulary).toContain("Never ask for or type a password, PIN or code.")
+  })
+})
+
 it.live("Path A vocabulary drops forbidden and redundant legacy aliases while keeping Reply decoding compatible", () => effect {
   try Effect.try(() => {
     for (const forbidden of tapOnlyCareActions) {
-      expect(vocabulary).not.toContain(`"kind":"${forbidden}"`)
+      expect(vocabulary).not.toContain(`"kind": "${forbidden}"`)
     }
     for (const alias of ["draftMessage", "deleteAppointment", "confirmAppointment", "cancelAppointment", "fill", "ReachNamedPage", "SortPublicListing", "SearchPublicSite", "ReadLatestRecord"]) {
-      expect(vocabulary).not.toContain(`"kind":"${alias}"`)
+      expect(vocabulary).not.toContain(`"kind": "${alias}"`)
     }
 
     const decoded = Schema.decodeUnknownSync(Reply)(JSON.stringify({

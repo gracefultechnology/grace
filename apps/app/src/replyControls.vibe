@@ -39,6 +39,7 @@ import { ManagedReads, type ManagedSnapshot, type ProposedWork } from "./managed
 import { websiteAddress } from "./origin.ts"
 import { isBlockedLoopbackNavigation } from "./openOffer.ts"
 import { withhold } from "./private.ts"
+import type { KindWithoutTabletControl } from "./actionVocabulary.ts"
 import type { Action, CareAction } from "./reply.schema.ts"
 import { CarePlatform, type CarePlatformSnapshot, isRemoteSessionStoppable, primaryHelperNameOf, resolveCircleMemberId } from "./carePlatform.vibe"
 import { FileLibrary } from "./fileLibrary.vibe"
@@ -291,6 +292,8 @@ function safeText(text: string, max: number) {
   return text.length <= max && withhold({ text, passwords: [] }) === text
 }
 
+const withoutControl = (_kind: KindWithoutTabletControl) => undefined
+
 function plan(action: Suggested, w: Workspace, { managed, fileSearch, care, hasProposal, reminders }: RequestScene): Control | undefined {
   if (isCareAction(action)) {
     const planned = careStep(action, care)
@@ -431,7 +434,8 @@ function plan(action: Suggested, w: Workspace, { managed, fileSearch, care, hasP
       return w.commitment.stage !== "Empty" && !privateSurfaceActive(w)
         ? { kind: "declineCommitment", title: "Cancel submission" }
         : undefined
-    default: return undefined
+    case "proposeReadPlan": return undefined
+    default: return withoutControl(action.kind)
   }
 }
 

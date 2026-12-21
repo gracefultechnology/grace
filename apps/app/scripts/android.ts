@@ -435,7 +435,10 @@ const NodeLock = Schema.Struct({ ...NodeToolchain, sourceSha256: Digest, buildCo
   abi: Abi, sha256: Digest, archiveSha256: Digest, url: SourceArtifact,
 })) });
 const BundlePin = Schema.Struct({ schema: Schema.Literal(1), sourceCommit: Commit, plugins: Schema.Array(Schema.String) });
-const agentBundleInputs = ["agent/entry.vibe", "agent/graceProductPlugin.vibe", "agent/appGuide.ts", "agent/policy.json"];
+const agentBundleInputs = [
+  "agent/entry.vibe", "agent/graceProductPlugin.vibe", "agent/appGuide.ts", "agent/policy.json",
+  "src/actionVocabulary.ts", "src/reply.schema.ts",
+];
 
 function agentBundleInputDigest() {
   const hash = createHash("sha256");

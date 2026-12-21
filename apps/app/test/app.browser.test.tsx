@@ -794,6 +794,38 @@ it("Health questions and replies are screened on the tablet", async () => {
   expect(requests.length).toBe(11);
 });
 
+it('Start a website task from the tablet agent (spec/app/workspace.md, "Grace\'s agent on the tablet is told every action the tablet can offer, and no other")', async () => {
+  const { agent, requests, answer } = deviceAgent();
+  const runtime = ManagedRuntime.make(application(undefined, undefined, { native: true, agent }));
+  await mount(runtime);
+  const workspace = await runtime.runPromise(Workspaces);
+  await expect.poll(() => runtime.runSync(workspace.get()).device.reasoningAvailable).toBe(true);
+  await act(() => userEvent.click(page.getByRole("button", { name: "Ask Grace" })));
+  const say = async (text: string) => {
+    await act(() => page.getByRole("textbox", { name: "Message to Grace" }).fill(text));
+    await act(() => userEvent.click(page.getByRole("button", { name: "Send", exact: true })));
+  };
+  const begin = (task: string) => ({
+    text: "I can help with that.", isQuestion: false, answers: [],
+    actions: [{ kind: "beginTask", task, goal: "Pay my Portal bill", site: "https://portal.example/", name: "Portal" }],
+  });
+  const open = page.getByRole("button", { name: "Yes, open Portal", exact: true });
+
+  await say("Can you help me pay my Portal bill?");
+  await expect.poll(() => sentTurn(requests[0]?.body).said).toBe("Can you help me pay my Portal bill?");
+  await answer(0, begin("payTheBill"));
+  await expect.element(page.getByText("I can help with that.", { exact: true })).toBeVisible();
+  expect(open.query()).toBeNull();
+
+  await say("Open Portal so I can pay it.");
+  await expect.poll(() => sentTurn(requests[1]?.body).shown).toContain("beginTask could not be read");
+  await answer(1, begin("PayBill"));
+  await expect.element(page.getByText("Shall I open the internet and go to Portal?")).toBeVisible();
+  expect(runtime.runSync(workspace.get()).device.surface).toBe("Home");
+  await act(() => userEvent.click(open));
+  await expect.element(page.getByText("I’ll open Portal’s website. Would you like to watch me do it?")).toBeVisible();
+});
+
 it.each(emergencyMoments)('No hazard report control is offered through %s (spec/app/workspace.md, "A reply offers controls for its current turn and visible context")', async (moment) => {
   const replies: string[] = [];
   const { agent, requests } = deviceAgent(() => replies.length > 0 ? Promise.resolve(replies.shift()!) : new Promise(() => undefined));
