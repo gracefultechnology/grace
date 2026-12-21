@@ -27,7 +27,9 @@ seeded demo mail in the prototype are presentation, not policy.
 
 Every account has an issued number, an address, a name no other account has,
 a colour from five and the From name its email goes out under. The settings page shows the account it names and
-asks about removing only the account it shows, never while signing in.
+asks about removing only the account it shows, never while signing in. Saved
+accounts the tablet cannot read whole are never used in part: it starts with
+none.
 
 ```quint
 type AccountActor = AccountPerson | AccountConnector | AccountHost

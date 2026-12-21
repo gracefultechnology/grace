@@ -1187,7 +1187,8 @@ independent. `revision` orders local edits for exact-content approval;
 when content is unchanged. None substitutes for another.
 
 Startup hydrates this mailbox's durable state before dispatching `restartMailbox`;
-`initial` is only for a mailbox with no history. Restart preserves account binding,
+`initial` is only for a mailbox with no history, or whose saved state cannot be
+read whole, which is never used in part. Restart preserves account binding,
 retired versions, drafts and issued operation IDs. An older saved mailbox without a
 draft count starts with the initial count until the provider reports one. An
 already stored count survives restart. Restart invalidates read callbacks

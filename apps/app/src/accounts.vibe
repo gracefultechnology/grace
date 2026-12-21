@@ -27,7 +27,7 @@ const readRows = Schema.decodeUnknownOption(Schema.Array(rawRecord))
 function upgradedAccounts(text: string) {
   const raw = Option.getOrUndefined(readRecord(text))
   if (raw === undefined) return undefined
-  if (parseAccounts(raw) !== undefined) return text
+  if (parseAccounts(raw) !== undefined) return JSON.stringify(raw)
   const rows = Option.getOrUndefined(readRows(raw.accounts))
   const signIn = Option.getOrUndefined(readSignIn(raw.signIn))
   if (rows === undefined || signIn === undefined) return undefined
@@ -45,7 +45,7 @@ const proposalKey = "proposal"
 
 function validProposal(text: string) {
   const raw = Option.getOrUndefined(readRecord(text))
-  return raw !== undefined && parseProposal(raw) !== undefined ? text : undefined
+  return raw !== undefined && parseProposal(raw) !== undefined ? JSON.stringify(raw) : undefined
 }
 
 const accountStorage = Layer.unwrap(effect {

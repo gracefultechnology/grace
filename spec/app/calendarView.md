@@ -37,6 +37,8 @@ Discovered by the proof: publishing a persisted row requires the collection's
 owner, calendar and display timezone to be bound first. An event's own timezone
 cannot establish the collection's independently chosen display timezone.
 A needs-sign-in report also requires a bound provider collection.
+A saved calendar the tablet cannot read whole is never used in part: the
+calendar starts empty.
 
 A new bill occurrence published into a series that already has live saved
 members must pass Calendar's `followingAllowed` against each of them: it comes
