@@ -1,7 +1,7 @@
 // spec/app/setup.md, "Story: Sign in to Grace and manage my subscription"; spec/app/setup.md, "Story: Approve a password backup in my browser"
 // spec/app/conversation.md, "Story: Talk with Grace through her cloud voice"; spec/platform/phiEnclave.md, "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation"
 // spec/cloud/index.md, "Story: Route hosted browser sessions and Stripe webhooks through Grace Cloud"; spec/cloud/index.md, "Story: Keep browser session tokens secret at the cloud gateway"; spec/cloud/index.md, "Story: Keep inference cache credentials secret at the cloud gateway"
-import { cachedGraceReadOnlyCloudWorker, nativeAssetLinks, type CloudBindings } from "@elizaos/cloud-worker"
+import { cachedGoogleMountReadOnlyWorker, nativeAssetLinks, type CloudBindings } from "@elizaos/cloud-worker"
 import { ManagedRuntime } from "effect"
 import { HttpServerResponse } from "effect/http"
 import type { Receipt, Sender } from "../gen/_machine.ts"
@@ -374,7 +374,7 @@ function scopeResponse(status: number, payload: unknown) {
   return HttpServerResponse.toWeb(HttpServerResponse.jsonUnsafe(payload, { status, headers: { "cache-control": "private, no-store" } }))
 }
 
-const cloud = cachedGraceReadOnlyCloudWorker<GraceCloud>(async (request, _env, db, account) => {
+const cloud = cachedGoogleMountReadOnlyWorker<GraceCloud>(async (request, _env, db, account) => {
   const pathname = new URL(request.url).pathname
   if (!matchesEndpoint(filesScopeRoute.instance, request.method, pathname, validateGatewayParam)) return scopeResponse(404, { error: "not_found" })
   const token = browserSessionToken(request)

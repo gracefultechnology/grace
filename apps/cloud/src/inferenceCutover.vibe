@@ -1,5 +1,5 @@
 // spec/app/conversation.md, "Story: Talk with Grace through her cloud voice"
-import { type InferenceCache, legacyInferenceReplayKey, readIdentity, Store } from "@elizaos/cloud-worker"
+import { type InferenceCache, directInferenceReplayKey, readIdentity, Store } from "@elizaos/cloud-worker"
 
 error CutoverRefused { problem: string }
 
@@ -45,7 +45,7 @@ effect function command(cache: InferenceCache, args: ReadonlyArray<string | numb
 effect function replay(cache: InferenceCache, prefix: string, previous: string, state: Replay["state"]): Replay!CutoverRefused {
   const match = previous.startsWith(prefix) ? fingerprint.exec(previous.slice(prefix.length)) : null
   if (!match || !match[1] || !match[2] || !match[3]) throw new CutoverRefused({ problem: "an old request has an unrecognized fingerprint" })
-  return { key: legacyInferenceReplayKey(cache, match[1], match[2] === "chat" ? "inference" : "speech"), digest: match[3], state }
+  return { key: directInferenceReplayKey(cache, match[1], match[2] === "chat" ? "inference" : "speech"), digest: match[3], state }
 }
 
 effect function copyPage(cache: InferenceCache, page: ReadonlyArray<Replay>) {

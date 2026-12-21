@@ -301,7 +301,7 @@ it('Use a standalone vault and private typed guidance (spec/app/index.md, "Story
   let shown = false;
   const vault: PasswordVault = {
     status: () => Promise.resolve(needsMigration
-      ? { ...foregroundVault, locked: true, reason: "legacy-authorization-required" }
+      ? { ...foregroundVault, locked: true, reason: "key-authorization-required" }
       : foregroundVault),
     lock: () => { lockRequests += 1; return Promise.resolve(); },
     unlock: () => {
