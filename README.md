@@ -73,7 +73,7 @@ Before switching Grace to the read-only Worker, prepare the new release and fini
 prepaid ticket reconciliation. Keep the old scheduled reconciliation running
 until it has settled and pruned every ticket. Apply the pinned database migrations with
 the ordinary migration command. The Worker Redis user needs its existing commands
-plus `MGET`, `ZCARD`, `ZREMRANGEBYSCORE`, `ZREVRANGE` and `ZSCORE` on the
+plus `HSCAN`, `MGET`, `ZCARD`, `ZREMRANGEBYSCORE`, `ZREVRANGE` and `ZSCORE` on the
 single deployment namespace returned by `inferenceCacheFor`. The separate
 `replay-inventory` Redis user has `SCAN` on this dedicated cache and `GET` on
 the previous ledger and archived epoch. With the reviewed environment's database
@@ -104,7 +104,11 @@ the same environment and run
 The operation checks the database identity and confirms the previous cache admission
 is paused. It imports and verifies client replay receipts, keeps settled realtime
 speech windows in their original SQL audit rows and rotates the SQL epoch so a
-previous Worker cannot reactivate it. A retry resumes the same transfer. Keep traffic paused if the transfer
+previous Worker cannot reactivate it. A retry resumes the same transfer. It also
+carries replay receipts from the archive name an earlier release used to the name
+the current Worker reads. Where an earlier release already retired the tickets,
+export the inventory and run it once more before the current Worker takes traffic,
+or an old request sent again can be charged a second time. Keep traffic paused if the transfer
 fails. After it succeeds, send traffic only to the read-only Worker and run
 its scheduled accounting against the same database and cache. Redeploying the
 prepaid Worker requires a separate recovery of its admission epoch and SQL fence.

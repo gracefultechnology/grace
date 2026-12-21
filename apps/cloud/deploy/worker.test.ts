@@ -284,8 +284,14 @@ test('retire prepaid speech and chat after preserving each account’s receipts 
   const hello = digestOf("hello");
   const speak = digestOf("speak");
   const retry = digestOf("retry");
+  const archived = digestOf("archived");
   const requests = `${namespace}request:customer:`;
-  pg.sql(`CREATE TABLE cached_admission_cutover(singleton boolean PRIMARY KEY, epoch text, sealed boolean);
+  const earlierArchive = `${cache.prefix}legacy:replay:customer:`;
+  yield* Effect.promise(() => cache.command(["HSET", earlierArchive + "inference", archived, "chargeable", hello, "chargeable"]));
+  yield* Effect.promise(() => cache.command(["HSET", earlierArchive + "speech", archived, "free"]));
+  pg.sql(`CREATE TABLE organizations(id text PRIMARY KEY);
+    INSERT INTO organizations VALUES ('customer'),('someone-else');
+    CREATE TABLE cached_admission_cutover(singleton boolean PRIMARY KEY, epoch text, sealed boolean);
     CREATE TABLE cached_service_tickets(hold_key text PRIMARY KEY,organization_id text,service text,request_fingerprint text,receipt text,reconciled_at bigint,cache_pruned_at bigint);
     INSERT INTO cached_admission_cutover VALUES (true,'epoch-a',true);
     INSERT INTO cached_service_tickets VALUES ('a','customer','chat','${requests}chat:${hello}','{"kind":"known","actual":9}',1,1),
@@ -335,8 +341,8 @@ test('retire prepaid speech and chat after preserving each account’s receipts 
   expect(yield* Effect.promise(() => cache.command(["EVAL", activate, 1, namespace, "epoch-a"]))).toBe(0);
   yield* Effect.promise(retire);
   expect(yield* Effect.promise(() => cache.command(["GET", namespace + "ledger"]))).toBeNull();
-  expect(yield* Effect.promise(() => cache.command(["HGET", directInferenceReplayKey(cache, "customer", "inference"), hello]))).toBe("chargeable");
-  expect(yield* Effect.promise(() => cache.command(["HMGET", directInferenceReplayKey(cache, "customer", "speech"), speak, retry]))).toEqual(["free", "chargeable"]);
+  expect(yield* Effect.promise(() => cache.command(["HMGET", directInferenceReplayKey(cache, "customer", "inference"), hello, archived]))).toEqual(["chargeable", "chargeable"]);
+  expect(yield* Effect.promise(() => cache.command(["HMGET", directInferenceReplayKey(cache, "customer", "speech"), speak, retry, archived]))).toEqual(["free", "chargeable", "free"]);
   expect(yield* Effect.promise(() => cache.command(["EXISTS", directInferenceReplayKey(cache, "someone-else", "speech")]))).toBe(0);
   const recorded = yield* Effect.promise(() => restControl.requests({ method: "POST", path: "/" }));
   expect(recorded.length).toBeGreaterThan(0);
