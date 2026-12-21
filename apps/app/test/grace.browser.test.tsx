@@ -1049,6 +1049,8 @@ it("Path B warms on open, ignores provisional tokens, streams settled reply text
   await emit({ type: "token", fullText: '{"text": "Provisional correction that must never appear', provisional: true });
   await expect.element(page.getByText("Once upon a sunny morning, a robin", { exact: true })).toBeVisible();
   expect(page.getByText(/Provisional correction/).query()).toBeNull();
+  await emit({ type: "token", fullText: "Once upon a sunny morning, a robin sang" });
+  await expect.element(page.getByText("Once upon a sunny morning, a robin sang", { exact: true })).toBeVisible();
 
   const finalText = "Once upon a sunny morning, a robin sang outside the kitchen window.";
   const bargedIn = runtime.runPromise(Stream.runHead(Stream.mapEffect(
