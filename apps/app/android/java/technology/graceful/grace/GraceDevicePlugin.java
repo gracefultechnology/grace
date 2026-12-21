@@ -67,8 +67,9 @@ public class GraceDevicePlugin extends Plugin {
  // spec/app/shell.md, "Low battery pauses background work and lets Android sleep"
  @PluginMethod public void setPowerDemand(PluginCall call) {
   Boolean agent = call.getBoolean("agent");
+  Boolean working = call.getBoolean("working");
   Boolean idle = call.getBoolean("idle");
-  if (agent == null || idle == null || (agent && idle)) {
+  if (agent == null || working == null || idle == null || ((agent || working) && idle)) {
    call.reject("Invalid power demand", "invalid-demand");
    return;
   }
@@ -77,7 +78,7 @@ public class GraceDevicePlugin extends Plugin {
     call.reject("Device unavailable", "device_unavailable");
     return;
    }
-   activity.setPowerDemand(agent, idle);
+   activity.setPowerDemand(agent, working, idle);
    call.resolve();
   });
  }

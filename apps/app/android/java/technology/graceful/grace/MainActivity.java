@@ -321,12 +321,11 @@ public class MainActivity extends ElizaBridgeActivity {
  // spec/app/shell.md, "Low battery pauses background work and lets Android sleep"
  boolean agentRequested() { return agentRequested; }
 
- void setPowerDemand(boolean agent, boolean allowSleep) {
-  if (agentRequested == agent && idle == allowSleep) return;
+ void setPowerDemand(boolean agent, boolean working, boolean allowSleep) {
+  boolean opened = agent && !agentRequested;
   agentRequested = agent;
   idle = allowSleep;
-  GracePower power = GracePower.get(this);
-  if (power.saving()) power.reconcile(this);
+  GracePower.get(this).demand(this, opened, working);
   scheduleSleep();
  }
 
@@ -345,7 +344,6 @@ public class MainActivity extends ElizaBridgeActivity {
  private void scheduleSleep() {
   mainHandler.removeCallbacks(sleepDisplay);
   if (!maySleep()) return;
-  getWindow().clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
   mainHandler.postDelayed(sleepDisplay, BuildConfig.LOW_BATTERY_IDLE_MS);
  }
 

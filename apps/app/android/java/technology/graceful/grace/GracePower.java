@@ -7,23 +7,38 @@ import android.content.Intent;
 import android.content.IntentFilter;
 import android.content.SharedPreferences;
 import android.os.BatteryManager;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.PowerManager;
+import android.os.SystemClock;
 import androidx.core.content.ContextCompat;
 
 final class GracePower extends BroadcastReceiver {
+ private final Handler main = new Handler(Looper.getMainLooper());
  private SharedPreferences history;
  private MainActivity visible;
  private volatile boolean saving;
- private volatile boolean requested;
+ private volatile boolean kept;
+ private boolean asked;
+ private boolean working;
+ private boolean known;
+ private long restingSince;
  private int percent = -1;
+ private Runnable rest;
 
  static GracePower get(Context context) {
   return ((GraceApplication) context.getApplicationContext()).power;
  }
 
+ static boolean keepsAgent(boolean saving, boolean asked, boolean working, long restedMs) {
+  return !saving || asked || restedMs < (working ? BuildConfig.AGENT_WORK_MS : BuildConfig.AGENT_REST_MS);
+ }
+
  void observe(Context context) {
   history = context.createDeviceProtectedStorageContext().getSharedPreferences("grace-power", Context.MODE_PRIVATE);
   saving = history.getBoolean("saving", false);
+  Context application = context.getApplicationContext();
+  rest = () -> reconcile(application);
   IntentFilter filter = new IntentFilter(Intent.ACTION_BATTERY_CHANGED);
   filter.addAction(Intent.ACTION_SCREEN_OFF);
   filter.addAction(Intent.ACTION_SCREEN_ON);
@@ -42,13 +57,13 @@ final class GracePower extends BroadcastReceiver {
    saving = next;
    history.edit().putBoolean("saving", saving).apply();
    if (visible != null) visible.batteryChanged();
-  } else if (!saving && !Intent.ACTION_SCREEN_ON.equals(intent.getAction())) return;
+  }
   reconcile(context);
  }
 
  int percent() { return percent; }
  boolean saving() { return saving; }
- boolean allowsAgent() { return !saving || requested; }
+ boolean allowsAgent() { return !saving || kept; }
 
  void start(MainActivity activity) {
   visible = activity;
@@ -61,10 +76,36 @@ final class GracePower extends BroadcastReceiver {
   reconcile(activity);
  }
 
- void reconcile(Context context) {
+ void demand(MainActivity activity, boolean opened, boolean live) {
+  if (live && !working) restFrom();
+  working = live;
+  if (saving) reconcile(activity);
+  else {
+   track(activity);
+   if (opened) GraceAgentService.recover(activity);
+  }
+ }
+
+ private void restFrom() {
+  known = true;
+  restingSince = SystemClock.elapsedRealtime();
+ }
+
+ private boolean track(Context context) {
   boolean interactive = visible != null && context.getSystemService(PowerManager.class).isInteractive();
-  requested = interactive && visible.agentRequested();
+  boolean asks = interactive && visible.agentRequested();
+  if (asked && !asks) restFrom();
+  asked = asks;
+  return interactive;
+ }
+
+ void reconcile(Context context) {
+  main.removeCallbacks(rest);
+  boolean interactive = track(context);
+  long rested = known ? SystemClock.elapsedRealtime() - restingSince : Long.MAX_VALUE;
+  kept = keepsAgent(true, asked, working, rested);
   if (!allowsAgent()) GraceAgentService.suspend(context);
   else if (interactive) GraceAgentService.resume(context);
+  if (saving && kept && !asked) main.postDelayed(rest, (working ? BuildConfig.AGENT_WORK_MS : BuildConfig.AGENT_REST_MS) - rested);
  }
 }

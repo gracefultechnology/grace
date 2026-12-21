@@ -11,6 +11,7 @@ import java.io.FileOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.lang.reflect.Method;
+import org.json.JSONException;
 
 public class GraceAgentService extends EmbeddedAgentService {
  private static final String LOCAL_PII_ASSETS_DIR = "grace-pii";
@@ -122,6 +123,15 @@ public class GraceAgentService extends EmbeddedAgentService {
   if (GracePasswordsOwner.accountChanging() || !GracePower.get(context).allowsAgent()) return;
   if (restartOwed) restart(context);
   else if (!alive) start(context, null);
+  else recover(context);
+ }
+
+ // spec/app/shell.md, "A failed agent starts again when Grace is next opened or shown"
+ static void recover(Context context) {
+  if (GracePasswordsOwner.accountChanging() || !GracePower.get(context).allowsAgent() || !alive || restartOwed) return;
+  try {
+   if ("failed".equals(statusFor(GraceAgentService.class, true, "").getString("state"))) start(context, null);
+  } catch (JSONException unreadable) { }
  }
 
  static void deviceCredentialChanged(Context context) {

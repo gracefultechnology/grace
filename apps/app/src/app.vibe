@@ -26,7 +26,7 @@ import type { EmbeddedAgent } from "./agentPlugin.ts"
 import { machine as pageLayers } from "../gen/app__surface.effect.vibe"
 import { machine as mailChoices } from "../gen/app__mailboxes.effect.vibe"
 import { machine as websiteRequests } from "../gen/app__websiteRequests.effect.vibe"
-import { Machine as Workspaces, needsAgent } from "../gen/app__workspace.effect.vibe"
+import { agentWorking, Machine as Workspaces, needsAgent } from "../gen/app__workspace.effect.vibe"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import { accounts, signIns } from "./accounts.vibe"
 import { calendarFeeds, calendars } from "./calendar.vibe"
@@ -80,9 +80,9 @@ const reportPowerDemand = (display: PreferenceDevice | undefined) => Layer.effec
       care.remote.phase === "Ringing" || care.remote.phase === "Live" || isRemoteSessionStoppable(care.remote.sharePhase) ||
       care.music.playback === "Loading" || care.music.playback === "Playing" ||
       care.videos.playback === "VideoLoading" || care.videos.playback === "VideoPlaying"
-    return powerDemand(w.device, practice || needsAgent(w), busy)
+    return powerDemand(w.device, practice || needsAgent(w), agentWorking(w), busy)
   })
-  const changed = Stream.changesWith(demand, (a, b) => a.agent === b.agent && a.idle === b.idle)
+  const changed = Stream.changesWith(demand, (a, b) => a.agent === b.agent && a.working === b.working && a.idle === b.idle)
   const call = graceDevicePowerDemandCall.instance
   try fork.scoped Stream.runForEach(changed, (input) =>
     Effect.ignore(runNativeCall(call, nativePlatformFor(call), () => tryPromise(() => send(input)))))

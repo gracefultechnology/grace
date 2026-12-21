@@ -17,7 +17,7 @@ import { manifestFacts, parseApkSignerDigest } from "@elizaos/os";
 import { resolveAndroidSdkRoot, resolveJavaHome } from "@elizaos/os/android/toolchain.ts";
 import config, { androidPaths, CloudProfile, cloudProfiles, standaloneProfile } from "../capacitor.config.ts";
 import { dueArrivalMs, dueDisplayMs } from "../gen/app__notices.ts";
-import { lowBatteryIdleMs, lowBatteryPercent, recoveredBatteryPercent } from "../gen/app__shell.ts";
+import { agentRestMs, agentWorkMs, lowBatteryIdleMs, lowBatteryPercent, recoveredBatteryPercent } from "../gen/app__shell.ts";
 import { stageWebsiteBrowser } from "./website-twins.ts";
 
 const app = path.resolve(import.meta.dirname, "..");
@@ -694,6 +694,8 @@ function buildAndroid({
         { name: "LOW_BATTERY_PERCENT", type: "int" as const, value: lowBatteryPercent },
         { name: "RECOVERED_BATTERY_PERCENT", type: "int" as const, value: recoveredBatteryPercent },
         { name: "LOW_BATTERY_IDLE_MS", type: "int" as const, value: lowBatteryIdleMs },
+        { name: "AGENT_REST_MS", type: "int" as const, value: agentRestMs },
+        { name: "AGENT_WORK_MS", type: "int" as const, value: agentWorkMs },
         { name: "DUE_ARRIVAL_MS", type: "int" as const, value: dueArrivalMs },
         { name: "DUE_DISPLAY_MS", type: "int" as const, value: dueDisplayMs },
         ...Object.entries({
@@ -1514,7 +1516,7 @@ function unpin(serial: typeof EmulatorSerial.Type) {
 
 // spec/app/shell.md, "Low battery pauses background work and lets Android sleep"; spec/app/wake.md, "Settings and the sleep screen say when wake detection is unavailable"
 async function observePower(serial: typeof EmulatorSerial.Type, expected: typeof PowerReading.Type) {
-  const deadline = performance.now() + (expected.screen === "Asleep" ? 80_000 : 30_000);
+  const deadline = performance.now() + (expected.agent === "stopped" ? agentRestMs + 30_000 : expected.screen === "Asleep" ? 80_000 : 30_000);
   const inspect = `dumpsys power | grep 'mWakefulness=' && dumpsys activity services ${identity.appId}/.GraceAgentService && cmd appops get ${identity.appId} RECORD_AUDIO`;
   let matched = false;
   for (;;) {
