@@ -780,7 +780,10 @@ diagnostic app-switch key sent over USB can show Lenovo's recent-apps view
 while the tablet remains pinned. Notifications being unavailable, a due
 reminder, an incoming call and "Your car is here" instead bring Grace to the
 front, over the browser too, and wake the sleeping screen into their sheet
-([Notices](./notices.md)).
+([Notices](./notices.md)). While Android has turned the display off, only
+what is due by the tablet's own clock lights it: a reminder or an
+appointment. An incoming call and "Your car is here" arrive through Grace's
+page, which may be paused then, and can wait until the display is on.
 
 ```quint
 pure def sharesTheScreen(systemControl: SystemControl): bool =

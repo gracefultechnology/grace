@@ -196,11 +196,12 @@ final class ManagedCalendarReminders {
   return result;
  }
 
+ // spec/app/notices.md, "A due appointment waits in the notice place, and reaches Android only on a tablet Grace does not manage"
  static void postBackground(Context context) {
   WORK.execute(() -> {
    synchronized (GracePasswordsOwner.class) {
     try {
-     if (GraceRemindersPlugin.isForeground(context)) return;
+     if (GraceDueWake.delivery(context) != GraceDueWake.Delivery.ANDROID_NOTIFICATION) return;
      var engine = GraceRemindersPlugin.reminderEngine(context);
      var reminders = due(context);
      for (int i = 0; i < reminders.length(); i++) engine.deliverDue(reminders.getJSONObject(i).getString("id"));

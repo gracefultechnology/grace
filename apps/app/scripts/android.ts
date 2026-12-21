@@ -16,6 +16,7 @@ import { generateAndroidConsumerHost } from "@elizaos/os/android/consumer-host.m
 import { manifestFacts, parseApkSignerDigest } from "@elizaos/os";
 import { resolveAndroidSdkRoot, resolveJavaHome } from "@elizaos/os/android/toolchain.ts";
 import config, { androidPaths, CloudProfile, cloudProfiles, standaloneProfile } from "../capacitor.config.ts";
+import { dueArrivalMs, dueDisplayMs } from "../gen/app__notices.ts";
 import { lowBatteryIdleMs, lowBatteryPercent, recoveredBatteryPercent } from "../gen/app__shell.ts";
 import { stageWebsiteBrowser } from "./website-twins.ts";
 
@@ -693,6 +694,8 @@ function buildAndroid({
         { name: "LOW_BATTERY_PERCENT", type: "int" as const, value: lowBatteryPercent },
         { name: "RECOVERED_BATTERY_PERCENT", type: "int" as const, value: recoveredBatteryPercent },
         { name: "LOW_BATTERY_IDLE_MS", type: "int" as const, value: lowBatteryIdleMs },
+        { name: "DUE_ARRIVAL_MS", type: "int" as const, value: dueArrivalMs },
+        { name: "DUE_DISPLAY_MS", type: "int" as const, value: dueDisplayMs },
         ...Object.entries({
           CLOUD_PROFILE: cloudProfile, CLOUD_ENVIRONMENT: selected.environment, CLOUD_API_ORIGIN: selected.apiOrigin,
           CLOUD_WEB_ORIGIN: selected.webOrigin, CLOUD_CALLBACK_PATH: selected.callbackPath,
