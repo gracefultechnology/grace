@@ -438,7 +438,7 @@ it("Website downloads, file chooser, and blocked sign-in", async () => {
   await verifyQa();
 });
 
-it.each(["later winner", "earlier winner", "tied latest", "changed scope", "mismatched detail", "wrong record kind", "ambiguous collection", "conflicting counts", "unclear count", "conflicting account", "private form", "newsletter list", "unverified account", "same-name account switch", "short dates", "public list"] as const)('Check the latest item across record pages ($0) (spec/app/workspace.md, "Story: Follow one reviewed plan across apps")', async (scenario) => {
+it.each(["later winner", "earlier winner", "tied latest", "changed scope", "mismatched detail", "wrong record kind", "ambiguous collection", "conflicting counts", "unclear count", "conflicting account", "private form", "newsletter list", "unverified account", "same-name account switch", "short dates", "public list", "deeply nested list"] as const)('Check the latest item across record pages ($0) (spec/app/workspace.md, "Story: Follow one reviewed plan across apps")', async (scenario) => {
   localStorage.clear();
   const status = scenario === "earlier winner" ? "cancelled" : "completed";
   const requested = `Show the most recent ${status} order`;
@@ -532,7 +532,7 @@ it.each(["later winner", "earlier winner", "tied latest", "changed scope", "mism
     expect(await route({ kind: "requests" })).toEqual({ count: 0, leaked: false });
     return;
   }
-  if (scenario === "public list") {
+  if (scenario === "public list" || scenario === "deeply nested list") {
     await point();
     await follow("/view/1");
     await userEvent.click(check);
