@@ -2,8 +2,8 @@ name: fuzz
 
 # The fixed nightly profile checks 20,000 values with seed 2. One lane runs its simulations, proofs, traces and
 # page exploration, and the other its property tests; repeat both with `pnpm all check -- --nightly`.
-# The application, CLI and browser suites run on runners of their own, always afresh. The shrunk
-# counterexamples a failing job saves come back as a pull request into the checked branch.
+# The application, CLI and browser suites run on runners of their own, always afresh. The rules lane alone
+# replays the drivers, so the shrunk counterexamples it saves come back as one pull request into the checked branch.
 on:
   schedule:
     - cron: "17 4 * * *"
@@ -15,20 +15,20 @@ env:
 
 jobs:
   vibestack-nightly-check:
-    name: fuzz (${{ matrix.lane }})
+    name: fuzz (${{ matrix.suite }})
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
         include:
-          - lane: rules
+          - suite: rules
             select: --skip-tests
-          - lane: values
+          - suite: values
             select: --only tests
     environment: &cache-environment
       name: turbo-cache-read
       deployment: false
-    permissions: &save-permissions
+    permissions:
       contents: write
       pull-requests: write
     env: &cache-env
@@ -42,40 +42,40 @@ jobs:
         with:
           ref: ${{ env.CHECKED_BRANCH }}
           submodules: true
-      - uses: ./.github/actions/setup
+      - id: setup
+        uses: ./.github/actions/setup
         with:
           cache-verification: "false"
       - &build
         name: Build what the checks and tests read
-        run: pnpm all build @repo/ui#gen --concurrency=4 --log-order=stream
+        run: pnpm all build @repo/ui#gen --concurrency=4 --continue=dependencies-successful --log-order=stream
       # --nightly bypasses the inner verification cache and always exercises the real application.
-      - name: Check the ${{ matrix.lane }} with the nightly profile
+      - name: Check the ${{ matrix.suite }} with the nightly profile
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         run: pnpm all //#check --only --concurrency=2 --log-order=stream -- --nightly ${{ matrix.select }}
-      - &save-counterexamples
-        name: Open a pull request with the saved counterexamples
-        if: failure()
+      - name: Open a pull request with the saved counterexamples
+        if: failure() && matrix.suite == 'rules'
         env:
           GH_TOKEN: ${{ github.token }}
-          SUITE: ${{ github.job }}-${{ strategy.job-index }}
+          BRANCH: fuzz/${{ github.run_id }}-${{ github.run_attempt }}
         run: |
           traces=':(glob)**/test/counterexamples/**'
           [[ -n "$(git status --porcelain=v1 --untracked-files=all -- "$traces")" ]] || exit 0
           git add -- "$traces"
           git diff --cached --quiet && exit 0
-          branch="fuzz/$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$SUITE"
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-          git switch -c "$branch"
-          git commit -m "Counterexamples from nightly profile run $GITHUB_RUN_ID ($SUITE)"
-          git push origin "$branch"
-          gh pr create --base "$CHECKED_BRANCH" --head "$branch" --title "Fuzz counterexamples, nightly profile ($SUITE)" \
-            --body "The nightly fuzz run $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID failed in $SUITE and saved these shrunk traces. Each is a regression test: decide whether the application or the spec is wrong, fix that, and keep the trace."
+          git switch -c "$BRANCH"
+          git commit -m "Counterexamples from nightly profile run $GITHUB_RUN_ID"
+          git push origin "$BRANCH"
+          gh pr create --base "$CHECKED_BRANCH" --head "$BRANCH" --title "Fuzz counterexamples, nightly profile" \
+            --body "The nightly fuzz run $GITHUB_SERVER_URL/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID failed and saved these shrunk traces. Each is a regression test: decide whether the application or the spec is wrong, fix that, and keep the trace."
       - &save-failures
         name: Keep the traces and screenshots of failed tests
         if: failure()
         uses: actions/upload-artifact@v7
         with:
-          name: failures-${{ github.job }}-${{ strategy.job-index }}
+          name: failures-${{ matrix.suite }}
           path: |
             test/counterexamples/
             test/__traces__/
@@ -100,16 +100,18 @@ jobs:
             tasks: "@repo/cli#test"
           - suite: packages
             tasks: "//#test @grace/cloud#test @repo/shared#test @repo/platform#test @repo/concierge#test @repo/companion#test @repo/benchmark#test @repo/ui#test"
-          - suite: component browsers
+          - suite: component-browsers
             tasks: "@repo/ui#test:browser @repo/companion#test:browser @repo/benchmark#test:browser"
-          - suite: types and tokens
+          - suite: types-and-tokens
             tasks: "//#typecheck typecheck @repo/design-system#check"
     environment: *cache-environment
-    permissions: *save-permissions
+    permissions:
+      contents: read
     env: *cache-env
     steps:
       - *checkout
       - &setup-suite
+        id: setup
         uses: ./.github/actions/setup
         with:
           job: nightly-suite
@@ -119,24 +121,37 @@ jobs:
           install-chromium: "true"
       - *build
       - name: Run the ${{ matrix.suite }} suite afresh
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
         run: pnpm all ${{ matrix.tasks }} --only --force --continue --concurrency=2 --log-order=stream
-      - *save-counterexamples
       - *save-failures
   browser:
-    name: browser (${{ matrix.shard }}/6)
+    name: browser (${{ matrix.shard }})
     runs-on: ubuntu-24.04
     strategy:
       fail-fast: false
       matrix:
-        shard: [1, 2, 3, 4, 5, 6]
+        include:
+          - suite: browser-1
+            shard: 1/6
+          - suite: browser-2
+            shard: 2/6
+          - suite: browser-3
+            shard: 3/6
+          - suite: browser-4
+            shard: 4/6
+          - suite: browser-5
+            shard: 5/6
+          - suite: browser-6
+            shard: 6/6
     environment: *cache-environment
-    permissions: *save-permissions
+    permissions:
+      contents: read
     env: *cache-env
     steps:
       - *checkout
       - *setup-suite
       - *build
-      - name: Run application browser shard ${{ matrix.shard }}/6
-        run: pnpm --filter @repo/app exec vitest run --project browser --shard=${{ matrix.shard }}/6
-      - *save-counterexamples
+      - name: Run application browser shard ${{ matrix.shard }}
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: pnpm --filter @repo/app exec vitest run --project browser --shard=${{ matrix.shard }}
       - *save-failures
