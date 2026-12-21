@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-revision=9cdc6ba6fd350e973582a2a525e44cd041ac8d25
+revision=6e5e70c78eed6001be49cedb25e77c8ff592a7af
 if [[ ! -c /dev/kvm ]]; then
   echo "::notice::The Android website tour requires a runner with hardware virtualization."
   echo 'Android website tour skipped. No /dev/kvm on this runner.' >> "$GITHUB_STEP_SUMMARY"
@@ -29,6 +29,7 @@ test "$("${isolated[@]}" git -C "$work/source" rev-parse FETCH_HEAD)" = "$revisi
 "${isolated[@]}" git -C "$work/source" archive "$revision" | tar -xC "$twins"
 "${isolated[@]}" pnpm --dir "$twins" install --frozen-lockfile --ignore-scripts --package-import-method=copy
 "${isolated[@]}" pnpm --dir "$twins" gen
+"${isolated[@]}" pnpm --dir "$twins" exec vibelang --noEmit -p tsconfig.json
 chmod -R a-w "$twins"
 
 "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" "emulator" "system-images;android-35;default;x86_64"
@@ -56,5 +57,5 @@ if [[ ! -w /dev/kvm ]]; then
 fi
 [[ -r /dev/kvm && -w /dev/kvm ]]
 "${isolated[@]}" "ANDROID_HOME=$ANDROID_HOME" "JAVA_HOME=$JAVA_HOME" \
-  node "$twins/qa/android.mjs" grace "$work/session.json" "${apks[0]}"
-echo "Grace opened all 17 website simulators on Android 35 at $revision." >> "$GITHUB_STEP_SUMMARY"
+  node "$twins/qa/android.mjs" browser "$work/session.json" "${apks[0]}" technology.graceful.grace/.MainActivity
+echo "Grace searched and opened a result on all 17 website simulators on Android 35 at $revision." >> "$GITHUB_STEP_SUMMARY"
