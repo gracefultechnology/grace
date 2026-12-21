@@ -579,17 +579,13 @@ effect function onEachOpening(workspace: Workspaces.Shape, listen: (token: numbe
 
 // spec/app/workspace.md, "Opening Grace while her agent starts says she is getting ready, then listens"
 effect function watchAgentReady(workspace: Workspaces.Shape, agentAwaited: SubscriptionRef.SubscriptionRef<boolean>, listen: (token: number) => Effect.Effect<unknown, unknown>) {
-  const steps = Stream.changesWith(
-    Stream.map(Stream.zipLatest(SubscriptionRef.changes(agentAwaited), workspace.changes), ([awaited, state]) => ({
-      next: !awaited ? "Idle" : !waitsToListen(state) ? "Drop" : mayOfferTalk(state) ? "Listen" : "Wait",
-      token: state.assistant.conversation.generation,
-    })),
-    (a, b) => a.next === b.next && a.token === b.token
-  )
-  try Stream.runForEach(steps, effect ({ next, token }) => {
-    if (next !== "Drop" && next !== "Listen") return
+  try Stream.runForEach(Stream.zipLatest(SubscriptionRef.changes(agentAwaited), workspace.changes), effect ([awaited]) => {
+    if (!awaited) return
+    const state = try workspace.get()
+    const waits = waitsToListen(state)
+    if (waits && !mayOfferTalk(state)) return
     if (!(try SubscriptionRef.getAndSet(agentAwaited, false))) return
-    if (next === "Listen") try fork.scoped Effect.ignore(listen(token))
+    if (waits) try fork.scoped Effect.ignore(listen(state.assistant.conversation.generation))
   })
 }
 

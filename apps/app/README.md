@@ -341,6 +341,9 @@ activity manager, and physical display sleep through the power manager. It
 sets the system timeout to three minutes so normal timeout cannot satisfy
 the one-minute sleep check. It also reinstalls the same debug APK over
 Grace and checks that the process changed while charge was still below 20%.
+It then adds a reminder three minutes ahead, waits for the display to go to
+sleep, and checks that the reminder turns it on again with the sheet showing.
+The exercise does not check that the chime can be heard.
 It restores the original screen timeout and resets Android's simulated
 battery when it finishes. As with other device exercises, Grace remains
 Home and the device owner.
@@ -504,7 +507,10 @@ used for any of them; the workspace itself stays in memory.
 G, while her page, or her whole process, is gone. It holds `USE_EXACT_ALARM` (calendar reminders),
 so Android 13 and later ring it on time; on Android 12 it asks for `SCHEDULE_EXACT_ALARM`, and without
 it the engine falls back to an inexact alarm. Its receiver re-arms every reminder after a boot, an
-update, or a change of time or time zone, and nothing else; it starts no activity and no agent.
+update, or a change of time or time zone. On a tablet Grace manages, a reminder due while she is not in
+front posts nothing: `GraceDueWake` lights the display, plays a chime as an alarm and opens her with the
+sheet, using `WAKE_LOCK`, `TURN_SCREEN_ON` and the device owner's right to open an activity. If Grace has
+not appeared after five seconds it lights and chimes once more. On any other tablet it starts no activity.
 Notifications need `POST_NOTIFICATIONS`, which the engine asks for at the first reminder. The engine
 keeps its reminders, with their revisions, in its own preferences file; the routes of notification
 taps, which upstream asks a host to keep in its own storage, go to `files/reminders/` through the same
@@ -535,8 +541,11 @@ the device plays audio.
 
 At 15% charge or below, Grace pauses “Hey Grace”, speech preparation and
 the idle embedded agent. This includes tablets on a charger. Tap **Ask Grace**
-for help. The agent starts on demand. Closing Grace lets it stop again.
-Reminders, calls and the local command to stop sharing remain available.
+for help. The agent starts on demand, and Grace says she is getting ready
+until it can answer. It stops two minutes after she is closed. Work already
+under way keeps it running for up to ten minutes. Reminders and the local
+command to stop sharing remain available. A reminder or appointment due while
+the display is off turns it on. An incoming call does not yet do that.
 At 20% charge Grace follows the saved wake preference again.
 
 On managed tablets without a PIN, password or pattern, Grace asks Android
