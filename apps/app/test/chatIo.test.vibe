@@ -327,6 +327,46 @@ it.live("localPiiSession pseudonymizes structured PII and createKnownSecretRedac
   })
 })
 
+it.live("The app guide returns every section whole and teaches only actions that exist", () => effect {
+  try Effect.try(() => {
+    const runtime = fakePlannerRuntime()
+    applyGracePlannerProfile(runtime)
+    const decodeFound = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct({
+      results: Schema.Array(Schema.Struct({ id: Schema.String, content: Schema.String, truncated: Schema.optionalKey(Schema.Boolean) })),
+    })))
+    const search = (query: string) =>
+      decodeFound(executeToolSearch(runtime, emptySearchMessage, [], { query, kind: "app_guide" }, ["OWNER"]).text).results
+    const contents = new Map(GRACE_APP_GUIDE_SECTIONS.map((section) => [section.id, section.content]))
+
+    for (const section of GRACE_APP_GUIDE_SECTIONS) {
+      expect(search(section.title)[0], section.id).toEqual({ id: section.id, content: section.content })
+    }
+    const asked: Readonly<Record<string, string>> = {
+      "pay my bill": "paying-a-bill",
+      "guide me on this website": "websites-and-walkthroughs",
+      "fill this form": "website-forms",
+      "sign in": "website-sign-in",
+    }
+    for (const [query, first] of Object.entries(asked)) {
+      const found = search(query)
+      expect(found.length, query).toBeGreaterThanOrEqual(2)
+      expect(found[0]?.id, query).toBe(first)
+      for (const hit of found) {
+        expect(hit.truncated, query).toBeUndefined()
+        expect(hit.content, query).toBe(contents.get(hit.id))
+      }
+    }
+
+    const fieldNames = new Set(["isQuestion", ...Action.members.flatMap((member) => Object.keys(member.fields))])
+    const taught = GRACE_APP_GUIDE_SECTIONS.flatMap((section) => [section.content, ...section.keywords]).join(" ").match(/\b[a-z]+(?:[A-Z][a-z]+)+\b/g) ?? []
+    expect(taught).toContain("beginTask")
+    expect(taught.filter((name) => !actionKinds.has(name) && !fieldNames.has(name))).toEqual([])
+    for (const words of [GRACE_DOMAIN_GUIDE_TEXT, character.system]) {
+      expect(words).not.toMatch(/Approve & submit|explicit approval|privateSignIn/)
+    }
+  })
+})
+
 it.live("The tablet's agent is told each action it can offer once, with its allowed values, and Path A keeps its own list", () => effect {
   try Effect.try(() => {
     const times = (list: string, kind: string) => list.split(`"kind": "${kind}"`).length - 1
