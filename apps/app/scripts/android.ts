@@ -18,6 +18,7 @@ import { resolveAndroidSdkRoot, resolveJavaHome } from "@elizaos/os/android/tool
 import config, { androidPaths, CloudProfile, cloudProfiles, standaloneProfile } from "../capacitor.config.ts";
 import { dueArrivalMs, dueDisplayMs } from "../gen/app__notices.ts";
 import { agentRestMs, agentWorkMs, lowBatteryIdleMs, lowBatteryPercent, recoveredBatteryPercent } from "../gen/app__shell.ts";
+import { wakeRetryLimit, wakeRetryMs } from "../gen/app__wake.ts";
 import { stageWebsiteBrowser } from "./website-twins.ts";
 
 const app = path.resolve(import.meta.dirname, "..");
@@ -696,6 +697,8 @@ function buildAndroid({
         { name: "LOW_BATTERY_IDLE_MS", type: "int" as const, value: lowBatteryIdleMs },
         { name: "AGENT_REST_MS", type: "int" as const, value: agentRestMs },
         { name: "AGENT_WORK_MS", type: "int" as const, value: agentWorkMs },
+        { name: "WAKE_RETRY_LIMIT", type: "int" as const, value: wakeRetryLimit },
+        { name: "WAKE_RETRY_MS", type: "int" as const, value: wakeRetryMs },
         { name: "DUE_ARRIVAL_MS", type: "int" as const, value: dueArrivalMs },
         { name: "DUE_DISPLAY_MS", type: "int" as const, value: dueDisplayMs },
         ...Object.entries({

@@ -208,6 +208,17 @@ it('Call Grace from any app or while the screen sleeps (spec/app/wake.md, "Story
   expect(wake.chimes()).toBe(0);
   await click("Wake Grace");
   await expect.poll(wake.armed).not.toBeNull();
+  // spec/app/wake.md, "A busy microphone or a loading detector is temporary, and Grace tries again"
+  for (const [waiting, words] of [["loading", "Getting ready…"], ["busy", "Grace can’t use the microphone right now. She’ll try again."]] as const) {
+    await wake.wait(waiting);
+    await expect.element(settings.getByText(words)).toBeVisible();
+    await expect.element(page.getByText("Not available on this device.")).not.toBeInTheDocument();
+    await expect.element(toggle).toBeChecked();
+    await expect.element(toggle).toBeEnabled();
+    await expect.poll(wake.armed).toBeNull();
+  }
+  await wake.wait();
+  await expect.poll(wake.armed).not.toBeNull();
   const earlier = wake.armed();
   if (earlier === null) throw new Error("Wake needs to be armed before it can be disabled");
   store.acceptsWrites = false;

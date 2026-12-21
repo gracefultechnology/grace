@@ -14,6 +14,7 @@ import { greetingName } from "../gen/app__savedDetails.ts";
 import { canRunAgain, isSetUp, type Setup } from "../gen/app__setup.ts";
 import type { SettingsPage } from "../gen/app__shell.ts";
 import { allowsSilentInstall, showsOsUpdates } from "../gen/app__updates.ts";
+import { wakeNotice } from "../gen/app__wake.ts";
 import { enabled } from "../gen/app__workspace.ts";
 import { useSettingsNeedsYou } from "./needs.ts";
 import { appointmentWeekday, type HostedAppointment, hostedAppointmentDisplay } from "./calendarDisplay.ts";
@@ -1030,8 +1031,9 @@ function VoiceSettings({ preferences, preview, personName, sampleAllowed }: {
 }) {
   const runtime = useRuntime();
   const status = useWakeStatus();
-  const wake: WakeState = !status.available ? "unavailable" : !preferences.wakeEnabled ? "off" :
-    !status.permitted ? "noMicrophone" : status.saving ? "saving" : "on";
+  const waiting = wakeNotice(status.available, status.loading === true, status.busy === true);
+  const wake: WakeState = waiting === "WakeNotOnThisTablet" ? "unavailable" : !preferences.wakeEnabled ? "off" :
+    waiting === "WakeLoading" ? "loading" : waiting === "WakeMicrophoneBusy" ? "busy" : !status.permitted ? "noMicrophone" : status.saving ? "saving" : "on";
   const allowMicrophone = () => runtime.runFork(Effect.flatMap(SpeechActions, (speech) => speech.allowWakeMicrophone()));
   return <>
     <SettingsVoice data-story='spec/app/wake.md, "Story: Call Grace from any app or while the screen sleeps"' data-quint="mayArmWake" speeds={speedOptions} speed={preferences.pace}

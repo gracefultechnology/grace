@@ -31,7 +31,7 @@ schema Ready { t: "ready"; version: 1; sampleRate: 16000; channels: 1 }
 schema Input { t: "stt"; event: Transcript }
 schema Complete { t: "complete"; id: string }
 schema UnavailableEvent { t: "error"; code: string; reason?: string }
-schema NativeWakeStatus { available: boolean; permitted: boolean; saving?: boolean }
+schema NativeWakeStatus { available: boolean; permitted: boolean; saving?: boolean; loading?: boolean; busy?: boolean }
 schema NativeWakeDetection { generation: Schema.Int }
 schema NativeLocalVoiceStop { phrase?: string }
 

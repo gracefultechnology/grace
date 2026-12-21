@@ -148,9 +148,10 @@ export function wakeBoundary(granted = false) {
   const listeners = new Map<string, (value: unknown) => void>();
   let permitted = granted;
   let saving = false;
+  let waiting: "loading" | "busy" | undefined;
   let generation: number | null = null;
   let chimes = 0;
-  const status = () => Promise.resolve({ available: true, permitted, saving });
+  const status = () => Promise.resolve({ available: waiting === undefined, permitted, saving, loading: waiting === "loading", busy: waiting === "busy" });
   const port: WakePort = {
     status,
     requestPermission: () => { permitted = true; return status(); },
@@ -165,6 +166,10 @@ export function wakeBoundary(granted = false) {
     chimes: () => chimes,
     report: (low = saving) => act(async () => {
       saving = low;
+      listeners.get("wakeStatus")?.(await status());
+    }),
+    wait: (next?: "loading" | "busy") => act(async () => {
+      waiting = next;
       listeners.get("wakeStatus")?.(await status());
     }),
     detect: (value = generation) => {

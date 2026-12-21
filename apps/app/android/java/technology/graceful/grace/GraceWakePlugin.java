@@ -10,6 +10,8 @@ import android.content.pm.PackageManager;
 import android.media.AudioAttributes;
 import android.media.AudioManager;
 import android.media.MediaPlayer;
+import android.os.Handler;
+import android.os.Looper;
 import android.os.PowerManager;
 import android.util.Log;
 import androidx.core.content.ContextCompat;
@@ -46,7 +48,14 @@ public final class GraceWakePlugin extends Plugin {
  private boolean hasMicrophone;
  private boolean modelRequested;
  private boolean modelReady;
+ private boolean modelFailed;
  private boolean captureFailed;
+ private int captureFailures;
+ private final Handler retries = new Handler(Looper.getMainLooper());
+ private final Runnable retryCapture = () -> {
+  captureFailed = false;
+  reportAndReconcile();
+ };
  private boolean resumed;
  private boolean destroyed;
  private boolean screenReceiverRegistered;
@@ -81,7 +90,11 @@ public final class GraceWakePlugin extends Plugin {
     });
    } catch (RuntimeException | LinkageError failure) {
     Log.w("GraceWake", "Local keyword model could not start", failure);
-    onMain(() -> { if (!destroyed) reportAndReconcile(); });
+    onMain(() -> {
+     if (destroyed) return;
+     modelFailed = true;
+     reportAndReconcile();
+    });
    }
   });
  }
@@ -139,7 +152,7 @@ public final class GraceWakePlugin extends Plugin {
   }
   onMain(() -> {
    boolean retry = remoteStopArmed && !active && captureFailed;
-   if (retry) captureFailed = false;
+   if (retry) forgetCaptureFailures();
    remoteStopArmed = active;
    loadModelIfNeeded();
    if (retry) reportAndReconcile();
@@ -187,6 +200,7 @@ public final class GraceWakePlugin extends Plugin {
 
  @Override protected void handleOnDestroy() {
   destroyed = true;
+  retries.removeCallbacks(retryCapture);
   if (screenReceiverRegistered) {
    screenReceiverRegistered = false;
    try { getContext().unregisterReceiver(screenReceiver); } catch (IllegalArgumentException ignored) { }
@@ -210,11 +224,33 @@ public final class GraceWakePlugin extends Plugin {
   return !captureFailed && (modelReady || (hasMicrophone && !modelRequested && saving()));
  }
 
+ private boolean loading() { return hasMicrophone && modelRequested && !modelReady && !modelFailed; }
+
+ // spec/app/wake.md, "A busy microphone or a loading detector is temporary, and Grace tries again"
+ static long retryDelay(int failures) {
+  return failures < 1 || failures > BuildConfig.WAKE_RETRY_LIMIT ? -1 : (long) failures * BuildConfig.WAKE_RETRY_MS;
+ }
+
+ private void forgetCaptureFailures() {
+  retries.removeCallbacks(retryCapture);
+  captureFailed = false;
+  captureFailures = 0;
+ }
+
+ private void captureFailed() {
+  captureFailed = true;
+  captureFailures++;
+  long delay = retryDelay(captureFailures);
+  retries.removeCallbacks(retryCapture);
+  if (delay >= 0) retries.postDelayed(retryCapture, delay);
+  notifyListeners("wakeStatus", currentStatus());
+ }
+
  // spec/app/wake.md, "Settings and the sleep screen say when wake detection is unavailable"
  private boolean saving() { return GracePower.get(getContext()).saving(); }
 
  void batteryChanged() {
-  captureFailed = false;
+  forgetCaptureFailures();
   loadModelIfNeeded();
   if (saving()) {
    generation = null;
@@ -224,7 +260,8 @@ public final class GraceWakePlugin extends Plugin {
  }
 
  private JSObject currentStatus() {
-  return new JSObject().put("available", available()).put("permitted", permitted()).put("saving", saving());
+  return new JSObject().put("available", available()).put("permitted", permitted()).put("saving", saving())
+   .put("loading", loading()).put("busy", captureFailed);
  }
 
  private void reportAndReconcile() {
@@ -280,10 +317,10 @@ public final class GraceWakePlugin extends Plugin {
   capture = null;
   for (PluginCall stop : stops) stop.resolve();
   stops.clear();
+  if (!failed) captureFailures = 0;
   if (!session.cancelled) {
    if (failed && permitted()) {
-    captureFailed = true;
-    notifyListeners("wakeStatus", currentStatus());
+    captureFailed();
    } else if (GraceWakeDetector.STOP_SHARING_KEYWORD.equals(keyword) && remoteStopArmed) {
     remoteStopArmed = false;
     var bridge = getBridge();

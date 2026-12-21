@@ -131,6 +131,35 @@ pure def lawUnavailableNeverWakes(context: WakeContext): bool =
     not(permittedWake(context)) and wakeRow(context.enabled, context.available) == WakeUnavailable
 ```
 
+### A busy microphone or a loading detector is temporary, and Grace tries again
+
+The detector takes a moment to load when Grace starts or the battery
+recovers. Settings then says it is getting ready, never that the tablet does
+not have it. Another app can hold the microphone when Grace starts to listen
+for her name. Grace tries again after five seconds and waits five seconds
+longer after each failure, twelve times at most. Settings says that she can't
+use the microphone right now. Coming back to Grace or a change in power
+saving starts the tries over. Only a tablet without a microphone or whose
+detector cannot start says it is not available. The switch keeps the person's
+choice throughout, and nothing is armed until the detector is available.
+
+```quint
+pure val wakeRetryMs: int = 5000
+pure val wakeRetryLimit: int = 12
+pure def retriesWake(failures: int): bool = failures >= 1 and failures <= wakeRetryLimit
+pure def wakeRetryDelayMs(failures: int): int = if (retriesWake(failures)) failures * wakeRetryMs else 0
+pure def lawWakeRetriesGrowAndEnd(failures: int): bool =
+  (failures > wakeRetryLimit implies not(retriesWake(failures))) and
+  ((retriesWake(failures) and retriesWake(failures + 1)) implies
+    wakeRetryDelayMs(failures + 1) > wakeRetryDelayMs(failures))
+pure val failuresValues = Set(0, 1, 2, 11, 12, 13)
+type WakeNotice = NoWakeNotice | WakeLoading | WakeMicrophoneBusy | WakeNotOnThisTablet
+pure def wakeNotice(available: bool, loading: bool, busy: bool): WakeNotice =
+  if (available) NoWakeNotice else if (loading) WakeLoading else if (busy) WakeMicrophoneBusy else WakeNotOnThisTablet
+pure def lawOnlyAMissingDetectorIsNotOnThisTablet(available: bool, loading: bool, busy: bool): bool =
+  wakeNotice(available, loading, busy) == WakeNotOnThisTablet iff not(available or loading or busy)
+```
+
 ### A due reminder, a ringing call or the car at the door wakes the sleeping screen, dimmed at night for a reminder
 
 Besides a touch and the wake phrase, three things wake Grace's sleep screen
