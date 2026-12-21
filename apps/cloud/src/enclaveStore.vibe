@@ -1822,6 +1822,16 @@ export effect function loadConciergeVerticalState<S, E>(
   }
 }
 
+// spec/concierge/billPayGuardrails.md, "An OK is asked for only where an active caregiver can give it, and a check that failed is not an answer"
+export effect function loadActiveBillCaregivers(db: EnclaveDbQueryable, householdId: string): readonly string[]!EnclaveDbError {
+  const { rows } = try dbQuery(
+    db,
+    "SELECT display_name FROM grace_care_circle_members WHERE household_id = $1 AND member_status = 'ActiveMember' AND actor_role IN ('PrimaryCaregiver', 'CaregiverEditor') ORDER BY actor_role DESC, created_at ASC, member_id ASC",
+    [householdId],
+  )
+  return rows.map((row) => readString(row, "display_name"))
+}
+
 export effect function persistConciergeVerticalState(
   db: EnclaveDbQueryable,
   householdId: string,
