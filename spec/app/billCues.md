@@ -222,7 +222,7 @@ pure val tValues = Set(
 
 ### Grace says the next step when the person's tap opens a new page
 
-While Margaret pays a bill, a page of the bill's website that finishes loading starts a turn of Grace's that is not in Margaret's name ([the conversation](./conversation.md), "A turn may start without her words, marked with where it came from"), so Grace says the one next step on that page without being asked, as the prototype does after each of Margaret's taps (prototype/Grace Prototype.html:1160–1168). The turn starts only while Grace's chat is open and she is quiet. If Margaret speaks, types or taps an answer after the page loaded, her turn answers it and the page starts none. A page that loads while no bill is under way starts no turn, and a page turn asks for no action and gives no consent.
+While Margaret pays a bill, a page of the bill's website that finishes loading starts a turn of Grace's that is not in Margaret's name ([the conversation](./conversation.md), "A turn may start without her words, marked with where it came from"), so Grace says the one next step on that page without being asked, as the prototype does after each of Margaret's taps (prototype/Grace Prototype.html:1160–1168). The turn starts only while Grace's chat is open and she is quiet. If Margaret speaks, types or taps an answer after the page loaded, her turn answers it and the page starts none. A page that loads while no bill is under way starts no turn, and a page turn asks for no action and gives no consent. This holds however Grace is connected: on the tablet, where Grace answers from the tablet itself, as in a browser.
 
 ```quint
 type PageMoment = { billUnderWay: bool, newPage: bool, chatOpen: bool, graceQuiet: bool, sheSpokeSince: bool }

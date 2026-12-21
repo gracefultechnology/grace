@@ -774,12 +774,11 @@ effect function followOpenedWebsites(
 
 // spec/app/billCues.md, "Grace says the next step when the person's tap opens a new page"; spec/app/billCues.md, "Story: Guide me on any website with the same clear rings"
 effect function followBillPages(
-  link: CloudLink | "browser" | undefined,
   walkthrough: Option.Option<Walkthrough.Shape>,
   workspace: Workspaces.Shape,
   onMoved: () => boolean!!,
 ) {
-  if (link === undefined || !Option.isSome(walkthrough)) return
+  if (!Option.isSome(walkthrough)) return
   const guide = walkthrough.value
   const seen = try Ref.make("")
   const waiting = try Ref.make<{ readonly load: string; readonly generation: number } | undefined>(undefined)
@@ -1224,7 +1223,7 @@ export const conversation = (link: CloudLink | "browser" | undefined) => Layer.e
   try followOpenedWebsites(walkthrough, workspace, (context) => take(pageLoaded, { origin: "FromPage", context }, "Host"))
 
   // spec/app/billCues.md, "Grace says the next step when the person's tap opens a new page"
-  try followBillPages(link, walkthrough, workspace, () => take(pageLoaded, { origin: "FromPage", context: pageMoved }, "Host"))
+  try followBillPages(walkthrough, workspace, () => take(pageLoaded, { origin: "FromPage", context: pageMoved }, "Host"))
 
   return {
     streaming,
