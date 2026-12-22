@@ -246,6 +246,8 @@ microphone while anything plays.
 pure val echoTailMs = 1500
 pure val lastWordsEchoMs = 600
 type HeardAfterGrace = { sharesHerWords: bool, repeatsLastWords: bool, clearAnswer: bool, speaking: bool, sinceSpokenMs: int }
+pure val heardValues: Set[HeardAfterGrace] = tuples(Bool, Bool, Bool, Bool, Set(0, 599, 600, 1500, 1501)).map(((shares, last, clear, talking, since)) =>
+  { sharesHerWords: shares, repeatsLastWords: last, clearAnswer: clear, speaking: talking, sinceSpokenMs: since })
 pure def isEcho(heard: HeardAfterGrace): bool =
   heard.sharesHerWords and
   (heard.speaking or (heard.sinceSpokenMs <= echoTailMs and

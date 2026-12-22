@@ -581,7 +581,7 @@ type HerAnswer = AnsweredDone | AnsweredNotToday | AnsweredLater
 type WaitingAnswer = { answer: HerAnswer, day: int, until: int, plan: str }
 type HouseholdDay = { day: int, state: OutcomeState, snoozes: int, snoozedUntil: int, earlier: OutcomeState, plan: str }
 type AnswerFate = SendAnswer | RecordEarlierDay | DropAnswer
-pure def personAnswered(state: OutcomeState): bool = state == Done or state == Skipped
+pure def personAnswered(answered: OutcomeState): bool = answered == Done or answered == Skipped
 pure def answeredAs(answer: HerAnswer): OutcomeState =
   if (answer == AnsweredDone) Done else if (answer == AnsweredNotToday) Skipped else Snoozed
 pure def answeredBeforeTheChange(household: HouseholdDay, waiting: WaitingAnswer): bool =
@@ -603,8 +603,12 @@ pure def householdAfter(household: HouseholdDay, waiting: WaitingAnswer): Househ
     snoozes: (if (waiting.day == household.day) household.snoozes else 0) + (if (waiting.answer == AnsweredLater) 1 else 0),
     snoozedUntil: if (waiting.answer == AnsweredLater) waiting.until else 0
   }
-pure def afterWaitingChange(asSheSawIt: str, hers: str, household: str): str =
-  if (household == asSheSawIt) hers else household
+pure val householdValues: Set[HouseholdDay] = tuples(Set(0, 1), Set(Upcoming, Snoozed, Done, Missed), Set(0, 2), Set(0, 900003), Set(Upcoming, Skipped)).map(((on, now, laters, until, before)) =>
+  { day: on, state: now, snoozes: laters, snoozedUntil: until, earlier: before, plan: "morning" })
+pure val waitingValues: Set[WaitingAnswer] = tuples(Set(AnsweredDone, AnsweredNotToday, AnsweredLater), Set(0, 1, 2), Set(900003, 1800003), Set("morning", "evening")).map(((said, on, later, seen)) =>
+  { answer: said, day: on, until: later, plan: seen })
+pure def afterWaitingChange(asSheSawIt: str, hers: str, theirs: str): str =
+  if (theirs == asSheSawIt) hers else theirs
 pure def lawAWaitingAnswerCountsOnce(household: HouseholdDay, waiting: WaitingAnswer): bool =
   answerFate(householdAfter(household, waiting), waiting) == DropAnswer
 pure def lawAWaitingAnswerNeverReplacesAPersons(household: HouseholdDay, waiting: WaitingAnswer): bool =
@@ -618,11 +622,11 @@ pure def lawALaterDayStaysAsItIs(household: HouseholdDay, waiting: WaitingAnswer
   waiting.day < household.day implies
     (householdAfter(household, waiting).day == household.day and householdAfter(household, waiting).state == household.state and
       householdAfter(household, waiting).snoozes == household.snoozes)
-pure def lawAFamilyChangeInBetweenStays(asSheSawIt: str, hers: str, household: str): bool =
-  household != asSheSawIt implies afterWaitingChange(asSheSawIt, hers, household) == household
-pure def lawAWaitingChangeAppliesOnce(asSheSawIt: str, hers: str, household: str): bool =
-  afterWaitingChange(asSheSawIt, hers, afterWaitingChange(asSheSawIt, hers, household)) ==
-    afterWaitingChange(asSheSawIt, hers, household)
+pure def lawAFamilyChangeInBetweenStays(asSheSawIt: str, hers: str, theirs: str): bool =
+  theirs != asSheSawIt implies afterWaitingChange(asSheSawIt, hers, theirs) == theirs
+pure def lawAWaitingChangeAppliesOnce(asSheSawIt: str, hers: str, theirs: str): bool =
+  afterWaitingChange(asSheSawIt, hers, afterWaitingChange(asSheSawIt, hers, theirs)) ==
+    afterWaitingChange(asSheSawIt, hers, theirs)
 ```
 
 ### Grace asks at the time, and once more half an hour later
