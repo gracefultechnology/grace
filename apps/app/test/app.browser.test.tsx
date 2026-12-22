@@ -156,9 +156,13 @@ it("Use the website under Grace's controls", async () => {
   const compact = graceWindow()!.parentElement!;
   await expect.poll(async () => {
     await native.route();
-    const [routed, placed, at] = [native.calls("setOcclusionRects").at(-1)?.rects, native.calls("setBounds").at(-1)!, rectOf(compact, true)];
-    return native.unanswered() === 0 && JSON.stringify([routed, (placed.y as number) + (placed.height as number)]) === JSON.stringify([[{ ...at, cornerRadius: 0 }], at.y - 6]);
-  }).toBe(true);
+    const [routed, placed, at] = [native.calls("setOcclusionRects").at(-1)?.rects as Rect[] | undefined, native.calls("setBounds").at(-1)!, rectOf(compact, true)];
+    return {
+      unanswered: native.unanswered(),
+      fromGrace: routed?.map((rect) => ({ ...rect, x: rect.x - at.x, y: rect.y - at.y, width: rect.width - at.width, height: rect.height - at.height })),
+      gap: at.y - (placed.y as number) - (placed.height as number),
+    };
+  }).toEqual({ unanswered: 0, fromGrace: [{ x: 0, y: 0, width: 0, height: 0, cornerRadius: 0 }], gap: 6 });
   await expect.element(page.getByRole("region", { name: "Grace" })).toBeVisible();
   // A control that moves, as when the keyboard opens, stays drawn, and painted, where it is routed until its new rect is routed beside it.
   const painted = () => ({ ...rectOf(compact, true), cornerRadius: 0 });
