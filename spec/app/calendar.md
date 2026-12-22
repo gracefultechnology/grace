@@ -625,6 +625,54 @@ pure def lawAWaitingChangeAppliesOnce(asSheSawIt: str, hers: str, household: str
     afterWaitingChange(asSheSawIt, hers, household)
 ```
 
+### A tablet that starts without internet keeps the last list the household confirmed
+
+Every time the household answers with the reminders, and every time it takes
+one of hers, the tablet writes that list to its own storage: the native app's
+private records, never the web page's storage. When the tablet starts, it
+reads the kept list before it asks the household, so with no internet Grace
+still shows today's reminders, asks about them at their times and takes her
+answers, which wait as above. A list that has never been read from the
+household is not made up: without a kept list the reminders stay unread.
+
+The kept list belongs to the signed-in account and its household. It is erased
+when she signs out, when another account signs in, when the household refuses
+the tablet and when the account turns out to belong to another household. If the
+tablet cannot erase it at once it tries again and shows it to nobody in the
+meantime. It can be behind: a change the family made since then shows only
+once the household answers, and the household's list then takes the kept
+list's place. Titles and notes are in it, so it never goes into a log, a push
+message or the native alarm store.
+
+```quint
+type PlansSource = FromTheHousehold | FromTheTablet | PlansUnread | PlansRefused
+type HouseholdReply = NoReplyYet | ListReply | RefusedReply
+type KeptPlans = { account: str, household: str }
+pure val noKeptPlans: KeptPlans = { account: "", household: "" }
+pure val homeValues = Set("homeA", "homeB")
+pure val signedInValues = Set("", "ownerA", "ownerB")
+pure val replyValues = Set(NoReplyYet, ListReply, RefusedReply)
+pure val keptPlansValues = Set(noKeptPlans, { account: "ownerA", household: "homeA" }, { account: "ownerB", household: "homeA" })
+pure def plansSource(signedIn: str, keptPlans: KeptPlans, reply: HouseholdReply): PlansSource =
+  if (reply == RefusedReply) PlansRefused
+  else if (reply == ListReply) FromTheHousehold
+  else if (signedIn != "" and keptPlans.account == signedIn) FromTheTablet
+  else PlansUnread
+pure def keptPlansAfter(signedIn: str, home: str, keptPlans: KeptPlans, reply: HouseholdReply): KeptPlans =
+  if (signedIn == "" or reply == RefusedReply) noKeptPlans
+  else if (reply == ListReply) { account: signedIn, household: home }
+  else if (keptPlans.account == signedIn) keptPlans
+  else noKeptPlans
+pure def lawKeptPlansShowOnlyToTheirAccount(signedIn: str, keptPlans: KeptPlans, reply: HouseholdReply): bool =
+  plansSource(signedIn, keptPlans, reply) == FromTheTablet implies (signedIn != "" and keptPlans.account == signedIn)
+pure def lawTheHouseholdsListTakesTheKeptOnesPlace(signedIn: str, home: str, keptPlans: KeptPlans): bool =
+  plansSource(signedIn, keptPlans, ListReply) == FromTheHousehold and
+    (signedIn != "" implies keptPlansAfter(signedIn, home, keptPlans, ListReply) == { account: signedIn, household: home })
+pure def lawSigningOutOrARefusalErasesTheKeptList(home: str, keptPlans: KeptPlans, reply: HouseholdReply, signedIn: str): bool =
+  keptPlansAfter("", home, keptPlans, reply) == noKeptPlans and
+    keptPlansAfter(signedIn, home, keptPlans, RefusedReply) == noKeptPlans
+```
+
 ### Grace asks at the time, and once more half an hour later
 
 Grace asks about a reminder at its time, and asks once more 30 minutes

@@ -987,7 +987,7 @@ function awayFromHousehold(owner: string, reminders: readonly Record<string, unk
   onTestFinished(() => { vi.useRealTimers(); localStorage.clear(); });
   const listeners = new Set<(status: AccountStatus) => void>();
   const status = (accountId: string): AccountStatus => ({ kind: "signedIn", voiceDisclosureScope: "verified-owner", mailLease: { accountId, leaseVersion: "lease" } });
-  const home = { online: true, conflicts: false, readable: true, reads: 0, refusals: 0, revision: 1, reminders: [...reminders], sent: [] as Record<string, unknown>[], record: { revision: 0, value: "" } };
+  const home = { online: true, denied: false, conflicts: false, readable: true, reads: 0, refusals: 0, revision: 1, reminders: [...reminders], sent: [] as Record<string, unknown>[], record: { revision: 0, value: "" }, plans: { revision: 0, value: "" } };
   const reply = (body: object, code = 200) => Promise.resolve({ status: code, body: JSON.stringify(body) });
   const accept = (body: Record<string, unknown>) => {
     home.sent.push(body);
@@ -1017,6 +1017,13 @@ function awayFromHousehold(owner: string, reminders: readonly Record<string, unk
           return Promise.resolve({ revision: revision + 1 });
         },
       },
+      keptReminders: {
+        read: () => home.readable ? Promise.resolve({ ...home.plans }) : Promise.reject(new Error("The tablet is busy")),
+        write: ({ revision, value }) => {
+          home.plans = { revision: revision + 1, value };
+          return Promise.resolve({ revision: revision + 1 });
+        },
+      },
       account: {
         ...signedInTablet(owner, "lease"),
         status: () => Promise.resolve(status(owner)),
@@ -1026,6 +1033,7 @@ function awayFromHousehold(owner: string, reminders: readonly Record<string, unk
         },
         enclaveRequest: (req) => {
           if (!home.online) return Promise.reject(new Error("No internet"));
+          if (home.denied) return reply({}, 403);
           if (req.path.endsWith("/health")) return reply({ householdId, status: "ok", zoneMode: "two-zone-hipaa", enclaveHostZone: "zone-1-aws-alb" });
           if (!req.path.endsWith("/reminders")) return reply({ householdId });
           if (req.method === "GET") home.reads += 1;
@@ -1183,7 +1191,64 @@ it("An answer the household refuses twice is dropped with a notice", async () =>
   expect(home.sent).toEqual([]);
 });
 
-// spec/app/calendar.md, "An answer or change made while the household can't be reached waits on the tablet and counts once"
+// spec/app/calendar.md, "A tablet that starts without internet keeps the last list the household confirmed"
+it("A tablet started without internet asks from the last list it was given, and the household's newer list then takes its place", async () => {
+  const { home, open } = awayFromHousehold("kept-owner", [morningWalk]);
+  const now = fiveMinutesLate("2026-12-07");
+  const before = tabletView(open(now - 15 * 60_000));
+  try {
+    await before.render();
+    await expect.poll(() => home.plans.value).toContain("Walk to the park");
+    await expect.element(dueWalk).not.toBeInTheDocument();
+  } finally {
+    await before.dispose();
+  }
+  expect(JSON.stringify({ ...localStorage })).not.toContain("Walk to the park");
+  home.online = false;
+  home.reminders = [{ ...morningWalk, title: "Walk to the lake" }];
+  home.revision += 1;
+  const runtime = open(now);
+  const view = tabletView(runtime);
+  onTestFinished(view.dispose);
+  await view.render();
+  await expect.element(dueWalk).toBeVisible();
+  await answerWalk("I did it");
+  await expect.element(dueWalk).not.toBeInTheDocument();
+  expect(home.record.value).toContain('"action":"complete"');
+  expect(home.sent).toEqual([]);
+  home.online = true;
+  await act(() => runtime.runPromise(TestClock.adjust("16 seconds")));
+  await expect.poll(() => home.sent).toMatchObject([{ action: "complete", id: "walk", outcomeDate: "2026-12-07" }]);
+  const shown = async () => (await runtime.runPromise(Effect.flatMap(CarePlatform, (care) => care.snapshot()))).reminders.map(({ title, outcome }) => [title, outcome]);
+  await expect.poll(shown).toEqual([["Walk to the lake", "Done"]]);
+  expect(home.plans.value).toContain("Walk to the lake");
+  expect(home.plans.value).not.toContain("Walk to the park");
+});
+
+// spec/app/calendar.md, "A tablet that starts without internet keeps the last list the household confirmed"
+it("A kept list is never shown to another account, and a household that refuses the tablet has it erased", async () => {
+  const { home, open } = awayFromHousehold("first-owner", [morningWalk]);
+  const now = fiveMinutesLate("2026-12-07");
+  const other = { account: "someone-else", household: "household-someone-else", reminders: [{ id: "private", title: "Their appointment" }] };
+  home.plans = { revision: 4, value: JSON.stringify(other) };
+  home.online = false;
+  const runtime = open(now);
+  const view = tabletView(runtime);
+  onTestFinished(view.dispose);
+  await view.render();
+  await expect.poll(() => home.plans.value).toBe("");
+  const reminders = async () => (await runtime.runPromise(Effect.flatMap(CarePlatform, (care) => care.snapshot()))).reminders;
+  expect(await reminders()).toEqual([]);
+  home.online = true;
+  await act(() => runtime.runPromise(TestClock.adjust("16 seconds")));
+  await expect.poll(() => home.plans.value).toContain("Walk to the park");
+  home.denied = true;
+  await act(() => runtime.runPromise(TestClock.adjust("31 seconds")));
+  await expect.poll(reminders).toEqual([]);
+  await expect.poll(() => home.plans.value).toBe("");
+});
+
+// spec/app/calendar.md, "An answer or change made while the household can't be reached waits on the tablet and counts once"; spec/app/calendar.md, "A tablet that starts without internet keeps the last list the household confirmed"
 it.each(["signs out", "signs in with another account"])("Waiting answers and titles are erased from the tablet when she %s, with no internet", async (change) => {
   const { home, open, goOffline, tell, status } = awayFromHousehold("leaving-owner", [morningWalk]);
   const runtime = open(fiveMinutesLate("2026-12-07"));
@@ -1203,6 +1268,7 @@ it.each(["signs out", "signs in with another account"])("Waiting answers and tit
   home.readable = true;
   await act(() => runtime.runPromise(TestClock.adjust("16 seconds")));
   await expect.poll(() => home.record.value).toBe("");
+  await expect.poll(() => home.plans.value).toBe("");
   expect(home.sent).toEqual([]);
 });
 

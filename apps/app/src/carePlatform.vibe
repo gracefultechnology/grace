@@ -82,7 +82,7 @@ import {
 } from "../gen/app__setup.effect.vibe"
 import { Machine as VideosMachine, machine as videosMachine, type Show, type Videos } from "../gen/app__videos.effect.vibe"
 import type { ReminderPlugin } from "./accountPlugin.ts"
-import type { ReminderRecords } from "./preferencesPlugin.ts"
+import type { KeptReminderRecords, ReminderRecords } from "./preferencesPlugin.ts"
 import { sentBy } from "./actors.auth.vibe"
 import { companionSchedule, type CompanionCalendarEvent } from "./care/companionCalendar.ts"
 import { circleHandlers, conciergeHandlers, mediaHandlers, memoryHandlers, syncSavedStations, type StationStore } from "./care/domains.vibe"
@@ -101,6 +101,7 @@ import { type ConciergeDispatchContext, tabletConciergeProviders } from "./care/
 import type { NewMedicineInput } from "./care/medicines.ts"
 import { type NewReminderInput, type TabletReminder, appointmentTimes, reminderAlarms, reminderClock, reminderDate, reminderDay, reminderMinutes } from "./care/reminders.ts"
 import { familyAlertsIn, localPlans, reminderPlans, serializedReminder, sharedReminders } from "./care/reminderPlans.vibe"
+import { keptReminders } from "./care/keptReminders.vibe"
 import { waitingReminders } from "./care/waitingReminders.vibe"
 import { dayOf } from "./calendarWindow.vibe"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
@@ -693,6 +694,7 @@ effect function hydrateCareFromEnclave(input: {
   readonly receiveRides: (payload: Record<string, unknown>) => void!!
   readonly receiveCalendar: (payload: Record<string, unknown> | undefined) => void!!
   readonly receiveReminders: (payload: Record<string, unknown> | null) => void!!
+  readonly restoreReminders: () => void!!
   readonly morningMood: Ref.Ref<string | null>
   readonly clipsMetaRef: Ref.Ref<Readonly<Record<string, VideoClipInfo>>>
   readonly stationStore: StationStore
@@ -714,6 +716,7 @@ effect function hydrateCareFromEnclave(input: {
     receiveRides,
     receiveCalendar,
     receiveReminders,
+    restoreReminders,
     morningMood,
     clipsMetaRef,
     stationStore,
@@ -754,6 +757,8 @@ effect function hydrateCareFromEnclave(input: {
     try refresh()
   }
 
+  try restoreReminders()
+
   // spec/app/setup.md, "Household requests belong to the account signed in when they were asked"
   let healthPayload = try hydrateRead("health", enclave.checkHealth())
   const interval = boundary.pollIntervalMs ?? 5000
@@ -762,6 +767,7 @@ effect function hydrateCareFromEnclave(input: {
     try refresh()
     try sleep(Math.max(15000, interval))
     if (!isCurrent()) return
+    try restoreReminders()
     degradedAreas.length = 0
     healthPayload = try hydrateRead("health", enclave.checkHealth())
   }
@@ -1096,7 +1102,7 @@ effect function watchCompanionPairingPolls(
   })
 }
 
-effect function careRuntime(boundary: CareBoundary, records: ReminderRecords | undefined) {
+effect function careRuntime(boundary: CareBoundary, records: ReminderRecords | undefined, keptRecords: KeptReminderRecords | undefined) {
   const sharedEnclave = try Effect.serviceOption(HouseholdEnclave)
   const enclave = boundary.enclave ?? (Option.isSome(sharedEnclave)
     ? sharedEnclave.value.client
@@ -1209,6 +1215,7 @@ effect function careRuntime(boundary: CareBoundary, records: ReminderRecords | u
   const pollIntervalMs = boundary.pollIntervalMs ?? 5000
   const waiting = try waitingReminders({
     enclave, household: householdIdRef, revision: reminderRevision, alerts: familyAlertsRef, storage, records,
+    kept: keptReminders(enclave, keptRecords),
   })
   return {
     sharedEnclave, enclave, dispatchContext, videoCallingEnabled, savedDetails, initialDomain, domainRef, initialCaller,
@@ -1249,7 +1256,8 @@ effect function watchCareSchedules(
   effect function plansUnread() {
     const reach = try Ref.get(householdReachRef)
     if (enclave.accountBound && reach.caller !== enclave.currentAccountId()) return true
-    return sharedReminders(enclave) && reach.status !== "HouseholdDenied" && (try Ref.get(reminderRevision)) === undefined
+    return sharedReminders(enclave) && reach.status !== "HouseholdDenied" && (try Ref.get(reminderRevision)) === undefined &&
+      !(try waiting.fromTablet())
   }
   // spec/app/calendarView.md, "Reminder native bridge calls use only GraceReminders and admitted calendar steps"
   const syncAlarms = reminderPlugin?.syncTabletReminders
@@ -1356,6 +1364,21 @@ effect function watchCareSchedules(
     })
   }
 
+  // spec/app/calendar.md, "A tablet that starts without internet keeps the last list the household confirmed"
+  function restoreReminders(epoch: number) {
+    return gate.withPermits(1)(effect {
+      if (boundary.reminders || enclave.currentEpoch() !== epoch || !sharedReminders(enclave) || (try Ref.get(reminderRevision)) !== undefined ||
+        (try Ref.get(householdReachRef)).status === "HouseholdDenied") return
+      const kept = try waiting.restore()
+      if (!kept) return
+      const now = try Clock.currentTimeMillis
+      const current = try sync(() => reminderClock(kept, now))
+      try Ref.set(remindersRef, current.reminders)
+      try Ref.set(dueReminderRef, current.due)
+      try refresh()
+    })
+  }
+
   function receiveReminders(payload: Record<string, unknown> | null, epoch: number) {
     return gate.withPermits(1)(effect {
       if (enclave.currentEpoch() !== epoch) return
@@ -1446,7 +1469,7 @@ effect function watchCareSchedules(
       if (payload !== undefined) try receiveCalendar(payload, epoch)
     })
   }
-  return { receiveCalendar, receiveReminders }
+  return { receiveCalendar, receiveReminders, restoreReminders }
 }
 
 export const carePlatform = (
@@ -1454,10 +1477,11 @@ export const carePlatform = (
   boundary: CareBoundary = {},
   reminderPlugin: ReminderPlugin | undefined = undefined,
   records: ReminderRecords | undefined = undefined,
+  keptRecords: KeptReminderRecords | undefined = undefined,
 ) => Layer.effect(
   CarePlatform,
   effect {
-    const runtime = try careRuntime(boundary, records)
+    const runtime = try careRuntime(boundary, records, keptRecords)
     const {
       sharedEnclave, enclave, dispatchContext, videoCallingEnabled, savedDetails, initialDomain, domainRef, initialCaller,
       initialEpoch, householdReachRef, pendingPairingRef, answeredPairingRef, livekitRef, stationStore, clipsMetaRef, rideDraftRef,
@@ -1596,7 +1620,7 @@ export const carePlatform = (
     try watchCompanionPairingPolls(enclave, pollIntervalMs, householdReachRef, pendingPairingRef, answeredPairingRef, refresh)
     try fork.scoped Stream.runForEach(savedDetails.changes, () => Effect.asVoid(refresh()))
 
-    const { receiveCalendar, receiveReminders } = try watchCareSchedules(runtime, boundary, reminderPlugin)
+    const { receiveCalendar, receiveReminders, restoreReminders } = try watchCareSchedules(runtime, boundary, reminderPlugin)
 
     effect function startHydration(startCaller: string, startEpoch: number, domain: CareDomain, hydrateBoundary: CareBoundary, syncCircle: () => void!!) {
       const previous = try Ref.get(hydrationFiberRef)
@@ -1619,6 +1643,7 @@ export const carePlatform = (
         receiveRides: (payload) => receiveRides(payload, domain, startEpoch),
         receiveCalendar: (payload) => receiveCalendar(payload, startEpoch),
         receiveReminders: (payload) => receiveReminders(payload, startEpoch),
+        restoreReminders: () => restoreReminders(startEpoch),
         morningMood,
         clipsMetaRef,
         stationStore,

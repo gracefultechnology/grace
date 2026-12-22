@@ -1,0 +1,21 @@
+// spec/app/calendar.md, "An answer or change made while the household can't be reached waits on the tablet and counts once"; spec/app/calendar.md, "A tablet that starts without internet keeps the last list the household confirmed"
+const Revision = Schema.Int.check(Schema.isGreaterThanOrEqualTo(0))
+const Stored = Schema.Struct({ revision: Revision, value: Schema.optional(Schema.NullOr(Schema.String)) })
+schema Written { revision: Revision }
+
+export error RecordNotSaved {}
+
+export function tabletRecord(port: { read(): Promise<unknown>; write(revision: number, value: string): Promise<unknown> }) {
+  effect function record() {
+    return try Schema.decodeUnknownEffect(Stored)(try timeout(tryPromise(() => port.read()), "2 seconds"))
+  }
+  effect function read() {
+    return (try record()).value ?? ""
+  }
+  effect function write(value: string) {
+    const { revision } = try record()
+    const raw = try timeout(tryPromise(() => port.write(revision, value)), "4 seconds")
+    if ((try Schema.decodeUnknownEffect(Written)(raw)).revision !== revision + 1) throw new RecordNotSaved()
+  }
+  return { read, write }
+}
