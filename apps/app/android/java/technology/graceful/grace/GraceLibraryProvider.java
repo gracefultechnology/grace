@@ -1,5 +1,6 @@
 package technology.graceful.grace;
 
+import android.content.Context;
 import android.database.Cursor;
 import android.database.MatrixCursor;
 import android.graphics.Bitmap;
@@ -8,6 +9,7 @@ import android.graphics.Point;
 import android.content.res.AssetFileDescriptor;
 import android.os.CancellationSignal;
 import android.os.ParcelFileDescriptor;
+import android.provider.DocumentsContract;
 import android.provider.DocumentsContract.Document;
 import android.provider.DocumentsContract.Root;
 import android.provider.DocumentsProvider;
@@ -27,6 +29,12 @@ public final class GraceLibraryProvider extends DocumentsProvider {
  };
 
  @Override public boolean onCreate() { return true; }
+
+ static void changed(Context context) {
+  String authority = context.getPackageName() + ".grace.library";
+  context.getContentResolver().notifyChange(DocumentsContract.buildRootsUri(authority), null);
+  context.getContentResolver().notifyChange(DocumentsContract.buildChildDocumentsUri(authority, LIBRARY), null);
+ }
 
  private List<File> saved() {
   try { return GraceFiles.saved(getContext()); }
@@ -64,6 +72,7 @@ public final class GraceLibraryProvider extends DocumentsProvider {
  @Override public Cursor queryChildDocuments(String parent, String[] projection, String order) throws FileNotFoundException {
   if (!LIBRARY.equals(parent)) throw new FileNotFoundException("Folder unavailable");
   MatrixCursor documents = new MatrixCursor(projection == null ? DOCUMENT : projection);
+  documents.setNotificationUri(getContext().getContentResolver(), DocumentsContract.buildChildDocumentsUri(getContext().getPackageName() + ".grace.library", LIBRARY));
   for (File file : saved()) add(documents, file);
   return documents;
  }

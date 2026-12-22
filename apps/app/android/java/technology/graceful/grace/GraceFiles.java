@@ -59,13 +59,14 @@ import java.util.UUID;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.function.Predicate;
 import java.util.regex.Pattern;
 import org.json.JSONArray;
 import org.json.JSONException;
 import org.json.JSONObject;
 
 @CapacitorPlugin(name = "GraceFiles", permissions = { @Permission(alias = "camera", strings = { Manifest.permission.CAMERA }) })
-public final class GraceFiles extends Plugin {
+public class GraceFiles extends Plugin {
  private static final long MAX_BYTES = 20L * 1024 * 1024;
  private static final long LIBRARY_BYTES = 4L * 1024 * 1024 * 1024;
  private static final long FREE_BYTES = 500L * 1024 * 1024;
@@ -92,9 +93,8 @@ public final class GraceFiles extends Plugin {
  private static final int MAX_SCAN_PAGES = 20;
  private static final String WEBSITE_FILE = ".website";
  private static final Pattern WEBSITE = Pattern.compile("https?://[A-Za-z0-9.\\[\\]:-]{1,260}");
- private Stage staged;
+ private final Map<String, Stage> staged = new HashMap<>();
  private Scan scan;
- private Imported imported;
  private Held held;
  private record Lease(String token, String owner, CloudDeviceAccount.Session session) {}
  private record Source(String origin, String account, String container, String reference, String content) {
@@ -110,11 +110,13 @@ public final class GraceFiles extends Plugin {
  private record Held(Lease lease, File folder) {
   boolean is(String id) { return folder.getName().equals(HELD + id); }
  }
- private record Stage(Lease lease, String id, File temporary, JSObject entry, AttachmentSource source) {}
+ private record Stage(Lease lease, String id, File temporary, JSObject entry, AttachmentSource source, Uri copy) {
+  Stage of(Uri download) { return new Stage(lease, id, temporary, entry, source, download); }
+  boolean in(File folder) { return temporary != null && temporary.getParentFile().equals(folder); }
+ }
  private record Scan(Lease lease, File folder) {
   File page(String id) { return new File(folder, id + ".jpg"); }
  }
- private record Imported(String id, Uri copy) {}
  private record Chosen(String name, String type, String website) {
   Chosen(String name, String type) { this(name, type, null); }
  }
@@ -167,7 +169,7 @@ public final class GraceFiles extends Plugin {
   return out.append('"').toString();
  }
 
- private static String owner(CloudDeviceAccount.Session account) throws Exception {
+ static String owner(CloudDeviceAccount.Session account) throws Exception {
   return sha256Hex("grace-files\u0000" + GracePasswordsOwner.storageOwner(account));
  }
 
@@ -288,7 +290,7 @@ public final class GraceFiles extends Plugin {
  private void sweepFolder(String owner, File parent) {
   for (File folder : folders(parent)) {
    String name = folder.getName();
-   if (name.startsWith(STAGED) && (staged == null || staged.temporary() == null || !folder.equals(staged.temporary().getParentFile()))
+   if (name.startsWith(STAGED) && staged.values().stream().noneMatch(stage -> stage.in(folder))
      && (scan == null || !folder.equals(scan.folder()))) discardDirectory(folder);
    if (!name.startsWith(HELD) && !name.startsWith(LEGACY_REMOVED)) continue;
    if (held != null && held.folder().equals(folder)) continue;
@@ -492,10 +494,12 @@ public final class GraceFiles extends Plugin {
   } catch (IOException | JSONException | IllegalArgumentException damaged) { return null; }
  }
 
- private void discard() {
-  if (staged == null) return;
-  discard(staged);
-  staged = null;
+ private void discardStaged(Predicate<Stage> unwanted) {
+  staged.values().removeIf(stage -> {
+   if (!unwanted.test(stage)) return false;
+   discard(stage);
+   return true;
+  });
  }
 
  private static void discard(Stage stage) {
@@ -513,7 +517,7 @@ public final class GraceFiles extends Plugin {
    var session = session();
    String expected = call.getString("owner");
    if (expected != null && !expected.equals(expectedOwner(session)) && !expected.equals(owner(session))) throw new SecurityException();
-   if (staged != null && !staged.lease().session().equals(session)) discard();
+   discardStaged(stage -> !stage.lease().session().equals(session));
    if (scan != null && !scan.lease().session().equals(session)) discardScan();
    Lease lease = new Lease(UUID.randomUUID().toString(), owner(session), session);
    library(lease);
@@ -545,7 +549,7 @@ public final class GraceFiles extends Plugin {
    }
   }
   perform(call, () -> {
-   if (lease != null && staged != null && staged.lease().equals(lease)) discard();
+   discardStaged(stage -> stage.lease().equals(lease));
    if (lease != null && scan != null && scan.lease().equals(lease)) discardScan();
    if (held != null && held.lease().token().equals(token)) forgetHeld();
    call.resolve();
@@ -754,7 +758,7 @@ public final class GraceFiles extends Plugin {
   return what + " " + TAKEN.format(Instant.ofEpochMilli(takenAt).atZone(ZoneId.systemDefault()));
  }
 
- @ActivityCallback private void captured(PluginCall call, ActivityResult result) {
+ @ActivityCallback void captured(PluginCall call, ActivityResult result) {
   photographed(call, result, file -> {
    long takenAt = file.lastModified() > 0 ? file.lastModified() : System.currentTimeMillis();
    Chosen photo = new Chosen(takenName("Photo", takenAt), "image/jpeg");
@@ -762,7 +766,7 @@ public final class GraceFiles extends Plugin {
   });
  }
 
- @ActivityCallback private void scanned(PluginCall call, ActivityResult result) {
+ @ActivityCallback void scanned(PluginCall call, ActivityResult result) {
   photographed(call, result, photo -> {
    Lease lease = current(call);
    requireRoom(lease);
@@ -813,7 +817,8 @@ public final class GraceFiles extends Plugin {
 
  @PluginMethod public void cancelScan(PluginCall call) {
   perform(call, () -> {
-   current(call);
+   Lease lease = current(call);
+   discardStaged(stage -> stage.lease().equals(lease) && "scan".equals(stage.entry().getString("kind")));
    discardScan();
    call.resolve();
   });
@@ -828,9 +833,7 @@ public final class GraceFiles extends Plugin {
    if (name.isEmpty() || !WEBSITE.matcher(website).matches()) throw new IllegalArgumentException();
    Uri copy = download(name, call.getLong("since", 0L));
    try (InputStream content = contents(copy)) {
-    Stage candidate = intake(call, new Chosen(name, call.getString("type"), website), content, 0);
-    offer(call, candidate);
-    imported = new Imported(candidate.id(), copy);
+    offer(call, intake(call, new Chosen(name, call.getString("type"), website), content, 0).of(copy));
    }
   });
  }
@@ -857,9 +860,8 @@ public final class GraceFiles extends Plugin {
  }
 
  private void offer(PluginCall call, Stage candidate) {
-  discard();
-  imported = null;
-  staged = candidate;
+  discardStaged(stage -> stage.lease().equals(candidate.lease()) || stage.id().equals(candidate.id()));
+  staged.put(candidate.id(), candidate);
   call.resolve(candidate.entry());
  }
 
@@ -934,7 +936,7 @@ public final class GraceFiles extends Plugin {
   JSObject entry = entry(lease, id, file, false);
   requireRoom(lease);
   current(call);
-  return new Stage(lease, id, file, entry, source);
+  return new Stage(lease, id, file, entry, source, null);
  }
 
  @PluginMethod public void save(PluginCall call) {
@@ -1008,7 +1010,7 @@ public final class GraceFiles extends Plugin {
    String id = raw.substring(0, 8) + "-" + raw.substring(8, 12) + "-" + raw.substring(12, 16) + "-" + raw.substring(16, 20) + "-" + raw.substring(20, 32);
    File destination = new File(library(lease), id);
    var candidate = destination.exists()
-    ? new Stage(lease, id, null, existingImport(lease, destination, id, source), source)
+    ? new Stage(lease, id, null, existingImport(lease, destination, id, source), source, null)
     : stage(call, displayName(receipt.name(), kind(receipt.name())), new ByteArrayInputStream(receipt.bytes()), id, source);
    offer(call, candidate);
   });
@@ -1063,6 +1065,7 @@ public final class GraceFiles extends Plugin {
     Files.move(kept.folder().toPath(), folder.toPath(), StandardCopyOption.ATOMIC_MOVE);
    }
    held = null;
+   GraceLibraryProvider.changed(getContext());
    if (isLeaseActive(lease)) folderIndex.put(folderKey(lease, id), folder);
    call.resolve(entry);
   });
@@ -1078,12 +1081,11 @@ public final class GraceFiles extends Plugin {
  @PluginMethod public void commit(PluginCall call) {
   perform(call, () -> {
    String id = call.getString("id", "");
-   Stage candidate = staged;
-   if (candidate == null || !candidate.id().equals(id)) throw new SecurityException();
+   Stage candidate = staged.get(id);
+   if (candidate == null) throw new SecurityException();
    publish(call, candidate);
-   staged = null;
-   if (imported != null && imported.id().equals(id)) removeCopy(imported.copy());
-   imported = null;
+   staged.remove(id);
+   if (candidate.copy() != null) removeCopy(candidate.copy());
    call.resolve(new JSObject().put("id", id));
   });
  }
@@ -1111,12 +1113,15 @@ public final class GraceFiles extends Plugin {
   }
   if (candidate.source() != null) pendingImport = null;
   discard(candidate);
+  GraceLibraryProvider.changed(getContext());
  }
+
  private void moveCurrent(PluginCall call, Lease lease, File from, File to) throws Exception {
   synchronized (GracePasswordsOwner.class) {
    if (!lease.equals(current(call))) throw new SecurityException();
    Files.move(from.toPath(), to.toPath(), StandardCopyOption.ATOMIC_MOVE);
   }
+  GraceLibraryProvider.changed(getContext());
  }
 
  private static String text(JSONObject object, String field) throws JSONException {

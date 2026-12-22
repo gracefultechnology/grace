@@ -211,7 +211,7 @@ public final class GraceAccount extends ElizaSignInPlugin {
     recovery.accountChanged();
     return change.call();
    } finally {
-    GracePasswordsOwner.leavingAccountChange();
+    GracePasswordsOwner.leavingAccountChange(context);
     try {
      var owner = session(context);
      if (owner != null) GracePasswordsOwner.confirmVerifiedAccount(context, owner);

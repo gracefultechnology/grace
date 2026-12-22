@@ -35,10 +35,13 @@ public final class GracePaperScanInstrumentedTest {
   folder.delete();
  }
 
- private File photo(String name, int desk, int ink) throws IOException {
+ private File photo(String name, int desk, int ink) throws IOException { return photo(name, desk, ink, 0f); }
+
+ private File photo(String name, int desk, int ink, float tilt) throws IOException {
   Bitmap photo = Bitmap.createBitmap(1200, 1600, Bitmap.Config.ARGB_8888);
   Canvas canvas = new Canvas(photo);
   canvas.drawColor(desk);
+  canvas.rotate(tilt, 600, 800);
   Paint paint = new Paint();
   paint.setColor(Color.WHITE);
   canvas.drawRect(200, 200, 1000, 1400, paint);
@@ -66,6 +69,27 @@ public final class GracePaperScanInstrumentedTest {
     assertEquals(i == 0, Color.red(middle) > 180 && Color.blue(middle) < 80);
     assertEquals(i == 1, Color.blue(middle) > 180 && Color.red(middle) < 80);
    }
+  }
+ }
+
+ @Test public void aTiltedPaperKeepsAllFourCorners() throws Exception {
+  for (float tilt : new float[]{ -12f, -4f, -1f, 1f, 4f, 12f }) {
+   File kept = new File(folder, "tilted.jpg");
+   boolean cut = GracePaperScan.page(photo("tilted-photo.jpg", Color.DKGRAY, Color.RED, tilt), kept);
+   assertEquals(Math.abs(tilt) < 2f, cut);
+   Bitmap page = BitmapFactory.decodeFile(kept.getPath());
+   int left = page.getWidth(), top = page.getHeight(), right = -1, bottom = -1;
+   for (int y = 0; y < page.getHeight(); y += 2) for (int x = 0; x < page.getWidth(); x += 2) if (Color.green(page.getPixel(x, y)) > 200) {
+    left = Math.min(left, x);
+    right = Math.max(right, x);
+    top = Math.min(top, y);
+    bottom = Math.max(bottom, y);
+   }
+   double turned = Math.toRadians(Math.abs(tilt));
+   assertEquals(800 * Math.cos(turned) + 1200 * Math.sin(turned), right - left, 12);
+   assertEquals(1200 * Math.cos(turned) + 800 * Math.sin(turned), bottom - top, 12);
+   assertTrue(left > 0 && top > 0 && right < page.getWidth() - 2 && bottom < page.getHeight() - 2);
+   page.recycle();
   }
  }
 

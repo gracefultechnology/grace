@@ -27,7 +27,8 @@ final class GracePaperScan {
  private static final float LONG_POINTS = 792f;
  private static final float LEAST_CONTRAST = 18f;
  private static final float LEAST_SPAN = 0.38f;
- private static final float MARGIN = 0.015f;
+ private static final float MARGIN = 0.02f;
+ private static final int MOST_SLANT = 2;
  private static final float[] CLEARER = {
   1.28f, 0f, 0f, 0f, -18f,
   0f, 1.28f, 0f, 0f, -18f,
@@ -64,10 +65,31 @@ final class GracePaperScan {
    if (left < 0) left = x;
    right = x;
   }
-  if (left < 0 || top < 0) return null;
+  if (left < 0 || top < 0 || slanted(luma, width, height, border, paper, new int[]{ left, top, right, bottom })) return null;
   Edges found = new Edges(Math.max(0f, (float) left / width - MARGIN), Math.max(0f, (float) top / height - MARGIN),
     Math.min(1f, (right + 1f) / width + MARGIN), Math.min(1f, (bottom + 1f) / height + MARGIN));
   return found.right() - found.left() < LEAST_SPAN || found.bottom() - found.top() < LEAST_SPAN ? null : found;
+ }
+
+ private static boolean slanted(byte[] luma, int width, int height, float border, float paper, int[] box) {
+  int tall = Math.max(1, (box[3] - box[1]) / 4), wide = Math.max(1, (box[2] - box[0]) / 4);
+  int[] upper = ends(luma, width, height, border, paper, true, box[1] + tall / 2, tall);
+  int[] lower = ends(luma, width, height, border, paper, true, box[3] - tall / 2 - tall, tall);
+  int[] before = ends(luma, width, height, border, paper, false, box[0] + wide / 2, wide);
+  int[] after = ends(luma, width, height, border, paper, false, box[2] - wide / 2 - wide, wide);
+  return Math.abs(upper[0] - lower[0]) > MOST_SLANT || Math.abs(upper[1] - lower[1]) > MOST_SLANT
+    || Math.abs(before[0] - after[0]) > MOST_SLANT || Math.abs(before[1] - after[1]) > MOST_SLANT;
+ }
+
+ private static int[] ends(byte[] luma, int width, int height, float border, float paper, boolean across, int from, int count) {
+  int first = -1, last = -1;
+  for (int at = 0; at < (across ? width : height); at++) {
+   float seen = across ? average(luma, width, at, at + 1, from, from + count) : average(luma, width, from, from + count, at, at + 1);
+   if (!onPaper(seen, border, paper)) continue;
+   if (first < 0) first = at;
+   last = at;
+  }
+  return new int[]{ first, last };
  }
 
  private static boolean onPaper(float seen, float border, float paper) {
