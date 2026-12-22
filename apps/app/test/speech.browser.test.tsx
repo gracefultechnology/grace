@@ -546,10 +546,10 @@ async function meteredSpeech(journey: SpeechJourney | typeof wakeJourney) {
       await expect.poll(() => tracks()).toEqual(Array(9).fill("ended"));
       await expect.poll(() => calls).toEqual([...sessions, ...speechSession, ...speechSession]);
       expect(texts()).toEqual(transcript);
-      expect(requests.map(({ body }) => sentTurn(body).said)).toEqual([voiceInput, ...said.slice(0, 2), "Ring Anne for me", "Yes", ...prompt.flatMap(({ request, answer }) => [request, answer]), "What did Anne say", "Wait, stop. When is that?", ...said.slice(2)]);
+      expect(requests.map(({ body }) => sentTurn(body).said)).toEqual([voiceInput, ...said.slice(0, 2), "Ring Anne for me", "Yes", ...prompt.flatMap(({ request, answer }) => [request, answer]), ...number.map((_, index) => number.slice(0, index + 1).join(" ")), "Yes", "What did Anne say", "Wait, stop. When is that?", ...said.slice(2)]);
       expect(created).toHaveLength(1);
       expect(refused).toEqual([]);
-      expect(relay.phrases).toEqual([voiceOutput, question, done, question, unclear, done, ...prompt.flatMap(({ ask }) => [ask, voiceOutput]), story, voiceOutput, ...Array.from({ length: 5 }, () => question), welcome]);
+      expect(relay.phrases).toEqual([voiceOutput, question, done, question, unclear, done, ...prompt.flatMap(({ ask }) => [ask, voiceOutput]), read, voiceOutput, story, voiceOutput, ...Array.from({ length: 5 }, () => question), welcome]);
       return;
     }
     if (journey === "Answer a spoken emergency without a dialer") {
@@ -663,6 +663,7 @@ async function meteredSpeech(journey: SpeechJourney | typeof wakeJourney) {
         await leave(false);
         await expect.poll(() => workspace().device.microphoneAllowed).toBe(true);
         expect([conversation().voice, captures.length]).toEqual([false, 3]);
+        await expect.poll(() => calls.filter((call) => call === revoke).length).toBe(3);
       } finally {
         hidden.mockRestore();
       }

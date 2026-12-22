@@ -993,6 +993,7 @@ function awayFromHousehold(owner: string, reminders: readonly Record<string, unk
   onTestFinished(() => { vi.useRealTimers(); localStorage.clear(); });
   const listeners = new Set<(status: AccountStatus) => void>();
   const status = (accountId: string): AccountStatus => ({ kind: "signedIn", voiceDisclosureScope: "verified-owner", mailLease: { accountId, leaseVersion: "lease" } });
+  let account = status(owner);
   const home = { online: true, conflicts: false, readable: true, reads: 0, refusals: 0, revision: 1, reminders: [...reminders], sent: [] as Record<string, unknown>[], record: { revision: 0, value: "" } };
   const reply = (body: object, code = 200) => Promise.resolve({ status: code, body: JSON.stringify(body) });
   const accept = (body: Record<string, unknown>) => {
@@ -1023,7 +1024,7 @@ function awayFromHousehold(owner: string, reminders: readonly Record<string, unk
       },
       account: {
         ...signedInTablet(owner, "lease"),
-        status: () => Promise.resolve(status(owner)),
+        status: () => Promise.resolve(account),
         addListener: (_event, listener) => {
           listeners.add(listener);
           return Promise.resolve({ remove: () => { listeners.delete(listener); return Promise.resolve(); } });
@@ -1051,6 +1052,7 @@ function awayFromHousehold(owner: string, reminders: readonly Record<string, unk
     home.sent.length = 0;
   };
   const tell = (next: AccountStatus) => act(() => {
+    account = next;
     for (const listener of listeners) listener(next);
     return Promise.resolve();
   });
@@ -1299,6 +1301,7 @@ it("Tell Susan is offered only while an alert can reach her phone, and says why 
   const tap = (name: string | RegExp) => act(() => userEvent.click(page.getByRole("button", { name, exact: true })));
   await tap("Page 2");
   await tap(/^Reminders\b/);
+  await expect.element(page.getByRole("button", { name: "Add", exact: true })).toBeVisible();
   await tap("Add");
   const tell = page.getByRole("switch", { name: "Tell Susan if it’s not done" });
   await expect.element(page.getByText("Susan can’t be told yet. Susan’s phone isn’t set up for Grace’s alerts.")).toBeVisible();
