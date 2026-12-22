@@ -1547,7 +1547,7 @@ it("On the tablet the working ring is on the box while a tapped step fills it, o
   const before = shop.shown.length;
   const next = await tapStep(shop, "Add a gift note.", { kind: "walkthroughStep", operation: "fill", target: "Gift note", value: "Happy birthday" });
   await expect.poll(() => shop.requests.length, { timeout: 15_000 }).toBe(next + 1);
-  expect(shop.shown.slice(before).find(({ guidance }) => guidance.kind === "show")).toMatchObject({ guidance: { tone: "active" }, accepted: true });
+  expect(shop.shown.slice(before).find(({ guidance }) => guidance.kind === "show")).toMatchObject({ guidance: { tone: "active", text: "Gift note" }, accepted: true });
   expect(shop.website().document.querySelector<HTMLInputElement>("#note")?.value).toBe("Happy birthday");
 });
 
