@@ -498,6 +498,8 @@ the tablet, or Susan's tap in the Companion, which reaches the tablet through
 the calendar's store. The outcome says who and how. Never the clock, and
 never Grace on her own: Grace only hears Margaret say it. A Not today said
 aloud is recorded only by Margaret's tap on the question that confirms it.
+An answer waiting to be sent to the household still counts here, at once, and
+is sent once, for the day it belongs to.
 An appointment's or a bill's occurrence keeps no outcome, and neither does
 an occurrence never saved.
 
@@ -538,6 +540,74 @@ pure def sometimesReminderDone(c: Calendar): bool = c.outcome.state == Done and 
 pure def sometimesReminderDoneByVoice(c: Calendar): bool = c.outcome.state == Done and c.outcome.how == ByVoice
 pure def sometimesDoneInTheCompanion(c: Calendar): bool = c.outcome.state == Done and c.outcome.who == Caregiver
 pure def sometimesReminderSkipped(c: Calendar): bool = c.outcome.state == Skipped
+```
+
+### An answer or change made while the household can't be reached waits on the tablet and counts once
+
+I did it, Later, Not today, and a reminder added, changed or deleted, count on
+the tablet at once. Each waits in the tablet's own storage, with its reminder,
+its day and its time, before the sheet closes, so a restart keeps it. If the
+tablet cannot save it and cannot send it either, the sheet stays open and says
+so. Waiting ones are sent in the order she made them once the household answers
+again, each against the household's newest list. Her words are never put in a
+log or a notice, and the list is erased when she signs out, when another
+account signs in and when the household refuses the tablet.
+
+An answer already recorded, or one a person has since answered in the
+Companion, is dropped rather than sent again. Her I did it or Not today stands
+over a Missed the clock counted. If the household is already on a later day,
+the answer is written down for its own day and the later day stays as it is; a
+Later for a day gone by is dropped, and so is one that would be a third Later
+or that asks again no later than the one already kept.
+
+A change she made applies to each part of the reminder that is still as she saw
+it: its title, its note, telling the family, and its time and days together. A
+part the family changed in between stays as the family left it. A reminder she
+deleted stays deleted, and a change to one the family deleted is dropped.
+
+```quint
+type HerAnswer = AnsweredDone | AnsweredNotToday | AnsweredLater
+type WaitingAnswer = { answer: HerAnswer, day: int, until: int }
+type HouseholdDay = { day: int, state: OutcomeState, snoozes: int, snoozedUntil: int, earlier: OutcomeState }
+type AnswerFate = SendAnswer | RecordEarlierDay | DropAnswer
+pure def personAnswered(state: OutcomeState): bool = state == Done or state == Skipped
+pure def answeredAs(answer: HerAnswer): OutcomeState =
+  if (answer == AnsweredDone) Done else if (answer == AnsweredNotToday) Skipped else Snoozed
+pure def answerFate(household: HouseholdDay, waiting: WaitingAnswer): AnswerFate =
+  if (waiting.day < household.day) {
+    if (waiting.answer == AnsweredLater or personAnswered(household.earlier)) DropAnswer else RecordEarlierDay
+  }
+  else if (waiting.day > household.day) SendAnswer
+  else if (personAnswered(household.state)) DropAnswer
+  else if (waiting.answer != AnsweredLater) SendAnswer
+  else if (household.state == Missed or household.snoozes >= maxSnoozes or waiting.until <= household.snoozedUntil) DropAnswer
+  else SendAnswer
+pure def householdAfter(household: HouseholdDay, waiting: WaitingAnswer): HouseholdDay =
+  if (answerFate(household, waiting) == DropAnswer) household
+  else if (answerFate(household, waiting) == RecordEarlierDay) { ...household, earlier: answeredAs(waiting.answer) }
+  else {
+    ...household, day: waiting.day, state: answeredAs(waiting.answer),
+    snoozes: (if (waiting.day == household.day) household.snoozes else 0) + (if (waiting.answer == AnsweredLater) 1 else 0),
+    snoozedUntil: if (waiting.answer == AnsweredLater) waiting.until else 0
+  }
+pure def afterWaitingChange(asSheSawIt: str, hers: str, household: str): str =
+  if (household == asSheSawIt) hers else household
+pure def lawAWaitingAnswerCountsOnce(household: HouseholdDay, waiting: WaitingAnswer): bool =
+  answerFate(householdAfter(household, waiting), waiting) == DropAnswer
+pure def lawAWaitingAnswerNeverReplacesAPersons(household: HouseholdDay, waiting: WaitingAnswer): bool =
+  (waiting.day == household.day and personAnswered(household.state)) implies householdAfter(household, waiting) == household
+pure def lawHerAnswerStandsOverACountedMiss(household: HouseholdDay, waiting: WaitingAnswer): bool =
+  (waiting.day == household.day and household.state == Missed and waiting.answer != AnsweredLater) implies
+    householdAfter(household, waiting).state == answeredAs(waiting.answer)
+pure def lawALaterDayStaysAsItIs(household: HouseholdDay, waiting: WaitingAnswer): bool =
+  waiting.day < household.day implies
+    (householdAfter(household, waiting).day == household.day and householdAfter(household, waiting).state == household.state and
+      householdAfter(household, waiting).snoozes == household.snoozes)
+pure def lawAFamilyChangeInBetweenStays(asSheSawIt: str, hers: str, household: str): bool =
+  household != asSheSawIt implies afterWaitingChange(asSheSawIt, hers, household) == household
+pure def lawAWaitingChangeAppliesOnce(asSheSawIt: str, hers: str, household: str): bool =
+  afterWaitingChange(asSheSawIt, hers, afterWaitingChange(asSheSawIt, hers, household)) ==
+    afterWaitingChange(asSheSawIt, hers, household)
 ```
 
 ### Grace asks at the time, and once more half an hour later

@@ -111,9 +111,13 @@ export effect function handleRemindersPost(request: Request, env: EnclaveEnv, db
     const day = body.action === "upsert" ? body.reminder.outcomeDate : "outcomeDate" in body ? body.outcomeDate : undefined
     const sameDay = day === undefined || day === previous?.outcomeDate
     const snoozes = sameDay ? previous?.snoozes ?? 0 : 0
+    // spec/app/calendar.md, "An answer or change made while the household can't be reached waits on the tablet and counts once"
+    const pastDay = day !== undefined && previous?.outcomeDate !== undefined && day < previous.outcomeDate ? day : undefined
+    const pastAnswer = pastDay !== undefined && (body.action === "complete" || body.action === "skip") &&
+      body.answeredAt !== undefined && previous?.history?.[pastDay] !== "Done" && previous?.history?.[pastDay] !== "Skipped"
     if (
       (body.expectedRevision !== undefined && current.revision !== body.expectedRevision) ||
-      (day !== undefined && previous?.outcomeDate !== undefined && day < previous.outcomeDate) ||
+      (pastDay !== undefined && !pastAnswer) ||
       (sameDay && (body.action === "skip" || body.action === "snooze") &&
         (previous?.done === true || previous?.outcome === "Done" || previous?.outcome === "Skipped")) ||
       (body.action === "snooze" && snoozes >= 2)
@@ -161,7 +165,7 @@ export effect function handleRemindersPost(request: Request, env: EnclaveEnv, db
       const { outcome: _outcome, snoozedUntilIso: _deadline, ...plan } = previous
       const history = { ...previous.history }
       if (day && body.action !== "snooze") history[day] = body.action === "complete" ? "Done" : "Skipped"
-      const updated: ReminderItem = {
+      const updated: ReminderItem = pastAnswer ? { ...previous, history } : {
         ...plan,
         history,
         markedByCaregiver: body.action === "complete" && caller.actorRole !== "SeniorOwner",

@@ -955,7 +955,17 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
         })
         try expectDeep([refused.status, refused.body.error], [409, "reminder_watch_conflict"])
       }
-      const removed = try respond({ action: "remove", id: "rem-1", expectedRevision: 7 })
+      // spec/app/calendar.md, "An answer or change made while the household can't be reached waits on the tablet and counts once"
+      const earlierDay = { action: "complete", id: "rem-1", outcomeDate: "2026-12-10", answeredAt: "2026-12-10T09:05:00Z" }
+      const caughtUp = try respond({ ...earlierDay, expectedRevision: 7 })
+      const kept = (caughtUp.body.reminders as ReadonlyArray<Record<string, unknown>>)[0]
+      try expectDeep([caughtUp.status, kept?.outcomeDate, kept?.outcome, kept?.history], [200, "2026-12-11", "Done", {
+        "2026-12-07": "Skipped", "2026-12-09": "Done", "2026-12-10": "Done", "2026-12-11": "Done",
+      }])
+      const again = try respond({ ...earlierDay, expectedRevision: 8 })
+      const replaced = try respond({ ...earlierDay, action: "skip", outcomeDate: "2026-12-09", expectedRevision: 8 })
+      try expectDeep([again.status, replaced.status], [409, 409])
+      const removed = try respond({ action: "remove", id: "rem-1", expectedRevision: 8 })
       try expectDeep(removed.body.reminders, [])
       const deletedAnswer = try respond({ action: "complete", id: "rem-1", outcomeDate: "2026-12-11" })
       try expectDeep(deletedAnswer.status, 404)

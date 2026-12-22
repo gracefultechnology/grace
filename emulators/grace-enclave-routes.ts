@@ -3605,9 +3605,15 @@ export function handleCompanionAndPlatformRoutes(ctx: RouteContext): boolean {
       const day = body.action === "upsert" ? body.reminder.outcomeDate : "outcomeDate" in body ? body.outcomeDate : undefined;
       const sameDay = day === undefined || day === previous?.outcomeDate;
       const snoozes = sameDay && typeof previous?.snoozes === "number" ? previous.snoozes : 0;
+      const priorHistory = previous?.history;
+      const known: Record<string, unknown> = typeof priorHistory === "object" && priorHistory !== null ? { ...priorHistory } : {};
+      // spec/app/calendar.md, "An answer or change made while the household can't be reached waits on the tablet and counts once"
+      const pastDay = day !== undefined && typeof previous?.outcomeDate === "string" && day < previous.outcomeDate ? day : undefined;
+      const pastAnswer = pastDay !== undefined && (body.action === "complete" || body.action === "skip") &&
+        body.answeredAt !== undefined && known[pastDay] !== "Done" && known[pastDay] !== "Skipped";
       if (
         (body.expectedRevision !== undefined && body.expectedRevision !== hh.remindersRevision) ||
-        (day !== undefined && typeof previous?.outcomeDate === "string" && day < previous.outcomeDate) ||
+        (pastDay !== undefined && !pastAnswer) ||
         (sameDay && (body.action === "skip" || body.action === "snooze") &&
           (previous?.done === true || previous?.outcome === "Done" || previous?.outcome === "Skipped")) ||
         (body.action === "snooze" && snoozes >= 2)
@@ -3618,8 +3624,7 @@ export function handleCompanionAndPlatformRoutes(ctx: RouteContext): boolean {
           currentRevision: hh.remindersRevision,
         });
       }
-      const priorHistory = previous?.history;
-      const history: Record<string, unknown> = { ...(body.action === "upsert" ? body.reminder.history : {}), ...(typeof priorHistory === "object" && priorHistory !== null ? priorHistory : {}) };
+      const history: Record<string, unknown> = { ...(body.action === "upsert" ? body.reminder.history : {}), ...known };
       if (body.action === "upsert") {
         const reminder = body.reminder;
         const result = reminder.outcome;
@@ -3644,7 +3649,7 @@ export function handleCompanionAndPlatformRoutes(ctx: RouteContext): boolean {
       } else if (body.action === "complete" || body.action === "skip" || body.action === "snooze") {
         if (!previous) return auditedDeny(ctx, "Phi", `reminders.${body.action}.missing`, 404, { error: "reminder_not_found" });
         if (day && body.action !== "snooze") history[day] = body.action === "complete" ? "Done" : "Skipped";
-        hh.reminders[body.id] = {
+        hh.reminders[body.id] = pastAnswer ? { ...previous, history } : {
           ...previous, history, markedByCaregiver: body.action === "complete" && session.actorRole !== "SeniorOwner",
           outcomeDate: day ?? previous.outcomeDate, done: body.action === "complete",
           outcome: body.action === "snooze" ? undefined : body.action === "complete" ? "Done" : "Skipped",

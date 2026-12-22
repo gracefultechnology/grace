@@ -846,12 +846,14 @@ export const RemindersBodySchema = Schema.Union([
     action: Schema.Literal("complete"),
     id: NonBlankText,
     outcomeDate: Schema.optionalKey(ReminderDay),
+    answeredAt: Schema.optionalKey(ReminderDeadline),
     expectedRevision: Schema.optionalKey(NonNegativeInt),
   }),
   Schema.Struct({
     action: Schema.Literal("skip"),
     id: NonBlankText,
     outcomeDate: Schema.optionalKey(ReminderDay),
+    answeredAt: Schema.optionalKey(ReminderDeadline),
     expectedRevision: Schema.optionalKey(NonNegativeInt),
   }),
   Schema.Struct({
