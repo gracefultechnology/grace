@@ -3614,6 +3614,100 @@ pure val destinationValues = Set(S::Browser, S::Home, S::DeviceSettings, S::Cale
 pure val lifecycleValues = Set(StartupSucceeded, StartupFailed, RetryStartup, SleepDevice, WakeDevice, RestartDevice)
 ```
 
+### After a restart her saved attempts come back, and one that may have been sent is looked at before another
+
+Every attempt whose window opened is kept on the tablet by its subject, one
+record each, saved before Grace points at the website's button and again on
+her tap and on the outcome. A record holds the subject, the reviewed terms,
+the counts, whether her tap was seen, the last durable result with its
+evidence and the website's confirmation number, and whether she has said she
+looked. It holds no password and no card number, a longer number in its words
+keeps only its last four digits, and a page's address keeps only its website.
+A review that was never sent leaves no record. Every record whose result is
+not known is kept, and the twenty newest of the others. If the record
+cannot be saved, or there is nowhere to save it, Grace does not point at the
+button, says so and offers to try again.
+
+When Grace starts, or an account becomes known, the store returns the records
+of that person only. They come back as restarted records: inactive, with no
+yes and no read-back, and with the durable result they had. A record already
+held is never replaced, and bringing records back starts no task, moves no
+page and sends nothing. Another person's records are neither returned nor
+shown.
+
+An attempt that may have been sent, and whose result is not known, is said to
+her in Grace's window: "I'm not sure your last payment went through. Let's
+look before paying again." For a booking, or a request with no amount, she says
+that instead of a payment. Until she says she has looked, Grace prepares no
+new review on that website, and points at no final button there but the one
+of a review already confirmed. Her word that
+she looked is no result: the record stays as uncertain as it was, and only
+the website's own page can settle it. She can always act on the website
+herself.
+
+```quint
+type SavedCommitments = { owner: str, records: List[CM::Commitment] }
+pure def mayHaveBeenSent(p: CM::Commitment): bool = p.result == CM::Unknown or p.result == CM::Pending
+pure def canRestoreCommitments(w: Workspace, savedCommitments: SavedCommitments, by: WorkspaceActor): bool =
+  by == Store and savedCommitments.owner != "" and savedCommitments.records.length() > 0 and
+  savedCommitments.records.every(p => p.key.owner == savedCommitments.owner and CM::canRestart(p, T::Store) and
+    CM::validCommitment(p) and p.durable.result != CM::NotSubmitted and commitmentByKey(w, p.key).stage == CM::Empty and
+    savedCommitments.records.select(other => other.key == p.key).length() == 1)
+pure def restoreCommitments(w: Workspace, savedCommitments: SavedCommitments, by: WorkspaceActor): Workspace = {
+  ...w, otherCommitments: w.otherCommitments.concat(savedCommitments.records.listMap(p => CM::restart(p, T::Store)))
+}
+pure def attemptsToLookAt(w: Workspace, owner: str, lookedAt: List[T::Subject]): List[CM::Commitment] =
+  commitmentRecords(w).select(p => mayHaveBeenSent(p) and p.key.owner == owner and not(lookedAt.includes(p.key)) and
+    (p.key != w.commitment.key or w.commitmentTask == "" or not(A::unfinished(w.assistant))))
+pure def mayOpenAnotherReview(w: Workspace, key: T::Subject, lookedAt: List[T::Subject]): bool =
+  commitmentRecords(w).every(p => p.key == key or p.key.owner != key.owner or p.key.origin != key.origin or
+    not(mayHaveBeenSent(p)) or lookedAt.includes(p.key))
+pure def lookFirstWords(p: CM::Commitment): str =
+  if (p.key.kind == T::AppointmentBooking) "I'm not sure your last booking went through. Let's look before booking again."
+  else match p.proposal {
+    | WalkthroughTerms(x) => if (x.walkthrough.priced) "I'm not sure your last payment went through. Let's look before paying again."
+      else "I'm not sure your last request went through. Let's look before sending it again."
+    | _ => "I'm not sure your last payment went through. Let's look before paying again."
+  }
+pure def lawRestoringRecordsSendsNothing(w: Workspace, savedCommitments: SavedCommitments, by: WorkspaceActor): bool =
+  val restored = restoreCommitments(w, savedCommitments, by)
+  canRestoreCommitments(w, savedCommitments, by) implies
+    (restored.commitment == w.commitment and restored.commitmentTask == w.commitmentTask and
+     restored.assistant == w.assistant and restored.execution == w.execution and restored.browser == w.browser and
+     savedCommitments.records.every(prior => restored.otherCommitments.some(p =>
+       sameDurableCommitmentRecord(prior, p) and p.result == prior.durable.result and not(p.live) and not(p.confirmed))))
+pure def lawAnotherPersonsRecordsAreNotReturned(w: Workspace, savedCommitments: SavedCommitments, by: WorkspaceActor): bool =
+  savedCommitments.records.some(p => p.key.owner != savedCommitments.owner) implies
+    not(canRestoreCommitments(w, savedCommitments, by))
+pure def lawAnAttemptThatMayHaveBeenSentHoldsBackAnother(w: Workspace, savedCommitments: SavedCommitments, by: WorkspaceActor): bool =
+  canRestoreCommitments(w, savedCommitments, by) implies
+    savedCommitments.records.every(p => p.durable.result == CM::Unknown implies
+      (not(mayOpenAnotherReview(restoreCommitments(w, savedCommitments, by), { ...p.key, ref: "another" }, List())) and
+       attemptsToLookAt(restoreCommitments(w, savedCommitments, by), savedCommitments.owner, List(p.key))
+         .every(other => other.key != p.key)))
+pure def stepRestoringKeepsEveryRecord(before: Workspace, via: str, after: Workspace): bool =
+  via == "restoreCommitments" implies commitmentRecords(before).every(prior => commitmentRecords(after).some(p => p == prior))
+pure val savedAttempt: CM::Commitment = { ...CM::initial, key: CM::exampleKey, proposal: CM::exampleTerms, stage: CM::Guarded,
+  result: CM::Unknown, revision: 1, attempt: 1, evidence: "source", ok: CM::OkNotChecked,
+  durable: { result: CM::Unknown, evidence: "source", reference: "" } }
+pure val savedShopAttempt: CM::Commitment = { ...savedAttempt, key: CM::walkthroughKey, proposal: CM::walkthroughTerms }
+pure val savedCommitmentsValues = Set(
+  { owner: "owner", records: List(savedAttempt) }, { owner: "owner", records: List(savedAttempt, savedShopAttempt) },
+  { owner: "other", records: List(savedAttempt) }, { owner: "owner", records: List(savedAttempt, savedAttempt) },
+  { owner: "owner", records: List() })
+pure val weight_restoreCommitments = 8
+pure def sometimesAnEarlierAttemptIsLookedAtFirst(w: Workspace): bool =
+  not(mayOpenAnotherReview(w, { ...CM::exampleKey, ref: "another" }, List()))
+pure val eval_witness_canRestoreCommitments = (
+  ("changeLifecycle", StartupSucceeded, Host),
+  ("restoreCommitments", { owner: "owner", records: List(savedAttempt, savedShopAttempt) }, Store)
+)
+pure val eval_witness_sometimesAnEarlierAttemptIsLookedAtFirst = (
+  ("changeLifecycle", StartupSucceeded, Host),
+  ("restoreCommitments", { owner: "owner", records: List(savedAttempt) }, Store)
+)
+```
+
 ### A page on another website opened by her tap proves the outcome only with a number read from it and the same amount
 
 A shop or a company may send her to a payment company's own page after her tap. While the task waits for the result of that tap, a page of another website may prove that it went through, only when the page shows a confirmation number and the amount she agreed to ([the bill kind](./billKind.md), "A page proves a payment only by saying so beside a number read from it, and a possible failure is not a failure"). The outcome is recorded for the task's own website and number. The task does not move: its website, its account and its subject stay as they were, no step of Grace's becomes possible on the other website, and the refusal of a page on another website stands. Without that proof the outcome stays unknown. Nothing is recorded this way while a website's question holds the person, while the task is paused, or for a tap that was not seen.

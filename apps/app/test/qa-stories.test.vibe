@@ -39,6 +39,7 @@ import { detectBillInMessage } from "../src/mail.vibe"
 import { CalendarNews } from "../src/calendar.vibe"
 import { dayOf, instant, shownDays, startDay } from "../src/calendarWindow.vibe"
 import { CarePlatform } from "../src/carePlatform.vibe"
+import { commitmentJournal } from "../src/commitmentJournal.vibe"
 import { Conversation } from "../src/conversation.vibe"
 import { APP_ENCLAVE_ENDPOINTS } from "../src/enclaveClient.vibe"
 import { SpeechActions } from "../src/graceSpeech.vibe"
@@ -322,11 +323,13 @@ effect function readyWorkspaceWithLoadedSite(url: string) {
 }
 
 describe("Grace story-driven QA coverage", () => {
-  const walkthroughLayer = (url: string, heading: string, targetId: string, label: string, outcomeText?: string, isSubmitted?: () => boolean, outcomeUrl?: string) =>
+  const walkthroughLayer = (url: string, heading: string, targetId: string, label: string, outcomeText?: string, isSubmitted?: () => boolean, outcomeUrl?: string, storage: Layer.Layer<KeyValueStore.KeyValueStore> = KeyValueStore.layerMemory) =>
     Layer.provideMerge(
       walkthrough,
-      Layer.mergeAll(Workspace.machine(), makeStubPage(url, heading, targetId, label, outcomeText, isSubmitted, outcomeUrl), KeyValueStore.layerMemory),
+      Layer.mergeAll(Workspace.machine(), makeStubPage(url, heading, targetId, label, outcomeText, isSubmitted, outcomeUrl), storage),
     )
+  const tabletKeeping = (storage: KeyValueStore.KeyValueStore, url = "https://shop.example/checkout") =>
+    Layer.fresh(walkthroughLayer(url, "Your order", "e-pay", "Place order", undefined, undefined, undefined, Layer.succeed(KeyValueStore.KeyValueStore, storage)))
 
   effect function prepareWaterBill(url: string, mode: "none" | "unconfirmed" | "confirmed") {
     const desk = try readyWorkspaceWithLoadedSite(url)
@@ -357,24 +360,27 @@ describe("Grace story-driven QA coverage", () => {
     return { desk, guide, staged }
   }
 
-  effect function stageShopOrder(url: string, owner = "owner-1") {
+  effect function stageShopOrder(url: string, owner = "owner-1", ref = "order-1") {
     const desk = try readyWorkspaceWithLoadedSite(url)
     const guide = try Walkthrough
     try guide.begin({ kind: "WebWalkthrough", goal: "Place my order", owner, account: "acct-1" })
     try guide.observe()
-    const subject = { kind: "WebWalkthrough" as const, owner, origin: "https://shop.example", account: "acct-1", ref: "order-1" }
+    return { desk, guide, staged: try stageOrder(guide, url, owner, ref) }
+  }
+
+  effect function stageOrder(guide: Walkthrough.Shape, url: string, owner: string, ref: string) {
+    const subject = { kind: "WebWalkthrough" as const, owner, origin: "https://shop.example", account: "acct-1", ref }
     const facts = {
       goal: "Place my order", summary: "Place order", targetRef: "e-pay", priced: true, cost: 8420, currency: "USD",
       recurringOffered: false, asks: ["name"], alreadyCompleted: false, actionAvailable: true, blockedReason: "",
     }
     const terms = { summary: "Place order", targetRef: "e-pay", priced: true, cost: 8420, currency: "USD", recurring: false, shares: ["name"] }
-    const staged = validKey(subject) && validWalkthroughFacts(facts) && validWalkthrough(terms) ? try guide.stageCommitment({
+    return validKey(subject) && validWalkthroughFacts(facts) && validWalkthrough(terms) ? try guide.stageCommitment({
       subject,
       facts: { tag: "WalkthroughRead", walkthrough: facts },
       terms: { tag: "WalkthroughTerms", walkthrough: terms },
       evidence: url,
     }) : false
-    return { desk, guide, staged }
   }
 
   const withBillAndBookingFixtures = (
@@ -1088,6 +1094,150 @@ describe("Grace story-driven QA coverage", () => {
         assert.deepStrictEqual({ stage: after.commitment.stage, result: after.commitment.result, dispatched: after.commitment.dispatched },
           { stage: "Checking", result: "Unknown", dispatched: true })
       })
+    }
+  })
+
+  // spec/app/workspace.md, "After a restart her saved attempts come back, and one that may have been sent is looked at before another"
+  it.live("After a restart an order that may have been sent is looked at first, and is never sent again", () => effect {
+    const url = "https://shop.example/checkout"
+    provide Layer.fresh(KeyValueStore.layerMemory) {
+      const storage = try KeyValueStore.KeyValueStore
+      provide tabletKeeping(storage) {
+        const { guide, staged } = try stageShopOrder(url, "person")
+        const approved = try guide.approveCommitment()
+        const tapped = try guide.observeCommitmentTap()
+        try Effect.try(() => assert.deepStrictEqual({ staged, approved, tapped }, { staged: true, approved: true, tapped: true }))
+      }
+      provide tabletKeeping(storage) {
+        const desk = try Workspace.Machine
+        const guide = try Walkthrough
+        const back = try Stream.runHead(Stream.filter(guide.earlierAttemptChanges, (attempts) => attempts.length > 0))
+        const restored = try desk.get()
+        const refused = try stageShopOrder(url, "person", "order-2")
+        const reason = try guide.stagingRefusal()
+        const held = try desk.get()
+        const looked = try guide.lookedAtEarlier()
+        const left = try guide.earlierAttempts()
+        const staged = try stageOrder(guide, url, "person", "order-2")
+        const after = try desk.get()
+        try Effect.try(() => {
+          const [attempt] = Option.getOrElse(back, () => [])
+          assert.deepStrictEqual({ ref: attempt.key.ref, stage: attempt.stage, result: attempt.result, attempt: attempt.attempt, live: attempt.live, confirmed: attempt.confirmed },
+            { ref: "order-1", stage: "Checking", result: "Unknown", attempt: 1, live: false, confirmed: false })
+          assert.equal(Workspace.lookFirstWords(attempt), "I'm not sure your last payment went through. Let's look before paying again.")
+          assert.equal(restored.commitment.stage, "Empty")
+          assert.equal(restored.assistant.activity, "NoTask")
+          assert.isFalse(refused.staged)
+          assert.include(reason ?? "", "Let's look before paying again.")
+          assert.equal(held.commitment.stage, "Empty")
+          assert.isTrue(looked)
+          assert.lengthOf(left, 0)
+          assert.isTrue(staged)
+          assert.equal(after.commitment.key.ref, "order-2")
+          assert.equal(Workspace.storedCommitment({ ...after.commitment.key, ref: "order-1" }, after.otherCommitments).result, "Unknown")
+        })
+      }
+    }
+  })
+
+  // spec/app/workspace.md, "After a restart her saved attempts come back, and one that may have been sent is looked at before another"
+  it.effect("Saved attempts keep two websites apart, belong to one person and hold no long number, page address or unsent review", () => effect {
+    provide Layer.fresh(KeyValueStore.layerMemory) {
+      const storage = try KeyValueStore.KeyValueStore
+      const journal = try commitmentJournal()
+      const window = { ...Commitment.initial, stage: "Guarded" as const, result: "Unknown" as const, revision: 1, attempt: 1, evidence: "https://utility.example/pay?account=123456789012" }
+      const bill = {
+        ...window, key: { ...Commitment.exampleKey, account: "Account 123456789012" },
+        proposal: { tag: "PayTerms" as const, pay: { ...Commitment.exampleProposal, funding: "Checking 000123456789" } },
+      }
+      const shop = { ...window, key: Commitment.walkthroughKey, proposal: Commitment.walkthroughTerms }
+      const saved = (try journal.save(bill)) && (try journal.save(shop))
+      const raw = try storage.get("grace.commitments.v2:owner")
+      const mine = try journal.restore("owner")
+      const others = try journal.restore("another")
+      const unsent = try journal.save({ ...shop, stage: "Draft", result: "NotSubmitted" })
+      const left = try journal.restore("owner")
+      try Effect.try(() => {
+        assert.isTrue(saved)
+        assert.notMatch(raw ?? "", /\d{7,}|\/pay/u)
+        assert.deepStrictEqual(mine.records.map((p) => p.key.origin), ["https://utility.example", "https://shop.example"])
+        assert.deepStrictEqual(others.records, [])
+        assert.isTrue(unsent)
+        assert.deepStrictEqual(left.records.map((p) => p.key.origin), ["https://utility.example"])
+      })
+    }
+  })
+
+  // spec/app/workspace.md, "After a restart her saved attempts come back, and one that may have been sent is looked at before another"
+  it.effect("The one record an earlier Grace kept is read once and comes back as an attempt that may have been sent", () => effect {
+    provide Layer.fresh(KeyValueStore.layerMemory) {
+      const storage = try KeyValueStore.KeyValueStore
+      try storage.set("grace.commitment.journal.v1", JSON.stringify({
+        key: { kind: "WebWalkthrough", owner: "person", origin: "https://shop.example", account: "active-session", ref: "order-1" },
+        revision: 1, attempt: 0, stage: "Reviewed", result: "NotSubmitted", evidence: "https://shop.example/checkout", reference: "",
+      }))
+      const journal = try commitmentJournal()
+      const first = try journal.restore("person")
+      const again = try journal.restore("person")
+      const old = try storage.get("grace.commitment.journal.v1")
+      try Effect.try(() => {
+        assert.deepStrictEqual(first.records.map((p) => ({ origin: p.key.origin, result: p.result, attempt: p.attempt })),
+          [{ origin: "https://shop.example", result: "Unknown", attempt: 1 }])
+        assert.deepStrictEqual(again, first)
+        assert.isUndefined(old)
+      })
+    }
+  })
+
+  // spec/app/commitment.md, "A durable unresolved window is saved before Grace points at the website's button"
+  it.live("Grace points at no button until the review is saved, and Try again saves it", () => effect {
+    const url = "https://shop.example/checkout"
+    provide Layer.fresh(KeyValueStore.layerMemory) {
+      const base = try KeyValueStore.KeyValueStore
+      let full = true
+      const storage: KeyValueStore.KeyValueStore = {
+        ...base,
+        set: (key: string, value: string | Uint8Array) => full
+          ? Effect.fail(new KeyValueStore.KeyValueStoreError({ message: "No space left", method: "set", key, cause: "full" }))
+          : base.set(key, value),
+      }
+      provide tabletKeeping(storage) {
+        const { desk, guide, staged } = try stageShopOrder(url, "person")
+        const unsaved = (try desk.get()).commitment
+        const approved = try guide.approveCommitment()
+        const target = try guide.confirmedTarget()
+        const stillFull = try guide.retryCommitmentSave()
+        full = false
+        const retried = try guide.retryCommitmentSave()
+        const saved = (try desk.get()).commitment
+        try Effect.try(() => {
+          assert.deepStrictEqual({ staged, approved, target, stillFull }, { staged: false, approved: false, target: undefined, stillFull: false })
+          assert.deepStrictEqual({ stage: unsaved.stage, saveError: unsaved.saveError, attempt: unsaved.attempt }, { stage: "Reviewed", saveError: true, attempt: 0 })
+          assert.isTrue(retried)
+          assert.deepStrictEqual({ stage: saved.stage, saveError: saved.saveError, attempt: saved.attempt }, { stage: "Guarded", saveError: false, attempt: 1 })
+        })
+      }
+    }
+  })
+
+  // spec/app/commitment.md, "Leaving the review through Edit before any submit tap returns the commitment to a draft"
+  it.live("Cancel before her yes on an unchanged review leaves nothing to look at after a restart, and Cancel after it does", () => effect {
+    const url = "https://shop.example/checkout"
+    for (const saidYes of [false, true]) {
+      provide Layer.fresh(KeyValueStore.layerMemory) {
+        const storage = try KeyValueStore.KeyValueStore
+        provide tabletKeeping(storage) {
+          const { guide } = try stageShopOrder(url, "person")
+          if (saidYes) try guide.approveCommitment()
+          const declined = try guide.declineCommitment()
+          const journal = try commitmentJournal()
+          const { records } = try journal.restore("person")
+          try Effect.try(() => {
+            assert.isTrue(declined)
+            assert.deepStrictEqual(records.map((p) => p.result), saidYes ? ["Unknown"] : [])
+          })
+        }
+      }
     }
   })
 

@@ -184,6 +184,8 @@ export const pageCues = Layer.effect(PageCues, effect {
     effect function mayRing(nodeId: string): boolean!! {
       const reviewed = confirmed?.id === nodeId
       const sendsTheBill = finalButtons.includes(nodeId)
+      // spec/app/workspace.md, "After a restart her saved attempts come back, and one that may have been sent is looked at before another"
+      if (!reviewed && (try walkthrough.mustLookFirst())) return false
       if (!reviewed && !reviewOpen && sendsTheBill && caregiver === undefined) caregiver = try walkthrough.caregiver()
       const nobody = caregiver !== undefined && nobodyToAsk(caregiver.check)
       return try Effect.orDie(Effect.try(() => mayRingFinalButton(reviewed, sendsTheBill, reviewOpen, nobody)))

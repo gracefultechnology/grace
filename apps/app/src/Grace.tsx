@@ -10,7 +10,7 @@ import { Effect, Exit } from "effect";
 import { Fragment, memo, type ReactNode, useCallback, useMemo, useRef, useState } from "react";
 import { billAnswers, billAnswerWords } from "../gen/app__billCues.ts";
 import { noNumberWords } from "../gen/app__billKind.ts";
-import { mayPointAtSubmit } from "../gen/app__commitment.ts";
+import { type Commitment, mayPointAtSubmit } from "../gen/app__commitment.ts";
 import { commitmentStatuses } from "./commitmentStatus.ts";
 import { showsOutage } from "../gen/app__conversation.ts";
 import type { Pace } from "../gen/app__preferences.ts";
@@ -22,7 +22,7 @@ import { activeTab, tabUrl } from "../gen/app__browser.ts";
 import { mailAccounts } from "../gen/app__accounts.ts";
 import { safeLocation, websiteCodeHelp } from "./walkthrough.schema.ts";
 import { observedOnActiveTab } from "./walkthrough.vibe";
-import { canConfirmCommitment, canObserveCommitmentTap, currentGuidedNameCorrection, enabled, guidanceVisible, guidedDetails, hasNext, localPasswordCommands, mayGuideReadLink, needsRecoveredPublicTab, nextOutcome, priorGuidedMail, resumeAvailable, reviewIsOpen, type Event as WorkspaceEvent, type GuidedStep, type Workspace } from "../gen/app__workspace.ts";
+import { canConfirmCommitment, canObserveCommitmentTap, currentGuidedNameCorrection, enabled, guidanceVisible, guidedDetails, hasNext, localPasswordCommands, lookFirstWords, mayGuideReadLink, needsRecoveredPublicTab, nextOutcome, priorGuidedMail, resumeAvailable, reviewIsOpen, type Event as WorkspaceEvent, type GuidedStep, type Workspace } from "../gen/app__workspace.ts";
 import type { Interaction } from "../gen/app__interaction.ts";
 import { ReplyControls, replyControlIsVisible } from "./replyControls.vibe";
 import { CalendarNews } from "./calendar.vibe";
@@ -32,7 +32,7 @@ import { OverPage } from "./PageLayer.tsx";
 import { passwordDirection } from "./passwords.vibe";
 import { VoiceNoticeDialog } from "./VoiceNoticeDialog.tsx";
 import { mayOfferTalk, talkNeedsInternet, SpeechActions, type VoiceNotice } from "./graceSpeech.vibe";
-import { useAccountsSelector, useAgentStarting, usePageObservation, useDraft, useHeard, useKeyboardHeight, useNoNumber, useOkCheck, useSpoken, useStreaming, usePasswordGuide, useReplyControlsSnapshot, useRuntime, useSetupSelector, useWalkthroughPrep, useWorkspace, useWorkspaceSelector } from "./useApp.ts";
+import { useAccountsSelector, useAgentStarting, usePageObservation, useDraft, useEarlierAttempts, useHeard, useKeyboardHeight, useNoNumber, useOkCheck, useSpoken, useStreaming, usePasswordGuide, useReplyControlsSnapshot, useRuntime, useSetupSelector, useWalkthroughPrep, useWorkspace, useWorkspaceSelector } from "./useApp.ts";
 import type { StreamingReply } from "./streamText.ts";
 import { privateFormRecovery } from "./nativePage.vibe";
 import { guidedAuthority, guidedOwner, openWebsiteEmail, surfaceOwner } from "./managedReads.vibe";
@@ -362,6 +362,21 @@ function WalkthroughSection({ workspace, canAbandon, onContinue, onAbandon }: Wa
   return null;
 }
 
+// spec/app/workspace.md, "After a restart her saved attempts come back, and one that may have been sent is looked at before another"
+function EarlierAttemptNotice({ onLook, onLooked }: { onLook: (attempt: Commitment) => Promise<boolean>; onLooked: () => Promise<boolean> }) {
+  const [earlier] = useEarlierAttempts();
+  if (earlier === undefined) return null;
+  return (
+    <div data-story={'spec/app/workspace.md, "Story: Tap the website\'s button myself, and keep what may have happened"'} data-quint="attemptsToLookAt" className="flex flex-none flex-col gap-3">
+      <GraceBubble role="status" aria-label="Earlier attempt not confirmed">{lookFirstWords(earlier)} It was on {siteHost(earlier.key.origin)}.</GraceBubble>
+      <AnswerChips>
+        <AnswerChip onClick={() => void onLook(earlier)}>Open {siteHost(earlier.key.origin)}</AnswerChip>
+        <AnswerChip onClick={() => void onLooked()}>I’ve looked</AnswerChip>
+      </AnswerChips>
+    </div>
+  );
+}
+
 type CommitmentSectionProps = {
   workspace: Workspace;
   compact: boolean;
@@ -396,6 +411,17 @@ function CommitmentSection({ workspace, compact, onApprove, onCheckApproval, onD
   const okCheck = useOkCheck();
   const noNumber = useNoNumber();
   const { commitment, device, browser, assistant } = workspace;
+  if (commitment.stage === "Reviewed" && commitment.saveError) {
+    return (
+      <>
+        <PageText role="alert">{commitment.key.kind === "BillPay" ? "Wait a moment before you tap Submit payment." : "Wait a moment before you tap the website’s button."} I couldn’t save this review on the tablet.</PageText>
+        <AnswerChips>
+          <AnswerChip data-story={'spec/app/workspace.md, "Story: Tap the website\'s button myself, and keep what may have happened"'} data-quint="journalCommitment" onClick={onRetrySave}>Try again</AnswerChip>
+          <AnswerChip data-story='spec/app/workspace.md, "Story: Leave and return without hidden work"' data-quint="abandonTask" onClick={onDecline}>Cancel</AnswerChip>
+        </AnswerChips>
+      </>
+    );
+  }
   if (commitment.stage === "Empty" || commitment.stage === "Draft" || commitment.stage === "Reviewed") return null;
   const host = siteHost(commitment.key.origin);
   if (commitment.stage === "Guarded") {
@@ -683,7 +709,7 @@ function GracePanel({ top, open, onClosed, onHeightChange }: { top: number; open
   const {
     workspace, can, send, say, current, checkGuidedRead, pointAtReadLink, confirmGuidedName, startReadReview, resumeReadPlan,
     continueWalkthrough, checkBillApproval, approveWalkthroughCommitment, declineWalkthroughCommitment, observeCommitmentTap, completeWalkthrough,
-    confirmPrepFacts, disputePrepFacts, decidePrepFill, checkCommitmentOutcome, retryCommitmentSave,
+    confirmPrepFacts, disputePrepFacts, decidePrepFill, checkCommitmentOutcome, retryCommitmentSave, lookAtEarlier, lookedAtEarlier,
   } = useWorkspace();
   const guide = usePasswordGuide();
   const prep = useWalkthroughPrep();
@@ -936,6 +962,7 @@ function GracePanel({ top, open, onClosed, onHeightChange }: { top: number; open
             onEndBill={endTaskSaying}
           />
           {!hasPlan && <WalkthroughSection workspace={workspace} canAbandon={can(abandon)} onContinue={() => void continueWalkthrough()} onAbandon={endTask} />}
+          <EarlierAttemptNotice onLook={lookAtEarlier} onLooked={lookedAtEarlier} />
           {!resolvedSuperseded && commitmentCard}
           <Outage conversation={conversation} connectivity={device.connectivity} onConnect={connectWifi} onRemove={(position, text) => interact({ tag: "RemoveWaiting", position, text })} />
           {answers.length > 0 && <AnswerChips>{answers.map((text) => <AnswerChip key={text} onClick={() => void say({ tag: "ChooseAnswer", token: conversation.generation, text })}>{text}</AnswerChip>)}</AnswerChips>}

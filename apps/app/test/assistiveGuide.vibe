@@ -1,4 +1,5 @@
 // spec/app/billCues.md, "Story: Guide me on any website with the same clear rings"; spec/app/execution.md, "Story: Get help on the website I chose"; spec/app/commitment.md, "Story: Hear the website's review and tap its button myself"
+import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import { activeTab } from "../gen/app__browser.effect.vibe"
 import { machine as workspaceMachine, Machine as Workspaces } from "../gen/app__workspace.effect.vibe"
 import { sentBy } from "../src/actors.auth.vibe"
@@ -9,7 +10,7 @@ import type { SurfacePlugin } from "../src/surfacePlugin.ts"
 import { buildWalkthroughReview, Walkthrough, walkthrough } from "../src/walkthrough.vibe"
 
 export function walkthroughServices(plugin: SurfacePlugin) {
-  const surface = Layer.merge(workspaceMachine(), nativePage(plugin))
+  const surface = Layer.mergeAll(workspaceMachine(), nativePage(plugin), KeyValueStore.layerMemory)
   return Layer.provideMerge(walkthrough, surface)
 }
 
