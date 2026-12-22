@@ -87,13 +87,13 @@ export const ReadPlanStep = Schema.Union([
   }),
 ])
 
+export const GraceScreen = of<Surface>()([
+  "Home", "Calendar", "Email", "Browser", "Photos", "Documents", "DeviceSettings",
+  "VideoCalling", "Reminders", "Music", "Videos", "Rides", "Delivery", "Services", "Passwords",
+])
+
 export const Action = Schema.Union([
-  action("open", {
-    surface: of<Surface>()([
-      "Home", "Calendar", "Email", "Browser", "Photos", "Documents", "DeviceSettings",
-      "VideoCalling", "Reminders", "Music", "Videos", "Rides", "Delivery", "Services", "Passwords",
-    ]),
-  }),
+  action("open", { surface: GraceScreen }),
   action("showSetting", {
     page: of<SettingsPage>()([
       "TextSizeSettings", "BrightnessSettings", "VoiceSettings", "NetworkSettings", "AccountSettings",

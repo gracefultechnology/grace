@@ -1,8 +1,14 @@
 // spec/app/workspace.md, "Grace's agent on the tablet is told every action the tablet can offer, and no other"; spec/app/agentActions.md, "Only Margaret's own current turn makes Grace act, on any screen"
 import { Schema } from "effect"
-import { Action, ReadPlanStep, tapOnlyCareActions } from "./reply.schema.ts"
+import { Action, GraceScreen, ReadPlanStep, tapOnlyCareActions } from "./reply.schema.ts"
 
 type ActionKind = (typeof Action.Type)["kind"]
+type TabletWording = {
+  readonly [Each in ActionKind]?: {
+    readonly [Name in Exclude<keyof Extract<typeof Action.Type, { readonly kind: Each }>, "kind">]?: string | false
+  }
+}
+type Spelled = Readonly<Record<string, string | false>>
 type StepName<Step> = Step extends string ? Step : Step extends { readonly kind: infer Kind extends string } ? Kind : never
 
 const olderNames = [
@@ -36,11 +42,11 @@ const nameOf = (kind: Kind) => kind.properties.kind?.enum?.[0] ?? ""
 const shape = (field: typeof Field.Type) =>
   field.enum?.join(" | ") ?? field.description ?? (field.type === "string" ? "words" : field.type ?? "words")
 
-const described = (kind: Kind, spelled: Readonly<Record<string, string>> = {}) =>
-  `{${Object.entries(kind.properties).map(([name, field]) => name === "kind" ? `"kind": "${shape(field)}"` : `"${name}${kind.required.includes(name) ? "" : "?"}": ${spelled[name] ?? shape(field)}`).join(", ")}}`
+const described = (kind: Kind, spelled: Spelled = {}) =>
+  `{${Object.entries(kind.properties).filter(([name]) => spelled[name] !== false).map(([name, field]) => name === "kind" ? `"kind": "${shape(field)}"` : `"${name}${kind.required.includes(name) ? "" : "?"}": ${spelled[name] || shape(field)}`).join(", ")}}`
 
-const written = (omitted: ReadonlySet<string>, spelled?: Readonly<Record<string, string>>) =>
-  `Each action is one object in "actions": ${kinds.filter((kind) => !omitted.has(nameOf(kind))).map((kind) => described(kind, spelled)).join("; ")}. A field marked ? may be left out. An action written any other way is not done.`
+const written = (omitted: ReadonlySet<string>, wording: Readonly<Record<string, Spelled>> = {}) =>
+  `Each action is one object in "actions": ${kinds.filter((kind) => !omitted.has(nameOf(kind))).map((kind) => described(kind, wording[nameOf(kind)])).join("; ")}. A field marked ? may be left out. An action written any other way is not done.`
 
 const tabletSteps = steps
   .flatMap((step) => "enum" in step ? step.enum.filter((name) => tabletReadSteps.has(name)) : tabletReadSteps.has(nameOf(step)) ? [described(step)] : [])
@@ -50,13 +56,18 @@ export const actionKinds: ReadonlySet<string> = new Set(kinds.map(nameOf))
 
 export const vocabulary = written(new Set([...tapOnlyCareActions, ...olderNames]))
 
+const tabletWording = {
+  setVolume: { volume: "a whole number from 0 to 100" },
+  setBrightness: { brightness: "a whole number from 20 to 100" },
+  chooseFolder: { folder: "InboxFolder" },
+  guide: { target: GraceScreen.literals.join(" | "), detail: false },
+  proposeAppointment: { until: false, who: false, remind: false, important: false },
+  proposeReadPlan: { steps: `a list of one or more of ${tabletSteps}` },
+} as const satisfies TabletWording
+
 export const tabletVocabulary = [
-  written(new Set([...kindsWithoutTabletControl, ...olderNames]), {
-    steps: `a list of one or more of ${tabletSteps}`,
-    volume: "a whole number from 0 to 100",
-    brightness: "a whole number from 20 to 100",
-    folder: "InboxFolder",
-  }),
+  written(new Set([...kindsWithoutTabletControl, ...olderNames]), tabletWording),
   "The tablet can do only these, even when a guide names another. It shows at most three with a reply, and nothing happens until the person chooses one.",
+  "The guide action only offers one of Grace’s own screens. On a website, name the button or the fact in your words and do not use guide for it, even when the app guide says to point at it.",
   "Only the person’s own tap submits a payment, a booking or an order. Never ask for or type a password, PIN or code.",
 ].join(" ")

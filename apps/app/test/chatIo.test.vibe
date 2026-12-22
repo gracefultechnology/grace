@@ -12,11 +12,11 @@ import agentConfig from "../android/agent.json" with { type: "json" }
 import { initial as initialAccounts } from "../gen/app__accounts.ts"
 import { initial as initialMailChoices } from "../gen/app__mailboxes.ts"
 import { initial as initialProposal } from "../gen/app__proposal.ts"
-import { initial as initialWorkspace, replyActionsWithoutAControl, tabletAgentIsTold, tapOnlyReplyActions } from "../gen/app__workspace.ts"
+import { initial as initialWorkspace, replyActionsWithoutAControl, tabletAgentIsTold, tabletAgentIsToldField, tapOnlyReplyActions } from "../gen/app__workspace.ts"
 import { actionKinds, kindsWithoutTabletControl, tabletVocabulary, vocabulary } from "../src/actionVocabulary.ts"
 import { render, type Scene } from "../src/context.vibe"
 import { createKnownSecretRedactor, createLocalPiiSession, KNOWN_SECRET_PLACEHOLDER } from "../src/localPiiSession.ts"
-import { Action, Reply, tapOnlyCareActions } from "../src/reply.schema.ts"
+import { Action, GraceScreen, Reply, tapOnlyCareActions } from "../src/reply.schema.ts"
 import { createStreamingScreener, extractStreamingReplyText, safeStreamingText, screenStreamingText } from "../src/streamText.ts"
 
 type PlannerRuntime = Parameters<typeof configurePlannerProfile>[0]
@@ -384,6 +384,14 @@ it.live("The tablet's agent is told each action it can offer once, with its allo
     expect(tabletVocabulary).toContain('{"kind": "walkthroughStep", "operation": click | fill | select | scroll | follow | dismissBlocker, "target": words')
     expect(tabletVocabulary).toContain('{"kind": "SortPublicListing", "target": words, "direction": PriceAscending | PriceDescending}')
     expect(tabletVocabulary).not.toMatch(/ReadMail|ReadCalendar|SaveMailAppointment/)
+    expect(tabletVocabulary).toContain(`{"kind": "guide", "target": ${GraceScreen.literals.join(" | ")}, "emphasis": point | instruction | confirm, "title": words}`)
+    expect(tabletVocabulary).toContain("On a website, name the button or the fact in your words and do not use guide for it")
+    const appointment = /\{"kind": "proposeAppointment"[^}]*\}/.exec(tabletVocabulary)?.[0] ?? ""
+    for (const field of ["title", "day", "time", "place", "entry", "repeat", "until", "who", "remind", "important"]) {
+      expect(appointment.includes(`"${field}":`) || appointment.includes(`"${field}?":`), field).toBe(tabletAgentIsToldField("proposeAppointment", field))
+    }
+    expect(vocabulary).toContain('"remind?": NoReminder | HourBefore | DayBefore')
+    expect(vocabulary).toContain('{"kind": "guide", "target": words')
     expect(tabletVocabulary).toContain("Only the person’s own tap submits a payment, a booking or an order.")
     expect(tabletVocabulary).toContain("Never ask for or type a password, PIN or code.")
   })
