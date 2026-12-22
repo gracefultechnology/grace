@@ -1,4 +1,4 @@
-// spec/platform/phiEnclave.md, "Story: Cryptographically shred a household's H-DEK on deletion while keeping 6-year WORM audits"; spec/cloud/enclave.md, "Story: Keep Zone-1 enclave session, carrier, KMS, and S3 credentials secret behind egress sinks"
+// spec/platform/phiEnclave.md, "Story: Cryptographically shred a household's H-DEK on deletion while keeping 6-year WORM audits"; spec/cloud/enclave.md, "Story: Keep a household's photos and papers in one place"; spec/cloud/enclave.md, "Story: Keep Zone-1 enclave session, carrier, KMS, and S3 credentials secret behind egress sinks"
 import { isAllowedProviderUrl } from "@repo/concierge"
 import {
   Schemas,
@@ -30,11 +30,11 @@ module node {
   }
 
   export interface SignedAwsRequest {
-    readonly method: "GET" | "POST"
+    readonly method: "GET" | "POST" | "PUT" | "DELETE"
     readonly url: URL
     readonly service: "kms" | "s3"
     readonly headers?: Readonly<Record<string, string>>
-    readonly body?: string
+    readonly body?: string | Uint8Array
     readonly rawSecret?: string
     readonly accessKeyId?: string
     readonly secretAccessKey?: string
@@ -131,8 +131,7 @@ module node {
   /** @throws {Error} */
   export async function signAwsSigV4Headers(input: SignedAwsRequest): Promise<Readonly<Record<string, string>>> {
     const credentials = resolveAwsCredentials(input)
-    const bodyText = input.body ?? ""
-    const payloadHash = await sha256Hex(bodyText)
+    const payloadHash = await sha256Hex(input.body ?? "")
     const { amzDate, dateStamp } = formatAmzDate(input.now ?? new Date())
     const normalized: Record<string, string> = {
       host: input.url.host,
@@ -182,14 +181,14 @@ module node {
     return globalThis.fetch(request.url, {
       method: request.method,
       headers: signedHeaders,
-      ...(request.body === undefined ? {} : { body: request.body }),
+      ...(request.body === undefined ? {} : { body: typeof request.body === "string" ? request.body : new Uint8Array(request.body) }),
       redirect: "error",
       signal: AbortSignal.timeout(request.timeoutMs),
     })
   }
 }
 
-import { executeSignedAwsHttp, md5Base64 } from node
+import { executeSignedAwsHttp, md5Base64, type SignedAwsRequest } from node
 
 export interface HttpCryptoShredReceipt {
   readonly kmsScheduledDeletion: boolean
@@ -204,6 +203,7 @@ export interface HttpCryptoShredPort {
 }
 
 const DEFAULT_SHRED_TIMEOUT_MS = 8_000
+const MEDIA_TIMEOUT_MS = 30_000
 const MAX_LIST_PAGES = 1000
 const DELETE_BATCH_SIZE = 1000
 const KMS_BASE_HEADERS: Readonly<Record<string, string>> = {
@@ -283,23 +283,101 @@ function buildDeleteObjectsXml(keys: readonly string[]): string {
   return `<?xml version="1.0" encoding="UTF-8"?><Delete xmlns="http://s3.amazonaws.com/doc/2006-03-01/"><Quiet>true</Quiet>${objects}</Delete>`
 }
 
+interface HouseholdBucket {
+  readonly url: URL
+  readonly path: string
+  readonly send: (request: Pick<SignedAwsRequest, "method" | "url" | "headers" | "body" | "timeoutMs">) => Promise<Response>
+}
+
+function householdBucket(env: EnclaveEnv): HouseholdBucket | undefined {
+  const url = parseAllowedOrigin(env.S3_ENDPOINT_URL)
+  const key = parseS3Key(env.S3_API_KEY)
+  const accessKeyId = env.AWS_ACCESS_KEY_ID?.trim() || undefined
+  const secretAccessKey = parseAwsSecretAccessKey(env.AWS_SECRET_ACCESS_KEY)
+  const sessionToken = parseAwsSessionToken(env.AWS_SESSION_TOKEN)
+  if (url === undefined || (key === undefined && (accessKeyId === undefined || secretAccessKey === undefined))) return undefined
+  return {
+    url,
+    path: `/${encodeURIComponent(env.S3_PHI_BUCKET?.trim() || "grace-phi-enclave")}`,
+    send: async (request) => await executeSignedAwsHttp({
+      ...request,
+      service: "s3",
+      region: env.AWS_REGION?.trim() || "us-east-1",
+      ...(accessKeyId === undefined ? {} : { accessKeyId }),
+      ...(secretAccessKey === undefined ? {} : { secretAccessKey: declassifyToAwsSigV4Signing(secretAccessKey) }),
+      ...(sessionToken === undefined ? {} : { sessionToken: declassifyToAwsSecurityTokenHeader(sessionToken) }),
+      ...(key === undefined ? {} : { rawSecret: declassifyToS3BearerHeader(key) }),
+    }),
+  }
+}
+
+export interface HouseholdFileKey {
+  readonly householdId: string
+  readonly mediaId: string
+  readonly objectId: string
+}
+
+export interface HouseholdFileStore {
+  keep(file: HouseholdFileKey & { readonly kmsKeyArn: string; readonly contentType: string; readonly bytes: Uint8Array }): Promise<void>
+  open(file: HouseholdFileKey): Promise<Uint8Array>
+  remove(file: HouseholdFileKey): Promise<void>
+}
+
+export function createHttpHouseholdFileStore(env: EnclaveEnv): HouseholdFileStore | undefined {
+  const bucket = householdBucket(env)
+  if (bucket === undefined) return undefined
+  const request = async (
+    method: "GET" | "PUT" | "DELETE",
+    file: HouseholdFileKey,
+    content: { readonly headers: Readonly<Record<string, string>>; readonly body: Uint8Array } | undefined,
+  ) => {
+    const response = await bucket.send({
+      method,
+      url: new URL(`${bucket.path}/households/${encodeURIComponent(file.householdId)}/media/${encodeURIComponent(file.mediaId)}/${encodeURIComponent(file.objectId)}`, bucket.url),
+      ...content,
+      timeoutMs: MEDIA_TIMEOUT_MS,
+    })
+    if (!response.ok) {
+      await response.body?.cancel().catch(() => undefined)
+      throw new Error(`S3 ${method} household file failed with HTTP ${String(response.status)}`)
+    }
+    return response
+  }
+  return {
+    async keep(file) {
+      const response = await request("PUT", file, {
+        headers: {
+          "content-type": file.contentType,
+          "x-amz-server-side-encryption": "aws:kms",
+          "x-amz-server-side-encryption-aws-kms-key-id": file.kmsKeyArn,
+        },
+        body: file.bytes,
+      })
+      await response.body?.cancel().catch(() => undefined)
+    },
+    async open(file) {
+      return new Uint8Array(await (await request("GET", file, undefined)).arrayBuffer())
+    },
+    async remove(file) {
+      const response = await request("DELETE", file, undefined)
+      await response.body?.cancel().catch(() => undefined)
+    },
+  }
+}
+
 export function createHttpCryptoShredPort(
   env: EnclaveEnv,
 ): HttpCryptoShredPort | undefined {
   const kmsUrl = parseAllowedOrigin(env.KMS_ENDPOINT_URL)
-  const s3Url = parseAllowedOrigin(env.S3_ENDPOINT_URL)
-  if (kmsUrl === undefined || s3Url === undefined) return undefined
-  const bucket = env.S3_PHI_BUCKET?.trim() || "grace-phi-enclave"
+  const bucket = householdBucket(env)
+  if (kmsUrl === undefined || bucket === undefined) return undefined
   const region = env.AWS_REGION?.trim() || "us-east-1"
   const kmsKey = parseKmsKey(env.KMS_API_KEY)
-  const s3Key = parseS3Key(env.S3_API_KEY)
   const awsAccessKeyId = env.AWS_ACCESS_KEY_ID?.trim() || undefined
   const awsSecretAccessKey = parseAwsSecretAccessKey(env.AWS_SECRET_ACCESS_KEY)
   const awsSessionToken = parseAwsSessionToken(env.AWS_SESSION_TOKEN)
   const hasAmbientAwsCreds = awsAccessKeyId !== undefined && awsSecretAccessKey !== undefined
-  if ((kmsKey === undefined && !hasAmbientAwsCreds) || (s3Key === undefined && !hasAmbientAwsCreds)) {
-    return undefined
-  }
+  if (kmsKey === undefined && !hasAmbientAwsCreds) return undefined
   const baseAwsMeta = {
     ...(awsAccessKeyId === undefined ? {} : { accessKeyId: awsAccessKeyId }),
     region,
@@ -329,27 +407,18 @@ export function createHttpCryptoShredPort(
       await kmsRes.body?.cancel().catch(() => undefined)
 
       const prefix = `households/${householdId}/`
-      const bucketPath = `/${encodeURIComponent(bucket)}`
       let continuationToken: string | undefined
       for (let page = 0; page < MAX_LIST_PAGES; page += 1) {
-        const listUrl = new URL(bucketPath, s3Url)
+        const listUrl = new URL(bucket.path, bucket.url)
         listUrl.searchParams.set("list-type", "2")
         listUrl.searchParams.set("prefix", prefix)
         if (continuationToken !== undefined) {
           listUrl.searchParams.set("continuation-token", continuationToken)
         }
-        const s3AuthMeta = {
-          ...baseAwsMeta,
-          ...(awsSecretAccessKey === undefined ? {} : { secretAccessKey: declassifyToAwsSigV4Signing(awsSecretAccessKey) }),
-          ...(awsSessionToken === undefined ? {} : { sessionToken: declassifyToAwsSecurityTokenHeader(awsSessionToken) }),
-          ...(s3Key === undefined ? {} : { rawSecret: declassifyToS3BearerHeader(s3Key) }),
-          timeoutMs: DEFAULT_SHRED_TIMEOUT_MS,
-        }
-        const listRes = await executeSignedAwsHttp({
+        const listRes = await bucket.send({
           method: "GET",
           url: listUrl,
-          service: "s3",
-          ...s3AuthMeta,
+          timeoutMs: DEFAULT_SHRED_TIMEOUT_MS,
         })
         if (!listRes.ok) {
           await listRes.body?.cancel().catch(() => undefined)
@@ -360,17 +429,16 @@ export function createHttpCryptoShredPort(
         for (let offset = 0; offset < parsed.keys.length; offset += DELETE_BATCH_SIZE) {
           const batch = parsed.keys.slice(offset, offset + DELETE_BATCH_SIZE)
           const deleteXml = buildDeleteObjectsXml(batch)
-          const deleteUrl = new URL(`${bucketPath}?delete`, s3Url)
-          const deleteRes = await executeSignedAwsHttp({
+          const deleteUrl = new URL(`${bucket.path}?delete`, bucket.url)
+          const deleteRes = await bucket.send({
             method: "POST",
             url: deleteUrl,
-            service: "s3",
             headers: {
               "content-type": "application/xml",
               "content-md5": md5Base64(deleteXml),
             },
             body: deleteXml,
-            ...s3AuthMeta,
+            timeoutMs: DEFAULT_SHRED_TIMEOUT_MS,
           })
           if (!deleteRes.ok) {
             await deleteRes.body?.cancel().catch(() => undefined)

@@ -1,10 +1,10 @@
-// spec/app/files.md, "Saving one attachment or all selected photos is one acknowledged local transaction"; spec/app/files.md, "Opening and retrying load the authoritative local library"; spec/app/email.md, "Attachment actions preserve exact asset and message identity"; spec/app/files.md, "A photo taken or a file chosen on the device has its own local source identity"; spec/app/files.md, "A file that cannot be added says why in one plain line"
+// spec/app/files.md, "Saving one attachment or all selected photos is one acknowledged local transaction"; spec/app/files.md, "Opening and retrying load the authoritative local library"; spec/app/email.md, "Attachment actions preserve exact asset and message identity"; spec/app/files.md, "A photo taken or a file chosen on the device has its own local source identity"; spec/app/files.md, "A file that cannot be added says why in one plain line"; spec/app/files.md, "A file a website gave keeps that website as its source"
 import type { Accepted } from "../gen/_machine.ts"
 import { sentBy } from "./actors.auth.vibe"
 import {
   canLoadForSave, canSaveFiles, captureFile, type Event as FileEvent, type FileFeedback, type Files as FileState, isRefusal,
-  graceFilesCaptureCall, graceFilesCloseCall, graceFilesContentCall, graceFilesListCall, graceFilesOpenCall, graceFilesPreviewCall, graceFilesSaveAttachmentsCall,
-  initial, Machine as Files, machine, sameAsset, type SavedFile, validCatalog, type ValidCatalog, validFile, type ValidFile,
+  graceFilesCaptureCall, graceFilesCloseCall, graceFilesContentCall, graceFilesImportDownloadCall, graceFilesListCall, graceFilesOpenCall, graceFilesPreviewCall, graceFilesSaveAttachmentsCall,
+  initial, Machine as Files, machine, sameAsset, type SavedFile, validCatalog, type ValidCatalog, validFile, type ValidFile, websiteFile,
 } from "../gen/app__files.effect.vibe"
 import { invokeNativeCall, nativePlatformFor, queryNativeCall, runNativeCall } from "./kinds/nativeBridge.vibe"
 import { recordFilesReceipt } from "./receipts.vibe"
@@ -26,7 +26,7 @@ const attachmentSource = HeldFile
 export schema FileEntry {
   attachmentSource?: attachmentDigest; attachmentSha256?: attachmentDigest
   id: fileId; name: displayName; kind: "photo" | "pdf" | "scan" | "video"; savedAt: fileTimestamp; pages: Schema.Int
-  source?: attachmentSource; version?: Schema.NonEmptyString; from?: Schema.NonEmptyString; subject?: Schema.NonEmptyString
+  website?: Schema.NonEmptyString; source?: attachmentSource; version?: Schema.NonEmptyString; from?: Schema.NonEmptyString; subject?: Schema.NonEmptyString
 }
 export schema FileCatalog { entries: FileEntry[]; damaged?: damagedCount }
 
@@ -38,8 +38,9 @@ function entryFileKind(kind: FileEntry["kind"]): SavedFile["kind"] {
 }
 
 function deviceFile(entry: FileEntry, owner: string, session: string): SavedFile {
-  const file = captureFile({ owner, session, captureId: entry.id, contentRef: entry.id,
-    name: entry.name, kind: entryFileKind(entry.kind), takenAt: entry.savedAt, pages: entry.pages })
+  const capture = { owner, session, captureId: entry.id, contentRef: entry.id,
+    name: entry.name, kind: entryFileKind(entry.kind), takenAt: entry.savedAt, pages: entry.pages }
+  const file = entry.website === undefined ? captureFile(capture) : websiteFile(capture, entry.website)
   return entry.attachmentSource && entry.attachmentSha256 ? { ...file, origin: "gmail", container: entry.attachmentSource,
     sourceRef: entry.attachmentSource, contentRef: entry.attachmentSha256 } : file
 }
@@ -71,6 +72,7 @@ export function refusedAs(cause: unknown): FileFeedback | undefined {
 }
 const picture = Schema.String.check(Schema.isMaxLength(encodedFileLimit + 32), Schema.isPattern(/^data:(?:image\/(?:jpeg|png|webp)|application\/pdf);base64,[A-Za-z0-9+/]+=*$/))
 export schema Preview { id: fileId; page: Schema.Int; image: picture }
+export schema ScannedPage { id: fileId; cut: Schema.Boolean; image: picture }
 schema Content { id: fileId; mimeType: Schema.NonEmptyString; data: Schema.NonEmptyString }
 export const completion = Schema.decodeUnknownEffect(Schema.Struct({ id: fileId }))
 
@@ -78,6 +80,7 @@ export service FileStorage { readonly port: FilesPort | undefined }
 export const fileStorage = (native: boolean, port: FilesPort | undefined) => Layer.sync(FileStorage, () => ({ port: port ?? (native ? undefined : browserFiles()) }))
 
 export type Origin = { readonly from: string; readonly subject: string }
+export type Downloaded = { readonly name: string; readonly type: string; readonly website: string; readonly since: number }
 export type Taken = { readonly file?: SavedFile; readonly refused?: FileFeedback }
 export type SavedPreview = { readonly file: SavedFile; readonly src?: string }
 
@@ -97,6 +100,7 @@ export service Library {
   saved(keep: (file: SavedFile) => boolean): (readonly SavedPreview[] | undefined)!!
   contents(files: readonly SavedFile[]): ReadonlyMap<string, Attached>!!
   capture(): Taken!!
+  keepDownload(download: Downloaded): Taken!!
   readonly camera: boolean
 }
 export const library = Layer.effect(Library, effect {
@@ -202,17 +206,29 @@ export const library = Layer.effect(Library, effect {
 
   effect function capture() {
     const { port: actual, owner, lease } = try leased()
-    const { capture: take, commit } = actual
-    if (!take || !commit) return { refused: "NoCamera" as const }
-    const raw = try queryNativeCall(graceFilesCaptureCall.instance, nativePlatformFor(graceFilesCaptureCall.instance), () => adding(() => take({ lease })))
+    const { capture: take } = actual
+    if (!take || !actual.commit) return { refused: "NoCamera" as const }
+    return try keepStaged(actual, owner, lease, try queryNativeCall(graceFilesCaptureCall.instance, nativePlatformFor(graceFilesCaptureCall.instance), () => adding(() => take({ lease }))))
+  }
+
+  effect function keepDownload(download: Downloaded) {
+    const { port: actual, owner, lease } = try leased()
+    const { importDownload } = actual
+    if (!importDownload || !actual.commit) return { refused: "AddFailed" as const }
+    return try keepStaged(actual, owner, lease, try queryNativeCall(graceFilesImportDownloadCall.instance, nativePlatformFor(graceFilesImportDownloadCall.instance), () => adding(() => importDownload({ lease, ...download }))))
+  }
+
+  effect function keepStaged(actual: FilesPort, owner: string, lease: string, raw: unknown) {
     const entry = try Schema.decodeUnknownEffect(FileEntry)(raw)
     const file = savedFile(entry, owner, lease)
+    const acknowledged = { kept: false }
     const committed = effect {
-      const done = try completion(try adding(() => commit({ lease, id: entry.id })))
-      return done.id === entry.id
+      const done = try completion(try adding(() => actual.commit?.({ lease, id: entry.id }) ?? Promise.resolve(undefined)))
+      acknowledged.kept = done.id === entry.id
+      return acknowledged.kept
     }
     const feedback = try recorded(actual, lease, owner, [file], lease, committed)
-    if (feedback === "FilesSaved") return { file }
+    if (feedback === "FilesSaved" || (acknowledged.kept && entry.website !== undefined)) return { file }
     return { refused: feedback !== undefined && isRefusal(feedback) ? feedback : "AddFailed" as const }
   }
 
@@ -241,6 +257,7 @@ export const library = Layer.effect(Library, effect {
       return serial.withPermit(scoped(contents(files))) catch () => new Map<string, Attached>()
     },
     capture: effect () => serial.withPermit(scoped(capture())) catch (cause) => ({ refused: refusedAs(cause) }),
+    keepDownload: effect (download) => serial.withPermit(scoped(keepDownload(download))) catch (cause) => ({ refused: refusedAs(cause) }),
     camera: Boolean(port?.capture && port.commit) }
 
 })

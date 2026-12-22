@@ -716,6 +716,8 @@ export effect function handlePrivacyShred(
           const shredded = try phi.executeCryptoShred(enclaveState.ownerHousehold, enclaveSystem)
           try dbQuery(tx, "SELECT set_config('app.current_actor_role', 'EnclaveSystem', true)")
           try dbQuery(tx, "DELETE FROM grace_documents WHERE household_id = $1", [caller.householdId])
+          try dbQuery(tx, "DELETE FROM grace_household_media WHERE household_id = $1", [caller.householdId])
+          try dbQuery(tx, "DELETE FROM grace_household_media_purges WHERE household_id = $1", [caller.householdId])
           try dbQuery(tx, "DELETE FROM grace_vault_envelopes WHERE household_id = $1", [caller.householdId])
           try dbQuery(tx, "DELETE FROM grace_vault_recovery WHERE household_id = $1", [caller.householdId])
           try dbQuery(tx, "DELETE FROM grace_concierge_tasks WHERE household_id = $1", [caller.householdId])

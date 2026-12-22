@@ -131,6 +131,7 @@ const exportedComponents: Readonly<Record<string, string | null>> = {
   [`${identity.appId}.MainActivity`]: null,
   [`${identity.appId}.GraceDeviceOwner`]: "android.permission.BIND_DEVICE_ADMIN",
   [`${identity.appId}.GraceSupportUnpin`]: "android.permission.DUMP",
+  [`${identity.appId}.GraceLibraryProvider`]: "android.permission.MANAGE_DOCUMENTS",
   "ai.eliza.plugins.passwords.ElizaPasswordAutofillService": "android.permission.BIND_AUTOFILL_SERVICE",
   "com.google.android.gms.auth.api.signin.RevocationBoundService": "com.google.android.gms.auth.api.signin.permission.REVOCATION_NOTIFICATION",
   "androidx.profileinstaller.ProfileInstallReceiver": "android.permission.DUMP",

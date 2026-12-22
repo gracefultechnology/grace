@@ -1,4 +1,4 @@
-// spec/cloud/enclave.md, "Story: Route Zone-1 HIPAA enclave endpoints with BAA and sender admission"
+// spec/cloud/enclave.md, "Story: Route Zone-1 HIPAA enclave endpoints with BAA and sender admission"; spec/cloud/enclave.md, "Story: Keep a household's photos and papers in one place"
 import { createHash } from "node:crypto";
 import http from "node:http";
 import { NodeFileSystem } from "@effect/platform-node";
@@ -39,6 +39,8 @@ function makeDriverEnv(stripeOrigin: string): EnclaveEnv {
     ENCLAVE_SYSTEM_SECRET: DRIVER_SYSTEM_SECRET,
     STRIPE_API_URL: stripeOrigin,
     STRIPE_API_KEY: "driver-stripe-fixture",
+    S3_ENDPOINT_URL: stripeOrigin,
+    S3_API_KEY: "AKIADRIVER:driver-s3-fixture",
   };
 }
 
@@ -217,6 +219,22 @@ async function seedDeletableDocument(harness: DriverHarness, documentId: string)
   );
 }
 
+const DRIVER_FILE = new TextEncoder().encode("driver file");
+const DRIVER_FILE_HASH = createHash("sha256").update(DRIVER_FILE).digest("hex");
+
+async function seedHouseholdFile(harness: DriverHarness, mediaId: string): Promise<void> {
+  await harness.run(
+    harness.store.transaction(
+      Effect.fn(function* (tx) {
+        yield* tx.query(
+          "INSERT INTO grace_household_media (household_id, media_id, sender_member_id, kind, name, content_type, byte_count, sha256_hex, state) VALUES ($1, $2, 'primary', 'HouseholdPhoto', 'Lake.jpg', 'image/jpeg', $3, $4, 'MediaExpected')",
+          [DRIVER_HOUSEHOLD, mediaId, DRIVER_FILE.byteLength, DRIVER_FILE_HASH],
+        );
+      }),
+    ),
+  );
+}
+
 async function seedProviderOperation(harness: DriverHarness, opId: string, providerRef: string, key: string): Promise<void> {
   const opState = {
     phase: "OpAccepted",
@@ -337,6 +355,27 @@ async function buildHttpCallForEvent(harness: DriverHarness, event: Event): Prom
       const docId = `del_${String(seq)}`;
       await seedDeletableDocument(harness, docId);
       return makeJson("DELETE", `/api/product/enclave/documents?documentId=${encodeURIComponent(docId)}`);
+    }
+    case "announceMedia":
+      return makeJson("POST", "/api/product/enclave/media", {
+        action: "announce",
+        mediaId: `announced-${String(seq)}`,
+        kind: "HouseholdPhoto",
+        name: "Lake.jpg",
+        contentType: "image/jpeg",
+        bytes: DRIVER_FILE.byteLength,
+        sha256: DRIVER_FILE_HASH,
+      });
+    case "storeMediaContent": {
+      const mediaId = `stored-${String(seq)}-file`;
+      await seedHouseholdFile(harness, mediaId);
+      const url = new URL(`${DRIVER_ORIGIN}/api/product/enclave/media/content?mediaId=${mediaId}`);
+      return { request: new Request(url, { method: "PUT", body: DRIVER_FILE }), url, account: DRIVER_PRIMARY_ACCOUNT, isCarrierRoute: false };
+    }
+    case "removeMedia": {
+      const mediaId = `removed-${String(seq)}-file`;
+      await seedHouseholdFile(harness, mediaId);
+      return makeJson("DELETE", `/api/product/enclave/media?mediaId=${mediaId}`);
     }
     case "mutateVaultEnvelopes":
       return makeJson("POST", "/api/product/enclave/vault/envelopes", {
@@ -544,6 +583,9 @@ const knownEventTypes = new Set<string>([
   "mutateCalling",
   "uploadDocument",
   "deleteDocument",
+  "announceMedia",
+  "storeMediaContent",
+  "removeMedia",
   "mutateVaultEnvelopes",
   "mutateVaultRecovery",
   "mutateConciergeTasks",
@@ -647,6 +689,9 @@ export const options: Options = {
     mutateCalling: ["/api/product/enclave/calling"],
     uploadDocument: ["/api/product/enclave/documents"],
     deleteDocument: ["/api/product/enclave/documents"],
+    announceMedia: ["/api/product/enclave/media"],
+    storeMediaContent: ["/api/product/enclave/media/content"],
+    removeMedia: ["/api/product/enclave/media"],
     mutateVaultEnvelopes: ["/api/product/enclave/vault/envelopes"],
     mutateVaultRecovery: ["/api/product/enclave/vault/recovery"],
     mutateConciergeTasks: ["/api/product/enclave/concierge/tasks"],

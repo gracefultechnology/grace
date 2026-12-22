@@ -173,11 +173,13 @@ final class GracePasswordsOwner {
  static void enteringAccountChange(Context context) throws Exception {
   synchronized (GracePasswordsOwner.class) { changingAccount = true; invalidateOwner(); }
   TabletReminderAlarms.clearNotice(context);
+  GraceLibraryProvider.changed(context);
   PasswordVaultAccess.get(context).lockAndClose();
  }
 
- static synchronized void leavingAccountChange() {
-  changingAccount = false;
+ static void leavingAccountChange(Context context) {
+  synchronized (GracePasswordsOwner.class) { changingAccount = false; }
+  GraceLibraryProvider.changed(context);
  }
 
  static void confirmVerifiedAccount(Context context, CloudDeviceAccount.Session verified) {

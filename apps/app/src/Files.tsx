@@ -1,10 +1,10 @@
-// spec/app/files.md, "Story: Find and open something I saved"; spec/app/files.md, "Story: Save, share and remove the chosen file"; spec/app/files.md, "Delete takes the photo or paper away at once, with Undo, and does not delete its source email"; spec/app/files.md, "Email it to someone else opens a draft without sending it"; spec/app/files.md, "Story: Look at my photos and have my papers read to me"; spec/app/files.md, "She can narrow the list on screen by who sent it, when it was saved and what it is"; spec/app/files.md, "A file that cannot be added says why in one plain line"
+// spec/app/files.md, "Story: Find and open something I saved"; spec/app/files.md, "Story: Save, share and remove the chosen file"; spec/app/files.md, "Delete takes the photo or paper away at once, with Undo, and does not delete its source email"; spec/app/files.md, "Email it to someone else opens a draft without sending it"; spec/app/files.md, "Story: Look at my photos and have my papers read to me"; spec/app/files.md, "She can narrow the list on screen by who sent it, when it was saved and what it is"; spec/app/files.md, "A file that cannot be added says why in one plain line"; spec/app/files.md, "A scan is one paper made of the pages she photographed, in order"
 import { personOf, statusOf } from "@repo/shared";
-import { AppWindow, Button, Dialog, DialogActions, DialogContent, DialogTitle, EmptyState, FilePhotoViewer, FilesApp, type FilesPhotoGroup, Input, Menu, MenuOption, PageHeading, PageText, Panel, PdfViewer, RetryNotice } from "@repo/ui";
+import { AppWindow, Button, Dialog, DialogActions, DialogContent, DialogTitle, EmptyState, FilePhotoViewer, FilesApp, type FilesPhotoGroup, Input, Menu, MenuOption, PageHeading, PageText, Panel, PdfViewer, RetryNotice, SizeButtons, type SizeControl, SizeFrame } from "@repo/ui";
 import { Effect } from "effect";
 import { Camera, ChevronDown, ChevronRight, FileText, Folder, Image as ImageIcon, MessageCircle, Play, Receipt, Search, Share2, Square, Upload, Video, Volume2 } from "lucide-react";
 import { type ComponentProps, useMemo, useState, useTransition } from "react";
-import { answersNeed, anyFile, type DateChoice, enabled, type Event, familyMark, fileAt, type FileDays, type Files as Library, highlightedFile, isPaged, isRefusal, narrowedTo, photos as libraryPhotos, refusalLine, type SavedFile, shareLine, shortList } from "../gen/app__files.ts";
+import { answersNeed, anyFile, biggerSize, type DateChoice, enabled, type Event, familyMark, fileAt, type FileDays, type Files as Library, highlightedFile, isPaged, isRefusal, largestSize, narrowedTo, photos as libraryPhotos, refusalLine, type SavedFile, savesScan, scanOpen, shareLine, shortList, smallerSize, takesPage, wholeSize } from "../gen/app__files.ts";
 import type { Setup } from "../gen/app__setup.ts";
 import { primaryHelperNameOf, resolveCircleMemberId } from "./carePlatform.vibe";
 import { WindowNotice } from "./Notices.tsx";
@@ -18,6 +18,10 @@ const story = { "data-story": 'spec/app/files.md, "Story: Save, share and remove
 const undoBinding = { ...story, "data-quint": "undoDelete" };
 const forgetBinding = { ...story, "data-quint": "forgetDeleted" };
 const refusalBinding = { ...story, "data-quint": "dismissRefusal" };
+const photographBinding = { ...story, "data-quint": "pagePhotographed" };
+const keepBinding = { ...story, "data-quint": "pageKept" };
+const paperBinding = { ...story, "data-quint": "savesScan" };
+const sizeBinding = { "data-story": 'spec/app/files.md, "Story: Look at my photos and have my papers read to me"', "data-quint": "sizeWithin" };
 
 type Narrowed = { person: string; dates: DateChoice; kind: "" | "Pdf" | "Scan" };
 const everything: Narrowed = { person: "", dates: "AllDates", kind: "" };
@@ -73,6 +77,17 @@ function shareStatusText(model: Library): string | undefined {
       return _exhaustive;
     }
   }
+}
+
+function savedNote({ feedback, removed }: Library, title: string, failed: boolean): string | undefined {
+  const photo = removed.kind === "Photo";
+  if (feedback === "UndoFailed") return photo ? "This photo couldn’t be brought back." : "This document couldn’t be brought back.";
+  if (isRefusal(feedback)) return refusalLine(feedback);
+  if (failed || feedback === "WriteFailed") return "The file wasn’t saved or opened.";
+  if (feedback === "FilesSaved") return `Saved in ${title}.`;
+  if (feedback === "DeleteUndone") return "Restored.";
+  if (feedback === "FileDeleted") return photo ? "Photo deleted." : "Document deleted.";
+  return undefined;
 }
 
 const offered = (model: Library, event: Event, act: () => void) => (enabled(model, event, "FileUser") ? act : undefined);
@@ -214,6 +229,20 @@ function FileItemDialogs({
   );
 }
 
+const sizing = (size: number, choose: (size: number) => void): SizeControl => {
+  const change = (next: number) => (next === size ? undefined : () => choose(next));
+  return {
+    size,
+    smallest: wholeSize,
+    largest: largestSize,
+    onBigger: change(biggerSize(size)),
+    onSmaller: change(smallerSize(size)),
+    onPinch: choose,
+    binding: sizeBinding,
+  };
+};
+const sizedBy = ({ size }: ReadySnapshot, run: RunCommand) => sizing(size, (next) => run({ kind: "size", size: next }));
+
 type SelectedItemProps = {
   cover: Covered;
   readySnapshot: ReadySnapshot;
@@ -321,6 +350,7 @@ function SelectedPhotoView({
         title={photoTitle}
         src={readySnapshot.image}
         alt={selected.name}
+        sized={sizedBy(readySnapshot, run)}
         first={!enabled(model, { type: "movePhoto", direction: -1 }, "FileUser")}
         last={!enabled(model, { type: "movePhoto", direction: 1 }, "FileUser")}
         onPrevious={previous}
@@ -399,63 +429,66 @@ function SelectedDocumentView(props: SelectedItemProps) {
         onRetry={onRetry}
         onShare={dialogs.online ? dialogs.openShare : undefined}
         onDelete={dialogs.deleteAction ? dialogs.openDelete : undefined}
-      >
-        <div className="flex w-full flex-col items-center gap-4">
-          <Panel className="flex w-full max-w-[820px] flex-col gap-3">
-            <PageHeading level="section">Summary</PageHeading>
-            <PageText>{summaryText}</PageText>
-            {readingDoc ? <PageText role="status" tone="secondary">Reading {selected.name} out loud…</PageText> : null}
-            {shareText ? <PageText role="status" tone="secondary">{shareText}</PageText> : null}
-            <div className="flex flex-wrap gap-3">
-              <Button
-                variant="tinted"
-                size="pill"
-                aria-pressed={readingDoc}
-                onClick={() => run(readingDoc ? { kind: "stopReading" } : { kind: "readAloud", id: selected.id, text: summaryText })}
-              >
-                <Volume2 size={20} aria-hidden />
-                {readingDoc ? "Stop reading" : "Read it to me"}
-              </Button>
-              <Button
-                variant="prominent"
-                size="pill"
-                onClick={() => {
-                  void send({ type: "openGrace" }).then(() =>
-                    send({ type: "interact", input: { tag: "EditDraft", text: `What does ${selected.name} say?` } }),
-                  );
-                }}
-              >
-                <MessageCircle size={20} aria-hidden />
-                Not sure what this says? Ask Grace.
-              </Button>
-              <Button
-                variant="tinted"
-                size="pill"
-                onClick={() => {
-                  void send({ type: "openGrace" }).then(() =>
-                    send({ type: "interact", input: { tag: "EditDraft", text: `Help me pay ${selected.name}` } }),
-                  );
-                }}
-              >
-                <Receipt size={20} aria-hidden />
-                Help me pay this bill
-              </Button>
-              <Button variant="tinted" size="pill" disabled={!dialogs.online} onClick={dialogs.openShare}>
-                <Share2 size={20} aria-hidden />
-                Share with family
-              </Button>
+        sized={sizedBy(readySnapshot, run)}
+        intro={
+          <div className="flex w-full flex-col items-center gap-4">
+            <Panel className="flex w-full flex-col gap-3">
+              <PageHeading level="section">Summary</PageHeading>
+              <PageText>{summaryText}</PageText>
+              {readingDoc ? <PageText role="status" tone="secondary">Reading {selected.name} out loud…</PageText> : null}
+              {shareText ? <PageText role="status" tone="secondary">{shareText}</PageText> : null}
+              <div className="flex flex-wrap gap-3">
+                <Button
+                  variant="tinted"
+                  size="pill"
+                  aria-pressed={readingDoc}
+                  onClick={() => run(readingDoc ? { kind: "stopReading" } : { kind: "readAloud", id: selected.id, text: summaryText })}
+                >
+                  <Volume2 size={20} aria-hidden />
+                  {readingDoc ? "Stop reading" : "Read it to me"}
+                </Button>
+                <Button
+                  variant="prominent"
+                  size="pill"
+                  onClick={() => {
+                    void send({ type: "openGrace" }).then(() =>
+                      send({ type: "interact", input: { tag: "EditDraft", text: `What does ${selected.name} say?` } }),
+                    );
+                  }}
+                >
+                  <MessageCircle size={20} aria-hidden />
+                  Not sure what this says? Ask Grace.
+                </Button>
+                <Button
+                  variant="tinted"
+                  size="pill"
+                  onClick={() => {
+                    void send({ type: "openGrace" }).then(() =>
+                      send({ type: "interact", input: { tag: "EditDraft", text: `Help me pay ${selected.name}` } }),
+                    );
+                  }}
+                >
+                  <Receipt size={20} aria-hidden />
+                  Help me pay this bill
+                </Button>
+                <Button variant="tinted" size="pill" disabled={!dialogs.online} onClick={dialogs.openShare}>
+                  <Share2 size={20} aria-hidden />
+                  Share with family
+                </Button>
+              </div>
+            </Panel>
+            <div className="flex gap-3">
+              {([-1, 1] as const).map((direction) => {
+                const turn = waiting ? undefined : offered(model, { type: "movePage", direction }, () => run({ kind: "page", direction }));
+                return <Button key={direction} variant="tinted" size="pill" disabled={!turn} onClick={turn}>{direction < 0 ? "Previous page" : "Next page"}</Button>;
+              })}
             </div>
-          </Panel>
-          <div className="flex gap-3">
-            {([-1, 1] as const).map((direction) => {
-              const turn = waiting ? undefined : offered(model, { type: "movePage", direction }, () => run({ kind: "page", direction }));
-              return <Button key={direction} variant="tinted" size="pill" disabled={!turn} onClick={turn}>{direction < 0 ? "Previous page" : "Next page"}</Button>;
-            })}
           </div>
-          {readySnapshot.image?.startsWith("data:application/pdf;") ?
-            <object key={model.page} data={`${readySnapshot.image}#page=${model.page}`} type="application/pdf" aria-label={selected.name} className="h-[640px] w-full" /> :
-            readySnapshot.image && <img src={readySnapshot.image} alt={`Page ${model.page} of ${selected.name}`} className="h-auto max-w-full" />}
-        </div>
+        }
+      >
+        {readySnapshot.image?.startsWith("data:application/pdf;") ?
+          <object key={model.page} data={`${readySnapshot.image}#page=${model.page}`} type="application/pdf" aria-label={selected.name} className="h-[640px] w-full" /> :
+          readySnapshot.image && <img src={readySnapshot.image} alt={`Page ${model.page} of ${selected.name}`} className="h-auto w-full" />}
       </PdfViewer>
       <FileItemDialogs {...dialogs.props} />
     </>
@@ -506,8 +539,10 @@ function FilesBrowseActions({
   canStartSlideshow,
   onStartSlideshow,
   importer,
+  scanner,
   pick,
   capture,
+  scan,
 }: {
   currentTab: "Photos" | "Documents";
   query: string;
@@ -516,8 +551,10 @@ function FilesBrowseActions({
   canStartSlideshow: boolean;
   onStartSlideshow: () => void;
   importer: boolean;
+  scanner: boolean;
   pick?: () => void;
   capture?: () => void;
+  scan?: () => void;
 }) {
   return (
     <>
@@ -546,8 +583,8 @@ function FilesBrowseActions({
           Take photo
         </Button>
       )}
-      {importer && currentTab === "Documents" && (
-        <Button variant="plain" size="compact" disabled={!pick} onClick={pick}>
+      {scanner && currentTab === "Documents" && (
+        <Button {...photographBinding} variant="plain" size="compact" disabled={!scan} onClick={scan}>
           <Camera size={20} strokeWidth={2.2} aria-hidden />
           Scan a paper
         </Button>
@@ -654,25 +691,7 @@ export function Files({ mode, onClose, ...cover }: Covered & { mode?: "photos" |
   if (!readySnapshot) {
     return (
       <AppWindow {...cover} onClose={onClose} title={standaloneTitle} icon={standaloneIcon} closeLabel={`Close ${standaloneTitle}`}>
-        {snapshot.kind === "unsupported" ? (
-          <EmptyState title={mode === "photos" ? "No photos yet" : mode === "documents" ? "No documents yet" : "Open Files on your Grace tablet"}>
-            <PageText tone="secondary">
-              {mode === "photos"
-                ? "Photos your family sends or photos you save from email appear here."
-                : mode === "documents"
-                  ? "Bills, letters, and scans you save appear here."
-                  : "Saved photos and papers appear here on your tablet."}
-            </PageText>
-          </EmptyState>
-        ) : snapshot.kind === "unavailable" ? (
-          <RetryNotice onRetry={() => run({ kind: "retry" })}>Grace couldn’t read your files.</RetryNotice>
-        ) : snapshot.kind === "signedOut" ? (
-          <EmptyState title={`Sign in to see your ${standaloneTitle.toLowerCase()}`}>
-            <Button variant="prominent" size="pill" onClick={() => run({ kind: "account" })}>Go to Account</Button>
-          </EmptyState>
-        ) : (
-          <PageText role="status">Opening {standaloneTitle}…</PageText>
-        )}
+        <ClosedLibrary kind={snapshot.kind} mode={mode} title={standaloneTitle} run={run} />
       </AppWindow>
     );
   }
@@ -736,6 +755,8 @@ export function Files({ mode, onClose, ...cover }: Covered & { mode?: "photos" |
     );
   }
 
+  if (effectiveTab === "Documents" && scanOpen(readySnapshot.scan)) return <ScanView cover={cover} readySnapshot={readySnapshot} waiting={waiting} onClose={onClose} run={run} />;
+
   const open = (id: string) => run({ kind: "open", id });
   const idle = (event: Event, act: () => void) => (waiting ? undefined : offered(model, event, act));
   const find = idle({ type: "findFiles", owner: readySnapshot.lease, query: query.trim(), fileNeed: anyFile }, () => run({ kind: "search", query }));
@@ -743,23 +764,12 @@ export function Files({ mode, onClose, ...cover }: Covered & { mode?: "photos" |
   const currentTab = effectiveTab ?? "Photos";
   const pick = importing ? () => run({ kind: "pick", file: currentTab === "Photos" ? "photo" : "pdf" }) : undefined;
   const capture = importing && currentTab === "Photos" ? () => run({ kind: "capture" }) : undefined;
+  const scan = importing && readySnapshot.scanner && currentTab === "Documents" ? () => run({ kind: "scanPage" }) : undefined;
   const canStartSlideshow = currentTab === "Photos" && !waiting && enabled(model, { type: "startSlideshow" }, "FileUser");
   const tab = (next: "Photos" | "Documents") => idle({ type: "openFiles", owner: readySnapshot.lease, tab: next }, () => run({ kind: "tab", tab: next }));
   const undo = idle({ type: "undoDelete" }, () => run({ kind: "undoDelete" }));
   const undoOpen = model.feedback === "FileDeleted" || model.feedback === "UndoFailed";
-  const statusNote = toastState?.message ?? shareStatusText(model) ?? (
-    model.feedback === "UndoFailed"
-      ? (model.removed.kind === "Photo" ? "This photo couldn’t be brought back." : "This document couldn’t be brought back.")
-      : isRefusal(model.feedback) ? refusalLine(model.feedback) : failed || model.feedback === "WriteFailed"
-        ? "The file wasn’t saved or opened."
-        : model.feedback === "FilesSaved"
-          ? `Saved in ${standaloneTitle}.`
-          : model.feedback === "DeleteUndone"
-            ? "Restored."
-            : model.feedback === "FileDeleted"
-              ? (model.removed.kind === "Photo" ? "Photo deleted." : "Document deleted.")
-              : undefined
-  );
+  const statusNote = toastState?.message ?? shareStatusText(model) ?? savedNote(model, standaloneTitle, failed);
   const browse = (model.loaded || model.pending === "ReadingCatalog") && (
     <FilesBrowseActions
       currentTab={currentTab}
@@ -769,8 +779,10 @@ export function Files({ mode, onClose, ...cover }: Covered & { mode?: "photos" |
       canStartSlideshow={canStartSlideshow}
       onStartSlideshow={() => run({ kind: "startSlideshow" })}
       importer={readySnapshot.importer}
+      scanner={readySnapshot.scanner}
       pick={pick}
       capture={capture}
+      scan={scan}
     />
   );
 
@@ -830,6 +842,77 @@ export function Files({ mode, onClose, ...cover }: Covered & { mode?: "photos" |
         </WindowNotice>
       )}
     </>
+  );
+}
+
+function ClosedLibrary({ kind, mode, title, run }: { kind: FileSnapshot["kind"]; mode?: "photos" | "documents"; title: string; run: RunCommand }) {
+  return kind === "unsupported" ? (
+    <EmptyState title={mode === "photos" ? "No photos yet" : mode === "documents" ? "No documents yet" : "Open Files on your Grace tablet"}>
+      <PageText tone="secondary">
+        {mode === "photos"
+          ? "Photos your family sends or photos you save from email appear here."
+          : mode === "documents"
+            ? "Bills, letters, and scans you save appear here."
+            : "Saved photos and papers appear here on your tablet."}
+      </PageText>
+    </EmptyState>
+  ) : kind === "unavailable" ? (
+    <RetryNotice onRetry={() => run({ kind: "retry" })}>Grace couldn’t read your files.</RetryNotice>
+  ) : kind === "signedOut" ? (
+    <EmptyState title={`Sign in to see your ${title.toLowerCase()}`}>
+      <Button variant="prominent" size="pill" onClick={() => run({ kind: "account" })}>Go to Account</Button>
+    </EmptyState>
+  ) : (
+    <PageText role="status">Opening {title}…</PageText>
+  );
+}
+
+function ScanView({
+  cover,
+  readySnapshot: { scan, scanned, model },
+  waiting,
+  onClose,
+  run,
+}: {
+  cover: Covered;
+  readySnapshot: ReadySnapshot;
+  waiting: boolean;
+  onClose: () => void;
+  run: RunCommand;
+}) {
+  const [zoom, setZoom] = useState({ page: "", size: wholeSize });
+  const sized = sizing(zoom.page === scan.shown ? zoom.size : wholeSize, (size) => setZoom({ page: scan.shown, size }));
+  const pages = scan.kept.length;
+  const keptPages = pages === 1 ? "1 page kept." : `${pages} pages kept.`;
+  const problem = isRefusal(model.feedback) ? refusalLine(model.feedback) : model.feedback === "WriteFailed" ? "The paper wasn’t saved. Its pages are still here." : undefined;
+  const cancel = <Button {...story} variant="tinted" size="pill" disabled={waiting} onClick={() => run({ kind: "cancelScan" })}>Cancel</Button>;
+  return (
+    <AppWindow {...cover} onClose={onClose} title="Scan a paper" icon={<Camera size={26} strokeWidth={2} aria-hidden />} closeLabel="Close Documents">
+      {scan.shown !== "" && scanned ? (
+        <div className="flex flex-col items-center gap-5">
+          <PageText role="status">{scanned.cut ? `This is page ${pages + 1}. Can you read it?` : `This is page ${pages + 1}. The edges of the paper weren’t clear, so the whole photo is here.`}</PageText>
+          <div className="flex flex-wrap justify-center gap-3">
+            <Button {...keepBinding} variant="prominent" size="pill" disabled={waiting} onClick={() => run({ kind: "keepPage" })}>Keep this page</Button>
+            <Button {...photographBinding} variant="tinted" size="pill" disabled={waiting} onClick={() => run({ kind: "scanPage" })}>Take it again</Button>
+            {cancel}
+          </div>
+          <SizeButtons {...sized} />
+          <SizeFrame {...sized} fill className="h-[540px] w-full max-w-[880px] rounded-day bg-panel shadow-photo">
+            <img src={scanned.image} alt={`Page ${pages + 1} of the paper`} className="size-full object-contain" />
+          </SizeFrame>
+        </div>
+      ) : (
+        <div className="flex flex-col items-center gap-5">
+          <PageText role="status">{keptPages}</PageText>
+          <div className="flex flex-wrap justify-center gap-3">
+            <Button {...paperBinding} variant="prominent" size="pill" disabled={waiting || !savesScan(scan)} onClick={() => run({ kind: "finishScan" })}>Save the paper</Button>
+            {takesPage(scan) && <Button {...photographBinding} variant="tinted" size="pill" disabled={waiting} onClick={() => run({ kind: "scanPage" })}>Add another page</Button>}
+            {cancel}
+          </div>
+        </div>
+      )}
+      {problem && <PageText role="status">{problem}</PageText>}
+    </AppWindow>
   );
 }
 

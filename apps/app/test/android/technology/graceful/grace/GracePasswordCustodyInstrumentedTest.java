@@ -170,7 +170,7 @@ public final class GracePasswordCustodyInstrumentedTest {
    GracePasswordsOwner.enteringAccountChange(context);
    GracePasswordsOwner.confirmVerifiedAccount(context, GraceAccount.session(context));
   } finally {
-   GracePasswordsOwner.leavingAccountChange();
+   GracePasswordsOwner.leavingAccountChange(context);
   }
  }
 

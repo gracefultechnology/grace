@@ -17,10 +17,14 @@ export interface FilesPort {
   open(input?: { owner: string }): Promise<unknown>;
   close(input: { lease: string }): Promise<void>;
   list(input: { lease: string }): Promise<unknown>;
-  preview(input: { lease: string; id: string; page: number; small?: boolean }): Promise<unknown>;
+  preview(input: { lease: string; id: string; page: number; small?: boolean; width?: number }): Promise<unknown>;
   content(input: { lease: string; id: string }): Promise<unknown>;
   pick?(input: { lease: string; kind: "photo" | "pdf" }): Promise<unknown>;
   capture?(input: { lease: string }): Promise<unknown>;
+  importDownload?(input: { lease: string; name: string; type: string; website: string; since: number }): Promise<unknown>;
+  scanPage?(input: { lease: string }): Promise<unknown>;
+  finishScan?(input: { lease: string; pages: readonly string[] }): Promise<unknown>;
+  cancelScan?(input: { lease: string }): Promise<void>;
   saveAttachments(input: { lease: string; attachments: readonly FileAttachment[] }): Promise<unknown>;
   remove(input: { lease: string; id: string }): Promise<void>;
   restore(input: { lease: string; id: string }): Promise<unknown>;

@@ -1519,10 +1519,10 @@ describe("Grace story-driven QA coverage", () => {
   it.effect("websiteTask raises, answers, and finishes a DownloadOffer cleanly", () => effect {
     provide Layer.provideMerge(websiteTask, Layer.merge(Workspace.machine(), WebsiteRequests.machine())) {
       const { requests, id, answered } = try raiseAndAnswerWebsiteAsk({ tag: "DownloadOffer", fileName: "statement.pdf" })
-      const finished = try requests.send({ type: "finishDownload", id, saved: true }, sentBy("WebsiteHost"))
+      const finished = try requests.send({ type: "finishDownload", id, ended: "SavedInDocuments" }, sentBy("WebsiteHost"))
       try Effect.try(() => {
         assert.equal(answered.out[0]?.answer, "SaveDownload")
-        assert.equal(finished.state.downloads[0]?.status, "Saved")
+        assert.equal(finished.state.downloads[0]?.status, "SavedInDocuments")
       })
     }
   })
@@ -1530,7 +1530,7 @@ describe("Grace story-driven QA coverage", () => {
   // spec/app/websiteRequests.md, "Story: Choose a file to send to a website"
   it.effect("websiteTask raises and answers a FileChoice prompt on the active tab", () => effect {
     provide Layer.provideMerge(websiteTask, Layer.merge(Workspace.machine(), WebsiteRequests.machine())) {
-      const { answered } = try raiseAndAnswerWebsiteAsk({ tag: "FileChoice" })
+      const { answered } = try raiseAndAnswerWebsiteAsk({ tag: "FileChoice", website: "https://clinic.example", wanted: "OnlyPapers", several: false })
       try Effect.try(() => {
         assert.equal(answered.out[0]?.answer, "OpenFilePicker")
       })

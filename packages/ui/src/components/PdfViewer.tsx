@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import { Forward } from "lucide-react";
+import { cn } from "../lib/cn.ts";
 import { AppWindow, type AppWindowProps } from "./AppWindow.tsx";
 import { Button } from "./Button.tsx";
 import { headerPill, pendingMark, type MailActionStatusLabels, type MailSaveStatus } from "./mailActions.ts";
@@ -8,15 +9,21 @@ import { mailIcons } from "./mailIcons.ts";
 import type { MailReadStatus } from "./MailMessageView.tsx";
 import { MailNotice } from "./MailNotice.tsx";
 import { PageText } from "./PageHeading.tsx";
+import { SizeButtons, type SizeControl, SizeFrame } from "./SizeFrame.tsx";
 import { Skeleton } from "./Skeleton.tsx";
 
 const pill = { size: 22, strokeWidth: 2.2, "aria-hidden": true } as const;
+const sheet = "mx-auto w-full max-w-[880px] rounded-sm bg-card shadow-paper";
 
 export type PdfViewerProps = Omit<AppWindowProps, "icon" | "nav" | "actions" | "children"> & {
   /** The file's name: "Visit form.pdf". */
   title: string;
   /** The page shown, as the app renders it; not needed while it loads or after it failed. */
   children?: ReactNode;
+  /** What stands above the page, as wide as it: what the paper is about and what she can do with it. */
+  intro?: ReactNode;
+  /** How large the page is shown, with Bigger and Smaller above it; without it the page only fits the window. */
+  sized?: SizeControl;
   /** Where the page is in the file: "Page 1 of 2". */
   pageLabel?: string;
   /** It has Save to Documents, its one action; a file opened from Documents has none. */
@@ -60,6 +67,8 @@ export type PdfViewerProps = Omit<AppWindowProps, "icon" | "nav" | "actions" | "
  */
 export function PdfViewer({
   children,
+  intro,
+  sized,
   pageLabel,
   savable = false,
   onSave,
@@ -113,10 +122,12 @@ export function PdfViewer({
             {errorLabel}
           </MailNotice>
         ) : status === "loading" ? (
-          <Skeleton role="status" aria-hidden={false} aria-label={loadingLabel} className="mx-auto h-[352px] w-[520px] rounded-sm bg-card shadow-paper" />
+          <Skeleton role="status" aria-hidden={false} aria-label={loadingLabel} className="mx-auto h-[352px] w-full max-w-[880px] rounded-sm bg-card shadow-paper" />
         ) : (
           <>
-            <div className="mx-auto box-border w-[520px] rounded-sm bg-card px-12 py-11 font-sans shadow-paper">{children}</div>
+            {intro != null && <div className="mx-auto mb-5 w-full max-w-[880px]">{intro}</div>}
+            {sized && <SizeButtons {...sized} className="mb-5 justify-center" />}
+            {sized ? <SizeFrame {...sized} className={cn(sheet, "font-sans")}>{children}</SizeFrame> : <div className={cn(sheet, "overflow-hidden font-sans")}>{children}</div>}
             {pageLabel && <PageText tone="secondary" className="mt-3.5 text-center">{pageLabel}</PageText>}
             {saveStatus && <MailActionStatus status={saveStatus} onRetry={onRetryAction} labels={statusLabels} className="mx-auto mt-3.5 w-max" />}
           </>
