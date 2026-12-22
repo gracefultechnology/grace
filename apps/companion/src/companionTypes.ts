@@ -85,18 +85,6 @@ export interface CompanionActivityLogState {
   readonly records: readonly CompanionAuditRecord[] | undefined;
 }
 
-export interface SavedPasswordItem {
-  readonly id: string;
-  readonly site: string;
-  readonly username: string;
-  readonly secret: string;
-  readonly notes: string;
-}
-
-export interface CompanionPasswordVaultState {
-  readonly items: readonly SavedPasswordItem[];
-}
-
 export interface SavedDetailItem {
   readonly id: string;
   readonly label: string;

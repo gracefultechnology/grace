@@ -800,7 +800,7 @@ it("Nurse caregiver (CareHelper) cannot see or open the admin-only Passwords sec
 });
 
 // spec/companion/vaultManager.md, "Story: Admin-only password management and companion parity over photos, saved details, and tablet settings"; spec/companion/sharedCalendar.md, "Story: Add an appointment or a reminder Margaret sees on her tablet"
-it("Admin manages passwords, reminders, appointment edits, and household parity controls", async () => {
+it("Admin manages reminders, appointment edits, and household parity controls, and is offered no password section", async () => {
   await mountAsMargaret();
   await page.getByRole("button", { name: /^Calendar/ }).click();
   await page.getByRole("button", { name: "Add Event" }).click();
@@ -839,13 +839,10 @@ it("Admin manages passwords, reminders, appointment edits, and household parity 
   await expect.element(page.getByText("Water the plants today")).not.toBeInTheDocument();
 
   await page.getByRole("button", { name: /^People/ }).click();
-  await page.getByRole("button", { name: "Unlock passwords" }).click();
-  await page.getByRole("button", { name: "Add password" }).click();
-  await userEvent.type(page.getByLabelText("Site or service"), "MyChart");
-  await userEvent.type(page.getByLabelText("Username or email"), "margaret@example.com");
-  await userEvent.type(page.getByLabelText("Password"), "secret123");
-  await page.getByRole("button", { name: "Save password" }).click();
-  await expect.element(page.getByText("MyChart")).toBeVisible();
+  await page.getByRole("button", { name: "Unlock with Face ID" }).click();
+  await expect.element(page.getByRole("button", { name: "Unlock with Face ID" })).not.toBeInTheDocument();
+  await expect.element(page.getByRole("region", { name: "Passwords" })).not.toBeInTheDocument();
+  await expect.element(page.getByRole("button", { name: /password/i })).not.toBeInTheDocument();
 
   await page.getByRole("button", { name: "Add saved detail" }).click();
   await userEvent.type(page.getByLabelText("Topic"), "Favorite tea");

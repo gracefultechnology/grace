@@ -42,7 +42,6 @@ import {
   NotificationPrefsStore,
   NotificationsMachine,
   PairingMachine,
-  PasswordVaultStore,
   RidesMachine,
   ServicesMachine,
   SharedCalendarMachine,
@@ -766,7 +765,7 @@ it.effect(
           })
           assert.deepStrictEqual(
             Object.keys(shell).filter((action) => /password/i.test(action)),
-            ["openPasswords", "savePasswordItem", "deletePasswordItem"],
+            [],
           )
         })
       }
@@ -2348,7 +2347,6 @@ it.effect(
         const calling = try CallingMachine
         const circle = try CareCircleMachine
         const vault = try VaultManagerMachine
-        const pwStore = (try PasswordVaultStore).store
         const parityStore = (try HouseholdParityStore).store
 
         const callDisabled = (try calling.get()).videoCallingEnabled
@@ -2362,11 +2360,19 @@ it.effect(
         const controlRefusedWhileFlagOff = try exit(shell.setMemberScreenControl("editor1", true))
         const editorPerson = personOf(try circle.get(), "editor1")
 
-        try shell.openPasswords()
-        const pwId = try shell.savePasswordItem({ site: "MyChart", username: "margaret", secret: "s3cr3t!" })
-        const pwCountAfterAdd = (try sync(() => pwStore.get())).items.length
-        try shell.deletePasswordItem(pwId)
-        const pwCountAfterDelete = (try sync(() => pwStore.get())).items.length
+        const lockedOpen = try exit(vault.send({ type: "openPasswords" }, testSender("PrimaryCaregiver")))
+        try shell.unlockVault()
+        for (const nonAdmin of ["CaregiverEditor", "CareHelper", "FamilyMember"] as const) {
+          const openDenied = try exit(vault.send({ type: "openPasswords" }, testSender(nonAdmin)))
+          try Effect.try(() => assert.strictEqual(Exit.isFailure(openDenied), true))
+        }
+        try vault.send({ type: "openPasswords" }, testSender("PrimaryCaregiver"))
+        for (const nonAdmin of ["CaregiverEditor", "CareHelper", "FamilyMember"] as const) {
+          const manageDenied = try exit(vault.send({ type: "managePasswordItem", itemId: "pw1" }, testSender(nonAdmin)))
+          try Effect.try(() => assert.strictEqual(Exit.isFailure(manageDenied), true))
+        }
+        try vault.send({ type: "managePasswordItem", itemId: "pw1" }, testSender("PrimaryCaregiver"))
+        const passwordChanges = (try vault.get()).passwordOpsCount
 
         const detailId = try shell.saveSavedDetail({ label: "Favorite tea", value: "Chamomile" })
         try shell.updateTabletAccessibility({ textSize: "ExtraLarge", speechPace: "Slower", quietHoursEnabled: false })
@@ -2380,8 +2386,10 @@ it.effect(
           assert.strictEqual(editorPerson.canViewScreen, true)
           assert.strictEqual(editorPerson.canControlScreen, false)
           assert.strictEqual(Exit.isFailure(controlRefusedWhileFlagOff), true)
-          assert.strictEqual(pwCountAfterAdd, 1)
-          assert.strictEqual(pwCountAfterDelete, 0)
+          assert.strictEqual(Exit.isFailure(lockedOpen), true)
+          assert.strictEqual(passwordChanges, 2)
+          assert.deepStrictEqual(Object.keys(shell).filter((action) => /password/i.test(action)), [])
+          assert.strictEqual(fixture.bodies.some((body) => /password/i.test(JSON.stringify(body))), false)
           assert.strictEqual(parityAfter.savedDetails.some((d) => d.id === detailId), true)
           assert.strictEqual(parityAfter.accessibility.textSize, "ExtraLarge")
           assert.strictEqual(parityAfter.accessibility.speechPace, "Slower")
@@ -2398,12 +2406,9 @@ it.effect(
           enclaveLayer: respondingEnclave(deniedFixture),
         }) {
           const shell = try CompanionShell
-          const openDenied = try exit(shell.openPasswords())
-          const saveDenied = try exit(shell.savePasswordItem({ site: "Bank", username: "u", secret: "p" }))
-          try Effect.try(() => {
-            assert.strictEqual(Exit.isFailure(openDenied), true)
-            assert.strictEqual(Exit.isFailure(saveDenied), true)
-          })
+          try Effect.try(() =>
+            assert.deepStrictEqual(Object.keys(shell).filter((action) => /password/i.test(action)), []),
+          )
         }
       }
     },
