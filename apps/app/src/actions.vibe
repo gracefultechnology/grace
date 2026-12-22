@@ -30,9 +30,9 @@ import { websiteAddress } from "./origin.ts"
 import { type CareAction, type Remind, tapOnlyCareActions } from "./reply.schema.ts"
 import { careStep, isCareAction } from "./replyControls.vibe"
 import { dayNumber } from "./schedule.ts"
-import { addressOf, isBlockedLoopbackNavigation, needsHerYes } from "./openOffer.ts"
+import { addressOf, isBlockedLoopbackNavigation, needsHerYes, personOpensPages } from "./openOffer.ts"
 import { findUncheckedAuthorizationCheckbox, formatAmbiguousTargetReason, isRoutineProgressLabel, resolveWalkthroughTarget, sameSiteOrigin, walkthroughStepPayload } from "./walkthrough.schema.ts"
-import { buildWalkthroughReview, spokenCommitmentApproval, Walkthrough, walkthroughOwner, type WalkthroughStepOutcome } from "./walkthrough.vibe"
+import { buildWalkthroughReview, personTakesEveryStep, spokenCommitmentApproval, Walkthrough, walkthroughOwner, type WalkthroughStepOutcome } from "./walkthrough.vibe"
 import { PageCues } from "./pageCues.vibe"
 
 type Planned = { readonly commands: readonly AgentAction[]; readonly showsEmail: boolean }
@@ -722,6 +722,10 @@ export const agent = Layer.effect(Agent, effect {
     // spec/app/execution.md, "The website Grace offers to open comes from the bill, else her saved login, else Grace asks her for it"
     if (needsHerYes(action, s.workspace) && addressOf(action) !== request.agreedAddress) {
       return { outcome: mayAct(request, momentOf(s)) ? "OwnerRefused" : "NotHerTurn", showsEmail: false, detail: "No website was opened. The tablet asks the person before it opens one." }
+    }
+    // spec/app/execution.md, "On a website whose terms bar automation, Grace only speaks and points"
+    if (personOpensPages(action, s.workspace) && (addressOf(action) === undefined || addressOf(action) !== request.agreedAddress)) {
+      return { outcome: mayAct(request, momentOf(s)) ? "NeedsPerson" : "NotHerTurn", showsEmail: false, detail: personTakesEveryStep }
     }
     if (action.kind === "proposeReadPlan") return { outcome: try readPlan(setup, workspace, action, s, request, `${stamp.toString(36)}-${(try Random.nextInt).toString(36)}`), showsEmail: false }
     const walked = try performWalkthroughAction(workspace, setup, walkthrough, cues, action, s, request, hasExplicitStage, beginOnly, refusalAtStart)

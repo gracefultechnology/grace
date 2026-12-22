@@ -37,7 +37,7 @@ import { consent } from "../gen/app__request.effect.vibe"
 import { dispatchAgentAction } from "./kinds/agentAction.vibe"
 import { ManagedReads, type ManagedSnapshot, type ProposedWork } from "./managedReads.vibe"
 import { websiteAddress } from "./origin.ts"
-import { isLoadedSite } from "./openOffer.ts"
+import { isLoadedSite, personOpensPages } from "./openOffer.ts"
 import { withhold } from "./private.ts"
 import type { KindWithoutTabletControl } from "./actionVocabulary.ts"
 import type { Action, CareAction } from "./reply.schema.ts"
@@ -331,7 +331,7 @@ function plan(action: Suggested, w: Workspace, { managed, fileSearch, care, hasP
     ) : undefined
     case "navigate": {
       // spec/app/execution.md, "The website Grace offers to open comes from the bill, else her saved login, else Grace asks her for it"
-      const url = isLoadedSite(action.url, w) ? websiteAddress(action.url) : undefined
+      const url = isLoadedSite(action.url, w) && !personOpensPages(action, w) ? websiteAddress(action.url) : undefined
       return url ? { kind: "website", title: "Open " + url.hostname, url: url.href } : undefined
     }
     case "guide": {

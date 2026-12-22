@@ -143,7 +143,9 @@ pure def sometimesOtherOriginRefused(x: Execution): bool = x.phase == Blocked an
 ### The website Grace offers to open comes from the bill, else her saved login, else Grace asks her for it
 
 When she asks for a task by a company's name ("Pay my Chase bill") with no
-bill open, Grace never guesses the company's address. It comes, in order,
+bill open, Grace never guesses the company's address. When exactly one of her
+bills carries that name, the bill decides which website is meant, even when her
+bill is paid on another website than the company's own. The address comes, in order,
 from the verified bill or other source the task started from, else from the
 saved login for that company in Passwords, else from an address in her own
 words ("chase dot com" counts), else from a shortcut on her Home, else from
@@ -158,11 +160,13 @@ one of those sources when both are the same website, meaning the same
 registered domain, and the source's address opens, never the reply's. When it
 fits none, the company's name may still find a shortcut or a listed website.
 Words on an answer button came from Grace, not from her, so a reply whose
-buttons carry a web address shows none of its buttons.
+buttons carry a web address shows none of its buttons. Her yes to "Shall I open
+chase.com?", tapped or spoken, adds no address of hers either, so her shortcut's
+own address still opens the next time.
 
-Grace cannot look up a saved login by company name yet, because the names in
-Passwords never leave that screen, so for now that source always comes up
-empty.
+Two of these sources come up empty for now. Grace cannot look up a saved login by
+company name, because the names in Passwords never leave that screen. No part of
+the tablet records the website of a bill yet, so no bill gives an address either.
 
 ```quint
 type StartingAddress = OpenAddress({ origin: str }) | AskForAddress
@@ -358,7 +362,11 @@ Some websites' own terms or policies do not let software use them for her:
 YouTube, Spotify, Netflix, Instacart, DoorDash, Uber, Lyft, TaskRabbit, Facebook
 and Instagram. There Grace may read the page, scroll it, say what comes next and
 ring the control. Every tap and every typed or chosen value is the person's,
-also when she asked Grace to do it. A saved login she picks herself still fills
+also when she asked Grace to do it. Every page there is hers to open too: Grace
+goes to no other page of that website by its address, and does not go back, go
+forward or reload there. A button of Grace's own that says so, such as "Go back",
+is the person's tap. Grace may still open a new tab, and offers another website
+as she does anywhere. A saved login she picks herself still fills
 the sign-in boxes, as it does everywhere. TaskRabbit's policy bars only some
 automatic uses, and it is on the list to be careful. Grace's list keeps the terms
 it relied on and the day they were read. Every other website keeps the rules above.

@@ -6,7 +6,7 @@ import { termsBarAutomation } from "./knownSites.ts";
 import type { LinkObservation } from "./nativePage.schema.ts";
 import { hostBaseDomain } from "./origin.ts";
 
-type Step = { readonly labels: readonly string[]; readonly hers?: true; readonly say: string };
+type Step = { readonly labels: readonly string[]; readonly typed?: true; readonly hers?: true; readonly say: string };
 export type ReviewedGuide = {
   readonly domain: string;
   readonly checked: string;
@@ -25,20 +25,20 @@ export const guideTextLimit = 1200;
 export const reviewedGuides: readonly ReviewedGuide[] = [
   { domain: "wikipedia.org", checked: "2026-12-22", source: "https://en.wikipedia.org/wiki/Help:Searching", checkedOnTablet: false, tasks: [
     { name: "Read about something", steps: [
-      { labels: ["Search Wikipedia"], say: "Type the subject in the search box." },
+      { labels: ["Search Wikipedia"], typed: true, say: "Type the subject in the search box." },
       { labels: ["Search"], say: "Choose Search, then the article that fits." },
     ] },
   ] },
   { domain: "youtube.com", checked: "2026-12-22", source: "https://www.youtube.com/", checkedOnTablet: false, tasks: [
     { name: "Watch a video", steps: [
-      { labels: ["Search", "Search YouTube"], say: "Type what they want to watch in the box at the top, then tap Search and choose a video." },
+      { labels: ["Search", "Search YouTube"], typed: true, say: "Type what they want to watch in the box at the top, then tap Search and choose a video." },
       { labels: ["Full screen (f)"], say: "Make the video fill the screen." },
       { labels: ["Pause (k)"], say: "Pause the video." },
     ] },
   ] },
   { domain: "spotify.com", checked: "2026-12-22", source: "https://open.spotify.com/search", checkedOnTablet: false, tasks: [
     { name: "Find music", steps: [
-      { labels: ["What do you want to play?"], say: "Type a song or a singer, then choose from the list." },
+      { labels: ["What do you want to play?"], typed: true, say: "Type a song or a singer, then choose from the list." },
     ] },
   ] },
   { domain: "instacart.com", checked: "2026-12-22", source: "https://www.instacart.com/", checkedOnTablet: false, tasks: [
@@ -53,7 +53,7 @@ export const reviewedGuides: readonly ReviewedGuide[] = [
   ] },
   { domain: "taskrabbit.com", checked: "2026-12-22", source: "https://www.taskrabbit.com/", checkedOnTablet: false, tasks: [
     { name: "Find a helper", steps: [
-      { labels: ["What do you need help with?"], say: "Type the job, such as hanging a picture, then choose the closest match." },
+      { labels: ["What do you need help with?"], typed: true, say: "Type the job, such as hanging a picture, then choose the closest match." },
     ] },
   ] },
   { domain: "medicare.gov", checked: "2026-12-22", source: "https://www.medicare.gov/", checkedOnTablet: false, tasks: [
@@ -83,7 +83,7 @@ export const reviewedGuides: readonly ReviewedGuide[] = [
   { domain: "mychart.org", checked: "2026-12-22", source: "https://www.mychart.org/l/en-us/login/", checkedOnTablet: false, tasks: [
     { name: "Find their own hospital’s MyChart", steps: [
       { labels: ["Find your MyChart"], say: "Open Find your MyChart." },
-      { labels: ["Search organizations by name, state, or country"], say: "Type the name of the hospital or doctor’s office, then choose it. They sign in on that office’s own page." },
+      { labels: ["Search organizations by name, state, or country"], typed: true, say: "Type the name of the hospital or doctor’s office, then choose it. They sign in on that office’s own page." },
     ] },
   ] },
   { domain: "usa.gov", checked: "2026-12-22", source: "https://www.usa.gov/", checkedOnTablet: false, tasks: [
@@ -91,11 +91,11 @@ export const reviewedGuides: readonly ReviewedGuide[] = [
   ] },
   { domain: "usps.com", checked: "2026-12-22", source: "https://www.usps.com/", checkedOnTablet: false, tasks: [
     { name: "Track a package", steps: [
-      { labels: ["USPS.com Search Bar", "Search USPS.com or Enter Tracking Number(s)"], say: "Type the tracking number in the search box." },
+      { labels: ["USPS.com Search Bar", "Search USPS.com or Enter Tracking Number(s)"], typed: true, say: "Type the tracking number in the search box." },
     ] },
     { name: "Find a post office", steps: [
       { labels: ["Find USPS Locations"], say: "Open Find USPS Locations." },
-      { labels: ["City and State, or ZIP Code™"], say: "Type the town or the ZIP code." },
+      { labels: ["City and State, or ZIP Code™"], typed: true, say: "Type the town or the ZIP code." },
     ] },
   ] },
 ];
@@ -107,7 +107,7 @@ const siteGuides: readonly { readonly guide: SiteGuide; readonly reviewed: Revie
   guide: {
     domain: reviewed.domain,
     version: reviewed.checked,
-    steps: reviewed.tasks.flatMap(({ name, steps }) => steps.map(({ labels, hers, say }) => ({ stepTask: name, labels: labels.map(comparable), hers: hers === true, say }))),
+    steps: reviewed.tasks.flatMap(({ name, steps }) => steps.map(({ labels, typed, hers, say }) => ({ stepTask: name, labels: labels.map(comparable), typed: typed === true, hers: hers === true, say }))),
   },
 }));
 
@@ -126,7 +126,7 @@ export function guideElements(observation: LinkObservation): readonly SiteElemen
 }
 
 const handsOff = (domain: string) =>
-  `The terms of ${domain} do not let you use its website for the person. Never use walkthroughStep, fill or dismissBlocker here: say the one next step, point at its control with guide (emphasis instruction) and wait for their own tap or typing.`;
+  `The terms of ${domain} do not let you use its website for the person. Use walkthroughStep here only to scroll, never to click, follow, fill or select. Never use fill or dismissBlocker, never navigate to another of its pages, and never browse Back, Forward or Reload. Say the one next step, point at its control with guide (emphasis instruction) and wait for their own tap or typing.`;
 
 function fitted(domain: string, checkedLine: string, tasks: readonly string[]): string {
   const opening = `Guide for ${domain}, ${checkedLine}. The page itself always comes first: use a step only where it is marked on this page, and otherwise work from the page.`;

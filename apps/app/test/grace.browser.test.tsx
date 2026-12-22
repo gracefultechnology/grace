@@ -911,6 +911,12 @@ it("Grace opens a company's website on her yes, as the prototype shows", async (
     said: "Not now",
     answer: JSON.stringify({ text: "Okay, we’ll stay here.", isQuestion: false, answers: [], actions: [] }),
   }, {
+    said: "Help me on the Medicare website.",
+    answer: JSON.stringify({
+      text: "Okay.", isQuestion: false, answers: [],
+      actions: [{ kind: "beginTask", task: "WebWalkthrough", goal: "Get help on the Medicare website", site: "https://www.medicare.gov/", name: "Medicare" }],
+    }),
+  }, {
     said: "Go to my club’s page.",
     answer: JSON.stringify({ text: "Okay.", isQuestion: false, answers: ["Open club-pages.com"], actions: [{ kind: "navigate", url: "https://club-pages.com/" }] }),
   }]), client));
@@ -957,6 +963,13 @@ it("Grace opens a company's website on her yes, as the prototype shows", async (
   await tap(ui.getByRole("button", { name: "Not now", exact: true }));
   await expect.element(ui.getByText("Okay, we’ll stay here.")).toBeVisible();
   expect(opened()).toEqual(before);
+  const underWay = () => ({ phase: workspace().execution.phase !== "Idle", origin: workspace().execution.origin });
+  expect(underWay()).toEqual({ phase: true, origin: "https://portal.example" });
+  await act(() => ui.getByRole("textbox", { name: "Message to Grace" }).fill("Help me on the Medicare website."));
+  await tap(ui.getByRole("button", { name: "Send", exact: true }));
+  await expect.element(ui.getByText("Shall I open medicare.gov?").last()).toBeVisible();
+  await expect.element(ui.getByRole("button", { name: "Yes, open medicare.gov", exact: true })).toBeVisible();
+  expect({ ...underWay(), opened: opened() }).toEqual({ phase: true, origin: "https://portal.example", opened: before });
   await act(() => ui.getByRole("textbox", { name: "Message to Grace" }).fill("Go to my club’s page."));
   await tap(ui.getByRole("button", { name: "Send", exact: true }));
   await expect.element(ui.getByText("What’s the address of the website you want to open?")).toBeVisible();

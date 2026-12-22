@@ -1,8 +1,11 @@
 // spec/app/workspace.md, "Her yes to Grace's help on a website lets Grace read it until that task ends or she closes Grace"; spec/app/execution.md, "The website Grace offers to open comes from the bill, else her saved login, else Grace asks her for it"
 import { activeTab, tabUrl } from "../gen/app__browser.ts";
+import { graceMayOperate } from "../gen/app__execution.ts";
 import type { Workspace } from "../gen/app__workspace.ts";
-import { isLoopbackHost, sameLoadedSite, sameSiteOrigin, websiteAddress } from "./origin.ts";
+import { termsBarAutomation } from "./knownSites.ts";
+import { isLoopbackHost, sameLoadedSite, websiteAddress } from "./origin.ts";
 import type { Action } from "./reply.schema.ts";
+import { addressesIn } from "./siteAddress.ts";
 
 type ReplyAction = typeof Action.Type;
 export type OpeningAction = Extract<ReplyAction, { kind: "beginTask" }>;
@@ -16,7 +19,6 @@ function keepsCurrentPage(
   action: OpeningAction,
   actions: readonly ReplyAction[],
   loadedUrl: string | undefined,
-  hasActiveTask: boolean,
 ): boolean {
   if (loadedUrl === undefined || action.site === undefined) return false;
   const shown = URL.parse(loadedUrl);
@@ -24,19 +26,17 @@ function keepsCurrentPage(
   if (!shown || !target || (shown.protocol !== "https:" && shown.protocol !== "http:")) return false;
   if (sameLoadedSite(shown, target)) return true;
   if (actions.some((item) => inPageActionKinds.has(item.kind))) return true;
-  if (isLoopbackHost(shown.hostname) && !isLoopbackHost(target.hostname)) return true;
-  return hasActiveTask;
+  return isLoopbackHost(shown.hostname) && !isLoopbackHost(target.hostname);
 }
 
 /** @throws {never} */
 export function resolveOpeningActions(
   actions: readonly ReplyAction[],
   loadedUrl: string | undefined,
-  hasActiveTask = false,
 ): readonly ReplyAction[] {
   if (loadedUrl === undefined) return actions;
   return actions.map((action) => {
-    if (!opensWebsite(action) || !keepsCurrentPage(action, actions, loadedUrl, hasActiveTask)) return action;
+    if (!opensWebsite(action) || !keepsCurrentPage(action, actions, loadedUrl)) return action;
     const { site: _site, ...rest } = action;
     return rest;
   });
@@ -49,10 +49,7 @@ export function resolveWorkspaceOpeningActions(
 ): readonly ReplyAction[] {
   if (workspace.device.surface !== "Browser") return actions;
   const tab = activeTab(workspace.browser);
-  if (tab.load !== "Loaded") return actions;
-  const loadedUrl = tabUrl(tab);
-  const hasActiveTask = workspace.execution.phase !== "Idle" && sameSiteOrigin(loadedUrl, workspace.execution.origin);
-  return resolveOpeningActions(actions, loadedUrl, hasActiveTask);
+  return tab.load === "Loaded" ? resolveOpeningActions(actions, tabUrl(tab)) : actions;
 }
 
 /** @throws {never} */
@@ -86,6 +83,14 @@ export function needsHerYes(action: ReplyAction, workspace: Workspace): action i
     (action.kind === "beginTask" || !isBlockedLoopbackNavigation(target, workspace));
 }
 
+// spec/app/execution.md, "On a website whose terms bar automation, Grace only speaks and points"
+/** @throws {never} */
+export function personOpensPages(action: ReplyAction, workspace: Workspace): boolean {
+  const opens = action.kind === "browse" ? workspace.device.surface === "Browser" && action.control !== "NewTab"
+    : action.kind === "navigate" && isLoadedSite(action.url, workspace);
+  return opens && !graceMayOperate(termsBarAutomation(tabUrl(activeTab(workspace.browser))), "Navigate");
+}
+
 /** @throws {never} */
 export const websiteToOffer = (actions: readonly ReplyAction[], workspace: Workspace): WebsiteAction | undefined =>
   actions.find((action): action is WebsiteAction => needsHerYes(action, workspace));
@@ -112,7 +117,18 @@ export const opensWebsite = (action: ReplyAction): action is OpeningAction =>
 const companyOf = (action: OpeningAction) =>
   action.name?.trim() || (URL.parse(action.site ?? "")?.hostname.replace(/^www\./u, "") ?? "the company");
 
-const hostOf = (action: WebsiteAction) => (URL.parse(addressOf(action) ?? "")?.hostname ?? "").replace(/^www\./u, "");
+const shownHost = (address: string) => (URL.parse(address)?.hostname ?? "").replace(/^www\./u, "");
+const hostOf = (action: WebsiteAction) => shownHost(addressOf(action) ?? "");
+const openQuestion = /^Shall I open (\S+)\?$/u;
+
+// spec/app/execution.md, "The website Grace offers to open comes from the bill, else her saved login, else Grace asks her for it"
+/** @throws {never} */
+export const herWords = (messages: readonly { readonly author: string; readonly text: string }[]): readonly string[] =>
+  messages.flatMap(({ author, text }, index) => {
+    if (author !== "HumanMessage") return [];
+    const offered = openQuestion.exec(messages[index - 1]?.text ?? "")?.[1];
+    return offered !== undefined && addressesIn(text).every((address) => shownHost(address) === offered) ? [] : [text];
+  });
 
 const openAnswers = (action: WebsiteAction) => [`Yes, open ${hostOf(action)}`, "Not now"] as const;
 

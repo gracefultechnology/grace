@@ -16,7 +16,7 @@ password, a code or payment details, no guide shows.
 ```quint
 import billCues as BC from "./billCues"
 
-type GuideStep = { stepTask: str, labels: List[str], hers: bool, say: str }
+type GuideStep = { stepTask: str, labels: List[str], typed: bool, hers: bool, say: str }
 type SiteGuide = { domain: str, version: str, steps: List[GuideStep] }
 type GuidePage = { domain: str, isPrivate: bool, pointOnly: bool, elements: List[BC::SiteElement] }
 type StepPlace = StepHere({ nodeId: str, hers: bool }) | StepNotHere
@@ -27,14 +27,17 @@ pure def guideFits(siteGuide: SiteGuide, guidePage: GuidePage): bool =
 ### A step is offered only when its words match exactly one control on the page
 
 Each step lists the words the website is known to put on its control. The step
-is on this page only when exactly one visible control carries one of them. When
-the website has renamed the control, or two controls carry the same words, the
-step is not on this page and Grace works from the page itself. Two links with
-the same words that lead to the same address count as one control.
+is on this page only when exactly one visible control carries one of them. A
+step that is typed looks only at boxes, so a Search button beside a Search box
+does not hide the box. When the website has renamed the control, or two controls
+carry the same words, the step is not on this page and Grace works from the page
+itself. Two links with the same words that lead to the same address count as one
+control.
 
 ```quint
 pure def controlsLabelled(guideStep: GuideStep, guidePage: GuidePage): List[BC::SiteElement] =
-  guidePage.elements.select(el => el.visible and el.label != "" and guideStep.labels.includes(el.label))
+  guidePage.elements.select(el => el.visible and el.label != "" and guideStep.labels.includes(el.label) and
+    (guideStep.typed implies BC::siteGraceMayFill(el.kind)))
 pure def graceMayTakeControl(siteElement: BC::SiteElement): bool =
   BC::siteGraceMayTap(siteElement.kind) or BC::siteGraceMayFill(siteElement.kind)
 pure def stepIsHers(guideStep: GuideStep, guidePage: GuidePage, siteElement: BC::SiteElement): bool =
@@ -61,21 +64,30 @@ pure def lawAStepNamesTheOnlyControlWithItsWords(siteGuide: SiteGuide, guideStep
     | StepNotHere => true
   }
 }
-pure val searchStep: GuideStep = { stepTask: "Find an article", labels: List("search box"), hers: false, say: "Type what you want to read about." }
-pure val orderStep: GuideStep = { stepTask: "Order", labels: List("place order"), hers: false, say: "Tap Place order." }
+pure def lawATypedStepNamesABox(siteGuide: SiteGuide, guideStep: GuideStep, guidePage: GuidePage): bool = {
+  val place = stepPlace(siteGuide, guideStep, guidePage)
+  match place {
+    | StepHere(s) => guideStep.typed implies guidePage.elements.some(el => el.nodeId == s.nodeId and BC::siteGraceMayFill(el.kind))
+    | StepNotHere => true
+  }
+}
+pure val searchStep: GuideStep = { stepTask: "Find an article", labels: List("search box"), typed: true, hers: false, say: "Type what you want to read about." }
+pure val orderStep: GuideStep = { stepTask: "Order", labels: List("place order"), typed: false, hers: false, say: "Tap Place order." }
 pure val readingGuide: SiteGuide = { domain: "reading.example", version: "2026-12-22", steps: List(searchStep, orderStep) }
 pure val searchBox: BC::SiteElement = { nodeId: "search", kind: BC::SiteInput, label: "search box", visible: true, inViewport: true }
 pure val secondSearchBox: BC::SiteElement = { nodeId: "search2", kind: BC::SiteInput, label: "search box", visible: true, inViewport: false }
+pure val searchButton: BC::SiteElement = { nodeId: "go", kind: BC::SiteOrdinaryAction, label: "search box", visible: true, inViewport: true }
 pure val orderButton: BC::SiteElement = { nodeId: "order", kind: BC::SiteCommitAction, label: "place order", visible: true, inViewport: true }
 pure val readingPage: GuidePage = { domain: "reading.example", isPrivate: false, pointOnly: false, elements: List(searchBox, orderButton) }
 pure val siteGuideValues = Set(readingGuide)
-pure val guideStepValues = Set(searchStep, orderStep, { ...searchStep, hers: true })
+pure val guideStepValues = Set(searchStep, orderStep, { ...searchStep, hers: true }, { ...searchStep, typed: false })
 pure val guidePageValues = Set(
   readingPage,
   { ...readingPage, pointOnly: true },
   { ...readingPage, isPrivate: true },
   { ...readingPage, domain: "other.example" },
   { ...readingPage, elements: List(searchBox, secondSearchBox) },
+  { ...readingPage, elements: List(searchBox, searchButton) },
   { ...readingPage, elements: List() }
 )
 ```
@@ -98,12 +110,15 @@ pure def lawAGuideNeverMakesHerControlGraces(siteGuide: SiteGuide, guideStep: Gu
 }
 ```
 
-### Two pages in a row without any of its steps withdraw a guide for that visit
+### Two pages in a row without any of its steps withdraw a guide until a page shows one again
 
-A website that has changed makes its guide wrong. When two pages in a row of the
-same website show none of the guide's steps, Grace stops using it until she goes
-to another website and comes back. Only the website, the guide's date and the
-missing step are written to the tablet's log, never anything from the page.
+A guide does not know every page of its website, and a website that has changed
+makes its guide wrong. When two pages in a row of the same website show none of
+the guide's steps, Grace stops using it and works from the page itself. The
+guide comes back on the first page of that website that shows one of its steps,
+and when she goes to another website and returns. Only the website, the guide's
+date and the missing step are written to the tablet's log, never anything from
+the page.
 
 ```quint
 type GuideVisit = { domain: str, lastPage: str, misses: int }
@@ -111,12 +126,14 @@ pure val noVisit: GuideVisit = { domain: "", lastPage: "", misses: 0 }
 pure def guideWithdrawn(guideVisit: GuideVisit): bool = guideVisit.misses >= 2
 pure def nextVisit(guideVisit: GuideVisit, pageDomain: str, pageKey: str, foundAStep: bool): GuideVisit =
   if (guideVisit.domain != pageDomain) { domain: pageDomain, lastPage: pageKey, misses: if (foundAStep) 0 else 1 }
-  else if (guideWithdrawn(guideVisit)) guideVisit
   else if (foundAStep) { ...guideVisit, lastPage: pageKey, misses: 0 }
-  else if (guideVisit.lastPage == pageKey) guideVisit
+  else if (guideWithdrawn(guideVisit) or guideVisit.lastPage == pageKey) guideVisit
   else { ...guideVisit, lastPage: pageKey, misses: guideVisit.misses + 1 }
-pure def lawAWithdrawnGuideStaysAwayForTheVisit(guideVisit: GuideVisit, pageKey: str, foundAStep: bool): bool =
-  guideWithdrawn(guideVisit) implies guideWithdrawn(nextVisit(guideVisit, guideVisit.domain, pageKey, foundAStep))
+pure def lawAWithdrawnGuideReturnsOnlyWithOneOfItsSteps(guideVisit: GuideVisit, pageKey: str, foundAStep: bool): bool =
+  guideWithdrawn(guideVisit) implies
+    (guideWithdrawn(nextVisit(guideVisit, guideVisit.domain, pageKey, foundAStep)) iff not(foundAStep))
+pure def lawAPageWithAStepKeepsTheGuide(guideVisit: GuideVisit, pageDomain: str, pageKey: str): bool =
+  not(guideWithdrawn(nextVisit(guideVisit, pageDomain, pageKey, true)))
 pure def lawOneMissKeepsTheGuide(pageDomain: str, pageKey: str, foundAStep: bool): bool =
   not(guideWithdrawn(nextVisit(noVisit, pageDomain, pageKey, foundAStep)))
 pure val guideVisitValues = Set(noVisit, { domain: "reading.example", lastPage: "home", misses: 1 }, { domain: "reading.example", lastPage: "home", misses: 2 })

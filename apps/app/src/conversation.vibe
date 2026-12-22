@@ -30,7 +30,7 @@ import { LocalPii } from "./localPii.vibe"
 import { webView } from "./surfacePlugin.ts"
 import { withhold } from "./private.ts"
 import { Reply, tapOnlyCareActions, unreadable } from "./reply.schema.ts"
-import { addressOf, answerOffer, offerOpening, resolveWorkspaceOpeningActions, websiteToOffer, type HeldOffer, type OfferStep, type WebsiteAction } from "./openOffer.ts"
+import { addressOf, answerOffer, herWords, offerOpening, resolveWorkspaceOpeningActions, websiteToOffer, type HeldOffer, type OfferStep, type WebsiteAction } from "./openOffer.ts"
 import { HomeShortcuts } from "./shortcuts.vibe"
 import { addressesIn, sourcedAddress } from "./siteAddress.ts"
 import { GuidedRecovery } from "./guidedRecovery.vibe"
@@ -772,7 +772,7 @@ export effect function makeOpeningOffers(workspace: Workspaces.Shape, agent: Age
     }, {
       bills: calendars.filter((calendar) => showsCalendar(registry, calendar.key)).flatMap(({ view }) => view.entries.filter(billAvailable)
         .map(({ committed, identity }) => ({ title: committed.title, address: identity.billOrigin }))),
-      said: w.assistant.conversation.messages.flatMap(({ author, text }) => author === "HumanMessage" ? [text] : []),
+      said: herWords(w.assistant.conversation.messages),
       shortcuts: shortcuts.map(({ title, url }) => ({ title, address: url })),
     })
   }

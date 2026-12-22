@@ -104,7 +104,7 @@ export effect function looker() {
     // spec/app/billCues.md, "A cue rings one target on the page now, as a ring, a labelled ring, a green check or Grace's working ring"
     const observed = pageSummary && Option.isSome(walkthrough) ? try walkthrough.value.pageObservation() : undefined
     if (!observed || !observedOnActiveTab(observed, current) || observed.result.snapshotId !== pageSummary?.snapshotId || observed.result.url !== pageSummary.url) pageSummary = undefined
-    // spec/app/siteGuides.md, "Two pages in a row without any of its steps withdraw a guide for that visit"
+    // spec/app/siteGuides.md, "Two pages in a row without any of its steps withdraw a guide until a page shows one again"
     const guided = observed && pageSummary
       ? guidedPage(pageSummary.url, guideElements(observed), pageSummary.hasPrivateInputs || pageSummary.hasAuthInputs, try Ref.get(visit))
       : undefined

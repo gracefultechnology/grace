@@ -1304,7 +1304,7 @@ and observation. When she asks Grace for help on a company's website that is
 not open, such as paying her Chase bill, Grace first asks whether to open it,
 naming the [address she may offer](./execution.md#the-website-grace-offers-to-open-comes-from-the-bill-else-her-saved-login-else-grace-asks-her-for-it)
 ("Shall I open chase.com?"), and asks the same when the internet is already
-open on another website. Her yes starts the task with that HTTPS address,
+open on another website, also while a task is under way there. Her yes starts the task with that HTTPS address,
 which shows the internet and opens it, while a page already open at that
 address stays open. An address Grace's reply asks to go to, outside a task, is
 offered the same way. Manual tab changes, navigation and page interactions pause

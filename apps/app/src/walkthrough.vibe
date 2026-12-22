@@ -1238,6 +1238,8 @@ effect function refuseStep(
   return { kind: "Refused", reason }
 }
 
+export const personTakesEveryStep = "On this website the person does every tap and every typed word, and opens every page. Point at the control and wait for them."
+
 effect function executeStep(deps: WalkthroughDeps, request: StepWalkthroughRequest): WalkthroughStepOutcome!! {
   const startedAt = try Clock.currentTimeMillis
   let w0 = try ensureCompactAndReady(deps)
@@ -1319,7 +1321,7 @@ effect function executeStep(deps: WalkthroughDeps, request: StepWalkthroughReque
   // spec/app/execution.md, "On a website whose terms bar automation, Grace only speaks and points"
   if (!graceMayOperate(termsBarAutomation(current.url), request.operation === "scroll" ? "ReadPage" : operationKindFor(request.operation))) {
     try recordTrace(deps, { ...baseTrace, gateVerdict: "handoff-person", readbackVerified: false, reason: "This website’s terms leave every tap to the person.", latencyMs: Math.max(0, (try Clock.currentTimeMillis) - startedAt) })
-    return { kind: "NeedsPerson", target: resolvedId, reason: "On this website the person does every tap and every typed word. Point at the control and wait for them." }
+    return { kind: "NeedsPerson", target: resolvedId, reason: personTakesEveryStep }
   }
   const scrollFallback = request.operation === "scroll"
     ? raw.result.elements.find((item) => item.id === resolvedId && item.scroll !== undefined) ??
