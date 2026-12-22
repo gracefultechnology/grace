@@ -575,12 +575,19 @@ never that it is back, and still offers Undo. Deleting and undoing copy no
 file bytes and a held file keeps its place in the library's limit, so both
 work on a full tablet.
 
-The hold ends for good when she closes the notice, does anything else in
-Photos or Documents, or leaves them; a restart ends it too, and brings
-nothing back. The store then erases the bytes, and an erase that was cut
-short is finished the next time the store starts or opens. The family vault's
-copy of a paper goes when she ends the hold, not at Delete, so Undo never
-leaves the family without it; a restart leaves that copy where it is.
+The hold ends for good when the notice leaves by itself after the ten seconds
+every notice has ([Notices](./notices.md)), or sooner when she closes it, does
+anything else in Photos or Documents, or leaves them. The notice of a failed
+Undo has its own ten seconds. A restart ends the hold too, and brings nothing
+back. An Undo she has already tapped is finished even when she leaves at once.
+When the hold ends the store erases the bytes and every small picture made
+from them, and an erase that was cut short is finished the next time the store
+starts or opens.
+
+The family vault's copy of a paper goes when the hold ends, not at Delete, so
+Undo never leaves the family without it. A restart, a sign-out or a change of
+account while Undo is offered leaves that copy where it is, and so does
+leaving before the store has answered the Delete or the Undo.
 
 A delete the store could not finish keeps the file and allows Retry. There is
 no folder manager, trash manager or editing surface.
