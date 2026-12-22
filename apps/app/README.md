@@ -279,19 +279,24 @@ before this pin; it passed the release certificate and 16 KiB alignment checks
 User QA runs the launcher release APK on the Lenovo TB336FU's own Android, which has Google Play
 services and Chrome: the native Google account picker signs her in, and a website's own Google
 sign-in opens in Chrome. The Grace image (`aosp/README.md`) is staged, not built. The person
-preparing the tablet does this by hand; Grace's scripts refuse any serial that is not an emulator's.
+preparing the tablet does this by hand. The build and exercise scripts refuse any serial that is not
+an emulator's; only `tablet:prepare` in step 3 works on a tablet.
 
 1. In Android's Settings, About tablet, tap Build number seven times; in System, Developer options,
    turn on USB debugging, connect the tablet and allow the computer.
 2. `adb -s <serial> install -r artifacts/launcher-release.apk`, with the serial `adb devices` lists. A
    tablet holding Grace signed by another key refuses it: `adb -s <serial> uninstall
    technology.graceful.grace` first, which deletes her data.
-3. Make Grace Home: press Home and choose Grace, Always, or Settings, Apps, Default apps, Home app,
-   Grace. A sideloaded launcher never asks to be Home, and only the Grace image makes her Home by
-   itself. The stock launcher stays installed as the way back.
-4. Android asks for the microphone at the first Talk or during “Hey Grace”
-   set-up. Android Settings, Apps, Grace, Permissions, Microphone grants or
-   removes access.
+3. Before anyone signs in to an account on the tablet, run `pnpm --filter @repo/app tablet:prepare
+   <serial>`. It lists what will change and changes nothing. Add `--manage` and type the serial when
+   asked to make Grace the device owner, which makes her Home, pins her and grants her the
+   microphone. Only a factory reset takes that away again. The command erases nothing. It stops,
+   having changed nothing, when Grace is missing, another app manages the tablet, someone is signed
+   in to an account on it or it has several users, and afterwards it fails unless Grace is the
+   owner, is Home and is pinned.
+4. To try Grace without managing the tablet, skip step 3: press Home and choose Grace, Always, or
+   Settings, Apps, Default apps, Home app, Grace. The stock launcher stays the way back, and Android
+   asks for the microphone at the first Talk or during “Hey Grace” set-up.
 5. Turn USB debugging off.
 
 Keyword detection runs on the tablet. Grace Cloud handles conversation
