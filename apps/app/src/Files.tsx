@@ -1,10 +1,10 @@
 // spec/app/files.md, "Story: Find and open something I saved"; spec/app/files.md, "Story: Save, share and remove the chosen file"; spec/app/files.md, "Delete takes the photo or paper away at once, with Undo, and does not delete its source email"; spec/app/files.md, "Email it to someone else opens a draft without sending it"; spec/app/files.md, "Story: Look at my photos and have my papers read to me"; spec/app/files.md, "She can narrow the list on screen by who sent it, when it was saved and what it is"; spec/app/files.md, "A file that cannot be added says why in one plain line"
 import { personOf, statusOf } from "@repo/shared";
-import { AppWindow, Button, Dialog, DialogActions, DialogContent, DialogTitle, EmptyState, FilePhotoViewer, FilesApp, type FilesPhotoGroup, Input, Menu, MenuOption, PageHeading, PageText, Panel, PdfViewer, RetryNotice } from "@repo/ui";
+import { AppWindow, Button, Dialog, DialogActions, DialogContent, DialogTitle, EmptyState, FilePhotoViewer, FilesApp, type FilesPhotoGroup, Input, Menu, MenuOption, PageHeading, PageText, Panel, PdfViewer, RetryNotice, type SizeControl } from "@repo/ui";
 import { Effect } from "effect";
 import { Camera, ChevronDown, ChevronRight, FileText, Folder, Image as ImageIcon, MessageCircle, Play, Receipt, Search, Share2, Square, Upload, Video, Volume2 } from "lucide-react";
 import { type ComponentProps, useMemo, useState, useTransition } from "react";
-import { answersNeed, anyFile, type DateChoice, enabled, type Event, familyMark, fileAt, type FileDays, type Files as Library, highlightedFile, isPaged, isRefusal, narrowedTo, photos as libraryPhotos, refusalLine, type SavedFile, shareLine, shortList } from "../gen/app__files.ts";
+import { answersNeed, anyFile, biggerSize, type DateChoice, enabled, type Event, familyMark, fileAt, type FileDays, type Files as Library, highlightedFile, isPaged, isRefusal, largestSize, narrowedTo, photos as libraryPhotos, refusalLine, type SavedFile, shareLine, shortList, smallerSize, wholeSize } from "../gen/app__files.ts";
 import type { Setup } from "../gen/app__setup.ts";
 import { primaryHelperNameOf, resolveCircleMemberId } from "./carePlatform.vibe";
 import { WindowNotice } from "./Notices.tsx";
@@ -18,6 +18,7 @@ const story = { "data-story": 'spec/app/files.md, "Story: Save, share and remove
 const undoBinding = { ...story, "data-quint": "undoDelete" };
 const forgetBinding = { ...story, "data-quint": "forgetDeleted" };
 const refusalBinding = { ...story, "data-quint": "dismissRefusal" };
+const sizeBinding = { "data-story": 'spec/app/files.md, "Story: Look at my photos and have my papers read to me"', "data-quint": "sizeWithin" };
 
 type Narrowed = { person: string; dates: DateChoice; kind: "" | "Pdf" | "Scan" };
 const everything: Narrowed = { person: "", dates: "AllDates", kind: "" };
@@ -214,6 +215,19 @@ function FileItemDialogs({
   );
 }
 
+const sizedBy = ({ size }: ReadySnapshot, run: RunCommand): SizeControl => {
+  const change = (next: number) => (next === size ? undefined : () => run({ kind: "size", size: next }));
+  return {
+    size,
+    smallest: wholeSize,
+    largest: largestSize,
+    onBigger: change(biggerSize(size)),
+    onSmaller: change(smallerSize(size)),
+    onPinch: (next) => run({ kind: "size", size: next }),
+    binding: sizeBinding,
+  };
+};
+
 type SelectedItemProps = {
   cover: Covered;
   readySnapshot: ReadySnapshot;
@@ -321,6 +335,7 @@ function SelectedPhotoView({
         title={photoTitle}
         src={readySnapshot.image}
         alt={selected.name}
+        sized={sizedBy(readySnapshot, run)}
         first={!enabled(model, { type: "movePhoto", direction: -1 }, "FileUser")}
         last={!enabled(model, { type: "movePhoto", direction: 1 }, "FileUser")}
         onPrevious={previous}
@@ -399,63 +414,66 @@ function SelectedDocumentView(props: SelectedItemProps) {
         onRetry={onRetry}
         onShare={dialogs.online ? dialogs.openShare : undefined}
         onDelete={dialogs.deleteAction ? dialogs.openDelete : undefined}
-      >
-        <div className="flex w-full flex-col items-center gap-4">
-          <Panel className="flex w-full max-w-[820px] flex-col gap-3">
-            <PageHeading level="section">Summary</PageHeading>
-            <PageText>{summaryText}</PageText>
-            {readingDoc ? <PageText role="status" tone="secondary">Reading {selected.name} out loud…</PageText> : null}
-            {shareText ? <PageText role="status" tone="secondary">{shareText}</PageText> : null}
-            <div className="flex flex-wrap gap-3">
-              <Button
-                variant="tinted"
-                size="pill"
-                aria-pressed={readingDoc}
-                onClick={() => run(readingDoc ? { kind: "stopReading" } : { kind: "readAloud", id: selected.id, text: summaryText })}
-              >
-                <Volume2 size={20} aria-hidden />
-                {readingDoc ? "Stop reading" : "Read it to me"}
-              </Button>
-              <Button
-                variant="prominent"
-                size="pill"
-                onClick={() => {
-                  void send({ type: "openGrace" }).then(() =>
-                    send({ type: "interact", input: { tag: "EditDraft", text: `What does ${selected.name} say?` } }),
-                  );
-                }}
-              >
-                <MessageCircle size={20} aria-hidden />
-                Not sure what this says? Ask Grace.
-              </Button>
-              <Button
-                variant="tinted"
-                size="pill"
-                onClick={() => {
-                  void send({ type: "openGrace" }).then(() =>
-                    send({ type: "interact", input: { tag: "EditDraft", text: `Help me pay ${selected.name}` } }),
-                  );
-                }}
-              >
-                <Receipt size={20} aria-hidden />
-                Help me pay this bill
-              </Button>
-              <Button variant="tinted" size="pill" disabled={!dialogs.online} onClick={dialogs.openShare}>
-                <Share2 size={20} aria-hidden />
-                Share with family
-              </Button>
+        sized={sizedBy(readySnapshot, run)}
+        intro={
+          <div className="flex w-full flex-col items-center gap-4">
+            <Panel className="flex w-full flex-col gap-3">
+              <PageHeading level="section">Summary</PageHeading>
+              <PageText>{summaryText}</PageText>
+              {readingDoc ? <PageText role="status" tone="secondary">Reading {selected.name} out loud…</PageText> : null}
+              {shareText ? <PageText role="status" tone="secondary">{shareText}</PageText> : null}
+              <div className="flex flex-wrap gap-3">
+                <Button
+                  variant="tinted"
+                  size="pill"
+                  aria-pressed={readingDoc}
+                  onClick={() => run(readingDoc ? { kind: "stopReading" } : { kind: "readAloud", id: selected.id, text: summaryText })}
+                >
+                  <Volume2 size={20} aria-hidden />
+                  {readingDoc ? "Stop reading" : "Read it to me"}
+                </Button>
+                <Button
+                  variant="prominent"
+                  size="pill"
+                  onClick={() => {
+                    void send({ type: "openGrace" }).then(() =>
+                      send({ type: "interact", input: { tag: "EditDraft", text: `What does ${selected.name} say?` } }),
+                    );
+                  }}
+                >
+                  <MessageCircle size={20} aria-hidden />
+                  Not sure what this says? Ask Grace.
+                </Button>
+                <Button
+                  variant="tinted"
+                  size="pill"
+                  onClick={() => {
+                    void send({ type: "openGrace" }).then(() =>
+                      send({ type: "interact", input: { tag: "EditDraft", text: `Help me pay ${selected.name}` } }),
+                    );
+                  }}
+                >
+                  <Receipt size={20} aria-hidden />
+                  Help me pay this bill
+                </Button>
+                <Button variant="tinted" size="pill" disabled={!dialogs.online} onClick={dialogs.openShare}>
+                  <Share2 size={20} aria-hidden />
+                  Share with family
+                </Button>
+              </div>
+            </Panel>
+            <div className="flex gap-3">
+              {([-1, 1] as const).map((direction) => {
+                const turn = waiting ? undefined : offered(model, { type: "movePage", direction }, () => run({ kind: "page", direction }));
+                return <Button key={direction} variant="tinted" size="pill" disabled={!turn} onClick={turn}>{direction < 0 ? "Previous page" : "Next page"}</Button>;
+              })}
             </div>
-          </Panel>
-          <div className="flex gap-3">
-            {([-1, 1] as const).map((direction) => {
-              const turn = waiting ? undefined : offered(model, { type: "movePage", direction }, () => run({ kind: "page", direction }));
-              return <Button key={direction} variant="tinted" size="pill" disabled={!turn} onClick={turn}>{direction < 0 ? "Previous page" : "Next page"}</Button>;
-            })}
           </div>
-          {readySnapshot.image?.startsWith("data:application/pdf;") ?
-            <object key={model.page} data={`${readySnapshot.image}#page=${model.page}`} type="application/pdf" aria-label={selected.name} className="h-[640px] w-full" /> :
-            readySnapshot.image && <img src={readySnapshot.image} alt={`Page ${model.page} of ${selected.name}`} className="h-auto max-w-full" />}
-        </div>
+        }
+      >
+        {readySnapshot.image?.startsWith("data:application/pdf;") ?
+          <object key={model.page} data={`${readySnapshot.image}#page=${model.page}`} type="application/pdf" aria-label={selected.name} className="h-[640px] w-full" /> :
+          readySnapshot.image && <img src={readySnapshot.image} alt={`Page ${model.page} of ${selected.name}`} className="h-auto w-full" />}
       </PdfViewer>
       <FileItemDialogs {...dialogs.props} />
     </>

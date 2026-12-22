@@ -13,8 +13,9 @@ Main St Clinic · Saved today", Open) with a dot on one not yet opened, and
 its header has Scan a paper and Add a file; its hint is "Ask Grace to find a
 paper". One list, newest first, holds the tablet's papers and the ones in
 Susan's family vault, and a row Susan can see says so. A paper's viewer has
-Back "Documents", Share and Delete, her "Page 1 of 4" with arrows, Read it to
-me, and Grace's offer "Not sure what this says? Ask Grace."
+Back "Documents", Share and Delete, her "Page 1 of 4" with arrows, Bigger and
+Smaller, Read it to me, and Grace's offer "Not sure what this says? Ask
+Grace." The photo viewer has Bigger and Smaller too.
 [Videos](./videos.md) plays the clips from the same library. Email
 attachment saves, a family member's share from the Companion, the camera,
 Scan a paper and a website's download all feed this same library. Share
@@ -578,6 +579,35 @@ pure def readAloudPage(f: Files, quarantined: bool, susanOnly: bool): int =
 pure def lawReadsOnlyThePageOnScreen(f: Files, quarantined: bool, susanOnly: bool): bool =
   readAloudPage(f, quarantined, susanOnly) != 0 implies
     (readAloudPage(f, quarantined, susanOnly) == f.page and f.contentReady and not(quarantined) and not(susanOnly))
+```
+
+### A page can be made larger and stays sharp
+
+A photo and a page of a paper first show whole, as wide as the window has
+room for, with nothing cut off. Bigger and Smaller, two large buttons beside
+them, change the size one step at a time, up to three times as large, and
+two fingers do the same without ever being needed. When she makes one
+larger, the tablet draws it again with more detail, up to a width it can
+hold, so letters stay sharp instead of blurring. Turning the page of a paper
+keeps the size; another photo or another paper starts whole again.
+
+```quint
+pure val wholeSize: int = 100
+pure val largestSize: int = 300
+pure val sizeStep: int = 50
+pure val wholeWidth: int = 1300
+pure val largestWidth: int = 2600
+pure def sizeWithin(percent: int): int = if (percent < wholeSize) wholeSize else if (percent > largestSize) largestSize else percent
+pure def biggerSize(percent: int): int = sizeWithin(sizeWithin(percent) + sizeStep)
+pure def smallerSize(percent: int): int = sizeWithin(sizeWithin(percent) - sizeStep)
+pure def drawnWidth(percent: int): int =
+  if (sizeWithin(percent) * 13 > largestWidth) largestWidth else sizeWithin(percent) * 13
+pure def lawSizeStaysBetweenWholeAndLargest(percent: int): bool =
+  sizeWithin(percent) >= wholeSize and sizeWithin(percent) <= largestSize and
+  biggerSize(percent) >= sizeWithin(percent) and smallerSize(percent) <= sizeWithin(percent)
+pure def lawALargerPageIsDrawnWithNoLessDetail(percent: int): bool =
+  drawnWidth(percent) >= wholeWidth and drawnWidth(percent) <= largestWidth and drawnWidth(biggerSize(percent)) >= drawnWidth(percent)
+pure val percentValues = Set(0, 100, 150, 200, 300, 500)
 ```
 
 ## Story: Save, share and remove the chosen file

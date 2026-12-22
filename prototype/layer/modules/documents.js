@@ -1,6 +1,10 @@
 const { S, X, $, esc, axi, D0, addD, sameD, dLong, tLab, PHOTO } = G;
 
-Object.assign(G.AXP, { stop: '<rect x="6" y="6" width="12" height="12" rx="2"/>' });
+Object.assign(G.AXP, {
+  stop: '<rect x="6" y="6" width="12" height="12" rx="2"/>',
+  zoomIn: '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35M11 8v6M8 11h6"/>',
+  zoomOut: '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35M8 11h6"/>',
+});
 
 const FAMILY = ['Susan', 'David'];
 const PENDING_RECEIPT_MS = 2200;
@@ -400,9 +404,16 @@ const filterRow = (label, key, options, chosen) => `<div class="a-seg" role="gro
 const listFilters = (people, narrowed, key) => `${people.length ? filterRow('Sent by', `${key}-from`, [['', 'From anyone'], ...people.map((name) => [name, `From ${name}`])], narrowed.from) : ''}${filterRow('Saved', `${key}-dates`, [['all', 'All dates'], ['week', 'This week'], ['month', 'This month'], ['older', 'Older']], narrowed.dates)}`;
 const nothingFits = (key) => `<p class="a-s" style="margin:12px 0 0">Nothing here fits that.</p><div class="a-btns"><button class="a-btn"${findStory('narrowedTo')} data-ax="${key}-all">Show all</button></div>`;
 const damagedLine = '<p class="a-s" style="margin:0 0 14px">One saved file is damaged and can’t be shown.</p>';
+const SIZES = { whole: 100, largest: 300, step: 50 };
+const sizeButtons = (size, key) => {
+  const button = (step, icon, words, off) => `<button class="a-btn" data-ax="${key}:${step}" data-story='spec/app/files.md, "Story: Look at my photos and have my papers read to me"' data-quint="sizeWithin"${off ? ' disabled aria-disabled="true"' : ''}>${axi(icon, 22, 2.2)}${words}</button>`;
+  return `<span role="group" aria-label="Size" style="display:flex;gap:12px">${button(-1, 'zoomOut', 'Smaller', size <= SIZES.whole)}${button(1, 'zoomIn', 'Bigger', size >= SIZES.largest)}</span>`;
+};
+const nextSize = (size, step) => Math.max(SIZES.whole, Math.min(SIZES.largest, size + Number(step) * SIZES.step));
+LAYER.provide('fileSize', { sizeButtons, nextSize });
 LAYER.provide('fileList', { EVERYTHING, findStory, fitsDates, listFilters, nothingFits, damagedLine });
 
-const state = { narrowed: EVERYTHING, damaged: false, open: null, page: 0, scan: null, want: null, wantBack: null, from: null, picker: null, adding: false, deleting: false, reading: null, undo: null, undoFails: false, finding: false };
+const state = { narrowed: EVERYTHING, damaged: false, open: null, page: 0, size: 100, scan: null, want: null, wantBack: null, from: null, picker: null, adding: false, deleting: false, reading: null, undo: null, undoFails: false, finding: false };
 LAYER.states('Documents', () => [...(state.undoFails ? [] : [{
   label: 'Undo can’t bring a document back',
   run: () => {
@@ -451,6 +462,7 @@ function openDoc(name) {
   if (!doc) return;
   state.open = name;
   state.page = 0;
+  state.size = SIZES.whole;
   state.deleting = false;
   state.scan = null;
   meta(doc).seen = true;
@@ -593,7 +605,7 @@ function viewerView(doc) {
   const offer = `<div class="a-row" role="button" tabindex="0" data-ax="gx-doc-ask" data-t="askgrace" style="min-height:80px;margin-top:18px;cursor:pointer"><span style="display:flex;color:var(--gx-lavender)">${axi('sparkle', 28, 2)}</span><span class="a-b">Not sure what this says? Ask Grace</span><span class="chev">${axi('chevR', 26, 2.2)}</span></div>`;
   const print = paperMeta.print ? `<button class="a-btn" data-ax="gx-doc-print" data-t="doc-print">${axi('fwd', 22, 2.2)}Ask Susan to print it</button>` : '';
   const actions = `<div class="a-btns" style="gap:16px;margin-top:18px">${print}<button class="a-btn" data-ax="gx-doc-share" data-t="doc-share">${axi('fwd', 22, 2.2)}Share</button><button class="a-btn warn" data-ax="gx-doc-delete" data-t="doc-delete">${axi('trash', 22, 2.2)}Delete</button></div>`;
-  return `${gistStrip(doc)}${bill}<div style="background:var(--gx-panel);border-radius:26px;padding:28px 28px 20px;margin-top:18px"><div class="a-pdf" data-t="page" aria-label="Page ${at + 1} of ${pages.length}">${pages[at]}</div>${pages.length > 1 ? pager(doc, pages) : ''}</div>${offer}${actions}`;
+  return `${gistStrip(doc)}${bill}<div style="background:var(--gx-panel);border-radius:26px;padding:28px 28px 20px;margin-top:18px"><div style="display:flex;justify-content:center;margin-bottom:18px">${sizeButtons(state.size, 'gx-doc-size')}</div><div style="overflow:auto"><div class="a-pdf" data-t="page" aria-label="Page ${at + 1} of ${pages.length}" style="width:100%;zoom:${state.size / 100}">${pages[at]}</div></div>${pages.length > 1 ? pager(doc, pages) : ''}</div>${offer}${actions}`;
 }
 
 function scanView() {
@@ -694,6 +706,9 @@ LAYER.act('doc-page', (step) => {
   if (!doc) return;
   state.page = Math.max(0, Math.min(pagesOf(doc).length - 1, state.page + Number(step)));
   X._key = null;
+});
+LAYER.act('doc-size', (step) => {
+  state.size = nextSize(state.size, step);
 });
 LAYER.act('doc-read', () => {
   const doc = docByName(state.open);

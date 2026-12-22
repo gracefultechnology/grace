@@ -2,7 +2,7 @@
 import type { Accepted, SentBy } from "../gen/_machine.ts"
 import { sentBy } from "./actors.auth.vibe"
 import {
-  anyFile, apply, type admits as fileAdmits, type FileDays, type FileKind, type FileNeed, type Files, type FileText, type Event, type SavedFile, enabled, fileAt, findFileAction, foundFiles,
+  anyFile, apply, drawnWidth, sizeWithin, wholeSize, type admits as fileAdmits, type FileDays, type FileKind, type FileNeed, type Files, type FileText, type Event, type SavedFile, enabled, fileAt, findFileAction, foundFiles,
   graceFilesCaptureCall, graceFilesCloseCall, graceFilesForgetCall, graceFilesListCall, graceFilesOpenCall, graceFilesPreviewCall, graceFilesRemoveCall, graceFilesRestoreCall,
   initial, isPaged, kindWords, needFor, photos as libraryPhotos, sameApp, sameAsset, savedWords, type step, validCatalog, type ValidCatalog,
 } from "../gen/app__files.effect.vibe"
@@ -27,7 +27,7 @@ schema AttachmentImport { id?: importId }
 type Closed = { kind: "out" | "signedOut" | "opening" | "unavailable" | "unsupported" }
 type Ready = {
   kind: "ready"; owner: string; findAuthority?: string; importer: boolean; lease: string; model: Files; thumbs: Readonly<Record<string, string>>
-  origins: Readonly<Record<string, Partial<Origin>>>; listedAt: number; finds: number; attachmentImport?: string; image?: string; readingId?: string; busy: boolean; issue: boolean
+  origins: Readonly<Record<string, Partial<Origin>>>; listedAt: number; finds: number; attachmentImport?: string; image?: string; size: number; readingId?: string; busy: boolean; issue: boolean
 }
 export type FileSnapshot = Closed | Ready
 export const canImport = (ready: Ready) => ready.importer && !ready.busy && ready.model.loaded && ready.model.pending === "NoFileOperation" && ready.model.selected === ""
@@ -45,6 +45,7 @@ type Command =
   | { kind: "startSlideshow" | "stopSlideshow" | "nextSlide" | "advanceSlide" }
   | { kind: "readAloud"; id: string; text: string }
   | { kind: "stopReading" }
+  | { kind: "size"; size: number }
   | { kind: "tab"; tab: "Photos" | "Documents" }
   | { kind: "photo" | "page"; direction: -1 | 1 }
   | { kind: "search" } & FileFind
@@ -64,9 +65,9 @@ export service FileLibrary {
 
 error FilesRejected
 
-effect function fileImage(port: FileStorage.Shape["port"], lease: string, id: string, page: number, small: boolean) {
+effect function fileImage(port: FileStorage.Shape["port"], lease: string, id: string, page: number, small: boolean, size: number = wholeSize) {
   if (!port) throw new FilesRejected()
-  const raw = try runNativeCall(graceFilesPreviewCall.instance, nativePlatformFor(graceFilesPreviewCall.instance), () => tryPromise(() => port.preview({ lease, id, page, small })))
+  const raw = try runNativeCall(graceFilesPreviewCall.instance, nativePlatformFor(graceFilesPreviewCall.instance), () => tryPromise(() => port.preview({ lease, id, page, small, ...small ? {} : { width: drawnWidth(size) } })))
   const preview = try Schema.decodeUnknownEffect(Preview)(raw)
   if (preview.id !== id || preview.page !== page) throw new FilesRejected()
   return preview.image
@@ -168,7 +169,7 @@ function fileContents({ port, enclave, careOption, latest, scope, serial, advanc
   effect function readSelected(ready: Ready) {
     const { model } = ready
     if (!model.selected) return false
-    const result = fileImage(port, ready.lease, model.selected, model.page, false) catch () => undefined
+    const result = fileImage(port, ready.lease, model.selected, model.page, false, ready.size) catch () => undefined
     const current = { ...ready, image: result, issue: !result }
     if (model.pending === "ReadingFile") {
       try invokeNativeCall(
@@ -180,6 +181,18 @@ function fileContents({ port, enclave, careOption, latest, scope, serial, advanc
       )
     } else try keep(current)
     return result !== undefined
+  }
+
+  effect function resize(ready: Ready, asked: number) {
+    const { model } = ready
+    const size = sizeWithin(asked)
+    if (!model.contentReady || size === ready.size) return false
+    const sized = { ...ready, size }
+    try keep(sized)
+    if (drawnWidth(size) === drawnWidth(ready.size)) return true
+    const sharper = fileImage(port, ready.lease, model.selected, model.page, false, size) catch () => undefined
+    if (sharper !== undefined) try keep({ ...sized, image: sharper })
+    return true
   }
 
   effect function importOwner(ready: Ready, command: Extract<Command, { kind: "pick" }> | { kind: "capture" } | { kind: "confirmAttachment"; request: string }) {
@@ -305,7 +318,7 @@ function fileContents({ port, enclave, careOption, latest, scope, serial, advanc
     })
   }
 
-  return { readSelected, importOwner, withoutRefusal, deleteFile, undoDelete, forgetFamilyCopy, forgetDeleted }
+  return { readSelected, resize, importOwner, withoutRefusal, deleteFile, undoDelete, forgetFamilyCopy, forgetDeleted }
 }
 
 function loadMissingThumbs(port: FileStorage.Shape["port"], lease: string, entries: readonly SavedFile[], thumbs: Record<string, string>) {
@@ -738,7 +751,7 @@ export const fileLibrary = (account: AccountBridge | undefined) => Layer.effect(
       runNativeCall(graceFilesCloseCall.instance, nativePlatformFor(graceFilesCloseCall.instance), () => tryPromise(() => port.close(opened))) catch () => undefined
       return
     }
-    const ready: Ready = { kind: "ready", owner, findAuthority, importer: Boolean(port.pick && port.capture && port.commit), lease: opened.lease, model: { ...initial, tab: lastTab }, thumbs: {}, origins: {}, listedAt: 0, finds: 0, attachmentImport, readingId: undefined, busy: false, issue: false }
+    const ready: Ready = { kind: "ready", owner, findAuthority, importer: Boolean(port.pick && port.capture && port.commit), lease: opened.lease, model: { ...initial, tab: lastTab }, thumbs: {}, origins: {}, listedAt: 0, finds: 0, attachmentImport, size: wholeSize, readingId: undefined, busy: false, issue: false }
     try SubscriptionRef.set(latest, ready)
     load(ready) catch effect () => {
       if (try admitted()) try SubscriptionRef.set(latest, { kind: "unavailable" })
@@ -747,7 +760,7 @@ export const fileLibrary = (account: AccountBridge | undefined) => Layer.effect(
   }
 
   const enclave = Option.isSome(enclaveOption) ? enclaveOption.value.client : undefined
-  const { readSelected, importOwner, withoutRefusal, deleteFile, undoDelete, forgetFamilyCopy, forgetDeleted } = fileContents({ port, enclave, careOption, latest, scope, serial, advance, keep, exposeCatalog })
+  const { readSelected, resize, importOwner, withoutRefusal, deleteFile, undoDelete, forgetFamilyCopy, forgetDeleted } = fileContents({ port, enclave, careOption, latest, scope, serial, advance, keep, exposeCatalog })
 
   const sharePhoto = (ready: Ready, command: Extract<Command, { kind: "sharePhoto" }>) =>
     sharePhotoViaHandoff(ready, command, desk, mail, handoff, keep)
@@ -811,6 +824,7 @@ export const fileLibrary = (account: AccountBridge | undefined) => Layer.effect(
         try keep({ ...current, readingId: undefined })
         return true
       }
+      case "size": return try resize(current, command.size)
       case "confirmAttachment": return try importOwner(current, { kind: "confirmAttachment", request: command.request })
       case "cancelAttachment":
         if (command.request !== current.attachmentImport || !port?.cancelAttachmentImport) return false
@@ -835,7 +849,8 @@ export const fileLibrary = (account: AccountBridge | undefined) => Layer.effect(
       case "page": {
         const event: SentBy<Event, typeof fileAdmits, "FileUser"> = command.kind === "open" ? { type: "openFile", id: command.id } :
           command.kind === "photo" ? { type: "movePhoto", direction: command.direction } : { type: "movePage", direction: command.direction }
-        const target = (try advance({ ...current, image: undefined, issue: false }, event, "FileUser")).ready
+        const size = command.kind === "page" ? current.size : wholeSize
+        const target = (try advance({ ...current, image: undefined, size, issue: false }, event, "FileUser")).ready
         return try readSelected(target)
       }
       case "search": {

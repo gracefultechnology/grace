@@ -68,6 +68,11 @@ public final class GraceFiles extends Plugin {
  private static final long FREE_BYTES = 500L * 1024 * 1024;
  private static final int MAX_BATCH = 250;
  private static final int MAX_SIDE = 4096;
+ private static final int THUMB_SIDE = 136;
+ private static final int WHOLE_WIDTH = 1300;
+ private static final int LARGEST_WIDTH = 2600;
+ private static final int MAX_THUMB_BYTES = 750_000;
+ private static final int MAX_PREVIEW_BYTES = 6_000_000;
  private static final DateTimeFormatter TAKEN = DateTimeFormatter.ofPattern("MMMM d, yyyy 'at' h.mm a", Locale.US);
  private static final Pattern ID = Pattern.compile("[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}");
  private static final ExecutorService disk = Executors.newSingleThreadExecutor();
@@ -533,13 +538,13 @@ public final class GraceFiles extends Plugin {
    File file = item(folder);
    int page = call.getInt("page", 0);
    boolean small = Boolean.TRUE.equals(call.getBoolean("small"));
-   int size = small ? 136 : 1300;
+   int size = small ? THUMB_SIDE : Math.max(WHOLE_WIDTH, Math.min(call.getInt("width", WHOLE_WIDTH), LARGEST_WIDTH));
    boolean isPdf = "pdf".equals(kind(file.getName()));
    if (small && !isPdf && page == 0) {
     File cachedThumb = thumbCacheFile(lease, id, file);
     if (cachedThumb.isFile()) {
      byte[] cachedBytes = Files.readAllBytes(cachedThumb.toPath());
-     if (cachedBytes.length > 0 && cachedBytes.length <= 750_000) {
+     if (cachedBytes.length > 0 && cachedBytes.length <= MAX_THUMB_BYTES) {
       current(call);
       call.resolve(new JSObject().put("id", id).put("page", page).put("image", "data:image/jpeg;base64," + Base64.encodeToString(cachedBytes, Base64.NO_WRAP)));
       return;
@@ -551,7 +556,8 @@ public final class GraceFiles extends Plugin {
     try (PdfRenderer pdf = openPdf(file)) {
      if (page < 1 || page > pdf.getPageCount()) throw new IllegalArgumentException();
      try (PdfRenderer.Page selected = pdf.openPage(page - 1)) {
-      float scale = (float) size / Math.max(selected.getWidth(), selected.getHeight());
+      int longest = Math.max(selected.getWidth(), selected.getHeight());
+      float scale = small ? (float) size / longest : Math.min((float) size / selected.getWidth(), (float) MAX_SIDE / longest);
       bitmap = Bitmap.createBitmap(Math.max(1, Math.round(scale * selected.getWidth())), Math.max(1, Math.round(scale * selected.getHeight())), Bitmap.Config.ARGB_8888);
       bitmap.eraseColor(Color.WHITE);
       selected.render(bitmap, null, null, PdfRenderer.Page.RENDER_MODE_FOR_DISPLAY);
@@ -563,7 +569,7 @@ public final class GraceFiles extends Plugin {
    }
    try {
     ByteArrayOutputStream bytes = new ByteArrayOutputStream();
-    if (!bitmap.compress(Bitmap.CompressFormat.JPEG, 80, bytes) || bytes.size() > 750_000) throw new IOException("Preview unavailable");
+    if (!bitmap.compress(Bitmap.CompressFormat.JPEG, 80, bytes) || bytes.size() > (small ? MAX_THUMB_BYTES : MAX_PREVIEW_BYTES)) throw new IOException("Preview unavailable");
     byte[] jpeg = bytes.toByteArray();
     if (small && !isPdf && page == 0) {
      File target = thumbCacheFile(lease, id, file);

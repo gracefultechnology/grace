@@ -334,6 +334,7 @@ it("Photos slideshow/counter/share/delete-undo and Documents read-aloud/share/de
   let restoreRefused = true;
   let intake = "too_large";
   const refuse = () => Promise.reject(Object.assign(new Error("The file was refused"), { code: intake }));
+  const widths: (number | undefined)[] = [];
   const stored = (id: string) => entries.some((entry) => entry.id === id) ? Promise.resolve(bytes.get(id) ?? "") : Promise.reject(new Error("No such file on the device"));
 
   const runtime = await mountOnline({
@@ -350,7 +351,10 @@ it("Photos slideshow/counter/share/delete-undo and Documents read-aloud/share/de
       pick: refuse,
       capture: refuse,
       commit: () => Promise.reject(new Error("A refused file is never kept")),
-      preview: async ({ id, page: pageNo }) => ({ id, page: pageNo, image: `data:image/jpeg;base64,${await stored(id)}` }),
+      preview: async ({ id, page: pageNo, small, width }) => {
+        if (small !== true) widths.push(width);
+        return { id, page: pageNo, image: `data:image/jpeg;base64,${await stored(id)}` };
+      },
       content: async ({ id }) => ({ id, mimeType: "image/jpeg", data: await stored(id) }),
       remove: ({ id }) => {
         held = id;
@@ -410,8 +414,26 @@ it("Photos slideshow/counter/share/delete-undo and Documents read-aloud/share/de
 
   await act(() => userEvent.click(roses));
   await expect.element(page.getByText("Photo 1 of 2")).toBeVisible();
+  // spec/app/files.md, "A page can be made larger and stays sharp"
+  const bigger = page.getByRole("button", { name: "Bigger" });
+  const smaller = page.getByRole("button", { name: "Smaller" });
+  await expect.element(bigger).toHaveAttribute("data-story", 'spec/app/files.md, "Story: Look at my photos and have my papers read to me"');
+  await expect.element(bigger).toHaveAttribute("data-quint", "sizeWithin");
+  await expect.element(smaller).toBeDisabled();
+  widths.length = 0;
+  const shownAt = () => {
+    const sized = page.getByRole("img", { name: "Roses.jpg" }).element().parentElement;
+    return Math.round((100 * (sized?.offsetWidth ?? 0)) / (sized?.parentElement?.clientWidth ?? 1));
+  };
+  for (const size of [150, 200, 250, 300]) {
+    await press("Bigger");
+    await expect.poll(shownAt).toBe(size);
+  }
+  await expect.element(bigger).toBeDisabled();
+  expect(widths).toEqual([1950, 2600]);
   await act(() => userEvent.click(page.getByRole("button", { name: "Next photo" })));
   await expect.element(page.getByText("Photo 2 of 2")).toBeVisible();
+  await expect.element(smaller).toBeDisabled();
 
   await act(() => userEvent.click(page.getByRole("button", { name: "Slideshow" })));
   await expect.element(page.getByRole("button", { name: "Stop slideshow" })).toBeVisible();
@@ -462,6 +484,13 @@ it("Photos slideshow/counter/share/delete-undo and Documents read-aloud/share/de
 
   await openHomeApp(6, /^Documents\b/, "Documents");
   await act(() => userEvent.click(page.getByRole("button", { name: /Clinic Summary\.pdf/ })));
+  await press("Bigger");
+  await press("Next page");
+  await expect.element(page.getByRole("img", { name: "Page 2 of Clinic Summary.pdf" })).toBeVisible();
+  await press("Smaller");
+  await expect.element(smaller).toBeDisabled();
+  await press("Previous page");
+  await expect.poll(() => widths.slice(-5)).toEqual([1300, 1950, 1950, 1300, 1300]);
   await expect.element(page.getByRole("button", { name: "Read it to me" })).toHaveAttribute("aria-pressed", "false");
   await act(() => userEvent.click(page.getByRole("button", { name: "Read it to me" })));
   await expect.element(page.getByRole("button", { name: "Stop reading" })).toHaveAttribute("aria-pressed", "true");
