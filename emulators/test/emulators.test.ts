@@ -825,8 +825,10 @@ describe("develop external service and Grace Cloud emulators", () => {
 
     for (const frames of [[3202], [3], [0], Array.from({ length: 65 }, () => 2)]) {
       const refused = await relay();
-      for (const bytes of frames) refused.ws.send(spoken(bytes));
-      await soon(refused.closed).toBe(1008);
+      await soon(() => {
+        if (refused.closed() === undefined) for (const bytes of frames) refused.ws.send(spoken(bytes));
+        return refused.closed();
+      }).toBe(1008);
       expect(refused.messages.at(-1)).toEqual({ t: "error", code: "protocol" });
     }
 
@@ -3441,6 +3443,96 @@ describe("develop-next Phase 2 external service and Grace Cloud Enclave emulator
     });
     expect(docDeleteOk.status).toBe(200);
     expect(await docDeleteOk.json()).toMatchObject({ deleted: true, documentId: "doc-ins-1" });
+
+    // spec/cloud/enclave.md, "A file is available only after all its bytes arrived and matched its hash"
+    const mediaUrl = `${base}/api/product/enclave/media`;
+    const contentUrl = (mediaId: string) => `${mediaUrl}/content?mediaId=${mediaId}`;
+    const sendMedia = (headers: Record<string, string>, body: Record<string, unknown>) =>
+      fetch(mediaUrl, { method: "POST", headers, body: JSON.stringify(body) });
+    const listMedia = async (headers: Record<string, string>) => (await (await fetch(mediaUrl, { headers })).json()) as { readonly files: readonly unknown[] };
+    const putMedia = (headers: Record<string, string>, mediaId: string, body: Uint8Array<ArrayBuffer>) =>
+      fetch(contentUrl(mediaId), { method: "PUT", headers: { ...headers, "content-type": "image/jpeg" }, body });
+    const photoBytes = new Uint8Array(200_000).fill(0xff);
+    const sha256 = createHash("sha256").update(photoBytes).digest("hex");
+    const photo = {
+      action: "announce", mediaId: "photo-lake-1", kind: "HouseholdPhoto", name: "Lake.jpg",
+      contentType: "image/jpeg", bytes: photoBytes.byteLength, sha256,
+    };
+    const received = { action: "received", mediaId: photo.mediaId, deviceId: "dev-susan-1", sha256 };
+
+    const announced = await sendMedia(seniorHeaders, photo);
+    expect(announced.status).toBe(201);
+    expect(await announced.json()).toMatchObject({ mediaId: photo.mediaId, state: "MediaExpected" });
+    expect((await sendMedia(seniorHeaders, photo)).status).toBe(200);
+    expect((await sendMedia(seniorHeaders, { ...photo, mediaId: "short" })).status).toBe(400);
+    expect((await sendMedia(seniorHeaders, { ...photo, mediaId: "photo-pdf-1", contentType: "application/pdf" })).status).toBe(400);
+    const tooLarge = await sendMedia(seniorHeaders, { ...photo, mediaId: "photo-huge-1", bytes: 20_971_521 });
+    expect(tooLarge.status).toBe(413);
+    expect(await tooLarge.json()).toEqual({ error: "payload_too_large", maxBytes: 20_971_520 });
+
+    const wrongBytes = await putMedia(seniorHeaders, photo.mediaId, new Uint8Array(photoBytes.byteLength));
+    expect(wrongBytes.status).toBe(422);
+    expect(await wrongBytes.json()).toMatchObject({ error: "media_incomplete", state: "MediaExpected" });
+    const cutOff = await putMedia(seniorHeaders, photo.mediaId, photoBytes.slice(1));
+    expect(cutOff.status).toBe(422);
+    expect(await cutOff.json()).toMatchObject({ expectedBytes: 200_000, arrivedBytes: 199_999 });
+    expect((await putMedia(seniorHeaders, photo.mediaId, new Uint8Array(200_001))).status).toBe(413);
+    expect((await putMedia(caregiverHeaders, photo.mediaId, photoBytes)).status).toBe(404);
+    expect((await listMedia(caregiverHeaders)).files).toEqual([]);
+    expect((await fetch(contentUrl(photo.mediaId), { headers: caregiverHeaders })).status).toBe(404);
+    expect((await sendMedia(caregiverHeaders, received)).status).toBe(404);
+
+    const stored = await putMedia(seniorHeaders, photo.mediaId, photoBytes);
+    expect(stored.status).toBe(201);
+    expect(await stored.json()).toMatchObject({ mediaId: photo.mediaId, state: "MediaAvailable" });
+    expect((await putMedia(seniorHeaders, photo.mediaId, photoBytes)).status).toBe(200);
+    const listed = await listMedia(caregiverHeaders);
+    expect(listed.files).toMatchObject([{ mediaId: photo.mediaId, sentBy: "senior", kind: "HouseholdPhoto", bytes: 200_000, receivedBy: [] }]);
+    expect(listed.files[0]).not.toHaveProperty("sha256");
+    const opened = await fetch(contentUrl(photo.mediaId), { headers: caregiverHeaders });
+    expect(opened.status).toBe(200);
+    expect(opened.headers.get("content-type")).toBe("image/jpeg");
+    expect(opened.headers.get("content-disposition")).toBe("attachment");
+    expect(Buffer.from(await opened.arrayBuffer()).equals(photoBytes)).toBe(true);
+    expect((await listMedia(agentHeaders)).files).toEqual([]);
+    expect((await fetch(contentUrl(photo.mediaId), { headers: agentHeaders })).status).toBe(404);
+
+    // spec/cloud/enclave.md, "A file is reported received only by the device that has it"
+    expect((await sendMedia(seniorHeaders, received)).status).toBe(403);
+    expect((await sendMedia(caregiverHeaders, { ...received, sha256: "0".repeat(64) })).status).toBe(403);
+    for (let report = 0; report < 2; report += 1) {
+      const receipt = await sendMedia(caregiverHeaders, received);
+      expect(receipt.status).toBe(200);
+      expect(await receipt.json()).toMatchObject({ mediaId: photo.mediaId, received: true });
+    }
+    expect((await listMedia(seniorHeaders)).files).toMatchObject([{ receivedBy: [{ memberId: "susan" }] }]);
+
+    const taken = await sendMedia(seniorHeaders, { ...photo, sha256: "0".repeat(64) });
+    expect(taken.status).toBe(409);
+    expect(await taken.json()).toEqual({ error: "media_id_taken", mediaId: photo.mediaId });
+
+    const paper = { ...photo, mediaId: "paper-codes-1", kind: "HouseholdPaper", name: "Letter.pdf", contentType: "application/pdf", words: "Password: hunter2" };
+    const quarantined = await sendMedia(caregiverHeaders, paper);
+    expect(quarantined.status).toBe(201);
+    expect(await quarantined.json()).toMatchObject({ mediaId: paper.mediaId, state: "MediaQuarantined" });
+    const quarantinedBytes = await putMedia(caregiverHeaders, paper.mediaId, photoBytes);
+    expect(quarantinedBytes.status).toBe(403);
+    expect(await quarantinedBytes.json()).toMatchObject({ error: "media_quarantined" });
+    expect((await fetch(contentUrl(paper.mediaId), { headers: caregiverHeaders })).status).toBe(404);
+
+    const helperSend = await sendMedia(helperHeaders, { ...photo, mediaId: "photo-helper-1" });
+    expect(helperSend.status).toBe(403);
+    expect(await helperSend.json()).toMatchObject({ error: "media_actor_denied", actorRole: "CareHelper" });
+    expect((await listMedia(helperHeaders)).files).toMatchObject([{ mediaId: photo.mediaId }]);
+    const removeMedia = (headers: Record<string, string>) => fetch(`${mediaUrl}?mediaId=${photo.mediaId}`, { method: "DELETE", headers });
+    expect((await removeMedia(helperHeaders)).status).toBe(403);
+    const removed = await removeMedia(caregiverHeaders);
+    expect(removed.status).toBe(200);
+    expect(await removed.json()).toMatchObject({ mediaId: photo.mediaId, removed: true });
+    expect((await listMedia(seniorHeaders)).files).toEqual([]);
+    expect((await fetch(contentUrl(photo.mediaId), { headers: seniorHeaders })).status).toBe(404);
+    expect((await removeMedia(seniorHeaders)).status).toBe(404);
+    expect((await fetch(mediaUrl, { method: "DELETE", headers: seniorHeaders })).status).toBe(400);
 
     const envelopePayload = (itemId: string, epoch: number, origin: string) =>
       JSON.stringify({

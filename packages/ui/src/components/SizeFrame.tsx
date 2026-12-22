@@ -1,6 +1,6 @@
-import { type ReactNode, type TouchEvent, useState } from "react";
+import { type ReactNode, type TouchEvent, useRef, useState } from "react";
 import { ZoomIn, ZoomOut } from "lucide-react";
-import { cn } from "../lib/cn.ts";
+import { cn, focusRing } from "../lib/cn.ts";
 import { Button, type ButtonProps } from "./Button.tsx";
 
 const glyph = { size: 24, strokeWidth: 2.2, "aria-hidden": true } as const;
@@ -42,7 +42,7 @@ export function SizeButtons({ onBigger, onSmaller, biggerLabel = "Bigger", small
 }
 
 function apart({ touches }: TouchEvent) {
-  const [a, b] = [touches.item(0), touches.item(1)];
+  const [a, b] = [touches[0], touches[1]];
   return Math.hypot(a.clientX - b.clientX, a.clientY - b.clientY);
 }
 
@@ -77,21 +77,27 @@ export type SizeFrameProps = Pick<SizeControl, "size" | "smallest" | "largest" |
  * @design packages/design-system/design.md#windows
  */
 export function SizeFrame({ size, smallest, largest, onPinch, fill = false, className, children }: SizeFrameProps) {
-  const [pinch, setPinch] = useState<{ from: number; size: number }>();
-  const shown = pinch ? pinch.size : size;
+  const pinchRef = useRef<{ from: number; size: number }>(undefined);
+  const [pinched, setPinched] = useState<number>();
+  const shown = pinched ?? size;
   const start = (event: TouchEvent) => {
-    if (onPinch && event.touches.length === 2) setPinch({ from: apart(event) / size, size });
+    if (onPinch && event.touches.length === 2) pinchRef.current = { from: apart(event) / size, size };
   };
   const move = (event: TouchEvent) => {
-    if (pinch && pinch.from > 0 && event.touches.length === 2) setPinch({ ...pinch, size: Math.max(smallest, Math.min(largest, Math.round(apart(event) / pinch.from))) });
+    const pinch = pinchRef.current;
+    if (!pinch || pinch.from <= 0 || event.touches.length !== 2) return;
+    pinch.size = Math.max(smallest, Math.min(largest, Math.round(apart(event) / pinch.from)));
+    setPinched(pinch.size);
   };
   const end = () => {
+    const pinch = pinchRef.current;
     if (!pinch) return;
-    setPinch(undefined);
+    pinchRef.current = undefined;
+    setPinched(undefined);
     if (pinch.size !== size) onPinch?.(pinch.size);
   };
   return (
-    <div className={cn("touch-pan-x touch-pan-y overflow-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden", className)} onTouchStart={start} onTouchMove={move} onTouchEnd={end} onTouchCancel={end}>
+    <div role="group" aria-label="Photo or page" tabIndex={0} className={cn(focusRing, "focus-visible:-outline-offset-3 touch-pan-x touch-pan-y overflow-auto [scrollbar-width:none] [&::-webkit-scrollbar]:hidden", className)} onTouchStart={start} onTouchMove={move} onTouchEnd={end} onTouchCancel={end}>
       <div ref={keepMiddle} style={{ width: `${shown}%`, ...(fill ? { height: `${shown}%` } : {}) }}>
         {children}
       </div>

@@ -596,7 +596,7 @@ it("Photos slideshow/counter/share/delete-undo and Documents read-aloud/share/de
   await press("Save the paper");
   await expect.element(line("Saved in Documents.")).toBeVisible();
   expect(photographed).toEqual([]);
-  await act(() => userEvent.click(page.getByRole("button", { name: /^Scan December 22, 2026/ })));
+  await act(() => userEvent.click(page.getByRole("button", { name: "Open Scan December 22, 2026 at 9.05 AM.pdf" })));
   await expect.element(page.getByRole("img", { name: "Page 1 of Scan December 22, 2026 at 9.05 AM.pdf" })).toHaveAttribute("src", "data:image/jpeg;base64,/9j/5Q==");
 });
 
