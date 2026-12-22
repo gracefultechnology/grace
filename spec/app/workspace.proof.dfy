@@ -106,6 +106,7 @@ lemma VisitTransitionFacts(w: Workspace, destination: app__shell_Surface, by_: W
   ensures stepEffectsRequireCurrentContext(w, visit(w, destination, by_), [])
   ensures stepDepartureKeepsCommitmentAttempt(w, "visit", visit(w, destination, by_))
   ensures stepCommitmentSwitchRetainsRecords(w, "visit", visit(w, destination, by_))
+  ensures stepAnotherSitesPageNeverMovesTheTask(w, "visit", visit(w, destination, by_))
 {
 }
 
@@ -136,6 +137,7 @@ lemma visit_ensures(w: Workspace, destination: app__shell_Surface, by_: Workspac
   ensures (inv(w) ==> canVisit(w, destination, by_) ==> stepEffectsRequireCurrentContext(w, visit(w, destination, by_), []))
   ensures (inv(w) ==> canVisit(w, destination, by_) ==> stepCommitmentSwitchRetainsRecords(w, "visit", visit(w, destination, by_)))
   ensures (inv(w) ==> canVisit(w, destination, by_) ==> stepDepartureKeepsCommitmentAttempt(w, "visit", visit(w, destination, by_)))
+  ensures (inv(w) ==> canVisit(w, destination, by_) ==> stepAnotherSitesPageNeverMovesTheTask(w, "visit", visit(w, destination, by_)))
   ensures (inv(w) ==> canVisit(w, destination, by_) ==> stepAHeldTaskDoesNotAdvance(w, "visit", visit(w, destination, by_)))
 {
   hide *;
