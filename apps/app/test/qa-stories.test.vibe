@@ -22,7 +22,7 @@ import * as SavedDetailsModel from "../gen/app__savedDetails.effect.vibe"
 import * as Setup from "../gen/app__setup.effect.vibe"
 import * as Shell from "../gen/app__shell.effect.vibe"
 import * as Surface from "../gen/app__surface.effect.vibe"
-import { validKey, validWalkthrough } from "../gen/app__task.effect.vibe"
+import { validKey, validProposal, validWalkthrough } from "../gen/app__task.effect.vibe"
 import * as TaskCalendar from "../gen/app__taskCalendar.effect.vibe"
 import { validWalkthroughFacts } from "../gen/app__taskKinds.effect.vibe"
 import * as Videos from "../gen/app__videos.effect.vibe"
@@ -36,6 +36,7 @@ import { accounts } from "../src/accounts.vibe"
 import { sentBy } from "../src/actors.auth.vibe"
 import { Agent, settingSteps, visitSteps } from "../src/agent.vibe"
 import { application } from "../src/app.vibe"
+import { billChoices, billWords, fillOffer } from "../src/billFacts.ts"
 import { detectBillInMessage } from "../src/mail.vibe"
 import { CalendarNews } from "../src/calendar.vibe"
 import { dayOf, instant, shownDays, startDay } from "../src/calendarWindow.vibe"
@@ -177,6 +178,41 @@ function makeStubPage(
     pointAt: () => Effect.succeed(true),
   })
   return Layer.succeed(NativePage, stubService)
+}
+
+type StubElement = LinkObservation["result"]["elements"][number]
+const stubField = (id: string, label: string, more: Partial<StubElement> = {}): StubElement =>
+  ({ id, tag: "input", type: "text", label, targetSelector: `#${id}`, href: null, inViewport: true, consequence: "stage", actionTier: "stage", disabled: false, ...more })
+const payFrom = stubField("e-from", "Pay from", { tag: "select", type: null, options: [
+  { label: "Select an account", value: "", disabled: false, selected: true },
+  { label: "Checking 123456789012", value: "1", disabled: false, selected: false },
+] })
+const paymentForm = [stubField("e-amount", "Payment amount"), stubField("e-date", "Payment date", { type: "date" }), stubField("e-name", "Full name"), payFrom]
+
+function billWebsite(url: string, page: { text: string; elements: readonly StubElement[] }, typed: string[]) {
+  let revision = 1
+  const seen = (): LinkObservation => ({
+    documentId: "doc-1", frameScope: "main",
+    result: { snapshotId: `snap-${revision}`, url, complete: true, readyState: "complete", title: "City Water", text: page.text, domRevision: revision, blockers: [], elements: page.elements },
+  })
+  const stub = makeBaseNativePage(Stream.empty, {
+    observeLinks: () => Effect.sync(seen), observePage: () => Effect.sync(seen), observeStatement: () => Effect.sync(seen),
+    executePage: (_id, _doc, command) => Effect.sync(() => {
+      revision += 1
+      if (command.subaction === "fill") {
+        typed.push(`${command.nodeId}=${command.text}`)
+        page.elements = page.elements.map((element) => element.id === command.nodeId ? { ...element, value: command.text } : element)
+      }
+      return { documentId: "doc-1", frameScope: "main" as const, result: { ok: true, accepted: true, dispatched: true, completed: true, url, domRevision: revision } }
+    }),
+    pointAt: () => Effect.succeed(true),
+  })
+  return Layer.fresh(Layer.provideMerge(walkthrough, Layer.mergeAll(Workspace.machine(), Layer.succeed(NativePage, stub), KeyValueStore.layerMemory)))
+}
+
+effect function prepReaches(guide: Walkthrough.Shape, phase: string) {
+  try Stream.runHead(Stream.filter(guide.prepChanges, (prep) => prep.phase === phase))
+  return try guide.prepState()
 }
 
 function makeStubVault(options: {
@@ -1522,17 +1558,146 @@ describe("Grace story-driven QA coverage", () => {
 
   // spec/app/taskBridge.md, "Story: Grace types into a task's form only after I said yes"
   it.effect("Walkthrough blocks form fill during Preparing until decidePrepFill(GraceFills) is given", () =>
-    withPreparedBill("https://utility.example/pay", "confirmed", (_desk, guide) => effect {
-      const blockedBeforeYes = try guide.step({ operation: "fill", target: "e-name", value: "Margaret" })
-      const saidYes = try guide.decidePrepFill("GraceFills")
-      const allowedAfterYes = try guide.step({ operation: "fill", target: "e-name", value: "Margaret" })
+    effect {
+      const url = "https://utility.example/pay"
+      const typed: string[] = []
+      provide billWebsite(url, { text: "City Water", elements: paymentForm }, typed) {
+        const bill = try prepareWaterBill(url, "confirmed")
+        if (!bill) return
+        const { guide } = bill
+        const blockedBeforeYes = try guide.step({ operation: "fill", target: "e-amount", value: "84.20" })
+        const saidYes = try guide.decidePrepFill("GraceFills")
+        const anotherAmount = try guide.step({ operation: "fill", target: "e-amount", value: "90.00" })
+        const herName = try guide.step({ operation: "fill", target: "e-name", value: "Margaret" })
+        const allowedAfterYes = try guide.step({ operation: "fill", target: "e-amount", value: "84.20" })
+        try Effect.try(() => {
+          assert.equal(blockedBeforeYes.kind, "NeedsPerson")
+          assert.isTrue(saidYes)
+          assert.deepStrictEqual([anotherAmount.kind, herName.kind], ["NeedsPerson", "NeedsPerson"])
+          assert.equal(allowedAfterYes.kind, "Applied")
+          assert.deepStrictEqual(typed, ["e-amount=84.20"])
+        })
+      }
+    })
+
+  // spec/app/prep.md, "Story: Understand the bill before deciding how to pay"
+  it.effect("Grace reads the bill from its page, asks whether it looks right, and types only the amount and day chosen, after a yes", () => effect {
+    const url = "https://utility.example/pay"
+    try TestClock.setTime(Date.UTC(2026, 11, 22, 18))
+    const today = dayOf(Date.UTC(2026, 11, 22, 18))
+    for (const answer of ["PersonFills", "GraceFills"] as const) {
+      const typed: string[] = []
+      const page = { text: "Statement balance $84.20\nMinimum payment due $35.00\nDue date December 24, 2026", elements: [...paymentForm] }
+      provide billWebsite(url, page, typed) {
+        try readyWorkspaceWithLoadedSite(url)
+        const guide = try Walkthrough
+        try guide.begin({ kind: "PayBill", goal: "Pay City Water", owner: "owner-1" })
+        try guide.observe()
+        const read = try prepReaches(guide, "Choosing")
+        const early = try guide.step({ operation: "fill", target: "e-amount", value: "84.20" })
+        const beforeYes = billChoices(read, today)
+        try guide.confirmPrepFacts()
+        const offered = billChoices(try guide.prepState(), today)
+        const pay = offered[0]?.pay
+        assert.isDefined(pay)
+        if (!pay || !validProposal(pay)) return
+        const chosen = try guide.choosePrepTerms({ tag: "PayTerms", pay })
+        const offer = fillOffer(try guide.prepState(), today)
+        try guide.decidePrepFill(answer)
+        const amount = try guide.step({ operation: "fill", target: "e-amount", value: "84.20" })
+        const day = try guide.step({ operation: "fill", target: "e-date", value: "2026-12-22" })
+        const tomorrow = try guide.step({ operation: "fill", target: "e-date", value: "2026-12-23" })
+        try Effect.try(() => {
+          assert.equal(billWords(read), "Your bill is $84.20. The minimum is $35.00. It’s due Thursday, December 24. The page doesn’t show a fee. Does that look right to you?")
+          assert.equal(early.kind, "NeedsPerson")
+          assert.deepStrictEqual(beforeYes, [])
+          assert.deepStrictEqual(offered.map(({ words }) => words), ["Pay $84.20 today", "Pay $84.20 on Thursday, December 24", "Pay $35.00 today"])
+          assert.equal(pay.funding, "Checking …9012")
+          assert.isTrue(chosen)
+          assert.equal(offer, "Shall I fill in $84.20 and today’s date for you?")
+          const kind = answer === "GraceFills" ? "Applied" : "NeedsPerson"
+          assert.deepStrictEqual([amount.kind, day.kind, tomorrow.kind], [kind, kind, "NeedsPerson"])
+          assert.deepStrictEqual(typed, answer === "GraceFills" ? ["e-amount=84.20", "e-date=2026-12-22"] : [])
+        })
+      }
+    }
+  })
+
+  // spec/app/prep.md, "A choice the person makes on the page itself becomes the choice to check"
+  it.effect("An amount she types on the page herself becomes the choice, and one the website put there does not", () => effect {
+    const url = "https://utility.example/pay"
+    const page = { text: "City Water", elements: [...paymentForm] }
+    const write = (value: string, edited: boolean) => { page.elements = paymentForm.map((element) => element.id === "e-amount" ? { ...element, value, edited } : element) }
+    provide billWebsite(url, page, []) {
+      const bill = try prepareWaterBill(url, "confirmed")
+      if (!bill) return
+      const { guide } = bill
+      page.text = "Statement balance $84.20"
+      write("50.00", false)
+      try guide.observe()
+      for (let turn = 0; turn < 20; turn += 1) try Effect.yieldNow
+      const prefilled = (try guide.prepState()).choice
+      write("60.00", true)
+      try guide.observe()
+      try Stream.runHead(Stream.filter(guide.prepChanges, (prep) => prep.fillBy === "PersonFills"))
+      const { choice, phase } = try guide.prepState()
       try Effect.try(() => {
-        assert.equal(blockedBeforeYes.kind, "NeedsPerson")
-        assert.isTrue(saidYes)
-        assert.equal(allowedAfterYes.kind, "Applied")
+        assert.isTrue(prefilled.tag === "PayTerms" && prefilled.pay.amount === 8420)
+        assert.isTrue(choice.tag === "PayTerms" && choice.pay.amount === 6000)
+        assert.equal(phase, "Preparing")
       })
-    }),
-  )
+    }
+  })
+
+  // spec/app/prep.md, "Grace guides to no new payment while the bill is already being paid or nothing is due"
+  it.effect("A bill already set to be paid offers no payment, and saying it looks wrong reads it again", () => effect {
+    const url = "https://utility.example/pay"
+    for (const text of ["Statement balance $84.20\nPayment of $84.20 scheduled for December 23", "Statement balance $84.20\nAutoPay: On"]) {
+      const page = { text, elements: [...paymentForm] }
+      provide billWebsite(url, page, []) {
+        try readyWorkspaceWithLoadedSite(url)
+        const guide = try Walkthrough
+        try guide.begin({ kind: "PayBill", goal: "Pay City Water", owner: "owner-1" })
+        try guide.observe()
+        const underWay = try prepReaches(guide, "AlreadyUnderWay")
+        const mayGuide = try guide.mayGuideToPay()
+        page.text = "Statement balance $84.20\nAutoPay: Off"
+        try guide.disputePrepFacts()
+        const disputed = try guide.prepState()
+        try guide.observe()
+        const again = try prepReaches(guide, "Choosing")
+        try Effect.try(() => {
+          assert.equal(billWords(underWay), "The website shows this bill is already set to be paid. I won’t start another payment.")
+          assert.deepStrictEqual(billChoices(underWay, 20000), [])
+          assert.isFalse(mayGuide)
+          assert.equal(disputed.phase, "ReadingFacts")
+          assert.isFalse(again.factsConfirmed)
+        })
+      }
+    }
+  })
+
+  // spec/app/prep.md, "The person's answer to the fill offer decides whether Grace may fill the task's form"
+  it.effect("On a bill page Grace cannot read she types it herself, while an ordinary form is still filled", () => effect {
+    const url = "https://utility.example/pay"
+    for (const kind of ["PayBill", "WebWalkthrough"] as const) {
+      const typed: string[] = []
+      provide billWebsite(url, { text: "Welcome to City Water", elements: [...paymentForm] }, typed) {
+        try readyWorkspaceWithLoadedSite(url)
+        const guide = try Walkthrough
+        try guide.begin({ kind, goal: "City Water", owner: "owner-1" })
+        try guide.observe()
+        const outcome = try guide.step({ operation: "fill", target: "e-name", value: "Margaret" })
+        const prep = try guide.prepState()
+        try Effect.try(() => {
+          assert.equal(outcome.kind, kind === "PayBill" ? "NeedsPerson" : "Applied")
+          assert.deepStrictEqual(typed, kind === "PayBill" ? [] : ["e-name=Margaret"])
+          assert.equal(prep.facts.tag, "NoFacts")
+          assert.isUndefined(billWords(prep))
+        })
+      }
+    }
+  })
 
   // spec/app/taskBridge.md, "Story: See where my task stands"
   it.effect("Walkthrough links prepared review into workspace commitment stage", () =>

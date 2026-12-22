@@ -1419,6 +1419,45 @@ it("On the tablet Grace says the next step after each of her taps, and never ove
   expect(pressed).toEqual([]);
 });
 
+// spec/app/prep.md, "Story: Understand the bill before deciding how to pay"
+it("On the tablet Grace shows what the bill page says, waits for her yes, and fills only after a second yes", async () => {
+  const bank = "https://riverside.example/bill/";
+  const bill = await payBillOnTablet(bank, signedInTablet("bill-owner", "bill-lease"));
+  const { ui, runtime } = bill;
+  const prepared = () => runtime.runPromise(Effect.flatMap(Walkthrough, (guide) => guide.prepState()));
+  const answer = (name: string) => ui.getByRole("button", { name, exact: true });
+  await graceSaysNextStep(bill, "amount", bank + "amount.html", "Here is your bill.", (website) => {
+    const from = website.createElement("label");
+    from.textContent = "Pay from ";
+    const accounts = website.createElement("select");
+    accounts.append(new Option("Checking 123456789012", "checking"));
+    from.append(accounts);
+    website.querySelector("form")!.prepend(from);
+  });
+  const story = 'spec/app/prep.md, "Story: Understand the bill before deciding how to pay"';
+  await expect.element(ui.getByText("Your bill is $84.12. The minimum is $25.00. The page doesn’t show a fee. Does that look right to you?")).toBeVisible();
+  expect(answer("Pay $84.12 today").query()).toBeNull();
+  await expect.element(answer("That doesn't look right")).toHaveAttribute("data-quint", "disputeFacts");
+  const right = answer("Yes, that's right");
+  await expect.element(right).toHaveAttribute("data-story", story);
+  await expect.element(right).toHaveAttribute("data-quint", "confirmFacts");
+  await tap(right);
+  await expect.element(answer("Pay $25.00 today")).toBeVisible();
+  const chosen = answer("Pay $84.12 today");
+  await expect.element(chosen).toHaveAttribute("data-story", story);
+  await expect.element(chosen).toHaveAttribute("data-quint", "choose");
+  await tap(chosen);
+  await expect.element(ui.getByText("Shall I fill in $84.12 and today’s date for you?")).toBeVisible();
+  expect(await prepared()).toMatchObject({ phase: "Preparing", fillBy: "NotAsked", choice: { tag: "PayTerms", pay: { amount: 8412, funding: "Checking …9012" } } });
+  const herself = answer("No, I'll do it");
+  await expect.element(herself).toHaveAttribute("data-story", story);
+  await expect.element(herself).toHaveAttribute("data-quint", "decideFill");
+  await tap(herself);
+  await expect.poll(async () => (await prepared()).fillBy).toBe("PersonFills");
+  expect(bill.workspace().commitment.stage).toBe("Empty");
+  expect(bill.pressed).toEqual([]);
+});
+
 const couldNotPoint = ({ runtime }: TabletBill) =>
   runtime.runPromise(Effect.flatMap(Conversation, (turns) => turns.contextNotes())).then(({ last }) => last.notDone);
 

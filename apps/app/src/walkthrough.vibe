@@ -24,12 +24,16 @@ import {
   canDisputeFacts,
   canInspectAccess,
   canReadFacts,
+  graceMayTypeOnBill,
   kindAfterAsking,
   machine as prepMachine,
+  mayGuideToPay,
   startsAnotherTask,
 } from "../gen/app__prep.effect.vibe"
 import { siteGraceMayFill, siteGraceMayTap } from "../gen/app__billCues.ts"
+import { billFieldOf, payShown, readBill, typedOnBill } from "./billFacts.ts"
 import { personOnlyPress, siteElementsOf } from "./billPage.ts"
+import { dayOf } from "./calendarWindow.vibe"
 import {
   validBooking,
   validKey,
@@ -238,6 +242,7 @@ export service Walkthrough {
   pageObservation(): (ObservedPage | undefined)!!
   billTask(): boolean!!
   stagingRefusal(): (string | undefined)!!
+  mayGuideToPay(): boolean!!
   asksForAnotherTask(kind: WalkthroughTaskKind): boolean!!
   onBillSite(): boolean!!
   caregiver(): HouseholdCaregiver!!
@@ -291,6 +296,7 @@ type WalkthroughDeps = {
   readonly opened: PubSub.PubSub<string>
   readonly held: Ref.Ref<string | undefined>
   readonly extraOrigins: Ref.Ref<readonly string[]>
+  readonly billRead: Ref.Ref<{ readonly task: string; readonly facts: BillFacts } | undefined>
 }
 
 const spokenCorrectionPattern = /\b(?:no|stop|wait|cancel|don['’]?t|do not|change|wrong|actually|instead|hold on|never mind)\b/iu
@@ -904,6 +910,41 @@ effect function taskAsked(deps: WalkthroughDeps, requested: WalkthroughTaskKind)
   return { kind: kindAfterAsking(held.key.kind, asked), another: startsAnotherTask(held.key.kind, asked) }
 }
 
+// spec/app/prep.md, "Current bill facts distinguish payment choices, no payment due and an existing payment"
+effect function followBill(deps: WalkthroughDeps, seen: ObservedPage | undefined) {
+  const w = try deps.workspace.get()
+  const prep = try deps.prep.get()
+  if (seen === undefined || !billUnderWay(prep) || !observedOnActiveTab(seen, w) || reviewIsOpen(w) ||
+      !originPermitted(seen.result.url, prep.key.origin, try extraOriginsOf(deps))) return
+  const today = dayOf(try Clock.currentTimeMillis)
+  const held = try Ref.get(deps.billRead)
+  const reading = try Effect.orDie(Effect.try(() => readBill(seen, today, held?.task === seen.taskId ? held.facts : undefined)))
+  const report = effect (access: Access) => {
+    const accessReport = { key: prep.key, version: prep.version, access }
+    if (canInspectAccess(prep, accessReport, "Host")) deps.prep.send({ type: "inspectAccess", accessReport }, sentBy("Host")) catch () => undefined
+  }
+  if (reading.asksForPassword) {
+    try Ref.set(deps.billRead, undefined)
+    if (prep.phase !== "NeedsAccess") try report("SignedOut")
+    return
+  }
+  if (!reading.shown) return
+  try Ref.set(deps.billRead, { task: seen.taskId, facts: reading.facts })
+  if (prep.phase === "NeedsAccess" || prep.phase === "Blocked") try report("SignedIn")
+  const signedIn = try deps.prep.get()
+  if (signedIn.phase === "Preparing" && signedIn.choice.tag === "PayTerms" && signedIn.fillBy !== "GraceFills") {
+    const { pay } = signedIn.choice
+    const proposal = try Effect.orDie(Effect.try(() => payShown(seen.result.elements, pay, today)))
+    const formReport = { key: signedIn.key, proposal: { tag: "PayTerms" as const, pay: proposal }, revision: signedIn.version, evidence: seen.result.url }
+    if ((proposal.amount !== pay.amount || proposal.day !== pay.day) && canAdoptFormChoice(signedIn, formReport, true, "Host"))
+      deps.prep.send({ type: "adoptFormChoice", formReport, personEdited: true }, sentBy("Host")) catch () => undefined
+    return
+  }
+  const factReport = { key: signedIn.key, facts: { tag: "BillRead" as const, bill: reading.facts }, evidence: seen.result.url, version: signedIn.version }
+  const news = JSON.stringify(signedIn.facts) !== JSON.stringify(factReport.facts)
+  if (reading.whole && news && canReadFacts(signedIn, factReport, "Host")) deps.prep.send({ type: "readFacts", factReport }, sentBy("Host")) catch () => undefined
+}
+
 effect function startTask(deps: WalkthroughDeps, request: BeginWalkthroughRequest, site: URL | undefined): boolean!! {
   if (privateSurfaceActive(try deps.workspace.get())) return false
   let w = request.watch === false ? try deps.workspace.get() : try ensureCompact(deps)
@@ -936,6 +977,8 @@ effect function startTask(deps: WalkthroughDeps, request: BeginWalkthroughReques
   }
   const stamp = try Clock.currentTimeMillis
   const taskId = `walkthrough-${stamp.toString(36)}`
+  const held = try deps.prep.get()
+  const handedOver = !opening && kind === "BillPay" && billUnderWay(held) ? held.key.ref : undefined
   const safeGoal = try Effect.orDie(Effect.try(() => withhold({ text: request.goal, passwords: [] })))
   if (safeGoal === "") return false
   const taskRequest = { owner: request.owner, task: taskId, goal: safeGoal, origin: parsed.origin }
@@ -958,7 +1001,7 @@ effect function startTask(deps: WalkthroughDeps, request: BeginWalkthroughReques
     owner: request.owner,
     origin: parsed.origin,
     account,
-    ref: request.ref ?? taskId,
+    ref: request.ref ?? handedOver ?? taskId,
   }
   deps.prep.send({ type: "begin", key: subject, evidence: parsed.href }, sentBy("Person")) catch () => undefined
   try Ref.set(deps.progress, { tag: "NoLinkedAttempt" })
@@ -1049,6 +1092,16 @@ effect function prepareAndDispatchStep(input: {
 }): ({ readonly kind: "Dispatched"; readonly state: Workspace } | { readonly kind: "Blocked"; readonly outcome: WalkthroughStepOutcome })!! {
   const opKind = operationKindFor(input.request.operation)
   const prepBefore = try input.deps.prep.get()
+  if (billUnderWay(prepBefore)) {
+    const today = dayOf(try Clock.currentTimeMillis)
+    const field = (try SubscriptionRef.get(input.deps.lastObservation))?.result.elements.find((item) => item.id === input.resolvedId)
+    const billField = try Effect.orDie(Effect.try(() => billFieldOf(field)))
+    const typed = try Effect.orDie(Effect.try(() => typedOnBill(field, input.request.value ?? input.request.option, today)))
+    if ((opKind === "FillOrdinary" || (opKind === "Choose" && billField !== "OtherField")) && !graceMayTypeOnBill(prepBefore, billField, typed)) {
+      try recordTrace(input.deps, { ...input.baseTrace, gateVerdict: "handoff-person", readbackVerified: false, reason: "On a bill Grace types only the amount and day the person chose, after their yes.", latencyMs: Math.max(0, (try Clock.currentTimeMillis) - input.startedAt) })
+      return { kind: "Blocked", outcome: { kind: "NeedsPerson", target: input.resolvedId, reason: "On a bill the person fills this in themselves unless they said yes to you filling in the amount and day they chose." } }
+    }
+  }
   if (opKind === "FillOrdinary" && prepBefore.phase === "Preparing" && prepBefore.fillBy !== "GraceFills") {
     try recordTrace(input.deps, { ...input.baseTrace, gateVerdict: "handoff-person", readbackVerified: false, reason: "Task form fill requires the person's fill confirmation.", latencyMs: Math.max(0, (try Clock.currentTimeMillis) - input.startedAt) })
     return { kind: "Blocked", outcome: { kind: "NeedsPerson", target: input.resolvedId, reason: "Confirm whether you would like Grace to fill this form value." } }
@@ -2130,6 +2183,7 @@ export const walkthrough = Layer.provide(
       opened: try PubSub.unbounded<string>(),
       held: try Ref.make<string | undefined>(undefined),
       extraOrigins: try Ref.make<readonly string[]>([]),
+      billRead: try Ref.make<{ readonly task: string; readonly facts: BillFacts } | undefined>(undefined),
     }
     try fork.scoped Stream.runForEach(Stream.changes(Stream.map(deps.workspace.changes,
       (w) => mayReadBrowser(w) && !privateSurfaceActive(w))), effect (allowed) => {
@@ -2140,6 +2194,7 @@ export const walkthrough = Layer.provide(
     })
     try fork.scoped Stream.runForEach(Stream.fromQueue(deps.opens), (request) => openSite(deps, request))
     try fork.scoped Stream.runForEach(ownerChanges(deps), (owner) => restoreAttempts(deps, owner))
+    try fork.scoped Stream.runForEach(SubscriptionRef.changes(deps.lastObservation), (seen) => followBill(deps, seen))
     try fork.scoped Stream.runForEach(Stream.changes(Stream.map(deps.workspace.changes, awaitedOutcome)), (awaited) => lookForOutcome(deps, awaited))
     try fork.scoped Stream.runForEach(Stream.changes(Stream.map(deps.workspace.changes, pointedReview)), (pointed) => lookForResultInPlace(deps, pointed))
     const reopened = Stream.filter(Stream.changes(Stream.map(deps.workspace.changes, (w) => w.assistant.presentation !== "Closed")), (open) => open)
@@ -2306,6 +2361,7 @@ export const walkthrough = Layer.provide(
       disputePrepFacts: effect () => {
         const currentPrep = try deps.prep.get()
         if (!canDisputeFacts(currentPrep, "Person")) return false
+        try Ref.set(deps.billRead, undefined)
         return (deps.prep.send({ type: "disputeFacts" }, sentBy("Person")) catch () => undefined) !== undefined
       },
       choosePrepTerms: effect (terms, clashConsent) => {
@@ -2340,6 +2396,7 @@ export const walkthrough = Layer.provide(
         return billUnderWay(try deps.prep.get())
           ? "On a bill the person taps the website's own buttons: point at the button with guide (emphasis instruction) and ask them to tap it." : undefined
       },
+      mayGuideToPay: () => Effect.map(deps.prep.get(), mayGuideToPay),
       asksForAnotherTask: (kind) => Effect.map(taskAsked(deps, kind), ({ another }) => another),
       // spec/app/billCues.md, "Only the person presses the bill page's buttons"
       onBillSite: effect () => {

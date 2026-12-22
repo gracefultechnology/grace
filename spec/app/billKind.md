@@ -58,7 +58,7 @@ pure def lawNoDueIsConsistent(facts: BillFacts): bool =
 
 ### A bill is already being paid, has nothing due, can be paid, or cannot be paid online for a stated reason
 
-A scheduled or pending payment means the bill is already under way and is looked into before anything new. A bill can be paid online only when the provider allows it and offers at least one funding method; otherwise the reason says which of the two is missing.
+A scheduled or pending payment means the bill is already under way and is looked into before anything new. Automatic payments that are on for this bill count as a scheduled payment, because a second one would pay it twice; a page that only offers to turn them on does not. A bill can be paid online only when the provider allows it and offers at least one funding method; otherwise the reason says which of the two is missing.
 
 ```quint
 pure def underWay(facts: BillFacts): bool = facts.scheduled
@@ -102,6 +102,27 @@ pure def suggestedPay(facts: BillFacts, today: int): T::Proposal =
     funding: facts.funding.nthOr(0, "") }
 pure def lawAnUnknownFeeIsNeverSuggested(facts: BillFacts, today: int): bool =
   not(facts.fee.known) implies not(defaultAvailable(facts, today))
+```
+
+### The amounts offered are the statement balance and the minimum due that the page showed
+
+Once Margaret has said the bill looks right, Grace offers the statement balance today or, when it is still ahead, on the due day, and the minimum due today when it is a different amount, each paid from an account the website itself offers. A balance that was not read is never offered, and a bill already being paid, with nothing due or that cannot be paid online offers nothing. She may always choose something else on the page. A fee the page does not state is said to be not shown, and is checked against the website's own review.
+
+```quint
+pure def owed(balance: Balance): bool = balance.known and balance.amount > 0
+pure def payOn(facts: BillFacts, amount: int, funding: str, day: int): T::Proposal =
+  { amount: amount, fee: if (facts.fee.known) facts.fee.amount else 0, currency: facts.currency, day: day, funding: funding }
+pure def payChoices(facts: BillFacts, funding: str, today: int): List[T::Proposal] =
+  if (not(payable(facts)) or underWay(facts) or nothingDue(facts) or today <= 0 or not(facts.funding.includes(funding))) List()
+  else (if (owed(facts.statement)) List(payOn(facts, facts.statement.amount, funding, today)) else List())
+    .concat(if (owed(facts.statement) and facts.dueDay > today) List(payOn(facts, facts.statement.amount, funding, facts.dueDay)) else List())
+    .concat(if (owed(facts.minimum) and not(owed(facts.statement) and facts.statement.amount == facts.minimum.amount))
+      List(payOn(facts, facts.minimum.amount, funding, today)) else List())
+pure def lawEveryAmountOfferedFitsTheBill(facts: BillFacts, funding: str, today: int): bool =
+  validBill(facts) implies payChoices(facts, funding, today).every(pay => payFits(facts, pay))
+pure def lawABillBeingPaidOffersNoPayment(facts: BillFacts, funding: str, today: int): bool =
+  (underWay(facts) or nothingDue(facts)) implies payChoices(facts, funding, today) == List()
+pure val fundingValues = Set("bank-ref", "other-bank", "")
 ```
 
 ### A page proves a payment only by saying so beside a number read from it, and a possible failure is not a failure

@@ -15,12 +15,14 @@ import { commitmentStatuses } from "./commitmentStatus.ts";
 import { showsOutage } from "../gen/app__conversation.ts";
 import type { Pace } from "../gen/app__preferences.ts";
 import { billUnderWay } from "../gen/app__prep.ts";
+import { validProposal, type Proposal } from "../gen/app__task.ts";
 import type { Connectivity } from "../gen/app__shell.ts";
 import { networkStepEvent, networkStepWords } from "./noInternet.ts";
 import { mayReadManaged, type Setup } from "../gen/app__setup.ts";
 import { activeTab, tabUrl } from "../gen/app__browser.ts";
 import { mailAccounts } from "../gen/app__accounts.ts";
 import { safeLocation, websiteCodeHelp } from "./walkthrough.schema.ts";
+import { billChoices, billWords, fillOffer } from "./billFacts.ts";
 import { observedOnActiveTab } from "./walkthrough.vibe";
 import { canConfirmCommitment, canObserveCommitmentTap, currentGuidedNameCorrection, enabled, guidanceVisible, guidedDetails, hasNext, localPasswordCommands, lookFirstWords, mayGuideReadLink, needsRecoveredPublicTab, nextOutcome, priorGuidedMail, resumeAvailable, reviewIsOpen, type Event as WorkspaceEvent, type GuidedStep, type Workspace } from "../gen/app__workspace.ts";
 import type { Interaction } from "../gen/app__interaction.ts";
@@ -32,7 +34,7 @@ import { OverPage } from "./PageLayer.tsx";
 import { passwordDirection } from "./passwords.vibe";
 import { VoiceNoticeDialog } from "./VoiceNoticeDialog.tsx";
 import { mayOfferTalk, talkNeedsInternet, SpeechActions, type VoiceNotice } from "./graceSpeech.vibe";
-import { useAccountsSelector, useAgentStarting, usePageObservation, useDraft, useEarlierAttempts, useHeard, useKeyboardHeight, useNoNumber, useOkCheck, useSpoken, useStreaming, usePasswordGuide, useReplyControlsSnapshot, useRuntime, useSetupSelector, useWalkthroughPrep, useWorkspace, useWorkspaceSelector } from "./useApp.ts";
+import { useAccountsSelector, useAgentStarting, usePageObservation, useDraft, useEarlierAttempts, useHeard, useKeyboardHeight, useNoNumber, useOkCheck, useSpoken, useToday, useStreaming, usePasswordGuide, useReplyControlsSnapshot, useRuntime, useSetupSelector, useWalkthroughPrep, useWorkspace, useWorkspaceSelector } from "./useApp.ts";
 import type { StreamingReply } from "./streamText.ts";
 import { privateFormRecovery } from "./nativePage.vibe";
 import { guidedAuthority, guidedOwner, openWebsiteEmail, surfaceOwner } from "./managedReads.vibe";
@@ -634,6 +636,7 @@ function WalkthroughPrepControls({
   workspace,
   onConfirmFacts,
   onDisputeFacts,
+  onChoosePay,
   onDecideFill,
   onComplete,
   onEndBill,
@@ -643,24 +646,40 @@ function WalkthroughPrepControls({
   workspace: Workspace;
   onConfirmFacts: () => void;
   onDisputeFacts: () => void;
+  onChoosePay: (pay: Proposal) => void;
   onDecideFill: (choice: "GraceFills" | "PersonFills") => void;
   onComplete: (summary: string) => void;
   onEndBill: (words: string) => void;
 }) {
+  const today = useToday();
   if (hasPlan) return null;
   const working = workspace.execution.phase === "Observed" && !reviewIsOpen(workspace);
+  const words = billWords(prep);
+  const choices = billChoices(prep, today);
+  const offer = fillOffer(prep, today);
   return (
     <>
+      {words !== undefined && <PageText role="status" data-story='spec/app/prep.md, "Story: Understand the bill before deciding how to pay"' data-quint="readFacts">{words}</PageText>}
       {prep.phase === "Choosing" && !prep.factsConfirmed && (
         <AnswerChips>
-          <AnswerChip onClick={onConfirmFacts}>Confirm details</AnswerChip>
-          <AnswerChip onClick={onDisputeFacts}>Something looks wrong</AnswerChip>
+          <AnswerChip data-story='spec/app/prep.md, "Story: Understand the bill before deciding how to pay"' data-quint="confirmFacts" onClick={onConfirmFacts}>{"Yes, that's right"}</AnswerChip>
+          <AnswerChip data-story='spec/app/prep.md, "Story: Understand the bill before deciding how to pay"' data-quint="disputeFacts" onClick={onDisputeFacts}>{"That doesn't look right"}</AnswerChip>
         </AnswerChips>
       )}
+      {(prep.phase === "AlreadyUnderWay" || prep.phase === "NothingNeeded") && (
+        <AnswerChips>
+          <AnswerChip data-story='spec/app/prep.md, "Story: Understand the bill before deciding how to pay"' data-quint="disputeFacts" onClick={onDisputeFacts}>{"That doesn't look right"}</AnswerChip>
+        </AnswerChips>
+      )}
+      {choices.length > 0 && (
+        <AnswerChips>{choices.map(({ words: chosen, pay }) =>
+          <AnswerChip key={chosen} data-story='spec/app/prep.md, "Story: Understand the bill before deciding how to pay"' data-quint="choose" onClick={() => onChoosePay(pay)}>{chosen}</AnswerChip>)}</AnswerChips>
+      )}
+      {offer !== undefined && <PageText role="status" data-story='spec/app/prep.md, "Story: Understand the bill before deciding how to pay"' data-quint="decideFill">{offer}</PageText>}
       {prep.phase === "Preparing" && prep.fillBy === "NotAsked" && (
         <AnswerChips>
-          <AnswerChip onClick={() => onDecideFill("GraceFills")}>Let Grace fill the form</AnswerChip>
-          <AnswerChip onClick={() => onDecideFill("PersonFills")}>I’ll fill it myself</AnswerChip>
+          <AnswerChip data-story='spec/app/prep.md, "Story: Understand the bill before deciding how to pay"' data-quint="decideFill" onClick={() => onDecideFill("GraceFills")}>Yes, fill it in</AnswerChip>
+          <AnswerChip data-story='spec/app/prep.md, "Story: Understand the bill before deciding how to pay"' data-quint="decideFill" onClick={() => onDecideFill("PersonFills")}>{"No, I'll do it"}</AnswerChip>
         </AnswerChips>
       )}
       {working && billUnderWay(prep) && (
@@ -709,7 +728,7 @@ function GracePanel({ top, open, onClosed, onHeightChange }: { top: number; open
   const {
     workspace, can, send, say, current, checkGuidedRead, pointAtReadLink, confirmGuidedName, startReadReview, resumeReadPlan,
     continueWalkthrough, checkBillApproval, approveWalkthroughCommitment, declineWalkthroughCommitment, observeCommitmentTap, completeWalkthrough,
-    confirmPrepFacts, disputePrepFacts, decidePrepFill, checkCommitmentOutcome, retryCommitmentSave, lookAtEarlier, lookedAtEarlier,
+    confirmPrepFacts, disputePrepFacts, choosePrepTerms, decidePrepFill, checkCommitmentOutcome, retryCommitmentSave, lookAtEarlier, lookedAtEarlier,
   } = useWorkspace();
   const guide = usePasswordGuide();
   const prep = useWalkthroughPrep();
@@ -957,6 +976,7 @@ function GracePanel({ top, open, onClosed, onHeightChange }: { top: number; open
             workspace={workspace}
             onConfirmFacts={() => void confirmPrepFacts()}
             onDisputeFacts={() => void disputePrepFacts()}
+            onChoosePay={(pay) => { if (validProposal(pay)) void choosePrepTerms({ tag: "PayTerms", pay }); }}
             onDecideFill={(choice) => void decidePrepFill(choice)}
             onComplete={(goal) => void completeWalkthrough(goal)}
             onEndBill={endTaskSaying}
