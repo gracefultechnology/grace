@@ -1,4 +1,6 @@
 // spec/companion/notifications.md, "Story: Tell Susan when a reminder isn't answered"; spec/companion/notifications.md, "Story: Get a push only when something needs me, and never her private details"
+import { reaskAfter } from "../gen/app__calendar.ts"
+import { tabletAsk } from "../gen/cloud__enclave.ts"
 import { dispatchHouseholdPushBatch, pushRelayConfigured } from "./enclave/push.egress.vibe"
 import { generateRequestId } from "./enclaveRequest.ts"
 import { isZoneOneBaaConfigured } from "./enclaveRoutesShared.vibe"
@@ -104,7 +106,7 @@ export function tabletWatches(plans: readonly ReminderItem[], timeZone: string, 
     }))
 }
 
-// spec/app/calendar.md, "A sleeping tablet looks for changed reminders about every fifteen minutes"
+// spec/cloud/enclave.md, "The household works out a sleeping tablet's alarms by the calendar's own rule"
 export function tabletAlarms(plans: readonly ReminderItem[], timeZone: string, now: number) {
   const local = Option.getOrUndefined(DateTime.makeZoned(now, { timeZone }))
   if (!local) return []
@@ -113,7 +115,6 @@ export function tabletAlarms(plans: readonly ReminderItem[], timeZone: string, n
   const add = (at: number | undefined, weekly: boolean) => {
     if (at !== undefined && Number.isSafeInteger(at) && at > now && !alarms.get(at)?.weekly) alarms.set(at, { at, weekly })
   }
-  const askAgain = 30 * minute
   for (const plan of plans) {
     const minutes = clockMinutes(plan.timeIso, timeZone)
     if (minutes === undefined) continue
@@ -128,14 +129,13 @@ export function tabletAlarms(plans: readonly ReminderItem[], timeZone: string, n
     const state = plan.done || plan.outcome === "Done" ? "Done" as const
       : plan.outcome === "Skipped" || plan.outcome === "Missed" ? plan.outcome
       : deadline ? "Snoozed" as const : plan.outcome === "Reminded" ? "Reminded" as const : "Upcoming" as const
-    const asking = state === "Snoozed" || state === "Reminded"
     const active = state !== "Upcoming" && plan.outcomeDate ? Date.parse(plan.outcomeDate) : today
-    const askedAgainAt = (date: number, until: number) => {
-      const at = instant(date)
-      return at !== undefined && at + askAgain > until ? at + askAgain : undefined
-    }
+    const weekly = plan.recurrence !== "Once"
     if (state === "Snoozed") add(deadline, false)
-    if (active < today && asking) add(askedAgainAt(active, deadline), false)
+    if (active < today) {
+      const at = instant(active)
+      if (at !== undefined && tabletAsk(state, weekly, at, deadline, now).onceMore) add(at + reaskAfter, false)
+    }
     const from = Math.max(today, first)
     for (let offset = 0; offset < 7; offset++) {
       const date = from + offset * day
@@ -144,14 +144,13 @@ export function tabletAlarms(plans: readonly ReminderItem[], timeZone: string, n
       const at = instant(date)
       if (at === undefined) continue
       const that = date === active ? state : plan.history?.[new Date(date).toISOString().slice(0, 10)] ?? "Upcoming"
-      const weekly = plan.recurrence !== "Once"
-      const fromNextWeek = weekly && (at <= now || that !== "Upcoming")
-      if (that === "Upcoming") add(at, weekly)
-      if (that === "Upcoming" || that === "Reminded" || that === "Snoozed") add(askedAgainAt(date, date === active ? deadline : 0), weekly && !fromNextWeek)
-      if (fromNextWeek) {
+      const ask = tabletAsk(that, weekly, at, date === active ? deadline : 0, now)
+      if (ask.atItsTime) add(at, weekly)
+      if (ask.onceMore) add(at + reaskAfter, weekly && !ask.fromNextWeek)
+      if (ask.fromNextWeek) {
         const following = instant(date + 7 * day)
         add(following, true)
-        add(following && following + askAgain, true)
+        add(following && following + reaskAfter, true)
       }
     }
   }
