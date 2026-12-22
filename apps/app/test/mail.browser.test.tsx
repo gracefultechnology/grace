@@ -183,6 +183,25 @@ const library = (owner: string, version: number) => new Promise<IDBDatabase>((re
   request.onsuccess = () => resolve(request.result);
   request.onerror = () => reject(new Error("The test could not open the file library", { cause: request.error }));
 });
+const SavedRows = Schema.Array(Schema.Struct({ entry: FileEntry, data: Schema.String }));
+const onDisk = async (owner: string, interrupted?: (typeof SavedRows.Type)[number]) => {
+  const db = await library(owner, 2);
+  try {
+    return await new Promise<{ files: typeof SavedRows.Type; held: readonly IDBValidKey[] }>((resolve, reject) => {
+      const transaction = db.transaction(["files", "held"], "readwrite");
+      if (interrupted) {
+        transaction.objectStore("files").put(interrupted);
+        transaction.objectStore("held").put(true, interrupted.entry.id);
+      }
+      const files = transaction.objectStore("files").getAll();
+      const held = transaction.objectStore("held").getAllKeys();
+      transaction.oncomplete = () => resolve({ files: Schema.decodeUnknownSync(SavedRows)(files.result), held: held.result });
+      transaction.onabort = () => reject(new Error("The test could not read the file library", { cause: transaction.error }));
+    });
+  } finally {
+    db.close();
+  }
+};
 const forgotten = (owner: string) => new Promise<void>((resolve, reject) => {
   const request = indexedDB.deleteDatabase("grace-files/" + owner);
   request.onsuccess = () => resolve();
@@ -383,7 +402,7 @@ it("See all my email in one place", async () => {
   await expect.element(page.getByRole("heading", { name: "Photo 2 of 3" })).toBeVisible();
   await expect.element(page.getByRole("img", { name: "Piano.png" })).toHaveAttribute("src", expect.stringMatching(png));
   const unsaved = page.getByRole("alert");
-  const blocking = await library(libraryOwner, 2);
+  const blocking = await library(libraryOwner, 3);
   try {
     await click(page.getByRole("button", { name: "Save to Photos" }));
     await expect.element(unsaved).toBeVisible();
@@ -516,6 +535,48 @@ it("See all my email in one place", async () => {
   await expect.element(page.getByRole("img", { name: "Piano.png" })).not.toBeInTheDocument();
   await changeSession(true);
   await expect.element(piano).toBeVisible();
+  // spec/app/files.md, "Delete takes the photo or paper away at once, with Undo, and does not delete its source email"
+  const flowers = page.getByRole("button", { name: "Flowers.png", exact: true });
+  const closePhotos = page.getByRole("button", { name: "Close Photos" });
+  const undo = page.getByRole("button", { name: "Undo", exact: true });
+  const deleteFlowers = async () => {
+    await click(flowers);
+    await click(page.getByRole("button", { name: "Delete", exact: true }));
+    await click(page.getByRole("button", { name: "Delete photo", exact: true }));
+    await expect.element(page.getByText("Photo deleted.")).toBeVisible();
+    await expect.element(flowers).not.toBeInTheDocument();
+  };
+  const beforeDelete = await onDisk(libraryOwner);
+  expect(beforeDelete.held).toEqual([]);
+  await deleteFlowers();
+  expect((await onDisk(libraryOwner)).held).toHaveLength(1);
+  await click(undo);
+  await expect.element(page.getByText("Restored.")).toBeVisible();
+  expect(await onDisk(libraryOwner)).toEqual(beforeDelete);
+  await click(closePhotos);
+  await click(page.getByRole("button", { name: "Page 3", exact: true }));
+  await click(page.getByRole("button", { name: /^Photos/ }));
+  await click(flowers);
+  await expect.element(page.getByRole("img", { name: "Flowers.png" })).toHaveAttribute("src", expect.stringMatching(png));
+  await click(closePhotos);
+  await deleteFlowers();
+  await click(undo);
+  await click(closePhotos);
+  await expect.poll(() => onDisk(libraryOwner)).toEqual(beforeDelete);
+  await click(page.getByRole("button", { name: "Page 3", exact: true }));
+  await click(page.getByRole("button", { name: /^Photos/ }));
+  await deleteFlowers();
+  await click(closePhotos);
+  const withoutFlowers = { files: beforeDelete.files.filter(({ entry }) => entry.name !== "Flowers.png"), held: [] };
+  await expect.poll(() => onDisk(libraryOwner)).toEqual(withoutFlowers);
+  const interrupted = beforeDelete.files.find(({ entry }) => entry.name === "Flowers.png");
+  if (!interrupted) throw new Error("Missing the deleted photo");
+  await onDisk(libraryOwner, interrupted);
+  await click(page.getByRole("button", { name: "Page 3", exact: true }));
+  await click(page.getByRole("button", { name: /^Photos/ }));
+  await expect.element(piano).toBeVisible();
+  await expect.element(flowers).not.toBeInTheDocument();
+  await expect.poll(() => onDisk(libraryOwner)).toEqual(withoutFlowers);
   // spec/app/files.md, "Email it to someone else opens a draft without sending it"; spec/app/email.md, "Attachment actions preserve exact asset and message identity"; spec/app/email.md, "Back and Close keep a composer worth keeping and close an empty one"
   await expect.element(page.getByText("From Ruth · Lunch on Sunday?")).toBeVisible();
   await click(page.getByRole("button", { name: "Close Photos" }));
@@ -545,7 +606,7 @@ it("See all my email in one place", async () => {
   await click(page.getByRole("button", { name: "Susan" }));
   await expect.element(subject()).toHaveValue("A photo");
   await expect.element(page.getByRole("img", { name: "Piano.png" })).toBeVisible();
-  const deviceFiles = await library(libraryOwner, 1);
+  const deviceFiles = await library(libraryOwner, 2);
   try {
     await new Promise<void>((resolve, reject) => {
       const transaction = deviceFiles.transaction("files", "readwrite");
@@ -555,7 +616,7 @@ it("See all my email in one place", async () => {
       const stored = store.getAll();
       stored.onsuccess = () => {
         try {
-          const row = Schema.decodeUnknownSync(Schema.Array(Schema.Struct({ entry: FileEntry, data: Schema.String })))(stored.result)
+          const row = Schema.decodeUnknownSync(SavedRows)(stored.result)
             .find(({ entry }) => entry.name === "Piano.png");
           const source = row?.entry.source;
           if (!row || !source) throw new Error("Missing the saved source photo");
@@ -1249,6 +1310,8 @@ it('Take a photo for an email on the tablet (spec/app/files.md, "A photo taken o
       commit: ({ id }) => { entries = [taken]; return Promise.resolve({ id }); },
       saveAttachments: () => Promise.reject(new Error("No mail attachment is saved in this journey")),
       remove: () => Promise.reject(new Error("No photo is removed in this journey")),
+      restore: () => Promise.reject(new Error("No photo is restored in this journey")),
+      forget: () => Promise.reject(new Error("No photo is removed in this journey")),
     },
   }));
   const view = tabletView(runtime);

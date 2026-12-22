@@ -1,12 +1,13 @@
-// spec/app/files.md, "Story: Find and open something I saved"; spec/app/files.md, "Story: Save, share and remove the chosen file"; spec/app/files.md, "Email it to someone else opens a draft without sending it"
+// spec/app/files.md, "Story: Find and open something I saved"; spec/app/files.md, "Story: Save, share and remove the chosen file"; spec/app/files.md, "Email it to someone else opens a draft without sending it"; spec/app/files.md, "Delete takes the photo or paper away at once, with Undo, and does not delete its source email"
 import type { Accepted, SentBy } from "../gen/_machine.ts"
 import { sentBy } from "./actors.auth.vibe"
 import {
   apply, type admits as fileAdmits, type Files, type Event, type SavedFile, enabled, fileAt, findFileAction,
-  graceFilesCaptureCall, graceFilesCloseCall, graceFilesListCall, graceFilesOpenCall, graceFilesPreviewCall, graceFilesRemoveCall,
-  initial, isPaged, photos as libraryPhotos, type step, validCatalog, type ValidCatalog,
+  graceFilesCaptureCall, graceFilesCloseCall, graceFilesForgetCall, graceFilesListCall, graceFilesOpenCall, graceFilesPreviewCall, graceFilesRemoveCall, graceFilesRestoreCall,
+  initial, isPaged, photos as libraryPhotos, sameAsset, type step, validCatalog, type ValidCatalog,
 } from "../gen/app__files.effect.vibe"
 import { enabled as deskEnabled, Machine as Workspaces } from "../gen/app__workspace.effect.vibe"
+import { lifetimeMs } from "../gen/app__notices.effect.vibe"
 import { graceAccountStatusCall, householdRequestAllowed, Machine as Setup } from "../gen/app__setup.effect.vibe"
 import { CarePlatform } from "./carePlatform.vibe"
 import { HouseholdEnclave, type EnclaveSyncClient } from "./enclaveClient.vibe"
@@ -34,7 +35,7 @@ export type FileHome = { photos: { src: string; alt: string }[]; document?: { na
 type Command =
   | { kind: "open"; id: string }
   | { kind: "deletePhoto" | "deleteFile"; id: string; lease: string; generation: number }
-  | { kind: "undoDelete" }
+  | { kind: "undoDelete" | "forgetDeleted" }
   | { kind: "sharePhoto"; id: string; lease: string; generation: number }
   | { kind: "sendToFamily"; id: string; lease: string; generation: number; member: string; name?: string; fileKind?: "photo" | "document" }
   | { kind: "startSlideshow" | "stopSlideshow" | "nextSlide" | "advanceSlide" }
@@ -94,12 +95,14 @@ type FileContentAccess = {
   enclave: EnclaveSyncClient | undefined
   careOption: Option.Option<CarePlatform.Shape>
   latest: SubscriptionRef.SubscriptionRef<FileSnapshot>
+  scope: Scope.Scope
+  serial: Semaphore.Semaphore
   advance: <E extends Event>(ready: Ready, event: E, actor: (typeof fileAdmits)[E["type"]][number]) => ({ ready: Ready; proof: Accepted<"app__files", E> })!FilesRejected
   keep: (ready: Ready) => void!FilesRejected
   exposeCatalog: (ready: Ready) => void!FilesRejected
 }
 
-function fileContents({ port, enclave, careOption, latest, advance, keep, exposeCatalog }: FileContentAccess) {
+function fileContents({ port, enclave, careOption, latest, scope, serial, advance, keep, exposeCatalog }: FileContentAccess) {
 
   effect function clearBusy(lease: string) {
     const current = try SubscriptionRef.get(latest)
@@ -175,17 +178,7 @@ function fileContents({ port, enclave, careOption, latest, advance, keep, expose
         effect (event, by) => (try advance({ ...removing, busy: false, image: event.fileReceipt.succeeded ? undefined : ready.image }, event, by)).proof,
       )
       if (succeeded) {
-        if (enclave !== undefined && enclave.configured) {
-          const canDelete = Option.isNone(careOption)
-            ? true
-            : (effect {
-                const snap = try careOption.value.snapshot()
-                return householdRequestAllowed(snap.householdReach, snap.householdReach.caller, "/api/product/enclave/documents")
-              })
-          if (typeof canDelete === "boolean" ? canDelete : (try canDelete)) {
-            enclave.deleteDocument(id) catch () => undefined
-          }
-        }
+        try endHoldWithNotice(removing)
         const after = try SubscriptionRef.get(latest)
         if (after.kind === "ready" && after.lease === ready.lease) try exposeCatalog(after)
       }
@@ -193,7 +186,64 @@ function fileContents({ port, enclave, careOption, latest, advance, keep, expose
     }, clearBusy(ready.lease))
   }
 
-  return { readSelected, importOwner, deleteFile }
+  effect function undoDelete(ready: Ready) {
+    if (!port || !enabled(ready.model, { type: "undoDelete" }, "FileUser")) return false
+    const { removed } = ready.model
+    const { ready: restoring } = try advance({ ...ready, busy: true }, { type: "undoDelete" }, "FileUser")
+    return try Effect.ensuring(effect {
+      const { result: restored } = try invokeNativeCall(
+        graceFilesRestoreCall,
+        () => Effect.orElseSucceed(
+          Effect.map(
+            Effect.flatMap(
+              runNativeCall(graceFilesRestoreCall.instance, nativePlatformFor(graceFilesRestoreCall.instance), () => tryPromise(() => port.restore({ lease: ready.lease, id: removed.id }))),
+              Schema.decodeUnknownEffect(Entry),
+            ),
+            (entry) => entry.name === removed.name && sameAsset(savedFile(entry, ready.owner, ready.lease), removed),
+          ),
+          () => false,
+        ),
+        (ok, type) => ({ type, fileReceipt: { owner: ready.lease, generation: restoring.model.generation, id: "", succeeded: ok, evidence: ok ? "device-restore" : "" } }),
+        sentBy("FileStore"),
+        effect (event, by) => (try advance({ ...restoring, busy: false }, event, by)).proof,
+      )
+      if (restored) {
+        const after = try SubscriptionRef.get(latest)
+        if (after.kind === "ready" && after.lease === ready.lease) try exposeCatalog(after)
+      } else try endHoldWithNotice(restoring)
+      return restored
+    }, clearBusy(ready.lease))
+  }
+
+  effect function forgetFamilyCopy(id: string) {
+    if (enclave === undefined || !enclave.configured) return
+    if (Option.isSome(careOption)) {
+      const snap = try careOption.value.snapshot()
+      if (!householdRequestAllowed(snap.householdReach, snap.householdReach.caller, "/api/product/enclave/documents")) return
+    }
+    enclave.deleteDocument(id) catch () => undefined
+  }
+
+  effect function forgetDeleted(ready: Ready) {
+    if (!port || !enabled(ready.model, { type: "forgetDeleted" }, "FileHost")) return ready
+    const { id } = ready.model.removed
+    const { ready: settled } = try advance(ready, { type: "forgetDeleted" }, "FileHost")
+    queryNativeCall(graceFilesForgetCall.instance, nativePlatformFor(graceFilesForgetCall.instance), () => tryPromise(() => port.forget({ lease: ready.lease, id }))) catch () => undefined
+    try fork.in(scope) forgetFamilyCopy(id)
+    return settled
+  }
+
+  effect function endHoldWithNotice(offered: Ready) {
+    try fork.in(scope) Effect.ignore(effect {
+      try Effect.sleep(lifetimeMs("Undo"))
+      try serial.withPermit(effect {
+        const current = try SubscriptionRef.get(latest)
+        if (current.kind === "ready" && current.lease === offered.lease && current.model.generation === offered.model.generation) try forgetDeleted(current)
+      })
+    })
+  }
+
+  return { readSelected, importOwner, deleteFile, undoDelete, forgetFamilyCopy, forgetDeleted }
 }
 
 function loadMissingThumbs(port: FileStorage.Shape["port"], lease: string, entries: readonly SavedFile[], thumbs: Record<string, string>) {
@@ -344,23 +394,6 @@ function createSlideshowAndShareOps(
     return true
   }
 
-  effect function undoDelete(ready: Ready) {
-    if (!enabled(ready.model, { type: "undoDelete" }, "FileUser")) return false
-    const { ready: restoring } = try advance({ ...ready, busy: true }, { type: "undoDelete" }, "FileUser")
-    const { ready: after } = try advance({ ...restoring, busy: false }, {
-      type: "writeResult",
-      fileReceipt: {
-        owner: ready.lease,
-        generation: restoring.model.generation,
-        id: restoring.model.pendingId,
-        succeeded: true,
-        evidence: "device-undo",
-      },
-    }, "FileStore")
-    try exposeCatalog(after)
-    return true
-  }
-
   effect function sendToFamily(ready: Ready, command: Extract<Command, { kind: "sendToFamily" }>) {
     if (ready.lease !== command.lease || !enabled(ready.model, { type: "sendToFamily", id: command.id, generation: command.generation, member: command.member }, "FileUser")) {
       return false
@@ -398,7 +431,7 @@ function createSlideshowAndShareOps(
     return succeeded
   }
 
-  return { stopSlideshowFiber, cancelSpeech, startSlideshow, stopSlideshow, undoDelete, sendToFamily }
+  return { stopSlideshowFiber, cancelSpeech, startSlideshow, stopSlideshow, sendToFamily }
 }
 
 effect function watchFileLibraryStreams(
@@ -414,6 +447,7 @@ effect function watchFileLibraryStreams(
   stopSlideshowFiber: () => void!!,
   cancelSpeech: () => void!!,
   setLastTab: (tab: Files["tab"]) => void,
+  forgetFamilyCopy: (id: string) => void!!,
   sharedLibrary: Option.Option<Library.Shape>,
 ) {
   if (port?.addListener) try watchAttachmentImports(port, latest, serial, keep)
@@ -444,6 +478,7 @@ effect function watchFileLibraryStreams(
       const closed = apply(prior.model, closeEvent, sentBy(closeEvent.type === "restartFiles" ? "FileHost" : "FileUser")) catch () => undefined
       if (closed !== undefined && Option.isSome(sharedLibrary)) try sharedLibrary.value.sync(closed.state)
       if (port) runNativeCall(graceFilesCloseCall.instance, nativePlatformFor(graceFilesCloseCall.instance), () => tryPromise(() => port.close({ lease: prior.lease }))) catch () => undefined
+      if (!ownerChanged && enabled(prior.model, { type: "forgetDeleted" }, "FileHost")) try fork.scoped forgetFamilyCopy(prior.model.removed.id)
     }
     try SubscriptionRef.set(latest, { kind: !visible ? "out" : !owner ? "signedOut" : !port ? "unsupported" : "opening" })
     if (visible && owner && port) try fork.scoped serial.withPermit(openLibrary())
@@ -645,12 +680,12 @@ export const fileLibrary = (account: AccountBridge | undefined) => Layer.effect(
   }
 
   const enclave = Option.isSome(enclaveOption) ? enclaveOption.value.client : undefined
-  const { readSelected, importOwner, deleteFile } = fileContents({ port, enclave, careOption, latest, advance, keep, exposeCatalog })
+  const { readSelected, importOwner, deleteFile, undoDelete, forgetFamilyCopy, forgetDeleted } = fileContents({ port, enclave, careOption, latest, scope, serial, advance, keep, exposeCatalog })
 
   const sharePhoto = (ready: Ready, command: Extract<Command, { kind: "sharePhoto" }>) =>
     sharePhotoViaHandoff(ready, command, desk, mail, handoff, keep)
 
-  const { stopSlideshowFiber, cancelSpeech, startSlideshow, stopSlideshow, undoDelete, sendToFamily } =
+  const { stopSlideshowFiber, cancelSpeech, startSlideshow, stopSlideshow, sendToFamily } =
     createSlideshowAndShareOps(port, latest, serial, scope, careOption, advance, keep, exposeCatalog)
 
   const advanceHost = (ready: Ready, event: SentBy<Event, typeof fileAdmits, "FileHost">) => advance(ready, event, "FileHost")
@@ -662,13 +697,16 @@ export const fileLibrary = (account: AccountBridge | undefined) => Layer.effect(
       return true
     }
     if (!(try admitted())) return false
-    const current = try SubscriptionRef.get(latest)
-    if (command.kind === "retry" && current.kind === "unavailable") {
+    const shown = try SubscriptionRef.get(latest)
+    if (command.kind === "retry" && shown.kind === "unavailable") {
       try openLibrary()
       return true
     }
-    if (current.kind !== "ready" || current.busy) return false
+    if (shown.kind !== "ready" || shown.busy) return false
+    if (command.kind === "undoDelete") return try undoDelete(shown)
+    const current = try forgetDeleted(shown)
     switch (command.kind) {
+      case "forgetDeleted": return current !== shown
       case "retry":
         if (current.model.selected) {
           if (isPaged(fileAt(current.model, current.model.selected).kind) && current.model.contentReady) return try readSelected(current)
@@ -682,8 +720,6 @@ export const fileLibrary = (account: AccountBridge | undefined) => Layer.effect(
         try stopSlideshowFiber()
         try cancelSpeech()
         return try deleteFile(current, command)
-      case "undoDelete":
-        return try undoDelete(current)
       case "sharePhoto": return try sharePhoto(current, command)
       case "sendToFamily": return try sendToFamily(current, command)
       case "startSlideshow": return try startSlideshow(current)
@@ -771,7 +807,7 @@ export const fileLibrary = (account: AccountBridge | undefined) => Layer.effect(
     })
   }
 
-  try watchFileLibraryStreams(account, port, desk, setup, latest, home, serial, keep, openLibrary, stopSlideshowFiber, cancelSpeech, (next) => { lastTab = next }, sharedLibrary)
+  try watchFileLibraryStreams(account, port, desk, setup, latest, home, serial, keep, openLibrary, stopSlideshowFiber, cancelSpeech, (next) => { lastTab = next }, forgetFamilyCopy, sharedLibrary)
   return {
     changes: SubscriptionRef.changes(latest),
     home: SubscriptionRef.changes(home),

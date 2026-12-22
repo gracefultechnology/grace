@@ -198,6 +198,7 @@ function inferFileMime(filename: string, bytes: Buffer): { readonly kind: "photo
 export function createDesktopFilesStore(): DesktopFilesStore {
   const files = new Map<string, StoredFileEntry>();
   const leases = new Set<string>();
+  let held: { readonly lease: string; readonly entry: StoredFileEntry } | undefined;
 
   const toCatalogEntry = (entry: StoredFileEntry) => ({
     id: entry.id,
@@ -240,6 +241,7 @@ export function createDesktopFilesStore(): DesktopFilesStore {
     if (method === "close") {
       const lease = asString(payload.lease);
       if (lease) leases.delete(lease);
+      if (held?.lease === lease) held = undefined;
       return {};
     }
     if (method === "list") {
@@ -293,7 +295,22 @@ export function createDesktopFilesStore(): DesktopFilesStore {
     }
     if (method === "remove") {
       const id = asString(payload.id);
-      if (id) files.delete(id);
+      const entry = files.get(id);
+      held = entry ? { lease: asString(payload.lease), entry } : undefined;
+      files.delete(id);
+      return {};
+    }
+    if (method === "restore") {
+      if (held === undefined || held.lease !== asString(payload.lease) || held.entry.id !== asString(payload.id)) {
+        throw new Error("That file is no longer held");
+      }
+      const { entry } = held;
+      held = undefined;
+      files.set(entry.id, entry);
+      return toCatalogEntry(entry);
+    }
+    if (method === "forget") {
+      if (held?.entry.id === asString(payload.id)) held = undefined;
       return {};
     }
     if (method === "commit") {
