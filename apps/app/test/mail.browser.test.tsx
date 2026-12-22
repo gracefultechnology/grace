@@ -560,6 +560,12 @@ it("See all my email in one place", async () => {
   await expect.element(page.getByRole("img", { name: "Flowers.png" })).toHaveAttribute("src", expect.stringMatching(png));
   await click(closePhotos);
   await deleteFlowers();
+  await click(undo);
+  await click(closePhotos);
+  await expect.poll(() => onDisk(libraryOwner)).toEqual(beforeDelete);
+  await click(page.getByRole("button", { name: "Page 3", exact: true }));
+  await click(page.getByRole("button", { name: /^Photos/ }));
+  await deleteFlowers();
   await click(closePhotos);
   const withoutFlowers = { files: beforeDelete.files.filter(({ entry }) => entry.name !== "Flowers.png"), held: [] };
   await expect.poll(() => onDisk(libraryOwner)).toEqual(withoutFlowers);

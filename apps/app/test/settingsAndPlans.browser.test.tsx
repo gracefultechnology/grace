@@ -217,6 +217,7 @@ it('Remove the chosen saved photo (spec/app/files.md, "Story: Save, share and re
   let entries: (typeof photo | typeof attachment)[] = [photo];
   const transfers: string[] = [];
   const removals: string[] = [];
+  const forgotten: string[] = [];
   const runtime = ManagedRuntime.make(application(undefined, undefined, {
     native: true,
     files: {
@@ -260,6 +261,7 @@ it('Remove the chosen saved photo (spec/app/files.md, "Story: Save, share and re
       restore: () => Promise.reject(new Error("No photo is restored in this journey")),
       forget: (request) => {
         expect(request).toEqual({ lease, id: photo.id });
+        forgotten.push(request.id);
         return Promise.resolve();
       },
     },
@@ -280,6 +282,12 @@ it('Remove the chosen saved photo (spec/app/files.md, "Story: Save, share and re
   await expect.poll(() => removals).toEqual([photo.id, photo.id]);
   await expect.element(page.getByRole("button", { name: "Add a photo" })).toBeVisible();
   expect(page.getByRole("button", { name: photo.name }).query()).toBeNull();
+  // spec/app/files.md, "Delete takes the photo or paper away at once, with Undo, and does not delete its source email"
+  const undo = page.getByRole("button", { name: "Undo", exact: true });
+  await expect.element(undo).toBeVisible();
+  expect(forgotten).toEqual([]);
+  await expect.poll(() => forgotten, { timeout: 15_000 }).toEqual([photo.id]);
+  await expect.element(undo).not.toBeInTheDocument();
 
   const handoff = () => act(() => { incoming = request; notify(); return Promise.resolve(); });
   await tap("Close Photos");
@@ -299,7 +307,7 @@ it('Remove the chosen saved photo (spec/app/files.md, "Story: Save, share and re
   await expect.element(page.getByRole("button", { name: "Add a file" })).toBeVisible();
   expect(entries).toEqual([attachment]);
   expect(transfers).toEqual([request, request, request]);
-});
+}, 30_000);
 
 it('Use a standalone vault and private typed guidance (spec/app/index.md, "Story: Manage my saved passwords privately")', async () => {
   let lockRequests = 0;

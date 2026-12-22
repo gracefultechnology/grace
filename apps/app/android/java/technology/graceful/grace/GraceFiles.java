@@ -197,8 +197,8 @@ public final class GraceFiles extends Plugin {
   return new File(cacheDir(lease.owner()), id + "-" + file.lastModified() + "-" + file.length() + ".pages");
  }
 
- private void discardCacheFiles(Lease lease, String id) {
-  File dir = new File(getContext().getCacheDir(), "grace-file-cache/" + lease.owner());
+ private void discardCacheFiles(String owner, String id) {
+  File dir = new File(getContext().getCacheDir(), "grace-file-cache/" + owner);
   File[] matches = dir.listFiles((d, name) -> name.startsWith(id + "-") && (name.endsWith(".thumb") || name.endsWith(".pages")));
   if (matches != null) for (File match : matches) match.delete();
  }
@@ -228,22 +228,23 @@ public final class GraceFiles extends Plugin {
   return found == null ? new File[0] : found;
  }
 
- private void sweepFolder(File parent) {
+ private void sweepFolder(String owner, File parent) {
   for (File folder : folders(parent)) {
    String name = folder.getName();
    if (!name.startsWith(HELD) && !name.startsWith(LEGACY_REMOVED)) continue;
-   if (held == null || !held.folder().equals(folder)) discardDirectory(folder);
+   if (held != null && held.folder().equals(folder)) continue;
+   discardCacheFiles(owner, name.substring(name.indexOf('-') + 1));
+   discardDirectory(folder);
   }
   if (ID.matcher(parent.getName()).matches()) parent.delete();
  }
 
  // spec/app/files.md, "Delete takes the photo or paper away at once, with Undo, and does not delete its source email"
  private void sweepDeleted() {
-  if (held != null && !isLeaseActive(held.lease())) held = null;
   for (File owner : folders(new File(getContext().getNoBackupFilesDir(), "grace-files"))) {
-   sweepFolder(owner);
+   sweepFolder(owner.getName(), owner);
    for (File groups : folders(owner)) {
-    if (groups.getName().startsWith("mail-")) for (File batch : folders(groups)) sweepFolder(batch);
+    if (groups.getName().startsWith("mail-")) for (File batch : folders(groups)) sweepFolder(owner.getName(), batch);
    }
   }
  }
@@ -361,6 +362,7 @@ public final class GraceFiles extends Plugin {
     }
     leases.put(lease.token(), lease);
    }
+   if (held != null && !held.lease().session().equals(session)) held = null;
    sweepDeleted();
    call.resolve(new JSObject().put("lease", lease.token()));
   });
@@ -450,10 +452,11 @@ public final class GraceFiles extends Plugin {
     byte[] jpeg = bytes.toByteArray();
     if (small && !isPdf && page == 0) {
      File target = thumbCacheFile(lease, id, file);
-     File temp = new File(cacheDir(lease.owner()), ".tmp-" + UUID.randomUUID() + ".thumb");
+     File temp = new File(cacheDir(lease.owner()), id + "-" + UUID.randomUUID() + ".tmp.thumb");
      try {
       Files.write(temp.toPath(), jpeg);
       Files.move(temp.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+      if (!file.isFile()) target.delete();
      } catch (IOException ignored) {
       temp.delete();
      }
@@ -708,7 +711,7 @@ public final class GraceFiles extends Plugin {
     moveCurrent(call, lease, folder, kept);
     held = new Held(lease, kept);
     folderIndex.remove(folderKey(lease, id));
-    discardCacheFiles(lease, id);
+    discardCacheFiles(lease.owner(), id);
    }
    call.resolve();
   });
@@ -720,8 +723,10 @@ public final class GraceFiles extends Plugin {
  }
 
  @PluginMethod public void restore(PluginCall call) {
+  Lease lease;
+  synchronized (GracePasswordsOwner.class) { lease = leases.get(call.getString("lease")); }
   perform(call, () -> {
-   Lease lease = current(call);
+   if (lease == null) throw new SecurityException();
    String id = call.getString("id", "");
    Held kept = held(lease, id);
    if (kept == null) throw new IOException("File no longer held");
@@ -736,9 +741,12 @@ public final class GraceFiles extends Plugin {
    }
    JSObject entry = entry(lease, id, item(kept.folder()), false);
    File folder = new File(kept.folder().getParentFile(), id);
-   moveCurrent(call, lease, kept.folder(), folder);
+   synchronized (GracePasswordsOwner.class) {
+    if (!lease.session().equals(session())) throw new SecurityException();
+    Files.move(kept.folder().toPath(), folder.toPath(), StandardCopyOption.ATOMIC_MOVE);
+   }
    held = null;
-   folderIndex.put(folderKey(lease, id), folder);
+   if (isLeaseActive(lease)) folderIndex.put(folderKey(lease, id), folder);
    call.resolve(entry);
   });
  }

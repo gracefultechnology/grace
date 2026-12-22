@@ -7,6 +7,7 @@ import {
   initial, isPaged, photos as libraryPhotos, sameAsset, type step, validCatalog, type ValidCatalog,
 } from "../gen/app__files.effect.vibe"
 import { enabled as deskEnabled, Machine as Workspaces } from "../gen/app__workspace.effect.vibe"
+import { lifetimeMs } from "../gen/app__notices.effect.vibe"
 import { graceAccountStatusCall, householdRequestAllowed, Machine as Setup } from "../gen/app__setup.effect.vibe"
 import { CarePlatform } from "./carePlatform.vibe"
 import { HouseholdEnclave, type EnclaveSyncClient } from "./enclaveClient.vibe"
@@ -95,12 +96,13 @@ type FileContentAccess = {
   careOption: Option.Option<CarePlatform.Shape>
   latest: SubscriptionRef.SubscriptionRef<FileSnapshot>
   scope: Scope.Scope
+  serial: Semaphore.Semaphore
   advance: <E extends Event>(ready: Ready, event: E, actor: (typeof fileAdmits)[E["type"]][number]) => ({ ready: Ready; proof: Accepted<"app__files", E> })!FilesRejected
   keep: (ready: Ready) => void!FilesRejected
   exposeCatalog: (ready: Ready) => void!FilesRejected
 }
 
-function fileContents({ port, enclave, careOption, latest, scope, advance, keep, exposeCatalog }: FileContentAccess) {
+function fileContents({ port, enclave, careOption, latest, scope, serial, advance, keep, exposeCatalog }: FileContentAccess) {
 
   effect function clearBusy(lease: string) {
     const current = try SubscriptionRef.get(latest)
@@ -176,6 +178,7 @@ function fileContents({ port, enclave, careOption, latest, scope, advance, keep,
         effect (event, by) => (try advance({ ...removing, busy: false, image: event.fileReceipt.succeeded ? undefined : ready.image }, event, by)).proof,
       )
       if (succeeded) {
+        try endHoldWithNotice(removing)
         const after = try SubscriptionRef.get(latest)
         if (after.kind === "ready" && after.lease === ready.lease) try exposeCatalog(after)
       }
@@ -207,7 +210,7 @@ function fileContents({ port, enclave, careOption, latest, scope, advance, keep,
       if (restored) {
         const after = try SubscriptionRef.get(latest)
         if (after.kind === "ready" && after.lease === ready.lease) try exposeCatalog(after)
-      }
+      } else try endHoldWithNotice(restoring)
       return restored
     }, clearBusy(ready.lease))
   }
@@ -228,6 +231,16 @@ function fileContents({ port, enclave, careOption, latest, scope, advance, keep,
     queryNativeCall(graceFilesForgetCall.instance, nativePlatformFor(graceFilesForgetCall.instance), () => tryPromise(() => port.forget({ lease: ready.lease, id }))) catch () => undefined
     try fork.in(scope) forgetFamilyCopy(id)
     return settled
+  }
+
+  effect function endHoldWithNotice(offered: Ready) {
+    try fork.in(scope) Effect.ignore(effect {
+      try Effect.sleep(lifetimeMs("Undo"))
+      try serial.withPermit(effect {
+        const current = try SubscriptionRef.get(latest)
+        if (current.kind === "ready" && current.lease === offered.lease && current.model.generation === offered.model.generation) try forgetDeleted(current)
+      })
+    })
   }
 
   return { readSelected, importOwner, deleteFile, undoDelete, forgetFamilyCopy, forgetDeleted }
@@ -667,7 +680,7 @@ export const fileLibrary = (account: AccountBridge | undefined) => Layer.effect(
   }
 
   const enclave = Option.isSome(enclaveOption) ? enclaveOption.value.client : undefined
-  const { readSelected, importOwner, deleteFile, undoDelete, forgetFamilyCopy, forgetDeleted } = fileContents({ port, enclave, careOption, latest, scope, advance, keep, exposeCatalog })
+  const { readSelected, importOwner, deleteFile, undoDelete, forgetFamilyCopy, forgetDeleted } = fileContents({ port, enclave, careOption, latest, scope, serial, advance, keep, exposeCatalog })
 
   const sharePhoto = (ready: Ready, command: Extract<Command, { kind: "sharePhoto" }>) =>
     sharePhotoViaHandoff(ready, command, desk, mail, handoff, keep)

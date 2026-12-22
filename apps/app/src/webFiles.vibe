@@ -72,6 +72,7 @@ effect function transactOne<A>(owner: string, mode: IDBTransactionMode, id: stri
 export function browserFiles(): FilesPort {
   const leases = new Map<string, Access>()
   const holders = new Map<string, string>()
+  const restoring = new Set<string>()
   type LiveScope = Effect.Success<ReturnType<typeof browserSessionScope>>
   let scopeCheck: Deferred.Deferred<LiveScope | undefined> | undefined
 
@@ -118,7 +119,7 @@ export function browserFiles(): FilesPort {
 
   effect function sweep(owner: string) {
     try Effect.ignore(runTransaction(owner, "readwrite", (files) => files.count(), (_count, stores) => {
-      for (const id of stores.hidden) if (!leases.has(holders.get(id) ?? "")) erase(stores, id)
+      for (const id of stores.hidden) if (!restoring.has(id) && !leases.has(holders.get(id) ?? "")) erase(stores, id)
       return true
     }))
   }
@@ -178,18 +179,30 @@ export function browserFiles(): FilesPort {
     })),
     remove: ({ lease, id }) => runPromise(readOne(lease, "readwrite", id, (row, stores) => {
       if (!row || row.entry.kind === "video") return undefined
-      for (const earlier of stores.hidden) erase(stores, earlier)
+      for (const earlier of stores.hidden) if (!restoring.has(earlier)) erase(stores, earlier)
       stores.held.put(true, id)
       holders.clear()
       holders.set(id, lease)
       return true
     }) |> Effect.asVoid(%)),
-    restore: ({ lease, id }) => runPromise(read(lease, "readwrite", (rows, { held, hidden }) => {
-      const kept = hidden.has(id) && holders.get(id) === lease ? rows.find((row) => row.entry.id === id) : undefined
-      if (!kept || rows.some((row) => !hidden.has(row.entry.id) && sourceIdentity(row.entry.source) === sourceIdentity(kept.entry.source))) return undefined
-      held.delete(id)
-      return kept.entry
-    })),
+    restore: ({ lease, id }) => runPromise(effect {
+      const saved = leases.get(lease)
+      if (!saved || holders.get(id) !== lease) throw new BrowserFilesUnavailable()
+      restoring.add(id)
+      return try Effect.ensuring(effect {
+        const now = try liveScope()
+        if (now === undefined || saved.owner !== now.owner || saved.session !== now.session) throw new BrowserFilesUnavailable()
+        return try transact(saved.owner, "readwrite", (rows, { held, hidden }) => {
+          const kept = hidden.has(id) ? rows.find((row) => row.entry.id === id) : undefined
+          if (!kept || rows.some((row) => !hidden.has(row.entry.id) && sourceIdentity(row.entry.source) === sourceIdentity(kept.entry.source))) return undefined
+          held.delete(id)
+          return kept.entry
+        })
+      }, effect {
+        restoring.delete(id)
+        if (!leases.has(lease)) try sweep(saved.owner)
+      })
+    }),
     forget: ({ lease, id }) => runPromise(readOne(lease, "readwrite", id, (_row, stores) => {
       if (stores.hidden.has(id)) erase(stores, id)
       return true

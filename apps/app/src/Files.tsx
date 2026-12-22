@@ -597,7 +597,7 @@ export function Files({ mode, onClose, ...cover }: Covered & { mode?: "photos" |
     if (command.kind === "sharePhoto" || command.kind === "sendToFamily") {
       setToastState(null);
       setUnshared(command.id);
-    } else if (command.kind !== "forgetDeleted") {
+    } else if (command.kind !== "forgetDeleted" && command.kind !== "undoDelete") {
       setFailed(true);
     }
   });
