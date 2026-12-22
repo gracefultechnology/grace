@@ -10,8 +10,9 @@ import { application } from "../src/app.vibe";
 import { CarePlatform, type CareBoundary } from "../src/carePlatform.vibe";
 import type { GraceUpdaterPlugin, GraceUpdaterSnapshot } from "../src/updaterPlugin.ts";
 import type { Runtime } from "../src/useApp.ts";
+import { setTabletOnline } from "./careFixtures.ts";
 import { liveCallWithAnna } from "./liveCall.ts";
-import { actOnScreen, mount } from "./screen.tsx";
+import { actOnScreen, mount, signInToGrace } from "./screen.tsx";
 import "../src/main.css";
 
 actOnScreen();
@@ -181,14 +182,17 @@ it('Rejects bad signer and downgrade (spec/app/updates.md, "Only a newer candida
     osStatus: "unavailable",
   };
   const { updater } = await openAbout(base);
-  const rejectedOffers: readonly GraceUpdaterSnapshot[] = [
-    { ...base, status: "ready-to-install", candidateVersionCode: 1006, candidateVersionName: "0.1.6", candidateSignerSha256: "0".repeat(64) },
-    { ...base, status: "ready-to-install", candidateVersionCode: 1004, candidateVersionName: "0.1.4", candidateSignerSha256: PIN },
+  const upToDate = page.getByText(/Everything is up to date\./);
+  const failed = page.getByText("Couldn't check for updates right now.");
+  const rejectedOffers: readonly { offer: GraceUpdaterSnapshot; shown: typeof failed; hidden: typeof failed }[] = [
+    { offer: { ...base, status: "ready-to-install", candidateVersionCode: 1006, candidateVersionName: "0.1.6", candidateSignerSha256: "0".repeat(64) }, shown: failed, hidden: upToDate },
+    { offer: { ...base, status: "ready-to-install", candidateVersionCode: 1004, candidateVersionName: "0.1.4", candidateSignerSha256: PIN }, shown: upToDate, hidden: failed },
   ];
-  for (const offer of rejectedOffers) {
+  for (const { offer, shown, hidden } of rejectedOffers) {
     updater.setHandlers({ check: () => offer });
     await tapMatch(/^Check for updates/);
-    await expect.element(page.getByText(/Everything is up to date\./)).toBeVisible();
+    await expect.element(shown).toBeVisible();
+    await expect.element(hidden).not.toBeInTheDocument();
     await expect.element(page.getByRole("button", { name: /^Install update/ })).not.toBeInTheDocument();
   }
 });
@@ -257,6 +261,57 @@ it('Waits for a live call to end before installing (spec/app/updates.md, "Busy a
   await act(() => runtime.runPromise(Effect.flatMap(CarePlatform, (care) => care.hangUp())));
   await expect.element(page.getByRole("button", { name: /^Install update/ })).toBeVisible();
   await expect.poll(() => updater.callChanges.at(-1)).toBe(false);
+  expect(updater.installCalls()).toBe(0);
+});
+
+it('Waits for a photo being taken before installing (spec/app/updates.md, "Busy activity defers installation and system updates appear only on Grace OS")', async () => {
+  const updater = fakeUpdater({
+    ...managedTablet,
+    installPermissionGranted: false,
+    installedVersionCode: 1000,
+    installedVersionName: "0.1.0",
+    expectedSignerSha256: PIN,
+    status: "ready-to-install",
+    candidateVersionCode: 1002,
+    candidateVersionName: "0.1.2",
+    candidateSignerSha256: PIN,
+    osStatus: "unavailable",
+  });
+  const camera = Promise.withResolvers<unknown>();
+  let cameraOpened = 0;
+  const unused = () => Promise.reject(new Error("Only the camera is used in this journey"));
+  const runtime: Runtime = ManagedRuntime.make(application(undefined, undefined, {
+    native: true,
+    updater: updater.plugin,
+    files: {
+      open: () => Promise.resolve({ lease: "6809777f-9d01-4857-8b5f-5ed6d7376f62" }),
+      close: () => Promise.resolve(),
+      list: () => Promise.resolve({ entries: [] }),
+      capture: () => {
+        cameraOpened += 1;
+        return camera.promise;
+      },
+      preview: unused, content: unused, pick: unused, commit: unused, saveAttachments: unused, remove: unused, restore: unused, forget: unused,
+    },
+  }));
+  await mount(runtime);
+  await setTabletOnline(runtime, true);
+  await signInToGrace(runtime);
+  await tap("Page 3");
+  await tapMatch(/^Photos\b/);
+  await tap("Take photo");
+  await expect.poll(() => cameraOpened).toBe(1);
+  await expect.poll(() => updater.busyChanges.at(-1)).toBe(true);
+  expect(updater.callChanges.at(-1)).toBe(false);
+
+  await act(() => {
+    camera.reject(Object.assign(new Error("She backed out of the camera"), { code: "cancelled" }));
+    return Promise.resolve();
+  });
+  await expect.poll(() => updater.busyChanges.at(-1)).toBe(false);
+  await tap("Settings");
+  await tap("About this tablet");
+  await expect.element(page.getByRole("button", { name: /^Install update/ })).toBeVisible();
   expect(updater.installCalls()).toBe(0);
 });
 

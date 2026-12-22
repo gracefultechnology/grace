@@ -12,6 +12,7 @@ import {
 import { Machine as Workspaces, type Workspace } from "../gen/app__workspace.effect.vibe"
 import { CarePlatform, isRemoteSessionStoppable } from "./carePlatform.vibe"
 import type { CarePlatformSnapshot } from "./care/model.vibe"
+import { FileStorage } from "./files.vibe"
 import type { GraceUpdaterPlugin } from "./updaterPlugin.ts"
 
 schema UpdaterSnapshot {
@@ -87,7 +88,7 @@ function mapOsStatus(value: UpdaterSnapshot["osStatus"], osImage: boolean): OsUp
   return value === "not-set-up" ? "OsNotSetUp" : "OsNotChecked"
 }
 
-function tabletActivity(w: Workspace, care: CarePlatformSnapshot): TabletActivity {
+function tabletActivity(w: Workspace, care: CarePlatformSnapshot, additions: number): TabletActivity {
   const turn = w.assistant.conversation.turn
   const voiceActive = turn === "Listening" || turn === "Thinking" || turn === "Speaking"
   const wakeActive = w.wake.phase !== "Dormant"
@@ -97,6 +98,7 @@ function tabletActivity(w: Workspace, care: CarePlatformSnapshot): TabletActivit
   return {
     speaking: voiceActive || wakeActive,
     paying: commitmentActive,
+    capturing: additions > 0,
     inCall: phase === "Ringing" || phase === "Live" || isRemoteSessionStoppable(sharePhase),
   }
 }
@@ -201,6 +203,7 @@ export function updates(plugin: GraceUpdaterPlugin | undefined) {
     const machine = try UpdatesMachine
     const workspace = try Workspaces
     const care = try CarePlatform
+    const { additions } = try FileStorage
     const nativeAvailable = plugin !== undefined
     const metaRef = try Ref.make(defaultMeta(nativeAvailable))
     const view = try SubscriptionRef.make<UpdateView>({ machine: try machine.get(), meta: try Ref.get(metaRef) })
@@ -222,8 +225,8 @@ export function updates(plugin: GraceUpdaterPlugin | undefined) {
     }
 
     const activities = Stream.changesWith(
-      Stream.map(Stream.zipLatest(workspace.changes, care.changes), ([w, snapshot]) => tabletActivity(w, snapshot)),
-      (a, b) => a.speaking === b.speaking && a.paying === b.paying && a.inCall === b.inCall,
+      Stream.map(Stream.zipLatestAll(workspace.changes, care.changes, SubscriptionRef.changes(additions)), ([w, snapshot, adding]) => tabletActivity(w, snapshot, adding)),
+      (a, b) => a.speaking === b.speaking && a.paying === b.paying && a.capturing === b.capturing && a.inCall === b.inCall,
     )
     try fork.scoped Stream.runForEach(activities, syncActivity)
 
