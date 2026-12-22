@@ -79,7 +79,7 @@ test("the simulator refuses a website's Google sign-in, and finishing it in the 
       { control: website.getByRole("button", { name: "Check and continue in a small window" }), outcome: "The page that asked is not open in this browser." },
       { control: website.getByRole("link", { name: "Members' offers" }), outcome: "This sign-in did not start in this browser." },
     ];
-    await website.getByRole("status").evaluate(() => { globalThis.name = "renamed-by-the-shop"; });
+    await website.getByRole("status").evaluate(() => { window.name = "renamed-by-the-shop"; });
     for (const [index, { control, outcome }] of journeys.entries()) {
       await control.click();
       await expect.poll(async () => (await asked()).length).toBe(index + 1);
