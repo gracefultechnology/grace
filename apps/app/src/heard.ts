@@ -122,7 +122,8 @@ function anyWord(text: string, at: number, kind: number): boolean {
 function isThatIsRight(text: string, i: number, j: number): boolean {
   return wordIs(text, i, j, "right") || wordIs(text, i, j, "correct") || wordIs(text, i, j, "that's") || wordIs(text, i, j, "thats") ||
     wordIs(text, i, j, "that") || wordIs(text, i, j, "is") || wordIs(text, i, j, "it") || wordIs(text, i, j, "please") ||
-    wordIs(text, i, j, "grace") || isYes(text, i, j);
+    wordIs(text, i, j, "grace") || wordIs(text, i, j, "thanks") || wordIs(text, i, j, "thank") || wordIs(text, i, j, "you") ||
+    isYes(text, i, j);
 }
 
 function onlyThatIsRight(text: string, at: number): boolean {

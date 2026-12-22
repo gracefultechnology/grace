@@ -263,8 +263,9 @@ it('A prompt answer is hers and the end of Grace\'s own question is not (spec/ap
   };
   expect([
     heardAs("The morning.", half, 0), heardAs("the afternoon", half, 0), heardAs("the afternoon", half, lastWordsEchoMs),
-    ...["Yes", "Right.", "That\u2019s right", "Correct", "That's it", "No thanks", "Not now"].map((words) => heardAs(words, call, 0)),
-  ]).toEqual([half.chips[0], "Echo", half.chips[1], ...Array.from({ length: 5 }, () => call.chips[0]), call.chips[1], call.chips[1]]);
+    ...["Yes", "Right.", "That\u2019s right", "Correct", "That's it", "Correct, thank you", "That's right, thanks", "No thanks", "Not now"].map((words) => heardAs(words, call, 0)),
+  ]).toEqual([half.chips[0], "Echo", half.chips[1], ...Array.from({ length: 7 }, () => call.chips[0]), call.chips[1], call.chips[1]]);
+  expect(heardAs("Thank you", call, 0)).toBe("Request");
   expect(["That's not right", "That isn't right", "The right one is Tuesday", "Is that right?", "No, five not nine", "No, ring Bob", "Cancel my dentist visit"].map((words) => heardAs(words, call, 0)))
     .toEqual(["Unclear", "Unclear", "Request", "Request", "Request", "Request", "Request"]);
 });

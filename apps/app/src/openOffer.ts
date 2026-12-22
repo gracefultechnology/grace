@@ -79,7 +79,7 @@ export const watchAnswers = ["Yes, show me", "No, go ahead"] as const;
 const cancelOffer = /\b(?:not now|cancel|never ?mind|stop)\b/iu;
 const negativeOffer = /\b(?:no|nope|not|don[’']?t|cancel|never ?mind|stop)\b/iu;
 const openYes = /\b(?:yes|yeah|yep|sure|ok|okay|please|go ahead)\b/iu;
-const thatIsRight = /^\W*(?:right|correct|that(?:[’']?s| is) (?:right|correct|it))\W*$/iu;
+const thatIsRight = /^\W*(?:right|correct|that(?:[’']?s| is) (?:right|correct|it))\W*(?:(?:thanks|thank you|please|grace)\W*)*$/iu;
 const watchNo = /\b(?:no|nope|go ahead|just do it|don[’']?t need|no need|not necessary)\b/iu;
 const watchYes = /\b(?:yes|yeah|yep|sure|ok|okay|please|show|watch)\b/iu;
 

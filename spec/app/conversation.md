@@ -240,8 +240,8 @@ pure def lawHerOwnWordsNeverInterruptGrace(heard: HeardAfterGrace): bool =
 While a question with answer chips waits, a spoken reply answers it only when
 it says the words of exactly one chip, or is a clear yes or a clear no and
 exactly one chip begins that way. "Right", "that's right", "correct" and
-"that's it" are a clear yes when she says nothing else; "that's not right" is
-not. A no with more in it, such as "No, five not nine" or "No, ring Bob", is a
+"that's it" are a clear yes when she says nothing else but a thank you or a please;
+"that's not right" is not. A no with more in it, such as "No, five not nine" or "No, ring Bob", is a
 correction: it is a new request that carries every word of it, never only a no.
 A reply that only repeats words of the
 question or of a chip, such as "open Chase" to "Shall I open the internet and
