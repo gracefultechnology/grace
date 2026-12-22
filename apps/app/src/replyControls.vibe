@@ -1,4 +1,4 @@
-// spec/app/workspace.md, "Story: Open an available control from Grace's reply"
+// spec/app/workspace.md, "Story: Open an available control from Grace's reply"; spec/app/files.md, "Grace's file search reply action binds only the person-admitted search step"
 import type { Accepted, Bound as BoundAction } from "../gen/_machine.ts"
 import { caregiverCallButtonLabel } from "@repo/platform"
 import { personOf } from "@repo/shared"
@@ -42,14 +42,14 @@ import { withhold } from "./private.ts"
 import type { KindWithoutTabletControl } from "./actionVocabulary.ts"
 import type { Action, CareAction } from "./reply.schema.ts"
 import { CarePlatform, type CarePlatformSnapshot, isRemoteSessionStoppable, primaryHelperNameOf, resolveCircleMemberId } from "./carePlatform.vibe"
-import { FileLibrary } from "./fileLibrary.vibe"
+import { type FileFind, FileLibrary, wordsOf } from "./fileLibrary.vibe"
 import { PageCues } from "./pageCues.vibe"
 import { buildWalkthroughReview, Walkthrough, walkthroughOwner } from "./walkthrough.vibe"
 import { walkthroughStepPayload, type WalkthroughStepOperation, type WalkthroughTaskKind } from "./walkthrough.schema.ts"
 
 type Suggested = typeof Action.Type
 type Control =
-  | { kind: "findFile"; title: string; query: string; owner: string }
+  | { kind: "findFile"; title: string; find: FileFind; owner: string }
   | { kind: "workspace"; title: string; event: Event }
   | { kind: "website"; title: string; url: string }
   | { kind: "cancelReview"; title: string; number: number }
@@ -67,7 +67,7 @@ type Bound = { scope: ReplyScope; binding: Binding; messageIndex: number; messag
 export type ReplyOffer = { id: number; labels: string[]; bounds: readonly Bound[]; blocked?: Bound }
 type RequestScene = {
   context: ReplyControlContext; managed: ManagedSnapshot; care: CarePlatformSnapshot
-  fileSearch?: { query: string; owner: string }
+  fileSearch?: { said: readonly string[]; owner: string }
   hasProposal: boolean
   reminders: readonly string[]
 }
@@ -295,8 +295,12 @@ function plan(action: Suggested, w: Workspace, { managed, fileSearch, care, hasP
   const selected = managed.kind === "calendar" ? managed.selected : undefined
   const selectedFor = (entry: string) => selected?.externalId === entry || selected?.title.toLowerCase() === entry.toLowerCase() ? selected : undefined
   switch (action.kind) {
-    case "findFile": return fileSearch && action.query === fileSearch.query
-      ? { kind: "findFile", title: "Find in Files", query: fileSearch.query, owner: fileSearch.owner } : undefined
+    case "findFile": {
+      const { kind, ...find } = action
+      const asked = wordsOf(`${find.query} ${find.person ?? ""}`)
+      return fileSearch && safeText(find.query, 120) && safeText(find.person ?? "", 120) && asked.length > 0 && asked.every((word) => fileSearch.said.includes(word))
+        ? { kind, title: "Find in Files", find, owner: fileSearch.owner } : undefined
+    }
     case "open": return ownerControl("Open " + surfaceName[action.surface], { type: "visit", destination: action.surface })
     case "showSetting": return ownerControl("Show " + settingName[action.page], { type: "chooseSettingsPage", page: action.page })
     case "setTextSize": return ownerControl("Set text size to " + (action.size === "StandardText" ? "Normal" : action.size), { type: "changePreferences", settings: { ...settings, textSize: action.size } })
@@ -515,7 +519,7 @@ export const replyControls = Layer.effect(ReplyControls, effect {
     const lasting = kept.offered.filter(({ bound }) => bound.scope === "UntilSheMovesOn")
     if (lasting.length < kept.offered.length) try keep(lasting)
     switch (choice.kind) {
-      case "findFile": return try files.findFromReply(choice.query, choice.owner)
+      case "findFile": return try files.findFromReply(choice.find, choice.owner)
       case "workspace":
         try desk.send(choice.event, sentBy("Person"))
         return true
@@ -617,14 +621,13 @@ export const replyControls = Layer.effect(ReplyControls, effect {
     capture: effect () => {
       const w = try desk.get()
       const person = w.assistant.conversation.messages.at(-1)
-      const request = w.assistant.conversation.origin === "HerRequest" && person?.author === "HumanMessage" ?
-        /^(?:please\s+)?(?:find|open|locate|look for) (?:my |the |a )?(?:saved )?(?:file|document) (?:called |named )?(?:"([^"\r\n]+)"|“([^”\r\n]+)”|([^"“”\r\n.!?]+))\s*[.!?]?$/iu.exec(person.text.trim()) : null
-      const query = (request?.[1] ?? request?.[2] ?? request?.[3])?.trim()
-      const owner = query && safeText(query, 120) ? try files.findOwner() : undefined
+      const asks = w.assistant.conversation.origin === "HerRequest" && person?.author === "HumanMessage" &&
+        /\b(?:find|open|locate|look|show|see|where|photo|picture|video|file|document|paper|scan|bill|letter)/iu.test(person.text)
+      const owner = asks ? try files.findOwner() : undefined
       const hasProposal = Option.isSome(proposals) && asking(try proposals.value.get())
       const reminders = Option.isSome(noticeState) ? (try noticeState.value.get()).reminders : []
       return { context: replyControlContext(w), managed: try managed.get(), care: try care.snapshot(),
-        fileSearch: query && owner ? { query, owner } : undefined, hasProposal, reminders }
+        fileSearch: person && owner ? { said: wordsOf(person.text), owner } : undefined, hasProposal, reminders }
     },
     offer: (scene, response, actions) => gate.withPermit(offer(scene, response, actions)),
     choose: effect (id, index) => gate.withPermit(choose(id, index)) catch () => false

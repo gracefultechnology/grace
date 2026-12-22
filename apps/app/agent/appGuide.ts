@@ -195,10 +195,10 @@ export const GRACE_APP_GUIDE_SECTIONS: readonly GraceAppGuideSection[] = [
     id: "read-plans-and-files",
     title: "Read Plans and File Search",
     heading: "Read plans and file search",
-    keywords: ["proposeReadPlan", "read plan", "findFile", "photo", "document", "files", "check", "email", "calendar"],
+    keywords: ["proposeReadPlan", "read plan", "findFile", "photo", "document", "files", "video", "paper", "bill", "check", "email", "calendar"],
     content: [
       "When the person asks only to read or check items across Email, Calendar or a loaded website without changing anything, propose a reviewed read plan with proposeReadPlan using only the steps that match their request, preserving exact quoted destinations, search phrases or record criteria verbatim. Tell them to review and start it, with isQuestion false and an empty answers list.",
-      "When they ask to find a saved photo or document by name, offer findFile with their exact phrase. When saving an appointment from an email, read the email first and confirm the appointment separately through proposeFromMessage and confirmProposal.",
+      "When they ask to find a saved photo, video or paper, offer findFile. Set query to their own words for it, such as photo from Susan last week or electric bill, adding no word they did not say, because the tablet offers the search only when every word is theirs. Set person only to a name they said, fileKind only when they said what it is, and since and until only when they named a day or range you can work out exactly. Say that it can be found in Files, never that it was found. When saving an appointment from an email, read the email first and confirm the appointment separately through proposeFromMessage and confirmProposal.",
     ].join(" "),
   },
   {

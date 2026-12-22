@@ -1,28 +1,34 @@
-// spec/app/files.md, "Story: Find and open something I saved"; spec/app/files.md, "Story: Save, share and remove the chosen file"; spec/app/files.md, "Delete takes the photo or paper away at once, with Undo, and does not delete its source email"; spec/app/files.md, "Email it to someone else opens a draft without sending it"; spec/app/files.md, "Story: Look at my photos and have my papers read to me"
+// spec/app/files.md, "Story: Find and open something I saved"; spec/app/files.md, "Story: Save, share and remove the chosen file"; spec/app/files.md, "Delete takes the photo or paper away at once, with Undo, and does not delete its source email"; spec/app/files.md, "Email it to someone else opens a draft without sending it"; spec/app/files.md, "Story: Look at my photos and have my papers read to me"; spec/app/files.md, "She can narrow the list on screen by who sent it, when it was saved and what it is"; spec/app/files.md, "A file that cannot be added says why in one plain line"
 import { personOf, statusOf } from "@repo/shared";
-import { AppWindow, Button, Dialog, DialogActions, DialogContent, DialogTitle, EmptyState, FilePhotoViewer, FilesApp, type FilesPhotoGroup, Input, PageHeading, PageText, Panel, PdfViewer, RetryNotice } from "@repo/ui";
+import { AppWindow, Button, Dialog, DialogActions, DialogContent, DialogTitle, EmptyState, FilePhotoViewer, FilesApp, type FilesPhotoGroup, Input, Menu, MenuOption, PageHeading, PageText, Panel, PdfViewer, RetryNotice } from "@repo/ui";
 import { Effect } from "effect";
-import { Camera, ChevronRight, FileText, Folder, Image as ImageIcon, MessageCircle, Play, Receipt, Search, Share2, Square, Upload, Video, Volume2 } from "lucide-react";
+import { Camera, ChevronDown, ChevronRight, FileText, Folder, Image as ImageIcon, MessageCircle, Play, Receipt, Search, Share2, Square, Upload, Video, Volume2 } from "lucide-react";
 import { type ComponentProps, useMemo, useState, useTransition } from "react";
-import { enabled, type Event, familyMark, fileAt, type Files as Library, highlightedFile, isPaged, photos as libraryPhotos, type SavedFile, shareLine } from "../gen/app__files.ts";
+import { answersNeed, anyFile, type DateChoice, enabled, type Event, familyMark, fileAt, type FileDays, type Files as Library, highlightedFile, isPaged, isRefusal, narrowedTo, photos as libraryPhotos, refusalLine, type SavedFile, shareLine, shortList } from "../gen/app__files.ts";
 import type { Setup } from "../gen/app__setup.ts";
 import { primaryHelperNameOf, resolveCircleMemberId } from "./carePlatform.vibe";
 import { WindowNotice } from "./Notices.tsx";
-import { canImport, FileLibrary, type FileSnapshot } from "./fileLibrary.vibe";
+import { canImport, fileDays, FileLibrary, type FileSnapshot, senderOf } from "./fileLibrary.vibe";
 import { filesAccount, type Origin } from "./files.vibe";
 import { selectOnline, useCarePlatform, useCarePlatformActions, useFileLibrarySnapshot, useRuntime, useSetupSelector, useWorkspaceActions, useWorkspaceSelector } from "./useApp.ts";
 
 const month = new Intl.DateTimeFormat(undefined, { month: "long" });
 const monthYear = new Intl.DateTimeFormat(undefined, { month: "long", year: "numeric" });
-const day = 86_400_000;
 const story = { "data-story": 'spec/app/files.md, "Story: Save, share and remove the chosen file"' };
 const undoBinding = { ...story, "data-quint": "undoDelete" };
 const forgetBinding = { ...story, "data-quint": "forgetDeleted" };
+const refusalBinding = { ...story, "data-quint": "dismissRefusal" };
+const findStory = { "data-story": 'spec/app/files.md, "Story: Find and open something I saved"' };
 
-function savedWhen(savedAt: number, todayStart: number, currentYear: number) {
+type Narrowed = { person: string; dates: DateChoice; kind: "" | "Pdf" | "Scan" };
+const everything: Narrowed = { person: "", dates: "AllDates", kind: "" };
+const dateNames: Record<DateChoice, string> = { AllDates: "All dates", ThisWeek: "This week", ThisMonth: "This month", Older: "Older" };
+const paperNames: Record<Narrowed["kind"], string> = { "": "PDFs and scans", Pdf: "PDFs", Scan: "Scans" };
+
+function savedWhen(savedAt: number, days: FileDays, currentYear: number) {
   const saved = new Date(savedAt);
   const name = (saved.getFullYear() === currentYear ? month : monthYear).format(saved);
-  return { group: savedAt >= todayStart - 6 * day ? "This week" : name, detail: savedAt >= todayStart ? "Saved today" : `Saved in ${name}` };
+  return { group: savedAt >= days.weekAgo ? "This week" : name, detail: savedAt >= days.today ? "Saved today" : `Saved in ${name}` };
 }
 
 const fromLine = ({ from, subject }: Partial<Origin>) => (from ? [`From ${from}`, subject].filter(Boolean).join(" · ") : undefined);
@@ -31,13 +37,13 @@ function photoGroups(
   photos: readonly SavedFile[],
   thumbs: Readonly<Record<string, string>>,
   origins: Readonly<Record<string, Partial<Origin>>>,
-  todayStart: number,
+  days: FileDays,
   currentYear: number,
 ) {
   const grouped = new Map<string, SavedFile[]>();
   const sorted = [...photos].sort((a, b) => b.savedAt - a.savedAt);
   for (const entry of sorted) {
-    const title = savedWhen(entry.savedAt, todayStart, currentYear).group;
+    const title = savedWhen(entry.savedAt, days, currentYear).group;
     const list = grouped.get(title);
     if (list) list.push(entry);
     else grouped.set(title, [entry]);
@@ -457,6 +463,42 @@ function SelectedDocumentView(props: SelectedItemProps) {
   );
 }
 
+function FilterMenu<Value extends string>({ label, value, choices, onChoose }: { label: string; value: Value; choices: readonly (readonly [Value, string])[]; onChoose: (value: Value) => void }) {
+  const chosen = choices.find(([choice]) => choice === value)?.[1];
+  return (
+    <Menu
+      surface="page"
+      trigger={
+        <Button variant="tinted" size="pill" aria-label={`${label}: ${chosen}`}>
+          {chosen}
+          <ChevronDown size={20} strokeWidth={2.2} aria-hidden />
+        </Button>
+      }
+    >
+      {choices.map(([choice, name]) => (
+        <MenuOption key={choice} selected={choice === value} onSelect={() => onChoose(choice)}>{name}</MenuOption>
+      ))}
+    </Menu>
+  );
+}
+
+function FileFilters({ narrowed, onNarrow, people, bothPapers }: { narrowed: Narrowed; onNarrow: (next: Narrowed) => void; people: readonly string[]; bothPapers: boolean }) {
+  return (
+    <div {...findStory} role="group" aria-label="Show only" className="contents">
+      {people.length > 0 && (
+        <FilterMenu label="Sent by" value={narrowed.person} onChoose={(person) => onNarrow({ ...narrowed, person })}
+          choices={[["", "From anyone"], ...people.map((name) => [name, `From ${name}`] as const)]} />
+      )}
+      <FilterMenu label="Saved" value={narrowed.dates} onChoose={(dates) => onNarrow({ ...narrowed, dates })}
+        choices={(["AllDates", "ThisWeek", "ThisMonth", "Older"] as const).map((dates) => [dates, dateNames[dates]] as const)} />
+      {bothPapers && (
+        <FilterMenu label="Kind" value={narrowed.kind} onChoose={(kind) => onNarrow({ ...narrowed, kind })}
+          choices={(["", "Pdf", "Scan"] as const).map((kind) => [kind, paperNames[kind]] as const)} />
+      )}
+    </div>
+  );
+}
+
 function FilesBrowseActions({
   currentTab,
   query,
@@ -480,7 +522,7 @@ function FilesBrowseActions({
 }) {
   return (
     <>
-      <form className="flex items-center gap-0.5 pl-2.5" onSubmit={(event) => { event.preventDefault(); find?.(); }}>
+      <form {...findStory} data-quint="findFiles" className="flex items-center gap-0.5 pl-2.5" onSubmit={(event) => { event.preventDefault(); find?.(); }}>
         <Search size={20} strokeWidth={2.2} className="shrink-0 text-muted-foreground" aria-hidden />
         <Input aria-label="Find a file" placeholder="Find a file" value={query} maxLength={120}
           className="h-12 w-40 bg-transparent px-2.5 shadow-none focus:shadow-none"
@@ -521,6 +563,8 @@ export function Files({ mode, onClose, ...cover }: Covered & { mode?: "photos" |
   const account = useSetupSelector(selectFilesAccount);
   const [query, setQuery] = useState("");
   const [syncedQuery, setSyncedQuery] = useState("");
+  const [syncedFind, setSyncedFind] = useState("");
+  const [narrowed, setNarrowed] = useState(everything);
   const [failed, setFailed] = useState(false);
   const [unshared, setUnshared] = useState<string>();
   const [toastState, setToastState] = useState<{ message: string } | null>(null);
@@ -548,23 +592,34 @@ export function Files({ mode, onClose, ...cover }: Covered & { mode?: "photos" |
   const origins = readySnapshot?.origins;
   const readyModel = readySnapshot?.model;
 
+  const found = JSON.stringify([effectiveTab, remoteQuery, readyModel?.matches]);
+  if (found !== syncedFind) {
+    setSyncedFind(found);
+    setNarrowed(everything);
+  }
+
+  const shown = useMemo(() => {
+    if (!entries || !origins || listedAt === undefined) return undefined;
+    const fileNeed = narrowedTo(narrowed.person ? [narrowed.person] : [], narrowed.dates, narrowed.kind ? [narrowed.kind] : [], fileDays(listedAt));
+    return entries.filter((entry) => answersNeed(entry, { id: entry.id, sender: [senderOf(entry, origins[entry.id])], holds: [] }, fileNeed));
+  }, [entries, origins, listedAt, narrowed]);
+
   const groupedPhotos = useMemo(() => {
-    if (!entries || !thumbs || !origins || listedAt === undefined || effectiveTab !== "Photos") return emptyGroups;
+    if (!shown || !thumbs || !origins || listedAt === undefined || effectiveTab !== "Photos") return emptyGroups;
     const now = new Date(listedAt);
-    const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
-    return photoGroups(entries.filter((entry) => entry.kind === "Photo"), thumbs, origins, todayStart, now.getFullYear());
-  }, [entries, thumbs, origins, listedAt, effectiveTab]);
+    return photoGroups(shown.filter((entry) => entry.kind === "Photo"), thumbs, origins, fileDays(listedAt), now.getFullYear());
+  }, [shown, thumbs, origins, listedAt, effectiveTab]);
 
   const formattedDocuments = useMemo(() => {
-    if (!entries || !origins || !readyModel || listedAt === undefined || effectiveTab !== "Documents") return emptyDocuments;
+    if (!shown || !origins || !readyModel || listedAt === undefined || effectiveTab !== "Documents") return emptyDocuments;
     const now = new Date(listedAt);
-    const todayStart = new Date(now.getFullYear(), now.getMonth(), now.getDate()).getTime();
+    const days = fileDays(listedAt);
     const currentYear = now.getFullYear();
     const docs: { id: string; name: string; detail: string; unread: boolean }[] = [];
-    for (const entry of entries) {
+    for (const entry of shown) {
       if (!isPaged(entry.kind)) continue;
       const { from } = origins[entry.id] ?? {};
-      const { detail } = savedWhen(entry.savedAt, todayStart, currentYear);
+      const { detail } = savedWhen(entry.savedAt, days, currentYear);
       const mark = familyMark(readyModel, entry);
       const line = mark.tag === "FromFamily"
         ? `From ${mark.member} · ${detail}`
@@ -581,7 +636,7 @@ export function Files({ mode, onClose, ...cover }: Covered & { mode?: "photos" |
       });
     }
     return docs;
-  }, [entries, origins, readyModel, listedAt, effectiveTab, helperName]);
+  }, [shown, origins, readyModel, listedAt, effectiveTab, helperName]);
 
   const run: RunCommand = (command) => startTransition(async () => {
     setFailed(false);
@@ -648,7 +703,7 @@ export function Files({ mode, onClose, ...cover }: Covered & { mode?: "photos" |
           <Button variant="tinted" size="pill" disabled={waiting} onClick={() => run({ kind: "cancelAttachment", request })}>Cancel</Button>
         </div>
         {waiting && <PageText role="status">Saving attachment…</PageText>}
-        {failed && <PageText role="status">The attachment couldn’t be saved.</PageText>}
+        {failed && <PageText role="status">{isRefusal(model.feedback) && model.feedback !== "AddFailed" ? refusalLine(model.feedback) : "The attachment couldn’t be saved."}</PageText>}
       </AppWindow>
     );
   }
@@ -689,7 +744,7 @@ export function Files({ mode, onClose, ...cover }: Covered & { mode?: "photos" |
 
   const open = (id: string) => run({ kind: "open", id });
   const idle = (event: Event, act: () => void) => (waiting ? undefined : offered(model, event, act));
-  const find = idle({ type: "findFiles", owner: readySnapshot.lease, query: query.trim() }, () => run({ kind: "search", query }));
+  const find = idle({ type: "findFiles", owner: readySnapshot.lease, query: query.trim(), fileNeed: anyFile }, () => run({ kind: "search", query }));
   const importing = !waiting && canImport(readySnapshot);
   const currentTab = effectiveTab ?? "Photos";
   const pick = importing ? () => run({ kind: "pick", file: currentTab === "Photos" ? "photo" : "pdf" }) : undefined;
@@ -701,7 +756,7 @@ export function Files({ mode, onClose, ...cover }: Covered & { mode?: "photos" |
   const statusNote = toastState?.message ?? shareStatusText(model) ?? (
     model.feedback === "UndoFailed"
       ? (model.removed.kind === "Photo" ? "This photo couldn’t be brought back." : "This document couldn’t be brought back.")
-      : failed || model.feedback === "WriteFailed"
+      : isRefusal(model.feedback) ? refusalLine(model.feedback) : failed || model.feedback === "WriteFailed"
         ? "The file wasn’t saved or opened."
         : model.feedback === "FilesSaved"
           ? `Saved in ${standaloneTitle}.`
@@ -725,6 +780,18 @@ export function Files({ mode, onClose, ...cover }: Covered & { mode?: "photos" |
     />
   );
 
+  const kept = model.entries.filter((entry) => (currentTab === "Photos" ? entry.kind === "Photo" : isPaged(entry.kind)));
+  const people = [...new Set(kept.map((entry) => senderOf(entry, readySnapshot.origins[entry.id])).filter((name) => name !== ""))];
+  const bothPapers = kept.some((entry) => entry.kind === "Pdf") && kept.some((entry) => entry.kind === "Scan");
+  const nothingFits = kept.length > 0 ? (
+    <EmptyState title="Nothing here fits that."><Button variant="tinted" size="pill" onClick={() => setNarrowed(everything)}>Show all</Button></EmptyState>
+  ) : undefined;
+  const matchLabel = (id: string) => {
+    const match = fileAt(model, id);
+    const sender = senderOf(match, readySnapshot.origins[id]);
+    return sender ? `${match.name} · From ${sender}` : match.name;
+  };
+
   return (
     <>
       <FilesApp
@@ -738,14 +805,17 @@ export function Files({ mode, onClose, ...cover }: Covered & { mode?: "photos" |
         onRetry={retry}
         tab={currentTab === "Photos" ? "photos" : "documents"}
         highlightId={highlightedFile(model)}
-        matches={model.matches.map((id) => ({ id, label: fileAt(model, id).name }))}
+        matches={model.matches.slice(0, shortList).map((id) => ({ id, label: matchLabel(id) }))}
+        moreMatches={Math.max(0, model.matches.length - shortList)}
         onPickMatch={open}
         noMatch={model.feedback === "NothingFound" ? model.query : undefined}
         onTabChange={mode === undefined ? (tab(model.tab) && ((next) => tab(next === "photos" ? "Photos" : "Documents")?.())) : undefined}
+        note={model.damaged === 0 ? undefined : model.damaged === 1 ? "One saved file is damaged and can’t be shown." : `${model.damaged} saved files are damaged and can’t be shown.`}
+        filters={kept.length > 1 ? <FileFilters narrowed={narrowed} onNarrow={setNarrowed} people={people} bothPapers={bothPapers} /> : undefined}
         photoGroups={groupedPhotos}
         documents={formattedDocuments}
-        emptyPhotos={<EmptyState title="No photos yet"><PageText tone="secondary">Photos your family sends will appear here.</PageText></EmptyState>}
-        emptyDocuments={<EmptyState title="No documents yet"><PageText tone="secondary">Papers you scan or save from email will appear here.</PageText></EmptyState>}
+        emptyPhotos={nothingFits ?? <EmptyState title="No photos yet"><PageText tone="secondary">Photos your family sends will appear here.</PageText></EmptyState>}
+        emptyDocuments={nothingFits ?? <EmptyState title="No documents yet"><PageText tone="secondary">Papers you scan or save from email will appear here.</PageText></EmptyState>}
         onOpenPhoto={open}
         onOpenDocument={open}
       />
@@ -753,9 +823,10 @@ export function Files({ mode, onClose, ...cover }: Covered & { mode?: "photos" |
         <WindowNotice
           onUndo={undo}
           undoBinding={undoBinding}
-          closeBinding={undoOpen ? forgetBinding : undefined}
+          closeBinding={undoOpen ? forgetBinding : isRefusal(model.feedback) ? refusalBinding : undefined}
           onClose={() => {
             if (undoOpen) run({ kind: "forgetDeleted" });
+            else if (isRefusal(model.feedback)) run({ kind: "dismissRefusal" });
             else setToastState(null);
           }}
         >
