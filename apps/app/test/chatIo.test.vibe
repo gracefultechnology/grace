@@ -4,7 +4,7 @@ import { it } from "@effect/vitest"
 import { expect } from "vitest"
 import { ownerMessageService, plannerWarmUps } from "../../../vendor/eliza/packages/agent-host/src/conversation/message-service.vibe"
 import { executeToolSearch, plannerProfileOf, type configurePlannerProfile } from "../../../vendor/eliza/packages/agent-host/src/conversation/planner-profile.vibe"
-import { AgentRuntime, ModelType, type IDatabaseAdapter } from "../../../vendor/eliza/packages/core/src/index.vibe"
+import { AgentRuntime, ModelType, type IDatabaseAdapter, type UUID } from "../../../vendor/eliza/packages/core/src/index.vibe"
 import { parseEmbeddedAgentData } from "../../../vendor/eliza/packages/os/android/embedded-agent-config.mjs"
 import { GRACE_APP_GUIDE_SECTIONS, GRACE_DOMAIN_GUIDE_TEXT } from "../agent/appGuide.ts"
 import character from "../agent/character.json" with { type: "json" }
@@ -406,20 +406,30 @@ it.live("The tablet's agent is told each action it can offer once, with its allo
 it.live("The pinned agent sends the tablet's action list once when it warms up and once with her first words", () => effect {
   try tryPromise(async () => {
     const asked: string[] = []
+    const agentId = "00000000-0000-4000-8000-000000000004" as UUID
+    const agent = { id: agentId, name: character.name, names: [character.name], agentId }
     const adapter = {
+      isReady: () => Promise.resolve(true),
+      upsertAgents: () => Promise.resolve(),
+      getAgentsByIds: () => Promise.resolve([agent]),
+      getEntitiesByIds: () => Promise.resolve([agent]),
+      createRooms: () => Promise.resolve([agentId]),
+      getParticipantsForRooms: () => Promise.resolve([{ roomId: agentId, entityIds: [agentId] }]),
       getRoomsByIds: () => Promise.resolve([]),
       getMemories: () => Promise.resolve([]),
       updateMemories: () => Promise.resolve(),
       getCaches: () => Promise.resolve(new Map()),
       setCaches: () => Promise.resolve(true),
       createLogs: () => Promise.resolve(),
+      close: () => Promise.resolve(),
     } as unknown as IDatabaseAdapter
-    const runtime = new AgentRuntime({ character: { name: character.name, bio: character.bio, system: character.system }, adapter })
+    const runtime = new AgentRuntime({ agentId, character: { name: character.name, bio: character.bio, system: character.system }, adapter })
     runtime.registerModel(ModelType.TEXT_LARGE, (_runtime, params) => {
       asked.push(typeof params.system === "string" ? params.system : "")
       return Promise.resolve("[answer] Good morning.")
     }, "test")
     await graceProductPlugin.init?.({}, runtime)
+    await runtime.initialize({ skipMigrations: true })
     const service = ownerMessageService(runtime, ["OWNER"], () => undefined)
     const message = { ...emptySearchMessage, content: { text: "Can you help me pay my bill?", source: "device" } }
 
@@ -431,6 +441,7 @@ it.live("The pinned agent sends the tablet's action list once when it warms up a
     for (const system of [...warmed, ...asked]) {
       expect(system.split(tabletVocabulary)).toHaveLength(2)
     }
+    await runtime.stop()
   })
 })
 
