@@ -95,8 +95,14 @@ module node {
     }
   }
 
+  export interface UnreadUpload {
+    readonly request: Request
+    /** @throws {never} */
+    wasRead(): boolean
+  }
+
   /** @throws {never} */
-  export function unreadUpload(url: URL): { readonly request: Request; readonly wasRead: () => boolean } {
+  export function unreadUpload(url: URL): UnreadUpload {
     let read = false
     const body = new ReadableStream<Uint8Array>({
       pull: (controller) => {
