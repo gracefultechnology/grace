@@ -15,7 +15,7 @@ import { canConfirmCommitment, machine as workspaceMachine, Machine as Workspace
 import { reportCorrelatedLoad, reportCorrelatedProgress } from "./correlatedLoad.vibe"
 import { NativePage } from "../src/nativePage.vibe"
 import { LinkObservation, Url, type PageActionCommand } from "../src/nativePage.schema.ts"
-import { buildWalkthroughReview, Walkthrough, walkthrough } from "../src/walkthrough.vibe"
+import { buildWalkthroughReview, Walkthrough, walkthrough, walkthroughOwner } from "../src/walkthrough.vibe"
 import { findUncheckedAuthorizationCheckbox, formatAmbiguousTargetReason, formatRedactedPageLines, incompatibleOperationReason, resolveWalkthroughTarget, splitInlineFieldLabels, stepEvidence, summarizeRedactedPage, type WalkthroughStepOperation } from "../src/walkthrough.schema.ts"
 import { sameSiteOrigin } from "../src/origin.ts"
 import { isBlockedLoopbackNavigation, opensWebsite, resolveOpeningActions } from "../src/openOffer.ts"
@@ -1808,10 +1808,14 @@ effect function onShopPage<A>(
   press: (command: PageActionCommand, desk: Workspaces.Shape) => { readonly ok: boolean; readonly error?: { readonly kind: string; readonly message: string } }!!,
   body: (desk: Workspaces.Shape, guide: Walkthrough.Shape, setup: Setup.Shape) => A!unknown,
 ): A!unknown {
-  let reads = 0
-  const observe = () => Effect.sync(() => decodeMainObservation("doc-shop", "product", ++reads, {
-    url: shopUrl, title: "Kettle", text: "Blue kettle", blockers: [], elements: elements(),
-  }))
+  let revision = 0
+  let drawn = ""
+  const observe = () => Effect.sync(() => {
+    const now = JSON.stringify(elements())
+    if (now !== drawn) revision += 1
+    drawn = now
+    return decodeMainObservation("doc-shop", "product", revision, { url: shopUrl, title: "Kettle", text: "Blue kettle", blockers: [], elements: elements() })
+  })
   const base = stubNativePage(() => decodeMainObservation("doc-shop", "product", 0, { url: shopUrl, blockers: [], elements: [] }), () => Effect.die("unused"), () => ({ url: shopUrl, text: "Kettle", heading: "Kettle" }))
   const shop = Layer.effect(NativePage, effect {
     const stub = try NativePage
@@ -1823,8 +1827,9 @@ effect function onShopPage<A>(
   })
   provide Layer.merge(Layer.provideMerge(walkthrough, Layer.provideMerge(Layer.provide(shop, base), workspaceMachine())), setupMachine()) {
     const { desk, guide } = try openWalkthroughTab(shopUrl, true, true)
-    try guide.begin({ kind: "WebWalkthrough", goal: "Buy a kettle", owner: "owner-1", account: "acct-1" })
-    return try body(desk, guide, try Setup)
+    const setup = try Setup
+    try guide.begin({ kind: "WebWalkthrough", goal: "Buy a kettle", owner: walkthroughOwner((try setup.get()).graceAccount) })
+    return try body(desk, guide, setup)
   }
 }
 
@@ -1952,42 +1957,44 @@ it.live("A tapped website step begins her task when none is open, and a final bu
 it.live("A tapped review is refused with its reason while her agreement box is unticked, on a shared name and on a bill, and puts nothing up", () => effect {
   let agreed = false
   const pressed: string[] = []
-  const seen = try onShopPage(
+  const onOrder = <A>(body: (review: (target: string) => { outcome: string; detail: string | undefined; stage: string }!!, guide: Walkthrough.Shape, owner: string) => A!unknown) => onShopPage(
     () => [shopBox("e-agree", "I agree to the terms and conditions", agreed), shopButton("e-copy", "Order details"), shopButton("e-copy-2", "Order details"), shopButton("e-place", "Place order", "commit")],
     (command) => Effect.sync(() => {
       pressed.push(command.nodeId)
       return { ok: true }
     }),
     (desk, guide, setup) => effect {
-      effect function review(target: string) {
+      const review = (target: string) => effect {
         const { outcome, detail } = try performWebsiteAction({
           workspace: desk, setup, guide, cues: Option.none(), action: { kind: "stageCommitment", summary: "Order one kettle", target }, at: try desk.get(), pageSummary: try guide.currentSummary(),
           herRequest: true, tapped: true, hasExplicitStage: false, beginOnly: false, refusalAtStart: undefined,
         })
         return { outcome, detail, stage: (try desk.get()).commitment.stage }
       }
-      const unticked = try review("Place order")
-      const shared = try review("Order details")
-      agreed = true
-      try guide.observe()
-      const ticked = try review("Place order")
-      try guide.declineCommitment()
-      try guide.begin({ kind: "PayBill", goal: "Pay my bill", owner: "owner-1", account: "acct-1" })
-      try guide.observe()
-      const bill = try review("Place order")
-      return { unticked, shared, ticked: { outcome: ticked.outcome, stage: ticked.stage }, bill }
+      return try body(review, guide, walkthroughOwner((try setup.get()).graceAccount))
     },
   )
+  const order = try onOrder((review, guide) => effect {
+    const unticked = try review("Place order")
+    const shared = try review("Order details")
+    agreed = true
+    try guide.observe()
+    return { unticked, shared, ticked: try review("Place order") }
+  })
+  const bill = try onOrder((review, guide, owner) => effect {
+    try guide.begin({ kind: "PayBill", goal: "Pay my bill", owner })
+    return try review("Place order")
+  })
   try Effect.try(() => {
-    assert.match(seen.unticked.detail ?? "", /“I agree to the terms and conditions” is still unchecked/u)
-    assert.match(seen.shared.detail ?? "", /Multiple controls share the label “Order details”/u)
-    assert.match(seen.bill.detail ?? "", /On a bill the person taps the website's own buttons/u)
+    assert.match(order.unticked.detail ?? "", /“I agree to the terms and conditions” is still unchecked/u)
+    assert.match(order.shared.detail ?? "", /Multiple controls share the label “Order details”/u)
+    assert.match(bill.detail ?? "", /On a bill the person taps the website's own buttons/u)
     assert.deepStrictEqual({
-      unticked: [seen.unticked.outcome, seen.unticked.stage], shared: [seen.shared.outcome, seen.shared.stage],
-      ticked: seen.ticked, bill: seen.bill.outcome, billGuarded: seen.bill.stage === "Guarded", pressed,
+      unticked: [order.unticked.outcome, order.unticked.stage], shared: [order.shared.outcome, order.shared.stage],
+      ticked: order.ticked, bill: [bill.outcome, bill.stage], pressed,
     }, {
       unticked: ["OwnerRefused", "Empty"], shared: ["OwnerRefused", "Empty"],
-      ticked: { outcome: "Applied", stage: "Guarded" }, bill: "OwnerRefused", billGuarded: false, pressed: [],
+      ticked: { outcome: "Applied", detail: undefined, stage: "Guarded" }, bill: ["OwnerRefused", "Empty"], pressed: [],
     })
   })
 })
