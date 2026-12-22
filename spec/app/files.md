@@ -312,13 +312,22 @@ matters: in its name, its sender, the subject of the email it came from, the
 name of its kind ("photo", "paper") or the time it was saved ("today", "last
 week", "October"). So "the photo from Susan last week" and "electric bill",
 said about `PSEG_bill_2026.pdf` from an email called "Your electric bill",
-both find the file. Letter case, punctuation, a plural s and small words such
-as "the", "from" and "my" make no difference, and the start of a word is
-enough. Last week is the last calendar week; this week is the last seven days,
-as the Photos headings say it. Grace may also give the person, a range of days
-and a kind; the person is matched only with who sent the file. Asked for
+both find the file. Letter case, punctuation, a plural ending ("bills",
+"taxes", "policies") and small words such as "the", "from" and "my" make no
+difference, and the start of a word is enough. Words run together in a name or
+a subject count apart as well as together, so "tax" finds `TaxReturn2025.pdf`,
+and there four letters are enough anywhere in a word, so "bill" finds
+`electricbill.pdf`. Last week is the last calendar week; this week is the last
+seven days, as the Photos headings say it. "Newest", "latest" and
+"last" narrow nothing by themselves, because the matches are already newest
+first.
+
+Grace may also give the person, a range of days and a kind; the person is
+matched only with who sent the file. The days then say when, and nothing else
+does: the words for a time that are left in her request ("last Sunday",
+"October 5", "two weeks ago") are not looked for in the file. Asked for
 nothing but small words, it looks for those; asked for nothing at all, it finds
-nothing. The matches are newest first.
+nothing.
 
 ```quint
 type FileText = { id: str, sender: List[str], holds: List[str] }
@@ -328,9 +337,20 @@ type FileDays = {
 }
 pure val spareWords = Set("a", "an", "the", "my", "me", "i", "it", "of", "in", "on", "at", "to", "for", "from", "by", "with", "about",
   "and", "that", "this", "one", "some", "any", "is", "are", "was", "did", "do", "you", "can", "find", "show", "open", "get", "look",
-  "where", "please", "sent", "send", "saved", "save", "got", "called", "named", "file")
+  "where", "please", "sent", "send", "saved", "save", "got", "called", "named", "file", "files", "newest", "latest", "last", "recent")
+pure val dateWords = Set("today", "yesterday", "tonight", "morning", "afternoon", "evening", "night", "weekend", "weekends",
+  "day", "days", "week", "weeks", "month", "months", "year", "years", "lastweek", "thisweek", "lastmonth", "thismonth", "lastyear", "thisyear",
+  "sunday", "monday", "tuesday", "wednesday", "thursday", "friday", "saturday",
+  "january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december",
+  "past", "previous", "ago", "since", "until", "before", "after", "between", "during", "around", "early", "earlier", "late", "later",
+  "beginning", "end", "first", "couple", "few", "two", "three", "four", "five", "six", "seven",
+  "1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16",
+  "17", "18", "19", "20", "21", "22", "23", "24", "25", "26", "27", "28", "29", "30", "31",
+  "1st", "2nd", "3rd", "4th", "5th", "6th", "7th", "8th", "9th", "10th", "11th", "12th", "13th", "14th", "15th", "16th",
+  "17th", "18th", "19th", "20th", "21st", "22nd", "23rd", "24th", "25th", "26th", "27th", "28th", "29th", "30th", "31st")
 pure def needFor(spoken: List[str], narrowed: FileNeed): FileNeed =
-  val matter = spoken.select(w => not(spareWords.contains(w)))
+  val dated = narrowed.since > 0 or narrowed.until > 0
+  val matter = spoken.select(w => not(spareWords.contains(w)) and not(dated and dateWords.contains(w)))
   { ...narrowed, words: if (matter.length() == 0 and narrowed == anyFile) spoken else matter }
 pure def kindWords(kind: FileKind): List[str] =
   if (kind == Photo) List("photo", "picture", "image") else if (kind == Video) List("video", "clip")
@@ -372,7 +392,8 @@ pure val fileNeedValues = Set(
 Above more than one photo or paper are the people who sent them, and All
 dates, This week, This month and Older; Documents adds PDFs and Scans when it
 holds both. A choice only hides what does not fit, keeps the list newest first
-and forgets itself when she leaves or finds something. When nothing fits, the
+and forgets itself when she leaves or finds something, even the same thing
+again, so what was found is never hidden. When nothing fits, the
 list says "Nothing here fits that." and offers Show all.
 
 ```quint
@@ -580,6 +601,9 @@ or PDF opens the tablet's private file picker for confirmation. Cancel leaves th
 Grace fetches the original only after confirmation from the same signed-in device
 account. The handoff expires after five minutes, and Grace verifies the source
 and the content again before saving. Repeating a save keeps the same entry.
+A photo or paper saved from an email keeps who sent it and the email's subject,
+so both find it later. One brought over by that handoff does not, because the
+original arrives without them; its name, kind and saved time still find it.
 
 ```quint
 pure def compatibleImport(f: Files, incoming: List[SavedFile]): bool =
@@ -678,6 +702,9 @@ again. When she backs out of the camera or the picker nothing is said, because
 nothing went wrong. A refused file is never listed, changes nothing already
 saved and leaves no bytes behind. The line goes when she closes it or adds
 another file. Saving from an email or a hosted attachment uses the same lines.
+Email has a smaller limit of its own, 8 MB for a hosted message, and an
+attachment past it offers no Save. In a web browser the library holds 250
+files, and a full one says the same as a full tablet.
 
 ```quint
 type FileRefusal = { owner: str, generation: int, reason: FileFeedback }
@@ -993,8 +1020,11 @@ pure val weight_writeResult = 4
 
 The action carries her words and, when Grace is sure of them, the person who
 sent the file, the first and last day it was saved and whether it is a photo,
-a video or a paper. On the tablet Grace offers the search only when every word
-and name in it is in what she just said, and it runs only when she taps it.
+a video or a paper. She gives days only for a time the tablet does not know by
+itself, which is any but today, yesterday, this or last week, month or year and
+a month's name, and then leaves the words for that time out. On the tablet
+Grace offers the search only when every word and name in it is in what she just
+said, and it runs only when she taps it.
 
 ```quint
 import agentAction.* from "../kinds/agentAction"
