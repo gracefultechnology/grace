@@ -682,13 +682,17 @@ pure def showsHeardWords(c: Conversation, token: int, owner: AudioOwner): bool =
 
 ### Each speech failure has its own written explanation
 
-No internet, signed out, a plan that does not cover talking, the service busy, a
+No internet, signed out, talking that nothing pays for now, the service busy, a
 microphone problem, a website using the microphone and sound that cannot play
-each have their own sentence. A refused plan names no day and does not promise that typing
-works, since both use the same plan. When the service refuses a reply for the
+each have their own sentence. Talking is refused either because today's
+talking time is used up, when typing still works, or because the plan does
+not pay, when typing does not work either. The voice service does not say
+which, so the sentence names no reason and no day, and says that she can try
+typing. When the service refuses a reply for the
 account or its plan, Grace says only that she could not answer, never the
 service's own words. After any of these refusals the tablet reads the account
-again, and its own message below the chat [names the reason](./setup.md).
+again, and if the plan is the reason, its own message below the chat
+[names it](./setup.md).
 Only no internet speaks of the connection; a busy service never blames hers. A session that expires or is cancelled is a
 normal end, not a failure, and tells her nothing. A website using the
 microphone, such as a video visit, ends Grace's listening, so the two never
@@ -702,7 +706,7 @@ pure def speechFailureText(failure: SpeechFailure): str = match failure {
   | WordsKept => "Grace lost the internet. Your words are kept below. Connect to Wi-Fi and she'll be right back."
   | WordsKeptOnWifi => "Grace lost the internet. Your words are kept below. She'll be right back when the internet is."
   | SignedOut => "I can't talk until you sign in to your Grace account again."
-  | NoAllowance => "I can't talk right now because of my plan. Settings, then Account, says why."
+  | NoAllowance => "I can't talk out loud right now. You can try typing."
   | ServiceBusy => "My voice service is busy right now. Tap Talk to try again, or type."
   | MicrophoneProblem => "I can't use the microphone. Allow it in Settings, or type."
   | WebsiteMicrophone => "A website is using the microphone, so I've stopped listening. You can still type."

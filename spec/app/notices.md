@@ -409,7 +409,9 @@ pure def startDay(n: Notices, by: NoticeActor): Notices =
 pure def canCloseEmailSetup(n: Notices, elapsed: int, by: NoticeActor): bool =
   bannerOf(n) == AddEmailWaiting and (by == Person or (by == Host and elapsed >= lifetimeMs(NoOffer)))
 pure def closeEmailSetup(n: Notices, elapsed: int, by: NoticeActor): Notices = { ...n, emailToldToday: true }
-pure def settingsNeedsYou(n: Notices): bool = n.accountNeed != "" or n.signIn != "" or n.noEmail
+pure def emailNeedsYou(n: Notices): bool = n.signIn != "" or n.noEmail
+pure def accountNeedsYou(n: Notices): bool = n.accountNeed != ""
+pure def settingsNeedsYou(n: Notices): bool = accountNeedsYou(n) or emailNeedsYou(n)
 pure def canObserveSusanAlert(n: Notices, alertLine: SusanAlertLine, by: NoticeActor): bool =
   by == App and alertLine != n.susanAlert
 pure def observeSusanAlert(n: Notices, alertLine: SusanAlertLine, by: NoticeActor): Notices = { ...n, susanAlert: alertLine }
@@ -439,7 +441,7 @@ pure def lawNewsGivesWay(n: Notices): bool =
     onScreen(n) == WaitingShown({ waiting: bannerOf(n) })
 pure def lawClosingEmailSetupKeepsSettingsIndicator(n: Notices, elapsed: int, by: NoticeActor): bool =
   canCloseEmailSetup(n, elapsed, by) implies
-    (settingsNeedsYou(closeEmailSetup(n, elapsed, by)) and bannerOf(closeEmailSetup(n, elapsed, by)) != AddEmailWaiting)
+    (emailNeedsYou(closeEmailSetup(n, elapsed, by)) and bannerOf(closeEmailSetup(n, elapsed, by)) != AddEmailWaiting)
 pure def sometimesEmailSetupWaits(n: Notices): bool = waitingNotice(n) == AddEmailWaiting
 pure def alwaysAWaitingNoticeNeverRepeatsTheAppOnScreen(n: Notices): bool =
   isAskWaiting(bannerOf(n)) implies askShown(bannerOf(n)).app != n.app

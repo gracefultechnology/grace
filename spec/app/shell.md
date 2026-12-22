@@ -320,11 +320,13 @@ internet opens to Camilla's no-internet note with Connect or Get help, and
 never discards what it holds. Wi-Fi and Volume popovers close on a second
 tap, outside tap or Close. Settings lists its pages in one order, People who
 help and What Grace remembers just before About this tablet, which is last;
-the No internet help page is reached from Wi-Fi, not listed. Whenever there is
-no email or an account needs her to sign in again
-([Notices](./notices.md) `settingsNeedsYou`), a red dot sits on the rail's
-Settings button and on Settings' Email & calendar row: the need's home,
-which stays after its notice leaves, until she adds an email or signs in.
+the No internet help page is reached from Wi-Fi, not listed. A red dot marks
+the need's home and stays after its notice leaves, until the need ends. It
+sits on Settings' Email & calendar row while there is no email or an email
+account needs her to sign in again ([Notices](./notices.md) `emailNeedsYou`),
+on the Account row while [her Grace account needs her](./setup.md)
+(`accountNeedsYou`), and on the rail's Settings button for either
+(`settingsNeedsYou`).
 
 People who help exposes Care Circle invite/revoke, Care Plan visibility, Spending limits, and the Activity / Audit log symmetrically with the Companion (with the independent `canViewScreen` and `canControlScreen` switches, hiding `canControlScreen` while `videoCallingEnabled` is `false`); What Grace remembers exposes Saved details and Clear browsing data.
 
