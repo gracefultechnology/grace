@@ -236,10 +236,11 @@ export const signIns = (hidden: () => boolean) => Layer.effect(SignIns, effect {
     try box.send({ type: "readMail", kind: "Search", ref: "", approved: true }, sentBy("MailUser"))
   }
 
-  effect function answer(event: ConnectorAccountEvent, otherwise: ConnectorAccountEvent) {
+  effect function answer(event: ConnectorAccountEvent, otherwise: ConnectorAccountEvent, untaken?: Registry["leaving"][number]) {
     const taken = registry.send(event, sentBy("AccountConnector")) catch () => undefined
-    if (taken === undefined) registry.send(otherwise, sentBy("AccountConnector")) catch () => undefined
-    return taken
+    if (taken !== undefined) return
+    if (untaken !== undefined) registry.send({ type: "leaveUntaken", gone: untaken }, sentBy("AccountConnector")) catch () => undefined
+    registry.send(otherwise, sentBy("AccountConnector")) catch () => undefined
   }
 
   effect function leave() {
@@ -262,8 +263,8 @@ export const signIns = (hidden: () => boolean) => Layer.effect(SignIns, effect {
     const sheet = connector === undefined ? unfinished(attempt) : try connector.signIn({ provider, attempt, renewing: accountAt(a, renewing).address })
     const now = try registry.get()
     const address = spelledAs(now, sheet.address)
-    const taken = try answer({ type: "sheetResult", sheet: { ...sheet, address }, name: nameFor(now, provider, address) }, { type: "sheetResult", sheet: unfinished(attempt), name: "" })
-    if (sheet.outcome === "Allowed" && taken === undefined && address !== "") registry.send({ type: "leaveUntaken", gone: { provider, address } }, sentBy("AccountConnector")) catch () => undefined
+    const untaken = sheet.outcome === "Allowed" && address !== "" ? { provider, address } : undefined
+    try answer({ type: "sheetResult", sheet: { ...sheet, address }, name: nameFor(now, provider, address) }, { type: "sheetResult", sheet: unfinished(attempt), name: "" }, untaken)
   }
 
   effect function report(event: "otherResult" | "serversResult", check: OtherReport, fromName: string) {
