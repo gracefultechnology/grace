@@ -674,6 +674,7 @@ it("Home takes a changed Google appointment without a tap, keeps the last ones w
       ...account,
       readGoogle: (input: { route: string; query?: Record<string, string | undefined> }) => {
         if (!google.online) return Promise.reject(new Error("No internet"));
+        if (!google.connected && input.route !== "status") return Promise.resolve({ status: 409, body: "{}" });
         if (input.route !== "calendar/feed") return account.readGoogle(input);
         const last = input.query?.pageToken === "second";
         if (last && google.lastPageFails) return Promise.reject(new Error("Google stopped answering"));
@@ -718,10 +719,10 @@ it("Home takes a changed Google appointment without a tap, keeps the last ones w
     await expect.element(calendar.getByText("Tea with Ana and Bo", { exact: true })).toBeVisible();
     await expect.element(calendar.getByRole("button", { name: /Ask Grace to add/ })).not.toBeInTheDocument();
     google.online = true;
-    await act(() => second.runPromise(TestClock.adjust("5 minutes")));
+    await act(() => second.runPromise(TestClock.adjust("30 seconds")));
     await says(/^Calendar Today/);
     google.connected = false;
-    await act(() => second.runPromise(Effect.flatMap(AccountActions, (actions) => actions.run({ kind: "refresh" }))));
+    await act(() => second.runPromise(TestClock.adjust("5 minutes")));
     await expect.element(calendar.getByText("Tea with Ana and Bo", { exact: true })).not.toBeInTheDocument();
     await expect.poll(() => copy.value).toBe("");
   } finally {

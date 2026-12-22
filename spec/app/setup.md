@@ -1208,6 +1208,8 @@ copy is erased, wherever Grace is, as soon as the tablet learns that the
 account signed out, another account or a new sign-in took its place, Google
 was disconnected, or the calendar permission ended or changed. If the tablet
 cannot erase it at once it tries again and shows it to nobody in the meantime.
+When a read for Home is refused, Grace asks for Google's status at once, so a
+Google account disconnected on the website is learned at the next read.
 While the permission cannot be checked, an appointment on Home shows but does
 not open.
 

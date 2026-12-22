@@ -289,6 +289,9 @@ export service ManagedReads {
 }
 
 error ManagedReadFailed
+error ManagedReadRefused
+
+const refusal = (status: number) => status >= 400 && status < 500 && status !== 408 && status !== 429
 
 function appointmentTarget(shown: Calendar, action: AppointmentChange) {
   if (action.action === "create") return isAReviewableAppointment(reviewOf(action))
@@ -367,6 +370,7 @@ effect function query<A>(route: GoogleRead, search: Record<string, string | unde
   if (scope.leaseVersion !== undefined) {
     if (!isTabletGoogleRead(route)) throw new ManagedReadFailed()
     const response = try timeout(authorization.readTabletGoogle({ accountId: scope.accountId, leaseVersion: scope.leaseVersion }, route, Object.fromEntries(params)), "12 seconds")
+    if (refusal(response.status)) throw new ManagedReadRefused()
     if (!response.ok) throw new ManagedReadFailed()
     const input: unknown = try timeout(tryPromise(() => response.json()), "12 seconds")
     return try Schema.decodeUnknownEffect(schema)(input)
@@ -376,7 +380,7 @@ effect function query<A>(route: GoogleRead, search: Record<string, string | unde
       method: "GET", credentials: "include", cache: "no-store", headers: { Accept: "application/json" }, signal,
     })
     if (response.status === 401) return { status: 401 as const }
-    if (!response.ok) return { status: "error" as const }
+    if (!response.ok) return { status: refusal(response.status) ? "refused" as const : "error" as const }
     const input: unknown = route === "gmail/attachment"
       ? await readAttachmentBody(response, signal)
       : await response.json()
@@ -384,6 +388,7 @@ effect function query<A>(route: GoogleRead, search: Record<string, string | unde
   }), "12 seconds")
   const first = try get()
   const result = first.status === 401 && (try authorization.run({ kind: "refresh" })) ? (try get()) : first
+  if (result.status === "refused" || result.status === 401) throw new ManagedReadRefused()
   if (result.status !== "ok") throw new ManagedReadFailed()
   return try Schema.decodeUnknownEffect(schema)(result.input)
 }
@@ -567,10 +572,15 @@ effect function watchHomeCards(native: boolean, records: KeptAppointmentRecords 
     if (unsure) return try authorization.run({ kind: "refresh" })
     const one = ready[0]
     if (!one) return true
+    const refused: ReadView[] = []
     const loaded = try Effect.forEach(ready, effect (scope) => {
       const page = scope.view === "Calendar" ? comingEvents(scope) : fetchPage(authorization, scope)
-      return page catch () => undefined
+      return page catch (err) => {
+        if (err instanceof ManagedReadRefused) refused.push(scope.view)
+        return undefined
+      }
     }, { concurrency: 2 })
+    if (refused.length) try authorization.run({ kind: "refresh" })
     const current = try scopeOf(native, one.view, try setup.get(), try Ref.get(pending))
     if (!sameScope(current, one) || (try desk.get()).device.surface !== "Home") return true
     const now = try Clock.currentTimeMillis
@@ -600,7 +610,7 @@ effect function watchHomeCards(native: boolean, records: KeptAppointmentRecords 
     try SubscriptionRef.set(cards, read ? (try restored(read.unsure)) : undefined)
     if (!read) return
     let at = try Clock.currentTimeMillis
-    let failed = !read.unsure && !(try load(read))
+    let failed = read.unsure || !(try load(read))
     try Stream.runForEach(seenAgain, effect (again: boolean) => {
       const now = try Clock.currentTimeMillis
       const shown = try SubscriptionRef.get(cards)
