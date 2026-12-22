@@ -169,18 +169,38 @@ an utterance that starts while Grace speaks, or within `echoTailMs` after she
 finishes, and mostly repeats the words she is saying or just said, is her own
 echo: it is discarded and never shown, heard, answered or counted as unusable,
 and it does not interrupt her. She is interrupted once the words heard are not
-her own. With the switch off, nothing but the on-device wake phrase detector
-listens, and it ignores the microphone while anything plays.
+her own. Many answers use the words of the question, and people answer at once,
+so after Grace has finished a clear answer is hers, not an echo: "The morning"
+right after "Would you like the morning or the afternoon?" is her answer. Only
+the last words of the question can still sound in the room, so they are Grace's
+until `lastWordsEchoMs` after she finishes, and hers after that. With the switch
+off, nothing but the on-device wake phrase detector listens, and it ignores the
+microphone while anything plays.
 
 ```quint
 pure val echoTailMs = 1500
+pure val lastWordsEchoMs = 600
+type HeardAfterGrace = { sharesHerWords: bool, repeatsLastWords: bool, clearAnswer: bool, speaking: bool, sinceSpokenMs: int }
+pure def isEcho(heard: HeardAfterGrace): bool =
+  heard.sharesHerWords and
+  (heard.speaking or (heard.sinceSpokenMs <= echoTailMs and
+    (not(heard.clearAnswer) or (heard.repeatsLastWords and heard.sinceSpokenMs < lastWordsEchoMs))))
+pure def lawAPromptAnswerIsHers(heard: HeardAfterGrace): bool =
+  (not(heard.speaking) and heard.clearAnswer and
+    (not(heard.repeatsLastWords) or heard.sinceSpokenMs >= lastWordsEchoMs)) implies not(isEcho(heard))
+pure def lawHerOwnWordsNeverInterruptGrace(heard: HeardAfterGrace): bool =
+  (heard.speaking and heard.sharesHerWords) implies isEcho(heard)
 ```
 
 ### A spoken answer is a clear yes or no or the words of an offered answer
 
 While a question with answer chips waits, a spoken reply answers it only when
 it says the words of exactly one chip, or is a clear yes or a clear no and
-exactly one chip begins that way. A reply that only repeats words of the
+exactly one chip begins that way. "Right", "that's right", "correct" and
+"that's it" are a clear yes when she says nothing else; "that's not right" is
+not. A no with more in it, such as "No, five not nine" or "No, ring Bob", is a
+correction: it is a new request that carries every word of it, never only a no.
+A reply that only repeats words of the
 question or of a chip, such as "open Chase" to "Shall I open the internet and
 go to Chase?", or mixes yes and no, is unclear: Grace asks once more and keeps
 the chips (as for unusable speech), and never acts on it (PRD: a low-confidence

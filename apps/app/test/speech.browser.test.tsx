@@ -420,14 +420,27 @@ async function meteredSpeech(journey: SpeechJourney | typeof wakeJourney) {
       await expect.poll(() => [texts().slice(-2), conversation().answers]).toEqual([["Call Anne", unclear], chips]);
       await expect.element(page.getByRole("button", { name: chips[0] })).toBeEnabled();
       await expect.poll(() => conversation().turn).toBe("Listening");
-      await pastEchoTail();
       await heard("Yes");
       await expect.poll(() => texts().slice(-6)).toEqual(["Ring Anne for me", question, "Call Anne", unclear, "Yes", done]);
+      const half = { ask: "Would you like the morning or the afternoon?", chips: ["The morning", "The afternoon"] };
+      const nine = { ask: "Did you say nine?", chips: ["Yes, nine", "No, another number"] };
+      const prompt = [
+        { request: "Pick a time with me", ...half, answer: "The morning." },
+        { request: "Which number did you hear", ...nine, answer: "No, five not nine" },
+        { request: "Tell me the number you heard", ...nine, answer: "That's right." },
+      ];
+      for (const { request, ask, chips, answer } of prompt) {
+        await expect.poll(() => conversation().turn).toBe("Listening");
+        replies.push(JSON.stringify({ text: ask, isQuestion: true, answers: chips }));
+        await heard(request);
+        await expect.poll(() => [conversation().turn, texts().at(-1)]).toEqual(["Listening", ask]);
+        await heard(answer);
+        await expect.poll(() => texts().slice(-4)).toEqual([request, ask, answer, voiceOutput]);
+      }
       const story = "Anne called this morning to say she will visit on Sunday with the children.";
       replies.push(JSON.stringify({ text: story, isQuestion: true, answers: ["Tell me more", "That is all"] }));
       await expect.poll(() => conversation().turn).toBe("Listening");
       relay.holdComplete = true;
-      await pastEchoTail();
       await heard("What did Anne say");
       await expect.poll(() => [conversation().turn, texts().at(-1)]).toEqual(["Speaking", story]);
       relay.holdComplete = false;
@@ -513,10 +526,10 @@ async function meteredSpeech(journey: SpeechJourney | typeof wakeJourney) {
       await expect.poll(() => tracks()).toEqual(Array(9).fill("ended"));
       await expect.poll(() => calls).toEqual([...sessions, ...speechSession, ...speechSession]);
       expect(texts()).toEqual(transcript);
-      expect(requests.map(({ body }) => sentTurn(body).said)).toEqual([voiceInput, ...said.slice(0, 2), "Ring Anne for me", "Yes", "What did Anne say", "Wait, stop. When is that?", ...said.slice(2)]);
+      expect(requests.map(({ body }) => sentTurn(body).said)).toEqual([voiceInput, ...said.slice(0, 2), "Ring Anne for me", "Yes", ...prompt.flatMap(({ request, answer }) => [request, answer]), "What did Anne say", "Wait, stop. When is that?", ...said.slice(2)]);
       expect(created).toHaveLength(1);
       expect(refused).toEqual([]);
-      expect(relay.phrases).toEqual([voiceOutput, question, done, question, unclear, done, story, voiceOutput, ...Array.from({ length: 5 }, () => question), welcome]);
+      expect(relay.phrases).toEqual([voiceOutput, question, done, question, unclear, done, ...prompt.flatMap(({ ask }) => [ask, voiceOutput]), story, voiceOutput, ...Array.from({ length: 5 }, () => question), welcome]);
       return;
     }
     if (journey === "Answer a spoken emergency without a dialer") {

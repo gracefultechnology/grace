@@ -2,11 +2,12 @@
 // spec/app/wake.md, "Story: Call Grace from any app or while the screen sleeps"; spec/shared/calling.md, "Story: Stop sharing at once and keep talking"
 import { Effect, Latch, ManagedRuntime, Stream, SubscriptionRef } from "effect";
 import { afterEach, expect, it, vi } from "vitest";
-import { speechFailureText, voiceDisclosure } from "../gen/app__conversation.ts";
+import { isEcho, lastWordsEchoMs, speechFailureText, voiceDisclosure } from "../gen/app__conversation.ts";
 import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe";
 import { sentBy } from "../src/actors.auth.vibe";
 import { application } from "../src/app.vibe";
 import { SpeechActions } from "../src/graceSpeech.vibe";
+import { echoes, repeatsLastWords, spokenAnswer } from "../src/heard.ts";
 import type { WakePort } from "../src/graceSpeechPlatform.ts";
 import { liveCallWithAnna } from "./liveCall.ts";
 
@@ -250,4 +251,20 @@ it('A check of where her voice goes that never answers records nothing and shows
     restoreMic();
     await runtime.dispose();
   }
+});
+
+it('A prompt answer is hers and the end of Grace\'s own question is not (spec/app/conversation.md, "Grace never hears herself"; spec/app/conversation.md, "A spoken answer is a clear yes or no or the words of an offered answer")', () => {
+  const half = { ask: "Would you like the morning or the afternoon?", chips: ["The morning", "The afternoon"] };
+  const call = { ask: "Shall I call Anne?", chips: ["Yes, call Anne now", "Not now"] };
+  const heardAs = (words: string, { ask, chips }: typeof half, sinceSpokenMs: number) => {
+    const { kind, index } = spokenAnswer(words, ask, chips);
+    const echo = isEcho({ sharesHerWords: echoes(words, ask), repeatsLastWords: repeatsLastWords(words, ask), clearAnswer: kind === "Answer", speaking: false, sinceSpokenMs });
+    return echo ? "Echo" : kind === "Answer" ? chips[index] : kind;
+  };
+  expect([
+    heardAs("The morning.", half, 0), heardAs("the afternoon", half, 0), heardAs("the afternoon", half, lastWordsEchoMs),
+    ...["Yes", "Right.", "That\u2019s right", "Correct", "That's it", "No thanks", "Not now"].map((words) => heardAs(words, call, 0)),
+  ]).toEqual([half.chips[0], "Echo", half.chips[1], ...Array.from({ length: 5 }, () => call.chips[0]), call.chips[1], call.chips[1]]);
+  expect(["That's not right", "That isn't right", "The right one is Tuesday", "Is that right?", "No, five not nine", "No, ring Bob", "Cancel my dentist visit"].map((words) => heardAs(words, call, 0)))
+    .toEqual(["Unclear", "Unclear", "Request", "Request", "Request", "Request", "Request"]);
 });
