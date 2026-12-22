@@ -1,6 +1,6 @@
 // spec/app/setup.md, "Story: Read the Google mail and calendar I connected"; spec/app/email.md, "Story: Read an email and its original attachment"; spec/app/files.md, "A file that cannot be added says why in one plain line"
 import { sentBy } from "./actors.auth.vibe"
-import { type Setup as SetupState, Machine as Setup, erasesGoogleCopy, showsGoogleCopy, isSelectedVersion, isTheSelectedSeries, isAReviewableAppointment, isTheReviewedAppointment, trashableVersion, undoesTheTrashReceipt, changeReceiptMatches, managedReadMatches, managedMailLinkCurrent, managedReadAccountId, mayReadManaged, maySendManagedMail, mayChangeManaged, showsMailLeaseUpgrade } from "../gen/app__setup.effect.vibe"
+import { type Setup as SetupState, Machine as Setup, erasesGoogleCopy, showsGoogleCopy, isSelectedVersion, isTheSelectedSeries, isAReviewableAppointment, isTheReviewedAppointment, trashableVersion, undoesTheTrashReceipt, changeReceiptMatches, managedReadMatches, managedMailLinkCurrent, managedReadAccountId, mayReadManaged, maySendManagedMail, mayChangeManaged, showsMailLeaseUpgrade, tabletSignInRejected } from "../gen/app__setup.effect.vibe"
 import { guidedDetails, Machine as Workspaces, type GuidedStep, type ReleasedEmailLink } from "../gen/app__workspace.effect.vibe"
 import { graceRemindersEnableCall, initial as initialCalendarView, type Navigation, type ViewWindow } from "../gen/app__calendarView.effect.vibe"
 import { nativePlatformFor, queryNativeCall } from "./kinds/nativeBridge.vibe"
@@ -1140,10 +1140,11 @@ export const managedReads = (native: boolean, records: KeptAppointmentRecords | 
       return true
     }
     if (command.kind === "account") {
-      if (scope.kind !== "waiting" || !["signedOut", "connect", "mismatch", "leaseUpgrade"].includes(scope.reason)) return false
+      const rejected = tabletSignInRejected((try setup.get()).graceAccount)
+      if (scope.kind !== "waiting" || !(rejected || ["signedOut", "connect", "mismatch", "leaseUpgrade"].includes(scope.reason))) return false
       const kept = try Ref.get(pending)
       if (!native) try saveIntent(pending, { view: scope.view, owner: kept?.owner, occurrence: kept?.occurrence, returning: true })
-      try desk.send({ type: "chooseSettingsPage", page: scope.reason === "connect" ? "EmailCalendarSettings" : "AccountSettings" }, sentBy("Person"))
+      try desk.send({ type: "chooseSettingsPage", page: scope.reason === "connect" && !rejected ? "EmailCalendarSettings" : "AccountSettings" }, sentBy("Person"))
       return true
     }
     if (command.kind === "refresh") {

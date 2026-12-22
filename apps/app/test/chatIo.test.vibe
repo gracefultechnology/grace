@@ -15,6 +15,7 @@ import { initial as initialAccounts } from "../gen/app__accounts.ts"
 import { noNumberWords } from "../gen/app__billKind.ts"
 import { initial as initialMailChoices } from "../gen/app__mailboxes.ts"
 import { initial as initialProposal } from "../gen/app__proposal.ts"
+import { planWith } from "../gen/app__setup.ts"
 import { initial as initialWorkspace, replyActionsWithoutAControl, tabletAgentIsTold, tabletAgentIsToldField, tabletPointingAt, tapOnlyReplyActions } from "../gen/app__workspace.ts"
 import { actionKinds, kindsWithoutTabletControl, tabletVocabulary, vocabulary } from "../src/actionVocabulary.ts"
 import { emailAccessOf, helpWith, render, screen, type Scene } from "../src/context.vibe"
@@ -500,7 +501,7 @@ it.live("render omits always() inbox and calendar dump during an active browser 
     expect(linked).toContain("Email this tablet can connect now: Gmail; Outlook or Hotmail. Not ready yet: Yahoo; iCloud; AOL; other email.")
     expect(linked).not.toContain("Settings › Account")
 
-    const signedIn = { tag: "GraceSignedIn", accountId: "margaret", email: "margaret@gmail.test", plan: "PlanActive" } as const
+    const signedIn = { tag: "GraceSignedIn", accountId: "margaret", email: "margaret@gmail.test", plan: planWith("PlanActive", 0, false, true) } as const
     const home = baseScene("Home", "Idle")
     const emailPage = (emailAccess: Scene["emailAccess"]): Scene => ({
       ...home, emailAccess,

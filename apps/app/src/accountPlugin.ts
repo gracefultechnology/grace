@@ -10,6 +10,7 @@ export type AccountStatus =
 export type TabletAccountRequest =
   | { action: "profile" }
   | { action: "billing" | "plans"; accountId: string }
+  | { action: "checkout"; accountId: string; idempotencyKey: string }
   | { action: "redeem"; accountId: string; code: string; idempotencyKey: string };
 
 export type TabletEnclaveRequest = {
@@ -31,6 +32,7 @@ export type TabletGoogleConsent = {
 interface AccountPlugin {
   status(): Promise<AccountStatus>;
   accountRequest?(request: TabletAccountRequest): Promise<unknown>;
+  openPaymentPage?(request: { url: string }): Promise<void>;
   enclaveRequest?(request: TabletEnclaveRequest): Promise<unknown>;
   connectGoogle?(request: TabletGoogleConsent): Promise<unknown>;
   disconnectGoogle?(request: { accountId: string }): Promise<void>;
@@ -57,7 +59,7 @@ interface AccountPlugin {
   addListener(event: "sessionChanged", listener: (status: AccountStatus) => void): Promise<PluginListenerHandle>;
 }
 
-export type AccountBridge = Pick<AccountPlugin, "status" | "accountRequest" | "enclaveRequest" | "beginSignIn" | "signInMethods" | "sendSignInCode" | "verifySignInCode" | "cancelSignInCode" | "beginLeaseUpgrade" | "cancelLeaseUpgrade" | "connectGoogle" | "disconnectGoogle" | "readGoogle" | "signOut" | "cleanupLegacySignIn" | "addListener">;
+export type AccountBridge = Pick<AccountPlugin, "status" | "accountRequest" | "openPaymentPage" | "enclaveRequest" | "beginSignIn" | "signInMethods" | "sendSignInCode" | "verifySignInCode" | "cancelSignInCode" | "beginLeaseUpgrade" | "cancelLeaseUpgrade" | "connectGoogle" | "disconnectGoogle" | "readGoogle" | "signOut" | "cleanupLegacySignIn" | "addListener">;
 
 export type AccountClient = AccountBridge & Partial<Omit<AccountPlugin, keyof AccountBridge>>;
 

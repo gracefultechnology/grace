@@ -10,7 +10,7 @@ import { approveSave, beginEdit, create, edit, initial as noEntry, noReminder, s
 import { canStoreCreated, initial as noView, storeCreated } from "../gen/app__calendarView.effect.vibe"
 import { Machine as AccountsMachine, machine as accountsMachine } from "../gen/app__accounts.effect.vibe"
 import { Machine as ProposalMachine } from "../gen/app__proposal.effect.vibe"
-import { Machine as SetupMachine, machine as setupMachine, tabletAccount } from "../gen/app__setup.effect.vibe"
+import { Machine as SetupMachine, machine as setupMachine, planWith, tabletAccount } from "../gen/app__setup.effect.vibe"
 import { machine as workspacesMachine } from "../gen/app__workspace.effect.vibe"
 import { exampleDetection, graceWakeConfigureCall, graceWakeStatusCall, Machine as WakeMachine, machine as wakeMachine } from "../gen/app__wake.effect.vibe"
 import { type AccountBridge, type TabletEnclaveRequest } from "../src/accountPlugin.ts"
@@ -1150,15 +1150,15 @@ it.live('Account-bound enclave transport isolates account switch, sign-out, cred
   const linkUnknown = { tag: "GoogleLinkUnknown" } as const
   const acctA = tabletAccount(
     { tag: "LeaseMailReady", accountId: "acct-A", leaseVersion: "v1" },
-    { tag: "TabletAccountKnown", accountId: "acct-A", email: "a@grace.test", plan: "PlanActive" },
+    { tag: "TabletAccountKnown", accountId: "acct-A", email: "a@grace.test", plan: planWith("PlanActive", 0, false, true) },
   )
   const acctB = tabletAccount(
     { tag: "LeaseMailReady", accountId: "acct-B", leaseVersion: "v2" },
-    { tag: "TabletAccountKnown", accountId: "acct-B", email: "b@grace.test", plan: "PlanActive" },
+    { tag: "TabletAccountKnown", accountId: "acct-B", email: "b@grace.test", plan: planWith("PlanActive", 0, false, true) },
   )
   const acctStranger = tabletAccount(
     { tag: "LeaseMailReady", accountId: "acct-stranger", leaseVersion: "v3" },
-    { tag: "TabletAccountKnown", accountId: "acct-stranger", email: "stranger@grace.test", plan: "PlanActive" },
+    { tag: "TabletAccountKnown", accountId: "acct-stranger", email: "stranger@grace.test", plan: planWith("PlanActive", 0, false, true) },
   )
 
   provide stack {

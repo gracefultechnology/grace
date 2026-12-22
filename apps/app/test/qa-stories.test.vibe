@@ -2643,6 +2643,7 @@ describe("Grace story-driven QA coverage", () => {
       { label: "still checking", report: undefined, check: couldNotCheck, ok: "OkNotChecked", okCheck: "Unanswered", asked: false },
       { label: "could not be read", report: { tag: "AccountUnavailable" } as const, check: couldNotCheck, ok: "OkNotChecked", okCheck: "Unanswered", asked: false },
       { label: "signed in, account unknown", report: Setup.tabletAccount({ tag: "LeaseUpgradeNotRequired" }, profileUnread), check: couldNotCheck, ok: "OkNotChecked", okCheck: "Unanswered", asked: false },
+      { label: "sign-in no longer accepted", report: Setup.tabletAccount({ tag: "LeaseUpgradeNotRequired" }, { tag: "TabletSignInRejected" }), check: couldNotCheck, ok: "OkNotChecked", okCheck: "Unanswered", asked: false },
       { label: "signed out", report: { tag: "GraceDeviceSignedOut", emailCode: true } as const, check: checked("NoHousehold"), ok: "NoOkNeeded", okCheck: "Settled", asked: false },
       { label: "known by its lease, profile unread", report: Setup.tabletAccount({ tag: "LeaseMailReady", accountId: "acct-lease", leaseVersion: "v1" }, profileUnread), check: checked("NoHousehold"), ok: "NoOkNeeded", okCheck: "Settled", asked: true },
     ]

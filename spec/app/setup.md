@@ -522,7 +522,9 @@ the Grace service's authenticated account and subscription response. An
 account from another service, a checkout return, or a browser tab's sign-in
 does not establish a Grace session or an active subscription. If the check
 fails, or the plan of the signed-in web account or tablet could not be read,
-offer to check again.
+offer to check again. When the Grace service answers a tablet's check by
+refusing its sign-in, Grace says the sign-in is no longer accepted and asks
+her to sign in again; a check that got no answer never says so.
 Account details are private to the device UI. A current subscription never
 offers checkout. A previously registered customer may both manage their
 account and subscribe again when the service reports checkout is available.
@@ -564,8 +566,10 @@ the browser checks again that the same request still has her confirmation,
 through tabletSignInConfirmed, so a late reply cannot reopen a cancelled
 request.
 
-A tablet signed in with its own session keeps Account in the app. Checkout
-and the Stripe customer portal are offered on the web account. That Settings
+A tablet signed in with its own session keeps Account in the app. It offers
+checkout for its own account, and the [payment page](#paying-happens-on-stripes-own-page-which-only-her-tap-opens)
+opens outside Grace. The Stripe customer portal is offered on the web account
+only, because it needs a fresh sign-in there. That Settings
 opens Account without a network connection is [the device
 shell](./shell.md)'s "Settings and rail popovers preserve the surface
 underneath": no connectivity check gates opening Settings. Account details
@@ -582,9 +586,8 @@ confirms and the tablet reports an ordinary signed-out state, new sign-in
 is unavailable. Cleanup does not verify an owner.
 
 ```quint
-type GracePlan = PlanUnknown | PlanInactive | PlanInactiveBlocked | PlanActive | PlanInactiveManaged | PlanInactiveManagedCheckout | PlanActiveManaged
 type GraceMember = { accountId: str, email: str, plan: GracePlan }
-type TabletAccountDetails = TabletAccountUnavailable | TabletAccountKnown(GraceMember)
+type TabletAccountDetails = TabletAccountUnavailable | TabletSignInRejected | TabletAccountKnown(GraceMember)
 type TabletMailAuthority = { accountId: str, leaseVersion: str }
 type MailLeaseUpgradePhase = LeaseUpgradeNotRequired | LeaseUpgradeRequired | LeaseUpgradeSignInPending | LeaseUpgradeAcknowledgmentPending | LeaseMailReady(TabletMailAuthority)
 type GraceAccount = CheckingAccount | GraceDeviceSignedOut({ emailCode: bool }) | GraceDeviceSignInNeedsCleanup | GraceDeviceSignedIn({ mailLeaseUpgrade: MailLeaseUpgradePhase, details: TabletAccountDetails }) | GraceSignedOut({ google: bool, emailCode: bool, smsCode: bool }) | AccountUnavailable | GraceSignedIn(GraceMember)
@@ -600,16 +603,17 @@ pure def subscriptionPlan(account: GraceAccount): GracePlan =
   val details = accountDetails(account)
   match details {
     | TabletAccountKnown(info) => info.plan
-    | TabletAccountUnavailable => PlanUnknown
+    | _ => planNotRead
   }
 type AccountSource = TabletSession | GraceService
 type TabletSignIn = NoTabletSignIn | TabletSignInAsked | TabletSignInConfirmed({ accountId: str })
 pure def mayStartCheckout(account: GraceAccount): bool = match account {
-  | GraceSignedIn(info) => info.plan == PlanInactive or info.plan == PlanInactiveManagedCheckout
+  | GraceSignedIn(info) => planOffersCheckout(info.plan)
+  | GraceDeviceSignedIn(_) => planOffersCheckout(subscriptionPlan(account))
   | _ => false
 }
 pure def mayOpenBillingPortal(account: GraceAccount): bool = match account {
-  | GraceSignedIn(info) => info.plan == PlanInactiveManaged or info.plan == PlanInactiveManagedCheckout or info.plan == PlanActiveManaged
+  | GraceSignedIn(info) => info.plan.portal
   | _ => false
 }
 pure def reportedBy(source: AccountSource, report: GraceAccount): bool = match report {
@@ -631,18 +635,22 @@ pure def lawASignInNeedingCleanupCannotBeginANewSignIn(account: GraceAccount): b
 pure def sometimesLegacySignInNeedsCleanup(s: Setup): bool = mayCleanupLegacySignIn(s.graceAccount)
 pure def mayCheckAccountAgain(account: GraceAccount): bool = match account {
   | AccountUnavailable => true
-  | GraceSignedIn(info) => info.plan == PlanUnknown
-  | GraceDeviceSignedIn(_) => subscriptionPlan(account) == PlanUnknown
+  | GraceSignedIn(info) => info.plan.standing == PlanUnknown
+  | GraceDeviceSignedIn(_) => subscriptionPlan(account).standing == PlanUnknown and not(tabletSignInRejected(account))
   | _ => false
 }
 pure def lawAFailedCheckOffersToCheckAgain(accountId: str, email: str): bool =
-  mayCheckAccountAgain(AccountUnavailable) and mayCheckAccountAgain(GraceSignedIn({ accountId: accountId, email: email, plan: PlanUnknown }))
+  mayCheckAccountAgain(AccountUnavailable) and mayCheckAccountAgain(GraceSignedIn({ accountId: accountId, email: email, plan: planNotRead }))
+pure def tabletSignInRejected(account: GraceAccount): bool = accountDetails(account) == TabletSignInRejected
+pure def lawARejectedSignInIsNotAFailedCheck(account: GraceAccount): bool =
+  tabletSignInRejected(account) implies (isTabletSignedIn(account) and not(mayCheckAccountAgain(account)))
 pure def isTabletSignedIn(account: GraceAccount): bool = match account {
   | GraceDeviceSignedIn(_) => true
   | _ => false
 }
 pure def lawCheckoutAndPortalAreWebActions(account: GraceAccount): bool =
-  isTabletSignedIn(account) implies (not(mayStartCheckout(account)) and not(mayOpenBillingPortal(account)))
+  isTabletSignedIn(account) implies
+    (not(mayOpenBillingPortal(account)) and (mayStartCheckout(account) implies planOffersCheckout(subscriptionPlan(account))))
 pure def linkUnknown(link: GoogleLink): bool = match link {
   | GoogleLinkUnknown => true
   | _ => false
@@ -711,16 +719,22 @@ pure val reportValues: Set[GraceAccount] = Set(
   tabletAccount(LeaseUpgradeRequired, TabletAccountUnavailable),
   tabletAccount(LeaseUpgradeSignInPending, TabletAccountUnavailable),
   tabletAccount(LeaseUpgradeAcknowledgmentPending, TabletAccountUnavailable),
-  tabletAccount(LeaseMailReady({ accountId: "known", leaseVersion: "first" }), TabletAccountKnown({ accountId: "known", email: "person@example.com", plan: PlanInactive })),
-  tabletAccount(LeaseMailReady({ accountId: "other", leaseVersion: "second" }), TabletAccountKnown({ accountId: "other", email: "other@example.com", plan: PlanActive })),
+  tabletAccount(LeaseMailReady({ accountId: "known", leaseVersion: "first" }), TabletAccountKnown({ accountId: "known", email: "person@example.com", plan: planWith(PlanNone, 0, true, false) })),
+  tabletAccount(LeaseMailReady({ accountId: "other", leaseVersion: "second" }), TabletAccountKnown({ accountId: "other", email: "other@example.com", plan: planWith(PlanActive, 2000, false, true) })),
+  tabletAccount(LeaseUpgradeNotRequired, TabletSignInRejected),
   GraceSignedOut({ google: true, emailCode: true, smsCode: false }),
-  GraceSignedIn({ accountId: "known", email: "person@example.com", plan: PlanInactive }),
-  GraceSignedIn({ accountId: "known", email: "person@example.com", plan: PlanInactiveManaged }),
-  GraceSignedIn({ accountId: "known", email: "person@example.com", plan: PlanInactiveManagedCheckout }),
-  GraceSignedIn({ accountId: "known", email: "person@example.com", plan: PlanInactiveBlocked }),
-  GraceSignedIn({ accountId: "known", email: "person@example.com", plan: PlanUnknown }),
-  GraceSignedIn({ accountId: "other", email: "", plan: PlanActive }),
-  GraceSignedIn({ accountId: "other", email: "", plan: PlanActiveManaged })
+  GraceSignedIn({ accountId: "known", email: "person@example.com", plan: planWith(PlanNone, 0, true, false) }),
+  GraceSignedIn({ accountId: "known", email: "person@example.com", plan: planWith(PlanUnpaid, 0, false, true) }),
+  GraceSignedIn({ accountId: "known", email: "person@example.com", plan: planWith(PlanEnded, 1000, true, true) }),
+  GraceSignedIn({ accountId: "known", email: "person@example.com", plan: planWith(PlanNone, 0, false, false) }),
+  GraceSignedIn({ accountId: "known", email: "person@example.com", plan: planNotRead }),
+  GraceSignedIn({ accountId: "other", email: "", plan: planWith(PlanIncluded, 0, false, false) }),
+  GraceSignedIn({ accountId: "other", email: "", plan: planWith(PlanPaymentDue, 1500, false, true) }),
+  tabletAccount(LeaseUpgradeNotRequired, TabletAccountKnown({ accountId: "known", email: "", plan: planWith(PlanEnded, 0, true, true) })),
+  tabletAccount(LeaseUpgradeNotRequired, TabletAccountKnown({ accountId: "known", email: "", plan: planWith(PlanUnpaid, 0, false, true) })),
+  tabletAccount(LeaseUpgradeNotRequired, TabletAccountKnown({ accountId: "known", email: "", plan: planWith(PlanStarting, 0, false, true) })),
+  tabletAccount(LeaseUpgradeNotRequired, TabletAccountKnown({ accountId: "known", email: "", plan: { ...planWith(PlanIncluded, 2000, false, true), paymentFailed: true } })),
+  tabletAccount(LeaseUpgradeNotRequired, TabletAccountKnown({ accountId: "known", email: "", plan: { ...planWith(PlanNone, 0, true, false), usable: true } }))
 )
 pure val accountValues: Set[GraceAccount] = reportValues
 pure val accountIdValues: Set[str] = Set("", "known", "other")
@@ -729,11 +743,12 @@ pure val mailLeaseValues: Set[MailLeaseUpgradePhase] = Set(LeaseUpgradeNotRequir
   LeaseMailReady({ accountId: "known", leaseVersion: "first" }), LeaseMailReady({ accountId: "known", leaseVersion: "" }))
 pure def lawAnActivePlanDoesNotOfferCheckout(account: GraceAccount): bool =
   match account {
-    | GraceSignedIn(info) => (info.plan == PlanActive or info.plan == PlanActiveManaged) implies not(mayStartCheckout(account))
+    | GraceSignedIn(info) => (hasActiveSubscription(account) or paymentNeeded(info.plan)) implies not(mayStartCheckout(account))
+    | GraceDeviceSignedIn(_) => (hasActiveSubscription(account) or paymentNeeded(subscriptionPlan(account))) implies not(mayStartCheckout(account))
     | _ => true
   }
 pure def lawAReturningCustomerMayManageAndSubscribeAgain(accountId: str, email: str): bool =
-  val returning = GraceSignedIn({ accountId: accountId, email: email, plan: PlanInactiveManagedCheckout })
+  val returning = GraceSignedIn({ accountId: accountId, email: email, plan: planWith(PlanEnded, 0, true, true) })
   mayStartCheckout(returning) and mayOpenBillingPortal(returning)
 pure def accountDetailsShown(device: S::Shell): bool =
   device.surface == S::DeviceSettings and device.settingsPage == S::AccountSettings
@@ -754,12 +769,198 @@ pure val deviceValues: Set[S::Shell] = Set(
 )
 ```
 
+### The plan shown is the one the Grace service reported, with its next date
+
+Account shows one plan and the date that goes with it: until when the plan
+was given to her, when a subscription renews, when a cancelled one ends, or
+when one ended. When a payment did not go through, Grace says so. She can
+carry on until the service stops trying to collect it, and the date shown is
+that day. After it the plan is unpaid, and nothing pays for Grace until she
+pays. A plan given without an end shows no date, and neither does an end the
+service has not reached. A subscription she has just paid for reads as a
+payment being checked until the service confirms it. If the service reports a
+status this version does not know, or a status that contradicts who pays, the
+plan is unknown and Grace offers to check again.
+
+A plan can be given to her while her own subscription has a payment problem.
+The given plan then pays, so Account shows it with its own date, and the
+payment that did not go through beside it.
+
+The service also reports whether Grace can answer her now, because a balance
+or free use can pay without a plan. When the plan pays but its allowance is
+spent and nothing else pays, Grace shows the day the service gives for its
+return.
+
+```quint
+type PlanStanding = PlanUnknown | PlanNone | PlanStarting | PlanIncluded | PlanActive | PlanEnding | PlanPaymentDue | PlanUnpaid | PlanEnded
+type GracePlan = { standing: PlanStanding, until: int, allowanceBackAt: int, checkout: bool, portal: bool, paymentFailed: bool, usable: bool }
+type PlanPayer = PaysBySubscription | PaysByGrant | NothingPays
+type SubscriptionState = NeverSubscribed | SubscriptionStarting | SubscriptionCurrent | SubscriptionRetrying | SubscriptionUnpaid | SubscriptionCanceled | SubscriptionNeverStarted
+type BillingFacts = { payer: PlanPayer, subscription: SubscriptionState, cancels: bool, periodEnd: int, retriesUntil: int, grantEnd: int, grantEnded: bool, allowanceBackAt: int, usable: bool, sellsPlans: bool, now: int }
+pure def planWith(standing: PlanStanding, until: int, checkout: bool, portal: bool): GracePlan =
+  { standing: standing, until: until, allowanceBackAt: 0, checkout: checkout, portal: portal,
+    paymentFailed: Set(PlanPaymentDue, PlanUnpaid).contains(standing), usable: paysNow(standing) }
+pure val planNotRead: GracePlan = planWith(PlanUnknown, 0, false, false)
+pure def standingFrom(billing: BillingFacts): PlanStanding =
+  if (billing.payer == PaysByGrant) PlanIncluded
+  else if (billing.subscription == SubscriptionUnpaid) PlanUnpaid
+  else if (billing.subscription == SubscriptionRetrying) PlanPaymentDue
+  else if (billing.payer == PaysBySubscription) (if (billing.cancels) PlanEnding else PlanActive)
+  else if (billing.subscription == SubscriptionCurrent) PlanUnknown
+  else if (billing.subscription == SubscriptionStarting) PlanStarting
+  else if (billing.subscription == SubscriptionCanceled or billing.grantEnded) PlanEnded
+  else PlanNone
+pure def pastOnly(at: int, now: int): int = if (at <= now) at else 0
+pure def untilFrom(billing: BillingFacts): int =
+  val standing = standingFrom(billing)
+  if (standing == PlanPaymentDue) billing.retriesUntil
+  else if (standing == PlanIncluded) billing.grantEnd
+  else if (standing == PlanActive or standing == PlanEnding) billing.periodEnd
+  else if (standing == PlanEnded) pastOnly(if (billing.subscription == SubscriptionCanceled) billing.periodEnd else billing.grantEnd, billing.now)
+  else 0
+pure def paysNow(standing: PlanStanding): bool = Set(PlanIncluded, PlanActive, PlanEnding, PlanPaymentDue).contains(standing)
+pure def paymentNeeded(plan: GracePlan): bool = plan.paymentFailed
+pure def paymentFailedBesideThePlan(plan: GracePlan): bool = plan.paymentFailed and plan.standing == PlanIncluded
+pure def planOffersCheckout(plan: GracePlan): bool = plan.checkout and (plan.standing == PlanNone or plan.standing == PlanEnded)
+pure def planFrom(billing: BillingFacts): GracePlan = {
+  standing: standingFrom(billing),
+  until: untilFrom(billing),
+  allowanceBackAt: if (paysNow(standingFrom(billing)) and not(billing.usable)) billing.allowanceBackAt else 0,
+  checkout: billing.sellsPlans and billing.payer == NothingPays and
+    Set(NeverSubscribed, SubscriptionCanceled, SubscriptionNeverStarted).contains(billing.subscription),
+  portal: billing.sellsPlans and billing.subscription != NeverSubscribed,
+  paymentFailed: billing.subscription == SubscriptionUnpaid or billing.subscription == SubscriptionRetrying,
+  usable: billing.usable
+}
+pure def planWords(standing: PlanStanding): str = match standing {
+  | PlanUnknown => "Unavailable"
+  | PlanNone => "Inactive"
+  | PlanStarting => "Payment is being checked"
+  | PlanIncluded => "Active"
+  | PlanActive => "Active"
+  | PlanEnding => "Active"
+  | PlanPaymentDue => "Payment didn’t go through"
+  | PlanUnpaid => "Not paid"
+  | PlanEnded => "Ended"
+}
+pure def planDateWords(standing: PlanStanding): str = match standing {
+  | PlanIncluded => "Included until"
+  | PlanActive => "Renews on"
+  | PlanEnding => "Ends on"
+  | PlanPaymentDue => "Works until"
+  | PlanEnded => "Ended on"
+  | _ => ""
+}
+pure val billingFacts: BillingFacts = { payer: NothingPays, subscription: NeverSubscribed, cancels: false, periodEnd: 0, retriesUntil: 0, grantEnd: 0, grantEnded: false, allowanceBackAt: 0, usable: false, sellsPlans: true, now: 1000 }
+pure val billingValues: Set[BillingFacts] = Set(
+  billingFacts, { ...billingFacts, sellsPlans: false },
+  { ...billingFacts, payer: PaysByGrant }, { ...billingFacts, payer: PaysByGrant, grantEnd: 2000, allowanceBackAt: 1800 },
+  { ...billingFacts, grantEnded: true, grantEnd: 900 }, { ...billingFacts, grantEnded: true, grantEnd: 2000 },
+  { ...billingFacts, payer: PaysBySubscription, subscription: SubscriptionCurrent, periodEnd: 2000 },
+  { ...billingFacts, payer: PaysBySubscription, subscription: SubscriptionCurrent, periodEnd: 2000, cancels: true },
+  { ...billingFacts, payer: PaysBySubscription, subscription: SubscriptionCurrent, periodEnd: 2000, allowanceBackAt: 2000 },
+  { ...billingFacts, payer: PaysBySubscription, subscription: SubscriptionRetrying, periodEnd: 2000, retriesUntil: 1500 },
+  { ...billingFacts, payer: PaysBySubscription, subscription: SubscriptionUnpaid, periodEnd: 900 },
+  { ...billingFacts, payer: PaysBySubscription, subscription: SubscriptionUnpaid, periodEnd: 900, usable: true },
+  { ...billingFacts, payer: PaysByGrant, subscription: SubscriptionUnpaid, grantEnd: 2000, usable: true },
+  { ...billingFacts, payer: PaysByGrant, subscription: SubscriptionRetrying, retriesUntil: 1500, usable: true },
+  { ...billingFacts, usable: true }, { ...billingFacts, subscription: SubscriptionCanceled, periodEnd: 900, usable: true },
+  { ...billingFacts, payer: PaysBySubscription, subscription: SubscriptionCurrent, periodEnd: 2000, allowanceBackAt: 2000, usable: true },
+  { ...billingFacts, subscription: SubscriptionCanceled, periodEnd: 900 }, { ...billingFacts, subscription: SubscriptionStarting },
+  { ...billingFacts, subscription: SubscriptionNeverStarted }, { ...billingFacts, subscription: SubscriptionCurrent, periodEnd: 2000 }
+)
+pure def lawAStatusThatContradictsWhoPaysIsUnknown(billing: BillingFacts): bool =
+  (billing.payer == NothingPays and billing.subscription == SubscriptionCurrent) implies planFrom(billing).standing == PlanUnknown
+pure def lawAPlanThatPaysNeverOffersCheckout(billing: BillingFacts): bool =
+  billing.payer != NothingPays implies not(planOffersCheckout(planFrom(billing)))
+pure def lawAPlanGivenToHerPaysWhateverHerSubscriptionOwes(billing: BillingFacts): bool =
+  billing.payer == PaysByGrant implies
+    (planFrom(billing).standing == PlanIncluded and planFrom(billing).until == billing.grantEnd and
+      (paymentFailedBesideThePlan(planFrom(billing)) iff paymentNeeded(planFrom(billing))))
+pure def lawAStartingSubscriptionOffersNoSecondCheckout(billing: BillingFacts): bool =
+  planFrom(billing).standing == PlanStarting implies not(planOffersCheckout(planFrom(billing)))
+```
+
+### A past-due or unpaid plan is never shown as active
+
+A payment problem is named on Account in its own words, with a way to pay
+where the service offers one. An unpaid plan does not count as a usable
+subscription. One that is still being retried does, until its date. Only a
+plan that was given to her shows as active beside a payment problem, because
+the given plan is the one that pays.
+
+```quint
+pure def lawAPaymentProblemIsNeverShownAsActive(billing: BillingFacts): bool =
+  (billing.subscription == SubscriptionUnpaid or billing.subscription == SubscriptionRetrying) implies
+    (paymentNeeded(planFrom(billing)) and (billing.payer != PaysByGrant implies planWords(planFrom(billing).standing) != "Active"))
+pure def lawAnUnpaidPlanPaysForNothing(billing: BillingFacts): bool =
+  (billing.subscription == SubscriptionUnpaid and billing.payer != PaysByGrant) implies
+    (not(paysNow(planFrom(billing).standing)) and planFrom(billing).allowanceBackAt == 0)
+pure def lawAPaymentProblemOffersAWayToPay(billing: BillingFacts): bool =
+  (billing.sellsPlans and paymentNeeded(planFrom(billing))) implies planFrom(billing).portal
+```
+
+### Paying happens on Stripe's own page, which only her tap opens
+
+A tablet whose account has no plan, or whose plan ended, offers Pay here and
+Someone else will pay. Pay here opens Stripe's page in the tablet's own
+browser, never in the browser that Grace can read or act in. Someone else
+will pay shows the same page as a code to scan with a phone, with the time it
+stops working. When there is a subscription already, Fix the payment, or
+Manage subscription, opens Grace's website in the tablet's own browser, where
+she signs in again and then changes her card or cancels on Stripe's page.
+
+Only her own tap opens any of these pages. Grace has no step that opens one,
+and Grace never types a card, fills a field or presses a button there. The
+tablet opens only Stripe's checkout address or Grace's own account address.
+
+Closing the page is not a payment, and neither is coming back from it. The
+tablet reads the plan again when she returns, and every few seconds for a
+while after a payment page or code was shown, and says that no payment has
+arrived until the Grace service reports the plan. While the service still
+checks a payment, no second payment is offered.
+
+Making the page can take the service longer than a plain read, so the tablet
+waits for it. When no answer comes, trying again repeats the same request and
+does not start another payment.
+
+```quint
+type PaymentStep = PayHere | SomeoneElsePays | ChangeCard
+type PaymentOpener = HerTap | GraceStep
+pure def offersPaymentStep(account: GraceAccount, paymentStep: PaymentStep): bool = match paymentStep {
+  | PayHere => mayStartCheckout(account)
+  | SomeoneElsePays => isTabletSignedIn(account) and mayStartCheckout(account)
+  | ChangeCard => isTabletSignedIn(account) and subscriptionPlan(account).portal
+}
+pure def mayOpenPaymentPage(account: GraceAccount, paymentStep: PaymentStep, opener: PaymentOpener): bool =
+  opener == HerTap and offersPaymentStep(account, paymentStep)
+pure def paymentAwaited(account: GraceAccount): bool =
+  val plan = subscriptionPlan(account)
+  planOffersCheckout(plan) or paymentNeeded(plan) or plan.standing == PlanStarting
+pure def paymentPageAnswered(status: int): bool = status < 500
+pure val paymentCheckMs = 15000
+pure val paymentChecks = 40
+pure val paymentAwaitedWords = "No payment has reached Grace yet. If you just paid, it can take a minute."
+pure def lawGraceNeverOpensAPaymentPage(account: GraceAccount, paymentStep: PaymentStep): bool =
+  not(mayOpenPaymentPage(account, paymentStep, GraceStep))
+pure def lawAnAwaitedPaymentIsNeverShownAsPaid(account: GraceAccount): bool =
+  paymentAwaited(account) implies
+    (not(Set(PlanActive, PlanEnding).contains(subscriptionPlan(account).standing)) and
+      (subscriptionPlan(account).standing == PlanIncluded implies paymentNeeded(subscriptionPlan(account))))
+pure def lawAPaymentProblemCanBeFixedFromTheTablet(billing: BillingFacts): bool =
+  val plan = planFrom(billing)
+  (billing.sellsPlans and paymentNeeded(plan)) implies
+    offersPaymentStep(tabletAccount(LeaseUpgradeNotRequired, TabletAccountKnown({ accountId: "known", email: "", plan: plan })), ChangeCard)
+pure val paymentStepValues: Set[PaymentStep] = Set(PayHere, SomeoneElsePays, ChangeCard)
+```
+
 ### A signed-in account with an inactive subscription can redeem a membership code
 
 When the Grace service reports an inactive subscription, Grace offers code
 redemption even if checkout is unavailable. Grace sends the entered code and
 the account shown at submission to the authenticated service. The service
-refuses a request if the signed-in account has changed. After the attempt,
+refuses a request if the signed-in account has changed. An unpaid
+subscription is paid, not covered by a code, so it offers no redemption. After the attempt,
 Grace reads the same account's subscription again and shows the reported plan
 even if the redemption response was interrupted. A valid code grants access
 without opening checkout. The tablet uses its own enrolled account and keeps
@@ -768,9 +969,9 @@ the browser's session when the person started on the tablet.
 
 ```quint
 pure def mayRedeemMembershipCode(account: GraceAccount): bool =
-  Set(PlanInactive, PlanInactiveBlocked, PlanInactiveManaged, PlanInactiveManagedCheckout).contains(subscriptionPlan(account))
+  Set(PlanNone, PlanStarting, PlanEnded).contains(subscriptionPlan(account).standing)
 pure def hasActiveSubscription(account: GraceAccount): bool =
-  Set(PlanActive, PlanActiveManaged).contains(subscriptionPlan(account))
+  paysNow(subscriptionPlan(account).standing)
 pure def lawMembershipCodesRequireAnInactiveAccount(account: GraceAccount): bool =
   mayRedeemMembershipCode(account) implies (not(hasActiveSubscription(account)) and accountDetails(account) != TabletAccountUnavailable)
 ```
@@ -902,7 +1103,7 @@ pure def lawLinkRequiresGraceSignIn(link: GoogleLink): bool =
   not(mayOfferGoogleLink(signedInTablet, link))
 pure def tabletKnowsItsOwner(details: TabletAccountDetails, leaseOwner: str): bool = match details {
   | TabletAccountKnown(member) => member.email != "" and member.accountId != "" and member.accountId == leaseOwner
-  | TabletAccountUnavailable => false
+  | _ => false
 }
 pure def googleOwnerKnown(account: GraceAccount): bool = match account {
   | GraceSignedIn(person) => person.accountId != ""
@@ -917,12 +1118,12 @@ pure def googleOffersConnection(link: GoogleLink): bool = match link {
 pure def lawGoogleIsOfferedOnlyToItsKnownOwner(googleOwner: GraceAccount, link: GoogleLink): bool =
   mayOfferGoogleLink(googleOwner, link) iff (googleOwnerKnown(googleOwner) and googleOffersConnection(link))
 pure val googleOwnerValues: Set[GraceAccount] = accountValues.union(Set(
-  tabletAccount(LeaseMailReady({ accountId: "known", leaseVersion: "first" }), TabletAccountKnown({ accountId: "known", email: "", plan: PlanActive })),
-  tabletAccount(LeaseMailReady({ accountId: "other", leaseVersion: "first" }), TabletAccountKnown({ accountId: "known", email: "person@example.com", plan: PlanActive })),
-  tabletAccount(LeaseMailReady({ accountId: "known", leaseVersion: "" }), TabletAccountKnown({ accountId: "known", email: "person@example.com", plan: PlanActive })),
+  tabletAccount(LeaseMailReady({ accountId: "known", leaseVersion: "first" }), TabletAccountKnown({ accountId: "known", email: "", plan: planWith(PlanActive, 2000, false, true) })),
+  tabletAccount(LeaseMailReady({ accountId: "other", leaseVersion: "first" }), TabletAccountKnown({ accountId: "known", email: "person@example.com", plan: planWith(PlanActive, 2000, false, true) })),
+  tabletAccount(LeaseMailReady({ accountId: "known", leaseVersion: "" }), TabletAccountKnown({ accountId: "known", email: "person@example.com", plan: planWith(PlanActive, 2000, false, true) })),
   tabletAccount(LeaseMailReady({ accountId: "known", leaseVersion: "first" }), TabletAccountUnavailable),
-  tabletAccount(LeaseUpgradeRequired, TabletAccountKnown({ accountId: "known", email: "person@example.com", plan: PlanActive })),
-  GraceSignedIn({ accountId: "", email: "", plan: PlanUnknown })))
+  tabletAccount(LeaseUpgradeRequired, TabletAccountKnown({ accountId: "known", email: "person@example.com", plan: planWith(PlanActive, 2000, false, true) })),
+  GraceSignedIn({ accountId: "", email: "", plan: planNotRead })))
 type GooglePermissions = { mail: bool, calendar: bool, sendMail: bool, trashMail: bool, writeCalendar: bool }
 pure val googlePermissions: GooglePermissions = { mail: true, calendar: true, sendMail: true, trashMail: true, writeCalendar: true }
 pure def isSetUp(account: GraceAccount): bool = match account {
@@ -982,6 +1183,169 @@ pure def stepTheGoogleLinkChangesOnlyByReport(before: Setup, via: str, after: Se
 ```
 
 
+## Story: Know when my Grace account needs me
+
+> As a person using Grace, when my account stops Grace from talking with me, I
+> want one plain sentence and one button that say why and fix it, the same
+> wherever I look, while everything else on my tablet keeps working.
+
+### One account state shows at a time, and no internet hides the rest
+
+What the Grace account needs comes only from the account and the plan the
+service reported: signing in, signing in again after the service refused the
+old sign-in, a plan, a plan that ended, a payment that did not go through, a
+plan that is not paid, or an allowance that is used up. There is never more
+than one. A check that got no answer is not a need, because nothing is known
+to be wrong, and neither is a payment the service is still checking. While the
+service reports that Grace can answer her, nothing says that she is stopped:
+an account with no plan needs nothing then, and a payment problem says that
+Grace still works. [The waiting notice](./notices.md), Grace's window and Account
+read this one state, and Email and Calendar name a refused sign-in with it.
+Without the internet only the no-internet message shows. When the tablet is
+back online, a state that was shown and a check that failed are read afresh.
+While set-up shows, its own steps ask for the sign-in and the plan. When she
+has left set-up for Home, Carry on setting up is there, so signing in and a
+plan are not asked for a second time. A finished set-up does not start again
+after a restart, so a tablet whose set-up is not running tells every state.
+In a web browser, where a visitor may talk with Grace before signing in,
+signing in and a plan are asked for on Account only.
+
+```quint
+type AccountNeed = NoAccountNeed | SignInNeeded | SignInAgainNeeded | PlanNeeded | PlanLapsed | PaymentFailed | PlanNotPaid | AllowanceUsed
+pure def planNeed(plan: GracePlan): AccountNeed =
+  if (plan.usable) (if (paymentNeeded(plan)) PaymentFailed else NoAccountNeed)
+  else if (paysNow(plan.standing) and plan.allowanceBackAt > 0) AllowanceUsed
+  else if (plan.standing == PlanNone) PlanNeeded
+  else if (plan.standing == PlanEnded) PlanLapsed
+  else if (plan.standing == PlanUnpaid) PlanNotPaid
+  else if (paymentNeeded(plan)) PaymentFailed
+  else NoAccountNeed
+pure def accountNeed(account: GraceAccount): AccountNeed = match account {
+  | GraceSignedOut(_) => SignInNeeded
+  | GraceDeviceSignedOut(_) => SignInNeeded
+  | GraceDeviceSignInNeedsCleanup => SignInNeeded
+  | _ => if (tabletSignInRejected(account)) SignInAgainNeeded else planNeed(subscriptionPlan(account))
+}
+pure def isWebAccount(account: GraceAccount): bool = match account {
+  | GraceSignedOut(_) => true
+  | GraceSignedIn(_) => true
+  | _ => false
+}
+pure def accountNeedTold(s: Setup): AccountNeed =
+  val need = accountNeed(s.graceAccount)
+  val asksToBegin = need == SignInNeeded or need == PlanNeeded
+  if (showsSetUp(s) or (asksToBegin and (s.phase == Away or isWebAccount(s.graceAccount)))) NoAccountNeed else need
+pure def needToldIn(phase: SetupPhase, account: GraceAccount): AccountNeed =
+  accountNeedTold({ ...initial, phase: phase, graceAccount: account })
+pure def lawATabletWhoseSetUpIsNotRunningTellsEveryState(account: GraceAccount): bool =
+  not(isWebAccount(account)) implies
+    (needToldIn(Unstarted, account) == accountNeed(account) and needToldIn(Ended, account) == accountNeed(account))
+pure def lawAnUnfinishedSetUpAsksForTheSignInAndThePlanItself(account: GraceAccount): bool =
+  needToldIn(Answering, account) == NoAccountNeed and
+    needToldIn(Away, account) != SignInNeeded and needToldIn(Away, account) != PlanNeeded
+pure def lawAWorkingAccountIsNeverToldThatGraceIsStopped(billing: BillingFacts): bool =
+  billing.usable implies not(accountNeedStopsGrace(planNeed(planFrom(billing))))
+pure def readsAccountOnceOnline(account: GraceAccount): bool =
+  mayCheckAccountAgain(account) or accountNeed(account) != NoAccountNeed
+pure def accountNeedShown(s: Setup, online: bool): AccountNeed = if (online) accountNeedTold(s) else NoAccountNeed
+pure def lawNoInternetHidesTheAccountState(s: Setup): bool = accountNeedShown(s, false) == NoAccountNeed
+pure def lawAFailedCheckIsNotAnAccountNeed(account: GraceAccount): bool =
+  mayCheckAccountAgain(account) implies accountNeed(account) == NoAccountNeed
+pure def lawARefusedSignInAsksForANewOne(account: GraceAccount): bool =
+  tabletSignInRejected(account) iff accountNeed(account) == SignInAgainNeeded
+```
+
+### A tablet that stays on keeps reading its account
+
+A tablet can stay on for weeks, so what it shows about the account must not
+wait for a restart. While it is online and its screen is showing, it reads the
+account again when she opens Account, when she opens Grace's window while a
+state is shown, soon after a date the plan showed has passed, and every three
+hours. So a payment that fails, a plan that someone else paid for or fixed on
+the website, and an allowance that has returned are each told without her
+doing anything.
+
+These reads are quiet. When one gets no answer about the same account, the
+last report stays as it is, and the tablet tries again five minutes later. A
+refused sign-in is an answer, and shows at once. When the tablet cannot tell
+that the account is the same one, it says that it could not check.
+
+```quint
+pure val accountReadMs = 10800000
+pure val accountRetryMs = 300000
+pure val accountCheckMs = 60000
+pure def planDatePassed(plan: GracePlan, now: int): bool =
+  (plan.allowanceBackAt > 0 and plan.allowanceBackAt <= now) or
+    (plan.standing != PlanEnded and plan.until > 0 and plan.until <= now)
+pure def accountReadDue(account: GraceAccount, answered: bool, sinceRead: int, now: int): bool =
+  sinceRead < 0 or
+    sinceRead >= (if (not(answered) or planDatePassed(subscriptionPlan(account), now)) accountRetryMs else accountReadMs)
+pure def keepsReportedAccount(reported: GraceAccount, account: GraceAccount): bool =
+  mayCheckAccountAgain(account) and isTabletSignedIn(reported) and not(mayCheckAccountAgain(reported)) and
+    householdCaller(reported) != "" and householdCaller(account) == householdCaller(reported)
+pure val reportedValues: Set[GraceAccount] = reportValues
+pure def lawAQuietReadKeepsOnlyTheSameAccount(reported: GraceAccount, account: GraceAccount): bool =
+  keepsReportedAccount(reported, account) implies
+    (not(tabletSignInRejected(account)) and account != AccountUnavailable and householdCaller(account) == householdCaller(reported))
+pure def lawAPassedDateIsReadAgainSoon(billing: BillingFacts): bool =
+  val plan = planFrom(billing)
+  val held = tabletAccount(LeaseUpgradeNotRequired, TabletAccountKnown({ accountId: "known", email: "", plan: plan }))
+  (plan.standing == PlanActive implies accountReadDue(held, true, accountRetryMs, plan.until)) and
+    (plan.allowanceBackAt > 0 implies accountReadDue(held, true, accountRetryMs, plan.allowanceBackAt)) and
+    accountReadDue(held, true, accountReadMs, billing.now)
+```
+
+### Each state has one sentence and one action
+
+Home, Grace's window and Account show the same sentence. The button on Home
+and in Grace's window opens Settings › Account, where she can do what the
+sentence asks. The sentence never says that she is offline, never promises a
+date and never says that a payment was made. In Grace's window it is the
+tablet's own message below the chat, as the no-internet message is, so it is
+not in the transcript and Grace never reads it as her own. It shows there
+only when it stops Grace from talking, so a payment that failed while Grace
+still works is told on Home and in Account.
+
+When a reply or her voice is refused for the account or its plan, Grace says
+only that she could not answer, and the tablet reads the account again so that
+the message below names the reason.
+
+```quint
+pure def accountNeedWords(need: AccountNeed): str = match need {
+  | NoAccountNeed => ""
+  | SignInNeeded => "Sign in to Grace so she can talk with you."
+  | SignInAgainNeeded => "Your Grace sign-in is no longer accepted. Sign in again to talk with Grace."
+  | PlanNeeded => "Grace needs a plan before she can talk with you."
+  | PlanLapsed => "Your Grace plan has ended, so she can’t talk with you."
+  | PaymentFailed => "A payment for Grace didn’t go through. She still works for now."
+  | PlanNotPaid => "Your Grace plan isn’t paid, so she can’t talk with you."
+  | AllowanceUsed => "Grace has used up her talking and answers for now."
+}
+pure def accountNeedStopsGrace(need: AccountNeed): bool = need != NoAccountNeed and need != PaymentFailed
+pure def accountNeedAction(need: AccountNeed): str = match need {
+  | NoAccountNeed => ""
+  | SignInNeeded => "Sign in"
+  | SignInAgainNeeded => "Sign in again"
+  | PlanNeeded => "See my plan"
+  | PlanLapsed => "See my plan"
+  | PaymentFailed => "Fix the payment"
+  | PlanNotPaid => "Fix the payment"
+  | AllowanceUsed => "See my plan"
+}
+pure val needValues: Set[AccountNeed] = Set(NoAccountNeed, SignInNeeded, SignInAgainNeeded, PlanNeeded, PlanLapsed, PaymentFailed, PlanNotPaid, AllowanceUsed)
+pure val otherNeedValues: Set[AccountNeed] = needValues
+pure def lawEachAccountStateHasItsOwnSentenceAndAnAction(need: AccountNeed, otherNeed: AccountNeed): bool =
+  ((need == NoAccountNeed) iff (accountNeedWords(need) == "")) and ((need == NoAccountNeed) iff (accountNeedAction(need) == "")) and
+    (need != otherNeed implies accountNeedWords(need) != accountNeedWords(otherNeed))
+```
+
+### An account problem never blocks what works on the tablet
+
+Photos, documents, saved work, passwords and reminders open and work in every
+account state, because none of them asks the Grace account first. The state is
+only told. After she signs in again, or her plan is paid, the tablet reads the
+account again and Grace talks without a restart.
+
 ## Story: Reach my household through my own account
 
 > As a person using Grace, my tablet reaches my household's care circle and
@@ -1014,7 +1378,7 @@ pure def householdCaller(account: GraceAccount): str =
   val details = accountDetails(account)
   match details {
     | TabletAccountKnown(info) => info.accountId
-    | TabletAccountUnavailable => tabletMailAccountId(account)
+    | _ => tabletMailAccountId(account)
   }
 pure def householdAccountUnread(account: GraceAccount): bool =
   isSetUp(account) and householdCaller(account) == ""
@@ -1841,6 +2205,7 @@ pure val graceAccountConnectGoogleCall: NativeCall = { plugin: "GraceAccount", m
 pure val graceAccountDisconnectGoogleCall: NativeCall = { plugin: "GraceAccount", method: "disconnectGoogle", does: "reportGraceAccount", as: "", platforms: Set(Android, Desktop), permissions: Set(Network), machine: reflected }
 pure val graceAccountSendSignInCodeCall: NativeCall = { plugin: "GraceAccount", method: "sendSignInCode", does: "", as: "", platforms: Set(Android, Desktop), permissions: Set(Network), machine: reflected }
 pure val graceAccountVerifySignInCodeCall: NativeCall = { plugin: "GraceAccount", method: "verifySignInCode", does: "reportGraceAccount", as: "", platforms: Set(Android, Desktop), permissions: Set(Network, Keychain), machine: reflected }
+pure val graceAccountOpenPaymentPageCall: NativeCall = { plugin: "GraceAccount", method: "openPaymentPage", does: "", as: "", platforms: Set(Android), permissions: Set(Network), machine: reflected }
 pure val graceAccountReadGoogleCall: NativeCall = { plugin: "GraceAccount", method: "readGoogle", does: "", as: "", platforms: Set(Android, Desktop), permissions: Set(Network), machine: reflected }
 pure val graceAccountEnclaveRequestCall: NativeCall = { plugin: "GraceAccount", method: "enclaveRequest", does: "", as: "", platforms: Set(Android, Desktop), permissions: Set(Network), machine: reflected }
 pure val graceAccountStartSpeechCall: NativeCall = { plugin: "GraceAccount", method: "startSpeech", does: "", as: "", platforms: Set(Android, Desktop), permissions: Set(Network), machine: reflected }
