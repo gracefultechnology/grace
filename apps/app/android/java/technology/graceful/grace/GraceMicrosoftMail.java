@@ -198,15 +198,17 @@ final class GraceMicrosoftMail {
  private static void list(Context context, Set<String> addresses) throws Exception { store(context).write(INDEX, new JSONArray(addresses).toString()); }
 
  private static boolean keep(Context context, Attempt opened, String owner, String refresh, Access access) throws Exception {
-  synchronized (CUSTODY) {
-   if (attempt != opened) return false;
-   var addresses = new HashSet<>(held(context));
-   addresses.add(owner);
-   list(context, addresses);
-   store(context).write(owner, new JSONObject().put("refresh", refresh).toString());
-   ACCESS.put(owner, access);
-   attempt = null;
-   return true;
+  synchronized (RENEWING.computeIfAbsent(owner, key -> new Object())) {
+   synchronized (CUSTODY) {
+    if (attempt != opened) return false;
+    var addresses = new HashSet<>(held(context));
+    addresses.add(owner);
+    list(context, addresses);
+    store(context).write(owner, new JSONObject().put("refresh", refresh).toString());
+    ACCESS.put(owner, access);
+    attempt = null;
+    return true;
+   }
   }
  }
 
