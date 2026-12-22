@@ -335,6 +335,12 @@ describe("Grace story-driven QA coverage", () => {
     return Layer.provide(walkthroughLayer(url, "City Water", "e-pay", "Pay Now"), householdEnclave({ native: false, origin: client.origin, override: client }))
   }
 
+  effect function websiteHelp(url: string) {
+    const desk = try readyWorkspaceWithLoadedSite(url)
+    const guide = try Walkthrough
+    return { desk, guide }
+  }
+
   effect function prepareWaterBill(url: string, mode: "none" | "unconfirmed" | "confirmed") {
     const desk = try readyWorkspaceWithLoadedSite(url)
     const guide = try Walkthrough
@@ -1022,8 +1028,7 @@ describe("Grace story-driven QA coverage", () => {
   it.effect("Asking to pay a bill during other help on the same page begins the bill, and plain help keeps it", () => effect {
     const url = "https://utility.example/pay"
     provide walkthroughLayer(url, "Pay Bill", "e-pay", "Pay Now") {
-      const desk = try readyWorkspaceWithLoadedSite(url)
-      const guide = try Walkthrough
+      const { desk, guide } = try websiteHelp(url)
       try guide.begin({ kind: "WebWalkthrough", goal: "Sign in", owner: "owner-1" })
       const signingIn = try guide.billTask()
       const allowedBefore = try guide.stagingRefusal()
@@ -1059,15 +1064,21 @@ describe("Grace story-driven QA coverage", () => {
     }
   })
 
+  effect function askToPayBill() {
+    const guide = try Walkthrough
+    const paying = try guide.begin({ kind: "PayBill", goal: "Pay my bill", owner: "owner-1" })
+    const onBill = try guide.billTask()
+    const after = try (try Workspace.Machine).get()
+    return { paying, onBill, after }
+  }
+
   // spec/app/workspace.md, "Starting a task on the already-loaded page keeps that page open"
   it.live("Asking to pay a bill sets an unsent review aside, and waits while her tap has no known result", () => effect {
     const url = "https://shop.example/checkout"
     provide walkthroughLayer(url, "Your order", "e-pay", "Place order") {
-      const { desk, guide, staged } = try stageShopOrder(url)
+      const { desk, staged } = try stageShopOrder(url)
       const reviewing = try desk.get()
-      const paying = try guide.begin({ kind: "PayBill", goal: "Pay my bill", owner: "owner-1" })
-      const onBill = try guide.billTask()
-      const after = try desk.get()
+      const { paying, onBill, after } = try askToPayBill()
       try Effect.try(() => {
         assert.isTrue(staged)
         assert.equal(reviewing.commitment.stage, "Guarded")
@@ -1081,12 +1092,10 @@ describe("Grace story-driven QA coverage", () => {
       })
     }
     provide walkthroughLayer(url, "Your order", "e-pay", "Place order") {
-      const { desk, guide } = try stageShopOrder(url)
+      const { guide } = try stageShopOrder(url)
       try guide.approveCommitment()
       const tapped = try guide.observeCommitmentTap()
-      const paying = try guide.begin({ kind: "PayBill", goal: "Pay my bill", owner: "owner-1" })
-      const onBill = try guide.billTask()
-      const after = try desk.get()
+      const { paying, onBill, after } = try askToPayBill()
       try Effect.try(() => {
         assert.isTrue(tapped)
         assert.isFalse(paying)
@@ -1102,8 +1111,7 @@ describe("Grace story-driven QA coverage", () => {
   it.effect("A bill is never completed with the goal as evidence, and ends with its preparation when she ends the task", () => effect {
     const url = "https://utility.example/pay"
     provide walkthroughLayer(url, "Pay Bill", "e-pay", "Pay Now") {
-      const desk = try readyWorkspaceWithLoadedSite(url)
-      const guide = try Walkthrough
+      const { desk, guide } = try websiteHelp(url)
       try guide.begin({ kind: "PayBill", goal: "Pay my bill", owner: "owner-1" })
       try guide.observe()
       const completed = try guide.complete("Pay my bill")

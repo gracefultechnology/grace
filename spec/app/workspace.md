@@ -1539,16 +1539,28 @@ Ordinary observation, preparation and dispatch are blocked while a website's
 question holds the person. A current wrong-origin report can still stop the
 task and leave it waiting for the person.
 
+While Grace is thinking, or a question of hers is open, no page is read for a
+step. Reading the page for the result of a tap the person already made is
+different: it starts no step and changes nothing Grace is saying, so it does
+not wait for her. A payment the page proves is then recorded even if Grace is
+answering or has asked something else.
+
 ```quint
-pure def observationArrives(w: Workspace, currentObservation: CurrentObservation, by: WorkspaceActor): bool =
-  by == Host and mayAssist(w) and w.assistant.conversation.turn != C::Thinking and not(w.assistant.conversation.question) and
+pure def awaitsTheResult(w: Workspace): bool =
+  w.assistant.activity == A::WebsiteWait and w.commitment.stage == CM::Checking and w.commitment.dispatched
+pure def graceIsBetweenTurns(w: Workspace): bool =
+  w.assistant.conversation.turn != C::Thinking and not(w.assistant.conversation.question)
+pure def observationFits(w: Workspace, currentObservation: CurrentObservation, by: WorkspaceActor): bool =
+  by == Host and mayAssist(w) and
   currentObservation.deviceVersion == w.device.contextVersion and
   B::observationMatches(w.browser, w.browser.selected, currentObservation.browserRevision) and
   currentObservation.taskVersion == w.assistant.workVersion and currentObservation.checkpoint != "" and
-  (w.assistant.activity == A::ReadyForStep or w.assistant.activity == A::Rechecking or
-    (w.assistant.activity == A::WebsiteWait and w.commitment.stage == CM::Checking and w.commitment.dispatched))
+  (w.assistant.activity == A::ReadyForStep or w.assistant.activity == A::Rechecking or awaitsTheResult(w))
+pure def observationArrives(w: Workspace, currentObservation: CurrentObservation, by: WorkspaceActor): bool =
+  observationFits(w, currentObservation, by) and graceIsBetweenTurns(w)
 pure def canObserve(w: Workspace, currentObservation: CurrentObservation, by: WorkspaceActor): bool =
-  observationArrives(w, currentObservation, by) and X::canObserve(w.execution, currentObservation.website, X::BrowserBridge) and not(heldByWebsite(w))
+  observationFits(w, currentObservation, by) and (graceIsBetweenTurns(w) or awaitsTheResult(w)) and
+  X::canObserve(w.execution, currentObservation.website, X::BrowserBridge) and not(heldByWebsite(w))
 pure def observe(w: Workspace, currentObservation: CurrentObservation, by: WorkspaceActor): Workspace =
   val observedWorkspace = {
     ...w, execution: X::observe(w.execution, currentObservation.website, X::BrowserBridge),
@@ -1558,6 +1570,9 @@ pure def observe(w: Workspace, currentObservation: CurrentObservation, by: Works
     observedDevice: currentObservation.deviceVersion, observedBrowser: currentObservation.browserRevision
   }
   afterCommitmentEvidence(w.commitment, observedWorkspace)
+pure def lawOnlyAResultIsReadDuringGracesTurn(w: Workspace, currentObservation: CurrentObservation, by: WorkspaceActor): bool =
+  (canObserve(w, currentObservation, by) and not(graceIsBetweenTurns(w))) implies
+    (awaitsTheResult(w) and observe(w, currentObservation, by).assistant == w.assistant)
 pure def canPrepare(w: Workspace, operationRequest: OperationRequest, by: WorkspaceActor): bool =
   by == Host and mayAssist(w) and observationIsCurrent(w) and w.assistant.conversation.turn != C::Thinking and not(w.assistant.conversation.question) and
   operationRequest.deviceVersion == w.device.contextVersion and operationRequest.browserRevision == w.browser.revision and

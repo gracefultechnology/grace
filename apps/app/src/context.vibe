@@ -601,7 +601,7 @@ export function formatEarlierWalkthroughDetails(
 }
 
 // spec/app/billCues.md, "Only the person presses the bill page's buttons"
-export function finalButtonLines(caregiver: HouseholdCaregiver | undefined): readonly string[] {
+function finalButtonLines(caregiver: HouseholdCaregiver | undefined): readonly string[] {
   if (caregiver === undefined || nobodyToAsk(caregiver.check)) return []
   const words = caregiver.check.tag === "CouldNotCheck"
     ? "I can't check right now whether this bill needs an OK. You can still tap Submit payment yourself."

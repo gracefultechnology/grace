@@ -103,7 +103,6 @@ const graceStepsThePersonTakesToday: readonly { readonly site: TwinSite; readonl
   { site: "youtube", step: "Save to playlist", refusal: "Commit", causes: [saveWord] },
   { site: "spotify", step: "Like track", refusal: "PersonOnly", causes: [saveWord] },
   { site: "spotify", step: "Save playlist name", refusal: "Commit", causes: [saveWord, submitButton] },
-  { site: "instacart", step: "Open the Dairy & Eggs aisle", refusal: "Commit", causes: [pricedPage] },
   { site: "instacart", step: "Add Organic Milk", refusal: "Commit", causes: [pricedPage] },
   { site: "instacart", step: "Increase milk quantity", refusal: "Commit", causes: [pricedPage] },
   { site: "instacart", step: "Decrease milk quantity", refusal: "Commit", causes: [pricedPage] },

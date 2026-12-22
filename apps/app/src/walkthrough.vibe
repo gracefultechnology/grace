@@ -2106,12 +2106,13 @@ export const walkthrough = Layer.provide(
     })
     // spec/app/prep.md, "Story: End a task when it is finished or no longer wanted"
     const over = (w: Workspace) => w.assistant.activity === "Finished" || w.assistant.activity === "NoTask"
-    try fork.scoped Stream.runForEach(Stream.drop(Stream.changes(Stream.map(deps.workspace.changes, over)), 1), effect (ended) => {
+    const endings = Stream.runForEach(Stream.drop(Stream.changes(Stream.map(deps.workspace.changes, over)), 1), effect (ended) => {
       if (!ended) return
       const prep = try deps.prep.get()
       if (prep.phase === "NoTask" || !over(try deps.workspace.get())) return
       deps.prep.send({ type: "retire", expectedVersion: prep.version }, sentBy("Host")) catch () => undefined
     })
+    try Effect.forkScoped(endings, { startImmediately: true })
     return {
       hand: SubscriptionRef.changes(deps.hand),
       opened: Stream.fromPubSub(deps.opened),

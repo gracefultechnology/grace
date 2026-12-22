@@ -622,7 +622,12 @@ function WalkthroughPrepControls({
   onEndBill: (words: string) => void;
 }) {
   if (hasPlan) return null;
-  const working = workspace.execution.phase === "Observed" && !reviewIsOpen(workspace);
+  const { browser, device, execution } = workspace;
+  const unreviewed = !reviewIsOpen(workspace);
+  const working = execution.phase === "Observed" && unreviewed;
+  const billInView = billUnderWay(prep) && unreviewed && (working || execution.phase === "NeedObservation") &&
+    workspace.assistant.conversation.turn !== "Thinking" && device.surface === "Browser" &&
+    URL.parse(tabUrl(activeTab(browser)))?.origin === prep.key.origin;
   return (
     <>
       {prep.phase === "Choosing" && !prep.factsConfirmed && (
@@ -637,7 +642,7 @@ function WalkthroughPrepControls({
           <AnswerChip onClick={() => onDecideFill("PersonFills")}>I’ll fill it myself</AnswerChip>
         </AnswerChips>
       )}
-      {working && billUnderWay(prep) && (
+      {billInView && (
         <AnswerChips>{billAnswers.map(billAnswerWords).map((words) =>
           <AnswerChip key={words} data-story='spec/app/billCues.md, "Story: Pay my bill with my own taps while Grace keeps pace"' data-quint="billAnswers"
             onClick={() => onEndBill(words)}>{words}</AnswerChip>)}</AnswerChips>

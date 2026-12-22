@@ -1406,14 +1406,19 @@ it("On the tablet Grace says the next step after each of her taps, and never ove
 const couldNotPoint = ({ runtime }: TabletBill) =>
   runtime.runPromise(Effect.flatMap(Conversation, (turns) => turns.contextNotes())).then(({ last }) => last.notDone);
 
-// spec/app/billCues.md, "Story: Guide me on any website with the same clear rings"
-// spec/app/workspace.md, "Grace's agent on the tablet is told every action the tablet can offer, and no other"
-it("On the tablet Grace's reply rings the one control it names on any website, and the ring stays", async () => {
+async function askedWhatToTap() {
   const guided = await payBillOnTablet("https://riverside.example/bill/", signedInTablet("site-owner", "site-lease"), "WebWalkthrough");
   const index = guided.requests.length;
   await guided.say("What do I tap?");
   await expect.poll(() => guided.requests.length).toBe(index + 1);
   const before = guided.shown.length;
+  return { guided, index, before };
+}
+
+// spec/app/billCues.md, "Story: Guide me on any website with the same clear rings"
+// spec/app/workspace.md, "Grace's agent on the tablet is told every action the tablet can offer, and no other"
+it("On the tablet Grace's reply rings the one control it names on any website, and the ring stays", async () => {
+  const { guided, index, before } = await askedWhatToTap();
   await guided.reply(index, "Tap Sign in when you have typed your password.", [
     { kind: "guide", target: "Sign in", emphasis: "instruction", title: "Tap Sign in" },
     { kind: "guide", target: "View your statement (PDF)", emphasis: "instruction", title: "Your statement" },
@@ -1440,11 +1445,7 @@ it("On the tablet a step that is hers to do is rung when she taps Continue walkt
 
 // spec/app/billCues.md, "A cue rings one target on the page now, as a ring, a labelled ring, a green check or Grace's working ring"
 it("On the tablet an answer she has already spoken past draws no ring", async () => {
-  const guided = await payBillOnTablet("https://riverside.example/bill/", signedInTablet("site-owner", "site-lease"), "WebWalkthrough");
-  const index = guided.requests.length;
-  await guided.say("What do I tap?");
-  await expect.poll(() => guided.requests.length).toBe(index + 1);
-  const before = guided.shown.length;
+  const { guided, index, before } = await askedWhatToTap();
   const readOn = guided.holdReading();
   await guided.reply(index, "Tap Sign in.", [{ kind: "guide", target: "Sign in", emphasis: "instruction", title: "Tap Sign in" }]);
   await guided.say("Not yet. Where is my statement?");

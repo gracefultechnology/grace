@@ -1060,17 +1060,21 @@ it.each([false, true])("A local reminder reaches Home at its deadline (restart %
   await expect.element(sheet).toBeVisible();
 }, 30_000);
 
-// spec/app/notices.md, "A due reminder is a sheet of its own, one at a time, that wakes the screen"
-it("A reminder due while the tablet slept shows as soon as Grace is on screen again", async () => {
+async function reminderAtHalfPastEight(title: string) {
   const now = instant(dayOf(Date.now()), 8 * 60);
   vi.setSystemTime(now);
   onTestFinished(() => { vi.useRealTimers(); });
   const runtime = ManagedRuntime.make(application(undefined));
   await mount(runtime);
   const care = await runtime.runPromise(Effect.service(CarePlatform));
-  const title = "Water the ivy";
   await act(() => runtime.runPromise(care.addTabletReminder({ title, timeLabel: "8:30 am", recurrence: "Daily", tellFamily: false })));
   const sheet = page.getByRole("dialog", { name: title });
+  return { now, sheet };
+}
+
+// spec/app/notices.md, "A due reminder is a sheet of its own, one at a time, that wakes the screen"
+it("A reminder due while the tablet slept shows as soon as Grace is on screen again", async () => {
+  const { now, sheet } = await reminderAtHalfPastEight("Water the ivy");
   const shown = () => act(() => Promise.resolve(document.dispatchEvent(new Event("visibilitychange"))));
   await shown();
   await expect.element(sheet).not.toBeInTheDocument();
@@ -1240,15 +1244,7 @@ it("Android's alarm opens the due sheet, its notice stays until the sheet shows,
 
 // spec/app/calendar.md, "Grace asks at the time, and once more half an hour later"
 it("A reminder whose timer stood still is found within half a minute while Grace is on screen", async () => {
-  const now = instant(dayOf(Date.now()), 8 * 60);
-  vi.setSystemTime(now);
-  onTestFinished(() => { vi.useRealTimers(); });
-  const runtime = ManagedRuntime.make(application(undefined));
-  await mount(runtime);
-  const care = await runtime.runPromise(Effect.service(CarePlatform));
-  const title = "Water the palm";
-  await act(() => runtime.runPromise(care.addTabletReminder({ title, timeLabel: "8:30 am", recurrence: "Daily", tellFamily: false })));
-  const sheet = page.getByRole("dialog", { name: title });
+  const { now, sheet } = await reminderAtHalfPastEight("Water the palm");
   await expect.element(sheet).not.toBeInTheDocument();
   vi.setSystemTime(now + 30 * 60_000);
   await expect.element(sheet, { timeout: 40_000 }).toBeVisible();

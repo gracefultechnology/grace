@@ -501,13 +501,14 @@ it("A website's video fills the screen until the website, or Grace appearing, en
   await expect.poll(() => workspace().browser.tabs[0]?.load).toBe("Loaded");
   await expect.poll(video).toEqual({ shown: true, fullscreen: false });
 
-  device.ask("fullscreenChanged", { active: true });
-  await expect.poll(video).toEqual({ shown: true, fullscreen: true });
-  device.ask("fullscreenChanged", { active: false });
-  await expect.poll(video).toEqual({ shown: true, fullscreen: false });
+  const fullscreen = async (active: boolean) => {
+    device.ask("fullscreenChanged", { active });
+    await expect.poll(video).toEqual({ shown: true, fullscreen: active });
+  };
+  await fullscreen(true);
+  await fullscreen(false);
 
-  device.ask("fullscreenChanged", { active: true });
-  await expect.poll(video).toEqual({ shown: true, fullscreen: true });
+  await fullscreen(true);
   await userEvent.click(page.getByRole("button", { name: "Ask Grace" }));
   await expect.poll(video).toEqual({ shown: false, fullscreen: false });
   device.ask("fullscreenChanged", { active: true });
@@ -518,8 +519,7 @@ it("A website's video fills the screen until the website, or Grace appearing, en
   await userEvent.click(page.getByRole("button", { name: "Collapse" }));
   await userEvent.click(page.getByRole("button", { name: "Close Grace" }));
   await expect.poll(video).toEqual({ shown: true, fullscreen: false });
-  device.ask("fullscreenChanged", { active: true });
-  await expect.poll(video).toEqual({ shown: true, fullscreen: true });
+  await fullscreen(true);
   const [pauses, resumes] = [device.called("pauseSurface").length, device.called("resumeSurface").length];
   await userEvent.click(page.getByRole("button", { name: "Ask Grace" }));
   await expect.poll(video).toEqual({ shown: true, fullscreen: false });

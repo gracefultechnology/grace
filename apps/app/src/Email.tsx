@@ -243,6 +243,7 @@ function Mail({ registry, accountCan, accountSend, boxes, ...props }: MailProps)
   const source = currentNotice?.source;
   const note = source && shown.some(({ id, state }) => id === source.id && state.owner === source.owner &&
     state.provider === source.provider && state.account === source.account) ? currentNotice : undefined;
+  const said = note && <WindowNotice key={note.id}>{note.text}</WindowNotice>;
   const name = (id: number) => accountNames.get(id) ?? "";
   const filter = (id: number) => { if (accountCan({ type: "filterInbox", id })) void accountSend({ type: "filterInbox", id }); };
   const renew = (id: number) => accountCan({ type: "signInAgain", id }) && can(accountSettings)
@@ -253,7 +254,12 @@ function Mail({ registry, accountCan, accountSend, boxes, ...props }: MailProps)
 
   const composing = shown.find((b) => b.state.composeVisible);
   if (mail && composing)
-    return <EmailCompose key={composing.id} registry={registry} boxes={shown} box={composing} mail={mail} sender={sender} frame={frame} />;
+    return (
+      <>
+        <EmailCompose key={composing.id} registry={registry} boxes={shown} box={composing} mail={mail} sender={sender} frame={frame} />
+        {said}
+      </>
+    );
 
   if (opening) {
     const m = opening.state;
@@ -262,7 +268,7 @@ function Mail({ registry, accountCan, accountSend, boxes, ...props }: MailProps)
     const c = openingContent;
     const saver = saverOf(opening, mail, files);
     const unopened = m.view === "Message" && m.readKind === "OpenAttachment" && m.readStatus === "ReadFailed";
-    const toast = unopened ? <WindowNotice>{unshown}</WindowNotice> : note ? <WindowNotice key={note.id}>{note.text}</WindowNotice> : undefined;
+    const toast = unopened ? <WindowNotice>{unshown}</WindowNotice> : said;
     if (m.view === "Attachment")
       return <Attachment box={opening} held={held} saver={saver} sender={c?.from ?? ""} subject={c?.subject ?? ""} toast={toast} frame={frame} />;
     const open: MailEvent = { type: "readMail", kind: "OpenMessage", ref, approved: true };
@@ -363,7 +369,7 @@ function Mail({ registry, accountCan, accountSend, boxes, ...props }: MailProps)
   const search = (query: string): MailEvent => ({ type: "readMail", kind: "Search", ref: query, approved: true });
   const undo = shown.flatMap((b) => undoable(b.state).map((r) => ({ b, event: { type: "undoMessageTrash", target: { ref: r.identity.ref, revision: r.undoRevision } } satisfies MailEvent })))[0];
   const toast = undo ? <WindowNotice key={undo.event.target.ref} onUndo={offer(undo.b, undo.event)} onClose={mail ? () => void mail.closeUndo(undo.b.id, undo.event.target) : undefined}>Moved to Trash</WindowNotice>
-    : note ? <WindowNotice key={note.id}>{note.text}</WindowNotice> : undefined;
+    : said;
   const preferredWriteId = startFrom(registry, sources, "");
   const writableBoxes = mail
     ? fromChoices(registry, sources)
