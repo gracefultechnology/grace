@@ -935,6 +935,54 @@ it("Grace opens a company's website on her yes, as the prototype shows", async (
   expect(workspace().taskReading).toBe("");
 });
 
+// spec/app/execution.md, "The website Grace offers to open comes from the bill, else her saved login, else Grace asks her for it"
+it("On the internet Grace names the address and waits for her yes, and does not ask again for that website", async () => {
+  const surface = androidPagePluginAtItsBoundary({});
+  const { agent, requests, answer } = deviceAgent();
+  const { ui, workspace, runtime } = await launchTablet(surface.plugin, { agent, account: signedInTablet("site-owner", "site-lease") });
+  await expect.poll(() => workspace().device.reasoningAvailable).toBe(true);
+  await expect.poll(() => document.querySelector("[data-grace-websites]")).not.toBeNull();
+  await tap(ui.getByRole("button", { name: "Internet", exact: true }));
+  await tap(ui.getByRole("button", { name: "Ask Grace", exact: true }));
+  const opened = () => [...surface.called("createSurface"), ...surface.called("navigate")].map((call) => call.url);
+  const opens = async (index: number) => {
+    await expect.poll(() => requests.length).toBe(index + 1);
+    await answer(index, { text: "I can help with that.", isQuestion: false, answers: [], actions: [
+      { kind: "beginTask", task: "WebWalkthrough", goal: "Sign in to Portal", site: "https://www.portal.example/", name: "Portal", watch: true },
+    ] });
+  };
+  const asks = async (words: string) => {
+    const index = requests.length;
+    await act(() => ui.getByRole("textbox", { name: "Message to Grace" }).fill(words));
+    await tap(ui.getByRole("button", { name: "Send", exact: true }));
+    await opens(index);
+  };
+  const question = ui.getByText("Shall I open portal.example?", { exact: true });
+  await asks("Open Portal.");
+  await expect.element(question).toBeVisible();
+  expect({ surface: workspace().device.surface, opened: opened() }).toEqual({ surface: "Browser", opened: [] });
+  await tap(ui.getByRole("button", { name: "Not now", exact: true }));
+  await expect.poll(() => requests.length).toBe(2);
+  await answer(1, { text: "All right.", isQuestion: false, answers: [], actions: [] });
+  await expect.element(ui.getByText("All right.", { exact: true })).toBeVisible();
+  expect(opened()).toEqual([]);
+
+  await asks("Open Portal after all.");
+  await tap(ui.getByRole("button", { name: "Yes, open Portal", exact: true }));
+  await expect.element(ui.getByText("Okay, I’m opening Portal’s website.")).toBeVisible();
+  await expect.element(ui.getByRole("status", { name: "Grace is working" })).toBeInTheDocument();
+  await tap(ui.getByRole("button", { name: "Close Grace", exact: true }));
+  await expect.poll(() => workspace().assistant.presentation).toBe("Closed");
+  await runtime.runPromise(Effect.flatMap(Effect.service(Walkthrough), ({ hand }) => Stream.runHead(Stream.filter(hand, (at) => at === undefined))));
+  expect(opened()).toEqual([]);
+  await tap(ui.getByRole("button", { name: "Ask Grace", exact: true }));
+  await expect.poll(() => requests.length).toBe(4);
+  await answer(3, { text: "You closed me just as I was starting on opening Portal. Shall I carry on?", isQuestion: true, answers: ["Yes, carry on", "No, thanks"], actions: [] });
+  await tap(ui.getByRole("button", { name: "Yes, carry on", exact: true }));
+  await opens(4);
+  await expect.poll(() => opened().at(-1), { timeout: 8000 }).toBe("https://www.portal.example");
+});
+
 // spec/app/index.md, "Story: Manage my saved passwords privately"; spec/app/shell.md, "Story: Reach everyday tasks from Home"
 it("Desktop host adapters wire runtime apiOrigin, Passwords vault, and PrivateView protection", async () => {
   const { secret } = await Effect.runPromise(Effect.provide(signIn(cloud), client));
@@ -1511,9 +1559,13 @@ it("On the tablet help with signing in becomes a bill when she asks to pay it, a
   const next = bill.requests.length;
   await bill.say("Pay it for me.");
   await expect.poll(() => bill.requests.length).toBe(next + 1);
-  await bill.reply(next, "Let's review it.", [{ kind: "stageCommitment", summary: "Pay Riverside Power $84.12", target: "Pay now" }]);
-  await tap(bill.ui.getByRole("button", { name: "Review before submitting", exact: true }));
-  await expect.element(bill.ui.getByText("Grace can’t complete that action here.")).toBeVisible();
+  await bill.reply(next, "Let's review it.", [
+    { kind: "stageCommitment", summary: "Pay Riverside Power $84.12", target: "Pay now" },
+    { kind: "open", surface: "Calendar" },
+  ]);
+  await expect.element(bill.ui.getByRole("button", { name: "Open Calendar", exact: true })).toBeVisible();
+  expect(bill.ui.getByRole("button", { name: "Review before submitting", exact: true }).query()).toBeNull();
+  expect(bill.ui.getByText("Grace can’t complete that action here.").query()).toBeNull();
   expect(await billUnderWayOn(bill)).toBe(true);
   expect(bill.workspace().commitment.stage).toBe("Empty");
   expect(bill.pressed).toEqual([]);

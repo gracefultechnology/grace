@@ -3738,7 +3738,9 @@ screens, by the name the tablet opens it with, becomes a button that opens it.
 On a website, pointing draws Grace's ring on the one control or fact her words
 are about ([cues](./billCues.md), "Story: Guide me on any website with the same
 clear rings"), and never becomes a button: the agent is told to name a target
-the tablet lists or the exact control on the page, and the tap stays hers.
+the tablet lists or the exact control on the page, and the tap stays hers. On
+every other screen the tablet lists nothing to point at, because no ring would
+be drawn there.
 
 Being told an action authorizes nothing: every control still waits for her,
 as [above](#a-reply-offers-controls-for-its-current-turn-and-visible-context).

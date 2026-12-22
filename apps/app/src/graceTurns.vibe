@@ -347,7 +347,7 @@ export const graceTurns = (plugin: EmbeddedAgent | undefined) => Layer.effectDis
     const redactLocal = (value: string) => piiSession === undefined ? value : piiSession.redact(value)
     const restoreLocal = (value: string) => piiSession === undefined ? value : piiSession.restore(value)
     const notes = try turns.contextNotes()
-    const shown = render(try look(), try Clock.currentTimeMillis, notes.last, notes.news, try managed.guidedSelection())
+    const shown = render(try look(), try Clock.currentTimeMillis, notes.last, notes.news, try managed.guidedSelection(), "WebsitesOnly")
     const shownText = redactLocal(try pii.redactKnownSecrets(shown.text))
     const knownSafeWords = words === undefined ? undefined : try pii.redactKnownSecrets(words)
     const safeWords = knownSafeWords === undefined ? undefined : redactLocal(try Effect.orDie(Effect.try(() => withhold({ text: knownSafeWords, passwords: [] }))))

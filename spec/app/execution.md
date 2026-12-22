@@ -148,7 +148,8 @@ from the verified bill or other source the task started from, else from the
 saved login for that company in Passwords, else Grace asks "What's the
 website for Chase? It's on your bill." and she types it. Grace's offer names
 the address it will open ("Shall I open chase.com?"), and only her yes opens
-it.
+it. That holds when she is already on the internet too. While she stays on the
+internet, Grace does not ask again to open the website she last said yes to.
 
 ```quint
 type StartingAddress = OpenAddress({ origin: str }) | AskForAddress

@@ -733,6 +733,7 @@ effect function followChatAccess(link: CloudLink | "browser" | undefined, setup:
 export effect function makeOpeningOffers(workspace: Workspaces.Shape, agent: Agent.Shape, setup: Setup.Shape) {
   const heldOpening = try Ref.make<HeldOffer | undefined>(undefined)
   const skipWatch = try Ref.make(false)
+  const agreed = try Ref.make<string | undefined>(undefined)
 
   try fork.scoped Stream.runForEach(Stream.changes(Stream.map(workspace.changes, (w) => w.assistant.presentation)), effect (presentation) => {
     if (presentation === "Closed") {
@@ -754,7 +755,7 @@ export effect function makeOpeningOffers(workspace: Workspaces.Shape, agent: Age
 
   effect function screen() {
     const w = try workspace.get()
-    return { onInternet: w.device.surface === "Browser", expanded: w.assistant.presentation === "Expanded", skipWatch: try Ref.get(skipWatch) }
+    return { onInternet: w.device.surface === "Browser", expanded: w.assistant.presentation === "Expanded", skipWatch: try Ref.get(skipWatch), agreed: try Ref.get(agreed) }
   }
 
   effect function perform(offer: OfferStep, token: number, origin: Origin, authority: GuidedAuthority, audibly: boolean) {
@@ -765,6 +766,7 @@ export effect function makeOpeningOffers(workspace: Workspaces.Shape, agent: Age
       return
     }
     try Ref.set(skipWatch, offer.skipWatch)
+    try Ref.set(agreed, URL.parse(offer.action.site ?? "")?.origin)
     const after = try workspace.get()
     try agent.apply([offer.action], { generation: token, workVersion: after.assistant.workVersion, origin, authority })
   }

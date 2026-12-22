@@ -490,7 +490,9 @@ export const replyControls = Layer.effect(ReplyControls, effect {
   effect function offer(scene: RequestScene, response: Workspace, suggested: readonly Suggested[]) {
     const w = response
     const page = pointsAtThePage(w)
-    const actions = suggested.filter((action) => !page(action))
+    // spec/app/billCues.md, "Only the person presses the bill page's buttons"
+    const onBill = Option.isSome(walkthrough) && (try walkthrough.value.stagingRefusal()) !== undefined
+    const actions = suggested.filter((action) => !page(action) && !(onBill && action.kind === "stageCommitment"))
     if (!actions.length) return
     const account = try setup.get()
     const planned = actions.slice(0, 3).map((action) => {

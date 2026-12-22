@@ -72,7 +72,7 @@ export type OfferStep =
   | { readonly kind: "ask"; readonly text: string; readonly answers: readonly string[]; readonly held: HeldOffer }
   | { readonly kind: "open"; readonly text: string; readonly action: OpeningAction; readonly skipWatch: boolean };
 
-export type OfferScreen = { readonly onInternet: boolean; readonly expanded: boolean; readonly skipWatch: boolean };
+export type OfferScreen = { readonly onInternet: boolean; readonly expanded: boolean; readonly skipWatch: boolean; readonly agreed?: string };
 
 export const watchAnswers = ["Yes, show me", "No, go ahead"] as const;
 
@@ -97,10 +97,15 @@ function afterYes(action: OpeningAction, screen: OfferScreen): OfferStep {
   return { kind: "open", text: `Okay, I’m opening ${companyOf(action)}’s website.`, action: { ...action, watch: action.watch ?? (screen.skipWatch ? false : undefined) }, skipWatch: screen.skipWatch };
 }
 
+// spec/app/execution.md, "The website Grace offers to open comes from the bill, else her saved login, else Grace asks her for it"
 /** @throws {never} */
 export function offerOpening(action: OpeningAction, screen: OfferScreen): OfferStep {
-  return screen.onInternet ? afterYes(action, screen)
-    : { kind: "ask", text: `Shall I open the internet and go to ${companyOf(action)}?`, answers: openAnswers(action), held: { stage: "open", action } };
+  const address = websiteAddress(action.site ?? "");
+  if (screen.onInternet && address?.origin === screen.agreed) return afterYes(action, screen);
+  const text = screen.onInternet && address
+    ? `Shall I open ${address.hostname.replace(/^www\./u, "")}?`
+    : `Shall I open the internet and go to ${companyOf(action)}?`;
+  return { kind: "ask", text, answers: openAnswers(action), held: { stage: "open", action } };
 }
 
 const openNow = (action: OpeningAction, watch: boolean, skipWatch: boolean): OfferStep => ({

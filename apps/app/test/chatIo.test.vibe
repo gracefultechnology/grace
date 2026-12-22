@@ -489,8 +489,10 @@ it.live("render omits always() inbox and calendar dump during an active browser 
     expect(homeText).toContain("Email accounts on the tablet:")
     expect(homeText).toContain("The person’s calendar for the next two weeks:")
     // spec/app/accounts.md, "Only a provider this tablet can finish is offered"
-    const signedOut = "Email this tablet can connect now: Gmail, through their Grace account. Not ready yet: Outlook or Hotmail; Yahoo; iCloud; AOL; other email."
+    const signedOut = "Gmail connects once Grace is set up in Settings › Account. Not ready yet: Outlook or Hotmail; Yahoo; iCloud; AOL; other email."
     expect(homeText).toContain(signedOut)
+    expect(homeText).not.toContain("connect now")
+    expect(helpWith("connectEmail", initialAccounts, { setUp: true })).toContain("Email this tablet can connect now: Gmail, through their Grace account.")
     const setUpFirst = "Grace is set up first in Settings › Account"
     expect(helpWith("connectEmail", initialAccounts, { setUp: false })).toContain(signedOut)
     expect(helpWith("connectEmail", initialAccounts, { setUp: false })).toContain(setUpFirst)
@@ -507,6 +509,15 @@ it.live("render omits always() inbox and calendar dump during an active browser 
     const signedOutPage = screen(emailPage(emailAccessOf({ graceAccount: { tag: "GraceSignedOut", google: true, emailCode: true, smsCode: false }, googleLink: { tag: "GoogleLinkUnknown" } }, "")))
     expect(signedOutPage.targets.filter((target) => target.startsWith("prov-"))).toEqual(["prov-Gmail"])
     expect(signedOutPage.lines.join(" ")).toContain("The Gmail tile opens Account")
+    // spec/app/workspace.md, "Grace's agent on the tablet is told every action the tablet can offer, and no other"
+    const settingsScene = emailPage({ setUp: false })
+    for (const surface of ["DeviceSettings", "Email", "Calendar"] as const) {
+      const there = { ...settingsScene, workspace: { ...settingsScene.workspace, device: { ...settingsScene.workspace.device, surface } } }
+      const onTablet = render(there, Date.UTC(2026, 11, 9, 14, 30), { notDone: [], unread: [] }, [], { kind: "legacy" }, "WebsitesOnly")
+      expect(onTablet.text).toContain(`On the screen: `)
+      expect(onTablet.text).not.toContain("point at")
+      expect([...onTablet.targets]).toEqual([])
+    }
     const linkedGmail = { tag: "GoogleLinkConnected", email: "margaret@gmail.test", mail: true, calendar: true, grant: "linked", sendMail: true, trashMail: true, writeCalendar: true } as const
     for (const { googleLink, page, offers, help } of [
       { googleLink: { tag: "GoogleLinkReady" }, page: "Connect Gmail and Calendar button, and no tiles", offers: "connect now: Gmail, through their Grace account.", help: "they tap Connect Gmail and Calendar" },
