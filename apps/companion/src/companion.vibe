@@ -81,7 +81,6 @@ import {
   type CompanionHouseholdParityState,
   type CompanionMediaState,
   type CompanionNotificationPrefs,
-  type CompanionPasswordVaultState,
   type CompanionUiMetaState,
   type HouseholdSession,
 } from "./companionTypes.ts"
@@ -105,7 +104,6 @@ import {
 import {
   ActivityLogStore,
   HouseholdParityStore,
-  PasswordVaultStore,
   makeVaultActions,
 } from "./domains/vault.vibe"
 import {
@@ -290,6 +288,8 @@ function makeOperatorAndHydrationActions(
         hydrated = true
         remindersRead = true
         try sync(() => installReminders(calendarMetaStore, remSnap))
+      } else if (remSnap === undefined) {
+        try sync(() => calendarMetaStore.update((meta) => ({ ...meta, familyAlerts: "AlertsUnknown" })))
       }
       if (session.areas.includes("today") && session.areas.includes("calendar")) {
         try todaySync.receiveDay(session, sharing && remindersRead ? remSnap : undefined, appointmentsRead)
@@ -411,7 +411,6 @@ const companionShellLive = (bridge: CompanionNativeBridge, enablePolling: boolea
       const billPay = try BillPayMachine
       const mediaStore = (try MediaShareStore).store
       const activityLogStore = (try ActivityLogStore).store
-      const passwordVaultStore = (try PasswordVaultStore).store
       const parityStore = (try HouseholdParityStore).store
       const uiMetaStore = (try UiMetaStore).store
       const billStore = (try BillCoSignStore).store
@@ -489,7 +488,7 @@ const companionShellLive = (bridge: CompanionNativeBridge, enablePolling: boolea
           enclave,
         ),
         ...mediaActions,
-        ...makeVaultActions(sessionSvc, bridge, vault, activityLogStore, passwordVaultStore, parityStore, enclave),
+        ...makeVaultActions(sessionSvc, bridge, vault, activityLogStore, parityStore, enclave),
         ...makeDocumentActions(sessionSvc, vault, enclave),
         ...calendarActions,
         ...makeTodayActions(sessionSvc, todaySync, uiMetaStore, calendarMetaStore, calendarActions.completeReminder),
@@ -505,7 +504,6 @@ export function companionApplication(options: CompanionOptions = {}) {
   const sessionStore = createReactiveStore<HouseholdSession>(initialSession)
   const mediaStore = createReactiveStore<CompanionMediaState>({ items: [], stations: [] })
   const activityLogStore = createReactiveStore<CompanionActivityLogState>({ records: undefined })
-  const passwordVaultStore = createReactiveStore<CompanionPasswordVaultState>({ items: [] })
   const parityStore = createReactiveStore<CompanionHouseholdParityState>(INITIAL_HOUSEHOLD_PARITY)
   const uiMetaStore = createReactiveStore<CompanionUiMetaState>(INITIAL_UI_META)
   const initialBillState: CompanionBillState = {
@@ -534,6 +532,7 @@ export function companionApplication(options: CompanionOptions = {}) {
     extraEvents: [],
     reminders: [],
     activeReminderId: "",
+    familyAlerts: "AlertsUnknown",
   }
   const initialCallMedia: CompanionCallMediaState = {
     livekit: null,
@@ -564,7 +563,6 @@ export function companionApplication(options: CompanionOptions = {}) {
       try sync(() => {
         mediaStore.set({ items: [], stations: [] })
         activityLogStore.set({ records: undefined })
-        passwordVaultStore.set({ items: [] })
         parityStore.set(INITIAL_HOUSEHOLD_PARITY)
         uiMetaStore.set(INITIAL_UI_META)
         billStore.set(initialBillState)
@@ -608,7 +606,6 @@ export function companionApplication(options: CompanionOptions = {}) {
       domainMachinesLayer,
       Layer.succeed(MediaShareStore, { store: mediaStore }),
       Layer.succeed(ActivityLogStore, { store: activityLogStore }),
-      Layer.succeed(PasswordVaultStore, { store: passwordVaultStore }),
       Layer.succeed(HouseholdParityStore, { store: parityStore }),
       Layer.succeed(UiMetaStore, { store: uiMetaStore }),
       Layer.succeed(BillCoSignStore, { store: billStore }),
@@ -647,7 +644,6 @@ export effect function readCompanion() {
     billPay: effect { return try (try BillPayMachine).get() },
     mediaStore: effect { return (try MediaShareStore).store },
     activityLogStore: effect { return (try ActivityLogStore).store },
-    passwordVaultStore: effect { return (try PasswordVaultStore).store },
     parityStore: effect { return (try HouseholdParityStore).store },
     uiMetaStore: effect { return (try UiMetaStore).store },
     billStore: effect { return (try BillCoSignStore).store },
@@ -675,7 +671,6 @@ export {
   NotificationPrefsStore,
   NotificationsMachine,
   PairingMachine,
-  PasswordVaultStore,
   RidesMachine,
   ServicesMachine,
   SharedCalendarMachine,

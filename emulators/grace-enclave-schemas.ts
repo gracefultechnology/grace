@@ -633,8 +633,8 @@ export const ReminderItemSchema = Schema.Struct(ReminderItemFields);
 
 export const RemindersBodySchema = Schema.Union([
   act("upsert", { reminder: ReminderItemSchema, expectedRevision: opt(NonNegativeInt) }),
-  act("complete", { id: NonBlankText, outcomeDate: opt(ReminderDay), expectedRevision: opt(NonNegativeInt) }),
-  act("skip", { id: NonBlankText, outcomeDate: opt(ReminderDay), expectedRevision: opt(NonNegativeInt) }),
+  act("complete", { id: NonBlankText, outcomeDate: opt(ReminderDay), answeredAt: opt(ReminderDeadline), expectedRevision: opt(NonNegativeInt) }),
+  act("skip", { id: NonBlankText, outcomeDate: opt(ReminderDay), answeredAt: opt(ReminderDeadline), expectedRevision: opt(NonNegativeInt) }),
   act("snooze", { id: NonBlankText, outcomeDate: opt(ReminderDay), snoozedUntilIso: ReminderDeadline, expectedRevision: opt(NonNegativeInt) }),
   act("remove", { id: NonBlankText, expectedRevision: opt(NonNegativeInt) }),
   act("replaceAll", { reminders: Schema.Array(ReminderItemSchema), expectedRevision: opt(NonNegativeInt) }),

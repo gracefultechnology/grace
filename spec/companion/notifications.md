@@ -2,7 +2,7 @@
 
 The Companion's phone gets a push only for what needs the caregiver. Four kinds of push exist, and marketing gets none: **Incoming call** (a VoIP wake for her call), **Needs you now** (a problem at home, her asking for help, a call of hers that went unanswered), which comes through even in quiet hours, **Needs you** (a reminder she has not answered, a co-sign, her being stuck on a task), which waits until quiet hours end, and **Join approved** (she said yes to a new phone). Ride and delivery updates show on Home's Now card and push only when the caregiver turned them on. APNs and FCM are relays outside the health enclave and a lock screen is seen by anyone nearby, so a push carries only an opaque event, its kind, a category, a time and, for an alert to Susan, the alert's number: never a medicine, a place, an amount or anything she said. The detail stays in the enclave until the phone is unlocked: a problem at home reads only "Grace: something at home needs you" on the lock screen. Every push goes on the standard channel or, for her call, the VoIP channel; none uses Apple's Critical Alerts. When an alert about a problem at home or her ask for help reaches the phone, the phone's receipt is what tells her tablet that Susan has the message.
 
-A server-side watcher stands in for a tablet that cannot speak for itself. For each reminder whose plan says "Tell Susan if it's not done", it waits an hour and two minutes past the time: the hour after which her tablet records the reminder missed, and two minutes for that record to arrive. If the tablet was heard from after the reminder came due and nobody answered it, the caregiver hears that she "hasn't answered her 8 am reminder", and if the tablet has not been heard from since before then, "Can't reach" her "tablet since 7:40 am", each naming her as this caregiver calls her ("Mom hasn't answered her 8 am reminder" for Susan). The phone writes those words from the push's kind and time; the push itself carries no name. An offline tablet is never reported as a missed reminder, and a late "I did it" stops the watch.
+A server-side watcher stands in for a tablet that cannot speak for itself. For each reminder whose plan says "Tell Susan if it's not done", it waits an hour and two minutes past the time: the hour after which her tablet records the reminder missed, and two minutes for that record to arrive. If the tablet was heard from after the reminder came due and nobody answered it, the caregiver hears that she "hasn't answered her 8 am reminder", and if the tablet has not been heard from since before then, "Can't reach" her "tablet since 7:40 am", each naming her as this caregiver calls her ("Mom hasn't answered her 8 am reminder" for Susan). The phone writes those words from the push's kind and time; the push itself carries no name. An offline tablet is never reported as a missed reminder, and a late "I did it" stops the watch. An alert held by quiet hours, or with no phone to reach, waits until that changes. One the relay refused is tried again after longer and longer gaps, five times in all. Neither is sent later than twelve hours after the reminder's time. After that nothing is sent, and what happened stays on Today.
 
 ## Story: Get a push only when something needs me, and never her private details
 
@@ -14,7 +14,7 @@ A server-side watcher stands in for a tablet that cannot speak for itself. For e
 
 ### Each source has one push kind, and only a problem at home, her ask and her missed call come through in quiet hours
 
-A problem at home, her asking for help and a call of hers that went unanswered are **Needs you now**. A reminder she has not answered, a tablet that cannot be reached, a co-sign, being stuck on a task and a ride or delivery update are **Needs you**. Her yes to a new phone is **Join approved**. Marketing has no kind and is never sent. While quiet hours are on, a **Needs you** push is held and goes out when they end; every other kind goes out at once on the standard channel.
+A problem at home, her asking for help and a call of hers that went unanswered are **Needs you now**. A reminder she has not answered, a tablet that cannot be reached, a co-sign, being stuck on a task and a ride or delivery update are **Needs you**. Her yes to a new phone is **Join approved**. Marketing has no kind and is never sent. While quiet hours are on, a **Needs you** push is held and goes out when they end, except that a reminder's watch is not turned into a push until they end, so an answer in the meantime still stops it; every other kind goes out at once on the standard channel.
 
 ```quint
 import careCircle as CC from "../shared/careCircle"
@@ -297,7 +297,21 @@ pure val circleValues = Set(
 
 The enclave watches each occurrence of a reminder whose plan says to tell the caregiver. The tablet reports when it was last heard from and when a reminder was answered, late or not. An hour and two minutes after the reminder's time (the calendar's hour before Missed, and two minutes for the tablet's record of it to arrive), a watch still unanswered fires once, while Missed reminders is on: as a missed reminder at its time if the tablet was heard from at or after that time, or else as a tablet that can't be reached since its last contact. An answered watch never fires.
 
+A watch waits while quiet hours are on, and is looked at again when they end. It never fires twelve hours or more after the reminder's time, so quiet hours that end late, a phone set up late or a relay that comes back late never bring an old alert: Today shows what happened instead.
+
+A watch fires once, and its push is sent again only if the relay refused it: after 2 minutes, then 8, 30 and 120, five sends in all, so a relay that always refuses is left alone. A phone the relay says no longer has the app is taken off the household's list, so both apps then say no phone is set up, until that phone registers again.
+
 ```quint
+pure val reminderAlertLimit: int = 720
+
+pure val maxAlertSends: int = 5
+
+pure def alertRetryAfter(sends: int): int =
+  if (sends <= 1) 2 else if (sends == 2) 8 else if (sends == 3) 30 else 120
+
+pure def maySendAlertAgain(sends: int, sinceLastMin: int, sinceDueMin: int): bool =
+  sends < maxAlertSends and sinceLastMin >= alertRetryAfter(sends) and sinceDueMin < reminderAlertLimit
+
 pure def watchSource(lastContactMin: int, dueMin: int): AlertSource =
   if (lastContactMin >= dueMin) MissedReminder else TabletUnreachable
 
@@ -332,10 +346,11 @@ pure def advanceServerClock(n: CompanionNotifications, toMin: int, by: NotifyAct
   { ...n, nowMin: toMin }
 
 pure def watchIsDue(n: CompanionNotifications, w: ReminderWatch): bool =
-  not(w.answered) and not(w.fired) and n.nowMin >= w.dueMin + 62
+  not(w.answered) and not(w.fired) and n.nowMin >= w.dueMin + 62 and n.nowMin < w.dueMin + reminderAlertLimit
 
 pure def canFireReminderWatch(n: CompanionNotifications, occurrenceId: str, by: NotifyActor): bool =
-  by == ServerClock and n.missedRemindersOn and n.watches.some(w => w.occurrenceId == occurrenceId and watchIsDue(n, w))
+  by == ServerClock and n.missedRemindersOn and not(n.quietHoursActive) and
+    n.watches.some(w => w.occurrenceId == occurrenceId and watchIsDue(n, w))
 
 pure def fireReminderWatch(n: CompanionNotifications, occurrenceId: str, by: NotifyActor): NotifyStep = {
   val due = n.watches.select(w => w.occurrenceId == occurrenceId).foldl(0, (acc, w) => w.dueMin)
@@ -353,6 +368,23 @@ pure def lawUnreachableTabletIsNeverMissed(lastContactMin: int, dueMin: int): bo
 
 pure def lawAnsweredWatchNeverFires(n: CompanionNotifications, occurrenceId: str, by: NotifyActor): bool =
   n.watches.every(w => w.occurrenceId == occurrenceId implies w.answered) implies not(canFireReminderWatch(n, occurrenceId, by))
+
+pure def lawQuietHoursHoldTheWatch(n: CompanionNotifications, occurrenceId: str, by: NotifyActor): bool =
+  n.quietHoursActive implies not(canFireReminderWatch(n, occurrenceId, by))
+
+pure def lawOldReminderIsNeverPushed(n: CompanionNotifications, occurrenceId: str, by: NotifyActor): bool =
+  n.watches.every(w => w.occurrenceId == occurrenceId implies n.nowMin >= w.dueMin + reminderAlertLimit) implies
+    not(canFireReminderWatch(n, occurrenceId, by))
+
+pure def lawRefusedAlertGapsGrow(sends: int): bool =
+  alertRetryAfter(sends) >= 2 and alertRetryAfter(sends) <= alertRetryAfter(sends + 1)
+
+pure def lawARefusedAlertStops(sends: int, sinceLastMin: int, sinceDueMin: int): bool =
+  (sends >= maxAlertSends or sinceDueMin >= reminderAlertLimit) implies not(maySendAlertAgain(sends, sinceLastMin, sinceDueMin))
+
+pure val sendsValues = Set(0, 1, 2, 3, 4, 5, 6)
+pure val sinceLastMinValues = Set(0, 2, 8, 30, 120, 720)
+pure val sinceDueMinValues = Set(62, 719, 720, 900)
 
 pure def stepWatcherPushesOnlyWhenDue(before: CompanionNotifications, via: str, after: CompanionNotifications): bool =
   after.watches.every(w => w.fired implies

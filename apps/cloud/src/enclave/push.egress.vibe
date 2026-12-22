@@ -15,7 +15,7 @@ module node {
     headers: Readonly<Record<string, string>>,
     body: unknown,
     timeoutMs: number,
-  ): Promise<{ readonly ok: boolean; readonly status: number }> {
+  ): Promise<{ readonly ok: boolean; readonly status: number; readonly unregistered: boolean }> {
     const response = await globalThis.fetch(url, {
       method: "POST",
       headers,
@@ -23,8 +23,9 @@ module node {
       redirect: "error",
       signal: AbortSignal.timeout(timeoutMs),
     })
-    await response.body?.cancel().catch(() => undefined)
-    return { ok: response.ok, status: response.status }
+    const refusal = response.status === 404 ? await response.text().catch(() => "") : ""
+    if (response.status !== 404) await response.body?.cancel().catch(() => undefined)
+    return { ok: response.ok, status: response.status, unregistered: response.status === 410 || refusal.includes("UNREGISTERED") }
   }
 }
 
@@ -37,6 +38,7 @@ export interface PushDispatchResult {
   readonly platform: PushPlatform
   readonly target: string | null
   readonly status: number | null
+  readonly unregistered?: boolean
   readonly detail?: string
 }
 
@@ -52,6 +54,11 @@ export function parseAllowedEgressOrigin(raw: string | undefined): URL | undefin
   if (!trimmed) return undefined
   const url = URL.parse(trimmed)
   return url !== null && isAllowedProviderUrl(url) ? url : undefined
+}
+
+export function pushRelayConfigured(env: EnclaveEnv, platform: PushPlatform): boolean {
+  const [origin, token] = platform === "fcm" ? [env.FCM_ORIGIN, env.FCM_AUTH_TOKEN] : [env.APNS_ORIGIN, env.APNS_AUTH_TOKEN]
+  return parseAllowedEgressOrigin(origin) !== undefined && parsePushAuthToken(token) !== undefined
 }
 
 export async function dispatchPushNotification(input: {
@@ -102,6 +109,7 @@ export async function dispatchPushNotification(input: {
         platform: input.platform,
         target: targetUrl.toString(),
         status: outcome.status,
+        unregistered: outcome.unregistered,
       }
     } catch (cause) {
       return {
@@ -144,6 +152,7 @@ export async function dispatchPushNotification(input: {
       platform: "fcm",
       target: targetUrl.toString(),
       status: outcome.status,
+      unregistered: outcome.unregistered,
     }
   } catch (cause) {
     return {

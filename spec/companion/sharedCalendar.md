@@ -157,7 +157,7 @@ pure def alwaysCalendarMetadataValid(c: SharedCalendar): bool =
 
 ### A generic reminder uses the calendar's repeats, has no way of getting there, and works symmetrically from tablet and Companion
 
-A reminder is a plain free-text reminder (title, optional note and photo, `tellFamily` defaulting to `false`) that repeats Every day, on Some days (one or more of Sunday to Saturday) or Once, the same choices her tablet's form offers. Some days needs at least one day, and the other choices carry none. A reminder has no place and no Getting there. Both the senior on her tablet (`SeniorOwner`) and permitted companions (`PrimaryCaregiver`, `CaregiverEditor`, `CareHelper`) can symmetrically create, edit, delete, mark done, skip, and snooze a reminder; `FamilyMember` is read-only.
+A reminder is a plain free-text reminder (title, optional note and photo, `tellFamily` defaulting to `false`) that repeats Every day, on Some days (one or more of Sunday to Saturday) or Once, the same choices her tablet's form offers. As there, telling the family is offered only while an alert can reach them (see [Calendar](../app/calendar.md)). Some days needs at least one day, and the other choices carry none. A reminder has no place and no Getting there. Both the senior on her tablet (`SeniorOwner`) and permitted companions (`PrimaryCaregiver`, `CaregiverEditor`, `CareHelper`) can symmetrically create, edit, delete, mark done, skip, and snooze a reminder; `FamilyMember` is read-only.
 
 ```quint
 pure def canCreateReminder(c: SharedCalendar, title: str, notes: str, photoRef: str, repeats: CAL::Recurrence, days: List[int], tellFamily: bool, graceTells: bool, by: CalendarRole): bool =
