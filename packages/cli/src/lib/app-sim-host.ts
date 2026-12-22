@@ -1457,7 +1457,10 @@ async function attachSimPage(state: HostRuntimeState, page: PlaywrightPageHostLi
 
   reportWebsiteNavigation(bridge);
 
+  const { frameTree: ownTree } = await session.send("Page.getFrameTree");
+  const ownFrameId = isRecord(ownTree) && isRecord(ownTree.frame) ? ownTree.frame.id : undefined;
   const websiteShowing = async (frameId: string): Promise<string | undefined> => {
+    if (frameId === ownFrameId) return undefined;
     const committed = frameIdToSurface.get(frameId);
     if (committed !== undefined) return committed;
     const { frameTree } = await session.send("Page.getFrameTree");
