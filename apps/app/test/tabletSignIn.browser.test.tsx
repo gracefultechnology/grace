@@ -896,6 +896,143 @@ it("Household reminder outcomes retry after a failed write and never replace a c
   expect(writes).toHaveLength(3);
 });
 
+// spec/app/calendar.md, "An answer or change made while the household can't be reached waits on the tablet and counts once"
+it("Answers given offline survive a restart, reach the household once and in order, and leave a family change alone", async () => {
+  const householdId = "household-offline";
+  const date = "2026-12-07";
+  const now = new Date(date + "T08:05:00").getTime();
+  vi.setSystemTime(now);
+  localStorage.clear();
+  onTestFinished(() => { vi.useRealTimers(); localStorage.clear(); });
+  const plan = { startDate: date, timeIso: "08:00", recurrence: "Once", tellFamily: false };
+  let kept: Record<string, unknown>[] = [
+    { ...plan, id: "walk", title: "Walk to the park" }, { ...plan, id: "book", title: "Read a book" },
+  ];
+  let revision = 1;
+  let online = true;
+  let loseReply = false;
+  const answers: unknown[] = [];
+  const reply = (body: object, status = 200) => Promise.resolve({ status, body: JSON.stringify(body) });
+  const open = () => ManagedRuntime.make(application(undefined, undefined, {
+    native: true,
+    enclaveOrigin: "https://enclave.grace.test",
+    account: {
+      ...signedInTablet("offline-owner", "lease"),
+      enclaveRequest: (req) => {
+        if (!online) return Promise.reject(new Error("No internet"));
+        if (req.path.endsWith("/health")) return reply({ householdId, status: "ok", zoneMode: "two-zone-hipaa", enclaveHostZone: "zone-1-aws-alb" });
+        if (!req.path.endsWith("/reminders")) return reply({ householdId });
+        const body = req.body;
+        if (req.method === "POST" && body) {
+          if (body.expectedRevision !== revision) return reply({ error: "reminders_conflict" }, 409);
+          revision += 1;
+          if (body.action === "upsert") {
+            const sent = body.reminder as Record<string, unknown>;
+            kept = kept.map((item) => item.id === sent.id ? { ...item, ...sent } : item);
+          } else {
+            answers.push([body.action, body.id, body.outcomeDate]);
+            const outcome = body.action === "complete" ? "Done" : "Skipped";
+            kept = kept.map((item) => item.id === body.id
+              ? { ...item, outcomeDate: body.outcomeDate, outcome, done: outcome === "Done", history: { [date]: outcome } } : item);
+          }
+          if (loseReply) {
+            loseReply = false;
+            return Promise.reject(new Error("The reply was lost"));
+          }
+        }
+        return reply({ householdId, revision, reminders: kept });
+      },
+    },
+  }).pipe(Layer.provideMerge(Layer.effectDiscard(TestClock.setTime(now)).pipe(Layer.provideMerge(TestClock.layer())))));
+  const sheet = (name: string) => page.getByRole("dialog", { name });
+  const first = tabletView(open());
+  try {
+    await first.render();
+    await expect.element(sheet("Walk to the park")).toBeVisible();
+    await expect.poll(() => kept.map((item) => item.outcome)).toEqual(["Reminded", "Reminded"]);
+    online = false;
+    await act(() => userEvent.click(sheet("Walk to the park").getByRole("button", { name: "I did it" })));
+    await expect.element(sheet("Read a book")).toBeVisible();
+    await act(() => userEvent.click(sheet("Read a book").getByRole("button", { name: "Not today" })));
+    await expect.element(sheet("Read a book")).not.toBeInTheDocument();
+    expect(answers).toEqual([]);
+  } finally {
+    await first.dispose();
+  }
+  kept = kept.map((item) => item.id === "book" ? { ...item, title: "Read the new book" } : item);
+  revision += 1;
+  online = true;
+  loseReply = true;
+  const restarted = open();
+  const view = tabletView(restarted);
+  onTestFinished(view.dispose);
+  await view.render();
+  await expect.poll(() => answers).toEqual([["complete", "walk", date]]);
+  await act(() => restarted.runPromise(TestClock.adjust("16 seconds")));
+  await expect.poll(() => answers).toEqual([["complete", "walk", date], ["skip", "book", date]]);
+  await act(() => restarted.runPromise(TestClock.adjust("31 seconds")));
+  expect(answers).toHaveLength(2);
+  expect(kept).toMatchObject([
+    { id: "walk", outcome: "Done", history: { [date]: "Done" } },
+    { id: "book", title: "Read the new book", outcome: "Skipped", history: { [date]: "Skipped" } },
+  ]);
+  const shown = (await restarted.runPromise(Effect.flatMap(CarePlatform, (care) => care.snapshot()))).reminders;
+  expect(shown.map(({ title, outcome }) => [title, outcome])).toEqual([["Walk to the park", "Done"], ["Read the new book", "Skipped"]]);
+  expect(Object.keys(localStorage).some((key) => key.includes("waiting-reminders"))).toBe(false);
+});
+
+// spec/app/calendar.md, "An answer or change made while the household can't be reached waits on the tablet and counts once"
+it("The due sheet stays open and says so when an answer can be neither saved nor sent", async () => {
+  const householdId = "household-full";
+  const date = "2026-12-07";
+  const now = new Date(date + "T08:05:00").getTime();
+  vi.setSystemTime(now);
+  onTestFinished(() => { vi.useRealTimers(); });
+  let online = true;
+  let full = true;
+  const saved: string[] = [];
+  const reply = (body: object) => Promise.resolve({ status: 200, body: JSON.stringify(body) });
+  const runtime = ManagedRuntime.make(application(undefined, undefined, {
+    native: true,
+    enclaveOrigin: "https://enclave.grace.test",
+    waitingReminders: {
+      read: () => Promise.resolve({ revision: saved.length, value: saved.at(-1) ?? null }),
+      write: ({ value }) => {
+        if (full) return Promise.reject(new Error("No space left"));
+        saved.push(value);
+        return Promise.resolve({ revision: saved.length });
+      },
+    },
+    account: {
+      ...signedInTablet("full-owner", "lease"),
+      enclaveRequest: (req) => {
+        if (!online) return Promise.reject(new Error("No internet"));
+        if (req.path.endsWith("/health")) return reply({ householdId, status: "ok", zoneMode: "two-zone-hipaa", enclaveHostZone: "zone-1-aws-alb" });
+        if (!req.path.endsWith("/reminders") || req.method === "POST") return reply({ householdId });
+        return reply({ householdId, revision: 1, reminders: [
+          { id: "walk", title: "Walk to the park", startDate: date, timeIso: "08:00", recurrence: "Once" },
+        ] });
+      },
+    },
+  }).pipe(Layer.provideMerge(Layer.effectDiscard(TestClock.setTime(now)).pipe(Layer.provideMerge(TestClock.layer())))));
+  const view = tabletView(runtime);
+  onTestFinished(() => view.dispose());
+  await view.render();
+  const sheet = page.getByRole("dialog", { name: "Walk to the park" });
+  await expect.element(sheet).toBeVisible();
+  online = false;
+  await act(() => userEvent.click(sheet.getByRole("button", { name: "I did it" })));
+  await expect.element(sheet.getByText("Couldn’t mark that reminder done. Please tap it again.")).toBeVisible();
+  full = false;
+  await act(() => userEvent.click(sheet.getByRole("button", { name: "I did it" })));
+  await expect.element(sheet).not.toBeInTheDocument();
+  expect(saved).toHaveLength(1);
+  expect(JSON.parse(saved[0])).toMatchObject({
+    account: "full-owner", household: householdId, waiting: [{ kind: "answer", id: "walk", action: "complete", day: date }],
+  });
+  expect(saved[0]).not.toContain("Walk to the park");
+});
+
 // spec/app/calendar.md, "Telling the family is offered only while an alert can reach them"
 it("Tell Susan is offered only while an alert can reach her phone, and says why when it cannot", async () => {
   const householdId = "household-alerts";

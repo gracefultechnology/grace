@@ -82,6 +82,7 @@ import {
 } from "../gen/app__setup.effect.vibe"
 import { Machine as VideosMachine, machine as videosMachine, type Show, type Videos } from "../gen/app__videos.effect.vibe"
 import type { ReminderPlugin } from "./accountPlugin.ts"
+import type { ReminderRecords } from "./preferencesPlugin.ts"
 import { sentBy } from "./actors.auth.vibe"
 import { companionSchedule, type CompanionCalendarEvent } from "./care/companionCalendar.ts"
 import { circleHandlers, conciergeHandlers, mediaHandlers, memoryHandlers, syncSavedStations, type StationStore } from "./care/domains.vibe"
@@ -100,6 +101,7 @@ import { type ConciergeDispatchContext, tabletConciergeProviders } from "./care/
 import type { NewMedicineInput } from "./care/medicines.ts"
 import { type NewReminderInput, type TabletReminder, appointmentTimes, reminderAlarms, reminderClock, reminderDate, reminderDay, reminderMinutes } from "./care/reminders.ts"
 import { familyAlertsIn, localPlans, reminderPlans, serializedReminder, sharedReminders } from "./care/reminderPlans.vibe"
+import { waitingReminders } from "./care/waitingReminders.vibe"
 import { dayOf } from "./calendarWindow.vibe"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import { type RemoteHelpRequest, applyRemoteCallingPayload, applyScreenControl, liveCallWanted, remoteHandlers, visibleRemotePointer, wireWorkspaceAndKillListeners } from "./care/remote.vibe"
@@ -1093,7 +1095,7 @@ effect function watchCompanionPairingPolls(
   })
 }
 
-effect function careRuntime(boundary: CareBoundary) {
+effect function careRuntime(boundary: CareBoundary, records: ReminderRecords | undefined) {
   const sharedEnclave = try Effect.serviceOption(HouseholdEnclave)
   const enclave = boundary.enclave ?? (Option.isSome(sharedEnclave)
     ? sharedEnclave.value.client
@@ -1204,12 +1206,15 @@ effect function careRuntime(boundary: CareBoundary) {
     }
   }
   const pollIntervalMs = boundary.pollIntervalMs ?? 5000
+  const waiting = try waitingReminders({
+    enclave, household: householdIdRef, revision: reminderRevision, alerts: familyAlertsRef, storage, records,
+  })
   return {
     sharedEnclave, enclave, dispatchContext, videoCallingEnabled, savedDetails, initialDomain, domainRef, initialCaller,
     initialEpoch, householdReachRef, pendingPairingRef, answeredPairingRef, livekitRef, stationStore, clipsMetaRef, rideDraftRef,
     storage, companionEvents, companionRevision, remindersRef, dueReminderRef, reminderDraft, reminderRevision, familyAlertsRef,
     remoteOutcomes, remoteOutcome, householdIdRef, morningMood, lastNotice, syncDegradedRef, syncErrorRef,
-    hydrationFiberRef, scope, gate, liveCall, remotePointerRef, stateRef, refresh, recordSyncDegraded, pollIntervalMs
+    hydrationFiberRef, scope, gate, liveCall, remotePointerRef, stateRef, refresh, recordSyncDegraded, pollIntervalMs, waiting
   }
 }
 
@@ -1236,7 +1241,7 @@ effect function watchCareSchedules(
 ) {
   const {
     enclave, householdReachRef, storage, companionEvents, companionRevision, remindersRef, dueReminderRef,
-    reminderRevision, familyAlertsRef, remoteOutcomes, remoteOutcome, householdIdRef, gate, stateRef, refresh, pollIntervalMs
+    reminderRevision, familyAlertsRef, remoteOutcomes, remoteOutcome, householdIdRef, gate, stateRef, refresh, pollIntervalMs, waiting
   } = runtime
   // spec/app/calendar.md, "Grace asks at the time, and once more half an hour later"
   const planChanges = Stream.changesWith(Stream.map(SubscriptionRef.changes(stateRef), (state) => state.reminders), Object.is)
@@ -1311,7 +1316,7 @@ effect function watchCareSchedules(
     const reach = try Ref.get(householdReachRef)
     if (reach.status !== "HouseholdConnected" || (enclave.accountBound && reach.caller !== enclave.currentAccountId()) ||
       !householdRequestAllowed(reach, reach.caller, "/api/product/enclave/reminders") ||
-      !sharedReminders(enclave) || (try Ref.get(remindersRef)) !== plans) return
+      !sharedReminders(enclave) || (try Ref.get(remindersRef)) !== plans || !(try waiting.idle())) return
     const epoch = enclave.currentEpoch()
     for (const r of plans) {
       if (!r.outcomeDate || (r.outcome !== "Reminded" && r.outcome !== "Missed") || remoteOutcomes.get(r.id) === remoteOutcome(r)) continue
@@ -1324,7 +1329,12 @@ effect function watchCareSchedules(
       try Ref.set(reminderRevision, reply.revision)
       try Ref.set(familyAlertsRef, familyAlertsIn(reply))
       remoteOutcomes.set(r.id, remoteOutcome(r))
+      try waiting.note(r)
     }
+  }
+  // spec/app/calendar.md, "An answer or change made while the household can't be reached waits on the tablet and counts once"
+  effect function sendWaiting() {
+    if ((try waiting.send()) === "Dropped") try refresh("Grace couldn’t save one of your reminder changes. Please check your reminders.")
   }
   if (enclave.configured && !boundary.reminders) try fork.scoped Stream.runForEach(planChanges, (plans) => gate.withPermits(1)(reportOutcomes(plans)))
 
@@ -1360,6 +1370,7 @@ effect function watchCareSchedules(
           try Ref.set(reminderRevision, undefined)
           try Ref.set(dueReminderRef, null)
           remoteOutcomes.clear()
+          try waiting.erase()
         }
         try refresh()
         return
@@ -1372,24 +1383,30 @@ effect function watchCareSchedules(
       try Ref.set(familyAlertsRef, familyAlertsIn(payload))
       const existing = try Ref.get(remindersRef)
       if (boundary.reminders || payload.revision === revision) {
-        if (!boundary.reminders) try reportOutcomes(existing)
+        if (!boundary.reminders) {
+          try sendWaiting()
+          try reportOutcomes(existing)
+        }
         try refresh()
         return
       }
       const now = try Clock.currentTimeMillis
       remoteOutcomes.clear()
-      const received = parseHydratedReminders(payload, now).map((r) => {
+      const listed = parseHydratedReminders(payload, now)
+      const received = listed.map((r) => {
         remoteOutcomes.set(r.id, remoteOutcome(r))
         const prior = existing.find((p) => p.id === r.id)
         if (!prior) return r
         return { ...r, history: { ...prior.history, ...r.history }, ...prior.outcomeDate && prior.outcomeDate === r.outcomeDate && prior.outcome === r.outcome
           ? { quiet: prior.quiet, asked: prior.asked } : {} }
       })
-      const current = try sync(() => reminderClock(received, now))
+      const answered = try waiting.receive(listed, received)
+      const current = try sync(() => reminderClock(answered, now))
       try Ref.set(remindersRef, current.reminders)
       try Ref.set(dueReminderRef, current.due)
       try Ref.set(reminderRevision, payload.revision)
       try refresh()
+      try sendWaiting()
     })
   }
 
@@ -1426,16 +1443,17 @@ export const carePlatform = (
   privacy: PrivateViewPlugin | undefined = undefined,
   boundary: CareBoundary = {},
   reminderPlugin: ReminderPlugin | undefined = undefined,
+  records: ReminderRecords | undefined = undefined,
 ) => Layer.effect(
   CarePlatform,
   effect {
-    const runtime = try careRuntime(boundary)
+    const runtime = try careRuntime(boundary, records)
     const {
       sharedEnclave, enclave, dispatchContext, videoCallingEnabled, savedDetails, initialDomain, domainRef, initialCaller,
       initialEpoch, householdReachRef, pendingPairingRef, answeredPairingRef, livekitRef, stationStore, clipsMetaRef, rideDraftRef,
       storage, companionEvents, companionRevision, remindersRef, dueReminderRef, reminderDraft, reminderRevision, familyAlertsRef,
       remoteOutcomes, householdIdRef, morningMood, lastNotice, syncDegradedRef, syncErrorRef, hydrationFiberRef, scope,
-      gate, liveCall, remotePointerRef, stateRef, refresh, recordSyncDegraded, pollIntervalMs
+      gate, liveCall, remotePointerRef, stateRef, refresh, recordSyncDegraded, pollIntervalMs, waiting
     } = runtime
 
     const run: RunCareEffect = (action, refusalNotice = "That action isn’t available right now") =>
@@ -1454,7 +1472,7 @@ export const carePlatform = (
           ...circleDomain.handlers,
           ...mediaHandlers(d.music, d.videos, enclave, stationStore, run),
           ...memoryHandlers(savedDetails, enclave, run),
-          ...reminderPlans(remindersRef, dueReminderRef, reminderRevision, familyAlertsRef, reminderDraft, householdIdRef, storage, enclave, boundary.reminders !== undefined, run),
+          ...reminderPlans(remindersRef, dueReminderRef, reminderRevision, familyAlertsRef, reminderDraft, storage, enclave, boundary.reminders !== undefined, waiting, refresh, run),
           ...conciergeHandlers(d.circle, d.rides, d.grocery, { service: d.medications, ref: d.medicinesRef, refillChannel: d.refillChannelRef, drugLookup: d.drugLookup }, d.homeServices, d.auditLog, rideDraftRef, householdIdRef, enclave, dispatchContext, run, recordSyncDegraded),
           // spec/companion/sharedCalendar.md, "Story: Add an appointment or a reminder Margaret sees on her tablet"
           acknowledgeFamilyAppointment: (household: string, id: string) => run(effect () => {
@@ -1637,6 +1655,8 @@ export const carePlatform = (
           try Ref.set(dueReminderRef, restored.due)
           try Ref.set(reminderDraft, null)
           remoteOutcomes.clear()
+          if (nextSession.caller === "" && !enclave.accountUnread()) try waiting.erase()
+          else try waiting.close()
           try Ref.set(reminderRevision, undefined)
           try Ref.set(familyAlertsRef, "AlertsUnknown")
           try Ref.set(morningMood, null)

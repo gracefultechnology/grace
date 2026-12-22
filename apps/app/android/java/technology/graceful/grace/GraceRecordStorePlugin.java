@@ -24,7 +24,7 @@ import org.json.JSONObject;
 
 @CapacitorPlugin(name = "GraceRecords")
 public class GraceRecordStorePlugin extends Plugin {
- static final Set<String> RECORDS = new HashSet<>(Arrays.asList("commitments", "preferences", "setup", "memory", "calendar"));
+ static final Set<String> RECORDS = new HashSet<>(Arrays.asList("commitments", "preferences", "setup", "memory", "calendar", "reminders"));
  private static final ExecutorService IO = Executors.newSingleThreadExecutor();
  private static final Object[] LOCKS = new Object[64];
  static {
