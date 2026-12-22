@@ -661,6 +661,8 @@ Use invented values only, and keep recordings outside the repository; the script
 3. `node scripts/speech-turns.ts ~/spelled --out ~/spelled-report.json` compares six setups. `live` is what
    the relay uses today, `patient` waits longer before ending a turn, `terms` adds the names of symbols, and
    `quiet-160`, `quiet-240` and `quiet-480` ask for text after that many milliseconds of quiet. Pick with `--setup`.
+   Quiet is judged against each recording's own room noise. The report counts how often text was asked for,
+   and the script stops if a `quiet-` setup hears no pause in a recording whose words have one.
 
 The report says whether most characters appear before the next word is spoken, the delay after a word
 ends, wrong characters, turns that ended early, and whether letters came back joined, with hyphens or

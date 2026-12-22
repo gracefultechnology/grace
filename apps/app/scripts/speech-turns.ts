@@ -3,10 +3,10 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, writeFileSync } from 
 import path from "node:path";
 import { parseArgs } from "node:util";
 import { Effect } from "effect";
-import { mostArriveInTime, nothingMeasured, withMeasure } from "../gen/app__spokenEntry.ts";
+import { mostArriveInTime, nothingMeasured, withMeasure, type EntryKind } from "../gen/app__spokenEntry.ts";
 import { spokenWords } from "../src/spelling.ts";
 import phrases from "../test/fixtures/spokenEntry.json" with { type: "json" };
-import { delayAt, formsIn, measured, type Recording, type StreamEvent, type TimedWord } from "./speechMeasure.ts";
+import { boxSaid, delayAt, formsIn, loudChunks, measured, missedEveryPause, type Recording, type StreamEvent, type TimedWord } from "./speechMeasure.ts";
 
 interface VendorMessage { type: string; transcript?: string; text?: string; is_final?: boolean; title?: string; status_code?: number }
 
@@ -27,6 +27,8 @@ const setups: Readonly<Record<string, { turns: Record<string, string>; terms: st
   "quiet-240": { turns: {}, terms: [], quietMs: 240 },
   "quiet-480": { turns: {}, terms: [], quietMs: 480 },
 };
+
+const kinds: Readonly<Record<string, EntryKind>> = { PasswordEntry: "PasswordEntry", NumberCode: "NumberCode", PhoneNumber: "PhoneNumber", MembershipCode: "MembershipCode" };
 
 const stop = (message: string): never => {
   process.stderr.write(`${message}\n`);
@@ -128,7 +130,8 @@ const make = async () => {
       }
       const name = path.join(folder, `${phrase.id}-pause-${pauseMs}`);
       writeFileSync(`${name}.wav`, wav(Buffer.concat(pieces)));
-      writeFileSync(`${name}.json`, JSON.stringify({ kind: phrase.kind, length: phrase.length, start: phrase.start, box: phrase.box, synthetic: true, words }));
+      const recording: Recording = { kind: kinds[phrase.kind], length: phrase.length, start: phrase.start, box: phrase.box, synthetic: true, words };
+      writeFileSync(`${name}.json`, JSON.stringify(pauseMs > 0 ? { ...recording, box: boxSaid(recording) } : recording));
     }
   }
 };
@@ -139,7 +142,7 @@ const eventOf = (message: VendorMessage, atMs: number, sofar: string): StreamEve
   if (message.type === "transcript" && message.is_final === true) return { type: "update", atMs, transcript: sofar + (message.text ?? "") };
   return undefined;
 };
-const listen = async (pcm: Buffer, name: string): Promise<StreamEvent[]> => {
+const listen = async (pcm: Buffer, name: string): Promise<{ events: StreamEvent[]; askedAtMs: number[] }> => {
   const setup = setups[name];
   const { token } = await (await cartesia("/access-token", sttVersion, { grants: { stt: true }, expires_in: 300 })).json() as { token: string };
   const query = new URLSearchParams({ model: "ink-2", encoding: "pcm_s16le", sample_rate: String(sampleRate), cartesia_version: sttVersion, ...setup.turns, access_token: token });
@@ -162,23 +165,26 @@ const listen = async (pcm: Buffer, name: string): Promise<StreamEvent[]> => {
   await ready;
   began = performance.now();
   const sound = Buffer.concat([pcm, silence(2000)]);
+  const loud = loudChunks(pcm, chunkMs * bytesPerMs);
+  const askedAtMs: number[] = [];
   let quietMs = 0;
   let asked = true;
   for (let at = 0; at < sound.length && socket.readyState === WebSocket.OPEN; at += chunkMs * bytesPerMs) {
     const chunk = sound.subarray(at, at + chunkMs * bytesPerMs);
     await wait(at / bytesPerMs + chunk.length / bytesPerMs - (performance.now() - began));
     socket.send(new Uint8Array(chunk));
-    quietMs = isLoud(chunk) ? 0 : quietMs + chunkMs;
+    quietMs = loud.at(at / (chunkMs * bytesPerMs)) === true ? 0 : quietMs + chunkMs;
     if (quietMs === 0) asked = false;
     if (setup.quietMs > 0 && !asked && quietMs >= setup.quietMs) {
       asked = true;
+      askedAtMs.push((at + chunk.length) / bytesPerMs);
       socket.send("finalize");
     }
   }
   if (socket.readyState === WebSocket.OPEN) socket.send(setup.quietMs > 0 ? "close" : JSON.stringify({ type: "close" }));
   await closed;
   if (refused !== "") throw new Error(`Cartesia refused the ${name} setup: ${refused}.`);
-  return events;
+  return { events, askedAtMs };
 };
 
 const within = (delays: readonly number[], share: number) => {
@@ -194,16 +200,20 @@ const run = async () => {
     let total = nothingMeasured;
     const forms = { joined: 0, hyphenated: 0, separate: 0 };
     const each = [];
+    let asks = 0;
     for (const name of names) {
       const recording = JSON.parse(readFileSync(path.join(folder, `${name}.json`), "utf8")) as Recording;
-      const events = await listen(pcmOf(path.join(folder, `${name}.wav`)), setup);
+      const { events, askedAtMs } = await listen(pcmOf(path.join(folder, `${name}.wav`)), setup);
+      if (setups[setup].quietMs > 0 && missedEveryPause(recording, askedAtMs, setups[setup].quietMs + 2 * chunkMs))
+        stop(`${setup} heard no pause in ${name}, though its words have one. The room may be too loud. Nothing was measured for this setup.`);
+      asks += askedAtMs.length;
       const measure = measured(recording, events);
       const seen = formsIn(events);
       total = withMeasure(total, measure);
       forms.joined += seen.joined;
       forms.hyphenated += seen.hyphenated;
       forms.separate += seen.separate;
-      each.push({ recording: name, ...measure });
+      each.push({ recording: name, askedForText: askedAtMs.length, ...measure });
       if (options.events !== undefined && recording.synthetic) {
         mkdirSync(path.join(options.events, setup), { recursive: true });
         writeFileSync(path.join(options.events, setup, `${name}.json`), `${JSON.stringify(events, undefined, 2)}\n`);
@@ -215,10 +225,11 @@ const run = async () => {
       `  ${verdict} In time: ${percent(total.inTime, total.timed)} of ${total.timed}.`,
       `  Delay after the word ends: half within ${within(total.delays, 0.5)}, nine in ten within ${within(total.delays, 0.9)}.`,
       `  Wrong characters: ${total.wrong} of ${total.characters}. Turns ended early: ${total.endedEarly}.`,
+      ...(setups[setup].quietMs > 0 ? [`  Asked for text ${asks} times.`] : []),
       `  Letters written joined ${forms.joined}, with hyphens ${forms.hyphenated}, apart ${forms.separate}.`,
       "",
     ].join("\n"));
-    report.push({ setup, mostArriveInTime: mostArriveInTime(total), total, forms, recordings: each });
+    report.push({ setup, mostArriveInTime: mostArriveInTime(total), askedForText: asks, total, forms, recordings: each });
   }
   if (options.out !== undefined) writeFileSync(options.out, `${JSON.stringify(report, undefined, 2)}\n`);
 };
