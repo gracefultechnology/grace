@@ -690,9 +690,12 @@ pure def sometimesDoneAfterMissed(c: Calendar): bool = c.outcome.state == Done a
 ### Telling the family is offered only while an alert can reach them
 
 Tell Susan if it's not done is offered only while the service that watches
-reminders may send alerts, her phone is set up for them and she has Missed
-reminders turned on. Otherwise the choice is off and the form says which of
-those is missing, on the tablet and in the Companion. While the tablet or the
+reminders may send alerts and can reach her phone's push service, her phone is
+set up for them and she has Missed reminders turned on. Otherwise the choice is
+off and the form says which of those is missing, on the tablet and in the
+Companion. A phone that is set up is never blamed for a push service Grace
+cannot use yet: the form then says Grace can't send these alerts yet. A choice
+made just before an alert became impossible is saved as off. While the tablet or the
 Companion cannot ask the service, it does not know, and says so. A reminder
 that already tells her keeps its choice and can always be changed to not
 telling, and its detail says that she is not being told and why. Her quiet hours only
@@ -701,17 +704,21 @@ these words and never with the reason's private detail.
 
 ```quint
 type FamilyAlerts = AlertsUnknown | AlertsNotOpen | NoPhoneForAlerts | AlertsTurnedOff | AlertsOn
-pure def familyAlertsFor(mayPush: bool, phones: int, missedRemindersOn: bool): FamilyAlerts =
+pure def familyAlertsFor(mayPush: bool, phones: int, reachable: int, missedRemindersOn: bool): FamilyAlerts =
   if (not(mayPush)) AlertsNotOpen
   else if (phones <= 0) NoPhoneForAlerts
+  else if (reachable <= 0) AlertsNotOpen
   else if (not(missedRemindersOn)) AlertsTurnedOff
   else AlertsOn
 pure def mayChooseTellFamily(alerts: FamilyAlerts, telling: bool): bool = telling or alerts == AlertsOn
-pure def lawTellingIsOfferedOnlyWhenAnAlertCanArrive(mayPush: bool, phones: int, missedRemindersOn: bool): bool =
-  mayChooseTellFamily(familyAlertsFor(mayPush, phones, missedRemindersOn), false) iff
-    (mayPush and phones > 0 and missedRemindersOn)
+pure def lawTellingIsOfferedOnlyWhenAnAlertCanArrive(mayPush: bool, phones: int, reachable: int, missedRemindersOn: bool): bool =
+  mayChooseTellFamily(familyAlertsFor(mayPush, phones, reachable, missedRemindersOn), false) iff
+    (mayPush and phones > 0 and reachable > 0 and missedRemindersOn)
+pure def lawASetUpPhoneIsNeverBlamed(mayPush: bool, phones: int, reachable: int, missedRemindersOn: bool): bool =
+  phones > 0 implies familyAlertsFor(mayPush, phones, reachable, missedRemindersOn) != NoPhoneForAlerts
 pure def lawTellingCanAlwaysBeTurnedOff(alerts: FamilyAlerts): bool = mayChooseTellFamily(alerts, true)
 pure val phonesValues = Set(0, 1, 2)
+pure val reachableValues = Set(0, 1, 2)
 ```
 
 ### The detail offers I did it only while it can be answered, and each outcome has one word

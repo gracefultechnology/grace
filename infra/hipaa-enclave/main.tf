@@ -1299,7 +1299,7 @@ resource "aws_lb_listener" "phi_api_https" {
 
 resource "aws_secretsmanager_secret" "enclave_runtime" {
   name                    = "grace/${var.environment}/enclave-runtime"
-  description             = "KMS-encrypted Zone-1 HIPAA enclave runtime credentials (grace_app DATABASE_URL with sslmode=verify-full, internal TLS PEM cert/key, and, once the Telnyx BAA is executed, its API key, connection ID and carrier webhook secret)"
+  description             = "KMS-encrypted Zone-1 HIPAA enclave runtime credentials (grace_app DATABASE_URL with sslmode=verify-full, internal TLS PEM cert/key, and, once the Telnyx BAA is executed, its API key, connection ID and carrier webhook secret, plus the FCM and APNs tokens once their origins are set)"
   kms_key_id              = aws_kms_key.phi_data.arn
   recovery_window_in_days = 30
 }
@@ -1384,12 +1384,22 @@ resource "aws_ecs_task_definition" "enclave_api" {
           { name = "PUBLIC_API_ORIGIN", value = "https://${local.api_subdomain}.${var.domain_name}" }
         ],
         var.telnyx_baa_executed ? [{ name = "TELNYX_BAA_API_URL", value = var.telnyx_baa_api_url }] : [],
-        var.livekit_baa_url == null ? [] : [{ name = "LIVEKIT_BAA_URL", value = var.livekit_baa_url }]
+        var.livekit_baa_url == null ? [] : [{ name = "LIVEKIT_BAA_URL", value = var.livekit_baa_url }],
+        var.fcm_origin == null ? [] : [
+          { name = "FCM_ORIGIN", value = var.fcm_origin },
+          { name = "FCM_PROJECT_ID", value = var.fcm_project_id }
+        ],
+        var.apns_origin == null ? [] : [
+          { name = "APNS_ORIGIN", value = var.apns_origin },
+          { name = "APNS_BUNDLE_ID", value = var.apns_bundle_id }
+        ]
       )
       secrets = [
         for key in concat(
           ["DATABASE_URL", "TLS_CERT_PEM", "TLS_KEY_PEM"],
-          var.telnyx_baa_executed ? ["TELNYX_BAA_API_KEY", "TELNYX_CONNECTION_ID", "TELNYX_FROM_NUMBER", "CARRIER_WEBHOOK_SECRET"] : []
+          var.telnyx_baa_executed ? ["TELNYX_BAA_API_KEY", "TELNYX_CONNECTION_ID", "TELNYX_FROM_NUMBER", "CARRIER_WEBHOOK_SECRET"] : [],
+          var.fcm_origin == null ? [] : ["FCM_AUTH_TOKEN"],
+          var.apns_origin == null ? [] : ["APNS_AUTH_TOKEN"]
         ) : { name = key, valueFrom = "${aws_secretsmanager_secret.enclave_runtime.arn}:${key}::" }
       ]
       logConfiguration = {

@@ -1977,6 +1977,15 @@ export effect function removePhonePushTokens(db: EnclaveDbQueryable, caller: Res
   )
 }
 
+// spec/companion/notifications.md, "A watched reminder pushes only an hour and two minutes after its time, only if unanswered, and an unreachable tablet is never called a missed reminder"
+export effect function removeUnregisteredPushToken(db: EnclaveDbQueryable, householdId: string, gone: StoredPushToken) {
+  try dbQueryAsEnclaveSystem(
+    db,
+    "DELETE FROM grace_push_tokens WHERE household_id = $1 AND member_id = $2 AND device_id = $3 AND platform = $4 AND token = $5",
+    [householdId, gone.memberId, gone.deviceId, gone.platform, gone.token],
+  )
+}
+
 export effect function loadPushTokens(
   db: EnclaveDbQueryable,
   householdId: string,

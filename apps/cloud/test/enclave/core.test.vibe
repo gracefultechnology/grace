@@ -259,8 +259,8 @@ function enclaveEnv(env: EnclaveEnv = defaultEnclaveEnv): EnclaveEnv {
   return { ...env, PUBLIC_API_ORIGIN: cloud?.url ?? "" }
 }
 
-effect function expectDeep(actual: unknown, expected: unknown) {
-  try Effect.try(() => assert.deepStrictEqual(actual, expected))
+effect function expectDeep(actual: unknown, expected: unknown, label?: string) {
+  try Effect.try(() => assert.deepStrictEqual(actual, expected, label))
 }
 
 effect function setupEnclaveDatabase() {
