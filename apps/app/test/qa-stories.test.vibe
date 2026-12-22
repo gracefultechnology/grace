@@ -111,6 +111,7 @@ function makeStubPage(
   outcomeUrl = `${url}/confirmed`,
 ) {
   let submitted = false
+  let filled = false
   let revision = 1
   const makeObs = (): LinkObservation => {
     const done = submitted || (isSubmitted?.() ?? false)
@@ -141,6 +142,7 @@ function makeStubPage(
             consequence: "stage",
             actionTier: "stage",
             disabled: false,
+            hasInput: filled,
           },
           {
             id: targetId,
@@ -166,6 +168,7 @@ function makeStubPage(
     executePage: (_id, _doc, command) => Effect.sync(() => {
       revision += 1
       if (command.subaction === "click" && command.nodeId === targetId) submitted = true
+      if (command.subaction === "fill") filled = command.text !== ""
       return {
         documentId: "doc-1",
         frameScope: "main" as const,

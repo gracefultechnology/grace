@@ -73,6 +73,7 @@ pure val verificationReportValues = Set(
   goodVerification, { ...goodVerification, generation: 2 }, { ...goodVerification, generation: 3 },
   { ...goodVerification, observation: 2 }, { ...goodVerification, generation: 2, observation: 2 },
   { ...goodVerification, matches: false, reason: "changed" }, { ...goodVerification, owner: "other" },
+  { ...goodVerification, matches: false, reason: couldNotTell },
   { ...goodVerification, task: "other" }, { ...goodVerification, matches: false },
   { ...goodVerification, observation: 2, matches: false, reason: "field rejected" },
   { ...goodVerification, observation: 3 },
@@ -325,15 +326,27 @@ pure def sometimesOperationDispatched(x: Execution): bool = x.phase == InFlight
 
 The bridge verifies the resulting page and populated values, not just an invocation result. Late callbacks with an old owner, task or generation are rejected. A mismatch produces a reason and requires new observation; it never invents success. Under PRD U07, one failed attempt permits one unchanged retry. A second failure of the same semantic context, target, value and operation closes that approach and offers manual continuation or a different approach: Grace says "That didn't work. You can tap it yourself. It's here." and points at it. A successful operation clears the consecutive failure record. A genuinely changed context or choice can be attempted; a new observation number alone cannot reset the limit.
 
+A step is called done only when the page shows it: the field holds what Grace typed, the choice is the one now selected, or the address, the document or what the page shows has changed after a press. The website accepting a press is not that evidence. When the page neither shows the step nor contradicts it, or is still loading after the time Grace waits, the result is that Grace could not tell. That is not done and not a failed attempt, so it leaves the failure record as it was. It blocks nothing: the page must be observed again before any other step, and Grace never repeats the step by herself.
+
 ```quint
+pure val couldNotTell = "could not tell"
+pure def unclear(verificationReport: VerificationReport): bool =
+  not(verificationReport.matches) and verificationReport.reason == couldNotTell
 pure def canVerify(x: Execution, verificationReport: VerificationReport, by: ExecutionActor): bool =
   x.phase == InFlight and verificationReport.owner == x.owner and verificationReport.task == x.task and
   verificationReport.generation == x.generation and verificationReport.observation == x.observation and
   (verificationReport.matches or verificationReport.reason != "") and by == BrowserBridge
 pure def verify(x: Execution, verificationReport: VerificationReport, by: ExecutionActor): Execution =
-  { ...x, phase: if (verificationReport.matches) Verified else Blocked, reason: if (verificationReport.matches) "" else verificationReport.reason,
+  if (unclear(verificationReport)) { ...invalidate(x, by), reason: couldNotTell }
+  else { ...x, phase: if (verificationReport.matches) Verified else Blocked, reason: if (verificationReport.matches) "" else verificationReport.reason,
     failedApproach: if (verificationReport.matches) noApproach else currentApproach(x),
     failures: if (verificationReport.matches) 0 else if (x.failedApproach == currentApproach(x)) x.failures + 1 else 1 }
+pure def lawAnUnclearResultIsNeitherDoneNorAFailure(x: Execution, verificationReport: VerificationReport, by: ExecutionActor): bool =
+  val after = verify(x, verificationReport, by)
+  (canVerify(x, verificationReport, by) and unclear(verificationReport)) implies
+    (after.phase == NeedObservation and after.generation > x.generation and
+      after.failures == x.failures and after.failedApproach == x.failedApproach)
+pure def sometimesCouldNotTell(x: Execution): bool = x.phase == NeedObservation and x.reason == couldNotTell
 pure def canBlock(x: Execution, reason: str, by: ExecutionActor): bool =
   (x.phase == NeedObservation or x.phase == Observed or x.phase == Queued) and reason != "" and by == BrowserBridge
 pure def block(x: Execution, reason: str, by: ExecutionActor): Execution =

@@ -4,6 +4,7 @@ import { sentBy } from "../src/actors.auth.vibe"
 import { assert, it } from "@effect/vitest"
 import { Schema } from "effect"
 import { activeTab, tabUrl } from "../gen/app__browser.effect.vibe"
+import { couldNotTell } from "../gen/app__execution.effect.vibe"
 import { validKey, validWalkthrough } from "../gen/app__task.effect.vibe"
 import { validWalkthroughFacts } from "../gen/app__taskKinds.effect.vibe"
 import { canConfirmCommitment, machine as workspaceMachine, Machine as Workspaces, type Workspace } from "../gen/app__workspace.effect.vibe"
@@ -11,7 +12,7 @@ import { reportCorrelatedLoad } from "./correlatedLoad.vibe"
 import { NativePage } from "../src/nativePage.vibe"
 import { LinkObservation, Url, type PageActionCommand } from "../src/nativePage.schema.ts"
 import { buildWalkthroughReview, Walkthrough, walkthrough } from "../src/walkthrough.vibe"
-import { findUncheckedAuthorizationCheckbox, formatAmbiguousTargetReason, formatRedactedPageLines, incompatibleOperationReason, resolveWalkthroughTarget, splitInlineFieldLabels, summarizeRedactedPage } from "../src/walkthrough.schema.ts"
+import { findUncheckedAuthorizationCheckbox, formatAmbiguousTargetReason, formatRedactedPageLines, incompatibleOperationReason, resolveWalkthroughTarget, splitInlineFieldLabels, stepEvidence, summarizeRedactedPage, type WalkthroughStepOperation } from "../src/walkthrough.schema.ts"
 import { sameSiteOrigin } from "../src/origin.ts"
 import { isBlockedLoopbackNavigation, opensWebsite, resolveOpeningActions } from "../src/openOffer.ts"
 import { routineWalkthroughGuideDetail } from "../src/actions.vibe"
@@ -20,18 +21,45 @@ import { withhold } from "../src/private.ts"
 import { apiOrigin, resolveApiOrigin } from "../src/graceAccount.vibe"
 import { activeAccountPlugin, activePrivateView, desktopHost, webView, type GraceDesktopHost } from "../src/surfacePlugin.ts"
 
+type SeenElement = (typeof LinkObservation.Type)["result"]["elements"][number]
+
+function afterCommand(item: SeenElement, command: PageActionCommand): SeenElement {
+  switch (command.subaction) {
+    case "fill": return { ...item, hasInput: command.text !== "" }
+    case "select": return { ...item, options: item.options?.map((option) => ({ ...option, selected: option.label === command.text })) }
+    case "scroll": return { ...item, scroll: { ...(item.scroll ?? { x: 0, y: 0 }), y: (item.scroll?.y ?? 0) + 200 } }
+    default: return item.checked === undefined ? item : { ...item, checked: item.type === "radio" || !item.checked }
+  }
+}
+
 function stubNativePage(
-  observe: () => typeof LinkObservation.Type,
+  site: () => typeof LinkObservation.Type,
   executePage: NativePage.Shape["executePage"],
   textRead: () => { url: typeof Url.Type; text: string; heading: string },
 ) {
+  const done: { readonly documentId: string; readonly command: PageActionCommand }[] = []
+  const observe = () => {
+    const page = site()
+    const here = done.filter((item) => item.documentId === page.documentId).map((item) => item.command)
+    const closed = page.result.blockers.filter((blocker) => here.some((command) => command.nodeId === blocker.ref)).map((blocker) => blocker.ref)
+    return { ...page, result: {
+      ...page.result,
+      blockers: page.result.blockers.filter((blocker) => !closed.includes(blocker.ref)),
+      elements: page.result.elements.filter((item) => !closed.includes(item.id))
+        .map((item) => here.filter((command) => command.nodeId === item.id).reduce(afterCommand, item)),
+    } }
+  }
   return Layer.succeed(NativePage, {
     privateSignIn: false,
     opensWebsites: false,
     observeLinks: () => Effect.succeed(observe()),
     observePage: () => Effect.succeed(observe()),
     observeStatement: () => Effect.succeed(observe()),
-    executePage,
+    executePage: (id, documentId, command) => effect {
+      const reply = try executePage(id, documentId, command)
+      if (reply.result.dispatched === true) done.push({ documentId, command })
+      return reply
+    },
     readRecordText: () => {
       const read = textRead()
       return Effect.succeed({ url: read.url, text: read.text, truncated: false as const })
@@ -172,8 +200,9 @@ it.live("Get help on the website I chose: walkthrough enforces consequence tiers
 
     signedIn = true
     domRevision += 1
+    const summary = try guide.observe()
     const dismiss = try guide.dismissBlocker("e-close")
-    const summary = try guide.currentSummary()
+    const overlaysLeft = (try guide.currentSummary())?.blockers.length
     const scrolled = try guide.step({ operation: "scroll", target: "e-page", direction: "down" })
     const uncheckAutoPay = try guide.step({ operation: "click", target: "e-autopay" })
     const commitBlocked = try guide.step({ operation: "click", target: "e-submit" })
@@ -225,6 +254,7 @@ it.live("Get help on the website I chose: walkthrough enforces consequence tiers
       blockerLabel: summary?.blockers[0]?.label,
       pageHeading: summary?.primaryHeading,
       dismissKind: dismiss.kind,
+      overlaysLeft,
       scrollKind: scrolled.kind,
       uncheckKind: uncheckAutoPay.kind,
       personWallKind: personWall.kind,
@@ -244,6 +274,7 @@ it.live("Get help on the website I chose: walkthrough enforces consequence tiers
       blockerLabel: "Upgrade promo",
       pageHeading: "Review one-time payment",
       dismissKind: "Applied",
+      overlaysLeft: 0,
       scrollKind: "Applied",
       uncheckKind: "Applied",
       personWallKind: "NeedsPerson",
@@ -536,7 +567,7 @@ it.live("Control prioritization, private-field notice, delayed SPA confirmation 
             : stage === "paybills"
               ? [
                   ...footerLinks,
-                  { id: "e-amount", tag: "input", type: "text", role: "textbox", label: "Payment amount", heading: "Summit Water Utility", href: null, inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "main input#amount", consequence: "stage" },
+                  { id: "e-amount", tag: "input", type: "text", role: "textbox", label: "Payment amount", heading: "Summit Water Utility", href: null, inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "main input#amount", consequence: "stage", hasInput: false },
                   { id: "e-next", tag: "button", role: "button", label: "Next", href: null, inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "main button#next", consequence: "navigate" },
                 ]
               : stage === "verify"
@@ -659,6 +690,7 @@ it.live("Control prioritization, private-field notice, delayed SPA confirmation 
 
 it.live("Generic commit verbs, key detail preservation, allowExtraOrigins, and DesktopHost runtime seams", () => effect {
   let currentUrl = "https://wiki.example/article"
+  let routeShown = false
   let domRevision = 1
   const executed: PageActionCommand[] = []
   const currentObservation = () => Schema.decodeUnknownSync(LinkObservation)({
@@ -696,7 +728,7 @@ it.live("Generic commit verbs, key detail preservation, allowExtraOrigins, and D
         darkPatterns: [],
       },
       elements: currentUrl.includes("maps.example")
-        ? [{ id: "e-route", tag: "button", role: "button", label: "Show walking route", href: null, inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "#route-btn", consequence: "navigate" }]
+        ? [{ id: "e-route", tag: "button", role: "button", label: routeShown ? "Hide walking route" : "Show walking route", href: null, inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "#route-btn", consequence: "navigate" }]
         : [
             { id: "e-save-addr", tag: "button", role: "button", label: "Save Address", href: null, inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "#save-addr", consequence: "navigate" },
             { id: "e-save-chg", tag: "button", role: "button", label: "Save Changes", href: null, inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "#save-chg", consequence: "navigate" },
@@ -714,6 +746,7 @@ it.live("Generic commit verbs, key detail preservation, allowExtraOrigins, and D
     (_id, _doc, command) => effect {
       executed.push(command)
       domRevision += 1
+      if (command.nodeId === "e-route") routeShown = true
       return { documentId: "doc-map", frameScope: "main", result: { dispatched: true, completed: true, requiresReadback: true, domRevision } }
     },
     () => ({ url: Url.make(currentUrl), text: "1.7km", heading: "Walking directions" }),
@@ -1669,4 +1702,89 @@ it.live("Already-open beginTask stays on page, Review and Confirm is Routine, un
     finalResult: "Completed",
     finalRef: "CONF-2026-4410",
   }))
+})
+
+// spec/app/execution.md, "Actual readback establishes completion and a mismatch establishes a visible block"
+it("A step is done only on what the page shows: a kept entry, the chosen option, a changed control or a changed page", () => {
+  const seen = (documentId: string, item: Partial<SeenElement>, fields: Record<string, unknown> = {}) => decodeMainObservation(documentId, "orders", 1, {
+    url: "https://shop.example/orders", text: "Your orders", blockers: [],
+    elements: [{ id: "e-1", tag: "input", label: "Quantity", href: null, inViewport: true, targetSelector: "#quantity", ...item }], ...fields,
+  })
+  const judge = (operation: WalkthroughStepOperation, from: Partial<SeenElement>, to: typeof LinkObservation.Type, more: { entered?: string; typed?: boolean } = {}) => {
+    const before = seen("doc-1", from)
+    return stepEvidence({ operation, target: before.result.elements[0], before, after: to, ...more })
+  }
+  const options = (chosen: string) => ["Small", "Large"].map((label) => ({ label, value: label.toLowerCase(), disabled: false, selected: label === chosen }))
+  const link = { tag: "a", label: "Next page", href: "https://shop.example/orders?page=2" }
+  assert.deepStrictEqual({
+    keptEntry: judge("fill", { hasInput: false }, seen("doc-1", { hasInput: true }), { entered: "2" }),
+    droppedEntry: judge("fill", { hasInput: false }, seen("doc-1", { hasInput: false }), { entered: "2" }),
+    changedEntry: judge("fill", { hasInput: false }, seen("doc-1", { hasInput: true }), { entered: "2", typed: false }),
+    readBackEntry: judge("fill", { hasInput: true }, seen("doc-1", { hasInput: true }), { entered: "2", typed: true }),
+    replacedEntry: judge("fill", { hasInput: true }, seen("doc-1", { hasInput: true }), { entered: "2" }),
+    clearedEntry: judge("fill", { hasInput: true }, seen("doc-1", { hasInput: false }), { entered: "" }),
+    entryOnAnotherPage: judge("fill", { hasInput: false }, seen("doc-2", { hasInput: true }), { entered: "2" }),
+    chosen: judge("select", { tag: "select", options: options("Small") }, seen("doc-1", { tag: "select", options: options("Large") }), { entered: "Large" }),
+    notChosen: judge("select", { tag: "select", options: options("Small") }, seen("doc-1", { tag: "select", options: options("Small") }), { entered: "Large" }),
+    ticked: judge("click", { type: "checkbox", checked: false }, seen("doc-1", { type: "checkbox", checked: true })),
+    notTicked: judge("click", { type: "checkbox", checked: false }, seen("doc-1", { type: "checkbox", checked: false }, { text: "A new offer appeared" })),
+    newPage: judge("follow", link, seen("doc-2", link)),
+    newWords: judge("click", { tag: "button" }, seen("doc-1", { tag: "button" }, { text: "Added to your cart" })),
+    sameWords: judge("click", { tag: "button" }, seen("doc-1", { tag: "button" }, { domRevision: 9 })),
+    scrolled: judge("scroll", { scroll: { x: 0, y: 0 } }, seen("doc-1", { scroll: { x: 0, y: 200 } })),
+    atTheEnd: judge("scroll", { scroll: { x: 0, y: 0 } }, seen("doc-1", { scroll: { x: 0, y: 0 } })),
+    overlayGone: judge("dismissBlocker", { tag: "button" }, seen("doc-1", { targetSelector: "#other" })),
+    overlayStays: judge("dismissBlocker", { tag: "button" }, seen("doc-1", { tag: "button" }, { text: "Your orders are here" })),
+  }, {
+    keptEntry: "Shown", droppedEntry: "NotShown", changedEntry: "NotShown", readBackEntry: "Shown", replacedEntry: "Unclear", clearedEntry: "Shown", entryOnAnotherPage: "Unclear",
+    chosen: "Shown", notChosen: "NotShown", ticked: "Shown", notTicked: "Unclear", newPage: "Shown", newWords: "Shown", sameWords: "Unclear",
+    scrolled: "Shown", atTheEnd: "Unclear", overlayGone: "Shown", overlayStays: "Unclear",
+  })
+})
+
+// spec/app/execution.md, "Actual readback establishes completion and a mismatch establishes a visible block"
+// spec/app/workspace.md, "Dispatch checks the context again and readback establishes the result"
+it.live("A button that does nothing is told as unclear and pressed once, a late change counts, and an entry the site drops is not done", () => effect {
+  const url = Url.make("https://shop.example/product")
+  const pressed: string[] = []
+  let addedAt = Number.POSITIVE_INFINITY
+  const button = (id: string, label: string) => ({ id, tag: "button", role: "button", label, href: null, inViewport: true, targetSelector: `#${id}`, consequence: "navigate" })
+  const page: NativePage.Shape["observePage"] = () => Effect.map(Clock.currentTimeMillis, (now) => decodeMainObservation("doc-shop", "product", pressed.length, {
+    url, title: "Kettle", text: now >= addedAt ? "1 item in your cart" : "Your cart is empty", blockers: [],
+    elements: [button("e-broken", "See more photos"), button("e-add", "Add to cart"),
+      { id: "e-code", tag: "input", type: "text", role: "textbox", label: "Gift note", href: null, inViewport: true, targetSelector: "#e-code", consequence: "stage", hasInput: false }],
+  }))
+  const shop = Layer.effect(NativePage, effect {
+    const stub = try NativePage
+    return { ...stub, observePage: page, executePage: (_id, _doc, command) => effect {
+      pressed.push(command.nodeId)
+      if (command.nodeId === "e-add") addedAt = (try Clock.currentTimeMillis) + 900
+      return { documentId: "doc-shop", frameScope: "main", result: { dispatched: true, requiresReadback: true } }
+    } }
+  })
+  const base = stubNativePage(() => decodeMainObservation("doc-shop", "product", 0, { url, blockers: [], elements: [] }), () => Effect.die("unused"), () => ({ url, text: "Kettle", heading: "Kettle" }))
+  provide Layer.provideMerge(walkthrough, Layer.merge(workspaceMachine(), Layer.provide(shop, base))) {
+    const { desk, guide } = try openWalkthroughTab(url, false, true)
+    try guide.begin({ kind: "WebWalkthrough", goal: "Buy a kettle", owner: "owner-1", account: "acct-1" })
+    const broken = try guide.step({ operation: "click", target: "e-broken" })
+    const afterBroken = try desk.get()
+    const unclearLines = walkthroughStatusLines(afterBroken, try guide.trajectory()).join(" ")
+    const added = try guide.step({ operation: "click", target: "e-add" })
+    const cart = try guide.pageObservation()
+    const dropped = try guide.step({ operation: "fill", target: "e-code", value: "Happy birthday" })
+    const trace = try guide.trajectory()
+    try Effect.try(() => {
+      assert.match(unclearLines, /“See more photos”, was sent, but the page did not show whether it worked/u)
+      assert.notMatch(unclearLines, /See more photos” \(done\)/u)
+      assert.deepStrictEqual({
+        broken: broken.kind, phase: afterBroken.execution.phase, reason: afterBroken.execution.reason, failures: afterBroken.execution.failures,
+        activity: afterBroken.assistant.activity, added: added.kind, cart: cart?.result.text, dropped: dropped.kind, pressed,
+        done: trace.filter((entry) => entry.readbackVerified).map((entry) => entry.targetLabel),
+      }, {
+        broken: "Unclear", phase: "NeedObservation", reason: couldNotTell, failures: 0,
+        activity: "ReadyForStep", added: "Applied", cart: "1 item in your cart", dropped: "Refused", pressed: ["e-broken", "e-add", "e-code"],
+        done: ["Add to cart"],
+      })
+    })
+  }
 })
