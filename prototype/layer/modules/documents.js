@@ -624,7 +624,7 @@ function scanView() {
     : saving
     ? `<div class="a-s" role="status" style="display:flex;align-items:center;gap:14px;height:64px;color:var(--gx-foreground)">${LAYER.ui.spinner()}Saving…</div>`
     : `<button class="a-btn prom" data-ax="gx-scan-shoot" data-t="shutter"${scanStory('pagePhotographed')} ${wide}>${axi('camera', 24, 2.2)}Take the photo</button>`;
-  return `<div style="display:flex;flex-direction:column;align-items:center;gap:20px"><div style="position:relative;width:720px;height:440px;border-radius:24px;overflow:hidden;background:var(--gx-device);display:flex;align-items:center;justify-content:center" role="img" aria-label="The camera sees ${state.want ? SCAN_WANTS[state.want].sees : 'a receipt'} on the table"><div style="width:300px;padding:26px 24px;background:var(--gx-card);border-radius:6px;transform:rotate(-2deg);box-shadow:0 8px 24px rgba(0,0,0,.35)${saving ? ';outline:4px solid var(--gx-lavender)' : ''}">${paperHtml}</div>${corner('left:150px;top:34px;border-right:0;border-bottom:0')}${corner('right:150px;top:34px;border-left:0;border-bottom:0')}${corner('left:150px;bottom:34px;border-right:0;border-top:0')}${corner('right:150px;bottom:34px;border-left:0;border-top:0')}</div><p class="a-s" role="status" style="margin:0">${told}</p>${action}${state.scan !== 'aim' || state.kept ? '' : `<button class="a-btn" data-ax="gx-doc-add" data-t="doc-add" style="width:var(--gx-action-w);max-width:100%;justify-content:center">${axi('down', 22, 2.2)}Add a paper from your email</button>`}</div>`;
+  return `<div style="display:flex;flex-direction:column;align-items:center;gap:20px"><div style="position:relative;width:720px;height:440px;border-radius:24px;overflow:${state.scan === 'shown' ? 'auto' : 'hidden'};background:var(--gx-device);display:flex;align-items:${state.scan === 'shown' ? 'safe center' : 'center'};justify-content:${state.scan === 'shown' ? 'safe center' : 'center'}" role="img" aria-label="The camera sees ${state.want ? SCAN_WANTS[state.want].sees : 'a receipt'} on the table"><div style="zoom:${state.scan === 'shown' ? state.size / 100 : 1};width:300px;padding:26px 24px;background:var(--gx-card);border-radius:6px;transform:rotate(-2deg);box-shadow:0 8px 24px rgba(0,0,0,.35)${saving ? ';outline:4px solid var(--gx-lavender)' : ''}">${paperHtml}</div>${corner('left:150px;top:34px;border-right:0;border-bottom:0')}${corner('right:150px;top:34px;border-left:0;border-bottom:0')}${corner('left:150px;bottom:34px;border-right:0;border-top:0')}${corner('right:150px;bottom:34px;border-left:0;border-top:0')}</div><p class="a-s" role="status" style="margin:0">${told}</p>${state.scan === 'shown' ? sizeButtons(state.size, 'gx-doc-size') : ''}${action}${state.scan !== 'aim' || state.kept ? '' : `<button class="a-btn" data-ax="gx-doc-add" data-t="doc-add" style="width:var(--gx-action-w);max-width:100%;justify-content:center">${axi('down', 22, 2.2)}Add a paper from your email</button>`}</div>`;
 }
 
 function docGreeting() {
@@ -918,6 +918,7 @@ LAYER.act('scan-cancel', () => {
 LAYER.act('scan-shoot', () => {
   if (state.scan !== 'aim') return false;
   state.scan = 'shown';
+  state.size = SIZES.whole;
 });
 LAYER.act('scan-keep', () => {
   if (state.scan !== 'shown') return false;
