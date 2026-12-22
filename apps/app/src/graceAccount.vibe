@@ -9,12 +9,12 @@ import {
 } from "./accountAuth.egress.vibe"
 import {
   graceAccountBeginSignInCall, graceAccountCleanupLegacyCall, graceAccountConnectGoogleCall, graceAccountDisconnectGoogleCall, graceAccountReadGoogleCall, graceAccountSendSignInCodeCall, graceAccountSignOutCall, graceAccountStatusCall,
-  type GoogleLink, type GraceAccount, accountDetails, accountDetailsShown, googleAddress, googlePermissions, type GracePlan, type MailLeaseUpgradePhase, Schemas as SetupSchemas, type SecretRedemptionCode, type SecretSignInCode, type TabletAccountDetails, type TabletMailAuthority, hasActiveSubscription, isTheRequestsOwnReturn, Machine as Setup, mayBeginMailLeaseUpgrade, mayCancelMailLeaseUpgrade, mayCleanupLegacySignIn, mayOfferGoogleLink, mayOpenBillingPortal, mayRedeemMembershipCode, mayStartCheckout, mayStartGoogleConsent, mayStartGoogleSignIn, mayUseTabletEmailCode, tabletAccount, tabletSignInConfirmed, webAccountId
+  type BillingFacts, type GoogleLink, type GraceAccount, accountDetails, accountDetailsShown, googleAddress, googlePermissions, type GracePlan, type MailLeaseUpgradePhase, Schemas as SetupSchemas, type SecretRedemptionCode, type SecretSignInCode, type TabletAccountDetails, type TabletMailAuthority, hasActiveSubscription, isTheRequestsOwnReturn, Machine as Setup, mayBeginMailLeaseUpgrade, mayCancelMailLeaseUpgrade, mayCleanupLegacySignIn, mayOfferGoogleLink, mayOpenBillingPortal, mayRedeemMembershipCode, mayStartCheckout, mayStartGoogleConsent, mayStartGoogleSignIn, mayUseTabletEmailCode, planFrom, planNotRead, type SubscriptionState, tabletAccount, tabletSignInConfirmed, webAccountId
 } from "../gen/app__setup.effect.vibe"
 import { gracePrivateViewProtectCall } from "../gen/app__shell.effect.vibe"
 import { nativePlatformFor, queryNativeCall, runNativeCall } from "./kinds/nativeBridge.vibe"
 import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe"
-import { checkoutFromResponse, snapshotFromResponse, type BillingSnapshot } from "@elizaos/cloud"
+import { accountUsable, checkoutFromResponse, snapshotFromResponse, type BillingSnapshot } from "@elizaos/cloud"
 import { accountReadResponse, type AccountBridge, type TabletAccountRequest } from "./accountPlugin.ts"
 import type { AccountRequest, accountRequests, TabletGoogleRead } from "./cloudRequests.vibe"
 import { recordSetupReceipt } from "./receipts.vibe"
@@ -167,13 +167,33 @@ effect function decode<A>(response: Response, decoder: Schema.Decoder<A>) {
   return try Schema.decodeUnknownEffect(decoder)(input)
 }
 
-function planFrom(snapshot: BillingSnapshot, checkoutOffered: boolean): GracePlan {
-  const status = snapshot.subscription?.status
-  const canManage = checkoutOffered && status !== undefined
-  if (snapshot.plan.source !== "free") return canManage ? "PlanActiveManaged" : "PlanActive"
-  const canCheckout = checkoutOffered && (status === undefined || status === "canceled" || status === "incomplete_expired")
-  if (canManage) return canCheckout ? "PlanInactiveManagedCheckout" : "PlanInactiveManaged"
-  return canCheckout ? "PlanInactive" : "PlanInactiveBlocked"
+const payers = { subscription: "PaysBySubscription", grant: "PaysByGrant", free: "NothingPays" } as const satisfies Record<BillingSnapshot["plan"]["source"], BillingFacts["payer"]>
+const subscriptionStates = {
+  pending: "SubscriptionStarting",
+  incomplete: "SubscriptionStarting",
+  active: "SubscriptionCurrent",
+  dunning: "SubscriptionRetrying",
+  past_due: "SubscriptionUnpaid",
+  unpaid: "SubscriptionUnpaid",
+  canceled: "SubscriptionCanceled",
+  incomplete_expired: "SubscriptionNeverStarted",
+} as const satisfies Record<NonNullable<BillingSnapshot["subscription"]>["status"], SubscriptionState>
+
+function billingFactsOf(snapshot: BillingSnapshot, sellsPlans: boolean): BillingFacts {
+  const { allowance, grant, observedAt, plan, subscription } = snapshot
+  const grantEnd = plan.source === "grant" ? plan.effectiveUntil : grant?.effectiveUntil
+  return {
+    payer: payers[plan.source],
+    subscription: subscription === null ? "NeverSubscribed" : subscriptionStates[subscription.status],
+    cancels: subscription?.cancelAtPeriodEnd ?? false,
+    periodEnd: subscription?.periodEnd ?? plan.effectiveUntil ?? 0,
+    retriesUntil: subscription?.dunningEndsAt ?? 0,
+    grantEnd: grantEnd ?? 0,
+    grantEnded: grant !== null && (grant.revoked || (grant.effectiveUntil !== null && grant.effectiveUntil <= observedAt)),
+    allowanceBackAt: allowance?.state === "open" && !accountUsable(snapshot) ? allowance.resetsAt : 0,
+    sellsPlans,
+    now: observedAt,
+  }
 }
 
 export type CodeSignIn = Extract<Operation, { kind: "sendCode" | "verifyCode" }>
@@ -230,7 +250,7 @@ export effect function nativeBrowserGuideLease() {
 effect function readAccount(setup: Setup.Shape, confirmedLogout: boolean): GraceAccount!unknown {
   const account = confirmedLogout ? null : (try session(webTransport)).account
   const identity = account === null ? { tag: "GraceSignedOut", google: false, emailCode: false, smsCode: false } as const :
-    { tag: "GraceSignedIn", accountId: account.id, email: account.email ?? "", plan: "PlanUnknown" } as const
+    { tag: "GraceSignedIn", accountId: account.id, email: account.email ?? "", plan: planNotRead } as const
   const previous = (try setup.get()).graceAccount
   if (previous.tag !== identity.tag || webAccountId(previous) !== webAccountId(identity))
     try setup.send({ type: "reportGraceService", report: identity, link: { tag: "GoogleLinkUnknown" } })
@@ -254,8 +274,8 @@ effect function readPlan(billing: Response!unknown, plans: Response!unknown): Gr
   }
   return effect {
     const [snapshot, checkoutOffered] = try.all [readSnapshot(), Effect.orElseSucceed(readOffer(), () => false)]
-    return planFrom(snapshot, checkoutOffered)
-  } catch () => "PlanUnknown"
+    return planFrom(billingFactsOf(snapshot, checkoutOffered))
+  } catch () => planNotRead
 }
 
 effect function googleLink(response: Response, accountId: string): GoogleLink!unknown {
@@ -312,18 +332,24 @@ effect function checkoutUrl(transport: Transport) {
   return checkout.checkoutUrl
 }
 
-effect function tabletAccountRequest(plugin: AccountBridge, request: TabletAccountRequest): Response!unknown {
+effect function tabletAccountReply(plugin: AccountBridge, request: TabletAccountRequest) {
   const send = plugin.accountRequest?.bind(plugin)
   if (send === undefined) throw new AccountRequestFailed()
   const reply = try timeout(tryPromise(() => send(request)), "10 seconds")
-  const { status, body } = try Schema.decodeUnknownEffect(DeviceResponse)(reply)
+  return try Schema.decodeUnknownEffect(DeviceResponse)(reply)
+}
+
+effect function tabletAccountRequest(plugin: AccountBridge, request: TabletAccountRequest): Response!unknown {
+  const { status, body } = try tabletAccountReply(plugin, request)
   if (status < 200 || status >= 300) throw new AccountRequestFailed()
   return try Effect.try(() => accountReadResponse(status, body))
 }
 
 effect function tabletDetails(plugin: AccountBridge, lease: MailLeaseUpgradePhase): TabletAccountDetails!! {
   return effect {
-    const { data } = try decode(try tabletAccountRequest(plugin, { action: "profile" }), TabletProfile)
+    const { status, body } = try tabletAccountReply(plugin, { action: "profile" })
+    if (status === 401) return { tag: "TabletSignInRejected" } as const
+    const { data } = try Schema.decodeUnknownEffect(Schema.fromJsonString(TabletProfile))(body)
     if (lease.tag === "LeaseMailReady" && lease.accountId !== data.id) throw new AccountRequestFailed()
     const plan = try readPlan(tabletAccountRequest(plugin, { action: "billing", accountId: data.id }), tabletAccountRequest(plugin, { action: "plans", accountId: data.id }))
     return { tag: "TabletAccountKnown", accountId: data.id, email: data.email ?? "", plan } as const

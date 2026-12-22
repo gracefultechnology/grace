@@ -4,7 +4,7 @@ import { Effect, Exit, Schema } from "effect";
 import { useId, useState, useTransition } from "react";
 import { Schemas as SetupSchemas } from "../gen/app__setup.effect.vibe";
 import { useMachine } from "../gen/app__setup.react.ts";
-import { accountDetails, googleSettings, hasActiveSubscription, mayBeginDeviceSignIn, mayBeginMailLeaseUpgrade, mayCancelMailLeaseUpgrade, mayCheckAccountAgain, mayCleanupLegacySignIn, mayOpenBillingPortal, mayRedeemMembershipCode, mayStartCheckout, mayUseTabletEmailCode, showsMailLeaseUpgrade, showsTabletSignIn } from "../gen/app__setup.ts";
+import { accountDetails, type GracePlan, googleSettings, mayBeginDeviceSignIn, mayBeginMailLeaseUpgrade, mayCancelMailLeaseUpgrade, mayCheckAccountAgain, mayCleanupLegacySignIn, mayOpenBillingPortal, mayRedeemMembershipCode, mayStartCheckout, mayUseTabletEmailCode, planDateWords, planWords, showsMailLeaseUpgrade, showsTabletSignIn, tabletSignInRejected } from "../gen/app__setup.ts";
 import { AccountActions, type Operation } from "./graceAccount.vibe";
 import { useRuntime } from "./useApp.ts";
 import { companyInWords, graceAccountOffers, namesTogether, notReadyCompanies } from "./emailCompanies.ts";
@@ -12,6 +12,17 @@ import { GraceSignInCode } from "./GraceSignInCode.tsx";
 
 const offeredHere = `Only ${namesTogether(graceAccountOffers.map(companyInWords))} can connect for now. `;
 const notReadyHere = `${namesTogether(notReadyCompanies(graceAccountOffers))} aren’t ready yet, but you can still read them on their own websites.`;
+
+const planDay = new Intl.DateTimeFormat(undefined, { dateStyle: "long" });
+
+function planFacts({ standing, until, allowanceBackAt }: GracePlan) {
+  const dated = planDateWords(standing);
+  return [
+    { label: "Subscription", value: planWords(standing) },
+    ...(dated !== "" && until > 0 ? [{ label: dated, value: planDay.format(until) }] : []),
+    ...(allowanceBackAt > 0 ? [{ label: "Used up until", value: planDay.format(allowanceBackAt) }] : []),
+  ];
+}
 
 function useAccountOperations() {
   const runtime = useRuntime();
@@ -109,7 +120,7 @@ export function GraceAccountSettings() {
   const accountAction = needsCleanup ? "cleanupLegacySignIn" : signedIn || snapshot?.tag === "GraceDeviceSignedIn" ? "signOut" : undefined;
   const confirmingSignOut = accountAction !== undefined && confirmation === accountAction;
   const canRetry = snapshot !== undefined && mayCheckAccountAgain(snapshot);
-  const active = snapshot !== undefined && hasActiveSubscription(snapshot);
+  const rejected = snapshot !== undefined && tabletSignInRejected(snapshot);
   const failureMessage = failed === "signIn" || failed === "beginLeaseUpgrade" ? "Google sign-in didn’t finish. Try again." :
     failed === "sendCode" ? "Grace couldn’t send a sign-in code. Try again." :
     failed === "verifyCode" ? "Grace couldn’t verify your sign-in. Check the latest code or go back to sign in with Google." :
@@ -150,7 +161,12 @@ export function GraceAccountSettings() {
       )}
       {snapshot?.tag === "GraceDeviceSignedIn" && (
         <>
-          {showsMailLeaseUpgrade(snapshot) ? (
+          {rejected ? (
+            <>
+              <PageText role="status">Your Grace sign-in is no longer accepted. Sign in again to talk with Grace.</PageText>
+              <Button variant="prominent" size="pill" disabled={pending || confirmingSignOut} onClick={() => run({ kind: "signOut" })}>Sign in again</Button>
+            </>
+          ) : showsMailLeaseUpgrade(snapshot) ? (
             <>
               <PageText role="status">{snapshot.mailLeaseUpgrade.tag === "LeaseUpgradeAcknowledgmentPending" ? "Finishing sign-in…" : "Sign in again to use email and calendar."}</PageText>
               {mayBeginMailLeaseUpgrade(snapshot) && <Button variant="prominent" size="pill" disabled={pending || confirmingSignOut}
@@ -165,7 +181,7 @@ export function GraceAccountSettings() {
         <>
           <AccountFacts facts={[
             { label: "Signed in", value: member.email || "Grace member" },
-            { label: "Subscription", value: active ? "Active" : member.plan === "PlanUnknown" ? "Unavailable" : "Inactive" },
+            ...planFacts(member.plan),
           ]} />
           {mayStartCheckout(snapshot) && (
             <Button variant="prominent" size="pill" disabled={pending || confirmingSignOut} onClick={() => run({ kind: "checkout" })}>Subscribe</Button>

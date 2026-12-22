@@ -1321,10 +1321,13 @@ function cap(s){return s.charAt(0).toUpperCase()+s.slice(1);}
 function meDone(){return X.me.signed&&X.me.sub;}
 function meFmt(d){return d.length>6?`(${d.slice(0,3)}) ${d.slice(3,6)}-${d.slice(6)}`:d.length>3?`(${d.slice(0,3)}) ${d.slice(3)}`:d;}
 function meCheck(){return axi('check',24,3);}
-function mePage(){const M=X.me;
+const PLANS={included:['Active','Grace is free. You won’t be charged.'],renews:['Active','Renews on January 15'],ending:['Active','Ends on January 15'],used:['Active','Used up until January 15'],due:['Payment didn’t go through','Works until December 28'],unpaid:['Not paid',''],ended:['Ended','Ended on December 15']};
+function mePage(){const M=X.me,plan=PLANS[M.plan]||PLANS.included;
+ if(M.refused)return `<div class="a-panel" role="status" data-story='spec/app/setup.md, "Story: Sign in to Grace and manage my subscription"'><div class="a-b">Your Grace sign-in is no longer accepted. Sign in again to talk with Grace.</div></div>
+  <div class="a-btns" style="margin-top:22px"><button class="a-btn prom" data-ax="meagain">Sign in again</button></div>`;
  if(meDone())return `<div class="a-h2">Signed in</div>
   <div class="me-row"><span style="display:flex;color:var(--primary)">${axi('users',28,2)}</span><div><div class="rt">${esc(M.num)}</div><div class="rs">Your mobile number</div></div></div>
-  <div class="me-row"><span style="display:flex;color:var(--primary)">${axi('check',28,2.4)}</span><div><div class="rt">Subscription</div><div class="rs">Grace is free. You won’t be charged.</div></div><span class="me-ok">Active</span></div>
+  <div class="me-row" data-story='spec/app/setup.md, "Story: Sign in to Grace and manage my subscription"'><span style="display:flex;color:var(--primary)">${axi(plan[0]==='Active'?'check':'alert',28,2.4)}</span><div><div class="rt">Subscription</div>${plan[1]?`<div class="rs">${plan[1]}</div>`:''}</div><span class="me-ok"${plan[0]==='Active'?'':' style="color:var(--muted-foreground)"'}>${plan[0]}</span></div>
   <div class="a-btns" style="margin-top:22px"><button class="a-btn warn" data-ax="meout">Sign out</button></div>`;
  const st=M.step,s1on=st==='num',s2on=st==='code',s3on=st==='sub';
  const c1=s1on?`<div class="stp on"><span class="n">1</span><div class="b"><div class="t">Your mobile number</div><div class="d">We’ll text you a code to check it’s you. No password. New or already using Grace? Use your mobile number either way.</div>
@@ -1538,6 +1541,7 @@ function axClick(e){const t=e.target.closest('[data-ax]');if(!t)return;const [k,
   case 'meok':{const M=X.me,c=M.code;M.err='';if(c.length!==6){M.err='Type all 6 numbers from the text.';break;}if(c==='000000'){M.err=M.resent?'Those numbers don’t match. Use the code in your last text.':'Those numbers don’t match. Check your text and try again.';break;}if(c==='111111'){M.err='That code has expired. Codes only work for 5 minutes.';M.old=true;break;}M.signed=true;M.step='sub';axToast('You’re signed in. One more step.');break;}
   case 'mescok':{const M=X.me,c=M.sc.replace(/-/g,'');M.err='';if(!c.length){M.err='Type the code from your card first.';break;}if(c.length!==16){M.err='That’s '+c.length+' of the 16 letters and numbers. Check the card for the rest.';break;}if(c.startsWith('0000')){M.err='That code didn’t work. Check it against the card and try again.';break;}M.sub=true;M.noCode=false;axToast('Your code worked. Grace is on.');break;}
   case 'menocode':X.me.noCode=!X.me.noCode;break;
+  case 'meagain':Object.assign(X.me,{signed:false,sub:false,refused:false,step:'num',input:'',code:'',sc:'',err:'',dlg:false});break;
   case 'meout':X.me.dlg=true;break;case 'meoutno':X.me.dlg=false;break;
   case 'meoutyes':Object.assign(X.me,{signed:false,sub:false,step:'num',input:'',code:'',sc:'',err:'',dlg:false});X.acc.link=null;axToast('Signed out');break;
   case 'aclink':X.acc.link={prog:0};X.acc.linkErr='';axToast('Link texted to '+esc(X.me.num));axTell('Margaret asked the tablet to text her a link to connect her email. She finishes on her phone: she taps the link, chooses her email company, signs in there and taps Allow. You never see her password.','You asked for the link.');break;
@@ -1827,6 +1831,7 @@ function applyHashRoute(){
  Object.assign(X.acc,{page:null,sheet:null,dlg:null,link:null});
  Object.assign(S,{open:false,mini:false,expanded:false,guide:null,cursor:null,view:'home',sys:null,queue:[],resume:null,_offPage:false,_retry:false});
  drawPop();drawSleep();
+ if(h.startsWith('account')){const p=h.slice(8);S.view='settings';X.set.page='Account';Object.assign(X.me,{plan:p in PLANS?p:'included',refused:p==='refused'});render();return;}
  switch(h){
   case 'home':hmGo(0,true);break;
   case 'grace':openGrace();return;
