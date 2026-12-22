@@ -9,7 +9,7 @@ const journalPrefix = "grace.commitments.v2:"
 const firstJournalKey = "grace.commitment.journal.v1"
 const settledKept = 20
 
-const SavedAttempt = Schema.Struct({
+const StoredAttempt = Schema.Struct({
   key: TaskSchemas.Subject,
   proposal: TaskSchemas.Terms,
   revision: Schema.Int,
@@ -20,7 +20,7 @@ const SavedAttempt = Schema.Struct({
   reference: Schema.String,
   lookedAt: Schema.Boolean,
 })
-type SavedAttempt = typeof SavedAttempt.Type
+type SavedAttempt = typeof StoredAttempt.Type
 
 const FirstJournal = Schema.Struct({
   key: TaskSchemas.Subject,
@@ -95,7 +95,7 @@ function fromFirstJournal(raw: string): SavedAttempt | undefined {
 }
 
 function readAttempt(entry: unknown): SavedAttempt | undefined {
-  return Option.getOrUndefined(Schema.decodeUnknownOption(SavedAttempt)(entry))
+  return Option.getOrUndefined(Schema.decodeUnknownOption(StoredAttempt)(entry))
 }
 
 function kept(entries: readonly unknown[]): readonly unknown[] {
@@ -139,7 +139,7 @@ export effect function commitmentJournal(): CommitmentJournal!! {
     if (entries === undefined) return false
     const before = entries.map(readAttempt).find((attempt) => attempt !== undefined && sameSubject(attempt.key, key))
     const saved = next(before)
-    const encoded = saved === undefined ? undefined : Schema.encodeEffect(SavedAttempt)(saved) catch () => undefined
+    const encoded = saved === undefined ? undefined : Schema.encodeEffect(StoredAttempt)(saved) catch () => undefined
     if (saved !== undefined && encoded === undefined) return false
     const others = entries.filter((entry) => {
       const attempt = readAttempt(entry)

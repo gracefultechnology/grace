@@ -2199,6 +2199,62 @@ effect function approveTaskCommitment(deps: WalkthroughDeps): boolean!! {
   return confirmed !== undefined
 }
 
+type PrepCommands = Pick<Walkthrough.Shape, "beginPrep" | "inspectPrepAccess" | "readPrepFacts" | "confirmPrepFacts" | "disputePrepFacts" |
+  "choosePrepTerms" | "decidePrepFill" | "adoptPrepFormChoice">
+
+function prepCommands(deps: WalkthroughDeps): PrepCommands {
+  return {
+    beginPrep: effect (subject, evidence) => {
+      try retirePrep(deps)
+      return (deps.prep.send({ type: "begin", key: subject, evidence }, sentBy("Person")) catch () => undefined) !== undefined
+    },
+    inspectPrepAccess: effect (access) => {
+      const currentPrep = try deps.prep.get()
+      const accessReport = { key: currentPrep.key, version: currentPrep.version, access }
+      if (!canInspectAccess(currentPrep, accessReport, "Host")) return false
+      return (deps.prep.send({ type: "inspectAccess", accessReport }, sentBy("Host")) catch () => undefined) !== undefined
+    },
+    readPrepFacts: effect (facts, evidence) => {
+      const currentPrep = try deps.prep.get()
+      const factReport = { key: currentPrep.key, facts, evidence, version: currentPrep.version }
+      if (!canReadFacts(currentPrep, factReport, "Host")) return false
+      return (deps.prep.send({ type: "readFacts", factReport }, sentBy("Host")) catch () => undefined) !== undefined
+    },
+    confirmPrepFacts: effect () => {
+      const currentPrep = try deps.prep.get()
+      if (!canConfirmFacts(currentPrep, "Person")) return false
+      return (deps.prep.send({ type: "confirmFacts" }, sentBy("Person")) catch () => undefined) !== undefined
+    },
+    disputePrepFacts: effect () => {
+      const currentPrep = try deps.prep.get()
+      if (!canDisputeFacts(currentPrep, "Person")) return false
+      try Ref.set(deps.billRead, undefined)
+      return (deps.prep.send({ type: "disputeFacts" }, sentBy("Person")) catch () => undefined) !== undefined
+    },
+    choosePrepTerms: effect (terms, clashConsent) => {
+      const currentPrep = try deps.prep.get()
+      if (clashConsent !== undefined) {
+        if (!canChooseClash(currentPrep, terms, clashConsent, "Person")) return false
+        return (deps.prep.send({ type: "chooseClash", terms, clashConsent }, sentBy("Person")) catch () => undefined) !== undefined
+      }
+      if (!canChoose(currentPrep, terms, "Person")) return false
+      return (deps.prep.send({ type: "choose", terms }, sentBy("Person")) catch () => undefined) !== undefined
+    },
+    decidePrepFill: effect (fillBy) => {
+      const currentPrep = try deps.prep.get()
+      if (!canDecideFill(currentPrep, fillBy, currentPrep.version, "Person")) return false
+      return (deps.prep.send({ type: "decideFill", fillBy, expectedVersion: currentPrep.version }, sentBy("Person")) catch () => undefined) !== undefined
+    },
+    // spec/app/prep.md, "Story: Correct the website form and review consequences"
+    adoptPrepFormChoice: effect (proposal, evidence) => {
+      const currentPrep = try deps.prep.get()
+      const formReport = { key: currentPrep.key, proposal, revision: currentPrep.version, evidence }
+      if (!canAdoptFormChoice(currentPrep, formReport, true, "Host")) return false
+      return (deps.prep.send({ type: "adoptFormChoice", formReport, personEdited: true }, sentBy("Host")) catch () => undefined) !== undefined
+    },
+  }
+}
+
 export const walkthrough = Layer.provide(
   Layer.effect(Walkthrough, effect {
     const billApproval = try Semaphore.make(1)
@@ -2388,54 +2444,7 @@ export const walkthrough = Layer.provide(
         return completed !== undefined
       },
       prepState: () => deps.prep.get(),
-      beginPrep: effect (subject, evidence) => {
-        try retirePrep(deps)
-        return (deps.prep.send({ type: "begin", key: subject, evidence }, sentBy("Person")) catch () => undefined) !== undefined
-      },
-      inspectPrepAccess: effect (access) => {
-        const currentPrep = try deps.prep.get()
-        const accessReport = { key: currentPrep.key, version: currentPrep.version, access }
-        if (!canInspectAccess(currentPrep, accessReport, "Host")) return false
-        return (deps.prep.send({ type: "inspectAccess", accessReport }, sentBy("Host")) catch () => undefined) !== undefined
-      },
-      readPrepFacts: effect (facts, evidence) => {
-        const currentPrep = try deps.prep.get()
-        const factReport = { key: currentPrep.key, facts, evidence, version: currentPrep.version }
-        if (!canReadFacts(currentPrep, factReport, "Host")) return false
-        return (deps.prep.send({ type: "readFacts", factReport }, sentBy("Host")) catch () => undefined) !== undefined
-      },
-      confirmPrepFacts: effect () => {
-        const currentPrep = try deps.prep.get()
-        if (!canConfirmFacts(currentPrep, "Person")) return false
-        return (deps.prep.send({ type: "confirmFacts" }, sentBy("Person")) catch () => undefined) !== undefined
-      },
-      disputePrepFacts: effect () => {
-        const currentPrep = try deps.prep.get()
-        if (!canDisputeFacts(currentPrep, "Person")) return false
-        try Ref.set(deps.billRead, undefined)
-        return (deps.prep.send({ type: "disputeFacts" }, sentBy("Person")) catch () => undefined) !== undefined
-      },
-      choosePrepTerms: effect (terms, clashConsent) => {
-        const currentPrep = try deps.prep.get()
-        if (clashConsent !== undefined) {
-          if (!canChooseClash(currentPrep, terms, clashConsent, "Person")) return false
-          return (deps.prep.send({ type: "chooseClash", terms, clashConsent }, sentBy("Person")) catch () => undefined) !== undefined
-        }
-        if (!canChoose(currentPrep, terms, "Person")) return false
-        return (deps.prep.send({ type: "choose", terms }, sentBy("Person")) catch () => undefined) !== undefined
-      },
-      decidePrepFill: effect (fillBy) => {
-        const currentPrep = try deps.prep.get()
-        if (!canDecideFill(currentPrep, fillBy, currentPrep.version, "Person")) return false
-        return (deps.prep.send({ type: "decideFill", fillBy, expectedVersion: currentPrep.version }, sentBy("Person")) catch () => undefined) !== undefined
-      },
-      // spec/app/prep.md, "Story: Correct the website form and review consequences"
-      adoptPrepFormChoice: effect (proposal, evidence) => {
-        const currentPrep = try deps.prep.get()
-        const formReport = { key: currentPrep.key, proposal, revision: currentPrep.version, evidence }
-        if (!canAdoptFormChoice(currentPrep, formReport, true, "Host")) return false
-        return (deps.prep.send({ type: "adoptFormChoice", formReport, personEdited: true }, sentBy("Host")) catch () => undefined) !== undefined
-      },
+      ...prepCommands(deps),
       bookedAppointment: () => Ref.get(deps.bookedAppointment),
       trajectory: () => Ref.get(deps.trace),
       pageObservation: () => SubscriptionRef.get(deps.lastObservation),

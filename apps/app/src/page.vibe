@@ -636,6 +636,26 @@ effect function hearPageEvent(ctx: PageEventContext, event: PageEvent) {
   }
 }
 
+effect function routeControls(
+  layer: PageLayers.Shape,
+  measurer: Effect.Success<ReturnType<typeof watchPage>>,
+  routes: Queue.Queue<Routing>,
+  pages: ReadonlyMap<PageId, Page>,
+  placed: Effect.Success<ReturnType<PageLayers.Shape["get"]>>,
+) {
+  let l = placed
+  const drawable = measurer.measured.controls.filter((r) => (!l.routingReady || within([r], l.routed)) && (!l.pending || within([r], l.requested)))
+  if (canDraw(l, drawable)) {
+    l = try Effect.orDie(layer.send({ type: "draw", rects: drawable }))
+    measurer.follow(l.drawn)
+  }
+  const wanted = measurer.measured.controls
+  const settled = l.routingReady && within(l.routed, wanted) && within(wanted, l.routed)
+  if (l.pending || settled || !canRequestRouting(l, wanted)) return
+  const routing = try Effect.orDie(layer.send({ type: "requestRouting", rects: wanted }))
+  try Queue.offer(routes, { _tag: "Route", targets: [...pages], rects: wanted, version: routing.version })
+}
+
 effect function makePageHost() {
   const workspace = try Workspaces
   const layer = try PageLayers
@@ -803,16 +823,7 @@ effect function makePageHost() {
     }
     presented = try present(native, pages, paused, presented, visible ? w.browser.selected : undefined, pageRuns(l))
     try syncRequests(w, l, r)
-    const drawable = measurer.measured.controls.filter((r) => (!l.routingReady || within([r], l.routed)) && (!l.pending || within([r], l.requested)))
-    if (canDraw(l, drawable)) {
-      l = try Effect.orDie(layer.send({ type: "draw", rects: drawable }))
-      measurer.follow(l.drawn)
-    }
-    const wanted = measurer.measured.controls
-    const settled = l.routingReady && within(l.routed, wanted) && within(wanted, l.routed)
-    if (l.pending || settled || !canRequestRouting(l, wanted)) return
-    const routing = try Effect.orDie(layer.send({ type: "requestRouting", rects: wanted }))
-    try Queue.offer(routes, { _tag: "Route", targets: [...pages], rects: wanted, version: routing.version })
+    try routeControls(layer, measurer, routes, pages, l)
   }
 
   effect function raise(tab: number, event: Extract<PageEvent, { _tag: "Asked" }>) {

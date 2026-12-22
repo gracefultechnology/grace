@@ -671,6 +671,18 @@ effect function watchCallStopsSlideshow(
   })
 }
 
+effect function startedFind(current: Ready, find: FileFind): (Ready | undefined)!FilesRejected {
+  const query = find.query.trim()
+  if (!query || query.length > 120) return undefined
+  const proof = dispatchAgentAction(
+    findFileAction,
+    { type: findFileAction.instance.does, owner: current.lease, query, fileNeed: needOf({ ...find, query }) },
+    sentBy(findFileAction.instance.as),
+    (event, by) => apply(current.model, event, by),
+  ) catch effect () => { throw new FilesRejected() }
+  return { ...current, model: proof.state, finds: current.finds + 1, image: undefined, issue: false }
+}
+
 export const fileLibrary = (account: AccountBridge | undefined) => Layer.effect(FileLibrary, effect {
   const { port } = try FileStorage
   const desk = try Workspaces
@@ -895,15 +907,8 @@ export const fileLibrary = (account: AccountBridge | undefined) => Layer.effect(
         return try readSelected(target)
       }
       case "search": {
-        const query = command.query.trim()
-        if (!query || query.length > 120) return false
-        const proof = dispatchAgentAction(
-          findFileAction,
-          { type: findFileAction.instance.does, owner: current.lease, query, fileNeed: needOf({ ...command, query }) },
-          sentBy(findFileAction.instance.as),
-          (event, by) => apply(current.model, event, by),
-        ) catch effect () => { throw new FilesRejected() }
-        const finding: Ready = { ...current, model: proof.state, finds: current.finds + 1, image: undefined, issue: false }
+        const finding = try startedFind(current, command)
+        if (finding === undefined) return false
         try keep(finding)
         if (finding.model.pending === "ReadingCatalog") {
           try fork.in(scope) Effect.ignore(readCatalog(finding))

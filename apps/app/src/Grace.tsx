@@ -752,6 +752,18 @@ function useAnswerInHerWords() {
   return { unsentAnswer, forgetUnsentAnswer: () => setUnsentAnswer(undefined), sayHerAnswer };
 }
 
+function PasswordsMicNotice({ mic }: { mic: ReturnType<typeof usePasswordGuide>["mic"] }) {
+  if (mic === "GuideMicUnavailable") return <PageText role="status">Cloud speech is unavailable. You can type a Passwords command.</PageText>;
+  if (mic === "GuideMicNoMatch") return <PageText role="status">I couldn’t recognize that Passwords command. Try typing it.</PageText>;
+  return null;
+}
+
+function NoAnswerNotice({ gettingReady, draft }: { gettingReady: boolean; draft: string }) {
+  return gettingReady
+    ? <PageText role="status" data-story='spec/app/workspace.md, "Story: Leave and return without hidden work"' data-quint="gettingReady">{startingNotice(draft)}</PageText>
+    : <PageText>{unansweredNotice(draft)}</PageText>;
+}
+
 function GracePanel({ top, open, onClosed, onHeightChange }: { top: number; open: boolean; onClosed: () => void; onHeightChange: (height: number) => void }) {
   const {
     workspace, can, send, say, current, checkGuidedRead, pointAtReadLink, confirmGuidedName, startReadReview, resumeReadPlan,
@@ -978,8 +990,7 @@ function GracePanel({ top, open, onClosed, onHeightChange }: { top: number; open
           )}
           {feedback?.result && <GraceBubble role="status" aria-label={feedback.result.kind === "Menu" ? "Open submenu guidance" : feedback.result.kind === "Link" ? "Link guide result" : feedback.result.kind === "RecordUnavailable" ? "Record check unavailable" : "Link unavailable"}>{feedback.result.words}</GraceBubble>}
           {failed && <GraceBubble role="status" aria-label={details?.surface === "Browser" ? "Page check result" : "Task check result"}>{failed}</GraceBubble>}
-          {localCommands && guide.mic === "GuideMicUnavailable" && <PageText role="status">Cloud speech is unavailable. You can type a Passwords command.</PageText>}
-          {localCommands && guide.mic === "GuideMicNoMatch" && <PageText role="status">I couldn’t recognize that Passwords command. Try typing it.</PageText>}
+          {localCommands && <PasswordsMicNotice mic={guide.mic} />}
           {canCheck && <AnswerChips>
             {correction && <AnswerChip className="mr-0 h-auto min-h-13 max-w-full shrink whitespace-normal wrap-anywhere" onClick={chooseSiteName}>Use “{correction.label}” for this step</AnswerChip>}
             {guideKey && <AnswerChip disabled={checking || (feedback !== undefined && (feedback.result === undefined || feedback.result.kind === "Menu"))} onClick={showLink}>{feedback?.result?.kind === "Unavailable" && feedback.result.tryAnotherMenu ? "Try another menu" : "Show me the link"}</AnswerChip>}
@@ -1002,9 +1013,7 @@ function GracePanel({ top, open, onClosed, onHeightChange }: { top: number; open
           {!resolvedSuperseded && commitmentCard}
           <Outage conversation={conversation} connectivity={device.connectivity} onConnect={connectWifi} onRemove={(position, text) => interact({ tag: "RemoveWaiting", position, text })} />
           {answers.length > 0 && <AnswerChips>{answers.map((text) => <AnswerChip key={text} onClick={() => void say({ tag: "ChooseAnswer", token: conversation.generation, text })}>{text}</AnswerChip>)}</AnswerChips>}
-          {unanswered && (gettingReady
-            ? <PageText role="status" data-story='spec/app/workspace.md, "Story: Leave and return without hidden work"' data-quint="gettingReady">{startingNotice(conversation.draft)}</PageText>
-            : <PageText>{unansweredNotice(conversation.draft)}</PageText>)}
+          {unanswered && <NoAnswerNotice gettingReady={gettingReady} draft={conversation.draft} />}
         </GraceMessages>
       </GraceWindow>
       <VoiceNoticeDialog notice={voiceNotice} continueWith={talk} cancel={cancelVoiceNotice} />

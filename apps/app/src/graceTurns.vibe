@@ -223,6 +223,60 @@ effect function watchAgentStarting(workspace: Workspaces.Shape, agentRun: Subscr
   try fork.scoped Stream.runForEach(starting, (next) => SubscriptionRef.set(agentStarting, next))
 }
 
+effect function reportInterruptions(embedded: EmbeddedAgent, workspace: Workspaces.Shape, lastReply: Ref.Ref<TrackedReply | undefined>) {
+  const reportedInterruptions = try Ref.make(0)
+  try fork.scoped Stream.runForEach(workspace.changes, effect (state) => {
+    const entries = state.assistant.conversation.interrupted
+    const previous = try Ref.get(reportedInterruptions)
+    if (entries.length < previous) {
+      try Ref.set(reportedInterruptions, entries.length)
+      return
+    }
+    if (entries.length === previous) return
+    try Ref.set(reportedInterruptions, entries.length)
+    const tracked = try Ref.get(lastReply)
+    if (tracked === undefined) return
+    for (const entry of entries.slice(previous)) {
+      if (entry.message !== tracked.messageIndex) continue
+      const spokenText = entry.spoken > 0 ? tracked.text.slice(0, entry.spoken).trim() : ""
+      const body = spokenText === "" ? { nothingHeard: true } : { heardText: spokenText }
+      try fork.scoped Effect.ignore(timeout(
+        runNativeCall(embeddedAgentRequestCall.instance, nativePlatformFor(embeddedAgentRequestCall.instance), () => tryPromise(() => embedded.request({
+          method: "POST",
+          path: `/api/conversations/${tracked.conversationId}/messages/${tracked.messageId}/heard`,
+          body,
+        }))),
+        "5 seconds",
+      ))
+    }
+  })
+}
+
+effect function replyShower(turns: Conversation.Shape, token: number, restoreLocal: (value: string) => string) {
+  const replyScreener = try Effect.orDie(Effect.try(() => createStreamingScreener()))
+  const activityScreener = try Effect.orDie(Effect.try(() => createStreamingScreener()))
+  return effect (update: StreamUpdate) => {
+    const { activity, raw, acting } = update
+    if ((acting === true || raw !== undefined) && !(try turns.beginReply(token))) return
+    const safeActivity = activity === undefined ? undefined : (try Effect.orDie(Effect.try(() => activityScreener.screen(restoreLocal(activity)))))
+    if (raw !== undefined) {
+      const extracted = try Effect.orDie(Effect.try(() => extractStreamingReplyText(raw)))
+      if (extracted !== undefined) {
+        const safeText = try Effect.orDie(Effect.try(() => replyScreener.screen(restoreLocal(extracted))))
+        if (safeText === undefined) {
+          try turns.setStreaming(undefined)
+          return
+        }
+        try turns.setStreaming({ token, text: safeText, ...(safeActivity === undefined ? {} : { activity: safeActivity }) })
+        return
+      }
+    }
+    if (safeActivity !== undefined) {
+      try turns.setStreaming({ token, text: "", activity: safeActivity })
+    }
+  }
+}
+
 export const graceTurns = (plugin: EmbeddedAgent | undefined) => Layer.effectDiscard(effect {
   if (plugin === undefined) return
   const embedded = plugin
@@ -239,7 +293,6 @@ export const graceTurns = (plugin: EmbeddedAgent | undefined) => Layer.effectDis
   const room = try Ref.make<AgentRoom>({ lost: false, from: 0 })
   const lastReply = try Ref.make<TrackedReply | undefined>(undefined)
   const lastWarmed = try Ref.make(0)
-  const reportedInterruptions = try Ref.make(0)
   const agentRun = try SubscriptionRef.make<AgentRun>("AgentStopped")
   const openingOffers = try makeOpeningOffers(workspace, agent, setup)
 
@@ -302,31 +355,7 @@ export const graceTurns = (plugin: EmbeddedAgent | undefined) => Layer.effectDis
     if (ready) try warmIfReady()
   })
 
-  try fork.scoped Stream.runForEach(workspace.changes, effect (state) => {
-    const entries = state.assistant.conversation.interrupted
-    const previous = try Ref.get(reportedInterruptions)
-    if (entries.length < previous) {
-      try Ref.set(reportedInterruptions, entries.length)
-      return
-    }
-    if (entries.length === previous) return
-    try Ref.set(reportedInterruptions, entries.length)
-    const tracked = try Ref.get(lastReply)
-    if (tracked === undefined) return
-    for (const entry of entries.slice(previous)) {
-      if (entry.message !== tracked.messageIndex) continue
-      const spokenText = entry.spoken > 0 ? tracked.text.slice(0, entry.spoken).trim() : ""
-      const body = spokenText === "" ? { nothingHeard: true } : { heardText: spokenText }
-      try fork.scoped Effect.ignore(timeout(
-        runNativeCall(embeddedAgentRequestCall.instance, nativePlatformFor(embeddedAgentRequestCall.instance), () => tryPromise(() => embedded.request({
-          method: "POST",
-          path: `/api/conversations/${tracked.conversationId}/messages/${tracked.messageId}/heard`,
-          body,
-        }))),
-        "5 seconds",
-      ))
-    }
-  })
+  try reportInterruptions(embedded, workspace, lastReply)
 
   // spec/app/conversation.md, "A deliberate new conversation clears the old view but never reuses callback tokens"
   let known: Workspace["assistant"]["conversation"]["messages"] = []
@@ -392,28 +421,7 @@ export const graceTurns = (plugin: EmbeddedAgent | undefined) => Layer.effectDis
       return lines
     }
     effect {
-      const replyScreener = try Effect.orDie(Effect.try(() => createStreamingScreener()))
-      const activityScreener = try Effect.orDie(Effect.try(() => createStreamingScreener()))
-      const showReply = effect (update: StreamUpdate) => {
-        const { activity, raw, acting } = update
-        if ((acting === true || raw !== undefined) && !(try turns.beginReply(token))) return
-        const safeActivity = activity === undefined ? undefined : (try Effect.orDie(Effect.try(() => activityScreener.screen(restoreLocal(activity)))))
-        if (raw !== undefined) {
-          const extracted = try Effect.orDie(Effect.try(() => extractStreamingReplyText(raw)))
-          if (extracted !== undefined) {
-            const safeText = try Effect.orDie(Effect.try(() => replyScreener.screen(restoreLocal(extracted))))
-            if (safeText === undefined) {
-              try turns.setStreaming(undefined)
-              return
-            }
-            try turns.setStreaming({ token, text: safeText, ...(safeActivity === undefined ? {} : { activity: safeActivity }) })
-            return
-          }
-        }
-        if (safeActivity !== undefined) {
-          try turns.setStreaming({ token, text: "", activity: safeActivity })
-        }
-      }
+      const showReply = try replyShower(turns, token, restoreLocal)
       const ask = effect () => {
         const held = try Ref.get(room)
         const conversation = held.conversation ?? (try timeout(createConversation(embedded), turnTimeout))
