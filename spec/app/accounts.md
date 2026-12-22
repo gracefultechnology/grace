@@ -29,7 +29,10 @@ Every account has an issued number, an address, a name no other account has,
 a colour from five and the From name its email goes out under. The settings page shows the account it names and
 asks about removing only the account it shows, never while signing in. Saved
 accounts the tablet cannot read whole are never used in part: it starts with
-none.
+none, and the email and appointments it saved for each of those accounts are
+erased from the tablet, unsent drafts and email waiting in Outbox included,
+without the question that removing an account asks. What the email company
+holds is untouched.
 
 ```quint
 type AccountActor = AccountPerson | AccountConnector | AccountHost

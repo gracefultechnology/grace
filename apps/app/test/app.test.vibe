@@ -721,15 +721,17 @@ effect function openedState() {
 effect function startedFrom(change: (key: string, text: string) => string) {
   provide Layer.fresh(KeyValueStore.layerMemory) {
     const storage = try KeyValueStore.KeyValueStore
+    try storage.set("calendar/1", savedState["calendar/0"])
     for (const [key, text] of Object.entries(savedState)) try storage.set(key, change(key, text))
     provide tabletWith(storage) {
-      return try openedState()
+      const opened = try openedState()
+      return { opened, accountKeys: (try storage.keys).filter((key) => key.endsWith("/1")).toSorted() }
     }
   }
 }
 
 // spec/app/accounts.md, "Accounts start empty and each address is on the tablet once"; spec/app/email.md, "Sending or discarding retires the completed draft revision without hiding newer work"; spec/app/calendarView.md, "A calendar collection binds one owner and validates published occurrences"; spec/app/proposal.md, "A proposal comes only from her current turn"
-it.live("Connect the email I already use: a tablet in use keeps its accounts, draft, calendar and open question on a new build, and never uses part of a damaged one", () => effect {
+it.live("Connect the email I already use: a tablet in use keeps its accounts, draft, calendar and open question on a new build, never uses part of a damaged one, and erases the saved email and calendar of accounts it cannot read", () => effect {
   const kept = try Effect.try(() => {
     const registry = JSON.parse(savedState.accounts)
     const [, mailbox] = JSON.parse(savedState["mail/1"])
@@ -763,16 +765,16 @@ it.live("Connect the email I already use: a tablet in use keeps its accounts, dr
     }
   }
   const repeated = try startedFrom((_key, text) => text.replace(/"(nextId|generation)":/, '"$1":0,"$1":'))
-  try Effect.try(() => assert.deepStrictEqual(repeated, kept))
+  try Effect.try(() => assert.deepStrictEqual(repeated.opened, kept))
   const damaged = try Effect.forEach(Object.keys(savedState), effect (broken) => {
-    const left = try startedFrom((key, text) => key === broken ? text.replace(/"(nextId|generation)":(\d+)/, '"$1":$2.5') : text)
-    return [broken, left.accounts.accounts.length, left.mail?.draft.subject, left.calendar.entries.length, left.proposal.ask.tag]
+    const { opened: left, accountKeys } = try startedFrom((key, text) => key === broken ? text.replace(/"(nextId|generation)":(\d+)/, '"$1":$2.5') : text)
+    return [broken, left.accounts.accounts.length, left.mail?.draft.subject, left.calendar.entries.length, left.proposal.ask.tag, accountKeys]
   })
   try Effect.try(() => assert.deepStrictEqual(damaged, [
-    ["accounts", 0, undefined, 3, "ChangeAsk"],
-    ["mail/1", 2, "", 3, "ChangeAsk"],
-    ["calendar/0", 2, "Bridge club", 0, "ChangeAsk"],
-    ["proposal", 2, "Bridge club", 3, "NoAsk"]
+    ["accounts", 0, undefined, 3, "ChangeAsk", []],
+    ["mail/1", 2, "", 3, "ChangeAsk", ["calendar/1", "mail/1"]],
+    ["calendar/0", 2, "Bridge club", 0, "ChangeAsk", ["calendar/1", "mail/1"]],
+    ["proposal", 2, "Bridge club", 3, "NoAsk", ["calendar/1", "mail/1"]]
   ]))
 })
 
