@@ -14,8 +14,10 @@ and never stored twice here. The provider’s sign-in page belongs to the
 provider: the tablet frames it with Cancel and learns only the outcome. The
 display name ("Gmail", "Gmail (margaret2)", "Riverview") is composed by the
 shell, because the model has no string building; this module keeps names
-distinct. Account colours, the provider list, the sign-in hosts and the
-seeded demo mail in the prototype are presentation, not policy.
+distinct. Account colours, the companies’ names, order and tiles, the sign-in
+hosts and the seeded demo mail in the prototype are presentation, not policy;
+which companies are offered is policy, and "Only a provider this tablet can
+finish is offered" owns it.
 
 ## Story: Connect the email I already use
 
@@ -97,18 +99,25 @@ offered says "Not ready yet" and cannot be tapped, and the page tells her that
 she can still read that email on its own website. Gmail is different: when the
 tablet does not offer it itself, it connects through her Grace account, so its
 tile says so and opens Account. Where Email & calendar belongs to the Grace
-account, which connects only Gmail, that page says the same about the others.
-Grace is told the same list. For a company that is not ready she says so and
-opens nothing.
+account, which connects only Gmail, that page has no tiles; it says the same
+about the others, and says that Gmail can connect only while it can. Grace is
+told the same list and which of the two pages Email & calendar shows. For a
+company that is not ready she says so and opens nothing.
+
+An account already on the tablet whose company is not offered is never asked
+to sign in again: where the tablet would ask, it says that the account is not
+ready yet and that she can still read it on its own website, and Home raises
+no sign-in notice for it.
 
 ```quint
 pure def isOffered(a: Accounts, provider: Provider): bool = a.offered.some(p => p == provider)
+pure def companyNotReady(a: Accounts, id: int): bool = hasAccount(a, id) and not(isOffered(a, accountAt(a, id).provider))
 pure def canOfferProviders(a: Accounts, offered: List[Provider], by: AccountActor): bool =
   by == AccountHost and a.page == AccountList and a.signIn.stage == NotSigningIn
 pure def offerProviders(a: Accounts, offered: List[Provider], by: AccountActor): Accounts = { ...a, offered: offered }
 pure def lawAnUnofferedProviderNeverOpens(a: Accounts, provider: Provider, id: int, by: AccountActor): bool =
   (not(isOffered(a, provider)) implies not(canChooseProvider(a, provider, by))) and
-  (not(isOffered(a, accountAt(a, id).provider)) implies not(canSignInAgain(a, id, by)))
+  (companyNotReady(a, id) implies not(canSignInAgain(a, id, by)))
 pure val offeredValues: Set[List[Provider]] =
   Set(List(Gmail, Outlook, Yahoo, ICloud, Aol, OtherEmail), List(Gmail, Outlook, OtherEmail))
 ```
