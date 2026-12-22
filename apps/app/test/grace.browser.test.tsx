@@ -11,7 +11,7 @@ import { Machine as Proposal } from "../gen/app__proposal.effect.vibe";
 import type { Origin } from "../gen/app__request.ts";
 import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe";
 import { Agent, type GraceAction } from "../src/agent.vibe";
-import { hostStarted, pageMoved } from "../src/conversation.vibe";
+import { hostStarted, pageMoved, stepDone, stepNotDone } from "../src/conversation.vibe";
 import { day, dayOf, midnight } from "../src/calendar.vibe";
 import { resolveApiOrigin } from "../src/graceAccount.vibe";
 import { Instances } from "../src/instances.vibe";
@@ -1109,8 +1109,10 @@ it("Path B warms on open, ignores provisional tokens, streams settled reply text
 type SampleBill = "index" | "amount" | "review" | "confirmation";
 type ShownGuide = { kind: "show"; nodeId: string; text: string; tone?: string; detail?: string };
 
-async function sampleBillPage(name: SampleBill) {
-  const html = await (await fetch(new URL(`/journey/bill/${name}.html`, inject("site")))).text();
+type SampleSite = "bill" | "shop";
+
+async function sampleBillPage(name: SampleBill, folder: SampleSite = "bill") {
+  const html = await (await fetch(new URL(`/journey/${folder}/${name}.html`, inject("site")))).text();
   const website = window.open("about:blank", "_blank", "popup,width=800,height=600");
   if (!website || website !== website.top) throw new Error("The sample bill page needs a separate top-level window");
   onTestFinished(() => website.close());
@@ -1122,8 +1124,8 @@ async function sampleBillPage(name: SampleBill) {
   return website;
 }
 
-async function sampleBillSite(bank: string) {
-  let site = await sampleBillPage("index");
+async function sampleBillSite(bank: string, folder: SampleSite = "bill") {
+  let site = await sampleBillPage("index", folder);
   let at = bank;
   let snapshots = 0;
   const shown: { guidance: ShownGuide | { kind: string }; accepted: boolean }[] = [];
@@ -1134,7 +1136,17 @@ async function sampleBillSite(bank: string) {
     controlPage: ({ command }) => {
       if (command.subaction === "snapshot") {
         const snapshotId = `bill-${++snapshots}`;
-        return reading.allowed.then(() => ({ documentId: `doc-${at}`, frameScope: "main", result: { ...run(`(${String(pageCommand)})(${JSON.stringify(command)}, ${JSON.stringify(snapshotId)})`), snapshotId, url: at } }));
+        const { taskPolicy } = command as { taskPolicy?: object };
+        const asked = taskPolicy === undefined ? command : { ...command, taskPolicy: { ...taskPolicy, origin: site.location.origin, allowedOrigins: [site.location.origin] } };
+        return reading.allowed.then(() => ({ documentId: `doc-${at}`, frameScope: "main", result: { ...run(`(${String(pageCommand)})(${JSON.stringify(asked)}, ${JSON.stringify(snapshotId)})`), snapshotId, url: at } }));
+      }
+      if (folder === "shop" && command.subaction !== "guide") {
+        const { nodeId, taskPolicy } = command as { nodeId?: string; taskPolicy?: object };
+        const { origin } = site.location;
+        const label = run(`globalThis.__elizaBrowserControlV1?.nodes.get(${JSON.stringify(nodeId)})?.node ?? null`) as unknown as Element | null;
+        const done = run(`(${String(pageCommand)})(${JSON.stringify({ ...command, ...(taskPolicy === undefined ? {} : { taskPolicy: { ...taskPolicy, origin, allowedOrigins: [origin] } }) })})`);
+        if (done.dispatched === true && command.subaction === "click") pressed.push(label?.textContent ?? "");
+        return Promise.resolve({ documentId: `doc-${at}`, frameScope: "main", result: done });
       }
       if (command.subaction === "click" || command.subaction === "follow") pressed.push(command.subaction);
       if (command.subaction === "guide" && command.guidance !== undefined) {
@@ -1269,8 +1281,8 @@ it('Cues on the sample bill pages (spec/app/billCues.md, "Story: See on the page
 
 type TabletBill = Awaited<ReturnType<typeof payBillOnTablet>>;
 
-async function payBillOnTablet(bank: string, account: Parameters<typeof launchTablet>[1]["account"], task: "PayBill" | "WebWalkthrough" = "PayBill") {
-  const site = await sampleBillSite(bank);
+async function payBillOnTablet(bank: string, account: Parameters<typeof launchTablet>[1]["account"], task: "PayBill" | "WebWalkthrough" = "PayBill", folder: SampleSite = "bill") {
+  const site = await sampleBillSite(bank, folder);
   const { agent, requests, answer } = deviceAgent();
   const { ui, workspace, runtime } = await launchTablet(site.surface.plugin, { agent, account });
   await expect.poll(() => workspace().device.reasoningAvailable).toBe(true);
@@ -1382,6 +1394,87 @@ it("On the tablet a step that is hers to do is rung when she taps Continue walkt
   await tap(guided.ui.getByRole("button", { name: "Continue walkthrough", exact: true }));
   await expect.poll(() => guided.cue()).toMatchObject({ at: "Sign in", text: "Tap here", tone: "instruction", drawn: true });
   expect(guided.pressed).toEqual([]);
+  // spec/app/conversation.md, "A website step she tapped starts one turn when it ends, unless she has moved on"
+  await guided.say("What now?");
+  await expect.poll(() => guided.requests.length).toBe(index + 2);
+  const next = sentTurn(guided.requests[index + 1].body);
+  expect(next.said).toBe("What now?");
+  expect(next.text).toContain("waits for the person: that step is private or out of reach");
+});
+
+// spec/app/conversation.md, "A website step she tapped starts one turn when it ends, unless she has moved on"
+// spec/app/execution.md, "Actual readback establishes completion and a mismatch establishes a visible block"
+// spec/app/commitment.md, "Story: Hear the website's review and tap its button myself"
+it("On the tablet her taps take an order as far as its review, Grace says how each step ended, and only her own tap places it", async () => {
+  const shop = await payBillOnTablet("https://kettles.example/", signedInTablet("shop-owner", "shop-lease"), "WebWalkthrough", "shop");
+  const { ui, requests, say, reply, pressed, workspace, website } = shop;
+  const step = async (words: string, action: GraceAction, heard: string) => {
+    const index = requests.length;
+    await say(words);
+    await expect.poll(() => requests.length).toBe(index + 1);
+    await reply(index, `Tap the button and I will do this: ${words}`, [action]);
+    await tap(ui.getByRole("button", { name: "Continue walkthrough", exact: true }));
+    await expect.poll(() => requests.length, { timeout: 15_000 }).toBe(index + 2);
+    const { text, said } = sentTurn(requests[index + 1].body);
+    expect(said).toBeUndefined();
+    expect(text).toContain(`${heard}\n${hostStarted}`);
+    expect(workspace().assistant.conversation.origin).toBe("PageEvent");
+    await reply(index + 1, `That was: ${words}`);
+    expect(requests).toHaveLength(index + 2);
+    return text;
+  };
+  const click = (target: string): GraceAction => ({ kind: "walkthroughStep", operation: "click", target });
+  const fill = (target: string, value: string): GraceAction => ({ kind: "walkthroughStep", operation: "fill", target, value });
+
+  expect(await step("Show me more photos.", click("See more photos"), stepNotDone)).toContain("the page does not show whether it worked");
+  expect(pressed).toEqual(["See more photos"]);
+  await step("Put it in my cart.", click("Add to cart"), stepDone);
+  expect(website().document.getElementById("cart")?.textContent).toBe("1 kettle is in your cart.");
+  await step("Add a gift note.", fill("Gift note", "Happy birthday"), stepDone);
+  expect(website().document.querySelector<HTMLInputElement>("#note")?.value).toBe("Happy birthday");
+  expect(await step("Engrave my name.", fill("Engraving", "Margaret"), stepNotDone)).toContain("The page does not show that this step worked.");
+  await step("Go to the next page.", click("Next"), stepDone);
+  const orders = () => website().document.querySelector<HTMLElement>("main")?.dataset.orders;
+  await step("Order it for me.", click("Place order"), stepNotDone);
+  expect(pressed).toEqual(["See more photos", "Add to cart", "Next"]);
+  expect(orders()).toBe("0");
+  website().document.getElementById("place")?.click();
+  expect(orders()).toBe("1");
+  expect(pressed).toEqual(["See more photos", "Add to cart", "Next"]);
+});
+
+// spec/app/conversation.md, "A website step she tapped starts one turn when it ends, unless she has moved on"
+it("On the tablet a step that ends after she has spoken again starts no turn of its own", async () => {
+  const shop = await payBillOnTablet("https://kettles.example/", signedInTablet("shop-owner", "shop-lease"), "WebWalkthrough", "shop");
+  const index = shop.requests.length;
+  await shop.say("Show me more photos.");
+  await expect.poll(() => shop.requests.length).toBe(index + 1);
+  await shop.reply(index, "Tap the button to see them.", [{ kind: "walkthroughStep", operation: "click", target: "See more photos" }]);
+  await tap(shop.ui.getByRole("button", { name: "Continue walkthrough", exact: true }));
+  await expect.poll(() => shop.pressed).toEqual(["See more photos"]);
+  await shop.say("Never mind. Is it in stock?");
+  await expect.poll(() => shop.requests.length).toBe(index + 2);
+  await expect.poll(async () => (await couldNotPoint(shop)).map(({ outcome }) => outcome), { timeout: 15_000 }).toContain("Unclear");
+  await shop.reply(index + 1, "I will check for you.");
+  await shop.say("Thank you.");
+  await expect.poll(() => shop.requests.length).toBe(index + 3);
+  expect(shop.requests.slice(index).map(({ body }) => sentTurn(body).said)).toEqual(["Show me more photos.", "Never mind. Is it in stock?", "Thank you."]);
+  expect(sentTurn(shop.requests[index + 2].body).text).toContain("the page does not show whether it worked");
+});
+
+// spec/app/billCues.md, "Only the person presses the bill page's buttons"
+it("On the tablet a tapped step never presses a button on her bill, and Grace is told why", async () => {
+  const bank = "https://riverside.example/bill/";
+  const bill = await payBillOnTablet(bank, signedInTablet("bill-owner", "bill-lease"));
+  await graceSaysNextStep(bill, "amount", bank + "amount.html", "Tap the amount you want to pay.");
+  const index = bill.requests.length;
+  await bill.say("Press Continue for me.");
+  await expect.poll(() => bill.requests.length).toBe(index + 1);
+  await bill.reply(index, "Let's go on.", [{ kind: "walkthroughStep", operation: "click", target: "Continue" }]);
+  await tap(bill.ui.getByRole("button", { name: "Continue walkthrough", exact: true }));
+  await expect.poll(() => bill.requests.length).toBe(index + 2);
+  expect(sentTurn(bill.requests[index + 1].body).text).toContain("Only the person taps this button on their bill's page.");
+  expect(bill.pressed).toEqual([]);
 });
 
 // spec/app/billCues.md, "A cue rings one target on the page now, as a ring, a labelled ring, a green check or Grace's working ring"
