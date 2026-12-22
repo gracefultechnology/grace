@@ -746,15 +746,19 @@ pure val websiteValues = Set("", "https://clinic.example")
 
 ### A scan is one paper made of the pages she photographed, in order
 
-Scan a paper, in Documents, opens the camera for the first page. The photo is cut to the paper's edges where those are plain,
-kept whole where they are not, and made easier to read. She sees each page
-before it counts: Keep this page adds it at the end, and Take it again
+Scan a paper, in Documents, opens the camera for the first page. The photo is cut
+to the paper's edges, with a little room left around them, where those are plain
+and straight. It is kept whole where they are not plain or the paper lies tilted
+or at an angle, so no corner of the paper is cut away; Grace does not straighten
+a tilted page. The page is made easier to read. She sees each page before it
+counts, with Bigger and Smaller beside it: Keep this page adds it at the end, and Take it again
 replaces it. Then she adds another page, up to twenty, or saves the paper.
 Saving makes one PDF of the pages she kept, in the order she kept them, and
 writes it once like any other file, as a scan. Until then nothing is in
-Documents. Cancel, closing Documents and a restart drop every page, so no
-photo of a paper is left behind; a save that failed keeps the pages for
-another try. The pages and the paper stay on the tablet.
+Documents. The page she is on shows only in Documents: she can look at her
+photos and come back to it. Cancel, closing Documents and a restart drop every
+page and a paper made from them that was not saved, so no photo of a paper is
+left behind; a save that failed keeps the pages for another try. The pages and the paper stay on the tablet.
 
 ```quint
 type PaperScan = { kept: List[str], shown: str }

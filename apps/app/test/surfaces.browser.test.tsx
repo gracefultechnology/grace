@@ -7,6 +7,7 @@ import { createRoot } from "react-dom/client";
 import { expect, it } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe";
+import { sentBy } from "../src/actors.auth.vibe";
 import { Agent } from "../src/agent.vibe";
 import { application } from "../src/app.vibe";
 import { CarePlatform } from "../src/carePlatform.vibe";
@@ -554,6 +555,20 @@ it("Photos slideshow/counter/share/delete-undo and Documents read-aloud/share/de
   await press("Scan a paper");
   await expect.element(line("This is page 1. Can you read it?")).toBeVisible();
   expect(page.getByRole("button", { name: "Save the paper" }).query()).toBeNull();
+  await expect.element(smaller).toBeDisabled();
+  await press("Bigger");
+  await expect.poll(() => {
+    const sized = page.getByRole("img", { name: "Page 1 of the paper" }).element().parentElement;
+    return Math.round((100 * (sized?.offsetWidth ?? 0)) / (sized?.parentElement?.clientWidth ?? 1));
+  }).toBe(150);
+  const visit = (destination: "Photos" | "Documents") => act(() => runtime.runPromise(Effect.flatMap(Workspaces, (machine) =>
+    machine.send({ type: "visit", destination }, sentBy("Person")))));
+  await visit("Photos");
+  await expect.element(page.getByRole("region", { name: "Photos", exact: true })).toBeVisible();
+  await expect.element(roses).toBeVisible();
+  expect(page.getByRole("img", { name: "Page 1 of the paper" }).query()).toBeNull();
+  await visit("Documents");
+  await expect.element(line("This is page 1. Can you read it?")).toBeVisible();
   await press("Cancel");
   await expect.element(scanStart).toBeVisible();
   expect(photographed).toEqual([]);

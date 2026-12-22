@@ -472,7 +472,12 @@ there. Any other file, and one Grace cannot tell apart from another download,
 stays in the tablet's Downloads, and the list says so. The person can dismiss a
 finished entry. The download address can carry access tokens: it stays with
 the browser adapter under the request's number and is never stored here, so
-neither the assistant nor the conversation ever receives it.
+neither the assistant nor the conversation ever receives it. A file that exists
+only inside the page, with no address of its own (`blob:`), cannot be saved
+yet: the surface refuses it, and the list says it was not saved. Once her
+library has acknowledged a file, the list says it is saved there even if the
+account on the tablet changes at that moment, because the copy in Downloads is
+already gone.
 
 ```quint
 pure def slotOf(ask: Ask): int = match ask {
@@ -551,13 +556,17 @@ pure def sometimesAFileChoiceIsAsked(s: WebsiteRequests): bool = presented(s).id
 
 The question names the website she is on, as the address shows it, and says
 whether it wants a photo, a paper or any file, from the kinds of file the
-page's upload button accepts. Choose opens the tablet's picker, which offers
+page's upload button accepts. It says a photo or a paper only when the surface
+reports that it passed on everything the page accepts. A page may also name
+endings such as `.pdf`, which the surface leaves out of its report today
+without saying so, so until it does the question says a photo or document. Choose opens the tablet's picker, which offers
 her own Photos and Documents from Grace beside the other files on the tablet,
 and only files of an accepted kind; it lets her pick more than one only when
 the page takes several. Android gives the page read access to the files she
 picked and to nothing else. Her library is offered to the picker for reading
 only, to the tablet's own picker and to no other app, and only while she is
-signed in; a file she deleted is not in it. Each request is answered once: a
+signed in; a file she deleted is not in it, and the picker is told when her
+library or the account changes. Each request is answered once: a
 website that wants another file asks again. Cancel, leaving the page and closing
 it give the website nothing. A new photo is taken in Photos first and then
 chosen.
@@ -566,12 +575,12 @@ chosen.
 pure val photoTypes: List[str] = List("image/*", "image/jpeg", "image/jpg", "image/png", "image/webp", "image/heic", "image/heif", "image/gif")
 pure val paperTypes: List[str] = List("application/pdf")
 pure def allWithin(accepted: List[str], kinds: List[str]): bool = accepted.every(a => kinds.some(k => k == a))
-pure def fileWanted(accepted: List[str]): FileWanted =
-  if (accepted.length() == 0) AnyFile else if (allWithin(accepted, photoTypes)) OnlyPhotos
+pure def fileWanted(accepted: List[str], complete: bool): FileWanted =
+  if (not(complete) or accepted.length() == 0) AnyFile else if (allWithin(accepted, photoTypes)) OnlyPhotos
   else if (allWithin(accepted, paperTypes)) OnlyPapers else AnyFile
-pure def lawAWebsiteThatTakesOnlyPapersIsNotOfferedPhotos(accepted: List[str]): bool =
-  (fileWanted(accepted) == OnlyPapers implies (accepted.length() > 0 and allWithin(accepted, paperTypes))) and
-  (fileWanted(accepted) == OnlyPhotos implies (accepted.length() > 0 and allWithin(accepted, photoTypes)))
+pure def lawAWebsiteThatTakesOnlyPapersIsNotOfferedPhotos(accepted: List[str], complete: bool): bool =
+  (fileWanted(accepted, complete) == OnlyPapers implies (complete and accepted.length() > 0 and allWithin(accepted, paperTypes))) and
+  (fileWanted(accepted, complete) == OnlyPhotos implies (complete and accepted.length() > 0 and allWithin(accepted, photoTypes)))
 pure def lawAFileRequestIsAnsweredOnce(s: WebsiteRequests, id: int, choice: Choice, by: WebsiteActor): bool =
   canAnswer(s, id, choice, by) and isFileChoice(presented(s).ask) implies
     (not(answer(s, id, choice, by).state.requests.some(r => r.id == id)) and

@@ -221,12 +221,14 @@ export const library = Layer.effect(Library, effect {
   effect function keepStaged(actual: FilesPort, owner: string, lease: string, raw: unknown) {
     const entry = try Schema.decodeUnknownEffect(FileEntry)(raw)
     const file = savedFile(entry, owner, lease)
+    const acknowledged = { kept: false }
     const committed = effect {
       const done = try completion(try adding(() => actual.commit?.({ lease, id: entry.id }) ?? Promise.resolve(undefined)))
-      return done.id === entry.id
+      acknowledged.kept = done.id === entry.id
+      return acknowledged.kept
     }
     const feedback = try recorded(actual, lease, owner, [file], lease, committed)
-    if (feedback === "FilesSaved") return { file }
+    if (feedback === "FilesSaved" || (acknowledged.kept && entry.website !== undefined)) return { file }
     return { refused: feedback !== undefined && isRefusal(feedback) ? feedback : "AddFailed" as const }
   }
 

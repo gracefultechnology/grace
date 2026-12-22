@@ -1,6 +1,6 @@
 // spec/app/files.md, "Story: Find and open something I saved"; spec/app/files.md, "Story: Save, share and remove the chosen file"; spec/app/files.md, "Delete takes the photo or paper away at once, with Undo, and does not delete its source email"; spec/app/files.md, "Email it to someone else opens a draft without sending it"; spec/app/files.md, "Story: Look at my photos and have my papers read to me"; spec/app/files.md, "She can narrow the list on screen by who sent it, when it was saved and what it is"; spec/app/files.md, "A file that cannot be added says why in one plain line"; spec/app/files.md, "A scan is one paper made of the pages she photographed, in order"
 import { personOf, statusOf } from "@repo/shared";
-import { AppWindow, Button, Dialog, DialogActions, DialogContent, DialogTitle, EmptyState, FilePhotoViewer, FilesApp, type FilesPhotoGroup, Input, Menu, MenuOption, PageHeading, PageText, Panel, PdfViewer, RetryNotice, type SizeControl } from "@repo/ui";
+import { AppWindow, Button, Dialog, DialogActions, DialogContent, DialogTitle, EmptyState, FilePhotoViewer, FilesApp, type FilesPhotoGroup, Input, Menu, MenuOption, PageHeading, PageText, Panel, PdfViewer, RetryNotice, SizeButtons, type SizeControl, SizeFrame } from "@repo/ui";
 import { Effect } from "effect";
 import { Camera, ChevronDown, ChevronRight, FileText, Folder, Image as ImageIcon, MessageCircle, Play, Receipt, Search, Share2, Square, Upload, Video, Volume2 } from "lucide-react";
 import { type ComponentProps, useMemo, useState, useTransition } from "react";
@@ -229,18 +229,19 @@ function FileItemDialogs({
   );
 }
 
-const sizedBy = ({ size }: ReadySnapshot, run: RunCommand): SizeControl => {
-  const change = (next: number) => (next === size ? undefined : () => run({ kind: "size", size: next }));
+const sizing = (size: number, choose: (size: number) => void): SizeControl => {
+  const change = (next: number) => (next === size ? undefined : () => choose(next));
   return {
     size,
     smallest: wholeSize,
     largest: largestSize,
     onBigger: change(biggerSize(size)),
     onSmaller: change(smallerSize(size)),
-    onPinch: (next) => run({ kind: "size", size: next }),
+    onPinch: choose,
     binding: sizeBinding,
   };
 };
+const sizedBy = ({ size }: ReadySnapshot, run: RunCommand) => sizing(size, (next) => run({ kind: "size", size: next }));
 
 type SelectedItemProps = {
   cover: Covered;
@@ -759,7 +760,7 @@ export function Files({ mode, onClose, ...cover }: Covered & { mode?: "photos" |
     );
   }
 
-  if (scanOpen(readySnapshot.scan)) return <ScanView cover={cover} readySnapshot={readySnapshot} waiting={waiting} onClose={onClose} run={run} />;
+  if (effectiveTab === "Documents" && scanOpen(readySnapshot.scan)) return <ScanView cover={cover} readySnapshot={readySnapshot} waiting={waiting} onClose={onClose} run={run} />;
 
   const open = (id: string) => run({ kind: "open", id });
   const idle = (event: Event, act: () => void) => (waiting ? undefined : offered(model, event, act));
@@ -884,6 +885,8 @@ function ScanView({
   onClose: () => void;
   run: RunCommand;
 }) {
+  const [zoom, setZoom] = useState({ page: "", size: wholeSize });
+  const sized = sizing(zoom.page === scan.shown ? zoom.size : wholeSize, (size) => setZoom({ page: scan.shown, size }));
   const pages = scan.kept.length;
   const keptPages = pages === 1 ? "1 page kept." : `${pages} pages kept.`;
   const problem = isRefusal(model.feedback) ? refusalLine(model.feedback) : model.feedback === "WriteFailed" ? "The paper wasn’t saved. Its pages are still here." : undefined;
@@ -898,7 +901,10 @@ function ScanView({
             <Button {...photographBinding} variant="tinted" size="pill" disabled={waiting} onClick={() => run({ kind: "scanPage" })}>Take it again</Button>
             {cancel}
           </div>
-          <img src={scanned.image} alt={`Page ${pages + 1} of the paper`} className="max-h-[540px] max-w-full rounded-day object-contain shadow-photo" />
+          <SizeButtons {...sized} />
+          <SizeFrame {...sized} fill className="h-[540px] w-full max-w-[880px] rounded-day bg-panel shadow-photo">
+            <img src={scanned.image} alt={`Page ${pages + 1} of the paper`} className="size-full object-contain" />
+          </SizeFrame>
         </div>
       ) : (
         <div className="flex flex-col items-center gap-5">

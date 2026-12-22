@@ -88,7 +88,7 @@ const savedPlaces = {
   SaveFailed: undefined,
   NotSaved: undefined,
 } as const;
-const openBinding = { "data-story": 'spec/app/websiteRequests.md, "Story: Save a file a website offers"', "data-quint": "visit" };
+const openBinding = { "data-story": 'spec/app/workspace.md, "Story: Leave and return without hidden work"', "data-quint": "visit" };
 
 function Question({ request, said, waiting, answer }: { request: WebsiteRequest; said: string; waiting: boolean; answer: (accept: boolean, text: string) => void }) {
   const { ask } = request;
