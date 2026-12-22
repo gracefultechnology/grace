@@ -10,10 +10,11 @@ OS system update visibility.
 
 Every update candidate must be newer than the installed `versionCode` and signed
 by the pinned certificate. Grace never forces an install or restart while a
-person is speaking, paying a bill or capturing media. Silent background install
+person is speaking, paying a bill, capturing media or on a call. Silent background install
 is permitted only under Grace OS privileged authority, managed device-owner
 authority, or a standalone APK whose owner has already granted Android's install
-permission. System OS update controls appear only on a Grace OS image.
+permission. System OS update controls appear only on a Grace OS image. Which
+kind of tablet this is comes from [what this tablet lets Grace do](./deviceEdition.md).
 
 ## Story: Keep Grace and Grace OS up to date safely
 
@@ -28,10 +29,12 @@ Downgrades, replays of the same version, unsigned packages and packages signed
 by any other certificate are refused before downloading or installing.
 
 ```quint
+import deviceEdition as DE from "./deviceEdition"
+
 type UpdateActor = UpdatePerson | UpdateHost
 type UpdateAuthority = OsPrivileged | ManagedDeviceOwner | StandardApk
-type UpdateStatus = UpToDate | Checking | Available | Downloading | ReadyToInstall | Installing | Failed | PermissionNeeded
-type OsUpdateStatus = OsUpdateUnavailable | OsUpToDate | OsChecking | OsUpdateAvailable | OsDownloading | OsReadyToReboot | OsUpdateFailed
+type UpdateStatus = NotSetUp | NotChecked | UpToDate | Checking | Available | Downloading | ReadyToInstall | Installing | Failed | PermissionNeeded
+type OsUpdateStatus = OsUpdateUnavailable | OsNotSetUp | OsNotChecked | OsUpToDate | OsChecking | OsUpdateAvailable | OsDownloading | OsReadyToReboot | OsUpdateFailed
 type UpdateCandidate = { versionCode: int, signerSha256: str }
 type UpdateState = {
   authority: UpdateAuthority,
@@ -41,6 +44,7 @@ type UpdateState = {
   expectedSignerSha256: str,
   status: UpdateStatus,
   candidateVersion: int,
+  checked: bool,
   busy: bool,
   osStatus: OsUpdateStatus,
   generation: int
@@ -52,8 +56,9 @@ pure val initial: UpdateState = {
   installPermissionGranted: false,
   installedVersion: 1000,
   expectedSignerSha256: "grace-release-pin",
-  status: UpToDate,
+  status: NotChecked,
   candidateVersion: 0,
+  checked: false,
   busy: false,
   osStatus: OsUpdateUnavailable,
   generation: 0
@@ -76,9 +81,17 @@ On Grace OS (`OsPrivileged`) and on a managed Lenovo tablet
 a system confirmation sheet. On a standalone APK (`StandardApk`), silent
 install requires Android's install-unknown-apps permission; without it, Grace
 moves to `PermissionNeeded` so the person can grant permission in Android
-settings.
+settings. A Grace OS image that does not give Grace the right to install her
+own updates is treated by whether she is the device owner, like any other
+tablet.
 
 ```quint
+pure def updateAuthority(facts: DE::DeviceFacts): UpdateAuthority =
+  if (facts.osImage and facts.selfUpdates) OsPrivileged else if (facts.managed) ManagedDeviceOwner else StandardApk
+
+pure def lawTheTabletDecidesSilentInstall(facts: DE::DeviceFacts, granted: bool): bool =
+  allowsSilentInstall(updateAuthority(facts), granted) iff (DE::abilitiesOf(facts).updatesSilently or granted)
+
 pure def allowsSilentInstall(authority: UpdateAuthority, installPermissionGranted: bool): bool =
   authority == OsPrivileged or authority == ManagedDeviceOwner or (authority == StandardApk and installPermissionGranted)
 
@@ -92,11 +105,24 @@ pure def lawStandardApkWithoutPermissionNeedsConsent(authority: UpdateAuthority,
 
 ### Busy activity defers installation and system updates appear only on Grace OS
 
-While the person is speaking, paying a bill or capturing media (`busy == true`),
-Grace never begins installing an update. OS system update controls and status
-are visible only when `osImage == true`.
+While the person is speaking, paying a bill, capturing media or on a call
+(`busy == true`), Grace never begins installing an update. A call counts from
+its first ring until it has ended, and so does the screen being shared: an
+install would close Grace and drop the call. OS system update controls and
+status are visible only when `osImage == true`.
 
 ```quint
+type TabletActivity = { speaking: bool, paying: bool, inCall: bool }
+pure def holdsUpdates(activity: TabletActivity): bool = activity.speaking or activity.paying or activity.inCall
+pure def lawACallHoldsUpdates(activity: TabletActivity): bool =
+  (activity.inCall implies holdsUpdates(activity)) and
+  (holdsUpdates(activity) implies (activity.speaking or activity.paying or activity.inCall))
+pure val activityValues: Set[TabletActivity] = {
+  val quiet = Set(true, false).map(speaking => { speaking: speaking, paying: false, inCall: false })
+  val bills = quiet.union(quiet.map(activity => { ...activity, paying: true }))
+  bills.union(bills.map(activity => { ...activity, inCall: true }))
+}
+
 pure def mayApplyUpdate(u: UpdateState): bool =
   not(u.busy) and u.status == ReadyToInstall and u.candidateVersion > u.installedVersion
 
@@ -109,9 +135,37 @@ pure def lawOsUpdatesOnlyOnGraceOs(osImage: bool): bool =
   showsOsUpdates(osImage) iff osImage
 ```
 
+### Grace says up to date only after a check that finished
+
+Until a check has finished, About this tablet says Grace has not checked yet.
+Opening Grace, coming back to her, restarting the tablet and a check that
+failed are not checks: none of them says up to date, and none changes the time
+shown, which is the time the tablet recorded when its last check finished. A
+check that fails stays failed until the next one. A reply that names no
+release, or one Grace cannot read, is a failed check.
+
+A build that was given no address for updates says "Updates are not set up on
+this tablet." and offers no check. On Grace OS the system's own updater keeps
+its result to itself, so Grace shows the installed version and opens that
+updater. She says the system is up to date only when its status was reported,
+and says system updates are not set up when the image has no working updater.
+
+```quint
+pure def alwaysUpToDateWasChecked(u: UpdateState): bool =
+  (u.status == UpToDate or u.candidateVersion > 0) implies u.checked
+pure def alwaysNotSetUpOffersNoUpdate(u: UpdateState): bool = u.status == NotSetUp implies u.candidateVersion == 0
+pure def stepOnlyAFinishedCheckSaysUpToDate(before: UpdateState, via: str, after: UpdateState): bool =
+  (after.status == UpToDate and before.status != UpToDate) implies (via == "reportCheckResult" or via == "completeInstall")
+pure def stepOnlyAReportSaysTheSystemIsUpToDate(before: UpdateState, via: str, after: UpdateState): bool =
+  (after.osStatus == OsUpToDate and before.osStatus != OsUpToDate) implies via == "reportOsUpdate"
+pure def sometimesNotSetUp(u: UpdateState): bool = u.status == NotSetUp
+pure def sometimesUpToDate(u: UpdateState): bool = u.status == UpToDate
+pure def sometimesSystemUpdatesNotSetUp(u: UpdateState): bool = u.osStatus == OsNotSetUp
+```
+
 ### Update lifecycle enforces verification, authority, busy deferral and OS isolation
 
-The host synchronizes the runtime authority, OS-image capability, install
+The host synchronizes whether updates are set up, the runtime authority, OS-image capability, install
 permission, installed version, signer pin and busy flag. Checking, downloading,
 installing and reporting failures advance through guarded transitions bound to
 the current `generation` so stale host callbacks cannot overwrite a newer check.
@@ -119,6 +173,7 @@ the current `generation` so stale host callbacks cannot overwrite a newer check.
 ```quint
 pure def canSyncEnvironment(
   u: UpdateState,
+  setUp: bool,
   authority: UpdateAuthority,
   osImage: bool,
   installPermissionGranted: bool,
@@ -134,6 +189,7 @@ pure def canSyncEnvironment(
 
 pure def syncEnvironment(
   u: UpdateState,
+  setUp: bool,
   authority: UpdateAuthority,
   osImage: bool,
   installPermissionGranted: bool,
@@ -141,9 +197,13 @@ pure def syncEnvironment(
   expectedSignerSha256: str,
   by: UpdateActor
 ): UpdateState = {
-  val keepCandidate = u.candidateVersion > installedVersion and expectedSignerSha256 == u.expectedSignerSha256
-  val nextStatus = if (keepCandidate) u.status else if (u.status == Checking) Checking else UpToDate
-  val nextOsStatus = if (not(osImage)) OsUpdateUnavailable else if (u.osStatus == OsUpdateUnavailable) OsUpToDate else u.osStatus
+  val keepCandidate = setUp and u.candidateVersion > installedVersion and expectedSignerSha256 == u.expectedSignerSha256
+  val sameBuild = u.candidateVersion == 0 and installedVersion == u.installedVersion and expectedSignerSha256 == u.expectedSignerSha256
+  val nextStatus =
+    if (not(setUp)) NotSetUp
+    else if (keepCandidate or u.status == Checking or (sameBuild and u.status != NotSetUp)) u.status
+    else NotChecked
+  val nextOsStatus = if (not(osImage)) OsUpdateUnavailable else if (u.osStatus == OsUpdateUnavailable) OsNotChecked else u.osStatus
   {
     ...u,
     authority: authority,
@@ -165,7 +225,7 @@ pure def setBusy(u: UpdateState, busy: bool, by: UpdateActor): UpdateState =
 
 pure def canCheckForUpdate(u: UpdateState, by: UpdateActor): bool =
   (by == UpdatePerson or by == UpdateHost) and
-  u.status != Checking and u.status != Downloading and u.status != Installing
+  u.status != NotSetUp and u.status != Checking and u.status != Downloading and u.status != Installing
 
 pure def checkForUpdate(u: UpdateState, by: UpdateActor): UpdateState =
   { ...u, status: Checking, candidateVersion: 0, generation: u.generation + 1 }
@@ -187,9 +247,9 @@ pure def reportCheckResult(
   by: UpdateActor
 ): UpdateState =
   if (hasCandidate and validCandidate(u.installedVersion, u.expectedSignerSha256, candidate))
-    { ...u, status: Available, candidateVersion: candidate.versionCode }
+    { ...u, status: Available, candidateVersion: candidate.versionCode, checked: true }
   else
-    { ...u, status: UpToDate, candidateVersion: 0 }
+    { ...u, status: UpToDate, candidateVersion: 0, checked: true }
 
 pure def canReportDownload(u: UpdateState, generation: int, ready: bool, by: UpdateActor): bool =
   by == UpdateHost and
@@ -240,7 +300,7 @@ pure def reportUpdateFailed(u: UpdateState, generation: int, by: UpdateActor): U
 pure def canCheckOsUpdate(u: UpdateState, by: UpdateActor): bool =
   (by == UpdatePerson or by == UpdateHost) and
   showsOsUpdates(u.osImage) and
-  u.osStatus != OsChecking and u.osStatus != OsDownloading
+  u.osStatus != OsNotSetUp and u.osStatus != OsChecking and u.osStatus != OsDownloading
 
 pure def checkOsUpdate(u: UpdateState, by: UpdateActor): UpdateState =
   { ...u, osStatus: OsChecking }
