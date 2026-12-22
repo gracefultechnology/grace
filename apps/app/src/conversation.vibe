@@ -1,6 +1,6 @@
 // spec/app/conversation.md, "Story: Talk or type without losing the conversation"; spec/app/conversation.md, "A turn may start without her words, marked with where it came from"; spec/app/mailboxes.md, "Grace is told what Margaret did with her email, and being told authorizes nothing"; spec/app/calendars.md, "Grace is told what changed in a calendar, and being told authorizes nothing"; spec/app/accounts.md, "Grace is told what happened to the accounts, never what was typed"; spec/app/request.md, "Only a current request from the person's own turn may ask for an action on any surface"; spec/app/conversation.md, "Responses have a written equivalent and only current callbacks change the turn"; spec/app/conversation.md, "A current speech or response failure leaves a usable typed fallback"; spec/app/conversation.md, "Detected private content is removed before the conversation continues"; spec/app/conversation.md, "Each turn sends a bounded window of the transcript"; spec/app/conversation.md, "Offline, every failure is told as no internet"
 import { WebsiteTask } from "./websiteTask.vibe"
-import { Schemas as ConversationSchemas, offlineFailure, speechFailureText, tappedStepStartsTurn, toldByTablet } from "../gen/app__conversation.effect.vibe"
+import { Schemas as ConversationSchemas, movedOnSince, offlineFailure, speechFailureText, tappedStepStartsTurn, toldByTablet } from "../gen/app__conversation.effect.vibe"
 import character from "../agent/character.json" with { type: "json" }
 import policy from "../agent/policy.json" with { type: "json" }
 import { GRACE_DOMAIN_GUIDE_TEXT } from "../agent/appGuide.ts"
@@ -39,7 +39,7 @@ import { Walkthrough } from "./walkthrough.vibe"
 import { type GuideAction, handoffGuide, PageCues, stillAnswers } from "./pageCues.vibe"
 import { fillAnswerOf, targetNames } from "./billPage.ts"
 import { pageStartsTurn, universalPageStartsTurn } from "../gen/app__billCues.ts"
-import { type EndedStep, ReplyControls, spokenTurns } from "./replyControls.vibe"
+import { type EndedStep, ReplyControls } from "./replyControls.vibe"
 import { withInferenceBearer } from "./inference.egress.vibe"
 import { sentBy } from "./actors.auth.vibe"
 import { tabletShows } from "./agentTurn.ts"
@@ -817,6 +817,15 @@ effect function followBillPages(
   const guide = walkthrough.value
   const seen = try Ref.make("")
   const waiting = try Ref.make<{ readonly load: string; readonly generation: number; readonly step?: EndedStep } | undefined>(undefined)
+  effect function answerStep({ applied, ringed, tap }: EndedStep) {
+    const { assistant } = try workspace.get()
+    const c = assistant.conversation
+    const graceQuiet = (c.turn === "Ready" && !c.voice) || c.turn === "Listening"
+    const moment = { ringed, chatOpen: assistant.presentation !== "Closed", graceQuiet, movedOn: movedOnSince(c, tap) }
+    if (!graceQuiet && tappedStepStartsTurn({ ...moment, graceQuiet: true })) return
+    try Ref.set(waiting, undefined)
+    if (tappedStepStartsTurn(moment)) try onMoved(applied.outcome === "Applied" ? stepDone : stepNotDone)
+  }
   effect function follow(w: Workspace, ended?: EndedStep) {
     const tab = activeTab(w.browser)
     const load = w.device.surface === "Browser" && tab.load === "Loaded" ? `${tab.id}:${tab.loadVersion}` : ""
@@ -830,19 +839,11 @@ effect function followBillPages(
     if (ended !== undefined) try Ref.set(waiting, { load, generation: c.generation, step: ended })
     const pending = try Ref.get(waiting)
     if (pending === undefined) return
+    if (pending.step !== undefined) return try answerStep(pending.step)
     const chatOpen = w.assistant.presentation !== "Closed"
     const graceQuiet = (c.turn === "Ready" && !c.voice) || c.turn === "Listening"
     const sheSpokeSince = c.generation !== pending.generation
     const newPage = pending.load === load
-    if (pending.step !== undefined) {
-      const { step } = pending
-      const movedOn = sheSpokeSince || c.exchange !== step.exchange || spokenTurns(w) !== step.turns
-      if (movedOn || step.ringed || !chatOpen) return try Ref.set(waiting, undefined)
-      if (!(try Effect.orDie(Effect.try(() => tappedStepStartsTurn({ ringed: step.ringed, chatOpen, graceQuiet, movedOn }))))) return
-      try Ref.set(waiting, undefined)
-      try onMoved(step.applied.outcome === "Applied" ? stepDone : stepNotDone)
-      return
-    }
     if (!active || !newPage || !chatOpen || sheSpokeSince) return try Ref.set(waiting, undefined)
     const shouldStart = isBill
       ? try Effect.orDie(Effect.try(() => pageStartsTurn({ billUnderWay: true, newPage, chatOpen, graceQuiet, sheSpokeSince })))

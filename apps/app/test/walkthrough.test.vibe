@@ -1721,7 +1721,8 @@ it("A step is done only on what the page shows: a kept entry, the chosen option,
   assert.deepStrictEqual({
     keptEntry: judge("fill", { hasInput: false }, seen("doc-1", { hasInput: true }), { entered: "2" }),
     droppedEntry: judge("fill", { hasInput: false }, seen("doc-1", { hasInput: false }), { entered: "2" }),
-    changedEntry: judge("fill", { hasInput: false }, seen("doc-1", { hasInput: true }), { entered: "2", typed: false }),
+    reformattedEntry: judge("fill", { hasInput: false }, seen("doc-1", { hasInput: true }), { entered: "ny", typed: false }),
+    refusedEntry: judge("fill", { hasInput: false }, seen("doc-1", { hasInput: false }), { entered: "2", typed: false }),
     readBackEntry: judge("fill", { hasInput: true }, seen("doc-1", { hasInput: true }), { entered: "2", typed: true }),
     replacedEntry: judge("fill", { hasInput: true }, seen("doc-1", { hasInput: true }), { entered: "2" }),
     clearedEntry: judge("fill", { hasInput: true }, seen("doc-1", { hasInput: false }), { entered: "" }),
@@ -1738,7 +1739,7 @@ it("A step is done only on what the page shows: a kept entry, the chosen option,
     overlayGone: judge("dismissBlocker", { tag: "button" }, seen("doc-1", { targetSelector: "#other" })),
     overlayStays: judge("dismissBlocker", { tag: "button" }, seen("doc-1", { tag: "button" }, { text: "Your orders are here" })),
   }, {
-    keptEntry: "Shown", droppedEntry: "NotShown", changedEntry: "NotShown", readBackEntry: "Shown", replacedEntry: "Unclear", clearedEntry: "Shown", entryOnAnotherPage: "Unclear",
+    keptEntry: "Shown", droppedEntry: "NotShown", reformattedEntry: "Unclear", refusedEntry: "NotShown", readBackEntry: "Shown", replacedEntry: "Unclear", clearedEntry: "Shown", entryOnAnotherPage: "Unclear",
     chosen: "Shown", notChosen: "NotShown", ticked: "Shown", notTicked: "Unclear", newPage: "Shown", newWords: "Shown", sameWords: "Unclear",
     scrolled: "Shown", atTheEnd: "Unclear", overlayGone: "Shown", overlayStays: "Unclear",
   })
@@ -1811,7 +1812,7 @@ it.live("A tapped website step begins her task when none is open, and a final bu
     effect function tapped(action: WebsiteAction) {
       return try performWebsiteAction({
         workspace: desk, setup, guide, cues: Option.none(), action, at: try desk.get(), pageSummary: try guide.currentSummary(),
-        herRequest: true, hasExplicitStage: false, beginOnly: false, refusalAtStart: undefined,
+        herRequest: true, tapped: true, hasExplicitStage: false, beginOnly: false, refusalAtStart: undefined,
       })
     }
     const before = (try desk.get()).execution.phase

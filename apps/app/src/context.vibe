@@ -173,7 +173,7 @@ const outcomes: Record<Outcome, string> = {
   NeedsPerson: "waits for the person: that step is private or out of reach, so ask them to finish it on the website and choose Continue",
   NeedsCommitApproval: "requires a current review of the terms. Wait for the tablet to allow the next step",
   BlockedOrigin: "was stopped because the website moved to another domain",
-  Unclear: "was sent to the website, but the page does not show whether it worked. Say so plainly, read the page as it is now, and do not say it was done. Do not choose the same step again unless the page shows it had no effect"
+  Unclear: "was sent to the website, but the page does not show whether it worked. Say so plainly, read the page as it is now, and do not say it was done. Choose the same step again only if the person asks for it again or the page now shows something else"
 }
 
 const mailTarget = (account: number, ref: string) => `mail:${account}:${ref}`
@@ -630,7 +630,7 @@ export function walkthroughStatusLines(
     }
     const last = history?.at(-1)
     if (last?.gateVerdict === "allowed" && !last.readbackVerified) {
-      lines.push(`The last step, ${last.action}${last.targetLabel ? ` “${last.targetLabel}”` : ""}, was sent, but the page did not show whether it worked. It is not done.`)
+      lines.push(`The last step, ${last.action}${last.targetLabel ? ` “${last.targetLabel}”` : ""}, was sent, but the page did not show whether it worked. Read the page as it is now, tell the person you could not tell, and choose that step again only if they ask for it again or the page now shows something else.`)
     }
     if (w.assistant.activity === "UserWait" || w.execution.phase === "Blocked") {
       lines.push("Waiting for the person to finish their private step on the website and choose Continue or tell you when they are done.")

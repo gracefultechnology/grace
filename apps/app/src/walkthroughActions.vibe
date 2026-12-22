@@ -62,11 +62,12 @@ export effect function performWebsiteAction(input: {
   readonly at: Workspace
   readonly pageSummary: RedactedPageSummary | undefined
   readonly herRequest: boolean
+  readonly tapped: boolean
   readonly hasExplicitStage: boolean
   readonly beginOnly: boolean
   readonly refusalAtStart: string | undefined
 }): WebsiteResult!! {
-  const { workspace, setup, guide, cues, action, at, hasExplicitStage, beginOnly, refusalAtStart } = input
+  const { workspace, setup, guide, cues, action, at, tapped, hasExplicitStage, beginOnly, refusalAtStart } = input
   const words = at.assistant.conversation.messages.findLast((message) => message.author === "HumanMessage")?.text ?? ""
   const owner = walkthroughOwner((try setup.get()).graceAccount)
   // spec/app/billCues.md, "Only the person presses the bill page's buttons"
@@ -100,17 +101,17 @@ export effect function performWebsiteAction(input: {
     case "walkthroughStep": {
       try ensureWalkthrough(guide, at, owner, words)
       if (action.operation === "fill" && Option.isSome(cues)) try cues.value.working(action.target)
-      return try walkthroughStepOutcome(workspace, guide, owner, try guide.step(walkthroughStepPayload(action)), autoStage)
+      return try walkthroughStepOutcome(workspace, guide, owner, try guide.step({ ...walkthroughStepPayload(action), tapped }), autoStage)
     }
     case "dismissBlocker": {
       try ensureWalkthrough(guide, at, owner, words)
-      return try walkthroughStepOutcome(workspace, guide, owner, try guide.dismissBlocker(action.target), autoStage)
+      return try walkthroughStepOutcome(workspace, guide, owner, try guide.dismissBlocker(action.target, tapped), autoStage)
     }
     case "fill": {
       if (!action.target || action.value === undefined) return { outcome: "OwnerRefused" }
       try ensureWalkthrough(guide, at, owner, words)
       if (Option.isSome(cues)) try cues.value.working(action.target)
-      return try walkthroughStepOutcome(workspace, guide, owner, try guide.step({ operation: "fill", target: action.target, value: action.value }), autoStage)
+      return try walkthroughStepOutcome(workspace, guide, owner, try guide.step({ operation: "fill", target: action.target, value: action.value, tapped }), autoStage)
     }
     case "stageCommitment": {
       try ensureWalkthrough(guide, at, owner, words)
@@ -128,7 +129,7 @@ export effect function performWebsiteAction(input: {
       }
       if (targetInfo.consequence === "PersonOnly" ||
           (targetInfo.consequence === "Routine" && matchedControl !== undefined && isRoutineProgressLabel(matchedControl.label))) {
-        return try walkthroughStepOutcome(workspace, guide, owner, try guide.step({ operation: "click", target: resolvedId }), false)
+        return try walkthroughStepOutcome(workspace, guide, owner, try guide.step({ operation: "click", target: resolvedId, tapped }), false)
       }
       const uncheckedAuth = findUncheckedAuthorizationCheckbox(summaryPage)
       if (uncheckedAuth !== undefined) {

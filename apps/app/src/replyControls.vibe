@@ -5,6 +5,7 @@ import { personOf } from "@repo/shared"
 import { sentBy } from "./actors.auth.vibe"
 import { brightnessChoice, muteChoice, volumeChoice } from "../gen/app__preferences.effect.vibe"
 import type { SettingsPage, Surface } from "../gen/app__shell.effect.vibe"
+import type { StepTap } from "../gen/app__conversation.effect.vibe"
 import {
   Machine as Workspaces,
   addReminderAction,
@@ -74,9 +75,7 @@ type Offered = { control: Control; bound: Bound }
 type Offer = { id: number; offered: readonly Offered[]; blocked?: Bound }
 
 // spec/app/conversation.md, "A website step she tapped starts one turn when it ends, unless she has moved on"
-export type EndedStep = { readonly applied: Applied; readonly ringed: boolean; readonly exchange: number; readonly turns: number }
-export const spokenTurns = (w: Workspace): number =>
-  w.assistant.conversation.messages.filter((message) => message.author !== "ActionMessage").length
+export type EndedStep = { readonly applied: Applied; readonly ringed: boolean; readonly tap: StepTap }
 
 export service ReplyControls {
   readonly ended: Stream.Stream<EndedStep>
@@ -520,21 +519,21 @@ export const replyControls = Layer.effect(ReplyControls, effect {
   effect function runWebsiteAction(action: WebsiteAction): boolean!! {
     if (Option.isNone(walkthrough)) return false
     const at = try desk.get()
+    const { generation, draftRevision } = at.assistant.conversation
+    const pausesBefore = try walkthrough.value.ownPauses()
     const { outcome, detail, target } = try performWebsiteAction({
       workspace: desk, setup, guide: walkthrough.value, cues, action, at, pageSummary: try walkthrough.value.currentSummary(),
-      herRequest: true, hasExplicitStage: false, beginOnly: false, refusalAtStart: undefined,
+      herRequest: true, tapped: true, hasExplicitStage: false, beginOnly: false, refusalAtStart: undefined,
     })
     const operation = action.kind === "walkthroughStep" ? action.operation : action.kind === "fill" ? "fill" : "click"
     // spec/app/billCues.md, "Grace points at observed controls and leaves sign-in and consequential actions to me"
     const hers = outcome === "NeedsPerson" && target !== undefined ? handoffGuide(operation, target) : undefined
     const cue = Option.isSome(cues) && (hers !== undefined || operation === "fill") ? try cues.value.afterReply("", hers) : undefined
     const ringed = hers !== undefined && cue !== undefined && cue.tag !== "NoCue"
-    if (action.kind !== "beginTask") {
-      try PubSub.publish(ended, {
-        applied: { action, outcome, ...(detail === undefined ? {} : { detail }) }, ringed,
-        exchange: at.assistant.conversation.exchange, turns: spokenTurns(at),
-      })
-    }
+    try PubSub.publish(ended, {
+      applied: { action, outcome, ...(detail === undefined ? {} : { detail }) }, ringed,
+      tap: { generation: generation + (try walkthrough.value.ownPauses()) - pausesBefore, draftRevision },
+    })
     return outcome === "Applied" || outcome === "Unclear" || ringed ||
       (outcome === "NeedsCommitApproval" && (try desk.get()).commitment.stage === "Guarded")
   }

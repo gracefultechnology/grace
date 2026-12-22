@@ -302,7 +302,7 @@ effect function performWalkthroughAction(
   }
   const done = try performWebsiteAction({
     workspace, setup, guide, cues, action, at: s.workspace, pageSummary: s.pageSummary,
-    herRequest: conversation.origin === "HerRequest", hasExplicitStage, beginOnly, refusalAtStart,
+    herRequest: conversation.origin === "HerRequest", tapped: false, hasExplicitStage, beginOnly, refusalAtStart,
   })
   return { outcome: done.outcome, ...(done.detail === undefined ? {} : { detail: done.detail }) }
 }

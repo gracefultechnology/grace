@@ -326,15 +326,20 @@ const isToggle = (item: PageElement): boolean =>
 const toggleState = (item: PageElement): string => JSON.stringify([item.checked, item.selected, item.pressed])
 
 /** @throws {never} */
-export function pageShows({ documentId, result }: LinkObservation): string {
+export function pageContent({ result }: LinkObservation): string {
   return JSON.stringify([
-    documentId, result.url, result.title, result.text, result.structuredRegions?.pageHeading,
+    result.url, result.title, result.text, result.structuredRegions?.pageHeading,
     result.blockers.map((item) => [item.kind, item.label, item.text]),
     result.elements.map((item) => [
       item.targetSelector, item.frame?.index, item.label, item.href, item.value, item.hasInput, item.disabled,
       item.checked, item.selected, item.pressed, item.expanded, item.options?.map((option) => option.selected),
     ]),
   ])
+}
+
+/** @throws {never} */
+export function pageShows(observation: LinkObservation): string {
+  return observation.documentId + pageContent(observation)
 }
 
 const pageView = ({ result }: LinkObservation): string =>
@@ -357,10 +362,10 @@ export function stepEvidence(step: {
   const control = target.targetSelector && found.length === 1 ? found[0] : undefined
   const samePage = before.documentId === after.documentId
   if (operation === "fill") {
-    if (step.typed !== undefined) return step.typed ? "Shown" : "NotShown"
+    if (step.typed) return "Shown"
     if (!samePage || control?.hasInput === undefined) return "Unclear"
     if (entered === "" || !control.hasInput) return (entered === "") === !control.hasInput ? "Shown" : "NotShown"
-    return target.hasInput === false ? "Shown" : "Unclear"
+    return step.typed === undefined && target.hasInput === false ? "Shown" : "Unclear"
   }
   if (operation === "select") {
     const chosen = control?.options?.filter((option) => option.selected) ?? []
