@@ -25,6 +25,7 @@ person using Companion can submit a native service request.
 - [Website messages, downloads, file choices, site permissions and sign-ins](./websiteRequests.md)
 - [Android Back and launcher Home keys](./deviceKeys.md)
 - [Conversation, voice, typed input and reading continuity](./conversation.md)
+- [Characters she says into a box](./spokenEntry.md)
 - [Hey Grace, sleep wake and unanswered listening](./wake.md)
 - [One assistance task, compact and expanded presentation](./assistant.md)
 - [Shared conversation controls and service-result routing](./interaction.md)
