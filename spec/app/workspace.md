@@ -3188,6 +3188,48 @@ pure val eval_witness_canObserveCommitmentTap = (
 )
 ```
 
+### Her tap is seen when the reviewed page gives way after Grace pointed
+
+Once Margaret has said yes to the read-back and Grace has pointed at the
+button, a new page opening in the same tab is recorded as her tap on it, for
+the page, task, revision and attempt in view, and the new page then belongs
+to checking the result. It records a request that may have been sent, never
+one that was paid. A page this tab already showed, a page whose address says
+it goes back to edit or change the request, to the cart, or signs her out, a
+reload, an address she typed and a page in another tab are not her tap: they
+take her yes away as any other page change does. While she decides, Grace
+looks now and then, for a minute and a half, for a result shown on the same
+page with the button gone, and records that the same way.
+
+After a tap Grace looks at the page five times while it settles, and then
+stops. If nothing on it proves the result, the result stays not known, and
+Grace offers no second payment. A page that looks as if nothing was sent is
+not recorded as such unless she asks Grace to check again.
+
+```quint
+type ReviewReplaced = { unexpected: UnexpectedNavigation, leadsBack: bool }
+pure def commitmentTokensNow(w: Workspace): CommitmentTokens = {
+  deviceVersion: w.device.contextVersion, browserRevision: w.browser.revision, taskVersion: w.assistant.workVersion,
+  revision: w.commitment.revision, attempt: w.commitment.attempt
+}
+pure def replacesReviewedPage(w: Workspace, reviewReplaced: ReviewReplaced, by: WorkspaceActor): bool =
+  canUnexpectedPage(w, reviewReplaced.unexpected, by) and CM::mayPointAtSubmit(w.commitment) and not(reviewReplaced.leadsBack) and
+  reviewReplaced.unexpected.destination != "" and
+  not(B::activeTab(w.browser).history.includes(reviewReplaced.unexpected.destination)) and
+  canObserveCommitmentTap(w, commitmentTokensNow(w), by)
+pure def lawAReplacedReviewMayHaveBeenSentAndIsNeverPaid(w: Workspace, reviewReplaced: ReviewReplaced, by: WorkspaceActor): bool =
+  val tapped = observeCommitmentTap(w, commitmentTokensNow(w), by)
+  replacesReviewedPage(w, reviewReplaced, by) implies
+    (tapped.commitment.result == CM::Unknown and tapped.commitment.stage == CM::Checking and tapped.commitment.dispatched and
+     tapped.commitment.attempt == w.commitment.attempt and tapped.commitment.durable == w.commitment.durable)
+pure def lawNoTapIsSeenBeforeHerYesOrOnTheWayBack(w: Workspace, reviewReplaced: ReviewReplaced, by: WorkspaceActor): bool =
+  (not(w.commitment.confirmed) or reviewReplaced.leadsBack or reviewReplaced.unexpected.id != w.browser.selected or
+    B::activeTab(w.browser).history.includes(reviewReplaced.unexpected.destination))
+  implies not(replacesReviewedPage(w, reviewReplaced, by))
+pure val reviewReplacedValues = Set(true, false).map(leadsBack => { unexpected: herSamePage.unexpected, leadsBack: leadsBack })
+  .union(Set("", "https://utility.example").map(destination => { unexpected: { ...herSamePage.unexpected, destination: destination }, leadsBack: false }))
+```
+
 ### Verified provider outcomes finish the task while storage retains the payment record
 
 Scheduled, Accepted and Completed finish the requested submission task but

@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { assert, describe, it } from "@effect/vitest"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
+import { TestClock } from "effect/testing"
 import { ExperimentalNodeFileSystem } from "vibelang-runtime/experimental/platform-node"
 import * as PasswordViews from "../gen/app.effect.vibe"
 import * as Accounts from "../gen/app__accounts.effect.vibe"
@@ -1238,6 +1239,36 @@ describe("Grace story-driven QA coverage", () => {
           })
         }
       }
+    }
+  })
+
+  // spec/app/workspace.md, "Her tap is seen when the reviewed page gives way after Grace pointed"
+  it.effect("After her tap Grace looks for the result by herself, stops when the page never answers, and offers no second payment", () => effect {
+    const url = "https://shop.example/checkout"
+    let submitted = false
+    provide walkthroughLayer(url, "Your order", "e-pay", "Place order", "Order placed. Confirmation number ORD-55812. Total $84.20", () => submitted) {
+      const { desk, guide } = try stageShopOrder(url)
+      try guide.approveCommitment()
+      try guide.observeCommitmentTap()
+      submitted = true
+      try reportCorrelatedLoad(desk, "CommitmentProgress", `${url}/confirmed`)
+      for (let second = 0; second < 20; second += 1) try TestClock.adjust("1 second")
+      const { commitment } = try desk.get()
+      try Effect.try(() => assert.deepStrictEqual({ result: commitment.result, reference: commitment.reference }, { result: "Completed", reference: "ORD-55812" }))
+    }
+    provide walkthroughLayer(url, "Your order", "e-pay", "Place order") {
+      const { desk, guide } = try stageShopOrder(url)
+      try guide.approveCommitment()
+      try guide.observeCommitmentTap()
+      for (let second = 0; second < 60; second += 1) try TestClock.adjust("1 second")
+      const { commitment } = try desk.get()
+      const again = try stageOrder(guide, url, "owner-1", "order-2")
+      const after = (try desk.get()).commitment
+      try Effect.try(() => {
+        assert.deepStrictEqual({ stage: commitment.stage, result: commitment.result }, { stage: "Checking", result: "Unknown" })
+        assert.isFalse(again)
+        assert.deepStrictEqual({ ref: after.key.ref, attempt: after.attempt }, { ref: "order-1", attempt: 1 })
+      })
     }
   })
 

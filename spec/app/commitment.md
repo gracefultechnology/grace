@@ -182,6 +182,8 @@ pure def sometimesGraceMayPoint(p: Commitment): bool = mayPointAtSubmit(p)
 
 The person is always free to act on the website herself, with or without Grace's pointing. The trusted integration correlates her observed tap with this durable attempt, and that observation is the only way an attempt is submitted. A tap that escaped guidance must be reconciled as an unknown external attempt before more guidance is offered; the browser cannot be assumed to prevent every manual action. A tap while Susan's OK is needed and not given is still her tap: it is recorded as made without Susan's OK, so that Susan is told.
 
+She does not have to report her tap. After Grace has pointed at the button, the reviewed page giving way to a new page in the same tab, or its button going while the page itself says how the request ended, is what her tap does, so it is recorded as a tap that may have been sent, never as paid. Grace then looks at the page a few times while it settles and records only what the page proves. Going to Edit or Back, reloading, typing an address or changing tabs is not a tap ([workspace](./workspace.md), "Her tap is seen when the reviewed page gives way after Grace pointed"). "I tapped it on the website" stays for a tap Grace did not see.
+
 ```quint
 pure def canObserveManualSubmit(p: Commitment, observedAttempt: int, by: T::TaskActor): bool =
   p.stage == Guarded and observedAttempt == p.attempt and by == T::Host

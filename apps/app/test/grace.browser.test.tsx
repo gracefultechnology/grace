@@ -616,26 +616,35 @@ it.each(["thanks", "paid"] as const)("After my own tap the website's page is not
 // spec/app/workspace.md, "Her own tap that opens the next page of the task's website keeps the task going"
 it("A page change while her order is under review pauses the task and sends nothing", () => walkthroughApproval(false, "left"));
 
-async function walkthroughApproval(household: boolean, ending?: "thanks" | "paid" | "left") {
+// spec/app/workspace.md, "Her tap is seen when the reviewed page gives way after Grace pointed"
+it.each(["next page", "same page"] as const)("Her tap on the button Grace pointed at is seen without her reporting it, and the result comes by itself (%s)", (ending) => walkthroughApproval(false, ending));
+
+// spec/app/workspace.md, "Her tap is seen when the reviewed page gives way after Grace pointed"
+it("Going back to edit after Grace pointed is not taken for her tap", () => walkthroughApproval(false, "edited"));
+
+async function walkthroughApproval(household: boolean, ending?: "thanks" | "paid" | "left" | "next page" | "same page" | "edited") {
   const pointed: string[] = [];
   const dispatched: string[] = [];
   const { secret } = await Effect.runPromise(Effect.provide(signIn(cloud), client));
-  let stage: "login" | "elsewhere" | "account" | "review" | "confirmed" = "login";
+  let stage: "login" | "elsewhere" | "account" | "review" | "edit" | "confirmed" = "login";
   let domRevision = 1;
+  const pageShown = () => stage === "confirmed" && ending === "same page" ? "review" : stage;
   const urlFor = () => stage === "login"
     ? "https://portal.example/pay"
     : stage === "elsewhere"
     ? "https://cards.example/offer"
     : stage === "account"
     ? "https://portal.example/orders"
-    : stage === "review"
+    : pageShown() === "review"
       ? "https://portal.example/pay/review"
+      : stage === "edit"
+      ? "https://portal.example/pay/edit?order=1"
       : "https://portal.example/pay/confirmed";
   const surface = androidPagePluginAtItsBoundary({
     controlPage: ({ command }) => {
       if (command.subaction === "snapshot") {
         return Promise.resolve({
-          documentId: `doc-${stage}`,
+          documentId: `doc-${pageShown()}`,
           frameScope: "main",
           result: {
             snapshotId: `snap-${stage}-${domRevision}`,
@@ -674,7 +683,7 @@ async function walkthroughApproval(household: boolean, ending?: "thanks" | "paid
       }
       if (command.subaction === "guide") {
         if (command.guidance?.kind === "show") pointed.push(command.guidance.nodeId);
-        return Promise.resolve({ documentId: "doc-" + stage, frameScope: "main", result: { accepted: true } });
+        return Promise.resolve({ documentId: "doc-" + pageShown(), frameScope: "main", result: { accepted: true } });
       }
       dispatched.push(command.subaction);
       domRevision += 1;
@@ -890,6 +899,28 @@ async function walkthroughApproval(household: boolean, ending?: "thanks" | "paid
     dispatched: workspace().commitment.dispatched,
   })).toEqual({ stage: "Guarded", confirmed: true, dispatched: false });
 
+  const result = () => {
+    const { stage: at, result: found, reference } = workspace().commitment;
+    return { at, found, reference };
+  };
+  if (ending === "edited") {
+    await herPage("edit");
+    await expect.poll(() => workspace().assistant.activity).toBe("Paused");
+    expect(workspace().commitment).toMatchObject({ stage: "Guarded", dispatched: false, confirmed: false });
+    expect(dispatched).toEqual([]);
+    return;
+  }
+  if (ending === "next page" || ending === "same page") {
+    if (ending === "next page") await herPage("confirmed");
+    else {
+      stage = "confirmed";
+      domRevision += 1;
+    }
+    await expect.poll(result, { timeout: 8000 }).toEqual({ at: "Resolved", found: "Completed", reference: "PAY-98421" });
+    await expect.element(ui.getByText("Completed", { exact: true })).toBeVisible();
+    expect(dispatched).toEqual([]);
+    return;
+  }
   if (ending !== undefined) {
     await tap(observedTap);
     await expect.poll(() => workspace().commitment.stage).toBe("Checking");
@@ -898,17 +929,13 @@ async function walkthroughApproval(household: boolean, ending?: "thanks" | "paid
     surface.started(urlFor());
     surface.finished(urlFor());
     await expect.poll(() => workspace().browser.tabs[0]?.load).toBe("Loaded");
-    await tap(ui.getByRole("button", { name: "Check again", exact: true }));
-    const result = () => {
-      const { stage: at, result: found, reference } = workspace().commitment;
-      return { at, found, reference };
-    };
     if (ending === "thanks") {
+      await tap(ui.getByRole("button", { name: "Check again", exact: true }));
       await expect.element(ui.getByText(noNumberWords, { exact: true })).toBeVisible();
       expect(result()).toEqual({ at: "Checking", found: "Unknown", reference: "" });
       expect(ui.getByText("Completed", { exact: true }).query()).toBeNull();
     } else {
-      await expect.poll(result).toEqual({ at: "Resolved", found: "Completed", reference: "PAY-98421" });
+      await expect.poll(result, { timeout: 8000 }).toEqual({ at: "Resolved", found: "Completed", reference: "PAY-98421" });
       expect(ui.getByText(noNumberWords, { exact: true }).query()).toBeNull();
     }
     expect(dispatched).toEqual([]);
