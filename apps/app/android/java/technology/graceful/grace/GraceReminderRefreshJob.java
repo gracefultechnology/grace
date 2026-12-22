@@ -13,6 +13,6 @@ public final class GraceReminderRefreshJob extends GraceBackgroundJob {
  @Override void work(Context context) throws Exception {
   if (GracePower.get(context).saving() || GraceRemindersPlugin.isForeground(context)) return;
   ManagedCalendarReminders.reconcile(context).get();
-  TabletReminderAlarms.look(context);
+  GraceDueWake.bringForward(context, TabletReminderAlarms.look(context));
  }
 }

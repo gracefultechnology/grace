@@ -113,14 +113,14 @@ export effect function waitingReminders(options: {
   }
 
   // spec/app/calendar.md, "A tablet that starts without internet keeps the last list the household confirmed"
-  effect function confirm(reminders: readonly TabletReminder[]) {
+  effect function confirm(account: string, reminders: readonly TabletReminder[]) {
     try Ref.set(listed, reminders)
-    try kept.save(try homeNow(), reminders)
+    try kept.save(account, try homeNow(), reminders)
   }
 
   effect function restore() {
     if ((try Ref.get(listed)) !== undefined) return undefined
-    const saved = kept.restore() catch () => undefined
+    const saved = kept.restore(try Clock.currentTimeMillis) catch () => undefined
     if (!saved) return undefined
     try Ref.set(restored, saved.household)
     const read = Effect.as(open(), true) catch () => false
@@ -180,6 +180,7 @@ export effect function waitingReminders(options: {
         continue
       }
       const epoch = enclave.currentEpoch()
+      const account = enclave.currentAccountId()
       let status = 0
       const reply = Effect.timeout(enclave.postReminders({ ...body, expectedRevision }), "5 seconds") catch effect (err) => {
         status = err instanceof EnclaveRequestError ? err.status : 0
@@ -189,7 +190,7 @@ export effect function waitingReminders(options: {
       if (reply && String(reply.householdId) === home && typeof reply.revision === "number" && reply.revision > expectedRevision) {
         try Ref.set(revision, reply.revision)
         try Ref.set(options.alerts, familyAlertsIn(reply))
-        try confirm(applied.reminders)
+        try confirm(account, applied.reminders)
         try settle(rest)
         continue
       }
@@ -210,9 +211,12 @@ export effect function waitingReminders(options: {
   }
 
   return {
-    send, close, claim, restore,
+    send, close, claim, restore, looked: kept.looked,
     fromTablet: () => effect {
       return (try Ref.get(restored)) !== ""
+    },
+    changed: () => effect {
+      return (try Ref.get(waiting)).length > 0
     },
     idle: () => effect {
       return (try Ref.get(opened)) !== undefined && (try Ref.get(waiting)).length === 0
@@ -234,9 +238,12 @@ export effect function waitingReminders(options: {
       try settle((try Ref.get(waiting)).filter((other) => other !== item))
     },
     receive: effect (reminders: readonly TabletReminder[], shown: readonly TabletReminder[]) => {
+      const epoch = enclave.currentEpoch()
+      const account = enclave.currentAccountId()
       open() catch () => undefined
+      if (epoch !== enclave.currentEpoch()) return undefined
       try Ref.set(restored, "")
-      try confirm(reminders)
+      try confirm(account, reminders)
       return try overlaid(shown)
     },
     reopen: effect (shown: readonly TabletReminder[]) => {
@@ -246,7 +253,7 @@ export effect function waitingReminders(options: {
     },
     note: effect (reminder: TabletReminder) => {
       const reminders = try Ref.get(listed)
-      if (reminders) try confirm(reminders.map((r) => r.id === reminder.id ? reminder : r))
+      if (reminders) try confirm(enclave.currentAccountId(), reminders.map((r) => r.id === reminder.id ? reminder : r))
     },
   }
 }

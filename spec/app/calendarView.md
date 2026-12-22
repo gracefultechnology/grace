@@ -1275,7 +1275,7 @@ Android keeps one schedule for general reminders and saved appointments on
 this tablet. It receives only the owner's alarm times, whether each repeats
 weekly and whether it stays at a fixed instant when the time zone changes.
 While Grace is not in front, Android may look for the owner's reminder times
-itself and keeps the same three things
+itself, and this schedule keeps the same three things
 ([calendar](./calendar.md), "A sleeping tablet looks for changed reminders
 about every fifteen minutes").
 An appointment uses its committed alert instant. A draft cannot replace it.
@@ -1295,7 +1295,10 @@ choice about it at each start and each change, so an alarm that rings before
 her page is running keeps to it ([notices](./notices.md)). If the sheet is already up when Android sends
 `tabletDue`, her page asks again, and a request Android does not answer is
 made again within 30 seconds. Until the account and the household's plans
-have been read she does not know what is due, so the notification stays.
+have been read she does not know what is due, so the notification stays. The
+list a tablet keeps for a start without internet does not count as read
+([calendar](./calendar.md), "A tablet that starts without internet keeps the
+last list the household confirmed").
 Reminders and appointments share that one notification, so it then stays
 even beside an appointment notice in Grace. A notification never marks a
 task done. Deleting or answering a reminder cancels its pending alert for

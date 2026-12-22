@@ -102,6 +102,70 @@ public final class TabletReminderNoticeInstrumentedTest {
   }
  }
 
+ private static GraceOwnerRead.Reply household(int revision, JSONArray alarms) throws Exception {
+  return new GraceOwnerRead.Reply(200, new JSONObject().put("householdId", "home").put("revision", revision)
+   .put("reminders", new JSONArray().put(new JSONObject().put("id", "walk").put("title", "Private walk").put("timeIso", "08:00")))
+   .put("tabletAlarms", alarms).toString());
+ }
+
+ private static JSONArray once(long at) throws Exception {
+  return new JSONArray().put(new JSONObject().put("at", at).put("weekly", false));
+ }
+
+ private interface Looking { void run() throws Exception; }
+
+ private void withNothingHeld(Looking look) throws Exception {
+  var answers = GraceRecordStorePlugin.record(target, "reminders");
+  var plans = GraceRecordStorePlugin.record(target, "reminder-plans");
+  String waiting = GraceRecordStorePlugin.load(answers).value();
+  String kept = GraceRecordStorePlugin.load(plans).value();
+  var session = GracePasswordsOwner.stableSession(target);
+  String account = session == null ? "" : session.accountId();
+  try {
+   GraceRecordStorePlugin.overwrite(answers, "");
+   GraceRecordStorePlugin.overwrite(plans, "");
+   TabletReminderAlarms.sync(target, account, new JSONArray());
+   look.run();
+  } finally {
+   TabletReminderAlarms.sync(target, account, new JSONArray());
+   GraceRecordStorePlugin.overwrite(answers, waiting == null ? "" : waiting);
+   GraceRecordStorePlugin.overwrite(plans, kept == null ? "" : kept);
+  }
+ }
+
+ // spec/app/calendar.md, "A sleeping tablet looks for changed reminders about every fifteen minutes"
+ // spec/app/calendar.md, "A tablet that starts without internet keeps the last list the household confirmed"
+ @Test public void aLookKeepsTheListWithItsTimesAndARefusalErasesBoth() throws Exception {
+  withNothingHeld(() -> {
+   long later = System.currentTimeMillis() + 3_600_000;
+   var before = TabletReminderAlarms.held(target);
+   TabletReminderAlarms.take(target, "hers", "device", household(7, once(later)), before);
+   var taken = TabletReminderAlarms.held(target);
+   assertEquals(later, new JSONObject(taken.alarms()).getJSONArray("alarms").getJSONObject(0).getLong("at"));
+   assertFalse(taken.alarms().contains("Private walk"));
+   var kept = new JSONObject(taken.plans().value());
+   assertEquals("hers", kept.getString("account"));
+   assertEquals("home", kept.getJSONObject("reply").getString("householdId"));
+   assertEquals(7, kept.getJSONObject("reply").getInt("revision"));
+   assertEquals("Private walk", kept.getJSONObject("reply").getJSONArray("reminders").getJSONObject(0).getString("title"));
+   TabletReminderAlarms.take(target, "hers", "device", household(8, new JSONArray()), before);
+   assertEquals(taken, TabletReminderAlarms.held(target));
+   TabletReminderAlarms.take(target, "hers", "device", new GraceOwnerRead.Reply(403, "{}"), taken);
+   assertNull(TabletReminderAlarms.held(target).alarms());
+   assertEquals("", TabletReminderAlarms.held(target).plans().value());
+  });
+ }
+
+ // spec/app/calendar.md, "A sleeping tablet looks for changed reminders about every fifteen minutes"
+ @Test public void aReminderThatComesDueDuringTheLookIsAskedAtOnce() throws Exception {
+  withNothingHeld(() -> {
+   var due = TabletReminderAlarms.take(target, "hers", "device", household(7, once(System.currentTimeMillis() - 1_000)), TabletReminderAlarms.held(target));
+   if (GraceDeviceOwner.manages(target)) assertEquals(TabletReminderAlarms.Due.REMINDER, due);
+   else assertPosted(true);
+   assertNull(TabletReminderAlarms.held(target).alarms());
+  });
+ }
+
  private Notification notice() {
   return Arrays.stream(target.getSystemService(NotificationManager.class).getActiveNotifications())
    .filter(shown -> shown.getId() == TabletReminderAlarms.ID).findFirst().orElseThrow().getNotification();

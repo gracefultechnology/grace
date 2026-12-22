@@ -13,7 +13,6 @@ import android.os.Build;
 import java.io.File;
 import java.time.Instant;
 import java.time.ZoneId;
-import java.util.Objects;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -153,22 +152,42 @@ final class TabletReminderAlarms {
   return waiting != null && !waiting.isEmpty();
  }
 
- static void look(Context context) throws Exception {
+ record Held(String alarms, GraceRecordStorePlugin.Stored plans) {}
+
+ static Held held(Context context) throws Exception {
+  return new Held(store(context).read(KEY), GraceRecordStorePlugin.load(plansRecord(context)));
+ }
+
+ private static File plansRecord(Context context) { return GraceRecordStorePlugin.record(context, "reminder-plans"); }
+
+ // spec/app/calendar.md, "A tablet that starts without internet keeps the last list the household confirmed"
+ static String keptList(String account, JSONObject reply) throws Exception {
+  return new JSONObject().put("account", account).put("reply", new JSONObject().put("householdId", String.valueOf(reply.get("householdId")))
+   .put("revision", reply.getInt("revision")).put("reminders", reply.getJSONArray("reminders"))).toString();
+ }
+
+ static Due take(Context context, String account, String owner, GraceOwnerRead.Reply reply, Held before) throws Exception {
+  var body = reply.status() == 200 ? new JSONObject(reply.body()) : null;
+  var times = body == null ? new JSONArray() : body.optJSONArray("tabletAlarms");
+  var look = afterLook(reply.status(), answersWait(context), ringing(before.alarms(), System.currentTimeMillis()), !before.equals(held(context)));
+  if (times == null || look == Look.KEEP) return Due.NOTHING;
+  GraceRecordStorePlugin.commit(plansRecord(context), before.plans().revision(), look == Look.TAKE ? keptList(account, body) : "");
+  return delivered(context, update(context, lookedFor(owner, times, before.alarms())));
+ }
+
+ static Due look(Context context) throws Exception {
   CloudDeviceAccount.Session session;
-  String held;
+  Held before;
   synchronized (GracePasswordsOwner.class) {
    session = GracePasswordsOwner.stableSession(context);
-   held = store(context).read(KEY);
+   before = held(context);
   }
-  if (session == null || BuildConfig.ENCLAVE_API_ORIGIN.isBlank() || answersWait(context)) return;
+  if (session == null || BuildConfig.ENCLAVE_API_ORIGIN.isBlank() || answersWait(context)) return Due.NOTHING;
   var reply = GraceEnclaveRequest.send(context, session.accountId(), "GET", "/api/product/enclave/reminders", null);
   if (reply.status() >= 500) throw new IllegalStateException("The household did not answer");
-  var plans = reply.status() == 200 ? new JSONObject(reply.body()).optJSONArray("tabletAlarms") : new JSONArray();
   synchronized (GracePasswordsOwner.class) {
-   if (plans == null || !session.equals(GracePasswordsOwner.stableSession(context)) || GraceRemindersPlugin.isForeground(context)) return;
-   boolean changed = !Objects.equals(held, store(context).read(KEY));
-   if (afterLook(reply.status(), answersWait(context), ringing(held, System.currentTimeMillis()), changed) == Look.KEEP) return;
-   update(context, lookedFor(ManagedCalendarReminders.ownerPrefix(session), plans, held));
+   if (!session.equals(GracePasswordsOwner.stableSession(context)) || GraceRemindersPlugin.isForeground(context)) return Due.NOTHING;
+   return take(context, session.accountId(), ManagedCalendarReminders.ownerPrefix(session), reply, before);
   }
  }
 
@@ -184,9 +203,12 @@ final class TabletReminderAlarms {
     context.getSystemService(AlarmManager.class).cancel(token(context));
     return Due.NOTHING;
    }
-   var due = update(context, state);
-   return due != Due.NOTHING && announce(context, GraceDueWake.delivery(context), due) ? due : Due.NOTHING;
+   return delivered(context, update(context, state));
   }
+ }
+
+ private static Due delivered(Context context, Due due) {
+  return due != Due.NOTHING && announce(context, GraceDueWake.delivery(context), due) ? due : Due.NOTHING;
  }
 
  static boolean announce(Context context, GraceDueWake.Delivery delivery, Due due) {

@@ -1,61 +1,67 @@
 // spec/app/calendar.md, "A tablet that starts without internet keeps the last list the household confirmed"
 import type { EnclaveSyncClient } from "../enclaveClient.vibe"
 import type { KeptReminderRecords } from "../preferencesPlugin.ts"
-import { savedReminder } from "./reminderPlans.vibe"
+import { parseHydratedReminders, savedReminder } from "./reminderPlans.vibe"
 import type { TabletReminder } from "./reminders.ts"
 import { tabletRecord } from "./tabletRecord.vibe"
 
-const Kept = Schema.fromJsonString(Schema.Struct({
-  account: Schema.String, household: Schema.NonEmptyString, reminders: Schema.Array(Schema.Unknown),
-}))
+const HouseholdReply = Schema.Struct({ householdId: Schema.NonEmptyString, revision: Schema.Int, reminders: Schema.Array(Schema.Unknown) })
+const Kept = Schema.fromJsonString(Schema.Union([
+  Schema.Struct({ account: Schema.String, household: Schema.NonEmptyString, reminders: Schema.Array(Schema.Unknown) }),
+  Schema.Struct({ account: Schema.String, reply: HouseholdReply }),
+]))
 
 export function keptReminders(enclave: EnclaveSyncClient, records: KeptReminderRecords | undefined) {
   const store = records && tabletRecord({
     read: () => records.read({ name: "reminder-plans" }),
     write: (revision, value) => records.write({ name: "reminder-plans", revision, value }),
   })
-  let written: string | undefined = undefined
+  let unwritten: { readonly account: string; readonly value: string } | undefined = undefined
   let claimedFor: string | undefined = undefined
-  let mustErase = false
 
-  effect function write(value: string) {
-    if (!store || (value === written && !mustErase)) return
-    written = undefined
+  effect function write(account: string, value: string) {
+    if (!store) return
+    unwritten = { account, value }
     try store.write(value)
-    written = value
-    mustErase = false
+    unwritten = undefined
   }
 
   effect function own() {
     if (!store) return undefined
     const account = enclave.currentAccountId()
-    if (mustErase) try write("")
-    const raw = written ?? (try store.read())
+    if (unwritten) try write(account, unwritten.account === account ? unwritten.value : "")
+    const raw = try store.read()
+    if (account !== enclave.currentAccountId()) return undefined
     const saved = Option.getOrUndefined(Schema.decodeUnknownOption(Kept)(raw))
-    written = raw
-    if (saved?.account !== account) {
-      if (raw) try write("")
-      claimedFor = account
-      return undefined
-    }
+    const mine = saved?.account === account ? saved : undefined
+    if (raw && !mine) try write(account, "")
     claimedFor = account
-    return {
-      household: saved.household,
-      reminders: saved.reminders.flatMap((row): TabletReminder[] => Option.match(Schema.decodeUnknownOption(savedReminder)(row), { onNone: () => [], onSome: (r) => [r] })),
-    }
+    return mine
   }
 
   return {
-    restore: own,
-    save: effect (household: string, reminders: readonly TabletReminder[]) => {
-      if (household) write(JSON.stringify({ account: enclave.currentAccountId(), household, reminders })) catch () => undefined
+    restore: effect (now: number) => {
+      const saved = try own()
+      if (!saved) return undefined
+      if ("reply" in saved) return { household: saved.reply.householdId, reminders: parseHydratedReminders(saved.reply, now) }
+      return {
+        household: saved.household,
+        reminders: saved.reminders.flatMap((row): TabletReminder[] => Option.match(Schema.decodeUnknownOption(savedReminder)(row), { onNone: () => [], onSome: (r) => [r] })),
+      }
+    },
+    // spec/app/calendar.md, "A sleeping tablet looks for changed reminders about every fifteen minutes"
+    looked: effect (revision: number) => {
+      const saved = own() catch () => undefined
+      return saved && "reply" in saved && saved.reply.revision > revision ? saved.reply : undefined
+    },
+    save: effect (account: string, household: string, reminders: readonly TabletReminder[]) => {
+      if (household && account === enclave.currentAccountId()) write(account, JSON.stringify({ account, household, reminders })) catch () => undefined
     },
     erase: () => effect {
-      mustErase = true
-      write("") catch () => undefined
+      write(enclave.currentAccountId(), "") catch () => undefined
     },
     claim: () => effect {
-      if (mustErase || claimedFor !== enclave.currentAccountId()) Effect.asVoid(own()) catch () => undefined
+      if (unwritten || claimedFor !== enclave.currentAccountId()) Effect.asVoid(own()) catch () => undefined
     },
   }
 }

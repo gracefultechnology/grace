@@ -245,13 +245,12 @@ public class GraceRemindersPlugin extends ReminderPlugin {
    String id = intent.getStringExtra(CONFIGURATION.idExtra);
    if (id == null) {
     try {
-     var due = TabletReminderAlarms.receive(context);
-     if (due != TabletReminderAlarms.Due.NOTHING) GraceDueWake.bringForward(context, due == TabletReminderAlarms.Due.REMINDER);
+     GraceDueWake.bringForward(context, TabletReminderAlarms.receive(context));
     }
     catch (Exception unavailable) { Log.w("GraceReminders", "Tablet reminders unavailable"); }
     if (TabletReminderAlarms.ACTION.equals(intent.getAction())) return;
    }
-   if (forwarded(context, intent, id)) GraceDueWake.bringForward(context, false);
+   if (forwarded(context, intent, id)) GraceDueWake.bringForward(context, TabletReminderAlarms.Due.APPOINTMENT);
   }
 
   private static boolean forwarded(Context context, Intent intent, String id) {

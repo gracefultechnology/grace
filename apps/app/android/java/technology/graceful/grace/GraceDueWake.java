@@ -37,10 +37,11 @@ final class GraceDueWake {
   return dimmed && night >= 0 ? Math.min(chosen, night) : chosen;
  }
 
- static void bringForward(Context context, boolean reminder) {
+ static void bringForward(Context context, TabletReminderAlarms.Due due) {
+  if (due == TabletReminderAlarms.Due.NOTHING) return;
   deliver(() -> {
    light(context);
-   GraceDueChime.alarm(context, reminder);
+   GraceDueChime.alarm(context, due == TabletReminderAlarms.Due.REMINDER);
    launch(context);
   }, () -> GraceRemindersPlugin.isForeground(context), BuildConfig.DUE_ARRIVAL_MS);
  }

@@ -4,7 +4,7 @@ import { TestClock } from "effect/testing";
 import { act } from "react";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { cdp, page, userEvent } from "vitest/browser";
-import type { AccountStatus, TabletEnclaveRequest } from "../src/accountPlugin.ts";
+import type { AccountStatus, ReminderPlugin, TabletEnclaveRequest } from "../src/accountPlugin.ts";
 import { application } from "../src/app.vibe";
 import { CarePlatform } from "../src/carePlatform.vibe";
 import { testRidesFixture } from "./careFixtures.ts";
@@ -1072,13 +1072,16 @@ it("Answers given offline survive a restart, reach the household once and in ord
   expect(Object.keys(localStorage).some((key) => key.includes("waiting-reminders"))).toBe(false);
 });
 
+type AlarmSchedule = Parameters<NonNullable<ReminderPlugin["syncTabletReminders"]>>[0];
+
 function awayFromHousehold(owner: string, reminders: readonly Record<string, unknown>[]) {
   const householdId = `household-${owner}`;
   localStorage.clear();
   onTestFinished(() => { vi.useRealTimers(); localStorage.clear(); });
   const listeners = new Set<(status: AccountStatus) => void>();
   const status = (accountId: string): AccountStatus => ({ kind: "signedIn", voiceDisclosureScope: "verified-owner", mailLease: { accountId, leaseVersion: "lease" } });
-  const home = { online: true, denied: false, conflicts: false, readable: true, reads: 0, refusals: 0, revision: 1, reminders: [...reminders], sent: [] as Record<string, unknown>[], record: { revision: 0, value: "" }, plans: { revision: 0, value: "" } };
+  const home = { online: true, denied: false, conflicts: false, readable: true, reads: 0, refusals: 0, revision: 1, reminders: [...reminders], sent: [] as Record<string, unknown>[], record: { revision: 0, value: "" }, plans: { revision: 0, value: "" },
+    kept: [] as string[], alarms: [] as AlarmSchedule[], cleared: 0, held: undefined as Promise<void> | undefined, holding: false, answered: undefined as (() => void) | undefined };
   const reply = (body: object, code = 200) => Promise.resolve({ status: code, body: JSON.stringify(body) });
   const accept = (body: Record<string, unknown>) => {
     home.sent.push(body);
@@ -1101,8 +1104,24 @@ function awayFromHousehold(owner: string, reminders: readonly Record<string, unk
     return ManagedRuntime.make(application(undefined, undefined, {
       native: true,
       enclaveOrigin: "https://enclave.grace.test",
+      reminders: {
+        syncTabletReminders: (input) => { home.alarms.push(input); return Promise.resolve(); },
+        clearTabletDue: () => { home.cleared += 1; return Promise.resolve(); },
+        enableManagedReminders: () => Promise.reject(new Error("No Google account")),
+        managedDue: () => Promise.resolve({ reminders: [] }),
+        openManagedDue: () => Promise.reject(new Error("No appointment")),
+        dismissManagedDue: () => Promise.reject(new Error("No appointment")),
+        addListener: () => Promise.resolve({ remove: () => Promise.resolve() }),
+      },
       waitingReminders: {
-        read: () => home.readable ? Promise.resolve({ ...home.record }) : Promise.reject(new Error("The tablet is busy")),
+        read: async () => {
+          if (!home.readable) throw new Error("The tablet is busy");
+          if (home.held) {
+            home.holding = true;
+            await home.held;
+          }
+          return { ...home.record };
+        },
         write: ({ revision, value }) => {
           home.record = { revision: revision + 1, value };
           return Promise.resolve({ revision: revision + 1 });
@@ -1112,6 +1131,7 @@ function awayFromHousehold(owner: string, reminders: readonly Record<string, unk
         read: () => home.readable ? Promise.resolve({ ...home.plans }) : Promise.reject(new Error("The tablet is busy")),
         write: ({ revision, value }) => {
           home.plans = { revision: revision + 1, value };
+          home.kept.push(value);
           return Promise.resolve({ revision: revision + 1 });
         },
       },
@@ -1127,7 +1147,10 @@ function awayFromHousehold(owner: string, reminders: readonly Record<string, unk
           if (home.denied) return reply({}, 403);
           if (req.path.endsWith("/health")) return reply({ householdId, status: "ok", zoneMode: "two-zone-hipaa", enclaveHostZone: "zone-1-aws-alb" });
           if (!req.path.endsWith("/reminders")) return reply({ householdId });
-          if (req.method === "GET") home.reads += 1;
+          if (req.method === "GET") {
+            home.reads += 1;
+            home.answered?.();
+          }
           if (req.method === "POST" && req.body) {
             if (home.conflicts || req.body.expectedRevision !== home.revision) {
               home.refusals += 1;
@@ -1314,6 +1337,91 @@ it("A tablet started without internet asks from the last list it was given, and 
   await expect.poll(shown).toEqual([["Walk to the lake", "Done"]]);
   expect(home.plans.value).toContain("Walk to the lake");
   expect(home.plans.value).not.toContain("Walk to the park");
+});
+
+// spec/app/calendar.md, "A tablet that starts without internet keeps the last list the household confirmed"
+// spec/app/calendarView.md, "Reminder native bridge calls use only GraceReminders and admitted calendar steps"
+it("An older kept list moves no alarm and clears no notice until the household answers", async () => {
+  const evening = { ...morningWalk, timeIso: "20:00" };
+  const { home, open } = awayFromHousehold("older-owner", [evening]);
+  const now = fiveMinutesLate("2026-12-07");
+  const before = tabletView(open(now));
+  try {
+    await before.render();
+    await expect.poll(() => home.plans.value).toContain("Walk to the park");
+  } finally {
+    await before.dispose();
+  }
+  home.online = false;
+  home.reminders = [{ ...evening, title: "Walk to the lake", timeIso: "21:00" }];
+  home.revision += 1;
+  home.alarms.length = 0;
+  home.cleared = 0;
+  const runtime = open(now);
+  const view = tabletView(runtime);
+  onTestFinished(view.dispose);
+  await view.render();
+  const titles = async () => (await runtime.runPromise(Effect.flatMap(CarePlatform, (care) => care.snapshot()))).reminders.map((r) => r.title);
+  await expect.poll(titles).toEqual(["Walk to the park"]);
+  await expect.poll(() => home.alarms.length).toBeGreaterThan(0);
+  await act(() => runtime.runPromise(TestClock.adjust("31 seconds")));
+  expect(await titles()).toEqual(["Walk to the park"]);
+  expect(home.alarms.filter((sent) => !sent.preservePlans || sent.alarms.length > 0)).toEqual([]);
+  expect(home.cleared).toBe(0);
+  home.online = true;
+  await act(() => runtime.runPromise(TestClock.adjust("31 seconds")));
+  await expect.poll(titles).toEqual(["Walk to the lake"]);
+  await expect.poll(() => home.cleared).toBeGreaterThan(0);
+  await expect.poll(() => home.alarms.at(-1)?.preservePlans).toBeUndefined();
+  expect(home.alarms.at(-1)?.alarms.map(({ at }) => new Date(at).getHours())).toContain(21);
+});
+
+// spec/app/calendar.md, "A sleeping tablet looks for changed reminders about every fifteen minutes"
+it("The list Android's own look saved is shown without internet, while Grace is open and after a restart", async () => {
+  const { home, open } = awayFromHousehold("looked-owner", [{ ...morningWalk, timeIso: "20:00" }]);
+  const now = fiveMinutesLate("2026-12-07");
+  const first = open(now);
+  const before = tabletView(first);
+  const looked = (revision: number, title: string) => {
+    home.plans = { revision: home.plans.revision + 1, value: JSON.stringify({ account: "looked-owner", reply: { householdId: "household-looked-owner", revision, reminders: [{ ...morningWalk, title }] } }) };
+  };
+  try {
+    await before.render();
+    await expect.poll(() => home.plans.value).toContain("Walk to the park");
+    home.online = false;
+    looked(home.revision + 1, "Walk to the lake");
+    await act(() => first.runPromise(TestClock.adjust("16 seconds")));
+    await expect.element(page.getByRole("dialog", { name: "Walk to the lake" })).toBeVisible();
+  } finally {
+    await before.dispose();
+  }
+  looked(home.revision + 2, "Walk to the pond");
+  const after = tabletView(open(now));
+  onTestFinished(after.dispose);
+  await after.render();
+  await expect.element(page.getByRole("dialog", { name: "Walk to the pond" })).toBeVisible();
+});
+
+// spec/app/calendar.md, "A tablet that starts without internet keeps the last list the household confirmed"
+it("A list that arrives while she changes account is never kept under the new account", async () => {
+  const { home, open, tell, status } = awayFromHousehold("switching-owner", [morningWalk]);
+  const reading = Promise.withResolvers<undefined>();
+  home.readable = false;
+  home.answered = () => {
+    home.readable = true;
+    home.held = reading.promise;
+  };
+  const runtime = open(fiveMinutesLate("2026-12-07"));
+  const view = tabletView(runtime);
+  onTestFinished(view.dispose);
+  await view.render();
+  await expect.poll(() => home.holding).toBe(true);
+  home.online = false;
+  await tell(status("another-owner"));
+  await act(() => { reading.resolve(undefined); return Promise.resolve(); });
+  await act(() => runtime.runPromise(TestClock.adjust("16 seconds")));
+  await expect.poll(async () => (await runtime.runPromise(Effect.flatMap(CarePlatform, (care) => care.snapshot()))).reminders).toEqual([]);
+  expect(home.kept.join()).not.toContain("Walk to the park");
 });
 
 // spec/app/calendar.md, "A tablet that starts without internet keeps the last list the household confirmed"

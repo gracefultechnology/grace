@@ -644,6 +644,12 @@ once the household answers, and the household's list then takes the kept
 list's place. Titles and notes are in it, so it never goes into a log, a push
 message or the native alarm store.
 
+A list from the tablet is not the household's word on what is set. While
+nothing of hers waits, Grace leaves the alarms Android holds as they are, and
+a private notification stays, until the household answers. Once she answers or
+changes a reminder without internet, the alarms follow the kept list with her
+change in it.
+
 ```quint
 type PlansSource = FromTheHousehold | FromTheTablet | PlansUnread | PlansRefused
 type HouseholdReply = NoReplyYet | ListReply | RefusedReply
@@ -663,6 +669,11 @@ pure def keptPlansAfter(signedIn: str, home: str, keptPlans: KeptPlans, reply: H
   else if (reply == ListReply) { account: signedIn, household: home }
   else if (keptPlans.account == signedIn) keptPlans
   else noKeptPlans
+pure def setsReminderAlarms(source: PlansSource, herChangesWait: bool): bool =
+  source == FromTheHousehold or source == PlansRefused or (source == FromTheTablet and herChangesWait)
+pure def lawOnlyTheHouseholdOrHerOwnChangeMovesAnAlarm(signedIn: str, keptPlans: KeptPlans, reply: HouseholdReply, herChangesWait: bool): bool =
+  reply == NoReplyYet and setsReminderAlarms(plansSource(signedIn, keptPlans, reply), herChangesWait) implies
+    (herChangesWait and signedIn != "" and keptPlans.account == signedIn)
 pure def lawKeptPlansShowOnlyToTheirAccount(signedIn: str, keptPlans: KeptPlans, reply: HouseholdReply): bool =
   plansSource(signedIn, keptPlans, reply) == FromTheTablet implies (signedIn != "" and keptPlans.account == signedIn)
 pure def lawTheHouseholdsListTakesTheKeptOnesPlace(signedIn: str, home: str, keptPlans: KeptPlans): bool =
@@ -710,18 +721,22 @@ While Grace is not in front, Android lets her look at the household's
 reminders about every fifteen minutes, whenever the tablet has internet, so a
 reminder Susan adds, moves or removes on her phone changes the alarms of a
 tablet that sleeps. The household works out the times in the tablet's own time
-zone by the same rule Grace uses when she is awake, and the tablet keeps only
-those times and whether each comes back weekly: no title and no name.
-Appointments saved on the tablet keep their alarms, and the look also brings
-the alerts for her Google appointments up to date.
+zone by the same rule Grace uses when she is awake. The alarms hold only
+those times and whether each comes back weekly: no title and no name. The list
+that came with them takes the place of the kept list above in the same look, so
+a tablet that then wakes without internet shows the reminder its alarm rang
+for. Appointments saved on the tablet keep their alarms, and the look also
+brings the alerts for her Google appointments up to date.
 
 A look that finds no answer keeps the alarms as they are, and so does a
 sign-in that has lapsed. A household that refuses this account clears its
-reminders' alarms. While an answer or change of hers is still waiting on the
-tablet, while an alarm is just ringing, when Grace herself changed the alarms
-during the look and while Grace saves power, a look changes nothing. When an
-alarm rings or she comes back to the front, Grace asks the household at once
-rather than waiting for her next regular look.
+reminders' alarms and the kept list. A reminder that comes due while the look
+is under way is asked at once. While an answer or change of hers is still
+waiting on the tablet, while an alarm is just ringing, when Grace herself
+changed the alarms or the kept list during the look and while Grace saves
+power, a look changes nothing. When an alarm rings or she comes back to the
+front, Grace asks the household at once rather than waiting for her next
+regular look.
 
 Android decides when a sleeping tablet may look, and in a long sleep that can
 be hours apart. So a change made shortly before the reminder's time can come
@@ -736,6 +751,8 @@ pure def alarmsAfterLook(reply: HouseholdReply, answersWait: bool, alarmRinging:
   if (answersWait or alarmRinging or changedMeanwhile or reply == NoReplyYet) KeepAlarms
   else if (reply == RefusedReply) ClearAlarms
   else TakeAlarms
+pure def keptPlansAfterLook(signedIn: str, home: str, keptPlans: KeptPlans, reply: HouseholdReply, look: AlarmLook): KeptPlans =
+  if (look == KeepAlarms) keptPlans else keptPlansAfter(signedIn, home, keptPlans, reply)
 pure def asksAtItsTime(dayState: OutcomeState, startsAt: int, clockNow: int): bool =
   dayState == Upcoming and startsAt > clockNow
 pure def asksOnceMore(dayState: OutcomeState, timesAsked: int, startsAt: int, laterUntil: int, clockNow: int): bool =
@@ -752,6 +769,11 @@ pure def lawALookNeverUndoesHerAnswer(reply: HouseholdReply, answersWait: bool, 
   (answersWait or alarmRinging or changedMeanwhile) implies alarmsAfterLook(reply, answersWait, alarmRinging, changedMeanwhile) == KeepAlarms
 pure def lawAFailedLookKeepsTheAlarms(answersWait: bool, alarmRinging: bool, changedMeanwhile: bool): bool =
   alarmsAfterLook(NoReplyYet, answersWait, alarmRinging, changedMeanwhile) == KeepAlarms
+pure def lawALookChangesTheKeptListOnlyWithTheAlarms(signedIn: str, home: str, keptPlans: KeptPlans, reply: HouseholdReply, answersWait: bool, alarmRinging: bool, changedMeanwhile: bool): bool =
+  val look = alarmsAfterLook(reply, answersWait, alarmRinging, changedMeanwhile)
+  val after = keptPlansAfterLook(signedIn, home, keptPlans, reply, look)
+  (look == KeepAlarms implies after == keptPlans) and (look == ClearAlarms implies after == noKeptPlans) and
+    ((look == TakeAlarms and signedIn != "") implies after == { account: signedIn, household: home })
 pure def lawAnAnsweredDaySetsNoAlarm(timesAsked: int, startsAt: int, laterUntil: int, clockNow: int): bool =
   Set(Done, Skipped, Missed).forall(answered =>
     not(asksAtItsTime(answered, startsAt, clockNow)) and not(asksOnceMore(answered, timesAsked, startsAt, laterUntil, clockNow)))
