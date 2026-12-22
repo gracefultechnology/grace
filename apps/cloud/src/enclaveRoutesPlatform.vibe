@@ -69,7 +69,7 @@ export effect function handleRemindersGet(request: Request, db: EnclaveDbClient,
   const serverNowMs = try Clock.currentTimeMillis
   return try withHouseholdTransaction(db, account, (caller, tx) => effect {
     const loaded = try loadRemindersState(tx, caller.householdId)
-    const contact = caller.actorRole === "SeniorOwner" && zone !== undefined && loaded.reminders.length > 0
+    const contact = caller.actorRole === "SeniorOwner" && zone !== undefined
     if (contact && (loaded.timeZone !== zone || serverNowMs - (loaded.tabletSeenMs ?? 0) >= 30_000)) {
       try recordReminderTabletContact(tx, caller.householdId, serverNowMs, zone)
       if (zone !== loaded.timeZone && loaded.reminders.some((p) => p.tellFamily)) {
@@ -81,7 +81,7 @@ export effect function handleRemindersGet(request: Request, db: EnclaveDbClient,
       householdId: caller.householdId,
       revision: loaded.revision,
       serverNowMs,
-      ...(tabletNow ? { tabletDay: DateTime.formatIsoDate(tabletNow) } : {}),
+      ...(tabletNow ? { tabletDay: DateTime.formatIsoDate(tabletNow), tabletZone: loaded.timeZone } : {}),
       ...(loaded.timeZone && caller.actorRole === "PrimaryCaregiver"
         ? { tabletWatches: tabletWatches(loaded.reminders, loaded.timeZone, serverNowMs, loaded.tabletSeenMs ?? 0) }
         : {}),
