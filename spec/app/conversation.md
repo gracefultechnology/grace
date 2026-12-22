@@ -632,9 +632,16 @@ Talk or an admitted wake phrase opens one cloud speech session for its
 exchange. The session closes when the exchange ends. The tablet starts
 recording the moment Talk or the wake phrase opens the exchange, so she can
 speak before the session is ready and her first words are not lost. Until the
-session is ready that audio stays on the tablet, at most its last eight
-seconds; it is then sent in the order she said it, and it is dropped if the
-session fails or the exchange ends first. Her audio is sent only while that exchange is open:
+service says it is listening that audio stays in the tablet's memory, at most
+its last eight seconds; it is then sent once, in the order she said it, and it
+is erased if the session fails or the exchange ends first. When the connection
+cannot keep up, her words wait on the tablet in the same order up to the same
+limit; past it the service is busy and she is told, so no words disappear
+silently. An exchange has at most one session. If its session is lost while
+Grace thinks, a new one opens when Grace next listens or speaks, never while
+she is still thinking, and what the microphone heard between the two is not
+kept. A session that has ended is closed and revoked in the background, so a
+quick second Talk does not wait for it. Her audio is sent only while that exchange is open:
 while Grace listens, while Grace speaks with the microphone on so that she can
 be interrupted, and while Grace waits for the answer to a question she asked
 aloud in it. No reply, finished speech, failure or turn the
@@ -651,6 +658,31 @@ enough time left to connect.
 pure def sendsHerVoice(c: Conversation): bool = c.voice and (c.turn == Listening or c.turn == Speaking)
 pure def stepOnlyTalkOpensTheMicrophone(before: Conversation, via: str, after: Conversation): bool =
   (not(before.voice) and after.voice) implies via == "talk"
+pure def needsSession(c: Conversation, live: bool): bool =
+  not(live) and (sendsHerVoice(c) or c.turn == Speaking)
+pure def lawASessionOpensOnlyToListenOrSpeak(c: Conversation, live: bool): bool =
+  needsSession(c, live) implies (not(live) and c.turn != Thinking and (c.voice or c.turn == Speaking))
+```
+
+### A tap on Talk is answered at once, and Mic on shows only once she is being recorded
+
+The Mic switch says it is starting as soon as she taps Talk or says the wake
+phrase, before the microphone or the cloud has answered. It says Mic on only
+once the tablet is recording her, so words she says after that are kept. A tap
+while it is starting does nothing more. Nothing is recorded before she has
+been told where her voice goes, and a check of that which does not answer
+counts as not told. A microphone that does not open within four seconds, or
+within a minute when the tablet must first ask her for permission, is a
+microphone problem: she is told, and her next tap tries again.
+
+```quint
+type MicSwitch = MicOff | MicStarting | MicOn
+pure def micSwitch(opening: bool, voice: bool): MicSwitch =
+  if (opening) MicStarting else if (voice) MicOn else MicOff
+pure def lawMicOnShowsOnlyOnceSheIsRecorded(opening: bool, voice: bool): bool =
+  (micSwitch(opening, voice) == MicOn implies (voice and not(opening))) and
+  (opening implies micSwitch(opening, voice) == MicStarting)
+pure def microphoneLimitMs(allowed: bool): int = if (allowed) 4000 else 60000
 ```
 
 ### Listening waits for her first word for as long as Grace is open
