@@ -15,7 +15,7 @@ import { assistMailAction, chooseFolderAction, emptyContent, type Mailbox, messa
 import { mailContext, openSource, showsMail, startFrom, undoable, type MailSource } from "../gen/app__mailboxes.effect.vibe"
 import { agreeProposalAction, proposeAction, turnDrops, withdrawProposalAction, Machine as Proposal } from "../gen/app__proposal.effect.vibe"
 import { mayAct, type Moment, type Request } from "../gen/app__request.effect.vibe"
-import { Machine as Workspaces, offerReadReviewAction, publishGuidanceAction, reviewIsOpen, type GuidedStep } from "../gen/app__workspace.effect.vibe"
+import { Machine as Workspaces, offerReadReviewAction, publishGuidanceAction, type GuidedStep } from "../gen/app__workspace.effect.vibe"
 import { dispatchAgentAction, dispatchUnownedAgentAction } from "./kinds/agentAction.vibe"
 import { Agent, type ActionRequest, type Applied, type GraceAction, type Outcome, type Step, settingSteps, visitSteps, workspaceSteps } from "./agent.vibe"
 import type { Contact } from "./connector.vibe"
@@ -31,8 +31,8 @@ import { type CareAction, type Remind, tapOnlyCareActions } from "./reply.schema
 import { careStep, isCareAction } from "./replyControls.vibe"
 import { dayNumber } from "./schedule.ts"
 import { addressOf, isBlockedLoopbackNavigation, needsHerYes, personOpensPages } from "./openOffer.ts"
-import { findUncheckedAuthorizationCheckbox, formatAmbiguousTargetReason, isRoutineProgressLabel, resolveWalkthroughTarget, sameSiteOrigin, walkthroughStepPayload } from "./walkthrough.schema.ts"
-import { buildWalkthroughReview, personTakesEveryStep, spokenCommitmentApproval, Walkthrough, walkthroughOwner, type WalkthroughStepOutcome } from "./walkthrough.vibe"
+import { personTakesEveryStep, spokenCommitmentApproval, Walkthrough } from "./walkthrough.vibe"
+import { isWebsiteAction, performWebsiteAction } from "./walkthroughActions.vibe"
 import { PageCues } from "./pageCues.vibe"
 
 type Planned = { readonly commands: readonly AgentAction[]; readonly showsEmail: boolean }
@@ -243,43 +243,6 @@ effect function plan(action: GraceAction, s: Scene, request: Request, stamp: num
   }
 }
 
-effect function ensureWalkthrough(guide: Walkthrough.Shape, s: Scene, owner: string, words: string) {
-  if (s.workspace.execution.phase !== "Idle" || s.workspace.plan.steps.length > 0 ||
-      s.workspace.device.surface !== "Browser" || !s.workspace.device.observationAllowed) return
-  try guide.begin({ kind: "WebWalkthrough", goal: words.trim() || "Website walkthrough", owner })
-}
-
-effect function walkthroughStepOutcome(workspace: Workspaces.Shape, guide: Walkthrough.Shape, owner: string, result: WalkthroughStepOutcome, allowAutoStage: boolean): { readonly outcome: Outcome; readonly detail?: string }!! {
-  switch (result.kind) {
-    case "Applied": return { outcome: "Applied" }
-    case "NeedsPerson": return { outcome: "NeedsPerson", detail: result.reason }
-    case "NotFound": return { outcome: "NotFound", detail: result.reason }
-    case "BlockedOrigin": return { outcome: "BlockedOrigin" }
-    case "NeedsCommitApproval": {
-      if (allowAutoStage) {
-        const latest = try workspace.get()
-        if (latest.commitment.stage === "Empty" || latest.commitment.stage === "Draft" || latest.commitment.stage === "Resolved") {
-          const summaryPage = (try guide.currentSummary()) ?? (try guide.observe())
-          const heading = summaryPage?.primaryHeading || summaryPage?.title || ""
-          const cleanHeading = heading && !heading.trim().endsWith("?") ? heading.trim() : ""
-          const label = cleanHeading && cleanHeading.toLowerCase() !== result.label.toLowerCase()
-            ? `${result.label} — ${cleanHeading}` : result.label
-          const review = buildWalkthroughReview({
-            workspace: latest,
-            summaryPage,
-            owner,
-            summary: label,
-            target: result.target,
-          })
-          if (review !== undefined) try guide.stageCommitment(review)
-        }
-      }
-      return { outcome: "NeedsCommitApproval" }
-    }
-    case "Refused": return { outcome: "OwnerRefused", detail: result.reason }
-  }
-}
-
 function parseSortDirection(words: string): "PriceAscending" | "PriceDescending" | undefined {
   const asc = /\b(?:ascending|low(?:est)?\s+to\s+high|lowest(?:\s+price)?\s+first|cheapest(?:\s+first)?)\b/iu.test(words)
   const desc = /\b(?:descending|high(?:est)?\s+to\s+low|highest(?:\s+price)?\s+first|most\s+expensive(?:\s+first)?)\b/iu.test(words)
@@ -326,103 +289,24 @@ effect function performWalkthroughAction(
   beginOnly: boolean,
   refusalAtStart: string | undefined,
 ): ({ readonly outcome: Outcome; readonly detail?: string } | undefined)!! {
-  if (action.kind !== "beginTask" && action.kind !== "walkthroughStep" && action.kind !== "dismissBlocker" &&
-      action.kind !== "fill" && action.kind !== "stageCommitment" && action.kind !== "approveCommitment" && action.kind !== "declineCommitment") return undefined
+  if (!isWebsiteAction(action) && action.kind !== "approveCommitment") return undefined
   if (!mayAct(request, momentOf(s))) return { outcome: "NotHerTurn" }
   if (Option.isNone(walkthrough)) return { outcome: "NotYetAvailable" }
   const guide = walkthrough.value
-  const words = requestWords(s.workspace.assistant.conversation)
-  const owner = walkthroughOwner((try setup.get()).graceAccount)
-  // spec/app/billCues.md, "Only the person presses the bill page's buttons"
-  const refusal = (try guide.stagingRefusal()) ?? refusalAtStart
-  const autoStage = !hasExplicitStage && refusal === undefined
-  if (refusal !== undefined && (action.kind === "stageCommitment" || action.kind === "approveCommitment")) {
-    return { outcome: "OwnerRefused", detail: refusal }
+  const conversation = s.workspace.assistant.conversation
+  if (action.kind === "approveCommitment") {
+    // spec/app/billCues.md, "Only the person presses the bill page's buttons"
+    const refusal = (try guide.stagingRefusal()) ?? refusalAtStart
+    if (refusal !== undefined) return { outcome: "OwnerRefused", detail: refusal }
+    const approval = spokenCommitmentApproval(conversation.generation, requestWords(conversation))
+    if (hasExplicitStage || conversation.origin !== "HerRequest" || (request.origin === "Spoken" && !heardLastReply(conversation)) || !approval.approves) return { outcome: "OwnerRefused" }
+    return { outcome: (try guide.approveCommitment()) ? "Applied" : "OwnerRefused" }
   }
-  // spec/app/prep.md, "Asking for another kind of task on the same page ends this preparation and begins that one"
-  const endsHerBill = action.kind === "declineCommitment" ||
-    (action.kind === "beginTask" && (action.site !== undefined || (try guide.asksForAnotherTask(action.task))))
-  if (endsHerBill && (try guide.billTask()) && s.workspace.assistant.conversation.origin !== "HerRequest") {
-    return { outcome: "OwnerRefused", detail: "The person is still paying a bill. Ask whether they want to leave it before you start or end anything." }
-  }
-  switch (action.kind) {
-    case "beginTask": {
-      const activeTabUrl = tabUrl(activeTab(s.workspace.browser))
-      const alreadyActiveOnPage = s.workspace.execution.phase !== "Idle" && s.workspace.execution.phase !== "Paused" &&
-        !reviewIsOpen(s.workspace) &&
-        action.site === undefined &&
-        (s.pageSummary !== undefined || (activeTabUrl !== "" && sameSiteOrigin(activeTabUrl, s.workspace.execution.origin)))
-      if (beginOnly && alreadyActiveOnPage && !(try guide.asksForAnotherTask(action.task))) {
-        return {
-          outcome: "OwnerRefused",
-          detail: "The walkthrough is already active on this page — do NOT emit beginTask again; emit walkthroughStep (click, fill, select) for the next control in Visible controls.",
-        }
-      }
-      const goal = action.goal?.trim() || words.trim() || action.task
-      return { outcome: (try guide.begin({ kind: action.task, goal, owner, ...(action.site !== undefined ? { site: action.site } : {}), ...(action.watch !== undefined ? { watch: action.watch } : {}), ...(action.name !== undefined ? { name: action.name } : {}) })) ? "Applied" : "OwnerRefused" }
-    }
-    case "walkthroughStep": {
-      try ensureWalkthrough(guide, s, owner, words)
-      if (action.operation === "fill" && Option.isSome(cues)) try cues.value.working(action.target)
-      return try walkthroughStepOutcome(workspace, guide, owner, try guide.step(walkthroughStepPayload(action)), autoStage)
-    }
-    case "dismissBlocker": {
-      try ensureWalkthrough(guide, s, owner, words)
-      return try walkthroughStepOutcome(workspace, guide, owner, try guide.dismissBlocker(action.target), autoStage)
-    }
-    case "fill": {
-      if (!action.target || action.value === undefined) return { outcome: "OwnerRefused" }
-      try ensureWalkthrough(guide, s, owner, words)
-      if (Option.isSome(cues)) try cues.value.working(action.target)
-      return try walkthroughStepOutcome(workspace, guide, owner, try guide.step({ operation: "fill", target: action.target, value: action.value }), autoStage)
-    }
-    case "stageCommitment": {
-      try ensureWalkthrough(guide, s, owner, words)
-      const latest = try workspace.get()
-      const summaryPage = (try guide.currentSummary()) ?? (try guide.observe())
-      const resolved = resolveWalkthroughTarget(summaryPage?.controls ?? [], action.target)
-      if (resolved.kind === "ambiguous") {
-        return { outcome: "OwnerRefused", detail: formatAmbiguousTargetReason(resolved.label, resolved.candidates) }
-      }
-      const matchedControl = resolved.kind === "matched" ? resolved.control : undefined
-      const resolvedId = resolved.kind === "matched" ? resolved.control.id : resolved.normalized
-      const targetInfo = summaryPage?.targets.find((item) => item.id === resolvedId)
-      if (targetInfo === undefined) {
-        return { outcome: "NotFound", detail: "Target not found on the current page; choose an exact id from Visible controls before staging a commitment." }
-      }
-      if (targetInfo.consequence === "PersonOnly" ||
-          (targetInfo.consequence === "Routine" && matchedControl !== undefined && isRoutineProgressLabel(matchedControl.label))) {
-        return try walkthroughStepOutcome(workspace, guide, owner, try guide.step({ operation: "click", target: resolvedId }), false)
-      }
-      const uncheckedAuth = findUncheckedAuthorizationCheckbox(summaryPage)
-      if (uncheckedAuth !== undefined) {
-        return {
-          outcome: "OwnerRefused",
-          detail: `Required authorization checkbox [${uncheckedAuth.id}] “${uncheckedAuth.label}” is still unchecked — emit guide targeting "${uncheckedAuth.id}" and ask the person to check “${uncheckedAuth.label}” before calling stageCommitment.`,
-        }
-      }
-      const review = buildWalkthroughReview({
-        workspace: latest,
-        summaryPage,
-        owner,
-        summary: action.summary,
-        target: resolvedId,
-        amountCents: action.amountCents,
-        currency: action.currency,
-        recurring: action.recurring,
-      })
-      if (review === undefined) return { outcome: "OwnerRefused" }
-      return { outcome: (try guide.stageCommitment(review)) ? "Applied" : "OwnerRefused" }
-    }
-    case "approveCommitment": {
-      const conversation = s.workspace.assistant.conversation
-      const approval = spokenCommitmentApproval(conversation.generation, words)
-      if (hasExplicitStage || conversation.origin !== "HerRequest" || (request.origin === "Spoken" && !heardLastReply(conversation)) || !approval.approves) return { outcome: "OwnerRefused" }
-      return { outcome: (try guide.approveCommitment()) ? "Applied" : "OwnerRefused" }
-    }
-    case "declineCommitment":
-      return { outcome: (try guide.declineCommitment()) ? "Applied" : "OwnerRefused" }
-  }
+  const done = try performWebsiteAction({
+    workspace, setup, guide, cues, action, at: s.workspace, pageSummary: s.pageSummary,
+    herRequest: conversation.origin === "HerRequest", tapped: false, hasExplicitStage, beginOnly, refusalAtStart,
+  })
+  return { outcome: done.outcome, ...(done.detail === undefined ? {} : { detail: done.detail }) }
 }
 
 effect function sent<A>(sending: A!unknown): Outcome!! {

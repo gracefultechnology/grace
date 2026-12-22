@@ -1734,8 +1734,10 @@ pure def sometimesStepLeftToPerson(w: Workspace): bool =
 Only this transition emits an ordinary browser effect. The actuator rechecks
 the envelope versions at the actual effect boundary, since an interruption
 can happen after queuing. It cannot retract an already delivered action.
-Readback reports success or a visible mismatch; a mismatch pauses for manual
-reconciliation. Neither outcome by itself declares the whole task completed.
+Readback reports success, a visible mismatch or that Grace could not tell; a
+mismatch pauses for manual reconciliation. When she could not tell, the task
+stays open and the page is observed again before any other step, as after a
+page that moved on. No outcome by itself declares the whole task completed.
 A successful readback may identify a manual step that needs the person. Grace
 then waits for Continue and observes the current page again before another step.
 Neither a dispatch nor a readback is accepted while a website's question holds the person.
@@ -1762,7 +1764,17 @@ pure def verify(w: Workspace, currentVerification: CurrentVerification, by: Work
     ...w, execution: execution,
     assistant: A::receiveStep(w.assistant, w.assistant.taskId, currentVerification.taskVersion,
       w.assistant.operation, currentVerification.checkpoint, currentVerification.needsUser, C::ConversationRuntime)
+  } else if (X::unclear(currentVerification.website)) {
+    ...w, execution: execution,
+    commitment: if (CM::canInvalidate(w.commitment, T::Host)) CM::invalidate(w.commitment, T::Host) else w.commitment,
+    assistant: A::receiveStep(w.assistant, w.assistant.taskId, currentVerification.taskVersion,
+      w.assistant.operation, currentVerification.checkpoint, false, C::ConversationRuntime)
   } else { ...w, execution: quietExecution(execution), assistant: quietAssistant(w.assistant), commitment: quietCommitment(w.commitment) }
+pure def lawAnUnclearStepKeepsTheTaskOpenAndLooksAgain(w: Workspace, currentVerification: CurrentVerification, by: WorkspaceActor): bool =
+  val after = verify(w, currentVerification, by)
+  (canVerify(w, currentVerification, by) and X::unclear(currentVerification.website)) implies
+    (after.execution.phase == X::NeedObservation and after.assistant.activity == A::ReadyForStep and
+      after.assistant.taskId == w.assistant.taskId)
 pure def sampleMatchesPreferences(preferenceEffect: R::PreferenceEffect, settings: R::DisplayPreferences): bool =
   match preferenceEffect { | PlaySample(data) => data.pace == settings.pace and
     data.volume == settings.volume and data.muted == settings.muted }
@@ -3496,6 +3508,8 @@ pure val currentVerificationValues = Set({ deviceVersion: 8, browserRevision: 2,
   { deviceVersion: 7, browserRevision: 3, taskVersion: 1,
     website: X::goodVerification, checkpoint: "Please check the account details", needsUser: true },
   { deviceVersion: 7, browserRevision: 3, taskVersion: 1,
+    website: { ...X::goodVerification, matches: false, reason: X::couldNotTell }, checkpoint: "Look at the page again", needsUser: false },
+  { deviceVersion: 7, browserRevision: 3, taskVersion: 1,
     website: { ...X::goodVerification, task: "other" }, checkpoint: "Please check the account details", needsUser: true })
 pure val completedGoal: GoalCompletion = {
   owner: "owner", task: "task", goal: "Read the account", evidence: "goal-endpoint",
@@ -4043,6 +4057,14 @@ Each workspace action a reply can offer (`open`, `showSetting`, `setTextSize`,
 `setPace`, `setVolume`, `setMuted`, `setBrightness`, `setVoiceOutput`, and
 `undoSetting`) declares the workspace transition it drives and runs as
 `Person`, verified against this machine's admitted senders.
+
+A website step she taps runs exactly as it does in a browser, with the same
+refusals: it begins the task she asked for when none is under way, it puts a
+final control up for her review instead of pressing it, it asks for an
+unticked authorization before a review, and on a bill's page it reviews
+nothing. How the step ended reaches Grace's next turn, with the reason when it
+was not done, so Grace never says that a step was done when it was not
+([conversation](./conversation.md)).
 
 ```quint
 import agentAction.* from "../kinds/agentAction"

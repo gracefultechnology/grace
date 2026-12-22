@@ -44,6 +44,11 @@ it("keeps her shortcut's own address after her yes, tapped or spoken", () => {
     said: herWords(["Open MyChart", ...replies].flatMap((text) => [{ author: "HumanMessage", text }, { author: "GraceMessage", text: "Shall I open mychart.hospital.org?" }])),
   });
   for (const yes of ["Yes, open mychart.hospital.org", "Yes, open mychart dot hospital dot org"]) expect(opened(yes), yes).toEqual({ kind: "found", address: tile.address });
+  const inTwoPieces = [
+    { author: "HumanMessage", text: "Open MyChart" }, { author: "GraceMessage", text: "Shall I open mychart.hospital.org?" },
+    { author: "HumanMessage", text: "Yes, open" }, { author: "HumanMessage", text: "mychart dot hospital dot org" },
+  ];
+  expect(herWords(inTwoPieces)).toEqual(["Open MyChart", "Yes, open"]);
   expect(opened("No, use pay.hospital.org")).toEqual({ kind: "found", address: "https://pay.hospital.org/" });
 });
 

@@ -128,7 +128,7 @@ const openQuestion = /^Shall I open (\S+)\?$/u;
 export const herWords = (messages: readonly { readonly author: string; readonly text: string }[]): readonly string[] =>
   messages.flatMap(({ author, text }, index) => {
     if (author !== "HumanMessage") return [];
-    const offered = openQuestion.exec(messages[index - 1]?.text ?? "")?.[1];
+    const offered = openQuestion.exec(messages.slice(0, index).findLast((before) => before.author !== "HumanMessage")?.text ?? "")?.[1];
     return offered !== undefined && addressesIn(text).every((address) => shownHost(address) === offered) ? [] : [text];
   });
 

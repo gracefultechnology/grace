@@ -14,7 +14,7 @@ import { websiteAddress } from "./origin.ts"
 export type GraceAction = typeof Action.Type
 import type { GuidedAuthority } from "./managedReads.vibe"
 
-export type Outcome = "Applied" | "NotYetAvailable" | "NotFound" | "NeedsPerson" | "NeedsCommitApproval" | "BlockedOrigin" | Refusal
+export type Outcome = "Applied" | "NotYetAvailable" | "NotFound" | "NeedsPerson" | "NeedsCommitApproval" | "BlockedOrigin" | "Unclear" | Refusal
 export type Applied = { readonly action: GraceAction; readonly outcome: Outcome; readonly detail?: string }
 
 export type ActionRequest = Request & { readonly authority?: GuidedAuthority; readonly agreedAddress?: string }

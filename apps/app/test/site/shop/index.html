@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Kettle Shop</title>
+<main data-orders="0">
+  <h1>Blue kettle</h1>
+  <p id="cart">Your cart is empty.</p>
+  <button type="button" id="photos">See more photos</button>
+  <button type="button" id="add">Add to cart</button>
+  <label>Gift note <input id="note"></label>
+  <label>Engraving <input id="engraving"></label>
+  <button type="button" id="next">Next</button>
+</main>
+<script>
+  const main = document.querySelector("main");
+  const at = (id) => document.getElementById(id);
+  at("add").addEventListener("click", () => setTimeout(() => { at("cart").textContent = "1 kettle is in your cart."; }, 700));
+  at("engraving").addEventListener("input", () => { at("engraving").value = ""; });
+  at("next").addEventListener("click", () => {
+    main.innerHTML = '<h1>Check your order</h1><p>1 blue kettle. Total: $34.00</p><label><input type="checkbox" id="agree"> I agree to the terms and conditions</label><button type="button" id="place">Place order</button>';
+    at("place").addEventListener("click", () => {
+      main.dataset.orders = String(Number(main.dataset.orders) + 1);
+      main.innerHTML = "<h1>Thank you. Your order is placed.</h1>";
+    });
+  });
+</script>

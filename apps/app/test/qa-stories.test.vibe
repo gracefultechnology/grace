@@ -118,6 +118,7 @@ function makeStubPage(
   outcomeUrl = `${url}/confirmed`,
 ) {
   let submitted = false
+  let filled = false
   let revision = 1
   const makeObs = (): LinkObservation => {
     const done = submitted || (isSubmitted?.() ?? false)
@@ -148,6 +149,7 @@ function makeStubPage(
             consequence: "stage",
             actionTier: "stage",
             disabled: false,
+            hasInput: filled,
           },
           {
             id: targetId,
@@ -173,6 +175,7 @@ function makeStubPage(
     executePage: (_id, _doc, command) => Effect.sync(() => {
       revision += 1
       if (command.subaction === "click" && command.nodeId === targetId) submitted = true
+      if (command.subaction === "fill") filled = command.text !== ""
       return {
         documentId: "doc-1",
         frameScope: "main" as const,
@@ -186,7 +189,7 @@ function makeStubPage(
 
 type StubElement = LinkObservation["result"]["elements"][number]
 const stubField = (id: string, label: string, more: Partial<StubElement> = {}): StubElement =>
-  ({ id, tag: "input", type: "text", label, targetSelector: `#${id}`, href: null, inViewport: true, consequence: "stage", actionTier: "stage", disabled: false, ...more })
+  ({ id, tag: "input", type: "text", label, targetSelector: `#${id}`, href: null, inViewport: true, consequence: "stage", actionTier: "stage", disabled: false, hasInput: false, ...more })
 const payFrom = stubField("e-from", "Pay from", { tag: "select", type: null, options: [
   { label: "Select an account", value: "", disabled: false, selected: true },
   { label: "Checking 123456789012", value: "1", disabled: false, selected: false },
@@ -205,7 +208,7 @@ function billWebsite(url: string, page: { text: string; elements: readonly StubE
       revision += 1
       if (command.subaction === "fill") {
         typed.push(`${command.nodeId}=${command.text}`)
-        page.elements = page.elements.map((element) => element.id === command.nodeId ? { ...element, value: command.text } : element)
+        page.elements = page.elements.map((element) => element.id === command.nodeId ? { ...element, value: command.text, hasInput: command.text !== "" } : element)
       }
       return { documentId: "doc-1", frameScope: "main" as const, result: { ok: true, accepted: true, dispatched: true, completed: true, url, domRevision: revision } }
     }),
@@ -233,6 +236,15 @@ effect function unseenPageChange(desk: Workspace.Machine.Shape, destination: str
   const [{ id, loadVersion }] = browser.tabs
   const moved = try desk.send({ type: "unexpectedPage", unexpected: { id, revision: browser.revision, loadVersion, destination } }, sentBy("Host"))
   try desk.send({ type: "receiveLoad", loadReport: { id, version: moved.state.browser.tabs[0].loadVersion, result: "Loaded", secure: true, endedAt: destination } }, sentBy("Host"))
+}
+
+effect function stepped(guide: Walkthrough.Shape, target: string, value: string) {
+  const running = try Effect.forkChild(guide.step({ operation: "fill", target, value }))
+  for (let waits = 0; waits < 12; waits += 1) {
+    try Effect.yieldNow
+    try TestClock.adjust("250 millis")
+  }
+  return try Fiber.join(running)
 }
 
 effect function prepReaches(guide: Walkthrough.Shape, phase: string) {
@@ -1872,7 +1884,7 @@ describe("Grace story-driven QA coverage", () => {
   )
 
   // spec/app/taskBridge.md, "Story: Grace types into a task's form only after I said yes"
-  it.effect("Walkthrough blocks form fill during Preparing until decidePrepFill(GraceFills) is given", () =>
+  it.live("Walkthrough blocks form fill during Preparing until decidePrepFill(GraceFills) is given", () =>
     effect {
       const url = "https://utility.example/pay"
       const typed: string[] = []
@@ -1916,9 +1928,9 @@ describe("Grace story-driven QA coverage", () => {
         const chosen = try guide.choosePrepTerms({ tag: "PayTerms", pay })
         const offer = fillOffer(try guide.prepState(), today)
         try guide.decidePrepFill(answer)
-        const amount = try guide.step({ operation: "fill", target: "e-amount", value: "84.20" })
-        const day = try guide.step({ operation: "fill", target: "e-date", value: "2026-12-22" })
-        const tomorrow = try guide.step({ operation: "fill", target: "e-date", value: "2026-12-23" })
+        const amount = try stepped(guide, "e-amount", "84.20")
+        const day = try stepped(guide, "e-date", "2026-12-22")
+        const tomorrow = try stepped(guide, "e-date", "2026-12-23")
         try Effect.try(() => {
           assert.equal(billWords(read), "Your bill is $84.20. The minimum is $35.00. It’s due Thursday, December 24. The page doesn’t show a fee. Does that look right to you?")
           assert.equal(early.kind, "NeedsPerson")
@@ -2076,7 +2088,7 @@ describe("Grace story-driven QA coverage", () => {
   })
 
   // spec/app/prep.md, "The person's answer to the fill offer decides whether Grace may fill the task's form"
-  it.effect("On a bill page Grace cannot read she types it herself, while an ordinary form is still filled", () => effect {
+  it.live("On a bill page Grace cannot read she types it herself, while an ordinary form is still filled", () => effect {
     const url = "https://utility.example/pay"
     for (const kind of ["PayBill", "WebWalkthrough"] as const) {
       const typed: string[] = []

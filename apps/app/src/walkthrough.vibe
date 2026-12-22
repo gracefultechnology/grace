@@ -7,7 +7,7 @@ import { pageOutcome, thanksWithoutANumber, validBill, type BillFacts, type Page
 import { validVisit, type ValidVisit, type VisitFacts } from "../gen/app__bookingKind.effect.vibe"
 import { activeTab, tabUrl } from "../gen/app__browser.effect.vibe"
 import type { EntrySeed } from "../gen/app__calendarView.effect.vibe"
-import { graceMayOperate, type OperationKind } from "../gen/app__execution.effect.vibe"
+import { couldNotTell, graceMayOperate, mayTakeAgain, type OperationKind, type UnclearStep } from "../gen/app__execution.effect.vibe"
 import { type GraceAccount, householdCaller, Machine as Setup } from "../gen/app__setup.effect.vibe"
 import {
   Machine as Preparations,
@@ -104,7 +104,7 @@ import { detailAt } from "../gen/app__savedDetails.effect.vibe"
 import { commitmentJournal, sameSubject, savedSubject, type CommitmentJournal } from "./commitmentJournal.vibe"
 import { dispatchAgentAction } from "./kinds/agentAction.vibe"
 import { NativePage, walkthroughPageState } from "./nativePage.vibe"
-import { PageId, type LinkObservation, type PageActionCommand } from "./nativePage.schema.ts"
+import { PageId, type LinkObservation, type PageActionCommand, type PageTaskPolicy } from "./nativePage.schema.ts"
 import { termsBarAutomation } from "./knownSites.ts"
 import { isSecureOrLoopbackUrl, sameLoadedSite, websiteAddress } from "./origin.ts"
 import { outcomeWords, referenceNumbers, statesFailure } from "./outcomeWords.ts"
@@ -113,8 +113,8 @@ import { recordWorkspaceReceipt } from "./receipts.vibe"
 import { SavedDetailsService } from "./savedDetails.vibe"
 import { desktopHost } from "./surfacePlugin.ts"
 import {
-  extractKeyPageDetails, formatAmbiguousTargetReason, incompatibleOperationReason, isRadioControl, observedCheckout, resolveSelectOption, resolveWalkthroughTarget, sameSiteOrigin, splitInlineFieldLabels, summarizeRedactedPage, withoutPrivateInputs,
-  type NotedPageDetail, type RedactedPageSummary, type WalkthroughStepOperation, type WalkthroughTaskKind, type WalkthroughTrajectoryEntry
+  extractKeyPageDetails, formatAmbiguousTargetReason, incompatibleOperationReason, isRadioControl, observedCheckout, pageContent, pageShows, resolveSelectOption, resolveWalkthroughTarget, sameSiteOrigin, splitInlineFieldLabels, stepEvidence, summarizeRedactedPage, withoutPrivateInputs,
+  type NotedPageDetail, type RedactedPageSummary, type StepEvidence, type WalkthroughStepOperation, type WalkthroughTaskKind, type WalkthroughTrajectoryEntry
 } from "./walkthrough.schema.ts"
 
 export type WalkthroughStepOutcome =
@@ -124,6 +124,7 @@ export type WalkthroughStepOutcome =
   | { readonly kind: "NotFound"; readonly target: string; readonly reason: string }
   | { readonly kind: "BlockedOrigin"; readonly origin: string }
   | { readonly kind: "Refused"; readonly reason: string }
+  | { readonly kind: "Unclear"; readonly reason: string }
 
 export type BeginWalkthroughRequest = {
   readonly kind: WalkthroughTaskKind
@@ -148,6 +149,7 @@ export type StepWalkthroughRequest = {
   readonly value?: string
   readonly option?: string
   readonly direction?: "up" | "down"
+  readonly tapped?: boolean
 }
 
 export type ValidatedFacts =
@@ -211,7 +213,8 @@ export service Walkthrough {
   observe(): (RedactedPageSummary | undefined)!!
   currentSummary(): (RedactedPageSummary | undefined)!!
   step(request: StepWalkthroughRequest): WalkthroughStepOutcome!!
-  dismissBlocker(target: string): WalkthroughStepOutcome!!
+  dismissBlocker(target: string, tapped?: boolean): WalkthroughStepOutcome!!
+  ownPauses(): number!!
   continueTask(): boolean!!
   stageCommitment(review: CommitWalkthroughReview): boolean!!
   readonly okChecks: Stream.Stream<OkCheck>
@@ -288,6 +291,8 @@ type WalkthroughDeps = {
   readonly lastSummary: Ref.Ref<RedactedPageSummary | undefined>
   readonly lastObservation: SubscriptionRef.SubscriptionRef<ObservedPage | undefined>
   readonly trace: Ref.Ref<readonly WalkthroughTrajectoryEntry[]>
+  readonly unclearSteps: Ref.Ref<readonly UnclearStep[]>
+  readonly ownPauses: Ref.Ref<number>
   readonly notedDetails: Ref.Ref<readonly NotedPageDetail[]>
   readonly progress: Ref.Ref<TaskProgress>
   readonly matchedAccount: Ref.Ref<string>
@@ -547,6 +552,7 @@ effect function retryStaleStep(input: {
   readonly targetId: string
   readonly selector: string | undefined
   readonly followableAnchor: boolean
+  readonly element: ObservedElement
 } | undefined)!! {
   const previous = try SubscriptionRef.get(input.deps.lastObservation)
   if (!previous || !observedOnActiveTab(previous, try input.deps.workspace.get()) || input.id !== `tab-${previous.tabId}`) return undefined
@@ -589,6 +595,7 @@ effect function retryStaleStep(input: {
     targetId: freshElement.id,
     selector: freshSelector,
     followableAnchor: isFollowableTopFrameAnchor(freshElement, freshSummary.url, input.allowedOrigins),
+    element: freshElement,
   }
 }
 
@@ -666,6 +673,11 @@ effect function recordTrace(deps: WalkthroughDeps, entry: WalkthroughTrajectoryE
   try Ref.update(deps.trace, (items) => [...items.slice(-199), entry])
 }
 
+// spec/app/conversation.md, "A website step she tapped starts one turn when it ends, unless she has moved on"
+effect function countOwnPause(deps: WalkthroughDeps, accepted: unknown) {
+  if (accepted !== undefined) try Ref.update(deps.ownPauses, (count) => count + 1)
+}
+
 effect function ensureCompact(deps: WalkthroughDeps): Workspace!! {
   const w = try deps.workspace.get()
   const collapse = { type: "interact", input: { tag: "Resize", expanded: false } } as const
@@ -706,7 +718,7 @@ effect function forgetObservation(deps: WalkthroughDeps): undefined!! {
   return undefined
 }
 
-effect function observeCurrent(deps: WalkthroughDeps): (RedactedPageSummary | undefined)!! {
+effect function observeCurrent(deps: WalkthroughDeps, taskPolicy?: PageTaskPolicy): (RedactedPageSummary | undefined)!! {
   const wStart = try deps.workspace.get()
   if (privateSurfaceActive(wStart) || wStart.device.surface !== "Browser" || !mayReadBrowser(wStart)) {
     return try forgetObservation(deps)
@@ -718,7 +730,7 @@ effect function observeCurrent(deps: WalkthroughDeps): (RedactedPageSummary | un
     return try forgetObservation(deps)
   }
   const id = PageId.make(`tab-${tab.id}`)
-  const raw = deps.page.observePage(id) catch () => undefined
+  const raw = deps.page.observePage(id, taskPolicy) catch () => undefined
   if (raw === undefined || !isSecureOrLoopbackUrl(raw.result.url)) return try forgetObservation(deps)
   const w = try deps.workspace.get()
   if (privateSurfaceActive(w) || w.device.surface !== "Browser" || !mayReadBrowser(w)) {
@@ -976,12 +988,13 @@ effect function startTask(deps: WalkthroughDeps, request: BeginWalkthroughReques
   if (w.execution.phase !== "Idle" && (!reviewIsOpen(w) || (another && mayLeaveForAnotherTask(w))) &&
       (!samePage || another || w.execution.phase === "Paused") &&
       enabled(w, { type: "abandonTask" }, "Person")) {
-    dispatchAgentAction(
+    const abandoned = dispatchAgentAction(
       declineCommitmentAction,
       { type: declineCommitmentAction.instance.does },
       sentBy(declineCommitmentAction.instance.as),
       (event, by) => deps.workspace.send(event, by),
     ) catch () => undefined
+    try countOwnPause(deps, abandoned)
     w = try deps.workspace.get()
   }
   const stamp = try Clock.currentTimeMillis
@@ -1002,6 +1015,7 @@ effect function startTask(deps: WalkthroughDeps, request: BeginWalkthroughReques
           (event, by) => deps.workspace.send(event, by),
         ) catch () => undefined)
   if (started === undefined) return false
+  try countOwnPause(deps, started)
   try retirePrep(deps)
   const account = request.account ?? "active-session"
   try Ref.set(deps.matchedAccount, account)
@@ -1018,6 +1032,7 @@ effect function startTask(deps: WalkthroughDeps, request: BeginWalkthroughReques
   try Ref.set(deps.pendingCommit, undefined)
   try SubscriptionRef.set(deps.noNumber, undefined)
   try Ref.set(deps.trace, [])
+  try Ref.set(deps.unclearSteps, [])
   try Ref.set(deps.notedDetails, [])
   try observeCurrent(deps)
   return true
@@ -1062,7 +1077,7 @@ effect function resyncObservedExecution(
   if (!enabled(w0, stopEvent, "Person")) {
     return { workspace: w0, summary: current, raw: try SubscriptionRef.get(deps.lastObservation) }
   }
-  deps.workspace.send(stopEvent, sentBy("Person")) catch () => undefined
+  try countOwnPause(deps, deps.workspace.send(stopEvent, sentBy("Person")) catch () => undefined)
   const paused = try deps.workspace.get()
   if (resumeAvailable(paused, "Person")) {
     deps.workspace.send({ type: "resume" }, sentBy("Person")) catch () => undefined
@@ -1204,6 +1219,47 @@ effect function prepareAndDispatchStep(input: {
   return { kind: "Dispatched", state: dispatched.state }
 }
 
+type StepReadback = { readonly evidence: StepEvidence; readonly summary: RedactedPageSummary | undefined }
+
+// spec/app/execution.md, "Actual readback establishes completion and a mismatch establishes a visible block"
+effect function readStepBack(input: {
+  readonly deps: WalkthroughDeps
+  readonly request: StepWalkthroughRequest
+  readonly element: ObservedElement
+  readonly before: ObservedPage
+  readonly taskPolicy: PageTaskPolicy | undefined
+}): StepReadback!! {
+  const { deps, request, element, before } = input
+  const { operation } = request
+  let mayNavigate = operation === "click" || operation === "follow"
+  let taskPolicy = operation === "fill" ? input.taskPolicy : undefined
+  let typed: boolean | undefined
+  let shown = ""
+  let found: StepReadback = { evidence: "Unclear", summary: undefined }
+  const finishBy = (try Clock.currentTimeMillis) + 15000
+  let lookUntil = (try Clock.currentTimeMillis) + 3000
+  while (true) {
+    const settling = try Clock.currentTimeMillis
+    try waitForNavigationSettle(deps, mayNavigate)
+    mayNavigate = false
+    const loaded = try Clock.currentTimeMillis
+    lookUntil = Math.min(finishBy, lookUntil + (loaded - settling))
+    if (activeTab((try deps.workspace.get()).browser).load !== "Loaded") return { evidence: "Unclear", summary: undefined }
+    const summary = try observeCurrent(deps, taskPolicy)
+    const after = summary === undefined ? undefined : try SubscriptionRef.get(deps.lastObservation)
+    taskPolicy = undefined
+    if (summary !== undefined && after !== undefined) {
+      typed = typed ?? after.result.inputReadback?.matches
+      found = { evidence: stepEvidence({ operation, target: element, entered: request.option ?? request.value, typed, before, after }), summary }
+      const now = pageShows(after)
+      if (found.evidence !== "Unclear" && now === shown) return found
+      shown = now
+    }
+    if ((try Clock.currentTimeMillis) >= lookUntil) return found
+    try Effect.sleep("250 millis")
+  }
+}
+
 function missingTargetOutcome(
   request: StepWalkthroughRequest,
   requestedTarget: string,
@@ -1237,6 +1293,40 @@ effect function refuseStep(
 }
 
 export const personTakesEveryStep = "On this website the person does every tap and every typed word, and opens every page. Point at the control and wait for them."
+
+// spec/app/billCues.md, "Grace points at observed controls and leaves sign-in and consequential actions to me"
+effect function sitePermission(step: {
+  readonly request: StepWalkthroughRequest
+  readonly raw: ObservedPage
+  readonly resolvedId: string
+  readonly element: ObservedElement | undefined
+  readonly current: RedactedPageSummary
+  readonly workspace: Workspace
+}): (string | WalkthroughStepOutcome | undefined)!! {
+  const { request, raw, resolvedId, element, current, workspace } = step
+  if (request.operation === "scroll") return undefined
+  const siteElements = try Effect.orDie(Effect.try(() => siteElementsOf(raw)))
+  const matching = siteElements.filter((item) => item.nodeId === resolvedId)
+  if (matching.length !== 1 || !element?.targetSelector) return "That control is no longer uniquely visible on the website."
+  const enteringData = request.operation === "fill" || request.operation === "select"
+  if (enteringData && (URL.parse(tabUrl(activeTab(workspace.browser)))?.origin !== current.origin ||
+      (request.operation === "fill" && current.origin !== workspace.execution.origin))) {
+    return { kind: "BlockedOrigin", origin: current.origin }
+  }
+  const kind = matching[0].kind
+  const permitted = try Effect.orDie(Effect.try(() => request.operation === "fill" ? siteGraceMayFill(kind)
+    : request.operation === "select" ? siteGraceMayFill(kind) || siteGraceMayTap(kind) : siteGraceMayTap(kind)))
+  return permitted ? undefined : "Grace cannot perform this action on that control."
+}
+
+// spec/app/execution.md, "Actual readback establishes completion and a mismatch establishes a visible block"
+const stepOnPage = (request: StepWalkthroughRequest, raw: ObservedPage, element: ObservedElement | undefined, w: Workspace): UnclearStep => ({
+  target: `${element?.frame?.index ?? "main"}:${element?.targetSelector ?? normalizeTargetRef(request.target)}`,
+  valueRef: request.option ?? request.value ?? request.direction ?? "",
+  kind: operationKindFor(request.operation),
+  page: pageContent(raw),
+  asked: w.assistant.conversation.exchange,
+})
 
 effect function executeStep(deps: WalkthroughDeps, request: StepWalkthroughRequest): WalkthroughStepOutcome!! {
   const startedAt = try Clock.currentTimeMillis
@@ -1344,22 +1434,13 @@ effect function executeStep(deps: WalkthroughDeps, request: StepWalkthroughReque
       normalizedRequest = { ...request, option: optionMatch.label }
     }
   }
-  // spec/app/billCues.md, "Grace points at observed controls and leaves sign-in and consequential actions to me"
-  if (request.operation !== "scroll") {
-    const siteElements = try Effect.orDie(Effect.try(() => siteElementsOf(raw)))
-    const matching = siteElements.filter((item) => item.nodeId === resolvedId)
-    if (matching.length !== 1 || !element?.targetSelector) {
-      return try refuseStep(deps, baseTrace, startedAt, "That control is no longer uniquely visible on the website.")
-    }
-    const enteringData = request.operation === "fill" || request.operation === "select"
-    if (enteringData && (URL.parse(tabUrl(activeTab(w0.browser)))?.origin !== current.origin ||
-        (request.operation === "fill" && current.origin !== w0.execution.origin))) {
-      return { kind: "BlockedOrigin", origin: current.origin }
-    }
-    const kind = matching[0].kind
-    const permitted = try Effect.orDie(Effect.try(() => request.operation === "fill" ? siteGraceMayFill(kind)
-      : request.operation === "select" ? siteGraceMayFill(kind) || siteGraceMayTap(kind) : siteGraceMayTap(kind)))
-    if (!permitted) return try refuseStep(deps, baseTrace, startedAt, "Grace cannot perform this action on that control.")
+  const barred = try sitePermission({ request, raw, resolvedId, element, current, workspace: w0 })
+  if (barred !== undefined) return typeof barred === "string" ? try refuseStep(deps, baseTrace, startedAt, barred) : barred
+  // spec/app/execution.md, "Actual readback establishes completion and a mismatch establishes a visible block"
+  const thisStep = stepOnPage(normalizedRequest, raw, element, w0)
+  const repeats = (try Ref.get(deps.unclearSteps)).some((unclearStep) => !mayTakeAgain(unclearStep, thisStep, request.tapped === true))
+  if (repeats) {
+    return try refuseStep(deps, baseTrace, startedAt, "You already sent this step, and the page did not show whether it worked. The page still shows the same, so it was not sent again. Tell the person, and wait until they ask for it again.")
   }
   const dispatched = try prepareAndDispatchStep({ deps, workspace: w0, request: normalizedRequest, resolvedId, baseTrace, startedAt })
   if (dispatched.kind === "Blocked") return dispatched.outcome
@@ -1392,6 +1473,8 @@ effect function executeStep(deps: WalkthroughDeps, request: StepWalkthroughReque
   let activeTargetId = effectiveTargetId
   let activeSelector = element?.targetSelector ?? undefined
   let activeFollowableAnchor = followableAnchor
+  let beforeStep: ObservedPage = raw
+  let elementBefore = element
   let execution = deps.page.executePage(id, current.documentId, command) catch () => undefined
   let { ok, errText } = actionOutcome(execution)
   if (!ok && isStaleRefError(errText)) {
@@ -1412,6 +1495,8 @@ effect function executeStep(deps: WalkthroughDeps, request: StepWalkthroughReque
       activeTargetId = recovered.targetId
       activeSelector = recovered.selector
       activeFollowableAnchor = recovered.followableAnchor
+      beforeStep = (try SubscriptionRef.get(deps.lastObservation)) ?? raw
+      elementBefore = recovered.element
     }
   }
   if (!ok && errText !== undefined && /^POLICY_BLOCKED\b/u.test(errText) &&
@@ -1440,11 +1525,22 @@ effect function executeStep(deps: WalkthroughDeps, request: StepWalkthroughReque
     : errText
   const targetLabel = targetControl?.label || resolvedId
   const handoffMessage = `Please complete “${targetLabel}” on the website yourself.`
-  if (ok) try waitForNavigationSettle(deps, request.operation === "click" || request.operation === "follow")
-  const after = ok ? (try observeCurrent(deps)) : undefined
+  const readback = ok && elementBefore !== undefined ? (try readStepBack({
+    deps, request: effectiveRequest, element: elementBefore, before: beforeStep, taskPolicy: command.taskPolicy,
+  })) : undefined
+  const after = readback?.summary
+  const shown = readback?.evidence === "Shown"
+  const unclear = readback?.evidence === "Unclear"
+  const failure = policyBlocked ? handoffMessage : effectiveErrText ?? "The page does not show that this step worked."
+  if (unclear) {
+    const seen = after === undefined ? beforeStep : (try SubscriptionRef.get(deps.lastObservation)) ?? beforeStep
+    try Ref.update(deps.unclearSteps, (steps) => [...steps.slice(-19), { ...thisStep, page: pageContent(seen) }])
+  }
   const w2 = try deps.workspace.get()
+  const endedTab = activeTab(w2.browser)
+  if (endedTab.id === tab.id && (endedTab.load === "LoadFailed" || endedTab.load === "SecurityBlocked")) try countOwnPause(deps, endedTab)
   if (w2.execution.phase === "InFlight") {
-    deps.workspace.send({
+    const verified = deps.workspace.send({
       type: "verify",
       currentVerification: {
         deviceVersion: w2.device.contextVersion,
@@ -1455,20 +1551,21 @@ effect function executeStep(deps: WalkthroughDeps, request: StepWalkthroughReque
           task: w2.execution.task,
           generation: w2.execution.generation,
           observation: w2.execution.observation,
-          matches: ok && after !== undefined,
-          reason: ok && after !== undefined ? "" : (policyBlocked ? handoffMessage : (effectiveErrText ?? "Could not verify the updated page.")),
+          matches: shown,
+          reason: shown ? "" : unclear ? couldNotTell : failure,
         },
         checkpoint: policyBlocked ? handoffMessage : (after?.primaryHeading || after?.title || "Checked updated page"),
         needsUser: policyBlocked,
       },
     }, sentBy("Host")) catch () => undefined
+    if (!shown && !unclear) try countOwnPause(deps, verified)
   }
   try recordTrace(deps, {
     ...baseTrace,
     action: executedOperation,
-    gateVerdict: ok && after !== undefined ? "allowed" : policyBlocked ? "handoff-person" : "refused",
-    readbackVerified: ok && after !== undefined,
-    ...(ok && after !== undefined ? {} : { reason: policyBlocked ? handoffMessage : (effectiveErrText ?? "Readback did not match.") }),
+    gateVerdict: shown || unclear ? "allowed" : policyBlocked ? "handoff-person" : "refused",
+    readbackVerified: shown,
+    ...(shown ? {} : { reason: unclear ? couldNotTell : failure }),
     latencyMs: Math.max(0, (try Clock.currentTimeMillis) - startedAt),
   })
   if (policyBlocked) {
@@ -1478,9 +1575,12 @@ effect function executeStep(deps: WalkthroughDeps, request: StepWalkthroughReque
       reason: `Browser policy requires the person to tap [${resolvedId}] “${targetLabel}” directly — emit guide targeting "${resolvedId}" and ask the person to tap “${targetLabel}” on the screen instead of retrying walkthroughStep.`,
     }
   }
-  if (!ok || after === undefined) {
-    return { kind: "Refused", reason: effectiveErrText ?? "Could not verify the updated page." }
+  if (unclear) {
+    return { kind: "Unclear", reason: after === undefined
+      ? "The website did not finish opening the page, or it cannot be read now."
+      : `The page does not show whether “${targetLabel}” worked.` }
   }
+  if (!shown || after === undefined) return { kind: "Refused", reason: failure }
   return { kind: "Applied", summary: after }
 }
 
@@ -2279,6 +2379,8 @@ export const walkthrough = Layer.provide(
       lastSummary: try Ref.make<RedactedPageSummary | undefined>(undefined),
       lastObservation: try SubscriptionRef.make<ObservedPage | undefined>(undefined),
       trace: try Ref.make<readonly WalkthroughTrajectoryEntry[]>([]),
+      unclearSteps: try Ref.make<readonly UnclearStep[]>([]),
+      ownPauses: try Ref.make(0),
       notedDetails: try Ref.make<readonly NotedPageDetail[]>([]),
       progress: try Ref.make<TaskProgress>({ tag: "NoLinkedAttempt" }),
       matchedAccount: try Ref.make("active-session"),
@@ -2338,7 +2440,8 @@ export const walkthrough = Layer.provide(
       observe: () => observeCurrent(deps),
       currentSummary: () => Ref.get(deps.lastSummary),
       step: (request) => executeStep(deps, request),
-      dismissBlocker: (target) => executeStep(deps, { operation: "dismissBlocker", target }),
+      dismissBlocker: (target, tapped) => executeStep(deps, { operation: "dismissBlocker", target, tapped }),
+      ownPauses: () => Ref.get(deps.ownPauses),
       continueTask: effect () => {
         const before = try deps.workspace.get()
         const ready = try ensureCompactAndReady(deps)
