@@ -1,11 +1,11 @@
 // spec/app/workspace.md, "Workspace reply actions drive person-admitted workspace steps"; spec/app/execution.md, "Story: Get help on the website I chose"; spec/app/commitment.md, "Story: Hear the website's review and tap its button myself"
 import { activeTab, tabUrl } from "../gen/app__browser.effect.vibe"
-import { Machine as Setup } from "../gen/app__setup.effect.vibe"
-import { Machine as Workspaces, reviewIsOpen, type Workspace } from "../gen/app__workspace.effect.vibe"
+import type { Machine as Setup } from "../gen/app__setup.effect.vibe"
+import { type Machine as Workspaces, reviewIsOpen, type Workspace } from "../gen/app__workspace.effect.vibe"
 import type { GraceAction, Outcome } from "./agent.vibe"
-import { PageCues } from "./pageCues.vibe"
+import type { PageCues } from "./pageCues.vibe"
 import { findUncheckedAuthorizationCheckbox, formatAmbiguousTargetReason, isRoutineProgressLabel, resolveWalkthroughTarget, sameSiteOrigin, walkthroughStepPayload, type RedactedPageSummary } from "./walkthrough.schema.ts"
-import { buildWalkthroughReview, Walkthrough, walkthroughOwner, type WalkthroughStepOutcome } from "./walkthrough.vibe"
+import { buildWalkthroughReview, type Walkthrough, walkthroughOwner, type WalkthroughStepOutcome } from "./walkthrough.vibe"
 
 export type WebsiteAction = Extract<GraceAction, { kind: "beginTask" | "walkthroughStep" | "dismissBlocker" | "fill" | "stageCommitment" | "declineCommitment" }>
 export type WebsiteResult = { readonly outcome: Outcome; readonly detail?: string; readonly target?: string }

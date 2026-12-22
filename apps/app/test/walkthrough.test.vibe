@@ -4,6 +4,8 @@ import { sentBy } from "../src/actors.auth.vibe"
 import { assert, it } from "@effect/vitest"
 import { Schema } from "effect"
 import { activeTab, tabUrl } from "../gen/app__browser.effect.vibe"
+import { Machine as Setup, machine as setupMachine } from "../gen/app__setup.effect.vibe"
+import { performWebsiteAction, type WebsiteAction } from "../src/walkthroughActions.vibe"
 import { couldNotTell } from "../gen/app__execution.effect.vibe"
 import { validKey, validWalkthrough } from "../gen/app__task.effect.vibe"
 import { validWalkthroughFacts } from "../gen/app__taskKinds.effect.vibe"
@@ -1786,5 +1788,41 @@ it.live("A button that does nothing is told as unclear and pressed once, a late 
         done: ["Add to cart"],
       })
     })
+  }
+})
+
+// spec/app/workspace.md, "Workspace reply actions drive person-admitted workspace steps"
+it.live("A tapped website step begins her task when none is open, and a final button is put up for review and never pressed", () => effect {
+  const url = Url.make("https://shop.example/review")
+  const executed: PageActionCommand[] = []
+  const shop = stubNativePage(() => decodeMainObservation("doc-review", "review", executed.length, {
+    url, title: "Check your order", text: "1 kettle. Total: $34.00", blockers: [], structuredRegions: { complete: true, pageHeading: "Check your order" },
+    elements: [
+      { id: "e-note", tag: "input", type: "text", role: "textbox", label: "Gift note", href: null, inViewport: true, targetSelector: "#note", consequence: "stage", hasInput: false },
+      { id: "e-place", tag: "button", role: "button", label: "Place order", href: null, inViewport: true, targetSelector: "#place", consequence: "commit" },
+    ],
+  }), (_id, documentId, command) => effect {
+    executed.push(command)
+    return { documentId, frameScope: "main", result: { dispatched: true, requiresReadback: true } }
+  }, () => ({ url, text: "$34.00", heading: "Check your order" }))
+  provide Layer.merge(walkthroughLayer(shop), setupMachine()) {
+    const { desk, guide } = try openWalkthroughTab(url, false, true)
+    const setup = try Setup
+    effect function tapped(action: WebsiteAction) {
+      return try performWebsiteAction({
+        workspace: desk, setup, guide, cues: Option.none(), action, at: try desk.get(), pageSummary: try guide.currentSummary(),
+        herRequest: true, hasExplicitStage: false, beginOnly: false, refusalAtStart: undefined,
+      })
+    }
+    const before = (try desk.get()).execution.phase
+    const noted = try tapped({ kind: "walkthroughStep", operation: "fill", target: "Gift note", value: "Happy birthday" })
+    const placed = try tapped({ kind: "walkthroughStep", operation: "click", target: "Place order" })
+    const after = try desk.get()
+    try Effect.try(() => assert.deepStrictEqual({
+      before, noted: noted.outcome, placed: placed.outcome, stage: after.commitment.stage, dispatched: after.commitment.dispatched,
+      executed: executed.map((command) => `${command.subaction}:${command.nodeId}`),
+    }, {
+      before: "Idle", noted: "Applied", placed: "NeedsCommitApproval", stage: "Guarded", dispatched: false, executed: ["fill:e-note"],
+    }))
   }
 })

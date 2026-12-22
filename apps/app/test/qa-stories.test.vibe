@@ -1343,7 +1343,7 @@ describe("Grace story-driven QA coverage", () => {
   )
 
   // spec/app/taskBridge.md, "Story: Grace types into a task's form only after I said yes"
-  it.effect("Walkthrough blocks form fill during Preparing until decidePrepFill(GraceFills) is given", () =>
+  it.live("Walkthrough blocks form fill during Preparing until decidePrepFill(GraceFills) is given", () =>
     withPreparedBill("https://utility.example/pay", "confirmed", (_desk, guide) => effect {
       const blockedBeforeYes = try guide.step({ operation: "fill", target: "e-name", value: "Margaret" })
       const saidYes = try guide.decidePrepFill("GraceFills")
