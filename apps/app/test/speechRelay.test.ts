@@ -7,6 +7,7 @@ import { speechFailureText } from "../gen/app__conversation.ts";
 import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe";
 import { sentBy } from "../src/actors.auth.vibe";
 import { application } from "../src/app.vibe";
+import { Conversation } from "../src/conversation.vibe";
 import { AccountActions } from "../src/graceAccount.vibe";
 import { SpeechActions } from "../src/graceSpeech.vibe";
 import { fixtureRelay, relayQueueFrames, speechMarks, speechUplink, spokenTurn } from "./speechRelay.ts";
@@ -51,9 +52,14 @@ async function talking(accountId?: string) {
     return microphone.answers ? Promise.resolve({ getTracks: () => [{ stop: () => { microphones.push("stopped"); } }] }) : new Promise(() => undefined);
   } } });
   let minted = 0;
+  const asks: string[] = [];
+  const chat: { reply: ReadableStream<Uint8Array> | undefined } = { reply: undefined };
   vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
     const { hostname, pathname } = new URL(input instanceof Request ? input.url : String(input), location.href);
-    if (hostname === "cloud.example.test") return new Promise<Response>(() => undefined);
+    if (hostname === "cloud.example.test") {
+      asks.push(await new Response(init?.body).text());
+      return chat.reply === undefined ? new Promise<Response>(() => undefined) : new Response(chat.reply, { headers: { "content-type": "text/event-stream" } });
+    }
     if (pathname === "/api/auth/session") return Promise.resolve(Response.json({ account: accountId === undefined ? null : { id: accountId, email: null } }));
     if (pathname === speechPath + "/consent") return Promise.resolve(Response.json({ consented: true }));
     if (pathname === speechPath + "/session") {
@@ -94,6 +100,10 @@ async function talking(accountId?: string) {
   let level = 0;
   return {
     relay,
+    asks,
+    chat,
+    heard: () => runtime.runSync(Effect.flatMap(SpeechActions, (speech) => SubscriptionRef.get(speech.heard)))?.words,
+    streaming: () => runtime.runSync(Effect.flatMap(Conversation, (replies) => SubscriptionRef.get(replies.streaming)))?.text,
     levels,
     sessions,
     revocations,
@@ -144,6 +154,66 @@ it('One spoken number with a pause in it is one message (spec/app/conversation.m
   socket().drain();
   expect([socket().bufferedAmount, levels, relay.lostFrames]).toEqual([0, [1, 2, 3, 4, 5, 6], 0]);
   await soon(said).toEqual(["Call 555 0142"]);
+});
+
+// spec/app/conversation.md, "Words she adds before Grace replies join the same request"
+it("A number said in three pieces is one request, and words after Grace begins to answer are a new one", async () => {
+  const { relay, asks, chat, heard, streaming, talk, speak, said, conversation } = await talking();
+  const say = async (words: string, then: () => unknown) => {
+    relay.turns = spokenTurn(words);
+    await expect.poll(() => { speak(1); return [relay.turns.length, then()]; }, { timeout: 10_000, interval: 5 }).toEqual([0, true]);
+  };
+  await talk();
+  await say("My number is 5 5 5", () => said().length === 1);
+  await soon(() => asks.length).toBe(1);
+  const { exchange } = conversation();
+  await say("0 1 4", () => said().length === 2);
+  await soon(() => asks.length).toBe(2);
+  const encoder = new TextEncoder();
+  let writer: ReadableStreamDefaultController<Uint8Array> | undefined;
+  chat.reply = new ReadableStream<Uint8Array>({ start: (controller) => { writer = controller; } });
+  const write = (content: string) => { writer?.enqueue(encoder.encode(`data: ${JSON.stringify({ choices: [{ delta: { content } }] })}\n\n`)); };
+  await say("2 9 8 3", () => said().length === 3);
+  await soon(() => asks.length).toBe(3);
+  expect([conversation().turn, conversation().pieces, conversation().exchange]).toEqual(["Thinking", 3, exchange]);
+  expect(["My number is 5 5 5", "0 1 4", "2 9 8 3"].every((piece) => asks[2].includes(piece))).toBe(true);
+
+  const question = "Shall I save 5550142983?";
+  write(`{"text":"${question}",`);
+  await soon(streaming).toBe(question);
+  await say("Yes", () => heard() === "Yes");
+  expect([said().length, asks.length]).toEqual([3, 3]);
+  chat.reply = undefined;
+  write('"isQuestion":true,"answers":["Yes, save it","Not now"]}');
+  writer?.close();
+  await soon(() => said().slice(3)).toEqual([question, "Yes"]);
+  await soon(() => asks.length).toBe(4);
+  expect([conversation().pieces, conversation().interrupted, conversation().exchange]).toEqual([1, [{ message: 3, spoken: 0 }], exchange + 1]);
+});
+
+// spec/app/conversation.md, "Words she adds before Grace replies join the same request"
+it("A statement that stops short waits for the rest and is sent once", async () => {
+  const { relay, asks, heard, talk, speak, said, conversation } = await talking();
+  relay.turns = spokenTurn("My number is");
+  await talk();
+  await soon(() => { speak(1); return heard(); }).toBe("My number is");
+  expect([conversation().turn, said()]).toEqual(["Listening", []]);
+  relay.turns = spokenTurn("5 5 5 0 1 4 2");
+  await soon(() => { speak(1); return said(); }).toEqual(["My number is 5 5 5 0 1 4 2"]);
+  await soon(() => asks.length).toBe(1);
+});
+
+// spec/app/conversation.md, "Words she adds before Grace replies join the same request"
+it("A password said in two pieces is removed whole and never sent", async () => {
+  const { relay, asks, talk, speak, said, conversation } = await talking();
+  relay.turns = spokenTurn("Use my card 4242 4242");
+  await talk();
+  await soon(() => { speak(1); return said(); }).toEqual(["Use my card 4242 4242"]);
+  await soon(() => asks.length).toBe(1);
+  relay.turns = spokenTurn("4242 4242");
+  await soon(() => { speak(1); return conversation().turn !== "Thinking"; }).toBe(true);
+  expect(said().some((text) => text.includes("4242"))).toBe(false);
+  expect(asks.length).toBe(1);
 });
 
 // spec/app/conversation.md, "Story: Talk or type without losing the conversation"

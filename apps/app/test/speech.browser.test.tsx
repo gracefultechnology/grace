@@ -34,7 +34,7 @@ async function meteredSpeech(journey: SpeechJourney | typeof wakeJourney) {
   const calls: string[] = [];
   const voiceInput = "What time is it?";
   const voiceOutput = "It is noon.";
-  const replies: string[] = [];
+  const replies: (string | Promise<string>)[] = [];
   const captures: MediaStreamTrack[] = [];
   let heldWorklet: { requested: Latch.Latch; release: Latch.Latch } | undefined;
   const microphones: AudioContext[] = [];
@@ -437,6 +437,26 @@ async function meteredSpeech(journey: SpeechJourney | typeof wakeJourney) {
         await heard(answer);
         await expect.poll(() => texts().slice(-4)).toEqual([request, ask, answer, voiceOutput]);
       }
+      // spec/app/conversation.md, "Words she adds before Grace replies join the same request"
+      const number = ["My number is 5 5 5", "0 1 4", "2 9 8 3"];
+      const thinking = Promise.withResolvers<string>();
+      const read = "Shall I save 5550142983?";
+      replies.push(thinking.promise, thinking.promise, thinking.promise);
+      await expect.poll(() => conversation().turn).toBe("Listening");
+      const rooms = created.length;
+      for (const [index, piece] of number.entries()) {
+        await heard(piece);
+        await expect.poll(() => sentTurn(requests.at(-1)?.body).said).toBe(number.slice(0, index + 1).join(" "));
+      }
+      expect([conversation().turn, texts().slice(-3), created.length]).toEqual(["Thinking", number, rooms]);
+      const sent = requests.length;
+      listeners.get("streamData")?.({ id: requests.at(-1)?.id, data: JSON.stringify({ type: "status", activity: "running_tool" }) });
+      await heard("Yes");
+      await expect.element(page.getByRole("textbox", { name: "Message to Grace" })).toHaveValue("Yes");
+      expect([texts().at(-1), requests.length]).toEqual([number[2], sent]);
+      thinking.resolve(JSON.stringify({ text: read, isQuestion: true, answers: ["Yes, save it", "Not now"] }));
+      await expect.poll(() => texts().slice(-6)).toEqual([...number, read, "Yes", voiceOutput]);
+      expect([requests.length, conversation().interrupted.length]).toEqual([sent + 1, 1]);
       const story = "Anne called this morning to say she will visit on Sunday with the children.";
       replies.push(JSON.stringify({ text: story, isQuestion: true, answers: ["Tell me more", "That is all"] }));
       await expect.poll(() => conversation().turn).toBe("Listening");
@@ -445,7 +465,7 @@ async function meteredSpeech(journey: SpeechJourney | typeof wakeJourney) {
       await expect.poll(() => [conversation().turn, texts().at(-1)]).toEqual(["Speaking", story]);
       relay.holdComplete = false;
       await heard("Wait, stop. When is that?");
-      await expect.poll(() => [conversation().interrupted.length, texts().slice(-3)]).toEqual([1, [story, "Wait, stop. When is that?", voiceOutput]]);
+      await expect.poll(() => [conversation().interrupted.length, texts().slice(-3)]).toEqual([2, [story, "Wait, stop. When is that?", voiceOutput]]);
       await expect.poll(() => [conversation().turn, conversation().voice, tracks()]).toEqual(["Listening", true, ["ended", "live"]]);
       await stopMic(2);
       expect(conversation().voice).toBe(false);

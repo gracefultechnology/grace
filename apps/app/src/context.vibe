@@ -7,7 +7,7 @@ import { activeTab, tabUrl } from "../gen/app__browser.effect.vibe"
 import { calendarContext, type CalendarSource, type CalendarTold, dayRows, lead, openSelected, sourceAt } from "../gen/app__calendars.effect.vibe"
 import type { EntryDetails } from "../gen/app__calendar.effect.vibe"
 import { entryAt } from "../gen/app__calendarView.effect.vibe"
-import { sentHistory, type Conversation } from "../gen/app__conversation.effect.vibe"
+import { requestPieces, sentHistory, type Conversation } from "../gen/app__conversation.effect.vibe"
 import { messageRecord, photoAssets, photoPosition, showsScamWarning, type Mailbox } from "../gen/app__email.effect.vibe"
 import type { Folder, MessageRecord } from "../gen/app__emailItem.effect.vibe"
 import { folderRows, fromChoices, mailContext, type MailChoices, Machine as MailChoiceMachine, type MailTold, needsSignIn, openSource, outboxCount, outboxRows, showsMail, showsOutbox, type MailSource } from "../gen/app__mailboxes.effect.vibe"
@@ -204,6 +204,15 @@ export function privateMessageIndex(c: Conversation): number {
 }
 
 export const divertedWords = "[A message Grace answered with a safety notice]"
+
+// spec/app/conversation.md, "Words she adds before Grace replies join the same request"
+export const requestWords = (c: Conversation) => requestPieces(c).join(" ")
+
+// spec/app/conversation.md, "A spoken answer is a clear yes or no, or names one answer Grace offered"
+export function heardLastReply({ messages, interrupted }: Conversation) {
+  const last = messages.findLastIndex(({ author }) => author === "GraceMessage")
+  return interrupted.every(({ message }) => message !== last)
+}
 
 export function sendable(c: Conversation) {
   if (privateMessageIndex(c) >= 0) return undefined

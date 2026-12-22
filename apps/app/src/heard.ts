@@ -1,5 +1,5 @@
 //@ backend dafny
-// spec/app/conversation.md, "Grace never hears herself"; spec/app/conversation.md, "A spoken answer is a clear yes or no or the words of an offered answer"
+// spec/app/conversation.md, "Grace never hears herself"; spec/app/conversation.md, "Words she adds before Grace replies join the same request"; spec/app/conversation.md, "A spoken answer is a clear yes or no or the words of an offered answer"
 
 function lowerAt(text: string, i: number): number {
   if (i < 0 || i >= text.length) return 32;
@@ -166,6 +166,16 @@ function saysMoreThanNo(heard: string, at: number, question: string, answers: st
   const end = wordEnd(heard, at);
   const here = startsWord(heard, at) && !isPoliteNo(heard, at, end) && !hasWord(question, heard, at, end) && !anyAnswerHas(answers, 0, heard, at, end);
   return here || saysMoreThanNo(heard, at + 1, question, answers);
+}
+
+export function stopsShort(text: string): boolean {
+  const start = lastWordsStart(text, text.length, 1);
+  const end = wordEnd(text, start);
+  return wordsFrom(text, 0) > 1 && (wordIs(text, start, end, "is") || wordIs(text, start, end, "it's") ||
+    wordIs(text, start, end, "and") || wordIs(text, start, end, "or") || wordIs(text, start, end, "but") ||
+    wordIs(text, start, end, "because") || wordIs(text, start, end, "the") || wordIs(text, start, end, "a") ||
+    wordIs(text, start, end, "an") || wordIs(text, start, end, "my") || wordIs(text, start, end, "our") ||
+    wordIs(text, start, end, "of") || wordIs(text, start, end, "to") || wordIs(text, start, end, "at"));
 }
 
 function firstWordStart(text: string, at: number): number {

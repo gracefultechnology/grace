@@ -725,7 +725,9 @@ on. It is never Thinking, so neither turn path sends it to a model and no
 earlier callback can change it. The answer keeps the microphone as it was and
 belongs to the turn like any reply. If a secret is found in a turn that is
 already Thinking, its words are replaced and the turn answered in one step in
-the same way, so a secret is never removed in silence.
+the same way, so a secret is never removed in silence. A card number or password
+said in pieces is one secret: when the pieces of a request hold it together,
+every piece becomes the notice.
 
 ```quint
 type PrivateTurn = WithheldDraft({ revision: int }) | WithheldSpeech({ token: int })
@@ -741,7 +743,7 @@ pure def privateInput(privateTurn: PrivateTurn): I::Interaction = match privateT
 }
 pure def withDraftWithheld(privateTurn: PrivateTurn, w: Workspace): Workspace = match privateTurn {
   | WithheldDraft(_) => { ...w, assistant: { ...w.assistant, conversation: { ...w.assistant.conversation, draft: C::privateNotice } } }
-  | WithheldSpeech(_) => w
+  | WithheldSpeech(_) => if (C::joinsRequest(w.assistant.conversation)) wordsWithheld(C::requestPieces(w.assistant.conversation), w) else w
 }
 pure def submittedPrivately(privateTurn: PrivateTurn, by: WorkspaceActor, w: Workspace): Workspace =
   interact(withDraftWithheld(privateTurn, w), privateInput(privateTurn), by)
@@ -755,21 +757,22 @@ pure def lawAPrivateTurnIsAnsweredAtOnce(w: Workspace, privateTurn: PrivateTurn,
   val before = w.assistant.conversation
   val after = submitPrivate(w, privateTurn, privateReply, by).assistant.conversation
   canSubmitPrivate(w, privateTurn, privateReply, by) implies
-    after.messages == before.messages.append({ author: C::HumanMessage, text: C::privateNotice })
+    after.messages == withDraftWithheld(privateTurn, w).assistant.conversation.messages.append({ author: C::HumanMessage, text: C::privateNotice })
       .append({ author: C::GraceMessage, text: privateReply }) and
     after.turn != C::Thinking and after.voice == before.voice and
     after.generation == before.generation + 1 and after.subject == before.subject
 
-pure def wordsWithheld(text: str, w: Workspace): Workspace =
+pure def wordsWithheld(texts: List[str], w: Workspace): Workspace =
   { ...w, assistant: { ...w.assistant, conversation: { ...w.assistant.conversation,
-    messages: w.assistant.conversation.messages.listMap(m => if (m.text == text) { author: m.author, text: C::privateNotice } else m) } } }
+    messages: w.assistant.conversation.messages.listMap(m => if (texts.includes(m.text)) { author: m.author, text: C::privateNotice } else m) } } }
 pure def lastWords(w: Workspace): str =
   w.assistant.conversation.messages.nthOr(w.assistant.conversation.messages.length() - 1, C::emptyHumanMessage).text
+pure def lastRequest(w: Workspace): List[str] = C::requestPieces(w.assistant.conversation).append(lastWords(w))
 pure def canAnswerPrivate(w: Workspace, token: int, privateReply: str, by: WorkspaceActor): bool =
   by == Host and token == w.assistant.conversation.generation and lastWords(w) != "" and
   canInteract(w, privateAnswer(privateReply, w), Host)
 pure def answerPrivate(w: Workspace, token: int, privateReply: str, by: WorkspaceActor): Workspace =
-  interact(wordsWithheld(lastWords(w), w), privateAnswer(privateReply, w), Host)
+  interact(wordsWithheld(lastRequest(w), w), privateAnswer(privateReply, w), Host)
 pure def lawASecretIsNeverRemovedInSilence(w: Workspace, token: int, privateReply: str, by: WorkspaceActor): bool =
   val after = answerPrivate(w, token, privateReply, by).assistant.conversation
   canAnswerPrivate(w, token, privateReply, by) implies
@@ -2067,8 +2070,7 @@ pure def guidedLinkObserved(w: Workspace): bool =
     (w.device.surface == S::Browser and B::activeTab(w.browser).load == B::Loaded and
       B::tabUrl(B::activeTab(w.browser)) == w.plan.linkUrl)
 pure def reviewedRequest(w: Workspace, offer: ReviewOffer): GuidedRequest = {
-  val ask = w.assistant.conversation.messages.foldl("", (latest, message) =>
-    if (message.author == C::HumanMessage) message.text else latest)
+  val ask = C::requestPieces(w.assistant.conversation).nthOr(0, "")
   { owner: offer.owner, task: offer.task, goal: ask, steps: offer.steps }
 }
 pure def canOfferReadReview(w: Workspace, offer: ReviewOffer, by: WorkspaceActor): bool =

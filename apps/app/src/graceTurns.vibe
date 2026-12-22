@@ -10,7 +10,7 @@ import { agentStartNoticeMs, gettingReady, Machine as Workspaces, privateSurface
 import { Agent } from "./agent.vibe"
 import type { EmbeddedAgent } from "./agentPlugin.ts"
 import { agentTextLimit, personSays, tabletShows, turnText } from "./agentTurn.ts"
-import { divertedWords, looker, render, sendable } from "./context.vibe"
+import { divertedWords, looker, render, requestWords, sendable } from "./context.vibe"
 import { Conversation, helpAsked, hostStarted, makeOpeningOffers, noInternetText, purgePrivateMessages } from "./conversation.vibe"
 import { HealthGuard, healthBoundary } from "./healthGuard.vibe"
 import { SpeechActions } from "./graceSpeech.vibe"
@@ -53,7 +53,7 @@ const ResponseEvent = Schema.fromJsonString(Schema.Struct({
 }))
 type BridgeEvent = { kind: "data" | "end"; payload: unknown }
 type DecodedEvent = { kind: "data"; value: typeof StreamData.Type } | { kind: "end"; value: typeof StreamEnd.Type }
-type StreamUpdate = { readonly raw?: string; readonly activity?: string }
+type StreamUpdate = { readonly raw?: string; readonly activity?: string; readonly acting?: boolean }
 type DoneReply = {
   readonly fullText: string
   readonly messageId?: string
@@ -156,23 +156,21 @@ effect function finalReply(
     if (payload.type === "status") {
       const activity = payload.activity ? statusActivityLabel(payload.activity) : undefined
       if (activity) {
-        try onStream({ raw: acc.raw === "" ? undefined : acc.raw, activity })
+        const acting = payload.activity === "running_action" || payload.activity === "running_tool"
+        try onStream({ raw: acc.raw === "" ? undefined : acc.raw, activity, acting })
         return { ...acc, activity }
       }
       return acc
     }
     if (payload.type === "tool") {
-      const label = payload.label?.trim()
-      if (label) {
-        try onStream({ raw: acc.raw === "" ? undefined : acc.raw, activity: label })
-        return { ...acc, activity: label }
-      }
-      return acc
+      const activity = payload.label?.trim() || acc.activity
+      try onStream({ raw: acc.raw === "" ? undefined : acc.raw, activity, acting: true })
+      return { ...acc, activity }
     }
     if (payload.type === "steps") {
       const running = payload.steps?.find((step) => step.status === "running")?.label.trim()
       if (running) {
-        try onStream({ raw: acc.raw === "" ? undefined : acc.raw, activity: running })
+        try onStream({ raw: acc.raw === "" ? undefined : acc.raw, activity: running, acting: true })
         return { ...acc, activity: running }
       }
       return acc
@@ -328,7 +326,7 @@ export const graceTurns = (plugin: EmbeddedAgent | undefined) => Layer.effectDis
     const index = messages.length - 1
     const source = try turns.turnSource(token)
     const message = messages[index]
-    const words = transcript.origin === "HerRequest" && message?.author === "HumanMessage" ? message.text : undefined
+    const words = transcript.origin === "HerRequest" && message?.author === "HumanMessage" ? requestWords(transcript) : undefined
     const before = messages.findLastIndex((said) => said.author !== "HumanMessage" || said.text === privateNotice)
     const earlier = fromPerson(source.origin) ? [] : messages.slice(before + 1, -1).map((said) =>
       classifyHealthQuery(said.text).target !== "NoEscalation" ? divertedWords : withhold({ text: said.text, passwords: [] }))
@@ -342,7 +340,7 @@ export const graceTurns = (plugin: EmbeddedAgent | undefined) => Layer.effectDis
       return
     }
     // spec/app/workspace.md, "Her yes to Grace's help on a website lets Grace read it until that task ends or she closes Grace"
-    if (try openingOffers.answer(words, token, source.origin, authority)) return
+    if (try turns.settlingReply(openingOffers.answer(words, token, source.origin, authority))) return
     const piiSession = try pii.createSession()
     const redactLocal = (value: string) => piiSession === undefined ? value : piiSession.redact(value)
     const restoreLocal = (value: string) => piiSession === undefined ? value : piiSession.restore(value)
@@ -365,7 +363,8 @@ export const graceTurns = (plugin: EmbeddedAgent | undefined) => Layer.effectDis
       const replyScreener = try Effect.orDie(Effect.try(() => createStreamingScreener()))
       const activityScreener = try Effect.orDie(Effect.try(() => createStreamingScreener()))
       const done = try finalReply(embedded, conversation, text.trim(), effect (update) => {
-        const { activity, raw } = update
+        const { activity, raw, acting } = update
+        if (acting === true || raw !== undefined) try turns.beginReply(token)
         const safeActivity = activity === undefined ? undefined : (try Effect.orDie(Effect.try(() => activityScreener.screen(restoreLocal(activity)))))
         if (raw !== undefined) {
           const extracted = try Effect.orDie(Effect.try(() => extractStreamingReplyText(raw)))
@@ -383,6 +382,7 @@ export const graceTurns = (plugin: EmbeddedAgent | undefined) => Layer.effectDis
           try turns.setStreaming({ token, text: "", activity: safeActivity })
         }
       })
+      try turns.beginReply(token)
       try turns.setStreaming(undefined)
       const raw = done.fullText
       try Ref.set(opened, { conversation, messages: messages.length })
@@ -403,7 +403,7 @@ export const graceTurns = (plugin: EmbeddedAgent | undefined) => Layer.effectDis
         ...(done.planAction === undefined ? {} : { planAction: done.planAction }),
         ...(done.cutOffEffect === undefined ? {} : { cutOffEffect: done.cutOffEffect }),
       }
-      try Effect.uninterruptible(effect {
+      try turns.settlingReply(Effect.uninterruptible(effect {
         const before = try workspace.get()
         if (privateSurfaceActive(before) || before.assistant.conversation.generation !== token ||
             before.assistant.conversation.turn !== "Thinking") return
@@ -412,7 +412,7 @@ export const graceTurns = (plugin: EmbeddedAgent | undefined) => Layer.effectDis
           const workVersion = scene.assistant.workVersion
           const stillCurrent = (state: typeof before) =>
             state.assistant.workVersion === workVersion && sameContext(replyControlContext(state), request.context) &&
-            (words === undefined || state.assistant.conversation.messages.at(-1)?.text === words)
+            (words === undefined || requestWords(state.assistant.conversation) === words)
           const { origin } = source
           const supported = plan.steps.every((item) => tabletReadSteps.has(typeof item === "string" ? item : item.kind))
           const eligible = stillCurrent(before) && words !== undefined && reply.actions.length === 1 && supported && safe === reply.text && !reply.isQuestion && fromPerson(origin)
@@ -457,7 +457,7 @@ export const graceTurns = (plugin: EmbeddedAgent | undefined) => Layer.effectDis
         if (offerable) try controls.offer(request, settled, resolvedActions.filter((action) => !opensWebsite(action)))
         try turns.pointAfterReply(settled, safe, offerable ? resolvedActions.filter(pointsAtThePage(settled)) : [], restoreLocal)
         try logInfo("Grace's reply", { ...replyMeta, actions: resolvedActions.map((action) => action.kind === "beginTask" ? `beginTask${action.site === undefined ? "" : " with site"}` : action.kind), herWords: words !== undefined, from: source.origin })
-      })
+      }))
     } catch effect () => {
       try Ref.set(opened, undefined)
       try Ref.set(lastReply, undefined)
