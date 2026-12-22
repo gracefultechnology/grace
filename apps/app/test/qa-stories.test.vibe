@@ -1045,6 +1045,45 @@ describe("Grace story-driven QA coverage", () => {
     }
   })
 
+  // spec/app/workspace.md, "Starting a task on the already-loaded page keeps that page open"
+  it.live("Asking to pay a bill sets an unsent review aside, and waits while her tap has no known result", () => effect {
+    const url = "https://shop.example/checkout"
+    provide walkthroughLayer(url, "Your order", "e-pay", "Place order") {
+      const { desk, guide, staged } = try stageShopOrder(url)
+      const reviewing = try desk.get()
+      const paying = try guide.begin({ kind: "PayBill", goal: "Pay my bill", owner: "owner-1" })
+      const onBill = try guide.billTask()
+      const after = try desk.get()
+      try Effect.try(() => {
+        assert.isTrue(staged)
+        assert.equal(reviewing.commitment.stage, "Guarded")
+        assert.isTrue(Workspace.reviewIsOpen(reviewing))
+        assert.isTrue(paying)
+        assert.isTrue(onBill)
+        assert.equal(after.assistant.goal, "Pay my bill")
+        assert.deepStrictEqual({ stage: after.commitment.stage, result: after.commitment.result, dispatched: after.commitment.dispatched },
+          { stage: "Draft", result: "NotSubmitted", dispatched: false })
+        assert.isFalse(Workspace.reviewIsOpen(after))
+      })
+    }
+    provide walkthroughLayer(url, "Your order", "e-pay", "Place order") {
+      const { desk, guide } = try stageShopOrder(url)
+      try guide.approveCommitment()
+      const tapped = try guide.observeCommitmentTap()
+      const paying = try guide.begin({ kind: "PayBill", goal: "Pay my bill", owner: "owner-1" })
+      const onBill = try guide.billTask()
+      const after = try desk.get()
+      try Effect.try(() => {
+        assert.isTrue(tapped)
+        assert.isFalse(paying)
+        assert.isFalse(onBill)
+        assert.equal(after.assistant.goal, "Place my order")
+        assert.deepStrictEqual({ stage: after.commitment.stage, result: after.commitment.result, dispatched: after.commitment.dispatched },
+          { stage: "Checking", result: "Unknown", dispatched: true })
+      })
+    }
+  })
+
   // spec/app/billCues.md, "A bill ends only on a recorded outcome or on her own words"
   it.effect("A bill is never completed with the goal as evidence, and ends with its preparation when she ends the task", () => effect {
     const url = "https://utility.example/pay"
@@ -1362,13 +1401,28 @@ describe("Grace story-driven QA coverage", () => {
     const unknown = { recorded: false, stage: "Checking", result: "Unknown", reference: "", noNumber: false }
     const paid = { recorded: true, stage: "Resolved", result: "Completed", reference: "RP-20419", noNumber: false }
     const failed = { recorded: true, stage: "Resolved", result: "VerifiedFailure", reference: "", noNumber: false }
+    const pending = { recorded: true, stage: "Checking", result: "Pending", reference: "", noNumber: false }
     const pages = [
       { text: "Payment received. Your confirmation number is RP-20419.", expected: paid },
       { text: "Pago recibido. Su número de confirmación es RP-20419.", expected: paid },
       { text: "Thank you. We received your request and will email you if it is declined.", expected: { ...unknown, noNumber: true } },
       { text: "Gracias. Hemos recibido su solicitud y le avisaremos por correo si es rechazada.", expected: { ...unknown, noNumber: true } },
-      { text: "Thank you. Your payment is pending. Confirmation number: RP-20419.", expected: unknown },
-      { text: "Gracias. Su pago está pendiente. Número de confirmación: RP-20419.", expected: unknown },
+      { text: "Thank you. Your payment is pending. Confirmation number: RP-20419.", expected: pending },
+      { text: "Gracias. Su pago está pendiente. Número de confirmación: RP-20419.", expected: pending },
+      { text: "Thank you. We are processing your payment.", expected: pending },
+      { text: "Thank you. Your payment was received. Confirmation number 448812. Returned or declined payments are subject to a $25 fee.", expected: { ...paid, reference: "448812" } },
+      { text: "Gracias. Pago recibido. Número de confirmación 448812. Los pagos rechazados tienen un cargo de $25.", expected: { ...paid, reference: "448812" } },
+      { text: "Your payment will be declined if the card has expired.", expected: unknown },
+      { text: "Su pago será rechazado si la tarjeta ha vencido.", expected: unknown },
+      { text: "Payment received. Confirmation number: RP-20419. Your payment was declined.", expected: unknown },
+      { text: "Thank you for your order. For help with your order 1-800-555-0100.", expected: { ...unknown, noNumber: true } },
+      { text: "Thank you. Reference 800-555-0100.", expected: { ...unknown, noNumber: true } },
+      { text: "Your appointment 12-28 is booked.", expected: unknown },
+      { text: "Your appointment 2026/12/28 is booked.", expected: unknown },
+      { text: "Payment received for invoice INV-204810.", expected: unknown },
+      { text: "Your order is being processed. Your order number is RP-20419.", expected: { ...paid, result: "Accepted" } },
+      { text: "We are processing your order. Your order number is RP-20419.", expected: { ...paid, result: "Accepted" } },
+      { text: "Estamos procesando su pedido. Número de pedido: RP-20419.", expected: { ...paid, result: "Accepted" } },
       { text: "Your payment was declined.", expected: failed },
       { text: "Su pago fue rechazado.", expected: failed },
       { text: "Order placed. Your order number is RP-20419. We will email you if your card is declined.", expected: { ...paid, result: "Accepted" } },
@@ -1394,6 +1448,31 @@ describe("Grace story-driven QA coverage", () => {
           assert.deepStrictEqual({ staged, approved, tapped }, { staged: true, approved: true, tapped: true }, label)
           assert.deepStrictEqual({ recorded, stage: commitment.stage, result: commitment.result, reference: commitment.reference, noNumber }, item.expected, label)
           assert.equal(commitment.key.origin, "https://shop.example", label)
+        })
+      }
+    }
+  })
+
+  // spec/app/billKind.md, "A page proves a payment only by saying so beside a number read from it, and a possible failure is not a failure"
+  it.live("Grace says there is no confirmation number only on the thank-you page itself and only while that task is open", () => effect {
+    const url = "https://shop.example/checkout"
+    for (const leaving of ["another page", "the end of the task"]) {
+      let submitted = false
+      provide walkthroughLayer(url, "Your order", "e-pay", "Place order", "Thank you for your order.", () => submitted) {
+        const { desk, guide } = try stageShopOrder(url)
+        try guide.approveCommitment()
+        try guide.observeCommitmentTap()
+        submitted = true
+        try reportCorrelatedLoad(desk, "CommitmentProgress", `${url}/confirmed`)
+        const recorded = try guide.checkCommitmentOutcome()
+        const onThankYou = try guide.noNumberShown()
+        if (leaving === "another page") try desk.send({ type: "changePage", browserInput: { tag: "Navigate", url: "https://shop.example/help" } }, sentBy("Person"))
+        else try desk.send({ type: "abandonTask" }, sentBy("Person"))
+        const afterwards = try guide.noNumberShown()
+        const told = try Stream.runHead(guide.noNumberChanges)
+        try Effect.try(() => {
+          assert.deepStrictEqual({ recorded, onThankYou, afterwards }, { recorded: false, onThankYou: true, afterwards: false }, leaving)
+          assert.deepStrictEqual(told, Option.some(false), leaving)
         })
       }
     }

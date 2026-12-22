@@ -22,7 +22,7 @@ import { activeTab, tabUrl } from "../gen/app__browser.ts";
 import { mailAccounts } from "../gen/app__accounts.ts";
 import { safeLocation, websiteCodeHelp } from "./walkthrough.schema.ts";
 import { observedOnActiveTab } from "./walkthrough.vibe";
-import { canConfirmCommitment, canObserveCommitmentTap, currentGuidedNameCorrection, enabled, guidanceVisible, guidedDetails, hasNext, localPasswordCommands, mayGuideReadLink, needsRecoveredPublicTab, nextOutcome, priorGuidedMail, resumeAvailable, type Event as WorkspaceEvent, type GuidedStep, type Workspace } from "../gen/app__workspace.ts";
+import { canConfirmCommitment, canObserveCommitmentTap, currentGuidedNameCorrection, enabled, guidanceVisible, guidedDetails, hasNext, localPasswordCommands, mayGuideReadLink, needsRecoveredPublicTab, nextOutcome, priorGuidedMail, resumeAvailable, reviewIsOpen, type Event as WorkspaceEvent, type GuidedStep, type Workspace } from "../gen/app__workspace.ts";
 import type { Interaction } from "../gen/app__interaction.ts";
 import { ReplyControls, replyControlIsVisible } from "./replyControls.vibe";
 import { CalendarNews } from "./calendar.vibe";
@@ -622,7 +622,7 @@ function WalkthroughPrepControls({
   onEndBill: (words: string) => void;
 }) {
   if (hasPlan) return null;
-  const working = workspace.execution.phase === "Observed" && workspace.commitment.stage === "Empty";
+  const working = workspace.execution.phase === "Observed" && !reviewIsOpen(workspace);
   return (
     <>
       {prep.phase === "Choosing" && !prep.factsConfirmed && (
@@ -639,7 +639,7 @@ function WalkthroughPrepControls({
       )}
       {working && billUnderWay(prep) && (
         <AnswerChips>{billAnswers.map(billAnswerWords).map((words) =>
-          <AnswerChip key={words} data-story='spec/app/billCues.md, "A bill ends only on a recorded outcome or on her own words"' data-quint="billAnswers"
+          <AnswerChip key={words} data-story='spec/app/billCues.md, "Story: Pay my bill with my own taps while Grace keeps pace"' data-quint="billAnswers"
             onClick={() => onEndBill(words)}>{words}</AnswerChip>)}</AnswerChips>
       )}
       {working && !billUnderWay(prep) && workspace.assistant.goal !== "" && (
@@ -694,6 +694,7 @@ function GracePanel({ top, open, onClosed, onHeightChange }: { top: number; open
   const offered = useReplyControlsSnapshot();
   const [startFailure, setStartFailure] = useState<number>();
   const [endFailure, setEndFailure] = useState<string>();
+  const [unsentAnswer, setUnsentAnswer] = useState<{ words: string; generation: number }>();
   const [stepCheck, setStepCheck] = useState<{ key: string; result?: GuidedCheck }>();
   const [linkFeedback, setLinkFeedback] = useState<{ key: string; attempt: symbol; result?: BrowserGuidance }>();
   const keyboard = useKeyboardHeight();
@@ -784,14 +785,24 @@ function GracePanel({ top, open, onClosed, onHeightChange }: { top: number; open
     (assistant.activity === "ReadyForStep" || assistant.activity === "Rechecking") && assistant.replacementId === "" &&
     conversation.turn === "Ready" && !conversation.question;
   const scopeKey = `${owner}|${assistant.taskId}|${assistant.workVersion}|${conversation.generation}|${next}|${device.contextVersion}|${browser.revision}`;
+  // spec/app/billCues.md, "A bill ends only on a recorded outcome or on her own words"
+  const writeDraft = async (text: string) =>
+    Exit.isSuccess(await send({ type: "interact", input: { tag: "TypeIntoChat" } })) &&
+    Exit.isSuccess(await send({ type: "interact", input: { tag: "EditDraft", text } }));
+  const sayHerAnswer = async (words: string) => {
+    const { keyboard: keyboardBefore, conversation: { draft: unfinished } } = current().assistant;
+    const told = await writeDraft(words) &&
+      await say({ tag: "SendDraft", revision: current().assistant.conversation.draftRevision }).catch(() => false);
+    if (unfinished !== "" || !told) await writeDraft(unfinished);
+    if (keyboardBefore !== "ChatKeyboard" && current().assistant.keyboard === "ChatKeyboard") await send({ type: "interact", input: { tag: "DismissKeyboard" } });
+    if (!told) setUnsentAnswer({ words, generation: current().assistant.conversation.generation });
+  };
   const endTaskSaying = (words: string) => {
     setEndFailure(undefined);
+    setUnsentAnswer(undefined);
     const finish = async () => {
       if (!(await closeInterruptedDraft()) || Exit.isFailure(await send(abandon))) return setEndFailure(scopeKey);
-      if (words === "") return;
-      await send({ type: "interact", input: { tag: "TypeIntoChat" } });
-      await send({ type: "interact", input: { tag: "EditDraft", text: words } });
-      await say({ tag: "SendDraft", revision: current().assistant.conversation.draftRevision });
+      if (words !== "") await sayHerAnswer(words);
     };
     void finish().catch(() => setEndFailure(scopeKey));
   };
@@ -896,6 +907,7 @@ function GracePanel({ top, open, onClosed, onHeightChange }: { top: number; open
               void startReadReview(review.revision).then((started) => { if (!started) setStartFailure(review.revision); }, () => setStartFailure(review.revision));
             }} />}
           {endFailure === scopeKey && can(abandon) && <GraceBubble role="status" aria-label="End task result">This task is still open. Try ending it again.</GraceBubble>}
+          {unsentAnswer?.generation === conversation.generation && <GraceBubble role="status" aria-label="Answer not sent">The task has ended, but I didn’t get “{unsentAnswer.words}”. Please tell me again.</GraceBubble>}
           {hasPlan && !ownsPlan && can(abandon) && <AnswerChips><AnswerChip onClick={endTask}>End previous task</AnswerChip></AnswerChips>}
           {hasPlan && ownsPlan && (
             <GuidedPlanSection plan={plan} status={status} expanded={expanded} keyedPlanSteps={keyedPlanSteps} next={next}

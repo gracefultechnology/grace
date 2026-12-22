@@ -12,6 +12,7 @@ import { applyGracePlannerProfile, applyKnownSecretRedaction, applyLocalPiiSetti
 import policy from "../agent/policy.json" with { type: "json" }
 import agentConfig from "../android/agent.json" with { type: "json" }
 import { initial as initialAccounts } from "../gen/app__accounts.ts"
+import { noNumberWords } from "../gen/app__billKind.ts"
 import { initial as initialMailChoices } from "../gen/app__mailboxes.ts"
 import { initial as initialProposal } from "../gen/app__proposal.ts"
 import { initial as initialWorkspace, replyActionsWithoutAControl, tabletAgentIsTold, tabletAgentIsToldField, tabletPointingAt, tapOnlyReplyActions } from "../gen/app__workspace.ts"
@@ -479,5 +480,10 @@ it.live("render omits always() inbox and calendar dump during an active browser 
     const walkthroughText = render(baseScene("Browser", "Observed"), Date.UTC(2026, 11, 9, 14, 30), { notDone: [], unread: [] }, [], { kind: "legacy" }).text
     expect(walkthroughText).not.toContain("Email accounts on the tablet:")
     expect(walkthroughText).not.toContain("The person’s calendar for the next two weeks:")
+    expect(walkthroughText).not.toContain(noNumberWords)
+
+    // spec/app/billKind.md, "A page proves a payment only by saying so beside a number read from it, and a possible failure is not a failure"
+    const thanked = { ...baseScene("Browser", "Observed"), noNumberShown: true }
+    expect(render(thanked, Date.UTC(2026, 11, 9, 14, 30), { notDone: [], unread: [] }, [], { kind: "legacy" }).text).toContain(noNumberWords)
   })
 })
