@@ -8,10 +8,13 @@ import {
 import { startingNotice, unansweredNotice } from "@repo/platform";
 import { Effect, Exit } from "effect";
 import { Fragment, memo, type ReactNode, useCallback, useMemo, useRef, useState } from "react";
+import { billAnswers, billAnswerWords } from "../gen/app__billCues.ts";
+import { noNumberWords } from "../gen/app__billKind.ts";
 import { mayPointAtSubmit } from "../gen/app__commitment.ts";
 import { commitmentStatuses } from "./commitmentStatus.ts";
 import { showsOutage } from "../gen/app__conversation.ts";
 import type { Pace } from "../gen/app__preferences.ts";
+import { billUnderWay } from "../gen/app__prep.ts";
 import type { Connectivity } from "../gen/app__shell.ts";
 import { networkStepEvent, networkStepWords } from "./noInternet.ts";
 import { mayReadManaged, type Setup } from "../gen/app__setup.ts";
@@ -19,7 +22,7 @@ import { activeTab, tabUrl } from "../gen/app__browser.ts";
 import { mailAccounts } from "../gen/app__accounts.ts";
 import { safeLocation, websiteCodeHelp } from "./walkthrough.schema.ts";
 import { observedOnActiveTab } from "./walkthrough.vibe";
-import { canConfirmCommitment, canObserveCommitmentTap, currentGuidedNameCorrection, enabled, guidanceVisible, guidedDetails, hasNext, localPasswordCommands, mayGuideReadLink, needsRecoveredPublicTab, nextOutcome, priorGuidedMail, resumeAvailable, type Event as WorkspaceEvent, type GuidedStep, type Workspace } from "../gen/app__workspace.ts";
+import { canConfirmCommitment, canObserveCommitmentTap, currentGuidedNameCorrection, enabled, guidanceVisible, guidedDetails, hasNext, localPasswordCommands, mayGuideReadLink, needsRecoveredPublicTab, nextOutcome, priorGuidedMail, resumeAvailable, reviewIsOpen, type Event as WorkspaceEvent, type GuidedStep, type Workspace } from "../gen/app__workspace.ts";
 import type { Interaction } from "../gen/app__interaction.ts";
 import { ReplyControls, replyControlIsVisible } from "./replyControls.vibe";
 import { CalendarNews } from "./calendar.vibe";
@@ -29,7 +32,7 @@ import { OverPage } from "./PageLayer.tsx";
 import { passwordDirection } from "./passwords.vibe";
 import { VoiceNoticeDialog } from "./VoiceNoticeDialog.tsx";
 import { mayOfferTalk, talkNeedsInternet, SpeechActions, type VoiceNotice } from "./graceSpeech.vibe";
-import { useAccountsSelector, useAgentStarting, usePageObservation, useDraft, useHeard, useKeyboardHeight, useOkCheck, useSpoken, useStreaming, usePasswordGuide, useReplyControlsSnapshot, useRuntime, useSetupSelector, useWalkthroughPrep, useWorkspace, useWorkspaceSelector } from "./useApp.ts";
+import { useAccountsSelector, useAgentStarting, usePageObservation, useDraft, useHeard, useKeyboardHeight, useNoNumber, useOkCheck, useSpoken, useStreaming, usePasswordGuide, useReplyControlsSnapshot, useRuntime, useSetupSelector, useWalkthroughPrep, useWorkspace, useWorkspaceSelector } from "./useApp.ts";
 import type { StreamingReply } from "./streamText.ts";
 import { privateFormRecovery } from "./nativePage.vibe";
 import { guidedAuthority, guidedOwner, openWebsiteEmail, surfaceOwner } from "./managedReads.vibe";
@@ -391,6 +394,7 @@ function compactCardHeight(workspace: Workspace, hasPlan: boolean, resolvedSuper
 function CommitmentSection({ workspace, compact, onApprove, onCheckApproval, onDecline, onObserveTap, onCheckOutcome, onRetrySave }: CommitmentSectionProps) {
   const [approval, setApproval] = useState<{ key: string; failed?: boolean }>();
   const okCheck = useOkCheck();
+  const noNumber = useNoNumber();
   const { commitment, device, browser, assistant } = workspace;
   if (commitment.stage === "Empty" || commitment.stage === "Draft" || commitment.stage === "Reviewed") return null;
   const host = siteHost(commitment.key.origin);
@@ -471,7 +475,8 @@ function CommitmentSection({ workspace, compact, onApprove, onCheckApproval, onD
       title={resolved ? (commitment.result === "NotSubmitted" ? "Not submitted" : "Website result") : undefined}
       message={commitment.saveError
         ? "The website recorded the result, but saving it locally didn’t work."
-        : commitment.evidence || undefined}
+        : commitment.stage === "Checking" && noNumber ? noNumberWords
+          : commitment.evidence || undefined}
       onCheck={commitment.stage === "Checking" ? onCheckOutcome : undefined}
       onRetrySave={commitment.saveError ? onRetrySave : undefined}
       className={compact ? "gap-3 py-4" : undefined}
@@ -605,6 +610,7 @@ function WalkthroughPrepControls({
   onDisputeFacts,
   onDecideFill,
   onComplete,
+  onEndBill,
 }: {
   hasPlan: boolean;
   prep: ReturnType<typeof useWalkthroughPrep>;
@@ -613,8 +619,10 @@ function WalkthroughPrepControls({
   onDisputeFacts: () => void;
   onDecideFill: (choice: "GraceFills" | "PersonFills") => void;
   onComplete: (summary: string) => void;
+  onEndBill: (words: string) => void;
 }) {
   if (hasPlan) return null;
+  const working = workspace.execution.phase === "Observed" && !reviewIsOpen(workspace);
   return (
     <>
       {prep.phase === "Choosing" && !prep.factsConfirmed && (
@@ -629,7 +637,12 @@ function WalkthroughPrepControls({
           <AnswerChip onClick={() => onDecideFill("PersonFills")}>I’ll fill it myself</AnswerChip>
         </AnswerChips>
       )}
-      {workspace.execution.phase === "Observed" && workspace.commitment.stage === "Empty" && workspace.assistant.goal !== "" && (
+      {working && billUnderWay(prep) && (
+        <AnswerChips>{billAnswers.map(billAnswerWords).map((words) =>
+          <AnswerChip key={words} data-story='spec/app/billCues.md, "Story: Pay my bill with my own taps while Grace keeps pace"' data-quint="billAnswers"
+            onClick={() => onEndBill(words)}>{words}</AnswerChip>)}</AnswerChips>
+      )}
+      {working && !billUnderWay(prep) && workspace.assistant.goal !== "" && (
         <AnswerChips>
           <AnswerChip onClick={() => onComplete(workspace.assistant.goal)}>Mark task done</AnswerChip>
         </AnswerChips>
@@ -681,6 +694,7 @@ function GracePanel({ top, open, onClosed, onHeightChange }: { top: number; open
   const offered = useReplyControlsSnapshot();
   const [startFailure, setStartFailure] = useState<number>();
   const [endFailure, setEndFailure] = useState<string>();
+  const [unsentAnswer, setUnsentAnswer] = useState<{ words: string; generation: number }>();
   const [stepCheck, setStepCheck] = useState<{ key: string; result?: GuidedCheck }>();
   const [linkFeedback, setLinkFeedback] = useState<{ key: string; attempt: symbol; result?: BrowserGuidance }>();
   const keyboard = useKeyboardHeight();
@@ -771,13 +785,28 @@ function GracePanel({ top, open, onClosed, onHeightChange }: { top: number; open
     (assistant.activity === "ReadyForStep" || assistant.activity === "Rechecking") && assistant.replacementId === "" &&
     conversation.turn === "Ready" && !conversation.question;
   const scopeKey = `${owner}|${assistant.taskId}|${assistant.workVersion}|${conversation.generation}|${next}|${device.contextVersion}|${browser.revision}`;
-  const endTask = () => {
+  // spec/app/billCues.md, "A bill ends only on a recorded outcome or on her own words"
+  const writeDraft = async (text: string) =>
+    Exit.isSuccess(await send({ type: "interact", input: { tag: "TypeIntoChat" } })) &&
+    Exit.isSuccess(await send({ type: "interact", input: { tag: "EditDraft", text } }));
+  const sayHerAnswer = async (words: string) => {
+    const { keyboard: keyboardBefore, conversation: { draft: unfinished } } = current().assistant;
+    const told = await writeDraft(words) &&
+      await say({ tag: "SendDraft", revision: current().assistant.conversation.draftRevision }).catch(() => false);
+    if (unfinished !== "" || !told) await writeDraft(unfinished);
+    if (keyboardBefore !== "ChatKeyboard" && current().assistant.keyboard === "ChatKeyboard") await send({ type: "interact", input: { tag: "DismissKeyboard" } });
+    if (!told) setUnsentAnswer({ words, generation: current().assistant.conversation.generation });
+  };
+  const endTaskSaying = (words: string) => {
     setEndFailure(undefined);
+    setUnsentAnswer(undefined);
     const finish = async () => {
-      if (!(await closeInterruptedDraft()) || Exit.isFailure(await send(abandon))) setEndFailure(scopeKey);
+      if (!(await closeInterruptedDraft()) || Exit.isFailure(await send(abandon))) return setEndFailure(scopeKey);
+      if (words !== "") await sayHerAnswer(words);
     };
     void finish().catch(() => setEndFailure(scopeKey));
   };
+  const endTask = () => endTaskSaying("");
   const guideKey = ownsPlan && mayGuideReadLink(workspace) ? scopeKey : "";
   const checked = canCheck && stepCheck?.key === scopeKey ? stepCheck : undefined;
   const checking = checked !== undefined && checked.result === undefined;
@@ -878,6 +907,7 @@ function GracePanel({ top, open, onClosed, onHeightChange }: { top: number; open
               void startReadReview(review.revision).then((started) => { if (!started) setStartFailure(review.revision); }, () => setStartFailure(review.revision));
             }} />}
           {endFailure === scopeKey && can(abandon) && <GraceBubble role="status" aria-label="End task result">This task is still open. Try ending it again.</GraceBubble>}
+          {unsentAnswer?.generation === conversation.generation && <GraceBubble role="status" aria-label="Answer not sent">The task has ended, but I didn’t get “{unsentAnswer.words}”. Please tell me again.</GraceBubble>}
           {hasPlan && !ownsPlan && can(abandon) && <AnswerChips><AnswerChip onClick={endTask}>End previous task</AnswerChip></AnswerChips>}
           {hasPlan && ownsPlan && (
             <GuidedPlanSection plan={plan} status={status} expanded={expanded} keyedPlanSteps={keyedPlanSteps} next={next}
@@ -903,6 +933,7 @@ function GracePanel({ top, open, onClosed, onHeightChange }: { top: number; open
             onDisputeFacts={() => void disputePrepFacts()}
             onDecideFill={(choice) => void decidePrepFill(choice)}
             onComplete={(goal) => void completeWalkthrough(goal)}
+            onEndBill={endTaskSaying}
           />
           {!hasPlan && <WalkthroughSection workspace={workspace} canAbandon={can(abandon)} onContinue={() => void continueWalkthrough()} onAbandon={endTask} />}
           {!resolvedSuperseded && commitmentCard}

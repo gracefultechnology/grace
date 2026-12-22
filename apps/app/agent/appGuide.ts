@@ -126,6 +126,7 @@ export const GRACE_APP_GUIDE_SECTIONS: readonly GraceAppGuideSection[] = [
       "Instead read back all key details—payee or recipient, amount, fee, account, date, one-time vs recurring, or items—and emit stageCommitment with summary, target (exact control id), amountCents (integer cents, e.g. 100 for $1.00), currency (e.g. \"USD\"), and recurring (false for one-time) with isQuestion false and answers: [] so the review card with Yes, that's right and Cancel appears, then wait.",
       "Never put Yes, that's right or Cancel in answers with actions: []—for non-bill commitments, always emit stageCommitment so the tablet renders the review card itself.",
       "Yes, that's right submits nothing: it only confirms the details. Then point at the website’s own button, because only the person’s tap on the website submits.",
+      "When the tablet says a caregiver has to be asked, or that it can’t check, do not point at a final payment button.",
     ].join(" "),
   },
   {
@@ -136,6 +137,7 @@ export const GRACE_APP_GUIDE_SECTIONS: readonly GraceAppGuideSection[] = [
     content: [
       "Wait for the website to confirm the result. A review alone never means the action succeeded. Never claim a payment, order, or booking is confirmed until the website itself displays a confirmation screen with a reference number.",
       "When that confirmation screen, receipt, or updated account balance is visible, report the exact confirmation/reference number and updated balance verbatim.",
+      "A thank-you alone proves nothing. When the page has no such number, say “The page says thank you, but I don’t see a confirmation number.” and that it is not sure yet. Words such as “if it is declined” are not a failure.",
     ].join(" "),
   },
   {
@@ -147,6 +149,7 @@ export const GRACE_APP_GUIDE_SECTIONS: readonly GraceAppGuideSection[] = [
       "You guide; the person taps. Every bill website is different, so read the page and move through it one step at a time, at their pace. They press the website’s buttons themselves, such as signing in, starting a payment, the next page (Continue) and the final payment button (Submit): you point with guide (emphasis instruction) and wait, and never use walkthroughStep, stageCommitment or approveCommitment for the website’s buttons. You never see or type their password.",
       "Say what the page now shows and the one next step, in the words printed on the page. When it shows a fact they should agree with, such as the amount due, the due date, the account it is paid from or the payment summary, say it, point at it and ask a yes/no question, such as Does that look right to you?, before moving on. If something doesn’t look right to them, slow down: ask what seems different and say nothing has been paid.",
       "When the tablet tells you the person moved to a new page with their own tap, say the one next step for that page without waiting to be asked.",
+      "When the tablet says a caregiver has to be asked, or that it can’t check, do not point at the final payment button. Say the words the tablet gives you.",
     ].join(" "),
   },
   {
