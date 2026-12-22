@@ -56,6 +56,7 @@ import {
   SEED_AUTH,
 } from "./seed-data.ts";
 import { handleScriptControl, requestOrigin } from "./shared.ts";
+import { parseSpeechTurns } from "./speech-turns.ts";
 
 export {
   ASSETLINKS_FINGERPRINT,
@@ -979,12 +980,26 @@ function handleGraceCloudControl(
     if (consentGranted !== undefined) state.speechConsentGranted = consentGranted;
     const dailySessionsUsed = asNumber(body?.dailySessionsUsed);
     if (dailySessionsUsed !== undefined) state.speechDailySessionsUsed = dailySessionsUsed;
+    const connectedAfterMs = asNumber(body?.connectedAfterMs);
+    if (connectedAfterMs !== undefined) state.speechConnectedAfterMs = Math.max(0, connectedAfterMs);
     jsonReply(req, res, 200, {
       ok: true,
       mode: state.speechMode,
       speechConsentGranted: state.speechConsentGranted,
       speechDailySessionsUsed: state.speechDailySessionsUsed,
+      connectedAfterMs: state.speechConnectedAfterMs,
     });
+    return true;
+  }
+
+  if (req.method === "POST" && req.pathname === "/__control/speech-turns") {
+    const turns = parseSpeechTurns(body?.turns);
+    if (turns === undefined) {
+      jsonReply(req, res, 400, { error: "invalid speech turns" });
+      return true;
+    }
+    state.speechTurns = turns;
+    jsonReply(req, res, 200, { ok: true, queued: turns.length });
     return true;
   }
 

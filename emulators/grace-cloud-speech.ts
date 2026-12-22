@@ -1,6 +1,8 @@
+// spec/app/conversation.md, "Talk and the wake phrase open cloud capture only for the current exchange"
 import { randomBytes, randomUUID } from "node:crypto";
 import type { IncomingMessage, ServerResponse } from "node:http";
 import type { Duplex } from "node:stream";
+import { setTimeout as delay } from "node:timers/promises";
 import {
   acceptWebSocket,
   asBoolean,
@@ -19,9 +21,22 @@ import {
   type GraceCloudEmulatorState,
 } from "./grace-cloud-types.ts";
 import { requestOrigin, stripWavHeaderToPcm } from "./shared.ts";
+import { playSpeechTurns, type SpeechTurnKind, type SpeechTurnStep } from "./speech-turns.ts";
 
 const SPEECH_TTL_MS = 60_000;
 const MAX_PCM_CHUNK = 32_000;
+const MAX_UPLINK_CHUNK = 3_200;
+const MAX_QUEUED_FRAMES = 64;
+const WINDOW_MS = 60_000;
+const WINDOW_PCM_BYTES = WINDOW_MS * 32;
+
+const relayEvents: Readonly<Record<Exclude<SpeechTurnKind, "error" | "close">, string>> = {
+  start: "start-of-turn",
+  update: "transcript-update",
+  "eager-end": "eager-end-of-turn",
+  resume: "turn-resumed",
+  end: "end-of-turn",
+};
 
 export function handleSpeechHttpRoutes(
   req: ParsedRequest,
@@ -79,7 +94,7 @@ export function handleSpeechHttpRoutes(
     const sessionId = randomUUID();
     const token = randomBytes(32).toString("base64url");
     const expiresAt = new Date(Date.now() + SPEECH_TTL_MS).toISOString();
-    state.speechSessions[sessionId] = { sessionId, token, expiresAt, revoked: false, opened: false };
+    state.speechSessions[sessionId] = { sessionId, token, expiresAt, revoked: false, opened: false, heardPcmBytes: 0, lostPcmBytes: 0 };
     const wsOrigin = requestOrigin(req).replace(/^http/, "ws");
     jsonReply(req, res, 200, {
       version: 1,
@@ -184,6 +199,13 @@ function sendBinarySpeechFrames(ws: EmulatorWebSocket, contextId: string, pcm: B
   }
 }
 
+function orderedOutput(): (step: () => void | Promise<void>) => void {
+  let last: Promise<void> = Promise.resolve();
+  return (step) => {
+    last = last.then(step);
+  };
+}
+
 export function handleSpeechUpgrade(
   req: IncomingMessage,
   socket: Duplex,
@@ -222,56 +244,115 @@ export function handleSpeechUpgrade(
   ownerState.speechSessions[sessionId] = { ...session, opened: true };
 
   let ready = false;
+  let errorReasons = false;
+  let connected = false;
+  let queuedFrames = 0;
+  let windowEndsAt = 0;
+  let windowPcmBytes = 0;
+  let script: readonly SpeechTurnStep[] = [];
+  let scriptStarted = false;
   let speaking = false;
   let speechChunks: Buffer[] = [];
   const prepared = new Set<string>();
   let queue: Promise<void> = Promise.resolve();
-  const enqueue = (fn: () => Promise<void>): Promise<void> => {
-    const next = queue.then(fn, fn);
+  const hear = orderedOutput();
+  const speak = orderedOutput();
+  const refuse = (ws: EmulatorWebSocket, code: "unauthorized" | "unavailable" | "protocol" | "allowance_exhausted"): void => {
+    const funding = code === "allowance_exhausted";
+    ws.sendText(JSON.stringify({ t: "error", code: funding ? "unavailable" : code, ...(funding && errorReasons ? { reason: code } : {}) }));
+    ws.close(funding ? 4402 : 1008, "Speech refused");
+  };
+  const enqueue = (ws: EmulatorWebSocket, handleFrame: () => void): Promise<void> => {
+    queuedFrames += 1;
+    if (queuedFrames > MAX_QUEUED_FRAMES) {
+      refuse(ws, "protocol");
+      return Promise.resolve();
+    }
+    const next = queue.then(() => {
+      try {
+        if (ws.isOpen) handleFrame();
+      } finally {
+        queuedFrames -= 1;
+      }
+    });
     queue = next.catch(() => undefined);
     return next;
   };
-  const refuse = (ws: EmulatorWebSocket, code: "unauthorized" | "unavailable" | "allowance_exhausted"): void => {
-    ws.sendText(JSON.stringify({ t: "error", code, reason: code }));
-    ws.close(1008, "Speech refused");
+  const connect = (ws: EmulatorWebSocket): void => {
+    connected = true;
+    ws.sendText(JSON.stringify({ t: "stt", event: { type: "connected" } }));
+  };
+  const finishTurn = (ws: EmulatorWebSocket): void => {
+    const audio = Buffer.concat(speechChunks);
+    speechChunks = [];
+    speaking = false;
+    hear(async () => {
+      const transcript = await transcribePcmViaCartesia(audio, options, ownerNamespace);
+      ws.sendText(JSON.stringify({ t: "stt", event: { type: "end-of-turn", transcript } }));
+    });
+  };
+  const countPcm = (counter: "heardPcmBytes" | "lostPcmBytes", bytes: number): void => {
+    const current = ownerState.speechSessions[sessionId];
+    if (current) ownerState.speechSessions[sessionId] = { ...current, [counter]: current[counter] + bytes };
+  };
+  const admitPcm = (ws: EmulatorWebSocket, bytes: number): boolean => {
+    if (bytes < 2 || bytes % 2 !== 0 || bytes > MAX_UPLINK_CHUNK) {
+      refuse(ws, "protocol");
+      return false;
+    }
+    if (!connected) {
+      countPcm("lostPcmBytes", bytes);
+      return false;
+    }
+    while (Date.now() >= windowEndsAt) {
+      windowEndsAt += WINDOW_MS;
+      windowPcmBytes = 0;
+    }
+    if (windowPcmBytes + bytes > WINDOW_PCM_BYTES) {
+      refuse(ws, "protocol");
+      return false;
+    }
+    windowPcmBytes += bytes;
+    countPcm("heardPcmBytes", bytes);
+    return true;
+  };
+  const playStep = (ws: EmulatorWebSocket, step: SpeechTurnStep): void => {
+    if (step.kind === "error") refuse(ws, "unavailable");
+    else if (step.kind === "close") socket.destroy();
+    else ws.sendText(JSON.stringify({ t: "stt", event: { type: relayEvents[step.kind], transcript: step.transcript } }));
   };
 
   acceptWebSocket(req, socket, {
     head,
     onBinary: (data, ws) =>
-      enqueue(async () => {
+      enqueue(ws, () => {
         if (!ready) {
           refuse(ws, "unavailable");
           return;
         }
+        if (!admitPcm(ws, data.byteLength)) return;
         const silent = data.every((byte) => byte === 0);
+        if (script.length > 0) {
+          if (silent || scriptStarted) return;
+          scriptStarted = true;
+          void playSpeechTurns(script, () => ws.isOpen, (step) => { playStep(ws, step); });
+          return;
+        }
         if (!silent) {
           if (!speaking) {
             speaking = true;
             speechChunks = [data];
-            ws.sendText(JSON.stringify({ t: "stt", event: { type: "start-of-turn", transcript: "" } }));
+            hear(() => { ws.sendText(JSON.stringify({ t: "stt", event: { type: "start-of-turn", transcript: "" } })); });
           } else {
             speechChunks.push(data);
           }
-          if (extractWavTranscriptTag(data)) {
-            const buffered = Buffer.concat(speechChunks);
-            speechChunks = [];
-            speaking = false;
-            const transcript = await transcribePcmViaCartesia(buffered, options, ownerNamespace);
-            ws.sendText(JSON.stringify({ t: "stt", event: { type: "end-of-turn", transcript } }));
-          }
+          if (extractWavTranscriptTag(data)) finishTurn(ws);
           return;
         }
-        if (silent && speaking) {
-          speaking = false;
-          const buffered = speechChunks.length > 0 ? Buffer.concat(speechChunks) : data;
-          speechChunks = [];
-          const transcript = await transcribePcmViaCartesia(buffered, options, ownerNamespace);
-          ws.sendText(JSON.stringify({ t: "stt", event: { type: "end-of-turn", transcript } }));
-        }
+        if (speaking) finishTurn(ws);
       }),
     onText: (raw, ws) =>
-      enqueue(async () => {
+      enqueue(ws, () => {
         let msg: Record<string, unknown> | undefined;
         try {
           msg = asRecord(JSON.parse(raw) as unknown);
@@ -285,6 +366,7 @@ export function handleSpeechUpgrade(
             refuse(ws, "unauthorized");
             return;
           }
+          errorReasons = asBoolean(msg?.errorReasons) === true;
           if (ownerState.speechMode === "ws_allowance_exhausted") {
             refuse(ws, "allowance_exhausted");
             return;
@@ -299,6 +381,11 @@ export function handleSpeechUpgrade(
               expiresAt: session.expiresAt,
             }),
           );
+          windowEndsAt = Date.now() + WINDOW_MS;
+          script = ownerState.speechTurns;
+          ownerState.speechTurns = [];
+          if (ownerState.speechConnectedAfterMs === 0) connect(ws);
+          else void delay(ownerState.speechConnectedAfterMs).then(() => { if (ws.isOpen) connect(ws); });
           return;
         }
         if (tag === "stop") {
@@ -317,15 +404,15 @@ export function handleSpeechUpgrade(
         if (tag === "prepare") return;
         if (tag === "tts") {
           const text = asString(msg?.text) ?? "";
-          const pcm = await synthesizePcmFromCartesia(text, options, ownerNamespace);
-          sendBinarySpeechFrames(ws, id, pcm);
-          if (asBoolean(msg?.flush) === true) {
-            ws.sendText(JSON.stringify({ t: "flush_complete", id }));
-          }
+          const flush = asBoolean(msg?.flush) === true;
+          speak(async () => {
+            sendBinarySpeechFrames(ws, id, await synthesizePcmFromCartesia(text, options, ownerNamespace));
+            if (flush) ws.sendText(JSON.stringify({ t: "flush_complete", id }));
+          });
           return;
         }
         if (tag === "finish" || tag === "cancel") {
-          ws.sendText(JSON.stringify({ t: "complete", id }));
+          speak(() => { ws.sendText(JSON.stringify({ t: "complete", id })); });
           return;
         }
         refuse(ws, "unavailable");
