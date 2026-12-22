@@ -61,6 +61,7 @@ const changes = [
   "Grace is given location, microphone, camera and notifications. Location turns on and its settings lock.",
   "The status bar turns off, and so does the lock screen unless the tablet has a PIN, pattern or password.",
   "Safe mode and installing apps from outside an app store are refused.",
+  "Android's Settings no longer open on it. USB debugging stays on until you turn it off.",
 ];
 
 async function answered(question: string): Promise<string> {
@@ -87,6 +88,9 @@ async function checkPrepared() {
   }
 }
 
+const left = `USB debugging is still on. When everything else is done, turn it off: adb -s ${serial} shell settings put global adb_enabled 0
+After that nobody can unpin Grace or install over USB, and only a factory reset, which erases the tablet, brings that back.`;
+
 const listed = (await adb(["devices"])).split("\n").map((line) => line.trim().split("\t"));
 if (!listed.some(([name, state]) => name === serial && state === "device")) throw new Error(`adb devices does not list ${serial} as a connected tablet that allows this computer`);
 const model = (await shell("getprop ro.product.model")).trim();
@@ -98,6 +102,7 @@ if (refused) throw new Error(`${refused} Nothing was changed.`);
 if (step === "AlreadyPrepared") {
   await checkPrepared();
   say(`${serial} (${model}) is already prepared: Grace is its device owner, is Home and is pinned.`);
+  say(left);
 } else {
   say(`Preparing ${serial} (${model}) will change this:`);
   for (const change of changes) say(`- ${change}`);
@@ -115,6 +120,7 @@ if (step === "AlreadyPrepared") {
     await shell(`am start -W -n ${activity}`, 120);
     await checkPrepared();
     say(`${serial} (${model}) is prepared: Grace is its device owner, is Home and is pinned.`);
+    say(left);
   }
 }
 process.stdin.destroy();

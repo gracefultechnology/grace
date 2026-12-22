@@ -86,6 +86,8 @@ it("Prepares the named tablet once told to, then reads back that Grace is owner,
   const outcome = await prepare({}, [serial, "--manage"], `${serial}\n`);
   expect(outcome.failed).toBe("");
   expect(outcome.said).toContain(`${serial} (TB336FU) is prepared: Grace is its device owner, is Home and is pinned.`);
+  expect(outcome.said).toContain(`USB debugging is still on. When everything else is done, turn it off: adb -s ${serial} shell settings put global adb_enabled 0`);
+  expect(outcome.said).toContain("only a factory reset, which erases the tablet, brings that back");
   expect(outcome.code).toBe(0);
   expect(outcome.changes).toEqual([
     `am force-stop ${grace}`,

@@ -277,10 +277,11 @@ before this pin; it passed the release certificate and 16 KiB alignment checks
 ### On the tablet
 
 User QA runs the launcher release APK on the Lenovo TB336FU's own Android, which has Google Play
-services and Chrome: the native Google account picker signs her in, and a website's own Google
-sign-in opens in Chrome. The Grace image (`aosp/README.md`) is staged, not built. The person
-preparing the tablet does this by hand. The build and exercise scripts refuse any serial that is not
-an emulator's; only `tablet:prepare` in step 3 works on a tablet.
+services and Chrome: the native Google account picker signs her in (untested on a prepared tablet,
+see step 4), and a website's own Google sign-in opens in Chrome. The Grace image (`aosp/README.md`)
+is staged, not built. The person preparing the tablet does this by hand. The build and exercise
+scripts refuse any serial that is not an emulator's; only `tablet:prepare` in step 3 works on a
+tablet.
 
 1. In Android's Settings, About tablet, tap Build number seven times; in System, Developer options,
    turn on USB debugging, connect the tablet and allow the computer.
@@ -293,11 +294,24 @@ an emulator's; only `tablet:prepare` in step 3 works on a tablet.
    microphone. Only a factory reset takes that away again. The command erases nothing. It stops,
    having changed nothing, when Grace is missing, another app manages the tablet, someone is signed
    in to an account on it or it has several users, and afterwards it fails unless Grace is the
-   owner, is Home and is pinned.
-4. To try Grace without managing the tablet, skip step 3: press Home and choose Grace, Always, or
+   owner, is Home and is pinned. Android's own managed set-up of a new or reset tablet, which Grace
+   also answers, has not been run at all, by QR code or otherwise: do not hand over a tablet set up
+   that way.
+4. With the cable still connected, sign her in to Google. Nobody has checked that this works on a
+   prepared tablet: with no Google account on it, the picker has to open Google's own add-account
+   screens, and Android may refuse them while Grace is pinned. Try it on a spare or freshly reset
+   tablet before preparing hers. If the screens do not open, run `adb -s <serial> shell am broadcast
+   -a technology.graceful.grace.action.SUPPORT_UNPIN -n technology.graceful.grace/.GraceSupportUnpin`,
+   add the account in Android's Settings and restart the tablet, which pins Grace again.
+5. To try Grace without managing the tablet, skip steps 3 and 4: press Home and choose Grace, Always, or
    Settings, Apps, Default apps, Home app, Grace. The stock launcher stays the way back, and Android
    asks for the microphone at the first Talk or during “Hey Grace” set-up.
-5. Turn USB debugging off.
+6. Turn USB debugging off. On an unmanaged tablet, use Developer options. A prepared tablet cannot
+   open Android's Settings, so do it last from the computer: `adb -s <serial> shell settings put
+   global adb_enabled 0`, after which `adb devices` no longer lists the tablet. `tablet:prepare`
+   leaves debugging on and prints this command. Once it is off, support cannot unpin Grace or install
+   over USB, and only a factory reset, which erases the tablet, brings that back. A release built
+   with `--update-manifest-url` can still update itself; one built without it cannot.
 
 Keyword detection runs on the tablet. Grace Cloud handles conversation
 recognition, voice synthesis and reasoning. The memory observations below

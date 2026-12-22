@@ -378,8 +378,9 @@ otherwise.
 43. Grace is the tablet's device owner, set when the tablet is set up for the
     person. `pnpm --filter @repo/app tablet:prepare <serial>` shows what will
     change on a connected tablet, and `--manage` makes the change once the
-    person types its serial. Grace also answers Android's own managed set-up;
-    enrolling a new tablet by QR code is not tested. As owner she grants herself location,
+    person types its serial. Grace also answers Android's own managed set-up,
+    but none of that path has been run on a tablet or an emulator, by QR code
+    or otherwise. As owner she grants herself location,
     which Android requires to list Wi-Fi networks, keeps Location on, turns
     Wi-Fi on and joins networks without a prompt. Locking the tablet to Grace
     (lock task mode) follows as its own change and will supersede decisions
@@ -830,7 +831,7 @@ product/verified-boot composition, and OTA manifest/channel tooling):
   `GraceUpdaterPlugin` bridges `ai.eliza.os.launcherupdate.LauncherUpdateCoordinator`
   and `LauncherUpdateScheduler` into `Settings › About this tablet`, enforcing
   monotonic `versionCode`, pinned signer SHA-256, deferral while the
-  tablet is speaking, paying or in a call, and three install authorities
+  tablet is speaking, paying, adding a photo or file, or in a call, and three install authorities
   that `updates.md` works out from what Android reports (`spec/app/deviceEdition.md`).
   About says everything is up to date only after a check that finished.
   System OS updates (`ai.eliza.systemupdater`) are gated behind `GraceImageCapability`

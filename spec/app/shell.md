@@ -837,7 +837,9 @@ sent in a message. Location stays on for Wi-Fi, as [network
 joining](./network.md) says. USB debugging is not restricted: it can only be
 turned on from Android's settings, which do not start while Grace is pinned,
 and it is how a developer or support person with the tablet in hand installs
-a new build. Every build of Grace, debug or release, restricts and pins the
+a new build. Whoever prepares the tablet turns it off from the computer as the
+last step. From then on support cannot unpin Grace or install over USB, and
+only a factory reset, which erases the tablet, brings that back. Every build of Grace, debug or release, restricts and pins the
 tablet the same way. A tablet Grace does not manage is restricted in
 nothing and never pinned.
 
@@ -873,7 +875,8 @@ A tablet becomes managed in one of two ways, and neither erases anything.
 Android's own set-up of a new or reset tablet can ask Grace how she will
 manage it. She answers that she manages the whole tablet, or declines when
 that is not among the answers Android allows, and sets her policy before
-set-up ends. When it ends, Home opens Grace.
+set-up ends. Home should then open Grace. This way has not been tried on a
+tablet or an emulator yet, by QR code or otherwise.
 
 A person can also prepare a tablet over USB from a computer. The command first
 reads the tablet and lists what will change, including that only a factory
@@ -883,7 +886,8 @@ not installed, another app already manages the tablet, someone is signed in to
 an account on it or it has more than one user, because then it is somebody's
 tablet. It never resets a tablet and never removes an account or an owner.
 Afterwards it reads the tablet again and fails unless Grace is the owner, is
-Home and is pinned.
+Home and is pinned. It leaves USB debugging on and says so, with the command
+that turns it off and what that ends.
 
 ```quint
 type SetUpAnswer = ManageTheWholeTablet | DeclineToManage
