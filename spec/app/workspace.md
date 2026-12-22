@@ -1315,9 +1315,13 @@ pure val eval_witness_canPreferencesSaved = (
 
 Starting a task opens its supplied destination and waits for real loading
 and observation. When she asks Grace for help on a company's website that is
-not open, such as paying her Chase bill, Grace first asks whether to open it;
-her yes starts the task with that company's own HTTPS address, which shows the
-internet and opens it, while a page already open at that address stays open. Manual tab changes, navigation and page interactions pause
+not open, such as paying her Chase bill, Grace first asks whether to open it,
+naming the [address she may offer](./execution.md#the-website-grace-offers-to-open-comes-from-the-bill-else-her-saved-login-else-grace-asks-her-for-it)
+("Shall I open chase.com?"), and asks the same when the internet is already
+open on another website, also while a task is under way there. Her yes starts the task with that HTTPS address,
+which shows the internet and opens it, while a page already open at that
+address stays open. An address Grace's reply asks to go to, outside a task, is
+offered the same way. Manual tab changes, navigation and page interactions pause
 the task. One typed dispatcher covers address editing, empty Go, back/forward,
 reload, tabs, layout capacity, scroll, zoom, page panels and recent shortcuts.
 The resulting browser is stored here. Recent-list edits leave website work

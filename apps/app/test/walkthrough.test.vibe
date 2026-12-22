@@ -14,9 +14,14 @@ import { LinkObservation, Url, type PageActionCommand } from "../src/nativePage.
 import { buildWalkthroughReview, Walkthrough, walkthrough } from "../src/walkthrough.vibe"
 import { findUncheckedAuthorizationCheckbox, formatAmbiguousTargetReason, formatRedactedPageLines, incompatibleOperationReason, resolveWalkthroughTarget, splitInlineFieldLabels, summarizeRedactedPage } from "../src/walkthrough.schema.ts"
 import { sameSiteOrigin } from "../src/origin.ts"
-import { isBlockedLoopbackNavigation, opensWebsite, resolveOpeningActions } from "../src/openOffer.ts"
+import { isBlockedLoopbackNavigation, opensWebsite, resolveOpeningActions, resolveWorkspaceOpeningActions, websiteToOffer } from "../src/openOffer.ts"
 import { routineWalkthroughGuideDetail } from "../src/actions.vibe"
-import { browserPointTargets, formatEarlierWalkthroughDetails, hasPrivateMessageContent, walkthroughStatusLines } from "../src/context.vibe"
+import { browserPointTargets, formatEarlierWalkthroughDetails, hasPrivateMessageContent, screen, walkthroughStatusLines } from "../src/context.vibe"
+import { initial as initialAccounts } from "../gen/app__accounts.ts"
+import { initial as initialProposal } from "../gen/app__proposal.ts"
+import { noVisit } from "../gen/app__siteGuides.ts"
+import { initial as initialMailChoices } from "../gen/app__mailboxes.ts"
+import { guidedPage, guideElements } from "../src/siteGuides.ts"
 import { withhold } from "../src/private.ts"
 import { apiOrigin, resolveApiOrigin } from "../src/graceAccount.vibe"
 import { activeAccountPlugin, activePrivateView, desktopHost, webView, type GraceDesktopHost } from "../src/surfacePlugin.ts"
@@ -297,6 +302,56 @@ it.live("Get help on the website I chose: walkthrough enforces consequence tiers
       personal: previews, guarded: commitments, navigation: "Routine",
       request: "NeedsCommitApproval", preview: "NeedsPerson", dispatched: 0, stage: "Empty",
     }))
+  }
+
+  // spec/app/execution.md, "On a website whose terms bar automation, Grace only speaks and points"
+  for (const { url, box, taps, kind, points, step } of [
+    { url: Url.make("https://www.youtube.com/"), box: "Search", taps: 0, kind: "NeedsPerson", points: ["e-page", "e-find", "e-search", "e-go"], step: "on this page: [e-find], the person does this" },
+    { url: Url.make("https://en.wikipedia.org/wiki/Main_Page"), box: "Search Wikipedia", taps: 2, kind: "Applied", points: [], step: "on this page: [e-search])" },
+  ]) {
+    let revision = 1
+    let typed = ""
+    const pressed: PageActionCommand[] = []
+    const searchPage = stubNativePage(
+      () => decodeMainObservation("doc-search", "search", revision, {
+        url, title: "Search", blockers: [],
+        elements: [
+          { id: "e-page", tag: "main", role: "main", label: "Page", href: null, inViewport: true, targetSelector: "main", consequence: "observe", scroll: { x: 0, y: 0, minX: 0, maxX: 0, maxY: 600, width: 1280, height: 800, document: true }, scrollOnly: true },
+          { id: "e-find", tag: "input", type: "search", role: "searchbox", label: box, href: null, value: typed, inViewport: true, targetSelector: "#find", consequence: "stage" },
+          { id: "e-search", tag: "button", type: "button", role: "button", label: "Search", href: null, inViewport: true, targetSelector: "#search", consequence: "navigate" },
+          { id: "e-go", tag: "button", type: "button", role: "button", label: "Show pictures", href: null, inViewport: true, targetSelector: "#go", consequence: "navigate" },
+        ],
+      }),
+      (_id, _doc, command) => effect {
+        pressed.push(command)
+        if (command.nodeId === "e-find") typed = "tomatoes"
+        revision += 1
+        return { documentId: "doc-search", frameScope: "main", result: { dispatched: true, completed: true, requiresReadback: true, domRevision: revision } }
+      },
+      () => ({ url, text: "Search", heading: "Search" }),
+    )
+    provide walkthroughLayer(searchPage) {
+      const { desk, guide } = try openWalkthroughTab(url, true, true)
+      try guide.begin({ kind: "WebWalkthrough", goal: "Find tomatoes", owner: "owner-1", account: "acct-1" })
+      const summary = try guide.currentSummary()
+      const targets = summary === undefined ? [] : browserPointTargets(try desk.get(), summary)
+      // spec/app/siteGuides.md, "A guide belongs to one website and never shows on a private page"
+      const observed = try guide.pageObservation()
+      const shown = summary === undefined || observed === undefined ? "" : screen({
+        workspace: try desk.get(), registry: initialAccounts, emailAccess: { setUp: false }, mail: [], choices: initialMailChoices, calendars: [],
+        pending: initialProposal, content: () => undefined, savedDetails: [], pageSummary: summary, pageTargets: [],
+        siteGuide: guidedPage(summary.url, guideElements(observed), false, noVisit).lines,
+      }).lines.join("\n")
+      const pointed = summary === undefined ? "" : routineWalkthroughGuideDetail({ kind: "guide", target: "e-find", emphasis: "instruction", title: "Type here" }, "Browser", summary)
+      const filled = try guide.step({ operation: "fill", target: "e-find", value: "tomatoes" })
+      const clicked = try guide.step({ operation: "click", target: "e-go" })
+      const pressedOnce = pressed.length
+      const scrolled = try guide.step({ operation: "scroll", target: "e-page", direction: "down" })
+      try Effect.try(() => assert.deepStrictEqual(
+        { url, filled: filled.kind, clicked: clicked.kind, taps: pressedOnce, scrolled: scrolled.kind, targets, mayPoint: pointed === undefined, step: shown.includes(step) },
+        { url, filled: kind, clicked: kind, taps, scrolled: "Applied", targets: points, mayPoint: kind === "NeedsPerson", step: true },
+      ))
+    }
   }
 })
 
@@ -1138,6 +1193,24 @@ it.live("Already-open beginTask stays on page, Review and Confirm is Routine, un
     [{ kind: "beginTask", task: "PayBill", goal: "Pay bill", site: "https://www.biller.example", name: "Biller" }],
     "https://encyclopedia.example/article",
   )
+  // spec/app/workspace.md, "Starting and changing pages use the browser's real navigation state"
+  const openDuringTask = effect (loaded: string, site: string) => {
+    const { desk, guide } = try openWalkthroughTab(loaded, true, true)
+    try guide.begin({ kind: "WebWalkthrough", goal: "Look around", owner: "owner-1", account: "acct-1" })
+    const w = try desk.get()
+    const actions = resolveWorkspaceOpeningActions([{ kind: "beginTask", task: "WebWalkthrough", goal: "Get help", site }], w)
+    return [w.execution.phase !== "Idle", websiteToOffer(actions, w) !== undefined]
+  }
+  provide walkthroughLayer(stubNativePage(
+    () => decodeMainObservation("doc-task", "task", 1, { url: Url.make("https://secure.portal.example/home"), title: "Portal", blockers: [], elements: [] }),
+    () => Effect.never,
+    () => ({ url: Url.make("https://secure.portal.example/home"), text: "", heading: "" }),
+  )) {
+    const other = try openDuringTask("https://secure.portal.example/home", "https://www.medicare.gov/")
+    const w = try (try Workspaces).get()
+    const same = websiteToOffer(resolveWorkspaceOpeningActions([{ kind: "beginTask", task: "WebWalkthrough", goal: "Get help", site: "https://pay.portal.example/" }], w), w)
+    try Effect.try(() => assert.deepStrictEqual([other, same], [[true, true], undefined]))
+  }
   const openOtherLocalPort = resolveOpeningActions(
     [{ kind: "beginTask", task: "WebWalkthrough", goal: "Open map", site: "https://127.0.0.1:5002", name: "Map" }],
     "https://127.0.0.1:5001/wiki",

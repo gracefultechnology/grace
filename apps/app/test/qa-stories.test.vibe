@@ -53,6 +53,8 @@ import { NativePage, PageEvent, PageFailed } from "../src/nativePage.vibe"
 import { PageId, type LinkObservation } from "../src/nativePage.schema.ts"
 import { NoticeHost } from "../src/notices.vibe"
 import { Library } from "../src/files.vibe"
+import { looker, screen } from "../src/context.vibe"
+import { ReplyControls } from "../src/replyControls.vibe"
 import { PageHost, pageHost } from "../src/page.vibe"
 import { reportCorrelatedLoad } from "./correlatedLoad.vibe"
 import { seededCareBoundary, testRemindersFixture } from "./careFixtures.ts"
@@ -394,6 +396,23 @@ effect function readyWorkspaceWithLoadedSite(url: string) {
   return desk
 }
 
+effect function openGraceOnInternet() {
+  const desk = try Workspace.Machine
+  try desk.send({ type: "setAvailability", availability: { connection: "Online", reasoning: true, microphone: false, observation: false } }, sentBy("Host"))
+  try desk.send({ type: "openGrace" }, sentBy("Person"))
+  try desk.send({ type: "visit", destination: "Browser" }, sentBy("Person"))
+  return desk
+}
+
+effect function loadSite(desk: Workspace.Machine.Shape, url: string) {
+  try desk.send({ type: "changePage", browserInput: { tag: "Navigate", url } }, sentBy("Person"))
+  const w = try desk.get()
+  const tab = Browser.activeTab(w.browser)
+  try desk.send({ type: "receiveLoad", loadReport: { id: tab.id, version: tab.loadVersion, result: "Loaded", secure: true, endedAt: url } }, sentBy("Host"))
+  const loaded = try desk.get()
+  if (!Workspace.mayReadBrowser(loaded)) try desk.send({ type: "askAboutPage", pageQuestion: { deviceVersion: loaded.device.contextVersion, browserRevision: loaded.browser.revision } }, sentBy("Person"))
+}
+
 describe("Grace story-driven QA coverage", () => {
   const walkthroughLayer = (url: string, heading: string, targetId: string, label: string, outcomeText?: string, isSubmitted?: () => boolean, outcomeUrl?: string, storage: Layer.Layer<KeyValueStore.KeyValueStore> = KeyValueStore.layerMemory) =>
     Layer.provideMerge(
@@ -613,13 +632,93 @@ describe("Grace story-driven QA coverage", () => {
     }
   })
 
+  // spec/app/execution.md, "On a website whose terms bar automation, Grace only speaks and points"
+  it.effect("opens no page, Back, Forward or Reload for her on a website whose terms bar automation", () => effect {
+    provide application(undefined) {
+      const acts = try Agent
+      const controls = try ReplyControls
+      const desk = try openGraceOnInternet()
+      try loadSite(desk, "https://www.youtube.com/")
+      try loadSite(desk, "https://www.youtube.com/feed/trending")
+      const next = { kind: "navigate" as const, url: "https://www.youtube.com/results?search_query=rain" }
+      try desk.send({ type: "interact", input: { tag: "TypeIntoChat" } }, sentBy("Person"))
+      const draft = try desk.send({ type: "interact", input: { tag: "EditDraft", text: "Find rain sounds" } }, sentBy("Person"))
+      try desk.send({ type: "interact", input: { tag: "SendDraft", revision: draft.state.assistant.conversation.draftRevision } }, sentBy("Person"))
+      const asking = try desk.get()
+      const answered = try desk.send({ type: "interact", input: { tag: "Respond", token: asking.assistant.conversation.generation, text: "Let’s look.", isQuestion: false, answers: [], audible: false } }, sentBy("Host"))
+      const before = answered.state
+      const refused = try acts.apply([next, { kind: "browse", control: "Back" }, { kind: "browse", control: "Forward" }, { kind: "browse", control: "Reload" }], try currentTypedRequest(desk))
+      const after = try desk.get()
+      try controls.offer(try controls.capture(), after, [next, { kind: "browse", control: "Back" }])
+      const offered = try controls.get()
+      const tab = try acts.apply([{ kind: "browse", control: "NewTab" }], try currentTypedRequest(desk))
+      try loadSite(desk, "https://en.wikipedia.org/wiki/Main_Page")
+      const allowed = try acts.apply([{ kind: "navigate", url: "https://en.wikipedia.org/wiki/Rain" }], try currentTypedRequest(desk))
+      const last = try desk.get()
+      try Effect.try(() => {
+        assert.deepEqual(refused.map(({ outcome }) => outcome), ["NeedsPerson", "NeedsPerson", "NeedsPerson", "NeedsPerson"])
+        for (const { detail } of refused) assert.match(detail ?? "", /Point at the control and wait for them/u)
+        assert.deepEqual(after.browser, before.browser)
+        assert.deepEqual(offered?.labels, ["Go back"])
+        assert.deepEqual([tab[0]?.outcome, allowed[0]?.outcome], ["Applied", "Applied"])
+        assert.equal(Browser.tabUrl(Browser.activeTab(last.browser)), "https://en.wikipedia.org/wiki/Rain")
+      })
+    }
+  })
+
+  // spec/app/siteGuides.md, "Story: Get the right steps for the website I am on"
+  it.effect("tells Grace the website guide only for the page on screen, and never on a private page", () => effect {
+    const wiki = "https://en.wikipedia.org/wiki"
+    const search = { id: "e-find", tag: "input", type: "search", role: "searchbox", label: "Search Wikipedia", href: null, inViewport: true, targetSelector: "#find", consequence: "stage" as const, disabled: false }
+    const password = { id: "e-pass", tag: "input", type: "password", label: "Password", href: null, sensitive: "password" as const, inViewport: true, targetSelector: "#pass", consequence: "person_only" as const, disabled: false }
+    const donate = { id: "e-give", tag: "button", type: "button", role: "button", label: "Contents", href: null, inViewport: true, targetSelector: "#give", consequence: "navigate" as const, disabled: false }
+    let url = `${wiki}/Main_Page`
+    let elements: LinkObservation["result"]["elements"] = [search]
+    const observed = () => Effect.sync((): LinkObservation => ({
+      documentId: `doc-${url}`, frameScope: "main",
+      result: { snapshotId: `snap-${url}`, url, complete: true, readyState: "complete", title: "Wikipedia", domRevision: 1, blockers: [], elements },
+    }))
+    const page = Layer.succeed(NativePage, makeBaseNativePage(Stream.empty, { observeLinks: observed, observePage: observed, observeStatement: observed }))
+    provide application(undefined) {
+      const desk = try openGraceOnInternet()
+      provide Layer.provide(Layer.fresh(walkthrough), Layer.merge(page, KeyValueStore.layerMemory)) {
+        const look = try looker()
+        const told = effect (address: string, controls: typeof elements) => {
+          url = `${wiki}/${address}`
+          elements = controls
+          try loadSite(desk, url)
+          const lines = screen(try look()).lines.join("\n")
+          try look(false)
+          return lines
+        }
+        const home = try told("Main_Page", [search])
+        const signIn = try told("Special:UserLogin", [search, password])
+        const first = try told("One", [donate])
+        const second = try told("Two", [donate])
+        const back = try told("Three", [search])
+        try Effect.try(() => {
+          for (const lines of [home, back]) assert.include(lines, "Type the subject in the search box. (on this page: [e-find])")
+          assert.include(signIn, "website open in the selected tab on en.wikipedia.org")
+          assert.notInclude(signIn, "Guide for")
+          assert.include(first, "Type the subject in the search box. (not on this page: read the page)")
+          assert.include(second, "[e-give]")
+          assert.notInclude(second, "Guide for")
+        })
+      }
+    }
+  })
+
   // spec/app/browserControls.md, "Story: Use every browser control without bypassing Grace's interruption boundary"
   it.effect("browserControls routes address navigation, zoom, and new-window events through workspace machine", () => effect {
     provide application(undefined) {
       const desk = try Workspace.Machine
       const acts = try Agent
       const req = try currentTypedRequest(desk)
-      const nav = try acts.apply([{ kind: "navigate", url: "https://utility.example/home" }], req)
+      const url = "https://utility.example/home"
+      const unasked = try acts.apply([{ kind: "navigate", url }], req)
+      const swapped = try acts.apply([{ kind: "navigate", url: "https://utility-pay.example/home" }], { ...req, agreedAddress: url })
+      const beforeNav = try desk.get()
+      const nav = try acts.apply([{ kind: "navigate", url }], { ...req, agreedAddress: url })
       const afterNav = try desk.get()
       const tab = afterNav.browser.tabs[0]
       try desk.send({ type: "receiveLoad", loadReport: { id: tab.id, version: tab.loadVersion, result: "Loaded", secure: true, endedAt: "https://utility.example/home" } }, sentBy("Host"))
@@ -628,6 +727,8 @@ describe("Grace story-driven QA coverage", () => {
       const openedTab = try acts.apply([{ kind: "browse", control: "NewTab" }], req2)
       const after = try desk.get()
       try Effect.try(() => {
+        // spec/app/execution.md, "The website Grace offers to open comes from the bill, else her saved login, else Grace asks her for it"
+        assert.deepEqual([unasked[0]?.outcome, swapped[0]?.outcome, beforeNav.device.surface], ["OwnerRefused", "OwnerRefused", "Home"])
         assert.equal(nav[0]?.outcome, "Applied")
         assert.equal(openedTab[0]?.outcome, "Applied")
         assert.equal(after.browser.tabs.length, 2)

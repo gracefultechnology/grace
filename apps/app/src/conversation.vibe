@@ -8,7 +8,8 @@ import { Digest } from "effect/crypto"
 // spec/app/workspace.md, "Story: Follow one reviewed plan across apps"
 import { Machine as Accounts, type Accounts as Registry } from "../gen/app__accounts.effect.vibe"
 import { activeTab, tabUrl } from "../gen/app__browser.effect.vibe"
-import { openSelected, sourceAt } from "../gen/app__calendars.effect.vibe"
+import { billAvailable } from "../gen/app__calendar.effect.vibe"
+import { openSelected, showsCalendar, sourceAt } from "../gen/app__calendars.effect.vibe"
 import { entryAt } from "../gen/app__calendarView.effect.vibe"
 import { messageRecord } from "../gen/app__email.effect.vibe"
 import type { Interaction } from "../gen/app__interaction.effect.vibe"
@@ -29,7 +30,9 @@ import { LocalPii } from "./localPii.vibe"
 import { webView } from "./surfacePlugin.ts"
 import { withhold } from "./private.ts"
 import { Reply, tapOnlyCareActions, unreadable } from "./reply.schema.ts"
-import { answerOffer, offerOpening, opensWebsite, resolveWorkspaceOpeningActions, type HeldOffer, type OfferStep, type OpeningAction } from "./openOffer.ts"
+import { addressOf, answerOffer, herWords, offerOpening, originOf, resolveWorkspaceOpeningActions, websiteToOffer, type HeldOffer, type OfferStep, type WebsiteAction } from "./openOffer.ts"
+import { HomeShortcuts } from "./shortcuts.vibe"
+import { addressesIn, sourcedAddress } from "./siteAddress.ts"
 import { GuidedRecovery } from "./guidedRecovery.vibe"
 import { ManagedReads, guidedAuthority, guidedOwner, type GuidedAuthority } from "./managedReads.vibe"
 import { comparableName, NativePage, guidedPageState } from "./nativePage.vibe"
@@ -193,7 +196,8 @@ function screened(text: string, answers: readonly string[], actions: readonly Gr
   const safe = (words: string) => withhold({ text: words, passwords: [] })
   return {
     text: safe(text),
-    answers: answers.every((answer) => safe(answer) === answer) ? [...answers] : [],
+    // spec/app/execution.md, "The website Grace offers to open comes from the bill, else her saved login, else Grace asks her for it"
+    answers: answers.every((answer) => safe(answer) === answer && addressesIn(answer).length === 0) ? [...answers] : [],
     actions: actions.map((action): GraceAction => action.kind === "guide" ? { ...action, title: safe(action.title) } : action)
   }
 }
@@ -736,7 +740,8 @@ effect function followChatAccess(link: CloudLink | "browser" | undefined, setup:
   }
 }
 
-export effect function makeOpeningOffers(workspace: Workspaces.Shape, agent: Agent.Shape, setup: Setup.Shape) {
+export effect function makeOpeningOffers(workspace: Workspaces.Shape, agent: Agent.Shape, setup: Setup.Shape, look: (refreshPage?: boolean) => Scene!!) {
+  const homeShortcuts = try Effect.serviceOption(HomeShortcuts)
   const heldOpening = try Ref.make<HeldOffer | undefined>(undefined)
   const skipWatch = try Ref.make(false)
   const agreed = try Ref.make<string | undefined>(undefined)
@@ -756,12 +761,28 @@ export effect function makeOpeningOffers(workspace: Workspaces.Shape, agent: Age
       workVersion: w.assistant.workVersion,
       origin: "Tapped",
       authority: guidedAuthority(try setup.get(), webView.window.location.hash),
+      agreedAddress: addressOf(held.action),
     })
   })
 
   effect function screen() {
     const w = try workspace.get()
-    return { onInternet: w.device.surface === "Browser", expanded: w.assistant.presentation === "Expanded", skipWatch: try Ref.get(skipWatch), agreed: try Ref.get(agreed) }
+    const onInternet = w.device.surface === "Browser"
+    return { expanded: w.assistant.presentation === "Expanded", skipWatch: try Ref.get(skipWatch), agreed: onInternet ? try Ref.get(agreed) : undefined }
+  }
+
+  effect function wantedAddress(action: WebsiteAction) {
+    const { workspace: w, registry, calendars } = try look(false)
+    const shortcuts = Option.isSome(homeShortcuts) ? (try homeShortcuts.value.get()).items : []
+    return sourcedAddress({
+      site: addressOf(action) ?? "",
+      ...(action.kind === "beginTask" ? { name: action.name ?? "", onBill: action.task === "PayBill" } : { onBill: false }),
+    }, {
+      bills: calendars.filter((calendar) => showsCalendar(registry, calendar.key)).flatMap(({ view }) => view.entries.filter(billAvailable)
+        .map(({ committed, identity }) => ({ title: committed.title, address: identity.billOrigin }))),
+      said: herWords(w.assistant.conversation.messages),
+      shortcuts: shortcuts.map(({ title, url }) => ({ title, address: url })),
+    })
   }
 
   effect function perform(offer: OfferStep, token: number, origin: Origin, authority: GuidedAuthority, audibly: boolean) {
@@ -772,9 +793,9 @@ export effect function makeOpeningOffers(workspace: Workspaces.Shape, agent: Age
       return
     }
     try Ref.set(skipWatch, offer.skipWatch)
-    try Ref.set(agreed, URL.parse(offer.action.site ?? "")?.origin)
+    try Ref.set(agreed, originOf(offer.action))
     const after = try workspace.get()
-    try agent.apply([offer.action], { generation: token, workVersion: after.assistant.workVersion, origin, authority })
+    try agent.apply([offer.action], { generation: token, workVersion: after.assistant.workVersion, origin, authority, agreedAddress: addressOf(offer.action) })
   }
 
   return {
@@ -790,8 +811,15 @@ export effect function makeOpeningOffers(workspace: Workspaces.Shape, agent: Age
       })
       return true
     },
-    offer: effect (action: OpeningAction, token: number, origin: Origin, authority: GuidedAuthority, audibly: boolean) => {
-      try perform(offerOpening(action, try screen()), token, origin, authority, audibly)
+    // spec/app/execution.md, "The website Grace offers to open comes from the bill, else her saved login, else Grace asks her for it"
+    offer: effect (action: WebsiteAction, token: number, origin: Origin, authority: GuidedAuthority, audibly: boolean) => {
+      const wanted = try wantedAddress(action)
+      if (wanted.kind === "ask") {
+        workspace.send({ type: "interact", input: { tag: "Respond", token, text: wanted.text, isQuestion: true, answers: [...wanted.answers], audible: audibly } }, sentBy("Host")) catch () => undefined
+        return
+      }
+      const chosen: WebsiteAction = action.kind === "navigate" ? { ...action, url: wanted.address } : { ...action, site: wanted.address }
+      try perform(offerOpening(chosen, try screen()), token, origin, authority, audibly)
     },
   }
 }
@@ -1166,7 +1194,7 @@ export const conversation = (link: CloudLink | "browser" | undefined) => Layer.e
   const walkthrough = try Effect.serviceOption(Walkthrough)
   const cues = try Effect.serviceOption(PageCues)
   const localPii = try Effect.serviceOption(LocalPii)
-  const openingOffers = try makeOpeningOffers(workspace, agent, setup)
+  const openingOffers = try makeOpeningOffers(workspace, agent, setup, look)
   const { streaming, setStreaming, clearStreaming, settlingReply } = try makeStreamingState(workspace)
   const { adding, beginReply, addToRequest, addingEnded, sinceFirst, stillJoins } = try makeRequestGate(workspace, asked)
   const agentStarting = try SubscriptionRef.make(false)
@@ -1261,10 +1289,10 @@ export const conversation = (link: CloudLink | "browser" | undefined) => Layer.e
         before.assistant.conversation.turn !== "Thinking") return
     const requested = { ...try request(token, workVersion), authority }
     const resolvedActions = resolveWorkspaceOpeningActions(actions, before)
-    const opening = resolvedActions.filter(opensWebsite)
-    if (opening.length > 0 && fromPerson(requested.origin)) {
-      try logInfo("Grace's reply", { ...telemetry, actions: ["beginTask with site"], herWords: words !== undefined, from: requested.origin })
-      try openingOffers.offer(opening[0], token, requested.origin, authority, audible(before.preferences.session))
+    const opening = websiteToOffer(resolvedActions, before)
+    if (opening !== undefined && fromPerson(requested.origin)) {
+      try logInfo("Grace's reply", { ...telemetry, actions: [opening.kind === "navigate" ? "navigate" : "beginTask with site"], herWords: words !== undefined, from: requested.origin })
+      try openingOffers.offer(opening, token, requested.origin, authority, audible(before.preferences.session))
       try Ref.update(told, ({ next, items }) => ({ next, items: items.filter((item) => item.seq > seen) }))
       return try Ref.set(last, { notDone: [], unread })
     }

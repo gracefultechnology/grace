@@ -268,8 +268,8 @@ exactly one chip begins that way. "Right", "that's right", "correct" and
 "that's not right" is not. A no with more in it, such as "No, five not nine" or "No, ring Bob", is a
 correction: it is a new request that carries every word of it, never only a no.
 A reply that only repeats words of the
-question or of a chip, such as "open Chase" to "Shall I open the internet and
-go to Chase?", or mixes yes and no, is unclear: Grace asks once more and keeps
+question or of a chip, such as "open chase.com" to "Shall I open chase.com?",
+or mixes yes and no, is unclear: Grace asks once more and keeps
 the chips (as for unusable speech), and never acts on it (PRD: a low-confidence
 yes asks again). Words that interrupt Grace while she is still saying her
 question, or that began before the question was there, are never an answer and

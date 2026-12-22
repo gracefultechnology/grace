@@ -317,7 +317,7 @@ async function camillaJourney(page: Page, view: JourneyView): Promise<readonly s
   await step(async () => {
     await page.fill("#field", "Help me pay my Chase bill");
     await page.press("#field", "Enter");
-    await page.getByText("Yes, open Chase").click({ timeout: 20_000 });
+    await page.getByText("Yes, open chase.com").click({ timeout: 20_000 });
     await page.waitForSelector('#pg [data-f="password"]', { timeout: 60_000 });
   });
   await step(async () => {

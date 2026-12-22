@@ -7,7 +7,7 @@ import { pageOutcome, thanksWithoutANumber, validBill, type BillFacts, type Page
 import { validVisit, type ValidVisit, type VisitFacts } from "../gen/app__bookingKind.effect.vibe"
 import { activeTab, tabUrl } from "../gen/app__browser.effect.vibe"
 import type { EntrySeed } from "../gen/app__calendarView.effect.vibe"
-import type { OperationKind } from "../gen/app__execution.effect.vibe"
+import { graceMayOperate, type OperationKind } from "../gen/app__execution.effect.vibe"
 import { type GraceAccount, householdCaller, Machine as Setup } from "../gen/app__setup.effect.vibe"
 import {
   Machine as Preparations,
@@ -105,6 +105,7 @@ import { commitmentJournal, sameSubject, savedSubject, type CommitmentJournal } 
 import { dispatchAgentAction } from "./kinds/agentAction.vibe"
 import { NativePage, walkthroughPageState } from "./nativePage.vibe"
 import { PageId, type LinkObservation, type PageActionCommand } from "./nativePage.schema.ts"
+import { termsBarAutomation } from "./knownSites.ts"
 import { isSecureOrLoopbackUrl, sameLoadedSite, websiteAddress } from "./origin.ts"
 import { outcomeWords, referenceNumbers, statesFailure } from "./outcomeWords.ts"
 import { withhold } from "./private.ts"
@@ -1235,6 +1236,8 @@ effect function refuseStep(
   return { kind: "Refused", reason }
 }
 
+export const personTakesEveryStep = "On this website the person does every tap and every typed word, and opens every page. Point at the control and wait for them."
+
 effect function executeStep(deps: WalkthroughDeps, request: StepWalkthroughRequest): WalkthroughStepOutcome!! {
   const startedAt = try Clock.currentTimeMillis
   let w0 = try ensureCompactAndReady(deps)
@@ -1312,6 +1315,11 @@ effect function executeStep(deps: WalkthroughDeps, request: StepWalkthroughReque
   if (consequence === "Commit") {
     try recordTrace(deps, { ...baseTrace, gateVerdict: "commit-approval-required", readbackVerified: false, reason: "Final commitment requires explicit review and person approval.", latencyMs: Math.max(0, (try Clock.currentTimeMillis) - startedAt) })
     return { kind: "NeedsCommitApproval", target: resolvedId, label: targetControl?.label ?? resolvedId }
+  }
+  // spec/app/execution.md, "On a website whose terms bar automation, Grace only speaks and points"
+  if (!graceMayOperate(termsBarAutomation(current.url), request.operation === "scroll" ? "ReadPage" : operationKindFor(request.operation))) {
+    try recordTrace(deps, { ...baseTrace, gateVerdict: "handoff-person", readbackVerified: false, reason: "This website’s terms leave every tap to the person.", latencyMs: Math.max(0, (try Clock.currentTimeMillis) - startedAt) })
+    return { kind: "NeedsPerson", target: resolvedId, reason: personTakesEveryStep }
   }
   const scrollFallback = request.operation === "scroll"
     ? raw.result.elements.find((item) => item.id === resolvedId && item.scroll !== undefined) ??

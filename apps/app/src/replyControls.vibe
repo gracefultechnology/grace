@@ -38,7 +38,7 @@ import { consent } from "../gen/app__request.effect.vibe"
 import { dispatchAgentAction } from "./kinds/agentAction.vibe"
 import { ManagedReads, type ManagedSnapshot, type ProposedWork } from "./managedReads.vibe"
 import { websiteAddress } from "./origin.ts"
-import { isBlockedLoopbackNavigation } from "./openOffer.ts"
+import { isLoadedSite, personOpensPages } from "./openOffer.ts"
 import { withhold } from "./private.ts"
 import type { KindWithoutTabletControl } from "./actionVocabulary.ts"
 import type { Action, CareAction } from "./reply.schema.ts"
@@ -59,7 +59,7 @@ type Control =
   | { kind: "managed"; title: string; proposed: ProposedWork }
   | { kind: "read"; title: string; accountId: string; grant: string; id: string }
   | { kind: "care"; title: string; action: CareAction }
-  | { kind: "beginWalkthrough"; title: string; task: WalkthroughTaskKind; goal: string; site?: string }
+  | { kind: "beginWalkthrough"; title: string; task: WalkthroughTaskKind; goal: string }
   | { kind: "walkthroughStep"; title: string; operation: WalkthroughStepOperation; target: string; value?: string; option?: string; direction?: "up" | "down" }
   | { kind: "stageCommitment"; title: string; summary: string; target: string; amountCents?: number; currency?: string; recurring?: boolean }
   | { kind: "approveCommitment"; title: string; token: number; text: string }
@@ -331,8 +331,8 @@ function plan(action: Suggested, w: Workspace, { managed, fileSearch, care, hasP
       { type: "changePage", browserInput: { tag: action.control } },
     ) : undefined
     case "navigate": {
-      if (isBlockedLoopbackNavigation(action.url, w)) return undefined
-      const url = websiteAddress(action.url)
+      // spec/app/execution.md, "The website Grace offers to open comes from the bill, else her saved login, else Grace asks her for it"
+      const url = isLoadedSite(action.url, w) && !personOpensPages(action, w) ? websiteAddress(action.url) : undefined
       return url ? { kind: "website", title: "Open " + url.hostname, url: url.href } : undefined
     }
     case "guide": {
@@ -395,9 +395,7 @@ function plan(action: Suggested, w: Workspace, { managed, fileSearch, care, hasP
     }
     case "beginTask": {
       const goal = (action.goal ?? action.task).trim()
-      const site = action.site === undefined ? undefined : websiteAddress(action.site)
-      if (privateSurfaceActive(w) || !safeText(goal, 160) || (action.site !== undefined && site === undefined)) return undefined
-      if (site !== undefined) return { kind: "beginWalkthrough", title: "Open " + site.hostname.replace(/^www\./u, ""), task: action.task, goal, site: site.href }
+      if (privateSurfaceActive(w) || !safeText(goal, 160) || action.site !== undefined) return undefined
       return w.device.surface === "Browser" ? { kind: "beginWalkthrough", title: "Start guided walkthrough", task: action.task, goal } : undefined
     }
     case "walkthroughStep":
@@ -582,7 +580,7 @@ export const replyControls = Layer.effect(ReplyControls, effect {
         return after.lastNotice === null
       }
       case "beginWalkthrough":
-        return Option.isSome(walkthrough) && (try walkthrough.value.begin({ kind: choice.task, goal: choice.goal, owner: walkthroughOwner((try setup.get()).graceAccount), ...(choice.site !== undefined ? { site: choice.site } : {}) }))
+        return Option.isSome(walkthrough) && (try walkthrough.value.begin({ kind: choice.task, goal: choice.goal, owner: walkthroughOwner((try setup.get()).graceAccount) }))
       case "walkthroughStep": {
         if (Option.isNone(walkthrough)) return false
         const result = try walkthrough.value.step({

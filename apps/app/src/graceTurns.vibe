@@ -21,7 +21,8 @@ import { ManagedReads, guidedAuthority, guidedOwner } from "./managedReads.vibe"
 import { pointsAtThePage, ReplyControls } from "./replyControls.vibe"
 import { tabletReadSteps } from "./actionVocabulary.ts"
 import { Reply, unreadable } from "./reply.schema.ts"
-import { opensWebsite, resolveWorkspaceOpeningActions } from "./openOffer.ts"
+import { needsHerYes, resolveWorkspaceOpeningActions, websiteToOffer } from "./openOffer.ts"
+import { addressesIn } from "./siteAddress.ts"
 import { createStreamingScreener, extractStreamingReplyText } from "./streamText.ts"
 import { webView } from "./surfacePlugin.ts"
 import { sentBy } from "./actors.auth.vibe"
@@ -294,7 +295,7 @@ export const graceTurns = (plugin: EmbeddedAgent | undefined) => Layer.effectDis
   const lastReply = try Ref.make<TrackedReply | undefined>(undefined)
   const lastWarmed = try Ref.make(0)
   const agentRun = try SubscriptionRef.make<AgentRun>("AgentStopped")
-  const openingOffers = try makeOpeningOffers(workspace, agent, setup)
+  const openingOffers = try makeOpeningOffers(workspace, agent, setup, look)
 
   effect function sendHostEvent(event: HostWorkspaceEvent) {
     workspace.send(event, sentBy("Host")) catch () => undefined
@@ -456,7 +457,8 @@ export const graceTurns = (plugin: EmbeddedAgent | undefined) => Layer.effectDis
       if (try health.replacesReply(token, reply)) return
       const unread = try Effect.orDie(Effect.try(() => unreadable(raw)))
       const safe = try Effect.orDie(Effect.try(() => withhold({ text: reply.text, passwords: [] })))
-      const choicesSafe = try Effect.orDie(Effect.try(() => reply.answers.every((answer) => withhold({ text: answer, passwords: [] }) === answer)))
+      // spec/app/execution.md, "The website Grace offers to open comes from the bill, else her saved login, else Grace asks her for it"
+      const choicesSafe = try Effect.orDie(Effect.try(() => reply.answers.every((answer) => withhold({ text: answer, passwords: [] }) === answer && addressesIn(answer).length === 0)))
       const shouldSpeak = audible((try workspace.get()).preferences.session)
       const replyMeta = {
         ...(done.failureKind === undefined ? {} : { failureKind: done.failureKind }),
@@ -498,10 +500,10 @@ export const graceTurns = (plugin: EmbeddedAgent | undefined) => Layer.effectDis
           return
         }
         const resolvedActions = resolveWorkspaceOpeningActions(reply.actions, before)
-        const opening = resolvedActions.filter(opensWebsite)
-        if (words !== undefined && fromPerson(source.origin) && opening.length > 0 && safe === reply.text) {
-          try logInfo("Grace's reply", { ...replyMeta, actions: ["beginTask with site"], herWords: true, from: source.origin })
-          try openingOffers.offer(opening[0], token, source.origin, authority, shouldSpeak)
+        const opening = websiteToOffer(resolvedActions, before)
+        if (words !== undefined && fromPerson(source.origin) && opening !== undefined && safe === reply.text) {
+          try logInfo("Grace's reply", { ...replyMeta, actions: [opening.kind === "navigate" ? "navigate" : "beginTask with site"], herWords: true, from: source.origin })
+          try openingOffers.offer(opening, token, source.origin, authority, shouldSpeak)
           try turns.acknowledgeContext(notes.seen, { notDone: [], unread })
           return
         }
@@ -515,7 +517,7 @@ export const graceTurns = (plugin: EmbeddedAgent | undefined) => Layer.effectDis
         if (done.messageId !== undefined && done.messageId !== "") {
           try Ref.set(lastReply, { conversationId: conversation.id, messageId: done.messageId, messageIndex: answered.state.assistant.conversation.messages.length - 1, text: safe })
         }
-        if (offerable) try controls.offer(request, settled, resolvedActions.filter((action) => !opensWebsite(action)))
+        if (offerable) try controls.offer(request, settled, resolvedActions.filter((action) => !needsHerYes(action, before)))
         try turns.pointAfterReply(settled, safe, offerable ? resolvedActions.filter(pointsAtThePage(settled)) : [], restoreLocal)
         try logInfo("Grace's reply", { ...replyMeta, actions: resolvedActions.map((action) => action.kind === "beginTask" ? `beginTask${action.site === undefined ? "" : " with site"}` : action.kind), herWords: words !== undefined, from: source.origin })
       }))
