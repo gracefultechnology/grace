@@ -18,7 +18,7 @@ import org.json.JSONObject;
 final class TabletReminderAlarms {
  static final String ACTION = "technology.graceful.grace.TABLET_REMINDER";
  private static final String KEY = "tablet-reminders";
- private static final int ID = 42161;
+ static final int ID = 42161;
  private TabletReminderAlarms() {}
 
  private static String owner(Context context, String expected) throws Exception {
@@ -102,12 +102,14 @@ final class TabletReminderAlarms {
     context.getSystemService(AlarmManager.class).cancel(token(context));
     return false;
    }
-   if (!update(context, state)) return false;
-   var delivery = GraceDueWake.delivery(context);
-   if (delivery == GraceDueWake.Delivery.ANDROID_NOTIFICATION) post(context);
-   if (delivery == GraceDueWake.Delivery.IN_GRACE) GraceRemindersPlugin.tabletDue();
-   return delivery == GraceDueWake.Delivery.BRING_FORWARD;
+   return update(context, state) && announce(context, GraceDueWake.delivery(context));
   }
+ }
+
+ static boolean announce(Context context, GraceDueWake.Delivery delivery) {
+  if (delivery == GraceDueWake.Delivery.ANDROID_NOTIFICATION) post(context);
+  if (delivery == GraceDueWake.Delivery.IN_GRACE) GraceRemindersPlugin.tabletDue();
+  return delivery == GraceDueWake.Delivery.BRING_FORWARD;
  }
 
  private static boolean update(Context context, JSONObject state) throws Exception {

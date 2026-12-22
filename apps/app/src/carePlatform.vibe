@@ -1211,11 +1211,19 @@ effect function careRuntime(boundary: CareBoundary) {
 }
 
 // spec/app/calendarView.md, "Reminder native bridge calls use only GraceReminders and admitted calendar steps"
-export effect function clearDueNotice(port: ReminderPlugin | undefined): void!! {
+export effect function clearDueNotice(port: ReminderPlugin | undefined): boolean!! {
   const clear = port?.clearTabletDue
-  if (!clear) return
+  if (!clear) return true
   const native = graceRemindersClearCall.instance
-  try Effect.ignore(timeout(queryNativeCall(native, nativePlatformFor(native), () => tryPromise(() => clear.call(port))), "5 seconds"))
+  return Effect.as(timeout(queryNativeCall(native, nativePlatformFor(native), () => tryPromise(() => clear.call(port))), "5 seconds"), true) catch () => false
+}
+
+// spec/app/calendarView.md, "Reminder native bridge calls use only GraceReminders and admitted calendar steps"
+export function tabletAlarms(port: ReminderPlugin | undefined): Stream.Stream<void> {
+  return port === undefined ? Stream.empty : Stream.callback<void>((queue) => acquireRelease(
+    Effect.option(tryPromise(() => port.addListener("tabletDue", () => { Queue.offerUnsafe(queue, undefined) }))),
+    (listener) => Option.isSome(listener) ? Effect.ignore(tryPromise(() => listener.value.remove())) : Effect.void,
+  ))
 }
 
 effect function watchCareSchedules(
@@ -1230,7 +1238,9 @@ effect function watchCareSchedules(
   // spec/app/calendar.md, "Grace asks at the time, and once more half an hour later"
   const planChanges = Stream.changesWith(Stream.map(SubscriptionRef.changes(stateRef), (state) => state.reminders), Object.is)
   effect function plansUnread() {
-    return sharedReminders(enclave) && (try Ref.get(householdReachRef)).status !== "HouseholdDenied" && (try Ref.get(reminderRevision)) === undefined
+    const reach = try Ref.get(householdReachRef)
+    if (enclave.accountBound && reach.caller !== enclave.currentAccountId()) return true
+    return sharedReminders(enclave) && reach.status !== "HouseholdDenied" && (try Ref.get(reminderRevision)) === undefined
   }
   // spec/app/calendarView.md, "Reminder native bridge calls use only GraceReminders and admitted calendar steps"
   const syncAlarms = reminderPlugin?.syncTabletReminders
@@ -1259,12 +1269,8 @@ effect function watchCareSchedules(
   // spec/app/notices.md, "A due reminder is a sheet of its own, one at a time, that wakes the screen"
   const tabletPage = currentDocument()
   const pageSeen: Stream.Stream<unknown> = tabletPage === undefined ? Stream.empty : Stream.fromEventListener(tabletPage, "visibilitychange")
-  const alarmRang: Stream.Stream<void> = reminderPlugin === undefined ? Stream.empty : Stream.callback<void>((queue) => acquireRelease(
-    Effect.option(tryPromise(() => reminderPlugin.addListener("tabletDue", () => { Queue.offerUnsafe(queue, undefined) }))),
-    (listener) => Option.isSome(listener) ? Effect.ignore(tryPromise(() => listener.value.remove())) : Effect.void,
-  ))
   const wakes = try Queue.unbounded<void>()
-  if (!boundary.reminders) try fork.scoped Stream.runForEach(Stream.merge(pageSeen, alarmRang), () => Queue.offer(wakes, undefined))
+  if (!boundary.reminders) try fork.scoped Stream.runForEach(Stream.merge(pageSeen, tabletAlarms(reminderPlugin)), () => Queue.offer(wakes, undefined))
   let noticeMayStand = true
   effect function watchDeadlines(plans: readonly TabletReminder[]) {
     while ((try Ref.get(remindersRef)) === plans) {
@@ -1272,9 +1278,9 @@ effect function watchCareSchedules(
       const current = try sync(() => reminderClock(plans, now))
       if (current.reminders === plans && current.due === (try Ref.get(dueReminderRef))) {
         const inFront = tabletPage?.hidden !== true
-        if (noticeMayStand && dueNoticeClears(inFront, current.due !== null, false) && !(try plansUnread())) {
-          try clearDueNotice(reminderPlugin)
-          noticeMayStand = false
+        const dueUnknown = (enclave.configured && enclave.accountUnread()) || (try plansUnread())
+        if (noticeMayStand && !dueUnknown && dueNoticeClears(inFront, current.due !== null, false)) {
+          noticeMayStand = !(try clearDueNotice(reminderPlugin))
         }
         const untilNext = current.next - now
         const woke = try Effect.raceFirst(

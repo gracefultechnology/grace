@@ -1184,11 +1184,19 @@ it("Android's alarm opens the due sheet, its notice stays until the sheet shows,
   onTestFinished(() => { vi.useRealTimers(); });
   const rings = new Set<() => void>();
   let cleared = 0;
+  let unanswered = false;
   const runtime = ManagedRuntime.make(application(undefined, undefined, {
     native: true,
     reminders: {
       ...alarmReceiver([]),
-      clearTabletDue: () => { cleared += 1; return Promise.resolve(); },
+      clearTabletDue: () => {
+        if (unanswered) {
+          unanswered = false;
+          return Promise.reject(new Error("Android did not clear the notice"));
+        }
+        cleared += 1;
+        return Promise.resolve();
+      },
       addListener: (event, listener) => {
         if (event === "tabletDue") rings.add(listener);
         return Promise.resolve({ remove: () => { rings.delete(listener); return Promise.resolve(); } });
@@ -1213,9 +1221,14 @@ it("Android's alarm opens the due sheet, its notice stays until the sheet shows,
   await expect.poll(async () => (await read()).dueReminderId).toBe(added.reminders[0].id);
   await expect.element(sheet).not.toBeInTheDocument();
   expect(cleared).toBe(before);
+  unanswered = true;
   await cover(false);
   await expect.element(sheet).toBeVisible();
+  await expect.poll(() => unanswered).toBe(false);
+  expect(cleared).toBe(before);
+  await ring();
   await expect.poll(() => cleared).toBe(before + 1);
+  await expect.element(sheet).toBeVisible();
   await act(() => userEvent.click(sheet.getByRole("button", { name: "I did it" })));
   await expect.element(sheet).not.toBeInTheDocument();
   await expect.poll(() => cleared).toBe(before + 2);
@@ -1256,6 +1269,7 @@ it("An offline household keeps private alarm times during startup and refreshes 
   let healthChecks = 0;
   let refused = 0;
   let revision = 1;
+  let cleared = 0;
   const runtime = ManagedRuntime.make(application(undefined, undefined, {
     native: true,
     enclaveOrigin: "https://enclave.grace.test",
@@ -1278,7 +1292,7 @@ it("An offline household keeps private alarm times during startup and refreshes 
         return reply({ householdId });
       },
     },
-    reminders: alarmReceiver(schedules),
+    reminders: { ...alarmReceiver(schedules), clearTabletDue: () => { cleared += 1; return Promise.resolve(); } },
   }).pipe(Layer.provideMerge(Layer.effectDiscard(TestClock.setTime(now)).pipe(Layer.provideMerge(TestClock.layer())))));
   await mount(runtime);
   const owner = await runtime.runPromise(Effect.service(CarePlatform));
@@ -1294,10 +1308,12 @@ it("An offline household keeps private alarm times during startup and refreshes 
   const visit = { at: now + hour, weekly: false, fixed: true };
   await expect.poll(latest).toEqual({ account, alarms: [visit], preservePlans: true });
   expect(schedules.filter((item) => item.account === account).every((item) => item.preservePlans)).toBe(true);
+  expect(cleared).toBe(0);
   await act(() => runtime.runPromise(TestClock.adjust("16 seconds")));
   await expect.poll(latest).toEqual({ account, alarms: [visit, { at: now + 75 * 60_000, weekly: false }, { at: now + 105 * 60_000, weekly: false }] });
   expect(healthChecks).toBe(2);
   expect((await read()).reminders[0].title).toBe("Walk in the park");
+  await expect.poll(() => cleared).toBe(1);
   revision = 2;
   await act(() => runtime.runPromise(TestClock.adjust("16 seconds")));
   await expect.poll(latest).toEqual({ account, alarms: [visit] });

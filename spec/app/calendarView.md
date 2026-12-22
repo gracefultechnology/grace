@@ -1285,8 +1285,12 @@ alarm rings while Grace is in front, and each time she comes back to the
 front, Android sends her page `tabletDue` and she works out again what is
 due. The private notification stays until the due sheet is on screen, or
 until Grace is in front and finds no reminder due; then her page asks
-Android to clear it. Until the household's plans have been read she does not
-know what is due, so the notification stays. A notification never marks a
+Android to clear it. If the sheet is already up when Android sends
+`tabletDue`, her page asks again, and a request Android does not answer is
+made again within 30 seconds. Until the account and the household's plans
+have been read she does not know what is due, so the notification stays.
+Reminders and appointments share that one notification, so it then stays
+even beside an appointment notice in Grace. A notification never marks a
 task done. Deleting or answering a reminder cancels its pending alert for
 that day.
 
