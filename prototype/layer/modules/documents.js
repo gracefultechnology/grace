@@ -62,17 +62,31 @@ function failNotice(text, line, retryKey) {
   G.notice({ i: axi('alert', 30, 2.2), c: 'err', t: text, l: line, b: retryKey ? [['Try again', retryKey, 1]] : [], x: 'ntcx' }, 10000);
 }
 
+function refuseNotice(text) {
+  G.notice({ i: axi('alert', 30, 2.2), c: 'err', t: text, l: '', b: [], x: 'ntcx', quint: { ntcx: 'dismissRefusal' } }, 10000);
+}
+
 function undoNotice(text, undoKey) {
-  G.notice({ i: axi('check', 30, 2.8), c: 'ok', t: text, l: '', b: [['Undo', undoKey, 1]], x: 'ntcx' }, 10000);
+  G.notice({ i: axi('check', 30, 2.8), c: 'ok', t: text, l: '', b: [['Undo', undoKey, 1]], x: 'ntcx', quint: { [undoKey]: 'undoDelete', ntcx: 'forgetDeleted' } }, 10000);
 }
 
 function undoFailNotice(text, undoKey) {
-  G.notice({ i: axi('alert', 30, 2.2), c: 'err', t: text, l: '', b: [['Undo', undoKey, 1]], x: 'ntcx' }, 10000);
+  G.notice({ i: axi('alert', 30, 2.2), c: 'err', t: text, l: '', b: [['Undo', undoKey, 1]], x: 'ntcx', quint: { [undoKey]: 'undoDelete', ntcx: 'forgetDeleted' } }, 10000);
 }
 
 function endUndo(undoKey) {
   if (X.ntc && (X.ntc.b || []).some(([, key]) => key === undoKey)) X.ntc = null;
 }
+
+LAYER.hook('drawBanner', (original) => () => {
+  original();
+  for (const [key, quint] of Object.entries((X.ntc && X.ntc.quint) || {})) {
+    const button = $('axBan').querySelector(`[data-ax="${key}"]`);
+    if (!button) continue;
+    button.dataset.story = 'spec/app/files.md, "Story: Save, share and remove the chosen file"';
+    button.dataset.quint = quint;
+  }
+});
 
 const share = { item: null, sending: null };
 
@@ -130,7 +144,7 @@ LAYER.act('share-retry', () => {
   sendToFamily(sending.name);
 });
 
-LAYER.provide('familyShare', { open: openShare, family: FAMILY, graceBeside, graceEvent, pendingNotice, failNotice, undoNotice, undoFailNotice, endUndo });
+LAYER.provide('familyShare', { open: openShare, family: FAMILY, graceBeside, graceEvent, pendingNotice, failNotice, refuseNotice, undoNotice, undoFailNotice, endUndo });
 
 const BILL_DUE = addD(D0, 1);
 const billDueWords = () => {
@@ -381,11 +395,12 @@ const EVERYTHING = { from: '', dates: 'all', kind: '' };
 const inThisWeek = (when) => /^(this week|today|yesterday)$/i.test(when);
 const inThisMonth = (when) => inThisWeek(when) || when.replace(/^in /, '') === new Date(D0).toLocaleDateString('en-US', { month: 'long' });
 const fitsDates = (when, dates) => dates === 'all' || (dates === 'week' ? inThisWeek(when) : dates === 'month' ? inThisMonth(when) : !inThisMonth(when));
-const filterRow = (label, key, options, chosen) => `<div class="a-seg" role="group" aria-label="${label}" style="margin-bottom:14px">${options.map(([value, words]) => `<button class="spdo${value === chosen ? ' sel' : ''}" aria-pressed="${value === chosen}" data-ax="${key}:${esc(value)}">${esc(words)}</button>`).join('')}</div>`;
+const findStory = (quint) => ` data-story='spec/app/files.md, "Story: Find and open something I saved"' data-quint="${quint}"`;
+const filterRow = (label, key, options, chosen) => `<div class="a-seg" role="group" aria-label="${label}"${findStory('narrowedTo')} style="margin-bottom:14px">${options.map(([value, words]) => `<button class="spdo${value === chosen ? ' sel' : ''}" aria-pressed="${value === chosen}" data-ax="${key}:${esc(value)}">${esc(words)}</button>`).join('')}</div>`;
 const listFilters = (people, narrowed, key) => `${people.length ? filterRow('Sent by', `${key}-from`, [['', 'From anyone'], ...people.map((name) => [name, `From ${name}`])], narrowed.from) : ''}${filterRow('Saved', `${key}-dates`, [['all', 'All dates'], ['week', 'This week'], ['month', 'This month'], ['older', 'Older']], narrowed.dates)}`;
-const nothingFits = (key) => `<p class="a-s" style="margin:12px 0 0">Nothing here fits that.</p><div class="a-btns"><button class="a-btn" data-ax="${key}-all">Show all</button></div>`;
+const nothingFits = (key) => `<p class="a-s" style="margin:12px 0 0">Nothing here fits that.</p><div class="a-btns"><button class="a-btn"${findStory('narrowedTo')} data-ax="${key}-all">Show all</button></div>`;
 const damagedLine = '<p class="a-s" style="margin:0 0 14px">One saved file is damaged and can’t be shown.</p>';
-LAYER.provide('fileList', { EVERYTHING, fitsDates, listFilters, nothingFits, damagedLine });
+LAYER.provide('fileList', { EVERYTHING, findStory, fitsDates, listFilters, nothingFits, damagedLine });
 
 const state = { narrowed: EVERYTHING, damaged: false, open: null, page: 0, scan: null, want: null, wantBack: null, from: null, picker: null, adding: false, deleting: false, reading: null, undo: null, undoFails: false, finding: false };
 LAYER.states('Documents', () => [...(state.undoFails ? [] : [{
@@ -400,10 +415,10 @@ LAYER.states('Documents', () => [...(state.undoFails ? [] : [{
   },
 }]), {
   label: 'A paper is locked with a password',
-  run: () => failNotice('This paper can’t be added because it is locked with a password.', ''),
+  run: () => refuseNotice('This paper can’t be added because it is locked with a password.'),
 }, {
   label: 'Grace may not use the camera',
-  run: () => failNotice('Grace can’t use the camera yet. Turn on Camera for Grace in the tablet’s settings.', ''),
+  run: () => refuseNotice('Grace can’t use the camera yet. Turn on Camera for Grace in the tablet’s settings.'),
 }]);
 LAYER.provide('undone:gx-doc-undo', () => (state.undo && state.undoFails ? 'This document couldn’t be brought back.' : ''));
 LAYER.provide('documents', {
@@ -547,7 +562,7 @@ function listView() {
   const kinds = scanned && scanned < all.length ? filterRow('Kind', 'gx-doc-kind', [['', 'PDFs and scans'], ['pdf', 'PDFs'], ['scan', 'Scans']], state.narrowed.kind) : '';
   const filters = all.length > 1 ? listFilters(people, state.narrowed, 'gx-doc') + kinds : '';
   const rows = all.map((doc, index) => (fitsNarrowed(doc) ? listRow(doc, index) : '')).join('');
-  return `${state.damaged ? damagedLine : ''}${filters}${rows || nothingFits('gx-doc')}${X.online ? LAYER.ui.askRow('Ask Grace to find a paper', 'gx-doc-find') : ''}`;
+  return `${state.damaged ? damagedLine : ''}${filters}${rows || nothingFits('gx-doc')}${X.online ? LAYER.ui.askRow('Ask Grace to find a paper', 'gx-doc-find', findStory('findFiles')) : ''}`;
 }
 
 function gistStrip(doc) {

@@ -43,7 +43,7 @@ LAYER.states('Photos', () => (library.state === 'failed' ? [] : [{
   },
 }]), {
   label: 'A photo is too big to add',
-  run: () => share().failNotice('This file can’t be added because it is over 20 MB.', ''),
+  run: () => share().refuseNotice('This file can’t be added because it is over 20 MB.'),
 }]));
 LAYER.provide('undone:gx-photo-undo', () => (state.undo && state.undoFails ? 'This photo couldn’t be brought back.' : ''));
 
@@ -122,9 +122,9 @@ LAYER.hook('axHome', (original) => (app) => {
 
 const hintRow = (text) => `<div style="display:flex;align-items:center;gap:16px;margin-bottom:18px"><span style="flex:1"></span><span class="a-s">${esc(text)}</span></div>`;
 
-const askRow = () => LAYER.ui.askRow('Ask Grace to find a photo', 'gx-photos-ask-grace');
-
 const fileList = () => LAYER.need('fileList');
+
+const askRow = () => LAYER.ui.askRow('Ask Grace to find a photo', 'gx-photos-ask-grace', fileList().findStory('findFiles'));
 
 function photoFilters() {
   if (photos().length < 2) return '';
