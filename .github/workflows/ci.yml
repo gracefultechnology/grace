@@ -58,6 +58,10 @@ on:
         description: Also observe the five official Shopping public searches with a simulated person
         type: boolean
         default: false
+      record_review:
+        description: Run the full check and commit the review it records to this branch
+        type: boolean
+        default: false
   pull_request:
     branches: [develop, develop-next, main]
   push:
@@ -1509,9 +1513,14 @@ jobs:
         run: pnpm all //#gen @repo/app#build --concurrency=4 --continue=dependencies-successful --summarize --log-order=stream
       - id: verify-tasks
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
-        env:
-          VIBESTACK_CI_SKIP_TESTS: "1"
-        run: pnpm all //#check --only --continue --concurrency=2 --summarize --log-order=stream -- --frozen
+        run: pnpm all //#check --only --continue --concurrency=2 --summarize --log-order=stream -- ${{ !inputs.record_review && '--frozen' || '' }}
+      - if: ${{ inputs.record_review && steps.verify-tasks.outcome == 'success' }}
+        uses: actions/upload-artifact@v7
+        with:
+          name: recorded-review
+          path: spec/lock.json
+          if-no-files-found: error
+          retention-days: 1
       - name: Verify external service emulators and QA story status
         if: ${{ !cancelled() && steps.setup.outcome == 'success' && steps.verify-tasks.outcome == 'success' }}
         run: |
@@ -1651,6 +1660,26 @@ jobs:
             packages/*/.cache/vitest/attachments/
           if-no-files-found: ignore
           include-hidden-files: true
+  record-review:
+    name: record review
+    needs: verify
+    if: ${{ inputs.record_review && needs.verify.result == 'success' && github.ref_name != 'develop' && github.ref_name != 'main' }}
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v7
+      - uses: actions/download-artifact@v8
+        with:
+          name: recorded-review
+          path: spec
+      - name: Commit the review the check recorded
+        run: |
+          git diff --quiet -- spec/lock.json && exit 0
+          git config user.name github-actions[bot]
+          git config user.email 41898282+github-actions[bot]@users.noreply.github.com
+          git commit -m "Record the review from the full check of ${GITHUB_SHA:0:9}" -- spec/lock.json
+          git push origin "HEAD:$GITHUB_REF"
   cross-app:
     name: cross-app
     if: github.event_name == 'workflow_dispatch' && inputs.cross_app_only

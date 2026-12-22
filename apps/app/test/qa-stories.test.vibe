@@ -1,6 +1,7 @@
 // @vitest-environment happy-dom
 import { assert, describe, it } from "@effect/vitest"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
+import { TestClock } from "effect/testing"
 import { ExperimentalNodeFileSystem } from "vibelang-runtime/experimental/platform-node"
 import * as PasswordViews from "../gen/app.effect.vibe"
 import * as Accounts from "../gen/app__accounts.effect.vibe"
@@ -1729,6 +1730,7 @@ describe("Grace story-driven QA coverage", () => {
 
   // spec/app/calendar.md, "Story: Get to an appointment"
   it.effect("CarePlatform reminders and CalendarNews track appointments and due state over real shell state", () => effect {
+    try TestClock.setTime(Date.UTC(2026, 6, 14, 12))
     provide application(undefined) {
       const care = try CarePlatform
       const daySpan = startDay(5000)
