@@ -16,7 +16,7 @@ import type { SettingsPage } from "../gen/app__shell.ts";
 import { allowsSilentInstall, showsOsUpdates } from "../gen/app__updates.ts";
 import { wakeNotice } from "../gen/app__wake.ts";
 import { enabled } from "../gen/app__workspace.ts";
-import { useSettingsNeedsYou } from "./needs.ts";
+import { useSettingsRowsNeedingYou } from "./needs.ts";
 import { appointmentWeekday, type HostedAppointment, hostedAppointmentDisplay } from "./calendarDisplay.ts";
 import { dayOf, relative } from "./calendar.vibe";
 import { primaryHelperNameOf } from "./carePlatform.vibe";
@@ -1051,7 +1051,7 @@ function VoiceSettings({ preferences, preview, personName, sampleAllowed }: {
  * @model spec/app/accounts.md
  * @model spec/app/updates.md */
 export function Settings({ hostedAppointment, ...props }: Pick<ComponentProps<"div">, "inert" | "aria-hidden"> & { hostedAppointment?: HostedAppointment }) {
-  const needsYou = useSettingsNeedsYou();
+  const needing = useSettingsRowsNeedingYou();
   const { workspace, can, current, send, guide } = useWorkspace();
   const care = useCarePlatform();
   const runtime = useRuntime();
@@ -1079,7 +1079,7 @@ export function Settings({ hostedAppointment, ...props }: Pick<ComponentProps<"d
     page: names[page],
     labels: { account: setUp ? "Account" : "Set up Grace" },
     onPageChange: choose,
-    needsYou: needsYou ? ["email-calendar"] : [],
+    needsYou: [...(needing.account ? ["account" as const] : []), ...(needing.email ? ["email-calendar" as const] : [])],
     guide: guide((target) => navTargets.get(target)),
     onClose: () => { if (can({ type: "returnToApplication" })) void send({ type: "returnToApplication" }); },
     ...props,

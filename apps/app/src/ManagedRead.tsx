@@ -475,6 +475,7 @@ function WaitingView({ view, reason, rejected, pending, failed, run }: {
   if (rejected) {
     return <EmptyState title={accountNeedWords("SignInAgainNeeded")}>
       <Button variant="prominent" size="pill" loading={pending} data-story='spec/app/setup.md, "Story: Know when my Grace account needs me"' data-quint="accountNeedAction" onClick={() => run({ kind: "account" })}>{accountNeedAction("SignInAgainNeeded")}</Button>
+      {failed && <RetryNotice role="alert">Grace couldn’t finish that request.</RetryNotice>}
     </EmptyState>;
   }
   if (reason === "leaseUpgrade") {
