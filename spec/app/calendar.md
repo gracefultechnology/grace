@@ -560,24 +560,37 @@ the answer is written down for its own day and the later day stays as it is; a
 Later for a day gone by is dropped, and so is one that would be a third Later
 or that asks again no later than the one already kept.
 
+Changing a reminder's time or days lets it come due again on a day already
+answered. Each waiting answer therefore keeps the time and days she was
+answering. If the family answered that day and then changed them, her answer to
+the old ones is dropped, and what the family answered stands; her answer to the
+new ones is sent.
+
 A change she made applies to each part of the reminder that is still as she saw
 it: its title, its note, telling the family, and its time and days together. A
-part the family changed in between stays as the family left it. A reminder she
-deleted stays deleted, and a change to one the family deleted is dropped.
+part the family changed in between stays as the family left it. A first day the
+household never stored is only the tablet's guess, so it never counts as a
+change by the family. A reminder she deleted stays deleted, and a change to one
+the family deleted is dropped.
+
+The tablet reports a reminder as Missed only once it has read what waits. If
+its storage cannot be read, it tries again each time it asks the household.
 
 ```quint
 type HerAnswer = AnsweredDone | AnsweredNotToday | AnsweredLater
-type WaitingAnswer = { answer: HerAnswer, day: int, until: int }
-type HouseholdDay = { day: int, state: OutcomeState, snoozes: int, snoozedUntil: int, earlier: OutcomeState }
+type WaitingAnswer = { answer: HerAnswer, day: int, until: int, plan: str }
+type HouseholdDay = { day: int, state: OutcomeState, snoozes: int, snoozedUntil: int, earlier: OutcomeState, plan: str }
 type AnswerFate = SendAnswer | RecordEarlierDay | DropAnswer
 pure def personAnswered(state: OutcomeState): bool = state == Done or state == Skipped
 pure def answeredAs(answer: HerAnswer): OutcomeState =
   if (answer == AnsweredDone) Done else if (answer == AnsweredNotToday) Skipped else Snoozed
+pure def answeredBeforeTheChange(household: HouseholdDay, waiting: WaitingAnswer): bool =
+  waiting.day > household.day and personAnswered(household.earlier) and waiting.plan != household.plan
 pure def answerFate(household: HouseholdDay, waiting: WaitingAnswer): AnswerFate =
   if (waiting.day < household.day) {
     if (waiting.answer == AnsweredLater or personAnswered(household.earlier)) DropAnswer else RecordEarlierDay
   }
-  else if (waiting.day > household.day) SendAnswer
+  else if (waiting.day > household.day) { if (answeredBeforeTheChange(household, waiting)) DropAnswer else SendAnswer }
   else if (personAnswered(household.state)) DropAnswer
   else if (waiting.answer != AnsweredLater) SendAnswer
   else if (household.state == Missed or household.snoozes >= maxSnoozes or waiting.until <= household.snoozedUntil) DropAnswer
@@ -595,7 +608,9 @@ pure def afterWaitingChange(asSheSawIt: str, hers: str, household: str): str =
 pure def lawAWaitingAnswerCountsOnce(household: HouseholdDay, waiting: WaitingAnswer): bool =
   answerFate(householdAfter(household, waiting), waiting) == DropAnswer
 pure def lawAWaitingAnswerNeverReplacesAPersons(household: HouseholdDay, waiting: WaitingAnswer): bool =
-  (waiting.day == household.day and personAnswered(household.state)) implies householdAfter(household, waiting) == household
+  ((waiting.day == household.day and personAnswered(household.state)) or
+    (waiting.day < household.day and personAnswered(household.earlier)) or
+    answeredBeforeTheChange(household, waiting)) implies householdAfter(household, waiting) == household
 pure def lawHerAnswerStandsOverACountedMiss(household: HouseholdDay, waiting: WaitingAnswer): bool =
   (waiting.day == household.day and household.state == Missed and waiting.answer != AnsweredLater) implies
     householdAfter(household, waiting).state == answeredAs(waiting.answer)

@@ -1,10 +1,12 @@
 // spec/app/notices.md, "Story: A due reminder wakes the tablet into its sheet"; spec/app/calendar.md, "Story: Be reminded at the time and say I did it"
 import { homePaused } from "@repo/shared";
 import { Alert, Button, Dialog, DialogActions, DialogContent, DialogTitle, PageText, Panel, SignalBadge } from "@repo/ui";
+import type { Effect } from "effect";
 import { AlarmClock, Bell, Check } from "lucide-react";
 import { useState } from "react";
 import { useMachine } from "../gen/app__notices.react.ts";
 import { sheetShows } from "../gen/app__notices.ts";
+import type { CarePlatform, CarePlatformSnapshot } from "./carePlatform.vibe";
 import { reminderCanSnooze, reminderSubject } from "./care/reminders.ts";
 import { OverPage } from "./PageLayer.tsx";
 import { useCarePlatform, useCarePlatformActions, useRuntime } from "./useApp.ts";
@@ -25,7 +27,7 @@ export function DueReminderSheet() {
   const open = !hazardActive && !rideHereActive && !inCall && due !== undefined && sheet?.tag === "ReminderSheet" && sheet.reminder === reminderSubject(due);
 
   // spec/app/calendar.md, "An answer or change made while the household can't be reached waits on the tablet and counts once"
-  const answer = (action: Parameters<typeof run>[0]) => {
+  const answer = (action: (care: CarePlatform["Service"]) => Effect.Effect<CarePlatformSnapshot>) => {
     if (!due) return;
     const subject = reminderSubject(due);
     void run(action).then(({ lastNotice }) => { setFailed(lastNotice ? { subject, notice: lastNotice } : null); });

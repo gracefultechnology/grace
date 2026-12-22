@@ -568,6 +568,7 @@ function parseHydratedReminders(remindersPayload: Record<string, unknown> | unde
       title: item.title,
       timeLabel,
       startDate: typeof item.startDate === "string" ? item.startDate : Number.isFinite(instant) ? reminderDate(dayOf(instant)) : date,
+      ...(typeof item.startDate === "string" || Number.isFinite(instant) ? {} : { startDateGuessed: true }),
       outcomeDate: outcome === "Upcoming" ? undefined : typeof item.outcomeDate === "string" ? item.outcomeDate : date,
       notes: typeof item.notes === "string" ? item.notes : "",
       snoozedUntilIso: deadline,
@@ -1370,9 +1371,10 @@ effect function watchCareSchedules(
           try Ref.set(reminderRevision, undefined)
           try Ref.set(dueReminderRef, null)
           remoteOutcomes.clear()
-          try waiting.erase()
+          try waiting.close(true)
         }
         try refresh()
+        try waiting.claim()
         return
       }
       if (!Array.isArray(payload.reminders)) return
@@ -1384,8 +1386,15 @@ effect function watchCareSchedules(
       const existing = try Ref.get(remindersRef)
       if (boundary.reminders || payload.revision === revision) {
         if (!boundary.reminders) {
+          const reopened = try waiting.reopen(existing)
+          if (reopened !== existing) {
+            const at = try Clock.currentTimeMillis
+            const caughtUp = try sync(() => reminderClock(reopened, at))
+            try Ref.set(remindersRef, caughtUp.reminders)
+            try Ref.set(dueReminderRef, caughtUp.due)
+          }
           try sendWaiting()
-          try reportOutcomes(existing)
+          try reportOutcomes(try Ref.get(remindersRef))
         }
         try refresh()
         return
@@ -1412,6 +1421,7 @@ effect function watchCareSchedules(
 
   if (enclave.configured && pollIntervalMs > 0) {
     try fork.scoped Stream.runForEach(Stream.drop(Stream.tick(Duration.millis(Math.max(15000, pollIntervalMs))), 1), () => effect {
+      if (!boundary.reminders) try gate.withPermits(1)(waiting.claim())
       const reach = try Ref.get(householdReachRef)
       if (reach.status !== "HouseholdConnected") return
       const epoch = enclave.currentEpoch()
@@ -1655,8 +1665,7 @@ export const carePlatform = (
           try Ref.set(dueReminderRef, restored.due)
           try Ref.set(reminderDraft, null)
           remoteOutcomes.clear()
-          if (nextSession.caller === "" && !enclave.accountUnread()) try waiting.erase()
-          else try waiting.close()
+          try waiting.close(nextSession.caller === "" && !enclave.accountUnread())
           try Ref.set(reminderRevision, undefined)
           try Ref.set(familyAlertsRef, "AlertsUnknown")
           try Ref.set(morningMood, null)
@@ -1671,6 +1680,7 @@ export const carePlatform = (
           try refresh()
           return { freshDomain, freshHandlers }
         })
+        try gate.withPermits(1)(waiting.claim())
         if (enclave.configured && nextSession.caller !== "") {
           try startHydration(nextSession.caller, nextSession.epoch, nextBundle.freshDomain, {}, nextBundle.freshHandlers.syncCircleToCalling)
         }
