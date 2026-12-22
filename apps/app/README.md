@@ -174,6 +174,8 @@ Builds for any profile but the default write their APKs, verification manifest a
 
 `GRACE_ENCLAVE_ORIGIN`, the enclave's https origin, is required and the build fails without it: care circle, calling, and home hazard alerts reach no one otherwise. CI builds that are never installed name `https://enclave.invalid`.
 
+`GRACE_MICROSOFT_CLIENT_ID`, the public client id of Grace's app registration at Microsoft, lets the tablet connect Outlook, Hotmail, Live, MSN and Microsoft 365. The registration is a public client for personal and work accounts, with `<web origin>/android/mail/signed-in` of each cloud profile as a redirect address and no secret. Without the id the build succeeds and Outlook is shown as not ready yet.
+
 `--release` adds the release APK: `launcher-release.apk`, signed, when `GRACE_KEYSTORE`
 (absolute, or relative to `apps/app`), `GRACE_KEYSTORE_PASSWORD`,
 `GRACE_KEY_ALIAS` and `GRACE_KEY_PASSWORD` are all set (`signing` in `android/host.json`; Gradle
@@ -181,7 +183,7 @@ refuses a partial set, and the build fails if they are set and a release comes o
 otherwise `launcher-release-unsigned.apk`. The build, its web bundle and `cap copy` steps, Gradle
 and the check get only `PATH`, `HOME`, `TMPDIR`, `LANG`, `GRADLE_OPTS`, `GRADLE_USER_HOME`, these
 signing variables, the Android and Java locations, `ANDROID_USER_HOME`, the Capacitor project and web
-directories, the selected cloud profile's `VITE_GRACE_CLOUD_*` origins and `VITE_ENCLAVE_API_ORIGIN`, never the rest of the
+directories, the selected cloud profile's `VITE_GRACE_CLOUD_*` origins, `VITE_ENCLAVE_API_ORIGIN` and `VITE_GRACE_OUTLOOK_READY`, never the rest of the
 environment, so `CI` and `TURBO_*` do not reach the nested code generation. `artifacts/apk-manifest.json` lists each APK this build
 produced with its processor type, size, SHA-256, requested permissions and the signer verified by `apksigner` from
 Android Build Tools 36.0.0. A debug build removes release APKs left by an earlier `--release` run. Each APK

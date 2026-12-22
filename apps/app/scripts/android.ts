@@ -614,6 +614,14 @@ function optionalEnclaveOrigin(value: string | undefined, release: boolean) {
   return url.origin;
 }
 
+// spec/app/accounts.md, "Only a provider this tablet can finish is offered"
+function microsoftClientId(value: string | undefined) {
+  const trimmed = value?.trim().toLowerCase() ?? "";
+  if (trimmed !== "" && !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(trimmed))
+    throw new Error("GRACE_MICROSOFT_CLIENT_ID must be the public client id Microsoft gave Grace's registration");
+  return trimmed;
+}
+
 type TestIssuer = "billworld" | "website";
 function buildAndroid({
   release = false,
@@ -642,6 +650,7 @@ function buildAndroid({
   }
   const selected = cloudProfiles[cloudProfile];
   const enclaveOrigin = optionalEnclaveOrigin(process.env.GRACE_ENCLAVE_ORIGIN, release);
+  const microsoftClient = microsoftClientId(process.env.GRACE_MICROSOFT_CLIENT_ID);
   const output = fixture?.output ?? apkOutput(cloudProfile);
   const project = gradleProject(output, cloudProfile);
   const webDir = cloudProfile === standaloneProfile ? androidPaths.web : `${output}/web`;
@@ -711,6 +720,7 @@ function buildAndroid({
           CLOUD_PROFILE: cloudProfile, CLOUD_ENVIRONMENT: selected.environment, CLOUD_API_ORIGIN: selected.apiOrigin,
           CLOUD_WEB_ORIGIN: selected.webOrigin, CLOUD_CALLBACK_PATH: selected.callbackPath,
           ENCLAVE_API_ORIGIN: enclaveOrigin,
+          MICROSOFT_CLIENT_ID: microsoftClient,
           GRACE_UPDATE_MANIFEST_URL: resolvedUpdateManifestUrl,
           GRACE_UPDATE_ALLOWED_HOSTS: resolvedUpdateHosts,
           GRACE_UPDATE_SIGNER_SHA256: resolvedSignerSha256,
@@ -741,6 +751,7 @@ function buildAndroid({
         GRACE_ANDROID_CAPACITOR_PROJECT: project, GRACE_ANDROID_CAPACITOR_WEB_DIR: webDir,
         VITE_GRACE_CLOUD_PROFILE: cloudProfile, VITE_GRACE_CLOUD_API_ORIGIN: selected.apiOrigin, VITE_GRACE_CLOUD_WEB_ORIGIN: selected.webOrigin,
         VITE_ENCLAVE_API_ORIGIN: enclaveOrigin,
+        VITE_GRACE_OUTLOOK_READY: microsoftClient === "" ? "" : "1",
       },
       variants: [variant],
       release,
@@ -922,9 +933,9 @@ function writeCheckedManifest(cloudProfile: CloudProfile, directory: string, iss
           throw new Error(`${name} has an unverified or ambiguous browser intent`);
         return Object.fromEntries(Array.from(data[1].matchAll(/A: android:(\w+)\(\w+\)="([^"]+)"/g), ([, key, value]) => [key, value]));
       });
-    const expectedLinks = [selected.callbackPath, "/android/files/import"].map((route) => ({ scheme: "https", host: callbackHost, path: route }));
+    const expectedLinks = [selected.callbackPath, "/android/files/import", "/android/mail/signed-in"].map((route) => ({ scheme: "https", host: callbackHost, path: route }));
     if (links.length !== expectedLinks.length || !expectedLinks.every((expected) => links.some((link) => isDeepStrictEqual(link, expected))))
-      throw new Error(`${name} must declare the selected account return and Files import links for ${selected.webOrigin}`);
+      throw new Error(`${name} must declare the selected account return, Files import and email sign-in links for ${selected.webOrigin}`);
     for (const [entry, digest] of allowedWake) {
       if (entries.filter((candidate) => candidate === entry).length !== 1) throw new Error(`${name} must package ${entry} once`);
       verifyWakeBytes(unzipEntry(file, entry), digest, `${name}:${entry}`);
