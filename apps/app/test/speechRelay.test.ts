@@ -3,7 +3,7 @@
 import { decodeServerFrame, validUplink } from "@elizaos/cloud";
 import { Effect, Latch, ManagedRuntime, SubscriptionRef } from "effect";
 import { expect, it, onTestFinished, vi } from "vitest";
-import { speechFailureText } from "../gen/app__conversation.ts";
+import { joinLimitMs, speechFailureText, unfinishedWaitMs } from "../gen/app__conversation.ts";
 import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe";
 import { sentBy } from "../src/actors.auth.vibe";
 import { application } from "../src/app.vibe";
@@ -13,6 +13,8 @@ import { SpeechActions } from "../src/graceSpeech.vibe";
 import { fixtureRelay, relayQueueFrames, speechMarks, speechUplink, spokenTurn } from "./speechRelay.ts";
 
 type Socket = InstanceType<ReturnType<typeof fixtureRelay>["Socket"]>;
+const network: { answer: typeof fetch } = { answer: fetch };
+const throughNetwork: typeof fetch = (input, init) => network.answer(input, init);
 const soon = <T>(read: () => T) => expect.poll(read, { timeout: 10_000, interval: 5 });
 
 async function talking(accountId?: string) {
@@ -54,9 +56,10 @@ async function talking(accountId?: string) {
   let minted = 0;
   const asks: string[] = [];
   const chat: { reply: ReadableStream<Uint8Array> | undefined } = { reply: undefined };
-  vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+  vi.stubGlobal("fetch", throughNetwork);
+  network.answer = async (input, init) => {
     const { hostname, pathname } = new URL(input instanceof Request ? input.url : String(input), location.href);
-    if (hostname === "cloud.example.test") {
+    if (hostname === "cloud.example.test" && pathname.endsWith("/chat/completions")) {
       asks.push(await new Response(init?.body).text());
       return chat.reply === undefined ? new Promise<Response>(() => undefined) : new Response(chat.reply, { headers: { "content-type": "text/event-stream" } });
     }
@@ -76,7 +79,7 @@ async function talking(accountId?: string) {
       return Response.json({ revoked: true });
     }
     return Promise.resolve(new Response(null, { status: 404 }));
-  });
+  };
   const runtime = ManagedRuntime.make(application(undefined, undefined, { native: false, cloud: { url: "https://cloud.example.test", key: "test" } }));
   onTestFinished(async () => {
     relay.ready?.openUnsafe();
@@ -98,10 +101,19 @@ async function talking(accountId?: string) {
   await send({ type: "openGrace" }, "Person");
   await soon(() => conversation().turn).toBe("Ready");
   let level = 0;
+  const encoder = new TextEncoder();
+  const answering = () => {
+    let writer: ReadableStreamDefaultController<Uint8Array> | undefined;
+    const answer = { abandoned: false, write: (content: string) => { writer?.enqueue(encoder.encode(`data: ${JSON.stringify({ choices: [{ delta: { content } }] })}\n\n`)); }, end: () => { writer?.close(); } };
+    chat.reply = new ReadableStream<Uint8Array>({ start: (controller) => { writer = controller; }, cancel: () => { answer.abandoned = true; } });
+    return answer;
+  };
   return {
     relay,
     asks,
     chat,
+    answering,
+    say: (input: Parameters<Conversation["Service"]["say"]>[0]) => runtime.runPromise(Effect.flatMap(Conversation, (turns) => turns.say(input))),
     heard: () => runtime.runSync(Effect.flatMap(SpeechActions, (speech) => SubscriptionRef.get(speech.heard)))?.words,
     streaming: () => runtime.runSync(Effect.flatMap(Conversation, (replies) => SubscriptionRef.get(replies.streaming)))?.text,
     levels,
@@ -158,7 +170,7 @@ it('One spoken number with a pause in it is one message (spec/app/conversation.m
 
 // spec/app/conversation.md, "Words she adds before Grace replies join the same request"
 it("A number said in three pieces is one request, and words after Grace begins to answer are a new one", async () => {
-  const { relay, asks, chat, heard, streaming, talk, speak, said, conversation } = await talking();
+  const { relay, asks, chat, answering, heard, streaming, talk, speak, said, conversation } = await talking();
   const say = async (words: string, then: () => unknown) => {
     relay.turns = spokenTurn(words);
     await expect.poll(() => { speak(1); return [relay.turns.length, then()]; }, { timeout: 10_000, interval: 5 }).toEqual([0, true]);
@@ -169,10 +181,7 @@ it("A number said in three pieces is one request, and words after Grace begins t
   const { exchange } = conversation();
   await say("0 1 4", () => said().length === 2);
   await soon(() => asks.length).toBe(2);
-  const encoder = new TextEncoder();
-  let writer: ReadableStreamDefaultController<Uint8Array> | undefined;
-  chat.reply = new ReadableStream<Uint8Array>({ start: (controller) => { writer = controller; } });
-  const write = (content: string) => { writer?.enqueue(encoder.encode(`data: ${JSON.stringify({ choices: [{ delta: { content } }] })}\n\n`)); };
+  const { write, end } = answering();
   await say("2 9 8 3", () => said().length === 3);
   await soon(() => asks.length).toBe(3);
   expect([conversation().turn, conversation().pieces, conversation().exchange]).toEqual(["Thinking", 3, exchange]);
@@ -185,10 +194,105 @@ it("A number said in three pieces is one request, and words after Grace begins t
   expect([said().length, asks.length]).toEqual([3, 3]);
   chat.reply = undefined;
   write('"isQuestion":true,"answers":["Yes, save it","Not now"]}');
-  writer?.close();
+  end();
   await soon(() => said().slice(3)).toEqual([question, "Yes"]);
   await soon(() => asks.length).toBe(4);
   expect([conversation().pieces, conversation().interrupted, conversation().exchange]).toEqual([1, [{ message: 3, spoken: 0 }], exchange + 1]);
+});
+
+const beginning = (transcript: string) => [{ type: "start-of-turn" }, { type: "transcript-update", transcript }] as const;
+
+// spec/app/conversation.md, "Words she adds before Grace replies join the same request"
+it.each([
+  { rest: "0 1 4 2", pieces: ["Call 5 5 5", "0 1 4 2"] },
+  { rest: "", pieces: ["Call 5 5 5"] },
+])("Grace drops the answer she had begun to a half when more words are heard, and answers once when “$rest” ends", async ({ rest, pieces }) => {
+  const { relay, asks, answering, heard, streaming, talk, speak, said, conversation } = await talking();
+  const half = answering();
+  relay.turns = spokenTurn("Call 5 5 5");
+  await talk();
+  await soon(() => { speak(1); return asks.length; }).toBe(1);
+  relay.turns = [...beginning("0 1")];
+  await soon(() => { speak(1); return heard(); }).toBe("0 1");
+  await soon(() => half.abandoned).toBe(true);
+  expect([conversation().turn, streaming(), said(), asks.length]).toEqual(["Thinking", undefined, ["Call 5 5 5"], 1]);
+  const whole = answering();
+  relay.turns = [{ type: "end-of-turn", transcript: rest }];
+  await soon(() => { speak(1); return asks.length; }).toBe(2);
+  expect(pieces.every((piece) => asks[1].includes(piece))).toBe(true);
+  whole.write('{"text":"All right.","isQuestion":false,"answers":[],"actions":[]}');
+  whole.end();
+  await soon(said).toEqual([...pieces, "All right."]);
+  expect(asks.length).toBe(2);
+});
+
+// spec/app/conversation.md, "Words she adds before Grace replies join the same request"
+it("A statement that never ends does not keep her from an answer, and what it says is then a new request", async () => {
+  const { relay, asks, chat, answering, heard, talk, speak, said, conversation } = await talking();
+  const now = Date.now.bind(Date);
+  relay.turns = spokenTurn("Call Anna");
+  await talk();
+  await soon(() => { speak(1); return asks.length; }).toBe(1);
+  vi.spyOn(Date, "now").mockImplementation(() => now() + joinLimitMs - 1_000);
+  const answer = answering();
+  relay.turns = [...beginning("and here is the news")];
+  await soon(() => { speak(1); return heard(); }).toBe("and here is the news");
+  expect(asks.length).toBe(1);
+  await soon(() => asks.length).toBe(2);
+  chat.reply = undefined;
+  relay.turns = [{ type: "end-of-turn", transcript: "and here is the news today" }];
+  await soon(() => { speak(1); return heard(); }).toBe("and here is the news today");
+  expect([conversation().turn, said()]).toEqual(["Thinking", ["Call Anna"]]);
+  answer.write('{"text":"It is noon.","isQuestion":false,"answers":[],"actions":[]}');
+  answer.end();
+  await soon(said).toEqual(["Call Anna", "It is noon.", "and here is the news today"]);
+});
+
+// spec/app/conversation.md, "Words she adds before Grace replies join the same request"
+it.each([
+  { words: "Yes", spoken: beginning("Yes"), ends: true },
+  { words: "My number is", spoken: spokenTurn("My number is"), ends: false },
+])("A tap is her answer: “$words”, begun before it, is not sent, kept or an interruption", async ({ words, spoken, ends }) => {
+  const { relay, socket, asks, heard, say, talk, speak, said, send, conversation } = await talking();
+  const respond = (text: string, isQuestion: boolean) => send({ type: "interact", input: {
+    tag: "Respond", token: conversation().generation, text, isQuestion, answers: isQuestion ? ["Yes, call Anna", "Not now"] : [], audible: false,
+  } }, "Host");
+  relay.turns = spokenTurn("Call Anna");
+  await talk();
+  await soon(() => { speak(1); return asks.length; }).toBe(1);
+  await respond("Shall I call Anna?", true);
+  relay.turns = [...spoken];
+  await soon(() => { speak(1); return heard(); }).toBe(words);
+  await say({ tag: "ChooseAnswer", token: conversation().generation, text: "Not now" });
+  await soon(() => asks.length).toBe(2);
+  if (ends) socket().receive({ t: "stt", event: { type: "end-of-turn", transcript: words } });
+  await expect.poll(() => [conversation().turn, heard()]).toEqual(["Thinking", undefined]);
+  await respond("All right.", false);
+  await new Promise((resolve) => { setTimeout(resolve, unfinishedWaitMs + 200); });
+  expect([said(), asks.length, conversation().interrupted, conversation().draft]).toEqual([["Call Anna", "Shall I call Anna?", "Not now", "All right."], 2, [], ""]);
+});
+
+// spec/app/conversation.md, "A spoken answer is a clear yes or no or the words of an offered answer"
+it("A tap on Grace's offer counts even after her voice was interrupted, and opens the website", async () => {
+  const { relay, asks, answering, heard, say, talk, speak, said, send, state, conversation } = await talking();
+  relay.holdComplete = true;
+  const answer = answering();
+  relay.turns = spokenTurn("I want to pay my bill");
+  await talk();
+  await soon(() => { speak(1); return asks.length; }).toBe(1);
+  answer.write('{"text":"I can open it.","isQuestion":false,"answers":[],"actions":[{"kind":"beginTask","task":"WebWalkthrough","goal":"Pay the bill","site":"https://www.example.com","name":"Example"}]}');
+  answer.end();
+  await soon(() => conversation().turn).toBe("Speaking");
+  const [open] = conversation().answers;
+  relay.turns = [...beginning("Wait a moment")];
+  await soon(() => { speak(1); return heard(); }).toBe("Wait a moment");
+  await soon(() => conversation().interrupted.length).toBe(1);
+  await send({ type: "interact", input: { tag: "StopVoice" } }, "Person");
+  await say({ tag: "ChooseAnswer", token: conversation().generation, text: open });
+  await soon(() => said().at(-1)).toBe("I’ll open Example’s website. Would you like to watch me do it?");
+  await say({ tag: "ChooseAnswer", token: conversation().generation, text: "Yes, show me" });
+  await soon(() => state().device.surface).toBe("Browser");
+  expect([asks.length, said()[2]]).toEqual([1, open]);
 });
 
 // spec/app/conversation.md, "Words she adds before Grace replies join the same request"
@@ -267,18 +371,23 @@ it.each([
 });
 
 // spec/app/conversation.md, "Words she was saying when the microphone goes off are kept in her draft"
-it("Words added while Grace thinks are kept when the voice service ends, and Grace still answers what was sent", async () => {
-  const { relay, socket, asks, heard, talk, speak, said, send, conversation } = await talking();
+it.each(["the voice service ends", "the voice service fails", "she turns the microphone off"])("Words added while Grace thinks are kept when %s, and Grace still answers what was sent", async (ending) => {
+  const { relay, socket, asks, answering, heard, talk, speak, said, send, conversation } = await talking();
   relay.turns = spokenTurn("Call Anna");
   await talk();
   await soon(() => { speak(1); return said(); }).toEqual(["Call Anna"]);
   await soon(() => asks.length).toBe(1);
   relay.turns = [{ type: "start-of-turn" }, { type: "transcript-update", transcript: "on her mobile" }];
   await soon(() => { speak(1); return heard(); }).toBe("on her mobile");
-  socket().receive({ t: "error", code: "closed" });
+  const answer = answering();
+  if (ending === "she turns the microphone off") await send({ type: "interact", input: { tag: "StopVoice" } }, "Person");
+  else socket().receive({ t: "error", code: ending === "the voice service ends" ? "closed" : "unavailable" });
   await soon(() => [conversation().voice, conversation().turn, conversation().draft]).toEqual([false, "Thinking", "on her mobile"]);
-  await send({ type: "interact", input: { tag: "Respond", token: conversation().generation, text: "I can help with that.", isQuestion: false, answers: [], audible: false } }, "Host");
-  expect([said(), asks.length, conversation().draft]).toEqual([["Call Anna", "I can help with that."], 1, "on her mobile"]);
+  await soon(() => asks.length).toBe(2);
+  answer.write('{"text":"I can help with that.","isQuestion":false,"answers":[],"actions":[]}');
+  answer.end();
+  await soon(said).toEqual(["Call Anna", "I can help with that."]);
+  expect([asks.length, conversation().voice, conversation().draft]).toEqual([2, false, "on her mobile"]);
 });
 
 // spec/app/conversation.md, "Talk and the wake phrase open cloud capture only for the current exchange"
@@ -402,7 +511,7 @@ it("Listening that starts again when the internet returns is timed from its own 
 });
 
 // spec/app/conversation.md, "Talk and the wake phrase open cloud capture only for the current exchange"
-it.each([true, false])("A session lost while Grace thinks is replaced when she listens or speaks again, spoken replies %s", async (audible) => {
+it.each([true, false])("A session lost while Grace thinks about what she said is replaced at once and loses none of it, spoken replies %s", async (audible) => {
   const { relay, socket, talk, speak, levels, said, conversation, state, send, sessions } = await talking();
   relay.holdComplete = true;
   if (!audible) await send({ type: "changePreferences", settings: { ...state().preferences.session, voiceOutput: false } }, "Person");
@@ -410,12 +519,40 @@ it.each([true, false])("A session lost while Grace thinks is replaced when she l
   await talk();
   await soon(() => { speak(1); return conversation().turn; }).toBe("Thinking");
   const before = levels.length;
+  relay.connected = Latch.makeUnsafe();
   socket().close();
   await soon(() => sessions).toContain("revoking 1");
   speak(5);
-  expect(relay.sockets.length).toBe(1);
+  await soon(() => relay.sockets.length).toBe(2);
+  expect([conversation().turn, conversation().voice]).toEqual(["Thinking", true]);
+  relay.turns = [...spokenTurn("on her mobile")];
+  relay.connected.openUnsafe();
+  await soon(() => { speak(1); return said(); }).toEqual(["Call Anna", "on her mobile"]);
+  expect(levels.slice(before, before + 6)).toEqual(Array.from({ length: 6 }, (_, at) => before + at + 1));
   await send({ type: "interact", input: { tag: "Respond", token: conversation().generation, text: "Her mobile or her home?", isQuestion: false, answers: [], audible } }, "Host");
   expect(conversation().turn).toBe(audible ? "Speaking" : "Listening");
+  relay.turns = [...spokenTurn("Try the kitchen phone")];
+  await soon(() => { speak(1); return said(); }).toContain("Try the kitchen phone");
+  expect(relay.sockets.length).toBe(2);
+});
+
+// spec/app/conversation.md, "Talk and the wake phrase open cloud capture only for the current exchange"
+it("A session lost while Grace thinks about a tap is replaced when Grace answers it", async () => {
+  const { relay, socket, say, talk, speak, levels, said, conversation, send, sessions } = await talking();
+  const respond = (text: string, answers: string[]) => send({ type: "interact", input: {
+    tag: "Respond", token: conversation().generation, text, isQuestion: answers.length > 0, answers, audible: false,
+  } }, "Host");
+  relay.turns = [...spokenTurn("Call Anna")];
+  await talk();
+  await soon(() => { speak(1); return conversation().turn; }).toBe("Thinking");
+  await respond("Her mobile or her home?", ["Her mobile", "Her home"]);
+  await say({ tag: "ChooseAnswer", token: conversation().generation, text: "Her home" });
+  const before = levels.length;
+  socket().close();
+  await soon(() => sessions).toContain("revoking 1");
+  speak(5);
+  expect([relay.sockets.length, conversation().turn]).toEqual([1, "Thinking"]);
+  await respond("All right.", []);
   await soon(() => relay.sockets.length).toBe(2);
   relay.turns = [...spokenTurn("Try the kitchen phone")];
   await soon(() => { speak(1); return said(); }).toContain("Try the kitchen phone");

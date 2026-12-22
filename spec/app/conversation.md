@@ -175,10 +175,20 @@ Grace may do, the private-text check and the check for a call for help all read
 the whole request, never only its last piece. When the pieces together hold a
 secret, every one of them is removed.
 
+Grace never answers half of what she is saying. As soon as words that add to
+the request are heard, the answer under way is dropped, and no reply or step
+begins until that statement ends; then Grace answers the whole request.
+
 The request closes as soon as Grace's reply, a step of her work or an action
-begins. Words that arrive after that wait until Grace speaks or listens, and are
-then a new request: they never cancel, repeat or approve what Grace has begun,
-and they never answer a question they were said before.
+begins, or `joinLimitMs` after its first piece, so a television or a statement
+that never ends cannot keep her from an answer. Words that arrive after that wait
+until Grace speaks or listens, and are then a new request: they never cancel,
+repeat or approve what Grace has begun, and they never answer a question they were
+said before.
+
+Only a request she spoke is added to. When she taps an answer or anything else
+starts a turn, words she began before it are dropped with it: the tap is her
+answer, so they are neither sent nor kept, and they do not interrupt Grace.
 
 A statement that plainly stops short, such as "My number is", waits
 `unfinishedWaitMs` for the rest before it is sent. An answer to Grace's question
@@ -189,7 +199,19 @@ pure def thinksAboutWhatSheSaid(c: Conversation): bool = c.voice and c.turn == T
 pure def joinsRequest(c: Conversation): bool =
   thinksAboutWhatSheSaid(c) and c.messages.length() > 0 and
   c.messages.nthOr(c.messages.length() - 1, emptyHumanMessage).author == HumanMessage
-pure def joinsNow(c: Conversation, replyBegan: bool): bool = joinsRequest(c) and not(replyBegan)
+pure val joinLimitMs = 30000
+pure def joinsNow(c: Conversation, replyBegan: bool, sinceFirstMs: int): bool =
+  joinsRequest(c) and not(replyBegan) and sinceFirstMs < joinLimitMs
+pure def overtaken(c: Conversation, saidIn: int): bool = c.exchange != saidIn and c.pieces == 0
+pure def lawATapEndsWhatSheWasSaying(c: Conversation, token: int, text: str, by: ConversationActor): bool =
+  canChooseAnswer(c, token, text, by) implies overtaken(chooseAnswer(c, token, text, by), c.exchange)
+pure def mayBeginReply(c: Conversation, token: int, adding: bool, sinceFirstMs: int): bool =
+  c.turn == Thinking and token == c.generation and not(adding and joinsNow(c, false, sinceFirstMs))
+pure def lawGraceNeverAnswersHalfOfWhatSheIsSaying(c: Conversation, token: int, sinceFirstMs: int): bool =
+  joinsNow(c, false, sinceFirstMs) implies not(mayBeginReply(c, token, true, sinceFirstMs))
+pure def lawAddingWordsCannotHoldTheAnswerForEver(c: Conversation, adding: bool, sinceFirstMs: int): bool =
+  (c.turn == Thinking and sinceFirstMs >= joinLimitMs) implies mayBeginReply(c, c.generation, adding, sinceFirstMs)
+pure val sinceFirstMsValues = Set(0, 29999, 30000)
 pure def requestPieces(c: Conversation): List[str] =
   c.messages.foldl(List(), (kept, m) =>
     if (m.author != HumanMessage) kept
@@ -250,7 +272,9 @@ the chips (as for unusable speech), and never acts on it (PRD: a low-confidence
 yes asks again). Words that interrupt Grace while she is still saying her
 question, or that began before the question was there, are never an answer and
 never unclear, whatever they are: she may not have heard the question or its
-chips yet, so they are a new request, and Grace is told she was interrupted. Anything else is a new request in her own words.
+chips yet, so they are a new request, and Grace is told she was interrupted. That is
+only for words she says: a tap on a chip or a typed answer is to a question she can
+read, so it always counts. Anything else is a new request in her own words.
 Her heard words are what the transcript shows as her message, before Grace does
 anything.
 
@@ -707,9 +731,10 @@ told to try again. When the connection cannot keep up, her words wait on the
 tablet in the same order up to the same limit; past it the service is busy and
 she is told. Words still waiting on the tablet when Grace's reply begins are
 erased, so nothing she said before it can count as its answer. An
-exchange has at most one session. If its session is lost while Grace thinks, a
-new one opens when Grace next listens or speaks, never while she is still
-thinking, and what the microphone heard between the two is not kept. A session
+exchange has at most one session. If its session is lost while Grace thinks about
+a request the person spoke, a new one opens at once and hears what the microphone
+recorded meanwhile, so the rest of a number still joins. If Grace is thinking about
+anything else, a new one opens when she next listens or speaks. A session
 that has ended is closed and revoked in the background, so a quick second Talk
 does not wait for it. Her audio is sent only while that exchange is open: while
 Grace listens, while Grace thinks about a request the person spoke so that she
@@ -731,11 +756,12 @@ pure def lawOnlyASpokenRequestIsHeardWhileGraceThinks(c: Conversation): bool =
 pure def stepOnlyTalkOpensTheMicrophone(before: Conversation, via: str, after: Conversation): bool =
   (not(before.voice) and after.voice) implies via == "talk"
 pure def needsSession(c: Conversation, live: bool): bool =
-  not(live) and (c.turn == Speaking or (c.voice and c.turn == Listening))
-pure def lawASessionOpensOnlyToListenOrSpeak(c: Conversation, live: bool): bool =
-  needsSession(c, live) implies (not(live) and c.turn != Thinking and (c.voice or c.turn == Speaking))
-pure def lawListeningOrSpeakingWithoutASessionNeedsOne(c: Conversation, live: bool): bool =
-  (not(live) and (c.turn == Speaking or (c.voice and c.turn == Listening))) implies needsSession(c, live)
+  not(live) and (c.turn == Speaking or sendsHerVoice(c))
+pure def lawASessionOpensOnlyToHearHerOrSpeak(c: Conversation, live: bool): bool =
+  needsSession(c, live) implies
+    (not(live) and (c.voice or c.turn == Speaking) and (c.turn != Thinking or thinksAboutWhatSheSaid(c)))
+pure def lawHearingHerOrSpeakingWithoutASessionNeedsOne(c: Conversation, live: bool): bool =
+  (not(live) and (c.turn == Speaking or sendsHerVoice(c))) implies needsSession(c, live)
 ```
 
 ### A tap on Talk is answered at once, and Mic on shows only once she is being recorded
@@ -791,10 +817,11 @@ pure def showsHeardWords(c: Conversation, token: int, owner: AudioOwner): bool =
 ### Words she was saying when the microphone goes off are kept in her draft
 
 She turns the microphone off, starts to type, a website takes the microphone, the
-voice service fails or ends, or the connection drops: however it ends, the words
+voice service fails or ends, or the connection drops: the words
 shown so far and not yet part of a request join the draft, after any words
 already there. She can change them and send them; nothing sends them for her. An
-answer Grace is already working on goes on. Nothing is kept from the Passwords
+answer Grace is already working on goes on, unless the connection dropped. Nothing
+is kept when she closes Grace in the middle of a sentence, from the Passwords
 card, beside a private field, of words that hold a secret, or from a
 conversation she has cleared.
 
@@ -954,7 +981,11 @@ The failure ends capture and any spoken reply, and writes its explanation in
 the transcript. The written reply, the draft and the current question stay, and
 words she was saying join the draft.
 Nothing reopens the microphone by itself. A failure while Grace is thinking is
-a response failure, not a speech failure. A website using the microphone is
+a response failure, not a speech failure. If the voice service fails then with
+words of hers on screen, nothing is written about it: the Mic switch shows off, her
+words are in the draft and Grace's answer still comes. With none, a new session
+opens; if that fails too, Grace tries again when she answers, and a failure then is
+told like any other. A website using the microphone is
 reported only while Grace's microphone is on; with it off there is nothing to
 stop.
 

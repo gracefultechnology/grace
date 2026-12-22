@@ -414,7 +414,7 @@ effect function performWalkthroughAction(
     case "approveCommitment": {
       const conversation = s.workspace.assistant.conversation
       const approval = spokenCommitmentApproval(conversation.generation, words)
-      if (hasExplicitStage || conversation.origin !== "HerRequest" || !heardLastReply(conversation) || !approval.approves) return { outcome: "OwnerRefused" }
+      if (hasExplicitStage || conversation.origin !== "HerRequest" || (request.origin === "Spoken" && !heardLastReply(conversation)) || !approval.approves) return { outcome: "OwnerRefused" }
       return { outcome: (try guide.approveCommitment()) ? "Applied" : "OwnerRefused" }
     }
     case "declineCommitment":

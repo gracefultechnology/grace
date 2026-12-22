@@ -3,7 +3,7 @@ import { homePaused } from "@repo/shared"
 import { Machine as Notices, sheetShows } from "../gen/app__notices.effect.vibe"
 import { reminderSubject } from "./care/reminders.ts"
 import { Machine as PasswordViews, type GuideMic } from "../gen/app.effect.vibe"
-import { Schemas as ConversationSchemas, apply as applyConversation, currentQuestionText, echoTailMs, failureWhile, firstWordLimitMs, initial as initialConversation, interruptedLatest, isEcho, joinsNow, microphoneLimitMs, needsSession, sendsHerVoice, showsHeardWords, speechFailureText, type SecretSpeechToken, unclearSpokenAnswer, unfinishedWaitMs, voiceDisclosure } from "../gen/app__conversation.effect.vibe"
+import { Schemas as ConversationSchemas, apply as applyConversation, currentQuestionText, echoTailMs, failureWhile, firstWordLimitMs, initial as initialConversation, interruptedLatest, isEcho, microphoneLimitMs, needsSession, overtaken, sendsHerVoice, showsHeardWords, speechFailureText, type SecretSpeechToken, thinksAboutWhatSheSaid, unclearSpokenAnswer, unfinishedWaitMs, voiceDisclosure } from "../gen/app__conversation.effect.vibe"
 import type { SpeechFailure } from "../gen/app__conversation.ts"
 import { graceAccountStartSpeechCall, graceAccountStopSpeechCall, Machine as Setup, type Setup as SetupState } from "../gen/app__setup.effect.vibe"
 import { graceWakeChimeCall, graceWakeConfigureCall, graceWakeRequestPermissionCall, graceWakeStatusCall, mayArmWake } from "../gen/app__wake.effect.vibe"
@@ -259,7 +259,7 @@ effect function backgroundConnection(native: boolean, closing: Scope.Scope) {
 }
 
 type SpokenByGrace = { text: string; endedAt: number | null }
-type Utterance = { after: SpokenByGrace | null; beganAt: number; replies: number; worded: boolean }
+type Utterance = { after: SpokenByGrace | null; beganAt: number; replies: number; exchange: number; worded: boolean }
 
 const together = (...words: readonly string[]) => words.filter((part) => part !== "").join(" ")
 
@@ -278,16 +278,16 @@ effect function repeatsGrace({ after, beganAt }: Utterance, words: string, asked
   })))
 }
 
-effect function submitSpokenTurn(workspace: Workspaces.Shape, passwords: Passwords.Shape, turns: Conversation.Shape, token: number, text: string) {
+effect function submitSpokenTurn(workspace: Workspaces.Shape, passwords: Passwords.Shape, turns: Conversation.Shape, asked: Workspace["assistant"]["conversation"], text: string) {
+  const token = asked.generation
   const input = { tag: "Hear", token, text, owner: "HumanAudio" } as const
-  if (try Effect.uninterruptible(passwords.guideSpeech({ ...input, complete: true }))) return
-  const asked = (try workspace.get()).assistant.conversation
+  if (try Effect.uninterruptible(passwords.guideSpeech({ ...input, complete: true }))) return true
   const reply = try answerTo(asked, text)
   if (unclearSpokenAnswer(asked, reply === "Unclear" ? "UnclearAnswer" : reply === "Answer" ? "SaysOneAnswer" : "NewRequest")) {
     workspace.send({ type: "interact", input: { tag: "UnusableSpeech", token, text, owner: "HumanAudio" } }, sentBy("Host")) catch () => undefined
-    return
+    return true
   }
-  try turns.hear(input)
+  return try turns.hear(input, asked.messages.length)
 }
 
 type SpeakingProgress = { token: number; receivedAudio: boolean; text: string; complete: boolean }
@@ -394,6 +394,7 @@ effect function runSpeech(native: boolean, workspace: Workspaces.Shape, mic: Ref
   let utterance: Utterance | null = null
   let unfinished = ""
   let late = ""
+  let saidIn = 0
   let pause = 0
   try trackSpokenProgress(speaker, () => speaking, spoken)
   let paused = false
@@ -402,6 +403,7 @@ effect function runSpeech(native: boolean, workspace: Workspaces.Shape, mic: Ref
     () => { Queue.offerUnsafe(notifications, { kind: "behind" }) })
   try addFinalizer(() => Effect.sync(uplink.stop))
   try addFinalizer(() => SubscriptionRef.set(heard, undefined))
+  try addFinalizer(turns.addingEnded)
   try addFinalizer(() => SubscriptionRef.set(connected, null))
   try addFinalizer(() => SubscriptionRef.set(spoken, undefined))
 
@@ -435,17 +437,29 @@ effect function runSpeech(native: boolean, workspace: Workspaces.Shape, mic: Ref
   }
 
   // spec/app/conversation.md, "Words she adds before Grace replies join the same request"
+  effect function dropOvertaken(asked: Workspace["assistant"]["conversation"]) {
+    if ((late === "" && unfinished === "") || !overtaken(asked, saidIn)) return
+    late = ""
+    unfinished = ""
+    pause += 1
+    try showHeard(asked.generation, "")
+  }
+
   effect function submit(words: string) {
     const asked = (try workspace.get()).assistant.conversation
+    try dropOvertaken(asked)
     const statement = together(late, words)
-    if (asked.turn === "Thinking" && !joinsNow(asked, try turns.replyBegan(asked.generation))) {
+    late = ""
+    if (statement === "") return
+    const taken = try submitSpokenTurn(workspace, passwords, turns, asked, statement)
+    const now = (try workspace.get()).assistant.conversation
+    if (!taken && now.generation === asked.generation && sendsHerVoice(now)) {
       late = statement
-      try showHeard(asked.generation, late)
+      saidIn = now.exchange
+      try showHeard(now.generation, late)
       return
     }
-    late = ""
-    try submitSpokenTurn(workspace, passwords, turns, asked.generation, statement)
-    if ((try workspace.get()).assistant.conversation.voice) try Ref.set(said, undefined)
+    if (now.voice) try Ref.set(said, undefined)
   }
 
   effect function finish(words: string) {
@@ -455,6 +469,7 @@ effect function runSpeech(native: boolean, workspace: Workspaces.Shape, mic: Ref
     if (asked.turn === "Listening" && (try answerTo(asked, statement)) === "Request" && (try Effect.orDie(Effect.try(() => stopsShort(statement))))) {
       const waiting = pause
       unfinished = statement
+      saidIn = asked.exchange
       try showHeard(asked.generation, statement)
       try fork.scoped Effect.andThen(Effect.sleep(unfinishedWaitMs), Effect.sync(() => { Queue.offerUnsafe(notifications, { kind: "paused", pause: waiting }) }))
       return
@@ -464,6 +479,7 @@ effect function runSpeech(native: boolean, workspace: Workspaces.Shape, mic: Ref
   }
 
   effect function sendUnfinished() {
+    try dropOvertaken((try workspace.get()).assistant.conversation)
     const words = unfinished
     unfinished = ""
     if (words === "") return
@@ -473,6 +489,7 @@ effect function runSpeech(native: boolean, workspace: Workspaces.Shape, mic: Ref
 
   effect function sendLate() {
     const asked = (try workspace.get()).assistant.conversation
+    try dropOvertaken(asked)
     if (late === "" || (asked.turn !== "Speaking" && asked.turn !== "Listening")) return
     if (!interruptedLatest(asked)) try interrupt(asked)
     try showHeard(asked.generation, "", late)
@@ -523,7 +540,9 @@ effect function runSpeech(native: boolean, workspace: Workspaces.Shape, mic: Ref
       latestWorkspace = frame.workspace
       if (!sameCard(latestWorkspace)) throw new SpeechEnded()
       try update(latestWorkspace)
-      const { turn } = latestWorkspace.assistant.conversation
+      const { conversation } = latestWorkspace.assistant
+      const { turn } = conversation
+      if (conversation.voice && turn === "Thinking" && !thinksAboutWhatSheSaid(conversation)) try showHeard(conversation.generation, "")
       if (late !== "" && (turn === "Speaking" || turn === "Listening"))
         try fork.scoped turns.settlingReply(Effect.sync(() => { Queue.offerUnsafe(notifications, { kind: "late" }) }))
       return
@@ -613,17 +632,24 @@ effect function runSpeech(native: boolean, workspace: Workspaces.Shape, mic: Ref
     const replies = repliesIn(asked)
     if (event.type === "start-of-turn" || utterance === null || (utterance.after === null && !utterance.worded)) {
       const after = speaking !== null ? { text: speaking.text, endedAt: null } : justSaid !== null && now - justSaid.endedAt <= echoTailMs ? justSaid : null
-      utterance = { after, beganAt: now, replies: event.type === "start-of-turn" ? replies : utterance?.replies ?? replies, worded: words !== "" }
+      utterance = { after, beganAt: now, replies: event.type === "start-of-turn" ? replies : utterance?.replies ?? replies, exchange: asked.exchange, worded: words !== "" }
     }
     const echo = try repeatsGrace(utterance, words, asked)
     const beganBefore = utterance.replies < replies
+    const dropped = overtaken(asked, utterance.exchange) || (asked.turn === "Thinking" && !thinksAboutWhatSheSaid(asked))
     if (event.type === "end-of-turn") utterance = null
+    if (dropped) return
+    try dropOvertaken(asked)
     if (echo) {
-      if (event.type === "end-of-turn") try showHeard(asked.generation, together(late, unfinished))
+      if (event.type === "end-of-turn") {
+        try showHeard(asked.generation, together(late, unfinished))
+        try turns.addingEnded()
+      }
       return
     }
     if (event.type === "start-of-turn" || words !== "") try Ref.set(heardIn, asked.generation)
     if (words !== "") pause += 1
+    if (words !== "" && asked.turn === "Thinking") try turns.addToRequest(asked.generation)
     if (words !== "" && (asked.turn === "Speaking" || (beganBefore && asked.turn === "Listening" && !interruptedLatest(asked)))) try interrupt(asked)
     if (event.type === "end-of-turn") try showHeard(asked.generation, together(late, unfinished), together(late, unfinished, words))
     else if (words !== "" && showsHeardWords((try workspace.get()).assistant.conversation, asked.generation, "HumanAudio"))
@@ -642,7 +668,10 @@ effect function runSpeech(native: boolean, workspace: Workspaces.Shape, mic: Ref
     }
     if (event.type === "end-of-turn") {
       const text = words.slice(0, 8_192)
-      if (text === "") return try sendUnfinished()
+      if (text === "") {
+        try sendUnfinished()
+        return try turns.addingEnded()
+      }
       try stopPlayback()
       if (try Effect.uninterruptible(care.handleLocalVoiceStop(text))) {
         try showHeard(asked.generation, "", together(late, unfinished))
@@ -650,6 +679,7 @@ effect function runSpeech(native: boolean, workspace: Workspaces.Shape, mic: Ref
         return
       }
       try finish(text)
+      try turns.addingEnded()
     }
   })
 }
@@ -671,9 +701,8 @@ effect function voiceNoticeScope(native: boolean, setup: Setup.Shape) {
 
 effect function endSpeech(workspace: Workspaces.Shape, said: Ref.Ref<Unsent>, cause: unknown) {
   const { generation: token, turn, voice } = (try workspace.get()).assistant.conversation
-  if (voice && turn !== "Listening" && (try Ref.get(said)) !== undefined) {
-    workspace.send({ type: "interact", input: { tag: turn === "Thinking" ? "TypeIntoChat" : "StopVoice" } }, sentBy("Person")) catch () => undefined
-    if (turn === "Thinking") workspace.send({ type: "interact", input: { tag: "DismissKeyboard" } }, sentBy("Person")) catch () => undefined
+  if (voice && turn === "Thinking") {
+    if ((try Ref.get(said))?.token === token) workspace.send({ type: "interact", input: { tag: "StopVoice" } }, sentBy("Person")) catch () => undefined
     return
   }
   if (voice && !(cause instanceof SpeechEnded)) return try tellFailure(workspace, cause instanceof SpeechUnavailable ? cause.failure : "ServiceBusy")

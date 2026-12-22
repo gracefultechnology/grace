@@ -208,7 +208,7 @@ export const divertedWords = "[A message Grace answered with a safety notice]"
 // spec/app/conversation.md, "Words she adds before Grace replies join the same request"
 export const requestWords = (c: Conversation) => requestPieces(c).join(" ")
 
-// spec/app/conversation.md, "A spoken answer is a clear yes or no, or names one answer Grace offered"
+// spec/app/conversation.md, "A spoken answer is a clear yes or no or the words of an offered answer"
 export function heardLastReply({ messages, interrupted }: Conversation) {
   const last = messages.findLastIndex(({ author }) => author === "GraceMessage")
   return interrupted.every(({ message }) => message !== last)
