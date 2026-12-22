@@ -36,6 +36,10 @@ erased from the tablet, unsent drafts and email waiting in Outbox included,
 without the question that removing an account asks. What the email company
 holds is untouched.
 
+An address is the same address in capital or small letters. A company that
+answers with an address already on the tablet in other letters names that
+account, and a new account keeps its address in small letters.
+
 ```quint
 type AccountActor = AccountPerson | AccountConnector | AccountHost
 type Provider = Gmail | Outlook | Yahoo | ICloud | Aol | OtherEmail
@@ -44,12 +48,13 @@ type Account = { id: int, provider: Provider, address: str, name: str, colour: i
 type LastFrom = { recipient: str, account: int }
 type AccountPage = AccountList | AddAccount | OtherEmailPage | MailServersPage | AccountDetail
 type SignInStage = NotSigningIn | ProviderPage | CheckingOther | CheckingServers
-type Problem = NoProblem | ListedProvider | PasswordRefused | ServersRefused | SignInUnfinished | AlreadyOnTablet | EmailWaiting
+type Problem = NoProblem | ListedProvider | PasswordRefused | AppPasswordNeeded | TwoStepNeeded | ServersRefused | SignInUnfinished | AlreadyOnTablet | EmailWaiting
+type Leaving = { provider: Provider, address: str }
 type Lookup = NotLookedUp | LookingUp | LookupFound | LookupMissed
 type SignIn = { stage: SignInStage, provider: Provider, renewing: int, attempt: int, domain: str, lookup: Lookup, incoming: str, outgoing: str }
 type Accounts = {
   accounts: List[Account], offered: List[Provider], page: AccountPage, shown: int, signIn: SignIn, problem: Problem,
-  removing: int, discarding: int, nextId: int, inboxFilter: int, bannerDismissed: bool, lastFrom: List[LastFrom]
+  removing: int, discarding: int, nextId: int, inboxFilter: int, bannerDismissed: bool, lastFrom: List[LastFrom], leaving: List[Leaving]
 }
 pure val noSignIn: SignIn = {
   stage: NotSigningIn, provider: Gmail, renewing: 0, attempt: 0, domain: "", lookup: NotLookedUp, incoming: "", outgoing: ""
@@ -60,7 +65,7 @@ pure val noAccount: Account = {
 }
 pure val initial: Accounts = {
   accounts: List(), offered: List(), page: AccountList, shown: 0, signIn: noSignIn, problem: NoProblem,
-  removing: 0, discarding: 0, nextId: 1, inboxFilter: 0, bannerDismissed: false, lastFrom: List()
+  removing: 0, discarding: 0, nextId: 1, inboxFilter: 0, bannerDismissed: false, lastFrom: List(), leaving: List()
 }
 pure def accountAt(a: Accounts, id: int): Account =
   a.accounts.foldl(noAccount, (found, x) => if (x.id == id) x else found)
@@ -173,7 +178,8 @@ pure def admitted(provider: Provider, a: Accounts, address: str, name: str, use:
   else {
     ...a, signIn: { ...finished, renewing: 0, domain: "" }, page: AccountDetail, shown: a.nextId, nextId: a.nextId + 1, problem: NoProblem,
     accounts: a.accounts.append({ id: a.nextId, provider: provider, address: address, name: name,
-      colour: a.accounts.length() % 5, use: use, sent: 0, fromName: fromName })
+      colour: a.accounts.length() % 5, use: use, sent: 0, fromName: fromName }),
+    leaving: a.leaving.select(l => l.address != address)
   }
 pure def mayAdmit(a: Accounts, address: str, name: str): bool =
   address != "" and (accountWith(a, address).id == 0 implies freshName(a, name))
@@ -242,7 +248,10 @@ pure val domainValues = Set("riverview.net", "gmail.com", "outlook.com")
 
 The connector checks the address and password the shell hands it straight
 from the form. It answers Allowed, a refused password ("That password didn’t
-work…"), that it needs the mail servers, or Refused. Needing servers opens
+work…"), that it needs the mail servers, or Refused. When the email company
+says why it refused the password, because it wants a password made only for
+this tablet or a second step she cannot do here, that reason is kept as the
+problem and Grace is told it; the form shows the same words. Needing servers opens
 Mail settings for the same domain; Connect there is a new attempt. An Other
 email starts with Email and Contacts on and Calendar off. Signing in again
 to an Other email uses the same form and renews that account.
@@ -261,9 +270,14 @@ tablet with its existing email and an unknown name until she next signs in
 to it.
 
 ```quint
-type OtherOutcome = OtherAllowed | OtherPasswordRefused | OtherNeedsServers | OtherRefused
+type OtherOutcome = OtherAllowed | OtherPasswordRefused | OtherAppPasswordNeeded | OtherTwoStepNeeded | OtherNeedsServers | OtherRefused
 type OtherReport = { attempt: int, outcome: OtherOutcome, address: str }
 pure val otherUse: Use = { mail: true, calendar: false, contacts: true }
+pure def passwordProblem(outcome: OtherOutcome): Problem =
+  if (outcome == OtherPasswordRefused) PasswordRefused
+  else if (outcome == OtherAppPasswordNeeded) AppPasswordNeeded
+  else if (outcome == OtherTwoStepNeeded) TwoStepNeeded
+  else NoProblem
 pure def canOtherResult(a: Accounts, check: OtherReport, name: str, fromName: str, by: AccountActor): bool =
   by == AccountConnector and a.signIn.stage == CheckingOther and check.attempt == a.signIn.attempt and
   (check.outcome == OtherAllowed implies (mayAdmit(a, check.address, name) and fromName != ""))
@@ -271,7 +285,7 @@ pure def otherResult(a: Accounts, check: OtherReport, name: str, fromName: str, 
   val finished = { ...a.signIn, stage: NotSigningIn }
   if (check.outcome == OtherAllowed) admitted(OtherEmail, a, check.address, name, otherUse, fromName)
   else if (check.outcome == OtherNeedsServers) { ...a, page: MailServersPage, signIn: offServers(finished), problem: NoProblem }
-  else { ...a, signIn: finished, problem: if (check.outcome == OtherPasswordRefused) PasswordRefused else SignInUnfinished }
+  else { ...a, signIn: finished, problem: if (passwordProblem(check.outcome) != NoProblem) passwordProblem(check.outcome) else SignInUnfinished }
 pure def canSubmitServers(a: Accounts, by: AccountActor): bool =
   by == AccountPerson and a.page == MailServersPage and a.signIn.stage == NotSigningIn
 pure def submitServers(a: Accounts, by: AccountActor): Accounts = {
@@ -285,15 +299,21 @@ pure def canServersResult(a: Accounts, check: OtherReport, name: str, fromName: 
 pure def serversResult(a: Accounts, check: OtherReport, name: str, fromName: str, by: AccountActor): Accounts =
   val finished = { ...a.signIn, stage: NotSigningIn }
   if (check.outcome == OtherAllowed) admitted(OtherEmail, a, check.address, name, otherUse, fromName)
-  else if (check.outcome == OtherPasswordRefused) { ...a, page: OtherEmailPage, signIn: offServers(finished), problem: PasswordRefused }
+  else if (passwordProblem(check.outcome) != NoProblem) { ...a, page: OtherEmailPage, signIn: offServers(finished), problem: passwordProblem(check.outcome) }
   else { ...a, signIn: finished, problem: ServersRefused }
 pure def lawStaleCheckCannotConnect(a: Accounts, check: OtherReport, name: str, fromName: str, by: AccountActor): bool =
   check.attempt != a.signIn.attempt implies
     not(canOtherResult(a, check, name, fromName, by) or canServersResult(a, check, name, fromName, by))
+pure def lawAPasswordReasonIsKept(a: Accounts, check: OtherReport, name: str, fromName: str, by: AccountActor): bool =
+  passwordProblem(check.outcome) != NoProblem implies
+    (otherResult(a, check, name, fromName, by).problem == passwordProblem(check.outcome) and
+      serversResult(a, check, name, fromName, by).problem == passwordProblem(check.outcome) and
+      serversResult(a, check, name, fromName, by).page == OtherEmailPage)
 pure def alwaysOnlyOtherEmailKeepsAFromName(a: Accounts): bool =
   a.accounts.every(x => x.fromName != "" implies x.provider == OtherEmail)
 pure def sometimesOtherNeedsServers(a: Accounts): bool = a.page == MailServersPage and a.signIn.domain != ""
 pure def sometimesPasswordRefused(a: Accounts): bool = a.problem == PasswordRefused
+pure def sometimesAppPasswordNeeded(a: Accounts): bool = a.problem == AppPasswordNeeded
 pure def sometimesCheckingOther(a: Accounts): bool = a.signIn.stage == CheckingOther
 pure def sometimesCheckingServers(a: Accounts): bool = a.signIn.stage == CheckingServers
 pure def sometimesServersRefused(a: Accounts): bool = a.problem == ServersRefused and a.page == MailServersPage
@@ -417,8 +437,8 @@ What Grace is told is derived from the state before and after an event, and
 being told authorizes nothing. She hears that a provider’s page opened (she
 cannot see it), that an account was connected, renewed or removed, and the
 problem now shown: unfinished sign-in, already on the tablet, a listed
-company’s address, a refused Other email password, refused servers or email
-still waiting. A problem is told when it appears, not again while the same
+company’s address, a refused Other email password and the reason the company
+gave for it, refused servers or email still waiting. A problem is told when it appears, not again while the same
 problem stays shown. Signing in again is told as renewed only when the company
 allowed it; Cancel or an unfinished sign-in on a company’s page renews
 nothing. A refused password on a provider’s own page cannot be told:
@@ -557,6 +577,7 @@ pure def removedFrom(id: int, a: Accounts): Accounts = {
   ...a, accounts: a.accounts.select(x => x.id != id), page: AccountList, shown: 0, removing: 0, discarding: 0, problem: NoProblem,
   inboxFilter: if (a.inboxFilter == id) 0 else a.inboxFilter,
   lastFrom: a.lastFrom.select(f => f.account != id),
+  leaving: a.leaving.append({ provider: accountAt(a, id).provider, address: accountAt(a, id).address }),
   signIn: { ...a.signIn, renewing: if (a.signIn.renewing == id) 0 else a.signIn.renewing }
 }
 pure def removeAccount(a: Accounts, id: int, waiting: int, by: AccountActor): Accounts =
@@ -571,6 +592,33 @@ pure def sometimesRemovalAsked(a: Accounts): bool = a.removing != 0 and a.proble
 pure def sometimesRemovalWaitsForEmail(a: Accounts): bool = a.removing != 0 and a.problem == EmailWaiting
 pure def sometimesRemoved(a: Accounts): bool = a.page == AccountList and a.nextId > a.accounts.length() + 1
 pure val waitingValues = Set(0, 1, 2)
+```
+
+### Removing an email also ends Grace’s access to it at its company
+
+The account leaves the tablet at once, online or not. The tablet then tells
+the email company to end Grace’s access to that address, and keeps the address
+until the company has answered: offline, or when the company cannot be
+reached, it asks again once the tablet is back online or in use. It asks
+nothing while she is signing in. Adding the same address again gives a new
+permission of its own, so the address is no longer leaving and the new
+permission is never ended for the old one.
+
+```quint
+pure def canEndAccess(a: Accounts, gone: Leaving, by: AccountActor): bool =
+  by == AccountConnector and a.signIn.stage == NotSigningIn and a.leaving.some(l => l == gone)
+pure def endAccess(a: Accounts, gone: Leaving, by: AccountActor): Accounts =
+  { ...a, leaving: a.leaving.select(l => l != gone) }
+pure def lawRemovalEndsAccess(a: Accounts, id: int, waiting: int, by: AccountActor): bool =
+  (canRemoveAccount(a, id, waiting, by) and waiting == 0) implies
+    removeAccount(a, id, waiting, by).leaving.some(l => l.provider == accountAt(a, id).provider and l.address == accountAt(a, id).address)
+pure def lawAnAddedAddressKeepsItsNewAccess(a: Accounts, sheet: SheetReport, name: str, by: AccountActor): bool =
+  (canSheetResult(a, sheet, name, by) and sheet.outcome == Allowed and accountWith(a, sheet.address).id == 0) implies
+    sheetResult(a, sheet, name, by).leaving.every(l => l.address != sheet.address)
+pure def sometimesAccessEnding(a: Accounts): bool = a.leaving.length() > 0
+pure val goneValues: Set[Leaving] =
+  Set({ provider: Gmail, address: "margaret@gmail.com" }, { provider: Outlook, address: "margaret@outlook.com" },
+    { provider: OtherEmail, address: "margaret@riverview.net" })
 ```
 
 ### Remove anyway discards the waiting email only after she confirms how much
@@ -648,6 +696,8 @@ pure val checkValues: Set[OtherReport] =
   Set(1, 2, 3, 4, 5).map(n => { attempt: n, outcome: OtherAllowed, address: "margaret@riverview.net" })
     .union(Set(1, 2, 3, 4).map(n => { attempt: n, outcome: OtherNeedsServers, address: "" }))
     .union(Set(1, 2, 3).map(n => { attempt: n, outcome: OtherPasswordRefused, address: "" }))
+    .union(Set(1, 2, 3).map(n => { attempt: n, outcome: OtherAppPasswordNeeded, address: "" }))
+    .union(Set(2, 3).map(n => { attempt: n, outcome: OtherTwoStepNeeded, address: "" }))
     .union(Set(2, 3).map(n => { attempt: n, outcome: OtherRefused, address: "" }))
 pure val weight_sheetResult = 6
 pure val weight_otherResult = 4

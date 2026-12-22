@@ -25,12 +25,13 @@ import type { PrivateViewPlugin, RemoteKillSwitchEvent } from "../src/surfacePlu
 import { instances, Instances, tablet } from "../src/instances.vibe"
 import { Schemas as EmailItemSchemas, type Folder } from "../gen/app__emailItem.effect.vibe"
 import { accountRequests, googleChanges, googleReads, googleRoute } from "../src/cloudRequests.vibe"
-import { type AccountRef, Connector, connector, NeedsSignIn, type Published, secretPassword, SignInPage } from "../src/connector.vibe"
+import { connector } from "../src/cloudConnector.vibe"
+import { type AccountRef, Connector, NeedsSignIn, type Published, secretPassword, SignInPage } from "../src/connector.vibe"
 import { Stored } from "../src/connector.schema.ts"
 import { savedState } from "./fixtures/savedState.ts"
 import { liveCallWithAnna } from "./liveCall.ts"
 import { startLoopbackEnclave } from "./loopbackEnclave.ts"
-import { client, expire, otherPassword, outage, parts, reply, script, sendBy, sentMail, sessions, signIn, turns, unending, type Visit, visiting } from "./cloud.vibe"
+import { client, connectedAddresses, expire, otherPassword, outage, parts, passwordForWebsite, reply, script, sendBy, sentMail, sessions, signIn, turns, unending, type Visit, visiting } from "./cloud.vibe"
 
 const cloud = inject("cloud")
 const site = inject("site")
@@ -140,6 +141,7 @@ it.live("Connect the email I already use: each company's own page answers with i
       const checks = [
         try connector.connectOther({ attempt: 5, address: "margaret@yahoo.com", password }),
         try connector.connectOther({ attempt: 6, address: riverview.address, password: secretPassword("a guess") }),
+        try connector.connectOther({ attempt: 7, address: riverview.address, password: secretPassword(passwordForWebsite) }),
         try connector.connectOther({ attempt: 7, address: riverview.address, password }),
         try connector.connectServers({ attempt: 8, address: riverview.address, password, incoming: "mail.riverview.net", outgoing: "smtp.riverview.net" })
       ]
@@ -156,10 +158,35 @@ it.live("Connect the email I already use: each company's own page answers with i
         checks: [
           { attempt: 5, outcome: "OtherRefused", address: "margaret@yahoo.com" },
           { attempt: 6, outcome: "OtherPasswordRefused", address: riverview.address },
+          { attempt: 7, outcome: "OtherAppPasswordNeeded", address: riverview.address },
           { attempt: 7, outcome: "OtherNeedsServers", address: riverview.address },
           { attempt: 8, outcome: "OtherAllowed", address: riverview.address }
         ],
         inboxes: { outlook: ["Thanksgiving dinner sign-up"], riverview: ["Your November bill is ready"], yahoo: "NeedsSignIn" }
+      }))
+    }
+  }
+})
+
+it.live("Choose what each email brings and take it off the tablet: ending access works for one address, once the company can be reached", () => effect {
+  provide client {
+    const { secret } = try signIn(cloud)
+    provide connectorAt(secret, [{ choice: "allow", address: outlook.address }]) {
+      const connector = try Connector
+      try connector.signIn({ provider: "Outlook", attempt: 1, renewing: "" })
+      try outage(cloud, secret, true)
+      const unreachable = try connector.disconnect(outlook)
+      try outage(cloud, secret, false)
+      const before = { listed: try listed(outlook, "InboxFolder"), held: try connectedAddresses(cloud, secret) }
+      const ended = try connector.disconnect({ ...outlook, address: "Margaret@Outlook.com" })
+      const again = try connector.disconnect(outlook)
+      const after = { listed: try listed(outlook, "InboxFolder"), held: try connectedAddresses(cloud, secret) }
+      try Effect.try(() => assert.deepStrictEqual({ unreachable, before, ended, again, after }, {
+        unreachable: false,
+        before: { listed: ["Thanksgiving dinner sign-up"], held: [gmail.address, outlook.address] },
+        ended: true,
+        again: true,
+        after: { listed: "NeedsSignIn", held: [gmail.address] }
       }))
     }
   }
@@ -736,7 +763,7 @@ it.live("Connect the email I already use: a tablet in use keeps its accounts, dr
     const registry = JSON.parse(savedState.accounts)
     const [, mailbox] = JSON.parse(savedState["mail/1"])
     return {
-      accounts: { ...registry, offered: [], page: "AccountList", shown: 0, signIn: { ...registry.signIn, provider: "Gmail", attempt: 4 } },
+      accounts: { ...registry, offered: [], leaving: [], page: "AccountList", shown: 0, signIn: { ...registry.signIn, provider: "Gmail", attempt: 4 } },
       mail: { ...mailbox, generation: 5, connection: "Disconnected", canRead: false, canSend: false },
       calendar: JSON.parse(savedState["calendar/0"]),
       proposal: JSON.parse(savedState.proposal)

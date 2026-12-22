@@ -33,7 +33,8 @@ import { calendarFeeds, calendars } from "./calendar.vibe"
 import { agent } from "./actions.vibe"
 import { guidedRecovery } from "./guidedRecovery.vibe"
 import { browserGuide, type GuideDecision } from "./browserGuide.vibe"
-import { browserCalendarLocks, connector, SignInPage } from "./connector.vibe"
+import { connector } from "./cloudConnector.vibe"
+import { browserCalendarLocks, SignInPage } from "./connector.vibe"
 import { type CloudLink, conversation } from "./conversation.vibe"
 import { fileStorage, library } from "./files.vibe"
 import { instances, reading } from "./instances.vibe"
@@ -157,9 +158,9 @@ const untraced = Layer.succeed(HttpClient.TracerPropagationEnabled, false)
 const tabletStorage = KeyValueStore.layerStorage(() => webView.window.localStorage)
 const linked = (cloud: CloudLink) => Layer.mergeAll(Layer.provide(connector(cloud, browserCalendarLocks(webView.window.navigator)), Layer.merge(signInPage, tabletStorage)), untraced)
 
-const services = (cloud: CloudLink | undefined) => cloud === undefined
-  ? Layer.mergeAll(signIns, calendars(false))
-  : Layer.provide(Layer.mergeAll(reading(() => webView.hidden()), signIns, mailing, Layer.provideMerge(calendarFeeds, calendars(true))), linked(cloud))
+const services = (cloud: CloudLink | undefined, hidden = () => webView.hidden()) => cloud === undefined
+  ? Layer.mergeAll(signIns(hidden), calendars(false))
+  : Layer.provide(Layer.mergeAll(reading(hidden), signIns(hidden), mailing, Layer.provideMerge(calendarFeeds, calendars(true))), linked(cloud))
 
 type TabletPlatform = { native: boolean; onboarding?: boolean; cloud?: CloudLink; enclaveOrigin?: string; wake?: WakePort; account?: AccountBridge; agent?: EmbeddedAgent; localPii?: LocalPiiPort; files?: FilesPort; preferences?: PreferenceRecords; display?: PreferenceDevice; reminders?: ReminderPlugin; vault?: PasswordVault; backup?: PasswordBackupPlugin; privateView?: PrivateViewPlugin; care?: CareBoundary; updater?: GraceUpdaterPlugin }
 

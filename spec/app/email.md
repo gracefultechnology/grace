@@ -372,6 +372,8 @@ a different folder cancels the previous content read, clears its selection and
 search, and requests that folder's listing. An empty successful listing is
 distinct from loading or failure. Search covers the chosen folder; provider
 results must echo the exact owner, account, folder, query and generation.
+A listing names only the folder and her words; how a company writes that
+search is that company's own and never reaches this mailbox.
 Opening a Drafts row resumes its saved draft through `restoreDraft`; other rows
 use the message reader. The message registry owns unread and Trash metadata,
 so folder changes never fabricate a read, delete or restore operation.

@@ -1098,6 +1098,34 @@ lemma dismissBanner_ensures(a: Accounts, by_: AccountActor)
   }
 }
 
+lemma endAccess_ensures(a: Accounts, gone: Leaving, by_: AccountActor)
+  ensures (inv(a) ==> canEndAccess(a, gone, by_) ==> alwaysOneAccountPerAddress(endAccess(a, gone, by_)))
+  ensures (inv(a) ==> canEndAccess(a, gone, by_) ==> alwaysIdsAreIssued(endAccess(a, gone, by_)))
+  ensures (inv(a) ==> canEndAccess(a, gone, by_) ==> alwaysNamesAreDistinct(endAccess(a, gone, by_)))
+  ensures (inv(a) ==> canEndAccess(a, gone, by_) ==> alwaysAccountsAreWellFormed(endAccess(a, gone, by_)))
+  ensures (inv(a) ==> canEndAccess(a, gone, by_) ==> alwaysPagesNameAnAccount(endAccess(a, gone, by_)))
+  ensures (inv(a) ==> canEndAccess(a, gone, by_) ==> alwaysOnlyOtherEmailKeepsAFromName(endAccess(a, gone, by_)))
+  ensures (inv(a) ==> canEndAccess(a, gone, by_) ==> alwaysFoundServersAreBoth(endAccess(a, gone, by_)))
+  ensures (inv(a) ==> canEndAccess(a, gone, by_) ==> alwaysTypedDomainStaysOnItsForm(endAccess(a, gone, by_)))
+  ensures (inv(a) ==> canEndAccess(a, gone, by_) ==> alwaysRenewingNamesAnAccount(endAccess(a, gone, by_)))
+  ensures (inv(a) ==> canEndAccess(a, gone, by_) ==> alwaysCompanyRenewalStaysOnItsAccount(endAccess(a, gone, by_)))
+  ensures (inv(a) ==> canEndAccess(a, gone, by_) ==> alwaysFilterNamesAnEmailAccount(endAccess(a, gone, by_)))
+  ensures (inv(a) ==> canEndAccess(a, gone, by_) ==> alwaysFromHistoryNamesAccounts(endAccess(a, gone, by_)))
+  ensures (inv(a) ==> canEndAccess(a, gone, by_) ==> stepAccountsGrowOnlyFromASignIn(a, "endAccess", endAccess(a, gone, by_)))
+  ensures (inv(a) ==> canEndAccess(a, gone, by_) ==> stepAttemptNeverMovesBack(a, endAccess(a, gone, by_)))
+  ensures (inv(a) ==> canEndAccess(a, gone, by_) ==> stepRenewalKeepsTheAccount(a, endAccess(a, gone, by_)))
+  ensures (inv(a) ==> canEndAccess(a, gone, by_) ==> stepUsesChangeOnlyByHerSwitch(a, "endAccess", endAccess(a, gone, by_)))
+  ensures (inv(a) ==> canEndAccess(a, gone, by_) ==> stepUseChangesKeepAccounts(a, "endAccess", endAccess(a, gone, by_)))
+  ensures (inv(a) ==> canEndAccess(a, gone, by_) ==> stepRemovalNeedsTheQuestion(a, "endAccess", endAccess(a, gone, by_)))
+  ensures (inv(a) ==> canEndAccess(a, gone, by_) ==> stepDiscardFollowsHerConfirm(a, "endAccess", endAccess(a, gone, by_)))
+{
+  if inv(a) && canEndAccess(a, gone, by_) {
+    assert stepRenewalKeepsTheAccount(a, endAccess(a, gone, by_)) && stepUsesChangeOnlyByHerSwitch(a, "endAccess", endAccess(a, gone, by_)) by {
+      SameAccountsSteps(a, endAccess(a, gone, by_), "endAccess");
+    }
+  }
+}
+
 lemma requestRemoval_ensures(a: Accounts, id: int, by_: AccountActor)
   ensures (inv(a) ==> canRequestRemoval(a, id, by_) ==> alwaysOneAccountPerAddress(requestRemoval(a, id, by_)))
   ensures (inv(a) ==> canRequestRemoval(a, id, by_) ==> alwaysIdsAreIssued(requestRemoval(a, id, by_)))
@@ -1582,6 +1610,26 @@ lemma discardAndRemove_ensures(a: Accounts, id: int, waiting: int, by_: AccountA
       stepUsesChangeOnlyByHerSwitch(a, "discardAndRemove", b) && stepRemovalNeedsTheQuestion(a, "discardAndRemove", b) by {
       Removed(a, id, "discardAndRemove");
     }
+  }
+}
+
+lemma lawRemovalEndsAccess_ensures(a: Accounts, id: int, waiting: int, by_: AccountActor)
+  ensures (lawRemovalEndsAccess(a, id, waiting, by_) == true)
+{
+  var gone := Leaving(accountAt(a, id).provider, accountAt(a, id).address);
+  if canRemoveAccount(a, id, waiting, by_) && waiting == 0 {
+    assert removeAccount(a, id, waiting, by_).leaving == a.leaving + [gone];
+    assert gone in a.leaving + [gone];
+  }
+}
+
+lemma lawAnAddedAddressKeepsItsNewAccess_ensures(a: Accounts, sheet: SheetReport, name: string, by_: AccountActor)
+  ensures (lawAnAddedAddressKeepsItsNewAccess(a, sheet, name, by_) == true)
+{
+  forall l
+    ensures l in ProofLib.Filter((l: Leaving) => (l.address != sheet.address), a.leaving) ==> l.address != sheet.address
+  {
+    ProofLib.FilterMember((l: Leaving) => (l.address != sheet.address), a.leaving, l);
   }
 }
 

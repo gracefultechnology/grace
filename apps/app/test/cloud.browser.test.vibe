@@ -4,7 +4,8 @@ import { inject } from "vitest"
 import { webView } from "../src/surfacePlugin.ts"
 import { approveSave, beginEdit, create, edit, initial as noEntry, noReminder } from "../gen/app__calendar.effect.vibe"
 import { initial as noView } from "../gen/app__calendarView.effect.vibe"
-import { Connector, browserCalendarLocks, connector, SignInPage } from "../src/connector.vibe"
+import { connector } from "../src/cloudConnector.vibe"
+import { Connector, browserCalendarLocks, SignInPage } from "../src/connector.vibe"
 import { client, parts, reply, sendBy, signIn, turns, type Visit, visiting } from "./cloud.vibe"
 
 const cloud = inject("cloud")

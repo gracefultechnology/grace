@@ -49,7 +49,7 @@ function header(page: AccountPage, registry: Accounts, shown: Account | undefine
 function otherProblem(registry: Accounts): OtherEmailProblem | undefined {
   const listed = providerOf(registry.signIn.domain);
   if (registry.problem === "ListedProvider" && listed !== "OtherEmail") return { kind: "listedProvider", provider: providers[listed] };
-  return registry.problem === "PasswordRefused" ? { kind: "passwordRefused" } : undefined;
+  return registry.problem === "PasswordRefused" || registry.problem === "AppPasswordNeeded" || registry.problem === "TwoStepNeeded" ? { kind: "passwordRefused" } : undefined;
 }
 
 const selectGraceAccount = (setup: Setup | undefined) => setup?.graceAccount;

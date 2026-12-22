@@ -54,4 +54,4 @@ export const SessionOutcome = Schema.Struct({
   status: Schema.Literals(["allowed", "cancelled", "refused"]), address: optional(Text),
   granted: optional(Schema.Struct({ mail: Flag, calendar: Flag, contacts: Flag })),
 })
-export const OtherCheck = Schema.Struct({ outcome: Schema.Literals(["allowed", "passwordRefused", "needsServers", "refused"]), address: Text })
+export const OtherCheck = Schema.Struct({ outcome: Schema.Literals(["allowed", "passwordRefused", "needsServers", "refused"]), reason: optional(Text), address: Text })
