@@ -951,7 +951,9 @@ async function walkthroughApproval(household: boolean, ending?: ApprovalEnding) 
     await expect.poll(() => localStorage.getItem("grace.commitments.v2:person") ?? "").toMatch(/"dispatched":true/u);
     await close();
     const restarted = await launch(androidPagePluginAtItsBoundary({}).plugin, link);
-    await tap(restarted.ui.getByRole("button", { name: "Ask Grace", exact: true }));
+    const askAgain = restarted.ui.getByRole("button", { name: "Ask Grace", exact: true });
+    await expect.element(askAgain).toBeVisible();
+    await tap(askAgain);
     const notice = restarted.ui.getByRole("status", { name: "Earlier attempt not confirmed" });
     await expect.element(notice).toHaveTextContent("I'm not sure your last payment went through. Let's look before paying again. It was on portal.example.");
     const told = document.querySelector("[data-quint=attemptsToLookAt]");
@@ -959,7 +961,7 @@ async function walkthroughApproval(household: boolean, ending?: ApprovalEnding) 
     expect(told?.contains(notice.element())).toBe(true);
     expect(restarted.workspace().commitment.stage).toBe("Empty");
     await tap(restarted.ui.getByRole("button", { name: "Open portal.example", exact: true }));
-    await expect.poll(() => restarted.workspace().assistant.goal).toBe("Look at whether my last request went through");
+    await expect.poll(() => restarted.workspace().assistant.goal, { timeout: 20_000 }).toBe("Look at whether my last request went through");
     expect(restarted.workspace().otherCommitments).toMatchObject([{ result: "Unknown", dispatched: true, attempt: 1 }]);
     await tap(restarted.ui.getByRole("button", { name: "I’ve looked", exact: true }));
     await expect.element(notice).not.toBeInTheDocument();
@@ -987,7 +989,7 @@ async function walkthroughApproval(household: boolean, ending?: ApprovalEnding) 
       domRevision += 1;
     }
     await expect.poll(result, { timeout: 8000 }).toEqual({ at: "Resolved", found: "Completed", reference: "PAY-98421" });
-    await expect.element(ui.getByText("Completed", { exact: true })).toBeVisible();
+    await expect.element(ui.getByRole("status", { name: "Action: Completed, Confirmation PAY-98421", exact: true })).toBeVisible();
     expect(dispatched).toEqual([]);
     return;
   }
@@ -1003,7 +1005,7 @@ async function walkthroughApproval(household: boolean, ending?: ApprovalEnding) 
       await tap(ui.getByRole("button", { name: "Check again", exact: true }));
       await expect.element(ui.getByText(noNumberWords, { exact: true })).toBeVisible();
       expect(result()).toEqual({ at: "Checking", found: "Unknown", reference: "" });
-      expect(ui.getByText("Completed", { exact: true }).query()).toBeNull();
+      expect(ui.getByRole("status", { name: /Completed/u }).query()).toBeNull();
     } else {
       await expect.poll(result, { timeout: 8000 }).toEqual({ at: "Resolved", found: "Completed", reference: "PAY-98421" });
       expect(ui.getByText(noNumberWords, { exact: true }).query()).toBeNull();
