@@ -377,13 +377,34 @@ function spokenOf(doc) {
   return paperMeta.spoken ? paperMeta.spoken() : `This is ${titleOf(doc)}.`;
 }
 
-const state = { open: null, page: 0, scan: null, want: null, wantBack: null, from: null, picker: null, adding: false, deleting: false, reading: null, undo: null, undoFails: false, finding: false };
-LAYER.states('Documents', () => (state.undoFails ? [] : [{
+const EVERYTHING = { from: '', dates: 'all', kind: '' };
+const inThisWeek = (when) => /^(this week|today|yesterday)$/i.test(when);
+const inThisMonth = (when) => inThisWeek(when) || when.replace(/^in /, '') === new Date(D0).toLocaleDateString('en-US', { month: 'long' });
+const fitsDates = (when, dates) => dates === 'all' || (dates === 'week' ? inThisWeek(when) : dates === 'month' ? inThisMonth(when) : !inThisMonth(when));
+const filterRow = (label, key, options, chosen) => `<div class="a-seg" role="group" aria-label="${label}" style="margin-bottom:14px">${options.map(([value, words]) => `<button class="spdo${value === chosen ? ' sel' : ''}" aria-pressed="${value === chosen}" data-ax="${key}:${esc(value)}">${esc(words)}</button>`).join('')}</div>`;
+const listFilters = (people, narrowed, key) => `${people.length ? filterRow('Sent by', `${key}-from`, [['', 'From anyone'], ...people.map((name) => [name, `From ${name}`])], narrowed.from) : ''}${filterRow('Saved', `${key}-dates`, [['all', 'All dates'], ['week', 'This week'], ['month', 'This month'], ['older', 'Older']], narrowed.dates)}`;
+const nothingFits = (key) => `<p class="a-s" style="margin:12px 0 0">Nothing here fits that.</p><div class="a-btns"><button class="a-btn" data-ax="${key}-all">Show all</button></div>`;
+const damagedLine = '<p class="a-s" style="margin:0 0 14px">One saved file is damaged and can’t be shown.</p>';
+LAYER.provide('fileList', { EVERYTHING, fitsDates, listFilters, nothingFits, damagedLine });
+
+const state = { narrowed: EVERYTHING, damaged: false, open: null, page: 0, scan: null, want: null, wantBack: null, from: null, picker: null, adding: false, deleting: false, reading: null, undo: null, undoFails: false, finding: false };
+LAYER.states('Documents', () => [...(state.undoFails ? [] : [{
   label: 'Undo can’t bring a document back',
   run: () => {
     state.undoFails = true;
   },
-}]));
+}]), ...(state.damaged ? [] : [{
+  label: 'A saved file is damaged',
+  run: () => {
+    state.damaged = true;
+  },
+}]), {
+  label: 'A paper is locked with a password',
+  run: () => failNotice('This paper can’t be added because it is locked with a password.', ''),
+}, {
+  label: 'Grace may not use the camera',
+  run: () => failNotice('Grace can’t use the camera yet. Turn on Camera for Grace in the tablet’s settings.', ''),
+}]);
 LAYER.provide('undone:gx-doc-undo', () => (state.undo && state.undoFails ? 'This document couldn’t be brought back.' : ''));
 LAYER.provide('documents', {
   open: (name, from) => {
@@ -510,13 +531,23 @@ function listRow(doc, index) {
 }
 
 
+function fitsNarrowed(doc) {
+  const { from, dates, kind } = state.narrowed;
+  return (!from || meta(doc).from === from) && fitsDates(whenOf(doc), dates) && (!kind || (kind === 'scan') === !!meta(doc).scan);
+}
+
 function listView() {
   const all = X.files.docs;
   if (!all.length) {
     return LAYER.ui.empty({ icon: 'file', title: 'No documents yet', line: 'Ask Grace to scan a paper.' });
   }
   if (state.picker) return `<p class="a-s" style="margin:0 0 6px">Choose the paper to send to Grace</p>${all.map(listRow).join('')}`;
-  return `${all.map(listRow).join('')}${X.online ? LAYER.ui.askRow('Ask Grace to find a paper', 'gx-doc-find') : ''}`;
+  const people = [...new Set(all.map((doc) => meta(doc).from).filter(Boolean))];
+  const scanned = all.filter((doc) => meta(doc).scan).length;
+  const kinds = scanned && scanned < all.length ? filterRow('Kind', 'gx-doc-kind', [['', 'PDFs and scans'], ['pdf', 'PDFs'], ['scan', 'Scans']], state.narrowed.kind) : '';
+  const filters = all.length > 1 ? listFilters(people, state.narrowed, 'gx-doc') + kinds : '';
+  const rows = all.map((doc, index) => (fitsNarrowed(doc) ? listRow(doc, index) : '')).join('');
+  return `${state.damaged ? damagedLine : ''}${filters}${rows || nothingFits('gx-doc')}${X.online ? LAYER.ui.askRow('Ask Grace to find a paper', 'gx-doc-find') : ''}`;
 }
 
 function gistStrip(doc) {
@@ -581,6 +612,7 @@ LAYER.view('documents', {
   protected: true,
   greeting: docGreeting,
   reset: () => {
+    state.narrowed = EVERYTHING;
     state.open = null;
     state.page = 0;
     state.picker = null;
@@ -613,6 +645,18 @@ LAYER.view('documents', {
   },
 });
 
+LAYER.act('doc-from', (from) => {
+  state.narrowed = { ...state.narrowed, from: from || '' };
+});
+LAYER.act('doc-dates', (dates) => {
+  state.narrowed = { ...state.narrowed, dates };
+});
+LAYER.act('doc-kind', (kind) => {
+  state.narrowed = { ...state.narrowed, kind: kind || '' };
+});
+LAYER.act('doc-all', () => {
+  state.narrowed = EVERYTHING;
+});
 LAYER.act('doc-open', (index) => {
   const doc = X.files.docs[Number(index)];
   if (!doc) return;

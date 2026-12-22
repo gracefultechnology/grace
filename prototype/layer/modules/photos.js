@@ -8,7 +8,7 @@ const PICTURES = { stage: 'Lily on stage at her recital', flowers: 'the daisies'
 
 const library = { state: 'reading' };
 const seen = new Set();
-const state = { slide: null, picker: null, undo: null, undoFails: false, deleting: false, collageReplaced: false, compose: null, result: null };
+const state = { narrowed: null, damaged: false, slide: null, picker: null, undo: null, undoFails: false, deleting: false, collageReplaced: false, compose: null, result: null };
 const camillaCollage = (() => {
   const inner = document.querySelector('#home .lc[data-app="Files"] .hfin');
   if (!inner) return '';
@@ -36,7 +36,15 @@ LAYER.states('Photos', () => (library.state === 'failed' ? [] : [{
   run: () => {
     state.undoFails = true;
   },
-}])]));
+}]), ...(state.damaged ? [] : [{
+  label: 'A saved file is damaged',
+  run: () => {
+    state.damaged = true;
+  },
+}]), {
+  label: 'A photo is too big to add',
+  run: () => share().failNotice('This file can’t be added because it is over 20 MB.', ''),
+}]));
 LAYER.provide('undone:gx-photo-undo', () => (state.undo && state.undoFails ? 'This photo couldn’t be brought back.' : ''));
 
 const photos = () => X.files.photos;
@@ -116,10 +124,23 @@ const hintRow = (text) => `<div style="display:flex;align-items:center;gap:16px;
 
 const askRow = () => LAYER.ui.askRow('Ask Grace to find a photo', 'gx-photos-ask-grace');
 
+const fileList = () => LAYER.need('fileList');
+
+function photoFilters() {
+  if (photos().length < 2) return '';
+  return fileList().listFilters([...new Set(photos().map(senderOf).filter(Boolean))], state.narrowed || fileList().EVERYTHING, 'gx-photo');
+}
+
+function fitsNarrowed(photo) {
+  const { from, dates } = state.narrowed || fileList().EVERYTHING;
+  return (!from || senderOf(photo) === from) && fileList().fitsDates(photo.when || '', dates);
+}
+
 function gridView() {
-  let html = state.picker ? hintRow('Tap the photo to send to Grace') : '';
+  let html = state.picker ? hintRow('Tap the photo to send to Grace') : `${state.damaged ? fileList().damagedLine : ''}${photoFilters()}`;
   let group = null;
   photos().forEach((photo, index) => {
+    if (!state.picker && !fitsNarrowed(photo)) return;
     if (photo.when !== group) {
       if (group !== null) html += '</div>';
       html += `<h3 class="a-h" style="margin:${group === null ? 0 : 22}px 0 ${photo.from ? 4 : 12}px">${esc(photo.when)}</h3>${photo.from ? `<div class="a-s" style="margin:0 0 12px">${esc(photo.from)}</div>` : ''}<div style="display:grid;grid-template-columns:repeat(3,1fr);gap:14px">`;
@@ -127,6 +148,7 @@ function gridView() {
     }
     html += `<button data-ax="gx-photo:${index}" data-t="fp-${index}" style="display:block;position:relative;height:200px;padding:0;border:0;border-radius:18px;overflow:hidden;box-shadow:0 2px 10px rgba(60,70,110,.10);cursor:pointer" aria-label="${esc(tileLabel(photo))}">${PHOTO[photo.k]}</button>`;
   });
+  if (group === null) return `${html}${fileList().nothingFits('gx-photo')}${askRow()}`;
   return `${html}</div>${state.picker ? '' : askRow()}`;
 }
 
@@ -212,6 +234,14 @@ LAYER.view('photos', {
   },
 });
 
+const narrow = (change) => {
+  state.narrowed = { ...(state.narrowed || fileList().EVERYTHING), ...change };
+};
+LAYER.act('photo-from', (from) => narrow({ from: from || '' }));
+LAYER.act('photo-dates', (dates) => narrow({ dates }));
+LAYER.act('photo-all', () => {
+  state.narrowed = null;
+});
 LAYER.act('photo', (index) => {
   const position = Number(index);
   if (state.picker) {
@@ -401,6 +431,7 @@ LAYER.hook('axRender', (original) => () => {
   returnFromCompose();
   if (lastView === 'photos' && S.view !== 'photos') {
     stopSlideshow();
+    state.narrowed = null;
     state.picker = null;
     state.deleting = false;
     state.result = null;
