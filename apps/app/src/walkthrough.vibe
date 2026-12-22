@@ -282,7 +282,7 @@ type WalkthroughDeps = {
   readonly details: Option.Option<SavedDetailsService.Shape>
   readonly setup: Option.Option<Setup.Shape>
   readonly journal: CommitmentJournal
-  readonly lookedAt: SubscriptionRef.SubscriptionRef<readonly Subject[]>
+  readonly lookedAt: SubscriptionRef.SubscriptionRef<Subject[]>
   readonly openWindow: Ref.Ref<(() => Effect.Effect<boolean>) | undefined>
   readonly lastSummary: Ref.Ref<RedactedPageSummary | undefined>
   readonly lastObservation: SubscriptionRef.SubscriptionRef<ObservedPage | undefined>
@@ -2210,7 +2210,7 @@ export const walkthrough = Layer.provide(
       details: try Effect.serviceOption(SavedDetailsService),
       setup: try Effect.serviceOption(Setup),
       journal: try commitmentJournal(),
-      lookedAt: try SubscriptionRef.make<readonly Subject[]>([]),
+      lookedAt: try SubscriptionRef.make<Subject[]>([]),
       openWindow: try Ref.make<(() => Effect.Effect<boolean>) | undefined>(undefined),
       lastSummary: try Ref.make<RedactedPageSummary | undefined>(undefined),
       lastObservation: try SubscriptionRef.make<ObservedPage | undefined>(undefined),

@@ -265,7 +265,7 @@ function surfaceEvents(plugin: SurfacePlugin, device: LockTaskDevice | undefined
         PageEvent.Asked({ id: e.id, key: e.requestId, ask: { tag: "DownloadOffer", fileName: e.fileName }, topFrame: true, said: "" }))),
       plugin.addListener("downloadFinished", hear(queue, DownloadFinished, (e) => PageEvent.Downloaded({ id: e.id, key: e.requestId, saved: e.status === "saved", name: e.fileName ?? "", type: e.mimeType ?? "" }))),
       plugin.addListener("fileChooserRequested", hear(queue, FileChooserRequested, (e) =>
-        PageEvent.Asked({ id: e.id, key: e.requestId, ask: { tag: "FileChoice", website: "", wanted: fileWanted(e.acceptTypes ?? [], e.acceptTypesComplete === true), several: e.multiple === true }, topFrame: true, said: "" }))),
+        PageEvent.Asked({ id: e.id, key: e.requestId, ask: { tag: "FileChoice", website: "", wanted: fileWanted([...(e.acceptTypes ?? [])], e.acceptTypesComplete === true), several: e.multiple === true }, topFrame: true, said: "" }))),
       plugin.addListener("sitePermissionRequested", hear(queue, SitePermissionRequested, (e) => PageEvent.Asked({
         id: e.id, key: e.requestId ?? RequestKey.make(""), topFrame: e.topFrame, said: "",
         ask: { tag: "SitePermission", origin: e.origin ?? "", kinds: { camera: e.kinds.includes("camera"), microphone: e.kinds.includes("microphone"), location: e.kinds.includes("location") } }

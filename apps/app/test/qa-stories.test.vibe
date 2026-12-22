@@ -52,6 +52,7 @@ import { Instances, instances, tablet } from "../src/instances.vibe"
 import { NativePage, PageEvent, PageFailed } from "../src/nativePage.vibe"
 import { PageId, type LinkObservation } from "../src/nativePage.schema.ts"
 import { NoticeHost } from "../src/notices.vibe"
+import { Library } from "../src/files.vibe"
 import { PageHost, pageHost } from "../src/page.vibe"
 import { reportCorrelatedLoad } from "./correlatedLoad.vibe"
 import { seededCareBoundary, testRemindersFixture } from "./careFixtures.ts"
@@ -264,6 +265,18 @@ effect function currentTypedRequest(desk: Workspace.Machine.Shape) {
   return { origin: "Typed" as const, generation: w.assistant.conversation.generation, workVersion: w.assistant.workVersion }
 }
 
+const emptyLibrary: Library.Shape = {
+  changes: Stream.empty,
+  get: () => Effect.succeed(Files.initial),
+  sync: () => Effect.void,
+  save: () => Effect.succeed(undefined),
+  saved: () => Effect.succeed(undefined),
+  contents: () => Effect.succeed(new Map()),
+  capture: () => Effect.die("This journey takes no photo"),
+  keepDownload: () => Effect.die("This journey downloads nothing"),
+  camera: false,
+}
+
 function withFullscreenSurface(
   body: (ctx: {
     readonly events: Queue.Queue<PageEvent>
@@ -278,7 +291,7 @@ function withFullscreenSurface(
     const events = try Queue.unbounded<PageEvent>()
     const layer = Layer.provideMerge(
       pageHost,
-      Layer.mergeAll(Workspace.machine(), Surface.machine(), WebsiteRequests.machine(), Layer.succeed(NativePage, makeBaseNativePage(Stream.fromQueue(events)))),
+      Layer.mergeAll(Workspace.machine(), Surface.machine(), WebsiteRequests.machine(), Layer.succeed(NativePage, makeBaseNativePage(Stream.fromQueue(events))), Layer.succeed(Library, emptyLibrary)),
     )
     provide layer {
       try PageHost
