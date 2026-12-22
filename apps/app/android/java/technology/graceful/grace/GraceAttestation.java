@@ -322,7 +322,7 @@ final class GraceAttestation {
   try {
    File enforce = new File("/sys/fs/selinux/enforce");
    if (enforce.isFile()) {
-    return "1".equals(Files.readString(enforce.toPath()).trim());
+    return "1".equals(new String(Files.readAllBytes(enforce.toPath()), StandardCharsets.UTF_8).trim());
    }
   } catch (Exception ignored) { }
   return false;
