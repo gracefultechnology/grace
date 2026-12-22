@@ -145,25 +145,73 @@ pure def sometimesOtherOriginRefused(x: Execution): bool = x.phase == Blocked an
 When she asks for a task by a company's name ("Pay my Chase bill") with no
 bill open, Grace never guesses the company's address. It comes, in order,
 from the verified bill or other source the task started from, else from the
-saved login for that company in Passwords, else Grace asks "What's the
-website for Chase? It's on your bill." and she types it. Grace's offer names
-the address it will open ("Shall I open chase.com?"), and only her yes opens
-it.
+saved login for that company in Passwords, else from an address in her own
+words ("chase dot com" counts), else from a shortcut on her Home, else from
+Grace's list of [well-known websites](#a-name-that-fits-two-well-known-websites-makes-grace-ask-which-one),
+else Grace asks "What's the website for Chase? It's on your bill." and she
+says or types it. The offer names the address it will open ("Shall I open
+chase.com?"), and only her yes opens it, also when the internet is already
+open on another website.
+
+An address in Grace's own reply only says which website is meant. It picks
+one of those sources when both are the same website, meaning the same
+registered domain, and the source's address opens, never the reply's. When it
+fits none, the company's name may still find a shortcut or a listed website.
+Words on an answer button came from Grace, not from her, so a reply whose
+buttons carry a web address shows none of its buttons.
+
+Grace cannot look up a saved login by company name yet, because the names in
+Passwords never leave that screen, so for now that source always comes up
+empty.
 
 ```quint
 type StartingAddress = OpenAddress({ origin: str }) | AskForAddress
-pure def startingAddress(fromSource: str, fromSavedLogin: str): StartingAddress =
+type AddressSource = FromBill | FromSavedLogin | FromHerWords | FromHerShortcut | FromKnownSite
+type AddressCandidate = { address: str, domain: str, source: AddressSource }
+pure def startingAddress(fromSource: str, fromSavedLogin: str, fromHerWords: str, fromHerShortcut: str, fromKnownSite: str): StartingAddress =
   if (fromSource != "") OpenAddress({ origin: fromSource })
   else if (fromSavedLogin != "") OpenAddress({ origin: fromSavedLogin })
+  else if (fromHerWords != "") OpenAddress({ origin: fromHerWords })
+  else if (fromHerShortcut != "") OpenAddress({ origin: fromHerShortcut })
+  else if (fromKnownSite != "") OpenAddress({ origin: fromKnownSite })
   else AskForAddress
-pure def lawTheAddressIsNeverInvented(fromSource: str, fromSavedLogin: str): bool =
-  val chosen = startingAddress(fromSource, fromSavedLogin)
+pure def lawTheAddressIsNeverInvented(fromSource: str, fromSavedLogin: str, fromHerWords: str, fromHerShortcut: str, fromKnownSite: str): bool =
+  val chosen = startingAddress(fromSource, fromSavedLogin, fromHerWords, fromHerShortcut, fromKnownSite)
   match chosen {
-    | OpenAddress(a) => a.origin != "" and (a.origin == fromSource or (fromSource == "" and a.origin == fromSavedLogin))
-    | AskForAddress => fromSource == "" and fromSavedLogin == ""
+    | OpenAddress(a) => a.origin != "" and
+        (a.origin == fromSource or
+          (fromSource == "" and (a.origin == fromSavedLogin or
+            (fromSavedLogin == "" and (a.origin == fromHerWords or
+              (fromHerWords == "" and (a.origin == fromHerShortcut or
+                (fromHerShortcut == "" and a.origin == fromKnownSite))))))))
+    | AskForAddress => fromSource == "" and fromSavedLogin == "" and fromHerWords == "" and fromHerShortcut == "" and fromKnownSite == ""
   }
 pure val fromSourceValues = Set("https://utility.example", "")
 pure val fromSavedLoginValues = Set("https://credit.example", "")
+pure val fromHerWordsValues = Set("https://bank.example", "")
+pure val fromHerShortcutValues = Set("https://groceries.example", "")
+pure val fromKnownSiteValues = Set("https://benefits.example", "")
+pure val noAddressCandidate: AddressCandidate = { address: "", domain: "", source: FromKnownSite }
+pure def addressFrom(addressCandidates: List[AddressCandidate], wantedDomain: str, addressSource: AddressSource): str =
+  addressCandidates.select(c => c.domain == wantedDomain and c.source == addressSource).nthOr(0, noAddressCandidate).address
+pure def addressFor(addressCandidates: List[AddressCandidate], wantedDomain: str): StartingAddress =
+  startingAddress(
+    addressFrom(addressCandidates, wantedDomain, FromBill),
+    addressFrom(addressCandidates, wantedDomain, FromSavedLogin),
+    addressFrom(addressCandidates, wantedDomain, FromHerWords),
+    addressFrom(addressCandidates, wantedDomain, FromHerShortcut),
+    addressFrom(addressCandidates, wantedDomain, FromKnownSite))
+pure def lawOnlyACandidateOfThatWebsiteOpens(addressCandidates: List[AddressCandidate], wantedDomain: str): bool =
+  val chosen = addressFor(addressCandidates, wantedDomain)
+  match chosen {
+    | OpenAddress(a) => addressCandidates.some(c => c.address == a.origin and c.domain == wantedDomain)
+    | AskForAddress => true
+  }
+pure val billCandidate: AddressCandidate = { address: "https://utility.example", domain: "utility.example", source: FromBill }
+pure val saidCandidate: AddressCandidate = { address: "https://pay.utility.example", domain: "utility.example", source: FromHerWords }
+pure val listedCandidate: AddressCandidate = { address: "https://benefits.example", domain: "benefits.example", source: FromKnownSite }
+pure val addressCandidatesValues = Set(List(), List(listedCandidate), List(saidCandidate, billCandidate), List(listedCandidate, saidCandidate))
+pure val wantedDomainValues = Set("utility.example", "benefits.example", "utility-pay.example", "")
 ```
 
 ### The goal is fulfilled only when the current page shows its fact with a quote
@@ -374,10 +422,11 @@ address is one of its names, so "medicare dot gov" finds Medicare and
 airline and the dental plan, makes Grace ask which one she means. Any other
 name gives no address.
 
-Today the list only answers a name; it is not yet part of what Grace offers.
-The bill and her saved login remain the only addresses she offers, until the
-rule on [the website Grace offers to open](#the-website-grace-offers-to-open-comes-from-the-bill-else-her-saved-login-else-grace-asks-her-for-it)
-adds a listed address. Only her yes opens a website.
+The list is the last place Grace looks before she
+[asks for the address](#the-website-grace-offers-to-open-comes-from-the-bill-else-her-saved-login-else-grace-asks-her-for-it).
+When a name fits more than one website, her bill, her own words or her
+shortcut may still settle it; otherwise Grace asks "Which website do you mean?"
+with the names as answers. Only her yes opens a website.
 
 ```quint
 type KnownSite = { title: str, address: str, names: List[str] }

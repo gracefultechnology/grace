@@ -505,7 +505,11 @@ describe("Grace story-driven QA coverage", () => {
       const desk = try Workspace.Machine
       const acts = try Agent
       const req = try currentTypedRequest(desk)
-      const nav = try acts.apply([{ kind: "navigate", url: "https://utility.example/home" }], req)
+      const url = "https://utility.example/home"
+      const unasked = try acts.apply([{ kind: "navigate", url }], req)
+      const swapped = try acts.apply([{ kind: "navigate", url: "https://utility-pay.example/home" }], { ...req, agreedAddress: url })
+      const beforeNav = try desk.get()
+      const nav = try acts.apply([{ kind: "navigate", url }], { ...req, agreedAddress: url })
       const afterNav = try desk.get()
       const tab = afterNav.browser.tabs[0]
       try desk.send({ type: "receiveLoad", loadReport: { id: tab.id, version: tab.loadVersion, result: "Loaded", secure: true, endedAt: "https://utility.example/home" } }, sentBy("Host"))
@@ -514,6 +518,8 @@ describe("Grace story-driven QA coverage", () => {
       const openedTab = try acts.apply([{ kind: "browse", control: "NewTab" }], req2)
       const after = try desk.get()
       try Effect.try(() => {
+        // spec/app/execution.md, "The website Grace offers to open comes from the bill, else her saved login, else Grace asks her for it"
+        assert.deepEqual([unasked[0]?.outcome, swapped[0]?.outcome, beforeNav.device.surface], ["OwnerRefused", "OwnerRefused", "Home"])
         assert.equal(nav[0]?.outcome, "Applied")
         assert.equal(openedTab[0]?.outcome, "Applied")
         assert.equal(after.browser.tabs.length, 2)

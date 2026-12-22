@@ -181,8 +181,8 @@ pure val echoTailMs = 1500
 While a question with answer chips waits, a spoken reply answers it only when
 it says the words of exactly one chip, or is a clear yes or a clear no and
 exactly one chip begins that way. A reply that only repeats words of the
-question or of a chip, such as "open Chase" to "Shall I open the internet and
-go to Chase?", or mixes yes and no, is unclear: Grace asks once more and keeps
+question or of a chip, such as "open chase.com" to "Shall I open chase.com?",
+or mixes yes and no, is unclear: Grace asks once more and keeps
 the chips (as for unusable speech), and never acts on it (PRD: a low-confidence
 yes asks again). Words that interrupt Grace while she is still saying her
 question are never an answer and never unclear, whatever they are: she may not

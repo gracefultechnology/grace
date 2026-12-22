@@ -153,7 +153,7 @@ export const reviewedSites: readonly ReviewedSite[] = [
   { title: "Zoom", also: [], address: "https://www.zoom.com/", kind: "Social", checked: "2026-12-21", evidence: "https://www.wikidata.org/wiki/Q17460900" },
 ];
 
-const spokenName = (name: string) => name.toLowerCase()
+export const spokenName = (name: string) => name.toLowerCase()
   .replace(/['‘’]/gu, "").replace(/&/gu, " and ").replace(/\+/gu, " plus ").replace(/\bdot\b/gu, ".").replace(/[^a-z0-9]+/gu, " ").trim()
   .replace(/^(?:the )?(?:https? )?(?:www )?/u, "").replace(/ web ?site$/u, "");
 

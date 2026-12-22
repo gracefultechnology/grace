@@ -1,4 +1,4 @@
-// spec/app/workspace.md, "Her yes to Grace's help on a website lets Grace read it until that task ends or she closes Grace"
+// spec/app/workspace.md, "Her yes to Grace's help on a website lets Grace read it until that task ends or she closes Grace"; spec/app/execution.md, "The website Grace offers to open comes from the bill, else her saved login, else Grace asks her for it"
 import { activeTab, tabUrl } from "../gen/app__browser.ts";
 import type { Workspace } from "../gen/app__workspace.ts";
 import { isLoopbackHost, sameLoadedSite, sameSiteOrigin, websiteAddress } from "./origin.ts";
@@ -6,6 +6,7 @@ import type { Action } from "./reply.schema.ts";
 
 type ReplyAction = typeof Action.Type;
 export type OpeningAction = Extract<ReplyAction, { kind: "beginTask" }>;
+export type WebsiteAction = OpeningAction | Extract<ReplyAction, { kind: "navigate" }>;
 
 const inPageActionKinds: ReadonlySet<ReplyAction["kind"]> = new Set([
   "walkthroughStep", "dismissBlocker", "fill", "stageCommitment", "guide",
@@ -66,13 +67,36 @@ export function isBlockedLoopbackNavigation(target: string, workspace: Workspace
   return dest.port === "" && shown.port !== "";
 }
 
-export type HeldOffer = { readonly stage: "open" | "watch"; readonly action: OpeningAction };
+/** @throws {never} */
+export function isLoadedSite(target: string, workspace: Workspace): boolean {
+  const tab = activeTab(workspace.browser);
+  const shown = URL.parse(tabUrl(tab));
+  const dest = websiteAddress(target);
+  return workspace.device.surface === "Browser" && tab.load === "Loaded" && shown !== null && dest !== undefined && sameLoadedSite(shown, dest);
+}
+
+/** @throws {never} */
+export const addressOf = (action: ReplyAction): string | undefined =>
+  action.kind === "navigate" ? action.url : action.kind === "beginTask" ? action.site : undefined;
+
+/** @throws {never} */
+export function needsHerYes(action: ReplyAction, workspace: Workspace): action is WebsiteAction {
+  const target = addressOf(action);
+  return target !== undefined && websiteAddress(target) !== undefined && !isLoadedSite(target, workspace) &&
+    (action.kind === "beginTask" || !isBlockedLoopbackNavigation(target, workspace));
+}
+
+/** @throws {never} */
+export const websiteToOffer = (actions: readonly ReplyAction[], workspace: Workspace): WebsiteAction | undefined =>
+  actions.find((action): action is WebsiteAction => needsHerYes(action, workspace));
+
+export type HeldOffer = { readonly stage: "open"; readonly action: WebsiteAction } | { readonly stage: "watch"; readonly action: OpeningAction };
 
 export type OfferStep =
   | { readonly kind: "ask"; readonly text: string; readonly answers: readonly string[]; readonly held: HeldOffer }
-  | { readonly kind: "open"; readonly text: string; readonly action: OpeningAction; readonly skipWatch: boolean };
+  | { readonly kind: "open"; readonly text: string; readonly action: WebsiteAction; readonly skipWatch: boolean };
 
-export type OfferScreen = { readonly onInternet: boolean; readonly expanded: boolean; readonly skipWatch: boolean };
+export type OfferScreen = { readonly expanded: boolean; readonly skipWatch: boolean };
 
 export const watchAnswers = ["Yes, show me", "No, go ahead"] as const;
 
@@ -88,9 +112,12 @@ export const opensWebsite = (action: ReplyAction): action is OpeningAction =>
 const companyOf = (action: OpeningAction) =>
   action.name?.trim() || (URL.parse(action.site ?? "")?.hostname.replace(/^www\./u, "") ?? "the company");
 
-const openAnswers = (action: OpeningAction) => [`Yes, open ${companyOf(action)}`, "Not now"] as const;
+const hostOf = (action: WebsiteAction) => (URL.parse(addressOf(action) ?? "")?.hostname ?? "").replace(/^www\./u, "");
 
-function afterYes(action: OpeningAction, screen: OfferScreen): OfferStep {
+const openAnswers = (action: WebsiteAction) => [`Yes, open ${hostOf(action)}`, "Not now"] as const;
+
+function afterYes(action: WebsiteAction, screen: OfferScreen): OfferStep {
+  if (action.kind === "navigate") return { kind: "open", text: `Okay, I’m opening ${hostOf(action)}.`, action, skipWatch: screen.skipWatch };
   if (screen.expanded && action.watch === undefined && !screen.skipWatch) {
     return { kind: "ask", text: `I’ll open ${companyOf(action)}’s website. Would you like to watch me do it?`, answers: watchAnswers, held: { stage: "watch", action } };
   }
@@ -98,9 +125,8 @@ function afterYes(action: OpeningAction, screen: OfferScreen): OfferStep {
 }
 
 /** @throws {never} */
-export function offerOpening(action: OpeningAction, screen: OfferScreen): OfferStep {
-  return screen.onInternet ? afterYes(action, screen)
-    : { kind: "ask", text: `Shall I open the internet and go to ${companyOf(action)}?`, answers: openAnswers(action), held: { stage: "open", action } };
+export function offerOpening(action: WebsiteAction): OfferStep {
+  return { kind: "ask", text: `Shall I open ${hostOf(action)}?`, answers: openAnswers(action), held: { stage: "open", action } };
 }
 
 const openNow = (action: OpeningAction, watch: boolean, skipWatch: boolean): OfferStep => ({

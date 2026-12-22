@@ -882,7 +882,7 @@ async function walkthroughApproval(household: boolean, ending?: "thanks" | "paid
   }).toBe(true);
 }
 
-// spec/app/workspace.md, "Her yes to Grace's help on a website lets Grace read it until that task ends or she closes Grace"; spec/app/conversation.md, "A turn may start without her words, marked with where it came from"
+// spec/app/workspace.md, "Her yes to Grace's help on a website lets Grace read it until that task ends or she closes Grace"; spec/app/execution.md, "The website Grace offers to open comes from the bill, else her saved login, else Grace asks her for it"; spec/app/conversation.md, "A turn may start without her words, marked with where it came from"
 it("Grace opens a company's website on her yes, as the prototype shows", async () => {
   const { secret } = await Effect.runPromise(Effect.provide(signIn(cloud), client));
   const surface = androidPagePluginAtItsBoundary({});
@@ -893,20 +893,38 @@ it("Grace opens a company's website on her yes, as the prototype shows", async (
     said: "Can you help me pay my Portal bill?",
     answer: JSON.stringify({
       text: "I can help with that.", isQuestion: false, answers: [],
-      actions: [{ kind: "beginTask", task: "PayBill", goal: "Pay my Portal bill", site: "https://portal.example/", name: "Portal" }],
+      actions: [{ kind: "beginTask", task: "PayBill", goal: "Pay my Portal bill", site: "https://portal-pay.example/", name: "Portal" }],
+    }),
+  }, {
+    said: "It’s https://portal.example",
+    answer: JSON.stringify({
+      text: "Thank you.", isQuestion: false, answers: [],
+      actions: [{ kind: "beginTask", task: "PayBill", goal: "Pay my Portal bill", site: "https://www.portal.example/sign-in", name: "Portal" }],
     }),
   }, {
     said: tabletTurn,
     answer: JSON.stringify({ text: "Here’s Portal’s sign-in page. Tap the password box, then type your password. I won’t see it.", isQuestion: false, answers: [], actions: [] }),
+  }, {
+    said: "Now show me the Medicare website.",
+    answer: JSON.stringify({ text: "Okay.", isQuestion: false, answers: [], actions: [{ kind: "navigate", url: "https://medicare.gov/coverage" }] }),
+  }, {
+    said: "Not now",
+    answer: JSON.stringify({ text: "Okay, we’ll stay here.", isQuestion: false, answers: [], actions: [] }),
+  }, {
+    said: "Go to my club’s page.",
+    answer: JSON.stringify({ text: "Okay.", isQuestion: false, answers: ["Open club-pages.com"], actions: [{ kind: "navigate", url: "https://club-pages.com/" }] }),
   }]), client));
 
   await tap(ui.getByRole("button", { name: "Ask Grace", exact: true }));
   await act(() => ui.getByRole("textbox", { name: "Message to Grace" }).fill("Can you help me pay my Portal bill?"));
   await tap(ui.getByRole("button", { name: "Send", exact: true }));
-  await expect.element(ui.getByText("Shall I open the internet and go to Portal?")).toBeVisible();
+  await expect.element(ui.getByText("What’s the website for Portal? It’s on your bill.")).toBeVisible();
   const opened = () => [...surface.called("createSurface"), ...surface.called("navigate")].map((call) => call.url);
+  await act(() => ui.getByRole("textbox", { name: "Message to Grace" }).fill("It’s https://portal.example"));
+  await tap(ui.getByRole("button", { name: "Send", exact: true }));
+  await expect.element(ui.getByText("Shall I open portal.example?")).toBeVisible();
   expect({ surface: workspace().device.surface, opened: opened() }).toEqual({ surface: "Home", opened: [] });
-  await tap(ui.getByRole("button", { name: "Yes, open Portal", exact: true }));
+  await tap(ui.getByRole("button", { name: "Yes, open portal.example", exact: true }));
   await expect.element(ui.getByText("I’ll open Portal’s website. Would you like to watch me do it?")).toBeVisible();
   expect(workspace().assistant.presentation).toBe("Expanded");
   await tap(ui.getByRole("button", { name: "Yes, show me", exact: true }));
@@ -930,6 +948,20 @@ it("Grace opens a company's website on her yes, as the prototype shows", async (
   surface.finished("https://portal.example");
   await expect.poll(() => workspace().browser.tabs[0]?.load).toBe("Loaded");
   await expect.element(ui.getByText("Here’s Portal’s sign-in page. Tap the password box, then type your password. I won’t see it."), { timeout: 25000 }).toBeVisible();
+
+  const before = opened();
+  await act(() => ui.getByRole("textbox", { name: "Message to Grace" }).fill("Now show me the Medicare website."));
+  await tap(ui.getByRole("button", { name: "Send", exact: true }));
+  await expect.element(ui.getByText("Shall I open medicare.gov?")).toBeVisible();
+  expect({ surface: workspace().device.surface, opened: opened() }).toEqual({ surface: "Browser", opened: before });
+  await tap(ui.getByRole("button", { name: "Not now", exact: true }));
+  await expect.element(ui.getByText("Okay, we’ll stay here.")).toBeVisible();
+  expect(opened()).toEqual(before);
+  await act(() => ui.getByRole("textbox", { name: "Message to Grace" }).fill("Go to my club’s page."));
+  await tap(ui.getByRole("button", { name: "Send", exact: true }));
+  await expect.element(ui.getByText("What’s the address of the website you want to open?")).toBeVisible();
+  expect(ui.getByRole("button", { name: /club-pages\.com/ }).query()).toBeNull();
+  expect(opened()).toEqual(before);
 
   await tap(ui.getByRole("button", { name: "Close Grace", exact: true }));
   expect(workspace().taskReading).toBe("");
