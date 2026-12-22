@@ -732,7 +732,7 @@ every piece becomes the notice.
 ```quint
 type PrivateTurn = WithheldDraft({ revision: int }) | WithheldSpeech({ token: int })
 pure val privateTurnValues = Set(WithheldDraft({ revision: 1 }), WithheldDraft({ revision: 0 }),
-  WithheldSpeech({ token: 1 }), WithheldSpeech({ token: 0 }))
+  WithheldSpeech({ token: 1 }), WithheldSpeech({ token: 2 }), WithheldSpeech({ token: 0 }))
 pure val privateReplyValues = Set("Please say it again without it.", "")
 pure def privateAnswer(privateReply: str, w: Workspace): I::Interaction =
   I::Respond({ token: w.assistant.conversation.generation, text: privateReply, isQuestion: false, answers: List(),
@@ -779,6 +779,17 @@ pure def lawASecretIsNeverRemovedInSilence(w: Workspace, token: int, privateRepl
     after.turn != C::Thinking and C::latestGraceText(after) == privateReply and
     after.messages.length() == w.assistant.conversation.messages.length() + 1 and
     (lastWords(w) != C::privateNotice and lastWords(w) != privateReply implies after.messages.every(m => m.text != lastWords(w)))
+pure def sometimesASecretSaidInPiecesIsRemoved(w: Workspace): bool =
+  val c = w.assistant.conversation
+  c.pieces >= 2 and c.turn != C::Thinking and C::requestPieces(c).every(said => said == C::privateNotice)
+pure val eval_witness_sometimesASecretSaidInPiecesIsRemoved = (
+  ("setAvailability", { connection: S::Online, reasoning: true, microphone: true, observation: false }, Host),
+  ("changeLifecycle", StartupSucceeded, Host),
+  ("openGrace", Person),
+  ("talk", Person),
+  ("interact", I::Hear({ token: 1, text: "Hello", owner: C::HumanAudio }), Host),
+  ("submitPrivate", WithheldSpeech({ token: 2 }), "Please say it again without it.", Host)
+)
 
 pure val eval_witness_canSubmitPrivate = (
   ("setAvailability", { connection: S::Online, reasoning: true, microphone: true, observation: false }, Host),
