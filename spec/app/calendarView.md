@@ -1285,7 +1285,10 @@ alarm rings while Grace is in front, and each time she comes back to the
 front, Android sends her page `tabletDue` and she works out again what is
 due. The private notification stays until the due sheet is on screen, or
 until Grace is in front and finds no reminder due; then her page asks
-Android to clear it. If the sheet is already up when Android sends
+Android to clear it. When a reminder's sheet comes on screen her page asks
+Android for its chime with `chimeDue`, and `keepDueChime` gives Android her
+choice about it at each start and each change, so an alarm that rings before
+her page is running keeps to it ([notices](./notices.md)). If the sheet is already up when Android sends
 `tabletDue`, her page asks again, and a request Android does not answer is
 made again within 30 seconds. Until the account and the household's plans
 have been read she does not know what is due, so the notification stays.
@@ -1298,6 +1301,8 @@ that day.
 import nativeBridge as NB from "../kinds/nativeBridge"
 pure val graceRemindersSyncCall: NB::NativeCall = { plugin: "GraceReminders", method: "syncTabletReminders", does: "", as: "", platforms: Set(NB::Android), permissions: Set(NB::Push), machine: reflected }
 pure val graceRemindersClearCall: NB::NativeCall = { plugin: "GraceReminders", method: "clearTabletDue", does: "", as: "", platforms: Set(NB::Android), permissions: Set(NB::Push), machine: reflected }
+pure val graceRemindersChimeCall: NB::NativeCall = { plugin: "GraceReminders", method: "chimeDue", does: "", as: "", platforms: Set(NB::Android), permissions: Set(NB::Push), machine: reflected }
+pure val graceRemindersKeepChimeCall: NB::NativeCall = { plugin: "GraceReminders", method: "keepDueChime", does: "", as: "", platforms: Set(NB::Android), permissions: Set(NB::Push), machine: reflected }
 pure val graceRemindersEnableCall: NB::NativeCall = { plugin: "GraceReminders", method: "enableManagedReminders", does: "", as: "", platforms: Set(NB::Android), permissions: Set(NB::Push), machine: reflected }
 pure val graceRemindersDueCall: NB::NativeCall = { plugin: "GraceReminders", method: "managedDue", does: "", as: "", platforms: Set(NB::Android), permissions: Set(NB::Push), machine: reflected }
 pure val graceRemindersDismissCall: NB::NativeCall = { plugin: "GraceReminders", method: "dismissManagedDue", does: "", as: "", platforms: Set(NB::Android), permissions: Set(NB::Push), machine: reflected }

@@ -3,6 +3,7 @@ package technology.graceful.grace;
 import ai.eliza.plugins.securestore.nativeonly.JsonCredentialSlots;
 import android.app.AlarmManager;
 import android.app.Notification;
+import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.Context;
@@ -19,6 +20,9 @@ final class TabletReminderAlarms {
  static final String ACTION = "technology.graceful.grace.TABLET_REMINDER";
  private static final String KEY = "tablet-reminders";
  static final int ID = 42161;
+ private static final int FULL_SCREEN = 42162;
+ private static final String CHIMED = "grace-reminders-due-chimed";
+ enum Due { NOTHING, APPOINTMENT, REMINDER }
  private TabletReminderAlarms() {}
 
  private static String owner(Context context, String expected) throws Exception {
@@ -43,17 +47,35 @@ final class TabletReminderAlarms {
   context.getSystemService(NotificationManager.class).cancel(KEY, ID);
  }
 
- private static void post(Context context) {
+ private static String chimedChannel(NotificationManager manager) {
+  var channel = new NotificationChannel(CHIMED, "Reminders with Grace’s chime", NotificationManager.IMPORTANCE_HIGH);
+  channel.setSound(null, null);
+  channel.setLockscreenVisibility(Notification.VISIBILITY_PRIVATE);
+  manager.createNotificationChannel(channel);
+  return CHIMED;
+ }
+
+ static boolean asksForTheFullScreen(Due due, boolean androidAllows) { return due == Due.REMINDER && androidAllows; }
+
+ // spec/app/notices.md, "A due reminder is a sheet of its own, one at a time, that wakes the screen"
+ private static boolean post(Context context, Due due) {
   var engine = GraceRemindersPlugin.reminderEngine(context);
-  if (!engine.notificationsAllowed()) return;
+  if (!engine.notificationsAllowed()) return false;
+  var manager = context.getSystemService(NotificationManager.class);
   var intent = new Intent(context, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
   var open = PendingIntent.getActivity(context, ID, intent, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
-  var notice = new Notification.Builder(context, engine.dueChannelId())
+  var notice = new Notification.Builder(context, due == Due.REMINDER ? chimedChannel(manager) : engine.dueChannelId())
     .setSmallIcon(R.drawable.notification_icon).setContentTitle("Reminder")
     .setContentText("Open Grace to see your reminder.").setContentIntent(open)
     .setAutoCancel(true).setCategory(Notification.CATEGORY_REMINDER)
-    .setVisibility(Notification.VISIBILITY_PRIVATE).build();
-  context.getSystemService(NotificationManager.class).notify(KEY, ID, notice);
+    .setVisibility(Notification.VISIBILITY_PRIVATE);
+  if (asksForTheFullScreen(due, Build.VERSION.SDK_INT < 34 || manager.canUseFullScreenIntent())) {
+   notice.setFullScreenIntent(PendingIntent.getActivity(context, FULL_SCREEN,
+     new Intent(intent).putExtra(GraceDueWake.DUE, true).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK),
+     PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT), true);
+  }
+  manager.notify(KEY, ID, notice.build());
+  return true;
  }
 
  static JSONObject scheduleFor(String owner, JSONArray alarms, String pending) throws Exception {
@@ -91,34 +113,35 @@ final class TabletReminderAlarms {
  }
 
  // spec/app/notices.md, "A due reminder is a sheet of its own, one at a time, that wakes the screen"
- static boolean receive(Context context) throws Exception {
+ static Due receive(Context context) throws Exception {
   synchronized (GracePasswordsOwner.class) {
    String raw = store(context).read(KEY);
-   if (raw == null) return false;
+   if (raw == null) return Due.NOTHING;
    var state = new JSONObject(raw);
    if (!owner(context, null).equals(state.getString("owner"))) {
     clearNotice(context);
     store(context).remove(KEY);
     context.getSystemService(AlarmManager.class).cancel(token(context));
-    return false;
+    return Due.NOTHING;
    }
-   return update(context, state) && announce(context, GraceDueWake.delivery(context));
+   var due = update(context, state);
+   return due != Due.NOTHING && announce(context, GraceDueWake.delivery(context), due) ? due : Due.NOTHING;
   }
  }
 
- static boolean announce(Context context, GraceDueWake.Delivery delivery) {
-  if (delivery == GraceDueWake.Delivery.ANDROID_NOTIFICATION) post(context);
+ static boolean announce(Context context, GraceDueWake.Delivery delivery, Due due) {
+  if (delivery == GraceDueWake.Delivery.ANDROID_NOTIFICATION && post(context, due) && due == Due.REMINDER) GraceDueChime.alarm(context, true);
   if (delivery == GraceDueWake.Delivery.IN_GRACE) GraceRemindersPlugin.tabletDue();
   return delivery == GraceDueWake.Delivery.BRING_FORWARD;
  }
 
- private static boolean update(Context context, JSONObject state) throws Exception {
+ private static Due update(Context context, JSONObject state) throws Exception {
   var times = state.getJSONArray("alarms");
   var zone = ZoneId.systemDefault();
   var from = ZoneId.of(state.getString("zone"));
   long now = System.currentTimeMillis();
   long next = Long.MAX_VALUE;
-  boolean due = false;
+  var due = Due.NOTHING;
   var remaining = new JSONArray();
   for (int i = 0; i < times.length(); i++) {
    var item = times.getJSONObject(i);
@@ -127,7 +150,7 @@ final class TabletReminderAlarms {
    var local = Instant.ofEpochMilli(epoch).atZone(item.optBoolean("fixed") ? zone : from).withZoneSameLocal(zone);
    long at = local.toInstant().toEpochMilli();
    if (at <= now) {
-    if (now - at < 3_600_000) due = true;
+    if (now - at < 3_600_000 && due != Due.REMINDER) due = item.optBoolean("fixed") ? Due.APPOINTMENT : Due.REMINDER;
     if (!repeat) continue;
     do { local = local.plusWeeks(1); } while (local.toInstant().toEpochMilli() <= now);
     at = local.toInstant().toEpochMilli();

@@ -189,7 +189,7 @@ export function application(plugin: SurfacePlugin | undefined, wifi?: WiFiPlugin
   )
   const walked = Layer.provideMerge(pageCues, Layer.provideMerge(Layer.provide(walkthrough, tabletStorage), enclaved))
   const cared = Layer.provideMerge(Layer.provide(carePlatform(platform.privateView ?? privateViewPlugin, platform.care, activeReminders, platform.native ? platform.waitingReminders ?? reminderRecords : undefined), tabletStorage), walked)
-  const noticed = Layer.provideMerge(Layer.provide(notices(wifi, activeReminders), tabletStorage), cared)
+  const noticed = Layer.provideMerge(Layer.provide(notices(wifi, activeReminders, platform.native ? platform.display ?? preferenceDevice : undefined), tabletStorage), cared)
   const deviceAccount = platform.native || platform.account !== undefined
   const shell = Layer.provideMerge(Layer.mergeAll(pageHost, started(platform.onboarding === true), persistPreferences(records), connectivity(wifi), keyboard(plugin), guidance, browserGuide(platform.native, host.guideDecision), graceAccount(deviceAccount, cloud !== undefined, platform.account), passwords(platform.vault ?? vault, platform.backup ?? backup, platform.display ?? preferenceDevice, platform.native ? platform.privateView : undefined)), noticed)
   const managed = Layer.provideMerge(Layer.mergeAll(managedReads(deviceAccount), applyDeviceChoices(platform.native ? platform.display ?? preferenceDevice : undefined), fileLibrary(activeAccount), localPii(platform.agent, platform.localPii, platform.privateView ?? privateViewPlugin, platform.vault ?? vault)), shell)

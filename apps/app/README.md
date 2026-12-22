@@ -511,12 +511,14 @@ G, while her page, or her whole process, is gone. It holds `USE_EXACT_ALARM` (ca
 so Android 13 and later ring it on time; on Android 12 it asks for `SCHEDULE_EXACT_ALARM`, and without
 it the engine falls back to an inexact alarm. Its receiver re-arms every reminder after a boot, an
 update, or a change of time or time zone. On a tablet Grace manages, a reminder due while she is not in
-front posts nothing: `GraceDueWake` lights the display with a wake lock, plays a chime as an alarm and
-opens her with the sheet by the device owner's right to open an activity; `MainActivity` also calls
+front posts nothing: `GraceDueWake` lights the display with a wake lock, has `GraceDueChime` play its soft
+sound file as an alarm and opens her with the sheet by the device owner's right to open an activity; `MainActivity` also calls
 `setTurnScreenOn` for that opening, in case Android refuses the wake lock's wake. The manifest declares
 `TURN_SCREEN_ON`, but that does not grant it: Android gives it to system apps, or through its "Turn
 screen on" special access. If Grace has not appeared after five seconds it lights and chimes once more. A
-PIN, password or pattern keeps the sheet behind the lock screen. On any other tablet it starts no activity.
+PIN, password or pattern keeps the sheet behind the lock screen. On any other tablet it starts no activity:
+a due reminder posts to the silent `grace-reminders-due-chimed` channel and chimes, with a full-screen intent
+where Android allows `USE_FULL_SCREEN_INTENT`, and a due appointment keeps the usual channel and its sound.
 An alarm that rings while she is in front, and each return to the front, sends her page `tabletDue`; the
 page reads the clock again and calls `clearTabletDue` once the sheet shows or no reminder is due.
 Notifications need `POST_NOTIFICATIONS`, which the engine asks for at the first reminder. The engine
