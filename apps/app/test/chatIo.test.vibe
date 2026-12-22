@@ -2,7 +2,9 @@
 // spec/app/conversation.md, "Story: Talk or type without losing the conversation"; spec/app/workspace.md, "Grace's agent on the tablet is told every action the tablet can offer, and no other"; spec/app/agentActions.md, "Only Margaret's own current turn makes Grace act, on any screen"; spec/app/conversation.md, "Detected private content is removed before the conversation continues"; spec/app/localPii.md, "Story: Enable or disable local PII redaction and load or unload its model"
 import { it } from "@effect/vitest"
 import { expect } from "vitest"
+import { ownerMessageService, plannerWarmUps } from "../../../vendor/eliza/packages/agent-host/src/conversation/message-service.vibe"
 import { executeToolSearch, plannerProfileOf, type configurePlannerProfile } from "../../../vendor/eliza/packages/agent-host/src/conversation/planner-profile.vibe"
+import { AgentRuntime, ModelType, type IDatabaseAdapter } from "../../../vendor/eliza/packages/core/src/index.vibe"
 import { parseEmbeddedAgentData } from "../../../vendor/eliza/packages/os/android/embedded-agent-config.mjs"
 import { GRACE_APP_GUIDE_SECTIONS, GRACE_DOMAIN_GUIDE_TEXT } from "../agent/appGuide.ts"
 import character from "../agent/character.json" with { type: "json" }
@@ -394,6 +396,37 @@ it.live("The tablet's agent is told each action it can offer once, with its allo
     expect(vocabulary).toContain('{"kind": "guide", "target": words')
     expect(tabletVocabulary).toContain("Only the person’s own tap submits a payment, a booking or an order.")
     expect(tabletVocabulary).toContain("Never ask for or type a password, PIN or code.")
+  })
+})
+
+it.live("The pinned agent sends the tablet's action list once when it warms up and once with her first words", () => effect {
+  try tryPromise(async () => {
+    const asked: string[] = []
+    const adapter = {
+      getRoomsByIds: () => Promise.resolve([]),
+      getMemories: () => Promise.resolve([]),
+      updateMemories: () => Promise.resolve(),
+      getCaches: () => Promise.resolve(new Map()),
+      setCaches: () => Promise.resolve(true),
+      createLogs: () => Promise.resolve(),
+    } as unknown as IDatabaseAdapter
+    const runtime = new AgentRuntime({ character: { name: character.name, bio: character.bio, system: character.system }, adapter })
+    runtime.registerModel(ModelType.TEXT_LARGE, (_runtime, params) => {
+      asked.push(typeof params.system === "string" ? params.system : "")
+      return Promise.resolve("[answer] Good morning.")
+    }, "test")
+    await graceProductPlugin.init?.({}, runtime)
+    const service = ownerMessageService(runtime, ["OWNER"], () => undefined)
+    const message = { ...emptySearchMessage, content: { text: "Can you help me pay my bill?", source: "device" } }
+
+    await plannerWarmUps.get(runtime)?.(message, new AbortController().signal)
+    const warmed = asked.splice(0)
+    expect(warmed).toHaveLength(1)
+    await service.handleMessage(runtime, message, () => Promise.resolve([]))
+    expect(asked[0]).toBe(warmed[0])
+    for (const system of [...warmed, ...asked]) {
+      expect(system.split(tabletVocabulary)).toHaveLength(2)
+    }
   })
 })
 
