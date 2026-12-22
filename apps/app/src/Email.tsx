@@ -243,7 +243,7 @@ function Mail({ registry, accountCan, accountSend, boxes, ...props }: MailProps)
   const source = currentNotice?.source;
   const note = source && shown.some(({ id, state }) => id === source.id && state.owner === source.owner &&
     state.provider === source.provider && state.account === source.account) ? currentNotice : undefined;
-  const said = note && <WindowNotice key={note.id}>{note.text}</WindowNotice>;
+  const said = note && <WindowNotice key={`notice-${note.id}`}>{note.text}</WindowNotice>;
   const name = (id: number) => accountNames.get(id) ?? "";
   const filter = (id: number) => { if (accountCan({ type: "filterInbox", id })) void accountSend({ type: "filterInbox", id }); };
   const renew = (id: number) => accountCan({ type: "signInAgain", id }) && can(accountSettings)
