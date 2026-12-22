@@ -178,6 +178,72 @@ it.live("an Outlook appointment is found after a lost answer, keeps her clock ti
   try check(() => assert.strictEqual(box.events.size, 0))
 })
 
+// spec/app/email.md, "Each search or content read needs current access and the user's choice"
+it.live("a busy Microsoft is asked again, and only ended access asks her to sign in", () => effect {
+  provide Layer.fresh(KeyValueStore.layerMemory) {
+    const box = try Effect.try(() => microsoftMailbox(address))
+    const mail = microsoftMail(account, reachOf(box.plugin, account), try KeyValueStore.KeyValueStore)
+    const ref = try Effect.try(() => box.receive({ subject: "Lunch", body: "Shall we have lunch?" }))
+    box.faults.push({ method: "GET", path: /inbox/, status: 429, retryAfter: 1 })
+    const waited = try mail.list("InboxFolder", "lunch")
+    box.faults.push({ method: "GET", path: /inbox/, status: 503 })
+    const down = Effect.flip(mail.list("InboxFolder", "")) catch () => undefined
+    box.faults.push({ method: "GET", path: /inbox/, status: 0 })
+    const offline = Effect.flip(mail.list("InboxFolder", "")) catch () => undefined
+    box.held.signedOut = true
+    const ended = Effect.flip(mail.list("InboxFolder", "")) catch () => undefined
+    box.held.signedOut = false
+    const people = try mail.contacts("pat")
+    try check(() => {
+      assert.deepStrictEqual(waited.map((m) => m.externalId), [ref])
+      assert.deepInclude(down, { _tag: "Unreachable", status: 503 })
+      assert.deepInclude(offline, { _tag: "Unreachable" })
+      assert.deepInclude(ended, { _tag: "NeedsSignIn" })
+      assert.deepStrictEqual(people, [{ name: "Pat Lee", address: "pat@grace.test" }])
+    })
+  }
+})
+
+// spec/app/email.md, "Story: Write or reply and confirm before sending"
+it.live("an Outlook reply keeps its thread and carries only her words and files", () => effect {
+  provide Layer.fresh(KeyValueStore.layerMemory) {
+    const box = try Effect.try(() => microsoftMailbox(address))
+    const mail = microsoftMail(account, reachOf(box.plugin, account), try KeyValueStore.KeyValueStore)
+    const ref = try Effect.try(() => box.receive({ subject: "Lunch", body: "Shall we have lunch?" }))
+    const reply: Proposal = { ...letter("Re: Lunch"), mode: "reply", replyMessageId: ref, attachments: [{ name: "a.png", mimeType: "image/png", dataBase64: "iVBORw0KGgo=" }] }
+    try mail.begin("reply", reply, grantId)
+    try check(() => assert.strictEqual(box.held.sent, 0))
+    try mail.dispatch("reply", digest, reply, grantId)
+    const [sent] = try mail.list("SentFolder", "")
+    const opened = try mail.read(sent.externalId)
+    try check(() => {
+      assert.deepStrictEqual([sent.subject, sent.to], ["Re: Lunch", ["pat@grace.test"]])
+      assert.strictEqual(sent.metadata.referencesHeader, box.messages.get(ref)?.internetMessageId)
+      assert.strictEqual(opened.bodyText, "See you at noon")
+      assert.deepStrictEqual(opened.attachments?.map((a) => a.filename), ["a.png"])
+      assert.strictEqual(box.held.sent, 1)
+    })
+  }
+})
+
+// spec/app/calendarView.md, "Story: Browse my calendar and open an exact occurrence"
+it.live("Outlook repeating, all-day and other-zone appointments keep their own times, and cancelled ones are left out", () => effect {
+  const box = try Effect.try(() => microsoftMailbox(address))
+  const calendar = microsoftCalendar(account, reachOf(box.plugin, account))
+  try Effect.try(() => {
+    const moment = (dateTime: string) => ({ dateTime, timeZone: "UTC" })
+    const row = (id: string, more: object) => box.events.set(id, { id, "@odata.etag": `W/"${id}"`, subject: id, start: moment("2027-01-05T15:00:00.0000000"), end: moment("2027-01-05T16:00:00.0000000"), ...more })
+    row("choir", { seriesMasterId: "choirs", originalStartTimeZone: "Pacific Standard Time" })
+    row("birthday", { isAllDay: true, start: moment("2027-01-06T00:00:00.0000000"), end: moment("2027-01-07T00:00:00.0000000") })
+    row("called-off", { isCancelled: true })
+  })
+  const { events } = try calendar.feed({ calendarId: "primary", timeZone: "America/New_York", timeMin: "2027-01-01T00:00:00Z", timeMax: "2027-02-01T00:00:00Z" }, grantId, undefined)
+  try check(() => assert.deepStrictEqual(events.map((e) => [e.externalId, e.startAt, e.isAllDay, e.timezone, e.seriesId]), [
+    ["choir", "2027-01-05T15:00:00.000Z", false, "America/Los_Angeles", "choirs"],
+    ["birthday", "2027-01-06", true, null, null]
+  ]))
+})
+
 // spec/app/accounts.md, "Story: Connect the email I already use"; spec/app/accounts.md, "Removing an email also ends Grace’s access to it at its company"
 it.live("Outlook sign-in reports what she allowed, a workplace that must approve, and ends access when it is removed", () => effect {
   const box = try Effect.try(() => microsoftMailbox(address))
