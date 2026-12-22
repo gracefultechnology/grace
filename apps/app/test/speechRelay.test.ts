@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 // spec/app/conversation.md, "Story: Talk or type without losing the conversation"; spec/app/conversation.md, "Talk and the wake phrase open cloud capture only for the current exchange"
-import { validUplink } from "@elizaos/cloud";
+import { decodeServerFrame, validUplink } from "@elizaos/cloud";
 import { Effect, Latch, ManagedRuntime } from "effect";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { speechFailureText } from "../gen/app__conversation.ts";
@@ -110,9 +110,9 @@ it('One spoken number with a pause in it is one message (spec/app/conversation.m
 
 // spec/app/conversation.md, "Story: Talk or type without losing the conversation"
 it.each([
-  { fault: "an outage in the middle of a turn", ends: "error", told: true },
-  { fault: "a dropped connection in the middle of a turn", ends: "close", told: false },
-  { fault: "more waiting audio than the relay accepts", ends: undefined, told: true },
+  { fault: "an outage in the middle of a turn", ends: "error", told: [speechFailureText("ServiceBusy")] },
+  { fault: "a dropped connection in the middle of a turn", ends: "close", told: [] },
+  { fault: "more waiting audio than the relay accepts", ends: undefined, told: [speechFailureText("ServiceBusy")] },
 ] as const)('The microphone goes off after $fault (spec/app/conversation.md, "Story: Talk or type without losing the conversation")', async ({ ends, told }) => {
   const { relay, socket, talk, speak, said, conversation } = await talking();
   relay.turns = [{ type: "start-of-turn" }, { type: "transcript-update", transcript: "My password is b as in" }, ...(ends ? [{ type: ends, afterFrames: 1 }] : [])];
@@ -131,7 +131,32 @@ it.each([
   speak(1);
   expect(socket().readyState).toBe(3);
   await soon(() => conversation().voice).toBe(false);
-  expect(said().includes(speechFailureText("ServiceBusy"))).toBe(told);
+  expect(said()).toEqual(expect.arrayContaining([...told]));
+});
+
+// spec/app/conversation.md, "Talk and the wake phrase open cloud capture only for the current exchange"
+it("The test relay sends only messages that Eliza's codec accepts", async () => {
+  const relay = fixtureRelay({ token: "token", path: "/ws" });
+  const socket = new relay.Socket("ws://localhost/ws");
+  const received: string[] = [];
+  socket.addEventListener("message", (event) => {
+    const data: unknown = event instanceof MessageEvent ? event.data : undefined;
+    const frame = typeof data === "string" ? decodeServerFrame(data) : data instanceof ArrayBuffer ? decodeServerFrame(new Uint8Array(data)) : undefined;
+    received.push(frame === undefined ? `refused: ${String(data)}` : frame.kind === "stt" ? frame.event : frame.kind);
+  });
+  await soon(() => socket.readyState).toBe(1);
+  socket.send(JSON.stringify({ t: "hello", token: "token", errorReasons: true, extend: true }));
+  await soon(() => received).toEqual(["ready", "SttConnected"]);
+  relay.turns = [
+    { type: "start-of-turn" }, { type: "transcript-update", transcript: "Call 555" }, { type: "eager-end-of-turn", transcript: "Call 555" },
+    { type: "turn-resumed" }, { type: "end-of-turn", transcript: "Call 555 0142" }, { type: "error", afterFrames: 1 },
+  ];
+  socket.send(new ArrayBuffer(2048));
+  socket.send(JSON.stringify({ t: "tts", id: "7", text: "Calling now.", flush: true }));
+  socket.send(JSON.stringify({ t: "finish", id: "7" }));
+  socket.finishWindow();
+  socket.send(new ArrayBuffer(2048));
+  await soon(() => received.slice(2)).toEqual(["StartOfTurn", "TranscriptUpdate", "EagerEndOfTurn", "TurnResumed", "EndOfTurn", "audio", "complete", "extended", "error"]);
 });
 
 // spec/app/conversation.md, "Talk and the wake phrase open cloud capture only for the current exchange"

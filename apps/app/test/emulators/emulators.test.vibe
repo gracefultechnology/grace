@@ -1,4 +1,5 @@
 // spec/app/conversation.md, "Story: Talk or type without losing the conversation"
+import { decodeServerFrame } from "@elizaos/cloud"
 import { assert, it } from "@effect/vitest"
 import { ExperimentalNodeLocks } from "vibelang-runtime/experimental/platform-node"
 import { inject } from "vitest"
@@ -11,7 +12,6 @@ const cloud = inject("cloud")
 
 schema CloudState { accounts: number; googleRequests: string[]; speechSessions: number; turns: number }
 schema SpeechLease { token: string; wsUrl: string }
-schema RelayMessage { t: string; code?: string; event?: { type: string } }
 schema SignedInCredential { credentialId: string; secret: string; code: string }
 
 effect function controlClient(origin: string, namespace?: string) {
@@ -88,6 +88,7 @@ effect function relaySocket(key: string) {
   const messages = try Queue.unbounded<unknown>()
   const socket = try acquireRelease(Effect.try(() => {
     const opening = new WebSocket(wsUrl)
+    opening.binaryType = "arraybuffer"
     opening.addEventListener("open", () => { opening.send(JSON.stringify({ t: "hello", token })) })
     opening.addEventListener("message", ({ data }) => { Queue.offerUnsafe(messages, data) })
     return opening
@@ -95,9 +96,12 @@ effect function relaySocket(key: string) {
   return {
     speak: (...levels: number[]) => { for (const level of levels) socket.send(new Uint8Array(2048).fill(level)) },
     sendBytes: (bytes: number) => { socket.send(new Uint8Array(bytes)) },
+    command: (command: object) => { socket.send(JSON.stringify(command)) },
     next: effect () => {
-      const { t, code, event } = try Schema.decodeUnknownEffect(Schema.fromJsonString(RelayMessage))(try timeout(Queue.take(messages), "10 seconds"))
-      return event?.type ?? code ?? t
+      const data = try timeout(Queue.take(messages), "10 seconds")
+      const frame = typeof data === "string" ? decodeServerFrame(data) : data instanceof ArrayBuffer ? decodeServerFrame(new Uint8Array(data)) : undefined
+      if (frame === undefined) return `refused: ${String(data)}`
+      return frame.kind === "stt" ? frame.event : frame.kind === "error" ? frame.code : frame.kind
     }
   }
 }
@@ -112,7 +116,7 @@ it.live('Talk or type without losing the conversation: the speech relay waits ou
       const messages = [try relay.next(), try relay.next()]
       relay.speak(7, 0, 0, 7, 0, 0, 0)
       relay.sendBytes(3)
-      while (messages.at(-1) !== "protocol") messages.push(try relay.next())
+      while (messages.at(-1) !== "RelayProtocol") messages.push(try relay.next())
       heard.push(messages)
     }
     try setListening(cloud, secret, { connectedAfterMs: 300, silentFramesToEnd: 1 })
@@ -122,12 +126,18 @@ it.live('Talk or type without losing the conversation: the speech relay waits ou
     lateMessages.push(try late.next())
     late.speak(7)
     lateMessages.push(try late.next())
-    try Effect.try(() => assert.deepStrictEqual({ heard, lateMessages }, {
+    late.command({ t: "prepare", id: "7" })
+    late.command({ t: "tts", id: "7", text: "Calling now.", flush: true })
+    late.command({ t: "finish", id: "7" })
+    const spoken: string[] = []
+    while (spoken.length < 4) spoken.push(try late.next())
+    try Effect.try(() => assert.deepStrictEqual({ heard, lateMessages, spoken }, {
       heard: [
-        ["ready", "connected", "start-of-turn", "end-of-turn", "start-of-turn", "end-of-turn", "protocol"],
-        ["ready", "connected", "start-of-turn", "end-of-turn", "protocol"],
+        ["ready", "SttConnected", "StartOfTurn", "EndOfTurn", "StartOfTurn", "EndOfTurn", "RelayProtocol"],
+        ["ready", "SttConnected", "StartOfTurn", "EndOfTurn", "RelayProtocol"],
       ],
-      lateMessages: ["ready", "connected", "start-of-turn"],
+      lateMessages: ["ready", "SttConnected", "StartOfTurn"],
+      spoken: ["prepared", "audio", "flushed", "complete"],
     }))
   }
 }))

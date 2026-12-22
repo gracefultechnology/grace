@@ -138,13 +138,13 @@ export function fixtureRelay({ token, path, heard }: { token: string; path: stri
 
     private connect() {
       this.uplink.connect();
-      this.receive({ t: "stt", event: { type: "connected", transcript: "" } });
+      this.receive({ t: "stt", event: { type: "connected" } });
     }
 
     private async greet() {
       if (relay.ready) await Effect.runPromise(relay.ready.await);
       this.live = true;
-      this.receive({ t: "ready", version: 1, sampleRate: 16000, channels: 1 });
+      this.receive({ t: "ready", version: 1, sampleRate: 16000, channels: 1, expiresAt: new Date(Date.now() + windowMs).toISOString() });
       if (relay.connected) await Effect.runPromise(relay.connected.await);
       this.connect();
     }
