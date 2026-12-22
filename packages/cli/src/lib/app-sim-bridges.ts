@@ -326,17 +326,25 @@ export function createDesktopFilesStore(): DesktopFilesStore {
   };
 }
 
+type PlaywrightBoundaryFrame = {
+  parentFrame(): PlaywrightBoundaryFrame | null;
+  frameElement(): Promise<{ getAttribute(name: string): Promise<string | null> }>;
+  page(): { url(): string };
+};
+
 export type PlaywrightBoundaryRouteRequest = {
   url(): string;
   method(): string;
   headers(): Record<string, string>;
   postDataBuffer(): Buffer | null;
+  isNavigationRequest(): boolean;
+  frame(): PlaywrightBoundaryFrame;
 };
 
 export type PlaywrightBoundaryRoute = {
   request(): PlaywrightBoundaryRouteRequest;
   fulfill(options: { status: number; headers?: Record<string, string>; body?: Buffer | string }): Promise<void>;
-  continue?(): Promise<void>;
+  fallback?(): Promise<void>;
 };
 
 export type PlaywrightRoutablePage = {
@@ -346,7 +354,7 @@ export type PlaywrightRoutablePage = {
   ): Promise<void>;
 };
 
-async function forwardBoundaryRoute(route: PlaywrightBoundaryRoute, upstreamOrigin: string): Promise<void> {
+export async function forwardBoundaryRoute(route: PlaywrightBoundaryRoute, upstreamOrigin: string): Promise<void> {
   const req = route.request();
   const parsed = URL.parse(req.url());
   if (!parsed) {
@@ -378,15 +386,50 @@ async function forwardBoundaryRoute(route: PlaywrightBoundaryRoute, upstreamOrig
   await route.fulfill({ status: res.status, headers: outHeaders, body });
 }
 
+export const googleSignInOrigin = "https://accounts.google.com";
+
+export function refusesEmbeddedSignIn(url: string): boolean {
+  return URL.parse(url)?.origin === googleSignInOrigin;
+}
+
+async function websiteNavigating(request: PlaywrightBoundaryRouteRequest): Promise<string | undefined> {
+  if (!request.isNavigationRequest()) return undefined;
+  const frame = request.frame();
+  if (frame.parentFrame()?.parentFrame() !== null) return undefined;
+  const website = await frame.frameElement().then((element) => element.getAttribute("data-page")).catch(() => null);
+  return website ?? undefined;
+}
+
+function windowShowsAddress(request: PlaywrightBoundaryRouteRequest): boolean {
+  try {
+    return /^https?:/iu.test(request.frame().page().url());
+  } catch {
+    return false;
+  }
+}
+
+export function opensWebsiteWindow(request: PlaywrightBoundaryRouteRequest, graceOrigin: string): boolean {
+  if (!request.isNavigationRequest() || windowShowsAddress(request)) return false;
+  const opener = request.headers().referer;
+  return opener ? URL.parse(opener)?.origin !== graceOrigin : refusesEmbeddedSignIn(request.url());
+}
+
 export async function installEmulatedNetworkBoundaryRoutes(args: {
   readonly page: PlaywrightRoutablePage;
   readonly googleOrigin: string;
   readonly stripeOrigin: string;
+  readonly refuseSignIn?: (surfaceId: string, url: string) => void;
 }): Promise<void> {
   if (typeof args.page.route !== "function") return;
-  await args.page.route("https://accounts.google.com/**", (route) =>
-    forwardBoundaryRoute(route, args.googleOrigin),
-  );
+  await args.page.route(`${googleSignInOrigin}/**`, async (route) => {
+    const website = args.refuseSignIn && await websiteNavigating(route.request());
+    if (website === undefined) {
+      await forwardBoundaryRoute(route, args.googleOrigin);
+      return;
+    }
+    args.refuseSignIn?.(website, route.request().url());
+    await route.fulfill({ status: 204 });
+  });
   await args.page.route("https://checkout.stripe.com/**", (route) =>
     forwardBoundaryRoute(route, args.stripeOrigin),
   );

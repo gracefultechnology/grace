@@ -35,7 +35,12 @@ public class GraceRemindersPlugin extends ReminderPlugin {
   return foreground != null && context.getSystemService(PowerManager.class).isInteractive();
  }
 
- static void managedDueChanged() {
+ static void managedDueChanged() { tell("managedDueChanged"); }
+
+ // spec/app/calendarView.md, "Reminder native bridge calls use only GraceReminders and admitted calendar steps"
+ static void tabletDue() { tell("tabletDue"); }
+
+ private static void tell(String event) {
   var active = foreground;
   if (active == null) return;
   Activity activity = active.getActivity();
@@ -43,7 +48,7 @@ public class GraceRemindersPlugin extends ReminderPlugin {
   activity.runOnUiThread(() -> {
    Activity current = active.getActivity();
    if (foreground == active && current != null && !current.isFinishing() && !current.isDestroyed()) {
-    active.notifyListeners("managedDueChanged", new JSObject());
+    active.notifyListeners(event, new JSObject());
    }
   });
  }
@@ -51,8 +56,13 @@ public class GraceRemindersPlugin extends ReminderPlugin {
  @Override protected void handleOnResume() {
   super.handleOnResume();
   foreground = this;
-  TabletReminderAlarms.clearNotice(getContext());
   managedDueChanged();
+  tabletDue();
+ }
+
+ @PluginMethod public void clearTabletDue(PluginCall call) {
+  TabletReminderAlarms.clearNotice(getContext());
+  call.resolve();
  }
 
  @Override protected void handleOnPause() {

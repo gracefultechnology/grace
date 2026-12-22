@@ -1280,15 +1280,30 @@ schedule without cancelling other reminders. Google handles its own events
 separately. Android restores the schedule after a restart and checks the
 current owner before it brings Grace forward on a managed tablet or posts a
 private notification on any other ([notices](./notices.md)). Opening Grace shows the
-same due reminder or appointment notice as the foreground clock. A
-notification never marks a task done. Deleting or answering a reminder
-cancels its pending alert for that day.
+same due reminder or appointment notice as the foreground clock. When an
+alarm rings while Grace is in front, and each time she comes back to the
+front, Android sends her page `tabletDue` and she works out again what is
+due. The private notification stays until the due sheet is on screen, or
+until Grace is in front and finds no reminder due; then her page asks
+Android to clear it. If the sheet is already up when Android sends
+`tabletDue`, her page asks again, and a request Android does not answer is
+made again within 30 seconds. Until the account and the household's plans
+have been read she does not know what is due, so the notification stays.
+Reminders and appointments share that one notification, so it then stays
+even beside an appointment notice in Grace. A notification never marks a
+task done. Deleting or answering a reminder cancels its pending alert for
+that day.
 
 ```quint
 import nativeBridge as NB from "../kinds/nativeBridge"
 pure val graceRemindersSyncCall: NB::NativeCall = { plugin: "GraceReminders", method: "syncTabletReminders", does: "", as: "", platforms: Set(NB::Android), permissions: Set(NB::Push), machine: reflected }
+pure val graceRemindersClearCall: NB::NativeCall = { plugin: "GraceReminders", method: "clearTabletDue", does: "", as: "", platforms: Set(NB::Android), permissions: Set(NB::Push), machine: reflected }
 pure val graceRemindersEnableCall: NB::NativeCall = { plugin: "GraceReminders", method: "enableManagedReminders", does: "", as: "", platforms: Set(NB::Android), permissions: Set(NB::Push), machine: reflected }
 pure val graceRemindersDueCall: NB::NativeCall = { plugin: "GraceReminders", method: "managedDue", does: "", as: "", platforms: Set(NB::Android), permissions: Set(NB::Push), machine: reflected }
 pure val graceRemindersDismissCall: NB::NativeCall = { plugin: "GraceReminders", method: "dismissManagedDue", does: "", as: "", platforms: Set(NB::Android), permissions: Set(NB::Push), machine: reflected }
 pure val graceRemindersOpenCall: NB::NativeCall = { plugin: "GraceReminders", method: "openManagedDue", does: "openReminder", as: senderName(ViewUser), platforms: Set(NB::Android), permissions: Set(NB::Push), machine: reflected }
+pure def dueNoticeClears(graceInFront: bool, reminderDue: bool, sheetOnScreen: bool): bool =
+  graceInFront and (not(reminderDue) or sheetOnScreen)
+pure def lawTheNoticeStaysUntilTheSheetShows(graceInFront: bool, reminderDue: bool, sheetOnScreen: bool): bool =
+  (reminderDue and dueNoticeClears(graceInFront, reminderDue, sheetOnScreen)) implies (graceInFront and sheetOnScreen)
 ```
