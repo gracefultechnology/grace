@@ -465,6 +465,7 @@ it("Finishing a website's sign-in in the tablet's browser leaves Grace's tab sig
   const journeys = [
     { role: "link", name: "Continue with Practice ID", outcome: "This sign-in did not start in this browser." },
     { role: "button", name: "Continue in a small window", outcome: "The page that asked is not open in this browser." },
+    { role: "button", name: "Start in a small window", outcome: "This sign-in did not start in this browser." },
     { role: "button", name: "Check and continue in a small window", outcome: "The page that asked is not open in this browser." },
     { role: "link", name: "Members' offers", outcome: "This sign-in did not start in this browser." },
   ] as const;

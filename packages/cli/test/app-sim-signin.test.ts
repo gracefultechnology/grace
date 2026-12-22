@@ -75,9 +75,11 @@ test("the simulator refuses a website's Google sign-in, and finishing it in the 
     const journeys = [
       { control: website.getByRole("link", { name: "Continue with Practice ID" }), outcome: "This sign-in did not start in this browser." },
       { control: website.getByRole("button", { name: "Continue in a small window", exact: true }), outcome: "The page that asked is not open in this browser." },
+      { control: website.getByRole("button", { name: "Start in a small window" }), outcome: "This sign-in did not start in this browser." },
       { control: website.getByRole("button", { name: "Check and continue in a small window" }), outcome: "The page that asked is not open in this browser." },
       { control: website.getByRole("link", { name: "Members' offers" }), outcome: "This sign-in did not start in this browser." },
     ];
+    await website.getByRole("status").evaluate(() => { globalThis.name = "renamed-by-the-shop"; });
     for (const [index, { control, outcome }] of journeys.entries()) {
       await control.click();
       await expect.poll(async () => (await asked()).length).toBe(index + 1);
@@ -105,6 +107,14 @@ test("the simulator refuses a website's Google sign-in, and finishing it in the 
     await website.getByLabel("Password").fill(twin.credentials.password);
     await website.getByRole("button", { name: "Sign in with email" }).click();
     await expect.poll(() => status.innerText()).toBe("Signed in as Margaret Holloway");
+    expect(await asked()).toHaveLength(journeys.length);
+
+    const connecting = page.waitForEvent("popup");
+    await page.evaluate(() => {
+      const opened = globalThis.open("https://accounts.google.com/o/oauth2/v2/auth?scope=openid", "_blank");
+      if (opened) opened.opener = null;
+    });
+    await (await connecting).getByRole("heading", { name: "Google OAuth" }).waitFor();
     expect(await asked()).toHaveLength(journeys.length);
 
     await page.goto("https://accounts.google.com/o/oauth2/v2/auth?scope=openid");

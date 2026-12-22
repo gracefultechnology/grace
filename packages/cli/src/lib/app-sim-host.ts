@@ -10,9 +10,11 @@ import { pathToFileURL } from "node:url";
 import {
   createDesktopFilesStore,
   createDesktopVaultStore,
+  forwardBoundaryRoute,
   googleSignInOrigin,
   installEmulatedNetworkBoundaryRoutes,
   isHopByHopHeader,
+  opensWebsiteWindow,
   proxyApiHttpRequest,
   proxyApiWebSocketUpgrade,
   refusesEmbeddedSignIn,
@@ -718,7 +720,7 @@ function buildDesktopHostInitScript(config: {
     presentSurface(options: Record<string, unknown>) {
       const target = typeof options.id === "string" ? options.id : null;
       for (const [id, entry] of frames) entry.iframe.hidden = id !== target;
-      return Promise.resolve();
+      return target === null ? Promise.resolve() : hostCall("presentSurface", { id: target });
     },
     pauseSurface: noop,
     resumeSurface: noop,
@@ -1116,6 +1118,10 @@ async function dispatchSurfaceBridgeCall(
     const resolvedUrl = !rawUrl || refusesEmbeddedSignIn(rawUrl) ? rawUrl : mapUrlThroughOriginProxies(bridge.state, rawUrl);
     return resolvedUrl ? { resolvedUrl } : {};
   }
+  if (method === "presentSurface") {
+    if (bridge.knownSurfaceIds.has(surfaceId)) bridge.activeSurfaceId = surfaceId;
+    return {};
+  }
   if (method === "destroySurface" || method === "reconcileOwner" || method === "purgeProfiles") {
     if (method === "destroySurface") {
       const fid = bridge.surfaceToFrameId.get(surfaceId);
@@ -1285,12 +1291,6 @@ async function attachSimPage(state: HostRuntimeState, page: PlaywrightPageHostLi
     pendingSignIns.set(surfaceId, { requestId, url });
     pushToGrace("identityProviderRequested", { id: surfaceId, requestId, provider: "google", url });
   };
-  await installEmulatedNetworkBoundaryRoutes({
-    page,
-    googleOrigin: state.emulators.google.origin,
-    stripeOrigin: state.emulators.stripe.origin,
-    refuseSignIn,
-  });
 
   const openInSystemBrowser = async (url: string): Promise<void> => {
     state.systemBrowser ??= await ctx.browser?.()?.newContext({ ignoreHTTPSErrors: true });
@@ -1434,10 +1434,12 @@ async function attachSimPage(state: HostRuntimeState, page: PlaywrightPageHostLi
   });
 
   const websiteShowing = async (frameId: string): Promise<string | undefined> => {
+    const committed = frameIdToSurface.get(frameId);
+    if (committed !== undefined) return committed;
     const { frameTree } = await session.send("Page.getFrameTree");
     const websites: readonly unknown[] = isRecord(frameTree) && Array.isArray(frameTree.childFrames) ? frameTree.childFrames : [];
-    const frame = websites.map((child) => (isRecord(child) && isRecord(child.frame) ? child.frame : {})).find((item) => item.id === frameId);
-    return frame && (asString(frame.name) || bridge.activeSurfaceId);
+    const name = websites.map((child) => (isRecord(child) && isRecord(child.frame) ? child.frame : {})).find((frame) => frame.id === frameId)?.name;
+    return typeof name === "string" && knownSurfaceIds.has(name) ? name : undefined;
   };
   const settleDocumentRequest = async (evt: Record<string, unknown>): Promise<void> => {
     const requestId = asString(evt.requestId);
@@ -1454,13 +1456,35 @@ async function attachSimPage(state: HostRuntimeState, page: PlaywrightPageHostLi
     void settleDocumentRequest(evt).catch(() => undefined);
   });
   await session.send("Fetch.enable", { patterns: [{ urlPattern: "*", resourceType: "Document" }] });
-  await ctx.route?.(`${googleSignInOrigin}/**`, async (route) => {
-    if (!route.request().isNavigationRequest()) {
-      await route.continue?.();
+  await installEmulatedNetworkBoundaryRoutes({
+    page,
+    googleOrigin: state.emulators.google.origin,
+    stripeOrigin: state.emulators.stripe.origin,
+    refuseSignIn,
+  });
+
+  const openWindowInPlace = async (url: string): Promise<void> => {
+    const surfaceId = bridge.activeSurfaceId;
+    const tapped = await evaluateInFrameWorld(await resolveSurfaceFrame(surfaceId), "navigator.userActivation.hasBeenActive");
+    if (tapped !== true) return;
+    await page.evaluate(
+      ([id, address]) => {
+        const website = [...document.querySelectorAll("iframe")].find((frame) => frame.dataset.page === id);
+        if (website) website.src = address;
+      },
+      [surfaceId, mapUrlThroughOriginProxies(state, url)] as const,
+    );
+  };
+  await ctx.route?.("**/*", async (route) => {
+    const request = route.request();
+    const url = request.url();
+    if (!opensWebsiteWindow(request, state.appOrigin)) {
+      await (refusesEmbeddedSignIn(url) ? forwardBoundaryRoute(route, state.emulators.google.origin) : route.fallback?.());
       return;
     }
-    refuseSignIn(bridge.activeSurfaceId, route.request().url());
     await route.fulfill({ status: 204 });
+    if (refusesEmbeddedSignIn(url)) refuseSignIn(bridge.activeSurfaceId, url);
+    else await openWindowInPlace(url).catch(() => undefined);
   });
 
   session.on("Page.frameStoppedLoading", (evt) => {

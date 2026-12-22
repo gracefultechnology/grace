@@ -41,6 +41,7 @@ function shopPage(signInAddress) {
   return document("Meadow Lane Garden Shop", "You are not signed in.", `
 <p><a href="/sign-in/start">Continue with Practice ID</a></p>
 <p><button type="button" id="window">Continue in a small window</button></p>
+<p><button type="button" id="start">Start in a small window</button></p>
 <p><button type="button" id="late">Check and continue in a small window</button></p>
 <p><a href="/members">Members' offers</a></p>
 <form method="post" action="/sign-in/email">
@@ -51,6 +52,7 @@ function shopPage(signInAddress) {
 <script>
 const provider = ${scriptText(new URL(signInAddress).origin)};
 document.getElementById("window").addEventListener("click", () => { window.open(${scriptText(signInAddress)}, "practice-id", "popup"); });
+document.getElementById("start").addEventListener("click", () => { window.open("/sign-in/start", "practice-id", "popup"); });
 document.getElementById("late").addEventListener("click", async () => {
   const opened = window.open("about:blank", "practice-id", "popup");
   const { address } = await (await fetch("/sign-in/address")).json();

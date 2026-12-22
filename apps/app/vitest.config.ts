@@ -4,7 +4,7 @@ import { createServer } from "node:http";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { Schema } from "effect";
-import type { BrowserContext, Page } from "playwright";
+import type { BrowserContext, Page, Request } from "playwright";
 import type { BrowserCommandContext } from "vitest/node";
 import { attachQaProbes, type QaEvidenceBundle, type QaPageLike, type QaProbeHandle } from "vibestack/qa";
 import { graceTests, observeFromDocumentStart, observeSite, type Site, type SiteObservation } from "./test/project.ts";
@@ -165,6 +165,15 @@ type SignInSite = {
 };
 const signInSites = new WeakMap<Page, SignInSite>();
 
+function opensWindow(request: Request, tab: Page): boolean {
+  if (!request.isNavigationRequest()) return false;
+  try {
+    return request.frame().page() !== tab;
+  } catch {
+    return true;
+  }
+}
+
 // spec/app/websiteRequests.md, "Story: Sign in with Google or Facebook on a website"
 async function signInSite(context: BrowserCommandContext, action: SignInAction): Promise<Record<string, string>> {
   const open = signInSites.get(context.page);
@@ -181,6 +190,15 @@ async function signInSite(context: BrowserCommandContext, action: SignInAction):
     await graceTab.route(`${twin.provider}/**`, async (route) => {
       site.refused.resolve(route.request().url());
       await route.abort("aborted");
+    });
+    await graceTab.route(`${twin.shop}/**`, async (route) => {
+      const request = route.request();
+      if (!opensWindow(request, page)) {
+        await route.fallback();
+        return;
+      }
+      await route.fulfill({ status: 204 });
+      await page.evaluate(`location.href = ${JSON.stringify(request.url())}`);
     });
     const session = await graceTab.newCDPSession(page);
     session.on("Fetch.requestPaused", ({ requestId, request }) => {
