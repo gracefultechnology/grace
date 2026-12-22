@@ -34,6 +34,7 @@ import androidx.core.view.WindowInsetsControllerCompat;
 import androidx.annotation.RequiresApi;
 import com.getcapacitor.Bridge;
 import com.getcapacitor.BridgeWebChromeClient;
+import java.time.LocalTime;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -59,6 +60,10 @@ public class MainActivity extends ElizaBridgeActivity {
  private boolean idle;
  private boolean resumed;
  private boolean touching;
+ private boolean dueWake;
+ private boolean dimmed;
+ private float chosenBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE;
+ private float nightBrightness = WindowManager.LayoutParams.BRIGHTNESS_OVERRIDE_NONE;
  private volatile WifiNetworkChange wifiNetwork;
  private boolean hostTransparent;
  private PermissionRequest pendingMediaRequest;
@@ -176,6 +181,7 @@ public class MainActivity extends ElizaBridgeActivity {
   registerPlugin(GraceRemindersPlugin.class);
   registerPlugin(GraceUpdaterPlugin.class);
   super.onCreate(state);
+  if (state == null) beginDueWake(launch);
   GraceUpdaterPlugin.configureAndSchedule(this);
   preferSixtyHertz();
   findViewById(android.R.id.content).setBackgroundResource(R.color.paper);
@@ -303,7 +309,39 @@ public class MainActivity extends ElizaBridgeActivity {
   super.onPause();
  }
 
+ // spec/app/notices.md, "A due reminder is a sheet of its own, one at a time, that wakes the screen"; spec/app/wake.md, "A due reminder, a ringing call or the car at the door wakes the sleeping screen, dimmed at night for a reminder"
+ private void beginDueWake(Intent launch) {
+  if (launch == null || !launch.getBooleanExtra(GraceDueWake.DUE, false)) return;
+  dueWake = true;
+  setTurnScreenOn(true);
+  dimmed = GraceDueWake.atNight(LocalTime.now());
+  showBrightness();
+ }
+
+ private void endDueWake() {
+  if (!dueWake) return;
+  dueWake = false;
+  setTurnScreenOn(false);
+  dimmed = false;
+  showBrightness();
+ }
+
+ void chooseBrightness(float chosen, float night) {
+  chosenBrightness = chosen;
+  nightBrightness = night;
+  showBrightness();
+ }
+
+ float chosenBrightness() { return chosenBrightness; }
+
+ private void showBrightness() {
+  WindowManager.LayoutParams attributes = getWindow().getAttributes();
+  attributes.screenBrightness = GraceDueWake.shownBrightness(chosenBrightness, nightBrightness, dimmed);
+  getWindow().setAttributes(attributes);
+ }
+
  @Override public void onStop() {
+  endDueWake();
   GracePower.get(this).stop(this);
   clearVolumeChord();
   ConnectivityManager connectivity = getSystemService(ConnectivityManager.class);
@@ -321,11 +359,11 @@ public class MainActivity extends ElizaBridgeActivity {
  // spec/app/shell.md, "Low battery pauses background work and lets Android sleep"
  boolean agentRequested() { return agentRequested; }
 
- void setPowerDemand(boolean agent, boolean working, boolean allowSleep) {
+ void setPowerDemand(boolean agent, boolean allowSleep) {
   boolean opened = agent && !agentRequested;
   agentRequested = agent;
   idle = allowSleep;
-  GracePower.get(this).demand(this, opened, working);
+  GracePower.get(this).demand(this, opened);
   scheduleSleep();
  }
 
@@ -356,6 +394,7 @@ public class MainActivity extends ElizaBridgeActivity {
 
  @Override public void onUserInteraction() {
   super.onUserInteraction();
+  endDueWake();
   scheduleSleep();
  }
 
@@ -461,6 +500,7 @@ public class MainActivity extends ElizaBridgeActivity {
   }
   Uri accountCallback = accountCallback(intent);
   super.onNewIntent(accountCallback == null ? intent : new Intent(intent).setData(null));
+  beginDueWake(intent);
   acceptAccountCallback(accountCallback);
   if (!isRendererGone() && intent.hasCategory(Intent.CATEGORY_HOME)) getBridge().getWebView().evaluateJavascript(LAUNCHER_HOME, null);
  }

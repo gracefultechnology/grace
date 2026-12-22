@@ -195,7 +195,8 @@ async function meteredSpeech(journey: SpeechJourney | typeof wakeJourney) {
   vi.stubGlobal("WebSocket", FixtureSocket);
   const wake = journey === wakeJourney ? wakeBoundary() : undefined;
   const { agent, listeners, requests, answer, created, refused } = deviceAgent(wake ? undefined : () => Promise.resolve(replies.shift() ?? voiceOutput));
-  const app = application(undefined, undefined, { native: false, agent, wake: wake?.port });
+  const microphonePort = journey === "Listen once a starting agent is ready" ? wakeBoundary(true).port : wake?.port;
+  const app = application(undefined, undefined, { native: false, agent, wake: microphonePort });
   const runtime = ManagedRuntime.make(app.pipe(Layer.provideMerge(wake ? TestClock.layer() : Layer.empty)));
   const host = document.body.appendChild(document.createElement("div"));
   const root = createRoot(host);
@@ -654,6 +655,35 @@ async function meteredSpeech(journey: SpeechJourney | typeof wakeJourney) {
       await expect.poll(() => workspace().device.reasoningAvailable).toBe(true);
       await Effect.runPromise(Effect.sleep("1 second"));
       expect([conversation().voice, captures.length]).toEqual([false, 2]);
+      await press(close);
+
+      const hidden = vi.spyOn(document, "hidden", "get").mockReturnValue(false);
+      const leave = (away: boolean) => act(() => {
+        hidden.mockReturnValue(away);
+        document.dispatchEvent(new Event("visibilitychange"));
+        return Promise.resolve();
+      });
+      try {
+        await report("starting");
+        await press(ask);
+        await expect.element(starting).toBeVisible();
+        await leave(true);
+        await expect.poll(() => workspace().device.microphoneAllowed).toBe(false);
+        await report("running");
+        await expect.poll(() => workspace().device.reasoningAvailable).toBe(true);
+        expect([conversation().voice, captures.length]).toEqual([false, 2]);
+        await leave(false);
+        await expect.poll(() => [conversation().turn, conversation().voice, captures.map((track) => track.readyState)])
+          .toEqual(["Listening", true, ["ended", "ended", "live"]]);
+        // spec/app/workspace.md, "Device changes and permission changes stop work before the new context is used"
+        await leave(true);
+        await expect.poll(() => [conversation().turn, conversation().voice, captures.at(-1)?.readyState]).toEqual(["Ready", false, "ended"]);
+        await leave(false);
+        await expect.poll(() => workspace().device.microphoneAllowed).toBe(true);
+        expect([conversation().voice, captures.length]).toEqual([false, 3]);
+      } finally {
+        hidden.mockRestore();
+      }
       return;
     }
     if (journey === "Keep private card inputs out of chat") {

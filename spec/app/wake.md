@@ -171,10 +171,20 @@ since each needs her now. Nothing else, no appointment heads-up and no
 notice, wakes the screen. Waking this way opens neither Grace nor her
 microphone.
 
+When a managed tablet's alarm turns the display on at night
+([notices](./notices.md)), Grace's window opens at the night brightness of
+her [preferences](./preferences.md), even if she turned night dimming off. Her
+first touch brings the usual brightness back. The display itself can come on
+at its earlier brightness for a moment, before Grace's window shows. If
+Grace had to start from nothing, the tablet's own brightness stays until her
+preferences are read.
+
 ```quint
 type ScreenWaker = TouchToWake | SpokenWake | DueReminderWake | IncomingCallWake | CarHereWake | NoticeWake
 type WakeBrightness = UsualBrightness | DimmedBrightness | StaysAsleep
-pure def atNight(hourOfDay: int): bool = hourOfDay >= 21 or hourOfDay < 7
+pure val nightStartsHour: int = 21
+pure val nightEndsHour: int = 7
+pure def atNight(hourOfDay: int): bool = hourOfDay >= nightStartsHour or hourOfDay < nightEndsHour
 pure def wakesTo(waker: ScreenWaker, hourOfDay: int): WakeBrightness =
   if (waker == NoticeWake) StaysAsleep
   else if (waker == DueReminderWake and atNight(hourOfDay)) DimmedBrightness

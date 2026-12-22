@@ -20,7 +20,6 @@ final class GracePower extends BroadcastReceiver {
  private volatile boolean saving;
  private volatile boolean kept;
  private boolean asked;
- private boolean working;
  private boolean known;
  private long restingSince;
  private int percent = -1;
@@ -30,8 +29,8 @@ final class GracePower extends BroadcastReceiver {
   return ((GraceApplication) context.getApplicationContext()).power;
  }
 
- static boolean keepsAgent(boolean saving, boolean asked, boolean working, long restedMs) {
-  return !saving || asked || restedMs < (working ? BuildConfig.AGENT_WORK_MS : BuildConfig.AGENT_REST_MS);
+ static boolean keepsAgent(boolean saving, boolean asked, long restedMs) {
+  return !saving || asked || restedMs < BuildConfig.AGENT_REST_MS;
  }
 
  void observe(Context context) {
@@ -76,9 +75,7 @@ final class GracePower extends BroadcastReceiver {
   reconcile(activity);
  }
 
- void demand(MainActivity activity, boolean opened, boolean live) {
-  if (live && !working) restFrom();
-  working = live;
+ void demand(MainActivity activity, boolean opened) {
   if (saving) reconcile(activity);
   else {
    track(activity);
@@ -86,15 +83,13 @@ final class GracePower extends BroadcastReceiver {
   }
  }
 
- private void restFrom() {
-  known = true;
-  restingSince = SystemClock.elapsedRealtime();
- }
-
  private boolean track(Context context) {
   boolean interactive = visible != null && context.getSystemService(PowerManager.class).isInteractive();
   boolean asks = interactive && visible.agentRequested();
-  if (asked && !asks) restFrom();
+  if (asked && !asks) {
+   known = true;
+   restingSince = SystemClock.elapsedRealtime();
+  }
   asked = asks;
   return interactive;
  }
@@ -103,9 +98,9 @@ final class GracePower extends BroadcastReceiver {
   main.removeCallbacks(rest);
   boolean interactive = track(context);
   long rested = known ? SystemClock.elapsedRealtime() - restingSince : Long.MAX_VALUE;
-  kept = keepsAgent(true, asked, working, rested);
+  kept = keepsAgent(true, asked, rested);
   if (!allowsAgent()) GraceAgentService.suspend(context);
   else if (interactive) GraceAgentService.resume(context);
-  if (saving && kept && !asked) main.postDelayed(rest, (working ? BuildConfig.AGENT_WORK_MS : BuildConfig.AGENT_REST_MS) - rested);
+  if (saving && kept && !asked) main.postDelayed(rest, BuildConfig.AGENT_REST_MS - rested);
  }
 }

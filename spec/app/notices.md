@@ -521,6 +521,10 @@ opens Grace, who re-reads what is due as soon as she is on screen. Android
 may refuse the opening without saying so. If Grace is not in front five
 seconds later the alarm lights the display, chimes and tries once more. The
 chime does not depend on the internet, on Grace's voice or on the agent.
+On a tablet with a PIN, password or pattern the display lights and the chime
+plays, but Android keeps its lock screen in front and the sheet shows once
+she unlocks it. Grace does not show a reminder over the lock screen, where
+anyone could read it.
 Leaving Grace with something already due does not call her back.
 
 ```quint

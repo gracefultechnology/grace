@@ -579,11 +579,16 @@ effect function onEachOpening(workspace: Workspaces.Shape, listen: (token: numbe
 
 // spec/app/workspace.md, "Opening Grace while her agent starts says she is getting ready, then listens"
 effect function watchAgentReady(workspace: Workspaces.Shape, agentAwaited: SubscriptionRef.SubscriptionRef<boolean>, listen: (token: number) => Effect.Effect<unknown, unknown>) {
-  try Stream.runForEach(Stream.zipLatest(SubscriptionRef.changes(agentAwaited), workspace.changes), effect ([awaited]) => {
-    if (!awaited) return
+  const changed = Stream.mergeAll([
+    Stream.map(SubscriptionRef.changes(agentAwaited), () => undefined),
+    Stream.map(workspace.changes, () => undefined),
+    Stream.map(Stream.fromEventListener(webView.document, "visibilitychange"), () => undefined),
+  ], { concurrency: "unbounded" })
+  try Stream.runForEach(changed, effect () => {
+    if (!(try SubscriptionRef.get(agentAwaited))) return
     const state = try workspace.get()
     const waits = waitsToListen(state)
-    if (waits && !mayOfferTalk(state)) return
+    if (waits && !(mayOfferTalk(state) && state.device.microphoneAllowed && (try pageVisible()))) return
     if (!(try SubscriptionRef.getAndSet(agentAwaited, false))) return
     if (waits) try fork.scoped Effect.ignore(listen(state.assistant.conversation.generation))
   })

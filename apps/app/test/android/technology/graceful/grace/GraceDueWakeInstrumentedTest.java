@@ -1,5 +1,6 @@
 package technology.graceful.grace;
 
+import java.time.LocalTime;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.Test;
 import static org.junit.Assert.assertEquals;
@@ -26,5 +27,17 @@ public final class GraceDueWakeInstrumentedTest {
   var attempts = new AtomicInteger();
   assertFalse(GraceDueWake.deliver(attempts::incrementAndGet, () -> false, 200));
   assertEquals(2, attempts.get());
+ }
+
+ // spec/app/wake.md, "A due reminder, a ringing call or the car at the door wakes the sleeping screen, dimmed at night for a reminder"
+ @Test public void aNightWakeIsDimmedAndNeverBrighter() {
+  assertFalse(GraceDueWake.atNight(LocalTime.of(20, 59)));
+  assertTrue(GraceDueWake.atNight(LocalTime.of(21, 0)));
+  assertTrue(GraceDueWake.atNight(LocalTime.of(6, 59)));
+  assertFalse(GraceDueWake.atNight(LocalTime.of(7, 0)));
+  assertEquals(.5f, GraceDueWake.shownBrightness(1f, .5f, true), 0f);
+  assertEquals(1f, GraceDueWake.shownBrightness(1f, .5f, false), 0f);
+  assertEquals(.2f, GraceDueWake.shownBrightness(.2f, .5f, true), 0f);
+  assertEquals(-1f, GraceDueWake.shownBrightness(-1f, -1f, true), 0f);
  }
 }

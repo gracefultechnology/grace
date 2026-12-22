@@ -473,12 +473,11 @@ pure def lawRestartKeepsCommitmentRecords(w: Workspace, by: WorkspaceActor): boo
     after.otherCommitments.length() == w.otherCommitments.length() and
     w.otherCommitments.every(prior => after.otherCommitments.some(restored => sameDurableCommitmentRecord(prior, restored))) and
     after.otherCommitments.every(p => p.result == p.durable.result and not(p.live) and not(p.fresh))
-pure def agentWorking(w: Workspace): bool =
-  w.assistant.conversation.turn == C::Thinking or w.assistant.conversation.turn == C::Speaking or
-    X::canPause(w.execution, X::BrowserBridge) or CM::canStop(w.commitment, T::Host)
 pure def needsAgent(w: Workspace): bool =
   val c = w.assistant.conversation
-  A::isVisible(w.assistant) or c.voice or c.turn == C::Listening or w.wake.phase != W::Dormant or agentWorking(w)
+  A::isVisible(w.assistant) or c.voice or c.turn == C::Listening or c.turn == C::Thinking or
+    c.turn == C::Speaking or w.wake.phase != W::Dormant or X::canPause(w.execution, X::BrowserBridge) or
+    CM::canStop(w.commitment, T::Host)
 pure def canSetAvailability(w: Workspace, availability: Availability, by: WorkspaceActor): bool =
   by == Host and (availability.observation implies w.device.observationAllowed) and
   (availability.connection != w.device.connectivity or
@@ -696,8 +695,9 @@ that stops later shows the message that Grace cannot answer.
 
 Once the agent is ready Grace listens, as she does on any opening, if that is
 still the same opening: Grace never closed, her opening line is still the
-last turn and she has not typed, chosen Type or turned the mic off. Otherwise
-the mic waits for Talk.
+last turn and she has not typed, chosen Type or turned the mic off. If the
+display is off or another app is in front when the agent is ready, Grace
+listens when she comes back to that opening. Otherwise the mic waits for Talk.
 
 ```quint
 pure val agentStartNoticeMs: int = 5000

@@ -8,9 +8,11 @@ import android.media.MediaPlayer;
 import android.os.PowerManager;
 import android.os.SystemClock;
 import android.util.Log;
+import java.time.LocalTime;
 import java.util.function.BooleanSupplier;
 
 final class GraceDueWake {
+ static final String DUE = "technology.graceful.grace.extra.DUE";
  enum Delivery { IN_GRACE, BRING_FORWARD, ANDROID_NOTIFICATION }
 
  private static final String TAG = "GraceDueWake";
@@ -27,6 +29,15 @@ final class GraceDueWake {
 
  static Delivery delivery(Context context) {
   return delivery(GraceDeviceOwner.manages(context), GraceRemindersPlugin.isForeground(context));
+ }
+
+ // spec/app/wake.md, "A due reminder, a ringing call or the car at the door wakes the sleeping screen, dimmed at night for a reminder"
+ static boolean atNight(LocalTime now) {
+  return now.getHour() >= BuildConfig.NIGHT_STARTS_HOUR || now.getHour() < BuildConfig.NIGHT_ENDS_HOUR;
+ }
+
+ static float shownBrightness(float chosen, float night, boolean dimmed) {
+  return dimmed && night >= 0 ? Math.min(chosen, night) : chosen;
  }
 
  static void bringForward(Context context) {
@@ -72,6 +83,7 @@ final class GraceDueWake {
  private static void launch(Context context) {
   try {
    context.startActivity(new Intent(context, MainActivity.class)
+    .putExtra(DUE, true)
     .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK | Intent.FLAG_ACTIVITY_SINGLE_TOP));
   } catch (RuntimeException refused) { Log.w(TAG, "Android refused to bring Grace forward for a due reminder", refused); }
  }

@@ -622,16 +622,17 @@ Grace is in the background. A power change never turns on the screen.
 While saving power, Grace stops the idle embedded agent and skips speculative
 voice and agent preparation. Opening Grace for help can start the agent in
 the foreground. After she closes Grace, opens another app or turns off the
-display, an idle agent stays ready for two minutes and then stops, so
-opening Grace again soon needs no new start. Android restarts and credential
+display, the agent stays ready for two minutes and then stops, so opening
+Grace again soon needs no new start. Android restarts and credential
 refreshes respect the same limit.
 
-An active exchange, an operation in progress and a live request or payment
-keep the agent running while the display is off or another app is in front.
-Grace's page says when that work ends. If it never says so, the agent stops
-ten minutes after Grace left the screen. Reminders and appointments still
-light the display, and the local command to stop sharing remains available.
-Saving power neither adds nor removes a way to receive a call: while Android
+The two minutes do not carry work on. Closing Grace pauses unfinished work,
+and so does losing the microphone when the display turns off or another app
+comes in front ([workspace](./workspace.md)). The task and transcript stay for
+her return, and an unfinished payment keeps its record. A tablet that never
+allowed the microphone has none to lose, so work there can go on until the
+two minutes end. Reminders and appointments still light the display, and the local command to stop sharing
+remains available. Saving power neither adds nor removes a way to receive a call: while Android
 has turned the display off, an incoming call does not light it yet.
 
 After a minute without interaction on an idle Home or Grace sleep screen,
@@ -657,27 +658,22 @@ pure def lawBatteryRecoveryNeedsCharge(previous: bool, percent: int): bool =
   ((percent < 0 or percent > 100 or (percent > 15 and percent < 20)) implies
     conserveBattery(previous, percent) == previous)
 pure val agentRestMs: int = 120000
-pure val agentWorkMs: int = 600000
-pure def keepsAgent(saving: bool, requested: bool, working: bool, restedMs: int): bool =
-  not(saving) or requested or restedMs < (if (working) agentWorkMs else agentRestMs)
-pure def lawLiveWorkKeepsTheAgentForALimitedTime(saving: bool, requested: bool, working: bool, restedMs: int): bool =
-  ((not(saving) or requested) implies keepsAgent(saving, requested, working, restedMs)) and
-  ((working and restedMs < agentWorkMs) implies keepsAgent(saving, requested, working, restedMs)) and
-  (restedMs < agentRestMs implies keepsAgent(saving, requested, working, restedMs)) and
-  ((saving and not(requested) and restedMs >= (if (working) agentWorkMs else agentRestMs)) implies
-    not(keepsAgent(saving, requested, working, restedMs)))
-pure val restedMsValues = Set(0, 119999, 120000, 599999, 600000)
-type PowerDemand = { agent: bool, working: bool, idle: bool }
-pure def powerDemand(s: Shell, requested: bool, working: bool, busy: bool): PowerDemand = {
+pure def keepsAgent(saving: bool, requested: bool, restedMs: int): bool =
+  not(saving) or requested or restedMs < agentRestMs
+pure def lawTheAgentRestsBeforeItStops(saving: bool, requested: bool, restedMs: int): bool =
+  ((not(saving) or requested) implies keepsAgent(saving, requested, restedMs)) and
+  (restedMs < agentRestMs implies keepsAgent(saving, requested, restedMs)) and
+  ((saving and not(requested) and restedMs >= agentRestMs) implies not(keepsAgent(saving, requested, restedMs)))
+pure val restedMsValues = Set(0, 119999, 120000, 600000)
+type PowerDemand = { agent: bool, idle: bool }
+pure def powerDemand(s: Shell, requested: bool, busy: bool): PowerDemand = {
   agent: s.readiness == Ready and requested,
-  working: working,
-  idle: not(requested) and not(working) and not(busy) and (s.readiness == Sleeping or
+  idle: not(requested) and not(busy) and (s.readiness == Sleeping or
     (s.readiness == Ready and s.surface == Home and s.railPopover == NoPopover))
 }
-pure def lawActiveUsePreventsForcedSleep(s: Shell, requested: bool, working: bool, busy: bool): bool =
-  ((requested or working or busy) implies not(powerDemand(s, requested, working, busy).idle)) and
-  (powerDemand(s, requested, working, busy).agent implies s.readiness == Ready and requested) and
-  (powerDemand(s, requested, working, busy).working iff working)
+pure def lawActiveUsePreventsForcedSleep(s: Shell, requested: bool, busy: bool): bool =
+  ((requested or busy) implies not(powerDemand(s, requested, busy).idle)) and
+  (powerDemand(s, requested, busy).agent implies s.readiness == Ready and requested)
 ```
 
 ### A failed agent starts again when Grace is next opened or shown

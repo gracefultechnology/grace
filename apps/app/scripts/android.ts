@@ -17,8 +17,8 @@ import { manifestFacts, parseApkSignerDigest } from "@elizaos/os";
 import { resolveAndroidSdkRoot, resolveJavaHome } from "@elizaos/os/android/toolchain.ts";
 import config, { androidPaths, CloudProfile, cloudProfiles, standaloneProfile } from "../capacitor.config.ts";
 import { dueArrivalMs, dueDisplayMs } from "../gen/app__notices.ts";
-import { agentRestMs, agentWorkMs, lowBatteryIdleMs, lowBatteryPercent, recoveredBatteryPercent } from "../gen/app__shell.ts";
-import { wakeRetryLimit, wakeRetryMs } from "../gen/app__wake.ts";
+import { agentRestMs, lowBatteryIdleMs, lowBatteryPercent, recoveredBatteryPercent } from "../gen/app__shell.ts";
+import { nightEndsHour, nightStartsHour, wakeRetryLimit, wakeRetryMs } from "../gen/app__wake.ts";
 import { stageWebsiteBrowser } from "./website-twins.ts";
 
 const app = path.resolve(import.meta.dirname, "..");
@@ -368,14 +368,16 @@ const Step = Schema.Union([
   Schema.Struct({ forget: Schema.NonEmptyString }),
   Schema.Struct({ approve: Schema.NonEmptyString }),
   Schema.Struct({ notification: Schema.String.check(Schema.isPattern(/^[\w ,.-]+$/)) }),
+  Schema.Struct({ browse: Schema.String.check(Schema.isPattern(/^https:\/\/[\w.-]+\/[\w./-]*$/)) }),
+  Schema.Struct({ inFront: Schema.Literal("Grace") }),
   Schema.Struct({ instrumented: Schema.String.check(Schema.isPattern(/^[\w.]+(,[\w.]+)*$/)) }),
   Schema.Struct({ restart: Schema.Literals(["force-stop", "reinstall"]) }),
 ]);
 type Step = typeof Step.Type;
-type OnDevice = Extract<Step, { service: string } | { leaveFor: string } | { key: string } | { battery: number } | { power: typeof PowerReading.Type } | { grant: string } | { forget: string } | { approve: string } | { notification: string } | { instrumented: string }>;
+type OnDevice = Extract<Step, { service: string } | { leaveFor: string } | { key: string } | { battery: number } | { power: typeof PowerReading.Type } | { grant: string } | { forget: string } | { approve: string } | { notification: string } | { browse: string } | { inFront: string } | { instrumented: string }>;
 type Touch = Extract<Step, { touch: string }>;
 type InSession = Exclude<Step, { restart: string }>;
-const isOnDevice = (step: InSession): step is OnDevice => "service" in step || "leaveFor" in step || "key" in step || "battery" in step || "power" in step || "grant" in step || "forget" in step || "approve" in step || "notification" in step || "instrumented" in step;
+const isOnDevice = (step: InSession): step is OnDevice => "service" in step || "leaveFor" in step || "key" in step || "battery" in step || "power" in step || "grant" in step || "forget" in step || "approve" in step || "notification" in step || "browse" in step || "inFront" in step || "instrumented" in step;
 const Benchmark = Schema.Struct({
   taskId: Schema.NonEmptyString,
   intent: Schema.NonEmptyString,
@@ -696,9 +698,10 @@ function buildAndroid({
         { name: "RECOVERED_BATTERY_PERCENT", type: "int" as const, value: recoveredBatteryPercent },
         { name: "LOW_BATTERY_IDLE_MS", type: "int" as const, value: lowBatteryIdleMs },
         { name: "AGENT_REST_MS", type: "int" as const, value: agentRestMs },
-        { name: "AGENT_WORK_MS", type: "int" as const, value: agentWorkMs },
         { name: "WAKE_RETRY_LIMIT", type: "int" as const, value: wakeRetryLimit },
         { name: "WAKE_RETRY_MS", type: "int" as const, value: wakeRetryMs },
+        { name: "NIGHT_STARTS_HOUR", type: "int" as const, value: nightStartsHour },
+        { name: "NIGHT_ENDS_HOUR", type: "int" as const, value: nightEndsHour },
         { name: "DUE_ARRIVAL_MS", type: "int" as const, value: dueArrivalMs },
         { name: "DUE_DISPLAY_MS", type: "int" as const, value: dueDisplayMs },
         ...Object.entries({
@@ -1615,6 +1618,17 @@ async function onDevice(serial: typeof EmulatorSerial.Type, pid: string, step: O
     const posted = `dumpsys notification --noredact | grep -A60 "pkg=${identity.appId}" | grep -qF "android.title=String (${step.notification})"`;
     await shell(serial, `until ${posted}; do sleep 1; done`, 300);
     await shell(serial, `am start -W -n ${activity}`, 120);
+    return;
+  }
+  // spec/app/notices.md, "A due reminder is a sheet of its own, one at a time, that wakes the screen"
+  const resumed = "dumpsys activity activities | grep topResumedActivity";
+  if ("browse" in step) {
+    await shell(serial, `am start -W -a android.intent.action.VIEW -c android.intent.category.BROWSABLE -d ${step.browse}`, 120);
+    await shell(serial, `until ${resumed} | grep -vqF '${identity.appId}/'; do sleep 1; done`, 60);
+    return;
+  }
+  if ("inFront" in step) {
+    await shell(serial, `until ${resumed} | grep -qF '${activity}'; do input keyevent KEYCODE_WAKEUP; sleep 1; done`, 240);
     return;
   }
   await unpin(serial);
