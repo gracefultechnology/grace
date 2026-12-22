@@ -27,7 +27,7 @@ import { validWalkthroughFacts } from "../gen/app__taskKinds.effect.vibe"
 import * as Videos from "../gen/app__videos.effect.vibe"
 import * as WebsiteRequests from "../gen/app__websiteRequests.effect.vibe"
 import * as Workspace from "../gen/app__workspace.effect.vibe"
-import { billPayInitial } from "@repo/concierge"
+import { billPayInitial, type CaregiverAnswer, type CaregiverCheck } from "@repo/concierge"
 import type { AccountBridge } from "../src/accountPlugin.ts"
 import { createEnclaveClient, householdEnclave } from "../src/enclaveClient.vibe"
 import { startLoopbackEnclave } from "./loopbackEnclave.ts"
@@ -245,6 +245,9 @@ function makeBillReviewFixture(url: string, day = 10, facts = BillKind.sampleBil
     targetRef: "e-pay",
   })
 }
+
+const checked = (answer: CaregiverAnswer): CaregiverCheck => ({ tag: "Checked", answer })
+const couldNotCheck: CaregiverCheck = { tag: "CouldNotCheck" }
 
 function makeBookingReviewFixture(url: string, facts = BookingKind.sampleVisit) {
   return buildBookingReview({
@@ -1701,14 +1704,14 @@ describe("Grace story-driven QA coverage", () => {
     const denied = (status: number, reason: string) => ({ status, payload: { error: "care_circle_membership_denied", reason } as unknown })
     const told = (answer: string, name: string) => ({ status: 200, payload: { vertical: "bill-pay", householdId: "home", state: billPayInitial, caregiver: { answer, name } } as unknown })
     const cases = [
-      { label: "no household", reply: denied(403, "care_circle_membership_required"), check: { tag: "Checked", answer: "NoHousehold" }, name: "", ok: "NoOkNeeded" },
-      { label: "no active caregiver", reply: told("NoCaregiver", ""), check: { tag: "Checked", answer: "NoCaregiver" }, name: "", ok: "NoOkNeeded" },
-      { label: "OK needed", reply: told("OkNeeded", "Susan"), check: { tag: "Checked", answer: "OkNeeded" }, name: "Susan", ok: "OkNeeded" },
-      { label: "another bill needed no OK", reply: told("NoOkNeeded", "Susan"), check: { tag: "Checked", answer: "NoOkNeeded" }, name: "Susan", ok: "OkNeeded" },
-      { label: "removed member", reply: denied(403, "care_circle_member_revoked"), check: { tag: "CouldNotCheck" }, name: "", ok: "OkNotChecked" },
-      { label: "signed out by the service", reply: denied(401, "care_circle_membership_required"), check: { tag: "CouldNotCheck" }, name: "", ok: "OkNotChecked" },
-      { label: "unreachable", reply: denied(503, ""), check: { tag: "CouldNotCheck" }, name: "", ok: "OkNotChecked" },
-      { label: "unreadable", reply: told("Perhaps", "Susan"), check: { tag: "CouldNotCheck" }, name: "", ok: "OkNotChecked" },
+      { label: "no household", reply: denied(403, "care_circle_membership_required"), check: checked("NoHousehold"), name: "", ok: "NoOkNeeded" },
+      { label: "no active caregiver", reply: told("NoCaregiver", ""), check: checked("NoCaregiver"), name: "", ok: "NoOkNeeded" },
+      { label: "OK needed", reply: told("OkNeeded", "Susan"), check: checked("OkNeeded"), name: "Susan", ok: "OkNeeded" },
+      { label: "another bill needed no OK", reply: told("NoOkNeeded", "Susan"), check: checked("NoOkNeeded"), name: "Susan", ok: "OkNeeded" },
+      { label: "removed member", reply: denied(403, "care_circle_member_revoked"), check: couldNotCheck, name: "", ok: "OkNotChecked" },
+      { label: "signed out by the service", reply: denied(401, "care_circle_membership_required"), check: couldNotCheck, name: "", ok: "OkNotChecked" },
+      { label: "unreachable", reply: denied(503, ""), check: couldNotCheck, name: "", ok: "OkNotChecked" },
+      { label: "unreadable", reply: told("Perhaps", "Susan"), check: couldNotCheck, name: "", ok: "OkNotChecked" },
     ]
     for (const item of cases) {
       for (const shop of [false, true]) {
@@ -1801,11 +1804,11 @@ describe("Grace story-driven QA coverage", () => {
     const link = { tag: "GoogleLinkUnknown" } as const
     const profileUnread = { tag: "TabletAccountUnavailable" } as const
     const cases = [
-      { label: "still checking", report: undefined, check: { tag: "CouldNotCheck" }, ok: "OkNotChecked", okCheck: "Unanswered", asked: false },
-      { label: "could not be read", report: { tag: "AccountUnavailable" } as const, check: { tag: "CouldNotCheck" }, ok: "OkNotChecked", okCheck: "Unanswered", asked: false },
-      { label: "signed in, account unknown", report: Setup.tabletAccount({ tag: "LeaseUpgradeNotRequired" }, profileUnread), check: { tag: "CouldNotCheck" }, ok: "OkNotChecked", okCheck: "Unanswered", asked: false },
-      { label: "signed out", report: { tag: "GraceDeviceSignedOut", emailCode: true } as const, check: { tag: "Checked", answer: "NoHousehold" }, ok: "NoOkNeeded", okCheck: "Settled", asked: false },
-      { label: "known by its lease, profile unread", report: Setup.tabletAccount({ tag: "LeaseMailReady", accountId: "acct-lease", leaseVersion: "v1" }, profileUnread), check: { tag: "Checked", answer: "NoHousehold" }, ok: "NoOkNeeded", okCheck: "Settled", asked: true },
+      { label: "still checking", report: undefined, check: couldNotCheck, ok: "OkNotChecked", okCheck: "Unanswered", asked: false },
+      { label: "could not be read", report: { tag: "AccountUnavailable" } as const, check: couldNotCheck, ok: "OkNotChecked", okCheck: "Unanswered", asked: false },
+      { label: "signed in, account unknown", report: Setup.tabletAccount({ tag: "LeaseUpgradeNotRequired" }, profileUnread), check: couldNotCheck, ok: "OkNotChecked", okCheck: "Unanswered", asked: false },
+      { label: "signed out", report: { tag: "GraceDeviceSignedOut", emailCode: true } as const, check: checked("NoHousehold"), ok: "NoOkNeeded", okCheck: "Settled", asked: false },
+      { label: "known by its lease, profile unread", report: Setup.tabletAccount({ tag: "LeaseMailReady", accountId: "acct-lease", leaseVersion: "v1" }, profileUnread), check: checked("NoHousehold"), ok: "NoOkNeeded", okCheck: "Settled", asked: true },
     ]
     for (const item of cases) {
       const asked: string[] = []
