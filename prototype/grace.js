@@ -265,7 +265,7 @@ function actLine(t){return `<div class="act">${ICON.check}${esc(t)}</div>`;}
 function noteMsg(n,cut){return gmsg(cut?esc(n.replace(/[.,;:!?…]+$/,''))+'— <span class="stn">Interrupted</span>':esc(n)+(/[.!?…]$/.test(n)?'':'.'));}
 function fitFour(el){const LIM=ROWS_CAP-24;const ws=words(el.dataset.full);let i=0;const put=k=>{const t=ws.slice(k).join(' ');el.innerHTML=(k>0?'<span class="lead">…</span>':'')+esc(k>0?t.charAt(0).toLowerCase()+t.slice(1):t);};put(0);while(el.offsetHeight>LIM&&i<ws.length-1){i++;put(i);}}
 const sysMsg=e=>`<div class="gline"><div class="gb sys" data-proto-id="grace-offline-bubble">${TAIL_L}<span class="gtxt">${esc(e.sys)}</span><button class="a-btn" data-netfix>${netBtn()}</button></div></div>`;
-const NEEDS={refused:['SignInAgainNeeded','Your Grace sign-in is no longer accepted. Sign in again to talk with Grace.','Sign in again'],ended:['PlanLapsed','Your Grace plan has ended, so she can’t talk with you.','See my plan'],due:['PaymentFailed','A payment for Grace didn’t go through. She still works for now.','Fix the payment'],unpaid:['PlanNotPaid','Your Grace plan isn’t paid, so she can’t talk with you.','Fix the payment'],used:['AllowanceUsed','Grace has used up her talking and answers for now.','See my plan']};
+const NEEDS={none:['PlanNeeded','Grace needs a plan before she can talk with you.','See my plan'],refused:['SignInAgainNeeded','Your Grace sign-in is no longer accepted. Sign in again to talk with Grace.','Sign in again'],ended:['PlanLapsed','Your Grace plan has ended, so she can’t talk with you.','See my plan'],due:['PaymentFailed','A payment for Grace didn’t go through. She still works for now.','Fix the payment'],unpaid:['PlanNotPaid','Your Grace plan isn’t paid, so she can’t talk with you.','Fix the payment'],used:['AllowanceUsed','Grace has used up her talking and answers for now.','See my plan']};
 const acctNeed=()=>typeof X==='undefined'?null:NEEDS[X.me.refused?'refused':X.me.plan]||null;
 const needMsg=n=>`<div class="gline"><div class="gb sys" data-proto-id="grace-account-need" role="status">${TAIL_L}<span class="gtxt">${esc(n[1])}</span><button class="a-btn" data-needfix data-story='spec/app/setup.md, "Story: Know when my Grace account needs me"' data-quint="accountNeedAction">${n[2]}</button></div></div>`;
 const sysNow=()=>typeof X!=='undefined'&&!X.online&&S.sys&&S.sys.drop===X.drop?S.sys:null;
@@ -1326,13 +1326,19 @@ function cap(s){return s.charAt(0).toUpperCase()+s.slice(1);}
 function meDone(){return X.me.signed&&X.me.sub;}
 function meFmt(d){return d.length>6?`(${d.slice(0,3)}) ${d.slice(3,6)}-${d.slice(6)}`:d.length>3?`(${d.slice(0,3)}) ${d.slice(3)}`:d;}
 function meCheck(){return axi('check',24,3);}
-const PLANS={included:['Active','Grace is free. You won’t be charged.'],renews:['Active','Renews on January 15'],ending:['Active','Ends on January 15'],used:['Active','Used up until January 15'],due:['Payment didn’t go through','Works until December 28'],unpaid:['Not paid',''],ended:['Ended','Ended on December 15']};
+const PLANS={included:['Active','Grace is free. You won’t be charged.'],renews:['Active','Renews on January 15'],ending:['Active','Ends on January 15'],used:['Active','Used up until January 15'],due:['Payment didn’t go through','Works until December 28'],unpaid:['Not paid',''],ended:['Ended','Ended on December 15'],none:['Inactive','']};
+function payPart(M){const due=M.plan==='due'||M.plan==='unpaid',none=M.plan==='ended'||M.plan==='none',sub=due||['renews','ending','used','ended'].includes(M.plan);
+ const ST=`data-story='spec/app/setup.md, "Story: Sign in to Grace and manage my subscription"' data-quint="mayOpenPaymentPage"`,wait=M.payTold&&(due||none)?'<div class="a-b" role="status" style="margin-top:22px">No payment has reached Grace yet. If you just paid, it can take a minute.</div>':'';
+ const code=M.payCode&&none?`<div class="a-panel" style="margin-top:22px"><h3 class="a-h">Someone else can pay</h3><div class="a-b" style="margin-top:8px">They point their phone’s camera at this code and pay on Stripe’s own page.</div><div role="img" aria-label="Code for the payment page" style="width:220px;height:220px;margin:18px 0;border:3px dashed var(--border);border-radius:18px;display:flex;align-items:center;justify-content:center" class="a-s">Payment code</div><div class="a-s">This code works until tomorrow at 2:15 PM. Your plan changes here once the payment arrives.</div><div class="a-btns" style="margin-top:14px"><button class="a-btn" data-ax="paydone">Done</button></div></div>`:'';
+ return wait+(none?`<div class="a-b" style="margin-top:22px">You pay on Stripe’s own page, in your tablet’s browser. Grace never sees the card.</div><div class="a-btns" style="margin-top:14px"><button class="a-btn prom" data-ax="payhere" ${ST}>Pay here</button><button class="a-btn" data-ax="payother" ${ST}>Someone else will pay</button></div>`:'')+
+  (sub?`<div class="a-b" style="margin-top:22px">This opens Grace’s website. Sign in there with the same account to change your card or cancel.</div><div class="a-btns" style="margin-top:14px"><button class="a-btn${due?' prom':''}" data-ax="paycard" ${ST}>${due?'Fix the payment':'Manage subscription'}</button></div>`:'')+code;}
 function mePage(){const M=X.me,plan=PLANS[M.plan]||PLANS.included;
  const an=acctNeed(),say=an?`<div class="a-panel" role="status" data-story='spec/app/setup.md, "Story: Know when my Grace account needs me"' data-quint="accountNeedWords" style="margin-bottom:22px"><div class="a-b">${an[1]}</div></div>`:'';
  if(M.refused)return say+`<div class="a-btns"><button class="a-btn prom" data-ax="meagain">Sign in again</button></div>`;
  if(meDone())return say+`<div class="a-h2">Signed in</div>
   <div class="me-row"><span style="display:flex;color:var(--primary)">${axi('users',28,2)}</span><div><div class="rt">${esc(M.num)}</div><div class="rs">Your mobile number</div></div></div>
   <div class="me-row" data-story='spec/app/setup.md, "Story: Sign in to Grace and manage my subscription"'><span style="display:flex;color:var(--primary)">${axi(plan[0]==='Active'?'check':'alert',28,2.4)}</span><div><div class="rt">Subscription</div>${plan[1]?`<div class="rs">${plan[1]}</div>`:''}</div><span class="me-ok"${plan[0]==='Active'?'':' style="color:var(--muted-foreground)"'}>${plan[0]}</span></div>
+  ${payPart(M)}
   <div class="a-btns" style="margin-top:22px"><button class="a-btn warn" data-ax="meout">Sign out</button></div>`;
  const st=M.step,s1on=st==='num',s2on=st==='code',s3on=st==='sub';
  const c1=s1on?`<div class="stp on"><span class="n">1</span><div class="b"><div class="t">Your mobile number</div><div class="d">We’ll text you a code to check it’s you. No password. New or already using Grace? Use your mobile number either way.</div>
@@ -1546,6 +1552,9 @@ function axClick(e){const t=e.target.closest('[data-ax]');if(!t)return;const [k,
   case 'meok':{const M=X.me,c=M.code;M.err='';if(c.length!==6){M.err='Type all 6 numbers from the text.';break;}if(c==='000000'){M.err=M.resent?'Those numbers don’t match. Use the code in your last text.':'Those numbers don’t match. Check your text and try again.';break;}if(c==='111111'){M.err='That code has expired. Codes only work for 5 minutes.';M.old=true;break;}M.signed=true;M.step='sub';axToast('You’re signed in. One more step.');break;}
   case 'mescok':{const M=X.me,c=M.sc.replace(/-/g,'');M.err='';if(!c.length){M.err='Type the code from your card first.';break;}if(c.length!==16){M.err='That’s '+c.length+' of the 16 letters and numbers. Check the card for the rest.';break;}if(c.startsWith('0000')){M.err='That code didn’t work. Check it against the card and try again.';break;}M.sub=true;M.noCode=false;axToast('Your code worked. Grace is on.');break;}
   case 'menocode':X.me.noCode=!X.me.noCode;break;
+  case 'payhere':case 'paycard':X.me.payTold=true;axToast(k==='payhere'?'Stripe’s page opens in the tablet’s browser':'Grace’s website opens in the tablet’s browser');break;
+  case 'payother':X.me.payCode=true;X.me.payTold=true;break;
+  case 'paydone':X.me.payCode=false;break;
   case 'meagain':Object.assign(X.me,{signed:false,sub:false,refused:false,step:'num',input:'',code:'',sc:'',err:'',dlg:false});break;
   case 'meout':X.me.dlg=true;break;case 'meoutno':X.me.dlg=false;break;
   case 'meoutyes':Object.assign(X.me,{signed:false,sub:false,step:'num',input:'',code:'',sc:'',err:'',dlg:false});X.acc.link=null;axToast('Signed out');break;
@@ -1838,7 +1847,7 @@ function applyHashRoute(){
  Object.assign(X.acc,{page:null,sheet:null,dlg:null,link:null});
  Object.assign(S,{open:false,mini:false,expanded:false,guide:null,cursor:null,view:'home',sys:null,queue:[],resume:null,_offPage:false,_retry:false});
  drawPop();drawSleep();
- if(h.startsWith('account')){const p=h.slice(8);S.view='settings';X.set.page='Account';Object.assign(X.me,{plan:p in PLANS?p:'included',refused:p==='refused'});render();return;}
+ if(h.startsWith('account')){const p=h.slice(8);S.view='settings';X.set.page='Account';Object.assign(X.me,{plan:p in PLANS?p:'included',refused:p==='refused',payTold:false,payCode:false});render();return;}
  switch(h){
   case 'home':hmGo(0,true);break;
   case 'grace':openGrace();return;

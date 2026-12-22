@@ -284,6 +284,10 @@ public final class GraceAccount extends ElizaSignInPlugin {
   GraceOwnerRead.accountRequest(getContext(), call, ACCOUNT);
  }
 
+ @PluginMethod public void openPaymentPage(PluginCall call) {
+  GraceOwnerRead.openPaymentPage(getActivity(), call);
+ }
+
  @PluginMethod public void enclaveRequest(PluginCall call) {
   GraceEnclaveRequest.run(getContext(), call);
  }

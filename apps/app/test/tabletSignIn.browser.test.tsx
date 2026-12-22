@@ -3,12 +3,13 @@ import { Effect, Latch, Layer, ManagedRuntime, Schema } from "effect";
 import { TestClock } from "effect/testing";
 import { act } from "react";
 import { expect, it, onTestFinished, vi } from "vitest";
+import { encode } from "uqr";
 import { cdp, page, userEvent } from "vitest/browser";
 import type { AccountStatus, TabletEnclaveRequest } from "../src/accountPlugin.ts";
 import { application } from "../src/app.vibe";
 import { CarePlatform } from "../src/carePlatform.vibe";
 import { testRidesFixture } from "./careFixtures.ts";
-import { AccountActions } from "../src/graceAccount.vibe";
+import { AccountActions, webOrigin } from "../src/graceAccount.vibe";
 import type { PasswordVault } from "../src/passwords.vibe";
 import type { PasswordBackupPlugin } from "../src/surfacePlugin.ts";
 import { actOnScreen, browserBillingSnapshot, mockNetworkReach, startQaProbes, tabletView } from "./screen.tsx";
@@ -617,6 +618,84 @@ it('One account state shows at a time, with one sentence and one step (spec/app/
     await expect.element(button(`Close ${surface}`)).toBeVisible();
   }
 });
+
+// spec/app/setup.md, "Paying happens on Stripe's own page, which only her tap opens"
+it('Pay on Stripe’s own page, or let someone else pay (spec/app/setup.md, "Story: Sign in to Grace and manage my subscription")', async () => {
+  const reader = { id: "payer-reader", email: "reader@example.test" };
+  const now = Date.now();
+  let snapshot: unknown = browserBillingSnapshot().data;
+  let checkoutUrl = "https://checkout.stripe.com.example.test/c/pay/other";
+  let profileReads = 0;
+  const checkouts: unknown[] = [];
+  const opened: string[] = [];
+  const reply = (value: unknown) => Promise.resolve({ status: 200, body: JSON.stringify(value) });
+  const runtime = ManagedRuntime.make(application(undefined, undefined, {
+    native: true,
+    account: {
+      ...signedInTablet(reader.id, "pay-lease"),
+      openPaymentPage: ({ url }) => { opened.push(url); return Promise.resolve(); },
+      accountRequest: (request) => {
+        if (request.action === "profile") {
+          profileReads += 1;
+          return reply({ success: true, data: reader });
+        }
+        if (request.action === "checkout") {
+          checkouts.push(request);
+          return reply({ status: "open", commandId: "command", checkoutUrl, sessionId: "session", expiresAt: now + day });
+        }
+        return reply(request.action === "plans" ? { plans: [{ key: "plus_monthly" }] } : { data: snapshot });
+      },
+    },
+  }));
+  const view = tabletView(runtime);
+  onTestFinished(view.dispose);
+  await view.render();
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  const awaited = page.getByText("No payment has reached Grace yet. If you just paid, it can take a minute.", { exact: true });
+  const comeBack = async () => {
+    const before = profileReads;
+    await act(() => { document.dispatchEvent(new Event("visibilitychange")); return Promise.resolve(); });
+    await expect.poll(() => profileReads).toBeGreaterThan(before);
+  };
+  await act(() => runtime.runPromise(Effect.flatMap(Workspaces, (workspace) => workspace.send({ type: "chooseSettingsPage", page: "AccountSettings" }, sentBy("Person")))));
+  await expect.element(button("Pay here")).toHaveAttribute("data-story", 'spec/app/setup.md, "Story: Sign in to Grace and manage my subscription"');
+  await expect.element(button("Pay here")).toHaveAttribute("data-quint", "mayOpenPaymentPage");
+  await expect.element(button("Manage subscription")).not.toBeInTheDocument();
+  expect(checkouts).toEqual([]);
+
+  await act(() => userEvent.click(button("Pay here")));
+  await expect.element(page.getByText("Grace couldn’t open the payment page. Try again.")).toBeVisible();
+  await expect.element(awaited).not.toBeInTheDocument();
+  expect(opened).toEqual([]);
+
+  checkoutUrl = "https://checkout.stripe.com/c/pay/cs_test_reader";
+  await act(() => userEvent.click(button("Pay here")));
+  await expect.poll(() => opened).toEqual([checkoutUrl]);
+  expect(checkouts[1]).toEqual({ action: "checkout", accountId: reader.id, idempotencyKey: expect.stringMatching(/^[\w-]{36}$/) });
+  await comeBack();
+  await expect.element(awaited).toBeVisible();
+  await expect.element(page.getByText("Inactive", { exact: true })).toBeVisible();
+
+  await act(() => userEvent.click(button("Someone else will pay")));
+  const code = page.getByRole("img", { name: "Code for the payment page" });
+  await expect.element(code).toBeVisible();
+  const { data } = encode(checkoutUrl, { border: 4 });
+  expect(code.element().querySelector("path")?.getAttribute("d")?.split("M").length).toBe(data.flat().filter(Boolean).length + 1);
+  expect(opened).toHaveLength(1);
+  snapshot = subscribedSnapshot(now, "active");
+  await expect.element(page.getByText("Renews on", { exact: true }), { timeout: 25_000 }).toBeVisible();
+  await expect.element(code).not.toBeInTheDocument();
+  await expect.element(awaited).not.toBeInTheDocument();
+  await expect.element(button("Pay here")).not.toBeInTheDocument();
+  await expect.element(button("Manage subscription")).toBeVisible();
+
+  snapshot = subscribedSnapshot(now, "past_due");
+  await act(() => runtime.runPromise(Effect.flatMap(AccountActions, (actions) => actions.run({ kind: "refresh" }))));
+  await act(() => userEvent.click(button("Fix the payment")));
+  await expect.poll(() => opened).toEqual([checkoutUrl, `${webOrigin}/#account`]);
+  expect(checkouts).toHaveLength(3);
+  await expect.element(awaited).toBeVisible();
+}, 60_000);
 
 it('Keep the old account while upgrading mail access (spec/app/setup.md, "An enrolled tablet offers one sign-in to update mail and calendar access")', async () => {
   let phase: "hosted" | "required" | "signInPending" | "acknowledgmentPending" | undefined = "hosted";

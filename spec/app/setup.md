@@ -566,8 +566,10 @@ the browser checks again that the same request still has her confirmation,
 through tabletSignInConfirmed, so a late reply cannot reopen a cancelled
 request.
 
-A tablet signed in with its own session keeps Account in the app. Checkout
-and the Stripe customer portal are offered on the web account. That Settings
+A tablet signed in with its own session keeps Account in the app. It offers
+checkout for its own account, and the [payment page](#paying-happens-on-stripes-own-page-which-only-her-tap-opens)
+opens outside Grace. The Stripe customer portal is offered on the web account
+only, because it needs a fresh sign-in there. That Settings
 opens Account without a network connection is [the device
 shell](./shell.md)'s "Settings and rail popovers preserve the surface
 underneath": no connectivity check gates opening Settings. Account details
@@ -607,6 +609,7 @@ type AccountSource = TabletSession | GraceService
 type TabletSignIn = NoTabletSignIn | TabletSignInAsked | TabletSignInConfirmed({ accountId: str })
 pure def mayStartCheckout(account: GraceAccount): bool = match account {
   | GraceSignedIn(info) => planOffersCheckout(info.plan)
+  | GraceDeviceSignedIn(_) => planOffersCheckout(subscriptionPlan(account))
   | _ => false
 }
 pure def mayOpenBillingPortal(account: GraceAccount): bool = match account {
@@ -646,7 +649,8 @@ pure def isTabletSignedIn(account: GraceAccount): bool = match account {
   | _ => false
 }
 pure def lawCheckoutAndPortalAreWebActions(account: GraceAccount): bool =
-  isTabletSignedIn(account) implies (not(mayStartCheckout(account)) and not(mayOpenBillingPortal(account)))
+  isTabletSignedIn(account) implies
+    (not(mayOpenBillingPortal(account)) and (mayStartCheckout(account) implies planOffersCheckout(subscriptionPlan(account))))
 pure def linkUnknown(link: GoogleLink): bool = match link {
   | GoogleLinkUnknown => true
   | _ => false
@@ -725,7 +729,9 @@ pure val reportValues: Set[GraceAccount] = Set(
   GraceSignedIn({ accountId: "known", email: "person@example.com", plan: planWith(PlanNone, 0, false, false) }),
   GraceSignedIn({ accountId: "known", email: "person@example.com", plan: planNotRead }),
   GraceSignedIn({ accountId: "other", email: "", plan: planWith(PlanIncluded, 0, false, false) }),
-  GraceSignedIn({ accountId: "other", email: "", plan: planWith(PlanPaymentDue, 1500, false, true) })
+  GraceSignedIn({ accountId: "other", email: "", plan: planWith(PlanPaymentDue, 1500, false, true) }),
+  tabletAccount(LeaseUpgradeNotRequired, TabletAccountKnown({ accountId: "known", email: "", plan: planWith(PlanEnded, 0, true, true) })),
+  tabletAccount(LeaseUpgradeNotRequired, TabletAccountKnown({ accountId: "known", email: "", plan: planWith(PlanUnpaid, 0, false, true) }))
 )
 pure val accountValues: Set[GraceAccount] = reportValues
 pure val accountIdValues: Set[str] = Set("", "known", "other")
@@ -735,6 +741,7 @@ pure val mailLeaseValues: Set[MailLeaseUpgradePhase] = Set(LeaseUpgradeNotRequir
 pure def lawAnActivePlanDoesNotOfferCheckout(account: GraceAccount): bool =
   match account {
     | GraceSignedIn(info) => (hasActiveSubscription(account) or paymentNeeded(info.plan)) implies not(mayStartCheckout(account))
+    | GraceDeviceSignedIn(_) => (hasActiveSubscription(account) or paymentNeeded(subscriptionPlan(account))) implies not(mayStartCheckout(account))
     | _ => true
   }
 pure def lawAReturningCustomerMayManageAndSubscribeAgain(accountId: str, email: str): bool =
@@ -860,6 +867,52 @@ pure def lawAnUnpaidPlanPaysForNothing(billing: BillingFacts): bool =
   billing.subscription == SubscriptionUnpaid implies (not(paysNow(planFrom(billing).standing)) and planFrom(billing).allowanceBackAt == 0)
 pure def lawAPaymentProblemOffersAWayToPay(billing: BillingFacts): bool =
   (billing.sellsPlans and paymentNeeded(planFrom(billing))) implies planFrom(billing).portal
+```
+
+### Paying happens on Stripe's own page, which only her tap opens
+
+A tablet whose account has no plan, or whose plan ended, offers Pay here and
+Someone else will pay. Pay here opens Stripe's page in the tablet's own
+browser, never in the browser that Grace can read or act in. Someone else
+will pay shows the same page as a code to scan with a phone, with the time it
+stops working. When there is a subscription already, Fix the payment, or
+Manage subscription, opens Grace's website in the tablet's own browser, where
+she signs in again and then changes her card or cancels on Stripe's page.
+
+Only her own tap opens any of these pages. Grace has no step that opens one,
+and Grace never types a card, fills a field or presses a button there. The
+tablet opens only Stripe's checkout address or Grace's own account address.
+
+Closing the page is not a payment, and neither is coming back from it. The
+tablet reads the plan again when she returns, and every few seconds for a
+while after a payment page or code was shown, and says that no payment has
+arrived until the Grace service reports the plan.
+
+```quint
+type PaymentStep = PayHere | SomeoneElsePays | ChangeCard
+type PaymentOpener = HerTap | GraceStep
+pure def offersPaymentStep(account: GraceAccount, paymentStep: PaymentStep): bool = match paymentStep {
+  | PayHere => mayStartCheckout(account)
+  | SomeoneElsePays => isTabletSignedIn(account) and mayStartCheckout(account)
+  | ChangeCard => isTabletSignedIn(account) and subscriptionPlan(account).portal
+}
+pure def mayOpenPaymentPage(account: GraceAccount, paymentStep: PaymentStep, opener: PaymentOpener): bool =
+  opener == HerTap and offersPaymentStep(account, paymentStep)
+pure def paymentAwaited(account: GraceAccount): bool =
+  val plan = subscriptionPlan(account)
+  planOffersCheckout(plan) or paymentNeeded(plan)
+pure val paymentCheckMs = 15000
+pure val paymentChecks = 40
+pure val paymentAwaitedWords = "No payment has reached Grace yet. If you just paid, it can take a minute."
+pure def lawGraceNeverOpensAPaymentPage(account: GraceAccount, paymentStep: PaymentStep): bool =
+  not(mayOpenPaymentPage(account, paymentStep, GraceStep))
+pure def lawAnAwaitedPaymentIsNeverShownAsPaid(account: GraceAccount): bool =
+  paymentAwaited(account) implies not(Set(PlanActive, PlanEnding, PlanIncluded).contains(subscriptionPlan(account).standing))
+pure def lawAPaymentProblemCanBeFixedFromTheTablet(billing: BillingFacts): bool =
+  val plan = planFrom(billing)
+  (billing.sellsPlans and paymentNeeded(plan)) implies
+    offersPaymentStep(tabletAccount(LeaseUpgradeNotRequired, TabletAccountKnown({ accountId: "known", email: "", plan: plan })), ChangeCard)
+pure val paymentStepValues: Set[PaymentStep] = Set(PayHere, SomeoneElsePays, ChangeCard)
 ```
 
 ### A signed-in account with an inactive subscription can redeem a membership code
@@ -1108,9 +1161,9 @@ to be wrong. [The waiting notice](./notices.md), Grace's window and Account
 read this one state, and Email and Calendar name a refused sign-in with it.
 Without the internet only the no-internet message shows. When the tablet is
 back online, a state that was shown and a check that failed are read afresh.
-While set-up shows, its own steps ask for
-the sign-in and the plan. Before set-up has ended, a tablet that was never
-signed in or never had a plan is not told again on Home or in Grace's window.
+While set-up shows, its own steps ask for the sign-in and the plan. Before
+set-up has ended, a tablet that was never signed in or never had a plan is
+not told again on Home or in Grace's window.
 
 ```quint
 type AccountNeed = NoAccountNeed | SignInNeeded | SignInAgainNeeded | PlanNeeded | PlanLapsed | PaymentFailed | PlanNotPaid | AllowanceUsed
@@ -1142,14 +1195,14 @@ pure def lawARefusedSignInAsksForANewOne(account: GraceAccount): bool =
 
 ### Each state has one sentence and one action
 
-Home, Grace's window and Account show the same sentence. The button
-on Home and in Grace's window opens Settings › Account, where she can do what
-the sentence asks. The sentence never says that she is offline, never
-promises a date and never says that a payment was made. In Grace's window it
-is the tablet's own message below the chat, as the no-internet message is, so
-it is not in the transcript and Grace never reads it as her own. It shows
-there only when it stops Grace from talking, so a payment that failed while
-Grace still works is told on Home and in Account.
+Home, Grace's window and Account show the same sentence. The button on Home
+and in Grace's window opens Settings › Account, where she can do what the
+sentence asks. The sentence never says that she is offline, never promises a
+date and never says that a payment was made. In Grace's window it is the
+tablet's own message below the chat, as the no-internet message is, so it is
+not in the transcript and Grace never reads it as her own. It shows there
+only when it stops Grace from talking, so a payment that failed while Grace
+still works is told on Home and in Account.
 
 When a reply or her voice is refused for the account or its plan, Grace says
 only that she could not answer, and the tablet reads the account again so that
@@ -1995,6 +2048,7 @@ pure val graceAccountConnectGoogleCall: NativeCall = { plugin: "GraceAccount", m
 pure val graceAccountDisconnectGoogleCall: NativeCall = { plugin: "GraceAccount", method: "disconnectGoogle", does: "reportGraceAccount", as: "", platforms: Set(Android, Desktop), permissions: Set(Network), machine: reflected }
 pure val graceAccountSendSignInCodeCall: NativeCall = { plugin: "GraceAccount", method: "sendSignInCode", does: "", as: "", platforms: Set(Android, Desktop), permissions: Set(Network), machine: reflected }
 pure val graceAccountVerifySignInCodeCall: NativeCall = { plugin: "GraceAccount", method: "verifySignInCode", does: "reportGraceAccount", as: "", platforms: Set(Android, Desktop), permissions: Set(Network, Keychain), machine: reflected }
+pure val graceAccountOpenPaymentPageCall: NativeCall = { plugin: "GraceAccount", method: "openPaymentPage", does: "", as: "", platforms: Set(Android), permissions: Set(Network), machine: reflected }
 pure val graceAccountReadGoogleCall: NativeCall = { plugin: "GraceAccount", method: "readGoogle", does: "", as: "", platforms: Set(Android, Desktop), permissions: Set(Network), machine: reflected }
 pure val graceAccountEnclaveRequestCall: NativeCall = { plugin: "GraceAccount", method: "enclaveRequest", does: "", as: "", platforms: Set(Android, Desktop), permissions: Set(Network), machine: reflected }
 pure val graceAccountStartSpeechCall: NativeCall = { plugin: "GraceAccount", method: "startSpeech", does: "", as: "", platforms: Set(Android, Desktop), permissions: Set(Network), machine: reflected }

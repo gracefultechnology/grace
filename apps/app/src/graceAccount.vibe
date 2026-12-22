@@ -8,8 +8,8 @@ import {
   validDeviceCallbackCode,
 } from "./accountAuth.egress.vibe"
 import {
-  graceAccountBeginSignInCall, graceAccountCleanupLegacyCall, graceAccountConnectGoogleCall, graceAccountDisconnectGoogleCall, graceAccountReadGoogleCall, graceAccountSendSignInCodeCall, graceAccountSignOutCall, graceAccountStatusCall,
-  type BillingFacts, type GoogleLink, type GraceAccount, accountDetails, accountDetailsShown, googleAddress, googlePermissions, type GracePlan, type MailLeaseUpgradePhase, Schemas as SetupSchemas, type SecretRedemptionCode, type SecretSignInCode, type TabletAccountDetails, type TabletMailAuthority, hasActiveSubscription, isTheRequestsOwnReturn, Machine as Setup, mayBeginMailLeaseUpgrade, mayCancelMailLeaseUpgrade, mayCleanupLegacySignIn, mayOfferGoogleLink, mayOpenBillingPortal, mayRedeemMembershipCode, mayStartCheckout, mayStartGoogleConsent, mayStartGoogleSignIn, mayUseTabletEmailCode, planFrom, planNotRead, readsAccountOnceOnline, type SubscriptionState, tabletAccount, tabletSignInConfirmed, webAccountId
+  graceAccountBeginSignInCall, graceAccountCleanupLegacyCall, graceAccountConnectGoogleCall, graceAccountDisconnectGoogleCall, graceAccountOpenPaymentPageCall, graceAccountReadGoogleCall, graceAccountSendSignInCodeCall, graceAccountSignOutCall, graceAccountStatusCall,
+  type BillingFacts, type GoogleLink, type GraceAccount, accountDetails, accountDetailsShown, googleAddress, googlePermissions, type GracePlan, type MailLeaseUpgradePhase, Schemas as SetupSchemas, type SecretRedemptionCode, type SecretSignInCode, type TabletAccountDetails, type TabletMailAuthority, hasActiveSubscription, isTheRequestsOwnReturn, Machine as Setup, mayBeginMailLeaseUpgrade, mayCancelMailLeaseUpgrade, mayCleanupLegacySignIn, mayOfferGoogleLink, mayOpenBillingPortal, mayOpenPaymentPage, mayRedeemMembershipCode, mayStartCheckout, mayStartGoogleConsent, mayStartGoogleSignIn, mayUseTabletEmailCode, paymentAwaited, paymentCheckMs, paymentChecks, type PaymentStep, planFrom, planNotRead, readsAccountOnceOnline, type SubscriptionState, tabletAccount, tabletSignInConfirmed, webAccountId
 } from "../gen/app__setup.effect.vibe"
 import { refusedForAccount } from "../gen/app__conversation.effect.vibe"
 import { gracePrivateViewProtectCall } from "../gen/app__shell.effect.vibe"
@@ -124,6 +124,7 @@ type AccountOperation =
   | { kind: "redeemMembershipCode"; code: SecretRedemptionCode; expectedAccountId: string }
   | { kind: "connectGoogle"; expectedEmail: string }
   | { kind: "verifyCode"; provider: CodeProvider; address: string; code: SecretSignInCode }
+export type PayerPage = { readonly url: string; readonly expiresAt: number }
 export type Operation = AccountOperation | UpgradeOperation
 type Transport = {
   request<P extends AccountRequest>(path: P, method: typeof accountRequests[P], body?: Record<string, string | boolean>): Response!unknown
@@ -133,6 +134,7 @@ type Transport = {
 
 export service AccountActions {
   run(operation: Operation): boolean!!
+  payerPage(): (PayerPage | undefined)!!
   readTabletGoogle(owner: TabletMailAuthority, route: TabletGoogleRead, query: Record<string, string>): Response!unknown
 }
 
@@ -316,21 +318,37 @@ effect function connectGoogle(transport: Transport, expectedEmail: string) {
 }
 
 effect function openBilling(transport: Transport, operation: "checkout" | "portal") {
-  const url = operation === "portal"
-    ? (try decode(try accepted(transport, "/api/v1/subscriptions/portal", "POST"), Destination)).url
-    : (try checkoutUrl(transport))
-  const destination = URL.parse(url)
-  const origin = allowedOrigin(operation === "checkout" ? stripeCheckoutOrigin : stripePortalOrigin)
-  if (destination === null || destination.origin !== origin || destination.username !== "" || destination.password !== "") throw new AccountRequestFailed()
+  const idempotencyKey = try Effect.try(() => webView.window.crypto.randomUUID())
+  const destination = operation === "portal"
+    ? (try stripePage((try decode(try accepted(transport, "/api/v1/subscriptions/portal", "POST"), Destination)).url, stripePortalOrigin))
+    : (try checkoutPage(try accepted(transport, "/api/v1/subscriptions/checkout", "POST", { planKey: gracePlus, idempotencyKey, presentation: "shared" }))).destination
   try transport.openExternal(destination)
 }
 
-effect function checkoutUrl(transport: Transport) {
-  const idempotencyKey = try Effect.try(() => webView.window.crypto.randomUUID())
-  const response = try accepted(transport, "/api/v1/subscriptions/checkout", "POST", { planKey: gracePlus, idempotencyKey, presentation: "shared" })
+effect function stripePage(url: string, origin: string) {
+  const destination = URL.parse(url)
+  if (destination === null || destination.origin !== allowedOrigin(origin) || destination.username !== "" || destination.password !== "") throw new AccountRequestFailed()
+  return destination
+}
+
+effect function checkoutPage(response: Response) {
   const checkout = try checkoutFromResponse(try tryPromise(() => response.json()))
   if (checkout.status !== "open" || !("checkoutUrl" in checkout)) throw new AccountRequestFailed()
-  return checkout.checkoutUrl
+  return { destination: try stripePage(checkout.checkoutUrl, stripeCheckoutOrigin), expiresAt: checkout.expiresAt }
+}
+
+// spec/app/setup.md, "Paying happens on Stripe's own page, which only her tap opens"
+effect function tabletCheckout(plugin: AccountBridge, account: GraceAccount, step: PaymentStep) {
+  const member = accountDetails(account)
+  if (member.tag !== "TabletAccountKnown" || !mayOpenPaymentPage(account, step, "HerTap")) throw new AccountRequestFailed()
+  const idempotencyKey = try Effect.try(() => webView.window.crypto.randomUUID())
+  return try checkoutPage(try tabletAccountRequest(plugin, { action: "checkout", accountId: member.accountId, idempotencyKey }))
+}
+
+effect function openPaymentPage(plugin: AccountBridge, url: string) {
+  const open = plugin.openPaymentPage?.bind(plugin)
+  if (open === undefined) throw new AccountRequestFailed()
+  try queryNativeCall(graceAccountOpenPaymentPageCall.instance, nativePlatformFor(graceAccountOpenPaymentPageCall.instance), () => tryPromise(() => open({ url })))
 }
 
 effect function tabletAccountReply(plugin: AccountBridge, request: TabletAccountRequest) {
@@ -408,6 +426,7 @@ export const graceAccount = (native: boolean, hasLocalConnector: boolean, plugin
   const workspace = try Workspaces
   const gate = try Semaphore.make(1)
   const tabletHandoff = try Semaphore.make(1)
+  const awaited = try SubscriptionRef.make(0)
   const attempt = try Ref.make(native ? undefined : (try pendingDevice()))
   if ((try Ref.get(attempt)) !== undefined) {
     setup.send({ type: "reportTabletSignIn", waiting: true }) catch () => undefined
@@ -518,6 +537,12 @@ export const graceAccount = (native: boolean, hasLocalConnector: boolean, plugin
         if (refreshed.tag !== "TabletAccountKnown" || refreshed.accountId !== accountId) return false
         const observed = (try setup.get()).googleLink
         return operation.kind === "connectGoogle" ? observed.tag === "GoogleLinkConnected" : observed.tag === "GoogleLinkReady"
+      }
+      if (operation.kind === "checkout" || operation.kind === "portal") {
+        if (operation.kind === "portal" && !mayOpenPaymentPage(current, "ChangeCard", "HerTap")) return false
+        try openPaymentPage(plugin, operation.kind === "portal" ? `${webOrigin}/#account` : (try tabletCheckout(plugin, current, "PayHere")).destination.href)
+        try SubscriptionRef.update(awaited, (count) => count + 1)
+        return true
       }
       if (operation.kind === "redeemMembershipCode" && mayRedeemMembershipCode(current)) {
         const { code, expectedAccountId: accountId } = operation
@@ -634,6 +659,17 @@ export const graceAccount = (native: boolean, hasLocalConnector: boolean, plugin
     try fork.scoped Stream.runForEach(online, effect () => {
       if (readsAccountOnceOnline((try setup.get()).graceAccount)) try gate.withPermit(refresh())
     })
+    // spec/app/setup.md, "Paying happens on Stripe's own page, which only her tap opens"
+    const paying = Stream.filter(SubscriptionRef.changes(awaited), (count) => count > 0)
+    const returned = Stream.filter(Stream.fromEventListener(webView.document, "visibilitychange"), () => !webView.hidden())
+    try fork.scoped Stream.runDrain(Stream.switchMap(paying, () => {
+      const checks = Stream.mergeAll([
+        Stream.as(returned, undefined),
+        Stream.as(Stream.take(Stream.drop(Stream.tick(paymentCheckMs), 1), paymentChecks), undefined),
+      ], { concurrency: "unbounded" })
+      const read = Stream.mapEffect(Stream.filter(checks, () => !webView.hidden()), () => gate.withPermit(refresh()))
+      return Stream.takeUntil(read, (account) => hasActiveSubscription(account) && !paymentAwaited(account))
+    }))
     // spec/app/conversation.md, "Each speech failure has its own written explanation"
     const refusals = Stream.filter(Stream.changes(Stream.map(workspace.changes, ({ assistant: { conversation } }) =>
       refusedForAccount(conversation) ? conversation.messages.length : 0)), (count) => count > 0)
@@ -656,7 +692,14 @@ export const graceAccount = (native: boolean, hasLocalConnector: boolean, plugin
     return (try gate.withPermit(refresh())).tag === "GraceDeviceSignedIn"
   }
 
-  return { readTabletGoogle, run: effect (operation) => {
+  const payerPage = () => gate.withPermit(effect {
+    if (!native || plugin === undefined) return undefined
+    const { destination, expiresAt } = try tabletCheckout(plugin, try refresh(), "SomeoneElsePays")
+    try SubscriptionRef.update(awaited, (count) => count + 1)
+    return { url: destination.href, expiresAt }
+  }) catch () => undefined
+
+  return { readTabletGoogle, payerPage, run: effect (operation) => {
     if (operation.kind === "beginLeaseUpgrade" || operation.kind === "cancelLeaseUpgrade") return upgrade(operation.kind) catch () => false
     return (operation.kind === "cancelDevice" && !native ? tabletHandoff : gate).withPermit(perform(operation)) catch () => false
   } }

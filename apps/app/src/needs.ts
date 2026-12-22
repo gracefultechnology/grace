@@ -3,7 +3,7 @@ import { Exit } from "effect";
 import { type Notices as NoticesState, settingsNeedsYou } from "../gen/app__notices.ts";
 import { useMachine } from "../gen/app__notices.react.ts";
 import { enabled, type Workspace } from "../gen/app__workspace.ts";
-import { type AccountNeed, accountNeedTold, type Setup } from "../gen/app__setup.ts";
+import { type AccountNeed, accountNeedShown, type Setup } from "../gen/app__setup.ts";
 import { useAccounts, useRuntime, useSetupSelector, useWorkspaceActions, useWorkspaceSelector } from "./useApp.ts";
 
 export const emailSettings = { type: "chooseSettingsPage", page: "EmailCalendarSettings" } as const;
@@ -21,11 +21,14 @@ export function useAddEmail() {
 }
 
 const accountSettings = { type: "chooseSettingsPage", page: "AccountSettings" } as const;
-const selectAccountNeed = (setup: Setup | undefined): AccountNeed => setup === undefined ? "NoAccountNeed" : accountNeedTold(setup);
+const selectOnline = (workspace: Workspace | undefined) => workspace?.device.connectivity === "Online";
+const selectNeedOnline = (setup: Setup | undefined): AccountNeed => setup === undefined ? "NoAccountNeed" : accountNeedShown(setup, true);
+const selectNeedOffline = (setup: Setup | undefined): AccountNeed => setup === undefined ? "NoAccountNeed" : accountNeedShown(setup, false);
 
 // spec/app/setup.md, "Story: Know when my Grace account needs me"
 export function useAccountNeed() {
-  const need = useSetupSelector(selectAccountNeed);
+  const online = useWorkspaceSelector(selectOnline);
+  const need = useSetupSelector(online ? selectNeedOnline : selectNeedOffline);
   const { current, send } = useWorkspaceActions();
   const open = () => {
     if (enabled(current(), { type: "closeGrace" }, "Person")) void send({ type: "closeGrace" });

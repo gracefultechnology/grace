@@ -1,11 +1,12 @@
-// spec/app/setup.md, "Each state has one sentence and one action"; spec/app/accounts.md, "Only a provider this tablet can finish is offered"; spec/app/setup.md, "Story: Sign in to Grace and manage my subscription"; spec/app/setup.md, "An enrolled tablet offers one sign-in to update mail and calendar access"; spec/app/setup.md, "Google sign-in stays with the surface that started it"; spec/app/setup.md, "Google mail and calendar access requires separate consent for the Grace account"
+// spec/app/setup.md, "Paying happens on Stripe's own page, which only her tap opens"; spec/app/setup.md, "Each state has one sentence and one action"; spec/app/accounts.md, "Only a provider this tablet can finish is offered"; spec/app/setup.md, "Story: Sign in to Grace and manage my subscription"; spec/app/setup.md, "An enrolled tablet offers one sign-in to update mail and calendar access"; spec/app/setup.md, "Google sign-in stays with the surface that started it"; spec/app/setup.md, "Google mail and calendar access requires separate consent for the Grace account"
 import { AccountFacts, Button, Dialog, DialogContent, DialogTitle, GraceOffer, Input, PageText, RetryNotice } from "@repo/ui";
 import { Effect, Exit, Schema } from "effect";
 import { useId, useState, useTransition } from "react";
 import { Schemas as SetupSchemas } from "../gen/app__setup.effect.vibe";
 import { useMachine } from "../gen/app__setup.react.ts";
-import { accountDetails, accountNeed, accountNeedWords, type GracePlan, googleSettings, mayBeginDeviceSignIn, mayBeginMailLeaseUpgrade, mayCancelMailLeaseUpgrade, mayCheckAccountAgain, mayCleanupLegacySignIn, mayOpenBillingPortal, mayRedeemMembershipCode, mayStartCheckout, mayUseTabletEmailCode, planDateWords, planWords, showsMailLeaseUpgrade, showsTabletSignIn, tabletSignInRejected } from "../gen/app__setup.ts";
-import { AccountActions, type Operation } from "./graceAccount.vibe";
+import { accountDetails, accountNeed, accountNeedWords, type GracePlan, googleSettings, hasActiveSubscription, mayBeginDeviceSignIn, mayBeginMailLeaseUpgrade, mayCancelMailLeaseUpgrade, mayCheckAccountAgain, mayCleanupLegacySignIn, mayOpenBillingPortal, mayOpenPaymentPage, mayRedeemMembershipCode, mayStartCheckout, mayUseTabletEmailCode, paymentAwaited, paymentAwaitedWords, paymentNeeded, planDateWords, planWords, showsMailLeaseUpgrade, showsTabletSignIn, tabletSignInRejected } from "../gen/app__setup.ts";
+import { AccountActions, type Operation, type PayerPage } from "./graceAccount.vibe";
+import { PayerCode } from "./PayerCode.tsx";
 import { useRuntime } from "./useApp.ts";
 import { companyInWords, graceAccountOffers, namesTogether, notReadyCompanies } from "./emailCompanies.ts";
 import { GraceSignInCode } from "./GraceSignInCode.tsx";
@@ -24,6 +25,8 @@ function planFacts({ standing, until, allowanceBackAt }: GracePlan) {
   ];
 }
 
+const paymentBinding = { "data-story": 'spec/app/setup.md, "Story: Sign in to Grace and manage my subscription"', "data-quint": "mayOpenPaymentPage" };
+
 function useAccountOperations() {
   const runtime = useRuntime();
   const setup = useMachine(runtime).state;
@@ -35,7 +38,13 @@ function useAccountOperations() {
     if (Exit.isSuccess(result) && result.value) onSuccess?.();
     else setFailed(operation.kind);
   });
-  return { setup, pending, failed, run };
+  const showPayer = (onShown: (page: PayerPage) => void) => startTransition(async () => {
+    setFailed(undefined);
+    const result = await runtime.runPromiseExit(Effect.flatMap(AccountActions, (actions) => actions.payerPage()));
+    if (Exit.isSuccess(result) && result.value !== undefined) onShown(result.value);
+    else setFailed("checkout");
+  });
+  return { setup, pending, failed, run, showPayer };
 }
 
 /** @model spec/app/setup.md */
@@ -95,7 +104,7 @@ export function GoogleConnection({ onSetUp, onAskGrace }: { onSetUp: () => void;
 
 /** @model spec/app/setup.md */
 export function GraceAccountSettings() {
-  const { setup, pending, failed, run: operate } = useAccountOperations();
+  const { setup, pending, failed, run: operate, showPayer } = useAccountOperations();
   const snapshot = setup?.graceAccount;
   const [returnFailed, setReturnFailed] = useState(() => {
     const params = new URLSearchParams(window.location.search);
@@ -105,6 +114,8 @@ export function GraceAccountSettings() {
   });
   const [confirmation, setConfirmation] = useState<"signOut" | "cleanupLegacySignIn">();
   const [provider, setProvider] = useState<"email" | "sms">();
+  const [payer, setPayer] = useState<PayerPage & { accountId: string }>();
+  const [paymentShownTo, setPaymentShownTo] = useState("");
   const membershipCodeId = useId();
   const run = (operation: Operation, onSuccess?: () => void) => {
     setReturnFailed("");
@@ -122,7 +133,13 @@ export function GraceAccountSettings() {
   const canRetry = snapshot !== undefined && mayCheckAccountAgain(snapshot);
   const rejected = snapshot !== undefined && tabletSignInRejected(snapshot);
   const need = snapshot === undefined ? "NoAccountNeed" : accountNeed(snapshot);
-  const failureMessage = failed === "signIn" || failed === "beginLeaseUpgrade" ? "Google sign-in didn’t finish. Try again." :
+  const memberId = member?.tag === "TabletAccountKnown" ? member.accountId : "";
+  const pay = (kind: "checkout" | "portal") => run({ kind }, () => setPaymentShownTo(memberId));
+  const paid = snapshot !== undefined && hasActiveSubscription(snapshot) && !paymentAwaited(snapshot);
+  if (paid && payer !== undefined) setPayer(undefined);
+  if (paid && !pending && paymentShownTo !== "") setPaymentShownTo("");
+  const onTablet = snapshot?.tag === "GraceDeviceSignedIn";
+  const failureMessage = failed === "checkout" || failed === "portal" ? "Grace couldn’t open the payment page. Try again." : failed === "signIn" || failed === "beginLeaseUpgrade" ? "Google sign-in didn’t finish. Try again." :
     failed === "sendCode" ? "Grace couldn’t send a sign-in code. Try again." :
     failed === "verifyCode" ? "Grace couldn’t verify your sign-in. Check the latest code or go back to sign in with Google." :
     failed === "redeemMembershipCode" ? "Grace couldn’t redeem that code. Check it and try again." : "Grace couldn’t finish that request. Try again.";
@@ -182,7 +199,24 @@ export function GraceAccountSettings() {
             { label: "Signed in", value: member.email || "Grace member" },
             ...planFacts(member.plan),
           ]} />
-          {mayStartCheckout(snapshot) && (
+          {paymentShownTo === member.accountId && paymentAwaited(snapshot) && <PageText role="status">{paymentAwaitedWords}</PageText>}
+          {onTablet && mayStartCheckout(snapshot) && (
+            <>
+              <PageText>You pay on Stripe’s own page, in your tablet’s browser. Grace never sees the card.</PageText>
+              <div className="flex max-w-full flex-wrap gap-3">
+                <Button variant="prominent" size="pill" {...paymentBinding} disabled={pending || confirmingSignOut || !mayOpenPaymentPage(snapshot, "PayHere", "HerTap")} onClick={() => pay("checkout")}>Pay here</Button>
+                <Button variant="tinted" size="pill" {...paymentBinding} disabled={pending || confirmingSignOut || !mayOpenPaymentPage(snapshot, "SomeoneElsePays", "HerTap")}
+                  onClick={() => showPayer((page) => { setPayer({ ...page, accountId: member.accountId }); setPaymentShownTo(member.accountId); })}>Someone else will pay</Button>
+              </div>
+            </>
+          )}
+          {mayOpenPaymentPage(snapshot, "ChangeCard", "HerTap") && (
+            <>
+              <PageText>This opens Grace’s website. Sign in there with the same account to change your card or cancel.</PageText>
+              <Button variant={paymentNeeded(member.plan) ? "prominent" : "tinted"} size="pill" {...paymentBinding} disabled={pending || confirmingSignOut} onClick={() => pay("portal")}>{paymentNeeded(member.plan) ? "Fix the payment" : "Manage subscription"}</Button>
+            </>
+          )}
+          {!onTablet && mayStartCheckout(snapshot) && (
             <Button variant="prominent" size="pill" disabled={pending || confirmingSignOut} onClick={() => run({ kind: "checkout" })}>Subscribe</Button>
           )}
           {mayOpenBillingPortal(snapshot) && (
@@ -206,6 +240,7 @@ export function GraceAccountSettings() {
           )}
         </>
       )}
+      {payer !== undefined && payer.accountId === memberId && snapshot !== undefined && mayOpenPaymentPage(snapshot, "SomeoneElsePays", "HerTap") && <PayerCode page={payer} onClose={() => setPayer(undefined)} />}
       {accountAction && (
         <>
           <Button variant="tinted-warn" size="pill" disabled={pending} onClick={() => setConfirmation(accountAction)}>{needsCleanup ? "Clear old sign-in" : "Sign out"}</Button>
