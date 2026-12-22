@@ -309,11 +309,18 @@ export function createDesktopFilesStore(): DesktopFilesStore {
   };
 }
 
+type PlaywrightBoundaryFrame = {
+  name(): string;
+  parentFrame(): PlaywrightBoundaryFrame | null;
+};
+
 export type PlaywrightBoundaryRouteRequest = {
   url(): string;
   method(): string;
   headers(): Record<string, string>;
   postDataBuffer(): Buffer | null;
+  isNavigationRequest(): boolean;
+  frame(): PlaywrightBoundaryFrame;
 };
 
 export type PlaywrightBoundaryRoute = {
@@ -361,15 +368,31 @@ async function forwardBoundaryRoute(route: PlaywrightBoundaryRoute, upstreamOrig
   await route.fulfill({ status: res.status, headers: outHeaders, body });
 }
 
+export const googleSignInOrigin = "https://accounts.google.com";
+
+export function refusesEmbeddedSignIn(url: string): boolean {
+  return URL.parse(url)?.origin === googleSignInOrigin;
+}
+
+function websiteNavigating(request: PlaywrightBoundaryRouteRequest): string | undefined {
+  if (!request.isNavigationRequest()) return undefined;
+  const frame = request.frame();
+  return frame.parentFrame()?.parentFrame() === null ? frame.name() : undefined;
+}
+
 export async function installEmulatedNetworkBoundaryRoutes(args: {
   readonly page: PlaywrightRoutablePage;
   readonly googleOrigin: string;
   readonly stripeOrigin: string;
+  readonly refuseSignIn?: (surfaceId: string, url: string) => void;
 }): Promise<void> {
   if (typeof args.page.route !== "function") return;
-  await args.page.route("https://accounts.google.com/**", (route) =>
-    forwardBoundaryRoute(route, args.googleOrigin),
-  );
+  await args.page.route(`${googleSignInOrigin}/**`, (route) => {
+    const website = args.refuseSignIn && websiteNavigating(route.request());
+    if (website === undefined) return forwardBoundaryRoute(route, args.googleOrigin);
+    args.refuseSignIn?.(website, route.request().url());
+    return route.fulfill({ status: 204 });
+  });
   await args.page.route("https://checkout.stripe.com/**", (route) =>
     forwardBoundaryRoute(route, args.stripeOrigin),
   );

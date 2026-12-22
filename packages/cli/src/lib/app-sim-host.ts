@@ -10,10 +10,12 @@ import { pathToFileURL } from "node:url";
 import {
   createDesktopFilesStore,
   createDesktopVaultStore,
+  googleSignInOrigin,
   installEmulatedNetworkBoundaryRoutes,
   isHopByHopHeader,
   proxyApiHttpRequest,
   proxyApiWebSocketUpgrade,
+  refusesEmbeddedSignIn,
   type DesktopFilesStore,
   type DesktopVaultStore,
   type PlaywrightRoutablePage,
@@ -130,6 +132,11 @@ export type PlaywrightFrameLike = {
   name(): string;
 };
 
+type SystemBrowserContext = {
+  newPage(): Promise<PlaywrightRoutablePage & { goto(url: string): Promise<unknown> }>;
+  close(): Promise<void>;
+};
+
 export type PlaywrightPageHostLike = PlaywrightRoutablePage & {
   mainFrame(): PlaywrightFrameLike;
   frames(): PlaywrightFrameLike[];
@@ -142,6 +149,8 @@ export type PlaywrightPageHostLike = PlaywrightRoutablePage & {
   on(event: string, listener: (...args: unknown[]) => void): void;
   context(): {
     newCDPSession(page: PlaywrightPageHostLike): Promise<CdpSessionLike>;
+    route?: PlaywrightRoutablePage["route"];
+    browser?(): { newContext(options: { ignoreHTTPSErrors: boolean }): Promise<SystemBrowserContext> } | null;
     addCookies?(
       cookies: readonly {
         readonly name: string;
@@ -747,7 +756,7 @@ function buildDesktopHostInitScript(config: {
     answerSitePermission: () => Promise.resolve({ granted: false, outcome: "denied" }),
     saveDownload: (options: Record<string, unknown>) => hostCall("saveDownload", options),
     openExternalLink: () => Promise.reject(Object.assign(new Error("External application unavailable"), { code: "EXTERNAL_APP_UNAVAILABLE" })),
-    openIdentityProvider: noop,
+    openIdentityProvider: (options: Record<string, unknown>) => hostCall("openIdentityProvider", options),
     purgeProfiles(options: Record<string, unknown>) {
       for (const id of [...frames.keys()]) ensureRemoved(id);
       return hostCall("purgeProfiles", options);
@@ -829,6 +838,7 @@ type HostRuntimeState = {
   readonly extractedFacts: Record<string, unknown>;
   readonly privateVerificationRequests: string[];
   readonly attachedSessions: CdpSessionLike[];
+  systemBrowser?: SystemBrowserContext;
   onBeforeAction?: (info: { readonly subaction: string; readonly label: string }) => Promise<void>;
   onAfterAction?: (info: { readonly subaction: string; readonly label: string }) => Promise<void>;
 };
@@ -933,7 +943,9 @@ type PageBridgeContext = {
   readonly frameIdToSurface: Map<string, string>;
   readonly pendingChoosers: Map<string, PlaywrightFileChooserLike>;
   readonly pendingDownloads: Map<string, { readonly surfaceId: string; readonly filename: string; readonly saved: Promise<boolean> }>;
+  readonly pendingSignIns: Map<string, { readonly requestId: string; readonly url: string }>;
   readonly pushToGrace: (event: string, payload: Record<string, unknown>) => void;
+  readonly openInSystemBrowser: (url: string) => Promise<void>;
   readonly resolveSurfaceFrame: (surfaceId: string) => Promise<CdpFrameNode["frame"]>;
   readonly evaluateInFrameWorld: (frame: CdpFrameNode["frame"], expression: string) => Promise<unknown>;
   activeSurfaceId: string;
@@ -1101,7 +1113,7 @@ async function dispatchSurfaceBridgeCall(
     bridge.knownSurfaceIds.add(surfaceId);
     bridge.activeSurfaceId = surfaceId;
     const rawUrl = asString(payload.url);
-    const resolvedUrl = rawUrl ? mapUrlThroughOriginProxies(bridge.state, rawUrl) : rawUrl;
+    const resolvedUrl = !rawUrl || refusesEmbeddedSignIn(rawUrl) ? rawUrl : mapUrlThroughOriginProxies(bridge.state, rawUrl);
     return resolvedUrl ? { resolvedUrl } : {};
   }
   if (method === "destroySurface" || method === "reconcileOwner" || method === "purgeProfiles") {
@@ -1113,12 +1125,14 @@ async function dispatchSurfaceBridgeCall(
       }
       bridge.surfaceToFrameId.delete(surfaceId);
       bridge.knownSurfaceIds.delete(surfaceId);
+      bridge.pendingSignIns.delete(surfaceId);
       return {};
     }
     bridge.worlds.clear();
     bridge.surfaceToFrameId.clear();
     bridge.frameIdToSurface.clear();
     bridge.knownSurfaceIds.clear();
+    bridge.pendingSignIns.clear();
     return method === "purgeProfiles" ? { clean: true } : {};
   }
   if (method === "goBack" || method === "goForward" || method === "reloadSurface") {
@@ -1149,6 +1163,14 @@ async function dispatchSurfaceBridgeCall(
     return {};
   }
   if (method === "answerDialog") return {};
+  // spec/app/websiteRequests.md, "A refused sign-in is explained with the option to continue in the tablet's browser"
+  if (method === "openIdentityProvider") {
+    const waiting = bridge.pendingSignIns.get(surfaceId);
+    if (!waiting || waiting.requestId !== asString(payload.requestId)) throw new Error("This sign-in page is no longer waiting");
+    bridge.pendingSignIns.delete(surfaceId);
+    await bridge.openInSystemBrowser(waiting.url);
+    return { status: "dispatched" };
+  }
   if (method === "readPage") {
     const frame = await bridge.resolveSurfaceFrame(surfaceId);
     const selector = asString(payload.selector);
@@ -1231,11 +1253,8 @@ async function attachSimPage(state: HostRuntimeState, page: PlaywrightPageHostLi
       { name: "eliza-session", value: state.simToken, url: state.appOrigin, httpOnly: true, secure: true, sameSite: "Lax" },
     ]);
   }
-  await installEmulatedNetworkBoundaryRoutes({
-    page,
-    googleOrigin: state.emulators.google.origin,
-    stripeOrigin: state.emulators.stripe.origin,
-  });
+  await state.systemBrowser?.close().catch(() => undefined);
+  state.systemBrowser = undefined;
 
   const session = await ctx.newCDPSession(page);
   state.attachedSessions.push(session);
@@ -1245,6 +1264,7 @@ async function attachSimPage(state: HostRuntimeState, page: PlaywrightPageHostLi
   const frameIdToSurface = new Map<string, string>();
   const pendingChoosers = new Map<string, PlaywrightFileChooserLike>();
   const pendingDownloads = new Map<string, { readonly surfaceId: string; readonly filename: string; readonly saved: Promise<boolean> }>();
+  const pendingSignIns = new Map<string, { readonly requestId: string; readonly url: string }>();
 
   await session.send("Page.enable");
 
@@ -1258,6 +1278,30 @@ async function attachSimPage(state: HostRuntimeState, page: PlaywrightPageHostLi
       },
       [event, payload] as const,
     ).catch(() => undefined);
+  };
+
+  const refuseSignIn = (surfaceId: string, url: string) => {
+    const requestId = `idp-${randomUUID()}`;
+    pendingSignIns.set(surfaceId, { requestId, url });
+    pushToGrace("identityProviderRequested", { id: surfaceId, requestId, provider: "google", url });
+  };
+  await installEmulatedNetworkBoundaryRoutes({
+    page,
+    googleOrigin: state.emulators.google.origin,
+    stripeOrigin: state.emulators.stripe.origin,
+    refuseSignIn,
+  });
+
+  const openInSystemBrowser = async (url: string): Promise<void> => {
+    state.systemBrowser ??= await ctx.browser?.()?.newContext({ ignoreHTTPSErrors: true });
+    if (!state.systemBrowser) throw new Error("No browser on this device opens this sign-in page");
+    const opened = await state.systemBrowser.newPage();
+    await installEmulatedNetworkBoundaryRoutes({
+      page: opened,
+      googleOrigin: state.originProxies.get(googleSignInOrigin) ?? state.emulators.google.origin,
+      stripeOrigin: state.emulators.stripe.origin,
+    });
+    await opened.goto(url);
   };
 
   const resolveSurfaceFrame = async (surfaceId: string): Promise<CdpFrameNode["frame"]> => {
@@ -1348,7 +1392,9 @@ async function attachSimPage(state: HostRuntimeState, page: PlaywrightPageHostLi
     frameIdToSurface,
     pendingChoosers,
     pendingDownloads,
+    pendingSignIns,
     pushToGrace,
+    openInSystemBrowser,
     resolveSurfaceFrame,
     evaluateInFrameWorld,
     activeSurfaceId: "1",
@@ -1383,7 +1429,38 @@ async function attachSimPage(state: HostRuntimeState, page: PlaywrightPageHostLi
     frameIdToSurface.set(frameId, surfaceId);
     frameUrls.set(frameId, url);
     worlds.delete(frameId);
+    pendingSignIns.delete(surfaceId);
     emitNavigationChanged(surfaceId, url, 50);
+  });
+
+  const websiteShowing = async (frameId: string): Promise<string | undefined> => {
+    const { frameTree } = await session.send("Page.getFrameTree");
+    const websites: readonly unknown[] = isRecord(frameTree) && Array.isArray(frameTree.childFrames) ? frameTree.childFrames : [];
+    const frame = websites.map((child) => (isRecord(child) && isRecord(child.frame) ? child.frame : {})).find((item) => item.id === frameId);
+    return frame && (asString(frame.name) || bridge.activeSurfaceId);
+  };
+  const settleDocumentRequest = async (evt: Record<string, unknown>): Promise<void> => {
+    const requestId = asString(evt.requestId);
+    const url = isRecord(evt.request) ? asString(evt.request.url) : "";
+    const website = refusesEmbeddedSignIn(url) ? await websiteShowing(asString(evt.frameId)) : undefined;
+    if (website === undefined) {
+      await session.send("Fetch.continueRequest", { requestId });
+      return;
+    }
+    await session.send("Fetch.failRequest", { requestId, errorReason: "Aborted" });
+    refuseSignIn(website, url);
+  };
+  session.on("Fetch.requestPaused", (evt) => {
+    void settleDocumentRequest(evt).catch(() => undefined);
+  });
+  await session.send("Fetch.enable", { patterns: [{ urlPattern: "*", resourceType: "Document" }] });
+  await ctx.route?.(`${googleSignInOrigin}/**`, async (route) => {
+    if (!route.request().isNavigationRequest()) {
+      await route.continue?.();
+      return;
+    }
+    refuseSignIn(bridge.activeSurfaceId, route.request().url());
+    await route.fulfill({ status: 204 });
   });
 
   session.on("Page.frameStoppedLoading", (evt) => {
@@ -1622,6 +1699,7 @@ export async function startAppSimHost(options: AppSimHostOptions): Promise<AppSi
     for (const session of state.attachedSessions.splice(0, state.attachedSessions.length)) {
       await session.detach().catch(() => undefined);
     }
+    await state.systemBrowser?.close().catch(() => undefined);
     await new Promise<void>((resolve) => {
       server.closeAllConnections();
       server.close(() => resolve());
