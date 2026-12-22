@@ -299,6 +299,7 @@ export function createCompanionCryptoBackend(bridge: CompanionNativeBridge): Cry
 
 const LEGACY_SESSION_STORAGE_KEY = "grace.companion.session.v1";
 const SESSION_STORAGE_KEY = "grace.companion.session.v2";
+const NEVER_CONNECTED_TOLD_KEY = "grace.companion.never-connected-told.v1";
 
 const PersistedSessionSchema = Schema.Struct({
   schemaVersion: Schema.Number,
@@ -378,6 +379,7 @@ export function persistSession(session: HouseholdSession): void {
     if (typeof globalThis.localStorage === "undefined") return;
     if (session.kind === "NotConnected") {
       globalThis.localStorage.removeItem(SESSION_STORAGE_KEY);
+      globalThis.localStorage.removeItem(NEVER_CONNECTED_TOLD_KEY);
       return;
     }
     const { sessionToken: _omittedToken, ...browserSafe } = session;
@@ -386,6 +388,25 @@ export function persistSession(session: HouseholdSession): void {
       SESSION_STORAGE_KEY,
       JSON.stringify({ schemaVersion: 2, ...browserSafe }),
     );
+  } catch {
+    return;
+  }
+}
+
+// spec/companion/sharedCalendar.md, "A calendar an earlier version called connected is corrected once"
+/** @throws {never} */
+export function neverConnectedTold(householdId: string): boolean {
+  try {
+    return typeof globalThis.localStorage !== "undefined" && globalThis.localStorage.getItem(NEVER_CONNECTED_TOLD_KEY) === householdId;
+  } catch {
+    return false;
+  }
+}
+
+/** @throws {never} */
+export function rememberNeverConnectedTold(householdId: string): void {
+  try {
+    if (typeof globalThis.localStorage !== "undefined") globalThis.localStorage.setItem(NEVER_CONNECTED_TOLD_KEY, householdId);
   } catch {
     return;
   }

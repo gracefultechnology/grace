@@ -237,13 +237,16 @@ schema TabletWatch {
 export interface EnclaveRemindersSnapshot {
   readonly serverNowMs?: number
   readonly tabletDay?: string
+  readonly tabletZone?: string
   readonly tabletWatches?: readonly TabletWatch[]
   readonly householdId?: string
   readonly revision?: number
   readonly reminders: readonly EnclaveReminderItem[]
 }
 
-type ReminderAck = EnclaveRemindersSnapshot | undefined
+export interface EnclaveRemindersAnswer extends EnclaveRemindersSnapshot {
+  readonly enclaveAck: EnclaveAck
+}
 
 export type EnclaveReminderActionPayload = (
   | { readonly action: "upsert"; readonly reminder: EnclaveReminderItem }
@@ -479,8 +482,8 @@ export service EnclaveClient {
   fetchDigest(): EnclaveDigestSnapshot!EnclaveRequestError
   fetchCalendar(): EnclaveAreaSnapshot!EnclaveRequestError
   syncCalendar(payload: EnclaveCalendarActionPayload | EnclaveCompanionSyncPayload, householdId?: string): (EnclaveAreaSnapshot | EnclaveAck)!EnclaveRequestError
-  fetchReminders(): (EnclaveRemindersSnapshot & { readonly enclaveAck: EnclaveAck })!EnclaveRequestError
-  syncReminders(payload: EnclaveReminderActionPayload): ReminderAck!EnclaveRequestError
+  fetchReminders(): EnclaveRemindersAnswer!EnclaveRequestError
+  syncReminders(payload: EnclaveReminderActionPayload): (EnclaveRemindersAnswer | undefined)!EnclaveRequestError
   fetchCalling(): EnclaveCallingSnapshot!EnclaveRequestError
   syncCalling(payload: EnclaveCallingActionPayload): EnclaveCallingSnapshot!EnclaveRequestError
   fetchDocuments(): EnclaveDocumentsSnapshot!EnclaveRequestError
@@ -727,6 +730,7 @@ function decodeRemindersResponse(raw: unknown): EnclaveRemindersSnapshot | undef
     }),
     ...(typeof rec.serverNowMs === "number" && Number.isSafeInteger(rec.serverNowMs) && rec.serverNowMs > 0 ? { serverNowMs: rec.serverNowMs } : {}),
     ...(typeof rec.tabletDay === "string" && /^\d{4}-\d{2}-\d{2}$/.test(rec.tabletDay) ? { tabletDay: rec.tabletDay } : {}),
+    ...(typeof rec.tabletZone === "string" && rec.tabletZone !== "" && rec.tabletZone.length <= 80 ? { tabletZone: rec.tabletZone } : {}),
     ...(typeof rec.householdId === "string" ? { householdId: rec.householdId } : {}),
     ...(typeof rec.revision === "number" && Number.isSafeInteger(rec.revision) && rec.revision >= 0 ? { revision: rec.revision } : {}),
   }
@@ -1093,7 +1097,8 @@ function makeEnclaveCoreMethods(origin: string, transport: EnclaveTransport) {
           const response = try postJson(endpoint, payload)
           const raw = try readJson(endpoint, response, "reminders")
           if (!sameSession()) throw new EnclaveRequestError({ endpoint, status: 409, reason: "The signed-in account changed." })
-          return decodeRemindersResponse(raw)
+          const saved = decodeRemindersResponse(raw)
+          return saved === undefined ? undefined : { ...saved, enclaveAck: mintEnclaveAck(endpoint) }
         },
         effect fetchCalling() {
           const endpoint = ROUTE_PATHS.calling

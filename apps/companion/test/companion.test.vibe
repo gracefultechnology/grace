@@ -21,8 +21,8 @@ import {
   sheetShowsAddress,
   spendingLimits,
 } from "../gen/companion__servicesHub.effect.vibe"
-import { canConnectExternalSync, canSyncExternalItem, gettingThereFor } from "../gen/companion__sharedCalendar.effect.vibe"
-import { canChangeCarePlanMode, needsShown, nothingNeedsYou, shownWord } from "../gen/companion__todayDigest.effect.vibe"
+import { canConnectExternalSync, canSyncExternalItem, gettingThereFor, tellsNeverConnected } from "../gen/companion__sharedCalendar.effect.vibe"
+import { canChangeCarePlanMode, needsShown, nothingNeedsYou, shownWord, todayLine } from "../gen/companion__todayDigest.effect.vibe"
 import { alertLine, alertOf, callsHerFor, homePaused, personOf, statusOf } from "../gen/shared__careCircle.effect.vibe"
 import { Schemas as GrocerySchemas } from "../gen/concierge__groceryAndErrands.effect.vibe"
 import { Schemas as NotificationSchemas } from "../gen/companion__notifications.effect.vibe"
@@ -49,10 +49,14 @@ import {
   TodayDigestMachine,
   VaultManagerMachine,
   companionApplication,
+  readCompanion,
 } from "../src/companion.vibe"
-import { CalendarMetaStore } from "../src/domains/calendar.vibe"
+import { CalendarMetaStore, installReminders } from "../src/domains/calendar.vibe"
+import { HouseholdResetter } from "../src/domains/session.vibe"
+import { makeTodaySync } from "../src/domains/today.vibe"
 import { NOT_CONNECTED, formatLockScreenCopy } from "../src/companionTypes.ts"
 import { parseEnclaveSessionToken } from "../src/enclave.egress.vibe"
+import { mintEnclaveAck } from "../src/enclaveAck.ts"
 import {
   COMPANION_ENCLAVE_ENDPOINTS,
   EnclaveClient,
@@ -101,12 +105,14 @@ interface EnclaveFixture {
   healthHousehold?: string
   websiteBill?: unknown
   status: number
+  unreadable?: readonly string[]
   notifications?: { readonly revision: number; readonly data: Readonly<Record<string, unknown>> }
   calendar?: { readonly revision: number; readonly data: Readonly<Record<string, unknown>>; readonly householdId?: string }
   digest?: { readonly revision: number; readonly data: Readonly<Record<string, unknown>> }
   reminders?: {
     readonly serverNowMs?: number
     readonly tabletDay?: string
+    readonly tabletZone?: string
     readonly revision: number
     readonly reminders: readonly unknown[]
     readonly tabletWatches?: EnclaveRemindersSnapshot["tabletWatches"]
@@ -294,9 +300,10 @@ function respondingEnclave(fixture: EnclaveFixture, rawSessionToken = "eliza_ses
           payload = { householdId: fixture.healthHousehold, memberId: "primary", actorRole: "PrimaryCaregiver" }
         }
         const push = req.url.endsWith("/companion/push-token") ? fixture.push : undefined
+        const unreadable = req.method === "GET" && fixture.unreadable?.some((path) => req.url.endsWith(path)) === true
         const reply = HttpClientResponse.fromWeb(
           req,
-          HttpServerResponse.toWeb(HttpServerResponse.jsonUnsafe(push?.receipt ?? payload, { status: push?.status ?? fixture.status })),
+          HttpServerResponse.toWeb(HttpServerResponse.jsonUnsafe(push?.receipt ?? payload, { status: push?.status ?? (unreadable ? 503 : fixture.status) })),
         )
         if (push?.started && push.release) {
           Deferred.doneUnsafe(push.started, Effect.void)
@@ -488,6 +495,156 @@ it.effect(
           assert.deepStrictEqual(rows(resumed), [["MissedReminderNeed", 480]])
           assert.deepStrictEqual([outdated.sharingEnabled, rows(outdated)], [true, [["MissedReminderNeed", 480]]])
           assert.strictEqual(JSON.stringify(fixture.bodies).includes("Morning walk"), false)
+        })
+      }
+    },
+)
+
+it.effect(
+  `Home lets an earlier day go on the tablet's clock even when nothing can be read, and says nothing is on only after a full read (spec/companion/todayDigest.md, "Home says nothing is on today only after her day was read"; spec/companion/todayDigest.md, "An entry that no longer stands on her tablet leaves Home with its missed row")`,
+  () =>
+    effect {
+      const fixture = enclaveFixture()
+      const walk = { id: "walk", title: "Morning walk", timeIso: "8:00 am", recurrence: "Daily", startDate: "2026-12-01", tellFamily: true }
+      const newYork = { tabletDay: "2026-12-07", tabletZone: "America/New_York" }
+      provide connected(fixture) {
+        const shell = try CompanionShell
+        const today = try TodayDigestMachine
+        const { uiMetaStore } = try readCompanion()
+        let revision = 0
+        const seen = () => effect {
+          const state = try today.get()
+          const { dayRead, todayEntries } = uiMetaStore.get()
+          return {
+            line: todayLine(state, true, dayRead),
+            words: state.entries.map((entry) => shownWord(state, entry)),
+            again: Object.values(todayEntries).map((source) => source.asksAgainMin),
+            needs: needsShown(state).length,
+          }
+        }
+        effect function read(reminders: readonly unknown[], serverNowMs: number, tablet: { readonly tabletDay?: string; readonly tabletZone?: string }) {
+          revision += 1
+          fixture.unreadable = []
+          fixture.reminders = { revision, serverNowMs, ...tablet, reminders }
+          try shell.hydrateFromEnclave()
+          return try seen()
+        }
+        effect function failing(unreadable: readonly string[]) {
+          fixture.unreadable = unreadable
+          try shell.hydrateFromEnclave()
+          return try seen()
+        }
+
+        const unread = try seen()
+        const failedFirst = try failing(["/reminders"])
+        const morning = Date.parse("2026-12-07T14:05:00Z")
+        const snoozed = try read([{ ...walk, outcomeDate: "2026-12-07", snoozes: 1, snoozedUntilIso: "2026-12-07T14:20:00Z" }], morning, newYork)
+        const missed = try read([{ ...walk, outcomeDate: "2026-12-07", outcome: "Missed" }], morning, newYork)
+        const failedSameDay = try failing(["/reminders"])
+        try TestClock.adjust("14 hours")
+        const failedLateThatDay = try failing(["/reminders"])
+        try TestClock.adjust("1 hour")
+        const failedNextDay = try failing(["/reminders", "/companion/calendar", "/companion/digest"])
+        const nextMorning = { ...newYork, tabletDay: "2026-12-08" }
+        const empty = try read([], Date.parse("2026-12-08T05:05:00Z"), nextMorning)
+        const failedAppointments = try failing(["/companion/calendar"])
+
+        try Effect.try(() => {
+          const nothing = { words: [], again: [], needs: 0 }
+          assert.deepStrictEqual(unread, { line: "TodayChecking", ...nothing })
+          assert.deepStrictEqual(failedFirst, { line: "TodayNotChecked", ...nothing })
+          assert.deepStrictEqual(snoozed, { line: "TodayEntries", words: ["AsksAgainAt"], again: [560], needs: 0 })
+          const kept = { words: ["NotMarkedDone"], again: [undefined], needs: 1 }
+          assert.deepStrictEqual(missed, { line: "TodayEntries", ...kept })
+          assert.deepStrictEqual(failedSameDay, { line: "TodayEntriesAsLastRead", ...kept })
+          assert.deepStrictEqual(failedLateThatDay, failedSameDay)
+          assert.deepStrictEqual(failedNextDay, { line: "TodayNotChecked", ...nothing })
+          assert.deepStrictEqual(empty, { line: "TodayNothingOn", ...nothing })
+          assert.deepStrictEqual(failedAppointments, { line: "TodayNotChecked", ...nothing })
+        })
+      }
+
+      const beforeItsZone = enclaveFixture()
+      provide connected(beforeItsZone) {
+        const shell = try CompanionShell
+        const { uiMetaStore } = try readCompanion()
+        const now = new Date(2026, 11, 7, 23, 30).getTime()
+        try sync(() => {
+          beforeItsZone.reminders = {
+            revision: 1, serverNowMs: now,
+            reminders: [{ ...walk, outcomeDate: "2026-12-07", snoozes: 1, snoozedUntilIso: "2026-12-08T09:15:00Z" }],
+          }
+        })
+        try shell.hydrateFromEnclave()
+        const onThisPhonesDay = Object.values(uiMetaStore.get().todayEntries).map((source) => [source.day, source.asksAgainMin])
+        beforeItsZone.unreadable = ["/reminders"]
+        try TestClock.adjust("1 hour")
+        try shell.hydrateFromEnclave()
+        try Effect.try(() => {
+          assert.deepStrictEqual(onThisPhonesDay, [["2026-12-07", undefined]])
+          assert.deepStrictEqual(uiMetaStore.get().todayEntries, {})
+        })
+      }
+    },
+)
+
+it.effect(
+  `Mark done reaches Home from its own answer, and nothing read for one circle is written after leaving it (spec/companion/todayDigest.md, "A reminder's outcome comes only from the tablet, and Home says it in the calendar's Companion words"; spec/companion/index.md, "Remove this phone forgets the circle, and the household can end the session")`,
+  () =>
+    effect {
+      const fixture = enclaveFixture()
+      const walk = { id: "walk", title: "Morning walk", timeIso: "8:00 am", recurrence: "Daily" as const, startDate: "2026-12-01", tellFamily: true }
+      const plants = { ...walk, id: "plants", title: "Water the plants", timeIso: "8:30 am" }
+      const report = { serverNowMs: Date.parse("2026-12-07T14:05:00Z"), tabletDay: "2026-12-07", tabletZone: "America/New_York" }
+      provide connected(fixture) {
+        const shell = try CompanionShell
+        const today = try TodayDigestMachine
+        try sync(() => {
+          fixture.reminders = { ...report, revision: 1, reminders: [{ ...walk, outcomeDate: "2026-12-07", outcome: "Missed" }] }
+        })
+        try shell.hydrateFromEnclave()
+        const before = try today.get()
+        const reads = () => fixture.requests.filter((request) => request.startsWith("GET ")).length
+        const readsBefore = reads()
+        fixture.unreadable = ["/reminders"]
+        try shell.markReminderDone(before.entries[0]!.seqNum)
+        const after = try today.get()
+        try Effect.try(() => {
+          assert.deepStrictEqual(needsShown(before).map((need) => need.kind), ["MissedReminderNeed"])
+          assert.deepStrictEqual(after.entries.map((entry) => shownWord(after, entry)), ["DoneYouMarkedIt"])
+          assert.deepStrictEqual(needsShown(after), [])
+          assert.strictEqual(reads(), readsBefore)
+        })
+      }
+
+      provide connected(enclaveFixture()) {
+        const today = try TodayDigestMachine
+        const resetter = try HouseholdResetter
+        const { sessionSvc, uiMetaStore, calendarMetaStore } = try readCompanion()
+        const session = try sessionSvc.get()
+        let sent = 0
+        const leavingMidway: TodayDigestMachine.Shape = {
+          ...today,
+          effect send(
+            event: Parameters<TodayDigestMachine.Shape["send"]>[0],
+            by: Parameters<TodayDigestMachine.Shape["send"]>[1],
+            isCurrent?: Parameters<TodayDigestMachine.Shape["send"]>[2],
+          ) {
+            const next = try today.send(event, by, isCurrent)
+            sent += 1
+            try sessionSvc.set(NOT_CONNECTED)
+            try resetter.wipeAll()
+            return next
+          },
+        }
+        const todaySync = try makeTodaySync(sessionSvc, leavingMidway, uiMetaStore, calendarMetaStore)
+        try sync(() => installReminders(calendarMetaStore, { ...report, revision: 1, reminders: [walk, plants] }))
+        try todaySync.receiveDay(session, { enclaveAck: mintEnclaveAck("/api/product/enclave/reminders") }, true)
+        const left = try today.get()
+        try Effect.try(() => {
+          assert.strictEqual(sent, 1)
+          assert.deepStrictEqual(left.entries, [])
+          assert.deepStrictEqual([uiMetaStore.get().todayEntries, uiMetaStore.get().dayRead], [{}, "DayNotReadYet"])
         })
       }
     },
@@ -1561,7 +1718,12 @@ it.effect(
         })
         try shell.hydrateFromEnclave()
         const storedByAnEarlierVersion = try calendar.get()
-        const storedAppointments = (try CalendarMetaStore).store.get().extraEvents.map((event) => event.title)
+        const calendarMeta = (try CalendarMetaStore).store
+        const storedAppointments = calendarMeta.get().extraEvents.map((event) => event.title)
+        const untold = calendarMeta.get()
+        try shell.heardNeverConnected()
+        try shell.hydrateFromEnclave()
+        const told = calendarMeta.get()
         const provider = testSender("CalendarProvider")
         try calendar.send({ type: "connectExternalSync", provider: "GoogleCal", direction: "BothWays" }, provider)
         const answered = try calendar.get()
@@ -1629,6 +1791,12 @@ it.effect(
           try Effect.try(() => {
             assert.strictEqual(storedByAnEarlierVersion.syncConnected, false)
             assert.deepStrictEqual(storedAppointments, ["Dr. Patel"])
+            assert.deepStrictEqual([untold.storedProvider, untold.neverConnectedTold], ["GoogleCal", false])
+            assert.deepStrictEqual([told.storedProvider, told.neverConnectedTold], ["GoogleCal", true])
+            assert.deepStrictEqual(
+              (["PrimaryCaregiver", "CaregiverEditor", "CareHelper", "FamilyMember"] as const).map((by) => tellsNeverConnected(true, false, by)),
+              [true, true, false, false],
+            )
             assert.strictEqual("connectExternalCalendar" in shell || "syncExternalCalendarItem" in shell, false)
             for (const by of ["SeniorOwner", "PrimaryCaregiver", "CaregiverEditor", "CareHelper", "FamilyMember"] as const) {
               assert.strictEqual(canConnectExternalSync(storedByAnEarlierVersion, "GoogleCal", "BothWays", by), false)

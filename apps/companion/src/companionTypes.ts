@@ -1,7 +1,8 @@
 // spec/companion/index.md, "Story: Keep companion navigation, naming and semantic tokens consistent"; spec/companion/sharedCalendar.md, "Story: Add an appointment or a reminder Margaret sees on her tablet"; spec/companion/servicesHub.md, "Story: OK what Margaret asked for from my phone, and see only what really happened"; spec/companion/notifications.md, "Story: Get a push only when something needs me, and never her private details"
 import type { GettingThere } from "../gen/app__calendar.ts";
 import type { BillPayPolicy } from "../gen/concierge__billPayGuardrails.ts";
-import type { DigestActor } from "../gen/companion__todayDigest.ts";
+import type { ExternalProvider } from "../gen/companion__sharedCalendar.ts";
+import type { DayRead, DigestActor } from "../gen/companion__todayDigest.ts";
 import type { CareCircle } from "../gen/shared__careCircle.ts";
 
 export type CaregiverRole = Exclude<DigestActor, "SeniorOwner" | "TabletHost" | "CloudRelay">;
@@ -195,6 +196,9 @@ export interface CompanionCalendarMeta {
   readonly activeReminderId: string;
   readonly remindersRevision?: number;
   readonly reminderDay?: string;
+  readonly tabletZone?: string;
+  readonly storedProvider?: ExternalProvider | undefined;
+  readonly neverConnectedTold?: boolean;
 }
 
 export type ReminderRepeat = "Daily" | "OnDays" | "Once";
@@ -324,12 +328,13 @@ export interface TodaySource {
   readonly went: ReminderOutcome;
   readonly caregiverMarked: boolean;
   readonly tellFamily: boolean;
-  readonly asksAgainIso: string;
+  readonly asksAgainMin: number | undefined;
 }
 
 export interface CompanionUiMetaState {
   readonly calendarEventWhenMin: number | undefined;
   readonly digestRevision?: number;
+  readonly dayRead: DayRead;
   readonly todayEntries: Readonly<Record<number, TodaySource>>;
   readonly serviceHomeAddress: string;
   readonly unlockedAlertDetail: string | undefined;
@@ -337,6 +342,7 @@ export interface CompanionUiMetaState {
 
 export const INITIAL_UI_META: CompanionUiMetaState = {
   calendarEventWhenMin: undefined,
+  dayRead: "DayNotReadYet",
   todayEntries: {},
   serviceHomeAddress: "",
   unlockedAlertDetail: undefined,

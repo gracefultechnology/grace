@@ -16,6 +16,7 @@ import {
 import { mintEnclaveAck } from "../src/enclaveAck.ts";
 import {
   EnclaveClient,
+  EnclaveRequestError,
   type EnclaveAuditChainRecord,
   type EnclaveCallingActionPayload,
   type EnclaveCallingSnapshot,
@@ -33,7 +34,8 @@ export interface TestEnclaveOverrides {
   readonly auditRecords?: readonly EnclaveAuditChainRecord[];
   readonly seniorName?: string;
   readonly digestData?: () => Readonly<Record<string, unknown>>;
-  readonly reminders?: () => EnclaveRemindersSnapshot;
+  readonly calendarData?: Readonly<Record<string, unknown>>;
+  readonly reminders?: () => EnclaveRemindersSnapshot | undefined;
   readonly onSyncReminders?: (payload: EnclaveReminderActionPayload) => EnclaveRemindersSnapshot;
   readonly b2bProduct?: string;
   readonly b2bItems?: readonly { readonly id: string; readonly question: string; readonly answer: string }[];
@@ -106,16 +108,24 @@ export function makeCompanionTestEnclave(overrides: TestEnclaveOverrides = {}) {
       Effect.succeed({
         householdId: "household-1",
         revision: 1,
-        data: {},
+        data: overrides.calendarData ?? {},
         enclaveAck: mintEnclaveAck("/api/product/enclave/companion/calendar"),
       }),
     syncCalendar: () => Effect.succeed(mintEnclaveAck("/api/product/enclave/companion/calendar")),
     fetchReminders: () =>
-      Effect.sync(() => ({
-        ...(overrides.reminders?.() ?? { reminders: [] }),
-        enclaveAck: mintEnclaveAck("/api/product/enclave/reminders"),
-      })),
-    syncReminders: (payload) => Effect.sync(() => overrides.onSyncReminders?.(payload)),
+      Effect.suspend(() => {
+        const read: EnclaveRemindersSnapshot | undefined = overrides.reminders
+          ? overrides.reminders()
+          : { serverNowMs: Date.now(), reminders: [] };
+        return read === undefined
+          ? Effect.fail(new EnclaveRequestError({ endpoint: "/api/product/enclave/reminders", status: 503, reason: "Unreachable" }))
+          : Effect.succeed({ ...read, enclaveAck: mintEnclaveAck("/api/product/enclave/reminders") });
+      }),
+    syncReminders: (payload) =>
+      Effect.sync(() => {
+        const saved = overrides.onSyncReminders?.(payload);
+        return saved === undefined ? undefined : { ...saved, enclaveAck: mintEnclaveAck("/api/product/enclave/reminders") };
+      }),
     fetchCalling: () =>
       Effect.sync(() => ({
         ...(overrides.fetchCalling?.() ?? { householdId: "household-1", state: undefined }),

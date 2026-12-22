@@ -371,7 +371,7 @@ pure def lawDeletingOtherAuthorWithoutReasonRefused(c: SharedCalendar, by: Calen
 > I want to be told a calendar is connected only when it really is, only events I
 > share to come into Margaret's day, and my personal events to stay mine.
 
-This is not offered yet: no provider connection or import exists. My page has no calendar sync section, no Connect button and no field for an item's id, and shows no calendar as connected. A provider and direction stored by an earlier version count as not connected; they hold no events and are left alone. Appointments and reminders made in the Companion do not depend on any of this.
+This is not offered yet: no provider connection or import exists. My page has no calendar sync section, no Connect button and no field for an item's id, and shows no calendar as connected. A provider and direction stored by an earlier version count as not connected; they hold no events and are left alone, and a caregiver who could have connected one is told once that it never was. Appointments and reminders made in the Companion do not depend on any of this.
 
 ### A calendar is connected only by its provider's answer, never by a tap
 
@@ -383,6 +383,18 @@ pure def stepSyncConnectedOnlyOnAProvidersAnswer(before: SharedCalendar, via: st
 
 pure def lawNoTapConnectsACalendar(c: SharedCalendar, provider: ExternalProvider, direction: SyncDirection, by: CalendarRole): bool =
   by != CalendarProvider implies not(canConnectExternalSync(c, provider, direction, by))
+```
+
+### A calendar an earlier version called connected is corrected once
+
+An earlier version said a calendar was connected although nothing was ever copied. Where the household still stores that provider, the Calendar tab of a primary caregiver or caregiver editor says so, "Google Calendar was never connected. Nothing was copied between it and Margaret's calendar.", until they tap OK on that phone, and not again while the phone stays in the circle.
+
+```quint
+pure def tellsNeverConnected(providerStored: bool, alreadyTold: bool, by: CalendarRole): bool =
+  providerStored and not(alreadyTold) and (by == PrimaryCaregiver or by == CaregiverEditor)
+
+pure def lawNeverConnectedIsToldOnce(providerStored: bool, by: CalendarRole): bool =
+  not(tellsNeverConnected(providerStored, true, by)) and not(tellsNeverConnected(false, false, by))
 ```
 
 ### Personal caregiver events from other calendars are never copied into hers
