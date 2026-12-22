@@ -363,11 +363,21 @@ pure def sometimesChangedApproachStillWorks(x: Execution): bool =
 
 Grace keeps a list of official addresses for well-known US websites. Each was
 checked against a second source on the date it carries, and no two share a
-domain. A name that fits one website gives its listed address. A name that
-fits more, such as "Delta" for the airline and the dental plan, makes Grace
-ask which one she means. Any other name gives no address. The list opens
-nothing by itself: the bill and her saved login still come first, and only
-her yes opens a website.
+domain. For health, benefits, pharmacy, bank and utility websites that source
+is a government office, a regulator, the company's own filing or a page of the
+same company. The public Wikidata record is enough only for shopping, mail,
+news, travel, streaming and social websites.
+
+A name that fits one website gives its listed address. The website's own
+address is one of its names, so "medicare dot gov" finds Medicare and
+"medicare.com" finds nothing. A name that fits more, such as "Delta" for the
+airline and the dental plan, makes Grace ask which one she means. Any other
+name gives no address.
+
+Today the list only answers a name; it is not yet part of what Grace offers.
+The bill and her saved login remain the only addresses she offers, until the
+rule on [the website Grace offers to open](#the-website-grace-offers-to-open-comes-from-the-bill-else-her-saved-login-else-grace-asks-her-for-it)
+adds a listed address. Only her yes opens a website.
 
 ```quint
 type KnownSite = { title: str, address: str, names: List[str] }
