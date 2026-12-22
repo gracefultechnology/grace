@@ -1384,6 +1384,13 @@ tab, Grace starts the task for that verified origin without reloading or leaving
 the open page. Existing work must finish or be discarded first, and observation
 proceeds on the current loaded page.
 
+She may turn to another kind of task there while a review of the first is still
+open. The unsent review is set aside and nothing is sent. Only a tap on the
+website's button whose result is not known keeps her on its task until that
+result is settled. A review is open while it belongs to the task in hand, or
+while nobody knows whether it was sent. One left by an earlier task, either
+unsent or settled, never holds back the task in hand.
+
 ```quint
 pure def canBeginOnCurrentPage(w: Workspace, taskRequest: TaskRequest, by: WorkspaceActor): bool =
   by == Person and mayAssist(w) and taskRequest.origin != "" and
@@ -1396,6 +1403,14 @@ pure def beginOnCurrentPage(w: Workspace, taskRequest: TaskRequest, by: Workspac
   execution: X::start(w.execution, taskRequest.owner, taskRequest.task, taskRequest.origin, X::User),
   commitment: quietCommitment(w.commitment), commitmentTask: "", wake: W::cancel(w.wake, W::WakeUser)
 }
+pure def mayLeaveForAnotherTask(w: Workspace): bool =
+  not(w.commitment.dispatched and w.commitment.result == CM::Unknown)
+pure def reviewIsOpen(w: Workspace): bool =
+  w.commitment.stage != CM::Empty and
+  (w.commitmentTask == w.assistant.taskId or w.commitment.result == CM::Unknown)
+pure def lawAnUnsettledTapKeepsHerOnItsTask(w: Workspace, commitmentTokens: CommitmentTokens, by: WorkspaceActor): bool =
+  canObserveCommitmentTap(w, commitmentTokens, by) implies
+    not(mayLeaveForAnotherTask(observeCommitmentTap(w, commitmentTokens, by)))
 pure def lawBeginOnCurrentPageKeepsLoadedTab(w: Workspace, taskRequest: TaskRequest, by: WorkspaceActor): bool =
   canBeginOnCurrentPage(w, taskRequest, by) implies
     beginOnCurrentPage(w, taskRequest, by).browser == w.browser

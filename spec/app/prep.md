@@ -363,7 +363,7 @@ pure def sometimesRetired(b: Prep): bool = b.phase == NoTask and b.version > 0
 
 ### Asking for another kind of task on the same page ends this preparation and begins that one
 
-The person may ask for help signing in and then for help paying the bill on the same page. A request for another kind of task ends the current preparation and begins one of the new kind there, without reloading the page, so that a bill's rules hold from the moment she asks to pay it and stop when she asks to book a visit instead. Plain help on a website is part of whatever she is doing: asking for it during a bill keeps the bill. A submission that may have been sent is settled first; until then no other task begins.
+The person may ask for help signing in and then for help paying the bill on the same page. A request for another kind of task ends the current preparation and begins one of the new kind there, without reloading the page, so that a bill's rules hold from the moment she asks to pay it and stop when she asks to book a visit instead. Plain help on a website is part of whatever she is doing: asking for it during a bill keeps the bill. A review she has not acted on is set aside unsent when she asks for the other task. A tap on the website's button whose result is not known is settled first; until then no other task begins ([workspace](./workspace.md), "Starting a task on the already-loaded page keeps that page open"). Grace never turns a bill into another task on her own: it takes Margaret's request, and the reply that makes the change cannot also put a submission up for review.
 
 ```quint
 pure def kindAfterAsking(current: T::TaskKind, asked: T::TaskKind): T::TaskKind =
