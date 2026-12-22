@@ -617,12 +617,22 @@ it.each(["thanks", "paid"] as const)("After my own tap the website's page is not
 it("A page change while her order is under review pauses the task and sends nothing", () => walkthroughApproval(false, "left"));
 
 // spec/app/workspace.md, "Her tap is seen when the reviewed page gives way after Grace pointed"
-it.each(["next page", "same page"] as const)("Her tap on the button Grace pointed at is seen without her reporting it, and the result comes by itself (%s)", (ending) => walkthroughApproval(false, ending));
+it.each(["next page", "same page", "same address", "cart in address"] as const)("Her tap on the button Grace pointed at is seen without her reporting it, and the result comes by itself (%s)", (ending) => walkthroughApproval(false, ending));
 
 // spec/app/workspace.md, "Her tap is seen when the reviewed page gives way after Grace pointed"
 it("Going back to edit after Grace pointed is not taken for her tap", () => walkthroughApproval(false, "edited"));
 
-async function walkthroughApproval(household: boolean, ending?: "thanks" | "paid" | "left" | "next page" | "same page" | "edited") {
+// spec/app/workspace.md, "After a restart her saved attempts come back, and one that may have been sent is looked at before another"
+it("After a restart Grace says an order may have been sent, opens its website or takes her word, and tells no other account", () => walkthroughApproval(false, "restart"));
+
+// spec/app/commitment.md, "A durable unresolved window is saved before Grace points at the website's button"
+it("A review the tablet cannot save is not shown for a yes until Try again saves it", () => walkthroughApproval(false, "unsaved"));
+
+type ApprovalEnding = "thanks" | "paid" | "left" | "next page" | "same page" | "same address" | "cart in address" | "edited" | "restart" | "unsaved";
+
+async function walkthroughApproval(household: boolean, ending?: ApprovalEnding) {
+  localStorage.clear();
+  onTestFinished(() => localStorage.clear());
   const pointed: string[] = [];
   const dispatched: string[] = [];
   const { secret } = await Effect.runPromise(Effect.provide(signIn(cloud), client));
@@ -635,10 +645,12 @@ async function walkthroughApproval(household: boolean, ending?: "thanks" | "paid
     ? "https://cards.example/offer"
     : stage === "account"
     ? "https://portal.example/orders"
-    : pageShown() === "review"
+    : pageShown() === "review" || (stage === "confirmed" && ending === "same address")
       ? "https://portal.example/pay/review"
       : stage === "edit"
       ? "https://portal.example/pay/edit?order=1"
+      : ending === "cart in address"
+      ? "https://portal.example/pay/confirmed?back=/cart"
       : "https://portal.example/pay/confirmed";
   const surface = androidPagePluginAtItsBoundary({
     controlPage: ({ command }) => {
@@ -715,7 +727,7 @@ async function walkthroughApproval(household: boolean, ending?: "thanks" | "paid
     };
   } });
   const link = { url: cloud, key: secret };
-  const { ui, runtime, workspace } = await launch(surface.plugin, household ? { native: false, cloud: link, care: seededCareBoundary(enclave.client) } : link);
+  const { ui, runtime, workspace, close } = await launch(surface.plugin, household ? { native: false, cloud: link, care: seededCareBoundary(enclave.client) } : link);
   await expect.poll(() => document.querySelector("[data-grace-websites]")).not.toBeNull();
   await tap(ui.getByRole("button", { name: "Internet", exact: true }));
   await act(() => ui.getByRole("textbox", { name: "Address" }).fill("https://portal.example/pay"));
@@ -834,8 +846,32 @@ async function walkthroughApproval(household: boolean, ending?: "thanks" | "paid
   await expect.element(ui.getByText("Here is your order. Tell me when you are ready to check it.", { exact: true })).toBeVisible();
   expect({ activity: workspace().assistant.activity, paused: continueButton.query() }).toEqual({ activity: "ReadyForStep", paused: null });
 
+  const story = "spec/app/workspace.md, \"Story: Tap the website's button myself, and keep what may have happened\"";
+  const setItem = Storage.prototype.setItem;
+  if (ending === "unsaved") {
+    Storage.prototype.setItem = function (this: Storage, key: string, value: string) {
+      if (key.startsWith("grace.commitments")) throw new DOMException("No space left", "QuotaExceededError");
+      setItem.call(this, key, value);
+    };
+    onTestFinished(() => { Storage.prototype.setItem = setItem; });
+  }
   await act(() => ui.getByRole("textbox", { name: "Message to Grace" }).fill("I am signed in and on the review page."));
   await tap(ui.getByRole("button", { name: "Send", exact: true }));
+  if (ending === "unsaved") {
+    await expect.element(ui.getByText("Wait a moment before you tap the website’s button. I couldn’t save this review on the tablet.", { exact: true })).toBeVisible();
+    const retry = ui.getByRole("button", { name: "Try again", exact: true });
+    await expect.element(retry).toHaveAttribute("data-story", story);
+    await expect.element(retry).toHaveAttribute("data-quint", "journalCommitment");
+    expect(ui.getByRole("button", { name: "Yes, that's right", exact: true }).query()).toBeNull();
+    await tap(retry);
+    await expect.poll(() => workspace().commitment).toMatchObject({ stage: "Reviewed", saveError: true, attempt: 0 });
+    Storage.prototype.setItem = setItem;
+    await tap(retry);
+    await expect.poll(() => workspace().commitment).toMatchObject({ stage: "Guarded", saveError: false, attempt: 1 });
+    await expect.element(ui.getByRole("button", { name: "Yes, that's right", exact: true })).toBeEnabled();
+    expect({ pointed: pointed.includes("e-submit"), dispatched }).toEqual({ pointed: false, dispatched: [] });
+    return;
+  }
   const reviewCard = ui.getByRole("group", { name: "Review portal.example" });
   await expect.element(reviewCard).toBeVisible();
   await expect.element(reviewCard.getByText("$124.50")).toBeVisible();
@@ -850,7 +886,6 @@ async function walkthroughApproval(household: boolean, ending?: "thanks" | "paid
   const reviewStory = "spec/app/commitment.md, \"Story: Hear the website's review and tap its button myself\"";
   await expect.element(reviewCard).toHaveAttribute("data-story", reviewStory);
   await expect.element(reviewCard).toHaveAttribute("data-quint", "review");
-  const story = "spec/app/workspace.md, \"Story: Tap the website's button myself, and keep what may have happened\"";
   const cancelButton = ui.getByRole("button", { name: "Cancel", exact: true });
   await expect.element(cancelButton).toHaveAttribute("data-story", 'spec/app/workspace.md, "Story: Leave and return without hidden work"');
   await expect.element(cancelButton).toHaveAttribute("data-quint", "abandonTask");
@@ -861,7 +896,7 @@ async function walkthroughApproval(household: boolean, ending?: "thanks" | "paid
   if (ending === "left") {
     await herPage("account");
     await expect.poll(() => workspace().assistant.activity).toBe("Paused");
-    expect(workspace().commitment).toMatchObject({ dispatched: false, confirmed: false, result: "NotSubmitted" });
+    expect(workspace().commitment).toMatchObject({ stage: "Guarded", dispatched: false, confirmed: false, result: "Unknown" });
     expect(ui.getByRole("button", { name: "I already tapped Place order $124.50", exact: true }).query()).toBeNull();
     expect({ pointed: pointed.includes("e-submit"), dispatched }).toEqual({ pointed: false, dispatched: [] });
     return;
@@ -910,8 +945,43 @@ async function walkthroughApproval(household: boolean, ending?: "thanks" | "paid
     expect(dispatched).toEqual([]);
     return;
   }
-  if (ending === "next page" || ending === "same page") {
-    if (ending === "next page") await herPage("confirmed");
+  if (ending === "restart") {
+    await tap(observedTap);
+    await expect.poll(() => workspace().commitment.stage).toBe("Checking");
+    await expect.poll(() => localStorage.getItem("grace.commitments.v2:person") ?? "").toMatch(/"dispatched":true/u);
+    await close();
+    const restarted = await launch(androidPagePluginAtItsBoundary({}).plugin, link);
+    await tap(restarted.ui.getByRole("button", { name: "Ask Grace", exact: true }));
+    const notice = restarted.ui.getByRole("status", { name: "Earlier attempt not confirmed" });
+    await expect.element(notice).toHaveTextContent("I'm not sure your last payment went through. Let's look before paying again. It was on portal.example.");
+    const told = document.querySelector("[data-quint=attemptsToLookAt]");
+    expect(told?.getAttribute("data-story")).toBe(story);
+    expect(told?.contains(notice.element())).toBe(true);
+    expect(restarted.workspace().commitment.stage).toBe("Empty");
+    await tap(restarted.ui.getByRole("button", { name: "Open portal.example", exact: true }));
+    await expect.poll(() => restarted.workspace().assistant.goal).toBe("Look at whether my last request went through");
+    expect(restarted.workspace().otherCommitments).toMatchObject([{ result: "Unknown", dispatched: true, attempt: 1 }]);
+    await tap(restarted.ui.getByRole("button", { name: "I’ve looked", exact: true }));
+    await expect.element(notice).not.toBeInTheDocument();
+    expect(restarted.workspace().otherCommitments).toMatchObject([{ result: "Unknown" }]);
+    await restarted.close();
+
+    localStorage.setItem("grace:setup:completed:v1", "1");
+    localStorage.setItem("grace.commitments.v2:person", (localStorage.getItem("grace.commitments.v2:person") ?? "").replace('"lookedAt":true', '"lookedAt":false'));
+    const { agent } = deviceAgent();
+    const other = await launch(androidPagePluginAtItsBoundary({}).plugin, {
+      native: true, onboarding: true, account: signedInTablet("another-owner", "another-lease"), enclaveOrigin: "https://enclave.grace.test", agent,
+    });
+    await expect.poll(() => other.workspace().device.reasoningAvailable).toBe(true);
+    await tap(other.ui.getByRole("button", { name: "Ask Grace", exact: true }));
+    await expect.element(other.ui.getByRole("textbox", { name: "Message to Grace" })).toBeVisible();
+    await expect.poll(() => other.runtime.runPromise(Effect.flatMap(Walkthrough, (guide) => guide.earlierAttempts()))).toEqual([]);
+    expect(other.ui.getByRole("status", { name: "Earlier attempt not confirmed" }).query()).toBeNull();
+    expect(dispatched).toEqual([]);
+    return;
+  }
+  if (ending === "next page" || ending === "same page" || ending === "same address" || ending === "cart in address") {
+    if (ending !== "same page") await herPage("confirmed");
     else {
       stage = "confirmed";
       domRevision += 1;

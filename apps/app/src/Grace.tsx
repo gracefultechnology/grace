@@ -365,7 +365,7 @@ function WalkthroughSection({ workspace, canAbandon, onContinue, onAbandon }: Wa
 }
 
 // spec/app/workspace.md, "After a restart her saved attempts come back, and one that may have been sent is looked at before another"
-function EarlierAttemptNotice({ onLook, onLooked }: { onLook: (attempt: Commitment) => Promise<boolean>; onLooked: () => Promise<boolean> }) {
+function EarlierAttemptNotice({ onLook, onLooked }: { onLook: (attempt: Commitment) => Promise<boolean>; onLooked: (attempt: Commitment) => Promise<boolean> }) {
   const [earlier] = useEarlierAttempts();
   if (earlier === undefined) return null;
   return (
@@ -373,7 +373,7 @@ function EarlierAttemptNotice({ onLook, onLooked }: { onLook: (attempt: Commitme
       <GraceBubble role="status" aria-label="Earlier attempt not confirmed">{lookFirstWords(earlier)} It was on {siteHost(earlier.key.origin)}.</GraceBubble>
       <AnswerChips>
         <AnswerChip onClick={() => void onLook(earlier)}>Open {siteHost(earlier.key.origin)}</AnswerChip>
-        <AnswerChip onClick={() => void onLooked()}>I’ve looked</AnswerChip>
+        <AnswerChip onClick={() => void onLooked(earlier)}>I’ve looked</AnswerChip>
       </AnswerChips>
     </div>
   );
@@ -386,7 +386,7 @@ type CommitmentSectionProps = {
   onCheckApproval: () => Promise<boolean>;
   onDecline: () => void;
   onObserveTap: () => void;
-  onCheckOutcome: () => void;
+  onCheckOutcome: () => Promise<boolean>;
   onRetrySave: () => void;
 };
 
@@ -438,7 +438,8 @@ function CommitmentSection({ workspace, compact, onApprove, onCheckApproval, onD
     const unanswered = commitment.ok === "OkNotChecked" && okCheck === "Unanswered";
     const approvable = !caregiverHold && canConfirmCommitment(workspace, tokens, false, "Person");
     const confirmed = mayPointAtSubmit(commitment);
-    const key = JSON.stringify([assistant.taskId, tokens, commitment.ok]);
+    const leftReview = commitment.live && !commitment.fresh;
+    const key = JSON.stringify([assistant.taskId, commitment.attempt, leftReview ? "left" : tokens, commitment.ok]);
     const busy = approval?.key === key && approval.failed === undefined;
     const failed = approval?.key === key && approval.failed === true;
     const act = (action: () => Promise<boolean>) => {
@@ -468,11 +469,13 @@ function CommitmentSection({ workspace, compact, onApprove, onCheckApproval, onD
         {commitment.ok === "OkNotChecked" && okCheck === "Checking" && <PageText role="status">Checking whether this payment needs your caregiver’s OK…</PageText>}
         {unanswered && <PageText role="status">I can’t check right now whether this payment needs your caregiver’s OK. You can still tap the website’s button yourself.</PageText>}
         {commitment.ok === "OkGiven" && !confirmed && !failed && <PageText role="status">Your caregiver said yes. Please check the payment details.</PageText>}
-        {failed && <PageText role="alert">I couldn’t verify this review. Check your connection and the website, then try again. If the review has expired, cancel and start again.</PageText>}
+        {failed && leftReview && <PageText role="alert">I can’t tell from this page whether it was sent. Open the page that shows your {commitment.key.kind === "BillPay" ? "payment" : commitment.key.kind === "AppointmentBooking" ? "booking" : "order"}, then check again.</PageText>}
+        {failed && !leftReview && <PageText role="alert">I couldn’t verify this review. Check your connection and the website, then try again. If the review has expired, cancel and start again.</PageText>}
         <AnswerChips>
-          {unanswered && <AnswerChip data-story={'spec/app/workspace.md, "Story: Tap the website\'s button myself, and keep what may have happened"'} data-quint="checkSusansOk" disabled={busy || !commitment.fresh} onClick={() => act(onCheckApproval)}>Check again</AnswerChip>}
+          {unanswered && !leftReview && <AnswerChip data-story={'spec/app/workspace.md, "Story: Tap the website\'s button myself, and keep what may have happened"'} data-quint="checkSusansOk" disabled={busy || !commitment.fresh} onClick={() => act(onCheckApproval)}>Check again</AnswerChip>}
           {commitment.ok === "OkNeeded" && <AnswerChip data-story={'spec/app/workspace.md, "Story: Tap the website\'s button myself, and keep what may have happened"'} data-quint="askSusan" disabled={busy || !commitment.fresh} onClick={() => act(onCheckApproval)}>Ask my caregiver</AnswerChip>}
           {commitment.ok === "OkAsked" && <AnswerChip data-story={'spec/app/workspace.md, "Story: Tap the website\'s button myself, and keep what may have happened"'} data-quint="receiveSusansAnswer" disabled={busy || !commitment.fresh} onClick={() => act(onCheckApproval)}>Check for a reply</AnswerChip>}
+          {leftReview && <AnswerChip data-story={'spec/app/workspace.md, "Story: Tap the website\'s button myself, and keep what may have happened"'} data-quint="recordCommitment" disabled={busy} onClick={() => act(onCheckOutcome)}>Check again</AnswerChip>}
           {!confirmed && <AnswerChip data-story={'spec/app/workspace.md, "Story: Tap the website\'s button myself, and keep what may have happened"'} data-quint="confirmCommitment" disabled={!approvable || busy} onClick={() => act(onApprove)}>Yes, that's right</AnswerChip>}
           {canObserveCommitmentTap(workspace, tokens, "Host") && (
             <AnswerChip data-story={'spec/app/workspace.md, "Story: Tap the website\'s button myself, and keep what may have happened"'} data-quint="observeCommitmentTap" aria-label={confirmed ? "I already tapped " + action : undefined} onClick={onObserveTap}>{confirmed ? "I tapped it on the website" : "I already tapped submit"}</AnswerChip>
@@ -505,7 +508,7 @@ function CommitmentSection({ workspace, compact, onApprove, onCheckApproval, onD
         ? "The website recorded the result, but saving it locally didn’t work."
         : commitment.stage === "Checking" && noNumber ? noNumberWords
           : commitment.evidence || undefined}
-      onCheck={commitment.stage === "Checking" ? onCheckOutcome : undefined}
+      onCheck={commitment.stage === "Checking" ? () => void onCheckOutcome() : undefined}
       onRetrySave={commitment.saveError ? onRetrySave : undefined}
       className={compact ? "gap-3 py-4" : undefined}
       result={resolved ? {
@@ -904,7 +907,7 @@ function GracePanel({ top, open, onClosed, onHeightChange }: { top: number; open
   const busy = conversation.turn === "Thinking" || assistant.activity === "DoingWork";
   const commitmentCard = (
     <CommitmentSection workspace={workspace} compact={!expanded} onApprove={approveWalkthroughCommitment} onCheckApproval={checkBillApproval} onDecline={() => void declineWalkthroughCommitment()}
-      onObserveTap={() => void observeCommitmentTap()} onCheckOutcome={() => void checkCommitmentOutcome()} onRetrySave={() => void retryCommitmentSave()} />
+      onObserveTap={() => void observeCommitmentTap()} onCheckOutcome={checkCommitmentOutcome} onRetrySave={() => void retryCommitmentSave()} />
   );
   const resolvedInserted = resolvedSuperseded && resolvedAt !== undefined && resolvedAt.messages > 0
     ? { afterIndex: resolvedAt.messages - 1, node: commitmentCard }

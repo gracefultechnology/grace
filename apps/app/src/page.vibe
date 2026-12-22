@@ -374,12 +374,13 @@ function pageMove(w: Workspace, unexpected: { id: number; revision: number; load
     : { type: "unwatchedPage", unexpected }
 }
 
-const leadsBackPattern = /(?:^|[/?&=_.-])(?:edit|change|modify|back|cart|basket|(?:sign|log)-?out)(?=$|[/?&=_.-])/iu
+const leadsBackPattern = /\/(?:edit|change|modify|back|cart|basket|(?:sign|log)[-_]?(?:out|off))(?:\.\w+)?\/?$/iu
 
 // spec/app/workspace.md, "Her tap is seen when the reviewed page gives way after Grace pointed"
 effect function afterHerTap(workspace: Workspaces.Shape, before: Workspace, unexpected: { id: number; revision: number; loadVersion: number; destination: string }) {
-  const address = URL.parse(unexpected.destination)
-  const reviewReplaced = { unexpected, leadsBack: address === null || leadsBackPattern.test(address.pathname + address.search) }
+  const { destination } = unexpected
+  const address = URL.parse(destination)
+  const reviewReplaced = { unexpected, leadsBack: destination !== "" && (address === null || leadsBackPattern.test(address.pathname)) }
   if (!replacesReviewedPage(before, reviewReplaced, "Host")) return before
   const tapped = try report(workspace, { type: "observeCommitmentTap", commitmentTokens: commitmentTokensNow(before) })
   return tapped?.state ?? before

@@ -745,7 +745,7 @@ type WorkspaceActions = {
   readonly checkCommitmentOutcome: () => Promise<boolean>;
   readonly retryCommitmentSave: () => Promise<boolean>;
   readonly lookAtEarlier: (attempt: Commitment) => Promise<boolean>;
-  readonly lookedAtEarlier: () => Promise<boolean>;
+  readonly lookedAtEarlier: (attempt: Commitment) => Promise<boolean>;
   readonly opensWebsites: boolean;
   readonly closeBrowser: () => Promise<unknown>;
 };
@@ -799,7 +799,7 @@ export function workspaceActionsFor(runtime: Runtime): WorkspaceActions {
     retryCommitmentSave: () => runtime.runPromise(Effect.flatMap(Effect.service(Walkthrough), (w) => w.retryCommitmentSave())),
     lookAtEarlier: ({ key }: Commitment) => runtime.runPromise(Effect.flatMap(Effect.service(Walkthrough), (w) =>
       w.begin({ kind: "WebWalkthrough", goal: "Look at whether my last request went through", owner: key.owner, site: key.origin }))),
-    lookedAtEarlier: () => runtime.runPromise(Effect.flatMap(Effect.service(Walkthrough), (w) => w.lookedAtEarlier())),
+    lookedAtEarlier: ({ key }: Commitment) => runtime.runPromise(Effect.flatMap(Effect.service(Walkthrough), (w) => w.lookedAtEarlier(key))),
     opensWebsites: pageHostFor(runtime).opensWebsites,
     closeBrowser: () => runtime.runPromiseExit(Effect.flatMap(Effect.service(PageHost), (host) => host.closeBrowser())),
   };

@@ -27,16 +27,18 @@ export async function launch(plugin?: SurfacePlugin, cloud?: Parameters<typeof a
   container.dataset.testid = crypto.randomUUID();
   const root = createRoot(container);
   const finished = context?.onTestFinished ?? onTestFinished;
-  finished(async () => {
+  const close = async () => {
+    if (!container.isConnected) return;
     root.unmount();
     container.remove();
     await runtime.dispose();
-  });
+  };
+  finished(close);
   await page.viewport(1280, 800);
   context?.signal.throwIfAborted();
   if (!container.isConnected) throw new Error("The browser test has already ended");
   root.render(<App runtime={runtime} />);
-  return { ui: page.getByTestId(container.dataset.testid), runtime, workspace: () => runtime.runSync(Effect.flatMap(Effect.service(Workspaces), (m) => m.get())) };
+  return { ui: page.getByTestId(container.dataset.testid), runtime, close, workspace: () => runtime.runSync(Effect.flatMap(Effect.service(Workspaces), (m) => m.get())) };
 }
 
 // spec/app/setup.md, "Story: Reach my household through my own account"

@@ -85,6 +85,7 @@ import {
   stageCommitmentAction,
   walkthroughStepAction,
   type CommitmentTokens,
+  thisTaskHasAReview,
   type Workspace,
   type WorkspaceEffect,
 } from "../gen/app__workspace.effect.vibe"
@@ -214,7 +215,7 @@ export service Walkthrough {
   currentOkCheck(): OkCheck!!
   readonly earlierAttemptChanges: Stream.Stream<readonly Commitment[]>
   earlierAttempts(): readonly Commitment[]!!
-  lookedAtEarlier(): boolean!!
+  lookedAtEarlier(key: Subject): boolean!!
   mustLookFirst(): boolean!!
   readonly noNumberChanges: Stream.Stream<boolean>
   noNumberShown(): boolean!!
@@ -270,6 +271,7 @@ type PendingCommitTarget = {
   readonly url: string
 }
 
+  readonly saidYes: boolean
 type WalkthroughDeps = {
   readonly household: EnclaveSyncClient | undefined
   readonly workspace: Workspaces.Shape
@@ -914,7 +916,7 @@ effect function taskAsked(deps: WalkthroughDeps, requested: WalkthroughTaskKind)
 effect function followBill(deps: WalkthroughDeps, seen: ObservedPage | undefined) {
   const w = try deps.workspace.get()
   const prep = try deps.prep.get()
-  if (seen === undefined || !billUnderWay(prep) || !observedOnActiveTab(seen, w) || reviewIsOpen(w) ||
+  if (seen === undefined || !billUnderWay(prep) || !observedOnActiveTab(seen, w) || thisTaskHasAReview(w) ||
       !originPermitted(seen.result.url, prep.key.origin, try extraOriginsOf(deps))) return
   const today = dayOf(try Clock.currentTimeMillis)
   const held = try Ref.get(deps.billRead)
@@ -962,7 +964,7 @@ effect function startTask(deps: WalkthroughDeps, request: BeginWalkthroughReques
   }
   // spec/app/workspace.md, "Starting a task on the already-loaded page keeps that page open"
   if (another && mayLeaveForAnotherTask(w) && (try currentReviewTarget(deps)) !== undefined) {
-    w = try resetUnsubmittedGuarded(deps, w, w.commitment.evidence)
+    w = try resetUnsubmittedGuarded(deps, w, w.commitment.evidence, false)
   }
   if (w.execution.phase !== "Idle" && (!reviewIsOpen(w) || (another && mayLeaveForAnotherTask(w))) &&
       (!samePage || another || w.execution.phase === "Paused") &&
@@ -1607,7 +1609,7 @@ function classifyObservedOutcome(
   const said = pageOutcome(commitment.key.kind, proof)
   if (said === "VerifiedFailure") return read(said)
   if (isPreSubmitQuestion(after, pending.heading) && reference === "") return unknown
-  if (!saysDone && after.controls.some((control) => control.inReach && control.label === pending.label)) return unknown
+  if (!saysDone && (commitment.dispatched || after.documentId === pending.documentId) && after.controls.some((control) => control.inReach && control.label === pending.label)) return unknown
   if (proof.sameSite && isUnsubmittedIntermediatePage(after, visible, reference !== "", saysDone || words.saysPending)) {
     const navigated = after.url !== pending.url ||
       after.documentId !== pending.documentId ||
@@ -1625,6 +1627,37 @@ effect function recordObservedCommitmentOutcome(
   sheAsked: boolean,
 ): boolean!! {
   try SubscriptionRef.set(deps.noNumber, undefined)
+const showsHowItEnded = ({ proof, outcome }: ObservedOutcome) =>
+  thanksWithoutANumber(proof) || (outcome !== undefined && outcome.result !== "NotSubmitted")
+
+effect function guardedReviewPage(deps: WalkthroughDeps) {
+  const w = try deps.workspace.get()
+  const pending = try Ref.get(deps.pendingCommit)
+  const after = try Ref.get(deps.lastSummary)
+  const raw = try SubscriptionRef.get(deps.lastObservation)
+  if (w.commitment.stage !== "Guarded" || !pending || !after || !raw || !observedOnActiveTab(raw, w)) return undefined
+  return { w, pending, after, seen: classifyObservedOutcome(after, try safeOutcomeText(raw), w.commitment, pending) }
+}
+
+// spec/app/commitment.md, "Leaving the review through Edit before any submit tap returns the commitment to a draft"
+effect function nothingWasSent(deps: WalkthroughDeps, sheAsked: boolean): boolean!! {
+  const page = try guardedReviewPage(deps)
+  if (page === undefined) return false
+  const { pending, after, seen: { proof, outcome } } = page
+  if (outcome?.result === "NotSubmitted") return sheAsked
+  return outcome === undefined && !pending.saidYes && !proof.saysDone && !proof.saysThanks && !proof.saysFailed &&
+    after.documentId === pending.documentId && after.url === pending.url &&
+    after.controls.some((control) => control.inReach && control.label === pending.label)
+}
+
+// spec/app/workspace.md, "Her tap is seen when the reviewed page gives way after Grace pointed"
+effect function resultFollowedTheReview(deps: WalkthroughDeps, sheAsked: boolean): boolean!! {
+  const page = try guardedReviewPage(deps)
+  if (page === undefined || !showsHowItEnded(page.seen)) return false
+  const tab = activeTab(page.w.browser)
+  return (sheAsked || (page.pending.saidYes && tab.history[tab.cursor - 1] === page.pending.url)) && (try observeTap(deps))
+}
+
   if (after === undefined || pending === undefined) return false
   let w = try deps.workspace.get()
   if (w.commitment.stage !== "Checking" || !w.commitment.dispatched) return false
@@ -1712,8 +1745,7 @@ effect function lookForResultInPlace(deps: WalkthroughDeps, pointed: string): vo
     const w = try deps.workspace.get()
     if (pending === undefined || after === undefined || pointedReview(w) !== pointed || after.documentId !== pending.documentId ||
         after.controls.some((control) => control.inReach && control.label === pending.label)) continue
-    const { proof, outcome } = classifyObservedOutcome(after, try safeOutcomeText(try SubscriptionRef.get(deps.lastObservation)), w.commitment, pending)
-    if (!thanksWithoutANumber(proof) && (outcome === undefined || outcome.result === "NotSubmitted")) continue
+    if (!showsHowItEnded(classifyObservedOutcome(after, try safeOutcomeText(try SubscriptionRef.get(deps.lastObservation)), w.commitment, pending))) continue
     try observeTap(deps)
     return
   }
@@ -1740,8 +1772,8 @@ effect function saveCommitmentAndRecord(deps: WalkthroughDeps, w: Workspace): bo
   return saved !== undefined
 }
 
-effect function resetUnsubmittedGuarded(deps: WalkthroughDeps, w0: Workspace, evidence: string): Workspace!! {
-  if (w0.commitment.stage !== "Guarded" || w0.commitment.dispatched || w0.commitment.result !== "Unknown") return w0
+effect function resetUnsubmittedGuarded(deps: WalkthroughDeps, w0: Workspace, evidence: string, sheAsked: boolean): Workspace!! {
+  if (w0.commitment.stage !== "Guarded" || w0.commitment.dispatched || w0.commitment.result !== "Unknown" || !(try nothingWasSent(deps, sheAsked))) return w0
   const currentOutcome = {
     deviceVersion: w0.device.contextVersion,
     browserRevision: w0.browser.revision,
@@ -1797,8 +1829,8 @@ effect function restoreAttempts(deps: WalkthroughDeps, owner: string): void!! {
 
 effect function attemptsOnThisSite(deps: WalkthroughDeps): readonly Commitment[]!! {
   const w = try deps.workspace.get()
-  const site = URL.parse(tabUrl(activeTab(w.browser)))?.origin
-  return attemptsToLookAt(w, try currentOwner(deps), try SubscriptionRef.get(deps.lookedAt)).filter((p) => p.key.origin === site)
+  const shown = tabUrl(activeTab(w.browser))
+  return attemptsToLookAt(w, try currentOwner(deps), try SubscriptionRef.get(deps.lookedAt)).filter((p) => sameSiteOrigin(shown, p.key.origin))
 }
 
 function householdScope(client: EnclaveSyncClient | undefined): string {
@@ -1889,8 +1921,10 @@ effect function stageTaskCommitment(deps: WalkthroughDeps, review: CommitWalkthr
       !summary.targets.some((target) => target.id === matched.id && target.inReach && target.consequence === "Commit")) {
     return false
   }
-  w0 = try resetUnsubmittedGuarded(deps, w0, review.evidence)
-  if (!mayOpenAnotherReview(w0, review.subject, try SubscriptionRef.get(deps.lookedAt))) return false
+  w0 = try resetUnsubmittedGuarded(deps, w0, review.evidence, false)
+  if (w0.commitment.stage === "Guarded" && thisTaskHasAReview(w0)) return false
+  const sameSite = commitmentRecords(w0).map((p) => p.key.origin).filter((origin) => sameSiteOrigin(origin, review.subject.origin))
+  if (!mayOpenAnotherReview(w0, review.subject, try SubscriptionRef.get(deps.lookedAt), sameSite)) return false
   const currentPrep = try deps.prep.get()
   const bill = billUnderWay(currentPrep) || review.subject.kind === "BillPay" ||
     (review.terms.tag === "WalkthroughTerms" && /\b(?:pay(?:ing)? (?:a |my |the )?(?:bill|invoice)|bill payment|submit payment|pay now)\b/iu.test([matched.label, w0.assistant.goal, review.terms.walkthrough.summary].join(" ")))
@@ -1956,6 +1990,20 @@ effect function stageTaskCommitment(deps: WalkthroughDeps, review: CommitWalkthr
     const journaled = try journalWindow(deps, reviewedState)
     if (journaled === undefined) return false
     try Ref.set(deps.openWindow, undefined)
+    const reviewedPage = {
+      targetId,
+      selector,
+      documentId: summary.documentId,
+      snapshotId: summary.snapshotId,
+      domRevision: summary.domRevision,
+      origin: summary.origin,
+      priorText: outcomeVisibleText(summary, try safeOutcomeText(raw)),
+      label: matched.label ?? matched.id,
+      heading: summary.primaryHeading || summary.title || "",
+      url: summary.url,
+      saidYes: false,
+    }
+    try Ref.set(deps.pendingCommit, reviewedPage)
     const approval = billScope === undefined ? "NotNeeded" : try billApproval(deps.household, billScope, review)
     const checked = approval === "CouldNotCheck" ? journaled : try recordOkCheck(deps, commitmentTokensNow(journaled.state), approval === "Needed")
     if (checked === undefined || checked.state.commitment.stage !== "Guarded") return false
@@ -1963,21 +2011,8 @@ effect function stageTaskCommitment(deps: WalkthroughDeps, review: CommitWalkthr
     try Ref.set(deps.progress, linked)
     if (linked.tag !== "Following") return false
     try Ref.set(deps.lastReview, review)
-    const priorText = outcomeVisibleText(summary, try safeOutcomeText(raw))
     try SubscriptionRef.set(deps.noNumber, undefined)
-    try Ref.set(deps.pendingCommit, {
-      ...(billScope !== undefined ? { billScope, billTokens: commitmentTokensNow(checked.state) } : {}),
-      targetId,
-      selector,
-      documentId: summary.documentId,
-      snapshotId: summary.snapshotId,
-      domRevision: summary.domRevision,
-      origin: summary.origin,
-      priorText,
-      label: matched.label ?? matched.id,
-      heading: summary.primaryHeading || summary.title || "",
-      url: summary.url,
-    })
+    if (billScope !== undefined) try Ref.set(deps.pendingCommit, { ...reviewedPage, billScope, billTokens: commitmentTokensNow(checked.state) })
     return true
   }
   try Ref.set(deps.openWindow, openWindow)
@@ -2131,7 +2166,10 @@ effect function approveTaskCommitment(deps: WalkthroughDeps): boolean!! {
         (event, by) => deps.workspace.send(event, by),
       ) catch () => undefined)
     : undefined
-  if (confirmed !== undefined) try recordWorkspaceReceipt("submit-commitment", confirmed)
+  if (confirmed !== undefined) {
+    try recordWorkspaceReceipt("submit-commitment", confirmed)
+    try Ref.update(deps.pendingCommit, (pending) => pending && { ...pending, saidYes: true })
+  }
   const pending = try Ref.get(deps.pendingCommit)
   const summary = try Ref.get(deps.lastSummary)
   try recordTrace(deps, {
@@ -2240,6 +2278,7 @@ export const walkthrough = Layer.provide(
       currentOkCheck: () => SubscriptionRef.get(deps.okCheck),
       noNumberChanges: Stream.changes(Stream.map(
         Stream.zipLatestAll(SubscriptionRef.changes(deps.noNumber), SubscriptionRef.changes(deps.lastObservation), deps.workspace.changes),
+        try resultFollowedTheReview(deps, false)
         ([thanked, seen, w]) => stillThanked(thanked, seen, w))),
       noNumberShown: effect () => stillThanked(try SubscriptionRef.get(deps.noNumber), try SubscriptionRef.get(deps.lastObservation), try deps.workspace.get()),
       checkBillApproval: () => billApproval.withPermits(1)(checkBillApproval(deps)),
@@ -2251,7 +2290,7 @@ export const walkthrough = Layer.provide(
         const reviewing = (try deps.workspace.get()).commitment
         if (reviewing.stage === "Guarded" && !reviewing.dispatched && !reviewing.confirmed &&
             (try observeCurrent(deps)) !== undefined && (try currentReviewTarget(deps)) !== undefined) {
-          try resetUnsubmittedGuarded(deps, try deps.workspace.get(), reviewing.evidence)
+          try resetUnsubmittedGuarded(deps, try deps.workspace.get(), reviewing.evidence, false)
         }
         try Ref.set(deps.openWindow, undefined)
         try Ref.set(deps.pendingCommit, undefined)
@@ -2295,16 +2334,20 @@ export const walkthrough = Layer.provide(
         const openWindow = try Ref.get(deps.openWindow)
         if (w.commitment.stage !== "Reviewed") return try saveCommitmentAndRecord(deps, w)
         return openWindow !== undefined && (try Effect.ensuring(openWindow(), settleOkCheck(deps)))
+        const w = try deps.workspace.get()
+        // spec/app/commitment.md, "Leaving the review through Edit before any submit tap returns the commitment to a draft"
+        if (w.commitment.stage === "Guarded" && !(try resultFollowedTheReview(deps, true)))
+          return (try resetUnsubmittedGuarded(deps, w, w.commitment.evidence, true)).commitment.stage !== "Guarded"
       },
       earlierAttempts: effect () => attemptsToLookAt(try deps.workspace.get(), try currentOwner(deps), try SubscriptionRef.get(deps.lookedAt)),
       earlierAttemptChanges: Stream.changesWith(Stream.map(Stream.zipLatestAll(deps.workspace.changes, ownerChanges(deps), SubscriptionRef.changes(deps.lookedAt)),
         ([w, owner, lookedAt]) => attemptsToLookAt(w, owner, lookedAt)),
         (before, after) => before.length === after.length && before.every((p, i) => sameSubject(p.key, after[i].key))),
-      lookedAtEarlier: effect () => {
-        const keys = attemptsToLookAt(try deps.workspace.get(), try currentOwner(deps), try SubscriptionRef.get(deps.lookedAt)).map((p) => p.key)
-        if (keys.length === 0) return false
-        try SubscriptionRef.update(deps.lookedAt, (seen) => [...seen, ...keys])
-        return try deps.journal.looked(keys)
+      lookedAtEarlier: effect (key) => {
+        const waiting = attemptsToLookAt(try deps.workspace.get(), try currentOwner(deps), try SubscriptionRef.get(deps.lookedAt))
+        if (!waiting.some((p) => sameSubject(p.key, key))) return false
+        try SubscriptionRef.update(deps.lookedAt, (seen) => [...seen, key])
+        return try deps.journal.looked([key])
       },
       mustLookFirst: () => Effect.map(attemptsOnThisSite(deps), (attempts) => attempts.length > 0),
       retryCommitment: effect () => {
@@ -2400,6 +2443,13 @@ export const walkthrough = Layer.provide(
       asksForAnotherTask: (kind) => Effect.map(taskAsked(deps, kind), ({ another }) => another),
       // spec/app/billCues.md, "Only the person presses the bill page's buttons"
       onBillSite: effect () => {
+        const { commitment } = try deps.workspace.get()
+        const review = try guardedReviewPage(deps)
+        if (commitment.stage === "Guarded" && thisTaskHasAReview(try deps.workspace.get()) && !(try nothingWasSent(deps, false))) {
+          return review?.pending.saidYes === true && (try currentReviewTarget(deps)) !== undefined
+            ? "The person already said yes to this review. Ask them to tap the website's own button, and do not prepare it again."
+            : `This request may already have been sent. Say exactly: “${lookFirstWords(commitment)}” Then ask them to tap Check again.`
+        }
         const prep = try deps.prep.get()
         const seen = try SubscriptionRef.get(deps.lastObservation)
         const extraOrigins = try extraOriginsOf(deps)
