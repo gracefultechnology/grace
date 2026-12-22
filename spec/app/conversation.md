@@ -634,25 +634,27 @@ recording the moment Talk or the wake phrase opens the exchange, so she can
 speak before the session is ready and her first words are not lost. Until the
 service says it is listening that audio stays in the tablet's memory, at most
 its last eight seconds; it is then sent once, in the order she said it, and it
-is erased if the session fails or the exchange ends first. When the connection
-cannot keep up, her words wait on the tablet in the same order up to the same
-limit; past it the service is busy and she is told, so no words disappear
-silently. An exchange has at most one session. If its session is lost while
-Grace thinks, a new one opens when Grace next listens or speaks, never while
-she is still thinking, and what the microphone heard between the two is not
-kept. A session that has ended is closed and revoked in the background, so a
-quick second Talk does not wait for it. Her audio is sent only while that exchange is open:
-while Grace listens, while Grace speaks with the microphone on so that she can
-be interrupted, and while Grace waits for the answer to a question she asked
-aloud in it. No reply, finished speech, failure or turn the
-host starts turns the microphone on. To shorten the wait when she opens Grace
-or taps Talk, the tablet may prepare one session for the signed-in person
-who agreed to the voice notice. Preparation requires Grace in the foreground,
-a touch in the last two minutes, an available microphone, and both the speech
-exchange and Passwords closed. If the account changes before preparation,
-the incoming person needs their own consent. A prepared session opens no
-audio connection. Only its owner can use it, for one exchange, while it has
-enough time left to connect.
+is erased if the session fails or the exchange ends first. A session that ends
+before the service is listening is a busy service, not a normal end, so she is
+told to try again. When the connection cannot keep up, her words wait on the
+tablet in the same order up to the same limit; past it the service is busy and
+she is told. Words still waiting when her turn ends are erased, so nothing she
+said before Grace replies can interrupt that reply or count as its answer. An
+exchange has at most one session. If its session is lost while Grace thinks, a
+new one opens when Grace next listens or speaks, never while she is still
+thinking, and what the microphone heard between the two is not kept. A session
+that has ended is closed and revoked in the background, so a quick second Talk
+does not wait for it. Her audio is sent only while that exchange is open: while
+Grace listens, while Grace speaks with the microphone on so that she can be
+interrupted, and while Grace waits for the answer to a question she asked aloud
+in it. No reply, finished speech, failure or turn the host starts turns the
+microphone on. To shorten the wait when she opens Grace or taps Talk, the
+tablet may prepare one session for the signed-in person who agreed to the voice
+notice. Preparation requires Grace in the foreground, a touch in the last two
+minutes, an available microphone, and both the speech exchange and Passwords
+closed. If the account changes before preparation, the incoming person needs
+their own consent. A prepared session opens no audio connection. Only its owner
+can use it, for one exchange, while it has enough time left to connect.
 
 ```quint
 pure def sendsHerVoice(c: Conversation): bool = c.voice and (c.turn == Listening or c.turn == Speaking)
@@ -662,6 +664,8 @@ pure def needsSession(c: Conversation, live: bool): bool =
   not(live) and (sendsHerVoice(c) or c.turn == Speaking)
 pure def lawASessionOpensOnlyToListenOrSpeak(c: Conversation, live: bool): bool =
   needsSession(c, live) implies (not(live) and c.turn != Thinking and (c.voice or c.turn == Speaking))
+pure def lawListeningOrSpeakingWithoutASessionNeedsOne(c: Conversation, live: bool): bool =
+  (not(live) and (c.turn == Speaking or (c.voice and c.turn == Listening))) implies needsSession(c, live)
 ```
 
 ### A tap on Talk is answered at once, and Mic on shows only once she is being recorded
@@ -669,11 +673,12 @@ pure def lawASessionOpensOnlyToListenOrSpeak(c: Conversation, live: bool): bool 
 The Mic switch says it is starting as soon as she taps Talk or says the wake
 phrase, before the microphone or the cloud has answered. It says Mic on only
 once the tablet is recording her, so words she says after that are kept. A tap
-while it is starting does nothing more. Nothing is recorded before she has
-been told where her voice goes, and a check of that which does not answer
-counts as not told. A microphone that does not open within four seconds, or
-within a minute when the tablet must first ask her for permission, is a
-microphone problem: she is told, and her next tap tries again.
+while it is starting does nothing more. A tap on Talk records nothing before
+she has been told where her voice goes, and a check of that which does not
+answer counts as not told. The wake phrase does not make that check: it records
+as soon as it opens the exchange. A microphone that does not open within four
+seconds, or within a minute when the tablet must first ask her for permission,
+is a microphone problem: she is told, and her next tap tries again.
 
 ```quint
 type MicSwitch = MicOff | MicStarting | MicOn
@@ -716,11 +721,11 @@ pure def showsHeardWords(c: Conversation, token: int, owner: AudioOwner): bool =
 
 No internet, signed out, the daily allowance reached, the service busy, a
 microphone problem, a website using the microphone and sound that cannot play
-each have their own sentence. Only no internet speaks of the connection; a
-busy service never blames hers. A session that expires or is cancelled is a
-normal end, not a failure, and tells her nothing. A website using the
-microphone, such as a video visit, ends Grace's listening, so the two never
-share it and words meant for the call never reach Grace.
+each have their own sentence. Only no internet speaks of the connection; a busy
+service never blames hers. Once the service is listening, a session that
+expires or is cancelled is a normal end, not a failure, and tells her nothing.
+A website using the microphone, such as a video visit, ends Grace's listening,
+so the two never share it and words meant for the call never reach Grace.
 
 ```quint
 type SpeechFailure = NoInternet | WifiWithoutInternet | WordsKept | WordsKeptOnWifi | SignedOut | NoAllowance | ServiceBusy | MicrophoneProblem | WebsiteMicrophone | CannotPlay
