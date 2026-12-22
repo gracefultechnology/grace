@@ -677,6 +677,8 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
       try expectDeep(try check(), false, "Keep listening before the deadline")
       try expectDeep((try owner("America/New_York")).body.revision, saved.body.revision)
       try expectDeep((try prefs(true)).status, 200)
+      try expectDeep(try check(), true, "Saving the alert choice looks at the reminders again at once")
+      try expectDeep(messages(), [], "Looking again sends nothing before the deadline")
       try TestClock.adjust("2 minutes")
       try expectDeep(try check(), false, "No alert after 61 minutes")
       try TestClock.adjust("1 minute")

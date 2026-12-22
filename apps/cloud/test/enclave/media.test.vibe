@@ -263,12 +263,12 @@ effect function walkTheStore(bucket: RunningBucket) {
 
   assert.strictEqual((try answer(env, "acc_susan", "POST", "/api/product/enclave/privacy/shred", {})).status, 200)
   assert.deepStrictEqual(Object.keys(bucket.getState().objects).filter(household), [])
-  try rows("RESET SESSION AUTHORIZATION")
+  try rows("SET SESSION AUTHORIZATION postgres")
   assert.deepStrictEqual(try rows("SELECT media_id FROM grace_household_media WHERE household_id = 'hh_margaret' UNION ALL SELECT media_id FROM grace_household_media_receipts WHERE household_id = 'hh_margaret'"), [])
 }
 
 effect function owedRemovals() {
-  try rows("RESET SESSION AUTHORIZATION")
+  try rows("SET SESSION AUTHORIZATION postgres")
   const owed = try rows("SELECT media_id FROM grace_household_media_purges ORDER BY media_id")
   try rows("SET SESSION AUTHORIZATION grace_app")
   return owed.map((row) => row.media_id)

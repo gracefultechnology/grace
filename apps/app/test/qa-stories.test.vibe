@@ -453,8 +453,10 @@ describe("Grace story-driven QA coverage", () => {
 
   const shopOrderPage = (url: string): ShownPage => ({ url, documentId: "doc-1", text: "Your order\nTotal $84.20", elements: [placeOrder] })
 
-  effect function storedShopOrder(url: string) {
-    return { storage: try KeyValueStore.KeyValueStore, shown: shopOrderPage(url) }
+  effect function storedShopOrder() {
+    const url = "https://shop.example/checkout"
+    const shown = shopOrderPage(url)
+    return { url, shown, website: shopWebsite(shown, try KeyValueStore.KeyValueStore) }
   }
 
   effect function readingBill(url: string) {
@@ -1311,10 +1313,9 @@ describe("Grace story-driven QA coverage", () => {
 
   // spec/app/commitment.md, "Leaving the review through Edit before any submit tap returns the commitment to a draft"
   it.live("After her yes a page that replaced the review unseen keeps the attempt and its record, until she asks Grace to check again", () => effect {
-    const url = "https://shop.example/checkout"
     provide Layer.fresh(KeyValueStore.layerMemory) {
-      const { storage, shown } = try storedShopOrder(url)
-      provide shopWebsite(shown, storage) {
+      const { url, shown, website } = try storedShopOrder()
+      provide website {
         const journal = try commitmentJournal()
         const { desk, guide, staged } = try stageShopOrder(url, "person")
         const approved = try guide.approveCommitment()
@@ -1346,10 +1347,9 @@ describe("Grace story-driven QA coverage", () => {
 
   // spec/app/workspace.md, "Her tap is seen when the reviewed page gives way after Grace pointed"
   it.live("A result page Grace took for the way back is recorded as her tap once she continues, and only its number proves it", () => effect {
-    const url = "https://shop.example/checkout"
     provide Layer.fresh(KeyValueStore.layerMemory) {
-      const { storage, shown } = try storedShopOrder(url)
-      provide shopWebsite(shown, storage) {
+      const { url, shown, website } = try storedShopOrder()
+      provide website {
         const { desk, guide } = try stageShopOrder(url, "person")
         try guide.approveCommitment()
         const next: ShownPage = { url: "https://shop.example/cart", documentId: "doc-2", text: "Order placed. Confirmation number ORD-55812. Total $84.20", elements: [] }

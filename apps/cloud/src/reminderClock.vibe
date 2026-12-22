@@ -119,10 +119,10 @@ export effect function familyAlerts(tx: EnclaveDbQueryable, householdId: string,
   return data.missedRemindersOn === false ? "AlertsTurnedOff" as const : "AlertsOn" as const
 }
 
-export effect function recheckReminders(tx: EnclaveDbQueryable, householdId: string) {
+export effect function recheckReminders(tx: EnclaveDbQueryable, householdId: string, now: number) {
   const plans = try loadRemindersState(tx, householdId)
   if (plans.timeZone && plans.reminders.some((p) => p.tellFamily)) {
-    try scheduleReminderWake(tx, householdId, try Clock.currentTimeMillis)
+    try scheduleReminderWake(tx, householdId, now)
   }
 }
 

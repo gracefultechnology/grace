@@ -678,6 +678,7 @@ effect function persistCompanionSyncPayload(
   db: EnclaveDbClient,
   account: string,
 ) {
+  const now = try Clock.currentTimeMillis
   return try withHouseholdTransaction(db, account, (caller, tx) => effect {
     if (!canWriteCompanionArea(caller.actorRole, area, body.action)) {
       return try forbiddenActorDeny(
@@ -767,7 +768,7 @@ effect function persistCompanionSyncPayload(
       })
     }
     if (removedDeviceId !== undefined) try removePhonePushTokens(tx, caller, removedDeviceId)
-    if (area === "notifications") try recheckReminders(tx, caller.householdId)
+    if (area === "notifications") try recheckReminders(tx, caller.householdId, now)
     const audit = try appendPersistedAudit(tx, caller.householdId, {
       category: "Auth",
       resultKind: "AllowAudit",
@@ -826,6 +827,7 @@ export effect function handleCompanionInviteLookup(url: URL, db: EnclaveDbClient
 
 export effect function handleCompanionPushTokenPost(request: Request, db: EnclaveDbClient, account: string) {
   const body = try decodeBodyWith(request, decodeCompanionPushTokenBody)
+  const now = try Clock.currentTimeMillis
   return try withHouseholdTransaction(db, account, (caller, tx) => effect {
     if (caller.actorRole === "ConciergeAgent") {
       return try forbiddenActorDeny(
@@ -838,7 +840,7 @@ export effect function handleCompanionPushTokenPost(request: Request, db: Enclav
       )
     }
     try upsertPushToken(tx, caller.householdId, caller.memberId, body.deviceId, body.platform, body.token)
-    try recheckReminders(tx, caller.householdId)
+    try recheckReminders(tx, caller.householdId, now)
     const audit = try appendPersistedAudit(tx, caller.householdId, {
       category: "Auth",
       resultKind: "AllowAudit",
