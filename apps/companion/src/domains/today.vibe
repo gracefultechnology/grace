@@ -1,0 +1,239 @@
+// spec/companion/todayDigest.md, "Story: See Margaret's day: her reminders and appointments, and how each went"; spec/companion/todayDigest.md, "An entry that no longer stands on her tablet leaves Home with its missed row"; spec/companion/todayDigest.md, "Home says nothing is on today only after her day was read"; spec/companion/todayDigest.md, "Tightening the care plan or pausing sharing clears what is out of scope"
+import {
+  canEntryLeft,
+  canRaiseMissedReminder,
+  canRecordOutcome,
+  canRecordToday,
+  canSetSharingEnabled,
+  entryStands,
+  hasNeed,
+  raisesMissedRow,
+  type Machine as TodayDigestMachine,
+} from "../../gen/companion__todayDigest.effect.vibe"
+import { cloudRelayAckSender, seniorOwnerAckSender, tabletHostAckSender } from "../actors.auth.vibe"
+import {
+  REMINDER_ROLES,
+  areaConnected,
+  formatDateIso,
+  parseClockMinute,
+  reminderForDay,
+  reminderOnDay,
+  type CompanionCalendarMeta,
+  type CompanionUiMetaState,
+  type HouseholdSession,
+  type TodaySource,
+} from "../companionTypes.ts"
+import type { EnclaveAck } from "../enclaveAck.ts"
+import type { EnclaveDigestSnapshot } from "../enclaveClient.vibe"
+import type { makeCalendarActions } from "./calendar.vibe"
+import type { ReactiveStore } from "./reactiveStore.ts"
+import { ActionRefused, actorFor, type CompanionSession } from "./session.vibe"
+
+export interface TodaySync {
+  readonly beginRefresh: (session: HouseholdSession) => void!!
+  readonly receiveSharing: (session: HouseholdSession, snapshot: EnclaveDigestSnapshot) => void!!
+  readonly receiveDay: (session: HouseholdSession, read: DayReport | undefined, wholeDay: boolean) => void!!
+  readonly receiveAnswer: (session: HouseholdSession, ack: EnclaveAck) => void!!
+}
+
+export interface DayReport {
+  readonly enclaveAck: EnclaveAck
+  readonly serverNowMs?: number
+}
+
+interface LastRead {
+  readonly ack: EnclaveAck
+  readonly day: string
+  readonly zone: string | undefined
+  readonly serverAheadMs: number
+}
+
+function onTablet(atMs: number, timeZone: string | undefined) {
+  return timeZone === undefined || !Number.isFinite(atMs) ? undefined : Option.getOrUndefined(DateTime.makeZoned(atMs, { timeZone }))
+}
+
+function dayOnTablet(atMs: number, timeZone: string | undefined): string {
+  const at = onTablet(atMs, timeZone)
+  return at === undefined ? formatDateIso(new Date(atMs)) : DateTime.formatIsoDate(at)
+}
+
+function minuteOnTablet(iso: string, timeZone: string | undefined): number | undefined {
+  const at = onTablet(Date.parse(iso), timeZone)
+  if (at === undefined) return undefined
+  const parts = DateTime.toParts(at)
+  return parts.hour * 60 + parts.minute
+}
+
+function sourcesFor(meta: CompanionCalendarMeta, day: string): TodaySource[] {
+  const sources: TodaySource[] = []
+  for (const item of meta.reminders) {
+    const minuteOfDay = parseClockMinute(item.time)
+    if (minuteOfDay === undefined || !reminderOnDay(item, day)) continue
+    const due = reminderForDay(item, day)
+    sources.push({
+      kind: "ReminderItem", id: item.id, day, title: item.title, minuteOfDay, went: due.outcome,
+      caregiverMarked: due.markedByCaregiver === true, tellFamily: item.tellFamily,
+      asksAgainMin: minuteOnTablet(due.snoozedUntilIso, meta.tabletZone),
+    })
+  }
+  for (const event of [...(meta.remoteEvent ? [meta.remoteEvent] : []), ...meta.extraEvents]) {
+    const minuteOfDay = parseClockMinute(event.time)
+    if (minuteOfDay === undefined || event.date !== day) continue
+    sources.push({
+      kind: "AppointmentItem", id: event.id, day, title: event.title, minuteOfDay, went: "Upcoming",
+      caregiverMarked: false, tellFamily: false, asksAgainMin: undefined,
+    })
+  }
+  return sources.sort((a, b) => a.minuteOfDay - b.minuteOfDay)
+}
+
+export effect function makeTodaySync(
+  sessionSvc: CompanionSession.Shape,
+  today: TodayDigestMachine.Shape,
+  uiMetaStore: ReactiveStore<CompanionUiMetaState>,
+  calendarMetaStore: ReactiveStore<CompanionCalendarMeta>,
+): TodaySync!! {
+  const serial = try Semaphore.make(1)
+  const isCurrent = (session: HouseholdSession) => () => sessionSvc.snapshot() === session
+  let lastRead: LastRead | undefined
+
+  effect function matchDay(session: HouseholdSession, ack: EnclaveAck) {
+    const stillHere = isCurrent(session)
+    const host = tabletHostAckSender(ack)
+    const relay = cloudRelayAckSender(ack)
+    const meta = try sync(() => calendarMetaStore.get())
+    const day = meta.reminderDay
+    if (!stillHere() || host === undefined || relay === undefined || day === undefined) return false
+    const before = try sync(() => uiMetaStore.get().todayEntries)
+    const waiting = sourcesFor(meta, day)
+    const shown: Record<number, TodaySource> = {}
+
+    for (const entry of (try today.get()).entries) {
+      const current = try today.get()
+      const known = before[entry.seqNum]
+      const index = waiting.findIndex((item) =>
+        known !== undefined && item.kind === known.kind && item.id === known.id && item.day === known.day &&
+        entryStands(entry, item.kind, item.minuteOfDay, item.went) &&
+        (item.tellFamily || !hasNeed(current, "MissedReminderNeed", "reminder", entry.seqNum)))
+      const source = waiting[index]
+      if (source !== undefined) {
+        shown[entry.seqNum] = source
+        waiting.splice(index, 1)
+      } else if (canEntryLeft(current, entry.seqNum, host)) {
+        today.send({ type: "entryLeft", seq: entry.seqNum }, host, stillHere) catch effect () => undefined
+      }
+    }
+
+    for (const item of waiting) {
+      const current = try today.get()
+      if (!canRecordToday(current, item.kind, "SummaryOnly", item.minuteOfDay, host)) continue
+      shown[current.nextSeq] = item
+      today.send({ type: "recordToday", kind: item.kind, level: "SummaryOnly", minuteOfDay: item.minuteOfDay }, host, stillHere) catch effect () => undefined
+    }
+
+    for (const [key, item] of Object.entries(shown)) {
+      const seq = Number(key)
+      if (canRecordOutcome(try today.get(), seq, item.went, item.caregiverMarked, host)) {
+        today.send({ type: "recordOutcome", seq, went: item.went, caregiverMarked: item.caregiverMarked }, host, stillHere) catch effect () => undefined
+      }
+      const current = try today.get()
+      const entry = current.entries.find((e) => e.seqNum === seq)
+      if (entry !== undefined && raisesMissedRow(entry, item.tellFamily) && canRaiseMissedReminder(current, seq, item.minuteOfDay, relay)) {
+        today.send({ type: "raiseMissedReminder", seq, atMin: item.minuteOfDay }, relay, stillHere) catch effect () => undefined
+      }
+    }
+    return try sync(() => {
+      if (!stillHere()) return false
+      uiMetaStore.update((ui) => ({ ...ui, todayEntries: shown }))
+      return true
+    })
+  }
+
+  return {
+    effect beginRefresh(session: HouseholdSession) {
+      try serial.withPermit(effect {
+        const stillHere = isCurrent(session)
+        const read = lastRead
+        const host = read === undefined ? undefined : tabletHostAckSender(read.ack)
+        if (!stillHere() || read === undefined || host === undefined) return
+        const day = dayOnTablet((try Clock.currentTimeMillis) + read.serverAheadMs, read.zone)
+        const seesDay = areaConnected(session, "calendar")
+        const before = try sync(() => uiMetaStore.get().todayEntries)
+        const kept: Record<number, TodaySource> = {}
+        for (const entry of (try today.get()).entries) {
+          const source = before[entry.seqNum]
+          if (seesDay && source !== undefined && source.day === day) {
+            kept[entry.seqNum] = source
+          } else {
+            today.send({ type: "entryLeft", seq: entry.seqNum }, host, stillHere) catch effect () => undefined
+          }
+        }
+        try sync(() => {
+          if (!stillHere()) return
+          uiMetaStore.update((ui) => ({
+            ...ui, todayEntries: kept, dayRead: ui.dayRead === "DayWasRead" && read.day !== day ? "DayNotReadYet" : ui.dayRead,
+          }))
+        })
+      })
+    },
+    effect receiveSharing(session: HouseholdSession, snapshot: EnclaveDigestSnapshot) {
+      try serial.withPermit(effect {
+        const stillHere = isCurrent(session)
+        const senior = seniorOwnerAckSender(snapshot.enclaveAck)
+        const known = try sync(() => uiMetaStore.get().digestRevision ?? -1)
+        if (!stillHere() || senior === undefined || snapshot.revision < known) return
+        const allowSharing = snapshot.data.sharingEnabled !== false
+        if (canSetSharingEnabled(try today.get(), allowSharing, senior)) {
+          today.send({ type: "setSharingEnabled", allowSharing }, senior, stillHere) catch effect () => undefined
+        }
+        try sync(() => {
+          if (!stillHere()) return
+          uiMetaStore.update((ui) => ({
+            ...ui, digestRevision: snapshot.revision, ...(allowSharing ? {} : { todayEntries: {} }),
+          }))
+        })
+      })
+    },
+    effect receiveDay(session: HouseholdSession, read: DayReport | undefined, wholeDay: boolean) {
+      try serial.withPermit(effect {
+        const stillHere = isCurrent(session)
+        let matched = false
+        if (read !== undefined) matched = try matchDay(session, read.enclaveAck)
+        const now = try Clock.currentTimeMillis
+        try sync(() => {
+          if (!stillHere()) return
+          const { reminderDay, tabletZone } = calendarMetaStore.get()
+          if (matched && read !== undefined && reminderDay !== undefined) {
+            lastRead = { ack: read.enclaveAck, day: reminderDay, zone: tabletZone, serverAheadMs: (read.serverNowMs ?? now) - now }
+          }
+          uiMetaStore.update((ui) => ({ ...ui, dayRead: matched && wholeDay ? "DayWasRead" : "DayNotRead" }))
+        })
+      })
+    },
+    effect receiveAnswer(session: HouseholdSession, ack: EnclaveAck) {
+      try serial.withPermit(matchDay(session, ack))
+    },
+  }
+}
+
+export function makeTodayActions(
+  sessionSvc: CompanionSession.Shape,
+  todaySync: TodaySync,
+  uiMetaStore: ReactiveStore<CompanionUiMetaState>,
+  calendarMetaStore: ReactiveStore<CompanionCalendarMeta>,
+  completeReminder: ReturnType<typeof makeCalendarActions>["completeReminder"],
+) {
+  return {
+    effect markReminderDone(seq: number) {
+      try actorFor(sessionSvc, "today", REMINDER_ROLES)
+      const session = try sessionSvc.get()
+      const source = try sync(() => uiMetaStore.get().todayEntries[seq])
+      const day = try sync(() => calendarMetaStore.get().reminderDay)
+      if (source === undefined || source.kind !== "ReminderItem" || source.day !== day) {
+        throw new ActionRefused({ reason: "That reminder can't be marked done right now." })
+      }
+      const answer = try completeReminder(source.id)
+      if (answer !== undefined) try todaySync.receiveAnswer(session, answer)
+    },
+  }
+}

@@ -1,8 +1,7 @@
-// spec/companion/sharedCalendar.md, "Story: Add an appointment or a reminder Margaret sees on her tablet"; spec/companion/sharedCalendar.md, "Story: See how Margaret gets to an appointment"; spec/companion/sharedCalendar.md, "Story: Let Margaret take anything off, and give a reason when deleting someone else's entry"; spec/companion/sharedCalendar.md, "Story: Sync my calendars while keeping my personal events private"
+// spec/companion/sharedCalendar.md, "Story: Add an appointment or a reminder Margaret sees on her tablet"; spec/companion/sharedCalendar.md, "Story: See how Margaret gets to an appointment"; spec/companion/sharedCalendar.md, "Story: Let Margaret take anything off, and give a reason when deleting someone else's entry"
 import type { Accepted } from "../../gen/_machine.ts"
 import { laterFor, maxSnoozes, type GettingThere, type Recurrence } from "../../gen/app__calendar.effect.vibe"
 import {
-  canConnectExternalSync,
   canCreateReminder,
   canCreateSharedEvent,
   canDeleteReminder,
@@ -14,13 +13,10 @@ import {
   canSetGraceTells,
   canSkipReminder,
   canSnoozeReminder,
-  canSyncExternalItem,
   type Event as SharedCalendarEvent,
   type EventKind,
   type ExternalProvider,
-  type ExternalVisibility,
   type Machine as SharedCalendarMachine,
-  type SyncDirection,
 } from "../../gen/companion__sharedCalendar.effect.vibe"
 import {
   rideForEvent,
@@ -44,6 +40,7 @@ import {
 } from "../companionTypes.ts"
 import type { EnclaveAreaSnapshot, EnclaveClient, EnclaveCompanionSyncPayload, EnclaveReminderActionPayload, EnclaveReminderItem, EnclaveRemindersSnapshot } from "../enclaveClient.vibe"
 import { isVerifiedEnclaveAck } from "../enclaveAck.ts"
+import { neverConnectedTold, rememberNeverConnectedTold } from "../nativePlugins.ts"
 import { recordSharedCalendarReceipt } from "../receipts.vibe"
 import type { ReactiveStore } from "./reactiveStore.ts"
 import { ActionRefused, actorFor, ensureAllowed, type CompanionSession } from "./session.vibe"
@@ -177,6 +174,7 @@ function fromEnclaveReminder(item: EnclaveReminderItem): CompanionReminder {
     photoRef: item.photoRef ?? "",
     tellFamily: item.tellFamily === true,
     outcome,
+    ...(item.markedByCaregiver === undefined ? {} : { markedByCaregiver: item.markedByCaregiver }),
     snoozes: typeof item.snoozes === "number" ? item.snoozes : 0,
     snoozedUntilIso: outcome === "Snoozed" ? item.snoozedUntilIso ?? "" : "",
   }
@@ -195,6 +193,12 @@ const scheduledEvent = Schema.Struct({
   visibility: Schema.optionalKey(Schema.Literal("SharedWithSenior")),
   direction: Schema.optionalKey(Schema.Literals(["IntoDayOnly", "BothWays"])),
 })
+
+// spec/companion/sharedCalendar.md, "A calendar an earlier version called connected is corrected once"
+function storedProviderIn(data: EnclaveAreaSnapshot["data"]): ExternalProvider | undefined {
+  const { provider } = data
+  return provider === "GoogleCal" || provider === "AppleIcloud" || provider === "OutlookM365" || provider === "IcsFeed" ? provider : undefined
+}
 
 export function installCalendar(store: ReactiveStore<CompanionCalendarMeta>, snapshot: EnclaveAreaSnapshot, created?: string) {
   const { data, revision } = snapshot
@@ -220,6 +224,8 @@ export function installCalendar(store: ReactiveStore<CompanionCalendarMeta>, sna
     return {
       ...meta,
       calendarRevision: revision,
+      storedProvider: storedProviderIn(data),
+      neverConnectedTold: meta.neverConnectedTold === true || neverConnectedTold(snapshot.householdId),
       ...(activeEventId ? { activeEventId, remoteEvent: active ?? null } : {}),
       ...(active ? { activeDate: active.date, activeTime: active.time } : {}),
       extraEvents: events.filter((event) => event.id !== activeEventId),
@@ -268,7 +274,10 @@ export function installReminders(
     ...meta,
     reminders,
     ...(snapshot.revision !== undefined ? { remindersRevision: snapshot.revision } : {}),
-    ...(snapshot.serverNowMs !== undefined ? { reminderDay: formatDateIso(new Date(snapshot.serverNowMs)) } : {}),
+    ...(snapshot.tabletDay !== undefined
+      ? { reminderDay: snapshot.tabletDay }
+      : snapshot.serverNowMs !== undefined ? { reminderDay: formatDateIso(new Date(snapshot.serverNowMs)) } : {}),
+    ...(snapshot.tabletZone !== undefined ? { tabletZone: snapshot.tabletZone } : {}),
     activeReminderId: reminders.some((item) => item.id === meta.activeReminderId) ? meta.activeReminderId : "",
   }))
 }
@@ -281,6 +290,7 @@ effect function persistReminder(
   const expectedRevision = try sync(() => store.get().remindersRevision)
   const saved = try enclave.syncReminders({ ...payload, ...(expectedRevision !== undefined ? { expectedRevision } : {}) })
   if (saved !== undefined) try sync(() => installReminders(store, saved))
+  return saved?.enclaveAck
 }
 
 export function makeCalendarActions(
@@ -501,7 +511,7 @@ function makeReminderLifecycleActions(
       (reminderId === meta.activeReminderId || reminderId === "active-rem") &&
       current.phase === "ActiveEvent" &&
       current.kind === "Reminder"
-    const today = formatDateIso(new Date(try Clock.currentTimeMillis))
+    const today = meta.reminderDay ?? formatDateIso(new Date(try Clock.currentTimeMillis))
     const original = meta.reminders.find((item) => item.id === reminderId)
     const target = original === undefined ? undefined : reminderForDay(original, today)
     if (requirePresent && target === undefined && !isActive) {
@@ -571,9 +581,10 @@ function makeReminderLifecycleActions(
       const { by, current, tracksOccurrence, target, occurrenceDate, today } = try locateReminder(reminderId, true)
       try ensureAllowed(!target || reminderOnDay(target, today), "That reminder isn't scheduled for today.")
       try ensureAllowed(target?.outcome !== "Done" && (!tracksOccurrence || canMarkReminderDone(current, by)), "That reminder is already marked done.")
-      try persistReminder(calendarMetaStore, enclave, { action: "complete", id: reminderId, outcomeDate: occurrenceDate })
+      const answer = try persistReminder(calendarMetaStore, enclave, { action: "complete", id: reminderId, outcomeDate: occurrenceDate })
       if (tracksOccurrence) try calendar.send({ type: "markReminderDone" }, by)
-      try patchReminderState(reminderId, (item) => ({ ...item, outcome: "Done", outcomeDate: occurrenceDate, snoozes: target?.snoozes ?? 0, snoozedUntilIso: "" }))
+      try patchReminderState(reminderId, (item) => ({ ...item, outcome: "Done", outcomeDate: occurrenceDate, markedByCaregiver: true, snoozes: target?.snoozes ?? 0, snoozedUntilIso: "" }))
+      return answer
     },
     effect skipReminder(reminderId: string) {
       const { by, current, tracksOccurrence, target, occurrenceDate, today } = try locateReminder(reminderId, true)
@@ -584,7 +595,7 @@ function makeReminderLifecycleActions(
       )
       try persistReminder(calendarMetaStore, enclave, { action: "skip", id: reminderId, outcomeDate: occurrenceDate })
       if (tracksOccurrence) try calendar.send({ type: "skipReminder" }, by)
-      try patchReminderState(reminderId, (item) => ({ ...item, outcome: "Skipped", outcomeDate: occurrenceDate, snoozes: target?.snoozes ?? 0, snoozedUntilIso: "" }))
+      try patchReminderState(reminderId, (item) => ({ ...item, outcome: "Skipped", outcomeDate: occurrenceDate, markedByCaregiver: false, snoozes: target?.snoozes ?? 0, snoozedUntilIso: "" }))
     },
     effect snoozeReminder(reminderId: string, snoozedUntilIso?: string) {
       const { by, current, tracksOccurrence, target, occurrenceDate, today } = try locateReminder(reminderId, true)
@@ -600,7 +611,7 @@ function makeReminderLifecycleActions(
       try persistReminder(calendarMetaStore, enclave, { action: "snooze", id: reminderId, outcomeDate: occurrenceDate, snoozedUntilIso: until })
       if (tracksOccurrence) try calendar.send({ type: "snoozeReminder" }, by)
       try patchReminderState(reminderId, (item) => ({
-        ...item, outcome: "Snoozed", outcomeDate: occurrenceDate, snoozes: (target?.snoozes ?? 0) + 1, snoozedUntilIso: until,
+        ...item, outcome: "Snoozed", outcomeDate: occurrenceDate, markedByCaregiver: false, snoozes: (target?.snoozes ?? 0) + 1, snoozedUntilIso: until,
       }))
     },
     effect deleteReminder(reminderId: string, reason = "") {
@@ -636,6 +647,13 @@ function makeScheduleMutationActions(
   enclave: EnclaveClient.Shape,
 ) {
   return {
+    effect heardNeverConnected() {
+      const session = try sessionSvc.get()
+      try sync(() => {
+        if (session.kind === "Connected" && session.householdId) rememberNeverConnectedTold(session.householdId)
+        calendarMetaStore.update((meta) => ({ ...meta, neverConnectedTold: true }))
+      })
+    },
     effect editAppointment(input: EditAppointmentInput) {
       const by = try actorFor(sessionSvc, "calendar", EDITOR_ROLES)
       const title = input.title.trim()
@@ -760,26 +778,6 @@ function makeScheduleMutationActions(
         }
       })
       try recordSharedCalendarReceipt("delete-calendar-event", proven)
-    },
-    effect connectExternalCalendar(provider: ExternalProvider, direction: SyncDirection) {
-      const by = try actorFor(sessionSvc, "calendar", EDITOR_ROLES)
-      try ensureAllowed(
-        canConnectExternalSync(try calendar.get(), provider, direction, by),
-        "A calendar is already connected.",
-      )
-      try persistCalendar(sessionSvc, calendarMetaStore, enclave, { action: "connectExternalSync", data: { provider, direction } })
-      const proven = try calendar.send({ type: "connectExternalSync", provider, direction }, by)
-      try recordSharedCalendarReceipt("connect-calendar-sync", proven)
-    },
-    effect syncExternalCalendarItem(extId: string, visibility: ExternalVisibility) {
-      const by = try actorFor(sessionSvc, "calendar", EDITOR_ROLES)
-      const trimmed = extId.trim()
-      try ensureAllowed(
-        canSyncExternalItem(try calendar.get(), trimmed, visibility, by),
-        "Connect a calendar before syncing items.",
-      )
-      try persistCalendar(sessionSvc, calendarMetaStore, enclave, { action: "syncExternalItem", data: { extId: trimmed, visibility } })
-      try calendar.send({ type: "syncExternalItem", extId: trimmed, visibility }, by)
     },
   }
 }

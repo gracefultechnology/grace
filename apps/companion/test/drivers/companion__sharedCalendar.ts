@@ -14,7 +14,7 @@ export const options: Options = {
 
 export const driver: Driver & AsyncDisposable = companionMachineDriver({
   layer: sharedCalendarMachineLayer,
-  actors: ["SeniorOwner", "PrimaryCaregiver", "CaregiverEditor", "CareHelper", "FamilyMember"] as const,
+  actors: ["SeniorOwner", "PrimaryCaregiver", "CaregiverEditor", "CareHelper", "FamilyMember", "CalendarProvider"] as const,
   read: readSharedCalendar,
   receive: receiveSharedCalendar,
 });
