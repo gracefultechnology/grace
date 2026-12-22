@@ -516,12 +516,13 @@ export const microsoftConnector = (plugin: MicrosoftPlugin, locks: Parameters<ty
       return try Schema.decodeUnknownEffect(MailSignInAnswer)(raw)
     }, SubscriptionRef.set(shown, undefined))
     const answer = try onInterrupt(waited, cancel)
-    return match (answer.kind) {
-      when "allowed": { attempt, outcome: "Allowed", address: answer.address, granted: answer.granted } satisfies SheetReport;
-      when "cancelled": { attempt, outcome: "Cancelled", address: "", granted: ungranted } satisfies SheetReport;
-      when "needsApproval": { attempt, outcome: "NeedsApproval", address: "", granted: ungranted } satisfies SheetReport;
-      when "refused": { attempt, outcome: "Refused", address: "", granted: ungranted } satisfies SheetReport;
+    const report: SheetReport = match (answer.kind) {
+      when "allowed": { attempt, outcome: "Allowed", address: answer.address, granted: answer.granted };
+      when "cancelled": { attempt, outcome: "Cancelled", address: "", granted: ungranted };
+      when "needsApproval": { attempt, outcome: "NeedsApproval", address: "", granted: ungranted };
+      when "refused": { attempt, outcome: "Refused", address: "", granted: ungranted };
     }
+    return report
   }
 
   return {
