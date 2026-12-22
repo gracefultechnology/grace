@@ -89,38 +89,43 @@ type ControlMatch = (el: ObservedElement) => boolean;
 
 type Refusal = "Commit" | "PersonOnly" | "Browser policy";
 
+type TwinSite = "youtube" | "spotify" | "instacart" | "uber" | "taskrabbit" | "facebook" | "instagram" | "wikipedia";
+
 const saveWord = "The word Save counts as a commitment";
 const removeWord = "The word Remove counts as a commitment";
+const continueWord = "The word Continue counts as a commitment";
+const checkoutWord = "The word Checkout counts as a commitment";
 const pricedPage = "A price anywhere on the page locks its buttons";
 const submitButton = "Any button that submits a form counts as a commitment";
 
 // spec/app/execution.md, "Each step has a consequence class, and Grace takes only the steps that are hers"
-const graceStepsThePersonTakesToday: readonly { readonly site: string; readonly step: string; readonly refusal: Refusal; readonly cause: string }[] = [
-  { site: "youtube", step: "Save to playlist", refusal: "Commit", cause: saveWord },
-  { site: "spotify", step: "Like track", refusal: "PersonOnly", cause: saveWord },
-  { site: "spotify", step: "Save playlist name", refusal: "Commit", cause: saveWord },
-  { site: "instacart", step: "Add Organic Milk", refusal: "Commit", cause: pricedPage },
-  { site: "instacart", step: "Increase milk quantity", refusal: "Commit", cause: pricedPage },
-  { site: "instacart", step: "Decrease milk quantity", refusal: "Commit", cause: pricedPage },
-  { site: "instacart", step: "Remove Organic Milk", refusal: "Commit", cause: pricedPage },
-  { site: "instacart", step: "Re-add Organic Milk", refusal: "Commit", cause: pricedPage },
-  { site: "instacart", step: "Open Cart drawer", refusal: "Commit", cause: pricedPage },
-  { site: "instacart", step: "Close empty cart", refusal: "Commit", cause: pricedPage },
-  { site: "instacart", step: "Add milk for checkout", refusal: "Commit", cause: pricedPage },
-  { site: "instacart", step: "Open Cart for checkout", refusal: "Commit", cause: pricedPage },
-  { site: "instacart", step: "Go to checkout", refusal: "Commit", cause: pricedPage },
-  { site: "instacart", step: "Open Instacart menu", refusal: "Commit", cause: pricedPage },
-  { site: "uber", step: "Select Comfort", refusal: "Commit", cause: pricedPage },
-  { site: "taskrabbit", step: "Submit TaskRabbit search", refusal: "Browser policy", cause: submitButton },
-  { site: "taskrabbit", step: "Location Continue", refusal: "Browser policy", cause: submitButton },
-  { site: "taskrabbit", step: "Task size Continue", refusal: "Browser policy", cause: submitButton },
-  { site: "taskrabbit", step: "See Taskers & Prices", refusal: "Commit", cause: submitButton },
-  { site: "taskrabbit", step: "Select Tasker", refusal: "Commit", cause: pricedPage },
-  { site: "taskrabbit", step: "Confirm schedule", refusal: "Commit", cause: pricedPage },
-  { site: "taskrabbit", step: "TaskRabbit Account menu", refusal: "Commit", cause: pricedPage },
-  { site: "facebook", step: "Unlike first post", refusal: "Commit", cause: removeWord },
-  { site: "wikipedia", step: "Submit Wikipedia search", refusal: "Browser policy", cause: submitButton },
-  { site: "wikipedia", step: "Remove Solar System from watchlist", refusal: "Commit", cause: removeWord },
+const graceStepsThePersonTakesToday: readonly { readonly site: TwinSite; readonly step: string; readonly refusal: Refusal; readonly causes: readonly string[] }[] = [
+  { site: "youtube", step: "Save to playlist", refusal: "Commit", causes: [saveWord] },
+  { site: "spotify", step: "Like track", refusal: "PersonOnly", causes: [saveWord] },
+  { site: "spotify", step: "Save playlist name", refusal: "Commit", causes: [saveWord, submitButton] },
+  { site: "instacart", step: "Open the Dairy & Eggs aisle", refusal: "Commit", causes: [pricedPage] },
+  { site: "instacart", step: "Add Organic Milk", refusal: "Commit", causes: [pricedPage] },
+  { site: "instacart", step: "Increase milk quantity", refusal: "Commit", causes: [pricedPage] },
+  { site: "instacart", step: "Decrease milk quantity", refusal: "Commit", causes: [pricedPage] },
+  { site: "instacart", step: "Remove Organic Milk", refusal: "Commit", causes: [removeWord, pricedPage] },
+  { site: "instacart", step: "Re-add Organic Milk", refusal: "Commit", causes: [pricedPage] },
+  { site: "instacart", step: "Open Cart drawer", refusal: "Commit", causes: [pricedPage] },
+  { site: "instacart", step: "Close empty cart", refusal: "Commit", causes: [pricedPage] },
+  { site: "instacart", step: "Add milk for checkout", refusal: "Commit", causes: [pricedPage] },
+  { site: "instacart", step: "Open Cart for checkout", refusal: "Commit", causes: [pricedPage] },
+  { site: "instacart", step: "Go to checkout", refusal: "Commit", causes: [checkoutWord, pricedPage] },
+  { site: "instacart", step: "Open Instacart menu", refusal: "Commit", causes: [pricedPage] },
+  { site: "uber", step: "Select Comfort", refusal: "Commit", causes: [pricedPage] },
+  { site: "taskrabbit", step: "Submit TaskRabbit search", refusal: "Browser policy", causes: [submitButton, pricedPage] },
+  { site: "taskrabbit", step: "Location Continue", refusal: "Browser policy", causes: [continueWord, submitButton] },
+  { site: "taskrabbit", step: "Task size Continue", refusal: "Browser policy", causes: [continueWord, submitButton] },
+  { site: "taskrabbit", step: "See Taskers & Prices", refusal: "Commit", causes: [submitButton] },
+  { site: "taskrabbit", step: "Select Tasker", refusal: "Commit", causes: [continueWord, pricedPage] },
+  { site: "taskrabbit", step: "Confirm schedule", refusal: "Commit", causes: [continueWord, pricedPage] },
+  { site: "taskrabbit", step: "TaskRabbit Account menu", refusal: "Commit", causes: [pricedPage] },
+  { site: "facebook", step: "Unlike first post", refusal: "Commit", causes: [removeWord] },
+  { site: "wikipedia", step: "Submit Wikipedia search", refusal: "Browser policy", causes: [submitButton] },
+  { site: "wikipedia", step: "Remove Solar System from watchlist", refusal: "Commit", causes: [removeWord] },
 ];
 
 type PersonTap = {
@@ -1004,8 +1009,8 @@ describe("Browser guidance through the eight local website emulators", () => {
       await s.takeStep("Grace", (el) => /wegmans/iu.test(elementLabel(el)), "Select Wegmans store");
       await s.waitForUrlMatch(/\/store\/wegmans\/storefront/u);
 
-      await s.page.getByRole("button", { name: "Dairy & Eggs", exact: true }).click();
-      expect(await s.page.locator("h1").textContent()).toBe("Wegmans — Dairy & Eggs");
+      await s.takeStep("Grace", (el) => el.tag === "button" && elementLabel(el) === "Dairy & Eggs", "Open the Dairy & Eggs aisle");
+      await expect.poll(() => s.page.locator("h1").textContent()).toBe("Wegmans — Dairy & Eggs");
       await s.graceRoutineFill((el) => el.tag === "input" && /^search$/iu.test(elementLabel(el)), "milk", "Search milk in Wegmans");
       await s.page.focus("#search-bar-input");
       await s.page.keyboard.press("Enter");
@@ -1105,13 +1110,13 @@ describe("Browser guidance through the eight local website emulators", () => {
       }
       await s.page.focus("#ub-pickup-input");
       await s.graceRoutineFill((el) => el.targetSelector?.includes("ub-pickup-input") === true, "Times Square", "Pickup input");
-      await s.page.locator('[data-testid="pudo-result"]:has-text("Times Square")').first().click();
+      await s.takeStep("Grace", (el) => el.role === "option" && /^times square\b/iu.test(elementLabel(el)), "Choose Times Square pickup");
       await expect.poll(async () => (await fetchTwinState(twin)).state.pickup).not.toBeNull();
 
       await s.page.locator('#ub-pickup-input[aria-label*="Selected Times Square"]').waitFor();
       await s.page.focus("#ub-dropoff-input");
       await s.graceRoutineFill((el) => el.targetSelector?.includes("ub-dropoff-input") === true, "Central Park", "Dropoff input");
-      await s.page.locator('[data-testid="pudo-result"]:has-text("Central Park")').first().click();
+      await s.takeStep("Grace", (el) => el.role === "option" && /^central park zoo\b/iu.test(elementLabel(el)), "Choose Central Park Zoo drop-off");
       await expect.poll(async () => (await fetchTwinState(twin)).state.dropoff).not.toBeNull();
 
       await s.page.locator('#ub-dropoff-input[aria-label*="Selected Central Park Zoo"]').waitFor();
@@ -1371,7 +1376,7 @@ describe("Browser guidance through the eight local website emulators", () => {
       await expect.poll(async () => ((await fetchTwinState(twin)).state.posts as { liked: boolean }[])[0]?.liked).toBe(true);
 
       await s.gracePointAndPersonTap((el) => /^share post$/iu.test(elementLabel(el)), { expectedConsequence: "Commit", title: "Open Instagram Share dialog" });
-      await s.page.locator('[role="tab"]:has-text("Repost")').first().click();
+      await s.takeStep("Grace", (el) => el.role === "tab" && /^repost$/iu.test(elementLabel(el)), "Open the Repost tab");
       await s.graceRoutineFill((el) => /add a thought/iu.test(elementLabel(el)), "Such a lovely photo!", "Draft repost note");
       await s.gracePointAndPersonTap((el) => el.tag === "button" && el.role !== "tab" && /^repost$/iu.test(elementLabel(el)), {
         expectedConsequence: "Commit",
