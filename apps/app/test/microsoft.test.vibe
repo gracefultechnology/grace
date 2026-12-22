@@ -9,7 +9,7 @@ import { microsoftMailbox } from "./microsoftMailbox.ts"
 
 const address = "margaret@grace.test"
 const account: AccountRef = { provider: "Outlook", address }
-const check = (assertion: () => void) => Effect.sync(assertion)
+const check = (assertion: () => void) => Effect.try(assertion)
 const letter = (subject: string): Extract<Proposal, { kind: "send" }> => ({ kind: "send", mode: "compose", to: ["pat@grace.test"], cc: [], bcc: [], subject, bodyText: "See you at noon" })
 const digest = "review"
 const grantId = `microsoft:${address}`

@@ -174,7 +174,7 @@ Builds for any profile but the default write their APKs, verification manifest a
 
 `GRACE_ENCLAVE_ORIGIN`, the enclave's https origin, is required and the build fails without it: care circle, calling, and home hazard alerts reach no one otherwise. CI builds that are never installed name `https://enclave.invalid`.
 
-`GRACE_MICROSOFT_CLIENT_ID`, the public client id of Grace's app registration at Microsoft, lets the tablet connect Outlook, Hotmail, Live, MSN and Microsoft 365. The registration is a public client for personal and work accounts, with `<web origin>/android/mail/signed-in` of each cloud profile as a redirect address and no secret. Without the id the build succeeds and Outlook is shown as not ready yet.
+`GRACE_MICROSOFT_CLIENT_ID`, the public client id of Grace's app registration at Microsoft, lets the tablet connect Outlook, Hotmail, Live, MSN and Microsoft 365. The registration is a public client for personal and work accounts, with `<web origin>/android/mail/signed-in` of each cloud profile as a redirect address and no secret. Without the id the build succeeds and Outlook is shown as not ready yet. Leave it unset for now: a tablet signed in to Grace still shows only the Google mail and calendar of that account, so an Outlook account would not be seen there until both share one list.
 
 `--release` adds the release APK: `launcher-release.apk`, signed, when `GRACE_KEYSTORE`
 (absolute, or relative to `apps/app`), `GRACE_KEYSTORE_PASSWORD`,
