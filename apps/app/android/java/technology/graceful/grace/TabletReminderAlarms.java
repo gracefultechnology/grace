@@ -45,7 +45,7 @@ final class TabletReminderAlarms {
 
  private static void post(Context context) {
   var engine = GraceRemindersPlugin.reminderEngine(context);
-  if (!engine.notificationsAllowed() || GraceRemindersPlugin.isForeground(context)) return;
+  if (!engine.notificationsAllowed()) return;
   var intent = new Intent(context, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
   var open = PendingIntent.getActivity(context, ID, intent, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
   var notice = new Notification.Builder(context, engine.dueChannelId())
@@ -87,27 +87,31 @@ final class TabletReminderAlarms {
    var current = owner(context, account);
    String pending = preservePlans && !account.isEmpty() ? store(context).read(KEY) : null;
    var state = scheduleFor(current, alarms, pending);
-   update(context, state, false);
+   update(context, state);
    if (GraceRemindersPlugin.isForeground(context) || state.getJSONArray("alarms").length() == 0) clearNotice(context);
   }
  }
 
- static void receive(Context context) throws Exception {
+ // spec/app/notices.md, "A due reminder is a sheet of its own, one at a time, that wakes the screen"
+ static boolean receive(Context context) throws Exception {
   synchronized (GracePasswordsOwner.class) {
    String raw = store(context).read(KEY);
-   if (raw == null) return;
+   if (raw == null) return false;
    var state = new JSONObject(raw);
    if (!owner(context, null).equals(state.getString("owner"))) {
     clearNotice(context);
     store(context).remove(KEY);
     context.getSystemService(AlarmManager.class).cancel(token(context));
-    return;
+    return false;
    }
-   update(context, state, true);
+   if (!update(context, state)) return false;
+   var delivery = GraceDueWake.delivery(context);
+   if (delivery == GraceDueWake.Delivery.ANDROID_NOTIFICATION) post(context);
+   return delivery == GraceDueWake.Delivery.BRING_FORWARD;
   }
  }
 
- private static void update(Context context, JSONObject state, boolean deliver) throws Exception {
+ private static boolean update(Context context, JSONObject state) throws Exception {
   var times = state.getJSONArray("alarms");
   var zone = ZoneId.systemDefault();
   var from = ZoneId.of(state.getString("zone"));
@@ -142,6 +146,6 @@ final class TabletReminderAlarms {
     manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next, token(context));
    }
   }
-  if (deliver && due) post(context);
+  return due;
  }
 }

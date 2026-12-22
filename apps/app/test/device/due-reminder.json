@@ -1,0 +1,18 @@
+[
+  { "power": { "screen": "Awake", "agent": "foreground", "recording": true } },
+  { "grant": "android.permission.POST_NOTIFICATIONS" },
+  { "tap": "More apps" },
+  { "homeCard": "Reminders" },
+  { "tap": "Add" },
+  { "type": "Feed the cat", "into": "What" },
+  { "evaluate": "(() => { const at = new Date(Date.now() + 180000); const field = document.getElementById(\"reminder-time\"); Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, \"value\").set.call(field, `${at.getHours()}:${String(at.getMinutes()).padStart(2, \"0\")}`); field.dispatchEvent(new Event(\"input\", { bubbles: true })); return true; })()", "returns": true },
+  { "tap": "Save reminder" },
+  { "expect": "Feed the cat" },
+  { "tap": "Close Reminders" },
+  { "browse": "https://example.com/" },
+  { "power": { "screen": "Awake", "agent": "foreground", "recording": false } },
+  { "inFront": "Grace" },
+  { "expect": "Due now" },
+  { "call": "GraceDevice.getDevice", "returns": { "lockTaskActive": true, "screenOn": true } },
+  { "tap": "I did it" }
+]

@@ -78,8 +78,9 @@ final class GraceCloudSpeech {
   } finally { connection.disconnect(); }
  }
 
+ // spec/app/shell.md, "Low battery pauses background work and lets Android sleep"
  private boolean current(Request request) throws Exception {
-  return System.nanoTime() - request.deadline() < 0 && (!request.preparing() || foreground.test(context)) && !PasswordSurfaces.visible()
+  return System.nanoTime() - request.deadline() < 0 && (!request.preparing() || (!GracePower.get(context).saving() && foreground.test(context))) && !PasswordSurfaces.visible()
    && request.owner() != null && request.owner().equals(GracePasswordsOwner.stableSession(context)) && request.generation() == GracePasswordsOwner.generation();
  }
 

@@ -23,7 +23,8 @@ export const guidedTaskRecords: GuidedTaskRecords | undefined = records;
 
 export interface PreferenceDevice {
   getDevice(): Promise<unknown>;
-  setBrightness(input: { percent: number }): Promise<unknown>;
+  setPowerDemand?(input: { agent: boolean; idle: boolean }): Promise<void>;
+  setBrightness(input: { percent: number; night: number }): Promise<unknown>;
   setVolume(input: { step: number; muted: boolean }): Promise<unknown>;
   addListener?(event: "volume", listener: () => void): Promise<{ remove(): Promise<void> }>;
 }

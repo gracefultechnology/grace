@@ -365,6 +365,16 @@ application access until OS authentication permits it. The model relies on the
 host supplying `WakeDevice` or an admitted `WakeDetection.context.ready` only
 after Grace may be shown. Unlocking alone does not resume the task.
 
+Opening Grace requests the embedded agent even if it is currently stopped.
+An ongoing exchange, a live commitment or an operation still running keeps
+that request. A paused task or a saved receipt alone does not.
+If a tap asks for help with the current screen while the battery has paused
+the agent, the request can wait up to 20 seconds for that agent to start.
+Only the change from unavailable to ready may intervene. Closing Grace,
+leaving the screen, editing the draft, changing accounts or losing the
+connection cancels the request. Grace never turns on the microphone to
+complete a waiting request.
+
 Discovered by requirements review: applying the same pause to Restart retained
 an executable pre-crash task, contrary to ANDROID 09. Restart clears the active
 task, conversation, unsent chat draft and guidance, any question a website was
@@ -463,6 +473,11 @@ pure def lawRestartKeepsCommitmentRecords(w: Workspace, by: WorkspaceActor): boo
     after.otherCommitments.length() == w.otherCommitments.length() and
     w.otherCommitments.every(prior => after.otherCommitments.some(restored => sameDurableCommitmentRecord(prior, restored))) and
     after.otherCommitments.every(p => p.result == p.durable.result and not(p.live) and not(p.fresh))
+pure def needsAgent(w: Workspace): bool =
+  val c = w.assistant.conversation
+  A::isVisible(w.assistant) or c.voice or c.turn == C::Listening or c.turn == C::Thinking or
+    c.turn == C::Speaking or w.wake.phase != W::Dormant or X::canPause(w.execution, X::BrowserBridge) or
+    CM::canStop(w.commitment, T::Host)
 pure def canSetAvailability(w: Workspace, availability: Availability, by: WorkspaceActor): bool =
   by == Host and (availability.observation implies w.device.observationAllowed) and
   (availability.connection != w.device.connectivity or
@@ -478,6 +493,17 @@ pure def setAvailability(w: Workspace, availability: Availability, by: Workspace
     availability.reasoning == w.device.reasoningAvailable and availability.observation == w.device.observationAllowed
   { ...interrupted(device, w.browser, w), microphoneReports:
     if (microphoneOnly) w.microphoneReports + device.contextVersion - w.device.contextVersion else w.microphoneReports }
+pure val batteryHelpWaitMs: int = 20000
+pure def batteryHelpCurrent(opened: Workspace, after: Workspace): bool =
+  val d = opened.device
+  val expected = if (after.device.reasoningAvailable) setAvailability(opened, {
+    connection: d.connectivity, reasoning: true, microphone: d.microphoneAllowed, observation: d.observationAllowed
+  }, Host) else opened
+  not(d.reasoningAvailable) and d.connectivity == S::Online and d.readiness == S::Ready and
+    A::isVisible(opened.assistant) and C::canHostTurn(opened.assistant.conversation, C::AskedForHelp, C::ConversationUser) and
+    not(privateSurfaceActive(after)) and not(localPasswordCommands(d)) and
+    after.device == expected.device and after.assistant == expected.assistant and
+    after.browser.revision == opened.browser.revision
 ```
 
 ### Her question about the page lets Grace read it until she leaves the browser or closes Grace
@@ -653,6 +679,39 @@ pure def purgePrivate(w: Workspace, token: int, messageIndex: int, purgeDraft: b
   ...w, assistant: A::purgePrivate(w.assistant, token, messageIndex, purgeDraft, C::ConversationRuntime),
   execution: quietExecution(w.execution), commitment: quietCommitment(w.commitment), wake: W::cancel(w.wake, W::WakeHost)
 }
+```
+
+### Opening Grace while her agent starts says she is getting ready, then listens
+
+On a low battery her agent runs only while Grace is needed, so opening her can
+start it. Its start takes a while on this tablet. Meanwhile her window says
+"One moment, I’m getting ready." and the mic says it is getting ready. Words
+that need urgent advice still get that advice at once. She can type, and Send
+appears when the agent is ready.
+
+A stopped agent counts as getting ready only for the first five seconds of an
+opening, while Android starts it. An agent that failed, that is missing or
+that stops later shows the message that Grace cannot answer.
+
+Once the agent is ready Grace listens, as she does on any opening, if that is
+still the same opening: Grace never closed, her opening line is still the
+last turn and she has not typed, chosen Type or turned the mic off. If the
+display is off or another app is in front when the agent is ready, Grace
+listens when she comes back to that opening. Otherwise the mic waits for Talk.
+
+```quint
+pure val agentStartNoticeMs: int = 5000
+pure def gettingReady(agent: S::AgentRun, justOpened: bool): bool =
+  agent == S::AgentStarting or (agent == S::AgentStopped and justOpened)
+pure def lawOnlyAStartingAgentIsGettingReady(agent: S::AgentRun, justOpened: bool): bool =
+  ((agent == S::AgentFailed or agent == S::AgentRunning) implies not(gettingReady(agent, justOpened))) and
+  ((agent == S::AgentStopped and not(justOpened)) implies not(gettingReady(agent, justOpened)))
+pure def waitsToListen(w: Workspace): bool =
+  val c = w.assistant.conversation
+  A::isVisible(w.assistant) and c.origin == C::OpeningLine and c.turn == C::Ready and not(c.voice) and
+    c.draft == "" and w.assistant.keyboard == A::NoKeyboard and w.wake.phase == W::Dormant
+pure def lawOnlyAnUntouchedOpeningWaitsToListen(w: Workspace): bool =
+  (waitsToListen(w) and canTalk(w, Person)) implies canListenOnOpen(w, w.assistant.conversation.generation, Host)
 ```
 
 ### A turn whose words hold a secret is answered in the step that removes it

@@ -1276,7 +1276,8 @@ An appointment uses its committed alert instant. A draft cannot replace it.
 Turning off its alert, changing the saved time or deleting it updates that
 schedule without cancelling other reminders. Google handles its own events
 separately. Android restores the schedule after a restart and checks the
-current owner before posting a private notification. Opening Grace shows the
+current owner before it brings Grace forward on a managed tablet or posts a
+private notification on any other ([notices](./notices.md)). Opening Grace shows the
 same due reminder or appointment notice as the foreground clock. A
 notification never marks a task done. Deleting or answering a reminder
 cancels its pending alert for that day.

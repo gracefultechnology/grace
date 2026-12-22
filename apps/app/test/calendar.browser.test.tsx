@@ -1060,6 +1060,25 @@ it.each([false, true])("A local reminder reaches Home at its deadline (restart %
   await expect.element(sheet).toBeVisible();
 }, 30_000);
 
+// spec/app/notices.md, "A due reminder is a sheet of its own, one at a time, that wakes the screen"
+it("A reminder due while the tablet slept shows as soon as Grace is on screen again", async () => {
+  const now = instant(dayOf(Date.now()), 8 * 60);
+  vi.setSystemTime(now);
+  onTestFinished(() => { vi.useRealTimers(); });
+  const runtime = ManagedRuntime.make(application(undefined));
+  await mount(runtime);
+  const care = await runtime.runPromise(Effect.service(CarePlatform));
+  const title = "Water the ivy";
+  await act(() => runtime.runPromise(care.addTabletReminder({ title, timeLabel: "8:30 am", recurrence: "Daily", tellFamily: false })));
+  const sheet = page.getByRole("dialog", { name: title });
+  const shown = () => act(() => Promise.resolve(document.dispatchEvent(new Event("visibilitychange"))));
+  await shown();
+  await expect.element(sheet).not.toBeInTheDocument();
+  vi.setSystemTime(now + 30 * 60_000);
+  await shown();
+  await expect.element(sheet).toBeVisible();
+}, 30_000);
+
 // spec/app/calendar.md, "Story: Be reminded at the time and say I did it"; spec/app/notices.md, "Story: A due reminder wakes the tablet into its sheet"; spec/app/calendars.md, "Story: See today's reminders at a glance on Home"
 it("The built-in calendar keeps separate same-time reminders after deletion and restart", async () => {
   const { open } = localReminderClock();

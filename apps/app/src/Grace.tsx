@@ -5,7 +5,7 @@ import {
   GraceWindow, OutcomeCheckCard, type OutcomeCheckLabels, PageText, paymentStatusLabels,
   TaskProblem, TaskReviewCard, type TaskReviewLabels, type TaskReviewRow, useReducedMotion, UserBubble, WorkingLabel,
 } from "@repo/ui";
-import { unansweredNotice } from "@repo/platform";
+import { startingNotice, unansweredNotice } from "@repo/platform";
 import { Effect, Exit } from "effect";
 import { Fragment, memo, type ReactNode, useCallback, useMemo, useRef, useState } from "react";
 import { mayPointAtSubmit } from "../gen/app__commitment.ts";
@@ -29,7 +29,7 @@ import { OverPage } from "./PageLayer.tsx";
 import { passwordDirection } from "./passwords.vibe";
 import { VoiceNoticeDialog } from "./VoiceNoticeDialog.tsx";
 import { mayOfferTalk, talkNeedsInternet, SpeechActions, type VoiceNotice } from "./graceSpeech.vibe";
-import { useAccountsSelector, usePageObservation, useDraft, useHeard, useKeyboardHeight, useSpoken, useStreaming, usePasswordGuide, useReplyControlsSnapshot, useRuntime, useSetupSelector, useWalkthroughPrep, useWorkspace, useWorkspaceSelector } from "./useApp.ts";
+import { useAccountsSelector, useAgentStarting, usePageObservation, useDraft, useHeard, useKeyboardHeight, useSpoken, useStreaming, usePasswordGuide, useReplyControlsSnapshot, useRuntime, useSetupSelector, useWalkthroughPrep, useWorkspace, useWorkspaceSelector } from "./useApp.ts";
 import type { StreamingReply } from "./streamText.ts";
 import { privateFormRecovery } from "./nativePage.vibe";
 import { guidedAuthority, guidedOwner, openWebsiteEmail, surfaceOwner } from "./managedReads.vibe";
@@ -211,6 +211,7 @@ type ComposerProps = {
   turn: Workspace["assistant"]["conversation"]["turn"];
   voice: Workspace["assistant"]["conversation"]["voice"];
   canTalk: boolean;
+  gettingReady: boolean;
   needsMicPermission: boolean;
   talk: (acknowledged?: VoiceNotice) => void;
   interact: (input: Interaction) => void;
@@ -224,7 +225,7 @@ type ComposerProps = {
 // spec/app/assistant.md, "Story: Keep voice and typing available in either Grace window"
 function GraceComposer({
   conversationDraft, generation, typing, expanded, localCommands, reasoningAvailable, needsInternet, turn, voice,
-  canTalk, needsMicPermission, talk, interact, editDraft, current, requestGuide, say, heard,
+  canTalk, gettingReady, needsMicPermission, talk, interact, editDraft, current, requestGuide, say, heard,
 }: ComposerProps) {
   const fieldRef = useRef<HTMLTextAreaElement>(null);
   const pendingEditRef = useRef<Promise<unknown>>(Promise.resolve());
@@ -232,7 +233,7 @@ function GraceComposer({
   return (
     <GraceDock value={heard ?? draft} listening={heard !== undefined} placeholder={localCommands ? "Type a Passwords command" : needsInternet ? "Type a message" : undefined} maxLines={expanded ? 6 : 4} mic={voice}
       quiet={((localCommands || (!reasoningAvailable && !needsInternet)) && passwordDirection(draft) === "NoPasswordGuide") || turn === "Thinking"}
-      micUnavailable={!canTalk ? (localCommands ? "Type a Passwords command" : "Type your request") : needsMicPermission ? "Allow the microphone to talk to Grace" : undefined}
+      micUnavailable={!canTalk ? (localCommands ? "Type a Passwords command" : gettingReady ? "Getting ready…" : "Type your request") : needsMicPermission ? "Allow the microphone to talk to Grace" : undefined}
       onFixMic={needsMicPermission ? () => talk() : undefined} fixMicLabel={needsMicPermission ? "Allow mic" : undefined}
       onMicChange={(on) => { if (on && canTalk) talk(); else if (!on) interact({ tag: "StopVoice" }); }}
       onFieldFocus={(event) => { fieldRef.current = event.currentTarget; interact({ tag: "TypeIntoChat" }); }}
@@ -681,6 +682,7 @@ function GracePanel({ top, open, onClosed, onHeightChange }: { top: number; open
   const heard = useHeard();
   const spoken = useSpoken();
   const streaming = useStreaming();
+  const agentStarting = useAgentStarting();
   const connectWifi = useCallback(() => {
     if (enabled(current(), closeGrace, "Person")) void send(closeGrace);
     const step = networkStepEvent(current().device.connectivity);
@@ -708,6 +710,7 @@ function GracePanel({ top, open, onClosed, onHeightChange }: { top: number; open
   const canTalk = needsInternet || mayOfferTalk(workspace);
   const unanswered = !device.reasoningAvailable || (localCommands && (guide.mic === "GuideMicNoMatch" ||
     (conversation.draft.trim() !== "" && passwordDirection(conversation.draft) === "NoPasswordGuide")));
+  const gettingReady = agentStarting && !device.reasoningAvailable && !localCommands;
   const talk = (acknowledged?: VoiceNotice) => {
     if (acknowledged) setVoiceNotice(undefined);
     runtime.runFork(Effect.flatMap(SpeechActions, (speech) =>
@@ -847,7 +850,7 @@ function GracePanel({ top, open, onClosed, onHeightChange }: { top: number; open
         dock={
           <GraceComposer conversationDraft={conversation.draft} generation={conversation.generation} typing={assistant.keyboard === "ChatKeyboard"} expanded={expanded}
             localCommands={localCommands} reasoningAvailable={device.reasoningAvailable} needsInternet={device.connectivity !== "Online"} turn={conversation.turn} voice={conversation.voice}
-            canTalk={canTalk} needsMicPermission={needsMicPermission} talk={talk} interact={interact} editDraft={editDraft}
+            canTalk={canTalk} gettingReady={gettingReady} needsMicPermission={needsMicPermission} talk={talk} interact={interact} editDraft={editDraft}
             current={current} requestGuide={guide.request} say={say}
             heard={heard?.token === conversation.generation && conversation.turn === "Listening" ? heard.words : undefined} />
         }>
@@ -900,7 +903,9 @@ function GracePanel({ top, open, onClosed, onHeightChange }: { top: number; open
           {!resolvedSuperseded && commitmentCard}
           <Outage conversation={conversation} connectivity={device.connectivity} onConnect={connectWifi} onRemove={(position, text) => interact({ tag: "RemoveWaiting", position, text })} />
           {answers.length > 0 && <AnswerChips>{answers.map((text) => <AnswerChip key={text} onClick={() => void say({ tag: "ChooseAnswer", token: conversation.generation, text })}>{text}</AnswerChip>)}</AnswerChips>}
-          {unanswered && <PageText>{unansweredNotice(conversation.draft)}</PageText>}
+          {unanswered && (gettingReady
+            ? <PageText role="status" data-story='spec/app/workspace.md, "Story: Leave and return without hidden work"' data-quint="gettingReady">{startingNotice(conversation.draft)}</PageText>
+            : <PageText>{unansweredNotice(conversation.draft)}</PageText>)}
         </GraceMessages>
       </GraceWindow>
       <VoiceNoticeDialog notice={voiceNotice} continueWith={talk} cancel={cancelVoiceNotice} />

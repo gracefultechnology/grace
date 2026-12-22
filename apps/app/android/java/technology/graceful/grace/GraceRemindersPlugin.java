@@ -217,20 +217,26 @@ public class GraceRemindersPlugin extends ReminderPlugin {
   private static void dispatch(Context context, Intent intent) {
    String id = intent.getStringExtra(CONFIGURATION.idExtra);
    if (id == null) {
-    try { TabletReminderAlarms.receive(context); }
+    try { if (TabletReminderAlarms.receive(context)) GraceDueWake.bringForward(context); }
     catch (Exception unavailable) { Log.w("GraceReminders", "Tablet reminders unavailable"); }
     if (TabletReminderAlarms.ACTION.equals(intent.getAction())) return;
    }
+   if (forwarded(context, intent, id)) GraceDueWake.bringForward(context);
+  }
+
+  private static boolean forwarded(Context context, Intent intent, String id) {
    synchronized (GracePasswordsOwner.class) {
     var engine = reminderEngine(context);
     if (id == null) {
      try { ManagedCalendarReminders.pruneOtherOwners(context, engine); }
-     catch (Exception unavailable) { return; }
+     catch (Exception unavailable) { return false; }
     }
-    if (!ManagedCalendarReminders.allowed(context, id)) return;
-    if (id != null && id.startsWith(ManagedCalendarReminders.PREFIX) &&
-        CONFIGURATION.remindAction.equals(intent.getAction()) && isForeground(context)) managedDueChanged();
-    else engine.dispatch(intent);
+    if (!ManagedCalendarReminders.allowed(context, id)) return false;
+    var delivery = id != null && id.startsWith(ManagedCalendarReminders.PREFIX) && CONFIGURATION.remindAction.equals(intent.getAction())
+     ? GraceDueWake.delivery(context) : GraceDueWake.Delivery.ANDROID_NOTIFICATION;
+    if (delivery == GraceDueWake.Delivery.ANDROID_NOTIFICATION) engine.dispatch(intent);
+    else managedDueChanged();
+    return delivery == GraceDueWake.Delivery.BRING_FORWARD;
    }
   }
  }

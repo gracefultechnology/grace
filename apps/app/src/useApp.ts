@@ -280,6 +280,7 @@ const updatesViewChanges = Stream.unwrap(Effect.map(Updates, (service) => Subscr
 const heardChanges = Stream.unwrap(Effect.map(SpeechActions, (speech) => SubscriptionRef.changes(speech.heard)));
 const spokenChanges = Stream.unwrap(Effect.map(SpeechActions, (speech) => SubscriptionRef.changes(speech.spoken)));
 const streamingChanges = Stream.unwrap(Effect.map(Conversation, (conversation) => SubscriptionRef.changes(conversation.streaming)));
+const agentStartingChanges = Stream.unwrap(Effect.map(Conversation, (conversation) => SubscriptionRef.changes(conversation.agentStarting)));
 const savedDetailsChanges = Stream.unwrap(Effect.map(SavedDetailsService, (details) => details.changes));
 
 const workspaceStores = new WeakMap<Runtime, ValueStore<Workspace | undefined>>();
@@ -305,6 +306,7 @@ const updatesViewStores = new WeakMap<Runtime, ValueStore<UpdateView>>();
 const heardStores = new WeakMap<Runtime, ValueStore<Heard>>();
 const spokenStores = new WeakMap<Runtime, ValueStore<Spoken>>();
 const streamingStores = new WeakMap<Runtime, ValueStore<StreamingReply>>();
+const agentStartingStores = new WeakMap<Runtime, ValueStore<boolean>>();
 const savedDetailsStores = new WeakMap<Runtime, ValueStore<SavedDetails>>();
 const minuteStores = new WeakMap<Runtime, SubscriptionStore<Date>>();
 const pageHostCache = new WeakMap<Runtime, PageHost["Service"]>();
@@ -350,6 +352,10 @@ function spokenStoreFor(runtime: Runtime) {
 
 function streamingStoreFor(runtime: Runtime) {
   return createReadStreamStore(streamingStores, runtime, () => runtime.runSync(Effect.flatMap(Conversation, (conversation) => SubscriptionRef.get(conversation.streaming))), streamingChanges);
+}
+
+function agentStartingStoreFor(runtime: Runtime) {
+  return createReadStreamStore(agentStartingStores, runtime, () => runtime.runSync(Effect.flatMap(Conversation, (conversation) => SubscriptionRef.get(conversation.agentStarting))), agentStartingChanges);
 }
 
 function savedDetailsStoreFor(runtime: Runtime) {
@@ -742,7 +748,8 @@ export function workspaceActionsFor(runtime: Runtime): WorkspaceActions {
     return sendRaw(event, by);
   };
   const help = async (need: Help) => {
-    await runtime.runPromise(Effect.flatMap(Effect.service(Conversation), (c) => c.help(need)));
+    const status = runtime.runSync(Effect.flatMap(SpeechActions, (speech) => SubscriptionRef.get(speech.wakeStatus)));
+    await runtime.runPromise(Effect.flatMap(Effect.service(Conversation), (c) => c.help(need, status.saving)));
   };
   const actions: WorkspaceActions = {
     send,
@@ -980,6 +987,11 @@ export function useSpoken(): Spoken {
 
 export function useStreaming(): StreamingReply {
   const store = streamingStoreFor(useRuntime());
+  return useSyncExternalStore(store.subscribe, store.get, store.get);
+}
+
+export function useAgentStarting(): boolean {
+  const store = agentStartingStoreFor(useRuntime());
   return useSyncExternalStore(store.subscribe, store.get, store.get);
 }
 

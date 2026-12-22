@@ -147,9 +147,11 @@ export function fixtureListener(listeners: Map<string, (value: unknown) => void>
 export function wakeBoundary(granted = false) {
   const listeners = new Map<string, (value: unknown) => void>();
   let permitted = granted;
+  let saving = false;
+  let waiting: "loading" | "busy" | undefined;
   let generation: number | null = null;
   let chimes = 0;
-  const status = () => Promise.resolve({ available: true, permitted });
+  const status = () => Promise.resolve({ available: waiting === undefined, permitted, saving, loading: waiting === "loading", busy: waiting === "busy" });
   const port: WakePort = {
     status,
     requestPermission: () => { permitted = true; return status(); },
@@ -162,9 +164,17 @@ export function wakeBoundary(granted = false) {
     armed: (): number | null => generation,
     permitted: () => permitted,
     chimes: () => chimes,
-    report: () => act(async () => { listeners.get("wakeStatus")?.(await status()); }),
+    report: (low = saving) => act(async () => {
+      saving = low;
+      listeners.get("wakeStatus")?.(await status());
+    }),
+    wait: (next?: "loading" | "busy") => act(async () => {
+      waiting = next;
+      listeners.get("wakeStatus")?.(await status());
+    }),
     detect: (value = generation) => {
       if (value === null) throw new Error("Wake needs to be armed before it detects a phrase");
+      if (value === generation) generation = null;
       return act(() => Promise.resolve(listeners.get("wakeDetected")?.({ generation: value })));
     },
   };

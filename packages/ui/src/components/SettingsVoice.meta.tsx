@@ -35,6 +35,10 @@ export const meta: ComponentMeta<SettingsVoiceProps> = {
       await userEvent.click(within(canvasElement).getByRole("switch", { name: "Listen for “Hey Grace”" }));
       await expect(wake).toHaveBeenCalledWith(false);
     },
+    "wake loading": async ({ canvasElement }: { canvasElement: HTMLElement }) => {
+      await expect(within(canvasElement).getByText("Getting ready…")).toBeVisible();
+      await expect(within(canvasElement).getByRole("switch", { name: "Listen for “Hey Grace”" })).toBeEnabled();
+    },
     "wake noMicrophone": async ({ canvasElement }: { canvasElement: HTMLElement }) => {
       await userEvent.click(within(canvasElement).getByRole("button", { name: "Allow microphone" }));
       await expect(allow).toHaveBeenCalled();

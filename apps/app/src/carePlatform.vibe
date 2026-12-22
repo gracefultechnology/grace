@@ -1244,12 +1244,15 @@ effect function watchCareSchedules(
       }
     })
   }
+  // spec/app/notices.md, "A due reminder is a sheet of its own, one at a time, that wakes the screen"
+  const tabletPage = currentDocument()
+  const pageSeen = tabletPage === undefined ? Effect.never : Stream.runDrain(Stream.take(Stream.fromEventListener(tabletPage, "visibilitychange"), 1))
   effect function watchDeadlines(plans: readonly TabletReminder[]) {
     while (plans.length > 0 && (try Ref.get(remindersRef)) === plans) {
       const now = try Clock.currentTimeMillis
       const current = try sync(() => reminderClock(plans, now))
       if (current.reminders === plans && current.due === (try Ref.get(dueReminderRef))) {
-        try sleep(current.next - now)
+        try Effect.raceFirst(sleep(current.next - now), pageSeen)
       } else {
         try gate.withPermits(1)(effect {
           if ((try Ref.get(remindersRef)) !== plans) return
