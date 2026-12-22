@@ -1,8 +1,10 @@
 // @vitest-environment happy-dom
-// spec/app/conversation.md, "Story: Talk or type without losing the conversation"; spec/app/agentActions.md, "Only Margaret's own current turn makes Grace act, on any screen"; spec/app/conversation.md, "Detected private content is removed before the conversation continues"; spec/app/localPii.md, "Story: Enable or disable local PII redaction and load or unload its model"
+// spec/app/conversation.md, "Story: Talk or type without losing the conversation"; spec/app/workspace.md, "Grace's agent on the tablet is told every action the tablet can offer, and no other"; spec/app/agentActions.md, "Only Margaret's own current turn makes Grace act, on any screen"; spec/app/conversation.md, "Detected private content is removed before the conversation continues"; spec/app/localPii.md, "Story: Enable or disable local PII redaction and load or unload its model"
 import { it } from "@effect/vitest"
 import { expect } from "vitest"
+import { ownerMessageService, plannerWarmUps } from "../../../vendor/eliza/packages/agent-host/src/conversation/message-service.vibe"
 import { executeToolSearch, plannerProfileOf, type configurePlannerProfile } from "../../../vendor/eliza/packages/agent-host/src/conversation/planner-profile.vibe"
+import { AgentRuntime, ModelType, type IDatabaseAdapter, type UUID } from "../../../vendor/eliza/packages/core/src/index.vibe"
 import { parseEmbeddedAgentData } from "../../../vendor/eliza/packages/os/android/embedded-agent-config.mjs"
 import { GRACE_APP_GUIDE_SECTIONS, GRACE_DOMAIN_GUIDE_TEXT } from "../agent/appGuide.ts"
 import character from "../agent/character.json" with { type: "json" }
@@ -10,12 +12,14 @@ import { applyGracePlannerProfile, applyKnownSecretRedaction, applyLocalPiiSetti
 import policy from "../agent/policy.json" with { type: "json" }
 import agentConfig from "../android/agent.json" with { type: "json" }
 import { initial as initialAccounts } from "../gen/app__accounts.ts"
+import { noNumberWords } from "../gen/app__billKind.ts"
 import { initial as initialMailChoices } from "../gen/app__mailboxes.ts"
 import { initial as initialProposal } from "../gen/app__proposal.ts"
-import { initial as initialWorkspace } from "../gen/app__workspace.ts"
-import { render, vocabulary, type Scene } from "../src/context.vibe"
+import { initial as initialWorkspace, replyActionsWithoutAControl, tabletAgentIsTold, tabletAgentIsToldField, tabletPointingAt, tapOnlyReplyActions } from "../gen/app__workspace.ts"
+import { actionKinds, kindsWithoutTabletControl, tabletVocabulary, vocabulary } from "../src/actionVocabulary.ts"
+import { emailAccessOf, helpWith, render, screen, type Scene } from "../src/context.vibe"
 import { createKnownSecretRedactor, createLocalPiiSession, KNOWN_SECRET_PLACEHOLDER } from "../src/localPiiSession.ts"
-import { Action, Reply, tapOnlyCareActions } from "../src/reply.schema.ts"
+import { Action, GraceScreen, Reply, tapOnlyCareActions } from "../src/reply.schema.ts"
 import { createStreamingScreener, extractStreamingReplyText, safeStreamingText, screenStreamingText } from "../src/streamText.ts"
 
 type PlannerRuntime = Parameters<typeof configurePlannerProfile>[0]
@@ -25,6 +29,7 @@ type ToolSearchMessage = Parameters<typeof executeToolSearch>[1]
 function fakePlannerRuntime(initPromise?: Promise<void>) {
   return {
     getSetting: () => undefined,
+    character: { name: character.name, system: character.system },
     ...(initPromise === undefined ? {} : { initPromise }),
   } as unknown as PlannerRuntime & ToolSearchRuntime
 }
@@ -74,6 +79,7 @@ it.live("Path E product plugin configures core tools and searchable appGuideSect
     await initPromise
     await Promise.resolve()
     expect(plannerProfileOf(runtime).coreTools).toEqual(["IGNORE", "NONE", "REPLY"])
+    expect(runtime.character.system).toBe(`${character.system}\n\n${tabletVocabulary}`)
 
     const browserSearch = executeToolSearch(runtime, emptySearchMessage, [], {
       query: "walkthrough browser commitment point highlight",
@@ -324,13 +330,128 @@ it.live("localPiiSession pseudonymizes structured PII and createKnownSecretRedac
   })
 })
 
+it.live("The app guide returns every section whole and teaches only actions that exist", () => effect {
+  try Effect.try(() => {
+    const runtime = fakePlannerRuntime()
+    applyGracePlannerProfile(runtime)
+    const decodeFound = Schema.decodeUnknownSync(Schema.fromJsonString(Schema.Struct({
+      results: Schema.Array(Schema.Struct({ id: Schema.String, content: Schema.String, truncated: Schema.optionalKey(Schema.Boolean) })),
+    })))
+    const search = (query: string) =>
+      decodeFound(executeToolSearch(runtime, emptySearchMessage, [], { query, kind: "app_guide" }, ["OWNER"]).text).results
+    const contents = new Map(GRACE_APP_GUIDE_SECTIONS.map((section) => [section.id, section.content]))
+
+    for (const section of GRACE_APP_GUIDE_SECTIONS) {
+      expect(search(section.title)[0], section.id).toEqual({ id: section.id, content: section.content })
+    }
+    const asked: Readonly<Record<string, string>> = {
+      "pay my bill": "paying-a-bill",
+      "guide me on this website": "websites-and-walkthroughs",
+      "fill this form": "website-forms",
+      "sign in": "website-sign-in",
+    }
+    for (const [query, first] of Object.entries(asked)) {
+      const found = search(query)
+      expect(found.length, query).toBeGreaterThanOrEqual(2)
+      expect(found[0]?.id, query).toBe(first)
+      for (const hit of found) {
+        expect(hit.truncated, query).toBeUndefined()
+        expect(hit.content, query).toBe(contents.get(hit.id))
+      }
+    }
+
+    const fieldNames = new Set(["isQuestion", ...Action.members.flatMap((member) => Object.keys(member.fields))])
+    const taught = GRACE_APP_GUIDE_SECTIONS.flatMap((section) => [section.content, ...section.keywords]).join(" ").match(/\b[a-z]+(?:[A-Z][a-z]+)+\b/g) ?? []
+    expect(taught).toContain("beginTask")
+    expect(taught.filter((name) => !actionKinds.has(name) && !fieldNames.has(name))).toEqual([])
+    for (const words of [GRACE_DOMAIN_GUIDE_TEXT, character.system]) {
+      expect(words).not.toMatch(/Approve & submit|explicit approval|privateSignIn/)
+    }
+  })
+})
+
+it.live("The tablet's agent is told each action it can offer once, with its allowed values, and Path A keeps its own list", () => effect {
+  try Effect.try(() => {
+    const times = (list: string, kind: string) => list.split(`"kind": "${kind}"`).length - 1
+    for (const kind of actionKinds) {
+      expect(times(tabletVocabulary, kind), kind).toBe(tabletAgentIsTold(kind) ? 1 : 0)
+    }
+    expect([...kindsWithoutTabletControl].toSorted()).toEqual([...replyActionsWithoutAControl].toSorted())
+    expect([...tapOnlyCareActions].toSorted()).toEqual([...tapOnlyReplyActions].toSorted())
+    for (const kind of tapOnlyCareActions) {
+      expect(times(vocabulary, kind), kind).toBe(0)
+    }
+    expect(vocabulary).toContain('"kind": "forwardMessage"')
+
+    expect(tabletVocabulary).toContain('{"kind": "beginTask", "task": PayBill | BookAppointment | WebWalkthrough, "goal?": words, "site?": words')
+    expect(tabletVocabulary).toContain('{"kind": "walkthroughStep", "operation": click | fill | select | scroll | follow | dismissBlocker, "target": words')
+    expect(tabletVocabulary).toContain('{"kind": "SortPublicListing", "target": words, "direction": PriceAscending | PriceDescending}')
+    expect(tabletVocabulary).not.toMatch(/ReadMail|ReadCalendar|SaveMailAppointment/)
+    expect(tabletVocabulary).toContain(`{"kind": "guide", "target": ${GraceScreen.literals.join(" | ")} | one target on the website that is on the screen, "emphasis": point | instruction | confirm, "title": words, "detail?": words}`)
+    expect(tabletPointingAt("WebsiteControlSubject")).toBe("RingOnThePage")
+    expect(tabletPointingAt("GraceScreenSubject")).toBe("ButtonThatOpensIt")
+    expect(tabletVocabulary).toContain("The guide action offers one of Grace’s own screens as a button. On a website it puts your ring on one control or fact instead")
+    expect(tabletVocabulary).toContain("Use one guide in a reply, for the thing your words are about. A ring taps nothing.")
+    const appointment = /\{"kind": "proposeAppointment"[^}]*\}/.exec(tabletVocabulary)?.[0] ?? ""
+    for (const field of ["title", "day", "time", "place", "entry", "repeat", "until", "who", "remind", "important"]) {
+      expect(appointment.includes(`"${field}":`) || appointment.includes(`"${field}?":`), field).toBe(tabletAgentIsToldField("proposeAppointment", field))
+    }
+    expect(vocabulary).toContain('"remind?": NoReminder | HourBefore | DayBefore')
+    expect(vocabulary).toContain('{"kind": "guide", "target": words')
+    expect(tabletVocabulary).toContain("Only the person’s own tap submits a payment, a booking or an order.")
+    expect(tabletVocabulary).toContain("Never ask for or type a password, PIN or code.")
+  })
+})
+
+it.live("The pinned agent sends the tablet's action list once when it warms up and once with her first words", () => effect {
+  try tryPromise(async () => {
+    const asked: string[] = []
+    const agentId = "00000000-0000-4000-8000-000000000004" as UUID
+    const agent = { id: agentId, name: character.name, names: [character.name], agentId }
+    const adapter = {
+      isReady: () => Promise.resolve(true),
+      upsertAgents: () => Promise.resolve(),
+      getAgentsByIds: () => Promise.resolve([agent]),
+      getEntitiesByIds: () => Promise.resolve([agent]),
+      createRooms: () => Promise.resolve([agentId]),
+      getParticipantsForRooms: () => Promise.resolve([{ roomId: agentId, entityIds: [agentId] }]),
+      getRoomsByIds: () => Promise.resolve([]),
+      getMemories: () => Promise.resolve([]),
+      updateMemories: () => Promise.resolve(),
+      getCaches: () => Promise.resolve(new Map()),
+      setCaches: () => Promise.resolve(true),
+      createLogs: () => Promise.resolve(),
+      close: () => Promise.resolve(),
+    } as unknown as IDatabaseAdapter
+    const runtime = new AgentRuntime({ agentId, character: { name: character.name, bio: character.bio, system: character.system }, adapter })
+    runtime.registerModel(ModelType.TEXT_LARGE, (_runtime, params) => {
+      asked.push(typeof params.system === "string" ? params.system : "")
+      return Promise.resolve("[answer] Good morning.")
+    }, "test")
+    await graceProductPlugin.init?.({}, runtime)
+    await runtime.initialize({ skipMigrations: true })
+    const service = ownerMessageService(runtime, ["OWNER"], () => undefined)
+    const message = { ...emptySearchMessage, content: { text: "Can you help me pay my bill?", source: "device" } }
+
+    await plannerWarmUps.get(runtime)?.(message, new AbortController().signal)
+    const warmed = asked.splice(0)
+    expect(warmed).toHaveLength(1)
+    await service.handleMessage(runtime, message, () => Promise.resolve([]))
+    expect(asked[0]).toBe(warmed[0])
+    for (const system of [...warmed, ...asked]) {
+      expect(system.split(tabletVocabulary)).toHaveLength(2)
+    }
+    await runtime.stop()
+  })
+})
+
 it.live("Path A vocabulary drops forbidden and redundant legacy aliases while keeping Reply decoding compatible", () => effect {
   try Effect.try(() => {
     for (const forbidden of tapOnlyCareActions) {
-      expect(vocabulary).not.toContain(`"kind":"${forbidden}"`)
+      expect(vocabulary).not.toContain(`"kind": "${forbidden}"`)
     }
     for (const alias of ["draftMessage", "deleteAppointment", "confirmAppointment", "cancelAppointment", "fill", "ReachNamedPage", "SortPublicListing", "SearchPublicSite", "ReadLatestRecord"]) {
-      expect(vocabulary).not.toContain(`"kind":"${alias}"`)
+      expect(vocabulary).not.toContain(`"kind": "${alias}"`)
     }
 
     const decoded = Schema.decodeUnknownSync(Reply)(JSON.stringify({
@@ -355,6 +476,7 @@ it.live("render omits always() inbox and calendar dump during an active browser 
         execution: { ...initialWorkspace.execution, phase },
       },
       registry: initialAccounts,
+      emailAccess: { setUp: false },
       mail: [],
       choices: initialMailChoices,
       calendars: [],
@@ -366,9 +488,67 @@ it.live("render omits always() inbox and calendar dump during an active browser 
     const homeText = render(baseScene("Home", "Idle"), Date.UTC(2026, 11, 9, 14, 30), { notDone: [], unread: [] }, [], { kind: "legacy" }).text
     expect(homeText).toContain("Email accounts on the tablet:")
     expect(homeText).toContain("The person’s calendar for the next two weeks:")
+    // spec/app/accounts.md, "Only a provider this tablet can finish is offered"
+    const signedOut = "Gmail connects once Grace is set up in Settings › Account. Not ready yet: Outlook or Hotmail; Yahoo; iCloud; AOL; other email."
+    expect(homeText).toContain(signedOut)
+    expect(homeText).not.toContain("connect now")
+    expect(helpWith("connectEmail", initialAccounts, { setUp: true })).toContain("Email this tablet can connect now: Gmail, through their Grace account.")
+    const setUpFirst = "Grace is set up first in Settings › Account"
+    expect(helpWith("connectEmail", initialAccounts, { setUp: false })).toContain(signedOut)
+    expect(helpWith("connectEmail", initialAccounts, { setUp: false })).toContain(setUpFirst)
+    const linked = helpWith("connectEmail", { ...initialAccounts, offered: ["Gmail", "Outlook"] }, { setUp: false })
+    expect(linked).toContain("Email this tablet can connect now: Gmail; Outlook or Hotmail. Not ready yet: Yahoo; iCloud; AOL; other email.")
+    expect(linked).not.toContain("Settings › Account")
+
+    const signedIn = { tag: "GraceSignedIn", accountId: "margaret", email: "margaret@gmail.test", plan: "PlanActive" } as const
+    const home = baseScene("Home", "Idle")
+    const emailPage = (emailAccess: Scene["emailAccess"]): Scene => ({
+      ...home, emailAccess,
+      workspace: { ...home.workspace, device: { ...home.workspace.device, surface: "DeviceSettings", settingsPage: "EmailCalendarSettings" } },
+    })
+    const signedOutPage = screen(emailPage(emailAccessOf({ graceAccount: { tag: "GraceSignedOut", google: true, emailCode: true, smsCode: false }, googleLink: { tag: "GoogleLinkUnknown" } }, "")))
+    expect(signedOutPage.targets.filter((target) => target.startsWith("prov-"))).toEqual(["prov-Gmail"])
+    expect(signedOutPage.lines.join(" ")).toContain("The Gmail tile opens Account")
+    // spec/app/workspace.md, "Grace's agent on the tablet is told every action the tablet can offer, and no other"
+    const settingsScene = emailPage({ setUp: false })
+    for (const surface of ["DeviceSettings", "Email", "Calendar"] as const) {
+      const there = { ...settingsScene, workspace: { ...settingsScene.workspace, device: { ...settingsScene.workspace.device, surface } } }
+      const onTablet = render(there, Date.UTC(2026, 11, 9, 14, 30), { notDone: [], unread: [] }, [], { kind: "legacy" }, "WebsitesOnly")
+      expect(onTablet.text).toContain(`On the screen: `)
+      expect(onTablet.text).not.toContain("point at")
+      expect([...onTablet.targets]).toEqual([])
+    }
+    const linkedGmail = { tag: "GoogleLinkConnected", email: "margaret@gmail.test", mail: true, calendar: true, grant: "linked", sendMail: true, trashMail: true, writeCalendar: true } as const
+    for (const { googleLink, page, offers, help } of [
+      { googleLink: { tag: "GoogleLinkReady" }, page: "Connect Gmail and Calendar button, and no tiles", offers: "connect now: Gmail, through their Grace account.", help: "they tap Connect Gmail and Calendar" },
+      { googleLink: linkedGmail, page: "Google connected as margaret@gmail.test, with Reconnect Google", offers: "already connected", help: "they tap Reconnect Google" },
+      { googleLink: { tag: "GoogleLinkUnavailable" }, page: "can’t connect right now", offers: "can’t connect on this tablet right now", help: "" },
+    ] as const) {
+      const access = emailAccessOf({ graceAccount: signedIn, googleLink }, "")
+      const shown = render(emailPage(access), Date.UTC(2026, 11, 9, 14, 30), { notDone: [], unread: [] }, [], { kind: "legacy" })
+      expect(shown.text).toContain(page)
+      expect(shown.text).toContain(offers)
+      expect(shown.text).toContain("Not ready yet: Outlook or Hotmail; Yahoo; iCloud; AOL; other email.")
+      expect(shown.text).not.toContain("tile for each")
+      expect([...shown.targets].filter((target) => target.startsWith("prov-"))).toEqual([])
+      const helped = helpWith("connectEmail", initialAccounts, access)
+      expect(helped).toContain(offers)
+      expect(helped).toContain(help)
+      expect(helped).not.toContain(setUpFirst)
+    }
+
+    const outlook = { id: 1, address: "margaret@outlook.test", provider: "Outlook", name: "Outlook", colour: 0, use: { mail: true, calendar: true, contacts: true }, sent: 0, fromName: "" } as const
+    const kept = render({ ...home, registry: { ...initialAccounts, nextId: 2, accounts: [outlook] } }, Date.UTC(2026, 11, 9, 14, 30), { notDone: [], unread: [] }, [], { kind: "legacy" }).text
+    expect(kept).toContain("Outlook (margaret@outlook.test, not ready yet on this tablet")
+    expect(kept).not.toContain("needs them to sign in again")
 
     const walkthroughText = render(baseScene("Browser", "Observed"), Date.UTC(2026, 11, 9, 14, 30), { notDone: [], unread: [] }, [], { kind: "legacy" }).text
     expect(walkthroughText).not.toContain("Email accounts on the tablet:")
     expect(walkthroughText).not.toContain("The person’s calendar for the next two weeks:")
+    expect(walkthroughText).not.toContain(noNumberWords)
+
+    // spec/app/billKind.md, "A page proves a payment only by saying so beside a number read from it, and a possible failure is not a failure"
+    const thanked = { ...baseScene("Browser", "Observed"), noNumberShown: true }
+    expect(render(thanked, Date.UTC(2026, 11, 9, 14, 30), { notDone: [], unread: [] }, [], { kind: "legacy" }).text).toContain(noNumberWords)
   })
 })

@@ -750,6 +750,8 @@ it.live("Generic commit verbs, key detail preservation, allowExtraOrigins, and D
     content: () => Promise.resolve({}),
     saveAttachments: () => Promise.resolve({ entries: [] }),
     remove: () => Promise.resolve(),
+    restore: () => Promise.resolve({}),
+    forget: () => Promise.resolve(),
   }
   const stubPrivateView: NonNullable<GraceDesktopHost["privateView"]> = {
     protect: () => Promise.resolve(),

@@ -3,7 +3,7 @@ import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import { alertLine, alertOf, homePaused, personOf } from "@repo/shared"
 import type { SentBy } from "../gen/_machine.ts"
 import { sentBy } from "./actors.auth.vibe"
-import { type admits as noticeAdmits, type AskKind, type BannerKind, type Event, type Notice, type NoticeApp, type Place, Machine as Notices, type Rejected, type SusanAlertLine, initial, lifetimeMs, machineOver, noticeClosesItselfMs, onScreen, setUpDays, queued, shownAtLeastMs } from "../gen/app__notices.effect.vibe"
+import { type admits as noticeAdmits, type AskKind, type BannerKind, type Event, type Notice, type NoticeApp, type Place, Machine as Notices, type Rejected, type SusanAlertLine, initial, lifetimeMs, machineOver, noticeClosesItselfMs, onScreen, setUpDays, sheetShows, queued, shownAtLeastMs } from "../gen/app__notices.effect.vibe"
 import { Machine as Proposals, asking } from "../gen/app__proposal.effect.vibe"
 import { Machine as WebsiteRequests, presented } from "../gen/app__websiteRequests.effect.vibe"
 import { accountSessionFingerprint } from "./enclaveClient.vibe"
@@ -11,15 +11,17 @@ import { Machine as Setup, type GraceAccount } from "../gen/app__setup.effect.vi
 import type { Surface } from "../gen/app__shell.effect.vibe"
 import type { ReminderPlugin } from "./accountPlugin.ts"
 import { Machine as Workspaces, type Workspace } from "../gen/app__workspace.effect.vibe"
-import { Machine as Accounts, type Accounts as Registry } from "../gen/app__accounts.effect.vibe"
+import { Machine as Accounts, type Accounts as Registry, companyNotReady } from "../gen/app__accounts.effect.vibe"
+import { namesTogether } from "./emailCompanies.ts"
 import { showsConnect, signedOut, type MailSource } from "../gen/app__mailboxes.effect.vibe"
 import { shownProviderCalendars, type CalendarSource } from "../gen/app__calendars.effect.vibe"
-import { CarePlatform, type CarePlatformSnapshot } from "./carePlatform.vibe"
+import { CarePlatform, type CarePlatformSnapshot, clearDueNotice, tabletAlarms } from "./carePlatform.vibe"
 import { dayOf, midnight } from "./calendarWindow.vibe"
 import { reminderSubject } from "./care/reminders.ts"
 import { Instances } from "./instances.vibe"
 import { managedMailMissing, surfaceOwner } from "./managedReads.vibe"
-import { graceRemindersDismissCall, graceRemindersDueCall, graceRemindersOpenCall } from "../gen/app__calendarView.effect.vibe"
+import { dueRecheckMs } from "../gen/app__calendar.effect.vibe"
+import { dueNoticeClears, graceRemindersDismissCall, graceRemindersDueCall, graceRemindersOpenCall } from "../gen/app__calendarView.effect.vibe"
 import { elizaWifiStateCall } from "../gen/app__network.effect.vibe"
 import { nativePlatformFor, queryNativeCall, runNativeCall } from "./kinds/nativeBridge.vibe"
 import { type WiFiPlugin, webView } from "./surfacePlugin.ts"
@@ -54,7 +56,6 @@ export service NoticeHost {
 export type NoticeServices = Notices | NoticeHost
 
 const dropSettlesMs = 2000
-const namesTogether = (names: readonly string[]) => names.length < 2 ? names.join("") : `${names.slice(0, -1).join(", ")} and ${names.at(-1)}`
 const saysItself = ({ device, assistant }: Pick<Workspace, "device" | "assistant">) => assistant.presentation !== "Closed" ||
   device.surface === "Email" || device.surface === "Browser" ||
   (device.surface === "DeviceSettings" && (device.settingsPage === "NetworkSettings" || device.settingsPage === "NetworkHelpSettings"))
@@ -240,7 +241,7 @@ function accountNoticeStreams(accounts: Accounts.Shape, setups: Setup.Shape, she
         ...signedOut(registry, [...currentMail]).map((s) => s.account),
         ...shownProviderCalendars(registry, [...currentCalendars]).filter((c) => c.view.feedNeedsSignIn).map((c) => c.key),
       ])
-      const names = registry.accounts.filter((a) => ids.has(a.id)).map((a) => a.name || a.address)
+      const names = registry.accounts.filter((a) => ids.has(a.id) && !companyNotReady(registry, a.id)).map((a) => a.name || a.address)
       return { signIn: namesTogether(names), noEmail: showsConnect(registry) }
     })
   }
@@ -494,6 +495,15 @@ const host = (appointments: Map<string, string>, wifi: WiFiPlugin | undefined, r
 
   if (reminderPort !== undefined) {
     try attachManagedReminderSync(reminderPort, setups, notices, replies, serial, follow)
+    // spec/app/calendarView.md, "Reminder native bridge calls use only GraceReminders and admitted calendar steps"
+    const sheetOnScreen = (n: Effect.Success<ReturnType<typeof notices.get>>) => {
+      const sheet = sheetShows(n)
+      return sheet.tag === "ReminderSheet" && dueNoticeClears(n.place === "Home" || n.place === "OtherScreen", true, true) ? sheet.reminder : ""
+    }
+    const noticeMayStand = Stream.merge(Stream.as(Stream.changes(Stream.map(notices.changes, sheetOnScreen)), undefined), tabletAlarms(reminderPort))
+    try fork.scoped Stream.runDrain(Stream.switchMap(noticeMayStand, () => Stream.fromEffect(effect {
+      while (sheetOnScreen(try notices.get()) !== "" && !(try clearDueNotice(reminderPort))) try sleep(dueRecheckMs)
+    })))
   }
 
   return {

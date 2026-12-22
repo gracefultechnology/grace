@@ -706,6 +706,34 @@ lemma NothingAdded(a: Accounts)
   ProofLib.FilterNone((x: Account) => !((exists y :: y in a.accounts && (y.id == x.id))), a.accounts);
 }
 
+lemma offerProviders_ensures(a: Accounts, offered: seq<Provider>, by_: AccountActor)
+  ensures (inv(a) ==> canOfferProviders(a, offered, by_) ==> alwaysOneAccountPerAddress(offerProviders(a, offered, by_)))
+  ensures (inv(a) ==> canOfferProviders(a, offered, by_) ==> alwaysIdsAreIssued(offerProviders(a, offered, by_)))
+  ensures (inv(a) ==> canOfferProviders(a, offered, by_) ==> alwaysNamesAreDistinct(offerProviders(a, offered, by_)))
+  ensures (inv(a) ==> canOfferProviders(a, offered, by_) ==> alwaysAccountsAreWellFormed(offerProviders(a, offered, by_)))
+  ensures (inv(a) ==> canOfferProviders(a, offered, by_) ==> alwaysPagesNameAnAccount(offerProviders(a, offered, by_)))
+  ensures (inv(a) ==> canOfferProviders(a, offered, by_) ==> alwaysOnlyOtherEmailKeepsAFromName(offerProviders(a, offered, by_)))
+  ensures (inv(a) ==> canOfferProviders(a, offered, by_) ==> alwaysFoundServersAreBoth(offerProviders(a, offered, by_)))
+  ensures (inv(a) ==> canOfferProviders(a, offered, by_) ==> alwaysTypedDomainStaysOnItsForm(offerProviders(a, offered, by_)))
+  ensures (inv(a) ==> canOfferProviders(a, offered, by_) ==> alwaysRenewingNamesAnAccount(offerProviders(a, offered, by_)))
+  ensures (inv(a) ==> canOfferProviders(a, offered, by_) ==> alwaysCompanyRenewalStaysOnItsAccount(offerProviders(a, offered, by_)))
+  ensures (inv(a) ==> canOfferProviders(a, offered, by_) ==> alwaysFilterNamesAnEmailAccount(offerProviders(a, offered, by_)))
+  ensures (inv(a) ==> canOfferProviders(a, offered, by_) ==> alwaysFromHistoryNamesAccounts(offerProviders(a, offered, by_)))
+  ensures (inv(a) ==> canOfferProviders(a, offered, by_) ==> stepAccountsGrowOnlyFromASignIn(a, "offerProviders", offerProviders(a, offered, by_)))
+  ensures (inv(a) ==> canOfferProviders(a, offered, by_) ==> stepAttemptNeverMovesBack(a, offerProviders(a, offered, by_)))
+  ensures (inv(a) ==> canOfferProviders(a, offered, by_) ==> stepRenewalKeepsTheAccount(a, offerProviders(a, offered, by_)))
+  ensures (inv(a) ==> canOfferProviders(a, offered, by_) ==> stepUsesChangeOnlyByHerSwitch(a, "offerProviders", offerProviders(a, offered, by_)))
+  ensures (inv(a) ==> canOfferProviders(a, offered, by_) ==> stepUseChangesKeepAccounts(a, "offerProviders", offerProviders(a, offered, by_)))
+  ensures (inv(a) ==> canOfferProviders(a, offered, by_) ==> stepRemovalNeedsTheQuestion(a, "offerProviders", offerProviders(a, offered, by_)))
+  ensures (inv(a) ==> canOfferProviders(a, offered, by_) ==> stepDiscardFollowsHerConfirm(a, "offerProviders", offerProviders(a, offered, by_)))
+{
+  if inv(a) && canOfferProviders(a, offered, by_) {
+    assert stepRenewalKeepsTheAccount(a, offerProviders(a, offered, by_)) && stepUsesChangeOnlyByHerSwitch(a, "offerProviders", offerProviders(a, offered, by_)) by {
+      SameAccountsSteps(a, offerProviders(a, offered, by_), "offerProviders");
+    }
+  }
+}
+
 lemma addAccount_ensures(a: Accounts, by_: AccountActor)
   ensures (inv(a) ==> canAddAccount(a, by_) ==> alwaysOneAccountPerAddress(addAccount(a, by_)))
   ensures (inv(a) ==> canAddAccount(a, by_) ==> alwaysIdsAreIssued(addAccount(a, by_)))

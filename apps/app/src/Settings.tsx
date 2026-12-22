@@ -14,6 +14,7 @@ import { greetingName } from "../gen/app__savedDetails.ts";
 import { canRunAgain, isSetUp, type Setup } from "../gen/app__setup.ts";
 import type { SettingsPage } from "../gen/app__shell.ts";
 import { allowsSilentInstall, showsOsUpdates } from "../gen/app__updates.ts";
+import { wakeNotice } from "../gen/app__wake.ts";
 import { enabled } from "../gen/app__workspace.ts";
 import { useSettingsNeedsYou } from "./needs.ts";
 import { appointmentWeekday, type HostedAppointment, hostedAppointmentDisplay } from "./calendarDisplay.ts";
@@ -1032,17 +1033,19 @@ function VoiceSettings({ preferences, preview, personName, sampleAllowed }: {
 }) {
   const runtime = useRuntime();
   const status = useWakeStatus();
-  const wake: WakeState = !status.available ? "unavailable" : !preferences.wakeEnabled ? "off" :
-    !status.permitted ? "noMicrophone" : "on";
+  const waiting = wakeNotice(status.available, status.loading === true, status.busy === true);
+  const wake: WakeState = waiting === "WakeNotOnThisTablet" ? "unavailable" : !preferences.wakeEnabled ? "off" :
+    waiting === "WakeLoading" ? "loading" : waiting === "WakeMicrophoneBusy" ? "busy" : !status.permitted ? "noMicrophone" : status.saving ? "saving" : "on";
   const allowMicrophone = () => runtime.runFork(Effect.flatMap(SpeechActions, (speech) => speech.allowWakeMicrophone()));
   return <>
-    <SettingsVoice speeds={speedOptions} speed={preferences.pace}
+    <SettingsVoice data-story='spec/app/wake.md, "Story: Call Grace from any app or while the screen sleeps"' data-quint="mayArmWake" speeds={speedOptions} speed={preferences.pace}
       onPlaySample={sampleAllowed ? () => void runtime.runPromise(sampleVoice(personName)) : undefined}
       onSpeedChange={(pace) => {
         if (pace === "Slower" || pace === "Normal" || pace === "Faster") preview({ ...preferences, pace });
       }}
       speaks={preferences.voiceOutput} onSpeaksChange={(voiceOutput) => preview({ ...preferences, voiceOutput })}
-      wake={wake} onWakeChange={(wakeEnabled) => preview({ ...preferences, wakeEnabled })} onFixWake={allowMicrophone} />
+      wake={wake} onWakeChange={(wakeEnabled) => preview({ ...preferences, wakeEnabled })} onFixWake={allowMicrophone}
+      renderReason={(words) => <span data-story='spec/app/wake.md, "Story: Call Grace from any app or while the screen sleeps"' data-quint="wakeNotice">{words}</span>} />
     <PageText className="mt-4">{voiceDisclosure}</PageText>
   </>;
 }
@@ -1115,7 +1118,7 @@ export function Settings({ hostedAppointment, ...props }: Pick<ComponentProps<"d
       ) : page === "VoiceSettings" ? (
         <>
           <VoiceSettings preferences={preferences} preview={preview} personName={personName} sampleAllowed={can({ type: "samplePreferences" })} />
-          {can(sleepDevice) && <Button variant="tinted" size="pill" className="mt-4" onClick={() => void send(sleepDevice)}>Show sleep screen</Button>}
+          {can(sleepDevice) && <Button data-story='spec/app/shell.md, "Story: Keep control through interruptions"' data-quint="sleep" variant="tinted" size="pill" className="mt-4" onClick={() => void send(sleepDevice)}>Show sleep screen</Button>}
         </>
       ) : page === "PeopleWhoHelpSettings" ? (
         <PeopleWhoHelpPage />

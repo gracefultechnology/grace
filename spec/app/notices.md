@@ -287,9 +287,10 @@ sheet is up. It is the first of:
   there is no no-internet notice while she is on Email, the browser or
   Settings › Wi‑Fi, or while Grace's window is open, since each says it itself;
 - a blocker: an account whose shown Email or Calendar needs her to sign in
-  again, "<Name> needs you to sign in" over "Until you do, new email and
-  appointments won't come in.", with Sign in, which opens that account's
-  sign-in; several merge into "Gmail and Outlook need you to sign in";
+  again, with a company [the tablet offers](./accounts.md), "<Name> needs you
+  to sign in" over "Until you do, new email and appointments won't come in.",
+  with Sign in, which opens that account's sign-in; several merge into "Gmail
+  and Outlook need you to sign in";
 - “Add your email” over "Then your messages, appointments and photos show up
   here." on Home when no mailbox shows its mail, with Add email
   opening Settings › Email & calendar › Add an email. Offer this once a day
@@ -514,7 +515,28 @@ to the front with it ([wake](./wake.md) says how bright). On a tablet Grace
 does not manage it is also an Android notification while Grace is in the
 background.
 
+On a managed tablet Android's own alarm does this, since Grace's page may be
+stopped or its clock paused while the display is off. It lights the display
+for at least a minute, sounds a short chime at Android's alarm volume and
+opens Grace, who re-reads what is due as soon as she is on screen. Android
+may refuse the opening without saying so. If Grace is not in front five
+seconds later the alarm lights the display, chimes and tries once more. The
+chime does not depend on the internet, on Grace's voice or on the agent.
+On a tablet with a PIN, password or pattern the display lights and the chime
+plays, but Android keeps its lock screen in front and the sheet shows once
+she unlocks it. Grace does not show a reminder over the lock screen, where
+anyone could read it.
+Leaving Grace with something already due does not call her back.
+
 ```quint
+pure val dueArrivalMs: int = 5000
+pure val dueDisplayMs: int = 60000
+type DueDelivery = DueInGrace | DueBringsGraceForward | DueNotifiesAndroid
+pure def dueDelivery(managed: bool, graceInFront: bool): DueDelivery =
+  if (graceInFront) DueInGrace else if (managed) DueBringsGraceForward else DueNotifiesAndroid
+pure def lawAManagedTabletBringsGraceForwardWhenDue(managed: bool, graceInFront: bool): bool =
+  (dueDelivery(managed, graceInFront) == DueBringsGraceForward iff (managed and not(graceInFront))) and
+  (dueDelivery(managed, graceInFront) == DueNotifiesAndroid iff (not(managed) and not(graceInFront)))
 type Sheet = NoSheet | CarHereSheet | ReminderSheet({ reminder: str })
 pure def sheetsMayShow(n: Notices): bool =
   not(n.blocked) and not(n.inCall) and (n.place != Background or n.managed)
@@ -591,7 +613,11 @@ tablet she does not manage, every appointment and reminder that is due and
 not dismissed is an Android notification with the same words, whether it
 came due there or before Grace left the front. Tapping the notification
 brings Grace forward on Home and removes it from Android. A tablet Grace
-manages posts nothing to Android.
+manages posts nothing to Android. An appointment that comes due there while
+the display is off or another app is in front lights the display, chimes and
+brings Grace to the front as a due reminder does. Its notice then shows, or
+waits behind Grace's own sleep screen, which only a touch, the wake phrase or
+a sheet opens ([wake](./wake.md)).
 
 ```quint
 pure def canRemind(n: Notices, subject: str, by: NoticeActor): bool =

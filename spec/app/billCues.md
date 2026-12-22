@@ -10,6 +10,8 @@ While Margaret pays a bill on the provider's website, Grace marks the one thing 
 
 The targets are the ones a card payment passes through: the user name and password boxes, Sign in, the balance, Pay card, the amount, the payment date, the account it is paid from, Continue, the summary to check, Submit payment and the confirmation number. A point is the ring alone, for something to look at. An instruction adds a label of a few words beside the ring, for something to tap or type into. A confirm is the green check of something done. Grace's working ring marks the box she is typing into, with no label. A cue is drawn only on a target the page shows now. Only a box, a button or a choice is tapped, so only those get the tap labels the prototype gives them; the balance, the summary and the confirmation number are figures to look at. Only a target that carries an amount, a date or a confirmation number may carry a detail line under its label.
 
+One reply marks one thing, and it is drawn the same way however the reply reached her: from the tablet's own Grace or from the cloud. The mark belongs to that reply. If Margaret speaks, types or taps an answer, closes Grace or opens another page before it is drawn, it is not drawn, so an old mark never appears beside a newer answer. When she cancels or ends the task, the mark goes at once, even while Grace is still reading a slow page, and what Grace was about to mark is not drawn. Grace is told before her next answer what she named and could not mark.
+
 ```quint
 import prep as P from "./prep"
 import commitment as CM from "./commitment"
@@ -55,6 +57,16 @@ pure def drawnOn(v: PageView, cue: Cue): bool = match cue {
   | NoCue => true
   | ShowCue(c) => onPage(v, c.target)
 }
+type ReplyMoment = { herTurnIsTheSame: bool, pageIsTheSame: bool, graceIsThinking: bool, graceIsOpen: bool }
+pure def replyMayMark(replyMoment: ReplyMoment): bool =
+  replyMoment.herTurnIsTheSame and replyMoment.pageIsTheSame and not(replyMoment.graceIsThinking) and replyMoment.graceIsOpen
+pure def lawAnOldReplyMarksNothing(replyMoment: ReplyMoment): bool =
+  (not(replyMoment.herTurnIsTheSame) or not(replyMoment.pageIsTheSame) or replyMoment.graceIsThinking) implies not(replyMayMark(replyMoment))
+pure val quietReply: ReplyMoment = { herTurnIsTheSame: true, pageIsTheSame: true, graceIsThinking: false, graceIsOpen: true }
+pure val replyMomentValues = Set(
+  quietReply, { ...quietReply, herTurnIsTheSame: false }, { ...quietReply, pageIsTheSame: false },
+  { ...quietReply, graceIsThinking: true }, { ...quietReply, graceIsOpen: false }
+)
 pure def lawACueIsOnlyDrawnOnTheCurrentPage(v: PageView, guide: GraceGuide): bool = drawnOn(v, pickCue(v, guide))
 pure def lawADetailOnlyGoesWithAFigure(v: PageView, guide: GraceGuide): bool =
   val cue = pickCue(v, guide)
@@ -98,7 +110,7 @@ pure def lawGreenOnlyAfterAVerifiedOutcome(v: PageView, guide: GraceGuide): bool
 
 ### When Grace names nothing, the cue is the obvious next step of the page
 
-Grace's reply may name a target on the page. When it names none, or names one the page does not show, the cue is the page's next step (`prototype/grace.js` `nextStep`): on the sign-in page the first empty box, then Sign in; on the card page the balance, or Pay card once Grace speaks of paying it and not of the bill; on the payment form the amount until one is chosen, then the date until it is typed, then Continue; on the review page the summary, or Submit payment once Grace speaks of it; after the payment the confirmation number. A box or a button gets its tap label; a figure gets the ring alone. While Grace's window is expanded the page is hidden, and while she is helping with no task the page is not a step of one, so in both cases only a target she names is marked. Sign in is never marked while the password box is empty: Grace points at the password box instead.
+Grace's reply may name a target on the page. When it names none, or names one the page does not show, the cue is the page's next step (`prototype/grace.js` `nextStep`): on the sign-in page the first empty box, then Sign in; on the card page the balance, or Pay card once Grace speaks of paying it and not of the bill; on the payment form the amount until one is chosen, then the date until it is typed, then Continue; on the review page the summary, or Submit payment once Grace speaks of it; after the payment the confirmation number. A box or a button gets its tap label; a figure gets the ring alone. While Grace's window is expanded the page is hidden, and while she is helping with no task, or on another company's website she opened during the bill, the page is not a step of the bill, so in those cases only a target she names is marked. Sign in is never marked while the password box is empty: Grace points at the password box instead.
 
 ```quint
 pure def pageNext(v: PageView): List[BillTarget] =
@@ -206,10 +218,18 @@ pure val guideValues = Set(
 
 Sign in, Pay card, Continue and Submit payment are Margaret's taps (`prototype/grace.js` `nextStep`, "Margaret's taps are hers"). Grace points at them and waits: a step of hers that would press one is refused and changes nothing on the page, and she never offers to press one for her. What Grace may do there is type the amount and the date, and only after "Yes, fill it in".
 
+Grace may point at the final button on a bill; only Margaret presses it. The final button is the one on the bill's own website whose own words send the payment, such as Submit payment, Pay now, Confirm and pay or Pay $84.20. Another button that happens to be on a page showing a balance, such as Print or Set up AutoPay, is not it, and neither is a button on another website she visits after the bill: Grace says nothing about an OK there, and points at one that commits her only after a review she said yes to. Grace points at the final button when Margaret has said yes to the read-back, or, while no review is open, when there is nobody who has to give an OK ([guardrails](../concierge/billPayGuardrails.md), "An OK is asked for only where an active caregiver can give it, and a check that failed is not an answer"). With an active caregiver and no OK recorded she draws no ring there and says "Check with Susan before you tap Submit payment.", with that caregiver's name. When she cannot check, she draws no ring and says "I can't check right now whether this bill needs an OK." Margaret can still tap the button herself.
+
 ```quint
 pure def personPresses(t: BillTarget): bool =
   t == SignInButton or t == PayCard or t == ContinueButton or t == SubmitPayment
 pure def graceMayPress(t: BillTarget): bool = not(personPresses(t)) and not(typedInto(t) and t != PayDate)
+pure def mayRingFinalButton(reviewed: bool, sendsTheBill: bool, reviewOpen: bool, nobodyToAsk: bool): bool =
+  reviewed or (sendsTheBill and not(reviewOpen) and nobodyToAsk)
+pure def lawNoFinalRingWhileAnOkMayBeMissing(reviewed: bool, sendsTheBill: bool, reviewOpen: bool, nobodyToAsk: bool): bool =
+  (not(reviewed) and (reviewOpen or not(nobodyToAsk))) implies not(mayRingFinalButton(reviewed, sendsTheBill, reviewOpen, nobodyToAsk))
+pure def lawOnlyTheBillsOwnFinalButtonIsRungWithoutAReview(reviewed: bool, sendsTheBill: bool, reviewOpen: bool, nobodyToAsk: bool): bool =
+  (not(reviewed) and not(sendsTheBill)) implies not(mayRingFinalButton(reviewed, sendsTheBill, reviewOpen, nobodyToAsk))
 pure def lawSubmitPaymentIsHers(t: BillTarget): bool =
   t == SubmitPayment implies (personPresses(t) and not(graceMayPress(t)))
 pure def lawGraceNeverTypesHerSignIn(t: BillTarget): bool =
@@ -222,7 +242,7 @@ pure val tValues = Set(
 
 ### Grace says the next step when the person's tap opens a new page
 
-While Margaret pays a bill, a page of the bill's website that finishes loading starts a turn of Grace's that is not in Margaret's name ([the conversation](./conversation.md), "A turn may start without her words, marked with where it came from"), so Grace says the one next step on that page without being asked, as the prototype does after each of Margaret's taps (`prototype/grace.js` `pageLoaded`). The turn starts only while Grace's chat is open and she is quiet. If Margaret speaks, types or taps an answer after the page loaded, her turn answers it and the page starts none. A page that loads while no bill is under way starts no turn, and a page turn asks for no action and gives no consent.
+While Margaret pays a bill, a page of the bill's website that finishes loading starts a turn of Grace's that is not in Margaret's name ([the conversation](./conversation.md), "A turn may start without her words, marked with where it came from"), so Grace says the one next step on that page without being asked, as the prototype does after each of Margaret's taps (`prototype/grace.js` `pageLoaded`). The turn starts only while Grace's chat is open and she is quiet. If Margaret speaks, types or taps an answer after the page loaded, her turn answers it and the page starts none. A page that loads while no bill is under way starts no turn, and a page turn asks for no action and gives no consent. This holds however Grace is connected: on the tablet, where Grace answers from the tablet itself, as in a browser.
 
 ```quint
 type PageMoment = { billUnderWay: bool, newPage: bool, chatOpen: bool, graceQuiet: bool, sheSpokeSince: bool }
@@ -237,6 +257,25 @@ pure val mValues = Set(
 )
 ```
 
+### A bill ends only on a recorded outcome or on her own words
+
+A bill stays under way while Margaret signs in, reads or asks for other help on its page. It ends when the website's outcome for it is recorded, or when she says so: by "I paid it" or "I'll do it later", which Grace offers in the chat while the bill's page is in view, by ending the task, or by asking for another kind of task ([the preparation](./prep.md), "Asking for another kind of task on the same page ends this preparation and begins that one"). Her answer is sent as her own message and the task ends as one she put down. If that message cannot be sent, Grace says that the task has ended and that she did not hear the answer, and a message Margaret was still writing is kept. It is never a website result: nothing is recorded as paid and nothing turns green. Grace has no way to call a bill done herself, and the words of the task's goal are evidence of nothing. Once a bill has ended, by any of these, its rings, its page turns and its rules end with it.
+
+```quint
+type BillEnding = OutcomeRecorded | ShePaidIt | SheWillPayLater | SheEndsTheTask | SheAsksForAnotherTask | GraceThinksItIsDone
+pure def herWordsEndTheBill(ending: BillEnding): bool =
+  ending == ShePaidIt or ending == SheWillPayLater or ending == SheEndsTheTask or ending == SheAsksForAnotherTask
+pure def endsTheBill(ending: BillEnding): bool = ending == OutcomeRecorded or herWordsEndTheBill(ending)
+pure def isAWebsiteResult(ending: BillEnding): bool = ending == OutcomeRecorded
+pure val billAnswers: List[BillEnding] = List(ShePaidIt, SheWillPayLater)
+pure def billAnswerWords(ending: BillEnding): str =
+  if (ending == ShePaidIt) "I paid it" else if (ending == SheWillPayLater) "I'll do it later" else ""
+pure def lawGraceNeverEndsABill(ending: BillEnding): bool = ending == GraceThinksItIsDone implies not(endsTheBill(ending))
+pure def lawHerWordsAreNeverAWebsiteResult(ending: BillEnding): bool = herWordsEndTheBill(ending) implies not(isAWebsiteResult(ending))
+pure def lawTheOfferedAnswersEndTheBill(ending: BillEnding): bool =
+  billAnswers.includes(ending) implies (herWordsEndTheBill(ending) and billAnswerWords(ending) != "")
+```
+
 ## Story: Guide me on any website with the same clear rings
 
 > As Margaret, I want the same help on YouTube, Spotify, Instacart, Uber,
@@ -249,8 +288,11 @@ A cue refers to a single enabled, visible node in the current document. An
 ambiguous label is insufficient. An expanded conversation hides cues. Grace
 brings an offscreen target into view before pointing to it. A violet ring
 points to an interactive control or marks a figure for reading. Instructions
-belong to interactive controls. Only a verified outcome for this task can
-produce a green mark. A working ring requires permission to fill an ordinary
+belong to interactive controls. When Grace tries a step and finds that it is
+the person's to do, such as typing a password, she rings that control with
+"Tap here", or "Tap here, then type" for a box. This holds on the tablet, where
+the step begins with the person's tap on "Continue walkthrough", as in a
+browser. Only a verified outcome for this task can produce a green mark. A working ring requires permission to fill an ordinary
 field. Passwords, codes and card details never take that route.
 
 Sign-in, sign-out and verification are personal, including two-step login.

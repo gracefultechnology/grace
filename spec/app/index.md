@@ -43,6 +43,7 @@ person using Companion can submit a native service request.
 - [Message folders, read status, Trash and restoration](./emailItem.md)
 - [Calendar occurrences, recurrence, reminders and what happened to each](./calendar.md)
 - [Week and month views, current occurrences and recurring deletion](./calendarView.md)
+- [Whole-number division for dates and card numbers](./wholeNumbers.md)
 - [The calendar question Grace is waiting on and her yes](./proposal.md)
 - [All inboxes, Outbox, account banners and the From address](./mailboxes.md)
 - [Calendars together, tags, the connect banner, an appointment from an email and today's reminders on Home](./calendars.md)

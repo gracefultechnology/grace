@@ -14,8 +14,10 @@ and never stored twice here. The provider’s sign-in page belongs to the
 provider: the tablet frames it with Cancel and learns only the outcome. The
 display name ("Gmail", "Gmail (margaret2)", "Riverview") is composed by the
 shell, because the model has no string building; this module keeps names
-distinct. Account colours, the provider list, the sign-in hosts and the
-seeded demo mail in the prototype are presentation, not policy.
+distinct. Account colours, the companies’ names, order and tiles, the sign-in
+hosts and the seeded demo mail in the prototype are presentation, not policy;
+which companies are offered is policy, and "Only a provider this tablet can
+finish is offered" owns it.
 
 ## Story: Connect the email I already use
 
@@ -27,7 +29,12 @@ seeded demo mail in the prototype are presentation, not policy.
 
 Every account has an issued number, an address, a name no other account has,
 a colour from five and the From name its email goes out under. The settings page shows the account it names and
-asks about removing only the account it shows, never while signing in.
+asks about removing only the account it shows, never while signing in. Saved
+accounts the tablet cannot read whole are never used in part: it starts with
+none, and the email and appointments it saved for each of those accounts are
+erased from the tablet, unsent drafts and email waiting in Outbox included,
+without the question that removing an account asks. What the email company
+holds is untouched.
 
 ```quint
 type AccountActor = AccountPerson | AccountConnector | AccountHost
@@ -41,7 +48,7 @@ type Problem = NoProblem | ListedProvider | PasswordRefused | ServersRefused | S
 type Lookup = NotLookedUp | LookingUp | LookupFound | LookupMissed
 type SignIn = { stage: SignInStage, provider: Provider, renewing: int, attempt: int, domain: str, lookup: Lookup, incoming: str, outgoing: str }
 type Accounts = {
-  accounts: List[Account], page: AccountPage, shown: int, signIn: SignIn, problem: Problem,
+  accounts: List[Account], offered: List[Provider], page: AccountPage, shown: int, signIn: SignIn, problem: Problem,
   removing: int, discarding: int, nextId: int, inboxFilter: int, bannerDismissed: bool, lastFrom: List[LastFrom]
 }
 pure val noSignIn: SignIn = {
@@ -52,7 +59,7 @@ pure val noAccount: Account = {
   colour: 0, use: { mail: false, calendar: false, contacts: false }, sent: 0, fromName: ""
 }
 pure val initial: Accounts = {
-  accounts: List(), page: AccountList, shown: 0, signIn: noSignIn, problem: NoProblem,
+  accounts: List(), offered: List(), page: AccountList, shown: 0, signIn: noSignIn, problem: NoProblem,
   removing: 0, discarding: 0, nextId: 1, inboxFilter: 0, bannerDismissed: false, lastFrom: List()
 }
 pure def accountAt(a: Accounts, id: int): Account =
@@ -78,19 +85,56 @@ pure def alwaysPagesNameAnAccount(a: Accounts): bool =
   (a.discarding != 0 implies (a.removing != 0 and a.discarding > 0))
 ```
 
+### Only a provider this tablet can finish is offered
+
+The tablet offers an email company only when it can finish connecting that
+company here. The connector names the companies it serves; without a connector
+the tablet offers none itself. A restart offers none until they are named
+again, and the list never changes while she is adding an email or signing in.
+A company that is not offered opens no sign-in page and no form, whether she
+is adding an email or signing in again to one already on the tablet.
+
+The page still shows every company, so she can find hers. One that is not
+offered says "Not ready yet" and cannot be tapped, and the page tells her that
+she can still read that email on its own website. Gmail is different: when the
+tablet does not offer it itself, it connects through her Grace account, so its
+tile says so and opens Account. Where Email & calendar belongs to the Grace
+account, which connects only Gmail, that page has no tiles; it says the same
+about the others, and says that Gmail can connect only while it can. Grace is
+told the same list and which of the two pages Email & calendar shows. For a
+company that is not ready she says so and opens nothing.
+
+An account already on the tablet whose company is not offered is never asked
+to sign in again: where the tablet would ask, it says that the account is not
+ready yet and that she can still read it on its own website, and Home raises
+no sign-in notice for it.
+
+```quint
+pure def isOffered(a: Accounts, provider: Provider): bool = a.offered.some(p => p == provider)
+pure def companyNotReady(a: Accounts, id: int): bool = hasAccount(a, id) and not(isOffered(a, accountAt(a, id).provider))
+pure def canOfferProviders(a: Accounts, offered: List[Provider], by: AccountActor): bool =
+  by == AccountHost and a.page == AccountList and a.signIn.stage == NotSigningIn
+pure def offerProviders(a: Accounts, offered: List[Provider], by: AccountActor): Accounts = { ...a, offered: offered }
+pure def lawAnUnofferedProviderNeverOpens(a: Accounts, provider: Provider, id: int, by: AccountActor): bool =
+  (not(isOffered(a, provider)) implies not(canChooseProvider(a, provider, by))) and
+  (companyNotReady(a, id) implies not(canSignInAgain(a, id, by)))
+pure val offeredValues: Set[List[Provider]] =
+  Set(List(Gmail, Outlook, Yahoo, ICloud, Aol, OtherEmail), List(Gmail, Outlook, OtherEmail))
+```
+
 ### Only the current sign-in attempt can add or renew an account
 
-Choosing Gmail, Outlook, Yahoo, iCloud or AOL opens that company’s own page
-as a new attempt; Other email opens the Other email form instead. Cancel
-closes the page, and a restart closes any page left open, both as a new
+Choosing an offered Gmail, Outlook, Yahoo, iCloud or AOL opens that company’s
+own page as a new attempt; Other email opens the Other email form instead.
+Cancel closes the page, and a restart closes any page left open, both as a new
 attempt, so a late answer from the old one changes nothing. The page answers
-Allowed with the address and what she allowed, Cancelled, or Refused when
-she could not finish. Allowed adds the address as a new account and shows
-it; for the same address as the account she is signing in to again it renews
-that account instead, and a company’s page closed any other way leaves that
-account as it was and ends signing in again; an address already on the
-tablet as another account is refused with "This email is already on the
-tablet." New accounts take a colour by their place in the list.
+Allowed with the address and what she allowed, Cancelled, or Refused when she
+could not finish. Allowed adds the address as a new account and shows it; for
+the same address as the account she is signing in to again it renews that
+account instead, and a company’s page closed any other way leaves that account
+as it was and ends signing in again; an address already on the tablet as
+another account is refused with "This email is already on the tablet." New
+accounts take a colour by their place in the list.
 
 ```quint
 type SheetOutcome = Allowed | Cancelled | Refused
@@ -104,7 +148,7 @@ pure def canAddAccount(a: Accounts, by: AccountActor): bool =
 pure def addAccount(a: Accounts, by: AccountActor): Accounts =
   { ...a, page: AddAccount, problem: NoProblem, signIn: { ...a.signIn, renewing: 0 } }
 pure def canChooseProvider(a: Accounts, provider: Provider, by: AccountActor): bool =
-  by == AccountPerson and a.signIn.stage == NotSigningIn and a.removing == 0 and
+  by == AccountPerson and a.signIn.stage == NotSigningIn and a.removing == 0 and isOffered(a, provider) and
   (a.page == AddAccount or (a.page == AccountList and a.accounts.length() == 0))
 pure def chooseProvider(a: Accounts, provider: Provider, by: AccountActor): Accounts =
   if (provider == OtherEmail) { ...a, page: OtherEmailPage, problem: NoProblem, signIn: { ...nextAttempt(a.signIn), provider: OtherEmail } }
@@ -115,7 +159,7 @@ pure def cancelSignIn(a: Accounts, by: AccountActor): Accounts =
   { ...a, problem: NoProblem, signIn: { ...closed(a.signIn), attempt: a.signIn.attempt + 1 } }
 pure def canRestartAccounts(a: Accounts, by: AccountActor): bool = by == AccountHost
 pure def restartAccounts(a: Accounts, by: AccountActor): Accounts =
-  { ...a, page: AccountList, shown: 0, removing: 0, discarding: 0, problem: NoProblem, bannerDismissed: false, signIn: nextAttempt(a.signIn) }
+  { ...a, offered: List(), page: AccountList, shown: 0, removing: 0, discarding: 0, problem: NoProblem, bannerDismissed: false, signIn: nextAttempt(a.signIn) }
 pure def freshName(a: Accounts, name: str): bool = name != "" and not(a.accounts.some(x => x.name == name))
 pure def offServers(s: SignIn): SignIn = { ...s, lookup: NotLookedUp, incoming: "", outgoing: "" }
 pure def admitted(provider: Provider, a: Accounts, address: str, name: str, use: Use, fromName: str): Accounts =
@@ -415,16 +459,17 @@ pure def lawOnlyAnAllowedAnswerRenews(a: Accounts, sheet: SheetReport, name: str
 
 ### Signing in again renews the same account
 
-Sign in again, from an account’s page or from Email’s banner, opens that
-account’s provider page as a new attempt over that account’s settings page,
-or the Other email form for an Other email. Signing in again to a company’s
-account stays on that account’s page until it ends. Allowed for the same
-address renews the account and shows it; its switches, name and history
-stay as they were.
+Sign in again, from an account’s page or from Email’s banner, is there while
+the tablet offers that account’s company. It opens that account’s provider page
+as a new attempt over that account’s settings page, or the Other email form for
+an Other email. Signing in again to a company’s account stays on that account’s
+page until it ends. Allowed for the same address renews the account and shows
+it; its switches, name and history stay as they were.
 
 ```quint
 pure def canSignInAgain(a: Accounts, id: int, by: AccountActor): bool =
-  by == AccountPerson and a.signIn.stage == NotSigningIn and a.removing == 0 and hasAccount(a, id)
+  by == AccountPerson and a.signIn.stage == NotSigningIn and a.removing == 0 and hasAccount(a, id) and
+  isOffered(a, accountAt(a, id).provider)
 pure def signInAgain(a: Accounts, id: int, by: AccountActor): Accounts =
   val provider = accountAt(a, id).provider
   if (provider == OtherEmail)
@@ -607,6 +652,7 @@ pure val checkValues: Set[OtherReport] =
 pure val weight_sheetResult = 6
 pure val weight_otherResult = 4
 pure val weight_serversResult = 4
+pure val weight_offerProviders = 4
 pure val weight_chooseProvider = 4
 pure val weight_requestRemoval = 3
 pure val weight_removeAccount = 3

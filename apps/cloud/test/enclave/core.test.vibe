@@ -259,8 +259,8 @@ function enclaveEnv(env: EnclaveEnv = defaultEnclaveEnv): EnclaveEnv {
   return { ...env, PUBLIC_API_ORIGIN: cloud?.url ?? "" }
 }
 
-effect function expectDeep(actual: unknown, expected: unknown) {
-  try Effect.try(() => assert.deepStrictEqual(actual, expected))
+effect function expectDeep(actual: unknown, expected: unknown, label?: string) {
+  try Effect.try(() => assert.deepStrictEqual(actual, expected, label))
 }
 
 effect function setupEnclaveDatabase() {
@@ -2504,6 +2504,49 @@ describe(`Pass 6 Enclave routes: CareCircle Pass 6, Calling, all 6 Concierge ver
           try expectDeep([loaded.body.seniorName, loaded.body.online, loaded.body.batteryPct], ["Margaret", true, 88])
         }
       }
+
+      // spec/companion/todayDigest.md, "Tightening the care plan or pausing sharing clears what is out of scope"
+      const digestPath = "/api/product/enclave/companion/digest"
+      const claimed = try callEnclave("POST", digestPath, { action: "save", data: { online: true, sharingEnabled: false } })
+      try expectDeep([claimed.status, claimed.body.data], [200, { online: true }])
+      const paused = try callEnclave("POST", digestPath, { action: "save", data: { online: true, sharingEnabled: false } }, { account: "acc_alpha_senior" })
+      try expectDeep([paused.status, paused.body.data], [200, { online: true, sharingEnabled: false }])
+      for (const report of [{ online: true, sharingEnabled: true }, { online: true }]) {
+        const kept = try callEnclave("POST", digestPath, { action: "save", data: report })
+        try expectDeep([kept.status, kept.body.data], [200, { online: true, sharingEnabled: false }])
+      }
+
+      const unsaid = try callEnclave("POST", digestPath, { action: "save", data: { online: false } }, { account: "acc_alpha_senior" })
+      try expectDeep([unsaid.status, unsaid.body.data], [200, { online: false, sharingEnabled: false }], "Her tablet's report without a choice keeps her pause")
+      const resumed = try callEnclave("POST", digestPath, { action: "save", data: { online: true, sharingEnabled: true } }, { account: "acc_alpha_senior" })
+      try expectDeep([resumed.status, resumed.body.data], [200, { online: true, sharingEnabled: true }])
+
+      // spec/companion/todayDigest.md, "Story: See Margaret's day: her reminders and appointments, and how each went"
+      const remindersPath = "/api/product/enclave/reminders"
+      const tablet = { account: "acc_alpha_senior", headers: { "x-grace-tablet-zone": "America/New_York" } }
+      try expectDeep((try callEnclave("GET", remindersPath, undefined, tablet)).body.reminders, [])
+      const emptyDay = try callEnclave("GET", remindersPath)
+      try expectDeep([emptyDay.body.reminders, emptyDay.body.revision, emptyDay.body.tabletZone], [[], 0, "America/New_York"])
+      const { tabletDay } = emptyDay.body
+      try expectDeep(typeof tabletDay, "string", "Her tablet's day is known before she has a reminder")
+      const plan = { timeIso: "8:00 am", startDate: tabletDay, recurrence: "Daily", tellFamily: true, notes: "" }
+      const walk = { ...plan, id: "walk", title: "Morning walk" }
+      const plants = { ...plan, id: "plants", title: "Water the plants" }
+      const outcomes = (options: CallEnclaveOptions) => effect {
+        const read = try callEnclave("GET", remindersPath, undefined, options)
+        return (read.body.reminders as ReadonlyArray<Record<string, unknown>>).map((item) =>
+          [item.title, item.outcome, item.outcomeDate, item.markedByCaregiver])
+      }
+      const asked = (body: unknown, options: CallEnclaveOptions) => effect {
+        return (try callEnclave("POST", remindersPath, body, options)).status
+      }
+      try expectDeep(try asked({ action: "upsert", reminder: walk }, tablet), 200)
+      try expectDeep(try asked({ action: "upsert", reminder: plants }, tablet), 200)
+      try expectDeep(try asked({ action: "upsert", reminder: { ...walk, outcomeDate: tabletDay, done: false, outcome: "Missed" } }, tablet), 200)
+      try expectDeep(try asked({ action: "complete", id: "plants", outcomeDate: tabletDay }, tablet), 200)
+      try expectDeep(try outcomes({}), [["Morning walk", "Missed", tabletDay, false], ["Water the plants", "Done", tabletDay, false]])
+      try expectDeep(try asked({ action: "complete", id: "walk", outcomeDate: tabletDay }, {}), 200)
+      try expectDeep((try outcomes(tablet))[0], ["Morning walk", "Done", tabletDay, true], "Mark done in the Companion is done on the tablet that day")
 
       const wqxrStation = { id: "wqxr", name: "WQXR New York", genre: "classical", streamUrl: "https://stream.wqxr.org/wqxr", addedBy: "" }
       const susansStation = { id: "station-wfmt", name: "WFMT Chicago", genre: "", streamUrl: "https://wfmt.example/live", addedBy: "Susan" }

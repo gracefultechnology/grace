@@ -7,6 +7,14 @@ export const signedInTablet = (accountId: string, leaseVersion: string) => ({
   addListener: () => Promise.resolve({ remove: () => Promise.resolve() }),
 });
 
+export const signedOutTablet = {
+  status: () => Promise.resolve({ kind: "signedOut" as const }),
+  beginSignIn: () => Promise.resolve(),
+  cleanupLegacySignIn: () => Promise.resolve(),
+  signOut: () => Promise.resolve(),
+  addListener: () => Promise.resolve({ remove: () => Promise.resolve() }),
+};
+
 export function googleTabletAccount(options: {
   accountId: string;
   leaseVersion: string;

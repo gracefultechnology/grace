@@ -11,7 +11,7 @@ const speed = fn();
 const speaks = fn();
 
 export const meta: ComponentMeta<SettingsVoiceProps> = {
-  args: { speeds, speed: "1", speaks: true, wake: "unavailable", onPlaySample: sample, onWakeChange: wake, onFixWake: allow, onSpeedChange: speed, onSpeaksChange: speaks },
+  args: { speeds, speed: "1", speaks: true, wake: "unavailable", onPlaySample: sample, onWakeChange: wake, onFixWake: allow, onSpeedChange: speed, onSpeaksChange: speaks, renderReason: (words) => words },
   examples: {
     Quiet: { speed: "0.8", speaks: false },
   },
@@ -34,6 +34,10 @@ export const meta: ComponentMeta<SettingsVoiceProps> = {
     "wake on": async ({ canvasElement }: { canvasElement: HTMLElement }) => {
       await userEvent.click(within(canvasElement).getByRole("switch", { name: "Listen for “Hey Grace”" }));
       await expect(wake).toHaveBeenCalledWith(false);
+    },
+    "wake loading": async ({ canvasElement }: { canvasElement: HTMLElement }) => {
+      await expect(within(canvasElement).getByText("Getting ready…")).toBeVisible();
+      await expect(within(canvasElement).getByRole("switch", { name: "Listen for “Hey Grace”" })).toBeEnabled();
     },
     "wake noMicrophone": async ({ canvasElement }: { canvasElement: HTMLElement }) => {
       await userEvent.click(within(canvasElement).getByRole("button", { name: "Allow microphone" }));

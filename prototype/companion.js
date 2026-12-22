@@ -140,7 +140,6 @@
         { id: "s1", kind: "photos", label: "Lily’s piano recital", caption: "Thought you’d love this!", time: "Yesterday" },
       ],
       calSearch: "",
-      calSyncConnected: true,
       events: [
         {
           id: "ev1",
@@ -328,7 +327,7 @@
         { seq: 104, category: "RemoteControl", actor: "Susan", summary: "Biometric session ready (Face ID <= 120s)", hash: "9f4b2c...e1a8", time: "9:40 AM" },
         { seq: 103, category: "Vault", actor: "DeviceHost", summary: "Quarantined scanned note containing PIN before RAG index", hash: "7d3e1a...9c04", time: "9:22 AM" },
         { seq: 102, category: "Phi", actor: "Margaret", summary: "Morning check-in logged (Feeling good · non-SaMD)", hash: "5a81f0...4b22", time: "9:15 AM" },
-        { seq: 101, category: "Auth", actor: "Susan", summary: "Calendar synced (Margaret shared calendar only)", hash: "3c19b4...8810", time: "8:55 AM" },
+        { seq: 101, category: "Auth", actor: "Susan", summary: "Shared calendar opened", hash: "3c19b4...8810", time: "8:55 AM" },
       ],
       sheet: null,
       sendDraft: { kind: "photos", pick: "garden", caption: "", sent: false },
@@ -554,15 +553,7 @@
       <div data-proto-id="tab-calendar" style="display:flex;flex-direction:column;gap:12px;">
         <div class="c-actions-row">
           <input class="p-input" id="calSearchInput" value="${esc(S.calSearch)}" placeholder="Search ${esc(herPossessive())} schedule" aria-label="Search calendar" data-proto-id="cal-search" style="flex:1;min-width:120px;">
-          <button type="button" class="p-btn sm" data-act="open-sheet" data-sheet="cal-sync" data-proto-id="btn-cal-sync" data-story='spec/companion/sharedCalendar.md, "Story: Sync my calendars while keeping my personal events private"' data-quint="connectExternalSync">Sync</button>
           <button type="button" class="p-btn sm primary" data-act="open-sheet" data-sheet="new-event" data-proto-id="btn-cal-add" data-story='spec/companion/sharedCalendar.md, "Story: Add an appointment or a reminder Margaret sees on her tablet"' data-quint="createSharedEvent">${ico("plus", 15)} Add</button>
-        </div>
-
-        <div class="p-card" style="padding:12px 14px;" data-proto-id="cal-sync-status">
-          <div class="p-card-hdr">
-            <span class="p-muted"><strong>Google Calendar</strong> · Margaret (shared)</span>
-            <span class="p-badge ${S.calSyncConnected ? "ok" : "warn"}">${S.calSyncConnected ? "Synced · Private personal" : "Paused"}</span>
-          </div>
         </div>
 
         ${visible.map((ev) => {
@@ -1125,19 +1116,6 @@
         </div>
         <button type="button" class="p-btn primary full" data-act="send-to-her-submit" data-proto-id="btn-send-to-her-go" data-story='spec/companion/index.md, "Story: Send photos, stations and shows to Margaret"' data-quint="sendWords">${ico("send", 16)} Send to ${esc(herPossessive())} Tablet</button>
       `;
-    } else if (S.sheet.type === "cal-sync") {
-      body = `
-        <div class="p-card-hdr">
-          <h2 class="p-card-title">External Calendar Sync</h2>
-          <button type="button" class="p-icon-btn" data-act="close-sheet" aria-label="Close">${ico("x", 16)}</button>
-        </div>
-        <div class="p-muted">Only &ldquo;${esc(S.seniorName)} (shared)&rdquo; syncs. Personal caregiver events stay strictly private.</div>
-        <div class="c-row">
-          <div><strong>Google Calendar</strong><div class="p-muted">susan.hill@gmail.com</div></div>
-          <span class="p-badge ok">Synced</span>
-        </div>
-        <button type="button" class="p-btn primary full" data-act="cal-sim-import" data-proto-id="btn-cal-import" data-story='spec/companion/sharedCalendar.md, "Story: Sync my calendars while keeping my personal events private"' data-quint="syncExternalItem">Simulate Incoming Google Event</button>
-      `;
     } else if (S.sheet.type === "new-event" || S.sheet.type === "edit-event") {
       const ev = S.sheet.type === "edit-event" ? S.events.find((x) => x.id === S.sheet.id) : null;
       body = `
@@ -1156,7 +1134,7 @@
           </select>
         </div>
         ${ev ? "" : `<label style="display:flex;align-items:center;gap:8px;font-weight:600;"><input type="checkbox" id="neTell" checked> Tell ${esc(her())} via Grace</label>`}
-        <button type="button" class="p-btn primary full" data-act="cal-save-event" data-id="${esc(ev ? ev.id : "")}" data-proto-id="btn-save-event" data-story='spec/companion/sharedCalendar.md, "Story: Add an appointment or a reminder Margaret sees on her tablet"' data-quint="${ev ? "editAppointment" : "createSharedEvent"}">${ev ? "Save Changes" : "Add &amp; Sync"}</button>
+        <button type="button" class="p-btn primary full" data-act="cal-save-event" data-id="${esc(ev ? ev.id : "")}" data-proto-id="btn-save-event" data-story='spec/companion/sharedCalendar.md, "Story: Add an appointment or a reminder Margaret sees on her tablet"' data-quint="${ev ? "editAppointment" : "createSharedEvent"}">${ev ? "Save Changes" : "Add"}</button>
       `;
     } else if (S.sheet.type === "new-reminder" || S.sheet.type === "edit-reminder") {
       const rem = S.sheet.type === "edit-reminder" ? S.reminders.find((x) => x.id === S.sheet.id) : null;
@@ -1546,28 +1524,6 @@
       S.sheet = null;
       appendAudit(ME, "Phi", `Sent "${picked.label}" (${picked.kind}) to ${S.seniorName}'s tablet`);
       showToast(`Sent "${picked.label}" to ${herPossessive()} tablet`);
-      render();
-      return;
-    }
-
-    if (act === "cal-sim-import") {
-      S.events.unshift({
-        id: `ev${Date.now()}`,
-        title: "Physical therapy session",
-        day: "Fri, Dec 5",
-        time: "10:00 AM – 11:00 AM",
-        location: "Oakwood Rehab",
-        transport: "Uber Health (WAV)",
-        kind: "Appointment",
-        by: "Google Sync",
-        receipt: "Will tell Margaret",
-        vetoed: false,
-        deleted: false,
-        deleteReason: "",
-      });
-      S.sheet = null;
-      appendAudit("GoogleSync", "Phi", "Imported shared Google event (personal events isolated)");
-      showToast("Imported shared Google Calendar event");
       render();
       return;
     }

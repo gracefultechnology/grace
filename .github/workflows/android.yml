@@ -101,7 +101,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: vendor/eliza/packages/agent-host/dist/bundle
-          key: android-agent-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.agent-source.outputs.pin }}-${{ steps.agent-source.outputs.tools }}-${{ hashFiles('apps/app/agent/policy.json', 'apps/app/scripts/android.ts', '.github/actions/setup/action.yml', 'package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'tsconfig*.json') }}
+          key: android-agent-v2-${{ runner.os }}-${{ runner.arch }}-${{ steps.agent-source.outputs.pin }}-${{ steps.agent-source.outputs.tools }}-${{ hashFiles('apps/app/agent/**', 'apps/app/src/actionVocabulary.ts', 'apps/app/src/reply.schema.ts', 'apps/app/scripts/android.ts', '.github/actions/setup/action.yml', 'package.json', 'pnpm-lock.yaml', 'pnpm-workspace.yaml', 'tsconfig*.json') }}
       - run: pnpm --filter @repo/app android --abi ${{ matrix.abi }}
         env:
           GRADLE_OPTS: -Dorg.gradle.caching=true

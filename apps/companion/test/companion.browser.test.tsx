@@ -23,7 +23,7 @@ import {
   VaultManagerMachine,
 } from "../src/companion.vibe";
 import { NOT_CONNECTED } from "../src/companionTypes.ts";
-import type { EnclaveAuditChainRecord } from "../src/enclaveClient.vibe";
+import type { EnclaveAuditChainRecord, EnclaveReminderItem, EnclaveRemindersSnapshot } from "../src/enclaveClient.vibe";
 import { createCompanionCryptoBackend, createCompanionNativeBridge } from "../src/nativePlugins.ts";
 import {
   makeCompanionTestEnclave,
@@ -163,10 +163,12 @@ it("Exercises all 3 companion tabs end to end", async () => {
   expect(vault.docs[0]).toEqual({ docId: "insurance-card", familyCanSee: true, graceCanUse: true, status: "VerifiedDoc" });
 
   await page.getByRole("button", { name: "You — My page" }).click();
-  await page.getByRole("button", { name: "Connect Google Calendar" }).click();
-  await userEvent.type(page.getByLabelText("Calendar item ID"), "ext-caregiver-personal");
-  await page.getByRole("button", { name: "Sync item" }).click();
-  await expect.element(page.getByText("Private Only").first()).toBeVisible();
+  await expect.element(page.getByRole("region", { name: "This phone" })).toBeVisible();
+  for (const provider of [/Google/, /iCloud/, /Outlook/, /feed/i]) {
+    await expect.element(page.getByRole("button", { name: provider })).not.toBeInTheDocument();
+  }
+  await expect.element(page.getByLabelText("Calendar item ID")).not.toBeInTheDocument();
+  expect(document.body.textContent).not.toMatch(/calendar sync|Google Calendar/i);
 
   await page.getByRole("button", { name: /Margaret's page/ }).click();
   await expect.element(page.getByText("Document sharing changed")).toBeVisible();
@@ -296,12 +298,176 @@ it.each([true, false])("Home reviews a website bill without submitting the payme
   expect(decisions).toEqual([{ requestId: "water-1", approve }]);
 });
 
-// spec/companion/todayDigest.md, "Story: See first what needs me, and what is happening now"; spec/companion/servicesHub.md, "Story: OK what Margaret asked for from my phone, and see only what really happened"
-it("Home handles hazards, co-sign, bills, and missed reminders", async () => {
+const MORNING_WALK: EnclaveReminderItem = {
+  id: "walk",
+  title: "Morning walk",
+  timeIso: "8:00 am",
+  recurrence: "Daily",
+  startDate: "2026-12-01",
+  tellFamily: true,
+};
+
+const herDay = (revision: number, reminders: readonly EnclaveReminderItem[]): EnclaveRemindersSnapshot => ({
+  householdId: "household-1",
+  revision,
+  serverNowMs: Date.parse("2026-12-07T14:05:00Z"),
+  tabletDay: "2026-12-07",
+  tabletZone: "America/New_York",
+  reminders,
+});
+
+// spec/companion/todayDigest.md, "Story: See Margaret's day: her reminders and appointments, and how each went"; spec/companion/todayDigest.md, "Tightening the care plan or pausing sharing clears what is out of scope"
+it("Home shows her tablet's reminder, then Done, then missed with a row, and nothing while she pauses sharing", async () => {
+  let revision = 0;
+  let sharingEnabled = true;
+  let readable = true;
+  let reminder = MORNING_WALK;
   const runtime = await mountCompanion({
     bridge: permissiveNativeBridge(),
     session: connectedAs("PrimaryCaregiver"),
-    enclaveLayer: acceptingEnclave,
+    enclaveLayer: makeCompanionTestEnclave({
+      seniorName: "Margaret",
+      digestData: () => ({ sharingEnabled }),
+      reminders: () => (readable ? herDay(revision, [reminder]) : undefined),
+    }),
+  });
+  const refresh = async (next: Partial<EnclaveReminderItem>) => {
+    revision += 1;
+    reminder = { ...MORNING_WALK, ...next };
+    await runtime.runPromise(Effect.flatMap(CompanionShell, (shell) => shell.hydrateFromEnclave()));
+  };
+  const today = page.getByRole("region", { name: "Today" });
+
+  await refresh({});
+  await expect.element(today.getByRole("button", { name: /Morning walk.*8:00 AM/ })).toBeVisible();
+  await refresh({ outcomeDate: "2026-12-07", snoozes: 1, snoozedUntilIso: "2026-12-07T14:20:00Z" });
+  await expect.element(today.getByText("Asks again · 9:20 AM")).toBeVisible();
+  await refresh({ outcomeDate: "2026-12-07", done: true, outcome: "Done" });
+  await expect.element(today.getByText("Done", { exact: true })).toBeVisible();
+  readable = false;
+  await refresh({});
+  await expect.element(today.getByText(/^Couldn’t check again just now/)).toBeVisible();
+  await expect.element(today.getByText("Done", { exact: true })).toBeVisible();
+  readable = true;
+  await refresh({ outcomeDate: "2026-12-07", outcome: "Missed" });
+  await expect.element(today.getByText("Not marked done")).toBeVisible();
+  await expect.element(page.getByText("Margaret missed a reminder")).toBeVisible();
+  await expect.element(today.getByText(/^Couldn’t check/)).not.toBeInTheDocument();
+
+  await page.getByRole("button", { name: "Open reminder" }).click();
+  await expect.element(page.getByRole("dialog").getByText("Status: Not marked done")).toBeVisible();
+  sharingEnabled = false;
+  await refresh({ outcomeDate: "2026-12-07", outcome: "Missed" });
+  await expect.element(page.getByText("Margaret paused sharing her day.")).toBeVisible();
+  await expect.element(page.getByText("Morning walk")).not.toBeInTheDocument();
+  await expect.element(page.getByText("Margaret missed a reminder")).not.toBeInTheDocument();
+  await expect.element(page.getByRole("dialog")).not.toBeInTheDocument();
+});
+
+// spec/companion/todayDigest.md, "Home says nothing is on today only after her day was read"
+it("Home says why her day is empty, and nothing is on only after reading it", async () => {
+  let readable = false;
+  const runtime = await mountCompanion({
+    bridge: permissiveNativeBridge(),
+    session: connectedAs("PrimaryCaregiver"),
+    enclaveLayer: makeCompanionTestEnclave({
+      seniorName: "Margaret",
+      reminders: () => (readable ? herDay(1, []) : undefined),
+    }),
+  });
+  const refresh = () => runtime.runPromise(Effect.flatMap(CompanionShell, (shell) => shell.hydrateFromEnclave()));
+  const today = page.getByRole("region", { name: "Today" });
+
+  await refresh();
+  await expect.element(today.getByText("Couldn’t check today")).toBeVisible();
+  await expect.element(today.getByText("Nothing on today")).not.toBeInTheDocument();
+  readable = true;
+  await refresh();
+  await expect.element(today.getByText("Nothing on today")).toBeVisible();
+});
+
+// spec/companion/todayDigest.md, "Home says nothing is on today only after her day was read"
+it("Home never tells someone without Calendar access that nothing is on", async () => {
+  const runtime = await mountCompanion({
+    bridge: permissiveNativeBridge(),
+    session: { ...connectedAs("FamilyMember"), kind: "Connected", role: "FamilyMember", areas: ["today", "circle", "calling", "media"] },
+    enclaveLayer: makeCompanionTestEnclave({
+      seniorName: "Margaret",
+      reminders: () => herDay(1, [{ ...MORNING_WALK, outcomeDate: "2026-12-07", outcome: "Missed" }]),
+    }),
+  });
+  await runtime.runPromise(Effect.flatMap(CompanionShell, (shell) => shell.hydrateFromEnclave()));
+  await expect.element(page.getByText("You can’t see Margaret’s calendar, so her day isn’t shown here.")).toBeVisible();
+  await expect.element(page.getByText("Nothing on today")).not.toBeInTheDocument();
+  await expect.element(page.getByText("Morning walk")).not.toBeInTheDocument();
+});
+
+// spec/companion/todayDigest.md, "A reminder's outcome comes only from the tablet, and Home says it in the calendar's Companion words"
+it("A care helper marks her reminder done from Home", async () => {
+  let reminders: readonly EnclaveReminderItem[] = [MORNING_WALK];
+  const runtime = await mountCompanion({
+    bridge: permissiveNativeBridge(),
+    session: connectedAs("CareHelper"),
+    enclaveLayer: makeCompanionTestEnclave({
+      seniorName: "Margaret",
+      reminders: () => herDay(1, reminders),
+      onSyncReminders: () => {
+        reminders = [{ ...MORNING_WALK, outcomeDate: "2026-12-07", done: true, outcome: "Done", markedByCaregiver: true }];
+        return { householdId: "household-1", revision: 2, reminders };
+      },
+    }),
+  });
+  await runtime.runPromise(Effect.flatMap(CompanionShell, (shell) => shell.hydrateFromEnclave()));
+  await page.getByRole("button", { name: /Morning walk/ }).click();
+  await page.getByRole("button", { name: "Mark done" }).click();
+  await expect.element(page.getByText("Done · you marked it")).toBeVisible();
+});
+
+// spec/companion/sharedCalendar.md, "A calendar an earlier version called connected is corrected once"
+it("A calendar an earlier version called connected is corrected once on the Calendar tab", async () => {
+  localStorage.clear();
+  const open = async () => {
+    const runtime = await mountCompanion({
+      bridge: permissiveNativeBridge(),
+      session: connectedAs("PrimaryCaregiver"),
+      enclaveLayer: makeCompanionTestEnclave({ seniorName: "Margaret", calendarData: { provider: "GoogleCal", direction: "BothWays" } }),
+    });
+    await runtime.runPromise(Effect.flatMap(CompanionShell, (shell) => shell.hydrateFromEnclave()));
+    await page.getByRole("button", { name: /^Calendar/ }).last().click();
+    await expect.element(page.getByRole("heading", { level: 1, name: "Shared Schedule" }).last()).toBeVisible();
+    return runtime;
+  };
+  const runtime = await open();
+  const notice = page.getByRole("region", { name: "Calendar connection" });
+  await expect.element(notice.getByText("Google Calendar was never connected. Nothing was copied between it and Margaret’s calendar.")).toBeVisible();
+  const heard = notice.getByRole("button", { name: "OK" });
+  await expect.element(heard).toHaveAttribute("data-story", 'spec/companion/sharedCalendar.md, "Story: Sync my calendars while keeping my personal events private"');
+  await expect.element(heard).toHaveAttribute("data-quint", "tellsNeverConnected");
+  await heard.click();
+  await expect.element(notice).not.toBeInTheDocument();
+  await runtime.runPromise(Effect.flatMap(CompanionShell, (shell) => shell.hydrateFromEnclave()));
+  await expect.element(notice).not.toBeInTheDocument();
+
+  await open();
+  await expect.element(notice).not.toBeInTheDocument();
+  localStorage.clear();
+});
+
+// spec/companion/todayDigest.md, "Story: See first what needs me, and what is happening now"; spec/companion/servicesHub.md, "Story: OK what Margaret asked for from my phone, and see only what really happened"
+it("Home handles hazards, co-sign, bills, and missed reminders", async () => {
+  let reminders: readonly EnclaveReminderItem[] = [{ ...MORNING_WALK, outcomeDate: "2026-12-07", outcome: "Missed" }];
+  const answered: unknown[] = [];
+  const runtime = await mountCompanion({
+    bridge: permissiveNativeBridge(),
+    session: connectedAs("PrimaryCaregiver"),
+    enclaveLayer: makeCompanionTestEnclave({
+      reminders: () => herDay(1, reminders),
+      onSyncReminders: (payload) => {
+        answered.push(payload);
+        reminders = reminders.map((item) => ({ ...item, done: true, outcome: "Done", markedByCaregiver: true }));
+        return { householdId: "household-1", revision: 1, reminders };
+      },
+    }),
   });
 
   await runtime.runPromise(
@@ -311,9 +477,6 @@ it("Home handles hazards, co-sign, bills, and missed reminders", async () => {
           m.send({ type: "changeCarePlanMode", nextMode: "Collaborative" }, testSender("SeniorOwner")),
           m.send({ type: "renameSeniorProfile", nextName: "Margaret" }, testSender("SeniorOwner")),
           m.send({ type: "updateTabletHealth", batteryPct: 80, lastSeenMin: 580, graceTalkMin: 575, onCall: false, stuckTask: "NoStuckTask" }, testSender("TabletHost")),
-          m.send({ type: "recordToday", kind: "ReminderItem", level: "DetailedTimeline", minuteOfDay: 480 }, testSender("TabletHost")),
-          m.send({ type: "recordOutcome", seq: 1, went: "Missed", caregiverMarked: false }, testSender("TabletHost")),
-          m.send({ type: "raiseMissedReminder", seq: 1, atMin: 540 }, testSender("CloudRelay")),
           m.send({ type: "raiseNeed", kind: "HazardNeed", refId: "haz-1", atMin: 581 }, testSender("CloudRelay")),
           m.send({ type: "raiseNeed", kind: "CoSignNeed", refId: "order-1", atMin: 582 }, testSender("CloudRelay")),
         ]),
@@ -358,13 +521,21 @@ it("Home handles hazards, co-sign, bills, and missed reminders", async () => {
     ]),
   );
 
+  await runtime.runPromise(Effect.flatMap(CompanionShell, (shell) => shell.hydrateFromEnclave()));
+
   await expect.element(page.getByText("Margaret reported a gas smell")).toBeVisible();
   await page.getByRole("button", { name: "It’s dealt with" }).click();
   await expect.element(page.getByText("Margaret reported a gas smell")).not.toBeInTheDocument();
 
   await page.getByRole("button", { name: "Open reminder" }).click();
-  await page.getByRole("button", { name: "Mark done" }).click();
+  await expect.element(page.getByRole("dialog").getByText("Morning walk · 8:00 AM")).toBeVisible();
+  const markDone = page.getByRole("button", { name: "Mark done" });
+  await expect.element(markDone).toHaveAttribute("data-story", 'spec/companion/sharedCalendar.md, "Story: Add an appointment or a reminder Margaret sees on her tablet"');
+  await expect.element(markDone).toHaveAttribute("data-quint", "markReminderDone");
+  await markDone.click();
   await expect.element(page.getByText("Done · you marked it")).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Open reminder" })).not.toBeInTheDocument();
+  expect(answered).toEqual([{ action: "complete", id: "walk", outcomeDate: "2026-12-07", expectedRevision: 1 }]);
 
   await page.getByRole("button", { name: "Approve or decline" }).click();
   await expect.element(page.getByRole("dialog").getByText("Needs your OK")).toBeVisible();

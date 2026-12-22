@@ -63,6 +63,21 @@ export const repeating = contract({
   },
 });
 
+// spec/app/wholeNumbers.md, "Months and weeks before the start count back whole years and weeks"
+export const backOverJanuary = contract({
+  input: days,
+  run: ({ n }: Days) => {
+    const january = dayNumber(civilOf(n).year, 0, within(n, 31) + 1);
+    return { january, earlier: [1, 11, 12, 13, 24, 25].map((months) => ({ months, at: shifted("Monthly", january, -months) })) };
+  },
+  invariant: (_, { january, earlier }) => earlier.every(({ months, at }) => {
+    const d = utc(january);
+    const before = new Date(Date.UTC(d.getUTCFullYear(), -months, d.getUTCDate()));
+    const exists = before.getUTCDate() === d.getUTCDate() && before.getTime() >= 0;
+    return d.getUTCMonth() === 0 && at === (exists ? Math.round(before.getTime() / day) : -1);
+  }),
+});
+
 export const series = contract({
   input: days,
   run: ({ n, k, month }: Days) => {

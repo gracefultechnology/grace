@@ -5,6 +5,7 @@ import ai.eliza.plugins.passwords.PasswordVaultAccess;
 import android.Manifest;
 import android.app.Activity;
 import android.app.ActivityManager;
+import android.app.KeyguardManager;
 import android.app.admin.DeviceAdminReceiver;
 import android.app.admin.DevicePolicyManager;
 import android.content.ComponentName;
@@ -272,6 +273,13 @@ public final class GraceDeviceOwner extends DeviceAdminReceiver {
 
  private static SharedPreferences hardeningPrefs(Context context) {
   return context.getApplicationContext().getSharedPreferences(HARDENING_PREFS, Context.MODE_PRIVATE);
+ }
+
+ // spec/app/shell.md, "Low battery pauses background work and lets Android sleep"
+ static void sleepDisplay(Activity activity) {
+  if (heldForSupport || !manages(activity) || activity.getSystemService(KeyguardManager.class).isDeviceSecure()) return;
+  try { activity.getSystemService(DevicePolicyManager.class).lockNow(); }
+  catch (SecurityException | UnsupportedOperationException unavailable) { }
  }
 
  static void apply(Context context) {

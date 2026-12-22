@@ -432,7 +432,8 @@ function RailSection({ onGoHome }: { onGoHome: () => void }) {
   });
   return (
     <>
-      <Rail aria-label="Rail" className={slice.surface === "DeviceSettings" ? "max-sm:hidden" : undefined} battery={battery} time={time} period={period}
+      <Rail aria-label="Rail" data-story='spec/app/shell.md, "Story: Keep control through interruptions"' data-quint="conserveBattery"
+        className={slice.surface === "DeviceSettings" ? "max-sm:hidden" : undefined} battery={battery} time={time} period={period}
         date={railDate.format(now)}
         status={<RailButton icon={wifi.icon} label="Wi-Fi" aria-label={wifi.label} data-story='spec/app/shell.md, "Story: Reach everyday tasks from Home"' data-quint="togglePopover" {...toggle("WifiPopover", slice.canWifi)} />}
         callTile={liveCallName && slice.surface !== "VideoCalling" ? (

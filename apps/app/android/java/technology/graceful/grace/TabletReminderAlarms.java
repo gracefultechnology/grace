@@ -18,7 +18,7 @@ import org.json.JSONObject;
 final class TabletReminderAlarms {
  static final String ACTION = "technology.graceful.grace.TABLET_REMINDER";
  private static final String KEY = "tablet-reminders";
- private static final int ID = 42161;
+ static final int ID = 42161;
  private TabletReminderAlarms() {}
 
  private static String owner(Context context, String expected) throws Exception {
@@ -45,7 +45,7 @@ final class TabletReminderAlarms {
 
  private static void post(Context context) {
   var engine = GraceRemindersPlugin.reminderEngine(context);
-  if (!engine.notificationsAllowed() || GraceRemindersPlugin.isForeground(context)) return;
+  if (!engine.notificationsAllowed()) return;
   var intent = new Intent(context, MainActivity.class).addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP | Intent.FLAG_ACTIVITY_SINGLE_TOP);
   var open = PendingIntent.getActivity(context, ID, intent, PendingIntent.FLAG_IMMUTABLE | PendingIntent.FLAG_UPDATE_CURRENT);
   var notice = new Notification.Builder(context, engine.dueChannelId())
@@ -86,28 +86,33 @@ final class TabletReminderAlarms {
   synchronized (GracePasswordsOwner.class) {
    var current = owner(context, account);
    String pending = preservePlans && !account.isEmpty() ? store(context).read(KEY) : null;
-   var state = scheduleFor(current, alarms, pending);
-   update(context, state, false);
-   if (GraceRemindersPlugin.isForeground(context) || state.getJSONArray("alarms").length() == 0) clearNotice(context);
+   update(context, scheduleFor(current, alarms, pending));
   }
  }
 
- static void receive(Context context) throws Exception {
+ // spec/app/notices.md, "A due reminder is a sheet of its own, one at a time, that wakes the screen"
+ static boolean receive(Context context) throws Exception {
   synchronized (GracePasswordsOwner.class) {
    String raw = store(context).read(KEY);
-   if (raw == null) return;
+   if (raw == null) return false;
    var state = new JSONObject(raw);
    if (!owner(context, null).equals(state.getString("owner"))) {
     clearNotice(context);
     store(context).remove(KEY);
     context.getSystemService(AlarmManager.class).cancel(token(context));
-    return;
+    return false;
    }
-   update(context, state, true);
+   return update(context, state) && announce(context, GraceDueWake.delivery(context));
   }
  }
 
- private static void update(Context context, JSONObject state, boolean deliver) throws Exception {
+ static boolean announce(Context context, GraceDueWake.Delivery delivery) {
+  if (delivery == GraceDueWake.Delivery.ANDROID_NOTIFICATION) post(context);
+  if (delivery == GraceDueWake.Delivery.IN_GRACE) GraceRemindersPlugin.tabletDue();
+  return delivery == GraceDueWake.Delivery.BRING_FORWARD;
+ }
+
+ private static boolean update(Context context, JSONObject state) throws Exception {
   var times = state.getJSONArray("alarms");
   var zone = ZoneId.systemDefault();
   var from = ZoneId.of(state.getString("zone"));
@@ -142,6 +147,6 @@ final class TabletReminderAlarms {
     manager.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next, token(context));
    }
   }
-  if (deliver && due) post(context);
+  return due;
  }
 }

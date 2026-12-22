@@ -1,6 +1,6 @@
 // spec/app/agentActions.md, "Story: Ask Grace to help with my email"; spec/app/agentActions.md, "Story: Ask Grace about my calendar"; spec/app/agentActions.md, "Only Margaret's own current turn makes Grace act, on any screen"; spec/app/agentActions.md, "Grace's email actions go to that account's mailbox and pass its own guard"; spec/app/agentActions.md, "Grace only asks about a calendar that shows, with a question that calendar would take"; spec/app/agentActions.md, "An appointment from an email is asked only as the calendar rules allow"; spec/app/agentActions.md, "Her yes is taken only for a question waiting on her, and her No drops it"; spec/app/proposal.md, "Story: Say yes to exactly what Grace proposes for my calendar"; spec/app/calendars.md, "Story: Ask Grace to put an email’s appointment in my calendar"; spec/app/workspace.md, "Story: Follow one reviewed plan across apps"
 import { sentBy } from "./actors.auth.vibe"
-import { Machine as Setup, type GraceAccount } from "../gen/app__setup.effect.vibe"
+import { Machine as Setup } from "../gen/app__setup.effect.vibe"
 import { guidedAuthority, guidedOwner, type GuidedAuthority } from "./managedReads.vibe"
 import { webView } from "./surfacePlugin.ts"
 import { filterInboxAction, Machine as Accounts } from "../gen/app__accounts.effect.vibe"
@@ -15,7 +15,7 @@ import { assistMailAction, chooseFolderAction, emptyContent, type Mailbox, messa
 import { mailContext, openSource, showsMail, startFrom, undoable, type MailSource } from "../gen/app__mailboxes.effect.vibe"
 import { agreeProposalAction, proposeAction, turnDrops, withdrawProposalAction, Machine as Proposal } from "../gen/app__proposal.effect.vibe"
 import { mayAct, type Moment, type Request } from "../gen/app__request.effect.vibe"
-import { Machine as Workspaces, offerReadReviewAction, publishGuidanceAction, type GuidedStep } from "../gen/app__workspace.effect.vibe"
+import { Machine as Workspaces, offerReadReviewAction, publishGuidanceAction, reviewIsOpen, type GuidedStep } from "../gen/app__workspace.effect.vibe"
 import { dispatchAgentAction, dispatchUnownedAgentAction } from "./kinds/agentAction.vibe"
 import { Agent, type Applied, type GraceAction, type Outcome, type Step, settingSteps, visitSteps, workspaceSteps } from "./agent.vibe"
 import type { Contact } from "./connector.vibe"
@@ -31,7 +31,7 @@ import { careStep, isCareAction } from "./replyControls.vibe"
 import { dayNumber } from "./schedule.ts"
 import { isBlockedLoopbackNavigation } from "./openOffer.ts"
 import { findUncheckedAuthorizationCheckbox, formatAmbiguousTargetReason, isRoutineProgressLabel, resolveWalkthroughTarget, sameSiteOrigin, walkthroughStepPayload } from "./walkthrough.schema.ts"
-import { buildWalkthroughReview, spokenCommitmentApproval, Walkthrough, type WalkthroughStepOutcome } from "./walkthrough.vibe"
+import { buildWalkthroughReview, spokenCommitmentApproval, Walkthrough, walkthroughOwner, type WalkthroughStepOutcome } from "./walkthrough.vibe"
 import { PageCues } from "./pageCues.vibe"
 
 type Planned = { readonly commands: readonly AgentAction[]; readonly showsEmail: boolean }
@@ -242,12 +242,6 @@ effect function plan(action: GraceAction, s: Scene, request: Request, stamp: num
   }
 }
 
-function walkthroughOwner(account: GraceAccount): string {
-  if (account.tag === "GraceSignedIn") return account.accountId || "person"
-  if (account.tag === "GraceDeviceSignedIn" && account.details.tag === "TabletAccountKnown") return account.details.accountId || "person"
-  return "person"
-}
-
 effect function ensureWalkthrough(guide: Walkthrough.Shape, s: Scene, owner: string, words: string) {
   if (s.workspace.execution.phase !== "Idle" || s.workspace.plan.steps.length > 0 ||
       s.workspace.device.surface !== "Browser" || !s.workspace.device.observationAllowed) return
@@ -327,6 +321,7 @@ effect function performWalkthroughAction(
   request: Request,
   hasExplicitStage: boolean,
   beginOnly: boolean,
+  refusalAtStart: string | undefined,
 ): ({ readonly outcome: Outcome; readonly detail?: string } | undefined)!! {
   if (action.kind !== "beginTask" && action.kind !== "walkthroughStep" && action.kind !== "dismissBlocker" &&
       action.kind !== "fill" && action.kind !== "stageCommitment" && action.kind !== "approveCommitment" && action.kind !== "declineCommitment") return undefined
@@ -336,19 +331,25 @@ effect function performWalkthroughAction(
   const words = s.workspace.assistant.conversation.messages.findLast((message) => message.author === "HumanMessage")?.text ?? ""
   const owner = walkthroughOwner((try setup.get()).graceAccount)
   // spec/app/billCues.md, "Only the person presses the bill page's buttons"
-  const onBill = try guide.billTask()
-  const autoStage = !hasExplicitStage && !onBill
-  if (onBill && (action.kind === "stageCommitment" || action.kind === "approveCommitment")) {
-    return { outcome: "OwnerRefused", detail: "On a bill the person taps the website's own buttons: point at the button with guide (emphasis instruction) and ask them to tap it." }
+  const refusal = (try guide.stagingRefusal()) ?? refusalAtStart
+  const autoStage = !hasExplicitStage && refusal === undefined
+  if (refusal !== undefined && (action.kind === "stageCommitment" || action.kind === "approveCommitment")) {
+    return { outcome: "OwnerRefused", detail: refusal }
+  }
+  // spec/app/prep.md, "Asking for another kind of task on the same page ends this preparation and begins that one"
+  const endsHerBill = action.kind === "declineCommitment" ||
+    (action.kind === "beginTask" && (action.site !== undefined || (try guide.asksForAnotherTask(action.task))))
+  if (endsHerBill && (try guide.billTask()) && s.workspace.assistant.conversation.origin !== "HerRequest") {
+    return { outcome: "OwnerRefused", detail: "The person is still paying a bill. Ask whether they want to leave it before you start or end anything." }
   }
   switch (action.kind) {
     case "beginTask": {
       const activeTabUrl = tabUrl(activeTab(s.workspace.browser))
       const alreadyActiveOnPage = s.workspace.execution.phase !== "Idle" && s.workspace.execution.phase !== "Paused" &&
-        s.workspace.commitment.stage === "Empty" &&
+        !reviewIsOpen(s.workspace) &&
         action.site === undefined &&
         (s.pageSummary !== undefined || (activeTabUrl !== "" && sameSiteOrigin(activeTabUrl, s.workspace.execution.origin)))
-      if (beginOnly && alreadyActiveOnPage) {
+      if (beginOnly && alreadyActiveOnPage && !(try guide.asksForAnotherTask(action.task))) {
         return {
           outcome: "OwnerRefused",
           detail: "The walkthrough is already active on this page — do NOT emit beginTask again; emit walkthroughStep (click, fill, select) for the next control in Visible controls.",
@@ -514,7 +515,7 @@ effect function performDirectAction(deps: {
     if (Option.isNone(files)) return { outcome: "NotYetAvailable", showsEmail: false }
     const owner = try files.value.findOwner()
     if (owner === undefined) return { outcome: "OwnerRefused", showsEmail: false }
-    const ok = try files.value.findFromReply(action.query, owner)
+    const ok = try files.value.findFromReply(action, owner)
     return { outcome: ok ? "Applied" : "OwnerRefused", showsEmail: false }
   }
   if (action.kind === "dismissReminder") {
@@ -708,7 +709,7 @@ export const agent = Layer.effect(Agent, effect {
     return after.lastNotice === null ? "Applied" : "OwnerRefused"
   }
 
-  effect function perform(action: GraceAction, request: Request & { authority?: GuidedAuthority }, hasExplicitStage: boolean, beginOnly: boolean): Done!! {
+  effect function perform(action: GraceAction, request: Request & { authority?: GuidedAuthority }, hasExplicitStage: boolean, beginOnly: boolean, refusalAtStart: string | undefined): Done!! {
     if (mailActions.has(action.kind)) {
       try Effect.forEach(shownOf(try look(false)), (source) => settled(source.account), { concurrency: "unbounded", discard: true })
     }
@@ -716,7 +717,7 @@ export const agent = Layer.effect(Agent, effect {
     const stamp = try Clock.currentTimeMillis
     if (isCareAction(action)) return { outcome: try careDone(action, request, s), showsEmail: false }
     if (action.kind === "proposeReadPlan") return { outcome: try readPlan(setup, workspace, action, s, request, `${stamp.toString(36)}-${(try Random.nextInt).toString(36)}`), showsEmail: false }
-    const walked = try performWalkthroughAction(workspace, setup, walkthrough, cues, action, s, request, hasExplicitStage, beginOnly)
+    const walked = try performWalkthroughAction(workspace, setup, walkthrough, cues, action, s, request, hasExplicitStage, beginOnly, refusalAtStart)
     if (walked !== undefined) return { outcome: walked.outcome, showsEmail: false, ...(walked.detail ? { detail: walked.detail } : {}) }
     const direct = try performDirectAction({ action, s, request, stamp, workspace, shelf, files, sent })
     if (direct !== undefined) return direct
@@ -777,6 +778,7 @@ export const agent = Layer.effect(Agent, effect {
       const mixedReadPlan = actions.length > 1 && actions.some((action) => action.kind === "proposeReadPlan")
       const hasExplicitStage = actions.some((action) => action.kind === "stageCommitment")
       const beginOnly = actions.length > 0 && !actions.some((action) => action.kind === "walkthroughStep" || action.kind === "fill" || action.kind === "stageCommitment")
+      const refusalAtStart = Option.isSome(walkthrough) ? try walkthrough.value.stagingRefusal() : undefined
       const initialWs = try workspace.get()
       const beforeMessages = initialWs.assistant.conversation.messages.length
       let currentUrl = tabUrl(activeTab(initialWs.browser))
@@ -791,7 +793,7 @@ export const agent = Layer.effect(Agent, effect {
           ? { outcome: "OwnerRefused", showsEmail: false }
           : staleAfterNav
             ? { outcome: "OwnerRefused", showsEmail: false, detail: "The page navigated on the previous action; inspect the new page's Visible controls before taking the next step." }
-            : try perform(action, currentRequest, hasExplicitStage, beginOnly)
+            : try perform(action, currentRequest, hasExplicitStage, beginOnly, refusalAtStart)
         try logInfo("Grace's action", { kind: action.kind, outcome: done.outcome })
         applied.push({ action, outcome: done.outcome, ...(done.detail ? { detail: done.detail } : {}) })
         showsEmail = showsEmail || done.showsEmail

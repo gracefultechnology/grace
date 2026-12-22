@@ -4,6 +4,8 @@ import { createRoot } from "react-dom/client";
 import { expect, inject, onTestFinished, type TestContext } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe";
+import type { AccountBridge } from "../src/accountPlugin.ts";
+import type { EmbeddedAgent } from "../src/agentPlugin.ts";
 import { App } from "../src/App.tsx";
 import { application } from "../src/app.vibe";
 import type { SurfacePlugin } from "../src/surfacePlugin.ts";
@@ -35,6 +37,14 @@ export async function launch(plugin?: SurfacePlugin, cloud?: Parameters<typeof a
   if (!container.isConnected) throw new Error("The browser test has already ended");
   root.render(<App runtime={runtime} />);
   return { ui: page.getByTestId(container.dataset.testid), runtime, workspace: () => runtime.runSync(Effect.flatMap(Effect.service(Workspaces), (m) => m.get())) };
+}
+
+// spec/app/setup.md, "Story: Reach my household through my own account"
+export function launchTablet(plugin: SurfacePlugin, { agent, account }: { agent: EmbeddedAgent; account: AccountBridge }) {
+  localStorage.clear();
+  localStorage.setItem("grace:setup:completed:v1", "1");
+  onTestFinished(() => localStorage.clear());
+  return launch(plugin, { native: true, onboarding: true, account, enclaveOrigin: "https://enclave.grace.test", agent });
 }
 
 export function androidPagePluginAtItsBoundary(overrides: Partial<SurfacePlugin> = {}) {

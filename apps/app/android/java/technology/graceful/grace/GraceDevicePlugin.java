@@ -1,7 +1,6 @@
 package technology.graceful.grace;
 
 import android.Manifest;
-import android.app.Activity;
 import android.content.BroadcastReceiver;
 import android.content.Context;
 import android.content.Intent;
@@ -16,8 +15,6 @@ import android.net.wifi.WifiInfo;
 import android.os.BatteryManager;
 import android.os.Build;
 import android.os.PowerManager;
-import android.view.Window;
-import android.view.WindowManager;
 import androidx.core.content.ContextCompat;
 import ai.eliza.plugins.wifi.WiFiStateReader;
 import java.util.concurrent.ExecutorService;
@@ -84,10 +81,27 @@ public class GraceDevicePlugin extends Plugin {
   audio.adjustStreamVolume(MEDIA, up ? AudioManager.ADJUST_RAISE : AudioManager.ADJUST_LOWER, 0);
  }
 
+ // spec/app/shell.md, "Low battery pauses background work and lets Android sleep"
+ @PluginMethod public void setPowerDemand(PluginCall call) {
+  Boolean agent = call.getBoolean("agent");
+  Boolean idle = call.getBoolean("idle");
+  if (agent == null || idle == null || (agent && idle)) {
+   call.reject("Invalid power demand", "invalid-demand");
+   return;
+  }
+  getBridge().executeOnMainThread(() -> {
+   if (!(getActivity() instanceof MainActivity activity) || activity.isDestroyed()) {
+    call.reject("Device unavailable", "device_unavailable");
+    return;
+   }
+   activity.setPowerDemand(agent, idle);
+   call.resolve();
+  });
+ }
+
  @PluginMethod public void getDevice(PluginCall call) {
   getBridge().executeOnMainThread(() -> {
-   Activity activity = getActivity();
-   if (activity == null) {
+   if (!(getActivity() instanceof MainActivity activity)) {
     call.reject("Device unavailable", "device_unavailable");
     return;
    }
@@ -273,20 +287,17 @@ public class GraceDevicePlugin extends Plugin {
 
  @PluginMethod public void setBrightness(PluginCall call) {
   Integer percent = call.getInt("percent");
-  if (percent == null || percent < 0 || percent > 100) {
+  Integer night = call.getInt("night", percent);
+  if (percent == null || percent < 0 || percent > 100 || night < 0 || night > 100) {
    call.reject("The brightness is outside 0 to 100 percent", "invalid-percent");
    return;
   }
   getBridge().executeOnMainThread(() -> {
-   Activity activity = getActivity();
-   if (activity == null) {
+   if (!(getActivity() instanceof MainActivity activity)) {
     call.reject("Device unavailable", "device_unavailable");
     return;
    }
-   Window window = activity.getWindow();
-   WindowManager.LayoutParams attributes = window.getAttributes();
-   attributes.screenBrightness = percent / 100f;
-   window.setAttributes(attributes);
+   activity.chooseBrightness(percent / 100f, night / 100f);
    call.resolve(brightness(activity));
   });
  }
@@ -295,15 +306,16 @@ public class GraceDevicePlugin extends Plugin {
   return new JSObject().put("step", audio.getStreamVolume(MEDIA)).put("min", audio.getStreamMinVolume(MEDIA)).put("max", audio.getStreamMaxVolume(MEDIA)).put("muted", audio.isStreamMute(MEDIA));
  }
 
- private JSObject brightness(Activity activity) {
-  float level = activity.getWindow().getAttributes().screenBrightness;
+ private JSObject brightness(MainActivity activity) {
+  float level = activity.chosenBrightness();
   return level < 0 ? new JSObject() : new JSObject().put("percent", Math.round(level * 100));
  }
 
  private JSObject battery() {
   BatteryManager battery = getContext().getSystemService(BatteryManager.class);
-  int percent = battery.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY);
-  JSObject facts = new JSObject().put("charging", battery.isCharging());
+  GracePower power = GracePower.get(getContext());
+  int percent = power.percent();
+  JSObject facts = new JSObject().put("charging", battery.isCharging()).put("saving", power.saving());
   return percent < 0 ? facts : facts.put("percent", percent);
  }
 }

@@ -803,6 +803,14 @@ effect function persistCompanionSyncPayload(
         storedData = { ...storedData, seen }
       }
     }
+    // spec/companion/todayDigest.md, "Tightening the care plan or pausing sharing clears what is out of scope"
+    if (area === "digest") {
+      try dbQuery(tx, "SELECT household_id FROM grace_households WHERE household_id = $1 FOR UPDATE", [caller.householdId])
+      const { sharingEnabled: kept } = (try loadCompanionSync(tx, caller.householdId, area)).data
+      const { sharingEnabled: claimed, ...report } = storedData
+      const chosen = caller.actorRole === "SeniorOwner" && typeof claimed === "boolean" ? claimed : kept
+      storedData = chosen === undefined ? report : { ...report, sharingEnabled: chosen }
+    }
     if (area === "stations") storedData = try stationsDataToSave(tx, caller.householdId, caller.actorRole, body.data)
     const saved = try persistCompanionSync(tx, caller.householdId, area, storedData, body.expectedRevision)
     if (saved.conflict) {

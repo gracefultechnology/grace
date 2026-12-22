@@ -1,4 +1,4 @@
-// spec/app/setup.md, "Story: Read the Google mail and calendar I connected"; spec/app/email.md, "Story: Read an email and its original attachment"
+// spec/app/setup.md, "Story: Read the Google mail and calendar I connected"; spec/app/email.md, "Story: Read an email and its original attachment"; spec/app/files.md, "A file that cannot be added says why in one plain line"
 import { sentBy } from "./actors.auth.vibe"
 import { type Setup as SetupState, Machine as Setup, isSelectedVersion, isTheSelectedSeries, isAReviewableAppointment, isTheReviewedAppointment, trashableVersion, undoesTheTrashReceipt, changeReceiptMatches, managedReadMatches, managedMailLinkCurrent, managedReadAccountId, mayReadManaged, maySendManagedMail, mayChangeManaged, showsMailLeaseUpgrade } from "../gen/app__setup.effect.vibe"
 import { guidedDetails, Machine as Workspaces, type GuidedStep, type ReleasedEmailLink } from "../gen/app__workspace.effect.vibe"
@@ -6,7 +6,7 @@ import { graceRemindersEnableCall, initial as initialCalendarView, type Navigati
 import { nativePlatformFor, queryNativeCall } from "./kinds/nativeBridge.vibe"
 import { day, dayOf, midnight, navigation } from "./calendarWindow.vibe"
 import type { Recurrence } from "../gen/app__calendar.effect.vibe"
-import type { SavedFile } from "../gen/app__files.effect.vibe"
+import type { FileFeedback, SavedFile } from "../gen/app__files.effect.vibe"
 import { Library } from "./files.vibe"
 import { reminderPlugin } from "./accountPlugin.ts"
 import { AccountActions, currentManagedMailGrant, resolveApiOrigin } from "./graceAccount.vibe"
@@ -62,6 +62,7 @@ const AttachmentReceipt = Schema.Struct({ version: Schema.Literal(1), accountId:
   sha256: Schema.String.check(Schema.isPattern(/^[a-f0-9]{64}$/)) })
 
 const utf8Decoder = new TextDecoder()
+const isLocked = (pdf: Uint8Array) => /\/Encrypt\s*(?:\d|<<)/u.test(new TextDecoder("latin1").decode(pdf))
 
 function decodeBase64Strict(encoded: string): Uint8Array | undefined {
   if (encoded.length % 4 !== 0) return undefined
@@ -174,7 +175,7 @@ export type ManagedSnapshot =
 
 type HomeOccurrence = { accountId: string; grant: string; id: string; version: string | null }
 type ReadIntent = Intent & { homeOccurrence?: HomeOccurrence }
-type Command = (({ kind: "mailFolder"; folder: ManagedFolder; search: string } | { kind: "calendarWindow"; move: Navigation; day: number }) & WriteScope) | { kind: "homeOccurrence"; row: HomeOccurrence } | { kind: "reminder"; id: string; version: string; minutes: 0 | 60 | 1440 } | { kind: "refresh" | "more" | "back" | "account" | "enableReminders" | "dismissProposal" } | { kind: "open"; id: string } | { kind: "openAttachment"; partId: string } | { kind: "closeAttachment" | "saveAttachment" | "savePhotos" }
+type Command = (({ kind: "mailFolder"; folder: ManagedFolder; search: string } | { kind: "calendarWindow"; move: Navigation; day: number }) & WriteScope) | { kind: "homeOccurrence"; row: HomeOccurrence } | { kind: "reminder"; id: string; version: string; minutes: 0 | 60 | 1440 } | { kind: "refresh" | "more" | "back" | "account" | "enableReminders" | "dismissProposal" } | { kind: "open"; id: string } | { kind: "openAttachment"; partId: string } | { kind: "closeAttachment" }
 
 export type GuidedManagedSelection = { kind: "legacy" } | { kind: "unavailable" } | { kind: "confidentialMail" } | (
   { accountId: string; googleEmail: string; owner: string; grant: string; id: string; version: string } &
@@ -275,6 +276,7 @@ export service ManagedReads {
   chooseLink(shown: Mail, link: string, choice: "open" | "confirm" | "cancel"): boolean!!
   replyVisibility(shown: Mail, opened: boolean): void!!
   send(command: Command): boolean!!
+  saveShown(allPhotos: boolean): FileFeedback!!
   stage(proposal: ProposedWork): boolean!!
   series(scope: WriteScope, occurrenceId: string): (EventRow | undefined)!!
   review(scope: WriteScope, action: AppointmentChange | undefined, expectedProposal?: number): boolean!!
@@ -562,7 +564,7 @@ function mailAttachments(authorization: AccountActions.Shape, files: Library.Sha
       ? { text: utf8Decoder.decode(bytes.subarray(0, textPreviewLimit)), truncated: bytes.length > textPreviewLimit }
       : undefined
     const organization = original.mimeType !== "text/plain" && original.grantId === scope.grant ? original.organizationId : undefined
-    const file = organization && original.size > 0 && original.size <= 5 * 1024 * 1024
+    const file = organization && original.size > 0
       ? { part: partId, digest: original.sha256, organization, saved: false } : undefined
     try publish({ ...shown, attachment: { name: original.name, mimeType: original.mimeType, url, preview, file, deviceTransfer: organization ? original.deviceTransfer : undefined } })
     return true
@@ -573,15 +575,22 @@ function mailAttachments(authorization: AccountActions.Shape, files: Library.Sha
     if (!receipt || !shown.selected || receipt.original.grantId !== scope.grant || !receipt.original.organizationId) throw new ManagedReadFailed()
     const { original, bytes } = receipt
     const extensions = { "image/jpeg": ".jpg", "image/png": ".png", "image/webp": ".webp", "application/pdf": ".pdf" }
-    if (original.size < 1 || original.size > 5 * 1024 * 1024 || original.mimeType === "text/plain") throw new ManagedReadFailed()
+    if (original.mimeType === "text/plain") throw new ManagedReadFailed()
+    if (original.size < 1) return { refused: "DamagedFile" as const }
     const extension = extensions[original.mimeType]
     const lowerName = original.name.toLowerCase()
     const name = lowerName.endsWith(extension) || (extension === ".jpg" && lowerName.endsWith(".jpeg")) ? original.name : original.name + extension
     const pdf = original.mimeType === "application/pdf"
-    const pages = pdf ? (try tryPromise(async () => (await (await import("pdf-lib")).PDFDocument.load(bytes)).getPageCount())) : 0
-    if (pdf && (pages < 1 || pages > 1000)) throw new ManagedReadFailed()
-    if (!pdf) {
-      const bitmap = try tryPromise(() => webView.window.createImageBitmap(new webView.window.Blob([bytes as Uint8Array<ArrayBuffer>], { type: original.mimeType })))
+    let pages = 0
+    if (pdf) {
+      const { PDFDocument } = try tryPromise(() => import("pdf-lib"))
+      const counted = tryPromise(async () => (await PDFDocument.load(bytes)).getPageCount()) catch () => 0
+      if (counted < 1) return { refused: isLocked(bytes) ? "LockedPaper" as const : "DamagedFile" as const }
+      if (counted > 1000) throw new ManagedReadFailed()
+      pages = counted
+    } else {
+      const bitmap = tryPromise(() => webView.window.createImageBitmap(new webView.window.Blob([bytes as Uint8Array<ArrayBuffer>], { type: original.mimeType }))) catch () => undefined
+      if (!bitmap) return { refused: "DamagedFile" as const }
       try Effect.try(() => bitmap.close())
     }
     const id = try ownerHash(JSON.stringify(["gmail-original", scope.accountId, original.organizationId, scope.grant, original.messageId, part]))
@@ -592,26 +601,30 @@ function mailAttachments(authorization: AccountActions.Shape, files: Library.Sha
 
   effect function saveAttachment(scope: ReadyScope, shown: Mail, allPhotos: boolean) {
     const selected = shown.selected
-    if (!selected?.historyId) return false
+    if (!selected?.historyId) return "WriteFailed" as const
     const reference = shown.attachment?.file
     const parts = allPhotos ? selected.attachments.filter((part) => part.mimeType.startsWith("image/")).map((part) => part.partId)
       : reference ? [reference.part] : []
-    if (!parts.length) return false
-    const available = try Effect.forEach(parts, (part) => importablePart(scope, shown, part))
+    if (!parts.length) return "WriteFailed" as const
+    const prepared = try Effect.forEach(parts, (part) => importablePart(scope, shown, part))
+    const refused = prepared.flatMap((part) => part.refused === undefined ? [] : [part.refused])[0]
+    if (refused) return refused
+    const available = prepared.flatMap((part) => part.file === undefined ? [] : [part])
     const first = available[0]
     if (!first || available.some((part) => part.organization !== first.organization) ||
-        (!allPhotos && (reference?.organization !== first.organization || reference?.digest !== first.file.contentRef))) return false
+        (!allPhotos && (reference?.organization !== first.organization || reference?.digest !== first.file.contentRef))) return "WriteFailed" as const
     const owner = try ownerHash(JSON.stringify(["grace/files/owner", scope.accountId, first.organization]))
     const content = new Map(available.map((part) => [part.file.id, part]))
     const outcome = try files.save(available.map((part) => part.file), effect (file) => {
       const part = content.get(file.id)
       if (!part || !(try isCurrent(scope, shown))) throw new ManagedReadFailed()
       return { data: part.data, mimeType: part.mimeType }
-    }, JSON.stringify(parts), selected.historyId, { from: "", subject: "" }, owner)
-    if (outcome !== "FilesSaved" || !(try isCurrent(scope, shown))) return false
+    }, JSON.stringify(parts), selected.historyId, { from: selected.message.from, subject: selected.message.subject }, owner)
+    if (outcome !== "FilesSaved") return outcome ?? ("WriteFailed" as const)
+    if (!(try isCurrent(scope, shown))) return "WriteFailed" as const
     if (allPhotos) try publish({ ...shown, photosSaved: available.length })
     else if (shown.attachment && reference) try publish({ ...shown, attachment: { ...shown.attachment, file: { ...reference, saved: true } } })
-    return true
+    return outcome
   }
 
   return { openAttachment, saveAttachment }
@@ -840,6 +853,19 @@ effect function managedWrites({ setup, authorization, latest, activeScope, still
   return { stage, series, reviewChange, change, sendMail, chooseLink, replyVisibility }
 }
 
+effect function saveReminder(scope: ReadyScope, shown: Mail | Calendar, command: Extract<Command, { kind: "reminder" }>, authorization: AccountActions.Shape, still: (scope: ReadyScope) => boolean!!) {
+  if (shown.kind !== "calendar" || shown.selected?.externalId !== command.id ||
+      shown.selected.etag !== command.version || shown.selected.isAllDay || !shown.selected.editable) return false
+  const receipt = try postChange("calendar/reminder", { accountId: scope.accountId, grantId: scope.grant,
+    occurrenceId: command.id, version: command.version, minutes: command.minutes },
+    Schema.Struct({ accountId: idField, grantId: idField, occurrenceId: idField, version: idField,
+      status: Schema.Literals(["saved", "cancelled"]), minutes: Schema.optional(Schema.Int), fireAt: Schema.optional(Schema.Int) }), authorization)
+  return (try still(scope)) && receipt.accountId === scope.accountId && receipt.grantId === scope.grant &&
+    receipt.occurrenceId === command.id && receipt.version === command.version &&
+    (command.minutes === 0 ? receipt.status === "cancelled" : receipt.status === "saved" &&
+      receipt.minutes === command.minutes && receipt.fireAt === Date.parse(shown.selected.startAt) - command.minutes * 60_000)
+}
+
 export const managedReads = (native: boolean) => Layer.effect(ManagedReads, effect {
   const desk = try Workspaces
   const setup = try Setup
@@ -952,6 +978,13 @@ export const managedReads = (native: boolean) => Layer.effect(ManagedReads, effe
     effect (scope, shown) => (try still(scope)) && (try SubscriptionRef.get(latest)) === shown, publish)
   const { stage, series, reviewChange, change, sendMail, chooseLink, replyVisibility } = try managedWrites({ setup, authorization, latest, activeScope, still, publish, refresh })
 
+  effect function saveShown(allPhotos: boolean) {
+    const scope = try activeScope()
+    const shown = try SubscriptionRef.get(latest)
+    if (scope.kind !== "ready" || scope.view !== "Email" || shown.kind !== "mail" || !sameReadIdentity(shown, scope)) return "WriteFailed" as const
+    return try saveAttachment(scope, shown, allPhotos)
+  }
+
   effect function send(command: Command) {
     if (command.kind === "homeOccurrence") {
       const { row } = command
@@ -992,23 +1025,13 @@ export const managedReads = (native: boolean) => Layer.effect(ManagedReads, effe
     if ((shown.kind !== "mail" && shown.kind !== "calendar") || !sameReadIdentity(shown, scope) ||
       (shown.kind === "mail") !== (scope.view === "Email")) return false
     if (command.kind === "openAttachment") return shown.kind === "mail" && (try openAttachment(scope, shown, command.partId))
-    if (command.kind === "saveAttachment" || command.kind === "savePhotos") return shown.kind === "mail" && (try saveAttachment(scope, shown, command.kind === "savePhotos"))
     if (command.kind === "closeAttachment") {
       if (shown.kind !== "mail") return false
       try publish({ ...shown, attachment: undefined })
       return true
     }
     if (command.kind === "reminder") {
-      if (native || shown.kind !== "calendar" || shown.selected?.externalId !== command.id ||
-          shown.selected.etag !== command.version || shown.selected.isAllDay || !shown.selected.editable) return false
-      const receipt = try postChange("calendar/reminder", { accountId: scope.accountId, grantId: scope.grant,
-        occurrenceId: command.id, version: command.version, minutes: command.minutes },
-        Schema.Struct({ accountId: idField, grantId: idField, occurrenceId: idField, version: idField,
-          status: Schema.Literals(["saved", "cancelled"]), minutes: Schema.optional(Schema.Int), fireAt: Schema.optional(Schema.Int) }), authorization)
-      return (try still(scope)) && receipt.accountId === scope.accountId && receipt.grantId === scope.grant &&
-        receipt.occurrenceId === command.id && receipt.version === command.version &&
-        (command.minutes === 0 ? receipt.status === "cancelled" : receipt.status === "saved" &&
-          receipt.minutes === command.minutes && receipt.fireAt === Date.parse(shown.selected.startAt) - command.minutes * 60_000)
+      return !native && (try saveReminder(scope, shown, command, authorization, still))
     }
     if (command.kind === "dismissProposal") {
       try publish(shown.kind === "calendar" ? { ...shown, proposed: undefined, reviewing: undefined } : { ...shown, proposed: undefined })
@@ -1094,6 +1117,7 @@ export const managedReads = (native: boolean) => Layer.effect(ManagedReads, effe
     chooseLink: effect (shown, link, choice) => chooseLink(shown, link, choice) catch () => false,
     replyVisibility,
     send: effect (command) => gate.withPermit(send(command)) catch () => false,
+    saveShown: effect (allPhotos) => gate.withPermit(saveShown(allPhotos)) catch () => "WriteFailed" as const,
     stage: effect (proposal) => gate.withPermit(stage(proposal)) catch () => false,
     series: effect (scope, occurrenceId) => gate.withPermit(series(scope, occurrenceId)) catch () => undefined,
     review: (scope, action, expectedProposal) => gate.withPermit(reviewChange(scope, action, expectedProposal)),

@@ -2,7 +2,6 @@
 import {
   canChangeCarePlanMode,
   canCircleClosed,
-  canRecordOutcome,
   canRenameSeniorProfile,
   canUpdateTabletHealth,
   type CarePlanMode,
@@ -28,7 +27,6 @@ import {
   ALL_CAREGIVER_ROLES,
   ALL_HOUSEHOLD_AREAS,
   PRIMARY_ROLES,
-  REMINDER_ROLES,
   resolveMemberId,
   type CaregiverRole,
 } from "../companionTypes.ts"
@@ -226,18 +224,6 @@ export function makeCircleActions(
       const relay = cloudRelayAckSender(ack.enclaveAck)
       if (relay !== undefined && canCircleClosed(try today.get(), "HelpAsked", relay)) {
         try today.send({ type: "circleClosed", concern: "HelpAsked" }, relay)
-      }
-    },
-    effect markReminderDone(seq: number) {
-      try actorFor(sessionSvc, "today", REMINDER_ROLES)
-      const saved = try enclave.syncCalendar({ action: "markReminderDone", data: { seq, caregiverMarked: true } })
-      const host = tabletHostAckSender("enclaveAck" in saved ? saved.enclaveAck : saved)
-      try ensureAllowed(
-        host !== undefined && canRecordOutcome(try today.get(), seq, "Done", true, host),
-        "That reminder can't be marked done right now.",
-      )
-      if (host !== undefined) {
-        try today.send({ type: "recordOutcome", seq, went: "Done", caregiverMarked: true }, host)
       }
     },
   }

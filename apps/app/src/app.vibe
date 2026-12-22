@@ -3,8 +3,10 @@
 // beside it on the host's side, the native page under both, and what the device reports.
 import { machine as passwordViews } from "../gen/app.effect.vibe"
 import { passwords, type PasswordVault } from "./passwords.vibe"
-import type { Connectivity } from "../gen/app__shell.effect.vibe"
-import { machine as setup } from "../gen/app__setup.effect.vibe"
+import { homePaused } from "@repo/shared"
+import { graceDevicePowerDemandCall, powerDemand, type Connectivity } from "../gen/app__shell.effect.vibe"
+import { Machine as Notices, sheetShows } from "../gen/app__notices.effect.vibe"
+import { Machine as Setup, machine as setup, orderOf, showsSetUp } from "../gen/app__setup.effect.vibe"
 import { machine as localPiiMachine } from "../gen/app__localPii.effect.vibe"
 import { machine as updatesMachine } from "../gen/app__updates.effect.vibe"
 import { applyDeviceChoices, persistPreferences, preferenceWorkspace } from "./preferences.vibe"
@@ -24,7 +26,7 @@ import type { EmbeddedAgent } from "./agentPlugin.ts"
 import { machine as pageLayers } from "../gen/app__surface.effect.vibe"
 import { machine as mailChoices } from "../gen/app__mailboxes.effect.vibe"
 import { machine as websiteRequests } from "../gen/app__websiteRequests.effect.vibe"
-import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe"
+import { Machine as Workspaces, needsAgent } from "../gen/app__workspace.effect.vibe"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import { accounts, signIns } from "./accounts.vibe"
 import { calendarFeeds, calendars } from "./calendar.vibe"
@@ -38,7 +40,7 @@ import { instances, reading } from "./instances.vibe"
 import { mailing } from "./mail.vibe"
 import { nativePage } from "./nativePage.vibe"
 import { activeAccountPlugin, type SurfacePlugin, type WiFiPlugin, type PasswordBackupPlugin, type PrivateViewPlugin, privateViewPlugin, webView } from "./surfacePlugin.ts"
-import { carePlatform, type CareBoundary } from "./carePlatform.vibe"
+import { carePlatform, CarePlatform, isRemoteSessionStoppable, type CareBoundary } from "./carePlatform.vibe"
 import { remoteControlFlag, videoCallingFlag } from "./videoCallingFlag.ts"
 import { websiteTask } from "./websiteTask.vibe"
 import { walkthrough } from "./walkthrough.vibe"
@@ -64,6 +66,27 @@ const started = (onboarding: boolean) => Layer.effectDiscard(effect {
 
 /** The OS keyboard over the interface: its height in CSS pixels, 0 while it is closed, starting with the current one. */
 export service Keyboard { readonly height: Stream.Stream<number> }
+
+// spec/app/shell.md, "Story: Keep control through interruptions"; spec/app/shell.md, "Low battery pauses background work and lets Android sleep"; spec/app/workspace.md, "Device changes and permission changes stop work before the new context is used"
+const reportPowerDemand = (display: PreferenceDevice | undefined) => Layer.effectDiscard(effect {
+  const send = display?.setPowerDemand?.bind(display)
+  if (send === undefined) return
+  const states = Stream.zipLatestAll((try Workspaces).changes, (try Setup).changes, (try Notices).changes, (try CarePlatform).changes)
+  const demand = Stream.map(states, ([w, onboarding, notices, care]) => {
+    const settingUp = showsSetUp(onboarding)
+    const practice = settingUp && orderOf(onboarding.progress.step) >= orderOf("TalkStep")
+    const busy = settingUp || notices.inCall || sheetShows(notices).tag !== "NoSheet" ||
+      homePaused(care.circle) || care.dueReminderId !== null || care.rides.rides.some((r) => r.phase === "CarHere") ||
+      care.remote.phase === "Ringing" || care.remote.phase === "Live" || isRemoteSessionStoppable(care.remote.sharePhase) ||
+      care.music.playback === "Loading" || care.music.playback === "Playing" ||
+      care.videos.playback === "VideoLoading" || care.videos.playback === "VideoPlaying"
+    return powerDemand(w.device, practice || needsAgent(w), busy)
+  })
+  const changed = Stream.changesWith(demand, (a, b) => a.agent === b.agent && a.idle === b.idle)
+  const call = graceDevicePowerDemandCall.instance
+  try fork.scoped Stream.runForEach(changed, (input) =>
+    Effect.ignore(runNativeCall(call, nativePlatformFor(call), () => tryPromise(() => send(input)))))
+})
 
 /** The connection as the launcher's Wi-Fi plugin reads it, or as the WebView knows it where there is none, or the plugin fails. */
 effect function readConnectivity(wifi: WiFiPlugin | undefined): Connectivity!! {
@@ -153,7 +176,6 @@ export function application(plugin: SurfacePlugin | undefined, wifi?: WiFiPlugin
   const withShortcuts = Layer.provideMerge(Layer.provide(homeShortcuts, tabletStorage), machines)
   const onboarded = Layer.provideMerge(Layer.mergeAll(Layer.provide(setupOnboarding, tabletStorage), handoffs), withShortcuts)
   const recoverable = Layer.provideMerge(guidedRecovery(platform.native, host.guidedTasks ?? (platform.native ? guidedTaskRecords : undefined)), onboarded)
-  const guidance = Layer.provideMerge(agent, services(cloud))
   const activeReminders = platform.native ? platform.reminders ?? reminderPlugin : undefined
   const activeAccount = platform.account ?? activeAccountPlugin()
   const enclaveOrigin = resolveTabletEnclaveOrigin(platform.enclaveOrigin)
@@ -170,8 +192,9 @@ export function application(plugin: SurfacePlugin | undefined, wifi?: WiFiPlugin
   const cared = Layer.provideMerge(Layer.provide(carePlatform(platform.privateView ?? privateViewPlugin, platform.care, activeReminders), tabletStorage), walked)
   const noticed = Layer.provideMerge(Layer.provide(notices(wifi, activeReminders), tabletStorage), cared)
   const deviceAccount = platform.native || platform.account !== undefined
-  const shell = Layer.provideMerge(Layer.mergeAll(pageHost, started(platform.onboarding === true), persistPreferences(records), connectivity(wifi), keyboard(plugin), guidance, browserGuide(platform.native, host.guideDecision), graceAccount(deviceAccount, cloud !== undefined, platform.account), passwords(platform.vault ?? vault, platform.backup ?? backup, platform.display ?? preferenceDevice, platform.native ? platform.privateView : undefined)), noticed)
+  const shell = Layer.provideMerge(Layer.mergeAll(pageHost, started(platform.onboarding === true), persistPreferences(records), connectivity(wifi), keyboard(plugin), services(cloud), browserGuide(platform.native, host.guideDecision), graceAccount(deviceAccount, cloud !== undefined, platform.account), passwords(platform.vault ?? vault, platform.backup ?? backup, platform.display ?? preferenceDevice, platform.native ? platform.privateView : undefined)), noticed)
   const managed = Layer.provideMerge(Layer.mergeAll(managedReads(deviceAccount), applyDeviceChoices(platform.native ? platform.display ?? preferenceDevice : undefined), fileLibrary(activeAccount), localPii(platform.agent, platform.localPii, platform.privateView ?? privateViewPlugin, platform.vault ?? vault)), shell)
-  const controlled = Layer.provideMerge(conversation(cloud ?? (platform.native || platform.agent !== undefined ? undefined : "browser")), Layer.provideMerge(healthGuard, Layer.provideMerge(replyControls, managed)))
-  return Layer.provideMerge(Layer.mergeAll(graceTurns(platform.agent), graceSpeech(platform.native, platform.wake ?? (platform.native ? wakePlugin : undefined)), updates(platform.updater ?? (platform.native ? updaterPlugin : undefined))), controlled)
+  const controlled = Layer.provideMerge(conversation(cloud ?? (platform.native || platform.agent !== undefined ? undefined : "browser")), Layer.provideMerge(healthGuard, Layer.provideMerge(replyControls, Layer.provideMerge(agent, managed))))
+  const speaking = Layer.provideMerge(graceSpeech(platform.native, platform.wake ?? (platform.native ? wakePlugin : undefined)), controlled)
+  return Layer.provideMerge(Layer.mergeAll(reportPowerDemand(platform.native ? platform.display ?? preferenceDevice : undefined), graceTurns(platform.agent), updates(platform.updater ?? (platform.native ? updaterPlugin : undefined))), speaking)
 }

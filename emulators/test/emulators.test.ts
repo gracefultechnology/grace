@@ -4047,6 +4047,9 @@ describe("develop-next Phase 2 external service and Grace Cloud Enclave emulator
       expect((await websiteBill(primaryHeaders, configurePolicy)).status).toBe(200);
       expect((await websiteBill(primaryHeaders, { ...approval, websiteRequestId: pending })).status).toBe(409);
       await requestWebsiteBill();
+      // spec/concierge/billPayGuardrails.md, "An OK is asked for only where an active caregiver can give it, and a check that failed is not an answer"
+      expect(await (await fetch(websiteBillUrl, { headers: seniorHeaders })).json()).toMatchObject({ caregiver: { answer: "OkNeeded" } });
+      expect(await (await fetch(websiteBillUrl, { headers: primaryHeaders })).json()).not.toHaveProperty("caregiver");
       expect(await (await fetch(websiteBillUrl, { headers: primaryHeaders })).json()).toMatchObject({
         websiteReview: { state: { householdAutoLimitCents: 2000, askEveryTime: true } },
       });

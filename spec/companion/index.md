@@ -5,7 +5,7 @@ The Caregiver Companion App (`apps/companion`) is the phone app of the people in
 The Companion has no Grace entry: nobody talks to Grace from the phone, and Companion words name Grace only for what she observed or prepared. Media is native: the `GraceCall` plugin uses the LiveKit Swift and Android SDKs with CallKit and Telecom, and the browser build uses `livekit-client` behind the same service. `GraceVault` keeps the Keychain or Keystore behind biometrics and device attestation. The Companion never captures the phone's screen and never binds an Android `AccessibilityService`: it only views her shared screen and sends commands over the call's data channel. Every colour is a token role from `packages/design-system/tokens.json`, and her name, as this caregiver calls her, heads every screen.
 
 - [Home: is she OK, what needs me, what is happening now, and today](./todayDigest.md)
-- [Calendar shared with her, with reminders, Getting there and calendar sync](./sharedCalendar.md)
+- [Calendar shared with her, with reminders and Getting there](./sharedCalendar.md)
 - [Co-sign sheet, Getting there rides and her services, over the concierge models](./servicesHub.md)
 - [Her documents, the activity log and what she lets each person do](./vaultManager.md)
 - [Push notifications and the missed-reminder watcher](./notifications.md)

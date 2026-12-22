@@ -334,6 +334,21 @@ signing variables, and `--exercise` is refused, since a release build's page has
 socket. An emulator holding Grace signed by another key (debug after release, or the reverse) has
 her uninstalled, data and all, before the install.
 
+Use `--exercise low-battery` on a disposable Android emulator to test the
+15% cutoff and 20% recovery point, including on USB power. The test checks
+the microphone through Android AppOps, the foreground agent through the
+activity manager, and physical display sleep through the power manager. It
+sets the system timeout to three minutes so normal timeout cannot satisfy
+the one-minute sleep check. After Grace closes, it expects the display to sleep
+first and her agent to stop at two minutes. It also reinstalls the same debug APK over
+Grace and checks that the process changed while charge was still below 20%.
+It then adds a reminder three minutes ahead, waits for the display to go to
+sleep, and checks that the reminder turns it on again with the sheet showing.
+The exercise does not check that the chime can be heard.
+It restores the original screen timeout and resets Android's simulated
+battery when it finishes. As with other device exercises, Grace remains
+Home and the device owner.
+
 `--exercise <name>` then walks `test/device/<name>.json` in Grace's WebView over its debugging
 socket: an array of steps, each `{ "tap": "<accessible name>" }`, `{ "type": "<text>", "into":
 "<accessible name>" }`, `{ "press": "Enter" }` or `{ "expect": "<text on screen>" }`, each given two
@@ -355,7 +370,7 @@ another cause; the state is one of upstream's `unavailable`, `stopped`, `startin
 for `dumpsys activity services` to show that service of Grace's in the foreground; `{ "leaveFor":
 "android.settings.<ACTION>" }` opens that Android settings page over Grace, asks Android to kill her
 background processes (`am kill`), fails unless her process is the same one, and opens her again.
-Seven steps reach the host directly: `{ "evaluate": "<expression>", "returns": <JSON> }` awaits the
+Nine steps reach the host directly: `{ "evaluate": "<expression>", "returns": <JSON> }` awaits the
 expression in Grace's page and fails unless its value is that JSON, and `{ "evaluate": "<expression>",
 "rejects": "<code>" }` unless it rejects with that code; `{ "grant": "android.permission.<NAME>" }`
 grants Grace that permission, as the person's Allow would; `{ "forget": "<SSID>" }` forgets that
@@ -365,7 +380,7 @@ UI (`com.android.systemui`), such as Save in Settings' "Save this network?" dial
 the person would, first acknowledging System UI's first-use "Viewing full screen" notice and
 Android's "Wait" on a slow app, as the BillWorld walk does; `{ "notification": "<title>" }` opens
 Android's settings over Grace, waits up to five minutes for a notification of hers with that title, and
-opens her again; `{ "restart": "force-stop" }` force-stops Grace, opens Home and walks on in her new
+opens her again; `browse` and `inFront`, described below; `{ "restart": "force-stop" }` force-stops Grace, opens Home and walks on in her new
 process. A
 failed wait or step names the page's address, visibility, current rail item, opening text and the
 agent's status, and fails at once when Grace's WebView has closed its debugging socket. Each feature
@@ -374,7 +389,9 @@ adds its own file; `home.json` walks `spec/app/shell.md`, "Story: Reach everyday
 `signin-status.json` sign-in, `wifi.json` the Wi-Fi page forgetting the emulator's open AndroidWifi
 and joining it again through Android's Save dialog, `wifi-password.json` the page joining a WPA2
 network with its password, and `records.json` the record store, reminders and signed-out Files
-refusal. On a disposable emulator signed in to its own QA account, `files.json` saves a PDF, reopens
+refusal. `due-reminder.json` saves a reminder, opens a website in the tablet's browser with
+`{ "browse": "https://…" }`, and waits up to four minutes with `{ "inFront": "Grace" }`, which keeps the
+display on, for the reminder to bring her back, still pinned. It needs an image with a browser. On a disposable emulator signed in to its own QA account, `files.json` saves a PDF, reopens
 it after a process restart, renders its page and removes the file by its returned ID.
 
 `wifi-password.json` needs an emulator whose only access point is that WPA2 network. Boot it first,
@@ -493,13 +510,21 @@ used for any of them; the workspace itself stays in memory.
 G, while her page, or her whole process, is gone. It holds `USE_EXACT_ALARM` (calendar reminders),
 so Android 13 and later ring it on time; on Android 12 it asks for `SCHEDULE_EXACT_ALARM`, and without
 it the engine falls back to an inexact alarm. Its receiver re-arms every reminder after a boot, an
-update, or a change of time or time zone, and nothing else; it starts no activity and no agent.
+update, or a change of time or time zone. On a tablet Grace manages, a reminder due while she is not in
+front posts nothing: `GraceDueWake` lights the display with a wake lock, plays a chime as an alarm and
+opens her with the sheet by the device owner's right to open an activity; `MainActivity` also calls
+`setTurnScreenOn` for that opening, in case Android refuses the wake lock's wake. The manifest declares
+`TURN_SCREEN_ON`, but that does not grant it: Android gives it to system apps, or through its "Turn
+screen on" special access. If Grace has not appeared after five seconds it lights and chimes once more. A
+PIN, password or pattern keeps the sheet behind the lock screen. On any other tablet it starts no activity.
+An alarm that rings while she is in front, and each return to the front, sends her page `tabletDue`; the
+page reads the clock again and calls `clearTabletDue` once the sheet shows or no reminder is due.
 Notifications need `POST_NOTIFICATIONS`, which the engine asks for at the first reminder. The engine
 keeps its reminders, with their revisions, in its own preferences file; the routes of notification
 taps, which upstream asks a host to keep in its own storage, go to `files/reminders/` through the same
 atomic file write.
 
-Every file operation requires a lease from `GraceFiles.open()` for the signed-in device account. `list({ lease })` returns entries with an opaque ID, display name, kind, saved time and PDF page count. `save({ lease, name, data })` stores a bounded, validated email attachment; `preview({ lease, id, page })` renders an image; `remove({ lease, id })` removes that entry from this account. `pick` and `capture` stage a file for the person to approve with `commit`. A sign-out or account switch invalidates the lease. The records device exercise needs a signed-in test account to write its PDF.
+Every file operation requires a lease from `GraceFiles.open()` for the signed-in device account. `list({ lease })` returns entries with an opaque ID, display name, kind, saved time and PDF page count, newest first, and `damaged`, how many saved files it could not read and left out. `save({ lease, name, data })` stores a bounded, validated email attachment; `preview({ lease, id, page })` renders an image; `remove({ lease, id })` takes that entry out of this account's library and holds its folder beside it as `.held-<id>`; `restore({ lease, id })` puts the held file back under the same ID and returns its entry, and `forget({ lease, id })` erases it. A `restore` asked for before its lease closed still finishes. Closing that lease, the next `remove`, the next `open` after the lease ended, and every start of the app also erase held files, with the previews made from them. `pick` and `capture` stage a file for the person to approve with `commit`. They tell what the file is from its first bytes, then from its provider's type, turn HEIC, HEIF, AVIF, GIF and BMP into an upright JPEG or PNG, and correct the ending of its name. A file may be 20 MB, the library 4 GB, and 500 MB stays free on the tablet. A refused file rejects with `too_large`, `library_full`, `storage_full`, `not_supported`, `locked_paper`, `damaged_file`, `camera_refused` or `no_camera`, and with `cancelled` when she backs out. A sign-out or account switch invalidates the lease. The records device exercise needs a signed-in test account to write its PDF.
 
 Upstream's camera, media and filesystem modules are not used: the camera module is an in-app CameraX
 recorder and the media module a 13,000-line library with Media3 video editing, both far beyond
@@ -518,8 +543,26 @@ Grace is visible, or choose **Show sleep screen** and then say it there.
 When Grace shows she’s listening, say your request. The wake switch stops or
 resumes detection after set-up.
 
-The local detector listens for the phrase while Grace is in the foreground.
-It discards audio before the trigger and pauses while the device plays audio.
+The local detector listens for the phrase while Grace is in the foreground
+and the display is on. It discards audio before the trigger and pauses while
+the device plays audio.
+
+At 15% charge or below, Grace pauses “Hey Grace”, speech preparation and
+the idle embedded agent. This includes tablets on a charger. Tap **Ask Grace**
+for help. The agent starts on demand, and Grace says she is getting ready
+until it can answer. It stops two minutes after she is closed, another app
+comes in front or the display turns off. Unfinished work pauses when she
+leaves and waits for her to come back. Reminders and the local
+command to stop sharing remain available. A reminder or appointment due while
+the display is off turns it on. An incoming call does not yet do that.
+At 20% charge Grace follows the saved wake preference again.
+
+On managed tablets without a PIN, password or pattern, Grace asks Android
+to turn the display off after one minute of inactivity on Home or the
+sleep screen while saving power. Calls, playback, sharing, urgent prompts
+and work in progress prevent that request. Other tablets use Android's
+normal screen timeout. Grace leaves that timeout unchanged.
+
 After Talk or a wake, Grace requests a short-lived speech session through the
 signed-in GraceAccount bridge and streams conversation audio to Grace Cloud.
 
@@ -529,7 +572,7 @@ signed-in GraceAccount bridge and streams conversation audio to Grace Cloud.
 |---|---|
 | `getDevice()` | `{ volume: { step, min, max }, brightness: { percent }, battery: { percent, charging }, screenOn }`; `brightness.percent` is absent until Grace sets it, and `battery.percent` when Android does not report it |
 | `setVolume({ step })` | sets media volume to that step of the device's own (`min` to `max`, typically 0 to 15 or 25), with no Android volume panel, and resolves with the volume read back |
-| `setBrightness({ percent })` | sets the brightness of Grace's window (0 to 100, applied while her window shows), no system setting, and resolves with it read back |
+| `setBrightness({ percent, night })` | sets the brightness of Grace's window (0 to 100, applied while her window shows), no system setting, and resolves with it read back; `night` (default `percent`) is the level a reminder due at night shows until the first touch |
 | `volume` event | the volume read back after a hardware volume key, which `MainActivity` turns into one step when the key is released, or one step for each repeat while it is held, with no volume panel (holding both keys stops a remote session and leaves the volume as it was), and on every resume |
 | `screen` event | `{ on }` when the screen sleeps or wakes |
 

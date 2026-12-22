@@ -73,7 +73,6 @@ const SERVICES = [
     if (on) dispatch('gx-cmp-setup:services');
     else if (concierge()) concierge().setup.services = false;
   } },
-  { id: 'calendar', label: 'Calendar sync', icon: 'cal', mine: true, providers: ['Google'], signIn: true, address: false, isOn: () => phone.calendarSync, turn: (on) => { phone.calendarSync = on; } },
 ];
 const serviceOf = (id) => SERVICES.find((entry) => entry.id === (id === 'calling' ? 'video' : id)) || null;
 const SETUP_MS = 1200;
@@ -123,7 +122,6 @@ const phone = {
   invite: null,
   plan: 'Together',
   planAsk: null,
-  calendarSync: true,
   mirrorBig: false,
   rcMode: 'tap',
   rcZoom: 'fit',
@@ -490,7 +488,8 @@ const button = (label, key, options) => {
   const disabled = settings.disabled ? ' aria-disabled="true"' : '';
   const icon = settings.icon ? axi(settings.icon, 22, 2.2) : '';
   const action = key.startsWith('gx-') ? key : `gx-${key}`;
-  return `<button class="gx-cp-btn${kind}${width}${small}" data-ax="${esc(action)}"${final}${disabled}>${icon}${esc(label)}</button>`;
+  const bind = settings.bind ? ` ${settings.bind}` : '';
+  return `<button class="gx-cp-btn${kind}${width}${small}" data-ax="${esc(action)}"${bind}${final}${disabled}>${icon}${esc(label)}</button>`;
 };
 const tile = (icon, tone) => `<span class="gx-cp-tile${tone ? ` gx-cp-${tone}` : ''}">${axi(icon, 24, 2.2)}</span>`;
 const row = (settings) => {
@@ -1223,7 +1222,7 @@ function serviceRow(service) {
 }
 
 const limitKindsOn = () => LIMIT_KINDS.filter(([kind]) => serviceOf(kind).isOn());
-const notSetUp = () => SERVICES.filter((service) => !service.mine && !service.hers && !service.isOn());
+const notSetUp = () => SERVICES.filter((service) => !service.hers && !service.isOn());
 const andWords = (words) => (words.length < 2 ? words.join('') : `${words.slice(0, -1).join(', ')} and ${words[words.length - 1]}`);
 
 function limitsDetail() {
@@ -1323,9 +1322,9 @@ function myPage() {
     ? row({ key: 'cp-tab:passwords', lead: tile('lock'), title: 'Password Manager', detail: 'Admin only' })
     : '';
   return `${backButton('People', 'cp-page:')}<div class="gx-cp-profile">${face(ME, 112)}<h1>${esc(ME)}</h1><p>${esc(`Your page · ${roleLabel()}`)}</p></div>
-${section('', (CALLING_ON ? (callState().proposedPhoto ? row({ key: 'cp-now:photo', lead: tile('camera'), title: 'Photo', detail: `Waiting for ${her()} to choose` }) : row({ key: 'cp-sheet:photo', lead: tile('camera'), title: 'Photo', detail: `${her()} sees it when you call` })) : '') + pwRow + row({ key: 'cp-page:notifications', lead: tile('bell'), title: 'Notifications', side: value(phone.notifications.allowed ? 'On' : 'Off') }) + row({ key: 'cp-page:quiet', lead: tile('moon'), title: 'Quiet hours', side: value(`${tLab(phone.quiet.from)} to ${tLab(phone.quiet.to)}`) }) + serviceRow(serviceOf('calendar')))}
+${section('', (CALLING_ON ? (callState().proposedPhoto ? row({ key: 'cp-now:photo', lead: tile('camera'), title: 'Photo', detail: `Waiting for ${her()} to choose` }) : row({ key: 'cp-sheet:photo', lead: tile('camera'), title: 'Photo', detail: `${her()} sees it when you call` })) : '') + pwRow + row({ key: 'cp-page:notifications', lead: tile('bell'), title: 'Notifications', side: value(phone.notifications.allowed ? 'On' : 'Off') }) + row({ key: 'cp-page:quiet', lead: tile('moon'), title: 'Quiet hours', side: value(`${tLab(phone.quiet.from)} to ${tLab(phone.quiet.to)}`) }))}
 ${section(`What ${her()} lets you do`, grantRows(ME))}${REMOTE_CONTROL_ON ? `<p class="gx-cp-note">${esc(`Screen viewing and screen control are separate switches (both default off). ${her()} can also change these on her tablet.`)}</p>` : ''}
-${section(`${herPossessive()} services`, SERVICES.filter((service) => !service.mine && !service.hers).map(serviceRow).join(''))}
+${section(`${herPossessive()} services`, SERVICES.filter((service) => !service.hers).map(serviceRow).join(''))}
 ${button('Remove this phone', 'cp-sheet:remove-phone', { kind: 'danger', wide: true })}`;
 }
 
@@ -1570,7 +1569,7 @@ function reminderSheet(id) {
   ].join('');
   const actions = [
     ...(missed && CALLING_ON ? [button(`Video call ${her()}`, 'cp-call', { kind: 'prom', wide: true, icon: 'video' })] : []),
-    ...(openOrPending ? [button('Mark done', `cp-reminder-done:${entry.id}`, { kind: missed && !CALLING_ON ? 'prom' : '', wide: true, icon: 'check' })] : []),
+    ...(openOrPending ? [button('Mark done', `cp-reminder-done:${entry.id}`, { kind: missed && !CALLING_ON ? 'prom' : '', wide: true, icon: 'check', bind: `data-story='spec/companion/sharedCalendar.md, "Story: Add an appointment or a reminder Margaret sees on her tablet"' data-quint="markReminderDone"` })] : []),
     ...(canSnooze ? [button('Snooze 15m', `cp-reminder-snooze:${entry.id}`, { wide: true, icon: 'clock' })] : []),
     ...(openOrPending && plan ? [button('Skip today', `cp-reminder-skip:${plan.id}`, { wide: true, icon: 'x' })] : []),
     ...(plan ? [button('Edit reminder', `cp-reminder-edit:${plan.id}`, { wide: true, icon: 'pencil', disabled: offline })] : []),
@@ -1665,7 +1664,7 @@ function setupSheet() {
 function finishSetup(service) {
   const sheet = phone.sheet;
   if (!sheet || sheet.kind !== 'setup' || sheet.id !== service.id) return;
-  if (tabletOffline() && !service.mine) {
+  if (tabletOffline()) {
     sheet.step = 'failed';
     sheet.failure = `${herPossessive()} tablet is offline. Nothing was set up.`;
     return;
@@ -1683,7 +1682,7 @@ function finishSetup(service) {
   });
   const label = part ? `${part.label} · ${part.provider}` : service.label;
   logActivity(service.icon, `You set up ${label}${part ? '' : ` · ${sheet.provider}`}`);
-  if (!service.mine) LAYER.tell({ t: `${ME} set up ${part ? part.label : service.label}`, l: sheet.provider, i: G.av('susan', 56), c: 'ok' });
+  LAYER.tell({ t: `${ME} set up ${part ? part.label : service.label}`, l: sheet.provider, i: G.av('susan', 56), c: 'ok' });
   sheet.step = part ? 'parts' : 'done';
   sheet.part = null;
 }
@@ -2867,7 +2866,7 @@ LAYER.act('cp-setup-off', (value) => {
   else service.turn(false);
   const label = part ? part.label : service.label;
   logActivity(service.icon, `You turned off ${label}`);
-  if (!service.mine) LAYER.tell({ t: `${ME} turned off ${label}`, i: G.av('susan', 56), c: '' });
+  LAYER.tell({ t: `${ME} turned off ${label}`, i: G.av('susan', 56), c: '' });
   if (part && service.isOn()) Object.assign(phone.sheet, { confirmOff: false, step: 'parts', part: null });
   else phone.sheet = null;
 });

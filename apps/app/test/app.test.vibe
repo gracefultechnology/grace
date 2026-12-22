@@ -8,11 +8,14 @@ import { Client } from "pg"
 import { googleRequest } from "../../../vendor/eliza/packages/cloud-worker/src/google.vibe"
 import { approveSave, beginEdit, create, edit, initial as noEntry, noReminder, save, saveFailed, type Calendar } from "../gen/app__calendar.effect.vibe"
 import { canStoreCreated, initial as noView, storeCreated } from "../gen/app__calendarView.effect.vibe"
-import { machine as accountsMachine } from "../gen/app__accounts.effect.vibe"
+import { Machine as AccountsMachine, machine as accountsMachine } from "../gen/app__accounts.effect.vibe"
+import { Machine as ProposalMachine } from "../gen/app__proposal.effect.vibe"
 import { Machine as SetupMachine, machine as setupMachine, tabletAccount } from "../gen/app__setup.effect.vibe"
 import { machine as workspacesMachine } from "../gen/app__workspace.effect.vibe"
 import { exampleDetection, graceWakeConfigureCall, graceWakeStatusCall, Machine as WakeMachine, machine as wakeMachine } from "../gen/app__wake.effect.vibe"
 import { type AccountBridge, type TabletEnclaveRequest } from "../src/accountPlugin.ts"
+import { signedOutTablet } from "./tabletAccount.ts"
+import { accounts } from "../src/accounts.vibe"
 import { createLiveCall } from "../src/care/liveCall.ts"
 import { CarePlatform, carePlatform, type RemoteHelpRequest } from "../src/carePlatform.vibe"
 import { createEnclaveClient, householdEnclave, resolveTabletEnclaveOrigin } from "../src/enclaveClient.vibe"
@@ -25,6 +28,7 @@ import { Schemas as EmailItemSchemas, type Folder } from "../gen/app__emailItem.
 import { accountRequests, googleChanges, googleReads, googleRoute } from "../src/cloudRequests.vibe"
 import { type AccountRef, Connector, connector, NeedsSignIn, type Published, secretPassword, SignInPage } from "../src/connector.vibe"
 import { Stored } from "../src/connector.schema.ts"
+import { savedState } from "./fixtures/savedState.ts"
 import { liveCallWithAnna } from "./liveCall.ts"
 import { startLoopbackEnclave } from "./loopbackEnclave.ts"
 import { client, expire, otherPassword, outage, parts, reply, script, sendBy, sentMail, sessions, signIn, turns, unending, type Visit, visiting } from "./cloud.vibe"
@@ -701,6 +705,80 @@ it.live("Browse my calendar and open an exact occurrence: a calendar the tablet 
   }
 })
 
+const tabletWith = (storage: KeyValueStore.KeyValueStore) =>
+  Layer.fresh(Layer.provideMerge(instances, Layer.provideMerge(accounts, Layer.succeed(KeyValueStore.KeyValueStore, storage))))
+
+effect function openedState() {
+  const shelf = try Instances
+  const box = shelf.mail(1) catch () => undefined
+  return {
+    accounts: try (try AccountsMachine).get(),
+    mail: box === undefined ? undefined : (try box.get()),
+    calendar: try (try shelf.calendar(tablet)).get(),
+    proposal: try (try ProposalMachine).get()
+  }
+}
+
+effect function startedFrom(change: (key: string, text: string) => string) {
+  provide Layer.fresh(KeyValueStore.layerMemory) {
+    const storage = try KeyValueStore.KeyValueStore
+    try storage.set("calendar/1", savedState["calendar/0"])
+    for (const [key, text] of Object.entries(savedState)) try storage.set(key, change(key, text))
+    provide tabletWith(storage) {
+      const opened = try openedState()
+      return { opened, accountKeys: (try storage.keys).filter((key) => key.endsWith("/1")).toSorted() }
+    }
+  }
+}
+
+// spec/app/accounts.md, "Accounts start empty and each address is on the tablet once"; spec/app/email.md, "Sending or discarding retires the completed draft revision without hiding newer work"; spec/app/calendarView.md, "A calendar collection binds one owner and validates published occurrences"; spec/app/proposal.md, "A proposal comes only from her current turn"
+it.live("Connect the email I already use: a tablet in use keeps its accounts, draft, calendar and open question on a new build, never uses part of a damaged one, and erases the saved email and calendar of accounts it cannot read", () => effect {
+  const kept = try Effect.try(() => {
+    const registry = JSON.parse(savedState.accounts)
+    const [, mailbox] = JSON.parse(savedState["mail/1"])
+    return {
+      accounts: { ...registry, offered: [], page: "AccountList", shown: 0, signIn: { ...registry.signIn, provider: "Gmail", attempt: 4 } },
+      mail: { ...mailbox, generation: 5, connection: "Disconnected", canRead: false, canSend: false },
+      calendar: JSON.parse(savedState["calendar/0"]),
+      proposal: JSON.parse(savedState.proposal)
+    }
+  })
+  provide Layer.fresh(KeyValueStore.layerMemory) {
+    const storage = try KeyValueStore.KeyValueStore
+    for (const [key, text] of Object.entries(savedState)) try storage.set(key, text)
+    provide tabletWith(storage) {
+      const opened = try openedState()
+      try Effect.try(() => assert.deepStrictEqual(opened, kept))
+      const shelf = try Instances
+      try (try AccountsMachine).send({ type: "filterInbox", id: 1 }, sentBy("AccountPerson"))
+      try (try shelf.mail(1)).send({ type: "connect", owner: "tablet", provider: "Gmail", account: "margaret@gmail.test" }, sentBy("MailUser"))
+      try (try shelf.calendar(tablet)).send({ type: "openCalendar", owner: "tablet", calendarId: "tablet", timezone: "America/New_York" }, sentBy("ViewUser"))
+      try (try ProposalMachine).send({ type: "withdraw", interruption: "Cancellation" }, sentBy("Host"))
+    }
+    provide tabletWith(storage) {
+      const reopened = try openedState()
+      try Effect.try(() => assert.deepStrictEqual(reopened, {
+        accounts: { ...kept.accounts, inboxFilter: 1, signIn: { ...kept.accounts.signIn, attempt: 5 } },
+        mail: { ...kept.mail, generation: 8 },
+        calendar: { ...kept.calendar, opened: true },
+        proposal: { ...kept.proposal, ask: { tag: "NoAsk" }, revision: 2 }
+      }))
+    }
+  }
+  const repeated = try startedFrom((_key, text) => text.replace(/"(nextId|generation)":/, '"$1":0,"$1":'))
+  try Effect.try(() => assert.deepStrictEqual(repeated.opened, kept))
+  const damaged = try Effect.forEach(Object.keys(savedState), effect (broken) => {
+    const { opened: left, accountKeys } = try startedFrom((key, text) => key === broken ? text.replace(/"(nextId|generation)":(\d+)/, '"$1":$2.5') : text)
+    return [broken, left.accounts.accounts.length, left.mail?.draft.subject, left.calendar.entries.length, left.proposal.ask.tag, accountKeys]
+  })
+  try Effect.try(() => assert.deepStrictEqual(damaged, [
+    ["accounts", 0, undefined, 3, "ChangeAsk", []],
+    ["mail/1", 2, "", 3, "ChangeAsk", ["calendar/1", "mail/1"]],
+    ["calendar/0", 2, "Bridge club", 0, "ChangeAsk", ["calendar/1", "mail/1"]],
+    ["proposal", 2, "Bridge club", 3, "NoAsk", ["calendar/1", "mail/1"]]
+  ]))
+})
+
 it.live("Read the Google mail and calendar I connected: the pinned Eliza Cloud routes every Google read and change Grace makes, and the status, connect and disconnect of her Google link", () => effect {
   const env = { PUBLIC_API_ORIGIN: "https://api.grace.test", WEB_ORIGIN: "https://app.grace.test" }
   const storage = try Effect.try(() => new Client())
@@ -1072,11 +1150,7 @@ it.live('Account-bound enclave transport isolates account switch, sign-out, cred
   const circleAGate = try Deferred.make<void>()
 
   const bridge: AccountBridge = {
-    status: () => Promise.resolve({ kind: "signedOut" as const }),
-    beginSignIn: () => Promise.resolve(),
-    cleanupLegacySignIn: () => Promise.resolve(),
-    signOut: () => Promise.resolve(),
-    addListener: () => Promise.resolve({ remove: () => Promise.resolve() }),
+    ...signedOutTablet,
     enclaveRequest: async (req) => {
       recorded.push(req)
       if (req.accountId === "acct-stranger") {

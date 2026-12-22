@@ -677,10 +677,13 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
       try expectDeep(saved.status, 200)
       const caregiver = () => invokeRoute({ method: "GET", path, account: primary })
       try owner("bad/zone")
-      try expectDeep((try caregiver()).body.tabletWatches, undefined)
+      const unlinked = (try caregiver()).body
+      try expectDeep([unlinked.tabletWatches, unlinked.tabletDay], [undefined, undefined])
       const linked = try owner("America/New_York")
       try expectDeep(linked.body.serverNowMs, try Clock.currentTimeMillis, "The server reports the test clock")
       try expectDeep([linked.body.tabletWatches, linked.body.revision], [undefined, saved.body.revision])
+      // spec/companion/todayDigest.md, "Only her reminders and appointments enter Today, each within the care plan's detail, and a health score never does"
+      try expectDeep((try caregiver()).body.tabletDay, "2024-12-09", "Companion reads the tablet's own day")
       const dueMin = Date.parse("2024-12-09T13:00:00Z") / 60_000
       try expectDeep((try caregiver()).body.tabletWatches, ["answered", "walking"].map((plan) =>
         ({ plan, dueMin, ready: (dueMin + 62) * 60_000, lastContactMin: dueMin - 1 })))

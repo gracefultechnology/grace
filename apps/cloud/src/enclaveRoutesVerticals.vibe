@@ -42,6 +42,7 @@ import {
   canCancelRide,
   canDispatchPayment,
   canSubmitGroceryCart,
+  caregiverAnswer,
   decodeBillPayState,
   decodeGroceryState,
   decodeHomeServicesState,
@@ -114,6 +115,7 @@ import {
 import {
   appendPersistedAudit,
   createAuditPersistenceSink,
+  loadActiveBillCaregivers,
   loadConciergeVerticalState,
   loadConciergeVoiceState,
   loadPhiEnclaveState,
@@ -1995,13 +1997,19 @@ effect function loadHouseholdBills(tx: Parameters<typeof loadConciergeVerticalSt
     const web = try decodeBillPayState(envelope.state)
     if (web.askEveryTime !== state.askEveryTime || web.householdAutoLimitCents !== state.householdAutoLimitCents ||
         web.carePlan !== state.carePlan || web.serverRecord.fundingTokenRef !== "website:" + envelope.requestId ||
-        !web.coSignRequired || web.serverRecord.channel !== "OnlinePortal" || web.clientCardBuffer !== billPayInitial.clientCardBuffer) return { state }
+        web.serverRecord.channel !== "OnlinePortal" || web.clientCardBuffer !== billPayInitial.clientCardBuffer) return { state }
     return { state, websiteReview: { ...envelope, state: web } }
   })
 }
 
 function publicWebsiteReview(web: WebsiteBill) {
   return { requestId: web.requestId, expiresAt: web.expiresAt, state: web.state }
+}
+
+// spec/concierge/billPayGuardrails.md, "An OK is asked for only where an active caregiver can give it, and a check that failed is not an answer"
+effect function householdCaregiver(tx: Parameters<typeof loadActiveBillCaregivers>[0], householdId: string, coSignRequired: boolean) {
+  const names = try loadActiveBillCaregivers(tx, householdId)
+  return { answer: caregiverAnswer(true, names.length, coSignRequired), name: names[0] ?? "" }
 }
 
 export effect function handleConciergeBillPayGet(db: EnclaveDbClient, account: string) {
@@ -2014,10 +2022,13 @@ export effect function handleConciergeBillPayGet(db: EnclaveDbClient, account: s
     const { state, websiteReview } = try loadHouseholdBills(tx, caller.householdId)
     const canRead = websiteReview && ((caller.actorRole === "SeniorOwner" && websiteReview.memberId === caller.memberId) ||
       caller.actorRole === "PrimaryCaregiver" || caller.actorRole === "CaregiverEditor")
+    const caregiver = caller.actorRole === "SeniorOwner"
+      ? try householdCaregiver(tx, caller.householdId, websiteReview && canRead ? websiteReview.state.coSignRequired : true) : undefined
     return enclaveJson(200, {
       householdId: caller.householdId,
       vertical: "bill-pay",
       state,
+      ...(caregiver ? { caregiver } : {}),
       ...(websiteReview && canRead ? { websiteReview: publicWebsiteReview(websiteReview) } : {}),
     })
   })
@@ -2072,7 +2083,8 @@ effect function handleWebsiteBill(
       return effect {
         const result = body.action === "evaluateWebsiteBill" ? try billPay.evaluateBill({
           householdId, by, payeeRef: body.payeeRef, amountCents: body.amountCents,
-          rollingAvgCents: state.rollingAvgCents, usePlaidRollingAvg: false, payeeVerified: state.payeeVerified,
+          rollingAvgCents: state.rollingAvgCents, usePlaidRollingAvg: false,
+          payeeVerified: state.payeeVerified && state.serverRecord.payeeRef === body.payeeRef,
           portalSupported: true, preferDigitalCheck: false, fundingTokenRef: "website:" + requestId,
         }) : body.action === "caregiverCoSignBill"
           ? try billPay.caregiverCoSignBill(householdId, by)
@@ -2080,8 +2092,10 @@ effect function handleWebsiteBill(
         if (auditSink.dbFailure !== undefined) throw auditSink.dbFailure
         const web = { memberId, requestId, expiresAt, state: result.state }
         try persistConciergeVerticalState(tx, householdId, "bill-pay", { ...state, websiteReview: web })
-        const tokens = try loadOtherMemberPushTokens(tx, householdId, caller.memberId, body.action === "evaluateWebsiteBill")
-        return { kind: "ok" as const, householdId, state, websiteReview: publicWebsiteReview(web), tokens, auditSeq: auditSink.lastAuditSeq }
+        const caregiver = body.action === "evaluateWebsiteBill"
+          ? try householdCaregiver(tx, householdId, result.state.coSignRequired) : undefined
+        const tokens = try loadOtherMemberPushTokens(tx, householdId, caller.memberId, caregiver?.answer === "OkNeeded")
+        return { kind: "ok" as const, householdId, state, caregiver, websiteReview: publicWebsiteReview(web), tokens, auditSeq: auditSink.lastAuditSeq }
       } catch effect (err) => {
         if (auditSink.dbFailure !== undefined) throw auditSink.dbFailure
         const denied = try denyBillPayBoundaryOrCommon(tx, householdId, body.action, err)
@@ -2095,6 +2109,7 @@ effect function handleWebsiteBill(
     try dispatchCoSignPushes(env, committed.tokens, "bill-website-cosign", committed.householdId, committed.auditSeq)
   }
   return verticalOkJson(committed.householdId, "bill-pay", body.action, committed.state, undefined, committed.auditSeq, {
+    ...(committed.caregiver ? { caregiver: committed.caregiver } : {}),
     websiteReview: committed.websiteReview,
   })
 }

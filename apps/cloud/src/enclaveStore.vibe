@@ -1837,6 +1837,16 @@ export effect function loadConciergeVerticalState<S, E>(
   }
 }
 
+// spec/concierge/billPayGuardrails.md, "An OK is asked for only where an active caregiver can give it, and a check that failed is not an answer"
+export effect function loadActiveBillCaregivers(db: EnclaveDbQueryable, householdId: string): readonly string[]!EnclaveDbError {
+  const { rows } = try dbQuery(
+    db,
+    "SELECT display_name FROM grace_care_circle_members WHERE household_id = $1 AND member_status = 'ActiveMember' AND actor_role IN ('PrimaryCaregiver', 'CaregiverEditor') ORDER BY actor_role DESC, created_at ASC, member_id ASC",
+    [householdId],
+  )
+  return rows.map((row) => readString(row, "display_name"))
+}
+
 export effect function persistConciergeVerticalState(
   db: EnclaveDbQueryable,
   householdId: string,
@@ -2041,7 +2051,7 @@ export effect function recordReminderTabletContact(
 ) {
   try dbQuery(
     tx,
-    "UPDATE grace_reminders_state SET tablet_seen_ms = $2, time_zone = COALESCE($3, time_zone) WHERE household_id = $1 AND app_current_actor_role() = 'SeniorOwner' AND (tablet_seen_ms IS NULL OR tablet_seen_ms <= $2)",
+    "INSERT INTO grace_reminders_state (household_id, tablet_seen_ms, time_zone) SELECT $1::text, $2::bigint, $3::text WHERE app_current_actor_role() = 'SeniorOwner' ON CONFLICT (household_id) DO UPDATE SET tablet_seen_ms = EXCLUDED.tablet_seen_ms, time_zone = COALESCE(EXCLUDED.time_zone, grace_reminders_state.time_zone) WHERE grace_reminders_state.tablet_seen_ms IS NULL OR grace_reminders_state.tablet_seen_ms <= EXCLUDED.tablet_seen_ms",
     [householdId, tabletSeenMs, timeZone ?? null],
   )
 }
