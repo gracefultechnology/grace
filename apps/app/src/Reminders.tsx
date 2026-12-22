@@ -207,12 +207,14 @@ function NewReminderView({
   );
 }
 
-// spec/app/notices.md, "Grace speaks only when the person asks, or to say the reminder on its sheet"
-function ReminderVoice() {
+// spec/app/notices.md, "Grace speaks only when the person asks, or to say the reminder on its sheet"; spec/app/notices.md, "A due reminder chimes softly once each time it asks, even on a muted tablet"
+function ReminderSound() {
   const { state, send } = useNotices(useRuntime());
-  return <SettingsSwitchRow title="Say my reminders out loud" checked={state?.speakReminders ?? false}
+  return <><SettingsSwitchRow title="Play a chime for my reminders" checked={state?.chimeReminders ?? false}
+    data-story='spec/app/notices.md, "Story: A due reminder wakes the tablet into its sheet"' data-quint="setChimeReminders"
+    onCheckedChange={(chime) => void send({ type: "setChimeReminders", chime }, sentBy("Person"))} /><SettingsSwitchRow title="Say my reminders out loud" checked={state?.speakReminders ?? false}
     data-story='spec/app/notices.md, "Story: A due reminder wakes the tablet into its sheet"' data-quint="setSpeakReminders"
-    onCheckedChange={(speak) => void send({ type: "setSpeakReminders", speak }, sentBy("Person"))} />;
+    onCheckedChange={(speak) => void send({ type: "setSpeakReminders", speak }, sentBy("Person"))} /></>;
 }
 
 function ReminderDetailView({
@@ -270,7 +272,7 @@ function ReminderDetailView({
           {lastNotice && <Alert variant="caution">{lastNotice}</Alert>}
           <PageText>{reminderRecurrenceLabel(reminder)}{reminder.startDate ? ` · ${reminder.startDate}` : ""}</PageText>
           {reminder.notes && <PageText>{reminder.notes}</PageText>}
-          <ReminderVoice />
+          <ReminderSound />
           {reminder.tellFamily ? <PageText tone="secondary">{familyAlertsReason(familyAlerts, helperName) ?? `${helperName} hears if it’s not done`}</PageText> : null}
         </Panel>
 
@@ -460,7 +462,7 @@ export function Reminders({ onClose, ...cover }: Covered & { onClose: () => void
               <span className="text-body text-muted-foreground">{reminderRecurrenceLabel(r)}{r.startDate ? ` · ${r.startDate}` : ""}</span>
             </button>)}
           </section>}
-          <ReminderVoice />
+          <ReminderSound />
           <section aria-label="Morning check-in" className="flex flex-col gap-3">
             <PageHeading level="title">Morning check-in</PageHeading>
             <Panel className="flex flex-col gap-3">

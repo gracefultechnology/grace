@@ -87,7 +87,7 @@ type Notices = {
   signIn: str, noEmail: bool, emailDays: int, emailToldToday: bool,
   told: List[Banner], toldToday: List[Banner],
   reminders: List[str], closedAppointments: List[str], androidNotifications: List[str], spoken: int,
-  dueSheet: List[str], speakReminders: bool, inCall: bool,
+  dueSheet: List[str], speakReminders: bool, chimeReminders: bool, chimed: str, inCall: bool,
   managed: bool, carHere: bool, asks: List[HerAsk], app: NoticeApp, susanAlert: SusanAlertLine
 }
 pure val initial: Notices = {
@@ -96,7 +96,7 @@ pure val initial: Notices = {
   signIn: "", noEmail: false, emailDays: 0, emailToldToday: false,
   told: List(), toldToday: List(),
   reminders: List(), closedAppointments: List(), androidNotifications: List(), spoken: 0,
-  dueSheet: List(), speakReminders: true, inCall: false,
+  dueSheet: List(), speakReminders: true, chimeReminders: true, chimed: "", inCall: false,
   managed: false, carHere: false, asks: List(), app: NoApp, susanAlert: NoSusanAlert
 }
 pure def offerFits(source: Source, offer: Offer): bool =
@@ -528,6 +528,14 @@ she unlocks it. Grace does not show a reminder over the lock screen, where
 anyone could read it.
 Leaving Grace with something already due does not call her back.
 
+On any other tablet a due reminder always posts its Android notification, and
+the same soft chime takes the place of the notification's own sound. Where
+Android lets Grace show a full-screen alert, and the display is off, the
+notification also turns the display on and opens Grace into the sheet; behind
+a PIN, password or pattern she unlocks the tablet first. Where Android does
+not allow it, the notification is all there is. An appointment never asks
+for a full-screen alert.
+
 ```quint
 pure val dueArrivalMs: int = 5000
 pure val dueDisplayMs: int = 60000
@@ -537,6 +545,13 @@ pure def dueDelivery(managed: bool, graceInFront: bool): DueDelivery =
 pure def lawAManagedTabletBringsGraceForwardWhenDue(managed: bool, graceInFront: bool): bool =
   (dueDelivery(managed, graceInFront) == DueBringsGraceForward iff (managed and not(graceInFront))) and
   (dueDelivery(managed, graceInFront) == DueNotifiesAndroid iff (not(managed) and not(graceInFront)))
+type DueKind = DueReminder | DueAppointment
+pure val dueValues: Set[DueKind] = Set(DueReminder, DueAppointment)
+pure def asksForTheFullScreen(delivery: DueDelivery, due: DueKind, androidAllows: bool): bool =
+  delivery == DueNotifiesAndroid and due == DueReminder and androidAllows
+pure def lawOnlyAReminderAsksForTheFullScreen(managed: bool, graceInFront: bool, due: DueKind, androidAllows: bool): bool =
+  asksForTheFullScreen(dueDelivery(managed, graceInFront), due, androidAllows) iff
+    (not(managed) and not(graceInFront) and due == DueReminder and androidAllows)
 type Sheet = NoSheet | CarHereSheet | ReminderSheet({ reminder: str })
 pure def sheetsMayShow(n: Notices): bool =
   not(n.blocked) and not(n.inCall) and (n.place != Background or n.managed)
@@ -570,6 +585,58 @@ pure def sometimesASheetWakesTheTablet(n: Notices): bool = wakesTheScreen(n) and
 pure def sometimesTheCarIsHere(n: Notices): bool = sheetShows(n) == CarHereSheet
 pure def sometimesSheetWaitsForACall(n: Notices): bool = n.inCall and n.dueSheet.length() > 0
 pure def sometimesTwoSheetsInLine(n: Notices): bool = n.dueSheet.length() > 1
+```
+
+### A due reminder chimes softly once each time it asks, even on a muted tablet
+
+When a reminder's sheet comes on screen Grace plays two soft notes, once for
+each time she asks: at its time, half an hour later, and when the quarter
+hour of Later is over. The notes are a sound file in the app. They need no
+internet, no voice and no agent, and Grace never makes them by speaking.
+
+They play at Android's alarm volume, which muting the tablet or turning its
+sound down leaves alone. If the alarm volume is below a quarter of its range,
+the chime plays at a quarter and then puts the alarm volume back.
+
+An alarm that chimed to bring Grace forward or beside an Android
+notification has already told her: the reminder's sheet that opens within the
+minute after it stays quiet. On Grace's screen an appointment, a notice and
+the car never play these notes. No sheet shows while a call rings or is under
+way, so nothing chimes then; the sheet that waited chimes when it shows, and
+Android's alarm keeps quiet too while the tablet is in a call.
+
+One setting in Reminders, "Play a chime for my reminders", turns the chime
+off, the alarm's too. It starts on, and the tablet keeps the choice through a
+restart. The sheet still shows and Grace still says the reminder unless her
+voice is off as well. The setting is for reminders only: the alarm that brings
+Grace forward for an appointment sounds the same notes whatever she chose.
+
+```quint
+pure val chimeFloorPercent: int = 25
+pure val sinceChimeValues = Set(0, dueDisplayMs, dueDisplayMs + 1)
+pure def canChimeDue(n: Notices, by: NoticeActor): bool =
+  by == App and n.chimeReminders and n.place != Background and
+    isReminderSheet(sheetShows(n)) and sheetReminder(sheetShows(n)) != n.chimed
+pure def chimeDue(n: Notices, by: NoticeActor): Notices = { ...n, chimed: sheetReminder(sheetShows(n)) }
+pure def canSetChimeReminders(n: Notices, chime: bool, by: NoticeActor): bool = by == Person
+pure def setChimeReminders(n: Notices, chime: bool, by: NoticeActor): Notices = { ...n, chimeReminders: chime }
+pure def alarmChimes(due: DueKind, chimeOn: bool, calling: bool): bool =
+  not(calling) and (chimeOn or due == DueAppointment)
+pure def sheetChimes(chimeOn: bool, alarmChimed: bool, sinceChime: int): bool =
+  chimeOn and not(alarmChimed and sinceChime <= dueDisplayMs)
+pure def lawAReminderChimesOnceEachTimeItAsks(n: Notices, by: NoticeActor): bool =
+  canChimeDue(n, by) implies not(canChimeDue(chimeDue(n, by), by))
+pure def lawOnlyAReminderSheetChimes(n: Notices, by: NoticeActor): bool =
+  canChimeDue(n, by) implies (isReminderSheet(sheetShows(n)) and not(n.inCall) and not(n.carHere))
+pure def lawTheChimeSettingSilencesEveryChime(n: Notices, by: NoticeActor, calling: bool, alarmChimed: bool, sinceChime: int): bool =
+  not(canChimeDue(setChimeReminders(n, false, Person), by)) and
+    not(alarmChimes(DueReminder, false, calling)) and not(sheetChimes(false, alarmChimed, sinceChime))
+pure def lawTheAlarmsChimeStandsForTheSheetItOpens(chimeOn: bool, alarmChimed: bool, sinceChime: int): bool =
+  sheetChimes(chimeOn, alarmChimed, sinceChime) iff (chimeOn and (not(alarmChimed) or sinceChime > dueDisplayMs))
+pure def lawNoAlarmChimeDuringACall(due: DueKind, chimeOn: bool): bool = not(alarmChimes(due, chimeOn, true))
+pure def lawTheChimeSettingLeavesAnAppointmentsAlarmAlone(chimeOn: bool, calling: bool): bool =
+  alarmChimes(DueAppointment, chimeOn, calling) iff not(calling)
+pure def sometimesAReminderChimed(n: Notices): bool = n.chimed != ""
 ```
 
 ### Grace speaks only when the person asks, or to say the reminder on its sheet
@@ -617,7 +684,9 @@ manages posts nothing to Android. An appointment that comes due there while
 the display is off or another app is in front lights the display, chimes and
 brings Grace to the front as a due reminder does. Its notice then shows, or
 waits behind Grace's own sleep screen, which only a touch, the wake phrase or
-a sheet opens ([wake](./wake.md)).
+a sheet opens ([wake](./wake.md)). Grace learns from Android whether she
+manages the tablet when she starts, and does not manage it until Android says
+so. When Android does not answer she asks again every 30 seconds until it does.
 
 ```quint
 pure def canRemind(n: Notices, subject: str, by: NoticeActor): bool =

@@ -65,6 +65,23 @@ public class GraceRemindersPlugin extends ReminderPlugin {
   call.resolve();
  }
 
+ // spec/app/notices.md, "A due reminder chimes softly once each time it asks, even on a muted tablet"
+ @PluginMethod public void chimeDue(PluginCall call) {
+  FOREGROUND_IO.execute(() -> {
+   GraceDueChime.sheet(getContext());
+   call.resolve();
+  });
+ }
+
+ @PluginMethod public void keepDueChime(PluginCall call) {
+  Boolean on = call.getBoolean("on");
+  if (on == null) { call.reject("Invalid chime choice"); return; }
+  FOREGROUND_IO.execute(() -> {
+   GraceDueChime.keep(getContext(), on);
+   call.resolve();
+  });
+ }
+
  @Override protected void handleOnPause() {
   if (foreground == this) foreground = null;
   ManagedCalendarReminders.postBackground(getContext().getApplicationContext());
@@ -227,11 +244,13 @@ public class GraceRemindersPlugin extends ReminderPlugin {
   private static void dispatch(Context context, Intent intent) {
    String id = intent.getStringExtra(CONFIGURATION.idExtra);
    if (id == null) {
-    try { if (TabletReminderAlarms.receive(context)) GraceDueWake.bringForward(context); }
+    try {
+     GraceDueWake.bringForward(context, TabletReminderAlarms.receive(context));
+    }
     catch (Exception unavailable) { Log.w("GraceReminders", "Tablet reminders unavailable"); }
     if (TabletReminderAlarms.ACTION.equals(intent.getAction())) return;
    }
-   if (forwarded(context, intent, id)) GraceDueWake.bringForward(context);
+   if (forwarded(context, intent, id)) GraceDueWake.bringForward(context, TabletReminderAlarms.Due.APPOINTMENT);
   }
 
   private static boolean forwarded(Context context, Intent intent, String id) {

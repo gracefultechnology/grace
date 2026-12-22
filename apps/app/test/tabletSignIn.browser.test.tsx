@@ -4,7 +4,7 @@ import { TestClock } from "effect/testing";
 import { act } from "react";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { cdp, page, userEvent } from "vitest/browser";
-import type { AccountStatus, TabletEnclaveRequest } from "../src/accountPlugin.ts";
+import type { AccountStatus, ReminderPlugin, TabletEnclaveRequest } from "../src/accountPlugin.ts";
 import { application } from "../src/app.vibe";
 import { CarePlatform } from "../src/carePlatform.vibe";
 import { testRidesFixture } from "./careFixtures.ts";
@@ -459,7 +459,7 @@ it('Keep the old account while upgrading mail access (spec/app/setup.md, "An enr
   let labels = ["SPAM"];
   const mail = { externalId: "welcome", from: "Ana Ruiz <ana@example.test>", subject: "Mail kept after sign-in", receivedAt: now.toISOString(), isUnread: true };
   const appointment = { externalId: "checkup", title: "Calendar kept after sign-in", description: "Bring your notes.",
-    location: "Clinic", startAt: start.toISOString(), endAt: new Date(start.getTime() + 3600000).toISOString(), isAllDay: false, editable: true, etag: "confirmed" };
+    location: "Clinic", startAt: start.toISOString(), endAt: new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1).toISOString(), isAllDay: false, editable: true, etag: "confirmed" };
   const status = () => ({
     kind: "signedIn" as const,
     voiceDisclosureScope: "existing-owner",
@@ -644,6 +644,97 @@ it("A signed-in tablet asks to add email on Home until Google mail may be read",
   connected = true;
   await act(() => runtime.runPromise(Effect.flatMap(AccountActions, (actions) => actions.run({ kind: "refresh" }))));
   await expect.element(page.getByRole("button", { name: /^Email All caught up/ })).toBeVisible();
+});
+
+// spec/app/calendars.md, "A signed-in tablet’s Home calendar card says what is planned from its Google calendar"
+// spec/app/setup.md, "The tablet keeps one copy of the coming Google appointments, only for the account, sign-in and permission that read it"
+it("Home takes a changed Google appointment without a tap, keeps the last ones without internet, and forgets them when Google is disconnected", async () => {
+  const now = new Date("2026-12-07T09:00:00").getTime();
+  vi.setSystemTime(now);
+  localStorage.clear();
+  onTestFinished(() => { vi.useRealTimers(); localStorage.clear(); });
+  const appointment = (id: string, title: string, hour: string) => ({
+    externalId: id, etag: `${id}-1`, title, description: "The door code is 4417", location: "The garden",
+    startAt: new Date(`2026-12-07T${hour}:00:00`).toISOString(), endAt: new Date(`2026-12-07T${hour}:45:00`).toISOString(), isAllDay: false,
+  });
+  const google = { online: true, connected: true, tea: "Tea with Ana", lastPageFails: false };
+  let copy = { revision: 0, value: "" };
+  const owner = { accountId: "home-owner", leaseVersion: "home-lease", email: "reader@example.test", connectionId: "home-google", connected: () => google.connected };
+  const account = googleTabletAccount(owner);
+  const open = () => ManagedRuntime.make(application(undefined, undefined, {
+    native: true,
+    keptAppointments: {
+      read: () => Promise.resolve({ ...copy }),
+      write: ({ revision, value }) => {
+        copy = { revision: revision + 1, value };
+        return Promise.resolve({ revision: revision + 1 });
+      },
+    },
+    account: {
+      ...account,
+      readGoogle: (input: { route: string; query?: Record<string, string | undefined> }) => {
+        if (!google.online) return Promise.reject(new Error("No internet"));
+        if (!google.connected && input.route !== "status") return Promise.resolve({ status: 409, body: "{}" });
+        if (input.route !== "calendar/feed") return account.readGoogle(input);
+        const last = input.query?.pageToken === "second";
+        if (last && google.lastPageFails) return Promise.reject(new Error("Google stopped answering"));
+        return Promise.resolve({ status: 200, body: JSON.stringify({
+          accountId: owner.accountId, nextPageToken: last ? null : "second",
+          events: last ? [appointment("choir", "Choir practice", "15")] : [appointment("tea", google.tea, "11")],
+        }) });
+      },
+    },
+  }).pipe(Layer.provideMerge(Layer.effectDiscard(TestClock.setTime(now)).pipe(Layer.provideMerge(TestClock.layer())))));
+  const calendar = page.getByRole("group", { name: "Calendar", exact: true });
+  const says = (name: RegExp) => expect.element(calendar.getByRole("button", { name })).toBeVisible();
+  const first = open();
+  const before = tabletView(first);
+  try {
+    await before.render();
+    await says(/^Calendar Today/);
+    await expect.element(calendar.getByRole("button", { name: /Tea with Ana/ })).toBeVisible();
+    await expect.element(calendar.getByRole("button", { name: /Choir practice/ })).toBeVisible();
+    await expect.poll(() => copy.value).toContain("Choir practice");
+    expect(copy.value).not.toContain("door code");
+    expect(JSON.stringify({ ...localStorage })).not.toMatch(/Tea with Ana|Choir practice/);
+    google.tea = "Tea with Ana and Bo";
+    google.lastPageFails = true;
+    await act(() => first.runPromise(TestClock.adjust("5 minutes")));
+    await says(/^Calendar Last updated/);
+    await expect.element(calendar.getByText("Tea with Ana", { exact: true })).toBeVisible();
+    google.lastPageFails = false;
+    await act(() => first.runPromise(TestClock.adjust("30 seconds")));
+    await says(/^Calendar Today/);
+    await expect.element(calendar.getByRole("button", { name: /Tea with Ana and Bo/ })).toBeVisible();
+    await expect.poll(() => copy.value).toContain("Tea with Ana and Bo");
+  } finally {
+    await before.dispose();
+  }
+  google.online = false;
+  const second = open();
+  const after = tabletView(second);
+  try {
+    await after.render();
+    await says(/^Calendar Last updated/);
+    await expect.element(calendar.getByText("Tea with Ana and Bo", { exact: true })).toBeVisible();
+    await expect.element(calendar.getByRole("button", { name: /Ask Grace to add/ })).not.toBeInTheDocument();
+    google.online = true;
+    await act(() => second.runPromise(TestClock.adjust("30 seconds")));
+    await says(/^Calendar Today/);
+    google.connected = false;
+    await act(() => second.runPromise(TestClock.adjust("5 minutes")));
+    await expect.element(calendar.getByText("Tea with Ana and Bo", { exact: true })).not.toBeInTheDocument();
+    await expect.poll(() => copy.value).toBe("");
+  } finally {
+    await after.dispose();
+  }
+  google.online = false;
+  copy = { revision: 9, value: JSON.stringify({ accountId: owner.accountId, leaseVersion: "earlier-lease", grant: owner.connectionId, readAt: now, events: [appointment("clinic", "Someone else’s clinic", "13")] }) };
+  const third = tabletView(open());
+  onTestFinished(third.dispose);
+  await third.render();
+  await expect.poll(() => copy.value).toBe("");
+  await expect.element(calendar.getByText("Someone else’s clinic")).not.toBeInTheDocument();
 });
 
 function tabletVault(admitted: () => boolean, lock: () => void): PasswordVault {
@@ -987,6 +1078,8 @@ it("Answers given offline survive a restart, reach the household once and in ord
   expect(Object.keys(localStorage).some((key) => key.includes("waiting-reminders"))).toBe(false);
 });
 
+type AlarmSchedule = Parameters<NonNullable<ReminderPlugin["syncTabletReminders"]>>[0];
+
 function awayFromHousehold(owner: string, reminders: readonly Record<string, unknown>[]) {
   const householdId = `household-${owner}`;
   localStorage.clear();
@@ -1015,10 +1108,34 @@ function awayFromHousehold(owner: string, reminders: readonly Record<string, unk
   const open = (now: number) => {
     vi.setSystemTime(now);
     return tabletAt(now, {
+      reminders: {
+        syncTabletReminders: (input) => { home.alarms.push(input); return Promise.resolve(); },
+        clearTabletDue: () => { home.cleared += 1; return Promise.resolve(); },
+        enableManagedReminders: () => Promise.reject(new Error("No Google account")),
+        managedDue: () => Promise.resolve({ reminders: [] }),
+        openManagedDue: () => Promise.reject(new Error("No appointment")),
+        dismissManagedDue: () => Promise.reject(new Error("No appointment")),
+        addListener: () => Promise.resolve({ remove: () => Promise.resolve() }),
+      },
       waitingReminders: {
-        read: () => home.readable ? Promise.resolve({ ...home.record }) : Promise.reject(new Error("The tablet is busy")),
+        read: async () => {
+          if (!home.readable) throw new Error("The tablet is busy");
+          if (home.held) {
+            home.holding = true;
+            await home.held;
+          }
+          return { ...home.record };
+        },
         write: ({ revision, value }) => {
           home.record = { revision: revision + 1, value };
+          return Promise.resolve({ revision: revision + 1 });
+        },
+      },
+      keptReminders: {
+        read: () => home.readable ? Promise.resolve({ ...home.plans }) : Promise.reject(new Error("The tablet is busy")),
+        write: ({ revision, value }) => {
+          home.plans = { revision: revision + 1, value };
+          home.kept.push(value);
           return Promise.resolve({ revision: revision + 1 });
         },
       },
@@ -1031,9 +1148,13 @@ function awayFromHousehold(owner: string, reminders: readonly Record<string, unk
         },
         enclaveRequest: (req) => {
           if (!home.online) return Promise.reject(new Error("No internet"));
+          if (home.denied) return reply({}, 403);
           if (req.path.endsWith("/health")) return reply({ householdId, status: "ok", zoneMode: "two-zone-hipaa", enclaveHostZone: "zone-1-aws-alb" });
           if (!req.path.endsWith("/reminders")) return reply({ householdId });
-          if (req.method === "GET") home.reads += 1;
+          if (req.method === "GET") {
+            home.reads += 1;
+            home.answered?.();
+          }
           if (req.method === "POST" && req.body) {
             if (home.conflicts || req.body.expectedRevision !== home.revision) {
               home.refusals += 1;
@@ -1180,7 +1301,149 @@ it("An answer the household refuses twice is dropped with a notice", async () =>
   expect(home.sent).toEqual([]);
 });
 
-// spec/app/calendar.md, "An answer or change made while the household can't be reached waits on the tablet and counts once"
+// spec/app/calendar.md, "A tablet that starts without internet keeps the last list the household confirmed"
+it("A tablet started without internet asks from the last list it was given, and the household's newer list then takes its place", async () => {
+  const { home, open } = awayFromHousehold("kept-owner", [morningWalk]);
+  const now = fiveMinutesLate("2026-12-07");
+  const before = tabletView(open(now - 15 * 60_000));
+  try {
+    await before.render();
+    await expect.poll(() => home.plans.value).toContain("Walk to the park");
+    await expect.element(dueWalk).not.toBeInTheDocument();
+  } finally {
+    await before.dispose();
+  }
+  expect(JSON.stringify({ ...localStorage })).not.toContain("Walk to the park");
+  home.online = false;
+  home.reminders = [{ ...morningWalk, title: "Walk to the lake" }];
+  home.revision += 1;
+  const runtime = open(now);
+  const view = tabletView(runtime);
+  onTestFinished(view.dispose);
+  await view.render();
+  await expect.element(dueWalk).toBeVisible();
+  await answerWalk("I did it");
+  await expect.element(dueWalk).not.toBeInTheDocument();
+  expect(home.record.value).toContain('"action":"complete"');
+  expect(home.sent).toEqual([]);
+  home.online = true;
+  await act(() => runtime.runPromise(TestClock.adjust("16 seconds")));
+  await expect.poll(() => home.sent).toMatchObject([{ action: "complete", id: "walk", outcomeDate: "2026-12-07" }]);
+  const shown = async () => (await runtime.runPromise(Effect.flatMap(CarePlatform, (care) => care.snapshot()))).reminders.map(({ title, outcome }) => [title, outcome]);
+  await expect.poll(shown).toEqual([["Walk to the lake", "Done"]]);
+  expect(home.plans.value).toContain("Walk to the lake");
+  expect(home.plans.value).not.toContain("Walk to the park");
+});
+
+// spec/app/calendar.md, "A tablet that starts without internet keeps the last list the household confirmed"
+// spec/app/calendarView.md, "Reminder native bridge calls use only GraceReminders and admitted calendar steps"
+it("An older kept list moves no alarm and clears no notice until the household answers", async () => {
+  const evening = { ...morningWalk, timeIso: "20:00" };
+  const { home, open } = awayFromHousehold("older-owner", [evening]);
+  const now = fiveMinutesLate("2026-12-07");
+  const before = tabletView(open(now));
+  try {
+    await before.render();
+    await expect.poll(() => home.plans.value).toContain("Walk to the park");
+  } finally {
+    await before.dispose();
+  }
+  home.online = false;
+  home.reminders = [{ ...evening, title: "Walk to the lake", timeIso: "21:00" }];
+  home.revision += 1;
+  home.alarms.length = 0;
+  home.cleared = 0;
+  const runtime = open(now);
+  const view = tabletView(runtime);
+  onTestFinished(view.dispose);
+  await view.render();
+  const titles = async () => (await runtime.runPromise(Effect.flatMap(CarePlatform, (care) => care.snapshot()))).reminders.map((r) => r.title);
+  await expect.poll(titles).toEqual(["Walk to the park"]);
+  await expect.poll(() => home.alarms.length).toBeGreaterThan(0);
+  await act(() => runtime.runPromise(TestClock.adjust("31 seconds")));
+  expect(await titles()).toEqual(["Walk to the park"]);
+  expect(home.alarms.filter((sent) => !sent.preservePlans || sent.alarms.length > 0)).toEqual([]);
+  expect(home.cleared).toBe(0);
+  home.online = true;
+  await act(() => runtime.runPromise(TestClock.adjust("31 seconds")));
+  await expect.poll(titles).toEqual(["Walk to the lake"]);
+  await expect.poll(() => home.cleared).toBeGreaterThan(0);
+  await expect.poll(() => home.alarms.at(-1)?.preservePlans).toBeUndefined();
+  expect(home.alarms.at(-1)?.alarms.map(({ at }) => new Date(at).getHours())).toContain(21);
+});
+
+// spec/app/calendar.md, "A sleeping tablet looks for changed reminders about every fifteen minutes"
+it("The list Android's own look saved is shown without internet, while Grace is open and after a restart", async () => {
+  const { home, open } = awayFromHousehold("looked-owner", [{ ...morningWalk, timeIso: "20:00" }]);
+  const now = fiveMinutesLate("2026-12-07");
+  const first = open(now);
+  const before = tabletView(first);
+  const looked = (revision: number, title: string) => {
+    home.plans = { revision: home.plans.revision + 1, value: JSON.stringify({ account: "looked-owner", reply: { householdId: "household-looked-owner", revision, reminders: [{ ...morningWalk, title }] } }) };
+  };
+  try {
+    await before.render();
+    await expect.poll(() => home.plans.value).toContain("Walk to the park");
+    home.online = false;
+    looked(home.revision + 1, "Walk to the lake");
+    await act(() => first.runPromise(TestClock.adjust("16 seconds")));
+    await expect.element(page.getByRole("dialog", { name: "Walk to the lake" })).toBeVisible();
+  } finally {
+    await before.dispose();
+  }
+  looked(home.revision + 2, "Walk to the pond");
+  const after = tabletView(open(now));
+  onTestFinished(after.dispose);
+  await after.render();
+  await expect.element(page.getByRole("dialog", { name: "Walk to the pond" })).toBeVisible();
+});
+
+// spec/app/calendar.md, "A tablet that starts without internet keeps the last list the household confirmed"
+it("A list that arrives while she changes account is never kept under the new account", async () => {
+  const { home, open, tell, status } = awayFromHousehold("switching-owner", [morningWalk]);
+  const reading = Promise.withResolvers<undefined>();
+  home.readable = false;
+  home.answered = () => {
+    home.readable = true;
+    home.held = reading.promise;
+  };
+  const runtime = open(fiveMinutesLate("2026-12-07"));
+  const view = tabletView(runtime);
+  onTestFinished(view.dispose);
+  await view.render();
+  await expect.poll(() => home.holding).toBe(true);
+  home.online = false;
+  await tell(status("another-owner"));
+  await act(() => { reading.resolve(undefined); return Promise.resolve(); });
+  await act(() => runtime.runPromise(TestClock.adjust("16 seconds")));
+  await expect.poll(async () => (await runtime.runPromise(Effect.flatMap(CarePlatform, (care) => care.snapshot()))).reminders).toEqual([]);
+  expect(home.kept.join()).not.toContain("Walk to the park");
+});
+
+// spec/app/calendar.md, "A tablet that starts without internet keeps the last list the household confirmed"
+it("A kept list is never shown to another account, and a household that refuses the tablet has it erased", async () => {
+  const { home, open } = awayFromHousehold("first-owner", [morningWalk]);
+  const now = fiveMinutesLate("2026-12-07");
+  const other = { account: "someone-else", household: "household-someone-else", reminders: [{ id: "private", title: "Their appointment" }] };
+  home.plans = { revision: 4, value: JSON.stringify(other) };
+  home.online = false;
+  const runtime = open(now);
+  const view = tabletView(runtime);
+  onTestFinished(view.dispose);
+  await view.render();
+  await expect.poll(() => home.plans.value).toBe("");
+  const reminders = async () => (await runtime.runPromise(Effect.flatMap(CarePlatform, (care) => care.snapshot()))).reminders;
+  expect(await reminders()).toEqual([]);
+  home.online = true;
+  await act(() => runtime.runPromise(TestClock.adjust("16 seconds")));
+  await expect.poll(() => home.plans.value).toContain("Walk to the park");
+  home.denied = true;
+  await act(() => runtime.runPromise(TestClock.adjust("31 seconds")));
+  await expect.poll(reminders).toEqual([]);
+  await expect.poll(() => home.plans.value).toBe("");
+});
+
+// spec/app/calendar.md, "An answer or change made while the household can't be reached waits on the tablet and counts once"; spec/app/calendar.md, "A tablet that starts without internet keeps the last list the household confirmed"
 it.each(["signs out", "signs in with another account"])("Waiting answers and titles are erased from the tablet when she %s, with no internet", async (change) => {
   const { home, open, goOffline, tell, status } = awayFromHousehold("leaving-owner", [morningWalk]);
   const runtime = open(fiveMinutesLate("2026-12-07"));
@@ -1196,6 +1459,7 @@ it.each(["signs out", "signs in with another account"])("Waiting answers and tit
   home.readable = true;
   await act(() => runtime.runPromise(TestClock.adjust("16 seconds")));
   await expect.poll(() => home.record.value).toBe("");
+  await expect.poll(() => home.plans.value).toBe("");
   expect(home.sent).toEqual([]);
 });
 

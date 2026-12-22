@@ -1192,6 +1192,61 @@ pure def lawAManagedReadDoesNotCrossAccounts(accountId: str, receiptAccountId: s
   accountId != receiptAccountId implies not(managedReadMatches(accountId, receiptAccountId, ref, ref))
 ```
 
+### The tablet keeps one copy of the coming Google appointments, only for the account, sign-in and permission that read it
+
+So Home still shows what is coming when the internet is out, the tablet keeps
+the last whole answer to its Home calendar read: each appointment's title,
+place, times and Google reference, and when it was read. It never keeps the notes of an
+appointment, any email, or anything read for another day. The copy stays in
+the tablet's own private records. It is never sent anywhere and never kept by
+a web browser.
+
+The copy belongs to the Grace account, the tablet's sign-in and the Google
+permission it was read with. It shows while all three still hold. While the
+tablet cannot reach Google's status, the permission it last knew stands. The
+copy is erased, wherever Grace is, as soon as the tablet learns that the
+account signed out, another account or a new sign-in took its place, Google
+was disconnected, or the calendar permission ended or changed. If the tablet
+cannot erase it at once it tries again and shows it to nobody in the meantime.
+When a read for Home is refused, Grace asks for Google's status at once, so a
+Google account disconnected on the website is learned at the next read.
+While the permission cannot be checked, an appointment on Home shows but does
+not open.
+
+```quint
+pure def showsGoogleCopy(account: GraceAccount, link: GoogleLink, copyAccount: str, copyLease: str, copyGrant: str): bool =
+  copyAccount != "" and copyGrant != "" and
+  (match account {
+    | GraceDeviceSignedIn(tablet) => mailLeaseMatches(tablet.mailLeaseUpgrade, copyAccount, copyLease)
+    | _ => false
+  }) and (match link {
+    | GoogleLinkConnected(g) => g.calendar and g.grant == copyGrant
+    | GoogleLinkReady => false
+    | _ => true
+  })
+pure def erasesGoogleCopy(account: GraceAccount, link: GoogleLink, copyAccount: str, copyLease: str, copyGrant: str): bool =
+  not(showsGoogleCopy(account, link, copyAccount, copyLease, copyGrant)) and
+  (match account {
+    | CheckingAccount => false
+    | AccountUnavailable => false
+    | _ => true
+  })
+pure val copyAccountValues: Set[str] = Set("", "known", "other")
+pure val copyLeaseValues: Set[str] = Set("", "first", "second")
+pure val copyGrantValues: Set[str] = Set("", "linked", "relinked")
+pure def lawAGoogleCopyNeverCrossesOwners(account: GraceAccount, link: GoogleLink, copyAccount: str, copyLease: str, copyGrant: str): bool =
+  showsGoogleCopy(account, link, copyAccount, copyLease, copyGrant) implies
+    (tabletMailAccountId(account) == copyAccount and copyAccount != "" and webAccountId(account) == "")
+pure def lawAnEndedPermissionHidesTheCopy(account: GraceAccount, link: GoogleLink, copyAccount: str, copyLease: str, copyGrant: str): bool =
+  (link == GoogleLinkReady implies not(showsGoogleCopy(account, link, copyAccount, copyLease, copyGrant))) and
+  (match link {
+    | GoogleLinkConnected(g) => showsGoogleCopy(account, link, copyAccount, copyLease, copyGrant) implies (g.calendar and g.grant == copyGrant)
+    | _ => true
+  })
+pure def lawAnErasedCopyIsNeverShown(account: GraceAccount, link: GoogleLink, copyAccount: str, copyLease: str, copyGrant: str): bool =
+  erasesGoogleCopy(account, link, copyAccount, copyLease, copyGrant) implies not(showsGoogleCopy(account, link, copyAccount, copyLease, copyGrant))
+```
+
 ### A managed draft can be sent only through the current owner grant
 
 The person reviews the exact address, subject and draft text before sending.

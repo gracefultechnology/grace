@@ -1,4 +1,6 @@
 // spec/companion/notifications.md, "Story: Tell Susan when a reminder isn't answered"; spec/companion/notifications.md, "Story: Get a push only when something needs me, and never her private details"
+import { reaskAfter } from "../gen/app__calendar.ts"
+import { tabletAsk } from "../gen/cloud__enclave.ts"
 import { dispatchHouseholdPushBatch, pushRelayConfigured } from "./enclave/push.egress.vibe"
 import { generateRequestId } from "./enclaveRequest.ts"
 import { isZoneOneBaaConfigured } from "./enclaveRoutesShared.vibe"
@@ -42,7 +44,7 @@ effect function writeDeliveries(tx: EnclaveDbQueryable, householdId: string, row
 }
 
 function clockMinutes(text: string, timeZone: string): number | undefined {
-  const match = /^(\d{1,2}):(\d{2})\s*(am|pm)?$/i.exec(text.trim())
+  const match = /^(\d{1,2})(?::(\d{2}))?\s*(am|pm)?$/i.exec(text.trim())
   if (!match) {
     if (!/^\d{4}-\d{2}-\d{2}T/.test(text)) return undefined
     const instant = Option.getOrUndefined(DateTime.makeZoned(text, { timeZone }))
@@ -51,9 +53,9 @@ function clockMinutes(text: string, timeZone: string): number | undefined {
     return parts.hour * 60 + parts.minute
   }
   const hour = Number(match[1])
-  const minutes = Number(match[2])
+  const minutes = Number(match[2] ?? 0)
   const period = match[3]?.toLowerCase()
-  if (hour > 23 || minutes > 59 || (period && (hour < 1 || hour > 12))) return undefined
+  if (hour > 23 || minutes > 59 || (!period && match[2] === undefined) || (period && (hour < 1 || hour > 12))) return undefined
   return (period ? hour % 12 + (period === "pm" ? 12 : 0) : hour) * 60 + minutes
 }
 
@@ -102,6 +104,57 @@ export function tabletWatches(plans: readonly ReminderItem[], timeZone: string, 
       ready: item.ready,
       lastContactMin: Math.floor(lastSeen / minute),
     }))
+}
+
+// spec/cloud/enclave.md, "The household works out a sleeping tablet's alarms by the calendar's own rule"
+export function tabletAlarms(plans: readonly ReminderItem[], timeZone: string, now: number) {
+  const local = Option.getOrUndefined(DateTime.makeZoned(now, { timeZone }))
+  if (!local) return []
+  const today = Date.parse(DateTime.formatIsoDate(local))
+  const alarms = new Map<number, { at: number; weekly: boolean }>()
+  const add = (at: number | undefined, weekly: boolean) => {
+    if (at !== undefined && Number.isSafeInteger(at) && at > now && !alarms.get(at)?.weekly) alarms.set(at, { at, weekly })
+  }
+  for (const plan of plans) {
+    const minutes = clockMinutes(plan.timeIso, timeZone)
+    if (minutes === undefined) continue
+    const instant = (date: number) => {
+      const zoned = Option.getOrUndefined(DateTime.makeZoned(date + minutes * minute, { timeZone, adjustForTimeZone: true }))
+      return zoned && DateTime.toEpochMillis(zoned)
+    }
+    const dated = /^\d{4}-\d{2}-\d{2}T/.test(plan.timeIso) ? Option.getOrUndefined(DateTime.makeZoned(plan.timeIso, { timeZone })) : undefined
+    const start = plan.startDate ?? (dated ? DateTime.formatIsoDate(dated) : undefined)
+    const first = start ? Date.parse(start) : today
+    const deadline = Date.parse(plan.snoozedUntilIso ?? "") || 0
+    const state = plan.done || plan.outcome === "Done" ? "Done" as const
+      : plan.outcome === "Skipped" || plan.outcome === "Missed" ? plan.outcome
+      : deadline ? "Snoozed" as const : plan.outcome === "Reminded" ? "Reminded" as const : "Upcoming" as const
+    const active = state !== "Upcoming" && plan.outcomeDate ? Date.parse(plan.outcomeDate) : today
+    const weekly = plan.recurrence !== "Once"
+    if (state === "Snoozed") add(deadline, false)
+    if (active < today) {
+      const at = instant(active)
+      if (at !== undefined && tabletAsk(state, weekly, at, deadline, now).onceMore) add(at + reaskAfter, false)
+    }
+    const from = Math.max(today, first)
+    for (let offset = 0; offset < 7; offset++) {
+      const date = from + offset * day
+      if (plan.recurrence === "Once" && date !== first) break
+      if (plan.recurrence === "OnDays" && !plan.days?.includes(String(new Date(date).getUTCDay()))) continue
+      const at = instant(date)
+      if (at === undefined) continue
+      const that = date === active ? state : plan.history?.[new Date(date).toISOString().slice(0, 10)] ?? "Upcoming"
+      const ask = tabletAsk(that, weekly, at, date === active ? deadline : 0, now)
+      if (ask.atItsTime) add(at, weekly)
+      if (ask.onceMore) add(at + reaskAfter, weekly && !ask.fromNextWeek)
+      if (ask.fromNextWeek) {
+        const following = instant(date + 7 * day)
+        add(following, true)
+        add(following && following + reaskAfter, true)
+      }
+    }
+  }
+  return [...alarms.values()].sort((a, b) => a.at - b.at)
 }
 
 effect function alertPhones(tx: EnclaveDbQueryable, householdId: string) {

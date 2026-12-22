@@ -389,7 +389,7 @@ another cause; the state is one of upstream's `unavailable`, `stopped`, `startin
 for `dumpsys activity services` to show that service of Grace's in the foreground; `{ "leaveFor":
 "android.settings.<ACTION>" }` opens that Android settings page over Grace, asks Android to kill her
 background processes (`am kill`), fails unless her process is the same one, and opens her again.
-Nine steps reach the host directly: `{ "evaluate": "<expression>", "returns": <JSON> }` awaits the
+Twelve steps reach the host directly: `{ "evaluate": "<expression>", "returns": <JSON> }` awaits the
 expression in Grace's page and fails unless its value is that JSON, and `{ "evaluate": "<expression>",
 "rejects": "<code>" }` unless it rejects with that code; `{ "grant": "android.permission.<NAME>" }`
 grants Grace that permission, as the person's Allow would; `{ "forget": "<SSID>" }` forgets that
@@ -399,7 +399,7 @@ UI (`com.android.systemui`), such as Save in Settings' "Save this network?" dial
 the person would, first acknowledging System UI's first-use "Viewing full screen" notice and
 Android's "Wait" on a slow app, as the BillWorld walk does; `{ "notification": "<title>" }` opens
 Android's settings over Grace, waits up to five minutes for a notification of hers with that title, and
-opens her again; `browse` and `inFront`, described below; `{ "restart": "force-stop" }` force-stops Grace, opens Home and walks on in her new
+opens her again; `browse`, `inFront`, `chimed`, `network` and `look`, described below; `{ "restart": "force-stop" }` force-stops Grace, opens Home and walks on in her new
 process; `{ "restart": "reboot" }` restarts the emulator, sends no Home command and fails unless Grace
 opens by herself and is pinned. A
 failed wait or step names the page's address, visibility, current rail item, opening text and the
@@ -411,7 +411,14 @@ and joining it again through Android's Save dialog, `wifi-password.json` the pag
 network with its password, and `records.json` the record store, reminders and signed-out Files
 refusal. `kiosk.json` restarts the emulator and checks that Grace is still managed, pinned and Home. `due-reminder.json` saves a reminder, opens a website in the tablet's browser with
 `{ "browse": "https://…" }`, and waits up to four minutes with `{ "inFront": "Grace" }`, which keeps the
-display on, for the reminder to bring her back, still pinned. It needs an image with a browser. On a disposable emulator signed in to its own QA account, `files.json` saves a PDF, reopens
+display on, for the reminder to bring her back, still pinned. `"withinMinutes": <1-20>` beside `inFront`
+waits that long instead. It needs an image with a browser. `reminders.json` mutes the tablet, saves a
+reminder, runs Grace's background look with `{ "look": "reminders" }` (`cmd jobscheduler run -f`) while the
+browser is in front, and checks with `{ "chimed": 1 }` that `dumpsys audio` shows at least one alarm sound
+from her process; it then taps Later, turns the network off with `{ "network": "off" }` (airplane mode),
+force-stops her, and waits the fifteen minutes for the reminder to ask again. It checks that Android was
+given the sound, not that a person hears it, and it turns airplane mode off when it ends. It runs signed
+out, so the look finds no household. On a disposable emulator signed in to its own QA account, `files.json` saves a PDF, reopens
 it after a process restart, renders its page and removes the file by its returned ID.
 
 `wifi-password.json` needs an emulator whose only access point is that WPA2 network. Boot it first,
@@ -513,7 +520,7 @@ storage (`no backup`, as `res/xml/data_extraction_rules.xml` says), registered b
 
 | Bridge | Class | Keeps |
 |---|---|---|
-| `GraceRecords` | `GraceRecordStorePlugin` | the named durable records: `commitments`, `preferences`, `setup`, `memory` and `calendar`, each one file under `files/records/` |
+| `GraceRecords` | `GraceRecordStorePlugin` | the named durable records: `commitments`, `preferences`, `setup`, `memory`, `calendar`, `reminders`, `reminder-plans` (the last household list) and `google-appointments` (the last Home calendar read), each one file under `files/records/` |
 | `GraceReminders` | `GraceRemindersPlugin` | upstream's reminder engine (`plugin-native-reminders`, the `eliza-reminders` module) |
 | `GraceFiles` | `GraceFiles` | the signed-in account’s library of photos and PDFs under `no_backup/grace-files/` |
 
@@ -531,13 +538,18 @@ G, while her page, or her whole process, is gone. It holds `USE_EXACT_ALARM` (ca
 so Android 13 and later ring it on time; on Android 12 it asks for `SCHEDULE_EXACT_ALARM`, and without
 it the engine falls back to an inexact alarm. Its receiver re-arms every reminder after a boot, an
 update, or a change of time or time zone. On a tablet Grace manages, a reminder due while she is not in
-front posts nothing: `GraceDueWake` lights the display with a wake lock, plays a chime as an alarm and
-opens her with the sheet by the device owner's right to open an activity; `MainActivity` also calls
+front posts nothing: `GraceDueWake` lights the display with a wake lock, has `GraceDueChime` play its soft
+sound file as an alarm and opens her with the sheet by the device owner's right to open an activity; `MainActivity` also calls
 `setTurnScreenOn` for that opening, in case Android refuses the wake lock's wake. The manifest declares
 `TURN_SCREEN_ON`, but that does not grant it: Android gives it to system apps, or through its "Turn
 screen on" special access. If Grace has not appeared after five seconds it lights and chimes once more. A
-PIN, password or pattern keeps the sheet behind the lock screen. On any other tablet it starts no activity.
-An alarm that rings while she is in front, and each return to the front, sends her page `tabletDue`; the
+PIN, password or pattern keeps the sheet behind the lock screen. On any other tablet it starts no activity:
+a due reminder posts to the silent `grace-reminders-due-chimed` channel and chimes, with a full-screen intent
+where Android allows `USE_FULL_SCREEN_INTENT`, and a due appointment keeps the usual channel and its sound.
+While she is not in front, `GraceReminderRefreshJob` asks the household about every fifteen minutes for the
+`tabletAlarms` beside its reminders. It writes only those times to the alarm store, and the list itself to the
+private `reminder-plans` record that an offline start reads; a 403 clears both. Android decides when a job runs,
+so a late change can miss a sleeping tablet. An alarm that rings while she is in front, and each return to the front, sends her page `tabletDue`; the
 page reads the clock again and calls `clearTabletDue` once the sheet shows or no reminder is due.
 Notifications need `POST_NOTIFICATIONS`, which the engine asks for at the first reminder. The engine
 keeps its reminders, with their revisions, in its own preferences file; the routes of notification

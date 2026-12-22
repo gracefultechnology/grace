@@ -1,7 +1,7 @@
 // spec/cloud/enclave.md, "Story: Route Zone-1 HIPAA enclave endpoints with BAA and sender admission"; spec/concierge/medicationsAndRefills.md, "Story: Keep the list of medicines and look up labels without identity"; spec/concierge/medicationsAndRefills.md, "The household takes a medicine off the list"; spec/concierge/medicationsAndRefills.md, "Story: Refill a medicine with my own tap"; spec/app/calendar.md, "Story: Be reminded at the time and say I did it"; spec/platform/phiEnclave.md, "Story: Cryptographically shred a household's H-DEK on deletion while keeping 6-year WORM audits"; spec/platform/zoneTwoBoundary.md, "Story: Scrub all outbound Zone-2 requests with a fail-closed per-vendor allowlist"; spec/shared/calling.md, "Story: Call someone from the tablet"; spec/platform/wellnessAndEnrichment.md, "Story: Offer senior-paced proactive daily check-ins respecting quiet hours, snooze and opt-out"; spec/platform/deviceHardening.md, "Story: Verify platform attestation before issuing mTLS leases and block cleartext traffic"; spec/platform/nonSamdGuardrails.md, "Story: Export B2B clinician questionnaires strictly unscored and raw-capture-only"
 import { afterAll, assert, beforeAll, describe, it } from "@effect/vitest"
 import { TestClock } from "effect/testing"
-import { checkDueReminder } from "../../src/reminderClock.vibe"
+import { checkDueReminder, tabletAlarms } from "../../src/reminderClock.vibe"
 import { NodeFileSystem } from "@effect/platform-node"
 import { Store, storeLayer } from "@elizaos/cloud-worker"
 import { OutboundVoiceProvider } from "@repo/concierge"
@@ -661,12 +661,40 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
       })
       try expectDeep(saved.status, 200)
       const caregiver = () => invokeRoute({ method: "GET", path, account: primary })
-      try owner("bad/zone")
+      try expectDeep((try owner("bad/zone")).body.tabletAlarms, undefined)
       const unlinked = (try caregiver()).body
       try expectDeep([unlinked.tabletWatches, unlinked.tabletDay], [undefined, undefined])
       const linked = try owner("America/New_York")
       try expectDeep(linked.body.serverNowMs, try Clock.currentTimeMillis, "The server reports the test clock")
       try expectDeep([linked.body.tabletWatches, linked.body.revision], [undefined, saved.body.revision])
+      // spec/app/calendar.md, "A sleeping tablet looks for changed reminders about every fifteen minutes"
+      const firstWalk = Date.parse("2024-12-09T13:00:00Z")
+      const asks = (at: number) => [{ at, weekly: true }, { at: at + 30 * 60_000, weekly: true }]
+      try expectDeep(linked.body.tabletAlarms, [0, 1, 2, 3, 4, 5, 6].flatMap((n) => [
+        ...asks(firstWalk + n * 86_400_000), ...(n === 1 ? asks(Date.parse("2024-12-11T00:00:00Z")) : []),
+      ]), "The tablet's alarms are times only, in the tablet's own zone")
+      try expectDeep((try caregiver()).body.tabletAlarms, undefined, "Only her tablet is given its alarms")
+      // spec/cloud/enclave.md, "The household works out a sleeping tablet's alarms by the calendar's own rule"
+      const pills = { id: "pills", title: "Private pills", timeIso: "9:00 am", startDate, outcomeDate: startDate, recurrence: "Once" } as const
+      const alarmsAt = (now: string, plan: Parameters<typeof tabletAlarms>[0][number]) =>
+        tabletAlarms([plan], "America/New_York", Date.parse(now)).map(({ at, weekly }) => `${new Date(at).toISOString().slice(0, 16)}${weekly ? " weekly" : ""}`)
+      const eachDay = (days: readonly string[], ...times: readonly string[]) => days.flatMap((date) => times.map((time) => `${date}T${time} weekly`))
+      const tenPast = "2024-12-09T14:10:00Z"
+      try expectDeep(alarmsAt(tenPast, { ...pills, outcome: "Reminded" }), ["2024-12-09T14:30"], "Ask once more half an hour later")
+      try expectDeep(alarmsAt("2024-12-09T14:30:00Z", { ...pills, outcome: "Reminded" }), [], "Never set an alarm for a time that has come")
+      try expectDeep(alarmsAt(tenPast, { ...pills, snoozedUntilIso: "2024-12-09T14:25:00Z" }), ["2024-12-09T14:25", "2024-12-09T14:30"], "Later, then once more")
+      try expectDeep(alarmsAt(tenPast, { ...pills, snoozedUntilIso: "2024-12-09T14:40:00Z" }), ["2024-12-09T14:40"], "Later takes the place of the second asking")
+      for (const outcome of ["Done", "Skipped", "Missed"] as const) {
+        try expectDeep(alarmsAt(tenPast, { ...pills, outcome }), [], `${outcome} asks no more`)
+        try expectDeep(alarmsAt(tenPast, { ...pills, outcome, recurrence: "OnDays", days: ["1"] }),
+          eachDay(["2024-12-16"], "14:00", "14:30"), `${outcome} waits for next week`)
+      }
+      try expectDeep(alarmsAt("2024-12-10T05:05:00Z", { ...pills, timeIso: "11:50 pm", outcome: "Reminded" }), ["2024-12-10T05:20"], "Ask once more after midnight")
+      const daily = { id: "daily", title: "Private walk", timeIso: "8:00 am", startDate, recurrence: "Daily" } as const
+      try expectDeep(alarmsAt("2025-03-08T17:00:00Z", daily),
+        eachDay(["2025-03-09", "2025-03-10", "2025-03-11", "2025-03-12", "2025-03-13", "2025-03-14", "2025-03-15"], "12:00", "12:30"), "Eight in the morning stays eight when the clocks go forward")
+      try expectDeep(alarmsAt("2024-11-02T17:00:00Z", { ...daily, startDate: "2024-11-01" }),
+        eachDay(["2024-11-03", "2024-11-04", "2024-11-05", "2024-11-06", "2024-11-07", "2024-11-08", "2024-11-09"], "13:00", "13:30"), "And when they go back")
       // spec/companion/todayDigest.md, "Only her reminders and appointments enter Today, each within the care plan's detail, and a health score never does"
       try expectDeep((try caregiver()).body.tabletDay, "2024-12-09", "Companion reads the tablet's own day")
       const dueMin = Date.parse("2024-12-09T13:00:00Z") / 60_000

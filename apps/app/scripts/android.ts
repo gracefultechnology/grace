@@ -16,7 +16,8 @@ import { generateAndroidConsumerHost } from "@elizaos/os/android/consumer-host.m
 import { manifestFacts, parseApkSignerDigest } from "@elizaos/os";
 import { resolveAndroidSdkRoot, resolveJavaHome } from "@elizaos/os/android/toolchain.ts";
 import config, { androidPaths, CloudProfile, cloudProfiles, standaloneProfile } from "../capacitor.config.ts";
-import { dueArrivalMs, dueDisplayMs } from "../gen/app__notices.ts";
+import { lookEveryMs } from "../gen/app__calendar.ts";
+import { chimeFloorPercent, dueArrivalMs, dueDisplayMs } from "../gen/app__notices.ts";
 import { agentRestMs, lowBatteryIdleMs, lowBatteryPercent, recoveredBatteryPercent } from "../gen/app__shell.ts";
 import { nightEndsHour, nightStartsHour, wakeRetryLimit, wakeRetryMs } from "../gen/app__wake.ts";
 import { stageWebsiteBrowser } from "./website-twins.ts";
@@ -371,15 +372,18 @@ const Step = Schema.Union([
   Schema.Struct({ approve: Schema.NonEmptyString }),
   Schema.Struct({ notification: Schema.String.check(Schema.isPattern(/^[\w ,.-]+$/)) }),
   Schema.Struct({ browse: Schema.String.check(Schema.isPattern(/^https:\/\/[\w.-]+\/[\w./-]*$/)) }),
-  Schema.Struct({ inFront: Schema.Literal("Grace") }),
+  Schema.Struct({ inFront: Schema.Literal("Grace"), withinMinutes: Schema.optional(Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 20 }))) }),
+  Schema.Struct({ chimed: Schema.Int.check(Schema.isBetween({ minimum: 1, maximum: 5 })) }),
+  Schema.Struct({ network: Schema.Literals(["off", "on"]) }),
+  Schema.Struct({ look: Schema.Literal("reminders") }),
   Schema.Struct({ instrumented: Schema.String.check(Schema.isPattern(/^[\w.]+(,[\w.]+)*$/)) }),
   Schema.Struct({ restart: Schema.Literals(["force-stop", "reinstall", "reboot"]) }),
 ]);
 type Step = typeof Step.Type;
-type OnDevice = Extract<Step, { service: string } | { leaveFor: string } | { key: string } | { battery: number } | { power: typeof PowerReading.Type } | { grant: string } | { forget: string } | { approve: string } | { notification: string } | { browse: string } | { inFront: string } | { instrumented: string }>;
+type OnDevice = Extract<Step, { service: string } | { leaveFor: string } | { key: string } | { battery: number } | { power: typeof PowerReading.Type } | { grant: string } | { forget: string } | { approve: string } | { notification: string } | { browse: string } | { inFront: string } | { chimed: number } | { network: string } | { look: string } | { instrumented: string }>;
 type Touch = Extract<Step, { touch: string }>;
 type InSession = Exclude<Step, { restart: string }>;
-const isOnDevice = (step: InSession): step is OnDevice => "service" in step || "leaveFor" in step || "key" in step || "battery" in step || "power" in step || "grant" in step || "forget" in step || "approve" in step || "notification" in step || "browse" in step || "inFront" in step || "instrumented" in step;
+const isOnDevice = (step: InSession): step is OnDevice => "service" in step || "leaveFor" in step || "key" in step || "battery" in step || "power" in step || "grant" in step || "forget" in step || "approve" in step || "notification" in step || "browse" in step || "inFront" in step || "chimed" in step || "network" in step || "look" in step || "instrumented" in step;
 const Benchmark = Schema.Struct({
   taskId: Schema.NonEmptyString,
   intent: Schema.NonEmptyString,
@@ -709,6 +713,8 @@ function buildAndroid({
         { name: "NIGHT_ENDS_HOUR", type: "int" as const, value: nightEndsHour },
         { name: "DUE_ARRIVAL_MS", type: "int" as const, value: dueArrivalMs },
         { name: "DUE_DISPLAY_MS", type: "int" as const, value: dueDisplayMs },
+        { name: "CHIME_FLOOR_PERCENT", type: "int" as const, value: chimeFloorPercent },
+        { name: "REMINDER_LOOK_EVERY_MS", type: "int" as const, value: lookEveryMs },
         ...Object.entries({
           CLOUD_PROFILE: cloudProfile, CLOUD_ENVIRONMENT: selected.environment, CLOUD_API_ORIGIN: selected.apiOrigin,
           CLOUD_WEB_ORIGIN: selected.webOrigin, CLOUD_CALLBACK_PATH: selected.callbackPath,
@@ -1569,6 +1575,34 @@ async function withBatterySimulation(serial: typeof EmulatorSerial.Type, journey
   }
 }
 
+const reminderLookJob = 0x475252;
+
+async function observeChimes(serial: typeof EmulatorSerial.Type, pid: string, expected: number) {
+  const deadline = performance.now() + 15_000;
+  for (;;) {
+    const report = await shell(serial, "dumpsys audio | grep 'player piid:' || true");
+    const players = new Set([...report.matchAll(/new player piid:(\d+) uid\/pid:\d+\/(\d+)/g)].flatMap(([, player, owner]) => owner === pid ? [player] : []));
+    const chimed = new Set(report.split("\n").filter((line) => line.includes("USAGE_ALARM")).map((line) => /player piid:(\d+)/.exec(line)?.[1]).filter((player) => player !== undefined && players.has(player)));
+    if (chimed.size >= expected) return;
+    if (performance.now() >= deadline) throw new Error(`Android heard ${chimed.size} chimes from Grace, expected at least ${expected}`);
+    await delay(500);
+  }
+}
+
+async function setNetwork(serial: typeof EmulatorSerial.Type, network: "off" | "on") {
+  const [change, mode] = network === "off" ? ["enable", "enabled"] : ["disable", "disabled"];
+  await shell(serial, `cmd connectivity airplane-mode ${change} && until [ "$(cmd connectivity airplane-mode)" = ${mode} ]; do sleep 1; done`, 60);
+}
+
+async function withNetworkRestored(serial: typeof EmulatorSerial.Type, journey: () => Promise<void>) {
+  if ((await shell(serial, "cmd connectivity airplane-mode")).trim() !== "disabled") throw new Error("An exercise that turns the network off needs an emulator with airplane mode off");
+  try {
+    await journey();
+  } finally {
+    await setNetwork(serial, "on");
+  }
+}
+
 async function onDevice(serial: typeof EmulatorSerial.Type, pid: string, step: OnDevice, cloudProfile: CloudProfile) {
   if ("battery" in step) {
     const source = step.charging ? "cmd battery set usb 1 && cmd battery set status 2" : "cmd battery set status 3 && cmd battery unplug";
@@ -1633,7 +1667,16 @@ async function onDevice(serial: typeof EmulatorSerial.Type, pid: string, step: O
     return;
   }
   if ("inFront" in step) {
-    await shell(serial, `until ${resumed} | grep -qF '${activity}'; do input keyevent KEYCODE_WAKEUP; sleep 1; done`, 240);
+    await shell(serial, `until ${resumed} | grep -qF '${activity}'; do input keyevent KEYCODE_WAKEUP; sleep 1; done`, (step.withinMinutes ?? 4) * 60);
+    return;
+  }
+  // spec/app/notices.md, "A due reminder chimes softly once each time it asks, even on a muted tablet"
+  if ("chimed" in step) return observeChimes(serial, pid, step.chimed);
+  if ("network" in step) return setNetwork(serial, step.network);
+  // spec/app/calendar.md, "A sleeping tablet looks for changed reminders about every fifteen minutes"
+  if ("look" in step) {
+    const report = await shell(serial, `cmd jobscheduler run -f ${identity.appId} ${reminderLookJob}`);
+    if (!report.includes("Running job")) throw new Error(`Android did not run Grace's look at her reminders: ${report}`);
     return;
   }
   await unpin(serial);
@@ -1788,7 +1831,7 @@ async function deliver({ serial, exited }: Target, exercise: ReadonlyArray<Step>
     return events.length;
   };
   const journey = () => walk(serial, exercise, release, cloudProfile, benchmark);
-  await (exercise.some((step) => "battery" in step) ? withBatterySimulation(serial, journey) : journey()).catch(async (error: unknown) => {
+  await (exercise.some((step) => "battery" in step) ? withBatterySimulation(serial, journey) : exercise.some((step) => "network" in step) ? withNetworkRestored(serial, journey) : journey()).catch(async (error: unknown) => {
     responding(await anrs().catch(() => { throw error; }), error);
     throw error;
   });
