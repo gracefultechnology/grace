@@ -3,6 +3,7 @@ package technology.graceful.grace;
 
 import android.app.Activity;
 import android.app.admin.DevicePolicyManager;
+import android.content.Context;
 import android.content.Intent;
 import android.os.Bundle;
 import java.util.List;
@@ -10,17 +11,21 @@ import java.util.List;
 public final class GraceProvisioning extends Activity {
  @Override protected void onCreate(Bundle state) {
   super.onCreate(state);
-  String action = getIntent().getAction();
-  if (DevicePolicyManager.ACTION_GET_PROVISIONING_MODE.equals(action) && wholeTabletAllowed(getIntent())) {
-   setResult(RESULT_OK, new Intent().putExtra(DevicePolicyManager.EXTRA_PROVISIONING_MODE,
-    DevicePolicyManager.PROVISIONING_MODE_FULLY_MANAGED_DEVICE));
-  } else if (DevicePolicyManager.ACTION_ADMIN_POLICY_COMPLIANCE.equals(action) && GraceDeviceOwner.manages(this)) {
-   GraceDeviceOwner.apply(this);
-   setResult(RESULT_OK);
-  } else {
-   setResult(RESULT_CANCELED);
-  }
+  Intent answer = answer(this, getIntent());
+  setResult(answer == null ? RESULT_CANCELED : RESULT_OK, answer);
   finish();
+ }
+
+ static Intent answer(Context context, Intent asked) {
+  String action = asked.getAction();
+  if (DevicePolicyManager.ACTION_GET_PROVISIONING_MODE.equals(action) && wholeTabletAllowed(asked)) {
+   return new Intent().putExtra(DevicePolicyManager.EXTRA_PROVISIONING_MODE, DevicePolicyManager.PROVISIONING_MODE_FULLY_MANAGED_DEVICE);
+  }
+  if (DevicePolicyManager.ACTION_ADMIN_POLICY_COMPLIANCE.equals(action) && GraceDeviceOwner.manages(context)) {
+   GraceDeviceOwner.apply(context);
+   return new Intent();
+  }
+  return null;
  }
 
  private static boolean wholeTabletAllowed(Intent asked) {
