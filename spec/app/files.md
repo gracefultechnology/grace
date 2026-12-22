@@ -51,7 +51,7 @@ type FileKind = Photo | Video | Pdf | Scan
 type LibraryApp = Photos | Documents
 type FileOperation = NoFileOperation | ReadingCatalog | ReadingFile | Locating | SavingFiles | DeletingFile
   | RestoringFile | SendingToFamily
-type FileFeedback = NoFileFeedback | FilesSaved | FileDeleted | DeleteUndone | CatalogFailed | ContentFailed | WriteFailed
+type FileFeedback = NoFileFeedback | FilesSaved | FileDeleted | DeleteUndone | UndoFailed | CatalogFailed | ContentFailed | WriteFailed
   | NothingFound | SeveralMatches | SentToFamily | SendFailed
 type SavedFile = {
   id: str, kind: FileKind, name: str, origin: str, account: str, container: str,
@@ -69,6 +69,8 @@ type FileEffect = LoadLibrary({ owner: str, generation: int }) |
   ReadFile({ owner: str, generation: int, file: SavedFile }) |
   StoreFiles({ owner: str, generation: int, files: List[SavedFile] }) |
   RemoveFile({ owner: str, generation: int, id: str }) |
+  RestoreFile({ owner: str, generation: int, file: SavedFile }) |
+  ForgetFile({ owner: str, id: str }) |
   SharePhoto({ owner: str, file: SavedFile }) |
   SendToFamily({ owner: str, generation: int, file: SavedFile, member: str })
 type FilesResult = { state: Files, out: List[FileEffect] }
@@ -504,13 +506,13 @@ pure def writeResult(f: Files, fileReceipt: FileReceipt, by: FileActor): Files =
     page: if (deleting) 0 else f.page,
     removed: if (deleting) fileAt(f, f.pendingId) else if (restoring) emptyFile else f.removed,
     pending: NoFileOperation, pendingId: "", pendingFiles: List(), query: "", matches: List(),
-    feedback: if (not(fileReceipt.succeeded)) WriteFailed else if (deleting) FileDeleted else if (restoring) DeleteUndone else FilesSaved }
+    feedback: if (not(fileReceipt.succeeded)) (if (f.pending == RestoringFile) UndoFailed else WriteFailed) else if (deleting) FileDeleted else if (restoring) DeleteUndone else FilesSaved }
 pure def alwaysPendingImportValid(f: Files): bool =
   if (f.pending == SavingFiles or f.pending == RestoringFile)
     f.loaded and f.pendingFiles.length() > 0 and validCatalog(f.pendingFiles) and compatibleImport(f, f.pendingFiles)
   else f.pendingFiles == List()
 pure def stepFailedWriteKeepsLibrary(before: Files, via: str, after: Files): bool =
-  (via == "writeResult" and after.feedback == WriteFailed) implies after.entries == before.entries
+  (via == "writeResult" and (after.feedback == WriteFailed or after.feedback == UndoFailed)) implies after.entries == before.entries
 pure def sometimesSavedFiles(f: Files): bool = f.feedback == FilesSaved
 pure def sometimesWriteFailure(f: Files): bool = f.feedback == WriteFailed
 ```
@@ -564,9 +566,31 @@ pure val captureValues = Set(
 Delete in a photo's or a paper's viewer is her choice; there is no
 confirmation question. The file stays until the store acknowledges its
 removal; then the notice says "Photo deleted · Undo" or "Document deleted ·
-Undo". Undo, while that notice is the latest result, puts the same file
-back by the same acknowledged write as a save. Failure keeps the file and
-allows Retry. There is no folder manager, trash manager or editing surface.
+Undo". Behind that notice the store holds the file's own bytes, out of every
+list, search, preview and card. Undo asks the store to put those same bytes
+back, under the same identity, name and saved time, and only the store's
+answer brings the file back. When the store cannot, the notice says "This
+photo couldn’t be brought back" or "This document couldn’t be brought back",
+never that it is back, and still offers Undo. Deleting and undoing copy no
+file bytes and a held file keeps its place in the library's limit, so both
+work on a full tablet.
+
+The hold ends for good when the notice leaves by itself after the ten seconds
+every notice has ([Notices](./notices.md)), or sooner when she closes it, does
+anything else in Photos or Documents, or leaves them. The notice of a failed
+Undo has its own ten seconds. A restart ends the hold too, and brings nothing
+back. An Undo she has already tapped is finished even when she leaves at once.
+When the hold ends the store erases the bytes and every small picture made
+from them, and an erase that was cut short is finished the next time the store
+starts or opens.
+
+The family vault's copy of a paper goes when the hold ends, not at Delete, so
+Undo never leaves the family without it. A restart, a sign-out or a change of
+account while Undo is offered leaves that copy where it is, and so does
+leaving before the store has answered the Delete or the Undo.
+
+A delete the store could not finish keeps the file and allows Retry. There is
+no folder manager, trash manager or editing surface.
 Deleting the local copy does not delete its source message, revoke a sent
 attachment or alter transaction evidence. A later deliberate Save may import
 the source again.
@@ -580,19 +604,51 @@ pure def deleteFile(f: Files, id: str, generation: int, by: FileActor): FilesRes
   out: List(RemoveFile({ owner: f.owner, generation: f.generation + 1, id: f.selected }))
 }
 pure def canUndoDelete(f: Files, by: FileActor): bool =
-  by == FileUser and f.loaded and f.pending == NoFileOperation and f.feedback == FileDeleted and
+  by == FileUser and f.loaded and f.pending == NoFileOperation and
+  (f.feedback == FileDeleted or f.feedback == UndoFailed) and
   validFile(f.removed) and not(hasFile(f, f.removed.id)) and compatibleImport(f, List(f.removed))
 pure def undoDelete(f: Files, by: FileActor): FilesResult = {
   state: { ...f, pending: RestoringFile, pendingFiles: List(f.removed), generation: f.generation + 1, feedback: NoFileFeedback },
-  out: List(StoreFiles({ owner: f.owner, generation: f.generation + 1, files: List(f.removed) }))
+  out: List(RestoreFile({ owner: f.owner, generation: f.generation + 1, file: f.removed }))
+}
+pure def canForgetDeleted(f: Files, by: FileActor): bool =
+  (by == FileUser or by == FileHost) and f.pending == NoFileOperation and f.removed.id != ""
+pure def forgetDeleted(f: Files, by: FileActor): FilesResult = {
+  state: { ...f, removed: emptyFile,
+    feedback: if (f.feedback == FileDeleted or f.feedback == UndoFailed) NoFileFeedback else f.feedback },
+  out: List(ForgetFile({ owner: f.owner, id: f.removed.id }))
 }
 pure def stepOnlyAcknowledgedWritesChangeLibrary(before: Files, via: str, after: Files): bool =
   (via != "loadCatalog" and via != "writeResult" and via != "restartFiles") implies after.entries == before.entries
 pure def stepUndoBringsBackWhatWasDeleted(before: Files, via: str, after: Files): bool =
   (via == "writeResult" and after.feedback == DeleteUndone) implies before.pendingFiles.every(p => hasFile(after, p.id))
+pure def stepAFailedUndoKeepsTheHeldFile(before: Files, via: str, after: Files): bool =
+  (via == "writeResult" and after.feedback == UndoFailed) implies after.removed == before.removed
+pure def stepAForgottenFileCannotComeBack(before: Files, via: str, after: Files): bool =
+  via == "forgetDeleted" implies not(canUndoDelete(after, FileUser))
 pure def sometimesDeletedPhoto(f: Files): bool = f.feedback == FileDeleted and f.removed.kind == Photo
 pure def sometimesDeletedDocument(f: Files): bool = f.feedback == FileDeleted and isPaged(f.removed.kind)
 pure def sometimesDeleteUndone(f: Files): bool = f.feedback == DeleteUndone
+pure def sometimesUndoFailed(f: Files): bool = f.feedback == UndoFailed
+pure val eval_witness_sometimesUndoFailed = (
+  ("openFiles", "owner", Photos, FileUser),
+  ("loadCatalog", { owner: "owner", generation: 1, entries: List(samplePhoto, sampleOtherPhoto, samplePdf), succeeded: true, evidence: "catalog" }, FileStore),
+  ("openFile", "photo", FileUser),
+  ("contentResult", { owner: "owner", generation: 2, id: "photo", succeeded: true, evidence: "read" }, FileHost),
+  ("deleteFile", "photo", 2, FileUser),
+  ("writeResult", { owner: "owner", generation: 3, id: "photo", succeeded: true, evidence: "stored" }, FileStore),
+  ("undoDelete", FileUser),
+  ("writeResult", { owner: "owner", generation: 4, id: "", succeeded: false, evidence: "" }, FileStore)
+)
+pure val eval_witness_canForgetDeleted = (
+  ("openFiles", "owner", Photos, FileUser),
+  ("loadCatalog", { owner: "owner", generation: 1, entries: List(samplePhoto, sampleOtherPhoto, samplePdf), succeeded: true, evidence: "catalog" }, FileStore),
+  ("openFile", "photo", FileUser),
+  ("contentResult", { owner: "owner", generation: 2, id: "photo", succeeded: true, evidence: "read" }, FileHost),
+  ("deleteFile", "photo", 2, FileUser),
+  ("writeResult", { owner: "owner", generation: 3, id: "photo", succeeded: true, evidence: "stored" }, FileStore),
+  ("forgetDeleted", FileHost)
+)
 ```
 
 ### Sending a photo or a paper to family says Sent only once their phone has it
@@ -665,7 +721,7 @@ pure def sharePhoto(f: Files, id: str, generation: int, by: FileActor): FilesRes
 ### Close and restart stop previews without inventing a storage result
 
 Close returns Home and clears the preview while preserving the saved
-library and stops a slideshow. A loaded library can reopen while a write or
+library and stops a slideshow; it ends any Undo. A loaded library can reopen while a write or
 a send finishes; reopening does not change that pending request generation.
 Reads are cancelled; a storage operation or a send already dispatched may
 finish and report its matching result. Restart discards the view and reloads
@@ -679,6 +735,7 @@ pure def canCloseFiles(f: Files, by: FileActor): bool = by == FileUser and f.ope
 pure def closeFiles(f: Files, by: FileActor): Files =
   val reading = f.pending == ReadingCatalog or f.pending == ReadingFile or f.pending == Locating
   { ...f, opened: false, selected: "", contentReady: false, page: 0, slideshow: false, slide: 0,
+    feedback: if (f.feedback == FileDeleted or f.feedback == UndoFailed) NoFileFeedback else f.feedback,
     pending: if (reading) NoFileOperation else f.pending, pendingId: if (reading) "" else f.pendingId,
     generation: if (reading) f.generation + 1 else f.generation }
 pure def canRestartFiles(f: Files, by: FileActor): bool = by == FileHost and f.owner != ""
@@ -738,6 +795,7 @@ pure val fileReceiptValues = Set(
   { owner: "owner", generation: 2, id: "scan", succeeded: true, evidence: "read" },
   { owner: "owner", generation: 2, id: "familyPhoto", succeeded: true, evidence: "read" },
   { owner: "owner", generation: 4, id: "", succeeded: true, evidence: "restored" },
+  { owner: "owner", generation: 4, id: "", succeeded: false, evidence: "" },
   { owner: "owner", generation: 2, id: "photo", succeeded: false, evidence: "" },
   { owner: "owner", generation: 2, id: "", succeeded: true, evidence: "saved" },
   { owner: "owner", generation: 2, id: "", succeeded: false, evidence: "" },
@@ -787,5 +845,7 @@ pure val graceFilesPreviewCall: NB::NativeCall = { plugin: "GraceFiles", method:
 pure val graceFilesContentCall: NB::NativeCall = { plugin: "GraceFiles", method: "content", does: "contentResult", as: senderName(FileHost), platforms: Set(NB::Android, NB::Desktop), permissions: Set(NB::Filesystem), machine: reflected }
 pure val graceFilesSaveAttachmentsCall: NB::NativeCall = { plugin: "GraceFiles", method: "saveAttachments", does: "writeResult", as: senderName(FileStore), platforms: Set(NB::Android, NB::Desktop), permissions: Set(NB::Filesystem), machine: reflected }
 pure val graceFilesRemoveCall: NB::NativeCall = { plugin: "GraceFiles", method: "remove", does: "writeResult", as: senderName(FileStore), platforms: Set(NB::Android, NB::Desktop), permissions: Set(NB::Filesystem), machine: reflected }
+pure val graceFilesRestoreCall: NB::NativeCall = { plugin: "GraceFiles", method: "restore", does: "writeResult", as: senderName(FileStore), platforms: Set(NB::Android, NB::Desktop), permissions: Set(NB::Filesystem), machine: reflected }
+pure val graceFilesForgetCall: NB::NativeCall = { plugin: "GraceFiles", method: "forget", does: "", as: "", platforms: Set(NB::Android, NB::Desktop), permissions: Set(NB::Filesystem), machine: reflected }
 pure val graceFilesCaptureCall: NB::NativeCall = { plugin: "GraceFiles", method: "capture", does: "", as: "", platforms: Set(NB::Android), permissions: Set(NB::Camera, NB::Filesystem), machine: reflected }
 ```

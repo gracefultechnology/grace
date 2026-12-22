@@ -66,6 +66,14 @@ function undoNotice(text, undoKey) {
   G.notice({ i: axi('check', 30, 2.8), c: 'ok', t: text, l: '', b: [['Undo', undoKey, 1]], x: 'ntcx' }, 10000);
 }
 
+function undoFailNotice(text, undoKey) {
+  G.notice({ i: axi('alert', 30, 2.2), c: 'err', t: text, l: '', b: [['Undo', undoKey, 1]], x: 'ntcx' }, 10000);
+}
+
+function endUndo(undoKey) {
+  if (X.ntc && (X.ntc.b || []).some(([, key]) => key === undoKey)) X.ntc = null;
+}
+
 const share = { item: null, sending: null };
 
 function openShare(item) {
@@ -122,7 +130,7 @@ LAYER.act('share-retry', () => {
   sendToFamily(sending.name);
 });
 
-LAYER.provide('familyShare', { open: openShare, family: FAMILY, graceBeside, graceEvent, pendingNotice, failNotice, undoNotice });
+LAYER.provide('familyShare', { open: openShare, family: FAMILY, graceBeside, graceEvent, pendingNotice, failNotice, undoNotice, undoFailNotice, endUndo });
 
 const BILL_DUE = addD(D0, 1);
 const billDueWords = () => {
@@ -369,7 +377,14 @@ function spokenOf(doc) {
   return paperMeta.spoken ? paperMeta.spoken() : `This is ${titleOf(doc)}.`;
 }
 
-const state = { open: null, page: 0, scan: null, want: null, wantBack: null, from: null, picker: null, adding: false, deleting: false, reading: null, undo: null, finding: false };
+const state = { open: null, page: 0, scan: null, want: null, wantBack: null, from: null, picker: null, adding: false, deleting: false, reading: null, undo: null, undoFails: false, finding: false };
+LAYER.states('Documents', () => (state.undoFails ? [] : [{
+  label: 'Undo can’t bring a document back',
+  run: () => {
+    state.undoFails = true;
+  },
+}]));
+LAYER.provide('undone:gx-doc-undo', () => (state.undo && state.undoFails ? 'This document couldn’t be brought back.' : ''));
 LAYER.provide('documents', {
   open: (name, from) => {
     if (!docByName(name)) return false;
@@ -691,12 +706,17 @@ LAYER.act('doc-delete-yes', () => {
   state.undo = { index, doc: X.files.docs.splice(index, 1)[0] };
   state.open = null;
   X._key = null;
-  undoNotice('Paper deleted', 'gx-doc-undo');
+  undoNotice('Document deleted', 'gx-doc-undo');
 });
 LAYER.act('doc-undo', () => {
   const undo = state.undo;
   X.ntc = null;
   if (!undo) return;
+  if (state.undoFails) {
+    state.undoFails = false;
+    undoFailNotice('This document couldn’t be brought back', 'gx-doc-undo');
+    return;
+  }
   X.files.docs.splice(Math.min(undo.index, X.files.docs.length), 0, undo.doc);
   state.undo = null;
 });
@@ -880,6 +900,10 @@ LAYER.hook('axRender', (original) => () => {
     state.picker = null;
     state.from = null;
     state.deleting = false;
+  }
+  if (state.undo && (S.view !== 'documents' || state.open)) {
+    state.undo = null;
+    endUndo('gx-doc-undo');
   }
   lastView = S.view;
   original();

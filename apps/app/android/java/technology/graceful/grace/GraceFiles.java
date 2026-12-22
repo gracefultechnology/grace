@@ -68,7 +68,10 @@ public final class GraceFiles extends Plugin {
  private final ConcurrentHashMap<String, File> folderIndex = new ConcurrentHashMap<>();
  private static final String SOURCE_FILE = ".attachment-source";
  private static final long IMPORT_TTL = 5 * 60_000L;
+ private static final String HELD = ".held-";
+ private static final String LEGACY_REMOVED = ".removed-";
  private Stage staged;
+ private Held held;
  private record Lease(String token, String owner, CloudDeviceAccount.Session session) {}
  private record Source(String origin, String account, String container, String reference, String content) {
   static Source from(JSONObject value) throws JSONException {
@@ -80,6 +83,9 @@ public final class GraceFiles extends Plugin {
  private PendingImport pendingImport;
  private record PendingImport(String id, String ticket, CloudDeviceAccount.Session owner, long deadline) {}
  private record AttachmentSource(String identity, String sha, PendingImport request) {}
+ private record Held(Lease lease, File folder) {
+  boolean is(String id) { return folder.getName().equals(HELD + id); }
+ }
  private record Stage(Lease lease, String id, File temporary, JSObject entry, AttachmentSource source) {}
  private interface Work { void run() throws Exception; }
 
@@ -191,8 +197,8 @@ public final class GraceFiles extends Plugin {
   return new File(cacheDir(lease.owner()), id + "-" + file.lastModified() + "-" + file.length() + ".pages");
  }
 
- private void discardCacheFiles(Lease lease, String id) {
-  File dir = new File(getContext().getCacheDir(), "grace-file-cache/" + lease.owner());
+ private void discardCacheFiles(String owner, String id) {
+  File dir = new File(getContext().getCacheDir(), "grace-file-cache/" + owner);
   File[] matches = dir.listFiles((d, name) -> name.startsWith(id + "-") && (name.endsWith(".thumb") || name.endsWith(".pages")));
   if (matches != null) for (File match : matches) match.delete();
  }
@@ -215,6 +221,45 @@ public final class GraceFiles extends Plugin {
    if (child.isDirectory()) discardDirectory(child); else child.delete();
   }
   folder.delete();
+ }
+
+ private static File[] folders(File parent) {
+  File[] found = parent.listFiles(File::isDirectory);
+  return found == null ? new File[0] : found;
+ }
+
+ private void sweepFolder(String owner, File parent) {
+  for (File folder : folders(parent)) {
+   String name = folder.getName();
+   if (!name.startsWith(HELD) && !name.startsWith(LEGACY_REMOVED)) continue;
+   if (held != null && held.folder().equals(folder)) continue;
+   discardCacheFiles(owner, name.substring(name.indexOf('-') + 1));
+   discardDirectory(folder);
+  }
+  if (ID.matcher(parent.getName()).matches()) parent.delete();
+ }
+
+ // spec/app/files.md, "Delete takes the photo or paper away at once, with Undo, and does not delete its source email"
+ private void sweepDeleted() {
+  for (File owner : folders(new File(getContext().getNoBackupFilesDir(), "grace-files"))) {
+   sweepFolder(owner.getName(), owner);
+   for (File groups : folders(owner)) {
+    if (groups.getName().startsWith("mail-")) for (File batch : folders(groups)) sweepFolder(owner.getName(), batch);
+   }
+  }
+ }
+
+ private void forgetHeld() {
+  held = null;
+  sweepDeleted();
+ }
+
+ private int reserved() {
+  return held == null ? 0 : 1;
+ }
+
+ @Override public void load() {
+  disk.execute(this::sweepDeleted);
  }
 
  private static String kind(String name) {
@@ -317,14 +362,16 @@ public final class GraceFiles extends Plugin {
     }
     leases.put(lease.token(), lease);
    }
+   if (held != null && !held.lease().session().equals(session)) held = null;
+   sweepDeleted();
    call.resolve(new JSObject().put("lease", lease.token()));
   });
  }
 
  @PluginMethod public void close(PluginCall call) {
   Lease lease;
+  String token = call.getString("lease");
   synchronized (GracePasswordsOwner.class) {
-   String token = call.getString("lease");
    lease = token == null ? null : leases.remove(token);
    if (leases.isEmpty()) {
     folderIndex.clear();
@@ -333,6 +380,7 @@ public final class GraceFiles extends Plugin {
   }
   perform(call, () -> {
    if (lease != null && staged != null && staged.lease().equals(lease)) discard();
+   if (held != null && held.lease().token().equals(token)) forgetHeld();
    call.resolve();
   });
  }
@@ -404,10 +452,11 @@ public final class GraceFiles extends Plugin {
     byte[] jpeg = bytes.toByteArray();
     if (small && !isPdf && page == 0) {
      File target = thumbCacheFile(lease, id, file);
-     File temp = new File(cacheDir(lease.owner()), ".tmp-" + UUID.randomUUID() + ".thumb");
+     File temp = new File(cacheDir(lease.owner()), id + "-" + UUID.randomUUID() + ".tmp.thumb");
      try {
       Files.write(temp.toPath(), jpeg);
       Files.move(temp.toPath(), target.toPath(), StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+      if (!file.isFile()) target.delete();
      } catch (IOException ignored) {
       temp.delete();
      }
@@ -527,7 +576,7 @@ public final class GraceFiles extends Plugin {
   Lease lease = current(call);
   if (content == null) throw new IOException("File unavailable");
   File owned = library(lease);
-  if (catalog(lease).size() >= MAX_FILES) throw new IOException("Library is full");
+  if (catalog(lease).size() + reserved() >= MAX_FILES) throw new IOException("Library is full");
   return stage(call, lease, new File(owned, ".stage-" + UUID.randomUUID()), id, name, content, source);
  }
 
@@ -656,15 +705,55 @@ public final class GraceFiles extends Plugin {
    String id = call.getString("id", "");
    if (!ID.matcher(id).matches()) throw new IllegalArgumentException();
    File folder = folder(lease, id);
+   forgetHeld();
    if (folder != null) {
-    File removed = new File(library(lease), ".removed-" + id);
-    moveCurrent(call, lease, folder, removed);
+    File kept = new File(folder.getParentFile(), HELD + id);
+    moveCurrent(call, lease, folder, kept);
+    held = new Held(lease, kept);
     folderIndex.remove(folderKey(lease, id));
-    discardDirectory(removed);
-    discardCacheFiles(lease, id);
-    File group = folder.getParentFile();
-    if (!group.equals(library(lease))) group.delete();
+    discardCacheFiles(lease.owner(), id);
    }
+   call.resolve();
+  });
+ }
+
+ private Held held(Lease lease, String id) {
+  if (!ID.matcher(id).matches()) throw new IllegalArgumentException();
+  return held != null && held.lease().equals(lease) && held.is(id) ? held : null;
+ }
+
+ @PluginMethod public void restore(PluginCall call) {
+  Lease lease;
+  synchronized (GracePasswordsOwner.class) { lease = leases.get(call.getString("lease")); }
+  perform(call, () -> {
+   if (lease == null) throw new SecurityException();
+   String id = call.getString("id", "");
+   Held kept = held(lease, id);
+   if (kept == null) throw new IOException("File no longer held");
+   if (folder(lease, id) != null) throw new IOException("Already saved");
+   JSONObject metadata = metadata(kept.folder());
+   if (metadata != null) {
+    Source source = Source.from(metadata.getJSONObject("source"));
+    for (File saved : catalog(lease)) {
+     JSONObject other = metadata(saved);
+     if (other != null && source.equals(Source.from(other.getJSONObject("source")))) throw new IOException("Already saved");
+    }
+   }
+   JSObject entry = entry(lease, id, item(kept.folder()), false);
+   File folder = new File(kept.folder().getParentFile(), id);
+   synchronized (GracePasswordsOwner.class) {
+    if (!lease.session().equals(session())) throw new SecurityException();
+    Files.move(kept.folder().toPath(), folder.toPath(), StandardCopyOption.ATOMIC_MOVE);
+   }
+   held = null;
+   if (isLeaseActive(lease)) folderIndex.put(folderKey(lease, id), folder);
+   call.resolve(entry);
+  });
+ }
+
+ @PluginMethod public void forget(PluginCall call) {
+  perform(call, () -> {
+   if (held(current(call), call.getString("id", "")) != null) forgetHeld();
    call.resolve();
   });
  }
@@ -758,7 +847,7 @@ public final class GraceFiles extends Plugin {
      if (file != null) {
       if (!Arrays.equals(a.bytes(), Files.readAllBytes(file.toPath()))) throw new IOException("Attachment content changed");
      } else {
-      if (++count > MAX_FILES) throw new IOException("Library is full");
+      if (++count + reserved() > MAX_FILES) throw new IOException("Library is full");
       String id = UUID.randomUUID().toString();
       Stage staged = stage(call, lease, new File(pending, id), id, a.name(), new ByteArrayInputStream(a.bytes()), null);
       if (staged.entry().getInt("pages") != a.source().getInt("pages")) throw new IOException("Document page count changed");
