@@ -438,6 +438,37 @@ it("Website downloads, file chooser, and blocked sign-in", async () => {
   await verifyQa();
 });
 
+// spec/app/surface.md, "Story: Watch a website's video fullscreen"
+it("A website's video fills the screen until the website, or Grace appearing, ends it", async () => {
+  const device = androidPagePluginAtItsBoundary();
+  const { runtime, workspace } = await launch(device.plugin);
+  const video = () => {
+    const { shown, fullscreen } = runtime.runSync(Effect.flatMap(Effect.service(PageLayers), (m) => m.get()));
+    return { shown, fullscreen };
+  };
+  await userEvent.click(page.getByRole("button", { name: "Internet" }));
+  await userEvent.type(page.getByRole("textbox", { name: "Address" }), "example.com/video{Enter}");
+  await expect.poll(() => device.called("createSurface").length).toBe(1);
+  device.started("https://example.com/video");
+  device.finished("https://example.com/video");
+  await expect.poll(() => workspace().browser.tabs[0]?.load).toBe("Loaded");
+  await expect.poll(video).toEqual({ shown: true, fullscreen: false });
+
+  device.ask("fullscreenChanged", { active: true });
+  await expect.poll(video).toEqual({ shown: true, fullscreen: true });
+  device.ask("fullscreenChanged", { active: false });
+  await expect.poll(video).toEqual({ shown: true, fullscreen: false });
+
+  device.ask("fullscreenChanged", { active: true });
+  await expect.poll(video).toEqual({ shown: true, fullscreen: true });
+  await userEvent.click(page.getByRole("button", { name: "Ask Grace" }));
+  await expect.poll(video).toEqual({ shown: false, fullscreen: false });
+  device.ask("fullscreenChanged", { active: true });
+  device.ask("fileChooserRequested", { requestId: "fc-covered" });
+  await expect.poll(() => device.called("answerFileChooser")).toMatchObject([{ requestId: "fc-covered", open: false }]);
+  expect(video()).toEqual({ shown: false, fullscreen: false });
+});
+
 it.each(["later winner", "earlier winner", "tied latest", "changed scope", "mismatched detail", "wrong record kind", "ambiguous collection", "conflicting counts", "unclear count", "conflicting account", "private form", "newsletter list", "unverified account", "same-name account switch", "short dates", "public list"] as const)('Check the latest item across record pages ($0) (spec/app/workspace.md, "Story: Follow one reviewed plan across apps")', async (scenario) => {
   localStorage.clear();
   const status = scenario === "earlier winner" ? "cancelled" : "completed";

@@ -302,14 +302,15 @@ pure val addressValues = Set("", "https://example.org/")
 ### Only a running page's video fills the screen over Grace
 
 A website asks for fullscreen from its own page, which must be shown and
-running. Android then draws the video over Grace's whole window, and the
-video takes every touch: neither the page under it nor any Grace control
-takes one, so Ask Grace cannot be tapped until the video leaves. Each touch
-has exactly one taker: the video, the page or Grace. Grace's controls stay
-drawn and routed beneath the video and are there again when it ends, unless
-the page was recreated, after which the next request routes them again.
-Fullscreen ends whenever the page stops running: hidden, in the background,
-asleep or recreated.
+running. The surface reports it with `fullscreenChanged`, whose `active` is
+true when a video fills the screen and false when it leaves. Android then
+draws the video over Grace's whole window, and the video takes every touch:
+neither the page under it nor any Grace control takes one, so Ask Grace
+cannot be tapped until the video leaves. Each touch has exactly one taker:
+the video, the page or Grace. Grace's controls stay drawn and routed beneath
+the video and are there again when it ends, unless the page was recreated,
+after which the next request routes them again. Fullscreen ends whenever the
+page stops running: hidden, in the background, asleep or recreated.
 
 ```quint
 pure def canEnterFullscreen(l: PageLayer): bool = pageRuns(l) and not(l.fullscreen)

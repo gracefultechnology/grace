@@ -57,7 +57,7 @@ export const SitePermissionRequested = Schema.Struct({
   ...surface,
   requestId: Schema.NullOr(RequestKey),
   origin: Schema.NullOr(Url),
-  kinds: Schema.NonEmptyArray(Schema.Literals(["camera", "microphone", "location"])),
+  kinds: Schema.Array(Schema.Literals(["camera", "microphone", "location"])).check(Schema.isMinLength(1)),
   topFrame: Schema.Boolean
 })
 
@@ -70,9 +70,7 @@ export const ExternalLinkRequested = Schema.Struct({
   fallbackUrl: Schema.optional(Schema.NullOr(Schema.String))
 })
 
-export const NewWindowRequested = Schema.Struct({ ...surface, url: Url })
-
-export const FullscreenChanged = Schema.Struct({ ...surface, fullscreen: Schema.Boolean })
+export const FullscreenChanged = Schema.Struct({ ...surface, active: Schema.Boolean })
 
 export const IdentityProviderRequested = Schema.Struct({ ...surface, requestId: RequestKey, provider: Schema.Literals(["google", "facebook"]) })
 

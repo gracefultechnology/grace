@@ -569,10 +569,6 @@ effect function hearPageEvent(ctx: PageEventContext, event: PageEvent) {
   switch (event._tag) {
     case "Crashed": return try ctx.close(tab)
     case "Started": return try ctx.started(page, tab, event.url)
-    case "NewWindow": {
-      try report(ctx.workspace, { type: "changePage", browserInput: { tag: "OpenWindow", url: event.url } })
-      return
-    }
     // spec/app/surface.md, "Story: Watch a website's video fullscreen"
     case "Fullscreen": {
       const l = try ctx.layer.get()
