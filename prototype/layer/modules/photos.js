@@ -8,7 +8,7 @@ const PICTURES = { stage: 'Lily on stage at her recital', flowers: 'the daisies'
 
 const library = { state: 'reading' };
 const seen = new Set();
-const state = { slide: null, picker: null, undo: null, deleting: false, collageReplaced: false, compose: null, result: null };
+const state = { slide: null, picker: null, undo: null, undoFails: false, deleting: false, collageReplaced: false, compose: null, result: null };
 const camillaCollage = (() => {
   const inner = document.querySelector('#home .lc[data-app="Files"] .hfin');
   if (!inner) return '';
@@ -31,7 +31,13 @@ LAYER.states('Photos', () => (library.state === 'failed' ? [] : [{
   run: () => {
     library.state = 'failed';
   },
-}]));
+}, ...(state.undoFails ? [] : [{
+  label: 'Undo can’t bring a photo back',
+  run: () => {
+    state.undoFails = true;
+  },
+}])]));
+LAYER.provide('undone:gx-photo-undo', () => (state.undo && state.undoFails ? 'This photo couldn’t be brought back.' : ''));
 
 const photos = () => X.files.photos;
 const senderOf = (photo) => {
@@ -275,6 +281,11 @@ LAYER.act('photo-undo', () => {
   const undo = state.undo;
   X.ntc = null;
   if (!undo) return;
+  if (state.undoFails) {
+    state.undoFails = false;
+    share().undoFailNotice('This photo couldn’t be brought back', 'gx-photo-undo');
+    return;
+  }
   photos().splice(Math.min(undo.index, photos().length), 0, undo.photo);
   state.undo = null;
 });
@@ -393,6 +404,10 @@ LAYER.hook('axRender', (original) => () => {
     state.picker = null;
     state.deleting = false;
     state.result = null;
+  }
+  if (state.undo && (S.view !== 'photos' || viewerIndex() !== null || state.slide !== null)) {
+    state.undo = null;
+    share().endUndo('gx-photo-undo');
   }
   lastView = S.view;
   original();
