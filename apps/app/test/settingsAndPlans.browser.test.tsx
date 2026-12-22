@@ -152,6 +152,8 @@ it('Find a saved file and replace the request before Files loads (spec/app/files
       },
       content: () => Promise.reject(new Error("Search does not read file bytes")),
       remove: () => Promise.reject(new Error("Search does not remove files")),
+      restore: () => Promise.reject(new Error("Search does not restore files")),
+      forget: () => Promise.reject(new Error("Search does not remove files")),
     },
   }));
   await mount(runtime);
@@ -253,6 +255,11 @@ it('Remove the chosen saved photo (spec/app/files.md, "Story: Save, share and re
         removals.push(request.id);
         if (removals.length === 1) return Promise.reject(new Error("Device storage unavailable"));
         entries = [];
+        return Promise.resolve();
+      },
+      restore: () => Promise.reject(new Error("No photo is restored in this journey")),
+      forget: (request) => {
+        expect(request).toEqual({ lease, id: photo.id });
         return Promise.resolve();
       },
     },
