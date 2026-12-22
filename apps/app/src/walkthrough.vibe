@@ -1293,6 +1293,40 @@ effect function refuseStep(
   return { kind: "Refused", reason }
 }
 
+// spec/app/billCues.md, "Grace points at observed controls and leaves sign-in and consequential actions to me"
+effect function sitePermission(step: {
+  readonly request: StepWalkthroughRequest
+  readonly raw: ObservedPage
+  readonly resolvedId: string
+  readonly element: ObservedElement | undefined
+  readonly current: RedactedPageSummary
+  readonly workspace: Workspace
+}): (string | WalkthroughStepOutcome | undefined)!! {
+  const { request, raw, resolvedId, element, current, workspace } = step
+  if (request.operation === "scroll") return undefined
+  const siteElements = try Effect.orDie(Effect.try(() => siteElementsOf(raw)))
+  const matching = siteElements.filter((item) => item.nodeId === resolvedId)
+  if (matching.length !== 1 || !element?.targetSelector) return "That control is no longer uniquely visible on the website."
+  const enteringData = request.operation === "fill" || request.operation === "select"
+  if (enteringData && (URL.parse(tabUrl(activeTab(workspace.browser)))?.origin !== current.origin ||
+      (request.operation === "fill" && current.origin !== workspace.execution.origin))) {
+    return { kind: "BlockedOrigin", origin: current.origin }
+  }
+  const kind = matching[0].kind
+  const permitted = try Effect.orDie(Effect.try(() => request.operation === "fill" ? siteGraceMayFill(kind)
+    : request.operation === "select" ? siteGraceMayFill(kind) || siteGraceMayTap(kind) : siteGraceMayTap(kind)))
+  return permitted ? undefined : "Grace cannot perform this action on that control."
+}
+
+// spec/app/execution.md, "Actual readback establishes completion and a mismatch establishes a visible block"
+const stepOnPage = (request: StepWalkthroughRequest, raw: ObservedPage, element: ObservedElement | undefined, w: Workspace): UnclearStep => ({
+  target: `${element?.frame?.index ?? "main"}:${element?.targetSelector ?? normalizeTargetRef(request.target)}`,
+  valueRef: request.option ?? request.value ?? request.direction ?? "",
+  kind: operationKindFor(request.operation),
+  page: pageContent(raw),
+  asked: w.assistant.conversation.exchange,
+})
+
 effect function executeStep(deps: WalkthroughDeps, request: StepWalkthroughRequest): WalkthroughStepOutcome!! {
   const startedAt = try Clock.currentTimeMillis
   let w0 = try ensureCompactAndReady(deps)
@@ -1394,31 +1428,10 @@ effect function executeStep(deps: WalkthroughDeps, request: StepWalkthroughReque
       normalizedRequest = { ...request, option: optionMatch.label }
     }
   }
-  // spec/app/billCues.md, "Grace points at observed controls and leaves sign-in and consequential actions to me"
-  if (request.operation !== "scroll") {
-    const siteElements = try Effect.orDie(Effect.try(() => siteElementsOf(raw)))
-    const matching = siteElements.filter((item) => item.nodeId === resolvedId)
-    if (matching.length !== 1 || !element?.targetSelector) {
-      return try refuseStep(deps, baseTrace, startedAt, "That control is no longer uniquely visible on the website.")
-    }
-    const enteringData = request.operation === "fill" || request.operation === "select"
-    if (enteringData && (URL.parse(tabUrl(activeTab(w0.browser)))?.origin !== current.origin ||
-        (request.operation === "fill" && current.origin !== w0.execution.origin))) {
-      return { kind: "BlockedOrigin", origin: current.origin }
-    }
-    const kind = matching[0].kind
-    const permitted = try Effect.orDie(Effect.try(() => request.operation === "fill" ? siteGraceMayFill(kind)
-      : request.operation === "select" ? siteGraceMayFill(kind) || siteGraceMayTap(kind) : siteGraceMayTap(kind)))
-    if (!permitted) return try refuseStep(deps, baseTrace, startedAt, "Grace cannot perform this action on that control.")
-  }
+  const barred = try sitePermission({ request, raw, resolvedId, element, current, workspace: w0 })
+  if (barred !== undefined) return typeof barred === "string" ? try refuseStep(deps, baseTrace, startedAt, barred) : barred
   // spec/app/execution.md, "Actual readback establishes completion and a mismatch establishes a visible block"
-  const thisStep: UnclearStep = {
-    target: `${element?.frame?.index ?? "main"}:${element?.targetSelector ?? resolvedId}`,
-    valueRef: normalizedRequest.option ?? normalizedRequest.value ?? normalizedRequest.direction ?? "",
-    kind: operationKindFor(normalizedRequest.operation),
-    page: pageContent(raw),
-    asked: w0.assistant.conversation.exchange,
-  }
+  const thisStep = stepOnPage(normalizedRequest, raw, element, w0)
   const repeats = (try Ref.get(deps.unclearSteps)).some((unclearStep) => !mayTakeAgain(unclearStep, thisStep, request.tapped === true))
   if (repeats) {
     return try refuseStep(deps, baseTrace, startedAt, "You already sent this step, and the page did not show whether it worked. The page still shows the same, so it was not sent again. Tell the person, and wait until they ask for it again.")
