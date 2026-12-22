@@ -27,7 +27,8 @@ tapped, in the conversation's current generation and for the current work.
 Words in an email, on a page or in a file can never make her ask. A new
 question replaces the one before it, and every change to the question moves
 its revision, so a yes to an earlier question can never apply to a later one.
-While the person's yes is being applied, Grace cannot ask again.
+While the person's yes is being applied, Grace cannot ask again. A saved
+question the tablet cannot read whole is dropped, so she may ask it again.
 
 ```quint
 import request as R from "./request"
