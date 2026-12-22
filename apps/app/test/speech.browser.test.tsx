@@ -675,6 +675,9 @@ async function meteredSpeech(journey: SpeechJourney | typeof wakeJourney) {
       await press(talkControl);
       await press(continueTalk);
       await expect.poll(() => relay.heardFrames).toBeGreaterThan(0);
+      // spec/app/conversation.md, "Words she was saying when the microphone goes off are kept in her draft"
+      relay.turns = [{ type: "start-of-turn" }, { type: "transcript-update", transcript: "fixture half said" }];
+      await expect.element(page.getByRole("textbox", { name: "Message to Grace" })).toHaveValue("fixture half said");
       const visitPasswords = () => runtime.runPromise(Effect.flatMap(Workspaces, (machine) =>
         machine.send({ type: "visit", destination: "Passwords" }, sentBy("Person"))));
       await act(() => visitPasswords().then(() => undefined));
@@ -685,6 +688,7 @@ async function meteredSpeech(journey: SpeechJourney | typeof wakeJourney) {
       await expect.element(page.getByRole("textbox", { name: "Message to Grace" })).not.toBeInTheDocument();
       await expect.element(page.getByRole("button", { name: "Send", exact: true })).not.toBeInTheDocument();
       await expect.element(talkControl).not.toBeInTheDocument();
+      expect(workspace().assistant.conversation.draft).toBe("");
       const revision = workspace().assistant.conversation.draftRevision;
       await expect(runtime.runPromise(Effect.flatMap(Workspaces, (machine) =>
         machine.send({ type: "interact", input: { tag: "SendDraft", revision } }, sentBy("Person"))))).rejects.toBeDefined();

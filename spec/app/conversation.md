@@ -105,6 +105,7 @@ pure def alwaysListeningHasAnActiveExchange(c: Conversation): bool =
 Type preserves the complete unsent draft. If a submitted message is already
 being answered, it keeps that pending response and receives it as text with
 the mic off; changing input mode is not cancellation of the submitted message.
+Turning the microphone off in the middle of a sentence keeps what she said.
 `quiet` is also the container's
 operation when closing, pausing or leaving the visible conversation; it is
 accepted from a user control or the trusted lifecycle runtime.
@@ -779,12 +780,33 @@ The words heard so far are shown in the dock while she talks, for the current
 exchange only. They live in the host beside the microphone level, never in the
 draft or the transcript while she talks, and only the complete utterance
 becomes a request. Words that add to a request Grace is still thinking about show
-the same way. The one exception is a connection lost while she talks,
-which keeps them in the draft.
+the same way. When the microphone goes off while she talks, they are kept in the
+draft.
 
 ```quint
 pure def showsHeardWords(c: Conversation, token: int, owner: AudioOwner): bool =
   c.voice and (c.turn == Listening or joinsRequest(c)) and token == c.generation and owner == HumanAudio
+```
+
+### Words she was saying when the microphone goes off are kept in her draft
+
+She turns the microphone off, starts to type, a website takes the microphone, the
+voice service fails or ends, or the connection drops: however it ends, the words
+shown so far and not yet part of a request join the draft, after any words
+already there. She can change them and send them; nothing sends them for her. An
+answer Grace is already working on goes on. Nothing is kept from the Passwords
+card, beside a private field, of words that hold a secret, or from a
+conversation she has cleared.
+
+```quint
+pure def canKeepHeard(c: Conversation, token: int, text: str, by: ConversationActor): bool =
+  by == ConversationRuntime and token == c.generation and (c.turn == Ready or c.turn == Thinking) and
+  not(c.voice) and text != ""
+pure def keepHeard(c: Conversation, token: int, text: str, by: ConversationActor): Conversation =
+  { ...c, draft: text, draftRevision: c.draftRevision + 1 }
+pure def stepKeptWordsAreNeverSent(before: Conversation, via: str, after: Conversation): bool =
+  via == "keepHeard" implies
+    after.messages == before.messages and after.turn == before.turn and after.generation == before.generation and not(after.voice)
 ```
 
 ### Each speech failure has its own written explanation
@@ -870,12 +892,6 @@ pure def stepWaitingMessagesStayUntilSentOrRemoved(before: Conversation, via: st
   (via != "removeWaiting" and via != "answerAgain" and via != "newConversation") implies
     (after.waiting == before.waiting or (via == "waitToSend" and after.waiting == before.waiting.append(before.draft)))
 pure def sometimesMessageWaits(c: Conversation): bool = c.waiting.length() > 0
-pure def canKeepHeard(c: Conversation, token: int, text: str, by: ConversationActor): bool =
-  by == ConversationRuntime and token == c.generation and c.turn == Ready and not(c.voice) and text != ""
-pure def keepHeard(c: Conversation, token: int, text: str, by: ConversationActor): Conversation =
-  { ...c, draft: text, draftRevision: c.draftRevision + 1 }
-pure def stepKeptWordsAreNeverSent(before: Conversation, via: str, after: Conversation): bool =
-  via == "keepHeard" implies after.messages == before.messages and after.turn == Ready and not(after.voice)
 pure def lawNoInternetKeepsTheDraft(c: Conversation): bool =
   val told = speechFailure(c, c.generation, NoInternet, ConversationRuntime)
   told.draft == c.draft and told.draftRevision == c.draftRevision
@@ -935,7 +951,8 @@ pure def lawOfflineFailuresSpeakOfTheConnection(online: bool, onWifi: bool, fail
 ### A speech failure while she talks, Grace speaks, speech is paused or Grace is idle tells her and leaves Type usable
 
 The failure ends capture and any spoken reply, and writes its explanation in
-the transcript. The written reply, the draft and the current question stay.
+the transcript. The written reply, the draft and the current question stay, and
+words she was saying join the draft.
 Nothing reopens the microphone by itself. A failure while Grace is thinking is
 a response failure, not a speech failure. A website using the microphone is
 reported only while Grace's microphone is on; with it off there is nothing to

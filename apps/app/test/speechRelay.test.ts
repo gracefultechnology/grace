@@ -242,6 +242,45 @@ it.each([
   expect(said()).toEqual(expect.arrayContaining([...told]));
 });
 
+// spec/app/conversation.md, "Words she was saying when the microphone goes off are kept in her draft"
+it.each([
+  { ending: "she turns the microphone off", words: "Remind me to call Anna", draft: "Milk. Remind me to call Anna" },
+  { ending: "the voice service fails", words: "Remind me to call Anna", draft: "Milk. Remind me to call Anna" },
+  { ending: "the voice service ends", words: "Remind me to call Anna", draft: "Milk. Remind me to call Anna" },
+  { ending: "the connection drops", words: "Remind me to call Anna", draft: "Milk. Remind me to call Anna" },
+  { ending: "she turns the microphone off", words: "Use my card 4242 4242 4242 4242", draft: "Milk." },
+] as const)("Saying “$words”, then $ending: her draft is “$draft” and nothing is sent", async ({ ending, words, draft }) => {
+  const { relay, socket, asks, heard, talk, speak, said, send, connect, conversation } = await talking();
+  await send({ type: "interact", input: { tag: "TypeIntoChat" } }, "Person");
+  await send({ type: "interact", input: { tag: "EditDraft", text: "Milk." } }, "Person");
+  await send({ type: "interact", input: { tag: "DismissKeyboard" } }, "Person");
+  relay.turns = [{ type: "start-of-turn" }, { type: "transcript-update", transcript: words }];
+  await talk();
+  await soon(() => { speak(1); return heard() === undefined; }).toBe(false);
+  expect(conversation().draft).toBe("Milk.");
+  if (ending === "she turns the microphone off") await send({ type: "interact", input: { tag: "StopVoice" } }, "Person");
+  if (ending === "the voice service fails") socket().receive({ t: "error", code: "unavailable" });
+  if (ending === "the voice service ends") socket().receive({ t: "error", code: "closed" });
+  if (ending === "the connection drops") await connect("Offline");
+  await soon(() => [conversation().voice, conversation().draft]).toEqual([false, draft]);
+  expect([asks.length, said().some((text) => text.includes(words))]).toEqual([0, false]);
+});
+
+// spec/app/conversation.md, "Words she was saying when the microphone goes off are kept in her draft"
+it("Words added while Grace thinks are kept when the voice service ends, and Grace still answers what was sent", async () => {
+  const { relay, socket, asks, heard, talk, speak, said, send, conversation } = await talking();
+  relay.turns = spokenTurn("Call Anna");
+  await talk();
+  await soon(() => { speak(1); return said(); }).toEqual(["Call Anna"]);
+  await soon(() => asks.length).toBe(1);
+  relay.turns = [{ type: "start-of-turn" }, { type: "transcript-update", transcript: "on her mobile" }];
+  await soon(() => { speak(1); return heard(); }).toBe("on her mobile");
+  socket().receive({ t: "error", code: "closed" });
+  await soon(() => [conversation().voice, conversation().turn, conversation().draft]).toEqual([false, "Thinking", "on her mobile"]);
+  await send({ type: "interact", input: { tag: "Respond", token: conversation().generation, text: "I can help with that.", isQuestion: false, answers: [], audible: false } }, "Host");
+  expect([said(), asks.length, conversation().draft]).toEqual([["Call Anna", "I can help with that."], 1, "on her mobile"]);
+});
+
 // spec/app/conversation.md, "Talk and the wake phrase open cloud capture only for the current exchange"
 it("Words said before a slow service listens are each heard once, in order", async () => {
   const { relay, socket, talk, speak, levels, said } = await talking();
