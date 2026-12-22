@@ -845,6 +845,19 @@ async function renderConnectedTablet(options: Parameters<typeof application>[2])
   return runtime;
 }
 
+type TabletOptions = Omit<Extract<NonNullable<Parameters<typeof application>[2]>, { native: boolean }>, "native" | "enclaveOrigin">;
+
+const tabletAt = (now: number, options: TabletOptions) =>
+  ManagedRuntime.make(application(undefined, undefined, { native: true, enclaveOrigin: "https://enclave.grace.test", ...options }).pipe(Layer.provideMerge(Layer.effectDiscard(TestClock.setTime(now)).pipe(Layer.provideMerge(TestClock.layer())))));
+
+async function renderTabletAt(now: number, options: TabletOptions) {
+  const runtime = tabletAt(now, options);
+  const view = tabletView(runtime);
+  onTestFinished(() => view.dispose());
+  await view.render();
+  return runtime;
+}
+
 // spec/app/calendar.md, "An occurrence not answered within the hour is missed, and the family hears only of one they asked to"
 it("Household reminder outcomes retry after a failed write and never replace a caregiver answer", async () => {
   const householdId = "household-retry";
@@ -856,9 +869,7 @@ it("Household reminder outcomes retry after a failed write and never replace a c
   const writes: TabletEnclaveRequest[] = [];
   const reply = (body: object, status = 200) => Promise.resolve({ status, body: JSON.stringify(body) });
   let revision = 1;
-  const runtime = ManagedRuntime.make(application(undefined, undefined, {
-    native: true,
-    enclaveOrigin: "https://enclave.grace.test",
+  const runtime = await renderTabletAt(now, {
     account: {
       ...signedInTablet("retry-owner", "lease"),
       enclaveRequest: (req) => {
@@ -876,10 +887,7 @@ it("Household reminder outcomes retry after a failed write and never replace a c
         ] });
       },
     },
-  }).pipe(Layer.provideMerge(Layer.effectDiscard(TestClock.setTime(now)).pipe(Layer.provideMerge(TestClock.layer())))));
-  const view = tabletView(runtime);
-  onTestFinished(() => view.dispose());
-  await view.render();
+  });
   const care = await runtime.runPromise(Effect.service(CarePlatform));
   await expect.poll(() => writes.length).toBe(1);
   await act(() => runtime.runPromise(TestClock.adjust("16 seconds")));
@@ -913,9 +921,7 @@ it("Answers given offline survive a restart, reach the household once and in ord
   let loseReply = false;
   const answers: unknown[] = [];
   const reply = (body: object, status = 200) => Promise.resolve({ status, body: JSON.stringify(body) });
-  const open = () => ManagedRuntime.make(application(undefined, undefined, {
-    native: true,
-    enclaveOrigin: "https://enclave.grace.test",
+  const open = () => tabletAt(now, {
     account: {
       ...signedInTablet("offline-owner", "lease"),
       enclaveRequest: (req) => {
@@ -943,7 +949,7 @@ it("Answers given offline survive a restart, reach the household once and in ord
         return reply({ householdId, revision, reminders: kept });
       },
     },
-  }).pipe(Layer.provideMerge(Layer.effectDiscard(TestClock.setTime(now)).pipe(Layer.provideMerge(TestClock.layer())))));
+  });
   const sheet = (name: string) => page.getByRole("dialog", { name });
   const first = tabletView(open());
   try {
@@ -1007,9 +1013,7 @@ function awayFromHousehold(owner: string, reminders: readonly Record<string, unk
   };
   const open = (now: number) => {
     vi.setSystemTime(now);
-    return ManagedRuntime.make(application(undefined, undefined, {
-      native: true,
-      enclaveOrigin: "https://enclave.grace.test",
+    return tabletAt(now, {
       waitingReminders: {
         read: () => home.readable ? Promise.resolve({ ...home.record }) : Promise.reject(new Error("The tablet is busy")),
         write: ({ revision, value }) => {
@@ -1039,7 +1043,7 @@ function awayFromHousehold(owner: string, reminders: readonly Record<string, unk
           return reply({ householdId, revision: home.revision, reminders: home.reminders });
         },
       },
-    }).pipe(Layer.provideMerge(Layer.effectDiscard(TestClock.setTime(now)).pipe(Layer.provideMerge(TestClock.layer())))));
+    });
   };
   const goOffline = async () => {
     await expect.poll(() => home.reminders.find((item) => item.id === "walk")?.outcome).toBe("Reminded");
@@ -1056,7 +1060,14 @@ function awayFromHousehold(owner: string, reminders: readonly Record<string, unk
 const morningWalk = { id: "walk", title: "Walk to the park", startDate: "2026-12-07", timeIso: "08:00", recurrence: "Daily", tellFamily: false };
 const fiveMinutesLate = (date: string) => new Date(date + "T08:05:00").getTime();
 const dueWalk = page.getByRole("dialog", { name: "Walk to the park" });
-const answerWalk = (name: string) => act(() => userEvent.click(dueWalk.getByRole("button", { name })));
+
+async function answerAway(view: ReturnType<typeof tabletView>, goOffline: () => Promise<void>, name: string) {
+  await view.render();
+  await expect.element(dueWalk).toBeVisible();
+  await goOffline();
+  await act(() => userEvent.click(dueWalk.getByRole("button", { name })));
+  await expect.element(dueWalk).not.toBeInTheDocument();
+}
 
 // spec/app/calendar.md, "An answer or change made while the household can't be reached waits on the tablet and counts once"
 it("An offline Later, a new reminder and a deleted one arrive in order, and a title the family changed stays theirs", async () => {
@@ -1066,11 +1077,7 @@ it("An offline Later, a new reminder and a deleted one arrive in order, and a ti
   const first = open(now);
   const before = tabletView(first);
   try {
-    await before.render();
-    await expect.element(dueWalk).toBeVisible();
-    await goOffline();
-    await answerWalk("Later");
-    await expect.element(dueWalk).not.toBeInTheDocument();
+    await answerAway(before, goOffline, "Later");
     const care = await first.runPromise(Effect.service(CarePlatform));
     const evening = { timeLabel: "8:00 pm", recurrence: "Daily", tellFamily: false } as const;
     await act(() => first.runPromise(care.editTabletReminder("plants", { ...evening, title: "Water my plants" })));
@@ -1105,11 +1112,7 @@ it("The next day an offline answer counts for its own day, and a new time surviv
   const first = open(now);
   const before = tabletView(first);
   try {
-    await before.render();
-    await expect.element(dueWalk).toBeVisible();
-    await goOffline();
-    await answerWalk("I did it");
-    await expect.element(dueWalk).not.toBeInTheDocument();
+    await answerAway(before, goOffline, "I did it");
     const care = await first.runPromise(Effect.service(CarePlatform));
     await act(() => first.runPromise(care.editTabletReminder("plants", { title: "Water the plants", timeLabel: "9:00 pm", recurrence: "Daily", tellFamily: false })));
   } finally {
@@ -1138,11 +1141,7 @@ it("What the family answered before changing the time stands over an older offli
   const now = fiveMinutesLate("2026-12-07");
   const before = tabletView(open(now));
   try {
-    await before.render();
-    await expect.element(dueWalk).toBeVisible();
-    await goOffline();
-    await answerWalk("Not today");
-    await expect.element(dueWalk).not.toBeInTheDocument();
+    await answerAway(before, goOffline, "Not today");
   } finally {
     await before.dispose();
   }
@@ -1165,11 +1164,7 @@ it("An answer the household refuses twice is dropped with a notice", async () =>
   const runtime = open(fiveMinutesLate("2026-12-07"));
   const view = tabletView(runtime);
   onTestFinished(view.dispose);
-  await view.render();
-  await expect.element(dueWalk).toBeVisible();
-  await goOffline();
-  await answerWalk("I did it");
-  await expect.element(dueWalk).not.toBeInTheDocument();
+  await answerAway(view, goOffline, "I did it");
   expect(home.record.value).toContain('"action":"complete"');
   home.conflicts = true;
   home.online = true;
@@ -1189,11 +1184,7 @@ it.each(["signs out", "signs in with another account"])("Waiting answers and tit
   const runtime = open(fiveMinutesLate("2026-12-07"));
   const view = tabletView(runtime);
   onTestFinished(view.dispose);
-  await view.render();
-  await expect.element(dueWalk).toBeVisible();
-  await goOffline();
-  await answerWalk("I did it");
-  await expect.element(dueWalk).not.toBeInTheDocument();
+  await answerAway(view, goOffline, "I did it");
   const care = await runtime.runPromise(Effect.service(CarePlatform));
   await act(() => runtime.runPromise(care.addTabletReminder({ title: "Call the clinic", timeLabel: "9:00 am", recurrence: "Daily", tellFamily: false })));
   expect(home.record.value).toContain("Call the clinic");
@@ -1242,9 +1233,7 @@ it("The due sheet stays open and says so when an answer can be neither saved nor
   let full = true;
   const saved: string[] = [];
   const reply = (body: object) => Promise.resolve({ status: 200, body: JSON.stringify(body) });
-  const runtime = ManagedRuntime.make(application(undefined, undefined, {
-    native: true,
-    enclaveOrigin: "https://enclave.grace.test",
+  await renderTabletAt(now, {
     waitingReminders: {
       read: () => Promise.resolve({ revision: saved.length, value: saved.at(-1) ?? null }),
       write: ({ value }) => {
@@ -1264,10 +1253,7 @@ it("The due sheet stays open and says so when an answer can be neither saved nor
         ] });
       },
     },
-  }).pipe(Layer.provideMerge(Layer.effectDiscard(TestClock.setTime(now)).pipe(Layer.provideMerge(TestClock.layer())))));
-  const view = tabletView(runtime);
-  onTestFinished(() => view.dispose());
-  await view.render();
+  });
   const sheet = page.getByRole("dialog", { name: "Walk to the park" });
   await expect.element(sheet).toBeVisible();
   online = false;
@@ -1293,9 +1279,7 @@ it("Tell Susan is offered only while an alert can reach her phone, and says why 
   let revision = 1;
   let reminders: unknown[] = [];
   const reply = (body: object) => Promise.resolve({ status: 200, body: JSON.stringify(body) });
-  const runtime = ManagedRuntime.make(application(undefined, undefined, {
-    native: true,
-    enclaveOrigin: "https://enclave.grace.test",
+  const runtime = await renderTabletAt(now, {
     account: {
       ...signedInTablet("alerts-owner", "lease"),
       enclaveRequest: (req) => {
@@ -1311,10 +1295,7 @@ it("Tell Susan is offered only while an alert can reach her phone, and says why 
         return reply({ householdId, revision, familyAlerts, reminders });
       },
     },
-  }).pipe(Layer.provideMerge(Layer.effectDiscard(TestClock.setTime(now)).pipe(Layer.provideMerge(TestClock.layer())))));
-  const view = tabletView(runtime);
-  onTestFinished(() => view.dispose());
-  await view.render();
+  });
   const tap = (name: string | RegExp) => act(() => userEvent.click(page.getByRole("button", { name, exact: true })));
   await tap("Page 2");
   await tap(/^Reminders\b/);

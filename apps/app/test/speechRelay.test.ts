@@ -268,7 +268,7 @@ it.each([
   if (ends) socket().receive({ t: "stt", event: { type: "end-of-turn", transcript: words } });
   await expect.poll(() => [conversation().turn, heard()]).toEqual(["Thinking", undefined]);
   await respond("All right.", false);
-  await new Promise((resolve) => { setTimeout(resolve, unfinishedWaitMs + 200); });
+  await Effect.runPromise(Effect.sleep(unfinishedWaitMs + 200));
   expect([said(), asks.length, conversation().interrupted, conversation().draft]).toEqual([["Call Anna", "Shall I call Anna?", "Not now", "All right."], 2, [], ""]);
 });
 

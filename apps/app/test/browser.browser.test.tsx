@@ -416,18 +416,22 @@ function websiteLibrary() {
   return { statement, kept, files };
 }
 
-// spec/app/websiteRequests.md, "A download is saved with a visible status or visibly not saved"
-it("A paper her library kept is said to be in Documents even when the account changes as it is saved", async () => {
-  const device = androidPagePluginAtItsBoundary();
-  const { statement, kept, files } = websiteLibrary();
-  const { runtime, workspace } = await launch(device.plugin, { native: false, files });
-  await signInToGrace(runtime);
+async function openPortal(device: ReturnType<typeof androidPagePluginAtItsBoundary>, workspace: Awaited<ReturnType<typeof launch>>["workspace"]) {
   await userEvent.click(page.getByRole("button", { name: "Internet" }));
   await userEvent.type(page.getByRole("textbox", { name: "Address" }), "example.com/portal{Enter}");
   await expect.poll(() => device.called("createSurface").length).toBe(1);
   device.started("https://example.com/portal");
   device.finished("https://example.com/portal");
   await expect.poll(() => workspace().browser.tabs[0]?.load).toBe("Loaded");
+}
+
+// spec/app/websiteRequests.md, "A download is saved with a visible status or visibly not saved"
+it("A paper her library kept is said to be in Documents even when the account changes as it is saved", async () => {
+  const device = androidPagePluginAtItsBoundary();
+  const { statement, kept, files } = websiteLibrary();
+  const { runtime, workspace } = await launch(device.plugin, { native: false, files });
+  await signInToGrace(runtime);
+  await openPortal(device, workspace);
   kept.committed = () => runtime.runPromise(Effect.flatMap(Setup, (setup) => setup.send({ type: "reportGraceAccount",
     report: { tag: "GraceSignedIn", accountId: "someone-else", email: "someone.else@example.com", plan: "PlanUnknown" }, link: { tag: "GoogleLinkUnknown" } })));
   device.ask("downloadRequested", { requestId: "dl-1", fileName: statement.name });
@@ -448,15 +452,9 @@ it("Website downloads, file chooser, and blocked sign-in", async () => {
   const { statement, kept, files } = websiteLibrary();
   const { runtime, workspace } = await launch(device.plugin, { native: false, files });
   await signInToGrace(runtime);
-  const address = page.getByRole("textbox", { name: "Address" });
   const question = page.getByRole("alertdialog");
 
-  await userEvent.click(page.getByRole("button", { name: "Internet" }));
-  await userEvent.type(address, "example.com/portal{Enter}");
-  await expect.poll(() => device.called("createSurface").length).toBe(1);
-  device.started("https://example.com/portal");
-  device.finished("https://example.com/portal");
-  await expect.poll(() => workspace().browser.tabs[0]?.load).toBe("Loaded");
+  await openPortal(device, workspace);
 
   device.ask("downloadRequested", { requestId: "dl-1", fileName: "statement.pdf" });
   await expect.element(question).toBeVisible();

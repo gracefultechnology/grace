@@ -2,7 +2,7 @@
 import { sentBy } from "../src/actors.auth.vibe";
 import { Effect, ManagedRuntime, Stream } from "effect";
 import { act } from "react";
-import { beforeEach, expect, inject, it, onTestFinished } from "vitest";
+import { beforeEach, expect, inject, it, onTestFinished, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { type Event as AccountEvent, Machine as AccountsMachine } from "../gen/app__accounts.effect.vibe";
 import { addAccount, goBack, initial } from "../gen/app__accounts.ts";
@@ -848,14 +848,13 @@ async function walkthroughApproval(household: boolean, ending?: ApprovalEnding) 
   expect({ activity: workspace().assistant.activity, paused: continueButton.query() }).toEqual({ activity: "ReadyForStep", paused: null });
 
   const story = "spec/app/workspace.md, \"Story: Tap the website's button myself, and keep what may have happened\"";
-  const setItem = Storage.prototype.setItem;
-  if (ending === "unsaved") {
-    Storage.prototype.setItem = function (this: Storage, key: string, value: string) {
-      if (key.startsWith("grace.commitments")) throw new DOMException("No space left", "QuotaExceededError");
-      setItem.call(this, key, value);
-    };
-    onTestFinished(() => { Storage.prototype.setItem = setItem; });
-  }
+  const keepLocal = localStorage.setItem.bind(localStorage);
+  const keepSession = sessionStorage.setItem.bind(sessionStorage);
+  const fullStorage = ending === "unsaved" ? vi.spyOn(Storage.prototype, "setItem").mockImplementation(function (this: Storage, key, value) {
+    if (key.startsWith("grace.commitments")) throw new DOMException("No space left", "QuotaExceededError");
+    (this === localStorage ? keepLocal : keepSession)(key, value);
+  }) : undefined;
+  onTestFinished(() => { fullStorage?.mockRestore(); });
   await act(() => ui.getByRole("textbox", { name: "Message to Grace" }).fill("I am signed in and on the review page."));
   await tap(ui.getByRole("button", { name: "Send", exact: true }));
   if (ending === "unsaved") {
@@ -866,7 +865,7 @@ async function walkthroughApproval(household: boolean, ending?: ApprovalEnding) 
     expect(ui.getByRole("button", { name: "Yes, that's right", exact: true }).query()).toBeNull();
     await tap(retry);
     await expect.poll(() => workspace().commitment).toMatchObject({ stage: "Reviewed", saveError: true, attempt: 0 });
-    Storage.prototype.setItem = setItem;
+    fullStorage?.mockRestore();
     await tap(retry);
     await expect.poll(() => workspace().commitment).toMatchObject({ stage: "Guarded", saveError: false, attempt: 1 });
     await expect.element(ui.getByRole("button", { name: "Yes, that's right", exact: true })).toBeEnabled();
@@ -1330,7 +1329,7 @@ it("A failed answer keeps her conversation, a lost one is told the earlier excha
   busy.turns = 1;
   await say("What was her name", "Her name is Anne.");
   await say("And where does she live", "You have not told me.");
-  expect([created.length, refused.length, rooms().slice(4)]).toEqual([2, 1, ["conversation-1", ...Array(4).fill("conversation-2")]]);
+  expect([created.length, refused.length, rooms().slice(4)]).toEqual([2, 1, ["conversation-1", ...Array<string>(4).fill("conversation-2")]]);
   const told = requests.slice(4).map(({ body }) => sentTurn(body).shown.split("My sister is Anne").length - 1);
   expect(told).toEqual([0, 1, 1, 1, 0]);
   expect(sentTurn(requests[7].body).shown).toContain(saidEarlier);

@@ -108,6 +108,12 @@ function makeSpeechRuntime(wake: ReturnType<typeof makeFakeWakePort>) {
   }));
 }
 
+const openGraceOnline = (runtime: ReturnType<typeof makeSpeechRuntime>) => runtime.runPromise(Effect.gen(function* () {
+  const workspace = yield* Workspaces;
+  yield* workspace.send({ type: "setAvailability", availability: { connection: "Online", reasoning: true, microphone: true, observation: false } }, sentBy("Host"));
+  yield* workspace.send({ type: "openGrace" }, sentBy("Person"));
+}));
+
 it('graceSpeech scope teardown disarms remoteStopArmed before configure(null) without deadlocking (spec/app/wake.md, "Story: Call Grace from any app or while the screen sleeps"; spec/shared/calling.md, "Story: Stop sharing at once and keep talking")', async () => {
   stubAccountFetch();
   const wake = makeFakeWakePort({ blockConfigureWhenRemoteStopArmed: true });
@@ -136,14 +142,7 @@ it.each([false, true])('graceSpeech suspends native remoteStopArmed while WebVie
   const restoreMic = stubWebViewMic(wake.events);
   const runtime = makeSpeechRuntime(wake);
   try {
-    await runtime.runPromise(Effect.gen(function* () {
-      const workspace = yield* Workspaces;
-      yield* workspace.send({
-        type: "setAvailability",
-        availability: { connection: "Online", reasoning: true, microphone: true, observation: false },
-      }, sentBy("Host"));
-      yield* workspace.send({ type: "openGrace" }, sentBy("Person"));
-    }));
+    await openGraceOnline(runtime);
     await wake.waitUntilArmed();
     expect(wake.isRemoteStopArmed()).toBe(true);
 
@@ -205,11 +204,7 @@ it.each([true, false])('A wake detector that is slow to answer lets go of the mi
   const runtime = makeSpeechRuntime(wake);
   const shownArmed = () => runtime.runSync(Effect.flatMap(SpeechActions, (speech) => SubscriptionRef.get(speech.wakeStatus))).armed;
   try {
-    await runtime.runPromise(Effect.gen(function* () {
-      const workspace = yield* Workspaces;
-      yield* workspace.send({ type: "setAvailability", availability: { connection: "Online", reasoning: true, microphone: true, observation: false } }, sentBy("Host"));
-      yield* workspace.send({ type: "openGrace" }, sentBy("Person"));
-    }));
+    await openGraceOnline(runtime);
     await expect.poll(() => wake.events.some((event) => /^configure:[0-9]/.test(event)), { timeout: 10_000 }).toBe(true);
     await Effect.runPromise(Effect.sleep("3 seconds"));
     expect(shownArmed()).toBe(false);
@@ -239,11 +234,7 @@ it('A check of where her voice goes that never answers records nothing and shows
   Reflect.set(window, "__graceDesktopHost", { surface: { ...surface, addListener: listener }, cloud: { url: "https://cloud.example.test", key: "test" }, account });
   const runtime = ManagedRuntime.make(application(undefined, undefined, { native: true, cloud: { url: "https://cloud.example.test", key: "test" }, account }));
   try {
-    await runtime.runPromise(Effect.gen(function* () {
-      const workspace = yield* Workspaces;
-      yield* workspace.send({ type: "setAvailability", availability: { connection: "Online", reasoning: true, microphone: true, observation: false } }, sentBy("Host"));
-      yield* workspace.send({ type: "openGrace" }, sentBy("Person"));
-    }));
+    await openGraceOnline(runtime);
     expect(await runtime.runPromise(Effect.flatMap(SpeechActions, (speech) => speech.talk()))).toEqual({ scope: undefined, use: "talk" });
     expect(events).not.toContain("getUserMedia");
   } finally {
