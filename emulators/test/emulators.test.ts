@@ -17,6 +17,7 @@ import {
 import {
   armRedisCommandFault,
   computeStripeSignatureHeader,
+  createGraceCloudEmulator,
   createGraceEnclaveEmulator,
   SEED_AUTH,
   SEED_PHASE2,
@@ -110,6 +111,44 @@ async function runBufferedSttTurn(
     ws.addEventListener("error", () => reject(new Error("Buffered STT WS failed")));
   });
 }
+
+type SpeechMessage = { readonly t?: string; readonly type?: string; readonly code?: string; readonly status_code?: number; readonly transcript?: string; readonly event?: { readonly type: string; readonly transcript?: string } };
+
+function speechSocket(url: string, hello?: string) {
+  const ws = new WebSocket(url);
+  ws.binaryType = "arraybuffer";
+  const received: (string | ArrayBuffer)[] = [];
+  const messages: SpeechMessage[] = [];
+  let closed: number | undefined;
+  ws.addEventListener("open", () => {
+    if (hello !== undefined) ws.send(JSON.stringify({ t: "hello", token: hello, errorReasons: true }));
+  });
+  ws.addEventListener("message", (event: MessageEvent<string | ArrayBuffer>) => {
+    received.push(event.data);
+    if (typeof event.data === "string") messages.push(JSON.parse(String(event.data)) as SpeechMessage);
+  });
+  ws.addEventListener("close", (event) => {
+    closed = event.code;
+  });
+  return {
+    ws,
+    received,
+    messages,
+    closed: () => closed,
+    turns: () => messages.flatMap(({ event }) => event && event.type !== "connected" ? [event.transcript ? `${event.type}: ${event.transcript}` : event.type] : []),
+  };
+}
+
+const soon = <T>(read: () => T) => expect.poll(read, { timeout: 10_000, interval: 5 });
+
+const phoneNumberTurns = [
+  { kind: "start" },
+  { kind: "update", transcript: "Call 555" },
+  { kind: "eager-end", transcript: "Call 555", afterMs: 20 },
+  { kind: "resume", afterMs: 40 },
+  { kind: "update", transcript: "Call 555 0142" },
+  { kind: "end", transcript: "Call 555 0142", afterMs: 20 },
+];
 
 async function wsRoundTrip(url: string, outbound: string | Uint8Array, expectedMessages = 1): Promise<string[]> {
   return new Promise((resolve, reject) => {
@@ -757,6 +796,217 @@ describe("develop external service and Grace Cloud emulators", () => {
     const taggedWav = createWavFixture({ durationMs: 60, transcriptTag: "Open my calendar" });
     const sttFrames = await wsRoundTrip(`${wsBase}/stt/websocket`, taggedWav, 1);
     expect(JSON.parse(sttFrames[0] ?? "{}")).toMatchObject({ type: "transcript", text: "Open my calendar" });
+  });
+
+  // spec/app/conversation.md, "Talk and the wake phrase open cloud capture only for the current exchange"
+  test("Grace Cloud speech relay loses audio sent before connected and refuses what the real relay refuses", async () => {
+    const base = emulators.graceCloud.origin;
+    const nsValue = "speech-relay-contract";
+    const headers = { "content-type": "application/json", authorization: `Bearer ${emulators.defaultSessionToken}`, "x-vibestack-namespace": nsValue };
+    const relay = async (connectedAfterMs = 0) => {
+      await fetch(`${base}/__control/speech-mode`, { method: "POST", headers, body: JSON.stringify({ connectedAfterMs }) });
+      const { token, wsUrl } = await openSpeechSession(base, headers);
+      const socket = speechSocket(wsUrl, token);
+      const session = () => emulators.graceCloud.getState(nsValue).speechSessions[new URL(wsUrl).searchParams.get("sessionId") ?? ""];
+      await soon(() => socket.messages[0]?.t).toBe("ready");
+      return { ...socket, session };
+    };
+    const spoken = (bytes: number) => new Uint8Array(bytes).fill(7);
+
+    const late = await relay(1500);
+    late.ws.send(spoken(2048));
+    await soon(() => late.session()?.lostPcmBytes).toBe(2048);
+    expect(late.messages).toHaveLength(1);
+    await soon(() => late.messages[1]?.event?.type).toBe("connected");
+    late.ws.send(spoken(3200));
+    await soon(late.turns).toEqual(["start-of-turn"]);
+    expect(late.session()).toMatchObject({ heardPcmBytes: 3200, lostPcmBytes: 2048 });
+    late.ws.close();
+
+    for (const frames of [[3202], [3], [0], Array.from({ length: 65 }, () => 2)]) {
+      const refused = await relay();
+      for (const bytes of frames) refused.ws.send(spoken(bytes));
+      await soon(refused.closed).toBe(1008);
+      expect(refused.messages.at(-1)).toEqual({ t: "error", code: "protocol" });
+    }
+
+    const long = await relay();
+    for (let sent = 0; sent < 1_920_000; sent += 3200) {
+      long.ws.send(new Uint8Array(3200));
+      if (sent % 64_000 === 0) await soon(() => long.session()?.heardPcmBytes).toBe(sent + 3200);
+    }
+    await soon(() => long.session()?.heardPcmBytes).toBe(1_920_000);
+    expect(long.closed()).toBeUndefined();
+    long.ws.send(new Uint8Array(2));
+    await soon(long.closed).toBe(1008);
+    expect(long.messages.at(-1)).toEqual({ t: "error", code: "protocol" });
+  });
+
+  // spec/app/conversation.md, "Story: Talk or type without losing the conversation"
+  test("Grace Cloud speech relay plays scripted pauses, resumed turns, empty turns and failures in order", async () => {
+    const base = emulators.graceCloud.origin;
+    const headers = { "content-type": "application/json", authorization: `Bearer ${emulators.defaultSessionToken}`, "x-vibestack-namespace": "speech-turn-script" };
+    const queue = (turns: readonly object[]) => fetch(`${base}/__control/speech-turns`, { method: "POST", headers, body: JSON.stringify({ turns }) });
+    const play = async (turns: readonly object[]) => {
+      expect((await queue(turns)).status).toBe(200);
+      const { token, wsUrl } = await openSpeechSession(base, headers);
+      const socket = speechSocket(wsUrl, token);
+      await soon(() => socket.messages.at(-1)?.event?.type).toBe("connected");
+      socket.ws.send(new Uint8Array(2048));
+      expect(socket.turns()).toEqual([]);
+      socket.ws.send(new Uint8Array(2048).fill(7));
+      return socket;
+    };
+
+    const paused = await play(phoneNumberTurns);
+    await soon(paused.turns).toEqual([
+      "start-of-turn", "transcript-update: Call 555", "eager-end-of-turn: Call 555", "turn-resumed", "transcript-update: Call 555 0142", "end-of-turn: Call 555 0142",
+    ]);
+    paused.ws.close();
+
+    const split = await play([{ kind: "start" }, { kind: "end", transcript: "Call 555" }, { kind: "start", afterMs: 30 }, { kind: "end", transcript: "0142" }, { kind: "start" }, { kind: "end", transcript: "" }]);
+    await soon(split.turns).toEqual(["start-of-turn", "end-of-turn: Call 555", "start-of-turn", "end-of-turn: 0142", "start-of-turn", "end-of-turn"]);
+    split.ws.close();
+
+    const failed = await play([{ kind: "start" }, { kind: "update", transcript: "My password is b as in" }, { kind: "error", afterMs: 20 }]);
+    await soon(failed.closed).toBe(1008);
+    expect(failed.turns()).toEqual(["start-of-turn", "transcript-update: My password is b as in"]);
+    expect(failed.messages.at(-1)).toEqual({ t: "error", code: "unavailable" });
+
+    const dropped = await play([{ kind: "start" }, { kind: "close", afterMs: 20 }]);
+    await soon(dropped.closed).toBe(1006);
+    expect(dropped.messages.at(-1)?.event?.type).toBe("start-of-turn");
+
+    for (const impossible of [[{ kind: "end", transcript: "No start" }], [{ kind: "start" }, { kind: "resume" }], [{ kind: "start" }, { kind: "end" }], [{ kind: "start", afterMs: -1 }]]) {
+      expect((await queue(impossible)).status).toBe(400);
+    }
+  });
+
+  // spec/app/conversation.md, "Talk and the wake phrase open cloud capture only for the current exchange"
+  test("Grace Cloud speech relay sends only messages that Eliza's codec accepts", async () => {
+    const { readRelay } = (await import(pathToFileURL(path.resolve(import.meta.dirname, "../../vendor/eliza/packages/cloud/src/client/relay-frames.ts")).href)) as {
+      readonly readRelay: (bytes: number[], binary: boolean) => { readonly kind: string; readonly event?: string; readonly code?: string };
+    };
+    const base = emulators.graceCloud.origin;
+    const headers = { "content-type": "application/json", authorization: `Bearer ${emulators.defaultSessionToken}`, "x-vibestack-namespace": "speech-relay-codec" };
+    const control = (name: string, body: object) => fetch(`${base}/__control/${name}`, { method: "POST", headers, body: JSON.stringify(body) });
+    const connect = async () => {
+      const { token, wsUrl } = await openSpeechSession(base, headers);
+      const socket = speechSocket(wsUrl, token);
+      const read = () => socket.received.map((data) => {
+        const binary = typeof data !== "string";
+        const { kind, event, code } = readRelay(Array.from(binary ? new Uint8Array(data) : new TextEncoder().encode(data)), binary);
+        return event ?? code ?? kind;
+      });
+      return { ...socket, read };
+    };
+
+    await control("speech-turns", { turns: phoneNumberTurns });
+    const relay = await connect();
+    await soon(relay.read).toEqual(["Ready", "SttConnected"]);
+    for (const command of [{ t: "prepare" }, { t: "tts", text: "Calling now.", flush: true }, { t: "finish" }]) relay.ws.send(JSON.stringify({ ...command, id: "7" }));
+    await soon(() => relay.read().slice(2)).toEqual(["Prepared", "Audio", "Flushed", "Completed"]);
+    relay.ws.send(new Uint8Array(2048).fill(7));
+    await soon(() => relay.read().slice(6)).toEqual(["StartOfTurn", "TranscriptUpdate", "EagerEndOfTurn", "TurnResumed", "TranscriptUpdate", "EndOfTurn"]);
+    relay.ws.send(new Uint8Array(3));
+    await soon(relay.closed).toBe(1008);
+    expect(relay.read().slice(12)).toEqual(["RelayProtocol"]);
+
+    await control("speech-mode", { mode: "ws_allowance_exhausted" });
+    const unfunded = await connect();
+    await soon(unfunded.closed).toBe(4402);
+    expect(unfunded.read()).toEqual(["RelayUnavailable"]);
+    expect(unfunded.messages).toEqual([{ t: "error", code: "unavailable", reason: "allowance_exhausted" }]);
+  });
+
+  // spec/app/conversation.md, "Talk and the wake phrase open cloud capture only for the current exchange"
+  test("Grace Cloud speech relay keeps hearing her while a transcription and a reply are slow", async () => {
+    let answer = () => {};
+    const held = new Promise<void>((resolve) => { answer = resolve; });
+    const cloud = await createGraceCloudEmulator({
+      cartesiaOrigin: emulators.cartesia.origin,
+      fetchImpl: async (input, init) => {
+        await held;
+        return fetch(input, init);
+      },
+    });
+    try {
+      const { token, wsUrl } = await openSpeechSession(cloud.origin, { "content-type": "application/json", authorization: `Bearer ${emulators.defaultSessionToken}` });
+      const socket = speechSocket(wsUrl, token);
+      const heardBytes = () => cloud.getState().speechSessions[new URL(wsUrl).searchParams.get("sessionId") ?? ""]?.heardPcmBytes;
+      await soon(() => socket.messages.at(-1)?.event?.type).toBe("connected");
+      for (const command of [{ t: "tts", text: "Calling now." }, { t: "finish" }]) socket.ws.send(JSON.stringify({ ...command, id: "7" }));
+      socket.ws.send(new Uint8Array(2048).fill(7));
+      for (let batch = 0; batch < 4; batch++) {
+        for (let frame = 0; frame < 40; frame++) socket.ws.send(new Uint8Array(2048));
+        await soon(heardBytes).toBe(2048 * (1 + 40 * (batch + 1)));
+      }
+      socket.ws.send(new Uint8Array(2048).fill(7));
+      await soon(heardBytes).toBe(2048 * 162);
+      expect([socket.closed(), socket.turns(), socket.messages.at(-1)?.t]).toEqual([undefined, ["start-of-turn"], "stt"]);
+      answer();
+      await soon(() => socket.turns().map((turn) => turn.split(":")[0])).toEqual(["start-of-turn", "end-of-turn", "start-of-turn"]);
+      await soon(() => socket.messages.some(({ t }) => t === "complete")).toBe(true);
+      const complete = socket.received.findIndex((data) => typeof data === "string" && data.includes('"complete"'));
+      expect(socket.received.findLastIndex((data) => typeof data !== "string")).toBe(complete - 1);
+      socket.ws.close();
+    } finally {
+      answer();
+      await cloud.stop();
+    }
+  });
+
+  // spec/app/conversation.md, "Story: Talk or type without losing the conversation"
+  test("Cartesia turn settings belong to one socket", async () => {
+    const url = `${emulators.cartesia.origin.replace(/^http/, "ws")}/stt/turns/websocket?model=ink-2&encoding=pcm_s16le&sample_rate=16000&cartesia_version=2026-08-14`;
+    const settings = () => emulators.cartesia.getState().turnSettings;
+    const eager = speechSocket(`${url}&turn_start_threshold=0.5&turn_eager_end_threshold=0.3&turn_end_threshold=0.1&turn_end_timeout_ms=8000`);
+    await soon(() => eager.messages.length).toBe(1);
+    const usual = speechSocket(url);
+    await soon(() => usual.messages.length).toBe(1);
+    expect(settings()).toEqual({ start_threshold: 0.8, eager_end_threshold: 0.6, end_threshold: 0.3, end_timeout_ms: 5600 });
+
+    eager.ws.send(JSON.stringify({ type: "config", turn: { end_threshold: 0.4 } }));
+    await soon(() => eager.messages.at(-1)).toMatchObject({ type: "error", status_code: 400 });
+    eager.ws.send(JSON.stringify({ type: "config", turn: { start_threshold: 0.6 } }));
+    await soon(settings).toEqual({ start_threshold: 0.6, eager_end_threshold: 0.3, end_threshold: 0.1, end_timeout_ms: 8000 });
+    usual.ws.send(JSON.stringify({ type: "config", turn: { end_timeout_ms: 640 } }));
+    await soon(settings).toEqual({ start_threshold: 0.8, eager_end_threshold: 0.6, end_threshold: 0.3, end_timeout_ms: 640 });
+    expect([eager.messages.length, usual.messages.length]).toEqual([2, 1]);
+    eager.ws.close();
+    usual.ws.close();
+  });
+
+  // spec/app/conversation.md, "Story: Talk or type without losing the conversation"
+  test("Cartesia turn detection socket sends its turn events and takes config and close messages", async () => {
+    const base = emulators.cartesia.origin;
+    const url = `${base.replace(/^http/, "ws")}/stt/turns/websocket?model=ink-2&encoding=pcm_s16le&sample_rate=16000&cartesia_version=2026-08-14&turn_start_threshold=0.5&turn_eager_end_threshold=0.3&turn_end_threshold=0.1&turn_end_timeout_ms=8000`;
+    const settings = () => emulators.cartesia.getState().turnSettings;
+    const queued = await fetch(`${base}/__control/turns`, { method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify({ turns: phoneNumberTurns }) });
+    expect(queued.status).toBe(200);
+
+    const scripted = speechSocket(url);
+    await soon(() => scripted.messages.map(({ type }) => type)).toEqual(["connected"]);
+    expect(settings()).toEqual({ start_threshold: 0.5, eager_end_threshold: 0.3, end_threshold: 0.1, end_timeout_ms: 8000 });
+    scripted.ws.send(JSON.stringify({ type: "config", turn: { end_timeout_ms: 11_200 } }));
+    scripted.ws.send(JSON.stringify({ type: "config", turn: { end_threshold: 0.4 } }));
+    await soon(() => scripted.messages.at(-1)).toMatchObject({ type: "error", status_code: 400 });
+    expect(settings()).toEqual({ start_threshold: 0.5, eager_end_threshold: 0.3, end_threshold: 0.1, end_timeout_ms: 11_200 });
+    scripted.ws.send(new Uint8Array(2560).fill(7));
+    await soon(() => scripted.messages.slice(2).map(({ type, transcript }) => [type, transcript])).toEqual([
+      ["turn.start", undefined], ["turn.update", "Call 555"], ["turn.eager_end", "Call 555"], ["turn.resume", undefined], ["turn.update", "Call 555 0142"], ["turn.end", "Call 555 0142"],
+    ]);
+    scripted.ws.send(JSON.stringify({ type: "close" }));
+    await soon(scripted.closed).toBe(1000);
+
+    const spoken = speechSocket(url);
+    await soon(() => spoken.messages.length).toBe(1);
+    spoken.ws.send(new Uint8Array(createWavFixture({ durationMs: 60, transcriptTag: "Open my calendar" })));
+    spoken.ws.send(new Uint8Array(2560).fill(7));
+    spoken.ws.send(JSON.stringify({ type: "close" }));
+    await soon(spoken.closed).toBe(1000);
+    expect(spoken.messages.slice(1).map(({ type }) => type)).toEqual(["turn.start", "turn.update", "turn.end", "turn.start", "turn.update", "turn.end"]);
+    expect(spoken.messages[3].transcript).toBe("Open my calendar");
   });
 
   // spec/app/music.md, "Story: Listen to the radio"
@@ -1900,12 +2150,12 @@ describe("develop external service and Grace Cloud emulators", () => {
       body: JSON.stringify({ consentGranted: true, mode: "ws_allowance_exhausted" }),
     });
     const speechExhausted = await openSpeechSession(base, authHeaders);
-    const wsErr = JSON.parse((await wsRoundTrip(speechExhausted.wsUrl, JSON.stringify({ t: "hello", token: speechExhausted.token }), 1))[0] ?? "{}") as {
+    const wsErr = JSON.parse((await wsRoundTrip(speechExhausted.wsUrl, JSON.stringify({ t: "hello", token: speechExhausted.token, errorReasons: true }), 1))[0] ?? "{}") as {
       readonly t: string;
       readonly code: string;
       readonly reason: string;
     };
-    expect(wsErr).toMatchObject({ t: "error", code: "allowance_exhausted", reason: "allowance_exhausted" });
+    expect(wsErr).toMatchObject({ t: "error", code: "unavailable", reason: "allowance_exhausted" });
 
     const verifyBackup = (path: string, payload: Record<string, string>) =>
       fetch(`${base}${path}`, {

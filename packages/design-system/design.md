@@ -68,6 +68,7 @@ icon ("Wi-Fi", "Account"), never "Settings", and the page repeats no title of it
 Grace's window: header (her name, Pause, Voice), the conversation, and the answer row (field, Send, Attach,
 Mic). Her bubbles are `bubble` with a tail; Margaret's are `user-ink`. Answer chips are Margaret's words
 not yet said: white, outlined in her ink, with her tail. While she speaks, `lavender` bars move.
+The Mic switch answers a tap at once: it says "Starting…", busy and still off, until Grace can hear, then "Mic on".
 
 What the tablet says because she cannot, such as that she needs the internet, is in a grey `bubble-system` bubble and
 calls her Grace, never "I": lilac is only for her own words. Grey, not a warning colour: nothing is wrong or unsafe.

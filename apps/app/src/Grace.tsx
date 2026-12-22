@@ -12,7 +12,7 @@ import { billAnswers, billAnswerWords } from "../gen/app__billCues.ts";
 import { noNumberWords } from "../gen/app__billKind.ts";
 import { mayPointAtSubmit } from "../gen/app__commitment.ts";
 import { commitmentStatuses } from "./commitmentStatus.ts";
-import { showsOutage } from "../gen/app__conversation.ts";
+import { micSwitch, showsOutage } from "../gen/app__conversation.ts";
 import type { Pace } from "../gen/app__preferences.ts";
 import { billUnderWay } from "../gen/app__prep.ts";
 import type { Connectivity } from "../gen/app__shell.ts";
@@ -32,7 +32,7 @@ import { OverPage } from "./PageLayer.tsx";
 import { passwordDirection } from "./passwords.vibe";
 import { VoiceNoticeDialog } from "./VoiceNoticeDialog.tsx";
 import { mayOfferTalk, talkNeedsInternet, SpeechActions, type VoiceNotice } from "./graceSpeech.vibe";
-import { useAccountsSelector, useAgentStarting, usePageObservation, useDraft, useHeard, useKeyboardHeight, useNoNumber, useOkCheck, useSpoken, useStreaming, usePasswordGuide, useReplyControlsSnapshot, useRuntime, useSetupSelector, useWalkthroughPrep, useWorkspace, useWorkspaceSelector } from "./useApp.ts";
+import { useAccountsSelector, useAgentStarting, usePageObservation, useDraft, useHeard, useKeyboardHeight, useMicOpening, useNoNumber, useOkCheck, useSpoken, useStreaming, usePasswordGuide, useReplyControlsSnapshot, useRuntime, useSetupSelector, useWalkthroughPrep, useWorkspace, useWorkspaceSelector } from "./useApp.ts";
 import type { StreamingReply } from "./streamText.ts";
 import { privateFormRecovery } from "./nativePage.vibe";
 import { guidedAuthority, guidedOwner, openWebsiteEmail, surfaceOwner } from "./managedReads.vibe";
@@ -233,9 +233,11 @@ function GraceComposer({
   const fieldRef = useRef<HTMLTextAreaElement>(null);
   const pendingEditRef = useRef<Promise<unknown>>(Promise.resolve());
   const [draft, setDraft] = useDraft(conversationDraft, typing, generation);
+  // spec/app/conversation.md, "A tap on Talk is answered at once, and Mic on shows only once she is being recorded"
+  const mic = micSwitch(useMicOpening(), voice);
   return (
-    <GraceDock value={heard ?? draft} listening={heard !== undefined} placeholder={localCommands ? "Type a Passwords command" : needsInternet ? "Type a message" : undefined} maxLines={expanded ? 6 : 4} mic={voice}
-      quiet={((localCommands || (!reasoningAvailable && !needsInternet)) && passwordDirection(draft) === "NoPasswordGuide") || turn === "Thinking"}
+    <GraceDock value={heard ?? draft} listening={heard !== undefined} placeholder={localCommands ? "Type a Passwords command" : needsInternet ? "Type a message" : undefined} maxLines={expanded ? 6 : 4} mic={mic === "MicOn"} micStarting={mic === "MicStarting"}
+      quiet={((localCommands || (!reasoningAvailable && !needsInternet)) && passwordDirection(draft) === "NoPasswordGuide") || (turn === "Thinking" && heard === undefined)}
       micUnavailable={!canTalk ? (localCommands ? "Type a Passwords command" : gettingReady ? "Getting ready…" : "Type your request") : needsMicPermission ? "Allow the microphone to talk to Grace" : undefined}
       onFixMic={needsMicPermission ? () => talk() : undefined} fixMicLabel={needsMicPermission ? "Allow mic" : undefined}
       onMicChange={(on) => { if (on && canTalk) talk(); else if (!on) interact({ tag: "StopVoice" }); }}
@@ -897,7 +899,7 @@ function GracePanel({ top, open, onClosed, onHeightChange }: { top: number; open
             localCommands={localCommands} reasoningAvailable={device.reasoningAvailable} needsInternet={device.connectivity !== "Online"} turn={conversation.turn} voice={conversation.voice}
             canTalk={canTalk} gettingReady={gettingReady} needsMicPermission={needsMicPermission} talk={talk} interact={interact} editDraft={editDraft}
             current={current} requestGuide={guide.request} say={say}
-            heard={heard?.token === conversation.generation && conversation.turn === "Listening" ? heard.words : undefined} />
+            heard={heard?.token === conversation.generation && (conversation.turn === "Listening" || conversation.turn === "Thinking") ? heard.words : undefined} />
         }>
         <GraceMessages compact={!expanded}>
           {resolvedSuperseded && resolvedInserted === undefined && commitmentCard}

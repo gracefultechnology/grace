@@ -437,6 +437,9 @@ lemma WithDraftWithheldInvariant(privateTurn: PrivateTurn, w: Workspace)
   ensures inv(withDraftWithheld(privateTurn, w))
 {
   ComponentInvariants(w);
+  if privateTurn.WithheldSpeech? && app__conversation_joinsRequest(w.assistant.conversation) {
+    WordsWithheldInvariant(app__conversation_requestPieces(w.assistant.conversation), w);
+  }
 }
 
 lemma submitPrivate_ensures(w: Workspace, privateTurn: PrivateTurn, privateReply: string, by_: WorkspaceActor)
@@ -471,6 +474,10 @@ lemma submitPrivate_ensures(w: Workspace, privateTurn: PrivateTurn, privateReply
   if inv(w) && canSubmitPrivate(w, privateTurn, privateReply, by_) {
     WithDraftWithheldInvariant(privateTurn, w);
     var covered := withDraftWithheld(privateTurn, w);
+    var messages := w.assistant.conversation.messages;
+    assert |covered.assistant.conversation.messages| == |messages|;
+    assert forall i :: 0 <= i < |messages| ==> covered.assistant.conversation.messages[i].author == messages[i].author;
+    assert app__conversation_joinsRequest(covered.assistant.conversation) == app__conversation_joinsRequest(w.assistant.conversation);
     interact_ensures(covered, privateInput(privateTurn), by_);
     var sent := submittedPrivately(privateTurn, by_, w);
     assert inv(sent);
@@ -478,9 +485,9 @@ lemma submitPrivate_ensures(w: Workspace, privateTurn: PrivateTurn, privateReply
   }
 }
 
-lemma WordsWithheldInvariant(text: string, w: Workspace)
+lemma WordsWithheldInvariant(texts: seq<string>, w: Workspace)
   requires inv(w)
-  ensures inv(wordsWithheld(text, w))
+  ensures inv(wordsWithheld(texts, w))
 {
   ComponentInvariants(w);
 }
@@ -515,8 +522,8 @@ lemma answerPrivate_ensures(w: Workspace, token: int, privateReply: string, by_:
   ensures (inv(w) ==> canAnswerPrivate(w, token, privateReply, by_) ==> stepAHeldTaskDoesNotAdvance(w, "answerPrivate", answerPrivate(w, token, privateReply, by_)))
 {
   if inv(w) && canAnswerPrivate(w, token, privateReply, by_) {
-    WordsWithheldInvariant(lastWords(w), w);
-    var withheld := wordsWithheld(lastWords(w), w);
+    WordsWithheldInvariant(lastRequest(w), w);
+    var withheld := wordsWithheld(lastRequest(w), w);
     interact_ensures(withheld, privateAnswer(privateReply, w), WorkspaceActor.Host);
   }
 }
@@ -526,7 +533,10 @@ lemma lawASecretIsNeverRemovedInSilence_ensures(w: Workspace, token: int, privat
 {
   if canAnswerPrivate(w, token, privateReply, by_) {
     var removed := lastWords(w);
-    var withheld := wordsWithheld(removed, w).assistant.conversation.messages;
+    var texts := lastRequest(w);
+    assert texts[|texts| - 1] == removed;
+    assert removed in texts;
+    var withheld := wordsWithheld(texts, w).assistant.conversation.messages;
     var answer := app__conversation_Message(app__conversation_MessageAuthor.GraceMessage, privateReply);
     var after := answerPrivate(w, token, privateReply, by_).assistant.conversation;
     assert |withheld| == |w.assistant.conversation.messages|;

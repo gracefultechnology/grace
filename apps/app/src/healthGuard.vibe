@@ -19,7 +19,7 @@ import { type HazardKind, personOf, roleOf } from "@repo/shared"
 import { audible } from "../gen/app__preferences.effect.vibe"
 import { Machine as Workspaces, privateSurfaceActive, type PrivateTurn, type Workspace } from "../gen/app__workspace.effect.vibe"
 import { CarePlatform } from "./carePlatform.vibe"
-import { hasPrivateMessageContent } from "./context.vibe"
+import { hasPrivateMessageContent, requestWords } from "./context.vibe"
 import { sentBy } from "./actors.auth.vibe"
 import { toldByTablet } from "../gen/app__conversation.effect.vibe"
 import type { Reply } from "./reply.schema.ts"
@@ -82,7 +82,7 @@ const guardTurns = Layer.effect(HealthGuard, effect {
   effect function wordsOf(token: number) {
     const { conversation } = (try workspace.get()).assistant
     const message = conversation.messages.findLast((said) => !toldByTablet(said.text))
-    return conversation.generation === token && conversation.origin === "HerRequest" && message?.author === "HumanMessage" ? message.text : ""
+    return conversation.generation === token && conversation.origin === "HerRequest" && message?.author === "HumanMessage" ? requestWords(conversation) : ""
   }
 
   effect function show(token: number, notice: string) {

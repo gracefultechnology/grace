@@ -25,7 +25,6 @@ const commented = {
 const scheduled = {
   "apps/app/scripts/android.ts": 1,
   "apps/app/src/page.vibe": 1,
-  "apps/app/test/speech.browser.test.tsx": 3,
 }
 
 export default vibestackConfig({

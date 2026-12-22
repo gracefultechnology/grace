@@ -26,6 +26,7 @@ export const meta: ComponentMeta<GraceDockProps> = {
     Listening: { listening: true, value: "Can you help me", placeholder: "" },
     "Grace's turn": { quiet: true, placeholder: "" },
     "Mic off": { mic: false, placeholder: "Tap to type a message, or turn on the mic" },
+    "Mic starting": { mic: false, micStarting: true, placeholder: "Tap to type a message, or turn on the mic" },
     "Mic unavailable": { micUnavailable: "Grace can’t hear you. Allow the microphone in Settings.", fixMicLabel: "Allow mic", onFixMic: fixMic, onValueChange: typed },
     Offline: { micUnavailable: "Grace can’t hear you right now. Tap to type a message." },
   },
@@ -72,6 +73,13 @@ export const meta: ComponentMeta<GraceDockProps> = {
       await expect(fixMic).toHaveBeenCalled();
       await userEvent.type(canvas.getByRole("textbox", { name: "Message to Grace" }), "H");
       await expect(typed).toHaveBeenCalledWith("H");
+    },
+    "Mic starting": async ({ canvasElement }: { canvasElement: HTMLElement }) => {
+      mic.mockClear();
+      const starting = within(canvasElement).getByRole("switch", { name: "Starting…" });
+      await expect([starting.getAttribute("aria-checked"), starting.getAttribute("aria-busy")]).toEqual(["false", "true"]);
+      await userEvent.click(starting);
+      await expect(mic).not.toHaveBeenCalled();
     },
     Offline: async ({ canvasElement }: { canvasElement: HTMLElement }) => {
       const toggle = within(canvasElement).getByRole("switch");

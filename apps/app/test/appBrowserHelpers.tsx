@@ -133,6 +133,7 @@ export const deviceAgent = (model?: (history: readonly Said[], text: string) => 
   const heardReports: { path: string; body: unknown }[] = [];
   const created: { id: string; roomId: string }[] = [];
   const refused: string[] = [];
+  const busy = { turns: 0 };
   const rooms = new Map<string, Said[]>();
   const end = (id: string, status: number) => listeners.get("streamEnd")?.({ id, status });
   const agent: EmbeddedAgent = {
@@ -168,6 +169,9 @@ export const deviceAgent = (model?: (history: readonly Said[], text: string) => 
       if (room === undefined || Option.isNone(said)) {
         refused.push(input.path);
         end(input.id, room === undefined ? 404 : 400);
+      } else if (busy.turns > 0) {
+        busy.turns--;
+        end(input.id, 429);
       } else if (model !== undefined) {
         const history = rooms.get(room.id) ?? [];
         void model(history.slice(-23), said.value.text).then((fullText) => {
@@ -187,7 +191,7 @@ export const deviceAgent = (model?: (history: readonly Said[], text: string) => 
     end(id, 200);
     return Promise.resolve();
   });
-  return { agent, requests, answer, listeners, stopped, warmed, piiToggles, heardReports, created, refused };
+  return { agent, requests, answer, listeners, stopped, warmed, piiToggles, heardReports, created, refused, busy };
 };
 
 export const askForPasswords = async () => {
