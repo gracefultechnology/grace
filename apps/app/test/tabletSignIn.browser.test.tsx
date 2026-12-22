@@ -15,7 +15,7 @@ import type { PasswordBackupPlugin } from "../src/surfacePlugin.ts";
 import { actOnScreen, browserBillingSnapshot, mockNetworkReach, startQaProbes, tabletView } from "./screen.tsx";
 import { googleTabletAccount, signedInTablet } from "./tabletAccount.ts";
 import { Machine as Setup } from "../gen/app__setup.effect.vibe";
-import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe";
+import { type Event as WorkspaceEvent, Machine as Workspaces } from "../gen/app__workspace.effect.vibe";
 import { Walkthrough } from "../src/walkthrough.vibe";
 import { sentBy } from "../src/actors.auth.vibe";
 import { deviceAgent, fakePlugin, visitExampleSite } from "./appBrowserHelpers.tsx";
@@ -464,15 +464,21 @@ it('Read my plan and its date, and tell a refused sign-in from no network (spec/
   const subscribed = (status: string, change?: Record<string, unknown>) => subscribedSnapshot(now, status, change);
   const allowance = { state: "open", granted: 10, adjustment: 0, available: 0, reserved: 0, settled: 10, expired: 0, clawedBack: 0, periodStart: now - 20 * day, resetsAt: now + 9 * day };
   const ended = subscribed("canceled", { periodEnd: now - 2 * day });
+  const gift = browserBillingSnapshot({ id: "gift", planKey: "plus_monthly", effectiveFrom: now - day, effectiveUntil: now + 5 * day }).data;
+  const needsPlan = "Grace needs a plan before she can talk with you.";
   const states = [
     { snapshot: subscribed("active"), words: "Active", dated: "Renews on", until: now + 9 * day },
     { snapshot: subscribed("active", { cancelAtPeriodEnd: true }), words: "Active", dated: "Ends on", until: now + 9 * day },
     { snapshot: { ...subscribed("active"), allowance }, words: "Active", dated: "Used up until", until: now + 9 * day },
-    { snapshot: browserBillingSnapshot({ id: "gift", planKey: "plus_monthly", effectiveFrom: now - day, effectiveUntil: now + 5 * day }).data, words: "Active", dated: "Included until", until: now + 5 * day },
+    { snapshot: gift, words: "Active", dated: "Included until", until: now + 5 * day },
+    { snapshot: { ...gift, subscription: subscribed("past_due").subscription }, words: "Active", dated: "Included until", until: now + 5 * day, also: "Didn’t go through" },
     { snapshot: subscribed("dunning", { dunningEndsAt: now + 3 * day }), words: "Payment didn’t go through", dated: "Works until", until: now + 3 * day },
     { snapshot: subscribed("past_due"), words: "Not paid" },
     { snapshot: { ...ended, plan: nothing.plan }, words: "Ended", dated: "Ended on", until: now - 2 * day },
-    { snapshot: nothing, words: "Inactive" },
+    { snapshot: nothing, words: "Inactive", also: needsPlan },
+    { snapshot: { ...nothing, complimentaryCompute: { priceMicros: 0, effectiveUntil: null } }, words: "Inactive", absent: needsPlan },
+    { snapshot: { ...nothing, balance: { usdMicros: 5_000_000, revision: 1 }, funding: { inference: "creditsOnly", speech: "creditsOnly", maps: "creditsOnly" } }, words: "Inactive", absent: needsPlan },
+    { snapshot: { ...nothing, subscription: subscribed("pending").subscription }, words: "Payment is being checked", absent: "Pay here" },
     { snapshot: subscribed("paused"), words: "Unavailable" },
   ];
   let snapshot: unknown = states[0].snapshot;
@@ -510,6 +516,8 @@ it('Read my plan and its date, and tell a refused sign-in from no network (spec/
       await expect.element(page.getByText(long.format(state.until), { exact: true }).first()).toBeVisible();
     }
     if (state.words !== "Active") await expect.element(page.getByText("Active", { exact: true })).not.toBeInTheDocument();
+    if (state.also !== undefined) await expect.element(page.getByText(state.also, { exact: true })).toBeVisible();
+    if (state.absent !== undefined) await expect.element(page.getByText(state.absent, { exact: true })).not.toBeInTheDocument();
   }
   await expect.element(page.getByText("Grace couldn’t check your account.")).toBeVisible();
 
@@ -531,8 +539,10 @@ it('One account state shows at a time, with one sentence and one step (spec/app/
   const now = Date.now();
   const active = subscribedSnapshot(now, "active");
   const ended = { ...subscribedSnapshot(now, "canceled", { periodEnd: now - 2 * day }), plan: browserBillingSnapshot().data.plan };
+  const allowance = { state: "open", granted: 10, adjustment: 0, available: 0, reserved: 0, settled: 10, expired: 0, clawedBack: 0, periodStart: now - 20 * day, resetsAt: now + 9 * day };
   let snapshot: unknown = active;
   let profile = 200;
+  let signedIn = true;
   let profileReads = 0;
   const { agent, requests, listeners } = deviceAgent();
   const reply = (value: unknown) => Promise.resolve({ status: 200, body: JSON.stringify(value) });
@@ -540,6 +550,8 @@ it('One account state shows at a time, with one sentence and one step (spec/app/
     native: true, agent,
     account: {
       ...signedInTablet(reader.id, "need-lease"),
+      status: () => signedIn ? signedInTablet(reader.id, "need-lease").status() : Promise.resolve({ kind: "signedOut" }),
+      readGoogle: () => Promise.resolve({ status: profile === 401 ? 401 : 503, body: "{}" }),
       accountRequest: (request) => {
         if (request.action === "profile") profileReads += 1;
         if (!navigator.onLine) return Promise.reject(new Error("The network is unreachable"));
@@ -563,6 +575,27 @@ it('One account state shows at a time, with one sentence and one step (spec/app/
     { snapshot: subscribedSnapshot(now, "dunning", { dunningEndsAt: now + 3 * day }), words: "A payment for Grace didn’t go through. She still works for now.", step: "Fix the payment" },
     { profile: 401, words: "Your Grace sign-in is no longer accepted. Sign in again to talk with Grace.", step: "Sign in again" },
   ];
+  const moreStates = [
+    { snapshot: browserBillingSnapshot().data, words: "Grace needs a plan before she can talk with you.", step: "See my plan" },
+    { snapshot: { ...active, allowance }, words: "Grace has used up her talking and answers for now.", step: "See my plan" },
+    { signedOut: true, words: "Sign in to Grace so she can talk with you.", step: "Sign in" },
+  ];
+  const send = (event: WorkspaceEvent) => act(() => runtime.runPromise(Effect.flatMap(Workspaces, (workspace) => workspace.send(event, sentBy("Person")))));
+  for (const state of moreStates) {
+    snapshot = state.snapshot;
+    signedIn = state.signedOut !== true;
+    await refresh();
+    const notice = page.getByRole("status").filter({ hasText: state.words });
+    await expect.element(notice.getByRole("button", { name: state.step, exact: true })).toBeVisible();
+    for (const other of [...states, ...moreStates]) if (other !== state) expect(page.getByText(other.words).elements()).toHaveLength(0);
+    await act(() => userEvent.click(button("Ask Grace")));
+    await expect.element(notice.getByRole("button", { name: state.step, exact: true })).toBeVisible();
+    await act(() => userEvent.click(notice.getByRole("button", { name: state.step, exact: true })));
+    await expect.element(page.getByText(state.words)).toBeVisible();
+    await expect.element(page.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: state.signedOut ? "Set up Grace" : "Account", exact: true })).toHaveAccessibleDescription("Needs you");
+    await send({ type: "returnToApplication" });
+  }
+  signedIn = true;
   for (const state of states) {
     snapshot = state.snapshot;
     profile = state.profile ?? 200;
@@ -612,12 +645,86 @@ it('One account state shows at a time, with one sentence and one step (spec/app/
   await expect.poll(() => page.getByText(states[0].words).elements().length).toBe(1);
 
   // spec/app/setup.md, "An account problem never blocks what works on the tablet"
-  for (const surface of ["Photos", "Documents", "Passwords"] as const) {
-    await act(() => runtime.runPromise(Effect.flatMap(Workspaces, (workspace) => workspace.send({ type: "openSurface", surface }, sentBy("Person")))));
-    await expect.poll(() => runtime.runSync(Effect.flatMap(Workspaces, (workspace) => workspace.get())).device.surface).toBe(surface);
-    await expect.element(button(`Close ${surface}`)).toBeVisible();
+  const worksWithoutTheAccount = async () => {
+    for (const surface of ["Photos", "Documents", "Passwords", "Reminders"] as const) {
+      await send({ type: "openSurface", surface });
+      await expect.poll(() => runtime.runSync(Effect.flatMap(Workspaces, (workspace) => workspace.get())).device.surface).toBe(surface);
+      await expect.element(button(`Close ${surface}`)).toBeVisible();
+    }
+  };
+  await worksWithoutTheAccount();
+  await send({ type: "chooseSettingsPage", page: "AccountSettings" });
+  profile = 401;
+  await refresh();
+  await expect.element(page.getByText(states[3].words)).toBeVisible();
+  await worksWithoutTheAccount();
+
+  // spec/app/setup.md, "One account state shows at a time, and no internet hides the rest"
+  for (const surface of ["Email", "Calendar"] as const) {
+    await send({ type: "openSurface", surface });
+    const app = page.getByRole("region", { name: surface, exact: true });
+    await expect.element(app.getByText(states[3].words)).toBeVisible();
+    await act(() => userEvent.click(app.getByRole("button", { name: "Sign in again", exact: true })));
+    await expect.poll(() => runtime.runSync(Effect.flatMap(Workspaces, (workspace) => workspace.get())).device).toMatchObject({ surface: "DeviceSettings", settingsPage: "AccountSettings" });
   }
-});
+}, 60_000);
+
+it('A tablet that stays on tells what changed and keeps its last report (spec/app/setup.md, "A tablet that stays on keeps reading its account")', async () => {
+  const now = Date.now();
+  const hour = 3_600_000;
+  const reader = { id: "steady-reader", email: "reader@example.test" };
+  const active = subscribedSnapshot(now, "active");
+  const allowance = { state: "open", granted: 10, adjustment: 0, available: 0, reserved: 0, settled: 10, expired: 0, clawedBack: 0, periodStart: now - 20 * day, resetsAt: now + 7 * hour };
+  let snapshot: unknown = active;
+  let answers = true;
+  let profileReads = 0;
+  const reply = (value: unknown) => Promise.resolve({ status: 200, body: JSON.stringify(value) });
+  const clock = Layer.effectDiscard(TestClock.setTime(now)).pipe(Layer.provideMerge(TestClock.layer()));
+  const runtime = ManagedRuntime.make(application(undefined, undefined, {
+    native: true,
+    account: {
+      ...googleTabletAccount({ accountId: reader.id, leaseVersion: "steady-lease", email: reader.email, connectionId: "steady-google", connected: () => true }),
+      accountRequest: (request) => {
+        if (request.action === "profile") profileReads += 1;
+        if (!answers) return Promise.reject(new Error("The service did not answer"));
+        if (request.action === "profile") return reply({ success: true, data: reader });
+        return reply(request.action === "plans" ? { plans: [{ key: "plus_monthly" }] } : { data: snapshot });
+      },
+    },
+  }).pipe(Layer.provideMerge(clock)));
+  const view = tabletView(runtime);
+  onTestFinished(view.dispose);
+  await view.render();
+  const standing = async () => (await runtime.runPromise(Effect.flatMap(Setup, (setup) => setup.get()))).graceAccount;
+  const wait = (minutes: number) => act(() => runtime.runPromise(TestClock.adjust(`${minutes} minutes`)));
+  const settings = page.getByRole("button", { name: "Settings", exact: true });
+  await expect.poll(standing).toMatchObject({ details: { plan: { standing: "PlanActive" } } });
+  await expect.element(settings).not.toHaveAccessibleDescription("Needs you");
+
+  snapshot = subscribedSnapshot(now, "dunning", { dunningEndsAt: now + 3 * day });
+  const readsAtStart = profileReads;
+  await wait(170);
+  expect(profileReads).toBe(readsAtStart);
+  await wait(10);
+  await expect.poll(standing).toMatchObject({ details: { plan: { standing: "PlanPaymentDue" } } });
+  await expect.element(settings).toHaveAccessibleDescription("Needs you");
+
+  answers = false;
+  const readsBeforeFailure = profileReads;
+  await wait(180);
+  await expect.poll(() => profileReads).toBeGreaterThan(readsBeforeFailure);
+  expect(await standing()).toMatchObject({ details: { tag: "TabletAccountKnown", plan: { standing: "PlanPaymentDue" } } });
+  answers = true;
+  snapshot = { ...active, allowance };
+  await wait(5);
+  await expect.poll(standing).toMatchObject({ details: { plan: { standing: "PlanActive", allowanceBackAt: allowance.resetsAt } } });
+  await expect.element(settings).toHaveAccessibleDescription("Needs you");
+
+  snapshot = active;
+  await wait(55);
+  await expect.poll(standing).toMatchObject({ details: { plan: { allowanceBackAt: 0 } } });
+  await expect.element(settings).not.toHaveAccessibleDescription("Needs you");
+}, 60_000);
 
 // spec/app/setup.md, "Paying happens on Stripe's own page, which only her tap opens"
 it('Pay on Stripe’s own page, or let someone else pay (spec/app/setup.md, "Story: Sign in to Grace and manage my subscription")', async () => {
@@ -626,6 +733,7 @@ it('Pay on Stripe’s own page, or let someone else pay (spec/app/setup.md, "Sto
   let snapshot: unknown = browserBillingSnapshot().data;
   let checkoutUrl = "https://checkout.stripe.com.example.test/c/pay/other";
   let profileReads = 0;
+  let checkoutReplies: ("lost" | "busy")[] = [];
   const checkouts: unknown[] = [];
   const opened: string[] = [];
   const reply = (value: unknown) => Promise.resolve({ status: 200, body: JSON.stringify(value) });
@@ -641,6 +749,9 @@ it('Pay on Stripe’s own page, or let someone else pay (spec/app/setup.md, "Sto
         }
         if (request.action === "checkout") {
           checkouts.push(request);
+          const trouble = checkoutReplies.shift();
+          if (trouble === "lost") return Promise.reject(new Error("The answer was lost"));
+          if (trouble === "busy") return Promise.resolve({ status: 503, body: "{}" });
           return reply({ status: "open", commandId: "command", checkoutUrl, sessionId: "session", expiresAt: now + day });
         }
         return reply(request.action === "plans" ? { plans: [{ key: "plus_monthly" }] } : { data: snapshot });
@@ -695,6 +806,21 @@ it('Pay on Stripe’s own page, or let someone else pay (spec/app/setup.md, "Sto
   await expect.poll(() => opened).toEqual([checkoutUrl, `${webOrigin}/#account`]);
   expect(checkouts).toHaveLength(3);
   await expect.element(awaited).toBeVisible();
+
+  expect(checkouts[2]).not.toEqual(checkouts[1]);
+  snapshot = browserBillingSnapshot().data;
+  await act(() => runtime.runPromise(Effect.flatMap(AccountActions, (actions) => actions.run({ kind: "refresh" }))));
+  checkoutReplies = ["lost", "busy"];
+  for (const asked of [4, 5, 6]) {
+    await act(() => userEvent.click(button("Pay here")));
+    await expect.poll(() => checkouts.length).toBe(asked);
+  }
+  await expect.poll(() => opened.length).toBe(3);
+  expect(checkouts[4]).toEqual(checkouts[3]);
+  expect(checkouts[5]).toEqual(checkouts[3]);
+  await act(() => userEvent.click(button("Pay here")));
+  await expect.poll(() => checkouts.length).toBe(7);
+  expect(checkouts[6]).not.toEqual(checkouts[5]);
 }, 60_000);
 
 it('Keep the old account while upgrading mail access (spec/app/setup.md, "An enrolled tablet offers one sign-in to update mail and calendar access")', async () => {
@@ -892,6 +1018,13 @@ it("A signed-in tablet asks to add email on Home until Google mail may be read",
   onTestFinished(() => view.dispose());
   await view.render();
   await expect.element(page.getByRole("button", { name: /^Email No email added yet/ })).toBeVisible();
+  // spec/app/shell.md, "Settings and rail popovers preserve the surface underneath"
+  const send = (event: WorkspaceEvent) => act(() => runtime.runPromise(Effect.flatMap(Workspaces, (workspace) => workspace.send(event, sentBy("Person")))));
+  const rows = page.getByRole("navigation", { name: "Settings" });
+  await send({ type: "chooseSettingsPage", page: "AccountSettings" });
+  await expect.element(rows.getByRole("button", { name: "Email & calendar", exact: true })).toHaveAccessibleDescription("Needs you");
+  await expect.element(rows.getByRole("button", { name: "Account", exact: true })).not.toHaveAccessibleDescription("Needs you");
+  await send({ type: "returnToApplication" });
   connected = true;
   await act(() => runtime.runPromise(Effect.flatMap(AccountActions, (actions) => actions.run({ kind: "refresh" }))));
   await expect.element(page.getByRole("button", { name: /^Email All caught up/ })).toBeVisible();
