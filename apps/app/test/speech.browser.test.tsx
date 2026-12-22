@@ -14,7 +14,7 @@ import { application } from "../src/app.vibe";
 import { AccountActions } from "../src/graceAccount.vibe";
 import { actOnScreen, wakeBoundary } from "./screen.tsx";
 import { deviceAgent, hello, sentTurn } from "./appBrowserHelpers.tsx";
-import { fixtureRelay, spokenTurn } from "./speechRelay.ts";
+import { fixtureRelay, speechMarks, spokenTurn } from "./speechRelay.ts";
 import "../src/main.css";
 
 actOnScreen();
@@ -169,6 +169,8 @@ async function meteredSpeech(journey: SpeechJourney | typeof wakeJourney) {
         captured: relay.heardFrames > 0,
         refused,
       }), { timeout: 10_000 }).toEqual({ input: voiceInput, turn: "Thinking", captured: true, refused: [] });
+      expect(speechMarks().filter((step) => step !== "recording")).toEqual(["started", "open", "ready", "connected", "heard"]);
+      expect(speechMarks()).toContain("recording");
       // spec/app/wake.md, "Settings and the sleep screen say when wake detection is unavailable"
       await wake.report(true);
       expect([workspace().device.microphoneAllowed, workspace().assistant.conversation.voice]).toEqual([true, true]);
@@ -465,9 +467,18 @@ async function meteredSpeech(journey: SpeechJourney | typeof wakeJourney) {
       await expect.element(page.getByRole("region", { name: "Grace", exact: true }).getByText(welcome)).toBeVisible();
       expect(conversation().answers).toEqual(chips);
       await expect.poll(() => [relay.phrases.at(-1), conversation().turn]).toEqual([welcome, "Speaking"]);
+      // spec/app/conversation.md, "A tap on Talk is answered at once, and Mic on shows only once she is being recorded"
+      const starting = page.getByRole("switch", { name: "Starting…" });
+      const bound = 'spec/app/conversation.md, "Story: Talk with Grace through her cloud voice"';
+      await expect.element(starting).toHaveAttribute("aria-busy", "true");
+      await expect.element(starting).toHaveAttribute("aria-checked", "false");
+      await expect.element(starting).toHaveAttribute("data-story", bound);
+      await expect.element(starting).toHaveAttribute("data-quint", "micSwitch");
       heldWorklet.release.openUnsafe();
       heldWorklet = undefined;
       await expect.poll(() => [conversation().turn, conversation().voice, tracks().at(-1)]).toEqual(["Listening", true, "live"]);
+      await expect.element(page.getByRole("switch", { name: "Mic on" })).toHaveAttribute("data-story", bound);
+      await expect.element(starting).not.toBeInTheDocument();
       await stopMic(8);
       await expect.poll(() => calls).toEqual([...sessions, ...speechSession]);
       expect(texts()).toEqual(transcript);

@@ -280,6 +280,7 @@ const localPiiChanges = Stream.unwrap(Effect.map(LocalPii, (service) => Subscrip
 const carePlatformChanges = Stream.unwrap(Effect.map(CarePlatform, (care) => care.changes));
 const updatesViewChanges = Stream.unwrap(Effect.map(Updates, (service) => SubscriptionRef.changes(service.view)));
 const heardChanges = Stream.unwrap(Effect.map(SpeechActions, (speech) => SubscriptionRef.changes(speech.heard)));
+const micOpeningChanges = Stream.unwrap(Effect.map(SpeechActions, (speech) => Stream.map(SubscriptionRef.changes(speech.starting), (count) => count > 0)));
 const spokenChanges = Stream.unwrap(Effect.map(SpeechActions, (speech) => SubscriptionRef.changes(speech.spoken)));
 const streamingChanges = Stream.unwrap(Effect.map(Conversation, (conversation) => SubscriptionRef.changes(conversation.streaming)));
 const agentStartingChanges = Stream.unwrap(Effect.map(Conversation, (conversation) => SubscriptionRef.changes(conversation.agentStarting)));
@@ -308,6 +309,7 @@ const localPiiStores = new WeakMap<Runtime, ValueStore<LocalPiiState>>();
 const carePlatformStores = new WeakMap<Runtime, ValueStore<CarePlatformSnapshot>>();
 const updatesViewStores = new WeakMap<Runtime, ValueStore<UpdateView>>();
 const heardStores = new WeakMap<Runtime, ValueStore<Heard>>();
+const micOpeningStores = new WeakMap<Runtime, ValueStore<boolean>>();
 const spokenStores = new WeakMap<Runtime, ValueStore<Spoken>>();
 const streamingStores = new WeakMap<Runtime, ValueStore<StreamingReply>>();
 const agentStartingStores = new WeakMap<Runtime, ValueStore<boolean>>();
@@ -348,6 +350,10 @@ function updatesViewStoreFor(runtime: Runtime) {
 
 function heardStoreFor(runtime: Runtime) {
   return createReadStreamStore(heardStores, runtime, () => runtime.runSync(Effect.flatMap(SpeechActions, (speech) => SubscriptionRef.get(speech.heard))), heardChanges);
+}
+
+function micOpeningStoreFor(runtime: Runtime) {
+  return createReadStreamStore(micOpeningStores, runtime, () => runtime.runSync(Effect.flatMap(SpeechActions, (speech) => SubscriptionRef.get(speech.starting))) > 0, micOpeningChanges);
 }
 
 function spokenStoreFor(runtime: Runtime) {
@@ -994,6 +1000,11 @@ export function useHeard(): Heard {
 
 export function useSpoken(): Spoken {
   const store = spokenStoreFor(useRuntime());
+  return useSyncExternalStore(store.subscribe, store.get, store.get);
+}
+
+export function useMicOpening(): boolean {
+  const store = micOpeningStoreFor(useRuntime());
   return useSyncExternalStore(store.subscribe, store.get, store.get);
 }
 
