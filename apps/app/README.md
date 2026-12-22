@@ -277,22 +277,41 @@ before this pin; it passed the release certificate and 16 KiB alignment checks
 ### On the tablet
 
 User QA runs the launcher release APK on the Lenovo TB336FU's own Android, which has Google Play
-services and Chrome: the native Google account picker signs her in, and a website's own Google
-sign-in opens in Chrome. The Grace image (`aosp/README.md`) is staged, not built. The person
-preparing the tablet does this by hand; Grace's scripts refuse any serial that is not an emulator's.
+services and Chrome: the native Google account picker signs her in (untested on a prepared tablet,
+see step 4), and a website's own Google sign-in opens in Chrome. The Grace image (`aosp/README.md`)
+is staged, not built. The person preparing the tablet does this by hand. The build and exercise
+scripts refuse any serial that is not an emulator's; only `tablet:prepare` in step 3 works on a
+tablet.
 
 1. In Android's Settings, About tablet, tap Build number seven times; in System, Developer options,
    turn on USB debugging, connect the tablet and allow the computer.
 2. `adb -s <serial> install -r artifacts/launcher-release.apk`, with the serial `adb devices` lists. A
    tablet holding Grace signed by another key refuses it: `adb -s <serial> uninstall
    technology.graceful.grace` first, which deletes her data.
-3. Make Grace Home: press Home and choose Grace, Always, or Settings, Apps, Default apps, Home app,
-   Grace. A sideloaded launcher never asks to be Home, and only the Grace image makes her Home by
-   itself. The stock launcher stays installed as the way back.
-4. Android asks for the microphone at the first Talk or during “Hey Grace”
-   set-up. Android Settings, Apps, Grace, Permissions, Microphone grants or
-   removes access.
-5. Turn USB debugging off.
+3. Before anyone signs in to an account on the tablet, run `pnpm --filter @repo/app tablet:prepare
+   <serial>`. It lists what will change and changes nothing. Add `--manage` and type the serial when
+   asked to make Grace the device owner, which makes her Home, pins her and grants her the
+   microphone. Only a factory reset takes that away again. The command erases nothing. It stops,
+   having changed nothing, when Grace is missing, another app manages the tablet, someone is signed
+   in to an account on it or it has several users, and afterwards it fails unless Grace is the
+   owner, is Home and is pinned. Android's own managed set-up of a new or reset tablet, which Grace
+   also answers, has not been run at all, by QR code or otherwise: do not hand over a tablet set up
+   that way.
+4. With the cable still connected, sign her in to Google. Nobody has checked that this works on a
+   prepared tablet: with no Google account on it, the picker has to open Google's own add-account
+   screens, and Android may refuse them while Grace is pinned. Try it on a spare or freshly reset
+   tablet before preparing hers. If the screens do not open, run `adb -s <serial> shell am broadcast
+   -a technology.graceful.grace.action.SUPPORT_UNPIN -n technology.graceful.grace/.GraceSupportUnpin`,
+   add the account in Android's Settings and restart the tablet, which pins Grace again.
+5. To try Grace without managing the tablet, skip steps 3 and 4: press Home and choose Grace, Always, or
+   Settings, Apps, Default apps, Home app, Grace. The stock launcher stays the way back, and Android
+   asks for the microphone at the first Talk or during “Hey Grace” set-up.
+6. Turn USB debugging off. On an unmanaged tablet, use Developer options. A prepared tablet cannot
+   open Android's Settings, so do it last from the computer: `adb -s <serial> shell settings put
+   global adb_enabled 0`, after which `adb devices` no longer lists the tablet. `tablet:prepare`
+   leaves debugging on and prints this command. Once it is off, support cannot unpin Grace or install
+   over USB, and only a factory reset, which erases the tablet, brings that back. A release built
+   with `--update-manifest-url` can still update itself; one built without it cannot.
 
 Keyword detection runs on the tablet. Grace Cloud handles conversation
 recognition, voice synthesis and reasoning. The memory observations below
@@ -314,7 +333,7 @@ makes a fresh tablet AVD (2560×1600 at 320 dpi, host graphics, 4 GB) on an Appl
 x86_64 host takes the `x86_64` image, and GNU `sed` takes `-i` without `''`), then builds, attaches
 to the named AVD or boots it without a window and with host graphics (`-gpu host`; its log in
 `artifacts/emulator-<avd>.log`), waits for `sys.boot_completed`, installs the launcher debug APK,
-makes Grace Home (`cmd package set-home-activity`), waits up to 10 minutes for the HOME intent to
+makes Grace the device owner and opens her, which makes her Home (she sets that herself), waits up to 10 minutes for the HOME intent to
 resolve to her (an image's first-boot set-up, such as `google_apis`'s `googlesdksetup`, holds Home
 at a higher priority until it has run), starts Home and fails unless Grace is what Home opens, her
 WebView shows the Home screen (the rail's Home is current) and no `am_anr` event since the install
@@ -381,7 +400,8 @@ the person would, first acknowledging System UI's first-use "Viewing full screen
 Android's "Wait" on a slow app, as the BillWorld walk does; `{ "notification": "<title>" }` opens
 Android's settings over Grace, waits up to five minutes for a notification of hers with that title, and
 opens her again; `browse` and `inFront`, described below; `{ "restart": "force-stop" }` force-stops Grace, opens Home and walks on in her new
-process. A
+process; `{ "restart": "reboot" }` restarts the emulator, sends no Home command and fails unless Grace
+opens by herself and is pinned. A
 failed wait or step names the page's address, visibility, current rail item, opening text and the
 agent's status, and fails at once when Grace's WebView has closed its debugging socket. Each feature
 adds its own file; `home.json` walks `spec/app/shell.md`, "Story: Reach everyday tasks from Home",
@@ -389,7 +409,7 @@ adds its own file; `home.json` walks `spec/app/shell.md`, "Story: Reach everyday
 `signin-status.json` sign-in, `wifi.json` the Wi-Fi page forgetting the emulator's open AndroidWifi
 and joining it again through Android's Save dialog, `wifi-password.json` the page joining a WPA2
 network with its password, and `records.json` the record store, reminders and signed-out Files
-refusal. `due-reminder.json` saves a reminder, opens a website in the tablet's browser with
+refusal. `kiosk.json` restarts the emulator and checks that Grace is still managed, pinned and Home. `due-reminder.json` saves a reminder, opens a website in the tablet's browser with
 `{ "browse": "https://…" }`, and waits up to four minutes with `{ "inFront": "Grace" }`, which keeps the
 display on, for the reminder to bring her back, still pinned. It needs an image with a browser. On a disposable emulator signed in to its own QA account, `files.json` saves a PDF, reopens
 it after a process restart, renders its page and removes the file by its returned ID.

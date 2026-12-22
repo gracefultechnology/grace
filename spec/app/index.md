@@ -16,6 +16,7 @@ person using Companion can submit a native service request.
 
 - [Home shortcuts and web app journeys](./shortcuts.md)
 - [Device readiness, Home and native settings](./shell.md)
+- [What this tablet lets Grace do](./deviceEdition.md)
 - [Grace updates on Grace OS and tablets](./updates.md)
 - [Set-up of a new tablet, resumable across restarts](./setup.md)
 - [Wi-Fi selection, private password entry and connection recovery](./network.md)

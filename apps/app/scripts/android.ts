@@ -130,6 +130,7 @@ const wakeLimit = 64 * 1024 * 1024;
 const exportedComponents: Readonly<Record<string, string | null>> = {
   [`${identity.appId}.MainActivity`]: null,
   [`${identity.appId}.GraceDeviceOwner`]: "android.permission.BIND_DEVICE_ADMIN",
+  [`${identity.appId}.GraceProvisioning`]: "android.permission.BIND_DEVICE_ADMIN",
   [`${identity.appId}.GraceSupportUnpin`]: "android.permission.DUMP",
   [`${identity.appId}.GraceLibraryProvider`]: "android.permission.MANAGE_DOCUMENTS",
   "ai.eliza.plugins.passwords.ElizaPasswordAutofillService": "android.permission.BIND_AUTOFILL_SERVICE",
@@ -372,7 +373,7 @@ const Step = Schema.Union([
   Schema.Struct({ browse: Schema.String.check(Schema.isPattern(/^https:\/\/[\w.-]+\/[\w./-]*$/)) }),
   Schema.Struct({ inFront: Schema.Literal("Grace") }),
   Schema.Struct({ instrumented: Schema.String.check(Schema.isPattern(/^[\w.]+(,[\w.]+)*$/)) }),
-  Schema.Struct({ restart: Schema.Literals(["force-stop", "reinstall"]) }),
+  Schema.Struct({ restart: Schema.Literals(["force-stop", "reinstall", "reboot"]) }),
 ]);
 type Step = typeof Step.Type;
 type OnDevice = Extract<Step, { service: string } | { leaveFor: string } | { key: string } | { battery: number } | { power: typeof PowerReading.Type } | { grant: string } | { forget: string } | { approve: string } | { notification: string } | { browse: string } | { inFront: string } | { instrumented: string }>;
@@ -1659,12 +1660,23 @@ async function makeDeviceOwner(serial: typeof EmulatorSerial.Type) {
     .catch(failing(`Making Grace the device owner of ${serial}, which Android allows only on an emulator with no accounts and no other owner`));
 }
 
+// spec/app/shell.md, "A managed tablet opens Grace when it starts, and Home returns to her"
+async function reboot(serial: typeof EmulatorSerial.Type) {
+  const before = (await shell(serial, "cat /proc/sys/kernel/random/boot_id")).trim();
+  await adb(["-s", serial, "reboot"]);
+  await adb(["-s", serial, "wait-for-disconnect"], 120);
+  await adb(["-s", serial, "wait-for-device", "shell", booted], 900).catch(failing(`Waiting for ${serial} to start again`));
+  if ((await shell(serial, "cat /proc/sys/kernel/random/boot_id")).trim() === before) throw new Error(`${serial} did not restart`);
+  await shell(serial, `until dumpsys activity activities | grep topResumedActivity | grep -qF '${activity}' && dumpsys activity activities | grep -qF mLockTaskModeState=LOCKED; do sleep 1; done`, 600)
+    .catch(failing(`Waiting for ${serial} to open Grace, pinned, by itself after it restarted`));
+}
+
 async function walk(serial: typeof EmulatorSerial.Type, exercise: ReadonlyArray<Step>, release: boolean, cloudProfile: CloudProfile, benchmark?: BenchmarkRun) {
   const apk = path.join(app, apkOutput(cloudProfile), `${variant}-${release ? "release" : "debug"}.apk`);
   await installGrace(serial, apk);
   await makeDeviceOwner(serial);
   const resolveHome = "cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME | tail -n 1";
-  if ((await shell(serial, resolveHome)).trim() !== activity) await shell(serial, `cmd package set-home-activity ${activity}`);
+  if ((await shell(serial, resolveHome)).trim() !== activity) await shell(serial, `am start -W -n ${activity}`, 120);
   await shell(serial, `until [ "$(${resolveHome})" = ${activity} ]; do sleep 1; done`, 600)
     .catch(async (error: unknown) => failing(`Waiting for Home to resolve to Grace rather than ${(await shell(serial, resolveHome).catch(String)).trim()}`)(error));
   const webView = /Current WebView package \(name, version\): \((.*)\)/.exec(await shell(serial, "dumpsys webviewupdate"))?.[1];
@@ -1681,7 +1693,8 @@ async function walk(serial: typeof EmulatorSerial.Type, exercise: ReadonlyArray<
       const previous = (await shell(serial, `pidof ${identity.appId}`)).trim();
       await adb(["-s", serial, "install", "-r", apk], 1800);
       if (previous === (await shell(serial, `pidof ${identity.appId} || true`)).trim()) throw new Error("Grace did not stop for a cold start after reinstall");
-    } else await shell(serial, `am force-stop ${identity.appId}`);
+    } else if (step.restart === "reboot") await reboot(serial);
+    else await shell(serial, `am force-stop ${identity.appId}`);
     process.stdout.write(`${JSON.stringify(step)} ok\n`);
   }
   await visit(serial, segment, release, cloudProfile, benchmark);
@@ -1762,8 +1775,9 @@ async function withGracePage(serial: typeof EmulatorSerial.Type, waitForPid: str
   }
 }
 
+const booted = 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 1; done';
+
 async function deliver({ serial, exited }: Target, exercise: ReadonlyArray<Step>, release: boolean, cloudProfile: CloudProfile, benchmark?: BenchmarkRun) {
-  const booted = 'while [ "$(getprop sys.boot_completed)" != 1 ]; do sleep 1; done';
   await Promise.race([adb(["-s", serial, "wait-for-device", "shell", booted], 900), exited]).catch(failing("Waiting for the emulator to boot"));
   const installing = (await shell(serial, "date +%s")).trim();
   const anrs = async () => (await shell(serial, `logcat -d -b events -s am_anr -T ${installing}.000`))

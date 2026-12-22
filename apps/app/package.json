@@ -20,6 +20,7 @@
     "android": "pnpm -w all //#gen:eliza --only && node scripts/android.ts",
     "aosp": "pnpm -w all //#gen:eliza --only && node scripts/aosp.ts",
     "ota": "pnpm -w all //#gen:eliza --only && node scripts/ota.ts",
+    "tablet:prepare": "pnpm -w all //#gen:eliza --only && node scripts/tablet-prep.ts",
     "onboarding-voice": "node scripts/onboarding-voice.ts"
   },
   "dependencies": {

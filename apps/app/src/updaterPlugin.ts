@@ -1,9 +1,10 @@
 // spec/app/updates.md, "Story: Keep Grace and Grace OS up to date safely"
 import { Capacitor, registerPlugin } from "@capacitor/core";
-
-export type UpdaterAuthority = "os-privileged" | "managed-device-owner" | "standard-apk";
+import type { DeviceFacts } from "../gen/app__deviceEdition.ts";
 
 export type UpdaterState =
+  | "not-set-up"
+  | "not-checked"
   | "up-to-date"
   | "checking"
   | "available"
@@ -15,6 +16,8 @@ export type UpdaterState =
 
 export type OsUpdaterState =
   | "unavailable"
+  | "not-set-up"
+  | "not-checked"
   | "up-to-date"
   | "checking"
   | "available"
@@ -22,9 +25,7 @@ export type OsUpdaterState =
   | "ready-to-reboot"
   | "failed";
 
-export interface GraceUpdaterSnapshot {
-  readonly authority: UpdaterAuthority;
-  readonly osImage: boolean;
+export interface GraceUpdaterSnapshot extends Readonly<DeviceFacts> {
   readonly installPermissionGranted: boolean;
   readonly installedVersionCode: number;
   readonly installedVersionName: string;
@@ -35,6 +36,7 @@ export interface GraceUpdaterSnapshot {
   readonly candidateSignerSha256?: string;
   readonly downloadProgressPercent?: number;
   readonly errorMessage?: string;
+  readonly lastCheckedAt?: number;
   readonly osStatus: OsUpdaterState;
   readonly osCurrentVersion?: string;
   readonly osTargetVersion?: string;
@@ -47,7 +49,7 @@ export interface GraceUpdaterPlugin {
   installNow(): Promise<unknown>;
   openInstallPermissionSettings(): Promise<void>;
   checkOsUpdate(): Promise<unknown>;
-  setBusy?(input: { busy: boolean }): Promise<void>;
+  setBusy?(input: { busy: boolean; inCall: boolean }): Promise<void>;
   addListener(
     event: "statusChanged",
     listener: (snapshot: unknown) => void,

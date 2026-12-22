@@ -1,34 +1,45 @@
-// spec/app/updates.md, "Story: Keep Grace and Grace OS up to date safely"
+// spec/app/updates.md, "Story: Keep Grace and Grace OS up to date safely"; spec/app/deviceEdition.md, "Story: Know what Grace can do on this tablet"
 import { sentBy } from "./actors.auth.vibe"
+import { type DeviceEdition, editionOf } from "../gen/app__deviceEdition.effect.vibe"
 import {
+  holdsUpdates,
   Machine as UpdatesMachine,
   type OsUpdateStatus,
-  type UpdateAuthority,
+  type TabletActivity,
+  updateAuthority,
   type UpdateState,
 } from "../gen/app__updates.effect.vibe"
 import { Machine as Workspaces, type Workspace } from "../gen/app__workspace.effect.vibe"
+import { CarePlatform, isRemoteSessionStoppable } from "./carePlatform.vibe"
+import type { CarePlatformSnapshot } from "./care/model.vibe"
+import { FileStorage } from "./files.vibe"
 import type { GraceUpdaterPlugin } from "./updaterPlugin.ts"
 
 schema UpdaterSnapshot {
-  authority: "os-privileged" | "managed-device-owner" | "standard-apk"
   osImage: boolean
+  managed: boolean
+  selfUpdates: boolean
+  otherAppAccess: boolean
+  screenCapture: boolean
   installPermissionGranted: boolean
   installedVersionCode: number
   installedVersionName: string
   expectedSignerSha256: string
-  status: "up-to-date" | "checking" | "available" | "downloading" | "ready-to-install" | "installing" | "permission-needed" | "failed"
+  status: "not-set-up" | "not-checked" | "up-to-date" | "checking" | "available" | "downloading" | "ready-to-install" | "installing" | "permission-needed" | "failed"
   candidateVersionCode?: number
   candidateVersionName?: string
   candidateSignerSha256?: string
   downloadProgressPercent?: number
   errorMessage?: string
-  osStatus: "unavailable" | "up-to-date" | "checking" | "available" | "downloading" | "ready-to-reboot" | "failed"
+  lastCheckedAt?: number
+  osStatus: "unavailable" | "not-set-up" | "not-checked" | "up-to-date" | "checking" | "available" | "downloading" | "ready-to-reboot" | "failed"
   osCurrentVersion?: string
   osTargetVersion?: string
   osErrorMessage?: string
 }
 
 export interface UpdateMeta {
+  readonly edition: DeviceEdition
   readonly installedVersionName: string
   readonly candidateVersionName: string | undefined
   readonly downloadProgressPercent: number | undefined
@@ -54,6 +65,7 @@ export service Updates {
 }
 
 const defaultMeta = (nativeAvailable: boolean): UpdateMeta => ({
+  edition: "OrdinaryTablet",
   installedVersionName: "0.1.0",
   candidateVersionName: undefined,
   downloadProgressPercent: undefined,
@@ -65,12 +77,6 @@ const defaultMeta = (nativeAvailable: boolean): UpdateMeta => ({
   nativeAvailable,
 })
 
-function mapAuthority(value: UpdaterSnapshot["authority"], osImage: boolean): UpdateAuthority {
-  if (value === "os-privileged" && osImage) return "OsPrivileged"
-  if (value === "managed-device-owner") return "ManagedDeviceOwner"
-  return "StandardApk"
-}
-
 function mapOsStatus(value: UpdaterSnapshot["osStatus"], osImage: boolean): OsUpdateStatus {
   if (!osImage) return "OsUpdateUnavailable"
   if (value === "checking") return "OsChecking"
@@ -78,16 +84,23 @@ function mapOsStatus(value: UpdaterSnapshot["osStatus"], osImage: boolean): OsUp
   if (value === "downloading") return "OsDownloading"
   if (value === "ready-to-reboot") return "OsReadyToReboot"
   if (value === "failed") return "OsUpdateFailed"
-  return "OsUpToDate"
+  if (value === "up-to-date") return "OsUpToDate"
+  return value === "not-set-up" ? "OsNotSetUp" : "OsNotChecked"
 }
 
-function isWorkspaceBusy(w: Workspace): boolean {
+function tabletActivity(w: Workspace, care: CarePlatformSnapshot, additions: number): TabletActivity {
   const turn = w.assistant.conversation.turn
   const voiceActive = turn === "Listening" || turn === "Thinking" || turn === "Speaking"
   const wakeActive = w.wake.phase !== "Dormant"
   const stage = w.commitment.stage
   const commitmentActive = stage === "Reviewed" || stage === "Guarded" || stage === "Checking"
-  return voiceActive || wakeActive || commitmentActive
+  const { phase, sharePhase } = care.remote
+  return {
+    speaking: voiceActive || wakeActive,
+    paying: commitmentActive,
+    capturing: additions > 0,
+    inCall: phase === "Ringing" || phase === "Live" || isRemoteSessionStoppable(sharePhase),
+  }
 }
 
 effect function sendHost(machine: UpdatesMachine.Shape, event: Parameters<UpdatesMachine.Shape["send"]>[0]) {
@@ -107,7 +120,7 @@ effect function applySnapshot(
 ) {
   const parsed = Schema.decodeUnknownEffect(UpdaterSnapshot)(raw) catch () => undefined
   if (parsed === undefined) return
-  const authority = mapAuthority(parsed.authority, parsed.osImage)
+  const authority = updateAuthority(parsed)
   const installedVersion = Number.isInteger(parsed.installedVersionCode) && parsed.installedVersionCode > 0 ? parsed.installedVersionCode : 1000
   const expectedSigner = parsed.expectedSignerSha256.trim() || "grace-release-pin"
   const previous = try machine.get()
@@ -118,6 +131,7 @@ effect function applySnapshot(
   }
   try sendHost(machine, {
     type: "syncEnvironment",
+    setUp: parsed.status !== "not-set-up",
     authority,
     osImage: parsed.osImage,
     installPermissionGranted: parsed.installPermissionGranted,
@@ -131,7 +145,11 @@ effect function applySnapshot(
   if (parsed.status === "checking") {
     if ((try machine.get()).status !== "Checking") try sendHost(machine, { type: "checkForUpdate" })
   } else if (parsed.status === "up-to-date") {
-    const cur = try machine.get()
+    let cur = try machine.get()
+    if (parsed.lastCheckedAt !== undefined && (cur.status === "NotChecked" || cur.status === "Failed")) {
+      try sendHost(machine, { type: "checkForUpdate" })
+      cur = try machine.get()
+    }
     if (cur.status === "Checking") {
       try sendHost(machine, { type: "reportCheckResult", generation: cur.generation, hasCandidate: false, candidate })
     }
@@ -164,8 +182,8 @@ effect function applySnapshot(
       try sendHost(machine, { type: "reportOsUpdate", osStatus: mappedOs })
     }
   }
-  const priorMeta = try Ref.get(metaRef)
   const nextMeta: UpdateMeta = {
+    edition: editionOf(parsed),
     installedVersionName: parsed.installedVersionName.trim() || "0.1.0",
     candidateVersionName: parsed.candidateVersionName,
     downloadProgressPercent: parsed.downloadProgressPercent,
@@ -173,7 +191,7 @@ effect function applySnapshot(
     osCurrentVersion: parsed.osCurrentVersion,
     osTargetVersion: parsed.osTargetVersion,
     osErrorMessage: parsed.osErrorMessage,
-    lastCheckedAt: parsed.status === "checking" ? priorMeta.lastCheckedAt : Date.now(),
+    lastCheckedAt: parsed.lastCheckedAt,
     nativeAvailable,
   }
   try Ref.set(metaRef, nextMeta)
@@ -184,6 +202,8 @@ export function updates(plugin: GraceUpdaterPlugin | undefined) {
   return Layer.effect(Updates, effect {
     const machine = try UpdatesMachine
     const workspace = try Workspaces
+    const care = try CarePlatform
+    const { additions } = try FileStorage
     const nativeAvailable = plugin !== undefined
     const metaRef = try Ref.make(defaultMeta(nativeAvailable))
     const view = try SubscriptionRef.make<UpdateView>({ machine: try machine.get(), meta: try Ref.get(metaRef) })
@@ -192,20 +212,32 @@ export function updates(plugin: GraceUpdaterPlugin | undefined) {
       try SubscriptionRef.set(view, { machine: try machine.get(), meta: try Ref.get(metaRef) })
     }
 
-    const syncBusy = (w: Workspace) => effect {
-      const busy = isWorkspaceBusy(w)
+    const syncActivity = (activity: TabletActivity) => effect {
+      const busy = holdsUpdates(activity)
       if ((try machine.get()).busy !== busy) {
         try sendHost(machine, { type: "setBusy", busy })
         try publish
-        const setBusy = plugin?.setBusy
-        if (setBusy !== undefined) {
-          tryPromise(() => setBusy({ busy })) catch () => undefined
-        }
+      }
+      const setBusy = plugin?.setBusy
+      if (setBusy !== undefined) {
+        tryPromise(() => setBusy({ busy, inCall: activity.inCall })) catch () => undefined
       }
     }
 
-    try syncBusy(try workspace.get())
-    try fork.scoped Stream.runForEach(workspace.changes, syncBusy)
+    const activities = Stream.changesWith(
+      Stream.map(Stream.zipLatestAll(workspace.changes, care.changes, SubscriptionRef.changes(additions)), ([w, snapshot, adding]) => tabletActivity(w, snapshot, adding)),
+      (a, b) => a.speaking === b.speaking && a.paying === b.paying && a.capturing === b.capturing && a.inCall === b.inCall,
+    )
+    try fork.scoped Stream.runForEach(activities, syncActivity)
+
+    if (plugin === undefined) {
+      const { installedVersion, expectedSignerSha256 } = try machine.get()
+      try sendHost(machine, {
+        type: "syncEnvironment", setUp: false, authority: "StandardApk", osImage: false,
+        installPermissionGranted: false, installedVersion, expectedSignerSha256,
+      })
+      try publish
+    }
 
     if (plugin !== undefined) {
       const initialRaw = tryPromise(() => plugin.getStatus()) catch () => undefined
@@ -226,18 +258,7 @@ export function updates(plugin: GraceUpdaterPlugin | undefined) {
       checkForUpdate: () => effect {
         try sendPerson(machine, { type: "checkForUpdate" })
         try publish
-        if (plugin === undefined) {
-          const cur = try machine.get()
-          try sendHost(machine, {
-            type: "reportCheckResult",
-            generation: cur.generation,
-            hasCandidate: false,
-            candidate: { versionCode: 0, signerSha256: "" },
-          })
-          try Ref.update(metaRef, (meta) => ({ ...meta, lastCheckedAt: Date.now() }))
-          try publish
-          return
-        }
+        if (plugin === undefined || (try machine.get()).status !== "Checking") return
         const reply = tryPromise(() => plugin.checkNow()) catch () => undefined
         if (reply === undefined) {
           const cur = try machine.get()
@@ -274,7 +295,7 @@ export function updates(plugin: GraceUpdaterPlugin | undefined) {
       checkOsUpdate: () => effect {
         try sendPerson(machine, { type: "checkOsUpdate" })
         try publish
-        if (plugin === undefined) return
+        if (plugin === undefined || (try machine.get()).osStatus !== "OsChecking") return
         const reply = tryPromise(() => plugin.checkOsUpdate()) catch () => undefined
         if (reply === undefined) {
           try sendHost(machine, { type: "reportOsUpdate", osStatus: "OsUpdateFailed" })

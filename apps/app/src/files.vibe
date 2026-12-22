@@ -76,8 +76,16 @@ export schema ScannedPage { id: fileId; cut: Schema.Boolean; image: picture }
 schema Content { id: fileId; mimeType: Schema.NonEmptyString; data: Schema.NonEmptyString }
 export const completion = Schema.decodeUnknownEffect(Schema.Struct({ id: fileId }))
 
-export service FileStorage { readonly port: FilesPort | undefined }
-export const fileStorage = (native: boolean, port: FilesPort | undefined) => Layer.sync(FileStorage, () => ({ port: port ?? (native ? undefined : browserFiles()) }))
+export service FileStorage {
+  readonly port: FilesPort | undefined
+  readonly additions: SubscriptionRef.SubscriptionRef<number>
+}
+export const fileStorage = (native: boolean, port: FilesPort | undefined) => Layer.effect(FileStorage, effect {
+  return { port: port ?? (native ? undefined : browserFiles()), additions: try SubscriptionRef.make(0) }
+})
+// spec/app/updates.md, "Busy activity defers installation and system updates appear only on Grace OS"
+export const whileAdding = <A, E, R>(additions: FileStorage.Shape["additions"], work: A!E!R) =>
+  Effect.acquireUseRelease(SubscriptionRef.update(additions, (open) => open + 1), () => work, () => SubscriptionRef.update(additions, (open) => open - 1))
 
 export type Origin = { readonly from: string; readonly subject: string }
 export type Downloaded = { readonly name: string; readonly type: string; readonly website: string; readonly since: number }
@@ -104,7 +112,7 @@ export service Library {
   readonly camera: boolean
 }
 export const library = Layer.effect(Library, effect {
-  const { port } = try FileStorage
+  const { port, additions } = try FileStorage
   const setup = try Setup
   const status = try SubscriptionRef.make(initial)
   const owners = Stream.changes(Stream.map(setup.changes, (state) => filesAccount(state.graceAccount)))
@@ -256,8 +264,8 @@ export const library = Layer.effect(Library, effect {
       if (files.length === 0) return new Map<string, Attached>()
       return serial.withPermit(scoped(contents(files))) catch () => new Map<string, Attached>()
     },
-    capture: effect () => serial.withPermit(scoped(capture())) catch (cause) => ({ refused: refusedAs(cause) }),
-    keepDownload: effect (download) => serial.withPermit(scoped(keepDownload(download))) catch (cause) => ({ refused: refusedAs(cause) }),
+    capture: effect () => serial.withPermit(whileAdding(additions, scoped(capture()))) catch (cause) => ({ refused: refusedAs(cause) }),
+    keepDownload: effect (download) => serial.withPermit(whileAdding(additions, scoped(keepDownload(download)))) catch (cause) => ({ refused: refusedAs(cause) }),
     camera: Boolean(port?.capture && port.commit) }
 
 })
