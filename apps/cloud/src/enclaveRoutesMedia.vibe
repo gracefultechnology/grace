@@ -2,7 +2,7 @@
 import { scanForLeakedSecrets } from "@repo/shared"
 import {
   type HouseholdFile,
-  canAnnounceBytes,
+  fitsMediaLimit,
   isContentOf,
   mayOpenMedia,
   mayRemoveMedia,
@@ -106,7 +106,7 @@ export effect function handleMediaGet(db: EnclaveDbClient, account: string) {
 
 effect function announceFile(body: AnnouncedFile, db: EnclaveDbClient, account: string) {
   if (!isContentOf(body.kind, body.contentType)) throw new InvalidRequestBody({ detail: "unsupported_media_type" })
-  if (!canAnnounceBytes(body.bytes)) throw new PayloadTooLarge({ maxBytes: mostMediaBytes })
+  if (!fitsMediaLimit(body.bytes)) throw new PayloadTooLarge({ maxBytes: mostMediaBytes })
   const secretFound = scanForLeakedSecrets(body.kind === "HouseholdPaper" ? `${body.name}\n${body.words}` : body.name).secretDetected
   return try withHouseholdTransaction(db, account, (caller, tx) => effect {
     if (!maySendMedia(caller.actorRole, body.kind)) {

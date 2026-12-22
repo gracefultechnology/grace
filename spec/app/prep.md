@@ -173,7 +173,8 @@ pure val eval_witness_canLearnFunding = (
   ("begin", K::sampleBillKey, "source", T::Person),
   ("inspectAccess", { key: K::sampleBillKey, version: 1, access: SignedIn }, T::Host),
   ("readFacts", { key: K::sampleBillKey, facts: K::sampleUnfundedBill, evidence: "source", version: 2 }, T::Host),
-  ("confirmFacts", T::Person))
+  ("confirmFacts", T::Person),
+  ("learnFunding", { key: K::sampleBillKey, facts: K::sampleBillFacts, evidence: "source", version: 3 }, T::Host))
 ```
 
 ### Grace guides to no new payment while the bill is already being paid or nothing is due

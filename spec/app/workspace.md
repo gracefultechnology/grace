@@ -3250,8 +3250,8 @@ pure def commitmentTokensNow(w: Workspace): CommitmentTokens = {
   deviceVersion: w.device.contextVersion, browserRevision: w.browser.revision, taskVersion: w.assistant.workVersion,
   revision: w.commitment.revision, attempt: w.commitment.attempt
 }
-pure def opensAnEarlierPage(w: Workspace, destination: str): bool =
-  destination != "" and B::activeTab(w.browser).history.includes(destination)
+pure def opensAnEarlierPage(w: Workspace, address: str): bool =
+  address != "" and B::activeTab(w.browser).history.includes(address)
 pure def replacesReviewedPage(w: Workspace, reviewReplaced: ReviewReplaced, by: WorkspaceActor): bool =
   canUnexpectedPage(w, reviewReplaced.unexpected, by) and CM::mayPointAtSubmit(w.commitment) and not(reviewReplaced.leadsBack) and
   not(opensAnEarlierPage(w, reviewReplaced.unexpected.destination)) and
@@ -3751,8 +3751,9 @@ pure def mayOpenAnotherReview(w: Workspace, key: T::Subject, lookedAt: List[T::S
     (p.key.origin != key.origin and not(sameSite.includes(p.key.origin))) or
     not(mayHaveBeenSent(p)) or lookedAt.includes(p.key))
 pure def lookFirstWords(p: CM::Commitment): str =
+  val asked = p.proposal
   if (p.key.kind == T::AppointmentBooking) "I'm not sure your last booking went through. Let's look before booking again."
-  else match p.proposal {
+  else match asked {
     | WalkthroughTerms(x) => if (x.walkthrough.priced) "I'm not sure your last payment went through. Let's look before paying again."
       else "I'm not sure your last request went through. Let's look before sending it again."
     | _ => "I'm not sure your last payment went through. Let's look before paying again."

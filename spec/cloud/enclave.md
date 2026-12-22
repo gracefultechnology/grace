@@ -767,11 +767,11 @@ pure val mediaContentTypes: List[str] = List("image/jpeg", "image/png", "image/w
 pure def isContentOf(kind: MediaKind, contentType: str): bool =
   mediaContentTypes.some(t => t == contentType) and ((contentType == "application/pdf") == (kind == HouseholdPaper))
 pure def mediaAnnounced(secretFound: bool): MediaState = if (secretFound) MediaQuarantined else MediaExpected
-pure def canAnnounceBytes(bytes: int): bool = bytes > 0 and bytes <= mostMediaBytes
-pure def mediaAfterBytes(state: MediaState, announced: int, arrived: int, hashMatches: bool): MediaState =
-  if (state == MediaExpected and arrived == announced and hashMatches) MediaAvailable else state
-pure def mayOpenMedia(role: CC::ActorRole, kind: MediaKind, state: MediaState): bool =
-  state == MediaAvailable and maySeeMedia(role, kind)
+pure def fitsMediaLimit(bytes: int): bool = bytes > 0 and bytes <= mostMediaBytes
+pure def mediaAfterBytes(held: MediaState, announced: int, arrived: int, hashMatches: bool): MediaState =
+  if (held == MediaExpected and arrived == announced and hashMatches) MediaAvailable else held
+pure def mayOpenMedia(role: CC::ActorRole, kind: MediaKind, held: MediaState): bool =
+  held == MediaAvailable and maySeeMedia(role, kind)
 pure def lawACutOffUploadIsNeverAvailable(announced: int, arrived: int, hashMatches: bool): bool =
   mediaAfterBytes(MediaExpected, announced, arrived, hashMatches) == MediaAvailable implies (arrived == announced and hashMatches)
 pure def lawAPaperHoldingASecretIsNeverOpened(role: CC::ActorRole, kind: MediaKind, arrived: int, hashMatches: bool): bool =
@@ -790,10 +790,10 @@ name in the request, and the sender's own device is not a receipt. A device that
 reports twice is recorded once.
 
 ```quint
-pure def mayReportReceived(role: CC::ActorRole, kind: MediaKind, state: MediaState, sentIt: bool, hashMatches: bool): bool =
-  mayOpenMedia(role, kind, state) and not(sentIt) and hashMatches
-pure def lawOnlyAnAvailableFileIsReceived(role: CC::ActorRole, kind: MediaKind, state: MediaState, sentIt: bool, hashMatches: bool): bool =
-  mayReportReceived(role, kind, state, sentIt, hashMatches) implies (state == MediaAvailable and hashMatches and not(sentIt))
+pure def mayReportReceived(role: CC::ActorRole, kind: MediaKind, held: MediaState, sentIt: bool, hashMatches: bool): bool =
+  mayOpenMedia(role, kind, held) and not(sentIt) and hashMatches
+pure def lawOnlyAnAvailableFileIsReceived(role: CC::ActorRole, kind: MediaKind, held: MediaState, sentIt: bool, hashMatches: bool): bool =
+  mayReportReceived(role, kind, held, sentIt, hashMatches) implies (held == MediaAvailable and hashMatches and not(sentIt))
 ```
 
 ## Story: Keep Zone-1 enclave session, carrier, KMS, and S3 credentials secret behind egress sinks
