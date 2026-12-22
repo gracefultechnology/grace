@@ -459,7 +459,7 @@ it('Keep the old account while upgrading mail access (spec/app/setup.md, "An enr
   let labels = ["SPAM"];
   const mail = { externalId: "welcome", from: "Ana Ruiz <ana@example.test>", subject: "Mail kept after sign-in", receivedAt: now.toISOString(), isUnread: true };
   const appointment = { externalId: "checkup", title: "Calendar kept after sign-in", description: "Bring your notes.",
-    location: "Clinic", startAt: start.toISOString(), endAt: new Date(start.getTime() + 3600000).toISOString(), isAllDay: false, editable: true, etag: "confirmed" };
+    location: "Clinic", startAt: start.toISOString(), endAt: new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1).toISOString(), isAllDay: false, editable: true, etag: "confirmed" };
   const status = () => ({
     kind: "signedIn" as const,
     voiceDisclosureScope: "existing-owner",
@@ -644,6 +644,96 @@ it("A signed-in tablet asks to add email on Home until Google mail may be read",
   connected = true;
   await act(() => runtime.runPromise(Effect.flatMap(AccountActions, (actions) => actions.run({ kind: "refresh" }))));
   await expect.element(page.getByRole("button", { name: /^Email All caught up/ })).toBeVisible();
+});
+
+// spec/app/calendars.md, "A signed-in tablet’s Home calendar card says what is planned from its Google calendar"
+// spec/app/setup.md, "The tablet keeps one copy of the coming Google appointments, only for the account, sign-in and permission that read it"
+it("Home takes a changed Google appointment without a tap, keeps the last ones without internet, and forgets them when Google is disconnected", async () => {
+  const now = new Date("2026-12-07T09:00:00").getTime();
+  vi.setSystemTime(now);
+  localStorage.clear();
+  onTestFinished(() => { vi.useRealTimers(); localStorage.clear(); });
+  const appointment = (id: string, title: string, hour: string) => ({
+    externalId: id, etag: `${id}-1`, title, description: "The door code is 4417", location: "The garden",
+    startAt: new Date(`2026-12-07T${hour}:00:00`).toISOString(), endAt: new Date(`2026-12-07T${hour}:45:00`).toISOString(), isAllDay: false,
+  });
+  const google = { online: true, connected: true, tea: "Tea with Ana", lastPageFails: false };
+  let copy = { revision: 0, value: "" };
+  const owner = { accountId: "home-owner", leaseVersion: "home-lease", email: "reader@example.test", connectionId: "home-google", connected: () => google.connected };
+  const account = googleTabletAccount(owner);
+  const open = () => ManagedRuntime.make(application(undefined, undefined, {
+    native: true,
+    keptAppointments: {
+      read: () => Promise.resolve({ ...copy }),
+      write: ({ revision, value }) => {
+        copy = { revision: revision + 1, value };
+        return Promise.resolve({ revision: revision + 1 });
+      },
+    },
+    account: {
+      ...account,
+      readGoogle: (input: { route: string; query?: Record<string, string | undefined> }) => {
+        if (!google.online) return Promise.reject(new Error("No internet"));
+        if (input.route !== "calendar/feed") return account.readGoogle(input);
+        const last = input.query?.pageToken === "second";
+        if (last && google.lastPageFails) return Promise.reject(new Error("Google stopped answering"));
+        return Promise.resolve({ status: 200, body: JSON.stringify({
+          accountId: owner.accountId, nextPageToken: last ? null : "second",
+          events: last ? [appointment("choir", "Choir practice", "15")] : [appointment("tea", google.tea, "11")],
+        }) });
+      },
+    },
+  }).pipe(Layer.provideMerge(Layer.effectDiscard(TestClock.setTime(now)).pipe(Layer.provideMerge(TestClock.layer())))));
+  const calendar = page.getByRole("group", { name: "Calendar", exact: true });
+  const says = (name: RegExp) => expect.element(calendar.getByRole("button", { name })).toBeVisible();
+  const first = open();
+  const before = tabletView(first);
+  try {
+    await before.render();
+    await says(/^Calendar Today/);
+    await expect.element(calendar.getByRole("button", { name: /Tea with Ana/ })).toBeVisible();
+    await expect.element(calendar.getByRole("button", { name: /Choir practice/ })).toBeVisible();
+    await expect.poll(() => copy.value).toContain("Choir practice");
+    expect(copy.value).not.toContain("door code");
+    expect(JSON.stringify({ ...localStorage })).not.toMatch(/Tea with Ana|Choir practice/);
+    google.tea = "Tea with Ana and Bo";
+    google.lastPageFails = true;
+    await act(() => first.runPromise(TestClock.adjust("5 minutes")));
+    await says(/^Calendar Last updated/);
+    await expect.element(calendar.getByText("Tea with Ana", { exact: true })).toBeVisible();
+    google.lastPageFails = false;
+    await act(() => first.runPromise(TestClock.adjust("30 seconds")));
+    await says(/^Calendar Today/);
+    await expect.element(calendar.getByRole("button", { name: /Tea with Ana and Bo/ })).toBeVisible();
+    await expect.poll(() => copy.value).toContain("Tea with Ana and Bo");
+  } finally {
+    await before.dispose();
+  }
+  google.online = false;
+  const second = open();
+  const after = tabletView(second);
+  try {
+    await after.render();
+    await says(/^Calendar Last updated/);
+    await expect.element(calendar.getByText("Tea with Ana and Bo", { exact: true })).toBeVisible();
+    await expect.element(calendar.getByRole("button", { name: /Ask Grace to add/ })).not.toBeInTheDocument();
+    google.online = true;
+    await act(() => second.runPromise(TestClock.adjust("5 minutes")));
+    await says(/^Calendar Today/);
+    google.connected = false;
+    await act(() => second.runPromise(Effect.flatMap(AccountActions, (actions) => actions.run({ kind: "refresh" }))));
+    await expect.element(calendar.getByText("Tea with Ana and Bo", { exact: true })).not.toBeInTheDocument();
+    await expect.poll(() => copy.value).toBe("");
+  } finally {
+    await after.dispose();
+  }
+  google.online = false;
+  copy = { revision: 9, value: JSON.stringify({ accountId: owner.accountId, leaseVersion: "earlier-lease", grant: owner.connectionId, readAt: now, events: [appointment("clinic", "Someone else’s clinic", "13")] }) };
+  const third = tabletView(open());
+  onTestFinished(third.dispose);
+  await third.render();
+  await expect.poll(() => copy.value).toBe("");
+  await expect.element(calendar.getByText("Someone else’s clinic")).not.toBeInTheDocument();
 });
 
 function tabletVault(admitted: () => boolean, lock: () => void): PasswordVault {

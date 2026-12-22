@@ -493,7 +493,7 @@ storage (`no backup`, as `res/xml/data_extraction_rules.xml` says), registered b
 
 | Bridge | Class | Keeps |
 |---|---|---|
-| `GraceRecords` | `GraceRecordStorePlugin` | the named durable records: `commitments`, `preferences`, `setup`, `memory` and `calendar`, each one file under `files/records/` |
+| `GraceRecords` | `GraceRecordStorePlugin` | the named durable records: `commitments`, `preferences`, `setup`, `memory`, `calendar`, `reminders`, `reminder-plans` (the last household list) and `google-appointments` (the last Home calendar read), each one file under `files/records/` |
 | `GraceReminders` | `GraceRemindersPlugin` | upstream's reminder engine (`plugin-native-reminders`, the `eliza-reminders` module) |
 | `GraceFiles` | `GraceFiles` | the signed-in account’s library of photos and PDFs under `no_backup/grace-files/` |
 

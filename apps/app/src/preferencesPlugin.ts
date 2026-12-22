@@ -8,7 +8,7 @@ export interface PreferenceRecords {
 }
 
 const records = Capacitor.isPluginAvailable("GraceRecords")
-  ? registerPlugin<PreferenceRecords & ReminderRecords & KeptReminderRecords & GuidedTaskRecords>("GraceRecords") : undefined;
+  ? registerPlugin<PreferenceRecords & ReminderRecords & KeptReminderRecords & KeptAppointmentRecords & GuidedTaskRecords>("GraceRecords") : undefined;
 
 export const preferenceRecords: PreferenceRecords | undefined = records;
 
@@ -25,6 +25,13 @@ export interface KeptReminderRecords {
 }
 
 export const keptReminderRecords: KeptReminderRecords | undefined = records;
+
+export interface KeptAppointmentRecords {
+  read(input: { name: "google-appointments" }): Promise<unknown>;
+  write(input: { name: "google-appointments"; revision: number; value: string }): Promise<unknown>;
+}
+
+export const keptAppointmentRecords: KeptAppointmentRecords | undefined = records;
 
 export type GuidedRecordName = `guided-task-${string}`;
 
