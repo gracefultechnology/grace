@@ -3649,6 +3649,56 @@ pure def lawClosingGraceEndsAnOffer(w: Workspace, scope: ReplyScope, messageInde
   not(replyOfferHeld(closeGrace(w, Person), replyOffer(w), scope, messageIndex, messageText))
 ```
 
+### Grace's agent on the tablet is told every action the tablet can offer, and no other
+
+The agent that answers on the tablet is given one list with the exact shape
+of every action the tablet can turn into a control, a question or a review:
+each action's name, the fields the tablet carries into that control and the
+values a field may take. The list stands in every request it makes, the first
+one and the one that warms it up included, so it never has to search for a
+shape or guess one. An action the tablet has no control for yet is left out,
+and so is an older name kept only to read earlier replies. The help actions
+only she can start stay in the list, because on the tablet each becomes a
+button that waits for her tap.
+
+A field the tablet would drop is left out too. The appointment review holds no
+end time, no person, no reminder and no mark of importance, so the agent is
+not told of them and cannot promise one. Pointing is told only for Grace's own
+screens, by the names the tablet can open. The tablet cannot point at a
+website's own control yet, so there the agent is told to name the button or
+the fact in words instead.
+
+Being told an action authorizes nothing: every control still waits for her,
+as [above](#a-reply-offers-controls-for-its-current-turn-and-visible-context).
+
+```quint
+pure val replyActionsWithoutAControl = Set("showInbox", "addressEmail", "fillDraft", "forwardMessage", "saveDraft",
+  "restoreMessage", "undoTrash", "markUnread", "proposeFromMessage", "proposeChange")
+pure val replyActionOlderNames = Set("draftMessage", "deleteAppointment", "confirmAppointment", "cancelAppointment", "fill")
+pure val tapOnlyReplyActions = Set("approveRemoteHelp", "removeStation", "placeCall", "callFamily", "reportHomeHazard",
+  "askSusanForHelp", "askFamilyForHelp")
+pure val replyActionValues = Set("beginTask", "walkthroughStep", "stageCommitment", "placeCall", "reportHomeHazard",
+  "proposeAppointment", "proposeChange", "forwardMessage", "fill")
+pure val appointmentFieldsNotReviewed = Set("until", "who", "remind", "important")
+pure val replyFieldValues = Set("title", "until", "who", "remind", "important")
+type GuideSubject = GraceScreenSubject | WebsiteControlSubject
+pure val guideSubjectValues = Set(GraceScreenSubject, WebsiteControlSubject)
+pure def tabletAgentIsTold(replyAction: str): bool =
+  not(replyActionsWithoutAControl.contains(replyAction)) and not(replyActionOlderNames.contains(replyAction))
+pure def tabletAgentIsToldField(replyAction: str, replyField: str): bool =
+  tabletAgentIsTold(replyAction) and
+  not(replyAction == "proposeAppointment" and appointmentFieldsNotReviewed.contains(replyField))
+pure def tabletAgentMayPointAt(guideSubject: GuideSubject): bool = guideSubject == GraceScreenSubject
+pure def lawAnActionWithoutAControlIsNotTold(replyAction: str): bool =
+  replyActionsWithoutAControl.contains(replyAction) implies not(tabletAgentIsTold(replyAction))
+pure def lawTapOnlyHelpIsStillTold(replyAction: str): bool =
+  tapOnlyReplyActions.contains(replyAction) implies tabletAgentIsTold(replyAction)
+pure def lawAFieldTheReviewDropsIsNotTold(replyField: str): bool =
+  appointmentFieldsNotReviewed.contains(replyField) implies not(tabletAgentIsToldField("proposeAppointment", replyField))
+pure def lawAWebsiteControlIsNamedInWords(guideSubject: GuideSubject): bool =
+  guideSubject == WebsiteControlSubject implies not(tabletAgentMayPointAt(guideSubject))
+```
+
 ### Workspace reply actions drive person-admitted workspace steps
 
 Each workspace action a reply can offer (`open`, `showSetting`, `setTextSize`,

@@ -8,7 +8,19 @@ import type { DeleteScope } from "../gen/app__calendarView.effect.vibe"
 import type { Folder } from "../gen/app__emailItem.effect.vibe"
 import type { GuidedStep } from "../gen/app__workspace.effect.vibe"
 import type { LibraryApp } from "../gen/app__files.effect.vibe"
-import { WalkthroughStepOperation, WalkthroughTaskKind } from "./walkthrough.schema.ts"
+
+export const WalkthroughTaskKind = Schema.Literals(["PayBill", "BookAppointment", "WebWalkthrough"])
+export type WalkthroughTaskKind = typeof WalkthroughTaskKind.Type
+
+export const WalkthroughStepOperation = Schema.Literals([
+  "click",
+  "fill",
+  "select",
+  "scroll",
+  "follow",
+  "dismissBlocker",
+])
+export type WalkthroughStepOperation = typeof WalkthroughStepOperation.Type
 
 const Words = Schema.Trimmed.check(Schema.isMinLength(1))
 const Day = Schema.String.annotate({ description: "a date written YYYY-MM-DD" }).check(
@@ -61,13 +73,27 @@ export const tapOnlyCareActions = [
   "askFamilyForHelp",
 ] as const satisfies readonly CareAction["kind"][]
 
-export const Action = Schema.Union([
-  action("open", {
-    surface: of<Surface>()([
-      "Home", "Calendar", "Email", "Browser", "Photos", "Documents", "DeviceSettings",
-      "VideoCalling", "Reminders", "Music", "Videos", "Rides", "Delivery", "Services", "Passwords",
-    ]),
+export const ReadPlanStep = Schema.Union([
+  of<GuidedStep["tag"]>()(["ReadMail", "ReadBrowser", "ReadChangedBrowser", "ReadStatement", "ReadCalendar", "SaveMailAppointment"]),
+  action("ReachNamedPage", { target: Words.check(Schema.isMaxLength(128)) }),
+  action("SortPublicListing", {
+    target: Words.check(Schema.isMaxLength(128)),
+    direction: Schema.Literals(["PriceAscending", "PriceDescending"])
   }),
+  action("SearchPublicSite", { query: Words.check(Schema.isMaxLength(128)) }),
+  action("ReadLatestRecord", {
+    collection: Words.check(Schema.isMaxLength(40), Schema.isPattern(/^[\p{L}]+(?: [\p{L}]+){0,2}$/u)),
+    status: Words.check(Schema.isMaxLength(40), Schema.isPattern(/^[\p{L}]+(?: [\p{L}]+){0,2}$/u)),
+  }),
+])
+
+export const GraceScreen = of<Surface>()([
+  "Home", "Calendar", "Email", "Browser", "Photos", "Documents", "DeviceSettings",
+  "VideoCalling", "Reminders", "Music", "Videos", "Rides", "Delivery", "Services", "Passwords",
+])
+
+export const Action = Schema.Union([
+  action("open", { surface: GraceScreen }),
   action("showSetting", {
     page: of<SettingsPage>()([
       "TextSizeSettings", "BrightnessSettings", "VoiceSettings", "NetworkSettings", "AccountSettings",
@@ -131,19 +157,7 @@ export const Action = Schema.Union([
   }),
   action("approveCommitment", {}),
   action("declineCommitment", {}),
-  action("proposeReadPlan", { steps: Schema.NonEmptyArray(Schema.Union([
-    of<GuidedStep["tag"]>()(["ReadMail", "ReadBrowser", "ReadChangedBrowser", "ReadStatement", "ReadCalendar", "SaveMailAppointment"]),
-    action("ReachNamedPage", { target: Words.check(Schema.isMaxLength(128)) }),
-    action("SortPublicListing", {
-      target: Words.check(Schema.isMaxLength(128)),
-      direction: Schema.Literals(["PriceAscending", "PriceDescending"])
-    }),
-    action("SearchPublicSite", { query: Words.check(Schema.isMaxLength(128)) }),
-    action("ReadLatestRecord", {
-      collection: Words.check(Schema.isMaxLength(40), Schema.isPattern(/^[\p{L}]+(?: [\p{L}]+){0,2}$/u)),
-      status: Words.check(Schema.isMaxLength(40), Schema.isPattern(/^[\p{L}]+(?: [\p{L}]+){0,2}$/u)),
-    }),
-  ])) }),
+  action("proposeReadPlan", { steps: Schema.NonEmptyArray(ReadPlanStep) }),
   action("fill", { target: Schema.optionalKey(Words), value: Schema.optionalKey(Words) }),
   ...careActions,
 ])
