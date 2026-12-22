@@ -75,6 +75,7 @@ pure val sampleBillKey: T::Subject = { kind: T::BillPay, owner: "owner", origin:
 pure val sampleVisitKey: T::Subject = { ...sampleBillKey, kind: T::AppointmentBooking, ref: "visit" }
 pure val sampleWalkthroughKey: T::Subject = { ...sampleBillKey, kind: T::WebWalkthrough, ref: "walkthrough" }
 pure val sampleBillFacts: Facts = BillRead({ bill: BK::sampleBill })
+pure val sampleUnfundedBill: Facts = BillRead({ bill: { ...BK::sampleBill, funding: List() } })
 pure val sampleVisitFacts: Facts = VisitRead({ visit: VK::sampleVisit })
 pure val sampleWalkthroughFacts: Facts = WalkthroughRead({ walkthrough: sampleWalkthrough })
 pure val factsValues = BK::factsValues.map(f => BillRead({ bill: f }))
@@ -116,6 +117,38 @@ pure def costUnobserved(facts: Facts): bool = match facts {
 }
 pure def lawUnavailableFactsHaveAReason(kind: T::TaskKind, facts: Facts): bool =
   (factsFit(kind, facts) and standing(facts) == Unavailable) implies whyUnavailable(facts) != ""
+```
+
+### A later reading moves a bill on or adds only an account to pay from, and no other task's facts are compared
+
+A choice names its own amounts, alone and with the fee, so a page repeating them is not a change.
+
+```quint
+pure def chosenAmounts(terms: T::Terms): List[int] = match terms {
+  | PayTerms(x) => List(x.pay.amount, x.pay.amount + x.pay.fee)
+  | _ => List()
+}
+pure def factsMovedOn(held: Facts, facts: Facts, terms: T::Terms): bool = match held {
+  | BillRead(before) => match facts {
+    | BillRead(now) => BK::billMovedOn(before.bill, now.bill, chosenAmounts(terms))
+    | _ => false
+  }
+  | _ => false
+}
+pure def factsGainFunding(held: Facts, facts: Facts): bool = match held {
+  | BillRead(before) => match facts {
+    | BillRead(now) => before.bill.funding.length() == 0 and now.bill.funding.length() > 0
+    | _ => false
+  }
+  | _ => false
+}
+pure def factsAddOnlyFunding(held: Facts, facts: Facts): bool = match held {
+  | BillRead(before) => match facts {
+    | BillRead(now) => BK::addsOnlyFunding(before.bill, now.bill)
+    | _ => false
+  }
+  | _ => false
+}
 ```
 
 ### Terms fit facts only of their own kind, and terms that fit whole facts are valid for the task and leave it actionable

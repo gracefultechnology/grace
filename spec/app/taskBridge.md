@@ -213,6 +213,8 @@ pure val byValues = Set(WS::Host, WS::Person, WS::Store, WS::Actuator)
 
 ### A fill of a task's form needs the person's yes to the fill offer for the task being prepared
 
+On a bill the host refuses the fill before it is queued unless the [preparation](./prep.md) allows that exact amount or day in that box.
+
 When the host queues a website command it keeps the complete emitted Workspace
 effect, the current preparation version and where the write came from. A fill
 here is Grace typing an ordinary form value (`FillOrdinary`), not a sign-in

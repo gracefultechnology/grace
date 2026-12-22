@@ -22,7 +22,7 @@ import * as SavedDetailsModel from "../gen/app__savedDetails.effect.vibe"
 import * as Setup from "../gen/app__setup.effect.vibe"
 import * as Shell from "../gen/app__shell.effect.vibe"
 import * as Surface from "../gen/app__surface.effect.vibe"
-import { validKey, validWalkthrough } from "../gen/app__task.effect.vibe"
+import { validKey, validProposal, validWalkthrough } from "../gen/app__task.effect.vibe"
 import * as TaskCalendar from "../gen/app__taskCalendar.effect.vibe"
 import { validWalkthroughFacts } from "../gen/app__taskKinds.effect.vibe"
 import * as Videos from "../gen/app__videos.effect.vibe"
@@ -37,10 +37,12 @@ import { accounts } from "../src/accounts.vibe"
 import { sentBy } from "../src/actors.auth.vibe"
 import { Agent, settingSteps, visitSteps } from "../src/agent.vibe"
 import { application } from "../src/app.vibe"
+import { billChoices, billLines, billWords, fillOffer, readBill } from "../src/billFacts.ts"
 import { detectBillInMessage } from "../src/mail.vibe"
 import { CalendarNews } from "../src/calendar.vibe"
 import { dayOf, instant, shownDays, startDay } from "../src/calendarWindow.vibe"
 import { CarePlatform } from "../src/carePlatform.vibe"
+import { commitmentJournal } from "../src/commitmentJournal.vibe"
 import { Conversation } from "../src/conversation.vibe"
 import { APP_ENCLAVE_ENDPOINTS } from "../src/enclaveClient.vibe"
 import { SpeechActions } from "../src/graceSpeech.vibe"
@@ -177,6 +179,62 @@ function makeStubPage(
     pointAt: () => Effect.succeed(true),
   })
   return Layer.succeed(NativePage, stubService)
+}
+
+type StubElement = LinkObservation["result"]["elements"][number]
+const stubField = (id: string, label: string, more: Partial<StubElement> = {}): StubElement =>
+  ({ id, tag: "input", type: "text", label, targetSelector: `#${id}`, href: null, inViewport: true, consequence: "stage", actionTier: "stage", disabled: false, ...more })
+const payFrom = stubField("e-from", "Pay from", { tag: "select", type: null, options: [
+  { label: "Select an account", value: "", disabled: false, selected: true },
+  { label: "Checking 123456789012", value: "1", disabled: false, selected: false },
+] })
+const paymentForm = [stubField("e-amount", "Payment amount"), stubField("e-date", "Payment date", { type: "date" }), stubField("e-name", "Full name"), payFrom]
+
+function billWebsite(url: string, page: { text: string; elements: readonly StubElement[] }, typed: string[]) {
+  let revision = 1
+  const seen = (): LinkObservation => ({
+    documentId: "doc-1", frameScope: "main",
+    result: { snapshotId: `snap-${revision}`, url, complete: true, readyState: "complete", title: "City Water", text: page.text, domRevision: revision, blockers: [], elements: page.elements },
+  })
+  const stub = makeBaseNativePage(Stream.empty, {
+    observeLinks: () => Effect.sync(seen), observePage: () => Effect.sync(seen), observeStatement: () => Effect.sync(seen),
+    executePage: (_id, _doc, command) => Effect.sync(() => {
+      revision += 1
+      if (command.subaction === "fill") {
+        typed.push(`${command.nodeId}=${command.text}`)
+        page.elements = page.elements.map((element) => element.id === command.nodeId ? { ...element, value: command.text } : element)
+      }
+      return { documentId: "doc-1", frameScope: "main" as const, result: { ok: true, accepted: true, dispatched: true, completed: true, url, domRevision: revision } }
+    }),
+    pointAt: () => Effect.succeed(true),
+  })
+  return Layer.fresh(Layer.provideMerge(walkthrough, Layer.mergeAll(Workspace.machine(), Layer.succeed(NativePage, stub), KeyValueStore.layerMemory)))
+}
+
+const placeOrder = stubField("e-pay", "Place order", { tag: "button", type: "submit", role: "button", consequence: "commit", actionTier: "commit" })
+type ShownPage = { url: string; documentId: string; text: string; elements: readonly StubElement[] }
+
+function shopWebsite(shown: ShownPage, storage: KeyValueStore.KeyValueStore) {
+  const seen = (): LinkObservation => ({
+    documentId: shown.documentId, frameScope: "main",
+    result: { snapshotId: `snap-${shown.documentId}`, url: shown.url, complete: true, readyState: "complete", title: "Shop", text: shown.text, domRevision: 1, blockers: [], elements: shown.elements },
+  })
+  const stub = makeBaseNativePage(Stream.empty, {
+    observeLinks: () => Effect.sync(seen), observePage: () => Effect.sync(seen), observeStatement: () => Effect.sync(seen), pointAt: () => Effect.succeed(true),
+  })
+  return Layer.fresh(Layer.provideMerge(walkthrough, Layer.mergeAll(Workspace.machine(), Layer.succeed(NativePage, stub), Layer.succeed(KeyValueStore.KeyValueStore, storage))))
+}
+
+effect function unseenPageChange(desk: Workspace.Machine.Shape, destination: string) {
+  const { browser } = try desk.get()
+  const [{ id, loadVersion }] = browser.tabs
+  const moved = try desk.send({ type: "unexpectedPage", unexpected: { id, revision: browser.revision, loadVersion, destination } }, sentBy("Host"))
+  try desk.send({ type: "receiveLoad", loadReport: { id, version: moved.state.browser.tabs[0].loadVersion, result: "Loaded", secure: true, endedAt: destination } }, sentBy("Host"))
+}
+
+effect function prepReaches(guide: Walkthrough.Shape, phase: string) {
+  try Stream.runHead(Stream.filter(guide.prepChanges, (prep) => prep.phase === phase))
+  return try guide.prepState()
 }
 
 function makeStubVault(options: {
@@ -324,11 +382,13 @@ effect function readyWorkspaceWithLoadedSite(url: string) {
 }
 
 describe("Grace story-driven QA coverage", () => {
-  const walkthroughLayer = (url: string, heading: string, targetId: string, label: string, outcomeText?: string, isSubmitted?: () => boolean, outcomeUrl?: string) =>
+  const walkthroughLayer = (url: string, heading: string, targetId: string, label: string, outcomeText?: string, isSubmitted?: () => boolean, outcomeUrl?: string, storage: Layer.Layer<KeyValueStore.KeyValueStore> = KeyValueStore.layerMemory) =>
     Layer.provideMerge(
       walkthrough,
-      Layer.mergeAll(Workspace.machine(), makeStubPage(url, heading, targetId, label, outcomeText, isSubmitted, outcomeUrl), KeyValueStore.layerMemory),
+      Layer.mergeAll(Workspace.machine(), makeStubPage(url, heading, targetId, label, outcomeText, isSubmitted, outcomeUrl), storage),
     )
+  const tabletKeeping = (storage: KeyValueStore.KeyValueStore, url = "https://shop.example/checkout") =>
+    Layer.fresh(walkthroughLayer(url, "Your order", "e-pay", "Place order", undefined, undefined, undefined, Layer.succeed(KeyValueStore.KeyValueStore, storage)))
 
   const householdWalkthrough = (origin: string, url: string) => {
     const client = createEnclaveClient(origin)
@@ -370,24 +430,27 @@ describe("Grace story-driven QA coverage", () => {
     return { desk, guide, staged }
   }
 
-  effect function stageShopOrder(url: string, owner = "owner-1") {
+  effect function stageShopOrder(url: string, owner = "owner-1", ref = "order-1") {
     const desk = try readyWorkspaceWithLoadedSite(url)
     const guide = try Walkthrough
     try guide.begin({ kind: "WebWalkthrough", goal: "Place my order", owner, account: "acct-1" })
     try guide.observe()
-    const subject = { kind: "WebWalkthrough" as const, owner, origin: "https://shop.example", account: "acct-1", ref: "order-1" }
+    return { desk, guide, staged: try stageOrder(guide, url, owner, ref) }
+  }
+
+  effect function stageOrder(guide: Walkthrough.Shape, url: string, owner: string, ref: string) {
+    const subject = { kind: "WebWalkthrough" as const, owner, origin: new URL(url).origin, account: "acct-1", ref }
     const facts = {
       goal: "Place my order", summary: "Place order", targetRef: "e-pay", priced: true, cost: 8420, currency: "USD",
       recurringOffered: false, asks: ["name"], alreadyCompleted: false, actionAvailable: true, blockedReason: "",
     }
     const terms = { summary: "Place order", targetRef: "e-pay", priced: true, cost: 8420, currency: "USD", recurring: false, shares: ["name"] }
-    const staged = validKey(subject) && validWalkthroughFacts(facts) && validWalkthrough(terms) ? try guide.stageCommitment({
+    return validKey(subject) && validWalkthroughFacts(facts) && validWalkthrough(terms) ? try guide.stageCommitment({
       subject,
       facts: { tag: "WalkthroughRead", walkthrough: facts },
       terms: { tag: "WalkthroughTerms", walkthrough: terms },
       evidence: url,
     }) : false
-    return { desk, guide, staged }
   }
 
   const withBillAndBookingFixtures = (
@@ -1107,6 +1170,324 @@ describe("Grace story-driven QA coverage", () => {
     }
   })
 
+  // spec/app/workspace.md, "After a restart her saved attempts come back, and one that may have been sent is looked at before another"
+  it.live("After a restart an order that may have been sent is looked at first, and is never sent again", () => effect {
+    const url = "https://shop.example/checkout"
+    provide Layer.fresh(KeyValueStore.layerMemory) {
+      const storage = try KeyValueStore.KeyValueStore
+      provide tabletKeeping(storage) {
+        const { guide, staged } = try stageShopOrder(url, "person")
+        const approved = try guide.approveCommitment()
+        const tapped = try guide.observeCommitmentTap()
+        try Effect.try(() => assert.deepStrictEqual({ staged, approved, tapped }, { staged: true, approved: true, tapped: true }))
+      }
+      provide tabletKeeping(storage) {
+        const desk = try Workspace.Machine
+        const guide = try Walkthrough
+        const back = try Stream.runHead(Stream.filter(guide.earlierAttemptChanges, (attempts) => attempts.length > 0))
+        const restored = try desk.get()
+        const refused = try stageShopOrder(url, "person", "order-2")
+        const reason = try guide.stagingRefusal()
+        const held = try desk.get()
+        const [waiting] = Option.getOrElse(back, () => [])
+        const looked = try guide.lookedAtEarlier(waiting.key)
+        const left = try guide.earlierAttempts()
+        const staged = try stageOrder(guide, url, "person", "order-2")
+        const after = try desk.get()
+        try Effect.try(() => {
+          const [attempt] = Option.getOrElse(back, () => [])
+          assert.deepStrictEqual({ ref: attempt.key.ref, stage: attempt.stage, result: attempt.result, attempt: attempt.attempt, live: attempt.live, confirmed: attempt.confirmed },
+            { ref: "order-1", stage: "Checking", result: "Unknown", attempt: 1, live: false, confirmed: false })
+          assert.equal(Workspace.lookFirstWords(attempt), "I'm not sure your last payment went through. Let's look before paying again.")
+          assert.equal(restored.commitment.stage, "Empty")
+          assert.equal(restored.assistant.activity, "NoTask")
+          assert.isFalse(refused.staged)
+          assert.include(reason ?? "", "Let's look before paying again.")
+          assert.equal(held.commitment.stage, "Empty")
+          assert.isTrue(looked)
+          assert.lengthOf(left, 0)
+          assert.isTrue(staged)
+          assert.equal(after.commitment.key.ref, "order-2")
+          assert.equal(Workspace.storedCommitment({ ...after.commitment.key, ref: "order-1" }, after.otherCommitments).result, "Unknown")
+        })
+      }
+    }
+  })
+
+  // spec/app/workspace.md, "After a restart her saved attempts come back, and one that may have been sent is looked at before another"
+  it.live("Her word that she looked settles one attempt only, and the other still holds its own website after another restart", () => effect {
+    provide Layer.fresh(KeyValueStore.layerMemory) {
+      const storage = try KeyValueStore.KeyValueStore
+      const journal = try commitmentJournal()
+      const window = { ...Commitment.initial, stage: "Guarded" as const, result: "Unknown" as const, revision: 1, attempt: 1, evidence: "shown", proposal: Commitment.walkthroughTerms }
+      for (const origin of ["https://shop.example", "https://books.example"])
+        try journal.save({ ...window, key: { ...Commitment.walkthroughKey, owner: "person", origin } })
+      provide tabletKeeping(storage) {
+        const guide = try Walkthrough
+        try Stream.runHead(Stream.filter(guide.earlierAttemptChanges, (attempts) => attempts.length === 2))
+        const [first] = try guide.earlierAttempts()
+        const looked = try guide.lookedAtEarlier(first.key)
+        const again = try guide.lookedAtEarlier(first.key)
+        const left = try guide.earlierAttempts()
+        try Effect.try(() => {
+          assert.deepStrictEqual([first.key.origin, ...left.map((p) => p.key.origin)], ["https://shop.example", "https://books.example"])
+          assert.deepStrictEqual({ looked, again }, { looked: true, again: false })
+        })
+      }
+      for (const [url, held] of [["https://shop.example/checkout", false], ["https://books.example/checkout", true]] as const) {
+        provide tabletKeeping(storage, url) {
+          const guide = try Walkthrough
+          try Stream.runHead(Stream.filter(guide.earlierAttemptChanges, (attempts) => attempts.length > 0))
+          const { staged } = try stageShopOrder(url, "person", "order-2")
+          const mustLook = try guide.mustLookFirst()
+          try Effect.try(() => assert.deepStrictEqual({ url, staged, mustLook }, { url, staged: !held, mustLook: held }))
+        }
+      }
+    }
+  })
+
+  // spec/app/workspace.md, "After a restart her saved attempts come back, and one that may have been sent is looked at before another"
+  it.live("An attempt begun at one address of a website holds back a second try at another address of it", () => effect {
+    const url = "https://secure.shop.example/checkout"
+    provide Layer.fresh(KeyValueStore.layerMemory) {
+      const storage = try KeyValueStore.KeyValueStore
+      const journal = try commitmentJournal()
+      try journal.save({
+        ...Commitment.initial, key: { ...Commitment.walkthroughKey, owner: "person", origin: "https://www.shop.example" }, proposal: Commitment.walkthroughTerms,
+        stage: "Guarded" as const, result: "Unknown" as const, revision: 1, attempt: 1, evidence: "shown",
+      })
+      provide tabletKeeping(storage, url) {
+        const guide = try Walkthrough
+        try Stream.runHead(Stream.filter(guide.earlierAttemptChanges, (attempts) => attempts.length === 1))
+        const { staged } = try stageShopOrder(url, "person", "order-2")
+        const reason = try guide.stagingRefusal()
+        const mustLook = try guide.mustLookFirst()
+        const [earlier] = try guide.earlierAttempts()
+        try guide.lookedAtEarlier(earlier.key)
+        const after = try stageOrder(guide, url, "person", "order-2")
+        try Effect.try(() => {
+          assert.deepStrictEqual({ staged, mustLook, after }, { staged: false, mustLook: true, after: true })
+          assert.include(reason ?? "", "Let's look before paying again.")
+        })
+      }
+    }
+  })
+
+  // spec/app/commitment.md, "Leaving the review through Edit before any submit tap returns the commitment to a draft"
+  it.live("After her yes a page that replaced the review unseen keeps the attempt and its record, until she asks Grace to check again", () => effect {
+    const url = "https://shop.example/checkout"
+    provide Layer.fresh(KeyValueStore.layerMemory) {
+      const storage = try KeyValueStore.KeyValueStore
+      const shown: ShownPage = { url, documentId: "doc-1", text: "Your order\nTotal $84.20", elements: [placeOrder] }
+      provide shopWebsite(shown, storage) {
+        const journal = try commitmentJournal()
+        const { desk, guide, staged } = try stageShopOrder(url, "person")
+        const approved = try guide.approveCommitment()
+        shown.documentId = "doc-2"
+        shown.url = `${url}/again`
+        try unseenPageChange(desk, shown.url)
+        try guide.continueTask()
+        const again = try stageOrder(guide, shown.url, "person", "order-2")
+        const reason = try guide.stagingRefusal()
+        const held = (try desk.get()).commitment
+        const kept = (try journal.restore("person")).records.map((p) => ({ ref: p.key.ref, result: p.result }))
+        const checked = try guide.checkCommitmentOutcome()
+        const unsent = (try desk.get()).commitment
+        const next = try stageOrder(guide, shown.url, "person", "order-2")
+        const left = (try journal.restore("person")).records.map((p) => p.key.ref)
+        try Effect.try(() => {
+          assert.deepStrictEqual({ staged, approved, again }, { staged: true, approved: true, again: false })
+          assert.include(reason ?? "", "Let's look before paying again.")
+          assert.deepStrictEqual({ ref: held.key.ref, stage: held.stage, result: held.result, attempt: held.attempt }, { ref: "order-1", stage: "Guarded", result: "Unknown", attempt: 1 })
+          assert.deepStrictEqual(kept, [{ ref: "order-1", result: "Unknown" }])
+          assert.deepStrictEqual({ checked, stage: unsent.stage, result: unsent.result }, { checked: true, stage: "Draft", result: "NotSubmitted" })
+          assert.isTrue(next)
+          assert.deepStrictEqual(left, ["order-2"])
+        })
+      }
+    }
+  })
+
+  // spec/app/workspace.md, "Her tap is seen when the reviewed page gives way after Grace pointed"
+  it.live("A result page Grace took for the way back is recorded as her tap once she continues, and only its number proves it", () => effect {
+    const url = "https://shop.example/checkout"
+    provide Layer.fresh(KeyValueStore.layerMemory) {
+      const storage = try KeyValueStore.KeyValueStore
+      const shown: ShownPage = { url, documentId: "doc-1", text: "Your order\nTotal $84.20", elements: [placeOrder] }
+      provide shopWebsite(shown, storage) {
+        const { desk, guide } = try stageShopOrder(url, "person")
+        try guide.approveCommitment()
+        const next: ShownPage = { url: "https://shop.example/cart", documentId: "doc-2", text: "Order placed. Confirmation number ORD-55812. Total $84.20", elements: [] }
+        Object.assign(shown, next)
+        try unseenPageChange(desk, next.url)
+        const before = (try desk.get()).commitment
+        try guide.continueTask()
+        const tapped = (try desk.get()).commitment
+        const settled = try guide.checkCommitmentOutcome()
+        const after = (try desk.get()).commitment
+        try Effect.try(() => {
+          assert.deepStrictEqual({ stage: before.stage, dispatched: before.dispatched }, { stage: "Guarded", dispatched: false })
+          assert.deepStrictEqual({ stage: tapped.stage, dispatched: tapped.dispatched, result: tapped.result }, { stage: "Checking", dispatched: true, result: "Unknown" })
+          assert.isTrue(settled)
+          assert.deepStrictEqual({ result: after.result, reference: after.reference }, { result: "Completed", reference: "ORD-55812" })
+        })
+      }
+    }
+  })
+
+  // spec/app/workspace.md, "Her own tap that opens the next page of the task's website keeps the task going"
+  it.live("An order she cancelled after her yes does not pause the next task when she taps a link, and still holds back a final button", () => effect {
+    const url = "https://shop.example/checkout"
+    provide walkthroughLayer(url, "Your order", "e-pay", "Place order") {
+      const { desk, guide } = try stageShopOrder(url, "person")
+      try guide.approveCommitment()
+      const declined = try guide.declineCommitment()
+      const begun = try guide.begin({ kind: "WebWalkthrough", goal: "See my orders", owner: "person", account: "acct-1" })
+      try guide.observe()
+      const w = try desk.get()
+      const { id, loadVersion } = w.browser.tabs[0]
+      const herMove = { unexpected: { id, revision: w.browser.revision, loadVersion, destination: "https://shop.example/orders" }, sameWebsite: true }
+      const mustLook = try guide.mustLookFirst()
+      try Effect.try(() => {
+        assert.deepStrictEqual({ declined, begun, result: w.commitment.result, mustLook }, { declined: true, begun: true, result: "Unknown", mustLook: true })
+        assert.isTrue(Workspace.reviewIsOpen(w))
+        assert.isTrue(Workspace.canFollowHerPage(w, herMove, "Host"))
+        assert.equal(Workspace.followHerPage(w, herMove, "Host").assistant.activity, "Rechecking")
+      })
+    }
+  })
+
+  // spec/app/workspace.md, "After a restart her saved attempts come back, and one that may have been sent is looked at before another"
+  it.effect("Saved attempts keep two websites apart, belong to one person and hold no long number, page address or unsent review", () => effect {
+    provide Layer.fresh(KeyValueStore.layerMemory) {
+      const storage = try KeyValueStore.KeyValueStore
+      const journal = try commitmentJournal()
+      const window = { ...Commitment.initial, stage: "Guarded" as const, result: "Unknown" as const, revision: 1, attempt: 1, evidence: "https://utility.example/pay?account=123456789012" }
+      const bill = {
+        ...window, key: { ...Commitment.exampleKey, account: "Account 123456789012" },
+        proposal: { tag: "PayTerms" as const, pay: { ...Commitment.exampleProposal, funding: "Checking 000123456789" } },
+      }
+      const shop = { ...window, key: Commitment.walkthroughKey, proposal: Commitment.walkthroughTerms }
+      const saved = (try journal.save(bill)) && (try journal.save(shop))
+      const raw = try storage.get("grace.commitments.v2:owner")
+      const mine = try journal.restore("owner")
+      const others = try journal.restore("another")
+      const unsent = try journal.save({ ...shop, stage: "Draft", result: "NotSubmitted" })
+      const left = try journal.restore("owner")
+      try Effect.try(() => {
+        assert.isTrue(saved)
+        assert.notMatch(raw ?? "", /\d{7,}|\/pay/u)
+        assert.deepStrictEqual(mine.records.map((p) => p.key.origin), ["https://utility.example", "https://shop.example"])
+        assert.deepStrictEqual(others.records, [])
+        assert.isTrue(unsent)
+        assert.deepStrictEqual(left.records.map((p) => p.key.origin), ["https://utility.example"])
+      })
+    }
+  })
+
+  // spec/app/workspace.md, "After a restart her saved attempts come back, and one that may have been sent is looked at before another"
+  it.effect("The one record an earlier Grace kept is read once and comes back as an attempt that may have been sent", () => effect {
+    provide Layer.fresh(KeyValueStore.layerMemory) {
+      const storage = try KeyValueStore.KeyValueStore
+      try storage.set("grace.commitment.journal.v1", JSON.stringify({
+        key: { kind: "WebWalkthrough", owner: "person", origin: "https://shop.example", account: "active-session", ref: "order-1" },
+        revision: 1, attempt: 0, stage: "Reviewed", result: "NotSubmitted", evidence: "https://shop.example/checkout", reference: "",
+      }))
+      const journal = try commitmentJournal()
+      const first = try journal.restore("person")
+      const again = try journal.restore("person")
+      const old = try storage.get("grace.commitment.journal.v1")
+      try Effect.try(() => {
+        assert.deepStrictEqual(first.records.map((p) => ({ origin: p.key.origin, result: p.result, attempt: p.attempt })),
+          [{ origin: "https://shop.example", result: "Unknown", attempt: 1 }])
+        assert.deepStrictEqual(again, first)
+        assert.isUndefined(old)
+      })
+    }
+  })
+
+  // spec/app/commitment.md, "A durable unresolved window is saved before Grace points at the website's button"
+  it.live("Grace points at no button until the review is saved, and Try again saves it", () => effect {
+    const url = "https://shop.example/checkout"
+    provide Layer.fresh(KeyValueStore.layerMemory) {
+      const base = try KeyValueStore.KeyValueStore
+      let full = true
+      const storage: KeyValueStore.KeyValueStore = {
+        ...base,
+        set: (key: string, value: string | Uint8Array) => full
+          ? Effect.fail(new KeyValueStore.KeyValueStoreError({ message: "No space left", method: "set", key, cause: "full" }))
+          : base.set(key, value),
+      }
+      provide tabletKeeping(storage) {
+        const { desk, guide, staged } = try stageShopOrder(url, "person")
+        const unsaved = (try desk.get()).commitment
+        const approved = try guide.approveCommitment()
+        const target = try guide.confirmedTarget()
+        const stillFull = try guide.retryCommitmentSave()
+        full = false
+        const retried = try guide.retryCommitmentSave()
+        const saved = (try desk.get()).commitment
+        try Effect.try(() => {
+          assert.deepStrictEqual({ staged, approved, target, stillFull }, { staged: false, approved: false, target: undefined, stillFull: false })
+          assert.deepStrictEqual({ stage: unsaved.stage, saveError: unsaved.saveError, attempt: unsaved.attempt }, { stage: "Reviewed", saveError: true, attempt: 0 })
+          assert.isTrue(retried)
+          assert.deepStrictEqual({ stage: saved.stage, saveError: saved.saveError, attempt: saved.attempt }, { stage: "Guarded", saveError: false, attempt: 1 })
+        })
+      }
+    }
+  })
+
+  // spec/app/commitment.md, "Leaving the review through Edit before any submit tap returns the commitment to a draft"
+  it.live("Cancel before her yes on an unchanged review leaves nothing to look at after a restart, and Cancel after it does", () => effect {
+    const url = "https://shop.example/checkout"
+    for (const saidYes of [false, true]) {
+      provide Layer.fresh(KeyValueStore.layerMemory) {
+        const storage = try KeyValueStore.KeyValueStore
+        provide tabletKeeping(storage) {
+          const { guide } = try stageShopOrder(url, "person")
+          if (saidYes) try guide.approveCommitment()
+          const declined = try guide.declineCommitment()
+          const journal = try commitmentJournal()
+          const { records } = try journal.restore("person")
+          try Effect.try(() => {
+            assert.isTrue(declined)
+            assert.deepStrictEqual(records.map((p) => p.result), saidYes ? ["Unknown"] : [])
+          })
+        }
+      }
+    }
+  })
+
+  // spec/app/workspace.md, "Her tap is seen when the reviewed page gives way after Grace pointed"
+  it.effect("After her tap Grace looks for the result by herself, stops when the page never answers, and offers no second payment", () => effect {
+    const url = "https://shop.example/checkout"
+    let submitted = false
+    provide walkthroughLayer(url, "Your order", "e-pay", "Place order", "Order placed. Confirmation number ORD-55812. Total $84.20", () => submitted) {
+      const { desk, guide } = try stageShopOrder(url)
+      try guide.approveCommitment()
+      try guide.observeCommitmentTap()
+      submitted = true
+      try reportCorrelatedLoad(desk, "CommitmentProgress", `${url}/confirmed`)
+      for (let second = 0; second < 20; second += 1) try TestClock.adjust("1 second")
+      const { commitment } = try desk.get()
+      try Effect.try(() => assert.deepStrictEqual({ result: commitment.result, reference: commitment.reference }, { result: "Completed", reference: "ORD-55812" }))
+    }
+    provide walkthroughLayer(url, "Your order", "e-pay", "Place order") {
+      const { desk, guide } = try stageShopOrder(url)
+      try guide.approveCommitment()
+      try guide.observeCommitmentTap()
+      for (let second = 0; second < 60; second += 1) try TestClock.adjust("1 second")
+      const { commitment } = try desk.get()
+      const again = try stageOrder(guide, url, "owner-1", "order-2")
+      const after = (try desk.get()).commitment
+      try Effect.try(() => {
+        assert.deepStrictEqual({ stage: commitment.stage, result: commitment.result }, { stage: "Checking", result: "Unknown" })
+        assert.isFalse(again)
+        assert.deepStrictEqual({ ref: after.key.ref, attempt: after.attempt }, { ref: "order-1", attempt: 1 })
+      })
+    }
+  })
+
   // spec/app/billCues.md, "A bill ends only on a recorded outcome or on her own words"
   it.effect("A bill is never completed with the goal as evidence, and ends with its preparation when she ends the task", () => effect {
     const url = "https://utility.example/pay"
@@ -1116,8 +1497,10 @@ describe("Grace story-driven QA coverage", () => {
       try guide.observe()
       const completed = try guide.complete("Pay my bill")
       const afterComplete = try guide.billTask()
+      const onBill = billLines(try guide.prepState(), 20000)
       const declined = try guide.declineCommitment()
       const afterDecline = try guide.billTask()
+      const cancelled = billLines(try guide.prepState(), 20000)
       try guide.begin({ kind: "PayBill", goal: "Pay my bill", owner: "owner-1" })
       const again = try guide.billTask()
       try desk.send({ type: "abandonTask" }, sentBy("Person"))
@@ -1130,6 +1513,8 @@ describe("Grace story-driven QA coverage", () => {
         assert.isFalse(afterDecline)
         assert.isTrue(again)
         assert.isTrue(Option.isSome(ended))
+        assert.isNotEmpty(onBill)
+        assert.deepStrictEqual([cancelled, ...Option.toArray(ended).map((prep) => billLines(prep, 20000))], [[], []])
         assert.equal(over.assistant.outcome, "Abandoned")
         assert.equal(over.assistant.evidence, "")
         assert.equal(over.commitment.stage, "Empty")
@@ -1356,17 +1741,241 @@ describe("Grace story-driven QA coverage", () => {
 
   // spec/app/taskBridge.md, "Story: Grace types into a task's form only after I said yes"
   it.effect("Walkthrough blocks form fill during Preparing until decidePrepFill(GraceFills) is given", () =>
-    withPreparedBill("https://utility.example/pay", "confirmed", (_desk, guide) => effect {
-      const blockedBeforeYes = try guide.step({ operation: "fill", target: "e-name", value: "Margaret" })
-      const saidYes = try guide.decidePrepFill("GraceFills")
-      const allowedAfterYes = try guide.step({ operation: "fill", target: "e-name", value: "Margaret" })
+    effect {
+      const url = "https://utility.example/pay"
+      const typed: string[] = []
+      provide billWebsite(url, { text: "City Water", elements: paymentForm }, typed) {
+        const bill = try prepareWaterBill(url, "confirmed")
+        if (!bill) return
+        const { guide } = bill
+        const blockedBeforeYes = try guide.step({ operation: "fill", target: "e-amount", value: "84.20" })
+        const saidYes = try guide.decidePrepFill("GraceFills")
+        const anotherAmount = try guide.step({ operation: "fill", target: "e-amount", value: "90.00" })
+        const herName = try guide.step({ operation: "fill", target: "e-name", value: "Margaret" })
+        const allowedAfterYes = try guide.step({ operation: "fill", target: "e-amount", value: "84.20" })
+        try Effect.try(() => {
+          assert.equal(blockedBeforeYes.kind, "NeedsPerson")
+          assert.isTrue(saidYes)
+          assert.deepStrictEqual([anotherAmount.kind, herName.kind], ["NeedsPerson", "NeedsPerson"])
+          assert.equal(allowedAfterYes.kind, "Applied")
+          assert.deepStrictEqual(typed, ["e-amount=84.20"])
+        })
+      }
+    })
+
+  // spec/app/prep.md, "Story: Understand the bill before deciding how to pay"
+  it.effect("Grace reads the bill from its page, asks whether it looks right, and types only the amount and day chosen, after a yes", () => effect {
+    const url = "https://utility.example/pay"
+    try TestClock.setTime(Date.UTC(2026, 11, 22, 18))
+    const today = dayOf(Date.UTC(2026, 11, 22, 18))
+    for (const answer of ["PersonFills", "GraceFills"] as const) {
+      const typed: string[] = []
+      const page = { text: "Statement balance $84.20\nMinimum payment due $35.00\nDue date December 24, 2026", elements: [...paymentForm] }
+      provide billWebsite(url, page, typed) {
+        try readyWorkspaceWithLoadedSite(url)
+        const guide = try Walkthrough
+        try guide.begin({ kind: "PayBill", goal: "Pay City Water", owner: "owner-1" })
+        try guide.observe()
+        const read = try prepReaches(guide, "Choosing")
+        const early = try guide.step({ operation: "fill", target: "e-amount", value: "84.20" })
+        const beforeYes = billChoices(read, today)
+        try guide.confirmPrepFacts()
+        const offered = billChoices(try guide.prepState(), today)
+        const pay = offered[0]?.pay
+        assert.isDefined(pay)
+        if (!pay || !validProposal(pay)) return
+        const chosen = try guide.choosePrepTerms({ tag: "PayTerms", pay })
+        const offer = fillOffer(try guide.prepState(), today)
+        try guide.decidePrepFill(answer)
+        const amount = try guide.step({ operation: "fill", target: "e-amount", value: "84.20" })
+        const day = try guide.step({ operation: "fill", target: "e-date", value: "2026-12-22" })
+        const tomorrow = try guide.step({ operation: "fill", target: "e-date", value: "2026-12-23" })
+        try Effect.try(() => {
+          assert.equal(billWords(read), "Your bill is $84.20. The minimum is $35.00. It’s due Thursday, December 24. The page doesn’t show a fee. Does that look right to you?")
+          assert.equal(early.kind, "NeedsPerson")
+          assert.deepStrictEqual(beforeYes, [])
+          assert.deepStrictEqual(offered.map(({ words }) => words), ["Pay $84.20 today", "Pay $84.20 on Thursday, December 24", "Pay $35.00 today"])
+          assert.equal(pay.funding, "Checking …9012")
+          assert.isTrue(chosen)
+          assert.equal(offer, "Shall I fill in $84.20 and today’s date for you?")
+          const kind = answer === "GraceFills" ? "Applied" : "NeedsPerson"
+          assert.deepStrictEqual([amount.kind, day.kind, tomorrow.kind], [kind, kind, "NeedsPerson"])
+          assert.deepStrictEqual(typed, answer === "GraceFills" ? ["e-amount=84.20", "e-date=2026-12-22"] : [])
+        })
+      }
+    }
+  })
+
+  // spec/app/prep.md, "A choice the person makes on the page itself becomes the choice to check"
+  it.effect("An amount she types on the page herself becomes the choice, and one the website put there does not", () => effect {
+    const url = "https://utility.example/pay"
+    const page = { text: "City Water", elements: [...paymentForm] }
+    const write = (value: string, edited: boolean) => { page.elements = paymentForm.map((element) => element.id === "e-amount" ? { ...element, value, edited } : element) }
+    provide billWebsite(url, page, []) {
+      const bill = try prepareWaterBill(url, "confirmed")
+      if (!bill) return
+      const { guide } = bill
+      page.text = "Statement balance $84.20"
+      write("50.00", false)
+      try guide.observe()
+      for (let turn = 0; turn < 20; turn += 1) try Effect.yieldNow
+      const prefilled = (try guide.prepState()).choice
+      write("60.00", true)
+      try guide.observe()
+      try Stream.runHead(Stream.filter(guide.prepChanges, (prep) => prep.fillBy === "PersonFills"))
+      const { choice, phase } = try guide.prepState()
       try Effect.try(() => {
-        assert.equal(blockedBeforeYes.kind, "NeedsPerson")
-        assert.isTrue(saidYes)
-        assert.equal(allowedAfterYes.kind, "Applied")
+        assert.isTrue(prefilled.tag === "PayTerms" && prefilled.pay.amount === 8420)
+        assert.isTrue(choice.tag === "PayTerms" && choice.pay.amount === 6000)
+        assert.equal(phase, "Preparing")
       })
-    }),
-  )
+    }
+  })
+
+  // spec/app/prep.md, "Grace guides to no new payment while the bill is already being paid or nothing is due"
+  it.effect("A bill already set to be paid offers no payment, and saying it looks wrong reads it again", () => effect {
+    const url = "https://utility.example/pay"
+    for (const text of ["Statement balance $84.20\nPayment of $84.20 scheduled for December 23", "Statement balance $84.20\nAutoPay: On"]) {
+      const page = { text, elements: [...paymentForm] }
+      provide billWebsite(url, page, []) {
+        try readyWorkspaceWithLoadedSite(url)
+        const guide = try Walkthrough
+        try guide.begin({ kind: "PayBill", goal: "Pay City Water", owner: "owner-1" })
+        try guide.observe()
+        const underWay = try prepReaches(guide, "AlreadyUnderWay")
+        const mayGuide = try guide.mayGuideToPay()
+        page.text = "Statement balance $84.20\nAutoPay: Off"
+        try guide.disputePrepFacts()
+        const disputed = try guide.prepState()
+        try guide.observe()
+        const again = try prepReaches(guide, "Choosing")
+        try Effect.try(() => {
+          assert.equal(billWords(underWay), "The website shows this bill is already set to be paid. I won’t start another payment.")
+          assert.deepStrictEqual(billChoices(underWay, 20000), [])
+          assert.isFalse(mayGuide)
+          assert.equal(disputed.phase, "ReadingFacts")
+          assert.isFalse(again.factsConfirmed)
+        })
+      }
+    }
+  })
+
+  // spec/app/billKind.md, "A bill is already being paid, has nothing due, can be paid, or cannot be paid online for a stated reason"
+  it("Only a plain statement that automatic payments are on counts as a payment already set", () => {
+    const reading = (text: string, elements: readonly StubElement[] = []) => readBill({
+      documentId: "doc-1", frameScope: "main",
+      result: { snapshotId: "snap-1", url: "https://utility.example/pay", complete: true, readyState: "complete", title: "City Water", text: `Statement balance $84.20\n${text}`, domRevision: 1, blockers: [], elements },
+    }, 20000, undefined).facts.scheduled
+    const offers = [
+      "Turn AutoPay on", "Set up AutoPay on your account", "Save $5 a month with AutoPay on your bill", "Enroll in AutoPay on the next page",
+      "Customers enrolled in AutoPay save $5", "Get AutoPay on us", "Is AutoPay on?", "AutoPay: Off", "AutoPay is not on", "AutoPay on your bill saves $5",
+    ]
+    const statements = ["AutoPay: On", "AutoPay is on", "AutoPay is active.", "Automatic payments are enrolled", "You’re enrolled in AutoPay", "AutoPay is on. We take the payment on the due day."]
+    assert.deepStrictEqual(offers.filter((text) => reading(text)), [])
+    assert.deepStrictEqual(statements.filter((text) => !reading(text)), [])
+    assert.isFalse(reading("AutoPay on", [stubField("e-auto", "AutoPay on", { type: "checkbox" })]))
+  })
+
+  // spec/app/prep.md, "A later page that moves the bill on takes her choice away and is read again, and an account shown later keeps her yes"
+  it.effect("A later page showing a scheduled payment, nothing due or another balance takes her choice away before Grace points at a payment", () => effect {
+    const url = "https://utility.example/pay"
+    for (const [text, phase] of [
+      ["Payment of $84.20 scheduled for December 23", "AlreadyUnderWay"], ["No payment due", "NothingNeeded"], ["Statement balance $99.10", "Choosing"],
+    ] as const) {
+      const page = { text: "Statement balance $84.20\nMinimum payment due $35.00", elements: [...paymentForm] }
+      provide billWebsite(url, page, []) {
+        try readyWorkspaceWithLoadedSite(url)
+        const guide = try Walkthrough
+        try guide.begin({ kind: "PayBill", goal: "Pay City Water", owner: "owner-1" })
+        try guide.observe()
+        try prepReaches(guide, "Choosing")
+        try guide.confirmPrepFacts()
+        const [offered] = billChoices(try guide.prepState(), 20000)
+        const chosen = validProposal(offered.pay) && (try guide.choosePrepTerms({ tag: "PayTerms", pay: offered.pay }))
+        const beforeChange = try guide.mayGuideToPay()
+        page.text = text
+        try guide.observe()
+        const mayGuide = try guide.mayGuideToPay()
+        const after = try guide.prepState()
+        try Effect.try(() => {
+          assert.deepStrictEqual({ chosen, beforeChange }, { chosen: true, beforeChange: true })
+          assert.deepStrictEqual({ phase: after.phase, choice: after.choice.tag, yes: after.factsConfirmed, mayGuide }, { phase, choice: "NoTerms", yes: false, mayGuide: phase === "Choosing" })
+          assert.isTrue(after.facts.tag === "BillRead" && (phase !== "Choosing" || after.facts.bill.statement.amount === 9910))
+        })
+      }
+    }
+  })
+
+  // spec/app/prep.md, "A later page that moves the bill on takes her choice away and is read again, and an account shown later keeps her yes"
+  it.effect("The bill is checked with her before an account to pay from is shown, and amounts are offered once it is", () => effect {
+    const url = "https://utility.example/pay"
+    const page = { text: "Statement balance $84.20", elements: [stubField("e-pay-bill", "Pay my bill", { tag: "a", type: null, consequence: "navigate", actionTier: "navigate" })] }
+    provide billWebsite(url, page, []) {
+      try readyWorkspaceWithLoadedSite(url)
+      const guide = try Walkthrough
+      try guide.begin({ kind: "PayBill", goal: "Pay City Water", owner: "owner-1" })
+      try guide.observe()
+      const read = try prepReaches(guide, "Choosing")
+      try guide.confirmPrepFacts()
+      const early = billChoices(try guide.prepState(), 20000)
+      page.elements = [...paymentForm]
+      try guide.observe()
+      try guide.mayGuideToPay()
+      const later = try guide.prepState()
+      page.elements = [...paymentForm, stubField("e-fee", "Convenience fee $2.50", { tag: "p", type: null, consequence: "observe", actionTier: "observe" })]
+      try guide.observe()
+      try guide.mayGuideToPay()
+      const withFee = try guide.prepState()
+      try Effect.try(() => {
+        assert.isFalse(withFee.factsConfirmed)
+        assert.equal(billWords(withFee), "Your bill is $84.20. The fee is $2.50. Does that look right to you?")
+        assert.equal(billWords(read), "Your bill is $84.20. The page doesn’t show a fee. Does that look right to you?")
+        assert.deepStrictEqual(early, [])
+        assert.isTrue(later.factsConfirmed)
+        assert.deepStrictEqual(billChoices(later, 20000).map(({ words }) => words), ["Pay $84.20 today"])
+      })
+    }
+  })
+
+  // spec/app/prep.md, "The person's answer to the fill offer decides whether Grace may fill the task's form"
+  it.effect("On a bill Grace neither picks the account to pay from nor ticks a box, before or after her yes", () => effect {
+    const url = "https://utility.example/pay"
+    const enroll = stubField("e-enroll", "Enroll in AutoPay", { type: "checkbox", role: "checkbox", checked: false })
+    provide billWebsite(url, { text: "City Water", elements: [...paymentForm, enroll] }, []) {
+      const bill = try prepareWaterBill(url, "confirmed")
+      if (!bill) return
+      const { guide } = bill
+      const kinds: string[] = []
+      for (const saidYes of [false, true]) {
+        if (saidYes) try guide.decidePrepFill("GraceFills")
+        kinds.push((try guide.step({ operation: "select", target: "e-from", option: "Checking 123456789012" })).kind)
+        kinds.push((try guide.step({ operation: "click", target: "e-enroll" })).kind)
+      }
+      try Effect.try(() => assert.deepStrictEqual(kinds, ["NeedsPerson", "NeedsPerson", "NeedsPerson", "NeedsPerson"]))
+    }
+  })
+
+  // spec/app/prep.md, "The person's answer to the fill offer decides whether Grace may fill the task's form"
+  it.effect("On a bill page Grace cannot read she types it herself, while an ordinary form is still filled", () => effect {
+    const url = "https://utility.example/pay"
+    for (const kind of ["PayBill", "WebWalkthrough"] as const) {
+      const typed: string[] = []
+      provide billWebsite(url, { text: "Welcome to City Water", elements: [...paymentForm] }, typed) {
+        try readyWorkspaceWithLoadedSite(url)
+        const guide = try Walkthrough
+        try guide.begin({ kind, goal: "City Water", owner: "owner-1" })
+        try guide.observe()
+        const outcome = try guide.step({ operation: "fill", target: "e-name", value: "Margaret" })
+        const prep = try guide.prepState()
+        try Effect.try(() => {
+          assert.equal(outcome.kind, kind === "PayBill" ? "NeedsPerson" : "Applied")
+          assert.deepStrictEqual(typed, kind === "PayBill" ? [] : ["e-name=Margaret"])
+          assert.equal(prep.facts.tag, "NoFacts")
+          assert.isUndefined(billWords(prep))
+        })
+      }
+    }
+  })
 
   // spec/app/taskBridge.md, "Story: See where my task stands"
   it.effect("Walkthrough links prepared review into workspace commitment stage", () =>

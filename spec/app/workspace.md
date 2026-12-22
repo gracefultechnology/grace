@@ -1447,8 +1447,10 @@ The host identifies a document change caused by the currently dispatched
 ordinary operation or payment. It records that navigation in the actual
 browser and invalidates the old target. Fresh observation follows within the
 active task. A payment result page continues its existing outcome wait; it
-never becomes another submit. An unexpected change pauses instead. When the
-page in view starts again at the address it already shows, the host names the
+never becomes another submit. A page the person opens with her own tap on the
+task's own website is followed ("Her own tap that opens the next page of the
+task's website keeps the task going"). Any other unexpected change pauses
+instead. When the page in view starts again at the address it already shows, the host names the
 load version it was running, and a report naming any other is refused. A
 payment progress callback must belong to the attached task and an active
 execution. A proof witness showed that an unrelated retained payment could
@@ -1516,6 +1518,77 @@ pure val eval_witness_canReceiveProgress = (
   ("dispatch", { deviceVersion: 7, browserRevision: 3, taskVersion: 1, generation: 1, observation: 1 }, Actuator),
   ("receiveProgress", { deviceVersion: 7, browserRevision: 3, taskVersion: 1, owner: "owner", task: "task", generation: 1,
     observation: 1, commitmentRevision: 0, attempt: 0, kind: OrdinaryProgress, destination: "" }, Host)
+)
+```
+
+### Her own tap that opens the next page of the task's website keeps the task going
+
+While a task goes on, Margaret signs in, taps a link or taps a button on its
+website herself, and the website opens another page of its own. That is the
+next page of the same task, so nothing pauses and nothing asks her to
+continue. The browser records the page, the old target and the old
+observation end, and Grace looks at the new page before she says anything
+about it. Any step she had prepared for the page before is not carried over.
+The host sees that the page changed, not whose finger did it, so following a
+page is never consent and never a step of the task: it sends nothing,
+approves nothing and records no result.
+
+It holds only for the page in view, on the task's own website, while Grace
+waits: with no step of hers queued or running, no guided plan, no website
+question open and no payment, booking or order of this task under review. An
+attempt an earlier task left unsettled does not pause this one: it still holds
+back a final button and a new review on its website. A page of
+another website pauses the task as before, and so does any page change while
+one of those is open. A paused task stays paused until she resumes it. The
+trusted host decides whether the new address belongs to the task's website.
+
+```quint
+type HerPageMove = { unexpected: UnexpectedNavigation, sameWebsite: bool }
+pure def graceIsWaiting(w: Workspace): bool =
+  (w.assistant.activity == A::ReadyForStep or w.assistant.activity == A::Rechecking or w.assistant.activity == A::UserWait) and
+  X::canInvalidate(w.execution, X::BrowserBridge) and w.execution.phase != X::Queued and w.execution.phase != X::InFlight
+pure def thisTaskHasAReview(w: Workspace): bool =
+  w.commitment.stage != CM::Empty and w.commitmentTask == w.assistant.taskId
+pure def canFollowHerPage(w: Workspace, herMove: HerPageMove, by: WorkspaceActor): bool =
+  canUnexpectedPage(w, herMove.unexpected, by) and mayAssist(w) and herMove.sameWebsite and
+  graceIsWaiting(w) and not(hasNext(w.plan)) and not(thisTaskHasAReview(w)) and not(heldByWebsite(w))
+pure def followHerPage(w: Workspace, herMove: HerPageMove, by: WorkspaceActor): Workspace = {
+  ...w, browser: B::pageMoved(w.browser, herMove.unexpected.destination),
+  assistant: A::supersede(false, w.assistant),
+  execution: X::invalidate(w.execution, X::BrowserBridge),
+  commitment: if (CM::canInvalidate(w.commitment, T::Host)) CM::invalidate(w.commitment, T::Host) else w.commitment
+}
+pure def lawAnotherWebsiteIsNotFollowed(w: Workspace, herMove: HerPageMove, by: WorkspaceActor): bool =
+  not(herMove.sameWebsite) implies not(canFollowHerPage(w, herMove, by))
+pure def lawNoPageIsFollowedWhileSomethingIsOpen(w: Workspace, herMove: HerPageMove, by: WorkspaceActor): bool =
+  (thisTaskHasAReview(w) or heldByWebsite(w) or w.assistant.activity == A::Paused or w.assistant.activity == A::DoingWork or
+    w.execution.phase == X::Queued or w.execution.phase == X::InFlight)
+  implies not(canFollowHerPage(w, herMove, by))
+pure def stepFollowingHerPageSendsNothing(before: Workspace, via: str, after: Workspace, out: List[WorkspaceEffect]): bool =
+  via == "followHerPage" implies
+    (out.length() == 0 and after.assistant.activity == A::Rechecking and after.assistant.taskId == before.assistant.taskId and
+      after.assistant.conversation == before.assistant.conversation and after.execution.phase == X::NeedObservation and
+      after.commitment.attempt == before.commitment.attempt and after.commitment.result == before.commitment.result and
+      after.commitment.dispatched == before.commitment.dispatched and not(after.commitment.confirmed))
+pure val herSamePage: HerPageMove = {
+  unexpected: { id: 1, revision: 3, loadVersion: 2, destination: "https://utility.example/updated" }, sameWebsite: true
+}
+pure val herMoveValues = Set(
+  herSamePage, { ...herSamePage, unexpected: { ...herSamePage.unexpected, destination: "" } },
+  { ...herSamePage, unexpected: { ...herSamePage.unexpected, revision: 2 } },
+  { unexpected: { ...herSamePage.unexpected, destination: "https://credit.example" }, sameWebsite: false })
+pure val weight_followHerPage = 16
+pure val eval_witness_canFollowHerPage = (
+  ("setAvailability", { connection: S::Online, reasoning: true, microphone: true, observation: false }, Host),
+  ("changeLifecycle", StartupSucceeded, Host),
+  ("openGrace", Person),
+  ("interact", I::Resize({ expanded: false }), Person),
+  ("visit", S::Browser, Person),
+  ("askAboutPage", { deviceVersion: 6, browserRevision: 1 }, Person),
+  ("begin", { owner: "owner", task: "task", goal: "Read the account", origin: "https://utility.example" }, Person),
+  ("receiveLoad", { id: 1, version: 2, result: B::Loaded, secure: true, endedAt: "https://utility.example" }, Host),
+  ("observe", observed, Host),
+  ("followHerPage", herSamePage, Host)
 )
 ```
 
@@ -3147,6 +3220,55 @@ pure val eval_witness_canObserveCommitmentTap = (
 )
 ```
 
+### Her tap is seen when the reviewed page gives way after Grace pointed
+
+Once Margaret has said yes to the read-back and Grace has pointed at the
+button, a new page opening in the same tab is recorded as her tap on it, for
+the page, task, revision and attempt in view, and the new page then belongs
+to checking the result. It records a request that may have been sent, never
+one that was paid. The website may open that page at the reviewed page's own
+address, as many checkouts do when the form is sent. A page this tab showed
+before the review, a page whose address ends in the step that edits or changes
+the request, the cart or signing out, a reload she asks Grace for, an address
+she typed and a page in another tab are not her tap: they take her yes away as
+any other page change does. Only the last part of the address is read for
+that, so a result page that mentions the cart in its address still counts.
+While she decides, Grace looks now and then, for a minute and a half, for a
+result shown on the same page with the button gone, and records that the same
+way. If the page that followed the review was not taken for her tap and it
+says itself how the request ended, that is recorded as her tap once she
+continues.
+
+After a tap Grace looks at the page five times while it settles, and then
+stops. If nothing on it proves the result, the result stays not known, and
+Grace offers no second payment. A page that looks as if nothing was sent is
+not recorded as such unless she asks Grace to check again.
+
+```quint
+type ReviewReplaced = { unexpected: UnexpectedNavigation, leadsBack: bool }
+pure def commitmentTokensNow(w: Workspace): CommitmentTokens = {
+  deviceVersion: w.device.contextVersion, browserRevision: w.browser.revision, taskVersion: w.assistant.workVersion,
+  revision: w.commitment.revision, attempt: w.commitment.attempt
+}
+pure def opensAnEarlierPage(w: Workspace, destination: str): bool =
+  destination != "" and B::activeTab(w.browser).history.includes(destination)
+pure def replacesReviewedPage(w: Workspace, reviewReplaced: ReviewReplaced, by: WorkspaceActor): bool =
+  canUnexpectedPage(w, reviewReplaced.unexpected, by) and CM::mayPointAtSubmit(w.commitment) and not(reviewReplaced.leadsBack) and
+  not(opensAnEarlierPage(w, reviewReplaced.unexpected.destination)) and
+  canObserveCommitmentTap(w, commitmentTokensNow(w), by)
+pure def lawAReplacedReviewMayHaveBeenSentAndIsNeverPaid(w: Workspace, reviewReplaced: ReviewReplaced, by: WorkspaceActor): bool =
+  val tapped = observeCommitmentTap(w, commitmentTokensNow(w), by)
+  replacesReviewedPage(w, reviewReplaced, by) implies
+    (tapped.commitment.result == CM::Unknown and tapped.commitment.stage == CM::Checking and tapped.commitment.dispatched and
+     tapped.commitment.attempt == w.commitment.attempt and tapped.commitment.durable == w.commitment.durable)
+pure def lawNoTapIsSeenBeforeHerYesOrOnTheWayBack(w: Workspace, reviewReplaced: ReviewReplaced, by: WorkspaceActor): bool =
+  (not(w.commitment.confirmed) or reviewReplaced.leadsBack or reviewReplaced.unexpected.id != w.browser.selected or
+    opensAnEarlierPage(w, reviewReplaced.unexpected.destination))
+  implies not(replacesReviewedPage(w, reviewReplaced, by))
+pure val reviewReplacedValues = Set(true, false).map(leadsBack => { unexpected: herSamePage.unexpected, leadsBack: leadsBack })
+  .union(Set("", "https://utility.example").map(destination => { unexpected: { ...herSamePage.unexpected, destination: destination }, leadsBack: false }))
+```
+
 ### Verified provider outcomes finish the task while storage retains the payment record
 
 Scheduled, Accepted and Completed finish the requested submission task but
@@ -3573,6 +3695,113 @@ pure val destinationValues = Set(S::Browser, S::Home, S::DeviceSettings, S::Cale
 pure val lifecycleValues = Set(StartupSucceeded, StartupFailed, RetryStartup, SleepDevice, WakeDevice, RestartDevice)
 ```
 
+### After a restart her saved attempts come back, and one that may have been sent is looked at before another
+
+Every attempt whose window opened is kept on the tablet by its subject, one
+record each, saved before Grace points at the website's button and again on
+her tap and on the outcome. A record holds the subject, the reviewed terms,
+the counts, whether her tap was seen, the last durable result with its
+evidence and the website's confirmation number, and whether she has said she
+looked. It holds no password and no card number, a longer number in its words
+keeps only its last four digits, and a page's address keeps only its website.
+A review that was never sent leaves no record. Every record whose result is
+not known is kept, and the twenty newest of the others. If the record
+cannot be saved, or there is nowhere to save it, Grace does not point at the
+button, says so and offers to try again.
+
+When Grace starts, or an account becomes known, the store returns the records
+of that person only. They come back as restarted records: inactive, with no
+yes and no read-back, and with the durable result they had. A record already
+held is never replaced, and bringing records back starts no task, moves no
+page and sends nothing. Another person's records are neither returned nor
+shown.
+
+An attempt that may have been sent, and whose result is not known, is said to
+her in Grace's window: "I'm not sure your last payment went through. Let's
+look before paying again." For a booking, or a request with no amount, she says
+that instead of a payment. Each such attempt is told on its own. Until she
+says she has looked at it, Grace prepares no new review on that website, and
+points at no final button there but the one of a review already confirmed.
+A website is one site whichever of its addresses is in view, so an attempt
+begun at www.shop.example also holds back secure.shop.example; the trusted
+host decides which saved addresses belong to it. Her word that she looked
+counts for the attempt she was told about and for no other, and is no result:
+the record stays as uncertain as it was, and only the website's own page can
+settle it. The attempt of the task in hand is held the same way: once she has
+said yes, or its page has gone, Grace replaces it with no other review until
+the website shows how it ended or she asks Grace to check again. She can always act on the website
+herself.
+
+```quint
+type SavedCommitments = { owner: str, records: List[CM::Commitment] }
+pure def mayHaveBeenSent(p: CM::Commitment): bool = p.result == CM::Unknown or p.result == CM::Pending
+pure def canRestoreCommitments(w: Workspace, savedCommitments: SavedCommitments, by: WorkspaceActor): bool =
+  by == Store and savedCommitments.owner != "" and savedCommitments.records.length() > 0 and
+  savedCommitments.records.every(p => p.key.owner == savedCommitments.owner and CM::canRestart(p, T::Store) and
+    CM::validCommitment(p) and p.durable.result != CM::NotSubmitted and commitmentByKey(w, p.key).stage == CM::Empty and
+    savedCommitments.records.select(other => other.key == p.key).length() == 1)
+pure def restoreCommitments(w: Workspace, savedCommitments: SavedCommitments, by: WorkspaceActor): Workspace = {
+  ...w, otherCommitments: w.otherCommitments.concat(savedCommitments.records.listMap(p => CM::restart(p, T::Store)))
+}
+pure def attemptsToLookAt(w: Workspace, owner: str, lookedAt: List[T::Subject]): List[CM::Commitment] =
+  commitmentRecords(w).select(p => mayHaveBeenSent(p) and p.key.owner == owner and not(lookedAt.includes(p.key)) and
+    (p.key != w.commitment.key or w.commitmentTask == "" or not(A::unfinished(w.assistant))))
+pure def mayOpenAnotherReview(w: Workspace, key: T::Subject, lookedAt: List[T::Subject], sameSite: List[str]): bool =
+  commitmentRecords(w).every(p => p.key == key or p.key.owner != key.owner or
+    (p.key.origin != key.origin and not(sameSite.includes(p.key.origin))) or
+    not(mayHaveBeenSent(p)) or lookedAt.includes(p.key))
+pure def lookFirstWords(p: CM::Commitment): str =
+  if (p.key.kind == T::AppointmentBooking) "I'm not sure your last booking went through. Let's look before booking again."
+  else match p.proposal {
+    | WalkthroughTerms(x) => if (x.walkthrough.priced) "I'm not sure your last payment went through. Let's look before paying again."
+      else "I'm not sure your last request went through. Let's look before sending it again."
+    | _ => "I'm not sure your last payment went through. Let's look before paying again."
+  }
+pure def lawRestoringRecordsSendsNothing(w: Workspace, savedCommitments: SavedCommitments, by: WorkspaceActor): bool =
+  val restored = restoreCommitments(w, savedCommitments, by)
+  canRestoreCommitments(w, savedCommitments, by) implies
+    (restored.commitment == w.commitment and restored.commitmentTask == w.commitmentTask and
+     restored.assistant == w.assistant and restored.execution == w.execution and restored.browser == w.browser and
+     savedCommitments.records.every(prior => restored.otherCommitments.some(p =>
+       sameDurableCommitmentRecord(prior, p) and p.result == prior.durable.result and not(p.live) and not(p.confirmed))))
+pure def lawAnotherPersonsRecordsAreNotReturned(w: Workspace, savedCommitments: SavedCommitments, by: WorkspaceActor): bool =
+  savedCommitments.records.some(p => p.key.owner != savedCommitments.owner) implies
+    not(canRestoreCommitments(w, savedCommitments, by))
+pure def lawAnAttemptThatMayHaveBeenSentHoldsBackAnother(w: Workspace, savedCommitments: SavedCommitments, by: WorkspaceActor, key: T::Subject): bool =
+  canRestoreCommitments(w, savedCommitments, by) implies
+    savedCommitments.records.every(p => p.durable.result == CM::Unknown implies
+      (((key != p.key and key.owner == p.key.owner) implies
+         not(mayOpenAnotherReview(restoreCommitments(w, savedCommitments, by), key, List(), List(p.key.origin)))) and
+       attemptsToLookAt(restoreCommitments(w, savedCommitments, by), savedCommitments.owner, List(p.key))
+         .every(other => other.key != p.key)))
+pure def lawHerWordThatSheLookedCountsForOneAttempt(w: Workspace, savedCommitments: SavedCommitments, by: WorkspaceActor, key: T::Subject): bool =
+  canRestoreCommitments(w, savedCommitments, by) implies
+    savedCommitments.records.every(p =>
+      (p.durable.result == CM::Unknown and key != p.key and w.commitment.key != p.key) implies
+        attemptsToLookAt(restoreCommitments(w, savedCommitments, by), p.key.owner, List(key)).some(other => other.key == p.key))
+pure def stepRestoringKeepsEveryRecord(before: Workspace, via: str, after: Workspace): bool =
+  via == "restoreCommitments" implies commitmentRecords(before).every(prior => commitmentRecords(after).some(p => p == prior))
+pure val savedAttempt: CM::Commitment = { ...CM::initial, key: CM::exampleKey, proposal: CM::exampleTerms, stage: CM::Guarded,
+  result: CM::Unknown, revision: 1, attempt: 1, evidence: "source", ok: CM::OkNotChecked,
+  durable: { result: CM::Unknown, evidence: "source", reference: "" } }
+pure val savedShopAttempt: CM::Commitment = { ...savedAttempt, key: CM::walkthroughKey, proposal: CM::walkthroughTerms }
+pure val savedCommitmentsValues = Set(
+  { owner: "owner", records: List(savedAttempt) }, { owner: "owner", records: List(savedAttempt, savedShopAttempt) },
+  { owner: "other", records: List(savedAttempt) }, { owner: "owner", records: List(savedAttempt, savedAttempt) },
+  { owner: "owner", records: List() })
+pure val weight_restoreCommitments = 8
+pure def sometimesAnEarlierAttemptIsLookedAtFirst(w: Workspace): bool =
+  not(mayOpenAnotherReview(w, { ...CM::exampleKey, ref: "another" }, List(), List()))
+pure val eval_witness_canRestoreCommitments = (
+  ("changeLifecycle", StartupSucceeded, Host),
+  ("restoreCommitments", { owner: "owner", records: List(savedAttempt, savedShopAttempt) }, Store)
+)
+pure val eval_witness_sometimesAnEarlierAttemptIsLookedAtFirst = (
+  ("changeLifecycle", StartupSucceeded, Host),
+  ("restoreCommitments", { owner: "owner", records: List(savedAttempt) }, Store)
+)
+```
+
 ### A page on another website opened by her tap proves the outcome only with a number read from it and the same amount
 
 A shop or a company may send her to a payment company's own page after her tap. While the task waits for the result of that tap, a page of another website may prove that it went through, only when the page shows a confirmation number and the amount she agreed to ([the bill kind](./billKind.md), "A page proves a payment only by saying so beside a number read from it, and a possible failure is not a failure"). The outcome is recorded for the task's own website and number. The task does not move: its website, its account and its subject stay as they were, no step of Grace's becomes possible on the other website, and the refusal of a page on another website stands. Without that proof the outcome stays unknown. Nothing is recorded this way while a website's question holds the person, while the task is paused, or for a tap that was not seen.
@@ -3868,7 +4097,7 @@ pure def followWebsite(w: Workspace, website: WR::WebsiteRequests, by: Workspace
 pure val aPermissionWaits: WR::WebsiteRequests = { ...WR::initial, tabs: Set(1), shown: true, nextId: 2,
   asking: List({ id: 1, tab: 1, ask: WR::SitePermission({ origin: "https://clinic.example", kinds: WR::clinicCamera }) }) }
 pure val websiteValues = Set(WR::initial, WR::exampleShown, WR::exampleTwoAsk, WR::exampleAsking, aPermissionWaits)
-pure val heldTaskSteps = Set("observe", "prepare", "dispatch", "verify", "receiveProgress", "completeOrdinary",
+pure val heldTaskSteps = Set("observe", "prepare", "dispatch", "verify", "receiveProgress", "followHerPage", "completeOrdinary",
   "publishGuidance", "setGuidedLink", "offerReadReview", "offerGuidedNameCorrection",
   "confirmGuidedNameCorrection", "resumePublicTab",
   "confirmGuided", "confirmGuidedNamedPage", "confirmGuidedSearch", "confirmGuidedPublicSort",

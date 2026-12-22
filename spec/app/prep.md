@@ -90,6 +90,8 @@ pure val weight_retire = 3
 
 The source link is evidence of the requested bill, not authority for website actions. The trusted bridge verifies the official origin and actual authenticated account. She signs in on the website's own page, in the ordinary tab, as in the prototype's Chase sign-in; there is no separate sign-in tab, and Grace does not look while a password or code field has focus ([Browser](./browser.md)). Wrong credentials, CAPTCHA, unavailable verification and session expiry are explained rather than bypassed. A push approval waits for the resulting browser state; Grace never controls the phone.
 
+Some websites show a bill without an account, such as a guest payment page. There the bill counts as reached once its own facts are on the page and the page asks for no password. A page that shows neither the bill's facts nor a password box reports nothing.
+
 ```quint
 pure def canBegin(b: Prep, key: T::Subject, evidence: str, by: T::TaskActor): bool =
   b.phase == NoTask and T::validKey(key) and evidence != "" and by == T::Person
@@ -119,7 +121,7 @@ pure def alwaysSigningInHasNoPaymentAuthority(b: Prep): bool =
 
 ### Current bill facts distinguish payment choices, no payment due and an existing payment
 
-Statement balance, minimum due, current balance, fees, due date and existing payment status are shown only when observed for this exact bill key and current preparation revision; a callback for another bill cannot populate its facts. A scheduled/pending existing payment is investigated before a new proposal. No payment due requires the provider's explicit status; a zero or negative balance alone does not establish it. A positive statement balance or new current charges can coexist with no payment due, but a positive minimum due contradicts that status and requires reobservation or an explained block. Missing or unsupported payment methods produce an honest block, with the bill kind's reason. The person can ask about any fact without changing the choice. Facts read for another kind of task are refused, and the facts held are always nothing yet or whole facts of the task's own kind: for a bill, in a currency, with no negative observed fee and no positive minimum due beside no payment due. The suggested payment, when there is one, is the registry's suggestion for the current facts while the payment is being chosen.
+Statement balance, minimum due, current balance, fees, due date and existing payment status are shown only when observed for this exact bill key and current preparation revision; a callback for another bill cannot populate its facts. A scheduled/pending existing payment is investigated before a new proposal. No payment due requires the provider's explicit status; a zero or negative balance alone does not establish it. A positive statement balance or new current charges can coexist with no payment due, but a positive minimum due contradicts that status and requires reobservation or an explained block. A bill the website does not let her pay online produces an honest block, with the bill kind's reason. A page that has not yet shown an account to pay from is no block: what it says is shown and checked with her, and amounts are offered once an account is seen. The person can ask about any fact without changing the choice. Facts read for another kind of task are refused, and the facts held are always nothing yet or whole facts of the task's own kind: for a bill, in a currency, with no negative observed fee and no positive minimum due beside no payment due. The suggested payment, when there is one, is the registry's suggestion for the current facts while the payment is being chosen.
 
 ```quint
 pure def canReadFacts(b: Prep, factReport: FactReport, by: T::TaskActor): bool =
@@ -141,6 +143,46 @@ pure def alwaysFactsFitTheKind(b: Prep): bool = b.facts == initial.facts or K::f
 pure def sometimesNothingNeeded(b: Prep): bool = b.phase == NothingNeeded
 pure def sometimesExistingIsInvestigated(b: Prep): bool = b.phase == AlreadyUnderWay
 pure def sometimesCostStillNeedsObservation(b: Prep): bool = b.phase == Choosing and K::costUnobserved(b.facts)
+```
+
+### A later page that moves the bill on takes her choice away and is read again, and an account shown later keeps her yes
+
+She may have checked the bill or chosen an amount when the website's next page shows a payment already scheduled, automatic payments on, nothing due, a fee or another balance. What was read before then no longer stands: the preparation goes back to reading, with a new version and no yes, choice or fill answer, and the new facts are read. Until she has answered, anything new the page says is read the same way. After her yes, an account to pay from that a later page shows is added to the same facts, because nothing she was asked about has changed, and only then are amounts offered. If that page also says something new, such as that there is no fee, the bill is read again and she is asked again.
+
+```quint
+pure def mustReadAgain(b: Prep, facts: K::Facts): bool =
+  billUnderWay(b) and b.live and K::factsFit(b.key.kind, facts) and
+  (((b.phase == Choosing or b.phase == Preparing or b.phase == ReadyForReview) and K::factsMovedOn(b.facts, facts, b.choice)) or
+    (b.phase == Choosing and not(b.factsConfirmed) and facts != b.facts) or
+    (b.phase == Choosing and K::factsGainFunding(b.facts, facts) and not(K::factsAddOnlyFunding(b.facts, facts))))
+pure def canLearnFunding(b: Prep, factReport: FactReport, by: T::TaskActor): bool =
+  b.phase == Choosing and b.live and factReport.key == b.key and factReport.version == b.version and factReport.evidence != "" and
+  by == T::Host and K::factsFit(b.key.kind, factReport.facts) and K::factsAddOnlyFunding(b.facts, factReport.facts)
+pure def learnFunding(b: Prep, factReport: FactReport, by: T::TaskActor): Prep =
+  { ...b, facts: factReport.facts, evidence: factReport.evidence, version: b.version + 1 }
+pure def lawABillThatMovedOnIsReadAgainWithNoChoice(b: Prep, factReport: FactReport): bool =
+  val reading = inspectAccess(b, { key: b.key, version: b.version, access: SignedIn }, T::Host)
+  mustReadAgain(b, factReport.facts) implies
+    (canInspectAccess(b, { key: b.key, version: b.version, access: SignedIn }, T::Host) and reading.phase == ReadingFacts and
+     not(reading.factsConfirmed) and not(T::hasTerms(reading.choice)) and reading.fillBy == NotAsked and reading.version > b.version)
+pure def stepLearningFundingChangesNothingSheAnswered(before: Prep, via: str, after: Prep): bool =
+  via == "learnFunding" implies
+    (after.phase == before.phase and after.factsConfirmed == before.factsConfirmed and after.choice == before.choice and
+     K::standing(after.facts) == K::standing(before.facts))
+pure val eval_witness_canLearnFunding = (
+  ("begin", K::sampleBillKey, "source", T::Person),
+  ("inspectAccess", { key: K::sampleBillKey, version: 1, access: SignedIn }, T::Host),
+  ("readFacts", { key: K::sampleBillKey, facts: K::sampleUnfundedBill, evidence: "source", version: 2 }, T::Host),
+  ("confirmFacts", T::Person))
+```
+
+### Grace guides to no new payment while the bill is already being paid or nothing is due
+
+When the website shows that a payment is already scheduled, that automatic payments are on, or that nothing is due, Grace says so and rings none of the controls that start or send a payment. If Margaret says that doesn't look right, the bill is read again. The website's own buttons stay hers to tap.
+
+```quint
+pure def mayGuideToPay(b: Prep): bool = not(billUnderWay(b) and (b.phase == AlreadyUnderWay or b.phase == NothingNeeded))
+pure def lawNoSecondPaymentIsPointedAt(b: Prep): bool = (billUnderWay(b) and b.phase == AlreadyUnderWay) implies not(mayGuideToPay(b))
 ```
 
 ### The person checks the bill facts before any payment question, and saying they look wrong reads them again
@@ -211,6 +253,8 @@ Grace offers to fill in only values the person already chose, and fills them onl
 
 The person's answer applies to the offer version shown when they tapped it. A changed choice, a later answer, or another run makes that tap stale. Accepting an answer advances the version, so an earlier tap cannot undo it. The offer is the same for every kind of task: Grace offers to type only what the person chose. A fill is what the registry says the current choice types, for a bill only its amount and day, and never nothing. `graceMayFill` holds for a fill only while the form is being prepared, the preparation is live, the answer is "Yes, fill it in", and the fill is exactly that of the current choice. This model dispatches no website operation, so it records the answer and defines `graceMayFill` but cannot itself stop a fill. The [fill gate](./taskBridge.md) refuses Grace's fill of the task's form at the actuator unless the answer was "Yes, fill it in" for this task, and the actuator types a task's fill only when `graceMayFill` holds for exactly the values it would type.
 
+On a bill this holds from the moment the task begins, not only once the form is being prepared: Grace types, picks and ticks nothing on a bill's website before the person's yes, and then only the chosen amount in the amount box and the chosen day in the date box. The account to pay from, a box that turns on automatic payments and every other list, box and switch stay hers. When Grace could not read the bill, no choice can be recorded, so the person types it all. Other tasks keep their own rules, so an ordinary form is still filled.
+
 ```quint
 pure def canDecideFill(b: Prep, fillBy: FillBy, expectedVersion: int, by: T::TaskActor): bool =
   b.phase == Preparing and b.live and expectedVersion == b.version and fillBy != NotAsked and by == T::Person
@@ -220,6 +264,19 @@ pure def graceMayFill(b: Prep, fill: K::Fill): bool =
     | NoFill => false
     | _ => fill == K::fillOf(b.choice)
   })
+type BillField = AmountField | DayField | OtherField
+pure def graceMayTypeOnBill(b: Prep, billField: BillField, typed: int): bool =
+  val fill = K::fillOf(b.choice)
+  not(billUnderWay(b)) or (graceMayFill(b, fill) and (match fill {
+    | PayFill(pay) => (billField == AmountField and typed == pay.payForm.amount) or (billField == DayField and typed == pay.payForm.day)
+    | _ => false
+  }))
+pure def lawOnABillGraceTypesOnlyAfterTheirYes(b: Prep, billField: BillField, typed: int): bool =
+  (billUnderWay(b) and b.fillBy != GraceFills) implies not(graceMayTypeOnBill(b, billField, typed))
+pure def lawOtherTasksKeepTheirOwnFillRules(b: Prep, billField: BillField, typed: int): bool =
+  not(billUnderWay(b)) implies graceMayTypeOnBill(b, billField, typed)
+pure val billFieldValues = Set(AmountField, DayField, OtherField)
+pure val typedValues = Set(-1, 1, 2, 8420)
 pure def alwaysFillAnswerBelongsToAChoice(b: Prep): bool =
   b.fillBy != NotAsked implies (b.phase == Preparing or b.phase == ReadyForReview or b.phase == HandedOff)
 pure def stepGraceFillsOnlyAfterTheirYes(before: Prep, via: str, after: Prep): bool =

@@ -52,7 +52,7 @@ import { type Board, Mail } from "./mail.vibe";
 import { CarePlatform, type CarePlatformSnapshot, primaryHelperNameOf } from "./carePlatform.vibe";
 import { HomeShortcuts, type AddShortcutInput, type Shortcuts } from "./shortcuts.vibe";
 import { PageHost } from "./page.vibe";
-import type { PriorReport } from "../gen/app__commitment.ts";
+import type { Commitment, PriorReport } from "../gen/app__commitment.ts";
 import type { ClashConsent, FillBy, Prep } from "../gen/app__prep.ts";
 import { PageCues } from "./pageCues.vibe";
 import { type GraceHand, type ObservedPage, type OkCheck, type ValidatedTerms, Walkthrough } from "./walkthrough.vibe";
@@ -273,6 +273,7 @@ const savedPasswordsChanges = Stream.unwrap(Effect.map(Passwords, (passwords) =>
 const replyOfferChanges = Stream.unwrap(Effect.map(ReplyControls, (controls) => controls.state));
 const graceHandChanges = Stream.unwrap(Effect.map(Walkthrough, (walkthrough) => walkthrough.hand));
 const okCheckChanges = Stream.unwrap(Effect.map(Walkthrough, (walkthrough) => walkthrough.okChecks));
+const earlierAttemptChanges = Stream.unwrap(Effect.map(Walkthrough, (walkthrough) => walkthrough.earlierAttemptChanges));
 const noNumberChanges = Stream.unwrap(Effect.map(Walkthrough, (walkthrough) => walkthrough.noNumberChanges));
 const walkthroughPrepChanges = Stream.unwrap(Effect.map(Walkthrough, (walkthrough) => walkthrough.prepChanges));
 const wakeStatusChanges = Stream.unwrap(Effect.map(SpeechActions, (speech) => SubscriptionRef.changes(speech.wakeStatus)));
@@ -303,6 +304,7 @@ const replyOfferStores = new WeakMap<Runtime, ValueStore<ReplyOffer | undefined>
 const graceHandStores = new WeakMap<Runtime, ValueStore<GraceHand | undefined>>();
 const okCheckStores = new WeakMap<Runtime, ValueStore<OkCheck>>();
 const noNumberStores = new WeakMap<Runtime, ValueStore<boolean>>();
+const earlierAttemptStores = new WeakMap<Runtime, ValueStore<readonly Commitment[]>>();
 const walkthroughPrepStores = new WeakMap<Runtime, ValueStore<Prep>>();
 const wakeStatusStores = new WeakMap<Runtime, ValueStore<WakeStatus>>();
 const localPiiStores = new WeakMap<Runtime, ValueStore<LocalPiiState>>();
@@ -420,6 +422,10 @@ export function usePageObservation(): ObservedPage | undefined {
 
 function noNumberStoreFor(runtime: Runtime) {
   return createReadStreamStore(noNumberStores, runtime, () => runtime.runSync(Effect.flatMap(Walkthrough, (walkthrough) => walkthrough.noNumberShown())), noNumberChanges);
+}
+
+function earlierAttemptStoreFor(runtime: Runtime) {
+  return createReadStreamStore(earlierAttemptStores, runtime, () => runtime.runSync(Effect.flatMap(Walkthrough, (walkthrough) => walkthrough.earlierAttempts())), earlierAttemptChanges);
 }
 
 function walkthroughPrepStoreFor(runtime: Runtime) {
@@ -744,6 +750,8 @@ type WorkspaceActions = {
   readonly adoptPrepFormChoice: (proposal: ValidatedTerms, evidence: string) => Promise<boolean>;
   readonly checkCommitmentOutcome: () => Promise<boolean>;
   readonly retryCommitmentSave: () => Promise<boolean>;
+  readonly lookAtEarlier: (attempt: Commitment) => Promise<boolean>;
+  readonly lookedAtEarlier: (attempt: Commitment) => Promise<boolean>;
   readonly opensWebsites: boolean;
   readonly closeBrowser: () => Promise<unknown>;
 };
@@ -795,6 +803,9 @@ export function workspaceActionsFor(runtime: Runtime): WorkspaceActions {
     adoptPrepFormChoice: (proposal: ValidatedTerms, evidence: string) => runtime.runPromise(Effect.flatMap(Effect.service(Walkthrough), (w) => w.adoptPrepFormChoice(proposal, evidence))),
     checkCommitmentOutcome: () => runtime.runPromise(Effect.flatMap(Effect.service(Walkthrough), (w) => w.checkCommitmentOutcome())),
     retryCommitmentSave: () => runtime.runPromise(Effect.flatMap(Effect.service(Walkthrough), (w) => w.retryCommitmentSave())),
+    lookAtEarlier: ({ key }: Commitment) => runtime.runPromise(Effect.flatMap(Effect.service(Walkthrough), (w) =>
+      w.begin({ kind: "WebWalkthrough", goal: "Look at whether my last request went through", owner: key.owner, site: key.origin }))),
+    lookedAtEarlier: ({ key }: Commitment) => runtime.runPromise(Effect.flatMap(Effect.service(Walkthrough), (w) => w.lookedAtEarlier(key))),
     opensWebsites: pageHostFor(runtime).opensWebsites,
     closeBrowser: () => runtime.runPromiseExit(Effect.flatMap(Effect.service(PageHost), (host) => host.closeBrowser())),
   };
@@ -843,6 +854,8 @@ export function useWorkspace() {
       adoptPrepFormChoice: actions.adoptPrepFormChoice,
       checkCommitmentOutcome: actions.checkCommitmentOutcome,
       retryCommitmentSave: actions.retryCommitmentSave,
+      lookAtEarlier: actions.lookAtEarlier,
+      lookedAtEarlier: actions.lookedAtEarlier,
       opensWebsites: actions.opensWebsites,
       closeBrowser: actions.closeBrowser,
     };
@@ -1063,6 +1076,11 @@ export function useOkCheck(): OkCheck {
 
 export function useNoNumber(): boolean {
   const store = noNumberStoreFor(useRuntime());
+  return useSyncExternalStore(store.subscribe, store.get, store.get);
+}
+
+export function useEarlierAttempts(): readonly Commitment[] {
+  const store = earlierAttemptStoreFor(useRuntime());
   return useSyncExternalStore(store.subscribe, store.get, store.get);
 }
 
