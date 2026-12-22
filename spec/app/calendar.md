@@ -545,9 +545,14 @@ Grace asks about a reminder at its time, and asks once more 30 minutes
 later if it is still not answered: at most twice for one occurrence. Later
 brings the sheet back after fifteen minutes with a chime, which is not another
 time of asking, and she may say Later again when it comes back: at most twice
-for one occurrence.
+for one occurrence. A timer that stood still while the tablet slept never
+decides what is due. Grace works that out again from the tablet's clock when
+the tablet wakes, when she comes back on screen, when Android's own alarm
+rings, and every 30 seconds while she is on screen. An occurrence already
+answered is not asked again.
 
 ```quint
+pure val dueRecheckMs: int = 30000
 pure val reaskAfter: int = 1800000
 pure val laterFor: int = 900000
 pure val maxSnoozes: int = 2

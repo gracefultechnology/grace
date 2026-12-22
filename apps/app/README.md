@@ -517,6 +517,8 @@ opens her with the sheet by the device owner's right to open an activity; `MainA
 `TURN_SCREEN_ON`, but that does not grant it: Android gives it to system apps, or through its "Turn
 screen on" special access. If Grace has not appeared after five seconds it lights and chimes once more. A
 PIN, password or pattern keeps the sheet behind the lock screen. On any other tablet it starts no activity.
+An alarm that rings while she is in front, and each return to the front, sends her page `tabletDue`; the
+page reads the clock again and calls `clearTabletDue` once the sheet shows or no reminder is due.
 Notifications need `POST_NOTIFICATIONS`, which the engine asks for at the first reminder. The engine
 keeps its reminders, with their revisions, in its own preferences file; the routes of notification
 taps, which upstream asks a host to keep in its own storage, go to `files/reminders/` through the same

@@ -86,9 +86,7 @@ final class TabletReminderAlarms {
   synchronized (GracePasswordsOwner.class) {
    var current = owner(context, account);
    String pending = preservePlans && !account.isEmpty() ? store(context).read(KEY) : null;
-   var state = scheduleFor(current, alarms, pending);
-   update(context, state);
-   if (GraceRemindersPlugin.isForeground(context) || state.getJSONArray("alarms").length() == 0) clearNotice(context);
+   update(context, scheduleFor(current, alarms, pending));
   }
  }
 
@@ -107,6 +105,7 @@ final class TabletReminderAlarms {
    if (!update(context, state)) return false;
    var delivery = GraceDueWake.delivery(context);
    if (delivery == GraceDueWake.Delivery.ANDROID_NOTIFICATION) post(context);
+   if (delivery == GraceDueWake.Delivery.IN_GRACE) GraceRemindersPlugin.tabletDue();
    return delivery == GraceDueWake.Delivery.BRING_FORWARD;
   }
  }

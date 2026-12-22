@@ -69,11 +69,12 @@ export function hasDesktopHost(): boolean {
 
 export interface ReminderPlugin {
   syncTabletReminders?(input: { account: string; preservePlans?: true; alarms: readonly { at: number; weekly: boolean; fixed?: true }[] }): Promise<void>;
+  clearTabletDue?(): Promise<void>;
   enableManagedReminders(): Promise<void>;
   managedDue(): Promise<unknown>;
   dismissManagedDue(input: { id: string }): Promise<unknown>;
   openManagedDue(input: { id: string }): Promise<void>;
-  addListener(event: "managedDueChanged", listener: () => void): Promise<PluginListenerHandle>;
+  addListener(event: "managedDueChanged" | "tabletDue", listener: () => void): Promise<PluginListenerHandle>;
 }
 
 export const reminderPlugin = Capacitor.isPluginAvailable("GraceReminders")

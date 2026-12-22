@@ -1176,6 +1176,71 @@ function alarmReceiver(schedules: AlarmSchedule[]): ReminderPlugin {
   };
 }
 
+// spec/app/calendar.md, "Grace asks at the time, and once more half an hour later"
+// spec/app/calendarView.md, "Reminder native bridge calls use only GraceReminders and admitted calendar steps"
+it("Android's alarm opens the due sheet, its notice stays until the sheet shows, and an answered reminder stays closed", async () => {
+  const now = instant(dayOf(Date.now()), 8 * 60);
+  vi.setSystemTime(now);
+  onTestFinished(() => { vi.useRealTimers(); });
+  const rings = new Set<() => void>();
+  let cleared = 0;
+  const runtime = ManagedRuntime.make(application(undefined, undefined, {
+    native: true,
+    reminders: {
+      ...alarmReceiver([]),
+      clearTabletDue: () => { cleared += 1; return Promise.resolve(); },
+      addListener: (event, listener) => {
+        if (event === "tabletDue") rings.add(listener);
+        return Promise.resolve({ remove: () => { rings.delete(listener); return Promise.resolve(); } });
+      },
+    },
+  }));
+  await mount(runtime);
+  const care = await runtime.runPromise(Effect.service(CarePlatform));
+  const notices = await runtime.runPromise(Effect.service(Notices));
+  const cover = (blocked: boolean) => act(() => runtime.runPromise(notices.receive({ type: "cover", blocked }, sentBy("App"))));
+  const ring = () => act(() => { rings.forEach((listener) => { listener(); }); return Promise.resolve(); });
+  const title = "Water the moss";
+  await expect.poll(() => cleared).toBeGreaterThan(0);
+  const added = await act(() => runtime.runPromise(care.addTabletReminder({ title, timeLabel: "8:30 am", recurrence: "Daily", tellFamily: false })));
+  const sheet = page.getByRole("dialog", { name: title });
+  await expect.element(sheet).not.toBeInTheDocument();
+  await cover(true);
+  const before = cleared;
+  vi.setSystemTime(now + 30 * 60_000);
+  await ring();
+  const read = () => runtime.runPromise(care.snapshot());
+  await expect.poll(async () => (await read()).dueReminderId).toBe(added.reminders[0].id);
+  await expect.element(sheet).not.toBeInTheDocument();
+  expect(cleared).toBe(before);
+  await cover(false);
+  await expect.element(sheet).toBeVisible();
+  await expect.poll(() => cleared).toBe(before + 1);
+  await act(() => userEvent.click(sheet.getByRole("button", { name: "I did it" })));
+  await expect.element(sheet).not.toBeInTheDocument();
+  await expect.poll(() => cleared).toBe(before + 2);
+  await ring();
+  await expect.poll(() => cleared).toBe(before + 3);
+  await expect.element(sheet).not.toBeInTheDocument();
+  expect((await read()).reminders[0].outcome).toBe("Done");
+}, 30_000);
+
+// spec/app/calendar.md, "Grace asks at the time, and once more half an hour later"
+it("A reminder whose timer stood still is found within half a minute while Grace is on screen", async () => {
+  const now = instant(dayOf(Date.now()), 8 * 60);
+  vi.setSystemTime(now);
+  onTestFinished(() => { vi.useRealTimers(); });
+  const runtime = ManagedRuntime.make(application(undefined));
+  await mount(runtime);
+  const care = await runtime.runPromise(Effect.service(CarePlatform));
+  const title = "Water the palm";
+  await act(() => runtime.runPromise(care.addTabletReminder({ title, timeLabel: "8:30 am", recurrence: "Daily", tellFamily: false })));
+  const sheet = page.getByRole("dialog", { name: title });
+  await expect.element(sheet).not.toBeInTheDocument();
+  vi.setSystemTime(now + 30 * 60_000);
+  await expect.element(sheet, { timeout: 40_000 }).toBeVisible();
+}, 60_000);
+
 // spec/app/calendarView.md, "Reminder native bridge calls use only GraceReminders and admitted calendar steps"
 // spec/app/setup.md, "Household requests belong to the account signed in when they were asked"
 it("An offline household keeps private alarm times during startup and refreshes after reconnecting", async () => {
