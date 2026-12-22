@@ -9,6 +9,7 @@ import type { WiFiPlugin } from "../src/surfacePlugin.ts";
 import { client, expire, otherPassword, outage, ownerName, reply, sentMail, signIn } from "./cloud.vibe";
 import { actOnScreen, browserAccountResponse, tabletView } from "./screen.tsx";
 import { parseState as parseAccounts } from "../gen/app__accounts.ts";
+import { Machine as Setup, signedInTablet } from "../gen/app__setup.effect.vibe";
 import "../src/main.css";
 
 actOnScreen();
@@ -362,10 +363,24 @@ it("Connect the email I already use", async () => {
 
   // spec/app/accounts.md, "Only a provider this tablet can finish is offered"
   await mounted.dispose();
-  localStorage.clear();
   grace.signedIn = false;
   providerPages.length = 0;
   mounted = tabletView(ManagedRuntime.make(application(undefined, wifi as WiFiPlugin)));
+  await mounted.render();
+  await openEmailSettings();
+  await expect.element(outlookRow).toHaveAccessibleName(/Outlook · Not ready yet/);
+  await tap(outlookRow);
+  await expect.element(page.getByText("New email can’t come to this tablet yet. You can still read it on its own website.")).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Sign in again" })).not.toBeInTheDocument();
+  await closeSettings();
+  await expect.element(emailCard()).toBeVisible();
+  await expect.element(page.getByText(/Outlook needs you to sign in/)).not.toBeInTheDocument();
+  expect(providerPages).toEqual([]);
+
+  await mounted.dispose();
+  localStorage.clear();
+  const unlinked = ManagedRuntime.make(application(undefined, wifi as WiFiPlugin));
+  mounted = tabletView(unlinked);
   await mounted.render();
   await openEmailSettings();
   await expect.element(page.getByText("Also Hotmail, Live and MSN · Not ready yet")).toBeVisible();
@@ -375,6 +390,12 @@ it("Connect the email I already use", async () => {
   await expect.element(settings().getByRole("button", { name: "Set up Grace" })).toHaveAttribute("aria-current", "page");
   expect(providerPages).toEqual([]);
   await expect.element(page.getByText("Signing in wasn’t finished. You can try again.")).not.toBeInTheDocument();
+  await act(() => unlinked.runPromise(Effect.flatMap(Setup, (setup) => setup.send({ type: "reportGraceAccount",
+    report: signedInTablet, link: { tag: "GoogleLinkUnknown" } }))));
+  await tap(settings().getByRole("button", { name: "Email & calendar" }));
+  await expect.element(page.getByText("Email and calendar can’t connect right now.")).toBeVisible();
+  await expect.element(page.getByText(/^Outlook or Hotmail, Yahoo, iCloud, AOL and other email aren’t ready yet/)).toBeVisible();
+  await expect.element(page.getByText(/Only Gmail can connect/)).not.toBeInTheDocument();
 }, 600_000);
 
 it("Choose what each email brings and take it off the tablet", async () => {

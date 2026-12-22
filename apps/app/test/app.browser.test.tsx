@@ -1338,7 +1338,7 @@ it('Return to owned Google mail and calendar (spec/app/setup.md, "Story: Read th
     await act(() => page.getByRole("navigation", { name: "Settings" }).getByRole("button", { name: "Email & calendar" }).click());
     await expect.element(page.getByText("First, set up Grace. Then your email and calendar can come here.", { exact: true })).toBeVisible();
     // spec/app/accounts.md, "Only a provider this tablet can finish is offered"
-    await expect.element(page.getByText(/^Only Gmail can connect for now\. Outlook, Hotmail, Yahoo, iCloud, AOL and other email aren’t ready yet/)).toBeVisible();
+    await expect.element(page.getByText(/^Only Gmail can connect for now\. Outlook or Hotmail, Yahoo, iCloud, AOL and other email aren’t ready yet/)).toBeVisible();
     await act(() => page.getByRole("button", { name: "Set up Grace", exact: true }).nth(1).click());
     await tap("Use email");
     await act(() => userEvent.type(page.getByRole("textbox", { name: "Email address" }), person.email));

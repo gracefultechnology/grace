@@ -99,7 +99,7 @@ export service Connector {
 }
 
 const routes: Record<Provider, Routes> = { Gmail: google, ...providers }
-const offered: readonly Provider[] = ["Gmail", "Outlook", "Yahoo", "ICloud", "Aol", "OtherEmail"]
+const offered = Object.keys(routes) as Provider[]
 const nothing: Use = { mail: false, calendar: false, contacts: false }
 const sentMail = "in:sent"
 const searched: Record<Folder, string | undefined> = { InboxFolder: "in:inbox", SentFolder: sentMail, DraftsFolder: "in:drafts", TrashFolder: "in:trash", PurgedFolder: undefined }

@@ -7,7 +7,11 @@ import { useMachine } from "../gen/app__setup.react.ts";
 import { accountDetails, googleSettings, hasActiveSubscription, mayBeginDeviceSignIn, mayBeginMailLeaseUpgrade, mayCancelMailLeaseUpgrade, mayCheckAccountAgain, mayCleanupLegacySignIn, mayOpenBillingPortal, mayRedeemMembershipCode, mayStartCheckout, mayUseTabletEmailCode, showsMailLeaseUpgrade, showsTabletSignIn } from "../gen/app__setup.ts";
 import { AccountActions, type Operation } from "./graceAccount.vibe";
 import { useRuntime } from "./useApp.ts";
+import { companyInWords, graceAccountOffers, namesTogether, notReadyCompanies } from "./emailCompanies.ts";
 import { GraceSignInCode } from "./GraceSignInCode.tsx";
+
+const offeredHere = `Only ${namesTogether(graceAccountOffers.map(companyInWords))} can connect for now. `;
+const notReadyHere = `${namesTogether(notReadyCompanies(graceAccountOffers))} aren’t ready yet, but you can still read them on their own websites.`;
 
 function useAccountOperations() {
   const runtime = useRuntime();
@@ -73,7 +77,7 @@ export function GoogleConnection({ onSetUp, onAskGrace }: { onSetUp: () => void;
       ) : (
         <PageText role="status">Email and calendar can’t connect right now.</PageText>
       )}
-      <PageText tone="secondary">Only Gmail can connect for now. Outlook, Hotmail, Yahoo, iCloud, AOL and other email aren’t ready yet, but you can still read them on their own websites.</PageText>
+      <PageText tone="secondary">{shown.tag === "GoogleCannotConnect" ? notReadyHere : offeredHere + notReadyHere}</PageText>
     </section>
   );
 }

@@ -5,7 +5,7 @@ import {
 } from "@repo/ui";
 import { TriangleAlert } from "lucide-react";
 import { type ReactNode, useState } from "react";
-import { type Account, type AccountPage, type Accounts, type Event, type Lookup, type Problem, type Provider, providerOf } from "../gen/app__accounts.ts";
+import { type Account, type AccountPage, type Accounts, companyNotReady, type Event, type Lookup, type Problem, type Provider, providerOf } from "../gen/app__accounts.ts";
 import { type Setup, showsMailLeaseUpgrade } from "../gen/app__setup.ts";
 import { accountStatus, unsent } from "../gen/app__mailboxes.ts";
 import { WindowNotice } from "./Notices.tsx";
@@ -76,7 +76,11 @@ function Settings({ registry, can, send, boxes, frame }: {
   const [otherDraft, setOtherDraft] = useState({ name: "", address: "" });
   const offer = (event: Event) => can(event) ? () => void send(event) : undefined;
   const sources = boxes.map((b) => ({ account: b.id, mailbox: b.state }));
-  const status = (id: number) => boxes.some((b) => b.id === id && accountStatus(b.state) === "MailNeedsSignIn") ? "needsSignIn" : "connected";
+  const status = (id: number) => {
+    const state = boxes.find((b) => b.id === id)?.state;
+    if (companyNotReady(registry, id) && state?.connection !== "Connected") return "notReady";
+    return state && accountStatus(state) === "MailNeedsSignIn" ? "needsSignIn" : "connected";
+  };
   const colour = (a: Account) => colours[a.colour] ?? colours[0];
   const shown = registry.accounts.find((a) => a.id === registry.shown);
   const { signIn, page, problem } = registry;

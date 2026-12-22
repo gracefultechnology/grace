@@ -1,7 +1,7 @@
 // spec/app/mailboxes.md, "Each account’s state is read from its own mailbox and never stored twice"; spec/app/wake.md, "Settings and the sleep screen say when wake detection is unavailable"
 import { Duration, Effect, type Exit, type ManagedRuntime, Option, Stream, SubscriptionRef } from "effect";
 import { type ComponentProps, createContext, createElement, type ReactNode, use, useMemo, useState, useSyncExternalStore } from "react";
-import type { Accounts as AccountsState, Event as AccountEvent } from "../gen/app__accounts.ts";
+import { type Accounts as AccountsState, companyNotReady, type Event as AccountEvent } from "../gen/app__accounts.ts";
 import { Machine as Accounts } from "../gen/app__accounts.effect.vibe";
 import { useMachine as useAccountsMachine } from "../gen/app__accounts.react.ts";
 import { sentBy } from "./actors.auth.vibe";
@@ -1332,6 +1332,13 @@ export function homeEvents(registry: AccountsState, views: readonly CalendarInst
   }));
 }
 
+// spec/app/accounts.md, "Only a provider this tablet can finish is offered"
+function signInStatus(registry: AccountsState, id: number): { status: string; statusTone?: "needs" } {
+  const account = registry.accounts.find((a) => a.id === id);
+  const name = account?.name || account?.address || "An account";
+  return companyNotReady(registry, id) ? { status: `${name} isn’t ready yet` } : { status: `${name} needs you to sign in`, statusTone: "needs" };
+}
+
 export function homeCalendar(
   registry: AccountsState,
   views: readonly CalendarInstance[],
@@ -1350,8 +1357,7 @@ export function homeCalendar(
     : plannedStatus(upcomingEvents.map((e) => e.at), midnight(today + 1));
   const accounts = views.filter((v) => v.key !== tabletKey && registry.accounts.some((a) => a.id === v.key && a.use.calendar)).map((v) => v.key);
   if (status === "CalendarNeedsSignIn") {
-    const named = registry.accounts.find((a) => a.id === homeCalendarSignIn(registry, sources));
-    return { events, status: `${named?.name || named?.address || "An account"} needs you to sign in`, statusTone: "needs" };
+    return { events, ...signInStatus(registry, homeCalendarSignIn(registry, sources)) };
   }
   return {
     events,
@@ -1422,10 +1428,7 @@ export function homeMail(
   const status: HomeMailStatus = homeStatus(registry, sources, online);
   switch (status.tag) {
     case "NoEmailAdded": return { messages, notConnected: true };
-    case "HomeNeedsSignIn": {
-      const named = registry.accounts.find((a) => a.id === homeSignIn(registry, sources));
-      return { messages, status: `${named?.name || named?.address || "An account"} needs you to sign in`, statusTone: "needs" };
-    }
+    case "HomeNeedsSignIn": return { messages, ...signInStatus(registry, homeSignIn(registry, sources)) };
     case "LastUpdated": return { messages, status: lastUpdated(oldest("mail", boxes.filter((b) => showsMail(registry, b.id)).map((b) => b.id), updated), now) };
     case "NewCount": return { messages, status: `${status.count} new` };
     case "AllCaughtUp": return { messages, status: "All caught up" };
