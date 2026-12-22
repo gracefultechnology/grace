@@ -819,6 +819,16 @@ pure def sometimesDeletedPhoto(f: Files): bool = f.feedback == FileDeleted and f
 pure def sometimesDeletedDocument(f: Files): bool = f.feedback == FileDeleted and isPaged(f.removed.kind)
 pure def sometimesDeleteUndone(f: Files): bool = f.feedback == DeleteUndone
 pure def sometimesUndoFailed(f: Files): bool = f.feedback == UndoFailed
+pure val eval_witness_sometimesDeleteUndone = (
+  ("openFiles", "owner", Photos, FileUser),
+  ("loadCatalog", { owner: "owner", generation: 1, entries: List(samplePhoto, sampleOtherPhoto, samplePdf), succeeded: true, evidence: "catalog" }, FileStore),
+  ("openFile", "photo", FileUser),
+  ("contentResult", { owner: "owner", generation: 2, id: "photo", succeeded: true, evidence: "read" }, FileHost),
+  ("deleteFile", "photo", 2, FileUser),
+  ("writeResult", { owner: "owner", generation: 3, id: "photo", succeeded: true, evidence: "stored" }, FileStore),
+  ("undoDelete", FileUser),
+  ("writeResult", { owner: "owner", generation: 4, id: "", succeeded: true, evidence: "restored" }, FileStore)
+)
 pure val eval_witness_sometimesUndoFailed = (
   ("openFiles", "owner", Photos, FileUser),
   ("loadCatalog", { owner: "owner", generation: 1, entries: List(samplePhoto, sampleOtherPhoto, samplePdf), damaged: 0, succeeded: true, evidence: "catalog" }, FileStore),

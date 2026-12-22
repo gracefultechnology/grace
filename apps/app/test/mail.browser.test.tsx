@@ -539,9 +539,16 @@ it("See all my email in one place", async () => {
   const flowers = page.getByRole("button", { name: "Flowers.png", exact: true });
   const closePhotos = page.getByRole("button", { name: "Close Photos" });
   const undo = page.getByRole("button", { name: "Undo", exact: true });
+  const deletePhoto = page.getByRole("button", { name: "Delete", exact: true });
+  const tapUndo = async () => {
+    await expect.element(undo).toBeVisible();
+    await click(undo);
+  };
   const deleteFlowers = async () => {
+    await expect.element(flowers).toBeVisible();
     await click(flowers);
-    await click(page.getByRole("button", { name: "Delete", exact: true }));
+    await expect.element(deletePhoto).toBeVisible();
+    await click(deletePhoto);
     await click(page.getByRole("button", { name: "Delete photo", exact: true }));
     await expect.element(page.getByText("Photo deleted.")).toBeVisible();
     await expect.element(flowers).not.toBeInTheDocument();
@@ -550,7 +557,7 @@ it("See all my email in one place", async () => {
   expect(beforeDelete.held).toEqual([]);
   await deleteFlowers();
   expect((await onDisk(libraryOwner)).held).toHaveLength(1);
-  await click(undo);
+  await tapUndo();
   await expect.element(page.getByText("Restored.")).toBeVisible();
   expect(await onDisk(libraryOwner)).toEqual(beforeDelete);
   await click(closePhotos);
@@ -560,7 +567,7 @@ it("See all my email in one place", async () => {
   await expect.element(page.getByRole("img", { name: "Flowers.png" })).toHaveAttribute("src", expect.stringMatching(png));
   await click(closePhotos);
   await deleteFlowers();
-  await click(undo);
+  await tapUndo();
   await click(closePhotos);
   await expect.poll(() => onDisk(libraryOwner)).toEqual(beforeDelete);
   await click(page.getByRole("button", { name: "Page 3", exact: true }));
