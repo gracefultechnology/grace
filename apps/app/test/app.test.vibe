@@ -1006,11 +1006,13 @@ it.live('LiveKit calling uses single capture, setMediaEnabled without reconnect,
   }, Effect.promise(() => server.close()))
 })
 
+schema SharedPaper { ciphertextHex: string }
+
 it.live('A paper I share stays readable after a restart, and is not sent when its household or key is missing (spec/app/files.md, "Story: Save, share and remove the chosen file")', () => effect {
   const sealed: string[] = []
   const server = try tryPromise(() => startLoopbackEnclave((entry) => {
     if (entry.method !== "POST" || entry.url !== "/api/product/enclave/documents") return
-    sealed.push((JSON.parse(entry.body) as { readonly ciphertextHex: string }).ciphertextHex)
+    sealed.push(entry.body)
   }))
   const content = new TextEncoder().encode("Blood pressure 120 over 80")
   const stack = (storage: KeyValueStore.KeyValueStore, householdId: string) => Layer.provide(
@@ -1034,9 +1036,10 @@ it.live('A paper I share stays readable after a restart, and is not sent when it
       const unsavedKey = try share(full, "hh-paper")
       const sentBeforeKept = sealed.length
       const kept = try share(storage, "hh-paper")
+      const paper = try Schema.decodeUnknownEffect(Schema.fromJsonString(SharedPaper))(sealed[0])
       const reopened = effect {
         provide stack(storage, "hh-paper") {
-          return try (try CarePlatform).decryptSharedDocument(sealed[0] ?? "")
+          return try (try CarePlatform).decryptSharedDocument(paper.ciphertextHex)
         }
       }
       const opened = try reopened
