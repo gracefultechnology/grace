@@ -23,6 +23,8 @@ export type SettingsVoiceProps = Omit<ComponentProps<"section">, "onChange"> & {
   onWakeChange?: (on: boolean) => void;
   /** Asks for microphone permission. */
   onFixWake?: () => void;
+  /** The story link of the line that says why "Hey Grace" is not listening. */
+  reasonBinding?: { "data-story": string; "data-quint": string };
 };
 
 export type WakeState = "on" | "off" | "unavailable" | "noMicrophone" | "saving" | "loading" | "busy";
@@ -57,6 +59,7 @@ export function SettingsVoice({
   wake,
   onWakeChange,
   onFixWake,
+  reasonBinding,
   className,
   ...props
 }: SettingsVoiceProps) {
@@ -80,7 +83,7 @@ export function SettingsVoice({
         className="mt-2.5"
         title="Listen for “Hey Grace”"
         switchBinding={{ "data-story": 'spec/app/preferences.md, "Story: Adjust Grace without losing my choices"', "data-quint": "preview" }}
-        subtitle={reason ? <span className="text-label-ink">{reason}</span> : foreground}
+        subtitle={reason ? <span className="text-label-ink" {...reasonBinding}>{reason}</span> : foreground}
         checked={wake !== "off" && wake !== "unavailable"}
         onCheckedChange={onWakeChange}
         disabled={wake === "unavailable" || onWakeChange === undefined}
