@@ -65,13 +65,6 @@ export const meta: ComponentMeta<GraceDockProps> = {
     "Set-up listening": async ({ canvasElement }: { canvasElement: HTMLElement }) => {
       await expect(within(canvasElement).getByRole("button", { name: "Talk" }).getAttribute("aria-pressed")).toBe("true");
     },
-    "Mic starting": async ({ canvasElement }: { canvasElement: HTMLElement }) => {
-      mic.mockClear();
-      const starting = within(canvasElement).getByRole("switch", { name: "Starting…" });
-      await expect([starting.getAttribute("aria-checked"), starting.getAttribute("aria-busy")]).toEqual(["false", "true"]);
-      await userEvent.click(starting);
-      await expect(mic).not.toHaveBeenCalled();
-    },
     "Mic unavailable": async ({ canvasElement }: { canvasElement: HTMLElement }) => {
       fixMic.mockClear();
       typed.mockClear();
@@ -80,6 +73,13 @@ export const meta: ComponentMeta<GraceDockProps> = {
       await expect(fixMic).toHaveBeenCalled();
       await userEvent.type(canvas.getByRole("textbox", { name: "Message to Grace" }), "H");
       await expect(typed).toHaveBeenCalledWith("H");
+    },
+    "Mic starting": async ({ canvasElement }: { canvasElement: HTMLElement }) => {
+      mic.mockClear();
+      const starting = within(canvasElement).getByRole("switch", { name: "Starting…" });
+      await expect([starting.getAttribute("aria-checked"), starting.getAttribute("aria-busy")]).toEqual(["false", "true"]);
+      await userEvent.click(starting);
+      await expect(mic).not.toHaveBeenCalled();
     },
     Offline: async ({ canvasElement }: { canvasElement: HTMLElement }) => {
       const toggle = within(canvasElement).getByRole("switch");
