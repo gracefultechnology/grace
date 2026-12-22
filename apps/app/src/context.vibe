@@ -1,7 +1,7 @@
 // spec/app/conversation.md, "Story: Talk or type without losing the conversation"; spec/app/preferences.md, "Output voice, pace and text size have one local source of truth"; spec/app/mailboxes.md, "Grace is shown only what Margaret can see"; spec/app/mailboxes.md, "Choosing Outbox shows its waiting email, and an emptied Outbox gives way to the folder"; spec/app/calendars.md, "A switched-off account’s appointments and reminders show nowhere, to her or to Grace"; spec/app/accounts.md, "Grace is told what happened to the accounts, never what was typed"; spec/app/accounts.md, "Only a provider this tablet can finish is offered"; spec/app/agentActions.md, "Grace opens a setting, and points only at what is on the screen"; spec/app/conversation.md, "Detected private content is removed before the conversation continues"; spec/app/conversation.md, "Each turn sends a bounded window of the transcript"; spec/platform/nonSamdGuardrails.md, "Forbidden clinical outputs are blocked and clinical queries trigger mandatory escalation"
 import { nobodyToAsk } from "@repo/concierge"
 import { classifyHealthQuery } from "@repo/platform"
-import { Machine as Accounts, type Accounts as Registry, isOffered, mailAccounts, type Problem, type Provider, told as accountsTold } from "../gen/app__accounts.effect.vibe"
+import { Machine as Accounts, type Accounts as Registry, companyNotReady, isOffered, mailAccounts, type Problem, told as accountsTold } from "../gen/app__accounts.effect.vibe"
 import { activeTab, tabUrl } from "../gen/app__browser.effect.vibe"
 import { calendarContext, type CalendarSource, type CalendarTold, dayRows, lead, openSelected, sourceAt } from "../gen/app__calendars.effect.vibe"
 import type { EntryDetails } from "../gen/app__calendar.effect.vibe"
@@ -11,13 +11,15 @@ import { messageRecord, photoAssets, photoPosition, showsScamWarning, type Mailb
 import type { Folder, MessageRecord } from "../gen/app__emailItem.effect.vibe"
 import { folderRows, fromChoices, mailContext, type MailChoices, Machine as MailChoiceMachine, type MailTold, needsSignIn, openSource, outboxCount, outboxRows, showsMail, showsOutbox, type MailSource } from "../gen/app__mailboxes.effect.vibe"
 import { type Ask, Machine as Proposal, type Pending } from "../gen/app__proposal.effect.vibe"
+import { type GoogleSettings, googleSettings, isSetUp, Machine as Setup, type Setup as SetupState } from "../gen/app__setup.effect.vibe"
 import type { SettingsPage, Surface } from "../gen/app__shell.effect.vibe"
 import { mayPointAtSubmit } from "../gen/app__commitment.effect.vibe"
 import { Machine as Workspaces, canConfirmCommitment, mayReadBrowser, privateSurfaceActive, type Workspace } from "../gen/app__workspace.effect.vibe"
 import type { Applied, Outcome } from "./agent.vibe"
 import type { MailContent } from "./connector.vibe"
+import { companies, companyInWords, everyProvider, graceAccountOffers, notReadyCompanies } from "./emailCompanies.ts"
 import { Instances, tablet } from "./instances.vibe"
-import type { GuidedManagedSelection } from "./managedReads.vibe"
+import { type GuidedManagedSelection, surfaceOwner } from "./managedReads.vibe"
 import { isSecureOrLoopbackUrl } from "./origin.ts"
 import { namesCode, withhold } from "./private.ts"
 import { CarePlatform } from "./carePlatform.vibe"
@@ -25,13 +27,17 @@ import { remindersOn, reminderTabletStatus, type TabletReminder } from "./care/r
 import { dayOf } from "./calendarWindow.vibe"
 import { actionKinds } from "./actionVocabulary.ts"
 import { SavedDetailsService } from "./savedDetails.vibe"
+import { webView } from "./surfacePlugin.ts"
 import { commitmentTokensOf, observedOnActiveTab, Walkthrough, type HouseholdCaregiver } from "./walkthrough.vibe"
 import { formatRedactedPageLines, MAX_REDACTED_CONTROLS, type NotedPageDetail, type RedactedPageSummary, type WalkthroughTrajectoryEntry } from "./walkthrough.schema.ts"
 import { billTargets, finalPaymentButtons, targetNames } from "./billPage.ts"
 
+export type EmailAccess = { readonly setUp: boolean; readonly google?: GoogleSettings }
+
 export type Scene = {
   readonly workspace: Workspace
   readonly registry: Registry
+  readonly emailAccess: EmailAccess
   readonly mail: MailSource[]
   readonly choices: MailChoices
   readonly calendars: CalendarSource[]
@@ -51,9 +57,16 @@ export type Shown = { readonly text: string; readonly targets: ReadonlySet<strin
 
 type Part = { readonly lines: readonly string[]; readonly targets: readonly string[] }
 
+// spec/app/accounts.md, "Only a provider this tablet can finish is offered"
+export function emailAccessOf(setup: Pick<SetupState, "graceAccount" | "googleLink">, hash: string): EmailAccess {
+  const setUp = isSetUp(setup.graceAccount)
+  return surfaceOwner(setup, hash) === "Ours" ? { setUp } : { setUp, google: googleSettings(setup.graceAccount, setup.googleLink, "EmailCalendarSettings") }
+}
+
 export effect function looker() {
   const shelf = try Instances
   const accounts = try Accounts
+  const setup = try Setup
   const proposals = try Proposal
   const workspace = try Workspaces
   const chosen = try MailChoiceMachine
@@ -105,6 +118,7 @@ export effect function looker() {
       reminders: schedule?.reminders,
       reminderDraft: schedule?.reminderDraft,
       registry,
+      emailAccess: emailAccessOf(try setup.get(), webView.window.location.hash),
       mail,
       choices: try chosen.get(),
       calendars,
@@ -128,8 +142,6 @@ const pages: Record<SettingsPage, string> = {
   TextSizeSettings: "Text size", BrightnessSettings: "Brightness", VoiceSettings: "Voice", NetworkSettings: "Wi-Fi", NetworkHelpSettings: "Wi-Fi", AccountSettings: "Account", EmailCalendarSettings: "Email & calendar",
   PeopleWhoHelpSettings: "People who help", ShortcutsSettings: "Home shortcuts", RememberedSettings: "What Grace remembers", AboutSettings: "About"
 }
-const companies: Record<Provider, string> = { Gmail: "Gmail", Outlook: "Outlook", Yahoo: "Yahoo", ICloud: "iCloud", Aol: "AOL", OtherEmail: "Other email" }
-const everyProvider: readonly Provider[] = ["Gmail", "Outlook", "Yahoo", "ICloud", "Aol", "OtherEmail"]
 const whereShown: Partial<Record<Folder, string>> = { TrashFolder: ", in Trash", SentFolder: ", their own email in Sent, which they can forward but not reply to" }
 const folders: Record<Folder, string> = { InboxFolder: "Inbox", SentFolder: "Sent", DraftsFolder: "Drafts", TrashFolder: "Trash", PurgedFolder: "deleted for good" }
 const problems: Record<Problem, string> = {
@@ -273,7 +285,7 @@ function always(s: Scene, now: number): readonly string[] {
     `Email accounts on the tablet: ${registry.accounts.length === 0 ? "none yet" : registry.accounts.map((a) => {
       const box = mail.find((m) => m.account === a.id)
       const uses = [a.use.mail && "email", a.use.calendar && "calendar", a.use.contacts && "contacts"].filter((u) => u !== false)
-      return `${a.name} (${a.address}${box !== undefined && needsSignIn(box.mailbox) ? ", needs them to sign in again" : ""}; ${uses.length === 0 ? "nothing turned on" : `${uses.join(", ")} on`})`
+      return `${a.name} (${a.address}${companyNotReady(registry, a.id) && box?.mailbox.connection !== "Connected" ? ", not ready yet on this tablet: new email does not come here, and they can read it on its own website" : box !== undefined && needsSignIn(box.mailbox) ? ", needs them to sign in again" : ""}; ${uses.length === 0 ? "nothing turned on" : `${uses.join(", ")} on`})`
     }).join("; ")}.`,
     ...mailAccounts(registry).length === 0 ? [] : [`Email inbox: ${inbox.length === 0 ? "empty" : inbox.map((r) => `${sender(s, r.account, r.record.identity.ref)}${flags(s, r.account, r.record)} [${mailTarget(r.account, r.record.identity.ref)}]`).join("; ")}.`],
     ...waiting === 0 ? [] : [`${waiting === 1 ? "One email waits" : `${waiting} emails wait`} in Outbox and will go by itself when the tablet is back online.`]
@@ -371,16 +383,38 @@ function calendarScreen(s: Scene): Part {
   }
 }
 
-function emailOffered(registry: Registry): string {
-  const named = (p: Provider) => p === "Outlook" ? "Outlook or Hotmail" : companies[p]
-  const gmail = isOffered(registry, "Gmail")
-  const ready = everyProvider.filter((p) => isOffered(registry, p)).map(named)
-  const waiting = everyProvider.filter((p) => p !== "Gmail" && !isOffered(registry, p)).map(named)
-  return `Email this tablet can connect now: ${[...gmail ? [] : ["Gmail, through their Grace account"], ...ready].join("; ")}.${waiting.length === 0 ? "" : ` Not ready yet: ${waiting.join("; ")}.`}`
+const throughGrace = "Email this tablet can connect now: Gmail, through their Grace account"
+const googleOffers: Record<GoogleSettings["tag"], string> = {
+  GoogleElsewhere: `${throughGrace}.`,
+  CheckingGoogle: "The tablet is still checking whether their Gmail can connect.",
+  SetUpGraceFirst: `${throughGrace}, once Grace is set up.`,
+  ConnectGoogle: `${throughGrace}.`,
+  GoogleAccount: "Their Gmail is already connected through their Grace account.",
+  GoogleCannotConnect: "Email and calendar can’t connect on this tablet right now, Gmail included."
+}
+
+function emailOffered(registry: Registry, { google }: EmailAccess): string {
+  const ready = everyProvider.filter((p) => isOffered(registry, p)).map(companyInWords)
+  const offers = google !== undefined ? googleOffers[google.tag]
+    : isOffered(registry, "Gmail") ? `Email this tablet can connect now: ${ready.join("; ")}.` : `${[throughGrace, ...ready].join("; ")}.`
+  const waiting = notReadyCompanies(google === undefined ? registry.offered : graceAccountOffers)
+  return `${offers}${waiting.length === 0 ? "" : ` Not ready yet: ${waiting.join("; ")}.`}`
+}
+
+function googlePage(google: GoogleSettings): string {
+  return match (google) {
+    when { tag: "GoogleElsewhere" }: "";
+    when { tag: "CheckingGoogle" }: "It is checking their Grace account.";
+    when { tag: "SetUpGraceFirst" }: "It says to set up Grace first, with a Set up Grace button that opens Account.";
+    when { tag: "ConnectGoogle", let asksAddress }: `It has a Connect Gmail and Calendar button${asksAddress ? " under a box for their Google email address" : ""}, and no tiles for email companies.`;
+    when { tag: "GoogleAccount", let email, let offered }: `It shows Google connected as ${email}${offered ? ", with Reconnect Google and Disconnect Google" : ""}.`;
+    when { tag: "GoogleCannotConnect" }: "It says email and calendar can’t connect right now.";
+  }
 }
 
 function accountsPage(s: Scene): Part {
-  const { registry: a } = s
+  const { registry: a, emailAccess: { google } } = s
+  if (google !== undefined) return { lines: [googlePage(google)], targets: [] }
   const company = companies[a.signIn.provider]
   if (a.signIn.stage === "ProviderPage")
     return { lines: [`Their ${company} sign-in page is open; you cannot see it. They type their own email address and password there, and you never ask for them.`], targets: [] }
@@ -405,7 +439,7 @@ function settingsScreen(s: Scene): Part {
   const page = s.workspace.device.settingsPage
   const nav = Object.keys(pages).map((p) => `nav-${p}`)
   const part = page === "EmailCalendarSettings" ? accountsPage(s) : { lines: [], targets: [] }
-  return { lines: [`Settings is open on ${pages[page]}.`, ...part.lines], targets: s.registry.signIn.stage === "ProviderPage" && page === "EmailCalendarSettings" ? [] : [...nav, ...part.targets] }
+  return { lines: [`Settings is open on ${pages[page]}.`, ...part.lines], targets: s.emailAccess.google === undefined && s.registry.signIn.stage === "ProviderPage" && page === "EmailCalendarSettings" ? [] : [...nav, ...part.targets] }
 }
 
 export function toldOfMail(s: Scene, news: MailTold): string {
@@ -477,10 +511,17 @@ function browserScreen(s: Scene): Part {
 
 export type Help = "connectEmail" | "mailServers" | "addToCalendar" | "connectWifi"
 
-export function helpWith(need: Help, registry: Registry): string {
+function gmailHelp(registry: Registry, { setUp, google }: EmailAccess): string {
+  if (google?.tag === "ConnectGoogle") return " For Gmail, they tap Connect Gmail and Calendar in Settings › Email & calendar."
+  if (google?.tag === "GoogleAccount") return google.offered ? " If their Gmail stopped working, they tap Reconnect Google in Settings › Email & calendar." : ""
+  if (!setUp) return " For Gmail, Grace is set up first in Settings › Account; then Email & calendar has the button that connects it."
+  return google === undefined && !isOffered(registry, "Gmail") ? " For Gmail, they open Settings › Account, because the tablet cannot reach their Grace account’s Google connection right now." : ""
+}
+
+export function helpWith(need: Help, registry: Registry, access: EmailAccess): string {
   const d = registry.signIn.domain
   return match (need) {
-    when "connectEmail": `The person tapped Ask Grace for help connecting their email to the tablet. They sign in themselves on their email company’s own page; you never see or type passwords or codes. ${emailOffered(registry)} Ask which email they use, offering as answers only email that can connect now, then Another email and I’m not sure. If they are not sure, ask them to read you the part of their address after the @. If theirs is not ready yet, say so plainly and tell them they can still read it on its own website.${isOffered(registry, "Gmail") ? "" : " For Gmail, Grace is set up first in Settings › Account; then Email & calendar has the button that connects it."}`;
+    when "connectEmail": `The person tapped Ask Grace for help connecting their email to the tablet. They sign in themselves on their email company’s own page; you never see or type passwords or codes. ${emailOffered(registry, access)} Ask which email they use, offering as answers only email that can connect now, then Another email and I’m not sure. If they are not sure, ask them to read you the part of their address after the @. If theirs is not ready yet, say so plainly and tell them they can still read it on its own website.${gmailHelp(registry, access)}`;
     when "addToCalendar": "The person tapped Ask Grace to add to your calendar on Home: nothing is planned on their calendar yet. Ask, in one short friendly question, what they would like to add, such as a doctor’s visit, a birthday or lunch with family. Then help them add it, asking for the day and time if they did not say.";
     when "mailServers": `The person tapped Ask Grace while connecting their ${d} email: the tablet could not find its mail server settings. The page shows Incoming mail server and Outgoing mail server, filled with the usual guesses mail.${d} and smtp.${d}. Explain in plain words what they are, that they are not secret, and that their email company lists them on its help page; Look them up on that page looks them up from their address and fills the form for them to check before they tap Connect.`;
     when "connectWifi": "The person tapped Ask Grace for help connecting to Wi-Fi after the password was not accepted. You never see or type Wi-Fi passwords: reassure them calmly, remind them the password is usually printed on the router label, and help them check upper/lower case letters and similar characters like O and 0.";
@@ -636,7 +677,7 @@ export function render(s: Scene, now: number, { notDone, unread }: Last, told: r
     ...part.lines,
     ...part.targets.length === 0 ? [] : [`Targets you may point at: ${part.targets.join(", ")}.`],
     `Settings: text size ${session.textSize}, volume ${session.muted ? "muted" : session.volume}, brightness ${session.brightness}, you ${session.voiceOutput ? "speak aloud" : "do not speak aloud"}, pace ${session.pace}.`,
-    ...privateView || activeBrowserWalkthrough ? [] : [emailOffered(s.registry)],
+    ...privateView || activeBrowserWalkthrough ? [] : [emailOffered(s.registry, s.emailAccess)],
     ...!privateView && s.savedDetails && s.savedDetails.length > 0 ? [`Saved details on this tablet: ${s.savedDetails.map((d) => `${d.kind}: ${d.value}`).join(", ")}.`] : [],
     ...legacy && !privateView && !activeBrowserWalkthrough ? always(s, now) : [],
     ...!privateView && !activeBrowserWalkthrough && (device.surface === "Home" || device.surface === "Calendar" || device.surface === "Reminders") ? reminderContext(s, now) : [],

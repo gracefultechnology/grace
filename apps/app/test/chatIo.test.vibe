@@ -16,7 +16,7 @@ import { initial as initialMailChoices } from "../gen/app__mailboxes.ts"
 import { initial as initialProposal } from "../gen/app__proposal.ts"
 import { initial as initialWorkspace, replyActionsWithoutAControl, tabletAgentIsTold, tabletAgentIsToldField, tapOnlyReplyActions } from "../gen/app__workspace.ts"
 import { actionKinds, kindsWithoutTabletControl, tabletVocabulary, vocabulary } from "../src/actionVocabulary.ts"
-import { helpWith, render, type Scene } from "../src/context.vibe"
+import { emailAccessOf, helpWith, render, screen, type Scene } from "../src/context.vibe"
 import { createKnownSecretRedactor, createLocalPiiSession, KNOWN_SECRET_PLACEHOLDER } from "../src/localPiiSession.ts"
 import { Action, GraceScreen, Reply, tapOnlyCareActions } from "../src/reply.schema.ts"
 import { createStreamingScreener, extractStreamingReplyText, safeStreamingText, screenStreamingText } from "../src/streamText.ts"
@@ -461,6 +461,7 @@ it.live("render omits always() inbox and calendar dump during an active browser 
         execution: { ...initialWorkspace.execution, phase },
       },
       registry: initialAccounts,
+      emailAccess: { setUp: false },
       mail: [],
       choices: initialMailChoices,
       calendars: [],
@@ -473,12 +474,47 @@ it.live("render omits always() inbox and calendar dump during an active browser 
     expect(homeText).toContain("Email accounts on the tablet:")
     expect(homeText).toContain("The person’s calendar for the next two weeks:")
     // spec/app/accounts.md, "Only a provider this tablet can finish is offered"
-    const signedOut = "Email this tablet can connect now: Gmail, through their Grace account. Not ready yet: Outlook or Hotmail; Yahoo; iCloud; AOL; Other email."
+    const signedOut = "Email this tablet can connect now: Gmail, through their Grace account. Not ready yet: Outlook or Hotmail; Yahoo; iCloud; AOL; other email."
     expect(homeText).toContain(signedOut)
-    expect(helpWith("connectEmail", initialAccounts)).toContain(signedOut)
-    const linked = helpWith("connectEmail", { ...initialAccounts, offered: ["Gmail", "Outlook"] })
-    expect(linked).toContain("Email this tablet can connect now: Gmail; Outlook or Hotmail. Not ready yet: Yahoo; iCloud; AOL; Other email.")
+    const setUpFirst = "Grace is set up first in Settings › Account"
+    expect(helpWith("connectEmail", initialAccounts, { setUp: false })).toContain(signedOut)
+    expect(helpWith("connectEmail", initialAccounts, { setUp: false })).toContain(setUpFirst)
+    const linked = helpWith("connectEmail", { ...initialAccounts, offered: ["Gmail", "Outlook"] }, { setUp: false })
+    expect(linked).toContain("Email this tablet can connect now: Gmail; Outlook or Hotmail. Not ready yet: Yahoo; iCloud; AOL; other email.")
     expect(linked).not.toContain("Settings › Account")
+
+    const signedIn = { tag: "GraceSignedIn", accountId: "margaret", email: "margaret@gmail.test", plan: "PlanActive" } as const
+    const home = baseScene("Home", "Idle")
+    const emailPage = (emailAccess: Scene["emailAccess"]): Scene => ({
+      ...home, emailAccess,
+      workspace: { ...home.workspace, device: { ...home.workspace.device, surface: "DeviceSettings", settingsPage: "EmailCalendarSettings" } },
+    })
+    const signedOutPage = screen(emailPage(emailAccessOf({ graceAccount: { tag: "GraceSignedOut", google: true, emailCode: true, smsCode: false }, googleLink: { tag: "GoogleLinkUnknown" } }, "")))
+    expect(signedOutPage.targets.filter((target) => target.startsWith("prov-"))).toEqual(["prov-Gmail"])
+    expect(signedOutPage.lines.join(" ")).toContain("The Gmail tile opens Account")
+    const linkedGmail = { tag: "GoogleLinkConnected", email: "margaret@gmail.test", mail: true, calendar: true, grant: "linked", sendMail: true, trashMail: true, writeCalendar: true } as const
+    for (const { googleLink, page, offers, help } of [
+      { googleLink: { tag: "GoogleLinkReady" }, page: "Connect Gmail and Calendar button, and no tiles", offers: "connect now: Gmail, through their Grace account.", help: "they tap Connect Gmail and Calendar" },
+      { googleLink: linkedGmail, page: "Google connected as margaret@gmail.test, with Reconnect Google", offers: "already connected", help: "they tap Reconnect Google" },
+      { googleLink: { tag: "GoogleLinkUnavailable" }, page: "can’t connect right now", offers: "can’t connect on this tablet right now", help: "" },
+    ] as const) {
+      const access = emailAccessOf({ graceAccount: signedIn, googleLink }, "")
+      const shown = render(emailPage(access), Date.UTC(2026, 11, 9, 14, 30), { notDone: [], unread: [] }, [], { kind: "legacy" })
+      expect(shown.text).toContain(page)
+      expect(shown.text).toContain(offers)
+      expect(shown.text).toContain("Not ready yet: Outlook or Hotmail; Yahoo; iCloud; AOL; other email.")
+      expect(shown.text).not.toContain("tile for each")
+      expect([...shown.targets].filter((target) => target.startsWith("prov-"))).toEqual([])
+      const helped = helpWith("connectEmail", initialAccounts, access)
+      expect(helped).toContain(offers)
+      expect(helped).toContain(help)
+      expect(helped).not.toContain(setUpFirst)
+    }
+
+    const outlook = { id: 1, address: "margaret@outlook.test", provider: "Outlook", name: "Outlook", colour: 0, use: { mail: true, calendar: true, contacts: true }, sent: 0, fromName: "" } as const
+    const kept = render({ ...home, registry: { ...initialAccounts, nextId: 2, accounts: [outlook] } }, Date.UTC(2026, 11, 9, 14, 30), { notDone: [], unread: [] }, [], { kind: "legacy" }).text
+    expect(kept).toContain("Outlook (margaret@outlook.test, not ready yet on this tablet")
+    expect(kept).not.toContain("needs them to sign in again")
 
     const walkthroughText = render(baseScene("Browser", "Observed"), Date.UTC(2026, 11, 9, 14, 30), { notDone: [], unread: [] }, [], { kind: "legacy" }).text
     expect(walkthroughText).not.toContain("Email accounts on the tablet:")

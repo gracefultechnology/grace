@@ -22,7 +22,7 @@ import { vocabulary } from "./actionVocabulary.ts"
 import { BrowserGuide } from "./browserGuide.vibe"
 import { accountFetch, browserSessionScope, nativeBrowserGuideLease, resolveApiOrigin } from "./graceAccount.vibe"
 import { CalendarNews } from "./calendar.vibe"
-import { confidentialMail, type Help, helpWith, type Last, looker, privateMessageIndex, render, sendable, type Scene, toldOfAccounts, toldOfCalendar, toldOfMail } from "./context.vibe"
+import { confidentialMail, emailAccessOf, type Help, helpWith, type Last, looker, privateMessageIndex, render, sendable, type Scene, toldOfAccounts, toldOfCalendar, toldOfMail } from "./context.vibe"
 import { followAccounts, Instances, tablet } from "./instances.vibe"
 import { HealthGuard, carriesSecret, healthBoundary } from "./healthGuard.vibe"
 import { LocalPii } from "./localPii.vibe"
@@ -143,7 +143,10 @@ function helpOwner(account: GraceAccount) {
 }
 
 effect function openForHelp(workspace: Workspaces.Shape, helping: Ref.Ref<boolean>, need: Help, accounts: Accounts.Shape, setup: Setup.Shape, saving: boolean, ask: (context: string, current?: (state: Workspace) => boolean) => Effect.Effect<boolean>) {
-  const text = helpWith(need, try accounts.get())
+  effect function helpText() {
+    return helpWith(need, try accounts.get(), emailAccessOf(try setup.get(), webView.window.location.hash))
+  }
+  const text = try helpText()
   const context = try Effect.orDie(Effect.try(() => withhold({ text, passwords: [] })))
   if (try Ref.getAndSet(helping, true)) return
   try Effect.ensuring(effect {
@@ -165,7 +168,7 @@ effect function openForHelp(workspace: Workspaces.Shape, helping: Ref.Ref<boolea
     const outcome = Stream.merge(Stream.map(settled, current), Stream.map(left, () => false))
     const ready = Effect.timeout(Stream.runHead(outcome), batteryHelpWaitMs) catch () => undefined
     if (ready !== undefined && Option.isSome(ready) && ready.value &&
-        requestedBy === helpOwner((try setup.get()).graceAccount) && text === helpWith(need, try accounts.get())) try ask(context, current)
+        requestedBy === helpOwner((try setup.get()).graceAccount) && text === (try helpText())) try ask(context, current)
   }, Ref.set(helping, false))
 }
 
