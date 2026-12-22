@@ -27,7 +27,8 @@ import { pageCommand } from "@elizaos/os/browser/runtime/page-command.mjs";
 import { pageGuidance } from "@elizaos/os/browser/runtime/page-guidance.mjs";
 import { androidPagePluginAtItsBoundary, launch, launchTablet } from "./journey.tsx";
 import { deviceAgent, sentTurn } from "./appBrowserHelpers.tsx";
-import { saidEarlier, tabletShows } from "../src/agentTurn.ts";
+import { agentTextLimit, saidEarlier, tabletShows } from "../src/agentTurn.ts";
+import { healthBoundary } from "../src/healthGuard.vibe";
 import { Conversation } from "../src/conversation.vibe";
 import { application } from "../src/app.vibe";
 import { signedInTablet } from "./tabletAccount.ts";
@@ -1121,9 +1122,10 @@ it("A failed answer keeps her conversation, a lost one is told the earlier excha
   await tap(page.getByRole("button", { name: "Ask Grace", exact: true }));
   const latest = () => read().assistant.conversation.messages.at(-1)?.text;
   const say = async (words: string, reply: string) => {
+    const before = read().assistant.conversation.messages.length;
     await act(() => page.getByRole("textbox", { name: "Message to Grace" }).fill(words));
     await act(() => userEvent.keyboard("{Enter}"));
-    await expect.poll(latest).toBe(reply);
+    await expect.poll(() => [read().assistant.conversation.messages.length, latest()]).toEqual([before + 2, reply]);
   };
   const rooms = () => requests.map(({ path }) => path.split("/")[3]);
 
@@ -1136,16 +1138,28 @@ it("A failed answer keeps her conversation, a lost one is told the earlier excha
   expect(requests.map(({ body }) => sentTurn(body).said)).toEqual(["My sister is Anne", "When is her birthday", "Are you there", "Are you there"]);
 
   created[0] = { ...created[0], id: "forgotten" };
+  await say("When is her birthday", "Grace couldn’t answer just now. Please try again.");
+  busy.turns = 1;
   await say("What was her name", "Her name is Anne.");
   await say("And where does she live", "You have not told me.");
-  expect([created.length, refused.length, rooms().slice(4)]).toEqual([2, 1, ["conversation-1", "conversation-2", "conversation-2"]]);
+  expect([created.length, refused.length, rooms().slice(4)]).toEqual([2, 1, ["conversation-1", ...Array(4).fill("conversation-2")]]);
   const told = requests.slice(4).map(({ body }) => sentTurn(body).shown.split("My sister is Anne").length - 1);
-  expect(told).toEqual([0, 1, 0]);
-  expect(sentTurn(requests[5].body).shown).toContain(saidEarlier);
+  expect(told).toEqual([0, 1, 1, 1, 0]);
+  expect(sentTurn(requests[7].body).shown).toContain(saidEarlier);
+
+  created[1] = { ...created[1], id: "forgotten again" };
+  const long = Array.from({ length: 6 }, (_, at) => `Story ${at} ${"and then we went home ".repeat(340)}`.trim());
+  for (const story of long) await say(story, "All right.");
+  created[2] = { ...created[2], id: "forgotten once more" };
+  await say("What was her name", "Her name is Anne.");
+  const { text } = sentTurn(requests.at(-1)?.body);
+  expect([saidEarlier, "Story 5", tabletShows, healthBoundary].map((part) => text.includes(part))).toEqual([true, true, true, true]);
+  expect([text.length <= agentTextLimit, text.includes("Story 0")]).toEqual([true, false]);
 
   await act(() => runtime.runPromise(Effect.flatMap(Workspaces, (machine) => machine.send({ type: "newConversation" }, sentBy("Person")))));
   await say("Good afternoon", "All right.");
-  expect(rooms().at(-1)).toBe("conversation-3");
+  expect(rooms().at(-1)).toBe(created.at(-1)?.id);
+  expect(created.length).toBe(5);
   expect(sentTurn(requests.at(-1)?.body).text).not.toContain("Anne");
 });
 

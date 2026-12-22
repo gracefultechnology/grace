@@ -1089,7 +1089,10 @@ tablet the agent keeps the current conversation, so each turn sends only the new
 words. An answer that fails, times out or cannot be read does not end that
 conversation: her next words go to the same one. If the agent has lost it, the
 conversation that takes its place is told the same window of screened messages
-once, as something already dealt with, and Grace answers her words in it. If the
+once, as something already dealt with, and Grace answers her words in it. It counts
+as told only once the agent has taken the message that tells it; if the agent
+refuses that message, the next one tells it again. When not all of it fits, the
+oldest of those messages are left out, never the screen or the health rules. If the
 agent is still busy with the answer that failed, Grace ends it and asks once more.
 Grace sends the request without an output token limit, so the selected
 provider determines the available completion length.

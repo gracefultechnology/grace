@@ -9,9 +9,9 @@ import type { AgentRun } from "../gen/app__shell.effect.vibe"
 import { agentStartNoticeMs, gettingReady, Machine as Workspaces, privateSurfaceActive, replyControlContext, type admits as workspaceAdmits, type Event, type ReplyControlContext, type Workspace } from "../gen/app__workspace.effect.vibe"
 import { Agent } from "./agent.vibe"
 import type { EmbeddedAgent } from "./agentPlugin.ts"
-import { agentTextLimit, personSays, saidEarlier, tabletShows, turnText } from "./agentTurn.ts"
+import { agentTextLimit, firstToldAgain, personSays, saidEarlier, tabletShows, turnText } from "./agentTurn.ts"
 import { divertedWords, looker, render, requestWords, sendable } from "./context.vibe"
-import { Conversation, helpAsked, hostStarted, makeOpeningOffers, noInternetText, purgePrivateMessages } from "./conversation.vibe"
+import { answersNow, Conversation, helpAsked, hostStarted, makeOpeningOffers, noInternetText, purgePrivateMessages } from "./conversation.vibe"
 import { HealthGuard, healthBoundary } from "./healthGuard.vibe"
 import { SpeechActions } from "./graceSpeech.vibe"
 import { LocalPii } from "./localPii.vibe"
@@ -110,6 +110,7 @@ effect function finalReply(
   conversation: typeof Creation.Type.data.conversation,
   text: string,
   onStream: (update: StreamUpdate) => void!!,
+  accepted: Effect.Effect<void>,
 ) {
   const id = try Effect.try(() => webView.window.crypto.randomUUID())
   const input = Stream.callback<BridgeEvent, unknown>((queue) => effect {
@@ -144,8 +145,10 @@ effect function finalReply(
       const { aborted, error, status } = event.value
       if (status !== undefined && (status < 200 || status >= 300)) throw new TurnRefused({ status })
       if (aborted || error || status === undefined) throw new TurnUnavailable()
+      try accepted
       return acc
     }
+    try accepted
     const payload = Schema.decodeUnknownEffect(ResponseEvent)(event.value.data) catch () => undefined
     if (payload === undefined) return acc
     if (payload.type === "error") throw new TurnUnavailable()
@@ -334,10 +337,8 @@ export const graceTurns = (plugin: EmbeddedAgent | undefined) => Layer.effectDis
     if (messages.length < seen.length || purged) try Ref.set(room, { lost: false, from: purged ? messages.length : 0 })
   })
 
-  const thinking = Stream.changes(Stream.map(workspace.changes, (state) => {
-    const conversation = state.assistant.conversation
-    return state.device.reasoningAvailable && conversation.turn === "Thinking" ? conversation.generation : -1
-  }))
+  const thinking = Stream.changes(Stream.map(Stream.zipLatest(workspace.changes, SubscriptionRef.changes(turns.adding)), ([state, held]) =>
+    state.device.reasoningAvailable ? answersNow(state, held) : -1))
   try fork.scoped Stream.runDrain(Stream.switchMap(thinking, (token) => token < 0 ? Stream.empty : Stream.fromEffect(effect {
     const scene = try workspace.get()
     if (privateSurfaceActive(scene)) return
@@ -388,14 +389,14 @@ export const graceTurns = (plugin: EmbeddedAgent | undefined) => Layer.effectDis
         if (first + at < from || first + at >= asks) continue
         lines.push(`${role === "user" ? "The person said" : "You said"}: ${JSON.stringify(redactLocal(try pii.redactKnownSecrets(content)))}`)
       }
-      return lines.length === 0 ? [] : [saidEarlier, ...lines]
+      return lines
     }
     effect {
       const replyScreener = try Effect.orDie(Effect.try(() => createStreamingScreener()))
       const activityScreener = try Effect.orDie(Effect.try(() => createStreamingScreener()))
       const showReply = effect (update: StreamUpdate) => {
         const { activity, raw, acting } = update
-        if (acting === true || raw !== undefined) try turns.beginReply(token)
+        if ((acting === true || raw !== undefined) && !(try turns.beginReply(token))) return
         const safeActivity = activity === undefined ? undefined : (try Effect.orDie(Effect.try(() => activityScreener.screen(restoreLocal(activity)))))
         if (raw !== undefined) {
           const extracted = try Effect.orDie(Effect.try(() => extractStreamingReplyText(raw)))
@@ -416,19 +417,23 @@ export const graceTurns = (plugin: EmbeddedAgent | undefined) => Layer.effectDis
       const ask = effect () => {
         const held = try Ref.get(room)
         const conversation = held.conversation ?? (try timeout(createConversation(embedded), turnTimeout))
-        const told = held.conversation === undefined && held.lost ? try earlierExchange(held.from) : []
-        const { text } = try Effect.orDie(Effect.try(() => turnText([...told, tabletShows, healthBoundary, ...shownText.split("\n")], prompt, agentTextLimit)))
-        if ((try Ref.get(room)) === held) try Ref.set(room, { conversation, lost: false, from: held.from })
-        return { conversation, done: try finalReply(embedded, conversation, text.trim(), showReply) }
+        const always = [tabletShows, healthBoundary, ...shownText.split("\n")]
+        const earlier = held.lost ? try earlierExchange(held.from) : []
+        const first = try Effect.orDie(Effect.try(() => firstToldAgain(earlier, [saidEarlier, ...always], prompt, agentTextLimit)))
+        const told = first === earlier.length ? [] : [saidEarlier, ...earlier.slice(first)]
+        const { text } = try Effect.orDie(Effect.try(() => turnText([...told, ...always], prompt, agentTextLimit)))
+        if ((try Ref.get(room)) === held) try Ref.set(room, { ...held, conversation })
+        const accepted = Ref.update(room, (now) => now.conversation === conversation ? { ...now, lost: false } : now)
+        return { conversation, done: try finalReply(embedded, conversation, text.trim(), showReply, accepted) }
       }
-      const { conversation, done } = try (ask() catch effect (cause) => {
+      const { conversation, done } = ask() catch effect (cause) => {
         if (!(cause instanceof TurnRefused) || (cause.status !== 404 && cause.status !== 429)) throw cause
         const failed = (try Ref.get(room)).conversation
         if (cause.status === 404) try loseRoom()
         else if (failed !== undefined) try abortTurn(embedded, failed.roomId, "10 seconds")
         return try ask()
-      })
-      try turns.beginReply(token)
+      }
+      if (!(try turns.beginReply(token))) return
       try turns.setStreaming(undefined)
       const raw = done.fullText
       const parsedReply = try Schema.decodeUnknownEffect(Reply)(raw)
