@@ -29,7 +29,7 @@ import { OverPage } from "./PageLayer.tsx";
 import { passwordDirection } from "./passwords.vibe";
 import { VoiceNoticeDialog } from "./VoiceNoticeDialog.tsx";
 import { mayOfferTalk, talkNeedsInternet, SpeechActions, type VoiceNotice } from "./graceSpeech.vibe";
-import { useAccountsSelector, usePageObservation, useDraft, useHeard, useKeyboardHeight, useSpoken, useStreaming, usePasswordGuide, useReplyControlsSnapshot, useRuntime, useSetupSelector, useWalkthroughPrep, useWorkspace, useWorkspaceSelector } from "./useApp.ts";
+import { useAccountsSelector, usePageObservation, useDraft, useHeard, useKeyboardHeight, useOkCheck, useSpoken, useStreaming, usePasswordGuide, useReplyControlsSnapshot, useRuntime, useSetupSelector, useWalkthroughPrep, useWorkspace, useWorkspaceSelector } from "./useApp.ts";
 import type { StreamingReply } from "./streamText.ts";
 import { privateFormRecovery } from "./nativePage.vibe";
 import { guidedAuthority, guidedOwner, openWebsiteEmail, surfaceOwner } from "./managedReads.vibe";
@@ -389,6 +389,7 @@ function compactCardHeight(workspace: Workspace, hasPlan: boolean, resolvedSuper
 // spec/app/commitment.md, "Story: A bill that needs Susan's OK waits at the review"
 function CommitmentSection({ workspace, compact, onApprove, onCheckApproval, onDecline, onObserveTap, onCheckOutcome, onRetrySave }: CommitmentSectionProps) {
   const [approval, setApproval] = useState<{ key: string; failed?: boolean }>();
+  const okCheck = useOkCheck();
   const { commitment, device, browser, assistant } = workspace;
   if (commitment.stage === "Empty" || commitment.stage === "Draft" || commitment.stage === "Reviewed") return null;
   const host = siteHost(commitment.key.origin);
@@ -401,6 +402,7 @@ function CommitmentSection({ workspace, compact, onApprove, onCheckApproval, onD
       attempt: commitment.attempt,
     };
     const caregiverHold = commitment.ok === "OkNeeded" || commitment.ok === "OkAsked" || commitment.ok === "OkRefused";
+    const unanswered = commitment.ok === "OkNotChecked" && okCheck === "Unanswered";
     const approvable = !caregiverHold && canConfirmCommitment(workspace, tokens, false, "Person");
     const confirmed = mayPointAtSubmit(commitment);
     const key = JSON.stringify([assistant.taskId, tokens, commitment.ok]);
@@ -430,11 +432,12 @@ function CommitmentSection({ workspace, compact, onApprove, onCheckApproval, onD
           className={compact ? "gap-3 py-4" : undefined}
         />
         {caregiverHold && <PageText role="status">{commitment.ok === "OkAsked" ? "Waiting for your caregiver" : commitment.ok === "OkRefused" ? "Your caregiver said not now." : "I need your caregiver’s OK before I can show you where to pay."}</PageText>}
-        {commitment.ok === "OkNotChecked" && <PageText role="status">I don’t know yet whether this payment needs your caregiver’s OK. You can still tap the website’s button yourself.</PageText>}
+        {commitment.ok === "OkNotChecked" && okCheck === "Checking" && <PageText role="status">Checking whether this payment needs your caregiver’s OK…</PageText>}
+        {unanswered && <PageText role="status">I can’t check right now whether this payment needs your caregiver’s OK. You can still tap the website’s button yourself.</PageText>}
         {commitment.ok === "OkGiven" && !confirmed && !failed && <PageText role="status">Your caregiver said yes. Please check the payment details.</PageText>}
         {failed && <PageText role="alert">I couldn’t verify this review. Check your connection and the website, then try again. If the review has expired, cancel and start again.</PageText>}
         <AnswerChips>
-          {commitment.ok === "OkNotChecked" && <AnswerChip data-story={'spec/app/workspace.md, "Story: Tap the website\'s button myself, and keep what may have happened"'} data-quint="checkSusansOk" disabled={busy || !commitment.fresh} onClick={() => act(onCheckApproval)}>Check again</AnswerChip>}
+          {unanswered && <AnswerChip data-story={'spec/app/workspace.md, "Story: Tap the website\'s button myself, and keep what may have happened"'} data-quint="checkSusansOk" disabled={busy || !commitment.fresh} onClick={() => act(onCheckApproval)}>Check again</AnswerChip>}
           {commitment.ok === "OkNeeded" && <AnswerChip data-story={'spec/app/workspace.md, "Story: Tap the website\'s button myself, and keep what may have happened"'} data-quint="askSusan" disabled={busy || !commitment.fresh} onClick={() => act(onCheckApproval)}>Ask my caregiver</AnswerChip>}
           {commitment.ok === "OkAsked" && <AnswerChip data-story={'spec/app/workspace.md, "Story: Tap the website\'s button myself, and keep what may have happened"'} data-quint="receiveSusansAnswer" disabled={busy || !commitment.fresh} onClick={() => act(onCheckApproval)}>Check for a reply</AnswerChip>}
           {!confirmed && <AnswerChip data-story={'spec/app/workspace.md, "Story: Tap the website\'s button myself, and keep what may have happened"'} data-quint="confirmCommitment" disabled={!approvable || busy} onClick={() => act(onApprove)}>Yes, that's right</AnswerChip>}

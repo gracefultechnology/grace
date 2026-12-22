@@ -201,7 +201,7 @@ Whether a bill needs Susan's OK is the bill-pay guardrails' `coSignRequired` ([g
 
 A household member can ask their caregiver from this review and check the response here. The tablet ties the acknowledged request to this account, tab, document, terms and attempt. It checks the same browser evidence, current household policy and response again before pointing. Waiting, refusal, a missing or expired answer, or a changed review gives no permission to point. A new request needs a fresh review. A standalone tablet has no household approval to fetch.
 
-Could not check is not the same as needed. Without a household or an active caregiver the check records that no OK is needed, for a bill and for a shop's Pay now alike ([guardrails](../concierge/billPayGuardrails.md), "An OK is asked for only where an active caregiver can give it, and a check that failed is not an answer"). When the household service cannot be reached the host records nothing: the window stays not yet checked, her yes is not taken, Grace says she cannot check right now, and the review offers to check again. Before Susan has been asked, the household service may still find that this exact bill needs no OK, and the host then records that. Once she has been asked, only her answer counts.
+Could not check is not the same as needed. Without a household or an active caregiver the check records that no OK is needed, for a bill and for a shop's Pay now alike ([guardrails](../concierge/billPayGuardrails.md), "An OK is asked for only where an active caregiver can give it, and a check that failed is not an answer"). When the household service cannot be reached the host records nothing: the window stays not yet checked, her yes is not taken, Grace says she cannot check right now, and the review offers to check again. While the first check is still under way the review says only that it is checking, and a review that is not a payment says neither. Before Susan has been asked, the household service may still find that this exact bill needs no OK, and the host then records that. Once she has been asked, only her answer counts.
 
 ```quint
 pure def canCheckOk(p: Commitment, observedAttempt: int, coSignRequired: bool, by: T::TaskActor): bool =
@@ -226,7 +226,8 @@ pure def receiveOk(p: Commitment, observedAttempt: int, approved: bool, by: T::T
   { ...p, ok: if (approved) OkGiven else OkRefused }
 pure def alwaysOkBelongsToAWindow(p: Commitment): bool = p.ok != NoOkNeeded implies p.attempt > 0
 pure def stepOnlyTheCheckOrSusansAnswerLetsGracePoint(before: Commitment, via: str, after: Commitment): bool =
-  ((before.ok == OkNotChecked and after.ok == NoOkNeeded) implies via == "checkOk") and
+  ((before.ok != NoOkNeeded and after.ok == NoOkNeeded) implies
+    (via == "checkOk" and (before.ok == OkNotChecked or (before.ok == OkNeeded and before.stage == Guarded)))) and
   ((before.ok != OkGiven and after.ok == OkGiven) implies via == "receiveOk")
 pure def waitsForSusan(p: Commitment): bool = p.stage == Guarded and p.ok == OkAsked
 pure def sometimesWaitingForSusan(p: Commitment): bool = waitsForSusan(p)
