@@ -21,6 +21,8 @@ export interface FilesPort {
   capture?(input: { lease: string }): Promise<unknown>;
   saveAttachments(input: { lease: string; attachments: readonly FileAttachment[] }): Promise<unknown>;
   remove(input: { lease: string; id: string }): Promise<void>;
+  restore(input: { lease: string; id: string }): Promise<unknown>;
+  forget(input: { lease: string; id: string }): Promise<void>;
   commit?(input: { lease: string; id: string }): Promise<unknown>;
   addListener?(event: "attachmentImportChanged", listener: () => void): Promise<PluginListenerHandle>;
   attachmentImport?(): Promise<unknown>;

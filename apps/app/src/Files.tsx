@@ -15,6 +15,9 @@ import { selectOnline, useCarePlatform, useCarePlatformActions, useFileLibrarySn
 const month = new Intl.DateTimeFormat(undefined, { month: "long" });
 const monthYear = new Intl.DateTimeFormat(undefined, { month: "long", year: "numeric" });
 const day = 86_400_000;
+const story = { "data-story": 'spec/app/files.md, "Story: Save, share and remove the chosen file"' };
+const undoBinding = { ...story, "data-quint": "undoDelete" };
+const forgetBinding = { ...story, "data-quint": "forgetDeleted" };
 
 function savedWhen(savedAt: number, todayStart: number, currentYear: number) {
   const saved = new Date(savedAt);
@@ -216,7 +219,7 @@ type SelectedItemProps = {
   run: RunCommand;
   onBack: () => void;
   onRetry: () => void;
-  onToast: (toast: { message: string; undo?: boolean } | null) => void;
+  onToast: (toast: { message: string } | null) => void;
 };
 
 function useSelectedFileDialogs(
@@ -225,7 +228,7 @@ function useSelectedFileDialogs(
   selected: SavedFile,
   waiting: boolean,
   run: RunCommand,
-  onToast: (toast: { message: string; undo?: boolean } | null) => void,
+  onToast: (toast: { message: string } | null) => void,
 ) {
   const care = useCarePlatform();
   const online = useWorkspaceSelector(selectOnline);
@@ -234,7 +237,6 @@ function useSelectedFileDialogs(
   const target = { id: selected.id, lease: readySnapshot.lease, generation: readySnapshot.model.generation };
   const deleteAction = waiting ? undefined : offered(readySnapshot.model, { type: "deleteFile", ...target }, () => {
     setConfirmDeleteOpen(false);
-    onToast({ message: `Deleted ${selected.name}.`, undo: true });
     run({ kind: "deletePhoto", ...target });
   });
   return {
@@ -521,7 +523,7 @@ export function Files({ mode, onClose, ...cover }: Covered & { mode?: "photos" |
   const [syncedQuery, setSyncedQuery] = useState("");
   const [failed, setFailed] = useState(false);
   const [unshared, setUnshared] = useState<string>();
-  const [toastState, setToastState] = useState<{ message: string; undo?: boolean } | null>(null);
+  const [toastState, setToastState] = useState<{ message: string } | null>(null);
   const [pending, startTransition] = useTransition();
   const snapshot = useFileLibrarySnapshot();
   const helperName = primaryHelperNameOf(care.circle);
@@ -584,9 +586,7 @@ export function Files({ mode, onClose, ...cover }: Covered & { mode?: "photos" |
   const run: RunCommand = (command) => startTransition(async () => {
     setFailed(false);
     setUnshared(undefined);
-    if (command.kind !== "deletePhoto" && command.kind !== "sendToFamily") {
-      setToastState(null);
-    }
+    if (command.kind !== "sendToFamily") setToastState(null);
     const accepted = await runtime.runPromise(Effect.flatMap(FileLibrary, (files) => files.run(command)));
     if (accepted) {
       if (command.kind === "sendToFamily") {
@@ -597,8 +597,7 @@ export function Files({ mode, onClose, ...cover }: Covered & { mode?: "photos" |
     if (command.kind === "sharePhoto" || command.kind === "sendToFamily") {
       setToastState(null);
       setUnshared(command.id);
-    } else {
-      if (command.kind === "deletePhoto") setToastState(null);
+    } else if (command.kind !== "forgetDeleted") {
       setFailed(true);
     }
   });
@@ -697,17 +696,20 @@ export function Files({ mode, onClose, ...cover }: Covered & { mode?: "photos" |
   const capture = importing && currentTab === "Photos" ? () => run({ kind: "capture" }) : undefined;
   const canStartSlideshow = currentTab === "Photos" && !waiting && enabled(model, { type: "startSlideshow" }, "FileUser");
   const tab = (next: "Photos" | "Documents") => idle({ type: "openFiles", owner: readySnapshot.lease, tab: next }, () => run({ kind: "tab", tab: next }));
-  const canUndoDelete = !waiting && enabled(model, { type: "undoDelete" }, "FileUser");
+  const undo = idle({ type: "undoDelete" }, () => run({ kind: "undoDelete" }));
+  const undoOpen = model.feedback === "FileDeleted" || model.feedback === "UndoFailed";
   const statusNote = toastState?.message ?? shareStatusText(model) ?? (
-    failed || model.feedback === "WriteFailed"
-      ? "The file wasn’t saved or opened."
-      : model.feedback === "FilesSaved"
-        ? `Saved in ${standaloneTitle}.`
-        : model.feedback === "DeleteUndone"
-          ? "Restored."
-          : model.feedback === "FileDeleted"
-            ? (model.removed.kind === "Photo" ? "Photo deleted." : "Document deleted.")
-            : undefined
+    model.feedback === "UndoFailed"
+      ? (model.removed.kind === "Photo" ? "This photo couldn’t be brought back." : "This document couldn’t be brought back.")
+      : failed || model.feedback === "WriteFailed"
+        ? "The file wasn’t saved or opened."
+        : model.feedback === "FilesSaved"
+          ? `Saved in ${standaloneTitle}.`
+          : model.feedback === "DeleteUndone"
+            ? "Restored."
+            : model.feedback === "FileDeleted"
+              ? (model.removed.kind === "Photo" ? "Photo deleted." : "Document deleted.")
+              : undefined
   );
   const browse = (model.loaded || model.pending === "ReadingCatalog") && (
     <FilesBrowseActions
@@ -749,11 +751,13 @@ export function Files({ mode, onClose, ...cover }: Covered & { mode?: "photos" |
       />
       {statusNote && (
         <WindowNotice
-          onUndo={(toastState?.undo || model.feedback === "FileDeleted") && canUndoDelete ? () => {
-            setToastState(null);
-            run({ kind: "undoDelete" });
-          } : undefined}
-          onClose={() => setToastState(null)}
+          onUndo={undo}
+          undoBinding={undoBinding}
+          closeBinding={undoOpen ? forgetBinding : undefined}
+          onClose={() => {
+            if (undoOpen) run({ kind: "forgetDeleted" });
+            else setToastState(null);
+          }}
         >
           {statusNote}
         </WindowNotice>

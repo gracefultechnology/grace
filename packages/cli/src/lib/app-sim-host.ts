@@ -775,6 +775,8 @@ function buildDesktopHostInitScript(config: {
     content: (input: Record<string, unknown>) => filesCall("content", input),
     saveAttachments: (input: Record<string, unknown>) => filesCall("saveAttachments", input),
     remove: (input: Record<string, unknown>) => filesCall("remove", input),
+    restore: (input: Record<string, unknown>) => filesCall("restore", input),
+    forget: (input: Record<string, unknown>) => filesCall("forget", input),
     commit: (input: Record<string, unknown>) => filesCall("commit", input),
   };
 
