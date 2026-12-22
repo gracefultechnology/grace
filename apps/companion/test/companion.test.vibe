@@ -103,8 +103,10 @@ interface EnclaveFixture {
   status: number
   notifications?: { readonly revision: number; readonly data: Readonly<Record<string, unknown>> }
   calendar?: { readonly revision: number; readonly data: Readonly<Record<string, unknown>>; readonly householdId?: string }
+  digest?: { readonly revision: number; readonly data: Readonly<Record<string, unknown>> }
   reminders?: {
     readonly serverNowMs?: number
+    readonly tabletDay?: string
     readonly revision: number
     readonly reminders: readonly unknown[]
     readonly tabletWatches?: EnclaveRemindersSnapshot["tabletWatches"]
@@ -265,8 +267,28 @@ function respondingEnclave(fixture: EnclaveFixture, rawSessionToken = "eliza_ses
           }
           payload = { householdId: "household-1", area, ...(fixture[area] ?? { revision: 1, data: {} }) }
         }
-        if (req.method === "GET" && req.url.endsWith("/reminders") && fixture.reminders) {
-          payload = { householdId: "household-1", ...fixture.reminders }
+        if (req.url.endsWith("/companion/digest") && fixture.digest) {
+          payload = {
+            householdId: "household-1", area: "digest", revision: fixture.digest.revision,
+            data: { seniorName: "Margaret", online: true, batteryPct: 88, ...fixture.digest.data },
+          }
+        }
+        if (req.url.endsWith("/reminders") && fixture.reminders) {
+          const done = Schema.decodeUnknownOption(Schema.Struct({
+            action: Schema.Literal("complete"), id: Schema.String, outcomeDate: Schema.String,
+          }))(body)
+          if (Option.isSome(done)) {
+            const { id, outcomeDate } = done.value
+            fixture.reminders = {
+              ...fixture.reminders,
+              revision: fixture.reminders.revision + 1,
+              reminders: fixture.reminders.reminders.map((row) =>
+                typeof row === "object" && row !== null && "id" in row && row.id === id
+                  ? { ...row, outcomeDate, done: true, outcome: "Done", markedByCaregiver: true }
+                  : row),
+            }
+          }
+          if (req.method === "GET" || Option.isSome(done)) payload = { householdId: "household-1", ...fixture.reminders }
         }
         if (req.url.endsWith("/health") && fixture.healthHousehold) {
           payload = { householdId: fixture.healthHousehold, memberId: "primary", actorRole: "PrimaryCaregiver" }
@@ -347,11 +369,17 @@ it.effect(
         const requestsWhileIndependent = fixture.requests.length
 
         try today.send({ type: "changeCarePlanMode", nextMode: "Collaborative" }, testSender("SeniorOwner"))
-        try today.send({ type: "renameSeniorProfile", nextName: "Margaret" }, testSender("SeniorOwner"))
-        try today.send({ type: "recordToday", kind: "ReminderItem", level: "SummaryOnly", minuteOfDay: 460 }, testSender("TabletHost"))
-        try today.send({ type: "recordToday", kind: "ReminderItem", level: "DetailedTimeline", minuteOfDay: 484 }, testSender("TabletHost"))
-        try today.send({ type: "recordOutcome", seq: 1, went: "Missed", caregiverMarked: false }, testSender("TabletHost"))
-        try today.send({ type: "raiseMissedReminder", seq: 1, atMin: 520 }, testSender("CloudRelay"))
+        const plan = { title: "Morning walk", recurrence: "Daily", startDate: "2026-12-01", tellFamily: true }
+        try sync(() => {
+          fixture.reminders = {
+            revision: 1, serverNowMs: new Date(2026, 11, 7, 9, 5).getTime(), tabletDay: "2026-12-07",
+            reminders: [
+              { ...plan, id: "plants", title: "Water the plants", timeIso: "8:04 am" },
+              { ...plan, id: "walk", timeIso: "7:40 am", outcomeDate: "2026-12-07", outcome: "Missed" },
+            ],
+          }
+        })
+        try shell.hydrateFromEnclave()
         try today.send(
           { type: "updateTabletHealth", batteryPct: 15, lastSeenMin: 470, graceTalkMin: 0, onCall: false, stuckTask: "StuckWebsitePrompt" },
           testSender("TabletHost"),
@@ -359,6 +387,9 @@ it.effect(
         const withStuck = try today.get()
         try shell.markReminderDone(1)
         const afterMarkDone = try today.get()
+        const marked = fixture.bodies.filter((body) => JSON.stringify(body).includes('"action":"complete"'))
+        const markedAgain = try refusal(shell.markReminderDone(1))
+        const markedUnknown = try refusal(shell.markReminderDone(99))
         try today.send({ type: "tabletWentOffline" }, testSender("CloudRelay"))
         const offline = try today.get()
 
@@ -379,6 +410,11 @@ it.effect(
           assert.strictEqual(requestsWhileIndependent, 0)
           assert.deepStrictEqual(needsShown(withStuck).map((need) => need.kind), ["MissedReminderNeed", "StuckNeed"])
           assert.strictEqual(shownWord(afterMarkDone, afterMarkDone.entries[0]!), "DoneYouMarkedIt")
+          assert.deepStrictEqual(needsShown(afterMarkDone).map((need) => need.kind), ["StuckNeed"])
+          assert.deepStrictEqual(marked, [{ action: "complete", id: "walk", outcomeDate: "2026-12-07", expectedRevision: 1 }])
+          assert.strictEqual(markedAgain, "That reminder is already marked done.")
+          assert.strictEqual(markedUnknown, "That reminder can't be marked done right now.")
+          assert.strictEqual(fixture.requests.includes(`POST ${ORIGIN}/companion/calendar`), false)
           assert.strictEqual(nothingNeedsYou(offline), false)
           assert.strictEqual(shownWord(offline, offline.entries[1]!), "NotKnownOffline")
           assert.strictEqual(fixture.bodies.some((b) => JSON.stringify(b) === JSON.stringify({ action: "changeCarePlan", targetPlan: "Independent" })), true)
@@ -387,6 +423,71 @@ it.effect(
           assert.strictEqual(afterIndependent.entries.length, 0)
           assert.strictEqual(afterPause.sharingEnabled, false)
           assert.strictEqual(afterPause.health.stuckTask, "NoStuckTask")
+        })
+      }
+    },
+)
+
+it.effect(
+  `Home follows the reminders and appointments the enclave holds for her tablet's day, and her sharing choice (spec/companion/todayDigest.md, "Story: See Margaret's day: her reminders and appointments, and how each went"; spec/companion/todayDigest.md, "An entry that no longer stands on her tablet leaves Home with its missed row"; spec/companion/todayDigest.md, "Story: Respect her care plan and sharing on Home")`,
+  () =>
+    effect {
+      const fixture = enclaveFixture()
+      const day = "2026-12-07"
+      const walk = { id: "walk", title: "Morning walk", timeIso: "8:00 am", recurrence: "Daily", startDate: "2026-12-01", tellFamily: true }
+      const plants = { ...walk, id: "plants", title: "Water the plants", timeIso: "8:30 am", tellFamily: false }
+      const visit = {
+        id: "visit", title: "Dr. Patel", kind: "Appointment", author: "PrimaryCaregiver", place: "Main St",
+        date: day, time: "14:00", graceTells: true,
+      }
+      const missed = { outcomeDate: day, outcome: "Missed" }
+      provide connected(fixture) {
+        const shell = try CompanionShell
+        const today = try TodayDigestMachine
+        try sync(() => {
+          fixture.calendar = { revision: 1, data: { events: [visit, { ...visit, id: "tomorrow", date: "2026-12-08", time: "10:00" }] } }
+        })
+        let revision = 0
+        effect function refresh(reminders: readonly unknown[], tabletDay = day) {
+          revision += 1
+          fixture.reminders = { revision, serverNowMs: new Date(2026, 11, 7, 9, 5).getTime(), tabletDay, reminders }
+          try shell.hydrateFromEnclave()
+          return try today.get()
+        }
+        const shown = (state: Parameters<typeof needsShown>[0]) =>
+          state.entries.map((entry) => [entry.kind, entry.minuteOfDay, shownWord(state, entry)])
+        const rows = (state: Parameters<typeof needsShown>[0]) => needsShown(state).map((need) => [need.kind, need.sinceMin])
+
+        const arrived = try refresh([plants, walk])
+        const again = try refresh([plants, walk])
+        const answered = try refresh([plants, { ...walk, outcomeDate: day, done: true, outcome: "Done", markedByCaregiver: false }])
+        const late = try refresh([{ ...plants, ...missed }, { ...walk, ...missed }])
+        const untold = try refresh([{ ...plants, ...missed }, { ...walk, ...missed, tellFamily: false }])
+        const moved = try refresh([{ ...walk, timeIso: "9:00 am" }])
+        const nextDay = try refresh([walk], "2026-12-08")
+        fixture.digest = { revision: 2, data: { sharingEnabled: false } }
+        const paused = try refresh([{ ...walk, ...missed }])
+        fixture.digest = { revision: 3, data: { sharingEnabled: true } }
+        const resumed = try refresh([{ ...walk, ...missed }])
+        fixture.digest = { revision: 2, data: { sharingEnabled: false } }
+        const outdated = try refresh([{ ...walk, ...missed }])
+
+        try Effect.try(() => {
+          const appointment = ["AppointmentItem", 840, "AtItsTime"]
+          assert.deepStrictEqual(shown(arrived), [["ReminderItem", 480, "AtItsTime"], ["ReminderItem", 510, "AtItsTime"], appointment])
+          assert.deepStrictEqual(again.entries, arrived.entries)
+          assert.deepStrictEqual(shown(answered)[0], ["ReminderItem", 480, "DoneAt"])
+          assert.deepStrictEqual(rows(answered), [])
+          assert.deepStrictEqual(shown(late), [["ReminderItem", 480, "NotMarkedDone"], ["ReminderItem", 510, "NotMarkedDone"], appointment])
+          assert.deepStrictEqual(rows(late), [["MissedReminderNeed", 480]])
+          assert.strictEqual(shown(untold).filter(([, , word]) => word === "NotMarkedDone").length, 2)
+          assert.deepStrictEqual(rows(untold), [])
+          assert.deepStrictEqual(shown(moved), [appointment, ["ReminderItem", 540, "AtItsTime"]])
+          assert.deepStrictEqual(shown(nextDay), [["ReminderItem", 480, "AtItsTime"], ["AppointmentItem", 600, "AtItsTime"]])
+          assert.deepStrictEqual([paused.sharingEnabled, paused.entries, rows(paused)], [false, [], []])
+          assert.deepStrictEqual(rows(resumed), [["MissedReminderNeed", 480]])
+          assert.deepStrictEqual([outdated.sharingEnabled, rows(outdated)], [true, [["MissedReminderNeed", 480]]])
+          assert.strictEqual(JSON.stringify(fixture.bodies).includes("Morning walk"), false)
         })
       }
     },

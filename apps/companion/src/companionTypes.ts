@@ -214,6 +214,7 @@ export interface CompanionReminder {
   readonly photoRef: string;
   readonly tellFamily: boolean;
   readonly outcome: ReminderOutcome;
+  readonly markedByCaregiver?: boolean;
   readonly snoozes: number;
   readonly snoozedUntilIso: string;
 }
@@ -236,7 +237,7 @@ export function reminderOnDay(reminder: CompanionReminder, day: string): boolean
 /** @throws {never} */
 export function reminderForDay(item: CompanionReminder, today: string): CompanionReminder {
   if (item.repeats === "Once" || !item.outcomeDate || item.outcomeDate === today) return item;
-  const { outcomeDate: _day, ...plan } = item;
+  const { outcomeDate: _day, markedByCaregiver: _marked, ...plan } = item;
   return { ...plan, outcome: item.history?.[today] ?? "Upcoming", snoozes: 0, snoozedUntilIso: "" };
 }
 
@@ -314,16 +315,29 @@ export interface CompanionCallMediaState {
   readonly lastCoords: { readonly x: number; readonly y: number } | null;
 }
 
+export interface TodaySource {
+  readonly kind: "ReminderItem" | "AppointmentItem";
+  readonly id: string;
+  readonly day: string;
+  readonly title: string;
+  readonly minuteOfDay: number;
+  readonly went: ReminderOutcome;
+  readonly caregiverMarked: boolean;
+  readonly tellFamily: boolean;
+  readonly asksAgainIso: string;
+}
+
 export interface CompanionUiMetaState {
   readonly calendarEventWhenMin: number | undefined;
-  readonly entryTitles: Readonly<Record<number, string>>;
+  readonly digestRevision?: number;
+  readonly todayEntries: Readonly<Record<number, TodaySource>>;
   readonly serviceHomeAddress: string;
   readonly unlockedAlertDetail: string | undefined;
 }
 
 export const INITIAL_UI_META: CompanionUiMetaState = {
   calendarEventWhenMin: undefined,
-  entryTitles: {},
+  todayEntries: {},
   serviceHomeAddress: "",
   unlockedAlertDetail: undefined,
 };

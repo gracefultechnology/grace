@@ -16,7 +16,6 @@ import { Bell, CalendarDays, Camera, Check, Monitor, Phone, Send, Video } from "
 import { useState } from "react";
 import type { OutcomeWord } from "../../gen/app__calendar.ts";
 import type { CompanionPairing } from "../../gen/companion.ts";
-import type { SharedCalendar } from "../../gen/companion__sharedCalendar.ts";
 import {
   hazardRowWords,
   heroLine,
@@ -58,6 +57,7 @@ import {
   roleIn,
   type BillCoSignItem,
   type CoSignTarget,
+  type TodaySource,
 } from "../companionTypes.ts";
 import { JoinCirclePrompt } from "../NotConnected.tsx";
 import { CoSignSheet } from "../sheets/CoSignSheet.tsx";
@@ -68,8 +68,6 @@ import {
   useActionFeedback,
   useBillCoSignState,
   useBillPaySelector,
-  useCalendarMeta,
-  useCalendarSelector,
   useCareCircleSelector,
   useDeliveriesSelector,
   usePairingSelector,
@@ -85,13 +83,12 @@ import {
 const selectToday = (today: TodayDigest) => today;
 const selectCircle = (circle: CareCircle) => circle;
 const selectPairing = (pairing: CompanionPairing) => pairing;
-const selectCalendar = (calendar: SharedCalendar) => calendar;
 const selectRides = (rides: Rides) => rides;
 const selectDeliveries = (deliveries: Deliveries) => deliveries;
 const selectServices = (services: Services) => services;
 const selectBillPay = (billPay: BillPayPolicy) => billPay;
 
-function outcomeText(word: OutcomeWord, minuteOfDay: number): string {
+function outcomeText(word: OutcomeWord, minuteOfDay: number, asksAgainIso = ""): string {
   switch (word) {
     case "AtItsTime":
       return formatMinuteOfDay(minuteOfDay);
@@ -99,9 +96,11 @@ function outcomeText(word: OutcomeWord, minuteOfDay: number): string {
     case "AskingNow":
       return "Asking now";
     case "AsksAgainAt":
-      return `Asks again · ${formatMinuteOfDay(minuteOfDay)}`;
+      return asksAgainIso === ""
+        ? "Asks again"
+        : `Asks again · ${new Date(asksAgainIso).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" })}`;
     case "DoneAt":
-      return `Done · ${formatMinuteOfDay(minuteOfDay)}`;
+      return "Done";
     case "DoneSusanMarkedIt":
     case "DoneYouMarkedIt":
       return "Done · you marked it";
@@ -215,26 +214,9 @@ function resolveCoSignTarget(
   return null;
 }
 
-function entryDisplayTitle(
-  entry: DigestEntry,
-  entryTitles: Readonly<Record<number, string>>,
-  calendar: SharedCalendar,
-  extraEvents: readonly { readonly kind: string; readonly title: string }[],
-): string {
-  const custom = entryTitles[entry.seqNum];
-  if (custom) return custom;
-  if (entry.kind === "ReminderItem") {
-    if (calendar.phase === "ActiveEvent" && calendar.kind === "Reminder" && calendar.title.trim() !== "") {
-      return calendar.title;
-    }
-    const extra = extraEvents.find((ev) => ev.kind === "Reminder");
-    return extra?.title || `Reminder (${formatMinuteOfDay(entry.minuteOfDay)})`;
-  }
-  if (calendar.phase === "ActiveEvent" && calendar.kind !== "Reminder" && calendar.title.trim() !== "") {
-    return calendar.title;
-  }
-  const extra = extraEvents.find((ev) => ev.kind !== "Reminder");
-  return extra?.title || `Appointment (${formatMinuteOfDay(entry.minuteOfDay)})`;
+function entryDisplayTitle(entry: DigestEntry, todayEntries: Readonly<Record<number, TodaySource>>): string {
+  return todayEntries[entry.seqNum]?.title ??
+    `${entry.kind === "ReminderItem" ? "Reminder" : "Appointment"} (${formatMinuteOfDay(entry.minuteOfDay)})`;
 }
 
 function NeedsYouRow({
@@ -564,9 +546,7 @@ function TodayExtraDialogs({
   label,
   nameForHer,
   today,
-  calendar,
-  entryTitles,
-  extraEvents,
+  todayEntries,
   selectedReminder,
   selectedAppointment,
   canEditToday,
@@ -583,9 +563,7 @@ function TodayExtraDialogs({
   readonly label: string;
   readonly nameForHer: string;
   readonly today: TodayDigest;
-  readonly calendar: SharedCalendar;
-  readonly entryTitles: Readonly<Record<number, string>>;
-  readonly extraEvents: readonly { readonly kind: string; readonly title: string }[];
+  readonly todayEntries: Readonly<Record<number, TodaySource>>;
   readonly selectedReminder: DigestEntry | null;
   readonly selectedAppointment: DigestEntry | null;
   readonly canEditToday: boolean;
@@ -608,12 +586,12 @@ function TodayExtraDialogs({
         <DialogContent closeLabel="Close reminder details">
           <DialogTitle>
             {selectedReminder
-              ? `${entryDisplayTitle(selectedReminder, entryTitles, calendar, extraEvents)} · ${formatMinuteOfDay(selectedReminder.minuteOfDay)}`
+              ? `${entryDisplayTitle(selectedReminder, todayEntries)} · ${formatMinuteOfDay(selectedReminder.minuteOfDay)}`
               : "Reminder"}
           </DialogTitle>
           {selectedReminder ? (
             <p className="m-0 text-detail text-muted-foreground">
-              Status: {outcomeText(shownWord(today, selectedReminder), selectedReminder.minuteOfDay)}
+              Status: {outcomeText(shownWord(today, selectedReminder), selectedReminder.minuteOfDay, todayEntries[selectedReminder.seqNum]?.asksAgainIso)}
             </p>
           ) : null}
           <DialogActions>
@@ -622,6 +600,8 @@ function TodayExtraDialogs({
                 variant="prominent"
                 size="md"
                 className="min-h-12 rounded-full text-control font-bold"
+                data-story='spec/companion/sharedCalendar.md, "Story: Add an appointment or a reminder Margaret sees on her tablet"'
+                data-quint="markReminderDone"
                 onClick={() => onMarkDone(selectedReminder.seqNum)}
               >
                 <Check aria-hidden size={18} />
@@ -661,7 +641,7 @@ function TodayExtraDialogs({
         <DialogContent closeLabel="Close appointment details">
           <DialogTitle>
             {selectedAppointment
-              ? `${entryDisplayTitle(selectedAppointment, entryTitles, calendar, extraEvents)} · ${formatMinuteOfDay(selectedAppointment.minuteOfDay)}`
+              ? `${entryDisplayTitle(selectedAppointment, todayEntries)} · ${formatMinuteOfDay(selectedAppointment.minuteOfDay)}`
               : "Appointment"}
           </DialogTitle>
           <p className="m-0 text-detail text-muted-foreground">
@@ -775,8 +755,6 @@ export function TodayTab({ onOpenCalendar }: { readonly onOpenCalendar?: () => v
   const today = useTodayDigestSelector(selectToday);
   const circle = useCareCircleSelector(selectCircle);
   const pairing = usePairingSelector(selectPairing);
-  const calendar = useCalendarSelector(selectCalendar);
-  const calendarMeta = useCalendarMeta();
   const rides = useRidesSelector(selectRides);
   const deliveries = useDeliveriesSelector(selectDeliveries);
   const services = useServicesSelector(selectServices);
@@ -935,11 +913,11 @@ export function TodayTab({ onOpenCalendar }: { readonly onOpenCalendar?: () => v
           <p className="m-0 text-detail text-muted-foreground">Nothing on today</p>
         ) : (
           <ul className="m-0 flex list-none flex-col gap-2 p-0">
-            {today.entries.map((entry) => {
-              const title = entryDisplayTitle(entry, uiMeta.entryTitles, calendar, calendarMeta.extraEvents);
+            {today.entries.toSorted((a, b) => a.minuteOfDay - b.minuteOfDay).map((entry) => {
+              const title = entryDisplayTitle(entry, uiMeta.todayEntries);
               const timeLabel =
                 entry.kind === "ReminderItem"
-                  ? outcomeText(shownWord(today, entry), entry.minuteOfDay)
+                  ? outcomeText(shownWord(today, entry), entry.minuteOfDay, uiMeta.todayEntries[entry.seqNum]?.asksAgainIso)
                   : formatMinuteOfDay(entry.minuteOfDay);
               return (
                 <li key={entry.seqNum}>
@@ -972,9 +950,7 @@ export function TodayTab({ onOpenCalendar }: { readonly onOpenCalendar?: () => v
         label={label}
         nameForHer={nameForHer}
         today={today}
-        calendar={calendar}
-        entryTitles={uiMeta.entryTitles}
-        extraEvents={calendarMeta.extraEvents}
+        todayEntries={uiMeta.todayEntries}
         selectedReminder={selectedReminder}
         selectedAppointment={selectedAppointment}
         canEditToday={canEditToday}

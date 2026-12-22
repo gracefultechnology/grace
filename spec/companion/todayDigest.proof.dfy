@@ -117,6 +117,51 @@ lemma recordOutcome_ensures(d: TodayDigest, seq_: int, went: app__calendar_Outco
   }
 }
 
+lemma LeftMember(d: TodayDigest, seq_: int, by_: DigestActor, x: DigestEntry)
+  ensures x in entryLeft(d, seq_, by_).entries <==> (x in d.entries && x.seqNum != seq_)
+{
+  assert entryLeft(d, seq_, by_).entries == ProofLib.Filter((e: DigestEntry) => (e.seqNum != seq_), d.entries);
+  ProofLib.FilterMember((e: DigestEntry) => (e.seqNum != seq_), d.entries, x);
+}
+
+lemma entryLeft_ensures(d: TodayDigest, seq_: int, by_: DigestActor)
+  ensures (inv(d) ==> canEntryLeft(d, seq_, by_) ==> alwaysAppointmentsHaveNoOutcome(entryLeft(d, seq_, by_)))
+  ensures (inv(d) ==> canEntryLeft(d, seq_, by_) ==> alwaysNoDiagnosticScoresShown(entryLeft(d, seq_, by_)))
+  ensures (inv(d) ==> canEntryLeft(d, seq_, by_) ==> alwaysOutcomesAreRecorded(entryLeft(d, seq_, by_)))
+  ensures (inv(d) ==> canEntryLeft(d, seq_, by_) ==> alwaysStuckTaskWasReported(entryLeft(d, seq_, by_)))
+  ensures (inv(d) ==> canEntryLeft(d, seq_, by_) ==> alwaysTabletHealthBoundsValid(entryLeft(d, seq_, by_)))
+  ensures (inv(d) ==> canEntryLeft(d, seq_, by_) ==> alwaysMissedReminderRowsMatchMissedEntries(entryLeft(d, seq_, by_)))
+  ensures (inv(d) ==> canEntryLeft(d, seq_, by_) ==> alwaysNowCardNamesWhatItIsAbout(entryLeft(d, seq_, by_)))
+  ensures (inv(d) ==> canEntryLeft(d, seq_, by_) ==> alwaysActivityDigestRespectsPrivacyScope(entryLeft(d, seq_, by_)))
+  ensures (inv(d) ==> canEntryLeft(d, seq_, by_) ==> stepDisplayNameNeverBlanked(d, entryLeft(d, seq_, by_)))
+  ensures (inv(d) ==> canEntryLeft(d, seq_, by_) ==> stepTabletReportNeverForgotten(d, entryLeft(d, seq_, by_)))
+  ensures (inv(d) ==> canEntryLeft(d, seq_, by_) ==> stepOnlyTheRelayReportsOffline(d, "entryLeft", entryLeft(d, seq_, by_)))
+  ensures (inv(d) ==> canEntryLeft(d, seq_, by_) ==> stepNeedsRowsOnlyFromTheRelay(d, "entryLeft", entryLeft(d, seq_, by_)))
+  ensures (inv(d) ==> canEntryLeft(d, seq_, by_) ==> stepHazardAndAskRowsGoOnlyWhenTheCircleCloses(d, "entryLeft", entryLeft(d, seq_, by_)))
+  ensures (inv(d) ==> canEntryLeft(d, seq_, by_) ==> stepOnlyTheRelaySaysWhoIsOnACall(d, "entryLeft", entryLeft(d, seq_, by_)))
+  ensures (inv(d) ==> canEntryLeft(d, seq_, by_) ==> stepTighteningPrivacyNeverRetainsOutOfScopeEntries(d, entryLeft(d, seq_, by_)))
+{
+  if inv(d) && canEntryLeft(d, seq_, by_) {
+    var after := entryLeft(d, seq_, by_);
+    forall x | x in after.entries
+      ensures x in d.entries
+    {
+      LeftMember(d, seq_, by_, x);
+    }
+    KeptRows(d, after.entries, after, "entryLeft");
+  }
+}
+
+lemma lawAnEntryThatLeftIsGone_ensures(d: TodayDigest, seq_: int)
+  ensures (lawAnEntryThatLeftIsGone(d, seq_) == true)
+{
+  forall x | x in entryLeft(d, seq_, DigestActor.TabletHost).entries
+    ensures x.seqNum != seq_
+  {
+    LeftMember(d, seq_, DigestActor.TabletHost, x);
+  }
+}
+
 lemma changeCarePlanMode_ensures(d: TodayDigest, nextMode: CarePlanMode, by_: DigestActor)
   ensures (inv(d) ==> canChangeCarePlanMode(d, nextMode, by_) ==> alwaysAppointmentsHaveNoOutcome(changeCarePlanMode(d, nextMode, by_)))
   ensures (inv(d) ==> canChangeCarePlanMode(d, nextMode, by_) ==> alwaysNoDiagnosticScoresShown(changeCarePlanMode(d, nextMode, by_)))

@@ -19,6 +19,8 @@ import {
   type EnclaveAuditChainRecord,
   type EnclaveCallingActionPayload,
   type EnclaveCallingSnapshot,
+  type EnclaveReminderActionPayload,
+  type EnclaveRemindersSnapshot,
 } from "../src/enclaveClient.vibe";
 import type { WebsiteBillReview } from "../src/companionTypes.ts";
 import { primeCompanion } from "../src/useCompanion.ts";
@@ -30,6 +32,9 @@ export interface TestEnclaveOverrides {
   readonly onWebsiteBill?: (requestId: string, approve: boolean) => WebsiteBillReview;
   readonly auditRecords?: readonly EnclaveAuditChainRecord[];
   readonly seniorName?: string;
+  readonly digestData?: () => Readonly<Record<string, unknown>>;
+  readonly reminders?: () => EnclaveRemindersSnapshot;
+  readonly onSyncReminders?: (payload: EnclaveReminderActionPayload) => EnclaveRemindersSnapshot;
   readonly b2bProduct?: string;
   readonly b2bItems?: readonly { readonly id: string; readonly question: string; readonly answer: string }[];
   readonly fetchCalling?: () => TestCallingSnapshot;
@@ -88,15 +93,15 @@ export function makeCompanionTestEnclave(overrides: TestEnclaveOverrides = {}) {
       }),
     syncPairing: () => Effect.succeed(mintEnclaveAck("/api/product/enclave/companion/pairing")),
     fetchDigest: () =>
-      Effect.succeed({
+      Effect.sync(() => ({
         householdId: "household-1",
         revision: 1,
         seniorName: overrides.seniorName ?? "",
         online: true,
         batteryPct: 88,
-        data: {},
+        data: overrides.digestData?.() ?? {},
         enclaveAck: mintEnclaveAck("/api/product/enclave/companion/digest"),
-      }),
+      })),
     fetchCalendar: () =>
       Effect.succeed({
         householdId: "household-1",
@@ -105,8 +110,12 @@ export function makeCompanionTestEnclave(overrides: TestEnclaveOverrides = {}) {
         enclaveAck: mintEnclaveAck("/api/product/enclave/companion/calendar"),
       }),
     syncCalendar: () => Effect.succeed(mintEnclaveAck("/api/product/enclave/companion/calendar")),
-    fetchReminders: () => Effect.succeed({ reminders: [], enclaveAck: mintEnclaveAck("/api/product/enclave/reminders") }),
-    syncReminders: () => Effect.succeed(undefined),
+    fetchReminders: () =>
+      Effect.sync(() => ({
+        ...(overrides.reminders?.() ?? { reminders: [] }),
+        enclaveAck: mintEnclaveAck("/api/product/enclave/reminders"),
+      })),
+    syncReminders: (payload) => Effect.sync(() => overrides.onSyncReminders?.(payload)),
     fetchCalling: () =>
       Effect.sync(() => ({
         ...(overrides.fetchCalling?.() ?? { householdId: "household-1", state: undefined }),

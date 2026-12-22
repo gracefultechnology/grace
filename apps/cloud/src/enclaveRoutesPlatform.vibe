@@ -63,7 +63,7 @@ function reportedZone(request: Request): string | undefined {
   return timeZone && timeZone.length <= 80 && Option.isSome(DateTime.makeZoned(0, { timeZone })) ? timeZone : undefined
 }
 
-// spec/companion/notifications.md, "Story: Tell Susan when a reminder isn't answered"
+// spec/companion/notifications.md, "Story: Tell Susan when a reminder isn't answered"; spec/companion/todayDigest.md, "Only her reminders and appointments enter Today, each within the care plan's detail, and a health score never does"
 export effect function handleRemindersGet(request: Request, db: EnclaveDbClient, account: string) {
   const zone = reportedZone(request)
   const serverNowMs = try Clock.currentTimeMillis
@@ -76,10 +76,12 @@ export effect function handleRemindersGet(request: Request, db: EnclaveDbClient,
         try scheduleReminderWake(tx, caller.householdId, serverNowMs)
       }
     }
+    const tabletNow = loaded.timeZone ? Option.getOrUndefined(DateTime.makeZoned(serverNowMs, { timeZone: loaded.timeZone })) : undefined
     return enclaveJson(200, {
       householdId: caller.householdId,
       revision: loaded.revision,
       serverNowMs,
+      ...(tabletNow ? { tabletDay: DateTime.formatIsoDate(tabletNow) } : {}),
       ...(loaded.timeZone && caller.actorRole === "PrimaryCaregiver"
         ? { tabletWatches: tabletWatches(loaded.reminders, loaded.timeZone, serverNowMs, loaded.tabletSeenMs ?? 0) }
         : {}),

@@ -2459,6 +2459,17 @@ describe(`Pass 6 Enclave routes: CareCircle Pass 6, Calling, all 6 Concierge ver
         }
       }
 
+      // spec/companion/todayDigest.md, "Tightening the care plan or pausing sharing clears what is out of scope"
+      const digestPath = "/api/product/enclave/companion/digest"
+      const claimed = try callEnclave("POST", digestPath, { action: "save", data: { online: true, sharingEnabled: false } })
+      try expectDeep([claimed.status, claimed.body.data], [200, { online: true }])
+      const paused = try callEnclave("POST", digestPath, { action: "save", data: { online: true, sharingEnabled: false } }, { account: "acc_alpha_senior" })
+      try expectDeep([paused.status, paused.body.data], [200, { online: true, sharingEnabled: false }])
+      for (const report of [{ online: true, sharingEnabled: true }, { online: true }]) {
+        const kept = try callEnclave("POST", digestPath, { action: "save", data: report })
+        try expectDeep([kept.status, kept.body.data], [200, { online: true, sharingEnabled: false }])
+      }
+
       const wqxrStation = { id: "wqxr", name: "WQXR New York", genre: "classical", streamUrl: "https://stream.wqxr.org/wqxr", addedBy: "" }
       const susansStation = { id: "station-wfmt", name: "WFMT Chicago", genre: "", streamUrl: "https://wfmt.example/live", addedBy: "Susan" }
       const plainLinkRefused = try callEnclave("POST", "/api/product/enclave/companion/stations", { action: "addStation", data: { stations: [{ ...wqxrStation, streamUrl: "http://stream.wqxr.org/wqxr" }] } })
