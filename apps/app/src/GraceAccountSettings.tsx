@@ -1,4 +1,4 @@
-// spec/app/setup.md, "Story: Sign in to Grace and manage my subscription"; spec/app/setup.md, "An enrolled tablet offers one sign-in to update mail and calendar access"; spec/app/setup.md, "Google sign-in stays with the surface that started it"; spec/app/setup.md, "Google mail and calendar access requires separate consent for the Grace account"
+// spec/app/accounts.md, "Only a provider this tablet can finish is offered"; spec/app/setup.md, "Story: Sign in to Grace and manage my subscription"; spec/app/setup.md, "An enrolled tablet offers one sign-in to update mail and calendar access"; spec/app/setup.md, "Google sign-in stays with the surface that started it"; spec/app/setup.md, "Google mail and calendar access requires separate consent for the Grace account"
 import { AccountFacts, Button, Dialog, DialogContent, DialogTitle, GraceOffer, Input, PageText, RetryNotice } from "@repo/ui";
 import { Effect, Exit, Schema } from "effect";
 import { useId, useState, useTransition } from "react";
@@ -73,6 +73,7 @@ export function GoogleConnection({ onSetUp, onAskGrace }: { onSetUp: () => void;
       ) : (
         <PageText role="status">Email and calendar can’t connect right now.</PageText>
       )}
+      <PageText tone="secondary">Only Gmail can connect for now. Outlook, Hotmail, Yahoo, iCloud, AOL and other email aren’t ready yet, but you can still read them on their own websites.</PageText>
     </section>
   );
 }

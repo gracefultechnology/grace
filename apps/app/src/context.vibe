@@ -1,7 +1,7 @@
-// spec/app/conversation.md, "Story: Talk or type without losing the conversation"; spec/app/preferences.md, "Output voice, pace and text size have one local source of truth"; spec/app/mailboxes.md, "Grace is shown only what Margaret can see"; spec/app/mailboxes.md, "Choosing Outbox shows its waiting email, and an emptied Outbox gives way to the folder"; spec/app/calendars.md, "A switched-off account’s appointments and reminders show nowhere, to her or to Grace"; spec/app/accounts.md, "Grace is told what happened to the accounts, never what was typed"; spec/app/agentActions.md, "Grace opens a setting, and points only at what is on the screen"; spec/app/conversation.md, "Detected private content is removed before the conversation continues"; spec/app/conversation.md, "Each turn sends a bounded window of the transcript"; spec/platform/nonSamdGuardrails.md, "Forbidden clinical outputs are blocked and clinical queries trigger mandatory escalation"
+// spec/app/conversation.md, "Story: Talk or type without losing the conversation"; spec/app/preferences.md, "Output voice, pace and text size have one local source of truth"; spec/app/mailboxes.md, "Grace is shown only what Margaret can see"; spec/app/mailboxes.md, "Choosing Outbox shows its waiting email, and an emptied Outbox gives way to the folder"; spec/app/calendars.md, "A switched-off account’s appointments and reminders show nowhere, to her or to Grace"; spec/app/accounts.md, "Grace is told what happened to the accounts, never what was typed"; spec/app/accounts.md, "Only a provider this tablet can finish is offered"; spec/app/agentActions.md, "Grace opens a setting, and points only at what is on the screen"; spec/app/conversation.md, "Detected private content is removed before the conversation continues"; spec/app/conversation.md, "Each turn sends a bounded window of the transcript"; spec/platform/nonSamdGuardrails.md, "Forbidden clinical outputs are blocked and clinical queries trigger mandatory escalation"
 import { nobodyToAsk } from "@repo/concierge"
 import { classifyHealthQuery } from "@repo/platform"
-import { Machine as Accounts, type Accounts as Registry, mailAccounts, type Problem, type Provider, told as accountsTold } from "../gen/app__accounts.effect.vibe"
+import { Machine as Accounts, type Accounts as Registry, isOffered, mailAccounts, type Problem, type Provider, told as accountsTold } from "../gen/app__accounts.effect.vibe"
 import { activeTab, tabUrl } from "../gen/app__browser.effect.vibe"
 import { calendarContext, type CalendarSource, type CalendarTold, dayRows, lead, openSelected, sourceAt } from "../gen/app__calendars.effect.vibe"
 import type { EntryDetails } from "../gen/app__calendar.effect.vibe"
@@ -129,6 +129,7 @@ const pages: Record<SettingsPage, string> = {
   PeopleWhoHelpSettings: "People who help", ShortcutsSettings: "Home shortcuts", RememberedSettings: "What Grace remembers", AboutSettings: "About"
 }
 const companies: Record<Provider, string> = { Gmail: "Gmail", Outlook: "Outlook", Yahoo: "Yahoo", ICloud: "iCloud", Aol: "AOL", OtherEmail: "Other email" }
+const everyProvider: readonly Provider[] = ["Gmail", "Outlook", "Yahoo", "ICloud", "Aol", "OtherEmail"]
 const whereShown: Partial<Record<Folder, string>> = { TrashFolder: ", in Trash", SentFolder: ", their own email in Sent, which they can forward but not reply to" }
 const folders: Record<Folder, string> = { InboxFolder: "Inbox", SentFolder: "Sent", DraftsFolder: "Drafts", TrashFolder: "Trash", PurgedFolder: "deleted for good" }
 const problems: Record<Problem, string> = {
@@ -370,18 +371,27 @@ function calendarScreen(s: Scene): Part {
   }
 }
 
+function emailOffered(registry: Registry): string {
+  const named = (p: Provider) => p === "Outlook" ? "Outlook or Hotmail" : companies[p]
+  const gmail = isOffered(registry, "Gmail")
+  const ready = everyProvider.filter((p) => isOffered(registry, p)).map(named)
+  const waiting = everyProvider.filter((p) => p !== "Gmail" && !isOffered(registry, p)).map(named)
+  return `Email this tablet can connect now: ${[...gmail ? [] : ["Gmail, through their Grace account"], ...ready].join("; ")}.${waiting.length === 0 ? "" : ` Not ready yet: ${waiting.join("; ")}.`}`
+}
+
 function accountsPage(s: Scene): Part {
   const { registry: a } = s
   const company = companies[a.signIn.provider]
   if (a.signIn.stage === "ProviderPage")
     return { lines: [`Their ${company} sign-in page is open; you cannot see it. They type their own email address and password there, and you never ask for them.`], targets: [] }
   const shown = a.accounts.find((x) => x.id === a.shown)
-  const grid = Object.keys(companies).map((p) => `prov-${p}`)
+  const grid = everyProvider.filter((p) => p === "Gmail" || isOffered(a, p)).map((p) => `prov-${p}`)
+  const viaGrace = isOffered(a, "Gmail") ? [] : ["The Gmail tile opens Account, because Gmail connects through their Grace account."]
   const parts: Record<Registry["page"], Part> = {
     AccountList: a.accounts.length === 0
-      ? { lines: ["It asks which email they use, with a tile for each email company."], targets: grid }
+      ? { lines: ["It asks which email they use, with a tile for each email company.", ...viaGrace], targets: grid }
       : { lines: ["It lists their emails, with Add another email."], targets: [...a.accounts.map((x) => `acc-${x.id}`), "acadd"] },
-    AddAccount: { lines: ["It asks which email company they use, with a tile for each."], targets: grid },
+    AddAccount: { lines: ["It asks which email company they use, with a tile for each.", ...viaGrace], targets: grid },
     OtherEmailPage: { lines: ["It shows the Other email form: their name, their email address and their password, which they type themselves."], targets: [] },
     MailServersPage: { lines: [`It shows Mail settings for ${a.signIn.domain}: the incoming and outgoing mail servers, which are not secret.`], targets: [] },
     AccountDetail: { lines: [`It shows ${shown?.name ?? "an email"} (${shown?.address ?? ""}), with Email, Calendar and Contacts switches and Remove from this tablet.`], targets: [] }
@@ -470,7 +480,7 @@ export type Help = "connectEmail" | "mailServers" | "addToCalendar" | "connectWi
 export function helpWith(need: Help, registry: Registry): string {
   const d = registry.signIn.domain
   return match (need) {
-    when "connectEmail": "The person tapped Ask Grace for help connecting their email to the tablet. They sign in themselves on their email company’s own page; you never see or type passwords or codes. Ask which email they use, with answers like Gmail, Outlook or Hotmail, Yahoo and I’m not sure. If they are not sure, ask them to read you the part of their address after the @.";
+    when "connectEmail": `The person tapped Ask Grace for help connecting their email to the tablet. They sign in themselves on their email company’s own page; you never see or type passwords or codes. ${emailOffered(registry)} Ask which email they use, offering as answers only email that can connect now, then Another email and I’m not sure. If they are not sure, ask them to read you the part of their address after the @. If theirs is not ready yet, say so plainly and tell them they can still read it on its own website.${isOffered(registry, "Gmail") ? "" : " For Gmail, Grace is set up first in Settings › Account; then Email & calendar has the button that connects it."}`;
     when "addToCalendar": "The person tapped Ask Grace to add to your calendar on Home: nothing is planned on their calendar yet. Ask, in one short friendly question, what they would like to add, such as a doctor’s visit, a birthday or lunch with family. Then help them add it, asking for the day and time if they did not say.";
     when "mailServers": `The person tapped Ask Grace while connecting their ${d} email: the tablet could not find its mail server settings. The page shows Incoming mail server and Outgoing mail server, filled with the usual guesses mail.${d} and smtp.${d}. Explain in plain words what they are, that they are not secret, and that their email company lists them on its help page; Look them up on that page looks them up from their address and fills the form for them to check before they tap Connect.`;
     when "connectWifi": "The person tapped Ask Grace for help connecting to Wi-Fi after the password was not accepted. You never see or type Wi-Fi passwords: reassure them calmly, remind them the password is usually printed on the router label, and help them check upper/lower case letters and similar characters like O and 0.";
@@ -626,6 +636,7 @@ export function render(s: Scene, now: number, { notDone, unread }: Last, told: r
     ...part.lines,
     ...part.targets.length === 0 ? [] : [`Targets you may point at: ${part.targets.join(", ")}.`],
     `Settings: text size ${session.textSize}, volume ${session.muted ? "muted" : session.volume}, brightness ${session.brightness}, you ${session.voiceOutput ? "speak aloud" : "do not speak aloud"}, pace ${session.pace}.`,
+    ...privateView || activeBrowserWalkthrough ? [] : [emailOffered(s.registry)],
     ...!privateView && s.savedDetails && s.savedDetails.length > 0 ? [`Saved details on this tablet: ${s.savedDetails.map((d) => `${d.kind}: ${d.value}`).join(", ")}.`] : [],
     ...legacy && !privateView && !activeBrowserWalkthrough ? always(s, now) : [],
     ...!privateView && !activeBrowserWalkthrough && (device.surface === "Home" || device.surface === "Calendar" || device.surface === "Reminders") ? reminderContext(s, now) : [],

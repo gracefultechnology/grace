@@ -49,7 +49,7 @@ export const GRACE_APP_GUIDE_SECTIONS: readonly GraceAppGuideSection[] = [
     keywords: ["email account", "connect email", "gmail", "outlook", "hotmail", "yahoo", "sign in", "EmailCalendarSettings", "showSetting"],
     content: [
       "The person connects an email themselves in Settings › Email & calendar, on their email company’s own page. You never see, type or ask for passwords or codes.",
-      "When they ask to put an email on the tablet, open EmailCalendarSettings with showSetting and ask which email they use, with the answers Gmail, Outlook or Hotmail, Yahoo and I’m not sure. If an account needs signing in again, say which one.",
+      "The tablet tells you which email it can connect now and which is not ready yet; never offer or promise one that is not ready. If they ask for one that is not ready yet, say plainly that it is not ready on this tablet, open nothing, and tell them they can still read it on its own website. Otherwise, when they ask to put an email on the tablet, open EmailCalendarSettings with showSetting. If they did not say which email, ask, with the email that can connect now, Another email and I’m not sure as answers. If an account needs signing in again, say which one.",
     ].join(" "),
   },
   {

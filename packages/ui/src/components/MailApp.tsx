@@ -66,7 +66,7 @@ const mailAppLabels: MailAppLabels = {
   connectWifi: "Connect",
   loading: "Loading your email",
   connectTitle: "Get your email on this tablet",
-  connectLine: "Sign in to the email you already use, like Gmail or Outlook. Its calendar and contacts can come too.",
+  connectLine: "Sign in to the email you already use, like Gmail. Its calendar and contacts can come too.",
   connect: "Connect your email",
   askGrace: "Ask Grace to help",
 };

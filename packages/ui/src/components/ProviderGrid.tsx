@@ -6,7 +6,7 @@ import { emailProviders, type EmailProvider } from "./emailProviders.ts";
 import { type Guide } from "./GuideAnchor.tsx";
 import { guided } from "./guided.ts";
 import { ListRow } from "./ListRow.tsx";
-import { PageHeading } from "./PageHeading.tsx";
+import { PageHeading, PageText } from "./PageHeading.tsx";
 import { Panel } from "./Panel.tsx";
 
 export type { EmailProvider };
@@ -28,11 +28,18 @@ const defaultLabels = {
   helpTitle: "Not sure which?",
   helpText: "Look at your email address: the part after the @ tells you. Grace can help.",
   askGrace: "Ask Grace",
+  notReady: "Not ready yet",
+  notReadyHelp: "If yours isn’t ready yet, you can still read it on its own website.",
+  viaGrace: "Connects through your Grace account",
 };
 
 export type ProviderGridProps = Omit<ComponentProps<"div">, "children"> & {
   /** The companies to offer, in order. */
   providers?: readonly EmailProvider[];
+  /** The companies she can finish connecting now; any other says Not ready yet and is not pressable. All of `providers` unless given. */
+  offered?: readonly EmailProvider[];
+  /** Called with Gmail's tile while Gmail is not in `offered`: it connects through her Grace account, so this opens Account. */
+  onGraceAccount?: () => void;
   /** Called with the company she taps; without it the tiles are not pressable. */
   onChoose?: (provider: EmailProvider) => void;
   /** Only the tiles, without the question above them or the help below (prototype Add an email). */
@@ -49,18 +56,28 @@ export type ProviderGridProps = Omit<ComponentProps<"div">, "children"> & {
  * @model spec/app/accounts.md
  * @design packages/design-system/design.md#windows
  */
-export function ProviderGrid({ providers = allProviders, onChoose, bare = false, onAskGrace, guide, labels, className, ...props }: ProviderGridProps) {
+export function ProviderGrid({ providers = allProviders, offered = providers, onChoose, onGraceAccount, bare = false, onAskGrace, guide, labels, className, ...props }: ProviderGridProps) {
   const words = { ...defaultLabels, ...labels };
+  const openedBy = (provider: EmailProvider) => {
+    if (offered.includes(provider)) return onChoose && (() => onChoose(provider));
+    return provider === "gmail" ? onGraceAccount : undefined;
+  };
+  const lineOf = (provider: EmailProvider) => {
+    const { subtitle } = emailProviders[provider];
+    if (offered.includes(provider)) return subtitle;
+    const state = provider === "gmail" && onGraceAccount ? words.viaGrace : words.notReady;
+    return subtitle ? `${subtitle} · ${state}` : state;
+  };
   return (
     <div className={cn("font-sans", className)} {...props}>
       {!bare && <PageHeading level="section" className="mt-[22px]">{words.heading}</PageHeading>}
       <div className={cn("grid grid-cols-2 gap-3", bare ? "mt-4" : "mt-3")}>
         {providers.map((provider) => {
-          const { name, subtitle } = emailProviders[provider];
-          const row = <ListRow className="min-h-[84px]" leading={<ProviderTile provider={provider} />} title={name} subtitle={subtitle} onClick={onChoose && (() => onChoose(provider))} />;
+          const row = <ListRow className="min-h-[84px]" leading={<ProviderTile provider={provider} />} title={emailProviders[provider].name} subtitle={lineOf(provider)} onClick={openedBy(provider)} />;
           return <Fragment key={provider}>{guided(guide, provider, row, { radius: 22, placement: "below", className: "flex [&>div]:flex-1" })}</Fragment>;
         })}
       </div>
+      {providers.some((provider) => provider !== "gmail" && !offered.includes(provider)) && <PageText tone="secondary" className="mt-4">{words.notReadyHelp}</PageText>}
       {!bare && (
         <Panel className="mt-[18px] flex items-center gap-4 px-5 py-4">
           <div className="flex-1">
