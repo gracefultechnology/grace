@@ -37,7 +37,7 @@ pure val factsValues = {
     { ...sampleBill, fee: { known: true, amount: 25 }, scheduled: true, funding: List("bank-ref", "other-bank") },
     { ...sampleBill, statement: { known: true, amount: 0 }, minimum: { known: true, amount: 0 }, current: { known: true, amount: 0 },
       fee: { known: false, amount: 0 }, dueDay: 0, nothingDue: true, paymentAllowed: false, funding: List() },
-    { ...sampleBill, fee: { known: false, amount: 0 } },
+    { ...sampleBill, fee: { known: false, amount: 0 } }, { ...sampleBill, funding: List() },
     { ...unread, currency: "USD", minimum: { known: true, amount: 100 }, nothingDue: true },
     { ...unread, currency: "USD", fee: { known: true, amount: -1 } },
     { ...unread, currency: "USD", current: { known: true, amount: -250 }, nothingDue: true },
@@ -58,15 +58,31 @@ pure def lawNoDueIsConsistent(facts: BillFacts): bool =
 
 ### A bill is already being paid, has nothing due, can be paid, or cannot be paid online for a stated reason
 
-A scheduled or pending payment means the bill is already under way and is looked into before anything new. Automatic payments that are on for this bill count as a scheduled payment, because a second one would pay it twice; a page that only offers to turn them on does not. A bill can be paid online only when the provider allows it and offers at least one funding method; otherwise the reason says which of the two is missing.
+A scheduled or pending payment means the bill is already under way and is looked into before anything new. Automatic payments that are on for this bill count as a scheduled payment, because a second one would pay it twice. Only a plain statement that they are on counts, such as "AutoPay: On" or "You're enrolled in AutoPay"; an offer to turn them on, an advertisement and the words on a button do not. A bill can be paid online when the provider allows it; otherwise the reason says so. Where the page has not yet shown an account to pay from, the bill can still be read and checked with her, and no amount is offered until it has.
 
 ```quint
 pure def underWay(facts: BillFacts): bool = facts.scheduled
 pure def nothingDue(facts: BillFacts): bool = facts.nothingDue
-pure def payable(facts: BillFacts): bool = facts.paymentAllowed and facts.funding.length() > 0
-pure def whyNot(facts: BillFacts): str =
-  if (not(facts.paymentAllowed)) "Online payment is unavailable"
-  else if (facts.funding.length() == 0) "No supported funding method is available" else ""
+pure def payable(facts: BillFacts): bool = facts.paymentAllowed
+pure def whyNot(facts: BillFacts): str = if (not(facts.paymentAllowed)) "Online payment is unavailable" else ""
+```
+
+### A later page changes the bill when it is being paid, nothing is due, or it shows a fee or an amount neither read before nor chosen
+
+The website can say more on its next page. A payment scheduled there, automatic payments that are on, nothing due, a fee not read before, or a balance other than the one read before is a change to the bill, and what was read before no longer stands. The amount she chose, with its fee, is no change: the next page repeats it. An account to pay from that shows only later adds to the bill and changes nothing she was asked about.
+
+```quint
+pure def anotherAmount(held: Balance, shown: Balance, chosen: List[int]): bool =
+  held.known and shown.known and shown.amount != held.amount and not(chosen.includes(shown.amount))
+pure def billMovedOn(held: BillFacts, shown: BillFacts, chosen: List[int]): bool =
+  underWay(shown) or nothingDue(shown) or anotherAmount(held.statement, shown.statement, chosen) or
+  anotherAmount(held.minimum, shown.minimum, chosen) or anotherAmount(held.current, shown.current, chosen) or
+  (shown.fee.known and shown.fee.amount > 0 and shown.fee != held.fee)
+pure def addsOnlyFunding(held: BillFacts, shown: BillFacts): bool =
+  shown.funding.length() > 0 and shown.funding != held.funding and shown == { ...held, funding: shown.funding }
+pure def lawAnAccountShownLaterDoesNotMoveTheBill(facts: BillFacts, funding: str): bool =
+  val shown = { ...facts, funding: List(funding) }
+  (not(underWay(facts)) and not(nothingDue(facts))) implies not(billMovedOn(facts, shown, List()))
 ```
 
 ### A payment fits a bill only when nothing is scheduled or settled, payment is allowed, and it is valid, in the bill's currency and from one of its funding methods

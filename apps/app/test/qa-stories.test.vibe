@@ -36,7 +36,7 @@ import { accounts } from "../src/accounts.vibe"
 import { sentBy } from "../src/actors.auth.vibe"
 import { Agent, settingSteps, visitSteps } from "../src/agent.vibe"
 import { application } from "../src/app.vibe"
-import { billChoices, billWords, fillOffer } from "../src/billFacts.ts"
+import { billChoices, billLines, billWords, fillOffer, readBill } from "../src/billFacts.ts"
 import { detectBillInMessage } from "../src/mail.vibe"
 import { CalendarNews } from "../src/calendar.vibe"
 import { dayOf, instant, shownDays, startDay } from "../src/calendarWindow.vibe"
@@ -1483,8 +1483,10 @@ describe("Grace story-driven QA coverage", () => {
       try guide.observe()
       const completed = try guide.complete("Pay my bill")
       const afterComplete = try guide.billTask()
+      const onBill = billLines(try guide.prepState(), 20000)
       const declined = try guide.declineCommitment()
       const afterDecline = try guide.billTask()
+      const cancelled = billLines(try guide.prepState(), 20000)
       try guide.begin({ kind: "PayBill", goal: "Pay my bill", owner: "owner-1" })
       const again = try guide.billTask()
       try desk.send({ type: "abandonTask" }, sentBy("Person"))
@@ -1497,6 +1499,8 @@ describe("Grace story-driven QA coverage", () => {
         assert.isFalse(afterDecline)
         assert.isTrue(again)
         assert.isTrue(Option.isSome(ended))
+        assert.isNotEmpty(onBill)
+        assert.deepStrictEqual([cancelled, ...Option.toArray(ended).map((prep) => billLines(prep, 20000))], [[], []])
         assert.equal(over.assistant.outcome, "Abandoned")
         assert.equal(over.assistant.evidence, "")
         assert.equal(over.commitment.stage, "Empty")
@@ -1839,6 +1843,101 @@ describe("Grace story-driven QA coverage", () => {
           assert.isFalse(again.factsConfirmed)
         })
       }
+    }
+  })
+
+  // spec/app/billKind.md, "A bill is already being paid, has nothing due, can be paid, or cannot be paid online for a stated reason"
+  it("Only a plain statement that automatic payments are on counts as a payment already set", () => {
+    const reading = (text: string, elements: readonly StubElement[] = []) => readBill({
+      documentId: "doc-1", frameScope: "main",
+      result: { snapshotId: "snap-1", url: "https://utility.example/pay", complete: true, readyState: "complete", title: "City Water", text: `Statement balance $84.20\n${text}`, domRevision: 1, blockers: [], elements },
+    }, 20000, undefined).facts.scheduled
+    const offers = [
+      "Turn AutoPay on", "Set up AutoPay on your account", "Save $5 a month with AutoPay on your bill", "Enroll in AutoPay on the next page",
+      "Customers enrolled in AutoPay save $5", "Get AutoPay on us", "Is AutoPay on?", "AutoPay: Off", "AutoPay is not on", "AutoPay on your bill saves $5",
+    ]
+    const statements = ["AutoPay: On", "AutoPay is on", "AutoPay is active.", "Automatic payments are enrolled", "You’re enrolled in AutoPay", "AutoPay is on. We take the payment on the due day."]
+    assert.deepStrictEqual(offers.filter((text) => reading(text)), [])
+    assert.deepStrictEqual(statements.filter((text) => !reading(text)), [])
+    assert.isFalse(reading("AutoPay on", [stubField("e-auto", "AutoPay on", { type: "checkbox" })]))
+  })
+
+  // spec/app/prep.md, "A later page that moves the bill on takes her choice away and is read again, and an account shown later keeps her yes"
+  it.effect("A later page showing a scheduled payment, nothing due or another balance takes her choice away before Grace points at a payment", () => effect {
+    const url = "https://utility.example/pay"
+    for (const [text, phase] of [
+      ["Payment of $84.20 scheduled for December 23", "AlreadyUnderWay"], ["No payment due", "NothingNeeded"], ["Statement balance $99.10", "Choosing"],
+    ] as const) {
+      const page = { text: "Statement balance $84.20\nMinimum payment due $35.00", elements: [...paymentForm] }
+      provide billWebsite(url, page, []) {
+        try readyWorkspaceWithLoadedSite(url)
+        const guide = try Walkthrough
+        try guide.begin({ kind: "PayBill", goal: "Pay City Water", owner: "owner-1" })
+        try guide.observe()
+        try prepReaches(guide, "Choosing")
+        try guide.confirmPrepFacts()
+        const [offered] = billChoices(try guide.prepState(), 20000)
+        const chosen = validProposal(offered.pay) && (try guide.choosePrepTerms({ tag: "PayTerms", pay: offered.pay }))
+        const beforeChange = try guide.mayGuideToPay()
+        page.text = text
+        try guide.observe()
+        const mayGuide = try guide.mayGuideToPay()
+        const after = try guide.prepState()
+        try Effect.try(() => {
+          assert.deepStrictEqual({ chosen, beforeChange }, { chosen: true, beforeChange: true })
+          assert.deepStrictEqual({ phase: after.phase, choice: after.choice.tag, yes: after.factsConfirmed, mayGuide }, { phase, choice: "NoTerms", yes: false, mayGuide: phase === "Choosing" })
+          assert.isTrue(after.facts.tag === "BillRead" && (phase !== "Choosing" || after.facts.bill.statement.amount === 9910))
+        })
+      }
+    }
+  })
+
+  // spec/app/prep.md, "A later page that moves the bill on takes her choice away and is read again, and an account shown later keeps her yes"
+  it.effect("The bill is checked with her before an account to pay from is shown, and amounts are offered once it is", () => effect {
+    const url = "https://utility.example/pay"
+    const page = { text: "Statement balance $84.20", elements: [stubField("e-pay-bill", "Pay my bill", { tag: "a", type: null, consequence: "navigate", actionTier: "navigate" })] }
+    provide billWebsite(url, page, []) {
+      try readyWorkspaceWithLoadedSite(url)
+      const guide = try Walkthrough
+      try guide.begin({ kind: "PayBill", goal: "Pay City Water", owner: "owner-1" })
+      try guide.observe()
+      const read = try prepReaches(guide, "Choosing")
+      try guide.confirmPrepFacts()
+      const early = billChoices(try guide.prepState(), 20000)
+      page.elements = [...paymentForm]
+      try guide.observe()
+      try guide.mayGuideToPay()
+      const later = try guide.prepState()
+      page.elements = [...paymentForm, stubField("e-fee", "Convenience fee $2.50", { tag: "p", type: null, consequence: "observe", actionTier: "observe" })]
+      try guide.observe()
+      try guide.mayGuideToPay()
+      const withFee = try guide.prepState()
+      try Effect.try(() => {
+        assert.isFalse(withFee.factsConfirmed)
+        assert.equal(billWords(withFee), "Your bill is $84.20. The fee is $2.50. Does that look right to you?")
+        assert.equal(billWords(read), "Your bill is $84.20. The page doesn’t show a fee. Does that look right to you?")
+        assert.deepStrictEqual(early, [])
+        assert.isTrue(later.factsConfirmed)
+        assert.deepStrictEqual(billChoices(later, 20000).map(({ words }) => words), ["Pay $84.20 today"])
+      })
+    }
+  })
+
+  // spec/app/prep.md, "The person's answer to the fill offer decides whether Grace may fill the task's form"
+  it.effect("On a bill Grace neither picks the account to pay from nor ticks a box, before or after her yes", () => effect {
+    const url = "https://utility.example/pay"
+    const enroll = stubField("e-enroll", "Enroll in AutoPay", { type: "checkbox", role: "checkbox", checked: false })
+    provide billWebsite(url, { text: "City Water", elements: [...paymentForm, enroll] }, []) {
+      const bill = try prepareWaterBill(url, "confirmed")
+      if (!bill) return
+      const { guide } = bill
+      const kinds: string[] = []
+      for (const saidYes of [false, true]) {
+        if (saidYes) try guide.decidePrepFill("GraceFills")
+        kinds.push((try guide.step({ operation: "select", target: "e-from", option: "Checking 123456789012" })).kind)
+        kinds.push((try guide.step({ operation: "click", target: "e-enroll" })).kind)
+      }
+      try Effect.try(() => assert.deepStrictEqual(kinds, ["NeedsPerson", "NeedsPerson", "NeedsPerson", "NeedsPerson"]))
     }
   })
 

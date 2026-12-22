@@ -1,6 +1,6 @@
 // spec/app/billKind.md, "Story: Read a bill and judge a payment against it"; spec/app/prep.md, "Current bill facts distinguish payment choices, no payment due and an existing payment"
 import { nothingDue, owed, payable, payChoices, underWay, type Balance, type BillFacts } from "../gen/app__billKind.ts";
-import type { BillField, Prep } from "../gen/app__prep.ts";
+import { billUnderWay, type BillField, type Prep } from "../gen/app__prep.ts";
 import type { Proposal } from "../gen/app__task.ts";
 import { billTargets } from "./billPage.ts";
 import type { LinkObservation } from "./nativePage.schema.ts";
@@ -30,7 +30,7 @@ const noFee = /\bno\s+(?:(?:convenience|service|processing|payment|extra|additio
 const dueDate = new RegExp(String.raw`(?<!past\s)\b(?:due\s+date|due\s+(?:on|by)|payment\s+due|due)\s*:?\s*(${dateWords})(?!\d)`, "giu");
 const uncertain = /\b(?:if|when|once|unless|until|not|no|never|isn['’]t|aren['’]t|will\s+be|can\s+be|to\s+be|last|previous|cancell?ed)\b/iu;
 const scheduledPayment = new RegExp(String.raw`\bscheduled\s+payments?\b.*(?:${moneyWords}|${dateWords})|\bpayment\b.*\b(?:is|has\s+been|already)?\s*(?:scheduled|pending)\s+(?:for|on)\b|\b[1-9]\d*\s+(?:scheduled|pending)\s+payments?\b|\bpending\s+payments?\b.*${moneyWords}`, "iu");
-const automatic = /\b(?:auto\s?-?pay(?:ments?)?|automatic\s+payments?)\s*(?::|is|are)?\s*(?:currently\s+|now\s+)?(?:on|enrolled|active|enabled)\b|\benrolled\s+in\s+(?:auto\s?-?pay|automatic\s+payments?)\b/iu;
+const automatic = /^(?:(?:your\s+)?(?:auto\s?-?pay(?:ments?)?|automatic\s+payments?)\s*(?::|is|are)?\s*(?:currently\s+|now\s+)?(?:on|enrolled|active|enabled)|you(?:['’]re|\s+are)\s+(?:currently\s+|now\s+)?enrolled\s+in\s+(?:auto\s?-?pay|automatic\s+payments?))[.!]?$/iu;
 const nothing = /\bno\s+(?:minimum\s+)?(?:payment|balance|amount)\s+(?:is\s+)?(?:currently\s+)?(?:due|required)\b(?!\s+(?:until|if|unless))|\bnothing\s+(?:is\s+)?due\b/iu;
 const offersAccount = /\b(?:pay\s+from|from\s+account|payment\s+(?:account|method)|checking|savings)\b/iu;
 const notAnAccount = /^(?:select|choose|add|new|other|--)/iu;
@@ -62,9 +62,11 @@ export function dayWritten(text: string, today: number): number {
     .reduce((nearest, near) => nearest === 0 || Math.abs(near - today) < Math.abs(nearest - today) ? near : nearest, 0);
 }
 
-function linesOf({ result }: LinkObservation): string[] {
+function linesOf({ result }: LinkObservation) {
   const cards = (result.structuredRegions?.cards ?? []).flatMap((card) => [card.heading ?? "", ...card.textLines ?? []]);
-  return [...(result.text ?? "").split(/\r?\n/u), ...cards, ...result.elements.map(wordsOf)].map(oneLine).filter((line) => line !== "");
+  const controls = result.elements.map(wordsOf).filter((words) => words !== "");
+  const lines = [...(result.text ?? "").split(/\r?\n/u), ...cards].map(oneLine).filter((line) => line !== "");
+  return { lines: [...lines, ...controls], statements: lines.filter((line) => !controls.includes(line)) };
 }
 
 function onlyAmount(text: string, label: RegExp): Balance {
@@ -86,13 +88,14 @@ function accountsOffered(elements: readonly PageElement[]): string[] {
 /** @throws {never} */
 export function readBill(observation: LinkObservation, today: number, earlier: BillFacts | undefined): BillReading {
   const { elements, title } = observation.result;
-  const lines = linesOf(observation);
+  const { lines, statements } = linesOf(observation);
   const text = lines.join("\n");
   const asksForPassword = elements.some((element) => element.disabled !== true && (element.sensitive === "password" || element.type === "password"));
   const statement = onlyAmount(text, statementBalance);
   const days = new Set([...text.matchAll(dueDate)].map((match) => dayWritten(match[1], today)).filter((day) => day > 0));
   const [dueDay] = days;
-  const says = (pattern: RegExp) => lines.some((line) => pattern.test(line) && !uncertain.test(line));
+  const scheduled = lines.some((line) => scheduledPayment.test(line) && !uncertain.test(line));
+  const paysItself = statements.some((line) => line.split(/(?<=[.!])\s+/u).some((sentence) => automatic.test(sentence)));
   const targets = billTargets(observation);
   const fee = onlyAmount(text, paymentFee);
   const now: BillFacts = {
@@ -102,7 +105,7 @@ export function readBill(observation: LinkObservation, today: number, earlier: B
     fee: !fee.known && noFee.test(text) ? { known: true, amount: 0 } : fee,
     dueDay: days.size === 1 ? dueDay : 0,
     currency: "USD",
-    scheduled: says(scheduledPayment) || says(automatic),
+    scheduled: scheduled || paysItself,
     nothingDue: lines.some((line) => nothing.test(line)),
     paymentAllowed: targets.has("PayCard") || targets.has("AmountChoice") || targets.has("SubmitPayment") || targets.has("PayFrom"),
     funding: accountsOffered(elements),
@@ -122,13 +125,20 @@ function joined(earlier: BillFacts, now: BillFacts): BillFacts {
   const kept = (before: Balance, after: Balance) => after.known ? after : before;
   return {
     ...now,
-    statement: kept(earlier.statement, now.statement), minimum: kept(earlier.minimum, now.minimum),
+    statement: kept(earlier.statement, now.statement), minimum: now.nothingDue ? now.minimum : kept(earlier.minimum, now.minimum),
     current: kept(earlier.current, now.current), fee: kept(earlier.fee, now.fee),
     dueDay: now.dueDay || earlier.dueDay, scheduled: now.scheduled || earlier.scheduled,
+    paymentAllowed: now.paymentAllowed || earlier.paymentAllowed, funding: now.funding.length > 0 ? now.funding : earlier.funding,
   };
 }
 
 // spec/app/prep.md, "The person's answer to the fill offer decides whether Grace may fill the task's form"
+/** @throws {never} */
+export function picksAValue(element: PageElement): boolean {
+  return element.tag === "select" || element.tag === "option" ||
+    /\b(?:radio|checkbox|switch|combobox|listbox|option|menuitemradio|menuitemcheckbox|slider)\b/iu.test(`${element.role ?? ""} ${element.type ?? ""}`);
+}
+
 export function billFieldOf(element: PageElement | undefined): BillField {
   if (element === undefined) return "OtherField";
   const words = `${wordsOf(element)} ${element.fieldName ?? ""}`;
@@ -199,7 +209,7 @@ export function fillOffer(prep: Prep, today: number): string | undefined {
 // spec/app/prep.md, "Story: Understand the bill before deciding how to pay"
 /** @throws {never} */
 export function billLines(prep: Prep, today: number): string[] {
-  if (prep.key.kind !== "BillPay") return [];
+  if (!billUnderWay(prep)) return [];
   const shown = billWords(prep);
   const offer = fillOffer(prep, today);
   const said = shown ?? offer;
