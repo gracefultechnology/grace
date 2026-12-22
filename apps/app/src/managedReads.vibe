@@ -853,6 +853,19 @@ effect function managedWrites({ setup, authorization, latest, activeScope, still
   return { stage, series, reviewChange, change, sendMail, chooseLink, replyVisibility }
 }
 
+effect function saveReminder(scope: ReadyScope, shown: Mail | Calendar, command: Extract<Command, { kind: "reminder" }>, authorization: AccountActions.Shape, still: (scope: ReadyScope) => boolean!!) {
+  if (shown.kind !== "calendar" || shown.selected?.externalId !== command.id ||
+      shown.selected.etag !== command.version || shown.selected.isAllDay || !shown.selected.editable) return false
+  const receipt = try postChange("calendar/reminder", { accountId: scope.accountId, grantId: scope.grant,
+    occurrenceId: command.id, version: command.version, minutes: command.minutes },
+    Schema.Struct({ accountId: idField, grantId: idField, occurrenceId: idField, version: idField,
+      status: Schema.Literals(["saved", "cancelled"]), minutes: Schema.optional(Schema.Int), fireAt: Schema.optional(Schema.Int) }), authorization)
+  return (try still(scope)) && receipt.accountId === scope.accountId && receipt.grantId === scope.grant &&
+    receipt.occurrenceId === command.id && receipt.version === command.version &&
+    (command.minutes === 0 ? receipt.status === "cancelled" : receipt.status === "saved" &&
+      receipt.minutes === command.minutes && receipt.fireAt === Date.parse(shown.selected.startAt) - command.minutes * 60_000)
+}
+
 export const managedReads = (native: boolean) => Layer.effect(ManagedReads, effect {
   const desk = try Workspaces
   const setup = try Setup
@@ -1018,16 +1031,7 @@ export const managedReads = (native: boolean) => Layer.effect(ManagedReads, effe
       return true
     }
     if (command.kind === "reminder") {
-      if (native || shown.kind !== "calendar" || shown.selected?.externalId !== command.id ||
-          shown.selected.etag !== command.version || shown.selected.isAllDay || !shown.selected.editable) return false
-      const receipt = try postChange("calendar/reminder", { accountId: scope.accountId, grantId: scope.grant,
-        occurrenceId: command.id, version: command.version, minutes: command.minutes },
-        Schema.Struct({ accountId: idField, grantId: idField, occurrenceId: idField, version: idField,
-          status: Schema.Literals(["saved", "cancelled"]), minutes: Schema.optional(Schema.Int), fireAt: Schema.optional(Schema.Int) }), authorization)
-      return (try still(scope)) && receipt.accountId === scope.accountId && receipt.grantId === scope.grant &&
-        receipt.occurrenceId === command.id && receipt.version === command.version &&
-        (command.minutes === 0 ? receipt.status === "cancelled" : receipt.status === "saved" &&
-          receipt.minutes === command.minutes && receipt.fireAt === Date.parse(shown.selected.startAt) - command.minutes * 60_000)
+      return !native && (try saveReminder(scope, shown, command, authorization, still))
     }
     if (command.kind === "dismissProposal") {
       try publish(shown.kind === "calendar" ? { ...shown, proposed: undefined, reviewing: undefined } : { ...shown, proposed: undefined })

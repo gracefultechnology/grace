@@ -679,6 +679,24 @@ function WebsiteCodeHelp({ workspace }: { workspace: Workspace }) {
     }}>Check my email</AnswerChip></AnswerChips>;
 }
 
+// spec/app/billCues.md, "A bill ends only on a recorded outcome or on her own words"
+function useAnswerInHerWords() {
+  const { send, say, current } = useWorkspace();
+  const [unsentAnswer, setUnsentAnswer] = useState<{ words: string; generation: number }>();
+  const writeDraft = async (text: string) =>
+    Exit.isSuccess(await send({ type: "interact", input: { tag: "TypeIntoChat" } })) &&
+    Exit.isSuccess(await send({ type: "interact", input: { tag: "EditDraft", text } }));
+  const sayHerAnswer = async (words: string) => {
+    const { keyboard: keyboardBefore, conversation: { draft: unfinished } } = current().assistant;
+    const told = await writeDraft(words) &&
+      await say({ tag: "SendDraft", revision: current().assistant.conversation.draftRevision }).catch(() => false);
+    if (unfinished !== "" || !told) await writeDraft(unfinished);
+    if (keyboardBefore !== "ChatKeyboard" && current().assistant.keyboard === "ChatKeyboard") await send({ type: "interact", input: { tag: "DismissKeyboard" } });
+    if (!told) setUnsentAnswer({ words, generation: current().assistant.conversation.generation });
+  };
+  return { unsentAnswer, forgetUnsentAnswer: () => setUnsentAnswer(undefined), sayHerAnswer };
+}
+
 function GracePanel({ top, open, onClosed, onHeightChange }: { top: number; open: boolean; onClosed: () => void; onHeightChange: (height: number) => void }) {
   const {
     workspace, can, send, say, current, checkGuidedRead, pointAtReadLink, confirmGuidedName, startReadReview, resumeReadPlan,
@@ -694,7 +712,7 @@ function GracePanel({ top, open, onClosed, onHeightChange }: { top: number; open
   const offered = useReplyControlsSnapshot();
   const [startFailure, setStartFailure] = useState<number>();
   const [endFailure, setEndFailure] = useState<string>();
-  const [unsentAnswer, setUnsentAnswer] = useState<{ words: string; generation: number }>();
+  const { unsentAnswer, forgetUnsentAnswer, sayHerAnswer } = useAnswerInHerWords();
   const [stepCheck, setStepCheck] = useState<{ key: string; result?: GuidedCheck }>();
   const [linkFeedback, setLinkFeedback] = useState<{ key: string; attempt: symbol; result?: BrowserGuidance }>();
   const keyboard = useKeyboardHeight();
@@ -785,21 +803,9 @@ function GracePanel({ top, open, onClosed, onHeightChange }: { top: number; open
     (assistant.activity === "ReadyForStep" || assistant.activity === "Rechecking") && assistant.replacementId === "" &&
     conversation.turn === "Ready" && !conversation.question;
   const scopeKey = `${owner}|${assistant.taskId}|${assistant.workVersion}|${conversation.generation}|${next}|${device.contextVersion}|${browser.revision}`;
-  // spec/app/billCues.md, "A bill ends only on a recorded outcome or on her own words"
-  const writeDraft = async (text: string) =>
-    Exit.isSuccess(await send({ type: "interact", input: { tag: "TypeIntoChat" } })) &&
-    Exit.isSuccess(await send({ type: "interact", input: { tag: "EditDraft", text } }));
-  const sayHerAnswer = async (words: string) => {
-    const { keyboard: keyboardBefore, conversation: { draft: unfinished } } = current().assistant;
-    const told = await writeDraft(words) &&
-      await say({ tag: "SendDraft", revision: current().assistant.conversation.draftRevision }).catch(() => false);
-    if (unfinished !== "" || !told) await writeDraft(unfinished);
-    if (keyboardBefore !== "ChatKeyboard" && current().assistant.keyboard === "ChatKeyboard") await send({ type: "interact", input: { tag: "DismissKeyboard" } });
-    if (!told) setUnsentAnswer({ words, generation: current().assistant.conversation.generation });
-  };
   const endTaskSaying = (words: string) => {
     setEndFailure(undefined);
-    setUnsentAnswer(undefined);
+    forgetUnsentAnswer();
     const finish = async () => {
       if (!(await closeInterruptedDraft()) || Exit.isFailure(await send(abandon))) return setEndFailure(scopeKey);
       if (words !== "") await sayHerAnswer(words);

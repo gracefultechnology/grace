@@ -123,7 +123,7 @@ it('Find a saved file and replace the request before Files loads (spec/app/files
   const previous = { id: "5860d0a8-b810-4c0e-ad5f-efeaf0d19f7f", kind: "pdf", name: "Lunch notes.pdf", savedAt: 1, pages: 1 };
   const current = { id: "85b46188-fb54-4a7e-a7b8-1f706e7a3b86", kind: "pdf", name: "Garden notes.pdf", savedAt: 2, pages: 1 };
   type Catalog = { entries: (typeof current & { from?: string; subject?: string })[] };
-  let kept: Catalog | undefined;
+  const kept: { catalog?: Catalog } = {};
   const reads: Array<{ promise: Promise<Catalog>; resolve: (catalog: Catalog) => void }> = [];
   const releases: string[] = [];
   let ownerScope = "a".repeat(64);
@@ -143,7 +143,7 @@ it('Find a saved file and replace the request before Files loads (spec/app/files
       close: () => Promise.resolve(),
       list: (request) => {
         expect(request).toEqual({ lease });
-        if (kept) return Promise.resolve(kept);
+        if (kept.catalog) return Promise.resolve(kept.catalog);
         let resolve!: (catalog: Catalog) => void;
         const promise = new Promise<Catalog>((resolveCatalog) => { resolve = resolveCatalog; });
         reads.push({ promise, resolve });
@@ -216,7 +216,7 @@ it('Find a saved file and replace the request before Files loads (spec/app/files
   const saved = (number: number, kind: "photo" | "pdf", name: string, savedAt: number, from: string, subject?: string) => ({
     id: `00000000-0000-4000-8000-${String(number).padStart(12, "0")}`, kind, name, savedAt, pages: kind === "pdf" ? 1 : 0, from, ...(subject ? { subject } : {}),
   });
-  kept = { entries: [
+  kept.catalog = { entries: [
     ...Array.from({ length: 8 }, (_, index) => saved(index + 1, "pdf", `Church letter ${index + 1}.pdf`, now.getTime() - index * 1000, "Church")),
     saved(9, "pdf", "PSEG_bill_2026.pdf", now.getTime() - 60_000, "PSEG", "Your electric statement"),
     saved(10, "photo", "IMG_2042.jpg", wednesday.getTime() + 2000, "David"),

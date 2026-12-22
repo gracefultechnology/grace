@@ -401,7 +401,6 @@ function createSlideshowAndShareOps(
   careOption: Option.Option<CarePlatform.Shape>,
   advance: AdvanceFile,
   keep: (ready: Ready) => void!FilesRejected,
-  exposeCatalog: (ready: Ready) => void!FilesRejected,
 ) {
   let slideshowFiber: Fiber.Fiber<void, never> | undefined
 
@@ -449,6 +448,15 @@ function createSlideshowAndShareOps(
     return true
   }
 
+  effect function nextSlide(ready: Ready) {
+    if (!ready.model.slideshow) return false
+    const { ready: stepped } = try advance(ready, { type: "nextSlide" }, "FileHost")
+    const nextPhoto = libraryPhotos(stepped.model)[stepped.model.slide]
+    const nextImage = nextPhoto ? (fileImage(port, stepped.lease, nextPhoto.id, 0, false) catch () => stepped.thumbs[nextPhoto.id]) : undefined
+    try keep({ ...stepped, image: nextImage, issue: false })
+    return true
+  }
+
   effect function stopSlideshow(ready: Ready) {
     try stopSlideshowFiber()
     if (!ready.model.slideshow) return true
@@ -493,7 +501,7 @@ function createSlideshowAndShareOps(
     return succeeded
   }
 
-  return { stopSlideshowFiber, cancelSpeech, startSlideshow, stopSlideshow, sendToFamily }
+  return { stopSlideshowFiber, cancelSpeech, startSlideshow, nextSlide, stopSlideshow, sendToFamily }
 }
 
 effect function watchFileLibraryStreams(
@@ -752,8 +760,8 @@ export const fileLibrary = (account: AccountBridge | undefined) => Layer.effect(
   const sharePhoto = (ready: Ready, command: Extract<Command, { kind: "sharePhoto" }>) =>
     sharePhotoViaHandoff(ready, command, desk, mail, handoff, keep)
 
-  const { stopSlideshowFiber, cancelSpeech, startSlideshow, stopSlideshow, sendToFamily } =
-    createSlideshowAndShareOps(port, latest, serial, scope, careOption, advance, keep, exposeCatalog)
+  const { stopSlideshowFiber, cancelSpeech, startSlideshow, nextSlide, stopSlideshow, sendToFamily } =
+    createSlideshowAndShareOps(port, latest, serial, scope, careOption, advance, keep)
 
   const advanceHost = (ready: Ready, event: SentBy<Event, typeof fileAdmits, "FileHost">) => advance(ready, event, "FileHost")
   try watchCallStopsSlideshow(careOption, latest, serial, stopSlideshowFiber, advanceHost)
@@ -792,14 +800,7 @@ export const fileLibrary = (account: AccountBridge | undefined) => Layer.effect(
       case "startSlideshow": return try startSlideshow(current)
       case "stopSlideshow": return try stopSlideshow(current)
       case "nextSlide":
-      case "advanceSlide": {
-        if (!current.model.slideshow) return false
-        const { ready: stepped } = try advance(current, { type: "nextSlide" }, "FileHost")
-        const nextPhoto = libraryPhotos(stepped.model)[stepped.model.slide]
-        const nextImage = nextPhoto ? (fileImage(port, stepped.lease, nextPhoto.id, 0, false) catch () => stepped.thumbs[nextPhoto.id]) : undefined
-        try keep({ ...stepped, image: nextImage, issue: false })
-        return true
-      }
+      case "advanceSlide": return try nextSlide(current)
       case "readAloud": {
         try cancelSpeech()
         Effect.try(() => { speakFileText(command.text) }) catch () => undefined

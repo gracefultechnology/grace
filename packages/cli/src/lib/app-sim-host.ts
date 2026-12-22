@@ -1252,6 +1252,58 @@ function handlePageDownload(bridge: PageBridgeContext, rawDownload: unknown): vo
   bridge.pushToGrace("downloadRequested", { id: bridge.activeSurfaceId, requestId, fileName: filename });
 }
 
+function reportWebsiteNavigation(bridge: PageBridgeContext): void {
+  const { state, session, worlds, knownSurfaceIds, surfaceToFrameId, frameIdToSurface, pendingSignIns, pushToGrace } = bridge;
+  const frameUrls = new Map<string, string>();
+  const emitNavigationChanged = (surfaceId: string, url: string, progress: number) => {
+    state.lastFrameUrl = url;
+    pushToGrace("navigationChanged", {
+      id: surfaceId,
+      exists: true,
+      currentUrl: url,
+      progress,
+      pageError: null,
+      securityBlocked: false,
+      canGoBack: true,
+      canGoForward: false,
+    });
+  };
+
+  session.on("Page.frameNavigated", (evt) => {
+    const frame = isRecord(evt.frame) ? evt.frame : null;
+    if (!frame) return;
+    const frameId = asString(frame.id);
+    const frameName = asString(frame.name);
+    const url = asString(frame.url);
+    if (!url || url === "about:blank") return;
+    const surfaceId = frameIdToSurface.get(frameId) ?? (frameName && knownSurfaceIds.has(frameName) ? frameName : undefined);
+    if (!surfaceId) return;
+    surfaceToFrameId.set(surfaceId, frameId);
+    frameIdToSurface.set(frameId, surfaceId);
+    frameUrls.set(frameId, url);
+    worlds.delete(frameId);
+    pendingSignIns.delete(surfaceId);
+    emitNavigationChanged(surfaceId, url, 50);
+  });
+
+  session.on("Page.frameStoppedLoading", (evt) => {
+    const frameId = asString(evt.frameId);
+    const surfaceId = frameIdToSurface.get(frameId);
+    const url = frameUrls.get(frameId);
+    if (!surfaceId || !url) return;
+    emitNavigationChanged(surfaceId, url, 100);
+  });
+
+  session.on("Page.navigatedWithinDocument", (evt) => {
+    const frameId = asString(evt.frameId);
+    const url = asString(evt.url);
+    const surfaceId = frameIdToSurface.get(frameId);
+    if (!surfaceId || !url) return;
+    frameUrls.set(frameId, url);
+    emitNavigationChanged(surfaceId, url, 100);
+  });
+}
+
 async function attachSimPage(state: HostRuntimeState, page: PlaywrightPageHostLike): Promise<void> {
   const sources = await getHostSources(state);
   const ctx = page.context();
@@ -1403,37 +1455,7 @@ async function attachSimPage(state: HostRuntimeState, page: PlaywrightPageHostLi
     stepCounter: 0,
   };
 
-  const frameUrls = new Map<string, string>();
-  const emitNavigationChanged = (surfaceId: string, url: string, progress: number) => {
-    state.lastFrameUrl = url;
-    pushToGrace("navigationChanged", {
-      id: surfaceId,
-      exists: true,
-      currentUrl: url,
-      progress,
-      pageError: null,
-      securityBlocked: false,
-      canGoBack: true,
-      canGoForward: false,
-    });
-  };
-
-  session.on("Page.frameNavigated", (evt) => {
-    const frame = isRecord(evt.frame) ? evt.frame : null;
-    if (!frame) return;
-    const frameId = asString(frame.id);
-    const frameName = asString(frame.name);
-    const url = asString(frame.url);
-    if (!url || url === "about:blank") return;
-    const surfaceId = frameIdToSurface.get(frameId) ?? (frameName && knownSurfaceIds.has(frameName) ? frameName : undefined);
-    if (!surfaceId) return;
-    surfaceToFrameId.set(surfaceId, frameId);
-    frameIdToSurface.set(frameId, surfaceId);
-    frameUrls.set(frameId, url);
-    worlds.delete(frameId);
-    pendingSignIns.delete(surfaceId);
-    emitNavigationChanged(surfaceId, url, 50);
-  });
+  reportWebsiteNavigation(bridge);
 
   const websiteShowing = async (frameId: string): Promise<string | undefined> => {
     const committed = frameIdToSurface.get(frameId);
@@ -1487,23 +1509,6 @@ async function attachSimPage(state: HostRuntimeState, page: PlaywrightPageHostLi
     await route.fulfill({ status: 204 });
     if (refusesEmbeddedSignIn(url)) refuseSignIn(bridge.activeSurfaceId, url);
     else await openWindowInPlace(url).catch(() => undefined);
-  });
-
-  session.on("Page.frameStoppedLoading", (evt) => {
-    const frameId = asString(evt.frameId);
-    const surfaceId = frameIdToSurface.get(frameId);
-    const url = frameUrls.get(frameId);
-    if (!surfaceId || !url) return;
-    emitNavigationChanged(surfaceId, url, 100);
-  });
-
-  session.on("Page.navigatedWithinDocument", (evt) => {
-    const frameId = asString(evt.frameId);
-    const url = asString(evt.url);
-    const surfaceId = frameIdToSurface.get(frameId);
-    if (!surfaceId || !url) return;
-    frameUrls.set(frameId, url);
-    emitNavigationChanged(surfaceId, url, 100);
   });
 
   page.on("filechooser", (rawChooser: unknown) => {

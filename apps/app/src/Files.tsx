@@ -556,6 +556,24 @@ function FilesBrowseActions({
   );
 }
 
+function documentRows(shown: readonly SavedFile[], origins: Readonly<Record<string, Partial<Origin>>>, model: Library, listedAt: number, helperName: string) {
+  const days = fileDays(listedAt);
+  const currentYear = new Date(listedAt).getFullYear();
+  return shown.filter((entry) => isPaged(entry.kind)).map((entry) => {
+    const { from } = origins[entry.id] ?? {};
+    const { detail } = savedWhen(entry.savedAt, days, currentYear);
+    const mark = familyMark(model, entry);
+    const line = mark.tag === "FromFamily"
+      ? `From ${mark.member} · ${detail}`
+      : mark.tag === "FamilyCanSee"
+        ? `${from ? `From ${from} · ` : ""}${detail} · ${helperName} can see this`
+        : from
+          ? `From ${from} · ${detail}`
+          : detail;
+    return { id: entry.id, name: entry.name, detail: line, unread: !model.seen.includes(entry.id) };
+  });
+}
+
 export function Files({ mode, onClose, ...cover }: Covered & { mode?: "photos" | "documents"; onClose: () => void }) {
   const runtime = useRuntime();
   const care = useCarePlatform();
@@ -611,30 +629,7 @@ export function Files({ mode, onClose, ...cover }: Covered & { mode?: "photos" |
 
   const formattedDocuments = useMemo(() => {
     if (!shown || !origins || !readyModel || listedAt === undefined || effectiveTab !== "Documents") return emptyDocuments;
-    const now = new Date(listedAt);
-    const days = fileDays(listedAt);
-    const currentYear = now.getFullYear();
-    const docs: { id: string; name: string; detail: string; unread: boolean }[] = [];
-    for (const entry of shown) {
-      if (!isPaged(entry.kind)) continue;
-      const { from } = origins[entry.id] ?? {};
-      const { detail } = savedWhen(entry.savedAt, days, currentYear);
-      const mark = familyMark(readyModel, entry);
-      const line = mark.tag === "FromFamily"
-        ? `From ${mark.member} · ${detail}`
-        : mark.tag === "FamilyCanSee"
-          ? `${from ? `From ${from} · ` : ""}${detail} · ${helperName} can see this`
-          : from
-            ? `From ${from} · ${detail}`
-            : detail;
-      docs.push({
-        id: entry.id,
-        name: entry.name,
-        detail: line,
-        unread: !readyModel.seen.includes(entry.id),
-      });
-    }
-    return docs;
+    return documentRows(shown, origins, readyModel, listedAt, helperName);
   }, [shown, origins, readyModel, listedAt, effectiveTab, helperName]);
 
   const run: RunCommand = (command) => startTransition(async () => {
