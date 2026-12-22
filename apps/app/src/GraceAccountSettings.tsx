@@ -4,7 +4,7 @@ import { Effect, Exit, Schema } from "effect";
 import { useId, useState, useTransition } from "react";
 import { Schemas as SetupSchemas } from "../gen/app__setup.effect.vibe";
 import { useMachine } from "../gen/app__setup.react.ts";
-import { accountDetails, accountNeed, accountNeedWords, type GracePlan, googleSettings, hasActiveSubscription, mayBeginDeviceSignIn, mayBeginMailLeaseUpgrade, mayCancelMailLeaseUpgrade, mayCheckAccountAgain, mayCleanupLegacySignIn, mayOpenBillingPortal, mayOpenPaymentPage, mayRedeemMembershipCode, mayStartCheckout, mayUseTabletEmailCode, paymentAwaited, paymentAwaitedWords, paymentNeeded, planDateWords, planWords, showsMailLeaseUpgrade, showsTabletSignIn, tabletSignInRejected } from "../gen/app__setup.ts";
+import { accountDetails, accountNeed, accountNeedWords, type GracePlan, googleSettings, hasActiveSubscription, mayBeginDeviceSignIn, mayBeginMailLeaseUpgrade, mayCancelMailLeaseUpgrade, mayCheckAccountAgain, mayCleanupLegacySignIn, mayOpenBillingPortal, mayOpenPaymentPage, mayRedeemMembershipCode, mayStartCheckout, mayUseTabletEmailCode, paymentAwaited, paymentAwaitedWords, paymentFailedBesideThePlan, paymentNeeded, planDateWords, planWords, showsMailLeaseUpgrade, showsTabletSignIn, tabletSignInRejected } from "../gen/app__setup.ts";
 import { AccountActions, type Operation, type PayerPage } from "./graceAccount.vibe";
 import { PayerCode } from "./PayerCode.tsx";
 import { useRuntime } from "./useApp.ts";
@@ -16,11 +16,13 @@ const notReadyHere = `${namesTogether(notReadyCompanies(graceAccountOffers))} ar
 
 const planDay = new Intl.DateTimeFormat(undefined, { dateStyle: "long" });
 
-function planFacts({ standing, until, allowanceBackAt }: GracePlan) {
+function planFacts(plan: GracePlan) {
+  const { standing, until, allowanceBackAt } = plan;
   const dated = planDateWords(standing);
   return [
     { label: "Subscription", value: planWords(standing) },
     ...(dated !== "" && until > 0 ? [{ label: dated, value: planDay.format(until) }] : []),
+    ...(paymentFailedBesideThePlan(plan) ? [{ label: "Your own payment", value: "Didn’t go through" }] : []),
     ...(allowanceBackAt > 0 ? [{ label: "Used up until", value: planDay.format(allowanceBackAt) }] : []),
   ];
 }

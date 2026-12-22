@@ -162,7 +162,7 @@ final class GraceOwnerRead {
   connection.setInstanceFollowRedirects(false);
   connection.setUseCaches(false);
   connection.setConnectTimeout(3000);
-  connection.setReadTimeout(5000);
+  connection.setReadTimeout(endpoint == Endpoint.CHECKOUT ? 30_000 : 5000);
   connection.setRequestProperty("Accept", "application/json");
   if (endpoint != Endpoint.MOBILE_CONFIG) connection.setRequestProperty("Authorization", "Bearer " + owner.token());
   return connection;

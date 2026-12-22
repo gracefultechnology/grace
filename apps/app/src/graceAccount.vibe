@@ -9,7 +9,7 @@ import {
 } from "./accountAuth.egress.vibe"
 import {
   graceAccountBeginSignInCall, graceAccountCleanupLegacyCall, graceAccountConnectGoogleCall, graceAccountDisconnectGoogleCall, graceAccountOpenPaymentPageCall, graceAccountReadGoogleCall, graceAccountSendSignInCodeCall, graceAccountSignOutCall, graceAccountStatusCall,
-  type BillingFacts, type GoogleLink, type GraceAccount, accountDetails, accountDetailsShown, googleAddress, googlePermissions, type GracePlan, type MailLeaseUpgradePhase, Schemas as SetupSchemas, type SecretRedemptionCode, type SecretSignInCode, type TabletAccountDetails, type TabletMailAuthority, hasActiveSubscription, isTheRequestsOwnReturn, Machine as Setup, mayBeginMailLeaseUpgrade, mayCancelMailLeaseUpgrade, mayCleanupLegacySignIn, mayOfferGoogleLink, mayOpenBillingPortal, mayOpenPaymentPage, mayRedeemMembershipCode, mayStartCheckout, mayStartGoogleConsent, mayStartGoogleSignIn, mayUseTabletEmailCode, paymentAwaited, paymentCheckMs, paymentChecks, type PaymentStep, planFrom, planNotRead, readsAccountOnceOnline, type SubscriptionState, tabletAccount, tabletSignInConfirmed, webAccountId
+  type BillingFacts, type GoogleLink, type GraceAccount, type Setup as SetupState, accountCheckMs, accountDetails, accountDetailsShown, accountNeed, accountReadDue, googleAddress, googlePermissions, type GracePlan, type MailLeaseUpgradePhase, Schemas as SetupSchemas, type SecretRedemptionCode, type SecretSignInCode, type TabletAccountDetails, type TabletMailAuthority, hasActiveSubscription, isTheRequestsOwnReturn, keepsReportedAccount, Machine as Setup, mayBeginMailLeaseUpgrade, mayCancelMailLeaseUpgrade, mayCheckAccountAgain, mayCleanupLegacySignIn, mayOfferGoogleLink, mayOpenBillingPortal, mayOpenPaymentPage, mayRedeemMembershipCode, mayStartCheckout, mayStartGoogleConsent, mayStartGoogleSignIn, mayUseTabletEmailCode, paymentAwaited, paymentCheckMs, paymentChecks, paymentPageAnswered, type PaymentStep, planFrom, planNotRead, readsAccountOnceOnline, type SubscriptionState, tabletAccount, tabletMailAccountId, tabletSignInConfirmed, webAccountId
 } from "../gen/app__setup.effect.vibe"
 import { refusedForAccount } from "../gen/app__conversation.effect.vibe"
 import { gracePrivateViewProtectCall } from "../gen/app__shell.effect.vibe"
@@ -125,6 +125,8 @@ type AccountOperation =
   | { kind: "connectGoogle"; expectedEmail: string }
   | { kind: "verifyCode"; provider: CodeProvider; address: string; code: SecretSignInCode }
 export type PayerPage = { readonly url: string; readonly expiresAt: number }
+type PaymentRequest = { readonly accountId: string; readonly idempotencyKey: string }
+type AccountRead = { readonly at: number; readonly answered: boolean }
 export type Operation = AccountOperation | UpgradeOperation
 type Transport = {
   request<P extends AccountRequest>(path: P, method: typeof accountRequests[P], body?: Record<string, string | boolean>): Response!unknown
@@ -193,7 +195,8 @@ function billingFactsOf(snapshot: BillingSnapshot, sellsPlans: boolean): Billing
     retriesUntil: subscription?.dunningEndsAt ?? 0,
     grantEnd: grantEnd ?? 0,
     grantEnded: grant !== null && (grant.revoked || (grant.effectiveUntil !== null && grant.effectiveUntil <= observedAt)),
-    allowanceBackAt: allowance?.state === "open" && !accountUsable(snapshot) ? allowance.resetsAt : 0,
+    allowanceBackAt: allowance?.state === "open" ? allowance.resetsAt : 0,
+    usable: accountUsable(snapshot),
     sellsPlans,
     now: observedAt,
   }
@@ -338,11 +341,16 @@ effect function checkoutPage(response: Response) {
 }
 
 // spec/app/setup.md, "Paying happens on Stripe's own page, which only her tap opens"
-effect function tabletCheckout(plugin: AccountBridge, account: GraceAccount, step: PaymentStep) {
+effect function tabletCheckout(plugin: AccountBridge, account: GraceAccount, step: PaymentStep, unanswered: Ref.Ref<PaymentRequest | undefined>) {
   const member = accountDetails(account)
   if (member.tag !== "TabletAccountKnown" || !mayOpenPaymentPage(account, step, "HerTap")) throw new AccountRequestFailed()
-  const idempotencyKey = try Effect.try(() => webView.window.crypto.randomUUID())
-  return try checkoutPage(try tabletAccountRequest(plugin, { action: "checkout", accountId: member.accountId, idempotencyKey }))
+  const { accountId } = member
+  const held = try Ref.get(unanswered)
+  const idempotencyKey = held?.accountId === accountId ? held.idempotencyKey : (try Effect.try(() => webView.window.crypto.randomUUID()))
+  try Ref.set(unanswered, { accountId, idempotencyKey })
+  const { status, body } = try tabletAccountReply(plugin, { action: "checkout", accountId, idempotencyKey }, "40 seconds")
+  if (paymentPageAnswered(status)) try Ref.set(unanswered, undefined)
+  return try checkoutPage(try acceptedReply(status, body))
 }
 
 effect function openPaymentPage(plugin: AccountBridge, url: string) {
@@ -351,17 +359,21 @@ effect function openPaymentPage(plugin: AccountBridge, url: string) {
   try queryNativeCall(graceAccountOpenPaymentPageCall.instance, nativePlatformFor(graceAccountOpenPaymentPageCall.instance), () => tryPromise(() => open({ url })))
 }
 
-effect function tabletAccountReply(plugin: AccountBridge, request: TabletAccountRequest) {
+effect function tabletAccountReply(plugin: AccountBridge, request: TabletAccountRequest, limit: "10 seconds" | "40 seconds" = "10 seconds") {
   const send = plugin.accountRequest?.bind(plugin)
   if (send === undefined) throw new AccountRequestFailed()
-  const reply = try timeout(tryPromise(() => send(request)), "10 seconds")
+  const reply = try timeout(tryPromise(() => send(request)), limit)
   return try Schema.decodeUnknownEffect(DeviceResponse)(reply)
+}
+
+effect function acceptedReply(status: number, body: string): Response!unknown {
+  if (status < 200 || status >= 300) throw new AccountRequestFailed()
+  return try Effect.try(() => accountReadResponse(status, body))
 }
 
 effect function tabletAccountRequest(plugin: AccountBridge, request: TabletAccountRequest): Response!unknown {
   const { status, body } = try tabletAccountReply(plugin, request)
-  if (status < 200 || status >= 300) throw new AccountRequestFailed()
-  return try Effect.try(() => accountReadResponse(status, body))
+  return try acceptedReply(status, body)
 }
 
 effect function tabletDetails(plugin: AccountBridge, lease: MailLeaseUpgradePhase): TabletAccountDetails!! {
@@ -421,12 +433,80 @@ effect function readTabletGoogleFor(native: boolean, plugin: AccountBridge | und
   return try Effect.try(() => accountReadResponse(status, body))
 }
 
+effect function readLink({ account, previous, hasLocalConnector, quiet, readTabletGoogle }: {
+  account: GraceAccount; previous: SetupState; hasLocalConnector: boolean; quiet: boolean
+  readTabletGoogle: AccountActions.Shape["readTabletGoogle"]
+}): { link: GoogleLink; answered: boolean }!! {
+  const fallback: GoogleLink = hasLocalConnector && previous.googleLink.tag === "GoogleLinkUnknown" ? { tag: "GoogleLinkUnknown" } : { tag: "GoogleLinkUnavailable" }
+  return effect {
+    if (account.tag === "GraceSignedIn")
+      return { link: try googleLink(try accepted(webTransport, "/api/v1/eliza/google/status", "GET"), account.accountId), answered: true }
+    if (account.tag !== "GraceDeviceSignedIn" || account.mailLeaseUpgrade.tag !== "LeaseMailReady")
+      return { link: { tag: "GoogleLinkUnknown" } as const, answered: true }
+    const { accountId, leaseVersion } = account.mailLeaseUpgrade
+    const response = timeout(readTabletGoogle({ accountId, leaseVersion }, "status", {}), "10 seconds") catch () => undefined
+    if (response !== undefined && response.status < 500) return { link: try googleLink(response, accountId), answered: true }
+    return { link: quiet && tabletMailAccountId(previous.graceAccount) === accountId ? previous.googleLink : fallback, answered: false }
+  } catch () => ({ link: fallback, answered: true })
+}
+
+effect function keepReadingTabletAccount({ setup, workspace, plugin, lastRead, awaited, read }: {
+  setup: Setup.Shape; workspace: Workspaces.Shape; plugin: AccountBridge
+  lastRead: Ref.Ref<AccountRead>; awaited: SubscriptionRef.SubscriptionRef<number>
+  read: (quiet: boolean) => GraceAccount!!
+}) {
+  // spec/app/setup.md, "One account state shows at a time, and no internet hides the rest"
+  const online = Stream.filter(Stream.changes(Stream.map(workspace.changes, (w) => w.device.connectivity === "Online")), Boolean)
+  try fork.scoped Stream.runForEach(online, effect () => {
+    if (readsAccountOnceOnline((try setup.get()).graceAccount)) try read(true)
+  })
+  // spec/app/setup.md, "A tablet that stays on keeps reading its account"
+  const readQuietly = effect () => {
+    if ((try workspace.get()).device.connectivity === "Online" && !webView.hidden()) try read(true)
+  }
+  const accountOpens = Stream.filter(Stream.changes(Stream.map(workspace.changes, (w) => accountDetailsShown(w.device))), Boolean)
+  const graceOpens = Stream.filter(Stream.changes(Stream.map(workspace.changes, (w) => w.assistant.presentation !== "Closed")), Boolean)
+  const graceOpensWithANeed = Stream.filter(Stream.mapEffect(graceOpens, () => setup.get()), ({ graceAccount: reported }) => accountNeed(reported) !== "NoAccountNeed")
+  const due = Stream.filter(Stream.mapEffect(Stream.drop(Stream.tick(accountCheckMs), 1), effect () => {
+    const { at, answered } = try Ref.get(lastRead)
+    const now = try Clock.currentTimeMillis
+    return accountReadDue((try setup.get()).graceAccount, answered, now - at, now)
+  }), Boolean)
+  try fork.scoped Stream.runForEach(Stream.mergeAll([
+    Stream.as(accountOpens, undefined), Stream.as(graceOpensWithANeed, undefined), Stream.as(due, undefined),
+  ], { concurrency: "unbounded" }), () => readQuietly())
+  // spec/app/setup.md, "Paying happens on Stripe's own page, which only her tap opens"
+  const paying = Stream.filter(SubscriptionRef.changes(awaited), (count) => count > 0)
+  const returned = Stream.filter(Stream.fromEventListener(webView.document, "visibilitychange"), () => !webView.hidden())
+  try fork.scoped Stream.runDrain(Stream.switchMap(paying, () => {
+    const checks = Stream.mergeAll([
+      Stream.as(returned, undefined),
+      Stream.as(Stream.take(Stream.drop(Stream.tick(paymentCheckMs), 1), paymentChecks), undefined),
+    ], { concurrency: "unbounded" })
+    const answers = Stream.mapEffect(Stream.filter(checks, () => !webView.hidden()), () => read(true))
+    return Stream.takeUntil(answers, (account) => hasActiveSubscription(account) && !paymentAwaited(account))
+  }))
+  // spec/app/conversation.md, "Each speech failure has its own written explanation"
+  const refusals = Stream.filter(Stream.changes(Stream.map(workspace.changes, ({ assistant: { conversation } }) =>
+    refusedForAccount(conversation) ? conversation.messages.length : 0)), (count) => count > 0)
+  try fork.scoped Stream.runForEach(refusals, () => read(true))
+  try fork.scoped Stream.runForEach(
+    Stream.callback<void>((queue) => acquireRelease(
+      Effect.option(tryPromise(() => plugin.addListener("sessionChanged", () => { Queue.offerUnsafe(queue, undefined) }))),
+      (listener) => Option.isSome(listener) ? Effect.ignore(tryPromise(() => listener.value.remove())) : Effect.void,
+    )),
+    () => read(false),
+  )
+}
+
 export const graceAccount = (native: boolean, hasLocalConnector: boolean, plugin: AccountBridge | undefined = activeAccountPlugin()) => Layer.effect(AccountActions, effect {
   const setup = try Setup
   const workspace = try Workspaces
   const gate = try Semaphore.make(1)
   const tabletHandoff = try Semaphore.make(1)
   const awaited = try SubscriptionRef.make(0)
+  const unansweredCheckout = try Ref.make<PaymentRequest | undefined>(undefined)
+  const lastRead = try Ref.make<AccountRead>({ at: try Clock.currentTimeMillis, answered: true })
   const attempt = try Ref.make(native ? undefined : (try pendingDevice()))
   if ((try Ref.get(attempt)) !== undefined) {
     setup.send({ type: "reportTabletSignIn", waiting: true }) catch () => undefined
@@ -440,24 +520,16 @@ export const graceAccount = (native: boolean, hasLocalConnector: boolean, plugin
   const readTabletGoogle = (owner: TabletMailAuthority, route: TabletGoogleRead, query: Record<string, string>) =>
     readTabletGoogleFor(native, plugin, owner, route, query)
 
-  effect function refresh(confirmedLogout = false) {
+  effect function refresh(confirmedLogout = false, quiet = false) {
     const account: GraceAccount = native
       ? (readDeviceAccount(plugin) catch () => ({ tag: "AccountUnavailable" } as const))
       : skipUnconfiguredPreviewSession
         ? ({ tag: "AccountUnavailable" } as const)
         : (readAccount(setup, confirmedLogout) catch () => ({ tag: "AccountUnavailable" } as const))
     const previous = try setup.get()
-    const fallback: GoogleLink = hasLocalConnector && previous.googleLink.tag === "GoogleLinkUnknown" ? { tag: "GoogleLinkUnknown" } : { tag: "GoogleLinkUnavailable" }
-    const link: GoogleLink = effect {
-      if (account.tag === "GraceSignedIn")
-        return try googleLink(try accepted(webTransport, "/api/v1/eliza/google/status", "GET"), account.accountId)
-      if (account.tag === "GraceDeviceSignedIn" && account.mailLeaseUpgrade.tag === "LeaseMailReady") {
-        const { accountId, leaseVersion } = account.mailLeaseUpgrade
-        const response = try timeout(readTabletGoogle({ accountId, leaseVersion }, "status", {}), "10 seconds")
-        return try googleLink(response, accountId)
-      }
-      return { tag: "GoogleLinkUnknown" }
-    } catch () => fallback
+    const { link, answered } = try readLink({ account, previous, hasLocalConnector, quiet, readTabletGoogle })
+    try Ref.set(lastRead, { at: try Clock.currentTimeMillis, answered: answered && !mayCheckAccountAgain(account) })
+    if (quiet && keepsReportedAccount(previous.graceAccount, account)) return previous.graceAccount
     const held = setup.send({ type: native ? "reportGraceAccount" : "reportGraceService", report: account, link }) catch () => undefined
     return held?.state.graceAccount ?? ({ tag: "AccountUnavailable" } as const)
   }
@@ -540,7 +612,7 @@ export const graceAccount = (native: boolean, hasLocalConnector: boolean, plugin
       }
       if (operation.kind === "checkout" || operation.kind === "portal") {
         if (operation.kind === "portal" && !mayOpenPaymentPage(current, "ChangeCard", "HerTap")) return false
-        try openPaymentPage(plugin, operation.kind === "portal" ? `${webOrigin}/#account` : (try tabletCheckout(plugin, current, "PayHere")).destination.href)
+        try openPaymentPage(plugin, operation.kind === "portal" ? `${webOrigin}/#account` : (try tabletCheckout(plugin, current, "PayHere", unansweredCheckout)).destination.href)
         try SubscriptionRef.update(awaited, (count) => count + 1)
         return true
       }
@@ -653,35 +725,8 @@ export const graceAccount = (native: boolean, hasLocalConnector: boolean, plugin
     const visible = Stream.filter(Stream.fromEventListener(webView.document, "visibilitychange"), () => !webView.hidden())
     try fork.scoped Stream.runForEach(visible, () => gate.withPermit(refresh()))
   }
-  if (native && plugin !== undefined) {
-    // spec/app/setup.md, "One account state shows at a time, and no internet hides the rest"
-    const online = Stream.filter(Stream.changes(Stream.map(workspace.changes, (w) => w.device.connectivity === "Online")), Boolean)
-    try fork.scoped Stream.runForEach(online, effect () => {
-      if (readsAccountOnceOnline((try setup.get()).graceAccount)) try gate.withPermit(refresh())
-    })
-    // spec/app/setup.md, "Paying happens on Stripe's own page, which only her tap opens"
-    const paying = Stream.filter(SubscriptionRef.changes(awaited), (count) => count > 0)
-    const returned = Stream.filter(Stream.fromEventListener(webView.document, "visibilitychange"), () => !webView.hidden())
-    try fork.scoped Stream.runDrain(Stream.switchMap(paying, () => {
-      const checks = Stream.mergeAll([
-        Stream.as(returned, undefined),
-        Stream.as(Stream.take(Stream.drop(Stream.tick(paymentCheckMs), 1), paymentChecks), undefined),
-      ], { concurrency: "unbounded" })
-      const read = Stream.mapEffect(Stream.filter(checks, () => !webView.hidden()), () => gate.withPermit(refresh()))
-      return Stream.takeUntil(read, (account) => hasActiveSubscription(account) && !paymentAwaited(account))
-    }))
-    // spec/app/conversation.md, "Each speech failure has its own written explanation"
-    const refusals = Stream.filter(Stream.changes(Stream.map(workspace.changes, ({ assistant: { conversation } }) =>
-      refusedForAccount(conversation) ? conversation.messages.length : 0)), (count) => count > 0)
-    try fork.scoped Stream.runForEach(refusals, () => gate.withPermit(refresh()))
-    try fork.scoped Stream.runForEach(
-      Stream.callback<void>((queue) => acquireRelease(
-        Effect.option(tryPromise(() => plugin.addListener("sessionChanged", () => { Queue.offerUnsafe(queue, undefined) }))),
-        (listener) => Option.isSome(listener) ? Effect.ignore(tryPromise(() => listener.value.remove())) : Effect.void,
-      )),
-      () => gate.withPermit(refresh()),
-    )
-  }
+  if (native && plugin !== undefined)
+    try keepReadingTabletAccount({ setup, workspace, plugin, lastRead, awaited, read: (quiet) => gate.withPermit(refresh(false, quiet)) })
   effect function upgrade(kind: "beginLeaseUpgrade" | "cancelLeaseUpgrade") {
     if (!native || plugin === undefined) return false
     const current = try gate.withPermit(refresh())
@@ -694,7 +739,7 @@ export const graceAccount = (native: boolean, hasLocalConnector: boolean, plugin
 
   const payerPage = () => gate.withPermit(effect {
     if (!native || plugin === undefined) return undefined
-    const { destination, expiresAt } = try tabletCheckout(plugin, try refresh(), "SomeoneElsePays")
+    const { destination, expiresAt } = try tabletCheckout(plugin, try refresh(), "SomeoneElsePays", unansweredCheckout)
     try SubscriptionRef.update(awaited, (count) => count + 1)
     return { url: destination.href, expiresAt }
   }) catch () => undefined
