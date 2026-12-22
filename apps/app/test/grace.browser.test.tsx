@@ -613,14 +613,21 @@ it("Walkthrough UI approval waits for the matching caregiver answer and still re
 // spec/app/billKind.md, "A page proves a payment only by saying so beside a number read from it, and a possible failure is not a failure"
 it.each(["thanks", "paid"] as const)("After my own tap the website's page is not sure yet without a number, and is recorded with exactly its number (%s)", (ending) => walkthroughApproval(false, ending));
 
-async function walkthroughApproval(household: boolean, ending?: "thanks" | "paid") {
+// spec/app/workspace.md, "Her own tap that opens the next page of the task's website keeps the task going"
+it("A page change while her order is under review pauses the task and sends nothing", () => walkthroughApproval(false, "left"));
+
+async function walkthroughApproval(household: boolean, ending?: "thanks" | "paid" | "left") {
   const pointed: string[] = [];
   const dispatched: string[] = [];
   const { secret } = await Effect.runPromise(Effect.provide(signIn(cloud), client));
-  let stage: "login" | "review" | "confirmed" = "login";
+  let stage: "login" | "elsewhere" | "account" | "review" | "confirmed" = "login";
   let domRevision = 1;
   const urlFor = () => stage === "login"
     ? "https://portal.example/pay"
+    : stage === "elsewhere"
+    ? "https://cards.example/offer"
+    : stage === "account"
+    ? "https://portal.example/orders"
     : stage === "review"
       ? "https://portal.example/pay/review"
       : "https://portal.example/pay/confirmed";
@@ -641,7 +648,7 @@ async function walkthroughApproval(household: boolean, ending?: "thanks" | "paid
             blockers: [],
             structuredRegions: {
               complete: true,
-              pageHeading: stage === "login" ? "Sign in" : stage === "review" ? "Review payment" : ending === "thanks" ? "Request received" : "Payment Confirmed",
+              pageHeading: stage === "login" ? "Sign in" : stage === "elsewhere" ? "Card offer" : stage === "account" ? "Your orders" : stage === "review" ? "Review payment" : ending === "thanks" ? "Request received" : "Payment Confirmed",
               cards: [{
                 regionId: "card-0",
                 heading: stage !== "confirmed" ? "Statement Balance" : ending === "thanks" ? "Request received" : "Confirmation #PAY-98421",
@@ -657,6 +664,8 @@ async function walkthroughApproval(household: boolean, ending?: "thanks" | "paid
             },
             elements: stage === "login"
               ? [{ id: "e-pass", tag: "input", type: "password", label: "Password", href: null, inViewport: true, disabled: false, sensitive: "password", form: null, targetSelector: "#pw", consequence: "person_only" }]
+              : stage === "account"
+                ? [{ id: "e-order", tag: "a", role: "link", label: "View order", href: "https://portal.example/pay/review", inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "#order", consequence: "navigate" }]
               : stage === "review"
                 ? [{ id: "e-submit", tag: "button", role: "button", label: "Submit Payment", href: null, inViewport: true, disabled: false, sensitive: null, form: null, targetSelector: "#submit-pay", consequence: "commit" }]
                 : [],
@@ -730,6 +739,15 @@ async function walkthroughApproval(household: boolean, ending?: "thanks" | "paid
       ],
     }),
   }, {
+    said: hostStarted,
+    answer: JSON.stringify({
+      text: "You are signed in. Tap View order.", isQuestion: false, answers: [],
+      actions: [{ kind: "guide", target: "e-order", emphasis: "instruction", title: "Tap View order" }],
+    }),
+  }, {
+    said: hostStarted,
+    answer: JSON.stringify({ text: "Here is your order. Tell me when you are ready to check it.", isQuestion: false, answers: [], actions: [] }),
+  }, {
     said: "I am signed in and on the review page.",
     answer: JSON.stringify({
       text: "Please check the $124.50 order. Does this look right?",
@@ -762,11 +780,17 @@ async function walkthroughApproval(household: boolean, ending?: "thanks" | "paid
   await expect.poll(() => pointed).toEqual(["e-pass"]);
   expect(ui.getByText(/Okay, I’m opening/).query()).toBeNull();
 
-  stage = "review";
-  domRevision += 1;
-  surface.started(urlFor());
-  surface.finished(urlFor());
-  await expect.poll(() => workspace().browser.tabs[0]?.load).toBe("Loaded");
+  const herPage = async (next: typeof stage) => {
+    stage = next;
+    domRevision += 1;
+    surface.started(urlFor());
+    surface.finished(urlFor());
+    await expect.poll(() => {
+      const tab = workspace().browser.tabs[0];
+      return tab === undefined ? undefined : { at: tab.history[tab.cursor], load: tab.load };
+    }).toEqual({ at: urlFor(), load: "Loaded" });
+  };
+  await herPage("elsewhere");
   const continueButton = ui.getByRole("button", { name: "Continue task", exact: true });
   await expect.element(continueButton).toBeVisible();
   await expect.poll(() => {
@@ -786,9 +810,20 @@ async function walkthroughApproval(household: boolean, ending?: "thanks" | "paid
       Math.abs(pausedBox.top - continueBox.top) < 16 &&
       bubbleBox.top >= graceBox.top + 88;
   }).toBe(true);
+  await herPage("login");
+  await expect.element(continueButton).toBeVisible();
   await tap(continueButton);
   await expect.poll(() => workspace().execution.phase).toBe("Observed");
   expect(ui.getByText("Inspect the updated page").query()).toBeNull();
+
+  // spec/app/workspace.md, "Her own tap that opens the next page of the task's website keeps the task going"
+  await herPage("account");
+  await expect.element(ui.getByText("You are signed in. Tap View order.", { exact: true })).toBeVisible();
+  await expect.poll(() => pointed.at(-1)).toBe("e-order");
+  expect({ activity: workspace().assistant.activity, paused: continueButton.query() }).toEqual({ activity: "ReadyForStep", paused: null });
+  await herPage("review");
+  await expect.element(ui.getByText("Here is your order. Tell me when you are ready to check it.", { exact: true })).toBeVisible();
+  expect({ activity: workspace().assistant.activity, paused: continueButton.query() }).toEqual({ activity: "ReadyForStep", paused: null });
 
   await act(() => ui.getByRole("textbox", { name: "Message to Grace" }).fill("I am signed in and on the review page."));
   await tap(ui.getByRole("button", { name: "Send", exact: true }));
@@ -814,6 +849,14 @@ async function walkthroughApproval(household: boolean, ending?: "thanks" | "paid
   await expect.element(approveButton).toHaveAttribute("data-quint", "confirmCommitment");
   expect(pointed).not.toContain("e-submit");
   expect(dispatched).toEqual([]);
+  if (ending === "left") {
+    await herPage("account");
+    await expect.poll(() => workspace().assistant.activity).toBe("Paused");
+    expect(workspace().commitment).toMatchObject({ dispatched: false, confirmed: false, result: "NotSubmitted" });
+    expect(ui.getByRole("button", { name: "I already tapped Place order $124.50", exact: true }).query()).toBeNull();
+    expect({ pointed: pointed.includes("e-submit"), dispatched }).toEqual({ pointed: false, dispatched: [] });
+    return;
+  }
   if (household) {
     await expect.element(approveButton).toBeDisabled();
     const ask = ui.getByRole("button", { name: "Ask my caregiver", exact: true });

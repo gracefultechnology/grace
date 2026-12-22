@@ -1433,8 +1433,10 @@ The host identifies a document change caused by the currently dispatched
 ordinary operation or payment. It records that navigation in the actual
 browser and invalidates the old target. Fresh observation follows within the
 active task. A payment result page continues its existing outcome wait; it
-never becomes another submit. An unexpected change pauses instead. When the
-page in view starts again at the address it already shows, the host names the
+never becomes another submit. A page the person opens with her own tap on the
+task's own website is followed ("Her own tap that opens the next page of the
+task's website keeps the task going"). Any other unexpected change pauses
+instead. When the page in view starts again at the address it already shows, the host names the
 load version it was running, and a report naming any other is refused. A
 payment progress callback must belong to the attached task and an active
 execution. A proof witness showed that an unrelated retained payment could
@@ -1502,6 +1504,73 @@ pure val eval_witness_canReceiveProgress = (
   ("dispatch", { deviceVersion: 7, browserRevision: 3, taskVersion: 1, generation: 1, observation: 1 }, Actuator),
   ("receiveProgress", { deviceVersion: 7, browserRevision: 3, taskVersion: 1, owner: "owner", task: "task", generation: 1,
     observation: 1, commitmentRevision: 0, attempt: 0, kind: OrdinaryProgress, destination: "" }, Host)
+)
+```
+
+### Her own tap that opens the next page of the task's website keeps the task going
+
+While a task goes on, Margaret signs in, taps a link or taps a button on its
+website herself, and the website opens another page of its own. That is the
+next page of the same task, so nothing pauses and nothing asks her to
+continue. The browser records the page, the old target and the old
+observation end, and Grace looks at the new page before she says anything
+about it. Any step she had prepared for the page before is not carried over.
+The host sees that the page changed, not whose finger did it, so following a
+page is never consent and never a step of the task: it sends nothing,
+approves nothing and records no result.
+
+It holds only for the page in view, on the task's own website, while Grace
+waits: with no step of hers queued or running, no guided plan, no website
+question open and no payment, booking or order under review. A page of
+another website pauses the task as before, and so does any page change while
+one of those is open. A paused task stays paused until she resumes it. The
+trusted host decides whether the new address belongs to the task's website.
+
+```quint
+type HerPageMove = { unexpected: UnexpectedNavigation, sameWebsite: bool }
+pure def graceIsWaiting(w: Workspace): bool =
+  (w.assistant.activity == A::ReadyForStep or w.assistant.activity == A::Rechecking or w.assistant.activity == A::UserWait) and
+  X::canInvalidate(w.execution, X::BrowserBridge) and w.execution.phase != X::Queued and w.execution.phase != X::InFlight
+pure def canFollowHerPage(w: Workspace, herMove: HerPageMove, by: WorkspaceActor): bool =
+  canUnexpectedPage(w, herMove.unexpected, by) and mayAssist(w) and herMove.sameWebsite and
+  graceIsWaiting(w) and not(hasNext(w.plan)) and not(reviewIsOpen(w)) and not(heldByWebsite(w))
+pure def followHerPage(w: Workspace, herMove: HerPageMove, by: WorkspaceActor): Workspace = {
+  ...w, browser: B::pageMoved(w.browser, herMove.unexpected.destination),
+  assistant: A::supersede(false, w.assistant),
+  execution: X::invalidate(w.execution, X::BrowserBridge),
+  commitment: if (CM::canInvalidate(w.commitment, T::Host)) CM::invalidate(w.commitment, T::Host) else w.commitment
+}
+pure def lawAnotherWebsiteIsNotFollowed(w: Workspace, herMove: HerPageMove, by: WorkspaceActor): bool =
+  not(herMove.sameWebsite) implies not(canFollowHerPage(w, herMove, by))
+pure def lawNoPageIsFollowedWhileSomethingIsOpen(w: Workspace, herMove: HerPageMove, by: WorkspaceActor): bool =
+  (reviewIsOpen(w) or heldByWebsite(w) or w.assistant.activity == A::Paused or w.assistant.activity == A::DoingWork or
+    w.execution.phase == X::Queued or w.execution.phase == X::InFlight)
+  implies not(canFollowHerPage(w, herMove, by))
+pure def stepFollowingHerPageSendsNothing(before: Workspace, via: str, after: Workspace, out: List[WorkspaceEffect]): bool =
+  via == "followHerPage" implies
+    (out.length() == 0 and after.assistant.activity == A::Rechecking and after.assistant.taskId == before.assistant.taskId and
+      after.assistant.conversation == before.assistant.conversation and after.execution.phase == X::NeedObservation and
+      after.commitment.attempt == before.commitment.attempt and after.commitment.result == before.commitment.result and
+      after.commitment.dispatched == before.commitment.dispatched and not(after.commitment.confirmed))
+pure val herSamePage: HerPageMove = {
+  unexpected: { id: 1, revision: 3, loadVersion: 2, destination: "https://utility.example/updated" }, sameWebsite: true
+}
+pure val herMoveValues = Set(
+  herSamePage, { ...herSamePage, unexpected: { ...herSamePage.unexpected, destination: "" } },
+  { ...herSamePage, unexpected: { ...herSamePage.unexpected, revision: 2 } },
+  { unexpected: { ...herSamePage.unexpected, destination: "https://credit.example" }, sameWebsite: false })
+pure val weight_followHerPage = 16
+pure val eval_witness_canFollowHerPage = (
+  ("setAvailability", { connection: S::Online, reasoning: true, microphone: true, observation: false }, Host),
+  ("changeLifecycle", StartupSucceeded, Host),
+  ("openGrace", Person),
+  ("interact", I::Resize({ expanded: false }), Person),
+  ("visit", S::Browser, Person),
+  ("askAboutPage", { deviceVersion: 6, browserRevision: 1 }, Person),
+  ("begin", { owner: "owner", task: "task", goal: "Read the account", origin: "https://utility.example" }, Person),
+  ("receiveLoad", { id: 1, version: 2, result: B::Loaded, secure: true, endedAt: "https://utility.example" }, Host),
+  ("observe", observed, Host),
+  ("followHerPage", herSamePage, Host)
 )
 ```
 
@@ -3838,7 +3907,7 @@ pure def followWebsite(w: Workspace, website: WR::WebsiteRequests, by: Workspace
 pure val aPermissionWaits: WR::WebsiteRequests = { ...WR::initial, tabs: Set(1), shown: true, nextId: 2,
   asking: List({ id: 1, tab: 1, ask: WR::SitePermission({ origin: "https://clinic.example", kinds: WR::clinicCamera }) }) }
 pure val websiteValues = Set(WR::initial, WR::exampleShown, WR::exampleTwoAsk, WR::exampleAsking, aPermissionWaits)
-pure val heldTaskSteps = Set("observe", "prepare", "dispatch", "verify", "receiveProgress", "completeOrdinary",
+pure val heldTaskSteps = Set("observe", "prepare", "dispatch", "verify", "receiveProgress", "followHerPage", "completeOrdinary",
   "publishGuidance", "setGuidedLink", "offerReadReview", "offerGuidedNameCorrection",
   "confirmGuidedNameCorrection", "resumePublicTab",
   "confirmGuided", "confirmGuidedNamedPage", "confirmGuidedSearch", "confirmGuidedPublicSort",
