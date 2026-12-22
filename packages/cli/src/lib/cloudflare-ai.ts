@@ -184,6 +184,14 @@ export function resolveCloudflareCredentials(options: {
     return { accountId, token: Redacted.make(envToken), source: "env" };
   }
 
+  const effectiveBaseUrl = options.baseUrl ?? process.env.CLOUDFLARE_API_BASE_URL;
+  if (isLoopbackBaseUrl(effectiveBaseUrl)) {
+    return {
+      accountId: accountId || "cf-emulator-account",
+      token: Redacted.make("cf-emulator-token"),
+      source: "loopback",
+    };
+  }
   if (options.forceRefreshWrangler) {
     refreshWranglerOAuth(options.rootDir);
   }
@@ -199,14 +207,6 @@ export function resolveCloudflareCredentials(options: {
         configPath,
       };
     }
-  }
-  const effectiveBaseUrl = options.baseUrl ?? process.env.CLOUDFLARE_API_BASE_URL;
-  if (isLoopbackBaseUrl(effectiveBaseUrl)) {
-    return {
-      accountId: accountId || "cf-emulator-account",
-      token: Redacted.make("cf-emulator-token"),
-      source: "loopback",
-    };
   }
   throw new Error(
     "Cloudflare Workers AI credentials not found. Set CLOUDFLARE_API_TOKEN (and CLOUDFLARE_ACCOUNT_ID) or sign in with Wrangler.",
