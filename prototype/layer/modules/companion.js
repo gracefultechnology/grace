@@ -478,7 +478,8 @@ const button = (label, key, options) => {
   const disabled = settings.disabled ? ' aria-disabled="true"' : '';
   const icon = settings.icon ? axi(settings.icon, 22, 2.2) : '';
   const action = key.startsWith('gx-') ? key : `gx-${key}`;
-  return `<button class="gx-cp-btn${kind}${width}${small}" data-ax="${esc(action)}"${final}${disabled}>${icon}${esc(label)}</button>`;
+  const bind = settings.bind ? ` ${settings.bind}` : '';
+  return `<button class="gx-cp-btn${kind}${width}${small}" data-ax="${esc(action)}"${bind}${final}${disabled}>${icon}${esc(label)}</button>`;
 };
 const tile = (icon, tone) => `<span class="gx-cp-tile${tone ? ` gx-cp-${tone}` : ''}">${axi(icon, 24, 2.2)}</span>`;
 const row = (settings) => {
@@ -1558,7 +1559,7 @@ function reminderSheet(id) {
   ].join('');
   const actions = [
     ...(missed && CALLING_ON ? [button(`Video call ${her()}`, 'cp-call', { kind: 'prom', wide: true, icon: 'video' })] : []),
-    ...(openOrPending ? [button('Mark done', `cp-reminder-done:${entry.id}`, { kind: missed && !CALLING_ON ? 'prom' : '', wide: true, icon: 'check' })] : []),
+    ...(openOrPending ? [button('Mark done', `cp-reminder-done:${entry.id}`, { kind: missed && !CALLING_ON ? 'prom' : '', wide: true, icon: 'check', bind: `data-story='spec/companion/sharedCalendar.md, "Story: Add an appointment or a reminder Margaret sees on her tablet"' data-quint="markReminderDone"` })] : []),
     ...(canSnooze ? [button('Snooze 15m', `cp-reminder-snooze:${entry.id}`, { wide: true, icon: 'clock' })] : []),
     ...(openOrPending && plan ? [button('Skip today', `cp-reminder-skip:${plan.id}`, { wide: true, icon: 'x' })] : []),
     ...(plan ? [button('Edit reminder', `cp-reminder-edit:${plan.id}`, { wide: true, icon: 'pencil', disabled: offline })] : []),
