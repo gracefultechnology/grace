@@ -257,6 +257,25 @@ pure val mValues = Set(
 )
 ```
 
+### A bill ends only on a recorded outcome or on her own words
+
+A bill stays under way while Margaret signs in, reads or asks for other help on its page. It ends when the website's outcome for it is recorded, or when she says so: by "I paid it" or "I'll do it later", which Grace offers in the chat while the bill's page is in view, by ending the task, or by asking for another kind of task ([the preparation](./prep.md), "Asking for another kind of task on the same page ends this preparation and begins that one"). Her answer is sent as her own message and the task ends as one she put down. It is never a website result: nothing is recorded as paid and nothing turns green. Grace has no way to call a bill done herself, and the words of the task's goal are evidence of nothing. Once a bill has ended, by any of these, its rings, its page turns and its rules end with it.
+
+```quint
+type BillEnding = OutcomeRecorded | ShePaidIt | SheWillPayLater | SheEndsTheTask | SheAsksForAnotherTask | GraceThinksItIsDone
+pure def herWordsEndTheBill(ending: BillEnding): bool =
+  ending == ShePaidIt or ending == SheWillPayLater or ending == SheEndsTheTask or ending == SheAsksForAnotherTask
+pure def endsTheBill(ending: BillEnding): bool = ending == OutcomeRecorded or herWordsEndTheBill(ending)
+pure def isAWebsiteResult(ending: BillEnding): bool = ending == OutcomeRecorded
+pure val billAnswers: List[BillEnding] = List(ShePaidIt, SheWillPayLater)
+pure def billAnswerWords(ending: BillEnding): str =
+  if (ending == ShePaidIt) "I paid it" else if (ending == SheWillPayLater) "I'll do it later" else ""
+pure def lawGraceNeverEndsABill(ending: BillEnding): bool = ending == GraceThinksItIsDone implies not(endsTheBill(ending))
+pure def lawHerWordsAreNeverAWebsiteResult(ending: BillEnding): bool = herWordsEndTheBill(ending) implies not(isAWebsiteResult(ending))
+pure def lawTheOfferedAnswersEndTheBill(ending: BillEnding): bool =
+  billAnswers.includes(ending) implies (herWordsEndTheBill(ending) and billAnswerWords(ending) != "")
+```
+
 ## Story: Guide me on any website with the same clear rings
 
 > As Margaret, I want the same help on YouTube, Spotify, Instacart, Uber,

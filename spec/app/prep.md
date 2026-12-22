@@ -360,3 +360,16 @@ pure def stepRetireEndsTheRun(before: Prep, via: str, after: Prep): bool =
 pure def stepVersionNeverGoesBack(before: Prep, after: Prep): bool = after.version >= before.version
 pure def sometimesRetired(b: Prep): bool = b.phase == NoTask and b.version > 0
 ```
+
+### Asking for another kind of task on the same page ends this preparation and begins that one
+
+The person may ask for help signing in and then for help paying the bill on the same page. A request for another kind of task ends the current preparation and begins one of the new kind there, without reloading the page, so that a bill's rules hold from the moment she asks to pay it and stop when she asks to book a visit instead. Plain help on a website is part of whatever she is doing: asking for it during a bill keeps the bill. A submission that may have been sent is settled first; until then no other task begins.
+
+```quint
+pure def kindAfterAsking(current: T::TaskKind, asked: T::TaskKind): T::TaskKind =
+  if (asked == T::WebWalkthrough) current else asked
+pure def startsAnotherTask(current: T::TaskKind, asked: T::TaskKind): bool = kindAfterAsking(current, asked) != current
+pure def billUnderWay(b: Prep): bool = b.phase != NoTask and b.key.kind == T::BillPay
+pure def lawPlainHelpKeepsTheTask(current: T::TaskKind): bool = not(startsAnotherTask(current, T::WebWalkthrough))
+pure def lawAskingToPayAlwaysLeavesABill(current: T::TaskKind): bool = kindAfterAsking(current, T::BillPay) == T::BillPay
+```

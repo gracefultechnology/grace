@@ -592,7 +592,8 @@ export const replyControls = Layer.effect(ReplyControls, effect {
         return result.kind === "Applied"
       }
       case "stageCommitment": {
-        if (Option.isNone(walkthrough)) return false
+        // spec/app/billCues.md, "Only the person presses the bill page's buttons"
+        if (Option.isNone(walkthrough) || (try walkthrough.value.stagingRefusal()) !== undefined) return false
         const owner = walkthroughOwner((try setup.get()).graceAccount)
         const latest = try desk.get()
         const summaryPage = (try walkthrough.value.currentSummary()) ?? (try walkthrough.value.observe())

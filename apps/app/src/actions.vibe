@@ -330,10 +330,10 @@ effect function performWalkthroughAction(
   const words = s.workspace.assistant.conversation.messages.findLast((message) => message.author === "HumanMessage")?.text ?? ""
   const owner = walkthroughOwner((try setup.get()).graceAccount)
   // spec/app/billCues.md, "Only the person presses the bill page's buttons"
-  const onBill = try guide.billTask()
-  const autoStage = !hasExplicitStage && !onBill
-  if (onBill && (action.kind === "stageCommitment" || action.kind === "approveCommitment")) {
-    return { outcome: "OwnerRefused", detail: "On a bill the person taps the website's own buttons: point at the button with guide (emphasis instruction) and ask them to tap it." }
+  const refusal = try guide.stagingRefusal()
+  const autoStage = !hasExplicitStage && refusal === undefined
+  if (refusal !== undefined && (action.kind === "stageCommitment" || action.kind === "approveCommitment")) {
+    return { outcome: "OwnerRefused", detail: refusal }
   }
   switch (action.kind) {
     case "beginTask": {
@@ -342,7 +342,7 @@ effect function performWalkthroughAction(
         s.workspace.commitment.stage === "Empty" &&
         action.site === undefined &&
         (s.pageSummary !== undefined || (activeTabUrl !== "" && sameSiteOrigin(activeTabUrl, s.workspace.execution.origin)))
-      if (beginOnly && alreadyActiveOnPage) {
+      if (beginOnly && alreadyActiveOnPage && !(try guide.asksForAnotherTask(action.task))) {
         return {
           outcome: "OwnerRefused",
           detail: "The walkthrough is already active on this page — do NOT emit beginTask again; emit walkthroughStep (click, fill, select) for the next control in Visible controls.",

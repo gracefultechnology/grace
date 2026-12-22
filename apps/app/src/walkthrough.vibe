@@ -16,6 +16,7 @@ import {
   type ClashConsent,
   type FillBy,
   type Prep,
+  billUnderWay,
   canAdoptFormChoice,
   canChoose,
   canChooseClash,
@@ -24,7 +25,9 @@ import {
   canDisputeFacts,
   canInspectAccess,
   canReadFacts,
+  kindAfterAsking,
   machine as prepMachine,
+  startsAnotherTask,
 } from "../gen/app__prep.effect.vibe"
 import { siteGraceMayFill, siteGraceMayTap } from "../gen/app__billCues.ts"
 import { personOnlyPress, siteElementsOf } from "./billPage.ts"
@@ -211,6 +214,8 @@ export service Walkthrough {
   trajectory(): readonly WalkthroughTrajectoryEntry[]!!
   pageObservation(): (ObservedPage | undefined)!!
   billTask(): boolean!!
+  stagingRefusal(): (string | undefined)!!
+  asksForAnotherTask(kind: WalkthroughTaskKind): boolean!!
   onBillSite(): boolean!!
   caregiver(): HouseholdCaregiver!!
   walkthroughTask(): boolean!!
@@ -933,6 +938,20 @@ effect function openSite(deps: WalkthroughDeps, request: BeginWalkthroughRequest
   try PubSub.publish(deps.opened, `You opened ${company}’s website and its page has finished loading. Tell the person it’s open, then the one next step.`)
 }
 
+// spec/app/prep.md, "Ending a task discards its preparation, keeps its subject and lets nothing from it come back"
+effect function retirePrep(deps: WalkthroughDeps) {
+  const prep = try deps.prep.get()
+  if (prep.phase !== "NoTask") deps.prep.send({ type: "retire", expectedVersion: prep.version }, sentBy("Host")) catch () => undefined
+}
+
+// spec/app/prep.md, "Asking for another kind of task on the same page ends this preparation and begins that one"
+effect function taskAsked(deps: WalkthroughDeps, requested: WalkthroughTaskKind): { readonly kind: TaskKind; readonly another: boolean }!! {
+  const held = try deps.prep.get()
+  const asked = specTaskKind(requested)
+  if (held.phase === "NoTask") return { kind: asked, another: false }
+  return try Effect.orDie(Effect.try(() => ({ kind: kindAfterAsking(held.key.kind, asked), another: startsAnotherTask(held.key.kind, asked) })))
+}
+
 effect function startTask(deps: WalkthroughDeps, request: BeginWalkthroughRequest, site: URL | undefined): boolean!! {
   if (privateSurfaceActive(try deps.workspace.get())) return false
   let w = request.watch === false ? try deps.workspace.get() : try ensureCompact(deps)
@@ -942,13 +961,14 @@ effect function startTask(deps: WalkthroughDeps, request: BeginWalkthroughReques
   const opening = site !== undefined && !(shown && sameLoadedSite(shown, site))
   const parsed = opening ? site : shown
   if (!parsed || !isSecureOrLoopbackUrl(parsed.href)) return false
-  if (!opening && w.execution.phase !== "Idle" && w.execution.phase !== "Paused" && w.commitment.stage === "Empty" &&
-      originPermitted(parsed.href, w.execution.origin, extraOrigins)) {
+  const samePage = !opening && w.execution.phase !== "Idle" && originPermitted(parsed.href, w.execution.origin, extraOrigins)
+  const { kind, another } = samePage ? try taskAsked(deps, request.kind) : { kind: specTaskKind(request.kind), another: false }
+  if (samePage && !another && w.execution.phase !== "Paused" && w.commitment.stage === "Empty") {
     try observeCurrent(deps)
     return true
   }
-  if (w.execution.phase !== "Idle" && w.commitment.stage === "Empty" &&
-      (opening || w.execution.phase === "Paused" || !originPermitted(parsed.href, w.execution.origin, extraOrigins)) &&
+  if (w.execution.phase !== "Idle" && (w.commitment.stage === "Empty" || (another && w.commitment.stage === "Resolved")) &&
+      (!samePage || another || w.execution.phase === "Paused") &&
       enabled(w, { type: "abandonTask" }, "Person")) {
     dispatchAgentAction(
       declineCommitmentAction,
@@ -974,14 +994,11 @@ effect function startTask(deps: WalkthroughDeps, request: BeginWalkthroughReques
           (event, by) => deps.workspace.send(event, by),
         ) catch () => undefined)
   if (started === undefined) return false
-  const currentPrep = try deps.prep.get()
-  if (currentPrep.phase !== "NoTask") {
-    deps.prep.send({ type: "retire", expectedVersion: currentPrep.version }, sentBy("Host")) catch () => undefined
-  }
+  try retirePrep(deps)
   const account = request.account ?? "active-session"
   try Ref.set(deps.matchedAccount, account)
   const subject: Subject = {
-    kind: specTaskKind(request.kind),
+    kind,
     owner: request.owner,
     origin: parsed.origin,
     account,
@@ -1198,8 +1215,6 @@ effect function refuseStep(
   })
   return { kind: "Refused", reason }
 }
-
-const billUnderWay = (prep: { readonly phase: string; readonly key: { readonly kind: string } }) => prep.phase !== "NoTask" && prep.key.kind === "BillPay"
 
 effect function executeStep(deps: WalkthroughDeps, request: StepWalkthroughRequest): WalkthroughStepOutcome!! {
   const startedAt = try Clock.currentTimeMillis
@@ -2039,6 +2054,14 @@ export const walkthrough = Layer.provide(
       const held = try Ref.getAndSet(deps.held, undefined)
       if (held !== undefined) try PubSub.publish(deps.opened, held)
     })
+    // spec/app/prep.md, "Story: End a task when it is finished or no longer wanted"
+    const over = (w: Workspace) => w.assistant.activity === "Finished" || w.assistant.activity === "NoTask"
+    try fork.scoped Stream.runForEach(Stream.drop(Stream.changes(Stream.map(deps.workspace.changes, over)), 1), effect (ended) => {
+      if (!ended) return
+      const prep = try deps.prep.get()
+      if (prep.phase === "NoTask" || !over(try deps.workspace.get())) return
+      deps.prep.send({ type: "retire", expectedVersion: prep.version }, sentBy("Host")) catch () => undefined
+    })
     return {
       hand: SubscriptionRef.changes(deps.hand),
       opened: Stream.fromPubSub(deps.opened),
@@ -2081,7 +2104,10 @@ export const walkthrough = Layer.provide(
           sentBy(declineCommitmentAction.instance.as),
           (event, by) => deps.workspace.send(event, by),
         ) catch () => undefined
-        if (abandoned !== undefined) return w0.commitment.stage !== "Empty"
+        if (abandoned !== undefined) {
+          try retirePrep(deps)
+          return true
+        }
         const stopped = deps.workspace.send({ type: "stop" }, sentBy("Person")) catch () => undefined
         return stopped !== undefined && w0.commitment.stage !== "Empty"
       },
@@ -2115,7 +2141,9 @@ export const walkthrough = Layer.provide(
         if (!canRetryCommitment(w, "Person")) return false
         return (deps.workspace.send({ type: "retryCommitment" }, sentBy("Person")) catch () => undefined) !== undefined
       },
+      // spec/app/billCues.md, "A bill ends only on a recorded outcome or on her own words"
       complete: effect (evidence) => {
+        if (try Effect.map(deps.prep.get(), billUnderWay)) return false
         const w = try deps.workspace.get()
         const completed = deps.workspace.send({
           type: "completeOrdinary",
@@ -2131,15 +2159,15 @@ export const walkthrough = Layer.provide(
             observation: w.execution.observation,
           },
         }, sentBy("Host")) catch () => undefined
-        if (completed !== undefined) try Ref.set(deps.notedDetails, [])
+        if (completed !== undefined) {
+          try Ref.set(deps.notedDetails, [])
+          try retirePrep(deps)
+        }
         return completed !== undefined
       },
       prepState: () => deps.prep.get(),
       beginPrep: effect (subject, evidence) => {
-        const currentPrep = try deps.prep.get()
-        if (currentPrep.phase !== "NoTask") {
-          deps.prep.send({ type: "retire", expectedVersion: currentPrep.version }, sentBy("Host")) catch () => undefined
-        }
+        try retirePrep(deps)
         return (deps.prep.send({ type: "begin", key: subject, evidence }, sentBy("Person")) catch () => undefined) !== undefined
       },
       inspectPrepAccess: effect (access) => {
@@ -2189,6 +2217,10 @@ export const walkthrough = Layer.provide(
       trajectory: () => Ref.get(deps.trace),
       pageObservation: () => SubscriptionRef.get(deps.lastObservation),
       billTask: () => Effect.map(deps.prep.get(), billUnderWay),
+      // spec/app/billCues.md, "Only the person presses the bill page's buttons"
+      stagingRefusal: () => Effect.map(deps.prep.get(), (prep) => billUnderWay(prep)
+        ? "On a bill the person taps the website's own buttons: point at the button with guide (emphasis instruction) and ask them to tap it." : undefined),
+      asksForAnotherTask: (kind) => Effect.map(taskAsked(deps, kind), ({ another }) => another),
       // spec/app/billCues.md, "Only the person presses the bill page's buttons"
       onBillSite: effect () => {
         const prep = try deps.prep.get()

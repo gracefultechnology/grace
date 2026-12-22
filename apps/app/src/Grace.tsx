@@ -8,10 +8,12 @@ import {
 import { startingNotice, unansweredNotice } from "@repo/platform";
 import { Effect, Exit } from "effect";
 import { Fragment, memo, type ReactNode, useCallback, useMemo, useRef, useState } from "react";
+import { billAnswers, billAnswerWords } from "../gen/app__billCues.ts";
 import { mayPointAtSubmit } from "../gen/app__commitment.ts";
 import { commitmentStatuses } from "./commitmentStatus.ts";
 import { showsOutage } from "../gen/app__conversation.ts";
 import type { Pace } from "../gen/app__preferences.ts";
+import { billUnderWay } from "../gen/app__prep.ts";
 import type { Connectivity } from "../gen/app__shell.ts";
 import { networkStepEvent, networkStepWords } from "./noInternet.ts";
 import { mayReadManaged, type Setup } from "../gen/app__setup.ts";
@@ -605,6 +607,7 @@ function WalkthroughPrepControls({
   onDisputeFacts,
   onDecideFill,
   onComplete,
+  onEndBill,
 }: {
   hasPlan: boolean;
   prep: ReturnType<typeof useWalkthroughPrep>;
@@ -613,8 +616,10 @@ function WalkthroughPrepControls({
   onDisputeFacts: () => void;
   onDecideFill: (choice: "GraceFills" | "PersonFills") => void;
   onComplete: (summary: string) => void;
+  onEndBill: (words: string) => void;
 }) {
   if (hasPlan) return null;
+  const working = workspace.execution.phase === "Observed" && workspace.commitment.stage === "Empty";
   return (
     <>
       {prep.phase === "Choosing" && !prep.factsConfirmed && (
@@ -629,7 +634,12 @@ function WalkthroughPrepControls({
           <AnswerChip onClick={() => onDecideFill("PersonFills")}>I’ll fill it myself</AnswerChip>
         </AnswerChips>
       )}
-      {workspace.execution.phase === "Observed" && workspace.commitment.stage === "Empty" && workspace.assistant.goal !== "" && (
+      {working && billUnderWay(prep) && (
+        <AnswerChips>{billAnswers.map(billAnswerWords).map((words) =>
+          <AnswerChip key={words} data-story='spec/app/billCues.md, "A bill ends only on a recorded outcome or on her own words"' data-quint="billAnswers"
+            onClick={() => onEndBill(words)}>{words}</AnswerChip>)}</AnswerChips>
+      )}
+      {working && !billUnderWay(prep) && workspace.assistant.goal !== "" && (
         <AnswerChips>
           <AnswerChip onClick={() => onComplete(workspace.assistant.goal)}>Mark task done</AnswerChip>
         </AnswerChips>
@@ -771,13 +781,18 @@ function GracePanel({ top, open, onClosed, onHeightChange }: { top: number; open
     (assistant.activity === "ReadyForStep" || assistant.activity === "Rechecking") && assistant.replacementId === "" &&
     conversation.turn === "Ready" && !conversation.question;
   const scopeKey = `${owner}|${assistant.taskId}|${assistant.workVersion}|${conversation.generation}|${next}|${device.contextVersion}|${browser.revision}`;
-  const endTask = () => {
+  const endTaskSaying = (words: string) => {
     setEndFailure(undefined);
     const finish = async () => {
-      if (!(await closeInterruptedDraft()) || Exit.isFailure(await send(abandon))) setEndFailure(scopeKey);
+      if (!(await closeInterruptedDraft()) || Exit.isFailure(await send(abandon))) return setEndFailure(scopeKey);
+      if (words === "") return;
+      await send({ type: "interact", input: { tag: "TypeIntoChat" } });
+      await send({ type: "interact", input: { tag: "EditDraft", text: words } });
+      await say({ tag: "SendDraft", revision: current().assistant.conversation.draftRevision });
     };
     void finish().catch(() => setEndFailure(scopeKey));
   };
+  const endTask = () => endTaskSaying("");
   const guideKey = ownsPlan && mayGuideReadLink(workspace) ? scopeKey : "";
   const checked = canCheck && stepCheck?.key === scopeKey ? stepCheck : undefined;
   const checking = checked !== undefined && checked.result === undefined;
@@ -903,6 +918,7 @@ function GracePanel({ top, open, onClosed, onHeightChange }: { top: number; open
             onDisputeFacts={() => void disputePrepFacts()}
             onDecideFill={(choice) => void decidePrepFill(choice)}
             onComplete={(goal) => void completeWalkthrough(goal)}
+            onEndBill={endTaskSaying}
           />
           {!hasPlan && <WalkthroughSection workspace={workspace} canAbandon={can(abandon)} onContinue={() => void continueWalkthrough()} onAbandon={endTask} />}
           {!resolvedSuperseded && commitmentCard}

@@ -1371,6 +1371,62 @@ it("On the tablet an answer she has already spoken past draws no ring", async ()
   expect(guided.shown.slice(before).map(({ guidance }) => guidance.kind)).toEqual(["show"]);
 });
 
+const billUnderWayOn = ({ runtime }: TabletBill) => runtime.runPromise(Effect.flatMap(Walkthrough, (guide) => guide.billTask()));
+
+// spec/app/billCues.md, "A bill ends only on a recorded outcome or on her own words"
+it.each(["I paid it", "I'll do it later"])("On a bill Grace offers her own words to end it, and %s is kept as her message and never as a payment", async (words) => {
+  const bank = "https://riverside.example/bill/";
+  const bill = await payBillOnTablet(bank, signedInTablet("bill-owner", "bill-lease"));
+  await expect.poll(() => bill.workspace().execution.phase).toBe("Observed");
+  expect(await billUnderWayOn(bill)).toBe(true);
+  expect(bill.ui.getByRole("button", { name: "Mark task done", exact: true }).query()).toBeNull();
+  const answer = bill.ui.getByRole("button", { name: words, exact: true });
+  await expect.element(answer).toHaveAttribute("data-story", 'spec/app/billCues.md, "A bill ends only on a recorded outcome or on her own words"');
+  await expect.element(answer).toHaveAttribute("data-quint", "billAnswers");
+  const index = bill.requests.length;
+  await tap(answer);
+  await expect.poll(() => bill.requests.length).toBe(index + 1);
+  expect(sentTurn(bill.requests[index].body).said).toBe(words);
+  await bill.reply(index, "Thank you for telling me.");
+  expect(bill.workspace().assistant).toMatchObject({ activity: "Finished", outcome: "Abandoned", evidence: "" });
+  expect(bill.workspace().assistant.conversation.messages.findLast(({ author }) => author === "HumanMessage")?.text).toBe(words);
+  expect(bill.workspace().commitment.stage).toBe("Empty");
+  await expect.poll(() => billUnderWayOn(bill)).toBe(false);
+  await bill.visit("confirmation", bank + "confirmation.html");
+  await expect.poll(() => bill.workspace().browser.tabs[0]?.load).toBe("Loaded");
+  await bill.say("What is this page?");
+  await expect.poll(() => bill.requests.length).toBe(index + 2);
+  expect(sentTurn(bill.requests[index + 1].body).said).toBe("What is this page?");
+  expect(bill.shown.some(({ guidance }) => "tone" in guidance && guidance.tone === "success")).toBe(false);
+  expect(bill.pressed).toEqual([]);
+});
+
+// spec/app/prep.md, "Asking for another kind of task on the same page ends this preparation and begins that one"
+// spec/app/billCues.md, "Only the person presses the bill page's buttons"
+it("On the tablet help with signing in becomes a bill when she asks to pay it, and Grace cannot review the payment for her", async () => {
+  const bank = "https://riverside.example/bill/";
+  const bill = await payBillOnTablet(bank, signedInTablet("bill-owner", "bill-lease"), "WebWalkthrough");
+  expect(await billUnderWayOn(bill)).toBe(false);
+  const index = bill.requests.length;
+  await bill.say("Help me pay my bill.");
+  await expect.poll(() => bill.requests.length).toBe(index + 1);
+  await bill.reply(index, "I'll go through the bill with you.", [{ kind: "beginTask", task: "PayBill", goal: "Pay my Riverside Power bill" }]);
+  await tap(bill.ui.getByRole("button", { name: "Start guided walkthrough", exact: true }));
+  await expect.poll(() => billUnderWayOn(bill)).toBe(true);
+  await graceSaysNextStep(bill, "review", bank + "review.html?amount=84.12", "Please check the details.");
+  await expect.poll(() => bill.cue()).toMatchObject({ at: "amount", text: "Check these details", drawn: true });
+
+  const next = bill.requests.length;
+  await bill.say("Pay it for me.");
+  await expect.poll(() => bill.requests.length).toBe(next + 1);
+  await bill.reply(next, "Let's review it.", [{ kind: "stageCommitment", summary: "Pay Riverside Power $84.12", target: "Pay now" }]);
+  await tap(bill.ui.getByRole("button", { name: "Review before submitting", exact: true }));
+  await expect.element(bill.ui.getByText("Grace can’t complete that action here.")).toBeVisible();
+  expect(await billUnderWayOn(bill)).toBe(true);
+  expect(bill.workspace().commitment.stage).toBe("Empty");
+  expect(bill.pressed).toEqual([]);
+});
+
 const checkWithSusan = "Check with Susan before you tap Submit payment.";
 const cannotCheckNow = "I can't check right now whether this bill needs an OK. You can still tap Submit payment yourself.";
 const membershipDenied = (reason: string) => ({ status: 403, body: { error: "care_circle_membership_denied", reason } });

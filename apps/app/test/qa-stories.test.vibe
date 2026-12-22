@@ -1003,6 +1003,78 @@ describe("Grace story-driven QA coverage", () => {
     }
   })
 
+  // spec/app/prep.md, "Asking for another kind of task on the same page ends this preparation and begins that one"
+  it.effect("Asking to pay a bill during other help on the same page begins the bill, and plain help keeps it", () => effect {
+    const url = "https://utility.example/pay"
+    provide walkthroughLayer(url, "Pay Bill", "e-pay", "Pay Now") {
+      const desk = try readyWorkspaceWithLoadedSite(url)
+      const guide = try Walkthrough
+      try guide.begin({ kind: "WebWalkthrough", goal: "Sign in", owner: "owner-1" })
+      const signingIn = try guide.billTask()
+      const allowedBefore = try guide.stagingRefusal()
+      const asksToPay = try guide.asksForAnotherTask("PayBill")
+      const tab = Browser.activeTab((try desk.get()).browser)
+      const paying = try guide.begin({ kind: "PayBill", goal: "Pay my bill", owner: "owner-1" })
+      const onBill = try guide.billTask()
+      const refusal = try guide.stagingRefusal()
+      const during = try desk.get()
+      const asksForHelp = try guide.asksForAnotherTask("WebWalkthrough")
+      try guide.begin({ kind: "WebWalkthrough", goal: "Sign in", owner: "owner-1" })
+      const stillOnBill = try guide.billTask()
+      const goalAfterHelp = (try desk.get()).assistant.goal
+      const booking = try guide.begin({ kind: "BookAppointment", goal: "Book a visit", owner: "owner-1" })
+      const kindAfterBooking = (try guide.prepState()).key.kind
+      const refusalAfterBooking = try guide.stagingRefusal()
+      try Effect.try(() => {
+        assert.isFalse(signingIn)
+        assert.isUndefined(allowedBefore)
+        assert.isTrue(asksToPay)
+        assert.isTrue(paying)
+        assert.isTrue(onBill)
+        assert.isDefined(refusal)
+        assert.equal(during.assistant.goal, "Pay my bill")
+        assert.deepEqual(Browser.activeTab(during.browser), tab)
+        assert.isFalse(asksForHelp)
+        assert.isTrue(stillOnBill)
+        assert.equal(goalAfterHelp, "Pay my bill")
+        assert.isTrue(booking)
+        assert.equal(kindAfterBooking, "AppointmentBooking")
+        assert.isUndefined(refusalAfterBooking)
+      })
+    }
+  })
+
+  // spec/app/billCues.md, "A bill ends only on a recorded outcome or on her own words"
+  it.effect("A bill is never completed with the goal as evidence, and ends with its preparation when she ends the task", () => effect {
+    const url = "https://utility.example/pay"
+    provide walkthroughLayer(url, "Pay Bill", "e-pay", "Pay Now") {
+      const desk = try readyWorkspaceWithLoadedSite(url)
+      const guide = try Walkthrough
+      try guide.begin({ kind: "PayBill", goal: "Pay my bill", owner: "owner-1" })
+      try guide.observe()
+      const completed = try guide.complete("Pay my bill")
+      const afterComplete = try guide.billTask()
+      const declined = try guide.declineCommitment()
+      const afterDecline = try guide.billTask()
+      try guide.begin({ kind: "PayBill", goal: "Pay my bill", owner: "owner-1" })
+      const again = try guide.billTask()
+      try desk.send({ type: "abandonTask" }, sentBy("Person"))
+      const ended = try Stream.runHead(Stream.filter(guide.prepChanges, (prep) => prep.phase === "NoTask"))
+      const over = try desk.get()
+      try Effect.try(() => {
+        assert.isFalse(completed)
+        assert.isTrue(afterComplete)
+        assert.isTrue(declined)
+        assert.isFalse(afterDecline)
+        assert.isTrue(again)
+        assert.isTrue(Option.isSome(ended))
+        assert.equal(over.assistant.outcome, "Abandoned")
+        assert.equal(over.assistant.evidence, "")
+        assert.equal(over.commitment.stage, "Empty")
+      })
+    }
+  })
+
   // spec/app/request.md, "Story: Each yes counts once, for what she was shown"
   it.live("request spends consent once and refuses reuse on a newer turn", () => effect {
     try Effect.sync(() => webView.window.localStorage.clear())
