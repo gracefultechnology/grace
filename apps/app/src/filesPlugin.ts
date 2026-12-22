@@ -11,6 +11,8 @@ export interface FileAttachment {
   subject?: string;
 }
 
+export const encodedFileLimit = 4 * Math.ceil((20 * 1024 * 1024) / 3);
+
 export interface FilesPort {
   open(input?: { owner: string }): Promise<unknown>;
   close(input: { lease: string }): Promise<void>;

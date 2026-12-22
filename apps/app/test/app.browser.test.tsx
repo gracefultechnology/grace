@@ -1102,6 +1102,10 @@ it('Return to owned Google mail and calendar (spec/app/setup.md, "Story: Read th
   const pdf = { partId: "3", name: "Original receipt.pdf", mimeType: "application/pdf", size: pdfBytes.length, supported: true };
   const pdfHash = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(pdfBytes))),
     (byte) => byte.toString(16).padStart(2, "0")).join("");
+  const lockedBytes = "%PDF-1.4\ntrailer\n<< /Encrypt 1 0 R >>\n%%EOF\n".padEnd(pdfBytes.length);
+  const lockedHash = Array.from(new Uint8Array(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(lockedBytes))),
+    (byte) => byte.toString(16).padStart(2, "0")).join("");
+  let pdfLocked = false;
   const ticket = "12ab34cd";
   const photoParts = await Promise.all(Object.entries(photos).map(async ([name, dataBase64], index) => {
     const bytes = Uint8Array.from(atob(dataBase64), (character) => character.charCodeAt(0));
@@ -1236,7 +1240,7 @@ it('Return to owned Google mail and calendar (spec/app/setup.md, "Story: Read th
         if (api.searchParams.get("partId") === pdf.partId) {
           expect(Object.fromEntries(api.searchParams)).toEqual({ messageId: mail.externalId, grantId: grant, historyId: "8", partId: pdf.partId });
           return reply({ ...pdf, version: 1, accountId: attachmentOwner, organizationId: "grace-org", grantId: grant, messageId: mail.externalId,
-            historyId: "8", dataBase64: btoa(pdfBytes), sha256: pdfHash, deviceTransfer: ticket });
+            historyId: "8", dataBase64: btoa(pdfLocked ? lockedBytes : pdfBytes), sha256: pdfLocked ? lockedHash : pdfHash, deviceTransfer: ticket });
         }
         expect(Object.fromEntries(api.searchParams)).toEqual({ messageId: mail.externalId, grantId: grant, historyId: "8", partId: attachment.partId });
         return reply({ ...attachment, version: 1, accountId: attachmentOwner, messageId: mail.externalId, historyId: "8",
@@ -1409,6 +1413,13 @@ it('Return to owned Google mail and calendar (spec/app/setup.md, "Story: Read th
       expect(await fetch(pdfUrl).then((response) => response.text())).toBe(pdfBytes);
       await act(() => original.getByRole("button", { name: "Close attachment" }).click());
     } finally { android.mockRestore(); }
+    // spec/app/files.md, "A file that cannot be added says why in one plain line"
+    pdfLocked = true;
+    await act(() => openOriginal.nth(2).click());
+    await tap("Save to Documents");
+    await expect.element(page.getByText("This paper can’t be added because it is locked with a password.", { exact: true })).toBeVisible();
+    pdfLocked = false;
+    await tap("Close attachment");
     await act(() => openOriginal.nth(2).click());
     filesScope = "8".repeat(64);
     await tap("Save to Documents");
@@ -1425,7 +1436,7 @@ it('Return to owned Google mail and calendar (spec/app/setup.md, "Story: Read th
     const lease = Schema.decodeUnknownSync(FileLease)(await storage.open({ owner: filesOwner }));
     try {
       const catalog = Schema.decodeUnknownSync(FileCatalog)(await storage.list(lease));
-      expect(catalog.entries.map((entry) => entry.name)).toEqual([pdf.name]);
+      expect(catalog.entries).toMatchObject([{ name: pdf.name, from: mail.from, subject: mail.subject }]);
     } finally { await storage.close(lease); }
     badPhoto = false;
     await tap("Save all photos to Photos");

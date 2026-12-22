@@ -13,7 +13,7 @@ import { type AccountBridge } from "./accountPlugin.ts"
 import { activeAccountPlugin, webView } from "./surfacePlugin.ts"
 import type { Attached } from "./connector.vibe"
 import { HeldFile } from "./instances.vibe"
-import type { FilesPort } from "./filesPlugin.ts"
+import { encodedFileLimit, type FilesPort } from "./filesPlugin.ts"
 import { browserFiles } from "./webFiles.vibe"
 
 export const fileId = Schema.String.check(Schema.isPattern(/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/))
@@ -69,7 +69,7 @@ export function refusedAs(cause: unknown): FileFeedback | undefined {
   const code = cause instanceof NotAdded ? cause.code : ""
   return code === "cancelled" ? undefined : refusals[code] ?? "AddFailed"
 }
-const picture = Schema.String.check(Schema.isMaxLength(6_990_560), Schema.isPattern(/^data:(?:image\/(?:jpeg|png|webp)|application\/pdf);base64,[A-Za-z0-9+/]+=*$/))
+const picture = Schema.String.check(Schema.isMaxLength(encodedFileLimit + 32), Schema.isPattern(/^data:(?:image\/(?:jpeg|png|webp)|application\/pdf);base64,[A-Za-z0-9+/]+=*$/))
 export schema Preview { id: fileId; page: Schema.Int; image: picture }
 schema Content { id: fileId; mimeType: Schema.NonEmptyString; data: Schema.NonEmptyString }
 export const completion = Schema.decodeUnknownEffect(Schema.Struct({ id: fileId }))
