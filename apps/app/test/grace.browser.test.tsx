@@ -27,7 +27,7 @@ import { pageCommand } from "@elizaos/os/browser/runtime/page-command.mjs";
 import { pageGuidance } from "@elizaos/os/browser/runtime/page-guidance.mjs";
 import { androidPagePluginAtItsBoundary, launch, launchTablet } from "./journey.tsx";
 import { deviceAgent, sentTurn } from "./appBrowserHelpers.tsx";
-import { tabletShows } from "../src/agentTurn.ts";
+import { saidEarlier, tabletShows } from "../src/agentTurn.ts";
 import { Conversation } from "../src/conversation.vibe";
 import { application } from "../src/app.vibe";
 import { signedInTablet } from "./tabletAccount.ts";
@@ -1104,6 +1104,49 @@ it("Path B warms on open, ignores provisional tokens, streams settled reply text
     path: `/api/conversations/${created[0].id}/messages/msg-barge-1/heard`,
     body: { heardText: finalText.slice(0, 25).trim() },
   }]);
+});
+
+// spec/app/conversation.md, "Each turn sends a bounded window of the transcript"; spec/app/conversation.md, "A deliberate new conversation clears the old view but never reuses callback tokens"
+it("A failed answer keeps her conversation, a lost one is told the earlier exchange once, and New conversation starts empty", async () => {
+  const replies = new Map([["My sister is Anne", "What a lovely name."], ["What was her name", "Her name is Anne."], ["And where does she live", "You have not told me."]]);
+  const { agent, requests, created, refused, stopped, busy } = deviceAgent((_, text) => {
+    const said = sentTurn({ text }).said ?? "";
+    return said === "When is her birthday" ? Promise.reject(new Error("The model failed")) :
+      Promise.resolve(JSON.stringify({ text: replies.get(said) ?? "All right.", isQuestion: false, answers: [], actions: [] }));
+  });
+  const runtime = ManagedRuntime.make(application(undefined, undefined, { native: true, agent }));
+  await mount(runtime);
+  const read = () => runtime.runSync(Effect.flatMap(Workspaces, (machine) => machine.get()));
+  await expect.poll(() => read().device.reasoningAvailable).toBe(true);
+  await tap(page.getByRole("button", { name: "Ask Grace", exact: true }));
+  const latest = () => read().assistant.conversation.messages.at(-1)?.text;
+  const say = async (words: string, reply: string) => {
+    await act(() => page.getByRole("textbox", { name: "Message to Grace" }).fill(words));
+    await act(() => userEvent.keyboard("{Enter}"));
+    await expect.poll(latest).toBe(reply);
+  };
+  const rooms = () => requests.map(({ path }) => path.split("/")[3]);
+
+  await say("My sister is Anne", "What a lovely name.");
+  await say("When is her birthday", "Grace couldn’t answer just now. Please try again.");
+  busy.turns = 1;
+  await say("Are you there", "All right.");
+  expect(rooms()).toEqual(Array(4).fill(created[0].id));
+  expect(stopped).toEqual([`/api/turns/${created[0].roomId}/abort`]);
+  expect(requests.map(({ body }) => sentTurn(body).said)).toEqual(["My sister is Anne", "When is her birthday", "Are you there", "Are you there"]);
+
+  created[0] = { ...created[0], id: "forgotten" };
+  await say("What was her name", "Her name is Anne.");
+  await say("And where does she live", "You have not told me.");
+  expect([created.length, refused.length, rooms().slice(4)]).toEqual([2, 1, ["conversation-1", "conversation-2", "conversation-2"]]);
+  const told = requests.slice(4).map(({ body }) => sentTurn(body).shown.split("My sister is Anne").length - 1);
+  expect(told).toEqual([0, 1, 0]);
+  expect(sentTurn(requests[5].body).shown).toContain(saidEarlier);
+
+  await act(() => runtime.runPromise(Effect.flatMap(Workspaces, (machine) => machine.send({ type: "newConversation" }, sentBy("Person")))));
+  await say("Good afternoon", "All right.");
+  expect(rooms().at(-1)).toBe("conversation-3");
+  expect(sentTurn(requests.at(-1)?.body).text).not.toContain("Anne");
 });
 
 type SampleBill = "index" | "amount" | "review" | "confirmation";

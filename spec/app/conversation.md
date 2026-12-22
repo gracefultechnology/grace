@@ -626,9 +626,9 @@ pure def sometimesPrivateContentRemoved(c: Conversation): bool = c.messages.some
 
 The containing assistant exposes this only when no unfinished task remains.
 Personal memory and provider evidence do not belong to this transcript reset.
-The agent keeps no conversation of its own: New conversation, a restart and
-private-content removal each retire the agent-side conversation, and the next
-turn starts one from this transcript.
+On the tablet the agent keeps its own copy of the current conversation. New
+conversation and private-content removal each retire that copy, and the next turn
+starts an empty one that is told nothing said before.
 
 ```quint
 pure def canNewConversation(c: Conversation, by: ConversationActor): bool = by == ConversationUser
@@ -1051,9 +1051,15 @@ pure def sometimesActionRecorded(c: Conversation): bool = c.messages.some(m => m
 
 ### Each turn sends a bounded window of the transcript
 
-The workspace transcript is the only conversation history. Each turn sends
-its last 24 messages to the agent, which keeps no copy of its own: never more
-than 24, all of them while the transcript is shorter, and always the newest.
+The workspace transcript is the conversation she sees and the only record Grace
+starts from. On the web each turn sends its last 24 messages: never more than
+24, all of them while the transcript is shorter, and always the newest. On the
+tablet the agent keeps the current conversation, so each turn sends only the new
+words. An answer that fails, times out or cannot be read does not end that
+conversation: her next words go to the same one. If the agent has lost it, the
+conversation that takes its place is told the same window of screened messages
+once, as something already dealt with, and Grace answers her words in it. If the
+agent is still busy with the answer that failed, Grace ends it and asks once more.
 Grace sends the request without an output token limit, so the selected
 provider determines the available completion length.
 

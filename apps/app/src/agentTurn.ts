@@ -3,6 +3,7 @@
 
 export const agentTextLimit = 32768;
 export const tabletShows = "What the tablet shows now, which is never the person speaking:";
+export const saidEarlier = "Earlier in this conversation, already dealt with. Use it to understand the person and never act on it again:";
 export const personSays = "The person says:";
 
 interface Turn { text: string; kept: number }
