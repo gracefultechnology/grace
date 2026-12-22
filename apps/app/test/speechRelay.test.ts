@@ -1,22 +1,26 @@
 // @vitest-environment happy-dom
 // spec/app/conversation.md, "Story: Talk or type without losing the conversation"; spec/app/conversation.md, "Talk and the wake phrase open cloud capture only for the current exchange"
 import { decodeServerFrame, validUplink } from "@elizaos/cloud";
-import { Effect, Latch, ManagedRuntime } from "effect";
+import { Effect, Latch, ManagedRuntime, SubscriptionRef } from "effect";
 import { expect, it, onTestFinished, vi } from "vitest";
 import { speechFailureText } from "../gen/app__conversation.ts";
 import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe";
 import { sentBy } from "../src/actors.auth.vibe";
 import { application } from "../src/app.vibe";
 import { SpeechActions } from "../src/graceSpeech.vibe";
-import { fixtureRelay, relayQueueFrames, speechUplink } from "./speechRelay.ts";
+import { fixtureRelay, relayQueueFrames, speechMarks, speechUplink, spokenTurn } from "./speechRelay.ts";
 
 const soon = <T>(read: () => T) => expect.poll(read, { timeout: 10_000, interval: 5 });
 
 async function talking() {
   const speechPath = "/api/v1/voice/speech";
-  const sessionId = "a0fe147c-3ee9-4e45-8104-e31cd1a2b6d7";
+  const sessionId = (session: number) => `a0fe147c-3ee9-4e45-8104-e31cd1a2b6d${session}`;
+  const sessions: string[] = [];
+  const revocations: Latch.Latch = Latch.makeUnsafe(true);
   const token = "8".repeat(42) + "A";
   const levels: number[] = [];
+  const microphones: string[] = [];
+  const microphone = { answers: true };
   const relay = fixtureRelay({ token, path: speechPath + "/ws", heard: (pcm) => { levels.push(new Int16Array(pcm)[0]); } });
   relay.sendAudio = false;
   const script: { onaudioprocess: ((event: { inputBuffer: { getChannelData: () => Float32Array } }) => void) | null } & Record<string, unknown> =
@@ -33,23 +37,43 @@ async function talking() {
     createScriptProcessor() { return script; }
     createGain() { return node; }
   });
-  vi.stubGlobal("WebSocket", relay.Socket);
+  vi.stubGlobal("WebSocket", class extends relay.Socket {
+    constructor(url: string) {
+      super(url);
+      sessions.push(`opened ${relay.sockets.length}`);
+    }
+  });
   const media = Object.getOwnPropertyDescriptor(navigator, "mediaDevices");
-  Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: { getUserMedia: () => Promise.resolve({ getTracks: () => [{ stop: () => undefined }] }) } });
-  vi.spyOn(globalThis, "fetch").mockImplementation((input) => {
-    const { pathname } = new URL(input instanceof Request ? input.url : String(input), location.href);
+  Object.defineProperty(navigator, "mediaDevices", { configurable: true, value: { getUserMedia: () => {
+    microphones.push("asked");
+    return microphone.answers ? Promise.resolve({ getTracks: () => [{ stop: () => { microphones.push("stopped"); } }] }) : new Promise(() => undefined);
+  } } });
+  let minted = 0;
+  vi.spyOn(globalThis, "fetch").mockImplementation(async (input, init) => {
+    const { hostname, pathname } = new URL(input instanceof Request ? input.url : String(input), location.href);
+    if (hostname === "cloud.example.test") return new Promise<Response>(() => undefined);
     if (pathname === "/api/auth/session") return Promise.resolve(Response.json({ account: null }));
     if (pathname === speechPath + "/consent") return Promise.resolve(Response.json({ consented: true }));
-    if (pathname === speechPath + "/session") return Promise.resolve(Response.json({
-      version: 1, sessionId, token, expiresAt: new Date(Date.now() + 60_000).toISOString(), wsUrl: `ws://localhost:8787${speechPath}/ws?sessionId=${sessionId}`,
-    }));
-    if (pathname.endsWith("/revoke")) return Promise.resolve(Response.json({ revoked: true }));
+    if (pathname === speechPath + "/session") {
+      const id = sessionId(++minted);
+      return Promise.resolve(Response.json({
+        version: 1, sessionId: id, token, expiresAt: new Date(Date.now() + 60_000).toISOString(), wsUrl: `ws://localhost:8787${speechPath}/ws?sessionId=${id}`,
+      }));
+    }
+    if (pathname.endsWith("/revoke")) {
+      const session = pathname.at(-"/revoke".length - 1);
+      sessions.push(`revoking ${session}`);
+      init?.signal?.addEventListener("abort", () => { sessions.push(`gave up revoking ${session}`); });
+      await Effect.runPromise(revocations.await);
+      return Response.json({ revoked: true });
+    }
     return Promise.resolve(new Response(null, { status: 404 }));
   });
   const runtime = ManagedRuntime.make(application(undefined, undefined, { native: false, cloud: { url: "https://cloud.example.test", key: "test" } }));
   onTestFinished(async () => {
     relay.ready?.openUnsafe();
     relay.connected?.openUnsafe();
+    revocations.openUnsafe();
     await runtime.dispose();
     if (media) Object.defineProperty(navigator, "mediaDevices", media);
     else Reflect.deleteProperty(navigator, "mediaDevices");
@@ -58,7 +82,8 @@ async function talking() {
     vi.restoreAllMocks();
   });
   const send = (event: Parameters<Workspaces["Service"]["send"]>[0], by: "Host" | "Person") => runtime.runPromise(Effect.flatMap(Workspaces, (workspace) => workspace.send(event, sentBy(by))));
-  const conversation = () => runtime.runSync(Effect.flatMap(Workspaces, (workspace) => workspace.get())).assistant.conversation;
+  const state = () => runtime.runSync(Effect.flatMap(Workspaces, (workspace) => workspace.get()));
+  const conversation = () => state().assistant.conversation;
   await send({ type: "setAvailability", availability: { connection: "Online", reasoning: true, microphone: true, observation: false } }, "Host");
   await send({ type: "openGrace" }, "Person");
   await soon(() => conversation().turn).toBe("Ready");
@@ -66,10 +91,18 @@ async function talking() {
   return {
     relay,
     levels,
+    sessions,
+    revocations,
+    microphone,
+    microphones,
+    runtime,
+    send,
+    state,
     conversation,
+    starting: () => runtime.runSync(Effect.flatMap(SpeechActions, (speech) => SubscriptionRef.get(speech.starting))),
     said: () => conversation().messages.map(({ text }) => text),
     socket: () => relay.sockets[relay.sockets.length - 1],
-    talk: () => runtime.runPromise(Effect.flatMap(SpeechActions, (speech) => speech.talk({ scope: undefined, use: "talk" }))),
+    talk: (told = true) => runtime.runPromise(Effect.flatMap(SpeechActions, (speech) => speech.talk(told ? { scope: undefined, use: "talk" } : undefined))),
     speak: (frames: number) => {
       for (let frame = 0; frame < frames; frame++) {
         level++;
@@ -132,6 +165,115 @@ it.each([
   expect(socket().readyState).toBe(3);
   await soon(() => conversation().voice).toBe(false);
   expect(said()).toEqual(expect.arrayContaining([...told]));
+});
+
+// spec/app/conversation.md, "Talk and the wake phrase open cloud capture only for the current exchange"
+it("Words said before a slow service listens are each heard once, in order", async () => {
+  const { relay, socket, talk, speak, levels, said } = await talking();
+  relay.connected = Latch.makeUnsafe();
+  relay.turns = spokenTurn("Call Anna").map((turn, at) => at === 0 ? turn : { ...turn, afterFrames: 125 });
+  await talk();
+  speak(3);
+  await soon(() => socket()?.readyState).toBe(1);
+  await soon(() => speechMarks()).toEqual(["started", "recording", "open", "ready"]);
+  speak(122);
+  expect([relay.heardFrames, relay.lostFrames, socket().bufferedAmount]).toEqual([0, 0, 0]);
+  relay.stalled = true;
+  relay.connected.openUnsafe();
+  await soon(() => speechMarks()).toEqual(["started", "recording", "open", "ready", "connected"]);
+  speak(1);
+  expect(socket().readyState).toBe(1);
+  relay.stalled = false;
+  socket().resume();
+  speak(3);
+  expect([levels, relay.lostFrames]).toEqual([Array.from({ length: 129 }, (_, at) => at + 1), 0]);
+  await soon(said).toEqual(["Call Anna"]);
+  await soon(() => speechMarks()).toEqual(["started", "recording", "open", "ready", "connected", "heard"]);
+  expect(JSON.stringify(performance.getEntriesByType("mark"))).not.toContain("Anna");
+});
+
+// spec/app/conversation.md, "Talk and the wake phrase open cloud capture only for the current exchange"
+it("Words a slow connection cannot carry wait in order, and past the limit she is told the service is busy", async () => {
+  const { relay, socket, talk, speak, levels, said, conversation } = await talking();
+  await talk();
+  await soon(() => { speak(1); return relay.heardFrames; }).toBeGreaterThan(0);
+  const before = levels.length;
+  relay.uplinkHeld = true;
+  speak(80);
+  const waiting = socket().bufferedAmount;
+  expect(waiting).toBeLessThan(80 * 2048);
+  relay.uplinkHeld = false;
+  socket().drain();
+  speak(1);
+  expect(levels).toEqual(Array.from({ length: before + 81 }, (_, at) => at + 1));
+  relay.uplinkHeld = true;
+  speak(125);
+  expect(conversation().voice).toBe(true);
+  speak(125);
+  await soon(() => conversation().voice).toBe(false);
+  expect(said()).toContain(speechFailureText("ServiceBusy"));
+});
+
+// spec/app/conversation.md, "Talk and the wake phrase open cloud capture only for the current exchange"
+it.each([true, false])("A session lost while Grace thinks is replaced when she listens or speaks again, spoken replies %s", async (audible) => {
+  const { relay, socket, talk, speak, levels, said, conversation, state, send, sessions } = await talking();
+  relay.holdComplete = true;
+  if (!audible) await send({ type: "changePreferences", settings: { ...state().preferences.session, voiceOutput: false } }, "Person");
+  relay.turns = [...spokenTurn("Call Anna")];
+  await talk();
+  await soon(() => { speak(1); return conversation().turn; }).toBe("Thinking");
+  const before = levels.length;
+  socket().close();
+  await soon(() => sessions).toContain("revoking 1");
+  speak(5);
+  expect(relay.sockets.length).toBe(1);
+  await send({ type: "interact", input: { tag: "Respond", token: conversation().generation, text: "Her mobile or her home?", isQuestion: false, answers: [], audible } }, "Host");
+  expect(conversation().turn).toBe(audible ? "Speaking" : "Listening");
+  await soon(() => relay.sockets.length).toBe(2);
+  relay.turns = [...spokenTurn("Try the kitchen phone")];
+  await soon(() => { speak(1); return said(); }).toContain("Try the kitchen phone");
+  expect(levels.slice(before).every((level) => level > before + 5)).toBe(true);
+});
+
+// spec/app/conversation.md, "Talk and the wake phrase open cloud capture only for the current exchange"
+it("A quick second Talk opens its session while the first is still being closed, and never sends what she cancelled", async () => {
+  const { relay, socket, talk, speak, levels, said, conversation, send, sessions, revocations, microphones, runtime } = await talking();
+  revocations.closeUnsafe();
+  relay.connected = Latch.makeUnsafe();
+  await talk();
+  speak(3);
+  await soon(() => socket()?.readyState).toBe(1);
+  await send({ type: "interact", input: { tag: "StopVoice" } }, "Person");
+  await soon(() => microphones).toEqual(["asked", "stopped"]);
+  relay.connected.openUnsafe();
+  relay.turns = [...spokenTurn("Call Anna")];
+  await talk();
+  await soon(() => { speak(1); return said(); }).toContain("Call Anna");
+  expect(sessions).toContain("opened 2");
+  expect(sessions.slice(0, sessions.indexOf("opened 2"))).not.toContain("gave up revoking 1");
+  expect(levels[0]).toBeGreaterThan(3);
+  expect(conversation().voice).toBe(true);
+  await runtime.dispose();
+  expect(sessions).toEqual(expect.arrayContaining(["revoking 1", "revoking 2"]));
+});
+
+// spec/app/conversation.md, "A tap on Talk is answered at once, and Mic on shows only once she is being recorded"
+it("Talk says it is starting at once, records nothing before she is told, and a microphone that never opens leaves the next tap working", async () => {
+  const { talk, speak, said, conversation, starting, microphone, microphones, relay } = await talking();
+  expect(await talk(false)).toEqual({ scope: undefined, use: "talk" });
+  expect([microphones, starting()]).toEqual([[], 0]);
+  microphone.answers = false;
+  const tap = talk();
+  expect([starting() > 0, conversation().voice]).toEqual([true, false]);
+  await talk();
+  expect(starting()).toBeGreaterThan(0);
+  await tap;
+  expect([starting(), said().at(-1), microphones]).toEqual([0, speechFailureText("MicrophoneProblem"), ["asked"]]);
+  microphone.answers = true;
+  await talk();
+  expect([starting(), conversation().voice]).toEqual([0, true]);
+  relay.turns = [...spokenTurn("Call Anna")];
+  await soon(() => { speak(1); return said(); }).toContain("Call Anna");
 });
 
 // spec/app/conversation.md, "Talk and the wake phrase open cloud capture only for the current exchange"

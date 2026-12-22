@@ -30,6 +30,9 @@ export type RelayTurn =
   | { readonly type: "start-of-turn" | "turn-resumed" | "error" | "close"; readonly afterFrames?: number }
   | { readonly type: "transcript-update" | "eager-end-of-turn" | "end-of-turn"; readonly transcript: string; readonly afterFrames?: number };
 
+export const speechMarks = () => performance.getEntriesByType("mark").filter(({ name }) => name.startsWith("grace/speech/"))
+  .sort((a, b) => a.startTime - b.startTime).map(({ name }) => name.slice("grace/speech/".length));
+
 export const spokenTurn = (transcript: string): RelayTurn[] => [{ type: "start-of-turn" }, { type: "end-of-turn", transcript }];
 
 export function fixtureRelay({ token, path, heard }: { token: string; path: string; heard?: (pcm: ArrayBuffer) => void }) {

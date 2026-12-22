@@ -2,7 +2,7 @@
 // spec/app/wake.md, "Story: Call Grace from any app or while the screen sleeps"; spec/shared/calling.md, "Story: Stop sharing at once and keep talking"
 import { Effect, ManagedRuntime, Stream } from "effect";
 import { afterEach, expect, it, vi } from "vitest";
-import { voiceDisclosure } from "../gen/app__conversation.ts";
+import { speechFailureText, voiceDisclosure } from "../gen/app__conversation.ts";
 import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe";
 import { sentBy } from "../src/actors.auth.vibe";
 import { application } from "../src/app.vibe";
@@ -26,7 +26,7 @@ function stubAccountFetch() {
   });
 }
 
-function makeFakeWakePort(options: { readonly blockConfigureWhenRemoteStopArmed?: boolean; readonly saving?: boolean } = {}) {
+function makeFakeWakePort(options: { readonly blockConfigureWhenRemoteStopArmed?: boolean; readonly blockConfigureOnceArmed?: boolean; readonly saving?: boolean } = {}) {
   const events: string[] = [];
   let remoteStopArmed = false;
   let resolveArmed: (() => void) | undefined;
@@ -39,6 +39,7 @@ function makeFakeWakePort(options: { readonly blockConfigureWhenRemoteStopArmed?
     requestPermission: () => Promise.resolve({ available: true, permitted: true, saving: options.saving === true }),
     configure: ({ generation }) => {
       events.push(`configure:${String(generation)}`);
+      if (options.blockConfigureOnceArmed && generation === null && events.some((event) => /^configure:[0-9]/.test(event))) return new Promise<void>(() => undefined);
       if (options.blockConfigureWhenRemoteStopArmed && generation === null && remoteStopArmed) {
         return new Promise<void>(() => undefined);
       }
@@ -164,6 +165,57 @@ it.each([false, true])('graceSpeech suspends native remoteStopArmed while WebVie
     await wake.waitUntilArmed();
     expect(wake.isRemoteStopArmed()).toBe(true);
   } finally {
+    restoreMic();
+    await runtime.dispose();
+  }
+});
+
+it('A wake detector that never lets go of the microphone is told as a microphone problem and never blocks the next tap (spec/app/wake.md, "Story: Call Grace from any app or while the screen sleeps"; spec/app/conversation.md, "A tap on Talk is answered at once, and Mic on shows only once she is being recorded")', async () => {
+  stubAccountFetch();
+  const wake = makeFakeWakePort({ blockConfigureOnceArmed: true });
+  const restoreMic = stubWebViewMic(wake.events);
+  const runtime = makeSpeechRuntime(wake);
+  try {
+    await runtime.runPromise(Effect.flatMap(Workspaces, (workspace) => workspace.send({
+      type: "setAvailability",
+      availability: { connection: "Online", reasoning: true, microphone: true, observation: false },
+    }, sentBy("Host"))));
+    await expect.poll(() => wake.events.some((event) => /^configure:[0-9]/.test(event)), { timeout: 10_000 }).toBe(true);
+    await runtime.runPromise(Effect.flatMap(Workspaces, (workspace) => workspace.send({ type: "openGrace" }, sentBy("Person"))));
+    localStorage.setItem("grace/voice-disclosure/talk", voiceDisclosure);
+    const tap = () => runtime.runPromise(Effect.flatMap(SpeechActions, (speech) => speech.talk({ scope: undefined, use: "talk" })));
+    for (const taps of [1, 2]) {
+      expect(await tap()).toBeUndefined();
+      const { messages } = (await runtime.runPromise(Effect.flatMap(Workspaces, (workspace) => workspace.get()))).assistant.conversation;
+      expect(messages.filter(({ text }) => text === speechFailureText("MicrophoneProblem")).length).toBe(taps);
+    }
+    expect(wake.events).not.toContain("getUserMedia");
+  } finally {
+    restoreMic();
+    await runtime.dispose();
+  }
+});
+
+it('A check of where her voice goes that never answers records nothing and shows the notice (spec/app/conversation.md, "A tap on Talk is answered at once, and Mic on shows only once she is being recorded")', async () => {
+  stubAccountFetch();
+  const events: string[] = [];
+  const restoreMic = stubWebViewMic(events);
+  const done = () => Promise.resolve();
+  const listener = () => Promise.resolve({ remove: done });
+  const account = { status: () => Promise.resolve({ kind: "signedOut" as const }), beginSignIn: done, signOut: done, cleanupLegacySignIn: done, addListener: listener, speechDisclosure: () => new Promise(() => undefined) };
+  const surface = Object.fromEntries(["reconcileOwner", "createSurface", "setBounds", "setOcclusionRects", "presentSurface", "navigate", "destroySurface", "controlPage", "readPage"].map((name) => [name, done]));
+  Reflect.set(window, "__graceDesktopHost", { surface: { ...surface, addListener: listener }, cloud: { url: "https://cloud.example.test", key: "test" }, account });
+  const runtime = ManagedRuntime.make(application(undefined, undefined, { native: true, cloud: { url: "https://cloud.example.test", key: "test" }, account }));
+  try {
+    await runtime.runPromise(Effect.gen(function* () {
+      const workspace = yield* Workspaces;
+      yield* workspace.send({ type: "setAvailability", availability: { connection: "Online", reasoning: true, microphone: true, observation: false } }, sentBy("Host"));
+      yield* workspace.send({ type: "openGrace" }, sentBy("Person"));
+    }));
+    expect(await runtime.runPromise(Effect.flatMap(SpeechActions, (speech) => speech.talk()))).toEqual({ scope: undefined, use: "talk" });
+    expect(events).not.toContain("getUserMedia");
+  } finally {
+    Reflect.deleteProperty(window, "__graceDesktopHost");
     restoreMic();
     await runtime.dispose();
   }
