@@ -162,10 +162,12 @@ it("Exercises all 3 companion tabs end to end", async () => {
   expect(vault.docs[0]).toEqual({ docId: "insurance-card", familyCanSee: true, graceCanUse: true, status: "VerifiedDoc" });
 
   await page.getByRole("button", { name: "You — My page" }).click();
-  await page.getByRole("button", { name: "Connect Google Calendar" }).click();
-  await userEvent.type(page.getByLabelText("Calendar item ID"), "ext-caregiver-personal");
-  await page.getByRole("button", { name: "Sync item" }).click();
-  await expect.element(page.getByText("Private Only").first()).toBeVisible();
+  await expect.element(page.getByRole("region", { name: "This phone" })).toBeVisible();
+  for (const provider of [/Google/, /iCloud/, /Outlook/, /feed/i]) {
+    await expect.element(page.getByRole("button", { name: provider })).not.toBeInTheDocument();
+  }
+  await expect.element(page.getByLabelText("Calendar item ID")).not.toBeInTheDocument();
+  expect(document.body.textContent).not.toMatch(/calendar sync|Google Calendar/i);
 
   await page.getByRole("button", { name: /Margaret's page/ }).click();
   await expect.element(page.getByText("Document sharing changed")).toBeVisible();

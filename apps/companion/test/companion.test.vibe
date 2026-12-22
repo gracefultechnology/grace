@@ -21,7 +21,7 @@ import {
   sheetShowsAddress,
   spendingLimits,
 } from "../gen/companion__servicesHub.effect.vibe"
-import { gettingThereFor } from "../gen/companion__sharedCalendar.effect.vibe"
+import { canConnectExternalSync, canSyncExternalItem, gettingThereFor } from "../gen/companion__sharedCalendar.effect.vibe"
 import { canChangeCarePlanMode, needsShown, nothingNeedsYou, shownWord } from "../gen/companion__todayDigest.effect.vibe"
 import { alertLine, alertOf, callsHerFor, homePaused, personOf, statusOf } from "../gen/shared__careCircle.effect.vibe"
 import { Schemas as GrocerySchemas } from "../gen/concierge__groceryAndErrands.effect.vibe"
@@ -1449,12 +1449,23 @@ it.effect(
       provide connected(fixture) {
         const shell = try CompanionShell
         const calendar = try SharedCalendarMachine
-
-        const beforeConnect = try refusal(shell.syncExternalCalendarItem("ext-early", "SharedWithSenior"))
-        try shell.connectExternalCalendar("GoogleCal", "BothWays")
-        const duplicateConnect = try refusal(shell.connectExternalCalendar("AppleIcloud", "IntoDayOnly"))
-        try shell.syncExternalCalendarItem("ext-personal", "CaregiverPersonal")
-        try shell.syncExternalCalendarItem("ext-shared", "SharedWithSenior")
+        try sync(() => {
+          fixture.calendar = {
+            revision: 1,
+            data: {
+              provider: "GoogleCal", direction: "BothWays",
+              events: [{ id: "visit", title: "Dr. Patel", kind: "Appointment", author: "PrimaryCaregiver", place: "Main St", date: "2026-12-18", time: "14:00", graceTells: true }],
+            },
+          }
+        })
+        try shell.hydrateFromEnclave()
+        const storedByAnEarlierVersion = try calendar.get()
+        const storedAppointments = (try CalendarMetaStore).store.get().extraEvents.map((event) => event.title)
+        const provider = testSender("CalendarProvider")
+        try calendar.send({ type: "connectExternalSync", provider: "GoogleCal", direction: "BothWays" }, provider)
+        const answered = try calendar.get()
+        try calendar.send({ type: "syncExternalItem", extId: "ext-personal", visibility: "CaregiverPersonal" }, provider)
+        try calendar.send({ type: "syncExternalItem", extId: "ext-shared", visibility: "SharedWithSenior" }, provider)
         const synced = try calendar.get()
         const personalItem = synced.externalItems.find((item) => item.extId === "ext-personal")
         const sharedItem = synced.externalItems.find((item) => item.extId === "ext-shared")
@@ -1466,10 +1477,9 @@ it.effect(
         })
         let outOnlyImported = true
         provide outOnlyLayer {
-          const outShell = try CompanionShell
           const outCal = try SharedCalendarMachine
-          try outShell.connectExternalCalendar("OutlookM365", "OutToProviderOnly")
-          try outShell.syncExternalCalendarItem("ext-outbound", "SharedWithSenior")
+          try outCal.send({ type: "connectExternalSync", provider: "OutlookM365", direction: "OutToProviderOnly" }, provider)
+          try outCal.send({ type: "syncExternalItem", extId: "ext-outbound", visibility: "SharedWithSenior" }, provider)
           outOnlyImported = (try outCal.get()).externalItems[0]?.importedToShared ?? true
         }
 
@@ -1516,8 +1526,14 @@ it.effect(
             .filter((routeKey) => !declaredRoutes.has(routeKey))
 
           try Effect.try(() => {
-            assert.strictEqual(beforeConnect, "Connect a calendar before syncing items.")
-            assert.strictEqual(duplicateConnect, "A calendar is already connected.")
+            assert.strictEqual(storedByAnEarlierVersion.syncConnected, false)
+            assert.deepStrictEqual(storedAppointments, ["Dr. Patel"])
+            assert.strictEqual("connectExternalCalendar" in shell || "syncExternalCalendarItem" in shell, false)
+            for (const by of ["SeniorOwner", "PrimaryCaregiver", "CaregiverEditor", "CareHelper", "FamilyMember"] as const) {
+              assert.strictEqual(canConnectExternalSync(storedByAnEarlierVersion, "GoogleCal", "BothWays", by), false)
+              assert.strictEqual(canSyncExternalItem(answered, "ext-1", "SharedWithSenior", by), false)
+            }
+            assert.strictEqual(canConnectExternalSync(answered, "AppleIcloud", "IntoDayOnly", "CalendarProvider"), false)
             assert.strictEqual(synced.syncConnected, true)
             assert.strictEqual(synced.syncProvider, "GoogleCal")
             assert.strictEqual(personalItem?.importedToShared, false)

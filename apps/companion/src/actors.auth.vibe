@@ -168,7 +168,8 @@ export type ActiveCalendarDriverRole = Exclude<CalendarRole, "FamilyMember">
 export function verifiedCalendarDriverSender(actor: ActiveCalendarDriverRole): Sender<ActiveCalendarDriverRole> {
   const parsed = parseCalendarSender(actor)
   return authenticated(
-    parsed === "SeniorOwner" || parsed === "PrimaryCaregiver" || parsed === "CaregiverEditor" || parsed === "CareHelper"
+    parsed === "SeniorOwner" || parsed === "PrimaryCaregiver" || parsed === "CaregiverEditor" || parsed === "CareHelper" ||
+      parsed === "CalendarProvider"
       ? parsed
       : actor,
   )

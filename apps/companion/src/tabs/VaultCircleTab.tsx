@@ -15,7 +15,6 @@ import { Exit } from "effect";
 import { ArrowLeft, Camera, ChevronRight, Fingerprint, Lock, Pencil, Send, Smartphone, Trash2 } from "lucide-react";
 import { useState } from "react";
 import type { CompanionPairing } from "../../gen/companion.ts";
-import type { SharedCalendar } from "../../gen/companion__sharedCalendar.ts";
 import { vaultGateOpen } from "../../gen/companion__vaultManager.ts";
 import { personOf, type CareCircle } from "../../gen/shared__careCircle.ts";
 import {
@@ -31,7 +30,6 @@ import { SendMediaSheet } from "../sheets/SendMediaSheet.tsx";
 import {
   useAboutHerState,
   useActionFeedback,
-  useCalendarSelector,
   useCareCircleSelector,
   useIdentitySession,
   usePairingSelector,
@@ -42,7 +40,6 @@ import {
 import { ActivitySection } from "./ActivitySection.tsx";
 import { CircleSection } from "./CircleSection.tsx";
 import { DocumentsSection } from "./DocumentsSection.tsx";
-import { ExternalSyncSection } from "./ExternalSyncSection.tsx";
 import { HouseholdParitySection } from "./HouseholdParitySection.tsx";
 import { NotificationsSection } from "./NotificationsSection.tsx";
 import { PasswordsSection } from "./PasswordsSection.tsx";
@@ -52,7 +49,6 @@ type PeopleSubPage = "her-page" | "my-page";
 
 const selectPairing = (pairing: CompanionPairing) => pairing;
 const selectCircle = (circle: CareCircle) => circle;
-const selectCalendar = (calendar: SharedCalendar) => calendar;
 
 function AboutHerSection({
   seniorLabel,
@@ -337,7 +333,6 @@ export function VaultCircleTab() {
   const identity = useIdentitySession();
   const pairing = usePairingSelector(selectPairing);
   const circle = useCareCircleSelector(selectCircle);
-  const calendar = useCalendarSelector(selectCalendar);
   const seniorLabel = useSeniorLabel();
   const { error, busy, run } = useActionFeedback();
   const [subPage, setSubPage] = useState<PeopleSubPage>("her-page");
@@ -363,7 +358,6 @@ export function VaultCircleTab() {
   const me = personOf(circle, myMemberId);
   const myPhotoSrc = me.photo.tag === "PhotoRef" && me.photo.hash.startsWith("http") ? me.photo.hash : undefined;
   const editor = roleIn(session, "services", EDITOR_ROLES);
-  const calendarAuthor = roleIn(session, "calendar", EDITOR_ROLES);
   const nameChoices = ["Mom", personOf(circle, "senior").name, "Grandma"].filter(
     (value, index, all) => value !== "" && all.indexOf(value) === index,
   );
@@ -386,7 +380,7 @@ export function VaultCircleTab() {
               <div className="flex flex-col gap-0.5">
                 <span className="text-body font-bold text-foreground">You</span>
                 <span className="text-detail text-muted-foreground">
-                  My page · services, notifications, calendar sync &amp; this phone
+                  My page · services, notifications &amp; this phone
                 </span>
               </div>
             </div>
@@ -475,7 +469,6 @@ export function VaultCircleTab() {
           />
 
           <ServicesSettingsSection seniorLabel={seniorLabel} />
-          <ExternalSyncSection calendar={calendar} author={calendarAuthor} />
           <NotificationsSection />
 
           <section aria-label="This phone" className="flex flex-col gap-3 rounded-card border border-border bg-card p-5 shadow-float">

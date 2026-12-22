@@ -1,8 +1,7 @@
-// spec/companion/sharedCalendar.md, "Story: Add an appointment or a reminder Margaret sees on her tablet"; spec/companion/sharedCalendar.md, "Story: See how Margaret gets to an appointment"; spec/companion/sharedCalendar.md, "Story: Let Margaret take anything off, and give a reason when deleting someone else's entry"; spec/companion/sharedCalendar.md, "Story: Sync my calendars while keeping my personal events private"
+// spec/companion/sharedCalendar.md, "Story: Add an appointment or a reminder Margaret sees on her tablet"; spec/companion/sharedCalendar.md, "Story: See how Margaret gets to an appointment"; spec/companion/sharedCalendar.md, "Story: Let Margaret take anything off, and give a reason when deleting someone else's entry"
 import type { Accepted } from "../../gen/_machine.ts"
 import { laterFor, maxSnoozes, type GettingThere, type Recurrence } from "../../gen/app__calendar.effect.vibe"
 import {
-  canConnectExternalSync,
   canCreateReminder,
   canCreateSharedEvent,
   canDeleteReminder,
@@ -14,13 +13,9 @@ import {
   canSetGraceTells,
   canSkipReminder,
   canSnoozeReminder,
-  canSyncExternalItem,
   type Event as SharedCalendarEvent,
   type EventKind,
-  type ExternalProvider,
-  type ExternalVisibility,
   type Machine as SharedCalendarMachine,
-  type SyncDirection,
 } from "../../gen/companion__sharedCalendar.effect.vibe"
 import {
   rideForEvent,
@@ -760,26 +755,6 @@ function makeScheduleMutationActions(
         }
       })
       try recordSharedCalendarReceipt("delete-calendar-event", proven)
-    },
-    effect connectExternalCalendar(provider: ExternalProvider, direction: SyncDirection) {
-      const by = try actorFor(sessionSvc, "calendar", EDITOR_ROLES)
-      try ensureAllowed(
-        canConnectExternalSync(try calendar.get(), provider, direction, by),
-        "A calendar is already connected.",
-      )
-      try persistCalendar(sessionSvc, calendarMetaStore, enclave, { action: "connectExternalSync", data: { provider, direction } })
-      const proven = try calendar.send({ type: "connectExternalSync", provider, direction }, by)
-      try recordSharedCalendarReceipt("connect-calendar-sync", proven)
-    },
-    effect syncExternalCalendarItem(extId: string, visibility: ExternalVisibility) {
-      const by = try actorFor(sessionSvc, "calendar", EDITOR_ROLES)
-      const trimmed = extId.trim()
-      try ensureAllowed(
-        canSyncExternalItem(try calendar.get(), trimmed, visibility, by),
-        "Connect a calendar before syncing items.",
-      )
-      try persistCalendar(sessionSvc, calendarMetaStore, enclave, { action: "syncExternalItem", data: { extId: trimmed, visibility } })
-      try calendar.send({ type: "syncExternalItem", extId: trimmed, visibility }, by)
     },
   }
 }

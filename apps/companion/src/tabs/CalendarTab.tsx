@@ -145,6 +145,8 @@ function roleLabel(role: CalendarRole, seniorLabel: string): string {
       return "Care helper";
     case "FamilyMember":
       return "Family member";
+    case "CalendarProvider":
+      return "Connected calendar";
     case "SeniorOwner":
       return seniorLabel;
   }
