@@ -211,9 +211,19 @@ module node {
       body,
     }
   }
+
+  /** @throws {never} */
+  export function fetchNotingBearer(bearers: Array<string | null>): typeof fetch {
+    return (input, init) => {
+      const sent = new Request(input, init)
+      bearers.push(sent.headers.get("authorization"))
+      return globalThis.fetch(sent)
+    }
+  }
 }
 
 import {
+  fetchNotingBearer,
   httpJson,
   startLoopbackEnclaveReceiver,
   startVendorEmulators,
@@ -226,6 +236,11 @@ const INTERNAL_KEYS = {
   plaid: "internal-plaid-bearer-key-test",
   grocery: "internal-grocery-bearer-key-test",
   uberHealth: "internal-uber-bearer-key-test",
+} as const
+
+const RIDE_STOPS = {
+  pickup: { latitude: 39.9612, longitude: -82.9988, address: "742 Evergreen Terrace" },
+  dropoff: { latitude: 39.985, longitude: -83.005, address: "500 Medical Plaza" },
 } as const
 
 const VENDOR_SECRETS = {
@@ -581,17 +596,12 @@ describe("Grace private provider adapter service (real HTTP against vendor emula
         httpJson(`${adapter.url}/v1/quotes`, {
           method: "POST",
           headers,
-          body: JSON.stringify({
-            pickup: { latitude: 39.9612, longitude: -82.9988, address: "742 Evergreen Terrace" },
-            dropoff: { latitude: 39.985, longitude: -83.005, address: "500 Medical Plaza" },
-            mobility: "Standard",
-          }),
+          body: JSON.stringify({ ...RIDE_STOPS, mobility: "Standard" }),
         }),
       )
       const tripPayload = {
         quoteRef: String(quote.body.quoteRef),
-        pickup: { latitude: 39.9612, longitude: -82.9988, address: "742 Evergreen Terrace" },
-        dropoff: { latitude: 39.985, longitude: -83.005, address: "500 Medical Plaza" },
+        ...RIDE_STOPS,
         pickupTimeMin: 15,
         mobilityClass: "Standard",
         driverNote: "Front porch entrance",
@@ -655,11 +665,7 @@ describe("Grace private provider adapter service (real HTTP against vendor emula
           env: { LYFT_HEALTHCARE_API_KEY: key, ...vendor },
           config: { host: "127.0.0.1", port: 0 },
           deps: {
-            fetchImpl: (input, init) => {
-              const sent = new Request(input, init)
-              upstreamBearers.push(sent.headers.get("authorization"))
-              return fetch(sent)
-            },
+            fetchImpl: fetchNotingBearer(upstreamBearers),
           },
         })
         const health = try tryPromise(() => httpJson(`${lyft.url}/health`))
@@ -667,11 +673,7 @@ describe("Grace private provider adapter service (real HTTP against vendor emula
           httpJson(`${lyft.url}/v1/lyft/quotes`, {
             method: "POST",
             headers: { authorization: `Bearer ${key}`, "content-type": "application/json" },
-            body: JSON.stringify({
-              pickup: { latitude: 39.9612, longitude: -82.9988, address: "742 Evergreen Terrace" },
-              dropoff: { latitude: 39.985, longitude: -83.005, address: "500 Medical Plaza" },
-              mobility: "Standard",
-            }),
+            body: JSON.stringify({ ...RIDE_STOPS, mobility: "Standard" }),
           }),
         )
         try tryPromise(() => lyft.close())
