@@ -66,6 +66,7 @@ const PAGES={
  account:{title:'Credit card · Chase',url:'chase.com/card',desc:'Credit card ending 7731 summary: statement balance $84.20, minimum payment $35.00, due Thursday Nov 12 2026, current balance $112.55, no payment scheduled. A Pay card button.',targets:{balance:'The statement balance and due date rows',paycard:'Pay card button (Margaret taps it)'}},
  pay:{title:'Pay your card · Chase',url:'chase.com/pay',desc:'Pay your card form. Pay from: Checking ending 4821. Amount options: Statement balance $84.20, Minimum payment $35.00. Payment date field. A Continue button. Current values: AMOUNT, DATE.',targets:{from:'Pay-from account (Checking ••4821)',amount:'Amount choices',date:'Payment date field',continue:'Continue button (Margaret taps it)'}},
  review:{title:'Review payment · Chase',url:'chase.com/pay/review',desc:'Review your payment: pay to card ••7731, from Checking ••4821, amount AMOUNT, date DATE, no fee. A Submit payment button.',targets:{summary:'The payment summary',submit:'Submit payment button (Margaret taps it; this moves money)'}},
+ thanks:{title:'Thank you · Chase',url:'chase.com/pay/done',desc:'The page says "Thank you. We have your request to pay AMOUNT on DATE." It shows no confirmation number and does not say the payment is scheduled, so the result is not known.'},
  done:{title:'Payment scheduled · Chase',url:'chase.com/pay/done',desc:'Payment scheduled. Confirmation 4F7K-22Q for AMOUNT on DATE.',targets:{confirmation:'Confirmation number'}}
 };
 const AMT={statement:'$84.20',minimum:'$35.00'};
@@ -78,7 +79,7 @@ function pageState0(){
   const P=PAGES[S.page];let d=P.desc.replace('EMPTY_OR_FILLED',S.site.password?'filled in by Margaret':'empty').replace(/AMOUNT/g,amtText()).replace(/DATE/g,S.site.date||'not set');
   const t=P.targets?Object.entries(P.targets).map(([k,v])=>k+' = '+v).join('; '):'none';
   const vis=$('pg').clientHeight,where=Object.keys(P.targets||{}).map(k=>{const o=offScreen(rectOf(k),vis);return o==='down'?k+' is below the visible part':(o==='up'?k+' is above the visible part':null);}).filter(Boolean);
-  return `Browser page: ${d} Targets you can point at: ${t}.${where.length?' Not on screen right now: '+where.join('; ')+'. If you point at one of these, say in a few words where it is ("Pay card is a little further down. Scroll down, or tap the arrow."). Never say you will scroll for her.':''} Grace's window is ${S.expanded?'EXPANDED (covering the page, so the page is hidden)':'compact (the page is visible above it)'}.`;
+  return `Browser page: ${d}${S.task||S.page==='newtab'?'':' Margaret is not paying a bill with you now: do not point at anything or bring the bill up unless she asks.'} Targets you can point at: ${t}.${where.length?' Not on screen right now: '+where.join('; ')+'. If you point at one of these, say in a few words where it is ("Pay card is a little further down. Scroll down, or tap the arrow."). Never say you will scroll for her.':''} Grace's window is ${S.expanded?'EXPANDED (covering the page, so the page is hidden)':'compact (the page is visible above it)'}.`;
 }
 function sfield(id,val,ph,masked){const f=S.kb==='site'&&S.kbField===id;const v=masked?'•'.repeat(val.length):esc(val);
   return `<div class="sfield${f?' focus':''}" data-f="${id}" data-t="${id}" role="textbox" aria-label="${esc(ph)}" tabindex="0">${v||(f?'':'<span style="color:var(--site-placeholder)">'+esc(ph)+'</span>')}${f?'<span class="caret"></span>':''}</div>`;}
@@ -116,6 +117,7 @@ function renderSite(){
       ${s.err?`<div class="serr">${esc(s.err)}</div>`:''}<div style="margin-top:20px"><button class="sbtn2" data-act="continue" data-t="continue">Continue</button></div></div>`;
     if(p==='review')h+=`<div class="scard" data-t="summary" style="top:84px"><div style="font-size:22px;font-weight:700;margin-bottom:6px">Review your payment</div>${[['Pay to','Card ••7731'],['Pay from','Checking ••4821'],['Amount',amtText()],['Date',s.date],['Fee','$0.00']].map(r=>`<div class="srow"><span>${r[0]}</span><b>${esc(r[1])}</b></div>`).join('')}</div>
       <div style="position:absolute;left:40px;top:372px;display:flex;gap:16px;align-items:center"><button class="sbtn2" data-act="submit" data-t="submit">Submit payment</button><button class="sbtn2" style="background:var(--card);color:var(--site-brand);box-shadow:inset 0 0 0 1px var(--site-brand)" data-act="edit">Edit</button></div>`;
+    if(p==='thanks')h+=`<div class="scard" style="top:84px"><div style="font-size:24px;font-weight:700">Thank you</div><p style="font-size:18px;line-height:26px">We have your request to pay ${amtText()} to card ••7731 on ${esc(s.date)}.</p></div>`;
     if(p==='done')h+=`<div class="scard" style="top:84px"><div style="font-size:24px;font-weight:700;color:var(--site-ok)">Payment scheduled</div><p style="font-size:18px;line-height:26px">Thanks. Your payment of ${amtText()} to card ••7731 is scheduled for ${esc(s.date)}.</p><div data-t="confirmation" style="display:inline-block;font-size:18px">Confirmation <b>4F7K-22Q</b></div></div>`;
   }
   if(AXREADY&&!X.online&&(p==='newtab'||S._offPage))h=`<div class="webnote" role="status"><span class="wi">${netMark(34)}</span><h2>${noInet()?'Connected, but no internet':'Not connected to the internet'}</h2><p>Websites need the internet.</p><button class="a-btn prom" data-netfix>${netBtn()}</button></div>`;
@@ -135,6 +137,7 @@ $('pg').addEventListener('click',e=>{
   if(a==='paycard'){go('pay');siteEvent('Margaret tapped Pay card.','You tapped Pay card.');}
   if(a==='continue'){if(!S.site.amount||!S.site.date){S.site.err='Choose an amount and a date.';render();siteEvent('Margaret tapped Continue, but the amount or date is missing, so the site shows “Choose an amount and a date.”','You tapped Continue.');return;}go('review');siteEvent('Margaret tapped Continue.','You tapped Continue.');}
   if(a==='edit'){go('pay');siteEvent('Margaret tapped Edit to change the payment.','You tapped Edit.');}
+  if(a==='submit'&&S.noNumber){go('thanks');siteEvent('Margaret tapped Submit payment. The page says thank you but shows no confirmation number, so the result is not known.','You tapped Submit payment.');return;}
   if(a==='submit'){go('done');siteEvent('Margaret tapped Submit payment. The payment is scheduled.','You tapped Submit payment.');}
 });
 document.querySelector('.bz-bar').addEventListener('click',e=>{const b=e.target.closest('[data-b]');if(!b)return;const k=b.dataset.b;
@@ -267,6 +270,11 @@ const waitMsg=(t,i)=>`<div class="uline"><div class="ub">${TAIL_R}${esc(t)}</div
 function pastEntry(e){if(e.act)return actLine(e.act);let p='';if(e.user)p+=umsg(e.user);if(e.note)p+=noteMsg(e.note,e.cut);if(e.partial)return p+gmsg(esc(e.partial.replace(/[.!?]+$/,''))+'— <span class="stn">Interrupted</span>');
  if(!e.cut&&(e.text||e.heard))p+=gmsg(e.heard?esc(e.heard.replace(/[,.;:!?]+$/,''))+'— <span class="stn">Interrupted</span>':esc(e.text));return p;}
 
+const BILL_ENDS=["I paid it","I'll do it later"];
+const billOpen=()=>S.task&&S.view==='browser'&&['signin','account','pay','review','thanks'].includes(S.page);
+const endChip=(t,i)=>uchip(t,`data-end="${i}" data-story='spec/app/billCues.md, "Story: Pay my bill with my own taps while Grace keeps pace"' data-quint="billAnswers"`);
+const noNumberCard=()=>`<div class="gline"><div class="gb sys" role="status">${TAIL_L}<span class="gtxt"><b>Let’s check whether it went through</b><br>The page says thank you, but I don't see a confirmation number.</span><button class="a-btn" data-recheck>Check again</button></div></div>`;
+function endBill(t){S.task=false;S.offer=null;S.guide=null;field.value=t;send();} /* her own words end the bill; nothing is recorded as paid */
 function renderGrace(){
   renderStrip();
   const gw=$('gwin');gw.hidden=!S.open||S.kb==='site'||!!S.mini;gw.classList.toggle('exp',S.expanded);
@@ -292,10 +300,12 @@ function renderGrace(){
     }
   }
   const myTurn=!g||['done','paused','stopped','workPaused'].includes(g.state)||S.listening;
-  const chips=(g&&g.state==='done'&&g.chips)||[];
+  const asked=(g&&g.state==='done'&&g.chips)||[],ends=!asked.length&&!!g&&g.state==='done'&&billOpen(); /* no question of Grace's is waiting: Margaret can end the bill in her own words */
+  const chips=ends?BILL_ENDS:asked;
+  if(g&&g.state==='done'&&S.page==='thanks'&&billOpen())h+=noNumberCard();
   const chipsOn=myTurn&&chips.length&&!(field.value.trim()&&!S.listening);
-  const chipHtml=chipsOn?`<div class="sugg${S.listening?' fade':''}" data-sugg="1">`+chips.map((c,i)=>uchip(c,`data-chip="${i}"`)).join('')+'</div>':'';
-  if(chipsOn)h+=`<div class="sugg${S.listening?' fade':''}" data-sugg="1">`+chips.map((c,i)=>uchip(c,`data-chip="${i}"`)).join('')+'</div>';
+  const chipHtml=chipsOn?`<div class="sugg${S.listening?' fade':''}" data-sugg="1">`+chips.map((c,i)=>ends?endChip(c,i):uchip(c,`data-chip="${i}"`)).join('')+'</div>':'';
+  if(chipsOn)h+=chipHtml;
   if(S.starting)h+=`<div role="status" data-story='spec/app/workspace.md, "Story: Leave and return without hidden work"' data-quint="gettingReady">${gmsg('One moment, I’m getting ready.')}</div>`;
   (S.queue||[]).forEach((t,i)=>{h+=waitMsg(t,i);});{const sy=sysNow();if(sy)h+=sysMsg(sy);}
   const box=$('msgs'),sz=(S.expanded?'e':'c'),stick=box.scrollHeight-box.scrollTop-box.clientHeight<24||box.dataset.n!==String(h.length)||box.dataset.sz!==sz;box.innerHTML=h;box.dataset.n=String(h.length);box.dataset.sz=sz;sizeCompact();if(!S.expanded&&!S._userScrolled&&!S._touch){S._prog=true;focusMsg();hideAbove();requestAnimationFrame(()=>{S._prog=false;});} /* same frame as the new words: older messages never flash */{const sc=$('scur');sc.style.visibility=S.expanded&&!sc.classList.contains('top')?'hidden':'';}
@@ -384,7 +394,7 @@ function fitCards(){fitTops();if(!$('thLive')&&$('netThumb'))liveThumb();documen
   const th=card.querySelector('#netThumb');if(th){th.style.visibility='';const btn=card.querySelector('#netBtn');if(btn&&$('home').classList.contains('cmp')&&th.getBoundingClientRect().bottom>btn.getBoundingClientRect().top-12)th.style.visibility='hidden';}});}
 function sizeCompact(){const gw=$('gwin');if(gw.hidden)return;if(S.expanded){gw.style.height=(788-(S.kb?306:0))+'px';return;} /* explicit heights at both sizes, so every change animates */
   const c=oneItem(),sg=c&&c.classList.contains('sugg'),q=sg?c.previousElementSibling:null,h=sg?(q?q.offsetHeight:52):(c?c.offsetHeight:52),lines=Math.max(1,Math.round((h-20)/32));
-  gw.style.height=(thinkPair()?328:260+(c&&c.querySelector('.gb.sys .a-btn')?h-52:lines>=2?32:0)+(sg?70:0))+'px';}
+  gw.style.height=(thinkPair()?328:260+((q||c)&&(q||c).querySelector('.gb.sys .a-btn')?h-52:lines>=2?32:0)+(sg?70:0))+'px';}
 function focusMsg(){const m=$('msgs'),c=oneItem();if(c&&c.classList.contains('sugg')&&!S.expanded){m.scrollTop=m.scrollHeight;S._focusTop=m.scrollTop;return;}if(!c||thinkPair()){m.scrollTop=m.scrollHeight;S._focusTop=m.scrollTop;return;}
   const pt=parseFloat(getComputedStyle(m).paddingTop)||0,pb=parseFloat(getComputedStyle(m).paddingBottom)||0,vis=m.clientHeight-pt-pb;
   let top=c.offsetTop-pt-Math.max(0,(vis-c.offsetHeight)/2);const pale=c.querySelector('.pale'); /* a short message sits centred between the toolbars */
@@ -398,6 +408,8 @@ function focusMsg(){const m=$('msgs'),c=oneItem();if(c&&c.classList.contains('su
 function hideAbove(){$('msgs').querySelectorAll('.above').forEach(c=>c.classList.remove('above'));} /* nothing is hidden: the whole conversation is there; the current message is simply framed in the middle row, with earlier ones passing under the glass toolbar */
 $('ov').addEventListener('click',e=>{if(!e.target.closest('[data-gclose]'))return;e.stopPropagation();S.guide=null;renderOverlay();render();},true);
 $('crow').addEventListener('click',e=>{const b=e.target.closest('[data-chip]');if(!b||!S.g||!S.g.chips)return;field.value=S.g.chips[+b.dataset.chip];send();});
+$('msgs').addEventListener('click',e=>{const b=e.target.closest('[data-end]');if(b){endBill(BILL_ENDS[+b.dataset.end]);return;}
+  if(e.target.closest('[data-recheck]'))siteEvent('Margaret tapped Check again. The page still shows no confirmation number, so the result is not known.','You tapped Check again.');});
 $('msgs').addEventListener('click',e=>{const b=e.target.closest('[data-chip]');if(!b||!S.g||!S.g.chips)return;const t=S.g.chips[+b.dataset.chip];field.value=t;send();});
 
 /* ================= SPEECH OUT ================= */
@@ -610,7 +622,8 @@ How you guide on the website:
   2. Card page: state the bill and check it ("Your bill is $84.20, due tomorrow, Thursday. Does that look right to you?") → then "Would you like to pay the $84.20 today?" → only after yes: "Tap Pay card."
   3. Payment form: offer to fill it ("Shall I fill in $84.20 and today's date for you?", chips ["Yes, fill it in","No, I'll do it"]) → after filling, check it ("Is that the right amount and date?") → then "Tap Continue."
   4. Review page: read back payee, amount and date and check ("Does this all look right?") → then "Tap Submit payment. This sends the payment."
-  5. Done: "Your payment is scheduled." and point at the confirmation number.
+  5. Done: "Your payment is scheduled." and point at the confirmation number. If the page only says thank you, say exactly "The page says thank you, but I don't see a confirmation number." Don't say it went through.
+- If she says "I paid it" or "I'll do it later", the bill is over for you: say you'll stop there, with no guide, and never say the website confirmed it.
 - One idea per turn. When you first show her the bill, state it and check it looks right ("Does that look right to you?", chips ["Yes, that's right","That doesn't look right"]); ask about paying only in the next turn ("Would you like to pay the $84.20 today?"), and point at Pay card only after she says yes. If something doesn't look right to her, slow down: ask what seems different and say nothing has been paid.
 - You explain the steps out loud in "say": what to do, why, and what happens next. The on-page guide is only a marker: a title of at most 5 words naming the one action or the one fact ("Type your password", "Tap Continue", "Statement balance: $84.20"), and a detail ONLY for an essential fact on the page (an amount, a date, a confirmation number). Never put reassurance or explanation in the guide.
 - If your window is EXPANDED, the page is hidden. Before open_site or fill, ask whether she wants to watch ("I'll open Chase's website. Would you like to watch me do it?" with chips ["Yes, show me","No, go ahead"]). Whatever she answers, send the action in your next reply: if she wants to watch, the page comes into view; if not, you do it while your window stays as it is and you tell her when it's done. Asking is about watching, not permission: she already asked you to do it. When you want to point at something while EXPANDED, don't send "guide" yet: ask "It's on the page. Shall I show you there?" with chips ["Yes, show me","Not now"], and send the guide only after she agrees.
@@ -645,7 +658,7 @@ function dedupe(say,working){
     return true;});
   return out.join('').trim();
 }
-function canned(t){if(t.includes('\n'))return [...new Set(t.split('\n').filter(x=>x.trim()&&!/^\[/.test(x)).map(x=>canned(x)))].filter((x,i,a)=>a.length<2||x!=='Hello, Margaret.'||i===0).join(' ');t=t.toLowerCase();return /^(hi|hello|hey)\b/.test(t.trim())?'Hello, Margaret.':/remind|glasses/.test(t)?'I’ll remind you Thursday at 9 AM to bring your glasses to Dr. Patel.':/calendar|today|appointment|doctor/.test(t)?'You have Dr. Patel Thursday at 10 AM, at the Main Street clinic. Nothing else until Saturday, when Susan picks you up for lunch at noon.':/email|susan|mail/.test(t)?'You have two new emails. Susan sent photos from Lily’s recital, and Main St Clinic sent a reminder about your appointment.':/bill|pay|chase/.test(t)?'Your Chase bill is $84.20, due tomorrow. I can walk you through paying it whenever you’re ready.':/weather/.test(t)?'It will be sunny this afternoon, about 52 degrees. A light coat should be enough.':/thank/.test(t)?'You’re welcome, Margaret.':'Of course. Tell me a little more, and I’ll help you with it.';}
+function canned(t){if(t.includes('\n'))return [...new Set(t.split('\n').filter(x=>x.trim()&&!/^\[/.test(x)).map(x=>canned(x)))].filter((x,i,a)=>a.length<2||x!=='Hello, Margaret.'||i===0).join(' ');t=t.toLowerCase();return /^(hi|hello|hey)\b/.test(t.trim())?'Hello, Margaret.':/^i paid it|^i'll do it later/.test(t.trim())?'Okay, I’ll stop helping with the bill.':/no confirmation number/.test(t)?'The page says thank you, but I don\'t see a confirmation number.':/remind|glasses/.test(t)?'I’ll remind you Thursday at 9 AM to bring your glasses to Dr. Patel.':/calendar|today|appointment|doctor/.test(t)?'You have Dr. Patel Thursday at 10 AM, at the Main Street clinic. Nothing else until Saturday, when Susan picks you up for lunch at noon.':/email|susan|mail/.test(t)?'You have two new emails. Susan sent photos from Lily’s recital, and Main St Clinic sent a reminder about your appointment.':/bill|pay|chase/.test(t)?'Your Chase bill is $84.20, due tomorrow. I can walk you through paying it whenever you’re ready.':/weather/.test(t)?'It will be sunny this afternoon, about 52 degrees. A light coat should be enough.':/thank/.test(t)?'You’re welcome, Margaret.':'Of course. Tell me a little more, and I’ll help you with it.';}
 async function ask(text,isEvent){
   if(!X.online){S.history.push({role:'user',content:text});return;}
   const retry=S._retry;S._retry=false;S.pend=isEvent?S.pend:text;
@@ -874,6 +887,7 @@ document.querySelectorAll('[data-vdef]').forEach(b=>b.addEventListener('click',(
 S.sound=VDEF;drawVdef();
 /* prototype control: compare answer-chip treatments */
 document.querySelectorAll('[data-chatbg]').forEach(b=>b.addEventListener('click',()=>{$('screen').classList.toggle('chat-white',b.dataset.chatbg==='white');document.querySelectorAll('[data-chatbg]').forEach(x=>x.setAttribute('aria-checked',String(x===b)));drawChips();}));
+document.querySelectorAll('[data-receipt]').forEach(b=>b.addEventListener('click',()=>{S.noNumber=b.dataset.receipt==='none';document.querySelectorAll('[data-receipt]').forEach(x=>x.setAttribute('aria-checked',String(x===b)));}));
 document.querySelectorAll('[data-chipstyle]').forEach(b=>b.addEventListener('click',()=>{const g=b.dataset.chipstyle==='glass';$('screen').classList.toggle('chips-glass',g);document.querySelectorAll('[data-chipstyle]').forEach(x=>x.setAttribute('aria-checked',String(x===b)));}));
 $('restartB').addEventListener('click',()=>{S.sound=VDEF;dropAct();stopTTS();stopListening();clearTimeout(workTimer);ctl?.abort();
   setTimeout(startPulse,300);Object.assign(S,{closedMid:false,resumeOffer:false,left:false,task:false,mini:false,paid:false,offer:null,watch:null,showOffered:false,openOffered:false,addrTyping:null,view:'home',browserClosed:true,open:false,started:false,g:null,user:null,kb:null,kbField:null,history:[],log:[],liveIdx:0,expanded:false,lastUser:null,page:'newtab',hist:['newtab'],hi:0,site:{username:'margaret.h',password:'',amount:null,date:'',err:''},guide:null,cursor:null,tipGiven:false,pendingEvents:[]});
