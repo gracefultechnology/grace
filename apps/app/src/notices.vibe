@@ -504,7 +504,11 @@ const host = (appointments: Map<string, string>, wifi: WiFiPlugin | undefined, r
     serial(notices.send({ type: "closeEmailSetup", elapsed }, sentBy("Host"))) catch () => undefined
   })))
   if (device !== undefined) try fork.scoped Effect.ignore(effect {
-    const managed = try managedTablet(device)
+    let managed = managedTablet(device) catch () => undefined
+    while (managed === undefined) {
+      try sleep(dueRecheckMs)
+      managed = managedTablet(device) catch () => undefined
+    }
     try serial(notices.send({ type: "observeTablet", managed }, sentBy("Host")))
   })
   try fork.scoped Effect.forever(effect {

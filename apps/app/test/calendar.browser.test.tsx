@@ -1168,9 +1168,10 @@ it("A due reminder chimes once each time it asks, on a tablet Android says Grace
   const { now } = localReminderClock();
   const kept: boolean[] = [];
   let chimes = 0;
+  let answers = false;
   const runtime = ManagedRuntime.make(application(undefined, undefined, {
     native: true,
-    display: { getDevice: () => Promise.resolve({ managed: true, lockTaskActive: false }), setBrightness: () => Promise.resolve(), setVolume: () => Promise.resolve() },
+    display: { getDevice: () => answers ? Promise.resolve({ managed: true, lockTaskActive: false }) : Promise.reject(new Error("Android is starting")), setBrightness: () => Promise.resolve(), setVolume: () => Promise.resolve() },
     reminders: {
       ...alarmReceiver([]),
       chimeDue: () => { chimes += 1; return Promise.resolve(); },
@@ -1184,8 +1185,11 @@ it("A due reminder chimes once each time it asks, on a tablet Android says Grace
     vi.setSystemTime(Date.now() + minutes * 60_000);
     await act(() => runtime.runPromise(TestClock.adjust(`${minutes} minutes`)));
   };
-  await expect.poll(async () => (await notices()).managed).toBe(true);
   await expect.poll(() => kept).toEqual([true]);
+  expect((await notices()).managed).toBe(false);
+  answers = true;
+  await pass(0.5);
+  await expect.poll(async () => (await notices()).managed).toBe(true);
   const title = "Water the ferns";
   await act(() => runtime.runPromise(care.addTabletReminder({ title, timeLabel: "8:01 am", recurrence: "Once", tellFamily: false })));
   expect(chimes).toBe(0);

@@ -29,7 +29,7 @@ final class GraceDueChime {
   if (!on) finish(context, sounding);
  }
 
- static boolean alarmChimes(boolean on, boolean calling) { return on && !calling; }
+ static boolean alarmChimes(boolean reminder, boolean on, boolean calling) { return !calling && (on || !reminder); }
 
  static boolean sheetChimes(boolean on, boolean alarmChimed, long sinceChime) {
   return on && !(alarmChimed && sinceChime <= BuildConfig.DUE_DISPLAY_MS);
@@ -39,7 +39,7 @@ final class GraceDueChime {
 
  static synchronized void alarm(Context context, boolean reminder) {
   boolean calling = context.getSystemService(AudioManager.class).getMode() != AudioManager.MODE_NORMAL;
-  if (!alarmChimes(on(context), calling) || !play(context) || !reminder) return;
+  if (!alarmChimes(reminder, on(context), calling) || !play(context) || !reminder) return;
   alarmChimed = true;
   chimedAt = SystemClock.elapsedRealtime();
  }

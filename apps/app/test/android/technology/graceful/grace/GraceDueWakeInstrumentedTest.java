@@ -39,13 +39,19 @@ public final class GraceDueWakeInstrumentedTest {
  }
 
  @Test public void theAlarmsChimeStandsForTheSheetItOpens() {
-  assertTrue(GraceDueChime.alarmChimes(true, false));
-  assertFalse(GraceDueChime.alarmChimes(true, true));
-  assertFalse(GraceDueChime.alarmChimes(false, false));
+  assertTrue(GraceDueChime.alarmChimes(true, true, false));
+  assertFalse(GraceDueChime.alarmChimes(true, true, true));
+  assertFalse(GraceDueChime.alarmChimes(true, false, false));
   assertTrue(GraceDueChime.sheetChimes(true, false, 0));
   assertFalse(GraceDueChime.sheetChimes(true, true, BuildConfig.DUE_DISPLAY_MS));
   assertTrue(GraceDueChime.sheetChimes(true, true, BuildConfig.DUE_DISPLAY_MS + 1L));
   assertFalse(GraceDueChime.sheetChimes(false, false, 0));
+ }
+
+ @Test public void theReminderChimeSettingLeavesAnAppointmentsAlarmAlone() {
+  assertTrue(GraceDueChime.alarmChimes(false, false, false));
+  assertTrue(GraceDueChime.alarmChimes(false, true, false));
+  assertFalse(GraceDueChime.alarmChimes(false, false, true));
  }
 
  @Test public void aMutedTabletChimesGentlyAndGetsItsVolumeBack() {
