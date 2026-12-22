@@ -95,6 +95,11 @@ function placedRects(controls: ReadonlyMap<HTMLElement, Control>): Rect[] {
 
 const pageOf = (tab: number) => PageId.make(`tab-${tab}`)
 
+function websiteOf(page: Page | undefined) {
+  const address = URL.parse(page?.url ?? "")
+  return address !== null && /^https?:$/u.test(address.protocol) ? address.origin : ""
+}
+
 type Held = { from: number; to: number }
 
 type Page = { tab: Tab; held: Held; url: string; load: number | undefined; adrift: boolean; asked: { version: number; url: string }[] }
@@ -658,8 +663,7 @@ effect function makePageHost() {
       return false
     }
     if (reply.answer === "SaveDownload") {
-      const from = URL.parse(pages.get(request.page)?.url ?? "")
-      if (done) saving.set(reply.request, { ...request, website: from !== null && /^https?:$/u.test(from.protocol) ? from.origin : "", since })
+      if (done) saving.set(reply.request, { ...request, website: websiteOf(pages.get(request.page)), since })
       else try website({ type: "finishDownload", id: reply.request, ended: "SaveFailed" }, "WebsiteHost")
     }
     if (opensElsewhere(reply.answer)) try website({ type: "finishOpening", id: reply.request, opened: done }, "WebsiteHost")
@@ -795,7 +799,8 @@ effect function makePageHost() {
     const id = (try requests.get()).nextId
     asked.set(id, { page: event.id, key: event.key })
     said.set(id, event.said)
-    const report = { tab, ask: event.ask, fromTap: true, topFrame: event.topFrame }
+    const ask = event.ask.tag === "FileChoice" ? { ...event.ask, website: websiteOf(pages.get(event.id)) } : event.ask
+    const report = { tab, ask, fromTap: true, topFrame: event.topFrame }
     if ((try website({ type: "raise", report }, "WebsiteHost")) !== undefined) return
     forget(id)
     native.reply({ id: event.id, key: event.key, ask: event.ask, answer: "Refused", text: "" }) catch effect (cause) => try warn("refuse", event.id, cause)

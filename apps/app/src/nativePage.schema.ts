@@ -51,7 +51,7 @@ export const DownloadRequested = Schema.Struct({ ...surface, requestId: RequestK
 
 export const DownloadFinished = Schema.Struct({ ...surface, requestId: RequestKey, status: Schema.Literals(["saved", "failed"]), fileName: Schema.optional(Schema.String), mimeType: Schema.optional(Schema.NullOr(Schema.String)) })
 
-export const FileChooserRequested = Schema.Struct({ ...surface, requestId: RequestKey })
+export const FileChooserRequested = Schema.Struct({ ...surface, requestId: RequestKey, acceptTypes: Schema.optional(Schema.Array(Schema.String)), multiple: Schema.optional(Schema.Boolean) })
 
 export const SitePermissionRequested = Schema.Struct({
   ...surface,

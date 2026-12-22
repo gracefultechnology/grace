@@ -462,15 +462,24 @@ it("Website downloads, file chooser, and blocked sign-in", async () => {
   expect(imports).toHaveLength(2);
   expect(kept).toEqual([statement]);
 
-  device.ask("fileChooserRequested", { requestId: "fc-1" });
-  await expect.element(question.getByText("Choose a file to send?")).toBeVisible();
+  // spec/app/websiteRequests.md, "A website gets only the file she chose, once"
+  device.ask("fileChooserRequested", { requestId: "fc-1", acceptTypes: ["application/pdf"], multiple: false, capture: false });
+  await expect.element(question.getByText("example.com wants a document")).toBeVisible();
+  await expect.element(question.getByRole("button", { name: "Choose a document", exact: true })).toBeVisible();
   await userEvent.click(question.getByRole("button", { name: "Cancel", exact: true }));
   await expect.poll(() => device.called("answerFileChooser").at(-1)).toMatchObject({ requestId: "fc-1", open: false });
 
-  device.ask("fileChooserRequested", { requestId: "fc-2" });
-  await expect.element(question.getByText("Choose a file to send?")).toBeVisible();
-  await userEvent.click(question.getByRole("button", { name: "Choose a file", exact: true }));
+  device.ask("fileChooserRequested", { requestId: "fc-2", acceptTypes: ["image/*"], multiple: true, capture: false });
+  await expect.element(question.getByText("example.com wants a photo")).toBeVisible();
+  await userEvent.click(question.getByRole("button", { name: "Choose a photo", exact: true }));
   await expect.poll(() => device.called("answerFileChooser").at(-1)).toMatchObject({ requestId: "fc-2", open: true });
+  expect(device.called("answerFileChooser").map((item) => item.requestId)).toEqual(["fc-1", "fc-2"]);
+
+  device.ask("fileChooserRequested", { requestId: "fc-3" });
+  await expect.element(question.getByText("example.com wants a photo or document")).toBeVisible();
+  device.started("https://example.com/portal/next");
+  await expect.element(question).not.toBeInTheDocument();
+  await expect.poll(() => device.called("answerFileChooser").at(-1)).toMatchObject({ requestId: "fc-3", open: false });
 
   device.ask("identityProviderRequested", { requestId: "idp-1", provider: "google" });
   await expect.element(question.getByText("Google sign-in opens in your browser.")).toBeVisible();

@@ -6,6 +6,7 @@ import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.ClipData;
 import android.content.ContentUris;
+import android.content.Context;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
@@ -16,6 +17,7 @@ import android.graphics.pdf.PdfRenderer;
 import android.net.Uri;
 import android.os.ParcelFileDescriptor;
 import android.os.SystemClock;
+import android.provider.DocumentsContract;
 import android.provider.MediaStore;
 import android.provider.OpenableColumns;
 import android.util.Base64;
@@ -215,9 +217,26 @@ public final class GraceFiles extends Plugin {
  }
 
  private List<File> catalog(Lease lease) throws IOException {
-  List<File> files = new ArrayList<>(rows(library(lease)));
-  File groups = batches(lease);
+  return catalog(library(lease), batches(lease));
+ }
+
+ private static List<File> catalog(File library, File groups) throws IOException {
+  List<File> files = new ArrayList<>(rows(library));
   if (groups.exists()) for (File batch : rows(groups)) files.addAll(rows(batch));
+  return files;
+ }
+
+ static List<File> saved(Context context) throws Exception {
+  CloudDeviceAccount.Session session = GracePasswordsOwner.stableSession(context);
+  if (session == null) throw new SecurityException();
+  File library = new File(context.getNoBackupFilesDir(), "grace-files/" + owner(session));
+  if (!library.isDirectory()) return List.of();
+  List<File> files = new ArrayList<>();
+  for (File folder : catalog(library, new File(library, "mail-" + session.organizationId()))) {
+   try { files.add(item(folder)); }
+   catch (IOException damaged) { }
+  }
+  files.sort(Comparator.comparingLong(File::lastModified).reversed());
   return files;
  }
 
@@ -627,7 +646,7 @@ public final class GraceFiles extends Plugin {
   });
  }
 
- private static String mimeType(String name) {
+ static String mimeType(String name) {
   String lower = name.toLowerCase(Locale.ROOT);
   if (lower.endsWith(".pdf")) return "application/pdf";
   if (lower.endsWith(".png")) return "image/png";
@@ -643,7 +662,8 @@ public final class GraceFiles extends Plugin {
    if (!"pdf".equals(kind) && !"photo".equals(kind)) throw new IllegalArgumentException();
    Activity activity = getActivity();
    if (activity == null) { call.reject("Files unavailable", "files_unavailable"); return; }
-   Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("photo".equals(kind) ? "image/*" : "application/pdf");
+   Intent intent = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("photo".equals(kind) ? "image/*" : "application/pdf")
+     .putExtra(DocumentsContract.EXTRA_EXCLUDE_SELF, true);
    activity.runOnUiThread(() -> {
     try { startActivityForResult(call, intent, "picked"); }
     catch (RuntimeException failed) { call.reject("Document picker unavailable", "files_unavailable"); }

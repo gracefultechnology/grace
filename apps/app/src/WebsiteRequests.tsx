@@ -1,6 +1,6 @@
-// spec/app/websiteRequests.md, "Story: Answer what a website asks of me"; spec/app/websiteRequests.md, "Story: Save a file a website offers"; spec/app/websiteRequests.md, "Story: Decide what a website may use"; spec/app/websiteRequests.md, "A website message is answered once with OK, Cancel or typed text"; spec/app/websiteRequests.md, "Allow asks Android, and a website gets a device only when Android allows it too"; spec/app/websiteRequests.md, "When the app or browser I confirmed does not open, I am told"
+// spec/app/websiteRequests.md, "Story: Answer what a website asks of me"; spec/app/websiteRequests.md, "Story: Save a file a website offers"; spec/app/websiteRequests.md, "Story: Decide what a website may use"; spec/app/websiteRequests.md, "A website gets only the file she chose, once"; spec/app/websiteRequests.md, "A website message is answered once with OK, Cancel or typed text"; spec/app/websiteRequests.md, "Allow asks Android, and a website gets a device only when Android allows it too"; spec/app/websiteRequests.md, "When the app or browser I confirmed does not open, I am told"
 import {
-  Button, Card, ExternalAppDialog, type ExternalAppKind, RefusedSignInDialog, type SiteDevice, SitePermissionDialog, Spinner, WebsiteDownloadDialog, WebsiteFileRequestDialog, WebsiteMessageDialog, type WebsiteMessageKind,
+  Button, Card, ExternalAppDialog, type ExternalAppKind, RefusedSignInDialog, type SiteDevice, SitePermissionDialog, Spinner, WebsiteDownloadDialog, type WebsiteFileAccept, WebsiteFileRequestDialog, WebsiteMessageDialog, type WebsiteMessageKind,
 } from "@repo/ui";
 import { CircleAlert, CircleCheck, X } from "lucide-react";
 import { type Ask, type DownloadRecord, type Kinds, type Opening, type WebsiteRequest, presented } from "../gen/app__websiteRequests.ts";
@@ -19,6 +19,14 @@ function deviceList(kinds: Kinds): SiteDevice[] {
 function devices(kinds: Kinds): string {
   const named = deviceList(kinds);
   return named.length > 1 ? `${named.slice(0, -1).join(", ")} and ${named.at(-1)}` : String(named[0]);
+}
+
+function fileAccept(wanted: Extract<Ask, { tag: "FileChoice" }>["wanted"]): WebsiteFileAccept {
+  switch (wanted) {
+    case "OnlyPhotos": return "photos";
+    case "OnlyPapers": return "documents";
+    case "AnyFile": return "any";
+  }
 }
 
 function messageKind(dialog: Extract<Ask, { tag: "WebsiteMessage" }>["dialog"]): WebsiteMessageKind {
@@ -111,10 +119,14 @@ function Question({ request, said, waiting, answer }: { request: WebsiteRequest;
       return (
         <WebsiteFileRequestDialog
           modal={false}
-          site=""
+          site={ask.website === "" ? "This website" : site(ask.website)}
+          accept={fileAccept(ask.wanted)}
           onChoose={() => answer(true, "")}
           onCancel={() => answer(false, "")}
-          labels={{ title: () => "Choose a file to send?", choose: "Choose a file", cancel: "Cancel" }}
+          labels={{
+            note: ask.several ? "You choose from your photos and papers, or other files. Only what you choose goes to the website." : "You choose from your photos and papers, or other files. Only the one you choose goes to the website.",
+            choose: { photos: "Choose a photo", documents: "Choose a document", any: "Choose a file" }[fileAccept(ask.wanted)], cancel: "Cancel",
+          }}
         />
       );
     case "SitePermission":
