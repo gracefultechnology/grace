@@ -202,6 +202,16 @@ effect function finalReply(
   return final.done
 }
 
+// spec/app/workspace.md, "Opening Grace while her agent starts says she is getting ready, then listens"
+effect function watchAgentStarting(workspace: Workspaces.Shape, agentRun: SubscriptionRef.SubscriptionRef<AgentRun>, agentStarting: SubscriptionRef.SubscriptionRef<boolean>) {
+  const startOver = Effect.raceFirst(sleep(agentStartNoticeMs),
+    Stream.runDrain(Stream.take(Stream.filter(SubscriptionRef.changes(agentRun), (run) => run === "AgentRunning"), 1)))
+  const justOpened = Stream.switchMap(Stream.changes(Stream.map(workspace.changes, (state) => state.assistant.presentation !== "Closed")),
+    (visible) => visible ? Stream.concat(Stream.make(true), Stream.fromEffect(Effect.as(startOver, false))) : Stream.make(false))
+  const starting = Stream.changes(Stream.map(Stream.zipLatest(SubscriptionRef.changes(agentRun), justOpened), ([run, just]) => gettingReady(run, just)))
+  try fork.scoped Stream.runForEach(starting, (next) => SubscriptionRef.set(agentStarting, next))
+}
+
 export const graceTurns = (plugin: EmbeddedAgent | undefined) => Layer.effectDiscard(effect {
   if (plugin === undefined) return
   const embedded = plugin
@@ -268,13 +278,7 @@ export const graceTurns = (plugin: EmbeddedAgent | undefined) => Layer.effectDis
     Queue.offerUnsafe(queue, initial)
   })
   try fork.scoped Stream.runForEach(statuses, setReady)
-  // spec/app/workspace.md, "Opening Grace while her agent starts says she is getting ready, then listens"
-  const startOver = Effect.raceFirst(sleep(agentStartNoticeMs),
-    Stream.runDrain(Stream.take(Stream.filter(SubscriptionRef.changes(agentRun), (run) => run === "AgentRunning"), 1)))
-  const justOpened = Stream.switchMap(Stream.changes(Stream.map(workspace.changes, (state) => state.assistant.presentation !== "Closed")),
-    (visible) => visible ? Stream.concat(Stream.make(true), Stream.fromEffect(Effect.as(startOver, false))) : Stream.make(false))
-  const starting = Stream.changes(Stream.map(Stream.zipLatest(SubscriptionRef.changes(agentRun), justOpened), ([run, just]) => gettingReady(run, just)))
-  try fork.scoped Stream.runForEach(starting, (next) => SubscriptionRef.set(turns.agentStarting, next))
+  try watchAgentStarting(workspace, agentRun, turns.agentStarting)
 
   const warmable = Stream.changes(Stream.map(workspace.changes, (state) =>
     state.device.reasoningAvailable && state.device.connectivity === "Online" && !privateSurfaceActive(state) && state.assistant.presentation !== "Closed",
