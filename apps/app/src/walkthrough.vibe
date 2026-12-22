@@ -9,6 +9,7 @@ import { validVisit, type ValidVisit, type VisitFacts } from "../gen/app__bookin
 import { activeTab, tabUrl } from "../gen/app__browser.effect.vibe"
 import type { EntrySeed } from "../gen/app__calendarView.effect.vibe"
 import type { OperationKind } from "../gen/app__execution.effect.vibe"
+import { type GraceAccount, householdCaller } from "../gen/app__setup.effect.vibe"
 import {
   Machine as Preparations,
   type Access,
@@ -185,6 +186,8 @@ export service Walkthrough {
   dismissBlocker(target: string): WalkthroughStepOutcome!!
   continueTask(): boolean!!
   stageCommitment(review: CommitWalkthroughReview): boolean!!
+  readonly okChecks: Stream.Stream<OkCheck>
+  currentOkCheck(): OkCheck!!
   checkBillApproval(): boolean!!
   approveCommitment(): boolean!!
   confirmedTarget(): ({ readonly id: string; readonly label: string } | undefined)!!
@@ -208,12 +211,14 @@ export service Walkthrough {
   trajectory(): readonly WalkthroughTrajectoryEntry[]!!
   pageObservation(): (ObservedPage | undefined)!!
   billTask(): boolean!!
+  onBillSite(): boolean!!
   caregiver(): HouseholdCaregiver!!
   walkthroughTask(): boolean!!
   fillAnswer(): FillBy!!
   notedDetails(): readonly NotedPageDetail[]!!
 }
 
+export type OkCheck = "Settled" | "Checking" | "Unanswered"
 export type HouseholdCaregiver = { readonly check: CaregiverCheck; readonly name: string }
 
 type PendingCommitTarget = {
@@ -247,6 +252,7 @@ type WalkthroughDeps = {
   readonly matchedAccount: Ref.Ref<string>
   readonly pendingCommit: Ref.Ref<PendingCommitTarget | undefined>
   readonly lastReview: Ref.Ref<CommitWalkthroughReview | undefined>
+  readonly okCheck: SubscriptionRef.SubscriptionRef<OkCheck>
   readonly bookedAppointment: Ref.Ref<EntrySeed | undefined>
   readonly restartedCommitment: Ref.Ref<Commitment | undefined>
   readonly hand: SubscriptionRef.SubscriptionRef<GraceHand | undefined>
@@ -1653,6 +1659,11 @@ function findCommitTargetElement(elements: readonly ObservedElement[], targetRef
   return matches.length === 1 ? matches[0] : undefined
 }
 
+// spec/app/setup.md, "Household requests belong to the account signed in when they were asked"
+export function walkthroughOwner(account: GraceAccount): string {
+  return householdCaller(account) || "person"
+}
+
 function householdScope(client: EnclaveSyncClient | undefined): string {
   if (!client || (client.accountBound ? !client.currentAccountId() : !client.configured)) return ""
   return JSON.stringify([client.currentAccountId(), client.currentEpoch()])
@@ -1675,8 +1686,10 @@ function householdMissing(err: unknown): "NoHousehold" | undefined {
 
 // spec/concierge/billPayGuardrails.md, "An OK is asked for only where an active caregiver can give it, and a check that failed is not an answer"
 effect function readHouseholdBills(client: EnclaveSyncClient | undefined): { readonly caregiver: HouseholdCaregiver; readonly bills?: EnclavePayload }!! {
+  if (!client) return { caregiver: noHousehold }
+  if (client.accountUnread()) return { caregiver: couldNotCheck }
   const scope = householdScope(client)
-  if (!client || scope === "") return { caregiver: noHousehold }
+  if (scope === "") return { caregiver: noHousehold }
   const response = Effect.timeout(client.getConcierge("bill-pay"), "4 seconds") catch (err) => householdMissing(err)
   if (householdScope(client) !== scope) return { caregiver: couldNotCheck }
   if (response === "NoHousehold") return { caregiver: noHousehold }
@@ -1787,6 +1800,7 @@ effect function stageTaskCommitment(deps: WalkthroughDeps, review: CommitWalkthr
   const readBack = deps.workspace.send({ type: "readBackCommitment", commitmentTokens: commitmentTokensOf(reviewed.state) }, sentBy("Host")) catch () => undefined
   if (readBack === undefined) return false
   const journalPersisted = try persistCommitmentState(deps, readBack.state)
+  try SubscriptionRef.set(deps.okCheck, billScope === undefined ? "Settled" : "Checking")
   const journaled = deps.workspace.send({ type: "journalCommitment", commitmentTokens: commitmentTokensOf(readBack.state), succeeded: journalPersisted }, sentBy("Store")) catch () => undefined
   if (journaled === undefined) return false
   const approval = billScope === undefined ? "NotNeeded" : try billApproval(deps.household, billScope, review)
@@ -1811,6 +1825,14 @@ effect function stageTaskCommitment(deps: WalkthroughDeps, review: CommitWalkthr
     url: summary.url,
   })
   return true
+}
+
+// spec/app/commitment.md, "Grace asks for Susan's OK and points at the button only once Susan says yes"
+effect function settleOkCheck(deps: WalkthroughDeps): void!! {
+  const w = try deps.workspace.get()
+  const pending = try Ref.get(deps.pendingCommit)
+  const unanswered = w.commitment.ok === "OkNotChecked" && pending?.billTokens !== undefined && commitmentTokensMatch(w, pending.billTokens)
+  try SubscriptionRef.set(deps.okCheck, unanswered ? "Unanswered" : "Settled")
 }
 
 effect function currentReviewTarget(deps: WalkthroughDeps) {
@@ -1995,6 +2017,7 @@ export const walkthrough = Layer.provide(
       matchedAccount: try Ref.make("active-session"),
       pendingCommit: try Ref.make<PendingCommitTarget | undefined>(undefined),
       lastReview: try Ref.make<CommitWalkthroughReview | undefined>(undefined),
+      okCheck: try SubscriptionRef.make<OkCheck>("Settled"),
       bookedAppointment: try Ref.make<EntrySeed | undefined>(undefined),
       restartedCommitment: try Ref.make<Commitment | undefined>(restarted),
       hand: try SubscriptionRef.make<GraceHand | undefined>(undefined),
@@ -2041,7 +2064,9 @@ export const walkthrough = Layer.provide(
         const observed = try observeCurrent(deps)
         return observed !== undefined && (ready.execution.phase !== before.execution.phase || ready.assistant.activity !== before.assistant.activity)
       },
-      stageCommitment: (review) => stageTaskCommitment(deps, review),
+      stageCommitment: (review) => Effect.ensuring(stageTaskCommitment(deps, review), settleOkCheck(deps)),
+      okChecks: SubscriptionRef.changes(deps.okCheck),
+      currentOkCheck: () => SubscriptionRef.get(deps.okCheck),
       checkBillApproval: () => billApproval.withPermits(1)(checkBillApproval(deps)),
       approveCommitment: () => approveTaskCommitment(deps),
       confirmedTarget: effect () => mayPointAtSubmit((try deps.workspace.get()).commitment) ? try reviewedTarget(deps) : undefined,
@@ -2164,6 +2189,13 @@ export const walkthrough = Layer.provide(
       trajectory: () => Ref.get(deps.trace),
       pageObservation: () => SubscriptionRef.get(deps.lastObservation),
       billTask: () => Effect.map(deps.prep.get(), billUnderWay),
+      // spec/app/billCues.md, "Only the person presses the bill page's buttons"
+      onBillSite: effect () => {
+        const prep = try deps.prep.get()
+        const seen = try SubscriptionRef.get(deps.lastObservation)
+        const extraOrigins = try extraOriginsOf(deps)
+        return seen !== undefined && billUnderWay(prep) && originPermitted(seen.result.url, prep.key.origin, extraOrigins)
+      },
       caregiver: () => Effect.map(readHouseholdBills(deps.household), (bills) => bills.caregiver),
       walkthroughTask: effect () => {
         const w = try deps.workspace.get()

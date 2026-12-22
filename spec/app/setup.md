@@ -1001,7 +1001,10 @@ one shown. After sign-out, an account switch, an expired credential or a
 restart, a reply to the earlier account is dropped and the household that
 account reached is forgotten. When the household service refuses the account
 shown, or nobody is signed in on a configured build, no further household
-request beyond the health check leaves the tablet for that session.
+request beyond the health check leaves the tablet for that session. An account
+the tablet is still checking, or could not read, is not a sign-out: the tablet
+does not know whose household it is, so nothing that depends on a household is
+settled from it.
 
 ```quint
 type HouseholdReachStatus = HouseholdLocal | HouseholdUnchecked | HouseholdConnected | HouseholdDenied
@@ -1013,6 +1016,12 @@ pure def householdCaller(account: GraceAccount): str =
     | TabletAccountKnown(info) => info.accountId
     | TabletAccountUnavailable => tabletMailAccountId(account)
   }
+pure def householdAccountUnread(account: GraceAccount): bool =
+  isSetUp(account) and householdCaller(account) == ""
+pure def lawAnAccountNotReadIsNotASignOut(account: GraceAccount): bool =
+  ((account == CheckingAccount or account == AccountUnavailable) implies householdAccountUnread(account)) and
+  (householdAccountUnread(account) implies isSetUp(account)) and
+  ((householdCaller(account) == "" and not(householdAccountUnread(account))) implies not(isSetUp(account)))
 pure def householdReplyApplies(issuedFor: str, activeCaller: str): bool =
   issuedFor != "" and issuedFor == activeCaller
 pure def householdReachFor(caller: str, configured: bool): HouseholdReach = {

@@ -29,7 +29,7 @@ import {
   type ReplyScope,
   type Workspace,
 } from "../gen/app__workspace.effect.vibe"
-import { Machine as Setup, type GraceAccount, maySendManagedMail, mayChangeManaged } from "../gen/app__setup.effect.vibe"
+import { Machine as Setup, maySendManagedMail, mayChangeManaged } from "../gen/app__setup.effect.vibe"
 import { Machine as Notices } from "../gen/app__notices.effect.vibe"
 import { NoticeHost, Reply } from "./notices.vibe"
 import { Machine as Proposals, agreeProposalAction, asking, proposalOf } from "../gen/app__proposal.effect.vibe"
@@ -43,7 +43,7 @@ import type { Action, CareAction } from "./reply.schema.ts"
 import { CarePlatform, type CarePlatformSnapshot, isRemoteSessionStoppable, primaryHelperNameOf, resolveCircleMemberId } from "./carePlatform.vibe"
 import { FileLibrary } from "./fileLibrary.vibe"
 import { PageCues } from "./pageCues.vibe"
-import { buildWalkthroughReview, Walkthrough } from "./walkthrough.vibe"
+import { buildWalkthroughReview, Walkthrough, walkthroughOwner } from "./walkthrough.vibe"
 import { walkthroughStepPayload, type WalkthroughStepOperation, type WalkthroughTaskKind } from "./walkthrough.schema.ts"
 
 type Suggested = typeof Action.Type
@@ -277,14 +277,6 @@ export function careStep(action: CareAction, s: CarePlatformSnapshot): CareStep 
 
 function ownerControl(title: string, event: Event): Control {
   return { kind: "workspace", title, event }
-}
-
-function ownerOf(acct: GraceAccount): string {
-  return acct.tag === "GraceSignedIn"
-    ? acct.accountId || "person"
-    : acct.tag === "GraceDeviceSignedIn" && acct.details.tag === "TabletAccountKnown"
-      ? acct.details.accountId || "person"
-      : "person"
 }
 
 function safeText(text: string, max: number) {
@@ -572,7 +564,7 @@ export const replyControls = Layer.effect(ReplyControls, effect {
         return after.lastNotice === null
       }
       case "beginWalkthrough":
-        return Option.isSome(walkthrough) && (try walkthrough.value.begin({ kind: choice.task, goal: choice.goal, owner: ownerOf((try setup.get()).graceAccount), ...(choice.site !== undefined ? { site: choice.site } : {}) }))
+        return Option.isSome(walkthrough) && (try walkthrough.value.begin({ kind: choice.task, goal: choice.goal, owner: walkthroughOwner((try setup.get()).graceAccount), ...(choice.site !== undefined ? { site: choice.site } : {}) }))
       case "walkthroughStep":
         return Option.isSome(walkthrough) && (try walkthrough.value.step({
           operation: choice.operation,
@@ -583,7 +575,7 @@ export const replyControls = Layer.effect(ReplyControls, effect {
         })).kind === "Applied"
       case "stageCommitment": {
         if (Option.isNone(walkthrough)) return false
-        const owner = ownerOf((try setup.get()).graceAccount)
+        const owner = walkthroughOwner((try setup.get()).graceAccount)
         const latest = try desk.get()
         const summaryPage = (try walkthrough.value.currentSummary()) ?? (try walkthrough.value.observe())
         const review = buildWalkthroughReview({
