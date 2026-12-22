@@ -55,7 +55,7 @@ import { PageHost } from "./page.vibe";
 import type { PriorReport } from "../gen/app__commitment.ts";
 import type { ClashConsent, FillBy, Prep } from "../gen/app__prep.ts";
 import { PageCues } from "./pageCues.vibe";
-import { type GraceHand, type ObservedPage, type ValidatedTerms, Walkthrough } from "./walkthrough.vibe";
+import { type GraceHand, type ObservedPage, type OkCheck, type ValidatedTerms, Walkthrough } from "./walkthrough.vibe";
 import type { NoticeServices } from "./notices.vibe";
 import { SavedDetailsService } from "./savedDetails.vibe";
 import type { SavedDetails } from "../gen/app__savedDetails.ts";
@@ -272,6 +272,7 @@ const autofillSetupChanges = Stream.unwrap(Effect.map(Passwords, (passwords) => 
 const savedPasswordsChanges = Stream.unwrap(Effect.map(Passwords, (passwords) => passwords.saved));
 const replyOfferChanges = Stream.unwrap(Effect.map(ReplyControls, (controls) => controls.state));
 const graceHandChanges = Stream.unwrap(Effect.map(Walkthrough, (walkthrough) => walkthrough.hand));
+const okCheckChanges = Stream.unwrap(Effect.map(Walkthrough, (walkthrough) => walkthrough.okChecks));
 const walkthroughPrepChanges = Stream.unwrap(Effect.map(Walkthrough, (walkthrough) => walkthrough.prepChanges));
 const wakeStatusChanges = Stream.unwrap(Effect.map(SpeechActions, (speech) => SubscriptionRef.changes(speech.wakeStatus)));
 const localPiiChanges = Stream.unwrap(Effect.map(LocalPii, (service) => SubscriptionRef.changes(service.state)));
@@ -298,6 +299,7 @@ const managedReadsStores = new WeakMap<Runtime, ValueStore<ManagedSnapshot>>();
 const managedHomeStores = new WeakMap<Runtime, ValueStore<HomeCards | undefined>>();
 const replyOfferStores = new WeakMap<Runtime, ValueStore<ReplyOffer | undefined>>();
 const graceHandStores = new WeakMap<Runtime, ValueStore<GraceHand | undefined>>();
+const okCheckStores = new WeakMap<Runtime, ValueStore<OkCheck>>();
 const walkthroughPrepStores = new WeakMap<Runtime, ValueStore<Prep>>();
 const wakeStatusStores = new WeakMap<Runtime, ValueStore<WakeStatus>>();
 const localPiiStores = new WeakMap<Runtime, ValueStore<LocalPiiState>>();
@@ -393,6 +395,10 @@ function managedHomeStoreFor(runtime: Runtime) {
 
 function graceHandStoreFor(runtime: Runtime) {
   return createReadStreamStore(graceHandStores, runtime, () => runtime.runSync(Effect.flatMap(Walkthrough, (walkthrough) => walkthrough.currentHand())), graceHandChanges);
+}
+
+function okCheckStoreFor(runtime: Runtime) {
+  return createReadStreamStore(okCheckStores, runtime, () => runtime.runSync(Effect.flatMap(Walkthrough, (walkthrough) => walkthrough.currentOkCheck())), okCheckChanges);
 }
 
 function pageObservationStoreFor(runtime: Runtime) {
@@ -1030,6 +1036,11 @@ export function useManagedHomeCardsSnapshot(): HomeCards | undefined {
 
 export function useGraceHand(): GraceHand | undefined {
   const store = graceHandStoreFor(useRuntime());
+  return useSyncExternalStore(store.subscribe, store.get, store.get);
+}
+
+export function useOkCheck(): OkCheck {
+  const store = okCheckStoreFor(useRuntime());
   return useSyncExternalStore(store.subscribe, store.get, store.get);
 }
 

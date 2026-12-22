@@ -206,10 +206,18 @@ pure val guideValues = Set(
 
 Sign in, Pay card, Continue and Submit payment are Margaret's taps (prototype/Grace Prototype.html:1594, "Margaret's taps are hers"). Grace points at them and waits: a step of hers that would press one is refused and changes nothing on the page, and she never offers to press one for her. What Grace may do there is type the amount and the date, and only after "Yes, fill it in".
 
+Grace may point at the final button on a bill; only Margaret presses it. The final button is the one on the bill's own website whose own words send the payment, such as Submit payment, Pay now, Confirm and pay or Pay $84.20. Another button that happens to be on a page showing a balance, such as Print or Set up AutoPay, is not it, and neither is a button on another website she visits after the bill: Grace says nothing about an OK there, and points at one that commits her only after a review she said yes to. Grace points at the final button when Margaret has said yes to the read-back, or, while no review is open, when there is nobody who has to give an OK ([guardrails](../concierge/billPayGuardrails.md), "An OK is asked for only where an active caregiver can give it, and a check that failed is not an answer"). With an active caregiver and no OK recorded she draws no ring there and says "Check with Susan before you tap Submit payment.", with that caregiver's name. When she cannot check, she draws no ring and says "I can't check right now whether this bill needs an OK." Margaret can still tap the button herself.
+
 ```quint
 pure def personPresses(t: BillTarget): bool =
   t == SignInButton or t == PayCard or t == ContinueButton or t == SubmitPayment
 pure def graceMayPress(t: BillTarget): bool = not(personPresses(t)) and not(typedInto(t) and t != PayDate)
+pure def mayRingFinalButton(reviewed: bool, sendsTheBill: bool, reviewOpen: bool, nobodyToAsk: bool): bool =
+  reviewed or (sendsTheBill and not(reviewOpen) and nobodyToAsk)
+pure def lawNoFinalRingWhileAnOkMayBeMissing(reviewed: bool, sendsTheBill: bool, reviewOpen: bool, nobodyToAsk: bool): bool =
+  (not(reviewed) and (reviewOpen or not(nobodyToAsk))) implies not(mayRingFinalButton(reviewed, sendsTheBill, reviewOpen, nobodyToAsk))
+pure def lawOnlyTheBillsOwnFinalButtonIsRungWithoutAReview(reviewed: bool, sendsTheBill: bool, reviewOpen: bool, nobodyToAsk: bool): bool =
+  (not(reviewed) and not(sendsTheBill)) implies not(mayRingFinalButton(reviewed, sendsTheBill, reviewOpen, nobodyToAsk))
 pure def lawSubmitPaymentIsHers(t: BillTarget): bool =
   t == SubmitPayment implies (personPresses(t) and not(graceMayPress(t)))
 pure def lawGraceNeverTypesHerSignIn(t: BillTarget): bool =
@@ -222,7 +230,7 @@ pure val tValues = Set(
 
 ### Grace says the next step when the person's tap opens a new page
 
-While Margaret pays a bill, a page of the bill's website that finishes loading starts a turn of Grace's that is not in Margaret's name ([the conversation](./conversation.md), "A turn may start without her words, marked with where it came from"), so Grace says the one next step on that page without being asked, as the prototype does after each of Margaret's taps (prototype/Grace Prototype.html:1160–1168). The turn starts only while Grace's chat is open and she is quiet. If Margaret speaks, types or taps an answer after the page loaded, her turn answers it and the page starts none. A page that loads while no bill is under way starts no turn, and a page turn asks for no action and gives no consent.
+While Margaret pays a bill, a page of the bill's website that finishes loading starts a turn of Grace's that is not in Margaret's name ([the conversation](./conversation.md), "A turn may start without her words, marked with where it came from"), so Grace says the one next step on that page without being asked, as the prototype does after each of Margaret's taps (prototype/Grace Prototype.html:1160–1168). The turn starts only while Grace's chat is open and she is quiet. If Margaret speaks, types or taps an answer after the page loaded, her turn answers it and the page starts none. A page that loads while no bill is under way starts no turn, and a page turn asks for no action and gives no consent. This holds however Grace is connected: on the tablet, where Grace answers from the tablet itself, as in a browser.
 
 ```quint
 type PageMoment = { billUnderWay: bool, newPage: bool, chatOpen: bool, graceQuiet: bool, sheSpokeSince: bool }

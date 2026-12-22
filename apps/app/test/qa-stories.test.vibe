@@ -21,11 +21,14 @@ import * as SavedDetailsModel from "../gen/app__savedDetails.effect.vibe"
 import * as Setup from "../gen/app__setup.effect.vibe"
 import * as Shell from "../gen/app__shell.effect.vibe"
 import * as Surface from "../gen/app__surface.effect.vibe"
+import { validKey, validWalkthrough } from "../gen/app__task.effect.vibe"
 import * as TaskCalendar from "../gen/app__taskCalendar.effect.vibe"
+import { validWalkthroughFacts } from "../gen/app__taskKinds.effect.vibe"
 import * as Videos from "../gen/app__videos.effect.vibe"
 import * as WebsiteRequests from "../gen/app__websiteRequests.effect.vibe"
 import * as Workspace from "../gen/app__workspace.effect.vibe"
 import { billPayInitial } from "@repo/concierge"
+import type { AccountBridge } from "../src/accountPlugin.ts"
 import { createEnclaveClient, householdEnclave } from "../src/enclaveClient.vibe"
 import { startLoopbackEnclave } from "./loopbackEnclave.ts"
 import { accounts } from "../src/accounts.vibe"
@@ -54,7 +57,7 @@ import { withhold } from "../src/private.ts"
 import { SavedDetailsService, savedDetails } from "../src/savedDetails.vibe"
 import { SetupOnboarding, setupOnboarding } from "../src/setupOnboarding.vibe"
 import { webView } from "../src/surfacePlugin.ts"
-import { buildBillReview, buildBookingReview, observedOnActiveTab, spokenCommitmentApproval, Walkthrough, walkthrough } from "../src/walkthrough.vibe"
+import { buildBillReview, buildBookingReview, observedOnActiveTab, spokenCommitmentApproval, Walkthrough, walkthrough, walkthroughOwner } from "../src/walkthrough.vibe"
 import { websiteTask } from "../src/websiteTask.vibe"
 
 function makeBaseNativePage(
@@ -347,6 +350,26 @@ describe("Grace story-driven QA coverage", () => {
     if (!bill) return undefined
     const { desk, guide, review } = bill
     const staged = try guide.stageCommitment(review)
+    return { desk, guide, staged }
+  }
+
+  effect function stageShopOrder(url: string, owner = "owner-1") {
+    const desk = try readyWorkspaceWithLoadedSite(url)
+    const guide = try Walkthrough
+    try guide.begin({ kind: "WebWalkthrough", goal: "Place my order", owner, account: "acct-1" })
+    try guide.observe()
+    const subject = { kind: "WebWalkthrough" as const, owner, origin: "https://shop.example", account: "acct-1", ref: "order-1" }
+    const facts = {
+      goal: "Place my order", summary: "Place order", targetRef: "e-pay", priced: true, cost: 8420, currency: "USD",
+      recurringOffered: false, asks: ["name"], alreadyCompleted: false, actionAvailable: true, blockedReason: "",
+    }
+    const terms = { summary: "Place order", targetRef: "e-pay", priced: true, cost: 8420, currency: "USD", recurring: false, shares: ["name"] }
+    const staged = validKey(subject) && validWalkthroughFacts(facts) && validWalkthrough(terms) ? try guide.stageCommitment({
+      subject,
+      facts: { tag: "WalkthroughRead", walkthrough: facts },
+      terms: { tag: "WalkthroughTerms", walkthrough: terms },
+      evidence: url,
+    }) : false
     return { desk, guide, staged }
   }
 
@@ -1636,7 +1659,7 @@ describe("Grace story-driven QA coverage", () => {
         return { status: offline ? 503 : 200, payload: reply }
       }))
       try Effect.ensuring(effect {
-        const client = createEnclaveClient(server.origin, undefined, { accountId: () => "owner-1", epoch: () => epoch })
+        const client = createEnclaveClient(server.origin, undefined, { accountId: () => "owner-1", accountUnread: () => false, epoch: () => epoch })
         const household = householdEnclave({ native: false, origin: client.origin, override: client })
         provide Layer.provide(walkthroughLayer(url, "City Water", "e-pay", "Pay Now", undefined, () => navigated), household) {
           const bill = try stageHouseholdBill(url)
@@ -1669,6 +1692,158 @@ describe("Grace story-driven QA coverage", () => {
           })
         }
       }, Effect.promise(() => server.close()))
+    }
+  })
+
+  // spec/concierge/billPayGuardrails.md, "An OK is asked for only where an active caregiver can give it, and a check that failed is not an answer"
+  // spec/app/commitment.md, "Grace asks for Susan's OK and points at the button only once Susan says yes"
+  it.live("a bill or a shop's Pay now needs no OK without an active caregiver, and a check that failed never counts as that", () => effect {
+    const denied = (status: number, reason: string) => ({ status, payload: { error: "care_circle_membership_denied", reason } as unknown })
+    const told = (answer: string, name: string) => ({ status: 200, payload: { vertical: "bill-pay", householdId: "home", state: billPayInitial, caregiver: { answer, name } } as unknown })
+    const cases = [
+      { label: "no household", reply: denied(403, "care_circle_membership_required"), check: { tag: "Checked", answer: "NoHousehold" }, name: "", ok: "NoOkNeeded" },
+      { label: "no active caregiver", reply: told("NoCaregiver", ""), check: { tag: "Checked", answer: "NoCaregiver" }, name: "", ok: "NoOkNeeded" },
+      { label: "OK needed", reply: told("OkNeeded", "Susan"), check: { tag: "Checked", answer: "OkNeeded" }, name: "Susan", ok: "OkNeeded" },
+      { label: "another bill needed no OK", reply: told("NoOkNeeded", "Susan"), check: { tag: "Checked", answer: "NoOkNeeded" }, name: "Susan", ok: "OkNeeded" },
+      { label: "removed member", reply: denied(403, "care_circle_member_revoked"), check: { tag: "CouldNotCheck" }, name: "", ok: "OkNotChecked" },
+      { label: "signed out by the service", reply: denied(401, "care_circle_membership_required"), check: { tag: "CouldNotCheck" }, name: "", ok: "OkNotChecked" },
+      { label: "unreachable", reply: denied(503, ""), check: { tag: "CouldNotCheck" }, name: "", ok: "OkNotChecked" },
+      { label: "unreadable", reply: told("Perhaps", "Susan"), check: { tag: "CouldNotCheck" }, name: "", ok: "OkNotChecked" },
+    ]
+    for (const item of cases) {
+      for (const shop of [false, true]) {
+        const label = `${item.label}, ${shop ? "shop" : "bill"}`
+        const url = shop ? "https://shop.example/checkout" : "https://utility.example/pay"
+        const server = try tryPromise(() => startLoopbackEnclave(() => item.reply))
+        try Effect.ensuring(effect {
+          const client = createEnclaveClient(server.origin)
+          const household = householdEnclave({ native: false, origin: client.origin, override: client })
+          provide Layer.provide(walkthroughLayer(url, shop ? "Your order" : "City Water", "e-pay", "Pay Now"), household) {
+            const review = shop ? try stageShopOrder(url) : try stageHouseholdBill(url)
+            if (!review) return
+            const { desk, guide, staged } = review
+            const caregiver = try guide.caregiver()
+            const { ok } = (try desk.get()).commitment
+            const allowed = item.ok === "NoOkNeeded"
+            const approved = try guide.approveCommitment()
+            const target = try guide.confirmedTarget()
+            const latest = (try desk.get()).commitment
+            try Effect.try(() => {
+              assert.isTrue(staged, label)
+              assert.deepStrictEqual(caregiver, { check: item.check, name: item.name }, label)
+              assert.equal(ok, item.ok, label)
+              assert.equal(approved, allowed, label)
+              assert.equal(target?.id, allowed ? "e-pay" : undefined, label)
+              assert.isFalse(latest.dispatched, label)
+            })
+          }
+        }, Effect.promise(() => server.close()))
+      }
+    }
+  })
+
+  // spec/concierge/billPayGuardrails.md, "An OK is asked for only where an active caregiver can give it, and a check that failed is not an answer"
+  // spec/app/commitment.md, "Grace asks for Susan's OK and points at the button only once Susan says yes"
+  it.live("a failed check can be made again, and the household's evaluation of this bill settles that it needs no OK", () => effect {
+    const url = "https://utility.example/pay"
+    const expiresAt = (try Clock.currentTimeMillis) + 5 * 60 * 1000
+    let reachable = false
+    let evaluated = false
+    const server = try tryPromise(() => startLoopbackEnclave((entry) => {
+      if (!reachable) return { status: 503, payload: {} }
+      if (entry.method === "POST") evaluated = true
+      return { status: 200, payload: {
+        vertical: "bill-pay", householdId: "home", state: billPayInitial,
+        caregiver: { answer: evaluated ? "NoOkNeeded" : "OkNeeded", name: "Susan" },
+        ...(evaluated ? { websiteReview: { requestId: "current", expiresAt, state: {
+          ...billPayInitial, phase: "BillEvaluated", payeeVerified: true,
+          serverRecord: { ...billPayInitial.serverRecord, payeeRef: "https://utility.example", amountCents: 8420, fundingTokenRef: "website:current" },
+        } } } : {}),
+      } }
+    }))
+    try Effect.ensuring(effect {
+      const client = createEnclaveClient(server.origin)
+      const household = householdEnclave({ native: false, origin: client.origin, override: client })
+      provide Layer.provide(walkthroughLayer(url, "City Water", "e-pay", "Pay Now"), household) {
+        const bill = try stageHouseholdBill(url)
+        if (!bill) return
+        const { desk, guide } = bill
+        const answers: { readonly done: boolean; readonly ok: string; readonly approved: boolean }[] = []
+        for (const up of [false, true, true]) {
+          reachable = up
+          const done = try guide.checkBillApproval()
+          const { ok } = (try desk.get()).commitment
+          const approved = try guide.approveCommitment()
+          answers.push({ done, ok, approved })
+        }
+        const target = try guide.confirmedTarget()
+        reachable = false
+        const unreachable = try guide.confirmedTarget()
+        const latest = (try desk.get()).commitment
+        try Effect.try(() => {
+          assert.deepStrictEqual(answers, [
+            { done: false, ok: "OkNotChecked", approved: false },
+            { done: true, ok: "OkNeeded", approved: false },
+            { done: true, ok: "NoOkNeeded", approved: true },
+          ])
+          assert.equal(target?.id, "e-pay")
+          assert.isUndefined(unreachable)
+          assert.isFalse(latest.dispatched)
+        })
+      }
+    }, Effect.promise(() => server.close()))
+  })
+
+  // spec/app/setup.md, "Household requests belong to the account signed in when they were asked"
+  // spec/concierge/billPayGuardrails.md, "An OK is asked for only where an active caregiver can give it, and a check that failed is not an answer"
+  it.live("only a tablet known to be signed out has no household without asking, and an account it could not read stays not checked", () => effect {
+    const url = "https://shop.example/checkout"
+    const link = { tag: "GoogleLinkUnknown" } as const
+    const profileUnread = { tag: "TabletAccountUnavailable" } as const
+    const cases = [
+      { label: "still checking", report: undefined, check: { tag: "CouldNotCheck" }, ok: "OkNotChecked", okCheck: "Unanswered", asked: false },
+      { label: "could not be read", report: { tag: "AccountUnavailable" } as const, check: { tag: "CouldNotCheck" }, ok: "OkNotChecked", okCheck: "Unanswered", asked: false },
+      { label: "signed in, account unknown", report: Setup.tabletAccount({ tag: "LeaseUpgradeNotRequired" }, profileUnread), check: { tag: "CouldNotCheck" }, ok: "OkNotChecked", okCheck: "Unanswered", asked: false },
+      { label: "signed out", report: { tag: "GraceDeviceSignedOut", emailCode: true } as const, check: { tag: "Checked", answer: "NoHousehold" }, ok: "NoOkNeeded", okCheck: "Settled", asked: false },
+      { label: "known by its lease, profile unread", report: Setup.tabletAccount({ tag: "LeaseMailReady", accountId: "acct-lease", leaseVersion: "v1" }, profileUnread), check: { tag: "Checked", answer: "NoHousehold" }, ok: "NoOkNeeded", okCheck: "Settled", asked: true },
+    ]
+    for (const item of cases) {
+      const asked: string[] = []
+      const bridge: AccountBridge = {
+        status: () => Promise.resolve({ kind: "signedOut" as const }),
+        beginSignIn: () => Promise.resolve(),
+        cleanupLegacySignIn: () => Promise.resolve(),
+        signOut: () => Promise.resolve(),
+        addListener: () => Promise.resolve({ remove: () => Promise.resolve() }),
+        enclaveRequest: (request) => {
+          asked.push(request.accountId)
+          return Promise.resolve({ status: 403, body: JSON.stringify({ error: "care_circle_membership_denied", reason: "care_circle_membership_required" }) })
+        },
+      }
+      provide Setup.machine() {
+        const setup = try Setup.Machine
+        if (item.report !== undefined) try setup.send({ type: "reportGraceAccount", report: item.report, link })
+        const household = householdEnclave({ native: true, origin: "https://enclave.grace.test", account: bridge })
+        provide Layer.provide(walkthroughLayer(url, "Your order", "e-pay", "Pay Now"), household) {
+          const order = try stageShopOrder(url, walkthroughOwner((try setup.get()).graceAccount))
+          const okCheck = try order.guide.currentOkCheck()
+          const { ok } = (try order.desk.get()).commitment
+          const requests = [...asked]
+          const caregiver = try order.guide.caregiver()
+          const approved = try order.guide.approveCommitment()
+          const target = try order.guide.confirmedTarget()
+          const allowed = item.ok === "NoOkNeeded"
+          try Effect.try(() => {
+            assert.isTrue(order.staged, item.label)
+            assert.deepStrictEqual(caregiver.check, item.check, item.label)
+            assert.equal(ok, item.ok, item.label)
+            assert.equal(okCheck, item.okCheck, item.label)
+            assert.deepStrictEqual([...new Set(requests)], item.asked ? ["acct-lease"] : [], item.label)
+            assert.equal(approved, allowed, item.label)
+            assert.equal(target?.id, allowed ? "e-pay" : undefined, item.label)
+          })
+        }
+      }
     }
   })
 

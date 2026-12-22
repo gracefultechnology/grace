@@ -2848,6 +2848,14 @@ function websiteReviewFor({ hh, session }: RouteContext) {
   return undefined;
 }
 
+// spec/concierge/billPayGuardrails.md, "An OK is asked for only where an active caregiver can give it, and a check that failed is not an answer"
+function householdCaregiver({ hh, session }: RouteContext) {
+  if (session.actorRole !== "SeniorOwner") return undefined;
+  const active = Object.values(hh.circleMembers).filter((m) => m.status === "ActiveMember");
+  const asked = active.find((m) => m.role === "PrimaryCaregiver") ?? active.find((m) => m.role === "CaregiverEditor");
+  return asked === undefined ? { answer: "NoCaregiver", name: "" } : { answer: "OkNeeded", name: asked.name };
+}
+
 function reviewWebsiteBill(ctx: RouteContext, action: string, data: Record<string, unknown>, state: Record<string, unknown>): boolean {
   const { hh, session, reply } = ctx;
   const vertical = "bill-pay";
@@ -2897,7 +2905,7 @@ function reviewWebsiteBill(ctx: RouteContext, action: string, data: Record<strin
     return false;
   }
   const { record } = appendAudit(hh, "Phi", "AllowAudit", resolveAuditActor(session.actorRole) ?? "AuditEnclaveService", `concierge.bill_pay.${action}`);
-  reply(200, { householdId: hh.householdId, vertical, action, state, websiteReview: websiteReviewFor(ctx), auditSeq: record.seq });
+  reply(200, { householdId: hh.householdId, vertical, action, state, caregiver: householdCaregiver(ctx), websiteReview: websiteReviewFor(ctx), auditSeq: record.seq });
   return true;
 }
 
@@ -3136,7 +3144,7 @@ export async function handleConciergeRoutes(ctx: RouteContext): Promise<boolean>
         }
         const rollingAvgCents = typeof vState.rollingAvgCents === "number" && vState.rollingAvgCents > 0 ? vState.rollingAvgCents : 14250;
         vState.rollingAvgCents = rollingAvgCents;
-        reply(200, { householdId, vertical, rollingAvgCents, state: vState, websiteReview: websiteReviewFor(ctx) });
+        reply(200, { householdId, vertical, rollingAvgCents, state: vState, caregiver: householdCaregiver(ctx), websiteReview: websiteReviewFor(ctx) });
         return true;
       }
       if (vertical === "rides" && (hh.rideState || !hh.rideDispatch.length)) {

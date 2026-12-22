@@ -191,7 +191,7 @@ pure def alwaysAnomalyOrNewPayeeRequiresCaregiverCoSign(b: BillPayPolicy): bool 
 
 Grace points at Submit payment only on a bill that needs no OK from the caregiver, or that the caregiver approved. While a bill waits for her OK, Grace's line reads "Waiting for Susan" instead.
 
-For a website review, the senior can send the HTTPS origin and total to the household bill-pay service. It evaluates the current policy and treats a previously unverified website as a new payee. The service stores a separate website review with a fresh opaque identifier, the requesting member and a 15-minute expiry. The primary caregiver or an editor can approve or decline the exact pending request once. A new review replaces the previous one. A policy change invalidates it. The payment provider never receives a website review, and no account number, card data or funding credential accompanies the request.
+For a website review, the senior can send the HTTPS origin and total to the household bill-pay service. It evaluates the current policy and treats a previously unverified website as a new payee. A review that needs no OK is kept like any other, and nobody is asked about it. The service stores a separate website review with a fresh opaque identifier, the requesting member and a 15-minute expiry. The primary caregiver or an editor can approve or decline the exact pending request once. A new review replaces the previous one. A policy change invalidates it. The payment provider never receives a website review, and no account number, card data or funding credential accompanies the request.
 
 ```quint
 pure def gracePointsAtSubmit(b: BillPayPolicy): bool =
@@ -202,6 +202,45 @@ pure def approvalHolds(b: BillPayPolicy): bool =
 
 pure def alwaysGracePointsAtSubmitOnlyWhenApproved(b: BillPayPolicy): bool =
   gracePointsAtSubmit(b) implies (not(b.coSignRequired) or b.caregiverCoSigned)
+```
+
+### An OK is asked for only where an active caregiver can give it, and a check that failed is not an answer
+
+A person with no household, or whose household has no active primary caregiver or editor, has nobody to give an OK, so no website payment of hers waits for one and Grace may point at the website's final button. An invited or removed caregiver is not an active one, and neither is a family member or a helper, who cannot approve a bill. The household service works this out from its members each time it is asked, and answers the person's own tablet with one of four words: no household, no caregiver, OK needed, or no OK needed. With an active caregiver it says the OK is needed until it has evaluated the bill and the household's policy asks for none. A payee counts as verified only when the household verified that same website.
+
+A check that could not be made is none of the four. When the tablet has not read its own account yet or could not read it, or the service cannot be reached, refuses for another reason, answers for another account or answers something the tablet cannot read, Grace does not treat the payment as needing no OK: she does not point at the button, and she says she cannot check. Without asking the service, only a tablet known to be signed out has no household ([setup](../app/setup.md), "Household requests belong to the account signed in when they were asked"). Changed by the plan of 2026-12-21: before it, every signed-in tablet was treated as having a caregiver.
+
+```quint
+type CaregiverAnswer = NoHousehold | NoCaregiver | OkNeeded | NoOkNeeded
+type CaregiverCheck = CouldNotCheck | Checked({ answer: CaregiverAnswer })
+
+pure def caregiverAnswer(inHousehold: bool, activeCaregivers: int, coSignRequired: bool): CaregiverAnswer =
+  if (not(inHousehold)) NoHousehold
+  else if (activeCaregivers <= 0) NoCaregiver
+  else if (coSignRequired) OkNeeded
+  else NoOkNeeded
+
+pure def nobodyToAsk(caregiverCheck: CaregiverCheck): bool = match caregiverCheck {
+  | CouldNotCheck => false
+  | Checked(c) => c.answer == NoHousehold or c.answer == NoCaregiver
+}
+
+pure def lawAnActiveCaregiverKeepsTheOk(inHousehold: bool, activeCaregivers: int, coSignRequired: bool): bool =
+  (inHousehold and activeCaregivers > 0 and coSignRequired) iff
+    caregiverAnswer(inHousehold, activeCaregivers, coSignRequired) == OkNeeded
+
+pure def lawNobodyToAskOnlyWithoutAnActiveCaregiver(inHousehold: bool, activeCaregivers: int, coSignRequired: bool): bool =
+  nobodyToAsk(Checked({ answer: caregiverAnswer(inHousehold, activeCaregivers, coSignRequired) })) iff
+    not(inHousehold and activeCaregivers > 0)
+
+pure def lawAFailedCheckIsNeverNobodyToAsk(caregiverCheck: CaregiverCheck): bool =
+  caregiverCheck == CouldNotCheck implies not(nobodyToAsk(caregiverCheck))
+
+pure val activeCaregiversValues = Set(0, 1, 2)
+pure val caregiverCheckValues = Set(
+  CouldNotCheck, Checked({ answer: NoHousehold }), Checked({ answer: NoCaregiver }),
+  Checked({ answer: OkNeeded }), Checked({ answer: NoOkNeeded })
+)
 ```
 
 ## Story: Dispatch portal or Checkbook.io payments with zero server PAN storage
