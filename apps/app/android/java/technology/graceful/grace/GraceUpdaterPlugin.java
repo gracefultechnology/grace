@@ -4,7 +4,6 @@ package technology.graceful.grace;
 import ai.eliza.os.launcherupdate.LauncherSelfUpdateAuthority;
 import ai.eliza.os.launcherupdate.LauncherUpdateConfig;
 import ai.eliza.os.launcherupdate.LauncherUpdateCoordinator;
-import ai.eliza.os.launcherupdate.LauncherUpdatePolicy;
 import ai.eliza.os.launcherupdate.LauncherUpdateScheduler;
 import ai.eliza.os.launcherupdate.LauncherUpdateUtil;
 import android.app.Activity;
@@ -22,7 +21,6 @@ import com.getcapacitor.Plugin;
 import com.getcapacitor.PluginCall;
 import com.getcapacitor.PluginMethod;
 import com.getcapacitor.annotation.CapacitorPlugin;
-import java.io.IOException;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -31,15 +29,9 @@ import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
-import org.json.JSONArray;
-import org.json.JSONObject;
-import org.json.JSONTokener;
 
 @CapacitorPlugin(name = "GraceUpdater")
 public class GraceUpdaterPlugin extends Plugin {
- private static final String RELEASE_SCHEMA = "grace-update/v1";
- private static final String INDEX_SCHEMA = "grace-update/index-v1";
- private static final String VARIANT = "launcher";
  private static final String SYSTEM_UPDATER_PACKAGE = "ai.eliza.systemupdater";
  private static final String SYSTEM_UPDATE_ACTION = "android.settings.SYSTEM_UPDATE_SETTINGS";
  private static final AtomicBoolean BUSY = new AtomicBoolean(false);
@@ -48,16 +40,6 @@ public class GraceUpdaterPlugin extends Plugin {
   @Override public boolean isInCall(Context context) { return IN_CALL.get(); }
   @Override public boolean isCapturing(Context context) { return BUSY.get(); }
  };
-
- private record Candidate(
-  long versionCode,
-  String versionName,
-  String signerSha256,
-  String apkUrl,
-  String sha256,
-  long sizeBytes,
-  String manifestSha256
- ) {}
 
  private final ExecutorService executor = Executors.newSingleThreadExecutor(task -> {
   Thread thread = new Thread(task, "GraceUpdater");
@@ -69,7 +51,7 @@ public class GraceUpdaterPlugin extends Plugin {
  private volatile boolean destroyed;
  private volatile boolean inFront;
  private String status = "not-checked";
- private Candidate candidate;
+ private GraceUpdateOffer candidate;
  private Integer downloadProgressPercent;
  private String errorMessage;
  private String osStatus = "unavailable";
@@ -95,9 +77,9 @@ public class GraceUpdaterPlugin extends Plugin {
   if (manifestUrl.isEmpty()) return null;
   LauncherUpdateConfig.Builder builder = LauncherUpdateConfig.builder(manifestUrl)
    .allowedHosts(parseAllowedHosts(BuildConfig.GRACE_UPDATE_ALLOWED_HOSTS))
-   .releaseSchema(RELEASE_SCHEMA)
-   .indexSchema(INDEX_SCHEMA)
-   .variant(VARIANT)
+   .releaseSchema(GraceUpdateOffer.RELEASE_SCHEMA)
+   .indexSchema(GraceUpdateOffer.INDEX_SCHEMA)
+   .variant(GraceUpdateOffer.VARIANT)
    .debugBuild(BuildConfig.DEBUG)
    .allowCleartextLoopbackInDebug(BuildConfig.DEBUG && BuildConfig.GRACE_UPDATE_ALLOW_LOOPBACK_HTTP)
    .currentVersionCode(installedVersionCode(context))
@@ -217,7 +199,8 @@ public class GraceUpdaterPlugin extends Plugin {
      String manifestSha256 = response.getString("manifestSha256");
      String expectedSigner = resolveExpectedSigner(context);
      long installedCode = installedVersionCode(context);
-     Candidate found = parseCandidate(manifestText, manifestSha256, expectedSigner, installedCode, active.config());
+     GraceUpdateOffer found = GraceUpdateOffer.newerThan(installedCode, manifestText, manifestSha256, expectedSigner,
+      active.config().allowedHosts(), active.config().allowCleartextLoopbackInDebug());
      checks(context).edit().putLong("lastCheckedAt", System.currentTimeMillis()).apply();
      synchronized (stateLock) {
       if (found != null) {
@@ -265,11 +248,11 @@ public class GraceUpdaterPlugin extends Plugin {
    call.resolve(current);
    return;
   }
-  Candidate selected;
+  GraceUpdateOffer selected;
   synchronized (stateLock) { selected = candidate; }
   String expectedSigner = resolveExpectedSigner(context);
   long installedCode = installedVersionCode(context);
-  if (selected == null || selected.versionCode <= installedCode || !selected.signerSha256.equals(expectedSigner)) {
+  if (selected == null || selected.versionCode() <= installedCode || !selected.signerSha256().equals(expectedSigner)) {
    synchronized (stateLock) {
     candidate = null;
     status = "not-checked";
@@ -313,12 +296,12 @@ public class GraceUpdaterPlugin extends Plugin {
     || (LauncherSelfUpdateAuthority.canRequestPackageInstalls(context)
      && LauncherSelfUpdateAuthority.hasUpdateWithoutUserAction(context)));
   JSObject payload = new JSObject()
-   .put("apkUrl", selected.apkUrl)
-   .put("sha256", selected.sha256)
-   .put("sizeBytes", selected.sizeBytes)
-   .put("versionCode", selected.versionCode)
+   .put("apkUrl", selected.apkUrl())
+   .put("sha256", selected.sha256())
+   .put("sizeBytes", selected.sizeBytes())
+   .put("versionCode", selected.versionCode())
    .put("automatic", automatic);
-  if (selected.manifestSha256 != null) payload.put("manifestSha256", selected.manifestSha256);
+  if (selected.manifestSha256() != null) payload.put("manifestSha256", selected.manifestSha256());
   PluginCall delegated = new PluginCall(null, call.getPluginId(), call.getCallbackId(), "installUpdate", payload) {
    @Override public void resolve(JSObject data) {
     String resultStatus = data == null ? null : data.getString("status");
@@ -464,11 +447,11 @@ public class GraceUpdaterPlugin extends Plugin {
   synchronized (stateLock) {
    out.put("status", coordinator == null ? "not-set-up" : status);
    if (candidate != null) {
-    out.put("candidateVersionCode", candidate.versionCode);
-    if (candidate.versionName != null && !candidate.versionName.isBlank()) {
-     out.put("candidateVersionName", candidate.versionName);
+    out.put("candidateVersionCode", candidate.versionCode());
+    if (candidate.versionName() != null && !candidate.versionName().isBlank()) {
+     out.put("candidateVersionName", candidate.versionName());
     }
-    out.put("candidateSignerSha256", candidate.signerSha256);
+    out.put("candidateSignerSha256", candidate.signerSha256());
    }
    if (downloadProgressPercent != null) out.put("downloadProgressPercent", downloadProgressPercent);
    if (errorMessage != null) out.put("errorMessage", errorMessage);
@@ -480,61 +463,6 @@ public class GraceUpdaterPlugin extends Plugin {
    }
   }
   return out;
- }
-
- private static Candidate parseCandidate(
-  String manifestText,
-  String manifestSha256,
-  String expectedSigner,
-  long installedCode,
-  LauncherUpdateConfig config
- ) throws IOException {
-  if (manifestText == null || manifestText.isBlank()) throw new IOException("Grace's updates could not be found");
-  Object raw;
-  try {
-   JSONTokener tokener = new JSONTokener(manifestText);
-   raw = tokener.nextValue();
-   if (!(raw instanceof JSONObject) || tokener.nextClean() != 0) throw new IOException("Malformed update manifest");
-  } catch (Exception invalid) {
-   throw new IOException("Malformed update manifest", invalid);
-  }
-  JSONObject document = (JSONObject) raw;
-  JSONObject offer = selectOffer(document, expectedSigner);
-  if (offer == null) return null;
-  if (!VARIANT.equals(offer.optString("variant"))) return null;
-  String signer = offer.optString("signerSha256", "").trim().toLowerCase(Locale.ROOT);
-  if (!LauncherUpdateUtil.isSha256Hex(signer) || !signer.equals(expectedSigner)) return null;
-  long versionCode = offer.optLong("versionCode", -1);
-  if (versionCode <= installedCode || versionCode > 2_100_000_000L) return null;
-  String versionName = offer.optString("versionName", "").trim();
-  String apkUrl = offer.optString("apkUrl", "").trim();
-  String sha256 = offer.optString("sha256", "").trim().toLowerCase(Locale.ROOT);
-  long sizeBytes = offer.optLong("sizeBytes", -1);
-  if (!LauncherUpdateUtil.isSha256Hex(sha256) || sizeBytes <= 0 || sizeBytes > LauncherUpdatePolicy.UPDATE_MAX_BYTES) {
-   throw new IOException("Invalid update artifact metadata");
-  }
-  LauncherUpdatePolicy.requireUpdateUri(apkUrl, config.allowedHosts(), config.allowCleartextLoopbackInDebug());
-  return new Candidate(versionCode, versionName, signer, apkUrl, sha256, sizeBytes, manifestSha256);
- }
-
- private static JSONObject selectOffer(JSONObject document, String expectedSigner) throws IOException {
-  String schema = document.optString("schema", "");
-  if (RELEASE_SCHEMA.equals(schema)) return document;
-  if (!INDEX_SCHEMA.equals(schema)) throw new IOException("Malformed update manifest");
-  JSONArray releases = document.optJSONArray("releases");
-  if (releases != null) {
-   for (int i = 0; i < releases.length(); i++) {
-    JSONObject row = releases.optJSONObject(i);
-    if (row != null && RELEASE_SCHEMA.equals(row.optString("schema"))
-      && VARIANT.equals(row.optString("variant"))
-      && expectedSigner.equals(row.optString("signerSha256", "").trim().toLowerCase(Locale.ROOT))) {
-     return row;
-    }
-   }
-   return null;
-  }
-  JSONObject variants = document.optJSONObject("variants");
-  return variants == null ? null : variants.optJSONObject(VARIANT);
  }
 
  private static String resolveExpectedSigner(Context context) {
