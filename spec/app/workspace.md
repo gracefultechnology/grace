@@ -3552,15 +3552,15 @@ A shop or a company may send her to a payment company's own page after her tap. 
 ```quint
 type SuccessorOutcome = { currentOutcome: CurrentOutcome, pageProof: BK::PageProof }
 pure def canRecordSuccessorOutcome(w: Workspace, successorOutcome: SuccessorOutcome, by: WorkspaceActor): bool =
-  val outcome = successorOutcome.currentOutcome
+  val reported = successorOutcome.currentOutcome
   by == Host and mayAssist(w) and not(heldByWebsite(w)) and
   w.commitmentTask != "" and w.commitmentTask == w.assistant.taskId and matchingCommitment(w) and
   A::unfinished(w.assistant) and w.assistant.activity != A::Paused and
   w.commitment.stage == CM::Checking and w.commitment.dispatched and
-  outcome.deviceVersion == w.device.contextVersion and outcome.browserRevision == w.browser.revision and
-  outcome.taskVersion == w.assistant.workVersion and
+  reported.deviceVersion == w.device.contextVersion and reported.browserRevision == w.browser.revision and
+  reported.taskVersion == w.assistant.workVersion and
   not(successorOutcome.pageProof.sameSite) and BK::provesPayment(successorOutcome.pageProof) and
-  CM::positiveOutcome(outcome.report.result) and CM::canRecordOutcome(w.commitment, outcome.report, T::Host)
+  CM::positiveOutcome(reported.report.result) and CM::canRecordOutcome(w.commitment, reported.report, T::Host)
 pure def recordSuccessorOutcome(w: Workspace, successorOutcome: SuccessorOutcome, by: WorkspaceActor): Workspace =
   { ...w, commitment: CM::recordOutcome(w.commitment, successorOutcome.currentOutcome.report, T::Host) }
 pure def lawAnotherSiteNeedsANumberAndTheAmount(w: Workspace, successorOutcome: SuccessorOutcome, by: WorkspaceActor): bool =
