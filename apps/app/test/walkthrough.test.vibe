@@ -3,6 +3,8 @@
 import { sentBy } from "../src/actors.auth.vibe"
 import { assert, it } from "@effect/vitest"
 import { Schema } from "effect"
+import { TestClock } from "effect/testing"
+import { movedOnSince } from "../gen/app__conversation.effect.vibe"
 import { activeTab, tabUrl } from "../gen/app__browser.effect.vibe"
 import { Machine as Setup, machine as setupMachine } from "../gen/app__setup.effect.vibe"
 import { performWebsiteAction, type WebsiteAction } from "../src/walkthroughActions.vibe"
@@ -10,7 +12,7 @@ import { couldNotTell } from "../gen/app__execution.effect.vibe"
 import { validKey, validWalkthrough } from "../gen/app__task.effect.vibe"
 import { validWalkthroughFacts } from "../gen/app__taskKinds.effect.vibe"
 import { canConfirmCommitment, machine as workspaceMachine, Machine as Workspaces, type Workspace } from "../gen/app__workspace.effect.vibe"
-import { reportCorrelatedLoad } from "./correlatedLoad.vibe"
+import { reportCorrelatedLoad, reportCorrelatedProgress } from "./correlatedLoad.vibe"
 import { NativePage } from "../src/nativePage.vibe"
 import { LinkObservation, Url, type PageActionCommand } from "../src/nativePage.schema.ts"
 import { buildWalkthroughReview, Walkthrough, walkthrough } from "../src/walkthrough.vibe"
@@ -1772,6 +1774,9 @@ it.live("A button that does nothing is told as unclear and pressed once, a late 
     const broken = try guide.step({ operation: "click", target: "e-broken" })
     const afterBroken = try desk.get()
     const unclearLines = walkthroughStatusLines(afterBroken, try guide.trajectory()).join(" ")
+    const again = try guide.step({ operation: "click", target: "See more photos" })
+    const pressedBeforeAsked = [...pressed]
+    const herTap = try guide.step({ operation: "click", target: "e-broken", tapped: true })
     const added = try guide.step({ operation: "click", target: "e-add" })
     const cart = try guide.pageObservation()
     const dropped = try guide.step({ operation: "fill", target: "e-code", value: "Happy birthday" })
@@ -1781,15 +1786,129 @@ it.live("A button that does nothing is told as unclear and pressed once, a late 
       assert.notMatch(unclearLines, /See more photos” \(done\)/u)
       assert.deepStrictEqual({
         broken: broken.kind, phase: afterBroken.execution.phase, reason: afterBroken.execution.reason, failures: afterBroken.execution.failures,
-        activity: afterBroken.assistant.activity, added: added.kind, cart: cart?.result.text, dropped: dropped.kind, pressed,
+        activity: afterBroken.assistant.activity, again, pressedBeforeAsked, herTap: herTap.kind, added: added.kind, cart: cart?.result.text, dropped: dropped.kind, pressed,
         done: trace.filter((entry) => entry.readbackVerified).map((entry) => entry.targetLabel),
       }, {
         broken: "Unclear", phase: "NeedObservation", reason: couldNotTell, failures: 0,
-        activity: "ReadyForStep", added: "Applied", cart: "1 item in your cart", dropped: "Refused", pressed: ["e-broken", "e-add", "e-code"],
+        activity: "ReadyForStep",
+        again: { kind: "Refused", reason: "You already sent this step, and the page did not show whether it worked. The page still shows the same, so it was not sent again. Tell the person, and wait until they ask for it again." },
+        pressedBeforeAsked: ["e-broken"], herTap: "Unclear", added: "Applied", cart: "1 item in your cart", dropped: "Refused", pressed: ["e-broken", "e-broken", "e-add", "e-code"],
         done: ["Add to cart"],
       })
     })
   }
+})
+
+const shopUrl = Url.make("https://shop.example/product")
+const shopButton = (id: string, label: string, consequence = "navigate") => ({ id, tag: "button", role: "button", label, href: null, inViewport: true, targetSelector: `#${id}`, consequence })
+const shopBox = (id: string, label: string, checked: boolean) => ({ id, tag: "input", type: "checkbox", role: "checkbox", label, href: null, inViewport: true, targetSelector: `#${id}`, consequence: "stage", checked })
+
+effect function onShopPage<A>(
+  elements: () => readonly Record<string, unknown>[],
+  press: (command: PageActionCommand, desk: Workspaces.Shape) => { readonly ok: boolean; readonly error?: { readonly kind: string; readonly message: string } }!!,
+  body: (desk: Workspaces.Shape, guide: Walkthrough.Shape, setup: Setup.Shape) => A!unknown,
+): A!unknown {
+  let reads = 0
+  const observe = () => Effect.sync(() => decodeMainObservation("doc-shop", "product", ++reads, {
+    url: shopUrl, title: "Kettle", text: "Blue kettle", blockers: [], elements: elements(),
+  }))
+  const base = stubNativePage(() => decodeMainObservation("doc-shop", "product", 0, { url: shopUrl, blockers: [], elements: [] }), () => Effect.die("unused"), () => ({ url: shopUrl, text: "Kettle", heading: "Kettle" }))
+  const shop = Layer.effect(NativePage, effect {
+    const stub = try NativePage
+    const desk = try Workspaces
+    return { ...stub, observePage: observe, executePage: (_id, documentId, command) => effect {
+      const { ok, error } = try press(command, desk)
+      return { documentId, frameScope: "main", result: ok ? { dispatched: true, requiresReadback: true } : { ok, error } }
+    } }
+  })
+  provide Layer.merge(Layer.provideMerge(walkthrough, Layer.provideMerge(Layer.provide(shop, base), workspaceMachine())), setupMachine()) {
+    const { desk, guide } = try openWalkthroughTab(shopUrl, true, true)
+    try guide.begin({ kind: "WebWalkthrough", goal: "Buy a kettle", owner: "owner-1", account: "acct-1" })
+    return try body(desk, guide, try Setup)
+  }
+}
+
+// spec/app/conversation.md, "A website step she tapped starts one turn when it ends, unless she has moved on"
+it.live("Stop, Talk, Type, a draft or leaving the website while a step runs is her moving on, and a pause Grace makes herself is not", () => effect {
+  let meanwhile: ((desk: Workspaces.Shape) => void!!) | undefined
+  const hers = (event: Parameters<Workspaces.Shape["send"]>[0]) => (desk: Workspaces.Shape) => Effect.orDie(Effect.asVoid(desk.send(event, sentBy("Person"))))
+  const seen = try onShopPage(
+    () => [shopButton("e-photos", "See more photos"), { id: "e-note", tag: "input", type: "text", role: "textbox", label: "Gift note", href: null, inViewport: true, targetSelector: "#e-note", consequence: "stage", hasInput: false }],
+    (_command, desk) => effect {
+      if (meanwhile !== undefined) try meanwhile(desk)
+      return { ok: true }
+    },
+    (desk, guide) => effect {
+      effect function during(doing: typeof meanwhile, request: Parameters<Walkthrough.Shape["step"]>[0]) {
+        const { generation, draftRevision } = (try desk.get()).assistant.conversation
+        const pauses = try guide.ownPauses()
+        meanwhile = doing
+        const ended = try guide.step(request)
+        const now = (try desk.get()).assistant.conversation
+        return { ended: ended.kind, movedOn: movedOnSince(now, { generation: generation + (try guide.ownPauses()) - pauses, draftRevision }) }
+      }
+      const photos = { operation: "click", target: "See more photos", tapped: true } as const
+      return {
+        nothing: try during(undefined, photos),
+        dropped: try during(undefined, { operation: "fill", target: "Gift note", value: "Happy birthday", tapped: true }),
+        stop: try during(hers({ type: "stop" }), photos),
+        type: try during(hers({ type: "interact", input: { tag: "TypeIntoChat" } }), photos),
+        draft: try during(hers({ type: "interact", input: { tag: "EditDraft", text: "Never mind" } }), photos),
+        talk: try during(hers({ type: "talk" }), photos),
+        leave: try during(hers({ type: "visit", destination: "Home" }), photos),
+      }
+    },
+  )
+  try Effect.try(() => assert.deepStrictEqual(seen, {
+    nothing: { ended: "Unclear", movedOn: false },
+    dropped: { ended: "Refused", movedOn: false },
+    stop: { ended: "Unclear", movedOn: true },
+    type: { ended: "Unclear", movedOn: true },
+    draft: { ended: "Unclear", movedOn: true },
+    talk: { ended: "Unclear", movedOn: true },
+    leave: { ended: "Unclear", movedOn: true },
+  }))
+})
+
+// spec/app/execution.md, "Actual readback establishes completion and a mismatch establishes a visible block"
+it.effect("A page that takes longer than Grace waits is told as unclear, and Grace does not press again", () => effect {
+  const pressed: string[] = []
+  const seen = try onShopPage(
+    () => [shopButton("e-checkout", "Go to checkout")],
+    (command, desk) => effect {
+      pressed.push(command.nodeId)
+      try reportCorrelatedProgress(desk, "OrdinaryProgress", "https://shop.example/checkout")
+      return { ok: true }
+    },
+    (desk, guide) => effect {
+      const running = try Effect.forkChild(guide.step({ operation: "click", target: "Go to checkout" }))
+      for (let waits = 0; waits < 60; waits += 1) {
+        try Effect.yieldNow
+        try TestClock.adjust("250 millis")
+      }
+      const slow = try Fiber.join(running)
+      const load = activeTab((try desk.get()).browser).load
+      const again = try guide.step({ operation: "click", target: "Go to checkout" })
+      return { slow: slow.kind, load, again: again.kind }
+    },
+  )
+  try Effect.try(() => assert.deepStrictEqual({ ...seen, pressed }, { slow: "Unclear", load: "Loading", again: "Refused", pressed: ["e-checkout"] }))
+})
+
+// spec/app/execution.md, "Actual readback establishes completion and a mismatch establishes a visible block"
+it.live("A box she ticked herself before a stale step was sent again is compared with the page Grace then acted on", () => effect {
+  let checked = false
+  let presses = 0
+  const kind = try onShopPage(
+    () => [shopBox("e-wrap", "Gift wrap", checked)],
+    () => Effect.sync(() => {
+      presses += 1
+      checked = !checked
+      return presses === 1 ? { ok: false, error: { kind: "STALE_REF", message: "The page moved" } } : { ok: true }
+    }),
+    (_desk, guide) => Effect.map(guide.step({ operation: "click", target: "Gift wrap" }), (step) => step.kind),
+  )
+  try Effect.try(() => assert.deepStrictEqual({ kind, presses, checked }, { kind: "Applied", presses: 2, checked: false }))
 })
 
 // spec/app/workspace.md, "Workspace reply actions drive person-admitted workspace steps"
@@ -1826,4 +1945,49 @@ it.live("A tapped website step begins her task when none is open, and a final bu
       before: "Idle", noted: "Applied", placed: "NeedsCommitApproval", stage: "Guarded", dispatched: false, executed: ["fill:e-note"],
     }))
   }
+})
+
+// spec/app/workspace.md, "Workspace reply actions drive person-admitted workspace steps"
+// spec/app/billCues.md, "Only the person presses the bill page's buttons"
+it.live("A tapped review is refused with its reason while her agreement box is unticked, on a shared name and on a bill, and puts nothing up", () => effect {
+  let agreed = false
+  const pressed: string[] = []
+  const seen = try onShopPage(
+    () => [shopBox("e-agree", "I agree to the terms and conditions", agreed), shopButton("e-copy", "Order details"), shopButton("e-copy-2", "Order details"), shopButton("e-place", "Place order", "commit")],
+    (command) => Effect.sync(() => {
+      pressed.push(command.nodeId)
+      return { ok: true }
+    }),
+    (desk, guide, setup) => effect {
+      effect function review(target: string) {
+        const { outcome, detail } = try performWebsiteAction({
+          workspace: desk, setup, guide, cues: Option.none(), action: { kind: "stageCommitment", summary: "Order one kettle", target }, at: try desk.get(), pageSummary: try guide.currentSummary(),
+          herRequest: true, tapped: true, hasExplicitStage: false, beginOnly: false, refusalAtStart: undefined,
+        })
+        return { outcome, detail, stage: (try desk.get()).commitment.stage }
+      }
+      const unticked = try review("Place order")
+      const shared = try review("Order details")
+      agreed = true
+      try guide.observe()
+      const ticked = try review("Place order")
+      try guide.declineCommitment()
+      try guide.begin({ kind: "PayBill", goal: "Pay my bill", owner: "owner-1", account: "acct-1" })
+      try guide.observe()
+      const bill = try review("Place order")
+      return { unticked, shared, ticked: { outcome: ticked.outcome, stage: ticked.stage }, bill }
+    },
+  )
+  try Effect.try(() => {
+    assert.match(seen.unticked.detail ?? "", /“I agree to the terms and conditions” is still unchecked/u)
+    assert.match(seen.shared.detail ?? "", /Multiple controls share the label “Order details”/u)
+    assert.match(seen.bill.detail ?? "", /On a bill the person taps the website's own buttons/u)
+    assert.deepStrictEqual({
+      unticked: [seen.unticked.outcome, seen.unticked.stage], shared: [seen.shared.outcome, seen.shared.stage],
+      ticked: seen.ticked, bill: seen.bill.outcome, billGuarded: seen.bill.stage === "Guarded", pressed,
+    }, {
+      unticked: ["OwnerRefused", "Empty"], shared: ["OwnerRefused", "Empty"],
+      ticked: { outcome: "Applied", stage: "Guarded" }, bill: "OwnerRefused", billGuarded: false, pressed: [],
+    })
+  })
 })

@@ -18,7 +18,7 @@
   at("add").addEventListener("click", () => setTimeout(() => { at("cart").textContent = "1 kettle is in your cart."; }, 700));
   at("engraving").addEventListener("input", () => { at("engraving").value = ""; });
   at("next").addEventListener("click", () => {
-    main.innerHTML = '<h1>Check your order</h1><p>1 blue kettle. Total: $34.00</p><button type="button" id="place">Place order</button>';
+    main.innerHTML = '<h1>Check your order</h1><p>1 blue kettle. Total: $34.00</p><label><input type="checkbox" id="agree"> I agree to the terms and conditions</label><button type="button" id="place">Place order</button>';
     at("place").addEventListener("click", () => {
       main.dataset.orders = String(Number(main.dataset.orders) + 1);
       main.innerHTML = "<h1>Thank you. Your order is placed.</h1>";
