@@ -71,7 +71,7 @@
         "emulators/speech-turns.ts"
       ],
       "status": "unverified",
-      "contractHash": "359ef21208ab382b1b5d17f5806eb75856ae545eb07a7c97692d02a0b9ec6fd8",
+      "contractHash": "308696545a59a4581187c4d12502051a22fab5c37306e9e691636bcc4fd029dc",
       "notes": "Deterministic Cartesia HTTP + RFC 6455 WebSocket TTS/STT emulator using RIFF/WAVE and raw PCM16 fixtures with /__control/transcript, and the turn detection socket with /__control/turns."
     },
     {
@@ -331,7 +331,7 @@
         "emulators/speech-turns.ts"
       ],
       "status": "unverified",
-      "contractHash": "a05d467ac64d8e1dad59282e41d62c22891be4396a6a6b5f640b01841cebfc40",
+      "contractHash": "f11e99aee51bd94628ff23eedeb89c4dd0689bfd855b0bd114b4a745dde9263a",
       "notes": "Stateful HTTP + binary WebSocket Grace Cloud Worker emulator (also exposes VITE_GRACE_CLOUD_WEB_ORIGIN) with email OTP, 2FA/SMS OTP, password backup, refresh cookies, Stripe webhooks, Gmail/Calendar/non-Google CRUD, and speech/LLM presets. Speech relay limits follow Eliza's speechRelay contract; /__control/speech-turns scripts turns."
     },
     {

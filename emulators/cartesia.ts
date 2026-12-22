@@ -86,6 +86,7 @@ function serveTurns(
   state.wsSessions += 1;
   state.turnSettings = opened;
   const requestId = randomUUID();
+  let settings = opened;
   let turns = 0;
   let speech: Buffer[] = [];
   let script: readonly SpeechTurnStep[] = [];
@@ -145,9 +146,13 @@ function serveTurns(
         return;
       }
       const turn = message?.turn === undefined ? {} : asRecord(message.turn);
-      const settings = message?.type === "config" && turn !== undefined ? mergedTurnSettings(state.turnSettings, turn) : undefined;
-      if (settings === undefined) refuse(ws, "The message is not a valid config or close");
-      else state.turnSettings = settings;
+      const merged = message?.type === "config" && turn !== undefined ? mergedTurnSettings(settings, turn) : undefined;
+      if (merged === undefined) {
+        refuse(ws, "The message is not a valid config or close");
+        return;
+      }
+      settings = merged;
+      state.turnSettings = merged;
     },
   });
   accepted.sendText(JSON.stringify({ type: "connected", request_id: requestId }));
