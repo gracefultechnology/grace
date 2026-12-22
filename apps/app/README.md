@@ -314,7 +314,7 @@ makes a fresh tablet AVD (2560×1600 at 320 dpi, host graphics, 4 GB) on an Appl
 x86_64 host takes the `x86_64` image, and GNU `sed` takes `-i` without `''`), then builds, attaches
 to the named AVD or boots it without a window and with host graphics (`-gpu host`; its log in
 `artifacts/emulator-<avd>.log`), waits for `sys.boot_completed`, installs the launcher debug APK,
-makes Grace Home (`cmd package set-home-activity`), waits up to 10 minutes for the HOME intent to
+makes Grace the device owner and opens her, which makes her Home (she sets that herself), waits up to 10 minutes for the HOME intent to
 resolve to her (an image's first-boot set-up, such as `google_apis`'s `googlesdksetup`, holds Home
 at a higher priority until it has run), starts Home and fails unless Grace is what Home opens, her
 WebView shows the Home screen (the rail's Home is current) and no `am_anr` event since the install
@@ -381,7 +381,8 @@ the person would, first acknowledging System UI's first-use "Viewing full screen
 Android's "Wait" on a slow app, as the BillWorld walk does; `{ "notification": "<title>" }` opens
 Android's settings over Grace, waits up to five minutes for a notification of hers with that title, and
 opens her again; `browse` and `inFront`, described below; `{ "restart": "force-stop" }` force-stops Grace, opens Home and walks on in her new
-process. A
+process; `{ "restart": "reboot" }` restarts the emulator, sends no Home command and fails unless Grace
+opens by herself and is pinned. A
 failed wait or step names the page's address, visibility, current rail item, opening text and the
 agent's status, and fails at once when Grace's WebView has closed its debugging socket. Each feature
 adds its own file; `home.json` walks `spec/app/shell.md`, "Story: Reach everyday tasks from Home",
@@ -389,7 +390,7 @@ adds its own file; `home.json` walks `spec/app/shell.md`, "Story: Reach everyday
 `signin-status.json` sign-in, `wifi.json` the Wi-Fi page forgetting the emulator's open AndroidWifi
 and joining it again through Android's Save dialog, `wifi-password.json` the page joining a WPA2
 network with its password, and `records.json` the record store, reminders and signed-out Files
-refusal. `due-reminder.json` saves a reminder, opens a website in the tablet's browser with
+refusal. `kiosk.json` restarts the emulator and checks that Grace is still managed, pinned and Home. `due-reminder.json` saves a reminder, opens a website in the tablet's browser with
 `{ "browse": "https://…" }`, and waits up to four minutes with `{ "inFront": "Grace" }`, which keeps the
 display on, for the reminder to bring her back, still pinned. It needs an image with a browser. On a disposable emulator signed in to its own QA account, `files.json` saves a PDF, reopens
 it after a process restart, renders its page and removes the file by its returned ID.
