@@ -290,10 +290,10 @@ to it.
 type OtherOutcome = OtherAllowed | OtherPasswordRefused | OtherAppPasswordNeeded | OtherTwoStepNeeded | OtherNeedsServers | OtherRefused
 type OtherReport = { attempt: int, outcome: OtherOutcome, address: str }
 pure val otherUse: Use = { mail: true, calendar: false, contacts: true }
-pure def passwordProblem(outcome: OtherOutcome): Problem =
-  if (outcome == OtherPasswordRefused) PasswordRefused
-  else if (outcome == OtherAppPasswordNeeded) AppPasswordNeeded
-  else if (outcome == OtherTwoStepNeeded) TwoStepNeeded
+pure def passwordProblem(refusal: OtherOutcome): Problem =
+  if (refusal == OtherPasswordRefused) PasswordRefused
+  else if (refusal == OtherAppPasswordNeeded) AppPasswordNeeded
+  else if (refusal == OtherTwoStepNeeded) TwoStepNeeded
   else NoProblem
 pure def canOtherResult(a: Accounts, check: OtherReport, name: str, fromName: str, by: AccountActor): bool =
   by == AccountConnector and a.signIn.stage == CheckingOther and check.attempt == a.signIn.attempt and
