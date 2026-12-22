@@ -79,6 +79,15 @@ it.live("an approved Outlook email goes once, and a lost answer is settled by lo
       assert.deepStrictEqual([unknown.state, still.state, asked.state], ["outcome-unknown", "outcome-unknown", "outcome-unknown"])
       assert.strictEqual(box.held.sent, 2)
     })
+
+    try mail.begin("signed-out", letter("Signed out"), grantId)
+    box.faults.push({ method: "POST", path: /send$/, status: 0, saved: true }, { method: "GET", path: /messages/, status: 401 })
+    const unseen = try mail.dispatch("signed-out", digest, letter("Signed out"), grantId)
+    const seen = try mail.receipt("signed-out")
+    try check(() => {
+      assert.deepStrictEqual([unseen.state, seen.state], ["outcome-unknown", "succeeded"])
+      assert.strictEqual(box.held.sent, 3)
+    })
   }
 })
 

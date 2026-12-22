@@ -169,7 +169,7 @@ const served: Record<string, { readonly kind: "Photo" | "Pdf"; readonly name: Re
   "image/jpeg": { kind: "Photo", name: /\.jpe?g$/i, magic: "/9j/" },
   "image/webp": { kind: "Photo", name: /\.webp$/i, magic: "UklGR" }
 }
-const attachmentLimit = 5 * 1024 * 1024
+export const attachmentLimit = 5 * 1024 * 1024
 const maxMailParts = 10
 const maxMailMimeBytes = 8 * 1024 * 1024
 const byteLength = (base64: string) => Math.floor(base64.length * 3 / 4) - (base64.endsWith("==") ? 2 : base64.endsWith("=") ? 1 : 0)

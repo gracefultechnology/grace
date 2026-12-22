@@ -5,7 +5,7 @@ import { graceAccountBeginMailSignInCall, graceAccountCancelMailSignInCall, grac
 import { settledSend, type SentProof } from "../gen/app__email.effect.vibe"
 import type { Folder } from "../gen/app__emailItem.effect.vibe"
 import type { AttachmentContent, DraftRead, Feed, ReadResponse, WireAttachment } from "./connector.schema.ts"
-import { type Abilities, type AccountRef, calendarCreates, type CalendarSource, connectedCalendar, connectedMail, Connector, type ConnectorFailure, type Contact, knownZones, type MailSource, fingerprint, type Message, NeedsSignIn, type OutgoingDraft, type Part, type Proposal, type ProviderEvent, ProviderRefused, type Receipt, type ShownPage, type SignInRequest, Unreachable } from "./connector.vibe"
+import { type Abilities, type AccountRef, attachmentLimit, calendarCreates, type CalendarSource, connectedCalendar, connectedMail, Connector, type ConnectorFailure, type Contact, knownZones, type MailSource, fingerprint, type Message, NeedsSignIn, type OutgoingDraft, type Part, type Proposal, type ProviderEvent, ProviderRefused, type Receipt, type ShownPage, type SignInRequest, Unreachable } from "./connector.vibe"
 import { nativePlatformFor, runNativeCall } from "./kinds/nativeBridge.vibe"
 import { GraphAttachment, GraphAttachments, GraphContacts, GraphEmpty, GraphEvent, GraphEvents, GraphFolder, GraphMessage, GraphMessages, GraphReply, MailSignInAnswer, SendClaim } from "./microsoft.schema.ts"
 import type { GraphRequest, MicrosoftPlugin } from "./microsoftPlugin.ts"
@@ -244,10 +244,17 @@ function sending(reach: Reach, account: AccountRef, store: KeyValueStore.KeyValu
     return found.value.map((item) => item.id)
   }
 
+  effect function settledNow(requestId: string, claim: Claim) {
+    return settle(requestId, claim) catch effect (e) => {
+      if (e instanceof NeedsSignIn && claim.state === "asked") return receiptOf(requestId, claim)
+      throw e
+    }
+  }
+
   effect function begin(requestId: string, proposal: Extract<Proposal, { kind: "send" }>) {
     const known = try claimAt(requestId)
     if (known?.state === "ready") return receiptOf(requestId, known)
-    if (known !== undefined && known.state !== "writing") return try settle(requestId, known)
+    if (known !== undefined && known.state !== "writing") return try settledNow(requestId, known)
     if (known !== undefined) for (const id of try leftFrom(requestId, known)) try discard(id)
     try tidy(requestId)
     try keep(requestId, { state: "writing" })
@@ -262,7 +269,7 @@ function sending(reach: Reach, account: AccountRef, store: KeyValueStore.KeyValu
   effect function dispatch(requestId: string) {
     const claim = try claimAt(requestId)
     if (claim?.messageId === undefined) throw new ProviderRefused({ status: 404 })
-    if (claim.state !== "ready") return try settle(requestId, claim)
+    if (claim.state !== "ready") return try settledNow(requestId, claim)
     const asked: Claim = { ...claim, state: "asked" }
     try keep(requestId, asked)
     const failed = Effect.flip(reach(post(`me/messages/${at(claim.messageId)}/send`), GraphEmpty)) catch () => undefined
@@ -271,7 +278,7 @@ function sending(reach: Reach, account: AccountRef, store: KeyValueStore.KeyValu
       keep(requestId, sent) catch () => undefined
       return receiptOf(requestId, sent)
     }
-    if (failed instanceof Unreachable && failed.status !== 429) return try settle(requestId, asked)
+    if (failed instanceof Unreachable && failed.status !== 429) return try settledNow(requestId, asked)
     if (failed instanceof NeedsSignIn) {
       try keep(requestId, { ...claim, state: "refused", reason: "needs-sign-in", leftover: true })
       throw failed
@@ -319,7 +326,7 @@ export function microsoftMail(account: AccountRef, reach: Reach, store: KeyValue
     return try Effect.forEach(value, effect (a) => {
       const mimeType = (a.contentType ?? "").split(";")[0].trim().toLowerCase()
       const listed: typeof WireAttachment.Type = { partId: a.id, attachmentId: a.id, filename: a.name ?? "", mimeType, size: a.size ?? 0 }
-      return mimeType === "application/pdf" ? { ...listed, pages: try pagesOf((try attachmentAt(ref, a.id)).contentBytes ?? "") } : listed
+      return mimeType === "application/pdf" && listed.size <= attachmentLimit ? { ...listed, pages: try pagesOf((try attachmentAt(ref, a.id)).contentBytes ?? "") } : listed
     })
   }
 
