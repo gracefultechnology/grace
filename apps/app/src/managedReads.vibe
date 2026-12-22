@@ -607,9 +607,9 @@ function mailAttachments(authorization: AccountActions.Shape, files: Library.Sha
       : reference ? [reference.part] : []
     if (!parts.length) return "WriteFailed" as const
     const prepared = try Effect.forEach(parts, (part) => importablePart(scope, shown, part))
-    const refused = prepared.flatMap((part) => "refused" in part ? [part.refused] : [])[0]
+    const refused = prepared.flatMap((part) => part.refused === undefined ? [] : [part.refused])[0]
     if (refused) return refused
-    const available = prepared.flatMap((part) => "file" in part ? [part] : [])
+    const available = prepared.flatMap((part) => part.file === undefined ? [] : [part])
     const first = available[0]
     if (!first || available.some((part) => part.organization !== first.organization) ||
         (!allPhotos && (reference?.organization !== first.organization || reference?.digest !== first.file.contentRef))) return "WriteFailed" as const

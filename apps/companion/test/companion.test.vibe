@@ -554,7 +554,7 @@ it.effect(
           assert.deepStrictEqual(unread, { line: "TodayChecking", ...nothing })
           assert.deepStrictEqual(failedFirst, { line: "TodayNotChecked", ...nothing })
           assert.deepStrictEqual(snoozed, { line: "TodayEntries", words: ["AsksAgainAt"], again: [560], needs: 0 })
-          const kept = { words: ["NotMarkedDone"], again: [undefined], needs: 1 }
+          const kept = { words: ["NotMarkedDone" as const], again: [undefined], needs: 1 }
           assert.deepStrictEqual(missed, { line: "TodayEntries", ...kept })
           assert.deepStrictEqual(failedSameDay, { line: "TodayEntriesAsLastRead", ...kept })
           assert.deepStrictEqual(failedLateThatDay, failedSameDay)
@@ -625,17 +625,11 @@ it.effect(
         let sent = 0
         const leavingMidway: TodayDigestMachine.Shape = {
           ...today,
-          effect send(
-            event: Parameters<TodayDigestMachine.Shape["send"]>[0],
-            by: Parameters<TodayDigestMachine.Shape["send"]>[1],
-            isCurrent?: Parameters<TodayDigestMachine.Shape["send"]>[2],
-          ) {
-            const next = try today.send(event, by, isCurrent)
+          send: (event, by, isCurrent) => Effect.tap(today.send(event, by, isCurrent), () => effect {
             sent += 1
-            try sessionSvc.set(NOT_CONNECTED)
+            try sessionSvc.set({ kind: "NotConnected" })
             try resetter.wipeAll()
-            return next
-          },
+          }),
         }
         const todaySync = try makeTodaySync(sessionSvc, leavingMidway, uiMetaStore, calendarMetaStore)
         try sync(() => installReminders(calendarMetaStore, { ...report, revision: 1, reminders: [walk, plants] }))
