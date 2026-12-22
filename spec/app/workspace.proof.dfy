@@ -213,6 +213,7 @@ lemma PopoverTransitionFacts(w: Workspace, popover: app__shell_RailPopover, by_:
   ensures stepEffectsRequireCurrentContext(w, togglePopover(w, popover, by_), [])
   ensures stepDepartureKeepsCommitmentAttempt(w, "togglePopover", togglePopover(w, popover, by_))
   ensures stepCommitmentSwitchRetainsRecords(w, "togglePopover", togglePopover(w, popover, by_))
+  ensures stepAnotherSitesPageNeverMovesTheTask(w, "togglePopover", togglePopover(w, popover, by_))
 {
 }
 
@@ -1961,6 +1962,7 @@ lemma ChangePageTransitionFacts(w: Workspace, browserInput: app__browserControls
   ensures stepEffectsRequireCurrentContext(w, changePage(w, browserInput, by_), [])
   ensures stepDepartureKeepsCommitmentAttempt(w, "changePage", changePage(w, browserInput, by_))
   ensures stepCommitmentSwitchRetainsRecords(w, "changePage", changePage(w, browserInput, by_))
+  ensures stepAnotherSitesPageNeverMovesTheTask(w, "changePage", changePage(w, browserInput, by_))
 {
   var actor := if by_ == WorkspaceActor.Person then app__browserControls_BrowserControlActor.BrowserControlUser else app__browserControls_BrowserControlActor.BrowserControlHost;
   var browser := app__browserControls_control(w.browser, browserInput, actor);
