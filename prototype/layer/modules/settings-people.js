@@ -117,7 +117,7 @@ LAYER.act('people-not-now', () => {
 LAYER.hook('setView', (original) => () => {
   const html = original();
   if (G.S.view !== 'settings' || X.set.page !== 'About this tablet') return html;
-  return html.replace('Grace tablet · Prototype</div><div class="a-s" style="margin-top:6px">Everything is up to date.</div>', 'Grace tablet · version 0.1</div>');
+  return html.replace('Grace tablet · Prototype</div><div class="a-s" style="margin-top:6px">Everything is up to date.</div>', 'Grace tablet · version 0.1</div><div class="a-s" style="margin-top:6px">Updates are not set up on this tablet.</div>');
 });
 
 LAYER.hook('axRender', (original) => () => {
