@@ -680,8 +680,8 @@ or message it came from. A new camera photo, or a file taken from the
 system picker, has no mailbox source, so its source is the device:
 origin `device`, the owner's account, the capture or picker session as its
 container, and the capture or picked item's ID as both its source reference and
-its stable local ID. Its content reference names the captured bytes. Scan a
-paper in Documents is such a capture too, saved as a scan with its pages, and
+its stable local ID. Its content reference names the captured bytes. A paper
+scanned in Documents is such a capture too, saved as a scan with its pages, and
 Add a file is such a pick. What a chosen file is comes from its first bytes,
 then from the type its provider gives, never from the ending of its name; a
 name with a missing or wrong ending gets the right one. A photo in a form her
@@ -718,6 +718,43 @@ pure val captureValues = Set(
   { owner: "owner", session: "picker-session", captureId: "picked", contentRef: "blob-picked", name: "Program.pdf", kind: Pdf, takenAt: 1, pages: 3 },
   { owner: "owner", session: "picker-session", captureId: "", contentRef: "blob-picked", name: "Program.pdf", kind: Pdf, takenAt: 1, pages: 0 },
   { owner: "owner", session: "scan-session", captureId: "scanned", contentRef: "blob-scan", name: "Letter.jpg", kind: Scan, takenAt: 1, pages: 1 })
+```
+
+### A scan is one paper made of the pages she photographed, in order
+
+Scan a paper, in Documents, opens the camera for the first page. The photo is cut to the paper's edges where those are plain,
+kept whole where they are not, and made easier to read. She sees each page
+before it counts: Keep this page adds it at the end, and Take it again
+replaces it. Then she adds another page, up to twenty, or saves the paper.
+Saving makes one PDF of the pages she kept, in the order she kept them, and
+writes it once like any other file, as a scan. Until then nothing is in
+Documents. Cancel, closing Documents and a restart drop every page, so no
+photo of a paper is left behind; a save that failed keeps the pages for
+another try. The pages and the paper stay on the tablet.
+
+```quint
+type PaperScan = { kept: List[str], shown: str }
+pure val noScan: PaperScan = { kept: List(), shown: "" }
+pure val mostScanPages: int = 20
+pure def scanOpen(scan: PaperScan): bool = scan.shown != "" or scan.kept.length() > 0
+pure def takesPage(scan: PaperScan): bool = scan.kept.length() < mostScanPages
+pure def pagePhotographed(scan: PaperScan, photo: str): PaperScan =
+  if (takesPage(scan)) { ...scan, shown: photo } else scan
+pure def pageKept(scan: PaperScan): PaperScan =
+  if (scan.shown == "") scan else { kept: scan.kept.concat(List(scan.shown)), shown: "" }
+pure def savesScan(scan: PaperScan): bool = scan.shown == "" and scan.kept.length() > 0
+pure def isScanOf(scan: PaperScan, file: SavedFile): bool =
+  savesScan(scan) and file.kind == Scan and file.pages == scan.kept.length()
+pure def lawAPhotographedPageCountsOnlyOnceKept(scan: PaperScan, photo: str): bool =
+  pagePhotographed(scan, photo).kept == scan.kept and
+  (scan.shown != "" implies
+    (pageKept(scan).kept.length() == scan.kept.length() + 1 and pageKept(scan).shown == "" and
+      pageKept(scan).kept.nthOr(scan.kept.length(), "") == scan.shown))
+pure def lawAPaperIsSavedOnlyFromKeptPages(scan: PaperScan): bool =
+  savesScan(scan) implies (scanOpen(scan) and pageKept(scan) == scan)
+pure val scanValues = Set(noScan, { kept: List(), shown: "page-1" }, { kept: List("page-1"), shown: "" },
+  { kept: List("page-1"), shown: "page-2" }, { kept: List("page-1", "page-2"), shown: "" })
+pure val photoValues = Set("page-1", "page-3")
 ```
 
 ### A file that cannot be added says why in one plain line
@@ -1074,5 +1111,8 @@ pure val graceFilesSaveAttachmentsCall: NB::NativeCall = { plugin: "GraceFiles",
 pure val graceFilesRemoveCall: NB::NativeCall = { plugin: "GraceFiles", method: "remove", does: "writeResult", as: senderName(FileStore), platforms: Set(NB::Android, NB::Desktop), permissions: Set(NB::Filesystem), machine: reflected }
 pure val graceFilesRestoreCall: NB::NativeCall = { plugin: "GraceFiles", method: "restore", does: "writeResult", as: senderName(FileStore), platforms: Set(NB::Android, NB::Desktop), permissions: Set(NB::Filesystem), machine: reflected }
 pure val graceFilesForgetCall: NB::NativeCall = { plugin: "GraceFiles", method: "forget", does: "", as: "", platforms: Set(NB::Android, NB::Desktop), permissions: Set(NB::Filesystem), machine: reflected }
+pure val graceFilesScanPageCall: NB::NativeCall = { plugin: "GraceFiles", method: "scanPage", does: "", as: "", platforms: Set(NB::Android), permissions: Set(NB::Camera, NB::Filesystem), machine: reflected }
+pure val graceFilesFinishScanCall: NB::NativeCall = { plugin: "GraceFiles", method: "finishScan", does: "", as: "", platforms: Set(NB::Android), permissions: Set(NB::Filesystem), machine: reflected }
+pure val graceFilesCancelScanCall: NB::NativeCall = { plugin: "GraceFiles", method: "cancelScan", does: "", as: "", platforms: Set(NB::Android), permissions: Set(NB::Filesystem), machine: reflected }
 pure val graceFilesCaptureCall: NB::NativeCall = { plugin: "GraceFiles", method: "capture", does: "", as: "", platforms: Set(NB::Android), permissions: Set(NB::Camera, NB::Filesystem), machine: reflected }
 ```

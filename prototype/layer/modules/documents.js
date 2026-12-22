@@ -399,6 +399,8 @@ const EVERYTHING = { from: '', dates: 'all', kind: '' };
 const inThisWeek = (when) => /^(this week|today|yesterday)$/i.test(when);
 const inThisMonth = (when) => inThisWeek(when) || when.replace(/^in /, '') === new Date(D0).toLocaleDateString('en-US', { month: 'long' });
 const fitsDates = (when, dates) => dates === 'all' || (dates === 'week' ? inThisWeek(when) : dates === 'month' ? inThisMonth(when) : !inThisMonth(when));
+const MOST_SCAN_PAGES = 20;
+const scanStory = (quint) => ` data-story='spec/app/files.md, "Story: Save, share and remove the chosen file"' data-quint="${quint}"`;
 const findStory = (quint) => ` data-story='spec/app/files.md, "Story: Find and open something I saved"' data-quint="${quint}"`;
 const filterRow = (label, key, options, chosen) => `<div class="a-seg" role="group" aria-label="${label}"${findStory('narrowedTo')} style="margin-bottom:14px">${options.map(([value, words]) => `<button class="spdo${value === chosen ? ' sel' : ''}" aria-pressed="${value === chosen}" data-ax="${key}:${esc(value)}">${esc(words)}</button>`).join('')}</div>`;
 const listFilters = (people, narrowed, key) => `${people.length ? filterRow('Sent by', `${key}-from`, [['', 'From anyone'], ...people.map((name) => [name, `From ${name}`])], narrowed.from) : ''}${filterRow('Saved', `${key}-dates`, [['all', 'All dates'], ['week', 'This week'], ['month', 'This month'], ['older', 'Older']], narrowed.dates)}`;
@@ -413,7 +415,7 @@ const nextSize = (size, step) => Math.max(SIZES.whole, Math.min(SIZES.largest, s
 LAYER.provide('fileSize', { sizeButtons, nextSize });
 LAYER.provide('fileList', { EVERYTHING, findStory, fitsDates, listFilters, nothingFits, damagedLine });
 
-const state = { narrowed: EVERYTHING, damaged: false, open: null, page: 0, size: 100, scan: null, want: null, wantBack: null, from: null, picker: null, adding: false, deleting: false, reading: null, undo: null, undoFails: false, finding: false };
+const state = { narrowed: EVERYTHING, damaged: false, open: null, page: 0, size: 100, scan: null, kept: 0, want: null, wantBack: null, from: null, picker: null, adding: false, deleting: false, reading: null, undo: null, undoFails: false, finding: false };
 LAYER.states('Documents', () => [...(state.undoFails ? [] : [{
   label: 'Undo can’t bring a document back',
   run: () => {
@@ -612,13 +614,22 @@ function scanView() {
   const saving = state.scan === 'saving';
   const corner = (position) => `<span style="position:absolute;${position};width:46px;height:46px;border:4px solid var(--gx-glass);border-radius:10px;opacity:.9"></span>`;
   const paperHtml = scanPaper(monthDay(D0), state.want).pages()[0];
-  const action = saving
+  const wide = 'style="width:var(--gx-action-w);max-width:100%;justify-content:center"';
+  const keptLine = state.kept === 1 ? '1 page kept.' : `${state.kept} pages kept.`;
+  const told = state.scan === 'shown' ? `This is page ${state.kept + 1}. Can you read it?` : state.kept ? keptLine : 'Lay the paper flat, inside the corners.';
+  const action = state.scan === 'shown'
+    ? `<button class="a-btn prom" data-ax="gx-scan-keep" data-t="scan-keep"${scanStory('pageKept')} ${wide}>${axi('check', 24, 2.2)}Keep this page</button><button class="a-btn" data-ax="gx-scan-again" data-t="scan-again"${scanStory('pagePhotographed')} ${wide}>${axi('camera', 22, 2.2)}Take it again</button>`
+    : state.scan === 'kept'
+    ? `<button class="a-btn prom" data-ax="gx-scan-save" data-t="scan-save"${scanStory('savesScan')} ${wide}>${axi('check', 24, 2.2)}Save the paper</button>${state.kept < MOST_SCAN_PAGES ? `<button class="a-btn" data-ax="gx-scan-again" data-t="scan-more"${scanStory('pagePhotographed')} ${wide}>${axi('camera', 22, 2.2)}Add another page</button>` : ''}`
+    : saving
     ? `<div class="a-s" role="status" style="display:flex;align-items:center;gap:14px;height:64px;color:var(--gx-foreground)">${LAYER.ui.spinner()}Saving…</div>`
-    : `<button class="a-btn prom" data-ax="gx-scan-shoot" data-t="shutter" style="width:var(--gx-action-w);max-width:100%;justify-content:center">${axi('camera', 24, 2.2)}Take the photo</button>`;
-  return `<div style="display:flex;flex-direction:column;align-items:center;gap:20px"><div style="position:relative;width:720px;height:440px;border-radius:24px;overflow:hidden;background:var(--gx-device);display:flex;align-items:center;justify-content:center" role="img" aria-label="The camera sees ${state.want ? SCAN_WANTS[state.want].sees : 'a receipt'} on the table"><div style="width:300px;padding:26px 24px;background:var(--gx-card);border-radius:6px;transform:rotate(-2deg);box-shadow:0 8px 24px rgba(0,0,0,.35)${saving ? ';outline:4px solid var(--gx-lavender)' : ''}">${paperHtml}</div>${corner('left:150px;top:34px;border-right:0;border-bottom:0')}${corner('right:150px;top:34px;border-left:0;border-bottom:0')}${corner('left:150px;bottom:34px;border-right:0;border-top:0')}${corner('right:150px;bottom:34px;border-left:0;border-top:0')}</div><p class="a-s" style="margin:0">Lay the paper flat, inside the corners.</p>${action}${saving ? '' : `<button class="a-btn" data-ax="gx-doc-add" data-t="doc-add" style="width:var(--gx-action-w);max-width:100%;justify-content:center">${axi('down', 22, 2.2)}Add a paper from your email</button>`}</div>`;
+    : `<button class="a-btn prom" data-ax="gx-scan-shoot" data-t="shutter"${scanStory('pagePhotographed')} ${wide}>${axi('camera', 24, 2.2)}Take the photo</button>`;
+  return `<div style="display:flex;flex-direction:column;align-items:center;gap:20px"><div style="position:relative;width:720px;height:440px;border-radius:24px;overflow:hidden;background:var(--gx-device);display:flex;align-items:center;justify-content:center" role="img" aria-label="The camera sees ${state.want ? SCAN_WANTS[state.want].sees : 'a receipt'} on the table"><div style="width:300px;padding:26px 24px;background:var(--gx-card);border-radius:6px;transform:rotate(-2deg);box-shadow:0 8px 24px rgba(0,0,0,.35)${saving ? ';outline:4px solid var(--gx-lavender)' : ''}">${paperHtml}</div>${corner('left:150px;top:34px;border-right:0;border-bottom:0')}${corner('right:150px;top:34px;border-left:0;border-bottom:0')}${corner('left:150px;bottom:34px;border-right:0;border-top:0')}${corner('right:150px;bottom:34px;border-left:0;border-top:0')}</div><p class="a-s" role="status" style="margin:0">${told}</p>${action}${state.scan !== 'aim' || state.kept ? '' : `<button class="a-btn" data-ax="gx-doc-add" data-t="doc-add" style="width:var(--gx-action-w);max-width:100%;justify-content:center">${axi('down', 22, 2.2)}Add a paper from your email</button>`}</div>`;
 }
 
 function docGreeting() {
+  if (state.scan === 'shown') return { text: 'If you can read the page, tap Keep this page. If not, tap Take it again.', point: 'scan-keep' };
+  if (state.scan === 'kept') return { text: 'Tap Add another page if there is more, or Save the paper.', point: 'scan-save' };
   if (state.scan) return { text: 'Lay the paper flat inside the corners, then tap Take the photo.', point: 'shutter' };
   const doc = state.open && docByName(state.open);
   if (!doc) return '';
@@ -659,6 +670,8 @@ LAYER.view('documents', {
     return listView();
   },
   state: () => {
+    if (state.scan === 'shown') return `Documents app: page ${state.kept + 1} of the paper she is scanning is on screen. Margaret taps “Keep this page” (target scan-keep) or “Take it again” (target scan-again) herself.`;
+    if (state.scan === 'kept') return `Documents app: ${state.kept} pages of the paper are kept and not saved yet. Margaret taps “Save the paper” (target scan-save) or “Add another page” (target scan-more) herself.`;
     if (state.scan) return `Documents app: the camera is open to scan ${state.want ? SCAN_WANTS[state.want].sees : 'a paper'}. Margaret taps “Take the photo” (target shutter) herself.`;
     const doc = state.open && docByName(state.open);
     if (doc) {
@@ -877,6 +890,7 @@ LAYER.canned((lower) => {
 
 function openScan() {
   state.scan = 'aim';
+  state.kept = 0;
   state.want = null;
   state.open = null;
   state.picker = null;
@@ -887,6 +901,7 @@ function openScan() {
 
 LAYER.act('scan', (want) => {
   state.scan = 'aim';
+  state.kept = 0;
   state.want = SCAN_WANTS[want] ? want : null;
   state.open = null;
   X._key = null;
@@ -894,6 +909,7 @@ LAYER.act('scan', (want) => {
 LAYER.act('scan-cancel', () => {
   const want = state.want && SCAN_WANTS[state.want];
   state.scan = null;
+  state.kept = 0;
   state.want = null;
   state.wantBack = null;
   X._key = null;
@@ -901,16 +917,32 @@ LAYER.act('scan-cancel', () => {
 });
 LAYER.act('scan-shoot', () => {
   if (state.scan !== 'aim') return false;
+  state.scan = 'shown';
+});
+LAYER.act('scan-keep', () => {
+  if (state.scan !== 'shown') return false;
+  state.kept += 1;
+  state.scan = 'kept';
+});
+LAYER.act('scan-again', () => {
+  if (!['shown', 'kept'].includes(state.scan)) return false;
+  state.scan = 'aim';
+});
+LAYER.act('scan-save', () => {
+  if (state.scan !== 'kept') return false;
   state.scan = 'saving';
   setTimeout(() => {
     const when = monthDay(D0);
     const want = state.want;
     const name = want ? SCAN_WANTS[want].name : 'Paper you scanned';
     const unique = X.files.docs.some((doc) => doc.name === name) ? `${name} (${X.files.docs.filter((doc) => doc.name.startsWith(name)).length + 1})` : name;
-    X.files.docs.unshift({ name: unique, sub: 'Scanned today', pages: 1 });
-    metas.set(unique, { ...scanPaper(when, want), seen: false, sharedWith: [] });
+    X.files.docs.unshift({ name: unique, sub: 'Scanned today', pages: state.kept });
+    const scannedPaper = scanPaper(when, want);
+    const kept = state.kept;
+    metas.set(unique, { ...scannedPaper, pages: () => Array.from({ length: kept }, () => scannedPaper.pages()[0]), seen: false, sharedWith: [] });
     readScanIfNeeded(X.files.docs[0]);
     state.scan = null;
+    state.kept = 0;
     state.want = null;
     state.wantBack = null;
     X._key = null;
