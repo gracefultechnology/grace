@@ -1,7 +1,7 @@
 // spec/app/accounts.md, "Story: Connect the email I already use"; spec/app/accounts.md, "Outlook’s access is asked for, used and erased by the tablet’s own code outside the page"; spec/app/accounts.md, "Removing an email also ends Grace’s access to it at its company"; spec/app/email.md, "Each search or content read needs current access and the user's choice"; spec/app/email.md, "Only the current approved draft may dispatch and an unknown send cannot retry"; spec/app/emailItem.md, "Story: Delete a message and recover it safely"; spec/app/calendarView.md, "A provider's create receipt names the saved occurrence"; spec/app/calendarView.md, "A change at the company names the revision it read and never overwrites a newer one"
 import { Digest } from "effect/crypto"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
-import { graceAccountBeginMailSignInCall, graceAccountCancelMailSignInCall, graceAccountForgetMailCall, graceAccountKeepOnlyMailCall, graceAccountMailRequestCall, Machine as Accounts, type SheetReport, type Use } from "../gen/app__accounts.effect.vibe"
+import { graceAccountBeginMailSignInCall, graceAccountCancelMailSignInCall, graceAccountForgetMailCall, graceAccountKeepOnlyMailCall, graceAccountMailRequestCall, Machine as Accounts, type Provider, type SheetReport, type Use } from "../gen/app__accounts.effect.vibe"
 import { settledSend, type SentProof } from "../gen/app__email.effect.vibe"
 import type { Folder } from "../gen/app__emailItem.effect.vibe"
 import type { AttachmentContent, DraftRead, Feed, ReadResponse, WireAttachment } from "./connector.schema.ts"
@@ -18,6 +18,7 @@ type Reach = <A>(request: GraphRequest, schema: Schema.Decoder<A>) => A!Connecto
 const everything: Abilities = { read: true, send: true, calendar: true, contacts: true }
 const nothing: Abilities = { read: false, send: false, calendar: false, contacts: false }
 const ungranted: Use = { mail: false, calendar: false, contacts: false }
+const offered: readonly Provider[] = ["Outlook"]
 const signInHost = "login.microsoftonline.com"
 
 const folders: Record<Listed, { readonly path: string; readonly label: string }> = {
@@ -164,7 +165,10 @@ function sending(reach: Reach, account: AccountRef, store: KeyValueStore.KeyValu
   const journal = KeyValueStore.toSchemaStore(store, SendClaim)
   const prefix = claimPrefix(account.address)
   const keyOf = (requestId: string) => prefix + requestId
-  const claimAt = (requestId: string) => Effect.map(journal.get(keyOf(requestId)), Option.getOrUndefined) catch effect () => { throw new Unreachable({}) }
+
+  effect function claimAt(requestId: string) {
+    return Effect.map(journal.get(keyOf(requestId)), Option.getOrUndefined) catch effect () => { throw new Unreachable({}) }
+  }
 
   effect function keep(requestId: string, claim: Omit<Claim, "at">) {
     journal.set(keyOf(requestId), { ...claim, at: try Clock.currentTimeMillis }) catch effect () => { throw new Unreachable({}) }
@@ -261,7 +265,7 @@ function sending(reach: Reach, account: AccountRef, store: KeyValueStore.KeyValu
     if (claim.state !== "ready") return try settle(requestId, claim)
     const asked: Claim = { ...claim, state: "asked" }
     try keep(requestId, asked)
-    const failed = Effect.as(reach(post(`me/messages/${at(claim.messageId)}/send`), GraphEmpty), undefined) catch (e) => e
+    const failed = Effect.flip(reach(post(`me/messages/${at(claim.messageId)}/send`), GraphEmpty)) catch () => undefined
     if (failed === undefined) {
       const sent: Claim = { ...asked, state: "sent" }
       keep(requestId, sent) catch () => undefined
@@ -521,7 +525,7 @@ export const microsoftConnector = (plugin: MicrosoftPlugin, locks: Parameters<ty
   }
 
   return {
-    offered: ["Outlook"],
+    offered,
     can: ({ provider }) => Effect.succeed(provider === "Outlook" ? everything : nothing),
     disconnect,
     signIn: effect (request) => {

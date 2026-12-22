@@ -17,8 +17,8 @@ const grantId = `microsoft:${address}`
 // spec/app/email.md, "Story: Read an email and its original attachment"; spec/app/emailItem.md, "Story: Delete a message and recover it safely"
 it.live("Outlook mail lists, opens, moves to Trash and back, and refuses an outdated change", () => effect {
   provide Layer.fresh(KeyValueStore.layerMemory) {
-    const box = microsoftMailbox(address)
-    const ref = box.receive({ subject: "Lunch", body: "Shall we have lunch?" })
+    const box = try Effect.try(() => microsoftMailbox(address))
+    const ref = try Effect.try(() => box.receive({ subject: "Lunch", body: "Shall we have lunch?" }))
     const mail = microsoftMail(account, reachOf(box.plugin, account), try KeyValueStore.KeyValueStore)
     const [row] = try mail.list("InboxFolder", "")
     const opened = try mail.read(ref)
@@ -49,7 +49,7 @@ it.live("Outlook mail lists, opens, moves to Trash and back, and refuses an outd
 // spec/app/email.md, "Only the current approved draft may dispatch and an unknown send cannot retry"
 it.live("an approved Outlook email goes once, and a lost answer is settled by looking and never by sending again", () => effect {
   provide Layer.fresh(KeyValueStore.layerMemory) {
-    const box = microsoftMailbox(address)
+    const box = try Effect.try(() => microsoftMailbox(address))
     const store = try KeyValueStore.KeyValueStore
     const mail = microsoftMail(account, reachOf(box.plugin, account), store)
     const ready = try mail.begin("first", letter("Noon"), grantId)
@@ -85,7 +85,7 @@ it.live("an approved Outlook email goes once, and a lost answer is settled by lo
 // spec/app/email.md, "Only the current approved draft may dispatch and an unknown send cannot retry"
 it.live("an Outlook email that was refused or never asked for is a certain non-send and leaves no draft", () => effect {
   provide Layer.fresh(KeyValueStore.layerMemory) {
-    const box = microsoftMailbox(address)
+    const box = try Effect.try(() => microsoftMailbox(address))
     const mail = microsoftMail(account, reachOf(box.plugin, account), try KeyValueStore.KeyValueStore)
     try mail.begin("refused", letter("Refused"), grantId)
     box.faults.push({ method: "POST", path: /send$/, status: 403 })
@@ -116,7 +116,7 @@ it.live("an Outlook email that was refused or never asked for is a certain non-s
 // spec/app/email.md, "Back preserves the exact draft and storage failure leaves it recoverable"
 it.live("an Outlook draft is saved once, changed in place, found again and deleted", () => effect {
   provide Layer.fresh(KeyValueStore.layerMemory) {
-    const box = microsoftMailbox(address)
+    const box = try Effect.try(() => microsoftMailbox(address))
     const mail = microsoftMail(account, reachOf(box.plugin, account), try KeyValueStore.KeyValueStore)
     const draft = { draftId: "draft-1", to: ["pat@grace.test"], cc: [], bcc: [], subject: "Plans", bodyText: "First", attachments: [{ name: "a.png", mimeType: "image/png", dataBase64: "iVBORw0KGgo=" }] }
     const saved = try mail.saveDraft(draft)
@@ -139,7 +139,7 @@ it.live("an Outlook draft is saved once, changed in place, found again and delet
 
 // spec/app/calendarView.md, "A provider's create receipt names the saved occurrence"; spec/app/calendarView.md, "A change at the company names the revision it read and never overwrites a newer one"
 it.live("an Outlook appointment is found after a lost answer, keeps her clock time, and an outdated change is refused", () => effect {
-  const box = microsoftMailbox(address)
+  const box = try Effect.try(() => microsoftMailbox(address))
   const calendar = microsoftCalendar(account, reachOf(box.plugin, account))
   const visit = { title: "Dentist", description: "", location: "Main St", startAt: "2027-01-05T15:00:00.000Z", endAt: "2027-01-05T16:00:00.000Z", timeZone: "America/New_York", calendarId: "primary", grantId }
   box.faults.push({ method: "POST", path: /events$/, status: 0, saved: true })
@@ -171,7 +171,7 @@ it.live("an Outlook appointment is found after a lost answer, keeps her clock ti
 
 // spec/app/accounts.md, "Story: Connect the email I already use"; spec/app/accounts.md, "Removing an email also ends Grace’s access to it at its company"
 it.live("Outlook sign-in reports what she allowed, a workplace that must approve, and ends access when it is removed", () => effect {
-  const box = microsoftMailbox(address)
+  const box = try Effect.try(() => microsoftMailbox(address))
   const layer = Layer.provideMerge(microsoftConnector(box.plugin, Effect.provide(Experimental.Locks.Locks, ExperimentalNodeLocks.layer)), Layer.mergeAll(accountsMachine(), Layer.fresh(KeyValueStore.layerMemory)))
   provide layer {
     const connector = try Connector
