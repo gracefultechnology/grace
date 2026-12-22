@@ -42,7 +42,7 @@ import { withhold } from "./private.ts"
 import type { KindWithoutTabletControl } from "./actionVocabulary.ts"
 import type { Action, CareAction } from "./reply.schema.ts"
 import { CarePlatform, type CarePlatformSnapshot, isRemoteSessionStoppable, primaryHelperNameOf, resolveCircleMemberId } from "./carePlatform.vibe"
-import { type FileFind, FileLibrary, wordsOf } from "./fileLibrary.vibe"
+import { type FileFind, FileLibrary, sameWord, wordsOf } from "./fileLibrary.vibe"
 import { PageCues } from "./pageCues.vibe"
 import { buildWalkthroughReview, Walkthrough, walkthroughOwner } from "./walkthrough.vibe"
 import { walkthroughStepPayload, type WalkthroughStepOperation, type WalkthroughTaskKind } from "./walkthrough.schema.ts"
@@ -298,7 +298,7 @@ function plan(action: Suggested, w: Workspace, { managed, fileSearch, care, hasP
     case "findFile": {
       const { kind, ...find } = action
       const asked = wordsOf(`${find.query} ${find.person ?? ""}`)
-      return fileSearch && safeText(find.query, 120) && safeText(find.person ?? "", 120) && asked.length > 0 && asked.every((word) => fileSearch.said.includes(word))
+      return fileSearch && safeText(find.query, 120) && safeText(find.person ?? "", 120) && asked.length > 0 && asked.every((word) => fileSearch.said.some((heard) => sameWord(word, heard)))
         ? { kind, title: "Find in Files", find, owner: fileSearch.owner } : undefined
     }
     case "open": return ownerControl("Open " + surfaceName[action.surface], { type: "visit", destination: action.surface })

@@ -18,7 +18,6 @@ const story = { "data-story": 'spec/app/files.md, "Story: Save, share and remove
 const undoBinding = { ...story, "data-quint": "undoDelete" };
 const forgetBinding = { ...story, "data-quint": "forgetDeleted" };
 const refusalBinding = { ...story, "data-quint": "dismissRefusal" };
-const findStory = { "data-story": 'spec/app/files.md, "Story: Find and open something I saved"' };
 
 type Narrowed = { person: string; dates: DateChoice; kind: "" | "Pdf" | "Scan" };
 const everything: Narrowed = { person: "", dates: "AllDates", kind: "" };
@@ -484,7 +483,7 @@ function FilterMenu<Value extends string>({ label, value, choices, onChoose }: {
 
 function FileFilters({ narrowed, onNarrow, people, bothPapers }: { narrowed: Narrowed; onNarrow: (next: Narrowed) => void; people: readonly string[]; bothPapers: boolean }) {
   return (
-    <div {...findStory} role="group" aria-label="Show only" className="contents">
+    <div data-story='spec/app/files.md, "Story: Find and open something I saved"' data-quint="narrowedTo" role="group" aria-label="Show only" className="contents">
       {people.length > 0 && (
         <FilterMenu label="Sent by" value={narrowed.person} onChoose={(person) => onNarrow({ ...narrowed, person })}
           choices={[["", "From anyone"], ...people.map((name) => [name, `From ${name}`] as const)]} />
@@ -522,7 +521,7 @@ function FilesBrowseActions({
 }) {
   return (
     <>
-      <form {...findStory} data-quint="findFiles" className="flex items-center gap-0.5 pl-2.5" onSubmit={(event) => { event.preventDefault(); find?.(); }}>
+      <form data-story='spec/app/files.md, "Story: Find and open something I saved"' data-quint="findFiles" className="flex items-center gap-0.5 pl-2.5" onSubmit={(event) => { event.preventDefault(); find?.(); }}>
         <Search size={20} strokeWidth={2.2} className="shrink-0 text-muted-foreground" aria-hidden />
         <Input aria-label="Find a file" placeholder="Find a file" value={query} maxLength={120}
           className="h-12 w-40 bg-transparent px-2.5 shadow-none focus:shadow-none"
@@ -592,7 +591,7 @@ export function Files({ mode, onClose, ...cover }: Covered & { mode?: "photos" |
   const origins = readySnapshot?.origins;
   const readyModel = readySnapshot?.model;
 
-  const found = JSON.stringify([effectiveTab, remoteQuery, readyModel?.matches]);
+  const found = JSON.stringify([effectiveTab, readySnapshot?.finds]);
   if (found !== syncedFind) {
     setSyncedFind(found);
     setNarrowed(everything);
@@ -784,7 +783,9 @@ export function Files({ mode, onClose, ...cover }: Covered & { mode?: "photos" |
   const people = [...new Set(kept.map((entry) => senderOf(entry, readySnapshot.origins[entry.id])).filter((name) => name !== ""))];
   const bothPapers = kept.some((entry) => entry.kind === "Pdf") && kept.some((entry) => entry.kind === "Scan");
   const nothingFits = kept.length > 0 ? (
-    <EmptyState title="Nothing here fits that."><Button variant="tinted" size="pill" onClick={() => setNarrowed(everything)}>Show all</Button></EmptyState>
+    <EmptyState title="Nothing here fits that.">
+      <Button data-story='spec/app/files.md, "Story: Find and open something I saved"' data-quint="narrowedTo" variant="tinted" size="pill" onClick={() => setNarrowed(everything)}>Show all</Button>
+    </EmptyState>
   ) : undefined;
   const matchLabel = (id: string) => {
     const match = fileAt(model, id);

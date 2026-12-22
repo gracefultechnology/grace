@@ -27,7 +27,7 @@ schema AttachmentImport { id?: importId }
 type Closed = { kind: "out" | "signedOut" | "opening" | "unavailable" | "unsupported" }
 type Ready = {
   kind: "ready"; owner: string; findAuthority?: string; importer: boolean; lease: string; model: Files; thumbs: Readonly<Record<string, string>>
-  origins: Readonly<Record<string, Partial<Origin>>>; listedAt: number; attachmentImport?: string; image?: string; readingId?: string; busy: boolean; issue: boolean
+  origins: Readonly<Record<string, Partial<Origin>>>; listedAt: number; finds: number; attachmentImport?: string; image?: string; readingId?: string; busy: boolean; issue: boolean
 }
 export type FileSnapshot = Closed | Ready
 export const canImport = (ready: Ready) => ready.importer && !ready.busy && ready.model.loaded && ready.model.pending === "NoFileOperation" && ready.model.selected === ""
@@ -84,8 +84,18 @@ export function wordsOf(text: string): string[] {
   return text.normalize("NFKD").replace(/\p{M}/gu, "").toLowerCase().replace(/['’]s?(?![\p{L}\p{N}])/gu, "").replace(/['’]/gu, "")
     .replace(/(?<![\p{L}\p{N}])(last|this)\s+(week|month|year)(?![\p{L}\p{N}])/gu, "$1$2")
     .split(/[^\p{L}\p{N}]+/u).filter((word) => word !== "")
-    .map((word) => word.length > 3 && /[^siu]s$/u.test(word) ? word.slice(0, -1) : word)
 }
+
+function formsOf(word: string): string[] {
+  if (word.length < 4 || !word.endsWith("s")) return [word]
+  const shorter = word.endsWith("ies") ? [word.slice(0, -3) + "y"] : /(?:[osxz]|[cs]h)es$/u.test(word) ? [word.slice(0, -2)] : []
+  return [word, word.slice(0, -1), ...shorter]
+}
+export function sameWord(asked: string, known: string) {
+  const forms = formsOf(known)
+  return formsOf(asked).some((form) => forms.includes(form))
+}
+const apart = (text: string) => text.replace(/\p{Ll}(?=\p{Lu})|\p{L}(?=\p{N})|\p{N}(?=\p{L})|\p{Lu}(?=\p{Lu}\p{Ll})/gu, "$& ")
 
 export function fileDays(now: number): FileDays {
   const today = new Date(now)
@@ -104,11 +114,13 @@ export const senderOf = (entry: SavedFile, origin: Partial<Origin> | undefined) 
 
 function fileTextFor(entry: SavedFile, origin: Partial<Origin> | undefined, days: FileDays, { words, person }: FileNeed): FileText {
   const sender = wordsOf(senderOf(entry, origin))
-  const held = [...sender, ...wordsOf(entry.name), ...wordsOf(origin?.subject ?? ""), ...kindWords(entry.kind),
+  const named = [entry.name, origin?.subject ?? ""].flatMap((text) => wordsOf(`${text} ${apart(text)}`))
+  const held = [...sender, ...named, ...kindWords(entry.kind),
     ...savedWords(entry.savedAt, days), ...wordsOf(savedMonth.format(entry.savedAt))]
   const among = (asked: readonly string[], known: readonly string[]) =>
-    asked.filter((word) => known.some((k) => k === word || word.length > 2 && k.startsWith(word)))
-  return { id: entry.id, sender: among(person, sender), holds: among(words, held) }
+    asked.filter((word) => known.some((k) => sameWord(word, k) || word.length > 2 && k.startsWith(word)))
+  const inside = words.filter((word) => formsOf(word).some((form) => form.length > 3 && named.some((k) => k.includes(form))))
+  return { id: entry.id, sender: among(person, sender), holds: [...among(words, held), ...inside] }
 }
 
 function dayStart(day: string | undefined, later: 0 | 1) {
@@ -726,7 +738,7 @@ export const fileLibrary = (account: AccountBridge | undefined) => Layer.effect(
       runNativeCall(graceFilesCloseCall.instance, nativePlatformFor(graceFilesCloseCall.instance), () => tryPromise(() => port.close(opened))) catch () => undefined
       return
     }
-    const ready: Ready = { kind: "ready", owner, findAuthority, importer: Boolean(port.pick && port.capture && port.commit), lease: opened.lease, model: { ...initial, tab: lastTab }, thumbs: {}, origins: {}, listedAt: 0, attachmentImport, readingId: undefined, busy: false, issue: false }
+    const ready: Ready = { kind: "ready", owner, findAuthority, importer: Boolean(port.pick && port.capture && port.commit), lease: opened.lease, model: { ...initial, tab: lastTab }, thumbs: {}, origins: {}, listedAt: 0, finds: 0, attachmentImport, readingId: undefined, busy: false, issue: false }
     try SubscriptionRef.set(latest, ready)
     load(ready) catch effect () => {
       if (try admitted()) try SubscriptionRef.set(latest, { kind: "unavailable" })
@@ -835,7 +847,7 @@ export const fileLibrary = (account: AccountBridge | undefined) => Layer.effect(
           sentBy(findFileAction.instance.as),
           (event, by) => apply(current.model, event, by),
         ) catch effect () => { throw new FilesRejected() }
-        const finding: Ready = { ...current, model: proof.state, image: undefined, issue: false }
+        const finding: Ready = { ...current, model: proof.state, finds: current.finds + 1, image: undefined, issue: false }
         try keep(finding)
         if (finding.model.pending === "ReadingCatalog") {
           try fork.in(scope) Effect.ignore(readCatalog(finding))
