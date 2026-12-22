@@ -514,6 +514,16 @@ it("A website's video fills the screen until the website, or Grace appearing, en
   device.ask("fileChooserRequested", { requestId: "fc-covered" });
   await expect.poll(() => device.called("answerFileChooser")).toMatchObject([{ requestId: "fc-covered", open: false }]);
   expect(video()).toEqual({ shown: false, fullscreen: false });
+
+  await userEvent.click(page.getByRole("button", { name: "Collapse" }));
+  await userEvent.click(page.getByRole("button", { name: "Close Grace" }));
+  await expect.poll(video).toEqual({ shown: true, fullscreen: false });
+  device.ask("fullscreenChanged", { active: true });
+  await expect.poll(video).toEqual({ shown: true, fullscreen: true });
+  const [pauses, resumes] = [device.called("pauseSurface").length, device.called("resumeSurface").length];
+  await userEvent.click(page.getByRole("button", { name: "Ask Grace" }));
+  await expect.poll(video).toEqual({ shown: true, fullscreen: false });
+  await expect.poll(() => [device.called("pauseSurface").length, device.called("resumeSurface").length]).toEqual([pauses + 1, resumes + 1]);
 });
 
 it.each(["later winner", "earlier winner", "tied latest", "changed scope", "mismatched detail", "wrong record kind", "ambiguous collection", "conflicting counts", "unclear count", "conflicting account", "private form", "newsletter list", "unverified account", "same-name account switch", "short dates", "public list"] as const)('Check the latest item across record pages ($0) (spec/app/workspace.md, "Story: Follow one reviewed plan across apps")', async (scenario) => {

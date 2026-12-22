@@ -332,7 +332,9 @@ an assistant change opens her window or starts her listening or speaking,
 whether "Hey Grace", Ask Grace or her own reply caused it. The interface applies
 each assistant change to the layer through `appearGrace`, which leaves
 fullscreen first whenever Grace appears, so she never appears under a
-fullscreen video, and leaves the layer as it was otherwise.
+fullscreen video, and leaves the layer as it was otherwise. The surface has
+no call that only leaves fullscreen, but pausing a page ends it, so the
+interface pauses the page and, if it is still shown, lets it run again.
 
 ```quint
 pure def canLeaveFullscreen(l: PageLayer): bool = l.fullscreen
