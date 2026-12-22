@@ -1,0 +1,223 @@
+// spec/cloud/enclave.md, "Story: Keep a household's photos and papers in one place"; spec/shared/documentVault.md, "Quarantined secret documents are never indexed and only verified documents enter agent retrieval"
+import { scanForLeakedSecrets } from "@repo/shared"
+import {
+  type HouseholdFile,
+  canAnnounceBytes,
+  isContentOf,
+  mayOpenMedia,
+  mayRemoveMedia,
+  mayReportReceived,
+  maySendMedia,
+  mediaAdmission,
+  mediaAfterBytes,
+  mediaAnnounced,
+  mostMediaBytes,
+} from "../gen/cloud__enclave.effect.vibe"
+import { createHttpHouseholdFileStore } from "./enclave/cryptoShred.egress.vibe"
+import { sha256HexBytes } from "./enclaveCrypto.ts"
+import { fileResponse, readBoundedBytes } from "./enclaveRequest.ts"
+import {
+  HouseholdFileStoreUnavailable,
+  InvalidRequestBody,
+  PayloadTooLarge,
+  auditedDeny,
+  decodeBodyWith,
+  enclaveJson,
+  resolveAuditActor,
+  withReadOnlyHousehold,
+} from "./enclaveRoutesShared.vibe"
+import { type EnclaveDbClient, type EnclaveDbQueryable, type EnclaveEnv, type MediaBodySchema, decodeMediaBody, isHouseholdFileId } from "./enclaveSchemas.ts"
+import {
+  type ResolvedCaller,
+  appendPersistedAudit,
+  deleteHouseholdFile,
+  insertHouseholdFile,
+  loadAvailableHouseholdFiles,
+  loadFilesForAdmission,
+  loadHouseholdFile,
+  loadPhiEnclaveState,
+  markHouseholdFileAvailable,
+  recordHouseholdFileReceipt,
+  withHouseholdTransaction,
+} from "./enclaveStore.vibe"
+
+type AnnouncedFile = Exclude<typeof MediaBodySchema.Type, { readonly action: "received" }>
+type ReceivedReport = Extract<typeof MediaBodySchema.Type, { readonly action: "received" }>
+
+effect function fileIdFrom(url: URL) {
+  const mediaId = url.searchParams.get("mediaId")?.trim() ?? ""
+  if (!isHouseholdFileId(mediaId)) throw new InvalidRequestBody({ detail: "missing_media_id" })
+  return mediaId
+}
+
+effect function requireFileStore(env: EnclaveEnv) {
+  const store = createHttpHouseholdFileStore(env)
+  if (store === undefined) throw new HouseholdFileStoreUnavailable({ reason: "bucket_unconfigured" })
+  return store
+}
+
+effect function reachBucket<A>(ask: () => Promise<A>) {
+  return try tryPromise({
+    try: ask,
+    catch: (cause) => new HouseholdFileStoreUnavailable({ reason: cause instanceof Error ? cause.message : String(cause) }),
+  })
+}
+
+effect function recordFileAction(tx: EnclaveDbQueryable, caller: ResolvedCaller, actionCode: string) {
+  const audit = try appendPersistedAudit(tx, caller.householdId, {
+    category: "Phi",
+    resultKind: "AllowAudit",
+    actionCode,
+    by: resolveAuditActor(caller.actorRole) ?? "AuditEnclaveService",
+  })
+  return audit.record.seq
+}
+
+function unknownFile(mediaId: string): Response {
+  return enclaveJson(404, { error: "media_not_found", mediaId })
+}
+
+export effect function handleMediaGet(db: EnclaveDbClient, account: string) {
+  return try withReadOnlyHousehold(db, account, (caller, tx) => effect {
+    const files = try loadAvailableHouseholdFiles(tx, caller.householdId)
+    return enclaveJson(200, {
+      householdId: caller.householdId,
+      files: files
+        .filter(({ file }) => mayOpenMedia(caller.actorRole, file.kind, file.state))
+        .map(({ file, availableAt, receivedBy }) => ({
+          mediaId: file.id,
+          sentBy: file.sender,
+          kind: file.kind,
+          name: file.name,
+          contentType: file.contentType,
+          bytes: file.bytes,
+          availableAt,
+          receivedBy,
+        })),
+    })
+  })
+}
+
+effect function announceFile(body: AnnouncedFile, db: EnclaveDbClient, account: string) {
+  if (!isContentOf(body.kind, body.contentType)) throw new InvalidRequestBody({ detail: "unsupported_media_type" })
+  if (!canAnnounceBytes(body.bytes)) throw new PayloadTooLarge({ maxBytes: mostMediaBytes })
+  const secretFound = scanForLeakedSecrets(body.kind === "HouseholdPaper" ? `${body.name}\n${body.words}` : body.name).secretDetected
+  return try withHouseholdTransaction(db, account, (caller, tx) => effect {
+    if (!maySendMedia(caller.actorRole, body.kind)) {
+      return try auditedDeny(tx, caller.householdId, "Phi", `media.send_denied.${caller.actorRole}`, "AuditEnclaveService", 403, {
+        error: "media_actor_denied",
+        actorRole: caller.actorRole,
+      })
+    }
+    const file: HouseholdFile = {
+      id: body.mediaId,
+      sender: caller.memberId,
+      kind: body.kind,
+      name: body.name,
+      contentType: body.contentType,
+      bytes: body.bytes,
+      hash: body.sha256,
+      state: mediaAnnounced(secretFound),
+    }
+    const { sameId, count } = try loadFilesForAdmission(tx, caller.householdId, file.id)
+    const admission = mediaAdmission(sameId, count, file)
+    if (admission === "TakenMedia") return enclaveJson(409, { error: "media_id_taken", mediaId: file.id })
+    if (admission === "MediaStoreFull") return enclaveJson(409, { error: "media_store_full", mediaId: file.id })
+    if (admission === "SameMedia") return enclaveJson(200, { mediaId: file.id, state: sameId[0]?.state ?? file.state })
+    try insertHouseholdFile(tx, caller.householdId, file)
+    const auditSeq = try recordFileAction(tx, caller, secretFound ? "media.quarantined_secret" : "media.announced")
+    return enclaveJson(201, { mediaId: file.id, state: file.state, auditSeq })
+  })
+}
+
+effect function reportReceived(body: ReceivedReport, db: EnclaveDbClient, account: string) {
+  return try withHouseholdTransaction(db, account, (caller, tx) => effect {
+    const file = try loadHouseholdFile(tx, caller.householdId, body.mediaId)
+    if (file === undefined || !mayOpenMedia(caller.actorRole, file.kind, file.state)) return unknownFile(body.mediaId)
+    if (!mayReportReceived(caller.actorRole, file.kind, file.state, file.sender === caller.memberId, file.hash === body.sha256)) {
+      return try auditedDeny(tx, caller.householdId, "Phi", "media.receipt_denied", "AuditEnclaveService", 403, {
+        error: "media_receipt_denied",
+        mediaId: file.id,
+      })
+    }
+    try recordHouseholdFileReceipt(tx, caller.householdId, file.id, caller.memberId, body.deviceId)
+    const auditSeq = try recordFileAction(tx, caller, "media.received")
+    return enclaveJson(200, { mediaId: file.id, received: true, auditSeq })
+  })
+}
+
+export effect function handleMediaPost(request: Request, db: EnclaveDbClient, account: string) {
+  const body = try decodeBodyWith(request, decodeMediaBody)
+  return body.action === "received" ? try reportReceived(body, db, account) : try announceFile(body, db, account)
+}
+
+export effect function handleMediaContentPut(request: Request, url: URL, env: EnclaveEnv, db: EnclaveDbClient, account: string) {
+  const mediaId = try fileIdFrom(url)
+  const store = try requireFileStore(env)
+  const read = try promise(() => readBoundedBytes(request, mostMediaBytes))
+  if (read.kind === "too_large") throw new PayloadTooLarge({ maxBytes: mostMediaBytes })
+  if (read.kind === "invalid") throw new InvalidRequestBody({ detail: read.detail })
+  const { bytes } = read
+  const hash = sha256HexBytes(bytes)
+  return try withHouseholdTransaction(
+    db,
+    account,
+    (caller, tx) => effect {
+      const file = try loadHouseholdFile(tx, caller.householdId, mediaId)
+      if (file === undefined || file.sender !== caller.memberId || !maySendMedia(caller.actorRole, file.kind)) return unknownFile(mediaId)
+      if (file.state === "MediaQuarantined") {
+        return try auditedDeny(tx, caller.householdId, "Phi", "media.quarantined_bytes_refused", "AuditEnclaveService", 403, {
+          error: "media_quarantined",
+          mediaId,
+        })
+      }
+      const state = mediaAfterBytes("MediaExpected", file.bytes, bytes.byteLength, hash === file.hash)
+      if (state !== "MediaAvailable") {
+        return enclaveJson(422, { error: "media_incomplete", mediaId, state: file.state, expectedBytes: file.bytes, arrivedBytes: bytes.byteLength })
+      }
+      if (file.state === "MediaAvailable") return enclaveJson(200, { mediaId, state: file.state })
+      const { householdId } = caller
+      const { kmsKeyArn, kmsBoundToHousehold } = try loadPhiEnclaveState(tx, householdId, env)
+      if (!kmsBoundToHousehold) throw new HouseholdFileStoreUnavailable({ reason: "household_key_unbound" })
+      try reachBucket(() => store.keep({ householdId, mediaId, kmsKeyArn, contentType: file.contentType, bytes }))
+      try markHouseholdFileAvailable(tx, householdId, mediaId)
+      const auditSeq = try recordFileAction(tx, caller, "media.available")
+      return enclaveJson(201, { mediaId, state, auditSeq })
+    },
+    { lock: "shared" },
+  )
+}
+
+export effect function handleMediaContentGet(url: URL, env: EnclaveEnv, db: EnclaveDbClient, account: string) {
+  const mediaId = try fileIdFrom(url)
+  const store = try requireFileStore(env)
+  return try withReadOnlyHousehold(db, account, (caller, tx) => effect {
+    const file = try loadHouseholdFile(tx, caller.householdId, mediaId)
+    if (file === undefined || !mayOpenMedia(caller.actorRole, file.kind, file.state)) return unknownFile(mediaId)
+    const { householdId } = caller
+    const bytes = try reachBucket(() => store.open({ householdId, mediaId }))
+    if (sha256HexBytes(bytes) !== file.hash) throw new HouseholdFileStoreUnavailable({ reason: "stored_bytes_changed" })
+    try recordFileAction(tx, caller, "media.opened")
+    return fileResponse(bytes, file.contentType)
+  })
+}
+
+export effect function handleMediaDelete(url: URL, env: EnclaveEnv, db: EnclaveDbClient, account: string) {
+  const mediaId = try fileIdFrom(url)
+  const store = try requireFileStore(env)
+  return try withHouseholdTransaction(db, account, (caller, tx) => effect {
+    const file = try loadHouseholdFile(tx, caller.householdId, mediaId)
+    if (file === undefined) return unknownFile(mediaId)
+    if (!mayRemoveMedia(caller.actorRole, file.sender === caller.memberId)) {
+      return try auditedDeny(tx, caller.householdId, "Phi", `media.remove_denied.${caller.actorRole}`, "AuditEnclaveService", 403, {
+        error: "media_actor_denied",
+        mediaId,
+      })
+    }
+    const { householdId } = caller
+    try deleteHouseholdFile(tx, householdId, mediaId)
+    try reachBucket(() => store.remove({ householdId, mediaId }))
+    const auditSeq = try recordFileAction(tx, caller, "media.removed")
+    return enclaveJson(200, { mediaId, removed: true, auditSeq })
+  })
+}

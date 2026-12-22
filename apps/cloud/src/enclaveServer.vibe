@@ -116,7 +116,7 @@ function corsHeadersFor(
     headers["access-control-allow-credentials"] = "true"
   }
   if (request.method === "OPTIONS") {
-    headers["access-control-allow-methods"] = "GET, POST, DELETE, OPTIONS"
+    headers["access-control-allow-methods"] = "GET, POST, PUT, DELETE, OPTIONS"
     headers["access-control-allow-headers"] = "Authorization, Content-Type, Idempotency-Key, X-Request-Id, X-Grace-Tablet-Zone"
   }
   return { foreign, headers }

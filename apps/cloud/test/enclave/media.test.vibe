@@ -1,0 +1,201 @@
+// spec/cloud/enclave.md, "Story: Keep a household's photos and papers in one place"; spec/cloud/enclave.md, "Every household file is its own record, and sending one never changes another"; spec/cloud/enclave.md, "A file is available only after all its bytes arrived and matched its hash"; spec/cloud/enclave.md, "A file is reported received only by the device that has it"
+import { assert, describe, it } from "@effect/vitest"
+import { NodeFileSystem } from "@effect/platform-node"
+import { Store, storeLayer } from "@elizaos/cloud-worker"
+import { mostMediaBytes } from "../../gen/cloud__enclave.effect.vibe"
+import { sha256HexBytes } from "../../src/enclaveCrypto.ts"
+import { handleEnclaveRequest } from "../../src/enclaveRoutes.vibe"
+import type { EnclaveEnv } from "../../src/enclaveSchemas.ts"
+import { applyGraceMigrations } from "../../src/graceMigrations.vibe"
+import { createStoreEnclaveDbClient } from "../../src/server.vibe"
+
+module node {
+  import path from "node:path"
+  import { pathToFileURL } from "node:url"
+
+  export interface RunningBucket {
+    readonly origin: string
+    /** @throws {never} */
+    getState(): { readonly objects: Readonly<Record<string, string>> }
+    stop(): Promise<void>
+  }
+
+  /** @throws {never} */
+  export function requestTo(url: URL, method: string, body: unknown): Request {
+    if (body === undefined) return new Request(url, { method })
+    if (body instanceof Uint8Array) return new Request(url, { method, body: new Uint8Array(body) })
+    return new Request(url, { method, headers: { "content-type": "application/json" }, body: JSON.stringify(body) })
+  }
+
+  /** @throws {Error} */
+  export async function startBucket(testDir: string): Promise<RunningBucket> {
+    const mod = (await import(pathToFileURL(path.join(testDir, "../../../../emulators/aws-kms-s3.ts")).href)) as {
+      readonly createAwsKmsS3Emulator: () => Promise<RunningBucket>
+    }
+    return await mod.createAwsKmsS3Emulator()
+  }
+}
+
+import { requestTo, startBucket, type RunningBucket } from node
+
+const MEDIA = "/api/product/enclave/media"
+const CONTENT = `${MEDIA}/content`
+const PHOTO = new TextEncoder().encode("photo of the lake")
+const DRAWING = new TextEncoder().encode("a drawing from Tom")
+const LETTER = new TextEncoder().encode("%PDF-1.4 letter from the clinic")
+const people = [
+  ["senior", "SeniorOwner", "acc_margaret"],
+  ["primary", "PrimaryCaregiver", "acc_susan"],
+  ["tom", "FamilyMember", "acc_tom"],
+  ["helper", "CareHelper", "acc_helper"],
+  ["desk", "ConciergeAgent", "acc_desk"],
+] as const
+
+function envFor(bucket: RunningBucket | undefined): EnclaveEnv {
+  return {
+    ENCLAVE_ZONE_MODE: "two-zone-hipaa",
+    WEB_ORIGIN: "https://app.example.test",
+    PUBLIC_API_ORIGIN: "https://api.example.test",
+    ZONE1_BAA_EXECUTED: "true",
+    ...(bucket === undefined ? {} : {
+      KMS_ENDPOINT_URL: bucket.origin,
+      S3_ENDPOINT_URL: bucket.origin,
+      KMS_API_KEY: "AKIAKMSFIXTURE:kms-secret-fixture",
+      S3_API_KEY: "AKIAS3FIXTURE:s3-secret-fixture",
+    }),
+  }
+}
+
+effect function ask(env: EnclaveEnv, account: string, method: string, path: string, body?: unknown) {
+  const url = new URL(`https://enclave.example.test${path}`)
+  const request = requestTo(url, method, body)
+  return try handleEnclaveRequest(request, url, env, createStoreEnclaveDbClient(try Store), { account })
+}
+
+effect function answer(env: EnclaveEnv, account: string, method: string, path: string, body?: unknown) {
+  const response = try ask(env, account, method, path, body)
+  return { status: response.status, body: (try promise(() => response.json())) as Record<string, unknown> }
+}
+
+function announce(mediaId: string, name: string, bytes: Uint8Array, paper?: string) {
+  return {
+    action: "announce",
+    mediaId,
+    name,
+    bytes: bytes.byteLength,
+    sha256: sha256HexBytes(bytes),
+    ...(paper === undefined ? { kind: "HouseholdPhoto", contentType: "image/jpeg" } : { kind: "HouseholdPaper", contentType: "application/pdf", words: paper }),
+  }
+}
+
+effect function seedHousehold(name: string, members: readonly (readonly [string, string, string])[]) {
+  const store = try Store
+  try store.transaction(effect (tx) => {
+    try tx.query("INSERT INTO grace_households (household_id, account_key) VALUES ($1, $1)", [name])
+    try tx.query("INSERT INTO grace_household_keys (household_id, kms_key_arn) VALUES ($1, 'alias/grace-hdek-' || $1)", [name])
+    for (const [member, role, account] of members) {
+      try tx.query("INSERT INTO grace_care_circle_members (household_id, member_id, actor_role, member_status, invited_by, account_key) VALUES ($1, $2, $3, 'ActiveMember', 'test', $4)", [name, member, role, account])
+    }
+  })
+}
+
+effect function rows(sql: string) {
+  return try (try Store).transaction((tx) => tx.query(sql))
+}
+
+effect function listed(env: EnclaveEnv, account: string) {
+  const { body } = try answer(env, account, "GET", MEDIA)
+  return (body.files as readonly { readonly mediaId: string; readonly sentBy: string; readonly receivedBy: readonly { readonly memberId: string }[] }[])
+    .map((file) => [file.mediaId, file.sentBy, file.receivedBy.map((receipt) => receipt.memberId)] as const)
+    .toSorted(([a], [b]) => a.localeCompare(b))
+}
+
+effect function openedHash(env: EnclaveEnv, account: string, mediaId: string) {
+  const response = try ask(env, account, "GET", `${CONTENT}?mediaId=${mediaId}`)
+  return [response.status, response.status === 200 ? sha256HexBytes(new Uint8Array(try promise(() => response.arrayBuffer()))) : ""]
+}
+
+effect function walkTheStore(bucket: RunningBucket) {
+  const env = envFor(bucket)
+  const send = effect (account: string, body: ReturnType<typeof announce>, bytes: Uint8Array) => [
+    (try answer(env, account, "POST", MEDIA, body)).status,
+    (try answer(env, account, "PUT", `${CONTENT}?mediaId=${body.mediaId}`, bytes)).status,
+  ]
+  const lake = announce("photo-lake-1", "Lake.jpg", PHOTO)
+  const drawing = announce("photo-tom-1", "Drawing.jpg", DRAWING)
+  const letter = announce("paper-clinic-1", "Letter from the clinic.pdf", LETTER, "Your appointment is on Tuesday.")
+
+  assert.deepStrictEqual([try send("acc_susan", lake, PHOTO), try send("acc_tom", drawing, DRAWING), try send("acc_margaret", letter, LETTER)], [[201, 201], [201, 201], [201, 201]])
+  assert.deepStrictEqual(try send("acc_susan", lake, PHOTO), [200, 200])
+  assert.strictEqual((try answer(env, "acc_tom", "POST", MEDIA, { ...lake, name: "Other.jpg" })).status, 409)
+  assert.strictEqual((try answer(env, "acc_tom", "POST", MEDIA, { ...drawing, mediaId: letter.mediaId })).status, 409)
+  assert.deepStrictEqual(try listed(env, "acc_margaret"), [["paper-clinic-1", "senior", []], ["photo-lake-1", "primary", []], ["photo-tom-1", "tom", []]])
+  assert.deepStrictEqual(try listed(env, "acc_tom"), [["photo-lake-1", "primary", []], ["photo-tom-1", "tom", []]])
+  assert.deepStrictEqual(try listed(env, "acc_desk"), [])
+  assert.deepStrictEqual(
+    [try openedHash(env, "acc_margaret", "photo-lake-1"), try openedHash(env, "acc_margaret", "photo-tom-1"), try openedHash(env, "acc_susan", "paper-clinic-1")],
+    [[200, lake.sha256], [200, drawing.sha256], [200, letter.sha256]],
+  )
+  assert.deepStrictEqual([try openedHash(env, "acc_tom", "paper-clinic-1"), try openedHash(env, "acc_desk", "photo-lake-1")], [[404, ""], [404, ""]])
+  assert.strictEqual((try answer(env, "acc_helper", "POST", MEDIA, announce("photo-help-1", "Help.jpg", PHOTO))).status, 403)
+  assert.strictEqual((try answer(env, "acc_tom", "POST", MEDIA, announce("paper-tom-01", "Paper.pdf", LETTER, ""))).status, 403)
+
+  assert.deepStrictEqual(try listed(env, "acc_stranger"), [])
+  assert.deepStrictEqual(try openedHash(env, "acc_stranger", "photo-lake-1"), [404, ""])
+  assert.strictEqual((try answer(env, "acc_stranger", "DELETE", `${MEDIA}?mediaId=photo-lake-1`)).status, 404)
+
+  const received = (account: string, sha256: string) => answer(env, account, "POST", MEDIA, { action: "received", mediaId: "photo-lake-1", deviceId: "tablet-1", sha256 })
+  assert.deepStrictEqual(
+    [(try received("acc_margaret", drawing.sha256)).status, (try received("acc_susan", lake.sha256)).status, (try received("acc_stranger", lake.sha256)).status],
+    [403, 403, 404],
+  )
+  assert.deepStrictEqual((try listed(env, "acc_susan"))[1], ["photo-lake-1", "primary", []])
+  assert.deepStrictEqual([(try received("acc_margaret", lake.sha256)).status, (try received("acc_margaret", lake.sha256)).status], [200, 200])
+  assert.deepStrictEqual((try listed(env, "acc_susan"))[1], ["photo-lake-1", "primary", ["senior"]])
+
+  const cutOff = announce("photo-cut-01", "Cut.jpg", PHOTO)
+  assert.deepStrictEqual(try send("acc_susan", cutOff, PHOTO.slice(0, 5)), [201, 422])
+  assert.strictEqual((try answer(env, "acc_susan", "PUT", `${CONTENT}?mediaId=photo-cut-01`, DRAWING.slice(0, PHOTO.byteLength))).status, 422)
+  assert.deepStrictEqual(try openedHash(env, "acc_susan", "photo-cut-01"), [404, ""])
+  assert.strictEqual((try listed(env, "acc_susan")).some(([mediaId]) => mediaId === "photo-cut-01"), false)
+  assert.strictEqual((try answer(env, "acc_tom", "PUT", `${CONTENT}?mediaId=photo-cut-01`, PHOTO)).status, 404)
+  assert.strictEqual((try answer(env, "acc_susan", "PUT", `${CONTENT}?mediaId=photo-cut-01`, PHOTO)).status, 201)
+
+  const passwords = announce("paper-secret1", "Notes.pdf", LETTER, "Bank password: hunter2hunter2")
+  assert.deepStrictEqual(try send("acc_margaret", passwords, LETTER), [201, 403])
+  assert.deepStrictEqual(try openedHash(env, "acc_susan", "paper-secret1"), [404, ""])
+  assert.strictEqual(Object.keys(bucket.getState().objects).some((key) => key.includes("paper-secret1")), false)
+
+  assert.strictEqual((try answer(env, "acc_susan", "POST", MEDIA, { ...lake, mediaId: "photo-large1", bytes: mostMediaBytes + 1 })).status, 413)
+  assert.strictEqual((try answer(env, "acc_susan", "POST", MEDIA, { ...lake, mediaId: "photo-paper1", contentType: "application/pdf" })).status, 400)
+
+  assert.strictEqual((try answer(env, "acc_tom", "DELETE", `${MEDIA}?mediaId=photo-lake-1`)).status, 403)
+  assert.strictEqual((try answer(env, "acc_tom", "DELETE", `${MEDIA}?mediaId=photo-tom-1`)).status, 200)
+  assert.deepStrictEqual((try listed(env, "acc_margaret")).map(([mediaId]) => mediaId), ["paper-clinic-1", "photo-cut-01", "photo-lake-1"])
+
+  const household = (key: string) => key.includes("households/hh_margaret/")
+  assert.deepStrictEqual(Object.keys(bucket.getState().objects).filter(household).map((key) => key.split("/").at(-1)).toSorted(), ["paper-clinic-1", "photo-cut-01", "photo-lake-1"])
+  const unconfigured = envFor(undefined)
+  assert.deepStrictEqual(
+    [(try answer(unconfigured, "acc_susan", "PUT", `${CONTENT}?mediaId=photo-lake-1`, PHOTO)).status, try openedHash(unconfigured, "acc_susan", "photo-lake-1")],
+    [503, [503, ""]],
+  )
+
+  assert.strictEqual((try answer(env, "acc_susan", "POST", "/api/product/enclave/privacy/shred", {})).status, 200)
+  assert.deepStrictEqual(Object.keys(bucket.getState().objects).filter(household), [])
+  try rows("RESET SESSION AUTHORIZATION")
+  assert.deepStrictEqual(try rows("SELECT media_id FROM grace_household_media WHERE household_id = 'hh_margaret' UNION ALL SELECT media_id FROM grace_household_media_receipts WHERE household_id = 'hh_margaret'"), [])
+}
+
+describe(`Keep a household's photos and papers in one place (spec/cloud/enclave.md, "Story: Keep a household's photos and papers in one place")`, () => {
+  it.effect("keeps every file, opens it only for the people who may see it, and empties the store with the account", () => effect {
+    provide Layer.mergeAll(NodeFileSystem.layer, storeLayer({ kind: "pglite", file: undefined })) {
+      try applyGraceMigrations(1)
+      try seedHousehold("hh_margaret", people)
+      try seedHousehold("hh_stranger", [["primary", "PrimaryCaregiver", "acc_stranger"]])
+      try rows("SET SESSION AUTHORIZATION grace_app")
+      const bucket = try tryPromise(() => startBucket(import.meta.dirname))
+      try ensuring(walkTheStore(bucket), promise(() => bucket.stop()))
+    }
+  })
+})
