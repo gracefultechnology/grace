@@ -1306,7 +1306,8 @@ describe("Grace story-driven QA coverage", () => {
         const kept = (try journal.restore("person")).records.map((p) => ({ ref: p.key.ref, result: p.result }))
         const checked = try guide.checkCommitmentOutcome()
         const unsent = (try desk.get()).commitment
-        const next = try stageOrder(guide, shown.url, "person", "order-2")
+        const other = try stageOrder(guide, shown.url, "person", "order-2")
+        const next = try stageOrder(guide, shown.url, "person", "order-1")
         const left = (try journal.restore("person")).records.map((p) => p.key.ref)
         try Effect.try(() => {
           assert.deepStrictEqual({ staged, approved, again }, { staged: true, approved: true, again: false })
@@ -1314,8 +1315,8 @@ describe("Grace story-driven QA coverage", () => {
           assert.deepStrictEqual({ ref: held.key.ref, stage: held.stage, result: held.result, attempt: held.attempt }, { ref: "order-1", stage: "Guarded", result: "Unknown", attempt: 1 })
           assert.deepStrictEqual(kept, [{ ref: "order-1", result: "Unknown" }])
           assert.deepStrictEqual({ checked, stage: unsent.stage, result: unsent.result }, { checked: true, stage: "Draft", result: "NotSubmitted" })
-          assert.isTrue(next)
-          assert.deepStrictEqual(left, ["order-2"])
+          assert.deepStrictEqual({ other, next }, { other: false, next: true })
+          assert.deepStrictEqual(left, ["order-1"])
         })
       }
     }
@@ -2224,7 +2225,7 @@ describe("Grace story-driven QA coverage", () => {
           }
           const drifted = APP_ENCLAVE_ENDPOINTS.filter((ep) => !enclaveRoutes.has(`${ep.method} ${ep.path}`))
           assert.equal(APP_ENCLAVE_ENDPOINTS.length, 35)
-          assert.equal(enclaveRoutes.size, 62)
+          assert.equal(enclaveRoutes.size, 66)
           assert.deepStrictEqual(drifted, [])
         })
       }
