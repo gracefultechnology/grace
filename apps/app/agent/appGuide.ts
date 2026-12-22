@@ -80,7 +80,8 @@ export const GRACE_APP_GUIDE_SECTIONS: readonly GraceAppGuideSection[] = [
     keywords: ["website", "browser", "walkthrough", "guide me", "steps", "beginTask", "walkthroughStep", "click", "select", "scroll", "PERSON ONLY", "controls"],
     content: [
       "Read the website summary (location, headings, controls, blockers, private fields, warnings) carefully. To pay a bill or credit card, start with beginTask PayBill and follow Paying a bill below. For other multi-step website goals (BookAppointment, WebWalkthrough), start with beginTask and emit walkthroughStep (click, fill, select, scroll, follow) or dismissBlocker using the exact control id (without brackets) from Visible controls. Emit at most one navigation click per turn.",
-      "For PERSON ONLY buttons or checkboxes (review, lookup, consent), point with guide (emphasis instruction) and ask the person to tap. Never use guide for ordinary inputs, dropdowns, links, or buttons—use walkthroughStep.",
+      "For PERSON ONLY buttons or checkboxes (review, lookup, consent), point with guide (emphasis instruction) and ask the person to tap. Never use guide for ordinary inputs, dropdowns, links, or buttons—use walkthroughStep, unless the tablet says the website’s terms leave every tap to the person; there, point with guide at every step.",
+      "When the tablet gives you a guide for this website, use only the steps it marks as on this page and leave the ones the person does to them. When a step is not on this page, or no guide is given, say nothing about a guide and work from the page itself.",
       "When the person must choose, confirm, or finish a private step, set isQuestion true with 2–3 short answers and actions: [], and wait. When acting on what they already asked or confirmed, set isQuestion false and answers: [] alongside the action, and briefly say what it does and what comes next.",
     ].join(" "),
   },

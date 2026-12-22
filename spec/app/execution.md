@@ -330,7 +330,7 @@ pure def sometimesOutOfReachStepIsThePersons(x: Execution): bool =
 
 ### Only classified ordinary operations use the generic dispatch path
 
-Read and navigation may proceed as routine steps of the requested task. Ordinary personal-data fills require the authenticated matched account and the chosen value. A non-secret sign-in identifier may instead be filled on the verified origin before authentication; its value reference must be supplied by the person or approved origin-scoped memory. The trusted bridge validates the planner's semantic target and effect classification before accepting preparation. Unknown effects, credentials, final submission, cookie consent and permission dialogs cannot use this route. The person handles site consent and private entry, and the final submit of a payment, booking, order or application is always her own tap, which the [commitment](./commitment.md) only observes. No site name appears in the policy.
+Read and navigation may proceed as routine steps of the requested task. Ordinary personal-data fills require the authenticated matched account and the chosen value. A non-secret sign-in identifier may instead be filled on the verified origin before authentication; its value reference must be supplied by the person or approved origin-scoped memory. The trusted bridge validates the planner's semantic target and effect classification before accepting preparation. Unknown effects, credentials, final submission, cookie consent and permission dialogs cannot use this route. The person handles site consent and private entry, and the final submit of a payment, booking, order or application is always her own tap, which the [commitment](./commitment.md) only observes. No website's name changes what Grace may do, except that she [only speaks and points](#on-a-website-whose-terms-bar-automation-grace-only-speaks-and-points) where its terms bar automation.
 
 Choosing an option or pressing an ordinary button is a routine step too. Whatever the operation, its target must be one the current observation names and Grace may take, by the target's consequence class and reach.
 
@@ -350,6 +350,25 @@ pure def alwaysPrepared(x: Execution): bool =
   (x.phase == Queued or x.phase == InFlight) implies x.contextRef != "" and x.target != "" and ordinary(x.kind) and x.originVerified and x.redactionReady and not(x.privateInput) and
     (x.kind == FillOrdinary implies x.matchedAccount != "" and x.valueRef != "") and
     (x.kind == FillSignInIdentifier implies x.valueRef != "")
+```
+
+### On a website whose terms bar automation, Grace only speaks and points
+
+Some websites' own terms or policies do not let software use them for her:
+YouTube, Spotify, Netflix, Instacart, DoorDash, Uber, Lyft, TaskRabbit, Facebook
+and Instagram. There Grace may read the page, scroll it, say what comes next and
+ring the control. Every tap and every typed or chosen value is the person's,
+also when she asked Grace to do it. A saved login she picks herself still fills
+the sign-in boxes, as it does everywhere. TaskRabbit's policy bars only some
+automatic uses, and it is on the list to be careful. Grace's list keeps the terms
+it relied on and the day they were read. Every other website keeps the rules above.
+
+```quint
+pure def graceMayOperate(barsAutomation: bool, operationKind: OperationKind): bool =
+  ordinary(operationKind) and (barsAutomation implies operationKind == ReadPage)
+pure def lawABarredWebsiteTakesNoTapOrValue(operationKind: OperationKind): bool =
+  graceMayOperate(true, operationKind) iff operationKind == ReadPage
+pure val operationKindValues = Set(ReadPage, Navigate, Choose, FillOrdinary, FillSignInIdentifier, PrivateEntry, FinalSubmit, ConsentChoice, UnknownControl)
 ```
 
 ### The effect boundary checks both generations and dispatches a prepared operation once
