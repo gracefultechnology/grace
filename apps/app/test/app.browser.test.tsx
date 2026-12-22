@@ -715,19 +715,24 @@ it.each([false, true])('Ask for email help (spec/app/conversation.md, "A turn ma
   }
 });
 
-// spec/platform/nonSamdGuardrails.md, "Story: Restrict consumer AI health and wellness outputs to non-diagnostic, non-dosing boundaries"
-it("Health questions and replies are screened on the tablet", async () => {
-  const { agent, requests, answer, listeners } = deviceAgent();
-  const runtime = ManagedRuntime.make(application(undefined, undefined, { native: true, agent, care: seededCareBoundary(undefined, { videoCallingEnabled: true }) }));
+async function openChat(runtime: Parameters<typeof mount>[0]) {
   await mount(runtime);
   const workspace = await runtime.runPromise(Workspaces);
-  const state = () => runtime.runSync(workspace.get()).assistant.conversation;
   await expect.poll(() => runtime.runSync(workspace.get()).device.reasoningAvailable).toBe(true);
   await act(() => userEvent.click(page.getByRole("button", { name: "Ask Grace" })));
   const say = async (text: string) => {
     await act(() => page.getByRole("textbox", { name: "Message to Grace" }).fill(text));
     await act(() => userEvent.click(page.getByRole("button", { name: "Send", exact: true })));
   };
+  return { workspace, say };
+}
+
+// spec/platform/nonSamdGuardrails.md, "Story: Restrict consumer AI health and wellness outputs to non-diagnostic, non-dosing boundaries"
+it("Health questions and replies are screened on the tablet", async () => {
+  const { agent, requests, answer, listeners } = deviceAgent();
+  const runtime = ManagedRuntime.make(application(undefined, undefined, { native: true, agent, care: seededCareBoundary(undefined, { videoCallingEnabled: true }) }));
+  const { workspace, say } = await openChat(runtime);
+  const state = () => runtime.runSync(workspace.get()).assistant.conversation;
   // spec/platform/nonSamdGuardrails.md, "Story: Answer a fall, a call for help or a problem at home without calling anyone"
   const lastSaid = () => state().messages.at(-1)?.text ?? "";
   const dial = page.getByRole("button", { name: "Call 911", exact: true });
@@ -841,14 +846,7 @@ it("Health questions and replies are screened on the tablet", async () => {
 it('Start a website task from the tablet agent (spec/app/workspace.md, "Grace\'s agent on the tablet is told every action the tablet can offer, and no other")', async () => {
   const { agent, requests, answer } = deviceAgent();
   const runtime = ManagedRuntime.make(application(undefined, undefined, { native: true, agent }));
-  await mount(runtime);
-  const workspace = await runtime.runPromise(Workspaces);
-  await expect.poll(() => runtime.runSync(workspace.get()).device.reasoningAvailable).toBe(true);
-  await act(() => userEvent.click(page.getByRole("button", { name: "Ask Grace" })));
-  const say = async (text: string) => {
-    await act(() => page.getByRole("textbox", { name: "Message to Grace" }).fill(text));
-    await act(() => userEvent.click(page.getByRole("button", { name: "Send", exact: true })));
-  };
+  const { workspace, say } = await openChat(runtime);
   const begin = (task: string) => ({
     text: "I can help with that.", isQuestion: false, answers: [],
     actions: [{ kind: "beginTask", task, goal: "Pay my Portal bill", site: "https://portal.example/", name: "Portal" }],
@@ -874,10 +872,7 @@ it.each(emergencyMoments)('No hazard report control is offered through %s (spec/
   const replies: string[] = [];
   const { agent, requests } = deviceAgent(() => replies.length > 0 ? Promise.resolve(replies.shift()!) : new Promise(() => undefined));
   const runtime = ManagedRuntime.make(application(undefined, undefined, { native: true, agent }));
-  await mount(runtime);
-  const workspace = await runtime.runPromise(Workspaces);
-  await expect.poll(() => runtime.runSync(workspace.get()).device.reasoningAvailable).toBe(true);
-  await act(() => userEvent.click(page.getByRole("button", { name: "Ask Grace" })));
+  await openChat(runtime);
   // spec/app/workspace.md, "A turn whose words hold a secret is answered in the step that removes it"
   const journey = await emergencyJourney(runtime, {
     answer: (_, reply) => { replies.push(JSON.stringify({ ...reply, isQuestion: false, answers: [] })); return Promise.resolve(); },

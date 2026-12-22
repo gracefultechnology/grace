@@ -1248,9 +1248,12 @@ async function payBillOnTablet(bank: string, account: Parameters<typeof launchTa
     await act(() => ui.getByRole("textbox", { name: "Message to Grace" }).fill(words));
     await tap(ui.getByRole("button", { name: "Send", exact: true }));
   };
-  const reply = async (index: number, text: string, actions: readonly GraceAction[] = []) => {
+  const answered = async (index: number, text: string, actions: readonly GraceAction[] = []) => {
     await answer(index, { text, isQuestion: false, answers: [], actions });
     await expect.element(ui.getByText(text, { exact: true })).toBeVisible();
+  };
+  const reply = async (index: number, text: string, actions: readonly GraceAction[] = []) => {
+    await answered(index, text, actions);
     await expect.poll(() => workspace().assistant.conversation.turn).toBe("Ready");
   };
   await say("Help me pay my bill.");
@@ -1258,7 +1261,7 @@ async function payBillOnTablet(bank: string, account: Parameters<typeof launchTa
   await reply(0, "I'll go through it with you.", [{ kind: "beginTask", task: "PayBill", goal: "Pay my Riverside Power bill" }]);
   await tap(ui.getByRole("button", { name: "Start guided walkthrough", exact: true }));
   await expect.poll(() => workspace().assistant.presentation).toBe("Compact");
-  return { ...site, ui, workspace, runtime, requests, say, reply };
+  return { ...site, ui, workspace, runtime, requests, say, answered, reply };
 }
 
 async function graceSaysNextStep({ leaveFor, website, surface, requests, workspace, reply }: TabletBill, name: SampleBill, url: string, words: string, change?: (website: Document) => void) {
@@ -1279,7 +1282,7 @@ async function graceSaysNextStep({ leaveFor, website, surface, requests, workspa
 it("On the tablet Grace says the next step after each of her taps, and never over her own words or a closed chat", async () => {
   const bank = "https://riverside.example/bill/";
   const bill = await payBillOnTablet(bank, signedInTablet("bill-owner", "bill-lease"));
-  const { ui, workspace, requests, surface, leaveFor, visit, say, reply, pressed } = bill;
+  const { ui, workspace, requests, surface, leaveFor, visit, say, answered, reply, pressed } = bill;
   await graceSaysNextStep(bill, "amount", bank + "amount.html", "Tap the amount you want to pay.");
   await graceSaysNextStep(bill, "review", bank + "review.html?amount=84.12", "Your $84.12 payment goes from checking today. Does this look right?");
 
@@ -1291,13 +1294,16 @@ it("On the tablet Grace says the next step after each of her taps, and never ove
   surface.finished(bank + "amount.html");
   await expect.poll(() => workspace().browser.tabs[0]?.load).toBe("Loaded");
   expect(workspace().assistant.conversation.turn).toBe("Thinking");
-  await say("Can I change the amount?");
+  expect(ui.getByRole("button", { name: "Send", exact: true }).query()).toBeNull();
+  expect(requests.length).toBe(waiting + 1);
+  await answered(waiting, "Take your time.");
   await expect.poll(() => requests.length).toBe(waiting + 2);
-  await reply(waiting + 1, "Yes. Tap another amount.");
+  expect(sentTurn(requests[waiting + 1].body).said).toBeUndefined();
+  await reply(waiting + 1, "Tap another amount if you want to change it.");
   await say("Thank you.");
   await expect.poll(() => requests.length).toBe(waiting + 3);
   await reply(waiting + 2, "You're welcome.");
-  expect(requests.slice(waiting).map(({ body }) => sentTurn(body).text.includes(pageMoved))).toEqual([false, false, false]);
+  expect(requests.slice(waiting).map(({ body }) => sentTurn(body).text.includes(pageMoved))).toEqual([false, true, false]);
 
   await tap(ui.getByRole("button", { name: "Close Grace", exact: true }));
   await expect.poll(() => workspace().assistant.presentation).toBe("Closed");

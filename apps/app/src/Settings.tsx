@@ -1043,7 +1043,7 @@ function VoiceSettings({ preferences, preview, personName, sampleAllowed }: {
       }}
       speaks={preferences.voiceOutput} onSpeaksChange={(voiceOutput) => preview({ ...preferences, voiceOutput })}
       wake={wake} onWakeChange={(wakeEnabled) => preview({ ...preferences, wakeEnabled })} onFixWake={allowMicrophone}
-      reasonBinding={{ "data-story": 'spec/app/wake.md, "Story: Call Grace from any app or while the screen sleeps"', "data-quint": "wakeNotice" }} />
+      renderReason={(words) => <span data-story='spec/app/wake.md, "Story: Call Grace from any app or while the screen sleeps"' data-quint="wakeNotice">{words}</span>} />
     <PageText className="mt-4">{voiceDisclosure}</PageText>
   </>;
 }

@@ -14,6 +14,7 @@ import { Machine as SetupMachine, machine as setupMachine, tabletAccount } from 
 import { machine as workspacesMachine } from "../gen/app__workspace.effect.vibe"
 import { exampleDetection, graceWakeConfigureCall, graceWakeStatusCall, Machine as WakeMachine, machine as wakeMachine } from "../gen/app__wake.effect.vibe"
 import { type AccountBridge, type TabletEnclaveRequest } from "../src/accountPlugin.ts"
+import { signedOutTablet } from "./tabletAccount.ts"
 import { accounts } from "../src/accounts.vibe"
 import { createLiveCall } from "../src/care/liveCall.ts"
 import { CarePlatform, carePlatform, type RemoteHelpRequest } from "../src/carePlatform.vibe"
@@ -1097,11 +1098,7 @@ it.live('Account-bound enclave transport isolates account switch, sign-out, cred
   const circleAGate = try Deferred.make<void>()
 
   const bridge: AccountBridge = {
-    status: () => Promise.resolve({ kind: "signedOut" as const }),
-    beginSignIn: () => Promise.resolve(),
-    cleanupLegacySignIn: () => Promise.resolve(),
-    signOut: () => Promise.resolve(),
-    addListener: () => Promise.resolve({ remove: () => Promise.resolve() }),
+    ...signedOutTablet,
     enclaveRequest: async (req) => {
       recorded.push(req)
       if (req.accountId === "acct-stranger") {

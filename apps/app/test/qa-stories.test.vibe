@@ -32,6 +32,7 @@ import { billPayInitial, type CaregiverAnswer, type CaregiverCheck } from "@repo
 import type { AccountBridge } from "../src/accountPlugin.ts"
 import { createEnclaveClient, householdEnclave } from "../src/enclaveClient.vibe"
 import { startLoopbackEnclave } from "./loopbackEnclave.ts"
+import { signedOutTablet } from "./tabletAccount.ts"
 import { accounts } from "../src/accounts.vibe"
 import { sentBy } from "../src/actors.auth.vibe"
 import { Agent, settingSteps, visitSteps } from "../src/agent.vibe"
@@ -327,6 +328,11 @@ describe("Grace story-driven QA coverage", () => {
       walkthrough,
       Layer.mergeAll(Workspace.machine(), makeStubPage(url, heading, targetId, label, outcomeText, isSubmitted), KeyValueStore.layerMemory),
     )
+
+  const householdWalkthrough = (origin: string, url: string) => {
+    const client = createEnclaveClient(origin)
+    return Layer.provide(walkthroughLayer(url, "City Water", "e-pay", "Pay Now"), householdEnclave({ native: false, origin: client.origin, override: client }))
+  }
 
   effect function prepareWaterBill(url: string, mode: "none" | "unconfirmed" | "confirmed") {
     const desk = try readyWorkspaceWithLoadedSite(url)
@@ -1606,9 +1612,7 @@ describe("Grace story-driven QA coverage", () => {
         return { status: state ? 200 : 503, payload: { vertical: "bill-pay", state } }
       }))
       try Effect.ensuring(effect {
-        const client = createEnclaveClient(server.origin)
-        const household = householdEnclave({ native: false, origin: client.origin, override: client })
-        provide Layer.provide(walkthroughLayer(url, "City Water", "e-pay", "Pay Now"), household) {
+        provide householdWalkthrough(server.origin, url) {
           const bill = try stageHouseholdBill(url)
           if (!bill) return
           const { desk, guide, staged } = bill
@@ -1747,8 +1751,7 @@ describe("Grace story-driven QA coverage", () => {
     }
   })
 
-  // spec/concierge/billPayGuardrails.md, "An OK is asked for only where an active caregiver can give it, and a check that failed is not an answer"
-  // spec/app/commitment.md, "Grace asks for Susan's OK and points at the button only once Susan says yes"
+  // spec/app/commitment.md, "Grace asks for Susan's OK and points at the button only once Susan says yes"; spec/concierge/billPayGuardrails.md, "An OK is asked for only where an active caregiver can give it, and a check that failed is not an answer"
   it.live("a failed check can be made again, and the household's evaluation of this bill settles that it needs no OK", () => effect {
     const url = "https://utility.example/pay"
     const expiresAt = (try Clock.currentTimeMillis) + 5 * 60 * 1000
@@ -1767,9 +1770,7 @@ describe("Grace story-driven QA coverage", () => {
       } }
     }))
     try Effect.ensuring(effect {
-      const client = createEnclaveClient(server.origin)
-      const household = householdEnclave({ native: false, origin: client.origin, override: client })
-      provide Layer.provide(walkthroughLayer(url, "City Water", "e-pay", "Pay Now"), household) {
+      provide householdWalkthrough(server.origin, url) {
         const bill = try stageHouseholdBill(url)
         if (!bill) return
         const { desk, guide } = bill
@@ -1815,11 +1816,7 @@ describe("Grace story-driven QA coverage", () => {
     for (const item of cases) {
       const asked: string[] = []
       const bridge: AccountBridge = {
-        status: () => Promise.resolve({ kind: "signedOut" as const }),
-        beginSignIn: () => Promise.resolve(),
-        cleanupLegacySignIn: () => Promise.resolve(),
-        signOut: () => Promise.resolve(),
-        addListener: () => Promise.resolve({ remove: () => Promise.resolve() }),
+        ...signedOutTablet,
         enclaveRequest: (request) => {
           asked.push(request.accountId)
           return Promise.resolve({ status: 403, body: JSON.stringify({ error: "care_circle_membership_denied", reason: "care_circle_membership_required" }) })
