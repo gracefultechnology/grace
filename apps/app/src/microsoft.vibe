@@ -125,7 +125,7 @@ function eventBody(input: EventInput, before?: ProviderEvent) {
   }
 }
 
-function reachOf(plugin: MicrosoftPlugin, account: AccountRef): Reach {
+export function reachOf(plugin: MicrosoftPlugin, account: AccountRef): Reach {
   const { instance } = graceAccountMailRequestCall
   effect function once(request: GraphRequest) {
     if (account.provider !== "Outlook") throw new NeedsSignIn()

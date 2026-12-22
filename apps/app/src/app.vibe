@@ -29,6 +29,8 @@ import { machine as websiteRequests } from "../gen/app__websiteRequests.effect.v
 import { Machine as Workspaces, needsAgent } from "../gen/app__workspace.effect.vibe"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import { accounts, signIns } from "./accounts.vibe"
+import { microsoftConnector } from "./microsoft.vibe"
+import type { MicrosoftPlugin } from "./microsoftPlugin.ts"
 import { calendarFeeds, calendars } from "./calendar.vibe"
 import { agent } from "./actions.vibe"
 import { guidedRecovery } from "./guidedRecovery.vibe"
@@ -157,12 +159,15 @@ const untraced = Layer.succeed(HttpClient.TracerPropagationEnabled, false)
 
 const tabletStorage = KeyValueStore.layerStorage(() => webView.window.localStorage)
 const linked = (cloud: CloudLink) => Layer.mergeAll(Layer.provide(connector(cloud, browserCalendarLocks(webView.window.navigator)), Layer.merge(signInPage, tabletStorage)), untraced)
+const onTablet = (microsoft: MicrosoftPlugin) => Layer.mergeAll(Layer.provide(microsoftConnector(microsoft, browserCalendarLocks(webView.window.navigator)), tabletStorage), untraced)
+const connected = (hidden: () => boolean) => Layer.mergeAll(reading(hidden), signIns(hidden), mailing, Layer.provideMerge(calendarFeeds, calendars(true)))
 
-const services = (cloud: CloudLink | undefined, hidden = () => webView.hidden()) => cloud === undefined
-  ? Layer.mergeAll(signIns(hidden), calendars(false))
-  : Layer.provide(Layer.mergeAll(reading(hidden), signIns(hidden), mailing, Layer.provideMerge(calendarFeeds, calendars(true))), linked(cloud))
+const services = (cloud: CloudLink | undefined, microsoft: MicrosoftPlugin | undefined, hidden = () => webView.hidden()) =>
+  cloud !== undefined ? Layer.provide(connected(hidden), linked(cloud))
+    : microsoft !== undefined ? Layer.provide(connected(hidden), onTablet(microsoft))
+      : Layer.mergeAll(signIns(hidden), calendars(false))
 
-type TabletPlatform = { native: boolean; onboarding?: boolean; cloud?: CloudLink; enclaveOrigin?: string; wake?: WakePort; account?: AccountBridge; agent?: EmbeddedAgent; localPii?: LocalPiiPort; files?: FilesPort; preferences?: PreferenceRecords; display?: PreferenceDevice; reminders?: ReminderPlugin; vault?: PasswordVault; backup?: PasswordBackupPlugin; privateView?: PrivateViewPlugin; care?: CareBoundary; updater?: GraceUpdaterPlugin }
+type TabletPlatform = { native: boolean; onboarding?: boolean; cloud?: CloudLink; enclaveOrigin?: string; wake?: WakePort; account?: AccountBridge; microsoft?: MicrosoftPlugin; agent?: EmbeddedAgent; localPii?: LocalPiiPort; files?: FilesPort; preferences?: PreferenceRecords; display?: PreferenceDevice; reminders?: ReminderPlugin; vault?: PasswordVault; backup?: PasswordBackupPlugin; privateView?: PrivateViewPlugin; care?: CareBoundary; updater?: GraceUpdaterPlugin }
 
 export function application(plugin: SurfacePlugin | undefined, wifi?: WiFiPlugin, host: (TabletPlatform | CloudLink) & { guideDecision?: GuideDecision; guidedTasks?: GuidedTaskRecords } = { native: false }, vault?: PasswordVault, backup?: PasswordBackupPlugin) {
   const platform = "native" in host ? host : { native: false }
@@ -175,7 +180,7 @@ export function application(plugin: SurfacePlugin | undefined, wifi?: WiFiPlugin
   const withShortcuts = Layer.provideMerge(Layer.provide(homeShortcuts, tabletStorage), machines)
   const onboarded = Layer.provideMerge(Layer.mergeAll(Layer.provide(setupOnboarding, tabletStorage), handoffs), withShortcuts)
   const recoverable = Layer.provideMerge(guidedRecovery(platform.native, host.guidedTasks ?? (platform.native ? guidedTaskRecords : undefined)), onboarded)
-  const guidance = Layer.provideMerge(agent, services(cloud))
+  const guidance = Layer.provideMerge(agent, services(cloud, platform.native ? platform.microsoft : undefined))
   const activeReminders = platform.native ? platform.reminders ?? reminderPlugin : undefined
   const activeAccount = platform.account ?? activeAccountPlugin()
   const enclaveOrigin = resolveTabletEnclaveOrigin(platform.enclaveOrigin)

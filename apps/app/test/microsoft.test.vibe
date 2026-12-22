@@ -1,0 +1,194 @@
+// spec/app/accounts.md, "Outlook’s access is asked for, used and erased by the tablet’s own code outside the page"
+import { assert, it } from "@effect/vitest"
+import { ExperimentalNodeLocks } from "vibelang-runtime/experimental/platform-node"
+import * as KeyValueStore from "effect/persistence/KeyValueStore"
+import { machine as accountsMachine } from "../gen/app__accounts.effect.vibe"
+import { type AccountRef, Connector, type Proposal } from "../src/connector.vibe"
+import { microsoftCalendar, microsoftConnector, microsoftMail, reachOf } from "../src/microsoft.vibe"
+import { microsoftMailbox } from "./microsoftMailbox.ts"
+
+const address = "margaret@grace.test"
+const account: AccountRef = { provider: "Outlook", address }
+const check = (assertion: () => void) => Effect.sync(assertion)
+const letter = (subject: string): Extract<Proposal, { kind: "send" }> => ({ kind: "send", mode: "compose", to: ["pat@grace.test"], cc: [], bcc: [], subject, bodyText: "See you at noon" })
+const digest = "review"
+const grantId = `microsoft:${address}`
+
+// spec/app/email.md, "Story: Read an email and its original attachment"; spec/app/emailItem.md, "Story: Delete a message and recover it safely"
+it.live("Outlook mail lists, opens, moves to Trash and back, and refuses an outdated change", () => effect {
+  provide Layer.fresh(KeyValueStore.layerMemory) {
+    const box = microsoftMailbox(address)
+    const ref = box.receive({ subject: "Lunch", body: "Shall we have lunch?" })
+    const mail = microsoftMail(account, reachOf(box.plugin, account), try KeyValueStore.KeyValueStore)
+    const [row] = try mail.list("InboxFolder", "")
+    const opened = try mail.read(ref)
+    try check(() => {
+      assert.deepStrictEqual([row.externalId, row.subject, row.isUnread, row.labels], [ref, "Lunch", true, ["INBOX"]])
+      assert.strictEqual(opened.bodyText, "Shall we have lunch?")
+    })
+    const version = row.metadata.historyId ?? ""
+    const read = try mail.dispatch("read", digest, { kind: "mark-read", messageId: ref, expectedHistoryId: version }, grantId)
+    const stale = Effect.flip(mail.dispatch("late", digest, { kind: "trash", messageId: ref, expectedHistoryId: version }, grantId)) catch () => undefined
+    const now = read.providerResult?.historyId ?? ""
+    const trashed = try mail.dispatch("trash", digest, { kind: "trash", messageId: ref, expectedHistoryId: now }, grantId)
+    const gone = try mail.list("TrashFolder", "")
+    try mail.dispatch("back", digest, { kind: "untrash", messageId: ref, expectedHistoryId: trashed.providerResult?.historyId ?? "" }, grantId)
+    const back = try mail.list("InboxFolder", "")
+    const early = Effect.flip(mail.dispatch("purge", digest, { kind: "purge", messageId: ref, expectedHistoryId: back[0].metadata.historyId ?? "" }, grantId)) catch () => undefined
+    try check(() => {
+      assert.strictEqual(read.state, "succeeded")
+      assert.deepInclude(stale, { _tag: "ProviderRefused", status: 409 })
+      assert.deepStrictEqual(gone.map((m) => m.externalId), [ref])
+      assert.deepStrictEqual(back.map((m) => m.externalId), [ref])
+      assert.deepInclude(early, { _tag: "ProviderRefused", status: 409 })
+      assert.isTrue(box.messages.has(ref))
+    })
+  }
+})
+
+// spec/app/email.md, "Only the current approved draft may dispatch and an unknown send cannot retry"
+it.live("an approved Outlook email goes once, and a lost answer is settled by looking and never by sending again", () => effect {
+  provide Layer.fresh(KeyValueStore.layerMemory) {
+    const box = microsoftMailbox(address)
+    const store = try KeyValueStore.KeyValueStore
+    const mail = microsoftMail(account, reachOf(box.plugin, account), store)
+    const ready = try mail.begin("first", letter("Noon"), grantId)
+    try check(() => assert.strictEqual(box.held.sent, 0))
+    const sent = try mail.dispatch("first", digest, letter("Noon"), grantId)
+    const again = try mail.dispatch("first", digest, letter("Noon"), grantId)
+    try check(() => {
+      assert.deepStrictEqual([ready.state, sent.state, again.state], ["prepared", "succeeded", "succeeded"])
+      assert.strictEqual(box.held.sent, 1)
+    })
+
+    try mail.begin("lost", letter("Lost answer"), grantId)
+    box.faults.push({ method: "POST", path: /send$/, status: 0, saved: true })
+    const settled = try mail.dispatch("lost", digest, letter("Lost answer"), grantId)
+    try check(() => {
+      assert.strictEqual(settled.state, "succeeded")
+      assert.strictEqual(box.held.sent, 2)
+    })
+
+    try mail.begin("unknown", letter("Never arrived"), grantId)
+    box.faults.push({ method: "POST", path: /send$/, status: 503 })
+    const unknown = try mail.dispatch("unknown", digest, letter("Never arrived"), grantId)
+    const restarted = microsoftMail(account, reachOf(box.plugin, account), store)
+    const still = try restarted.receipt("unknown")
+    const asked = try restarted.dispatch("unknown", digest, letter("Never arrived"), grantId)
+    try check(() => {
+      assert.deepStrictEqual([unknown.state, still.state, asked.state], ["outcome-unknown", "outcome-unknown", "outcome-unknown"])
+      assert.strictEqual(box.held.sent, 2)
+    })
+  }
+})
+
+// spec/app/email.md, "Only the current approved draft may dispatch and an unknown send cannot retry"
+it.live("an Outlook email that was refused or never asked for is a certain non-send and leaves no draft", () => effect {
+  provide Layer.fresh(KeyValueStore.layerMemory) {
+    const box = microsoftMailbox(address)
+    const mail = microsoftMail(account, reachOf(box.plugin, account), try KeyValueStore.KeyValueStore)
+    try mail.begin("refused", letter("Refused"), grantId)
+    box.faults.push({ method: "POST", path: /send$/, status: 403 })
+    const refused = try mail.dispatch("refused", digest, letter("Refused"), grantId)
+    try mail.begin("stopped", letter("Stopped"), grantId)
+    const stopped = try mail.receipt("stopped")
+    const missing = Effect.flip(mail.receipt("nobody")) catch () => undefined
+    try check(() => {
+      assert.deepStrictEqual([refused.state, stopped.state], ["rejected", "rejected"])
+      assert.deepInclude(missing, { _tag: "ProviderRefused", status: 404 })
+      assert.strictEqual(box.messages.size, 0)
+      assert.strictEqual(box.held.sent, 0)
+    })
+
+    try mail.begin("expired", letter("Expired"), grantId)
+    box.held.signedOut = true
+    const expired = Effect.flip(mail.dispatch("expired", digest, letter("Expired"), grantId)) catch () => undefined
+    box.held.signedOut = false
+    const after = try mail.receipt("expired")
+    try check(() => {
+      assert.deepInclude(expired, { _tag: "NeedsSignIn" })
+      assert.strictEqual(after.state, "rejected")
+      assert.strictEqual(box.held.sent, 0)
+    })
+  }
+})
+
+// spec/app/email.md, "Back preserves the exact draft and storage failure leaves it recoverable"
+it.live("an Outlook draft is saved once, changed in place, found again and deleted", () => effect {
+  provide Layer.fresh(KeyValueStore.layerMemory) {
+    const box = microsoftMailbox(address)
+    const mail = microsoftMail(account, reachOf(box.plugin, account), try KeyValueStore.KeyValueStore)
+    const draft = { draftId: "draft-1", to: ["pat@grace.test"], cc: [], bcc: [], subject: "Plans", bodyText: "First", attachments: [{ name: "a.png", mimeType: "image/png", dataBase64: "iVBORw0KGgo=" }] }
+    const saved = try mail.saveDraft(draft)
+    try mail.saveDraft({ ...draft, bodyText: "Second", attachments: [] })
+    const { drafts } = try mail.drafts(grantId, undefined)
+    const found = try mail.draft(drafts[0].draftId, grantId)
+    try check(() => {
+      assert.strictEqual(saved, "draft-1")
+      assert.strictEqual(drafts.length, 1)
+      assert.deepInclude(found.content, { bodyText: "Second", plainText: true, threaded: false, attachmentCount: 0 })
+    })
+    try mail.deleteDraft("draft-1")
+    const missing = Effect.flip(mail.deleteDraft("draft-1")) catch () => undefined
+    try check(() => {
+      assert.strictEqual(box.messages.size, 0)
+      assert.deepInclude(missing, { _tag: "ProviderRefused", status: 404 })
+    })
+  }
+})
+
+// spec/app/calendarView.md, "A provider's create receipt names the saved occurrence"; spec/app/calendarView.md, "A change at the company names the revision it read and never overwrites a newer one"
+it.live("an Outlook appointment is found after a lost answer, keeps her clock time, and an outdated change is refused", () => effect {
+  const box = microsoftMailbox(address)
+  const calendar = microsoftCalendar(account, reachOf(box.plugin, account))
+  const visit = { title: "Dentist", description: "", location: "Main St", startAt: "2027-01-05T15:00:00.000Z", endAt: "2027-01-05T16:00:00.000Z", timeZone: "America/New_York", calendarId: "primary", grantId }
+  box.faults.push({ method: "POST", path: /events$/, status: 0, saved: true })
+  const lost = Effect.flip(calendar.create(visit, "key-1")) catch () => undefined
+  const found = calendar.created === undefined ? undefined : try calendar.created("primary", "key-1")
+  const none = calendar.created === undefined ? undefined : try calendar.created("primary", "key-2")
+  const kept = [...box.events.values()][0]
+  try check(() => {
+    assert.deepInclude(lost, { _tag: "Unreachable" })
+    assert.strictEqual(found?.title, "Dentist")
+    assert.isUndefined(none)
+    assert.deepStrictEqual(kept.start, { dateTime: "2027-01-05T10:00:00", timeZone: "America/New_York" })
+    assert.strictEqual(box.events.size, 1)
+  })
+  const id = found?.externalId ?? ""
+  const version = found?.etag ?? ""
+  const changed = try calendar.change(id, version, { title: "Dentist at ten", calendarId: "primary", grantId })
+  const stale = Effect.flip(calendar.change(id, version, { title: "Old", calendarId: "primary", grantId })) catch () => undefined
+  const kept2 = Effect.flip(calendar.remove(id, "primary", version)) catch () => undefined
+  try check(() => {
+    assert.strictEqual(changed.title, "Dentist at ten")
+    assert.deepInclude(stale, { _tag: "ProviderRefused", status: 412 })
+    assert.deepInclude(kept2, { _tag: "ProviderRefused", status: 412 })
+    assert.strictEqual(box.events.size, 1)
+  })
+  try calendar.remove(id, "primary", changed.etag ?? "")
+  try check(() => assert.strictEqual(box.events.size, 0))
+})
+
+// spec/app/accounts.md, "Story: Connect the email I already use"; spec/app/accounts.md, "Removing an email also ends Grace’s access to it at its company"
+it.live("Outlook sign-in reports what she allowed, a workplace that must approve, and ends access when it is removed", () => effect {
+  const box = microsoftMailbox(address)
+  const layer = Layer.provideMerge(microsoftConnector(box.plugin, Effect.provide(Experimental.Locks.Locks, ExperimentalNodeLocks.layer)), Layer.mergeAll(accountsMachine(), Layer.fresh(KeyValueStore.layerMemory)))
+  provide layer {
+    const connector = try Connector
+    const request = { provider: "Outlook" as const, attempt: 1, renewing: "" }
+    const allowed = try connector.signIn(request)
+    box.held.answer = { kind: "needsApproval" }
+    const workplace = try connector.signIn(request)
+    const other = try connector.signIn({ ...request, provider: "Yahoo" })
+    const ended = try connector.disconnect(account)
+    try check(() => {
+      assert.deepStrictEqual([...connector.offered], ["Outlook"])
+      assert.deepInclude(allowed, { outcome: "Allowed", address })
+      assert.strictEqual(workplace.outcome, "NeedsApproval")
+      assert.strictEqual(other.outcome, "Refused")
+      assert.isTrue(ended)
+      assert.deepStrictEqual(box.forgotten, [address])
+      assert.deepStrictEqual(box.kept, [[]])
+    })
+  }
+})
