@@ -242,12 +242,6 @@ export const signIns = (hidden: () => boolean) => Layer.effect(SignIns, effect {
     return taken
   }
 
-  effect function untaken(provider: Provider, address: string) {
-    if (connector === undefined || accountWith(try registry.get(), address).id !== 0) return
-    const gone = { provider, address }
-    if (!(try connector.disconnect(gone))) registry.send({ type: "leaveUntaken", gone }, sentBy("AccountConnector")) catch () => undefined
-  }
-
   effect function leave() {
     for (const type of leaving) registry.send({ type }, sentBy("AccountPerson")) catch () => undefined
   }
@@ -269,7 +263,7 @@ export const signIns = (hidden: () => boolean) => Layer.effect(SignIns, effect {
     const now = try registry.get()
     const address = spelledAs(now, sheet.address)
     const taken = try answer({ type: "sheetResult", sheet: { ...sheet, address }, name: nameFor(now, provider, address) }, { type: "sheetResult", sheet: unfinished(attempt), name: "" })
-    if (sheet.outcome === "Allowed" && taken === undefined && address !== "") try untaken(provider, address)
+    if (sheet.outcome === "Allowed" && taken === undefined && address !== "") registry.send({ type: "leaveUntaken", gone: { provider, address } }, sentBy("AccountConnector")) catch () => undefined
   }
 
   effect function report(event: "otherResult" | "serversResult", check: OtherReport, fromName: string) {
