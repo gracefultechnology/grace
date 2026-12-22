@@ -53,19 +53,21 @@ type FileOperation = NoFileOperation | ReadingCatalog | ReadingFile | Locating |
   | RestoringFile | SendingToFamily
 type FileFeedback = NoFileFeedback | FilesSaved | FileDeleted | DeleteUndone | UndoFailed | CatalogFailed | ContentFailed | WriteFailed
   | NothingFound | SeveralMatches | SentToFamily | SendFailed
+  | TooLarge | LibraryFull | StorageFull | NotSupported | LockedPaper | DamagedFile | CameraRefused | NoCamera | AddFailed
 type SavedFile = {
   id: str, kind: FileKind, name: str, origin: str, account: str, container: str,
   sourceRef: str, contentRef: str, group: str, savedAt: int, pages: int
 }
+type FileNeed = { words: List[str], person: List[str], kinds: List[FileKind], since: int, until: int }
 type Files = {
   owner: str, opened: bool, loaded: bool, entries: List[SavedFile], tab: LibraryApp,
   selected: str, contentReady: bool, generation: int, pending: FileOperation,
   pendingId: str, pendingFiles: List[SavedFile], feedback: FileFeedback,
-  query: str, matches: List[str], page: int, seen: List[str],
+  query: str, fileNeed: FileNeed, matches: List[str], damaged: int, page: int, seen: List[str],
   removed: SavedFile, sendingTo: str, sent: List[str], slideshow: bool, slide: int
 }
 type FileEffect = LoadLibrary({ owner: str, generation: int }) |
-  SearchFiles({ owner: str, generation: int, query: str }) |
+  SearchFiles({ owner: str, generation: int, query: str, fileNeed: FileNeed }) |
   ReadFile({ owner: str, generation: int, file: SavedFile }) |
   StoreFiles({ owner: str, generation: int, files: List[SavedFile] }) |
   RemoveFile({ owner: str, generation: int, id: str }) |
@@ -74,16 +76,17 @@ type FileEffect = LoadLibrary({ owner: str, generation: int }) |
   SharePhoto({ owner: str, file: SavedFile }) |
   SendToFamily({ owner: str, generation: int, file: SavedFile, member: str })
 type FilesResult = { state: Files, out: List[FileEffect] }
-type CatalogReport = { owner: str, generation: int, entries: List[SavedFile], succeeded: bool, evidence: str }
+type CatalogReport = { owner: str, generation: int, entries: List[SavedFile], damaged: int, succeeded: bool, evidence: str }
 type FileReceipt = { owner: str, generation: int, id: str, succeeded: bool, evidence: str }
 type FileImport = { owner: str, generation: int, entries: List[SavedFile], authorization: str }
 type LocateReport = { owner: str, generation: int, query: str, ids: List[str] }
 type PhotoCursor = { at: int, found: int }
 pure val noPhotoCursor: PhotoCursor = { at: 0, found: -1 }
 pure val emptyFile: SavedFile = { id: "", kind: Photo, name: "", origin: "", account: "", container: "", sourceRef: "", contentRef: "", group: "", savedAt: 0, pages: 0 }
+pure val anyFile: FileNeed = { words: List(), person: List(), kinds: List(), since: 0, until: 0 }
 pure val initial: Files = { owner: "", opened: false, loaded: false, entries: List(), tab: Photos,
   selected: "", contentReady: false, generation: 0, pending: NoFileOperation, pendingId: "",
-  pendingFiles: List(), feedback: NoFileFeedback, query: "", matches: List(), page: 0, seen: List(),
+  pendingFiles: List(), feedback: NoFileFeedback, query: "", fileNeed: anyFile, matches: List(), damaged: 0, page: 0, seen: List(),
   removed: emptyFile, sendingTo: "", sent: List(), slideshow: false, slide: 0 }
 pure val companionOrigin: str = "companion"
 pure val familyVaultOrigin: str = "family-vault"
@@ -107,7 +110,8 @@ pure def documents(f: Files): List[SavedFile] = f.entries.select(e => isPaged(e.
 pure def tabFor(file: SavedFile): LibraryApp = if (isPaged(file.kind)) Documents else Photos
 pure def alwaysLibraryIdentity(f: Files): bool =
   f.generation >= 0 and ((f.opened or f.loaded or f.pending != NoFileOperation) implies f.owner != "")
-pure def alwaysCatalogValid(f: Files): bool = validCatalog(f.entries) and (not(f.loaded) implies f.entries == List())
+pure def alwaysCatalogValid(f: Files): bool = validCatalog(f.entries) and f.damaged >= 0 and
+  (not(f.loaded) implies (f.entries == List() and f.damaged == 0))
 pure def alwaysCatalogLoadHasNoStaleView(f: Files): bool =
   f.pending == ReadingCatalog implies not(f.loaded) and f.selected == "" and not(f.contentReady) and f.matches == List()
 pure def alwaysSelectionExists(f: Files): bool =
@@ -127,6 +131,10 @@ A matching successful result alone establishes a loaded library. Saved local
 content can be used offline; an email source needs its own current access when
 saving a new attachment. Loading errors have a Retry path, not an empty library
 presented as proof that the files disappeared.
+A saved file the tablet can no longer read is left out of the list by itself
+and counted, so it never hides the others. A line above the list then says
+"One saved file is damaged and can’t be shown." or, for more, "3 saved files
+are damaged and can’t be shown."
 An attachment save may load the same catalog in the background without leaving
 the email. That internal load neither opens Photos or Documents nor authorizes saving content.
 
@@ -139,27 +147,33 @@ pure def isWrite(op: FileOperation): bool =
 pure def openFiles(f: Files, owner: str, tab: LibraryApp, by: FileActor): FilesResult = {
   state: { ...f, owner: owner, opened: true, tab: tab, selected: "", contentReady: false, page: 0,
     pending: if (f.loaded) f.pending else ReadingCatalog, generation: if (f.loaded) f.generation else f.generation + 1,
-    feedback: if (f.pending == NoFileOperation) NoFileFeedback else f.feedback, query: "", matches: List() },
+    feedback: if (f.pending == NoFileOperation) NoFileFeedback else f.feedback, query: "", fileNeed: anyFile, matches: List() },
   out: if (f.loaded) List() else List(LoadLibrary({ owner: owner, generation: f.generation + 1 }))
 }
 pure def canLoadForSave(f: Files, owner: str, by: FileActor): bool =
   by == FileHost and owner != "" and (f.owner == "" or owner == f.owner) and not(f.loaded) and f.pending == NoFileOperation
 pure def loadForSave(f: Files, owner: str, by: FileActor): FilesResult = {
   state: { ...f, owner: owner, pending: ReadingCatalog, generation: f.generation + 1, feedback: NoFileFeedback,
-    selected: "", contentReady: false, page: 0, query: "", matches: List() },
+    selected: "", contentReady: false, page: 0, query: "", fileNeed: anyFile, matches: List() },
   out: List(LoadLibrary({ owner: owner, generation: f.generation + 1 }))
 }
 pure def canLoadCatalog(f: Files, catalogReport: CatalogReport, by: FileActor): bool =
   by == FileStore and f.pending == ReadingCatalog and catalogReport.owner == f.owner and
-  catalogReport.generation == f.generation and
+  catalogReport.generation == f.generation and catalogReport.damaged >= 0 and
   (catalogReport.succeeded implies catalogReport.evidence != "" and validCatalog(catalogReport.entries))
 pure def loadCatalog(f: Files, catalogReport: CatalogReport, by: FileActor): FilesResult =
   val locating = catalogReport.succeeded and f.opened and f.query != ""
   { state: { ...f, loaded: catalogReport.succeeded, entries: if (catalogReport.succeeded) catalogReport.entries else List(),
+      damaged: if (catalogReport.succeeded) catalogReport.damaged else 0,
       pending: if (locating) Locating else NoFileOperation, feedback: if (catalogReport.succeeded) NoFileFeedback else CatalogFailed },
-    out: if (locating) List(SearchFiles({ owner: f.owner, generation: f.generation, query: f.query })) else List() }
+    out: if (locating) List(SearchFiles({ owner: f.owner, generation: f.generation, query: f.query, fileNeed: f.fileNeed })) else List() }
 pure def sometimesLibraryLoaded(f: Files): bool = f.loaded
 pure def sometimesCatalogFailure(f: Files): bool = f.feedback == CatalogFailed
+pure def sometimesDamagedFileLeftOut(f: Files): bool = f.loaded and f.damaged > 0 and f.entries.length() > 0
+pure val eval_witness_sometimesDamagedFileLeftOut = (
+  ("openFiles", "owner", Documents, FileUser),
+  ("loadCatalog", { owner: "owner", generation: 1, entries: List(samplePhoto, samplePdf), damaged: 1, succeeded: true, evidence: "catalog" }, FileStore)
+)
 ```
 
 ### Opening a file verifies that exact content before presenting a preview
@@ -231,11 +245,14 @@ pure def sometimesLaterPage(f: Files): bool = f.contentReady and f.page > 1
 ### Find help distinguishes one match, multiple matches and no match
 
 “Ask Grace to find anything” uses only the owner's permitted file metadata or
-explicitly authorized content. The retrieval adapter supplies current stable
-IDs. A single result highlights the actual row and shows the app it belongs
-to, Photos or Documents; multiple
-matches ask which item rather than guessing from a repeated name. No match
-states that plainly. Finding does not open, share or delete content.
+explicitly authorized content. Finding happens on the tablet and sends no
+photo, paper or name of a file anywhere. The retrieval adapter supplies current
+stable IDs, newest first. A single result highlights the actual row, shows the
+app it belongs to, Photos or Documents, and scrolls it into view; multiple
+matches ask which item rather than guessing from a repeated name, in the app
+that holds them all when one does. That short list shows the newest six and
+says how many more there are. No match says so plainly and what to try next.
+Finding does not open, share or delete content.
 Each explicit find request carries a new generation. A new query replaces the
 old request, including while the open app waits for its catalog. A
 catalog load for an attachment on a closed library stays separate.
@@ -245,7 +262,7 @@ current answer.
 
 Grace's find opens the library from any screen (`axApply`), so it does not
 need Photos or Documents to have been opened first, and it opens whichever of
-the two holds the one match. When the library has not been loaded yet, before
+the two holds the match. When the library has not been loaded yet, before
 its first opening or after a restart, the find opens the library, keeps the
 query and reads the catalog for the owner who asked. A
 successful load for that same request generation then starts the search with
@@ -253,29 +270,32 @@ the kept query; a failed load shows the catalog failure with Retry and searches
 nothing.
 
 ```quint
+pure val shortList: int = 6
 pure def canFindFiles(f: Files, owner: str, query: str, by: FileActor): bool =
   by == FileUser and owner != "" and (f.owner == "" or owner == f.owner) and query != "" and
   (f.pending == NoFileOperation or
     (f.loaded and f.pending == Locating) or
     (not(f.loaded) and f.pending == ReadingCatalog and f.opened))
-pure def findFiles(f: Files, owner: str, query: str, by: FileActor): FilesResult = {
+pure def findFiles(f: Files, owner: str, query: str, fileNeed: FileNeed, by: FileActor): FilesResult = {
   state: { ...f, owner: owner, opened: true, selected: "", contentReady: false, page: 0,
     pending: if (f.loaded) Locating else ReadingCatalog,
-    query: query, matches: List(), generation: f.generation + 1, feedback: NoFileFeedback },
-  out: List(if (f.loaded) SearchFiles({ owner: owner, generation: f.generation + 1, query: query })
+    query: query, fileNeed: fileNeed, matches: List(), generation: f.generation + 1, feedback: NoFileFeedback },
+  out: List(if (f.loaded) SearchFiles({ owner: owner, generation: f.generation + 1, query: query, fileNeed: fileNeed })
     else LoadLibrary({ owner: owner, generation: f.generation + 1 }))
 }
-pure def lawReplacingAColdFindRefusesItsFirstCatalog(f: Files, owner: str, query: str, catalogReport: CatalogReport): bool =
+pure def lawReplacingAColdFindRefusesItsFirstCatalog(f: Files, owner: str, query: str, fileNeed: FileNeed, catalogReport: CatalogReport): bool =
   not(f.loaded) and f.pending == ReadingCatalog and f.query != "" and
     canFindFiles(f, owner, query, FileUser) and canLoadCatalog(f, catalogReport, FileStore) implies
-    not(canLoadCatalog(findFiles(f, owner, query, FileUser).state, catalogReport, FileStore))
+    not(canLoadCatalog(findFiles(f, owner, query, fileNeed, FileUser).state, catalogReport, FileStore))
 pure def canLocate(f: Files, locateReport: LocateReport, by: FileActor): bool =
   by == FileHost and f.loaded and f.opened and f.pending == Locating and locateReport.owner == f.owner and
   locateReport.generation == f.generation and locateReport.query == f.query and
   locateReport.ids.every(id => hasFile(f, id) and locateReport.ids.select(other => other == id).length() == 1)
+pure def sameApp(f: Files, ids: List[str]): bool =
+  ids.length() > 0 and ids.every(id => tabFor(fileAt(f, id)) == tabFor(fileAt(f, ids.nthOr(0, ""))))
 pure def locate(f: Files, locateReport: LocateReport, by: FileActor): Files =
   { ...f, pending: NoFileOperation, selected: "", contentReady: false, page: 0, matches: locateReport.ids,
-    tab: if (locateReport.ids.length() == 1) tabFor(fileAt(f, locateReport.ids.nthOr(0, ""))) else f.tab,
+    tab: if (sameApp(f, locateReport.ids)) tabFor(fileAt(f, locateReport.ids.nthOr(0, ""))) else f.tab,
     feedback: if (locateReport.ids.length() == 0) NothingFound else if (locateReport.ids.length() > 1) SeveralMatches else NoFileFeedback }
 pure def highlightedFile(f: Files): str = if (f.matches.length() == 1) f.matches.nthOr(0, "") else ""
 pure def alwaysMatchesExist(f: Files): bool = f.matches.every(id => hasFile(f, id)) and
@@ -283,6 +303,85 @@ pure def alwaysMatchesExist(f: Files): bool = f.matches.every(id => hasFile(f, i
   (f.pending == Locating implies f.opened and f.loaded)
 pure def sometimesSeveralMatches(f: Files): bool = f.feedback == SeveralMatches
 pure def sometimesNothingFound(f: Files): bool = f.feedback == NothingFound
+```
+
+### Ordinary words find a file by its name, who sent it, what it was about, its kind and when it was saved
+
+The words can come in any order. A file matches when it holds every word that
+matters: in its name, its sender, the subject of the email it came from, the
+name of its kind ("photo", "paper") or the time it was saved ("today", "last
+week", "October"). So "the photo from Susan last week" and "electric bill",
+said about `PSEG_bill_2026.pdf` from an email called "Your electric bill",
+both find the file. Letter case, punctuation, a plural s and small words such
+as "the", "from" and "my" make no difference, and the start of a word is
+enough. Last week is the last calendar week; this week is the last seven days,
+as the Photos headings say it. Grace may also give the person, a range of days
+and a kind; the person is matched only with who sent the file. Asked for
+nothing but small words, it looks for those; asked for nothing at all, it finds
+nothing. The matches are newest first.
+
+```quint
+type FileText = { id: str, sender: List[str], holds: List[str] }
+type FileDays = {
+  today: int, yesterday: int, weekAgo: int, weekStart: int, twoWeeksAgo: int,
+  monthStart: int, lastMonthStart: int, yearStart: int, lastYearStart: int
+}
+pure val spareWords = Set("a", "an", "the", "my", "me", "i", "it", "of", "in", "on", "at", "to", "for", "from", "by", "with", "about",
+  "and", "that", "this", "one", "some", "any", "is", "are", "was", "did", "do", "you", "can", "find", "show", "open", "get", "look",
+  "where", "please", "sent", "send", "saved", "save", "got", "called", "named", "file")
+pure def needFor(spoken: List[str], narrowed: FileNeed): FileNeed =
+  val matter = spoken.select(w => not(spareWords.contains(w)))
+  { ...narrowed, words: if (matter.length() == 0 and narrowed == anyFile) spoken else matter }
+pure def kindWords(kind: FileKind): List[str] =
+  if (kind == Photo) List("photo", "picture", "image") else if (kind == Video) List("video", "clip")
+  else if (kind == Pdf) List("pdf", "paper", "document") else List("scan", "paper", "document")
+pure def savedWords(savedAt: int, days: FileDays): List[str] =
+  (if (savedAt >= days.today) List("today") else if (savedAt >= days.yesterday) List("yesterday") else List())
+    .concat(if (savedAt >= days.weekAgo) List("thisweek") else List())
+    .concat(if (savedAt >= days.twoWeeksAgo and savedAt < days.weekStart) List("lastweek") else List())
+    .concat(if (savedAt >= days.monthStart) List("thismonth") else if (savedAt >= days.lastMonthStart) List("lastmonth") else List())
+    .concat(if (savedAt >= days.yearStart) List("thisyear") else if (savedAt >= days.lastYearStart) List("lastyear") else List())
+pure def answersNeed(savedAs: SavedFile, fileText: FileText, fileNeed: FileNeed): bool =
+  fileText.id == savedAs.id and fileNeed.words.every(w => fileText.holds.includes(w)) and
+  fileNeed.person.every(w => fileText.sender.includes(w)) and
+  (fileNeed.kinds.length() == 0 or fileNeed.kinds.includes(savedAs.kind)) and
+  savedAs.savedAt >= fileNeed.since and (fileNeed.until == 0 or savedAs.savedAt < fileNeed.until)
+pure def newestFirst(files: List[SavedFile]): List[SavedFile] =
+  files.foldl(List(), (sorted, e) =>
+    sorted.select(s => s.savedAt >= e.savedAt).append(e).concat(sorted.select(s => s.savedAt < e.savedAt)))
+pure def foundFiles(files: List[SavedFile], fileTexts: List[FileText], fileNeed: FileNeed): List[str] =
+  if (fileNeed == anyFile) List()
+  else newestFirst(files.select(e => fileTexts.some(t => answersNeed(e, t, fileNeed)))).listMap(e => e.id)
+pure def lawAPersonKindOrDateOnlyNarrows(savedAs: SavedFile, fileText: FileText, fileNeed: FileNeed): bool =
+  (savedAs.savedAt >= 0 and answersNeed(savedAs, fileText, fileNeed)) implies
+    answersNeed(savedAs, fileText, { ...anyFile, words: fileNeed.words })
+pure val savedAsValues = Set(samplePhoto, sampleFamilyPhoto, samplePdf)
+pure val fileTextValues = Set(
+  { id: "photo", sender: List("susan"), holds: List("recital", "susan", "photo", "lastweek") },
+  { id: "familyPhoto", sender: List("susan"), holds: List("recital", "susan", "photo") },
+  { id: "document", sender: List("main", "st", "clinic"), holds: List("visit", "form", "main", "st", "clinic", "pdf", "paper", "document") })
+pure val fileNeedValues = Set(
+  anyFile,
+  { words: List("recital"), person: List("susan"), kinds: List(Photo), since: 0, until: 2 },
+  { words: List("form"), person: List(), kinds: List(Pdf, Scan), since: 1, until: 0 },
+  { words: List("recital"), person: List("david"), kinds: List(), since: 2, until: 0 })
+```
+
+### She can narrow the list on screen by who sent it, when it was saved and what it is
+
+Above more than one photo or paper are the people who sent them, and All
+dates, This week, This month and Older; Documents adds PDFs and Scans when it
+holds both. A choice only hides what does not fit, keeps the list newest first
+and forgets itself when she leaves or finds something. When nothing fits, the
+list says "Nothing here fits that." and offers Show all.
+
+```quint
+type DateChoice = AllDates | ThisWeek | ThisMonth | Older
+pure def narrowedTo(person: List[str], dates: DateChoice, kinds: List[FileKind], days: FileDays): FileNeed = {
+  words: List(), person: person, kinds: kinds,
+  since: if (dates == ThisWeek) days.weekAgo else if (dates == ThisMonth) days.monthStart else 0,
+  until: if (dates != Older) 0 else if (days.weekAgo < days.monthStart) days.weekAgo else days.monthStart
+}
 ```
 
 ### Asking Grace to find a file works before Photos or Documents was ever opened
@@ -505,7 +604,7 @@ pure def writeResult(f: Files, fileReceipt: FileReceipt, by: FileActor): Files =
     selected: if (deleting) "" else f.selected, contentReady: if (deleting) false else f.contentReady,
     page: if (deleting) 0 else f.page,
     removed: if (deleting) fileAt(f, f.pendingId) else if (restoring) emptyFile else f.removed,
-    pending: NoFileOperation, pendingId: "", pendingFiles: List(), query: "", matches: List(),
+    pending: NoFileOperation, pendingId: "", pendingFiles: List(), query: "", fileNeed: anyFile, matches: List(),
     feedback: if (not(fileReceipt.succeeded)) (if (f.pending == RestoringFile) UndoFailed else WriteFailed) else if (deleting) FileDeleted else if (restoring) DeleteUndone else FilesSaved }
 pure def alwaysPendingImportValid(f: Files): bool =
   if (f.pending == SavingFiles or f.pending == RestoringFile)
@@ -529,7 +628,13 @@ origin `device`, the owner's account, the capture or picker session as its
 container, and the capture or picked item's ID as both its source reference and
 its stable local ID. Its content reference names the captured bytes. Scan a
 paper in Documents is such a capture too, saved as a scan with its pages, and
-Add a file is such a pick. A photo
+Add a file is such a pick. What a chosen file is comes from its first bytes,
+then from the type its provider gives, never from the ending of its name; a
+name with a missing or wrong ending gets the right one. A photo in a form her
+other screens cannot show (HEIC, HEIF, AVIF, GIF or BMP) is kept as a JPEG,
+or as a PNG when it is partly see-through, turned the right way up and at most
+4096 dots on its long side. A photo she takes is named for its day and time,
+"Photo December 21, 2026 at 3.41 PM.jpg", and is dated when it was taken. A photo
 taken from Email is saved to the library by the same acknowledged write as any
 import before it joins the draft, because its bytes must outlast the camera
 and wait for Send; a photo the library did not keep is not attached, and the draft
@@ -559,6 +664,63 @@ pure val captureValues = Set(
   { owner: "owner", session: "picker-session", captureId: "picked", contentRef: "blob-picked", name: "Program.pdf", kind: Pdf, takenAt: 1, pages: 3 },
   { owner: "owner", session: "picker-session", captureId: "", contentRef: "blob-picked", name: "Program.pdf", kind: Pdf, takenAt: 1, pages: 0 },
   { owner: "owner", session: "scan-session", captureId: "scanned", contentRef: "blob-scan", name: "Letter.jpg", kind: Scan, takenAt: 1, pages: 1 })
+```
+
+### A file that cannot be added says why in one plain line
+
+Adding a file either saves it or says why not, once, in words with nothing
+technical in them. A file may be 20 MB. The library may hold 4 GB of photos
+and papers, however many there are, counting one held for Undo, and it always
+leaves the tablet 500 MB free. A paper locked with a password, a kind of file
+Grace does not keep and a damaged file each have their own line, and so do a
+camera she may not use and a tablet with none. Any other failure says to try
+again. When she backs out of the camera or the picker nothing is said, because
+nothing went wrong. A refused file is never listed, changes nothing already
+saved and leaves no bytes behind. The line goes when she closes it or adds
+another file. Saving from an email or a hosted attachment uses the same lines.
+
+```quint
+type FileRefusal = { owner: str, generation: int, reason: FileFeedback }
+pure def isRefusal(feedback: FileFeedback): bool =
+  feedback == TooLarge or feedback == LibraryFull or feedback == StorageFull or feedback == NotSupported or
+  feedback == LockedPaper or feedback == DamagedFile or feedback == CameraRefused or feedback == NoCamera or feedback == AddFailed
+pure def refusalLine(feedback: FileFeedback): str =
+  if (feedback == TooLarge) "This file can’t be added because it is over 20 MB."
+  else if (feedback == LibraryFull) "This file can’t be added until you delete some photos or papers you don’t need."
+  else if (feedback == StorageFull) "This file can’t be added because the tablet is almost full. Delete something you don’t need, then try again."
+  else if (feedback == NotSupported) "This kind of file can’t be added. Grace keeps photos and PDF papers."
+  else if (feedback == LockedPaper) "This paper can’t be added because it is locked with a password."
+  else if (feedback == DamagedFile) "This file can’t be added because it is damaged."
+  else if (feedback == CameraRefused) "Grace can’t use the camera yet. Turn on Camera for Grace in the tablet’s settings."
+  else if (feedback == NoCamera) "Grace can’t find a camera on this tablet. You can add a saved photo instead."
+  else if (feedback == AddFailed) "This file couldn’t be added. Please try again."
+  else ""
+pure def canRefuseFile(f: Files, fileRefusal: FileRefusal, by: FileActor): bool =
+  by == FileHost and f.loaded and f.pending == NoFileOperation and fileRefusal.owner == f.owner and
+  fileRefusal.generation == f.generation and isRefusal(fileRefusal.reason)
+pure def refuseFile(f: Files, fileRefusal: FileRefusal, by: FileActor): Files = { ...f, feedback: fileRefusal.reason }
+pure def canDismissRefusal(f: Files, by: FileActor): bool =
+  (by == FileUser or by == FileHost) and isRefusal(f.feedback)
+pure def dismissRefusal(f: Files, by: FileActor): Files = { ...f, feedback: NoFileFeedback }
+pure def lawEveryRefusalSaysWhy(feedback: FileFeedback): bool = isRefusal(feedback) iff refusalLine(feedback) != ""
+pure def sometimesFileRefused(f: Files): bool = isRefusal(f.feedback)
+pure val fileRefusalValues = Set(
+  { owner: "owner", generation: 1, reason: LockedPaper },
+  { owner: "owner", generation: 1, reason: TooLarge },
+  { owner: "owner", generation: 1, reason: FilesSaved },
+  { owner: "owner", generation: 2, reason: StorageFull },
+  { owner: "other", generation: 1, reason: DamagedFile })
+pure val eval_witness_sometimesFileRefused = (
+  ("openFiles", "owner", Documents, FileUser),
+  ("loadCatalog", { owner: "owner", generation: 1, entries: List(samplePhoto, sampleOtherPhoto, samplePdf), damaged: 0, succeeded: true, evidence: "catalog" }, FileStore),
+  ("refuseFile", { owner: "owner", generation: 1, reason: LockedPaper }, FileHost)
+)
+pure val eval_witness_canDismissRefusal = (
+  ("openFiles", "owner", Documents, FileUser),
+  ("loadCatalog", { owner: "owner", generation: 1, entries: List(samplePhoto, sampleOtherPhoto, samplePdf), damaged: 0, succeeded: true, evidence: "catalog" }, FileStore),
+  ("refuseFile", { owner: "owner", generation: 1, reason: LockedPaper }, FileHost),
+  ("dismissRefusal", FileUser)
+)
 ```
 
 ### Delete takes the photo or paper away at once, with Undo, and does not delete its source email
@@ -632,7 +794,7 @@ pure def sometimesDeleteUndone(f: Files): bool = f.feedback == DeleteUndone
 pure def sometimesUndoFailed(f: Files): bool = f.feedback == UndoFailed
 pure val eval_witness_sometimesUndoFailed = (
   ("openFiles", "owner", Photos, FileUser),
-  ("loadCatalog", { owner: "owner", generation: 1, entries: List(samplePhoto, sampleOtherPhoto, samplePdf), succeeded: true, evidence: "catalog" }, FileStore),
+  ("loadCatalog", { owner: "owner", generation: 1, entries: List(samplePhoto, sampleOtherPhoto, samplePdf), damaged: 0, succeeded: true, evidence: "catalog" }, FileStore),
   ("openFile", "photo", FileUser),
   ("contentResult", { owner: "owner", generation: 2, id: "photo", succeeded: true, evidence: "read" }, FileHost),
   ("deleteFile", "photo", 2, FileUser),
@@ -642,7 +804,7 @@ pure val eval_witness_sometimesUndoFailed = (
 )
 pure val eval_witness_canForgetDeleted = (
   ("openFiles", "owner", Photos, FileUser),
-  ("loadCatalog", { owner: "owner", generation: 1, entries: List(samplePhoto, sampleOtherPhoto, samplePdf), succeeded: true, evidence: "catalog" }, FileStore),
+  ("loadCatalog", { owner: "owner", generation: 1, entries: List(samplePhoto, sampleOtherPhoto, samplePdf), damaged: 0, succeeded: true, evidence: "catalog" }, FileStore),
   ("openFile", "photo", FileUser),
   ("contentResult", { owner: "owner", generation: 2, id: "photo", succeeded: true, evidence: "read" }, FileHost),
   ("deleteFile", "photo", 2, FileUser),
@@ -771,14 +933,14 @@ pure val tabValues = Set(Photos, Documents)
 pure val directionValues = Set(-1, 1, 0)
 pure val queryValues = Set("", "recital", "form", "photos", "missing", "bad")
 pure val catalogReportValues = Set(
-  { owner: "owner", generation: 1, entries: List(samplePhoto, sampleOtherPhoto, samplePdf), succeeded: true, evidence: "catalog" },
-  { owner: "owner", generation: 1, entries: List(samplePhoto, sampleVideo, sampleScan, samplePdf), succeeded: true, evidence: "catalog" },
-  { owner: "owner", generation: 1, entries: List(sampleFamilyPhoto, samplePhoto, samplePdf), succeeded: true, evidence: "catalog" },
-  { owner: "owner", generation: 1, entries: List(), succeeded: true, evidence: "empty-catalog" },
-  { owner: "owner", generation: 2, entries: List(samplePhoto, samplePdf), succeeded: true, evidence: "catalog" },
-  { owner: "owner", generation: 3, entries: List(samplePhoto, samplePdf), succeeded: true, evidence: "catalog" },
-  { owner: "owner", generation: 1, entries: List(), succeeded: false, evidence: "" },
-  { owner: "other", generation: 1, entries: List(samplePhoto), succeeded: true, evidence: "catalog" })
+  { owner: "owner", generation: 1, entries: List(samplePhoto, sampleOtherPhoto, samplePdf), damaged: 0, succeeded: true, evidence: "catalog" },
+  { owner: "owner", generation: 1, entries: List(samplePhoto, sampleVideo, sampleScan, samplePdf), damaged: 0, succeeded: true, evidence: "catalog" },
+  { owner: "owner", generation: 1, entries: List(sampleFamilyPhoto, samplePhoto, samplePdf), damaged: 2, succeeded: true, evidence: "catalog" },
+  { owner: "owner", generation: 1, entries: List(), damaged: 0, succeeded: true, evidence: "empty-catalog" },
+  { owner: "owner", generation: 2, entries: List(samplePhoto, samplePdf), damaged: 0, succeeded: true, evidence: "catalog" },
+  { owner: "owner", generation: 3, entries: List(samplePhoto, samplePdf), damaged: 0, succeeded: true, evidence: "catalog" },
+  { owner: "owner", generation: 1, entries: List(), damaged: 0, succeeded: false, evidence: "" },
+  { owner: "other", generation: 1, entries: List(samplePhoto), damaged: 0, succeeded: true, evidence: "catalog" })
 pure val fileImportValues = Set(
   { owner: "owner", generation: 1, entries: List(samplePhoto, sampleOtherPhoto), authorization: "save-all-choice" },
   { owner: "owner", generation: 1, entries: List(samplePdf), authorization: "save-choice" },
@@ -828,6 +990,11 @@ pure val weight_writeResult = 4
 ```
 
 ### Grace's file search reply action binds only the person-admitted search step
+
+The action carries her words and, when Grace is sure of them, the person who
+sent the file, the first and last day it was saved and whether it is a photo,
+a video or a paper. On the tablet Grace offers the search only when every word
+and name in it is in what she just said, and it runs only when she taps it.
 
 ```quint
 import agentAction.* from "../kinds/agentAction"
