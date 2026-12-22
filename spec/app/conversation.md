@@ -103,8 +103,8 @@ pure def alwaysListeningHasAnActiveExchange(c: Conversation): bool =
 ### Type and Stop listening end capture and prevent automatic reopening
 
 Type preserves the complete unsent draft. If a submitted message is already
-being answered, it keeps that pending response and receives it as text with
-the mic off; changing input mode is not cancellation of the submitted message.
+being answered, Type and the Mic switch both keep that pending response and it
+arrives with the mic off; neither is cancellation of the submitted message.
 Turning the microphone off in the middle of a sentence keeps what she said.
 `quiet` is also the container's
 operation when closing, pausing or leaving the visible conversation; it is
