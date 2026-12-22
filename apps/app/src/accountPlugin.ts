@@ -2,6 +2,7 @@
 import { Capacitor, type PluginListenerHandle, registerPlugin } from "@capacitor/core";
 import type { TabletMailAuthority } from "../gen/app__setup.ts";
 import type { TabletGoogleRead } from "./cloudRequests.vibe";
+import type { MicrosoftPlugin } from "./microsoftPlugin.ts";
 
 export type AccountStatus =
   | { kind: "signedIn"; voiceDisclosureScope: string; mailLease?: TabletMailAuthority; mailLeaseUpgrade?: "required" | "signInPending" | "acknowledgmentPending" }
@@ -28,7 +29,7 @@ export type TabletGoogleConsent = {
   writeCalendar: boolean;
 };
 
-interface AccountPlugin {
+interface AccountPlugin extends Partial<MicrosoftPlugin> {
   status(): Promise<AccountStatus>;
   accountRequest?(request: TabletAccountRequest): Promise<unknown>;
   enclaveRequest?(request: TabletEnclaveRequest): Promise<unknown>;

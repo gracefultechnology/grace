@@ -1126,6 +1126,34 @@ lemma endAccess_ensures(a: Accounts, gone: Leaving, by_: AccountActor)
   }
 }
 
+lemma leaveUntaken_ensures(a: Accounts, gone: Leaving, by_: AccountActor)
+  ensures (inv(a) ==> canLeaveUntaken(a, gone, by_) ==> alwaysOneAccountPerAddress(leaveUntaken(a, gone, by_)))
+  ensures (inv(a) ==> canLeaveUntaken(a, gone, by_) ==> alwaysIdsAreIssued(leaveUntaken(a, gone, by_)))
+  ensures (inv(a) ==> canLeaveUntaken(a, gone, by_) ==> alwaysNamesAreDistinct(leaveUntaken(a, gone, by_)))
+  ensures (inv(a) ==> canLeaveUntaken(a, gone, by_) ==> alwaysAccountsAreWellFormed(leaveUntaken(a, gone, by_)))
+  ensures (inv(a) ==> canLeaveUntaken(a, gone, by_) ==> alwaysPagesNameAnAccount(leaveUntaken(a, gone, by_)))
+  ensures (inv(a) ==> canLeaveUntaken(a, gone, by_) ==> alwaysOnlyOtherEmailKeepsAFromName(leaveUntaken(a, gone, by_)))
+  ensures (inv(a) ==> canLeaveUntaken(a, gone, by_) ==> alwaysFoundServersAreBoth(leaveUntaken(a, gone, by_)))
+  ensures (inv(a) ==> canLeaveUntaken(a, gone, by_) ==> alwaysTypedDomainStaysOnItsForm(leaveUntaken(a, gone, by_)))
+  ensures (inv(a) ==> canLeaveUntaken(a, gone, by_) ==> alwaysRenewingNamesAnAccount(leaveUntaken(a, gone, by_)))
+  ensures (inv(a) ==> canLeaveUntaken(a, gone, by_) ==> alwaysCompanyRenewalStaysOnItsAccount(leaveUntaken(a, gone, by_)))
+  ensures (inv(a) ==> canLeaveUntaken(a, gone, by_) ==> alwaysFilterNamesAnEmailAccount(leaveUntaken(a, gone, by_)))
+  ensures (inv(a) ==> canLeaveUntaken(a, gone, by_) ==> alwaysFromHistoryNamesAccounts(leaveUntaken(a, gone, by_)))
+  ensures (inv(a) ==> canLeaveUntaken(a, gone, by_) ==> stepAccountsGrowOnlyFromASignIn(a, "leaveUntaken", leaveUntaken(a, gone, by_)))
+  ensures (inv(a) ==> canLeaveUntaken(a, gone, by_) ==> stepAttemptNeverMovesBack(a, leaveUntaken(a, gone, by_)))
+  ensures (inv(a) ==> canLeaveUntaken(a, gone, by_) ==> stepRenewalKeepsTheAccount(a, leaveUntaken(a, gone, by_)))
+  ensures (inv(a) ==> canLeaveUntaken(a, gone, by_) ==> stepUsesChangeOnlyByHerSwitch(a, "leaveUntaken", leaveUntaken(a, gone, by_)))
+  ensures (inv(a) ==> canLeaveUntaken(a, gone, by_) ==> stepUseChangesKeepAccounts(a, "leaveUntaken", leaveUntaken(a, gone, by_)))
+  ensures (inv(a) ==> canLeaveUntaken(a, gone, by_) ==> stepRemovalNeedsTheQuestion(a, "leaveUntaken", leaveUntaken(a, gone, by_)))
+  ensures (inv(a) ==> canLeaveUntaken(a, gone, by_) ==> stepDiscardFollowsHerConfirm(a, "leaveUntaken", leaveUntaken(a, gone, by_)))
+{
+  if inv(a) && canLeaveUntaken(a, gone, by_) {
+    assert stepRenewalKeepsTheAccount(a, leaveUntaken(a, gone, by_)) && stepUsesChangeOnlyByHerSwitch(a, "leaveUntaken", leaveUntaken(a, gone, by_)) by {
+      SameAccountsSteps(a, leaveUntaken(a, gone, by_), "leaveUntaken");
+    }
+  }
+}
+
 lemma requestRemoval_ensures(a: Accounts, id: int, by_: AccountActor)
   ensures (inv(a) ==> canRequestRemoval(a, id, by_) ==> alwaysOneAccountPerAddress(requestRemoval(a, id, by_)))
   ensures (inv(a) ==> canRequestRemoval(a, id, by_) ==> alwaysIdsAreIssued(requestRemoval(a, id, by_)))

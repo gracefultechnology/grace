@@ -99,6 +99,8 @@ the tablet offers none itself. A restart offers none until they are named
 again, and the list never changes while she is adding an email or signing in.
 A company that is not offered opens no sign-in page and no form, whether she
 is adding an email or signing in again to one already on the tablet.
+The tablet can finish Outlook only in a build that names Grace’s registration
+with Microsoft. A build without that name does not offer Outlook.
 
 The page still shows every company, so she can find hers. One that is not
 offered says "Not ready yet" and cannot be tapped, and the page tells her that
@@ -615,15 +617,29 @@ The account leaves the tablet at once, online or not. The tablet then tells
 the email company to end Grace’s access to that address, and keeps the address
 until the company has answered: offline, or when the company cannot be
 reached, it asks again once the tablet is back online or in use. It asks
-nothing while she is signing in. Adding the same address again gives a new
+nothing while she is signing in. An answer the tablet did not take can leave
+such access behind too: it is ended the same way, unless the address is
+already on the tablet, whose access is then the one in use. Adding the same address again gives a new
 permission of its own, so the address is no longer leaving and the new
 permission is never ended for the old one.
+
+A company may give the tablet an access of its own that no request to the
+company can end alone; Microsoft does. The tablet is then the only place
+that holds it, so erasing it here is what ends it, and the company is not
+asked. The tablet never ends more there than its own access, because that
+would sign her out of that company everywhere else.
 
 ```quint
 pure def canEndAccess(a: Accounts, gone: Leaving, by: AccountActor): bool =
   by == AccountConnector and a.signIn.stage == NotSigningIn and a.leaving.some(l => l == gone)
 pure def endAccess(a: Accounts, gone: Leaving, by: AccountActor): Accounts =
   { ...a, leaving: a.leaving.select(l => l != gone) }
+pure def canLeaveUntaken(a: Accounts, gone: Leaving, by: AccountActor): bool =
+  by == AccountConnector and gone.address != "" and accountWith(a, gone.address).id == 0 and not(a.leaving.some(l => l == gone))
+pure def leaveUntaken(a: Accounts, gone: Leaving, by: AccountActor): Accounts =
+  { ...a, leaving: a.leaving.append(gone) }
+pure def lawAnAccountInUseIsNeverLeftForUntaken(a: Accounts, gone: Leaving, by: AccountActor): bool =
+  accountWith(a, gone.address).id != 0 implies not(canLeaveUntaken(a, gone, by))
 pure def lawRemovalEndsAccess(a: Accounts, id: int, waiting: int, by: AccountActor): bool =
   (canRemoveAccount(a, id, waiting, by) and waiting == 0) implies
     removeAccount(a, id, waiting, by).leaving.some(l => l.provider == accountAt(a, id).provider and l.address == accountAt(a, id).address)
@@ -734,4 +750,22 @@ pure val fromNameValues = Set("Margaret Hill", "")
 ```quint
 import agentAction.* from "../kinds/agentAction"
 pure val filterInboxAction: AgentAction = { name: "filterInbox", machine: reflected, does: "filterInbox", as: senderName(AccountPerson), irreversible: false }
+```
+
+### Outlook’s access is asked for, used and erased by the tablet’s own code outside the page
+
+Her browser opens Microsoft’s page, and the answer comes back to the tablet’s
+own code. That code keeps the access it is given encrypted on this tablet,
+adds it to each request it lets through, and renews it. The page that shows
+Grace learns the address, what she allowed and the answers to its requests,
+never the access itself. The tablet forgets any access whose address is not
+on it when Grace starts.
+
+```quint
+import nativeBridge as NB from "../kinds/nativeBridge"
+pure val graceAccountBeginMailSignInCall: NB::NativeCall = { plugin: "GraceAccount", method: "beginMailSignIn", does: "sheetResult", as: senderName(AccountConnector), platforms: Set(NB::Android), permissions: Set(NB::Network, NB::Keychain), machine: reflected }
+pure val graceAccountCancelMailSignInCall: NB::NativeCall = { plugin: "GraceAccount", method: "cancelMailSignIn", does: "", as: "", platforms: Set(NB::Android), permissions: Set(NB::None), machine: reflected }
+pure val graceAccountMailRequestCall: NB::NativeCall = { plugin: "GraceAccount", method: "mailRequest", does: "", as: "", platforms: Set(NB::Android), permissions: Set(NB::Network, NB::Keychain), machine: reflected }
+pure val graceAccountForgetMailCall: NB::NativeCall = { plugin: "GraceAccount", method: "forgetMail", does: "endAccess", as: senderName(AccountConnector), platforms: Set(NB::Android), permissions: Set(NB::Keychain), machine: reflected }
+pure val graceAccountKeepOnlyMailCall: NB::NativeCall = { plugin: "GraceAccount", method: "keepOnlyMail", does: "", as: "", platforms: Set(NB::Android), permissions: Set(NB::Keychain), machine: reflected }
 ```

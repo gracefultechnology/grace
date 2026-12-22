@@ -239,6 +239,13 @@ export const signIns = (hidden: () => boolean) => Layer.effect(SignIns, effect {
   effect function answer(event: ConnectorAccountEvent, otherwise: ConnectorAccountEvent) {
     const taken = registry.send(event, sentBy("AccountConnector")) catch () => undefined
     if (taken === undefined) registry.send(otherwise, sentBy("AccountConnector")) catch () => undefined
+    return taken
+  }
+
+  effect function untaken(provider: Provider, address: string) {
+    if (connector === undefined || accountWith(try registry.get(), address).id !== 0) return
+    const gone = { provider, address }
+    if (!(try connector.disconnect(gone))) registry.send({ type: "leaveUntaken", gone }, sentBy("AccountConnector")) catch () => undefined
   }
 
   effect function leave() {
@@ -261,7 +268,8 @@ export const signIns = (hidden: () => boolean) => Layer.effect(SignIns, effect {
     const sheet = connector === undefined ? unfinished(attempt) : try connector.signIn({ provider, attempt, renewing: accountAt(a, renewing).address })
     const now = try registry.get()
     const address = spelledAs(now, sheet.address)
-    try answer({ type: "sheetResult", sheet: { ...sheet, address }, name: nameFor(now, provider, address) }, { type: "sheetResult", sheet: unfinished(attempt), name: "" })
+    const taken = try answer({ type: "sheetResult", sheet: { ...sheet, address }, name: nameFor(now, provider, address) }, { type: "sheetResult", sheet: unfinished(attempt), name: "" })
+    if (sheet.outcome === "Allowed" && taken === undefined && address !== "") try untaken(provider, address)
   }
 
   effect function report(event: "otherResult" | "serversResult", check: OtherReport, fromName: string) {
