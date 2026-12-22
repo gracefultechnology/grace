@@ -23,6 +23,7 @@ import {
 } from "../gen/companion__servicesHub.effect.vibe"
 import { canConnectExternalSync, canSyncExternalItem, gettingThereFor, tellsNeverConnected } from "../gen/companion__sharedCalendar.effect.vibe"
 import { canChangeCarePlanMode, needsShown, nothingNeedsYou, shownWord, todayLine } from "../gen/companion__todayDigest.effect.vibe"
+import { canManagePasswordItem, canOpenPasswords } from "../gen/companion__vaultManager.effect.vibe"
 import { alertLine, alertOf, callsHerFor, homePaused, personOf, statusOf } from "../gen/shared__careCircle.effect.vibe"
 import { Schemas as GrocerySchemas } from "../gen/concierge__groceryAndErrands.effect.vibe"
 import { Schemas as NotificationSchemas } from "../gen/companion__notifications.effect.vibe"
@@ -114,6 +115,7 @@ interface EnclaveFixture {
     readonly tabletZone?: string
     readonly revision: number
     readonly reminders: readonly unknown[]
+    readonly familyAlerts?: EnclaveRemindersSnapshot["familyAlerts"]
     readonly tabletWatches?: EnclaveRemindersSnapshot["tabletWatches"]
   }
   readonly requests: string[]
@@ -2313,6 +2315,26 @@ it.effect(
         try Effect.try(() => assert.deepStrictEqual(meta.get().extraEvents.map((event) => event.title), ["Dental check"]))
       }
 
+      // spec/app/calendar.md, "Telling the family is offered only while an alert can reach them"
+      const alerted = enclaveFixture()
+      provide connected(alerted) {
+        const shell = try CompanionShell
+        const told = { id: "told", title: "Morning tea", timeIso: "9:00 am", startDate: "2026-12-06", recurrence: "Daily", tellFamily: true }
+        const asked = { title: "Water the plants", time: "18:00", repeats: "Daily" as const, tellFamily: true }
+        const saves = () => alerted.bodies.map((body) => /"tellFamily":(true|false)/.exec(JSON.stringify(body))?.[1]).filter((tells) => tells !== undefined)
+        try sync(() => { alerted.reminders = { revision: 1, familyAlerts: "AlertsOn", reminders: [told] } })
+        try shell.hydrateFromEnclave()
+        try shell.createReminder(asked)
+        try sync(() => { alerted.reminders = { revision: 2, familyAlerts: "NoPhoneForAlerts", reminders: [told] } })
+        try shell.hydrateFromEnclave()
+        try shell.createReminder(asked)
+        try shell.createCalendarEvent({ ...asked, kind: "Reminder", place: "", graceTells: false, date: "2026-12-18" })
+        try shell.editReminder({ ...asked, id: "told" })
+        try shell.editReminder({ ...asked, id: "told", tellFamily: false })
+        try shell.editReminder({ ...asked, id: "told" })
+        try Effect.try(() => assert.deepStrictEqual(saves(), ["true", "false", "false", "true", "false", "false"]))
+      }
+
       const helperFixture = enclaveFixture()
       provide companionApplication({
         bridge: permissiveNativeBridge(),
@@ -2363,13 +2385,15 @@ it.effect(
         const lockedOpen = try exit(vault.send({ type: "openPasswords" }, testSender("PrimaryCaregiver")))
         try shell.unlockVault()
         for (const nonAdmin of ["CaregiverEditor", "CareHelper", "FamilyMember"] as const) {
-          const openDenied = try exit(vault.send({ type: "openPasswords" }, testSender(nonAdmin)))
-          try Effect.try(() => assert.strictEqual(Exit.isFailure(openDenied), true))
+          const unlocked = try vault.get()
+          try Effect.try(() => assert.deepStrictEqual(
+            [canOpenPasswords(unlocked, "PrimaryCaregiver"), canOpenPasswords(unlocked, nonAdmin)], [true, false]))
         }
         try vault.send({ type: "openPasswords" }, testSender("PrimaryCaregiver"))
         for (const nonAdmin of ["CaregiverEditor", "CareHelper", "FamilyMember"] as const) {
-          const manageDenied = try exit(vault.send({ type: "managePasswordItem", itemId: "pw1" }, testSender(nonAdmin)))
-          try Effect.try(() => assert.strictEqual(Exit.isFailure(manageDenied), true))
+          const opened = try vault.get()
+          try Effect.try(() => assert.deepStrictEqual(
+            [canManagePasswordItem(opened, "pw1", "PrimaryCaregiver"), canManagePasswordItem(opened, "pw1", nonAdmin)], [true, false]))
         }
         try vault.send({ type: "managePasswordItem", itemId: "pw1" }, testSender("PrimaryCaregiver"))
         const passwordChanges = (try vault.get()).passwordOpsCount
