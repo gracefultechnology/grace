@@ -56,18 +56,21 @@ export type SpeechUplink = {
 export type Microphone = {
   hold: () => void;
   attach: (uplink: SpeechUplink) => void;
+  turn: (generation: number | null) => void;
   rest: () => void;
   close: () => Promise<void>;
 };
 
 const speechSteps = ["started", "recording", "open", "ready", "connected", "heard"] as const;
 
-export function markSpeech(step: typeof speechSteps[number]) {
+export const speechClock = () => webView.window.performance.now();
+
+export function markSpeech(step: typeof speechSteps[number], startTime = speechClock()) {
   const { performance } = webView.window;
   const name = (each: typeof speechSteps[number]) => `grace/speech/${each}`;
   if (step === "started") for (const each of speechSteps) performance.clearMarks(name(each));
   else if (performance.getEntriesByName(name("started")).length === 0) return;
-  if (performance.getEntriesByName(name(step)).length === 0) performance.mark(name(step));
+  if (performance.getEntriesByName(name(step)).length === 0) performance.mark(name(step), { startTime });
 }
 
 async function loadWorklet(audio: AudioContext): Promise<boolean> {
@@ -130,6 +133,7 @@ export async function openMicrophone(signal: AbortSignal, heldBytes: number): Pr
     let heldSize = 0;
     let holding = true;
     let uplink: SpeechUplink | undefined;
+    let recordedIn: number | null | undefined;
     const erase = () => {
       held = [];
       heldSize = 0;
@@ -143,7 +147,7 @@ export async function openMicrophone(signal: AbortSignal, heldBytes: number): Pr
       }
     };
     const deliver = (pcm: ArrayBuffer) => {
-      if (!holding || (uplink && !uplink.open())) return;
+      if (!holding || recordedIn === null || (uplink && !uplink.open())) return;
       markSpeech("recording");
       held.push(pcm);
       heldSize += pcm.byteLength;
@@ -187,6 +191,11 @@ export async function openMicrophone(signal: AbortSignal, heldBytes: number): Pr
         if (closed || !holding || uplink) return;
         uplink = next;
         flush();
+      },
+      turn(next) {
+        if (next === recordedIn) return;
+        if (next === null || recordedIn !== undefined) erase();
+        recordedIn = next;
       },
       async close() {
         if (closed) return;

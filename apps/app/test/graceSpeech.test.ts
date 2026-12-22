@@ -1,6 +1,6 @@
 // @vitest-environment happy-dom
 // spec/app/wake.md, "Story: Call Grace from any app or while the screen sleeps"; spec/shared/calling.md, "Story: Stop sharing at once and keep talking"
-import { Effect, ManagedRuntime, Stream } from "effect";
+import { Effect, Latch, ManagedRuntime, Stream, SubscriptionRef } from "effect";
 import { afterEach, expect, it, vi } from "vitest";
 import { speechFailureText, voiceDisclosure } from "../gen/app__conversation.ts";
 import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe";
@@ -26,7 +26,7 @@ function stubAccountFetch() {
   });
 }
 
-function makeFakeWakePort(options: { readonly blockConfigureWhenRemoteStopArmed?: boolean; readonly blockConfigureOnceArmed?: boolean; readonly saving?: boolean } = {}) {
+function makeFakeWakePort(options: { readonly blockConfigureWhenRemoteStopArmed?: boolean; readonly blockConfigureOnceArmed?: boolean; readonly armed?: Latch.Latch; readonly saving?: boolean } = {}) {
   const events: string[] = [];
   let remoteStopArmed = false;
   let resolveArmed: (() => void) | undefined;
@@ -43,13 +43,13 @@ function makeFakeWakePort(options: { readonly blockConfigureWhenRemoteStopArmed?
       if (options.blockConfigureWhenRemoteStopArmed && generation === null && remoteStopArmed) {
         return new Promise<void>(() => undefined);
       }
-      return Promise.resolve();
+      return generation !== null && options.armed ? Effect.runPromise(options.armed.await) : Promise.resolve();
     },
     setRemoteStopArmed: ({ active }) => {
       remoteStopArmed = active;
       events.push(`remoteStop:${String(active)}`);
       if (active) resolveArmed?.();
-      return Promise.resolve();
+      return active && options.armed ? Effect.runPromise(options.armed.await) : Promise.resolve();
     },
     chime: () => Promise.resolve(),
     addListener: () => Promise.resolve({ remove: () => Promise.resolve() }),
@@ -191,6 +191,37 @@ it('A wake detector that never lets go of the microphone is told as a microphone
     }
     expect(wake.events).not.toContain("getUserMedia");
   } finally {
+    restoreMic();
+    await runtime.dispose();
+  }
+});
+
+it.each([true, false])('A wake detector that is slow to answer lets go of the microphone before Talk opens it, whether or not it has answered (spec/app/wake.md, "Story: Call Grace from any app or while the screen sleeps"; spec/app/conversation.md, "A tap on Talk is answered at once, and Mic on shows only once she is being recorded"), answered %s', async (answered) => {
+  stubAccountFetch();
+  const armed = Latch.makeUnsafe();
+  const wake = makeFakeWakePort({ armed });
+  const restoreMic = stubWebViewMic(wake.events);
+  const runtime = makeSpeechRuntime(wake);
+  const shownArmed = () => runtime.runSync(Effect.flatMap(SpeechActions, (speech) => SubscriptionRef.get(speech.wakeStatus))).armed;
+  try {
+    await runtime.runPromise(Effect.gen(function* () {
+      const workspace = yield* Workspaces;
+      yield* workspace.send({ type: "setAvailability", availability: { connection: "Online", reasoning: true, microphone: true, observation: false } }, sentBy("Host"));
+      yield* workspace.send({ type: "openGrace" }, sentBy("Person"));
+    }));
+    await expect.poll(() => wake.events.some((event) => /^configure:[0-9]/.test(event)), { timeout: 10_000 }).toBe(true);
+    await Effect.runPromise(Effect.sleep("3 seconds"));
+    expect(shownArmed()).toBe(false);
+    if (answered) {
+      armed.openUnsafe();
+      await expect.poll(shownArmed).toBe(true);
+    }
+    const beforeTalk = wake.events.length;
+    localStorage.setItem("grace/voice-disclosure/talk", voiceDisclosure);
+    expect(await runtime.runPromise(Effect.flatMap(SpeechActions, (speech) => speech.talk({ scope: undefined, use: "talk" })))).toBeUndefined();
+    expect(wake.events.slice(beforeTalk)).toEqual(["remoteStop:false", "configure:null", "getUserMedia"]);
+  } finally {
+    armed.openUnsafe();
     restoreMic();
     await runtime.dispose();
   }
