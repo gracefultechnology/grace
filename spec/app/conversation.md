@@ -910,6 +910,34 @@ pure def sometimesOpeningLine(c: Conversation): bool =
 pure def sometimesAskedForHelp(c: Conversation): bool = c.origin == AskedForHelp and c.turn == Thinking
 ```
 
+### A website step she tapped starts one turn when it ends, unless she has moved on
+
+When a step she tapped under Grace's reply ends, the tablet starts one page
+event turn that tells Grace how it ended, so Grace says what happened and the
+one next step without being asked. Grace is told it was done only when the page
+showed it. The turn starts only while Grace's chat is open and she is quiet.
+If the person has spoken, typed or tapped something else since, or a page the
+step opened has already started its own turn, the step starts none, so one tap
+gives one answer. When the step turns out to be the person's own, the ring on
+that control is the answer and no turn starts. Whatever is not told this way
+and was not done is told with her next turn. This turn is not hers: it asks for
+no action and gives no consent, and the next step waits for her tap.
+
+```quint
+type StepMoment = { ringed: bool, chatOpen: bool, graceQuiet: bool, movedOn: bool }
+pure def tappedStepStartsTurn(stepMoment: StepMoment): bool =
+  not(stepMoment.ringed) and stepMoment.chatOpen and stepMoment.graceQuiet and not(stepMoment.movedOn)
+pure def lawHerNextTurnComesBeforeAStep(stepMoment: StepMoment): bool =
+  stepMoment.movedOn implies not(tappedStepStartsTurn(stepMoment))
+pure def lawAClosedChatStartsNoStepTurn(stepMoment: StepMoment): bool =
+  not(stepMoment.chatOpen) implies not(tappedStepStartsTurn(stepMoment))
+pure def lawAStepTurnWaitsForQuiet(stepMoment: StepMoment): bool =
+  not(stepMoment.graceQuiet) implies not(tappedStepStartsTurn(stepMoment))
+pure val endedStep: StepMoment = { ringed: false, chatOpen: true, graceQuiet: true, movedOn: false }
+pure val stepMomentValues = Set(endedStep, { ...endedStep, ringed: true }, { ...endedStep, chatOpen: false },
+  { ...endedStep, graceQuiet: false }, { ...endedStep, movedOn: true })
+```
+
 ### What Grace did is written in the transcript, wherever it was done
 
 When Grace adds an appointment, changes a setting or acts while another

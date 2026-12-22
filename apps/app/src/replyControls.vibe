@@ -43,9 +43,10 @@ import type { KindWithoutTabletControl } from "./actionVocabulary.ts"
 import type { Action, CareAction } from "./reply.schema.ts"
 import { CarePlatform, type CarePlatformSnapshot, isRemoteSessionStoppable, primaryHelperNameOf, resolveCircleMemberId } from "./carePlatform.vibe"
 import { type FileFind, FileLibrary, sameWord, wordsOf } from "./fileLibrary.vibe"
+import type { Applied } from "./agent.vibe"
 import { type GuideAction, handoffGuide, PageCues } from "./pageCues.vibe"
-import { buildWalkthroughReview, Walkthrough, walkthroughOwner } from "./walkthrough.vibe"
-import { walkthroughStepPayload, type WalkthroughStepOperation, type WalkthroughTaskKind } from "./walkthrough.schema.ts"
+import { Walkthrough } from "./walkthrough.vibe"
+import { performWebsiteAction, type WebsiteAction } from "./walkthroughActions.vibe"
 
 type Suggested = typeof Action.Type
 type Control =
@@ -58,9 +59,7 @@ type Control =
   | { kind: "managed"; title: string; proposed: ProposedWork }
   | { kind: "read"; title: string; accountId: string; grant: string; id: string }
   | { kind: "care"; title: string; action: CareAction }
-  | { kind: "beginWalkthrough"; title: string; task: WalkthroughTaskKind; goal: string; site?: string }
-  | { kind: "walkthroughStep"; title: string; operation: WalkthroughStepOperation; target: string; value?: string; option?: string; direction?: "up" | "down" }
-  | { kind: "stageCommitment"; title: string; summary: string; target: string; amountCents?: number; currency?: string; recurring?: boolean }
+  | { kind: "walkthrough"; title: string; action: WebsiteAction }
   | { kind: "approveCommitment"; title: string; token: number; text: string }
   | { kind: "declineCommitment"; title: string }
 type Bound = { scope: ReplyScope; binding: Binding; messageIndex: number; messageText: string }
@@ -74,7 +73,13 @@ type RequestScene = {
 type Offered = { control: Control; bound: Bound }
 type Offer = { id: number; offered: readonly Offered[]; blocked?: Bound }
 
+// spec/app/conversation.md, "A website step she tapped starts one turn when it ends, unless she has moved on"
+export type EndedStep = { readonly applied: Applied; readonly ringed: boolean; readonly exchange: number; readonly turns: number }
+export const spokenTurns = (w: Workspace): number =>
+  w.assistant.conversation.messages.filter((message) => message.author !== "ActionMessage").length
+
 export service ReplyControls {
+  readonly ended: Stream.Stream<EndedStep>
   readonly state: Stream.Stream<ReplyOffer | undefined>
   get(): (ReplyOffer | undefined)!!
   capture(): RequestScene!!
@@ -396,36 +401,28 @@ function plan(action: Suggested, w: Workspace, { managed, fileSearch, care, hasP
       const goal = (action.goal ?? action.task).trim()
       const site = action.site === undefined ? undefined : websiteAddress(action.site)
       if (privateSurfaceActive(w) || !safeText(goal, 160) || (action.site !== undefined && site === undefined)) return undefined
-      if (site !== undefined) return { kind: "beginWalkthrough", title: "Open " + site.hostname.replace(/^www\./u, ""), task: action.task, goal, site: site.href }
-      return w.device.surface === "Browser" ? { kind: "beginWalkthrough", title: "Start guided walkthrough", task: action.task, goal } : undefined
+      if (site !== undefined) return { kind: "walkthrough", title: "Open " + site.hostname.replace(/^www\./u, ""), action: { ...action, goal, site: site.href } }
+      return w.device.surface === "Browser" ? { kind: "walkthrough", title: "Start guided walkthrough", action: { ...action, goal } } : undefined
     }
     case "walkthroughStep":
       return w.device.surface === "Browser" && !privateSurfaceActive(w) && safeText(action.target, 120) &&
         (action.value === undefined || safeText(action.value, 200)) &&
         (action.option === undefined || safeText(action.option, 120))
-        ? { kind: "walkthroughStep", title: "Continue walkthrough", ...walkthroughStepPayload(action) }
+        ? { kind: "walkthrough", title: "Continue walkthrough", action }
         : undefined
     case "dismissBlocker":
       return w.device.surface === "Browser" && !privateSurfaceActive(w) && safeText(action.target, 120)
-        ? { kind: "walkthroughStep", title: "Dismiss page overlay", operation: "dismissBlocker", target: action.target }
+        ? { kind: "walkthrough", title: "Dismiss page overlay", action }
         : undefined
     case "fill":
       return w.device.surface === "Browser" && !privateSurfaceActive(w) && action.target !== undefined && action.value !== undefined &&
         safeText(action.target, 120) && safeText(action.value, 200)
-        ? { kind: "walkthroughStep", title: "Fill " + action.target, operation: "fill", target: action.target, value: action.value }
+        ? { kind: "walkthrough", title: "Fill " + action.target, action }
         : undefined
     case "stageCommitment":
       return w.device.surface === "Browser" && !privateSurfaceActive(w) &&
         safeText(action.summary, 160) && safeText(action.target, 120)
-        ? {
-            kind: "stageCommitment",
-            title: "Review before submitting",
-            summary: action.summary,
-            target: action.target,
-            ...(action.amountCents !== undefined ? { amountCents: action.amountCents } : {}),
-            ...(action.currency !== undefined ? { currency: action.currency } : {}),
-            ...(action.recurring !== undefined ? { recurring: action.recurring } : {}),
-          }
+        ? { kind: "walkthrough", title: "Review before submitting", action }
         : undefined
     case "approveCommitment":
       return w.commitment.stage === "Guarded" && !privateSurfaceActive(w)
@@ -470,6 +467,7 @@ export const replyControls = Layer.effect(ReplyControls, effect {
   const active = try SubscriptionRef.make<Offer | undefined>(undefined)
   const serial = try Ref.make(0)
   const gate = try Semaphore.make(1)
+  const ended = try PubSub.unbounded<EndedStep>()
 
   effect function keep(offered: readonly Offered[], blocked?: Bound) {
     const id = try Ref.updateAndGet(serial, (prior) => prior + 1)
@@ -516,6 +514,29 @@ export const replyControls = Layer.effect(ReplyControls, effect {
         try desk.send({ type: "visit", destination: planned.surface }, sentBy("Person"))
       }
     }
+  }
+
+  // spec/app/workspace.md, "Workspace reply actions drive person-admitted workspace steps"
+  effect function runWebsiteAction(action: WebsiteAction): boolean!! {
+    if (Option.isNone(walkthrough)) return false
+    const at = try desk.get()
+    const { outcome, detail, target } = try performWebsiteAction({
+      workspace: desk, setup, guide: walkthrough.value, cues, action, at, pageSummary: try walkthrough.value.currentSummary(),
+      herRequest: true, hasExplicitStage: false, beginOnly: false, refusalAtStart: undefined,
+    })
+    const operation = action.kind === "walkthroughStep" ? action.operation : action.kind === "fill" ? "fill" : "click"
+    // spec/app/billCues.md, "Grace points at observed controls and leaves sign-in and consequential actions to me"
+    const hers = outcome === "NeedsPerson" && target !== undefined ? handoffGuide(operation, target) : undefined
+    const cue = Option.isSome(cues) && (hers !== undefined || operation === "fill") ? try cues.value.afterReply("", hers) : undefined
+    const ringed = hers !== undefined && cue !== undefined && cue.tag !== "NoCue"
+    if (action.kind !== "beginTask") {
+      try PubSub.publish(ended, {
+        applied: { action, outcome, ...(detail === undefined ? {} : { detail }) }, ringed,
+        exchange: at.assistant.conversation.exchange, turns: spokenTurns(at),
+      })
+    }
+    return outcome === "Applied" || outcome === "Unclear" || ringed ||
+      (outcome === "NeedsCommitApproval" && (try desk.get()).commitment.stage === "Guarded")
   }
 
   effect function choose(id: number, index: number) {
@@ -578,41 +599,7 @@ export const replyControls = Layer.effect(ReplyControls, effect {
         const after = try planned.run(care)
         return after.lastNotice === null
       }
-      case "beginWalkthrough":
-        return Option.isSome(walkthrough) && (try walkthrough.value.begin({ kind: choice.task, goal: choice.goal, owner: walkthroughOwner((try setup.get()).graceAccount), ...(choice.site !== undefined ? { site: choice.site } : {}) }))
-      case "walkthroughStep": {
-        if (Option.isNone(walkthrough)) return false
-        const result = try walkthrough.value.step({
-          operation: choice.operation,
-          target: choice.target,
-          ...(choice.value !== undefined ? { value: choice.value } : {}),
-          ...(choice.option !== undefined ? { option: choice.option } : {}),
-          ...(choice.direction !== undefined ? { direction: choice.direction } : {}),
-        })
-        // spec/app/billCues.md, "Grace points at observed controls and leaves sign-in and consequential actions to me"
-        if (result.kind === "NeedsPerson" && Option.isSome(cues)) {
-          return (try cues.value.afterReply("", handoffGuide(choice.operation, result.target))).tag !== "NoCue"
-        }
-        return result.kind === "Applied"
-      }
-      case "stageCommitment": {
-        // spec/app/billCues.md, "Only the person presses the bill page's buttons"
-        if (Option.isNone(walkthrough) || (try walkthrough.value.stagingRefusal()) !== undefined) return false
-        const owner = walkthroughOwner((try setup.get()).graceAccount)
-        const latest = try desk.get()
-        const summaryPage = (try walkthrough.value.currentSummary()) ?? (try walkthrough.value.observe())
-        const review = buildWalkthroughReview({
-          workspace: latest,
-          summaryPage,
-          owner,
-          summary: choice.summary,
-          target: choice.target,
-          amountCents: choice.amountCents,
-          currency: choice.currency,
-          recurring: choice.recurring,
-        })
-        return review !== undefined && (try walkthrough.value.stageCommitment(review))
-      }
+      case "walkthrough": return try runWebsiteAction(choice.action)
       case "approveCommitment":
         return Option.isSome(cues) && (try cues.value.approve())
       case "declineCommitment":
@@ -631,6 +618,7 @@ export const replyControls = Layer.effect(ReplyControls, effect {
     if (offered.length < current.offered.length || blocked !== current.blocked) try keep(offered, blocked)
   }))
   return {
+    ended: Stream.fromPubSub(ended),
     state: Stream.map(SubscriptionRef.changes(active), shown),
     get: () => Effect.map(SubscriptionRef.get(active), shown),
     capture: effect () => {
