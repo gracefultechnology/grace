@@ -14,7 +14,7 @@ import { folderRows, fromChoices, mailContext, type MailChoices, Machine as Mail
 import { type Ask, Machine as Proposal, type Pending } from "../gen/app__proposal.effect.vibe"
 import type { SettingsPage, Surface } from "../gen/app__shell.effect.vibe"
 import { mayPointAtSubmit } from "../gen/app__commitment.effect.vibe"
-import { Machine as Workspaces, canConfirmCommitment, mayReadBrowser, privateSurfaceActive, type Workspace } from "../gen/app__workspace.effect.vibe"
+import { Machine as Workspaces, canConfirmCommitment, mayReadBrowser, privateSurfaceActive, reviewIsOpen, type Workspace } from "../gen/app__workspace.effect.vibe"
 import type { Applied, Outcome } from "./agent.vibe"
 import type { MailContent } from "./connector.vibe"
 import { Instances, tablet } from "./instances.vibe"
@@ -89,11 +89,11 @@ export effect function looker() {
     const pageTargets = observed && pageSummary ? [...(try Effect.orDie(Effect.try(() => billTargets(observed)))).keys()].map((target) => targetNames[target]) : []
     // spec/app/billCues.md, "Only the person presses the bill page's buttons"
     const finalButtonShown = observed && pageSummary ? (try Effect.orDie(Effect.try(() => finalPaymentButtons(observed)))).length > 0 : false
-    const finalButtonCaregiver = refreshPage && finalButtonShown && current.commitment.stage === "Empty" && Option.isSome(walkthrough) && (try walkthrough.value.onBillSite())
+    const finalButtonCaregiver = refreshPage && finalButtonShown && !reviewIsOpen(current) && Option.isSome(walkthrough) && (try walkthrough.value.onBillSite())
       ? try walkthrough.value.caregiver()
       : undefined
     // spec/app/billKind.md, "A page proves a payment only by saying so beside a number read from it, and a possible failure is not a failure"
-    const noNumberShown = current.commitment.stage === "Checking" && Option.isSome(walkthrough) && (try walkthrough.value.noNumberShown())
+    const noNumberShown = pageSummary !== undefined && Option.isSome(walkthrough) && (try walkthrough.value.noNumberShown())
     const walkthroughHistory = Option.isSome(walkthrough) && mayReadBrowser(current) && !privateSurfaceActive(current) && current.execution.phase !== "Idle"
       ? (try walkthrough.value.trajectory())
       : undefined
