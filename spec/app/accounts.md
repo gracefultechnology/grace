@@ -153,9 +153,9 @@ accounts take a colour by their place in the list.
 ```quint
 type SheetOutcome = Allowed | Cancelled | Refused | NeedsApproval
 type SheetReport = { attempt: int, outcome: SheetOutcome, address: str, granted: Use }
-pure def unfinishedProblem(outcome: SheetOutcome): Problem =
-  if (outcome == Refused) SignInUnfinished
-  else if (outcome == NeedsApproval) WorkplaceMustApprove
+pure def unfinishedProblem(ended: SheetOutcome): Problem =
+  if (ended == Refused) SignInUnfinished
+  else if (ended == NeedsApproval) WorkplaceMustApprove
   else NoProblem
 pure def nextAttempt(s: SignIn): SignIn = { ...noSignIn, attempt: s.attempt + 1 }
 pure def closed(s: SignIn): SignIn =
