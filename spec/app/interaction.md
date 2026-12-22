@@ -198,7 +198,7 @@ pure val inputValues = Set(DismissGuidance({ revision: 1 }), ShowGuidance({ revi
   FinishSpeech({ token: 1, played: true }), FinishSpeech({ token: 2, played: false }),
   ServiceFailure({ token: 1, text: "Voice is unavailable." }), SpeechFailure({ token: 1, failure: C::ServiceBusy }),
   SpeechFailure({ token: 0, failure: C::MicrophoneProblem }), Silence({ token: 1 }),
-  UnusableSpeech({ token: 1, text: "", owner: C::HumanAudio }), UnusableSpeech({ token: 2, text: "Call Anne", owner: C::HumanAudio }),
+  UnusableSpeech({ token: 1, text: "Maybe", owner: C::HumanAudio }), UnusableSpeech({ token: 2, text: "Call Anne", owner: C::HumanAudio }),
   HostTurn({ turnOrigin: C::PageEvent }), HostTurn({ turnOrigin: C::HerRequest }),
   KeepHeard({ token: 0, text: "And remind me" }), AnswerAgain({ token: 0 }),
   WaitToSend({ revision: 1 }), RemoveWaiting({ position: 0, text: "Hello" }), ForgetOutage({ token: 0 }))

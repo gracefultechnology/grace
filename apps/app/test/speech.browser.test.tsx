@@ -399,8 +399,15 @@ async function meteredSpeech(journey: SpeechJourney | typeof wakeJourney) {
       const unclear = "I didn't catch your answer. Could you say it again, or tap it?";
       replies.push(asked, ringing);
       await expect.poll(() => conversation().turn).toBe("Listening");
+      // spec/app/conversation.md, "Unusable speech gets one repeat request and then stops listening"
+      await pastEchoTail();
+      const quiet = conversation();
+      for (let sound = 0; sound < 3; sound++) await heard("");
+      relay.turns = [{ type: "start-of-turn" }, { type: "transcript-update", transcript: "Ring Anne" }];
+      await expect.element(page.getByRole("textbox", { name: "Message to Grace" })).toHaveValue("Ring Anne");
+      expect(conversation()).toEqual(quiet);
       relay.holdComplete = true;
-      await heard("Ring Anne for me");
+      relay.turns = [{ type: "end-of-turn", transcript: "Ring Anne for me" }];
       await expect.poll(() => [conversation().turn, texts().at(-1)]).toEqual(["Speaking", question]);
       await heard("Shall I call Anne");
       await pastEchoTail();

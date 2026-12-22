@@ -418,9 +418,11 @@ pure def wakeSilence(c: Conversation, token: int, by: ConversationActor): Conver
 
 ### Unusable speech gets one repeat request and then stops listening
 
-Silence, understandable ambiguity and recognition failure are distinct. The
-first unusable utterance asks once; the second turns capture off and offers
-the existing Talk and Type controls. No guessed request is emitted. The repeat
+Silence, understandable ambiguity and recognition failure are distinct. A
+sound with no words in it, such as a cough or a door, is silence: it writes
+nothing, asks nothing, counts as nothing and leaves the microphone as it was,
+so her next sentence is answered. The first unusable utterance asks once; the
+second turns capture off and offers the existing Talk and Type controls. No guessed request is emitted. The repeat
 request is a question, so Grace listens for its answer as for any question.
 An unclear answer to a question with answer chips is unusable too; Grace then
 asks for the answer again and keeps the same chips, so one tap or one clear
@@ -432,7 +434,7 @@ transcript as her message before Grace asks again, so she sees what Grace heard.
 ```quint
 pure def canUnusableSpeech(c: Conversation, token: int, text: str, owner: AudioOwner, by: ConversationActor): bool =
   by == ConversationRuntime and c.voice and c.turn == Listening and
-  token == c.generation and owner == HumanAudio and c.unusable < 2
+  token == c.generation and owner == HumanAudio and text != "" and c.unusable < 2
 pure def keepsAnswers(c: Conversation): bool = c.question and c.answers.length() > 0
 pure def unusablePrompt(text: str): bool =
   text == "I didn't catch your answer. Could you say it again, or tap it?" or
@@ -450,7 +452,7 @@ pure def unusableSpeech(c: Conversation, token: int, text: str, owner: AudioOwne
         (if (keepsAnswers(c)) "I didn't catch your answer. Could you say it again, or tap it?" else "I didn't catch that. Could you say it again?")
       else
         (if (keepsAnswers(c)) "Tap your answer, or tap Talk to try again." else "Use Type, or tap Talk to try again."),
-      if (text == "") c else appended(HumanMessage, text, c)),
+      appended(HumanMessage, text, c)),
     unusable: c.unusable + 1, generation: c.generation + 1,
     voice: c.unusable == 0, turn: if (c.unusable == 0) Speaking else Ready,
     question: c.unusable == 0 or keepsAnswers(c), answers: if (keepsAnswers(c)) c.answers else List() }
