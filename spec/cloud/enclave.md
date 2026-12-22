@@ -672,7 +672,11 @@ account ends the key and empties the folder. The enclave itself can open a
 file, to check it and to hand it to the family; this is not a store that only
 the family can open, and no screen may say that it is. No app sends a file here
 yet: the tablet's photos and papers stay on the tablet until sharing is built on
-these routes.
+these routes. The store is not live either. The deployment has no bucket for
+these files, no key made for each household and no credentials the running
+service can sign with, so storing, opening and removing a file answer that the
+store is unavailable. It is live only once a file has been stored, opened and
+removed through the deployed service.
 
 ### Every household file is its own record, and sending one never changes another
 
@@ -681,13 +685,16 @@ type, byte count and SHA-256, and then sends the bytes. Announcing the same file
 again under the same identifier, or sending the same bytes again, changes
 nothing and answers as the first time, so a device that lost the reply can
 simply repeat itself. The same identifier with anything different is refused.
-Removing a file removes that file and its receipts and no other.
+Removing a file removes that file and its receipts and no other. The file leaves
+the list at once. Its bytes are removed from the bucket next, and she is told it
+is removed only when they are gone; bytes the bucket did not remove are written
+down and tried again when the removal is repeated or another file is removed.
 
 The person herself, her primary caregiver, a caregiver who can edit and a family
 member send photos; a care helper only looks at them. Papers are for the person
 and the caregivers who may use her documents. Grace's assistant and the help
-desk see no household file. The sender, the person and her primary caregiver may
-remove a file. A household keeps at most 2,000 files, and every one that may be
+desk see no household file. The person, her primary caregiver and whoever sent a
+file and may still send that kind may remove it. A household keeps at most 2,000 files, and every one that may be
 seen is listed.
 
 ```quint
@@ -704,8 +711,8 @@ pure def maySeeMedia(role: CC::ActorRole, kind: MediaKind): bool = match kind {
   | HouseholdPaper => role == CC::SeniorOwner or role == CC::PrimaryCaregiver or role == CC::CaregiverEditor
 }
 pure def maySendMedia(role: CC::ActorRole, kind: MediaKind): bool = role != CC::CareHelper and maySeeMedia(role, kind)
-pure def mayRemoveMedia(role: CC::ActorRole, sentIt: bool): bool =
-  role != CC::ConciergeAgent and (sentIt or role == CC::SeniorOwner or role == CC::PrimaryCaregiver)
+pure def mayRemoveMedia(role: CC::ActorRole, kind: MediaKind, sentIt: bool): bool =
+  role == CC::SeniorOwner or role == CC::PrimaryCaregiver or (sentIt and maySendMedia(role, kind))
 
 pure def isSameMedia(held: HouseholdFile, sent: HouseholdFile): bool =
   held.id == sent.id and held.sender == sent.sender and held.kind == sent.kind and held.name == sent.name and
@@ -725,6 +732,8 @@ pure def lawRemovingAFileLeavesTheOthers(files: List[HouseholdFile], sent: House
   files.every(f => f.id == sent.id or filesAfterRemoving(files, sent.id).some(kept => kept == f))
 pure def lawWhoeverSendsAFileMaySeeIt(role: CC::ActorRole, kind: MediaKind): bool =
   maySendMedia(role, kind) implies maySeeMedia(role, kind)
+pure def lawWhoeverRemovesAFileMaySendIt(role: CC::ActorRole, kind: MediaKind, sentIt: bool): bool =
+  mayRemoveMedia(role, kind, sentIt) implies maySendMedia(role, kind)
 pure val photoFromSusan: HouseholdFile = { id: "photo-1", sender: "primary", kind: HouseholdPhoto, name: "Lake.jpg", contentType: "image/jpeg", bytes: 3, hash: "a1", state: MediaAvailable }
 pure val paperFromMargaret: HouseholdFile = { id: "paper-1", sender: "senior", kind: HouseholdPaper, name: "Letter.pdf", contentType: "application/pdf", bytes: 5, hash: "b2", state: MediaExpected }
 pure val filesValues: Set[List[HouseholdFile]] = Set(List(), List(photoFromSusan), List(photoFromSusan, paperFromMargaret))
@@ -735,7 +744,12 @@ pure val sentValues: Set[HouseholdFile] = Set(photoFromSusan, paperFromMargaret,
 
 Nobody can list or open a file that was only announced. The bytes are sent on
 their own, up to 20 MB, which is also the most one file on the tablet may be;
-every other request keeps its 128 KB limit. The enclave counts and hashes what
+every other request keeps its 128 KB limit. The enclave reads the bytes only for
+the member who announced the file, and never more than were announced. While the
+bytes travel to or from the bucket nothing else in the household waits, so a slow
+upload cannot hold up a call for help; once they are stored the enclave checks
+again that the file is still wanted, and removes the bytes if it is not. The
+enclave counts and hashes what
 arrived and stores it only when both are what was announced. An upload that was
 cut off or changed on the way leaves the file unavailable, and the device sends
 it again. A file is checked against its hash once more each time it is opened.

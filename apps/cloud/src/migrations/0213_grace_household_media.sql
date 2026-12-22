@@ -10,6 +10,7 @@ CREATE TABLE IF NOT EXISTS grace_household_media (
   state TEXT NOT NULL CHECK (state IN ('MediaExpected', 'MediaAvailable', 'MediaQuarantined')),
   created_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
   available_at TIMESTAMPTZ,
+  object_id UUID NOT NULL UNIQUE DEFAULT gen_random_uuid(),
   PRIMARY KEY (household_id, media_id),
   CHECK ((content_type = 'application/pdf') = (kind = 'HouseholdPaper')),
   CHECK ((state = 'MediaAvailable') = (available_at IS NOT NULL))
@@ -25,6 +26,14 @@ CREATE TABLE IF NOT EXISTS grace_household_media_receipts (
   FOREIGN KEY (household_id, media_id) REFERENCES grace_household_media(household_id, media_id) ON DELETE CASCADE
 );
 
+CREATE TABLE IF NOT EXISTS grace_household_media_purges (
+  household_id TEXT NOT NULL REFERENCES grace_households(household_id) ON DELETE CASCADE,
+  object_id UUID NOT NULL,
+  media_id TEXT NOT NULL CHECK (media_id ~ '^[A-Za-z0-9-]{8,64}$'),
+  removed_at TIMESTAMPTZ NOT NULL DEFAULT NOW(),
+  PRIMARY KEY (household_id, object_id)
+);
+
 CREATE INDEX IF NOT EXISTS idx_grace_household_media_available
   ON grace_household_media (household_id, available_at DESC, media_id)
   WHERE state = 'MediaAvailable';
@@ -33,6 +42,8 @@ ALTER TABLE grace_household_media ENABLE ROW LEVEL SECURITY;
 ALTER TABLE grace_household_media FORCE ROW LEVEL SECURITY;
 ALTER TABLE grace_household_media_receipts ENABLE ROW LEVEL SECURITY;
 ALTER TABLE grace_household_media_receipts FORCE ROW LEVEL SECURITY;
+ALTER TABLE grace_household_media_purges ENABLE ROW LEVEL SECURITY;
+ALTER TABLE grace_household_media_purges FORCE ROW LEVEL SECURITY;
 
 DROP POLICY IF EXISTS grace_household_media_rls_select ON grace_household_media;
 CREATE POLICY grace_household_media_rls_select ON grace_household_media
@@ -116,7 +127,15 @@ CREATE POLICY grace_household_media_receipts_rls_insert ON grace_household_media
     AND app_current_actor_role() <> 'EnclaveSystem'
   );
 
-REVOKE ALL ON TABLE grace_household_media, grace_household_media_receipts FROM PUBLIC;
+DROP POLICY IF EXISTS grace_household_media_purges_rls ON grace_household_media_purges;
+CREATE POLICY grace_household_media_purges_rls ON grace_household_media_purges
+  FOR ALL
+  TO grace_app
+  USING (household_id = grace_current_household_id() AND app_current_actor_role() = 'EnclaveSystem')
+  WITH CHECK (household_id = grace_current_household_id() AND app_current_actor_role() = 'EnclaveSystem');
+
+REVOKE ALL ON TABLE grace_household_media, grace_household_media_receipts, grace_household_media_purges FROM PUBLIC;
 GRANT SELECT, INSERT, UPDATE, DELETE ON TABLE grace_household_media TO grace_app;
 GRANT SELECT, INSERT ON TABLE grace_household_media_receipts TO grace_app;
-REVOKE TRUNCATE ON TABLE grace_household_media, grace_household_media_receipts FROM grace_app, PUBLIC;
+GRANT SELECT, INSERT, DELETE ON TABLE grace_household_media_purges TO grace_app;
+REVOKE TRUNCATE ON TABLE grace_household_media, grace_household_media_receipts, grace_household_media_purges FROM grace_app, PUBLIC;

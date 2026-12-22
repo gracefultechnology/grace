@@ -13,7 +13,7 @@ import {
   mediaAnnounced,
   mostMediaBytes,
 } from "../gen/cloud__enclave.effect.vibe"
-import { createHttpHouseholdFileStore } from "./enclave/cryptoShred.egress.vibe"
+import { type HouseholdFileStore, createHttpHouseholdFileStore } from "./enclave/cryptoShred.egress.vibe"
 import { sha256HexBytes } from "./enclaveCrypto.ts"
 import { fileResponse, readBoundedBytes } from "./enclaveRequest.ts"
 import {
@@ -28,15 +28,21 @@ import {
 } from "./enclaveRoutesShared.vibe"
 import { type EnclaveDbClient, type EnclaveDbQueryable, type EnclaveEnv, type MediaBodySchema, decodeMediaBody, isHouseholdFileId } from "./enclaveSchemas.ts"
 import {
+  CallerMembershipDenied,
+  type HouseholdFilePurge,
+  HouseholdShreddedError,
   type ResolvedCaller,
   appendPersistedAudit,
   deleteHouseholdFile,
+  forgetHouseholdFilePurge,
   insertHouseholdFile,
   loadAvailableHouseholdFiles,
   loadFilesForAdmission,
   loadHouseholdFile,
+  loadHouseholdFilePurges,
   loadPhiEnclaveState,
   markHouseholdFileAvailable,
+  recordHouseholdFilePurge,
   recordHouseholdFileReceipt,
   withHouseholdTransaction,
 } from "./enclaveStore.vibe"
@@ -151,52 +157,79 @@ export effect function handleMediaPost(request: Request, db: EnclaveDbClient, ac
   return body.action === "received" ? try reportReceived(body, db, account) : try announceFile(body, db, account)
 }
 
+effect function removeStoredBytes(store: HouseholdFileStore, db: EnclaveDbClient, account: string, householdId: string, purges: readonly HouseholdFilePurge[]) {
+  try Effect.forEach(purges, (purge) => reachBucket(() => store.remove({ householdId, mediaId: purge.mediaId, objectId: purge.objectId })), { concurrency: 3, discard: true })
+  try withHouseholdTransaction(db, account, (caller, tx) => effect {
+    for (const { objectId } of purges) try forgetHouseholdFilePurge(tx, caller.householdId, objectId)
+  })
+}
+
 export effect function handleMediaContentPut(request: Request, url: URL, env: EnclaveEnv, db: EnclaveDbClient, account: string) {
   const mediaId = try fileIdFrom(url)
   const store = try requireFileStore(env)
-  const read = try promise(() => readBoundedBytes(request, mostMediaBytes))
-  if (read.kind === "too_large") throw new PayloadTooLarge({ maxBytes: mostMediaBytes })
+  const admitted = try withReadOnlyHousehold(db, account, (caller, tx) => effect {
+    const file = try loadHouseholdFile(tx, caller.householdId, mediaId)
+    if (file === undefined || file.sender !== caller.memberId || !maySendMedia(caller.actorRole, file.kind)) {
+      return { kind: "responded" as const, response: unknownFile(mediaId) }
+    }
+    if (file.state === "MediaQuarantined") {
+      const response = try auditedDeny(tx, caller.householdId, "Phi", "media.quarantined_bytes_refused", "AuditEnclaveService", 403, {
+        error: "media_quarantined",
+        mediaId,
+      })
+      return { kind: "responded" as const, response }
+    }
+    const { kmsKeyArn, kmsBoundToHousehold } = try loadPhiEnclaveState(tx, caller.householdId, env)
+    if (!kmsBoundToHousehold) throw new HouseholdFileStoreUnavailable({ reason: "household_key_unbound" })
+    return { kind: "expected" as const, householdId: caller.householdId, file, kmsKeyArn }
+  })
+  if (admitted.kind === "responded") return admitted.response
+  const { householdId, file, kmsKeyArn } = admitted
+  const read = try promise(() => readBoundedBytes(request, file.bytes))
+  if (read.kind === "too_large") throw new PayloadTooLarge({ maxBytes: file.bytes })
   if (read.kind === "invalid") throw new InvalidRequestBody({ detail: read.detail })
   const { bytes } = read
-  const hash = sha256HexBytes(bytes)
-  return try withHouseholdTransaction(
-    db,
-    account,
-    (caller, tx) => effect {
-      const file = try loadHouseholdFile(tx, caller.householdId, mediaId)
-      if (file === undefined || file.sender !== caller.memberId || !maySendMedia(caller.actorRole, file.kind)) return unknownFile(mediaId)
-      if (file.state === "MediaQuarantined") {
-        return try auditedDeny(tx, caller.householdId, "Phi", "media.quarantined_bytes_refused", "AuditEnclaveService", 403, {
-          error: "media_quarantined",
-          mediaId,
-        })
-      }
-      const state = mediaAfterBytes("MediaExpected", file.bytes, bytes.byteLength, hash === file.hash)
-      if (state !== "MediaAvailable") {
-        return enclaveJson(422, { error: "media_incomplete", mediaId, state: file.state, expectedBytes: file.bytes, arrivedBytes: bytes.byteLength })
-      }
-      if (file.state === "MediaAvailable") return enclaveJson(200, { mediaId, state: file.state })
-      const { householdId } = caller
-      const { kmsKeyArn, kmsBoundToHousehold } = try loadPhiEnclaveState(tx, householdId, env)
-      if (!kmsBoundToHousehold) throw new HouseholdFileStoreUnavailable({ reason: "household_key_unbound" })
-      try reachBucket(() => store.keep({ householdId, mediaId, kmsKeyArn, contentType: file.contentType, bytes }))
-      try markHouseholdFileAvailable(tx, householdId, mediaId)
-      const auditSeq = try recordFileAction(tx, caller, "media.available")
-      return enclaveJson(201, { mediaId, state, auditSeq })
-    },
-    { lock: "shared" },
-  )
+  const state = mediaAfterBytes("MediaExpected", file.bytes, bytes.byteLength, sha256HexBytes(bytes) === file.hash)
+  if (state !== "MediaAvailable") {
+    return enclaveJson(422, { error: "media_incomplete", mediaId, state: file.state, expectedBytes: file.bytes, arrivedBytes: bytes.byteLength })
+  }
+  if (file.state === "MediaAvailable") return enclaveJson(200, { mediaId, state: file.state })
+  const object = { householdId, mediaId, objectId: file.objectId }
+  try reachBucket(() => store.keep({ ...object, kmsKeyArn, contentType: file.contentType, bytes }))
+  const recorded = withHouseholdTransaction(db, account, (caller, tx) => effect {
+    const held = try loadHouseholdFile(tx, caller.householdId, mediaId)
+    if (held?.objectId !== file.objectId) {
+      try recordHouseholdFilePurge(tx, caller.householdId, { mediaId, objectId: file.objectId })
+      return undefined
+    }
+    if (held.state === "MediaAvailable") return enclaveJson(200, { mediaId, state: held.state })
+    try markHouseholdFileAvailable(tx, caller.householdId, mediaId)
+    const auditSeq = try recordFileAction(tx, caller, "media.available")
+    return enclaveJson(201, { mediaId, state, auditSeq })
+  }) catch effect (cause) => {
+    if (cause instanceof HouseholdShreddedError || cause instanceof CallerMembershipDenied) try reachBucket(() => store.remove(object))
+    throw cause
+  }
+  if (recorded !== undefined) return recorded
+  try removeStoredBytes(store, db, account, householdId, [{ mediaId, objectId: file.objectId }])
+  return unknownFile(mediaId)
 }
 
 export effect function handleMediaContentGet(url: URL, env: EnclaveEnv, db: EnclaveDbClient, account: string) {
   const mediaId = try fileIdFrom(url)
   const store = try requireFileStore(env)
-  return try withReadOnlyHousehold(db, account, (caller, tx) => effect {
+  const openable = () => withReadOnlyHousehold(db, account, (caller, tx) => effect {
     const file = try loadHouseholdFile(tx, caller.householdId, mediaId)
-    if (file === undefined || !mayOpenMedia(caller.actorRole, file.kind, file.state)) return unknownFile(mediaId)
-    const { householdId } = caller
-    const bytes = try reachBucket(() => store.open({ householdId, mediaId }))
-    if (sha256HexBytes(bytes) !== file.hash) throw new HouseholdFileStoreUnavailable({ reason: "stored_bytes_changed" })
+    return file !== undefined && mayOpenMedia(caller.actorRole, file.kind, file.state) ? { householdId: caller.householdId, file } : undefined
+  })
+  const asked = try openable()
+  if (asked === undefined) return unknownFile(mediaId)
+  const { householdId, file } = asked
+  const bytes = try reachBucket(() => store.open({ householdId, mediaId, objectId: file.objectId }))
+  if (sha256HexBytes(bytes) !== file.hash) throw new HouseholdFileStoreUnavailable({ reason: "stored_bytes_changed" })
+  return try withReadOnlyHousehold(db, account, (caller, tx) => effect {
+    const held = try loadHouseholdFile(tx, caller.householdId, mediaId)
+    if (held?.objectId !== file.objectId || !mayOpenMedia(caller.actorRole, held.kind, held.state)) return unknownFile(mediaId)
     try recordFileAction(tx, caller, "media.opened")
     return fileResponse(bytes, file.contentType)
   })
@@ -205,19 +238,28 @@ export effect function handleMediaContentGet(url: URL, env: EnclaveEnv, db: Encl
 export effect function handleMediaDelete(url: URL, env: EnclaveEnv, db: EnclaveDbClient, account: string) {
   const mediaId = try fileIdFrom(url)
   const store = try requireFileStore(env)
-  return try withHouseholdTransaction(db, account, (caller, tx) => effect {
-    const file = try loadHouseholdFile(tx, caller.householdId, mediaId)
-    if (file === undefined) return unknownFile(mediaId)
-    if (!mayRemoveMedia(caller.actorRole, file.sender === caller.memberId)) {
-      return try auditedDeny(tx, caller.householdId, "Phi", `media.remove_denied.${caller.actorRole}`, "AuditEnclaveService", 403, {
+  const taken = try withHouseholdTransaction(db, account, (caller, tx) => effect {
+    const { householdId } = caller
+    const file = try loadHouseholdFile(tx, householdId, mediaId)
+    if (file === undefined) {
+      const left = maySendMedia(caller.actorRole, "HouseholdPhoto") ? try loadHouseholdFilePurges(tx, householdId, mediaId) : []
+      if (!left.some((purge) => purge.mediaId === mediaId)) return { kind: "responded" as const, response: unknownFile(mediaId) }
+      return { kind: "removed" as const, householdId, purges: left, answer: { mediaId, removed: true } }
+    }
+    if (!mayRemoveMedia(caller.actorRole, file.kind, file.sender === caller.memberId)) {
+      const response = try auditedDeny(tx, householdId, "Phi", `media.remove_denied.${caller.actorRole}`, "AuditEnclaveService", 403, {
         error: "media_actor_denied",
         mediaId,
       })
+      return { kind: "responded" as const, response }
     }
-    const { householdId } = caller
     try deleteHouseholdFile(tx, householdId, mediaId)
-    try reachBucket(() => store.remove({ householdId, mediaId }))
+    try recordHouseholdFilePurge(tx, householdId, { mediaId, objectId: file.objectId })
     const auditSeq = try recordFileAction(tx, caller, "media.removed")
-    return enclaveJson(200, { mediaId, removed: true, auditSeq })
+    const purges = try loadHouseholdFilePurges(tx, householdId, mediaId)
+    return { kind: "removed" as const, householdId, purges, answer: { mediaId, removed: true, auditSeq } }
   })
+  if (taken.kind === "responded") return taken.response
+  try removeStoredBytes(store, db, account, taken.householdId, taken.purges)
+  return enclaveJson(200, taken.answer)
 }

@@ -293,6 +293,7 @@ describe(`The enclave schema (spec/platform/phiEnclave.md, "Story: Route PHI str
       try run("INSERT INTO grace_documents (household_id, document_id, doc_category, visibility_scope, ciphertext_blob) VALUES ($1, 'doc', 'GeneralDocument', 'CaregiverOnly', 'x')", [household])
       try run("INSERT INTO grace_household_media (household_id, media_id, sender_member_id, kind, name, content_type, byte_count, sha256_hex, state, available_at) VALUES ($1, 'photo-0001', 'primary', 'HouseholdPhoto', 'Lake.jpg', 'image/jpeg', 3, repeat('a', 64), 'MediaAvailable', NOW())", [household])
       try run("INSERT INTO grace_household_media_receipts (household_id, media_id, member_id, device_id) VALUES ($1, 'photo-0001', 'senior', 'tablet')", [household])
+      try run("INSERT INTO grace_household_media_purges (household_id, object_id, media_id) VALUES ($1, '55555555-5555-4555-8555-555555555555', 'photo-0002')", [household])
       try run("INSERT INTO grace_concierge_tasks (household_id, task_id, phase, care_plan_mode, context_slice, budget_cap_cents) VALUES ($1, 'task', 'Intake', 'Independent', 'NoSlice', 0)", [household])
       try run("INSERT INTO grace_concierge_voice_calls (household_id, call_ref) VALUES ($1, 'call')", [household])
       try run("INSERT INTO grace_calling_sessions (household_id, state_json) VALUES ($1, '{}'::jsonb)", [household])

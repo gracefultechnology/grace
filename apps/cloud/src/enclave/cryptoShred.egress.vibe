@@ -314,6 +314,7 @@ function householdBucket(env: EnclaveEnv): HouseholdBucket | undefined {
 export interface HouseholdFileKey {
   readonly householdId: string
   readonly mediaId: string
+  readonly objectId: string
 }
 
 export interface HouseholdFileStore {
@@ -332,7 +333,7 @@ export function createHttpHouseholdFileStore(env: EnclaveEnv): HouseholdFileStor
   ) => {
     const response = await bucket.send({
       method,
-      url: new URL(`${bucket.path}/households/${encodeURIComponent(file.householdId)}/media/${encodeURIComponent(file.mediaId)}`, bucket.url),
+      url: new URL(`${bucket.path}/households/${encodeURIComponent(file.householdId)}/media/${encodeURIComponent(file.mediaId)}/${encodeURIComponent(file.objectId)}`, bucket.url),
       ...content,
       timeoutMs: MEDIA_TIMEOUT_MS,
     })

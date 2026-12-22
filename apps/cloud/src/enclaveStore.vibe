@@ -1810,13 +1810,17 @@ export effect function insertHouseholdFile(db: EnclaveDbQueryable, householdId: 
   )
 }
 
+export type StoredHouseholdFile = HouseholdFile & { readonly objectId: string }
+
 export effect function loadHouseholdFile(db: EnclaveDbQueryable, householdId: string, mediaId: string) {
   const row = (try dbQuery(
     db,
-    `SELECT ${HOUSEHOLD_FILE_COLUMNS} FROM grace_household_media WHERE household_id = $1 AND media_id = $2`,
+    `SELECT ${HOUSEHOLD_FILE_COLUMNS}, object_id::text AS object_id FROM grace_household_media WHERE household_id = $1 AND media_id = $2`,
     [householdId, mediaId],
   )).rows[0]
-  return row === undefined ? undefined : try decodeHouseholdFile(row)
+  if (row === undefined) return undefined
+  const stored: StoredHouseholdFile = { ...(try decodeHouseholdFile(row)), objectId: try decodeText(row, "object_id") }
+  return stored
 }
 
 export effect function loadAvailableHouseholdFiles(db: EnclaveDbQueryable, householdId: string) {
@@ -1861,7 +1865,38 @@ export effect function recordHouseholdFileReceipt(db: EnclaveDbQueryable, househ
 }
 
 export effect function deleteHouseholdFile(db: EnclaveDbQueryable, householdId: string, mediaId: string) {
-  try dbQuery(db, "DELETE FROM grace_household_media WHERE household_id = $1 AND media_id = $2", [householdId, mediaId])
+  const removed = try dbQuery(db, "DELETE FROM grace_household_media WHERE household_id = $1 AND media_id = $2 RETURNING media_id", [householdId, mediaId])
+  if (removed.rows.length !== 1) {
+    throw new EnclaveDbError({ operation: "delete_household_file", detail: `expected one row, removed ${String(removed.rows.length)}` })
+  }
+}
+
+export interface HouseholdFilePurge {
+  readonly mediaId: string
+  readonly objectId: string
+}
+
+export effect function recordHouseholdFilePurge(db: EnclaveDbQueryable, householdId: string, { mediaId, objectId }: HouseholdFilePurge) {
+  try dbQueryAsEnclaveSystem(
+    db,
+    "INSERT INTO grace_household_media_purges (household_id, object_id, media_id) VALUES ($1, $2, $3) ON CONFLICT DO NOTHING",
+    [householdId, objectId, mediaId],
+  )
+}
+
+export effect function loadHouseholdFilePurges(db: EnclaveDbQueryable, householdId: string, mediaId: string) {
+  const { rows } = try dbQueryAsEnclaveSystem(
+    db,
+    "SELECT media_id, object_id::text AS object_id FROM grace_household_media_purges WHERE household_id = $1 ORDER BY (media_id = $2) DESC, removed_at ASC LIMIT 20",
+    [householdId, mediaId],
+  )
+  const purges: HouseholdFilePurge[] = []
+  for (const row of rows) purges.push({ mediaId: try decodeText(row, "media_id"), objectId: try decodeText(row, "object_id") })
+  return purges as readonly HouseholdFilePurge[]
+}
+
+export effect function forgetHouseholdFilePurge(db: EnclaveDbQueryable, householdId: string, objectId: string) {
+  try dbQueryAsEnclaveSystem(db, "DELETE FROM grace_household_media_purges WHERE household_id = $1 AND object_id = $2", [householdId, objectId])
 }
 
 export effect function loadCallingState(db: EnclaveDbQueryable, householdId: string): Call!EnclaveDbError {
