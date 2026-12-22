@@ -1509,8 +1509,6 @@ jobs:
         run: pnpm all //#gen @repo/app#build --concurrency=4 --continue=dependencies-successful --summarize --log-order=stream
       - id: verify-tasks
         if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
-        env:
-          VIBESTACK_CI_SKIP_TESTS: "1"
         run: pnpm all //#check --only --continue --concurrency=2 --summarize --log-order=stream -- --frozen
       - name: Verify external service emulators and QA story status
         if: ${{ !cancelled() && steps.setup.outcome == 'success' && steps.verify-tasks.outcome == 'success' }}
