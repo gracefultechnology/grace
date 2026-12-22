@@ -399,7 +399,7 @@ it("Connect the email I already use", async () => {
   mounted = tabletView(unlinked);
   await mounted.render();
   await openEmailSettings();
-  await expect.element(page.getByText("Also Hotmail, Live and MSN · Not ready yet")).toBeVisible();
+  await expect.element(page.getByText("Also Hotmail, Live, MSN and Microsoft 365 · Not ready yet")).toBeVisible();
   await expect.element(page.getByText("If yours isn’t ready yet, you can still read it on its own website.")).toBeVisible();
   for (const company of ["Outlook", "Yahoo", "iCloud", "AOL", "Other email"]) await expect.element(tile(company)).not.toBeInTheDocument();
   await tap(tile("Gmail"));

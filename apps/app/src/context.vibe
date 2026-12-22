@@ -157,6 +157,7 @@ const problems: Record<Problem, string> = {
   TwoStepNeeded: "Their email company refused the password because it also asks for a code at each sign-in. You cannot see what they typed: a special password for apps, made on the company’s own website, usually works instead.",
   ServersRefused: "Their email company did not accept the mail server settings.",
   SignInUnfinished: "Signing in at their email company was not finished.",
+  WorkplaceMustApprove: "Their workplace or school does not let people connect Grace to its email until the person who looks after email there approves Grace. Trying again will not help before that.",
   AlreadyOnTablet: "That email is already on the tablet.",
   EmailWaiting: "That email cannot be removed yet: an email from it still waits in Outbox."
 }

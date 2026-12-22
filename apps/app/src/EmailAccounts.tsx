@@ -30,6 +30,7 @@ const lookups = { NotLookedUp: undefined, LookingUp: "looking", LookupFound: "fo
 const notices: Partial<Record<Problem, string>> = {
   AlreadyOnTablet: "This email is already on the tablet.",
   SignInUnfinished: "Signing in wasn’t finished. You can try again.",
+  WorkplaceMustApprove: "Your workplace must approve Grace first. Ask the person who looks after email there.",
 };
 
 function header(page: AccountPage, registry: Accounts, shown: Account | undefined): { pageTitle?: string; backLabel?: string } {

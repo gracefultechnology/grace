@@ -11,7 +11,8 @@ Each account’s mail and calendar live in their own [mailbox](./email.md) and
 [calendar view](./calendarView.md), one of each per account, so an account’s
 status (connected, needs sign-in, getting its email) is read from its mailbox
 and never stored twice here. The provider’s sign-in page belongs to the
-provider: the tablet frames it with Cancel and learns only the outcome. The
+provider: the tablet frames it with Cancel, or opens it in her browser and
+waits with Cancel, and learns only the outcome. The
 display name ("Gmail", "Gmail (margaret2)", "Riverview") is composed by the
 shell, because the model has no string building; this module keeps names
 distinct. Account colours, the companies’ names, order and tiles, the sign-in
@@ -48,7 +49,7 @@ type Account = { id: int, provider: Provider, address: str, name: str, colour: i
 type LastFrom = { recipient: str, account: int }
 type AccountPage = AccountList | AddAccount | OtherEmailPage | MailServersPage | AccountDetail
 type SignInStage = NotSigningIn | ProviderPage | CheckingOther | CheckingServers
-type Problem = NoProblem | ListedProvider | PasswordRefused | AppPasswordNeeded | TwoStepNeeded | ServersRefused | SignInUnfinished | AlreadyOnTablet | EmailWaiting
+type Problem = NoProblem | ListedProvider | PasswordRefused | AppPasswordNeeded | TwoStepNeeded | ServersRefused | SignInUnfinished | WorkplaceMustApprove | AlreadyOnTablet | EmailWaiting
 type Leaving = { provider: Provider, address: str }
 type Lookup = NotLookedUp | LookingUp | LookupFound | LookupMissed
 type SignIn = { stage: SignInStage, provider: Provider, renewing: int, attempt: int, domain: str, lookup: Lookup, incoming: str, outgoing: str }
@@ -132,9 +133,15 @@ pure val offeredValues: Set[List[Provider]] =
 Choosing an offered Gmail, Outlook, Yahoo, iCloud or AOL opens that company’s
 own page as a new attempt; Other email opens the Other email form instead.
 Cancel closes the page, and a restart closes any page left open, both as a new
-attempt, so a late answer from the old one changes nothing. The page answers
-Allowed with the address and what she allowed, Cancelled, or Refused when she
-could not finish. Allowed adds the address as a new account and shows it; for
+attempt, so a late answer from the old one changes nothing. A company may
+require its page to open in her own browser. The tablet then waits with
+Cancel until she finishes there and is brought back; coming back to Grace
+earlier leaves it waiting, so she can look up a code. The page answers
+Allowed with the address and what she allowed, Cancelled, Refused when she
+could not finish, or that her workplace must approve Grace first. That last
+answer has its own words, because trying again cannot help. Access a company
+gave in an answer the tablet does not take is ended again at that company.
+Allowed adds the address as a new account and shows it; for
 the same address as the account she is signing in to again it renews that
 account instead, and a company’s page closed any other way leaves that account
 as it was and ends signing in again; an address already on the tablet as
@@ -142,8 +149,12 @@ another account is refused with "This email is already on the tablet." New
 accounts take a colour by their place in the list.
 
 ```quint
-type SheetOutcome = Allowed | Cancelled | Refused
+type SheetOutcome = Allowed | Cancelled | Refused | NeedsApproval
 type SheetReport = { attempt: int, outcome: SheetOutcome, address: str, granted: Use }
+pure def unfinishedProblem(outcome: SheetOutcome): Problem =
+  if (outcome == Refused) SignInUnfinished
+  else if (outcome == NeedsApproval) WorkplaceMustApprove
+  else NoProblem
 pure def nextAttempt(s: SignIn): SignIn = { ...noSignIn, attempt: s.attempt + 1 }
 pure def closed(s: SignIn): SignIn =
   { ...s, stage: NotSigningIn, renewing: if (s.stage == ProviderPage) 0 else s.renewing }
@@ -188,13 +199,16 @@ pure def canSheetResult(a: Accounts, sheet: SheetReport, name: str, by: AccountA
   (sheet.outcome == Allowed implies mayAdmit(a, sheet.address, name))
 pure def sheetResult(a: Accounts, sheet: SheetReport, name: str, by: AccountActor): Accounts =
   if (sheet.outcome == Allowed) admitted(a.signIn.provider, a, sheet.address, name, sheet.granted, "")
-  else { ...a, signIn: closed(a.signIn), problem: if (sheet.outcome == Refused) SignInUnfinished else NoProblem }
+  else { ...a, signIn: closed(a.signIn), problem: unfinishedProblem(sheet.outcome) }
 pure def lawStaleSignInCannotConnect(a: Accounts, sheet: SheetReport, name: str, by: AccountActor): bool =
   sheet.attempt != a.signIn.attempt implies not(canSheetResult(a, sheet, name, by))
 pure def lawAnotherAccountsAddressIsRefused(a: Accounts, sheet: SheetReport, name: str, by: AccountActor): bool =
   (canSheetResult(a, sheet, name, by) and sheet.outcome == Allowed and accountWith(a, sheet.address).id != 0 and
     accountWith(a, sheet.address).id != a.signIn.renewing) implies
     sheetResult(a, sheet, name, by).accounts == a.accounts and sheetResult(a, sheet, name, by).problem == AlreadyOnTablet
+pure def lawAWorkplaceRefusalKeepsItsReason(a: Accounts, sheet: SheetReport, name: str, by: AccountActor): bool =
+  (canSheetResult(a, sheet, name, by) and sheet.outcome == NeedsApproval) implies
+    (sheetResult(a, sheet, name, by).accounts == a.accounts and sheetResult(a, sheet, name, by).problem == WorkplaceMustApprove)
 pure def stepAccountsGrowOnlyFromASignIn(before: Accounts, via: str, after: Accounts): bool =
   after.accounts.every(x => before.accounts.some(y => y.id == x.id) or
     via == "sheetResult" or via == "otherResult" or via == "serversResult")
@@ -202,6 +216,7 @@ pure def stepAttemptNeverMovesBack(before: Accounts, after: Accounts): bool =
   after.signIn.attempt >= before.signIn.attempt and after.nextId >= before.nextId
 pure def sometimesProviderPageOpen(a: Accounts): bool = a.signIn.stage == ProviderPage
 pure def sometimesSignInUnfinished(a: Accounts): bool = a.problem == SignInUnfinished
+pure def sometimesWorkplaceMustApprove(a: Accounts): bool = a.problem == WorkplaceMustApprove
 pure def sometimesAlreadyOnTablet(a: Accounts): bool = a.problem == AlreadyOnTablet
 pure def sometimesTwoAccounts(a: Accounts): bool = a.accounts.length() >= 2
 ```
@@ -691,6 +706,7 @@ pure val sheetValues: Set[SheetReport] =
   Set(1, 2, 3, 4, 5).map(n => { attempt: n, outcome: Allowed, address: "margaret@gmail.com", granted: allowedUse })
     .union(Set(1, 2, 3, 4, 5).map(n => { attempt: n, outcome: Allowed, address: "margaret@outlook.com", granted: allowedUse }))
     .union(Set(1, 2, 3, 4).map(n => { attempt: n, outcome: Refused, address: "", granted: allowedUse }))
+    .union(Set(1, 2).map(n => { attempt: n, outcome: NeedsApproval, address: "", granted: allowedUse }))
     .union(Set(1, 2, 3).map(n => { attempt: n, outcome: Cancelled, address: "", granted: allowedUse }))
 pure val checkValues: Set[OtherReport] =
   Set(1, 2, 3, 4, 5).map(n => { attempt: n, outcome: OtherAllowed, address: "margaret@riverview.net" })
