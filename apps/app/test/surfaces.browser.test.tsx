@@ -332,6 +332,8 @@ it("Photos slideshow/counter/share/delete-undo and Documents read-aloud/share/de
   let entries = library;
   let held: string | undefined;
   let restoreRefused = true;
+  let intake = "too_large";
+  const refuse = () => Promise.reject(Object.assign(new Error("The file was refused"), { code: intake }));
   const stored = (id: string) => entries.some((entry) => entry.id === id) ? Promise.resolve(bytes.get(id) ?? "") : Promise.reject(new Error("No such file on the device"));
 
   const runtime = await mountOnline({
@@ -344,7 +346,10 @@ it("Photos slideshow/counter/share/delete-undo and Documents read-aloud/share/de
         held = undefined;
         return Promise.resolve();
       },
-      list: () => Promise.resolve({ entries }),
+      list: () => Promise.resolve({ entries, damaged: 1 }),
+      pick: refuse,
+      capture: refuse,
+      commit: () => Promise.reject(new Error("A refused file is never kept")),
       preview: async ({ id, page: pageNo }) => ({ id, page: pageNo, image: `data:image/jpeg;base64,${await stored(id)}` }),
       content: async ({ id }) => ({ id, mimeType: "image/jpeg", data: await stored(id) }),
       remove: ({ id }) => {
@@ -367,7 +372,43 @@ it("Photos slideshow/counter/share/delete-undo and Documents read-aloud/share/de
   await signInToGrace(runtime);
 
   await openHomeApp(3, /^Photos\b/, "Photos");
-  await act(() => userEvent.click(page.getByRole("button", { name: "Roses.jpg" })));
+  const press = (name: string) => act(() => userEvent.click(page.getByRole("button", { name, exact: true })));
+  const choose = (name: string) => act(() => userEvent.click(page.getByRole("menuitemradio", { name, exact: true })));
+  const roses = page.getByRole("button", { name: "Roses.jpg" });
+  // spec/app/files.md, "Opening and retrying load the authoritative local library"
+  await expect.element(page.getByText("One saved file is damaged and can’t be shown.")).toBeVisible();
+  await expect.element(roses).toBeVisible();
+
+  // spec/app/files.md, "She can narrow the list on screen by who sent it, when it was saved and what it is"
+  await press("Sent by: From anyone");
+  await choose("From David");
+  await expect.element(page.getByRole("button", { name: "Recital.jpg" })).toBeVisible();
+  expect(roses.query()).toBeNull();
+  await press("Saved: All dates");
+  await choose("This week");
+  await expect.element(page.getByText("Nothing here fits that.")).toBeVisible();
+  await press("Show all");
+  await expect.element(roses).toBeVisible();
+
+  // spec/app/files.md, "A file that cannot be added says why in one plain line"
+  const line = (text: string) => page.getByRole("status").filter({ hasText: text });
+  const tooLarge = line("This file can’t be added because it is over 20 MB.");
+  const noCameraYet = line("Grace can’t use the camera yet. Turn on Camera for Grace in the tablet’s settings.");
+  await press("Add a photo");
+  await expect.element(tooLarge).toBeVisible();
+  const dismiss = tooLarge.getByRole("button", { name: "Close" });
+  await expect.element(dismiss).toHaveAttribute("data-story", 'spec/app/files.md, "Story: Save, share and remove the chosen file"');
+  await expect.element(dismiss).toHaveAttribute("data-quint", "dismissRefusal");
+  await act(() => userEvent.click(dismiss));
+  await expect.element(tooLarge).not.toBeInTheDocument();
+  intake = "camera_refused";
+  await press("Take photo");
+  await expect.element(noCameraYet).toBeVisible();
+  intake = "cancelled";
+  await press("Take photo");
+  await expect.element(noCameraYet).not.toBeInTheDocument();
+
+  await act(() => userEvent.click(roses));
   await expect.element(page.getByText("Photo 1 of 2")).toBeVisible();
   await act(() => userEvent.click(page.getByRole("button", { name: "Next photo" })));
   await expect.element(page.getByText("Photo 2 of 2")).toBeVisible();
@@ -402,7 +443,22 @@ it("Photos slideshow/counter/share/delete-undo and Documents read-aloud/share/de
   await act(() => userEvent.click(page.getByRole("button", { name: "Close Photos" })));
   await openHomeApp(3, /^Photos\b/, "Photos");
   await expect.element(recital).toBeVisible();
-  await act(() => userEvent.click(page.getByRole("button", { name: "Close Photos" })));
+  // spec/app/files.md, "Ordinary words find a file by its name, who sent it, what it was about, its kind and when it was saved"
+  const find = async (words: string) => {
+    await act(() => userEvent.fill(page.getByRole("textbox", { name: "Find a file" }), words));
+    await press("Find");
+  };
+  await find("passport");
+  await expect.element(page.getByText("Nothing matched ‘passport’. Try fewer words, or the name of who sent it.")).toBeVisible();
+  await find("the photo from Susan");
+  await expect.element(roses).toHaveAttribute("aria-current", "true");
+  await expect.element(recital).not.toHaveAttribute("aria-current");
+  await find("summary from the clinic");
+  await expect.element(page.getByRole("button", { name: /Clinic Summary\.pdf/ })).toBeVisible();
+  intake = "locked_paper";
+  await press("Add a file");
+  await expect.element(line("This paper can’t be added because it is locked with a password.")).toBeVisible();
+  await act(() => userEvent.click(page.getByRole("button", { name: "Close Documents" })));
 
   await openHomeApp(6, /^Documents\b/, "Documents");
   await act(() => userEvent.click(page.getByRole("button", { name: /Clinic Summary\.pdf/ })));

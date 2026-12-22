@@ -1295,6 +1295,7 @@ it('Take a photo for an email on the tablet (spec/app/files.md, "A photo taken o
   const lease = crypto.randomUUID();
   const taken = { id: crypto.randomUUID(), kind: "photo", name: "Garden.jpg", savedAt: Date.now(), pages: 0 };
   let entries: (typeof taken)[] = [];
+  let cameraAllowed = false;
   localStorage.clear();
   localStorage.setItem("accounts", JSON.stringify(connected(initial, "Gmail", gmail, "Gmail")));
   onTestFinished(() => localStorage.clear());
@@ -1306,7 +1307,7 @@ it('Take a photo for an email on the tablet (spec/app/files.md, "A photo taken o
       list: () => Promise.resolve({ entries }),
       preview: ({ id, page: shown }) => Promise.resolve({ id, page: shown, image: `data:image/jpeg;base64,${jpeg}` }),
       content: ({ id }) => Promise.resolve({ id, mimeType: "image/jpeg", data: jpeg }),
-      capture: () => Promise.resolve(taken),
+      capture: () => cameraAllowed ? Promise.resolve(taken) : Promise.reject(Object.assign(new Error("Camera permission was declined"), { code: "camera_refused" })),
       commit: ({ id }) => { entries = [taken]; return Promise.resolve({ id }); },
       saveAttachments: () => Promise.reject(new Error("No mail attachment is saved in this journey")),
       remove: () => Promise.reject(new Error("No photo is removed in this journey")),
@@ -1324,6 +1325,11 @@ it('Take a photo for an email on the tablet (spec/app/files.md, "A photo taken o
   await expect.element(email(/Main St Clinic/)).toBeVisible();
   await writeTo("Susan");
   await act(() => userEvent.fill(subject(), "The garden"));
+  await click(page.getByRole("button", { name: "Attach" }));
+  await click(page.getByRole("menuitem", { name: "Take a photo" }));
+  // spec/app/files.md, "A file that cannot be added says why in one plain line"
+  await expect.element(page.getByText("Grace can’t use the camera yet. Turn on Camera for Grace in the tablet’s settings.")).toBeVisible();
+  cameraAllowed = true;
   await click(page.getByRole("button", { name: "Attach" }));
   await click(page.getByRole("menuitem", { name: "Take a photo" }));
   await expect.element(page.getByRole("button", { name: "Remove Garden.jpg" })).toBeVisible();

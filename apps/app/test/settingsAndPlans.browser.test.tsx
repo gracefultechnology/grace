@@ -167,22 +167,24 @@ it('Find a saved file and replace the request before Files loads (spec/app/files
   const tap = (name: string) => act(() => userEvent.click(page.getByRole("button", { name, exact: true })));
   await tap("Ask Grace");
   const request = 'Find the file "Lunch notes".';
-  const offer = async (index: number) => {
+  const lunchNotes = { kind: "findFile", tab: "Documents", query: "Lunch notes" };
+  const offer = async (index: number, actions: (typeof lunchNotes & { person?: string })[]) => {
     await act(() => userEvent.fill(page.getByRole("textbox", { name: "Message to Grace" }), request));
     await tap("Send");
     await expect.poll(() => sentTurn(requests[index]?.body).said).toBe(request);
     await answer(index, { text: "You can find it in Files.", isQuestion: false, answers: [],
-      actions: [{ kind: "findFile", tab: "Documents", query: "Lunch notes" }] });
+      actions });
     await expect.element(page.getByRole("button", { name: "Find in Files", exact: true })).toBeVisible();
   };
-  await offer(0);
+  await offer(0, [lunchNotes]);
   ownerScope = "b".repeat(64);
   await tap("Find in Files");
   await expect.element(page.getByRole("button", { name: "Find in Files", exact: true })).not.toBeInTheDocument();
   expect(runtime.runSync(workspace.get()).device.surface).toBe("Home");
   expect(reads).toHaveLength(1);
   ownerScope = "a".repeat(64);
-  await offer(1);
+  // spec/app/files.md, "Grace's file search reply action binds only the person-admitted search step"
+  await offer(1, [lunchNotes, { ...lunchNotes, query: "Tax return" }, { ...lunchNotes, person: "David" }]);
   expect(reads).toHaveLength(1);
   await tap("Find in Files");
   await expect.poll(() => reads.length).toBe(3);
