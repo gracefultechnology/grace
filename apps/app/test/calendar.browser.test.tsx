@@ -1313,6 +1313,7 @@ it("A reminder whose timer stood still is found within half a minute while Grace
 
 // spec/app/calendarView.md, "Reminder native bridge calls use only GraceReminders and admitted calendar steps"
 // spec/app/setup.md, "Household requests belong to the account signed in when they were asked"
+// spec/app/calendar.md, "A sleeping tablet looks for changed reminders about every fifteen minutes"
 it("An offline household keeps private alarm times during startup and refreshes after reconnecting", async () => {
   const { now } = localReminderClock();
   const schedules: AlarmSchedule[] = [];
@@ -1327,6 +1328,7 @@ it("An offline household keeps private alarm times during startup and refreshes 
   let refused = 0;
   let revision = 1;
   let cleared = 0;
+  const rings = new Set<() => void>();
   const runtime = ManagedRuntime.make(application(undefined, undefined, {
     native: true,
     enclaveOrigin: "https://enclave.grace.test",
@@ -1349,7 +1351,14 @@ it("An offline household keeps private alarm times during startup and refreshes 
         return reply({ householdId });
       },
     },
-    reminders: { ...alarmReceiver(schedules), clearTabletDue: () => { cleared += 1; return Promise.resolve(); } },
+    reminders: {
+      ...alarmReceiver(schedules),
+      clearTabletDue: () => { cleared += 1; return Promise.resolve(); },
+      addListener: (event, listener) => {
+        if (event === "tabletDue") rings.add(listener);
+        return Promise.resolve({ remove: () => { rings.delete(listener); return Promise.resolve(); } });
+      },
+    },
   }).pipe(Layer.provideMerge(Layer.effectDiscard(TestClock.setTime(now)).pipe(Layer.provideMerge(TestClock.layer())))));
   await mount(runtime);
   const owner = await runtime.runPromise(Effect.service(CarePlatform));
@@ -1372,7 +1381,7 @@ it("An offline household keeps private alarm times during startup and refreshes 
   expect((await read()).reminders[0].title).toBe("Walk in the park");
   await expect.poll(() => cleared).toBe(1);
   revision = 2;
-  await act(() => runtime.runPromise(TestClock.adjust("16 seconds")));
+  await act(() => { rings.forEach((listener) => { listener(); }); return Promise.resolve(); });
   await expect.poll(latest).toEqual({ account, alarms: [visit] });
   expect((await read()).reminders).toEqual([]);
   await expect.poll(async () => (await read()).companionEvents).toEqual([{ ...sharedVisit, householdId }]);

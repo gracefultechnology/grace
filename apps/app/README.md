@@ -519,7 +519,9 @@ screen on" special access. If Grace has not appeared after five seconds it light
 PIN, password or pattern keeps the sheet behind the lock screen. On any other tablet it starts no activity:
 a due reminder posts to the silent `grace-reminders-due-chimed` channel and chimes, with a full-screen intent
 where Android allows `USE_FULL_SCREEN_INTENT`, and a due appointment keeps the usual channel and its sound.
-An alarm that rings while she is in front, and each return to the front, sends her page `tabletDue`; the
+While she is not in front, `GraceReminderRefreshJob` asks the household about every fifteen minutes for the
+`tabletAlarms` beside its reminders and writes only those times; Android decides when a job runs, so a late
+change can miss a sleeping tablet. An alarm that rings while she is in front, and each return to the front, sends her page `tabletDue`; the
 page reads the clock again and calls `clearTabletDue` once the sheet shows or no reminder is due.
 Notifications need `POST_NOTIFICATIONS`, which the engine asks for at the first reminder. The engine
 keeps its reminders, with their revisions, in its own preferences file; the routes of notification

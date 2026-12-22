@@ -91,11 +91,12 @@ public class GraceRecordStorePlugin extends Plugin {
   return nextRevision;
  }
 
- private File record(PluginCall call) {
-  String name = call.getString("name", "");
+ static File record(Context context, String name) {
   if (!RECORDS.contains(name) && !name.matches("guided-task-[a-f0-9]{64}")) throw new IllegalArgumentException("Unknown record " + name);
-  return new File(folder(getContext(), "records"), name + ".json");
+  return new File(folder(context, "records"), name + ".json");
  }
+
+ private File record(PluginCall call) { return record(getContext(), call.getString("name", "")); }
 
  @PluginMethod public void read(PluginCall call) {
   IO.execute(() -> {

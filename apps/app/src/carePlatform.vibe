@@ -1443,7 +1443,9 @@ effect function watchCareSchedules(
   }
 
   if (enclave.configured && pollIntervalMs > 0) {
-    try fork.scoped Stream.runForEach(Stream.drop(Stream.tick(Duration.millis(Math.max(15000, pollIntervalMs))), 1), () => effect {
+    // spec/app/calendar.md, "A sleeping tablet looks for changed reminders about every fifteen minutes"
+    const looks = Stream.merge(Stream.drop(Stream.tick(Duration.millis(Math.max(15000, pollIntervalMs))), 1), tabletAlarms(reminderPlugin))
+    try fork.scoped Stream.runForEach(looks, () => effect {
       if (!boundary.reminders) try gate.withPermits(1)(waiting.claim())
       const reach = try Ref.get(householdReachRef)
       if (reach.status !== "HouseholdConnected") return

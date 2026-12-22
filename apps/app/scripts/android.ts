@@ -16,6 +16,7 @@ import { generateAndroidConsumerHost } from "@elizaos/os/android/consumer-host.m
 import { manifestFacts, parseApkSignerDigest } from "@elizaos/os";
 import { resolveAndroidSdkRoot, resolveJavaHome } from "@elizaos/os/android/toolchain.ts";
 import config, { androidPaths, CloudProfile, cloudProfiles, standaloneProfile } from "../capacitor.config.ts";
+import { lookEveryMs } from "../gen/app__calendar.ts";
 import { chimeFloorPercent, dueArrivalMs, dueDisplayMs } from "../gen/app__notices.ts";
 import { agentRestMs, lowBatteryIdleMs, lowBatteryPercent, recoveredBatteryPercent } from "../gen/app__shell.ts";
 import { nightEndsHour, nightStartsHour, wakeRetryLimit, wakeRetryMs } from "../gen/app__wake.ts";
@@ -708,6 +709,7 @@ function buildAndroid({
         { name: "DUE_ARRIVAL_MS", type: "int" as const, value: dueArrivalMs },
         { name: "DUE_DISPLAY_MS", type: "int" as const, value: dueDisplayMs },
         { name: "CHIME_FLOOR_PERCENT", type: "int" as const, value: chimeFloorPercent },
+        { name: "REMINDER_LOOK_EVERY_MS", type: "int" as const, value: lookEveryMs },
         ...Object.entries({
           CLOUD_PROFILE: cloudProfile, CLOUD_ENVIRONMENT: selected.environment, CLOUD_API_ORIGIN: selected.apiOrigin,
           CLOUD_WEB_ORIGIN: selected.webOrigin, CLOUD_CALLBACK_PATH: selected.callbackPath,

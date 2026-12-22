@@ -661,12 +661,19 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
       })
       try expectDeep(saved.status, 200)
       const caregiver = () => invokeRoute({ method: "GET", path, account: primary })
-      try owner("bad/zone")
+      try expectDeep((try owner("bad/zone")).body.tabletAlarms, undefined)
       const unlinked = (try caregiver()).body
       try expectDeep([unlinked.tabletWatches, unlinked.tabletDay], [undefined, undefined])
       const linked = try owner("America/New_York")
       try expectDeep(linked.body.serverNowMs, try Clock.currentTimeMillis, "The server reports the test clock")
       try expectDeep([linked.body.tabletWatches, linked.body.revision], [undefined, saved.body.revision])
+      // spec/app/calendar.md, "A sleeping tablet looks for changed reminders about every fifteen minutes"
+      const firstWalk = Date.parse("2024-12-09T13:00:00Z")
+      const asks = (at: number) => [{ at, weekly: true }, { at: at + 30 * 60_000, weekly: true }]
+      try expectDeep(linked.body.tabletAlarms, [0, 1, 2, 3, 4, 5, 6].flatMap((n) => [
+        ...asks(firstWalk + n * 86_400_000), ...(n === 1 ? asks(Date.parse("2024-12-11T00:00:00Z")) : []),
+      ]), "The tablet's alarms are times only, in the tablet's own zone")
+      try expectDeep((try caregiver()).body.tabletAlarms, undefined, "Only her tablet is given its alarms")
       // spec/companion/todayDigest.md, "Only her reminders and appointments enter Today, each within the care plan's detail, and a health score never does"
       try expectDeep((try caregiver()).body.tabletDay, "2024-12-09", "Companion reads the tablet's own day")
       const dueMin = Date.parse("2024-12-09T13:00:00Z") / 60_000

@@ -1,5 +1,6 @@
 package technology.graceful.grace;
 
+import ai.eliza.plugins.securestore.nativeonly.CloudDeviceAccount;
 import ai.eliza.plugins.securestore.nativeonly.JsonCredentialSlots;
 import android.app.AlarmManager;
 import android.app.Notification;
@@ -12,6 +13,7 @@ import android.os.Build;
 import java.io.File;
 import java.time.Instant;
 import java.time.ZoneId;
+import java.util.Objects;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -109,6 +111,64 @@ final class TabletReminderAlarms {
    var current = owner(context, account);
    String pending = preservePlans && !account.isEmpty() ? store(context).read(KEY) : null;
    update(context, scheduleFor(current, alarms, pending));
+  }
+ }
+
+ // spec/app/calendar.md, "A sleeping tablet looks for changed reminders about every fifteen minutes"
+ enum Look { KEEP, TAKE, CLEAR }
+
+ static Look afterLook(int status, boolean answersWait, boolean ringing, boolean changedMeanwhile) {
+  if (answersWait || ringing || changedMeanwhile) return Look.KEEP;
+  return status == 200 ? Look.TAKE : status == 403 ? Look.CLEAR : Look.KEEP;
+ }
+
+ static boolean ringing(String held, long now) throws Exception {
+  if (held == null) return false;
+  var saved = new JSONObject(held).getJSONArray("alarms");
+  for (int i = 0; i < saved.length(); i++) if (saved.getJSONObject(i).getLong("at") <= now) return true;
+  return false;
+ }
+
+ static JSONObject lookedFor(String owner, JSONArray plans, String held) throws Exception {
+  var times = new JSONArray();
+  for (int i = 0; i < plans.length(); i++) {
+   var item = plans.getJSONObject(i);
+   times.put(new JSONObject().put("at", item.getLong("at")).put("weekly", item.getBoolean("weekly")));
+  }
+  if (held != null) {
+   var previous = new JSONObject(held);
+   if (owner.equals(previous.getString("owner"))) {
+    var saved = previous.getJSONArray("alarms");
+    for (int i = 0; i < saved.length(); i++) {
+     var item = saved.getJSONObject(i);
+     if (item.optBoolean("fixed")) times.put(item);
+    }
+   }
+  }
+  return new JSONObject().put("owner", owner).put("alarms", times).put("zone", ZoneId.systemDefault().getId());
+ }
+
+ private static boolean answersWait(Context context) throws Exception {
+  String waiting = GraceRecordStorePlugin.load(GraceRecordStorePlugin.record(context, "reminders")).value();
+  return waiting != null && !waiting.isEmpty();
+ }
+
+ static void look(Context context) throws Exception {
+  CloudDeviceAccount.Session session;
+  String held;
+  synchronized (GracePasswordsOwner.class) {
+   session = GracePasswordsOwner.stableSession(context);
+   held = store(context).read(KEY);
+  }
+  if (session == null || BuildConfig.ENCLAVE_API_ORIGIN.isBlank() || answersWait(context)) return;
+  var reply = GraceEnclaveRequest.send(context, session.accountId(), "GET", "/api/product/enclave/reminders", null);
+  if (reply.status() >= 500) throw new IllegalStateException("The household did not answer");
+  var plans = reply.status() == 200 ? new JSONObject(reply.body()).optJSONArray("tabletAlarms") : new JSONArray();
+  synchronized (GracePasswordsOwner.class) {
+   if (plans == null || !session.equals(GracePasswordsOwner.stableSession(context)) || GraceRemindersPlugin.isForeground(context)) return;
+   boolean changed = !Objects.equals(held, store(context).read(KEY));
+   if (afterLook(reply.status(), answersWait(context), ringing(held, System.currentTimeMillis()), changed) == Look.KEEP) return;
+   update(context, lookedFor(ManagedCalendarReminders.ownerPrefix(session), plans, held));
   }
  }
 

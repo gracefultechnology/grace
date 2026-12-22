@@ -1274,6 +1274,10 @@ pure val cancelAppointmentAction: AgentAction = { name: "cancelAppointment", mac
 Android keeps one schedule for general reminders and saved appointments on
 this tablet. It receives only the owner's alarm times, whether each repeats
 weekly and whether it stays at a fixed instant when the time zone changes.
+While Grace is not in front, Android may look for the owner's reminder times
+itself and keeps the same three things
+([calendar](./calendar.md), "A sleeping tablet looks for changed reminders
+about every fifteen minutes").
 An appointment uses its committed alert instant. A draft cannot replace it.
 Turning off its alert, changing the saved time or deleting it updates that
 schedule without cancelling other reminders. Google handles its own events

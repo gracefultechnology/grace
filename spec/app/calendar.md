@@ -704,6 +704,62 @@ pure def sometimesAskedAgain(c: Calendar): bool = c.outcome.asked == maxAsked
 pure def sometimesLaterTwice(c: Calendar): bool = c.outcome.snoozes == maxSnoozes
 ```
 
+### A sleeping tablet looks for changed reminders about every fifteen minutes
+
+While Grace is not in front, Android lets her look at the household's
+reminders about every fifteen minutes, whenever the tablet has internet, so a
+reminder Susan adds, moves or removes on her phone changes the alarms of a
+tablet that sleeps. The household works out the times in the tablet's own time
+zone by the same rule Grace uses when she is awake, and the tablet keeps only
+those times and whether each comes back weekly: no title and no name.
+Appointments saved on the tablet keep their alarms, and the look also brings
+the alerts for her Google appointments up to date.
+
+A look that finds no answer keeps the alarms as they are, and so does a
+sign-in that has lapsed. A household that refuses this account clears its
+reminders' alarms. While an answer or change of hers is still waiting on the
+tablet, while an alarm is just ringing, when Grace herself changed the alarms
+during the look and while Grace saves power, a look changes nothing. When an
+alarm rings or she comes back to the front, Grace asks the household at once
+rather than waiting for her next regular look.
+
+Android decides when a sleeping tablet may look, and in a long sleep that can
+be hours apart. So a change made shortly before the reminder's time can come
+too late: the old time may ring and find nothing due, and a new time may be
+asked only at the second asking or when she next opens Grace. Companion never
+says a change has already reached the tablet.
+
+```quint
+pure val lookEveryMs: int = 900000
+type AlarmLook = KeepAlarms | TakeAlarms | ClearAlarms
+pure def alarmsAfterLook(reply: HouseholdReply, answersWait: bool, alarmRinging: bool, changedMeanwhile: bool): AlarmLook =
+  if (answersWait or alarmRinging or changedMeanwhile or reply == NoReplyYet) KeepAlarms
+  else if (reply == RefusedReply) ClearAlarms
+  else TakeAlarms
+pure def asksAtItsTime(dayState: OutcomeState, startsAt: int, clockNow: int): bool =
+  dayState == Upcoming and startsAt > clockNow
+pure def asksOnceMore(dayState: OutcomeState, timesAsked: int, startsAt: int, laterUntil: int, clockNow: int): bool =
+  Set(Upcoming, Reminded, Snoozed).contains(dayState) and timesAsked < maxAsked and
+  startsAt + reaskAfter > laterUntil and startsAt + reaskAfter > clockNow
+pure def repeatsFromNextWeek(comesBack: bool, dayState: OutcomeState, startsAt: int, clockNow: int): bool =
+  comesBack and (startsAt <= clockNow or dayState != Upcoming)
+pure val dayStateValues = Set(Upcoming, Reminded, Snoozed, Done, Skipped, Missed)
+pure val timesAskedValues = Set(0, 1, 2)
+pure val startsAtValues = Set(0, 10, 1800000, 3600000)
+pure val laterUntilValues = Set(0, 900010, 1800010, 2700000)
+pure val clockNowValues = Set(0, 9, 10, 1800009, 1800010, 3600000)
+pure def lawALookNeverUndoesHerAnswer(reply: HouseholdReply, answersWait: bool, alarmRinging: bool, changedMeanwhile: bool): bool =
+  (answersWait or alarmRinging or changedMeanwhile) implies alarmsAfterLook(reply, answersWait, alarmRinging, changedMeanwhile) == KeepAlarms
+pure def lawAFailedLookKeepsTheAlarms(answersWait: bool, alarmRinging: bool, changedMeanwhile: bool): bool =
+  alarmsAfterLook(NoReplyYet, answersWait, alarmRinging, changedMeanwhile) == KeepAlarms
+pure def lawAnAnsweredDaySetsNoAlarm(timesAsked: int, startsAt: int, laterUntil: int, clockNow: int): bool =
+  Set(Done, Skipped, Missed).forall(answered =>
+    not(asksAtItsTime(answered, startsAt, clockNow)) and not(asksOnceMore(answered, timesAsked, startsAt, laterUntil, clockNow)))
+pure def lawNoAlarmIsSetForThePast(dayState: OutcomeState, timesAsked: int, startsAt: int, laterUntil: int, clockNow: int): bool =
+  (asksAtItsTime(dayState, startsAt, clockNow) implies startsAt > clockNow) and
+  (asksOnceMore(dayState, timesAsked, startsAt, laterUntil, clockNow) implies startsAt + reaskAfter > clockNow)
+```
+
 ### Her voice counts only while Grace is listening
 
 A spoken I did it counts only within 20 seconds of Grace asking, while she

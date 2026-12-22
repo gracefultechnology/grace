@@ -13,14 +13,15 @@ import java.util.HashMap;
 import java.util.HashSet;
 import java.io.File;
 import java.util.Locale;
-import java.util.concurrent.Executor;
+import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+import java.util.concurrent.Future;
 import org.json.JSONArray;
 import org.json.JSONObject;
 
 final class ManagedCalendarReminders {
  static final String PREFIX = "owned-calendar-";
- private static final Executor WORK = Executors.newSingleThreadExecutor();
+ private static final ExecutorService WORK = Executors.newSingleThreadExecutor();
  record ApprovedReminder(String id, String title, long fireAt, String binding) {}
  record LocalReminder(String id, String status, long alarmAt) {
   boolean terminal() { return "completed".equals(status) || "cancelled".equals(status); }
@@ -47,9 +48,9 @@ final class ManagedCalendarReminders {
   } catch (Exception denied) { return false; }
  }
 
- static void reconcile(Context input) {
+ static Future<?> reconcile(Context input) {
   var context = input.getApplicationContext();
-  WORK.execute(() -> {
+  return WORK.submit(() -> {
    try { reconcileOwner(context); }
    catch (Exception unavailable) { }
    GraceRemindersPlugin.managedDueChanged();

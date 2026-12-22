@@ -1,5 +1,5 @@
 // spec/companion/sharedCalendar.md, "Story: Add an appointment or a reminder Margaret sees on her tablet"; spec/platform/wellnessAndEnrichment.md, "Story: Offer senior-paced proactive daily check-ins respecting quiet hours, snooze and opt-out"; spec/platform/deviceHardening.md, "Story: Verify platform attestation before issuing mTLS leases and block cleartext traffic"; spec/platform/nonSamdGuardrails.md, "Story: Export B2B clinician questionnaires strictly unscored and raw-capture-only"
-import { familyAlerts, tabletWatches } from "./reminderClock.vibe"
+import { familyAlerts, tabletAlarms, tabletWatches } from "./reminderClock.vibe"
 import {
   DeviceHardeningRejected,
   DeviceHardeningService,
@@ -63,7 +63,7 @@ function reportedZone(request: Request): string | undefined {
   return timeZone && timeZone.length <= 80 && Option.isSome(DateTime.makeZoned(0, { timeZone })) ? timeZone : undefined
 }
 
-// spec/companion/notifications.md, "Story: Tell Susan when a reminder isn't answered"; spec/companion/todayDigest.md, "Only her reminders and appointments enter Today, each within the care plan's detail, and a health score never does"
+// spec/companion/notifications.md, "Story: Tell Susan when a reminder isn't answered"; spec/companion/todayDigest.md, "Only her reminders and appointments enter Today, each within the care plan's detail, and a health score never does"; spec/app/calendar.md, "A sleeping tablet looks for changed reminders about every fifteen minutes"
 export effect function handleRemindersGet(request: Request, env: EnclaveEnv, db: EnclaveDbClient, account: string) {
   const zone = reportedZone(request)
   const serverNowMs = try Clock.currentTimeMillis
@@ -86,6 +86,7 @@ export effect function handleRemindersGet(request: Request, env: EnclaveEnv, db:
       ...(loaded.timeZone && caller.actorRole === "PrimaryCaregiver"
         ? { tabletWatches: tabletWatches(loaded.reminders, loaded.timeZone, serverNowMs, loaded.tabletSeenMs ?? 0) }
         : {}),
+      ...(contact ? { tabletAlarms: tabletAlarms(loaded.reminders, zone, serverNowMs) } : {}),
       reminders: loaded.reminders,
     })
   })
