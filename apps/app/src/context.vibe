@@ -519,8 +519,9 @@ export type Help = "connectEmail" | "mailServers" | "addToCalendar" | "connectWi
 function gmailHelp(registry: Registry, { setUp, google }: EmailAccess): string {
   if (google?.tag === "ConnectGoogle") return " For Gmail, they tap Connect Gmail and Calendar in Settings › Email & calendar."
   if (google?.tag === "GoogleAccount") return google.offered ? " If their Gmail stopped working, they tap Reconnect Google in Settings › Email & calendar." : ""
+  if (google === undefined && isOffered(registry, "Gmail")) return ""
   if (!setUp) return " For Gmail, Grace is set up first in Settings › Account; then Email & calendar has the button that connects it."
-  return google === undefined && !isOffered(registry, "Gmail") ? " For Gmail, they open Settings › Account, because the tablet cannot reach their Grace account’s Google connection right now." : ""
+  return google === undefined ? " For Gmail, they open Settings › Account, because the tablet cannot reach their Grace account’s Google connection right now." : ""
 }
 
 export function helpWith(need: Help, registry: Registry, access: EmailAccess): string {
