@@ -2,7 +2,7 @@ import type { ReactNode } from "react";
 import { House, Settings, Volume2, Wifi } from "lucide-react";
 import { expect, fn, userEvent, within } from "storybook/test";
 import type { ComponentMeta } from "vibestack/stories";
-import { AccountOverview } from "./AccountOverview.tsx";
+import { AccountFacts } from "./AccountFacts.tsx";
 import { AskGraceButton } from "./AskGraceButton.tsx";
 import { EmailAccountList } from "./EmailAccountList.tsx";
 import { twoAccounts } from "./EmailAccountList.meta.tsx";
@@ -110,7 +110,7 @@ export const meta: ComponentMeta<SettingsAppProps> = {
     Account: {
       page: "account",
       pages: appPages,
-      children: <AccountOverview access="active" account="margaret.s@example.com" mailConnected support="help@example.com" onSignOut={fn()} />,
+      children: <AccountFacts facts={[{ label: "Signed in", value: "margaret.s@example.com" }, { label: "Subscription", value: "Active" }, { label: "Renews on", value: "January 15, 2027" }]} />,
     },
   },
   decorator: (story) => onTablet(story, "Settings"),

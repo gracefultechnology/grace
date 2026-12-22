@@ -265,6 +265,9 @@ function actLine(t){return `<div class="act">${ICON.check}${esc(t)}</div>`;}
 function noteMsg(n,cut){return gmsg(cut?esc(n.replace(/[.,;:!?…]+$/,''))+'— <span class="stn">Interrupted</span>':esc(n)+(/[.!?…]$/.test(n)?'':'.'));}
 function fitFour(el){const LIM=ROWS_CAP-24;const ws=words(el.dataset.full);let i=0;const put=k=>{const t=ws.slice(k).join(' ');el.innerHTML=(k>0?'<span class="lead">…</span>':'')+esc(k>0?t.charAt(0).toLowerCase()+t.slice(1):t);};put(0);while(el.offsetHeight>LIM&&i<ws.length-1){i++;put(i);}}
 const sysMsg=e=>`<div class="gline"><div class="gb sys" data-proto-id="grace-offline-bubble">${TAIL_L}<span class="gtxt">${esc(e.sys)}</span><button class="a-btn" data-netfix>${netBtn()}</button></div></div>`;
+const NEEDS={refused:['SignInAgainNeeded','Your Grace sign-in is no longer accepted. Sign in again to talk with Grace.','Sign in again'],ended:['PlanLapsed','Your Grace plan has ended, so she can’t talk with you.','See my plan'],due:['PaymentFailed','A payment for Grace didn’t go through. She still works for now.','Fix the payment'],unpaid:['PlanNotPaid','Your Grace plan isn’t paid, so she can’t talk with you.','Fix the payment'],used:['AllowanceUsed','Grace has used up her talking and answers for now.','See my plan']};
+const acctNeed=()=>typeof X==='undefined'?null:NEEDS[X.me.refused?'refused':X.me.plan]||null;
+const needMsg=n=>`<div class="gline"><div class="gb sys" data-proto-id="grace-account-need" role="status">${TAIL_L}<span class="gtxt">${esc(n[1])}</span><button class="a-btn" data-needfix data-story='spec/app/setup.md, "Story: Know when my Grace account needs me"' data-quint="accountNeedAction">${n[2]}</button></div></div>`;
 const sysNow=()=>typeof X!=='undefined'&&!X.online&&S.sys&&S.sys.drop===X.drop?S.sys:null;
 const waitMsg=(t,i)=>`<div class="uline"><div class="ub">${TAIL_R}${esc(t)}</div></div><div class="waitl">Waiting to send<button data-wx="${i}">Remove</button></div>`;
 function pastEntry(e){if(e.act)return actLine(e.act);let p='';if(e.user)p+=umsg(e.user);if(e.note)p+=noteMsg(e.note,e.cut);if(e.partial)return p+gmsg(esc(e.partial.replace(/[.!?]+$/,''))+'— <span class="stn">Interrupted</span>');
@@ -307,7 +310,7 @@ function renderGrace(){
   const chipHtml=chipsOn?`<div class="sugg${S.listening?' fade':''}" data-sugg="1">`+chips.map((c,i)=>ends?endChip(c,i):uchip(c,`data-chip="${i}"`)).join('')+'</div>':'';
   if(chipsOn)h+=chipHtml;
   if(S.starting)h+=`<div role="status" data-story='spec/app/workspace.md, "Story: Leave and return without hidden work"' data-quint="gettingReady">${gmsg('One moment, I’m getting ready.')}</div>`;
-  (S.queue||[]).forEach((t,i)=>{h+=waitMsg(t,i);});{const sy=sysNow();if(sy)h+=sysMsg(sy);}
+  (S.queue||[]).forEach((t,i)=>{h+=waitMsg(t,i);});{const sy=sysNow();if(sy)h+=sysMsg(sy);const an=acctNeed();if(X.online&&an&&an[0]!=='PaymentFailed')h+=needMsg(an);}
   const box=$('msgs'),sz=(S.expanded?'e':'c'),stick=box.scrollHeight-box.scrollTop-box.clientHeight<24||box.dataset.n!==String(h.length)||box.dataset.sz!==sz;box.innerHTML=h;box.dataset.n=String(h.length);box.dataset.sz=sz;sizeCompact();if(!S.expanded&&!S._userScrolled&&!S._touch){S._prog=true;focusMsg();hideAbove();requestAnimationFrame(()=>{S._prog=false;});} /* same frame as the new words: older messages never flash */{const sc=$('scur');sc.style.visibility=S.expanded&&!sc.classList.contains('top')?'hidden':'';}
   const cr=$('crow');cr.hidden=true;cr.innerHTML='';$('gwin').classList.toggle('haschips',!!chipsOn);
   box.querySelectorAll('.gtxt.four[data-full]').forEach(fitFour);drawChips(box);
@@ -891,7 +894,7 @@ document.querySelectorAll('[data-receipt]').forEach(b=>b.addEventListener('click
 document.querySelectorAll('[data-chipstyle]').forEach(b=>b.addEventListener('click',()=>{const g=b.dataset.chipstyle==='glass';$('screen').classList.toggle('chips-glass',g);document.querySelectorAll('[data-chipstyle]').forEach(x=>x.setAttribute('aria-checked',String(x===b)));}));
 $('restartB').addEventListener('click',()=>{S.sound=VDEF;dropAct();stopTTS();stopListening();clearTimeout(workTimer);ctl?.abort();
   setTimeout(startPulse,300);Object.assign(S,{closedMid:false,resumeOffer:false,left:false,task:false,mini:false,paid:false,offer:null,watch:null,showOffered:false,openOffered:false,addrTyping:null,view:'home',browserClosed:true,open:false,started:false,g:null,user:null,kb:null,kbField:null,history:[],log:[],liveIdx:0,expanded:false,lastUser:null,page:'newtab',hist:['newtab'],hi:0,site:{username:'margaret.h',password:'',amount:null,date:'',err:''},guide:null,cursor:null,tipGiven:false,pendingEvents:[]});
-  Object.assign(X,{online:true,cause:null,netCheck:null,ntc:null,outX:false,netBan:false,netBanX:false});Object.assign(S,{micNet:false,pend:null,_up:false,queue:[],sys:null,resume:null,_offPage:false,_retry:false});X.wifi.steps=false;pendingAfter=null;field.value='';render();});
+  Object.assign(X,{online:true,cause:null,netCheck:null,ntc:null,outX:false,needX:null,netBan:false,netBanX:false});Object.assign(S,{micNet:false,pend:null,_up:false,queue:[],sys:null,resume:null,_offPage:false,_retry:false});X.wifi.steps=false;pendingAfter=null;field.value='';render();});
 var AXREADY=false;
 const AXP={retry:'<path d="M21 12a9 9 0 1 1-3-6.7L21 8"/><path d="M21 3v5h-5"/>',folder:'<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',image:'<rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.1-3.1a2 2 0 0 0-2.8 0L6 21"/>',back:'<path d="m12 19-7-7 7-7"/><path d="M19 12H5"/>',x:'<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',plus:'<path d="M12 5v14"/><path d="M5 12h14"/>',minus:'<path d="M5 12h14"/>',chevR:'<path d="m9 18 6-6-6-6"/>',chevL:'<path d="m15 18-6-6 6-6"/>',
  clock:'<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>',pin:'<path d="M20 10c0 6-8 12-8 12s-8-6-8-12a8 8 0 0 1 16 0Z"/><circle cx="12" cy="10" r="3"/>',users:'<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/>',
@@ -999,8 +1002,9 @@ function sendWaiting(){const q=S.queue||[];if(!X.online||!S.open||!q.length)retu
 function resumeGrace(){if((S.queue||[]).length){sendWaiting();return;}const q=S.resume;S.resume=null;if(!q||!X.online||!S.open||S.g||S.user||field.value.trim())return;
  if(q.say){q.say.partial=null;S.liveIdx=S.log.length;S.g={text:q.say.text,words:words(q.say.text),idx:0,state:'speaking',record:false,at:q.say};render();playFrom(0);}
  else if(q.ask){S.lastUser=q.ask;S.liveIdx=S.log.length;S._retry=true;ask(q.ask+'\n\n[The internet dropped before you answered this. Answer it now, in words only.]',true);}}
+function needFix(){X.pop=null;drawPop();S.view='settings';X.set.page='Account';if(S.open){S.expanded=false;hideGrace();}else render();}
 function netFix(){X.pop=null;drawPop();Object.assign(X.wifi,{join:null,detail:null,forgetAsk:null,steps:noInet()});X.netCheck=null;S.view='settings';X.set.page='Wi-Fi';if(S.open){S.expanded=false;hideGrace();}else render();}
-$('msgs').addEventListener('click',e=>{if(e.target.closest('[data-netfix]'))netFix();const w=e.target.closest('[data-wx]');if(w){S.queue.splice(+w.dataset.wx,1);if(!S.queue.length)S.sys=null;render();}});
+$('msgs').addEventListener('click',e=>{if(e.target.closest('[data-netfix]'))netFix();if(e.target.closest('[data-needfix]'))needFix();const w=e.target.closest('[data-wx]');if(w){S.queue.splice(+w.dataset.wx,1);if(!S.queue.length)S.sys=null;render();}});
 $('pg').addEventListener('click',e=>{if(e.target.closest('[data-netfix]'))netFix();});
 function acNeeds(){return !mailAccs().length||X.acc.list.some(a=>(a.mail||a.cal)&&!a.ok);}
 function railWifi(){{const st=document.querySelector('.rail [data-rail="Settings"]');if(st){let d=st.querySelector('.ndot');if(acNeeds()&&!d){d=document.createElement('span');d.className='ndot';d.setAttribute('aria-hidden','true');st.appendChild(d);}else if(!acNeeds()&&d)d.remove();}}const t=document.querySelector('.rail [data-rail="Wi-Fi"]');if(!t)return;const W=X.wifi,cur=X.online&&W&&W.nets.find(x=>x.n===W.cur),sig=['no','weak','good','strong'];
@@ -1030,6 +1034,7 @@ function drawBanner(){const b=$('axBan');if(X.sleep){b.innerHTML='';X._nk='';ret
  if(!n){const now=Date.now(),C=[];X.ann=X.ann||{};
   if(X.banner)C.push({stay:1,n:{i:axi('bell',30,2.2),c:'',t:ev?ev.title:'Reminder',l:ev?dRel(ev.day)+' at '+tLab(ev.start)+' · Main St clinic':'',b:[['See details','bandetail',1]],x:'bandismiss'}});
   if(!X.online&&X.netBan&&!X.netBanX&&!told&&!says)C.push({k:'net:'+X.cause,n:{i:netMark(30),c:'',t:noInet()?'Connected, but no internet':'No internet right now',l:'Grace and email need it.',b:[[noInet()?'Get help':'Connect','fixwifi',1]],x:'netbanx'}});
+  {const an=acctNeed();if(an&&X.needX!==an[0]&&X.online&&!S.open&&!(S.view==='settings'&&X.set.page==='Account'))C.push({k:'need:'+an[0],n:{i:axi('alert',30,2.2),c:'err',t:an[1],l:'',b:[[an[2],'needfix',1]],x:'needx'}});}
   if(out&&!X.outX&&X.online)C.push({k:'out:'+out.id,n:{i:axi('alert',30,2.2),c:'err',t:out.name+' needs you to sign in',l:'New email won’t come in until you do.',b:[['Sign in','acresign:'+out.id,1]],x:'outx'}});
   if(!mailAccs().length&&!X.addX&&!S.open&&S.view==='home')C.push({k:'add',n:{i:axi('mail',30,2.2),c:'',t:'Add your email',l:'Then your messages, appointments and photos show up here.',b:[['Add email','addemail',1]],x:'addx'}});
   for(const c of C){if(c.stay){n=c.n;break;}const t=X.ann[c.k]??(X.ann[c.k]=now);if(now-t<10000){n=c.n;clearTimeout(X._annT);X._annT=setTimeout(()=>{X._nk='';drawBanner();},10050-(now-t));break;}}}
@@ -1323,9 +1328,9 @@ function meFmt(d){return d.length>6?`(${d.slice(0,3)}) ${d.slice(3,6)}-${d.slice
 function meCheck(){return axi('check',24,3);}
 const PLANS={included:['Active','Grace is free. You won’t be charged.'],renews:['Active','Renews on January 15'],ending:['Active','Ends on January 15'],used:['Active','Used up until January 15'],due:['Payment didn’t go through','Works until December 28'],unpaid:['Not paid',''],ended:['Ended','Ended on December 15']};
 function mePage(){const M=X.me,plan=PLANS[M.plan]||PLANS.included;
- if(M.refused)return `<div class="a-panel" role="status" data-story='spec/app/setup.md, "Story: Sign in to Grace and manage my subscription"'><div class="a-b">Your Grace sign-in is no longer accepted. Sign in again to talk with Grace.</div></div>
-  <div class="a-btns" style="margin-top:22px"><button class="a-btn prom" data-ax="meagain">Sign in again</button></div>`;
- if(meDone())return `<div class="a-h2">Signed in</div>
+ const an=acctNeed(),say=an?`<div class="a-panel" role="status" data-story='spec/app/setup.md, "Story: Know when my Grace account needs me"' data-quint="accountNeedWords" style="margin-bottom:22px"><div class="a-b">${an[1]}</div></div>`:'';
+ if(M.refused)return say+`<div class="a-btns"><button class="a-btn prom" data-ax="meagain">Sign in again</button></div>`;
+ if(meDone())return say+`<div class="a-h2">Signed in</div>
   <div class="me-row"><span style="display:flex;color:var(--primary)">${axi('users',28,2)}</span><div><div class="rt">${esc(M.num)}</div><div class="rs">Your mobile number</div></div></div>
   <div class="me-row" data-story='spec/app/setup.md, "Story: Sign in to Grace and manage my subscription"'><span style="display:flex;color:var(--primary)">${axi(plan[0]==='Active'?'check':'alert',28,2.4)}</span><div><div class="rt">Subscription</div>${plan[1]?`<div class="rs">${plan[1]}</div>`:''}</div><span class="me-ok"${plan[0]==='Active'?'':' style="color:var(--muted-foreground)"'}>${plan[0]}</span></div>
   <div class="a-btns" style="margin-top:22px"><button class="a-btn warn" data-ax="meout">Sign out</button></div>`;
@@ -1616,12 +1621,14 @@ function axClick(e){const t=e.target.closest('[data-ax]');if(!t)return;const [k,
   case 'toastx':clearTimeout(X._tt);$('axToast').classList.remove('on');X.mail.undo=null;return;
   case 'addemail':S.view='settings';X.set.page='Email & calendar';X.acc.page='add';break;
   case 'addx':X.addX=true;drawBanner();return;
+  case 'needfix':X.needX=(acctNeed()||[])[0];needFix();return;
+  case 'needx':X.needX=(acctNeed()||[])[0];drawBanner();return;
   case 'outx':X.outX=true;drawBanner();return;
   case 'ntcx':X.ntc=null;X.mail.undo=null;clearTimeout(X._tt);drawBanner();return;
   case 'popclose':X.pop=null;drawPop();render();return;
   default:return;}
  e.stopPropagation();render();}
-document.addEventListener('click',e=>{const nb=e.target.closest('#axBan .nb');if(!nb)return;const k=nb.dataset.ax.split(':')[0];if(X.ntc){X.ntc=null;clearTimeout(X._tt);}else if(k==='fixwifi')X.netBanX=true;else if(k==='acresign')X.outX=true;else X.banner=null;X._nk='';setTimeout(drawBanner,0);},true);
+document.addEventListener('click',e=>{const nb=e.target.closest('#axBan .nb');if(!nb)return;const k=nb.dataset.ax.split(':')[0];if(X.ntc){X.ntc=null;clearTimeout(X._tt);}else if(k==='fixwifi')X.netBanX=true;else if(k==='acresign')X.outX=true;else if(k!=='needfix')X.banner=null;X._nk='';setTimeout(drawBanner,0);},true);
 document.addEventListener('click',e=>{if(e.target.closest('#awin,#axPop,#axBan,#axScrim,#axToast'))axClick(e);},true);
 document.addEventListener('input',e=>{const el=e.target.closest('[data-axin]');if(!el)return;const k=el.dataset.axin,v=el.value,M=X.mail;
  if(k==='title'||k==='where'){X.cal.form[k]=v;const s=$('ahdr').querySelector('[data-ax="formsave"]');if(s)s.setAttribute('aria-disabled',String(!X.cal.form.title.trim()));return;}
@@ -1691,7 +1698,7 @@ $('nbInet').addEventListener('click',()=>netDown('inet'));
 {$('ntNoMail').addEventListener('click',()=>{const A=X.acc;if(A.list.length){A.saved=A.list;A.list=[];}else if(A.saved){A.list=A.saved;A.saved=null;}$('ntNoMail').textContent=A.list.length?'No email yet':'Email comes back';render();});$('ntOut').addEventListener('click',()=>{const a=X.acc.list[0];if(a){a.ok=!a.ok;X.outX=false;render();}});$('ntOk').addEventListener('click',()=>axToast('Saved to Files'));$('ntUndo').addEventListener('click',()=>axToast('Moved to Trash',1));$('ntErr').addEventListener('click',()=>notice({i:axi('alert',30,2.2),c:'err',t:'Your email wasn’t sent',l:'Something went wrong. It’s still in Drafts.',b:[['Try again','ntcx',1]],x:'ntcx'}));}
 {let q=0;const Q=['What will the weather be like?','Remind me to bring my glasses to the doctor','How much is my Chase bill?','Thank you, Grace'];$('nbAsk').addEventListener('click',()=>{if(field.value.trim())return send();const t=Q[q++%Q.length];let k=0;clearInterval(X._ty);X._ty=setInterval(()=>{field.value=t.slice(0,++k);dock();if(k>=t.length){clearInterval(X._ty);renderGrace();setTimeout(send,500);}},28);});}
 $('nbRem').addEventListener('click',()=>{X.banner='rem';render();});
-$('nbDay').addEventListener('click',()=>{X.netBanX=false;X.outX=false;X.addX=false;X.ann={};X._nk='';render();});
+$('nbDay').addEventListener('click',()=>{X.netBanX=false;X.outX=false;X.needX=null;X.addX=false;X.ann={};X._nk='';render();});
 $('nbTalk').addEventListener('click',()=>{if(S.kb)closeKb();if(!S.mic)S.mic=true;speakAsMargaret('And remind me to bring my glasses to the eye doctor');});
 $('axRemB').addEventListener('click',()=>{X.banner='rem';if(S.view!=='home'){axToast('Reminder: '+esc(X.cal.events[0].title)+' '+dRel(X.cal.events[0].day).toLowerCase()+' at '+tLab(X.cal.events[0].start));}render();});
 
@@ -1823,7 +1830,7 @@ function applyHashRoute(){
  if(!h)return;
  stopTTS();stopListening();clearTimeout(workTimer);if(S.kb)closeKb();
  clearTimeout(X._nb);clearTimeout(X._nt);clearTimeout(X._tt);
- X.pop=null;X.sleep=false;X.guide=null;X.banner=null;X.online=true;X.cause=null;X.fix=false;X.netBan=false;X.netBanX=false;X.netCheck=null;X.ntc=null;X.outX=false;X.addX=false;X.ann={};X._nk='';
+ X.pop=null;X.sleep=false;X.guide=null;X.banner=null;X.online=true;X.cause=null;X.fix=false;X.netBan=false;X.netBanX=false;X.netCheck=null;X.ntc=null;X.outX=false;X.needX=null;X.addX=false;X.ann={};X._nk='';
  X.cal.detail=null;X.cal.form=null;X.cal.dlg=null;X.cal.pick=null;
  X.mail.read=null;X.mail.compose=null;X.mail.viewer=null;X.mail.pdf=null;
  X.files.view=null;X.files.pdf=null;

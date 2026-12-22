@@ -17,7 +17,8 @@ import type { Pace } from "../gen/app__preferences.ts";
 import { billUnderWay } from "../gen/app__prep.ts";
 import type { Connectivity } from "../gen/app__shell.ts";
 import { networkStepEvent, networkStepWords } from "./noInternet.ts";
-import { mayReadManaged, type Setup } from "../gen/app__setup.ts";
+import { accountNeedAction, accountNeedStopsGrace, accountNeedWords, mayReadManaged, type Setup } from "../gen/app__setup.ts";
+import { useAccountNeed } from "./needs.ts";
 import { activeTab, tabUrl } from "../gen/app__browser.ts";
 import { mailAccounts } from "../gen/app__accounts.ts";
 import { safeLocation, websiteCodeHelp } from "./walkthrough.schema.ts";
@@ -200,6 +201,18 @@ function Outage({ conversation, connectivity, onConnect, onRemove }: {
         <GraceBubble tone="system" role="status" action={<GraceBubbleAction onClick={onConnect}>{networkStepWords(connectivity)}</GraceBubbleAction>}>{conversation.outage}</GraceBubble>
       )}
     </>
+  );
+}
+
+// spec/app/setup.md, "Each state has one sentence and one action"
+function AccountNeedMessage() {
+  const { need, open } = useAccountNeed();
+  if (!accountNeedStopsGrace(need)) return null;
+  return (
+    <GraceBubble tone="system" role="status"
+      action={<GraceBubbleAction data-story='spec/app/setup.md, "Story: Know when my Grace account needs me"' data-quint="accountNeedAction" onClick={open}>{accountNeedAction(need)}</GraceBubbleAction>}>
+      {accountNeedWords(need)}
+    </GraceBubble>
   );
 }
 
@@ -944,6 +957,7 @@ function GracePanel({ top, open, onClosed, onHeightChange }: { top: number; open
           {!hasPlan && <WalkthroughSection workspace={workspace} canAbandon={can(abandon)} onContinue={() => void continueWalkthrough()} onAbandon={endTask} />}
           {!resolvedSuperseded && commitmentCard}
           <Outage conversation={conversation} connectivity={device.connectivity} onConnect={connectWifi} onRemove={(position, text) => interact({ tag: "RemoveWaiting", position, text })} />
+          {device.connectivity === "Online" && <AccountNeedMessage />}
           {answers.length > 0 && <AnswerChips>{answers.map((text) => <AnswerChip key={text} onClick={() => void say({ tag: "ChooseAnswer", token: conversation.generation, text })}>{text}</AnswerChip>)}</AnswerChips>}
           {unanswered && (gettingReady
             ? <PageText role="status" data-story='spec/app/workspace.md, "Story: Leave and return without hidden work"' data-quint="gettingReady">{startingNotice(conversation.draft)}</PageText>

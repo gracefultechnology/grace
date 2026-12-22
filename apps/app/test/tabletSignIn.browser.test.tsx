@@ -11,15 +11,23 @@ import { testRidesFixture } from "./careFixtures.ts";
 import { AccountActions } from "../src/graceAccount.vibe";
 import type { PasswordVault } from "../src/passwords.vibe";
 import type { PasswordBackupPlugin } from "../src/surfacePlugin.ts";
-import { actOnScreen, browserBillingSnapshot, startQaProbes, tabletView } from "./screen.tsx";
+import { actOnScreen, browserBillingSnapshot, mockNetworkReach, startQaProbes, tabletView } from "./screen.tsx";
 import { googleTabletAccount, signedInTablet } from "./tabletAccount.ts";
+import { Machine as Setup } from "../gen/app__setup.effect.vibe";
 import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe";
 import { Walkthrough } from "../src/walkthrough.vibe";
 import { sentBy } from "../src/actors.auth.vibe";
-import { fakePlugin, visitExampleSite } from "./appBrowserHelpers.tsx";
+import { deviceAgent, fakePlugin, visitExampleSite } from "./appBrowserHelpers.tsx";
 import "../src/main.css";
 
 actOnScreen();
+
+const day = 86_400_000;
+const subscribedSnapshot = (now: number, status: string, change: Record<string, unknown> = {}) => ({
+  ...browserBillingSnapshot().data, plan: { key: "plus_monthly", source: "subscription", effectiveUntil: now + 9 * day },
+  subscription: { id: "sub", planKey: "plus_monthly", status, periodStart: now - 20 * day, periodEnd: now + 9 * day, cancelAtPeriodEnd: false,
+    pendingPlanKey: null, dunningEndsAt: null, revision: 1, control: { action: "none", eligible: false, expectedSubscriptionRevision: 1 }, ...change },
+});
 
 // spec/app/setup.md, "A signed-in account with an inactive subscription can redeem a membership code"
 it.each(["confirmed", "interrupted"] as const)('Redeem without checkout and reconnect Google (%s) (spec/app/setup.md, "Google mail and calendar access requires separate consent for the Grace account")', async (response) => {
@@ -450,14 +458,9 @@ it('Retry tablet sign-in inside Grace (spec/app/setup.md, "Google sign-in stays 
 it('Read my plan and its date, and tell a refused sign-in from no network (spec/app/setup.md, "Subscription actions belong to the Grace account that is signed in")', async () => {
   const reader = { id: "plan-reader", email: "reader@example.test" };
   const now = Date.now();
-  const day = 86_400_000;
   const long = new Intl.DateTimeFormat(undefined, { dateStyle: "long" });
   const { data: nothing } = browserBillingSnapshot();
-  const subscribed = (status: string, change: Record<string, unknown> = {}) => ({
-    ...nothing, plan: { key: "plus_monthly", source: "subscription", effectiveUntil: now + 9 * day },
-    subscription: { id: "sub", planKey: "plus_monthly", status, periodStart: now - 20 * day, periodEnd: now + 9 * day, cancelAtPeriodEnd: false,
-      pendingPlanKey: null, dunningEndsAt: null, revision: 1, control: { action: "none", eligible: false, expectedSubscriptionRevision: 1 }, ...change },
-  });
+  const subscribed = (status: string, change?: Record<string, unknown>) => subscribedSnapshot(now, status, change);
   const allowance = { state: "open", granted: 10, adjustment: 0, available: 0, reserved: 0, settled: 10, expired: 0, clawedBack: 0, periodStart: now - 20 * day, resetsAt: now + 9 * day };
   const ended = subscribed("canceled", { periodEnd: now - 2 * day });
   const states = [
@@ -519,6 +522,100 @@ it('Read my plan and its date, and tell a refused sign-in from no network (spec/
   await expect.element(page.getByText("Grace couldn’t check your account.")).not.toBeInTheDocument();
   await act(() => userEvent.click(button("Sign in again")));
   await expect.element(button("Sign in with Google")).toBeEnabled();
+});
+
+it('One account state shows at a time, with one sentence and one step (spec/app/setup.md, "Story: Know when my Grace account needs me")', async () => {
+  const reach = mockNetworkReach();
+  const reader = { id: "need-reader", email: "reader@example.test" };
+  const now = Date.now();
+  const active = subscribedSnapshot(now, "active");
+  const ended = { ...subscribedSnapshot(now, "canceled", { periodEnd: now - 2 * day }), plan: browserBillingSnapshot().data.plan };
+  let snapshot: unknown = active;
+  let profile = 200;
+  let profileReads = 0;
+  const { agent, requests, listeners } = deviceAgent();
+  const reply = (value: unknown) => Promise.resolve({ status: 200, body: JSON.stringify(value) });
+  const runtime = ManagedRuntime.make(application(undefined, undefined, {
+    native: true, agent,
+    account: {
+      ...signedInTablet(reader.id, "need-lease"),
+      accountRequest: (request) => {
+        if (request.action === "profile") profileReads += 1;
+        if (!navigator.onLine) return Promise.reject(new Error("The network is unreachable"));
+        if (profile === 401) return Promise.resolve({ status: 401, body: "{}" });
+        if (request.action === "profile") return reply({ success: true, data: reader });
+        return reply(request.action === "plans" ? { plans: [{ key: "plus_monthly" }] } : { data: snapshot });
+      },
+    },
+  }));
+  const view = tabletView(runtime);
+  onTestFinished(view.dispose);
+  await view.render();
+  const button = (name: string) => page.getByRole("button", { name, exact: true });
+  const refresh = () => act(() => runtime.runPromise(Effect.flatMap(AccountActions, (actions) => actions.run({ kind: "refresh" }))));
+  const account = async () => (await runtime.runPromise(Effect.flatMap(Setup, (setup) => setup.get()))).graceAccount;
+  await expect.poll(() => runtime.runSync(Effect.flatMap(Workspaces, (workspace) => workspace.get())).device).toMatchObject({ connectivity: "Online", reasoningAvailable: true });
+
+  const states = [
+    { snapshot: ended, words: "Your Grace plan has ended, so she can’t talk with you.", step: "See my plan" },
+    { snapshot: subscribedSnapshot(now, "past_due"), words: "Your Grace plan isn’t paid, so she can’t talk with you.", step: "Fix the payment" },
+    { snapshot: subscribedSnapshot(now, "dunning", { dunningEndsAt: now + 3 * day }), words: "A payment for Grace didn’t go through. She still works for now.", step: "Fix the payment" },
+    { profile: 401, words: "Your Grace sign-in is no longer accepted. Sign in again to talk with Grace.", step: "Sign in again" },
+  ];
+  for (const state of states) {
+    snapshot = state.snapshot;
+    profile = state.profile ?? 200;
+    await refresh();
+    const notice = page.getByRole("status").filter({ hasText: state.words });
+    await expect.element(notice.getByRole("button", { name: state.step, exact: true })).toBeVisible();
+    for (const other of states) if (other !== state) expect(page.getByText(other.words).elements()).toHaveLength(0);
+  }
+
+  await reach(false);
+  await expect.element(page.getByText("No internet right now", { exact: true })).toBeVisible();
+  await expect.element(page.getByText(states[3].words)).not.toBeInTheDocument();
+  snapshot = active;
+  profile = 200;
+  const readsWhileOffline = profileReads;
+  await reach(true);
+  await expect.poll(() => profileReads).toBeGreaterThan(readsWhileOffline);
+  await expect.poll(account).toMatchObject({ details: { tag: "TabletAccountKnown", plan: { standing: "PlanActive" } } });
+  for (const state of states) await expect.element(page.getByText(state.words)).not.toBeInTheDocument();
+
+  snapshot = states[2].snapshot;
+  await refresh();
+  await expect.element(page.getByText(states[2].words)).toBeVisible();
+  await act(() => userEvent.click(button("Ask Grace")));
+  await expect.element(page.getByText(states[2].words)).not.toBeInTheDocument();
+  snapshot = ended;
+  await act(() => userEvent.type(page.getByRole("textbox", { name: "Message to Grace" }), "What is the capital of France?"));
+  await act(() => userEvent.click(button("Send")));
+  await expect.poll(() => requests.length).toBe(1);
+  await act(() => {
+    const { id } = requests[0];
+    listeners.get("streamData")?.({ id, data: JSON.stringify({ type: "done", planAction: "funding", fullText: "Insufficient credits. Top up at billing.example.test." }) });
+    listeners.get("streamEnd")?.({ id, status: 200 });
+    return Promise.resolve();
+  });
+  await expect.element(page.getByText("I couldn't answer just now.", { exact: true })).toBeVisible();
+  await expect.element(page.getByText(/Insufficient credits/)).not.toBeInTheDocument();
+  const said = page.getByRole("status").filter({ hasText: states[0].words });
+  await expect.element(said).toBeVisible();
+  const messages = async () => (await runtime.runPromise(Effect.flatMap(Workspaces, (workspace) => workspace.get()))).assistant.conversation.messages.map(({ text }) => text);
+  expect(await messages()).not.toContain(states[0].words);
+  const step = said.getByRole("button", { name: "See my plan", exact: true });
+  await expect.element(step).toHaveAttribute("data-story", 'spec/app/setup.md, "Story: Know when my Grace account needs me"');
+  await expect.element(step).toHaveAttribute("data-quint", "accountNeedAction");
+  await act(() => userEvent.click(step));
+  await expect.element(page.getByText("Ended on", { exact: true })).toBeVisible();
+  await expect.poll(() => page.getByText(states[0].words).elements().length).toBe(1);
+
+  // spec/app/setup.md, "An account problem never blocks what works on the tablet"
+  for (const surface of ["Photos", "Documents", "Passwords"] as const) {
+    await act(() => runtime.runPromise(Effect.flatMap(Workspaces, (workspace) => workspace.send({ type: "openSurface", surface }, sentBy("Person")))));
+    await expect.poll(() => runtime.runSync(Effect.flatMap(Workspaces, (workspace) => workspace.get())).device.surface).toBe(surface);
+    await expect.element(button(`Close ${surface}`)).toBeVisible();
+  }
 });
 
 it('Keep the old account while upgrading mail access (spec/app/setup.md, "An enrolled tablet offers one sign-in to update mail and calendar access")', async () => {

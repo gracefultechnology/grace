@@ -1091,6 +1091,106 @@ pure def stepTheGoogleLinkChangesOnlyByReport(before: Setup, via: str, after: Se
 ```
 
 
+## Story: Know when my Grace account needs me
+
+> As a person using Grace, when my account stops Grace from talking with me, I
+> want one plain sentence and one button that say why and fix it, the same
+> wherever I look, while everything else on my tablet keeps working.
+
+### One account state shows at a time, and no internet hides the rest
+
+What the Grace account needs comes only from the account and the plan the
+service reported: signing in, signing in again after the service refused the
+old sign-in, a plan, a plan that ended, a payment that did not go through, a
+plan that is not paid, or an allowance that is used up. There is never more
+than one. A check that got no answer is not a need, because nothing is known
+to be wrong. [The waiting notice](./notices.md), Grace's window and Account
+read this one state, and Email and Calendar name a refused sign-in with it.
+Without the internet only the no-internet message shows. When the tablet is
+back online, a state that was shown and a check that failed are read afresh.
+While set-up shows, its own steps ask for
+the sign-in and the plan. Before set-up has ended, a tablet that was never
+signed in or never had a plan is not told again on Home or in Grace's window.
+
+```quint
+type AccountNeed = NoAccountNeed | SignInNeeded | SignInAgainNeeded | PlanNeeded | PlanLapsed | PaymentFailed | PlanNotPaid | AllowanceUsed
+pure def planNeed(plan: GracePlan): AccountNeed =
+  if (plan.standing == PlanNone) PlanNeeded
+  else if (plan.standing == PlanEnded) PlanLapsed
+  else if (plan.standing == PlanPaymentDue) PaymentFailed
+  else if (plan.standing == PlanUnpaid) PlanNotPaid
+  else if (paysNow(plan.standing) and plan.allowanceBackAt > 0) AllowanceUsed
+  else NoAccountNeed
+pure def accountNeed(account: GraceAccount): AccountNeed = match account {
+  | GraceSignedOut(_) => SignInNeeded
+  | GraceDeviceSignedOut(_) => SignInNeeded
+  | GraceDeviceSignInNeedsCleanup => SignInNeeded
+  | _ => if (tabletSignInRejected(account)) SignInAgainNeeded else planNeed(subscriptionPlan(account))
+}
+pure def accountNeedTold(s: Setup): AccountNeed =
+  val need = accountNeed(s.graceAccount)
+  if (showsSetUp(s) or ((need == SignInNeeded or need == PlanNeeded) and s.phase != Ended)) NoAccountNeed else need
+pure def readsAccountOnceOnline(account: GraceAccount): bool =
+  mayCheckAccountAgain(account) or accountNeed(account) != NoAccountNeed
+pure def accountNeedShown(s: Setup, online: bool): AccountNeed = if (online) accountNeedTold(s) else NoAccountNeed
+pure def lawNoInternetHidesTheAccountState(s: Setup): bool = accountNeedShown(s, false) == NoAccountNeed
+pure def lawAFailedCheckIsNotAnAccountNeed(account: GraceAccount): bool =
+  mayCheckAccountAgain(account) implies accountNeed(account) == NoAccountNeed
+pure def lawARefusedSignInAsksForANewOne(account: GraceAccount): bool =
+  tabletSignInRejected(account) iff accountNeed(account) == SignInAgainNeeded
+```
+
+### Each state has one sentence and one action
+
+Home, Grace's window and Account show the same sentence. The button
+on Home and in Grace's window opens Settings › Account, where she can do what
+the sentence asks. The sentence never says that she is offline, never
+promises a date and never says that a payment was made. In Grace's window it
+is the tablet's own message below the chat, as the no-internet message is, so
+it is not in the transcript and Grace never reads it as her own. It shows
+there only when it stops Grace from talking, so a payment that failed while
+Grace still works is told on Home and in Account.
+
+When a reply or her voice is refused for the account or its plan, Grace says
+only that she could not answer, and the tablet reads the account again so that
+the message below names the reason.
+
+```quint
+pure def accountNeedWords(need: AccountNeed): str = match need {
+  | NoAccountNeed => ""
+  | SignInNeeded => "Sign in to Grace so she can talk with you."
+  | SignInAgainNeeded => "Your Grace sign-in is no longer accepted. Sign in again to talk with Grace."
+  | PlanNeeded => "Grace needs a plan before she can talk with you."
+  | PlanLapsed => "Your Grace plan has ended, so she can’t talk with you."
+  | PaymentFailed => "A payment for Grace didn’t go through. She still works for now."
+  | PlanNotPaid => "Your Grace plan isn’t paid, so she can’t talk with you."
+  | AllowanceUsed => "Grace has used up her talking and answers for now."
+}
+pure def accountNeedStopsGrace(need: AccountNeed): bool = need != NoAccountNeed and need != PaymentFailed
+pure def accountNeedAction(need: AccountNeed): str = match need {
+  | NoAccountNeed => ""
+  | SignInNeeded => "Sign in"
+  | SignInAgainNeeded => "Sign in again"
+  | PlanNeeded => "See my plan"
+  | PlanLapsed => "See my plan"
+  | PaymentFailed => "Fix the payment"
+  | PlanNotPaid => "Fix the payment"
+  | AllowanceUsed => "See my plan"
+}
+pure val needValues: Set[AccountNeed] = Set(NoAccountNeed, SignInNeeded, SignInAgainNeeded, PlanNeeded, PlanLapsed, PaymentFailed, PlanNotPaid, AllowanceUsed)
+pure val otherNeedValues: Set[AccountNeed] = needValues
+pure def lawEachAccountStateHasItsOwnSentenceAndAnAction(need: AccountNeed, otherNeed: AccountNeed): bool =
+  ((need == NoAccountNeed) iff (accountNeedWords(need) == "")) and ((need == NoAccountNeed) iff (accountNeedAction(need) == "")) and
+    (need != otherNeed implies accountNeedWords(need) != accountNeedWords(otherNeed))
+```
+
+### An account problem never blocks what works on the tablet
+
+Photos, documents, saved work, passwords and reminders open and work in every
+account state, because none of them asks the Grace account first. The state is
+only told. After she signs in again, or her plan is paid, the tablet reads the
+account again and Grace talks without a restart.
+
 ## Story: Reach my household through my own account
 
 > As a person using Grace, my tablet reaches my household's care circle and

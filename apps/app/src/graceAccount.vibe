@@ -9,8 +9,9 @@ import {
 } from "./accountAuth.egress.vibe"
 import {
   graceAccountBeginSignInCall, graceAccountCleanupLegacyCall, graceAccountConnectGoogleCall, graceAccountDisconnectGoogleCall, graceAccountReadGoogleCall, graceAccountSendSignInCodeCall, graceAccountSignOutCall, graceAccountStatusCall,
-  type BillingFacts, type GoogleLink, type GraceAccount, accountDetails, accountDetailsShown, googleAddress, googlePermissions, type GracePlan, type MailLeaseUpgradePhase, Schemas as SetupSchemas, type SecretRedemptionCode, type SecretSignInCode, type TabletAccountDetails, type TabletMailAuthority, hasActiveSubscription, isTheRequestsOwnReturn, Machine as Setup, mayBeginMailLeaseUpgrade, mayCancelMailLeaseUpgrade, mayCleanupLegacySignIn, mayOfferGoogleLink, mayOpenBillingPortal, mayRedeemMembershipCode, mayStartCheckout, mayStartGoogleConsent, mayStartGoogleSignIn, mayUseTabletEmailCode, planFrom, planNotRead, type SubscriptionState, tabletAccount, tabletSignInConfirmed, webAccountId
+  type BillingFacts, type GoogleLink, type GraceAccount, accountDetails, accountDetailsShown, googleAddress, googlePermissions, type GracePlan, type MailLeaseUpgradePhase, Schemas as SetupSchemas, type SecretRedemptionCode, type SecretSignInCode, type TabletAccountDetails, type TabletMailAuthority, hasActiveSubscription, isTheRequestsOwnReturn, Machine as Setup, mayBeginMailLeaseUpgrade, mayCancelMailLeaseUpgrade, mayCleanupLegacySignIn, mayOfferGoogleLink, mayOpenBillingPortal, mayRedeemMembershipCode, mayStartCheckout, mayStartGoogleConsent, mayStartGoogleSignIn, mayUseTabletEmailCode, planFrom, planNotRead, readsAccountOnceOnline, type SubscriptionState, tabletAccount, tabletSignInConfirmed, webAccountId
 } from "../gen/app__setup.effect.vibe"
+import { refusedForAccount } from "../gen/app__conversation.effect.vibe"
 import { gracePrivateViewProtectCall } from "../gen/app__shell.effect.vibe"
 import { nativePlatformFor, queryNativeCall, runNativeCall } from "./kinds/nativeBridge.vibe"
 import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe"
@@ -628,6 +629,15 @@ export const graceAccount = (native: boolean, hasLocalConnector: boolean, plugin
     try fork.scoped Stream.runForEach(visible, () => gate.withPermit(refresh()))
   }
   if (native && plugin !== undefined) {
+    // spec/app/setup.md, "One account state shows at a time, and no internet hides the rest"
+    const online = Stream.filter(Stream.changes(Stream.map(workspace.changes, (w) => w.device.connectivity === "Online")), Boolean)
+    try fork.scoped Stream.runForEach(online, effect () => {
+      if (readsAccountOnceOnline((try setup.get()).graceAccount)) try gate.withPermit(refresh())
+    })
+    // spec/app/conversation.md, "Each speech failure has its own written explanation"
+    const refusals = Stream.filter(Stream.changes(Stream.map(workspace.changes, ({ assistant: { conversation } }) =>
+      refusedForAccount(conversation) ? conversation.messages.length : 0)), (count) => count > 0)
+    try fork.scoped Stream.runForEach(refusals, () => gate.withPermit(refresh()))
     try fork.scoped Stream.runForEach(
       Stream.callback<void>((queue) => acquireRelease(
         Effect.option(tryPromise(() => plugin.addListener("sessionChanged", () => { Queue.offerUnsafe(queue, undefined) }))),

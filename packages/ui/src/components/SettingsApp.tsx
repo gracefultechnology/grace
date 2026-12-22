@@ -78,7 +78,7 @@ export type SettingsAppProps = Omit<AppWindowProps, "title" | "icon" | "nav" | "
   needsYou?: SettingsPage[];
   /** Grace pointing at a page in the side list (prototype `nav-<page>`). */
   guide?: Guide<SettingsPage>;
-  /** The open page: `SettingsTextSize`, `SettingsBrightness`, `SettingsVoice`, `WifiNetworkList` or `WifiJoinForm`, `EmailAccountList`, `EmailAccountPage`, `OtherEmailForm` or `MailServersForm`, `AccountOverview`, `SettingsAbout`. */
+  /** The open page: `SettingsTextSize`, `SettingsBrightness`, `SettingsVoice`, `WifiNetworkList` or `WifiJoinForm`, `EmailAccountList`, `EmailAccountPage`, `OtherEmailForm` or `MailServersForm`, `AccountFacts`, `SettingsAbout`. */
   children: ReactNode;
 };
 

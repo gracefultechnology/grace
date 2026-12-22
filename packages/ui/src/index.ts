@@ -1,6 +1,5 @@
 export * from "./components/AccountFacts.tsx";
 export * from "./components/AccountHelp.tsx";
-export * from "./components/AccountOverview.tsx";
 export * from "./components/AccountSignIn.tsx";
 export * from "./components/AddressBar.tsx";
 export * from "./components/Alert.tsx";

@@ -1,10 +1,10 @@
-// spec/app/accounts.md, "Only a provider this tablet can finish is offered"; spec/app/setup.md, "Story: Sign in to Grace and manage my subscription"; spec/app/setup.md, "An enrolled tablet offers one sign-in to update mail and calendar access"; spec/app/setup.md, "Google sign-in stays with the surface that started it"; spec/app/setup.md, "Google mail and calendar access requires separate consent for the Grace account"
+// spec/app/setup.md, "Each state has one sentence and one action"; spec/app/accounts.md, "Only a provider this tablet can finish is offered"; spec/app/setup.md, "Story: Sign in to Grace and manage my subscription"; spec/app/setup.md, "An enrolled tablet offers one sign-in to update mail and calendar access"; spec/app/setup.md, "Google sign-in stays with the surface that started it"; spec/app/setup.md, "Google mail and calendar access requires separate consent for the Grace account"
 import { AccountFacts, Button, Dialog, DialogContent, DialogTitle, GraceOffer, Input, PageText, RetryNotice } from "@repo/ui";
 import { Effect, Exit, Schema } from "effect";
 import { useId, useState, useTransition } from "react";
 import { Schemas as SetupSchemas } from "../gen/app__setup.effect.vibe";
 import { useMachine } from "../gen/app__setup.react.ts";
-import { accountDetails, type GracePlan, googleSettings, mayBeginDeviceSignIn, mayBeginMailLeaseUpgrade, mayCancelMailLeaseUpgrade, mayCheckAccountAgain, mayCleanupLegacySignIn, mayOpenBillingPortal, mayRedeemMembershipCode, mayStartCheckout, mayUseTabletEmailCode, planDateWords, planWords, showsMailLeaseUpgrade, showsTabletSignIn, tabletSignInRejected } from "../gen/app__setup.ts";
+import { accountDetails, accountNeed, accountNeedWords, type GracePlan, googleSettings, mayBeginDeviceSignIn, mayBeginMailLeaseUpgrade, mayCancelMailLeaseUpgrade, mayCheckAccountAgain, mayCleanupLegacySignIn, mayOpenBillingPortal, mayRedeemMembershipCode, mayStartCheckout, mayUseTabletEmailCode, planDateWords, planWords, showsMailLeaseUpgrade, showsTabletSignIn, tabletSignInRejected } from "../gen/app__setup.ts";
 import { AccountActions, type Operation } from "./graceAccount.vibe";
 import { useRuntime } from "./useApp.ts";
 import { companyInWords, graceAccountOffers, namesTogether, notReadyCompanies } from "./emailCompanies.ts";
@@ -121,6 +121,7 @@ export function GraceAccountSettings() {
   const confirmingSignOut = accountAction !== undefined && confirmation === accountAction;
   const canRetry = snapshot !== undefined && mayCheckAccountAgain(snapshot);
   const rejected = snapshot !== undefined && tabletSignInRejected(snapshot);
+  const need = snapshot === undefined ? "NoAccountNeed" : accountNeed(snapshot);
   const failureMessage = failed === "signIn" || failed === "beginLeaseUpgrade" ? "Google sign-in didn’t finish. Try again." :
     failed === "sendCode" ? "Grace couldn’t send a sign-in code. Try again." :
     failed === "verifyCode" ? "Grace couldn’t verify your sign-in. Check the latest code or go back to sign in with Google." :
@@ -130,6 +131,7 @@ export function GraceAccountSettings() {
       {returnFailed && <RetryNotice role="alert">{returnFailed}</RetryNotice>}
       {failed && (failed !== "authorizeDevice" || tabletRequested) && <RetryNotice role="alert">{failureMessage}</RetryNotice>}
       {snapshot === undefined || snapshot.tag === "CheckingAccount" ? <PageText role="status">Checking your account…</PageText> : null}
+      {need !== "NoAccountNeed" && <PageText role="status" data-story='spec/app/setup.md, "Story: Know when my Grace account needs me"' data-quint="accountNeedWords">{accountNeedWords(need)}</PageText>}
       {snapshot?.tag === "GraceSignedOut" && (provider === undefined ? (
         <div className="flex flex-wrap gap-3">
           {snapshot.google && <Button variant="prominent" size="pill" disabled={pending} onClick={() => run({ kind: "signIn" })}>Continue with Google</Button>}
@@ -162,10 +164,7 @@ export function GraceAccountSettings() {
       {snapshot?.tag === "GraceDeviceSignedIn" && (
         <>
           {rejected ? (
-            <>
-              <PageText role="status">Your Grace sign-in is no longer accepted. Sign in again to talk with Grace.</PageText>
-              <Button variant="prominent" size="pill" disabled={pending || confirmingSignOut} onClick={() => run({ kind: "signOut" })}>Sign in again</Button>
-            </>
+            <Button variant="prominent" size="pill" disabled={pending || confirmingSignOut} onClick={() => run({ kind: "signOut" })}>Sign in again</Button>
           ) : showsMailLeaseUpgrade(snapshot) ? (
             <>
               <PageText role="status">{snapshot.mailLeaseUpgrade.tag === "LeaseUpgradeAcknowledgmentPending" ? "Finishing sign-in…" : "Sign in again to use email and calendar."}</PageText>

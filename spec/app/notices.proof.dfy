@@ -660,6 +660,8 @@ lemma WithShownFields(sh: seq<Notice>, m: Notices)
   ensures withShown(sh, m).app == m.app
   ensures withShown(sh, m).susanAlert == m.susanAlert
   ensures withShown(sh, m).online == m.online
+  ensures withShown(sh, m).accountNeed == m.accountNeed
+  ensures withShown(sh, m).accountShown == m.accountShown
   ensures withShown(sh, m).signIn == m.signIn
   ensures withShown(sh, m).noEmail == m.noEmail
   ensures withShown(sh, m).expanded == m.expanded
@@ -688,6 +690,8 @@ lemma WithShownInvariants(sh: seq<Notice>, m: Notices)
   ensures withShown(sh, m).app == m.app
   ensures withShown(sh, m).susanAlert == m.susanAlert
   ensures withShown(sh, m).online == m.online
+  ensures withShown(sh, m).accountNeed == m.accountNeed
+  ensures withShown(sh, m).accountShown == m.accountShown
   ensures withShown(sh, m).signIn == m.signIn
   ensures withShown(sh, m).noEmail == m.noEmail
   ensures withShown(sh, m).expanded == m.expanded
@@ -714,6 +718,8 @@ lemma NewsDroppedFields(n: Notices)
   ensures withoutNews(n.shown, n).app == n.app
   ensures withoutNews(n.shown, n).susanAlert == n.susanAlert
   ensures withoutNews(n.shown, n).online == n.online
+  ensures withoutNews(n.shown, n).accountNeed == n.accountNeed
+  ensures withoutNews(n.shown, n).accountShown == n.accountShown
   ensures withoutNews(n.shown, n).signIn == n.signIn
   ensures withoutNews(n.shown, n).noEmail == n.noEmail
   ensures withoutNews(n.shown, n).expanded == n.expanded

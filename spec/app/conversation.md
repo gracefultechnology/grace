@@ -682,10 +682,14 @@ pure def showsHeardWords(c: Conversation, token: int, owner: AudioOwner): bool =
 
 ### Each speech failure has its own written explanation
 
-No internet, signed out, the daily allowance reached, the service busy, a
+No internet, signed out, a plan that does not cover talking, the service busy, a
 microphone problem, a website using the microphone and sound that cannot play
-each have their own sentence. Only no internet speaks of the connection; a
-busy service never blames hers. A session that expires or is cancelled is a
+each have their own sentence. A refused plan names no day and does not promise that typing
+works, since both use the same plan. When the service refuses a reply for the
+account or its plan, Grace says only that she could not answer, never the
+service's own words. After any of these refusals the tablet reads the account
+again, and its own message below the chat [names the reason](./setup.md).
+Only no internet speaks of the connection; a busy service never blames hers. A session that expires or is cancelled is a
 normal end, not a failure, and tells her nothing. A website using the
 microphone, such as a video visit, ends Grace's listening, so the two never
 share it and words meant for the call never reach Grace.
@@ -698,12 +702,20 @@ pure def speechFailureText(failure: SpeechFailure): str = match failure {
   | WordsKept => "Grace lost the internet. Your words are kept below. Connect to Wi-Fi and she'll be right back."
   | WordsKeptOnWifi => "Grace lost the internet. Your words are kept below. She'll be right back when the internet is."
   | SignedOut => "I can't talk until you sign in to your Grace account again."
-  | NoAllowance => "I can't talk any more today. You can still type."
+  | NoAllowance => "I can't talk right now because of my plan. Settings, then Account, says why."
   | ServiceBusy => "My voice service is busy right now. Tap Talk to try again, or type."
   | MicrophoneProblem => "I can't use the microphone. Allow it in Settings, or type."
   | WebsiteMicrophone => "A website is using the microphone, so I've stopped listening. You can still type."
   | CannotPlay => "I can't play sound right now, so my replies stay written here."
 }
+pure val replyRefused = "I couldn't answer just now."
+pure def refusedForAccount(c: Conversation): bool =
+  val last = c.messages.nthOr(c.messages.length() - 1, emptyHumanMessage)
+  last.author == GraceMessage and
+    (last.text == replyRefused or last.text == speechFailureText(SignedOut) or last.text == speechFailureText(NoAllowance))
+pure def lawARefusedVoiceReadsTheAccountAgain(c: Conversation): bool =
+  refusedForAccount(speechFailure(c, c.generation, SignedOut, ConversationRuntime)) and
+  refusedForAccount(speechFailure(c, c.generation, NoAllowance, ConversationRuntime))
 pure def lawSpeechFailuresAreExplainedDistinctly(failure: SpeechFailure, other: SpeechFailure): bool =
   speechFailureText(failure) != "" and (failure != other implies speechFailureText(failure) != speechFailureText(other))
 ```
