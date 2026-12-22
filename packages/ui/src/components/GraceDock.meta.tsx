@@ -15,10 +15,9 @@ const focus = fn();
 export const dockArgs: GraceDockProps = { value: "", mic: true, attach: <GraceAttachMenu options={attachOptions} /> };
 
 export const meta: ComponentMeta<GraceDockProps> = {
-  args: { ...dockArgs, placeholder: "Talk or tap to type a message", onSend: send, onMicChange: mic },
+  args: { ...dockArgs, placeholder: "Talk or tap to type a message", onSend: send, onMicChange: mic, onFieldFocus: focus },
   examples: {
     Draft: { value: "Can you help me pay my Chase bill? I think it is due on Friday, and I would like to pay the full balance from my checking account if there is enough in it." },
-    Typing: { placeholder: "Type a message", onFieldFocus: focus },
     "Set-up": { placeholder: "Talk or tap to type", setup: true, onType: typeTap, onTalk: talk },
     "Set-up listening": { placeholder: "", listening: true, setup: true },
     "Set-up typing": { value: "margaret.ellis@gmail.com", setup: true, composerOpen: true },
@@ -45,7 +44,7 @@ export const meta: ComponentMeta<GraceDockProps> = {
       await userEvent.click(canvas.getByRole("switch"));
       await expect(mic).toHaveBeenCalledWith(false);
     },
-    Typing: async ({ canvasElement }: { canvasElement: HTMLElement }) => {
+    Default: async ({ canvasElement }: { canvasElement: HTMLElement }) => {
       focus.mockClear();
       const field = within(canvasElement).getByRole("textbox", { name: "Message to Grace" });
       await userEvent.click(field);

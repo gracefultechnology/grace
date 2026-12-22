@@ -64,7 +64,7 @@ function requestFor(waiting: WaitingReminder, applied: AppliedReminder) {
   }
 }
 
-export type WaitingSent = "Sent" | "Waiting" | "Dropped" | "Refused"
+type WaitingSent = "Sent" | "Waiting" | "Dropped" | "Refused"
 
 export effect function waitingReminders(options: {
   readonly enclave: EnclaveSyncClient

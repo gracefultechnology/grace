@@ -324,13 +324,17 @@ effect function walkASlowBucket(bucket: SlowBucket) {
   assert.strictEqual((try remove("acc_susan", lake.mediaId)).status, 404)
 }
 
+effect function twoHouseholds() {
+  try applyGraceMigrations(1)
+  try seedHousehold("hh_margaret", people)
+  try seedHousehold("hh_stranger", [["primary", "PrimaryCaregiver", "acc_stranger"]])
+  try rows("SET SESSION AUTHORIZATION grace_app")
+}
+
 describe(`Keep a household's photos and papers in one place (spec/cloud/enclave.md, "Story: Keep a household's photos and papers in one place")`, () => {
   it.effect("keeps every file, opens it only for the people who may see it, and empties the store with the account", () => effect {
     provide Layer.mergeAll(NodeFileSystem.layer, storeLayer({ kind: "pglite", file: undefined })) {
-      try applyGraceMigrations(1)
-      try seedHousehold("hh_margaret", people)
-      try seedHousehold("hh_stranger", [["primary", "PrimaryCaregiver", "acc_stranger"]])
-      try rows("SET SESSION AUTHORIZATION grace_app")
+      try twoHouseholds()
       const bucket = try tryPromise(() => startBucket(import.meta.dirname))
       try ensuring(walkTheStore(bucket), promise(() => bucket.stop()))
     }
@@ -338,10 +342,7 @@ describe(`Keep a household's photos and papers in one place (spec/cloud/enclave.
 
   it.effect("keeps a call for help moving while a slow bucket holds a photo, and never leaves the bytes of a removed one", () => effect {
     provide Layer.mergeAll(NodeFileSystem.layer, storeLayer({ kind: "pglite", file: undefined })) {
-      try applyGraceMigrations(1)
-      try seedHousehold("hh_margaret", people)
-      try seedHousehold("hh_stranger", [["primary", "PrimaryCaregiver", "acc_stranger"]])
-      try rows("SET SESSION AUTHORIZATION grace_app")
+      try twoHouseholds()
       const bucket = try tryPromise(() => startSlowBucket())
       try ensuring(walkASlowBucket(bucket), promise(() => bucket.stop()))
     }

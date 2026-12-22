@@ -1810,7 +1810,7 @@ export effect function insertHouseholdFile(db: EnclaveDbQueryable, householdId: 
   )
 }
 
-export type StoredHouseholdFile = HouseholdFile & { readonly objectId: string }
+type StoredHouseholdFile = HouseholdFile & { readonly objectId: string }
 
 export effect function loadHouseholdFile(db: EnclaveDbQueryable, householdId: string, mediaId: string) {
   const row = (try dbQuery(

@@ -451,6 +451,29 @@ describe("Grace story-driven QA coverage", () => {
     return { desk, guide, staged: try stageOrder(guide, url, owner, ref) }
   }
 
+  const shopOrderPage = (url: string): ShownPage => ({ url, documentId: "doc-1", text: "Your order\nTotal $84.20", elements: [placeOrder] })
+
+  effect function storedShopOrder(url: string) {
+    return { storage: try KeyValueStore.KeyValueStore, shown: shopOrderPage(url) }
+  }
+
+  effect function readingBill(url: string) {
+    try readyWorkspaceWithLoadedSite(url)
+    const guide = try Walkthrough
+    try guide.begin({ kind: "PayBill", goal: "Pay City Water", owner: "owner-1" })
+    try guide.observe()
+    return guide
+  }
+
+  effect function tappedPlaceOrder(url: string, submit: () => void) {
+    const { desk, guide } = try stageShopOrder(url)
+    try guide.approveCommitment()
+    try guide.observeCommitmentTap()
+    submit()
+    try reportCorrelatedLoad(desk, "CommitmentProgress", `${url}/confirmed`)
+    return { desk, guide }
+  }
+
   effect function stageOrder(guide: Walkthrough.Shape, url: string, owner: string, ref: string) {
     const subject = { kind: "WebWalkthrough" as const, owner, origin: new URL(url).origin, account: "acct-1", ref }
     const facts = {
@@ -1290,8 +1313,7 @@ describe("Grace story-driven QA coverage", () => {
   it.live("After her yes a page that replaced the review unseen keeps the attempt and its record, until she asks Grace to check again", () => effect {
     const url = "https://shop.example/checkout"
     provide Layer.fresh(KeyValueStore.layerMemory) {
-      const storage = try KeyValueStore.KeyValueStore
-      const shown: ShownPage = { url, documentId: "doc-1", text: "Your order\nTotal $84.20", elements: [placeOrder] }
+      const { storage, shown } = try storedShopOrder(url)
       provide shopWebsite(shown, storage) {
         const journal = try commitmentJournal()
         const { desk, guide, staged } = try stageShopOrder(url, "person")
@@ -1326,8 +1348,7 @@ describe("Grace story-driven QA coverage", () => {
   it.live("A result page Grace took for the way back is recorded as her tap once she continues, and only its number proves it", () => effect {
     const url = "https://shop.example/checkout"
     provide Layer.fresh(KeyValueStore.layerMemory) {
-      const storage = try KeyValueStore.KeyValueStore
-      const shown: ShownPage = { url, documentId: "doc-1", text: "Your order\nTotal $84.20", elements: [placeOrder] }
+      const { storage, shown } = try storedShopOrder(url)
       provide shopWebsite(shown, storage) {
         const { desk, guide } = try stageShopOrder(url, "person")
         try guide.approveCommitment()
@@ -1477,11 +1498,7 @@ describe("Grace story-driven QA coverage", () => {
     const url = "https://shop.example/checkout"
     let submitted = false
     provide walkthroughLayer(url, "Your order", "e-pay", "Place order", "Order placed. Confirmation number ORD-55812. Total $84.20", () => submitted) {
-      const { desk, guide } = try stageShopOrder(url)
-      try guide.approveCommitment()
-      try guide.observeCommitmentTap()
-      submitted = true
-      try reportCorrelatedLoad(desk, "CommitmentProgress", `${url}/confirmed`)
+      const { desk } = try tappedPlaceOrder(url, () => { submitted = true })
       for (let second = 0; second < 20; second += 1) try TestClock.adjust("1 second")
       const { commitment } = try desk.get()
       try Effect.try(() => assert.deepStrictEqual({ result: commitment.result, reference: commitment.reference }, { result: "Completed", reference: "ORD-55812" }))
@@ -1786,10 +1803,7 @@ describe("Grace story-driven QA coverage", () => {
       const typed: string[] = []
       const page = { text: "Statement balance $84.20\nMinimum payment due $35.00\nDue date December 24, 2026", elements: [...paymentForm] }
       provide billWebsite(url, page, typed) {
-        try readyWorkspaceWithLoadedSite(url)
-        const guide = try Walkthrough
-        try guide.begin({ kind: "PayBill", goal: "Pay City Water", owner: "owner-1" })
-        try guide.observe()
+        const guide = try readingBill(url)
         const read = try prepReaches(guide, "Choosing")
         const early = try guide.step({ operation: "fill", target: "e-amount", value: "84.20" })
         const beforeYes = billChoices(read, today)
@@ -1852,10 +1866,7 @@ describe("Grace story-driven QA coverage", () => {
     for (const text of ["Statement balance $84.20\nPayment of $84.20 scheduled for December 23", "Statement balance $84.20\nAutoPay: On"]) {
       const page = { text, elements: [...paymentForm] }
       provide billWebsite(url, page, []) {
-        try readyWorkspaceWithLoadedSite(url)
-        const guide = try Walkthrough
-        try guide.begin({ kind: "PayBill", goal: "Pay City Water", owner: "owner-1" })
-        try guide.observe()
+        const guide = try readingBill(url)
         const underWay = try prepReaches(guide, "AlreadyUnderWay")
         const mayGuide = try guide.mayGuideToPay()
         page.text = "Statement balance $84.20\nAutoPay: Off"
@@ -1898,10 +1909,7 @@ describe("Grace story-driven QA coverage", () => {
     ] as const) {
       const page = { text: "Statement balance $84.20\nMinimum payment due $35.00", elements: [...paymentForm] }
       provide billWebsite(url, page, []) {
-        try readyWorkspaceWithLoadedSite(url)
-        const guide = try Walkthrough
-        try guide.begin({ kind: "PayBill", goal: "Pay City Water", owner: "owner-1" })
-        try guide.observe()
+        const guide = try readingBill(url)
         try prepReaches(guide, "Choosing")
         try guide.confirmPrepFacts()
         const [offered] = billChoices(try guide.prepState(), 20000)
@@ -1925,10 +1933,7 @@ describe("Grace story-driven QA coverage", () => {
     const url = "https://utility.example/pay"
     const page = { text: "Statement balance $84.20", elements: [stubField("e-pay-bill", "Pay my bill", { tag: "a", type: null, consequence: "navigate", actionTier: "navigate" })] }
     provide billWebsite(url, page, []) {
-      try readyWorkspaceWithLoadedSite(url)
-      const guide = try Walkthrough
-      try guide.begin({ kind: "PayBill", goal: "Pay City Water", owner: "owner-1" })
-      try guide.observe()
+      const guide = try readingBill(url)
       const read = try prepReaches(guide, "Choosing")
       try guide.confirmPrepFacts()
       const early = billChoices(try guide.prepState(), 20000)
@@ -2104,11 +2109,7 @@ describe("Grace story-driven QA coverage", () => {
     for (const leaving of ["another page", "the end of the task"]) {
       let submitted = false
       provide walkthroughLayer(url, "Your order", "e-pay", "Place order", "Thank you for your order.", () => submitted) {
-        const { desk, guide } = try stageShopOrder(url)
-        try guide.approveCommitment()
-        try guide.observeCommitmentTap()
-        submitted = true
-        try reportCorrelatedLoad(desk, "CommitmentProgress", `${url}/confirmed`)
+        const { desk, guide } = try tappedPlaceOrder(url, () => { submitted = true })
         const recorded = try guide.checkCommitmentOutcome()
         const onThankYou = try guide.noNumberShown()
         if (leaving === "another page") try desk.send({ type: "changePage", browserInput: { tag: "Navigate", url: "https://shop.example/help" } }, sentBy("Person"))

@@ -22,6 +22,13 @@ const page = (heading: string, subheading?: string) => (
   </div>
 );
 
+export const makesBigger = (onBigger: ReturnType<typeof fn>) => async ({ canvasElement }: { canvasElement: HTMLElement }) => {
+  const canvas = within(canvasElement);
+  await expect(canvas.getByRole("button", { name: "Smaller" })).toBeDisabled();
+  await userEvent.click(canvas.getByRole("button", { name: "Bigger" }));
+  await expect(onBigger).toHaveBeenCalled();
+};
+
 export const meta: ComponentMeta<PdfViewerProps> = {
   args: {
     title: "Visit form.pdf",
@@ -45,11 +52,6 @@ export const meta: ComponentMeta<PdfViewerProps> = {
   play: {
     Default: tapCalls("Save to Documents", save, { rest: true }),
     "Can’t show": retriesUnshown("Save to Documents", retry),
-    "From Files": async ({ canvasElement }: { canvasElement: HTMLElement }) => {
-      const canvas = within(canvasElement);
-      await expect(canvas.getByRole("button", { name: "Smaller" })).toBeDisabled();
-      await userEvent.click(canvas.getByRole("button", { name: "Bigger" }));
-      await expect(bigger).toHaveBeenCalled();
-    },
+    "From Files": makesBigger(bigger),
   },
 };

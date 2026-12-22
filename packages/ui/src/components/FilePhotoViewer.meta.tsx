@@ -1,6 +1,7 @@
 import { expect, fn, userEvent, within } from "storybook/test";
 import type { ComponentMeta } from "vibestack/stories";
 import { photos } from "./FilesApp.meta.tsx";
+import { makesBigger } from "./PdfViewer.meta.tsx";
 import type { FilePhotoViewerProps } from "./FilePhotoViewer.tsx";
 import { onTablet } from "./SettingsApp.meta.tsx";
 
@@ -30,12 +31,7 @@ export const meta: ComponentMeta<FilePhotoViewerProps> = {
   },
   decorator: (story) => onTablet(story),
   play: {
-    Default: async ({ canvasElement }: { canvasElement: HTMLElement }) => {
-      const canvas = within(canvasElement);
-      await expect(canvas.getByRole("button", { name: "Smaller" })).toBeDisabled();
-      await userEvent.click(canvas.getByRole("button", { name: "Bigger" }));
-      await expect(bigger).toHaveBeenCalled();
-    },
+    Default: makesBigger(bigger),
     "Delete failed": async ({ canvasElement }: { canvasElement: HTMLElement }) => {
       const canvas = within(canvasElement);
       await expect(canvas.getByRole("img", { name: "Photo 2 of 6" })).toBeVisible();
