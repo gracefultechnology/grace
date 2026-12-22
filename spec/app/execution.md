@@ -355,6 +355,47 @@ pure def sometimesChangedApproachStillWorks(x: Execution): bool =
   x.phase == Queued and x.failures == 2 and currentApproach(x) != x.failedApproach
 ```
 
+## Story: Open a well-known website by its name
+
+> As a person who says "open Medicare" without knowing its address, I want Grace to find the official one, so that a look-alike website never opens.
+
+### A name that fits two well-known websites makes Grace ask which one
+
+Grace keeps a list of official addresses for well-known US websites. Each was
+checked against a second source on the date it carries, and no two share a
+domain. A name that fits one website gives its listed address. A name that
+fits more, such as "Delta" for the airline and the dental plan, makes Grace
+ask which one she means. Any other name gives no address. The list opens
+nothing by itself: the bill and her saved login still come first, and only
+her yes opens a website.
+
+```quint
+type KnownSite = { title: str, address: str, names: List[str] }
+type KnownSiteAnswer = OpenKnownSite({ site: KnownSite }) | AskWhichSite({ sites: List[KnownSite] }) | NoKnownSite
+pure val unknownSite: KnownSite = { title: "", address: "", names: List() }
+pure def sitesNamed(knownSites: List[KnownSite], askedName: str): List[KnownSite] =
+  knownSites.select(s => askedName != "" and s.names.includes(askedName))
+pure def knownSiteAnswer(knownSites: List[KnownSite], askedName: str): KnownSiteAnswer = {
+  val named = sitesNamed(knownSites, askedName)
+  if (named.length() == 0) NoKnownSite
+  else if (named.length() == 1) OpenKnownSite({ site: named.nthOr(0, unknownSite) })
+  else AskWhichSite({ sites: named })
+}
+pure def lawOnlyAnUnmistakableNameGivesAnAddress(knownSites: List[KnownSite], askedName: str): bool = {
+  val named = sitesNamed(knownSites, askedName)
+  val answer = knownSiteAnswer(knownSites, askedName)
+  match answer {
+    | OpenKnownSite(a) => named.length() == 1 and a.site == named.nthOr(0, unknownSite)
+    | AskWhichSite(a) => named.length() > 1 and a.sites == named
+    | NoKnownSite => named.length() == 0
+  }
+}
+pure val deltaAirLines: KnownSite = { title: "Delta Air Lines", address: "https://www.delta.com/", names: List("delta air lines", "delta") }
+pure val deltaDental: KnownSite = { title: "Delta Dental", address: "https://www.deltadental.com/", names: List("delta dental", "delta") }
+pure val knownSitesValues = Set(List(), List(deltaAirLines), List(deltaDental, deltaAirLines))
+pure val askedNameValues = Set("delta", "delta dental", "medicare", "")
+```
+
 ## Story: Interrupt or navigate without stale actions
 
 > As a person changing my mind or doing a step myself, I want old queued work discarded and my current screen checked before assistance continues.
