@@ -16,7 +16,7 @@ import { initial as initialMailChoices } from "../gen/app__mailboxes.ts"
 import { initial as initialProposal } from "../gen/app__proposal.ts"
 import { initial as initialWorkspace, replyActionsWithoutAControl, tabletAgentIsTold, tabletAgentIsToldField, tapOnlyReplyActions } from "../gen/app__workspace.ts"
 import { actionKinds, kindsWithoutTabletControl, tabletVocabulary, vocabulary } from "../src/actionVocabulary.ts"
-import { render, type Scene } from "../src/context.vibe"
+import { helpWith, render, type Scene } from "../src/context.vibe"
 import { createKnownSecretRedactor, createLocalPiiSession, KNOWN_SECRET_PLACEHOLDER } from "../src/localPiiSession.ts"
 import { Action, GraceScreen, Reply, tapOnlyCareActions } from "../src/reply.schema.ts"
 import { createStreamingScreener, extractStreamingReplyText, safeStreamingText, screenStreamingText } from "../src/streamText.ts"
@@ -472,6 +472,13 @@ it.live("render omits always() inbox and calendar dump during an active browser 
     const homeText = render(baseScene("Home", "Idle"), Date.UTC(2026, 11, 9, 14, 30), { notDone: [], unread: [] }, [], { kind: "legacy" }).text
     expect(homeText).toContain("Email accounts on the tablet:")
     expect(homeText).toContain("The person’s calendar for the next two weeks:")
+    // spec/app/accounts.md, "Only a provider this tablet can finish is offered"
+    const signedOut = "Email this tablet can connect now: Gmail, through their Grace account. Not ready yet: Outlook or Hotmail; Yahoo; iCloud; AOL; Other email."
+    expect(homeText).toContain(signedOut)
+    expect(helpWith("connectEmail", initialAccounts)).toContain(signedOut)
+    const linked = helpWith("connectEmail", { ...initialAccounts, offered: ["Gmail", "Outlook"] })
+    expect(linked).toContain("Email this tablet can connect now: Gmail; Outlook or Hotmail. Not ready yet: Yahoo; iCloud; AOL; Other email.")
+    expect(linked).not.toContain("Settings › Account")
 
     const walkthroughText = render(baseScene("Browser", "Observed"), Date.UTC(2026, 11, 9, 14, 30), { notDone: [], unread: [] }, [], { kind: "legacy" }).text
     expect(walkthroughText).not.toContain("Email accounts on the tablet:")

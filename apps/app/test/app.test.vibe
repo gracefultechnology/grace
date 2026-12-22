@@ -736,7 +736,7 @@ it.live("Connect the email I already use: a tablet in use keeps its accounts, dr
     const registry = JSON.parse(savedState.accounts)
     const [, mailbox] = JSON.parse(savedState["mail/1"])
     return {
-      accounts: { ...registry, page: "AccountList", shown: 0, signIn: { ...registry.signIn, provider: "Gmail", attempt: 4 } },
+      accounts: { ...registry, offered: [], page: "AccountList", shown: 0, signIn: { ...registry.signIn, provider: "Gmail", attempt: 4 } },
       mail: { ...mailbox, generation: 5, connection: "Disconnected", canRead: false, canSend: false },
       calendar: JSON.parse(savedState["calendar/0"]),
       proposal: JSON.parse(savedState.proposal)
