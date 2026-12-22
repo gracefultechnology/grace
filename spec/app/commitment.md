@@ -201,15 +201,22 @@ Whether a bill needs Susan's OK is the bill-pay guardrails' `coSignRequired` ([g
 
 A household member can ask their caregiver from this review and check the response here. The tablet ties the acknowledged request to this account, tab, document, terms and attempt. It checks the same browser evidence, current household policy and response again before pointing. Waiting, refusal, a missing or expired answer, or a changed review gives no permission to point. A new request needs a fresh review. A standalone tablet has no household approval to fetch.
 
+Could not check is not the same as needed. Without a household or an active caregiver the check records that no OK is needed, for a bill and for a shop's Pay now alike ([guardrails](../concierge/billPayGuardrails.md), "An OK is asked for only where an active caregiver can give it, and a check that failed is not an answer"). When the household service cannot be reached the host records nothing: the window stays not yet checked, her yes is not taken, Grace says she cannot check right now, and the review offers to check again. Before Susan has been asked, the household service may still find that this exact bill needs no OK, and the host then records that. Once she has been asked, only her answer counts.
+
 ```quint
 pure def canCheckOk(p: Commitment, observedAttempt: int, coSignRequired: bool, by: T::TaskActor): bool =
-  (p.stage == Guarded or ((p.stage == Checking or p.stage == Resolved) and p.dispatched)) and p.ok == OkNotChecked and
+  (p.stage == Guarded or ((p.stage == Checking or p.stage == Resolved) and p.dispatched)) and
+  (p.ok == OkNotChecked or (p.stage == Guarded and p.ok == OkNeeded and not(coSignRequired))) and
   observedAttempt == p.attempt and by == T::Host
 pure def checkOk(p: Commitment, observedAttempt: int, coSignRequired: bool, by: T::TaskActor): Commitment =
   { ...p, ok: if (coSignRequired) OkNeeded else NoOkNeeded,
     tappedWithoutOk: p.tappedWithoutOk or (p.stage != Guarded and coSignRequired) }
 pure def alwaysYesOnlyOnceSusansOkIsChecked(p: Commitment): bool =
   p.confirmed implies p.ok != OkNotChecked
+pure def lawOnceAskedOnlySusanAnswers(p: Commitment, observedAttempt: int, coSignRequired: bool, by: T::TaskActor): bool =
+  (p.ok == OkAsked or p.ok == OkGiven or p.ok == OkRefused) implies not(canCheckOk(p, observedAttempt, coSignRequired, by))
+pure def lawNotCheckedTakesNoYes(p: Commitment, observedRevision: int, hasCorrection: bool): bool =
+  p.ok == OkNotChecked implies (not(mayPointAtSubmit(p)) and not(canConfirmReadBack(p, observedRevision, hasCorrection, T::Person)))
 pure def canOkAsked(p: Commitment, observedAttempt: int, by: T::TaskActor): bool =
   p.stage == Guarded and p.ok == OkNeeded and observedAttempt == p.attempt and by == T::Host
 pure def okAsked(p: Commitment, observedAttempt: int, by: T::TaskActor): Commitment = { ...p, ok: OkAsked }

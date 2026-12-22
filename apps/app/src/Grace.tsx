@@ -430,9 +430,11 @@ function CommitmentSection({ workspace, compact, onApprove, onCheckApproval, onD
           className={compact ? "gap-3 py-4" : undefined}
         />
         {caregiverHold && <PageText role="status">{commitment.ok === "OkAsked" ? "Waiting for your caregiver" : commitment.ok === "OkRefused" ? "Your caregiver said not now." : "I need your caregiver’s OK before I can show you where to pay."}</PageText>}
+        {commitment.ok === "OkNotChecked" && <PageText role="status">I don’t know yet whether this payment needs your caregiver’s OK. You can still tap the website’s button yourself.</PageText>}
         {commitment.ok === "OkGiven" && !confirmed && !failed && <PageText role="status">Your caregiver said yes. Please check the payment details.</PageText>}
         {failed && <PageText role="alert">I couldn’t verify this review. Check your connection and the website, then try again. If the review has expired, cancel and start again.</PageText>}
         <AnswerChips>
+          {commitment.ok === "OkNotChecked" && <AnswerChip data-story={'spec/app/workspace.md, "Story: Tap the website\'s button myself, and keep what may have happened"'} data-quint="checkSusansOk" disabled={busy || !commitment.fresh} onClick={() => act(onCheckApproval)}>Check again</AnswerChip>}
           {commitment.ok === "OkNeeded" && <AnswerChip data-story={'spec/app/workspace.md, "Story: Tap the website\'s button myself, and keep what may have happened"'} data-quint="askSusan" disabled={busy || !commitment.fresh} onClick={() => act(onCheckApproval)}>Ask my caregiver</AnswerChip>}
           {commitment.ok === "OkAsked" && <AnswerChip data-story={'spec/app/workspace.md, "Story: Tap the website\'s button myself, and keep what may have happened"'} data-quint="receiveSusansAnswer" disabled={busy || !commitment.fresh} onClick={() => act(onCheckApproval)}>Check for a reply</AnswerChip>}
           {!confirmed && <AnswerChip data-story={'spec/app/workspace.md, "Story: Tap the website\'s button myself, and keep what may have happened"'} data-quint="confirmCommitment" disabled={!approvable || busy} onClick={() => act(onApprove)}>Yes, that's right</AnswerChip>}

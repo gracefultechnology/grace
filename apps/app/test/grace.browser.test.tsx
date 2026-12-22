@@ -14,6 +14,7 @@ import { hostStarted, pageMoved } from "../src/conversation.vibe";
 import { day, dayOf, midnight } from "../src/calendar.vibe";
 import { resolveApiOrigin } from "../src/graceAccount.vibe";
 import { Instances } from "../src/instances.vibe";
+import { PageCues } from "../src/pageCues.vibe";
 import { Walkthrough } from "../src/walkthrough.vibe";
 import { createAppRuntime } from "../src/runtime.ts";
 import type { GraceDesktopHost, PasswordVaultClient, PrivateViewClient } from "../src/surfacePlugin.ts";
@@ -1306,4 +1307,43 @@ it("On the tablet Grace says the next step after each of her taps, and never ove
   expect(sentTurn(requests[waiting + 3].body)).toMatchObject({ said: "Did it go through?" });
   expect(sentTurn(requests[waiting + 3].body).text).not.toContain(pageMoved);
   expect(pressed).toEqual([]);
+});
+
+const checkWithSusan = "Check with Susan before you tap Submit payment.";
+const cannotCheckNow = "I can't check right now whether this bill needs an OK. You can still tap Submit payment yourself.";
+const membershipDenied = (reason: string) => ({ status: 403, body: { error: "care_circle_membership_denied", reason } });
+const billCaregiver = (answer: string, name: string) => ({ status: 200, body: { vertical: "bill-pay", householdId: "home", state: billPayInitial, caregiver: { answer, name } } });
+
+// spec/app/billCues.md, "Only the person presses the bill page's buttons"
+// spec/concierge/billPayGuardrails.md, "An OK is asked for only where an active caregiver can give it, and a check that failed is not an answer"
+it.each([
+  { household: "no household", reply: membershipDenied("care_circle_membership_required"), words: undefined },
+  { household: "a household of one", reply: billCaregiver("NoCaregiver", ""), words: undefined },
+  { household: "an active caregiver", reply: billCaregiver("OkNeeded", "Susan"), words: checkWithSusan },
+  { household: "a membership that was removed", reply: membershipDenied("care_circle_member_revoked"), words: cannotCheckNow },
+  { household: "a service that is down", reply: { status: 503, body: {} }, words: cannotCheckNow },
+])("On the tablet Grace points at the final button of a bill only where nobody has to be asked ($household)", async ({ reply, words }) => {
+  const bank = "https://riverside.example/bill/";
+  const bill = await payBillOnTablet(bank, {
+    ...signedInTablet("bill-owner", "bill-lease"),
+    enclaveRequest: ({ path }) => {
+      const { status, body } = path.endsWith("/concierge/bill-pay") ? reply : { status: 503, body: {} };
+      return Promise.resolve({ status, body: JSON.stringify(body) });
+    },
+  });
+  await graceSaysNextStep(bill, "review", bank + "review.html?amount=84.12", "Please check the details.");
+  const { text } = sentTurn(bill.requests.at(-1)?.body);
+  expect([checkWithSusan, cannotCheckNow].filter((line) => text.includes(line))).toEqual(words === undefined ? [] : [words]);
+
+  const before = bill.shown.length;
+  const drawn = await act(() => bill.runtime.runPromise(Effect.flatMap(PageCues, (cues) =>
+    cues.afterReply("Tap Pay now.", { kind: "guide", target: "submit", emphasis: "instruction", title: "Tap Submit payment" }))));
+  if (words === undefined) {
+    expect(drawn.tag).toBe("ShowCue");
+    expect(bill.cue()).toMatchObject({ at: "Pay now", text: "Tap Submit payment", tone: "instruction", drawn: true });
+  } else {
+    expect(drawn.tag).toBe("NoCue");
+    expect(bill.shown.slice(before).filter(({ guidance }) => guidance.kind === "show")).toEqual([]);
+  }
+  expect(bill.pressed).toEqual([]);
 });

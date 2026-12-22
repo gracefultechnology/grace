@@ -2836,8 +2836,8 @@ pure def journalCommitment(w: Workspace, commitmentTokens: CommitmentTokens, suc
 
 Once the window is saved the host reads the bill-pay guardrails'
 `coSignRequired` for this attempt and records it in the
-[commitment](./commitment.md), as needed or not; until then Margaret's yes
-to the read-back is not taken. The host records the request to Susan as
+[commitment](./commitment.md), as needed or not, and records nothing when it
+cannot read them; until then Margaret's yes to the read-back is not taken. The host records the request to Susan as
 asked once the Companion's server acknowledges her Needs-you row, and
 relays her Approve or Not now for this attempt. Each is taken only for the
 current page, task, revision and attempt.

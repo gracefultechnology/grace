@@ -1,6 +1,6 @@
 // spec/app/execution.md, "Story: Get help on the website I chose"; spec/app/prep.md, "Story: Understand the bill before deciding how to pay"; spec/app/commitment.md, "Story: Hear the website's review and tap its button myself"; spec/app/taskBridge.md, "Story: Review the payment I actually chose"; spec/app/actuation.md, "Story: Stop old website actions before they reach the page"; spec/app/taskCalendar.md, "Story: My booked visit goes on my calendar"
-import { billPayInitial, decodeBillPayState, requiresCoSign } from "@repo/concierge"
-import { HouseholdEnclave, type EnclaveSyncClient } from "./enclaveClient.vibe"
+import { billPayInitial, decodeBillPayState, nobodyToAsk, requiresCoSign, type CaregiverCheck } from "@repo/concierge"
+import { EnclaveRequestError, HouseholdEnclave, type EnclavePayload, type EnclaveSyncClient } from "./enclaveClient.vibe"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import { sentBy } from "./actors.auth.vibe"
 import { currentEffect } from "../gen/app__actuation.effect.vibe"
@@ -208,11 +208,13 @@ export service Walkthrough {
   trajectory(): readonly WalkthroughTrajectoryEntry[]!!
   pageObservation(): (ObservedPage | undefined)!!
   billTask(): boolean!!
-  billPolicyApplies(): boolean!!
+  caregiver(): HouseholdCaregiver!!
   walkthroughTask(): boolean!!
   fillAnswer(): FillBy!!
   notedDetails(): readonly NotedPageDetail[]!!
 }
+
+export type HouseholdCaregiver = { readonly check: CaregiverCheck; readonly name: string }
 
 type PendingCommitTarget = {
   readonly billScope?: string
@@ -1656,23 +1658,55 @@ function householdScope(client: EnclaveSyncClient | undefined): string {
   return JSON.stringify([client.currentAccountId(), client.currentEpoch()])
 }
 
+const caregiverReply = Schema.Struct({
+  answer: Schema.Literals(["NoCaregiver", "OkNeeded", "NoOkNeeded"]),
+  name: Schema.String,
+})
+const householdBillsReply = Schema.Struct({
+  vertical: Schema.Literal("bill-pay"),
+  caregiver: Schema.optional(caregiverReply),
+})
+const noHousehold: HouseholdCaregiver = { check: { tag: "Checked", answer: "NoHousehold" }, name: "" }
+const couldNotCheck: HouseholdCaregiver = { check: { tag: "CouldNotCheck" }, name: "" }
+
+function householdMissing(err: unknown): "NoHousehold" | undefined {
+  return err instanceof EnclaveRequestError && err.status === 403 && err.reason === "care_circle_membership_required" ? "NoHousehold" : undefined
+}
+
+// spec/concierge/billPayGuardrails.md, "An OK is asked for only where an active caregiver can give it, and a check that failed is not an answer"
+effect function readHouseholdBills(client: EnclaveSyncClient | undefined): { readonly caregiver: HouseholdCaregiver; readonly bills?: EnclavePayload }!! {
+  const scope = householdScope(client)
+  if (!client || scope === "") return { caregiver: noHousehold }
+  const response = Effect.timeout(client.getConcierge("bill-pay"), "4 seconds") catch (err) => householdMissing(err)
+  if (householdScope(client) !== scope) return { caregiver: couldNotCheck }
+  if (response === "NoHousehold") return { caregiver: noHousehold }
+  const reply = Option.getOrUndefined(Schema.decodeUnknownOption(householdBillsReply)(response))
+  if (!response || !reply) return { caregiver: couldNotCheck }
+  const answer = reply.caregiver?.answer ?? "OkNeeded"
+  return { caregiver: { check: { tag: "Checked", answer }, name: reply.caregiver?.name ?? "" }, bills: response }
+}
+
 // spec/app/commitment.md, "Story: A bill that needs Susan's OK waits at the review"
 // spec/concierge/billPayGuardrails.md, "Story: A bill that needs Susan's OK pauses at the review"
-effect function billRequiresApproval(client: EnclaveSyncClient | undefined, scope: string, review: CommitWalkthroughReview): boolean!! {
-  if (scope !== householdScope(client)) return true
-  if (!scope) return false
-  if (!client || (client.accountBound && client.currentAccountId() !== review.subject.owner) ||
-      review.terms.tag !== "PayTerms" || review.terms.pay.currency !== "USD") return true
-  const response = client.getConcierge("bill-pay") catch () => undefined
-  if (response?.vertical !== "bill-pay" || householdScope(client) !== scope) return true
-  const policy = decodeBillPayState(response.state) catch () => undefined
-  if (!policy || policy.phase !== "BillEvaluated" || policy.coSignRequired || !policy.portalSupported) return true
+effect function billApproval(client: EnclaveSyncClient | undefined, scope: string, review: CommitWalkthroughReview): ("NotNeeded" | "Needed" | "CouldNotCheck")!! {
+  if (scope !== householdScope(client)) return "CouldNotCheck"
+  if (client?.accountBound && scope !== "" && client.currentAccountId() !== review.subject.owner) return "CouldNotCheck"
+  const { caregiver, bills } = try readHouseholdBills(client)
+  if (caregiver.check.tag === "CouldNotCheck" || householdScope(client) !== scope) return "CouldNotCheck"
+  if (nobodyToAsk(caregiver.check)) return "NotNeeded"
+  if (review.terms.tag !== "PayTerms" || review.terms.pay.currency !== "USD") return "Needed"
+  const policy = decodeBillPayState(bills?.state) catch () => undefined
+  if (!policy || policy.phase !== "BillEvaluated" || policy.coSignRequired || !policy.portalSupported) return "Needed"
   const { pay } = review.terms
   const amount = pay.amount + pay.fee
   const record = policy.serverRecord
   if (record.payeeRef !== review.subject.origin || record.amountCents !== amount ||
-      record.fundingTokenRef !== pay.funding || !Number.isSafeInteger(amount) || amount <= 0) return true
-  return requiresCoSign(policy.carePlan, policy.askEveryTime, policy.householdAutoLimitCents, amount, policy.rollingAvgCents, policy.payeeVerified, record.channel)
+      record.fundingTokenRef !== pay.funding || !Number.isSafeInteger(amount) || amount <= 0) return "Needed"
+  return requiresCoSign(policy.carePlan, policy.askEveryTime, policy.householdAutoLimitCents, amount, policy.rollingAvgCents, policy.payeeVerified, record.channel) ? "Needed" : "NotNeeded"
+}
+
+effect function recordOkCheck(deps: WalkthroughDeps, commitmentTokens: CommitmentTokens, coSignRequired: boolean) {
+  return deps.workspace.send({ type: "checkSusansOk", commitmentTokens, coSignRequired }, sentBy("Host")) catch () => undefined
 }
 
 effect function stageTaskCommitment(deps: WalkthroughDeps, review: CommitWalkthroughReview): boolean!! {
@@ -1755,9 +1789,9 @@ effect function stageTaskCommitment(deps: WalkthroughDeps, review: CommitWalkthr
   const journalPersisted = try persistCommitmentState(deps, readBack.state)
   const journaled = deps.workspace.send({ type: "journalCommitment", commitmentTokens: commitmentTokensOf(readBack.state), succeeded: journalPersisted }, sentBy("Store")) catch () => undefined
   if (journaled === undefined) return false
-  const coSignRequired = billScope !== undefined && (try billRequiresApproval(deps.household, billScope, review))
-  const checked = deps.workspace.send({ type: "checkSusansOk", commitmentTokens: commitmentTokensOf(journaled.state), coSignRequired }, sentBy("Host")) catch () => undefined
-  if (checked === undefined) return false
+  const approval = billScope === undefined ? "NotNeeded" : try billApproval(deps.household, billScope, review)
+  const checked = approval === "CouldNotCheck" ? journaled : try recordOkCheck(deps, commitmentTokensOf(journaled.state), approval === "Needed")
+  if (checked === undefined || checked.state.commitment.stage !== "Guarded") return false
   const linked = journaledTaskAttempt(handed.state, checked.state, { task: checked.state.commitmentTask, transfer })
   try Ref.set(deps.progress, linked)
   if (linked.tag !== "Following") return false
@@ -1798,6 +1832,7 @@ const websiteBillReply = Schema.Struct({
   vertical: Schema.Literal("bill-pay"),
   householdId: Schema.NonEmptyString,
   state: Schema.Unknown,
+  caregiver: Schema.optional(caregiverReply),
   websiteReview: Schema.Struct({ requestId: Schema.NonEmptyString, expiresAt: Schema.Int, state: Schema.Unknown }),
 })
 
@@ -1829,7 +1864,7 @@ effect function websiteBillDecision(deps: WalkthroughDeps, pending: PendingCommi
   const web = decodeBillPayState(reply.websiteReview.state) catch () => undefined
   const now = try Clock.currentTimeMillis
   if (!policy || !web || expiresAt <= now || expiresAt > now + 15 * 60 * 1000 ||
-      !web.coSignRequired || web.seniorApproved || web.paidBy !== "NoTap" || web.clientCardBuffer !== billPayInitial.clientCardBuffer ||
+      web.seniorApproved || web.paidBy !== "NoTap" || web.clientCardBuffer !== billPayInitial.clientCardBuffer ||
       web.carePlan !== policy.carePlan || web.askEveryTime !== policy.askEveryTime ||
       web.householdAutoLimitCents !== policy.householdAutoLimitCents || web.serverRecord.channel !== "OnlinePortal" ||
       web.serverRecord.amountCents !== amount || web.serverRecord.payeeRef !== summary.origin ||
@@ -1838,22 +1873,40 @@ effect function websiteBillDecision(deps: WalkthroughDeps, pending: PendingCommi
   if (issued && (issued.requestId !== requestId || issued.expiresAt !== expiresAt ||
       issued.householdId !== request.householdId || issued.policy !== request.policy)) return undefined
   if ((try currentReviewTarget(deps)) !== pending || !commitmentTokensMatch(try deps.workspace.get(), pending.billTokens)) return undefined
-  if (web.phase === "AwaitingCaregiverCoSign" && !web.caregiverCoSigned) return { request, status: "Waiting" as const }
-  if (!ask && web.phase === "BillReadyToDispatch" && web.caregiverCoSigned) return { request, status: "Approved" as const }
-  if (!ask && web.phase === "BillHalted" && !web.caregiverCoSigned) return { request, status: "Refused" as const }
+  if (!ask && web.coSignRequired && web.phase === "BillReadyToDispatch" && web.caregiverCoSigned) return { request, status: "Approved" as const }
+  if (!ask && web.coSignRequired && web.phase === "BillHalted" && !web.caregiverCoSigned) return { request, status: "Refused" as const }
+  if (reply.caregiver?.answer === "NoCaregiver") return { request, status: "NotNeeded" as const }
+  if (reply.caregiver?.answer === "NoOkNeeded" && !web.coSignRequired && web.phase === "BillEvaluated" &&
+      !requiresCoSign(web.carePlan, web.askEveryTime, web.householdAutoLimitCents, amount, web.rollingAvgCents, web.payeeVerified, web.serverRecord.channel)) {
+    return { request, status: "NotNeeded" as const }
+  }
+  if (web.coSignRequired && web.phase === "AwaitingCaregiverCoSign" && !web.caregiverCoSigned) return { request, status: "Waiting" as const }
   return undefined
 }
 
 effect function checkBillApproval(deps: WalkthroughDeps): boolean!! {
   const w = try deps.workspace.get()
   const ask = w.commitment.ok === "OkNeeded"
-  if ((!ask && w.commitment.ok !== "OkAsked") || w.commitment.stage !== "Guarded" || !w.commitment.live ||
+  const unchecked = w.commitment.ok === "OkNotChecked"
+  if ((!ask && !unchecked && w.commitment.ok !== "OkAsked") || w.commitment.stage !== "Guarded" || !w.commitment.live ||
       !w.commitment.fresh || !(try observeCurrent(deps))) return false
   const pending = try currentReviewTarget(deps)
   if (!pending?.billTokens) return false
+  const commitmentTokens = pending.billTokens
+  if (unchecked) {
+    const review = try Ref.get(deps.lastReview)
+    if (!review || pending.billScope === undefined) return false
+    const approval = try billApproval(deps.household, pending.billScope, review)
+    if (approval === "CouldNotCheck" || (try currentReviewTarget(deps)) !== pending) return false
+    return (try recordOkCheck(deps, commitmentTokens, approval === "Needed")) !== undefined
+  }
   const decision = try websiteBillDecision(deps, pending, ask)
   if (!decision) return false
-  const commitmentTokens = pending.billTokens
+  if (ask && decision.status === "NotNeeded") {
+    if ((try recordOkCheck(deps, commitmentTokens, false)) === undefined) return false
+    try Ref.update(deps.pendingCommit, (current) => current === pending ? { ...pending, billRequest: decision.request } : current)
+    return true
+  }
   if (ask) {
     const asked = deps.workspace.send({ type: "askSusan", commitmentTokens }, sentBy("Host")) catch () => undefined
     if (!asked) return false
@@ -1861,6 +1914,7 @@ effect function checkBillApproval(deps: WalkthroughDeps): boolean!! {
     return true
   }
   if (decision.status === "Waiting") return true
+  if (decision.status === "NotNeeded") return false
   const answered = deps.workspace.send({ type: "receiveSusansAnswer", commitmentTokens, approved: decision.status === "Approved" }, sentBy("Host")) catch () => undefined
   return answered !== undefined
 }
@@ -1875,7 +1929,11 @@ effect function reviewedTarget(deps: WalkthroughDeps) {
     if (!review || pending.billScope !== householdScope(deps.household)) return undefined
     if (w.commitment.ok === "OkGiven") {
       if ((try websiteBillDecision(deps, pending, false))?.status !== "Approved") return undefined
-    } else if (w.commitment.ok !== "NoOkNeeded" || (try billRequiresApproval(deps.household, pending.billScope, review))) return undefined
+    } else if (w.commitment.ok !== "NoOkNeeded") {
+      return undefined
+    } else if (pending.billRequest) {
+      if ((try websiteBillDecision(deps, pending, false))?.status !== "NotNeeded") return undefined
+    } else if ((try billApproval(deps.household, pending.billScope, review)) !== "NotNeeded") return undefined
     if ((try currentReviewTarget(deps)) !== pending) return undefined
   }
   return { id: pending.targetId, label: pending.label }
@@ -2106,7 +2164,7 @@ export const walkthrough = Layer.provide(
       trajectory: () => Ref.get(deps.trace),
       pageObservation: () => SubscriptionRef.get(deps.lastObservation),
       billTask: () => Effect.map(deps.prep.get(), billUnderWay),
-      billPolicyApplies: effect () => householdScope(deps.household) !== "",
+      caregiver: () => Effect.map(readHouseholdBills(deps.household), (bills) => bills.caregiver),
       walkthroughTask: effect () => {
         const w = try deps.workspace.get()
         const prep = try deps.prep.get()

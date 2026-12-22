@@ -1,6 +1,7 @@
-// spec/app/billCues.md, "Story: See on the page what to look at or tap next"; spec/app/billCues.md, "Green means the payment is done, and nothing else turns green"; spec/app/billCues.md, "Grace's working ring follows only the person's yes to the fill offer"; spec/app/billCues.md, "Story: Guide me on any website with the same clear rings"
+// spec/app/billCues.md, "Only the person presses the bill page's buttons"; spec/app/billCues.md, "Story: See on the page what to look at or tap next"; spec/app/billCues.md, "Green means the payment is done, and nothing else turns green"; spec/app/billCues.md, "Grace's working ring follows only the person's yes to the fill offer"; spec/app/billCues.md, "Story: Guide me on any website with the same clear rings"
+import { nobodyToAsk } from "@repo/concierge"
 import { activeTab, tabUrl } from "../gen/app__browser.effect.vibe"
-import { doneOutcome, pickCue, pickSiteCue, titleOf, type BillTarget, type Cue, type CueKind, type Filling, type PageView, type SiteCue, type SitePageView } from "../gen/app__billCues.ts"
+import { doneOutcome, mayRingFinalButton, pickCue, pickSiteCue, titleOf, type BillTarget, type Cue, type CueKind, type Filling, type PageView, type SiteCue, type SitePageView } from "../gen/app__billCues.ts"
 import { Machine as Workspaces, mayReadBrowser, privateSurfaceActive, type Workspace } from "../gen/app__workspace.effect.vibe"
 import { billTargets, graceGuide, mentionedTargets, siteElementsOf, siteGuideRequest, siteNodeIdFor, type FoundTargets } from "./billPage.ts"
 import { NativePage, type PagePointer } from "./nativePage.vibe"
@@ -149,17 +150,24 @@ export const pageCues = Layer.effect(PageCues, effect {
       return noCue
     }
     const confirmed = try walkthrough.confirmedTarget()
+    const onBill = try walkthrough.billTask()
+    const reviewOpen = w.commitment.stage !== "Empty"
+    effect function mayRing(nodeId: string): boolean!! {
+      const reviewed = confirmed?.id === nodeId
+      const nobody = !reviewed && !reviewOpen && onBill && nobodyToAsk((try walkthrough.caregiver()).check)
+      return try Effect.orDie(Effect.try(() => mayRingFinalButton(reviewed, reviewOpen, nobody)))
+    }
     const request: GuideAction | undefined = confirmed && !fillingControl && guide === undefined
       ? { kind: "guide", target: confirmed.id, emphasis: "instruction", title: "Tap here" } : guide
     const requested = request === undefined ? "" : siteNodeIdFor(seen, request.target)
     const mustReview = summary.targets.some((item) => item.id === requested && item.consequence === "Commit")
-    if (mustReview && requested !== confirmed?.id) {
+    if (mustReview && !(try mayRing(requested))) {
       try clearDrawn()
       return noCue
     }
     const outcomeVerified = w.commitment.key.origin === origin && (try Effect.orDie(Effect.try(() => doneOutcome(w.commitment))))
     const expanded = w.assistant.presentation === "Expanded"
-    if (!(try walkthrough.billTask())) {
+    if (!onBill) {
       return try showUniversal(id, seen, origin, expanded, outcomeVerified, request, fillingControl)
     }
     const found = try Effect.orDie(Effect.try(() => billTargets(seen)))
@@ -177,8 +185,7 @@ export const pageCues = Layer.effect(PageCues, effect {
     }
     const cue = fillingNow === undefined ? noCue : try Effect.orDie(Effect.try(() => pickCue(view, billGuide)))
     const node = cue.tag === "ShowCue" ? found.get(cue.target) : undefined
-    if (cue.tag === "NoCue" || node === undefined || (cue.target === "SubmitPayment" && confirmed?.id !== node.nodeId &&
-        (w.commitment.stage !== "Empty" || (try walkthrough.billPolicyApplies())))) {
+    if (cue.tag === "NoCue" || node === undefined || (cue.target === "SubmitPayment" && !(try mayRing(node.nodeId)))) {
       try clearDrawn()
       return noCue
     }
