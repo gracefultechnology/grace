@@ -3,12 +3,12 @@ import { nobodyToAsk } from "@repo/concierge"
 import { activeTab, tabUrl } from "../gen/app__browser.effect.vibe"
 import { doneOutcome, mayRingFinalButton, pickCue, pickSiteCue, titleOf, type BillTarget, type Cue, type CueKind, type Filling, type PageView, type SiteCue, type SitePageView } from "../gen/app__billCues.ts"
 import { Machine as Workspaces, mayReadBrowser, privateSurfaceActive, type Workspace } from "../gen/app__workspace.effect.vibe"
-import { billTargets, graceGuide, mentionedTargets, siteElementsOf, siteGuideRequest, siteNodeIdFor, type FoundTargets } from "./billPage.ts"
+import { billTargets, finalPaymentButtons, graceGuide, mentionedTargets, siteElementsOf, siteGuideRequest, siteNodeIdFor, type FoundTargets } from "./billPage.ts"
 import { NativePage, type PagePointer } from "./nativePage.vibe"
 import { PageId, type LinkObservation } from "./nativePage.schema.ts"
 import type { Action } from "./reply.schema.ts"
 import { withhold } from "./private.ts"
-import { type ObservedPage, observedOnActiveTab, Walkthrough } from "./walkthrough.vibe"
+import { type HouseholdCaregiver, type ObservedPage, observedOnActiveTab, Walkthrough } from "./walkthrough.vibe"
 import { safeLocation } from "./walkthrough.schema.ts"
 
 export type GuideAction = Extract<typeof Action.Type, { kind: "guide" }>
@@ -152,15 +152,19 @@ export const pageCues = Layer.effect(PageCues, effect {
     const confirmed = try walkthrough.confirmedTarget()
     const onBill = try walkthrough.billTask()
     const reviewOpen = w.commitment.stage !== "Empty"
+    const finalButtons = (try walkthrough.onBillSite()) ? try Effect.orDie(Effect.try(() => finalPaymentButtons(seen))) : []
+    let caregiver: HouseholdCaregiver | undefined
     effect function mayRing(nodeId: string): boolean!! {
       const reviewed = confirmed?.id === nodeId
-      const nobody = !reviewed && !reviewOpen && onBill && nobodyToAsk((try walkthrough.caregiver()).check)
-      return try Effect.orDie(Effect.try(() => mayRingFinalButton(reviewed, reviewOpen, nobody)))
+      const sendsTheBill = finalButtons.includes(nodeId)
+      if (!reviewed && !reviewOpen && sendsTheBill && caregiver === undefined) caregiver = try walkthrough.caregiver()
+      const nobody = caregiver !== undefined && nobodyToAsk(caregiver.check)
+      return try Effect.orDie(Effect.try(() => mayRingFinalButton(reviewed, sendsTheBill, reviewOpen, nobody)))
     }
     const request: GuideAction | undefined = confirmed && !fillingControl && guide === undefined
       ? { kind: "guide", target: confirmed.id, emphasis: "instruction", title: "Tap here" } : guide
     const requested = request === undefined ? "" : siteNodeIdFor(seen, request.target)
-    const mustReview = summary.targets.some((item) => item.id === requested && item.consequence === "Commit")
+    const mustReview = finalButtons.includes(requested) || summary.targets.some((item) => item.id === requested && item.consequence === "Commit")
     if (mustReview && !(try mayRing(requested))) {
       try clearDrawn()
       return noCue

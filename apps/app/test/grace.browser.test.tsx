@@ -1261,10 +1261,12 @@ async function payBillOnTablet(bank: string, account: Parameters<typeof launchTa
   return { ...site, ui, workspace, runtime, requests, say, reply };
 }
 
-async function graceSaysNextStep({ visit, requests, workspace, reply }: TabletBill, name: SampleBill, url: string, words: string) {
+async function graceSaysNextStep({ leaveFor, website, surface, requests, workspace, reply }: TabletBill, name: SampleBill, url: string, words: string, change?: (website: Document) => void) {
   const index = requests.length;
   const before = workspace().assistant.conversation.messages;
-  await visit(name, url);
+  await leaveFor(name, url);
+  change?.(website().document);
+  surface.finished(url);
   await expect.poll(() => requests.length).toBe(index + 1);
   const { text, said } = sentTurn(requests[index].body);
   expect(said).toBeUndefined();
@@ -1317,12 +1319,12 @@ const billCaregiver = (answer: string, name: string) => ({ status: 200, body: { 
 // spec/app/billCues.md, "Only the person presses the bill page's buttons"
 // spec/concierge/billPayGuardrails.md, "An OK is asked for only where an active caregiver can give it, and a check that failed is not an answer"
 it.each([
-  { household: "no household", reply: membershipDenied("care_circle_membership_required"), words: undefined },
-  { household: "a household of one", reply: billCaregiver("NoCaregiver", ""), words: undefined },
-  { household: "an active caregiver", reply: billCaregiver("OkNeeded", "Susan"), words: checkWithSusan },
-  { household: "a membership that was removed", reply: membershipDenied("care_circle_member_revoked"), words: cannotCheckNow },
-  { household: "a service that is down", reply: { status: 503, body: {} }, words: cannotCheckNow },
-])("On the tablet Grace points at the final button of a bill only where nobody has to be asked ($household)", async ({ reply, words }) => {
+  { household: "no household", reply: membershipDenied("care_circle_membership_required"), words: undefined, button: "Pay now" },
+  { household: "a household of one", reply: billCaregiver("NoCaregiver", ""), words: undefined, button: "Confirm and pay" },
+  { household: "an active caregiver", reply: billCaregiver("OkNeeded", "Susan"), words: checkWithSusan, button: "Pay $84.12" },
+  { household: "a membership that was removed", reply: membershipDenied("care_circle_member_revoked"), words: cannotCheckNow, button: "Pay now" },
+  { household: "a service that is down", reply: { status: 503, body: {} }, words: cannotCheckNow, button: "Confirm and pay" },
+])("On the tablet Grace is told about the final button of a bill, and the page cue rings it, only where nobody has to be asked ($household)", async ({ reply, words, button }) => {
   const bank = "https://riverside.example/bill/";
   const bill = await payBillOnTablet(bank, {
     ...signedInTablet("bill-owner", "bill-lease"),
@@ -1331,7 +1333,9 @@ it.each([
       return Promise.resolve({ status, body: JSON.stringify(body) });
     },
   });
-  await graceSaysNextStep(bill, "review", bank + "review.html?amount=84.12", "Please check the details.");
+  await graceSaysNextStep(bill, "review", bank + "review.html?amount=84.12", "Please check the details.", (website) => {
+    for (const item of website.querySelectorAll("button")) item.textContent = button;
+  });
   const { text } = sentTurn(bill.requests.at(-1)?.body);
   expect([checkWithSusan, cannotCheckNow].filter((line) => text.includes(line))).toEqual(words === undefined ? [] : [words]);
 
@@ -1340,10 +1344,63 @@ it.each([
     cues.afterReply("Tap Pay now.", { kind: "guide", target: "submit", emphasis: "instruction", title: "Tap Submit payment" }))));
   if (words === undefined) {
     expect(drawn.tag).toBe("ShowCue");
-    expect(bill.cue()).toMatchObject({ at: "Pay now", text: "Tap Submit payment", tone: "instruction", drawn: true });
+    expect(bill.cue()).toMatchObject({ at: button, text: "Tap Submit payment", tone: "instruction", drawn: true });
   } else {
     expect(drawn.tag).toBe("NoCue");
     expect(bill.shown.slice(before).filter(({ guidance }) => guidance.kind === "show")).toEqual([]);
   }
+  expect(bill.pressed).toEqual([]);
+});
+
+// spec/app/billCues.md, "Only the person presses the bill page's buttons"
+// spec/concierge/billPayGuardrails.md, "An OK is asked for only where an active caregiver can give it, and a check that failed is not an answer"
+it.each([
+  { account: "could not be read", status: () => Promise.reject(new Error("The account could not be read")) },
+  { account: "is signed in but was not told whose it is", status: () => Promise.resolve({ kind: "signedIn" as const, voiceDisclosureScope: "verified-owner" }) },
+])("On the tablet an account that $account never counts as nobody to ask", async ({ status }) => {
+  const bank = "https://riverside.example/bill/";
+  const asked: string[] = [];
+  const bill = await payBillOnTablet(bank, {
+    ...signedInTablet("bill-owner", "bill-lease"),
+    status,
+    enclaveRequest: ({ path }) => {
+      asked.push(path);
+      return Promise.resolve({ status: 503, body: "{}" });
+    },
+  });
+  await graceSaysNextStep(bill, "review", bank + "review.html?amount=84.12", "Please check the details.");
+  expect(sentTurn(bill.requests.at(-1)?.body).text).toContain(cannotCheckNow);
+  const drawn = await act(() => bill.runtime.runPromise(Effect.flatMap(PageCues, (cues) =>
+    cues.afterReply("Tap Pay now.", { kind: "guide", target: "submit", emphasis: "instruction", title: "Tap Submit payment" }))));
+  expect(drawn.tag).toBe("NoCue");
+  expect(asked.filter((path) => path.endsWith("/concierge/bill-pay"))).toEqual([]);
+  expect(bill.pressed).toEqual([]);
+});
+
+// spec/app/billCues.md, "Only the person presses the bill page's buttons"
+it("On the tablet a button that does not send the bill's payment is never called its final button", async () => {
+  const bank = "https://riverside.example/bill/";
+  const bill = await payBillOnTablet(bank, {
+    ...signedInTablet("bill-owner", "bill-lease"),
+    enclaveRequest: ({ path }) => {
+      const { status, body } = path.endsWith("/concierge/bill-pay") ? billCaregiver("OkNeeded", "Susan") : { status: 503, body: {} };
+      return Promise.resolve({ status, body: JSON.stringify(body) });
+    },
+  });
+  const told = () => [checkWithSusan, cannotCheckNow].filter((line) => sentTurn(bill.requests.at(-1)?.body).text.includes(line));
+  await graceSaysNextStep(bill, "amount", bank + "amount.html", "Tap the amount you want to pay.", (website) => {
+    const extra = website.createElement("button");
+    extra.type = "button";
+    extra.textContent = "Enroll in AutoPay";
+    website.querySelector("form")?.append(extra);
+  });
+  expect(told()).toEqual([]);
+  await graceSaysNextStep(bill, "review", bank + "review.html?amount=84.12", "Please check the details.");
+  expect(told()).toEqual([checkWithSusan]);
+  await graceSaysNextStep(bill, "review", "https://shop.example/checkout", "This is a different website.");
+  expect(told()).toEqual([]);
+  const drawn = await act(() => bill.runtime.runPromise(Effect.flatMap(PageCues, (cues) =>
+    cues.afterReply("Tap Pay now.", { kind: "guide", target: "submit", emphasis: "instruction", title: "Tap Submit payment" }))));
+  expect(drawn.tag).toBe("NoCue");
   expect(bill.pressed).toEqual([]);
 });
