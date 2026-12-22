@@ -492,6 +492,8 @@ const row = (settings) => {
 };
 const value = (text) => `<span class="gx-cp-value">${esc(text)}</span>`;
 const toggle = (on, key, label) => `<button class="gx-cp-switch" role="switch" aria-checked="${!!on}" aria-label="${esc(label)}" data-ax="gx-${key}"><span class="a-sw${on ? '' : ' off'}"></span></button>`;
+const alertsMissing = () => (!phone.notifications.allowed ? 'NoPhoneForAlerts' : phone.notifications.missedReminders ? '' : 'AlertsTurnedOff');
+const alertsReason = () => ({ NoPhoneForAlerts: 'Alerts are off on this phone', AlertsTurnedOff: 'Missed reminders is off in Notifications' })[alertsMissing()] || '';
 const section = (title, html) => `<section class="gx-cp-section">${title ? `<h2 class="gx-cp-h">${esc(title)}</h2>` : ''}${html}</section>`;
 const segment = (label, choices, current, key) => `<div class="gx-cp-seg" role="group" aria-label="${esc(label)}">${choices.map(([id, text]) => `<button aria-pressed="${id === current}" data-ax="gx-${key}:${esc(id)}">${esc(text)}</button>`).join('')}</div>`;
 const sheetFrame = (title, body) => `<button class="gx-cp-scrim" data-ax="gx-cp-close" aria-label="Close" tabindex="-1"></button><div class="gx-cp-sheet" role="dialog" aria-modal="true" aria-label="${esc(title)}"><div class="gx-cp-sheet-head"><h2>${esc(title)}</h2><button class="gx-cp-x" data-ax="gx-cp-close" aria-label="Close">${axi('x', 22, 2.4)}</button></div><div class="gx-cp-sheet-body">${body}</div></div>`;
@@ -1488,7 +1490,7 @@ function addSheet() {
   const reminders = remindersApi();
   const kinds = [['appointment', 'Appointment'], ...(CALLING_ON ? [['visit', 'Video visit']] : []), ...(reminders ? [['reminder', 'Reminder']] : [])];
   const kindPicker = editing ? '' : segment('What to add', kinds, draft.kind, 'cp-draft-kind');
-  const tell = row({ lead: tile('bell'), title: draft.kind === 'reminder' ? 'Tell me if it’s not done' : `Grace tells ${her()}`, detail: draft.kind === 'reminder' ? 'Off by default' : 'She sees it on her tablet', side: toggle(draft.tell, 'cp-draft-tell', draft.kind === 'reminder' ? 'Tell me if it’s not done' : `Grace tells ${her()}`) });
+  const tell = row({ lead: tile('bell'), title: draft.kind === 'reminder' ? 'Tell me if it’s not done' : `Grace tells ${her()}`, detail: draft.kind === 'reminder' ? alertsReason() || 'Off by default' : 'She sees it on her tablet', side: draft.kind === 'reminder' && !draft.tell && alertsMissing() ? '<span class="a-sw off" role="switch" aria-checked="false" aria-disabled="true" aria-label="Tell me if it’s not done" data-story=\'spec/app/calendar.md, "Story: Be reminded at the time and say I did it"\' data-quint="mayChooseTellFamily"></span>' : toggle(draft.tell, 'cp-draft-tell', draft.kind === 'reminder' ? 'Tell me if it’s not done' : `Grace tells ${her()}`) });
   if (draft.picking === 'day') return dayPicker(draft);
   if (draft.picking === 'time') return timePicker(draft);
   const time = row({ lead: tile('clock'), title: 'Time', side: stepper('Time', tLab(draft.start), 'cp-draft-time', { pick: 'cp-draft-pick:time' }) });
@@ -1554,7 +1556,7 @@ function reminderSheet(id) {
   const rows = [
     row({ lead: tile(alarm ? 'alert' : done ? 'check' : 'bell', alarm ? 'alert' : done ? 'good' : ''), title: [tLab(entry.at), status].filter(Boolean).join(' · '), warn: alarm }),
     plan ? row({ lead: tile('clock'), title: plan.schedule }) : '',
-    plan && plan.tellCaregiver ? row({ lead: tile('users'), title: 'Tells you if not done' }) : '',
+    plan && plan.tellCaregiver ? row({ lead: tile('users'), title: 'Tells you if not done', detail: alertsReason() }) : '',
     mine ? row({ lead: face(ME, 44), title: 'Added by you' }) : '',
   ].join('');
   const actions = [
@@ -3404,6 +3406,7 @@ LAYER.start = ((start) => () => {
 
 LAYER.provide('companion', {
   callsHer: her,
+  alertsMissing,
   tookOff: ({ title, day, start }) => phone.takenOff.push({ title: eventTitle({ title }), day, start, at: minutesNow() }),
   circle: () => phone.circle.map((entry) => entry.name),
   seesCalendar: (name) => !!(helper(name) || {}).calendar,

@@ -896,6 +896,61 @@ it("Household reminder outcomes retry after a failed write and never replace a c
   expect(writes).toHaveLength(3);
 });
 
+// spec/app/calendar.md, "Telling the family is offered only while an alert can reach them"
+it("Tell Susan is offered only while an alert can reach her phone, and says why when it cannot", async () => {
+  const householdId = "household-alerts";
+  const now = new Date("2026-12-07T08:00:00").getTime();
+  vi.setSystemTime(now);
+  onTestFinished(() => { vi.useRealTimers(); });
+  let familyAlerts = "NoPhoneForAlerts";
+  let revision = 1;
+  let reminders: unknown[] = [];
+  const reply = (body: object) => Promise.resolve({ status: 200, body: JSON.stringify(body) });
+  const runtime = ManagedRuntime.make(application(undefined, undefined, {
+    native: true,
+    enclaveOrigin: "https://enclave.grace.test",
+    account: {
+      ...signedInTablet("alerts-owner", "lease"),
+      enclaveRequest: (req) => {
+        if (req.path.endsWith("/health")) return reply({ householdId, status: "ok", zoneMode: "two-zone-hipaa", enclaveHostZone: "zone-1-aws-alb" });
+        if (req.path.endsWith("/circle")) return reply({
+          householdId, members: [{ memberId: "susan", name: "Susan", role: "PrimaryCaregiver", hasCompanion: true }],
+        });
+        if (!req.path.endsWith("/reminders")) return reply({ householdId });
+        if (req.method === "POST") {
+          revision += 1;
+          reminders = [req.body?.reminder];
+        }
+        return reply({ householdId, revision, familyAlerts, reminders });
+      },
+    },
+  }).pipe(Layer.provideMerge(Layer.effectDiscard(TestClock.setTime(now)).pipe(Layer.provideMerge(TestClock.layer())))));
+  const view = tabletView(runtime);
+  onTestFinished(() => view.dispose());
+  await view.render();
+  const tap = (name: string | RegExp) => act(() => userEvent.click(page.getByRole("button", { name, exact: true })));
+  await tap("Page 2");
+  await tap(/^Reminders\b/);
+  await tap("Add");
+  const tell = page.getByRole("switch", { name: "Tell Susan if it’s not done" });
+  await expect.element(page.getByText("Susan can’t be told yet. Susan’s phone isn’t set up for Grace’s alerts.")).toBeVisible();
+  await expect.element(tell).toBeDisabled();
+  await expect.element(tell).toHaveAttribute("data-story", 'spec/app/calendar.md, "Story: Be reminded at the time and say I did it"');
+  await expect.element(tell).toHaveAttribute("data-quint", "mayChooseTellFamily");
+  familyAlerts = "AlertsOn";
+  await act(() => runtime.runPromise(TestClock.adjust("16 seconds")));
+  await expect.element(tell).toBeEnabled();
+  await act(() => userEvent.click(tell));
+  await act(() => userEvent.fill(page.getByLabelText("What"), "Water the plants"));
+  await tap("Save reminder");
+  await expect.poll(() => reminders).toMatchObject([{ title: "Water the plants", tellFamily: true }]);
+  await tap(/^Water the plants/);
+  await expect.element(page.getByText("Susan hears if it’s not done")).toBeVisible();
+  familyAlerts = "AlertsTurnedOff";
+  await act(() => runtime.runPromise(TestClock.adjust("31 seconds")));
+  await expect.element(page.getByText("Susan isn’t told. Missed reminder alerts are off on Susan’s phone.")).toBeVisible();
+});
+
 // spec/companion/sharedCalendar.md, "Story: Add an appointment or a reminder Margaret sees on her tablet"; spec/companion/sharedCalendar.md, "Story: Sync my calendars while keeping my personal events private"
 it("Signed-in tablet hydrates household through native custodian and denies an unrelated account on switch", async () => {
   let currentAccount = "household-owner";

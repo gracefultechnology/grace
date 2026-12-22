@@ -2,6 +2,7 @@
 import type { Deliveries, Medicines, Rides, Services, TripPurpose } from "@repo/concierge"
 import type { DeviceHardening, NonSamdGuard, WellnessEnrichment } from "@repo/platform"
 import { type AuditLog, type Call, type CareCircle, personOf, roleOf, statusOf } from "@repo/shared"
+import type { FamilyAlerts } from "../../gen/app__calendar.ts"
 import type { Music } from "../../gen/app__music.effect.vibe"
 import type { SavedDetails } from "../../gen/app__savedDetails.effect.vibe"
 import type { HouseholdReach, PendingCompanionJoin } from "../../gen/app__setup.effect.vibe"
@@ -62,6 +63,7 @@ export type CarePlatformSnapshot = {
   readonly reminders: readonly TabletReminder[]
   readonly reminderDraft: TabletReminder | null
   readonly dueReminderId: string | null
+  readonly familyAlerts: FamilyAlerts
   readonly nonSamd: NonSamdGuard
   readonly wellness: WellnessEnrichment
   readonly deviceHardening: DeviceHardening

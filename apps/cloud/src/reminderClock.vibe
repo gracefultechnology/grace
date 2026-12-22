@@ -1,6 +1,7 @@
 // spec/companion/notifications.md, "Story: Tell Susan when a reminder isn't answered"; spec/companion/notifications.md, "Story: Get a push only when something needs me, and never her private details"
-import { dispatchHouseholdPushBatch } from "./enclave/push.egress.vibe"
+import { dispatchHouseholdPushBatch, pushRelayConfigured } from "./enclave/push.egress.vibe"
 import { generateRequestId } from "./enclaveRequest.ts"
+import { isZoneOneBaaConfigured } from "./enclaveRoutesShared.vibe"
 import type { EnclaveDbClient, EnclaveDbQueryable, EnclaveEnv, ReminderItem } from "./enclaveSchemas.ts"
 import {
   appendPersistedAudit,
@@ -16,6 +17,8 @@ import {
 const minute = 60_000
 const day = 1440 * minute
 const delay = 62 * minute
+// spec/companion/notifications.md, "A watched reminder pushes only an hour and two minutes after its time, only if unanswered, and an unreachable tablet is never called a missed reminder"
+const alertLimit = 720 * minute
 
 schema Receipt {
   readonly plan: string
@@ -74,7 +77,7 @@ function occurrences(plans: readonly ReminderItem[], timeZone: string, now: numb
       const occurrence = Option.getOrUndefined(DateTime.makeZoned(date + at * minute, { timeZone, adjustForTimeZone: true }))
       if (!occurrence || DateTime.formatIsoDate(occurrence) !== iso) continue
       const due = DateTime.toEpochMillis(occurrence)
-      if (now - due >= day) continue
+      if (now - due >= alertLimit) continue
       const snoozed = same && plan.snoozedUntilIso ? Date.parse(plan.snoozedUntilIso) : 0
       const ready = Math.max(due + delay, Number.isFinite(snoozed) ? snoozed : 0)
       items.push({ plan: plan.id, due, ready })
@@ -98,7 +101,28 @@ export function tabletWatches(plans: readonly ReminderItem[], timeZone: string, 
     }))
 }
 
-effect function prepare(tx: EnclaveDbQueryable, householdId: string, now: number) {
+effect function alertPhones(tx: EnclaveDbQueryable, householdId: string, env: EnclaveEnv) {
+  const members = (try dbQuery(tx, "SELECT member_id FROM grace_care_circle_members WHERE household_id = $1 AND actor_role = 'PrimaryCaregiver' AND member_status = 'ActiveMember' AND has_companion", [householdId])).rows
+  return (try loadPushTokens(tx, householdId)).filter((t) => t.platform !== "apns_voip" &&
+    pushRelayConfigured(env, t.platform) && members.some((m) => m.member_id === t.memberId))
+}
+
+// spec/app/calendar.md, "Telling the family is offered only while an alert can reach them"
+export effect function familyAlerts(tx: EnclaveDbQueryable, householdId: string, env: EnclaveEnv) {
+  if (!isZoneOneBaaConfigured(env)) return "AlertsNotOpen" as const
+  if ((try alertPhones(tx, householdId, env)).length === 0) return "NoPhoneForAlerts" as const
+  const { data } = try loadCompanionSync(tx, householdId, "notifications")
+  return data.missedRemindersOn === false ? "AlertsTurnedOff" as const : "AlertsOn" as const
+}
+
+export effect function recheckReminders(tx: EnclaveDbQueryable, householdId: string) {
+  const plans = try loadRemindersState(tx, householdId)
+  if (plans.timeZone && plans.reminders.some((p) => p.tellFamily)) {
+    try scheduleReminderWake(tx, householdId, try Clock.currentTimeMillis)
+  }
+}
+
+effect function prepare(tx: EnclaveDbQueryable, householdId: string, now: number, env: EnclaveEnv) {
   const plans = try loadRemindersState(tx, householdId)
   if (!plans.timeZone) return undefined
   const items = occurrences(plans.reminders, plans.timeZone, now)
@@ -115,10 +139,10 @@ effect function prepare(tx: EnclaveDbQueryable, householdId: string, now: number
     return undefined
   }
   const { data } = try loadCompanionSync(tx, householdId, "notifications")
-  const members = (try dbQuery(tx, "SELECT member_id FROM grace_care_circle_members WHERE household_id = $1 AND actor_role = 'PrimaryCaregiver' AND member_status = 'ActiveMember' AND has_companion", [householdId])).rows
-  const tokens = (try loadPushTokens(tx, householdId)).filter((t) => t.platform !== "apns_voip" && members.some((m) => m.member_id === t.memberId))
+  const tokens = try alertPhones(tx, householdId, env)
   if (data.quiet === true || data.missedRemindersOn === false || tokens.length === 0) {
-    try scheduleReminderWake(tx, householdId, now + minute)
+    const later = pending.find((p) => p.ready > now)
+    if (later) try scheduleReminderWake(tx, householdId, later.ready)
     return undefined
   }
   const eventId = item.record?.eventId ?? generateRequestId()
@@ -133,9 +157,9 @@ effect function prepare(tx: EnclaveDbQueryable, householdId: string, now: number
 }
 
 export effect function checkDueReminder(db: EnclaveDbClient, env: EnclaveEnv) {
-  if (env.ZONE1_BAA_EXECUTED !== "true" || (env.ENCLAVE_ZONE_MODE ?? "two-zone-hipaa") !== "two-zone-hipaa") return false
+  if (!isZoneOneBaaConfigured(env)) return false
   const now = try Clock.currentTimeMillis
-  const result = try withDueReminderWake(db, now, (tx, id) => prepare(tx, id, now))
+  const result = try withDueReminderWake(db, now, (tx, id) => prepare(tx, id, now, env))
   if (result.kind !== "ok" || !result.value) return result.kind !== "empty"
   const { householdId, tokens, eventId, category } = result.value
   const sent = try promise(() => dispatchHouseholdPushBatch({ env, tokens, eventId, category }))

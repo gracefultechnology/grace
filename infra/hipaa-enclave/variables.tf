@@ -192,7 +192,7 @@ variable "deploy_role_arn" {
 }
 
 variable "zone1_baa_executed" {
-  description = "Whether the AWS BAA covering Zone 1 has been executed."
+  description = "Whether the AWS BAA covering Zone 1 has been executed; missed-reminder alerts stay off until it is."
   type        = bool
   default     = false
   nullable    = false

@@ -1,5 +1,6 @@
 // spec/app/calendar.md, "Story: Be reminded at the time and say I did it"; spec/app/calendar.md, "Story: See a reminder and choose what to do"; spec/app/calendars.md, "The selected day sums up its reminders in one row, and Grace sees them on a line of their own"
 import type * as KeyValueStore from "effect/persistence/KeyValueStore"
+import { mayChooseTellFamily, type FamilyAlerts } from "../../gen/app__calendar.ts"
 import { dayOf } from "../calendarWindow.vibe"
 import type { EnclaveSyncClient } from "../enclaveClient.vibe"
 import { answerReminder, clearedAnswer, reminderClock, reminderDate, reminderDay, reminderMinutes, reminderOn, type NewReminderInput, type TabletReminder } from "./reminders.ts"
@@ -26,6 +27,10 @@ export effect function localPlans(store: KeyValueStore.KeyValueStore | undefined
   return Option.getOrElse(Schema.decodeUnknownOption(plans)(raw), () => [])
 }
 
+const familyAlerts = Schema.Literals(["AlertsUnknown", "AlertsNotOpen", "NoPhoneForAlerts", "AlertsTurnedOff", "AlertsOn"])
+export const familyAlertsIn = (payload: Record<string, unknown>): FamilyAlerts =>
+  Option.getOrElse(Schema.decodeUnknownOption(familyAlerts)(payload.familyAlerts), () => "AlertsUnknown")
+
 export function serializedReminder(r: TabletReminder) {
   return {
     id: r.id, title: r.title, timeIso: r.timeLabel, startDate: r.startDate, history: r.history, photoRef: r.photoRef,
@@ -49,7 +54,7 @@ function checked(input: NewReminderInput, first: string) {
 
 export function reminderPlans(
   reminders: Ref.Ref<readonly TabletReminder[]>, due: Ref.Ref<string | null>, revision: Ref.Ref<number | undefined>,
-  draft: Ref.Ref<TabletReminder | null>, household: Ref.Ref<string>, storage: KeyValueStore.KeyValueStore | undefined, enclave: EnclaveSyncClient, seeded: boolean, run: RunCareEffect,
+  alerts: Ref.Ref<FamilyAlerts>, draft: Ref.Ref<TabletReminder | null>, household: Ref.Ref<string>, storage: KeyValueStore.KeyValueStore | undefined, enclave: EnclaveSyncClient, seeded: boolean, run: RunCareEffect,
 ) {
   const epoch = enclave.currentEpoch()
   effect function commit(next: readonly TabletReminder[], body?: Record<string, unknown>) {
@@ -66,6 +71,7 @@ export function reminderPlans(
           (!seeded && householdId && String(reply.householdId) !== householdId) ||
           (expectedRevision !== undefined && reply.revision <= expectedRevision)) throw new InvalidReminder()
         try Ref.set(revision, reply.revision)
+        try Ref.set(alerts, familyAlertsIn(reply))
       }
     } else if (storage && !seeded) {
       try storage.set(localKey, JSON.stringify(result.reminders))
@@ -94,9 +100,14 @@ export function reminderPlans(
     return { ...fields, ...clearedAnswer, id, planId: `plan-${id}` }
   }
 
-  effect function add(added: TabletReminder) {
+  effect function told(wanted: boolean, telling: boolean) {
+    return wanted && mayChooseTellFamily(try Ref.get(alerts), telling)
+  }
+
+  effect function add(wanted: TabletReminder) {
     const list = try Ref.get(reminders)
-    if (list.some((r) => r.id === added.id)) throw new InvalidReminder()
+    if (list.some((r) => r.id === wanted.id)) throw new InvalidReminder()
+    const added = { ...wanted, tellFamily: try told(wanted.tellFamily, false) }
     try commit([...list, added], { action: "upsert", reminder: serializedReminder(added) })
   }
 
@@ -123,7 +134,7 @@ export function reminderPlans(
       if (!fields) throw new InvalidReminder()
       const changed = fields.recurrence !== current.recurrence || fields.startDate !== current.startDate ||
         (try sync(() => reminderMinutes(fields.timeLabel) !== reminderMinutes(current.timeLabel))) || fields.days.join() !== current.days.join()
-      const next = { ...current, ...fields, ...(changed ? clearedAnswer : {}) }
+      const next = { ...current, ...fields, tellFamily: try told(fields.tellFamily, current.tellFamily), ...(changed ? clearedAnswer : {}) }
       try commit(list.map((r) => r === current ? next : r), { action: "upsert", reminder: serializedReminder(next) })
     }, "Couldn’t update that reminder"),
     markReminderDone: (id: string) => answer(id, "complete", "Couldn’t mark that reminder done"),

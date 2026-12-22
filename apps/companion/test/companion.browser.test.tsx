@@ -753,6 +753,40 @@ it("Default-OFF videoCallingEnabled hides all video calling and screen control U
   await expect.element(page.getByRole("switch", { name: "Can control screen" })).not.toBeInTheDocument();
 });
 
+// spec/app/calendar.md, "Telling the family is offered only while an alert can reach them"
+it("Tell family is offered only while an alert can reach a phone, and one already on can be turned off", async () => {
+  let revision = 1;
+  let familyAlerts: EnclaveRemindersSnapshot["familyAlerts"] = "AlertsNotOpen";
+  const runtime = await mountCompanion({
+    bridge: permissiveNativeBridge(),
+    session: connectedAs("PrimaryCaregiver"),
+    enclaveLayer: makeCompanionTestEnclave({ seniorName: "Margaret", reminders: () => ({ ...herDay(revision, [MORNING_WALK]), familyAlerts }) }),
+  });
+  const refresh = () => {
+    revision += 1;
+    return runtime.runPromise(Effect.flatMap(CompanionShell, (shell) => shell.hydrateFromEnclave()));
+  };
+  await refresh();
+  await page.getByRole("button", { name: /^Calendar/ }).click();
+  const tell = page.getByRole("checkbox", { name: "Tell family if missed" });
+  await expect.element(page.getByText(/Can’t tell family right now/)).toBeVisible();
+  await page.getByRole("button", { name: "Add reminder" }).click();
+  await expect.element(tell).toBeDisabled();
+  await expect.element(tell).toHaveAttribute("data-quint", "mayChooseTellFamily");
+  await expect.element(page.getByText("Grace can’t send these alerts yet.")).toBeVisible();
+  familyAlerts = "AlertsOn";
+  await refresh();
+  await expect.element(tell).toBeEnabled();
+  await expect.element(page.getByText(/Tells family if missed/)).toBeVisible();
+  familyAlerts = "AlertsTurnedOff";
+  await refresh();
+  await expect.element(tell).toBeDisabled();
+  await page.getByRole("button", { name: "Edit Morning walk" }).click();
+  await expect.element(tell).toBeEnabled();
+  await tell.click();
+  await expect.element(tell).toBeDisabled();
+});
+
 // spec/companion/vaultManager.md, "Story: Admin-only password management and companion parity over photos, saved details, and tablet settings"
 it("Nurse caregiver (CareHelper) cannot see or open the admin-only Passwords section", async () => {
   await mountCompanion({

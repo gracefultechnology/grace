@@ -2,10 +2,12 @@
 import { Alert, AppWindow, Button, Dialog, DialogActions, DialogContent, DialogTitle, EmptyState, Input, PageHeading, PageText, Panel, SettingsSwitchRow, SignalBadge } from "@repo/ui";
 import { AlarmClock, Bell, Check, Pencil, Plus, Trash2 } from "lucide-react";
 import { type ComponentProps, useState } from "react";
+import { mayChooseTellFamily } from "../gen/app__calendar.ts";
 import { useMachine as useNotices } from "../gen/app__notices.react.ts";
 import { sentBy } from "./actors.auth.vibe";
 import { primaryHelperNameOf } from "./carePlatform.vibe";
 import {
+  familyAlertsReason,
   reminderCanSnooze,
   reminderDate,
   reminderDay,
@@ -52,7 +54,7 @@ function ReminderForm({
   onSubmit: (input: NewReminderInput) => void;
 }) {
   const today = useToday();
-  const { lastNotice } = useCarePlatform();
+  const { lastNotice, familyAlerts } = useCarePlatform();
   const [startDate, setStartDate] = useState(() => initial?.startDate ?? reminderDate(today));
   const [notes, setNotes] = useState(initial?.notes ?? "");
   const [title, setTitle] = useState(initial?.title ?? "");
@@ -141,8 +143,10 @@ function ReminderForm({
 
       {helperName !== "your family" && <SettingsSwitchRow
         title={`Tell ${helperName} if it’s not done`}
-        subtitle={`${helperName} hears only if an hour passes with no answer.`}
+        subtitle={familyAlertsReason(familyAlerts, helperName) ?? `${helperName} hears only if an hour passes with no answer.`}
         checked={tellFamily}
+        disabled={!mayChooseTellFamily(familyAlerts, tellFamily)}
+        switchBinding={{ "data-story": 'spec/app/calendar.md, "Story: Be reminded at the time and say I did it"', "data-quint": "mayChooseTellFamily" }}
         onCheckedChange={setTellFamily}
       />}
 
@@ -186,11 +190,13 @@ function NewReminderView({
   onClose: () => void;
 }) {
   const { run } = useCarePlatformActions();
+  const { familyAlerts } = useCarePlatform();
+  const initial = draft && { ...draft, tellFamily: draft.tellFamily && mayChooseTellFamily(familyAlerts, false) };
 
   return (
     <AppWindow {...cover} title="New reminder" backLabel="Reminders" closeLabel="Close Reminders" onBack={onBack} onClose={onClose}>
       <ReminderForm
-        initial={draft}
+        initial={initial}
         helperName={helperName}
         submitLabel="Save reminder"
         onSubmit={(input) => {
@@ -225,7 +231,7 @@ function ReminderDetailView({
   onDeleted: (deleted: TabletReminder) => void;
 }) {
   const { run } = useCarePlatformActions();
-  const { lastNotice } = useCarePlatform();
+  const { lastNotice, familyAlerts } = useCarePlatform();
   const today = useToday();
   const current = remindersOn([reminder], today, today).length > 0;
   const [editing, setEditing] = useState(false);
@@ -265,7 +271,7 @@ function ReminderDetailView({
           <PageText>{reminderRecurrenceLabel(reminder)}{reminder.startDate ? ` · ${reminder.startDate}` : ""}</PageText>
           {reminder.notes && <PageText>{reminder.notes}</PageText>}
           <ReminderVoice />
-          {reminder.tellFamily ? <PageText tone="secondary">{helperName} hears if it’s not done</PageText> : null}
+          {reminder.tellFamily ? <PageText tone="secondary">{familyAlertsReason(familyAlerts, helperName) ?? `${helperName} hears if it’s not done`}</PageText> : null}
         </Panel>
 
         <div className="flex flex-wrap gap-3">
@@ -394,7 +400,7 @@ export function Reminders({ onClose, ...cover }: Covered & { onClose: () => void
             <PageHeading level="section">{draft.title}</PageHeading>
             <PageText>{reminderRecurrenceLabel(draft)} · {draft.startDate}</PageText>
             {draft.notes && <PageText>{draft.notes}</PageText>}
-            {draft.tellFamily && <PageText>Tell {helperName} if it’s not done</PageText>}
+            {draft.tellFamily && <PageText>{familyAlertsReason(snapshot.familyAlerts, helperName) ?? `Tell ${helperName} if it’s not done`}</PageText>}
             <PageText tone="secondary">Not added yet · Grace is asking you</PageText>
             <div className="flex flex-wrap gap-3">
               <Button variant="prominent" size="pill" data-story='spec/app/calendar.md, "Story: Be reminded at the time and say I did it"' data-quint="validReminder"

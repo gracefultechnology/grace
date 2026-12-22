@@ -434,7 +434,8 @@ not done" when enabled; then I did it, prominent and only while it can be
 answered, Not today, Edit and Delete. The form, New reminder or Edit reminder,
 has What (free-text title with an optional note and photo), Time with Add
 another time, Repeats (Every day, Some days, Once) and, only when someone is
-paired, Tell Susan if it's not done, off by default (`tellFamily: false`).
+paired, Tell Susan if it's not done, off by default (`tellFamily: false`) and
+offered only while an alert can reach her phone.
 
 ### A reminder has a time, a plan and its days, and no end
 
@@ -614,6 +615,33 @@ pure def lawFamilyHearsOnlyWhatTheyAskedFor(c: Calendar): bool =
   familyAlert(c) implies (c.committed.reminder.tellFamily and c.outcome.state == Missed and c.identity.kind == Reminder)
 pure def sometimesFamilyAlerted(c: Calendar): bool = familyAlert(c)
 pure def sometimesDoneAfterMissed(c: Calendar): bool = c.outcome.state == Done and c.outcome.at >= c.committed.startAt + missedAfter
+```
+
+### Telling the family is offered only while an alert can reach them
+
+Tell Susan if it's not done is offered only while the service that watches
+reminders may send alerts, her phone is set up for them and she has Missed
+reminders turned on. Otherwise the choice is off and the form says which of
+those is missing, on the tablet and in the Companion. While the tablet or the
+Companion cannot ask the service, it does not know, and says so. A reminder
+that already tells her keeps its choice and can always be changed to not
+telling, and its detail says that she is not being told and why. Her quiet hours only
+hold an alert, so they change nothing here. The service answers with one of
+these words and never with the reason's private detail.
+
+```quint
+type FamilyAlerts = AlertsUnknown | AlertsNotOpen | NoPhoneForAlerts | AlertsTurnedOff | AlertsOn
+pure def familyAlertsFor(mayPush: bool, phones: int, missedRemindersOn: bool): FamilyAlerts =
+  if (not(mayPush)) AlertsNotOpen
+  else if (phones <= 0) NoPhoneForAlerts
+  else if (not(missedRemindersOn)) AlertsTurnedOff
+  else AlertsOn
+pure def mayChooseTellFamily(alerts: FamilyAlerts, telling: bool): bool = telling or alerts == AlertsOn
+pure def lawTellingIsOfferedOnlyWhenAnAlertCanArrive(mayPush: bool, phones: int, missedRemindersOn: bool): bool =
+  mayChooseTellFamily(familyAlertsFor(mayPush, phones, missedRemindersOn), false) iff
+    (mayPush and phones > 0 and missedRemindersOn)
+pure def lawTellingCanAlwaysBeTurnedOff(alerts: FamilyAlerts): bool = mayChooseTellFamily(alerts, true)
+pure val phonesValues = Set(0, 1, 2)
 ```
 
 ### The detail offers I did it only while it can be answered, and each outcome has one word

@@ -54,6 +54,10 @@ export function parseAllowedEgressOrigin(raw: string | undefined): URL | undefin
   return url !== null && isAllowedProviderUrl(url) ? url : undefined
 }
 
+export function pushRelayConfigured(env: EnclaveEnv, platform: PushPlatform): boolean {
+  return parseAllowedEgressOrigin(platform === "fcm" ? env.FCM_ORIGIN : env.APNS_ORIGIN) !== undefined
+}
+
 export async function dispatchPushNotification(input: {
   readonly env: EnclaveEnv
   readonly platform: PushPlatform

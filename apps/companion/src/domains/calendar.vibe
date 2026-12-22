@@ -273,6 +273,7 @@ export function installReminders(
   store.update((meta) => ({
     ...meta,
     reminders,
+    familyAlerts: snapshot.familyAlerts ?? "AlertsUnknown",
     ...(snapshot.revision !== undefined ? { remindersRevision: snapshot.revision } : {}),
     ...(snapshot.tabletDay !== undefined
       ? { reminderDay: snapshot.tabletDay }

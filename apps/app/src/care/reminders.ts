@@ -1,5 +1,6 @@
 // spec/app/calendar.md, "Story: Be reminded at the time and say I did it"; spec/app/calendar.md, "The detail offers I did it only while it can be answered, and each outcome has one word"
 import {
+  type FamilyAlerts,
   type OutcomeState,
   type ReminderRepeatsRecurrence,
   type Calendar,
@@ -74,6 +75,22 @@ export function reminderTabletStatus(reminder: TabletReminder, helperName = "you
       return "Skipped today";
     case "Missed":
       return "Not done yet";
+  }
+}
+
+// spec/app/calendar.md, "Telling the family is offered only while an alert can reach them"
+export function familyAlertsReason(alerts: FamilyAlerts, helperName: string): string | undefined {
+  switch (alerts) {
+    case "AlertsOn":
+      return undefined;
+    case "NoPhoneForAlerts":
+      return `${helperName} can’t be told yet. ${helperName}’s phone isn’t set up for Grace’s alerts.`;
+    case "AlertsTurnedOff":
+      return `${helperName} isn’t told. Missed reminder alerts are off on ${helperName}’s phone.`;
+    case "AlertsNotOpen":
+      return `${helperName} can’t be told yet. Grace can’t send these alerts yet.`;
+    case "AlertsUnknown":
+      return `Grace can’t check right now if ${helperName} can be told.`;
   }
 }
 

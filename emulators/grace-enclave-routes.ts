@@ -352,6 +352,14 @@ export function serverVideoCallingEnabled(options: GraceEnclaveEmulatorOptions):
   return raw === "true" || raw === "1";
 }
 
+// spec/app/calendar.md, "Telling the family is offered only while an alert can reach them"
+function familyAlerts(hh: EnclaveHouseholdState) {
+  const caregivers = new Set(Object.values(hh.circleMembers).filter((m) =>
+    m.role === "PrimaryCaregiver" && m.status === "ActiveMember" && m.hasCompanion).map((m) => m.memberId));
+  if (!hh.pushTokens.some((t) => t.platform !== "apns_voip" && caregivers.has(t.memberId))) return "NoPhoneForAlerts";
+  return hh.companion["notifications"]?.data["missedRemindersOn"] === false ? "AlertsTurnedOff" : "AlertsOn";
+}
+
 export function appendAudit(
   hh: EnclaveHouseholdState,
   category: AuditCategory,
@@ -3580,7 +3588,7 @@ export function handleCompanionAndPlatformRoutes(ctx: RouteContext): boolean {
 
   if (req.pathname === "/api/product/enclave/reminders") {
     if (req.method === "GET") {
-      reply(200, { householdId, revision: hh.remindersRevision, serverNowMs: Date.now(), reminders: Object.values(hh.reminders) });
+      reply(200, { householdId, revision: hh.remindersRevision, serverNowMs: Date.now(), familyAlerts: familyAlerts(hh), reminders: Object.values(hh.reminders) });
       return true;
     }
     if (req.method === "POST") {
@@ -3657,6 +3665,7 @@ export function handleCompanionAndPlatformRoutes(ctx: RouteContext): boolean {
         householdId,
         action: body.action,
         revision: hh.remindersRevision,
+        familyAlerts: familyAlerts(hh),
         reminders: Object.values(hh.reminders),
         auditSeq: record.seq,
       });

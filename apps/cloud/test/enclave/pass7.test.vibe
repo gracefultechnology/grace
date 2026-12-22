@@ -630,8 +630,16 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
         method: "POST", path: "/api/product/enclave/companion/push-token",
         body: { deviceId: platform === "apns" ? "iphone" : "phone", platform, token }, account,
       })
+      // spec/app/calendar.md, "Telling the family is offered only while an alert can reach them"
+      const alerts = (alertEnv: EnclaveEnv) => effect {
+        return (try invokeRoute({ method: "GET", path, account: senior, env: alertEnv })).body.familyAlerts
+      }
+      try expectDeep(try alerts(env), "NoPhoneForAlerts")
       try expectDeep((try register(primary, "primary-phone")).status, 200)
       try expectDeep((try register(primary, "primary-iphone", "apns")).status, 200)
+      try expectDeep([
+        try alerts(env), try alerts(baseEnv()), try alerts({ ...env, ZONE1_BAA_EXECUTED: "false" }),
+      ], ["AlertsOn", "NoPhoneForAlerts", "AlertsNotOpen"])
       try expectDeep((try register("acc_p7_editor", "other-phone")).status, 200)
       try TestClock.setTime(Date.parse("2024-12-09T12:59:00Z"))
       const startDate = "2024-12-09"
@@ -668,6 +676,8 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
       try expectDeep(try check(), true, "Hold in quiet hours")
       try expectDeep(messages(), [])
       try expectDeep(apple(), [])
+      try TestClock.adjust("1 minute")
+      try expectDeep(try check(), false, "Quiet hours are not looked at again every minute")
       const reply = try invokeRoute({
         method: "POST", path, account: senior, body: { action: "complete", id: "answered", outcomeDate: startDate, expectedRevision: saved.body.revision },
       })
@@ -691,6 +701,7 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
       try expectDeep(messages()[2]?.includes("tablet_unreachable"), true)
       try expectAlert(2, "tablet_unreachable", "We can’t reach the tablet.")
       try expectDeep((try prefs(false, false)).status, 200)
+      try expectDeep(try alerts(env), "AlertsTurnedOff")
       try TestClock.adjust("11 hours")
       try expectDeep(try check(), true, "Respect the notification setting")
       try expectDeep(messages().length, 3)
@@ -700,6 +711,28 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
       try expectDeep((try invokeRoute({ method: "POST", path, body: { action: "replaceAll", reminders: [] } })).status, 200)
       try TestClock.adjust("1 day")
       try expectDeep(try check(), false, "Cancel when the plan is removed")
+
+      const replace = (reminders: readonly unknown[]) => invokeRoute({ method: "POST", path, body: { action: "replaceAll", reminders } })
+      try expectDeep((try prefs(true)).status, 200)
+      try expectDeep((try replace([{ ...plan, id: "old", startDate: "2024-12-12" }])).status, 200)
+      try TestClock.setTime(Date.parse("2024-12-12T14:02:00Z"))
+      try expectDeep([try check(), try check()], [true, false], "One look at the deadline while quiet")
+      try TestClock.setTime(Date.parse("2024-12-13T01:00:00Z"))
+      try expectDeep((try prefs(false)).status, 200)
+      try check()
+      try expectDeep(messages().length, 3, "Twelve hours later the alert is no longer sent")
+      try expectDeep((try replace([{ ...plan, id: "waiting", startDate: "2024-12-13" }])).status, 200)
+      try TestClock.setTime(Date.parse("2024-12-13T14:02:00Z"))
+      const unreachable = () => checkDueReminder(trackedDb, baseEnv())
+      try expectDeep([try unreachable(), try unreachable()], [true, false], "One look at the deadline with no phone to tell")
+      try TestClock.adjust("1 hour")
+      try expectDeep(try check(), false)
+      try expectDeep((try register(primary, "primary-phone")).status, 200)
+      try expectDeep(try check(), true, "A phone set up within the limit is told once")
+      try TestClock.adjust("5 minutes")
+      try check()
+      try expectDeep(messages().length, 4)
+      try expectDeep((try replace([])).status, 200)
 
       // spec/companion/index.md, "Remove this phone forgets the circle, and the household can end the session"
       const store = try Store

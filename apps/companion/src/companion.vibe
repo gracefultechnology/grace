@@ -290,6 +290,8 @@ function makeOperatorAndHydrationActions(
         hydrated = true
         remindersRead = true
         try sync(() => installReminders(calendarMetaStore, remSnap))
+      } else if (remSnap === undefined) {
+        try sync(() => calendarMetaStore.update((meta) => ({ ...meta, familyAlerts: "AlertsUnknown" })))
       }
       if (session.areas.includes("today") && session.areas.includes("calendar")) {
         try todaySync.receiveDay(session, sharing && remindersRead ? remSnap : undefined, appointmentsRead)
@@ -534,6 +536,7 @@ export function companionApplication(options: CompanionOptions = {}) {
     extraEvents: [],
     reminders: [],
     activeReminderId: "",
+    familyAlerts: "AlertsUnknown",
   }
   const initialCallMedia: CompanionCallMediaState = {
     livekit: null,

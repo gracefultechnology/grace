@@ -1,5 +1,5 @@
 // spec/companion/index.md, "Story: Keep companion navigation, naming and semantic tokens consistent"; spec/companion/sharedCalendar.md, "Story: Add an appointment or a reminder Margaret sees on her tablet"; spec/companion/servicesHub.md, "Story: OK what Margaret asked for from my phone, and see only what really happened"; spec/companion/notifications.md, "Story: Get a push only when something needs me, and never her private details"
-import type { GettingThere } from "../gen/app__calendar.ts";
+import type { FamilyAlerts, GettingThere } from "../gen/app__calendar.ts";
 import type { BillPayPolicy } from "../gen/concierge__billPayGuardrails.ts";
 import type { ExternalProvider } from "../gen/companion__sharedCalendar.ts";
 import type { DayRead, DigestActor } from "../gen/companion__todayDigest.ts";
@@ -197,6 +197,7 @@ export interface CompanionCalendarMeta {
   readonly remindersRevision?: number;
   readonly reminderDay?: string;
   readonly tabletZone?: string;
+  readonly familyAlerts: FamilyAlerts;
   readonly storedProvider?: ExternalProvider | undefined;
   readonly neverConnectedTold?: boolean;
 }
@@ -221,6 +222,23 @@ export interface CompanionReminder {
   readonly markedByCaregiver?: boolean;
   readonly snoozes: number;
   readonly snoozedUntilIso: string;
+}
+
+// spec/app/calendar.md, "Telling the family is offered only while an alert can reach them"
+/** @throws {never} */
+export function familyAlertsReason(alerts: FamilyAlerts): string | undefined {
+  switch (alerts) {
+    case "AlertsOn":
+      return undefined;
+    case "NoPhoneForAlerts":
+      return "No phone is set up to get these alerts yet.";
+    case "AlertsTurnedOff":
+      return "Missed reminders is turned off in Notifications.";
+    case "AlertsNotOpen":
+      return "Grace can’t send these alerts yet.";
+    case "AlertsUnknown":
+      return "Can’t check right now if an alert would arrive.";
+  }
 }
 
 /** @throws {never} */
