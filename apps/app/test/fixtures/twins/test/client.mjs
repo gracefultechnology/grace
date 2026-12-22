@@ -110,14 +110,13 @@ export async function mountTwinPage(origin, path = "/", existingVisit = null) {
     },
   });
 
-  const scriptSrcs = [];
-  const strippedHtml = html.replace(/<script\b[^>]*\bsrc=["']([^"']+)["'][^>]*><\/script>/gi, (_, src) => {
-    scriptSrcs.push(src);
-    return "";
-  });
+  const page = new win.DOMParser().parseFromString(html, "text/html");
+  const externalScripts = [...page.querySelectorAll("script[src]")];
+  const scriptSrcs = externalScripts.map((script) => script.getAttribute("src"));
+  for (const script of externalScripts) script.remove();
 
   win.document.open();
-  win.document.write(strippedHtml);
+  win.document.write(`<!DOCTYPE html>${page.documentElement.outerHTML}`);
   win.document.close();
 
   const execInWindow = (code) => {
