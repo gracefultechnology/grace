@@ -36,7 +36,7 @@ import { comparableName, NativePage, guidedPageState } from "./nativePage.vibe"
 import { type LinkObservation, PageId } from "./nativePage.schema.ts"
 import { statementRead } from "./statement.vibe"
 import { Walkthrough } from "./walkthrough.vibe"
-import { PageCues } from "./pageCues.vibe"
+import { type GuideAction, handoffGuide, PageCues, stillAnswers } from "./pageCues.vibe"
 import { fillAnswerOf, targetNames } from "./billPage.ts"
 import { pageStartsTurn, universalPageStartsTurn } from "../gen/app__billCues.ts"
 import { withInferenceBearer } from "./inference.egress.vibe"
@@ -58,6 +58,7 @@ export service Conversation {
   readonly agentStarting: SubscriptionRef.SubscriptionRef<boolean>
   contextNotes(): { readonly last: Last; readonly news: readonly string[]; readonly seen: number }!!
   acknowledgeContext(seen: number, nextLast: Last): void!!
+  pointAfterReply(answered: Workspace, text: string, guides: readonly GuideAction[], restore: (value: string) => string): void!!
   say(input: PersonTurn): boolean!!
   hear(input: SpokenTurn): boolean!!
   turnSource(generation: number): TurnSource!!
@@ -837,12 +838,12 @@ effect function unappliedAfterReplyCue(
   text: string,
   resolvedActions: readonly GraceAction[],
   applied: Last["notDone"],
+  answered?: Workspace,
 ): Last["notDone"]!! {
   const pointed = resolvedActions.find((action) => action.kind === "guide")
   const personal = applied.find((entry) => entry.outcome === "NeedsPerson")?.action
-  const handoff = personal?.kind === "walkthroughStep"
-    ? { kind: "guide" as const, emphasis: "instruction" as const, target: personal.target, title: personal.operation === "fill" ? "Tap here, then type" : "Tap here" } : undefined
-  const cue = Option.isSome(cues) ? try cues.value.afterReply(text, pointed ?? handoff) : undefined
+  const handoff = personal?.kind === "walkthroughStep" ? handoffGuide(personal.operation, personal.target) : undefined
+  const cue = Option.isSome(cues) ? try cues.value.afterReply(text, pointed ?? handoff, answered) : undefined
   const pointedTarget = pointed?.target.trim().replace(/^\[(.+)\]$/u, "$1").toLowerCase()
   const ringed = pointed !== undefined && (
     (cue?.tag === "ShowCue" && targetNames[cue.target] === pointedTarget) ||
@@ -1256,6 +1257,17 @@ export const conversation = (link: CloudLink | "browser" | undefined) => Layer.e
     agentStarting,
     contextNotes,
     acknowledgeContext,
+    // spec/app/billCues.md, "A cue rings one target on the page now, as a ring, a labelled ring, a green check or Grace's working ring"
+    pointAfterReply: effect (answered, text, guides, restore) => {
+      const pointing = try Effect.orDie(Effect.try(() => guides.map((guide) => ({
+        action: { ...guide, target: restore(guide.target), title: restore(guide.title), ...(guide.detail === undefined ? {} : { detail: restore(guide.detail) }) },
+        outcome: "OwnerRefused" as const,
+      }))))
+      try fork.in(scope) effect {
+        const notDone = try unappliedAfterReplyCue(cues, text, pointing.map(({ action }) => action), pointing, answered)
+        if (notDone.length > 0 && stillAnswers(answered)(try workspace.get())) try Ref.update(last, (kept) => ({ ...kept, notDone: [...kept.notDone, ...notDone] }))
+      }
+    },
     turnSource,
     startReadReview: recovery.begin,
     resumeReadPlan: () => resumeReadPlanFor(workspace, recovery, website, setup, native),

@@ -43,7 +43,7 @@ import type { KindWithoutTabletControl } from "./actionVocabulary.ts"
 import type { Action, CareAction } from "./reply.schema.ts"
 import { CarePlatform, type CarePlatformSnapshot, isRemoteSessionStoppable, primaryHelperNameOf, resolveCircleMemberId } from "./carePlatform.vibe"
 import { FileLibrary } from "./fileLibrary.vibe"
-import { PageCues } from "./pageCues.vibe"
+import { type GuideAction, handoffGuide, PageCues } from "./pageCues.vibe"
 import { buildWalkthroughReview, Walkthrough, walkthroughOwner } from "./walkthrough.vibe"
 import { walkthroughStepPayload, type WalkthroughStepOperation, type WalkthroughTaskKind } from "./walkthrough.schema.ts"
 
@@ -284,6 +284,15 @@ function safeText(text: string, max: number) {
   return text.length <= max && withhold({ text, passwords: [] }) === text
 }
 
+function screenNamed(target: string) {
+  const hint = target.trim().toLowerCase()
+  return (Object.entries(surfaceName) as [Surface, string][]).find(([key, name]) => key.toLowerCase() === hint || name.toLowerCase() === hint)
+}
+
+// spec/app/workspace.md, "Grace's agent on the tablet is told every action the tablet can offer, and no other"
+export const pointsAtThePage = (w: Workspace) => (action: Suggested): action is GuideAction =>
+  action.kind === "guide" && w.device.surface === "Browser" && screenNamed(action.target) === undefined
+
 const withoutControl = (_kind: KindWithoutTabletControl) => undefined
 
 function plan(action: Suggested, w: Workspace, { managed, fileSearch, care, hasProposal, reminders }: RequestScene): Control | undefined {
@@ -322,12 +331,8 @@ function plan(action: Suggested, w: Workspace, { managed, fileSearch, care, hasP
       return url ? { kind: "website", title: "Open " + url.hostname, url: url.href } : undefined
     }
     case "guide": {
-      const hint = action.target.trim().toLowerCase()
-      const matched = (Object.entries(surfaceName) as [Surface, string][]).find(([key, name]) => key.toLowerCase() === hint || name.toLowerCase() === hint)
-      if (matched !== undefined) {
-        return ownerControl("Show " + matched[1], { type: "visit", destination: matched[0] })
-      }
-      return undefined
+      const matched = screenNamed(action.target)
+      return matched === undefined ? undefined : ownerControl("Show " + matched[1], { type: "visit", destination: matched[0] })
     }
     case "newEmail":
     case "draftMessage":
@@ -478,9 +483,11 @@ export const replyControls = Layer.effect(ReplyControls, effect {
     try keep(offered, blocked ? bound("ForThisExchange") : undefined)
   }
 
-  effect function offer(scene: RequestScene, response: Workspace, actions: readonly Suggested[]) {
-    if (!actions.length) return
+  effect function offer(scene: RequestScene, response: Workspace, suggested: readonly Suggested[]) {
     const w = response
+    const page = pointsAtThePage(w)
+    const actions = suggested.filter((action) => !page(action))
+    if (!actions.length) return
     const account = try setup.get()
     const planned = actions.slice(0, 3).map((action) => {
       const direct = plan(action, w, scene)
@@ -569,14 +576,21 @@ export const replyControls = Layer.effect(ReplyControls, effect {
       }
       case "beginWalkthrough":
         return Option.isSome(walkthrough) && (try walkthrough.value.begin({ kind: choice.task, goal: choice.goal, owner: walkthroughOwner((try setup.get()).graceAccount), ...(choice.site !== undefined ? { site: choice.site } : {}) }))
-      case "walkthroughStep":
-        return Option.isSome(walkthrough) && (try walkthrough.value.step({
+      case "walkthroughStep": {
+        if (Option.isNone(walkthrough)) return false
+        const result = try walkthrough.value.step({
           operation: choice.operation,
           target: choice.target,
           ...(choice.value !== undefined ? { value: choice.value } : {}),
           ...(choice.option !== undefined ? { option: choice.option } : {}),
           ...(choice.direction !== undefined ? { direction: choice.direction } : {}),
-        })).kind === "Applied"
+        })
+        // spec/app/billCues.md, "Grace points at observed controls and leaves sign-in and consequential actions to me"
+        if (result.kind === "NeedsPerson" && Option.isSome(cues)) {
+          return (try cues.value.afterReply("", handoffGuide(choice.operation, result.target))).tag !== "NoCue"
+        }
+        return result.kind === "Applied"
+      }
       case "stageCommitment": {
         if (Option.isNone(walkthrough)) return false
         const owner = walkthroughOwner((try setup.get()).graceAccount)

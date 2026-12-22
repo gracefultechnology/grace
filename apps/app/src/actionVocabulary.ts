@@ -60,7 +60,7 @@ const tabletWording = {
   setVolume: { volume: "a whole number from 0 to 100" },
   setBrightness: { brightness: "a whole number from 20 to 100" },
   chooseFolder: { folder: "InboxFolder" },
-  guide: { target: GraceScreen.literals.join(" | "), detail: false },
+  guide: { target: `${GraceScreen.literals.join(" | ")} | one target on the website that is on the screen` },
   proposeAppointment: { until: false, who: false, remind: false, important: false },
   proposeReadPlan: { steps: `a list of one or more of ${tabletSteps}` },
 } as const satisfies TabletWording
@@ -68,6 +68,6 @@ const tabletWording = {
 export const tabletVocabulary = [
   written(new Set([...kindsWithoutTabletControl, ...olderNames]), tabletWording),
   "The tablet can do only these, even when a guide names another. It shows at most three with a reply, and nothing happens until the person chooses one.",
-  "The guide action only offers one of Grace’s own screens. On a website, name the button or the fact in your words and do not use guide for it, even when the app guide says to point at it.",
+  "The guide action offers one of Grace’s own screens as a button. On a website it puts your ring on one control or fact instead: use a target the tablet lists, or the exact id of a visible control. Use one guide in a reply, for the thing your words are about. A ring taps nothing.",
   "Only the person’s own tap submits a payment, a booking or an order. Never ask for or type a password, PIN or code.",
 ].join(" ")

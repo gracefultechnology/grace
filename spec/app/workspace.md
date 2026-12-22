@@ -3663,10 +3663,12 @@ button that waits for her tap.
 
 A field the tablet would drop is left out too. The appointment review holds no
 end time, no person, no reminder and no mark of importance, so the agent is
-not told of them and cannot promise one. Pointing is told only for Grace's own
-screens, by the names the tablet can open. The tablet cannot point at a
-website's own control yet, so there the agent is told to name the button or
-the fact in words instead.
+not told of them and cannot promise one. Pointing at one of Grace's own
+screens, by the name the tablet opens it with, becomes a button that opens it.
+On a website, pointing draws Grace's ring on the one control or fact her words
+are about ([cues](./billCues.md), "Story: Guide me on any website with the same
+clear rings"), and never becomes a button: the agent is told to name a target
+the tablet lists or the exact control on the page, and the tap stays hers.
 
 Being told an action authorizes nothing: every control still waits for her,
 as [above](#a-reply-offers-controls-for-its-current-turn-and-visible-context).
@@ -3682,21 +3684,23 @@ pure val replyActionValues = Set("beginTask", "walkthroughStep", "stageCommitmen
 pure val appointmentFieldsNotReviewed = Set("until", "who", "remind", "important")
 pure val replyFieldValues = Set("title", "until", "who", "remind", "important")
 type GuideSubject = GraceScreenSubject | WebsiteControlSubject
+type TabletPointing = ButtonThatOpensIt | RingOnThePage
 pure val guideSubjectValues = Set(GraceScreenSubject, WebsiteControlSubject)
 pure def tabletAgentIsTold(replyAction: str): bool =
   not(replyActionsWithoutAControl.contains(replyAction)) and not(replyActionOlderNames.contains(replyAction))
 pure def tabletAgentIsToldField(replyAction: str, replyField: str): bool =
   tabletAgentIsTold(replyAction) and
   not(replyAction == "proposeAppointment" and appointmentFieldsNotReviewed.contains(replyField))
-pure def tabletAgentMayPointAt(guideSubject: GuideSubject): bool = guideSubject == GraceScreenSubject
+pure def tabletPointingAt(guideSubject: GuideSubject): TabletPointing =
+  if (guideSubject == GraceScreenSubject) ButtonThatOpensIt else RingOnThePage
 pure def lawAnActionWithoutAControlIsNotTold(replyAction: str): bool =
   replyActionsWithoutAControl.contains(replyAction) implies not(tabletAgentIsTold(replyAction))
 pure def lawTapOnlyHelpIsStillTold(replyAction: str): bool =
   tapOnlyReplyActions.contains(replyAction) implies tabletAgentIsTold(replyAction)
 pure def lawAFieldTheReviewDropsIsNotTold(replyField: str): bool =
   appointmentFieldsNotReviewed.contains(replyField) implies not(tabletAgentIsToldField("proposeAppointment", replyField))
-pure def lawAWebsiteControlIsNamedInWords(guideSubject: GuideSubject): bool =
-  guideSubject == WebsiteControlSubject implies not(tabletAgentMayPointAt(guideSubject))
+pure def lawAWebsiteControlIsRungAndNeverAButton(guideSubject: GuideSubject): bool =
+  guideSubject == WebsiteControlSubject iff tabletPointingAt(guideSubject) == RingOnThePage
 ```
 
 ### Workspace reply actions drive person-admitted workspace steps

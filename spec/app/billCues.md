@@ -10,6 +10,8 @@ While Margaret pays a bill on the provider's website, Grace marks the one thing 
 
 The targets are the ones a card payment passes through: the user name and password boxes, Sign in, the balance, Pay card, the amount, the payment date, the account it is paid from, Continue, the summary to check, Submit payment and the confirmation number. A point is the ring alone, for something to look at. An instruction adds a label of a few words beside the ring, for something to tap or type into. A confirm is the green check of something done. Grace's working ring marks the box she is typing into, with no label. A cue is drawn only on a target the page shows now. Only a box, a button or a choice is tapped, so only those get the tap labels the prototype gives them; the balance, the summary and the confirmation number are figures to look at. Only a target that carries an amount, a date or a confirmation number may carry a detail line under its label.
 
+One reply marks one thing, and it is drawn the same way however the reply reached her: from the tablet's own Grace or from the cloud. The mark belongs to that reply. If Margaret speaks, types or taps an answer, closes Grace or opens another page before it is drawn, it is not drawn, so an old mark never appears beside a newer answer. Grace is told before her next answer what she named and could not mark.
+
 ```quint
 import prep as P from "./prep"
 import commitment as CM from "./commitment"
@@ -55,6 +57,16 @@ pure def drawnOn(v: PageView, cue: Cue): bool = match cue {
   | NoCue => true
   | ShowCue(c) => onPage(v, c.target)
 }
+type ReplyMoment = { herTurnIsTheSame: bool, pageIsTheSame: bool, graceIsThinking: bool, graceIsOpen: bool }
+pure def replyMayMark(replyMoment: ReplyMoment): bool =
+  replyMoment.herTurnIsTheSame and replyMoment.pageIsTheSame and not(replyMoment.graceIsThinking) and replyMoment.graceIsOpen
+pure def lawAnOldReplyMarksNothing(replyMoment: ReplyMoment): bool =
+  (not(replyMoment.herTurnIsTheSame) or not(replyMoment.pageIsTheSame) or replyMoment.graceIsThinking) implies not(replyMayMark(replyMoment))
+pure val quietReply: ReplyMoment = { herTurnIsTheSame: true, pageIsTheSame: true, graceIsThinking: false, graceIsOpen: true }
+pure val replyMomentValues = Set(
+  quietReply, { ...quietReply, herTurnIsTheSame: false }, { ...quietReply, pageIsTheSame: false },
+  { ...quietReply, graceIsThinking: true }, { ...quietReply, graceIsOpen: false }
+)
 pure def lawACueIsOnlyDrawnOnTheCurrentPage(v: PageView, guide: GraceGuide): bool = drawnOn(v, pickCue(v, guide))
 pure def lawADetailOnlyGoesWithAFigure(v: PageView, guide: GraceGuide): bool =
   val cue = pickCue(v, guide)
@@ -98,7 +110,7 @@ pure def lawGreenOnlyAfterAVerifiedOutcome(v: PageView, guide: GraceGuide): bool
 
 ### When Grace names nothing, the cue is the obvious next step of the page
 
-Grace's reply may name a target on the page. When it names none, or names one the page does not show, the cue is the page's next step (prototype/Grace Prototype.html:1588–1615): on the sign-in page the first empty box, then Sign in; on the card page the balance, or Pay card once Grace speaks of paying it and not of the bill; on the payment form the amount until one is chosen, then the date until it is typed, then Continue; on the review page the summary, or Submit payment once Grace speaks of it; after the payment the confirmation number. A box or a button gets its tap label; a figure gets the ring alone. While Grace's window is expanded the page is hidden, and while she is helping with no task the page is not a step of one, so in both cases only a target she names is marked. Sign in is never marked while the password box is empty: Grace points at the password box instead.
+Grace's reply may name a target on the page. When it names none, or names one the page does not show, the cue is the page's next step (prototype/Grace Prototype.html:1588–1615): on the sign-in page the first empty box, then Sign in; on the card page the balance, or Pay card once Grace speaks of paying it and not of the bill; on the payment form the amount until one is chosen, then the date until it is typed, then Continue; on the review page the summary, or Submit payment once Grace speaks of it; after the payment the confirmation number. A box or a button gets its tap label; a figure gets the ring alone. While Grace's window is expanded the page is hidden, and while she is helping with no task, or on another company's website she opened during the bill, the page is not a step of the bill, so in those cases only a target she names is marked. Sign in is never marked while the password box is empty: Grace points at the password box instead.
 
 ```quint
 pure def pageNext(v: PageView): List[BillTarget] =
@@ -257,8 +269,11 @@ A cue refers to a single enabled, visible node in the current document. An
 ambiguous label is insufficient. An expanded conversation hides cues. Grace
 brings an offscreen target into view before pointing to it. A violet ring
 points to an interactive control or marks a figure for reading. Instructions
-belong to interactive controls. Only a verified outcome for this task can
-produce a green mark. A working ring requires permission to fill an ordinary
+belong to interactive controls. When Grace tries a step and finds that it is
+the person's to do, such as typing a password, she rings that control with
+"Tap here", or "Tap here, then type" for a box. This holds on the tablet, where
+the step begins with the person's tap on "Continue walkthrough", as in a
+browser. Only a verified outcome for this task can produce a green mark. A working ring requires permission to fill an ordinary
 field. Passwords, codes and card details never take that route.
 
 Sign-in, sign-out and verification are personal, including two-step login.

@@ -14,7 +14,7 @@ import agentConfig from "../android/agent.json" with { type: "json" }
 import { initial as initialAccounts } from "../gen/app__accounts.ts"
 import { initial as initialMailChoices } from "../gen/app__mailboxes.ts"
 import { initial as initialProposal } from "../gen/app__proposal.ts"
-import { initial as initialWorkspace, replyActionsWithoutAControl, tabletAgentIsTold, tabletAgentIsToldField, tapOnlyReplyActions } from "../gen/app__workspace.ts"
+import { initial as initialWorkspace, replyActionsWithoutAControl, tabletAgentIsTold, tabletAgentIsToldField, tabletPointingAt, tapOnlyReplyActions } from "../gen/app__workspace.ts"
 import { actionKinds, kindsWithoutTabletControl, tabletVocabulary, vocabulary } from "../src/actionVocabulary.ts"
 import { render, type Scene } from "../src/context.vibe"
 import { createKnownSecretRedactor, createLocalPiiSession, KNOWN_SECRET_PLACEHOLDER } from "../src/localPiiSession.ts"
@@ -386,8 +386,11 @@ it.live("The tablet's agent is told each action it can offer once, with its allo
     expect(tabletVocabulary).toContain('{"kind": "walkthroughStep", "operation": click | fill | select | scroll | follow | dismissBlocker, "target": words')
     expect(tabletVocabulary).toContain('{"kind": "SortPublicListing", "target": words, "direction": PriceAscending | PriceDescending}')
     expect(tabletVocabulary).not.toMatch(/ReadMail|ReadCalendar|SaveMailAppointment/)
-    expect(tabletVocabulary).toContain(`{"kind": "guide", "target": ${GraceScreen.literals.join(" | ")}, "emphasis": point | instruction | confirm, "title": words}`)
-    expect(tabletVocabulary).toContain("On a website, name the button or the fact in your words and do not use guide for it")
+    expect(tabletVocabulary).toContain(`{"kind": "guide", "target": ${GraceScreen.literals.join(" | ")} | one target on the website that is on the screen, "emphasis": point | instruction | confirm, "title": words, "detail?": words}`)
+    expect(tabletPointingAt("WebsiteControlSubject")).toBe("RingOnThePage")
+    expect(tabletPointingAt("GraceScreenSubject")).toBe("ButtonThatOpensIt")
+    expect(tabletVocabulary).toContain("The guide action offers one of Grace’s own screens as a button. On a website it puts your ring on one control or fact instead")
+    expect(tabletVocabulary).toContain("Use one guide in a reply, for the thing your words are about. A ring taps nothing.")
     const appointment = /\{"kind": "proposeAppointment"[^}]*\}/.exec(tabletVocabulary)?.[0] ?? ""
     for (const field of ["title", "day", "time", "place", "entry", "repeat", "until", "who", "remind", "important"]) {
       expect(appointment.includes(`"${field}":`) || appointment.includes(`"${field}?":`), field).toBe(tabletAgentIsToldField("proposeAppointment", field))
