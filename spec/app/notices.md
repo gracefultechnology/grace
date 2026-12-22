@@ -287,9 +287,10 @@ sheet is up. It is the first of:
   there is no no-internet notice while she is on Email, the browser or
   Settings › Wi‑Fi, or while Grace's window is open, since each says it itself;
 - a blocker: an account whose shown Email or Calendar needs her to sign in
-  again, "<Name> needs you to sign in" over "Until you do, new email and
-  appointments won't come in.", with Sign in, which opens that account's
-  sign-in; several merge into "Gmail and Outlook need you to sign in";
+  again, with a company [the tablet offers](./accounts.md), "<Name> needs you
+  to sign in" over "Until you do, new email and appointments won't come in.",
+  with Sign in, which opens that account's sign-in; several merge into "Gmail
+  and Outlook need you to sign in";
 - “Add your email” over "Then your messages, appointments and photos show up
   here." on Home when no mailbox shows its mail, with Add email
   opening Settings › Email & calendar › Add an email. Offer this once a day

@@ -5,6 +5,7 @@ import { settingsPage } from "./WifiNetworkList.meta.tsx";
 
 const choose = fn();
 const askGrace = fn();
+const graceAccount = fn();
 
 export const meta: ComponentMeta<ProviderGridProps> = {
   args: { onChoose: choose, onAskGrace: askGrace },
@@ -12,6 +13,7 @@ export const meta: ComponentMeta<ProviderGridProps> = {
     "Add an email": { bare: true },
     "Ask Grace refused": { onAskGrace: undefined },
     "Choose refused": { onChoose: undefined },
+    "Only through Grace": { offered: [], onChoose: undefined, onGraceAccount: graceAccount },
     "Grace points at Outlook": { guide: { targetId: "outlook", kind: "instruction", title: "Tap Outlook", onClose: fn() } },
   },
   decorator: settingsPage,
@@ -33,6 +35,16 @@ export const meta: ComponentMeta<ProviderGridProps> = {
       const canvas = within(canvasElement);
       await expect(canvas.getByText("Outlook")).toBeTruthy();
       await expect(canvas.queryAllByRole("button").map((button) => button.textContent)).toEqual(["Ask Grace"]);
+    },
+    "Only through Grace": async ({ canvasElement }: { canvasElement: HTMLElement }) => {
+      const canvas = within(canvasElement);
+      graceAccount.mockClear();
+      await expect(canvas.getAllByRole("button").map((button) => button.textContent)).toEqual([expect.stringContaining("Gmail"), "Ask Grace"]);
+      await expect(canvas.getByText("Also Hotmail, Live and MSN · Not ready yet")).toBeTruthy();
+      await expect(canvas.getAllByText(/Not ready yet$/)).toHaveLength(5);
+      await expect(canvas.getByText("If yours isn’t ready yet, you can still read it on its own website.")).toBeTruthy();
+      await userEvent.click(canvas.getByRole("button", { name: /Gmail/ }));
+      await expect(graceAccount).toHaveBeenCalled();
     },
     "Add an email": async ({ canvasElement }: { canvasElement: HTMLElement }) => {
       const canvas = within(canvasElement);

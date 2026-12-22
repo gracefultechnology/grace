@@ -674,6 +674,10 @@ describe("Grace story-driven QA coverage", () => {
     )
     provide layer {
       const reg = try Accounts.Machine
+      // spec/app/accounts.md, "Only a provider this tablet can finish is offered"
+      const early = reg.send({ type: "chooseProvider", provider: "Gmail" }, sentBy("AccountPerson")) catch () => undefined
+      try Effect.try(() => assert.equal(early, undefined))
+      try reg.send({ type: "offerProviders", offered: ["Gmail"] }, sentBy("AccountHost"))
       try reg.send({ type: "chooseProvider", provider: "Gmail" }, sentBy("AccountPerson"))
       const attempt = (try reg.get()).signIn.attempt
       try reg.send({

@@ -115,6 +115,7 @@ export const meta: ComponentMeta<MailAppProps> = {
       messages: tagged,
       banners: <MailSignInBanner name="Outlook" others onSignIn={signIn} />,
     },
+    "Account not ready yet": { accounts: mailAccounts, messages: tagged, banners: <MailSignInBanner name="Outlook" others notReady onSignIn={signIn} /> },
     "No internet": { status: "noInternet", onGetHelp: getHelp },
     Outbox: { folder: "outbox", counts: { inbox: 2, outbox: 1 }, messages: [{ id: "o1", from: people.susan, subject: "Sunday", time: "Just now" }] },
     "No account": { noAccount: true, messages: [], onConnect: connect, onAskGrace: fn() },
@@ -162,6 +163,11 @@ export const meta: ComponentMeta<MailAppProps> = {
     "No internet": onMailScreen(async (canvas) => {
       await userEvent.click(canvas.getByRole("button", { name: "Get help" }));
       await expect(getHelp).toHaveBeenCalled();
+    }),
+    "Account not ready yet": onMailScreen(async (canvas) => {
+      await expect(canvas.getByText("Outlook isn’t ready yet")).toBeTruthy();
+      await expect(canvas.getByText(/You can read new ones on its own website\./)).toBeTruthy();
+      await expect(canvas.queryByRole("button", { name: "Sign in again" })).toBeNull();
     }),
     "Offline, with banners": onMailScreen(async (canvas) => {
       await userEvent.click(canvas.getByRole("button", { name: "Sign in again" }));
