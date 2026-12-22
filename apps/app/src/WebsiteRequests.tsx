@@ -6,7 +6,7 @@ import { CircleAlert, CircleCheck, X } from "lucide-react";
 import { type Ask, type DownloadRecord, type Kinds, type Opening, type WebsiteRequest, presented } from "../gen/app__websiteRequests.ts";
 import { OverPage } from "./PageLayer.tsx";
 import { site } from "./origin.ts";
-import { useWebsiteRequests } from "./useApp.ts";
+import { useWebsiteRequests, useWorkspaceActions } from "./useApp.ts";
 
 function deviceList(kinds: Kinds): SiteDevice[] {
   const list: SiteDevice[] = [];
@@ -65,10 +65,22 @@ function failure(ask: Ask): string {
 
 const downloadMark = {
   Saving: <Spinner size="sm" label="Saving" />,
-  Saved: <CircleCheck aria-label="Saved" className="text-primary" />,
+  SavedInDocuments: <CircleCheck aria-hidden className="text-primary" />,
+  SavedInPhotos: <CircleCheck aria-hidden className="text-primary" />,
+  SavedInDownloads: <CircleCheck aria-hidden className="text-primary" />,
   SaveFailed: <CircleAlert aria-label="Not saved" className="text-destructive" />,
   NotSaved: <CircleAlert aria-label="Not saved" className="text-muted-foreground" />,
 };
+
+const savedPlaces = {
+  Saving: undefined,
+  SavedInDocuments: { line: "Saved in Documents.", open: "Documents" },
+  SavedInPhotos: { line: "Saved in Photos.", open: "Photos" },
+  SavedInDownloads: { line: "Saved in this tablet’s Downloads, not in Documents.", open: undefined },
+  SaveFailed: undefined,
+  NotSaved: undefined,
+} as const;
+const openBinding = { "data-story": 'spec/app/websiteRequests.md, "Story: Save a file a website offers"', "data-quint": "visit" };
 
 function Question({ request, said, waiting, answer }: { request: WebsiteRequest; said: string; waiting: boolean; answer: (accept: boolean, text: string) => void }) {
   const { ask } = request;
@@ -149,6 +161,7 @@ function Question({ request, said, waiting, answer }: { request: WebsiteRequest;
 /** @model spec/app/websiteRequests.md */
 export function WebsiteRequests({ manualSignIn = false }: { manualSignIn?: boolean }) {
   const { requests, can, send, said } = useWebsiteRequests();
+  const { send: sendWorkspace } = useWorkspaceActions();
   if (!requests) return null;
   const active = manualSignIn ? undefined : presented(requests);
   const asking = manualSignIn ? undefined : requests.asking[0];
@@ -159,12 +172,14 @@ export function WebsiteRequests({ manualSignIn = false }: { manualSignIn?: boole
       key: `d${d.id}`,
       mark: downloadMark[d.status],
       title: d.fileName,
+      place: savedPlaces[d.status],
       close: d.status === "Saving" ? undefined : { type: "dismissDownload", id: d.id } as const,
     }))),
     ...requests.openings.filter((o: Opening) => o.failed).map((o: Opening) => ({
       key: `o${o.id}`,
       mark: downloadMark.SaveFailed,
       title: failure(o.ask),
+      place: undefined,
       close: { type: "dismissOpening", id: o.id } as const,
     })),
   ];
@@ -178,10 +193,14 @@ export function WebsiteRequests({ manualSignIn = false }: { manualSignIn?: boole
   return (
     <OverPage className="absolute top-6 left-1/2 z-[2] flex w-[560px] max-w-[calc(100%-2rem)] -translate-x-1/2 flex-col gap-3">
       {request && <Question key={request.id} request={request} said={said(request.id)} waiting={waiting} answer={answer} />}
-      {notices.map(({ key, mark, title, close }) => (
+      {notices.map(({ key, mark, title, place, close }) => (
         <Card key={key} className="flex-row items-center gap-4 py-4">
           {mark}
-          <span className="min-w-0 flex-1 truncate text-body font-bold">{title}</span>
+          <span className="min-w-0 flex-1">
+            <span className="block truncate text-body font-bold">{title}</span>
+            {place && <span role="status" className="block text-body font-medium text-muted-foreground">{place.line}</span>}
+          </span>
+          {place?.open && <Button {...openBinding} variant="tinted" size="compact" onClick={() => { void sendWorkspace({ type: "visit", destination: place.open }, "Person"); }}>Open</Button>}
           {close && <Button variant="plain" size="compact-icon" aria-label="Close" onClick={() => { if (can(close)) void send(close); }}><X aria-hidden /></Button>}
         </Card>
       ))}

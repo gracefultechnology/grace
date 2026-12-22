@@ -720,6 +720,30 @@ pure val captureValues = Set(
   { owner: "owner", session: "scan-session", captureId: "scanned", contentRef: "blob-scan", name: "Letter.jpg", kind: Scan, takenAt: 1, pages: 1 })
 ```
 
+### A file a website gave keeps that website as its source
+
+A paper or photo she chose to save from a website joins Documents or Photos by
+the same checks and the same acknowledged write as a file she adds. Its source
+is the website: origin `website`, her account, and the website's address as its
+container, so the list shows it as from that website and she can find it by that
+name. The website never names the source: it is the page she was on when she
+tapped Save. Grace takes the file only from its own finished download, and only
+when exactly one matches the name and the time; then the tablet's own copy in
+Downloads is removed, so there is one. A file that is refused or not kept stays
+in the tablet's Downloads.
+
+```quint
+pure val websiteOrigin: str = "website"
+pure def websiteFile(capture: DeviceCapture, website: str): SavedFile =
+  { ...captureFile(capture), origin: websiteOrigin, container: website }
+pure def lawAWebsiteFileKeepsItsWebsite(capture: DeviceCapture, website: str): bool =
+  val file = websiteFile(capture, website)
+  (validFile(captureFile(capture)) and website != "") implies
+    (validFile(file) and file.origin == websiteOrigin and file.container == website and
+      file.sourceRef == capture.captureId and file.name == capture.name and file.pages == capture.pages)
+pure val websiteValues = Set("", "https://clinic.example")
+```
+
 ### A scan is one paper made of the pages she photographed, in order
 
 Scan a paper, in Documents, opens the camera for the first page. The photo is cut to the paper's edges where those are plain,
@@ -1111,6 +1135,7 @@ pure val graceFilesSaveAttachmentsCall: NB::NativeCall = { plugin: "GraceFiles",
 pure val graceFilesRemoveCall: NB::NativeCall = { plugin: "GraceFiles", method: "remove", does: "writeResult", as: senderName(FileStore), platforms: Set(NB::Android, NB::Desktop), permissions: Set(NB::Filesystem), machine: reflected }
 pure val graceFilesRestoreCall: NB::NativeCall = { plugin: "GraceFiles", method: "restore", does: "writeResult", as: senderName(FileStore), platforms: Set(NB::Android, NB::Desktop), permissions: Set(NB::Filesystem), machine: reflected }
 pure val graceFilesForgetCall: NB::NativeCall = { plugin: "GraceFiles", method: "forget", does: "", as: "", platforms: Set(NB::Android, NB::Desktop), permissions: Set(NB::Filesystem), machine: reflected }
+pure val graceFilesImportDownloadCall: NB::NativeCall = { plugin: "GraceFiles", method: "importDownload", does: "", as: "", platforms: Set(NB::Android), permissions: Set(NB::Filesystem), machine: reflected }
 pure val graceFilesScanPageCall: NB::NativeCall = { plugin: "GraceFiles", method: "scanPage", does: "", as: "", platforms: Set(NB::Android), permissions: Set(NB::Camera, NB::Filesystem), machine: reflected }
 pure val graceFilesFinishScanCall: NB::NativeCall = { plugin: "GraceFiles", method: "finishScan", does: "", as: "", platforms: Set(NB::Android), permissions: Set(NB::Filesystem), machine: reflected }
 pure val graceFilesCancelScanCall: NB::NativeCall = { plugin: "GraceFiles", method: "cancelScan", does: "", as: "", platforms: Set(NB::Android), permissions: Set(NB::Filesystem), machine: reflected }

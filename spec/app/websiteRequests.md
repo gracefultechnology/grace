@@ -84,7 +84,7 @@ type Ask = WebsiteMessage({ dialog: MessageKind }) | DownloadOffer({ fileName: s
   | OtherApp({ handoff: AppHandoff, fallback: str }) | BlockedSignIn({ provider: str })
 type WebsiteRequest = { id: int, tab: int, ask: Ask }
 type HostReport = { tab: int, ask: Ask, fromTap: bool, topFrame: bool }
-type DownloadStatus = Saving | Saved | SaveFailed | NotSaved
+type DownloadStatus = Saving | SavedInDocuments | SavedInPhotos | SavedInDownloads | SaveFailed | NotSaved
 type DownloadRecord = { id: int, fileName: str, status: DownloadStatus }
 type Opening = { id: int, ask: Ask, failed: bool }
 type SiteDecision = { origin: str, kinds: Kinds, allowed: bool }
@@ -451,16 +451,23 @@ pure def sometimesAWebsiteQuestionHoldsThePerson(s: WebsiteRequests): bool = hol
 ## Story: Save a file a website offers
 
 > As an older adult, when a website offers me a statement or a form, I can
-> save it to my tablet and see whether it was saved, or decline it.
+> save it to my Documents or Photos, see where it went and open it there, or
+> decline it.
 
 ### A download is saved with a visible status or visibly not saved
 
 Nothing is downloaded until the person chooses to save. A tab offers one
 file at a time: a later offer replaces an earlier one still waiting, which is
 recorded as not saved, as the surface keeps only the last. Every offer ends
-in the downloads list as saving, saved, failed or not saved, including an
+in the downloads list as saving, saved with where it is, failed or not saved, including an
 offer cancelled by leaving the page; it is never dropped silently. A save the
-surface refuses or that fails is reported as failed. The person can dismiss a
+surface refuses or that fails is reported as failed. While she is signed in on
+the tablet, a paper or photo Grace can keep goes to her Documents or Photos under
+its own name, with the website as [its
+source](./files.md#a-file-a-website-gave-keeps-that-website-as-its-source), and
+is reported as saved there only once her library has kept it; Open then shows it
+there. Any other file, and one Grace cannot tell apart from another download,
+stays in the tablet's Downloads, and the list says so. The person can dismiss a
 finished entry. The download address can carry access tokens: it stays with
 the browser adapter under the request's number and is never stored here, so
 neither the assistant nor the conversation ever receives it.
@@ -476,11 +483,13 @@ pure def slotOf(ask: Ask): int = match ask {
 pure def sameSlot(a: Ask, b: Ask): bool = slotOf(a) > 0 and slotOf(a) == slotOf(b)
 pure def alwaysATabHoldsOneOfEach(s: WebsiteRequests): bool =
   s.requests.every(r => s.requests.every(q => q.id == r.id or q.tab != r.tab or not(sameSlot(q.ask, r.ask))))
-pure def canFinishDownload(s: WebsiteRequests, id: int, saved: bool, by: WebsiteActor): bool =
-  by == WebsiteHost and s.downloads.some(d => d.id == id and d.status == Saving)
-pure def finishDownload(s: WebsiteRequests, id: int, saved: bool, by: WebsiteActor): WebsiteRequests = {
+pure def isSaved(status: DownloadStatus): bool =
+  status == SavedInDocuments or status == SavedInPhotos or status == SavedInDownloads
+pure def canFinishDownload(s: WebsiteRequests, id: int, ended: DownloadStatus, by: WebsiteActor): bool =
+  by == WebsiteHost and (isSaved(ended) or ended == SaveFailed) and s.downloads.some(d => d.id == id and d.status == Saving)
+pure def finishDownload(s: WebsiteRequests, id: int, ended: DownloadStatus, by: WebsiteActor): WebsiteRequests = {
   ...s, downloads: s.downloads.listMap(d =>
-    if (d.id == id and d.status == Saving) { ...d, status: if (saved) Saved else SaveFailed } else d)
+    if (d.id == id and d.status == Saving) { ...d, status: ended } else d)
 }
 pure def canDismissDownload(s: WebsiteRequests, id: int, by: WebsiteActor): bool =
   by == WebsitePerson and s.downloads.some(d => d.id == id and d.status != Saving)
@@ -493,8 +502,13 @@ pure def lawADownloadIsNeverDropped(s: WebsiteRequests, report: HostReport, by: 
   canRaise(s, report, by) and isDownload(report.ask) implies
     (raise(s, report, by).state.requests.some(r => r.id == s.nextId) or
      raise(s, report, by).state.downloads.some(d => d.id == s.nextId and d.status == NotSaved))
+pure def lawAFinishedDownloadSaysWhereItIsOrThatItFailed(s: WebsiteRequests, id: int, ended: DownloadStatus, by: WebsiteActor): bool =
+  canFinishDownload(s, id, ended, by) implies
+    (finishDownload(s, id, ended, by).downloads.every(d => d.id != id or d.status != Saving) and
+     finishDownload(s, id, ended, by).downloads.some(d => d.id == id and d.status == ended))
 pure def sometimesADownloadIsOffered(s: WebsiteRequests): bool = isDownload(presented(s).ask)
-pure def sometimesADownloadIsSaved(s: WebsiteRequests): bool = s.downloads.some(d => d.status == Saved)
+pure def sometimesADownloadIsSaved(s: WebsiteRequests): bool = s.downloads.some(d => isSaved(d.status))
+pure def sometimesADownloadIsInDocuments(s: WebsiteRequests): bool = s.downloads.some(d => d.status == SavedInDocuments)
 pure def sometimesADownloadFails(s: WebsiteRequests): bool = s.downloads.some(d => d.status == SaveFailed)
 pure def sometimesADownloadIsDeclined(s: WebsiteRequests): bool = s.downloads.some(d => d.status == NotSaved)
 ```

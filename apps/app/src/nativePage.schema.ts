@@ -49,7 +49,7 @@ export const DialogRequested = Schema.Struct({
 
 export const DownloadRequested = Schema.Struct({ ...surface, requestId: RequestKey, fileName: Schema.String })
 
-export const DownloadFinished = Schema.Struct({ ...surface, requestId: RequestKey, status: Schema.Literals(["saved", "failed"]) })
+export const DownloadFinished = Schema.Struct({ ...surface, requestId: RequestKey, status: Schema.Literals(["saved", "failed"]), fileName: Schema.optional(Schema.String), mimeType: Schema.optional(Schema.NullOr(Schema.String)) })
 
 export const FileChooserRequested = Schema.Struct({ ...surface, requestId: RequestKey })
 

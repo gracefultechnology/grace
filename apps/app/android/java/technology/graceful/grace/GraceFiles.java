@@ -5,6 +5,7 @@ import android.Manifest;
 import android.app.Activity;
 import android.content.ActivityNotFoundException;
 import android.content.ClipData;
+import android.content.ContentUris;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.database.Cursor;
@@ -87,8 +88,11 @@ public final class GraceFiles extends Plugin {
  private static final String LEGACY_REMOVED = ".removed-";
  private static final String SCAN_FILE = ".scan";
  private static final int MAX_SCAN_PAGES = 20;
+ private static final String WEBSITE_FILE = ".website";
+ private static final Pattern WEBSITE = Pattern.compile("https?://[A-Za-z0-9.\\[\\]:-]{1,260}");
  private Stage staged;
  private Scan scan;
+ private Imported imported;
  private Held held;
  private record Lease(String token, String owner, CloudDeviceAccount.Session session) {}
  private record Source(String origin, String account, String container, String reference, String content) {
@@ -108,7 +112,10 @@ public final class GraceFiles extends Plugin {
  private record Scan(Lease lease, File folder) {
   File page(String id) { return new File(folder, id + ".jpg"); }
  }
- private record Chosen(String name, String type) {}
+ private record Imported(String id, Uri copy) {}
+ private record Chosen(String name, String type, String website) {
+  Chosen(String name, String type) { this(name, type, null); }
+ }
  // spec/app/files.md, "A file that cannot be added says why in one plain line"
  private static final class Refusal extends IOException {
   private final String code;
@@ -439,6 +446,12 @@ public final class GraceFiles extends Plugin {
    if (metadata != null && !metadata.optString("from").isEmpty()) entry.put("from", metadata.getString("from"));
    if (metadata != null && !metadata.optString("subject").isEmpty()) entry.put("subject", metadata.getString("subject"));
   } catch (JSONException invalid) { throw new IOException("Invalid attachment metadata", invalid); }
+  File website = new File(file.getParentFile(), WEBSITE_FILE);
+  if (website.isFile()) {
+   String address = new String(Files.readAllBytes(website.toPath()), StandardCharsets.UTF_8);
+   if (!WEBSITE.matcher(address).matches()) throw new IOException("Website unavailable");
+   entry.put("website", address).put("from", Uri.parse(address).getHost());
+  }
   File binding = new File(file.getParentFile(), SOURCE_FILE);
   if (binding.isFile()) {
    String[] parts = new String(Files.readAllBytes(binding.toPath()), StandardCharsets.UTF_8).split("\n", -1);
@@ -786,8 +799,46 @@ public final class GraceFiles extends Plugin {
   });
  }
 
+ // spec/app/files.md, "A file a website gave keeps that website as its source"
+ @PluginMethod public void importDownload(PluginCall call) {
+  perform(call, () -> {
+   current(call);
+   String name = call.getString("name", "");
+   String website = call.getString("website", "");
+   if (name.isEmpty() || !WEBSITE.matcher(website).matches()) throw new IllegalArgumentException();
+   Uri copy = download(name, call.getLong("since", 0L));
+   try (InputStream content = contents(copy)) {
+    Stage candidate = intake(call, new Chosen(name, call.getString("type"), website), content, 0);
+    offer(call, candidate);
+    imported = new Imported(candidate.id(), copy);
+   }
+  });
+ }
+
+ private Uri download(String name, long since) throws IOException {
+  String[] columns = { MediaStore.MediaColumns._ID, MediaStore.MediaColumns.DISPLAY_NAME };
+  String mine = MediaStore.MediaColumns.OWNER_PACKAGE_NAME + "=? AND " + MediaStore.MediaColumns.IS_PENDING + "=0 AND " + MediaStore.MediaColumns.DATE_ADDED + ">=?";
+  Uri found = null;
+  try (Cursor rows = getContext().getContentResolver().query(MediaStore.Downloads.EXTERNAL_CONTENT_URI, columns, mine,
+    new String[]{ getContext().getPackageName(), Long.toString(since / 1000) }, null)) {
+   while (rows != null && rows.moveToNext()) {
+    String saved = rows.getString(1);
+    if (saved == null || !saved.matches("(?s)[0-9a-f]{8}-.+") || !sameDownload(saved.substring(9), name)) continue;
+    if (found != null) throw new IOException("More than one download matches");
+    found = ContentUris.withAppendedId(MediaStore.Downloads.EXTERNAL_CONTENT_URI, rows.getLong(0));
+   }
+  } catch (RuntimeException refused) { throw new IOException("Downloads unavailable", refused); }
+  if (found == null) throw new IOException("The download was not found");
+  return found;
+ }
+
+ private static boolean sameDownload(String saved, String name) {
+  return saved.equals(name) || saved.startsWith(name + ".");
+ }
+
  private void offer(PluginCall call, Stage candidate) {
   discard();
+  imported = null;
   staged = candidate;
   call.resolve(candidate.entry());
  }
@@ -803,6 +854,7 @@ public final class GraceFiles extends Plugin {
    copy(content, original);
    File file = recognized(original, chosen.name(), chosen.type());
    if (takenAt > 0 && !file.setLastModified(takenAt)) throw new IOException("Photo date unavailable");
+   if (chosen.website() != null) Files.write(new File(folder, WEBSITE_FILE).toPath(), chosen.website().getBytes(StandardCharsets.UTF_8));
    return ready(call, lease, UUID.randomUUID().toString(), file, null);
   } catch (Exception failed) {
    discardDirectory(folder);
@@ -1010,8 +1062,15 @@ public final class GraceFiles extends Plugin {
    if (candidate == null || !candidate.id().equals(id)) throw new SecurityException();
    publish(call, candidate);
    staged = null;
+   if (imported != null && imported.id().equals(id)) removeCopy(imported.copy());
+   imported = null;
    call.resolve(new JSObject().put("id", id));
   });
+ }
+
+ private void removeCopy(Uri copy) {
+  try { getContext().getContentResolver().delete(copy, null, null); }
+  catch (RuntimeException kept) { }
  }
 
  private void publish(PluginCall call, Stage candidate) throws Exception {
