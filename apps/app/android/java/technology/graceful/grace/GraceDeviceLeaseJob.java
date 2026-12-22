@@ -52,8 +52,13 @@ public final class GraceDeviceLeaseJob extends JobService {
   running = params;
   task = worker.submit(() -> {
    boolean retry = false;
-   try { GraceAccount.maintainDeviceLease(getApplicationContext()); }
-   catch (Exception unavailable) { retry = true; }
+   try {
+    GraceAccount.maintainDeviceLease(getApplicationContext());
+    GraceDeviceOwner.recordVerifiedEnclaveContact(getApplicationContext());
+   } catch (Exception unavailable) {
+    retry = true;
+    GraceDeviceOwner.checkDeadManLock(getApplicationContext());
+   }
    boolean needsRetry = retry;
    main.post(() -> {
     if (running != params) return;

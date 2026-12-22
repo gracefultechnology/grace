@@ -483,6 +483,8 @@ function SharedEventComposer({
         size="md"
         loading={busy}
         disabled={busy || !canCreate}
+        data-story='spec/companion/sharedCalendar.md, "Story: Add an appointment or a reminder Margaret sees on her tablet"'
+        data-quint="createSharedEvent"
         className="min-h-12 rounded-full text-control font-bold"
         onClick={() => {
           void run((shell) =>
@@ -1125,6 +1127,8 @@ export function CalendarTab() {
                     variant="outline"
                     size="sm"
                     aria-label={`Remove ${item.title}`}
+                    data-story={'spec/companion/sharedCalendar.md, "Story: Let Margaret take anything off, and give a reason when deleting someone else\'s entry"'}
+                    data-quint="deleteSharedEvent"
                     className="min-h-11 rounded-full border-destructive/35 text-destructive"
                     onClick={() => void run((shell) => shell.removeExtraCalendarEvent(item.id, calendarMeta.calendarRevision))}
                   >

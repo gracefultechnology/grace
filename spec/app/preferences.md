@@ -3,8 +3,7 @@
 The new prototype's Voice menu and Settings control audible output separately
 from the microphone, with Slower, Normal and Faster choices. Settings also
 provides four text sizes, display brightness and optional night dimming. The
-Volume rail controls device sound and mute. These follow the new prototype
-(lines 1832–1858, 2040–2050 and 2210–2215) and VOICE 03 accessibility rules.
+Volume rail controls device sound and mute. These follow the prototype's Settings controls (`prototype/grace.js` `setView`) and VOICE 03 accessibility rules.
 These preferences are kept on the tablet; set-up may offer them too. Grace's
 voice is her cloud speech service in English with one voice, so there is no
 language switch or voice catalog, and pace is the only voice choice.

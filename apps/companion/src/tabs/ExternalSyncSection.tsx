@@ -67,6 +67,7 @@ export function ExternalSyncSection({
   return (
     <section
       aria-label="External calendar sync"
+      data-story='spec/companion/sharedCalendar.md, "Story: Sync my calendars while keeping my personal events private"'
       className="flex flex-col gap-3 rounded-card border border-border bg-card p-5 shadow-float"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -98,6 +99,8 @@ export function ExternalSyncSection({
                 variant="outline"
                 size="sm"
                 disabled={busy}
+                data-story='spec/companion/sharedCalendar.md, "Story: Sync my calendars while keeping my personal events private"'
+                data-quint="connectExternalSync"
                 className="min-h-11 rounded-full"
                 onClick={() => void run((shell) => shell.connectExternalCalendar(provider, direction))}
               >
@@ -133,6 +136,8 @@ export function ExternalSyncSection({
             variant="outline"
             size="sm"
             disabled={busy || !canSyncExternalItem(calendar, extId.trim(), visibility, author)}
+            data-story='spec/companion/sharedCalendar.md, "Story: Sync my calendars while keeping my personal events private"'
+            data-quint="syncExternalItem"
             className="min-h-11 self-start rounded-full"
             onClick={() => {
               void run((shell) => shell.syncExternalCalendarItem(extId, visibility)).then((exit) => {

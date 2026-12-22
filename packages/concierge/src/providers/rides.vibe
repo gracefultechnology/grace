@@ -27,6 +27,7 @@ import {
   lookupLyftHealthcareTripsByKey,
   lookupUberHealthTrip,
   lookupUberHealthTripsByKey,
+  quoteLyftHealthcareTrip,
   quoteUberHealthTrip,
   sendLyftHealthcareTrip,
   sendUberHealthTrip,
@@ -53,11 +54,19 @@ export type RideQuoteRequest = {
   readonly correlationId?: string
 }
 
+export type RideRiderContact = {
+  readonly firstName: string
+  readonly phone: string
+}
+
 export type RideDispatchRequest = {
   readonly provider: ActiveRideProvider
   readonly pickupTimeMin: number
   readonly mobilityClass: Mobility
   readonly driverNote: string
+  readonly pickup?: RideLocation
+  readonly dropoff?: RideLocation
+  readonly rider?: RideRiderContact
   readonly quoteRef?: string
   readonly idempotencyKey?: string
   readonly correlationId?: string
@@ -119,9 +128,10 @@ export function makeRideDispatchProviderHttp(env: ConciergeProvidersHttpEnv, tim
     )
   }
 
-  return Layer.effect(
-    RideDispatchProvider,
-    effect {
+  return Layer.fresh(
+    Layer.effect(
+      RideDispatchProvider,
+      effect {
       const tripProviders = new Map<string, ActiveRideProvider>()
 
       function recordTripProvider(tripRef: string, provider: ActiveRideProvider) {
@@ -137,6 +147,30 @@ export function makeRideDispatchProviderHttp(env: ConciergeProvidersHttpEnv, tim
         effect dispatchTrip(req: RideDispatchRequest) {
           try requirePositiveInt("RideDispatchProvider", "dispatchTrip", "pickupTimeMin", req.pickupTimeMin)
           const driverNote = try requireOptionalZeroPhiField("RideDispatchProvider", "dispatchTrip", "driverNote", req.driverNote)
+          if (req.pickup !== undefined && req.pickup.latitude === 0 && req.pickup.longitude === 0) {
+            throw new ProviderBoundaryError({
+              provider: "RideDispatchProvider",
+              operation: "dispatchTrip",
+              reason: "Pickup coordinates must not be Null-Island (0, 0)",
+              uncertain: false,
+            })
+          }
+          if (req.dropoff !== undefined && req.dropoff.latitude === 0 && req.dropoff.longitude === 0) {
+            throw new ProviderBoundaryError({
+              provider: "RideDispatchProvider",
+              operation: "dispatchTrip",
+              reason: "Dropoff coordinates must not be Null-Island (0, 0)",
+              uncertain: false,
+            })
+          }
+          if (req.rider !== undefined && (req.rider.firstName.trim() === "" || req.rider.phone.trim() === "" || req.rider.phone.trim() === "+10000000000")) {
+            throw new ProviderBoundaryError({
+              provider: "RideDispatchProvider",
+              operation: "dispatchTrip",
+              reason: "Rider firstName and valid phone are required",
+              uncertain: false,
+            })
+          }
           const idempotencyKey = try resolveIdempotencyKey(
             "RideDispatchProvider",
             "dispatchTrip",
@@ -149,6 +183,9 @@ export function makeRideDispatchProviderHttp(env: ConciergeProvidersHttpEnv, tim
             pickupTimeMin: req.pickupTimeMin,
             mobilityClass: req.mobilityClass,
             driverNote,
+            ...(req.pickup === undefined ? {} : { pickup: req.pickup }),
+            ...(req.dropoff === undefined ? {} : { dropoff: req.dropoff }),
+            ...(req.rider === undefined ? {} : { rider: { firstName: req.rider.firstName.trim(), phone: req.rider.phone.trim() } }),
             ...(req.quoteRef !== undefined && req.quoteRef !== "" ? { quoteRef: req.quoteRef } : {}),
           }
           const tripRef = req.provider === "LyftConcierge"
@@ -210,13 +247,20 @@ export function makeRideDispatchProviderHttp(env: ConciergeProvidersHttpEnv, tim
           return { tripRef: ref, cancelled: true as const }
         },
         effect quoteTrip(req: RideQuoteRequest) {
-          const config = try requireUberConfig("quoteTrip")
           const payload = {
+            provider: req.provider,
             pickup: req.pickup,
             dropoff: req.dropoff,
             mobility: req.mobility,
             ...(req.pickupAt === undefined ? {} : { pickupAt: req.pickupAt }),
           }
+          if (req.provider === "LyftConcierge") {
+            const config = try requireLyftConfig("quoteTrip")
+            return try runProviderHttp("RideDispatchProvider", "quoteTrip", () =>
+              quoteLyftHealthcareTrip(config.apiUrl, config.apiKey, payload, timeoutMs, req.correlationId),
+            )
+          }
+          const config = try requireUberConfig("quoteTrip")
           return try runProviderHttp("RideDispatchProvider", "quoteTrip", () =>
             quoteUberHealthTrip(config.apiUrl, config.apiKey, payload, timeoutMs, req.correlationId),
           )
@@ -259,5 +303,6 @@ export function makeRideDispatchProviderHttp(env: ConciergeProvidersHttpEnv, tim
         },
       }
     },
+    ),
   )
 }

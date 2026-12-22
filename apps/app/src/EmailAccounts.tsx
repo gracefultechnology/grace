@@ -167,12 +167,22 @@ function Settings({ registry, can, send, boxes, frame }: {
   return (
     <SettingsApp {...frame} {...header(page, registry, shown)} guide={sheet ? undefined : frame.guide} onBack={back}>
       {page === "AccountList" && !sheet && account !== undefined && showsMailLeaseUpgrade(account) && canOnDesk(accountPage) && (
-        <div className="flex flex-col items-start gap-3">
+        <div
+          className="flex flex-col items-start gap-3"
+          data-story='spec/app/setup.md, "Story: Sign in to Grace and manage my subscription"'
+          data-quint="showsMailLeaseUpgrade"
+        >
           <PageText>Sign in again to use email and calendar.</PageText>
           <Button variant="prominent" size="pill" onClick={() => void sendOnDesk(accountPage)}>Go to Account</Button>
         </div>
       )}
-      {content()}
+      <div
+        className="contents"
+        data-story='spec/app/accounts.md, "Story: Connect the email I already use"'
+        data-quint="chooseProvider"
+      >
+        {content()}
+      </div>
       <SignInSheet open={sheet} owner={company} host={provider?.host || undefined} onCancel={offer({ type: "cancelSignIn" })}>
         {provider?.inSheet ? (
           <iframe src={provider.url} title={`${company}’s own sign-in page`} sandbox="allow-forms allow-scripts" referrerPolicy="no-referrer" className="block size-full border-0" />

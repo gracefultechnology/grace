@@ -14,6 +14,8 @@ export function JoinCirclePrompt({ onJoin }: { readonly onJoin: () => void }) {
       <Button
         variant="prominent"
         size="md"
+        data-story={'spec/companion/index.md, "Story: Join Margaret\'s circle"'}
+        data-quint="openInvite"
         className="min-h-12 self-start rounded-full text-control font-bold"
         onClick={onJoin}
       >

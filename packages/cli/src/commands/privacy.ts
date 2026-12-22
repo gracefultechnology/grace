@@ -42,6 +42,40 @@ const LiveShredResponseSchema = Schema.Struct({
     entryHashHex: Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/)),
   }),
 });
+const LiveDryRunResponseSchema = Schema.Struct({
+  hdekStatus: Schema.Union([Schema.Literal("HdekActive"), Schema.Literal("HdekDestroyed")]),
+  activePhiStored: Schema.Boolean,
+  backupsRecoverable: Schema.Boolean,
+  identityMapPurged: Schema.Boolean,
+  wormRetentionDays: Schema.Int.check(Schema.isGreaterThanOrEqualTo(minWormRetentionDays)),
+  wormAuditPreserved: Schema.optionalKey(Schema.Boolean),
+  auditRecord: Schema.optionalKey(
+    Schema.Struct({
+      seq: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+      entryHashHex: Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/)),
+    }),
+  ),
+});
+const decodeLiveDryRunResponse = Schema.decodeUnknownOption(LiveDryRunResponseSchema);
+
+const LiveEnclaveHealthReadinessSchema = Schema.Struct({
+  status: Schema.Literal("ok"),
+  householdId: Schema.optionalKey(Schema.String),
+  hdekStatus: Schema.Union([Schema.Literal("HdekActive"), Schema.Literal("HdekDestroyed")]),
+  rlsEnforced: Schema.Literal(true),
+  wormRetentionMinDays: Schema.Int.check(Schema.isGreaterThanOrEqualTo(minWormRetentionDays)),
+});
+const decodeLiveEnclaveHealthReadiness = Schema.decodeUnknownOption(LiveEnclaveHealthReadinessSchema);
+
+const LiveAuditChainSummarySchema = Schema.Struct({
+  verification: Schema.Struct({
+    ok: Schema.Boolean,
+    count: Schema.Int.check(Schema.isGreaterThanOrEqualTo(0)),
+    headHashHex: Schema.String.check(Schema.isPattern(/^[0-9a-f]{64}$/)),
+  }),
+});
+const decodeLiveAuditChainSummary = Schema.decodeUnknownOption(LiveAuditChainSummarySchema);
+
 const decodeLiveShredResponse = Schema.decodeUnknownOption(LiveShredResponseSchema);
 const LIVE_SHRED_TIMEOUT_MS = 15_000;
 
@@ -125,6 +159,148 @@ async function executeLiveEnclaveShred(
   };
 }
 
+async function executeLiveEnclaveDryRun(
+  enclaveUrl: URL,
+  token: string,
+  householdId: number | string,
+  opaqueHousehold: string,
+): Promise<{ readonly ok: true; readonly report: CryptoShredReport } | { readonly ok: false; readonly message: string }> {
+  const dryRunEndpoint = new URL("/api/product/enclave/privacy/shred/dry-run", enclaveUrl);
+  const dryRunFetched = await fetchEnclaveText(
+    dryRunEndpoint,
+    {
+      method: "POST",
+      headers: {
+        authorization: `Bearer ${token}`,
+        "content-type": "application/json",
+      },
+      body: JSON.stringify({ confirmHouseholdId: opaqueHousehold }),
+    },
+    LIVE_SHRED_TIMEOUT_MS,
+  );
+  if (!dryRunFetched.ok) return dryRunFetched;
+  if (dryRunFetched.response.ok) {
+    let body: unknown;
+    try {
+      body = JSON.parse(dryRunFetched.text) as unknown;
+    } catch {
+      body = undefined;
+    }
+    const decoded = decodeLiveDryRunResponse(body);
+    if (Option.isNone(decoded)) {
+      return {
+        ok: false,
+        message: "Zone-1 HIPAA enclave returned an invalid crypto-shred dry-run attestation payload.",
+      };
+    }
+    const data = decoded.value;
+    return {
+      ok: true,
+      report: {
+        householdId,
+        mode: "dry-run",
+        dryRun: true,
+        simulated: false,
+        hdekStatus: data.hdekStatus,
+        activePhiStored: data.activePhiStored,
+        backupsRecoverable: data.backupsRecoverable,
+        identityMapPurged: data.identityMapPurged,
+        wormRetentionDays: data.wormRetentionDays,
+        wormPseudonymizedOnly: true,
+        auditSeq: data.auditRecord?.seq ?? 0,
+        auditHashHex: data.auditRecord?.entryHashHex ?? defaultCryptoBackend.sha256Hex(`${opaqueHousehold}:dry-run`),
+      },
+    };
+  }
+  if (dryRunFetched.response.status !== 404) {
+    const detail = dryRunFetched.text.trim().slice(0, 500);
+    return {
+      ok: false,
+      message: `Zone-1 HIPAA enclave refused crypto-shred dry-run (HTTP ${String(dryRunFetched.response.status)})${detail.length > 0 ? `: ${detail}` : "."}`,
+    };
+  }
+
+  const healthEndpoint = new URL("/api/product/enclave/health", enclaveUrl);
+  const healthFetched = await fetchEnclaveText(
+    healthEndpoint,
+    {
+      method: "GET",
+      headers: { authorization: `Bearer ${token}` },
+    },
+    LIVE_SHRED_TIMEOUT_MS,
+  );
+  if (!healthFetched.ok) return healthFetched;
+  if (!healthFetched.response.ok) {
+    const detail = healthFetched.text.trim().slice(0, 500);
+    return {
+      ok: false,
+      message: `Zone-1 HIPAA enclave dry-run readiness probe failed (HTTP ${String(healthFetched.response.status)})${detail.length > 0 ? `: ${detail}` : "."}`,
+    };
+  }
+  let healthBody: unknown;
+  try {
+    healthBody = JSON.parse(healthFetched.text) as unknown;
+  } catch {
+    healthBody = undefined;
+  }
+  const healthDecoded = decodeLiveEnclaveHealthReadiness(healthBody);
+  if (Option.isNone(healthDecoded)) {
+    return {
+      ok: false,
+      message: "Zone-1 HIPAA enclave returned an invalid health readiness payload during dry-run.",
+    };
+  }
+  const health = healthDecoded.value;
+  if (health.householdId !== undefined && health.householdId !== opaqueHousehold) {
+    return {
+      ok: false,
+      message: `Zone-1 HIPAA enclave dry-run household mismatch: token is scoped to "${health.householdId}", not "${opaqueHousehold}".`,
+    };
+  }
+
+  let auditSeq = 0;
+  let auditHashHex = defaultCryptoBackend.sha256Hex(`${opaqueHousehold}:${health.hdekStatus}`);
+  const auditEndpoint = new URL("/api/product/enclave/audit/chain", enclaveUrl);
+  const auditFetched = await fetchEnclaveText(
+    auditEndpoint,
+    {
+      method: "GET",
+      headers: { authorization: `Bearer ${token}` },
+    },
+    LIVE_SHRED_TIMEOUT_MS,
+  );
+  if (auditFetched.ok && auditFetched.response.ok) {
+    try {
+      const auditParsed = decodeLiveAuditChainSummary(JSON.parse(auditFetched.text) as unknown);
+      if (Option.isSome(auditParsed) && auditParsed.value.verification.ok) {
+        auditSeq = auditParsed.value.verification.count;
+        auditHashHex = auditParsed.value.verification.headHashHex;
+      }
+    } catch {
+      auditSeq = 0;
+    }
+  }
+
+  const active = health.hdekStatus === "HdekActive";
+  return {
+    ok: true,
+    report: {
+      householdId,
+      mode: "dry-run",
+      dryRun: true,
+      simulated: false,
+      hdekStatus: health.hdekStatus,
+      activePhiStored: active,
+      backupsRecoverable: active,
+      identityMapPurged: !active,
+      wormRetentionDays: health.wormRetentionMinDays,
+      wormPseudonymizedOnly: true,
+      auditSeq,
+      auditHashHex,
+    },
+  };
+}
+
 function deriveOwnerHouseholdNum(householdId: string): number {
   const digest = defaultCryptoBackend.sha256Hex(householdId);
   return 1 + (Number.parseInt(digest.slice(0, 8), 16) % 1_000_000);
@@ -159,23 +335,40 @@ export const privacyCommand = defineCommand({
     }
 
     const { reportId: householdId, confirmHouseholdId: opaqueHousehold, numericOwnerHousehold } = household.value;
+    const rawEnclaveUrl = flags["enclave-url"] ?? process.env.GRACE_ENCLAVE_URL;
+    const hasEnclaveTarget = rawEnclaveUrl !== undefined && rawEnclaveUrl.trim().length > 0;
 
-    if (!dryRun && !simulate) {
-      const targetUrl = parseEnclaveTargetUrl(flags["enclave-url"] ?? process.env.GRACE_ENCLAVE_URL);
+    const runLiveEnclaveOp = async (
+      mode: "dry-run" | "shred",
+      missingMessage: string,
+    ) => {
+      const targetUrl = parseEnclaveTargetUrl(rawEnclaveUrl);
       const token = (flags.token ?? process.env.GRACE_ENCLAVE_TOKEN ?? "").trim();
       if (targetUrl === undefined || token.length === 0) {
-        return {
-          ok: false,
-          message:
-            "Live crypto-shred failed closed: configure --enclave-url (or GRACE_ENCLAVE_URL) and --token (or GRACE_ENCLAVE_TOKEN), or pass --dry-run / --simulate.",
-          exitCode: 2,
-        };
+        return { ok: false as const, message: missingMessage, exitCode: 2 };
       }
-      const liveResult = await executeLiveEnclaveShred(targetUrl, token, householdId, opaqueHousehold);
-      if (!liveResult.ok) {
-        return { ok: false, message: liveResult.message, exitCode: 1 };
+      const outcome =
+        mode === "dry-run"
+          ? await executeLiveEnclaveDryRun(targetUrl, token, householdId, opaqueHousehold)
+          : await executeLiveEnclaveShred(targetUrl, token, householdId, opaqueHousehold);
+      if (!outcome.ok) {
+        return { ok: false as const, message: outcome.message, exitCode: 1 };
       }
-      return { ok: true, data: liveResult.report, lines: formatShredLines(liveResult.report) };
+      return { ok: true as const, data: outcome.report, lines: formatShredLines(outcome.report) };
+    };
+
+    if (dryRun && (flags["enclave-url"] !== undefined || hasEnclaveTarget)) {
+      return runLiveEnclaveOp(
+        "dry-run",
+        "Live dry-run failed closed: provide a valid HTTPS/localhost --enclave-url and --token (or GRACE_ENCLAVE_TOKEN), or omit --enclave-url for offline dry-run.",
+      );
+    }
+
+    if (!dryRun && !simulate) {
+      return runLiveEnclaveOp(
+        "shred",
+        "Live crypto-shred failed closed: configure --enclave-url (or GRACE_ENCLAVE_URL) and --token (or GRACE_ENCLAVE_TOKEN), or pass --dry-run / --simulate.",
+      );
     }
 
     const initialEnclave = { ...phiEnclaveInitial, ownerHousehold: numericOwnerHousehold };

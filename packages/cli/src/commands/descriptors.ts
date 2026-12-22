@@ -167,7 +167,7 @@ export const protoMeta = {
   flags: {
     shots: {
       kind: "string",
-      description: "check only: save screenshots of Home pages 1 to 5 and her Calendar, with the layer on and off, into this directory",
+      description: "check only: save screenshots of Home stops 1 to 7 (8 with ?calling=1) and her Calendar, with the layer on and off, into this directory",
     },
   },
 } as const satisfies CommandMeta;

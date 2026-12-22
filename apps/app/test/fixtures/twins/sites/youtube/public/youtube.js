@@ -56,6 +56,8 @@ function closePopups() {
   if (searchInput) searchInput.setAttribute('aria-expanded', 'false');
   const avatarBtn = document.getElementById('avatar-btn');
   if (avatarBtn) avatarBtn.setAttribute('aria-expanded', 'false');
+  const settingsBtn = document.getElementById('masthead-settings-btn');
+  if (settingsBtn) settingsBtn.setAttribute('aria-expanded', 'false');
 }
 
 function openDialog(innerHtml) {
@@ -120,7 +122,7 @@ function renderMastheadEnd() {
   if (!app.state.signedIn) {
     end.innerHTML = `
       <ytd-topbar-menu-button-renderer>
-        <button id="masthead-settings-btn" type="button" class="yt-pill-btn" style="background:transparent;width:40px;padding:0;justify-content:center;" aria-label="Settings" aria-haspopup="true">⋮</button>
+        <button id="masthead-settings-btn" type="button" class="yt-pill-btn" style="background:transparent;width:40px;padding:0;justify-content:center;" aria-label="Settings" aria-haspopup="true" aria-expanded="false">⋮</button>
       </ytd-topbar-menu-button-renderer>
       <ytd-button-renderer>
         <a id="masthead-signin-btn" class="yt-signin-btn" aria-label="Sign in" href="/signin?next=${next}">
@@ -129,6 +131,36 @@ function renderMastheadEnd() {
         </a>
       </ytd-button-renderer>
     `;
+    document.getElementById('masthead-settings-btn').addEventListener('click', e => {
+      e.stopPropagation();
+      const dd = document.getElementById('account-dropdown');
+      const willOpen = dd.hidden;
+      closePopups();
+      if (!willOpen) return;
+      dd.style.right = '16px';
+      dd.style.left = 'auto';
+      dd.style.top = '52px';
+      dd.innerHTML = `
+        <ytd-multi-page-menu-renderer style="display:block;width:240px;" role="menu" aria-label="Settings">
+          <div style="padding:8px 0;">
+            <button id="toggle-theme-btn" type="button" class="yt-menu-item" role="menuitem">Appearance: ${app.state.darkMode ? 'Dark' : 'Light'}</button>
+            <a class="yt-menu-item" role="menuitem" href="/stub/help">Help</a>
+            <a class="yt-menu-item" role="menuitem" href="/stub/feedback">Send feedback</a>
+          </div>
+        </ytd-multi-page-menu-renderer>
+      `;
+      dd.hidden = false;
+      e.currentTarget.setAttribute('aria-expanded', 'true');
+      document.getElementById('toggle-theme-btn').addEventListener('click', async () => {
+        const res = await api('/api/youtube/theme', { method: 'POST', body: JSON.stringify({ darkMode: !app.state.darkMode }) });
+        if (res.ok) {
+          app.state.darkMode = res.data.darkMode;
+          document.documentElement.toggleAttribute('dark', app.state.darkMode);
+          showToast(app.state.darkMode ? 'Dark theme enabled' : 'Light theme enabled');
+          closePopups();
+        }
+      });
+    });
   } else {
     const u = app.state.user;
     end.innerHTML = `
@@ -475,7 +507,7 @@ function renderWatch() {
           <div id="player-settings-menu" class="ytp-settings-menu" role="menu" hidden>
             <button type="button" class="ytp-menuitem" role="menuitem" id="settings-speed-btn"><span>Playback speed</span><span id="speed-val">${p.playbackRate === 1 ? 'Normal' : `${p.playbackRate}x`}</span></button>
             <button type="button" class="ytp-menuitem" role="menuitem" id="settings-cc-btn"><span>Subtitles/CC</span><span id="cc-val">${p.captionsOn ? 'English' : 'Off'}</span></button>
-            <button type="button" class="ytp-menuitem" role="menuitem" id="settings-quality-btn"><span>Quality</span><span>1080p HD</span></button>
+            <button type="button" class="ytp-menuitem" role="menuitem" id="settings-quality-btn"><span>Quality</span><span id="quality-val">${esc(p.quality || '1080p HD')}</span></button>
           </div>
 
           <div class="ytp-chrome-bottom">
@@ -678,6 +710,8 @@ function renderWatch() {
     document.getElementById('player-visual-state').textContent = `${cur.playing ? 'Playing' : 'Paused'} • ${cur.muted ? 'Muted' : `${cur.volume}% volume`}${cur.captionsOn ? ' • CC' : ''}`;
     document.getElementById('speed-val').textContent = cur.playbackRate === 1 ? 'Normal' : `${cur.playbackRate}x`;
     document.getElementById('cc-val').textContent = cur.captionsOn ? 'English' : 'Off';
+    const qualityEl = document.getElementById('quality-val');
+    if (qualityEl) qualityEl.textContent = cur.quality || '1080p HD';
   }
 
   async function togglePlay() {
@@ -748,6 +782,15 @@ function renderWatch() {
     await syncPlayerState({ playbackRate: next });
   });
   document.getElementById('settings-cc-btn').addEventListener('click', toggleCaptions);
+  document.getElementById('settings-quality-btn').addEventListener('click', async () => {
+    const qualities = ['Auto (1080p)', '1080p HD', '720p', '480p', '360p'];
+    const current = app.state.player.quality || '1080p HD';
+    const next = qualities[(qualities.indexOf(current) + 1) % qualities.length];
+    app.state.player.quality = next;
+    updatePlayerUI();
+    await syncPlayerState({ quality: next });
+    showToast(`Video quality set to ${next}`);
+  });
 
   document.getElementById('subscribe-btn').addEventListener('click', async e => {
     if (!app.state.signedIn) return openSignInPrompt('Want to subscribe to this channel?', 'Sign in to subscribe to this channel.', e.currentTarget);
@@ -1042,6 +1085,64 @@ function renderFeedHistory() {
   `;
 }
 
+function renderSubscriptions() {
+  document.title = 'Subscriptions - YouTube';
+  const pm = document.getElementById('page-manager');
+  pm.classList.remove('watch-mode');
+  document.getElementById('mini-guide').hidden = false;
+
+  if (!app.state.signedIn) {
+    const next = encodeURIComponent(location.pathname + location.search);
+    pm.innerHTML = `
+      <div style="padding:64px 24px;text-align:center;" data-testid="subscriptions-signed-out">
+        <h1 style="font-size:2.4rem;">Don't miss new videos</h1>
+        <p style="color:var(--yt-spec-text-secondary);margin-bottom:20px;">Sign in to see updates from your favorite YouTube channels.</p>
+        <a class="yt-signin-btn" aria-label="Sign in" href="/signin?next=${next}">Sign in</a>
+      </div>
+    `;
+    return;
+  }
+
+  const subscribed = app.state.subscribedChannels || [];
+  const subVideos = app.videos.filter(v => subscribed.includes(v.channel));
+  pm.innerHTML = `
+    <ytd-browse page-subtype="subscriptions" data-testid="subscriptions-feed">
+      <div style="padding:20px 24px 8px;display:flex;justify-content:space-between;align-items:baseline;flex-wrap:wrap;gap:8px;">
+        <h1 style="font-size:2.4rem;margin:0;">Latest from your subscriptions</h1>
+        <div style="font-size:1.3rem;color:var(--yt-spec-text-secondary);" data-testid="subscriptions-channels-summary">
+          ${subscribed.length === 0 ? '0 subscribed channels' : `Subscribed to ${subscribed.map(esc).join(', ')}`}
+        </div>
+      </div>
+      ${
+        subVideos.length === 0
+          ? `<div style="padding:48px 24px;text-align:center;" data-testid="subscriptions-empty">
+              <p style="font-size:1.6rem;margin:0 0 12px;">No videos from subscribed channels yet.</p>
+              <p style="color:var(--yt-spec-text-secondary);margin:0 0 20px;">Subscribe to a channel while watching a video to see its latest uploads here.</p>
+              <a class="yt-pill-btn" href="/" data-nav="true">Browse Home</a>
+            </div>`
+          : `<ytd-rich-grid-renderer>
+              ${subVideos.map(v => `
+                <ytd-rich-item-renderer data-channel="${esc(v.channel)}">
+                  <a class="yt-thumb-wrap" href="/watch?v=${esc(v.id)}" data-nav="true">
+                    <img src="${esc(v.poster)}" alt="${esc(v.title)}">
+                    <span class="yt-duration-badge">${esc(v.duration)}</span>
+                  </a>
+                  <div class="yt-card-meta">
+                    <div class="yt-avatar-circle" style="background:${esc(v.avatarColor)};">${esc(v.avatarInitials)}</div>
+                    <div class="yt-card-text">
+                      <a class="yt-card-title" href="/watch?v=${esc(v.id)}" title="${esc(v.title)}" data-nav="true">${esc(v.title)}</a>
+                      <div class="yt-card-sub">${esc(v.channel)}</div>
+                      <div class="yt-card-sub">${esc(v.views)} • ${esc(v.published)}</div>
+                    </div>
+                  </div>
+                </ytd-rich-item-renderer>
+              `).join('')}
+            </ytd-rich-grid-renderer>`
+      }
+    </ytd-browse>
+  `;
+}
+
 function renderRoute() {
   stopPlayerTimer();
   app.watchHandlers = null;
@@ -1055,11 +1156,7 @@ function renderRoute() {
   }
   if (path === '/feed/playlists' || path === '/feed/you') return renderPlaylistsLibrary();
   if (path === '/feed/history') return renderFeedHistory();
-  if (path === '/feed/subscriptions') {
-    if (!app.state.signedIn) return renderPlaylistView('LL');
-    app.activeChip = 'All';
-    return renderHome();
-  }
+  if (path === '/feed/subscriptions') return renderSubscriptions();
   return renderHome();
 }
 
@@ -1122,6 +1219,45 @@ function wireGlobalEvents() {
   });
   document.getElementById('search-icon-legacy').addEventListener('click', submitSearch);
 
+  const voiceBtn = document.querySelector('#voice-search-button button');
+  if (voiceBtn) {
+    voiceBtn.addEventListener('click', () => {
+      const suggestions = ['Relaxing piano music', 'Chicken noodle soup', 'Gentle chair yoga', 'Kyoto bamboo forest'];
+      openDialog(`
+        <div data-testid="voice-search-dialog" style="padding:20px;width:360px;">
+          <div class="yt-dialog-header">
+            <h2>Search with your voice</h2>
+            <yt-icon-button id="close-button"><button type="button" aria-label="Close">✕</button></yt-icon-button>
+          </div>
+          <p style="font-size:1.3rem;color:var(--yt-spec-text-secondary);margin:0 0 14px;">Say a phrase or choose a spoken query below:</p>
+          <div style="display:flex;flex-wrap:wrap;gap:8px;margin-bottom:14px;">
+            ${suggestions.map(s => `<button type="button" class="yt-pill-btn voice-phrase-btn" data-phrase="${esc(s)}">🎙 ${esc(s)}</button>`).join('')}
+          </div>
+          <form id="voice-phrase-form" style="display:flex;gap:8px;">
+            <input id="voice-phrase-input" type="text" class="g-field-input" style="height:40px;flex:1;" placeholder="Speak or type search..." aria-label="Voice search query">
+            <button type="submit" class="g-primary-btn">Search</button>
+          </form>
+        </div>
+      `);
+      document.querySelector('#active-dialog #close-button button').addEventListener('click', closePopups);
+      document.querySelectorAll('#active-dialog .voice-phrase-btn').forEach(btn => {
+        btn.addEventListener('click', () => {
+          searchInput.value = btn.dataset.phrase;
+          closePopups();
+          submitSearch();
+        });
+      });
+      document.getElementById('voice-phrase-form').addEventListener('submit', e => {
+        e.preventDefault();
+        const phrase = document.getElementById('voice-phrase-input').value.trim();
+        if (!phrase) return;
+        searchInput.value = phrase;
+        closePopups();
+        submitSearch();
+      });
+    });
+  }
+
   document.addEventListener('click', e => {
     const a = e.target.closest('a[data-nav="true"]');
     if (a && !e.metaKey && !e.ctrlKey) {
@@ -1130,7 +1266,13 @@ function wireGlobalEvents() {
       return;
     }
     if (e.target.id === 'dialog-backdrop') closePopups();
-    if (!e.target.closest('#account-dropdown') && !e.target.closest('#avatar-btn') && !e.target.closest('#action-dropdown') && !e.target.closest('#actions')) {
+    if (
+      !e.target.closest('#account-dropdown') &&
+      !e.target.closest('#avatar-btn') &&
+      !e.target.closest('#masthead-settings-btn') &&
+      !e.target.closest('#action-dropdown') &&
+      !e.target.closest('#actions')
+    ) {
       document.getElementById('account-dropdown').hidden = true;
       document.getElementById('action-dropdown').hidden = true;
     }

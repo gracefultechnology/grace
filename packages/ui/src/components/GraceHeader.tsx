@@ -110,8 +110,8 @@ export function GraceHeader({
           onClick={paused ? onResume : pause === "live" ? onPause : undefined}
           className={cn(
             "w-[150px] justify-center px-4 shadow-none",
-            paused ? "active:bg-primary-pressed" : cn("text-grace-ink aria-disabled:text-grace-ink/32", pillPress),
-            "[transition:transform_var(--transition-duration-press)_var(--ease-spring)]",
+            paused ? "active:bg-primary-pressed" : cn("text-grace-ink aria-disabled:text-grace-ink/38", pillPress),
+            "[transition:transform_var(--duration-press)_var(--ease-spring)]",
           )}
         >
           {paused ? playIcon : pauseIcon}

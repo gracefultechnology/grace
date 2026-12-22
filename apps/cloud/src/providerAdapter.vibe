@@ -20,12 +20,14 @@ import {
   type AdapterIdempotencyStore,
   type AdapterResult,
   adapterJsonResponse,
+  callVendorAndMap,
   createAdapterIdempotencyStore,
   parseJsonText,
   readBearerToken,
   readBoundedRawBody,
   readSafeIdempotencyKey,
   resolveCorrelationId,
+  resolveVendorUrl,
   safeDecodePathRef,
 } from "./adapters/http.ts"
 import { createInstacartShoppingListLink, isInstacartConfigured } from "./adapters/instacart.egress.vibe"
@@ -44,8 +46,13 @@ import {
   PlaidLinkTokenRequestSchema,
   PlaidTransactionsSyncRequestSchema,
   ProviderAdapterEnvSchema,
-  UberQuoteRequestSchema,
-  UberTripCreateRequestSchema,
+  UberQuoteResponseSchema,
+  UberTripCancelResponseSchema,
+  UberTripCreateResponseSchema,
+  UberTripSummarySchema,
+  UberTripsListResponseSchema,
+  normalizeUberStatus,
+  parsePositiveIntEnv,
   type ForwardedProviderEvent,
   type ProviderAdapterEnv,
 } from "./adapters/schemas.ts"
@@ -205,12 +212,18 @@ import {
 
 export type { AdapterServerConfig, RunningAdapterServer }
 
+export interface CachedRideQuoteLocations {
+  readonly pickup: { readonly latitude: number; readonly longitude: number; readonly address: string }
+  readonly dropoff: { readonly latitude: number; readonly longitude: number; readonly address: string }
+}
+
 export interface ProviderAdapterDeps {
   readonly fetchImpl?: typeof fetch
   readonly nowMs?: () => number
   readonly onLog?: (entry: Readonly<Record<string, unknown>>) => void
   readonly idempotencyStore?: AdapterIdempotencyStore
   readonly uberTokenCache?: UberOAuthTokenCache
+  readonly rideQuoteContextCache?: Map<string, CachedRideQuoteLocations>
 }
 
 type AdapterReceipt = Receipt<"cloud__providerAdapters", string, string>
@@ -229,13 +242,311 @@ interface RequestContext {
   readonly idempotencyKey: string | undefined
   readonly idempotencyStore: AdapterIdempotencyStore
   readonly uberTokenCache: UberOAuthTokenCache
+  readonly rideQuoteContextCache: Map<string, CachedRideQuoteLocations>
   readonly nowMillis: number
   readonly nowSec: number
   readonly env: ProviderAdapterEnv
   readonly deps: ProviderAdapterDeps | undefined
 }
 
-export const providerAdapterMachineLayer = providerAdapterMachine()
+const PositiveAdapterInt = Schema.Number.check(Schema.isInt(), Schema.isGreaterThan(0))
+const PositiveAdapterFinite = Schema.Finite.check(Schema.isGreaterThan(0))
+
+const AdapterGeoPointSchema = Schema.Struct({
+  latitude: Schema.Finite.check(Schema.isBetween({ minimum: -90, maximum: 90 })),
+  longitude: Schema.Finite.check(Schema.isBetween({ minimum: -180, maximum: 180 })),
+  address: Schema.NonEmptyString,
+})
+
+const CheckbookPortalPaymentRequestSchema = Schema.Struct({
+  payeeRef: Schema.NonEmptyString,
+  amountCents: PositiveAdapterInt,
+  fundingTokenRef: Schema.optionalKey(Schema.NonEmptyString),
+  payee: Schema.optionalKey(
+    Schema.Struct({
+      name: Schema.NonEmptyString,
+      email: Schema.optionalKey(Schema.NonEmptyString),
+    }),
+  ),
+})
+
+const PlaidRollingAverageRequestSchema = Schema.Struct({
+  householdId: Schema.optionalKey(Schema.NonEmptyString),
+  itemRef: Schema.optionalKey(Schema.NonEmptyString),
+  cursor: Schema.optionalKey(Schema.String),
+  windowMonths: Schema.optionalKey(PositiveAdapterInt),
+})
+
+const GroceryOrderRequestSchema = Schema.Struct({
+  title: Schema.optionalKey(Schema.NonEmptyString),
+  channel: Schema.optionalKey(Schema.NonEmptyString),
+  totalCents: Schema.optionalKey(PositiveAdapterInt),
+  deliveryNote: Schema.optionalKey(Schema.String),
+  substitution: Schema.optionalKey(Schema.NonEmptyString),
+  householdId: Schema.optionalKey(Schema.NonEmptyString),
+  deliveryAddress: Schema.optionalKey(Schema.NonEmptyString),
+  linkbackUrl: Schema.optionalKey(Schema.NonEmptyString),
+  itemSkus: Schema.optionalKey(Schema.Array(Schema.NonEmptyString).check(Schema.isMinLength(1))),
+  items: Schema.optionalKey(
+    Schema.Array(
+      Schema.Struct({
+        name: Schema.NonEmptyString,
+        quantity: PositiveAdapterFinite,
+        unit: Schema.optionalKey(Schema.NonEmptyString),
+      }),
+    ).check(Schema.isMinLength(1)),
+  ),
+})
+
+const RideQuoteBodySchema = Schema.Struct({
+  provider: Schema.optionalKey(Schema.Literals(["UberHealth", "LyftConcierge"])),
+  pickup: AdapterGeoPointSchema,
+  dropoff: AdapterGeoPointSchema,
+  pickupAt: Schema.optionalKey(Schema.Union([Schema.NonEmptyString, PositiveAdapterInt])),
+  mobility: Schema.NonEmptyString,
+})
+
+const RideTripCreateBodySchema = Schema.Struct({
+  provider: Schema.optionalKey(Schema.Literals(["UberHealth", "LyftConcierge"])),
+  quoteRef: Schema.optionalKey(Schema.NonEmptyString),
+  pickup: Schema.optionalKey(AdapterGeoPointSchema),
+  dropoff: Schema.optionalKey(AdapterGeoPointSchema),
+  pickupTimeMin: PositiveAdapterInt,
+  mobilityClass: Schema.NonEmptyString,
+  driverNote: Schema.String,
+  rider: Schema.optionalKey(
+    Schema.Struct({
+      firstName: Schema.NonEmptyString,
+      phone: Schema.NonEmptyString,
+    }),
+  ),
+})
+
+function readOptionalEnvString(env: ProviderAdapterEnv, key: string): string | undefined {
+  const value = (env as Readonly<Record<string, string | undefined>>)[key]?.trim()
+  return value !== undefined && value.length > 0 ? value : undefined
+}
+
+function isLyftHealthcareConfigured(env: ProviderAdapterEnv): boolean {
+  return (
+    readOptionalEnvString(env, "LYFT_HEALTHCARE_API_URL") !== undefined &&
+    readOptionalEnvString(env, "LYFT_HEALTHCARE_CLIENT_TOKEN") !== undefined
+  )
+}
+
+function lyftUpstreamHeaders(ctx: RequestContext, idempotencyKey?: string, hasBody = false): Readonly<Record<string, string>> | undefined {
+  const upstreamToken = readOptionalEnvString(ctx.env, "LYFT_HEALTHCARE_CLIENT_TOKEN")
+  if (upstreamToken === undefined) return undefined
+  return {
+    accept: "application/json",
+    authorization: `Bearer ${upstreamToken}`,
+    "x-grace-correlation-id": ctx.correlationId,
+    ...(hasBody ? { "content-type": "application/json" } : {}),
+    ...(idempotencyKey === undefined ? {} : { "Idempotency-Key": idempotencyKey }),
+  }
+}
+
+function decodeLyftTripSummary(raw: unknown): typeof UberTripSummarySchema.Type | undefined {
+  if (typeof raw !== "object" || raw === null || Array.isArray(raw)) return undefined
+  const rec = raw as Readonly<Record<string, unknown>>
+  const tripRef =
+    typeof rec.ride_id === "string"
+      ? rec.ride_id
+      : typeof rec.tripRef === "string"
+        ? rec.tripRef
+        : typeof rec.id === "string"
+          ? rec.id
+          : undefined
+  const rawStatus = typeof rec.status === "string" ? rec.status : "processing"
+  if (tripRef === undefined || tripRef.trim().length === 0) return undefined
+  return Option.getOrUndefined(
+    Schema.decodeUnknownOption(UberTripSummarySchema)({
+      tripRef,
+      status: normalizeUberStatus(rawStatus),
+      ...(typeof rec.eta_min === "number" && Number.isInteger(rec.eta_min) && rec.eta_min >= 0 ? { etaMin: rec.eta_min } : {}),
+      ...(typeof rec.fare_cents === "number" && Number.isInteger(rec.fare_cents) && rec.fare_cents >= 0 ? { fareCents: rec.fare_cents } : {}),
+    }),
+  )
+}
+
+function callLyftApi<T>(
+  ctx: RequestContext,
+  opts: {
+    readonly method: "GET" | "POST"
+    readonly path: string
+    readonly idempotencyKey?: string | undefined
+    readonly body?: string | undefined
+    readonly invalidError: string
+    readonly mapBody: (body: unknown) => T | undefined
+  },
+): Promise<AdapterResult<T>> {
+  const headers = lyftUpstreamHeaders(ctx, opts.idempotencyKey, opts.body !== undefined)
+  const base = readOptionalEnvString(ctx.env, "LYFT_HEALTHCARE_API_URL")
+  const url = base === undefined ? undefined : resolveVendorUrl(base, base, opts.path)
+  if (headers === undefined || url === undefined || url.host === ctx.url.host) {
+    return Promise.resolve({ ok: false, status: 503, error: "lyft_healthcare_unconfigured", retryable: true })
+  }
+  return callVendorAndMap({
+    url,
+    method: opts.method,
+    headers,
+    ...(opts.body === undefined ? {} : { body: opts.body }),
+    timeoutMs: parsePositiveIntEnv(ctx.env.ADAPTER_UPSTREAM_TIMEOUT_MS, 10_000),
+    ...(ctx.deps?.fetchImpl === undefined ? {} : { fetchImpl: ctx.deps.fetchImpl }),
+    invalidError: opts.invalidError,
+    mapBody: opts.mapBody,
+  })
+}
+
+function requestLyftQuote(
+  ctx: RequestContext,
+  reqBody: typeof RideQuoteBodySchema.Type,
+): Promise<AdapterResult<typeof UberQuoteResponseSchema.Type>> {
+  return callLyftApi(ctx, {
+    method: "POST",
+    path: "/v1/quotes",
+    body: JSON.stringify({
+      pickup: reqBody.pickup,
+      dropoff: reqBody.dropoff,
+      mobility: reqBody.mobility,
+      ...(reqBody.pickupAt === undefined ? {} : { pickup_at: reqBody.pickupAt }),
+    }),
+    invalidError: "lyft_invalid_quote_response",
+    mapBody: (body) => {
+      const direct = Option.getOrUndefined(Schema.decodeUnknownOption(UberQuoteResponseSchema)(body))
+      if (direct !== undefined) return direct
+      if (typeof body !== "object" || body === null || Array.isArray(body)) return undefined
+      const rec = body as Readonly<Record<string, unknown>>
+      const quoteRef = typeof rec.quote_id === "string" ? rec.quote_id : typeof rec.cost_token === "string" ? rec.cost_token : undefined
+      const fareCents = typeof rec.estimated_cost_cents_min === "number" ? Math.round(rec.estimated_cost_cents_min) : undefined
+      const fareMaxCents = typeof rec.estimated_cost_cents_max === "number" ? Math.round(rec.estimated_cost_cents_max) : fareCents
+      const pickupEtaMin = typeof rec.pickup_eta_min === "number" ? Math.max(0, Math.round(rec.pickup_eta_min)) : 8
+      const expiresAt = typeof rec.expires_at === "string" ? rec.expires_at : new Date(ctx.nowMillis + 15 * 60_000).toISOString()
+      if (quoteRef === undefined || fareCents === undefined || fareMaxCents === undefined) return undefined
+      return Option.getOrUndefined(
+        Schema.decodeUnknownOption(UberQuoteResponseSchema)({
+          quoteRef,
+          fareCents,
+          fareMaxCents: Math.max(fareCents, fareMaxCents),
+          pickupEtaMin,
+          expiresAt,
+        }),
+      )
+    },
+  })
+}
+
+function createLyftTrip(
+  ctx: RequestContext,
+  reqBody: typeof RideTripCreateBodySchema.Type,
+): Promise<AdapterResult<typeof UberTripCreateResponseSchema.Type>> {
+  if (reqBody.pickup === undefined || reqBody.dropoff === undefined) {
+    return Promise.resolve({ ok: false, status: 400, error: "missing_trip_locations", retryable: false })
+  }
+  if (
+    (reqBody.pickup.latitude === 0 && reqBody.pickup.longitude === 0) ||
+    (reqBody.dropoff.latitude === 0 && reqBody.dropoff.longitude === 0)
+  ) {
+    return Promise.resolve({ ok: false, status: 400, error: "invalid_trip_coordinates", retryable: false })
+  }
+  if (
+    reqBody.rider === undefined ||
+    reqBody.rider.firstName.trim().length === 0 ||
+    reqBody.rider.phone.trim().length === 0 ||
+    reqBody.rider.phone.trim() === "+10000000000"
+  ) {
+    return Promise.resolve({ ok: false, status: 400, error: "missing_rider_contact", retryable: false })
+  }
+  return callLyftApi(ctx, {
+    method: "POST",
+    path: "/v1/trips",
+    idempotencyKey: ctx.idempotencyKey,
+    body: JSON.stringify({
+      ...(reqBody.quoteRef === undefined ? {} : { cost_token: reqBody.quoteRef }),
+      origin: { lat: reqBody.pickup.latitude, lng: reqBody.pickup.longitude, address: reqBody.pickup.address },
+      destination: { lat: reqBody.dropoff.latitude, lng: reqBody.dropoff.longitude, address: reqBody.dropoff.address },
+      passenger: { first_name: reqBody.rider.firstName.trim(), phone_number: reqBody.rider.phone.trim() },
+      driver_note: reqBody.driverNote,
+      ride_type: reqBody.mobilityClass,
+    }),
+    invalidError: "lyft_invalid_trip_response",
+    mapBody: (body) => {
+      const summary = decodeLyftTripSummary(body)
+      return summary === undefined
+        ? undefined
+        : Option.getOrUndefined(
+            Schema.decodeUnknownOption(UberTripCreateResponseSchema)({
+              tripRef: summary.tripRef,
+              status: summary.status,
+            }),
+          )
+    },
+  })
+}
+
+function getLyftTrip(ctx: RequestContext, tripRef: string): Promise<AdapterResult<typeof UberTripSummarySchema.Type>> {
+  return callLyftApi(ctx, {
+    method: "GET",
+    path: `/v1/trips/${encodeURIComponent(tripRef)}`,
+    invalidError: "lyft_invalid_trip_response",
+    mapBody: decodeLyftTripSummary,
+  })
+}
+
+function listLyftTripsByIdempotencyKey(
+  ctx: RequestContext,
+  idempotencyKey?: string,
+): Promise<AdapterResult<typeof UberTripsListResponseSchema.Type>> {
+  const path =
+    idempotencyKey !== undefined && idempotencyKey.length > 0
+      ? `/v1/trips?idempotency_key=${encodeURIComponent(idempotencyKey)}`
+      : "/v1/trips"
+  return callLyftApi(ctx, {
+    method: "GET",
+    path,
+    invalidError: "lyft_invalid_trip_response",
+    mapBody: (body) => {
+      if (typeof body !== "object" || body === null || Array.isArray(body)) return undefined
+      const rec = body as Readonly<Record<string, unknown>>
+      const rawTrips = Array.isArray(rec.trips) ? rec.trips : Array.isArray(rec.rides) ? rec.rides : undefined
+      if (rawTrips === undefined) return undefined
+      const trips: (typeof UberTripSummarySchema.Type)[] = []
+      for (const item of rawTrips) {
+        const summary = decodeLyftTripSummary(item)
+        if (summary !== undefined) trips.push(summary)
+      }
+      return Option.getOrUndefined(Schema.decodeUnknownOption(UberTripsListResponseSchema)({ trips }))
+    },
+  })
+}
+
+function cancelLyftTrip(
+  ctx: RequestContext,
+  tripRef: string,
+): Promise<AdapterResult<typeof UberTripCancelResponseSchema.Type>> {
+  return callLyftApi(ctx, {
+    method: "POST",
+    path: `/v1/trips/${encodeURIComponent(tripRef)}/cancel`,
+    idempotencyKey: ctx.idempotencyKey,
+    body: JSON.stringify({}),
+    invalidError: "lyft_invalid_trip_response",
+    mapBody: (body) => {
+      const feeCents =
+        typeof body === "object" && body !== null && !Array.isArray(body) && typeof (body as Readonly<Record<string, unknown>>).cancellation_fee_cents === "number"
+          ? Math.max(0, Math.round((body as Readonly<Record<string, number>>).cancellation_fee_cents))
+          : undefined
+      return Option.getOrUndefined(
+        Schema.decodeUnknownOption(UberTripCancelResponseSchema)({
+          tripRef,
+          status: "cancelled",
+          ...(feeCents === undefined ? {} : { feeCents }),
+        }),
+      )
+    },
+  })
+}
+
+export const providerAdapterMachineLayer = Layer.fresh(providerAdapterMachine())
 
 export effect function readProviderAdapterState() {
   return try (try Machine).get()
@@ -320,7 +631,8 @@ effect function runDecodedEndpoint<S extends Schema.Top & { readonly DecodingSer
     }
   }
   if (input.idempotencyScope !== undefined) {
-    const cached = input.ctx.idempotencyStore.lookup(input.idempotencyScope, input.ctx.idempotencyKey, decoded.value)
+    const scope = input.idempotencyScope
+    const cached = try promise(() => input.ctx.idempotencyStore.lookupAsync(scope, input.ctx.idempotencyKey, decoded.value))
     if (cached.kind === "conflict") {
       return {
         response: adapterJsonResponse(409, { error: "idempotency_conflict", retryable: false }, input.ctx.correlationId),
@@ -336,12 +648,15 @@ effect function runDecodedEndpoint<S extends Schema.Top & { readonly DecodingSer
   }
   const result = try promise(() => input.execute(decoded.value))
   if (input.idempotencyScope !== undefined && result.ok) {
-    input.ctx.idempotencyStore.record(
-      input.idempotencyScope,
-      input.ctx.idempotencyKey,
-      decoded.value,
-      result.status,
-      result.data,
+    const scope = input.idempotencyScope
+    try promise(() =>
+      input.ctx.idempotencyStore.recordAsync(
+        scope,
+        input.ctx.idempotencyKey,
+        decoded.value,
+        result.status,
+        result.data,
+      ),
     )
   }
   try emitAdapterLog(input.ctx.deps, {
@@ -554,12 +869,32 @@ effect function handleCheckbookRoutes(
   if (!verifyInternalAdapterBearer(ctx.env.CHECKBOOK_API_KEY, bearer)) {
     return try denyUnauthorized(ctx, "Checkbook")
   }
-  if (ctx.method === "POST" && ctx.pathname === "/v3/payment/portal") {
-    return { response: adapterJsonResponse(501, { error: "not_supported", retryable: false }, ctx.correlationId), receipts: [] }
-  }
   const proof = try sendAdapterEvent({ type: "admitCheckbook" }, adapterCalledBy("InternalEnclave"))
   const receipts = [fileReceipt("cloud__providerAdapters", "checkbook-call", proof)] as const
   const base = vendorCallBase(ctx)
+
+  if (ctx.method === "POST" && ctx.pathname === "/v3/payment/portal") {
+    return try runDecodedEndpoint({
+      ctx,
+      provider: "Checkbook",
+      schema: CheckbookPortalPaymentRequestSchema,
+      receipts,
+      idempotencyScope: "checkbook:/v3/payment/portal",
+      logRequestDetail: true,
+      execute: (reqBody) =>
+        createCheckbookCheck({
+          ...base,
+          kind: "digital",
+          request: {
+            recipient: reqBody.payeeRef,
+            amountCents: reqBody.amountCents,
+            deliveryMode: "OnlinePortal",
+            ...(reqBody.payee === undefined ? {} : { payee: reqBody.payee }),
+          },
+          ...(ctx.idempotencyKey === undefined ? {} : { idempotencyKey: ctx.idempotencyKey }),
+        }),
+    })
+  }
 
   if (ctx.method === "POST" && (ctx.pathname === "/v3/check/digital" || ctx.pathname === "/v3/check/physical")) {
     return try runDecodedEndpoint({
@@ -642,6 +977,67 @@ effect function handlePlaidRoutes(
         }),
     })
   }
+  if (ctx.method === "POST" && ctx.pathname === "/v1/rolling-average") {
+    return try runDecodedEndpoint({
+      ctx,
+      provider: "Plaid",
+      schema: PlaidRollingAverageRequestSchema,
+      receipts,
+      execute: async (
+        reqBody,
+      ): Promise<
+        AdapterResult<{
+          readonly householdId?: string | undefined
+          readonly rollingAverageCents: number
+          readonly rolling_average_cents: number
+          readonly sampleCount: number
+          readonly nextCursor?: string | undefined
+          readonly hasMore?: boolean | undefined
+        }>
+      > => {
+        if (reqBody.itemRef === undefined && reqBody.householdId === undefined) {
+          return { ok: false, status: 400, error: "invalid_request", retryable: false }
+        }
+        if (reqBody.itemRef !== undefined) {
+          const synced = await syncPlaidTransactions({
+            ...base,
+            itemRef: reqBody.itemRef,
+            ...(reqBody.cursor === undefined ? {} : { cursor: reqBody.cursor }),
+          })
+          if (!synced.ok) return synced
+          const debits = [...synced.data.added, ...synced.data.modified].filter(
+            (tx) => !tx.pending && tx.amountCents > 0,
+          )
+          const totalCents = debits.reduce((sum, tx) => sum + tx.amountCents, 0)
+          const rollingAverageCents = debits.length > 0 ? Math.round(totalCents / debits.length) : 0
+          return {
+            ok: true,
+            status: 200,
+            data: {
+              rollingAverageCents,
+              rolling_average_cents: rollingAverageCents,
+              sampleCount: debits.length,
+              nextCursor: synced.data.nextCursor,
+              hasMore: synced.data.hasMore,
+            },
+          }
+        }
+        if (!isPlaidConfigured(ctx.env)) {
+          return { ok: false, status: 503, error: "plaid_unconfigured", retryable: true }
+        }
+        return {
+          ok: true,
+          status: 200,
+          data: {
+            householdId: reqBody.householdId,
+            rollingAverageCents: 0,
+            rolling_average_cents: 0,
+            sampleCount: 0,
+          },
+        }
+      },
+    })
+  }
   return { response: adapterJsonResponse(404, { error: "route_not_found", retryable: false }, ctx.correlationId), receipts }
 }
 
@@ -652,12 +1048,52 @@ effect function handleInstacartRoutes(
   if (!verifyInternalAdapterBearer(ctx.env.GROCERY_API_KEY, bearer)) {
     return try denyUnauthorized(ctx, "Instacart")
   }
-  if (ctx.method === "POST" && ctx.pathname === "/v1/orders") {
-    return { response: adapterJsonResponse(501, { error: "not_supported", retryable: false }, ctx.correlationId), receipts: [] }
-  }
   const proof = try sendAdapterEvent({ type: "admitInstacart" }, adapterCalledBy("InternalEnclave"))
   const receipts = [fileReceipt("cloud__providerAdapters", "instacart-call", proof)] as const
   const base = vendorCallBase(ctx)
+
+  if (ctx.method === "POST" && ctx.pathname === "/v1/orders") {
+    return try runDecodedEndpoint({
+      ctx,
+      provider: "Instacart",
+      schema: GroceryOrderRequestSchema,
+      receipts,
+      idempotencyScope: "instacart:/v1/orders",
+      execute: async (reqBody) => {
+        const items =
+          reqBody.items !== undefined
+            ? reqBody.items
+            : reqBody.itemSkus !== undefined
+              ? reqBody.itemSkus.map((sku) => ({ name: sku, quantity: 1 }))
+              : undefined
+        if (items === undefined || items.length === 0) {
+          return { ok: false, status: 400, error: "missing_order_items", retryable: false }
+        }
+        const title = reqBody.title ?? reqBody.channel ?? "Household Groceries"
+        const link = await createInstacartShoppingListLink({
+          ...base,
+          request: {
+            title,
+            items,
+            ...(reqBody.linkbackUrl === undefined ? {} : { linkbackUrl: reqBody.linkbackUrl }),
+          },
+          ...(ctx.idempotencyKey === undefined ? {} : { idempotencyKey: ctx.idempotencyKey }),
+        })
+        if (!link.ok) return link
+        return {
+          ok: true,
+          status: 200,
+          data: {
+            orderRef: link.data.linkRef,
+            linkRef: link.data.linkRef,
+            url: link.data.url,
+            status: "submitted",
+            ...(link.data.expiresAt === undefined ? {} : { expiresAt: link.data.expiresAt }),
+          },
+        }
+      },
+    })
+  }
 
   if (ctx.method === "POST" && ctx.pathname === "/v1/shopping-list-links") {
     return try runDecodedEndpoint({
@@ -681,45 +1117,88 @@ effect function handleUberHealthRoutes(
   ctx: RequestContext,
   bearer: string | undefined,
 ): ProviderAdapterOutcome!unknown!Machine {
-  if (!verifyInternalAdapterBearer(ctx.env.UBER_HEALTH_API_KEY, bearer)) {
-    return try denyUnauthorized(ctx, "UberHealth")
+  const lyftInternalKey = readOptionalEnvString(ctx.env, "LYFT_HEALTHCARE_API_KEY")
+  const isLyftPath = ctx.pathname.startsWith("/v1/lyft/")
+  const lyftAuthed = lyftInternalKey !== undefined && verifyInternalAdapterBearer(lyftInternalKey, bearer)
+  const uberAuthed = verifyInternalAdapterBearer(ctx.env.UBER_HEALTH_API_KEY, bearer)
+  const defaultLyft = isLyftPath || (lyftAuthed && !uberAuthed)
+  if ((isLyftPath && !lyftAuthed) || (!isLyftPath && !uberAuthed && !lyftAuthed)) {
+    return try denyUnauthorized(ctx, defaultLyft ? "LyftConcierge" : "UberHealth")
   }
+  const normalizedPath = isLyftPath ? `/v1/${ctx.pathname.slice("/v1/lyft/".length)}` : ctx.pathname
   const proof = try sendAdapterEvent({ type: "admitUberHealth" }, adapterCalledBy("InternalEnclave"))
   const receipts = [fileReceipt("cloud__providerAdapters", "uber-health-call", proof)] as const
   const uCtx = uberCallCtx(ctx)
 
-  if (ctx.method === "POST" && ctx.pathname === "/v1/quotes") {
+  if (ctx.method === "POST" && normalizedPath === "/v1/quotes") {
     return try runDecodedEndpoint({
       ctx,
-      provider: "UberHealth",
-      schema: UberQuoteRequestSchema,
+      provider: defaultLyft ? "LyftConcierge" : "UberHealth",
+      schema: RideQuoteBodySchema,
       receipts,
       logRequestDetail: true,
-      execute: (reqBody) => requestUberQuote(uCtx, reqBody),
+      execute: async (reqBody) => {
+        const result = await (
+          defaultLyft || reqBody.provider === "LyftConcierge"
+            ? requestLyftQuote(ctx, reqBody)
+            : requestUberQuote(uCtx, reqBody)
+        )
+        if (result.ok) {
+          if (ctx.rideQuoteContextCache.size >= 1000) {
+            const oldest = ctx.rideQuoteContextCache.keys().next().value
+            if (oldest !== undefined) ctx.rideQuoteContextCache.delete(oldest)
+          }
+          ctx.rideQuoteContextCache.set(result.data.quoteRef, {
+            pickup: reqBody.pickup,
+            dropoff: reqBody.dropoff,
+          })
+        }
+        return result
+      },
     })
   }
-  if (ctx.method === "POST" && ctx.pathname === "/v1/trips") {
+  if (ctx.method === "POST" && normalizedPath === "/v1/trips") {
     return try runDecodedEndpoint({
       ctx,
-      provider: "UberHealth",
-      schema: UberTripCreateRequestSchema,
+      provider: defaultLyft ? "LyftConcierge" : "UberHealth",
+      schema: RideTripCreateBodySchema,
       receipts,
-      idempotencyScope: "uber-health:/v1/trips",
+      idempotencyScope: defaultLyft ? "lyft-concierge:/v1/trips" : "uber-health:/v1/trips",
       logRequestDetail: true,
-      execute: (reqBody) => createUberTrip(uCtx, reqBody, ctx.idempotencyKey),
+      execute: (reqBody) => {
+        const cachedLocations =
+          reqBody.quoteRef === undefined ? undefined : ctx.rideQuoteContextCache.get(reqBody.quoteRef)
+        const resolvedBody =
+          cachedLocations === undefined
+            ? reqBody
+            : {
+                ...reqBody,
+                pickup: reqBody.pickup ?? cachedLocations.pickup,
+                dropoff: reqBody.dropoff ?? cachedLocations.dropoff,
+              }
+        return defaultLyft || resolvedBody.provider === "LyftConcierge"
+          ? createLyftTrip(ctx, resolvedBody)
+          : createUberTrip(uCtx, resolvedBody, ctx.idempotencyKey)
+      },
     })
   }
-  if (ctx.method === "GET" && ctx.pathname === "/v1/trips") {
-    return try runIdemListEndpoint(ctx, receipts, (key) => listUberTripsByIdempotencyKey(uCtx, key))
+  if (ctx.method === "GET" && normalizedPath === "/v1/trips") {
+    return try runIdemListEndpoint(ctx, receipts, (key) =>
+      defaultLyft ? listLyftTripsByIdempotencyKey(ctx, key) : listUberTripsByIdempotencyKey(uCtx, key),
+    )
   }
-  const tripActionMatch = /^\/v1\/trips\/([^/]+)(\/cancel)?$/.exec(ctx.pathname)
+  const tripActionMatch = /^\/v1\/trips\/([^/]+)(\/cancel)?$/.exec(normalizedPath)
   if (tripActionMatch?.[1]) {
     const isCancel = tripActionMatch[2] === "/cancel"
     if (isCancel && ctx.method === "POST") {
-      return try runRefEndpoint(ctx, tripActionMatch[1], "invalid_trip_ref", receipts, (ref) => cancelUberTrip(uCtx, ref))
+      return try runRefEndpoint(ctx, tripActionMatch[1], "invalid_trip_ref", receipts, (ref) =>
+        defaultLyft ? cancelLyftTrip(ctx, ref) : cancelUberTrip(uCtx, ref),
+      )
     }
     if (!isCancel && ctx.method === "GET") {
-      return try runRefEndpoint(ctx, tripActionMatch[1], "invalid_trip_ref", receipts, (ref) => getUberTrip(uCtx, ref))
+      return try runRefEndpoint(ctx, tripActionMatch[1], "invalid_trip_ref", receipts, (ref) =>
+        defaultLyft ? getLyftTrip(ctx, ref) : getUberTrip(uCtx, ref),
+      )
     }
   }
   return { response: adapterJsonResponse(404, { error: "route_not_found", retryable: false }, ctx.correlationId), receipts }
@@ -741,6 +1220,7 @@ export effect function handleProviderAdapterRequest(
     idempotencyKey: readSafeIdempotencyKey(request),
     idempotencyStore: deps?.idempotencyStore ?? createAdapterIdempotencyStore(),
     uberTokenCache: deps?.uberTokenCache ?? new UberOAuthTokenCache(),
+    rideQuoteContextCache: deps?.rideQuoteContextCache ?? new Map(),
     nowMillis,
     nowSec: Math.floor(nowMillis / 1000),
     env,
@@ -759,6 +1239,7 @@ export effect function handleProviderAdapterRequest(
             plaid: isPlaidConfigured(env),
             instacart: isInstacartConfigured(env),
             uberHealth: isUberHealthConfigured(env),
+            lyftConcierge: isLyftHealthcareConfigured(env),
           },
         },
         ctx.correlationId,
@@ -786,7 +1267,8 @@ export effect function handleProviderAdapterRequest(
   if (
     ctx.pathname === "/v1/link/token" ||
     ctx.pathname === "/v1/item/exchange" ||
-    ctx.pathname === "/v1/transactions/sync"
+    ctx.pathname === "/v1/transactions/sync" ||
+    ctx.pathname === "/v1/rolling-average"
   ) {
     return try handlePlaidRoutes(ctx, bearer)
   }
@@ -796,7 +1278,10 @@ export effect function handleProviderAdapterRequest(
   if (
     ctx.pathname === "/v1/quotes" ||
     ctx.pathname === "/v1/trips" ||
-    /^\/v1\/trips\/[^/]+(?:\/cancel)?$/.test(ctx.pathname)
+    /^\/v1\/trips\/[^/]+(?:\/cancel)?$/.test(ctx.pathname) ||
+    ctx.pathname === "/v1/lyft/quotes" ||
+    ctx.pathname === "/v1/lyft/trips" ||
+    /^\/v1\/lyft\/trips\/[^/]+(?:\/cancel)?$/.test(ctx.pathname)
   ) {
     return try handleUberHealthRoutes(ctx, bearer)
   }
@@ -814,6 +1299,7 @@ export effect function startProviderAdapterServer(options: StartProviderAdapterO
     ...options.deps,
     idempotencyStore: options.deps?.idempotencyStore ?? createAdapterIdempotencyStore(),
     uberTokenCache: options.deps?.uberTokenCache ?? new UberOAuthTokenCache(),
+    rideQuoteContextCache: options.deps?.rideQuoteContextCache ?? new Map(),
   }
   const runtime = ManagedRuntime.make(providerAdapterMachineLayer)
   const handler = async (request: Request): Promise<Response> => {

@@ -287,6 +287,20 @@ pure def clusterCount(count: int): int =
 pure def homeColumnCount(count: int, hasPasswords: bool): int =
   (if (hasPasswords) 7 else 6) + clusterCount(count)
 
+pure def homeVisibleColumnCount(count: int, hasPasswords: bool, videoCallingEnabled: bool): int =
+  homeColumnCount(count, hasPasswords) - (if (videoCallingEnabled) 0 else 1)
+
+pure def homeVisibleStopCount(count: int, hasPasswords: bool, videoCallingEnabled: bool): int =
+  homeVisibleColumnCount(count, hasPasswords, videoCallingEnabled) - 1
+
+pure def lawVisibleHomeStopsMatchCoreTrack(count: int, hasPasswords: bool, videoCallingEnabled: bool): bool =
+  (count >= 0 and count <= maxShortcuts) implies (
+    homeVisibleStopCount(count, hasPasswords, videoCallingEnabled) ==
+      (if (hasPasswords) 6 else 5) + clusterCount(count) - (if (videoCallingEnabled) 0 else 1) and
+    homeVisibleStopCount(8, true, false) == 7 and
+    homeVisibleStopCount(8, true, true) == 8
+  )
+
 pure def homePageCountForCount(count: int, hasPasswords: bool): int =
   (homeColumnCount(count, hasPasswords) + 1) / 2
 

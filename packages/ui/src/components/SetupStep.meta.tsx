@@ -1,6 +1,6 @@
 import { expect, fn, userEvent, within } from "storybook/test";
 import type { ComponentMeta } from "vibestack/stories";
-import { AccountSignIn } from "./AccountSignIn.tsx";
+import { Button } from "./Button.tsx";
 import { onTablet } from "./CalendarApp.meta.tsx";
 import { GraceDock } from "./GraceDock.tsx";
 import { SegmentedControl } from "./SegmentedControl.tsx";
@@ -58,7 +58,7 @@ export const meta: ComponentMeta<SetupStepProps> = {
     Account: {
       progress: at("Your email", 2),
       line: "Connect your email so I can read your email and calendar to help you. I send an email, move one to Trash or change an event only when you say so.",
-      content: <AccountSignIn state="ready" onContinue={signedIn} />,
+      content: <Button variant="prominent" size="pill" className="w-full" onClick={signedIn}>Continue with Google</Button>,
       notNow: notNowAccount,
     },
     Name: {

@@ -1,5 +1,10 @@
 apply plugin: 'com.android.application'
 
+def graceKeystorePath = System.getenv("GRACE_ANDROID_KEYSTORE_PATH")
+def graceKeystorePassword = System.getenv("GRACE_ANDROID_KEYSTORE_PASSWORD")
+def graceKeyAlias = System.getenv("GRACE_ANDROID_KEY_ALIAS")
+def graceKeyPassword = System.getenv("GRACE_ANDROID_KEY_PASSWORD")
+
 android {
     namespace = "technology.graceful.companion"
     compileSdk = rootProject.ext.compileSdkVersion
@@ -16,10 +21,24 @@ android {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    signingConfigs {
+        release {
+            if (graceKeystorePath != null && !graceKeystorePath.trim().isEmpty()) {
+                storeFile file(graceKeystorePath)
+                storePassword graceKeystorePassword
+                keyAlias graceKeyAlias
+                keyPassword graceKeyPassword
+            }
+        }
+    }
     buildTypes {
         release {
-            minifyEnabled false
-            proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile('proguard-android-optimize.txt'), 'proguard-rules.pro'
+            if (graceKeystorePath != null && !graceKeystorePath.trim().isEmpty()) {
+                signingConfig signingConfigs.release
+            }
         }
     }
 }

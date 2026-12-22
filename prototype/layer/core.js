@@ -4,7 +4,10 @@
     homeNavigation.remove();
     return;
   }
-  const VIDEO_CALLING_ENABLED = new URLSearchParams(location.search).get('calling') === '1';
+  const PARAMS = new URLSearchParams(location.search);
+  const VIDEO_CALLING_ENABLED = PARAMS.get('calling') === '1';
+  const REMOTE_CONTROL_REQUESTED = PARAMS.get('remoteControl') === '1';
+  const REMOTE_CONTROL_ENABLED = VIDEO_CALLING_ENABLED && REMOTE_CONTROL_REQUESTED;
   const G = window.GraceCore;
   const { S, X, HM, APPS, AXP, $, esc, axi, dLong } = G;
   const plainNotice = G.notice;
@@ -1774,7 +1777,11 @@
   installHooks();
 
   window.LAYER = {
-    flags: { videoCalling: VIDEO_CALLING_ENABLED },
+    flags: {
+      videoCalling: VIDEO_CALLING_ENABLED,
+      remoteControl: REMOTE_CONTROL_ENABLED,
+      remoteControlRequested: REMOTE_CONTROL_REQUESTED,
+    },
     G,
     ui,
     call,

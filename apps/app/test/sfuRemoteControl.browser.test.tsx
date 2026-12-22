@@ -1,0 +1,611 @@
+// spec/shared/calling.md, "Story: See video calling on Home"; spec/shared/calling.md, "Story: Call someone from the tablet"; spec/shared/calling.md, "Story: Answer a call"; spec/shared/calling.md, "Story: Help on the screen during a call"; spec/shared/calling.md, "Story: Stop sharing at once and keep talking"; spec/shared/careCircle.md, "Story: Choose who can call me, view my screen, and control my screen independently"
+import {
+  connectLiveKitRoom,
+  type LiveKitPeerConnectionLike,
+  type LiveKitWebSocketCtor,
+} from "@repo/shared";
+import { Input, Textarea } from "@repo/ui";
+import { Effect, ManagedRuntime, Queue, Stream } from "effect";
+import { act, useState } from "react";
+import { createRoot } from "react-dom/client";
+import { describe, expect, inject, it, onTestFinished } from "vitest";
+import { page, userEvent } from "vitest/browser";
+import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe";
+import { sentBy } from "../src/actors.auth.vibe";
+import { application } from "../src/app.vibe";
+import { createLiveCall, type LiveCallWanted } from "../src/care/liveCall.ts";
+import { CarePlatform, type RemoteHelpRequest } from "../src/carePlatform.vibe";
+import type { NativeRemoteActionInput, RemoteSessionStatus, ScreenCapturePlugin } from "../src/surfacePlugin.ts";
+import { liveCallWithAnna } from "./liveCall.ts";
+import { actOnScreen, mount } from "./screen.tsx";
+import "../src/main.css";
+
+actOnScreen();
+
+class SfuBoundaryPeerConnection implements LiveKitPeerConnectionLike {
+  ontrack: ((event: { readonly track: MediaStreamTrack; readonly streams: readonly MediaStream[] }) => void) | null = null;
+  onicecandidate: ((event: { readonly candidate: RTCIceCandidate | null }) => void) | null = null;
+  onconnectionstatechange: ((event: unknown) => void) | null = null;
+  connectionState = "new";
+  addTrack(): unknown {
+    return {};
+  }
+  createOffer(): Promise<RTCSessionDescriptionInit> {
+    return Promise.resolve({ type: "offer", sdp: "v=0\r\no=- 1 1 IN IP4 127.0.0.1\r\ns=browser-sfu\r\n" });
+  }
+  createAnswer(): Promise<RTCSessionDescriptionInit> {
+    return Promise.resolve({ type: "answer", sdp: "v=0\r\no=- 1 2 IN IP4 127.0.0.1\r\ns=browser-sfu-answer\r\n" });
+  }
+  setLocalDescription(): Promise<void> {
+    return Promise.resolve();
+  }
+  setRemoteDescription(): Promise<void> {
+    this.connectionState = "connected";
+    return Promise.resolve();
+  }
+  addIceCandidate(): Promise<void> {
+    return Promise.resolve();
+  }
+  close(): void {
+    this.connectionState = "closed";
+  }
+}
+
+async function mintSfuToken(sfuOrigin: string, room: string, identity: string, canPublishData: boolean): Promise<string> {
+  const res = await fetch(`${sfuOrigin}/v1/tokens`, {
+    method: "POST",
+    headers: { "content-type": "application/json" },
+    body: JSON.stringify({ room, identity, canPublishData }),
+  });
+  expect(res.status).toBe(200);
+  const data = (await res.json()) as { readonly token: string };
+  return data.token;
+}
+
+function percentCenter(el: Element): { readonly x: number; readonly y: number } {
+  const box = el.getBoundingClientRect();
+  return {
+    x: Math.min(99.5, Math.max(0.5, ((box.left + box.width / 2) / window.innerWidth) * 100)),
+    y: Math.min(99.5, Math.max(0.5, ((box.top + box.height / 2) / window.innerHeight) * 100)),
+  };
+}
+
+function makeBrowserSfuLiveCall(connection: { readonly url: string; readonly roomName: string; readonly token: string }) {
+  const NativeWs = window.WebSocket as unknown as LiveKitWebSocketCtor;
+  const inner = createLiveCall((options) =>
+    connectLiveKitRoom({
+      ...options,
+      attachLocalMedia: false,
+      WebSocketImpl: NativeWs,
+      RTCPeerConnectionImpl: SfuBoundaryPeerConnection,
+    }),
+  );
+  onTestFinished(() => {
+    inner.close();
+  });
+  return {
+    ...inner,
+    reconcile: (wanted: LiveCallWanted) => {
+      inner.reconcile({
+        ...wanted,
+        connection: wanted.connection ?? connection,
+      });
+    },
+  };
+}
+
+interface CompanionControlInbox {
+  readonly acks: Array<Record<string, unknown>>;
+  readonly viewports: Array<Record<string, unknown>>;
+  readonly raw: Array<{ readonly text: string; readonly sender: string | undefined }>;
+}
+
+function connectCompanionSfuPeer(sfuOrigin: string, roomName: string, token: string) {
+  const inbox: CompanionControlInbox = { acks: [], viewports: [], raw: [] };
+  const NativeWs = window.WebSocket as unknown as LiveKitWebSocketCtor;
+  const session = connectLiveKitRoom({
+    connection: { url: sfuOrigin, roomName, token },
+    attachLocalMedia: false,
+    onControlData: (bytes, sender) => {
+      const text = new TextDecoder().decode(bytes);
+      inbox.raw.push({ text, sender });
+      const parsed = JSON.parse(text) as Record<string, unknown>;
+      if (parsed.type === "screenAck") inbox.acks.push(parsed);
+      if (parsed.type === "viewportSync") inbox.viewports.push(parsed);
+    },
+    WebSocketImpl: NativeWs,
+    RTCPeerConnectionImpl: SfuBoundaryPeerConnection,
+  });
+  onTestFinished(() => {
+    session.disconnect();
+  });
+  return { session, inbox };
+}
+
+interface MatrixTracker {
+  buttonClicks: number;
+  linkClicks: number;
+  longPressCount: number;
+  dragMoves: number;
+  dragEnded: boolean;
+  inputValue: string;
+  textareaValue: string;
+  formSubmits: number;
+  escapeCount: number;
+  contentEditableText: string;
+  contentEditableInputs: number;
+}
+
+function RemoteMatrixSurface({ tracker }: { readonly tracker: MatrixTracker }) {
+  const [inputVal, setInputVal] = useState("");
+  const [areaVal, setAreaVal] = useState("");
+  const [clicks, setClicks] = useState(0);
+  const [submitted, setSubmitted] = useState(0);
+
+  return (
+    <div
+      data-testid="remote-matrix-surface"
+      style={{
+        position: "fixed",
+        left: 220,
+        top: 120,
+        width: 720,
+        height: 520,
+        zIndex: 40,
+        background: "var(--surface)",
+        padding: 16,
+        border: "2px solid var(--border)",
+        display: "grid",
+        gap: 10,
+      }}
+    >
+      <div style={{ display: "flex", gap: 12 }}>
+        <button
+          type="button"
+          data-testid="sfu-btn"
+          style={{ width: 140, height: 48 }}
+          onClick={() => {
+            tracker.buttonClicks += 1;
+            setClicks((n) => n + 1);
+          }}
+          onContextMenu={(event) => {
+            event.preventDefault();
+            tracker.longPressCount += 1;
+          }}
+        >
+          Tap target {clicks}
+        </button>
+        <a
+          href="#sfu-link-target"
+          data-testid="sfu-link"
+          style={{ display: "inline-flex", alignItems: "center", justifyContent: "center", width: 140, height: 48 }}
+          onClick={(event) => {
+            event.preventDefault();
+            tracker.linkClicks += 1;
+          }}
+        >
+          Nav link
+        </a>
+        <div
+          data-testid="sfu-drag-pad"
+          style={{ width: 220, height: 48, background: "var(--surface-muted)" }}
+          onPointerMove={() => {
+            tracker.dragMoves += 1;
+          }}
+          onPointerUp={() => {
+            tracker.dragEnded = true;
+          }}
+        >
+          Drag surface
+        </div>
+      </div>
+
+      <form
+        data-testid="sfu-form"
+        onSubmit={(event) => {
+          event.preventDefault();
+          tracker.formSubmits += 1;
+          setSubmitted((n) => n + 1);
+        }}
+        style={{ display: "flex", gap: 10 }}
+      >
+        <Input
+          data-testid="sfu-input"
+          aria-label="Controlled input"
+          value={inputVal}
+          onChange={(event) => {
+            tracker.inputValue = event.target.value;
+            setInputVal(event.target.value);
+          }}
+          onKeyDown={(event) => {
+            if (event.key === "Escape") tracker.escapeCount += 1;
+          }}
+          style={{ width: 220, height: 44 }}
+        />
+        <Textarea
+          data-testid="sfu-textarea"
+          aria-label="Controlled textarea"
+          value={areaVal}
+          onChange={(event) => {
+            tracker.textareaValue = event.target.value;
+            setAreaVal(event.target.value);
+          }}
+          style={{ width: 220, height: 44 }}
+        />
+        <Input
+          type="password"
+          data-testid="sfu-password"
+          aria-label="Secret password"
+          style={{ width: 160, height: 44 }}
+        />
+        <span data-testid="sfu-submitted">{submitted}</span>
+      </form>
+
+      <div
+        contentEditable
+        suppressContentEditableWarning
+        data-testid="sfu-editable"
+        style={{ width: 400, height: 44, border: "1px solid var(--border)" }}
+        onInput={(event) => {
+          tracker.contentEditableInputs += 1;
+          tracker.contentEditableText = event.currentTarget.textContent ?? "";
+        }}
+      />
+
+      <div
+        data-testid="sfu-scroller"
+        style={{ width: 640, height: 140, overflowY: "auto", border: "1px solid var(--border)" }}
+      >
+        <div style={{ height: 900 }}>Scrollable remote-control content</div>
+      </div>
+    </div>
+  );
+}
+
+async function startBrowserSfuPair(roomName: string) {
+  const sfuOrigin = inject("livekit");
+  const seniorToken = await mintSfuToken(sfuOrigin, roomName, "senior", true);
+  const annaToken = await mintSfuToken(sfuOrigin, roomName, "anna", true);
+  const liveCall = makeBrowserSfuLiveCall({ url: sfuOrigin, roomName, token: seniorToken });
+  return { sfuOrigin, roomName, seniorToken, annaToken, liveCall };
+}
+
+async function connectBothBrowserSfuPeers(
+  pair: {
+    readonly sfuOrigin: string;
+    readonly roomName: string;
+    readonly seniorToken: string;
+    readonly annaToken: string;
+    readonly liveCall: ReturnType<typeof makeBrowserSfuLiveCall>;
+  },
+  screen: boolean,
+) {
+  pair.liveCall.reconcile({
+    connection: { url: pair.sfuOrigin, roomName: pair.roomName, token: pair.seniorToken },
+    microphone: true,
+    camera: true,
+    screen,
+  });
+  const companion = connectCompanionSfuPeer(pair.sfuOrigin, pair.roomName, pair.annaToken);
+  await expect.poll(() => pair.liveCall.view().state).toBe("connected");
+  await expect.poll(() => companion.session.state()).toBe("connected");
+  return companion;
+}
+
+describe("Real-SFU Calling & Remote Control", () => {
+  // spec/shared/calling.md, "Story: See video calling on Home"; spec/shared/careCircle.md, "Story: Choose who can call me, view my screen, and control my screen independently"
+  it("Suite A: Default-OFF hides calling and remote control", async () => {
+    const runtime = ManagedRuntime.make(application(undefined));
+    await mount(runtime);
+
+    const snap = await runtime.runPromise(Effect.flatMap(CarePlatform, (care) => care.snapshot()));
+    expect(snap.remote.videoCallingEnabled).toBe(false);
+    expect(snap.remoteControlEnabled).toBe(false);
+
+    expect(page.getByRole("button", { name: /^Video calling\b/ }).query()).toBeNull();
+    await act(() => userEvent.click(page.getByRole("button", { name: "More apps", exact: true })));
+    expect(page.getByRole("button", { name: /^Video calling\b/ }).query()).toBeNull();
+
+    const rail = page.getByRole("navigation", { name: "Rail" });
+    await act(() => userEvent.click(rail.getByRole("button", { name: "Settings", exact: true })));
+    const peopleBtn = page.getByRole("button", { name: /People who help/i });
+    if (peopleBtn.query() !== null) {
+      await act(() => userEvent.click(peopleBtn));
+    }
+    expect(page.getByRole("switch", { name: /Can see my screen/i }).query()).toBeNull();
+    expect(page.getByRole("switch", { name: /Can control my screen/i }).query()).toBeNull();
+    expect(page.getByRole("button", { name: /Video call/i }).query()).toBeNull();
+  });
+
+  // spec/shared/calling.md, "Story: Call someone from the tablet"; spec/shared/calling.md, "Story: Answer a call"
+  it("Suite B: Video Calling ON / Remote Control OFF blocks remote control", async () => {
+    const pair = await startBrowserSfuPair("grace-browser-suite-b");
+    const { liveCall } = pair;
+    const requests = Effect.runSync(Queue.unbounded<RemoteHelpRequest>());
+    const runtime = ManagedRuntime.make(
+      application(undefined, undefined, {
+        native: false,
+        care: {
+          videoCallingEnabled: true,
+          remoteControlEnabled: false,
+          liveCall,
+          call: { ...liveCallWithAnna, remoteControlEnabled: false },
+          remoteRequests: Stream.fromQueue(requests),
+        },
+      }),
+    );
+    await mount(runtime);
+
+    const snap = await runtime.runPromise(Effect.flatMap(CarePlatform, (care) => care.snapshot()));
+    expect(snap.remote.videoCallingEnabled).toBe(true);
+    expect(snap.remoteControlEnabled).toBe(false);
+
+    const companion = await connectBothBrowserSfuPeers(pair, false);
+
+    await act(() => runtime.runPromise(Effect.flatMap(CarePlatform, (care) => care.setCallMic(false))));
+    await act(() => runtime.runPromise(Effect.flatMap(CarePlatform, (care) => care.setCallCamera(false))));
+    const mutedSnap = await runtime.runPromise(Effect.flatMap(CarePlatform, (care) => care.snapshot()));
+    expect(mutedSnap.remote.micOff).toContain("senior");
+    expect(mutedSnap.remote.camOff).toContain("senior");
+
+    await act(() => runtime.runPromise(Queue.offer(requests, { who: "anna" })));
+    const afterAsked = await runtime.runPromise(Effect.flatMap(CarePlatform, (care) => care.snapshot()));
+    expect(afterAsked.remote.sharePhase).toBe("NotSharing");
+    expect(page.getByRole("button", { name: /Stop Sharing/i }).query()).toBeNull();
+
+    const blockedCmd = JSON.stringify({
+      type: "screenMsg",
+      requestId: "suite-b-blocked",
+      who: "anna",
+      msg: { kind: "Tap", targetViewportEpoch: afterAsked.remote.viewportEpoch, target: "PlainTarget" },
+      x: 50,
+      y: 50,
+    });
+    expect(await companion.session.publishControlData(blockedCmd)).toBe(true);
+    await expect.poll(() => companion.inbox.acks.length).toBeGreaterThanOrEqual(1);
+    expect(companion.inbox.acks[0]).toMatchObject({
+      requestId: "suite-b-blocked",
+      status: "Rejected",
+      error: "remote_control_disabled",
+    });
+
+    await act(() => runtime.runPromise(Effect.flatMap(CarePlatform, (care) => care.hangUp())));
+    const afterHangup = await runtime.runPromise(Effect.flatMap(CarePlatform, (care) => care.snapshot()));
+    expect(afterHangup.remote.phase).toBe("Ended");
+  });
+
+  // spec/shared/calling.md, "Story: Help on the screen during a call"; spec/shared/calling.md, "Story: Stop sharing at once and keep talking"
+  it("Suite C: Both flags ON full-tablet SFU remote-control matrix", async () => {
+    const pair = await startBrowserSfuPair("grace-browser-suite-c");
+    const { liveCall } = pair;
+    const controlledCall = {
+      ...liveCallWithAnna,
+      sharePhase: "Sharing" as const,
+      viewers: ["anna"],
+      controller: "anna",
+      steppedUp: ["anna"],
+    };
+    let nativeActive = false;
+    const nativeActions: NativeRemoteActionInput[] = [];
+    const nativeStatus = (): Promise<RemoteSessionStatus> => Promise.resolve({
+      active: nativeActive, paused: false, pauseReason: "", videoCallingEnabled: true, remoteControlEnabled: true,
+      remoteAgentInstalled: true, lastTeardownMs: 0, lastKillTrigger: "",
+    });
+    const screenCapture: ScreenCapturePlugin = {
+      startRemoteSession: nativeStatus,
+      stopRemoteSession: (input) => Promise.resolve({ stopped: true, trigger: input?.trigger ?? "", teardownMs: 1, slaMet: true }),
+      injectRemoteAction: (input) => {
+        nativeActions.push(input);
+        return Promise.resolve({ accepted: true, actionId: input.actionId ?? "", kind: input.kind });
+      },
+      getRemoteSessionStatus: nativeStatus,
+      pauseForProtectedScreen: nativeStatus,
+    };
+    const runtime = ManagedRuntime.make(
+      application(undefined, undefined, {
+        native: false,
+        care: {
+          videoCallingEnabled: true,
+          remoteControlEnabled: true,
+          liveCall,
+          call: controlledCall,
+          screenCapture,
+        },
+      }),
+    );
+    await mount(runtime);
+
+    const tracker: MatrixTracker = {
+      buttonClicks: 0,
+      linkClicks: 0,
+      longPressCount: 0,
+      dragMoves: 0,
+      dragEnded: false,
+      inputValue: "",
+      textareaValue: "",
+      formSubmits: 0,
+      escapeCount: 0,
+      contentEditableText: "",
+      contentEditableInputs: 0,
+    };
+    const surfaceHost = document.body.appendChild(document.createElement("div"));
+    const surfaceRoot = createRoot(surfaceHost);
+    onTestFinished(async () => {
+      await act(() => Promise.resolve(surfaceRoot.unmount()));
+      surfaceHost.remove();
+    });
+    await act(() => Promise.resolve(surfaceRoot.render(<RemoteMatrixSurface tracker={tracker} />)));
+    await expect.element(page.getByRole("button", { name: "Stop Sharing" })).toBeVisible();
+
+    const companion = await connectBothBrowserSfuPeers(pair, true);
+
+    const currentEpoch = async () => (await runtime.runPromise(Effect.flatMap(CarePlatform, (c) => c.snapshot()))).remote.viewportEpoch;
+    const sendAndWaitAck = async (requestId: string, body: Record<string, unknown>) => {
+      const epoch = await currentEpoch();
+      const packet = {
+        type: "screenMsg",
+        requestId,
+        who: "anna",
+        ...body,
+        msg: { targetViewportEpoch: epoch, target: "PlainTarget", ...(body.msg as Record<string, unknown>) },
+      };
+      expect(await companion.session.publishControlData(JSON.stringify(packet))).toBe(true);
+      await expect.poll(() => companion.inbox.acks.find((a) => a.requestId === requestId)).toBeDefined();
+      return companion.inbox.acks.find((a) => a.requestId === requestId)!;
+    };
+
+    const btn = document.querySelector<HTMLElement>('[data-testid="sfu-btn"]')!;
+    const link = document.querySelector<HTMLElement>('[data-testid="sfu-link"]')!;
+    const dragPad = document.querySelector<HTMLElement>('[data-testid="sfu-drag-pad"]')!;
+    const inputEl = document.querySelector<HTMLInputElement>('[data-testid="sfu-input"]')!;
+    const areaEl = document.querySelector<HTMLTextAreaElement>('[data-testid="sfu-textarea"]')!;
+    const passEl = document.querySelector<HTMLInputElement>('[data-testid="sfu-password"]')!;
+    const editableEl = document.querySelector<HTMLElement>('[data-testid="sfu-editable"]')!;
+    const scrollerEl = document.querySelector<HTMLElement>('[data-testid="sfu-scroller"]')!;
+    const stopPillEl = document.querySelector<HTMLElement>('[data-safe-zone]')!;
+
+    const btnPt = percentCenter(btn);
+    const pointAck = await sendAndWaitAck("m-point", { msg: { kind: "Point" }, x: btnPt.x, y: btnPt.y });
+    expect(pointAck.status).toBe("Applied");
+    const afterPoint = await runtime.runPromise(Effect.flatMap(CarePlatform, (c) => c.snapshot()));
+    expect(afterPoint.remotePointer).toMatchObject({ who: "anna" });
+
+    const tapAck = await sendAndWaitAck("m-tap-btn", { msg: { kind: "Tap" }, x: btnPt.x, y: btnPt.y });
+    expect(tapAck.status).toBe("Applied");
+    expect(tracker.buttonClicks).toBe(1);
+    await expect.element(page.getByText("Tap target 1")).toBeVisible();
+    expect(nativeActions).toEqual([]);
+
+    nativeActive = true;
+    const nativeTapAck = await sendAndWaitAck("m-native-tap", { msg: { kind: "Tap" }, x: btnPt.x, y: btnPt.y });
+    expect(nativeTapAck.status).toBe("Applied");
+    expect(nativeActions.map((action) => action.kind)).toEqual(["tap"]);
+    expect(tracker.buttonClicks).toBe(1);
+    const fieldPt = percentCenter(inputEl);
+    const nativeTypeAck = await sendAndWaitAck("m-native-type", { msg: { kind: "TypeText" }, x: fieldPt.x, y: fieldPt.y, text: "Hi" });
+    expect(nativeTypeAck.status).toBe("Applied");
+    expect(document.activeElement).toBe(inputEl);
+    expect(inputEl.value).toBe("");
+    await act(() => Promise.resolve(passEl.focus()));
+    const nativeSecretAck = await sendAndWaitAck("m-native-secret", { msg: { kind: "TypeText" }, x: btnPt.x, y: btnPt.y, text: "top-secret" });
+    expect(nativeSecretAck.status).toBe("Rejected");
+    expect(nativeActions.map((action) => action.kind)).toEqual(["tap", "typeText"]);
+    await act(() => Promise.resolve(passEl.blur()));
+    nativeActive = false;
+
+    const linkPt = percentCenter(link);
+    const linkAck = await sendAndWaitAck("m-tap-link", { msg: { kind: "Tap" }, x: linkPt.x, y: linkPt.y });
+    expect(linkAck.status).toBe("Applied");
+    expect(tracker.linkClicks).toBe(1);
+
+    const longPressAck = await sendAndWaitAck("m-longpress", { msg: { kind: "LongPress" }, x: btnPt.x, y: btnPt.y });
+    expect(longPressAck.status).toBe("Applied");
+    expect(tracker.longPressCount).toBe(1);
+
+    const dragBox = dragPad.getBoundingClientRect();
+    const dragFromX = ((dragBox.left + 16) / window.innerWidth) * 100;
+    const dragToX = ((dragBox.right - 16) / window.innerWidth) * 100;
+    const dragY = ((dragBox.top + dragBox.height / 2) / window.innerHeight) * 100;
+    const dragAck = await sendAndWaitAck("m-drag", { msg: { kind: "Drag" }, x: dragFromX, y: dragY, toX: dragToX, toY: dragY });
+    expect(dragAck.status).toBe("Applied");
+    expect(tracker.dragMoves).toBeGreaterThanOrEqual(2);
+    expect(tracker.dragEnded).toBe(true);
+
+    const scrollPt = percentCenter(scrollerEl);
+    const scrollAck = await sendAndWaitAck("m-scroll", { msg: { kind: "Scroll" }, x: scrollPt.x, y: scrollPt.y, dy: 220 });
+    expect(scrollAck.status).toBe("Applied");
+    expect(scrollerEl.scrollTop).toBeGreaterThanOrEqual(180);
+
+    const inputPt = percentCenter(inputEl);
+    const typeInputAck = await sendAndWaitAck("m-type-input", { msg: { kind: "TypeText" }, x: inputPt.x, y: inputPt.y, text: "Hello!" });
+    expect(typeInputAck.status).toBe("Applied");
+    expect(inputEl.value).toBe("Hello!");
+    expect(tracker.inputValue).toBe("Hello!");
+
+    const bsAck = await sendAndWaitAck("m-key-backspace", { msg: { kind: "PressKey" }, x: inputPt.x, y: inputPt.y, key: "Backspace" });
+    expect(bsAck.status).toBe("Applied");
+    expect(inputEl.value).toBe("Hello");
+    expect(tracker.inputValue).toBe("Hello");
+
+    const enterAck = await sendAndWaitAck("m-key-enter", { msg: { kind: "PressKey" }, x: inputPt.x, y: inputPt.y, key: "Enter" });
+    expect(enterAck.status).toBe("Applied");
+    expect(tracker.formSubmits).toBe(1);
+
+    const escAck = await sendAndWaitAck("m-key-escape", { msg: { kind: "PressKey" }, x: inputPt.x, y: inputPt.y, key: "Escape" });
+    expect(escAck.status).toBe("Applied");
+    expect(tracker.escapeCount).toBe(1);
+
+    const tabAck = await sendAndWaitAck("m-key-tab", { msg: { kind: "PressKey" }, x: inputPt.x, y: inputPt.y, key: "Tab" });
+    expect(tabAck.status).toBe("Applied");
+    expect(document.activeElement).toBe(areaEl);
+
+    const areaPt = percentCenter(areaEl);
+    const typeAreaAck = await sendAndWaitAck("m-type-area", { msg: { kind: "TypeText" }, x: areaPt.x, y: areaPt.y, text: "Notes line" });
+    expect(typeAreaAck.status).toBe("Applied");
+    expect(areaEl.value).toBe("Notes line");
+    expect(tracker.textareaValue).toBe("Notes line");
+
+    const editablePt = percentCenter(editableEl);
+    const typeEditableAck = await sendAndWaitAck("m-type-ce", { msg: { kind: "TypeText" }, x: editablePt.x, y: editablePt.y, text: "Editable note" });
+    expect(typeEditableAck.status).toBe("Applied");
+    expect(editableEl.textContent).toContain("Editable note");
+    expect(tracker.contentEditableInputs).toBeGreaterThanOrEqual(1);
+
+    const passPt = percentCenter(passEl);
+    const secretAck = await sendAndWaitAck("m-secret-blocked", { msg: { kind: "TypeText" }, x: passPt.x, y: passPt.y, text: "top-secret" });
+    expect(secretAck.status).toBe("Rejected");
+    expect(passEl.value).toBe("");
+
+    await expect.poll(() => companion.inbox.viewports.length).toBeGreaterThanOrEqual(1);
+    const latestViewport = companion.inbox.viewports.at(-1)!;
+    expect(latestViewport).toMatchObject({ type: "viewportSync", protectedScreen: false });
+
+    await act(() => runtime.runPromise(Effect.flatMap(Workspaces, (ws) =>
+      ws.send({ type: "visit", destination: "Calendar" }, sentBy("Person")),
+    )));
+    expect((await runtime.runPromise(Effect.flatMap(Workspaces, (ws) => ws.get()))).device.surface).toBe("Calendar");
+
+    let backEvents = 0;
+    const onBack = () => {
+      backEvents += 1;
+    };
+    window.addEventListener("hardware-back", onBack);
+    onTestFinished(() => window.removeEventListener("hardware-back", onBack));
+
+    const navBackAck = await sendAndWaitAck("m-nav-back", { msg: { kind: "Navigate" }, x: 0, y: 0, nav: "Back" });
+    expect(navBackAck.status).toBe("Applied");
+    expect(backEvents).toBeGreaterThanOrEqual(1);
+
+    const navHomeAck = await sendAndWaitAck("m-nav-home", { msg: { kind: "Navigate" }, x: 0, y: 0, nav: "Home" });
+    expect(navHomeAck.status).toBe("Applied");
+    await expect.poll(async () => (await runtime.runPromise(Effect.flatMap(Workspaces, (ws) => ws.get()))).device.surface).toBe("Home");
+
+    const stopPt = percentCenter(stopPillEl);
+    const safeZoneAck = await sendAndWaitAck("m-safe-zone", { msg: { kind: "Tap" }, x: stopPt.x, y: stopPt.y });
+    expect(safeZoneAck.status).toBe("SafeZoneBlocked");
+
+    await act(() => runtime.runPromise(Effect.flatMap(Workspaces, (ws) =>
+      ws.send({ type: "visit", destination: "Passwords" }, sentBy("Person")),
+    )));
+    await expect.poll(async () => (await runtime.runPromise(Effect.flatMap(CarePlatform, (c) => c.snapshot()))).remote.videoRedacted).toBe(true);
+    await expect.poll(() => companion.inbox.viewports.some((vp) => vp.protectedScreen === true)).toBe(true);
+
+    const clicksBeforeProtected = tracker.buttonClicks;
+    const protectedAck = await sendAndWaitAck("m-protected", { msg: { kind: "Tap" }, x: btnPt.x, y: btnPt.y });
+    expect(protectedAck.status).toBe("ProtectedPaused");
+    expect(tracker.buttonClicks).toBe(clicksBeforeProtected);
+
+    await act(() => runtime.runPromise(Effect.flatMap(Workspaces, (ws) =>
+      ws.send({ type: "visit", destination: "Home" }, sentBy("Person")),
+    )));
+    await expect.poll(async () => (await runtime.runPromise(Effect.flatMap(CarePlatform, (c) => c.snapshot()))).remote.videoRedacted).toBe(false);
+
+    expect(
+      await companion.session.publishControlData(JSON.stringify({ type: "killSwitch", who: "anna", reason: "helper_stop" })),
+    ).toBe(true);
+    await expect.poll(async () => (await runtime.runPromise(Effect.flatMap(CarePlatform, (c) => c.snapshot()))).remote.sharePhase).toBe("NotSharing");
+    const afterKill = await runtime.runPromise(Effect.flatMap(CarePlatform, (c) => c.snapshot()));
+    expect(afterKill.remote.phase).toBe("Live");
+    expect(afterKill.remote.lastKillTeardownMs).toBeLessThan(150);
+  });
+});

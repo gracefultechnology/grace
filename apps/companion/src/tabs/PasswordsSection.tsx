@@ -95,6 +95,8 @@ function PasswordForm({
         size="md"
         loading={busy}
         disabled={busy || site.trim() === "" || secret.trim() === ""}
+        data-story='spec/companion/vaultManager.md, "Story: Admin-only password management and companion parity over photos, saved details, and tablet settings"'
+        data-quint="managePasswordItem"
         className="min-h-12 self-start rounded-full text-control font-bold"
         onClick={() =>
           onSave({
@@ -163,6 +165,8 @@ function PasswordRow({
             size="sm"
             disabled={busy}
             aria-label={`Delete password for ${item.site}`}
+            data-story='spec/companion/vaultManager.md, "Story: Admin-only password management and companion parity over photos, saved details, and tablet settings"'
+            data-quint="managePasswordItem"
             className="min-h-11 rounded-full border-destructive/35 text-destructive"
             onClick={onDelete}
           >
@@ -190,6 +194,7 @@ export function PasswordsSection() {
     <section
       aria-label="Passwords"
       data-admin-only="passwords"
+      data-story='spec/companion/vaultManager.md, "Story: Admin-only password management and companion parity over photos, saved details, and tablet settings"'
       className="flex flex-col gap-3 rounded-tile border border-border bg-surface-subtle p-4"
     >
       <div className="flex flex-wrap items-center justify-between gap-2">
@@ -228,6 +233,8 @@ export function PasswordsSection() {
             size="md"
             loading={busy}
             disabled={busy}
+            data-story='spec/companion/vaultManager.md, "Story: Admin-only password management and companion parity over photos, saved details, and tablet settings"'
+            data-quint="openPasswords"
             className="min-h-12 self-start rounded-full text-control font-bold"
             onClick={() => void run((shell) => shell.openPasswords())}
           >

@@ -39,6 +39,7 @@ const app = {
   searchQuery: '',
   searchResults: null,
   moreOpen: false,
+  postMenuId: null,
   sharePostId: null,
   shareMode: 'share',
   shareRecipients: new Set(),
@@ -100,10 +101,15 @@ function parseRoute() {
 }
 
 function navigate(path, push = true) {
+  const prev = app.route;
   if (push) window.history.pushState({}, '', path);
   app.route = parseRoute();
+  if (app.route.view !== 'profile' || app.route.handle !== prev.handle) {
+    app.profileTab = 'posts';
+  }
   app.searchOpen = false;
   app.moreOpen = false;
+  app.postMenuId = null;
   render();
 }
 
@@ -323,7 +329,15 @@ function renderArticle(post) {
             ${post.location ? `<div class="ig-post-location">${esc(post.location)}</div>` : ''}
           </div>
         </div>
-        <div class="ig-icon-btn" role="button" tabindex="0" aria-label="More options">
+        <div
+          class="ig-icon-btn"
+          role="button"
+          tabindex="0"
+          aria-label="More options"
+          aria-haspopup="dialog"
+          data-action="open-post-menu"
+          data-post-id="${esc(post.id)}"
+        >
           ${SVG_MORE_OPTIONS}
         </div>
       </header>
@@ -432,11 +446,38 @@ function renderHomeFeed() {
   `;
 }
 
+function renderNotFound(heading = "Sorry, this page isn't available.") {
+  document.title = 'Page not found • Instagram';
+  return `
+    <div class="ig-profile-wrap" data-testid="not-found-page" style="text-align:center;padding:48px 16px;">
+      <h2 style="margin:0 0 12px;font-size:22px;">${esc(heading)}</h2>
+      <p style="margin:0 0 20px;color:var(--ig-secondary-text);">The link you followed may be broken, or the page may have been removed.</p>
+      <a class="ig-text-btn" href="/" data-nav="/">Go back to Instagram</a>
+    </div>
+  `;
+}
+
 function renderProfile(handle) {
-  const profile = app.state.profiles.find((p) => p.handle === handle) || app.state.currentUser;
+  const profile = app.state.profiles.find((p) => p.handle === handle);
+  if (!profile) {
+    return renderNotFound("Sorry, this page isn't available.");
+  }
   const userPosts = app.state.posts.filter((p) => p.authorHandle === profile.handle);
   const savedPosts = profile.isSelf ? app.state.posts.filter((p) => p.saved) : [];
-  const visiblePosts = app.profileTab === 'saved' ? savedPosts : userPosts;
+  const taggedPosts = app.state.posts.filter(
+    (p) => Array.isArray(p.taggedHandles) && p.taggedHandles.includes(profile.handle),
+  );
+  const activeTab = profile.isSelf
+    ? app.profileTab === 'saved'
+      ? 'saved'
+      : 'posts'
+    : app.profileTab === 'tagged'
+      ? 'tagged'
+      : 'posts';
+  app.profileTab = activeTab;
+  const visiblePosts = activeTab === 'saved' ? savedPosts : activeTab === 'tagged' ? taggedPosts : userPosts;
+  const emptyMessage =
+    activeTab === 'tagged' ? 'No tagged photos yet.' : activeTab === 'saved' ? 'No saved posts yet.' : 'No posts yet.';
   document.title = `${profile.fullName} (@${profile.handle}) • Instagram`;
 
   return `
@@ -466,15 +507,15 @@ function renderProfile(handle) {
       </header>
 
       <div class="ig-profile-tabs" role="tablist">
-        <div class="ig-profile-tab" role="tab" tabindex="0" aria-selected="${app.profileTab === 'posts' ? 'true' : 'false'}" data-action="profile-tab" data-tab="posts">
+        <div class="ig-profile-tab" role="tab" tabindex="0" aria-selected="${activeTab === 'posts' ? 'true' : 'false'}" data-action="profile-tab" data-tab="posts">
           ${SVG_POSTS}<span>Posts</span>
         </div>
         ${
           profile.isSelf
-            ? `<div class="ig-profile-tab" role="tab" tabindex="0" aria-selected="${app.profileTab === 'saved' ? 'true' : 'false'}" data-action="profile-tab" data-tab="saved">
+            ? `<div class="ig-profile-tab" role="tab" tabindex="0" aria-selected="${activeTab === 'saved' ? 'true' : 'false'}" data-action="profile-tab" data-tab="saved">
                 ${SVG_SAVE}<span>Saved</span>
               </div>`
-            : `<div class="ig-profile-tab" role="tab" tabindex="0" aria-selected="${app.profileTab === 'tagged' ? 'true' : 'false'}" data-action="profile-tab" data-tab="tagged">
+            : `<div class="ig-profile-tab" role="tab" tabindex="0" aria-selected="${activeTab === 'tagged' ? 'true' : 'false'}" data-action="profile-tab" data-tab="tagged">
                 ${SVG_TAGGED}<span>Tagged</span>
               </div>`
         }
@@ -482,7 +523,7 @@ function renderProfile(handle) {
 
       ${
         visiblePosts.length > 0
-          ? `<div class="ig-grid-3">
+          ? `<div class="ig-grid-3" data-testid="profile-posts-grid">
               ${visiblePosts
                 .map(
                   (post) => `<a class="ig-grid-tile" href="/p/${esc(post.id)}/" data-nav="/p/${esc(post.id)}/">
@@ -491,7 +532,7 @@ function renderProfile(handle) {
                 )
                 .join('')}
             </div>`
-          : `<p style="text-align:center;color:var(--ig-secondary-text);padding:32px 0;">No posts yet.</p>`
+          : `<p data-testid="profile-empty-state" style="text-align:center;color:var(--ig-secondary-text);padding:32px 0;">${esc(emptyMessage)}</p>`
       }
     </div>
   `;
@@ -516,9 +557,49 @@ function renderExplore() {
 }
 
 function renderSinglePost(postId) {
-  const post = app.state.posts.find((p) => p.id === postId) || app.state.posts[0];
+  const post = app.state.posts.find((p) => p.id === postId || p.shortcode === postId);
+  if (!post) {
+    return renderNotFound("Sorry, this post isn't available.");
+  }
   document.title = `${post.authorHandle} on Instagram`;
   return `<div class="ig-feed-col">${renderArticle(post)}</div>`;
+}
+
+function renderPostOptionsDialog() {
+  if (!app.postMenuId) return '';
+  const post = app.state.posts.find((p) => p.id === app.postMenuId);
+  if (!post) return '';
+  return `
+    <div class="ig-dialog-backdrop" data-action="close-post-menu-backdrop">
+      <div class="ig-dialog" role="dialog" aria-modal="true" aria-label="Post options" data-testid="post-options-menu" style="max-width:360px;">
+        <div role="menu" style="display:flex;flex-direction:column;">
+          <button
+            type="button"
+            class="ig-more-item"
+            role="menuitem"
+            style="justify-content:center;color:#ED4956;font-weight:700;padding:14px;border-bottom:1px solid var(--ig-border,#DBDBDB);"
+            data-action="report-post"
+            data-post-id="${esc(post.id)}"
+          >Report</button>
+          <button
+            type="button"
+            class="ig-more-item"
+            role="menuitem"
+            style="justify-content:center;padding:14px;border-bottom:1px solid var(--ig-border,#DBDBDB);"
+            data-action="copy-post-link"
+            data-post-id="${esc(post.id)}"
+          >Copy link</button>
+          <button
+            type="button"
+            class="ig-more-item"
+            role="menuitem"
+            style="justify-content:center;padding:14px;"
+            data-action="close-post-menu"
+          >Cancel</button>
+        </div>
+      </div>
+    </div>
+  `;
 }
 
 function renderShareDialog() {
@@ -613,6 +694,7 @@ function render() {
       <main class="ig-main">${mainHtml}</main>
     </div>
     ${renderShareDialog()}
+    ${renderPostOptionsDialog()}
     ${app.toast ? `<div class="ig-toast" role="status">${esc(app.toast)}</div>` : ''}
   `;
   bindEvents();
@@ -703,7 +785,7 @@ function bindEvents() {
   document.querySelectorAll('[data-action]').forEach((el) => {
     const act = el.getAttribute('data-action');
     const run = async (e) => {
-      if (act === 'close-share-backdrop' && e.target !== el) return;
+      if ((act === 'close-share-backdrop' || act === 'close-post-menu-backdrop') && e.target !== el) return;
       if (act === 'toggle-search') {
         app.searchOpen = !app.searchOpen;
         app.moreOpen = false;
@@ -772,6 +854,30 @@ function bindEvents() {
         const handle = el.getAttribute('data-handle');
         await api(`/api/instagram/profiles/${encodeURIComponent(handle)}/follow`, { method: 'POST', body: '{}' });
         await refreshState();
+      } else if (act === 'open-post-menu') {
+        app.postMenuId = el.getAttribute('data-post-id');
+        app.moreOpen = false;
+        render();
+      } else if (act === 'close-post-menu' || act === 'close-post-menu-backdrop') {
+        app.postMenuId = null;
+        render();
+      } else if (act === 'copy-post-link') {
+        const postId = el.getAttribute('data-post-id');
+        const link = `${window.location.origin}/p/${encodeURIComponent(postId)}/`;
+        if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+          await navigator.clipboard.writeText(link).catch(() => {});
+        }
+        app.postMenuId = null;
+        showToast('Link copied to clipboard.');
+      } else if (act === 'report-post') {
+        const postId = el.getAttribute('data-post-id');
+        await api(`/api/instagram/posts/${encodeURIComponent(postId)}/report`, {
+          method: 'POST',
+          body: JSON.stringify({ reason: 'Inappropriate content' }),
+        });
+        app.postMenuId = null;
+        await refreshState();
+        showToast('Thanks for letting us know. Post reported.');
       } else if (act === 'profile-tab') {
         app.profileTab = el.getAttribute('data-tab') || 'posts';
         render();
@@ -791,10 +897,11 @@ function bindEvents() {
 
 window.addEventListener('popstate', () => navigate(window.location.pathname, false));
 window.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && (app.sharePostId || app.moreOpen || app.searchOpen)) {
+  if (e.key === 'Escape' && (app.sharePostId || app.moreOpen || app.searchOpen || app.postMenuId)) {
     app.sharePostId = null;
     app.moreOpen = false;
     app.searchOpen = false;
+    app.postMenuId = null;
     render();
   }
 });

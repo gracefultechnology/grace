@@ -29,6 +29,11 @@ public class GraceAlertsPlugin extends Plugin {
     private static final String PREFS_NAME = "grace_companion_alerts";
     private static final String KEY_QUIET = "quiet_hours_active";
     private static final String KEY_DEVICE = "installation_id";
+    private static volatile String latestPushToken;
+
+    static void onNewPushToken(String token) {
+        latestPushToken = token;
+    }
 
     @PluginMethod
     public void setQuietHours(PluginCall call) {

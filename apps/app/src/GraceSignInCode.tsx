@@ -42,7 +42,16 @@ export function GraceSignInCode({ provider, pending, run, onClose, onBack = onCl
         </>
       )}
       <div className="flex flex-wrap gap-3">
-        <Button type="submit" variant="prominent" size="pill" disabled={pending}>{challenge === "" ? "Send code" : "Sign in"}</Button>
+        <Button
+          type="submit"
+          variant="prominent"
+          size="pill"
+          disabled={pending}
+          data-story='spec/app/setup.md, "Story: Sign in to Grace and manage my subscription"'
+          data-quint="declassifySignInCodeEntered"
+        >
+          {challenge === "" ? "Send code" : "Sign in"}
+        </Button>
         <Button type="button" variant="tinted" size="pill" disabled={pending} onClick={onBack}>Back</Button>
       </div>
     </form>

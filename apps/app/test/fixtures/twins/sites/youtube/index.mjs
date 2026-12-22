@@ -65,7 +65,7 @@ export async function handleRequest(req, res, state, ctx) {
   if (req.method === 'GET' && pathname.startsWith('/stub/')) {
     const slug = decodeURIComponent(pathname.slice('/stub/'.length)) || 'unknown';
     state.recordWrongTurn(slug, req.headers.referer || '');
-    return sendHtml(res, renderWrongTurnStub(DISPLAY_NAME, slug, { homePath: '/' }));
+    return sendHtml(res, renderWrongTurnStub(DISPLAY_NAME, slug, { homeHref: '/' }));
   }
 
   if (req.method === 'GET') {

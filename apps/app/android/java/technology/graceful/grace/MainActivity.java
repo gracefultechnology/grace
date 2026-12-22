@@ -168,6 +168,7 @@ public class MainActivity extends ElizaBridgeActivity {
   registerPlugin(GraceRecordStorePlugin.class);
   registerPlugin(GraceRemindersPlugin.class);
   registerPlugin(GraceUpdaterPlugin.class);
+  registerPlugin(GraceScreenCapturePlugin.class);
   super.onCreate(state);
   GraceUpdaterPlugin.configureAndSchedule(this);
   preferSixtyHertz();
@@ -285,6 +286,14 @@ public class MainActivity extends ElizaBridgeActivity {
  @Override public void onResume() {
   super.onResume();
   GraceDeviceOwner.pin(this);
+  GraceDeviceOwner.checkDeadManLock(this);
+  GraceDeviceOwner.recordUserActivity(this);
+ }
+
+ // spec/platform/deviceHardening.md, "Story: Enforce two-tier tablet auto-lock and Keystore-first remote crypto-wipe"
+ @Override public void onUserInteraction() {
+  super.onUserInteraction();
+  GraceDeviceOwner.recordUserActivity(this);
  }
 
  @Override public void onStop() {

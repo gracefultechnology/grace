@@ -23,6 +23,7 @@ it.effect('Video calling Home card, quiet hours ring-anyway, ask-to-join, and Gr
     const disabledState = try calling.state()
     try Effect.try(() => assert.strictEqual(callingGlance(disabledState, "susan").tag, "CallingDisabled"))
     try calling.send({ type: "syncVideoCallingEnabled", on: true }, sentBy("CallServer"))
+    try calling.send({ type: "syncRemoteControlEnabled", on: true }, sentBy("CallServer"))
     const unconfigured = try calling.send({ type: "syncSetUp", ready: false, staffed: false }, sentBy("CallServer"))
     try Effect.try(() => assert.strictEqual(callingGlance(unconfigured.state, "susan").tag, "CallingNotSetUp"))
 

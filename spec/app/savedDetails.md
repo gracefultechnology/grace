@@ -2,17 +2,20 @@
 
 The list of what Grace remembers about the person, held as one
 [approved personal fact](./memory.md) per key, deleted keys included as
-tombstones. In Settings, the row What Grace remembers, before About this
-tablet, opens the saved ones, each with Delete, and Forget everything at the
-foot, which asks first. Its Websites group, Recent websites and Sign out of
-all websites, belongs to [website requests](./websiteRequests.md), and its
-last line says "Passwords are kept separately, on this tablet."
+tombstones. In Settings, the row labeled **Memory** in the sidebar navigation
+(with page header **What Grace remembers**), before About this tablet, opens
+the saved details; tapping a detail opens its detail dialog with **Forget this**
+(which deletes it and shows a 10-second **Undo** notice), and **Forget everything**
+sits at the foot and asks first. Its websites group, headed **Websites you've visited**
+(with per-site **Forget**) and **Sign out of all websites**, belongs to
+[website requests](./websiteRequests.md), followed by a clickable **Open Passwords**
+navigation row ("Your passwords are kept there, not here.").
 Her name from set-up is the fact under the key `name`; Home's greeting and
 Grace's opening line read it here. A form or sign-up that needs
 a saved detail is filled through the queued fill below, checked again at
 dispatch by [the saved-value check](./memoryActuation.md). Sources: MEM 01–04,
-DATA 01 and the prototype's Home greeting and Grace's opening line, which
-greet her by her name.
+DATA 01 and `prototype/layer/modules/remembers.js` plus the prototype's Home
+greeting and Grace's opening line, which greet her by her name.
 
 ## Story: See, change and delete what Grace remembers
 

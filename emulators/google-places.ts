@@ -15,12 +15,14 @@ export interface EmulatedPlace {
   readonly userRatingCount: number;
   readonly formattedAddress: string;
   readonly nationalPhoneNumber: string;
+  readonly websiteUri?: string;
   readonly keywords: readonly string[];
 }
 
 export interface GooglePlacesEmulatorState {
   places: EmulatedPlace[];
   searches: string[];
+  detailLookups: string[];
 }
 
 export interface GooglePlacesEmulatorOptions extends EmulatorOptions {
@@ -37,6 +39,7 @@ function createSeedPlaces(): EmulatedPlace[] {
       userRatingCount: 284,
       formattedAddress: "120 Riverview Ave, Oakridge, OH 45202",
       nationalPhoneNumber: "(513) 555-0141",
+      websiteUri: "https://riverviewplumbing.example",
       keywords: ["plumber", "plumbing", "leak", "drain", "pipe", "water", "sink", "toilet"],
     },
     {
@@ -47,6 +50,7 @@ function createSeedPlaces(): EmulatedPlace[] {
       userRatingCount: 162,
       formattedAddress: "842 Cedar Rd, Oakridge, OH 45202",
       nationalPhoneNumber: "(513) 555-0142",
+      websiteUri: "https://buckeyepipes.example",
       keywords: ["plumber", "plumbing", "faucet", "drain", "water heater", "pipe", "sink"],
     },
     {
@@ -57,6 +61,7 @@ function createSeedPlaces(): EmulatedPlace[] {
       userRatingCount: 219,
       formattedAddress: "305 Oakridge Blvd, Oakridge, OH 45202",
       nationalPhoneNumber: "(513) 555-0151",
+      websiteUri: "https://oakridgeelectric.example",
       keywords: ["electrician", "electrical", "outlet", "breaker", "light", "wiring"],
     },
     {
@@ -67,6 +72,7 @@ function createSeedPlaces(): EmulatedPlace[] {
       userRatingCount: 118,
       formattedAddress: "510 Elm St, Oakridge, OH 45202",
       nationalPhoneNumber: "(513) 555-0152",
+      websiteUri: "https://brightlineelectric.example",
       keywords: ["electrician", "electrical", "panel", "switch", "ceiling fan", "wiring"],
     },
     {
@@ -77,6 +83,7 @@ function createSeedPlaces(): EmulatedPlace[] {
       userRatingCount: 193,
       formattedAddress: "418 Maple St, Oakridge, OH 45202",
       nationalPhoneNumber: "(513) 555-0161",
+      websiteUri: "https://maplestreethomerepair.example",
       keywords: ["handyman", "repair", "door", "shelf", "home", "fix", "lock", "grab bar"],
     },
     {
@@ -87,6 +94,7 @@ function createSeedPlaces(): EmulatedPlace[] {
       userRatingCount: 147,
       formattedAddress: "221 Walnut Ave, Oakridge, OH 45202",
       nationalPhoneNumber: "(513) 555-0162",
+      websiteUri: "https://neighborlyhelpers.example",
       keywords: ["handyman", "repair", "railing", "hinge", "step", "home", "fix"],
     },
     {
@@ -97,6 +105,7 @@ function createSeedPlaces(): EmulatedPlace[] {
       userRatingCount: 311,
       formattedAddress: "600 Sycamore Way, Oakridge, OH 45202",
       nationalPhoneNumber: "(513) 555-0171",
+      websiteUri: "https://comfortfirsthvac.example",
       keywords: ["hvac", "heating", "cooling", "furnace", "air", "ac", "thermostat"],
     },
     {
@@ -107,6 +116,7 @@ function createSeedPlaces(): EmulatedPlace[] {
       userRatingCount: 174,
       formattedAddress: "914 Linden Dr, Oakridge, OH 45202",
       nationalPhoneNumber: "(513) 555-0172",
+      websiteUri: "https://fourseasonsair.example",
       keywords: ["hvac", "heating", "cooling", "heat pump", "furnace", "ac", "filter"],
     },
   ];
@@ -119,6 +129,7 @@ function projectPlaceByFieldMask(place: EmulatedPlace, fieldMaskHeader: string):
     .filter((part) => part.length > 0);
   if (tokens.includes("*") || tokens.includes("places.*")) {
     return {
+      name: `places/${place.id}`,
       id: place.id,
       displayName: place.displayName,
       primaryType: place.primaryType,
@@ -126,10 +137,12 @@ function projectPlaceByFieldMask(place: EmulatedPlace, fieldMaskHeader: string):
       userRatingCount: place.userRatingCount,
       formattedAddress: place.formattedAddress,
       nationalPhoneNumber: place.nationalPhoneNumber,
+      ...(place.websiteUri === undefined ? {} : { websiteUri: place.websiteUri }),
     };
   }
   const fields = new Set(tokens.map((t) => (t.startsWith("places.") ? t.slice("places.".length).split(".")[0] : t.split(".")[0])));
   const out: Record<string, unknown> = {};
+  if (fields.has("name")) out.name = `places/${place.id}`;
   if (fields.has("id")) out.id = place.id;
   if (fields.has("displayName")) out.displayName = place.displayName;
   if (fields.has("primaryType")) out.primaryType = place.primaryType;
@@ -137,6 +150,7 @@ function projectPlaceByFieldMask(place: EmulatedPlace, fieldMaskHeader: string):
   if (fields.has("userRatingCount")) out.userRatingCount = place.userRatingCount;
   if (fields.has("formattedAddress")) out.formattedAddress = place.formattedAddress;
   if (fields.has("nationalPhoneNumber")) out.nationalPhoneNumber = place.nationalPhoneNumber;
+  if (fields.has("websiteUri") && place.websiteUri !== undefined) out.websiteUri = place.websiteUri;
   return out;
 }
 
@@ -150,19 +164,56 @@ export async function createGooglePlacesEmulator(
     createInitial: () => ({
       places: createSeedPlaces(),
       searches: [],
+      detailLookups: [],
     }),
     onRequest: (req, res, ctx) => {
-      if (req.method === "POST" && req.pathname === "/v1/places:searchText") {
+      const requirePlacesHeaders = (): string | undefined => {
         const apiKey = req.headers["x-goog-api-key"];
         const fieldMask = req.headers["x-goog-fieldmask"];
         if (requireApiKey && (typeof apiKey !== "string" || apiKey.trim() === "")) {
           sendJson(res, 403, { error: { code: 403, message: "X-Goog-Api-Key header is required" } });
-          return;
+          return undefined;
         }
         if (typeof fieldMask !== "string" || fieldMask.trim() === "") {
           sendJson(res, 400, { error: { code: 400, message: "X-Goog-FieldMask header is required" } });
+          return undefined;
+        }
+        return fieldMask;
+      };
+
+      if (req.method === "GET" && req.pathname.startsWith("/v1/places/")) {
+        const fieldMask = requirePlacesHeaders();
+        if (fieldMask === undefined) return;
+        const rawSegment = req.pathname.slice("/v1/places/".length);
+        if (rawSegment === "" || rawSegment.includes("/")) {
+          sendJson(res, 400, { error: { code: 400, status: "INVALID_ARGUMENT", message: "Invalid placeId" } });
           return;
         }
+        let placeId: string;
+        try {
+          placeId = decodeURIComponent(rawSegment).trim();
+        } catch {
+          sendJson(res, 400, { error: { code: 400, status: "INVALID_ARGUMENT", message: "Invalid placeId encoding" } });
+          return;
+        }
+        if (placeId === "") {
+          sendJson(res, 400, { error: { code: 400, status: "INVALID_ARGUMENT", message: "Invalid placeId" } });
+          return;
+        }
+        const state = ctx.getState();
+        state.detailLookups.push(placeId);
+        const place = state.places.find((p) => p.id === placeId);
+        if (!place) {
+          sendJson(res, 404, { error: { code: 404, status: "NOT_FOUND", message: `Place not found: ${placeId}` } });
+          return;
+        }
+        sendJson(res, 200, projectPlaceByFieldMask(place, fieldMask));
+        return;
+      }
+
+      if (req.method === "POST" && req.pathname === "/v1/places:searchText") {
+        const fieldMask = requirePlacesHeaders();
+        if (fieldMask === undefined) return;
         const body = asRecord(req.body);
         const query = (asString(body?.textQuery) ?? "").trim();
         const state = ctx.getState();

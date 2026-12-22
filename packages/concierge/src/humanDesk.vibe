@@ -197,7 +197,7 @@ export const humanDeskFromMachine = Layer.effect(
 )
 
 export const humanDeskLive = (start: HumanConciergeSession = humanDeskInitial) =>
-  Layer.provide(humanDeskFromMachine, machine(start))
+  Layer.fresh(Layer.provide(Layer.fresh(humanDeskFromMachine), machine(start)))
 
 export effect function readHumanDeskService() {
   return try (try HumanDeskService).state()

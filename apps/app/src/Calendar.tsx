@@ -23,28 +23,6 @@ import { site } from "./origin.ts";
 import { reminderSummary } from "./care/reminders.ts";
 import { type CalendarInstance, useAccounts, useCalendarActions, useCalendarKeys, useCalendarNote, useCarePlatform, useCarePlatformActions, useProposal, useRecoveredCalendarDrafts, useRuntime, useWorkspace, WithCalendars } from "./useApp.ts";
 
-const GETTING_THERE_STORAGE_KEY = "grace.calendar.gettingThere";
-
-function isGettingThere(value: unknown): value is GettingThere {
-  return value === "NotChosen" || value === "CarService" || value === "FamilyDrives" || value === "OnMyOwn";
-}
-
-function loadGettingThereChoices(): Readonly<Record<string, GettingThere>> {
-  try {
-    const raw = localStorage.getItem(GETTING_THERE_STORAGE_KEY);
-    if (!raw) return {};
-    const parsed: unknown = JSON.parse(raw);
-    if (typeof parsed !== "object" || parsed === null || Array.isArray(parsed)) return {};
-    const loaded: Record<string, GettingThere> = {};
-    for (const [key, value] of Object.entries(parsed)) {
-      if (isGettingThere(value)) loaded[key] = value;
-    }
-    return loaded;
-  } catch {
-    return {};
-  }
-}
-
 type Covered = { inert?: boolean; "aria-hidden"?: boolean };
 
 const repeats: Record<Recurrence, string> = { Once: "Never", Daily: "Every day", OnDays: "Some days", Weekly: "Every week", Monthly: "Every month" };
@@ -142,19 +120,7 @@ function Shown({ registry, canAccount, sendAccount, pending, views, now, ...prop
   const care = useCarePlatform();
   const careActions = useCarePlatformActions();
   const { family, open: showFamily, dialog } = useFamilyCalendar();
-  const [gettingChoice, setGettingChoice] = useState<Readonly<Record<string, GettingThere>>>(loadGettingThereChoices);
   const helperName = primaryHelperNameOf(care.circle);
-  const chooseGettingThere = (occurrenceId: string, next: GettingThere) => {
-    setGettingChoice((prev) => {
-      const updated = { ...prev, [occurrenceId]: next };
-      try {
-        localStorage.setItem(GETTING_THERE_STORAGE_KEY, JSON.stringify(updated));
-      } catch {
-        return updated;
-      }
-      return updated;
-    });
-  };
   const recoveredDrafts = useRecoveredCalendarDrafts();
   const note = useCalendarNote();
   const actions = useCalendarActions();
@@ -225,8 +191,7 @@ function Shown({ registry, canAccount, sendAccount, pending, views, now, ...prop
     const id = entry.identity.occurrenceId;
     const calendarName = open.key === tabletKey ? "On this tablet" : registry.accounts.find((a) => a.id === open.key)?.name ?? "";
     // spec/app/calendar.md, "Story: Get to an appointment"
-    const choiceKey = JSON.stringify([entry.identity.owner, entry.identity.calendarId, id]);
-    const chosenWay: GettingThere = gettingChoice[choiceKey] ?? (open.key === tabletKey ? gettingChoice[id] : undefined) ?? entry.getting;
+    const chosenWay: GettingThere = entry.getting;
     const isAppointment = entry.identity.kind === "Appointment";
     // spec/concierge/ridePlanning.md, "Story: See my ride on Home and on my calendar"
     const calendarRef = rideCalendarRef(open.key, id);
@@ -239,7 +204,7 @@ function Shown({ registry, canAccount, sendAccount, pending, views, now, ...prop
       : isAppointment && ride?.vendorRef && isUnderWay(ride.phase) && !isOfferPhase(ride.phase)
         ? movedRide ? "Ride booked for the previous appointment" : "Ride booked"
         : undefined;
-    const needsRide = offersRide({ ...entry, getting: chosenWay });
+    const needsRide = offersRide(entry);
     const gettingOptions: readonly { value: GettingThere; label: string }[] = [
       { value: "CarService", label: "Car service" },
       { value: "FamilyDrives", label: `${helperName} drives` },
@@ -295,6 +260,7 @@ function Shown({ registry, canAccount, sendAccount, pending, views, now, ...prop
                     <div className="flex flex-wrap gap-2.5" role="radiogroup" aria-label="Getting there">
                       {gettingOptions.map((opt) => {
                         const selected = chosenWay === opt.value;
+                        const selectWay = offer(open, { type: "changeOccurrence", id, command: { tag: "ChooseGettingThere", way: opt.value } });
                         return (
                           <Button
                             key={opt.value}
@@ -302,9 +268,10 @@ function Shown({ registry, canAccount, sendAccount, pending, views, now, ...prop
                             aria-checked={selected}
                             variant="tinted"
                             size="pill"
+                            disabled={!selectWay}
                             className={selected ? "ring-2 ring-primary" : undefined}
                             data-story='spec/app/calendar.md, "Story: Get to an appointment"' data-quint="chooseGettingThere"
-                            onClick={() => chooseGettingThere(choiceKey, opt.value)}
+                            onClick={selectWay}
                           >
                             {opt.label}
                           </Button>

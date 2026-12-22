@@ -185,6 +185,22 @@ module node {
   }
 
   /** @throws {never} */
+  export async function quoteLyftHealthcareTrip(
+    apiUrl: string,
+    apiKey: SecretLyftHealthcareApiKey,
+    payload: Readonly<Record<string, unknown>>,
+    timeoutMs: number,
+    correlationId?: string,
+  ): Promise<FetchedRideQuote> {
+    return parseRideQuoteResponse(
+      await rideRequest(apiUrl, "/v1/quotes", "POST", declassifyToLyftHealthcareHeader(apiKey), timeoutMs, {
+        payload,
+        ...(correlationId === undefined ? {} : { correlationId }),
+      }),
+    )
+  }
+
+  /** @throws {never} */
   export function sendLyftHealthcareTrip(
     apiUrl: string,
     apiKey: SecretLyftHealthcareApiKey,
@@ -238,6 +254,7 @@ export {
   lookupLyftHealthcareTripsByKey,
   lookupUberHealthTrip,
   lookupUberHealthTripsByKey,
+  quoteLyftHealthcareTrip,
   quoteUberHealthTrip,
   sendLyftHealthcareTrip,
   sendUberHealthTrip,

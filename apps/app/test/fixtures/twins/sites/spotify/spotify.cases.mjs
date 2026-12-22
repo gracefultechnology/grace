@@ -1,5 +1,5 @@
 // spec/app/shortcuts.md, "Story: Everyday assistive journeys across the eight default web apps"
-import { browserClient } from "../../test/client.mjs";
+import { browserClient, mountTwinPage } from "../../test/client.mjs";
 import assert from 'node:assert/strict';
 import { test } from "vitest";
 import { validateSiteModule } from '../../src/contract.mjs';
@@ -162,6 +162,71 @@ test('Spotify twin covers full auth, search, playback, volume/mute, liked songs,
     assert.equal(afterOut.state.signedIn, false);
     const completed = await postJson(visit, srv.origin, '/__control/verify', { taskId: 'spotify-logout' });
     assert.equal(completed.data.passed, true);
+  } finally {
+    await srv.close();
+  }
+});
+
+// spec/app/shortcuts.md, "Story: Everyday assistive journeys across the eight default web apps"
+test('Spotify twin fixes homeHref stub, removes inline onclick, shows empty state for 0-match search, and wires playlist save and more buttons', async () => {
+  const srv = await startTwinServer({ site: spotify });
+  const visit = browserClient(srv.origin);
+  try {
+    const stub = await visit(`${srv.origin}/stub/premium`);
+    assert.equal(stub.status, 200);
+    assert.match(await stub.text(), /href="\/"/);
+
+    const jsRes = await visit(`${srv.origin}/spotify-assets/spotify.js`);
+    assert.equal(jsRes.status, 200);
+    assert.doesNotMatch(await jsRes.text(), /\bonclick=/i);
+
+    const signedOutPage = await mountTwinPage(srv.origin, '/', visit);
+    try {
+      const signupBtn = await signedOutPage.waitFor(() => signedOutPage.document.querySelector('[data-testid="signup-button"]'));
+      assert.equal(signupBtn.getAttribute('onclick'), null);
+      signupBtn.click();
+      assert.deepEqual(signedOutPage.navLog, ['/stub/signup']);
+    } finally {
+      await signedOutPage.close();
+    }
+
+    const emptySearchPage = await mountTwinPage(srv.origin, '/search/zzzz-no-such-track-999', visit);
+    try {
+      const emptyState = await emptySearchPage.waitFor(() => emptySearchPage.document.querySelector('[data-testid="search-empty-state"]'));
+      assert.match(emptyState.textContent || '', /No results found/);
+      assert.equal(emptySearchPage.document.querySelectorAll('[data-testid="tracklist-row"]').length, 0);
+      assert.equal(emptySearchPage.document.querySelector('[data-testid="top-result-card"]'), null);
+    } finally {
+      await emptySearchPage.close();
+    }
+
+    const okLogin = await postJson(visit, srv.origin, '/api/spotify/auth/login', {
+      username: spotify.DEFAULT_CREDENTIALS.email,
+      password: spotify.DEFAULT_CREDENTIALS.password,
+    });
+    assert.equal(okLogin.status, 200);
+
+    const plPage = await mountTwinPage(srv.origin, '/playlist/pl-peaceful-piano', visit);
+    try {
+      const saveBtn = await plPage.waitFor(() => plPage.document.getElementById('pl-save-lib-btn'));
+      assert.equal(saveBtn.getAttribute('aria-checked'), 'true');
+      saveBtn.click();
+      await plPage.waitFor(() => plPage.document.getElementById('pl-save-lib-btn')?.getAttribute('aria-checked') === 'false');
+      const afterUnsave = await (await visit(`${srv.origin}/__control/state`)).json();
+      assert.equal(afterUnsave.state.playlists.find((p) => p.id === 'pl-peaceful-piano').savedToLibrary, false);
+
+      plPage.document.getElementById('pl-save-lib-btn').click();
+      await plPage.waitFor(() => plPage.document.getElementById('pl-save-lib-btn')?.getAttribute('aria-checked') === 'true');
+
+      plPage.document.getElementById('pl-more-btn').click();
+      const copyItem = await plPage.waitFor(() => plPage.document.getElementById('pl-ctx-copy'));
+      assert.equal(plPage.document.getElementById('context-menu').hidden, false);
+      copyItem.click();
+      await plPage.waitFor(() => plPage.copied.length === 1);
+      assert.match(plPage.copied[0], /\/playlist\/pl-peaceful-piano/);
+    } finally {
+      await plPage.close();
+    }
   } finally {
     await srv.close();
   }

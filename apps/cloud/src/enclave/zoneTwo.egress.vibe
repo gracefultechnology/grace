@@ -20,7 +20,39 @@ import {
   type SecretUberHealthApiKey,
 } from "../../gen/cloud__enclave.effect.vibe"
 import type { EnclaveEnv, PushPlatform } from "../enclaveSchemas.ts"
-import { dispatchPushNotification, parseAllowedEgressOrigin, postEgressJson } from "./push.egress.vibe"
+import { dispatchPushNotification, parseAllowedEgressOrigin, postEgressJson, postEgressRaw } from "./push.egress.vibe"
+
+module node {
+  function appendStripeFormFields(params: URLSearchParams, prefix: string, value: unknown): void {
+    if (value === undefined || value === null) return
+    if (typeof value === "string" || typeof value === "number" || typeof value === "boolean") {
+      if (prefix.length > 0) params.append(prefix, String(value))
+      return
+    }
+    if (Array.isArray(value)) {
+      value.forEach((item, index) => {
+        appendStripeFormFields(params, `${prefix}[${String(index)}]`, item)
+      })
+      return
+    }
+    if (typeof value === "object") {
+      for (const [k, v] of Object.entries(value as Readonly<Record<string, unknown>>)) {
+        const nextKey = prefix.length > 0 ? `${prefix}[${k}]` : k
+        appendStripeFormFields(params, nextKey, v)
+      }
+    }
+  }
+
+  /** @throws {never} */
+  export function encodeStripeForm(body: unknown): string {
+    const params = new URLSearchParams()
+    appendStripeFormFields(params, "", body)
+    return params.toString()
+  }
+
+}
+
+import { encodeStripeForm } from node
 
 export interface ZoneTwoHttpOutcome {
   readonly configured: boolean
@@ -33,7 +65,9 @@ export interface ZoneTwoHttpOutcome {
 function safeTargetPath(raw: string | undefined, fallback: string): string {
   if (raw === undefined) return fallback
   const trimmed = raw.trim()
-  return trimmed.startsWith("/") && !trimmed.startsWith("//") ? trimmed : fallback
+  return trimmed.startsWith("/") && !trimmed.startsWith("//") && !trimmed.includes("..") && !/[\r\n]/.test(trimmed)
+    ? trimmed
+    : fallback
 }
 
 function parseStripeKey(raw: string | undefined): SecretStripeApiKey | undefined {
@@ -142,13 +176,13 @@ function resolveZoneTwoTarget(
 async function postResolvedZoneTwo(resolved: SealedZoneTwoTarget): Promise<{ readonly ok: boolean; readonly status: number }> {
   switch (resolved.kind) {
     case "StripeVendor":
-      return postEgressJson(
+      return postEgressRaw(
         resolved.url,
         {
-          "content-type": "application/json",
+          "content-type": "application/x-www-form-urlencoded",
           ...(resolved.apiKey === undefined ? {} : { authorization: `Bearer ${declassifyToStripeBearerHeader(resolved.apiKey)}` }),
         },
-        resolved.body,
+        encodeStripeForm(resolved.body),
         8_000,
       )
     case "PlaidVendor":

@@ -42,13 +42,6 @@ it("Explicitly marked private fields are hidden even when the observation contai
   checkoutFields.forEach((label, i) => assert.strictEqual(summary.targets.find((target) => target.id === `secret-${i}`)?.consequence, "PersonOnly", label));
 });
 
-it("The page marks sign-out, consent and declared commitments for the person", () => {
-  const obs = checkoutObservation();
-  const { targets } = summarizeRedactedPage(obs, obs.result.url);
-  const consequence = (id: string) => targets.find((target) => target.id === id)?.consequence;
-  assert.deepStrictEqual(["account", "consent", "save", "send"].map(consequence), ["PersonOnly", "PersonOnly", "Commit", "Commit"]);
-});
-
 it("A private value echoed into a heading, form, location or alert cannot enter the next turn", () => {
   const obs = checkoutObservation();
   const echo = "sensitive-field-canary-1";

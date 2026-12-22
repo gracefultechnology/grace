@@ -69,28 +69,60 @@ export function Music({ onClose, ...cover }: Covered & { onClose: () => void }) 
 
           <div className="flex flex-wrap items-center gap-3">
             {isPlaying ? (
-              <Button variant="prominent" size="pill" onClick={() => void run((care) => care.pauseMusic())}>
+              <Button
+                variant="prominent"
+                size="pill"
+                data-story='spec/app/music.md, "Story: Listen to the radio"'
+                data-quint="pause"
+                onClick={() => void run((care) => care.pauseMusic())}
+              >
                 <Pause size={22} aria-hidden />
                 Pause
               </Button>
             ) : isFailed && activeStation ? (
-              <Button variant="prominent" size="pill" disabled={!online || music.inCall} onClick={() => void run((care) => care.playMusic(activeStation.id))}>
+              <Button
+                variant="prominent"
+                size="pill"
+                disabled={!online || music.inCall}
+                data-story='spec/app/music.md, "Story: Listen to the radio"'
+                data-quint="play"
+                onClick={() => void run((care) => care.playMusic(activeStation.id))}
+              >
                 <RotateCcw size={22} aria-hidden />
                 Try again
               </Button>
             ) : canResume ? (
-              <Button variant="prominent" size="pill" onClick={() => void run((care) => care.resumeMusic())}>
+              <Button
+                variant="prominent"
+                size="pill"
+                data-story='spec/app/music.md, "Story: Listen to the radio"'
+                data-quint="resume"
+                onClick={() => void run((care) => care.resumeMusic())}
+              >
                 <Play size={22} aria-hidden />
-                {music.playback === "StreamFailed" ? "Try again" : "Resume"}
+                Resume
               </Button>
             ) : activeStation && !isLoading ? (
-              <Button variant="prominent" size="pill" disabled={!online || music.inCall || music.radioList !== "Reached"} onClick={() => void run((care) => care.playMusic(activeStation.id))}>
+              <Button
+                variant="prominent"
+                size="pill"
+                disabled={!online || music.inCall || music.radioList !== "Reached"}
+                data-story='spec/app/music.md, "Story: Listen to the radio"'
+                data-quint="play"
+                onClick={() => void run((care) => care.playMusic(activeStation.id))}
+              >
                 <Play size={22} aria-hidden />
                 Play
               </Button>
             ) : null}
             {music.playback !== "Stopped" ? (
-              <Button variant="plain" size="pill" onClick={() => void run((care) => care.stopMusic())}>
+              <Button
+                variant="plain"
+                size="pill"
+                data-story='spec/app/music.md, "Story: Listen to the radio"'
+                data-quint="stopMusic"
+                onClick={() => void run((care) => care.stopMusic())}
+              >
                 <Square size={20} aria-hidden />
                 Stop
               </Button>
@@ -123,6 +155,8 @@ export function Music({ onClose, ...cover }: Covered & { onClose: () => void }) 
                       size="pill"
                       className={current && isPlaying ? "ring-2 ring-primary" : undefined}
                       disabled={!online || music.radioList !== "Reached" || music.inCall}
+                      data-story='spec/app/music.md, "Story: Listen to the radio"'
+                      data-quint="play"
                       onClick={() => void run((care) => (current && isPlaying ? care.pauseMusic() : care.playMusic(station.id)))}
                     >
                       {current && isPlaying ? <Pause size={20} aria-hidden /> : <Play size={20} aria-hidden />}
@@ -131,7 +165,14 @@ export function Music({ onClose, ...cover }: Covered & { onClose: () => void }) 
                     {removing === station.id ? (
                       <div className="flex flex-wrap items-center gap-2">
                         <PageText>Remove {station.name}?</PageText>
-                        <Button variant="tinted-warn" size="compact" aria-label={`Remove ${station.name} now`} onClick={() => { setRemoving(null); void run((care) => care.removeStation(station.id)); }}>
+                        <Button
+                          variant="tinted-warn"
+                          size="compact"
+                          aria-label={`Remove ${station.name} now`}
+                          data-story='spec/app/music.md, "Story: Listen to the radio"'
+                          data-quint="removeStation"
+                          onClick={() => { setRemoving(null); void run((care) => care.removeStation(station.id)); }}
+                        >
                           Remove
                         </Button>
                         <Button variant="plain" size="compact" aria-label={`Keep ${station.name}`} onClick={() => setRemoving(null)}>
@@ -141,7 +182,15 @@ export function Music({ onClose, ...cover }: Covered & { onClose: () => void }) 
                     ) : (
                       <div className="flex flex-wrap items-center gap-2">
                         {index > 0 ? (
-                          <Button variant="plain" size="compact" aria-label={`Move to top: ${station.name}`} disabled={!canChange} onClick={() => void run((care) => care.moveStationToTop(station.id))}>
+                          <Button
+                            variant="plain"
+                            size="compact"
+                            aria-label={`Move to top: ${station.name}`}
+                            disabled={!canChange}
+                            data-story='spec/app/music.md, "Story: Listen to the radio"'
+                            data-quint="moveStationToTop"
+                            onClick={() => void run((care) => care.moveStationToTop(station.id))}
+                          >
                             <ArrowUpToLine size={20} aria-hidden />
                             Move to top
                           </Button>

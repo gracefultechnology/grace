@@ -6,7 +6,7 @@ import { pillPress, press } from "./buttonStyles.ts";
 import { Spinner } from "./Spinner.tsx";
 
 const sink = "active:scale-97 motion-reduce:active:scale-100";
-const fades = "disabled:text-grace-ink/32 disabled:opacity-100 aria-disabled:text-grace-ink/32 aria-disabled:opacity-100";
+const fades = "disabled:text-grace-ink/38 disabled:opacity-100 aria-disabled:text-grace-ink/38 aria-disabled:opacity-100";
 
 const buttonVariants = cva(
   [focusRing, "inline-flex shrink-0 cursor-pointer items-center justify-center gap-2 rounded-md text-detail font-medium whitespace-nowrap disabled:pointer-events-none disabled:opacity-50 aria-disabled:pointer-events-none aria-disabled:opacity-50"],
@@ -23,15 +23,15 @@ const buttonVariants = cva(
         warn: cn(sink, "rounded-full bg-glass/82 text-destructive shadow-capsule active:bg-glass/95"),
         tinted: cn(sink, "rounded-full bg-accent text-accent-foreground active:bg-accent/70 disabled:opacity-40 aria-disabled:opacity-40"),
         "tinted-warn": cn(sink, "rounded-full bg-caution text-destructive active:bg-caution/70 disabled:opacity-40 aria-disabled:opacity-40"),
-        prominent: "rounded-full bg-primary text-primary-foreground shadow-prominent disabled:opacity-40 aria-disabled:opacity-40",
+        prominent: cn(press, "rounded-full bg-primary text-primary-foreground shadow-prominent disabled:opacity-40 aria-disabled:opacity-40"),
         main: "rounded-full bg-primary text-primary-foreground shadow-prominent disabled:bg-accent disabled:text-lead-ink disabled:opacity-100 disabled:shadow-none aria-disabled:bg-accent aria-disabled:text-lead-ink aria-disabled:opacity-100 aria-disabled:shadow-none",
         plain: cn(fades, "rounded-full bg-transparent text-chrome active:bg-chrome/8"),
       },
       size: {
-        sm: "h-8 px-3",
-        md: "h-9 px-4",
-        lg: "h-10 px-6",
-        icon: "size-9",
+        sm: "min-h-12 px-4",
+        md: "min-h-12 px-5",
+        lg: "min-h-14 px-6",
+        icon: "size-12",
         pill: "h-16 gap-2.5 pr-[26px] pl-[22px] text-body font-bold",
         "pill-icon": "size-16 p-0 text-body font-bold",
         compact: "h-14 gap-2.5 pr-5 pl-4 text-body font-bold",
@@ -40,7 +40,7 @@ const buttonVariants = cva(
     },
     compoundVariants: [
       { variant: "glass", size: "pill", class: "pr-6 pl-5" },
-      { variant: "prominent", size: "compact", class: cn(press, "pr-[26px] pl-[22px]") },
+      { variant: "prominent", size: "compact", class: "pr-[26px] pl-[22px]" },
     ],
     defaultVariants: { variant: "primary", size: "md" },
   },

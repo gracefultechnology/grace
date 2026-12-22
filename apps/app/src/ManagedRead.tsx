@@ -189,7 +189,16 @@ function MailDraft({ accountId, email, grant, reply, open, onEditing }: {
           setNoticeReviewing(false);
           setMailbox((box) => stepMailbox(box, { type: "editDraft", content: box.draft }, "MailUser"));
         }}>Edit draft</Button>
-        <Button variant="prominent" size="pill" loading={pending} onClick={() => send(false)}>Confirm and send</Button>
+        <Button
+          variant="prominent"
+          size="pill"
+          loading={pending}
+          data-story='spec/app/setup.md, "Story: Read the Google mail and calendar I connected"'
+          data-quint="maySendManagedMail"
+          onClick={() => send(false)}
+        >
+          Confirm and send
+        </Button>
       </div>
     ) : <>
       <RetryNotice role="status">Grace couldn’t confirm whether Gmail accepted this email. Check Sent before sending another copy.</RetryNotice>

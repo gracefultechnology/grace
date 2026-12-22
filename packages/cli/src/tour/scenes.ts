@@ -110,23 +110,38 @@ export const scenes = {
     },
   },
   "1.2": {
-    title: "Home drum: six new service cards",
+    title: "Home track: seven stops (eight with ?calling=1) and eight web shortcuts",
     kind: "live",
     takes: {
       tablet: [
-        swipe(current(button("Page 3"))), verify(seen(button("Passwords"))), still("page-3"),
-        page(4), verify(seen(button(/^Call Family\b/))), verify(seen(button(/^Medications\b/))), still("page-4"),
-        page(5), verify(seen(button(/^Rides & Groceries\b/))), still("page-5"),
-        page(6), verify(seen(button(/^Music\b/))), verify(seen(button(/^Home & Concierge\b/))), still("page-6"),
+        swipe(current(button("Page 2"))), verify(seen(button(/^Reminders\b/))), still("stop-2-reminders"),
+        page(3), verify(seen(button(/^Photos\b/))), still("stop-3-photos"),
+        page(4),
+        verify(seen(button(/^YouTube\b/))),
+        verify(seen(button(/^Spotify\b/))),
+        verify(seen(button(/^Instacart\b/))),
+        verify(seen(button(/^Uber\b/))),
+        still("stop-4-shortcuts-1"),
+        page(5),
+        verify(seen(button(/^TaskRabbit\b/))),
+        verify(seen(button(/^Facebook\b/))),
+        verify(seen(button(/^Instagram\b/))),
+        verify(seen(button(/^Wikipedia\b/))),
+        still("stop-5-shortcuts-2"),
+        page(6), verify(seen(button(/^Documents\b/))), still("stop-6-documents"),
+        page(7), verify(seen(button(/^Passwords\b/))), still("stop-7-passwords"),
       ],
     },
+    unfilmable: [
+      { moment: "Eighth Home stop for Video calling", reason: "Video calling is off by default and adds an eighth stop only when ?calling=1 or videoCallingEnabled is set." },
+    ],
   },
   "2.1": {
-    title: "Call Family: video, voice and group",
+    title: "Video calling: explicit-answer video, voice and group calls",
     kind: "demoData",
     takes: {
       tablet: [
-        ...open(4, "Call Family"), still("open"),
+        ...open(2, "Video calling"), still("open"),
         press(button("Video", { beside: "Primary Caregiver" }), seen(text("Connected (Video)"))),
         still("video"),
         press(button("Typed"), filled(button("Typed"))), still("typed-captions"),
@@ -134,44 +149,46 @@ export const scenes = {
         press(button("End Call"), seen(text("Who would you like to call?"))), still("ended"),
         press(button("Voice", { beside: "Primary Caregiver" }), seen(text("Connected (Voice)"))), still("voice"),
         press(button("End Call"), seen(text("Who would you like to call?"))),
-        press(text("Drop-In Permissions"), seen(button("Turn off Drop-In for Primary Caregiver"))), still("drop-in"),
-        press(button("Turn off Drop-In for Primary Caregiver"), seen(button("Allow Drop-In for Primary Caregiver"))),
-        press(button("Allow Drop-In for Family Member 1"), seen(button("Turn off Drop-In for Family Member 1"))), still("drop-in-changed"),
       ],
     },
     unfilmable: [
-      { moment: "Audio or video of another person", reason: "A call is local state that connects instantly; there is no media or second party." },
+      { moment: "Enabling the Video calling stop", reason: "Video calling is off by default and requires ?calling=1 (8-stop Home track); silent drop-in does not exist per spec/shared/calling.md." },
+      { moment: "Audio or video of another person", reason: "A call is local state that connects without a remote LiveKit media peer in offline tour mode." },
       { moment: "Captions of speech", reason: "Choosing Typed only changes the selected button; no speech or typing arrives to caption." },
     ],
   },
   "2.2": {
-    title: "Medications and morning check-in",
+    title: "Reminders, medicines and morning check-in",
     kind: "demoData",
     takes: {
       tablet: [
-        ...open(4, "Medications"), still("open"),
-        press(button("Mark Taken"), seen(text("Taken", { in: region("Medications") }))), still("taken"),
+        ...open(2, "Reminders"), still("open"),
+        press(button("Mark Taken"), seen(text("Taken", { in: region("Reminders") }))), still("taken"),
         press(button("Request Refill"), disabled(button("Refill Requested"))), still("refill"),
         press(button("Read Pharmacy Label"), seen(text(/openFDA/))), still("label"),
         press(button("Feeling Well"), gone(button("Feeling Well"))),
         verify(seen(text("Feeling Well"))), still("check-in"),
         restart,
-        ...open(4, "Medications"),
-        press(button("Snooze"), seen(text("Snoozed", { in: region("Medications") }))),
+        ...open(2, "Reminders"),
+        press(button("Snooze"), seen(text("Snoozed", { in: region("Reminders") }))),
         press(button("Snooze"), disabled(button("Snooze"))), still("snoozed-twice"),
       ],
     },
     unfilmable: [
-      { moment: "The pharmacy label read aloud", reason: "The button only shows mock text; nothing is spoken and no label source is contacted." },
+      { moment: "The pharmacy label read aloud", reason: "The button only shows local fixture text; nothing is spoken and no label source is contacted." },
       { moment: "A refill reaching a pharmacy", reason: "The request is local state with no pharmacy behind it." },
     ],
   },
   "2.3": {
-    title: "Rides and groceries",
+    title: "Rides and grocery delivery shortcuts",
     kind: "demoData",
     takes: {
       tablet: [
-        ...open(5, "Rides & Groceries"), still("open"),
+        page(4),
+        verify(seen(button(/^Instacart\b/))),
+        verify(seen(button(/^Uber\b/))),
+        still("shortcuts-rides-delivery"),
+        press(button(/^Uber\b/), seen(region("Rides"))), still("rides-open"),
         press(button("Book Accessible Ride"), seen(text("Your driver is about 20 min away"))),
         still("booked"),
         pressTwice(button("Try Another Driver"), gone(button("Try Another Driver"))),
@@ -184,32 +201,34 @@ export const scenes = {
     unfilmable: [
       { moment: "A different driver after the first Try Another Driver", reason: "The first press changes nothing on screen. Only the second, to the last provider, shows: it removes the button." },
       { moment: "Grocery co-sign on the tablet", reason: "The fixed $64 cart is under the $120 limit, so Ask Caregiver to Approve never appears." },
-      { moment: "A real driver, pickup or merchant confirmation", reason: "Providers are mocks. The ride home is offered before any pickup, and the order stops at Order placed." },
+      { moment: "A real driver, pickup or merchant confirmation", reason: "Providers are emulators in offline tour mode. The ride home is offered before any pickup, and the order stops at Order placed." },
     ],
   },
   "2.5": {
-    title: "Music and enrichment",
+    title: "Music and Spotify shortcut",
     kind: "demoData",
     takes: {
       tablet: [
-        ...open(6, "Music"), still("open"),
+        page(4),
+        press(button(/^Spotify\b/), seen(region("Music"))), still("open"),
         press(button("Play", { beside: "Golden Jazz Playlist" }), seen(text("Playing", { in: region("Music") }))), still("playing"),
         press(button("Stop"), seen(text("Paused", { in: region("Music") }))), still("stopped"),
       ],
     },
-    unfilmable: [{ moment: "Music playing", reason: "The state toggles, but the app has no audio playback." }],
+    unfilmable: [{ moment: "Music playing", reason: "The state toggles, but offline tour builds have no external audio stream." }],
   },
   "2.6": {
-    title: "Home and concierge quote flow",
+    title: "Home services and TaskRabbit shortcut",
     kind: "demoData",
     takes: {
       tablet: [
-        ...open(6, "Home & Concierge"), still("open"),
+        page(5),
+        press(button(/^TaskRabbit\b/), seen(region("Services"))), still("open"),
         press(button("Request Home Help Quote"), seen(text("Quote ready ($185.00) — Waiting for caregiver approval"))), still("quote"),
       ],
     },
     unfilmable: [
-      { moment: "Sending the pro to the home", reason: "The tablet has no way to receive a caregiver's approval, so it stops at Waiting for caregiver approval." },
+      { moment: "Sending the pro to the home", reason: "In offline tour mode the tablet has no connected enclave to receive a caregiver's approval, so it stops at Waiting for caregiver approval." },
     ],
   },
   "2.7": {
@@ -309,17 +328,15 @@ export const scenes = {
     ],
   },
   "3.5": {
-    title: "Help & Screen: screen help, calls and Drop-In",
+    title: "Help & Screen: explicit-answer calls and screen help",
     kind: "staged",
     takes: {
       companion: [
-        visit("Help"), verify(checked(toggle("Allow Drop-In"))),
+        visit("Help"),
         verify(seen(text("Standby"))), still("help"),
         press(button("Video Call Margaret"), seen(text("Ringing"))), still("video-ringing"),
         press(button("End Call"), seen(text("Ready", inCalling))),
         press(button("Voice Call"), seen(text("Ringing"))), still("voice-ringing"),
-        press(button("End Call"), seen(text("Ready", inCalling))),
-        press(button("Start Drop-In"), seen(text("Drop-In (10s)"))), still("drop-in"),
         press(button("End Call"), seen(text("Ready", inCalling))),
         press(button("View Screen"), seen(text("Waiting for Margaret to approve"))),
         verify(disabled(button("Guide Pointer"))), verify(disabled(button("Take Control"))), still("waiting"),
@@ -332,9 +349,7 @@ export const scenes = {
       ],
     },
     unfilmable: [
-      { moment: "A live screen mirror, pointer or takeover", reason: "There is no streaming transport and nothing reaches the tablet. A request waits until it is stopped, and under Managed Care its 10 seconds never count down." },
-      { moment: "The Drop-In warning counting down", reason: "Drop-In (10s) is a fixed label; no clock runs and the tablet shows nothing." },
-      { moment: "Margaret granting Drop-In", reason: "Consent is already on when the app opens, without anyone granting it." },
+      { moment: "A live screen mirror, pointer or takeover", reason: "There is no streaming transport in offline tour mode and nothing reaches the tablet. A request waits until it is stopped, and under Managed Care its 10 seconds never count down." },
     ],
   },
   "3.6": {
@@ -364,7 +379,7 @@ export const scenes = {
       { moment: "A biometric check or a camera scan", reason: "In a browser biometrics always pass and the scan returns fixed text." },
       { moment: "End-to-end encryption between devices", reason: "One process holds everything; there is no second device or key exchange." },
       { moment: "The 72 hour recovery elapsing", reason: "Nothing in the interface advances its clock." },
-      { moment: "The Companion on a phone", reason: "It has no iOS or Android project; this is a mobile-sized browser." },
+      { moment: "The Companion on a physical phone", reason: "Native iOS (apps/companion/ios) and Android (apps/companion/android) projects build via pnpm cli companion native; this browser tour records the web build in a mobile viewport." },
     ],
   },
   "4.1": {
@@ -389,7 +404,8 @@ export const scenes = {
     kind: "staged",
     takes: {
       tablet: [
-        ...open(6, "Home & Concierge"),
+        page(5),
+        press(button(/^TaskRabbit\b/), seen(region("Services"))),
         press(button("Request Home Help Quote"), seen(text("Quote ready ($185.00) — Waiting for caregiver approval"))), still("quote"),
       ],
       companion: [
@@ -400,7 +416,7 @@ export const scenes = {
         press(button("Co-Sign & Approve"), seen(text("Address shared after approval"))), still("approved"),
       ],
     },
-    unfilmable: [{ moment: "The caregiver's approval reaching the tablet", reason: "Nothing connects the apps, and the $185 and $44 quotes are different seeded data." }],
+    unfilmable: [{ moment: "The caregiver's approval reaching the tablet", reason: "Offline tour runs without a shared live enclave, and the $185 and $44 quotes are separate demo fixtures." }],
   },
   "4.4": {
     title: "Family calls and shared calendar, recorded separately",
@@ -408,7 +424,7 @@ export const scenes = {
     takes: {
       tablet: [
         verify(seen(text(/Nothing planned/))), still("calendar-empty"),
-        ...open(4, "Call Family"),
+        ...open(2, "Video calling"),
         press(button("Video", { beside: "Primary Caregiver" }), seen(text("Connected (Video)"))), still("video"),
       ],
       companion: [
@@ -419,8 +435,8 @@ export const scenes = {
       ],
     },
     unfilmable: [
-      { moment: "A call connecting the two apps", reason: "Each app keeps its own call state; the Companion rings and the tablet never hears it." },
-      { moment: "The event, its told-Margaret receipt or her veto", reason: "Calendar events are not sent to the tablet, which still shows nothing planned." },
+      { moment: "A call connecting the two apps", reason: "Each app keeps its own call state in offline tour mode; the Companion rings and the tablet never hears it." },
+      { moment: "The event, its told-Margaret receipt or her veto", reason: "Calendar events are not sent to the tablet without a connected enclave, so the tablet still shows nothing planned." },
     ],
   },
   "5.1": {

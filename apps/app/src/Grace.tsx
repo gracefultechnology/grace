@@ -1,12 +1,13 @@
 // spec/app/assistant.md, "Story: Keep control of one task across windows and pauses"; spec/app/conversation.md, "Story: Talk or type without losing the conversation"; spec/app/workspace.md, "Story: Follow one reviewed plan across apps"
 import {
-  AnswerChip, AnswerChips, besideRail, billCheckLabels, billReviewLabels, bookingCheckLabels, bookingReviewLabels,
-  cn, GraceBubble, GraceBubbleAction, GraceDock, GraceHeader, GraceMessages, GraceVoiceMenu, type GraceVoiceMenuProps,
+  AnswerChip, AnswerChips, type AttachOption, besideRail, billCheckLabels, billReviewLabels, bookingCheckLabels, bookingReviewLabels,
+  cn, GraceAttachMenu, GraceBubble, GraceBubbleAction, GraceDock, GraceHeader, GraceMessages, GraceVoiceMenu, type GraceVoiceMenuProps,
   GraceWindow, OutcomeCheckCard, type OutcomeCheckLabels, PageText, paymentStatusLabels,
   TaskProblem, TaskReviewCard, type TaskReviewLabels, type TaskReviewRow, useReducedMotion, UserBubble, WorkingLabel,
 } from "@repo/ui";
 import { unansweredNotice } from "@repo/platform";
 import { Effect, Exit } from "effect";
+import { Camera, FileText, Image as ImageIcon } from "lucide-react";
 import { Fragment, memo, type ReactNode, useCallback, useMemo, useRef, useState } from "react";
 import { mayPointAtSubmit } from "../gen/app__commitment.ts";
 import { commitmentStatuses } from "./commitmentStatus.ts";
@@ -23,6 +24,7 @@ import { canConfirmCommitment, canObserveCommitmentTap, currentGuidedNameCorrect
 import type { Interaction } from "../gen/app__interaction.ts";
 import { ReplyControls, replyControlIsVisible } from "./replyControls.vibe";
 import { CalendarNews } from "./calendar.vibe";
+import { FileLibrary } from "./fileLibrary.vibe";
 import type { BrowserGuidance } from "./browserGuide.vibe";
 import type { GuidedCheck } from "./conversation.vibe";
 import { OverPage } from "./PageLayer.tsx";
@@ -219,18 +221,35 @@ type ComposerProps = {
   requestGuide: (revision: number) => Promise<boolean>;
   say: ReturnType<typeof useWorkspace>["say"];
   heard: string | undefined;
+  onAttach: (choice: string) => void;
 };
+
+const graceAttachOptions: AttachOption[] = [
+  { id: "camera", label: "Take a photo", icon: <Camera size={22} strokeWidth={2.2} aria-hidden /> },
+  { id: "photo", label: "Choose a photo", icon: <ImageIcon size={22} strokeWidth={2.2} aria-hidden /> },
+  { id: "file", label: "Choose a file", icon: <FileText size={22} strokeWidth={2.2} aria-hidden /> },
+];
 
 // spec/app/assistant.md, "Story: Keep voice and typing available in either Grace window"
 function GraceComposer({
   conversationDraft, generation, typing, expanded, localCommands, reasoningAvailable, needsInternet, turn, voice,
-  canTalk, needsMicPermission, talk, interact, editDraft, current, requestGuide, say, heard,
+  canTalk, needsMicPermission, talk, interact, editDraft, current, requestGuide, say, heard, onAttach,
 }: ComposerProps) {
   const fieldRef = useRef<HTMLTextAreaElement>(null);
   const pendingEditRef = useRef<Promise<unknown>>(Promise.resolve());
   const [draft, setDraft] = useDraft(conversationDraft, typing, generation);
   return (
     <GraceDock value={heard ?? draft} listening={heard !== undefined} placeholder={localCommands ? "Type a Passwords command" : needsInternet ? "Type a message" : undefined} maxLines={expanded ? 6 : 4} mic={voice}
+      data-story='spec/app/assistant.md, "Story: Keep voice and typing available in either Grace window"'
+      data-quint="sendDraft"
+      attach={!localCommands ? (
+        <GraceAttachMenu
+          options={graceAttachOptions}
+          onChoose={onAttach}
+          data-story='spec/app/files.md, "Story: Save, share and remove the chosen file"'
+          data-quint="saveFiles"
+        />
+      ) : undefined}
       quiet={((localCommands || (!reasoningAvailable && !needsInternet)) && passwordDirection(draft) === "NoPasswordGuide") || turn === "Thinking"}
       micUnavailable={!canTalk ? (localCommands ? "Type a Passwords command" : "Type your request") : needsMicPermission ? "Allow the microphone to talk to Grace" : undefined}
       onFixMic={needsMicPermission ? () => talk() : undefined} fixMicLabel={needsMicPermission ? "Allow mic" : undefined}
@@ -500,7 +519,7 @@ function GuidedPlanSection({
 }: GuidedPlanSectionProps) {
   return (
     <section aria-label="Task plan" className="flex flex-col gap-2 rounded-window bg-bubble px-5 py-2.5 text-grace-ink">
-      {status && <p className="text-body font-medium">{status}</p>}
+      {status && <p className="text-body font-semibold">{status}</p>}
       {expanded ? (
         <>
           <blockquote className="text-body">{plan.originalAsk}</blockquote>
@@ -658,6 +677,24 @@ function WebsiteCodeHelp({ workspace }: { workspace: Workspace }) {
         if (version !== undefined) setFrom({ version, tab: tab.id, load: tab.loadVersion });
       });
     }}>Check my email</AnswerChip></AnswerChips>;
+}
+
+function attachChoiceToGrace(
+  choice: string,
+  current: () => Workspace,
+  send: (event: WorkspaceEvent) => Promise<unknown>,
+  runtime: ReturnType<typeof useRuntime>,
+) {
+  const destination = choice === "file" ? "Documents" : "Photos";
+  const command = choice === "camera"
+    ? ({ kind: "capture" } as const)
+    : choice === "file"
+      ? ({ kind: "pick", file: "pdf" } as const)
+      : ({ kind: "pick", file: "photo" } as const);
+  const visit = { type: "visit", destination } as const;
+  void (enabled(current(), visit, "Person") ? send(visit) : Promise.resolve()).then(() =>
+    runtime.runPromise(Effect.flatMap(FileLibrary, (files) => files.run(command))).catch(() => false),
+  );
 }
 
 function GracePanel({ top, open, onClosed, onHeightChange }: { top: number; open: boolean; onClosed: () => void; onHeightChange: (height: number) => void }) {
@@ -849,7 +886,8 @@ function GracePanel({ top, open, onClosed, onHeightChange }: { top: number; open
             localCommands={localCommands} reasoningAvailable={device.reasoningAvailable} needsInternet={device.connectivity !== "Online"} turn={conversation.turn} voice={conversation.voice}
             canTalk={canTalk} needsMicPermission={needsMicPermission} talk={talk} interact={interact} editDraft={editDraft}
             current={current} requestGuide={guide.request} say={say}
-            heard={heard?.token === conversation.generation && conversation.turn === "Listening" ? heard.words : undefined} />
+            heard={heard?.token === conversation.generation && conversation.turn === "Listening" ? heard.words : undefined}
+            onAttach={(choice) => attachChoiceToGrace(choice, current, send, runtime)} />
         }>
         <GraceMessages compact={!expanded}>
           {resolvedSuperseded && resolvedInserted === undefined && commitmentCard}

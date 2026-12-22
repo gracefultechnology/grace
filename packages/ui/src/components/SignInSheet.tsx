@@ -1,5 +1,6 @@
 import type { ReactNode } from "react";
 import * as DialogPrimitive from "@radix-ui/react-dialog";
+import { Lock, X } from "lucide-react";
 import { cn } from "../lib/cn.ts";
 import { usePortalContainer } from "../lib/portalContext.ts";
 import { Button } from "./Button.tsx";
@@ -27,7 +28,7 @@ export type SignInSheetProps = Omit<DialogPrimitive.DialogContentProps, "title">
  * company or a public network serves (prototype `.psheet` and `.psheet.acsheet` over `.a-scrim`). It covers the screen
  * it is placed in.
  * @model spec/app/accounts.md
- * @design packages/design-system/design.md#windows
+ * @design packages/design-system/design.md#sheets
  */
 export function SignInSheet({
   owner,
@@ -46,12 +47,12 @@ export function SignInSheet({
   const positioning = portalContainer ? "fixed" : "absolute";
   const sheet = (
     <>
-      <DialogPrimitive.Overlay className={cn(positioning, "inset-0 z-20 bg-scrim/32")} />
+      <DialogPrimitive.Overlay className={cn(positioning, "inset-y-0 right-0 left-[144px] z-20 bg-scrim/32")} />
       <DialogPrimitive.Content
         aria-describedby={undefined}
         className={cn(
           positioning,
-          "top-1/2 left-1/2 z-20 flex h-[min(700px,calc(100%-3rem))] w-[min(900px,calc(100%-3rem))] -translate-1/2 flex-col overflow-hidden rounded-screen bg-card font-sans shadow-dialog outline-none",
+          "top-1/2 left-[calc(50%+72px)] z-20 flex h-[min(700px,calc(100%-3rem))] w-[min(900px,calc(100%-144px-3rem))] -translate-1/2 flex-col overflow-hidden rounded-card bg-card font-sans shadow-dialog outline-none",
           className,
         )}
         onOpenAutoFocus={(event) => {
@@ -61,19 +62,23 @@ export function SignInSheet({
         {...props}
       >
         <div className="relative flex items-center justify-between border-b border-primary/8 p-4">
-          <div className="flex h-16 items-center rounded-full bg-glass/82 p-1 shadow-capsule">
-            <Button variant="plain" size="compact" className="px-[22px] text-grace-ink active:bg-transparent" onClick={onCancel}>
-              {cancelLabel}
-            </Button>
-          </div>
+          <span className="w-[140px]" />
           <div className="flex flex-col items-center text-control leading-[normal] text-muted-foreground">
             <DialogPrimitive.Title className="m-0 text-body-lg font-bold text-foreground">
               {owner}
               <span className="sr-only"> sign-in page</span>
             </DialogPrimitive.Title>
-            <span>{subtitle}</span>
+            <span className="inline-flex items-center gap-1.5">
+              <Lock aria-hidden size={16} strokeWidth={2.2} className="shrink-0" />
+              {subtitle}
+            </span>
           </div>
-          <span className="w-[120px]" />
+          <div className="flex h-16 items-center rounded-full bg-glass/82 p-1 shadow-capsule">
+            <Button variant="plain" size="compact" className="gap-2 px-[22px] text-grace-ink active:bg-transparent" onClick={onCancel}>
+              <X aria-hidden size={20} strokeWidth={2.2} />
+              {cancelLabel}
+            </Button>
+          </div>
         </div>
         <div className="flex-1 overflow-auto">{children}</div>
       </DialogPrimitive.Content>

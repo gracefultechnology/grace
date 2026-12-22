@@ -22,7 +22,7 @@ interface Manifest {
   readonly ok: boolean;
   readonly everyDeclaredTakeRecorded: boolean;
   readonly momentsNotFilmed: number;
-  readonly appsConnected: false;
+  readonly appsConnected: boolean;
   readonly startedAt: string;
   readonly finishedAt: string;
   readonly provenance: Provenance | null;
@@ -44,6 +44,12 @@ interface Run {
 const isSceneId = (id: string): id is SceneId => Object.hasOwn(scenes, id);
 const sceneIds: readonly SceneId[] = Object.keys(scenes).filter(isSceneId);
 const deviceOrder: readonly Device[] = ["tablet", "companion"];
+
+export function resolveTourAppsConnected(env: NodeJS.ProcessEnv = process.env): boolean {
+  const enclave = (env.GRACE_ENCLAVE_URL ?? env.VITE_ENCLAVE_ORIGIN ?? "").trim();
+  const cloud = (env.GRACE_CLOUD_URL ?? env.VITE_CLOUD_ORIGIN ?? "").trim();
+  return enclave.length > 0 && cloud.length > 0;
+}
 
 function parseScenes(raw: string | undefined): ParsedValue<readonly SceneId[]> {
   if (raw === undefined) return { ok: true, value: sceneIds };
@@ -168,7 +174,7 @@ async function produce(run: Run): Promise<Manifest> {
     ok,
     everyDeclaredTakeRecorded: ok && selected.length === sceneIds.length,
     momentsNotFilmed: all.filter(({ id }) => selected.includes(id)).reduce((total, { unfilmable }) => total + unfilmable.length, 0),
-    appsConnected: false,
+    appsConnected: resolveTourAppsConnected(),
     startedAt,
     finishedAt: new Date().toISOString(),
     provenance,

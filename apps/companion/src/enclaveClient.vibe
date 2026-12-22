@@ -134,9 +134,15 @@ export interface EnclaveAreaSnapshot {
   readonly enclaveAck: EnclaveAck
 }
 
+export interface EnclaveFeatureFlags {
+  readonly videoCallingEnabled: boolean
+  readonly remoteControlEnabled: boolean
+}
+
 export interface EnclaveCallingSnapshot {
   readonly householdId: string
   readonly state: unknown
+  readonly features?: EnclaveFeatureFlags
   readonly livekit?: LiveKitConnection
   readonly enclaveAck: EnclaveAck
 }
@@ -456,6 +462,7 @@ export interface EnclaveHealthSnapshot {
   readonly householdId?: string
   readonly memberId?: string
   readonly actorRole?: CaregiverRole
+  readonly features?: EnclaveFeatureFlags
   readonly raw: Readonly<Record<string, unknown>>
 }
 
@@ -879,6 +886,16 @@ function makeEnclaveTransport(
 
 type EnclaveTransport = ReturnType<typeof makeEnclaveTransport>
 
+function parseCallingFeatures(
+  raw: { readonly videoCallingEnabled: boolean; readonly remoteControlEnabled?: boolean | undefined } | undefined,
+) {
+  if (raw === undefined) return undefined
+  return {
+    videoCallingEnabled: raw.videoCallingEnabled,
+    remoteControlEnabled: raw.videoCallingEnabled && raw.remoteControlEnabled === true,
+  }
+}
+
 function makeEnclaveCoreMethods(origin: string, transport: EnclaveTransport) {
   const { execute, postJson, readJson } = transport
   effect function fetchAuditChainDecoded() {
@@ -1100,9 +1117,11 @@ function makeEnclaveCoreMethods(origin: string, transport: EnclaveTransport) {
           const parsed = Schema.decodeUnknownEffect(CallingResponseSchema)(raw) catch effect () => {
             throw new EnclaveRequestError({ endpoint, status: response.status, reason: "Unexpected calling payload" })
           }
+          const features = parseCallingFeatures(parsed.features)
           return {
             householdId: parsed.householdId ?? "",
             state: parsed.state,
+            ...(features !== undefined ? { features } : {}),
             ...(parsed.livekit !== undefined ? { livekit: parsed.livekit } : {}),
             enclaveAck: mintEnclaveAck(endpoint),
           }
@@ -1116,9 +1135,11 @@ function makeEnclaveCoreMethods(origin: string, transport: EnclaveTransport) {
           if (Option.isNone(parsed)) {
             return { householdId: "", state: undefined, enclaveAck }
           }
+          const features = parseCallingFeatures(parsed.value.features)
           return {
             householdId: parsed.value.householdId ?? "",
             state: parsed.value.state,
+            ...(features !== undefined ? { features } : {}),
             ...(parsed.value.livekit !== undefined ? { livekit: parsed.value.livekit } : {}),
             enclaveAck,
           }
@@ -1322,12 +1343,21 @@ function makeEnclaveServicesAndOperatorMethods(origin: string, transport: Enclav
           const parsed = Schema.decodeUnknownOption(EnclaveHealthResponseSchema)(raw)
           const value = Option.isSome(parsed) ? parsed.value : {}
           const actorRole = parseCaregiverRole(value.actorRole)
+          const features =
+            value.features !== undefined
+              ? {
+                  videoCallingEnabled: value.features.videoCallingEnabled,
+                  remoteControlEnabled:
+                    value.features.videoCallingEnabled && value.features.remoteControlEnabled === true,
+                }
+              : undefined
           return {
             status: value.status ?? "ok",
             zoneMode: value.zoneMode ?? "two-zone-hipaa",
             ...(value.householdId !== undefined && value.householdId.trim() !== "" ? { householdId: value.householdId.trim() } : {}),
             ...(value.memberId !== undefined && value.memberId.trim() !== "" ? { memberId: value.memberId.trim() } : {}),
             ...(actorRole !== undefined ? { actorRole } : {}),
+            ...(features !== undefined ? { features } : {}),
             raw,
           }
         },

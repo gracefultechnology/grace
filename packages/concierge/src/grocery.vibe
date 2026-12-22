@@ -371,10 +371,12 @@ const groceryOver = (kept: Ref.Ref<Deliveries>) =>
   }
 
 export const groceryLive = (start: Deliveries = groceryInitial) =>
-  Layer.effect(GroceryService, effect {
-    const kept = try Ref.make(start)
-    return try groceryOver(kept)
-  })
+  Layer.fresh(
+    Layer.effect(GroceryService, effect {
+      const kept = try Ref.make(start)
+      return try groceryOver(kept)
+    }),
+  )
 
 export effect function readGroceryService() {
   return try (try GroceryService).state()
