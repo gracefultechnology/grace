@@ -122,6 +122,8 @@ function isFilesClient(value: unknown): value is FilesClient {
     typeof value.content === "function" &&
     typeof value.saveAttachments === "function" &&
     typeof value.remove === "function" &&
+    typeof value.restore === "function" &&
+    typeof value.forget === "function" &&
     isOptionalFunction(value.pick) &&
     isOptionalFunction(value.capture) &&
     isOptionalFunction(value.commit) &&

@@ -138,7 +138,10 @@ export const Action = Schema.Union([
   action("dismissReminder", { entry: Words }),
   action("confirmProposal", {}),
   action("cancelProposal", {}),
-  action("findFile", { tab: of<LibraryApp>()(["Photos", "Documents"]), query: Words }),
+  action("findFile", {
+    tab: of<LibraryApp>()(["Photos", "Documents"]), query: Words, person: Schema.optionalKey(Words), since: Schema.optionalKey(Day), until: Schema.optionalKey(Day),
+    fileKind: Schema.optionalKey(Schema.Literals(["Photo", "Video", "Paper"])),
+  }),
   action("beginTask", { task: WalkthroughTaskKind, goal: Schema.optionalKey(Words), site: Schema.optionalKey(Words), name: Schema.optionalKey(Words), watch: Schema.optionalKey(Schema.Boolean) }),
   action("walkthroughStep", {
     operation: WalkthroughStepOperation,

@@ -515,7 +515,7 @@ effect function performDirectAction(deps: {
     if (Option.isNone(files)) return { outcome: "NotYetAvailable", showsEmail: false }
     const owner = try files.value.findOwner()
     if (owner === undefined) return { outcome: "OwnerRefused", showsEmail: false }
-    const ok = try files.value.findFromReply(action.query, owner)
+    const ok = try files.value.findFromReply(action, owner)
     return { outcome: ok ? "Applied" : "OwnerRefused", showsEmail: false }
   }
   if (action.kind === "dismissReminder") {

@@ -43,6 +43,8 @@ export type FilesAppLabels = {
   loadFailed: string;
   retry: string;
   whichOne: string;
+  oneMore: string;
+  more: string;
   noMatch: string;
   loading: string;
 };
@@ -54,7 +56,9 @@ const filesAppLabels: FilesAppLabels = {
   loadFailed: "Your files couldn’t be loaded.",
   retry: "Try again",
   whichOne: "Which one?",
-  noMatch: "Nothing matched ‘{query}’.",
+  oneMore: "One more matched. Add a word to find it.",
+  more: "{count} more matched. Add a word to find them.",
+  noMatch: "Nothing matched ‘{query}’. Try fewer words, or the name of who sent it.",
   loading: "Loading your files",
 };
 
@@ -73,11 +77,17 @@ export type FilesAppProps = Omit<AppWindowProps, "title" | "icon" | "nav" | "chi
   highlightId?: string;
   /** The files a find matched, when more than one: Files asks which. */
   matches?: FilesMatch[];
+  /** How many more files matched than `matches` shows. */
+  moreMatches?: number;
   /** Called with the match a person picks. */
   onPickMatch?: (id: string) => void;
   /** What a find that matched nothing asked for. */
   noMatch?: string;
   onTabChange?: (tab: FilesTab) => void;
+  /** One line above the list, such as a saved file that could not be read. */
+  note?: string;
+  /** The controls that narrow the list, above it. */
+  filters?: ReactNode;
   /** The photos, newest group first. */
   photoGroups: FilesPhotoGroup[];
   /** The documents, newest first. */
@@ -94,6 +104,8 @@ export type FilesAppProps = Omit<AppWindowProps, "title" | "icon" | "nav" | "chi
   /** The words of Files, for another language. */
   labels?: Partial<FilesAppLabels>;
 };
+
+const intoView = (found: HTMLElement | null) => found?.scrollIntoView({ block: "center" });
 
 /**
  * The Files window: saved photos in groups by when they came, or saved documents with Open
@@ -117,8 +129,11 @@ export function FilesApp({
   onRetry,
   highlightId,
   matches,
+  moreMatches = 0,
   onPickMatch,
   noMatch,
+  note,
+  filters,
   title = "Files",
   labels,
   ...props
@@ -152,17 +167,20 @@ export function FilesApp({
           <PageText tone="secondary" className="ml-auto">{l.hint}</PageText>
         </div>
       )}
-      {noMatch != null && <PageText tone="secondary" className="mb-[18px]">{l.noMatch.replace("{query}", noMatch)}</PageText>}
+      {noMatch != null && <PageText ref={intoView} role="status" tone="secondary" className="mb-[18px]">{l.noMatch.replace("{query}", noMatch)}</PageText>}
       {matches && matches.length > 1 && (
-        <section aria-label={l.whichOne} className="mb-[22px]">
+        <section ref={intoView} aria-label={l.whichOne} className="mb-[22px]">
           <PageHeading level="section" className="mb-2.5">{l.whichOne}</PageHeading>
           <div className="flex flex-col gap-2.5">
             {matches.map((match) => (
               <ListRow key={match.id} className="min-h-[76px]" title={match.label} chevron onClick={() => onPickMatch?.(match.id)} />
             ))}
           </div>
+          {moreMatches > 0 && <PageText tone="secondary" className="mt-2.5">{moreMatches === 1 ? l.oneMore : l.more.replace("{count}", String(moreMatches))}</PageText>}
         </section>
       )}
+      {note != null && <PageText tone="secondary" className="mb-[18px]">{note}</PageText>}
+      {filters != null && <div className="mb-[18px] flex flex-wrap gap-3">{filters}</div>}
       {status === "failed" ? (
         <RetryNotice onRetry={onRetry} retryLabel={l.retry}>{l.loadFailed}</RetryNotice>
       ) : status === "loading" ? (
@@ -180,7 +198,7 @@ export function FilesApp({
                 {group.from ? <PageText tone="secondary" className="mb-3">{group.from}</PageText> : null}
                 <div className="grid grid-cols-4 gap-3.5">
                   {group.photos.map((photo) => (
-                    <div key={photo.id} className={photo.id === highlightId ? "relative" : "relative [content-visibility:auto] [contain-intrinsic-size:auto_150px]"}>
+                    <div key={photo.id} ref={photo.id === highlightId ? intoView : undefined} className={photo.id === highlightId ? "relative" : "relative [content-visibility:auto] [contain-intrinsic-size:auto_150px]"}>
                       <FileTile src={photo.src} label={photo.label} aria-current={photo.id === highlightId || undefined} className="w-full" onClick={() => onOpenPhoto?.(photo.id)} />
                       {ring(photo.id, 18)}
                     </div>
@@ -193,7 +211,7 @@ export function FilesApp({
           : (
               <div className="flex flex-col gap-3">
                 {documents.map((document) => (
-                  <div key={document.id} className={document.id === highlightId ? "relative" : "relative [content-visibility:auto] [contain-intrinsic-size:auto_92px]"}>
+                  <div key={document.id} ref={document.id === highlightId ? intoView : undefined} className={document.id === highlightId ? "relative" : "relative [content-visibility:auto] [contain-intrinsic-size:auto_92px]"}>
                     <FileDocumentRow
                       name={document.name}
                       detail={document.detail}
