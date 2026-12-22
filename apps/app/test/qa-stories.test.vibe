@@ -108,6 +108,7 @@ function makeStubPage(
   label: string,
   outcomeText?: string,
   isSubmitted?: () => boolean,
+  outcomeUrl = `${url}/confirmed`,
 ) {
   let submitted = false
   let revision = 1
@@ -119,7 +120,7 @@ function makeStubPage(
       frameScope: "main",
       result: {
         snapshotId: `snap-${domRevision}`,
-        url: done ? `${url}/confirmed` : url,
+        url: done ? outcomeUrl : url,
         complete: true,
         readyState: "complete",
         title: done ? "Confirmed" : heading,
@@ -318,10 +319,10 @@ effect function readyWorkspaceWithLoadedSite(url: string) {
 }
 
 describe("Grace story-driven QA coverage", () => {
-  const walkthroughLayer = (url: string, heading: string, targetId: string, label: string, outcomeText?: string, isSubmitted?: () => boolean) =>
+  const walkthroughLayer = (url: string, heading: string, targetId: string, label: string, outcomeText?: string, isSubmitted?: () => boolean, outcomeUrl?: string) =>
     Layer.provideMerge(
       walkthrough,
-      Layer.mergeAll(Workspace.machine(), makeStubPage(url, heading, targetId, label, outcomeText, isSubmitted), KeyValueStore.layerMemory),
+      Layer.mergeAll(Workspace.machine(), makeStubPage(url, heading, targetId, label, outcomeText, isSubmitted, outcomeUrl), KeyValueStore.layerMemory),
     )
 
   effect function prepareWaterBill(url: string, mode: "none" | "unconfirmed" | "confirmed") {
@@ -1350,6 +1351,51 @@ describe("Grace story-driven QA coverage", () => {
         assert.isTrue(TaskCalendar.lawUnsavedOrUncertainOutcomeRecordsNothing(Commitment.initial))
         assert.isTrue(TaskCalendar.lawRecordCarriesTheBookedTime(TaskCalendar.bookedVisit, "primary", "UTC"))
       })
+    }
+  })
+
+  // spec/app/billKind.md, "A page proves a payment only by saying so beside a number read from it, and a possible failure is not a failure"
+  // spec/app/workspace.md, "A page on another website opened by her tap proves the outcome only with a number read from it and the same amount"
+  it.live("a website's result counts only with a number read from the page, in English and Spanish, and a possible failure counts as neither", () => effect {
+    const url = "https://shop.example/checkout"
+    const elsewhere = "https://pay.example/receipt"
+    const unknown = { recorded: false, stage: "Checking", result: "Unknown", reference: "", noNumber: false }
+    const paid = { recorded: true, stage: "Resolved", result: "Completed", reference: "RP-20419", noNumber: false }
+    const failed = { recorded: true, stage: "Resolved", result: "VerifiedFailure", reference: "", noNumber: false }
+    const pages = [
+      { text: "Payment received. Your confirmation number is RP-20419.", expected: paid },
+      { text: "Pago recibido. Su número de confirmación es RP-20419.", expected: paid },
+      { text: "Thank you. We received your request and will email you if it is declined.", expected: { ...unknown, noNumber: true } },
+      { text: "Gracias. Hemos recibido su solicitud y le avisaremos por correo si es rechazada.", expected: { ...unknown, noNumber: true } },
+      { text: "Thank you. Your payment is pending. Confirmation number: RP-20419.", expected: unknown },
+      { text: "Gracias. Su pago está pendiente. Número de confirmación: RP-20419.", expected: unknown },
+      { text: "Your payment was declined.", expected: failed },
+      { text: "Su pago fue rechazado.", expected: failed },
+      { text: "Order placed. Your order number is RP-20419. We will email you if your card is declined.", expected: { ...paid, result: "Accepted" } },
+      { text: "Payment received. You paid $84.20. Your confirmation number is RP-20419.", at: elsewhere, expected: paid },
+      { text: "Payment received. You paid $48.20. Your confirmation number is RP-20419.", at: elsewhere, expected: unknown },
+      { text: "Payment received. Your confirmation number is RP-20419.", at: elsewhere, expected: unknown },
+      { text: "Your payment of $84.20 was declined.", at: elsewhere, expected: unknown },
+    ]
+    for (const item of pages) {
+      const label = `${item.text} ${item.at ?? ""}`
+      const destination = item.at ?? `${url}/confirmed`
+      let submitted = false
+      provide walkthroughLayer(url, "Your order", "e-pay", "Place order", item.text, () => submitted, destination) {
+        const { desk, guide, staged } = try stageShopOrder(url)
+        const approved = try guide.approveCommitment()
+        const tapped = try guide.observeCommitmentTap()
+        submitted = true
+        try reportCorrelatedLoad(desk, "CommitmentProgress", destination)
+        const recorded = try guide.checkCommitmentOutcome()
+        const noNumber = try guide.noNumberShown()
+        const { commitment } = try desk.get()
+        try Effect.try(() => {
+          assert.deepStrictEqual({ staged, approved, tapped }, { staged: true, approved: true, tapped: true }, label)
+          assert.deepStrictEqual({ recorded, stage: commitment.stage, result: commitment.result, reference: commitment.reference, noNumber }, item.expected, label)
+          assert.equal(commitment.key.origin, "https://shop.example", label)
+        })
+      }
     }
   })
 

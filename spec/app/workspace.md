@@ -49,6 +49,7 @@ import interaction as I from "./interaction"
 import browserControls as BC from "./browserControls"
 import handoffs as H from "./handoffs"
 import websiteRequests as WR from "./websiteRequests"
+import billKind as BK from "./billKind"
 
 type WorkspaceActor = Person | Host | Store | Actuator
 type StepDetails = { surface: S::Surface, subject: str, outcome: str }
@@ -3529,6 +3530,60 @@ pure val destinationValues = Set(S::Browser, S::Home, S::DeviceSettings, S::Cale
 pure val lifecycleValues = Set(StartupSucceeded, StartupFailed, RetryStartup, SleepDevice, WakeDevice, RestartDevice)
 ```
 
+### A page on another website opened by her tap proves the outcome only with a number read from it and the same amount
+
+A shop or a company may send her to a payment company's own page after her tap. While the task waits for the result of that tap, a page of another website may prove that it went through, only when the page shows a confirmation number and the amount she agreed to ([the bill kind](./billKind.md), "A page proves a payment only by saying so beside a number read from it, and a possible failure is not a failure"). The outcome is recorded for the task's own website and number. The task does not move: its website, its account and its subject stay as they were, no step of Grace's becomes possible on the other website, and the refusal of a page on another website stands. Without that proof the outcome stays unknown. Nothing is recorded this way while a website's question holds the person, while the task is paused, or for a tap that was not seen.
+
+```quint
+type SuccessorOutcome = { currentOutcome: CurrentOutcome, pageProof: BK::PageProof }
+pure def canRecordSuccessorOutcome(w: Workspace, successorOutcome: SuccessorOutcome, by: WorkspaceActor): bool =
+  val outcome = successorOutcome.currentOutcome
+  by == Host and mayAssist(w) and not(heldByWebsite(w)) and
+  w.commitmentTask != "" and w.commitmentTask == w.assistant.taskId and matchingCommitment(w) and
+  A::unfinished(w.assistant) and w.assistant.activity != A::Paused and
+  w.commitment.stage == CM::Checking and w.commitment.dispatched and
+  outcome.deviceVersion == w.device.contextVersion and outcome.browserRevision == w.browser.revision and
+  outcome.taskVersion == w.assistant.workVersion and
+  not(successorOutcome.pageProof.sameSite) and BK::provesPayment(successorOutcome.pageProof) and
+  CM::positiveOutcome(outcome.report.result) and CM::canRecordOutcome(w.commitment, outcome.report, T::Host)
+pure def recordSuccessorOutcome(w: Workspace, successorOutcome: SuccessorOutcome, by: WorkspaceActor): Workspace =
+  { ...w, commitment: CM::recordOutcome(w.commitment, successorOutcome.currentOutcome.report, T::Host) }
+pure def lawAnotherSiteNeedsANumberAndTheAmount(w: Workspace, successorOutcome: SuccessorOutcome, by: WorkspaceActor): bool =
+  (not(successorOutcome.pageProof.reference) or not(successorOutcome.pageProof.sameAmount)) implies
+    not(canRecordSuccessorOutcome(w, successorOutcome, by))
+pure def stepAnotherSitesPageNeverMovesTheTask(before: Workspace, via: str, after: Workspace): bool =
+  via == "recordSuccessorOutcome" implies
+    (after.execution == before.execution and after.browser == before.browser and
+      after.assistant == before.assistant and after.commitment.key == before.commitment.key)
+pure val successorProof: BK::PageProof = { ...BK::receiptProof, sameSite: false }
+pure val exampleSuccessor: SuccessorOutcome = {
+  currentOutcome: { deviceVersion: 7, browserRevision: 3, taskVersion: 1, report: CM::exampleOutcome }, pageProof: successorProof
+}
+pure val successorOutcomeValues = Set(exampleSuccessor,
+  { ...exampleSuccessor, pageProof: { ...successorProof, reference: false } },
+  { ...exampleSuccessor, pageProof: { ...successorProof, sameAmount: false } },
+  { ...exampleSuccessor, pageProof: BK::receiptProof },
+  { ...exampleSuccessor, currentOutcome: { ...exampleSuccessor.currentOutcome, taskVersion: 2 } })
+pure val weight_recordSuccessorOutcome = 24
+pure val eval_witness_canRecordSuccessorOutcome = (
+  ("setAvailability", { connection: S::Online, reasoning: true, microphone: true, observation: false }, Host),
+  ("changeLifecycle", StartupSucceeded, Host),
+  ("openGrace", Person),
+  ("interact", I::Resize({ expanded: false }), Person),
+  ("visit", S::Browser, Person),
+  ("askAboutPage", { deviceVersion: 6, browserRevision: 1 }, Person),
+  ("begin", { owner: "owner", task: "task", goal: "Read the account", origin: "https://utility.example" }, Person),
+  ("receiveLoad", { id: 1, version: 2, result: B::Loaded, secure: true, endedAt: "https://utility.example" }, Host),
+  ("observe", observed, Host),
+  ("bindCommitment", CM::exampleKey, Person),
+  ("reviewCommitment", { deviceVersion: 7, browserRevision: 3, taskVersion: 1, review: CM::exampleReview }, Host),
+  ("readBackCommitment", { deviceVersion: 7, browserRevision: 3, taskVersion: 1, revision: 1, attempt: 0 }, Host),
+  ("journalCommitment", { deviceVersion: 7, browserRevision: 3, taskVersion: 1, revision: 1, attempt: 0 }, true, Store),
+  ("observeCommitmentTap", { deviceVersion: 7, browserRevision: 3, taskVersion: 1, revision: 1, attempt: 1 }, Host),
+  ("recordSuccessorOutcome", exampleSuccessor, Host)
+)
+```
+
 ## Story: Open an available control from Grace's reply
 
 > As a person, I can choose a control Grace offers for my current request.
@@ -3774,7 +3829,7 @@ pure val heldTaskSteps = Set("observe", "prepare", "dispatch", "verify", "receiv
   "confirmGuided", "confirmGuidedNamedPage", "confirmGuidedSearch", "confirmGuidedPublicSort",
   "stageGuidedRecord", "confirmGuidedRecord", "confirmGuidedMail",
   "rebindGuidedMail", "expectGuidedCalendar", "observeGuidedCalendar", "reconcileGuidedSave",
-  "reviewCommitment", "readBackCommitment", "confirmCommitment", "observeCommitmentTap")
+  "reviewCommitment", "readBackCommitment", "confirmCommitment", "observeCommitmentTap", "recordSuccessorOutcome")
 pure val heldTaskEvidence = Set("recordCommitment", "reconcilePriorCommitment", "saveCommitment")
 pure def stepAHeldTaskDoesNotAdvance(before: Workspace, via: str, after: Workspace): bool =
   heldByWebsite(before) implies

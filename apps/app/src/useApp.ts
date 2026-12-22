@@ -273,6 +273,7 @@ const savedPasswordsChanges = Stream.unwrap(Effect.map(Passwords, (passwords) =>
 const replyOfferChanges = Stream.unwrap(Effect.map(ReplyControls, (controls) => controls.state));
 const graceHandChanges = Stream.unwrap(Effect.map(Walkthrough, (walkthrough) => walkthrough.hand));
 const okCheckChanges = Stream.unwrap(Effect.map(Walkthrough, (walkthrough) => walkthrough.okChecks));
+const noNumberChanges = Stream.unwrap(Effect.map(Walkthrough, (walkthrough) => walkthrough.noNumberChanges));
 const walkthroughPrepChanges = Stream.unwrap(Effect.map(Walkthrough, (walkthrough) => walkthrough.prepChanges));
 const wakeStatusChanges = Stream.unwrap(Effect.map(SpeechActions, (speech) => SubscriptionRef.changes(speech.wakeStatus)));
 const localPiiChanges = Stream.unwrap(Effect.map(LocalPii, (service) => SubscriptionRef.changes(service.state)));
@@ -300,6 +301,7 @@ const managedHomeStores = new WeakMap<Runtime, ValueStore<HomeCards | undefined>
 const replyOfferStores = new WeakMap<Runtime, ValueStore<ReplyOffer | undefined>>();
 const graceHandStores = new WeakMap<Runtime, ValueStore<GraceHand | undefined>>();
 const okCheckStores = new WeakMap<Runtime, ValueStore<OkCheck>>();
+const noNumberStores = new WeakMap<Runtime, ValueStore<boolean>>();
 const walkthroughPrepStores = new WeakMap<Runtime, ValueStore<Prep>>();
 const wakeStatusStores = new WeakMap<Runtime, ValueStore<WakeStatus>>();
 const localPiiStores = new WeakMap<Runtime, ValueStore<LocalPiiState>>();
@@ -408,6 +410,10 @@ function pageObservationStoreFor(runtime: Runtime) {
 export function usePageObservation(): ObservedPage | undefined {
   const store = pageObservationStoreFor(useRuntime());
   return useSyncExternalStore(store.subscribe, store.get, store.get);
+}
+
+function noNumberStoreFor(runtime: Runtime) {
+  return createReadStreamStore(noNumberStores, runtime, () => runtime.runSync(Effect.flatMap(Walkthrough, (walkthrough) => walkthrough.noNumberShown())), noNumberChanges);
 }
 
 function walkthroughPrepStoreFor(runtime: Runtime) {
@@ -1041,6 +1047,11 @@ export function useGraceHand(): GraceHand | undefined {
 
 export function useOkCheck(): OkCheck {
   const store = okCheckStoreFor(useRuntime());
+  return useSyncExternalStore(store.subscribe, store.get, store.get);
+}
+
+export function useNoNumber(): boolean {
+  const store = noNumberStoreFor(useRuntime());
   return useSyncExternalStore(store.subscribe, store.get, store.get);
 }
 

@@ -102,3 +102,41 @@ pure def suggestedPay(facts: BillFacts, today: int): T::Proposal =
 pure def lawAnUnknownFeeIsNeverSuggested(facts: BillFacts, today: int): bool =
   not(facts.fee.known) implies not(defaultAvailable(facts, today))
 ```
+
+### A page proves a payment only by saying so beside a number read from it, and a possible failure is not a failure
+
+After Margaret's own tap, Grace reads the page for its result. It proves the payment when it says the payment went through and shows a confirmation number, and it says neither that the payment is still pending nor that it failed. The number is the one on the page: Grace never makes one up. A thank-you without a number proves nothing, so the result stays "not sure yet" and Grace says "The page says thank you, but I don't see a confirmation number." A failure counts only when the page states it, such as "Your payment was declined"; "We will email you if it is declined" is neither a failure nor a payment. A page on another website, such as a payment company's receipt, counts only when it also shows the amount she agreed to, and it never proves a failure. The same test reads the result of an order, a booking or a cancellation.
+
+```quint
+type PageProof = {
+  saysDone: bool, saysThanks: bool, saysPending: bool, saysFailed: bool, onlyIf: bool,
+  reference: bool, sameAmount: bool, sameSite: bool
+}
+pure def failureStated(pageProof: PageProof): bool = pageProof.saysFailed and not(pageProof.onlyIf)
+pure def provesPayment(pageProof: PageProof): bool =
+  pageProof.saysDone and pageProof.reference and not(pageProof.saysPending) and not(failureStated(pageProof)) and
+  (pageProof.sameSite or pageProof.sameAmount)
+pure def provesFailure(pageProof: PageProof): bool = failureStated(pageProof) and pageProof.sameSite
+pure def thanksWithoutANumber(pageProof: PageProof): bool =
+  pageProof.saysThanks and not(pageProof.reference) and not(failureStated(pageProof))
+pure val noNumberWords = "The page says thank you, but I don't see a confirmation number."
+pure val receiptProof: PageProof = {
+  saysDone: true, saysThanks: true, saysPending: false, saysFailed: false, onlyIf: false,
+  reference: true, sameAmount: true, sameSite: true
+}
+pure val pageProofValues = Set(
+  receiptProof, { ...receiptProof, reference: false }, { ...receiptProof, saysPending: true },
+  { ...receiptProof, saysFailed: true }, { ...receiptProof, saysFailed: true, onlyIf: true },
+  { ...receiptProof, saysFailed: true, onlyIf: true, reference: false },
+  { ...receiptProof, saysDone: false, saysThanks: false, saysFailed: true, reference: false },
+  { ...receiptProof, sameSite: false }, { ...receiptProof, sameSite: false, sameAmount: false },
+  { ...receiptProof, sameSite: false, saysFailed: true }, { ...receiptProof, sameAmount: false },
+  { ...receiptProof, saysDone: false, saysThanks: false, reference: false }
+)
+pure def lawWithoutANumberNothingIsPaid(pageProof: PageProof): bool =
+  not(pageProof.reference) implies not(provesPayment(pageProof))
+pure def lawAPossibleFailureIsNotAFailure(pageProof: PageProof): bool = pageProof.onlyIf implies not(provesFailure(pageProof))
+pure def lawAnotherSiteProvesOnlyTheSameAmount(pageProof: PageProof): bool =
+  not(pageProof.sameSite) implies (not(provesFailure(pageProof)) and (provesPayment(pageProof) implies pageProof.sameAmount))
+pure def lawAPageNeverProvesBoth(pageProof: PageProof): bool = not(provesPayment(pageProof) and provesFailure(pageProof))
+```

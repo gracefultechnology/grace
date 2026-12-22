@@ -6,6 +6,7 @@ import { beforeEach, expect, inject, it, onTestFinished } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { type Event as AccountEvent, Machine as AccountsMachine } from "../gen/app__accounts.effect.vibe";
 import { addAccount, goBack, initial } from "../gen/app__accounts.ts";
+import { noNumberWords } from "../gen/app__billKind.ts";
 import { Machine as Proposal } from "../gen/app__proposal.effect.vibe";
 import type { Origin } from "../gen/app__request.ts";
 import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe";
@@ -609,7 +610,10 @@ it("Walkthrough UI approval", () => walkthroughApproval(false));
 // spec/app/workspace.md, "Story: Tap the website's button myself, and keep what may have happened"
 it("Walkthrough UI approval waits for the matching caregiver answer and still requires my own tap", () => walkthroughApproval(true));
 
-async function walkthroughApproval(household: boolean) {
+// spec/app/billKind.md, "A page proves a payment only by saying so beside a number read from it, and a possible failure is not a failure"
+it.each(["thanks", "paid"] as const)("After my own tap the website's page is not sure yet without a number, and is recorded with exactly its number (%s)", (ending) => walkthroughApproval(false, ending));
+
+async function walkthroughApproval(household: boolean, ending?: "thanks" | "paid") {
   const pointed: string[] = [];
   const dispatched: string[] = [];
   const { secret } = await Effect.runPromise(Effect.provide(signIn(cloud), client));
@@ -632,16 +636,18 @@ async function walkthroughApproval(household: boolean) {
             complete: true,
             readyState: "complete",
             ...(household && stage === "review" ? { text: "City Water. Total $124.50" } : {}),
-            title: stage === "confirmed" ? "Payment Confirmed" : "Portal Pay",
+            title: stage === "confirmed" && ending !== "thanks" ? "Payment Confirmed" : "Portal Pay",
             domRevision,
             blockers: [],
             structuredRegions: {
               complete: true,
-              pageHeading: stage === "login" ? "Sign in" : stage === "review" ? "Review payment" : "Payment Confirmed",
+              pageHeading: stage === "login" ? "Sign in" : stage === "review" ? "Review payment" : ending === "thanks" ? "Request received" : "Payment Confirmed",
               cards: [{
                 regionId: "card-0",
-                heading: stage === "confirmed" ? "Confirmation #PAY-98421" : "Statement Balance",
-                textLines: [stage === "confirmed" ? "Payment of $124.50 completed. Confirmation #PAY-98421." : "$124.50 due Dec 15"],
+                heading: stage !== "confirmed" ? "Statement Balance" : ending === "thanks" ? "Request received" : "Confirmation #PAY-98421",
+                textLines: [stage !== "confirmed" ? "$124.50 due Dec 15"
+                  : ending === "thanks" ? "Thank you. We received your request and will email you if it is declined."
+                  : "Payment of $124.50 completed. Confirmation #PAY-98421."],
                 badges: [],
                 actionRefs: [],
               }],
@@ -840,6 +846,31 @@ async function walkthroughApproval(household: boolean) {
     confirmed: workspace().commitment.confirmed,
     dispatched: workspace().commitment.dispatched,
   })).toEqual({ stage: "Guarded", confirmed: true, dispatched: false });
+
+  if (ending !== undefined) {
+    await tap(observedTap);
+    await expect.poll(() => workspace().commitment.stage).toBe("Checking");
+    stage = "confirmed";
+    domRevision += 1;
+    surface.started(urlFor());
+    surface.finished(urlFor());
+    await expect.poll(() => workspace().browser.tabs[0]?.load).toBe("Loaded");
+    await tap(ui.getByRole("button", { name: "Check again", exact: true }));
+    const result = () => {
+      const { stage: at, result: found, reference } = workspace().commitment;
+      return { at, found, reference };
+    };
+    if (ending === "thanks") {
+      await expect.element(ui.getByText(noNumberWords, { exact: true })).toBeVisible();
+      expect(result()).toEqual({ at: "Checking", found: "Unknown", reference: "" });
+      expect(ui.getByText("Completed", { exact: true }).query()).toBeNull();
+    } else {
+      await expect.poll(result).toEqual({ at: "Resolved", found: "Completed", reference: "PAY-98421" });
+      expect(ui.getByText(noNumberWords, { exact: true }).query()).toBeNull();
+    }
+    expect(dispatched).toEqual([]);
+    return;
+  }
 
   await act(() => ui.getByRole("textbox", { name: "Message to Grace" }).fill("What is my updated balance?"));
   await tap(ui.getByRole("button", { name: "Send", exact: true }));

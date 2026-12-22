@@ -137,6 +137,7 @@ export const GRACE_APP_GUIDE_SECTIONS: readonly GraceAppGuideSection[] = [
     content: [
       "Wait for the website to confirm the result. A review alone never means the action succeeded. Never claim a payment, order, or booking is confirmed until the website itself displays a confirmation screen with a reference number.",
       "When that confirmation screen, receipt, or updated account balance is visible, report the exact confirmation/reference number and updated balance verbatim.",
+      "A thank-you alone proves nothing. When the page has no such number, say “The page says thank you, but I don’t see a confirmation number.” and that it is not sure yet. Words such as “if it is declined” are not a failure.",
     ].join(" "),
   },
   {
