@@ -876,7 +876,21 @@ terminal evidence still belongs to an issued operation, and unsaved Sent must
 not have retired its draft; those facts preserve the unknown-send fence after
 a process loses the unsaved result.
 
+Outlook gives no receipt for a send, so the tablet keeps one itself. It
+saves the approved email at Microsoft as a draft, writes down that draft and
+that it is about to ask, and only then asks Microsoft to send that draft. A
+draft it never asked to send is a certain non-send and is erased. After a
+lost answer it looks at that same email: no longer a draft means sent, and a
+draft still there or nothing found leaves the send unknown. It never asks a
+second time by itself.
+
 ```quint
+type SentProof = FoundSent | FoundDraft | NothingFound
+pure def settledSend(asked: bool, proof: SentProof): SendStatus =
+  if (not(asked)) SendFailed else if (proof == FoundSent) Sent else SendUnknown
+pure def lawASendIsSettledOnlyByProof(asked: bool, proof: SentProof): bool =
+  (settledSend(asked, proof) == Sent iff (asked and proof == FoundSent)) and
+  (settledSend(asked, proof) == SendFailed iff not(asked))
 pure def canSendDraft(m: Mailbox, operationId: str, recipientValid: bool, persisted: bool, by: MailActor): bool =
   (by == MailHost) and not(draftStoreBusy(m)) and m.connection == Connected and m.canSend and m.sendStatus == Reviewing and
   m.approvedRevision == m.revision and operationId != "" and not(m.issuedSends.contains(operationId)) and recipientValid and persisted

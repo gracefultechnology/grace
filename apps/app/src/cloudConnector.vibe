@@ -19,7 +19,7 @@ const searched: Record<Exclude<Folder, "PurgedFolder">, string> = { InboxFolder:
 const checked: Record<typeof OtherCheck.Type["outcome"], OtherReport["outcome"]> = {
   allowed: "OtherAllowed", passwordRefused: "OtherPasswordRefused", needsServers: "OtherNeedsServers", refused: "OtherRefused"
 }
-const ended: Record<typeof SessionOutcome.Type["status"], SheetReport["outcome"]> = { allowed: "Allowed", cancelled: "Cancelled", refused: "Refused" }
+const ended: Record<typeof SessionOutcome.Type["status"], SheetReport["outcome"]> = { allowed: "Allowed", cancelled: "Cancelled", refused: "Refused", needsApproval: "NeedsApproval" }
 const passwordRefusals: Readonly<Record<string, OtherReport["outcome"] | undefined>> = { app_password_required: "OtherAppPasswordNeeded", two_factor_required: "OtherTwoStepNeeded" }
 
 function searchOf(folder: string, text: string) {
@@ -99,6 +99,7 @@ function cloudCalendar(link: CloudLink, account: AccountRef, { call, fetched, ge
     grant: () => grantOf(account),
     feed: (range, grantId, pageToken) => fetched(get(`${at}/feed`, pageToken === undefined ? { ...range, grantId } : { ...range, grantId, pageToken }), Feed),
     event: effect (id, calendarId) => try stored(HttpClientRequest.setUrlParams(HttpClientRequest.get(eventUrl(id)), { grantId: try grantOf(account), calendarId })),
+    repeats: account.provider === "Gmail",
     create: (body, key) => stored(HttpClientRequest.setHeader(HttpClientRequest.bodyJsonUnsafe(HttpClientRequest.post(url("/events")), body), "Idempotency-Key", key)),
     change: (id, version, body) => stored(atRevision(HttpClientRequest.bodyJsonUnsafe(HttpClientRequest.patch(eventUrl(id)), body), version)),
     remove: effect (id, calendarId, version) => {

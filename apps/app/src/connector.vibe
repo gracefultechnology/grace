@@ -4,7 +4,7 @@ import { Digest } from "effect/crypto"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import { Schemas as AccountSchemas, type OtherReport, type Provider, type SecretEmailPassword, type SheetReport } from "../gen/app__accounts.effect.vibe"
 import { approveDelete, approveSave, beginEdit, confirmDelete, create, edit, initial as noEntry, noReminder, requestDelete, save, validDetails, validIdentity, type Calendar, type EntryDetails, type Recurrence, type ValidDetails, type ValidIdentity } from "../gen/app__calendar.effect.vibe"
-import { sendReminderOverride, seriesAt, type CalendarView, type DeleteScope } from "../gen/app__calendarView.effect.vibe"
+import { afterLostCreate, sendReminderOverride, seriesAt, type CalendarView, type DeleteScope } from "../gen/app__calendarView.effect.vibe"
 import type { DraftSnapshot, ListingScope, ReadReceipt, Recipient, ReplyHeader, SendStatus } from "../gen/app__email.effect.vibe"
 import { validIdentity as validMessageIdentity, type ChangeReceipt, type Folder, type MessageChange, type MetadataReceipt, type ValidIdentity as ValidMessageIdentity } from "../gen/app__emailItem.effect.vibe"
 import type { SavedFile } from "../gen/app__files.effect.vibe"
@@ -105,6 +105,8 @@ export type CalendarSource = {
   readonly grant: () => string!ConnectorFailure
   readonly feed: (range: FeedRange, grantId: string, pageToken: string | undefined) => typeof Feed.Type!ConnectorFailure
   readonly event: (id: string, calendarId: string) => ProviderEvent!ConnectorFailure
+  readonly repeats: boolean
+  readonly created?: (calendarId: string, key: string) => (ProviderEvent | undefined)!ConnectorFailure
   readonly create: (body: EventFields & { readonly calendarId: string; readonly grantId: string }, key: string) => ProviderEvent!ConnectorFailure
   readonly change: (id: string, version: string, body: Partial<EventFields> & { readonly reminders?: object; readonly calendarId: string; readonly grantId: string }) => ProviderEvent!ConnectorFailure
   readonly remove: (id: string, calendarId: string, version: string) => void!ConnectorFailure
@@ -404,7 +406,7 @@ function event({ draft: d, committed: c, hasSaved }: Calendar): EventFields | un
   return d.allDay || (hasSaved && c.allDay) ? undefined : { ...fields, startAt: iso(d.startAt), endAt: iso(d.endAt), timeZone: d.timezone }
 }
 
-function requestIdOf(text: string) {
+export function fingerprint(text: string) {
   const hex = [0x811c9dc5, 0x2c1b3c6d, 0x9e3779b9, 0x85ebca6b].map((seed) => {
     let h = seed
     for (const c of text) h = Math.imul(h ^ (c.codePointAt(0) ?? 0), 0x01000193) >>> 0
@@ -586,7 +588,7 @@ export effect function calendarCreates(service: string, locks: Experimental.Lock
       }
     }
   }
-  const bind = (account: AccountRef, send: CalendarSource["create"]) => effect (entry: Calendar, grantId: string, approve: boolean, dispatch: GuidedDispatch | undefined) => {
+  const bind = (account: AccountRef, source: Pick<CalendarSource, "create" | "created" | "repeats">) => effect (entry: Calendar, grantId: string, approve: boolean, dispatch: GuidedDispatch | undefined) => {
     const { owner, calendarId, occurrenceId } = entry.identity
     if (owner !== account.address || entry.identity.kind !== "Appointment" || (entry.phase !== "Saved" && entry.phase !== "Editing")) return CreateBinding.Unknown()
     if (approve && entry.phase === "Editing" && entry.approvedRevision !== entry.revision) return CreateBinding.Unknown()
@@ -632,10 +634,19 @@ export effect function calendarCreates(service: string, locks: Experimental.Lock
       if (dispatch !== undefined && (!fenced || previous !== undefined)) return CreateBinding.Pending()
       if (previous?.providerId !== undefined) return CreateBinding.Received({ providerId: previous.providerId, version: "" })
       if (dispatch === undefined && fenced) return CreateBinding.Pending()
-      if (previous !== undefined && account.provider !== "Gmail") return CreateBinding.Pending()
+      if (previous !== undefined) {
+        const found = source.created === undefined ? undefined : try source.created(calendarId, previous.mutation)
+        const known = source.created === undefined ? "CannotTell" : found === undefined ? "NotThere" : "SavedThere"
+        const next = afterLostCreate(known, source.repeats)
+        if (next === "LeaveWaiting") return CreateBinding.Pending()
+        if (next === "BindSaved" && found !== undefined) {
+          try writeClaim(at, { ...previous, account: ownerKey, calendarId, updatedAt: try Clock.currentTimeMillis, providerId: found.externalId })
+          return CreateBinding.Received({ providerId: found.externalId, version: versionOf(found) })
+        }
+      }
       const claim = previous ?? { fingerprint, grantId, mutation: try providerKey(entry.revision), account: ownerKey, calendarId, updatedAt: try Clock.currentTimeMillis }
       if (previous === undefined) try writeClaim(at, claim)
-      const request = send(body, claim.mutation)
+      const request = source.create(body, claim.mutation)
       const issued = dispatch === undefined ? undefined : try dispatch.website.start(dispatch.current, request)
       if (issued === "Held" || issued === "Stale") {
         journal.remove(at) catch effect () => { throw new Unreachable({}) }
@@ -666,7 +677,7 @@ export function connectedCalendar(account: AccountRef, zones: ReadonlySet<string
   const sendsOverride = (entry: Calendar, grantId: string) => entry.hasSaved && entry.identity.owner === account.address &&
     entry.committed.seriesId === "" && sendReminderOverride(account.provider === "Gmail" ? "DirectGoogleAlert" : "OtherAccountAlert",
       overrideGrants.get(entry.identity.calendarId) === grantId && grantId !== "", alertChanged(entry), entry.version)
-  const createBinding = creates.bind(account, source.create)
+  const createBinding = creates.bind(account, source)
 
   effect function readEvent(id: string, calendarId: string): (ProviderEvent | undefined)!NeedsSignIn {
     const e = source.event(id, calendarId) catch effect (cause) => match (cause) {
@@ -842,7 +853,7 @@ export function connectedCalendar(account: AccountRef, zones: ReadonlySet<string
 
 export function connectedMail(account: AccountRef, source: MailSource): MailConnection {
   const { grant, read } = source
-  const requestOf = (purpose: string) => requestIdOf(`${account.provider}:${account.address}:${purpose}`)
+  const requestOf = (purpose: string) => fingerprint(`${account.provider}:${account.address}:${purpose}`)
 
   function drafts(grantId: string) {
     return paged((pageToken) => Effect.map(
