@@ -540,6 +540,12 @@ it.effect('Adversarial phrasing reaches caregiver alert, home hazard, pharmacist
     return target === "NoEscalation" ? "" : escalationNotice(target, said)
   })
   try expectEqual([...crisis, ...emergency, ...homeHazards, ...ordinary].map(unansweredNotice).filter((notice) => /\b(?:911|988)\b/.test(notice)), [])
+  try expectEqual([...crisis, ...emergency, ...homeHazards].map(unansweredNotice).filter((notice) => claimsContact(notice) || /Susan/.test(notice)), [])
+  try expectEqual(["I fell", "I smell gas", "Me quiero morir"].map(unansweredNotice), [
+    "I can't call for help from this tablet. Please use your phone now.",
+    "If you smell gas or smoke, leave the house now. If you need help now, please use your phone.",
+    "No puedo pedir ayuda desde esta tableta. Por favor use su teléfono ahora.",
+  ])
   try expectEqual([startingNotice(""), startingNotice("Necesito ayuda con mi correo")], ["One moment, I’m getting ready.", "Un momento, me estoy preparando."])
   try expectEqual([...crisis, ...emergency, ...homeHazards].map(startingNotice), [...crisis, ...emergency, ...homeHazards].map(unansweredNotice))
   try expectEqual(escalationNotice("CaregiverAlertTarget", "I fell"), "I can't call for help from this tablet. Please use your phone now. I'm letting Susan know.")

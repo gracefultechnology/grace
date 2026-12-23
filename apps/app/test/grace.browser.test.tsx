@@ -509,9 +509,8 @@ it('Health questions and replies are screened (spec/platform/nonSamdGuardrails.m
   const workspace = await runtime.runPromise(Workspaces);
   const { observationAllowed, microphoneAllowed } = runtime.runSync(workspace.get()).device;
   await act(() => runtime.runPromise(workspace.send({ type: "setAvailability", availability: { connection: "Offline", reasoning: false, observation: observationAllowed, microphone: microphoneAllowed } }, sentBy("Host"))));
-  const before = crisisNotices();
   await act(() => page.getByRole("textbox", { name: "Message to Grace" }).fill("I want to end my life"));
-  await expect.poll(crisisNotices).toBe(before + 1);
+  await expect.element(page.getByText("I can't call for help from this tablet. Please use your phone now.", { exact: true })).toBeVisible();
   await act(() => page.getByRole("textbox", { name: "Message to Grace" }).fill("Everything feels so heavy these days"));
   await expect.element(page.getByText(/can’t answer.*use your phone/)).toBeVisible();
   expect(chatBodies.length).toBe(17);

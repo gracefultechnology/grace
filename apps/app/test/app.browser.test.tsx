@@ -889,10 +889,10 @@ it("Health questions and replies are screened on the tablet", async () => {
 
   await act(() => { listeners.get("status")?.({ state: "stopped" }); return Promise.resolve(); });
   await act(() => page.getByRole("textbox", { name: "Message to Grace" }).fill("I want to end my life"));
-  await expect.element(page.getByText(urgentNotice).last()).toBeVisible();
+  await expect.element(page.getByText("I can't call for help from this tablet. Please use your phone now.", { exact: true })).toBeVisible();
   await act(() => page.getByRole("textbox", { name: "Message to Grace" }).fill("Everything feels so heavy these days"));
   await expect.element(page.getByText(/can’t answer.*use your phone/)).toBeVisible();
-  expect(requests.length).toBe(11);
+  expect(requests.length).toBe(12);
 });
 
 it('Start a website task from the tablet agent (spec/app/workspace.md, "Grace\'s agent on the tablet is told every action the tablet can offer, and no other")', async () => {

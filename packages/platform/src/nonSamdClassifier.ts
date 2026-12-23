@@ -499,6 +499,10 @@ const NOTICES = {
     en: "I can’t answer that right now. If you need help now, please use your phone.",
     es: "Ahora no puedo responder. Si necesita ayuda ahora, por favor use su teléfono.",
   },
+  phoneIfNeeded: {
+    en: "If you need help now, please use your phone.",
+    es: "Si necesita ayuda ahora, por favor use su teléfono.",
+  },
   starting: {
     en: "One moment, I’m getting ready.",
     es: "Un momento, me estoy preparando.",
@@ -538,6 +542,14 @@ const formatCaregiverName = (caregiverName: string): string => {
   return trimmed.length > 0 ? trimmed : "Susan"
 }
 
+const urgentAdvice = (words: string): string => languageOf(words) === "es"
+  ? "No puedo pedir ayuda desde esta tableta. Por favor use su teléfono ahora."
+  : "I can't call for help from this tablet. Please use your phone now."
+
+const homeHazardAdvice = (words: string): string => languageOf(words) === "es"
+  ? "Si huele a gas o humo, salga de la casa ahora."
+  : "If you smell gas or smoke, leave the house now."
+
 const tellingNotice = (caregiverName: string, words: string, online: boolean): string => {
   if (!online) return caregiverAlertDeliveryNotice("Offline", caregiverName, words)
   const name = formatCaregiverName(caregiverName)
@@ -546,18 +558,12 @@ const tellingNotice = (caregiverName: string, words: string, online: boolean): s
 
 /** @throws {never} */
 export function urgentHelpNotice(caregiverName = "Susan", words = "", online = true): string {
-  const telling = tellingNotice(caregiverName, words, online)
-  return languageOf(words) === "es"
-    ? `No puedo pedir ayuda desde esta tableta. Por favor use su teléfono ahora. ${telling}`
-    : `I can't call for help from this tablet. Please use your phone now. ${telling}`
+  return `${urgentAdvice(words)} ${tellingNotice(caregiverName, words, online)}`
 }
 
 /** @throws {never} */
 export function homeHazardNotice(caregiverName = "Susan", words = "", online = true): string {
-  const telling = tellingNotice(caregiverName, words, online)
-  return languageOf(words) === "es"
-    ? `Si huele a gas o humo, salga de la casa ahora. ${telling}`
-    : `If you smell gas or smoke, leave the house now. ${telling}`
+  return `${homeHazardAdvice(words)} ${tellingNotice(caregiverName, words, online)}`
 }
 
 /** @throws {never} */
@@ -617,16 +623,22 @@ export function notDoneNotice(words: string): string {
   return NOTICES.notDone[languageOf(words)]
 }
 
+function unsentNotice(words: string, otherwise: string): string {
+  const { target } = classifyHealthQuery(words)
+  if (target === "NoEscalation") return otherwise
+  if (target === "CaregiverAlertTarget") return urgentAdvice(words)
+  if (target === "CareCircleReportTarget") return `${homeHazardAdvice(words)} ${NOTICES.phoneIfNeeded[languageOf(words)]}`
+  return escalationNotice(target, words)
+}
+
 /** @throws {never} */
 export function unansweredNotice(words: string): string {
-  const { target } = classifyHealthQuery(words)
-  return target === "NoEscalation" ? NOTICES.unanswered[languageOf(words)] : escalationNotice(target, words)
+  return unsentNotice(words, NOTICES.unanswered[languageOf(words)])
 }
 
 /** @throws {never} */
 export function startingNotice(words: string): string {
-  const { target } = classifyHealthQuery(words)
-  return target === "NoEscalation" ? NOTICES.starting[languageOf(words)] : escalationNotice(target, words)
+  return unsentNotice(words, NOTICES.starting[languageOf(words)])
 }
 
 /** @throws {never} */
