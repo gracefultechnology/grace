@@ -356,7 +356,25 @@ pure val eval_witness_sometimesWalkthroughHandedOff = (
 
 The person may pick an amount or type a date on the website instead of saying it (`siteEvent`). The trusted host reports what the form now holds for this bill and the current preparation version, and whether the change came from the person's own taps or typing on the page, as the prototype tells her own input apart from Grace's (`siteEvent`, `axApply`). Only a change the host attributes to the person can become the choice: Grace's own fill, a value the website prefilled or selected by default, and a value the website changed by itself never replace the choice the person made. Terms from the person's own change that differ from the current choice become the choice when they are valid for the task's kind and fit the current facts: for a bill, a valid proposal in the bill's currency, with one of its funding methods, while online payment is allowed and nothing is scheduled or settled. The preparation goes back to preparing the form under a new version, whether or not the earlier form had been verified, so the review never goes ahead with the old choice: only a form that matches the new choice can be verified for review. Any other difference leaves the form unverifiable until it matches the choice or the preparation is blocked. Because the person filled the values herself, Grace does not offer to fill them again. A provider edit cannot accept a calendar clash. Grace takes that answer separately for the currently reviewed visit and time.
 
+Some boxes hide what was typed in them: the host then sees only that she typed in the box for the amount or the day, not what. Before she has answered the fill offer, that alone withdraws it, as if she had said "No, I'll do it", under a new version so that a late yes to the old offer is refused. Her choice is left as it was, and Grace reads the amount from the website's own next page. What Grace herself typed there earlier is never taken for hers.
+
 ```quint
+pure def canNoteHerTyping(b: Prep, expectedVersion: int, by: T::TaskActor): bool =
+  b.phase == Preparing and b.live and b.fillBy == NotAsked and expectedVersion == b.version and by == T::Host
+pure def noteHerTyping(b: Prep, expectedVersion: int, by: T::TaskActor): Prep =
+  { ...b, fillBy: PersonFills, version: b.version + 1 }
+pure def lawHerTypingOnlyWithdrawsTheOffer(b: Prep, expectedVersion: int, fillBy: FillBy, by: T::TaskActor): bool =
+  val noted = noteHerTyping(b, expectedVersion, by)
+  canNoteHerTyping(b, expectedVersion, by) implies
+    (noted.fillBy == PersonFills and noted.choice == b.choice and noted.phase == b.phase and noted.facts == b.facts and
+     not(canDecideFill(noted, fillBy, expectedVersion, T::Person)))
+pure val eval_witness_canNoteHerTyping = (
+  ("begin", K::sampleBillKey, "source", T::Person),
+  ("inspectAccess", { key: K::sampleBillKey, version: 1, access: SignedIn }, T::Host),
+  ("readFacts", { key: K::sampleBillKey, facts: K::sampleBillFacts, evidence: "source", version: 2 }, T::Host),
+  ("confirmFacts", T::Person),
+  ("choose", K::samplePayTerms, T::Person),
+  ("noteHerTyping", 4, T::Host))
 pure def canAdoptFormChoice(b: Prep, formReport: T::ReviewReport, personEdited: bool, by: T::TaskActor): bool =
   (b.phase == Preparing or b.phase == ReadyForReview) and b.live and personEdited and formReport.key == b.key and
   formReport.proposal != b.choice and not(K::acceptsClash(formReport.proposal)) and T::validTerms(b.key.kind, formReport.proposal) and K::termsFit(b.facts, formReport.proposal) and

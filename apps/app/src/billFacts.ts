@@ -167,6 +167,12 @@ export function payShown(elements: readonly PageElement[], pay: Proposal, today:
   return { ...pay, amount: amounts.length === 1 ? amounts[0] : pay.amount, day: days.length === 1 ? days[0] : pay.day };
 }
 
+/** @throws {never} */
+export function hidesHerTyping(elements: readonly PageElement[], typedByGrace: ReadonlySet<string | undefined>): boolean {
+  return elements.some((element) => element.edited === true && element.hasInput === true && element.disabled !== true && !picksAValue(element) &&
+    (element.value ?? "").trim() === "" && billFieldOf(element) !== "OtherField" && !typedByGrace.has(element.id));
+}
+
 const dollars = (cents: number) => `$${Math.floor(cents / 100).toLocaleString("en-US")}.${String(cents % 100).padStart(2, "0")}`;
 const dayWords = (day: number) => new Date(day * 86_400_000).toLocaleDateString("en-US", { timeZone: "UTC", weekday: "long", month: "long", day: "numeric" });
 

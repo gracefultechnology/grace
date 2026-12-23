@@ -1875,6 +1875,52 @@ describe("Grace story-driven QA coverage", () => {
         assert.equal(phase, "Preparing")
       })
     }
+    for (const [id, text] of [["e-amount", "Statement balance $84.20"], ["e-amount", "City Water"], ["e-date", "Statement balance $84.20"]]) {
+      const hidden = { text, elements: [...paymentForm] }
+      provide billWebsite(url, hidden, []) {
+        const bill = try prepareWaterBill(url, "confirmed")
+        if (!bill) return
+        const { guide } = bill
+        const asked = fillOffer(try guide.prepState(), 10)
+        hidden.elements = paymentForm.map((element) => ({ ...element, edited: element.id === id, hasInput: element.id === id }))
+        try guide.observe()
+        for (let turn = 0; turn < 20; turn += 1) try Effect.yieldNow
+        const typing = try guide.prepState()
+        try Effect.try(() => {
+          assert.isDefined(asked, id)
+          assert.equal(typing.fillBy, "PersonFills", id)
+          assert.isUndefined(fillOffer(typing, 10), id)
+          assert.isTrue(typing.choice.tag === "PayTerms" && typing.choice.pay.amount === 8420, id)
+        })
+      }
+    }
+  })
+
+  // spec/app/prep.md, "A choice the person makes on the page itself becomes the choice to check"
+  it.effect("What Grace typed for one choice is not taken for hers when she chooses another", () => effect {
+    const url = "https://utility.example/pay"
+    try TestClock.setTime(Date.UTC(2026, 11, 22, 18))
+    const page = { text: "Statement balance $84.20\nMinimum payment due $35.00", elements: [...paymentForm] }
+    provide billWebsite(url, page, []) {
+      const guide = try readingBill(url)
+      try prepReaches(guide, "Choosing")
+      try guide.confirmPrepFacts()
+      const today = dayOf(Date.UTC(2026, 11, 22, 18))
+      const [first, second] = billChoices(try guide.prepState(), today).map(({ pay }) => pay)
+      if (!first || !second || !validProposal(first) || !validProposal(second)) return assert.fail("Two amounts are offered")
+      try guide.choosePrepTerms({ tag: "PayTerms", pay: first })
+      try guide.decidePrepFill("GraceFills")
+      const filled = try guide.step({ operation: "fill", target: "e-amount", value: "84.20" })
+      try guide.choosePrepTerms({ tag: "PayTerms", pay: second })
+      page.elements = paymentForm.map((element) => ({ ...element, edited: element.id === "e-amount", hasInput: element.id === "e-amount" }))
+      try guide.observe()
+      for (let turn = 0; turn < 20; turn += 1) try Effect.yieldNow
+      const offer = fillOffer(try guide.prepState(), today)
+      try Effect.try(() => {
+        assert.equal(filled.kind, "Applied")
+        assert.match(offer ?? "", /\$35\.00/u)
+      })
+    }
   })
 
   // spec/app/prep.md, "Grace guides to no new payment while the bill is already being paid or nothing is due"

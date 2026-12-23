@@ -24,6 +24,7 @@ import {
   canDisputeFacts,
   canInspectAccess,
   canLearnFunding,
+  canNoteHerTyping,
   canReadFacts,
   graceMayTypeOnBill,
   kindAfterAsking,
@@ -33,7 +34,7 @@ import {
   startsAnotherTask,
 } from "../gen/app__prep.effect.vibe"
 import { siteGraceMayFill, siteGraceMayTap } from "../gen/app__billCues.ts"
-import { billFieldOf, payShown, picksAValue, readBill, typedOnBill } from "./billFacts.ts"
+import { billFieldOf, hidesHerTyping, payShown, picksAValue, readBill, typedOnBill } from "./billFacts.ts"
 import { personOnlyPress, siteElementsOf } from "./billPage.ts"
 import { dayOf } from "./calendarWindow.vibe"
 import {
@@ -959,6 +960,10 @@ effect function followBill(deps: WalkthroughDeps, seen: ObservedPage | undefined
     if (prep.phase !== "NeedsAccess") try report(prep, "SignedOut")
     return
   }
+  // spec/app/prep.md, "A choice the person makes on the page itself becomes the choice to check"
+  const typedByGrace = new Set((try Ref.get(deps.trace)).filter((step) => step.action === "fill" && step.gateVerdict === "allowed").map((step) => step.targetRef))
+  if (canNoteHerTyping(prep, prep.version, "Host") && hidesHerTyping(seen.result.elements, typedByGrace))
+    deps.prep.send({ type: "noteHerTyping", expectedVersion: prep.version }, sentBy("Host")) catch () => undefined
   if (!reading.shown) return
   try Ref.set(deps.billRead, { task: seen.taskId, facts: reading.facts })
   if (prep.phase === "NeedsAccess" || prep.phase === "Blocked") try report(prep, "SignedIn")
