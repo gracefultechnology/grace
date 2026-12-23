@@ -887,10 +887,10 @@ email again erases such a draft first, and saves no second one until the first
 is gone. A reply is the exception: Microsoft makes its draft and the tablet
 can only mark it afterwards, so when the answer to making it was lost the
 tablet cannot find it. That draft was never sent and has none of her words,
-and it can stay in her Outlook drafts. After a lost answer
-to sending it looks at that same email: no longer a draft means sent, and a
-draft still there or nothing found leaves the send unknown. It never asks a
-second time by itself.
+and it can stay in her Outlook drafts. After a lost answer to sending it
+looks at that same email: no longer a draft means sent, and a draft still
+there or nothing found leaves the send unknown. It never asks a second time by
+itself.
 
 ```quint
 type SentProof = FoundSent | FoundDraft | NothingFound

@@ -178,7 +178,7 @@ it.live("an Outlook email tried again after its saving lost its answer erases th
     const box = try Effect.try(() => microsoftMailbox(address))
     const mail = microsoftMail(account, reachOf(box.plugin, account), try KeyValueStore.KeyValueStore)
     const drafts = () => [...box.messages.values()].filter((m) => m.isDraft === true)
-    const failure = (requestId: string, proposal: Proposal) => Effect.flip(mail.begin(requestId, proposal, grantId)) catch () => undefined
+    const failure = effect (requestId: string, proposal: Proposal) => { return Effect.flip(mail.begin(requestId, proposal, grantId)) catch () => undefined }
     box.faults.push({ method: "POST", path: /messages$/, status: 0, saved: true })
     try failure("again", letter("Again"))
     const [first] = drafts()
