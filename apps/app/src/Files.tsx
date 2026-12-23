@@ -4,9 +4,9 @@ import { AppWindow, Button, Dialog, DialogActions, DialogContent, DialogTitle, E
 import { Effect } from "effect";
 import { Camera, ChevronDown, ChevronRight, FileText, Folder, Image as ImageIcon, MessageCircle, Play, Receipt, Search, Share2, Square, Upload, Video, Volume2 } from "lucide-react";
 import { type ComponentProps, useMemo, useState, useTransition } from "react";
-import { answersNeed, anyFile, biggerSize, type DateChoice, enabled, type Event, familyMark, fileAt, type FileDays, type Files as Library, highlightedFile, isPaged, isRefusal, largestSize, narrowedTo, photos as libraryPhotos, refusalLine, type SavedFile, savesScan, scanOpen, shareLine, shortList, smallerSize, takesPage, wholeSize } from "../gen/app__files.ts";
+import { answersNeed, anyFile, biggerSize, type DateChoice, enabled, type Event, familyMark, fileAt, type FileDays, type Files as Library, highlightedFile, isPaged, isRefusal, largestSize, narrowedTo, offersVideoCall, photos as libraryPhotos, refusalLine, type SavedFile, savesScan, scanOpen, shareLine, shortList, smallerSize, takesPage, wholeSize } from "../gen/app__files.ts";
 import type { Setup } from "../gen/app__setup.ts";
-import { primaryHelperNameOf, resolveCircleMemberId } from "./carePlatform.vibe";
+import { primaryHelperNameOf } from "./carePlatform.vibe";
 import { WindowNotice } from "./Notices.tsx";
 import { canImport, fileDays, FileLibrary, type FileSnapshot, senderOf } from "./fileLibrary.vibe";
 import { filesAccount, type Origin } from "./files.vibe";
@@ -284,9 +284,9 @@ function SelectedPhotoView({
   const previous = idle({ type: "movePhoto", direction: -1 }, () => run({ kind: "photo", direction: -1 }));
   const next = idle({ type: "movePhoto", direction: 1 }, () => run({ kind: "photo", direction: 1 }));
   const deleteFailed = model.feedback === "WriteFailed";
-  const sender = origin?.from ?? (selected.origin === "companion" ? selected.account : undefined);
-  const resolvedSenderId = sender ? resolveCircleMemberId(dialogs.care.circle, sender) : undefined;
-  const shareText = shareStatusText(model, dialogs.care.circle);
+  const { circle, remote } = dialogs.care;
+  const sender = origin?.from ?? (selected.origin === "companion" ? memberName(circle, selected.account) : undefined);
+  const shareText = shareStatusText(model, circle);
 
   return (
     <>
@@ -317,18 +317,18 @@ function SelectedPhotoView({
               {model.slideshow ? <Square size={20} aria-hidden /> : <Play size={20} aria-hidden />}
               {model.slideshow ? "Stop slideshow" : "Slideshow"}
             </Button>
-            {dialogs.care.remote.videoCallingEnabled && sender && resolvedSenderId ? (
+            {remote.videoCallingEnabled && offersVideoCall(model, remote.callable) ? (
               <Button
                 variant="plain"
                 size="compact"
                 disabled={!dialogs.online}
                 onClick={() => {
-                  void careActions.run((service) => service.placeCall(resolvedSenderId));
+                  void careActions.run((service) => service.placeCall(selected.account));
                   void send({ type: "visit", destination: "VideoCalling" });
                 }}
               >
                 <Video size={20} aria-hidden />
-                Video call {sender}
+                Video call {memberName(circle, selected.account)}
               </Button>
             ) : null}
           </>

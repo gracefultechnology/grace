@@ -701,6 +701,16 @@ it("Photos and Documents never claim an unreceived share, keep what she opened a
   await press("Slideshow");
   await press("Stop slideshow");
 
+  // spec/app/files.md, "A photo offers Video call only to the family member who sent it, while she can call them"
+  const family = await first.runtime.runPromise(Effect.flatMap(CarePlatform, (care) => care.snapshot()));
+  expect(["Joanne Smith", "Ann"].map((who) => careStep({ kind: "callFamily", who }, family).available)).toEqual([false, true]);
+  await press("Garden.jpg");
+  await expect.element(page.getByText("From Joanne Smith")).toBeVisible();
+  expect(page.getByRole("button", { name: /^Video call / }).query()).toBeNull();
+  await press("Next photo");
+  await expect.element(page.getByText("From Ann")).toBeVisible();
+  await press("Video call Ann");
+  await expect.element(page.getByText(/Calling Ann|Ringing Ann/)).toBeVisible();
   await first.view.dispose();
 
   const second = await start();
