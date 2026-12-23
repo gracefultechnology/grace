@@ -8422,6 +8422,8 @@ function notSetUpSheet() {
   return sheetFrame('Set up for her', off.length ? `<div class="gx-cp-section">${off.map(serviceRow).join('')}</div>` : `<div class="gx-cp-calm"><i>${axi('check', 18, 3)}</i>Everything is set up</div>`);
 }
 
+const tabletVolume = () => (X.muted ? 0 : X.vol);
+
 function momPage() {
   const about = [['pin', 'Address', LAYER.home.line], ['users', 'Doctor', 'Dr. Patel · Main St Clinic'], ['alert', 'Allergies', 'Penicillin']];
   const plan = PLANS.find((entry) => entry.id === phone.plan);
@@ -8433,7 +8435,7 @@ function momPage() {
     ? section(`How ${her()} gets help`, `${segment('Care plan', PLANS.map((entry) => [entry.id, entry.label]), phone.plan, 'cp-plan')}<p class="gx-cp-note">${esc(plan.meaning(her()))}</p>${waiting}${row({ key: 'cp-page:limits', lead: tile('coins'), title: 'Spending limits', detail: limitsDetail() })}`)
     : section('Spending & approvals', row({ key: 'cp-page:limits', lead: tile('coins'), title: 'Spending limits', detail: limitsDetail() }));
   return `${backButton('People', 'cp-page:')}<div class="gx-cp-profile">${herPhoto(112)}<h1>${esc(her())}</h1><p>${esc(HER_FULL_NAME)}</p></div>
-${section(`About ${her()}`, about.map(([icon, label, text]) => row({ lead: tile(icon), title: text, detail: label })).join('') + row({ key: 'cp-page:tablet-settings', lead: tile('gear'), title: 'Tablet settings & saved details', detail: `Text: ${X.ts} · Volume: ${X.vol}%` }))}
+${section(`About ${her()}`, about.map(([icon, label, text]) => row({ lead: tile(icon), title: text, detail: label })).join('') + row({ key: 'cp-page:tablet-settings', lead: tile('gear'), title: 'Tablet settings & saved details', detail: `Text: ${X.ts} · Volume: ${tabletVolume()}%` }))}
 ${planSection}
 ${section('Her things', notSetUpRow() + row({ key: 'cp-sheet:send', lead: tile('share'), title: `Send to ${her()}`, detail: 'Photos, videos, radio and shows' }) + row({ key: 'cp-sheet:documents', lead: tile('file'), title: 'Documents', detail: `${shared} shared with you` }) + row({ key: 'cp-sheet:activity', lead: tile('activity'), title: 'Activity', detail: latest ? latest.text : `Talked to Grace ${ago(phone.talkedAt)}` }))}
 `;
@@ -8442,7 +8444,7 @@ ${section('Her things', notSetUpRow() + row({ key: 'cp-sheet:send', lead: tile('
 function tabletSettingsPage() {
   const sizes = [['Normal', 'Normal'], ['Larger', 'Larger'], ['Largest', 'Largest']];
   return `${backButton(her(), 'cp-page:mom')}<h1 class="gx-cp-title">Tablet settings</h1>
-${section('Display & sound', `${segment('Text size', sizes, X.ts, 'cp-tablet-ts')}${row({ lead: tile('bell'), title: 'Tablet volume', side: stepper('Volume', `${X.vol}%`, 'cp-tablet-vol') })}`)}
+${section('Display & sound', `${segment('Text size', sizes, X.ts, 'cp-tablet-ts')}${row({ lead: tile('bell'), title: 'Tablet volume', side: stepper('Volume', `${tabletVolume()}%`, 'cp-tablet-vol') })}`)}
 ${section('Saved home address', `<input class="gx-cp-field" data-cp-field="homeAddress" placeholder="Home address" aria-label="Home address" autocomplete="off" value="${esc(LAYER.home.line)}"><p class="gx-cp-note">Syncs live with ${esc(herPossessive())} tablet.</p>`)}`;
 }
 
@@ -9302,7 +9304,8 @@ LAYER.act('cp-tablet-ts', (size) => {
   X.ts = size;
 });
 LAYER.act('cp-tablet-vol', (step) => {
-  X.vol = Math.max(0, Math.min(100, (X.vol || 70) + 10 * Number(step)));
+  X.vol = Math.max(0, Math.min(100, tabletVolume() + 10 * Number(step)));
+  X.muted = X.vol === 0;
 });
 LAYER.act('cp-reminder-done', (value) => {
   const [id] = value.split(':');

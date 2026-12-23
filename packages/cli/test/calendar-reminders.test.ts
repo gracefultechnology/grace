@@ -16,7 +16,7 @@ async function press(surface: Locator, name: string, action: string, source = st
 }
 
 type PrototypeWindow = {
-  GraceCore: { X: { cal: { events: { id: number | string; title: string; day: Date }[] } }; D0: Date; S: { view: string; g: { text?: string; state: string } | null } };
+  GraceCore: { X: { vol: number; muted: boolean; cal: { events: { id: number | string; title: string; day: Date }[] } }; D0: Date; S: { view: string; g: { text?: string; state: string } | null } };
   LAYER: { problems: string[]; open: (id: string) => void; run: (name: string, value: string) => void; need: { (name: "hazard"): { kindOf: (words: string) => string | null }; (name: "rides"): { list: () => { id: number }[]; approve: (id: number) => boolean }; (name: "reminders"): { plans: () => { title: string; schedule: string }[] } } };
 };
 
@@ -596,5 +596,30 @@ test("Grace names the days her calendar shows", async () => {
   await inPrototype({ ...morning, fixedTimeUtc: "2026-12-22T09:45:00Z" }, async (page) => {
     await say(page, "What’s on my calendar?");
     await answer(page).toMatch(/Wednesday.* at 10 am: Dr\. Patel.*Friday at 12 pm: lunch with Susan/);
+  });
+}, 120_000);
+
+// spec/app/preferences.md, "Story: Adjust Grace without losing my choices"
+test("Turning the tablet's sound down from Susan's phone stops at silent, and up brings it back", async () => {
+  await inPrototype(morning, async (page) => {
+    const sound = () => page.evaluate(() => {
+      const { vol, muted } = (window as unknown as PrototypeWindow).GraceCore.X;
+      return { vol, muted };
+    });
+    const phone = susansPhone(page);
+    const press = (which: "less" | "more") => phone.getByRole("button", { name: `Volume: ${which}`, exact: true }).click();
+    await onSusansPhone(page, "cp-tab", "people");
+    await onSusansPhone(page, "cp-page", "tablet-settings");
+    for (let step = 0; step < 6; step++) await press("less");
+    expect(await sound()).toEqual({ vol: 0, muted: true });
+    await press("less");
+    expect(await sound()).toEqual({ vol: 0, muted: true });
+    await press("more");
+    expect(await sound()).toEqual({ vol: 10, muted: false });
+    await press("more");
+    await page.locator('#rail [data-rail="Volume"]').click();
+    await page.locator("#axPop").getByRole("button", { name: "Mute", exact: true }).click();
+    await press("less");
+    expect(await sound()).toEqual({ vol: 0, muted: true });
   });
 }, 120_000);
