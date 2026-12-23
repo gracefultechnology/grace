@@ -227,8 +227,10 @@ it("Pairing from NotConnected transitions live, persists session, and removes cl
   await expect.element(page.getByText("Susan invited you to Margaret's circle")).toBeVisible();
   await expect.element(page.getByText("Can see Margaret's screen")).toBeVisible();
   await page.getByRole("button", { name: "Join" }).click();
-  await page.getByRole("button", { name: "Choose photo" }).click();
-  await page.getByRole("button", { name: "Save photo" }).click();
+  await expect.element(page.getByText("Margaret sees your initials when you ask to join and when you call. Adding a photo isn’t offered yet.")).toBeVisible();
+  await expect.element(page.getByRole("button", { name: /photo/i })).not.toBeInTheDocument();
+  await expect.element(page.getByLabelText(/photo/i)).not.toBeInTheDocument();
+  await page.getByRole("button", { name: "Continue", exact: true }).click();
   await expect.element(page.getByRole("heading", { name: "Waiting for Margaret" })).toBeVisible();
   await runtime.runPromise(
     Effect.flatMap(PairingMachine, (m) => m.send({ type: "seniorAnswerJoin", yes: false }, testSender("SeniorTablet"))),
@@ -619,7 +621,10 @@ it("My page manages Care Circle, Services, Bills limits, Quiet Hours and Media",
     ),
   );
 
+  await expect.element(page.getByLabelText(/photo/i)).not.toBeInTheDocument();
   await page.getByRole("button", { name: "You — My page" }).click();
+  await expect.element(page.getByText("What my phone calls her")).toBeVisible();
+  await expect.element(page.getByLabelText(/photo/i)).not.toBeInTheDocument();
   await expect.element(page.getByText("Grace: something at home needs you")).toBeVisible();
   expect(document.body.textContent).not.toMatch(/Lisinopril/);
   await expect.element(page.getByText("The current services and limits aren’t loaded yet.")).toBeVisible();

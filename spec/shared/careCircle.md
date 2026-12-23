@@ -501,6 +501,8 @@ pure val eval_witness_sometimesAccessRaisedBySenior = (
 > good photo of my mother for her calling photo, which she uses only if she says yes
 > on her tablet.
 
+Adding a photo from the Companion, one's own or one offered for the senior, is not offered yet: the phone does not send the picture itself.
+
 ### A calling photo changes only from that person's own confirmed upload
 
 Each active member sets only their own photo, and only after the enclave has stored it and returned its hash; the circle then holds that hash, which every device shows by.

@@ -7,15 +7,12 @@ import {
   DialogActions,
   DialogContent,
   DialogTitle,
-  Input,
-  Label,
   SignalBadge,
 } from "@repo/ui";
 import { Exit } from "effect";
-import { Bell, CalendarDays, Camera, Check, Monitor, Phone, Send, Video } from "lucide-react";
+import { Bell, CalendarDays, Check, Monitor, Phone, Send, Video } from "lucide-react";
 import { useState } from "react";
 import type { OutcomeWord } from "../../gen/app__calendar.ts";
-import type { CompanionPairing } from "../../gen/companion.ts";
 import {
   hazardRowWords,
   heroLine,
@@ -55,7 +52,6 @@ import {
   formatOrderTotal,
   formatProName,
   formatVendorChannel,
-  hashPhotoFile,
   resolveMemberId,
   roleIn,
   type BillCoSignItem,
@@ -73,7 +69,6 @@ import {
   useBillPaySelector,
   useCareCircleSelector,
   useDeliveriesSelector,
-  usePairingSelector,
   useRidesSelector,
   useSeniorLabel,
   useServicesSelector,
@@ -85,7 +80,6 @@ import {
 
 const selectToday = (today: TodayDigest) => today;
 const selectCircle = (circle: CareCircle) => circle;
-const selectPairing = (pairing: CompanionPairing) => pairing;
 const selectRides = (rides: Rides) => rides;
 const selectDeliveries = (deliveries: Deliveries) => deliveries;
 const selectServices = (services: Services) => services;
@@ -564,7 +558,6 @@ function TodayHeroHeader({
 }
 
 function TodayExtraDialogs({
-  label,
   nameForHer,
   today,
   todayEntries,
@@ -576,12 +569,7 @@ function TodayExtraDialogs({
   onMarkDone,
   onOpenCalendar,
   onVideoCall,
-  photoDialogOpen,
-  onPhotoDialogChange,
-  busy,
-  run,
 }: {
-  readonly label: string;
   readonly nameForHer: string;
   readonly today: TodayDigest;
   readonly todayEntries: Readonly<Record<number, TodaySource>>;
@@ -593,14 +581,7 @@ function TodayExtraDialogs({
   readonly onMarkDone: (seqNum: number) => void;
   readonly onOpenCalendar?: () => void;
   readonly onVideoCall: (() => void) | undefined;
-  readonly photoDialogOpen: boolean;
-  readonly onPhotoDialogChange: (open: boolean) => void;
-  readonly busy: boolean;
-  readonly run: ReturnType<typeof useActionFeedback>["run"];
 }) {
-  const [nudgePhotoHash, setNudgePhotoHash] = useState("");
-  const [nudgePhotoName, setNudgePhotoName] = useState("");
-
   return (
     <>
       <Dialog open={selectedReminder !== null} onOpenChange={(open) => { if (!open) onCloseReminder(); }}>
@@ -683,53 +664,6 @@ function TodayExtraDialogs({
           </DialogActions>
         </DialogContent>
       </Dialog>
-
-      <Dialog open={photoDialogOpen} onOpenChange={onPhotoDialogChange}>
-        <DialogContent closeLabel="Close photo upload">
-          <DialogTitle>Add your calling photo</DialogTitle>
-          <p className="m-0 text-detail text-muted-foreground">
-            {label || "She"} will see this photo whenever you call.
-          </p>
-          <div className="flex flex-col gap-1.5">
-            <Label htmlFor="nudge-photo-file">Choose a photo</Label>
-            <Input
-              id="nudge-photo-file"
-              type="file"
-              accept="image/*"
-              capture="user"
-              className="block min-h-12 w-full rounded-tile border border-border bg-panel px-3 py-2.5 text-detail text-foreground"
-              onChange={(event) => {
-                const file = event.currentTarget.files?.[0];
-                if (!file) return;
-                setNudgePhotoName(file.name);
-                setNudgePhotoHash(hashPhotoFile(file));
-              }}
-            />
-            {nudgePhotoName ? <span className="text-detail text-muted-foreground">Selected: {nudgePhotoName}</span> : null}
-          </div>
-          <DialogActions>
-            <Button
-              variant="prominent"
-              size="md"
-              loading={busy}
-              disabled={busy || nudgePhotoHash === ""}
-              className="min-h-12 rounded-full text-control font-bold"
-              onClick={() => {
-                void run((shell) => shell.storeCallingPhoto(nudgePhotoHash)).then((exit) => {
-                  if (Exit.isSuccess(exit)) {
-                    setNudgePhotoHash("");
-                    setNudgePhotoName("");
-                    onPhotoDialogChange(false);
-                  }
-                });
-              }}
-            >
-              <Camera aria-hidden size={18} />
-              Save photo
-            </Button>
-          </DialogActions>
-        </DialogContent>
-      </Dialog>
     </>
   );
 }
@@ -775,7 +709,6 @@ export function TodayTab({ onOpenCalendar }: { readonly onOpenCalendar?: () => v
   const session = useSession();
   const today = useTodayDigestSelector(selectToday);
   const circle = useCareCircleSelector(selectCircle);
-  const pairing = usePairingSelector(selectPairing);
   const rides = useRidesSelector(selectRides);
   const deliveries = useDeliveriesSelector(selectDeliveries);
   const services = useServicesSelector(selectServices);
@@ -793,7 +726,6 @@ export function TodayTab({ onOpenCalendar }: { readonly onOpenCalendar?: () => v
   const [selectedSeq, setSelectedSeq] = useState<number | null>(null);
   const [sendOpen, setSendOpen] = useState(false);
   const [pairingOpen, setPairingOpen] = useState(false);
-  const [photoDialogOpen, setPhotoDialogOpen] = useState(false);
 
   if (!areaConnected(session, "today")) {
     return (
@@ -843,23 +775,6 @@ export function TodayTab({ onOpenCalendar }: { readonly onOpenCalendar?: () => v
         onSeeScreen={() => void run((shell) => shell.startVideoCall(true, "screen-help"))}
         onSend={() => setSendOpen(true)}
       />
-
-      {pairing.stage === "Paired" && !pairing.hasPhoto && pairing.photoNudgeCount === 1 ? (
-        <div className="flex flex-wrap items-center justify-between gap-2 rounded-row border border-border bg-info-soft px-4 py-3">
-          <span className="text-detail font-semibold text-foreground">
-            {label || "She"} saw your initials on this call.
-          </span>
-          <Button
-            variant="outline"
-            size="sm"
-            className="min-h-11 rounded-full"
-            onClick={() => setPhotoDialogOpen(true)}
-          >
-            <Camera aria-hidden size={15} />
-            Add photo
-          </Button>
-        </div>
-      ) : null}
 
       <section aria-label="Needs you" className="flex flex-col gap-2">
         <h2 className="m-0 text-body font-bold text-foreground">Needs you</h2>
@@ -966,7 +881,6 @@ export function TodayTab({ onOpenCalendar }: { readonly onOpenCalendar?: () => v
       </section>
 
       <TodayExtraDialogs
-        label={label}
         nameForHer={nameForHer}
         today={today}
         todayEntries={uiMeta.todayEntries}
@@ -982,10 +896,6 @@ export function TodayTab({ onOpenCalendar }: { readonly onOpenCalendar?: () => v
         }}
         onOpenCalendar={onOpenCalendar}
         onVideoCall={videoCall("reminder")}
-        photoDialogOpen={photoDialogOpen}
-        onPhotoDialogChange={setPhotoDialogOpen}
-        busy={busy}
-        run={run}
       />
 
       <NowDetailDialog

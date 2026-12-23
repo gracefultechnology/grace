@@ -627,9 +627,3 @@ export function formatIsoTimestamp(iso: string): string {
     minute: "2-digit",
   });
 }
-
-/** @throws {never} */
-export function hashPhotoFile(file: { readonly name: string; readonly size: number; readonly lastModified: number }): string {
-  const clean = file.name.trim().toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "photo";
-  return `photo-${clean}-${file.size}-${file.lastModified}`;
-}

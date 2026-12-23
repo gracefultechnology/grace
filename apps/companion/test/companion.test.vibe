@@ -1088,7 +1088,7 @@ it.effect(
 
         try shell.openInvite("JOIN42")
         try shell.joinCircle()
-        try shell.storeCallingPhoto("photo-hash-1")
+        try shell.skipPairingPhoto()
         try pairing.send({ type: "seniorAnswerJoin", yes: false }, testSender("SeniorTablet"))
         try shell.askAgainToJoin()
         const secondAskRefused = try exit(shell.askAgainToJoin())
@@ -1162,7 +1162,9 @@ it.effect(
           assert.strictEqual(cleared.pushPermission, "default")
           assert.strictEqual(cleared.pushTokenRegistered, false)
           assert.strictEqual(callsHerFor(circleAfter, "primary"), "Mom")
-          assert.strictEqual(personOf(circleAfter, "primary").photo.tag, "PhotoRef")
+          assert.strictEqual(personOf(circleAfter, "primary").photo.tag, "NoPhoto")
+          assert.deepStrictEqual(Object.keys(shell).filter((name) => /photo/i.test(name)), ["skipPairingPhoto"])
+          assert.strictEqual(fixture.bodies.some((body) => /"(setPhoto|photoStored|offerSeniorPhoto)"/.test(JSON.stringify(body))), false)
           assert.strictEqual(todayHydrated.seniorName, "Margaret")
           assert.strictEqual(afterRemoveSession.kind, "NotConnected")
           assert.strictEqual(afterRemovePairing.stage, "Unpaired")
@@ -1727,8 +1729,6 @@ it.effect(
         })
         try shell.revokeCircleMember("david")
         try shell.chooseCallsHer("Mom")
-        try shell.setMyCallingPhoto("susan-photo-1")
-        try shell.offerSeniorPhoto("margaret-photo-1")
 
         try circle.send({ type: "reportHomeHazard", kind: "GasSmell" }, testSender("SeniorOwner"))
         try today.send({ type: "raiseNeed", kind: "HazardNeed", refId: "hazard-1", atMin: 581 }, testSender("CloudRelay"))

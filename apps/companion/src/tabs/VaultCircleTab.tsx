@@ -12,7 +12,7 @@ import {
   SignalBadge,
 } from "@repo/ui";
 import { Exit } from "effect";
-import { ArrowLeft, Camera, ChevronRight, Fingerprint, Lock, Pencil, Send, Smartphone, Trash2 } from "lucide-react";
+import { ArrowLeft, ChevronRight, Fingerprint, Lock, Pencil, Send, Smartphone, Trash2 } from "lucide-react";
 import { useState, type ChangeEvent } from "react";
 import type { CompanionPairing } from "../../gen/companion.ts";
 import { vaultGateOpen } from "../../gen/companion__vaultManager.ts";
@@ -20,7 +20,6 @@ import { personOf, type CareCircle } from "../../gen/shared__careCircle.ts";
 import {
   EDITOR_ROLES,
   areaConnected,
-  hashPhotoFile,
   resolveMemberId,
   roleIn,
   type CompanionAboutHerState,
@@ -197,20 +196,16 @@ function AboutHerSection({
 
 function MyPagePersonalCards({
   seniorLabel,
-  mePhotoSaved,
   nameChoices,
   busy,
   run,
 }: {
   readonly seniorLabel: string;
-  readonly mePhotoSaved: boolean;
   readonly nameChoices: readonly string[];
   readonly busy: boolean;
   readonly run: ReturnType<typeof useActionFeedback>["run"];
 }) {
   const [callsHerDraft, setCallsHerDraft] = useState("");
-  const [myPhotoHash, setMyPhotoHash] = useState("");
-  const [myPhotoName, setMyPhotoName] = useState("");
 
   return (
     <>
@@ -253,67 +248,6 @@ function MyPagePersonalCards({
             }}
           >
             Save name
-          </Button>
-        </div>
-      </section>
-
-      <section aria-label="My calling photo" className="flex flex-col gap-3 rounded-card border border-border bg-card p-5 shadow-float">
-        <div className="flex items-center justify-between gap-2">
-          <h2 className="m-0 text-body font-bold text-foreground">My calling photo</h2>
-          <SignalBadge tone={mePhotoSaved ? "ok" : "neutral"} size="sm">
-            {mePhotoSaved ? "Saved" : "Not added"}
-          </SignalBadge>
-        </div>
-        <div className="flex flex-col gap-2">
-          <Label htmlFor="my-photo-file">Choose a calling photo</Label>
-          <div className="flex flex-wrap gap-2">
-            <Input
-              id="my-photo-file"
-              type="file"
-              accept="image/*"
-              capture="user"
-              className="block min-h-12 flex-1 rounded-tile border border-border bg-panel px-3 py-2.5 text-detail text-foreground"
-              onChange={(event) => {
-                const file = event.currentTarget.files?.[0];
-                if (!file) return;
-                setMyPhotoName(file.name);
-                setMyPhotoHash(hashPhotoFile(file));
-              }}
-            />
-            <Button
-              variant="outline"
-              size="md"
-              className="min-h-12 rounded-full"
-              onClick={() => {
-                void run((shell) => shell.pickCallingPhoto()).then((exit) => {
-                  if (Exit.isSuccess(exit) && exit.value.trim() !== "") {
-                    setMyPhotoHash(exit.value);
-                  }
-                });
-              }}
-            >
-              <Camera aria-hidden size={16} />
-              Choose photo
-            </Button>
-          </div>
-          {myPhotoName ? <span className="text-detail text-muted-foreground">Selected: {myPhotoName}</span> : null}
-          <Button
-            variant="outline"
-            size="md"
-            loading={busy}
-            disabled={busy || myPhotoHash.trim() === ""}
-            className="min-h-12 self-start rounded-full"
-            onClick={() => {
-              void run((shell) => shell.setMyCallingPhoto(myPhotoHash)).then((exit) => {
-                if (Exit.isSuccess(exit)) {
-                  setMyPhotoHash("");
-                  setMyPhotoName("");
-                }
-              });
-            }}
-          >
-            <Camera aria-hidden size={16} />
-            Save photo
           </Button>
         </div>
       </section>
@@ -455,7 +389,6 @@ export function VaultCircleTab() {
 
           <MyPagePersonalCards
             seniorLabel={seniorLabel}
-            mePhotoSaved={me.photo.tag === "PhotoRef"}
             nameChoices={nameChoices}
             busy={busy}
             run={run}

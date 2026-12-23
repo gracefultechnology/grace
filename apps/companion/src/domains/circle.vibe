@@ -13,10 +13,8 @@ import {
   canCloseHelpAlert,
   canCloseHomeHazard,
   canInviteMember,
-  canOfferSeniorPhoto,
   canRequestManagedPlan,
   canRevokeMember,
-  canSetPhoto,
   canSetScreenControl,
   canSetScreenView,
   type ActorRole,
@@ -212,25 +210,6 @@ export function makeCircleActions(
       )
       try enclave.syncCircleAction({ action: "chooseCallsHer", memberId, word: trimmed })
       try circle.send({ type: "chooseCallsHer", memberId, word: trimmed }, by)
-    },
-    effect setMyCallingPhoto(hash: string) {
-      const by = try actorFor(sessionSvc, "circle", ALL_CAREGIVER_ROLES)
-      const currentCircle = try circle.get()
-      const memberId = resolveMemberId(try sessionSvc.get(), currentCircle)
-      const trimmed = hash.trim()
-      try ensureAllowed(canSetPhoto(currentCircle, memberId, trimmed, by), "Choose a new photo first.")
-      try enclave.syncCircleAction({ action: "setPhoto", memberId, hash: trimmed })
-      try circle.send({ type: "setPhoto", memberId, hash: trimmed }, by)
-    },
-    effect offerSeniorPhoto(hash: string) {
-      const by = try actorFor(sessionSvc, "circle", PRIMARY_ROLES)
-      const trimmed = hash.trim()
-      try ensureAllowed(
-        canOfferSeniorPhoto(try circle.get(), trimmed, by),
-        "Choose a new photo to offer her.",
-      )
-      try enclave.syncCircleAction({ action: "offerSeniorPhoto", hash: trimmed })
-      try circle.send({ type: "offerSeniorPhoto", hash: trimmed }, by)
     },
     effect closeHomeHazard() {
       const by = try actorFor(sessionSvc, "circle", PRIMARY_ROLES)
