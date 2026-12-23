@@ -4,6 +4,7 @@ import {
   vaultClearSession,
   vaultLoadSession,
 } from "../../gen/companion.effect.vibe"
+import type { CareCircle } from "../../gen/shared__careCircle.effect.vibe"
 import { sessionSender } from "../actors.auth.vibe"
 import {
   NOT_CONNECTED,
@@ -47,6 +48,12 @@ export service CompanionSession {
 export service HouseholdResetter {
   static readonly key = "@repo/companion/HouseholdResetter"
   wipeAll(): void!!
+}
+
+// spec/shared/careCircle.md, "Story: Invite and verify members of the senior's care circle"
+export service HouseholdRecords {
+  static readonly key = "@repo/companion/HouseholdRecords"
+  replaceCircle(saved: CareCircle): void!!
 }
 
 export effect function savePersistedCompanionSession(

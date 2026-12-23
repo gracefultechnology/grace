@@ -86,7 +86,7 @@ import {
 } from "./companionTypes.ts"
 import { CalendarMetaStore, installCalendar, installReminders, makeCalendarActions } from "./domains/calendar.vibe"
 import { CallMediaStore, makeCallingActions, pollCallingWhileActive } from "./domains/calling.vibe"
-import { makeCircleActions } from "./domains/circle.vibe"
+import { makeCircleActions, receiveCircle } from "./domains/circle.vibe"
 import { makeDocumentActions } from "./domains/documents.vibe"
 import { MediaShareStore, makeMediaActions } from "./domains/media.vibe"
 import { NotificationPrefsStore, makeNotificationActions, receiveNotifications, receivePlanWatches } from "./domains/notifications.vibe"
@@ -96,6 +96,7 @@ import { AboutHerStore, BillCoSignStore, makeServicesHubActions } from "./domain
 import { makeTodayActions, makeTodaySync, type TodaySync } from "./domains/today.vibe"
 import {
   CompanionSession,
+  HouseholdRecords,
   HouseholdResetter,
   IdentityStore,
   companionSessionLive,
@@ -170,6 +171,7 @@ function makeOperatorAndHydrationActions(
   callMediaStore: ReactiveStore<CompanionCallMediaState>,
   enclave: EnclaveClient.Shape,
   todaySync: TodaySync,
+  records: HouseholdRecords.Shape,
   videoCallingEnabled: boolean,
   loadStations: () => void!unknown,
 ) {
@@ -184,7 +186,7 @@ function makeOperatorAndHydrationActions(
       if (stationsLoaded) hydrated = true
 
       const circleSnap = enclave.fetchCircle() catch effect () => undefined
-      if (circleSnap !== undefined) {
+      if (circleSnap !== undefined && (try receiveCircle(sessionSvc, records, todaySync, session, circleSnap))) {
         hydrated = true
       }
 
@@ -377,6 +379,7 @@ effect function makeResettable<S, M extends { readonly changes: Stream.Stream<S>
   initial: S,
   build: (load: () => S!!, keep: (next: S) => void!!) => M!!,
   resets: Array<() => void!!>,
+  onReady?: (replace: (saved: S) => void!!) => void,
 ): M!! {
   const ref = try SubscriptionRef.make<S>(initial)
   const machine = try build(
@@ -384,6 +387,7 @@ effect function makeResettable<S, M extends { readonly changes: Stream.Stream<S>
     (next) => SubscriptionRef.set(ref, next),
   )
   resets.push(() => SubscriptionRef.set(ref, initial))
+  onReady?.((saved) => SubscriptionRef.set(ref, saved))
   return {
     ...machine,
     changes: SubscriptionRef.changes(ref),
@@ -396,6 +400,7 @@ const companionShellLive = (bridge: CompanionNativeBridge, enablePolling: boolea
     effect {
       const sessionSvc = try CompanionSession
       const resetter = try HouseholdResetter
+      const records = try HouseholdRecords
       const enclave = try EnclaveClient
       const identityClient = try CompanionIdentityClient
       const pairing = try PairingMachine
@@ -420,7 +425,8 @@ const companionShellLive = (bridge: CompanionNativeBridge, enablePolling: boolea
       const callMediaStore = (try CallMediaStore).store
       const identityStore = (try IdentityStore).store
 
-      const circleActions = makeCircleActions(sessionSvc, today, circle, enclave)
+      const todaySync = try makeTodaySync(sessionSvc, today, uiMetaStore, calendarMetaStore)
+      const circleActions = makeCircleActions(sessionSvc, today, circle, enclave, records, todaySync)
       const mediaActions = makeMediaActions(sessionSvc, mediaStore, circle, enclave)
       const pairingActions = makePairingActions(
         sessionSvc,
@@ -435,7 +441,6 @@ const companionShellLive = (bridge: CompanionNativeBridge, enablePolling: boolea
         circleActions.hydrateHousehold,
       )
       const calendarActions = makeCalendarActions(sessionSvc, calendar, rides, uiMetaStore, calendarMetaStore, enclave)
-      const todaySync = try makeTodaySync(sessionSvc, today, uiMetaStore, calendarMetaStore)
       const operatorAndHydration = makeOperatorAndHydrationActions(
         sessionSvc,
         today,
@@ -447,6 +452,7 @@ const companionShellLive = (bridge: CompanionNativeBridge, enablePolling: boolea
         callMediaStore,
         enclave,
         todaySync,
+        records,
         videoCallingEnabled,
         mediaActions.loadStations,
       )
@@ -574,6 +580,10 @@ export function companionApplication(options: CompanionOptions = {}) {
     },
   }
 
+  const records: { -readonly [K in keyof HouseholdRecords.Shape]: HouseholdRecords.Shape[K] } = {
+    replaceCircle: () => Effect.void,
+  }
+
   const domainMachinesLayer = Layer.mergeAll(
     Layer.effect(PairingMachine, makeResettable(pairingInitial, pairingMachineOver, resets)),
     Layer.effect(TodayDigestMachine, makeResettable(todayInitial, todayDigestMachineOver, resets)),
@@ -581,12 +591,13 @@ export function companionApplication(options: CompanionOptions = {}) {
     Layer.effect(VaultManagerMachine, makeResettable(vaultInitial, vaultManagerMachineOver, resets)),
     Layer.effect(NotificationsMachine, makeResettable(notificationsInitial, notificationsMachineOver, resets)),
     Layer.effect(CallingMachine, makeResettable(callingInitial, callingMachineOver, resets)),
-    Layer.effect(CareCircleMachine, makeResettable(circleInitial, careCircleMachineOver, resets)),
+    Layer.effect(CareCircleMachine, makeResettable(circleInitial, careCircleMachineOver, resets, (replace) => { records.replaceCircle = replace })),
     Layer.effect(RidesMachine, makeResettable(ridesInitial, ridesMachineOver, resets)),
     Layer.effect(DeliveriesMachine, makeResettable(deliveriesInitial, deliveriesMachineOver, resets)),
     Layer.effect(ServicesMachine, makeResettable(servicesInitial, servicesMachineOver, resets)),
     Layer.effect(BillPayMachine, makeResettable(billPayInitial, billPayMachineOver, resets)),
     Layer.succeed(HouseholdResetter, resetter),
+    Layer.succeed(HouseholdRecords, records),
   )
 
   const getToken = () => {

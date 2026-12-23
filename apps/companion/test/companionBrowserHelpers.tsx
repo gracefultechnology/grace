@@ -5,6 +5,7 @@ import { expect, onTestFinished } from "vitest";
 import { page } from "vitest/browser";
 import { Schemas as CompanionSchemas } from "../gen/companion.effect.vibe";
 import { Schemas as CallingSchemas } from "../gen/shared__calling.effect.vibe";
+import { initial as circleInitial, roleOf, statusOf, type CareCircle } from "../gen/shared__careCircle.ts";
 import { App } from "../src/App.tsx";
 import { testSender } from "../src/actors.auth.vibe";
 import {
@@ -25,10 +26,12 @@ import {
 } from "../src/enclaveClient.vibe";
 import type { WebsiteBillReview } from "../src/companionTypes.ts";
 import { primeCompanion } from "../src/useCompanion.ts";
+import { savedCircle } from "./nativeBridge.fixture.ts";
 
 export type TestCallingSnapshot = Omit<EnclaveCallingSnapshot, "enclaveAck">;
 
 export interface TestEnclaveOverrides {
+  readonly circle?: CareCircle;
   readonly websiteBill?: WebsiteBillReview;
   readonly onWebsiteBill?: (requestId: string, approve: boolean) => WebsiteBillReview;
   readonly auditRecords?: readonly EnclaveAuditChainRecord[];
@@ -50,148 +53,164 @@ export function makeCompanionTestEnclave(overrides: TestEnclaveOverrides = {}) {
     roomName: "room-margaret",
     token: "lk-test-tok",
   };
-  return Layer.succeed(EnclaveClient, {
-    appendAudit: () => Effect.void,
-    fetchAuditChain: () => Effect.succeed(auditRecords),
-    fetchAuditChainDetails: () =>
-      Effect.succeed({
-        records: auditRecords,
-        verified: true,
-        retentionMinDays: 2192,
-        headHashHex: auditRecords.at(-1)?.entryHashHex ?? "hash0",
-      }),
-    changeCarePlan: () => Effect.void,
-    fetchCircle: () => Effect.succeed({ householdId: "household-1", carePlan: "Independent", members: [] }),
-    syncCircleAction: (payload) =>
-      Effect.succeed({
-        householdId: "household-1",
-        action: payload.action,
-        enclaveAck: mintEnclaveAck("/api/product/enclave/circle"),
-      }),
-    lookupInvite: (code) =>
-      Effect.succeed({
-        code,
-        inviteToken: `tok-${code}`,
-        inviteId: `inv-${code}`,
-        householdId: "household-1",
-        invitedBy: "Susan",
-        firstName: "Margaret",
-        memberId: "primary",
-        role: "PrimaryCaregiver",
-        grants: Schema.decodeUnknownSync(CompanionSchemas.ValidGrants)({
-          call: true,
-          screen: true,
-          help: true,
-          calendar: true,
-          alerts: true,
+  return Layer.sync(EnclaveClient, () => {
+    let circle = overrides.circle ?? circleInitial;
+    return {
+      appendAudit: () => Effect.void,
+      fetchAuditChain: () => Effect.succeed(auditRecords),
+      fetchAuditChainDetails: () =>
+        Effect.succeed({
+          records: auditRecords,
+          verified: true,
+          retentionMinDays: 2192,
+          headHashHex: auditRecords.at(-1)?.entryHashHex ?? "hash0",
         }),
-      }),
-    fetchPairing: () =>
-      Effect.succeed({
-        householdId: "household-1",
-        revision: 1,
-        data: {},
-        enclaveAck: mintEnclaveAck("/api/product/enclave/companion/pairing"),
-      }),
-    syncPairing: () => Effect.succeed(mintEnclaveAck("/api/product/enclave/companion/pairing")),
-    fetchDigest: () =>
-      Effect.sync(() => ({
-        householdId: "household-1",
-        revision: 1,
-        seniorName: overrides.seniorName ?? "",
-        online: true,
-        batteryPct: 88,
-        data: overrides.digestData?.() ?? {},
-        enclaveAck: mintEnclaveAck("/api/product/enclave/companion/digest"),
-      })),
-    fetchCalendar: () =>
-      Effect.succeed({
-        householdId: "household-1",
-        revision: 1,
-        data: overrides.calendarData ?? {},
-        enclaveAck: mintEnclaveAck("/api/product/enclave/companion/calendar"),
-      }),
-    syncCalendar: () => Effect.succeed(mintEnclaveAck("/api/product/enclave/companion/calendar")),
-    fetchReminders: () =>
-      Effect.suspend(() => {
-        const read: EnclaveRemindersSnapshot | undefined = overrides.reminders
-          ? overrides.reminders()
-          : { serverNowMs: Date.now(), reminders: [] };
-        return read === undefined
-          ? Effect.fail(new EnclaveRequestError({ endpoint: "/api/product/enclave/reminders", status: 503, reason: "Unreachable" }))
-          : Effect.succeed({ ...read, enclaveAck: mintEnclaveAck("/api/product/enclave/reminders") });
-      }),
-    syncReminders: (payload) =>
-      Effect.sync(() => {
-        const saved = overrides.onSyncReminders?.(payload);
-        return saved === undefined ? undefined : { ...saved, enclaveAck: mintEnclaveAck("/api/product/enclave/reminders") };
-      }),
-    fetchCalling: () =>
-      Effect.sync(() => ({
-        ...(overrides.fetchCalling?.() ?? { householdId: "household-1", state: undefined }),
-        enclaveAck: mintEnclaveAck("/api/product/enclave/calling"),
-      })),
-    syncCalling: (payload) =>
-      Effect.sync(() => {
-        const custom = overrides.onSyncCalling?.(payload);
-        return {
-          ...(custom ?? { householdId: "household-1", state: undefined, livekit: defaultLivekit }),
+      changeCarePlan: () => Effect.void,
+      fetchCircle: () =>
+        Effect.sync(() => {
+          const state = circle;
+          return {
+            householdId: "household-1",
+            carePlan: state.carePlan,
+            members: state.knownIds.map((id) => ({ memberId: id, role: roleOf(state, id), status: statusOf(state, id) })),
+            state,
+            enclaveAck: mintEnclaveAck("/api/product/enclave/circle"),
+          };
+        }),
+      syncCircleAction: (payload) =>
+        Effect.sync(() => {
+          circle = savedCircle(circle, payload);
+          return {
+            householdId: "household-1",
+            action: payload.action,
+            enclaveAck: mintEnclaveAck("/api/product/enclave/circle"),
+          };
+        }),
+      lookupInvite: (code) =>
+        Effect.succeed({
+          code,
+          inviteToken: `tok-${code}`,
+          inviteId: `inv-${code}`,
+          householdId: "household-1",
+          invitedBy: "Susan",
+          firstName: "Margaret",
+          memberId: "primary",
+          role: "PrimaryCaregiver",
+          grants: Schema.decodeUnknownSync(CompanionSchemas.ValidGrants)({
+            call: true,
+            screen: true,
+            help: true,
+            calendar: true,
+            alerts: true,
+          }),
+        }),
+      fetchPairing: () =>
+        Effect.succeed({
+          householdId: "household-1",
+          revision: 1,
+          data: {},
+          enclaveAck: mintEnclaveAck("/api/product/enclave/companion/pairing"),
+        }),
+      syncPairing: () => Effect.succeed(mintEnclaveAck("/api/product/enclave/companion/pairing")),
+      fetchDigest: () =>
+        Effect.sync(() => ({
+          householdId: "household-1",
+          revision: 1,
+          seniorName: overrides.seniorName ?? "",
+          online: true,
+          batteryPct: 88,
+          data: overrides.digestData?.() ?? {},
+          enclaveAck: mintEnclaveAck("/api/product/enclave/companion/digest"),
+        })),
+      fetchCalendar: () =>
+        Effect.succeed({
+          householdId: "household-1",
+          revision: 1,
+          data: overrides.calendarData ?? {},
+          enclaveAck: mintEnclaveAck("/api/product/enclave/companion/calendar"),
+        }),
+      syncCalendar: () => Effect.succeed(mintEnclaveAck("/api/product/enclave/companion/calendar")),
+      fetchReminders: () =>
+        Effect.suspend(() => {
+          const read: EnclaveRemindersSnapshot | undefined = overrides.reminders
+            ? overrides.reminders()
+            : { serverNowMs: Date.now(), reminders: [] };
+          return read === undefined
+            ? Effect.fail(new EnclaveRequestError({ endpoint: "/api/product/enclave/reminders", status: 503, reason: "Unreachable" }))
+            : Effect.succeed({ ...read, enclaveAck: mintEnclaveAck("/api/product/enclave/reminders") });
+        }),
+      syncReminders: (payload) =>
+        Effect.sync(() => {
+          const saved = overrides.onSyncReminders?.(payload);
+          return saved === undefined ? undefined : { ...saved, enclaveAck: mintEnclaveAck("/api/product/enclave/reminders") };
+        }),
+      fetchCalling: () =>
+        Effect.sync(() => ({
+          ...(overrides.fetchCalling?.() ?? { householdId: "household-1", state: undefined }),
           enclaveAck: mintEnclaveAck("/api/product/enclave/calling"),
-        };
-      }),
-    fetchDocuments: () =>
-      Effect.succeed({ items: [], enclaveAck: mintEnclaveAck("/api/product/enclave/documents") }),
-    syncDocumentSwitches: () => Effect.succeed(mintEnclaveAck("/api/product/enclave/documents")),
-    fetchNotifications: () =>
-      Effect.succeed({
-        householdId: "household-1",
-        revision: 0,
-        data: {},
-        enclaveAck: mintEnclaveAck("/api/product/enclave/companion/notifications"),
-      }),
-    syncNotifications: () => Effect.succeed(mintEnclaveAck("/api/product/enclave/companion/notifications")),
-    registerPushToken: () => Effect.void,
-    syncMedia: (payload) => Effect.succeed({ id: "data" in payload ? payload.data.id : payload.id, tabletReported: false }),
-    fetchStations: () =>
-      Effect.succeed({
-        revision: 1,
-        stations: [{ id: "wqxr", name: "WQXR New York", genre: "classical", streamUrl: "https://stream.wqxr.org/wqxr", addedBy: "" }],
-        onTablet: ["wqxr"],
-      }),
-    saveStations: (_action, expectedRevision, stations) => Effect.succeed({ revision: expectedRevision + 1, stations, onTablet: ["wqxr"] }),
-    syncRide: () => Effect.void,
-    syncDelivery: () => Effect.void,
-    syncHomeService: () => Effect.void,
-    fetchWebsiteBill: () => Effect.succeed(overrides.websiteBill),
-    reviewWebsiteBill: (id, approve) => overrides.onWebsiteBill
-      ? Effect.succeed(overrides.onWebsiteBill(id, approve))
-      : Effect.die("No website bill expected"),
-    syncBillDecision: () => Effect.void,
-    syncMedications: () => Effect.void,
-    fetchEnclaveHealth: () => Effect.succeed({ status: "ok", zoneMode: "two-zone-hipaa", rlsEnforced: true }),
-    fetchEnclaveSessionHealth: () =>
-      Effect.succeed({
-        status: "ok",
-        zoneMode: "two-zone-hipaa",
-        householdId: "household-1",
-        memberId: "primary",
-        actorRole: "PrimaryCaregiver",
-        raw: { status: "ok", zoneMode: "two-zone-hipaa", rlsEnforced: true },
-      }),
-    fetchB2bQuestionnaire: () =>
-      Effect.succeed({
-        product: overrides.b2bProduct ?? "Grace",
-        nonSamd: true,
-        zoneMode: "two-zone-hipaa",
-        wormRetentionDays: 2192,
-        items: overrides.b2bItems ?? [],
-      }),
-    fetchConciergeVoice: () => Effect.succeed({ phase: "Idle" }),
-    syncConciergeVoice: () => Effect.succeed({ ok: true }),
-    fetchHumanDesk: () =>
-      Effect.succeed({ householdId: "household-1", state: { fido2Verified: true, vdiVerified: true, jitGranted: true } }),
-    syncHumanDesk: () => Effect.succeed({ ok: true }),
-    shredHousehold: () => Effect.succeed({ hdekStatus: "HdekDestroyed", wormAuditPreserved: true }),
+        })),
+      syncCalling: (payload) =>
+        Effect.sync(() => {
+          const custom = overrides.onSyncCalling?.(payload);
+          return {
+            ...(custom ?? { householdId: "household-1", state: undefined, livekit: defaultLivekit }),
+            enclaveAck: mintEnclaveAck("/api/product/enclave/calling"),
+          };
+        }),
+      fetchDocuments: () =>
+        Effect.succeed({ items: [], enclaveAck: mintEnclaveAck("/api/product/enclave/documents") }),
+      syncDocumentSwitches: () => Effect.succeed(mintEnclaveAck("/api/product/enclave/documents")),
+      fetchNotifications: () =>
+        Effect.succeed({
+          householdId: "household-1",
+          revision: 0,
+          data: {},
+          enclaveAck: mintEnclaveAck("/api/product/enclave/companion/notifications"),
+        }),
+      syncNotifications: () => Effect.succeed(mintEnclaveAck("/api/product/enclave/companion/notifications")),
+      registerPushToken: () => Effect.void,
+      syncMedia: (payload) => Effect.succeed({ id: "data" in payload ? payload.data.id : payload.id, tabletReported: false }),
+      fetchStations: () =>
+        Effect.succeed({
+          revision: 1,
+          stations: [{ id: "wqxr", name: "WQXR New York", genre: "classical", streamUrl: "https://stream.wqxr.org/wqxr", addedBy: "" }],
+          onTablet: ["wqxr"],
+        }),
+      saveStations: (_action, expectedRevision, stations) => Effect.succeed({ revision: expectedRevision + 1, stations, onTablet: ["wqxr"] }),
+      syncRide: () => Effect.void,
+      syncDelivery: () => Effect.void,
+      syncHomeService: () => Effect.void,
+      fetchWebsiteBill: () => Effect.succeed(overrides.websiteBill),
+      reviewWebsiteBill: (id, approve) => overrides.onWebsiteBill
+        ? Effect.succeed(overrides.onWebsiteBill(id, approve))
+        : Effect.die("No website bill expected"),
+      syncBillDecision: () => Effect.void,
+      syncMedications: () => Effect.void,
+      fetchEnclaveHealth: () => Effect.succeed({ status: "ok", zoneMode: "two-zone-hipaa", rlsEnforced: true }),
+      fetchEnclaveSessionHealth: () =>
+        Effect.succeed({
+          status: "ok",
+          zoneMode: "two-zone-hipaa",
+          householdId: "household-1",
+          memberId: "primary",
+          actorRole: "PrimaryCaregiver",
+          raw: { status: "ok", zoneMode: "two-zone-hipaa", rlsEnforced: true },
+        }),
+      fetchB2bQuestionnaire: () =>
+        Effect.succeed({
+          product: overrides.b2bProduct ?? "Grace",
+          nonSamd: true,
+          zoneMode: "two-zone-hipaa",
+          wormRetentionDays: 2192,
+          items: overrides.b2bItems ?? [],
+        }),
+      fetchConciergeVoice: () => Effect.succeed({ phase: "Idle" }),
+      syncConciergeVoice: () => Effect.succeed({ ok: true }),
+      fetchHumanDesk: () =>
+        Effect.succeed({ householdId: "household-1", state: { fido2Verified: true, vdiVerified: true, jitGranted: true } }),
+      syncHumanDesk: () => Effect.succeed({ ok: true }),
+      shredHousehold: () => Effect.succeed({ hdekStatus: "HdekDestroyed", wormAuditPreserved: true }),
+    };
   });
 }
 

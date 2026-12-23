@@ -1,15 +1,19 @@
-// spec/companion/todayDigest.md, "Story: See Margaret's day: her reminders and appointments, and how each went"; spec/companion/todayDigest.md, "An entry that no longer stands on her tablet leaves Home with its missed row"; spec/companion/todayDigest.md, "Home says nothing is on today only after her day was read"; spec/companion/todayDigest.md, "Tightening the care plan or pausing sharing clears what is out of scope"
+// spec/companion/todayDigest.md, "Story: See Margaret's day: her reminders and appointments, and how each went"; spec/companion/todayDigest.md, "Story: See first what needs me, and what is happening now"; spec/companion/todayDigest.md, "An entry that no longer stands on her tablet leaves Home with its missed row"; spec/companion/todayDigest.md, "Home says nothing is on today only after her day was read"; spec/companion/todayDigest.md, "Tightening the care plan or pausing sharing clears what is out of scope"
 import {
+  canCircleClosed,
   canEntryLeft,
   canRaiseMissedReminder,
+  canRaiseNeed,
   canRecordOutcome,
   canRecordToday,
   canSetSharingEnabled,
+  closedRowKind,
   entryStands,
   hasNeed,
   raisesMissedRow,
   type Machine as TodayDigestMachine,
 } from "../../gen/companion__todayDigest.effect.vibe"
+import { alertOf, type AlertConcern, type CareCircle } from "../../gen/shared__careCircle.effect.vibe"
 import { cloudRelayAckSender, seniorOwnerAckSender, tabletHostAckSender } from "../actors.auth.vibe"
 import {
   REMINDER_ROLES,
@@ -32,6 +36,7 @@ import { ActionRefused, actorFor, type CompanionSession } from "./session.vibe"
 export interface TodaySync {
   readonly beginRefresh: (session: HouseholdSession) => void!!
   readonly receiveSharing: (session: HouseholdSession, snapshot: EnclaveDigestSnapshot) => void!!
+  readonly receiveCircle: (session: HouseholdSession, circle: CareCircle, ack: EnclaveAck) => void!!
   readonly receiveDay: (session: HouseholdSession, read: DayReport | undefined, wholeDay: boolean) => void!!
   readonly receiveAnswer: (session: HouseholdSession, ack: EnclaveAck) => void!!
 }
@@ -57,12 +62,14 @@ function dayOnTablet(atMs: number, timeZone: string | undefined): string {
   return at === undefined ? formatDateIso(new Date(atMs)) : DateTime.formatIsoDate(at)
 }
 
-function minuteOnTablet(iso: string, timeZone: string | undefined): number | undefined {
-  const at = onTablet(Date.parse(iso), timeZone)
+function minuteOnTablet(atMs: number, timeZone: string | undefined): number | undefined {
+  const at = onTablet(atMs, timeZone)
   if (at === undefined) return undefined
   const parts = DateTime.toParts(at)
   return parts.hour * 60 + parts.minute
 }
+
+const CIRCLE_CONCERNS: readonly AlertConcern[] = ["HomeProblem", "HelpAsked"]
 
 function sourcesFor(meta: CompanionCalendarMeta, day: string): TodaySource[] {
   const sources: TodaySource[] = []
@@ -73,7 +80,7 @@ function sourcesFor(meta: CompanionCalendarMeta, day: string): TodaySource[] {
     sources.push({
       kind: "ReminderItem", id: item.id, day, title: item.title, minuteOfDay, went: due.outcome,
       caregiverMarked: due.markedByCaregiver === true, tellFamily: item.tellFamily,
-      asksAgainMin: minuteOnTablet(due.snoozedUntilIso, meta.tabletZone),
+      asksAgainMin: minuteOnTablet(Date.parse(due.snoozedUntilIso), meta.tabletZone),
     })
   }
   for (const event of [...(meta.remoteEvent ? [meta.remoteEvent] : []), ...meta.extraEvents]) {
@@ -192,6 +199,28 @@ export effect function makeTodaySync(
             ...ui, digestRevision: snapshot.revision, ...(allowSharing ? {} : { todayEntries: {} }),
           }))
         })
+      })
+    },
+    effect receiveCircle(session: HouseholdSession, circle: CareCircle, ack: EnclaveAck) {
+      try serial.withPermit(effect {
+        const stillHere = isCurrent(session)
+        const relay = cloudRelayAckSender(ack)
+        if (!stillHere() || relay === undefined) return
+        const now = try Clock.currentTimeMillis
+        const onPhone = new Date(now)
+        const zone = try sync(() => calendarMetaStore.get().tabletZone)
+        const atMin = minuteOnTablet(now, zone) ?? onPhone.getHours() * 60 + onPhone.getMinutes()
+        for (const concern of CIRCLE_CONCERNS) {
+          const current = try today.get()
+          const kind = closedRowKind(concern)
+          const open = alertOf(circle, concern).tag !== "NoAlert"
+          const shown = current.needs.some((need) => need.kind === kind)
+          if (open && !shown && canRaiseNeed(current, kind, concern, atMin, relay)) {
+            today.send({ type: "raiseNeed", kind, refId: concern, atMin }, relay, stillHere) catch effect () => undefined
+          } else if (!open && canCircleClosed(current, concern, relay)) {
+            today.send({ type: "circleClosed", concern }, relay, stillHere) catch effect () => undefined
+          }
+        }
       })
     },
     effect receiveDay(session: HouseholdSession, read: DayReport | undefined, wholeDay: boolean) {

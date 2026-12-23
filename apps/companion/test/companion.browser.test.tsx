@@ -31,7 +31,7 @@ import {
   placeAndAnswerIncomingCall,
   takeScreenControlAndTap,
 } from "./companionBrowserHelpers.tsx";
-import { connectedAs, permissiveNativeBridge } from "./nativeBridge.fixture.ts";
+import { connectedAs, permissiveNativeBridge, rosesCircle } from "./nativeBridge.fixture.ts";
 import "../src/main.css";
 
 const EIGHT_AUDIT_RECORDS: readonly EnclaveAuditChainRecord[] = Array.from({ length: 8 }, (_, idx) => ({
@@ -459,6 +459,7 @@ it("Home handles hazards, co-sign, bills, and missed reminders", async () => {
     bridge: permissiveNativeBridge(),
     session: connectedAs("PrimaryCaregiver"),
     enclaveLayer: makeCompanionTestEnclave({
+      circle: rosesCircle,
       reminders: () => herDay(1, reminders),
       onSyncReminders: (payload) => {
         answered.push(payload);
@@ -475,11 +476,9 @@ it("Home handles hazards, co-sign, bills, and missed reminders", async () => {
           m.send({ type: "changeCarePlanMode", nextMode: "Collaborative" }, testSender("SeniorOwner")),
           m.send({ type: "renameSeniorProfile", nextName: "Margaret" }, testSender("SeniorOwner")),
           m.send({ type: "updateTabletHealth", batteryPct: 80, lastSeenMin: 580, graceTalkMin: 575, onCall: false, stuckTask: "NoStuckTask" }, testSender("TabletHost")),
-          m.send({ type: "raiseNeed", kind: "HazardNeed", refId: "haz-1", atMin: 581 }, testSender("CloudRelay")),
           m.send({ type: "raiseNeed", kind: "CoSignNeed", refId: "order-1", atMin: 582 }, testSender("CloudRelay")),
         ]),
       ),
-      Effect.flatMap(CareCircleMachine, (m) => m.send({ type: "reportHomeHazard", kind: "GasSmell" }, testSender("SeniorOwner"))),
       Effect.flatMap(DeliveriesMachine, (m) =>
         Effect.all([
           m.send({ type: "setUpStore", kind: "Groceries", channel: "KrogerCart" }, testSender("PrimaryCaregiver")),
@@ -543,6 +542,13 @@ it("Home handles hazards, co-sign, bills, and missed reminders", async () => {
   await page.getByRole("button", { name: "Close", exact: true }).click();
   const deliveries = await runtime.runPromise(Effect.flatMap(DeliveriesMachine, (m) => m.get()));
   expect(deliveries.orders[0]?.coSignedBy).toBe("CaregiverInCompanion");
+
+  await page.getByRole("button", { name: /^People/ }).click();
+  const circle = page.getByRole("region", { name: "Care Circle" });
+  await expect.element(circle.getByText("Rose")).toBeVisible();
+  await expect.element(circle.getByText("Dana")).toBeVisible();
+  await expect.element(circle.getByText("Susan")).not.toBeInTheDocument();
+  await expect.element(circle.getByRole("listitem").filter({ hasText: "David" }).getByRole("button", { name: "Revoke" })).toBeVisible();
 });
 
 async function mountAsMargaret(videoCallingEnabled = false) {

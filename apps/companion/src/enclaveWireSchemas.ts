@@ -28,6 +28,17 @@ export const EnclaveAuditChainBody = Schema.Struct({
   records: Schema.Array(EnclaveAuditRecordBodySchema),
 });
 
+export const EnclaveCircleGetSchema = Schema.Struct({
+  householdId: Schema.String,
+  carePlan: Schema.String,
+  members: Schema.Array(Schema.Struct({
+    memberId: Schema.String,
+    role: Schema.String,
+    status: Schema.String,
+  })),
+  state: Schema.Unknown,
+});
+
 export const CompanionSyncResponseSchema = Schema.Struct({
   householdId: Schema.String,
   area: Schema.String,

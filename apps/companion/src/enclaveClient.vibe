@@ -15,6 +15,7 @@ import { type BillCarePlan, parseState as parseBillPolicy } from "../gen/concier
 import type { DeliveryKind, GroceryChannel, SubstitutionPolicy } from "../gen/concierge__groceryAndErrands.effect.vibe"
 import type { Mobility, ReturnMode, RideProvider, RiderPhone, TripPurpose, WhenMode } from "../gen/concierge__ridePlanning.effect.vibe"
 import type { Event as CallingEvent } from "../gen/shared__calling.effect.vibe"
+import { decodeState as decodeCareCircle, type CareCircle } from "../gen/shared__careCircle.effect.vibe"
 import {
   NOT_CONNECTED,
   type CaregiverRole,
@@ -29,6 +30,7 @@ import {
   CloudInviteLookupSchema,
   CompanionSyncResponseSchema,
   EnclaveAuditChainBody,
+  EnclaveCircleGetSchema,
   EnclaveDocumentsGetSchema,
   EnclaveErrorBodySchema,
   EnclaveHealthResponseSchema,
@@ -53,18 +55,6 @@ export interface EnclaveAuditAppendInput {
 schema EnclaveMediaReceiptBody {
   readonly id: string
   readonly tabletReported: boolean
-}
-
-schema EnclaveCircleMemberSummary {
-  readonly memberId: string
-  readonly role: string
-  readonly status: string
-}
-
-schema EnclaveCircleSnapshotBody {
-  readonly householdId: string
-  readonly carePlan: string
-  readonly members: readonly EnclaveCircleMemberSummary[]
 }
 
 export type EnclaveAuditChainRecord = CompanionAuditRecord
@@ -116,6 +106,8 @@ export interface EnclaveCircleSnapshot {
     readonly role: string
     readonly status: string
   }[]
+  readonly state: CareCircle
+  readonly enclaveAck: EnclaveAck
 }
 
 export interface EnclaveDigestSnapshot {
@@ -850,9 +842,14 @@ function makeEnclaveTransport(
     return response
   }
 
+  const writes = new Map<string, { started: number; finished: number }>()
+
   effect function postJson(endpoint: string, body: unknown, authenticated = true) {
     const request = HttpClientRequest.bodyJsonUnsafe(HttpClientRequest.post(`${origin}${endpoint}`), body)
-    return try execute(endpoint, request, authenticated)
+    const counted = writes.get(endpoint) ?? { started: 0, finished: 0 }
+    writes.set(endpoint, counted)
+    counted.started += 1
+    return try ensuring(execute(endpoint, request, authenticated), sync(() => { counted.finished += 1 }))
   }
 
   effect function readJson(
@@ -880,12 +877,26 @@ function makeEnclaveTransport(
     const endpoint = ROUTE_PATHS[area]
     return try readArea(area, try execute(endpoint, HttpClientRequest.get(`${origin}${endpoint}`)))
   }
+  effect function readSettled(endpoint: string, label: string) {
+    const settled = () => {
+      const { started, finished } = writes.get(endpoint) ?? { started: 0, finished: 0 }
+      return started === finished ? started : undefined
+    }
+    const before = settled()
+    const sameSession = sessionGuard()
+    const response = try execute(endpoint, HttpClientRequest.get(`${origin}${endpoint}`))
+    const raw = try readJson(endpoint, response, label)
+    if (before === undefined || settled() !== before || !sameSession()) {
+      throw new EnclaveRequestError({ endpoint, status: 409, reason: `The ${label} changed while it was being read.` })
+    }
+    return { raw, status: response.status }
+  }
   function sessionGuard() {
     if (typeof tokenSource !== "function") return () => true
     const initial = tokenSource()
     return () => tokenSource() === initial
   }
-  return { execute, postJson, readJson, readArea, fetchArea, sessionGuard }
+  return { execute, postJson, readJson, readArea, fetchArea, readSettled, sessionGuard }
 }
 
 type EnclaveTransport = ReturnType<typeof makeEnclaveTransport>
@@ -921,10 +932,12 @@ function makeEnclaveCoreMethods(origin: string, transport: EnclaveTransport) {
         },
         effect fetchCircle() {
           const endpoint = ROUTE_PATHS.circle
-          const response = try execute(endpoint, HttpClientRequest.get(`${origin}${endpoint}`))
-          const raw = try readJson(endpoint, response, "care circle")
-          return Schema.decodeUnknownEffect(EnclaveCircleSnapshotBody)(raw) catch effect () => {
-            throw new EnclaveRequestError({ endpoint, status: response.status, reason: "Unexpected care circle payload" })
+          const { raw, status } = try transport.readSettled(endpoint, "care circle")
+          return effect {
+            const snapshot = try Schema.decodeUnknownEffect(EnclaveCircleGetSchema)(raw)
+            return { ...snapshot, state: try decodeCareCircle(snapshot.state), enclaveAck: mintEnclaveAck(endpoint) }
+          } catch effect () => {
+            throw new EnclaveRequestError({ endpoint, status, reason: "Unexpected care circle payload" })
           }
         },
         effect syncCircleAction(payload: EnclaveCircleActionPayload) {

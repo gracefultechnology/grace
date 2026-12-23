@@ -1,3 +1,4 @@
+import { initial as circleInitial, noPerson, parseEvent, step, type CareCircle } from "../gen/shared__careCircle.ts";
 import type { CaregiverRole, HouseholdSession } from "../src/companionTypes.ts";
 import { ALL_HOUSEHOLD_AREAS } from "../src/companionTypes.ts";
 import { createCompanionNativeBridge, type CompanionNativeBridge } from "../src/nativePlugins.ts";
@@ -12,6 +13,36 @@ export function connectedAs(role: CaregiverRole): HouseholdSession {
     householdId: "household-1",
     sessionToken: "eliza_session_test_token_12345",
   };
+}
+
+export const rosesCircle: CareCircle = {
+  ...circleInitial,
+  carePlan: "Collaborative",
+  knownIds: ["senior", "dana", "david"],
+  roles: { senior: "SeniorOwner", dana: "PrimaryCaregiver", david: "CaregiverEditor" },
+  statuses: { senior: "ActiveMember", dana: "ActiveMember", david: "InvitedMember" },
+  people: {
+    senior: { ...noPerson, name: "Rose" },
+    dana: { ...noPerson, name: "Dana" },
+    david: { ...noPerson, name: "David" },
+  },
+  openProblems: ["GasSmell"],
+  alerts: { HomeProblem: { tag: "AlertSent", delivery: "AlertSending", number: 1 }, HelpAsked: { tag: "NoAlert" } },
+  alertsSent: 1,
+};
+
+const CIRCLE_EVENTS: Readonly<Record<string, string>> = {
+  invite: "inviteMember",
+  revoke: "revokeMember",
+  changeCarePlan: "changeCarePlanMode",
+};
+
+/** @throws {never} */
+export function savedCircle(circle: CareCircle, body: unknown): CareCircle {
+  if (typeof body !== "object" || body === null || !("action" in body) || typeof body.action !== "string") return circle;
+  const { action, ...fields } = body;
+  const event = parseEvent({ type: CIRCLE_EVENTS[action] ?? action, ...fields });
+  return event === undefined ? circle : step(circle, event, "PrimaryCaregiver");
 }
 
 /** @throws {never} */

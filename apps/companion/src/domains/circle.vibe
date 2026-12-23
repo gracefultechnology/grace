@@ -29,10 +29,12 @@ import {
   PRIMARY_ROLES,
   resolveMemberId,
   type CaregiverRole,
+  type HouseholdSession,
 } from "../companionTypes.ts"
-import type { EnclaveClient } from "../enclaveClient.vibe"
+import type { EnclaveCircleSnapshot, EnclaveClient } from "../enclaveClient.vibe"
 import { recordTodayDigestReceipt } from "../receipts.vibe"
-import { actorFor, ensureAllowed, type CompanionSession } from "./session.vibe"
+import { actorFor, ensureAllowed, type CompanionSession, type HouseholdRecords } from "./session.vibe"
+import type { TodaySync } from "./today.vibe"
 
 interface InviteCircleMemberInput {
   readonly memberId: string
@@ -40,17 +42,34 @@ interface InviteCircleMemberInput {
   readonly role: ActorRole
 }
 
+export effect function receiveCircle(
+  sessionSvc: CompanionSession.Shape,
+  records: HouseholdRecords.Shape,
+  todaySync: TodaySync,
+  session: HouseholdSession,
+  snapshot: EnclaveCircleSnapshot,
+): boolean!! {
+  if (session.kind !== "Connected" || (session.householdId && snapshot.householdId !== session.householdId) ||
+      (try sessionSvc.get()) !== session) return false
+  try records.replaceCircle(snapshot.state)
+  try todaySync.receiveCircle(session, snapshot.state, snapshot.enclaveAck)
+  return true
+}
+
 export function makeCircleActions(
   sessionSvc: CompanionSession.Shape,
   today: TodayDigestMachine.Shape,
   circle: CareCircleMachine.Shape,
   enclave: EnclaveClient.Shape,
+  records: HouseholdRecords.Shape,
+  todaySync: TodaySync,
 ) {
   return {
     effect hydrateHousehold() {
+      const asked = try sessionSvc.get()
       const circleExit = try exit(enclave.fetchCircle())
       let session = try sessionSvc.get()
-      if (Exit.isSuccess(circleExit)) {
+      if (Exit.isSuccess(circleExit) && session === asked) {
         const snap = circleExit.value
         if (session.kind !== "Connected" && snap.householdId.trim() !== "") {
           const caregiverMember = snap.members.find(
@@ -69,6 +88,7 @@ export function makeCircleActions(
           session = { kind: "Connected", role: restoredRole, areas: ALL_HOUSEHOLD_AREAS }
           try sessionSvc.set(session)
         }
+        try receiveCircle(sessionSvc, records, todaySync, session, snap)
         if (session.kind === "Connected") {
           const nextMode = snap.carePlan === "Independent" || snap.carePlan === "Collaborative" || snap.carePlan === "ManagedMemorySupport"
             ? snap.carePlan

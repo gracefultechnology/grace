@@ -24,7 +24,18 @@ import {
 import { canConnectExternalSync, canSyncExternalItem, gettingThereFor, tellsNeverConnected } from "../gen/companion__sharedCalendar.effect.vibe"
 import { canChangeCarePlanMode, needsShown, nothingNeedsYou, shownWord, todayLine } from "../gen/companion__todayDigest.effect.vibe"
 import { canManagePasswordItem, canOpenPasswords } from "../gen/companion__vaultManager.effect.vibe"
-import { alertLine, alertOf, callsHerFor, homePaused, personOf, statusOf } from "../gen/shared__careCircle.effect.vibe"
+import {
+  alertLine,
+  alertOf,
+  askSusanForHelp,
+  callsHerFor,
+  closeHelpAlert,
+  homePaused,
+  initial as circleInitial,
+  personOf,
+  statusOf,
+  type CareCircle,
+} from "../gen/shared__careCircle.effect.vibe"
 import { Schemas as GrocerySchemas } from "../gen/concierge__groceryAndErrands.effect.vibe"
 import { Schemas as NotificationSchemas } from "../gen/companion__notifications.effect.vibe"
 import { testSender } from "../src/actors.auth.vibe"
@@ -67,7 +78,7 @@ import {
 } from "../src/enclaveClient.vibe"
 import { companionIdentityClientFromHttp } from "../src/identityClient.vibe"
 import { createCompanionNativeBridge, decodePersistedSessionJson, encodeNativePersistedSession } from "../src/nativePlugins.ts"
-import { connectedAs, permissiveNativeBridge, secretOperations } from "./nativeBridge.fixture.ts"
+import { connectedAs, permissiveNativeBridge, rosesCircle, savedCircle, secretOperations } from "./nativeBridge.fixture.ts"
 
 const ORIGIN = "https://enclave.grace.example/api/product/enclave"
 
@@ -104,6 +115,8 @@ interface EnclaveFixture {
   removedDeviceId?: string
   healthHousehold?: string
   websiteBill?: unknown
+  circle: CareCircle
+  hold?: { readonly path: string; readonly started: Deferred.Deferred<void>; readonly release: Deferred.Deferred<void> }
   status: number
   unreadable?: readonly string[]
   notifications?: { readonly revision: number; readonly data: Readonly<Record<string, unknown>> }
@@ -129,12 +142,22 @@ const herStation = { id: "wqxr", name: "WQXR New York", genre: "classical", stre
 
 function enclaveFixture(): EnclaveFixture {
   return {
+    circle: circleInitial,
     status: 200,
     requests: [],
     headers: [],
     authHeaders: [],
     bodies: [],
     savedStations: { revision: 1, stations: [herStation], onTablet: ["wqxr"] },
+  }
+}
+
+function circleWire(state: CareCircle) {
+  return {
+    householdId: "household-1",
+    carePlan: state.carePlan,
+    members: state.knownIds.map((memberId) => ({ memberId, role: state.roles[memberId], status: state.statuses[memberId] })),
+    state,
   }
 }
 
@@ -177,9 +200,6 @@ function mockEnclavePayload(method: string, url: string): unknown {
   }
   if (url.endsWith("/companion/pairing")) {
     return { householdId: "household-1", area: "pairing", revision: 1, data: {} }
-  }
-  if (method === "GET" && url.endsWith("/circle")) {
-    return { householdId: "household-1", carePlan: "Independent", members: [] }
   }
   if (url.endsWith("/companion/digest")) {
     return {
@@ -300,15 +320,21 @@ function respondingEnclave(fixture: EnclaveFixture, rawSessionToken = "eliza_ses
         if (req.url.endsWith("/health") && fixture.healthHousehold) {
           payload = { householdId: fixture.healthHousehold, memberId: "primary", actorRole: "PrimaryCaregiver" }
         }
+        if (req.url.endsWith("/circle")) {
+          if (req.method === "POST" && fixture.status === 200) fixture.circle = savedCircle(fixture.circle, body)
+          payload = circleWire(fixture.circle)
+        }
+        const held = req.method === "GET" && fixture.hold !== undefined && req.url.endsWith(fixture.hold.path) ? fixture.hold : undefined
         const push = req.url.endsWith("/companion/push-token") ? fixture.push : undefined
         const unreadable = req.method === "GET" && fixture.unreadable?.some((path) => req.url.endsWith(path)) === true
         const reply = HttpClientResponse.fromWeb(
           req,
           HttpServerResponse.toWeb(HttpServerResponse.jsonUnsafe(push?.receipt ?? payload, { status: push?.status ?? (unreadable ? 503 : fixture.status) })),
         )
-        if (push?.started && push.release) {
-          Deferred.doneUnsafe(push.started, Effect.void)
-          return Effect.as(Deferred.await(push.release), reply)
+        const wait = held ?? push
+        if (wait?.started && wait.release) {
+          Deferred.doneUnsafe(wait.started, Effect.void)
+          return Effect.as(Deferred.await(wait.release), reply)
         }
         return Effect.succeed(reply)
       }),
@@ -1610,6 +1636,56 @@ it.effect(
           assert.strictEqual(mediaAfter.items.length, 2)
         })
       }
+      // spec/companion/todayDigest.md, "A problem at home or her ask reads in the Care Circle's words, offers Video call, and goes only when the Care Circle closes it"; spec/shared/careCircle.md, "Story: Invite and verify members of the senior's care circle"
+      const roses = enclaveFixture()
+      roses.circle = rosesCircle
+      provide connected(roses, permissiveNativeBridge(), true) {
+        const shell = try CompanionShell
+        const circle = try CareCircleMachine
+        const today = try TodayDigestMachine
+        const rows = () => Effect.map(today.get(), (state) => needsShown(state).map((need) => need.kind))
+        effect function serverHas(next: (current: CareCircle) => CareCircle) {
+          try sync(() => { roses.circle = next(roses.circle) })
+          try shell.hydrateFromEnclave()
+          return try rows()
+        }
+
+        const before = try rows()
+        const reported = try serverHas((state) => state)
+        const known = try circle.get()
+        const readAgain = try serverHas((state) => state)
+        try shell.closeHomeHazard()
+        const dealtWith = try rows()
+        const asked = try serverHas((state) => askSusanForHelp(state, "SeniorOwner"))
+        const damaged = try serverHas((state) => ({ ...state, alertsSent: -1 }))
+        try sync(() => { roses.circle = { ...roses.circle, alertsSent: 2 } })
+        const closedByHer = try serverHas((state) => closeHelpAlert(state, "SeniorOwner"))
+
+        const started = try Deferred.make<void>()
+        const release = try Deferred.make<void>()
+        try sync(() => { roses.hold = { path: "/circle", started, release } })
+        const reading = try Effect.forkChild(shell.hydrateFromEnclave())
+        try Deferred.await(started)
+        try shell.revokeCircleMember("david")
+        Deferred.doneUnsafe(release, Effect.void)
+        try Fiber.join(reading)
+        const afterOldRead = statusOf(try circle.get(), "david")
+
+        try Effect.try(() => {
+          assert.deepStrictEqual(before, [])
+          assert.deepStrictEqual(reported, ["HazardNeed"])
+          assert.deepStrictEqual(known.knownIds.map((id) => [personOf(known, id).name, statusOf(known, id)]), [
+            ["Rose", "ActiveMember"], ["Dana", "ActiveMember"], ["David", "InvitedMember"],
+          ])
+          assert.deepStrictEqual(known.openProblems, ["GasSmell"])
+          assert.deepStrictEqual(readAgain, ["HazardNeed"])
+          assert.deepStrictEqual(dealtWith, [])
+          assert.deepStrictEqual(asked, ["SheAskedNeed"])
+          assert.deepStrictEqual(damaged, ["SheAskedNeed"])
+          assert.deepStrictEqual(closedByHer, [])
+          assert.strictEqual(afterOldRead, "RevokedMember")
+        })
+      }
       provide connected(fixture) {
         const shell = try CompanionShell
         const notify = try NotificationsMachine
@@ -1992,7 +2068,7 @@ it.effect(
           } else if (url.pathname.endsWith("/documents") && req.method === "GET") {
             responsePayload = { householdId, documents: [] }
           } else if (url.pathname.endsWith("/circle") && req.method === "GET") {
-            responsePayload = { householdId, carePlan: "Independent", members: [] }
+            responsePayload = circleWire(circleInitial)
           } else if (url.pathname.endsWith("/audit/chain")) {
             responsePayload = { householdId, retentionMinDays: 2192, verification: { ok: true }, records: [] }
           }
