@@ -18,8 +18,8 @@ export type BillReading = {
 const unread: Balance = { known: false, amount: 0 };
 const months = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
 const monthName = String.raw`(?:jan(?:uary)?|feb(?:ruary)?|mar(?:ch)?|apr(?:il)?|may|june?|july?|aug(?:ust)?|sep(?:t(?:ember)?)?|oct(?:ober)?|nov(?:ember)?|dec(?:ember)?)`;
-const dateWords = String.raw`\d{4}-\d{2}-\d{2}|\d{1,2}/\d{1,2}/(?:\d{4}|\d{2})|\d{1,2}/\d{1,2}|(?:(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*\.?,?\s+)?${monthName}\.?\s+\d{1,2}(?:st|nd|rd|th)?(?:,?\s+\d{4})?`;
-const moneyWords = String.raw`\$\s?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{2})?(?![\d.,]*\d)`;
+export const dateWords = String.raw`\d{4}-\d{2}-\d{2}|\d{1,2}/\d{1,2}/(?:\d{4}|\d{2})|\d{1,2}/\d{1,2}|(?:(?:mon|tue|wed|thu|fri|sat|sun)[a-z]*\.?,?\s+)?${monthName}\.?\s+\d{1,2}(?:st|nd|rd|th)?(?:,?\s+\d{4})?`;
+export const moneyWords = String.raw`\$\s?(?:\d{1,3}(?:,\d{3})+|\d+)(?:\.\d{2})?(?![\d.,]*\d)`;
 const labelled = (label: string) => new RegExp(String.raw`(?<![\p{L}\d])(?:${label})(?:\s+(?:is|of))?\s*[:,]?\s*(${moneyWords})`, "giu");
 const statementBalance = labelled(String.raw`(?<!\b(?:previous|prior|past)\s+)(?:new|(?:last\s+)?statement)\s+balance(?:\s+due)?`);
 const amountDue = labelled(String.raw`(?<!(?:minimum|past|overdue)\s+)(?:(?:total|current|new)\s+)?amount\s+due|(?:total\s+)?balance\s+due|total\s+due|your\s+bill`);

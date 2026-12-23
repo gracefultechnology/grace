@@ -72,6 +72,7 @@ export interface RedactedPageSummary {
   readonly checkout?: { readonly total?: string; readonly method?: string; readonly rate?: string }
   readonly hasPrivateInputs: boolean
   readonly hasAuthInputs: boolean
+  readonly asksForCode: boolean
   readonly hasUnfilledRequiredPrivateInputs: boolean
   readonly hasSavedPaymentMethod: boolean
 }
@@ -697,13 +698,15 @@ function privateFieldValues(result: LinkObservation["result"], context: PrivateF
 
 const fixedPageKeys = new Set(["documentId", "frameScope", "snapshotId", "readyState", "id", "tag", "role", "type", "kind", "consequence", "actionTier", "sensitive"])
 
+const takesCode = (item: PageElement) => item.tag === "input" &&
+  (item.sensitive === "one-time-code" || item.sensitive === "otp" || item.sensitive === "verification-code" ||
+    /\b(?:one[- ]time|verification|sign[- ]in|security) code\b/iu.test(item.label ?? ""))
+
 // spec/app/browserControls.md, "Story: Find a sign-in code"
 /** @throws {never} */
 export function websiteCodeHelp(seen: LinkObservation, mailbox: boolean) {
   const page = seen.result
-  const field = page.elements.find((item) => item.tag === "input" && item.inViewport && !item.disabled && !item.frame &&
-    (item.sensitive === "one-time-code" || item.sensitive === "otp" || item.sensitive === "verification-code" ||
-      /\b(?:one[- ]time|verification|sign[- ]in|security) code\b/iu.test(item.label ?? "")))
+  const field = page.elements.find((item) => item.tag === "input" && item.inViewport && !item.disabled && !item.frame && takesCode(item))
   if (!field || field.hasInput) return "NoCodeHelp"
   const text = [page.text, page.structuredRegions?.pageHeading, field.nearbyText, field.heading,
     ...page.structuredRegions?.cards?.flatMap((card) => card.textLines ?? []) ?? []].join(" ").replace(/\s+/gu, " ")
@@ -880,6 +883,8 @@ export function summarizeRedactedPage(observation: LinkObservation, fallbackUrl:
     darkPatternWarnings: [...warnings],
     hasPrivateInputs,
     hasAuthInputs,
+    asksForCode: result.structuredRegions?.forms?.some((form) => form.hasOtp === true) === true ||
+      result.elements.some((item) => item.disabled !== true && takesCode(item)),
     hasUnfilledRequiredPrivateInputs,
     hasSavedPaymentMethod,
   }

@@ -107,7 +107,7 @@ import { dispatchAgentAction } from "./kinds/agentAction.vibe"
 import { NativePage, walkthroughPageState } from "./nativePage.vibe"
 import { PageId, type LinkObservation, type PageActionCommand } from "./nativePage.schema.ts"
 import { isSecureOrLoopbackUrl, sameLoadedSite, websiteAddress } from "./origin.ts"
-import { outcomeWords, referenceNumbers, statesFailure } from "./outcomeWords.ts"
+import { listsSeveral, outcomeWords, referenceNumbers, statesFailure } from "./outcomeWords.ts"
 import { withhold } from "./private.ts"
 import { recordWorkspaceReceipt } from "./receipts.vibe"
 import { SavedDetailsService } from "./savedDetails.vibe"
@@ -1511,7 +1511,9 @@ effect function executeStep(deps: WalkthroughDeps, request: StepWalkthroughReque
 const cancellationActionPattern = /\b(?:cancel(?:lation)?|cancelar|anular)\b/iu
 const cancelledOutcomePattern = /\b(?:cancelled|canceled|cancellation\s+(?:confirmed|successful|complete[sd]?)|cancelad[oa]|anulad[oa])\b/iu
 const scheduledOutcomePattern = /\b(?:scheduled|booked|appointment\s+confirmed|programad[oa]|reservad[oa]|cita\s+confirmada)\b/iu
-const positiveOutcomePattern = /\b(?:confirmed|confirmation|thank\s+you|submitted|received|completed|paid|order\s+placed|payment\s+scheduled|payment\s+submitted|payment\s+received|payment\s+receipt|order\s+receipt|receipt\s*(?:#|no\.?|number|id)|enrolled|cancelled|canceled|sent|address\s+saved|changes\s+saved|successfully\s+(?:saved|posted|published|updated)|comment\s+posted|review\s+submitted|submission\s+created|gracias|recibid[oa]|confirmad[oa]|confirmaci[oó]n|completad[oa]|pagad[oa]|realizad[oa]|aceptad[oa]|enviad[oa]|cancelad[oa])\b/iu
+const sentThings = String.raw`(?:payment|order|message|request|application|transfer|money|email|form|\$[\d.,]*\d)`
+const sentThingsEs = String.raw`(?:pago|pedido|mensaje|solicitud|transferencia|dinero|correo|formulario|\$[\d.,]*\d)`
+const positiveOutcomePattern = new RegExp(String.raw`(?:\b|(?=\$))(?:confirmed|confirmation|thank\s+you|submitted|received|completed|paid|order\s+placed|payment\s+scheduled|payment\s+submitted|payment\s+received|payment\s+receipt|order\s+receipt|receipt\s*(?:#|no\.?|number|id)|enrolled|cancelled|canceled|${sentThings}\s+(?:(?:was|were|is|has|have|been|successfully)\s+)*sent|sent\s+(?:(?:your|the|this)\s+)?${sentThings}|address\s+saved|changes\s+saved|successfully\s+(?:saved|posted|published|updated)|comment\s+posted|review\s+submitted|submission\s+created|gracias|recibid[oa]|confirmad[oa]|confirmaci[oó]n|completad[oa]|pagad[oa]|realizad[oa]|aceptad[oa]|${sentThingsEs}\s+(?:(?:fue|ha|han|sido|est[aá]|se)\s+)*enviad[oa]|enviad[oa]\s+(?:(?:su|tu|el|la)\s+)?${sentThingsEs}|cancelad[oa])\b`, "iu")
 const thanksPattern = /\b(?:thank\s+you|thanks|gracias)\b/iu
 const reviewStepHeadingPattern = /^(?:review\b|confirm\s+(?:your\s+)?(?:payment|order|details|booking)\b)/iu
 const wizardStepPattern = /\bstep\s+(\d+)\s+of\s+(\d+)\b/iu
@@ -1636,6 +1638,8 @@ function classifyObservedOutcome(
     : hasScheduled || words.saysInWork || positiveOutcomePattern.test(fresh)
   const proof: PageProof = {
     ...words,
+    asksToVerify: words.asksToVerify || after.asksForCode,
+    severalShown: listsSeveral(rawText || visible, pending.priorText),
     saysDone,
     saysThanks: thanksPattern.test(fresh),
     saysScheduled: hasScheduled,
@@ -1647,6 +1651,7 @@ function classifyObservedOutcome(
   const unknown = { proof, outcome: undefined }
   const said = pageOutcome(commitment.key.kind, proof)
   if (said === "VerifiedFailure") return read(said)
+  if (proof.severalShown || proof.asksToVerify) return unknown
   if (isPreSubmitQuestion(after, pending.heading) && reference === "") return unknown
   if (!saysDone && (commitment.dispatched || after.documentId === pending.documentId) && after.controls.some((control) => control.inReach && control.label === pending.shownLabel)) return unknown
   if (proof.sameSite && isUnsubmittedIntermediatePage(after, visible, reference !== "", saysDone || words.saysPending)) {

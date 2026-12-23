@@ -1,5 +1,6 @@
 // spec/app/billKind.md, "A page proves a payment only by saying so beside a number read from it, and a possible failure is not a failure"
 import type { PageProof } from "../gen/app__billKind.ts";
+import { dateWords, moneyWords } from "./billFacts.ts";
 
 const failedWord = String.raw`(?:declined|rejected|refused|denied)`;
 const failedWordEs = String.raw`(?:rechazad|declinad|denegad|fallid)[oa]`;
@@ -51,6 +52,19 @@ const inWork = new RegExp([
   String.raw`\bestamos\s+(?:procesando|preparando)\s+su\s+(?:pedido|reserva)\b`,
 ].join("|"), "iu");
 
+const codeWords = String.raw`(?:(?:\w+-digit|one[- ]time|single[- ]use|security|verification|authentication|access|sms|text)\s+)*(?:pass)?code\b(?!\s+[A-Z0-9-]*\d)`;
+const codeWordsEs = String.raw`(?:c[oó]digo|clave)(?!\p{L})(?!\s+[A-Z0-9-]*\d)`;
+const asksToVerify = new RegExp([
+  String.raw`\b(?:enter|type|input)\s+(?:in\s+)?(?:(?:the|your|this|that|a)\s+)?${codeWords}`,
+  String.raw`\b(?:sent|texted|emailed)\s+(?:you\s+)?(?:a|an|the|your)\s+${codeWords}`,
+  String.raw`^\W*(?:one[- ]time|security|verification|authentication)\s+(?:pass)?code(?:\s+(?:is\s+)?(?:required|needed))?\W*$`,
+  String.raw`\bapprove\s+(?:it|(?:this|the|your)\s+\w+)\s+(?:in|on|from|with)\s+(?:your|the)\s+(?:\w+\s+){0,2}(?:app|phone|device)\b`,
+  String.raw`\b(?:ingres[ea]|introduzca|introduce|escrib[ae]|tecle[ea]|digit[ea])\s+(?:el|la|su|tu|este)\s+${codeWordsEs}`,
+  String.raw`\b(?:enviad[oa]|enviamos|mandad[oa]|mandamos)\s+(?:un|una|el|la|su|tu)\s+${codeWordsEs}`,
+  String.raw`^\W*c[oó]digo\s+de\s+(?:verificaci[oó]n|seguridad|un\s+solo\s+uso)\W*$`,
+  String.raw`\bapru[eé]b(?:e|a)l[oa]\s+en\s+(?:la|su|tu)\s+(?:aplicaci[oó]n|app|tel[eé]fono)`,
+].join("|"), "iu");
+
 const sentencesOf = (text: string) => text.split(/(?<=[.!?;])\s+|[\r\n]+/u).map((sentence) => sentence.trim()).filter((sentence) => sentence !== "");
 
 function isConditional(sentence: string, start: number, found: string): boolean {
@@ -68,7 +82,7 @@ const failuresIn = (sentence: string) => [
 export const statesFailure = (text: string): boolean =>
   sentencesOf(text).some((sentence) => failuresIn(sentence).includes(false));
 
-export function outcomeWords(text: string): Pick<PageProof, "saysFailed" | "onlyIf" | "saysPending" | "saysInWork"> {
+export function outcomeWords(text: string): Pick<PageProof, "saysFailed" | "onlyIf" | "saysPending" | "saysInWork" | "asksToVerify"> {
   const sentences = sentencesOf(text);
   const failures = sentences.flatMap(failuresIn);
   const says = (words: RegExp) => sentences.some((sentence) => {
@@ -80,6 +94,7 @@ export function outcomeWords(text: string): Pick<PageProof, "saysFailed" | "only
     onlyIf: failures.length > 0 && !failures.includes(false),
     saysPending: says(pending),
     saysInWork: says(inWork),
+    asksToVerify: sentences.some((sentence) => asksToVerify.test(sentence)),
   };
 }
 
@@ -106,3 +121,43 @@ const notReferences = [
 export const referenceNumbers = (text: string): readonly string[] =>
   [...text.matchAll(labelledNumber)].flatMap((match) => match.slice(1).filter(Boolean))
     .filter((shown) => !notReferences.some((shape) => shape.test(shown)));
+
+const shownStatus = /^(?:(.*\b(?:status|estado))\s*:?\s+)?(?:payment\s+)?(?:(processing|in\s+progress|pending|procesando|en\s+proceso|pendiente)|(paid|completed?|posted|pagad[oa]|completad[oa])|(?:declined|rejected|failed|returned|rechazad[oa]|declinad[oa]|fallid[oa]))\W*$/iu;
+const statusLabel = /\b(?:status|estado)\s*:?$/iu;
+const labelsADate = /(?:\b(?:dates?|day|due|on|by|from|to|until|through|since|arriv\w+|deliver\w+|estimated|expected|fecha|vence|desde|hasta)|:)$/iu;
+const startsWithDate = new RegExp(String.raw`^(${dateWords})(?!\d)`, "iu");
+const onlyDate = new RegExp(String.raw`^(${dateWords})(?:,?\s+(?:at\s+)?\d{1,2}:\d{2}\s*(?:[ap]m)?)?$`, "iu");
+const anyMoney = new RegExp(moneyWords, "u");
+const onlyMoney = new RegExp(String.raw`^[-−+]?${moneyWords}$`, "u");
+const labelOfNumber = new RegExp(String.raw`${ownLabel}|${actLabel}`, "iu");
+const actBefore = new RegExp(String.raw`(?<!\p{L})${actLabel}[ \t]+$`, "iu");
+const linesIn = (text: string) => text.split(/[\r\n]+/u).map((line) => line.replace(/\s+/gu, " ").trim()).filter((line) => line !== "");
+
+/** @throws {never} */
+export function listsSeveral(text: string, priorText: string): boolean {
+  const lines = linesIn(text);
+  const before = new Set(linesIn(priorText).map((line) => line.toLowerCase()));
+  const isNew = (line: string) => !before.has(line.toLowerCase());
+  const shown = new Map<string, Set<string>>();
+  const note = (label: string, value: string) => shown.set(label, (shown.get(label) ?? new Set()).add(value.toLowerCase()));
+  for (const [at, line] of lines.entries()) {
+    const status = isNew(line) ? shownStatus.exec(line) : null;
+    const above = lines[at - 1] ?? "";
+    if (status) note(`status ${(status[1] ?? (statusLabel.test(above) ? above.replace(/\s*:$/u, "") : "")).toLowerCase()}`, status[2] ? "open" : status[3] ? "done" : "failed");
+    const day = startsWithDate.exec(line);
+    if (!day) continue;
+    const following = lines.slice(at + 1, at + 3);
+    const nextDay = following.findIndex((later) => startsWithDate.test(later));
+    const below = onlyDate.test(line) && !labelsADate.test(above)
+      ? following.slice(0, nextDay < 0 ? undefined : nextDay).find((later) => onlyMoney.test(later)) : undefined;
+    const amount = anyMoney.exec(line)?.[0] ?? below;
+    if (amount !== undefined && (isNew(line) || (below !== undefined && isNew(below)))) note("rows", `${day[1]} ${amount}`);
+  }
+  for (const match of text.matchAll(labelledNumber)) {
+    const [value] = referenceNumbers(match[0]);
+    if (value === undefined || priorText.toLowerCase().includes(value.toLowerCase())) continue;
+    const act = actBefore.exec(text.slice(Math.max(0, match.index - 40), match.index))?.[0] ?? "";
+    note(`number ${act}${labelOfNumber.exec(match[0])?.[0] ?? ""}`.toLowerCase(), value);
+  }
+  return [...shown.values()].some((values) => values.size > 1);
+}

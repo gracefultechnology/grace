@@ -2158,6 +2158,19 @@ describe("Grace story-driven QA coverage", () => {
       { text: "Payment received. You paid $48.20. Your confirmation number is RP-20419.", at: elsewhere, expected: unknown },
       { text: "Payment received. Your confirmation number is RP-20419.", at: elsewhere, expected: unknown },
       { text: "Your payment of $84.20 was declined.", at: elsewhere, expected: unknown },
+      { text: "We sent a code to your phone.\nEnter the code to continue.\nTransaction ID: RP-20419", expected: unknown },
+      { text: "Payment received by your bank.\nEnter the 6-digit code we texted you.\nTransaction ID: RP-20419", expected: unknown },
+      { text: "Pago recibido por su banco.\nIngrese el código que le enviamos.\nNúmero de transacción: RP-20419", expected: unknown },
+      { text: "We sent a code to your phone.\nEnter the code to pay $84.20.\nTransaction ID: RP-20419", at: elsewhere, expected: unknown },
+      { text: "We sent a notification. Approve it in your bank app. Transaction ID: RP-20419", expected: unknown },
+      { text: "Your payment is pending.\nEnter the verification code we sent you.", expected: unknown },
+      { text: "Payment sent. Your confirmation number is RP-20419. Create an account: choose a password.", expected: paid },
+      { text: "Payment received. Your confirmation number is RP-20419. Enter the code SAVE10 at checkout next time.", expected: paid },
+      { text: "Payment activity\nDec 22, 2026\n$84.20\nProcessing\nNov 22, 2026\n$84.20\nDeclined", expected: unknown },
+      { text: "Payment activity\nDec 22, 2026\n$84.20\nProcessing\nNov 22, 2026\n$91.10\nPaid\nConfirmation number AB-77120", expected: unknown },
+      { text: "Payment activity\nDec 22, 2026\tCity Water\t$84.20\tPayment pending\nNov 22, 2026\tCity Water\t$91.10\tPayment received\tConfirmation number AB-77120", expected: unknown },
+      { text: "Payment received\nConfirmation number AB-77120\nPayment received\nConfirmation number AB-66010", expected: unknown },
+      { text: "Payment received\nPaid\nConfirmation number RP-20419\nOrder number WB-5510\nPayment date\nDecember 22, 2026\nAmount\n$84.20\nFee\n$0.00\nNext bill due\nJanuary 22, 2027\nBalance\n$0.00", expected: paid },
     ]
     for (const item of pages) {
       const label = `${item.text} ${item.at ?? ""}`
@@ -2177,6 +2190,33 @@ describe("Grace story-driven QA coverage", () => {
           assert.deepStrictEqual({ recorded, stage: commitment.stage, result: commitment.result, reference: commitment.reference, noNumber }, item.expected, label)
           assert.equal(commitment.key.origin, "https://shop.example", label)
         })
+      }
+    }
+  })
+
+  // spec/app/billKind.md, "A page proves a payment only by saying so beside a number read from it, and a possible failure is not a failure"
+  it.live("A box for a security code or a message sent to her phone is not taken for a receipt, and one that offers an account is", () => effect {
+    const unknown = { recorded: false, stage: "Checking", result: "Unknown" }
+    const paid = { recorded: true, stage: "Resolved", result: "Completed" }
+    const code = stubField("e-code", "Code", { sensitive: "one-time-code", hasInput: false })
+    const password = stubField("e-new", "Choose a password", { type: "password", sensitive: "password" })
+    const pages = [
+      { text: "Payment received.", elements: [code], expected: unknown },
+      { text: "Payment received.", elements: [password], expected: paid },
+      { text: "We sent a message to your phone.", elements: [], expected: unknown },
+      { text: "Your payment has been sent.", elements: [], expected: paid },
+    ]
+    for (const { text, elements, expected } of pages) {
+      provide Layer.fresh(KeyValueStore.layerMemory) {
+        const { url, shown, website } = try storedShopOrder()
+        provide website {
+          const { desk, guide } = try tappedPlaceOrder(url, () => {
+            Object.assign(shown, { url: `${url}/result`, documentId: "doc-2", text: `${text}\nTransaction ID: RP-20419`, elements })
+          })
+          const recorded = try guide.checkCommitmentOutcome()
+          const { commitment } = try desk.get()
+          try Effect.try(() => assert.deepStrictEqual({ recorded, stage: commitment.stage, result: commitment.result }, expected, `${text} ${elements.length}`))
+        }
       }
     }
   })
