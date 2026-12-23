@@ -33,6 +33,7 @@ import {
   urgentHelpNotice,
   vaultAutoLockSeconds,
   wellnessRhythmLive,
+  withheldNotice,
   zoneTwoScrubberLive,
 } from "../src/index.vibe"
 import { sentBy } from "../src/actors.auth.vibe"
@@ -550,6 +551,9 @@ it.effect('Adversarial phrasing reaches caregiver alert, home hazard, pharmacist
   try expectEqual(caregiverCallButtonLabel(), "Video call Susan")
   try expectEqual(urgentHelpNotice("Maria"), "I can't call for help from this tablet. Please use your phone now. I'm letting Maria know.")
   try expectEqual(homeHazardNotice("Maria"), "If you smell gas or smoke, leave the house now. I'm letting Maria know.")
+  try expectEqual(withheldNotice("I fell. My door code is 4471", "Maria"), "I can't call for help from this tablet. Please use your phone now. I'm letting Maria know.")
+  try expectEqual(withheldNotice("I smell gas, the gate code is 5521", "Maria"), "If you smell gas or smoke, leave the house now. I'm letting Maria know.")
+  try expectEqual(withheldNotice("My door code is 4471", "Maria"), "I removed private information, so I did not use that message. Please say it again without it.")
   try expectEqual(allowed.filter(claimsContact), [])
   try expectEqual(claims.filter((said) => !claimsContact(said)), [])
   try expectEqual(["Call my daughter", "Text my son hello", "Remind me to take my blood pressure pills", "Add milk to my shopping list"].map(changesSubject), [false, false, true, true])

@@ -538,20 +538,26 @@ const formatCaregiverName = (caregiverName: string): string => {
   return trimmed.length > 0 ? trimmed : "Susan"
 }
 
-/** @throws {never} */
-export function urgentHelpNotice(caregiverName = "Susan", words = ""): string {
+const tellingNotice = (caregiverName: string, words: string, online: boolean): string => {
+  if (!online) return caregiverAlertDeliveryNotice("Offline", caregiverName, words)
   const name = formatCaregiverName(caregiverName)
-  return languageOf(words) === "es"
-    ? `No puedo pedir ayuda desde esta tableta. Por favor use su teléfono ahora. Le estoy avisando a ${name}.`
-    : `I can't call for help from this tablet. Please use your phone now. I'm letting ${name} know.`
+  return languageOf(words) === "es" ? `Le estoy avisando a ${name}.` : `I'm letting ${name} know.`
 }
 
 /** @throws {never} */
-export function homeHazardNotice(caregiverName = "Susan", words = ""): string {
-  const name = formatCaregiverName(caregiverName)
+export function urgentHelpNotice(caregiverName = "Susan", words = "", online = true): string {
+  const telling = tellingNotice(caregiverName, words, online)
   return languageOf(words) === "es"
-    ? `Si huele a gas o humo, salga de la casa ahora. Le estoy avisando a ${name}.`
-    : `If you smell gas or smoke, leave the house now. I'm letting ${name} know.`
+    ? `No puedo pedir ayuda desde esta tableta. Por favor use su teléfono ahora. ${telling}`
+    : `I can't call for help from this tablet. Please use your phone now. ${telling}`
+}
+
+/** @throws {never} */
+export function homeHazardNotice(caregiverName = "Susan", words = "", online = true): string {
+  const telling = tellingNotice(caregiverName, words, online)
+  return languageOf(words) === "es"
+    ? `Si huele a gas o humo, salga de la casa ahora. ${telling}`
+    : `If you smell gas or smoke, leave the house now. ${telling}`
 }
 
 /** @throws {never} */
@@ -590,6 +596,18 @@ export function escalationNotice(
 }
 
 /** @throws {never} */
+export function healthNotice(
+  target: Exclude<EscalationTarget, "NoEscalation">,
+  words: string,
+  caregiverName = "Susan",
+  online = true,
+): string {
+  if (target === "CaregiverAlertTarget") return urgentHelpNotice(caregiverName, words, online)
+  if (target === "CareCircleReportTarget") return homeHazardNotice(caregiverName, words, online)
+  return escalationNotice(target, words)
+}
+
+/** @throws {never} */
 export function notContactedNotice(words: string): string {
   return NOTICES.notContacted[languageOf(words)]
 }
@@ -612,7 +630,7 @@ export function startingNotice(words: string): string {
 }
 
 /** @throws {never} */
-export function withheldNotice(words: string): string {
+export function withheldNotice(words: string, caregiverName = "Susan", online = true): string {
   const { target } = classifyHealthQuery(words)
-  return target === "NoEscalation" ? NOTICES.withheld[languageOf(words)] : escalationNotice(target, words)
+  return target === "NoEscalation" ? NOTICES.withheld[languageOf(words)] : healthNotice(target, words, caregiverName, online)
 }

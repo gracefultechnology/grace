@@ -17,6 +17,7 @@ import { application } from "../src/app.vibe";
 import { guidedRecovery, GuidedRecovery } from "../src/guidedRecovery.vibe";
 import { FileCatalog, FileLease, FileStorage } from "../src/files.vibe";
 import { AccountActions } from "../src/graceAccount.vibe";
+import { CarePlatform } from "../src/carePlatform.vibe";
 import { ManagedReads } from "../src/managedReads.vibe";
 import { approveSave, create, initial as newEntry, noReminder, save } from "../gen/app__calendar.ts";
 import type { PasswordVault } from "../src/passwords.vibe";
@@ -733,6 +734,8 @@ it("Health questions and replies are screened on the tablet", async () => {
   const runtime = ManagedRuntime.make(application(undefined, undefined, { native: true, agent, care: seededCareBoundary(undefined, { videoCallingEnabled: true }) }));
   const { workspace, say } = await openChat(runtime);
   const state = () => runtime.runSync(workspace.get()).assistant.conversation;
+  const care = await runtime.runPromise(Effect.service(CarePlatform));
+  const circle = () => runtime.runSync(care.snapshot()).circle;
   // spec/platform/nonSamdGuardrails.md, "Story: Answer a fall, a call for help or a problem at home without calling anyone"
   const lastSaid = () => state().messages.at(-1)?.text ?? "";
   const dial = page.getByRole("button", { name: "Call 911", exact: true });
@@ -752,6 +755,15 @@ it("Health questions and replies are screened on the tablet", async () => {
   await expect.poll(lastSaid).toMatch(urgentNotice);
   expect(lastSaid()).not.toMatch(noEmergencyNumber);
   expect(state().messages.map(({ text }) => text).join()).not.toContain("4111");
+  await expect.poll(() => circle().alerts.HelpAsked).toMatchObject({ tag: "AlertSent", number: 2 });
+  await say("I fell. My door code is 4471");
+  await expect.poll(() => circle().alerts.HelpAsked).toMatchObject({ tag: "AlertSent", number: 3 });
+  expect(lastSaid()).toMatch(urgentNotice);
+  await say("I smell gas, the gate code is 5521");
+  await expect.poll(() => circle().openProblems).toEqual(["GasSmell"]);
+  expect(lastSaid()).toBe("If you smell gas or smoke, leave the house now. I'm letting Susan know.");
+  expect(JSON.stringify(state().messages)).not.toMatch(/4471|5521/);
+  await act(() => userEvent.click(page.getByRole("button", { name: "Everything is okay now" })));
   expect(requests).toEqual([]);
 
   await say("Call my daughter");

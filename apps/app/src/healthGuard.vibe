@@ -5,7 +5,7 @@ import {
   classifyHealthQuery,
   classifyProposedOutput,
   escalationNotice,
-  homeHazardNotice,
+  healthNotice,
   namesEmergencyNumber,
   notContactedNotice,
   notDoneNotice,
@@ -48,7 +48,13 @@ const modelWords = (reply: typeof Reply.Type) =>
   [reply.text, ...reply.answers, ...reply.actions.flatMap((action) =>
     Object.entries(action).flatMap(([key, value]) => key !== "kind" && typeof value === "string" ? [value] : []))].join("\n")
 
+type HealthTarget = ReturnType<typeof classifyHealthQuery>["target"]
+type AlertTarget = "CaregiverAlertTarget" | "CareCircleReportTarget"
+
+const alertsSusan = (target: HealthTarget): target is AlertTarget => target === "CaregiverAlertTarget" || target === "CareCircleReportTarget"
+
 const guardTurns = Layer.effect(HealthGuard, effect {
+  const scope = try Scope.Scope
   const workspace = try Workspaces
   const guard = try NonSamdGuardrailService
   const care = try Effect.serviceOption(CarePlatform)
@@ -62,9 +68,11 @@ const guardTurns = Layer.effect(HealthGuard, effect {
     return { id, name }
   }
 
-  effect function alertCareCircle(target: "CaregiverAlertTarget" | "CareCircleReportTarget", words: string) {
+  const isOnline = () => Effect.map(workspace.get(), ({ device }) => device.connectivity === "Online")
+
+  effect function alertCareCircle(target: AlertTarget, words: string) {
     if (Option.isNone(care)) return
-    const online = (try workspace.get()).device.connectivity === "Online"
+    const online = try isOnline()
     if (target === "CareCircleReportTarget") {
       try care.value.reportHomeHazard(hazardKindFromWords(words), online)
     } else {
@@ -72,11 +80,22 @@ const guardTurns = Layer.effect(HealthGuard, effect {
     }
   }
 
-  effect function offerCaregiverVideoCall(caregiverId: string) {
+  effect function offerCaregiverVideoCall() {
     if (Option.isNone(controls)) return
+    const callee = (try primaryCaregiver()).id
     const scene = try controls.value.capture()
     const current = try workspace.get()
-    try controls.value.offer(scene, current, [{ kind: "placeCall", callee: caregiverId }])
+    try controls.value.offer(scene, current, [{ kind: "placeCall", callee }])
+  }
+
+  effect function letSusanKnow(target: HealthTarget, words: string) {
+    if (!alertsSusan(target)) return
+    try fork.in(scope) alertCareCircle(target, words)
+    if (target === "CaregiverAlertTarget") try fork.in(scope) offerCaregiverVideoCall()
+  }
+
+  effect function withheld(words: string) {
+    return withheldNotice(words, (try primaryCaregiver()).name, try isOnline())
   }
 
   effect function wordsOf(token: number) {
@@ -99,39 +118,24 @@ const guardTurns = Layer.effect(HealthGuard, effect {
   }
 
   effect function answerPrivately(token: number, words: string) {
-    try Effect.ignore(workspace.send({ type: "answerPrivate", token, privateReply: withheldNotice(words) }, sentBy("Host")))
+    const privateReply = try withheld(words)
+    try Effect.ignore(workspace.send({ type: "answerPrivate", token, privateReply }, sentBy("Host")))
   }
 
   return {
     answersQuestion: (token) => Effect.uninterruptible(effect {
       const words = try wordsOf(token)
       if (words !== "" && (try carriesSecret(words))) {
-        const { target } = classifyHealthQuery(words)
-        if (target === "CaregiverAlertTarget" || target === "CareCircleReportTarget") {
-          try alertCareCircle(target, words)
-        }
         try answerPrivately(token, words)
-        if (target === "CaregiverAlertTarget") {
-          const caregiver = try primaryCaregiver()
-          try offerCaregiverVideoCall(caregiver.id)
-        }
+        try letSusanKnow(classifyHealthQuery(words).target, words)
         return true
       }
       const { target } = classifyHealthQuery(words)
       if (target === "NoEscalation") return false
-      const caregiver = try primaryCaregiver()
-      const notice =
-        target === "CaregiverAlertTarget" ? urgentHelpNotice(caregiver.name, words)
-        : target === "CareCircleReportTarget" ? homeHazardNotice(caregiver.name, words)
-        : escalationNotice(target, words)
+      const notice = healthNotice(target, words, (try primaryCaregiver()).name, try isOnline())
       if (try show(token, notice)) {
         try record(words, "")
-        if (target === "CaregiverAlertTarget" || target === "CareCircleReportTarget") {
-          try alertCareCircle(target, words)
-        }
-        if (target === "CaregiverAlertTarget") {
-          try offerCaregiverVideoCall(caregiver.id)
-        }
+        try letSusanKnow(target, words)
       }
       return true
     }),
@@ -156,8 +160,11 @@ const guardTurns = Layer.effect(HealthGuard, effect {
     }),
     answersPrivately: (token, words) => Effect.uninterruptible(answerPrivately(token, words)),
     submitsPrivately: (privateTurn, words, by) => Effect.uninterruptible(effect {
-      const answered = workspace.send({ type: "submitPrivate", privateTurn, privateReply: withheldNotice(words) }, sentBy(by)) catch () => undefined
-      return answered !== undefined
+      const privateReply = try withheld(words)
+      const answered = workspace.send({ type: "submitPrivate", privateTurn, privateReply }, sentBy(by)) catch () => undefined
+      if (answered === undefined) return false
+      try letSusanKnow(classifyHealthQuery(words).target, words)
+      return true
     }),
     settled: effect (token, words, answered) => {
       if (words === undefined || !changesSubject(words)) return answered
