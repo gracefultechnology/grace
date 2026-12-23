@@ -1597,6 +1597,8 @@ pure def lawStandaloneConsentCannotApproveShared(binding: PasswordBackupBinding)
 
 ### A grant can be used once for the current request
 
+Before Grace asks for approval to back up or restore, she writes down or enters
+her recovery key, with no time limit.
 Grace captures the current verified account and the selected deployment's
 registered app when it opens a unique native request. The approval must
 match that deployment and canonical issuer, named app registration,
