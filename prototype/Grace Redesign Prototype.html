@@ -5582,12 +5582,13 @@ const DRAFT_CHIPS = ['Yes, add it', 'Change it', 'Not now'];
 const draftDay = (day) => (sameD(day, D0) ? 'today' : sameD(day, G.addD(D0, 1)) ? 'tomorrow' : dayName(day));
 let spokenDraft = null;
 
+const dayNamed = (word) => (word === 'today' ? D0 : word === 'tomorrow' ? G.addD(D0, 1) : G.addD(D0, ((WEEKDAYS.indexOf(word.replace(/^(next|this) /, '')) - D0.getDay() + 6) % 7) + 1));
+
 function draftOf(text) {
   const found = ADD_ASK.exec(text.trim());
   if (!found) return null;
   const [, title, dayWord, timeWord] = found;
-  const day = dayWord.toLowerCase();
-  const date = day === 'today' ? D0 : day === 'tomorrow' ? G.addD(D0, 1) : G.addD(D0, ((WEEKDAYS.indexOf(day.replace(/^(next|this) /, '')) - D0.getDay() + 6) % 7) + 1);
+  const date = dayNamed(dayWord.toLowerCase());
   const [, hours, minutes = '0', half] = /^(\d{1,2})(?::(\d{2}))?\s*(a|p)?/i.exec(timeWord.replace(/^(noon|midday)$/i, '12 pm').replace(/\./g, ''));
   const hour = Number(hours) % 12 + ((half ? half.toLowerCase() === 'p' : Number(hours) === 12 || Number(hours) < 8) ? 12 : 0);
   const pad = (value) => String(value).padStart(2, '0');
@@ -5626,7 +5627,9 @@ LAYER.canned((lower) => {
   if (offered && /^\W*(no|no thanks|no, thanks|not now)\W*$/.test(lower)) return 'All right. It’s on your calendar.';
   const handled = hairAnswer(lower) || rideCancelAnswer(lower) || cancelAnswer(lower);
   if (handled) return handled;
-  if (!/calendar|appointment|doctor|today|tomorrow/.test(lower) || /weather|remind|pill|ride\b|\bcar\b|\b(take|drive|get) me (over )?to\b/.test(lower)) return null;
+  const rides = LAYER.need('rides');
+  if (rides && rides.listening()) return null;
+  if (!/calendar|appointment|doctor|today|tomorrow/.test(lower) || /weather|remind|pill|ride\b|\b(car|uber|lyft|taxi)\b|\b(take|drive|get) me (over )?to\b/.test(lower)) return null;
   if (/\btomorrow\b/.test(lower)) return tomorrowAnswer();
   const now = new Date().getHours() * 60 + new Date().getMinutes();
   const week = G.addD(D0, 7);
@@ -5644,6 +5647,7 @@ function homeAgain(event) {
 }
 
 LAYER.provide('calendar', {
+  dayNamed,
   busyAt: (day, start, end, except) => X.cal.events.find((event) => !event.draft && event.kind !== 'Reminder' && event.id !== except && event.where && !event.atHome && sameD(event.day, day) && start < homeAgain(event) + HOME_AGAIN.settle && end > event.start - 60) || null,
   appointments: () => X.cal.events.filter((event) => !event.draft).map((event) => ({ id: event.id, title: event.title, day: event.day, start: event.start, end: event.end, where: event.where, who: event.who || '', getThere: event.getThere || null, ride: event.ride || null })),
   linkRide: (eventId, ride) => {
@@ -17173,12 +17177,21 @@ const roundTo = (minutes, step) => Math.round(minutes / step) * step;
 const money = (dollars) => `$${dollars}`;
 const midpoint = (low, high) => Math.round((low + high) / 2);
 const weekday = (day) => (sameD(day, D0) ? 'Today' : day.toLocaleDateString('en-US', { weekday: 'short' }));
-const dayName = (day) => (sameD(day, D0) ? 'Today' : day.toLocaleDateString('en-US', { weekday: 'long' }));
+const dayName = (day) => (sameD(day, D0) ? 'Today' : day.toLocaleDateString('en-US', day < addD(D0, 7) ? { weekday: 'long' } : { weekday: 'long', month: 'short', day: 'numeric' }));
 const whenWords = (day, minutes) => `${dayName(day)} ${tLab(minutes)}`;
 const minutesWords = (count) => `${count} ${count === 1 ? 'minute' : 'minutes'}`;
 const concierge = () => LAYER.need('concierge');
 const limitDollars = () => (concierge() ? concierge().spendLimitCents('rides') / 100 : 50);
 const limitLine = () => (limitDollars() === 0 ? 'Susan OKs every ride first.' : `Over ${money(limitDollars())}, so Susan OKs it first.`);
+const WHERE_TO_GO = 'Where would you like to go?';
+const WHICH_DAY = 'Which day would you like the ride?';
+const DAY_WORD = /\b(today|tomorrow|sunday|monday|tuesday|wednesday|thursday|friday|saturday)\b/;
+const MONTHS = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'];
+const MONTH_DAY = new RegExp(`\\b(${MONTHS.join('|')})\\s+(\\d{1,2})(?:st|nd|rd|th)?\\b`);
+const TO_PLACE = /\b(?:ride|car|uber|lyft|taxi|drive me)\b.*?\bto\s+(.+)$/i;
+const ANSWER_OPENING = /^\W*(?:(?:please|take me|drive me|get me|i(?:’|')?d like|i want|i need|go|to|over)\b\s*)*/i;
+const PLACE_ENDING = /(?:[\s,]*\b(?:please|right now|now|later today|today|tonight|later|tomorrow|this (?:morning|afternoon|evening)|(?:on )?(?:(?:this|next) )?(?:sunday|monday|tuesday|wednesday|thursday|friday|saturday)|(?:on )?(?:january|february|march|april|may|june|july|august|september|october|november|december) \d{1,2}(?:st|nd|rd|th)?|(?:at|by|around) (?:noon|\d{1,2}(?::\d{2})?(?: ?(?:am|pm))?)))*\W*$/i;
+const NOT_A_PLACE = /\?|\b(what|who|why|how|when|where|never ?mind|nothing|nowhere|somewhere|anywhere|thanks)\b|^(yes|no|okay|ok|home|there|here|help|appointment|lunch|dinner)\W*$|^(i|it|that|not|can|could|is|do|have|be|pick|see|buy|get|meet|visit|call|cancel|stop|remind|show|open|play|tell|turn)\b/i;
 const COME_HOME = 'When you’re ready to come home, tell Grace or Susan.';
 const quietHours = () => {
   const hour = new Date().getHours();
@@ -17257,8 +17270,8 @@ function settleTimes(trip) {
   return trip;
 }
 
-function draftForPlace(placeKey) {
-  return { eventId: null, place: PLACES[placeKey], placeKey, now: true, day: D0, pickup: nowMinutes() + 6, home: 'none', homeAt: roundTo(nowMinutes() + 120, 15), quote: null, vendor: 'Uber' };
+function draftForPlace(placeKey, place = PLACES[placeKey]) {
+  return { eventId: null, place, placeKey, now: true, day: D0, pickup: nowMinutes() + 6, home: 'none', homeAt: roundTo(nowMinutes() + 120, 15), quote: null, vendor: 'Uber' };
 }
 
 function arriveAt(trip) {
@@ -18119,19 +18132,46 @@ function findPlace(words) {
   return key ? { key } : null;
 }
 
+function namedPlace(words) {
+  const name = String(words || '').replace(ANSWER_OPENING, '').replace(PLACE_ENDING, '').replace(/^(the|a|an|my)\b\s*/i, '');
+  if (!name || NOT_A_PLACE.test(name) || name.split(/\s+/).length > 6) return null;
+  return unsavedPlace(name[0].toUpperCase() + name.slice(1), name[0].toUpperCase() + name.slice(1));
+}
+
+const namedKey = (place) => `named:${place.label.toLowerCase()}`;
+
+function askedPlace(text) {
+  const asked = TO_PLACE.exec(text);
+  return asked ? namedPlace(asked[1]) : null;
+}
+
+function dayAsked(words) {
+  const lower = String(words || '').toLowerCase();
+  const named = DAY_WORD.exec(lower);
+  if (named) return LAYER.need('calendar').dayNamed(named[1]);
+  const date = MONTH_DAY.exec(lower);
+  if (!date) return null;
+  const day = new Date(D0.getFullYear(), MONTHS.indexOf(date[1]), Number(date[2]));
+  return day < D0 ? new Date(D0.getFullYear() + 1, MONTHS.indexOf(date[1]), Number(date[2])) : day;
+}
+
+const usualPickup = (day) => (sameD(day, D0) ? roundTo(nowMinutes() + 60, 15) : 600);
+
 function draftFromGrace(value) {
   const found = findPlace(value.to);
-  if (!found) return null;
+  const place = found ? found.event ? placeForEvent(found.event) : PLACES[found.key] : namedPlace(value.to);
+  if (!place) return null;
   const when = String(value.when || '').toLowerCase();
-  const forAppointment = !!found.event && (!when || when === 'appointment');
-  const placeKey = found.key || Object.keys(PLACES).find((key) => found.event && PLACES[key] === placeForEvent(found.event));
-  if (!forAppointment && !placeKey) return null;
-  const draft = forAppointment ? draftForEvent(found.event) : draftForPlace(placeKey);
-  if (when === 'today' || when === 'later today' || when === 'tomorrow') {
+  const event = found && found.event;
+  const forAppointment = !!event && (!when || when === 'appointment');
+  const placeKey = (found && found.key) || Object.keys(PLACES).find((key) => PLACES[key] === place);
+  const draft = forAppointment ? draftForEvent(event) : placeKey ? draftForPlace(placeKey) : draftForPlace(namedKey(place), place);
+  const day = dayAsked(when);
+  if (day) {
     const [hours, minutes] = String(value.time || '').split(':').map(Number);
     draft.now = false;
-    draft.day = when === 'tomorrow' ? addD(D0, 1) : D0;
-    draft.pickup = Number.isFinite(hours) ? hours * 60 + (minutes || 0) : when === 'tomorrow' ? 600 : roundTo(nowMinutes() + 60, 15);
+    draft.day = day;
+    draft.pickup = value.time && Number.isFinite(hours) ? hours * 60 + (minutes || 0) : usualPickup(day);
   }
   if (['at', 'call', 'none'].includes(value.home)) draft.home = value.home;
   return settleTimes(draft);
@@ -18178,7 +18218,7 @@ LAYER.act('rides-event', (id) => {
   if (event) openReview(draftOf(event));
 });
 LAYER.act('rides-else', () => {
-  LAYER.grace('Where would you like to go?');
+  LAYER.grace(WHERE_TO_GO);
 });
 LAYER.act('rides-home', () => {
   rides.screen = { name: 'home' };
@@ -18254,7 +18294,7 @@ LAYER.act('rides-when', (key) => {
   if (!draft) return;
   if (key === 'another') {
     rides.dialog = null;
-    LAYER.grace('Which day would you like the ride?');
+    LAYER.grace(WHICH_DAY);
     return;
   }
   draft.now = key === 'now';
@@ -18478,7 +18518,7 @@ LAYER.sleepLine(20, () => {
   return ride ? { icon: 'car', text: `Your car comes at ${tLab(ride.pickup)}` } : null;
 });
 
-LAYER.rule('*', 'Rides: to get Margaret a car, send "ride": {"to": the place or appointment (for example "Dr. Patel", "Riverside Library", "Main St Pharmacy", "Hillside Market", "Susan’s house"), "when": "appointment" | "now" | "today" | "tomorrow" | null, "time": "HH:MM" pickup or null, "home": "at" | "call" | "none" | null}. The Rides app opens on the ride for her to check; point at rides-book and she taps it. You never book. "ride": {"cancel": true} only shows her the Cancel ride question; she taps it herself.');
+LAYER.rule('*', 'Rides: to get Margaret a car, send "ride": {"to": the place or appointment (for example "Dr. Patel", "Riverside Library", "Main St Pharmacy", "Hillside Market", "Susan’s house", or any other place she names, such as "Post office"), "when": "appointment" | "now" | "today" | "tomorrow" | a weekday such as "friday" | a date such as "january 8" | null, "time": "HH:MM" pickup or null, "home": "at" | "call" | "none" | null}. The Rides app opens on the ride for her to check; point at rides-book and she taps it. You never book. "ride": {"cancel": true} only shows her the Cancel ride question; she taps it herself.');
 LAYER.rule('rides', 'Rides over Susan’s limit (Susan sets it on her phone; see [Screen now]) need Susan’s OK: the button reads Ask Susan to OK it, and Susan’s Approve books it. Say a ride is booked only when the screen says Your ride is booked (Your rides are booked when the ride home is booked too). When the car is here, tell her to tap I’m coming out; say she is on her way only when the screen says On the way. The tablet places no phone calls; Susan can call the driver from her phone. If she asks about the ride home, say: Tap When I’m ready, and I’ll get your car when you tell me. For Somewhere else, ask where and send "ride" with that place.');
 
 LAYER.apply('ride', (value) => {
@@ -18505,10 +18545,12 @@ const SUSAN_DRIVES = /\bsusan\b.*\b(drive|take)\b|\bcan susan (take|drive)\b/;
 const ENDABLE = ['booking', 'booked', 'coming', 'here', 'asking'];
 const asPlaceWords = (lower) => lower.replace(/\b(doctor|doctor’s|doctor's)\b/g, 'patel');
 
+const isRideTo = (ride, found) => (found.event ? ride.eventId === found.event.id : ride.placeKey === found.key);
+
 function namedRide(lower) {
   const found = findPlace(asPlaceWords(lower));
-  if (!found) return { found: null, ride: focusRide() };
-  const ride = rides.list.find((candidate) => ENDABLE.includes(candidate.phase) && (found.event ? candidate.eventId === found.event.id : candidate.placeKey === found.key)) || null;
+  if (!found) return { found: null, ride: rides.list.find((candidate) => ENDABLE.includes(candidate.phase) && lower.includes(placeOf(candidate).label.toLowerCase())) || focusRide() };
+  const ride = rides.list.find((candidate) => ENDABLE.includes(candidate.phase) && isRideTo(candidate, found)) || null;
   return { found, ride };
 }
 const ASKS_ABOUT = /\b(is|was|did|when|where|have i|do i have)\b/;
@@ -18562,9 +18604,15 @@ function cancelAnswer(ride, placeLabel) {
   return offerCancel(ride);
 }
 
-LAYER.canned((lower) => {
+function namesAnother(draft, words) {
+  const asked = askedPlace(words);
+  const found = asked && findPlace(asPlaceWords(asked.label.toLowerCase()));
+  return !!asked && !(found ? isRideTo(draft, found) : draft.placeKey === namedKey(asked));
+}
+
+LAYER.canned((lower, words) => {
   const draft = S.view === 'rides' && rides.screen && rides.screen.name === 'review' ? rides.draft : null;
-  if (draft && BOOK_IT.test(lower) && !DROPS_RIDE.test(lower)) {
+  if (draft && !namesAnother(draft, words) && BOOK_IT.test(lower) && !DROPS_RIDE.test(lower)) {
     X.guide = { target: 'rides-book', kind: 'instruction', title: needsSusan(draft) ? 'Tap to ask Susan' : 'Tap Book ride' };
     return `${draftWords(draft)} Tap ${bookButtonWords(draft)} when you’re ready.`;
   }
@@ -18614,7 +18662,8 @@ function askSusanToDrive(event) {
 }
 
 function cannedWhen(lower) {
-  if (/\btomorrow\b/.test(lower)) return 'tomorrow';
+  const day = dayAsked(lower);
+  if (day && !sameD(day, D0)) return lower;
   if (/\b(later|this afternoon|this evening|tonight)\b/.test(lower)) return 'today';
   return null;
 }
@@ -18634,20 +18683,41 @@ LAYER.canned((lower) => {
   const ride = rides.list.find((candidate) => ['coming', 'here', 'onWay'].includes(candidate.phase) && !candidate.cancelling);
   return ride && ASKS_UNDERWAY.test(lower) ? underwayWords(ride) : null;
 });
-const ASKS_TAKE_ME = /\b(take|drive|get) me (over )?to\b(?!\s*(call|video|phone))|\bride to\b/;
+const lastSaid = () => (S.log[S.log.length - 1] || {}).text;
+const listening = () => S.view === 'rides' && [WHERE_TO_GO, WHICH_DAY].includes(lastSaid());
+
+function showForReview(draft, from) {
+  draft.quote = fareOf(draft);
+  S.view = 'rides';
+  openReview(draft, from);
+  X.guide = { target: 'rides-book', kind: 'instruction', title: needsSusan(draft) ? 'Tap to ask Susan' : 'Tap Book ride' };
+  return rideReadBack(draft);
+}
 
 LAYER.canned((lower) => {
+  const draft = rides.draft;
+  const day = listening() && lastSaid() === WHICH_DAY && !ASKS_RIDE.test(lower) && dayAsked(lower);
+  if (!day || !draft || !G.isOnline()) return null;
+  Object.assign(draft, { pickup: draft.now || sameD(day, D0) ? usualPickup(day) : draft.pickup, now: false, day });
+  return showForReview(draft, rides.from);
+});
+const ASKS_TAKE_ME = /\b(take|drive|get) me (over )?to\b(?!\s*(call|video|phone))|\bride to\b/;
+
+LAYER.canned((lower, words) => {
+  const answers = listening() && lastSaid() === WHERE_TO_GO;
   const asked = ASKS_RIDE.test(lower);
-  const found = (asked || ASKS_TAKE_ME.test(lower) || SUSAN_DRIVES.test(lower)) && findPlace(asPlaceWords(lower));
-  if (!asked && !found) return null;
+  const found = (asked || answers || ASKS_TAKE_ME.test(lower) || SUSAN_DRIVES.test(lower)) && findPlace(asPlaceWords(lower));
+  const place = found ? null : askedPlace(words) || (answers ? namedPlace(words) : null);
+  if (!asked && !found && (!place || SUSAN_DRIVES.test(lower))) return null;
   const ride = focusRide();
   if (ride && ['coming', 'here', 'onWay'].includes(ride.phase)) return underwayWords(ride);
-  if (ride && ride.ref && ride.phase === 'booked') return `Your ride to ${placeOf(ride).label}: ${statusOf(ride)}.`;
+  const booked = [ride, ...rides.list].find((candidate) => candidate && candidate.ref && candidate.phase === 'booked' && (found ? isRideTo(candidate, found) : !place || candidate.placeKey === namedKey(place)));
+  if (booked) return `Your ride to ${placeOf(booked).label}: ${statusOf(booked)}.`;
   if (found && found.event && needsNoCar(found.event)) return rideByCaregiver(found.event);
   if (found && found.event && SUSAN_DRIVES.test(lower) && !rideForEvent(found.event.id)) return askSusanToDrive(found.event);
   if (!G.isOnline()) return 'I can’t get you a ride without the internet. When it’s back, ask me again.';
   if (!rides.setUp) return LAYER.notSetUpSaid('rides');
-  const draft = found && draftFromGrace({ to: found.event ? found.event.title : PLACES[found.key].label, when: found.event ? 'appointment' : cannedWhen(lower) });
+  const draft = (found || place) && draftFromGrace({ to: place ? place.label : found.event ? found.event.title : PLACES[found.key].label, when: found && found.event ? 'appointment' : cannedWhen(lower) });
   S.view = 'rides';
   if (!draft) {
     rides.draft = null;
@@ -18655,10 +18725,7 @@ LAYER.canned((lower) => {
     X._key = null;
     return 'Tap where you want to go.';
   }
-  draft.quote = fareOf(draft);
-  openReview(draft);
-  X.guide = { target: 'rides-book', kind: 'instruction', title: needsSusan(draft) ? 'Tap to ask Susan' : 'Tap Book ride' };
-  return rideReadBack(draft);
+  return showForReview(draft);
 });
 
 LAYER.scenario('The car is coming', () => {
@@ -18750,6 +18817,7 @@ LAYER.provide('rides', {
     openReview(draftForPlace(placeKey), { back });
   },
   isSetUp: () => rides.setUp,
+  listening,
   setUp: (value) => {
     rides.setUp = !!value;
     if (concierge()) concierge().setup.asked.rides = null;

@@ -723,3 +723,56 @@ test("A ride to an appointment goes to the place written on it", async () => {
     await answer(page).toMatch(/^Here’s a ride to Olive Garden on Friday, pickup /);
   });
 }, 120_000);
+
+// spec/concierge/ridePlanning.md, "Story: Book a ride"
+test("She can name any place and any day for a ride", async () => {
+  await inPrototype({ ...morning, timeout: 30_000 }, async (page) => {
+    const app = page.locator("#apg");
+    await openApp(page, "rides");
+    await tap(page, "Somewhere else? Tell Grace");
+    await answer(page).toBe("Where would you like to go?");
+    await say(page, "The post office");
+    await answer(page).toBe("Here’s a ride to Post office now, about $20. Tap Book ride when you’re ready.");
+    await page.locator("#awin").getByText("Book a ride to Post office", { exact: true }).waitFor();
+    await tap(page, "Pickup, Now. Change");
+    await tapInBox(page, "Another day");
+    await answer(page).toBe("Which day would you like the ride?");
+    await say(page, "Friday");
+    await answer(page).toBe("Here’s a ride to Post office on Friday, pickup 10 am, about $20. Tap Book ride when you’re ready.");
+    await app.getByRole("button", { name: "Pickup, Friday 10 am. Change" }).click();
+    await tapInBox(page, "Another day");
+    await say(page, "Tomorrow");
+    await answer(page).toContain("Here’s a ride to Post office on Wednesday, pickup 10 am");
+    for (const [words, heard] of [
+      ["I need a ride to the library on Friday", "Here’s a ride to Riverside Library on Friday, pickup 10 am"],
+      ["Book me a ride to my church on December 24", "Here’s a ride to Church on Thursday, Dec 24, pickup 10 am"],
+      ["Get me an Uber to Olive Garden tomorrow", "Here’s a ride to Olive Garden on Wednesday, pickup 10 am"],
+      ["Get me a ride somewhere", "Tap where you want to go."],
+    ] as const) {
+      await say(page, words);
+      await answer(page).toContain(heard);
+    }
+    await tap(page, "Somewhere else? Tell Grace");
+    await say(page, "Never mind");
+    await expect.poll(() => app.getByRole("heading", { name: "Where to?" }).count()).toBe(1);
+  });
+}, 240_000);
+
+// spec/concierge/ridePlanning.md, "Story: Book a ride"
+test("With one ride booked, asking for a ride somewhere else sets up the new one", async () => {
+  await inPrototype({ ...morning, timeout: 30_000 }, async (page) => {
+    const app = page.locator("#apg");
+    await openApp(page, "rides");
+    await tap(page, /^Dr\. Patel/);
+    await tap(page, "Book ride");
+    await app.getByRole("heading", { name: "Your rides are booked" }).waitFor();
+    for (const [words, heard] of [
+      ["Get me a ride to the library", "Here’s a ride to Riverside Library now, about $16. Tap Book ride when you’re ready."],
+      ["Get me a ride to the post office", "Here’s a ride to Post office now, about $20. Tap Book ride when you’re ready."],
+      ["Get me a ride to Dr. Patel", "Your ride to Dr. Patel: Booked for Wednesday 9:20 am."],
+    ] as const) {
+      await say(page, words);
+      await answer(page).toBe(heard);
+    }
+  });
+}, 120_000);
