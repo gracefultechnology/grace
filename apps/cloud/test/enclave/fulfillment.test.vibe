@@ -1019,6 +1019,34 @@ describe(`Reliable Fulfillment & Signed Provider Callbacks (spec/concierge/fulfi
     }),
   )
 
+  // spec/concierge/ridePlanning.md, "Story: Susan approves a ride"
+  it.effect("books a ride after a refused tap once Susan OKs it, and again after the ride service turned it down", () =>
+    runWithFulfillmentStore((upstream) => effect {
+      const handler = try buildHandler(makeEnv(upstream.origin))
+      const tap = (action: string, id: string, account = "acc_f_senior") =>
+        callHandler(handler, { method: "POST", path: ridesPath, account, body: { action, id } })
+      const tripPosts = () => upstream.calls.filter((c) => c.method === "POST" && c.url === "/v1/trips").length
+      try configureUberRides(handler)
+
+      try prepareAndQuoteRide(handler, "ride-over-cap", "Clinic", { fareCents: 9000, quoteRef: "q-over-cap" })
+      try expectDeep((try tap("bookRide", "ride-over-cap")).status, 409)
+      try expectDeep((try tap("bookRide", "ride-over-cap")).status, 409)
+      try expectDeep((try tap("askCaregiverToBook", "ride-over-cap")).status, 200)
+      try expectDeep([(try tap("bookRide", "ride-over-cap", "acc_f_primary")).status, tripPosts()], [200, 1])
+      try expectDeep(try readRide(handler, "ride-over-cap"), ["Requested", "uh-trip-1"])
+
+      try prepareAndQuoteRide(handler, "ride-turned-down", "Library", { fareCents: 1800, quoteRef: "q-turned-down" })
+      upstream.controls.failMode = "reject_422"
+      const turnedDown = try tap("bookRide", "ride-turned-down")
+      try expectDeep([turnedDown.status >= 400, try readRide(handler, "ride-turned-down")], [true, ["Quoted", ""]])
+      upstream.controls.failMode = "none"
+      const second = try tap("bookRide", "ride-turned-down")
+      try expectDeep([second.status, (second.body.operation as Record<string, unknown>).phase, tripPosts()], [200, "OpAccepted", 3])
+      const repeated = try tap("bookRide", "ride-turned-down")
+      try expectDeep([repeated.status, repeated.body.deduplicated, tripPosts()], [200, true, 3])
+    }),
+  )
+
   it.live("executes full enclave -> providerAdapter -> emulators -> signed webhook -> enclave settlement end to end", () => effect {
     const emus = try tryPromise(() => startE2eEmulators(import.meta.dirname))
     const callbackLoopback = "http://127.0.0.1:19999"

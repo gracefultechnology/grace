@@ -94,6 +94,7 @@ import {
   applyObservedStatus,
   completeOperationAck,
   completeOperationFailure,
+  findOperation,
   isUnansweredRide,
   reconcileRideBookings,
   serializeProviderOperation,
@@ -281,9 +282,15 @@ effect function admitVerticalOperationOrRespond(
   spec: Omit<Parameters<typeof admitOrDeduplicateOperation>[2], "correlationId">,
   canRun: boolean,
   current: unknown,
-  boundaryProvider: string,
   extra?: Readonly<Record<string, unknown>>,
 ) {
+  if (!canRun) {
+    const { existing } = try findOperation(tx, caller.householdId, spec)
+    if (existing === undefined || existing.phase === "OpAdmitted") {
+      const response = try rejectVerticalTransition(tx, caller.householdId, spec.vertical, spec.action)
+      return { kind: "responded" as const, response }
+    }
+  }
   const correlationId = requestCorrelationId(request)
   const admission = try admitOrDeduplicateOperation(tx, caller, {
     ...spec,
@@ -294,21 +301,6 @@ effect function admitVerticalOperationOrRespond(
       kind: "responded" as const,
       response: responseForNonDispatchAdmission(caller.householdId, spec.vertical, spec.action, current, admission, extra),
     }
-  }
-  if (!canRun) {
-    try completeOperationFailure(
-      tx,
-      caller.householdId,
-      admission.operation.operationId,
-      new ProviderBoundaryError({
-        provider: boundaryProvider,
-        operation: spec.action,
-        reason: `${spec.vertical} transition precondition not satisfied`,
-        uncertain: false,
-      }),
-    )
-    const response = try rejectVerticalTransition(tx, caller.householdId, spec.vertical, spec.action)
-    return { kind: "responded" as const, response }
   }
   return { kind: "ok" as const, operation: admission.operation }
 }
@@ -969,7 +961,6 @@ effect function admitGroceryOrderOperation(
       },
       canSubmitGroceryCart(current, orderId, by),
       current,
-      "GroceryMerchantProvider",
       { glance: deliveryGlance(current) },
     )
     if (admittedOp.kind === "responded") return admittedOp
@@ -1134,7 +1125,6 @@ effect function handleRideBookingPost(
       rideBookingSpec(ride),
       resending || canBookRide(current, id, homeId, by),
       current,
-      "RideDispatchProvider",
       { glance: rideGlance(current) },
     )
     if (admittedOp.kind === "responded") return admittedOp
@@ -1288,7 +1278,6 @@ effect function handleRideCancelPost(
       },
       canCancelRide(current, id, by),
       current,
-      "RideDispatchProvider",
       { glance: rideGlance(current) },
     )
     if (admittedOp.kind === "responded") return admittedOp
@@ -2305,7 +2294,6 @@ effect function handleBillPayDispatchPost(
       },
       canDispatchPayment(current, by),
       current,
-      "BillPayProvider",
     )
     return admittedOp.kind === "responded" ? admittedOp : makeAdmittedRun(caller, by, current, admittedOp.operation)
   })

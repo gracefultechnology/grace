@@ -70,6 +70,7 @@ import {
   hasProviderEventInInbox,
   insertProviderOperation,
   loadConciergeVerticalState,
+  countSettledRefusals,
   loadProviderOperationByAnchor,
   loadProviderOperationById,
   loadProviderOperations,
@@ -145,21 +146,21 @@ export type OperationAdmissionOutcome =
   | { readonly kind: "already_accepted"; readonly operation: StoredProviderOperation }
   | { readonly kind: "failed"; readonly operation: StoredProviderOperation }
 
+// spec/concierge/fulfillment.md, "An operation is admitted once for the current approval, anchored to its revision, amount and idempotency key"
+export effect function findOperation(tx: EnclaveDbQueryable, householdId: string, spec: OperationAdmissionSpec) {
+  const { vertical, action, subjectId, amountCents, quoteRef } = spec
+  const approvalRevision = spec.approvalRevision + (try countSettledRefusals(tx, householdId, vertical, action, subjectId))
+  const anchor = deriveOperationAnchor({ householdId, vertical, action, subjectId, approvalRevision, amountCents, quoteRef })
+  const existing = try loadProviderOperationByAnchor(tx, householdId, anchor.anchorHash)
+  return { approvalRevision, anchor, existing }
+}
+
 export effect function admitOrDeduplicateOperation(
   tx: EnclaveDbQueryable,
   caller: ResolvedCaller,
   spec: OperationAdmissionSpec,
 ) {
-  const anchor = deriveOperationAnchor({
-    householdId: caller.householdId,
-    vertical: spec.vertical,
-    action: spec.action,
-    subjectId: spec.subjectId,
-    approvalRevision: spec.approvalRevision,
-    amountCents: spec.amountCents,
-    quoteRef: spec.quoteRef,
-  })
-  const existing = try loadProviderOperationByAnchor(tx, caller.householdId, anchor.anchorHash)
+  const { approvalRevision, anchor, existing } = try findOperation(tx, caller.householdId, spec)
   if (existing !== undefined) {
     if (existing.phase === "OpAdmitted") {
       const nextState = try (effect {
@@ -192,7 +193,7 @@ export effect function admitOrDeduplicateOperation(
   const initialState = try (effect {
     provide providerOperationLive(providerOperationInitial) {
       const ops = try ProviderOperationService
-      try ops.admit(spec.approvalRevision, spec.amountCents, anchor.idempotencyKey, conciergeSentBy("HouseholdTap"))
+      try ops.admit(approvalRevision, spec.amountCents, anchor.idempotencyKey, conciergeSentBy("HouseholdTap"))
       return try ops.beginDispatch(conciergeSentBy("DispatchWorker"))
     }
   })
@@ -204,7 +205,7 @@ export effect function admitOrDeduplicateOperation(
     action: spec.action,
     subjectId: spec.subjectId,
     provider: spec.provider,
-    approvalRevision: spec.approvalRevision,
+    approvalRevision,
     amountCents: spec.amountCents,
     quoteRef: spec.quoteRef,
     anchorHash: anchor.anchorHash,
@@ -215,7 +216,7 @@ export effect function admitOrDeduplicateOperation(
     evidence: {
       provider: spec.provider,
       correlationId,
-      approvalRevision: spec.approvalRevision,
+      approvalRevision,
       amountCents: spec.amountCents,
     },
   })
