@@ -2600,8 +2600,8 @@ LAYER.act('cp-draft-save', () => {
     if (existing) {
       existing.title = title;
       existing.day = dayOf(draft.day);
+      existing.end = draft.start + (existing.end || existing.start + 60) - existing.start;
       existing.start = draft.start;
-      existing.end = draft.start + 60;
       existing.where = draft.where.trim();
       existing.getThere = draft.getThere || null;
       logActivity('cal', `You updated ${title}`);

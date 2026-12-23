@@ -2204,6 +2204,7 @@ function calView(){const C=X.cal;
  h+=`<div style="display:flex;align-items:baseline;gap:14px;margin:26px 0 14px"><h3 class="a-h">${esc(dRel(C.sel))}</h3><span class="a-s">${selEv.length?'':'Nothing planned'}</span></div>`+selEv.map(e=>calRow(e,C.sel,e.draft?' a-new':'')).join('');
  if(up.length)h+=`<h3 class="a-h" style="margin:24px 0 14px">Coming up</h3>`+up.map(([e,d])=>calRow(e,d,e.draft?' a-new':'')).join('');
  return h;}
+const lenOf=id=>{const e=X.cal.events.find(x=>x.id===id);return e?e.end-e.start:60;};
 function calForm(){const f=X.cal.form;hdr(f.id?'Edit appointment':'New appointment',{back:['Calendar','formcancel'],actions:[{t:'Save',ic:'check',prom:1,k:'formsave',dis:!f.title.trim()}]});
  const seg=(k,opts)=>`<div class="a-seg">${opts.map(t=>`<button class="spdo${f[k]===t?' sel':''}" data-ax="f:${k}:${t}">${t}</button>`).join('')}</div>`;
  const pick=X.cal.pick;let pk='';
@@ -2216,7 +2217,7 @@ function calForm(){const f=X.cal.form;hdr(f.id?'Edit appointment':'New appointme
   <div class="frow"><span class="l">Where (optional)</span><input class="axin" data-axin="where" value="${esc(f.where||'')}" placeholder="Add a place"></div></div>
  <div class="fgrp">
   <div class="frow"><span class="l">Day</span><span class="fv">${axi('cal',24,2)}${esc(dLong(f.day))}<button class="a-btn" data-ax="pick:day">Change</button></span>${pick==='day'?pk:''}</div>
-  <div class="frow"><span class="l">Time</span><span class="fv">${axi('clock',24,2)}${tLab(f.start)} to ${tLab(f.start+60)}<button class="a-btn" data-ax="pick:time">Change</button></span>${pick==='time'?pk:''}</div></div>
+  <div class="frow"><span class="l">Time</span><span class="fv">${axi('clock',24,2)}${tLab(f.start)} to ${tLab(f.start+lenOf(f.id))}<button class="a-btn" data-ax="pick:time">Change</button></span>${pick==='time'?pk:''}</div></div>
  <div class="fgrp">
   <div class="frow"><span class="l">Repeats</span>${seg('repeat',['Never','Every week','Every month'])}</div>
   <div class="frow"><span class="l">Remind me</span>${seg('remind',['No','Day before','1 hour before'])}</div></div></div>`;}
@@ -2611,7 +2612,7 @@ function axClick(e){const t=e.target.closest('[data-ax]');if(!t)return;const [k,
   case 'fday':C.form.day=new Date(+val);C.pick=null;break;
   case 'ftime':C.form.start=+val;C.pick=null;break;
   case 'f':{const [fk,fv]=val.split(/:(.*)/);C.form[fk]=fv;break;}
-  case 'formsave':{const f=C.form;if(!f.title.trim())return;if(f.id){Object.assign(C.events.find(x=>x.id===f.id),{title:f.title,day:f.day,start:f.start,end:f.start+60,where:f.where,repeat:f.repeat,remind:f.remind});C.detail=f.id;axTell(`Margaret changed the appointment “${f.title}”.`,'You changed '+f.title+'.');}
+  case 'formsave':{const f=C.form;if(!f.title.trim())return;if(f.id){Object.assign(C.events.find(x=>x.id===f.id),{title:f.title,day:f.day,start:f.start,end:f.start+lenOf(f.id),where:f.where,repeat:f.repeat,remind:f.remind});C.detail=f.id;axTell(`Margaret changed the appointment “${f.title}”.`,'You changed '+f.title+'.');}
    else{const ev={id:++axId,title:f.title.trim(),day:f.day,start:f.start,end:f.start+60,where:f.where,repeat:f.repeat,remind:f.remind};C.events.push(ev);C.sel=f.day;C.anchor=f.day;axTell(`Margaret added “${ev.title}” on ${dLong(ev.day)} at ${tLab(ev.start)} to her calendar herself.`,'You added '+ev.title+'.');X.guide={target:'ev'+ev.id,kind:'confirm',scroll:true};}
    C.form=null;C.pick=null;axToast('Saved to your calendar');break;}
   case 'evdel':C.dlg=+val;break;
@@ -9781,8 +9782,8 @@ LAYER.act('cp-draft-save', () => {
     if (existing) {
       existing.title = title;
       existing.day = dayOf(draft.day);
+      existing.end = draft.start + (existing.end || existing.start + 60) - existing.start;
       existing.start = draft.start;
-      existing.end = draft.start + 60;
       existing.where = draft.where.trim();
       existing.getThere = draft.getThere || null;
       logActivity('cal', `You updated ${title}`);

@@ -1,6 +1,7 @@
 import { chromium, type Locator, type Page } from "playwright";
 import { expect, test } from "vitest";
-import { prototypePage } from "./prototype-browser.ts";
+import { readCamilla } from "../src/commands/proto.ts";
+import { prototypePage, prototypeRoot } from "./prototype-browser.ts";
 
 const calendarOptions = { timeout: 7000, fixedTimeUtc: "2026-12-15T08:05:00Z" };
 const morning = { timeout: 15_000, fixedTimeUtc: "2026-12-15T09:45:00Z" };
@@ -19,17 +20,23 @@ type PrototypeWindow = {
   LAYER: { problems: string[]; open: (id: string) => void; run: (name: string, value: string) => void; need: { (name: "hazard"): { kindOf: (words: string) => string | null }; (name: "rides"): { list: () => { id: number }[]; approve: (id: number) => boolean }; (name: "reminders"): { plans: () => { title: string; schedule: string }[] } } };
 };
 
-async function inPrototype(options: Parameters<typeof prototypePage>[1], walk: (page: Page) => Promise<void>) {
+async function inBrowser(options: Parameters<typeof prototypePage>[1], walk: (page: Page) => Promise<void>) {
   const browser = await chromium.launch();
   try {
     const { page, errors } = await prototypePage(browser, options);
     await walk(page);
     expect(errors).toEqual([]);
-    expect(await page.evaluate(() => (window as unknown as PrototypeWindow).LAYER.problems)).toEqual([]);
   } finally {
     await browser.close();
   }
 }
+
+const inPrototype = (options: Parameters<typeof prototypePage>[1], walk: (page: Page) => Promise<void>) => inBrowser(options, async (page) => {
+  await walk(page);
+  expect(await page.evaluate(() => (window as unknown as PrototypeWindow).LAYER.problems)).toEqual([]);
+});
+
+const inPlainPrototype = (options: Parameters<typeof prototypePage>[1], walk: (page: Page) => Promise<void>) => inBrowser({ ...options, servedHtml: readCamilla(prototypeRoot) }, walk);
 
 const openApp = (page: Page, id: string) => page.evaluate((view) => (window as unknown as PrototypeWindow).LAYER.open(view), id);
 
@@ -451,5 +458,36 @@ test("Renaming a reminder from Susan's phone keeps its times and days until she 
     await phone.getByRole("button", { name: "Time: more", exact: true }).click();
     await save("Cold water");
     expect(await reminderSchedule(page, "Cold water")).toBe("Today at 10:30 am");
+  });
+}, 120_000);
+
+// spec/app/calendar.md, "Changing the start keeps the event's length"
+// spec/companion/sharedCalendar.md, "Story: Add an appointment or a reminder Margaret sees on her tablet"
+test("Editing an appointment keeps how long it is, on the tablet and from Susan's phone", async () => {
+  await inPrototype(morning, async (page) => {
+    const phone = susansPhone(page);
+    const rename = async (title: string) => {
+      await phone.getByRole("textbox", { name: "What is it?" }).fill(title);
+      await phone.getByRole("button", { name: "Save", exact: true }).click();
+      await phone.getByRole("dialog").waitFor({ state: "detached" });
+      await onSusansPhone(page, "cp-event", "2");
+    };
+    await onSusansPhone(page, "cp-event-edit", "2");
+    await rename("Lunch out");
+    await phone.getByText("12 pm to 1:30 pm").waitFor();
+    await onSusansPhone(page, "cp-event-edit", "2");
+    for (let quarter = 0; quarter < 4; quarter++) await phone.getByRole("button", { name: "Time: more", exact: true }).click();
+    await rename("Late lunch out");
+    await phone.getByText("1 pm to 2:30 pm").waitFor();
+  });
+  await inPlainPrototype(morning, async (page) => {
+    const app = page.locator("#apg");
+    await page.locator("#home [data-ev]").filter({ hasText: "Lunch with Susan" }).click();
+    await app.getByText("12 pm to 1:30 pm").waitFor();
+    await tap(page, "Edit");
+    await app.getByText("12 pm to 1:30 pm").waitFor();
+    await app.locator('[data-axin="title"]').fill("Lunch out");
+    await page.locator("#awin").getByRole("button", { name: "Save", exact: true }).click();
+    await app.getByText("12 pm to 1:30 pm").waitFor();
   });
 }, 120_000);
