@@ -347,17 +347,23 @@ effect function prepareReplyHeader(
   rememberHeader(header)
 }
 
-effect function confirmed(shelf: Instances.Shape, id: number, revision: number) {
+// spec/app/email.md, "Only the current approved draft may dispatch and an unknown send cannot retry"
+effect function unkeptApproval(shelf: Instances.Shape, id: number, revision: number) {
   const box = shelf.mail(id) catch () => undefined
-  if (box === undefined) return true
+  if (box === undefined) return undefined
   const m = try box.get()
-  if (m.revision !== revision || !recipientsValid(m.draft) || !sendableAttachments(m.draftAttachments)) return true
-  const approval = { type: "confirmVisibleSend" as const, revision }
+  if (m.revision !== revision || !recipientsValid(m.draft) || !sendableAttachments(m.draftAttachments)) return undefined
+  if (m.sendStatus === "SendFailed") {
+    const again = { type: "editDraft" as const, content: m.draft }
+    const revised = box.send(again, sentBy("MailUser")) catch () => undefined
+    if (revised === undefined) return enabled(try box.get(), again, "MailUser") ? revision : undefined
+  }
+  const approval = { type: "confirmVisibleSend" as const, revision: (try box.get()).revision }
   const approved = box.send(approval, sentBy("MailUser")) catch () => undefined
-  if (approved === undefined) return !enabled(try box.get(), approval, "MailUser")
+  if (approved === undefined) return enabled(try box.get(), approval, "MailUser") ? approval.revision : undefined
   const inboxAction: BareUserMailAction = "showInbox"
   if (m.view !== "Inbox") box.send({ type: inboxAction }, sentBy("MailUser")) catch () => undefined
-  return true
+  return undefined
 }
 
 effect function closeUndoOf(shelf: Instances.Shape, id: number, target: MessageTarget) {
@@ -396,7 +402,7 @@ function withUnkept(known: ReadonlyMap<number, number>, id: number, revision: nu
 
 effect function confirmSend(shelf: Instances.Shape, id: number, revision: number, unkept: Unkept) {
   unkept(id, undefined)
-  if (!(try confirmed(shelf, id, revision))) unkept(id, revision)
+  unkept(id, try unkeptApproval(shelf, id, revision))
 }
 
 const billMessagePattern = /\b(?:bill|invoice|statement|amount\s+due|payment\s+due|balance\s+due|pay\s+(?:your\s+)?bill)\b/iu
