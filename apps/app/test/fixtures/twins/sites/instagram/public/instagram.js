@@ -45,6 +45,7 @@ const app = {
   shareMessage: '',
   commentDrafts: {},
   profileTab: 'posts',
+  profileTabOf: null,
   loginError: '',
   toast: '',
   toastTimer: null,
@@ -436,7 +437,8 @@ function renderProfile(handle) {
   const profile = app.state.profiles.find((p) => p.handle === handle) || app.state.currentUser;
   const userPosts = app.state.posts.filter((p) => p.authorHandle === profile.handle);
   const savedPosts = profile.isSelf ? app.state.posts.filter((p) => p.saved) : [];
-  const visiblePosts = app.profileTab === 'saved' ? savedPosts : userPosts;
+  const tab = app.profileTabOf === handle ? app.profileTab : 'posts';
+  const visiblePosts = tab === 'saved' ? savedPosts : userPosts;
   document.title = `${profile.fullName} (@${profile.handle}) • Instagram`;
 
   return `
@@ -466,15 +468,15 @@ function renderProfile(handle) {
       </header>
 
       <div class="ig-profile-tabs" role="tablist">
-        <div class="ig-profile-tab" role="tab" tabindex="0" aria-selected="${app.profileTab === 'posts' ? 'true' : 'false'}" data-action="profile-tab" data-tab="posts">
+        <div class="ig-profile-tab" role="tab" tabindex="0" aria-selected="${tab === 'posts' ? 'true' : 'false'}" data-action="profile-tab" data-tab="posts">
           ${SVG_POSTS}<span>Posts</span>
         </div>
         ${
           profile.isSelf
-            ? `<div class="ig-profile-tab" role="tab" tabindex="0" aria-selected="${app.profileTab === 'saved' ? 'true' : 'false'}" data-action="profile-tab" data-tab="saved">
+            ? `<div class="ig-profile-tab" role="tab" tabindex="0" aria-selected="${tab === 'saved' ? 'true' : 'false'}" data-action="profile-tab" data-tab="saved">
                 ${SVG_SAVE}<span>Saved</span>
               </div>`
-            : `<div class="ig-profile-tab" role="tab" tabindex="0" aria-selected="${app.profileTab === 'tagged' ? 'true' : 'false'}" data-action="profile-tab" data-tab="tagged">
+            : `<div class="ig-profile-tab" role="tab" tabindex="0" aria-selected="${tab === 'tagged' ? 'true' : 'false'}" data-action="profile-tab" data-tab="tagged">
                 ${SVG_TAGGED}<span>Tagged</span>
               </div>`
         }
@@ -778,6 +780,7 @@ function bindEvents() {
         await refreshState();
       } else if (act === 'profile-tab') {
         app.profileTab = el.getAttribute('data-tab') || 'posts';
+        app.profileTabOf = app.route.handle;
         render();
       }
     };

@@ -1725,6 +1725,15 @@ describe("Browser guidance through the eight local website emulators", () => {
       expect(await comment.inputValue()).toBe("nice day");
       await comment.fill("");
 
+      await s.page.getByRole("link", { name: "Profile", exact: true }).click();
+      await s.page.getByRole("tab", { name: "Saved" }).click();
+      await s.page.getByText("No posts yet.", { exact: true }).waitFor();
+      await s.page.getByRole("button", { name: "Search", exact: true }).click();
+      await s.page.locator('.ig-search-drawer a[href="/sarah.holloway/"]').click();
+      await s.page.getByRole("heading", { name: "sarah.holloway" }).waitFor();
+      expect(await s.page.getByRole("tab", { name: "Posts" }).getAttribute("aria-selected")).toBe("true");
+      expect(await s.page.locator('.ig-profile-wrap a[href="/p/ig-sarah-pie/"]').count()).toBe(1);
+
       await s.takeStep("Grace", (el) => /^settings$/iu.test(elementLabel(el)) || /^more$/iu.test(elementLabel(el)), "Open Instagram More menu");
       await signOutAsPerson(s, (el) => /^log out$/iu.test(elementLabel(el)), "Tap Log out");
       expect(await verifyTwinTask(twin, "instagram-logout")).toBe(true);
