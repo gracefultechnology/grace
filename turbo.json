@@ -84,6 +84,18 @@
         "$TURBO_ROOT$/vendor/eliza/packages/design-system/generated/**"
       ]
     },
+    "@repo/concierge#typecheck": {
+      "dependsOn": ["@repo/concierge#build"],
+      "outputs": [".vibe/declarations/**", ".cache/tsbuildinfo/*.tsbuildinfo"]
+    },
+    "@repo/platform#typecheck": {
+      "dependsOn": ["@repo/platform#build"],
+      "outputs": [".vibe/declarations/**", ".cache/tsbuildinfo/*.tsbuildinfo"]
+    },
+    "@repo/shared#typecheck": {
+      "dependsOn": ["@repo/shared#build"],
+      "outputs": [".vibe/declarations/**", ".cache/tsbuildinfo/*.tsbuildinfo"]
+    },
     "@grace/cloud#typecheck": {
       "dependsOn": ["@grace/cloud#build"],
       "outputs": [".vibe/declarations/**", ".cache/tsbuildinfo/*.tsbuildinfo"]
