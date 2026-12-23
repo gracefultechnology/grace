@@ -57,8 +57,15 @@ public final class GraceMicrosoftInstrumentedTest {
   assertEquals("graph.microsoft.com", Uri.parse(listed.url()).getHost());
   assertEquals("50", Uri.parse(listed.url()).getQueryParameter("$top"));
   assertEquals("me/messages/abc/send", GraceMicrosoft.Call.of(asked("POST", "me/messages/abc/send")).path());
+  var message = "me/messages/AAMkAGI1AAAt9AHjAAA=";
+  for (var allowed : new JSONObject[] {
+    asked("GET", message), asked("PATCH", message), asked("DELETE", message), asked("GET", message + "/attachments"),
+    asked("GET", message + "/attachments/AAMkAGI1AAAtBBg=="), asked("DELETE", message + "/attachments/AAMkAGI1AAAtBBg=="),
+    asked("POST", message + "/send"), asked("POST", message + "/move"), asked("POST", message + "/createReply"), asked("POST", message + "/attachments"),
+    asked("GET", "me/events/AAMkAGI1AAAt9AHkAAA="), asked("PATCH", "me/events/AAMkAGI1AAAt9AHkAAA="), asked("DELETE", "me/events/AAMkAGI1AAAt9AHkAAA=") })
+   assertEquals("https://graph.microsoft.com/v1.0/" + allowed.getString("path"), GraceMicrosoft.Call.of(allowed).url());
   for (var refused : new JSONObject[] {
-    asked("POST", "me/sendMail"), asked("GET", "users"), asked("GET", "me/messages/../../users"), asked("DELETE", "me/mailFolders/inbox"),
+    asked("GET", "me/messages/AAMkAGI1AAAt9AHjAAA%3D"), asked("GET", "me/messages/AAMk%2F..%2Fusers"), asked("POST", "me/sendMail"), asked("GET", "users"), asked("GET", "me/messages/../../users"), asked("DELETE", "me/mailFolders/inbox"),
     asked("GET", "https://grace.invalid/me/messages"), asked("GET", "me/messages").put("query", new JSONObject().put("a&b", "c")),
     asked("GET", "me/messages").put("body", new JSONObject()), asked("PATCH", "me/events/abc").put("version", "one\r\ntwo") })
    assertThrows(IllegalArgumentException.class, () -> GraceMicrosoft.Call.of(refused));

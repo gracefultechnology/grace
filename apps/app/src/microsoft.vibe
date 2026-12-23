@@ -50,7 +50,7 @@ const zones: Readonly<Record<string, string>> = {
 }
 
 const plain = (text: string) => text.replace(/\r\n?/g, "\n").trimEnd()
-const at = (id: string) => encodeURIComponent(id)
+const at = (id: string) => encodeURIComponent(id).replaceAll("%3D", "=")
 const addressOf = (person: { readonly emailAddress?: { readonly address?: string | null } } | null | undefined) => person?.emailAddress?.address ?? ""
 const addressesOf = (people: Item["toRecipients"]) => (people ?? []).map(addressOf).filter((a) => a !== "")
 const recipients = (addresses: readonly string[]) => addresses.map((address) => ({ emailAddress: { address } }))

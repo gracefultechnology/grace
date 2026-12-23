@@ -6,6 +6,7 @@ type Reply = { readonly status: number; readonly body: string; readonly retryAft
 type Fault = { readonly method: string; readonly path: RegExp; readonly status: number; readonly saved?: boolean; readonly retryAfter?: number };
 
 const folders: Readonly<Record<string, string>> = { inbox: "folder-inbox", sentitems: "folder-sent", drafts: "folder-drafts", deleteditems: "folder-deleted" };
+const allowedPath = /^me(?:\/[A-Za-z0-9_=-]{1,512})+$/;
 const text = (value: unknown) => typeof value === "string" ? value : "";
 const list = (value: unknown): readonly unknown[] => Array.isArray(value) ? value : [];
 const record = (value: unknown): Record<string, unknown> => typeof value === "object" && value !== null && !Array.isArray(value) ? { ...value } : {};
@@ -21,7 +22,7 @@ export function microsoftMailbox(address: string) {
   const forgotten: string[] = [];
   const kept: string[][] = [];
   const held = { sequence: 0, sent: 0, signedOut: false, answer: { kind: "allowed", address, granted: { mail: true, calendar: true, contacts: true } } as unknown };
-  const next = (kind: string) => `${kind}${String(++held.sequence).padStart(48, "0")}`;
+  const next = (kind: string) => `${kind}${String(++held.sequence).padStart(48, "0")}==`;
   const version = () => `key${String(++held.sequence)}`;
 
   function put(into: Map<string, Row>, row: Row) {
@@ -120,6 +121,7 @@ export function microsoftMailbox(address: string) {
     forgetMail: (input) => { forgotten.push(input.address); return Promise.resolve(); },
     keepOnlyMail: ({ addresses }) => { kept.push([...addresses]); return Promise.resolve(); },
     mailRequest: ({ address: _account, ...request }) => {
+      if (!allowedPath.test(request.path)) return Promise.reject(new Error("This email request is not allowed"));
       requests.push(request);
       if (held.signedOut) return Promise.resolve(json(401));
       const at = faults.findIndex((fault) => fault.method === request.method && fault.path.test(request.path));
