@@ -60,7 +60,7 @@ module node {
             reply({ sid: "RM_p7", name: "grace-call-hh_pass7" })
             return
           }
-          const refused = url.startsWith("/3/device/") || url.endsWith("/messages:send") || url.endsWith("/actions/hangup")
+          const refused = url.startsWith("/3/device/") || url.endsWith("/messages:send") || url.endsWith("/actions/hangup") || url === "/v1/places:searchText"
             ? refusePush(url, requests.filter((request) => request.url === url).length) : undefined
           if (refused) {
             reply({ error: refused.error }, refused.status)
@@ -1192,9 +1192,11 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
   it.effect("allows household members to joinCall with LiveKit and SeniorOwner to quoteRide and requestQuotes outside DB lock", () => effect {
     provide Layer.mergeAll(storeLayer({ kind: "pglite", file: undefined }), NodeFileSystem.layer) {
       const { trackedDb, observedDepths, recordDepth } = try setupTrackedPass7()
+      let placeSearch: { readonly status: number; readonly error: string } | undefined
       const providerServer = try Effect.promise(() => startLoopbackProviderServer(
         recordDepth,
-        (url) => url.endsWith("/actions/hangup") ? { status: 422, error: "call_already_ended" } : undefined,
+        (url) => url.endsWith("/actions/hangup") ? { status: 422, error: "call_already_ended" }
+          : url === "/v1/places:searchText" ? placeSearch : undefined,
       ))
       const fullEnv = baseEnv({
         GRACE_ENABLE_VIDEO_CALLING: "true",
@@ -1322,6 +1324,31 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
       const asks = ((seniorHomeQuotes.body.state as Record<string, unknown>).asks ?? []) as ReadonlyArray<unknown>
       try expectDeep([jobs[0]?.phase, asks.length, seniorHomeQuotes.body.quote], ["Asking", 0, undefined])
       try expectDeep(Array.isArray(seniorHomeQuotes.body.candidates) && seniorHomeQuotes.body.candidates.length > 0, true)
+      // spec/concierge/homeServices.md, "Story: Find and hire help"
+      const askWithSearch = effect (jobId: string, answer: typeof placeSearch, summary = "Loose porch rail") => {
+        placeSearch = answer
+        const asked = try invokeRoute({
+          method: "POST",
+          path: "/api/product/enclave/concierge/home-services",
+          body: { action: "requestQuotes", jobId, category: "Handyman", summary },
+          account: "acc_p7_senior",
+          env: fullEnv,
+          dbOverride: trackedDb,
+        })
+        placeSearch = undefined
+        const saved = try invokeRoute({ method: "GET", path: "/api/product/enclave/concierge/home-services", account: "acc_p7_primary" })
+        const job = (((saved.body.state as Record<string, unknown>).jobs ?? []) as ReadonlyArray<Record<string, unknown>>).find((j) => j.id === jobId)
+        if (job !== undefined) {
+          const cancelled = try invokeRoute({ method: "POST", path: "/api/product/enclave/concierge/home-services", body: { action: "cancelService", jobId }, account: "acc_p7_senior" })
+          try expectDeep(cancelled.status, 200, `cancel ${jobId}`)
+        }
+        return [asked.status, asked.body.searchedPlaces, asked.body.candidates, job?.phase]
+      }
+      try expectDeep(try askWithSearch("job-nobody-found", { status: 200, error: "" }), [200, false, [], "Asking"], "nobody found: her family still sees that she asked")
+      try expectDeep(try askWithSearch("job-search-down", { status: 503, error: "unavailable" }), [200, false, [], "Asking"], "search down: her family still sees that she asked")
+      const beforePrivate = providerServer.requests.length
+      const withPrivate = try askWithSearch("job-private", undefined, "Fix the rail, I take metformin for diabetes")
+      try expectDeep([withPrivate, providerServer.requests.length], [[422, undefined, undefined, undefined], beforePrivate], "private health details in the words are still refused")
       const seniorTrusted = try invokeRoute({
         method: "POST",
         path: "/api/product/enclave/concierge/home-services",

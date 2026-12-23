@@ -2717,8 +2717,15 @@ effect function handleHomeServicesRequestQuotesPost(
       let candidates: readonly PlaceCandidate[] = []
       let searchedPlaces = false
       if (trustedPick === undefined && hasPlacesProvider) {
-        candidates = (try home.searchGooglePlaces({ jobId: body.jobId, categoryQuery: body.category })).candidates
-        searchedPlaces = true
+        // spec/concierge/homeServices.md, "Story: Find and hire help"
+        const searched = home.searchGooglePlaces({ jobId: body.jobId, categoryQuery: body.category }) catch effect (err) => {
+          if (err instanceof ProviderBoundaryError || (err instanceof HomeServiceBoundaryBlocked && err.reason === "NoPlaceCandidatesFound")) return undefined
+          throw err
+        }
+        if (searched !== undefined) {
+          candidates = searched.candidates
+          searchedPlaces = true
+        }
       }
       let dialed: { readonly proId: string; readonly destinationRef: string; readonly receipt: OutboundDialReceipt } | undefined
       if (trustedPick !== undefined && canDial) {
