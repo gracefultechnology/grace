@@ -2326,10 +2326,10 @@ export effect function persistRemindersState(
   return { conflict: false as const, revision: row !== undefined ? readInt(row, "revision", 1) : 1, reminders }
 }
 
-export effect function loadWellnessState(db: EnclaveDbQueryable, householdId: string): { readonly revision: number; readonly state: WellnessEnrichment }!EnclaveDbError {
+export effect function loadWellnessState(db: EnclaveDbQueryable, householdId: string): { readonly revision: number; readonly state: WellnessEnrichment; readonly checkInDay?: string }!EnclaveDbError {
   const row = (try dbQuery(
     db,
-    "SELECT revision, state_json FROM grace_wellness_state WHERE household_id = $1 LIMIT 1",
+    "SELECT revision, state_json, check_in_day FROM grace_wellness_state WHERE household_id = $1 LIMIT 1",
     [householdId],
   )).rows[0]
   if (row === undefined) {
@@ -2339,14 +2339,18 @@ export effect function loadWellnessState(db: EnclaveDbQueryable, householdId: st
   const decoded = decodeWellnessRhythmState(raw) catch effect () => {
     throw new EnclaveDbError({ operation: "load_wellness_state", detail: "corrupted_wellness_state" })
   }
-  return { revision: readInt(row, "revision", 0), state: decoded }
+  return {
+    revision: readInt(row, "revision", 0),
+    state: decoded,
+    ...(row.check_in_day === null || row.check_in_day === undefined ? {} : { checkInDay: try decodeText(row, "check_in_day") }),
+  }
 }
 
-export effect function persistWellnessState(db: EnclaveDbQueryable, householdId: string, state: WellnessEnrichment) {
+export effect function persistWellnessState(db: EnclaveDbQueryable, householdId: string, state: WellnessEnrichment, checkInDay?: string) {
   const row = (try dbQuery(
     db,
-    "INSERT INTO grace_wellness_state (household_id, state_json, revision, updated_at) VALUES ($1, $2::jsonb, 1, NOW()) ON CONFLICT (household_id) DO UPDATE SET state_json = EXCLUDED.state_json, revision = grace_wellness_state.revision + 1, updated_at = NOW() RETURNING revision",
-    [householdId, JSON.stringify(state)],
+    "INSERT INTO grace_wellness_state (household_id, state_json, revision, updated_at, check_in_day) VALUES ($1, $2::jsonb, 1, NOW(), $3) ON CONFLICT (household_id) DO UPDATE SET state_json = EXCLUDED.state_json, revision = grace_wellness_state.revision + 1, updated_at = NOW(), check_in_day = COALESCE(EXCLUDED.check_in_day, grace_wellness_state.check_in_day) RETURNING revision",
+    [householdId, JSON.stringify(state), checkInDay ?? null],
   )).rows[0]
   return row !== undefined ? readInt(row, "revision", 1) : 1
 }

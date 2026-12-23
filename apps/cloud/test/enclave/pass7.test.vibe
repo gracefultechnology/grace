@@ -1197,6 +1197,32 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
       })
       try expectDeep([wellComplete.status, wellComplete.body.error], [200, undefined], "wellComplete")
       try expectDeep((wellComplete.body.state as Record<string, unknown>).checkInStatus, "CheckInCompleted")
+      // spec/platform/wellnessAndEnrichment.md, "Story: Offer senior-paced proactive daily check-ins respecting quiet hours, snooze and opt-out"
+      const wellness = (action: string, more: Record<string, unknown> = {}) => effect {
+        const res = try invokeRoute({ method: "POST", path: "/api/product/enclave/wellness", body: { action, ...more }, account: "acc_p7_senior" })
+        const state = res.body.state as { readonly checkInStatus: string; readonly checkInsToday: number } | undefined
+        return [res.status, state?.checkInStatus, state?.checkInsToday]
+      }
+      const refusedCheckIn = [403, undefined, undefined]
+      try TestClock.setTime(Date.parse("2026-12-10T13:00:00Z"))
+      for (let answers = 1; answers <= 3; answers++) try expectDeep(try wellness("completeCheckIn"), [200, "CheckInCompleted", answers], "she answers with nobody offering first")
+      try expectDeep(try wellness("completeCheckIn"), refusedCheckIn, "three a day at most")
+      try TestClock.setTime(Date.parse("2026-12-11T04:59:00Z"))
+      try expectDeep((try wellness("setProactiveOptOut", { optedOut: true }))[0], 200)
+      try expectDeep((try wellness("setProactiveOptOut", { optedOut: false }))[0], 200)
+      try expectDeep(try wellness("snoozeCheckIn"), refusedCheckIn, "still her same evening, whatever the settings did")
+      try TestClock.setTime(Date.parse("2026-12-11T13:00:00Z"))
+      try expectDeep((try wellness("setQuietHours", { active: true }))[0], 200)
+      try expectDeep(try wellness("completeCheckIn"), refusedCheckIn, "quiet hours")
+      try expectDeep((try wellness("setQuietHours", { active: false }))[0], 200)
+      try expectDeep((try wellness("setProactiveOptOut", { optedOut: true }))[0], 200)
+      try expectDeep(try wellness("completeCheckIn"), refusedCheckIn, "she opted out")
+      try expectDeep((try wellness("setProactiveOptOut", { optedOut: false }))[0], 200)
+      try expectDeep(try wellness("snoozeCheckIn"), [200, "CheckInSnoozed", 1], "a new day starts again")
+      try expectDeep(try wellness("completeCheckIn"), refusedCheckIn, "later today means no more today")
+      try TestClock.setTime(Date.parse("2026-12-12T13:00:00Z"))
+      try expectDeep(try wellness("completeCheckIn"), [200, "CheckInCompleted", 1])
+      try TestClock.setTime(0)
 
       const leaseIssued = try invokeRoute({
         method: "POST",
