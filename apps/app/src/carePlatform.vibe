@@ -25,7 +25,6 @@ import {
   type WhenMode,
   billPayGuardrailLive,
   conciergeOrchestratorLive,
-  conciergeSentBy,
   decodeGroceryState,
   decodeHomeServicesState,
   decodeMedicationsState,
@@ -654,15 +653,8 @@ effect function hydrateConciergeVerticals(input: {
       ? undefined
       : try hydrateRead("home-services", decodeHomeServicesState(homePayload.state))
     if (enclaveServices !== undefined) {
-      const local = try homeServices.state()
-      const owner = conciergeSentBy("SeniorOwner")
-      if (enclaveServices.setUp && !local.setUp) homeServices.setUpServices("", owner) catch () => undefined
-      if (enclaveServices.serviceCapCents !== local.serviceCapCents || enclaveServices.askEveryTime !== local.askEveryTime) {
-        homeServices.setServiceCap(enclaveServices.serviceCapCents, enclaveServices.askEveryTime, owner) catch () => undefined
-      }
-      for (const pro of enclaveServices.proPhones) {
-        if (!local.proPhones.some((saved) => saved.proId === pro.proId)) homeServices.addTrustedPro(pro.proId, pro.phone, owner) catch () => undefined
-      }
+      const { homeAddress, openProblems } = try homeServices.state()
+      try homeServices.adoptRecord({ ...enclaveServices, homeAddress, openProblems })
     }
   }
 

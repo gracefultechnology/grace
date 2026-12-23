@@ -31,6 +31,7 @@ export function fakeEnclave(
     readonly medicines?: Medicines;
     readonly stations?: readonly Record<string, unknown>[];
     readonly grocery?: unknown;
+    readonly homeServices?: unknown;
   } = {},
 ) {
   const str = (value: unknown, fallback: string) => (typeof value === "string" && value !== "" ? value : fallback);
@@ -187,7 +188,10 @@ export function fakeEnclave(
           { status },
         );
       }
-      return Response.json({ ok: true, householdId: 1, auditSeq, candidates: [] }, { status });
+      return Response.json(
+        { ok: true, householdId: 1, auditSeq, candidates: [], ...(method === "GET" && options.homeServices !== undefined ? { state: options.homeServices } : {}) },
+        { status },
+      );
     }
     if (path === "/api/product/enclave/concierge/voice") {
       auditSeq += 1;

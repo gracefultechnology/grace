@@ -1432,6 +1432,14 @@ it.effect(
         const closed = try home.observeHomeProblem("WaterWontStop", false)
         try assertDeep(closed.openProblems, [])
 
+        provide Layer.provideMerge(homeServicesLive(), homeDeps) {
+          const restarted = try HomeServicesService
+          try assertDeep(try restarted.adoptRecord(closed), closed)
+          try assertDeep((try restarted.glance()).kind, "VisitBooked")
+          const asked = try restarted.askForHelp({ jobId: "job-4", category: "Cleaner", summary: "Deep clean", by: sentBy("SeniorOwner") })
+          try assertDeep(asked.jobs.map((job) => job.id), ["job-2", "job-4"])
+        }
+
         try home.cancelService("job-2", sentBy("SeniorOwner"))
         try assertDeep((try home.glance()).kind, "CancellingVisit")
         const kept = try home.recordCancelResult("job-2", false)
