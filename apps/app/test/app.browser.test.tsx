@@ -940,16 +940,17 @@ it("Keep each phone number apart for the agent", async () => {
   const said = (index: number) => sentTurn(requests[index]?.body).said;
   await expect.poll(() => piiToggles).toEqual([true]);
 
+  await say("The plumber is at 555-987-6543");
+  await expect.poll(() => said(0)).toBe("The plumber is at [PHONE_1]");
+  await answer(0, { text: "Thank you.", isQuestion: false, answers: [] });
+  await expect.element(page.getByText("Thank you.", { exact: true })).toBeVisible();
+
   await say("Remind me to call Bob at 555-123-4567");
-  await expect.poll(() => said(0)).toBe("Remind me to call Bob at [PHONE_1]");
-  await answer(0, { text: "Shall I add that?", isQuestion: false, answers: [], actions: [{ kind: "addReminder", title: "Call Bob at [PHONE_1]" }] });
+  await expect.poll(() => said(1)).toBe("Remind me to call Bob at [PHONE_2]");
+  await answer(1, { text: "Bob is at [PHONE_2] and the plumber is at [PHONE_1].", isQuestion: false, answers: [], actions: [{ kind: "addReminder", title: "Call Bob at [PHONE_2]" }] });
+  await expect.element(page.getByText("Bob is at 555-123-4567 and the plumber is at 555-987-6543.", { exact: true })).toBeVisible();
   await act(() => userEvent.click(page.getByRole("button", { name: "Add reminder: Call Bob at 555-123-4567", exact: true })));
   await expect.poll(() => runtime.runSync(care.snapshot()).reminderDraft?.title).toBe("Call Bob at 555-123-4567");
-
-  await say("The plumber is at 555-987-6543");
-  await expect.poll(() => said(1)).toBe("The plumber is at [PHONE_2]");
-  await answer(1, { text: "Bob is at [PHONE_1] and the plumber is at [PHONE_2].", isQuestion: false, answers: [] });
-  await expect.element(page.getByText("Bob is at 555-123-4567 and the plumber is at 555-987-6543.", { exact: true })).toBeVisible();
 
   for (const running of [false, true]) {
     await act(() => Promise.resolve(listeners.get("status")?.({ state: running ? "running" : "stopped" })));
@@ -957,8 +958,8 @@ it("Keep each phone number apart for the agent", async () => {
   }
   await say("Which number is the plumber?");
   await expect.poll(() => said(2)).toBe("Which number is the plumber?");
-  expect(sentTurn(requests[2].body).shown).toContain("The plumber is at [PHONE_2]");
-  await answer(2, { text: "The plumber is at [PHONE_2].", isQuestion: false, answers: [] });
+  expect(sentTurn(requests[2].body).shown).toContain("The plumber is at [PHONE_1]");
+  await answer(2, { text: "The plumber is at [PHONE_1].", isQuestion: false, answers: [] });
   await expect.element(page.getByText("The plumber is at 555-987-6543.", { exact: true })).toBeVisible();
 
   const { preferences } = runtime.runSync(workspace.get());
@@ -966,7 +967,7 @@ it("Keep each phone number apart for the agent", async () => {
   await expect.poll(() => piiToggles).toEqual([true, false]);
   await say("Bob also has 555-222-3333");
   await expect.poll(() => said(3)).toBe("Bob also has 555-222-3333");
-  await answer(3, { text: "Bob has [PHONE_1] and 555-222-3333.", isQuestion: false, answers: [] });
+  await answer(3, { text: "Bob has [PHONE_2] and 555-222-3333.", isQuestion: false, answers: [] });
   await expect.element(page.getByText("Bob has 555-123-4567 and 555-222-3333.", { exact: true })).toBeVisible();
 
   await act(() => runtime.runPromise(workspace.send({ type: "changePreferences", settings: preferences.session }, sentBy("Person"))));
