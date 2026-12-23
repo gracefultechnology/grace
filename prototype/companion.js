@@ -307,12 +307,24 @@
     });
   }
 
+  function toastHtml() {
+    return S.toast ? `<div class="c-toast" role="status" data-proto-id="companion-toast">${esc(S.toast)}</div>` : "";
+  }
+
+  function paintToast() {
+    const screen = document.getElementById("phoneScreen");
+    if (!screen) return;
+    screen.querySelector(".c-toast")?.remove();
+    screen.insertAdjacentHTML("beforeend", toastHtml());
+  }
+
   function showToast(message) {
     S.toast = message;
+    paintToast();
     if (toastTimer) clearTimeout(toastTimer);
     toastTimer = setTimeout(() => {
       S.toast = null;
-      render();
+      paintToast();
     }, 3200);
   }
 
@@ -1125,7 +1137,7 @@
       ${renderSafeZone()}
       ${renderTabBar()}
       ${renderSheet()}
-      ${S.toast ? `<div class="c-toast" role="status" data-proto-id="companion-toast">${esc(S.toast)}</div>` : ""}
+      ${toastHtml()}
     `;
   }
 

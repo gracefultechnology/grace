@@ -1,3 +1,4 @@
+import { pathToFileURL } from "node:url";
 import { chromium, type Locator, type Page } from "playwright";
 import { expect, test } from "vitest";
 import { readCamilla } from "../src/commands/proto.ts";
@@ -850,3 +851,34 @@ test("Susan's OK for a bill covers only the amount she saw", async () => {
     await expect.poll(approval).toBe("asked Chase bill · $35.00 · new payee");
   });
 }, 120_000);
+
+// spec/companion/sharedCalendar.md, "Story: Add an appointment or a reminder Margaret sees on her tablet"
+test("In the family app a fading message leaves the open form alone, and a missing title is said at once", async () => {
+  const browser = await chromium.launch();
+  try {
+    const page = await browser.newPage();
+    page.setDefaultTimeout(15_000);
+    await page.goto(new URL("prototype/companion.html#calendar", pathToFileURL(prototypeRoot)).href);
+    const phone = page.locator("#phoneScreen");
+    const message = phone.getByRole("status");
+    const fades = () => message.waitFor({ state: "detached" });
+    await phone.locator('[data-sheet="new-event"]').first().click();
+    await phone.locator('[data-act="cal-save-event"]').click();
+    await message.waitFor();
+    await phone.locator('[data-sheet="new-event"]').first().click();
+    await phone.locator("#neTitle").fill("Lunch with Rosa");
+    await fades();
+    expect(await phone.locator("#neTitle").inputValue()).toBe("Lunch with Rosa");
+    await page.evaluate(() => { location.hash = "reminders"; });
+    await page.reload();
+    await phone.locator('[data-sheet="new-reminder"]').first().click();
+    await phone.locator("#nrTitle").fill("");
+    await phone.locator("#nrTime").fill("7:15 PM");
+    await phone.locator('[data-act="rem-save"]').click();
+    await phone.getByText("Enter a reminder title", { exact: true }).waitFor();
+    await fades();
+    expect(await phone.locator("#nrTime").inputValue()).toBe("7:15 PM");
+  } finally {
+    await browser.close();
+  }
+}, 60_000);
