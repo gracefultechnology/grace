@@ -2605,10 +2605,29 @@ async function dispatchRide(ctx: RouteContext, data: RideRequest, state: Record<
 }
 
 type VerticalExtraResult = {
+  readonly pending?: true;
   readonly errorStatus?: number;
   readonly errorBody?: Record<string, unknown>;
   readonly extra: Record<string, unknown>;
 };
+
+async function askVendor(url: string, init: RequestInit): Promise<Record<string, unknown> | "refused" | "uncertain"> {
+  try {
+    const response = await fetch(url, init);
+    if (response.status >= 400 && response.status < 500) return "refused";
+    if (!response.ok) return "uncertain";
+    return asRecord((await response.json()) as unknown) ?? "uncertain";
+  } catch {
+    return "uncertain";
+  }
+}
+
+const vendorRefused: VerticalExtraResult = {
+  errorStatus: 503,
+  errorBody: { error: "concierge_provider_error", reason: "The provider did not accept the request" },
+  extra: {},
+};
+const vendorUncertain: VerticalExtraResult = { pending: true, extra: {} };
 
 async function buildMedicationLookupExtra(
   decoded: { readonly action: string; readonly raw: Record<string, unknown> },
@@ -2716,6 +2735,7 @@ async function buildBillPayVerticalExtra(
   if (session.actorRole !== "SeniorOwner" && (portalSupported || !isCaregiver)) {
     return { errorStatus: 403, errorBody: { error: "concierge_bill_pay_denied", action: decoded.action }, extra };
   }
+  if (pending.uncertain === true) return vendorUncertain;
   const preferDigitalCheck = pending.preferDigitalCheck === true;
   const fundingTokenRef = asString(pending.fundingTokenRef) ?? "fund-emu-1";
   const railPath = portalSupported
@@ -2727,22 +2747,20 @@ async function buildBillPayVerticalExtra(
   let paymentRef = `cb-portal-${String((Array.isArray(vState.payments) ? vState.payments.length : 0) + 1)}`;
   let status = "dispatched";
   if (options.checkbookPlaidOrigin) {
-    try {
-      const upRes = await fetch(`${options.checkbookPlaidOrigin}${railPath}`, {
-        method: "POST",
-        headers: { authorization: "Bearer emu-checkbook-key", "content-type": "application/json", ...ns },
-        body: JSON.stringify({ payeeRef, amountCents, fundingTokenRef }),
-      });
-      if (upRes.ok) {
-        const upJson = asRecord((await upRes.json()) as unknown);
-        const ref = asString(upJson?.paymentRef) ?? asString(upJson?.id) ?? asString(upJson?.check_id);
-        if (ref) paymentRef = ref;
-        const upStatus = asString(upJson?.status);
-        if (upStatus) status = upStatus;
-      }
-    } catch {
-      extra.upstreamFallback = true;
+    vState.pendingBill = { ...pending, uncertain: true };
+    const upJson = await askVendor(`${options.checkbookPlaidOrigin}${railPath}`, {
+      method: "POST",
+      headers: { authorization: "Bearer emu-checkbook-key", "content-type": "application/json", ...ns },
+      body: JSON.stringify({ payeeRef, amountCents, fundingTokenRef }),
+    });
+    if (upJson === "refused") {
+      vState.pendingBill = pending;
+      return vendorRefused;
     }
+    const ref = upJson === "uncertain" ? undefined : asString(upJson.paymentRef) ?? asString(upJson.id) ?? asString(upJson.check_id);
+    if (upJson === "uncertain" || !ref) return vendorUncertain;
+    paymentRef = ref;
+    status = asString(upJson.status) ?? status;
   }
   const receipt = { paymentRef, payeeRef, amountCents, rail, status };
   const payments = Array.isArray(vState.payments) ? [...(vState.payments as unknown[]), receipt] : [receipt];
@@ -2785,25 +2803,20 @@ async function buildConciergeVerticalExtra(
       : ["sku-milk-2pct"];
     let orderRef = `groc-ord-${cartId}`;
     if (options.groceryOrigin) {
-      try {
-        const upstream = await fetch(`${options.groceryOrigin}/v1/orders`, {
-          method: "POST",
-          headers: { authorization: "Bearer emu-grocery-key", "content-type": "application/json", ...ns },
-          body: JSON.stringify({
-            householdId: hh.householdId,
-            channel: "InstacartList",
-            deliveryAddress,
-            itemSkus,
-          }),
-        });
-        if (upstream.ok) {
-          const upJson = asRecord((await upstream.json()) as unknown);
-          const ref = asString(upJson?.orderRef) ?? asString(upJson?.order_id) ?? asString(upJson?.id);
-          if (ref) orderRef = ref;
-        }
-      } catch {
-        extra.upstreamFallback = true;
-      }
+      const upJson = await askVendor(`${options.groceryOrigin}/v1/orders`, {
+        method: "POST",
+        headers: { authorization: "Bearer emu-grocery-key", "content-type": "application/json", ...ns },
+        body: JSON.stringify({
+          householdId: hh.householdId,
+          channel: "InstacartList",
+          deliveryAddress,
+          itemSkus,
+        }),
+      });
+      if (upJson === "refused") return vendorRefused;
+      const ref = upJson === "uncertain" ? undefined : asString(upJson.orderRef) ?? asString(upJson.order_id) ?? asString(upJson.id);
+      if (!ref) return vendorUncertain;
+      orderRef = ref;
     }
     const orders = Array.isArray(vState.orders)
       ? [...(vState.orders as unknown[]), { id: cartId, orderRef, deliveryAddress, itemSkus, status: "placed" }]
@@ -3011,26 +3024,24 @@ async function handleConciergeVoiceRoute(ctx: RouteContext): Promise<boolean> {
   if (options.telnyxOrigin) {
     const telnyxHeaders = { authorization: "Bearer emu-telnyx-baa-key", "content-type": "application/json", ...ns };
     if (body.action === "dial") {
-      try {
-        const dialRes = await fetch(`${options.telnyxOrigin}/v2/calls`, {
-          method: "POST",
-          headers: telnyxHeaders,
-          body: JSON.stringify({
-            connection_id: "conn-emu-1",
-            from: body.poolDid,
-            to: body.destinationRef,
-            record: "none",
-          }),
+      const dialJson = await askVendor(`${options.telnyxOrigin}/v2/calls`, {
+        method: "POST",
+        headers: telnyxHeaders,
+        body: JSON.stringify({
+          connection_id: "conn-emu-1",
+          from: body.poolDid,
+          to: body.destinationRef,
+          record: "none",
+        }),
+      });
+      const dialed = typeof dialJson === "string" ? undefined : asString(asRecord(dialJson.data)?.call_control_id);
+      if (!dialed) {
+        return auditedDeny(ctx, "VoiceCall", "concierge.voice.provider_boundary_blocked", 503, {
+          error: "outbound_voice_provider_error",
+          reason: "The carrier did not place the call",
         });
-        if (dialRes.ok) {
-          const dialJson = asRecord((await dialRes.json()) as unknown);
-          const dataRec = asRecord(dialJson?.data);
-          const ccid = asString(dataRec?.call_control_id);
-          if (ccid) callRef = ccid;
-        }
-      } catch {
-        callRef = undefined;
       }
+      callRef = dialed;
     } else if (callRef && (body.action === "disclose" || body.action === "voicemail")) {
       const text =
         body.action === "disclose"
@@ -3247,6 +3258,12 @@ export async function handleConciergeRoutes(ctx: RouteContext): Promise<boolean>
       vState.lastAction = decoded.action;
       vState.lastPayload = decoded.raw;
       const outcome = await buildConciergeVerticalExtra(vertical, decoded, vState, ctx);
+      if (outcome.pending) {
+        reply(202, {
+          householdId, vertical, action: decoded.action, status: "uncertain_pending", pending: true, reconciliationRequired: true, state: vState,
+        });
+        return true;
+      }
       if (outcome.errorStatus !== undefined && outcome.errorBody !== undefined) {
         return auditedDeny(ctx, "Phi", `concierge.${vertical}.${decoded.action}.failed`, outcome.errorStatus, outcome.errorBody);
       }

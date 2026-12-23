@@ -4946,6 +4946,43 @@ describe("develop-next Phase 2 external service and Grace Cloud Enclave emulator
     ).json()) as { readonly orderRef: string };
     expect(grocerySubmit.orderRef).toMatch(/^groc-ord-/);
 
+    const downHeaders = { ...defaultHeaders, [NAMESPACE_HEADER]: "vendor-down" };
+    const askDown = async (vertical: string, headers: Record<string, string>, body: Record<string, unknown>) =>
+      fetch(`${enc}/api/product/enclave/concierge/${vertical}`, { method: "POST", headers, body: JSON.stringify(body) });
+    const stateDown = async (vertical: string) =>
+      (await (await fetch(`${enc}/api/product/enclave/concierge/${vertical}`, { headers: downHeaders })).json()) as Record<string, Record<string, unknown>>;
+    const cart = { action: "submitGroceryCart", id: "cart-down", deliveryAddress: "1 Main Street", itemSkus: ["sku-milk-2pct"] };
+    const paymentsBefore = await paymentsHeld("vendor-down");
+    for (const { vertical, origin, path, body, kept } of [
+      { vertical: "bill-pay", origin: emulators.checkbookPlaid.origin, path: "/v3/payment/portal", body: { action: "dispatchPayment" }, kept: "payments" },
+      { vertical: "grocery", origin: emulators.grocery.origin, path: "/v1/orders", body: cart, kept: "orders" },
+    ]) {
+      const control = createEmulatorControlClient(origin, "vendor-down");
+      const before = (await stateDown(vertical)).state?.[kept];
+      await control.armFault({ method: "POST", path, status: 422, remaining: 1 });
+      const refused = await askDown(vertical, downHeaders, body);
+      expect(refused.status, vertical).toBe(503);
+      expect(await refused.json()).toMatchObject({ error: "concierge_provider_error" });
+      await control.armFault({ method: "POST", path, status: 503, remaining: 1 });
+      const unanswered = await askDown(vertical, downHeaders, body);
+      expect(unanswered.status, vertical).toBe(202);
+      expect(await unanswered.json()).toMatchObject({ status: "uncertain_pending", pending: true, reconciliationRequired: true });
+      expect((await stateDown(vertical)).state?.[kept]).toEqual(before);
+    }
+    expect((await askDown("bill-pay", downHeaders, { action: "dispatchPayment" })).status).toBe(202);
+    expect(await paymentsHeld("vendor-down")).toBe(paymentsBefore);
+
+    const callBefore = await stateDown("voice");
+    for (const status of [422, 503]) {
+      await createEmulatorControlClient(emulators.telnyx.origin, "vendor-down").armFault({ method: "POST", path: "/v2/calls", status, remaining: 1 });
+      const notCalled = await askDown("voice", { ...downHeaders, "x-grace-actor-role": "ConciergeAgent" }, {
+        action: "dial", poolDid: "+15135550194", destinationRef: "+15135550155", brandedReason: "Appointment check",
+      });
+      expect(notCalled.status).toBe(503);
+      expect(await notCalled.json()).toMatchObject({ error: "outbound_voice_provider_error" });
+    }
+    expect(await stateDown("voice")).toEqual(callBefore);
+
     const zone2Push = await fetch(`${enc}/api/product/enclave/zone2/dispatch`, {
       method: "POST",
       headers: defaultHeaders,
