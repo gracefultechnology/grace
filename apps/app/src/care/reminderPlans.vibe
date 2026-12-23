@@ -46,7 +46,7 @@ error InvalidReminder {}
 
 function checked(input: NewReminderInput, first: string) {
   const title = input.title.trim()
-  const timeLabel = input.timeLabel.trim()
+  const timeLabel = input.timeLabel.trim().replace(/^(\d+)\s*(?=[ap]m$)/i, "$1:00 ")
   const startDate = input.startDate ?? first
   const days = input.recurrence === "OnDays" ? [...new Set(input.days)].sort((a, b) => a - b) : []
   if (!title || reminderMinutes(timeLabel) === undefined || reminderDay(startDate) === undefined ||

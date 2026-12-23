@@ -42,7 +42,7 @@ effect function writeDeliveries(tx: EnclaveDbQueryable, householdId: string, row
 }
 
 function clockMinutes(text: string, timeZone: string): number | undefined {
-  const match = /^(\d{1,2}):(\d{2})\s*(am|pm)?$/i.exec(text.trim())
+  const match = /^(\d{1,2})(?::(\d{2}))?\s*(am|pm)?$/i.exec(text.trim())
   if (!match) {
     if (!/^\d{4}-\d{2}-\d{2}T/.test(text)) return undefined
     const instant = Option.getOrUndefined(DateTime.makeZoned(text, { timeZone }))
@@ -51,9 +51,9 @@ function clockMinutes(text: string, timeZone: string): number | undefined {
     return parts.hour * 60 + parts.minute
   }
   const hour = Number(match[1])
-  const minutes = Number(match[2])
+  const minutes = Number(match[2] ?? 0)
   const period = match[3]?.toLowerCase()
-  if (hour > 23 || minutes > 59 || (period && (hour < 1 || hour > 12))) return undefined
+  if (hour > 23 || minutes > 59 || (!period && match[2] === undefined) || (period && (hour < 1 || hour > 12))) return undefined
   return (period ? hour % 12 + (period === "pm" ? 12 : 0) : hour) * 60 + minutes
 }
 

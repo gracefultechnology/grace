@@ -767,6 +767,10 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
       try expectDeep((try register(primary, "primary-phone")).status, 200)
       try expectDeep((try register(primary, "primary-iphone", "apns")).status, 200)
       try expectDeep([try alerts(env), try check(), messages().length], ["AlertsOn", true, 11], "Told once the phone registers again")
+      // spec/companion/notifications.md, "A watched reminder pushes only an hour and two minutes after its time, only if unanswered, and an unreachable tablet is never called a missed reminder"
+      try expectDeep((try replace([{ ...plan, id: "short", timeIso: "8 am", startDate: "2024-12-18" }])).status, 200)
+      try TestClock.setTime(Date.parse("2024-12-18T14:02:00Z"))
+      try expectDeep([try check(), messages().length], [true, 12], "A reminder at 8 am tells her family too")
       try expectDeep((try replace([])).status, 200)
 
       // spec/companion/index.md, "Remove this phone forgets the circle, and the household can end the session"
