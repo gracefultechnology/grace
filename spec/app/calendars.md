@@ -273,7 +273,8 @@ The appointment open on screen belongs to the first shown calendar that is
 open with one selected; with none, it belongs to no calendar (-1).
 Only appointments and bill heads-ups enter the waiting notice list. A
 general reminder belongs solely to the [due sheet](./notices.md), even
-when it appears in the selected day’s summary.
+when it appears in the selected day’s summary. An appointment that has
+ended is no longer due, so its notice leaves and no new one is raised for it.
 
 ```quint
 pure def sourceReminders(registry: A::Accounts, s: CalendarSource): List[CalRow] =
@@ -284,6 +285,10 @@ pure def shownReminders(registry: A::Accounts, calendars: List[CalendarSource]):
   calendars.foldl(List(), (rows, s) => rows.concat(sourceReminders(registry, s)))
 pure def lawGeneralRemindersHaveNoAppointmentNotice(registry: A::Accounts, calendars: List[CalendarSource]): bool =
   shownReminders(registry, calendars).every(r => r.identity.kind != C::Reminder)
+pure def dueReminders(registry: A::Accounts, calendars: List[CalendarSource], now: int): List[CalRow] =
+  shownReminders(registry, calendars).select(r => r.identity.kind != C::Appointment or r.details.endAt > now)
+pure def lawFinishedAppointmentHasNoNotice(registry: A::Accounts, calendars: List[CalendarSource], now: int): bool =
+  dueReminders(registry, calendars, now).every(r => r.identity.kind == C::Appointment implies r.details.endAt > now)
 pure def openSelected(registry: A::Accounts, calendars: List[CalendarSource]): int =
   calendars.select(s => showsCalendar(registry, s.key) and s.view.opened and s.view.selectedId != "").nthOr(0, noCalendar).key
 pure def lawHiddenCalendarShowsNothing(registry: A::Accounts, calendars: List[CalendarSource], pending: P::Pending, fromTime: int, untilTime: int, key: int): bool =
@@ -1013,6 +1018,7 @@ pure val startValues = Set({ startAt: 4, day: 4, fromTime: 2, untilTime: 6, veri
 pure val keyValues = Set(-1, 0, 1, 2, 3)
 pure val accountValues = Set(0, 1, 2, 3)
 pure val fromTimeValues = Set(0, 3, 4, 6)
+pure val nowValues = Set(0, 3, 4, 6)
 pure val untilTimeValues = Set(0, 4, 5, 10)
 pure val dayStartValues = Set(0, 3)
 pure val dayEndValues = Set(4, 6)

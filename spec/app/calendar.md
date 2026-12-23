@@ -332,7 +332,7 @@ pure def sometimesDeleted(c: Calendar): bool = c.phase == Deleted
 
 An appointment's own Remind me setting, No, Day before or 1 hour before,
 schedules its heads-up. The notice stays until she taps See details or ✕,
-or the appointment ceases to be due. Both buttons leave the appointment
+or the appointment ceases to be due, which it does when it ends. Both buttons leave the appointment
 unchanged. The detail has no Snooze or Dismiss. General reminders have
 their own Later action on the due sheet.
 

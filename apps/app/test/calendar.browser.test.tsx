@@ -795,6 +795,19 @@ it('See a due reminder (spec/app/calendarView.md, "Story: See a due reminder and
   await click("Close Calendar");
   await expect.element(homeCalendarLauncher()).toHaveAccessibleName("Calendar Nothing today");
   await expect.element(card.getByRole("button", { name: /Joan’s birthday/ })).toBeVisible();
+  // spec/app/calendar.md, "Story: See a reminder and choose what to do"
+  await tapHomeCalendar();
+  await addToday("Haircut", "11 am");
+  await click("Close Calendar");
+  await expireToast("NoOffer");
+  await expect.element(reminded("Haircut")).toBeVisible();
+  expect(await due()).toHaveLength(3);
+  await run(TestClock.adjust("5 hours"));
+  await expect.element(reminded("Haircut")).toBeVisible();
+  expect(await due()).toHaveLength(1);
+  await run(TestClock.adjust("20 minutes"));
+  await expect.element(reminded("Haircut")).not.toBeInTheDocument();
+  expect(await due()).toEqual([]);
 }, journey);
 
 // spec/app/calendar.md, "Story: Be reminded at the time and say I did it"; spec/app/calendars.md, "Story: See today's reminders at a glance on Home"; spec/app/notices.md, "Story: A due reminder wakes the tablet into its sheet"
