@@ -142,6 +142,10 @@ pure def sometimesAllProvidersAdmitted(s: AdapterState): bool =
 
 ### Verified Checkbook and Uber Health webhooks admit provider event forwarding
 
+A verified webhook whose status word Grace does not know is noted and answered,
+and nothing is forwarded; a trip or payment read back with such a word is still
+in progress. Neither is ever taken for a failure.
+
 ```quint
 pure def canAcceptCheckbookWebhook(s: AdapterState, by: AdapterCaller): bool =
   by == CheckbookWebhook

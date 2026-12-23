@@ -361,7 +361,7 @@ export const ForwardedProviderEventSchema = Schema.Struct({
 export type ForwardedProviderEvent = typeof ForwardedProviderEventSchema.Type
 
 /** @throws {never} */
-export function normalizeCheckbookStatus(raw: string): CheckbookStatus {
+export function normalizeCheckbookStatus(raw: string): CheckbookStatus | undefined {
   const normalized = raw.trim().toLowerCase().replaceAll(" ", "_")
   switch (normalized) {
     case "in_process":
@@ -382,17 +382,21 @@ export function normalizeCheckbookStatus(raw: string): CheckbookStatus {
       return "voided"
     case "returned":
       return "returned"
-    default:
+    case "failed":
       return "failed"
+    default:
+      return undefined
   }
 }
 
 /** @throws {never} */
-export function normalizeUberStatus(raw: string): UberTripStatus {
+export function normalizeUberStatus(raw: string): UberTripStatus | undefined {
   const normalized = raw.trim().toLowerCase()
   switch (normalized) {
     case "processing":
     case "dispatched":
+    case "scheduled":
+    case "driver_redispatched":
       return "processing"
     case "accepted":
     case "en_route":
@@ -408,11 +412,14 @@ export function normalizeUberStatus(raw: string): UberTripStatus {
     case "canceled":
     case "rider_canceled":
     case "driver_canceled":
+    case "coordinator_canceled":
       return "cancelled"
     case "no_drivers_available":
       return "no_drivers_available"
-    default:
+    case "failed":
       return "failed"
+    default:
+      return undefined
   }
 }
 

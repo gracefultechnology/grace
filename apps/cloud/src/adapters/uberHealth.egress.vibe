@@ -202,7 +202,7 @@ function decodeUberTripSummary(raw: unknown): UberTripSummary | undefined {
   return Option.getOrUndefined(
     Schema.decodeUnknownOption(UberTripSummarySchema)({
       tripRef: vendor.request_id,
-      status: normalizeUberStatus(vendor.status),
+      status: normalizeUberStatus(vendor.status) ?? "processing",
       ...(driver === undefined ? {} : { driver }),
       ...(vendor.eta === undefined ? {} : { etaMin: vendor.eta }),
       ...(vendor.fare_cents === undefined ? {} : { fareCents: vendor.fare_cents }),
@@ -343,7 +343,7 @@ export function cancelUberTrip(
 }
 
 export type UberWebhookVerifyResult =
-  | { readonly ok: true; readonly event: ForwardedProviderEvent }
+  | { readonly ok: true; readonly event: ForwardedProviderEvent | undefined }
   | { readonly ok: false; readonly status: number; readonly error: string }
 
 export function verifyAndParseUberHealthWebhook(input: {
@@ -375,13 +375,15 @@ export function verifyAndParseUberHealthWebhook(input: {
   if (!isFreshWebhookTimestamp(input.nowSec, payload.event_time, maxSkewSec)) {
     return { ok: false, status: 401, error: "stale_webhook_timestamp" }
   }
+  const status = normalizeUberStatus(payload.meta.status)
+  if (status === undefined) return { ok: true, event: undefined }
   const event = Option.getOrUndefined(
     Schema.decodeUnknownOption(ForwardedProviderEventSchema)({
       provider: "UberHealth",
       eventId: payload.event_id,
       providerRef: payload.meta.resource_id,
       eventType: payload.event_type,
-      status: normalizeUberStatus(payload.meta.status),
+      status,
       occurredAt: new Date(payload.event_time * 1000).toISOString(),
       evidence: {
         resourceHrefPresent: payload.resource_href !== undefined,
