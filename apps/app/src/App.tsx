@@ -1099,13 +1099,14 @@ function MusicAudioHost() {
   const shouldPlay = (music.playback === "Loading" || music.playback === "Playing") && activeUrl !== undefined;
   const bindAudio = useCallback((el: HTMLAudioElement | null) => {
     if (!el) return;
+    el.volume = music.ringing ? 0.3 : 1;
     if (shouldPlay) {
       const p = el.play();
       if (p !== undefined) void p.catch(() => undefined);
     } else {
       el.pause();
     }
-  }, [shouldPlay]);
+  }, [shouldPlay, music.ringing]);
 
   if (!activeUrl) return null;
   return (

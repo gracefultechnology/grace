@@ -250,6 +250,7 @@ it("Music uses real audio element with StreamFailed retry, lets her reorder and 
     ],
   });
   const runtime = await mountOnline({ native: false, care: seededCareBoundary(enclave.client, { videoCallingEnabled: true }) });
+  const care = <A,>(use: (platform: CarePlatform["Service"]) => Effect.Effect<A>) => act(() => runtime.runPromise(Effect.flatMap(CarePlatform, use)));
   await expect.poll(() => enclave.savedStations.data.onTablet).toEqual(["npr-news", "station-wfmt", "wbgo"]);
 
   await act(() => userEvent.click(page.getByRole("button", { name: "Page 4", exact: true })));
@@ -265,6 +266,14 @@ it("Music uses real audio element with StreamFailed retry, lets her reorder and 
   await act(() => userEvent.click(page.getByRole("button", { name: /^Music\b/ })));
   await expect.element(page.getByRole("region", { name: "Music", exact: true })).toBeVisible();
   expect(page.getByRole("button", { name: "More stations" }).query()).toBeNull();
+
+  // spec/app/music.md, "A ringing call turns the music down, a call pauses it, and its end plays it again"
+  expect(audio?.volume).toBe(1);
+  await care((platform) => platform.receiveIncomingCall("primary"));
+  await expect.poll(() => audio?.volume).toBeCloseTo(0.3);
+  await care((platform) => platform.declineCall());
+  await expect.poll(() => audio?.volume).toBe(1);
+
   await act(() => {
     audio?.dispatchEvent(new Event("error"));
     return Promise.resolve();
