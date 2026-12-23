@@ -14,7 +14,7 @@ import { LinkObservation, Url, type PageActionCommand } from "../src/nativePage.
 import { buildWalkthroughReview, Walkthrough, walkthrough } from "../src/walkthrough.vibe"
 import { findUncheckedAuthorizationCheckbox, formatAmbiguousTargetReason, formatRedactedPageLines, incompatibleOperationReason, resolveSelectOption, resolveWalkthroughTarget, splitInlineFieldLabels, summarizeRedactedPage } from "../src/walkthrough.schema.ts"
 import { sameSiteOrigin } from "../src/origin.ts"
-import { isBlockedLoopbackNavigation, opensWebsite, resolveOpeningActions } from "../src/openOffer.ts"
+import { answerOffer, isBlockedLoopbackNavigation, opensWebsite, resolveOpeningActions } from "../src/openOffer.ts"
 import { routineWalkthroughGuideDetail } from "../src/actions.vibe"
 import { browserPointTargets, formatEarlierWalkthroughDetails, hasPrivateMessageContent, walkthroughStatusLines } from "../src/context.vibe"
 import { withhold } from "../src/private.ts"
@@ -1000,6 +1000,21 @@ it.live("STALE_REF from viewport resize retries once with fresh snapshotId on sa
       finalRef: "STALE-2026-9001",
     }))
   }
+})
+
+// spec/app/execution.md, "The website Grace offers to open comes from the bill, else her saved login, else Grace asks her for it"
+it("A question, a pause or a change of mind is never taken as a yes to opening a website", () => {
+  const screen = { onInternet: false, expanded: true, skipWatch: false }
+  const action = { kind: "beginTask", task: "WebWalkthrough", goal: "Open Portal", site: "https://portal.example", name: "Portal" } as const
+  const answered = (stage: "open" | "watch", words: string) => answerOffer({ stage, action }, words, screen)?.kind
+  const unsure = ["Are you sure?", "Are you sure", "Please wait", "Hold on, please", "Is that okay?", "Yes?", "I changed my mind, please"]
+  assert.deepStrictEqual(unsure.map((words) => [answered("open", words), answered("watch", words)]), unsure.map(() => [undefined, undefined]))
+  const refused = ["No, don't open it", "No, don’t go there", "No, I don't want to open it", "No, I changed my mind", "Not now", "Cancel"]
+  assert.deepStrictEqual(refused.map((words) => [answered("open", words), answered("watch", words)]), refused.map(() => [undefined, undefined]))
+  const unwatched = ["No", "No, go ahead", "No, just show me", "No, I don't need to watch"]
+  assert.deepStrictEqual(unwatched.map((words) => answered("watch", words)), unwatched.map(() => "open" as const))
+  const agreed = ["Yes please", "That's right", "Okay, go ahead"]
+  assert.deepStrictEqual(agreed.map((words) => [answered("open", words), answered("watch", words)]), agreed.map(() => ["ask" as const, "open" as const]))
 })
 
 it.live("Already-open beginTask stays on page, Review and Confirm is Routine, unconfirmed review page never falsely settles, and incompatible step ops refuse without pausing", () => effect {
