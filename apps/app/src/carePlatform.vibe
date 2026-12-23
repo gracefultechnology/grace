@@ -102,9 +102,8 @@ import { type NewReminderInput, type TabletReminder, appointmentTimes, reminderA
 import { localPlans, reminderPlans, serializedReminder, sharedReminders } from "./care/reminderPlans.vibe"
 import { dayOf } from "./calendarWindow.vibe"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
-import { type RemoteHelpRequest, applyRemoteCallingPayload, applyScreenControl, executeKillSwitchLocked, liveCallWanted, remoteHandlers, visibleRemotePointer, wireWorkspaceAndKillListeners } from "./care/remote.vibe"
+import { type RemoteHelpRequest, WebsiteTouch, applyRemoteCallingPayload, applyScreenControl, executeKillSwitchLocked, liveCallWanted, remoteHandlers, visibleRemotePointer, wireWorkspaceAndKillListeners } from "./care/remote.vibe"
 import { currentDocument, type RemotePointer } from "./care/screenControl.ts"
-import { websiteTouch } from "./care/websiteTouch.vibe"
 import { wellnessHandlers } from "./care/wellness.vibe"
 import {
   EnclaveAccountChangedError,
@@ -1481,7 +1480,7 @@ export const carePlatform = (
   CarePlatform,
   effect {
     const runtime = try careRuntime(boundary)
-    const websiteTarget = try websiteTouch()
+    const website = Option.getOrUndefined(try Effect.serviceOption(WebsiteTouch))
     const {
       sharedEnclave, enclave, dispatchContext, videoCallingEnabled, remoteControlEnabledRef, screenCapture, documentKeyStore, savedDetails, initialDomain, domainRef, initialCaller,
       initialEpoch, householdReachRef, pendingPairingRef, answeredPairingRef, livekitRef, stationStore, clipsMetaRef, rideDraftRef,
@@ -1631,7 +1630,7 @@ export const carePlatform = (
           remoteControlEnabled: remoteOn,
           liveCall,
           screenCapture,
-          websiteTarget,
+          website,
           onKillSwitch: (trigger) => executeKillSwitchLocked(d.remote, scope, privacy, screenCapture, enclave, trigger, refresh),
         })) try refresh()
       }),

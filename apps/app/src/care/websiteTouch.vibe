@@ -5,17 +5,16 @@ import { covers, Machine as PageLayers } from "../../gen/app__surface.effect.vib
 import { Machine as Workspaces } from "../../gen/app__workspace.effect.vibe"
 import { NativePage } from "../nativePage.vibe"
 import { PageId } from "../nativePage.schema.ts"
-import { movesAway, type ScreenControl, touchPoints, typesIntoLauncher } from "./screenControl.ts"
+import { movesAway, touchPoints, typesIntoLauncher } from "./screenControl.ts"
+import { WebsiteTouch } from "./remote.vibe"
 import { classifyWebsiteTarget } from "./websiteTarget.ts"
 
-export type WebsiteTouch = (doc: Document | undefined, control: ScreenControl) => ScreenTarget!!
-
-export effect function websiteTouch() {
+export const websiteTouch = Layer.effect(WebsiteTouch, effect {
   const desk = try Workspaces
-  const layers = Option.getOrUndefined(try Effect.serviceOption(PageLayers))
-  const native = Option.getOrUndefined(try Effect.serviceOption(NativePage))
-  const targetOf: WebsiteTouch = effect (doc, control) => {
-    if (layers === undefined || native === undefined || doc === undefined || movesAway(control)) return "PlainTarget"
+  const layers = try PageLayers
+  const native = try NativePage
+  const targetOf: WebsiteTouch.Shape["targetOf"] = effect (doc, control) => {
+    if (doc === undefined || movesAway(control)) return "PlainTarget"
     const layer = try layers.get()
     if (!layer.shown) return "PlainTarget"
     if (layer.fullscreen) return "TabletOnlyControl"
@@ -27,5 +26,5 @@ export effect function websiteTouch() {
     const seen = timeout(native.observeLinks(id), "2 seconds") catch () => undefined
     return Effect.try(() => classifyWebsiteTarget(seen, layer.page, control, points)) catch (): ScreenTarget => "TabletOnlyControl"
   }
-  return targetOf
-}
+  return WebsiteTouch.of({ targetOf })
+})

@@ -1,5 +1,5 @@
 // spec/shared/calling.md, "Story: Call someone from the tablet"; spec/shared/calling.md, "Story: Help on the screen during a call"; spec/shared/calling.md, "Story: Stop sharing at once and keep talking"
-import { type Call, type CallingService, type KillTrigger, type ScreenKind, type SharePhase, evaluateRemoteCommand, maxKillTeardownMs, ringTimeoutSec, sealCallContext, sentBy as sharedSentBy } from "@repo/shared"
+import { type Call, type CallingService, type KillTrigger, type ScreenKind, type ScreenTarget, type SharePhase, evaluateRemoteCommand, maxKillTeardownMs, ringTimeoutSec, sealCallContext, sentBy as sharedSentBy } from "@repo/shared"
 import type { Machine as MusicMachine } from "../../gen/app__music.effect.vibe"
 import type { Machine as VideosMachine } from "../../gen/app__videos.effect.vibe"
 import { Machine as Workspaces, privateSurfaceActive, type Workspace } from "../../gen/app__workspace.effect.vibe"
@@ -25,7 +25,6 @@ import {
   type ScreenAckStatus,
   type ScreenControl,
 } from "./screenControl.ts"
-import type { WebsiteTouch } from "./websiteTouch.vibe"
 
 export type RemoteHelpRequest = { readonly who: string }
 
@@ -378,6 +377,10 @@ effect function mirrorRemoteEnd(remote: CallingService.Shape, remoteState: Recor
   return (try remote.state()).phase !== local.phase
 }
 
+export service WebsiteTouch {
+  targetOf(doc: Document | undefined, control: ScreenControl): ScreenTarget!!
+}
+
 export effect function applyScreenControl(
   remote: CallingService.Shape,
   pointerRef: Ref.Ref<RemotePointer | null>,
@@ -387,7 +390,7 @@ export effect function applyScreenControl(
     readonly remoteControlEnabled?: boolean
     readonly liveCall?: LiveCall
     readonly screenCapture?: ScreenCapturePlugin
-    readonly websiteTarget?: WebsiteTouch
+    readonly website?: WebsiteTouch.Shape
     readonly onKillSwitch?: (trigger: KillTrigger) => CarePlatformSnapshot!!
   },
 ): boolean!! {
@@ -431,9 +434,9 @@ export effect function applyScreenControl(
     return false
   }
   const launcherTarget = doc === undefined ? strictestTarget("TabletOnlyControl", parsed.msg.target) : classifyScreenTarget(doc, parsed)
-  const target = options?.websiteTarget === undefined || parsed.msg.targetViewportEpoch !== before.viewportEpoch || before.videoRedacted
+  const target = options?.website === undefined || parsed.msg.targetViewportEpoch !== before.viewportEpoch || before.videoRedacted
     ? launcherTarget
-    : strictestTarget(launcherTarget, try options.websiteTarget(doc, parsed))
+    : strictestTarget(launcherTarget, try options.website.targetOf(doc, parsed))
   const msg = { ...parsed.msg, target }
   const verdict = evaluateRemoteCommand(before, parsed.who, msg)
   const recorded = Effect.as(remote.receive({ type: "sendScreenMsg", who: parsed.who, msg }, sharedSentBy("Phone")), true) catch () => false
