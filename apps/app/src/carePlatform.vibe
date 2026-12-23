@@ -1151,6 +1151,7 @@ effect function watchCompanionPairingPolls(
 
 effect function careRuntime(boundary: CareBoundary, records: ReminderRecords | undefined) {
   const sharedEnclave = try Effect.serviceOption(HouseholdEnclave)
+  const website = Option.getOrUndefined(try Effect.serviceOption(WebsiteTouch))
   const enclave = boundary.enclave ?? (Option.isSome(sharedEnclave)
     ? sharedEnclave.value.client
     : createEnclaveClient(undefined, boundary.sessionToken))
@@ -1277,7 +1278,7 @@ effect function careRuntime(boundary: CareBoundary, records: ReminderRecords | u
     initialEpoch, householdReachRef, pendingPairingRef, answeredPairingRef, livekitRef, stationStore, clipsMetaRef, rideDraftRef,
     storage, companionEvents, companionRevision, remindersRef, dueReminderRef, reminderDraft, reminderRevision, familyAlertsRef,
     remoteOutcomes, remoteOutcome, householdIdRef, morningMood, lastNotice, syncDegradedRef, syncErrorRef,
-    hydrationFiberRef, scope, gate, liveCall, remotePointerRef, stateRef, refresh, recordSyncDegraded, pollIntervalMs, waiting
+    hydrationFiberRef, scope, gate, liveCall, remotePointerRef, stateRef, refresh, recordSyncDegraded, pollIntervalMs, waiting, website
   }
 }
 
@@ -1520,13 +1521,12 @@ export const carePlatform = (
   CarePlatform,
   effect {
     const runtime = try careRuntime(boundary, records)
-    const website = Option.getOrUndefined(try Effect.serviceOption(WebsiteTouch))
     const {
       sharedEnclave, enclave, dispatchContext, videoCallingEnabled, remoteControlEnabledRef, screenCapture, documentKeyStore, savedDetails, initialDomain, domainRef, initialCaller,
       initialEpoch, householdReachRef, pendingPairingRef, answeredPairingRef, livekitRef, stationStore, clipsMetaRef, rideDraftRef,
       storage, companionEvents, companionRevision, remindersRef, dueReminderRef, reminderDraft, reminderRevision, familyAlertsRef,
       remoteOutcomes, householdIdRef, morningMood, lastNotice, syncDegradedRef, syncErrorRef, hydrationFiberRef, scope,
-      gate, liveCall, remotePointerRef, stateRef, refresh, recordSyncDegraded, pollIntervalMs, waiting
+      gate, liveCall, remotePointerRef, stateRef, refresh, recordSyncDegraded, pollIntervalMs, waiting, website
     } = runtime
 
     const isVideoCallingEnabled = () => effect {

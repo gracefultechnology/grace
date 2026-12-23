@@ -34,7 +34,7 @@ module node {
     headers: Readonly<Record<string, string>>,
     body: unknown,
     timeoutMs: number,
-  ): Promise<{ readonly ok: boolean; readonly status: number }> {
+  ): Promise<{ readonly ok: boolean; readonly status: number; readonly unregistered: boolean }> {
     return postEgressRaw(url, headers, JSON.stringify(body), timeoutMs)
   }
 }
