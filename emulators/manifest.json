@@ -308,7 +308,7 @@
         "emulators/seed-data.ts"
       ],
       "status": "unverified",
-      "contractHash": "3b9b9a04abc595068cd78755f6f60f74af80bf74e15d8e8099e58930f12ddc0f",
+      "contractHash": "e952fb87b83448ed3260391a9c1e685f7627586ebe41a54e04a6c8fc1986405a",
       "notes": "Stateful Grace Cloud Zone-1 HIPAA Enclave emulator covering all /api/product/enclave/* routes, Grace Cloud auth, Cloudflare edge rejection, WORM audit chain, Pass 6 circle, calling, LiveKit webhooks, concierge verticals, companion sync, and KMS/S3 crypto-shredding."
     },
     {

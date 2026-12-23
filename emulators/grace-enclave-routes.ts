@@ -1933,6 +1933,13 @@ export function handleDocumentsRoutes(ctx: RouteContext): boolean {
         reply(404, { error: "document_not_found", documentId: body.documentId });
         return true;
       }
+      // spec/shared/documentVault.md, "Quarantined secret documents are never indexed and only verified documents enter agent retrieval"
+      const refused = () =>
+        auditedDeny(ctx, "Phi", `documents.${body.action}.rejected`, 403, {
+          error: "document_transition_denied",
+          action: body.action,
+          documentId: body.documentId,
+        });
       if (body.action === "verify") {
         if (session.actorRole !== "PrimaryCaregiver" && session.actorRole !== "CaregiverEditor" && session.actorRole !== "SystemService") {
           return auditedDeny(ctx, "Phi", `documents.verify.role_denied.${session.actorRole}`, 403, {
@@ -1941,6 +1948,7 @@ export function handleDocumentsRoutes(ctx: RouteContext): boolean {
             actorRole: session.actorRole,
           });
         }
+        if (existing.quarantineStatus !== "ExtractedUnverified" || (body.allowExternalCall && !body.allowAgentContext)) return refused();
         existing.quarantineStatus = "VerifiedDoc";
         existing.agentContextAllowed = body.allowAgentContext;
         existing.externalCallShareable = body.allowExternalCall;
@@ -1952,10 +1960,17 @@ export function handleDocumentsRoutes(ctx: RouteContext): boolean {
             action: "updateScopes",
           });
         }
+        const allowExternalCall = body.allowExternalCall ?? existing.externalCallShareable;
+        if (existing.quarantineStatus !== "VerifiedDoc" || (allowExternalCall && !body.allowAgentContext)) return refused();
         existing.visibilityScope = body.visibilityScope;
         existing.agentContextAllowed = body.allowAgentContext;
-        existing.externalCallShareable = body.allowExternalCall ?? existing.externalCallShareable;
+        existing.externalCallShareable = allowExternalCall;
+        existing.indexedForRag = body.allowAgentContext;
         existing.highSensitivity = body.highSensitivity ?? existing.highSensitivity;
+        if (!existing.highSensitivity) {
+          existing.stepUpLeaseRemainingMin = 0;
+          existing.stepUpLeaseUntil = null;
+        }
       } else if (body.action === "grantStepUpLease") {
         if (session.actorRole !== "PrimaryCaregiver" && session.actorRole !== "SystemService") {
           return auditedDeny(ctx, "Phi", `documents.grantStepUpLease.role_denied.${session.actorRole}`, 403, {
@@ -1963,10 +1978,17 @@ export function handleDocumentsRoutes(ctx: RouteContext): boolean {
             action: "grantStepUpLease",
           });
         }
+        if (existing.quarantineStatus !== "VerifiedDoc" || !existing.highSensitivity) return refused();
         existing.stepUpLeaseRemainingMin = Math.min(15, body.durationMin);
         existing.stepUpLeaseUntil = new Date(1764000000000 + existing.stepUpLeaseRemainingMin * 60_000).toISOString();
       } else {
+        if (existing.quarantineStatus === "ArchivedDoc") return refused();
         existing.quarantineStatus = "ArchivedDoc";
+        existing.indexedForRag = false;
+        existing.agentContextAllowed = false;
+        existing.externalCallShareable = false;
+        existing.stepUpLeaseRemainingMin = 0;
+        existing.stepUpLeaseUntil = null;
       }
       const { record } = appendAudit(hh, "Phi", "AllowAudit", resolveAuditActor(session.actorRole) ?? "AuditEnclaveService", `documents.${body.action}`);
       reply(200, documentPayload(hh, existing, body.action, record.seq));

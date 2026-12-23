@@ -3456,11 +3456,39 @@ describe("develop-next Phase 2 external service and Grace Cloud Enclave emulator
       await fetch(`${base}/api/product/enclave/documents`, {
         method: "POST",
         headers: caregiverHeaders,
-        body: JSON.stringify({ action: "updateScopes", documentId: "doc-ins-1", visibilityScope: "CaregiverOnly", allowAgentContext: false }),
+        body: JSON.stringify({ action: "updateScopes", documentId: "doc-ins-1", visibilityScope: "CaregiverOnly", allowAgentContext: true }),
       })
     ).json()) as { readonly externalCallShareable: boolean; readonly visibilityScope: string };
     expect(docUpdateScopes.visibilityScope).toBe("CaregiverOnly");
     expect(docUpdateScopes.externalCallShareable).toBe(true);
+
+    const changeDocument = async (body: Record<string, unknown>) =>
+      fetch(`${base}/api/product/enclave/documents`, { method: "POST", headers: caregiverHeaders, body: JSON.stringify(body) });
+    const documentNow = async (documentId: string) =>
+      ((await (await fetch(`${base}/api/product/enclave/documents`, { headers: seniorHeaders })).json()) as {
+        readonly documents: readonly { readonly documentId: string; readonly quarantineStatus: string }[];
+      }).documents.find((doc) => doc.documentId === documentId);
+    const blockedIngest = await changeDocument({
+      documentId: "doc-secret-1", docCategory: "GeneralDocument", visibilityScope: "SeniorAndCaregiver", highSensitivity: true, scanText: "SSN 123-45-6789", ciphertextHex: "aabbccdd",
+    });
+    expect(await blockedIngest.json()).toMatchObject({ quarantineStatus: "QuarantinedSecret" });
+    for (const refused of [
+      { action: "verify", documentId: "doc-secret-1", allowAgentContext: true, allowExternalCall: false },
+      { action: "updateScopes", documentId: "doc-secret-1", visibilityScope: "SeniorAndCaregiver", allowAgentContext: true },
+      { action: "grantStepUpLease", documentId: "doc-secret-1", durationMin: 10 },
+      { action: "updateScopes", documentId: "doc-ins-1", visibilityScope: "CaregiverOnly", allowAgentContext: false, allowExternalCall: true },
+      { action: "grantStepUpLease", documentId: "doc-ins-1", durationMin: 10 },
+    ]) {
+      const answered = await changeDocument(refused);
+      expect(answered.status, JSON.stringify(refused)).toBe(403);
+      expect(await answered.json()).toMatchObject({ error: "document_transition_denied", action: refused.action });
+    }
+    expect(await documentNow("doc-secret-1")).toMatchObject({ quarantineStatus: "QuarantinedSecret", indexedForRag: false, agentContextAllowed: false });
+    const archived = await changeDocument({ action: "archive", documentId: "doc-ins-1" });
+    expect(await archived.json()).toMatchObject({
+      quarantineStatus: "ArchivedDoc", indexedForRag: false, agentContextAllowed: false, externalCallShareable: false,
+    });
+    expect((await changeDocument({ action: "archive", documentId: "doc-ins-1" })).status).toBe(403);
 
     const stationsUrl = `${base}/api/product/enclave/companion/stations`;
     const stationsBefore = await fetch(stationsUrl, { headers: seniorHeaders });
