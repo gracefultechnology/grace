@@ -127,6 +127,7 @@ interface EnclaveFixture {
   hold?: { readonly path: string; readonly started: Deferred.Deferred<void>; readonly release: Deferred.Deferred<void> }
   status: number
   unreadable?: readonly string[]
+  unwritable?: string | undefined
   notifications?: { readonly revision: number; readonly data: Readonly<Record<string, unknown>> }
   calendar?: { readonly revision: number; readonly data: Readonly<Record<string, unknown>>; readonly householdId?: string }
   digest?: { readonly revision: number; readonly data: Readonly<Record<string, unknown>> }
@@ -347,7 +348,9 @@ function respondingEnclave(fixture: EnclaveFixture, rawSessionToken = "eliza_ses
         }
         const held = req.method === "GET" && fixture.hold !== undefined && req.url.endsWith(fixture.hold.path) ? fixture.hold : undefined
         const push = req.url.endsWith("/companion/push-token") ? fixture.push : undefined
-        const unreadable = req.method === "GET" && fixture.unreadable?.some((path) => req.url.endsWith(path)) === true
+        const unreadable = req.method === "GET"
+          ? fixture.unreadable?.some((path) => req.url.endsWith(path)) === true
+          : fixture.unwritable !== undefined && req.url.endsWith(fixture.unwritable)
         const reply = HttpClientResponse.fromWeb(
           req,
           HttpServerResponse.toWeb(HttpServerResponse.jsonUnsafe(push?.receipt ?? payload, { status: push?.status ?? (unreadable ? 503 : fixture.status) })),
@@ -1444,7 +1447,7 @@ it.effect(
         try Effect.try(() => {
           assert.strictEqual(beforeRead, "Couldn't load the current limits. Try again.")
           assert.strictEqual(askedBeforeRead, 0)
-          assert.deepStrictEqual(notSetUp, { ridesSaved: false })
+          assert.deepStrictEqual(notSetUp, { ridesSaved: false, billsSaved: true })
           assert.strictEqual(riderPhoneBeforeSetup, "NoRiderPhone")
           assert.strictEqual(beforeBook, "BookARide")
           assert.strictEqual(rideSheetOf(bookedRide), "Booked")
@@ -1529,7 +1532,7 @@ it.effect(
         const bills = (try BillCoSignStore).store
         try Effect.try(() => {
           assert.deepStrictEqual(notRead, Array.from({ length: 3 }, () => "Couldn't load the current limits. Try again."))
-          assert.deepStrictEqual(saved, { ridesSaved: true })
+          assert.deepStrictEqual(saved, { ridesSaved: true, billsSaved: true })
           assert.deepStrictEqual(sent, [{ action: "setServiceCap", serviceCapCents: 20000, askEveryTime: false }])
           assert.deepStrictEqual(shown, { ridesCents: 3000, deliveryCents: 4000, servicesCents: 20000, askEveryTime: false })
           assert.deepStrictEqual(billPolicy, {
@@ -1537,6 +1540,69 @@ it.effect(
           })
           assert.strictEqual(billsAsk, false)
           assert.strictEqual(bills.get().billLimitCents, 15000)
+        })
+      }
+
+      const edited = enclaveFixture()
+      edited.services = { ...limited.services, "bill-pay": billPayInitial }
+      provide companionApplication({
+        bridge: permissiveNativeBridge(),
+        session: connectedAs("CaregiverEditor"),
+        enclaveLayer: respondingEnclave(edited),
+      }) {
+        const shell = try CompanionShell
+        try shell.hydrateFromEnclave()
+        const saved = try shell.updateSpendingLimits({
+          ridesCents: 4500, deliveryCents: 5000, servicesCents: 6000, askEveryTime: true,
+        })
+        const actions = try sync(() => edited.bodies.map((body) =>
+          typeof body === "object" && body !== null && "action" in body ? body.action : undefined))
+        const refused = try refusal(shell.updateSpendingLimits({ ridesCents: 5000, billLimitCents: 9000 }))
+        const sentWhenRefused = try sync(() => edited.bodies.length)
+        try Effect.try(() => {
+          assert.deepStrictEqual(saved, { ridesSaved: true, billsSaved: true })
+          assert.deepStrictEqual(actions, ["configureRides", "configureGroceryPolicy", "setServiceCap"])
+          assert.strictEqual(refused, "Your role in this household can't do that.")
+          assert.strictEqual(sentWhenRefused, actions.length)
+        })
+      }
+
+      const halfway = enclaveFixture()
+      halfway.services = { ...limited.services, "bill-pay": billPayInitial }
+      provide connected(halfway) {
+        const shell = try CompanionShell
+        try shell.hydrateFromEnclave()
+        try sync(() => { halfway.unwritable = "/concierge/grocery" })
+        const wanted = { ridesCents: 4500, deliveryCents: 5000, servicesCents: 6000, billLimitCents: 9000 }
+        const partly = try refusal(shell.updateSpendingLimits(wanted))
+        const shown = spendingLimits(try (try RidesMachine).get(), try (try DeliveriesMachine).get(), try (try ServicesMachine).get())
+        const bills = (try BillCoSignStore).store
+        const billShown = try sync(() => bills.get().billLimitCents)
+        const sentBefore = try sync(() => halfway.bodies.length)
+        try sync(() => { halfway.unwritable = undefined })
+        try shell.updateSpendingLimits(wanted)
+        const sent = try sync(() => halfway.bodies.slice(sentBefore))
+        try Effect.try(() => {
+          assert.strictEqual(partly, "Your choices for bills and rides were saved, but not for delivery and services. Try again.")
+          assert.deepStrictEqual([shown.ridesCents, shown.deliveryCents, shown.servicesCents, billShown], [4500, 4000, 15000, 9000])
+          assert.deepStrictEqual(sent, [
+            { action: "configureGroceryPolicy", spendCapCents: 5000, askEveryTime: false, policy: "AskCaregiver" },
+            { action: "setServiceCap", serviceCapCents: 6000, askEveryTime: false },
+          ])
+        })
+      }
+
+      const handled = enclaveFixture()
+      handled.services = { ...savedServices(), "bill-pay": billWaiting }
+      provide connected(handled) {
+        const shell = try CompanionShell
+        try shell.hydrateFromEnclave()
+        const saved = try shell.updateSpendingLimits({ deliveryCents: 5000, askEveryTime: true })
+        const actions = try sync(() => handled.bodies.map((body) =>
+          typeof body === "object" && body !== null && "action" in body ? body.action : undefined))
+        try Effect.try(() => {
+          assert.deepStrictEqual(saved, { ridesSaved: false, billsSaved: false })
+          assert.deepStrictEqual(actions, ["configureGroceryPolicy", "setServiceCap"])
         })
       }
 

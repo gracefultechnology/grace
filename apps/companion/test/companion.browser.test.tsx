@@ -674,6 +674,14 @@ it(`CaregiverEditor sees document switches as plain text rather than checkboxes 
   await expect.element(page.getByText("Family can see it: Yes")).toBeVisible();
   await expect.element(page.getByText("Grace can use it to help Margaret: No")).toBeVisible();
   await expect.element(page.getByRole("checkbox", { name: "Family can see it" })).not.toBeInTheDocument();
+
+  // spec/companion/servicesHub.md, "Story: See Margaret's services and my spending limits on My page"
+  await page.getByRole("button", { name: "You — My page" }).click();
+  await userEvent.fill(page.getByLabelText("Services ($)"), "160");
+  await page.getByRole("switch", { name: "Ask me every time" }).click();
+  await expect.element(page.getByLabelText("Bills ($)")).not.toBeInTheDocument();
+  await page.getByRole("button", { name: "Save spending limits" }).click();
+  await expect.element(page.getByText(/\$160 on services, or \$200 on bills/)).toBeVisible();
 });
 
 // spec/platform/phiEnclave.md, "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation"

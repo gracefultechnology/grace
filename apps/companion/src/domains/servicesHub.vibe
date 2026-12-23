@@ -591,55 +591,77 @@ function makeServiceSetupActions(
       const delivery = { capCents: input.deliveryCents ?? ds.spendCapCents, ask: input.askEveryTime ?? ds.askEveryTime }
       const service = { capCents: input.servicesCents ?? ss.serviceCapCents, ask: input.askEveryTime ?? ss.askEveryTime }
       const { carePlan } = try circle.get()
-      const primary = try exit(actorFor(sessionSvc, "services", PRIMARY_ROLES))
-      const billCapCents = input.billLimitCents ?? bp.householdAutoLimitCents
-      const askAsShown = input.askEveryTime ?? (ds.askEveryTime && ss.askEveryTime)
-      const billSettable = Exit.isSuccess(primary) &&
-        canConfigureBillPolicy(bp, billCapCents, askAsShown, carePlan, primary.value)
+      const primary = actorFor(sessionSvc, "services", PRIMARY_ROLES) catch effect () => undefined
+      try ensureAllowed(primary !== undefined || input.billLimitCents === undefined, "Your role in this household can't do that.")
       const bill = {
-        capCents: billCapCents,
-        ask: billSettable || input.askEveryTime !== undefined || input.billLimitCents !== undefined
-          ? askAsShown
-          : bp.askEveryTime,
+        autoLimitCents: input.billLimitCents ?? bp.householdAutoLimitCents,
+        askEveryTime: input.askEveryTime ?? (ds.askEveryTime && ss.askEveryTime),
+        carePlan,
       }
+      const billChanged = primary !== undefined &&
+        (bill.autoLimitCents !== bp.householdAutoLimitCents || bill.askEveryTime !== bp.askEveryTime)
+      const billSettable = primary !== undefined &&
+        canConfigureBillPolicy(bp, bill.autoLimitCents, bill.askEveryTime, carePlan, primary)
       const ridesConfigured = rs.riderPhone !== "NoRiderPhone"
       const ridesChanged = ride.capCents !== rs.fareCapCents || ride.ask !== rs.askEveryTime
       const ridesValid = ridesConfigured
         ? canConfigureRides(rs, ride.capCents, ride.ask, rs.mobility, rs.riderPhone, by)
         : Number.isInteger(ride.capCents) && ride.capCents >= 0
+      const deliveryChanged = delivery.capCents !== ds.spendCapCents || delivery.ask !== ds.askEveryTime
+      const serviceChanged = service.capCents !== ss.serviceCapCents || service.ask !== ss.askEveryTime
       try ensureAllowed(
         ridesValid &&
           canConfigureGroceryPolicy(ds, delivery.capCents, delivery.ask, ds.substitution, by) &&
-          canSetServiceCap(ss, service.capCents, service.ask, by),
+          canSetServiceCap(ss, service.capCents, service.ask, by) &&
+          (input.billLimitCents === undefined || input.billLimitCents > 0),
         "Enter valid spending limits above $0.",
       )
-      if (ridesConfigured && ridesChanged) {
+      const saved: string[] = []
+      const unsaved = [
+        ...(billChanged && billSettable ? ["bills"] : []),
+        ...(ridesConfigured && ridesChanged ? ["rides"] : []),
+        ...(deliveryChanged ? ["delivery"] : []),
+        ...(serviceChanged ? ["services"] : []),
+      ]
+      effect function save<E>(name: string, change: void!E) {
+        if (!unsaved.includes(name)) return
+        change catch effect (cause) => {
+          if (saved.length === 0) throw cause
+          const names = new Intl.ListFormat("en")
+          throw new ActionRefused({
+            reason: `Your choices for ${names.format(saved)} were saved, but not for ${names.format(unsaved)}. Try again.`,
+          })
+        }
+        saved.push(...unsaved.splice(unsaved.indexOf(name), 1))
+      }
+      try save("bills", effect {
+        if (primary === undefined) return
+        try enclave.syncBillDecision({ action: "configureBillPolicy", ...bill })
+        try billPay.send({ type: "configureBillPolicy", ...bill }, primary)
+        try sync(() => billStore.update((prev) => ({ ...prev, billLimitCents: bill.autoLimitCents })))
+      })
+      try save("rides", effect {
         const configured = {
           fareCapCents: ride.capCents, askEveryTime: ride.ask, mobility: rs.mobility, riderPhone: rs.riderPhone,
         }
         try enclave.syncRide({ action: "configureRides", ...configured })
         try rides.send({ type: "configureRides", ...configured }, by)
-      }
-      if (delivery.capCents !== ds.spendCapCents || delivery.ask !== ds.askEveryTime) {
+      })
+      try save("delivery", effect {
         const configured = { spendCapCents: delivery.capCents, askEveryTime: delivery.ask, policy: ds.substitution }
         try enclave.syncDelivery({ action: "configureGroceryPolicy", ...configured })
         try deliveries.send({ type: "configureGroceryPolicy", ...configured }, by)
-      }
-      if (service.capCents !== ss.serviceCapCents || service.ask !== ss.askEveryTime) {
+      })
+      try save("services", effect {
         const configured = { serviceCapCents: service.capCents, askEveryTime: service.ask }
         try enclave.syncHomeService({ action: "setServiceCap", ...configured })
         try services.send({ type: "setServiceCap", ...configured }, by)
+      })
+      const billsAsked = input.billLimitCents !== undefined || input.askEveryTime !== undefined
+      return {
+        ridesSaved: ridesConfigured || !ridesChanged,
+        billsSaved: billSettable || !billChanged || !billsAsked,
       }
-      if (bill.capCents !== bp.householdAutoLimitCents || bill.ask !== bp.askEveryTime) {
-        const configured = { autoLimitCents: bill.capCents, askEveryTime: bill.ask, carePlan }
-        try enclave.syncBillDecision({ action: "configureBillPolicy", ...configured })
-        if (Exit.isSuccess(primary) &&
-            canConfigureBillPolicy(try billPay.get(), bill.capCents, bill.ask, carePlan, primary.value)) {
-          try billPay.send({ type: "configureBillPolicy", ...configured }, primary.value)
-        }
-      }
-      try sync(() => billStore.update((prev) => ({ ...prev, billLimitCents: bill.capCents })))
-      return { ridesSaved: ridesConfigured || !ridesChanged }
     },
   }
 }

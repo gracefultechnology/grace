@@ -22,7 +22,7 @@ import type { Deliveries, SubstitutionPolicy } from "../../gen/concierge__grocer
 import type { Services } from "../../gen/concierge__homeServices.ts";
 import type { Mobility, RideProvider, RiderPhone, Rides } from "../../gen/concierge__ridePlanning.ts";
 import { personOf, type CareCircle } from "../../gen/shared__careCircle.ts";
-import { EDITOR_ROLES, formatWholeDollars, resolveMemberId, roleIn } from "../companionTypes.ts";
+import { EDITOR_ROLES, PRIMARY_ROLES, formatWholeDollars, resolveMemberId, roleIn } from "../companionTypes.ts";
 import {
   useActionFeedback,
   useBillCoSignState,
@@ -309,6 +309,7 @@ function SpendingLimitsCard({
   billLimitCents,
   nameForHer,
   canEdit,
+  canEditBills,
   busy,
   run,
 }: {
@@ -316,11 +317,13 @@ function SpendingLimitsCard({
   readonly billLimitCents: number;
   readonly nameForHer: string;
   readonly canEdit: boolean;
+  readonly canEditBills: boolean;
   readonly busy: boolean;
   readonly run: ReturnType<typeof useActionFeedback>["run"];
 }) {
   const [draft, setDraft] = useState<LimitsDraft>({});
   const [ridesNotSaved, setRidesNotSaved] = useState(false);
+  const [billsNotSaved, setBillsNotSaved] = useState(false);
 
   const ridesDollars = draft.rides ?? String(Math.round(limits.ridesCents / 100));
   const deliveryDollars = draft.delivery ?? String(Math.round(limits.deliveryCents / 100));
@@ -338,7 +341,8 @@ function SpendingLimitsCard({
     parsedDeliveryCents > 0 &&
     parsedServicesCents !== undefined &&
     parsedServicesCents > 0 &&
-    parsedBillsCents !== undefined;
+    parsedBillsCents !== undefined &&
+    (draft.bills === undefined || parsedBillsCents > 0);
 
   return (
     <section
@@ -397,20 +401,22 @@ function SpendingLimitsCard({
                 className="h-12 px-4 text-detail"
               />
             </div>
-            <div className="flex flex-col gap-1">
-              <Label htmlFor="limit-bills">Bills ($)</Label>
-              <Input
-                id="limit-bills"
-                type="number"
-                min={0}
-                value={billsDollars}
-                onChange={(event) => {
-                  const bills = event.currentTarget.value;
-                  setDraft((prev) => ({ ...prev, bills }));
-                }}
-                className="h-12 px-4 text-detail"
-              />
-            </div>
+            {canEditBills ? (
+              <div className="flex flex-col gap-1">
+                <Label htmlFor="limit-bills">Bills ($)</Label>
+                <Input
+                  id="limit-bills"
+                  type="number"
+                  min={1}
+                  value={billsDollars}
+                  onChange={(event) => {
+                    const bills = event.currentTarget.value;
+                    setDraft((prev) => ({ ...prev, bills }));
+                  }}
+                  className="h-12 px-4 text-detail"
+                />
+              </div>
+            ) : null}
           </div>
 
           <SettingsSwitchRow
@@ -424,6 +430,9 @@ function SpendingLimitsCard({
 
           {ridesNotSaved ? (
             <Alert variant="info">Rides aren&rsquo;t set up yet, so your choices for rides weren&rsquo;t saved.</Alert>
+          ) : null}
+          {billsNotSaved ? (
+            <Alert variant="info">A bill is still being handled, so your choices for bills weren&rsquo;t saved.</Alert>
           ) : null}
 
           <Button
@@ -444,6 +453,7 @@ function SpendingLimitsCard({
                 }),
               ).then((exit) => {
                 setRidesNotSaved(Exit.isSuccess(exit) && !exit.value.ridesSaved);
+                setBillsNotSaved(Exit.isSuccess(exit) && !exit.value.billsSaved);
                 if (Exit.isSuccess(exit)) setDraft({});
               });
             }}
@@ -538,6 +548,7 @@ export function ServicesSettingsSection({ seniorLabel }: { readonly seniorLabel:
         billLimitCents={billState.billLimitCents}
         nameForHer={nameForHer}
         canEdit={editor !== undefined}
+        canEditBills={roleIn(session, "services", PRIMARY_ROLES) !== undefined}
         busy={busy}
         run={run}
       />
