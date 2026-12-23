@@ -43,6 +43,7 @@ import {
   billPayGuardrailLive,
   billPayInitial,
   canBookRide,
+  canCountSupplyDays,
   canCancelRide,
   canDispatchPayment,
   canSubmitGroceryCart,
@@ -82,6 +83,7 @@ import {
   deskTicketRouter,
   grocerySender,
   homeServiceSender,
+  medAssistant,
   medSender,
   pharmacyObserver,
   rideSender,
@@ -124,6 +126,7 @@ import {
   type StoredProviderOperation,
   appendPersistedAudit,
   createAuditPersistenceSink,
+  householdDay,
   loadActiveBillCaregivers,
   loadConciergeVerticalState,
   loadConciergeVoiceState,
@@ -1739,19 +1742,46 @@ export effect function handleConciergeGroceryPost(
   return try finishCoSignVertical(committed, env, deps, "grocery", "grocery-cosign", body.action, deliveryGlance)
 }
 
+// spec/concierge/medicationsAndRefills.md, "Every scheduled day that passes lowers the supply, the household can correct it, and the refill offer shows at 7 days or less"
+effect function medicinesToday(tx: Parameters<typeof loadConciergeVerticalState>[0], householdId: string, now: number) {
+  const saved = try loadConciergeVerticalState(tx, householdId, "medications", medicationsInitial, decodeMedicationsState)
+  const today = Date.parse(try householdDay(tx, householdId, now)) / 86_400_000
+  return { saved, today, due: canCountSupplyDays(saved, today, "MedAssistant") }
+}
+
+effect function loadCountedMedicines(tx: Parameters<typeof loadConciergeVerticalState>[0], householdId: string, now: number) {
+  const { saved, today, due } = try medicinesToday(tx, householdId, now)
+  if (!due) return saved
+  const auditSink = createAuditPersistenceSink()
+  provide Layer.provideMerge(
+    medicationsLive(saved),
+    buildPhiAuditDeps(tx, householdId, auditSink, undefined, replayDrugLookupLayer(), replayOutboundVoiceLayer()),
+  ) {
+    const meds = try MedicationsService
+    const counted = try meds.countSupplyDays(householdId, today, medAssistant)
+    if (auditSink.dbFailure !== undefined) throw auditSink.dbFailure
+    try persistConciergeVerticalState(tx, householdId, "medications", counted.state)
+    return counted.state
+  }
+}
+
 export effect function handleConciergeMedicationsGet(db: EnclaveDbClient, account: string) {
-  return try withReadOnlyHousehold(db, account, (caller, tx) => effect {
+  const now = try Clock.currentTimeMillis
+  const read = try withReadOnlyHousehold(db, account, (caller, tx) => effect {
     if (caller.actorRole === "FamilyMember" || caller.actorRole === "CareHelper") {
-      return try auditedDeny(tx, caller.householdId, "Phi", "concierge.medications.read.role_denied", "AuditEnclaveService", 403, {
+      const response = try auditedDeny(tx, caller.householdId, "Phi", "concierge.medications.read.role_denied", "AuditEnclaveService", 403, {
         error: "concierge_medications_denied",
       })
+      return { kind: "responded" as const, response }
     }
-    const state = try loadConciergeVerticalState(tx, caller.householdId, "medications", medicationsInitial, decodeMedicationsState)
-    return enclaveJson(200, {
-      householdId: caller.householdId,
-      vertical: "medications",
-      state,
-    })
+    const { saved, due } = try medicinesToday(tx, caller.householdId, now)
+    if (due && saved.meds.length > 0) return { kind: "count" as const }
+    return { kind: "responded" as const, response: enclaveJson(200, { householdId: caller.householdId, vertical: "medications", state: saved }) }
+  })
+  if (read.kind === "responded") return read.response
+  return try withHouseholdTransaction(db, account, (caller, tx) => effect {
+    const state = try loadCountedMedicines(tx, caller.householdId, now)
+    return enclaveJson(200, { householdId: caller.householdId, vertical: "medications", state })
   })
 }
 
@@ -1765,7 +1795,8 @@ effect function handleMedicationsExternalPost(
   account: string,
   deps: EnclaveDependencies,
 ) {
-    const prepared = try withReadOnlyHousehold(db, account, (caller, tx) => effect {
+    const now = try Clock.currentTimeMillis
+    const prepared = try withHouseholdTransaction(db, account, (caller, tx) => effect {
       const by = medSender(caller)
       if (by === undefined) {
         const response = try auditedDeny(tx, caller.householdId, "Phi", `concierge.medications.${body.action}.role_denied`, "AuditEnclaveService", 403, {
@@ -1774,7 +1805,7 @@ effect function handleMedicationsExternalPost(
         })
         return { kind: "responded" as const, response }
       }
-      const current = try loadConciergeVerticalState(tx, caller.householdId, "medications", medicationsInitial, decodeMedicationsState)
+      const current = try loadCountedMedicines(tx, caller.householdId, now)
       const phiLoaded = body.action === "requestPharmacyRefill" ? try loadPhiEnclaveState(tx, caller.householdId, env) : undefined
       return { kind: "run" as const, caller, by, current, snapshotJson: JSON.stringify(current), phiLoaded }
     })
@@ -1952,6 +1983,7 @@ export effect function handleConciergeMedicationsPost(
     return try handleMedicationsExternalPost(body, env, db, account, deps)
   }
 
+  const now = try Clock.currentTimeMillis
   return try withHouseholdTransaction(db, account, (caller, tx) => effect {
     if (body.action === "reportPharmacyResponse" && !trustedSystem) {
       return try forbiddenActorDeny(tx, caller.householdId, "Phi", "concierge.medications.reportPharmacyResponse.role_denied", "reportPharmacyResponse", "PharmacyObserver")
@@ -1972,7 +2004,7 @@ export effect function handleConciergeMedicationsPost(
         action: body.action,
       })
     }
-    const current = try loadConciergeVerticalState(tx, caller.householdId, "medications", medicationsInitial, decodeMedicationsState)
+    const current = try loadCountedMedicines(tx, caller.householdId, now)
     const auditSink = createAuditPersistenceSink()
     const baseLayer = Layer.mergeAll(
       replayDrugLookupLayer(),

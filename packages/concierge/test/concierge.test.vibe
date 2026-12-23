@@ -25,6 +25,7 @@ import {
   PlaceSearchProvider,
   type PlaceOutboundCallRequest,
   type Deliveries,
+  decodeMedicationsState,
   type Medicines,
   type PrepareRideRequest,
   type Rides,
@@ -757,6 +758,14 @@ it.effect(
         )
 
         try assertDeep(try captureErrorTag(meds.requestPharmacyRefill(HOUSEHOLD, MED, "Pickup", sentBy("SeniorOwner"))), "Rejected")
+        // spec/concierge/medicationsAndRefills.md, "Every scheduled day that passes lowers the supply, the household can correct it, and the refill offer shows at 7 days or less"
+        const daysLeft = (state: Medicines) => medOf(state)?.daysSupplyRemaining
+        const { countedDay: _, ...savedBefore } = try meds.state()
+        try assertDeep((try decodeMedicationsState(savedBefore)).countedDay, 0)
+        try assertDeep(daysLeft((try meds.countSupplyDays(HOUSEHOLD, 20800, sentBy("MedAssistant"))).state), 14)
+        try assertDeep(daysLeft((try meds.countSupplyDays(HOUSEHOLD, 20803, sentBy("MedAssistant"))).state), 11)
+        try assertDeep(try captureErrorTag(meds.countSupplyDays(HOUSEHOLD, 20803, sentBy("MedAssistant"))), "Rejected")
+        try assertDeep(daysLeft((try meds.correctSupply(HOUSEHOLD, MED, 14, sentBy("SeniorOwner"))).state), 14)
         try meds.advanceDaysSupply(HOUSEHOLD, MED, 7, sentBy("MedAssistant"))
         try assertDeep(medicinesToRefill(try meds.state()), [MED])
         try assertDeep(try captureErrorTag(meds.requestPharmacyRefill(HOUSEHOLD, MED, "Pickup", sentBy("MedAssistant"))), "Rejected")

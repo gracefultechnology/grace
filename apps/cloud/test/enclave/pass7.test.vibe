@@ -932,6 +932,36 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
           "med.household edits",
         )
 
+        // spec/concierge/medicationsAndRefills.md, "Every scheduled day that passes lowers the supply, the household can correct it, and the refill offer shows at 7 days or less"
+        const medicines = (method: "GET" | "POST", account: string, body?: Record<string, unknown>) =>
+          invokeRoute({ method, path: "/api/product/enclave/concierge/medications", account, ...(body === undefined ? {} : { body }) })
+        const daysLeft = (res: { readonly body: Record<string, unknown> }) =>
+          (res.body.state as { meds: ReadonlyArray<{ medId: string; daysSupplyRemaining: number }> }).meds.map((m) => [m.medId, m.daysSupplyRemaining])
+        const pills = (medId: string, daysSupply: number) => ({ action: "addMedicine", medId, name: "Lisinopril", rxCui: "314076", daysSupply, refillsLeft: 2, controlled: false, expectedCopay: 1000 })
+        try TestClock.setTime(Date.parse("2026-12-01T15:00:00Z"))
+        try expectDeep((try invokeRoute({ method: "GET", path: "/api/product/enclave/reminders", account: "acc_p7_senior", headers: { "x-grace-tablet-zone": "America/New_York" } })).status, 200)
+        try expectDeep(daysLeft(try medicines("POST", "acc_p7_senior", pills("m-count", 30))), [["m-count", 30]], "a new medicine keeps the days she typed")
+        const store = try Store
+        try store.transaction(effect (tx) => {
+          try tx.query("UPDATE grace_concierge_verticals SET state_json = state_json - 'countedDay' WHERE vertical = 'medications'")
+        })
+        try expectDeep(daysLeft(try medicines("GET", "acc_p7_primary")), [["m-count", 30]], "a list saved before days were counted starts today")
+        try TestClock.setTime(Date.parse("2026-12-27T04:30:00Z"))
+        try expectDeep([daysLeft(try medicines("GET", "acc_p7_senior")), daysLeft(try medicines("GET", "acc_p7_primary"))], [[["m-count", 5]], [["m-count", 5]]], "25 of her own days passed, counted once")
+        try expectDeep(daysLeft(try medicines("POST", "acc_p7_senior", pills("m-new", 30))), [["m-count", 5], ["m-new", 30]])
+        const lowRefill = try medicines("POST", "acc_p7_senior", { action: "requestPharmacyRefill", medId: "m-count", fulfilment: "Pickup" })
+        try expectDeep([lowRefill.status, lowRefill.body.error], [409, "concierge_medications_no_refill_channel"])
+        const askedRefill = try invokeRoute({
+          method: "POST", path: "/api/product/enclave/concierge/medications", account: "acc_p7_senior", env: voiceEnv, dbOverride: trackedDb,
+          body: { action: "requestPharmacyRefill", medId: "m-count", fulfilment: "Pickup", ivrCall: { poolDid: "+15135550111", pharmacyRef: "+15135550122" } },
+        })
+        try expectDeep([askedRefill.status, askedRefill.body.error], [200, undefined], "at 5 days the pharmacy can be asked")
+        try TestClock.setTime(Date.parse("2026-12-28T15:00:00Z"))
+        try expectDeep(daysLeft(try medicines("POST", "acc_p7_senior", { action: "correctSupply", medId: "m-new", daysSupply: 20 })), [["m-count", 3], ["m-new", 20]], "a corrected count is not lowered for days already past")
+        try expectDeep(daysLeft(try medicines("GET", "acc_p7_senior")), [["m-count", 3], ["m-new", 20]])
+        for (const medId of ["m-count", "m-new"]) try expectDeep((try medicines("POST", "acc_p7_senior", { action: "removeMedicine", medId })).status, 200)
+        try TestClock.setTime(0)
+
         try expectDeep((try invokeRoute({ method: "POST", path: "/api/product/enclave/concierge/home-services", body: { action: "setUpServices", homeAddress: "123 Oak St" } })).status, 200, "setUpServices")
         try expectDeep((try invokeRoute({ method: "POST", path: "/api/product/enclave/concierge/home-services", body: { action: "askForHelp", jobId: "j-p7", category: "Plumber", summary: "Leaky sink" }, account: "acc_p7_senior" })).status, 200, "askForHelp")
         try expectDeep((try invokeRoute({ method: "POST", path: "/api/product/enclave/concierge/home-services", body: { action: "checkTrustedPros", jobId: "j-p7" }, account: "acc_p7_concierge" })).status, 200, "checkTrustedPros")
