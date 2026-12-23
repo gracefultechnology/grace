@@ -301,9 +301,15 @@ function openTrackContextMenu(e, trackId, currentPlaylist = null) {
     });
   }
 
-  document.getElementById('ctx-copy').addEventListener('click', () => {
+  document.getElementById('ctx-copy').addEventListener('click', async () => {
     closeMenus();
-    showToast('Link copied to clipboard');
+    const { title } = app.tracks.find(t => t.id === trackId);
+    try {
+      await navigator.clipboard.writeText(`${location.origin}/search/${encodeURIComponent(title)}`);
+      showToast('Link copied to clipboard');
+    } catch {
+      showToast('The link could not be copied');
+    }
   });
 }
 
