@@ -1967,10 +1967,34 @@ describe("Grace story-driven QA coverage", () => {
     }
   })
 
-  const factsOn = (text: string, elements: readonly StubElement[] = []) => readBill({
+  const pageWith = (text: string, elements: readonly StubElement[] = [], title = "City Water"): LinkObservation => ({
     documentId: "doc-1", frameScope: "main",
-    result: { snapshotId: "snap-1", url: "https://utility.example/pay", complete: true, readyState: "complete", title: "City Water", text, domRevision: 1, blockers: [], elements },
-  }, 20000, undefined).facts
+    result: { snapshotId: "snap-1", url: "https://utility.example/pay", complete: true, readyState: "complete", title, text, domRevision: 1, blockers: [], elements },
+  })
+  const factsOn = (text: string, elements: readonly StubElement[] = []) => readBill(pageWith(text, elements), 20000, undefined).facts
+
+  // spec/app/billKind.md, "A bill's facts keep unknown amounts apart from zero, and whole facts never hold a negative fee"
+  it("A fee for paying late or for a returned payment is not a fee for paying now", () => {
+    const fee = (text: string) => factsOn(`Statement balance $84.20\n${text}`).fee
+    const penalties = ["Late payment fee $29.00", "Returned payment fee: $29.00", "You may be charged a late payment fee of $40.00", "Missed payment fee $15.00"]
+    assert.deepStrictEqual(penalties.map(fee), penalties.map(() => ({ known: false, amount: 0 })))
+    assert.deepStrictEqual(fee("Payment fee $2.00\nLate payment fee $29.00"), { known: true, amount: 200 })
+  })
+
+  // spec/app/billKind.md, "Story: Read a bill and judge a payment against it"
+  it("A bill whose title says the account is past due is read, and a page of past bills is not", () => {
+    const shown = (title: string) => readBill(pageWith("Statement balance $84.20", [], title), 20000, undefined).shown
+    assert.deepStrictEqual(["Your account is past due | City Water", "Past-due balance", "City Water"].map(shown), [true, true, true])
+    assert.deepStrictEqual(["Past bills", "Previous statements", "Payment history"].map(shown), [false, false, false])
+  })
+
+  // spec/app/billKind.md, "Story: Read a bill and judge a payment against it"
+  it("An account whose bank's name starts with New or Add is offered, and an option that adds an account is not", () => {
+    const accounts = ["New York Community Checking 1234", "Addition Financial Savings 9912"]
+    const placeholders = ["Select an account", "Choose one", "Add a new account", "Add bank account", "Add checking account", "New card", "New checking account", "New", "Other", "Other payment method", "-- Select --"]
+    const options = [...placeholders, ...accounts].map((label) => ({ label, value: label, disabled: false, selected: false }))
+    assert.deepStrictEqual(factsOn("Statement balance $84.20", [stubField("e-from", "Pay from", { tag: "select", type: null, options })]).funding, accounts)
+  })
 
   // spec/app/billKind.md, "A bill's facts keep unknown amounts apart from zero, and whole facts never hold a negative fee"
   it("The balance of an earlier bill is never read as what is owed now", () => {
@@ -1992,6 +2016,16 @@ describe("Grace story-driven QA coverage", () => {
       "Turn AutoPay on", "Set up AutoPay on your account", "Save $5 a month with AutoPay on your bill", "Enroll in AutoPay on the next page",
       "Customers enrolled in AutoPay save $5", "Get AutoPay on us", "Is AutoPay on?", "AutoPay: Off", "AutoPay is not on", "AutoPay on your bill saves $5",
     ]
+    const help = [
+      "Any payment scheduled for a weekend or holiday posts the next business day", "A payment scheduled on a holiday posts the next day",
+      "Our payment system is scheduled for maintenance on December 23", "No payment is scheduled for December 23", "There is no pending payment of $84.12",
+    ]
+    const set = [
+      "Payment of $84.20 scheduled for December 23", "Payment of $84.20 is scheduled for Friday", "Your payment is scheduled for 12/23", "Your payment is scheduled for tomorrow",
+      "Payment no. 4481 of $84.12 is scheduled for December 23", "Confirmation No. 4481: payment of $84.12 is scheduled for December 23", "Confirmation no. RP-20419. Payment pending on December 23",
+    ]
+    assert.deepStrictEqual(help.filter((text) => reading(text)), [])
+    assert.deepStrictEqual(set.filter((text) => !reading(text)), [])
     const statements = ["AutoPay: On", "AutoPay is on", "AutoPay is active.", "Automatic payments are enrolled", "You’re enrolled in AutoPay", "AutoPay is on. We take the payment on the due day."]
     assert.deepStrictEqual(offers.filter((text) => reading(text)), [])
     assert.deepStrictEqual(statements.filter((text) => !reading(text)), [])

@@ -25,15 +25,16 @@ const statementBalance = labelled(String.raw`(?<!\b(?:previous|prior|past)\s+)(?
 const amountDue = labelled(String.raw`(?<!(?:minimum|past|overdue)\s+)(?:(?:total|current|new)\s+)?amount\s+due|(?:total\s+)?balance\s+due|total\s+due|your\s+bill`);
 const minimumDue = labelled(String.raw`minimum(?:\s+(?:payment|amount))?(?:\s+due)?`);
 const currentBalance = labelled(String.raw`current\s+balance`);
-const paymentFee = labelled(String.raw`(?:convenience|service|processing|payment|card)\s+fee`);
+const paymentFee = labelled(String.raw`(?<!\b(?:late|returned|missed|declined|failed)[\s-]+)(?:convenience|service|processing|payment|card)\s+fee`);
 const noFee = /\bno\s+(?:(?:convenience|service|processing|payment|extra|additional)\s+)?fees?\b(?!\s+(?:if|when|unless|until))/iu;
 const dueDate = new RegExp(String.raw`(?<!past\s)\b(?:due\s+date|due\s+(?:on|by)|payment\s+due|due)\s*:?\s*(${dateWords})(?!\d)`, "giu");
-const uncertain = /\b(?:if|when|once|unless|until|not|no|never|isn['’]t|aren['’]t|will\s+be|can\s+be|to\s+be|last|previous|cancell?ed)\b/iu;
-const scheduledPayment = new RegExp(String.raw`\bscheduled\s+payments?\b.*(?:${moneyWords}|${dateWords})|\bpayment\b.*\b(?:is|has\s+been|already)?\s*(?:scheduled|pending)\s+(?:for|on)\b|\b[1-9]\d*\s+(?:scheduled|pending)\s+payments?\b|\bpending\s+payments?\b.*${moneyWords}`, "iu");
+const uncertain = /\b(?:if|when|once|unless|until|not|no(?![.:]?\s*#?\s*(?:[a-z]{1,4}-?)?\d)|never|isn['’]t|aren['’]t|will\s+be|can\s+be|to\s+be|last|previous|cancell?ed)\b/iu;
+const setFor = String.raw`(?:scheduled|pending)\s+(?:for|on)\b`;
+const scheduledPayment = new RegExp(String.raw`\bscheduled\s+payments?\b.*(?:${moneyWords}|${dateWords})|\bpayment\b.*\b${setFor}\s*(?:${dateWords}|today\b|tomorrow\b)|\bpayment\b.*\bof\s+${moneyWords}.*\b${setFor}|\b[1-9]\d*\s+(?:scheduled|pending)\s+payments?\b|\bpending\s+payments?\b.*${moneyWords}`, "iu");
 const automatic = /^(?:(?:your\s+)?(?:auto\s?-?pay(?:ments?)?|automatic\s+payments?)\s*(?::|is|are)?\s*(?:currently\s+|now\s+)?(?:on|enrolled|active|enabled)|you(?:['’]re|\s+are)\s+(?:currently\s+|now\s+)?enrolled\s+in\s+(?:auto\s?-?pay|automatic\s+payments?))[.!]?$/iu;
 const nothing = /\bno\s+(?:minimum\s+)?(?:payment|balance|amount)\s+(?:is\s+)?(?:currently\s+)?(?:due|required)\b(?!\s+(?:until|if|unless))|\bnothing\s+(?:is\s+)?due\b/iu;
 const offersAccount = /\b(?:pay\s+from|from\s+account|payment\s+(?:account|method)|checking|savings)\b/iu;
-const notAnAccount = /^(?:select|choose|add|new|other|--)/iu;
+const notAnAccount = /^(?:--|(?:select|choose|add)\b|(?:new|other)(?:\s+(?:(?:bank|checking|savings|credit|debit|payment)\s+)*(?:account|bank|card|method)\b|$))/iu;
 
 const oneLine = (text: string) => text.replace(/\s+/gu, " ").trim();
 const wordsOf = (element: PageElement) => oneLine(element.label ?? element.title ?? "");
@@ -110,7 +111,7 @@ export function readBill(observation: LinkObservation, today: number, earlier: B
     paymentAllowed: targets.has("PayCard") || targets.has("AmountChoice") || targets.has("SubmitPayment") || targets.has("PayFrom"),
     funding: accountsOffered(elements),
   };
-  const history = /\b(?:history|past|previous)\b/iu.test(title ?? "");
+  const history = /\b(?:history|past(?![\s-]+due)|previous)\b/iu.test(title ?? "");
   const shown = !asksForPassword && !history && (now.statement.known || now.minimum.known || now.current.known || now.scheduled || now.nothingDue);
   const facts = shown && earlier !== undefined ? joined(earlier, now) : now;
   return {
