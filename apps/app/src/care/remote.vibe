@@ -1,8 +1,9 @@
 // spec/shared/calling.md, "Story: Call someone from the tablet"; spec/shared/calling.md, "Story: Help on the screen during a call"; spec/shared/calling.md, "Story: Stop sharing at once and keep talking"
-import { type Call, type CallingService, type KillTrigger, type ScreenKind, type SharePhase, evaluateRemoteCommand, maxKillTeardownMs, ringTimeoutSec, sealCallContext, sentBy as sharedSentBy } from "@repo/shared"
+import { type Call, type CallingService, type KillTrigger, type ScreenKind, type SharePhase, evaluateRemoteCommand, managedCountdownSec, maxKillTeardownMs, ringTimeoutSec, sealCallContext, sentBy as sharedSentBy } from "@repo/shared"
 import type { Machine as MusicMachine } from "../../gen/app__music.effect.vibe"
 import type { Machine as VideosMachine } from "../../gen/app__videos.effect.vibe"
 import { Machine as Workspaces, privateSurfaceActive, type Workspace } from "../../gen/app__workspace.effect.vibe"
+import { shareAskTimeoutSec } from "../../gen/shared__calling.effect.vibe"
 import { sentBy } from "../actors.auth.vibe"
 import { isVerifiedEnclavePayload, type EnclavePayload, type EnclaveSyncClient } from "../enclaveClient.vibe"
 import type { PrivateViewPlugin, RemoteKillSwitchEvent } from "../surfacePlugin.ts"
@@ -27,6 +28,10 @@ function isLocalVoiceStopSharing(text: string): boolean {
 
 export function isRemoteSessionStoppable(phase: SharePhase): boolean {
   return phase !== "NotSharing"
+}
+
+function isShareAsk(phase: string): boolean {
+  return phase === "ShareAsked" || phase === "ShareCountdown"
 }
 
 export function isRemoteStopPillVisible(phase: SharePhase): boolean {
@@ -134,6 +139,12 @@ effect function executeKillSwitch(
     } else if (terminator === undefined && nativeTeardownMs === undefined && before.videoRedacted) {
       try fork.in(scope) applyRemoteRedaction(privacy, false)
     }
+    if (isShareAsk(before.sharePhase) && enclave.configured) {
+      try fork.in(scope) effect {
+        enclave.postCalling({ event: { type: "stopSharing" } }) catch effect (error) =>
+          try logWarning("Enclave share stop sync failed", error)
+      }
+    }
     const actionCode = slaBreached || !killRecorded
       ? "tablet_remote_kill_sla_breach_" + trigger
       : "tablet_remote_kill_" + trigger
@@ -186,10 +197,7 @@ export effect function applyRemoteCallingPayload(
       if (ok) changed = true
     }
   }
-  if (remoteSharePhase === "ShareAsked" && remoteShareAskedBy !== "" && local.sharePhase === "NotSharing" && local.phase === "Live") {
-    const ok = Effect.as(remote.receive({ type: "askScreen", who: remoteShareAskedBy }, sharedSentBy("Phone")), true) catch () => false
-    if (ok) changed = true
-  }
+  if (try mirrorRemoteAsk(remote, remoteSharePhase, remoteShareAskedBy)) changed = true
   if (try mirrorRemoteMedia(remote, remoteState)) changed = true
   if (try mirrorRemoteSharing(remote, remoteState, remoteSharePhase)) changed = true
   if (try mirrorRemoteEnd(remote, remoteState, remotePhase)) changed = true
@@ -219,6 +227,60 @@ effect function mirrorRemoteMedia(remote: CallingService.Shape, remoteState: Rec
     }
   }
   return changed
+}
+
+// spec/shared/calling.md, "Sharing starts only from the senior's own tap, or after the Managed countdown for the primary caregiver"
+effect function mirrorRemoteAsk(remote: CallingService.Shape, remoteSharePhase: string, remoteShareAskedBy: string): boolean!! {
+  const local = try remote.state()
+  if (isShareAsk(remoteSharePhase) && remoteShareAskedBy !== "" && local.sharePhase === "NotSharing" && local.phase === "Live") {
+    return Effect.as(remote.receive({ type: "askScreen", who: remoteShareAskedBy }, sharedSentBy("Phone")), true) catch () => false
+  }
+  if (remoteSharePhase === "NotSharing" && isShareAsk(local.sharePhase)) {
+    return Effect.as(remote.receive({ type: "withdrawAsk", who: local.shareAskedBy }, sharedSentBy("Phone")), true) catch () => false
+  }
+  return false
+}
+
+effect function tickShareAsk(
+  remote: CallingService.Shape,
+  livekitRef: Ref.Ref<LiveKitConnection | null>,
+  privacy: PrivateViewPlugin | undefined,
+  enclave: EnclaveSyncClient,
+) {
+  const local = try remote.state()
+  if (!isShareAsk(local.sharePhase)) return
+  const counting = local.sharePhase === "ShareCountdown"
+  const secondsLeft = counting ? local.countdownLeft : shareAskTimeoutSec - local.shareWaitSec
+  if (secondsLeft <= 1 && enclave.configured) {
+    const event = { type: "tickShare", elapsedSec: counting ? managedCountdownSec : shareAskTimeoutSec }
+    const reply = timeout(enclave.postCalling({ event }), "5 seconds") catch effect () => {
+      return timeout(enclave.getCalling(), "5 seconds") catch () => undefined
+    }
+    const settled = isObject(reply?.state) ? reply.state.sharePhase : undefined
+    if (settled !== (counting ? "Sharing" : "NotSharing")) {
+      try applyRemoteCallingPayload(remote, livekitRef, reply)
+      return
+    }
+  }
+  const ticked = remote.send({ type: "tickShare", elapsedSec: 1 }, sharedSentBy("Tablet")) catch () => undefined
+  if (ticked !== undefined && ticked.state.videoRedacted) try applyRemoteRedaction(privacy, true)
+}
+
+export effect function watchShareAsks(
+  calls: Stream.Stream<Call>,
+  currentRemote: () => CallingService.Shape!!,
+  livekitRef: Ref.Ref<LiveKitConnection | null>,
+  gate: Semaphore.Semaphore,
+  privacy: PrivateViewPlugin | undefined,
+  enclave: EnclaveSyncClient,
+  refresh: RefreshCare,
+) {
+  const asks = Stream.changesWith(Stream.map(calls, (call) => isShareAsk(call.sharePhase) ? `${call.callId}/${call.shareAskedBy}` : ""), Object.is)
+  const seconds = Stream.switchMap(asks, (ask) => ask === "" ? Stream.empty : Stream.drop(Stream.tick("1 second"), 1))
+  try fork.scoped Stream.runForEach(seconds, () => gate.withPermits(1)(effect {
+    try tickShareAsk(try currentRemote(), livekitRef, privacy, enclave)
+    try refresh()
+  }))
 }
 
 effect function mirrorRemoteSharing(remote: CallingService.Shape, remoteState: Record<string, unknown>, remoteSharePhase: string): boolean!! {

@@ -57,6 +57,7 @@ import {
   type Call,
   CallingService,
   type CareCircle,
+  type CarePlanMode,
   CareCircleService,
   type HazardKind,
   type KillTrigger,
@@ -106,7 +107,7 @@ import { familyAlertsIn, localPlans, reminderPlans, serializedReminder, sharedRe
 import { waitingReminders } from "./care/waitingReminders.vibe"
 import { dayOf } from "./calendarWindow.vibe"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
-import { type RemoteHelpRequest, applyRemoteCallingPayload, applyScreenControl, liveCallWanted, remoteHandlers, syncMediaCallState, visibleRemotePointer, wireWorkspaceAndKillListeners } from "./care/remote.vibe"
+import { type RemoteHelpRequest, applyRemoteCallingPayload, applyScreenControl, liveCallWanted, remoteHandlers, syncMediaCallState, visibleRemotePointer, watchShareAsks, wireWorkspaceAndKillListeners } from "./care/remote.vibe"
 import { currentDocument, type RemotePointer } from "./care/screenControl.ts"
 import { wellnessHandlers } from "./care/wellness.vibe"
 import {
@@ -496,6 +497,15 @@ function parseCircleMemberEntry(entry: unknown): {
   return id !== "" ? { id, name, role, active, hasCompanion, canViewScreen, canControlScreen } : undefined
 }
 
+const carePlans: readonly CarePlanMode[] = ["Independent", "Collaborative", "ManagedMemorySupport"]
+
+// spec/shared/calling.md, "Sharing starts only from the senior's own tap, or after the Managed countdown for the primary caregiver"
+effect function adoptCarePlan(circle: CareCircleService.Shape, payload: Record<string, unknown>): boolean!! {
+  const plan = carePlans.find((known) => known === payload.carePlan)
+  if (plan === undefined) return false
+  return Effect.as(circle.changeCarePlan(plan, sharedSentBy("SeniorOwner")), true) catch () => false
+}
+
 function detectPendingCompanionJoin(
   members: readonly unknown[],
   pairingPayload: Record<string, unknown> | undefined,
@@ -815,6 +825,7 @@ effect function hydrateCareFromEnclave(input: {
           }
         }
       }
+      try adoptCarePlan(circle, circlePayload)
       try syncCircleToCalling()
       if (isCurrent() && requestAllowed("/api/product/enclave/companion/pairing")) {
         const pairingPayload = enclave.getCompanion("pairing") catch () => undefined
@@ -1610,8 +1621,19 @@ export const carePlatform = (
     try watchCompanionPairingPolls(enclave, pollIntervalMs, householdReachRef, pendingPairingRef, answeredPairingRef, refresh,
       (payload, epoch) => gate.withPermits(1)(effect {
         if (enclave.currentEpoch() !== epoch) return
-        try (try Ref.get(handlersRef)).confirmSusanAlerts(payload)
+        const { circle, remote } = try Ref.get(domainRef)
+        const handlers = try Ref.get(handlersRef)
+        try handlers.confirmSusanAlerts(payload)
+        const { phase } = try remote.state()
+        if (phase === "Ringing" || phase === "Live" || !(try adoptCarePlan(circle, payload))) return
+        try handlers.syncCircleToCalling()
+        try refresh()
       }))
+    try watchShareAsks(
+      Stream.map(SubscriptionRef.changes(stateRef), (snapshot) => snapshot.remote),
+      () => Effect.map(Ref.get(domainRef), (d) => d.remote),
+      livekitRef, gate, privacy, enclave, refresh,
+    )
     // spec/shared/careCircle.md, "Story: Tell Susan something is wrong at home"
     const reachable = Stream.changesWith(Stream.map((try Workspaces).changes, (w) => w.device.connectivity === "Online"), Object.is)
     try fork.scoped Stream.runForEach(reachable, (online) => online

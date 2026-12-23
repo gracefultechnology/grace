@@ -304,7 +304,7 @@ effect function invokeRoute(options: {
   }
 }
 
-describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Push, Zone-2 HTTP, Invite Lookup, Concierge Lifecycle, Platform Services (spec/cloud/enclave.md, "Story: Route Zone-1 HIPAA enclave endpoints with BAA and sender admission"; spec/shared/calling.md, "Story: Call someone from the tablet"; spec/platform/deviceHardening.md, "Story: Verify platform attestation before issuing mTLS leases and block cleartext traffic")`, () => {
+describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Push, Zone-2 HTTP, Invite Lookup, Concierge Lifecycle, Platform Services (spec/cloud/enclave.md, "Story: Route Zone-1 HIPAA enclave endpoints with BAA and sender admission"; spec/shared/calling.md, "Story: Call someone from the tablet"; spec/shared/calling.md, "Story: Help on the screen during a call"; spec/platform/deviceHardening.md, "Story: Verify platform attestation before issuing mTLS leases and block cleartext traffic")`, () => {
   it.effect("enforces strict CORS allowlist (Capacitor, localhost, configured companion/app origins) and blocks foreign origins", () => effect {
     provide Layer.mergeAll(storeLayer({ kind: "pglite", file: undefined }), NodeFileSystem.layer) {
       try seedPass7Household()
@@ -1194,12 +1194,23 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
       try expectDeep([joinedLk.identity, joinedLk.transport, joinedLk.roomName], ["primary", "emulator", "grace-call-hh_pass7"])
       try expectDeep(typeof joinedLk.token === "string" && joinedLk.token.split(".").length === 3, true)
 
+      const asked = try postCalling({ event: { type: "askScreen", who: "primary" } }, { account: "acc_p7_primary" })
+      const askedState = asked.body.state as Record<string, unknown>
+      try expectDeep([asked.status, askedState.sharePhase, askedState.managedPrimary], [200, "ShareAsked", ""], "her yes is asked for outside the Managed care plan")
+      const lapsed = try postCalling({ event: { type: "tickShare", elapsedSec: 60 } }, { account: "acc_p7_senior" })
+      try expectDeep([lapsed.status, (lapsed.body.state as Record<string, unknown>).sharePhase], [200, "NotSharing"])
+
       const linkLostWh = try sendWebhook({ event: "participant_connection_aborted", room: roomMeta, participant: { identity: "primary" } })
       try expectDeep([linkLostWh.status, (linkLostWh.body.state as Record<string, unknown>).reconnecting], [200, ["primary"]])
       const linkRestoredWh = try sendWebhook({ event: "participant_joined", room: roomMeta, participant: { identity: "primary" } })
       try expectDeep([linkRestoredWh.status, (linkRestoredWh.body.state as Record<string, unknown>).reconnecting], [200, []])
       const primaryLeftWh = try sendWebhook({ event: "participant_left", room: roomMeta, participant: { identity: "primary" } })
       try expectDeep([primaryLeftWh.status, (primaryLeftWh.body.state as Record<string, unknown>).phase], [200, "Ended"])
+
+      const managed = try invokeRoute({ method: "POST", path: "/api/product/enclave/circle", body: { action: "changeCarePlan", targetPlan: "ManagedMemorySupport" }, account: "acc_p7_senior", env: fullEnv, dbOverride: trackedDb })
+      try expectDeep([managed.status, managed.body.error], [200, undefined], "changeCarePlan")
+      const managedSync = try postCalling({ action: "syncCircle" }, { headers: { "x-grace-system-secret": systemSecret } })
+      try expectDeep([managedSync.status, (managedSync.body.state as Record<string, unknown>).managedPrimary], [200, "primary"], "the countdown needs the Managed care plan")
 
       try expectDeep((try invokeRoute({ method: "POST", path: "/api/product/enclave/concierge/rides", body: { action: "setUpRideVendor", provider: "UberHealth" }, account: "acc_p7_primary" })).status, 200)
       try expectDeep((try invokeRoute({ method: "POST", path: "/api/product/enclave/concierge/rides", body: { action: "configureRides", fareCapCents: 6000, askEveryTime: false, mobility: "Standard", riderPhone: "MobilePhone" }, account: "acc_p7_primary" })).status, 200)
