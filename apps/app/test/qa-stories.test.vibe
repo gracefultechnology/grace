@@ -1885,12 +1885,27 @@ describe("Grace story-driven QA coverage", () => {
     }
   })
 
+  const factsOn = (text: string, elements: readonly StubElement[] = []) => readBill({
+    documentId: "doc-1", frameScope: "main",
+    result: { snapshotId: "snap-1", url: "https://utility.example/pay", complete: true, readyState: "complete", title: "City Water", text, domRevision: 1, blockers: [], elements },
+  }, 20000, undefined).facts
+
+  // spec/app/billKind.md, "A bill's facts keep unknown amounts apart from zero, and whole facts never hold a negative fee"
+  it("The balance of an earlier bill is never read as what is owed now", () => {
+    const bills = [
+      "Previous statement balance $500.00\nPayments received -$500.00\nAmount due $84.12",
+      "Previous statement balance $1,102.13\nNew balance $84.12",
+      "Prior balance $500.00\nPrior statement balance $500.00\nAmount due $84.12",
+      "Past statement balance: $500.00\nTotal amount due $84.12",
+      "Last statement balance $84.12",
+      "Statement balance $84.12",
+    ]
+    assert.deepStrictEqual(bills.map((text) => factsOn(text).statement), bills.map(() => ({ known: true, amount: 8412 })))
+  })
+
   // spec/app/billKind.md, "A bill is already being paid, has nothing due, can be paid, or cannot be paid online for a stated reason"
   it("Only a plain statement that automatic payments are on counts as a payment already set", () => {
-    const reading = (text: string, elements: readonly StubElement[] = []) => readBill({
-      documentId: "doc-1", frameScope: "main",
-      result: { snapshotId: "snap-1", url: "https://utility.example/pay", complete: true, readyState: "complete", title: "City Water", text: `Statement balance $84.20\n${text}`, domRevision: 1, blockers: [], elements },
-    }, 20000, undefined).facts.scheduled
+    const reading = (text: string, elements: readonly StubElement[] = []) => factsOn(`Statement balance $84.20\n${text}`, elements).scheduled
     const offers = [
       "Turn AutoPay on", "Set up AutoPay on your account", "Save $5 a month with AutoPay on your bill", "Enroll in AutoPay on the next page",
       "Customers enrolled in AutoPay save $5", "Get AutoPay on us", "Is AutoPay on?", "AutoPay: Off", "AutoPay is not on", "AutoPay on your bill saves $5",
