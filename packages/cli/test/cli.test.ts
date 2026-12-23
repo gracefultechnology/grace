@@ -1776,7 +1776,9 @@ if (args[1] === "describe-tasks") process.stdout.write(${JSON.stringify(JSON.str
     }
 
     let includeApproveHeaders = true;
+    let probes = 0;
     const server = http.createServer((req, res) => {
+      probes += 1;
       if (req.url === "/api/health") {
         res.writeHead(200, { "content-type": "application/json" });
         res.end(JSON.stringify({ status: "ok" }));
@@ -1819,6 +1821,11 @@ if (args[1] === "describe-tasks") process.stdout.write(${JSON.stringify(JSON.str
     try {
       const { port } = server.address() as AddressInfo;
       const base = `http://127.0.0.1:${String(port)}`;
+      for (const stage of [["production"], ["--stage", "prodution"], ["--stage", "staging", "production"]]) {
+        const refused = await runRecorded(["verify-live", ...stage, "--api-url", base, "--web-url", base, "--json"]);
+        expect([refused.exitCode, probes], stage.join(" ")).toEqual([2, 0]);
+        expect(parseJson(refused.out)).toMatchObject({ ok: false, command: "verify-live" });
+      }
       const live = createRecorder();
       expect(await runCli({
         argv: ["verify-live", "--stage", "staging", "--api-url", base, "--web-url", base, "--json"],
