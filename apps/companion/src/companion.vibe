@@ -411,6 +411,7 @@ const companionShellLive = (bridge: CompanionNativeBridge, enablePolling: boolea
         const poll = Effect.repeat(
           Effect.ignore(
             effect {
+              try pairingActions.recheckIdentity()
               try pairingActions.pollPairingApproval()
               try operatorAndHydration.hydrateFromEnclave()
             },

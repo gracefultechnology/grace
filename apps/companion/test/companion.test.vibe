@@ -2839,6 +2839,7 @@ it.effect(
         ["acc_already_member", { householdId: "hh-2", memberId: "primary_2", role: "PrimaryCaregiver" }],
       ])
       let tabletAnsweredYes = false
+      let identityStatus = 200
 
       const readJsonBody = (req: HttpClientRequest.HttpClientRequest): Record<string, unknown> => {
         if (req.body._tag !== "Uint8Array") return {}
@@ -2875,6 +2876,7 @@ it.effect(
             )
           }
           if (url.pathname === "/api/v1/user") {
+            if (identityStatus !== 200) return jsonReply(req, { error: "identity_check_failed" }, identityStatus)
             const authHeader = req.headers.authorization
             if (currentAccount !== null && authHeader === `Bearer ${currentAccount.token}`) {
               return jsonReply(req, { success: true, data: { id: currentAccount.id, email: currentAccount.email } }, 200)
@@ -3133,6 +3135,25 @@ it.effect(
         activeMembers.delete("acc_susan_identity")
         const revokedRefresh = try shell.refreshSessionHealth()
         const revokedSessionAfterHealthDeny = (try sessionSvc.get()).kind
+        const storedAfterRevoke = secureStoredSession
+
+        activeMembers.set("acc_susan_identity", { householdId: "hh-1", memberId: "editor_susan", role: "CaregiverEditor" })
+        try shell.verifySignInEmailCode("susan@example.com", "654321")
+        const storedBeforeOutage = secureStoredSession
+        identityStatus = 503
+        const checkedDuringOutage = try shell.bootstrapIdentity()
+        const sessionDuringOutage = try sessionSvc.get()
+        const identityDuringOutage = try sync(() => identityStore.get())
+        const storedDuringOutage = secureStoredSession
+        const recheckedDuringOutage = try shell.recheckIdentity()
+        identityStatus = 200
+        const recheckedAfterOutage = try shell.recheckIdentity()
+        const recheckedOnce = try shell.recheckIdentity()
+        const sessionAfterOutage = try sessionSvc.get()
+        identityStatus = 401
+        const checkedAfterRefusal = try shell.bootstrapIdentity()
+        const sessionAfterRefusal = (try sessionSvc.get()).kind
+        const identityAfterRefusal = try sync(() => identityStore.get().auth.tag)
 
         try Effect.try(() => {
           assert.strictEqual(bootstrappedSignedOut, false)
@@ -3157,6 +3178,20 @@ it.effect(
           assert.strictEqual(beforeRevokeStored !== null && beforeRevokeStored.includes("hh-1"), true)
           assert.strictEqual(bootstrapRestoredFromVault, true)
           assert.strictEqual(restoredSession.kind, "Connected")
+          assert.strictEqual(storedAfterRevoke, null)
+          assert.strictEqual(checkedDuringOutage, false)
+          assert.strictEqual(sessionDuringOutage.kind === "Connected" && sessionDuringOutage.accountId, "acc_susan_identity")
+          assert.strictEqual(identityDuringOutage.auth.tag, "IdentitySignedIn")
+          assert.strictEqual(identityDuringOutage.accessToken, "eliza_session_susan_identity")
+          assert.notStrictEqual(storedBeforeOutage, null)
+          assert.strictEqual(storedDuringOutage, storedBeforeOutage)
+          assert.strictEqual(recheckedDuringOutage, false)
+          assert.strictEqual(recheckedAfterOutage, true)
+          assert.strictEqual(recheckedOnce, false)
+          assert.strictEqual(sessionAfterOutage.kind, "Connected")
+          assert.strictEqual(checkedAfterRefusal, false)
+          assert.strictEqual(sessionAfterRefusal, "NotConnected")
+          assert.strictEqual(identityAfterRefusal, "IdentitySignedOut")
           assert.strictEqual(secureStoredSession, null)
           assert.strictEqual(replayedLookup !== "succeeded", true)
           assert.strictEqual(revokedRefresh, false)

@@ -45,6 +45,7 @@ import {
 import { EnclaveRequestError, type EnclaveClient, type EnclaveInvitePayload } from "../enclaveClient.vibe"
 import {
   INITIAL_IDENTITY_SESSION,
+  IdentityRequestError,
   type CompanionIdentityClient,
   type CompanionIdentitySession,
 } from "../identityClient.vibe"
@@ -206,56 +207,81 @@ function makeIdentityActions(
   ctx: PairingActionContext,
   resetLocalPairingState: () => void!!,
 ) {
-  return {
-    effect bootstrapIdentity() {
-      const persisted = try readPersistedCompanionSession(ctx.bridge)
-      const persistedToken = persisted.kind === "Connected" ? persisted.sessionToken : undefined
-      const sessionExit = try exit(ctx.identityClient.fetchSession(persistedToken))
-      if (Exit.isFailure(sessionExit)) {
-        const providers = ctx.identityClient.fetchProviders() catch effect () => ({ google: false, email: false })
-        try sync(() => ctx.identityStore.set({ auth: { tag: "IdentitySignedOut" }, providers }))
-        if (persisted.kind === "Connected") {
-          try clearConnectedSession(ctx)
+  let uncheckedIdentity: CompanionIdentitySession | undefined
+
+  effect function bootstrapIdentity() {
+    const persisted = try readPersistedCompanionSession(ctx.bridge)
+    const persistedToken = persisted.kind === "Connected" ? persisted.sessionToken : undefined
+    const shown = try sync(() => ctx.identityStore.get())
+    const sessionExit = try exit(ctx.identityClient.fetchSession(persistedToken))
+    if (Exit.isFailure(sessionExit)) {
+      const providers = ctx.identityClient.fetchProviders() catch effect () => ({ google: false, email: false })
+      if ((try sync(() => ctx.identityStore.get())) !== shown) return false
+      const failure = Cause.squash(sessionExit.cause)
+      const refused = failure instanceof IdentityRequestError && (failure.status === 401 || failure.status === 403)
+      if (!refused && persisted.kind === "Connected" && persisted.accountId) {
+        if (uncheckedIdentity !== undefined && shown === uncheckedIdentity) return false
+        const kept: CompanionIdentitySession = {
+          auth: { tag: "IdentitySignedIn", accountId: persisted.accountId },
+          providers,
+          ...(persistedToken !== undefined ? { accessToken: persistedToken } : {}),
         }
+        uncheckedIdentity = kept
+        try sync(() => ctx.identityStore.set(kept))
+        try installSession(ctx, persisted)
         return false
       }
-      const nextIdentity = sessionExit.value
-      try sync(() => ctx.identityStore.set(nextIdentity))
-      if (nextIdentity.auth.tag !== "IdentitySignedIn") {
-        if (persisted.kind === "Connected") {
-          try clearConnectedSession(ctx)
-        }
-        return false
-      }
-      const accountId = nextIdentity.auth.accountId
-      const current = try ctx.sessionSvc.get()
+      try sync(() => ctx.identityStore.set({ auth: { tag: "IdentitySignedOut" }, providers }))
       if (persisted.kind === "Connected") {
-        const compatible = persistedSessionCompatible(
-          {
-            schemaVersion: 2,
-            accountId: persisted.accountId ?? "",
-            householdId: persisted.householdId ?? "",
-            memberId: persisted.memberId ?? "",
-          },
-          nextIdentity.auth,
-        )
-        if (compatible) {
-          const restored: HouseholdSession = {
-            ...persisted,
-            ...(nextIdentity.accessToken !== undefined ? { sessionToken: nextIdentity.accessToken } : {}),
-          }
-          try installSession(ctx, restored)
-        } else {
-          try clearConnectedSession(ctx)
-        }
-      } else if (current.kind === "Connected" && current.accountId !== undefined && current.accountId !== accountId) {
         try clearConnectedSession(ctx)
       }
-      const restoredFromServer = try applySessionHealthAndRestore(ctx, accountId, nextIdentity.accessToken)
-      if (restoredFromServer) {
-        try ctx.hydrateHousehold()
+      return false
+    }
+    if ((try sync(() => ctx.identityStore.get())) !== shown) return false
+    const nextIdentity = sessionExit.value
+    try sync(() => ctx.identityStore.set(nextIdentity))
+    if (nextIdentity.auth.tag !== "IdentitySignedIn") {
+      if (persisted.kind === "Connected") {
+        try clearConnectedSession(ctx)
       }
-      return true
+      return false
+    }
+    const accountId = nextIdentity.auth.accountId
+    const current = try ctx.sessionSvc.get()
+    if (persisted.kind === "Connected") {
+      const compatible = persistedSessionCompatible(
+        {
+          schemaVersion: 2,
+          accountId: persisted.accountId ?? "",
+          householdId: persisted.householdId ?? "",
+          memberId: persisted.memberId ?? "",
+        },
+        nextIdentity.auth,
+      )
+      if (compatible) {
+        const restored: HouseholdSession = {
+          ...persisted,
+          ...(nextIdentity.accessToken !== undefined ? { sessionToken: nextIdentity.accessToken } : {}),
+        }
+        try installSession(ctx, restored)
+      } else {
+        try clearConnectedSession(ctx)
+      }
+    } else if (current.kind === "Connected" && current.accountId !== undefined && current.accountId !== accountId) {
+      try clearConnectedSession(ctx)
+    }
+    const restoredFromServer = try applySessionHealthAndRestore(ctx, accountId, nextIdentity.accessToken)
+    if (restoredFromServer) {
+      try ctx.hydrateHousehold()
+    }
+    return true
+  }
+
+  return {
+    bootstrapIdentity,
+    effect recheckIdentity() {
+      if (uncheckedIdentity === undefined || (try sync(() => ctx.identityStore.get())) !== uncheckedIdentity) return false
+      return try bootstrapIdentity()
     },
     effect sendSignInEmailCode(email: string) {
       try ctx.identityClient.sendEmailCode(email)
