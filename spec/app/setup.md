@@ -1200,6 +1200,11 @@ come from the selected message and stay fixed through review.
 Send requires a separate opt-in. Grace submits the confirmed draft only for the
 current account and grant. A stale or uncertain attempt cannot be submitted again
 as a new draft automatically.
+A refusal that proves nothing was sent returns the same words for editing, says
+the email wasn't sent, and the next send is a new operation. Any other failure
+leaves the result unknown. Grace never sends that email again by itself, and she
+can check its status. Once she has checked Sent herself, she can clear that
+draft and write another email.
 
 ```quint
 pure def maySendManagedMail(account: GraceAccount, link: GoogleLink, accountId: str, grant: str): bool =
@@ -1212,6 +1217,15 @@ pure def maySendManagedMail(account: GraceAccount, link: GoogleLink, accountId: 
   }
 pure def lawADeviceSessionAloneDoesNotSendGoogle(link: GoogleLink, accountId: str, grant: str): bool =
   not(maySendManagedMail(signedInTablet, link, accountId, grant))
+pure def provesNothingSent(answerCode: int, refusal: str): bool =
+  answerCode == 400 or answerCode == 401 or answerCode == 403 or answerCode == 404 or answerCode == 413 or answerCode == 429 or
+  (answerCode == 409 and (refusal == "google_item_changed" or refusal == "google_reconnect_required" or
+    refusal == "google_connection_unavailable"))
+pure def lawAnUnconfirmedSendIsNotCalledUnsent(answerCode: int, refusal: str): bool =
+  (answerCode >= 500 or (answerCode == 409 and refusal == "google_action_outcome_unknown")) implies
+    not(provesNothingSent(answerCode, refusal))
+pure val answerCodeValues: Set[int] = Set(200, 400, 401, 403, 404, 409, 413, 429, 502, 503)
+pure val refusalValues: Set[str] = Set("", "google_item_changed", "google_reconnect_required", "google_connection_unavailable", "google_action_outcome_unknown")
 ```
 
 ### Trash and Calendar changes use the exact selected version

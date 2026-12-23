@@ -1144,6 +1144,9 @@ it('Return to owned Google mail and calendar (spec/app/setup.md, "Story: Read th
   const sentReceipt = { ...mail, externalId: "sent-2", labels: ["SENT"], subject: "Sent receipt" };
   let replyFromOwner = false;
   let unconfirmed: string | undefined;
+  let refuseSend = true;
+  let statusUnknown = true;
+  const refusedSends: string[] = [];
   const fetch = window.fetch.bind(window);
   let events = [{ externalId: "event-1", title: "Dentist", description: "Bring your glasses.", location: "Main Street", startAt: time, endAt: end, isAllDay: false, etag: '"one"', editable: true, seriesId: null as string | null }];
   const pagedVisit = { ...events[0], externalId: "paged-visit", title: "Lab visit" };
@@ -1247,6 +1250,11 @@ it('Return to owned Google mail and calendar (spec/app/setup.md, "Story: Read th
         if (outbound.replyTo)
           expect(outbound).toMatchObject({ replyTo: mail.externalId, subject: "Your receipt", text: "Thank you." });
         else expect(outbound).toMatchObject({ subject: "Hello", text: "See you soon." });
+        if (!outbound.replyTo && refuseSend) {
+          refuseSend = false;
+          refusedSends.push(outbound.operationId);
+          return reply({ error: "invalid_request" }, 400);
+        }
         sent.push(outbound.replyTo ? "reply" : "new");
         if (!outbound.replyTo) {
           unconfirmed = outbound.operationId;
@@ -1256,6 +1264,7 @@ it('Return to owned Google mail and calendar (spec/app/setup.md, "Story: Read th
       }
       case "/api/v1/eliza/google/gmail/send/status":
         expect(Object.fromEntries(api.searchParams)).toEqual({ grantId: grant, operationId: unconfirmed });
+        if (statusUnknown) return reply({ error: "google_action_outcome_unknown" }, 409);
         return reply({ accountId: person.id, operationId: unconfirmed, messageId: "sent-2" });
       case "/api/v1/eliza/google/gmail/trash": {
         trashRequests++;
@@ -1468,17 +1477,44 @@ it('Return to owned Google mail and calendar (spec/app/setup.md, "Story: Read th
     await expect.element(page.getByText("Message restored.")).toBeVisible();
     await expect.element(page.getByText("Lunch invitation", { exact: true })).toBeVisible();
     await act(() => folders.getByRole("button", { name: "Inbox 1", exact: true }).click());
-    await tap("New email");
-    await act(() => userEvent.fill(page.getByRole("textbox", { name: "To", exact: true }), "robin@example.test"));
-    await act(() => userEvent.fill(page.getByRole("textbox", { name: "Subject", exact: true }), "Hello"));
-    await act(() => userEvent.fill(page.getByRole("textbox", { name: "Message", exact: true }), "See you soon."));
-    await tap("Review email");
+    const recipient = page.getByRole("textbox", { name: "To", exact: true });
+    const writeHello = async () => {
+      await tap("New email");
+      await expect.element(recipient).toHaveValue("");
+      await act(() => userEvent.fill(recipient, "robin@example.test"));
+      await act(() => userEvent.fill(page.getByRole("textbox", { name: "Subject", exact: true }), "Hello"));
+      await act(() => userEvent.fill(page.getByRole("textbox", { name: "Message", exact: true }), "See you soon."));
+      await tap("Review email");
+    };
+    await writeHello();
     await expect.element(page.getByText("To robin@example.test")).toBeVisible();
     expect(sent).toEqual(["reply"]);
+    // spec/app/setup.md, "A managed draft can be sent only through the current owner grant"
+    await tap("Confirm and send");
+    await expect.element(page.getByText("This email wasn’t sent.")).toBeVisible();
+    await expect.element(recipient).toBeEnabled();
+    await expect.element(recipient).toHaveValue("robin@example.test");
+    expect(refusedSends).toHaveLength(1);
+    expect(sent).toEqual(["reply"]);
+    await tap("Review email");
     await tap("Confirm and send");
     await tap("Check send status");
-    await expect.element(page.getByText("Gmail accepted your email.")).toBeVisible();
+    await expect.element(page.getByRole("heading", { name: "Check Sent in Gmail" })).toBeVisible();
     expect(sent).toEqual(["reply", "new"]);
+    expect(refusedSends).not.toContain(unconfirmed);
+    statusUnknown = false;
+    await tap("Check send status");
+    await expect.element(page.getByText("Gmail accepted your email.")).toBeVisible();
+    statusUnknown = true;
+    await writeHello();
+    await tap("Confirm and send");
+    await tap("Check send status");
+    await tap("I checked Sent. Clear this draft");
+    await expect.element(page.getByRole("button", { name: "New email", exact: true })).toBeVisible();
+    await tap("New email");
+    await expect.element(recipient).toHaveValue("");
+    await tap("Close draft");
+    expect(sent).toEqual(["reply", "new", "new"]);
     await tap("Close Email");
     const browser = () => runtime.runSync(Effect.flatMap(Workspaces, (m) => m.get())).browser;
     const initialTabs = browser().tabs;
