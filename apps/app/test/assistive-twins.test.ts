@@ -1071,6 +1071,99 @@ describe("Browser guidance through the eight local website emulators", () => {
   }, 45_000);
 
   // spec/app/shortcuts.md, "Story: Everyday assistive journeys across the eight default web apps"
+  it("Spotify keeps its place and sound, plays the next song at the end and obeys Repeat", async () => {
+    const twin = twins.sites.spotify;
+    const s = await openTwinSession(browser, twin);
+    try {
+      await s.page.clock.install();
+      await s.page.goto(`${twin.url}/login?continue=${encodeURIComponent("/playlist/pl-peaceful-piano")}`);
+      await s.page.fill("#username", twin.site.DEFAULT_CREDENTIALS.email);
+      await s.page.click("#continue-btn");
+      await s.page.fill("#password", twin.site.DEFAULT_CREDENTIALS.password);
+      await s.page.click("#login-submit-btn");
+      await s.page.waitForURL(`${twin.url}/playlist/pl-peaceful-piano`);
+      const progress = s.page.locator("#npb-progress-range");
+      const position = async () => Number(await progress.inputValue());
+      const player = async () => (await fetchTwinState(twin)).state.player;
+      const press = (name: string) => s.page.getByTestId("now-playing-bar").getByRole("button", { name, exact: true }).click();
+      const shown = (name: string) => s.page.getByTestId("now-playing-bar").getByRole("button", { name, exact: true }).waitFor();
+      const repeat = s.page.getByTestId("control-button-repeat");
+
+      await s.page.getByRole("button", { name: "Play Autumn Piano Reverie by Clara Lindqvist" }).click();
+      await shown("Pause");
+      await s.page.clock.runFor(30_000);
+      expect(await position()).toBeGreaterThanOrEqual(30);
+      await press("Pause");
+      await shown("Play");
+      expect(await position()).toBeGreaterThanOrEqual(30);
+      await press("Mute");
+      await shown("Unmute");
+      await press("Unmute");
+      await shown("Mute");
+      await s.page.getByRole("switch", { name: "Enable shuffle" }).click();
+      await s.page.getByRole("switch", { name: "Disable shuffle" }).click();
+      await s.page.getByRole("switch", { name: "Enable shuffle" }).waitFor();
+      expect(await position()).toBeGreaterThanOrEqual(30);
+
+      await s.page.locator("#npb-vol-range").fill("0");
+      await shown("Unmute");
+      await press("Unmute");
+      await shown("Mute");
+      expect(await player()).toMatchObject({ volume: 80, muted: false });
+
+      const finishSong = async () => {
+        await press("Play");
+        await shown("Pause");
+        await progress.fill(String(Number(await progress.getAttribute("max")) - 1));
+        await s.page.clock.runFor(3_000);
+      };
+      const startTyping = async () => {
+        await s.page.fill("#sp-search-input", "classical");
+        await s.page.press("#sp-search-input", "Enter");
+        await s.waitForUrlMatch(/\/search\/classical$/u);
+        await s.page.fill("#sp-search-input", "mor");
+      };
+      await startTyping();
+      await finishSong();
+      await expect.poll(player).toMatchObject({ trackId: "tr-2", playing: true, repeat: "off" });
+      await s.page.getByRole("button", { name: "Pause Moonlight Sonata (Adagio) by Vienna Chamber Players" }).waitFor();
+      expect(await s.page.inputValue("#sp-search-input")).toBe("mor");
+
+      await s.page.locator("#sp-lib-list").getByRole("link", { name: "Peaceful Piano" }).click();
+      await s.page.getByRole("button", { name: "Play Starlight Lullaby by Sofia Morales" }).click();
+      await expect.poll(player).toMatchObject({ trackId: "tr-7", playing: true });
+      await press("Pause");
+      await startTyping();
+      await finishSong();
+      await expect.poll(player).toMatchObject({ trackId: "tr-7", playing: false, positionSec: 0 });
+      await shown("Play");
+      expect(await s.page.inputValue("#sp-search-input")).toBe("mor");
+      for (const [mode, checked, next] of [["track", "mixed", "tr-7"], ["context", "true", "tr-1"]] as const) {
+        while (await repeat.getAttribute("aria-checked") !== checked) {
+          const before = await repeat.getAttribute("aria-checked");
+          await repeat.click();
+          await expect.poll(() => repeat.getAttribute("aria-checked")).not.toBe(before);
+        }
+        await finishSong();
+        await expect.poll(player).toMatchObject({ trackId: next, playing: true, repeat: mode });
+        expect(await position()).toBeLessThan(5);
+        await press("Pause");
+        await shown("Play");
+      }
+      const onlySong = await s.page.request.post(`${twin.url}/api/spotify/player`, { headers: { Origin: twin.origin }, data: { queue: ["tr-1"] } });
+      expect(onlySong.status()).toBe(200);
+      await s.page.reload();
+      await finishSong();
+      await expect.poll(player).toMatchObject({ trackId: "tr-1", playing: true, positionSec: 0 });
+      expect(await position()).toBeLessThan(5);
+      await s.page.goto(`${twin.url}/logout`);
+      await s.assertCleanEnd({ guided: false });
+    } finally {
+      await s.close();
+    }
+  }, 45_000);
+
+  // spec/app/shortcuts.md, "Story: Everyday assistive journeys across the eight default web apps"
   it("records a wrong turn when she presses a control the practice site does not offer, and Shift+N plays the next video", async () => {
     const tapUnsupported = async (s: TwinSession, path: string, name: string | RegExp, role: "button" | "link" | "menuitem" = "button") => {
       if (path) await s.page.goto(`${s.handle.url}${path}`);
