@@ -12,7 +12,7 @@
         "emulators/index.ts"
       ],
       "status": "unverified",
-      "contractHash": "7d2accce4ac328c6dccdb25dc6b6b9d316f148d3429c62f4952a1a84f5add201",
+      "contractHash": "be30260b946f70ce2fd42a74b72b0a4b3f0f42dbc963b6ede13290037974db38",
       "notes": "AWS S3 XML namespace alias covered by the AWS S3 PHI bucket emulator."
     },
     {
@@ -423,7 +423,7 @@
         "emulators/seed-data.ts"
       ],
       "status": "unverified",
-      "contractHash": "db3916b1ef7bbbf306af3ec29e0232b940c633b1aa38254643293279c4913eca",
+      "contractHash": "ef900d181a6b6bad0ec56746bbdf881c57cb9a05215266ddcc1ff80bb93f187e",
       "notes": "Stateful AWS KMS emulator (TrentService.ScheduleKeyDeletion, DescribeKey, CreateKey) for H-DEK crypto-shredding."
     },
     {
@@ -627,7 +627,7 @@
         "emulators/seed-data.ts"
       ],
       "status": "unverified",
-      "contractHash": "db3916b1ef7bbbf306af3ec29e0232b940c633b1aa38254643293279c4913eca",
+      "contractHash": "ef900d181a6b6bad0ec56746bbdf881c57cb9a05215266ddcc1ff80bb93f187e",
       "notes": "Stateful AWS S3 PHI bucket emulator (PUT/GET/DELETE objects and household prefix purge)."
     },
     {

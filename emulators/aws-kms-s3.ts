@@ -240,7 +240,7 @@ export async function createAwsKmsS3Emulator(
   const requireSigV4 = options.requireSigV4 ?? true;
 
   return createEmulatorServer<AwsKmsS3EmulatorState>({
-    options,
+    options: { ...options, maxBodyBytes: options.maxBodyBytes ?? 21 * 1024 * 1024 },
     createInitial: () => {
       const bucket = SEED_PHASE2.kmsS3.s3PhiBucket;
       const phiFullKey = `${bucket}/${SEED_PHASE2.kmsS3.seededPhiObjectKey}`;

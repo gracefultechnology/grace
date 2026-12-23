@@ -1,5 +1,5 @@
 // spec/app/setup.md, "Story: Sign in to Grace and manage my subscription"; spec/app/setup.md, "Story: Read the Google mail and calendar I connected"; spec/app/conversation.md, "Story: Talk with Grace through her cloud voice"; spec/app/accounts.md, "Story: Connect the email I already use"; spec/app/network.md, "Story: Join the network I choose"; spec/app/mailboxes.md, "Story: See all my email in one place"; spec/concierge/ridePlanning.md, "Story: Book a ride"; spec/concierge/outboundVoice.md, "Story: Place outbound calls from an A-attested shared pool without spoofing or a dedicated agent number"; spec/concierge/medicationsAndRefills.md, "Story: Keep the list of medicines and look up labels without identity"; spec/concierge/groceryAndErrands.md, "Story: Restock the usual"; spec/concierge/billPayGuardrails.md, "Story: Dispatch portal or Checkbook.io payments with zero server PAN storage"; spec/concierge/homeServices.md, "Story: Find and hire help"; spec/platform/phiEnclave.md, "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation"; spec/platform/phiEnclave.md, "Story: Cryptographically shred a household's H-DEK on deletion while keeping 6-year WORM audits"
-import { createHash, createHmac } from "node:crypto";
+import { createHash, createHmac, randomBytes } from "node:crypto";
 import { once } from "node:events";
 import fs from "node:fs";
 import http from "node:http";
@@ -3933,6 +3933,20 @@ describe("develop-next Phase 2 external service and Grace Cloud Enclave emulator
       body: "encrypted-phi",
     });
     expect(putRes.status).toBe(200);
+
+    // spec/cloud/enclave.md, "Story: Keep a household's photos and papers in one place"
+    for (const size of [1_048_577, 20_971_520 + 1024]) {
+      const photo = randomBytes(size);
+      const photoUrl = new URL(`/grace-phi-enclave/photos/${String(size)}.bin`, s3Origin);
+      const stored = await fetch(photoUrl, {
+        method: "PUT",
+        headers: signAwsSigV4Headers({ method: "PUT", url: photoUrl, service: "s3" }),
+        body: photo,
+      });
+      expect(stored.status, String(size)).toBe(200);
+      const read = await fetch(photoUrl, { headers: signAwsSigV4Headers({ method: "GET", url: photoUrl, service: "s3" }) });
+      expect(photo.equals(Buffer.from(await read.arrayBuffer()))).toBe(true);
+    }
 
     const listUrl = new URL(`/grace-phi-enclave?list-type=2&prefix=${encodeURIComponent(`households/${session.accountId}/`)}`, s3Origin);
     const listRes = await fetch(listUrl, {
