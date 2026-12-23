@@ -4,9 +4,10 @@ import { expect, it } from "vitest";
 import { noVisit } from "../gen/app__siteGuides.ts";
 import { termsBarAutomation } from "../src/knownSites.ts";
 import { reviewedSites } from "../src/knownSites/addresses.ts";
+import { reviewedGuides } from "../src/knownSites/guides.ts";
 import { LinkObservation } from "../src/nativePage.schema.ts";
 import { hostBaseDomain } from "../src/origin.ts";
-import { guidedPage, guideElements, guideTextLimit, reviewedGuides } from "../src/siteGuides.ts";
+import { guidedPage, guideElements, guideTextLimit } from "../src/siteGuides.ts";
 
 type Control = { readonly label: string; readonly tag?: string; readonly type?: string; readonly href?: string; readonly consequence?: string; readonly submits?: boolean };
 const domainOf = (address: string) => hostBaseDomain(new URL(address).hostname);
