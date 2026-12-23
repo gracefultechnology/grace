@@ -29,7 +29,6 @@ export function makeDocumentActions(
         visibilityScope: input.familyCanSee ? "SeniorAndCaregiver" : "CaregiverOnly",
         allowAgentContext: input.graceCanUse,
         allowExternalCall: input.graceCanUse,
-        highSensitivity: false,
       })
       const proven = try vault.send({ type: "setDocumentSwitches", ...input }, by)
       for (const eff of proven.out) {

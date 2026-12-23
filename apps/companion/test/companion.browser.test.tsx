@@ -138,8 +138,8 @@ it("Exercises all 3 companion tabs end to end", async () => {
   await runtime.runPromise(
     Effect.flatMap(VaultManagerMachine, (m) =>
       Effect.all([
-        m.send({ type: "documentListed", docId: "insurance-card", status: "ExtractedUnverified" }, testSender("EnclaveRelay")),
-        m.send({ type: "documentListed", docId: "secret-note", status: "QuarantinedSecret" }, testSender("EnclaveRelay")),
+        m.send({ type: "documentListed", docId: "insurance-card", status: "ExtractedUnverified", familyCanSee: true, graceCanUse: false }, testSender("EnclaveRelay")),
+        m.send({ type: "documentListed", docId: "secret-note", status: "QuarantinedSecret", familyCanSee: true, graceCanUse: false }, testSender("EnclaveRelay")),
         m.send({ type: "documentChecked", docId: "insurance-card" }, testSender("EnclaveRelay")),
       ]),
     ),
@@ -679,7 +679,7 @@ it(`CaregiverEditor sees document switches as plain text rather than checkboxes 
       Effect.flatMap(TodayDigestMachine, (m) => m.send({ type: "renameSeniorProfile", nextName: "Margaret" }, testSender("SeniorOwner"))),
       Effect.flatMap(VaultManagerMachine, (m) =>
         Effect.all([
-          m.send({ type: "documentListed", docId: "medicare-card", status: "ExtractedUnverified" }, testSender("EnclaveRelay")),
+          m.send({ type: "documentListed", docId: "medicare-card", status: "ExtractedUnverified", familyCanSee: true, graceCanUse: false }, testSender("EnclaveRelay")),
           m.send({ type: "documentChecked", docId: "medicare-card" }, testSender("EnclaveRelay")),
         ]),
       ),

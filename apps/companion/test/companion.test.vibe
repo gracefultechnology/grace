@@ -821,8 +821,8 @@ it.effect(
       provide connected(fixture, bridge) {
         const shell = try CompanionShell
         const vault = try VaultManagerMachine
-        try vault.send({ type: "documentListed", docId: "insurance-card", status: "ExtractedUnverified" }, testSender("EnclaveRelay"))
-        try vault.send({ type: "documentListed", docId: "password-sheet", status: "QuarantinedSecret" }, testSender("EnclaveRelay"))
+        try vault.send({ type: "documentListed", docId: "insurance-card", status: "ExtractedUnverified", familyCanSee: true, graceCanUse: false }, testSender("EnclaveRelay"))
+        try vault.send({ type: "documentListed", docId: "password-sheet", status: "QuarantinedSecret", familyCanSee: true, graceCanUse: false }, testSender("EnclaveRelay"))
 
         const unverifiedUnlock = try exit(shell.unlockVault())
         attested = "AttestationVerified"
@@ -836,6 +836,26 @@ it.effect(
 
         const records = try shell.readActivityLog()
         const afterLog = try vault.get()
+
+        const savedDoc = (documentId: string, familyCanSee: boolean, agentContextAllowed: boolean) => ({
+          documentId,
+          visibilityScope: familyCanSee ? "SeniorAndCaregiver" : "CaregiverOnly",
+          quarantineStatus: "VerifiedDoc",
+          agentContextAllowed,
+          externalCallShareable: agentContextAllowed,
+        })
+        const shownSwitches = (state: typeof afterLog) =>
+          state.docs.filter((doc) => doc.docId.endsWith("-card") && doc.docId !== "insurance-card")
+            .map((doc) => [doc.docId, doc.familyCanSee, doc.graceCanUse])
+        try sync(() => { fixture.documents = [savedDoc("hidden-card", false, false), savedDoc("shared-card", true, true)] })
+        try shell.hydrateFromEnclave()
+        const savedSwitches = shownSwitches(try vault.get())
+        const postsBefore = fixture.bodies.length
+        try shell.setDocumentSwitches({ docId: "hidden-card", familyCanSee: true, graceCanUse: false })
+        const hiddenCardPosts = fixture.bodies.slice(postsBefore, postsBefore + 1)
+        try sync(() => { fixture.documents = [savedDoc("hidden-card", true, false), savedDoc("shared-card", false, false)] })
+        try shell.hydrateFromEnclave()
+        const refreshedSwitches = shownSwitches(try vault.get())
 
         try Effect.try(() => {
           assert.strictEqual(Exit.isFailure(unverifiedUnlock), true)
@@ -857,8 +877,12 @@ it.effect(
             visibilityScope: "SeniorAndCaregiver",
             allowAgentContext: true,
             allowExternalCall: true,
-            highSensitivity: false,
           })
+          assert.deepStrictEqual(savedSwitches, [["hidden-card", false, false], ["shared-card", true, true]])
+          assert.deepStrictEqual(hiddenCardPosts, [
+            { action: "updateScopes", documentId: "hidden-card", visibilityScope: "SeniorAndCaregiver", allowAgentContext: false, allowExternalCall: false },
+          ])
+          assert.deepStrictEqual(refreshedSwitches, [["hidden-card", true, false], ["shared-card", false, false]])
           assert.deepStrictEqual(
             Object.keys(shell).filter((action) => /password/i.test(action)),
             [],
@@ -873,7 +897,7 @@ it.effect(
       }) {
         const shell = try CompanionShell
         const vault = try VaultManagerMachine
-        try vault.send({ type: "documentListed", docId: "insurance-card", status: "ExtractedUnverified" }, testSender("EnclaveRelay"))
+        try vault.send({ type: "documentListed", docId: "insurance-card", status: "ExtractedUnverified", familyCanSee: true, graceCanUse: false }, testSender("EnclaveRelay"))
         try vault.send({ type: "documentChecked", docId: "insurance-card" }, testSender("EnclaveRelay"))
         try shell.unlockVault()
         const editorSwitchExit = try exit(
@@ -2146,7 +2170,7 @@ const ParityDocumentActionBodySchema = Schema.Union([
     visibilityScope: Schema.Literals(["SeniorAndCaregiver", "CaregiverOnly"]),
     allowAgentContext: Schema.Boolean,
     allowExternalCall: Schema.Boolean,
-    highSensitivity: Schema.Boolean,
+    highSensitivity: Schema.optionalKey(Schema.Boolean),
   }),
 ])
 
@@ -2333,7 +2357,7 @@ it.effect(
         try shell.setQuietHoursWindow("21:30", "07:30")
         try shell.sendVideoShow({ title: "Roses", youtubeUrl: "https://youtu.be/roses1" })
 
-        try vault.send({ type: "documentListed", docId: "doc-1", status: "ExtractedUnverified" }, testSender("EnclaveRelay"))
+        try vault.send({ type: "documentListed", docId: "doc-1", status: "ExtractedUnverified", familyCanSee: true, graceCanUse: false }, testSender("EnclaveRelay"))
         try vault.send({ type: "documentChecked", docId: "doc-1" }, testSender("EnclaveRelay"))
         try shell.unlockVault()
         try shell.setDocumentSwitches({ docId: "doc-1", familyCanSee: true, graceCanUse: true })

@@ -22,7 +22,6 @@ import {
   machineOver as todayDigestMachineOver,
 } from "../gen/companion__todayDigest.effect.vibe"
 import {
-  canDocumentChecked,
   canDocumentListed,
   Machine as VaultManagerMachine,
   initial as vaultInitial,
@@ -199,9 +198,10 @@ function makeOperatorAndHydrationActions(
         (try sessionSvc.get()) === session ? digestSnap : undefined
       if (sharing) try todaySync.receiveSharing(session, sharing)
 
+      const docsBefore = (try vault.get()).docs
       const docsSnap = enclave.fetchDocuments() catch effect () => undefined
       const relay = docsSnap !== undefined ? enclaveRelayAckSender(docsSnap.enclaveAck) : undefined
-      if (docsSnap !== undefined && relay !== undefined) {
+      if (docsSnap !== undefined && relay !== undefined && (try vault.get()).docs === docsBefore) {
         hydrated = true
         for (const doc of docsSnap.items) {
           const status = doc.quarantineStatus === "QuarantinedSecret"
@@ -209,11 +209,10 @@ function makeOperatorAndHydrationActions(
             : doc.quarantineStatus === "VerifiedDoc"
               ? "VerifiedDoc"
               : "ExtractedUnverified"
-          const currentVault = try vault.get()
-          if (canDocumentListed(currentVault, doc.documentId, status, relay)) {
-            vault.send({ type: "documentListed", docId: doc.documentId, status }, relay) catch effect () => undefined
-          } else if (status === "VerifiedDoc" && canDocumentChecked(currentVault, doc.documentId, relay)) {
-            vault.send({ type: "documentChecked", docId: doc.documentId }, relay) catch effect () => undefined
+          const familyCanSee = doc.visibilityScope === "SeniorAndCaregiver"
+          const graceCanUse = doc.agentContextAllowed
+          if (canDocumentListed(try vault.get(), doc.documentId, status, familyCanSee, graceCanUse, relay)) {
+            vault.send({ type: "documentListed", docId: doc.documentId, status, familyCanSee, graceCanUse }, relay) catch effect () => undefined
           }
         }
       }

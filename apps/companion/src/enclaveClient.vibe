@@ -303,7 +303,7 @@ export type EnclaveDocumentSwitchPayload =
       readonly visibilityScope: "SeniorAndCaregiver" | "CaregiverOnly"
       readonly allowAgentContext: boolean
       readonly allowExternalCall: boolean
-      readonly highSensitivity: boolean
+      readonly highSensitivity?: boolean
     }
 
 export interface EnclaveNotificationActionPayload {
@@ -1258,7 +1258,7 @@ function makeEnclaveServicesAndOperatorMethods(origin: string, transport: Enclav
             visibilityScope: payload.familyCanSee ? "SeniorAndCaregiver" : "CaregiverOnly",
             allowAgentContext: payload.graceCanUse,
             allowExternalCall: payload.graceCanUse,
-            highSensitivity: payload.highSensitivity ?? false,
+            ...(payload.highSensitivity !== undefined ? { highSensitivity: payload.highSensitivity } : {}),
           })
           return mintEnclaveAck(ROUTE_PATHS.documents)
         },

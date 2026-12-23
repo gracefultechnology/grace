@@ -142,7 +142,7 @@ pure val vaultDeriveArgon2Key: NativeCall = {
 
 ### Only the primary caregiver changes a document's two switches, only while unlocked, and Grace never uses a document that holds a secret or whose words nobody checked
 
-The enclave lists each document she shared with family, with Family can see it on, Grace can use it off, and the document vault's status: quarantined for holding a password, PIN or card code, words not yet checked, or words checked by a caregiver. The enclave reports when a caregiver checks a document's words. While the phone is unlocked, the primary caregiver may turn Family can see it and Grace can use it on or off; an editor sees the switches as lines. Grace can use a document only while family can see it and only once its words were checked, and never a quarantined one, so neither Grace nor an outbound call reads from it. Each change is recorded in the household's log.
+The enclave lists each document she shared with family, with its two switches as the household has them saved and the document vault's status: quarantined for holding a password, PIN or card code, words not yet checked, or words checked by a caregiver. It lists a document again when any of these changed, so the phone never shows a switch as it was not saved. Grace can use it reads off for a document Grace could not use whatever was saved. The enclave reports when a caregiver checks a document's words. While the phone is unlocked, the primary caregiver may turn Family can see it and Grace can use it on or off; an editor sees the switches as lines. Grace can use a document only while family can see it and only once its words were checked, and never a quarantined one, so neither Grace nor an outbound call reads from it. Each change is recorded in the household's log.
 
 ```quint
 pure def hasDoc(v: CompanionVaultManager, docId: str): bool = v.docs.some(d => d.docId == docId)
@@ -150,11 +150,18 @@ pure def hasDoc(v: CompanionVaultManager, docId: str): bool = v.docs.some(d => d
 pure def listable(status: DV::DocStatus): bool =
   status == DV::QuarantinedSecret or status == DV::ExtractedUnverified or status == DV::VerifiedDoc
 
-pure def canDocumentListed(v: CompanionVaultManager, docId: str, status: DV::DocStatus, by: VaultRole): bool =
-  by == EnclaveRelay and docId != "" and not(hasDoc(v, docId)) and listable(status)
+pure def listedDoc(docId: str, status: DV::DocStatus, familyCanSee: bool, graceCanUse: bool): DocumentShare =
+  { docId: docId, familyCanSee: familyCanSee, status: status,
+    graceCanUse: graceCanUse and familyCanSee and status == DV::VerifiedDoc }
 
-pure def documentListed(v: CompanionVaultManager, docId: str, status: DV::DocStatus, by: VaultRole): CompanionVaultManager =
-  { ...v, docs: v.docs.append({ docId: docId, familyCanSee: true, graceCanUse: false, status: status }) }
+pure def canDocumentListed(v: CompanionVaultManager, docId: str, status: DV::DocStatus, familyCanSee: bool, graceCanUse: bool, by: VaultRole): bool =
+  by == EnclaveRelay and docId != "" and listable(status) and
+  not(v.docs.some(d => d == listedDoc(docId, status, familyCanSee, graceCanUse)))
+
+pure def documentListed(v: CompanionVaultManager, docId: str, status: DV::DocStatus, familyCanSee: bool, graceCanUse: bool, by: VaultRole): CompanionVaultManager = {
+  val listed = listedDoc(docId, status, familyCanSee, graceCanUse)
+  { ...v, docs: if (hasDoc(v, docId)) v.docs.listMap(d => if (d.docId == docId) listed else d) else v.docs.append(listed) }
+}
 
 pure def canDocumentChecked(v: CompanionVaultManager, docId: str, by: VaultRole): bool =
   by == EnclaveRelay and v.docs.some(d => d.docId == docId and d.status == DV::ExtractedUnverified)
@@ -188,6 +195,10 @@ pure def stepVaultMutationRequiresBiometricAndAttestation(before: CompanionVault
   out.every(eff => match eff {
     | VaultAuditEmitted(_) => vaultGateOpen(before)
   })
+
+pure def lawListedSwitchesAreTheSavedOnes(v: CompanionVaultManager, docId: str, familyCanSee: bool, graceCanUse: bool): bool =
+  documentListed(v, docId, DV::VerifiedDoc, familyCanSee, graceCanUse, EnclaveRelay).docs.every(d =>
+    d.docId == docId implies (d.familyCanSee == familyCanSee and (d.graceCanUse iff (graceCanUse and familyCanSee))))
 
 pure def lawEditorCannotChangeSwitches(v: CompanionVaultManager, docId: str, familyCanSee: bool, graceCanUse: bool): bool =
   not(canSetDocumentSwitches(v, docId, familyCanSee, graceCanUse, CaregiverEditor))
@@ -296,11 +307,11 @@ pure def sometimesPrimaryCaregiverManagesPasswords(v: CompanionVaultManager): bo
 pure val eval_witness_sometimesVerifiedDocSharedForExternalCalls = (
   ("reportAttestation", AttestationVerified, AttestationHost),
   ("unlockVault", PrimaryCaregiver),
-  ("documentListed", "doc1", DV::ExtractedUnverified, EnclaveRelay),
+  ("documentListed", "doc1", DV::ExtractedUnverified, true, false, EnclaveRelay),
   ("documentChecked", "doc1", EnclaveRelay),
   ("setDocumentSwitches", "doc1", true, true, PrimaryCaregiver))
 
-pure val eval_witness_sometimesSecretDocQuarantined = ("documentListed", "doc2", DV::QuarantinedSecret, EnclaveRelay)
+pure val eval_witness_sometimesSecretDocQuarantined = ("documentListed", "doc2", DV::QuarantinedSecret, true, false, EnclaveRelay)
 
 pure val eval_witness_sometimesAuditLogInspected = (
   ("reportAttestation", AttestationVerified, AttestationHost),
