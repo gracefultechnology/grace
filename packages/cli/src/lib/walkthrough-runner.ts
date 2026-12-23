@@ -443,7 +443,7 @@ async function createPlannerBundle(args: {
 }) {
   const { llm } = args.options;
   if (llm.provider === "cloudflare-clef") {
-    const cfClient = createCloudflareClient({ rootDir: args.options.rootDir });
+    const cfClient = createCloudflareClient({ rootDir: args.options.rootDir, baseUrl: llm.baseUrl });
     const spec = resolveCloudflareClefModel(llm.clefSelector ?? llm.model);
     const clairicStats: ClairicStatsSink = { calls: 0, inputTokens: 0, outputTokens: 0, latencyMs: 0 };
     const clairicFacts: Record<string, unknown> = {};
@@ -465,7 +465,7 @@ async function createPlannerBundle(args: {
     return { planner, cfClient, clairicStats, clairicFacts };
   }
   if (llm.provider === "cloudflare-qwen") {
-    const cfClient = createCloudflareClient({ rootDir: args.options.rootDir });
+    const cfClient = createCloudflareClient({ rootDir: args.options.rootDir, baseUrl: llm.baseUrl });
     const endpoint = await cfClient.createOpenAiEndpoint();
     const planner = args.eliza.createOpenAICompatiblePlanner({
       endpoint,

@@ -83,6 +83,7 @@ import {
   type UnsignedDrRestoreManifest,
 } from "../src/index.ts";
 import { CAMILLA_CHANGED, buildPrototype, checkBytes, firstDifference, protoPaths, readCamilla, readLayerSources } from "../src/commands/proto.ts";
+import { resolveGraceCloudLlmUpstream } from "../src/lib/app-sim-emulators.ts";
 import { executeLiveEnclaveShred } from "../src/commands/privacy.ts";
 import { readSource, serve } from "../src/tour/apps.ts";
 import { playVideo, stillProblem } from "../src/tour/footage.ts";
@@ -2451,6 +2452,27 @@ if (args[1] === "describe-tasks") process.stdout.write(${JSON.stringify(JSON.str
     expect(rewritten.find((h) => h.name.toLowerCase() === "content-security-policy")?.value).toBe(
       "default-src 'self'; frame-ancestors 'self' https://127.0.0.1:54321",
     );
+  });
+
+  test("a Cloudflare model run asks the address given by --base-url", async () => {
+    vi.stubEnv("CLOUDFLARE_ACCOUNT_ID", "");
+    vi.stubEnv("CLOUDFLARE_API_TOKEN", "tok_env_only");
+    vi.stubEnv("CLOUDFLARE_API_BASE_URL", undefined);
+    const asked: string[] = [];
+    try {
+      const upstream = await resolveGraceCloudLlmUpstream({
+        rootDir: mkdtempSync(path.join(tmpdir(), "grace-base-url-")),
+        llm: resolveLlmConfig({ provider: "cloudflare-qwen", baseUrl: "http://127.0.0.1:9/client/v4" }),
+        fetchImpl: (input) => {
+          asked.push(input instanceof Request ? input.url : String(input));
+          return Promise.resolve(Response.json({ success: true, result: [{ id: "0123456789abcdef0123456789abcdef", name: "Test" }] }));
+        },
+      });
+      expect(upstream.baseUrl).toMatch(/^http:\/\/127\.0\.0\.1:9\/client\/v4\//u);
+      expect(asked.filter((url) => !url.startsWith("http://127.0.0.1:9/"))).toEqual([]);
+    } finally {
+      vi.unstubAllEnvs();
+    }
   });
 
   test("loopback HTTPS simulation host authenticates API routes, redacts PII, and proxies local HTTP", async () => {
