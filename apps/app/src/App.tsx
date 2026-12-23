@@ -1319,7 +1319,7 @@ function Screen() {
       }
       if (action === "DismissPopover" || action === "DismissAddress" || action === "DismissKeyboard" || action === "CollapseGrace") {
         event.preventDefault();
-        if (action === "DismissAddress" && document.activeElement instanceof HTMLElement) document.activeElement.blur();
+        if ((action === "DismissAddress" || action === "DismissKeyboard") && document.activeElement instanceof HTMLElement) document.activeElement.blur();
         void actions.send(backEvents[action]);
         return;
       }

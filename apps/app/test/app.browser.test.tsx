@@ -478,6 +478,21 @@ it('Use Home and Settings above Grace (spec/app/shell.md, "Story: Reach everyday
   await expect.element(page.getByRole("button", { name: /^Internet\b/ })).toBeVisible();
   expect(workspace()).toMatchObject({ device: { surface: "Home", homePage: "MainCards" }, assistant: { presentation: "Compact" } });
   expect(await pressBack()).toBe(false);
+
+  // spec/app/deviceKeys.md, "Story: Step back inside Grace before leaving"
+  const message = page.getByRole("textbox", { name: "Message to Grace" });
+  const typeMessage = async (text: string) => {
+    await act(() => userEvent.click(message));
+    await act(() => userEvent.keyboard(text));
+  };
+  await typeMessage("Call");
+  await expect.element(message).toHaveValue("Call");
+  expect(await pressBack()).toBe(true);
+  expect(workspace().assistant.keyboard).toBe("NoKeyboard");
+  await expect.element(message).not.toHaveFocus();
+  await expect.element(message).toHaveValue("Call");
+  await typeMessage(" Susan");
+  await expect.element(message).toHaveValue("Call Susan");
 });
 
 it('Manage my saved passwords privately (spec/app/index.md, "Story: Manage my saved passwords privately"; spec/app/shell.md, "A pinned tablet starts only Grace and the web browser")', async () => {
