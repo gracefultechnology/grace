@@ -1717,6 +1717,32 @@ lemma replaceTask_ensures(w: Workspace, taskRequest: TaskRequest, by_: Workspace
   }
 }
 
+lemma CloseBrowserInvariant(w: Workspace, by_: WorkspaceActor)
+  requires inv(w)
+  requires canCloseBrowser(w, by_)
+  ensures inv(closeBrowser(w, by_))
+{
+  ComponentInvariants(w);
+  app__browser_closeBrowser_ensures(w.browser);
+  app__shell_openSurface_ensures(w.device, app__shell_Surface.Home);
+  InterruptedInvariant(app__shell_openSurface(w.device, app__shell_Surface.Home), app__browser_closeBrowser(w.browser), w);
+}
+
+lemma CloseBrowserTransitionFacts(w: Workspace, by_: WorkspaceActor)
+  requires inv(w)
+  requires canCloseBrowser(w, by_)
+  ensures stepInterruptionsKeepTask(w, "closeBrowser", closeBrowser(w, by_))
+  ensures stepWakeNeverDispatchesWebsite(w, "closeBrowser", closeBrowser(w, by_), [])
+  ensures stepFollowingHerPageSendsNothing(w, "closeBrowser", closeBrowser(w, by_), [])
+  ensures stepEffectsRequireCurrentContext(w, closeBrowser(w, by_), [])
+  ensures stepCommitmentSwitchRetainsRecords(w, "closeBrowser", closeBrowser(w, by_))
+  ensures stepDepartureKeepsCommitmentAttempt(w, "closeBrowser", closeBrowser(w, by_))
+  ensures stepRestoringKeepsEveryRecord(w, "closeBrowser", closeBrowser(w, by_))
+  ensures stepAnotherSitesPageNeverMovesTheTask(w, "closeBrowser", closeBrowser(w, by_))
+  ensures stepAHeldTaskDoesNotAdvance(w, "closeBrowser", closeBrowser(w, by_))
+{
+}
+
 lemma closeBrowser_ensures(w: Workspace, by_: WorkspaceActor)
   ensures (inv(w) ==> canCloseBrowser(w, by_) ==> alwaysDeviceRules(closeBrowser(w, by_)))
   ensures (inv(w) ==> canCloseBrowser(w, by_) ==> alwaysBrowserRules(closeBrowser(w, by_)))
@@ -1750,10 +1776,8 @@ lemma closeBrowser_ensures(w: Workspace, by_: WorkspaceActor)
   ensures (inv(w) ==> canCloseBrowser(w, by_) ==> stepAHeldTaskDoesNotAdvance(w, "closeBrowser", closeBrowser(w, by_)))
 {
   if inv(w) && canCloseBrowser(w, by_) {
-    ComponentInvariants(w);
-    app__browser_closeBrowser_ensures(w.browser);
-    app__shell_openSurface_ensures(w.device, app__shell_Surface.Home);
-    InterruptedInvariant(app__shell_openSurface(w.device, app__shell_Surface.Home), app__browser_closeBrowser(w.browser), w);
+    CloseBrowserInvariant(w, by_);
+    CloseBrowserTransitionFacts(w, by_);
   }
 }
 
