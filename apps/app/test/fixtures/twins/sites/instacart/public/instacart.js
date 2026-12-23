@@ -463,7 +463,7 @@ function renderCheckout() {
                       <input type="radio" name="deliveryWindow" value="${esc(w.id)}" ${st.deliveryWindow === w.id ? "checked" : ""}>
                       <strong>${esc(w.label)}</strong> · ${esc(w.subtitle)}
                     </span>
-                    <strong>${pickup || w.feeCents === 0 ? "Free" : money(w.feeCents)}</strong>
+                    <strong>${pickup || w.feeCents === 0 || (w.id === "standard" && st.subtotalCents >= 3500) ? "Free" : money(w.feeCents)}</strong>
                   </label>`,
                 )
                 .join("")}

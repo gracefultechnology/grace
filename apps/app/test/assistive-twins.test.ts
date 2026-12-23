@@ -1134,6 +1134,19 @@ describe("Browser guidance through the eight local website emulators", () => {
       await s.takeStep("Grace", (el) => el.targetSelector?.includes("ic-go-checkout") === true || /^go to checkout\b/iu.test(elementLabel(el)), "Go to checkout");
       await s.waitForUrlMatch(/\/store\/checkout/u);
 
+      const standard = s.page.getByRole("radiogroup", { name: "Delivery window" }).locator("label", { hasText: "Standard" });
+      const summary = s.page.getByRole("complementary", { name: "Order summary" });
+      const setMilk = async (qty: number) => {
+        const response = await s.page.request.post(`${twin.url}/api/instacart/cart/set`, { headers: { Origin: twin.origin }, data: { productId: "ic-milk-ov", qty } });
+        expect(response.status()).toBe(200);
+        await s.page.reload();
+      };
+      for (const [qty, fee] of [[6, "Free"], [1, "$3.99"]] as const) {
+        await setMilk(qty);
+        await expect.poll(() => summary.locator(".ic-summary-row", { hasText: "Delivery Fee" }).innerText()).toContain(fee);
+        expect(await standard.innerText()).toContain(fee);
+      }
+
       await s.gracePointAndPersonTap((el) => /place order/iu.test(elementLabel(el)), {
         expectedConsequence: "Commit",
         title: "Tap Place order",
