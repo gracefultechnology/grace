@@ -11,9 +11,10 @@ import { sentBy } from "../src/actors.auth.vibe";
 import { Agent } from "../src/agent.vibe";
 import { application } from "../src/app.vibe";
 import { CarePlatform } from "../src/carePlatform.vibe";
+import { FileLibrary } from "../src/fileLibrary.vibe";
 import { careStep } from "../src/replyControls.vibe";
 import { homeTrack, type Shortcut } from "../src/shortcuts.vibe";
-import { seededCareBoundary, setTabletOnline, testMedicinesFixture } from "./careFixtures.ts";
+import { seededCareBoundary, setTabletOnline, testCircleFixture, testMedicinesFixture } from "./careFixtures.ts";
 import { fakeEnclave } from "./fakeEnclave.ts";
 import { actOnScreen, mount, signInToGrace } from "./screen.tsx";
 import "../src/main.css";
@@ -463,9 +464,14 @@ it("Photos slideshow/counter/share/delete-undo and Documents read-aloud/share/de
   await act(() => userEvent.click(page.getByRole("button", { name: "Stop slideshow" })));
 
   await act(() => userEvent.click(page.getByRole("button", { name: "Recital.jpg" })));
-  await act(() => userEvent.click(page.getByRole("button", { name: "Share" })));
-  await act(() => userEvent.click(page.getByRole("button", { name: "Send to Susan" })));
-  await expect.poll(() => enclave.requests.some((r) => r.path === "/api/product/enclave/companion/media" && r.method === "POST")).toBe(true);
+  // spec/app/files.md, "Sending a photo or a paper to family says Sent only once their phone has it"
+  const notYet = page.getByText("Grace can’t send photos or papers to a family phone yet.");
+  const sendTo = page.getByRole("button", { name: /^Send to / });
+  await press("Share");
+  await expect.element(notYet).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Email it to someone else" })).toBeVisible();
+  expect(sendTo.query()).toBeNull();
+  await press("Cancel");
 
   await act(() => userEvent.click(page.getByRole("button", { name: "Delete" })));
   await act(() => userEvent.click(page.getByRole("button", { name: "Delete photo" })));
@@ -519,9 +525,10 @@ it("Photos slideshow/counter/share/delete-undo and Documents read-aloud/share/de
   await expect.element(page.getByRole("button", { name: "Stop reading" })).toHaveAttribute("aria-pressed", "true");
   await act(() => userEvent.click(page.getByRole("button", { name: "Stop reading" })));
 
-  await act(() => userEvent.click(page.getByRole("button", { name: "Share with family" })));
-  await act(() => userEvent.click(page.getByRole("button", { name: "Send to Susan" })));
-  await expect.poll(() => enclave.requests.some((r) => r.path === "/api/product/enclave/documents" && r.method === "POST")).toBe(true);
+  await press("Share with family");
+  await expect.element(notYet).toBeVisible();
+  expect(sendTo.query()).toBeNull();
+  await press("Cancel");
 
   await act(() => userEvent.click(page.getByRole("button", { name: "Delete" })));
   await act(() => userEvent.click(page.getByRole("button", { name: "Delete document" })));
@@ -598,6 +605,66 @@ it("Photos slideshow/counter/share/delete-undo and Documents read-aloud/share/de
   expect(photographed).toEqual([]);
   await act(() => userEvent.click(page.getByRole("button", { name: "Open Scan December 22, 2026 at 9.05 AM.pdf" })));
   await expect.element(page.getByRole("img", { name: "Page 1 of Scan December 22, 2026 at 9.05 AM.pdf" })).toHaveAttribute("src", "data:image/jpeg;base64,/9j/5Q==");
+});
+
+// spec/app/files.md, "Story: Look at my photos and have my papers read to me"; spec/app/files.md, "Story: Save, share and remove the chosen file"
+it("Photos and Documents never claim an unreceived share, keep what she opened after a restart, and offer a call only to a photo's sender", async () => {
+  const lease = "7a1d88d0-0a4a-4cf8-91c2-51e2b7000002";
+  const letter = { id: "66666666-6666-4666-8666-666666666666", kind: "pdf" as const, name: "Clinic letter.pdf", savedAt: 30, pages: 1, from: "Clinic" };
+  const emailed = { id: "77777777-7777-4777-8777-777777777777", kind: "photo" as const, name: "Garden.jpg", savedAt: 20, pages: 0, from: "Joanne Smith" };
+  const shared = { id: "88888888-8888-4888-8888-888888888888", kind: "photo" as const, name: "Birthday.jpg", savedAt: 10, pages: 0, source: {
+    id: "88888888-8888-4888-8888-888888888888", kind: "Photo" as const, name: "Birthday.jpg", origin: "companion", account: "ann",
+    container: "share", sourceRef: "share-birthday", contentRef: "blob-birthday", group: "", savedAt: 10, pages: 0,
+  } };
+  const unused = () => Promise.reject(new Error("unused"));
+  const enclave = fakeEnclave();
+  const circle = testCircleFixture();
+  const start = async () => {
+    const runtime = ManagedRuntime.make(application(undefined, undefined, {
+      native: true,
+      care: seededCareBoundary(enclave.client, {
+        videoCallingEnabled: true,
+        circle: {
+          ...circle,
+          knownIds: [...circle.knownIds, "ann"],
+          roles: { ...circle.roles, ann: "FamilyMember" },
+          statuses: { ...circle.statuses, ann: "ActiveMember" },
+          people: { ...circle.people, ann: { name: "Ann", photo: { tag: "NoPhoto" }, hasCompanion: true, canViewScreen: false, canControlScreen: false, callsHer: "" } },
+        },
+      }),
+      files: {
+        open: () => Promise.resolve({ lease }),
+        close: () => Promise.resolve(),
+        list: () => Promise.resolve({ entries: [letter, emailed, shared] }),
+        preview: ({ id, page: pageNo }) => Promise.resolve({ id, page: pageNo, image: "data:image/jpeg;base64,/9j/2Q==" }),
+        content: unused, saveAttachments: unused, remove: unused, restore: unused, forget: unused,
+      },
+    }));
+    await mount(runtime);
+    await setTabletOnline(runtime, true);
+    await signInToGrace(runtime);
+    const visit = (destination: "Home" | "Photos" | "Documents") => act(() => runtime.runPromise(Effect.flatMap(Workspaces, (machine) =>
+      machine.send({ type: "visit", destination }, sentBy("Person")))));
+    return { runtime, visit };
+  };
+  const press = (name: string) => act(() => userEvent.click(page.getByRole("button", { name, exact: true })));
+  const letterRow = page.getByRole("button", { name: /Clinic letter\.pdf/ });
+
+  const first = await start();
+  await first.visit("Documents");
+  await expect.element(letterRow).toBeVisible();
+  await act(() => userEvent.click(letterRow));
+  await expect.element(page.getByRole("img", { name: "Page 1 of Clinic letter.pdf" })).toBeVisible();
+
+  // spec/app/files.md, "Sending a photo or a paper to family says Sent only once their phone has it"
+  const sent = await act(() => first.runtime.runPromise(Effect.flatMap(FileLibrary, (files) => Effect.flatMap(files.get(), (snapshot) =>
+    snapshot.kind === "ready"
+      ? files.run({ kind: "sendToFamily", id: letter.id, lease, generation: snapshot.model.generation, member: "primary" })
+      : Effect.die(new Error("The library is not open"))))));
+  expect(sent).toBe(false);
+  await expect.element(page.getByText("Couldn’t send to Susan.")).toBeVisible();
+  expect(page.getByText(/primary|Sent to/).query()).toBeNull();
+  expect(enclave.requests.filter((r) => r.method === "POST" && /\/(documents|companion\/media)$/u.test(r.path))).toEqual([]);
 });
 
 // spec/concierge/groceryAndErrands.md, "Story: Restock the usual"; spec/concierge/groceryAndErrands.md, "Story: Check delivery status"

@@ -41,7 +41,7 @@ type Command =
   | { kind: "deletePhoto" | "deleteFile"; id: string; lease: string; generation: number }
   | { kind: "undoDelete" | "forgetDeleted" }
   | { kind: "sharePhoto"; id: string; lease: string; generation: number }
-  | { kind: "sendToFamily"; id: string; lease: string; generation: number; member: string; name?: string; fileKind?: "photo" | "document" }
+  | { kind: "sendToFamily"; id: string; lease: string; generation: number; member: string }
   | { kind: "startSlideshow" | "stopSlideshow" | "nextSlide" | "advanceSlide" }
   | { kind: "readAloud"; id: string; text: string }
   | { kind: "stopReading" }
@@ -443,7 +443,6 @@ function createSlideshowAndShareOps(
   latest: SubscriptionRef.SubscriptionRef<FileSnapshot>,
   serial: Semaphore.Semaphore,
   scope: Scope.Scope,
-  careOption: Option.Option<CarePlatform.Shape>,
   advance: AdvanceFile,
   keep: (ready: Ready) => void!FilesRejected,
 ) {
@@ -509,6 +508,7 @@ function createSlideshowAndShareOps(
     return true
   }
 
+  // spec/app/files.md, "Sending a photo or a paper to family says Sent only once their phone has it"
   effect function sendToFamily(ready: Ready, command: Extract<Command, { kind: "sendToFamily" }>) {
     if (ready.lease !== command.lease || !enabled(ready.model, { type: "sendToFamily", id: command.id, generation: command.generation, member: command.member }, "FileUser")) {
       return false
@@ -519,19 +519,6 @@ function createSlideshowAndShareOps(
       generation: command.generation,
       member: command.member,
     }, "FileUser")
-    const targetEntry = fileAt(ready.model, command.id)
-    const itemName = command.name ?? targetEntry.name
-    const itemKind: "photo" | "document" = command.fileKind ?? (isPaged(targetEntry.kind) ? "document" : "photo")
-    let succeeded = false
-    if (Option.isSome(careOption)) {
-      const afterShare = try careOption.value.shareMediaWithFamily({
-        kind: itemKind,
-        id: command.id,
-        name: itemName,
-        recipientId: command.member,
-      })
-      succeeded = afterShare.lastNotice === null
-    }
     try advance({ ...sending, busy: false }, {
       type: "familyReceived",
       familyReceipt: {
@@ -539,11 +526,11 @@ function createSlideshowAndShareOps(
         generation: sending.model.generation,
         id: command.id,
         member: command.member,
-        succeeded,
-        evidence: succeeded ? "enclave-delivery" : "",
+        succeeded: false,
+        evidence: "",
       },
     }, "FileHost")
-    return succeeded
+    return false
   }
 
   return { stopSlideshowFiber, cancelSpeech, startSlideshow, nextSlide, stopSlideshow, sendToFamily }
@@ -818,7 +805,7 @@ export const fileLibrary = (account: AccountBridge | undefined) => Layer.effect(
     sharePhotoViaHandoff(ready, command, desk, mail, handoff, keep)
 
   const { stopSlideshowFiber, cancelSpeech, startSlideshow, nextSlide, stopSlideshow, sendToFamily } =
-    createSlideshowAndShareOps(port, latest, serial, scope, careOption, advance, keep)
+    createSlideshowAndShareOps(port, latest, serial, scope, advance, keep)
 
   const advanceHost = (ready: Ready, event: SentBy<Event, typeof fileAdmits, "FileHost">) => advance(ready, event, "FileHost")
   try watchCallStopsSlideshow(careOption, latest, serial, stopSlideshowFiber, advanceHost)

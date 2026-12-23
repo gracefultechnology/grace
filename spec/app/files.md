@@ -955,6 +955,10 @@ Susan · Try again" when it failed. Sending a paper to Susan is the only way
 a tablet paper reaches the family vault; from then on its row says "Susan can
 see this", as a paper from the vault says "From Susan".
 
+A family phone cannot yet fetch a file or report that it has one. Until it
+can, Share says "Grace can’t send photos or papers to a family phone yet." and
+offers no family member, nothing is uploaded, and no send counts as Sent.
+
 ```quint
 type FamilyReceipt = { owner: str, generation: int, id: str, member: str, succeeded: bool, evidence: str }
 pure def canSendToFamily(f: Files, id: str, generation: int, member: str, by: FileActor): bool =
