@@ -736,6 +736,13 @@ it("Health questions and replies are screened on the tablet", async () => {
   const state = () => runtime.runSync(workspace.get()).assistant.conversation;
   const care = await runtime.runPromise(Effect.service(CarePlatform));
   const circle = () => runtime.runSync(care.snapshot()).circle;
+  const onLine = vi.spyOn(window.navigator, "onLine", "get");
+  onTestFinished(() => onLine.mockRestore());
+  const internet = async (connection: "Online" | "Offline") => {
+    onLine.mockReturnValue(connection === "Online");
+    await act(() => Promise.resolve(window.dispatchEvent(new Event(connection === "Online" ? "online" : "offline"))));
+    await expect.poll(() => runtime.runSync(workspace.get()).device.connectivity).toBe(connection);
+  };
   // spec/platform/nonSamdGuardrails.md, "Story: Answer a fall, a call for help or a problem at home without calling anyone"
   const lastSaid = () => state().messages.at(-1)?.text ?? "";
   const dial = page.getByRole("button", { name: "Call 911", exact: true });
@@ -764,6 +771,16 @@ it("Health questions and replies are screened on the tablet", async () => {
   expect(lastSaid()).toBe("If you smell gas or smoke, leave the house now. I'm letting Susan know.");
   expect(JSON.stringify(state().messages)).not.toMatch(/4471|5521/);
   await act(() => userEvent.click(page.getByRole("button", { name: "Everything is okay now" })));
+  // spec/app/conversation.md, "Without the internet, only something blocked shows the no-internet message, and typed messages wait"
+  await internet("Offline");
+  await say("My gate code is 5521");
+  await expect.poll(lastSaid).toMatch(/^I removed private information/);
+  expect(JSON.stringify(state())).not.toContain("5521");
+  await say("I fell and I can't get up");
+  await expect.poll(lastSaid).toBe("I can't call for help from this tablet. Please use your phone now. I can't reach Susan without the internet. Please call her from a phone.");
+  await expect.poll(() => circle().alerts.HelpAsked).toMatchObject({ tag: "AlertSent", delivery: "AlertNoInternet" });
+  expect(state().waiting).toEqual([]);
+  await internet("Online");
   expect(requests).toEqual([]);
 
   await say("Call my daughter");

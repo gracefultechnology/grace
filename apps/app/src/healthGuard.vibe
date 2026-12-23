@@ -53,6 +53,10 @@ type AlertTarget = "CaregiverAlertTarget" | "CareCircleReportTarget"
 
 const alertsSusan = (target: HealthTarget): target is AlertTarget => target === "CaregiverAlertTarget" || target === "CareCircleReportTarget"
 
+// spec/app/conversation.md, "Without the internet, only something blocked shows the no-internet message, and typed messages wait"
+export const neverWaits = (words: string) =>
+  Effect.map(carriesSecret(words), (secret) => secret || alertsSusan(classifyHealthQuery(words).target))
+
 const guardTurns = Layer.effect(HealthGuard, effect {
   const scope = try Scope.Scope
   const workspace = try Workspaces
