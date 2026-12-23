@@ -1173,6 +1173,14 @@ describe("Grace story-driven QA coverage", () => {
     return { paying, onBill, after }
   }
 
+  effect function askForAnotherWebsite() {
+    const guide = try Walkthrough
+    const heard = try Effect.forkChild(Stream.runHead(guide.opened), { startImmediately: true })
+    const begun = try guide.begin({ kind: "WebWalkthrough", goal: "Look at my water bill", owner: "owner-1", site: "https://utility.example/pay", name: "City Water" })
+    const told = Effect.timeout(Fiber.join(heard), "10 seconds") catch () => Option.none<string>()
+    return { begun, told: Option.getOrElse(told, () => "") }
+  }
+
   // spec/app/workspace.md, "Starting a task on the already-loaded page keeps that page open"
   it.live("Asking to pay a bill sets an unsent review aside, and waits while her tap has no known result", () => effect {
     const url = "https://shop.example/checkout"
@@ -1193,11 +1201,18 @@ describe("Grace story-driven QA coverage", () => {
       })
     }
     provide walkthroughLayer(url, "Your order", "e-pay", "Place order") {
-      const { guide } = try stageShopOrder(url)
+      const { desk, guide } = try stageShopOrder(url)
+      const page = Browser.activeTab((try desk.get()).browser)
+      const toldUnsent = try askForAnotherWebsite()
       try guide.approveCommitment()
       const tapped = try guide.observeCommitmentTap()
+      const toldUnsettled = try askForAnotherWebsite()
       const { paying, onBill, after } = try askToPayBill()
       try Effect.try(() => {
+        for (const { told } of [toldUnsent, toldUnsettled]) assert.match(told, /did not open City Water’s website.*still open/u)
+        assert.match(toldUnsettled.told, /Check again/u)
+        assert.deepStrictEqual([toldUnsent.begun, toldUnsettled.begun], [false, false])
+        assert.deepEqual(Browser.activeTab(after.browser), page)
         assert.isTrue(tapped)
         assert.isFalse(paying)
         assert.isFalse(onBill)
