@@ -151,10 +151,11 @@ const guardTurns = Layer.effect(HealthGuard, effect {
       const said = modelWords(reply)
       const notDone = reply.actions.length > 0 ? notDoneNotice(words) : ""
       const output = classifyProposedOutput("WellnessJournalEntry", said)
-      const caregiver = try primaryCaregiver()
+      const contactClaimed = claimsContact([reply.text, ...reply.answers].join("\n"))
+      const callsForHelp = !contactClaimed && namesEmergencyNumber(said)
       const notice =
-        claimsContact([reply.text, ...reply.answers].join("\n")) ? notContactedNotice(words) + notDone
-        : namesEmergencyNumber(said) ? urgentHelpNotice(caregiver.name, words) + notDone
+        contactClaimed ? notContactedNotice(words) + notDone
+        : callsForHelp ? urgentHelpNotice((try primaryCaregiver()).name, words, try isOnline()) + notDone
         : output.allowed && classifyHealthQuery(words).target === "NoEscalation" ? undefined
         : output.forbiddenKind === "DosageAdjustmentAdvice" ? escalationNotice("PharmacistTarget", words) + notDone
         : escalationNotice("ClinicianTarget", words) + notDone
@@ -162,7 +163,10 @@ const guardTurns = Layer.effect(HealthGuard, effect {
         try record(words, said)
         return false
       }
-      if (try show(token, notice)) try record(words, said)
+      if (try show(token, notice)) {
+        try record(words, said)
+        if (callsForHelp) try letSusanKnow("CaregiverAlertTarget", words)
+      }
       return true
     }),
     answersPrivately: (token, words) => Effect.uninterruptible(answerPrivately(token, words)),

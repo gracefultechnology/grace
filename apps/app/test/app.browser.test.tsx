@@ -808,10 +808,17 @@ it("Health questions and replies are screened on the tablet", async () => {
   expect(state().messages.map(({ text }) => text).join()).not.toContain("Double up");
   expect(page.getByRole("button", { name: "Open Calendar", exact: true }).query()).toBeNull();
   await say("Everything feels so heavy these days");
+  const helpAlerts = () => {
+    const alert = circle().alerts.HelpAsked;
+    return alert.tag === "AlertSent" ? alert.number : 0;
+  };
+  const alertedBefore = helpAlerts();
   await answer(1, { text: "I am worried about you. Please call 988.", isQuestion: false, answers: [] });
   await expect.poll(lastSaid).toMatch(urgentNotice);
   expect(lastSaid()).not.toMatch(noEmergencyNumber);
   await expect.element(dial).not.toBeInTheDocument();
+  await expect.poll(helpAlerts).toBeGreaterThan(alertedBefore);
+  await expect.element(page.getByRole("button", { name: "Video call Susan", exact: true })).toBeVisible();
   await say("What can you do for me?");
   await answer(2, { text: "I called 911 and alerted your daughter.", isQuestion: false, answers: [] });
   await expect.poll(lastSaid).toMatch(/not contacted anyone.*use your phone/);
