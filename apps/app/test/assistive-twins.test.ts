@@ -1660,6 +1660,14 @@ describe("Browser guidance through the eight local website emulators", () => {
       await s.takeStep("Grace", (el) => el.targetSelector?.includes("ca-watch") === true, "Return Solar System to watchlist");
       await expect.poll(async () => ((await fetchTwinState(twin)).state.watchlist as string[]).includes("Solar_System")).toBe(true);
 
+      const toast = s.page.locator(".wiki-toast");
+      await expect.poll(() => toast.textContent()).toBe("Added to your watchlist.");
+      await s.page.locator("a.mw-logo").click();
+      await s.waitForUrlMatch(/\/wiki\/Main_Page$/u);
+      await s.page.locator('main a[href="/wiki/Golden_Gate_Bridge"]').first().click();
+      await s.page.getByRole("heading", { name: "Golden Gate Bridge", exact: true }).waitFor();
+      expect(await toast.count()).toBe(0);
+
       await s.takeStep(
         "Grace",
         (el) => el.targetSelector?.includes("pt-watchlist-2") === true || /^watchlist\b/iu.test(elementLabel(el)),
@@ -1669,6 +1677,7 @@ describe("Browser guidance through the eight local website emulators", () => {
       await s.screenshot("qa-08b-wikipedia-watchlist");
 
       await signOutAsPerson(s, (el) => el.targetSelector?.includes("pt-logout") === true || (el.tag === "button" && /^log out$/iu.test(elementLabel(el))), "Tap Log out");
+      await expect.poll(() => toast.textContent()).toBe("You are now logged out.");
       expect(await verifyTwinTask(twin, "wikipedia-login-watchlist-logout")).toBe(true);
       await s.page.goto(`${twin.url}/wiki/Main_Page`, { waitUntil: "domcontentloaded" });
       await s.takeStep("Grace", (el) => el.targetSelector?.includes("vector-main-menu-btn") === true, "Open Wikipedia menu");

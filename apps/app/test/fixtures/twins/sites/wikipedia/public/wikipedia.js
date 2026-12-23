@@ -85,6 +85,7 @@ function currentRoute() {
 
 async function navigate(href) {
   if (!href.startsWith("/wiki/") && !href.startsWith("/w/index.php?")) return;
+  ui.toast = "";
   history.pushState({}, "", href);
   ui.menuOpen = false;
   ui.searchFocused = false;
@@ -636,13 +637,14 @@ function wireEvents(route) {
     logoutBtn.addEventListener("click", async () => {
       const res = await apiPost("/api/wikipedia/logout", {});
       ui.state = res.state;
-      showToast("You are now logged out.");
       await navigate("/wiki/Main_Page");
+      showToast("You are now logged out.");
     });
   }
 }
 
 window.addEventListener("popstate", async () => {
+  ui.toast = "";
   const r = currentRoute();
   if (r.kind === "search") {
     const res = await apiGet(`/api/wikipedia/search?q=${encodeURIComponent(r.q)}`);
