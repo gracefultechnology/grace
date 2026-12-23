@@ -882,7 +882,12 @@ that it is about to ask, and only then asks Microsoft to send that draft. A
 draft it never asked to send is a certain non-send and is erased. When the
 answer to saving that draft was lost, the tablet finds the draft by the mark
 it put on it, and one it could not look for or erase yet is tried again with
-the account’s next email and when the account is removed. After a lost answer
+the account’s next email and when the account is removed. Trying the same
+email again erases such a draft first, and saves no second one until the first
+is gone. A reply is the exception: Microsoft makes its draft and the tablet
+can only mark it afterwards, so when the answer to making it was lost the
+tablet cannot find it. That draft was never sent and has none of her words,
+and it can stay in her Outlook drafts. After a lost answer
 to sending it looks at that same email: no longer a draft means sent, and a
 draft still there or nothing found leaves the send unknown. It never asks a
 second time by itself.

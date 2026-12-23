@@ -174,8 +174,12 @@ function sending(reach: Reach, account: AccountRef, store: KeyValueStore.KeyValu
     journal.set(keyOf(requestId), { ...claim, at: try Clock.currentTimeMillis }) catch effect () => { throw new Unreachable({}) }
   }
 
+  effect function erase(messageId: string) {
+    reach({ method: "DELETE", path: `me/messages/${at(messageId)}` }, GraphEmpty) catch effect (e) => { if (!(e instanceof ProviderRefused && e.status === 404)) throw e }
+  }
+
   effect function discard(messageId: string) {
-    return Effect.as(reach({ method: "DELETE", path: `me/messages/${at(messageId)}` }, GraphEmpty), true) catch (e) => e instanceof ProviderRefused && e.status === 404
+    return Effect.as(erase(messageId), true) catch () => false
   }
 
   effect function leftFrom(requestId: string, claim: Claim) {
@@ -263,7 +267,7 @@ function sending(reach: Reach, account: AccountRef, store: KeyValueStore.KeyValu
     const known = try claimAt(requestId)
     if (known?.state === "ready") return receiptOf(requestId, known)
     if (known !== undefined && known.state !== "writing") return try settledNow(requestId, known)
-    if (known !== undefined) for (const id of try leftFrom(requestId, known)) try discard(id)
+    if (known !== undefined) for (const id of try leftFrom(requestId, known)) try erase(id)
     try tidy(requestId)
     try keep(requestId, { state: "writing" })
     write(requestId, proposal) catch effect (cause) => {

@@ -172,6 +172,45 @@ it.live("an Outlook draft whose saving lost its answer is erased once the email 
   }
 })
 
+// spec/app/email.md, "Only the current approved draft may dispatch and an unknown send cannot retry"
+it.live("an Outlook email tried again after its saving lost its answer erases the first draft before it saves another", () => effect {
+  provide Layer.fresh(KeyValueStore.layerMemory) {
+    const box = try Effect.try(() => microsoftMailbox(address))
+    const mail = microsoftMail(account, reachOf(box.plugin, account), try KeyValueStore.KeyValueStore)
+    const drafts = () => [...box.messages.values()].filter((m) => m.isDraft === true)
+    const failure = (requestId: string, proposal: Proposal) => Effect.flip(mail.begin(requestId, proposal, grantId)) catch () => undefined
+    box.faults.push({ method: "POST", path: /messages$/, status: 0, saved: true })
+    try failure("again", letter("Again"))
+    const [first] = drafts()
+    box.faults.push({ method: "DELETE", path: /messages/, status: 503 })
+    const down = try failure("again", letter("Again"))
+    box.faults.push({ method: "DELETE", path: /messages/, status: 401 })
+    const ended = try failure("again", letter("Again"))
+    const kept = drafts().map((m) => m.id)
+    try mail.begin("again", letter("Again"), grantId)
+    const sent = try mail.dispatch("again", digest, letter("Again"), grantId)
+    try check(() => {
+      assert.deepInclude(down, { _tag: "Unreachable", status: 503 })
+      assert.deepInclude(ended, { _tag: "NeedsSignIn" })
+      assert.deepStrictEqual(kept, [first.id])
+      assert.strictEqual(sent.state, "succeeded")
+      assert.deepStrictEqual([box.messages.size, drafts().length, box.held.sent], [1, 0, 1])
+    })
+
+    const ref = try Effect.try(() => box.receive({ subject: "Lunch", body: "Shall we have lunch?" }))
+    const reply: Proposal = { ...letter("Re: Lunch"), mode: "reply", replyMessageId: ref }
+    box.faults.push({ method: "POST", path: /createReply$/, status: 0, saved: true })
+    try failure("reply", reply)
+    try mail.begin("reply", reply, grantId)
+    const answered = try mail.dispatch("reply", digest, reply, grantId)
+    try check(() => {
+      assert.strictEqual(answered.state, "succeeded")
+      assert.strictEqual(box.held.sent, 2)
+      assert.deepStrictEqual(drafts().map((m) => m.body), [{ contentType: "html", content: "quoted" }])
+    })
+  }
+})
+
 // spec/app/email.md, "Back preserves the exact draft and storage failure leaves it recoverable"
 it.live("an Outlook draft is saved once, changed in place, found again and deleted", () => effect {
   provide Layer.fresh(KeyValueStore.layerMemory) {
