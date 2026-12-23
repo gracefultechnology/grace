@@ -230,6 +230,42 @@ it.live("Choose what each email brings and take it off the tablet: an address re
   }
 })
 
+// spec/app/accounts.md, "Removing an email also ends Grace’s access to it at its company"
+it.live("Choose what each email brings and take it off the tablet: adding an address at another company still ends the access owed at the first", () => effect {
+  const saved = try Effect.try(() => {
+    const registry = JSON.parse(savedState.accounts)
+    return JSON.stringify({ ...registry, accounts: [{ ...registry.accounts[0], address: gmail.address }], shown: 0, page: "AccountList", inboxFilter: 0, lastFrom: [] })
+  })
+  const settings = { ...initialWorkspace, device: { ...initialWorkspace.device, surface: "DeviceSettings" as const, settingsPage: "EmailCalendarSettings" as const } }
+  const visits = [{ choice: "allow", address: gmail.address }, { choice: "cancel" }] as const
+  provide Layer.merge(client, Layer.fresh(KeyValueStore.layerMemory)) {
+    const { secret } = try signIn(cloud)
+    const storage = try KeyValueStore.KeyValueStore
+    try storage.set("accounts", saved)
+    provide Layer.provideMerge(signIns(() => false), Layer.mergeAll(connectorAt(secret, visits), tabletWith(storage), workspacesMachine(settings), setupMachine())) {
+      const registry = try AccountsMachine
+      const { id } = (try registry.get()).accounts[0]
+      const until = (met: (a: AccountsState) => boolean) => Effect.map(Stream.runHead(Stream.filter(registry.changes, met)), Option.getOrThrow)
+      try outage(cloud, secret, false, "keepAccess")
+      try registry.send({ type: "openAccount", id }, sentBy("AccountPerson"))
+      try registry.send({ type: "requestRemoval", id }, sentBy("AccountPerson"))
+      try registry.send({ type: "removeAccount", id, waiting: 0 }, sentBy("AccountPerson"))
+      try registry.send({ type: "chooseProvider", provider: "Outlook" }, sentBy("AccountPerson"))
+      const added = try until((a) => a.accounts.length === 1)
+      const before = try connectedAddresses(cloud, secret)
+      try outage(cloud, secret, false)
+      try registry.send({ type: "goBack" }, sentBy("AccountPerson"))
+      try registry.send({ type: "addAccount" }, sentBy("AccountPerson"))
+      try registry.send({ type: "chooseProvider", provider: "Outlook" }, sentBy("AccountPerson"))
+      const settled = try until((a) => a.leaving.length === 0)
+      const after = { google: try listed(gmail, "InboxFolder"), held: try connectedAddresses(cloud, secret) }
+      try Effect.try(() => assert.deepStrictEqual({ leaving: added.leaving, before, kept: settled.accounts.map((a) => a.provider), after }, {
+        leaving: [gmail], before: [gmail.address, gmail.address], kept: ["Outlook"], after: { google: "NeedsSignIn", held: [gmail.address] }
+      }))
+    }
+  }
+})
+
 schema GoogleAccountSession { sessionId: string; pageUrl: string }
 schema GoogleAccountGrant { connectionId: string; connected: boolean; identity: { email: string } }
 schema GoogleAccess { access_token: string; token_type: "Bearer"; scope: string }

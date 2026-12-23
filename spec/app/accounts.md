@@ -180,6 +180,7 @@ pure def restartAccounts(a: Accounts, by: AccountActor): Accounts =
   { ...a, offered: List(), page: AccountList, shown: 0, removing: 0, discarding: 0, problem: NoProblem, bannerDismissed: false, signIn: nextAttempt(a.signIn) }
 pure def freshName(a: Accounts, name: str): bool = name != "" and not(a.accounts.some(x => x.name == name))
 pure def offServers(s: SignIn): SignIn = { ...s, lookup: NotLookedUp, incoming: "", outgoing: "" }
+pure def stillLeaving(leaving: List[Leaving], gone: Leaving): List[Leaving] = leaving.select(l => l != gone)
 pure def admitted(provider: Provider, a: Accounts, address: str, name: str, use: Use, fromName: str): Accounts =
   val existing = accountWith(a, address)
   val finished = offServers({ ...a.signIn, stage: NotSigningIn })
@@ -192,7 +193,7 @@ pure def admitted(provider: Provider, a: Accounts, address: str, name: str, use:
     ...a, signIn: { ...finished, renewing: 0, domain: "" }, page: AccountDetail, shown: a.nextId, nextId: a.nextId + 1, problem: NoProblem,
     accounts: a.accounts.append({ id: a.nextId, provider: provider, address: address, name: name,
       colour: a.accounts.length() % 5, use: use, sent: 0, fromName: fromName }),
-    leaving: a.leaving.select(l => l.address != address)
+    leaving: stillLeaving(a.leaving, { provider: provider, address: address })
   }
 pure def mayAdmit(a: Accounts, address: str, name: str): bool =
   address != "" and (accountWith(a, address).id == 0 implies freshName(a, name))
@@ -619,9 +620,12 @@ until the company has answered: offline, or when the company cannot be
 reached, it asks again once the tablet is back online or in use. It asks
 nothing while she is signing in. An answer the tablet did not take can leave
 such access behind too: it is ended the same way, unless the address is
-already on the tablet, whose access is then the one in use. Adding the same address again gives a new
-permission of its own, so the address is no longer leaving and the new
-permission is never ended for the old one.
+already on the tablet, whose access is then the one in use. Adding the same
+address again at the same company gives a new permission of its own, so the
+address is no longer leaving there and the new permission is never ended for
+the old one. She can use one address at two companies, such as a Gmail address
+for a Microsoft account: adding it at one never drops the ending still owed at
+the other.
 
 A company may give the tablet an access of its own that no request to the
 company can end alone; Microsoft does. The tablet is then the only place
@@ -633,7 +637,7 @@ would sign her out of that company everywhere else.
 pure def canEndAccess(a: Accounts, gone: Leaving, by: AccountActor): bool =
   by == AccountConnector and a.signIn.stage == NotSigningIn and a.leaving.some(l => l == gone)
 pure def endAccess(a: Accounts, gone: Leaving, by: AccountActor): Accounts =
-  { ...a, leaving: a.leaving.select(l => l != gone) }
+  { ...a, leaving: stillLeaving(a.leaving, gone) }
 pure def canLeaveUntaken(a: Accounts, gone: Leaving, by: AccountActor): bool =
   by == AccountConnector and gone.address != "" and accountWith(a, gone.address).id == 0 and not(a.leaving.some(l => l == gone))
 pure def leaveUntaken(a: Accounts, gone: Leaving, by: AccountActor): Accounts =
@@ -645,7 +649,9 @@ pure def lawRemovalEndsAccess(a: Accounts, id: int, waiting: int, by: AccountAct
     removeAccount(a, id, waiting, by).leaving.some(l => l.provider == accountAt(a, id).provider and l.address == accountAt(a, id).address)
 pure def lawAnAddedAddressKeepsItsNewAccess(a: Accounts, sheet: SheetReport, name: str, by: AccountActor): bool =
   (canSheetResult(a, sheet, name, by) and sheet.outcome == Allowed and accountWith(a, sheet.address).id == 0) implies
-    sheetResult(a, sheet, name, by).leaving.every(l => l.address != sheet.address)
+    (sheetResult(a, sheet, name, by).leaving.every(l => l.provider != a.signIn.provider or l.address != sheet.address) and
+      a.leaving.every(l => (l.provider == a.signIn.provider and l.address == sheet.address) or
+        sheetResult(a, sheet, name, by).leaving.some(k => k == l)))
 pure def sometimesAccessEnding(a: Accounts): bool = a.leaving.length() > 0
 pure val goneValues: Set[Leaving] =
   Set({ provider: Gmail, address: "margaret@gmail.com" }, { provider: Outlook, address: "margaret@outlook.com" },

@@ -207,7 +207,7 @@ export const signIns = (hidden: () => boolean) => Layer.effect(SignIns, effect {
 
   effect function endAccess(cloud: Connector.Shape, departed: Registry["leaving"]) {
     for (const gone of departed) {
-      const inUse = (try registry.get()).accounts.some((a) => a.address.toLowerCase() === gone.address.toLowerCase())
+      const inUse = (try registry.get()).accounts.some((a) => a.provider === gone.provider && a.address.toLowerCase() === gone.address.toLowerCase())
       if (inUse || (try cloud.disconnect(gone))) registry.send({ type: "endAccess", gone }, sentBy("AccountConnector")) catch () => undefined
     }
   }

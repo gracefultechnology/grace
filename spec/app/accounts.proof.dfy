@@ -1651,13 +1651,24 @@ lemma lawRemovalEndsAccess_ensures(a: Accounts, id: int, waiting: int, by_: Acco
   }
 }
 
+lemma StillLeavingMember(leaving: seq<Leaving>, gone: Leaving, l: Leaving)
+  ensures l in stillLeaving(leaving, gone) <==> l in leaving && !(l.provider == gone.provider && l.address == gone.address)
+{
+  ProofLib.FilterMember((l: Leaving) => (l != gone), leaving, l);
+  assert l == gone <==> l.provider == gone.provider && l.address == gone.address;
+}
+
 lemma lawAnAddedAddressKeepsItsNewAccess_ensures(a: Accounts, sheet: SheetReport, name: string, by_: AccountActor)
   ensures (lawAnAddedAddressKeepsItsNewAccess(a, sheet, name, by_) == true)
 {
-  forall l
-    ensures l in ProofLib.Filter((l: Leaving) => (l.address != sheet.address), a.leaving) ==> l.address != sheet.address
+  var gone := Leaving(a.signIn.provider, sheet.address);
+  forall l: Leaving
+    ensures l in stillLeaving(a.leaving, gone) <==> l in a.leaving && !(l.provider == gone.provider && l.address == gone.address)
   {
-    ProofLib.FilterMember((l: Leaving) => (l.address != sheet.address), a.leaving, l);
+    StillLeavingMember(a.leaving, gone, l);
+  }
+  if canSheetResult(a, sheet, name, by_) && sheet.outcome.Allowed? && accountWith(a, sheet.address).id == 0 {
+    assert sheetResult(a, sheet, name, by_).leaving == stillLeaving(a.leaving, gone);
   }
 }
 
