@@ -2561,6 +2561,33 @@ if (args[1] === "describe-tasks") process.stdout.write(${JSON.stringify(JSON.str
     }
   }, 60_000);
 
+  test("a failed benchmark or walkthrough says what failed and where the report is", async () => {
+    await withTempDir(async (dir) => {
+      const fleet = path.join(dir, "billworld/fleet");
+      mkdirSync(fleet, { recursive: true });
+      writeFileSync(path.join(fleet, "server.mjs"), 'export const start = () => Promise.reject(new Error("the fleet is down"));\n');
+      const outputDir = path.join(dir, "out");
+      const benchmark = ["benchmark", "--suite", "fleet", "--limit", "1", "--provider", "ollama", "--billworld-dir", dir, "--output-dir", outputDir];
+      const failed = await runRecorded(benchmark);
+      expect(failed.exitCode).toBe(1);
+      expect(failed.out).toMatch(/^ {2}FAIL chase-credit-cards-0fab3b .* — the fleet is down$/mu);
+      expect(failed.out).toContain(`Report: ${path.join(outputDir, "report.json")}`);
+      const json = await runRecorded([...benchmark, "--json"]);
+      expect(parseJson(json.out)).toMatchObject({ ok: false, command: "benchmark" });
+
+      mkdirSync(path.join(dir, "node_modules/playwright"), { recursive: true });
+      writeFileSync(path.join(dir, "node_modules/playwright/index.js"), 'module.exports = { chromium: { launch: async () => ({ newContext: () => Promise.reject(new Error("the page is down")), close: async () => {} }) } };\n');
+      const engine = path.join(dir, "vendor/eliza/packages/os/browser/src");
+      mkdirSync(engine, { recursive: true });
+      writeFileSync(path.join(engine, "walkthrough-engine.mjs"), ["createOpenAICompatiblePlanner", "createClefWalkthroughPlanner", "createPlaywrightWalkthroughTransport", "createWalkthroughEngine"].map((name) => `export const ${name} = () => ({});\n`).join(""));
+      const trajectory = path.join(dir, "walk.jsonl");
+      const walk = await runRecorded(["walkthrough", "--url", "http://127.0.0.1:1/", "--goal", "Read the bill", "--provider", "ollama", "--trajectory", trajectory], dir);
+      expect(walk.exitCode).toBe(1);
+      expect(walk.out).toContain("Walkthrough error (0 steps");
+      expect(walk.out).toContain("Error: the page is down");
+    });
+  }, 60_000);
+
   test("a Cloudflare model run asks the address given by --base-url", async () => {
     vi.stubEnv("CLOUDFLARE_ACCOUNT_ID", "");
     vi.stubEnv("CLOUDFLARE_API_TOKEN", "tok_env_only");

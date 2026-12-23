@@ -51,6 +51,7 @@ import {
   type WalkthroughTokenUsage,
   type WalkthroughVideoResult,
 } from "../lib/walkthrough-runner.ts";
+import { writeHumanLines } from "./parse.ts";
 
 type BenchmarkSuite =
   | "showcase"
@@ -1259,7 +1260,8 @@ export const benchmarkCommand = defineCommand({
       description: "Directory for trajectory.jsonl files and aggregate report.json",
     },
   },
-  run: async ({ flags }, { rootDir, cwd }) => {
+  run: async ({ flags }, ctx) => {
+    const { rootDir, cwd } = ctx;
     const suite = parseSuite(flags.suite);
     const mode = parseMode(flags.mode);
     const entryMode = parseEntryMode(flags["entry-mode"]);
@@ -1375,6 +1377,7 @@ export const benchmarkCommand = defineCommand({
     ];
     const data = { ...summary, reportPath };
     if (total === 0 || passed !== total || summary.piiLeaks > 0) {
+      writeHumanLines(ctx, lines);
       return {
         ok: false,
         message: total === 0 ? "No benchmark tasks matched the filter." : `${total - passed} of ${total} benchmark tasks failed.`,
