@@ -15,6 +15,10 @@ it.each<[string, string, string, Partial<AddressSources>, string]>([
   ["her spoken words", "https://www.chase.com/pay", "", { said: ["It’s chase dot com, please"] }, "https://chase.com/"],
   ["her words, before a shortcut", "https://delta.com", "Delta", { said: ["use delta.com"], shortcuts: [deltaTile] }, "https://delta.com/"],
   ["her shortcut, when the name fits two websites", "https://www.deltadental.example", "Delta", { shortcuts: [deltaTile] }, "https://www.delta.com/"],
+  ["the list, when the address she typed has a misspelled ending", "https://www.chase.con", "Chase", { said: ["Open www.chase.con"] }, "https://www.chase.com/"],
+  ["her shortcut, when the address she typed has a misspelled ending", "https://www.mychart.ogr", "MyChart", { said: ["Open www.mychart.ogr"], shortcuts: [{ title: "MyChart", address: "https://www.mychart.org/" }] }, "https://www.mychart.org/"],
+  ["the list, when her next sentence runs into the address", "https://www.chase.com", "Chase", { said: ["I opened www.chase.com.Then I left"] }, "https://www.chase.com/"],
+  ["her words, when the name finds no other website", "https://www.portal.example", "Portal", { said: ["Open www.portal.example."] }, "https://www.portal.example/"],
   ["the list, never a look-alike", "https://chase-login.com", "Chase", {}, "https://www.chase.com/"],
   ["the list, on the same website", "https://medicare.gov/coverage", "", {}, "https://www.medicare.gov/"],
 ])("opens the address from %s", (_, site, name, sources, address) => {
