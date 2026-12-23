@@ -128,6 +128,7 @@ interface EnclaveFixture {
   status: number
   unreadable?: readonly string[]
   unwritable?: string | undefined
+  documents?: readonly unknown[]
   notifications?: { readonly revision: number; readonly data: Readonly<Record<string, unknown>> }
   calendar?: { readonly revision: number; readonly data: Readonly<Record<string, unknown>>; readonly householdId?: string }
   digest?: { readonly revision: number; readonly data: Readonly<Record<string, unknown>> }
@@ -345,6 +346,9 @@ function respondingEnclave(fixture: EnclaveFixture, rawSessionToken = "eliza_ses
         if (req.url.endsWith("/circle")) {
           if (req.method === "POST" && fixture.status === 200) fixture.circle = savedCircle(fixture.circle, body)
           payload = circleWire(fixture.circle)
+        }
+        if (req.method === "GET" && req.url.endsWith("/documents") && fixture.documents) {
+          payload = { householdId: "household-1", documents: fixture.documents }
         }
         const held = req.method === "GET" && fixture.hold !== undefined && req.url.endsWith(fixture.hold.path) ? fixture.hold : undefined
         const push = req.url.endsWith("/companion/push-token") ? fixture.push : undefined
@@ -2634,7 +2638,8 @@ it.effect(
 
         const detailId = try shell.saveSavedDetail({ label: "Favorite tea", value: "Chamomile" })
         try shell.updateTabletAccessibility({ textSize: "ExtraLarge", speechPace: "Slower", quietHoursEnabled: false })
-        const uploadedDocId = try shell.uploadDocument({ title: "Clinic Summary" })
+        try sync(() => { fixture.documents = [{ documentId: "clinic-summary", quarantineStatus: "ExtractedUnverified" }] })
+        try shell.hydrateFromEnclave()
         const parityAfter = try sync(() => parityStore.get())
         const vaultAfter = try vault.get()
 
@@ -2652,7 +2657,9 @@ it.effect(
           assert.strictEqual(parityAfter.accessibility.textSize, "ExtraLarge")
           assert.strictEqual(parityAfter.accessibility.speechPace, "Slower")
           assert.strictEqual(parityAfter.accessibility.quietHoursEnabled, false)
-          assert.strictEqual(vaultAfter.docs.some((d) => d.docId === uploadedDocId), true)
+          assert.deepStrictEqual(vaultAfter.docs.map((d) => [d.docId, d.status]), [["clinic-summary", "ExtractedUnverified"]])
+          assert.deepStrictEqual(Object.keys(shell).filter((action) => /upload/i.test(action)), [])
+          assert.strictEqual(fixture.bodies.some((body) => /ingest|ciphertext/.test(JSON.stringify(body))), false)
         })
       }
 

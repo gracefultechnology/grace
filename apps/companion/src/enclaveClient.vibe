@@ -289,15 +289,6 @@ export type EnclaveDocumentSwitchPayload =
       readonly highSensitivity?: boolean
     }
   | {
-      readonly action: "ingest"
-      readonly documentId: string
-      readonly docCategory: string
-      readonly visibilityScope: "SeniorAndCaregiver" | "CaregiverOnly"
-      readonly ciphertextHex: string
-      readonly scanText?: string
-      readonly highSensitivity?: boolean
-    }
-  | {
       readonly action: "updateScopes"
       readonly documentId: string
       readonly visibilityScope: "SeniorAndCaregiver" | "CaregiverOnly"

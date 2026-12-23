@@ -8,6 +8,8 @@ Her page on the Companion has three groups, each naming her as this caregiver ca
 > switches, Family can see it and Grace can use it to help her, changed only
 > after Face ID on a phone that proved it is genuine.
 
+Adding a document from the phone is not offered yet: the phone cannot send the document itself, so her page has no control to upload one.
+
 ### Face ID on a verified phone opens the switches, and a failed attestation closes them at once
 
 Unlocking succeeds only on a phone whose attestation is verified, after its own biometric check. If attestation fails or is downgraded, the Companion locks at once and closes the Activity log. A caregiver may lock again at any time.

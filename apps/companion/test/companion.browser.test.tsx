@@ -844,10 +844,8 @@ it("Admin manages reminders, appointment edits, and household parity controls, a
   await page.getByRole("button", { name: "Save detail" }).click();
   await expect.element(page.getByText("Favorite tea")).toBeVisible();
 
-  await page.getByRole("button", { name: "Upload document" }).click();
-  await userEvent.type(page.getByLabelText("Document name"), "Dental Summary");
-  await page.getByRole("button", { name: "Upload", exact: true }).click();
-  await expect.element(page.getByText("Dental Summary")).toBeVisible();
+  await expect.element(page.getByRole("region", { name: "Documents" })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: /upload/i })).not.toBeInTheDocument();
 });
 
 // spec/companion/index.md, "Story: Sign Companion in before accepting a household invite"
