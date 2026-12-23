@@ -432,7 +432,7 @@ async function syncPlayerState(patch) {
   return app.state.player;
 }
 
-function renderWatch() {
+function renderWatch(opened) {
   stopPlayerTimer();
   const params = new URLSearchParams(location.search);
   const vidId = params.get('v') || app.videos[0].id;
@@ -443,11 +443,12 @@ function renderWatch() {
   pm.classList.add('watch-mode');
   document.getElementById('mini-guide').hidden = true;
 
-  if (app.state.player.videoId !== video.id) {
+  if (opened) {
+    const sameVideo = app.state.player.videoId === video.id;
     app.state.player.videoId = video.id;
-    app.state.player.currentTime = 0;
     app.state.player.playing = true;
-    syncPlayerState({ videoId: video.id, playing: true, currentTime: 0 });
+    if (!sameVideo) app.state.player.currentTime = 0;
+    syncPlayerState({ videoId: video.id, playing: true, opened: true, currentTime: app.state.player.currentTime });
   }
 
   const p = app.state.player;
@@ -1048,7 +1049,7 @@ function renderRoute() {
   renderGuides();
   const path = location.pathname;
   if (path === '/results') return renderSearch();
-  if (path === '/watch') return renderWatch();
+  if (path === '/watch') return renderWatch(true);
   if (path === '/playlist') {
     const listId = new URLSearchParams(location.search).get('list') || 'LL';
     return renderPlaylistView(listId);

@@ -754,6 +754,8 @@ describe("Browser guidance through the eight local website emulators", () => {
     const twin = twins.sites.youtube;
     const s = await openTwinSession(browser, twin);
     try {
+      await s.page.goto(`${twin.url}/watch?v=piano-rain-01`, { waitUntil: "domcontentloaded" });
+      await expect.poll(async () => (await fetchTwinState(twin)).state.player).toMatchObject({ videoId: "piano-rain-01", playing: true });
       await s.page.goto(`${twin.url}/`, { waitUntil: "domcontentloaded" });
       await s.takeStep("Grace", (el) => /^sign in$/iu.test(elementLabel(el)), "Open YouTube sign-in page");
       await s.page.waitForURL(/\/signin/u);
