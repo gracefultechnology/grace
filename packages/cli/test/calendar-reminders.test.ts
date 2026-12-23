@@ -623,3 +623,24 @@ test("Turning the tablet's sound down from Susan's phone stops at silent, and up
     expect(await sound()).toEqual({ vol: 0, muted: true });
   });
 }, 120_000);
+
+// spec/app/calendar.md, "A reminder has a time, a plan and its days, and no end"
+test("Grace takes the time from a spoken reminder, not another number in it", async () => {
+  await inPrototype(morning, async (page) => {
+    for (const [words, heard] of [
+      ["Remind me to feed the 2 cats at 9 pm", "Feed the 2 cats, today at 9 pm"],
+      ["Remind me to call my two sisters at 9 am tomorrow", "Call your two sisters, tomorrow at 9 am"],
+      ["Remind me to feed the 2 cats at noon", "Feed the 2 cats, today at 12 pm"],
+      ["Remind me to feed the 2 cats at 9 tonight", "Feed the 2 cats, today at 9 pm"],
+    ] as const) {
+      await say(page, words);
+      await answer(page).toContain(heard);
+    }
+    for (const [time, heard] of [["nine o’clock", "tomorrow at 9 am"], ["to 4", "today at 4 pm"]] as const) {
+      await say(page, "Change the time");
+      await answer(page).toBe("What time should I remind you?");
+      await say(page, time);
+      await answer(page).toContain(heard);
+    }
+  });
+}, 240_000);
