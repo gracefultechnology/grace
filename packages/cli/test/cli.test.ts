@@ -83,6 +83,7 @@ import {
   type UnsignedDrRestoreManifest,
 } from "../src/index.ts";
 import { CAMILLA_CHANGED, buildPrototype, checkBytes, firstDifference, protoPaths, readCamilla, readLayerSources } from "../src/commands/proto.ts";
+import { executeLiveEnclaveShred } from "../src/commands/privacy.ts";
 import { readSource, serve } from "../src/tour/apps.ts";
 import { playVideo, stillProblem } from "../src/tour/footage.ts";
 import { launchBrowser, morningZone, recordTake } from "../src/tour/recorder.ts";
@@ -959,6 +960,25 @@ describe("project CLI", () => {
       await new Promise<void>((resolve, reject) => {
         server.close((err) => (err ? reject(err) : resolve()));
       });
+    }
+
+    for (const sendHeaders of [false, true]) {
+      const stalled = http.createServer((_req, res) => {
+        if (!sendHeaders) return;
+        res.writeHead(200, { "content-type": "application/json" });
+        res.write("{");
+      });
+      stalled.listen(0, "127.0.0.1");
+      await once(stalled, "listening");
+      try {
+        const { port } = stalled.address() as AddressInfo;
+        const unanswered = await executeLiveEnclaveShred(new URL(`http://127.0.0.1:${String(port)}`), "eliza_session_test_token", 42, "hh_42", 200);
+        expect(unanswered).toMatchObject({ ok: false, message: expect.stringContaining("outcome unknown") as unknown });
+        expect(unanswered).not.toMatchObject({ message: expect.stringContaining("Failed to reach") as unknown });
+      } finally {
+        stalled.closeAllConnections();
+        stalled.close();
+      }
     }
 
     const dryStringHousehold = await runRecorded(["privacy", "crypto-shred", "--household", "hh_custom", "--dry-run", "--json"]);
