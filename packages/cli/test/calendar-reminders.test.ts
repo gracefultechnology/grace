@@ -559,3 +559,25 @@ test("Delete only this one takes off the date she opened and leaves the others",
     expect(await nothing.count()).toBe(0);
   });
 }, 120_000);
+
+// spec/app/calendar.md, "Story: Browse my calendar and select the right occurrence"
+test("Month view shows every day of a long, a usual and a short month", async () => {
+  await inPrototype({ ...morning, fixedTimeUtc: "2027-05-10T09:45:00Z" }, async (page) => {
+    const app = page.locator("#apg");
+    const days = app.locator('[data-ax^="calday:"]');
+    const goTo = async (step: string, month: string) => {
+      await tap(page, step);
+      await app.getByText(month, { exact: true }).waitFor();
+    };
+    await openApp(page, "calendar");
+    await tap(page, "Month");
+    await goTo("Next month", "June 2027");
+    expect(await days.count()).toBe(35);
+    for (const month of ["May 2027", "April 2027", "March 2027", "February 2027"]) await goTo("Previous month", month);
+    expect(await days.count()).toBe(28);
+    for (const month of ["March 2027", "April 2027", "May 2027"]) await goTo("Next month", month);
+    expect(await days.count()).toBe(42);
+    await days.filter({ hasText: /^31$/ }).click();
+    await app.getByRole("heading", { name: "Monday, May 31" }).waitFor();
+  });
+}, 120_000);
