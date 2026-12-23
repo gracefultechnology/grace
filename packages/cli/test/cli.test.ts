@@ -2091,6 +2091,10 @@ if (args[1] === "describe-tasks") process.stdout.write(${JSON.stringify(JSON.str
       expect(manifest.entries[0]?.goalSummary).toBe("Pay bill with SSN [REDACTED-SSN]");
       const html = renderShowcaseGalleryHtml(manifest);
       expect(html).toContain("Grace Test Showcase");
+      expect(html).toContain("100% Verified Pass Rate");
+      const ungraded = renderShowcaseGalleryHtml(buildShowcaseManifest({ entries: [], redact: (text) => redactPii(text) }));
+      expect(ungraded).not.toContain("Verified Pass Rate");
+      expect(ungraded).toContain("No graded runs");
       expect(html).not.toContain("123-45-6789");
       const written = writeShowcaseGallery({ outputDir: scratch, manifest });
       expect(existsSync(written.manifestPath)).toBe(true);
