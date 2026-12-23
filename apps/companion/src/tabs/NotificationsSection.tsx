@@ -48,7 +48,7 @@ export function NotificationsSection() {
         <SettingsSwitchRow
           title="Quiet hours"
           subtitle="Hold Needs you alerts until quiet hours end. Problems at home, her asks, and missed calls always come through."
-          checked={notifications.quietHoursActive}
+          checked={prefs.quietOn}
           onCheckedChange={(checked) => void run((shell) => shell.setQuietHours(checked))}
         />
         <div className="grid grid-cols-1 gap-3 rounded-tile bg-surface-subtle p-3 sm:grid-cols-2">

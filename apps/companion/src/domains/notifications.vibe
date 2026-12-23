@@ -23,6 +23,9 @@ import {
 } from "../../gen/companion__notifications.effect.vibe"
 import {
   canConfirmSusanAlert,
+  quietFromDefaultMin,
+  quietNow,
+  quietToDefaultMin,
   type Machine as CareCircleMachine,
 } from "../../gen/shared__careCircle.effect.vibe"
 import {
@@ -63,6 +66,30 @@ schema ReminderWatchState {
   readonly fired: boolean
 }
 
+const phoneTimeZone = () => new Intl.DateTimeFormat().resolvedOptions().timeZone
+
+// spec/shared/careCircle.md, "Story: Keep my phone quiet between the hours I choose"
+effect function followQuietHours(
+  notifications: NotificationsMachine.Shape,
+  prefs: ReactiveStore<CompanionNotificationPrefs>,
+  by: Exclude<ReturnType<typeof companionUserSender>, undefined>,
+) {
+  const { quietOn, quietFrom, quietTo, quietZone } = try sync(() => prefs.get())
+  const now = try Clock.currentTimeMillis
+  const local = Option.getOrUndefined(DateTime.makeZoned(now, { timeZone: quietZone ?? phoneTimeZone() })) ??
+    DateTime.makeZonedUnsafe(now, { timeZone: phoneTimeZone() })
+  const { hour, minute } = DateTime.toParts(local)
+  const quiet = quietNow(
+    quietOn,
+    parseClockMinute(quietFrom) ?? quietFromDefaultMin,
+    parseClockMinute(quietTo) ?? quietToDefaultMin,
+    hour * 60 + minute,
+  )
+  if (canSetQuietHours(try notifications.get(), quiet, by)) {
+    try notifications.send({ type: "setQuietHours", quiet }, by)
+  }
+}
+
 export effect function receiveNotifications(
   session: HouseholdSession,
   notifications: NotificationsMachine.Shape,
@@ -72,13 +99,14 @@ export effect function receiveNotifications(
 ) {
   const by = companionUserSender(session)
   if (by === undefined) return
-  const { quiet, quietFrom, quietTo, missedRemindersOn, rideUpdatesOn } = data
-  if (typeof quietFrom === "string" && typeof quietTo === "string") {
-    try sync(() => prefs.update((prev) => ({ ...prev, quietFrom, quietTo })))
-  }
-  if (typeof quiet === "boolean" && canSetQuietHours(try notifications.get(), quiet, by)) {
-    try notifications.send({ type: "setQuietHours", quiet }, by)
-  }
+  const { quiet, quietFrom, quietTo, quietZone, missedRemindersOn, rideUpdatesOn } = data
+  try sync(() => prefs.update((prev) => ({
+    ...prev,
+    ...(typeof quiet === "boolean" ? { quietOn: quiet } : {}),
+    ...(typeof quietFrom === "string" && typeof quietTo === "string" ? { quietFrom, quietTo } : {}),
+    ...(typeof quietZone === "string" ? { quietZone } : {}),
+  })))
+  try followQuietHours(notifications, prefs, by)
   if (typeof missedRemindersOn === "boolean" && canSetMissedReminders(try notifications.get(), missedRemindersOn, by)) {
     try notifications.send({ type: "setMissedReminders", on: missedRemindersOn }, by)
   }
@@ -203,27 +231,32 @@ export function makeNotificationActions(
     effect setQuietHours(quiet: boolean) {
       const by = try requireCompanionUser()
       try ensureAllowed(
-        canSetQuietHours(try notifications.get(), quiet, by),
+        (try sync(() => notifPrefsStore.get())).quietOn !== quiet,
         quiet ? "Quiet hours are already on." : "Quiet hours are already off.",
       )
       const set = try invokeNativeCall(alertsSetQuietHours, () => bridge.alerts.setQuietHours({ active: quiet }))
       try ensureAllowed(set.active === quiet, "Quiet hours couldn't be changed on this device.")
-      try enclave.syncNotifications({ action: "setQuietHours", data: { quiet } })
-      try notifications.send({ type: "setQuietHours", quiet }, by)
+      const quietZone = phoneTimeZone()
+      try enclave.syncNotifications({ action: "setQuietHours", data: { quiet, quietZone } })
+      try sync(() => notifPrefsStore.update((prev) => ({ ...prev, quietOn: quiet, quietZone })))
+      try followQuietHours(notifications, notifPrefsStore, by)
     },
     effect setQuietHoursWindow(quietFrom: string, quietTo: string) {
-      try requireCompanionUser()
+      const by = try requireCompanionUser()
       const fromTrimmed = quietFrom.trim()
       const toTrimmed = quietTo.trim()
       try ensureAllowed(fromTrimmed !== "" && toTrimmed !== "", "Choose both start and end times for quiet hours.")
-      try enclave.syncNotifications({ action: "setQuietHoursWindow", data: { quietFrom: fromTrimmed, quietTo: toTrimmed } })
+      const quietZone = phoneTimeZone()
+      try enclave.syncNotifications({ action: "setQuietHoursWindow", data: { quietFrom: fromTrimmed, quietTo: toTrimmed, quietZone } })
       try sync(() =>
         notifPrefsStore.update((prev) => ({
           ...prev,
           quietFrom: fromTrimmed,
           quietTo: toTrimmed,
+          quietZone,
         })),
       )
+      try followQuietHours(notifications, notifPrefsStore, by)
     },
     effect setMissedReminders(on: boolean) {
       const by = try requireCompanionUser()

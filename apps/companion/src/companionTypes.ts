@@ -169,6 +169,8 @@ export const INITIAL_ABOUT_HER: CompanionAboutHerState = {
 };
 
 export interface CompanionNotificationPrefs {
+  readonly quietOn: boolean;
+  readonly quietZone?: string;
   readonly quietFrom: string;
   readonly quietTo: string;
   readonly pushPermission: "default" | "granted" | "denied";

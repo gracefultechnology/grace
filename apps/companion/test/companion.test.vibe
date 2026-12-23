@@ -1069,8 +1069,18 @@ it.effect(
         const failedQuiet = try exit(shell.setQuietHours(true))
         const notifyAfterFailedQuiet = try notify.get()
         failNative = false
+        try TestClock.setTime(new Date(2026, 0, 5, 23, 0).getTime())
         try shell.setQuietHours(true)
         const notifyAfterRecoveredQuiet = try notify.get()
+        // spec/shared/careCircle.md, "Quiet hours run from the start time up to the end time, across midnight when they start later than they end"
+        try TestClock.setTime(new Date(2026, 0, 6, 9, 0).getTime())
+        try shell.hydrateFromEnclave()
+        const notifyNextMorning = try notify.get()
+        const { store: quietPrefs } = try NotificationPrefsStore
+        const chosenNextMorning = try sync(() => quietPrefs.get().quietOn)
+        try TestClock.setTime(new Date(2026, 0, 6, 22, 0).getTime())
+        try shell.hydrateFromEnclave()
+        const notifyNextEvening = try notify.get()
 
         try today.send({ type: "changeCarePlanMode", nextMode: "Collaborative" }, testSender("SeniorOwner"))
         try today.send({ type: "recordToday", kind: "AppointmentItem", level: "DetailedTimeline", minuteOfDay: 720 }, testSender("TabletHost"))
@@ -1085,6 +1095,9 @@ it.effect(
           assert.strictEqual(Exit.isFailure(failedQuiet), true)
           assert.strictEqual(notifyAfterFailedQuiet.quietHoursActive, false)
           assert.strictEqual(notifyAfterRecoveredQuiet.quietHoursActive, true)
+          assert.strictEqual(notifyNextMorning.quietHoursActive, false)
+          assert.strictEqual(chosenNextMorning, true)
+          assert.strictEqual(notifyNextEvening.quietHoursActive, true)
           assert.strictEqual(fixture.requests.includes(`POST ${ORIGIN}/companion/notifications`), true)
           assert.strictEqual(Exit.isFailure(failedPlan), true)
           assert.strictEqual(todayAfterFailedPlan.careMode, "Collaborative")
@@ -1795,6 +1808,7 @@ it.effect(
         try circle.send({ type: "askSusanForHelp" }, testSender("SeniorOwner"))
         try shell.closeHelpAlert()
 
+        try TestClock.setTime(new Date(2026, 0, 5, 23, 0).getTime())
         try shell.setQuietHours(true)
         try notify.send(
           { type: "sendAlertPush", eventId: "ev-needs", source: "CoSignWaiting", atMin: 590, alertNumber: 0, phiSnippet: Schema.decodeUnknownSync(NotificationSchemas.SecretPhiSnippet)("") },

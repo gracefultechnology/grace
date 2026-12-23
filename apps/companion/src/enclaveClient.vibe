@@ -311,6 +311,7 @@ export interface EnclaveNotificationActionPayload {
   readonly quiet?: boolean
   readonly quietFrom?: string
   readonly quietTo?: string
+  readonly quietZone?: string
   readonly on?: boolean
   readonly eventId?: string
   readonly occurrenceId?: string

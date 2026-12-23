@@ -650,10 +650,9 @@ it("My page manages Care Circle, Services, Bills limits, Quiet Hours and Media",
   await page.getByRole("button", { name: "Save quiet hours" }).click();
 
   const rides = await runtime.runPromise(Effect.flatMap(RidesMachine, (m) => m.get()));
-  const notifications = await runtime.runPromise(Effect.flatMap(NotificationsMachine, (m) => m.get()));
   const prefs = await runtime.runPromise(Effect.map(NotificationPrefsStore, (s) => s.store.get()));
   expect(rides.vendors).toContain("UberHealth");
-  expect(notifications.quietHoursActive).toBe(true);
+  expect(prefs.quietOn).toBe(true);
   expect(prefs.quietFrom).toBe("22:00");
   expect(prefs.quietTo).toBe("07:00");
 

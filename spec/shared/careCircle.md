@@ -599,6 +599,38 @@ pure val wordValues = Set("", "Mom", "Grandma")
 pure val eval_witness_sometimesHelperCallsHerMom = ("chooseCallsHer", "primary", "Mom", PrimaryCaregiver)
 ```
 
+## Story: Keep my phone quiet between the hours I choose
+
+> As Susan, I want quiet hours to hold the smaller alerts from the time I choose
+> to the time I choose, in the time zone I live in, and every alert to come as
+> usual the rest of the day.
+
+### Quiet hours run from the start time up to the end time, across midnight when they start later than they end
+
+Quiet hours are quiet only while they are turned on and the clock is between the two times. The start minute is quiet and the end minute is not. When the start is later in the day than the end, they run through midnight. When both times are the same, the whole day is quiet. Until the caregiver chooses other times they run from 10 pm to 7 am.
+
+```quint
+pure val quietFromDefaultMin: int = 1320
+pure val quietToDefaultMin: int = 420
+
+pure def quietNow(on: bool, fromMin: int, toMin: int, nowMin: int): bool =
+  on and
+    (if (fromMin == toMin) true
+    else if (fromMin < toMin) fromMin <= nowMin and nowMin < toMin
+    else fromMin <= nowMin or nowMin < toMin)
+
+pure def lawQuietHoursStartAndEndOnTime(fromMin: int, toMin: int): bool =
+  fromMin != toMin implies (quietNow(true, fromMin, toMin, fromMin) and not(quietNow(true, fromMin, toMin, toMin)))
+
+pure def lawTheRestOfTheDayIsNotQuiet(fromMin: int, toMin: int, nowMin: int): bool =
+  not(quietNow(false, fromMin, toMin, nowMin)) and
+    (fromMin != toMin implies (quietNow(true, fromMin, toMin, nowMin) iff not(quietNow(true, toMin, fromMin, nowMin))))
+
+pure val fromMinValues = Set(0, 420, 1320)
+pure val toMinValues = Set(0, 420, 1320)
+pure val nowMinValues = Set(0, 419, 420, 540, 1319, 1320, 1380)
+```
+
 ## Story: Tell Susan something is wrong at home
 
 > As an older adult, when I smell gas, the water won't stop or I see smoke or

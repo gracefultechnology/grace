@@ -1,4 +1,5 @@
 // spec/companion/notifications.md, "Story: Tell Susan when a reminder isn't answered"; spec/companion/notifications.md, "Story: Get a push only when something needs me, and never her private details"
+import { quietFromDefaultMin, quietNow, quietToDefaultMin } from "../gen/shared__careCircle.effect.vibe"
 import { dispatchHouseholdPushBatch, pushRelayConfigured } from "./enclave/push.egress.vibe"
 import { generateRequestId } from "./enclaveRequest.ts"
 import { isZoneOneBaaConfigured } from "./enclaveRoutesShared.vibe"
@@ -104,6 +105,25 @@ export function tabletWatches(plans: readonly ReminderItem[], timeZone: string, 
     }))
 }
 
+// spec/shared/careCircle.md, "Story: Keep my phone quiet between the hours I choose"
+function quietUntil(data: Readonly<Record<string, unknown>>, tabletZone: string, now: number) {
+  const zoneOf = (timeZone: unknown) =>
+    typeof timeZone === "string" && DateTime.makeZoned(now, { timeZone })._tag === "Some" ? timeZone : undefined
+  const timeZone = zoneOf(data.quietZone) ?? tabletZone
+  const local = Option.getOrUndefined(DateTime.makeZoned(now, { timeZone }))
+  if (local === undefined) return undefined
+  const from = typeof data.quietFrom === "string" ? clockMinutes(data.quietFrom, timeZone) : undefined
+  const to = (typeof data.quietTo === "string" ? clockMinutes(data.quietTo, timeZone) : undefined) ?? quietToDefaultMin
+  const parts = DateTime.toParts(local)
+  if (!quietNow(data.quiet === true, from ?? quietFromDefaultMin, to, parts.hour * 60 + parts.minute)) return undefined
+  const today = Date.parse(DateTime.formatIsoDate(local))
+  for (const date of [today, today + day]) {
+    const end = Option.getOrUndefined(DateTime.makeZoned(date + to * minute, { timeZone, adjustForTimeZone: true }))
+    if (end !== undefined && DateTime.toEpochMillis(end) > now) return DateTime.toEpochMillis(end)
+  }
+  return now + 60 * minute
+}
+
 effect function alertPhones(tx: EnclaveDbQueryable, householdId: string) {
   const members = (try dbQuery(tx, "SELECT member_id FROM grace_care_circle_members WHERE household_id = $1 AND actor_role = 'PrimaryCaregiver' AND member_status = 'ActiveMember' AND has_companion", [householdId])).rows
   return (try loadPushTokens(tx, householdId)).filter((t) => t.platform !== "apns_voip" && members.some((m) => m.member_id === t.memberId))
@@ -144,7 +164,12 @@ effect function prepare(tx: EnclaveDbQueryable, householdId: string, now: number
   }
   const { data } = try loadCompanionSync(tx, householdId, "notifications")
   const tokens = (try alertPhones(tx, householdId)).filter((t) => pushRelayConfigured(env, t.platform))
-  if (data.quiet === true || data.missedRemindersOn === false || tokens.length === 0) {
+  const until = quietUntil(data, plans.timeZone, now)
+  if (until !== undefined && data.missedRemindersOn !== false && tokens.length > 0) {
+    try scheduleReminderWake(tx, householdId, until)
+    return undefined
+  }
+  if (data.missedRemindersOn === false || tokens.length === 0) {
     const later = pending.find((p) => p.ready > now)
     if (later) try scheduleReminderWake(tx, householdId, later.ready)
     return undefined

@@ -14,7 +14,7 @@ A server-side watcher stands in for a tablet that cannot speak for itself. For e
 
 ### Each source has one push kind, and only a problem at home, her ask and her missed call come through in quiet hours
 
-A problem at home, her asking for help and a call of hers that went unanswered are **Needs you now**. A reminder she has not answered, a tablet that cannot be reached, a co-sign, being stuck on a task and a ride or delivery update are **Needs you**. Her yes to a new phone is **Join approved**. Marketing has no kind and is never sent. While quiet hours are on, a **Needs you** push is held and goes out when they end, except that a reminder's watch is not turned into a push until they end, so an answer in the meantime still stops it; every other kind goes out at once on the standard channel.
+A problem at home, her asking for help and a call of hers that went unanswered are **Needs you now**. A reminder she has not answered, a tablet that cannot be reached, a co-sign, being stuck on a task and a ride or delivery update are **Needs you**. Her yes to a new phone is **Join approved**. Marketing has no kind and is never sent. Quiet hours run only [between the times the caregiver chose](../shared/careCircle.md), on the clock of the time zone where they turned them on or saved the times; the switch turns that daily window on or off. During quiet hours a **Needs you** push is held and goes out when they end, except that a reminder's watch is not turned into a push until they end, so an answer in the meantime still stops it; every other kind goes out at once on the standard channel.
 
 ```quint
 import careCircle as CC from "../shared/careCircle"
@@ -183,7 +183,7 @@ pure def lawMarketingSpamAlwaysRefused(n: CompanionNotifications, eventId: str, 
 
 ### Quiet hours updates run through a checked GraceAlerts native call
 
-Changing quiet hours invokes the checked `GraceAlerts.setQuietHours` bridge call and drives `setQuietHours` as `CompanionUser`.
+Turning quiet hours on or off invokes the checked `GraceAlerts.setQuietHours` bridge call and drives `setQuietHours` as `CompanionUser` whenever that starts or ends quiet time at that moment.
 
 ```quint
 import nativeBridge.* from "../kinds/nativeBridge"
@@ -297,7 +297,7 @@ pure val circleValues = Set(
 
 The enclave watches each occurrence of a reminder whose plan says to tell the caregiver. The tablet reports when it was last heard from and when a reminder was answered, late or not. An hour and two minutes after the reminder's time (the calendar's hour before Missed, and two minutes for the tablet's record of it to arrive), a watch still unanswered fires once, while Missed reminders is on: as a missed reminder at its time if the tablet was heard from at or after that time, or else as a tablet that can't be reached since its last contact. An answered watch never fires.
 
-A watch waits while quiet hours are on, and is looked at again when they end. It never fires twelve hours or more after the reminder's time, so quiet hours that end late, a phone set up late or a relay that comes back late never bring an old alert: Today shows what happened instead.
+A watch waits during quiet hours, and is looked at again when they end. It never fires twelve hours or more after the reminder's time, so quiet hours that end late, a phone set up late or a relay that comes back late never bring an old alert: Today shows what happened instead.
 
 A watch fires once, and its push is sent again only if the relay refused it: after 2 minutes, then 8, 30 and 120, five sends in all, so a relay that always refuses is left alone. A phone the relay says no longer has the app is taken off the household's list, so both apps then say no phone is set up, until that phone registers again.
 

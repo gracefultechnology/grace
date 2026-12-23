@@ -465,6 +465,7 @@ export function companionApplication(options: CompanionOptions = {}) {
     billLimitCents: 15000,
   }
   const initialNotifPrefs: CompanionNotificationPrefs = {
+    quietOn: false,
     quietFrom: "22:00",
     quietTo: "07:00",
     pushPermission: "default",
