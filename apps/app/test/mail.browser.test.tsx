@@ -1289,6 +1289,27 @@ it("Delete a message and recover it safely", async () => {
   await expect.poll(labels).toEqual([["INBOX"]]);
   await expect.element(prize).toBeVisible();
 
+  // spec/app/email.md, "Selected-message changes update the same canonical record and invalidate stale actions"
+  const billLabels = async () => (await company()).boxes.flatMap((b) => b.mail.filter((m) => m.externalId === "bill").map((m) => m.labels.filter((l) => l !== "UNREAD")));
+  const bill = email(/Riverside Power/);
+  await opened(/Prize Desk/, "A message for Grace");
+  await click(page.getByRole("button", { name: "Delete" }));
+  await expect.element(undo).toBeVisible();
+  await opened(/Riverside Power/, "Your Riverside Power bill is ready");
+  await click(page.getByRole("button", { name: "Delete" }));
+  await expect.poll(() => parseMail(JSON.parse(localStorage.getItem("mail/1") ?? "null"))?.messages.filter((r) => r.undoRevision !== -1).map((r) => r.identity.ref)).toEqual(["bill"]);
+  await click(undo);
+  await expect.element(bill).toBeVisible();
+  await expect.poll(billLabels).toEqual([["INBOX"]]);
+  expect(await labels()).toEqual([["TRASH"]]);
+  await expect.element(prize).not.toBeInTheDocument();
+  await click(row("Trash"));
+  await opened(/Prize Desk/, "A message for Grace");
+  await click(page.getByRole("button", { name: "Restore" }));
+  await expect.poll(labels).toEqual([["INBOX"]]);
+  await click(row("All inboxes"));
+  await expect.element(prize).toBeVisible();
+
   await openDeletedMessage();
   await click(page.getByRole("button", { name: "Restore" }));
   await expect.element(prize).not.toBeInTheDocument();

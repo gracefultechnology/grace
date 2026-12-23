@@ -106,6 +106,16 @@ effect function closeUndo(box: MailMachine.Shape, record: MessageRecord) {
   box.send({ type: "closeUndoToast", target: { ref: record.identity.ref, revision: record.undoRevision } }, sentBy("MailHost")) catch () => undefined
 }
 
+effect function closeEarlierUndos(registry: Accounts.Shape, shelf: Instances.Shape, id: number, newest: MessageRecord) {
+  const isNewest = (account: number, record: MessageRecord) => account === id && record.identity.ref === newest.identity.ref
+  const open = (try Effect.forEach((try registry.get()).accounts.filter((account) => account.use.mail), effect (account) => {
+    const box = shelf.mail(account.id) catch () => undefined
+    return box === undefined ? [] : undoable(try box.get()).map((record) => ({ account: account.id, box, record }))
+  })).flat()
+  if (!open.some(({ account, record }) => isNewest(account, record))) return
+  for (const { account, box, record } of open) if (!isNewest(account, record)) try closeUndo(box, record)
+}
+
 const sentDraftGone = (before: Mailbox, after: Mailbox) => after.sentDrafts.length < before.sentDrafts.length
 
 function draftsMayHaveChanged(before: Mailbox, after: Mailbox) {
@@ -542,10 +552,12 @@ export const mailing = Layer.effect(Mail, effect {
     for (const q of gone) try noteSent(registry, account.id, q.snapshot.content.to)
     if (gone.length === 1) try show(source, `Your email to ${nameOf(gone[0].snapshot.content.to, { id: account.id, ref: gone[0].snapshot.replyTo })} was sent`)
     if (gone.length > 1) try show(source, "Your waiting emails were sent")
-    for (const record of undoable(after).filter((r) => !undoable(before).some((o) => o.identity.ref === r.identity.ref))) {
+    const trashed = undoable(after).filter((r) => !undoable(before).some((o) => o.identity.ref === r.identity.ref)).at(-1)
+    if (trashed !== undefined) {
+      try closeEarlierUndos(registry, shelf, account.id, trashed)
       try fork.in(scope) effect {
         try sleep(undoFor)
-        try closeUndo(box, record)
+        try closeUndo(box, trashed)
       }
     }
     const savedDraft = before.draftStorage === "DraftSaving" && after.draftStorage === "DraftSaved"

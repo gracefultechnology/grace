@@ -459,7 +459,9 @@ it is pending, and stays available until the toast closes (ten seconds in
 `prototype/index.html:1826`), the next listing refresh, or another
 change to that message, whichever comes first. The host reports the toast
 closing, by its timer or the person's dismissal, through `closeUndoToast`,
-which withdraws that Undo and nothing else.
+which withdraws that Undo and nothing else. Only the newest move to Trash
+keeps its Undo: when another email reaches Trash, in this mailbox or another
+of hers, the host closes the earlier toast.
 
 Successful moves and purges cannot leave a stale Reply, Forward, attachment,
 link or bill-source action. The affected selection and any content read are invalidated
