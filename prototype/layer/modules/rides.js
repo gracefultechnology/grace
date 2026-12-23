@@ -681,12 +681,17 @@ function cancelButton(ride) {
 const anotherFare = (ride) => placeOf(ride).high + 2;
 const otherVendor = (ride) => (ride.vendor === 'Uber' ? 'Lyft' : 'Uber');
 
+const anotherNeedsSusan = (ride) => needsSusan({ another: anotherFare(ride) });
+const anotherLimitLines = (ride) => (anotherNeedsSusan(ride) ? [esc(`It costs about ${money(anotherFare(ride))}. ${limitLine()}`)] : []);
+const anotherLabel = (ride, words) => (anotherNeedsSusan(ride) ? 'Ask Susan to OK it' : `${words} · About ${money(anotherFare(ride))}`);
+const anotherIcon = (ride) => (anotherNeedsSusan(ride) ? LAYER.avatar('Susan', 40) : axi('car', 24, 2.2));
+
 function againButton(ride) {
-  return `<button class="a-btn prom gx-rides-final" data-ax="gx-rides-again:${ride.id}" data-t="rides-again" data-final>${axi('car', 24, 2.2)}Book with ${otherVendor(ride)} · About ${money(anotherFare(ride))}</button>`;
+  return `<button class="a-btn prom gx-rides-final" data-ax="gx-rides-again:${ride.id}" data-t="rides-again" data-final>${anotherIcon(ride)}${anotherLabel(ride, `Book with ${otherVendor(ride)}`)}</button>`;
 }
 
 function anotherButton(ride) {
-  return `<button class="a-btn prom" data-ax="gx-rides-another:${ride.id}" data-t="rides-another" data-final>${axi('car', 24, 2.2)}Get another car · About ${money(anotherFare(ride))}</button>`;
+  return `<button class="a-btn prom" data-ax="gx-rides-another:${ride.id}" data-t="rides-another" data-final>${anotherIcon(ride)}${anotherLabel(ride, 'Get another car')}</button>`;
 }
 
 function videoSusanButton() {
@@ -738,11 +743,11 @@ function rideHtml(ride) {
     case 'notNow':
       return centred(LAYER.avatar('Susan', 112), 'Susan said not now', [esc(`The ride to ${place.label} isn’t booked.`)], canCallSusan() ? `<button class="a-btn prom" data-ax="gx-rides-call-susan">${axi('video', 24, 2.2)}Video call Susan</button>` : closeButton);
     case 'refused':
-      return centred(stateArt('alert', 'warn'), 'Ride not booked', [esc(`${ride.vendor} can’t take this ride. ${otherVendor(ride)} can.`)], againButton(ride));
+      return centred(stateArt('alert', 'warn'), 'Ride not booked', [esc(`${ride.vendor} can’t take this ride. ${otherVendor(ride)} can.`), ...anotherLimitLines(ride)], againButton(ride));
     case 'noCar':
-      return centred(stateArt('car', 'warn'), `${ride.vendor} says the driver didn’t come`, [`Another car can come in ${ANOTHER_CAR_MINUTES} minutes.`], `${anotherButton(ride)}${videoSusanButton()}`);
+      return centred(stateArt('car', 'warn'), `${ride.vendor} says the driver didn’t come`, [`Another car can come in ${ANOTHER_CAR_MINUTES} minutes.`, ...anotherLimitLines(ride)], `${anotherButton(ride)}${videoSusanButton()}`);
     case 'left':
-      return centred(stateArt('car', 'warn'), `${vendor.driver} left without you`, ['No charge yet.'], `${anotherButton(ride)}${videoSusanButton()}`);
+      return centred(stateArt('car', 'warn'), `${vendor.driver} left without you`, ['No charge yet.', ...anotherLimitLines(ride)], `${anotherButton(ride)}${videoSusanButton()}`);
     case 'booking':
       return split(`<div class="gx-rides-status">${LAYER.ui.spinner()}<h2 class="a-h">Booking your ride…</h2></div><p class="a-s">Waiting for an answer. Nothing is booked yet.</p>${factRow({ icon: 'clock', label: 'Pickup', value: pickupWords(ride) })}<div class="a-btns"><button class="a-btn" data-ax="gx-rides-stop:${ride.id}" data-t="rides-stop">${axi('x', 22, 2.2)}Cancel</button></div>`);
     case 'booked': {
@@ -1178,12 +1183,13 @@ LAYER.act('rides-book-another', () => {
   bookDraft('margaret');
 });
 function rebook(ride, vendor) {
-  Object.assign(ride, { another: anotherFare(ride), anotherCar: vendor === ride.vendor, vendor, now: true, day: D0, pickup: nowMinutes() + ANOTHER_CAR_MINUTES, ref: '', heardAt: nowMinutes(), noticeClosed: true, needsMinute: false, lastMinute: false, comingOut: false, outDelivered: false, minuteDelivered: false });
+  Object.assign(ride, { another: anotherFare(ride), anotherCar: vendor === ride.vendor, vendor, now: true, day: D0, pickup: nowMinutes() + ANOTHER_CAR_MINUTES, ref: '', heardAt: nowMinutes(), noticeClosed: true, waitLong: false, needsMinute: false, lastMinute: false, comingOut: false, outDelivered: false, minuteDelivered: false });
   ride.arrive = arriveAt(ride);
   if (S.view !== 'rides') LAYER.open('rides');
   rides.screen = { name: 'ride', id: ride.id };
   X._key = null;
-  sendToVendor(ride);
+  if (needsSusan(ride)) askSusan(ride);
+  else sendToVendor(ride);
 }
 LAYER.act('rides-again', (id) => {
   const ride = rideById(id);
@@ -1321,7 +1327,7 @@ LAYER.notice('rides-left', {
   when: () => {
     const ride = rides.list.find((candidate) => candidate.phase === 'left' && !candidate.noticeClosed);
     if (!ride || rideOnScreen(ride)) return null;
-    return { i: axi('car', 30, 2.2), c: 'err', t: `${vendorOf(ride).driver} left without you`, l: 'No charge yet.', b: [[`Get another car · About ${money(anotherFare(ride))}`, `gx-rides-another:${ride.id}`, 1], ...(canCallSusan() ? [['Video call Susan', 'gx-rides-call-susan']] : [])], x: `gx-rides-notice-x:${ride.id}` };
+    return { i: axi('car', 30, 2.2), c: 'err', t: `${vendorOf(ride).driver} left without you`, l: anotherNeedsSusan(ride) ? `No charge yet. Another car is about ${money(anotherFare(ride))}.` : 'No charge yet.', b: [[anotherLabel(ride, 'Get another car'), `gx-rides-another:${ride.id}`, 1], ...(canCallSusan() ? [['Video call Susan', 'gx-rides-call-susan']] : [])], x: `gx-rides-notice-x:${ride.id}` };
   },
 });
 LAYER.notice('rides-answer', {

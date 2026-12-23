@@ -350,3 +350,22 @@ test("The ride home is always after she gets there", async () => {
     expect(await app.innerText()).toMatch(/Pickup\s+Wednesday 3 pm\s+Get there\s+3:16 pm\s+Ride home\s+4 pm/);
   });
 }, 120_000);
+
+// spec/concierge/ridePlanning.md, "Story: No car came"
+// spec/concierge/ridePlanning.md, "Story: Susan approves a ride"
+test("Another car over Susan's limit waits for her OK", async () => {
+  await inPrototype(morning, async (page) => {
+    const app = page.locator("#apg");
+    for (let step = 0; step < 4; step++) await onSusansPhone(page, "cp-limit", "rides:-1");
+    await openApp(page, "rides");
+    await tap(page, "Hillside Market");
+    await tap(page, "Ask Susan to OK it");
+    expect(await susanApprovesRide(page)).toBe(true);
+    await app.getByRole("heading", { name: "Ride not booked" }).waitFor();
+    await app.getByText("It costs about $18. Over $10, so Susan OKs it first.").waitFor();
+    await tap(page, "Ask Susan to OK it");
+    await app.getByRole("heading", { name: "Waiting for Susan’s OK" }).waitFor();
+    expect(await susanApprovesRide(page)).toBe(true);
+    await app.getByText(/^Your car comes at /).waitFor();
+  });
+}, 120_000);
