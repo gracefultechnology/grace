@@ -88,7 +88,6 @@ effect function applyRemoteRedaction(privacy: PrivateViewPlugin | undefined, act
 
 effect function executeKillSwitch(
   remote: CallingService.Shape,
-  gate: Semaphore.Semaphore,
   scope: Scope.Scope,
   privacy: PrivateViewPlugin | undefined,
   enclave: EnclaveSyncClient,
@@ -96,67 +95,65 @@ effect function executeKillSwitch(
   refresh: RefreshCare,
   nativeTeardownMs?: number,
 ): CarePlatformSnapshot!! {
-  return try gate.withPermits(1)(effect {
-    const before = try remote.state()
-    if (!isRemoteSessionStoppable(before.sharePhase)) return try refresh()
-    const startedAt = try Clock.currentTimeMillis
-    const terminator = nativeTeardownMs === undefined ? privacy?.terminateRemoteSession?.bind(privacy) : undefined
-    const nativePromise: Promise<{ teardownMs: number }> | undefined = terminator === undefined
-      ? undefined
-      : Effect.try(() => terminator({ trigger })) catch effect (error) => {
-          try logWarning("Remote kill native teardown could not start", error)
-          return undefined
-        }
-    const measured = Math.max(1, Math.round((try Clock.currentTimeMillis) - startedAt))
-    const reported = nativeTeardownMs !== undefined && nativeTeardownMs > 0 ? Math.round(nativeTeardownMs) : undefined
-    const teardownMs = reported ?? measured
-    const slaBreached = teardownMs >= maxKillTeardownMs
-    let killRecorded = false
-    if (!slaBreached) {
-      killRecorded = Effect.as(remote.send({ type: "seniorKillSwitch", trigger, teardownMs }, sharedSentBy("Tablet")), true) catch effect (error) => {
-        try logError("Remote kill switch rejected (teardown " + String(teardownMs) + "ms)", error)
-        return false
+  const startedAt = try Clock.currentTimeMillis
+  const before = try remote.state()
+  if (!isRemoteSessionStoppable(before.sharePhase)) return try refresh()
+  const terminator = nativeTeardownMs === undefined ? privacy?.terminateRemoteSession?.bind(privacy) : undefined
+  const nativePromise: Promise<{ teardownMs: number }> | undefined = terminator === undefined
+    ? undefined
+    : Effect.try(() => terminator({ trigger })) catch effect (error) => {
+        try logWarning("Remote kill native teardown could not start", error)
+        return undefined
       }
-    } else {
-      try logError("Remote kill switch SLA breach (teardown " + String(teardownMs) + "ms >= " + String(maxKillTeardownMs) + "ms)", { trigger, teardownMs })
+  const measured = Math.max(1, Math.round((try Clock.currentTimeMillis) - startedAt))
+  const reported = nativeTeardownMs !== undefined && nativeTeardownMs > 0 ? Math.round(nativeTeardownMs) : undefined
+  const teardownMs = reported ?? measured
+  const slaBreached = teardownMs >= maxKillTeardownMs
+  let killRecorded = false
+  if (!slaBreached) {
+    killRecorded = Effect.as(remote.send({ type: "seniorKillSwitch", trigger, teardownMs }, sharedSentBy("Tablet")), true) catch effect (error) => {
+      try logError("Remote kill switch rejected (teardown " + String(teardownMs) + "ms)", error)
+      return false
     }
-    if (!killRecorded) {
-      remote.send({ type: "stopSharing" }, sharedSentBy("Tablet")) catch effect (error) =>
-        try logError("Remote kill fallback stop failed", error)
-    }
-    if (nativePromise !== undefined) {
-      const running = nativePromise
-      try fork.in(scope) effect {
-        const outcome: { teardownMs: number } | undefined = tryPromise(() => running) catch effect (error) => {
-          try logWarning("Remote kill native teardown failed", error)
-          return undefined
-        }
-        if (outcome !== undefined && outcome.teardownMs >= maxKillTeardownMs) {
-          try logError("Remote kill native teardown exceeded 150ms SLA", outcome.teardownMs)
-          enclave.appendAudit({ category: "RemoteControl", resultKind: "AllowAudit", actionCode: "tablet_remote_kill_sla_breach_" + trigger }) catch effect (error) =>
-            try logWarning("Enclave remote kill audit sync failed", error)
-        }
+  } else {
+    try logError("Remote kill switch SLA breach (teardown " + String(teardownMs) + "ms >= " + String(maxKillTeardownMs) + "ms)", { trigger, teardownMs })
+  }
+  if (!killRecorded) {
+    remote.send({ type: "stopSharing" }, sharedSentBy("Tablet")) catch effect (error) =>
+      try logError("Remote kill fallback stop failed", error)
+  }
+  if (nativePromise !== undefined) {
+    const running = nativePromise
+    try fork.in(scope) effect {
+      const outcome: { teardownMs: number } | undefined = tryPromise(() => running) catch effect (error) => {
+        try logWarning("Remote kill native teardown failed", error)
+        return undefined
       }
-    } else if (terminator === undefined && nativeTeardownMs === undefined && before.videoRedacted) {
-      try fork.in(scope) applyRemoteRedaction(privacy, false)
-    }
-    if (isShareAsk(before.sharePhase) && enclave.configured) {
-      try fork.in(scope) effect {
-        enclave.postCalling({ event: { type: "stopSharing" } }) catch effect (error) =>
-          try logWarning("Enclave share stop sync failed", error)
-      }
-    }
-    const actionCode = slaBreached || !killRecorded
-      ? "tablet_remote_kill_sla_breach_" + trigger
-      : "tablet_remote_kill_" + trigger
-    if (enclave.configured) {
-      try fork.in(scope) effect {
-        enclave.appendAudit({ category: "RemoteControl", resultKind: "AllowAudit", actionCode }) catch effect (error) =>
+      if (outcome !== undefined && outcome.teardownMs >= maxKillTeardownMs) {
+        try logError("Remote kill native teardown exceeded 150ms SLA", outcome.teardownMs)
+        enclave.appendAudit({ category: "RemoteControl", resultKind: "AllowAudit", actionCode: "tablet_remote_kill_sla_breach_" + trigger }) catch effect (error) =>
           try logWarning("Enclave remote kill audit sync failed", error)
       }
     }
-    return try refresh(null)
-  })
+  } else if (terminator === undefined && nativeTeardownMs === undefined && before.videoRedacted) {
+    try fork.in(scope) applyRemoteRedaction(privacy, false)
+  }
+  if (isShareAsk(before.sharePhase) && enclave.configured) {
+    try fork.in(scope) effect {
+      enclave.postCalling({ event: { type: "stopSharing" } }) catch effect (error) =>
+        try logWarning("Enclave share stop sync failed", error)
+    }
+  }
+  const actionCode = slaBreached || !killRecorded
+    ? "tablet_remote_kill_sla_breach_" + trigger
+    : "tablet_remote_kill_" + trigger
+  if (enclave.configured) {
+    try fork.in(scope) effect {
+      enclave.appendAudit({ category: "RemoteControl", resultKind: "AllowAudit", actionCode }) catch effect (error) =>
+        try logWarning("Enclave remote kill audit sync failed", error)
+    }
+  }
+  return try refresh(null)
 }
 
 export effect function applyRemoteCallingPayload(
@@ -446,7 +443,7 @@ export effect function wireWorkspaceAndKillListeners(
         tryPromise(() => listen("remoteKillSwitch", (event) => { Queue.offerUnsafe(queue, event) })),
         (handle) => Effect.ignore(tryPromise(() => handle.remove())),
       ).pipe(Effect.ignore)),
-      (event) => Effect.flatMap(currentCalls(), ({ remote }) => Effect.asVoid(executeKillSwitch(remote, gate, scope, privacy, enclave, event.trigger, refresh, event.teardownMs))),
+      (event) => Effect.flatMap(currentCalls(), ({ remote }) => Effect.asVoid(executeKillSwitch(remote, scope, privacy, enclave, event.trigger, refresh, event.teardownMs))),
     )
   }
 }
@@ -468,14 +465,13 @@ export function remoteHandlers(
   livekitRef: Ref.Ref<LiveKitConnection | null>,
   music: MusicMachine.Shape,
   videos: VideosMachine.Shape,
-  gate: Semaphore.Semaphore,
   scope: Scope.Scope,
   privacy: PrivateViewPlugin | undefined,
   enclave: EnclaveSyncClient,
   refresh: RefreshCare,
   run: RunCareEffect,
 ) {
-  const killRemoteSession = (trigger: KillTrigger) => executeKillSwitch(remote, gate, scope, privacy, enclave, trigger, refresh)
+  const killRemoteSession = (trigger: KillTrigger) => executeKillSwitch(remote, scope, privacy, enclave, trigger, refresh)
 
   effect function postCallingEnclave(event: Record<string, unknown>) {
     if (!enclave.configured) return undefined

@@ -1502,7 +1502,7 @@ export const carePlatform = (
         resendSusanAlerts: circleDomain.resendSusanAlerts,
         confirmSusanAlerts: circleDomain.confirmSusanAlerts,
         methods: {
-          ...remoteHandlers(d.remote, livekitRef, d.music, d.videos, gate, scope, privacy, enclave, refresh, run),
+          ...remoteHandlers(d.remote, livekitRef, d.music, d.videos, scope, privacy, enclave, refresh, run),
           ...wellnessHandlers(d.wellness, d.nonSamd, morningMood, enclave, run),
           ...circleDomain.handlers,
           ...mediaHandlers(d.music, d.videos, enclave, stationStore, run),

@@ -811,7 +811,7 @@ effect function requestAndAwait(care: CarePlatform.Shape, requests: Queue.Queue<
   try Stream.runHead(Stream.filter(care.changes, (snap) => snap.remote.sharePhase === "ShareAsked"))
 }
 
-it.live('Tablet ends a session whose kill switch breaches its SLA, audits it, and refuses a snoozed check-in (spec/shared/calling.md, "Story: Stop sharing at once and keep talking"; spec/platform/wellnessAndEnrichment.md, "Story: Offer senior-paced proactive daily check-ins respecting quiet hours, snooze and opt-out")', () => effect {
+it.live('Tablet stops sharing while another request is still waiting, ends a session whose kill switch breaches its SLA, audits it, and refuses a snoozed check-in (spec/shared/calling.md, "Story: Stop sharing at once and keep talking"; spec/platform/wellnessAndEnrichment.md, "Story: Offer senior-paced proactive daily check-ins respecting quiet hours, snooze and opt-out")', () => effect {
   const listenerReady = try Deferred.make<(event: RemoteKillSwitchEvent) => void>()
   const slowPrivacy: PrivateViewPlugin = {
     protect: () => Promise.resolve(),
@@ -829,10 +829,15 @@ it.live('Tablet ends a session whose kill switch breaches its SLA, audits it, an
   })
 
   const breachAudited = try Deferred.make<string>()
+  const micAsked = try Deferred.make<void>()
+  const micAnswered = try Deferred.make<void>()
   const server = try tryPromise(() => startLoopbackEnclave((entry) => {
     if (entry.body.includes("tablet_remote_kill_sla_breach_HardwareVolumeChord1s")) {
       Deferred.doneUnsafe(breachAudited, Effect.succeed(entry.body))
     }
+    if (!entry.body.includes("setMic")) return undefined
+    Deferred.doneUnsafe(micAsked, Effect.void)
+    return { after: runPromise(Deferred.await(micAnswered)) }
   }))
   const enclave = createEnclaveClient(server.origin, "test-enclave-token")
   const requests = try Queue.unbounded<RemoteHelpRequest>()
@@ -842,7 +847,13 @@ it.live('Tablet ends a session whose kill switch breaches its SLA, audits it, an
       const emitKill = try Deferred.await(listenerReady)
       try requestAndAwait(care, requests)
       try care.approveRemoteHelp()
-      const killed = try care.killRemoteSession("StopSafeZonePill")
+      const muting = try fork.scoped care.setCallMic(false)
+      try Deferred.await(micAsked)
+      const stopped = try Effect.timeoutOption(care.killRemoteSession("StopSafeZonePill"), "2 seconds")
+      Deferred.doneUnsafe(micAnswered, Effect.void)
+      try Fiber.join(muting)
+      try Effect.try(() => assert.strictEqual(Option.isSome(stopped), true, "Stop sharing waited for another request"))
+      const killed = try care.snapshot()
 
       try requestAndAwait(care, requests)
       try care.approveRemoteHelp()

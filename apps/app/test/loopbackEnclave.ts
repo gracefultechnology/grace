@@ -29,7 +29,7 @@ function allowedLoopbackOrigin(raw: string | undefined): string | undefined {
 
 /** @throws {never} */
 export async function startLoopbackEnclave(
-  onRequest?: (req: LoopbackEnclaveRequest) => { readonly status?: number; readonly payload?: unknown } | void,
+  onRequest?: (req: LoopbackEnclaveRequest) => { readonly status?: number; readonly payload?: unknown; readonly after?: Promise<void> } | void,
 ): Promise<LoopbackEnclaveHandle> {
   const requests: LoopbackEnclaveRequest[] = [];
   const server = createServer((req, res) => {
@@ -73,8 +73,10 @@ export async function startLoopbackEnclave(
         (entry.url === "/api/product/enclave/health"
           ? { status: "ok", zoneMode: "two-zone-hipaa", enclaveHostZone: "zone-1-aws-alb" }
           : { ok: true });
-      res.writeHead(status, { "content-type": "application/json", ...corsHeaders });
-      res.end(JSON.stringify(payload));
+      void (custom?.after ?? Promise.resolve()).then(() => {
+        res.writeHead(status, { "content-type": "application/json", ...corsHeaders });
+        res.end(JSON.stringify(payload));
+      });
     });
   });
 
