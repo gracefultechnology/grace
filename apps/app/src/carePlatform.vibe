@@ -104,7 +104,7 @@ import { familyAlertsIn, localPlans, reminderPlans, serializedReminder, sharedRe
 import { waitingReminders } from "./care/waitingReminders.vibe"
 import { dayOf } from "./calendarWindow.vibe"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
-import { type RemoteHelpRequest, applyRemoteCallingPayload, applyScreenControl, liveCallWanted, remoteHandlers, visibleRemotePointer, wireWorkspaceAndKillListeners } from "./care/remote.vibe"
+import { type RemoteHelpRequest, applyRemoteCallingPayload, applyScreenControl, liveCallWanted, remoteHandlers, syncMediaCallState, visibleRemotePointer, wireWorkspaceAndKillListeners } from "./care/remote.vibe"
 import { currentDocument, type RemotePointer } from "./care/screenControl.ts"
 import { wellnessHandlers } from "./care/wellness.vibe"
 import {
@@ -829,6 +829,7 @@ effect function hydrateCareFromEnclave(input: {
       return
     }
     try applyRemoteCallingPayload(remote, livekitRef, callingPayload)
+    try syncMediaCallState({ remote, music, videos })
   }
 
   if (isCurrent() && requestAllowed("/api/product/enclave/documents")) {
@@ -1551,7 +1552,7 @@ export const carePlatform = (
     }
 
     try wireWorkspaceAndKillListeners(
-      () => Effect.map(Ref.get(domainRef), (d) => d.remote),
+      () => Ref.get(domainRef),
       livekitRef,
       gate,
       scope,

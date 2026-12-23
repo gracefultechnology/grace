@@ -1,4 +1,5 @@
 // spec/app/surface.md, "Story: Use the website under Grace's controls"; spec/app/conversation.md, "Story: Talk or type without losing the conversation"; spec/app/accounts.md, "Story: Connect the email I already use"; spec/app/accounts.md, "Story: Choose what each email brings and take it off the tablet"; spec/app/email.md, "Story: Read an email and its original attachment"; spec/app/emailItem.md, "Story: Find and open the email I intend"; spec/app/emailItem.md, "Story: Delete a message and recover it safely"; spec/app/email.md, "Story: Write or reply and confirm before sending"; spec/app/email.md, "An email sent while offline waits in Outbox and goes once, by itself, when the tablet is back online"; spec/app/calendarView.md, "Story: Browse my calendar and open an exact occurrence"; spec/app/calendar.md, "Story: Add and correct an appointment or bill reminder"; spec/app/email.md, "A scam warning needs current evidence and holds that message's links"; spec/app/setup.md, "Story: Read the Google mail and calendar I connected"; spec/app/setup.md, "Story: Reach my household through my own account"; spec/shared/calling.md, "Story: Stop sharing at once and keep talking"; spec/concierge/homeServices.md, "Story: A problem at home pauses other visits and keeps the job that fixes it"; spec/kinds/nativeBridge.md, "Every native call targets one of Grace's 17 registered Capacitor plugins"
+import type { Call } from "@repo/shared"
 import { sentBy } from "../src/actors.auth.vibe"
 import { assert, it } from "@effect/vitest"
 import { Digest } from "effect/crypto"
@@ -9,6 +10,7 @@ import { googleRequest } from "../../../vendor/eliza/packages/cloud-worker/src/g
 import { approveSave, beginEdit, create, edit, initial as noEntry, noReminder, save, saveFailed, type Calendar } from "../gen/app__calendar.effect.vibe"
 import { canStoreCreated, initial as noView, storeCreated } from "../gen/app__calendarView.effect.vibe"
 import { Machine as AccountsMachine, machine as accountsMachine } from "../gen/app__accounts.effect.vibe"
+import { initial as musicInitial, type Music } from "../gen/app__music.effect.vibe"
 import { Machine as ProposalMachine } from "../gen/app__proposal.effect.vibe"
 import { Machine as SetupMachine, machine as setupMachine, tabletAccount } from "../gen/app__setup.effect.vibe"
 import { machine as workspacesMachine } from "../gen/app__workspace.effect.vibe"
@@ -1079,6 +1081,33 @@ it.live('LiveKit calling uses single capture, setMediaEnabled without reconnect,
         pointerWho: "anna",
         controllerAfterTouch: "senior",
         phaseAfterHangUp: "Ended",
+      }))
+    }
+  }, Effect.promise(() => server.close()))
+})
+
+it.live('A call that connects and ends from the other side reaches the tablet by itself: Music and Videos wait while it is on and play again after it (spec/shared/calling.md, "Story: Call someone from the tablet"; spec/app/music.md, "Story: Listen to the radio"; spec/app/videos.md, "Story: Watch what my family sent")', () => effect {
+  let calling: Record<string, unknown> = { phase: "Ringing", caller: "senior" }
+  const server = try tryPromise(() => startLoopbackEnclave((entry) =>
+    entry.url === "/api/product/enclave/calling" ? { payload: { ok: true, state: calling } } : undefined))
+  const enclave = createEnclaveClient(server.origin, "test-enclave-token")
+  const outgoing: Call = { ...liveCallWithAnna, phase: "Ringing", joined: ["senior"] }
+  const music: Music = { ...musicInitial, radioList: "Reached", playback: "Playing", station: musicInitial.stations[0].id }
+  try Effect.ensuring(effect {
+    provide Layer.provide(carePlatform(undefined, { videoCallingEnabled: true, enclave, call: outgoing, music, pollIntervalMs: 50 }), workspacesMachine()) {
+      const care = try CarePlatform
+      const heard = effect (wanted: Call["phase"]) => {
+        const seen = try Stream.runHead(Stream.filter(care.changes, (s) => s.remote.phase === wanted))
+        const { music: radio, videos } = Option.getOrThrow(seen)
+        return { radio: radio.playback, ringing: radio.ringing, radioInCall: radio.inCall, videosInCall: videos.inCall }
+      }
+      calling = { phase: "Live", caller: "senior", joined: ["senior", "anna"] }
+      const connected = try heard("Live")
+      calling = { phase: "Ended", endReason: "HungUp" }
+      const over = try heard("Ended")
+      try Effect.try(() => assert.deepStrictEqual({ connected, over }, {
+        connected: { radio: "PausedForCall", ringing: false, radioInCall: true, videosInCall: true },
+        over: { radio: "Loading", ringing: false, radioInCall: false, videosInCall: false },
       }))
     }
   }, Effect.promise(() => server.close()))
