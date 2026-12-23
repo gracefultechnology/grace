@@ -3462,6 +3462,19 @@ describe("develop-next Phase 2 external service and Grace Cloud Enclave emulator
     expect(docUpdateScopes.visibilityScope).toBe("CaregiverOnly");
     expect(docUpdateScopes.externalCallShareable).toBe(true);
 
+    const stationsUrl = `${base}/api/product/enclave/companion/stations`;
+    const stationsBefore = await fetch(stationsUrl, { headers: seniorHeaders });
+    expect(stationsBefore.status).toBe(200);
+    expect(await stationsBefore.json()).toMatchObject({ area: "stations", revision: 0 });
+    const stations = [{ id: "station-wbgo", name: "WBGO", genre: "", streamUrl: "https://wbgo.example/live", addedBy: "Lily" }];
+    const stationAdded = await fetch(stationsUrl, {
+      method: "POST",
+      headers: { ...seniorHeaders, "x-grace-actor-role": "FamilyMember" },
+      body: JSON.stringify({ action: "addStation", data: { stations }, expectedRevision: 0 }),
+    });
+    expect(stationAdded.status).toBe(200);
+    expect(await (await fetch(stationsUrl, { headers: seniorHeaders })).json()).toMatchObject({ revision: 1, data: { stations } });
+
     const docDeleteBadQuery = await fetch(`${base}/api/product/enclave/documents?id=doc-ins-1`, {
       method: "DELETE",
       headers: caregiverHeaders,

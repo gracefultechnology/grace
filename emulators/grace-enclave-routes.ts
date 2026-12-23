@@ -338,7 +338,6 @@ export function replyInviteLookup(code: string, state: GraceEnclaveEmulatorState
   });
 }
 
-const COMPANION_AREAS = new Set(["digest", "calendar", "services", "notifications", "pairing", "media", "stations"]);
 const SELF_PAIRING_ACTIONS = new Set(["joinCircle", "removeThisPhone", "photoStored", "skipPhoto", "notificationsAnswered", "skipNotifications", "askAgain", "cancelPairing"]);
 
 export function resolveAuditActor(role: EnclaveCallerRole): AuditActor | undefined {
@@ -811,6 +810,7 @@ export function initialCompanionSync(): EnclaveHouseholdState["companion"] {
     notifications: { revision: 0, data: {} },
     pairing: { revision: 0, data: {} },
     media: { revision: 0, data: {} },
+    stations: { revision: 0, data: {} },
   };
 }
 
@@ -3508,8 +3508,7 @@ export function handleCompanionAndPlatformRoutes(ctx: RouteContext): boolean {
   const companionPrefix = "/api/product/enclave/companion/";
   if (req.pathname.startsWith(companionPrefix)) {
     const area = req.pathname.slice(companionPrefix.length);
-    if (!COMPANION_AREAS.has(area)) return false;
-    const recordArea = hh.companion[area];
+    const recordArea = Object.hasOwn(hh.companion, area) ? hh.companion[area] : undefined;
     if (!recordArea) return false;
     const admin = session.actorRole === "SeniorOwner" || session.actorRole === "PrimaryCaregiver";
     const editor = session.actorRole === "CaregiverEditor";
