@@ -48,7 +48,7 @@ import { sentBy } from "../actors.auth.vibe"
 import { isVerifiedEnclavePayload, type EnclavePayload, type EnclaveSyncClient } from "../enclaveClient.vibe"
 import { dispatchAgentAction } from "../kinds/agentAction.vibe"
 import { recordMusicReceipt, recordVideosReceipt } from "../receipts.vibe"
-import { pendingRideFor, primaryHelperNameOf, type RideBookingDraft, type RunCareEffect } from "./model.vibe"
+import { pendingRideFor, primaryHelperNameOf, type PendingInvite, type RideBookingDraft, type RunCareEffect } from "./model.vibe"
 import { numberField as readNumber, stringField as readString, type ConciergeDispatchContext } from "./providers.vibe"
 import { medicineIdFor, type NewMedicineInput } from "./medicines.ts"
 import { readRecordRevision, readSavedStations, sameStations, savedStationsBody } from "./stations.ts"
@@ -124,6 +124,7 @@ export function circleHandlers(
   householdIdRef: Ref.Ref<string>,
   enclave: EnclaveSyncClient,
   run: RunCareEffect,
+  pendingInviteRef: Ref.Ref<PendingInvite | null>,
 ) {
   effect function recordAudit(category: "Auth" | "RemoteControl" | "Phi", actionCode: string) {
     const householdId = (try Ref.get(householdIdRef)) || "tablet"
@@ -166,15 +167,20 @@ export function circleHandlers(
           try enclave.postCircle({ action: "setScreenControl", memberId, allowed })
         }
       }, "Couldn’t update who can control your screen"),
+      // spec/shared/careCircle.md, "Story: Invite and verify members of the senior's care circle"
       inviteCircleMember: (memberId: string, name: string, role: ActorRole) => run(effect () => {
+        const reply = enclave.configured ? try enclave.postCircle({ action: "inviteMember", memberId, name, role }) : undefined
+        const code = typeof reply?.inviteToken === "string" ? reply.inviteToken : ""
+        if (code !== "") try Ref.set(pendingInviteRef, { memberId, name, code })
         try circle.invite(memberId, name, role, sharedSentBy("SeniorOwner"))
         try recordAudit("Auth", "circle.member.invited")
-        if (enclave.configured) {
-          try enclave.postCircle({ action: "inviteMember", memberId, name, role })
-        }
-      }, "Couldn’t invite that person"),
+      }, "Couldn’t invite that person. Please try again."),
+      dismissCircleInvite: () => run(effect () => {
+        try Ref.set(pendingInviteRef, null)
+      }),
       revokeCircleMember: (memberId: string) => run(effect () => {
         try circle.revoke(memberId, sharedSentBy("SeniorOwner"))
+        try Ref.update(pendingInviteRef, (invite) => invite?.memberId === memberId ? null : invite)
         try syncCircleToCalling()
         try recordAudit("Auth", "circle.member.revoked")
         if (enclave.configured) {

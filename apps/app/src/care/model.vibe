@@ -41,6 +41,8 @@ export type RideBookingDraft = {
   readonly purpose: TripPurpose
   readonly whenMin?: number
 }
+export type PendingInvite = { readonly memberId: string; readonly name: string; readonly code: string }
+
 export type CarePlatformSnapshot = {
   readonly remote: Call
   readonly livekit: LiveKitConnection | null
@@ -73,6 +75,7 @@ export type CarePlatformSnapshot = {
   readonly syncError: string | null
   readonly householdReach: HouseholdReach
   readonly pendingPairing: PendingCompanionJoin | null
+  readonly pendingInvite: PendingInvite | null
 }
 
 export type RefreshCare = (notice?: string | null) => CarePlatformSnapshot!!

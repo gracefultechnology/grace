@@ -754,9 +754,10 @@ async function expectShortcut(name: string) {
   return tile;
 }
 
-// spec/app/shell.md, "Story: Reach everyday tasks from Home"; spec/shared/calling.md, "Story: See video calling on Home"; spec/shared/careCircle.md, "Story: Choose who can call me, view my screen, and control my screen independently"
+// spec/app/shell.md, "Story: Reach everyday tasks from Home"; spec/shared/calling.md, "Story: See video calling on Home"; spec/shared/careCircle.md, "Story: Choose who can call me, view my screen, and control my screen independently"; spec/shared/careCircle.md, "Story: Invite and verify members of the senior's care circle"
 it("Default-OFF videoCallingEnabled hides Video calling, Benefits, and screen control while exposing tablet parity settings", async () => {
-  const enclave = fakeEnclave();
+  let refuseInvite = true;
+  const enclave = fakeEnclave(({ body }) => refuseInvite && body.includes('"inviteMember"') ? 503 : 200);
   await mountOnline({ native: false, care: seededCareBoundary(enclave.client) });
 
   await act(() => userEvent.click(page.getByRole("button", { name: "Page 2", exact: true })));
@@ -783,8 +784,20 @@ it("Default-OFF videoCallingEnabled hides Video calling, Benefits, and screen co
   await expect.element(page.getByText("Activity log")).toBeVisible();
 
   await act(() => userEvent.type(page.getByLabelText("Name"), "Claire"));
-  await act(() => userEvent.click(page.getByRole("button", { name: "Send invite" })));
-  await expect.element(page.getByText("Claire")).toBeVisible();
+  const getCode = page.getByRole("button", { name: "Get an invite code" });
+  await act(() => userEvent.click(getCode));
+  await expect.element(page.getByText("Couldn’t invite that person. Please try again.")).toBeVisible();
+  await expect.element(page.getByLabelText("Name")).toHaveValue("Claire");
+  expect(page.getByText("Claire", { exact: true }).query()).toBeNull();
+  refuseInvite = false;
+  await act(() => userEvent.click(getCode));
+  await expect.element(page.getByText(/^Give this code to Claire\./)).toBeVisible();
+  await expect.element(page.getByText("code-for-claire")).toBeVisible();
+  await expect.element(page.getByLabelText("Name")).toHaveValue("");
+  await act(() => userEvent.click(page.getByRole("button", { name: "Done", exact: true })));
+  await expect.element(page.getByText("code-for-claire")).not.toBeInTheDocument();
+  await expect.element(page.getByText("Claire", { exact: true })).toBeVisible();
+  await expect.element(page.getByText(/Remove and invite again to get a new code$/)).toBeVisible();
   await expect.element(page.getByText("circle member invited")).toBeVisible();
   expect(enclave.requests.some((r) => r.path === "/api/product/enclave/calling")).toBe(false);
 });

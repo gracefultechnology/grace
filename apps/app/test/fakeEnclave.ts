@@ -222,6 +222,11 @@ export function fakeEnclave(
         { status },
       );
     }
+    if (path === "/api/product/enclave/circle" && body.includes('"inviteMember"')) {
+      auditSeq += 1;
+      const { memberId } = JSON.parse(body) as { memberId: string };
+      return Response.json({ householdId: "household-1", action: "inviteMember", memberId, inviteToken: `code-for-${memberId}`, auditSeq }, { status: 201 });
+    }
     if (path.startsWith("/api/product/enclave/")) {
       auditSeq += 1;
       return Response.json({ ok: true, householdId: "household-1", auditSeq }, { status });

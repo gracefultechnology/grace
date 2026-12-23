@@ -19,7 +19,7 @@ import { enabled } from "../gen/app__workspace.ts";
 import { useSettingsNeedsYou } from "./needs.ts";
 import { appointmentWeekday, type HostedAppointment, hostedAppointmentDisplay } from "./calendarDisplay.ts";
 import { dayOf, relative } from "./calendar.vibe";
-import { primaryHelperNameOf } from "./carePlatform.vibe";
+import { type CarePlatformSnapshot, primaryHelperNameOf } from "./carePlatform.vibe";
 import { EmailAccounts } from "./EmailAccounts.tsx";
 import { GoogleConnection, GraceAccountSettings } from "./GraceAccountSettings.tsx";
 import { SpeechActions } from "./graceSpeech.vibe";
@@ -227,13 +227,26 @@ function TextSizePanel({ personName, owner, hostedAppointment, value, onChange }
   return <SettingsTextSize sizes={textSizeOptions} value={value} greeting={greeting} {...hostedPreview} onValueChange={onChange} />;
 }
 
-function InviteCareCircleSection({ knownIds }: { knownIds: readonly string[] }) {
+// spec/shared/careCircle.md, "Story: Invite and verify members of the senior's care circle"
+function InviteCareCircleSection({ knownIds, invite }: { knownIds: readonly string[]; invite: CarePlatformSnapshot["pendingInvite"] }) {
   const { run } = useCarePlatformActions();
   const [inviteName, setInviteName] = useState("");
+  const [refusal, setRefusal] = useState<string | null>(null);
+  const [inviting, setInviting] = useState(false);
   const [inviteRole, setInviteRole] = useState<ActorRole>("CaregiverEditor");
   return (
     <section aria-label="Invite to Care Circle" className="flex flex-col gap-3">
       <PageHeading level="section">Invite someone to help</PageHeading>
+      {invite ? (
+        <Panel role="status" className="flex flex-col gap-3">
+          <PageText>Give this code to {invite.name}. They type it in the Grace Companion app on their phone.</PageText>
+          <div className="select-text break-all text-title-sm leading-8 font-bold text-foreground">{invite.code}</div>
+          <div>
+            <Button variant="tinted" size="pill" onClick={() => void run((service) => service.dismissCircleInvite())}>Done</Button>
+          </div>
+        </Panel>
+      ) : null}
+      {refusal ? <Alert variant="caution">{refusal}</Alert> : null}
       <Panel className="flex flex-col gap-4">
         <div className="flex flex-col gap-1.5">
           <label htmlFor="invite-member-name" className="text-body font-bold text-foreground">Name</label>
@@ -266,16 +279,22 @@ function InviteCareCircleSection({ knownIds }: { knownIds: readonly string[] }) 
           <Button
             variant="prominent"
             size="pill"
-            disabled={inviteName.trim() === ""}
+            data-story={'spec/shared/careCircle.md, "Story: Invite and verify members of the senior\'s care circle"'}
+            data-quint="inviteMember"
+            disabled={inviting || inviteName.trim() === ""}
             onClick={() => {
               const clean = inviteName.trim();
               const slug = clean.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "member";
               const memberId = knownIds.includes(slug) ? `${slug}-${knownIds.length + 1}` : slug;
-              void run((service) => service.inviteCircleMember(memberId, clean, inviteRole));
-              setInviteName("");
+              setInviting(true);
+              void run((service) => service.inviteCircleMember(memberId, clean, inviteRole)).then(({ lastNotice }) => {
+                setInviting(false);
+                setRefusal(lastNotice);
+                if (lastNotice === null) setInviteName("");
+              });
             }}
           >
-            Send invite
+            Get an invite code
           </Button>
         </div>
       </Panel>
@@ -499,7 +518,7 @@ function PeopleWhoHelpPage() {
                 key={id}
                 leading={<Avatar name={person.name} size={48} />}
                 title={person.name}
-                subtitle={roleLabel(role)}
+                subtitle={care.pendingInvite?.memberId === id ? roleLabel(role) : `${roleLabel(role)} · Remove and invite again to get a new code`}
                 trailing={
                   <div className="flex items-center gap-2">
                     <SignalBadge tone="info" size="sm">Invited</SignalBadge>
@@ -514,7 +533,7 @@ function PeopleWhoHelpPage() {
         </section>
       ) : null}
 
-      <InviteCareCircleSection knownIds={circle.knownIds} />
+      <InviteCareCircleSection knownIds={circle.knownIds} invite={care.pendingInvite} />
       <SpendingLimitsSection helperName={helperName} />
       <ActivityLogSection />
 
