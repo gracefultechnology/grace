@@ -1289,3 +1289,22 @@ lemma lawAnsweringTheOnlyMessageReleasesThePage_ensures(s: WebsiteRequests, id: 
     assert ProofLib.Filter((r: WebsiteRequest) => (r.tab == after.selected), after.requests) == [];
   }
 }
+
+lemma FinishKeepsEachDownload(s: WebsiteRequests, id: int, ended: DownloadStatus, by_: WebsiteActor)
+  ensures |finishDownload(s, id, ended, by_).downloads| == |s.downloads|
+  ensures forall i :: 0 <= i < |s.downloads| ==> finishDownload(s, id, ended, by_).downloads[i] ==
+    (if s.downloads[i].id == id && s.downloads[i].status.Saving? then s.downloads[i].(status := ended) else s.downloads[i])
+{
+}
+
+lemma lawAFinishedDownloadSaysWhereItIsOrThatItFailed_ensures(s: WebsiteRequests, id: int, ended: DownloadStatus, by_: WebsiteActor)
+  ensures (lawAFinishedDownloadSaysWhereItIsOrThatItFailed(s, id, ended, by_) == true)
+{
+  if canFinishDownload(s, id, ended, by_) {
+    FinishKeepsEachDownload(s, id, ended, by_);
+    var after := finishDownload(s, id, ended, by_).downloads;
+    var i :| 0 <= i < |s.downloads| && s.downloads[i].id == id && s.downloads[i].status.Saving?;
+    assert after[i].id == id && after[i].status == ended;
+    assert after[i] in after;
+  }
+}
