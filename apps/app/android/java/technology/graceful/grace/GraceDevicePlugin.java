@@ -195,7 +195,7 @@ public class GraceDevicePlugin extends Plugin {
    if (wiped) {
     call.resolve(new JSObject()
      .put("keystoreDestroyed", true)
-     .put("localFilesErased", true)
+     .put("localFilesErased", GraceDeviceOwner.localFilesErased(context))
      .put("wipePhase", GraceDeviceOwner.wipePhase(context)));
    } else {
     call.reject("Keystore destruction failed before local wipe", "wipe_failed");

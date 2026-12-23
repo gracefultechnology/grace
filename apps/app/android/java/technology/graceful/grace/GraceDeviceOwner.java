@@ -209,15 +209,16 @@ public final class GraceDeviceOwner extends DeviceAdminReceiver {
   if (!keystoreDestroyed) return false;
   hardeningPrefs(app).edit()
    .putBoolean(KEY_KEYSTORE_DESTROYED, true)
+   .putBoolean(KEY_LOCAL_FILES_ERASED, false)
    .putString(KEY_WIPE_PHASE, "KeystoreDestroyedPhase")
    .apply();
-  eraseAllLocalGraceFiles(app);
-  hardeningPrefs(app).edit()
-   .putBoolean(KEY_KEYSTORE_DESTROYED, true)
-   .putBoolean(KEY_LOCAL_FILES_ERASED, true)
-   .putString(KEY_WIPE_PHASE, "FullyWipedPhase")
-   .apply();
-  app.sendBroadcast(new Intent(ACTION_REMOTE_WIPE_COMPLETED).setPackage(app.getPackageName()));
+  if (eraseAllLocalGraceFiles(app)) {
+   hardeningPrefs(app).edit()
+    .putBoolean(KEY_LOCAL_FILES_ERASED, true)
+    .putString(KEY_WIPE_PHASE, "FullyWipedPhase")
+    .apply();
+   app.sendBroadcast(new Intent(ACTION_REMOTE_WIPE_COMPLETED).setPackage(app.getPackageName()));
+  }
   if (manages(app)) {
    DevicePolicyManager policy = app.getSystemService(DevicePolicyManager.class);
    if (policy != null) {
@@ -250,14 +251,36 @@ public final class GraceDeviceOwner extends DeviceAdminReceiver {
   }
  }
 
- private static void eraseAllLocalGraceFiles(Context context) {
-  deleteTree(new File(context.getFilesDir(), "records"));
-  deleteTree(new File(context.getFilesDir(), "reminders"));
-  deleteTree(new File(context.getFilesDir(), "calendar-reminder-bindings"));
-  deleteTree(new File(context.getFilesDir(), "files"));
-  deleteTree(new File(context.getNoBackupFilesDir(), "standalone-password-account"));
-  deleteTree(new File(context.getNoBackupFilesDir(), "password-account"));
-  deleteTree(new File(context.getCacheDir(), "grace-capture"));
+ // spec/platform/deviceHardening.md, "Story: Enforce two-tier tablet auto-lock and Keystore-first remote crypto-wipe"
+ static boolean eraseAllLocalGraceFiles(Context context) {
+  File files = context.getFilesDir();
+  File kept = context.getNoBackupFilesDir();
+  File cache = context.getCacheDir();
+  File[] hers = {
+   new File(files, "records"),
+   new File(files, "reminders"),
+   new File(files, "calendar-reminder-bindings"),
+   new File(files, "files"),
+   new File(kept, "grace-files"),
+   new File(kept, "payment-cards"),
+   new File(kept, "tablet-alarm-times"),
+   new File(kept, "standalone-password-account"),
+   new File(kept, "password-account"),
+   new File(kept, "eliza-cloud-device-account"),
+   new File(kept, "shared-cloud-account-" + BuildConfig.CLOUD_PROFILE),
+   new File(cache, "grace-file-cache"),
+   new File(cache, "grace-capture")
+  };
+  boolean erased = true;
+  for (File folder : hers) {
+   deleteTree(folder);
+   if (folder.exists()) erased = false;
+  }
+  return erased;
+ }
+
+ static boolean localFilesErased(Context context) {
+  return context != null && hardeningPrefs(context).getBoolean(KEY_LOCAL_FILES_ERASED, false);
  }
 
  private static void deleteTree(File target) {
