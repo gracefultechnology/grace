@@ -63,9 +63,9 @@ import {
   loadCareCircleState,
   loadHouseholdParity,
   loadLatestMerkleBatch,
+  loadOwnJoin,
   loadPhiEnclaveState,
   loadPushTokens,
-  loadWaitingJoin,
   persistCircleAccept,
   persistCircleEditorProposal,
   persistCircleHouseholdSettings,
@@ -98,20 +98,20 @@ export effect function handleHealth(env: EnclaveEnv, db: EnclaveDbClient, accoun
     db,
     account,
     (caller, tx) => effect {
-      const waiting = caller.memberStatus === "ActiveMember" ? undefined : try loadWaitingJoin(tx, caller)
+      const ownJoin = caller.actorRole === "SeniorOwner" ? undefined : try loadOwnJoin(tx, caller)
       const rlsRow = (try dbQuery(tx, "SELECT current_setting('app.current_household_id', true) AS active_household, current_setting('app.current_actor_role', true) AS active_role")).rows[0]
       const activeRls = typeof rlsRow?.active_household === "string" ? rlsRow.active_household : ""
       const activeRole = typeof rlsRow?.active_role === "string" ? rlsRow.active_role : ""
-      return { caller, waiting, activeRls, activeRole }
+      return { caller, ownJoin, activeRls, activeRole }
     },
     { lock: "shared", admitWaiting: true },
   )
   // spec/companion/index.md, "Story: Join Margaret's circle"
-  if (result.waiting !== undefined) {
+  if (result.caller.memberStatus !== "ActiveMember") {
     return enclaveJson(200, {
       status: "ok",
       zoneMode: env.ENCLAVE_ZONE_MODE ?? "two-zone-hipaa",
-      waitingForHerYes: result.waiting,
+      waitingForHerYes: result.ownJoin,
     })
   }
   const allZoneOneVerified = ZONE_ONE_BAA_ENDPOINTS.every((ep) => isEndpointZoneOneBaa(ep))
@@ -123,6 +123,7 @@ export effect function handleHealth(env: EnclaveEnv, db: EnclaveDbClient, accoun
     householdId: result.caller.householdId,
     memberId: result.caller.memberId,
     actorRole: result.caller.actorRole,
+    ...(result.ownJoin !== undefined ? { joined: result.ownJoin } : {}),
     hdekStatus: result.caller.hdekStatus,
     rlsEnforced: result.activeRls === result.caller.householdId && result.activeRole.length > 0,
     rlsActiveHousehold: result.activeRls,

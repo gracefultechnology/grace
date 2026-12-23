@@ -546,7 +546,7 @@ effect function inviteOffer(
     grants: {
       call: true,
       screen: readBool(row, "can_view_screen", false),
-      help: readBool(row, "can_control_screen", false),
+      help: readBool(row, "can_view_screen", false) && readBool(row, "can_control_screen", false),
       calendar: role === "PrimaryCaregiver" || role === "CaregiverEditor" || role === "FamilyMember" || role === "CareHelper",
       alerts: role === "PrimaryCaregiver" || role === "CaregiverEditor",
     },
@@ -1202,7 +1202,7 @@ export effect function persistCircleJoinAnswer(
   }
 }
 
-export effect function loadWaitingJoin(db: EnclaveDbQueryable, caller: ResolvedCaller) {
+export effect function loadOwnJoin(db: EnclaveDbQueryable, caller: ResolvedCaller) {
   const row = (try dbQuery(
     db,
     "SELECT invited_by, can_view_screen, can_control_screen FROM grace_care_circle_members WHERE household_id = $1 AND member_id = $2",

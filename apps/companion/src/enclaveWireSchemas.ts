@@ -162,20 +162,23 @@ export const EnclaveDocumentsGetSchema = Schema.Struct({
   documents: Schema.Array(EnclaveDocumentRowSchema),
 });
 
+const EnclaveJoinSchema = Schema.Struct({
+  householdId: Schema.String,
+  memberId: Schema.String,
+  role: Schema.String,
+  invitedBy: Schema.String,
+  firstName: Schema.String,
+  grants: CompanionSchemas.ValidGrants,
+});
+
 export const EnclaveHealthResponseSchema = Schema.Struct({
   status: Schema.optionalKey(Schema.String),
   zoneMode: Schema.optionalKey(Schema.String),
   householdId: Schema.optionalKey(Schema.String),
   memberId: Schema.optionalKey(Schema.String),
   actorRole: Schema.optionalKey(Schema.String),
-  waitingForHerYes: Schema.optionalKey(Schema.Struct({
-    householdId: Schema.String,
-    memberId: Schema.String,
-    role: Schema.String,
-    invitedBy: Schema.String,
-    firstName: Schema.String,
-    grants: CompanionSchemas.ValidGrants,
-  })),
+  waitingForHerYes: Schema.optionalKey(EnclaveJoinSchema),
+  joined: Schema.optionalKey(EnclaveJoinSchema),
 });
 
 export const EnclaveErrorBodySchema = Schema.Struct({

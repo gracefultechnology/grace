@@ -2879,6 +2879,7 @@ it.effect(
       let tabletAnsweredYes = false
       let identityStatus = 200
       let waitingForHerYes = false
+      const removedPhones: unknown[] = []
 
       const readJsonBody = (req: HttpClientRequest.HttpClientRequest): Record<string, unknown> => {
         if (req.body._tag !== "Uint8Array") return {}
@@ -3017,17 +3018,14 @@ it.effect(
             return jsonReply(req, { error: "care_circle_membership_denied", reason: "care_circle_member_revoked" }, 403)
           }
 
+          const join = {
+            ...membership,
+            invitedBy: "Margaret",
+            firstName: "Margaret",
+            grants: { call: true, screen: false, help: false, calendar: true, alerts: true },
+          }
           if (waitingForHerYes && url.pathname === "/api/product/enclave/health") {
-            return jsonReply(req, {
-              status: "ok",
-              zoneMode: "two-zone-hipaa",
-              waitingForHerYes: {
-                ...membership,
-                invitedBy: "Margaret",
-                firstName: "Margaret",
-                grants: { call: true, screen: false, help: false, calendar: true, alerts: true },
-              },
-            }, 200)
+            return jsonReply(req, { status: "ok", zoneMode: "two-zone-hipaa", waitingForHerYes: join }, 200)
           }
           if (url.pathname === "/api/product/enclave/health") {
             return jsonReply(
@@ -3038,9 +3036,15 @@ it.effect(
                 householdId: membership.householdId,
                 memberId: membership.memberId,
                 actorRole: membership.role,
+                joined: join,
               },
               200,
             )
+          }
+          if (body.action === "removeThisPhone") {
+            removedPhones.push(body.data)
+            const { deviceId: removedDeviceId } = body.data as Record<string, unknown>
+            return jsonReply(req, { ...membership, removedDeviceId, area: "pairing", revision: 3, data: {} }, 200)
           }
 
           if (url.pathname === "/api/product/enclave/companion/pairing" && req.method === "POST" && body.action === "lookupInvite") {
@@ -3265,12 +3269,46 @@ it.effect(
         waitingForHerYes = false
         tabletAnsweredYes = true
         const answered = try shell.pollPairingApproval()
-        try shell.skipPairingNotifications("Mom")
+        try shell.requestPairingNotifications("Mom")
         const letIn = [(try sessionSvc.get()).kind, (try pairing.get()).stage]
         try Effect.try(() => {
           assert.deepStrictEqual([reopened, answeredTooSoon, answered], [true, false, true])
           assert.deepStrictEqual(whileWaiting, ["NotConnected", "AwaitingSeniorYes", "Margaret"])
           assert.deepStrictEqual(letIn, ["Connected", "Paired"])
+        })
+      }
+
+      // spec/companion/index.md, "Remove this phone forgets the circle, and the household can end the session"
+      const thisPhone = { deviceId: "companion-device", householdId: "hh-1", memberId: "editor_susan" }
+      const keptOnPhone = secureStoredSession
+      provide makeIdentityAppLayer() {
+        const shell = try CompanionShell
+        const sessionSvc = try CompanionSession
+        const pairing = try PairingMachine
+        try shell.bootstrapIdentity()
+        const relaunched = [(try sessionSvc.get()).kind, (try pairing.get()).stage, (try pairing.get()).firstName]
+        try shell.removeThisPhone()
+        const removed = [(try sessionSvc.get()).kind, (try pairing.get()).stage]
+        const removedByButton = removedPhones.splice(0)
+        try Effect.try(() => {
+          assert.deepStrictEqual(relaunched, ["Connected", "Paired", "Margaret"])
+          assert.deepStrictEqual(removed, ["NotConnected", "Unpaired"])
+          assert.deepStrictEqual(removedByButton, [thisPhone])
+          assert.strictEqual(secureStoredSession, null)
+        })
+      }
+      secureStoredSession = keptOnPhone
+      provide makeIdentityAppLayer() {
+        const shell = try CompanionShell
+        const pairing = try PairingMachine
+        try shell.bootstrapIdentity()
+        try shell.signOutAccount()
+        const signedOut = (try pairing.get()).stage
+        try shell.verifySignInEmailCode("susan@example.com", "654321")
+        const signedBackIn = (try pairing.get()).stage
+        try Effect.try(() => {
+          assert.deepStrictEqual([signedOut, signedBackIn], ["Unpaired", "Paired"])
+          assert.deepStrictEqual(removedPhones, [thisPhone])
         })
       }
     },

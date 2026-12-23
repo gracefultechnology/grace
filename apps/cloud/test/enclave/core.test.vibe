@@ -2723,6 +2723,8 @@ describe(`Pass 6 Enclave routes: CareCircle Pass 6, Calling, all 6 Concierge ver
       try expectDeep((try familyPairs("askAgain")).status, 200)
       try expectDeep((try seniorAnswers("fam_rbac", true)).status, 200)
       try expectDeep((try digest()).status, 200)
+      const joinedHealth = try callEnclave("GET", "/api/product/enclave/health", undefined, asFamily)
+      try expectDeep([joinedHealth.body.waitingForHerYes, joinedHealth.body.joined], [undefined, waitingHealth.body.waitingForHerYes])
       try expectDeep((try seniorAnswers("nobody", true)).status, 409)
 
       const strayInvite = try callEnclave("POST", "/api/product/enclave/circle", { action: "invite", memberId: "stray_rbac", name: "Bo", role: "FamilyMember" })

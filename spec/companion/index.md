@@ -376,7 +376,7 @@ pure val memberIdValues = Set("", "senior", "primary", "editor1")
 
 ### The Companion is paired only after her own yes on her tablet, after the photo step
 
-Join creates a passkey bound to the invite and goes to the photo step, so that her tablet shows a face she knows when it asks her. Taking a photo or choosing Later then waits for her. Only her answer on her own tablet moves the phone on: yes to notifications, Not now to a page with **Call her phone**, **Ask again** and **Close**. Ask again works once. Close, or cancelling while waiting, forgets the invite and withdraws from the circle. Until her yes the household shows and tells this phone nothing of hers. An app opened again while she has not said yes goes back to waiting for her.
+Join creates a passkey bound to the invite and goes to the photo step, so that her tablet shows a face she knows when it asks her. Taking a photo or choosing Later then waits for her. Only her answer on her own tablet moves the phone on: yes to notifications, Not now to a page with **Call her phone**, **Ask again** and **Close**. Ask again works once. Close, or cancelling while waiting, forgets the invite and withdraws from the circle. Until her yes the household shows and tells this phone nothing of hers. An app opened again while she has not said yes goes back to waiting for her. An app opened again, or signed in to again, after her yes is paired at once: the household confirms the membership she said yes to, and nobody is asked again.
 
 ```quint
 pure def canJoinCircle(p: CompanionPairing, by: PairingActor): bool =
@@ -410,6 +410,12 @@ pure def canResumeWaiting(p: CompanionPairing, code: str, inviter: str, name: st
 pure def resumeWaiting(p: CompanionPairing, code: str, inviter: str, name: str, grants: Grants, by: PairingActor): CompanionPairing =
   { ...openInvite(p, code, inviter, name, grants, by), stage: AwaitingSeniorYes, joinedWithPasskey: true }
 
+pure def canRestorePairing(p: CompanionPairing, code: str, inviter: str, name: str, grants: Grants, by: PairingActor): bool =
+  canOpenInvite(p, code, inviter, name, grants, by)
+
+pure def restorePairing(p: CompanionPairing, code: str, inviter: str, name: str, grants: Grants, by: PairingActor): CompanionPairing =
+  { ...openInvite(p, code, inviter, name, grants, by), stage: Paired, joinedWithPasskey: true, seniorSaidYes: true }
+
 pure def isPastSeniorYes(stage: PairingStep): bool =
   stage == NotificationsStep or stage == Paired
 
@@ -419,11 +425,16 @@ pure def alwaysPairedOnlyAfterSeniorYes(p: CompanionPairing): bool =
   (not(isPastSeniorYes(p.stage)) implies not(p.seniorSaidYes))
 
 pure def stepSeniorYesOnlyFromHerTablet(before: CompanionPairing, via: str, after: CompanionPairing): bool =
-  (not(isPastSeniorYes(before.stage)) and isPastSeniorYes(after.stage)) implies via == "seniorAnswerJoin"
+  (not(isPastSeniorYes(before.stage)) and isPastSeniorYes(after.stage)) implies
+    (via == "seniorAnswerJoin" or via == "restorePairing")
 
 pure def lawCaregiverCannotApproveOwnJoin(p: CompanionPairing, yes: bool): bool =
   not(canSeniorAnswerJoin(p, yes, CaregiverTap)) and not(canSeniorAnswerJoin(p, yes, EnclaveRelay)) and
   not(canSeniorAnswerJoin(p, yes, PhoneOs))
+
+pure def lawOnlyTheHouseholdRestoresAPairing(p: CompanionPairing, code: str, inviter: str, name: str, grants: Grants): bool =
+  not(canRestorePairing(p, code, inviter, name, grants, CaregiverTap)) and
+  not(canRestorePairing(p, code, inviter, name, grants, PhoneOs))
 
 pure def lawAskAgainOnlyOnce(p: CompanionPairing): bool =
   p.askAgainUsed implies not(canAskAgain(p, CaregiverTap))
@@ -486,7 +497,7 @@ pure def stepNotificationsOnOnlyFromTheSystem(before: CompanionPairing, via: str
 
 ### Remove this phone forgets the circle, and the household can end the session
 
-My page ends with **Remove this phone** ("You'll need a new invite to come back"). It, or the household revoking this phone, returns the Companion to unpaired, with nothing of hers kept.
+My page ends with **Remove this phone** ("You'll need a new invite to come back"). It, or the household revoking this phone, returns the Companion to unpaired, with nothing of hers kept. Signing out also stops her alerts on this phone.
 
 ```quint
 pure def canRemoveThisPhone(p: CompanionPairing, by: PairingActor): bool =
@@ -558,6 +569,9 @@ pure val eval_witness_canRemoveThisPhone = (
 
 pure val eval_witness_canResumeWaiting =
   ("resumeWaiting", "JOIN42", "Susan", "Margaret", { call: true, screen: false, help: false, calendar: false, alerts: false }, EnclaveRelay)
+
+pure val eval_witness_canRestorePairing =
+  ("restorePairing", "JOIN42", "Susan", "Margaret", { call: true, screen: false, help: false, calendar: false, alerts: false }, EnclaveRelay)
 
 pure val eval_witness_canSyncCompanionVideoCalling = ("syncCompanionVideoCalling", true, EnclaveRelay)
 

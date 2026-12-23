@@ -8,6 +8,7 @@ import {
   canOpenInvite,
   canResumeWaiting,
   canRemoveThisPhone,
+  canRestorePairing,
   canRevokeSession,
   canSeniorAnswerJoin,
   canSkipNotifications,
@@ -121,6 +122,13 @@ effect function syncPairCompanionIfNeeded(
   }
 }
 
+// spec/companion/index.md, "Remove this phone forgets the circle, and the household can end the session"
+function alertsPhone(session: HouseholdSession) {
+  return session.kind === "Connected" && session.pushDeviceId
+    ? { deviceId: session.pushDeviceId, householdId: session.householdId, memberId: session.memberId }
+    : undefined
+}
+
 interface PairingActionContext {
   readonly sessionSvc: CompanionSession.Shape
   readonly resetter: HouseholdResetter.Shape
@@ -213,6 +221,13 @@ effect function applySessionHealthAndRestore(
     }
     try installSession(ctx, nextSession)
     try savePersistedCompanionSession(ctx.bridge, nextSession)
+    const sender = health.enclaveAck === undefined ? undefined : enclaveRelayAckSender(health.enclaveAck)
+    if (health.joined !== undefined && sender !== undefined) {
+      const { memberId: code, invitedBy: inviter, firstName: name, grants } = health.joined
+      if (canRestorePairing(try ctx.pairing.get(), code, inviter, name, grants, sender)) {
+        ctx.pairing.send({ type: "restorePairing", code, inviter, name, grants }, sender) catch effect () => undefined
+      }
+    }
     return true
   }
   return false
@@ -289,6 +304,8 @@ function makeIdentityActions(
     const restoredFromServer = try applySessionHealthAndRestore(ctx, accountId, nextIdentity.accessToken, resumeWaiting)
     if (restoredFromServer) {
       try ctx.hydrateHousehold()
+    } else if ((try ctx.sessionSvc.get()).kind === "Connected") {
+      uncheckedIdentity = nextIdentity
     }
     return true
   }
@@ -332,6 +349,10 @@ function makeIdentityActions(
       const identity = try sync(() => ctx.identityStore.get())
       const current = try ctx.sessionSvc.get()
       const token = identity.accessToken ?? (current.kind === "Connected" ? current.sessionToken : undefined)
+      const data = alertsPhone(current)
+      if (data !== undefined) {
+        ctx.enclave.syncPairing({ action: "removeThisPhone", data }) catch effect () => undefined
+      }
       ctx.identityClient.logout(token) catch effect () => undefined
       const providers = identity.providers
       try sync(() => ctx.identityStore.set({ ...INITIAL_IDENTITY_SESSION, providers }))
@@ -634,10 +655,7 @@ export function makePairingActions(
       const by = caregiverTapSender()
       try ensureAllowed(draft.activeInvite === invite && canRemoveThisPhone(current, by), "This phone isn't paired yet.")
       const session = try sessionSvc.get()
-      const data = session.kind === "Connected" && session.pushDeviceId
-        ? { deviceId: session.pushDeviceId, householdId: session.householdId, memberId: session.memberId }
-        : {}
-      const ack = try enclave.syncPairing({ action: "removeThisPhone", data })
+      const ack = try enclave.syncPairing({ action: "removeThisPhone", data: alertsPhone(session) ?? {} })
       try ensureAllowed(enclaveRelayAckSender(ack) !== undefined, "Couldn’t confirm this phone was removed.")
       if ((try sessionSvc.get()) !== session || draft.activeInvite !== invite) return
       const proven = try pairing.send({ type: "removeThisPhone" }, by)

@@ -479,7 +479,7 @@ export interface EnclavePairingSnapshot {
   readonly enclaveAck: EnclaveAck
 }
 
-export interface EnclaveWaitingJoin {
+export interface EnclaveJoin {
   readonly householdId: string
   readonly memberId: string
   readonly role: CaregiverRole
@@ -494,7 +494,8 @@ export interface EnclaveHealthSnapshot {
   readonly householdId?: string
   readonly memberId?: string
   readonly actorRole?: CaregiverRole
-  readonly waiting?: EnclaveWaitingJoin
+  readonly waiting?: EnclaveJoin
+  readonly joined?: EnclaveJoin
   readonly enclaveAck?: EnclaveAck
   readonly raw: Readonly<Record<string, unknown>>
 }
@@ -1446,8 +1447,10 @@ function makeEnclaveServicesAndOperatorMethods(origin: string, transport: Enclav
             ...(value.memberId !== undefined && value.memberId.trim() !== "" ? { memberId: value.memberId.trim() } : {}),
             ...(actorRole !== undefined ? { actorRole } : {}),
             ...(value.waitingForHerYes !== undefined && waitingRole !== undefined
-              ? { waiting: { ...value.waitingForHerYes, role: waitingRole }, enclaveAck: mintEnclaveAck(endpoint) }
+              ? { waiting: { ...value.waitingForHerYes, role: waitingRole } }
               : {}),
+            ...(value.joined !== undefined && actorRole !== undefined ? { joined: { ...value.joined, role: actorRole } } : {}),
+            enclaveAck: mintEnclaveAck(endpoint),
             raw,
           }
         },

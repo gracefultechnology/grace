@@ -674,19 +674,16 @@ async function forwardZoneTwoVendor(
 export function handleHealthRoute(ctx: RouteContext): boolean {
   if (ctx.req.method !== "GET" || ctx.req.pathname !== "/api/product/enclave/health") return false;
   const self = ctx.hh.circleMembers[ctx.session.memberId];
+  const join = self === undefined || self.role === "SeniorOwner" ? undefined : {
+    householdId: ctx.hh.householdId,
+    memberId: self.memberId,
+    role: self.role,
+    invitedBy: "Margaret",
+    firstName: "Margaret",
+    grants: { call: true, screen: self.canViewScreen, help: self.canViewScreen && self.canControlScreen, calendar: true, alerts: self.role === "PrimaryCaregiver" || self.role === "CaregiverEditor" },
+  };
   if (self?.status === "WaitingForHerYes") {
-    ctx.reply(200, {
-      status: "ok",
-      zoneMode: "two-zone-hipaa",
-      waitingForHerYes: {
-        householdId: ctx.hh.householdId,
-        memberId: self.memberId,
-        role: self.role,
-        invitedBy: "Margaret",
-        firstName: "Margaret",
-        grants: { call: true, screen: self.canViewScreen, help: self.canControlScreen, calendar: true, alerts: self.role === "PrimaryCaregiver" || self.role === "CaregiverEditor" },
-      },
-    });
+    ctx.reply(200, { status: "ok", zoneMode: "two-zone-hipaa", waitingForHerYes: join });
     return true;
   }
   ctx.reply(200, {
@@ -694,6 +691,7 @@ export function handleHealthRoute(ctx: RouteContext): boolean {
     zoneMode: "two-zone-hipaa",
     enclaveHostZone: "zone-1-aws-alb",
     householdId: ctx.hh.householdId,
+    ...(self?.status === "ActiveMember" && join !== undefined ? { joined: join } : {}),
     actorRole: ctx.session.actorRole,
     hdekStatus: ctx.hh.hdekStatus,
     rlsEnforced: true,
