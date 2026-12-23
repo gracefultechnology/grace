@@ -29,11 +29,14 @@ import { machine as websiteRequests } from "../gen/app__websiteRequests.effect.v
 import { Machine as Workspaces, needsAgent } from "../gen/app__workspace.effect.vibe"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import { accounts, signIns } from "./accounts.vibe"
+import { microsoftConnector } from "./microsoft.vibe"
+import type { MicrosoftPlugin } from "./microsoftPlugin.ts"
 import { calendarFeeds, calendars } from "./calendar.vibe"
 import { agent } from "./actions.vibe"
 import { guidedRecovery } from "./guidedRecovery.vibe"
 import { browserGuide, type GuideDecision } from "./browserGuide.vibe"
-import { browserCalendarLocks, connector, SignInPage } from "./connector.vibe"
+import { connector } from "./cloudConnector.vibe"
+import { browserCalendarLocks, SignInPage } from "./connector.vibe"
 import { type CloudLink, conversation } from "./conversation.vibe"
 import { fileStorage, library } from "./files.vibe"
 import { instances, reading } from "./instances.vibe"
@@ -156,12 +159,15 @@ const untraced = Layer.succeed(HttpClient.TracerPropagationEnabled, false)
 
 const tabletStorage = KeyValueStore.layerStorage(() => webView.window.localStorage)
 const linked = (cloud: CloudLink) => Layer.mergeAll(Layer.provide(connector(cloud, browserCalendarLocks(webView.window.navigator)), Layer.merge(signInPage, tabletStorage)), untraced)
+const onTablet = (microsoft: MicrosoftPlugin) => Layer.mergeAll(Layer.provide(microsoftConnector(microsoft, browserCalendarLocks(webView.window.navigator)), tabletStorage), untraced)
+const connected = (hidden: () => boolean) => Layer.mergeAll(reading(hidden), signIns(hidden), mailing, Layer.provideMerge(calendarFeeds, calendars(true)))
 
-const services = (cloud: CloudLink | undefined) => cloud === undefined
-  ? Layer.mergeAll(signIns, calendars(false))
-  : Layer.provide(Layer.mergeAll(reading(() => webView.hidden()), signIns, mailing, Layer.provideMerge(calendarFeeds, calendars(true))), linked(cloud))
+const services = (cloud: CloudLink | undefined, microsoft: MicrosoftPlugin | undefined, hidden = () => webView.hidden()) =>
+  cloud !== undefined ? Layer.provide(connected(hidden), linked(cloud))
+    : microsoft !== undefined ? Layer.provide(connected(hidden), onTablet(microsoft))
+      : Layer.mergeAll(signIns(hidden), calendars(false))
 
-type TabletPlatform = { native: boolean; onboarding?: boolean; cloud?: CloudLink; enclaveOrigin?: string; wake?: WakePort; account?: AccountBridge; agent?: EmbeddedAgent; localPii?: LocalPiiPort; files?: FilesPort; preferences?: PreferenceRecords; waitingReminders?: ReminderRecords; keptReminders?: KeptReminderRecords; keptAppointments?: KeptAppointmentRecords; display?: PreferenceDevice; reminders?: ReminderPlugin; vault?: PasswordVault; backup?: PasswordBackupPlugin; privateView?: PrivateViewPlugin; care?: CareBoundary; updater?: GraceUpdaterPlugin }
+type TabletPlatform = { native: boolean; onboarding?: boolean; cloud?: CloudLink; enclaveOrigin?: string; wake?: WakePort; account?: AccountBridge; microsoft?: MicrosoftPlugin; agent?: EmbeddedAgent; localPii?: LocalPiiPort; files?: FilesPort; preferences?: PreferenceRecords; waitingReminders?: ReminderRecords; keptReminders?: KeptReminderRecords; keptAppointments?: KeptAppointmentRecords; display?: PreferenceDevice; reminders?: ReminderPlugin; vault?: PasswordVault; backup?: PasswordBackupPlugin; privateView?: PrivateViewPlugin; care?: CareBoundary; updater?: GraceUpdaterPlugin }
 
 export function application(plugin: SurfacePlugin | undefined, wifi?: WiFiPlugin, host: (TabletPlatform | CloudLink) & { guideDecision?: GuideDecision; guidedTasks?: GuidedTaskRecords } = { native: false }, vault?: PasswordVault, backup?: PasswordBackupPlugin) {
   const platform = "native" in host ? host : { native: false }
@@ -190,7 +196,7 @@ export function application(plugin: SurfacePlugin | undefined, wifi?: WiFiPlugin
   const cared = Layer.provideMerge(Layer.provide(carePlatform(platform.privateView ?? privateViewPlugin, platform.care, activeReminders, platform.native ? platform.waitingReminders ?? reminderRecords : undefined, platform.native ? platform.keptReminders ?? keptReminderRecords : undefined), tabletStorage), walked)
   const noticed = Layer.provideMerge(Layer.provide(notices(wifi, activeReminders, platform.native ? platform.display ?? preferenceDevice : undefined), tabletStorage), cared)
   const deviceAccount = platform.native || platform.account !== undefined
-  const shell = Layer.provideMerge(Layer.mergeAll(pageHost, started(platform.onboarding === true), persistPreferences(records), connectivity(wifi), keyboard(plugin), services(cloud), browserGuide(platform.native, host.guideDecision), graceAccount(deviceAccount, cloud !== undefined, platform.account), passwords(platform.vault ?? vault, platform.backup ?? backup, platform.display ?? preferenceDevice, platform.native ? platform.privateView : undefined)), noticed)
+  const shell = Layer.provideMerge(Layer.mergeAll(pageHost, started(platform.onboarding === true), persistPreferences(records), connectivity(wifi), keyboard(plugin), services(cloud, platform.native ? platform.microsoft : undefined), browserGuide(platform.native, host.guideDecision), graceAccount(deviceAccount, cloud !== undefined, platform.account), passwords(platform.vault ?? vault, platform.backup ?? backup, platform.display ?? preferenceDevice, platform.native ? platform.privateView : undefined)), noticed)
   const managed = Layer.provideMerge(Layer.mergeAll(managedReads(deviceAccount, platform.native ? platform.keptAppointments ?? keptAppointmentRecords : undefined), applyDeviceChoices(platform.native ? platform.display ?? preferenceDevice : undefined), fileLibrary(activeAccount), localPii(platform.agent, platform.localPii, platform.privateView ?? privateViewPlugin, platform.vault ?? vault)), shell)
   const controlled = Layer.provideMerge(conversation(cloud ?? (platform.native || platform.agent !== undefined ? undefined : "browser")), Layer.provideMerge(healthGuard, Layer.provideMerge(replyControls, Layer.provideMerge(agent, managed))))
   const speaking = Layer.provideMerge(graceSpeech(platform.native, platform.wake ?? (platform.native ? wakePlugin : undefined)), controlled)

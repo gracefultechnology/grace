@@ -40,7 +40,7 @@ export const meta: ComponentMeta<ProviderGridProps> = {
       const canvas = within(canvasElement);
       graceAccount.mockClear();
       await expect(canvas.getAllByRole("button").map((button) => button.textContent)).toEqual([expect.stringContaining("Gmail"), "Ask Grace"]);
-      await expect(canvas.getByText("Also Hotmail, Live and MSN · Not ready yet")).toBeTruthy();
+      await expect(canvas.getByText("Also Hotmail, Live, MSN and Microsoft 365 · Not ready yet")).toBeTruthy();
       await expect(canvas.getAllByText(/Not ready yet$/)).toHaveLength(5);
       await expect(canvas.getByText("If yours isn’t ready yet, you can still read it on its own website.")).toBeTruthy();
       await userEvent.click(canvas.getByRole("button", { name: /Gmail/ }));

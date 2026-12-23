@@ -643,12 +643,23 @@ revision, occupied ID or repeated receipt cannot replace an entry.
 
 If the create reply is lost, Grace keeps the original request. Under the
 same account grant, approving the same details again or reopening the
-calendar lets Grace ask Google for that request’s receipt. A provider
-without that guarantee leaves the appointment pending. Changed details or
-a replacement grant also leave it pending. Other provider appointments
-can still appear with their own details while recovery is unavailable.
+calendar lets Grace find out what became of it. Google answers the same
+request with the same receipt. Microsoft lets Grace look for the
+appointment that request made; when it is there Grace uses it, and when it
+is not Grace sends the same request again, which Microsoft never saves
+twice. A provider that can do neither leaves the appointment pending.
+Changed details or a replacement grant also leave it pending. Other
+provider appointments can still appear with their own details while
+recovery is unavailable.
 
 ```quint
+type LostCreate = SavedThere | NotThere | CannotTell
+type AfterLostCreate = BindSaved | SendSameRequest | LeaveWaiting
+pure def afterLostCreate(known: LostCreate, repeats: bool): AfterLostCreate =
+  if (known == SavedThere) BindSaved else if (repeats) SendSameRequest else LeaveWaiting
+pure def lawALostCreateIsNeverSavedTwice(known: LostCreate, repeats: bool): bool =
+  (afterLostCreate(known, repeats) == SendSameRequest implies (repeats and known != SavedThere)) and
+  (afterLostCreate(known, repeats) == BindSaved iff known == SavedThere)
 type CreatedReceipt = { owner: str, calendarId: str, localId: str, providerId: str, revision: int }
 pure def withProviderId(localId: str, saved: CalendarView, providerId: str): CalendarView =
   { ...saved,
