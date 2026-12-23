@@ -26,6 +26,12 @@ export function microsoftMailbox(address: string) {
   const next = (kind: string) => `${kind}${String(++held.sequence).padStart(48, "0")}==`;
   const version = () => `key${String(++held.sequence)}`;
 
+  function holdAnswer() {
+    const { promise, resolve } = Promise.withResolvers<void>();
+    held.heard = promise;
+    return () => { held.heard = Promise.resolve(); resolve(); };
+  }
+
   function put(into: Map<string, Row>, row: Row) {
     const saved = { ...row, changeKey: version() };
     into.set(row.id, { ...saved, "@odata.etag": `W/"${saved.changeKey}"` });
@@ -138,5 +144,5 @@ export function microsoftMailbox(address: string) {
       return Promise.resolve({ status: fault.status, body: "", retryAfter: fault.retryAfter ?? 0 });
     },
   };
-  return { plugin, receive, messages, attachments, events, requests, faults, forgotten, kept, access, held };
+  return { plugin, receive, messages, attachments, events, requests, faults, forgotten, kept, access, held, holdAnswer };
 }
