@@ -1262,6 +1262,9 @@ describe("Browser guidance through the eight local website emulators", () => {
       await s.page.focus("#home-search-bar");
       await s.page.fill("#home-search-bar", literalSearch);
       expect(await s.page.inputValue("#home-search-bar")).toBe(literalSearch);
+      await s.page.press("#home-search-bar", "Enter");
+      await s.page.getByRole("alert").filter({ hasText: `No services match “${literalSearch}”.` }).waitFor({ timeout: 5_000 });
+      expect(new URL(s.page.url()).pathname).toBe("/");
       await s.graceRoutineFill((el) => el.targetSelector?.includes("home-search-bar") === true, "Plumbing", "Search Plumbing");
       await s.takeStep("Grace", (el) => el.targetSelector?.includes("searchButton") === true || /^search$/iu.test(elementLabel(el)), "Submit TaskRabbit search");
       await s.waitForUrlMatch(/\/book\/2055\/details/u);

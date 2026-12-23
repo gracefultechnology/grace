@@ -18,6 +18,7 @@ const ui = {
   times: [],
   searchText: "",
   searchOpen: false,
+  searchError: "",
   servicesOpen: false,
   accountOpen: false,
   detailsSubStep: 1,
@@ -83,6 +84,7 @@ function navigate(url) {
   ui.servicesOpen = false;
   ui.accountOpen = false;
   ui.searchOpen = false;
+  ui.searchError = "";
   render();
 }
 
@@ -199,6 +201,7 @@ function renderHome() {
               </ul>`
             : ""
         }
+        ${ui.searchError ? `<div class="tr-alert" role="alert" style="margin:12px 0 0;">${esc(ui.searchError)}</div>` : ""}
       </div>
       <div class="tr-chip-row" data-testid="category-button-row">
         ${ui.categories
@@ -628,6 +631,7 @@ function bindEvents(route) {
     });
     homeSearch.addEventListener("input", () => {
       ui.searchText = homeSearch.value;
+      ui.searchError = "";
       ui.searchOpen = true;
       render();
       const el = document.getElementById("home-search-bar");
@@ -640,7 +644,13 @@ function bindEvents(route) {
     homeSearchForm.addEventListener("submit", async (e) => {
       e.preventDefault();
       const q = ui.searchText.trim().toLowerCase();
-      const hit = ui.categories.find((c) => c.name.toLowerCase().includes(q) || c.fullTitle.toLowerCase().includes(q)) || ui.categories[0];
+      const hit = q ? ui.categories.find((c) => c.name.toLowerCase().includes(q) || c.fullTitle.toLowerCase().includes(q)) : undefined;
+      if (!hit) {
+        ui.searchError = q ? `No services match “${ui.searchText.trim()}”.` : "Enter a service to search for.";
+        ui.searchOpen = false;
+        render();
+        return;
+      }
       const res = await apiPost("/api/taskrabbit/draft", { skillId: hit.id });
       ui.state = res.state;
       ui.detailsSubStep = 1;
