@@ -291,7 +291,7 @@ export function MailCompose({
     >
       <form className="font-sans" onSubmit={(event) => { event.preventDefault(); if (canSend) onSend?.(); }}>
         {draftError != null && (
-          <MailNotice actionLabel={onRetryDraft && l.retry} onAction={onRetryDraft} className="mb-3">
+          <MailNotice data-tablet-only="true" actionLabel={onRetryDraft && l.retry} onAction={onRetryDraft} className="mb-3">
             {draftError}
           </MailNotice>
         )}
