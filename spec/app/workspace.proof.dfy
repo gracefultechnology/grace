@@ -2903,8 +2903,7 @@ lemma lawRestoringRecordsSendsNothing_ensures(w: Workspace, savedCommitments: Sa
     var after := restoreCommitments(w, savedCommitments, by_);
     RestoredRecords(w, savedCommitments, by_);
     forall prior | prior in savedCommitments.records
-      ensures exists p :: p in after.otherCommitments &&
-        (((sameDurableCommitmentRecord(prior, p) && (p.result == prior.durable.result)) && !(p.live)) && !(p.confirmed))
+      ensures (exists p :: p in after.otherCommitments && (((sameDurableCommitmentRecord(prior, p) && (p.result == prior.durable.result)) && !(p.live)) && !(p.confirmed)))
     {
       RestoredMember(w, savedCommitments, by_, prior);
       var restored := app__commitment_restart(prior, app__task_TaskActor.Store);
