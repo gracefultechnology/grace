@@ -1,7 +1,8 @@
 // spec/app/execution.md, "Story: Open a well-known website by its name"
 import { expect, it } from "vitest";
 import { defaultShortcuts } from "../gen/app__shortcuts.ts";
-import { reviewedSites, siteByName } from "../src/knownSites.ts";
+import { reviewedSites } from "../src/known-sites/reviewed.ts";
+import { siteByName } from "../src/knownSites.ts";
 import { hostBaseDomain, websiteAddress } from "../src/origin.ts";
 
 const domainOf = (address: string) => hostBaseDomain(new URL(address).hostname);

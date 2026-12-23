@@ -853,6 +853,9 @@
       "notes": "Loopback website fixture with seeded journeys and /__control/tasks, state, verify and reset controls."
     }
   ],
+  "ignoreDirs": [
+    "apps/app/src/known-sites"
+  ],
   "ignoreHosts": [
     "demowebshop.tricentis.com",
     "katalon-demo-cura.herokuapp.com",

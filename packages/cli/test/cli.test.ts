@@ -15,6 +15,7 @@ import { Effect } from "effect";
 import * as Redacted from "effect/Redacted";
 import { describe, expect, test, vi } from "vitest";
 import { buildTokenProject } from "vibestack/design/project";
+import { auditExternalServices } from "vibestack/emulate";
 import {
   BILLWORLD_SITE_CATALOG,
   FLEET_SHOWCASE_CATALOG,
@@ -3413,6 +3414,8 @@ if (args[1] === "describe-tasks") process.stdout.write(${JSON.stringify(JSON.str
         },
       },
     });
+
+    expect(auditExternalServices(templateRoot).uncovered.map(({ service }) => service)).toEqual([]);
 
     const scratch = mkdtempSync(path.join(tmpdir(), "cli-qa-summary-"));
     try {
