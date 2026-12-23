@@ -155,6 +155,9 @@ export const options: Options = {
     refreshDeviceMailLease: ["/api/auth/device/lease"],
     renewDeviceApproval: ["/api/auth/device/renew"],
     revokeDeviceApproval: ["/api/auth/device/revoke"],
+    exchangePasswordBackupApproval: ["/api/v1/app-auth/mobile/password-backup/exchange"],
+    savePasswordBackup: ["/api/v1/app-auth/mobile/password-backup"],
+    deletePasswordBackup: ["/api/v1/app-auth/mobile/password-backup"],
     deliverStripeWebhook: ["/api/v1/billing/webhook"],
   },
 };

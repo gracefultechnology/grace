@@ -3,12 +3,13 @@
 The Cloudflare Worker that fronts Grace Cloud. It serves Android App Links,
 hardens the password-backup approval page, translates a signed-in browser's
 same-origin session cookie into a bearer token on the hosted API routes, leaves
-that cookie as it is on the Google routes that recognize a browser by it,
-enforces sender admission on every modeled mutating route, validates checked
-cookie and route parameter shapes, derives per-session file-scope digests,
-keeps refresh cookies, inference cache credentials, and database connection
-strings behind named secrets and egress modules, and rewrites the registered
-Stripe billing webhook path before forwarding to `@elizaos/cloud-worker`.
+that cookie as it is on password-backup approval and on the Google routes that
+recognize a browser by it, enforces sender admission on every modeled mutating
+route, validates checked cookie and route parameter shapes, derives per-session
+file-scope digests, keeps refresh cookies, inference cache credentials, and
+database connection strings behind named secrets and egress modules, and
+rewrites the registered Stripe billing webhook path before forwarding to
+`@elizaos/cloud-worker`.
 
 - [Zone-1 HIPAA Enclave HTTP surface](./enclave.md)
 - [Private provider adapter service](./providerAdapters.md)
@@ -25,6 +26,8 @@ auth callbacks, approval pages, file import links, speech WebSocket upgrades,
 auth providers and sessions, user profile, mobile config, billing limits,
 subscription plans, session file scopes, device reminders and attachments,
 Google mail and calendar reads, and provider-neutral mail and calendar reads.
+Password backup readiness, its approval page and the saved backup itself are
+also read-only: the backup service checks the tablet's own proof for the backup.
 The configured web origin may preflight declared browser API routes. A
 preflight neither dispatches to a provider nor advances any gateway counter.
 Early gateway refusals on those methods and paths retain their status and body
@@ -417,9 +420,11 @@ proof validation. The tablet refreshes or ends its mail lease with the lease's
 own refresh credential, which the identity service also validates. Google
 sign-in on the tablet starts with a one-time challenge. A tablet approved in a
 browser by an older build can still exchange, acknowledge, lease, renew and
-revoke that approval with its own proof. Connecting a device or revoking its
-current key requires an explicit bearer. These routes do not acquire
-authorization from browser cookies or receive browser CORS grants.
+revoke that approval with its own proof. The tablet exchanges a password-backup
+approval, saves its backup and deletes it with the proof of that one operation,
+which the backup service validates. Connecting a device or revoking its current
+key requires an explicit bearer. These routes do not acquire authorization from
+browser cookies or receive browser CORS grants.
 
 ```quint
 pure def canSendMobileEmailCode(g: CloudGateway, by: CloudActor): bool =
@@ -511,6 +516,24 @@ pure def canRevokeDeviceApproval(g: CloudGateway, by: CloudActor): bool =
 
 pure def revokeDeviceApproval(g: CloudGateway, by: CloudActor): CloudGateway =
   { ...g, sessionActions: g.sessionActions + 1 }
+
+pure def canExchangePasswordBackupApproval(g: CloudGateway, by: CloudActor): bool =
+  by == PublicCaller
+
+pure def exchangePasswordBackupApproval(g: CloudGateway, by: CloudActor): CloudGateway =
+  { ...g, authChallenges: g.authChallenges + 1 }
+
+pure def canSavePasswordBackup(g: CloudGateway, by: CloudActor): bool =
+  by == PublicCaller
+
+pure def savePasswordBackup(g: CloudGateway, by: CloudActor): CloudGateway =
+  { ...g, sessionActions: g.sessionActions + 1 }
+
+pure def canDeletePasswordBackup(g: CloudGateway, by: CloudActor): bool =
+  by == PublicCaller
+
+pure def deletePasswordBackup(g: CloudGateway, by: CloudActor): CloudGateway =
+  { ...g, sessionActions: g.sessionActions + 1 }
 ```
 
 ### Stripe delivers billing webhooks at its registered route
@@ -560,6 +583,9 @@ pure val authGoogleStartRoute: Endpoint = { method: Get, path: "/api/auth/google
 pure val authGoogleCallbackRoute: Endpoint = { method: Get, path: "/api/auth/google/callback", does: "", as: "", machine: reflected }
 pure val userProfileRoute: Endpoint = { method: Get, path: "/api/v1/user", does: "", as: "", machine: reflected }
 pure val mobileConfigRoute: Endpoint = { method: Get, path: "/api/v1/app-auth/mobile/config", does: "", as: "", machine: reflected }
+pure val passwordBackupReadinessRoute: Endpoint = { method: Get, path: "/api/v1/app-auth/mobile/password-backup/readiness", does: "", as: "", machine: reflected }
+pure val passwordBackupApprovalRoute: Endpoint = { method: Get, path: "/api/v1/app-auth/mobile/password-backup/approve", does: "", as: "", machine: reflected }
+pure val passwordBackupReadRoute: Endpoint = { method: Get, path: "/api/v1/app-auth/mobile/password-backup", does: "", as: "", machine: reflected }
 pure val speechWsRoute: Endpoint = { method: Get, path: "/api/v1/voice/speech/ws", does: "", as: "", machine: reflected }
 pure val billingLimitsRoute: Endpoint = { method: Get, path: "/api/v1/billing/limits", does: "", as: "", machine: reflected }
 pure val subscriptionPlansRoute: Endpoint = { method: Get, path: "/api/v1/subscriptions/plans", does: "", as: "", machine: reflected }
@@ -670,6 +696,9 @@ pure val deviceAckRoute: Endpoint = { method: Post, path: "/api/auth/device/ack"
 pure val deviceLeaseRoute: Endpoint = { method: Post, path: "/api/auth/device/lease", does: "refreshDeviceMailLease", as: senderName(PublicCaller), machine: reflected }
 pure val deviceRenewRoute: Endpoint = { method: Post, path: "/api/auth/device/renew", does: "renewDeviceApproval", as: senderName(PublicCaller), machine: reflected }
 pure val deviceRevokeRoute: Endpoint = { method: Post, path: "/api/auth/device/revoke", does: "revokeDeviceApproval", as: senderName(PublicCaller), machine: reflected }
+pure val passwordBackupExchangeRoute: Endpoint = { method: Post, path: "/api/v1/app-auth/mobile/password-backup/exchange", does: "exchangePasswordBackupApproval", as: senderName(PublicCaller), machine: reflected }
+pure val passwordBackupSaveRoute: Endpoint = { method: Put, path: "/api/v1/app-auth/mobile/password-backup", does: "savePasswordBackup", as: senderName(PublicCaller), machine: reflected }
+pure val passwordBackupDeleteRoute: Endpoint = { method: Delete, path: "/api/v1/app-auth/mobile/password-backup", does: "deletePasswordBackup", as: senderName(PublicCaller), machine: reflected }
 ```
 
 ### Billing webhook delivery requires the Stripe webhook sender
