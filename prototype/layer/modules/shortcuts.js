@@ -1022,8 +1022,8 @@ LAYER.act('soc-draft', (value) => {
   const post = st && st.posts.find((p) => p.id === postId);
   if (!st) return;
   if (post && post.id === 'fb-2') st.commentDraft = 'Sounds wonderful, I will plan to be there!';
-  else if (post && post.id === 'fb-3') st.commentDraft = 'Those tomatoes look delicious, Robert!';
-  else if (post && post.id === 'ig-2') st.commentDraft = 'What a beautiful sunrise, Sarah!';
+  else if (post && post.id === 'fb-3') st.commentDraft = 'What a beautiful lake, David!';
+  else if (post && post.id === 'ig-2') st.commentDraft = 'Those tulips are beautiful!';
   else if (post && post.id === 'ig-3') st.commentDraft = 'That loaf looks crisp and warm, thank you!';
   else st.commentDraft = key === 'facebook' ? 'These roses look lovely, Susan!' : 'You sound wonderful, Lily!';
 });

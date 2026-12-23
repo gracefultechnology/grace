@@ -261,3 +261,23 @@ test("TaskRabbit books the tasker named on the button", async () => {
     await browser.close();
   }
 }, 120_000);
+
+// spec/app/shortcuts.md, "Story: Everyday assistive journeys across the eight default web apps"
+test("Grace's suggested comment is about the post it goes under", async () => {
+  const browser = await chromium.launch();
+  try {
+    const { page, errors } = await prototypePage(browser, { timeout: 15_000 });
+    for (const [name, search, comment] of [["Facebook", "Maple Lake", "What a beautiful lake, David!"], ["Instagram", "tulips", "Those tulips are beautiful!"]] as const) {
+      const site = await openSignedIn(page, name);
+      await site.locator('[data-t="soc-search"]').fill(search);
+      await site.getByRole("button", { name: "Search", exact: true }).click();
+      await site.getByRole("button", { name: "Grace draft", exact: true }).click();
+      await expect.poll(() => site.locator('[data-t="soc-comment-box"]').inputValue()).toBe(comment);
+      await site.getByRole("button", { name: "Post", exact: true }).click();
+      await site.getByText(`Margaret: ${comment}`).waitFor();
+    }
+    expect(errors).toEqual([]);
+  } finally {
+    await browser.close();
+  }
+}, 120_000);
