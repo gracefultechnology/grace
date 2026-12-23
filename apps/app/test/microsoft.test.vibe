@@ -122,6 +122,51 @@ it.live("an Outlook email that was refused or never asked for is a certain non-s
   }
 })
 
+// spec/app/email.md, "Only the current approved draft may dispatch and an unknown send cannot retry"
+it.live("an Outlook draft whose saving lost its answer is erased once the email is given up, however late Microsoft can be reached", () => effect {
+  provide Layer.fresh(KeyValueStore.layerMemory) {
+    const box = try Effect.try(() => microsoftMailbox(address))
+    const mail = microsoftMail(account, reachOf(box.plugin, account), try KeyValueStore.KeyValueStore)
+    const subjects = () => [...box.messages.values()].map((m) => m.subject)
+    const lose = effect (requestId: string, subject: string) => {
+      box.faults.push({ method: "POST", path: /messages$/, status: 0, saved: true })
+      return Effect.flip(mail.begin(requestId, letter(subject), grantId)) catch () => undefined
+    }
+    const lost = try lose("looked-up", "Looked up")
+    const saved = subjects()
+    const settled = try mail.receipt("looked-up")
+    try check(() => {
+      assert.deepInclude(lost, { _tag: "Unreachable" })
+      assert.deepStrictEqual(saved, ["Looked up"])
+      assert.strictEqual(settled.state, "rejected")
+      assert.deepStrictEqual(subjects(), [])
+    })
+
+    try lose("given-up", "Given up")
+    try lose("unseen", "Unseen")
+    box.faults.push({ method: "GET", path: /drafts/, status: 503 })
+    const unseen = try mail.receipt("unseen")
+    const left = subjects()
+    box.faults.push({ method: "GET", path: /drafts/, status: 503 })
+    try mail.begin("next", letter("Next"), grantId)
+    const once = subjects()
+    try mail.dispatch("next", digest, letter("Next"), grantId)
+    try mail.begin("last", letter("Last"), grantId)
+    const asked = box.requests.length
+    try mail.receipt("last")
+    try mail.begin("after", letter("After"), grantId)
+    const looked = box.requests.slice(asked).filter((r) => r.path === "me/mailFolders/drafts/messages")
+    try check(() => {
+      assert.strictEqual(unseen.state, "rejected")
+      assert.deepStrictEqual(left, ["Unseen"])
+      assert.deepStrictEqual(once, ["Unseen", "Next"])
+      assert.deepStrictEqual(subjects(), ["Next", "After"])
+      assert.deepStrictEqual(looked, [])
+      assert.strictEqual(box.held.sent, 1)
+    })
+  }
+})
+
 // spec/app/email.md, "Back preserves the exact draft and storage failure leaves it recoverable"
 it.live("an Outlook draft is saved once, changed in place, found again and deleted", () => effect {
   provide Layer.fresh(KeyValueStore.layerMemory) {

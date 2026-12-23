@@ -178,23 +178,37 @@ function sending(reach: Reach, account: AccountRef, store: KeyValueStore.KeyValu
     return Effect.as(reach({ method: "DELETE", path: `me/messages/${at(messageId)}` }, GraphEmpty), true) catch (e) => e instanceof ProviderRefused && e.status === 404
   }
 
-  effect function tidy(current: string) {
+  effect function leftFrom(requestId: string, claim: Claim) {
+    if (claim.messageId !== undefined) return [claim.messageId]
+    const found = try reach(get("me/mailFolders/drafts/messages", { $select: "id", $filter: madeBy(requestProperty, requestId) }), GraphMessages)
+    return found.value.map((item) => item.id)
+  }
+
+  effect function erased(requestId: string, claim: Claim) {
+    const left = leftFrom(requestId, claim) catch () => undefined
+    let gone = left !== undefined
+    for (const id of left ?? []) gone = (try discard(id)) && gone
+    return gone
+  }
+
+  effect function tidy(current?: string) {
     const claims: { key: string; claim: Claim }[] = []
     for (const key of store.keys catch () => [] as readonly string[]) {
-      if (!key.startsWith(prefix) || key === keyOf(current)) continue
+      if (!key.startsWith(prefix) || (current !== undefined && key === keyOf(current))) continue
       const claim = Effect.map(journal.get(key), Option.getOrUndefined) catch () => undefined
       if (claim === undefined) continue
       const unasked = claim.state === "ready" || claim.state === "writing"
-      if ((claim.leftover === true || unasked) && claim.messageId !== undefined && (try discard(claim.messageId)))
-        journal.set(key, unasked ? { state: "writing", at: claim.at } : { ...claim, leftover: false }) catch () => undefined
-      claims.push({ key, claim })
+      const clean = (claim.leftover ?? unasked) && (try erased(key.slice(prefix.length), claim))
+      const now: Claim = !clean ? claim : unasked ? { state: "writing", leftover: false, at: claim.at } : { ...claim, leftover: false }
+      if (clean) journal.set(key, now) catch () => undefined
+      claims.push({ key, claim: now })
     }
-    const over = claims.filter(({ claim }) => claim.state === "sent" || claim.state === "refused").toSorted((a, b) => a.claim.at - b.claim.at)
+    const over = claims.filter(({ claim }) => claim.state === "sent" || claim.leftover === false).toSorted((a, b) => a.claim.at - b.claim.at)
     for (const { key } of over.slice(0, Math.max(0, claims.length - maxClaims))) store.remove(key) catch () => undefined
   }
 
   effect function refuse(requestId: string, claim: Claim, reason: string) {
-    const leftover = claim.messageId !== undefined && !(try discard(claim.messageId))
+    const leftover = !(try erased(requestId, claim))
     const refused = { ...claim, state: "refused" as const, reason, leftover }
     try keep(requestId, refused)
     return refused
@@ -236,12 +250,6 @@ function sending(reach: Reach, account: AccountRef, store: KeyValueStore.KeyValu
     if (reply) try reach({ method: "PATCH", path: `me/messages/${at(made.id)}`, body: message }, GraphEmpty)
     for (const part of proposal.attachments ?? []) try reach(post(`me/messages/${at(made.id)}/attachments`, sentFile(part)), GraphEmpty)
     try keep(requestId, { state: "ready", messageId: made.id })
-  }
-
-  effect function leftFrom(requestId: string, claim: Claim) {
-    if (claim.messageId !== undefined) return [claim.messageId]
-    const found = try reach(get("me/mailFolders/drafts/messages", { $select: "id", $filter: madeBy(requestProperty, requestId) }), GraphMessages)
-    return found.value.map((item) => item.id)
   }
 
   effect function settledNow(requestId: string, claim: Claim) {
@@ -291,7 +299,7 @@ function sending(reach: Reach, account: AccountRef, store: KeyValueStore.KeyValu
     if (claim === undefined) throw new ProviderRefused({ status: 404 })
     return try settle(requestId, claim)
   }
-  return { begin, dispatch, receipt }
+  return { begin, dispatch, receipt, tidy }
 }
 
 export function microsoftMail(account: AccountRef, reach: Reach, store: KeyValueStore.KeyValueStore): MailSource {
@@ -510,6 +518,7 @@ export const microsoftConnector = (plugin: MicrosoftPlugin, locks: Parameters<ty
 
   effect function disconnect(account: AccountRef): boolean!! {
     if (account.provider !== "Outlook") return true
+    timeout(sending(reachOf(plugin, account), account, store).tidy(), "10 seconds") catch () => undefined
     const gone = Effect.as(runNativeCall(forgets, nativePlatformFor(forgets), () => tryPromise(() => plugin.forgetMail({ address: account.address }))), true) catch () => false
     if (gone) for (const key of store.keys catch () => [] as readonly string[]) if (key.startsWith(claimPrefix(account.address))) store.remove(key) catch () => undefined
     return gone

@@ -879,8 +879,11 @@ a process loses the unsaved result.
 Outlook gives no receipt for a send, so the tablet keeps one itself. It
 saves the approved email at Microsoft as a draft, writes down that draft and
 that it is about to ask, and only then asks Microsoft to send that draft. A
-draft it never asked to send is a certain non-send and is erased. After a
-lost answer it looks at that same email: no longer a draft means sent, and a
+draft it never asked to send is a certain non-send and is erased. When the
+answer to saving that draft was lost, the tablet finds the draft by the mark
+it put on it, and one it could not look for or erase yet is tried again with
+the account’s next email and when the account is removed. After a lost answer
+to sending it looks at that same email: no longer a draft means sent, and a
 draft still there or nothing found leaves the send unknown. It never asks a
 second time by itself.
 
