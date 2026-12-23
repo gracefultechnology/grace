@@ -326,12 +326,13 @@ it("Music uses real audio element with StreamFailed retry, lets her reorder and 
 it("Photos slideshow/counter/share/delete-undo and Documents read-aloud/share/delete-undo work end to end", async () => {
   const enclave = fakeEnclave();
   const lease = "7a1d88d0-0a4a-4cf8-91c2-51e2b7000001";
-  const photo1 = { id: "11111111-1111-4111-8111-111111111111", kind: "photo" as const, name: "Roses.jpg", savedAt: 10, pages: 0, from: "Susan" };
+  const photo1 = { id: "11111111-1111-4111-8111-111111111111", kind: "photo" as const, name: "Roses.jpg", savedAt: 25, pages: 0, from: "Susan" };
   const photo2 = { id: "22222222-2222-4222-8222-222222222222", kind: "photo" as const, name: "Recital.jpg", savedAt: 20, pages: 0, from: "David" };
   const doc1 = { id: "33333333-3333-4333-8333-333333333333", kind: "pdf" as const, name: "Clinic Summary.pdf", savedAt: 30, pages: 2, from: "Clinic" };
+  const photo3 = { id: "99999999-9999-4999-8999-999999999999", kind: "photo" as const, name: "Lake.jpg", savedAt: 10, pages: 0, from: "Ann" };
   const paper = { id: "44444444-4444-4444-8444-444444444444", kind: "scan" as const, name: "Scan December 22, 2026 at 9.05 AM.pdf", savedAt: 40, pages: 2 };
-  const library = [photo1, photo2, doc1];
-  const bytes = new Map([[photo1.id, "/9j/2Q=="], [photo2.id, "/9j/3Q=="], [doc1.id, "/9j/4Q=="], [paper.id, "/9j/5Q=="]]);
+  const library = [doc1, photo1, photo2, photo3];
+  const bytes = new Map([[photo1.id, "/9j/2Q=="], [photo2.id, "/9j/3Q=="], [photo3.id, "/9j/7Q=="], [doc1.id, "/9j/4Q=="], [paper.id, "/9j/5Q=="]]);
   let entries: (typeof photo1 | typeof doc1 | typeof paper)[] = library;
   let photographed: string[] = [];
   let finished: readonly string[] = [];
@@ -437,7 +438,7 @@ it("Photos slideshow/counter/share/delete-undo and Documents read-aloud/share/de
   await expect.element(noCameraYet).not.toBeInTheDocument();
 
   await act(() => userEvent.click(roses));
-  await expect.element(page.getByText("Photo 1 of 2")).toBeVisible();
+  await expect.element(page.getByText("Photo 1 of 3")).toBeVisible();
   // spec/app/files.md, "A page can be made larger and stays sharp"
   const bigger = page.getByRole("button", { name: "Bigger" });
   const smaller = page.getByRole("button", { name: "Smaller" });
@@ -456,7 +457,7 @@ it("Photos slideshow/counter/share/delete-undo and Documents read-aloud/share/de
   await expect.element(bigger).toBeDisabled();
   expect(widths).toEqual([1950, 2600]);
   await act(() => userEvent.click(page.getByRole("button", { name: "Next photo" })));
-  await expect.element(page.getByText("Photo 2 of 2")).toBeVisible();
+  await expect.element(page.getByText("Photo 2 of 3")).toBeVisible();
   await expect.element(smaller).toBeDisabled();
 
   await act(() => userEvent.click(page.getByRole("button", { name: "Slideshow" })));
@@ -493,6 +494,7 @@ it("Photos slideshow/counter/share/delete-undo and Documents read-aloud/share/de
   await act(() => userEvent.click(page.getByRole("button", { name: "Close Photos" })));
   await act(() => userEvent.click(page.getByRole("button", { name: "Close Photos" })));
   await openHomeApp(3, /^Photos\b/, "Photos");
+  await expect.element(page.getByText("Photo 2 of 3")).toBeVisible();
   await expect.element(recital).toBeVisible();
   // spec/app/files.md, "Ordinary words find a file by its name, who sent it, what it was about, its kind and when it was saved"
   const find = async (words: string) => {
