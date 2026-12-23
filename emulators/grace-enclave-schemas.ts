@@ -797,7 +797,7 @@ export function findForbiddenVaultPlaintextKeys(raw: unknown): readonly string[]
 
 const PHI_KEY_PATTERN = /(?:^|[^a-z])(?:phi|hipaa|dx|rx|rxcui|ndc|icd|mrn|ssn|dob|date of birth|diagnosis|diagnoses|medication|medications|prescription|dosage|symptom|symptoms|clinical|medical|clinic|specialty|doctor|physician|patient|oncology|cardiology|neurology|dementia|alzheimer|condition|allergy|allergies|lab|vitals)(?:$|[^a-z])/i;
 
-const DOSING_WORD = "(?:inject(?:s|ed|ing|ions?)?|takes?|taking|took|doses?|dosage|dosing|daily|nightly|bedtime|insulin|(?:twice|times) (?:a|per) day)";
+const DOSING_WORD = "(?:inject(?:s|ed|ing|ions?)?|takes?|taking|took|doses?|dosage|dosing|daily|nightly|bedtime|insulin|gave|gives?|giving|shots?|doctor|tonight|mornings?|evenings?|meals?|breakfast|lunch|dinner|supper|too (?:much|many)|(?:twice|times) (?:a|per) day)";
 const VOLUME_OR_UNITS = "\\d+(?:\\.\\d+)?\\s*(?:ml|units|unit(?!\\s*(?:#|\\d|[a-z]\\b(?!\\s+(?:day|night)))))\\b";
 
 const PHI_VALUE_PATTERNS: readonly RegExp[] = [
