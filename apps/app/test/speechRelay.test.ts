@@ -306,6 +306,8 @@ it("With Grace's voice off, an unclear answer is asked for again in writing whil
   relay.turns = spokenTurn("Call Anna");
   await soon(() => { speak(1); return said().slice(4); }).toEqual(["Call Anna", "Tap your answer, or tap Talk to try again."]);
   expect([conversation().turn, conversation().voice, conversation().answers, relay.sockets.length, asks.length]).toEqual(["Ready", false, chips, 1, 1]);
+  await Effect.runPromise(Effect.sleep("200 millis"));
+  expect([conversation().draft, said().filter((text) => text === "Call Anna").length]).toEqual(["", 2]);
 });
 
 // spec/app/conversation.md, "A spoken answer is a clear yes or no or the words of an offered answer"
