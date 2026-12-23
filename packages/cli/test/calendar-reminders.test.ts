@@ -36,6 +36,8 @@ const openApp = (page: Page, id: string) => page.evaluate((view) => (window as u
 const onSusansPhone = (page: Page, action: string, value = "") =>
   page.evaluate(([name, given]) => (window as unknown as PrototypeWindow).LAYER.run(name, given), [action, value] as const);
 
+const susansPhone = (page: Page) => page.locator("#gxPhoneScreen");
+
 const shownView = (page: Page) => page.evaluate(() => (window as unknown as PrototypeWindow).GraceCore.S.view);
 
 const visitOnCalendar = (page: Page) => page.evaluate(() => (window as unknown as PrototypeWindow).GraceCore.X.cal.events.some((event) => event.id === "gx-sv-visit"));
@@ -367,5 +369,28 @@ test("Another car over Susan's limit waits for her OK", async () => {
     await app.getByRole("heading", { name: "Waiting for Susan’s OK" }).waitFor();
     expect(await susanApprovesRide(page)).toBe(true);
     await app.getByText(/^Your car comes at /).waitFor();
+  });
+}, 120_000);
+
+// spec/companion/sharedCalendar.md, "Story: Add an appointment or a reminder Margaret sees on her tablet"
+test("Susan's phone shows no appointment once Margaret stops sharing her calendar", async () => {
+  await inPrototype({ timeout: 15_000, fixedTimeUtc: "2026-12-15T21:00:00Z" }, async (page) => {
+    const phone = susansPhone(page);
+    const next = phone.getByText("Next: Doctor’s appointment");
+    const edit = phone.getByRole("button", { name: "Edit appointment" });
+    await next.click();
+    await edit.waitFor();
+    await onSusansPhone(page, "people-calendar", "Susan");
+    expect(await edit.count()).toBe(0);
+    expect(await next.count()).toBe(0);
+    await onSusansPhone(page, "cp-event-edit", "1");
+    expect(await phone.getByRole("dialog", { name: "Edit appointment" }).count()).toBe(0);
+    await onSusansPhone(page, "cp-event", "1");
+    await onSusansPhone(page, "cp-remove-ask", "1");
+    await onSusansPhone(page, "cp-reason", "It was added by mistake");
+    await onSusansPhone(page, "cp-remove", "1");
+    expect(await phone.getByText("Taken off").count()).toBe(0);
+    await onSusansPhone(page, "people-calendar", "Susan");
+    await next.waitFor();
   });
 }, 120_000);

@@ -1086,7 +1086,7 @@ function todayList() {
   const answered = fromSource('now:reminders').map((line) => ({ at: family && family.plan ? family.plan.times[0] : now, html: row({ key: 'cp-now:reminders', lead: whenLead(family && family.plan ? family.plan.times[0] : now), title: line.title, detail: line.detail }).replace('class="gx-cp-row"', 'class="gx-cp-row gx-cp-gone"') }));
   const rows = [...events, ...items, ...answered].sort((a, b) => a.at - b.at);
   if (!rows.some((entry) => entry.left)) {
-    const next = calendarEvents().filter((event) => offsetOf(event.day) > 0 && offsetOf(event.day) <= 7).sort((a, b) => a.day - b.day || a.start - b.start)[0];
+    const next = calendarEvents().filter((event) => seesCalendar() && offsetOf(event.day) > 0 && offsetOf(event.day) <= 7).sort((a, b) => a.day - b.day || a.start - b.start)[0];
     if (next) rows.push({ html: row({ key: `cp-event:${next.id}`, lead: tile('cal'), title: `Next: ${eventTitle(next)}`, detail: [whenText(next.day, next.start), gettingThereWords(next)].filter(Boolean).join(' · ') }) });
   }
   const heading = `<button class="gx-cp-link-h" data-ax="gx-cp-today">Today${axi('chevR', 20, 2.4)}</button>`;
@@ -1415,7 +1415,7 @@ function gettingSheet(event) {
 
 function eventSheet(id) {
   const event = X.cal.events.find((entry) => String(entry.id) === String(id));
-  if (!event) return '';
+  if (!event || !seesCalendar()) return '';
   const sheet = phone.sheet;
   const author = addedBy(event);
   if (sheet.step === 'remove') {
@@ -2150,7 +2150,7 @@ LAYER.act('cp-add-reminder', () => {
 });
 LAYER.act('cp-event-edit', (id) => {
   const event = X.cal.events.find((entry) => String(entry.id) === String(id));
-  if (!event) return;
+  if (!event || !seesCalendar()) return;
   phone.draft = { kind: 'appointment', editId: event.id, title: event.title, where: event.where || '', day: Math.max(0, offsetOf(event.day)), start: event.start, who: 'David', tell: true, repeat: 'Once', getThere: event.getThere || null, picking: null, pickMonth: null };
   openSheet('add');
 });
@@ -2452,7 +2452,7 @@ LAYER.notice('cp-ride-question', {
 });
 LAYER.act('cp-remove-ask', (id) => {
   const event = X.cal.events.find((entry) => String(entry.id) === id);
-  if (!event) return;
+  if (!event || !seesCalendar()) return;
   if (addedBy(event) === ME && !rideFor(event)) {
     removeEvent(event, null);
     return;
@@ -2469,7 +2469,7 @@ LAYER.act('cp-keep', () => {
 LAYER.act('cp-remove', (value) => {
   const [id, rideChoice] = value.split(':');
   const event = X.cal.events.find((entry) => String(entry.id) === id);
-  if (!event || !phone.sheet.reason) return;
+  if (!event || !seesCalendar() || !phone.sheet.reason) return;
   removeEvent(event, phone.sheet.reason, rideChoice);
 });
 
