@@ -52,11 +52,11 @@ async function openHomeApp(pageNumber: number, cardPattern: RegExp, regionName: 
   await expect.element(page.getByRole("region", { name: regionName, exact: true })).toBeVisible();
 }
 
-// spec/shared/calling.md, "A missed call from someone stays until she calls them back or they reach her"
-it("Every missed call from the same person shows its own notice", async () => {
+// spec/shared/calling.md, "A missed call from someone stays until she calls them back or they reach her"; spec/app/shell.md, "Offline, a card fed by the internet keeps what it last showed and never shows something happening now"
+it("Every missed call from the same person shows its own notice, and offline Home keeps the faces and the missed call", async () => {
   let server: Record<string, unknown> = {};
   const enclave = fakeEnclave(undefined, { calling: () => server });
-  await mountOnline({ native: false, care: seededCareBoundary(enclave.client, { videoCallingEnabled: true, pollIntervalMs: 100 }) });
+  const runtime = await mountOnline({ native: false, care: seededCareBoundary(enclave.client, { videoCallingEnabled: true, pollIntervalMs: 100 }) });
   const missed = page.getByRole("status").filter({ hasText: "Missed call from Susan" });
   const ringing = page.getByRole("dialog", { name: "Susan" });
   const missOneAndCloseItsNotice = async () => {
@@ -68,8 +68,17 @@ it("Every missed call from the same person shows its own notice", async () => {
     await act(() => userEvent.click(missed.getByRole("button", { name: "Close" })));
     await expect.element(missed).not.toBeInTheDocument();
   };
+  const card = (status: string) => page.getByRole("button", { name: `Video calling ${status}` });
+  await expect.element(card("Susan & David · ready")).toBeVisible();
+  await setTabletOnline(runtime, false);
+  const offline = card("Last updated a few minutes ago");
+  await expect.element(offline.getByText("Susan", { exact: true })).toBeVisible();
+  await expect.element(offline.getByText("David", { exact: true })).toBeVisible();
+  await setTabletOnline(runtime, true);
   await missOneAndCloseItsNotice();
   await missOneAndCloseItsNotice();
+  await setTabletOnline(runtime, false);
+  await expect.element(card("Missed call from Susan")).toBeVisible();
 }, 30_000);
 
 // spec/shared/calling.md, "Story: Call someone from the tablet"; spec/shared/calling.md, "Story: Keep the call while using the tablet"; spec/shared/calling.md, "Story: Answer a call"; spec/shared/careCircle.md, "Story: Choose who can call me, view my screen, and control my screen independently"
