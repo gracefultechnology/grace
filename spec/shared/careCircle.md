@@ -714,10 +714,12 @@ pure val eval_witness_sometimesSusanHasTheHelpAlert = (
 
 ### Grace says Susan has the message only after Susan's phone confirms it, says she could not reach her otherwise, and says at once when there is no internet
 
-What Grace says follows each alert. While it is sending, her first line: for a problem at home that she is letting Susan know and to leave if there is gas or smoke; for a fall or a call for help that the tablet can't call for help and to use the phone. Once the primary caregiver's phone confirms the alert with this very number, that Susan has the message: the Companion sends that confirmation as its delivery receipt, when the push reaches the phone, before she opens it; once the tablet's wait for that confirmation runs out, that she could not reach Susan; when the tablet finds it has no internet while the alert is sending, at once that she can't reach Susan without the internet, and when the internet is back the alert is sending again under the same number. A late confirmation still counts. Nothing but that confirmation makes an alert delivered. These lines are Grace's reply to Margaret; on any other screen they show in the one [notice slot](../app/notices.md), never on a card.
+What Grace says follows each alert. While it is sending, her first line: for a problem at home that she is letting Susan know and to leave if there is gas or smoke; for a fall or a call for help that the tablet can't call for help and to use the phone. Once the primary caregiver's phone confirms the alert with this very number, that Susan has the message: the Companion sends that confirmation as its delivery receipt, when the push reaches the phone, before she opens it; once the tablet's wait for that confirmation runs out, that she could not reach Susan; when the tablet finds it has no internet while the alert is sending, at once that she can't reach Susan without the internet, and when the internet is back the alert is sending again under the same number. The tablet waits 60 seconds for the confirmation. A late confirmation still counts. Nothing but that confirmation makes an alert delivered. These lines are Grace's reply to Margaret; on any other screen they show in the one [notice slot](../app/notices.md), never on a card.
 
 ```quint
 type AlertLine = NoAlertLine | LeaveNowTellingSusan | UseYourPhoneTellingSusan | SusanHasYourMessage | CouldNotReachSusan | NoInternetCallSusan
+
+pure val susanAlertWaitSec: int = 60
 
 pure def alertLine(concern: AlertConcern, a: SusanAlert): AlertLine =
   match a {

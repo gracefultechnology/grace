@@ -32,7 +32,9 @@ import {
   type HazardKind,
   alertNumberOf,
   alertOf,
+  decodeCareCircleState,
   defaultCryptoBackend,
+  deliveryOf,
   personOf,
   roleOf,
   sentBy as sharedSentBy,
@@ -44,11 +46,12 @@ import type { FactProposal } from "../../gen/app__memory.effect.vibe"
 import { Schemas as MusicSchemas, pauseMusicAction, playMusicAction, removeStationAction, type Machine as MusicMachine, type Station, type ValidStations } from "../../gen/app__music.effect.vibe"
 import type { Machine as SavedDetailsMachine } from "../../gen/app__savedDetails.effect.vibe"
 import { playVideoAction, type Machine as VideosMachine } from "../../gen/app__videos.effect.vibe"
+import { susanAlertWaitSec } from "../../gen/shared__careCircle.effect.vibe"
 import { sentBy } from "../actors.auth.vibe"
 import { isVerifiedEnclavePayload, type EnclavePayload, type EnclaveSyncClient } from "../enclaveClient.vibe"
 import { dispatchAgentAction } from "../kinds/agentAction.vibe"
 import { recordMusicReceipt, recordVideosReceipt } from "../receipts.vibe"
-import { pendingRideFor, primaryHelperNameOf, type PendingInvite, type RideBookingDraft, type RunCareEffect } from "./model.vibe"
+import { pendingRideFor, primaryHelperNameOf, type PendingInvite, type RefreshCare, type RideBookingDraft, type RunCareEffect } from "./model.vibe"
 import { numberField as readNumber, stringField as readString, type ConciergeDispatchContext } from "./providers.vibe"
 import { medicineIdFor, type NewMedicineInput } from "./medicines.ts"
 import { readRecordRevision, readSavedStations, sameStations, savedStationsBody } from "./stations.ts"
@@ -116,6 +119,22 @@ effect function encryptDocumentEnvelopeHex(req: {
   })
 }
 
+// spec/shared/careCircle.md, "Story: Tell Susan something is wrong at home"
+type SentAlert = { readonly number: number; readonly enclaveNumber: number }
+export type SusanAlertPosts = {
+  readonly unsent: readonly HazardKind[]
+  readonly sent: Readonly<Partial<Record<AlertConcern, SentAlert>>>
+}
+export const noSusanAlertPosts: SusanAlertPosts = { unsent: [], sent: {} }
+const susanAlertConcerns: readonly AlertConcern[] = ["HomeProblem", "HelpAsked"]
+
+export type SusanAlertWait = {
+  readonly posts: Ref.Ref<SusanAlertPosts>
+  readonly gate: Semaphore.Semaphore
+  readonly scope: Scope.Scope
+  readonly refresh: RefreshCare
+}
+
 export function circleHandlers(
   circle: CareCircleService.Shape,
   remote: CallingService.Shape,
@@ -125,7 +144,71 @@ export function circleHandlers(
   enclave: EnclaveSyncClient,
   run: RunCareEffect,
   pendingInviteRef: Ref.Ref<PendingInvite | null>,
+  { posts, gate, scope, refresh }: SusanAlertWait,
 ) {
+  effect function postSusanAlert(concern: AlertConcern): (EnclavePayload | undefined)!! {
+    if (concern === "HelpAsked") return enclave.postCircle({ action: "askSusanForHelp" }) catch () => undefined
+    const { openProblems } = try circle.state()
+    const waiting = (try Ref.get(posts)).unsent.filter((kind) => openProblems.includes(kind))
+    let reply: EnclavePayload | undefined
+    for (const kind of waiting) {
+      reply = enclave.postCircle({ action: "reportHomeHazard", kind }) catch () => undefined
+      if (reply === undefined) return undefined
+      try Ref.update(posts, (kept) => ({ ...kept, unsent: kept.unsent.filter((other) => other !== kind) }))
+    }
+    return reply
+  }
+  effect function sendSusanAlert(concern: AlertConcern) {
+    const number = alertNumberOf(alertOf(try circle.state(), concern))
+    const reply = try postSusanAlert(concern)
+    if (reply === undefined) {
+      circle.susanAlertTimedOut(concern, sharedSentBy("SeniorOwner")) catch () => undefined
+      return
+    }
+    if (hasConfirmedAlert(reply)) {
+      circle.confirmSusanAlert(concern, number, sharedSentBy("PrimaryCaregiver")) catch () => undefined
+      return
+    }
+    const enclaveCircle = decodeCareCircleState(reply.state) catch () => undefined
+    if (enclaveCircle !== undefined) {
+      const sent = { number, enclaveNumber: alertNumberOf(alertOf(enclaveCircle, concern)) }
+      try Ref.update(posts, (kept) => ({ ...kept, sent: { ...kept.sent, [concern]: sent } }))
+    }
+    try fork.in(scope) effect {
+      try sleep(Duration.seconds(susanAlertWaitSec))
+      try gate.withPermits(1)(effect {
+        if (alertNumberOf(alertOf(try circle.state(), concern)) !== number) return
+        circle.susanAlertTimedOut(concern, sharedSentBy("SeniorOwner")) catch () => undefined
+        try refresh()
+      })
+    }
+  }
+  effect function tellSusan(concern: AlertConcern, online: boolean) {
+    if (online) try sendSusanAlert(concern)
+    else circle.susanAlertOffline(concern, sharedSentBy("SeniorOwner")) catch () => undefined
+  }
+  effect function resendSusanAlerts() {
+    for (const concern of susanAlertConcerns) {
+      const backOnline = Effect.as(circle.susanAlertBackOnline(concern, sharedSentBy("SeniorOwner")), true) catch () => false
+      if (!backOnline) continue
+      try refresh()
+      try sendSusanAlert(concern)
+      try refresh()
+    }
+  }
+  effect function confirmSusanAlerts(payload: EnclavePayload) {
+    if (!isVerifiedEnclavePayload(payload)) return
+    const enclaveCircle = decodeCareCircleState(payload.state) catch () => undefined
+    if (enclaveCircle === undefined) return
+    const { sent } = try Ref.get(posts)
+    for (const concern of susanAlertConcerns) {
+      const waiting = sent[concern]
+      const reported = alertOf(enclaveCircle, concern)
+      if (waiting === undefined || alertNumberOf(reported) !== waiting.enclaveNumber || deliveryOf(reported) !== "AlertDelivered") continue
+      circle.confirmSusanAlert(concern, waiting.number, sharedSentBy("PrimaryCaregiver")) catch () => undefined
+      try refresh()
+    }
+  }
   effect function recordAudit(category: "Auth" | "RemoteControl" | "Phi", actionCode: string) {
     const householdId = (try Ref.get(householdIdRef)) || "tablet"
     auditLog.append({ householdId, category, resultKind: "AllowAudit", actionCode, by: sharedSentBy("AuditSenior") }) catch () => undefined
@@ -150,6 +233,8 @@ export function circleHandlers(
 
   return {
     syncCircleToCalling,
+    resendSusanAlerts,
+    confirmSusanAlerts,
     handlers: {
       setCircleScreenView: (memberId: string, allowed: boolean) => run(effect () => {
         try circle.setScreenView(memberId, allowed, sharedSentBy("SeniorOwner"))
@@ -200,37 +285,14 @@ export function circleHandlers(
         }
       }, "Couldn’t update your calling photo"),
       reportHomeHazard: (kind: HazardKind, online: boolean) => run(effect () => {
-        const reported = try circle.reportHomeHazard(kind, sharedSentBy("SeniorOwner"))
+        try circle.reportHomeHazard(kind, sharedSentBy("SeniorOwner"))
         homeServices.observeHomeProblem(kind, true) catch () => undefined
-        if (!online) {
-          circle.susanAlertOffline("HomeProblem", sharedSentBy("SeniorOwner")) catch () => undefined
-        } else if (enclave.configured) {
-          const alertNumber = alertNumberOf(alertOf(reported, "HomeProblem"))
-          const result = enclave.postCircle({ action: "reportHomeHazard", kind }) catch () => null
-          if (result === null) {
-            circle.susanAlertTimedOut("HomeProblem", sharedSentBy("SeniorOwner")) catch () => undefined
-          } else if (hasConfirmedAlert(result)) {
-            circle.confirmSusanAlert("HomeProblem", alertNumber, sharedSentBy("PrimaryCaregiver")) catch () => undefined
-          }
-        } else {
-          circle.susanAlertTimedOut("HomeProblem", sharedSentBy("SeniorOwner")) catch () => undefined
-        }
+        try Ref.update(posts, (kept) => ({ ...kept, unsent: [...kept.unsent.filter((other) => other !== kind), kind] }))
+        try tellSusan("HomeProblem", online)
       }, "Couldn’t send that home alert"),
       askSusanForHelp: (online: boolean) => run(effect () => {
-        const reported = try circle.askSusanForHelp(sharedSentBy("SeniorOwner"))
-        if (!online) {
-          circle.susanAlertOffline("HelpAsked", sharedSentBy("SeniorOwner")) catch () => undefined
-        } else if (enclave.configured) {
-          const alertNumber = alertNumberOf(alertOf(reported, "HelpAsked"))
-          const result = enclave.postCircle({ action: "askSusanForHelp" }) catch () => null
-          if (result === null) {
-            circle.susanAlertTimedOut("HelpAsked", sharedSentBy("SeniorOwner")) catch () => undefined
-          } else if (hasConfirmedAlert(result)) {
-            circle.confirmSusanAlert("HelpAsked", alertNumber, sharedSentBy("PrimaryCaregiver")) catch () => undefined
-          }
-        } else {
-          circle.susanAlertTimedOut("HelpAsked", sharedSentBy("SeniorOwner")) catch () => undefined
-        }
+        try circle.askSusanForHelp(sharedSentBy("SeniorOwner"))
+        try tellSusan("HelpAsked", online)
       }, "Couldn’t send your message for help"),
       observeSusanAlertConfirmed: (concern: AlertConcern, alertNumber: number) => run(effect () => {
         if (!enclave.configured) return

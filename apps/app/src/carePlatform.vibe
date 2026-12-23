@@ -81,11 +81,12 @@ import {
   shouldPromptCompanionJoin,
 } from "../gen/app__setup.effect.vibe"
 import { Machine as VideosMachine, machine as videosMachine, type Show, type Videos } from "../gen/app__videos.effect.vibe"
+import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe"
 import type { ReminderPlugin } from "./accountPlugin.ts"
 import type { ReminderRecords } from "./preferencesPlugin.ts"
 import { sentBy } from "./actors.auth.vibe"
 import { companionSchedule, type CompanionCalendarEvent } from "./care/companionCalendar.ts"
-import { circleHandlers, conciergeHandlers, mediaHandlers, memoryHandlers, syncSavedStations, type StationStore } from "./care/domains.vibe"
+import { circleHandlers, conciergeHandlers, mediaHandlers, memoryHandlers, noSusanAlertPosts, syncSavedStations, type StationStore } from "./care/domains.vibe"
 import { createLiveCall, type LiveCall, type LiveCallControl } from "./care/liveCall.ts"
 import { builtInStationStreams } from "./care/stations.ts"
 import {
@@ -113,6 +114,7 @@ import {
   EnclaveRequestError,
   HouseholdEnclave,
   createEnclaveClient,
+  type EnclavePayload,
   type EnclaveSyncClient,
 } from "./enclaveClient.vibe"
 import { videoCallingFlag } from "./videoCallingFlag.ts"
@@ -1077,6 +1079,7 @@ effect function watchCompanionPairingPolls(
   pendingPairingRef: Ref.Ref<PendingCompanionJoin | null>,
   answeredPairingRef: Ref.Ref<{ readonly memberId: string; readonly revision: number } | null>,
   refresh: () => CarePlatformSnapshot!!,
+  receiveCircle: (payload: EnclavePayload, epoch: number) => void!!,
 ) {
   if (!enclave.configured || pollIntervalMs <= 0) return
   try fork.scoped Stream.runForEach(Stream.tick(Duration.millis(pollIntervalMs)), () => effect {
@@ -1089,6 +1092,7 @@ effect function watchCompanionPairingPolls(
     const pollEpoch = enclave.currentEpoch()
     const circlePayload = enclave.getCircle() catch () => undefined
     if (circlePayload === undefined || enclave.currentEpoch() !== pollEpoch) return
+    try receiveCircle(circlePayload, pollEpoch)
     const pairingPayload = enclave.getCompanion("pairing") catch () => undefined
     if (enclave.currentEpoch() !== pollEpoch) return
     const members = Array.isArray(circlePayload.members) ? circlePayload.members : []
@@ -1142,6 +1146,7 @@ effect function careRuntime(boundary: CareBoundary, records: ReminderRecords | u
   const remoteOutcome = (r: TabletReminder) => `${r.outcomeDate ?? ""}/${r.outcome}/${r.snoozes}`
   const householdIdRef = try Ref.make<string>(boundary.householdId ?? "")
   const pendingInviteRef = try Ref.make<PendingInvite | null>(null)
+  const susanAlertPosts = try Ref.make(noSusanAlertPosts)
   const morningMood = try Ref.make<string | null>(null)
   const lastNotice = try Ref.make<string | null>(null)
   const syncDegradedRef = try Ref.make<boolean>(false)
@@ -1221,7 +1226,7 @@ effect function careRuntime(boundary: CareBoundary, records: ReminderRecords | u
     sharedEnclave, enclave, dispatchContext, videoCallingEnabled, savedDetails, initialDomain, domainRef, initialCaller,
     initialEpoch, householdReachRef, pendingPairingRef, answeredPairingRef, livekitRef, stationStore, clipsMetaRef, rideDraftRef,
     storage, companionEvents, companionRevision, remindersRef, dueReminderRef, reminderDraft, reminderRevision, familyAlertsRef,
-    remoteOutcomes, remoteOutcome, householdIdRef, pendingInviteRef, morningMood, lastNotice, syncDegradedRef, syncErrorRef,
+    remoteOutcomes, remoteOutcome, householdIdRef, pendingInviteRef, susanAlertPosts, morningMood, lastNotice, syncDegradedRef, syncErrorRef,
     hydrationFiberRef, scope, gate, liveCall, remotePointerRef, stateRef, refresh, recordSyncDegraded, pollIntervalMs, waiting
   }
 }
@@ -1469,7 +1474,7 @@ export const carePlatform = (
       sharedEnclave, enclave, dispatchContext, videoCallingEnabled, savedDetails, initialDomain, domainRef, initialCaller,
       initialEpoch, householdReachRef, pendingPairingRef, answeredPairingRef, livekitRef, stationStore, clipsMetaRef, rideDraftRef,
       storage, companionEvents, companionRevision, remindersRef, dueReminderRef, reminderDraft, reminderRevision, familyAlertsRef,
-      remoteOutcomes, householdIdRef, pendingInviteRef, morningMood, lastNotice, syncDegradedRef, syncErrorRef, hydrationFiberRef, scope,
+      remoteOutcomes, householdIdRef, pendingInviteRef, susanAlertPosts, morningMood, lastNotice, syncDegradedRef, syncErrorRef, hydrationFiberRef, scope,
       gate, liveCall, remotePointerRef, stateRef, refresh, recordSyncDegraded, pollIntervalMs, waiting
     } = runtime
 
@@ -1480,9 +1485,11 @@ export const carePlatform = (
       })
 
     function buildHandlers(d: CareDomain) {
-      const circleDomain = circleHandlers(d.circle, d.remote, d.homeServices, d.auditLog, householdIdRef, enclave, run, pendingInviteRef)
+      const circleDomain = circleHandlers(d.circle, d.remote, d.homeServices, d.auditLog, householdIdRef, enclave, run, pendingInviteRef, { posts: susanAlertPosts, gate, scope, refresh })
       return {
         syncCircleToCalling: circleDomain.syncCircleToCalling,
+        resendSusanAlerts: circleDomain.resendSusanAlerts,
+        confirmSusanAlerts: circleDomain.confirmSusanAlerts,
         methods: {
           ...remoteHandlers(d.remote, livekitRef, d.music, d.videos, gate, scope, privacy, enclave, refresh, run),
           ...wellnessHandlers(d.wellness, d.nonSamd, morningMood, enclave, run),
@@ -1600,7 +1607,16 @@ export const carePlatform = (
       }),
     )
     try initialHandlers.syncCircleToCalling()
-    try watchCompanionPairingPolls(enclave, pollIntervalMs, householdReachRef, pendingPairingRef, answeredPairingRef, refresh)
+    try watchCompanionPairingPolls(enclave, pollIntervalMs, householdReachRef, pendingPairingRef, answeredPairingRef, refresh,
+      (payload, epoch) => gate.withPermits(1)(effect {
+        if (enclave.currentEpoch() !== epoch) return
+        try (try Ref.get(handlersRef)).confirmSusanAlerts(payload)
+      }))
+    // spec/shared/careCircle.md, "Story: Tell Susan something is wrong at home"
+    const reachable = Stream.changesWith(Stream.map((try Workspaces).changes, (w) => w.device.connectivity === "Online"), Object.is)
+    try fork.scoped Stream.runForEach(reachable, (online) => online
+      ? gate.withPermits(1)(Effect.flatMap(Ref.get(handlersRef), (handlers) => handlers.resendSusanAlerts()))
+      : Effect.void)
     try fork.scoped Stream.runForEach(savedDetails.changes, () => Effect.asVoid(refresh()))
 
     const { receiveCalendar, receiveReminders } = try watchCareSchedules(runtime, boundary, reminderPlugin)
@@ -1676,6 +1692,7 @@ export const carePlatform = (
           try Ref.set(reminderRevision, undefined)
           try Ref.set(familyAlertsRef, "AlertsUnknown")
           try Ref.set(pendingInviteRef, null)
+          try Ref.set(susanAlertPosts, noSusanAlertPosts)
           try Ref.set(morningMood, null)
           try Ref.set(rideDraftRef, null)
           try Ref.set(clipsMetaRef, {})

@@ -1,8 +1,9 @@
 // spec/app/surface.md, "Story: Use the website under Grace's controls"; spec/app/conversation.md, "Story: Talk or type without losing the conversation"; spec/app/accounts.md, "Story: Connect the email I already use"; spec/app/accounts.md, "Story: Choose what each email brings and take it off the tablet"; spec/app/email.md, "Story: Read an email and its original attachment"; spec/app/emailItem.md, "Story: Find and open the email I intend"; spec/app/emailItem.md, "Story: Delete a message and recover it safely"; spec/app/email.md, "Story: Write or reply and confirm before sending"; spec/app/email.md, "An email sent while offline waits in Outbox and goes once, by itself, when the tablet is back online"; spec/app/calendarView.md, "Story: Browse my calendar and open an exact occurrence"; spec/app/calendar.md, "Story: Add and correct an appointment or bill reminder"; spec/app/email.md, "A scam warning needs current evidence and holds that message's links"; spec/app/setup.md, "Story: Read the Google mail and calendar I connected"; spec/app/setup.md, "Story: Reach my household through my own account"; spec/shared/calling.md, "Story: Stop sharing at once and keep talking"; spec/concierge/homeServices.md, "Story: A problem at home pauses other visits and keeps the job that fixes it"; spec/kinds/nativeBridge.md, "Every native call targets one of Grace's 17 registered Capacitor plugins"
-import type { Call } from "@repo/shared"
+import { alertLine, alertOf, initialCareCircle, type AlertConcern, type AlertLine, type Call, type CareCircle, type Delivery } from "@repo/shared"
 import { sentBy } from "../src/actors.auth.vibe"
 import { assert, it } from "@effect/vitest"
 import { Digest } from "effect/crypto"
+import { TestClock } from "effect/testing"
 import { ExperimentalNodeLocks } from "vibelang-runtime/experimental/platform-node"
 import { inject } from "vitest"
 import { Client } from "pg"
@@ -13,7 +14,7 @@ import { Machine as AccountsMachine, machine as accountsMachine } from "../gen/a
 import { initial as musicInitial, type Music } from "../gen/app__music.effect.vibe"
 import { Machine as ProposalMachine } from "../gen/app__proposal.effect.vibe"
 import { Machine as SetupMachine, machine as setupMachine, tabletAccount } from "../gen/app__setup.effect.vibe"
-import { machine as workspacesMachine } from "../gen/app__workspace.effect.vibe"
+import { Machine as WorkspacesMachine, machine as workspacesMachine } from "../gen/app__workspace.effect.vibe"
 import { exampleDetection, graceWakeConfigureCall, graceWakeStatusCall, Machine as WakeMachine, machine as wakeMachine } from "../gen/app__wake.effect.vibe"
 import { type AccountBridge, type TabletEnclaveRequest } from "../src/accountPlugin.ts"
 import { signedOutTablet } from "./tabletAccount.ts"
@@ -1108,6 +1109,68 @@ it.live('A call that connects and ends from the other side reaches the tablet by
       try Effect.try(() => assert.deepStrictEqual({ connected, over }, {
         connected: { radio: "PausedForCall", ringing: false, radioInCall: true, videosInCall: true },
         over: { radio: "Loading", ringing: false, radioInCall: false, videosInCall: false },
+      }))
+    }
+  }, Effect.promise(() => server.close()))
+})
+
+it.effect('Grace says Susan has the message only once her phone confirms it, says so when the wait runs out, and sends an offline report once when the internet is back (spec/shared/careCircle.md, "Story: Tell Susan something is wrong at home")', () => effect {
+  let household: CareCircle = initialCareCircle
+  const alertsWith = (concern: AlertConcern, delivery: Delivery, number: number) => {
+    household = { ...household, openProblems: concern === "HomeProblem" ? ["GasSmell"] : household.openProblems, alertsSent: number, alerts: { ...household.alerts, [concern]: { tag: "AlertSent", delivery, number } } }
+  }
+  const reports: string[] = []
+  let lastNumber = 6
+  const server = try tryPromise(() => startLoopbackEnclave((entry) => {
+    if (entry.url !== "/api/product/enclave/circle") return undefined
+    if (entry.method === "POST") {
+      reports.push(entry.body)
+      lastNumber += 1
+      alertsWith(entry.body.includes("askSusanForHelp") ? "HelpAsked" : "HomeProblem", "AlertSending", lastNumber)
+    }
+    return { payload: { householdId: 1, members: [], state: household } }
+  }))
+  const enclave = createEnclaveClient(server.origin, "test-enclave-token")
+  const words = ({ circle }: { readonly circle: CareCircle }) => ({
+    help: alertLine("HelpAsked", alertOf(circle, "HelpAsked")),
+    home: alertLine("HomeProblem", alertOf(circle, "HomeProblem")),
+  })
+  try Effect.ensuring(effect {
+    provide Layer.provideMerge(carePlatform(undefined, { enclave, pollIntervalMs: 5000 }), workspacesMachine()) {
+      const care = try CarePlatform
+      const workspace = try WorkspacesMachine
+      const passesUntil = (concern: "help" | "home", line: AlertLine) => Effect.raceFirst(
+        Effect.map(Stream.runHead(Stream.filter(care.changes, (s) => words(s)[concern] === line)), (seen) => words(Option.getOrThrow(seen))),
+        Effect.forever(Effect.andThen(TestClock.adjust("1 second"), TestClock.withLive(Effect.sleep("50 millis")))),
+      )
+      const asked = words(try care.askSusanForHelp(true))
+      try TestClock.adjust("20 seconds")
+      const stillAsking = words(try care.snapshot())
+      alertsWith("HelpAsked", "AlertDelivered", 7)
+      const confirmed = try passesUntil("help", "SusanHasYourMessage")
+
+      const reported = words(try care.reportHomeHazard("GasSmell", true))
+      const unanswered = try passesUntil("home", "CouldNotReachSusan")
+      alertsWith("HomeProblem", "AlertDelivered", 8)
+      const late = try passesUntil("home", "SusanHasYourMessage")
+
+      const offline = words(try care.reportHomeHazard("WaterWontStop", false))
+      const sentOffline = reports.length
+      try workspace.send({ type: "setAvailability", availability: { connection: "Online", reasoning: true, microphone: true, observation: false } }, sentBy("Host"))
+      const back = try passesUntil("home", "LeaveNowTellingSusan")
+      const unansweredAgain = try passesUntil("home", "CouldNotReachSusan")
+      try Effect.try(() => assert.deepStrictEqual({ asked, stillAsking, confirmed, reported, unanswered, late, offline, sentOffline, back, unansweredAgain, reports: reports.map((body): unknown => JSON.parse(body)) }, {
+        asked: { help: "UseYourPhoneTellingSusan", home: "NoAlertLine" },
+        stillAsking: { help: "UseYourPhoneTellingSusan", home: "NoAlertLine" },
+        confirmed: { help: "SusanHasYourMessage", home: "NoAlertLine" },
+        reported: { help: "SusanHasYourMessage", home: "LeaveNowTellingSusan" },
+        unanswered: { help: "SusanHasYourMessage", home: "CouldNotReachSusan" },
+        late: { help: "SusanHasYourMessage", home: "SusanHasYourMessage" },
+        offline: { help: "SusanHasYourMessage", home: "NoInternetCallSusan" },
+        sentOffline: 2,
+        back: { help: "SusanHasYourMessage", home: "LeaveNowTellingSusan" },
+        unansweredAgain: { help: "SusanHasYourMessage", home: "CouldNotReachSusan" },
+        reports: [{ action: "askSusanForHelp" }, { action: "reportHomeHazard", kind: "GasSmell" }, { action: "reportHomeHazard", kind: "WaterWontStop" }],
       }))
     }
   }, Effect.promise(() => server.close()))
