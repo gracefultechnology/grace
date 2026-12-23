@@ -130,6 +130,7 @@ interface EnclaveFixture {
   unwritable?: string | undefined
   documents?: readonly unknown[]
   parity: Readonly<Record<string, unknown>>
+  inviteToken?: string | undefined
   notifications?: { readonly revision: number; readonly data: Readonly<Record<string, unknown>> }
   calendar?: { readonly revision: number; readonly data: Readonly<Record<string, unknown>>; readonly householdId?: string }
   digest?: { readonly revision: number; readonly data: Readonly<Record<string, unknown>> }
@@ -167,6 +168,7 @@ function enclaveFixture(): EnclaveFixture {
     circle: circleInitial,
     services: savedServices(),
     parity: {},
+    inviteToken: "tok-real",
     status: 200,
     requests: [],
     headers: [],
@@ -354,6 +356,9 @@ function respondingEnclave(fixture: EnclaveFixture, rawSessionToken = "eliza_ses
             if (Option.isSome(edit)) fixture.parity = { ...fixture.parity, [edit.value.section]: edit.value.data }
           }
           payload = { ...circleWire(fixture.circle), householdParity: fixture.parity }
+          if (Option.isSome(Schema.decodeUnknownOption(Schema.Struct({ action: Schema.Literal("invite") }))(body))) {
+            payload = { ...circleWire(fixture.circle), inviteToken: fixture.inviteToken }
+          }
         }
         if (req.method === "GET" && req.url.endsWith("/documents") && fixture.documents) {
           payload = { householdId: "household-1", documents: fixture.documents }
@@ -1705,7 +1710,15 @@ it.effect(
         const notify = try NotificationsMachine
         const mediaStore = (try MediaShareStore).store
 
-        try shell.inviteCircleMember({ memberId: "david", name: "David", role: "CaregiverEditor" })
+        const inviteCode = try shell.inviteCircleMember({ memberId: "david", name: "David", role: "CaregiverEditor" })
+        try sync(() => { fixture.inviteToken = undefined })
+        const codeless = try refusal(shell.inviteCircleMember({ memberId: "ann", name: "Ann", role: "FamilyMember" }))
+        const annStatus = statusOf(try circle.get(), "ann")
+        try Effect.try(() => {
+          assert.strictEqual(inviteCode, "tok-real")
+          assert.strictEqual(codeless, "The invite was made, but its code didn't arrive. Remove them and invite them again.")
+          assert.strictEqual(annStatus, "InvitedMember")
+        })
         try shell.revokeCircleMember("david")
         try shell.chooseCallsHer("Mom")
         try shell.setMyCallingPhoto("susan-photo-1")

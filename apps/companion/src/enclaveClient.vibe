@@ -484,6 +484,7 @@ export interface EnclaveHealthSnapshot {
 export interface EnclaveCircleActionResult {
   readonly householdId: string
   readonly action: string
+  readonly inviteToken?: string | undefined
   readonly enclaveAck: EnclaveAck
 }
 
@@ -981,6 +982,7 @@ function makeEnclaveCoreMethods(origin: string, transport: EnclaveTransport) {
           return {
             householdId: typeof rec.householdId === "string" ? rec.householdId : "",
             action: typeof rec.action === "string" ? rec.action : payload.action,
+            inviteToken: typeof rec.inviteToken === "string" && rec.inviteToken !== "" ? rec.inviteToken : undefined,
             enclaveAck: mintEnclaveAck(ROUTE_PATHS.circle),
           }
         },

@@ -94,6 +94,7 @@ export function makeCompanionTestEnclave(overrides: TestEnclaveOverrides = {}) {
           return {
             householdId: "household-1",
             action: payload.action,
+            inviteToken: payload.action === "invite" ? "tok-real" : undefined,
             enclaveAck: mintEnclaveAck("/api/product/enclave/circle"),
           };
         }),

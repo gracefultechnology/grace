@@ -584,12 +584,23 @@ it("My page manages Care Circle, Services, Bills limits, Quiet Hours and Media",
   await userEvent.type(page.getByLabelText("Name"), "David");
   await page.getByRole("button", { name: "Send invite" }).click();
   await expect.element(page.getByText("Invite QR for David")).toBeVisible();
+  await expect.element(page.getByText("tok-real", { exact: true })).toBeVisible();
+  await expect.element(page.getByRole("img", { name: "QR code of the invite" })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Copy code" })).toBeVisible();
+  expect(document.body.textContent).not.toContain("JOIN-");
   await page.getByRole("button", { name: "Done" }).click();
   await expect.element(page.getByText("David")).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Invite QR" })).not.toBeInTheDocument();
 
   await page.getByRole("button", { name: "Revoke" }).last().click();
   await expect.element(page.getByText("Remove David from circle?")).toBeVisible();
   await page.getByRole("button", { name: "Confirm Revoke" }).click();
+  await expect.element(page.getByText("Remove David from circle?")).not.toBeInTheDocument();
+  await page.getByRole("button", { name: "Invite someone" }).click();
+  await userEvent.type(page.getByLabelText("Name"), "David");
+  await page.getByRole("button", { name: "Send invite" }).click();
+  await expect.element(page.getByText("tok-real", { exact: true })).toBeVisible();
+  await page.getByRole("button", { name: "Done" }).click();
 
   await runtime.runPromise(
     Effect.flatMap(NotificationsMachine, (m) =>
