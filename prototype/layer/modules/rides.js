@@ -107,7 +107,7 @@ function markHtml(place, size) {
 function appointmentsAhead() {
   const now = nowMinutes();
   return X.cal.events
-    .filter((event) => !event.draft && event.kind !== 'Reminder' && event.where && (event.day > D0 || (sameD(event.day, D0) && event.start > now)))
+    .filter((event) => !event.draft && event.kind !== 'Reminder' && event.where && !event.atHome && !event.video && (event.day > D0 || (sameD(event.day, D0) && event.start > now)))
     .sort((a, b) => a.day - b.day || a.start - b.start);
 }
 

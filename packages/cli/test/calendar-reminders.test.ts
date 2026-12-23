@@ -679,3 +679,19 @@ test("Every scanned paper has its own name, so deleting one leaves the others", 
     expect(new Set(all).size).toBe(all.length);
   });
 }, 120_000);
+
+// spec/concierge/ridePlanning.md, "Story: Book a ride"
+test("Rides offers no ride to a visit or a delivery that comes to her home", async () => {
+  await inPrototype({ ...morning, timeout: 60_000 }, async (page) => {
+    const app = page.locator("#apg");
+    await bookPlumber(page, "mike", "Mike’s Plumbing");
+    await page.evaluate(() => {
+      const { X } = (window as unknown as PrototypeWindow).GraceCore;
+      X.cal.events = X.cal.events.filter((event) => event.id === "gx-sv-visit");
+    });
+    await openApp(page, "rides");
+    await app.getByRole("heading", { name: "Where to?" }).waitFor();
+    await app.getByRole("button", { name: "Riverside Library", exact: true }).waitFor();
+    expect(await app.getByText("Kitchen sink is leaking").count()).toBe(0);
+  });
+}, 120_000);
