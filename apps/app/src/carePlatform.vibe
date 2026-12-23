@@ -714,6 +714,7 @@ effect function hydrateCareFromEnclave(input: {
   readonly morningMood: Ref.Ref<string | null>
   readonly clipsMetaRef: Ref.Ref<Readonly<Record<string, VideoClipInfo>>>
   readonly stationStore: StationStore
+  readonly applyEnclaveMembers: (members: readonly unknown[]) => void!!
   readonly syncCircleToCalling: () => void!!
   readonly degradedAreas: Ref.Ref<readonly string[]>
   readonly recordSyncDegraded: RecordSyncDegraded
@@ -737,6 +738,7 @@ effect function hydrateCareFromEnclave(input: {
     morningMood,
     clipsMetaRef,
     stationStore,
+    applyEnclaveMembers,
     syncCircleToCalling,
     degradedAreas,
     recordSyncDegraded,
@@ -787,6 +789,7 @@ effect function hydrateCareFromEnclave(input: {
   const requestAllowed = (path: string) => householdRequestAllowed(reach, startCaller, path)
 
   if (isCurrent() && requestAllowed("/api/product/enclave/circle")) {
+    const actionsBefore = try Ref.get(look.conciergeActions)
     const circlePayload = try hydrateRead("circle", enclave.getCircle())
     if (!isCurrent()) return
     if (wasAuthRefused()) {
@@ -799,23 +802,12 @@ effect function hydrateCareFromEnclave(input: {
         try Ref.set(householdIdRef, String(hid))
       }
       const members = Array.isArray(circlePayload.members) ? circlePayload.members : []
-      for (const rawEntry of members) {
-        const entry = parseCircleMemberEntry(rawEntry)
-        if (entry === undefined) continue
-        if (entry.id !== "senior" && entry.name !== "" && entry.active && (entry.role === "PrimaryCaregiver" || entry.role === "CaregiverEditor" || entry.role === "FamilyMember" || entry.role === "CareHelper")) {
-          circle.invite(entry.id, entry.name, entry.role, sharedSentBy("SeniorOwner")) catch () => undefined
-          circle.accept(entry.id, sharedSentBy(entry.role)) catch () => undefined
-          if (entry.hasCompanion) circle.pairCompanion(entry.id, sharedSentBy(entry.role)) catch () => undefined
-          if (entry.canViewScreen) {
-            circle.setScreenView(entry.id, true, sharedSentBy("SeniorOwner")) catch () => undefined
-          }
-          if (entry.canControlScreen) {
-            circle.setScreenControl(entry.id, true, sharedSentBy("SeniorOwner")) catch () => undefined
-          }
-        }
-      }
-      try adoptCarePlan(circle, circlePayload)
-      try syncCircleToCalling()
+      try look.gate.withPermits(1)(effect {
+        if (!isCurrent()) return
+        if ((try Ref.get(look.conciergeActions)) === actionsBefore) try applyEnclaveMembers(members)
+        try adoptCarePlan(circle, circlePayload)
+        try syncCircleToCalling()
+      })
       if (isCurrent() && requestAllowed("/api/product/enclave/companion/pairing")) {
         const pairingPayload = enclave.getCompanion("pairing") catch () => undefined
         if (isCurrent()) {
@@ -1078,7 +1070,8 @@ effect function watchCompanionPairingPolls(
   pendingPairingRef: Ref.Ref<PendingCompanionJoin | null>,
   answeredPairingRef: Ref.Ref<{ readonly memberId: string; readonly revision: number } | null>,
   refresh: () => CarePlatformSnapshot!!,
-  receiveCircle: (payload: EnclavePayload, epoch: number) => void!!,
+  conciergeActions: Ref.Ref<number>,
+  receiveCircle: (payload: EnclavePayload, epoch: number, actionsBefore: number) => void!!,
 ) {
   if (!enclave.configured || pollIntervalMs <= 0) return
   try fork.scoped Stream.runForEach(Stream.tick(Duration.millis(pollIntervalMs)), () => effect {
@@ -1089,9 +1082,10 @@ effect function watchCompanionPairingPolls(
       || !householdRequestAllowed(reach, reach.caller, "/api/product/enclave/companion/pairing")
     ) return
     const pollEpoch = enclave.currentEpoch()
+    const actionsBefore = try Ref.get(conciergeActions)
     const circlePayload = enclave.getCircle() catch () => undefined
     if (circlePayload === undefined || enclave.currentEpoch() !== pollEpoch) return
-    try receiveCircle(circlePayload, pollEpoch)
+    try receiveCircle(circlePayload, pollEpoch, actionsBefore)
     const pairingPayload = enclave.getCompanion("pairing") catch () => undefined
     if (enclave.currentEpoch() !== pollEpoch) return
     const members = Array.isArray(circlePayload.members) ? circlePayload.members : []
@@ -1487,8 +1481,9 @@ export const carePlatform = (
       run(() => Effect.ensuring(action(), Ref.update(conciergeActions, (n) => n + 1)), refusalNotice)
 
     function buildHandlers(d: CareDomain) {
-      const circleDomain = circleHandlers(d.circle, d.remote, d.homeServices, d.auditLog, householdIdRef, enclave, run, pendingInviteRef, { posts: susanAlertPosts, gate, scope, refresh })
+      const circleDomain = circleHandlers(d.circle, d.remote, d.homeServices, d.auditLog, householdIdRef, enclave, runConcierge, pendingInviteRef, { posts: susanAlertPosts, gate, scope, refresh })
       return {
+        applyEnclaveMembers: circleDomain.applyEnclaveMembers,
         syncCircleToCalling: circleDomain.syncCircleToCalling,
         resendSusanAlerts: circleDomain.resendSusanAlerts,
         confirmSusanAlerts: circleDomain.confirmSusanAlerts,
@@ -1605,14 +1600,18 @@ export const carePlatform = (
       }),
     )
     try initialHandlers.syncCircleToCalling()
-    try watchCompanionPairingPolls(enclave, pollIntervalMs, householdReachRef, pendingPairingRef, answeredPairingRef, refresh,
-      (payload, epoch) => gate.withPermits(1)(effect {
+    try watchCompanionPairingPolls(enclave, pollIntervalMs, householdReachRef, pendingPairingRef, answeredPairingRef, refresh, conciergeActions,
+      (payload, epoch, actionsBefore) => gate.withPermits(1)(effect {
         if (enclave.currentEpoch() !== epoch) return
         const { circle, remote } = try Ref.get(domainRef)
         const handlers = try Ref.get(handlersRef)
         try handlers.confirmSusanAlerts(payload)
         const { phase } = try remote.state()
-        if (phase === "Ringing" || phase === "Live" || !(try adoptCarePlan(circle, payload))) return
+        if (phase === "Ringing" || phase === "Live") return
+        const before = try circle.state()
+        if (Array.isArray(payload.members) && (try Ref.get(conciergeActions)) === actionsBefore) try handlers.applyEnclaveMembers(payload.members)
+        try adoptCarePlan(circle, payload)
+        if (Equal.equals(before, try circle.state())) return
         try handlers.syncCircleToCalling()
         try refresh()
       }))
@@ -1630,7 +1629,7 @@ export const carePlatform = (
 
     const { receiveCalendar, receiveReminders } = try watchCareSchedules(runtime, boundary, reminderPlugin)
 
-    effect function startHydration(startCaller: string, startEpoch: number, domain: CareDomain, hydrateBoundary: CareBoundary, syncCircle: () => void!!) {
+    effect function startHydration(startCaller: string, startEpoch: number, domain: CareDomain, hydrateBoundary: CareBoundary, { applyEnclaveMembers, syncCircleToCalling }: ReturnType<typeof buildHandlers>) {
       const previous = try Ref.get(hydrationFiberRef)
       if (previous !== null) {
         try Fiber.interrupt(previous)
@@ -1655,7 +1654,8 @@ export const carePlatform = (
         morningMood,
         clipsMetaRef,
         stationStore,
-        syncCircleToCalling: syncCircle,
+        applyEnclaveMembers,
+        syncCircleToCalling,
         degradedAreas,
         recordSyncDegraded,
         refresh,
@@ -1664,7 +1664,7 @@ export const carePlatform = (
     }
 
     if (enclave.configured && (!enclave.accountBound || initialCaller !== "")) {
-      try startHydration(initialCaller, initialEpoch, initialDomain, boundary, initialHandlers.syncCircleToCalling)
+      try startHydration(initialCaller, initialEpoch, initialDomain, boundary, initialHandlers)
     } else if (!enclave.configured && boundary.music === undefined) {
       initialDomain.music.send({ type: "reportRadioList", reached: true }, sentBy("MusicHost")) catch () => undefined
     }
@@ -1739,7 +1739,7 @@ export const carePlatform = (
         })
         try gate.withPermits(1)(waiting.claim())
         if (enclave.configured && nextSession.caller !== "") {
-          try startHydration(nextSession.caller, nextSession.epoch, nextBundle.freshDomain, {}, nextBundle.freshHandlers.syncCircleToCalling)
+          try startHydration(nextSession.caller, nextSession.epoch, nextBundle.freshDomain, {}, nextBundle.freshHandlers)
         }
       })
     }

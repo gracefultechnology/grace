@@ -1465,6 +1465,61 @@ it.live('Two service requests in a row are both shown as Grace asking around, be
   }, Effect.promise(() => server.close()))
 })
 
+it.live('A family member who joins, changes what they may see, or is removed elsewhere shows on the tablet by itself, and an older look never undoes what she just did (spec/shared/careCircle.md, "Story: Invite and verify members of the senior\'s care circle"; spec/shared/careCircle.md, "Story: Choose who can call me, view my screen, and control my screen independently")', () => effect {
+  const susan = { memberId: "primary", role: "PrimaryCaregiver", status: "ActiveMember", person: { name: "Susan", hasCompanion: true, canViewScreen: true, canControlScreen: true } }
+  const david = { memberId: "david", role: "FamilyMember", status: "ActiveMember", person: { name: "David", hasCompanion: true, canViewScreen: true, canControlScreen: false } }
+  let members = [susan]
+  let holdLook = false
+  const lookAsked = try Deferred.make<void>()
+  const lookAnswered = try Deferred.make<void>()
+  const server = try tryPromise(() => startLoopbackEnclave((entry) => {
+    if (entry.url !== "/api/product/enclave/circle") return undefined
+    if (entry.method === "POST") {
+      members = [susan, { ...david, person: { ...david.person, canViewScreen: false } }]
+      return { payload: { householdId: 1, ok: true } }
+    }
+    const payload = { householdId: 1, members }
+    if (!holdLook) return { payload }
+    holdLook = false
+    Deferred.doneUnsafe(lookAsked, Effect.void)
+    return { payload, after: runPromise(Deferred.await(lookAnswered)) }
+  }))
+  const enclave = createEnclaveClient(server.origin, "test-enclave-token")
+  const looks = () => server.requests.filter((r) => r.method === "GET" && r.url === "/api/product/enclave/circle").length
+  try Effect.ensuring(effect {
+    provide Layer.provide(carePlatform(undefined, { videoCallingEnabled: true, enclave, pollIntervalMs: 50 }), workspacesMachine()) {
+      const care = try CarePlatform
+      const seen = ({ circle, remote }: CarePlatformSnapshot) => ({ status: circle.statuses.david, sees: circle.people.david?.canViewScreen, callable: remote.callable.includes("david"), maySee: remote.seeScreen.includes("david") })
+      const until = effect (reached: (s: CarePlatformSnapshot) => boolean) => {
+        const reachedAt = try Stream.runHead(Stream.filter(care.changes, reached))
+        return seen(Option.getOrThrow(reachedAt))
+      }
+      const alone = try until((s) => s.remote.callable.includes("primary"))
+      members = [susan, david]
+      const joined = try until((s) => s.remote.callable.includes("david"))
+      holdLook = true
+      try Deferred.await(lookAsked)
+      const viewOff = seen(try care.setCircleScreenView("david", false))
+      const asked = looks()
+      Deferred.doneUnsafe(lookAnswered, Effect.void)
+      const views = new Set<boolean | undefined>()
+      while (looks() < asked + 3) {
+        views.add((try care.snapshot()).circle.people.david?.canViewScreen)
+        try sleep("10 millis")
+      }
+      members = [susan, { ...david, status: "RevokedMember" }]
+      const removed = try until((s) => s.circle.statuses.david === "RevokedMember")
+      try Effect.try(() => assert.deepStrictEqual({ alone, joined, viewOff, views: [...views], removed }, {
+        alone: { status: undefined, sees: undefined, callable: false, maySee: false },
+        joined: { status: "ActiveMember", sees: true, callable: true, maySee: true },
+        viewOff: { status: "ActiveMember", sees: false, callable: true, maySee: false },
+        views: [false],
+        removed: { status: "RevokedMember", sees: false, callable: false, maySee: false },
+      }))
+    }
+  }, Effect.promise(() => server.close()))
+})
+
 // spec/concierge/ridePlanning.md, "Story: Ride day"; spec/concierge/ridePlanning.md, "The tablet follows the household's record of her rides, and never takes back a request still waiting for its answer"; spec/concierge/medicationsAndRefills.md, "Story: Keep the list of medicines and look up labels without identity"
 it.effect('Ride day: the car outside, her medicines and her Services limit reach the tablet by themselves, a list that failed to load says so until it loads, and an older look never undoes what she just did', () => effect {
   const booked = {

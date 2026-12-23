@@ -258,7 +258,26 @@ export function circleHandlers(
     }, sharedSentBy("CallServer")) catch () => undefined
   }
 
+  // spec/shared/careCircle.md, "Story: Invite and verify members of the senior's care circle"
+  effect function applyEnclaveMembers(members: readonly unknown[]) {
+    for (const entry of members.map(parseCircleMemberEntry)) {
+      if (entry === undefined || entry.id === "senior") continue
+      if (entry.removed) {
+        circle.revoke(entry.id, sharedSentBy("SeniorOwner")) catch () => undefined
+        continue
+      }
+      if (entry.name === "" || !entry.active) continue
+      if (entry.role !== "PrimaryCaregiver" && entry.role !== "CaregiverEditor" && entry.role !== "FamilyMember" && entry.role !== "CareHelper") continue
+      circle.invite(entry.id, entry.name, entry.role, sharedSentBy("SeniorOwner")) catch () => undefined
+      circle.accept(entry.id, sharedSentBy(entry.role)) catch () => undefined
+      if (entry.hasCompanion) circle.pairCompanion(entry.id, sharedSentBy(entry.role)) catch () => undefined
+      circle.setScreenView(entry.id, entry.canViewScreen, sharedSentBy("SeniorOwner")) catch () => undefined
+      circle.setScreenControl(entry.id, entry.canControlScreen, sharedSentBy("SeniorOwner")) catch () => undefined
+    }
+  }
+
   return {
+    applyEnclaveMembers,
     syncCircleToCalling,
     resendSusanAlerts,
     confirmSusanAlerts,
