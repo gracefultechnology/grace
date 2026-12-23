@@ -1084,6 +1084,8 @@
     }).join("");
   }
 
+  let renderedPage = "";
+
   function render() {
     const htmlEl = document.documentElement;
     htmlEl.classList.toggle("dark", S.dark);
@@ -1106,6 +1108,10 @@
       S.tab === "home" ? renderHomeTab()
       : S.tab === "calendar" ? renderCalendarTab()
       : renderVaultTab();
+
+    const page = [S.tab, S.homeSub, S.servicesSub, S.vaultSub].join();
+    const scrollTop = page === renderedPage ? document.getElementById("phoneScroll")?.scrollTop ?? 0 : 0;
+    renderedPage = page;
 
     screen.innerHTML = `
       <div class="c-status-bar" aria-hidden="true">
@@ -1139,6 +1145,7 @@
       ${renderSheet()}
       ${toastHtml()}
     `;
+    document.getElementById("phoneScroll").scrollTop = scrollTop;
   }
 
   function handleAction(target, event) {
@@ -1673,11 +1680,8 @@
     if (el.id === "calSearchInput") {
       const selStart = el.selectionStart ?? el.value.length;
       const selEnd = el.selectionEnd ?? el.value.length;
-      const scrollTop = document.getElementById("phoneScroll")?.scrollTop ?? 0;
       S.calSearch = el.value;
       render();
-      const restoredScroll = document.getElementById("phoneScroll");
-      if (restoredScroll) restoredScroll.scrollTop = scrollTop;
       const restored = document.getElementById("calSearchInput");
       if (restored) {
         restored.focus();
