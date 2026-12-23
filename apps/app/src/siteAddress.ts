@@ -14,6 +14,8 @@ export type SourcedAddress =
 
 const writtenAddress = /(?<![\w@./-])(https?:\/\/)?((?:[a-z0-9-]+\.)+[a-z]{2,})(?![\w@-])(:\d+)?(\/[^\s"'<>“”‘’]*)?/giu;
 
+const namesAWebsite = /^www\.[^.]+\./iu;
+
 const written = (words: string) => words
   .replace(/\bw[\s.]*w[\s.]*w(?:\s+dot\s+|\s*\.\s*|\s+(?=[a-z0-9-]+(?:\.|\s+dot)))/giu, "www.")
   .replace(/\s+dot\s+/giu, ".").replace(/\s+dot\s?com\b/giu, ".com");
@@ -22,7 +24,7 @@ const written = (words: string) => words
 export function addressesIn(text: string): readonly string[] {
   return [...written(text).matchAll(writtenAddress)].flatMap(([, scheme, host, port = "", path = ""]) => {
     const { domain, isIcann, isPrivate } = parse(host, { allowPrivateDomains: true });
-    const address = domain !== null && (scheme !== undefined || isIcann || isPrivate)
+    const address = domain !== null && (scheme !== undefined || isIcann || isPrivate || namesAWebsite.test(host))
       ? websiteAddress(`https://${host}${port}${path.replace(/[.,;:!?)\]]+$/u, "")}`) : undefined;
     return address === undefined ? [] : [address.href];
   });

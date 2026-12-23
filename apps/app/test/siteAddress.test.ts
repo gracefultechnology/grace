@@ -34,6 +34,8 @@ it("reads a web address in words, and never an email address, a time or a hidden
   expect(addressesIn("Try chase dot com or https://portal.example/pay).")).toEqual(["https://chase.com/", "https://portal.example/pay"]);
   for (const said of ["w w w dot chase dot com", "W.W.W. chase dot com", "www chase dotcom", "www.chase.com"]) expect(addressesIn(said), said).toEqual(["https://www.chase.com/"]);
   expect(addressesIn("it’s chase dotcom")).toEqual(["https://chase.com/"]);
+  expect(addressesIn("Open www.portal.example.")).toEqual(["https://www.portal.example/"]);
+  expect(addressesIn("Read portal.example, www.portal and notes.txt")).toEqual([]);
   expect(addressesIn("Mail jo.smith@chase.com at 3.30 p.m., or https://chase.com@evil.com")).toEqual([]);
 });
 

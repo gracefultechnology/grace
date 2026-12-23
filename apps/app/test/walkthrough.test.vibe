@@ -346,20 +346,22 @@ it.live("Get help on the website I chose: walkthrough enforces consequence tiers
   ]) {
     let revision = 1
     let typed = ""
+    let pictures = false
     const pressed: PageActionCommand[] = []
     const searchPage = stubNativePage(
       () => decodeMainObservation("doc-search", "search", revision, {
         url, title: "Search", blockers: [],
         elements: [
           { id: "e-page", tag: "main", role: "main", label: "Page", href: null, inViewport: true, targetSelector: "main", consequence: "observe", scroll: { x: 0, y: 0, minX: 0, maxX: 0, maxY: 600, width: 1280, height: 800, document: true }, scrollOnly: true },
-          { id: "e-find", tag: "input", type: "search", role: "searchbox", label: box, href: null, value: typed, inViewport: true, targetSelector: "#find", consequence: "stage" },
+          { id: "e-find", tag: "input", type: "search", role: "searchbox", label: box, href: null, value: typed, hasInput: typed !== "", inViewport: true, targetSelector: "#find", consequence: "stage" },
           { id: "e-search", tag: "button", type: "button", role: "button", label: "Search", href: null, inViewport: true, targetSelector: "#search", consequence: "navigate" },
-          { id: "e-go", tag: "button", type: "button", role: "button", label: "Show pictures", href: null, inViewport: true, targetSelector: "#go", consequence: "navigate" },
+          { id: "e-go", tag: "button", type: "button", role: "button", label: "Show pictures", href: null, expanded: pictures, inViewport: true, targetSelector: "#go", consequence: "navigate" },
         ],
       }),
       (_id, _doc, command) => effect {
         pressed.push(command)
         if (command.nodeId === "e-find") typed = "tomatoes"
+        if (command.nodeId === "e-go") pictures = true
         revision += 1
         return { documentId: "doc-search", frameScope: "main", result: { dispatched: true, completed: true, requiresReadback: true, domRevision: revision } }
       },
@@ -1899,7 +1901,8 @@ effect function onShopPage<A>(
       return { documentId, frameScope: "main", result: ok ? { dispatched: true, requiresReadback: true } : { ok, error } }
     } }
   })
-  provide Layer.merge(Layer.provideMerge(walkthrough, Layer.provideMerge(Layer.provide(shop, base), workspaceMachine())), setupMachine()) {
+  const shopTablet = Layer.merge(Layer.provideMerge(Layer.provide(shop, base), workspaceMachine()), KeyValueStore.layerMemory)
+  provide Layer.merge(Layer.provideMerge(walkthrough, shopTablet), setupMachine()) {
     const { desk, guide } = try openWalkthroughTab(shopUrl, true, true)
     const setup = try Setup
     try guide.begin({ kind: "WebWalkthrough", goal: "Buy a kettle", owner: walkthroughOwner((try setup.get()).graceAccount) })
