@@ -4,6 +4,7 @@ import type { SecretEnclaveSessionToken } from "../gen/app__savedDetails.effect.
 import {
   type GraceAccount,
   graceAccountEnclaveRequestCall,
+  householdAccountUnread,
   householdCaller,
   householdReplyApplies,
   Machine as Setup,
@@ -114,6 +115,14 @@ export type EnclaveAuditInput = {
 export error EnclaveRequestError {
   readonly path: string
   readonly status: number
+  readonly reason: string
+}
+
+const refusalBody = Schema.Struct({ reason: Schema.optional(Schema.String), error: Schema.optional(Schema.String) })
+
+function refusalReason(raw: unknown): string {
+  const refusal = Option.getOrUndefined(Schema.decodeUnknownOption(refusalBody)(raw))
+  return refusal?.reason ?? refusal?.error ?? ""
 }
 
 export error EnclaveAccountChangedError {
@@ -129,6 +138,7 @@ export type EnclaveSessionState = {
 
 type EnclaveSessionBinding = {
   readonly accountId: () => string
+  readonly accountUnread: () => boolean
   readonly epoch: () => number
   readonly native?: boolean
   readonly nativeBridge?: AccountBridge
@@ -139,6 +149,7 @@ export type EnclaveSyncClient = {
   readonly origin: string
   readonly accountBound: boolean
   currentAccountId(): string
+  accountUnread(): boolean
   currentEpoch(): number
   setSessionToken(token: string | undefined): void
   checkHealth(): (EnclaveHealth | undefined)!unknown
@@ -233,7 +244,7 @@ export function createEnclaveClient(
   ): A!unknown {
     const send = bridge.enclaveRequest?.bind(bridge)
     if (send === undefined) {
-      throw new EnclaveRequestError({ path, status: 503 })
+      throw new EnclaveRequestError({ path, status: 503, reason: "" })
     }
     const rawReply = try runNativeCall(
       graceAccountEnclaveRequestCall.instance,
@@ -248,7 +259,8 @@ export function createEnclaveClient(
     try verifyStillCurrent(path, issuedFor, issuedEpoch)
     const { status, body: replyBody } = try decodeDeviceResponse(rawReply)
     if (status < 200 || status >= 300) {
-      throw new EnclaveRequestError({ path, status })
+      const refusal: unknown = Effect.try((): unknown => JSON.parse(replyBody)) catch () => undefined
+      throw new EnclaveRequestError({ path, status, reason: refusalReason(refusal) })
     }
     const parsed: unknown = try Effect.try(() => (replyBody.trim() === "" ? {} : JSON.parse(replyBody)))
     try verifyStillCurrent(path, issuedFor, issuedEpoch)
@@ -273,7 +285,7 @@ export function createEnclaveClient(
       }
       if (binding.native === true || binding.nativeBridge?.enclaveRequest !== undefined) {
         if (binding.nativeBridge === undefined) {
-          throw new EnclaveRequestError({ path, status: 503 })
+          throw new EnclaveRequestError({ path, status: 503, reason: "" })
         }
         return try sendNative(binding.nativeBridge, issuedFor, issuedEpoch, path, method, decoder, body)
       }
@@ -290,7 +302,8 @@ export function createEnclaveClient(
       const response = try timeout(http.execute(request), "10 seconds")
       try verifyStillCurrent(path, issuedFor, issuedEpoch)
       if (response.status < 200 || response.status >= 300) {
-        throw new EnclaveRequestError({ path, status: response.status })
+        const refusal: unknown = timeout(response.json, "5 seconds") catch () => undefined
+        throw new EnclaveRequestError({ path, status: response.status, reason: refusalReason(refusal) })
       }
       const raw: unknown = try response.json
       try verifyStillCurrent(path, issuedFor, issuedEpoch)
@@ -328,6 +341,7 @@ export function createEnclaveClient(
     origin,
     accountBound,
     currentAccountId: () => (binding !== undefined ? binding.accountId() : ""),
+    accountUnread: () => binding !== undefined && binding.accountUnread(),
     currentEpoch: () => (binding !== undefined ? binding.epoch() : 0),
     setSessionToken: (token) => {
       dynamicToken = parseEnclaveSessionToken(token)
@@ -391,6 +405,7 @@ export const householdEnclave = (options: {
   const setupOption = try Effect.serviceOption(Setup)
   const initialAccount = Option.isSome(setupOption) ? (try setupOption.value.get()).graceAccount : undefined
   let fingerprint = initialAccount !== undefined ? accountSessionFingerprint(initialAccount) : ""
+  let unread = initialAccount === undefined || householdAccountUnread(initialAccount)
   let sessionState: EnclaveSessionState = {
     caller: initialAccount !== undefined ? householdCaller(initialAccount) : "",
     epoch: 0,
@@ -400,6 +415,7 @@ export const householdEnclave = (options: {
     try fork.scoped Stream.runForEach(setupOption.value.changes, (nextSetup) => effect {
       const nextFingerprint = accountSessionFingerprint(nextSetup.graceAccount)
       const nextCaller = householdCaller(nextSetup.graceAccount)
+      unread = householdAccountUnread(nextSetup.graceAccount)
       if (nextFingerprint === fingerprint && nextCaller === sessionState.caller) return
       fingerprint = nextFingerprint
       sessionState = { caller: nextCaller, epoch: sessionState.epoch + 1 }
@@ -408,6 +424,7 @@ export const householdEnclave = (options: {
   }
   const client = options.override ?? createEnclaveClient(options.origin, undefined, {
     accountId: () => sessionState.caller,
+    accountUnread: () => unread,
     epoch: () => sessionState.epoch,
     native: options.native,
     nativeBridge: options.account,

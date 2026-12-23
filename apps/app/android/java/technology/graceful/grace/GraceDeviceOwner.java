@@ -4,6 +4,7 @@ package technology.graceful.grace;
 import android.Manifest;
 import android.app.Activity;
 import android.app.ActivityManager;
+import android.app.KeyguardManager;
 import android.app.admin.DeviceAdminReceiver;
 import android.app.admin.DevicePolicyManager;
 import android.content.ComponentName;
@@ -34,6 +35,13 @@ public final class GraceDeviceOwner extends DeviceAdminReceiver {
  static boolean manages(Context context) {
   DevicePolicyManager policy = context.getSystemService(DevicePolicyManager.class);
   return policy != null && policy.isDeviceOwnerApp(context.getPackageName());
+ }
+
+ // spec/app/shell.md, "Low battery pauses background work and lets Android sleep"
+ static void sleepDisplay(Activity activity) {
+  if (heldForSupport || !manages(activity) || activity.getSystemService(KeyguardManager.class).isDeviceSecure()) return;
+  try { activity.getSystemService(DevicePolicyManager.class).lockNow(); }
+  catch (SecurityException | UnsupportedOperationException unavailable) { }
  }
 
  static void apply(Context context) {

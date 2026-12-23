@@ -499,6 +499,10 @@ const NOTICES = {
     en: "I can’t answer that right now. If you need help now, please use your phone.",
     es: "Ahora no puedo responder. Si necesita ayuda ahora, por favor use su teléfono.",
   },
+  starting: {
+    en: "One moment, I’m getting ready.",
+    es: "Un momento, me estoy preparando.",
+  },
   notContacted: {
     en: "I have not contacted anyone for you. If you need help now, please use your phone.",
     es: "No he avisado a nadie. Si necesita ayuda ahora, por favor use su teléfono.",
@@ -599,6 +603,12 @@ export function notDoneNotice(words: string): string {
 export function unansweredNotice(words: string): string {
   const { target } = classifyHealthQuery(words)
   return target === "NoEscalation" ? NOTICES.unanswered[languageOf(words)] : escalationNotice(target, words)
+}
+
+/** @throws {never} */
+export function startingNotice(words: string): string {
+  const { target } = classifyHealthQuery(words)
+  return target === "NoEscalation" ? NOTICES.starting[languageOf(words)] : escalationNotice(target, words)
 }
 
 /** @throws {never} */

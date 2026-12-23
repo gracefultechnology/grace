@@ -103,7 +103,7 @@ export const meta: ComponentMeta<MailAppProps> = {
       counts: { inbox: 3 },
       accounts: mailAccounts,
       messages: tagged.slice(1),
-      banners: <MailSyncingRow name="Yahoo" />,
+      banners: <><MailSyncingRow name="Yahoo" /><MailSignInBanner name="Outlook" others notReady onSignIn={signIn} /></>,
       toast: (
         <Notice placement="screen" icon={<Check aria-hidden size={30} strokeWidth={2.8} />} tone="ok" title="Moved to Trash" actions={<NoticeButton onClick={undo}>Undo</NoticeButton>} onClose={fn()} />
       ),
@@ -170,6 +170,9 @@ export const meta: ComponentMeta<MailAppProps> = {
       await expect(connectWifi).toHaveBeenCalled();
     }),
     "Two accounts, moved to Trash": onMailScreen(async (canvas) => {
+      await expect(canvas.getByText("Outlook isn’t ready yet")).toBeTruthy();
+      await expect(canvas.getByText(/You can read new ones on its own website\./)).toBeTruthy();
+      await expect(canvas.queryByRole("button", { name: "Sign in again" })).toBeNull();
       await userEvent.click(canvas.getByRole("button", { name: "Undo" }));
       await expect(undo).toHaveBeenCalled();
     }),

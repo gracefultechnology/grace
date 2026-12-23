@@ -4,7 +4,7 @@ import { Effect, Exit } from "effect";
 import { CalendarPlus, ExternalLink } from "lucide-react";
 import { type ReactNode, useMemo, useState } from "react";
 import { useMachine as useMailChoices } from "../gen/app__mailboxes.react.ts";
-import type { Accounts, Event as AccountEvent } from "../gen/app__accounts.ts";
+import { type Accounts, companyNotReady, type Event as AccountEvent } from "../gen/app__accounts.ts";
 import { billReady, billSelection, canConfirmBill, canReplyToMessage, emptyContent, enabled, type Event as MailEvent, mayExportAttachments, messageRecord, photoAssets, readable, showsBillRow, showsScamWarning } from "../gen/app__email.ts";
 import type { Folder, MessageChange } from "../gen/app__emailItem.ts";
 import { type Files, hasFile, type SavedFile } from "../gen/app__files.ts";
@@ -68,9 +68,9 @@ function saverOf(box: MailInstance, mail: MailWriter | undefined, files: Files |
   };
 }
 
-const notices: Record<MailBanner["kind"], (b: MailBanner, name: string, onSignIn?: () => void) => ReactNode> = {
+const notices: Record<MailBanner["kind"], (b: MailBanner, name: string, notReady: boolean, onSignIn?: () => void) => ReactNode> = {
   OfflineBanner: () => null,
-  SignInBanner: (b, name, onSignIn) => <MailSignInBanner key={`sign-in-${b.account}`} name={name} others={b.othersFine} onSignIn={onSignIn} />,
+  SignInBanner: (b, name, notReady, onSignIn) => <MailSignInBanner key={`sign-in-${b.account}`} name={name} notReady={notReady} others={b.othersFine} onSignIn={onSignIn} />,
   SyncingRow: (b, name) => <MailSyncingRow key={`syncing-${b.account}`} name={name} />,
 };
 
@@ -195,7 +195,7 @@ function Mail({ registry, accountCan, accountSend, boxes, ...props }: MailProps)
 
   const lead = (shown.find((b) => readable(b.state)) ?? shown[0])?.state;
   const folder: Folder = lead?.folder ?? "InboxFolder";
-  const rows = useMemo(() => accountRows(registry, sources), [registry, sources]);
+  const rows = useMemo(() => accountRows(registry, sources).map((row) => ({ ...row, needsSignIn: row.needsSignIn && !companyNotReady(registry, row.id) })), [registry, sources]);
   const outbox = choices ? showsOutbox(registry, sources, choices) : false;
 
   const waiting = useMemo<MailSummary[]>(
@@ -243,6 +243,7 @@ function Mail({ registry, accountCan, accountSend, boxes, ...props }: MailProps)
   const source = currentNotice?.source;
   const note = source && shown.some(({ id, state }) => id === source.id && state.owner === source.owner &&
     state.provider === source.provider && state.account === source.account) ? currentNotice : undefined;
+  const said = note && <WindowNotice key={`notice-${note.id}`}>{note.text}</WindowNotice>;
   const name = (id: number) => accountNames.get(id) ?? "";
   const filter = (id: number) => { if (accountCan({ type: "filterInbox", id })) void accountSend({ type: "filterInbox", id }); };
   const renew = (id: number) => accountCan({ type: "signInAgain", id }) && can(accountSettings)
@@ -253,7 +254,12 @@ function Mail({ registry, accountCan, accountSend, boxes, ...props }: MailProps)
 
   const composing = shown.find((b) => b.state.composeVisible);
   if (mail && composing)
-    return <EmailCompose key={composing.id} registry={registry} boxes={shown} box={composing} mail={mail} sender={sender} frame={frame} />;
+    return (
+      <>
+        <EmailCompose key={composing.id} registry={registry} boxes={shown} box={composing} mail={mail} sender={sender} frame={frame} />
+        {said}
+      </>
+    );
 
   if (opening) {
     const m = opening.state;
@@ -262,7 +268,7 @@ function Mail({ registry, accountCan, accountSend, boxes, ...props }: MailProps)
     const c = openingContent;
     const saver = saverOf(opening, mail, files);
     const unopened = m.view === "Message" && m.readKind === "OpenAttachment" && m.readStatus === "ReadFailed";
-    const toast = unopened ? <WindowNotice>{unshown}</WindowNotice> : note ? <WindowNotice key={note.id}>{note.text}</WindowNotice> : undefined;
+    const toast = unopened ? <WindowNotice>{unshown}</WindowNotice> : said;
     if (m.view === "Attachment")
       return <Attachment box={opening} held={held} saver={saver} sender={c?.from ?? ""} subject={c?.subject ?? ""} toast={toast} frame={frame} />;
     const open: MailEvent = { type: "readMail", kind: "OpenMessage", ref, approved: true };
@@ -357,13 +363,13 @@ function Mail({ registry, accountCan, accountSend, boxes, ...props }: MailProps)
 
   const waitingCount = outboxCount(registry, sources);
   const shownBanners = banners(registry, sources, online);
-  const notes = shownBanners.filter((b) => b.kind !== "OfflineBanner").map((b) => notices[b.kind](b, name(b.account), renew(b.account)));
+  const notes = shownBanners.filter((b) => b.kind !== "OfflineBanner").map((b) => notices[b.kind](b, name(b.account), companyNotReady(registry, b.account), renew(b.account)));
   const failed = shown.filter((b) => b.state.readKind === "Search" && b.state.readStatus === "ReadFailed");
   const loadingSearch = shown.length > 0 && !outbox && listed.length === 0 && shown.every((b) => b.state.readKind === "Search" && b.state.readStatus === "Reading");
   const search = (query: string): MailEvent => ({ type: "readMail", kind: "Search", ref: query, approved: true });
   const undo = shown.flatMap((b) => undoable(b.state).map((r) => ({ b, event: { type: "undoMessageTrash", target: { ref: r.identity.ref, revision: r.undoRevision } } satisfies MailEvent })))[0];
   const toast = undo ? <WindowNotice key={undo.event.target.ref} onUndo={offer(undo.b, undo.event)} onClose={mail ? () => void mail.closeUndo(undo.b.id, undo.event.target) : undefined}>Moved to Trash</WindowNotice>
-    : note ? <WindowNotice key={note.id}>{note.text}</WindowNotice> : undefined;
+    : said;
   const preferredWriteId = startFrom(registry, sources, "");
   const writableBoxes = mail
     ? fromChoices(registry, sources)

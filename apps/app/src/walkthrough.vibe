@@ -1,20 +1,22 @@
 // spec/app/execution.md, "Story: Get help on the website I chose"; spec/app/prep.md, "Story: Understand the bill before deciding how to pay"; spec/app/commitment.md, "Story: Hear the website's review and tap its button myself"; spec/app/taskBridge.md, "Story: Review the payment I actually chose"; spec/app/actuation.md, "Story: Stop old website actions before they reach the page"; spec/app/taskCalendar.md, "Story: My booked visit goes on my calendar"
-import { billPayInitial, decodeBillPayState, requiresCoSign } from "@repo/concierge"
-import { HouseholdEnclave, type EnclaveSyncClient } from "./enclaveClient.vibe"
+import { billPayInitial, decodeBillPayState, nobodyToAsk, requiresCoSign, type CaregiverCheck } from "@repo/concierge"
+import { EnclaveRequestError, HouseholdEnclave, type EnclavePayload, type EnclaveSyncClient } from "./enclaveClient.vibe"
 import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import { sentBy } from "./actors.auth.vibe"
 import { currentEffect } from "../gen/app__actuation.effect.vibe"
-import { validBill, type BillFacts, type ValidBill } from "../gen/app__billKind.effect.vibe"
+import { pageOutcome, thanksWithoutANumber, validBill, type BillFacts, type PageProof, type ValidBill } from "../gen/app__billKind.effect.vibe"
 import { validVisit, type ValidVisit, type VisitFacts } from "../gen/app__bookingKind.effect.vibe"
 import { activeTab, tabUrl } from "../gen/app__browser.effect.vibe"
 import type { EntrySeed } from "../gen/app__calendarView.effect.vibe"
 import type { OperationKind } from "../gen/app__execution.effect.vibe"
+import { type GraceAccount, householdCaller } from "../gen/app__setup.effect.vibe"
 import {
   Machine as Preparations,
   type Access,
   type ClashConsent,
   type FillBy,
   type Prep,
+  billUnderWay,
   canAdoptFormChoice,
   canChoose,
   canChooseClash,
@@ -23,7 +25,9 @@ import {
   canDisputeFacts,
   canInspectAccess,
   canReadFacts,
+  kindAfterAsking,
   machine as prepMachine,
+  startsAnotherTask,
 } from "../gen/app__prep.effect.vibe"
 import { siteGraceMayFill, siteGraceMayTap } from "../gen/app__billCues.ts"
 import { personOnlyPress, siteElementsOf } from "./billPage.ts"
@@ -57,6 +61,7 @@ import {
   canObserveCommitmentTap,
   canReconcilePriorCommitment,
   canRecordCommitment,
+  canRecordSuccessorOutcome,
   canRefuseOrigin,
   mayReadBrowser,
   canRetryCommitment,
@@ -65,8 +70,10 @@ import {
   dismissBlockerAction,
   enabled,
   fillAction,
+  mayLeaveForAnotherTask,
   privateSurfaceActive,
   resumeAvailable,
+  reviewIsOpen,
   stageCommitmentAction,
   walkthroughStepAction,
   type CommitmentTokens,
@@ -88,6 +95,7 @@ import { dispatchAgentAction } from "./kinds/agentAction.vibe"
 import { NativePage, walkthroughPageState } from "./nativePage.vibe"
 import { PageId, type LinkObservation, type PageActionCommand } from "./nativePage.schema.ts"
 import { isSecureOrLoopbackUrl, sameLoadedSite, websiteAddress } from "./origin.ts"
+import { outcomeWords, referenceNumbers, statesFailure } from "./outcomeWords.ts"
 import { withhold } from "./private.ts"
 import { recordWorkspaceReceipt } from "./receipts.vibe"
 import { SavedDetailsService } from "./savedDetails.vibe"
@@ -171,6 +179,15 @@ export function observedOnActiveTab(seen: ObservedPage, w: Workspace): boolean {
     seen.browserRevision === w.browser.revision && seen.taskId === w.assistant.taskId
 }
 
+// spec/app/billKind.md, "A page proves a payment only by saying so beside a number read from it, and a possible failure is not a failure"
+function stillThanked(thanked: ObservedPage | undefined, seen: ObservedPage | undefined, w: Workspace): boolean {
+  const tab = activeTab(w.browser)
+  return thanked !== undefined && w.commitment.stage === "Checking" && w.device.surface === "Browser" && tab.load === "Loaded" &&
+    w.commitmentTask === thanked.taskId && w.assistant.taskId === thanked.taskId && w.assistant.activity !== "Finished" &&
+    tab.id === thanked.tabId && tab.loadVersion === thanked.loadVersion &&
+    (seen === undefined || (seen.documentId === thanked.documentId && seen.result.url === thanked.result.url))
+}
+
 export service Walkthrough {
   readonly hand: Stream.Stream<GraceHand | undefined>
   readonly opened: Stream.Stream<string>
@@ -185,6 +202,10 @@ export service Walkthrough {
   dismissBlocker(target: string): WalkthroughStepOutcome!!
   continueTask(): boolean!!
   stageCommitment(review: CommitWalkthroughReview): boolean!!
+  readonly okChecks: Stream.Stream<OkCheck>
+  currentOkCheck(): OkCheck!!
+  readonly noNumberChanges: Stream.Stream<boolean>
+  noNumberShown(): boolean!!
   checkBillApproval(): boolean!!
   approveCommitment(): boolean!!
   confirmedTarget(): ({ readonly id: string; readonly label: string } | undefined)!!
@@ -208,11 +229,17 @@ export service Walkthrough {
   trajectory(): readonly WalkthroughTrajectoryEntry[]!!
   pageObservation(): (ObservedPage | undefined)!!
   billTask(): boolean!!
-  billPolicyApplies(): boolean!!
+  stagingRefusal(): (string | undefined)!!
+  asksForAnotherTask(kind: WalkthroughTaskKind): boolean!!
+  onBillSite(): boolean!!
+  caregiver(): HouseholdCaregiver!!
   walkthroughTask(): boolean!!
   fillAnswer(): FillBy!!
   notedDetails(): readonly NotedPageDetail[]!!
 }
+
+export type OkCheck = "Settled" | "Checking" | "Unanswered"
+export type HouseholdCaregiver = { readonly check: CaregiverCheck; readonly name: string }
 
 type PendingCommitTarget = {
   readonly billScope?: string
@@ -245,6 +272,8 @@ type WalkthroughDeps = {
   readonly matchedAccount: Ref.Ref<string>
   readonly pendingCommit: Ref.Ref<PendingCommitTarget | undefined>
   readonly lastReview: Ref.Ref<CommitWalkthroughReview | undefined>
+  readonly okCheck: SubscriptionRef.SubscriptionRef<OkCheck>
+  readonly noNumber: SubscriptionRef.SubscriptionRef<ObservedPage | undefined>
   readonly bookedAppointment: Ref.Ref<EntrySeed | undefined>
   readonly restartedCommitment: Ref.Ref<Commitment | undefined>
   readonly hand: SubscriptionRef.SubscriptionRef<GraceHand | undefined>
@@ -925,6 +954,20 @@ effect function openSite(deps: WalkthroughDeps, request: BeginWalkthroughRequest
   try PubSub.publish(deps.opened, `You opened ${company}’s website and its page has finished loading. Tell the person it’s open, then the one next step.`)
 }
 
+// spec/app/prep.md, "Ending a task discards its preparation, keeps its subject and lets nothing from it come back"
+effect function retirePrep(deps: WalkthroughDeps) {
+  const prep = try deps.prep.get()
+  if (prep.phase !== "NoTask") deps.prep.send({ type: "retire", expectedVersion: prep.version }, sentBy("Host")) catch () => undefined
+}
+
+// spec/app/prep.md, "Asking for another kind of task on the same page ends this preparation and begins that one"
+effect function taskAsked(deps: WalkthroughDeps, requested: WalkthroughTaskKind): { readonly kind: TaskKind; readonly another: boolean }!! {
+  const held = try deps.prep.get()
+  const asked = specTaskKind(requested)
+  if (held.phase === "NoTask") return { kind: asked, another: false }
+  return { kind: kindAfterAsking(held.key.kind, asked), another: startsAnotherTask(held.key.kind, asked) }
+}
+
 effect function startTask(deps: WalkthroughDeps, request: BeginWalkthroughRequest, site: URL | undefined): boolean!! {
   if (privateSurfaceActive(try deps.workspace.get())) return false
   let w = request.watch === false ? try deps.workspace.get() : try ensureCompact(deps)
@@ -934,13 +977,18 @@ effect function startTask(deps: WalkthroughDeps, request: BeginWalkthroughReques
   const opening = site !== undefined && !(shown && sameLoadedSite(shown, site))
   const parsed = opening ? site : shown
   if (!parsed || !isSecureOrLoopbackUrl(parsed.href)) return false
-  if (!opening && w.execution.phase !== "Idle" && w.execution.phase !== "Paused" && w.commitment.stage === "Empty" &&
-      originPermitted(parsed.href, w.execution.origin, extraOrigins)) {
+  const samePage = !opening && w.execution.phase !== "Idle" && originPermitted(parsed.href, w.execution.origin, extraOrigins)
+  const { kind, another } = samePage ? try taskAsked(deps, request.kind) : { kind: specTaskKind(request.kind), another: false }
+  if (samePage && !another && w.execution.phase !== "Paused" && !reviewIsOpen(w)) {
     try observeCurrent(deps)
     return true
   }
-  if (w.execution.phase !== "Idle" && w.commitment.stage === "Empty" &&
-      (opening || w.execution.phase === "Paused" || !originPermitted(parsed.href, w.execution.origin, extraOrigins)) &&
+  // spec/app/workspace.md, "Starting a task on the already-loaded page keeps that page open"
+  if (another && mayLeaveForAnotherTask(w) && (try currentReviewTarget(deps)) !== undefined) {
+    w = try resetUnsubmittedGuarded(deps, w, w.commitment.evidence)
+  }
+  if (w.execution.phase !== "Idle" && (!reviewIsOpen(w) || (another && mayLeaveForAnotherTask(w))) &&
+      (!samePage || another || w.execution.phase === "Paused") &&
       enabled(w, { type: "abandonTask" }, "Person")) {
     dispatchAgentAction(
       declineCommitmentAction,
@@ -966,14 +1014,11 @@ effect function startTask(deps: WalkthroughDeps, request: BeginWalkthroughReques
           (event, by) => deps.workspace.send(event, by),
         ) catch () => undefined)
   if (started === undefined) return false
-  const currentPrep = try deps.prep.get()
-  if (currentPrep.phase !== "NoTask") {
-    deps.prep.send({ type: "retire", expectedVersion: currentPrep.version }, sentBy("Host")) catch () => undefined
-  }
+  try retirePrep(deps)
   const account = request.account ?? "active-session"
   try Ref.set(deps.matchedAccount, account)
   const subject: Subject = {
-    kind: specTaskKind(request.kind),
+    kind,
     owner: request.owner,
     origin: parsed.origin,
     account,
@@ -983,6 +1028,7 @@ effect function startTask(deps: WalkthroughDeps, request: BeginWalkthroughReques
   try Ref.set(deps.progress, { tag: "NoLinkedAttempt" })
   try Ref.set(deps.lastReview, undefined)
   try Ref.set(deps.pendingCommit, undefined)
+  try SubscriptionRef.set(deps.noNumber, undefined)
   try Ref.set(deps.trace, [])
   try Ref.set(deps.notedDetails, [])
   try observeCurrent(deps)
@@ -1020,7 +1066,7 @@ effect function resyncObservedExecution(
     w0.observedDevice !== w0.device.contextVersion ||
     w0.observedBrowser !== w0.browser.revision ||
     !w0.execution.targets.some((item) => item.id === resolvedId)
-  if (!stale || w0.execution.phase !== "Observed" || w0.commitment.stage !== "Empty" ||
+  if (!stale || w0.execution.phase !== "Observed" || reviewIsOpen(w0) ||
       w0.assistant.conversation.turn === "Thinking") {
     return { workspace: w0, summary: current, raw: try SubscriptionRef.get(deps.lastObservation) }
   }
@@ -1190,8 +1236,6 @@ effect function refuseStep(
   })
   return { kind: "Refused", reason }
 }
-
-const billUnderWay = (prep: { readonly phase: string; readonly key: { readonly kind: string } }) => prep.phase !== "NoTask" && prep.key.kind === "BillPay"
 
 effect function executeStep(deps: WalkthroughDeps, request: StepWalkthroughRequest): WalkthroughStepOutcome!! {
   const startedAt = try Clock.currentTimeMillis
@@ -1434,11 +1478,11 @@ effect function executeStep(deps: WalkthroughDeps, request: StepWalkthroughReque
   return { kind: "Applied", summary: after }
 }
 
-const cancellationActionPattern = /\bcancel(?:lation)?\b/iu
-const cancelledOutcomePattern = /\b(?:cancelled|canceled|cancellation\s+(?:confirmed|successful|complete[sd]?))\b/iu
-const failureOutcomePattern = /\b(?:cancellation\s+(?:failed|declined)|(?:not|never)\s+(?:cancelled|canceled|submitted|confirmed|paid)|(?:unable\s+to|could\s+not|failed\s+to)\s+(?:cancel|submit|book|pay)|payment\s+failed|card\s+declined|declined|could\s+not\s+be\s+processed|transaction\s+failed|unable\s+to\s+complete|error\s+processing|insufficient\s+funds)\b/iu
-const scheduledOutcomePattern = /\b(?:scheduled|booked|appointment\s+confirmed)\b/iu
-const positiveOutcomePattern = /\b(?:confirmed|confirmation|thank\s+you|submitted|received|completed|paid|order\s+placed|payment\s+scheduled|payment\s+submitted|payment\s+received|payment\s+receipt|order\s+receipt|receipt\s*(?:#|no\.?|number|id)|enrolled|cancelled|canceled|sent|address\s+saved|changes\s+saved|successfully\s+(?:saved|posted|published|updated)|comment\s+posted|review\s+submitted|submission\s+created)\b/iu
+const cancellationActionPattern = /\b(?:cancel(?:lation)?|cancelar|anular)\b/iu
+const cancelledOutcomePattern = /\b(?:cancelled|canceled|cancellation\s+(?:confirmed|successful|complete[sd]?)|cancelad[oa]|anulad[oa])\b/iu
+const scheduledOutcomePattern = /\b(?:scheduled|booked|appointment\s+confirmed|programad[oa]|reservad[oa]|cita\s+confirmada)\b/iu
+const positiveOutcomePattern = /\b(?:confirmed|confirmation|thank\s+you|submitted|received|completed|paid|order\s+placed|payment\s+scheduled|payment\s+submitted|payment\s+received|payment\s+receipt|order\s+receipt|receipt\s*(?:#|no\.?|number|id)|enrolled|cancelled|canceled|sent|address\s+saved|changes\s+saved|successfully\s+(?:saved|posted|published|updated)|comment\s+posted|review\s+submitted|submission\s+created|gracias|recibid[oa]|confirmad[oa]|confirmaci[oó]n|completad[oa]|pagad[oa]|realizad[oa]|aceptad[oa]|enviad[oa]|cancelad[oa])\b/iu
+const thanksPattern = /\b(?:thank\s+you|thanks|gracias)\b/iu
 const reviewStepHeadingPattern = /^(?:review\b|confirm\s+(?:your\s+)?(?:payment|order|details|booking)\b)/iu
 const wizardStepPattern = /\bstep\s+(\d+)\s+of\s+(\d+)\b/iu
 const intermediateWizardTextPattern = /\b(?:before\s+you\s+go|need\s+a\s+break|pause\s+instead|are\s+you\s+sure\s+you\s+want\s+to\s+(?:cancel|close|delete))\b/iu
@@ -1446,8 +1490,6 @@ const intermediateWizardControlPattern = /\b(?:continue\s+to\s+(?:cancel(?:latio
 const prePaymentControlPattern = /^(?:make\s+(?:a\s+)?payment|pay\s+(?:bill|now|card|invoice|balance|installment)|proceed\s+to\s+(?:checkout|payment)|continue\s+to\s+(?:checkout|payment))$/iu
 const authRedirectHeadingPattern = /\b(?:sign\s+in|log\s+in|login|verify\s+(?:your\s+)?identity|two[- ]factor|2fa)\b/iu
 const authRedirectPathPattern = /\/(?:login|signin|sign-in|log-in|auth\/(?:login|verify))\b/iu
-const referencePattern = /(?:confirmation|reference|ref|receipt|order|booking|appointment|transaction|payment)\s*(?:#|no\.?|number|id|code)?\s*[:#-]?\s*(?=[A-Z0-9-]*\d)([A-Z0-9][A-Z0-9-]{3,24})\b/iu
-const structuredCodePattern = /\b([A-Z]{2,6}(?:-[A-Z0-9]{2,})*-\d{3,}[A-Z0-9-]*)\b/u
 
 effect function safeOutcomeText(raw: LinkObservation | undefined): string!! {
   return raw?.result.text
@@ -1516,54 +1558,75 @@ function buildOutcomeEvidence(
     })
     .filter((text) => text !== "" && !text.endsWith("?"))
   const preferredRegion = regionTexts.find((text) =>
-    failureOutcomePattern.test(text) || scheduledOutcomePattern.test(text) || positiveOutcomePattern.test(text) ||
+    statesFailure(text) || scheduledOutcomePattern.test(text) || positiveOutcomePattern.test(text) ||
     /\$[\d,]+(?:\.\d{2})?/u.test(text))
   const fallbackRaw = rawText
     .split(/[\r\n]+/u)
     .map((line) => stripDuplicateReference(line.replace(/\s+/gu, " ").trim(), reference))
     .find((line) => line.length >= 8 && line.length <= 140 && !line.endsWith("?") &&
-      (failureOutcomePattern.test(line) || scheduledOutcomePattern.test(line) || positiveOutcomePattern.test(line)))
+      (statesFailure(line) || scheduledOutcomePattern.test(line) || positiveOutcomePattern.test(line)))
   const detail = preferredRegion ?? fallbackRaw ?? ""
   const fallbackHeading = !after.primaryHeading.trim().endsWith("?") ? after.primaryHeading.trim()
-    : !after.title.trim().endsWith("?") ? after.title.trim() : "Confirmed on website"
+    : !after.title.trim().endsWith("?") ? after.title.trim() : ""
   const combined = heading && detail
     ? (detail.toLowerCase().startsWith(heading.toLowerCase()) ? detail : `${heading}\n${detail}`)
     : heading || detail || fallbackHeading
   return combined.length > 160 ? combined.slice(0, 159) + "…" : combined
 }
 
+function showsReviewedAmount(terms: Commitment["proposal"], text: string): boolean {
+  const due = terms.tag === "PayTerms" ? { cents: terms.pay.amount + terms.pay.fee, currency: terms.pay.currency }
+    : terms.tag === "WalkthroughTerms" ? { cents: terms.walkthrough.cost, currency: terms.walkthrough.currency }
+    : terms.tag === "BookTerms" ? { cents: terms.book.cost, currency: terms.book.currency } : undefined
+  if (due === undefined || due.cents <= 0 || due.currency !== "USD") return false
+  return [...text.matchAll(/\$\s?(\d{1,3}(?:,\d{3})+|\d+)(?:\.(\d{2}))?(?![\d,.]*\d)/gu)]
+    .some((shown) => Number(shown[1].replaceAll(",", "")) * 100 + Number(shown[2] ?? "0") === due.cents)
+}
+
+type ObservedOutcome = {
+  readonly proof: PageProof
+  readonly outcome: { readonly result: CommitmentOutcome; readonly reference: string } | undefined
+}
+
+// spec/app/billKind.md, "A page proves a payment only by saying so beside a number read from it, and a possible failure is not a failure"
 function classifyObservedOutcome(
   after: RedactedPageSummary,
   rawText: string,
-  kind: TaskKind,
-  pending: PendingCommitTarget | undefined,
-): { readonly result: CommitmentOutcome; readonly reference: string } | undefined {
-  if (!pending || after.origin !== pending.origin) return undefined
+  commitment: Commitment,
+  pending: PendingCommitTarget,
+): ObservedOutcome {
   const visible = outcomeVisibleText(after, rawText)
   const prior = pending.priorText.toLowerCase().replace(/\s+/gu, " ")
   const fresh = visible.split(/[\r\n]+/u).filter((line) => !prior.includes(line.trim().toLowerCase().replace(/\s+/gu, " "))).join("\n")
-  if (failureOutcomePattern.test(fresh)) return { result: "VerifiedFailure", reference: "" }
-  const refMatch = [...fresh.matchAll(new RegExp(referencePattern, "giu")), ...fresh.matchAll(new RegExp(structuredCodePattern, "gu"))]
-    .map((match) => match[1]).find((ref) => ref && !prior.includes(ref.toLowerCase()))
-  if (isPreSubmitQuestion(after, pending?.heading ?? "") && !refMatch) return undefined
+  const reference = referenceNumbers(fresh).find((ref) => !prior.includes(ref.toLowerCase())) ?? ""
   const cancellation = cancellationActionPattern.test(pending.label)
   const hasScheduled = !cancellation && scheduledOutcomePattern.test(fresh)
-  const hasPositive = cancellation ? cancelledOutcomePattern.test(fresh) : hasScheduled || positiveOutcomePattern.test(fresh)
-  if (!hasPositive && after.controls.some((control) => control.inReach && control.label === pending.label)) return undefined
-  if (isUnsubmittedIntermediatePage(after, visible, refMatch !== undefined, hasPositive)) {
+  const words = outcomeWords(fresh)
+  const saysDone = cancellation ? cancelledOutcomePattern.test(fresh)
+    : hasScheduled || words.saysInWork || positiveOutcomePattern.test(fresh)
+  const proof: PageProof = {
+    ...words,
+    saysDone,
+    saysThanks: thanksPattern.test(fresh),
+    saysScheduled: hasScheduled,
+    reference: reference !== "",
+    sameAmount: showsReviewedAmount(commitment.proposal, visible),
+    sameSite: after.origin === pending.origin,
+  }
+  const read = (result: CommitmentOutcome, ref = "") => ({ proof, outcome: { result, reference: ref } })
+  const unknown = { proof, outcome: undefined }
+  const said = pageOutcome(commitment.key.kind, proof)
+  if (said === "VerifiedFailure") return read(said)
+  if (isPreSubmitQuestion(after, pending.heading) && reference === "") return unknown
+  if (!saysDone && after.controls.some((control) => control.inReach && control.label === pending.label)) return unknown
+  if (proof.sameSite && isUnsubmittedIntermediatePage(after, visible, reference !== "", saysDone || words.saysPending)) {
     const navigated = after.url !== pending.url ||
       after.documentId !== pending.documentId ||
       (pending.heading.trim() !== "" && after.primaryHeading.trim().toLowerCase() !== pending.heading.trim().toLowerCase())
-    return navigated ? { result: "NotSubmitted", reference: "" } : undefined
+    return navigated ? read("NotSubmitted") : unknown
   }
-  const fallbackRef = "Confirmed on website"
-  if (hasScheduled) {
-    return { result: "Scheduled", reference: refMatch || fallbackRef }
-  }
-  if (hasPositive) {
-    return { result: kind === "AppointmentBooking" ? "Scheduled" : "Completed", reference: refMatch || fallbackRef }
-  }
-  return undefined
+  if (said === "Unknown") return unknown
+  return read(said, said === "Pending" ? "" : reference)
 }
 
 effect function recordObservedCommitmentOutcome(
@@ -1571,23 +1634,27 @@ effect function recordObservedCommitmentOutcome(
   after: RedactedPageSummary | undefined,
   pending?: PendingCommitTarget,
 ): boolean!! {
-  if (after === undefined) return false
+  try SubscriptionRef.set(deps.noNumber, undefined)
+  if (after === undefined || pending === undefined) return false
   let w = try deps.workspace.get()
   if (w.commitment.stage !== "Checking" || !w.commitment.dispatched) return false
-  if (w.execution.phase !== "Observed") {
+  if (w.execution.phase !== "Observed" && after.origin === pending.origin) {
     try observeCurrent(deps)
     w = try deps.workspace.get()
   }
   const raw = try SubscriptionRef.get(deps.lastObservation)
   const rawText = try safeOutcomeText(raw)
-  const classified = classifyObservedOutcome(after, rawText, w.commitment.key.kind, pending)
-  if (classified === undefined) return false
+  const { proof, outcome: classified } = classifyObservedOutcome(after, rawText, w.commitment, pending)
+  if (classified === undefined) {
+    try SubscriptionRef.set(deps.noNumber, thanksWithoutANumber(proof) ? raw : undefined)
+    return false
+  }
   const rawEvidence = classified.result === "NotSubmitted"
     ? (after.url || "Intermediate review page; final submission not yet completed")
     : buildOutcomeEvidence(after, rawText, pending, classified.reference)
   const evidence = (try Effect.orDie(Effect.try(() => withhold({ text: splitInlineFieldLabels(rawEvidence), passwords: [] }))))
     .replace(/\n+/gu, " — ")
-    .slice(0, 160) || "Confirmed on website"
+    .slice(0, 160) || "Shown on the website"
   const currentOutcome = {
     deviceVersion: w.device.contextVersion,
     browserRevision: w.browser.revision,
@@ -1602,8 +1669,12 @@ effect function recordObservedCommitmentOutcome(
       place: "OnWebsite" as const,
     },
   }
-  if (!canRecordCommitment(w, currentOutcome, "Host")) return false
-  const recorded = deps.workspace.send({ type: "recordCommitment", currentOutcome }, sentBy("Host")) catch () => undefined
+  // spec/app/workspace.md, "A page on another website opened by her tap proves the outcome only with a number read from it and the same amount"
+  const successorOutcome = { currentOutcome, pageProof: proof }
+  if (proof.sameSite ? !canRecordCommitment(w, currentOutcome, "Host") : !canRecordSuccessorOutcome(w, successorOutcome, "Host")) return false
+  const recorded = proof.sameSite
+    ? (deps.workspace.send({ type: "recordCommitment", currentOutcome }, sentBy("Host")) catch () => undefined)
+    : (deps.workspace.send({ type: "recordSuccessorOutcome", successorOutcome }, sentBy("Host")) catch () => undefined)
   if (recorded === undefined) return false
   try saveCommitmentAndRecord(deps, recorded.state)
   return true
@@ -1651,28 +1722,67 @@ function findCommitTargetElement(elements: readonly ObservedElement[], targetRef
   return matches.length === 1 ? matches[0] : undefined
 }
 
+// spec/app/setup.md, "Household requests belong to the account signed in when they were asked"
+export function walkthroughOwner(account: GraceAccount): string {
+  return householdCaller(account) || "person"
+}
+
 function householdScope(client: EnclaveSyncClient | undefined): string {
   if (!client || (client.accountBound ? !client.currentAccountId() : !client.configured)) return ""
   return JSON.stringify([client.currentAccountId(), client.currentEpoch()])
 }
 
+const caregiverReply = Schema.Struct({
+  answer: Schema.Literals(["NoCaregiver", "OkNeeded", "NoOkNeeded"]),
+  name: Schema.String,
+})
+const householdBillsReply = Schema.Struct({
+  vertical: Schema.Literal("bill-pay"),
+  caregiver: Schema.optional(caregiverReply),
+})
+const noHousehold: HouseholdCaregiver = { check: { tag: "Checked", answer: "NoHousehold" }, name: "" }
+const couldNotCheck: HouseholdCaregiver = { check: { tag: "CouldNotCheck" }, name: "" }
+
+function householdMissing(err: unknown): "NoHousehold" | undefined {
+  return err instanceof EnclaveRequestError && err.status === 403 && err.reason === "care_circle_membership_required" ? "NoHousehold" : undefined
+}
+
+// spec/concierge/billPayGuardrails.md, "An OK is asked for only where an active caregiver can give it, and a check that failed is not an answer"
+effect function readHouseholdBills(client: EnclaveSyncClient | undefined): { readonly caregiver: HouseholdCaregiver; readonly bills?: EnclavePayload }!! {
+  if (!client) return { caregiver: noHousehold }
+  if (client.accountUnread()) return { caregiver: couldNotCheck }
+  const scope = householdScope(client)
+  if (scope === "") return { caregiver: noHousehold }
+  const response = Effect.timeout(client.getConcierge("bill-pay"), "4 seconds") catch (err) => householdMissing(err)
+  if (householdScope(client) !== scope) return { caregiver: couldNotCheck }
+  if (response === "NoHousehold") return { caregiver: noHousehold }
+  const reply = Option.getOrUndefined(Schema.decodeUnknownOption(householdBillsReply)(response))
+  if (!response || !reply) return { caregiver: couldNotCheck }
+  const answer = reply.caregiver?.answer ?? "OkNeeded"
+  return { caregiver: { check: { tag: "Checked", answer }, name: reply.caregiver?.name ?? "" }, bills: response }
+}
+
 // spec/app/commitment.md, "Story: A bill that needs Susan's OK waits at the review"
 // spec/concierge/billPayGuardrails.md, "Story: A bill that needs Susan's OK pauses at the review"
-effect function billRequiresApproval(client: EnclaveSyncClient | undefined, scope: string, review: CommitWalkthroughReview): boolean!! {
-  if (scope !== householdScope(client)) return true
-  if (!scope) return false
-  if (!client || (client.accountBound && client.currentAccountId() !== review.subject.owner) ||
-      review.terms.tag !== "PayTerms" || review.terms.pay.currency !== "USD") return true
-  const response = client.getConcierge("bill-pay") catch () => undefined
-  if (response?.vertical !== "bill-pay" || householdScope(client) !== scope) return true
-  const policy = decodeBillPayState(response.state) catch () => undefined
-  if (!policy || policy.phase !== "BillEvaluated" || policy.coSignRequired || !policy.portalSupported) return true
+effect function billApproval(client: EnclaveSyncClient | undefined, scope: string, review: CommitWalkthroughReview): ("NotNeeded" | "Needed" | "CouldNotCheck")!! {
+  if (scope !== householdScope(client)) return "CouldNotCheck"
+  if (client?.accountBound && scope !== "" && client.currentAccountId() !== review.subject.owner) return "CouldNotCheck"
+  const { caregiver, bills } = try readHouseholdBills(client)
+  if (caregiver.check.tag === "CouldNotCheck" || householdScope(client) !== scope) return "CouldNotCheck"
+  if (nobodyToAsk(caregiver.check)) return "NotNeeded"
+  if (review.terms.tag !== "PayTerms" || review.terms.pay.currency !== "USD") return "Needed"
+  const policy = decodeBillPayState(bills?.state) catch () => undefined
+  if (!policy || policy.phase !== "BillEvaluated" || policy.coSignRequired || !policy.portalSupported) return "Needed"
   const { pay } = review.terms
   const amount = pay.amount + pay.fee
   const record = policy.serverRecord
   if (record.payeeRef !== review.subject.origin || record.amountCents !== amount ||
-      record.fundingTokenRef !== pay.funding || !Number.isSafeInteger(amount) || amount <= 0) return true
-  return requiresCoSign(policy.carePlan, policy.askEveryTime, policy.householdAutoLimitCents, amount, policy.rollingAvgCents, policy.payeeVerified, record.channel)
+      record.fundingTokenRef !== pay.funding || !Number.isSafeInteger(amount) || amount <= 0) return "Needed"
+  return requiresCoSign(policy.carePlan, policy.askEveryTime, policy.householdAutoLimitCents, amount, policy.rollingAvgCents, policy.payeeVerified, record.channel) ? "Needed" : "NotNeeded"
+}
+
+effect function recordOkCheck(deps: WalkthroughDeps, commitmentTokens: CommitmentTokens, coSignRequired: boolean) {
+  return deps.workspace.send({ type: "checkSusansOk", commitmentTokens, coSignRequired }, sentBy("Host")) catch () => undefined
 }
 
 effect function stageTaskCommitment(deps: WalkthroughDeps, review: CommitWalkthroughReview): boolean!! {
@@ -1753,16 +1863,18 @@ effect function stageTaskCommitment(deps: WalkthroughDeps, review: CommitWalkthr
   const readBack = deps.workspace.send({ type: "readBackCommitment", commitmentTokens: commitmentTokensOf(reviewed.state) }, sentBy("Host")) catch () => undefined
   if (readBack === undefined) return false
   const journalPersisted = try persistCommitmentState(deps, readBack.state)
+  try SubscriptionRef.set(deps.okCheck, billScope === undefined ? "Settled" : "Checking")
   const journaled = deps.workspace.send({ type: "journalCommitment", commitmentTokens: commitmentTokensOf(readBack.state), succeeded: journalPersisted }, sentBy("Store")) catch () => undefined
   if (journaled === undefined) return false
-  const coSignRequired = billScope !== undefined && (try billRequiresApproval(deps.household, billScope, review))
-  const checked = deps.workspace.send({ type: "checkSusansOk", commitmentTokens: commitmentTokensOf(journaled.state), coSignRequired }, sentBy("Host")) catch () => undefined
-  if (checked === undefined) return false
+  const approval = billScope === undefined ? "NotNeeded" : try billApproval(deps.household, billScope, review)
+  const checked = approval === "CouldNotCheck" ? journaled : try recordOkCheck(deps, commitmentTokensOf(journaled.state), approval === "Needed")
+  if (checked === undefined || checked.state.commitment.stage !== "Guarded") return false
   const linked = journaledTaskAttempt(handed.state, checked.state, { task: checked.state.commitmentTask, transfer })
   try Ref.set(deps.progress, linked)
   if (linked.tag !== "Following") return false
   try Ref.set(deps.lastReview, review)
   const priorText = outcomeVisibleText(summary, try safeOutcomeText(raw))
+  try SubscriptionRef.set(deps.noNumber, undefined)
   try Ref.set(deps.pendingCommit, {
     ...(billScope !== undefined ? { billScope, billTokens: commitmentTokensOf(checked.state) } : {}),
     targetId: matched.id,
@@ -1777,6 +1889,14 @@ effect function stageTaskCommitment(deps: WalkthroughDeps, review: CommitWalkthr
     url: summary.url,
   })
   return true
+}
+
+// spec/app/commitment.md, "Grace asks for Susan's OK and points at the button only once Susan says yes"
+effect function settleOkCheck(deps: WalkthroughDeps): void!! {
+  const w = try deps.workspace.get()
+  const pending = try Ref.get(deps.pendingCommit)
+  const unanswered = w.commitment.ok === "OkNotChecked" && pending?.billTokens !== undefined && commitmentTokensMatch(w, pending.billTokens)
+  try SubscriptionRef.set(deps.okCheck, unanswered ? "Unanswered" : "Settled")
 }
 
 effect function currentReviewTarget(deps: WalkthroughDeps) {
@@ -1798,6 +1918,7 @@ const websiteBillReply = Schema.Struct({
   vertical: Schema.Literal("bill-pay"),
   householdId: Schema.NonEmptyString,
   state: Schema.Unknown,
+  caregiver: Schema.optional(caregiverReply),
   websiteReview: Schema.Struct({ requestId: Schema.NonEmptyString, expiresAt: Schema.Int, state: Schema.Unknown }),
 })
 
@@ -1829,7 +1950,7 @@ effect function websiteBillDecision(deps: WalkthroughDeps, pending: PendingCommi
   const web = decodeBillPayState(reply.websiteReview.state) catch () => undefined
   const now = try Clock.currentTimeMillis
   if (!policy || !web || expiresAt <= now || expiresAt > now + 15 * 60 * 1000 ||
-      !web.coSignRequired || web.seniorApproved || web.paidBy !== "NoTap" || web.clientCardBuffer !== billPayInitial.clientCardBuffer ||
+      web.seniorApproved || web.paidBy !== "NoTap" || web.clientCardBuffer !== billPayInitial.clientCardBuffer ||
       web.carePlan !== policy.carePlan || web.askEveryTime !== policy.askEveryTime ||
       web.householdAutoLimitCents !== policy.householdAutoLimitCents || web.serverRecord.channel !== "OnlinePortal" ||
       web.serverRecord.amountCents !== amount || web.serverRecord.payeeRef !== summary.origin ||
@@ -1838,22 +1959,40 @@ effect function websiteBillDecision(deps: WalkthroughDeps, pending: PendingCommi
   if (issued && (issued.requestId !== requestId || issued.expiresAt !== expiresAt ||
       issued.householdId !== request.householdId || issued.policy !== request.policy)) return undefined
   if ((try currentReviewTarget(deps)) !== pending || !commitmentTokensMatch(try deps.workspace.get(), pending.billTokens)) return undefined
-  if (web.phase === "AwaitingCaregiverCoSign" && !web.caregiverCoSigned) return { request, status: "Waiting" as const }
-  if (!ask && web.phase === "BillReadyToDispatch" && web.caregiverCoSigned) return { request, status: "Approved" as const }
-  if (!ask && web.phase === "BillHalted" && !web.caregiverCoSigned) return { request, status: "Refused" as const }
+  if (!ask && web.coSignRequired && web.phase === "BillReadyToDispatch" && web.caregiverCoSigned) return { request, status: "Approved" as const }
+  if (!ask && web.coSignRequired && web.phase === "BillHalted" && !web.caregiverCoSigned) return { request, status: "Refused" as const }
+  if (reply.caregiver?.answer === "NoCaregiver") return { request, status: "NotNeeded" as const }
+  if (reply.caregiver?.answer === "NoOkNeeded" && !web.coSignRequired && web.phase === "BillEvaluated" &&
+      !requiresCoSign(web.carePlan, web.askEveryTime, web.householdAutoLimitCents, amount, web.rollingAvgCents, web.payeeVerified, web.serverRecord.channel)) {
+    return { request, status: "NotNeeded" as const }
+  }
+  if (web.coSignRequired && web.phase === "AwaitingCaregiverCoSign" && !web.caregiverCoSigned) return { request, status: "Waiting" as const }
   return undefined
 }
 
 effect function checkBillApproval(deps: WalkthroughDeps): boolean!! {
   const w = try deps.workspace.get()
   const ask = w.commitment.ok === "OkNeeded"
-  if ((!ask && w.commitment.ok !== "OkAsked") || w.commitment.stage !== "Guarded" || !w.commitment.live ||
+  const unchecked = w.commitment.ok === "OkNotChecked"
+  if ((!ask && !unchecked && w.commitment.ok !== "OkAsked") || w.commitment.stage !== "Guarded" || !w.commitment.live ||
       !w.commitment.fresh || !(try observeCurrent(deps))) return false
   const pending = try currentReviewTarget(deps)
   if (!pending?.billTokens) return false
+  const commitmentTokens = pending.billTokens
+  if (unchecked) {
+    const review = try Ref.get(deps.lastReview)
+    if (!review || pending.billScope === undefined) return false
+    const approval = try billApproval(deps.household, pending.billScope, review)
+    if (approval === "CouldNotCheck" || (try currentReviewTarget(deps)) !== pending) return false
+    return (try recordOkCheck(deps, commitmentTokens, approval === "Needed")) !== undefined
+  }
   const decision = try websiteBillDecision(deps, pending, ask)
   if (!decision) return false
-  const commitmentTokens = pending.billTokens
+  if (ask && decision.status === "NotNeeded") {
+    if ((try recordOkCheck(deps, commitmentTokens, false)) === undefined) return false
+    try Ref.update(deps.pendingCommit, (current) => current === pending ? { ...pending, billRequest: decision.request } : current)
+    return true
+  }
   if (ask) {
     const asked = deps.workspace.send({ type: "askSusan", commitmentTokens }, sentBy("Host")) catch () => undefined
     if (!asked) return false
@@ -1861,6 +2000,7 @@ effect function checkBillApproval(deps: WalkthroughDeps): boolean!! {
     return true
   }
   if (decision.status === "Waiting") return true
+  if (decision.status === "NotNeeded") return false
   const answered = deps.workspace.send({ type: "receiveSusansAnswer", commitmentTokens, approved: decision.status === "Approved" }, sentBy("Host")) catch () => undefined
   return answered !== undefined
 }
@@ -1875,7 +2015,11 @@ effect function reviewedTarget(deps: WalkthroughDeps) {
     if (!review || pending.billScope !== householdScope(deps.household)) return undefined
     if (w.commitment.ok === "OkGiven") {
       if ((try websiteBillDecision(deps, pending, false))?.status !== "Approved") return undefined
-    } else if (w.commitment.ok !== "NoOkNeeded" || (try billRequiresApproval(deps.household, pending.billScope, review))) return undefined
+    } else if (w.commitment.ok !== "NoOkNeeded") {
+      return undefined
+    } else if (pending.billRequest) {
+      if ((try websiteBillDecision(deps, pending, false))?.status !== "NotNeeded") return undefined
+    } else if ((try billApproval(deps.household, pending.billScope, review)) !== "NotNeeded") return undefined
     if ((try currentReviewTarget(deps)) !== pending) return undefined
   }
   return { id: pending.targetId, label: pending.label }
@@ -1937,6 +2081,8 @@ export const walkthrough = Layer.provide(
       matchedAccount: try Ref.make("active-session"),
       pendingCommit: try Ref.make<PendingCommitTarget | undefined>(undefined),
       lastReview: try Ref.make<CommitWalkthroughReview | undefined>(undefined),
+      okCheck: try SubscriptionRef.make<OkCheck>("Settled"),
+      noNumber: try SubscriptionRef.make<ObservedPage | undefined>(undefined),
       bookedAppointment: try Ref.make<EntrySeed | undefined>(undefined),
       restartedCommitment: try Ref.make<Commitment | undefined>(restarted),
       hand: try SubscriptionRef.make<GraceHand | undefined>(undefined),
@@ -1958,6 +2104,15 @@ export const walkthrough = Layer.provide(
       const held = try Ref.getAndSet(deps.held, undefined)
       if (held !== undefined) try PubSub.publish(deps.opened, held)
     })
+    // spec/app/prep.md, "Story: End a task when it is finished or no longer wanted"
+    const over = (w: Workspace) => w.assistant.activity === "Finished" || w.assistant.activity === "NoTask"
+    const endings = Stream.runForEach(Stream.drop(Stream.changes(Stream.map(deps.workspace.changes, over)), 1), effect (ended) => {
+      if (!ended) return
+      const prep = try deps.prep.get()
+      if (prep.phase === "NoTask" || !over(try deps.workspace.get())) return
+      deps.prep.send({ type: "retire", expectedVersion: prep.version }, sentBy("Host")) catch () => undefined
+    })
+    try Effect.forkScoped(endings, { startImmediately: true })
     return {
       hand: SubscriptionRef.changes(deps.hand),
       opened: Stream.fromPubSub(deps.opened),
@@ -1983,7 +2138,13 @@ export const walkthrough = Layer.provide(
         const observed = try observeCurrent(deps)
         return observed !== undefined && (ready.execution.phase !== before.execution.phase || ready.assistant.activity !== before.assistant.activity)
       },
-      stageCommitment: (review) => stageTaskCommitment(deps, review),
+      stageCommitment: (review) => Effect.ensuring(stageTaskCommitment(deps, review), settleOkCheck(deps)),
+      okChecks: SubscriptionRef.changes(deps.okCheck),
+      currentOkCheck: () => SubscriptionRef.get(deps.okCheck),
+      noNumberChanges: Stream.changes(Stream.map(
+        Stream.zipLatestAll(SubscriptionRef.changes(deps.noNumber), SubscriptionRef.changes(deps.lastObservation), deps.workspace.changes),
+        ([thanked, seen, w]) => stillThanked(thanked, seen, w))),
+      noNumberShown: effect () => stillThanked(try SubscriptionRef.get(deps.noNumber), try SubscriptionRef.get(deps.lastObservation), try deps.workspace.get()),
       checkBillApproval: () => billApproval.withPermits(1)(checkBillApproval(deps)),
       approveCommitment: () => approveTaskCommitment(deps),
       confirmedTarget: effect () => mayPointAtSubmit((try deps.workspace.get()).commitment) ? try reviewedTarget(deps) : undefined,
@@ -1991,6 +2152,7 @@ export const walkthrough = Layer.provide(
       declineCommitment: effect () => {
         try Ref.set(deps.pendingCommit, undefined)
         try Ref.set(deps.lastReview, undefined)
+        try SubscriptionRef.set(deps.noNumber, undefined)
         const w0 = try deps.workspace.get()
         const abandoned = dispatchAgentAction(
           declineCommitmentAction,
@@ -1998,7 +2160,10 @@ export const walkthrough = Layer.provide(
           sentBy(declineCommitmentAction.instance.as),
           (event, by) => deps.workspace.send(event, by),
         ) catch () => undefined
-        if (abandoned !== undefined) return w0.commitment.stage !== "Empty"
+        if (abandoned !== undefined) {
+          try retirePrep(deps)
+          return true
+        }
         const stopped = deps.workspace.send({ type: "stop" }, sentBy("Person")) catch () => undefined
         return stopped !== undefined && w0.commitment.stage !== "Empty"
       },
@@ -2032,7 +2197,9 @@ export const walkthrough = Layer.provide(
         if (!canRetryCommitment(w, "Person")) return false
         return (deps.workspace.send({ type: "retryCommitment" }, sentBy("Person")) catch () => undefined) !== undefined
       },
+      // spec/app/billCues.md, "A bill ends only on a recorded outcome or on her own words"
       complete: effect (evidence) => {
+        if (try Effect.map(deps.prep.get(), billUnderWay)) return false
         const w = try deps.workspace.get()
         const completed = deps.workspace.send({
           type: "completeOrdinary",
@@ -2048,15 +2215,15 @@ export const walkthrough = Layer.provide(
             observation: w.execution.observation,
           },
         }, sentBy("Host")) catch () => undefined
-        if (completed !== undefined) try Ref.set(deps.notedDetails, [])
+        if (completed !== undefined) {
+          try Ref.set(deps.notedDetails, [])
+          try retirePrep(deps)
+        }
         return completed !== undefined
       },
       prepState: () => deps.prep.get(),
       beginPrep: effect (subject, evidence) => {
-        const currentPrep = try deps.prep.get()
-        if (currentPrep.phase !== "NoTask") {
-          deps.prep.send({ type: "retire", expectedVersion: currentPrep.version }, sentBy("Host")) catch () => undefined
-        }
+        try retirePrep(deps)
         return (deps.prep.send({ type: "begin", key: subject, evidence }, sentBy("Person")) catch () => undefined) !== undefined
       },
       inspectPrepAccess: effect (access) => {
@@ -2106,7 +2273,18 @@ export const walkthrough = Layer.provide(
       trajectory: () => Ref.get(deps.trace),
       pageObservation: () => SubscriptionRef.get(deps.lastObservation),
       billTask: () => Effect.map(deps.prep.get(), billUnderWay),
-      billPolicyApplies: effect () => householdScope(deps.household) !== "",
+      // spec/app/billCues.md, "Only the person presses the bill page's buttons"
+      stagingRefusal: () => Effect.map(deps.prep.get(), (prep) => billUnderWay(prep)
+        ? "On a bill the person taps the website's own buttons: point at the button with guide (emphasis instruction) and ask them to tap it." : undefined),
+      asksForAnotherTask: (kind) => Effect.map(taskAsked(deps, kind), ({ another }) => another),
+      // spec/app/billCues.md, "Only the person presses the bill page's buttons"
+      onBillSite: effect () => {
+        const prep = try deps.prep.get()
+        const seen = try SubscriptionRef.get(deps.lastObservation)
+        const extraOrigins = try extraOriginsOf(deps)
+        return seen !== undefined && billUnderWay(prep) && originPermitted(seen.result.url, prep.key.origin, extraOrigins)
+      },
+      caregiver: () => Effect.map(readHouseholdBills(deps.household), (bills) => bills.caregiver),
       walkthroughTask: effect () => {
         const w = try deps.workspace.get()
         const prep = try deps.prep.get()

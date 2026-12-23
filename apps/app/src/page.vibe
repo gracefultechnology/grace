@@ -569,10 +569,6 @@ effect function hearPageEvent(ctx: PageEventContext, event: PageEvent) {
   switch (event._tag) {
     case "Crashed": return try ctx.close(tab)
     case "Started": return try ctx.started(page, tab, event.url)
-    case "NewWindow": {
-      try report(ctx.workspace, { type: "changePage", browserInput: { tag: "OpenWindow", url: event.url } })
-      return
-    }
     // spec/app/surface.md, "Story: Watch a website's video fullscreen"
     case "Fullscreen": {
       const l = try ctx.layer.get()
@@ -746,6 +742,11 @@ effect function makePageHost() {
     const visible = pageShows(w.device, w.assistant)
     if (l.fullscreen && graceAppears(previousAssistant, w.assistant)) {
       l = try Effect.orDie(layer.send({ type: "appearGrace", a: previousAssistant, later: w.assistant }))
+      const video = presented
+      if (video) {
+        native.pause(video) catch effect (cause) => try warn("pause", video, cause)
+        paused.add(video)
+      }
     }
     previousAssistant = w.assistant
     if (canShow(l, w.device, w.assistant)) l = try Effect.orDie(layer.send({ type: "show", s: w.device, a: w.assistant }))

@@ -730,6 +730,50 @@ describe(`Reliable Fulfillment & Signed Provider Callbacks (spec/concierge/fulfi
     }),
   )
 
+  // spec/concierge/billPayGuardrails.md, "An OK is asked for only where an active caregiver can give it, and a check that failed is not an answer"
+  it.effect("answers no household, no caregiver, OK needed or no OK needed from the household's active members", () =>
+    runWithFulfillmentStore((upstream) => effect {
+      const handler = try buildHandler(makeEnv(upstream.origin))
+      const store = try Store
+      const change = (sql: string) => store.transaction(effect (tx) => {
+        try tx.query(sql)
+      })
+      const read = (account = "acc_f_senior") => callHandler(handler, { method: "GET", path: billPayPath, account })
+      const evaluate = (payeeRef: string) => callHandler(handler, {
+        method: "POST", path: billPayPath, account: "acc_f_senior", body: { action: "evaluateWebsiteBill", payeeRef, amountCents: 8450 },
+      })
+
+      const stranger = try read("acc_f_stranger")
+      try expectDeep([stranger.status, stranger.body.reason], [403, "care_circle_membership_required"])
+      try expectDeep(stranger.body.caregiver, undefined)
+      const signedOut = try callHandler(handler, { method: "GET", path: billPayPath, unauthenticated: true })
+      try expectDeep([signedOut.status === 200, signedOut.body.caregiver], [false, undefined])
+
+      try expectDeep((try read()).body.caregiver, { answer: "OkNeeded", name: "Susan" })
+      try expectDeep((try read("acc_f_primary")).body.caregiver, undefined)
+      try expectDeep((try evaluate("https://utility.example")).body.caregiver, { answer: "OkNeeded", name: "Susan" })
+
+      try expectDeep((try callHandler(handler, {
+        method: "POST", path: billPayPath, account: "acc_f_primary",
+        body: { action: "configureBillPolicy", autoLimitCents: 20000, askEveryTime: false, carePlan: "Collaborative" },
+      })).status, 200)
+      try change("UPDATE grace_concierge_verticals SET state_json = jsonb_set(jsonb_set(state_json, '{payeeVerified}', 'true'), '{serverRecord,payeeRef}', '\"https://utility.example\"') WHERE household_id = 'hh_fulfill' AND vertical = 'bill-pay'")
+      const routine = try evaluate("https://utility.example")
+      try expectDeep(routine.body.caregiver, { answer: "NoOkNeeded", name: "Susan" })
+      const kept = try read()
+      try expectDeep(kept.body.caregiver, { answer: "NoOkNeeded", name: "Susan" })
+      try expectDeep(kept.body.websiteReview, routine.body.websiteReview)
+      try expectDeep((try evaluate("https://other.example")).body.caregiver, { answer: "OkNeeded", name: "Susan" })
+
+      try change("UPDATE grace_care_circle_members SET member_status = 'RevokedMember' WHERE member_id = 'primary'")
+      try expectDeep((try read()).body.caregiver, { answer: "NoCaregiver", name: "" })
+      const revoked = try read("acc_f_primary")
+      try expectDeep([revoked.status, revoked.body.reason], [403, "care_circle_member_revoked"])
+      try change("UPDATE grace_care_circle_members SET actor_role = 'CaregiverEditor' WHERE member_id = 'family_1'")
+      try expectDeep((try read()).body.caregiver, { answer: "OkNeeded", name: "David" })
+    }),
+  )
+
   it.effect("handles callback-before-ack, duplicate/out-of-order events, signature verification, redaction, accept-then-timeout reconciliation, not-found re-dispatch, and manual recovery", () =>
     runWithFulfillmentStore((upstream) => effect {
       const handler = try buildHandler(makeEnv(upstream.origin))

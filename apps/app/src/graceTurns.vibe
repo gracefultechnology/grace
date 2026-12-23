@@ -5,18 +5,21 @@ import { embeddedAgentAbortCall, embeddedAgentRequestCall, embeddedAgentStatusCa
 import { nativePlatformFor, queryNativeCall, runNativeCall } from "./kinds/nativeBridge.vibe"
 import { audible } from "../gen/app__preferences.effect.vibe"
 import { fromPerson } from "../gen/app__request.effect.vibe"
-import { Machine as Workspaces, privateSurfaceActive, replyControlContext, type admits as workspaceAdmits, type Event, type ReplyControlContext } from "../gen/app__workspace.effect.vibe"
+import type { AgentRun } from "../gen/app__shell.effect.vibe"
+import { agentStartNoticeMs, gettingReady, Machine as Workspaces, privateSurfaceActive, replyControlContext, type admits as workspaceAdmits, type Event, type ReplyControlContext } from "../gen/app__workspace.effect.vibe"
 import { Agent } from "./agent.vibe"
 import type { EmbeddedAgent } from "./agentPlugin.ts"
 import { agentTextLimit, personSays, tabletShows, turnText } from "./agentTurn.ts"
 import { divertedWords, looker, render, sendable } from "./context.vibe"
 import { Conversation, helpAsked, hostStarted, makeOpeningOffers, noInternetText, purgePrivateMessages } from "./conversation.vibe"
 import { HealthGuard, healthBoundary } from "./healthGuard.vibe"
+import { SpeechActions } from "./graceSpeech.vibe"
 import { LocalPii } from "./localPii.vibe"
 import { withhold } from "./private.ts"
 import { Machine as Setup } from "../gen/app__setup.effect.vibe"
 import { ManagedReads, guidedAuthority, guidedOwner } from "./managedReads.vibe"
-import { ReplyControls } from "./replyControls.vibe"
+import { pointsAtThePage, ReplyControls } from "./replyControls.vibe"
+import { tabletReadSteps } from "./actionVocabulary.ts"
 import { Reply, unreadable } from "./reply.schema.ts"
 import { opensWebsite, resolveWorkspaceOpeningActions } from "./openOffer.ts"
 import { createStreamingScreener, extractStreamingReplyText } from "./streamText.ts"
@@ -26,6 +29,7 @@ import { sentBy } from "./actors.auth.vibe"
 const ConversationId = Schema.String.check(Schema.isPattern(/^[A-Za-z0-9-]{1,80}$/))
 const Creation = Schema.Struct({ status: Schema.Int, data: Schema.Struct({ conversation: Schema.Struct({ id: ConversationId, roomId: ConversationId }) }) })
 schema Status { state: "unavailable" | "stopped" | "starting" | "running" | "failed" }
+const agentRuns = { unavailable: "AgentFailed", stopped: "AgentStopped", starting: "AgentStarting", running: "AgentRunning", failed: "AgentFailed" } as const satisfies Record<typeof Status.Type["state"], AgentRun>
 schema StreamData { id: string; data: string }
 const StreamEnd = Schema.Struct({ id: Schema.String, status: Schema.optionalKey(Schema.Int), aborted: Schema.optionalKey(Schema.Boolean), error: Schema.optionalKey(Schema.String) })
 schema ShownStepFrame { name: string; label: string; status: string }
@@ -199,12 +203,23 @@ effect function finalReply(
   return final.done
 }
 
+// spec/app/workspace.md, "Opening Grace while her agent starts says she is getting ready, then listens"
+effect function watchAgentStarting(workspace: Workspaces.Shape, agentRun: SubscriptionRef.SubscriptionRef<AgentRun>, agentStarting: SubscriptionRef.SubscriptionRef<boolean>) {
+  const startOver = Effect.raceFirst(sleep(agentStartNoticeMs),
+    Stream.runDrain(Stream.take(Stream.filter(SubscriptionRef.changes(agentRun), (run) => run === "AgentRunning"), 1)))
+  const justOpened = Stream.switchMap(Stream.changes(Stream.map(workspace.changes, (state) => state.assistant.presentation !== "Closed")),
+    (visible) => visible ? Stream.concat(Stream.make(true), Stream.fromEffect(Effect.as(startOver, false))) : Stream.make(false))
+  const starting = Stream.changes(Stream.map(Stream.zipLatest(SubscriptionRef.changes(agentRun), justOpened), ([run, just]) => gettingReady(run, just)))
+  try fork.scoped Stream.runForEach(starting, (next) => SubscriptionRef.set(agentStarting, next))
+}
+
 export const graceTurns = (plugin: EmbeddedAgent | undefined) => Layer.effectDiscard(effect {
   if (plugin === undefined) return
   const embedded = plugin
   const workspace = try Workspaces
   const controls = try ReplyControls
   const turns = try Conversation
+  const speech = try SpeechActions
   const pii = try LocalPii
   const health = try HealthGuard
   const setup = try Setup
@@ -215,6 +230,7 @@ export const graceTurns = (plugin: EmbeddedAgent | undefined) => Layer.effectDis
   const lastReply = try Ref.make<TrackedReply | undefined>(undefined)
   const lastWarmed = try Ref.make(0)
   const reportedInterruptions = try Ref.make(0)
+  const agentRun = try SubscriptionRef.make<AgentRun>("AgentStopped")
   const openingOffers = try makeOpeningOffers(workspace, agent, setup)
 
   effect function sendHostEvent(event: HostWorkspaceEvent) {
@@ -222,6 +238,7 @@ export const graceTurns = (plugin: EmbeddedAgent | undefined) => Layer.effectDis
   }
 
   effect function warmIfReady() {
+    if ((try SubscriptionRef.get(speech.wakeStatus)).saving) return
     const state = try workspace.get()
     if (!state.device.reasoningAvailable || state.device.connectivity !== "Online" || privateSurfaceActive(state) || state.assistant.presentation === "Closed") return
     const now = try Clock.currentTimeMillis
@@ -238,6 +255,7 @@ export const graceTurns = (plugin: EmbeddedAgent | undefined) => Layer.effectDis
     const status = Schema.decodeUnknownEffect(Status)(raw) catch () => undefined
     const ready = status?.state === "running"
     if (!ready) {
+      try SubscriptionRef.set(agentRun, status === undefined ? "AgentFailed" : agentRuns[status.state])
       try Ref.set(opened, undefined)
       try Ref.set(lastReply, undefined)
     }
@@ -246,7 +264,10 @@ export const graceTurns = (plugin: EmbeddedAgent | undefined) => Layer.effectDis
       const availability = { connection: device.connectivity, reasoning: ready, microphone: device.microphoneAllowed, observation: device.observationAllowed }
       try sendHostEvent({ type: "setAvailability", availability })
     }
-    if (ready) try warmIfReady()
+    if (ready) {
+      try SubscriptionRef.set(agentRun, "AgentRunning")
+      try warmIfReady()
+    }
   }
 
   const statuses = Stream.callback<unknown>((queue) => effect {
@@ -258,6 +279,7 @@ export const graceTurns = (plugin: EmbeddedAgent | undefined) => Layer.effectDis
     Queue.offerUnsafe(queue, initial)
   })
   try fork.scoped Stream.runForEach(statuses, setReady)
+  try watchAgentStarting(workspace, agentRun, turns.agentStarting)
 
   const warmable = Stream.changes(Stream.map(workspace.changes, (state) =>
     state.device.reasoningAvailable && state.device.connectivity === "Online" && !privateSurfaceActive(state) && state.assistant.presentation !== "Closed",
@@ -325,7 +347,7 @@ export const graceTurns = (plugin: EmbeddedAgent | undefined) => Layer.effectDis
     const redactLocal = (value: string) => piiSession === undefined ? value : piiSession.redact(value)
     const restoreLocal = (value: string) => piiSession === undefined ? value : piiSession.restore(value)
     const notes = try turns.contextNotes()
-    const shown = render(try look(), try Clock.currentTimeMillis, notes.last, notes.news, try managed.guidedSelection())
+    const shown = render(try look(), try Clock.currentTimeMillis, notes.last, notes.news, try managed.guidedSelection(), "WebsitesOnly")
     const shownText = redactLocal(try pii.redactKnownSecrets(shown.text))
     const knownSafeWords = words === undefined ? undefined : try pii.redactKnownSecrets(words)
     const safeWords = knownSafeWords === undefined ? undefined : redactLocal(try Effect.orDie(Effect.try(() => withhold({ text: knownSafeWords, passwords: [] }))))
@@ -392,9 +414,7 @@ export const graceTurns = (plugin: EmbeddedAgent | undefined) => Layer.effectDis
             state.assistant.workVersion === workVersion && sameContext(replyControlContext(state), request.context) &&
             (words === undefined || state.assistant.conversation.messages.at(-1)?.text === words)
           const { origin } = source
-          const supported = plan.steps.every((item) => typeof item === "string"
-            ? item === "ReadBrowser" || item === "ReadChangedBrowser" || item === "ReadStatement"
-            : item.kind === "ReachNamedPage" || item.kind === "SortPublicListing" || item.kind === "ReadLatestRecord" || item.kind === "SearchPublicSite")
+          const supported = plan.steps.every((item) => tabletReadSteps.has(typeof item === "string" ? item : item.kind))
           const eligible = stillCurrent(before) && words !== undefined && reply.actions.length === 1 && supported && safe === reply.text && !reply.isQuestion && fromPerson(origin)
           const applied = eligible ? try agent.apply([plan], { generation: token, workVersion, origin, authority }) : []
           const current = try workspace.get()
@@ -435,6 +455,7 @@ export const graceTurns = (plugin: EmbeddedAgent | undefined) => Layer.effectDis
           try Ref.set(lastReply, { conversationId: conversation.id, messageId: done.messageId, messageIndex: answered.state.assistant.conversation.messages.length - 1, text: safe })
         }
         if (offerable) try controls.offer(request, settled, resolvedActions.filter((action) => !opensWebsite(action)))
+        try turns.pointAfterReply(settled, safe, offerable ? resolvedActions.filter(pointsAtThePage(settled)) : [], restoreLocal)
         try logInfo("Grace's reply", { ...replyMeta, actions: resolvedActions.map((action) => action.kind === "beginTask" ? `beginTask${action.site === undefined ? "" : " with site"}` : action.kind), herWords: words !== undefined, from: source.origin })
       })
     } catch effect () => {

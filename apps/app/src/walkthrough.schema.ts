@@ -5,14 +5,12 @@ import type { Consequence, PageFact, PageTarget } from "../gen/app__execution.ef
 import { LinkObservation } from "./nativePage.schema.ts"
 import { sameSiteOrigin } from "./origin.ts"
 import { withhold } from "./private.ts"
+import { WalkthroughStepOperation, WalkthroughTaskKind } from "./reply.schema.ts"
 
-export { sameSiteOrigin }
+export { sameSiteOrigin, WalkthroughStepOperation, WalkthroughTaskKind }
 
 export const MAX_REDACTED_CONTROLS = 80
 export const MAX_REDACTED_REGIONS = 10
-
-export const WalkthroughTaskKind = Schema.Literals(["PayBill", "BookAppointment", "WebWalkthrough"])
-export type WalkthroughTaskKind = typeof WalkthroughTaskKind.Type
 
 export const DarkPatternKind = Schema.Literals([
   "pre-checked-opt-in",
@@ -24,16 +22,6 @@ export const DarkPatternKind = Schema.Literals([
   "convenience-fee",
 ])
 export type DarkPatternKind = typeof DarkPatternKind.Type
-
-export const WalkthroughStepOperation = Schema.Literals([
-  "click",
-  "fill",
-  "select",
-  "scroll",
-  "follow",
-  "dismissBlocker",
-])
-export type WalkthroughStepOperation = typeof WalkthroughStepOperation.Type
 
 export interface RedactedControl {
   readonly id: string

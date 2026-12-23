@@ -6,9 +6,9 @@ import { Machine as PasswordViews, type GuideMic } from "../gen/app.effect.vibe"
 import { Schemas as ConversationSchemas, apply as applyConversation, currentQuestionText, echoTailMs, failureWhile, firstWordLimitMs, initial as initialConversation, sendsHerVoice, showsHeardWords, speechFailureText, type SecretSpeechToken, unclearSpokenAnswer, voiceDisclosure } from "../gen/app__conversation.effect.vibe"
 import type { SpeechFailure } from "../gen/app__conversation.ts"
 import { graceAccountStartSpeechCall, graceAccountStopSpeechCall, Machine as Setup, type Setup as SetupState } from "../gen/app__setup.effect.vibe"
-import { graceWakeChimeCall, graceWakeConfigureCall, graceWakeRequestPermissionCall, graceWakeStatusCall } from "../gen/app__wake.effect.vibe"
+import { graceWakeChimeCall, graceWakeConfigureCall, graceWakeRequestPermissionCall, graceWakeStatusCall, mayArmWake } from "../gen/app__wake.effect.vibe"
 import { nativePlatformFor, queryNativeCall, runNativeCall } from "./kinds/nativeBridge.vibe"
-import { Machine as Workspaces, canDetectWake, listeningAfterWake, localPasswordCommands, priorWindow, privateSurfaceActive, type Workspace } from "../gen/app__workspace.effect.vibe"
+import { Machine as Workspaces, canDetectWake, listeningAfterWake, localPasswordCommands, priorWindow, privateSurfaceActive, waitsToListen, type Workspace } from "../gen/app__workspace.effect.vibe"
 import { Conversation, noInternetText, tellNoInternet } from "./conversation.vibe"
 import { resolveApiOrigin } from "./graceAccount.vibe"
 import { echoes, spokenAnswer } from "./heard.ts"
@@ -31,7 +31,7 @@ schema Ready { t: "ready"; version: 1; sampleRate: 16000; channels: 1 }
 schema Input { t: "stt"; event: Transcript }
 schema Complete { t: "complete"; id: string }
 schema UnavailableEvent { t: "error"; code: string; reason?: string }
-schema NativeWakeStatus { available: boolean; permitted: boolean }
+schema NativeWakeStatus { available: boolean; permitted: boolean; saving?: boolean; loading?: boolean; busy?: boolean }
 schema NativeWakeDetection { generation: Schema.Int }
 schema NativeLocalVoiceStop { phrase?: string }
 
@@ -556,7 +556,7 @@ effect function finishGuide(views: PasswordViews.Shape, ticket: number | undefin
   if (ticket !== undefined) views.send({ type: "finishGuideMic", ticket, result }, sentBy("PasswordsHost")) catch () => undefined
 }
 
-effect function onEachOpening(workspace: Workspaces.Shape, listen: (token: number) => Effect.Effect<unknown, unknown>, replies: Conversation.Shape, openingCapture: OpeningCapture, cutOff: Ref.Ref<boolean>) {
+effect function onEachOpening(workspace: Workspaces.Shape, listen: (token: number) => Effect.Effect<unknown, unknown>, replies: Conversation.Shape, openingCapture: OpeningCapture, cutOff: Ref.Ref<boolean>, agentAwaited: SubscriptionRef.SubscriptionRef<boolean>) {
   let opening = true
   try Stream.runForEach(workspace.changes, effect ({ assistant, wake }) => {
     if (assistant.presentation === "Closed") {
@@ -570,8 +570,27 @@ effect function onEachOpening(workspace: Workspaces.Shape, listen: (token: numbe
     const capture = try Deferred.make<void>()
     try Ref.set(openingCapture, capture)
     const token = try replies.greet(assistant.conversation.generation)
+    const greeted = try workspace.get()
+    if (token !== undefined && !greeted.device.reasoningAvailable && waitsToListen(greeted)) try SubscriptionRef.set(agentAwaited, true)
     const attempt = token !== undefined && assistant.keyboard === "NoKeyboard" ? Effect.ignore(listen(token)) : Effect.void
     try fork.scoped ensuring(attempt, Deferred.succeed(capture, undefined))
+  })
+}
+
+// spec/app/workspace.md, "Opening Grace while her agent starts says she is getting ready, then listens"
+effect function watchAgentReady(workspace: Workspaces.Shape, agentAwaited: SubscriptionRef.SubscriptionRef<boolean>, listen: (token: number) => Effect.Effect<unknown, unknown>) {
+  const changed = Stream.mergeAll([
+    Stream.map(SubscriptionRef.changes(agentAwaited), () => undefined),
+    Stream.map(workspace.changes, () => undefined),
+    Stream.map(Stream.fromEventListener(webView.document, "visibilitychange"), () => undefined),
+  ], { concurrency: "unbounded" })
+  try Stream.runForEach(changed, effect () => {
+    if (!(try SubscriptionRef.get(agentAwaited))) return
+    const state = try workspace.get()
+    const waits = waitsToListen(state)
+    if (waits && !(mayOfferTalk(state) && state.device.microphoneAllowed && (try pageVisible()))) return
+    if (!(try SubscriptionRef.getAndSet(agentAwaited, false))) return
+    if (waits) try fork.scoped Effect.ignore(listen(state.assistant.conversation.generation))
   })
 }
 
@@ -692,8 +711,8 @@ effect function pageVisible() {
 
 function eligibleWake(state: Workspace, status: WakeStatus) {
   const { device, assistant } = state
-  return status.available && status.permitted &&
-    state.preferences.session.wakeEnabled && device.microphoneAllowed &&
+  return mayArmWake(state.preferences.session.wakeEnabled, status.available, status.permitted, status.saving === true) &&
+    device.microphoneAllowed &&
     (device.readiness === "Ready" || device.readiness === "Sleeping") && state.wake.phase === "Dormant" &&
     !privateSurfaceActive(state) && !localPasswordCommands(device) && !assistant.conversation.voice &&
     assistant.conversation.turn !== "Speaking" && assistant.conversation.turn !== "Paused"
@@ -874,6 +893,7 @@ export const graceSpeech = (native: boolean, wake?: WakePort) => Layer.effect(Sp
   const heard = try SubscriptionRef.make<Heard>(undefined)
   const said = try Ref.make<Heard>(undefined)
   const cutOff = try Ref.make(false)
+  const agentAwaited = try SubscriptionRef.make(false)
   const micLost = try Ref.make(false)
   const connected = try SubscriptionRef.make<number | "Talk" | null>(null)
   const spoken = try SubscriptionRef.make<Spoken>(undefined)
@@ -899,7 +919,7 @@ export const graceSpeech = (native: boolean, wake?: WakePort) => Layer.effect(Sp
     if (!wake || !arm) return true
     try SubscriptionRef.update(wakeStatus, (status) => ({ ...status, armed: false }))
     const stopped = (runNativeCall(graceWakeConfigureCall.instance, nativePlatformFor(graceWakeConfigureCall.instance), () => tryPromise(() => wake.configure({ generation: null }))) |> Effect.as(%, true)) catch () => false
-    if (stopped) arm = undefined
+    if (stopped || (try SubscriptionRef.get(wakeStatus)).saving) arm = undefined
     return stopped
   }
   effect function suspendRemoteStop() {
@@ -940,7 +960,7 @@ export const graceSpeech = (native: boolean, wake?: WakePort) => Layer.effect(Sp
   effect function updateWakeStatus(value: unknown) {
     const status = Schema.decodeUnknownEffect(NativeWakeStatus)(value) catch () => noWake
     const previous = try SubscriptionRef.get(wakeStatus)
-    try SubscriptionRef.set(wakeStatus, { ...status, armed: previous.armed && status.available && status.permitted })
+    try SubscriptionRef.set(wakeStatus, { ...status, armed: mayArmWake(previous.armed, status.available, status.permitted, status.saving === true) })
     if (status.available || previous.available) try reportMic(status.permitted && (try pageVisible()))
   }
   effect function startWake(value: unknown) {
@@ -1063,10 +1083,15 @@ export const graceSpeech = (native: boolean, wake?: WakePort) => Layer.effect(Sp
     }
     return undefined
   })
-  try fork.scoped onEachOpening(workspace, (token) => listen(undefined, token), replies, openingCapture, cutOff)
+  try fork.scoped onEachOpening(workspace, (token) => listen(undefined, token), replies, openingCapture, cutOff, agentAwaited)
+  try fork.scoped watchAgentReady(workspace, agentAwaited, (token) => listen(undefined, token))
   try fork.scoped watchConnection(workspace, said, cutOff, micLost)
   try fork.scoped watchReturn(workspace, replies, cutOff, micLost, listen())
-  if (native) try fork.scoped keepSpeechReady(workspace)
+  // spec/app/shell.md, "Low battery pauses background work and lets Android sleep"
+  if (native) {
+    const saving = Stream.changes(Stream.map(SubscriptionRef.changes(wakeStatus), (s) => s.saving === true))
+    try fork.scoped Stream.runDrain(Stream.switchMap(saving, (low) => low ? Stream.empty : Stream.fromEffect(scoped(keepSpeechReady(workspace)))))
+  }
   const speech = createReadAloudControls(workspace)
   const { readAloud, stopReadAloud } = speech
   const notices = try Effect.serviceOption(Notices)

@@ -2,7 +2,7 @@
 import { BellIcon, cn, MailIcon, Notice, NoticeButton, WifiSignal } from "@repo/ui";
 import { Effect, Exit } from "effect";
 import { Check, CircleAlert } from "lucide-react";
-import { use, useState } from "react";
+import { type ComponentProps, use, useState } from "react";
 import { createPortal } from "react-dom";
 import { type HerAsk, type Notice as Told, type SusanAlertLine, type Waiting, isBackOnline, onScreen, openAppointments } from "../gen/app__notices.ts";
 import { useMachine } from "../gen/app__notices.react.ts";
@@ -17,6 +17,7 @@ import { NoticeHost, Reply } from "./notices.vibe";
 import { OverPage } from "./PageLayer.tsx";
 import { type HomeReminderNotice, NoticeLayerContext, shallowEqual, useAccounts, useCarePlatform, useCarePlatformActions, useKeyboardHeight, useRuntime, useWorkspaceActions, useWorkspaceSelector } from "./useApp.ts";
 
+type StoryBinding = NonNullable<ComponentProps<typeof Notice>["closeBinding"]>;
 export type Reminders = (subject: string) => HomeReminderNotice | undefined;
 
 const place = "absolute left-[calc(50%+72px)] z-[28] -translate-x-1/2";
@@ -39,7 +40,7 @@ function useNotices() {
 }
 
 // spec/app/notices.md, "One notice shows at a time and the others wait their turn in order"
-export function WindowNotice({ children, onUndo, onClose }: { children: string; onUndo?: () => void; onClose?: () => void }) {
+export function WindowNotice({ children, onUndo, undoBinding, onClose, closeBinding }: { children: string; onUndo?: () => void; undoBinding?: StoryBinding; onClose?: () => void; closeBinding?: StoryBinding }) {
   const layer = use(NoticeLayerContext);
   const keyboard = useKeyboardHeight();
   const { state } = useNotices();
@@ -51,7 +52,7 @@ export function WindowNotice({ children, onUndo, onClose }: { children: string; 
   };
   const notice = (
     <Notice icon={wentWrong(children) ? alert : done} tone={wentWrong(children) ? "error" : "ok"} title={children}
-      actions={onUndo && <NoticeButton onClick={onUndo}>Undo</NoticeButton>} onClose={close} />
+      actions={onUndo && <NoticeButton {...undoBinding} onClick={onUndo}>Undo</NoticeButton>} onClose={close} closeBinding={closeBinding} />
   );
   const style = { bottom: keyboard + 24 };
   if (!layer) return <div data-notice="" className={place} style={style}>{notice}</div>;

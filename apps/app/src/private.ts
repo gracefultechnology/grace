@@ -1,5 +1,6 @@
 //@ backend dafny
-// spec/app/conversation.md, "Detected private content is removed before the conversation continues"
+// spec/app/conversation.md, "Detected private content is removed before the conversation continues"; spec/app/wholeNumbers.md, "Card digits are counted in fours and checked in tens"
+import { checkSumPasses, digitsPastFours } from "../gen/app__wholeNumbers.ts";
 
 export interface Leaving { text: string; passwords: string[] }
 
@@ -154,7 +155,7 @@ function fourAfter(text: string, q: number, broken: boolean, steps: number): num
 }
 
 function aligned(before: number, after: number): boolean {
-  return before % 4 + after % 4 <= 1 || (before <= 1 && after <= 1);
+  return digitsPastFours(before) + digitsPastFours(after) <= 1 || (before <= 1 && after <= 1);
 }
 
 function decimalBefore(text: string, s: number): boolean {
@@ -224,7 +225,7 @@ function cardEndsFrom(text: string, i: number, s: number, named: boolean, broken
       || (groups === 1 && first === 6 && q - p === 13)
       || ((total === 15 || total === 16) && groups <= 3 && low >= 3 && high <= 13 && (low < high || groups === 1) && sep > 0 && sep !== 44 && isolated(text, s, tailEnd(text, q, 3)))
       || namesCardAfter(text, q, 4, 40))
-    && i < tailEnd(text, q, 3) && luhn(text, s, q - 1, false) % 10 === 0) return true;
+    && i < tailEnd(text, q, 3) && checkSumPasses(luhn(text, s, q - 1, false))) return true;
   const next = gapEnd(text, q, 6);
   const breaks = breaksAt(text, q, next, 6);
   return steps > 0 && next > q && isDigitAt(text, next) && (named || groups === 0 || breaks === broken)

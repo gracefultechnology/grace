@@ -7,8 +7,9 @@ owns the durable on/off choice. This module owns one wake interaction and its
 timers. [Workspace](./workspace.md) joins it to the device and conversation.
 
 The detector runs while Grace is in the foreground, including on Grace’s own
-sleep screen. It stops when Android locks the tablet or Grace leaves the
-foreground. Pre-trigger audio stays in the detector's memory and never goes to
+sleep screen, while the tablet has enough charge. It stops when Android
+turns off the display, Grace leaves the foreground or the tablet starts
+[saving power](./shell.md). Pre-trigger audio stays in the detector's memory and never goes to
 Grace Cloud. The host suspends the detector during Grace and device playback,
 active conversation capture and private views, checks microphone access and
 binds detections to the current interaction. Speech after a wake enters
@@ -103,11 +104,24 @@ pure def sometimesWakeFinished(w: Wake): bool = w.phase == Dormant and w.generat
 ### Settings and the sleep screen say when wake detection is unavailable
 
 The saved choice turns detection on or off. Settings shows unavailable when
-the tablet has no detector and offers microphone permission when needed. The sleep screen offers the wake phrase when the detector is armed.
-Otherwise it says to touch the screen.
+the tablet has no detector and offers microphone permission when needed.
+While saving power, Settings explains the temporary pause. The switch still
+reflects the person's choice. The sleep screen offers the wake phrase only
+when armed. Otherwise it says to touch the screen.
+
+On low battery, cancel ordinary wake capture and ignore late detections.
+Keep the person's microphone permission, manual Talk and any active
+conversation. During screen sharing only the local stop command can be
+recognized by the idle microphone. Recovery may arm a fresh detection only
+if the current settings and microphone permission allow one.
 
 ```quint
 type WakeRow = WakeOn | WakeOff | WakeUnavailable
+pure def mayArmWake(chosen: bool, available: bool, permitted: bool, saving: bool): bool =
+  chosen and available and permitted and not(saving)
+pure def lawPowerSavingNeverArmsWake(chosen: bool, available: bool, permitted: bool): bool =
+  not(mayArmWake(chosen, available, permitted, true)) and
+  (mayArmWake(chosen, available, permitted, false) iff (chosen and available and permitted))
 pure def wakeRow(chosen: bool, available: bool): WakeRow =
   if (not(available)) WakeUnavailable else if (chosen) WakeOn else WakeOff
 pure def sleepHint(chosen: bool, available: bool): str =
@@ -115,6 +129,35 @@ pure def sleepHint(chosen: bool, available: bool): str =
 pure def lawUnavailableNeverWakes(context: WakeContext): bool =
   not(context.available) implies
     not(permittedWake(context)) and wakeRow(context.enabled, context.available) == WakeUnavailable
+```
+
+### A busy microphone or a loading detector is temporary, and Grace tries again
+
+The detector takes a moment to load when Grace starts or the battery
+recovers. Settings then says it is getting ready, never that the tablet does
+not have it. Another app can hold the microphone when Grace starts to listen
+for her name. Grace tries again after five seconds and waits five seconds
+longer after each failure, twelve times at most. Settings says that she can't
+use the microphone right now. Coming back to Grace or a change in power
+saving starts the tries over. Only a tablet without a microphone or whose
+detector cannot start says it is not available. The switch keeps the person's
+choice throughout, and nothing is armed until the detector is available.
+
+```quint
+pure val wakeRetryMs: int = 5000
+pure val wakeRetryLimit: int = 12
+pure def retriesWake(failures: int): bool = failures >= 1 and failures <= wakeRetryLimit
+pure def wakeRetryDelayMs(failures: int): int = if (retriesWake(failures)) failures * wakeRetryMs else 0
+pure def lawWakeRetriesGrowAndEnd(failures: int): bool =
+  (failures > wakeRetryLimit implies not(retriesWake(failures))) and
+  ((retriesWake(failures) and retriesWake(failures + 1)) implies
+    wakeRetryDelayMs(failures + 1) > wakeRetryDelayMs(failures))
+pure val failuresValues = Set(0, 1, 2, 11, 12, 13)
+type WakeNotice = NoWakeNotice | WakeLoading | WakeMicrophoneBusy | WakeNotOnThisTablet
+pure def wakeNotice(available: bool, loading: bool, busy: bool): WakeNotice =
+  if (available) NoWakeNotice else if (loading) WakeLoading else if (busy) WakeMicrophoneBusy else WakeNotOnThisTablet
+pure def lawOnlyAMissingDetectorIsNotOnThisTablet(available: bool, loading: bool, busy: bool): bool =
+  wakeNotice(available, loading, busy) == WakeNotOnThisTablet iff not(available or loading or busy)
 ```
 
 ### A due reminder, a ringing call or the car at the door wakes the sleeping screen, dimmed at night for a reminder
@@ -128,10 +171,20 @@ since each needs her now. Nothing else, no appointment heads-up and no
 notice, wakes the screen. Waking this way opens neither Grace nor her
 microphone.
 
+When a managed tablet's alarm turns the display on at night
+([notices](./notices.md)), Grace's window opens at the night brightness of
+her [preferences](./preferences.md), even if she turned night dimming off. Her
+first touch brings the usual brightness back. The display itself can come on
+at its earlier brightness for a moment, before Grace's window shows. If
+Grace had to start from nothing, the tablet's own brightness stays until her
+preferences are read.
+
 ```quint
 type ScreenWaker = TouchToWake | SpokenWake | DueReminderWake | IncomingCallWake | CarHereWake | NoticeWake
 type WakeBrightness = UsualBrightness | DimmedBrightness | StaysAsleep
-pure def atNight(hourOfDay: int): bool = hourOfDay >= 21 or hourOfDay < 7
+pure val nightStartsHour: int = 21
+pure val nightEndsHour: int = 7
+pure def atNight(hourOfDay: int): bool = hourOfDay >= nightStartsHour or hourOfDay < nightEndsHour
 pure def wakesTo(waker: ScreenWaker, hourOfDay: int): WakeBrightness =
   if (waker == NoticeWake) StaysAsleep
   else if (waker == DueReminderWake and atNight(hourOfDay)) DimmedBrightness

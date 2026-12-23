@@ -6,6 +6,7 @@ import { beforeEach, expect, inject, it, onTestFinished } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { type Event as AccountEvent, Machine as AccountsMachine } from "../gen/app__accounts.effect.vibe";
 import { addAccount, goBack, initial } from "../gen/app__accounts.ts";
+import { noNumberWords } from "../gen/app__billKind.ts";
 import { Machine as Proposal } from "../gen/app__proposal.effect.vibe";
 import type { Origin } from "../gen/app__request.ts";
 import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe";
@@ -14,6 +15,7 @@ import { hostStarted, pageMoved } from "../src/conversation.vibe";
 import { day, dayOf, midnight } from "../src/calendar.vibe";
 import { resolveApiOrigin } from "../src/graceAccount.vibe";
 import { Instances } from "../src/instances.vibe";
+import { PageCues } from "../src/pageCues.vibe";
 import { Walkthrough } from "../src/walkthrough.vibe";
 import { createAppRuntime } from "../src/runtime.ts";
 import type { GraceDesktopHost, PasswordVaultClient, PrivateViewClient } from "../src/surfacePlugin.ts";
@@ -23,11 +25,12 @@ import { seededCareBoundary } from "./careFixtures.ts";
 import { client, modelTurns, otherPassword, script, signIn } from "./cloud.vibe";
 import { pageCommand } from "@elizaos/os/browser/runtime/page-command.mjs";
 import { pageGuidance } from "@elizaos/os/browser/runtime/page-guidance.mjs";
-import { androidPagePluginAtItsBoundary, launch } from "./journey.tsx";
+import { androidPagePluginAtItsBoundary, launch, launchTablet } from "./journey.tsx";
 import { deviceAgent, sentTurn } from "./appBrowserHelpers.tsx";
 import { tabletShows } from "../src/agentTurn.ts";
 import { Conversation } from "../src/conversation.vibe";
 import { application } from "../src/app.vibe";
+import { signedInTablet } from "./tabletAccount.ts";
 import { actOnScreen, allowOutlook, captureSignedOutChat, connected, emergencyJourney, emergencyMoments, mount, mountAccounts } from "./screen.tsx";
 import "../src/main.css";
 
@@ -607,7 +610,10 @@ it("Walkthrough UI approval", () => walkthroughApproval(false));
 // spec/app/workspace.md, "Story: Tap the website's button myself, and keep what may have happened"
 it("Walkthrough UI approval waits for the matching caregiver answer and still requires my own tap", () => walkthroughApproval(true));
 
-async function walkthroughApproval(household: boolean) {
+// spec/app/billKind.md, "A page proves a payment only by saying so beside a number read from it, and a possible failure is not a failure"
+it.each(["thanks", "paid"] as const)("After my own tap the website's page is not sure yet without a number, and is recorded with exactly its number (%s)", (ending) => walkthroughApproval(false, ending));
+
+async function walkthroughApproval(household: boolean, ending?: "thanks" | "paid") {
   const pointed: string[] = [];
   const dispatched: string[] = [];
   const { secret } = await Effect.runPromise(Effect.provide(signIn(cloud), client));
@@ -630,16 +636,18 @@ async function walkthroughApproval(household: boolean) {
             complete: true,
             readyState: "complete",
             ...(household && stage === "review" ? { text: "City Water. Total $124.50" } : {}),
-            title: stage === "confirmed" ? "Payment Confirmed" : "Portal Pay",
+            title: stage === "confirmed" && ending !== "thanks" ? "Payment Confirmed" : "Portal Pay",
             domRevision,
             blockers: [],
             structuredRegions: {
               complete: true,
-              pageHeading: stage === "login" ? "Sign in" : stage === "review" ? "Review payment" : "Payment Confirmed",
+              pageHeading: stage === "login" ? "Sign in" : stage === "review" ? "Review payment" : ending === "thanks" ? "Request received" : "Payment Confirmed",
               cards: [{
                 regionId: "card-0",
-                heading: stage === "confirmed" ? "Confirmation #PAY-98421" : "Statement Balance",
-                textLines: [stage === "confirmed" ? "Payment of $124.50 completed. Confirmation #PAY-98421." : "$124.50 due Dec 15"],
+                heading: stage !== "confirmed" ? "Statement Balance" : ending === "thanks" ? "Request received" : "Confirmation #PAY-98421",
+                textLines: [stage !== "confirmed" ? "$124.50 due Dec 15"
+                  : ending === "thanks" ? "Thank you. We received your request and will email you if it is declined."
+                  : "Payment of $124.50 completed. Confirmation #PAY-98421."],
                 badges: [],
                 actionRefs: [],
               }],
@@ -839,6 +847,31 @@ async function walkthroughApproval(household: boolean) {
     dispatched: workspace().commitment.dispatched,
   })).toEqual({ stage: "Guarded", confirmed: true, dispatched: false });
 
+  if (ending !== undefined) {
+    await tap(observedTap);
+    await expect.poll(() => workspace().commitment.stage).toBe("Checking");
+    stage = "confirmed";
+    domRevision += 1;
+    surface.started(urlFor());
+    surface.finished(urlFor());
+    await expect.poll(() => workspace().browser.tabs[0]?.load).toBe("Loaded");
+    await tap(ui.getByRole("button", { name: "Check again", exact: true }));
+    const result = () => {
+      const { stage: at, result: found, reference } = workspace().commitment;
+      return { at, found, reference };
+    };
+    if (ending === "thanks") {
+      await expect.element(ui.getByText(noNumberWords, { exact: true })).toBeVisible();
+      expect(result()).toEqual({ at: "Checking", found: "Unknown", reference: "" });
+      expect(ui.getByText("Completed", { exact: true }).query()).toBeNull();
+    } else {
+      await expect.poll(result).toEqual({ at: "Resolved", found: "Completed", reference: "PAY-98421" });
+      expect(ui.getByText(noNumberWords, { exact: true }).query()).toBeNull();
+    }
+    expect(dispatched).toEqual([]);
+    return;
+  }
+
   await act(() => ui.getByRole("textbox", { name: "Message to Grace" }).fill("What is my updated balance?"));
   await tap(ui.getByRole("button", { name: "Send", exact: true }));
   const finalBubble = ui.getByText("Your payment confirmation #PAY-98421 is complete and your updated balance is $4,819.50.");
@@ -900,6 +933,54 @@ it("Grace opens a company's website on her yes, as the prototype shows", async (
 
   await tap(ui.getByRole("button", { name: "Close Grace", exact: true }));
   expect(workspace().taskReading).toBe("");
+});
+
+// spec/app/execution.md, "The website Grace offers to open comes from the bill, else her saved login, else Grace asks her for it"
+it("On the internet Grace names the address and waits for her yes, and does not ask again for that website", async () => {
+  const surface = androidPagePluginAtItsBoundary({});
+  const { agent, requests, answer } = deviceAgent();
+  const { ui, workspace, runtime } = await launchTablet(surface.plugin, { agent, account: signedInTablet("site-owner", "site-lease") });
+  await expect.poll(() => workspace().device.reasoningAvailable).toBe(true);
+  await expect.poll(() => document.querySelector("[data-grace-websites]")).not.toBeNull();
+  await tap(ui.getByRole("button", { name: "Internet", exact: true }));
+  await tap(ui.getByRole("button", { name: "Ask Grace", exact: true }));
+  const opened = () => [...surface.called("createSurface"), ...surface.called("navigate")].map((call) => call.url);
+  const opens = async (index: number) => {
+    await expect.poll(() => requests.length).toBe(index + 1);
+    await answer(index, { text: "I can help with that.", isQuestion: false, answers: [], actions: [
+      { kind: "beginTask", task: "WebWalkthrough", goal: "Sign in to Portal", site: "https://www.portal.example/", name: "Portal", watch: true },
+    ] });
+  };
+  const asks = async (words: string) => {
+    const index = requests.length;
+    await act(() => ui.getByRole("textbox", { name: "Message to Grace" }).fill(words));
+    await tap(ui.getByRole("button", { name: "Send", exact: true }));
+    await opens(index);
+  };
+  const question = ui.getByText("Shall I open portal.example?", { exact: true });
+  await asks("Open Portal.");
+  await expect.element(question).toBeVisible();
+  expect({ surface: workspace().device.surface, opened: opened() }).toEqual({ surface: "Browser", opened: [] });
+  await tap(ui.getByRole("button", { name: "Not now", exact: true }));
+  await expect.poll(() => requests.length).toBe(2);
+  await answer(1, { text: "All right.", isQuestion: false, answers: [], actions: [] });
+  await expect.element(ui.getByText("All right.", { exact: true })).toBeVisible();
+  expect(opened()).toEqual([]);
+
+  await asks("Open Portal after all.");
+  await tap(ui.getByRole("button", { name: "Yes, open Portal", exact: true }));
+  await expect.element(ui.getByText("Okay, I’m opening Portal’s website.")).toBeVisible();
+  await expect.element(ui.getByRole("status", { name: "Grace is working" })).toBeInTheDocument();
+  await tap(ui.getByRole("button", { name: "Close Grace", exact: true }));
+  await expect.poll(() => workspace().assistant.presentation).toBe("Closed");
+  await runtime.runPromise(Effect.flatMap(Effect.service(Walkthrough), ({ hand }) => Stream.runHead(Stream.filter(hand, (at) => at === undefined))));
+  expect(opened()).toEqual([]);
+  await tap(ui.getByRole("button", { name: "Ask Grace", exact: true }));
+  await expect.poll(() => requests.length).toBe(4);
+  await answer(3, { text: "You closed me just as I was starting on opening Portal. Shall I carry on?", isQuestion: true, answers: ["Yes, carry on", "No, thanks"], actions: [] });
+  await tap(ui.getByRole("button", { name: "Yes, carry on", exact: true }));
+  await opens(4);
+  await expect.poll(() => opened().at(-1), { timeout: 8000 }).toBe("https://www.portal.example");
 });
 
 // spec/app/index.md, "Story: Manage my saved passwords privately"; spec/app/shell.md, "Story: Reach everyday tasks from Home"
@@ -1089,20 +1170,19 @@ async function sampleBillPage(name: SampleBill) {
   return website;
 }
 
-it('Cues on the sample bill pages (spec/app/billCues.md, "Story: See on the page what to look at or tap next")', async () => {
-  const { secret } = await Effect.runPromise(Effect.provide(signIn(cloud), client));
-  const bank = "https://riverside.example/bill/";
+async function sampleBillSite(bank: string) {
   let site = await sampleBillPage("index");
   let at = bank;
   let snapshots = 0;
   const shown: { guidance: ShownGuide | { kind: string }; accepted: boolean }[] = [];
   const pressed: string[] = [];
+  const reading = { allowed: Promise.resolve() };
   const run = (source: string) => (site as unknown as { eval(code: string): Record<string, unknown> }).eval(source);
   const surface = androidPagePluginAtItsBoundary({
     controlPage: ({ command }) => {
       if (command.subaction === "snapshot") {
         const snapshotId = `bill-${++snapshots}`;
-        return Promise.resolve({ documentId: `doc-${at}`, frameScope: "main", result: { ...run(`(${String(pageCommand)})(${JSON.stringify(command)}, ${JSON.stringify(snapshotId)})`), snapshotId, url: at } });
+        return reading.allowed.then(() => ({ documentId: `doc-${at}`, frameScope: "main", result: { ...run(`(${String(pageCommand)})(${JSON.stringify(command)}, ${JSON.stringify(snapshotId)})`), snapshotId, url: at } }));
       }
       if (command.subaction === "click" || command.subaction === "follow") pressed.push(command.subaction);
       if (command.subaction === "guide" && command.guidance !== undefined) {
@@ -1122,12 +1202,30 @@ it('Cues on the sample bill pages (spec/app/billCues.md, "Story: See on the page
     const name = node?.getAttribute("name");
     return { at: name ? `${name}${node?.getAttribute("type") === "radio" ? "=" + node.getAttribute("value") : ""}` : node?.textContent?.trim(), text: guide.text, tone: guide.tone, detail: guide.detail, drawn: last.accepted };
   };
-  const visit = async (name: SampleBill, url: string) => {
+  const leaveFor = async (name: SampleBill, url: string) => {
     site.close();
     site = await sampleBillPage(name);
     at = url;
     surface.started(url);
+  };
+  const visit = async (name: SampleBill, url: string) => {
+    await leaveFor(name, url);
     surface.finished(url);
+  };
+  const holdReading = () => {
+    const held = Promise.withResolvers<void>();
+    reading.allowed = held.promise;
+    return held.resolve;
+  };
+  return { surface, shown, pressed, cue, leaveFor, visit, holdReading, website: () => site };
+}
+
+it('Cues on the sample bill pages (spec/app/billCues.md, "Story: See on the page what to look at or tap next")', async () => {
+  const { secret } = await Effect.runPromise(Effect.provide(signIn(cloud), client));
+  const bank = "https://riverside.example/bill/";
+  const { surface, shown, pressed, cue, visit: follow, website } = await sampleBillSite(bank);
+  const visit = async (name: SampleBill, url: string) => {
+    await follow(name, url);
     await expect.poll(() => workspace().browser.tabs[0]?.load).toBe("Loaded");
   };
   // spec/app/billCues.md, "Grace says the next step when the person's tap opens a new page"
@@ -1166,11 +1264,11 @@ it('Cues on the sample bill pages (spec/app/billCues.md, "Story: See on the page
   // spec/app/billCues.md, "When Grace names nothing, the cue is the obvious next step of the page"
   await turn("Help me pay my bill.", { text: "Tap the account number box, then type your account number.", actions: [{ kind: "beginTask", task: "PayBill", goal: "Pay my Riverside Power bill" }] });
   expect(cue()).toEqual({ at: "account", text: "Tap here, then type", tone: "instruction", detail: undefined, drawn: true });
-  site.document.querySelector<HTMLInputElement>("input[name=account]")!.value = "4417";
+  website().document.querySelector<HTMLInputElement>("input[name=account]")!.value = "4417";
   // spec/app/billCues.md, "When Grace names nothing, the cue is the obvious next step of the page"
   await turn("Done.", { text: "Tap the password box, then type your password. I won't see it.", actions: [{ kind: "guide", target: "signin", emphasis: "instruction", title: "Tap Sign in" }] });
   expect(cue()).toMatchObject({ at: "password", text: "Tap here, then type", tone: "instruction" });
-  site.document.querySelector<HTMLInputElement>("input[name=password]")!.value = "synthetic-canary";
+  website().document.querySelector<HTMLInputElement>("input[name=password]")!.value = "synthetic-canary";
   await turn("I typed it.", { text: "Tap Sign in.", actions: [{ kind: "guide", target: "signin", emphasis: "instruction", title: "Tap Sign in" }] });
   expect(cue()?.text).toBe("Tap Sign in");
   expect(cue()?.at).toBe("Sign in");
@@ -1183,14 +1281,14 @@ it('Cues on the sample bill pages (spec/app/billCues.md, "Story: See on the page
   expect(cue()).toMatchObject({ at: "amount=84.12", text: "Tap an amount", tone: "instruction" });
   await turn("No, I'll do it", { text: "Tap the amount you want to pay.", actions: [] }, true);
   expect(cue()).toMatchObject({ at: "amount=84.12", text: "Tap an amount", tone: "instruction" });
-  site.document.querySelector<HTMLInputElement>("input[value='84.12']")!.checked = true;
+  website().document.querySelector<HTMLInputElement>("input[value='84.12']")!.checked = true;
   await turn("I picked the balance.", { text: "Tap Continue.", actions: [] });
   expect(cue()).toMatchObject({ at: "Continue", text: "Tap Continue", tone: "instruction" });
   // spec/app/billCues.md, "Only the person presses the bill page's buttons"
-  const secondContinue = site.document.createElement("button");
+  const secondContinue = website().document.createElement("button");
   secondContinue.type = "button";
   secondContinue.textContent = "Next";
-  site.document.body.append(secondContinue);
+  website().document.body.append(secondContinue);
   await turn("Press it for me.", { text: "Only you tap Continue. Tap it when you're ready.", actions: [{ kind: "walkthroughStep", operation: "click", target: "Continue" }, { kind: "walkthroughStep", operation: "click", target: "Next" }] });
   expect(pressed).toEqual([]);
   expect(cue()).toMatchObject({ at: "Continue", text: "Tap Continue", tone: "instruction" });
@@ -1215,4 +1313,364 @@ it('Cues on the sample bill pages (spec/app/billCues.md, "Story: See on the page
   expect(new Set(toldGrace().match(/guide was not done: [^.]*/gu))).toEqual(new Set(["guide was not done: the screen does not allow it as it is now"]));
   expect(shown.at(-1)?.guidance.kind).toBe("hide");
   expect(shown.some(({ guidance }) => "tone" in guidance && guidance.tone === "success")).toBe(false);
+});
+
+type TabletBill = Awaited<ReturnType<typeof payBillOnTablet>>;
+
+async function payBillOnTablet(bank: string, account: Parameters<typeof launchTablet>[1]["account"], task: "PayBill" | "WebWalkthrough" = "PayBill") {
+  const site = await sampleBillSite(bank);
+  const { agent, requests, answer } = deviceAgent();
+  const { ui, workspace, runtime } = await launchTablet(site.surface.plugin, { agent, account });
+  await expect.poll(() => workspace().device.reasoningAvailable).toBe(true);
+  await expect.poll(() => document.querySelector("[data-grace-websites]")).not.toBeNull();
+  await tap(ui.getByRole("button", { name: "Internet", exact: true }));
+  await act(() => ui.getByRole("textbox", { name: "Address" }).fill(bank));
+  await tap(ui.getByRole("button", { name: "Go", exact: true }));
+  site.surface.finished(bank);
+  await expect.poll(() => workspace().browser.tabs[0]?.load).toBe("Loaded");
+  await tap(ui.getByRole("button", { name: "Ask Grace", exact: true }));
+  const say = async (words: string) => {
+    await act(() => ui.getByRole("textbox", { name: "Message to Grace" }).fill(words));
+    await tap(ui.getByRole("button", { name: "Send", exact: true }));
+  };
+  const answered = async (index: number, text: string, actions: readonly GraceAction[] = []) => {
+    await answer(index, { text, isQuestion: false, answers: [], actions });
+    await expect.element(ui.getByText(text, { exact: true })).toBeVisible();
+  };
+  const reply = async (index: number, text: string, actions: readonly GraceAction[] = []) => {
+    await answered(index, text, actions);
+    await expect.poll(() => workspace().assistant.conversation.turn).toBe("Ready");
+  };
+  const asked = task === "PayBill" ? "Help me pay my bill." : "Help me sign in here.";
+  await say(asked);
+  await expect.poll(() => sentTurn(requests[0]?.body).said).toBe(asked);
+  await reply(0, "I'll go through it with you.", [{ kind: "beginTask", task, goal: task === "PayBill" ? "Pay my Riverside Power bill" : "Sign in to Riverside Power" }]);
+  await tap(ui.getByRole("button", { name: "Start guided walkthrough", exact: true }));
+  await expect.poll(() => workspace().assistant.presentation).toBe("Compact");
+  return { ...site, ui, workspace, runtime, requests, say, answered, reply };
+}
+
+async function graceSaysNextStep({ leaveFor, website, surface, requests, workspace, reply }: TabletBill, name: SampleBill, url: string, words: string, change?: (website: Document) => void) {
+  const index = requests.length;
+  const before = workspace().assistant.conversation.messages;
+  await leaveFor(name, url);
+  change?.(website().document);
+  surface.finished(url);
+  await expect.poll(() => requests.length).toBe(index + 1);
+  const { text, said } = sentTurn(requests[index].body);
+  expect(said).toBeUndefined();
+  expect(text).toContain(`${pageMoved}\n${hostStarted}`);
+  expect(workspace().assistant.conversation).toMatchObject({ origin: "PageEvent", messages: before });
+  await reply(index, words);
+}
+
+// spec/app/billCues.md, "Grace says the next step when the person's tap opens a new page"
+it("On the tablet Grace says the next step after each of her taps, and never over her own words or a closed chat", async () => {
+  const bank = "https://riverside.example/bill/";
+  const bill = await payBillOnTablet(bank, signedInTablet("bill-owner", "bill-lease"));
+  const { ui, workspace, requests, surface, leaveFor, visit, say, answered, reply, pressed } = bill;
+  await graceSaysNextStep(bill, "amount", bank + "amount.html", "Tap the amount you want to pay.");
+  await graceSaysNextStep(bill, "review", bank + "review.html?amount=84.12", "Your $84.12 payment goes from checking today. Does this look right?");
+
+  const waiting = requests.length;
+  await leaveFor("amount", bank + "amount.html");
+  await expect.poll(() => workspace().browser.tabs[0]?.load).toBe("Loading");
+  await say("Wait a moment.");
+  await expect.poll(() => requests.length).toBe(waiting + 1);
+  surface.finished(bank + "amount.html");
+  await expect.poll(() => workspace().browser.tabs[0]?.load).toBe("Loaded");
+  expect(workspace().assistant.conversation.turn).toBe("Thinking");
+  expect(ui.getByRole("button", { name: "Send", exact: true }).query()).toBeNull();
+  expect(requests.length).toBe(waiting + 1);
+  await answered(waiting, "Take your time.");
+  await expect.poll(() => requests.length).toBe(waiting + 2);
+  expect(sentTurn(requests[waiting + 1].body).said).toBeUndefined();
+  await reply(waiting + 1, "Tap another amount if you want to change it.");
+  await say("Thank you.");
+  await expect.poll(() => requests.length).toBe(waiting + 3);
+  await reply(waiting + 2, "You're welcome.");
+  expect(requests.slice(waiting).map(({ body }) => sentTurn(body).text.includes(pageMoved))).toEqual([false, true, false]);
+
+  await tap(ui.getByRole("button", { name: "Close Grace", exact: true }));
+  await expect.poll(() => workspace().assistant.presentation).toBe("Closed");
+  await visit("confirmation", bank + "confirmation.html");
+  await expect.poll(() => workspace().browser.tabs[0]?.load).toBe("Loaded");
+  await tap(ui.getByRole("button", { name: "Ask Grace", exact: true }));
+  await say("Did it go through?");
+  await expect.poll(() => requests.length).toBe(waiting + 4);
+  expect(sentTurn(requests[waiting + 3].body)).toMatchObject({ said: "Did it go through?" });
+  expect(sentTurn(requests[waiting + 3].body).text).not.toContain(pageMoved);
+  expect(pressed).toEqual([]);
+});
+
+const couldNotPoint = ({ runtime }: TabletBill) =>
+  runtime.runPromise(Effect.flatMap(Conversation, (turns) => turns.contextNotes())).then(({ last }) => last.notDone);
+
+async function askedWhatToTap() {
+  const guided = await payBillOnTablet("https://riverside.example/bill/", signedInTablet("site-owner", "site-lease"), "WebWalkthrough");
+  const index = guided.requests.length;
+  await guided.say("What do I tap?");
+  await expect.poll(() => guided.requests.length).toBe(index + 1);
+  const before = guided.shown.length;
+  return { guided, index, before };
+}
+
+// spec/app/billCues.md, "Story: Guide me on any website with the same clear rings"
+// spec/app/workspace.md, "Grace's agent on the tablet is told every action the tablet can offer, and no other"
+it("On the tablet Grace's reply rings the one control it names on any website, and the ring stays", async () => {
+  const { guided, index, before } = await askedWhatToTap();
+  await guided.reply(index, "Tap Sign in when you have typed your password.", [
+    { kind: "guide", target: "Sign in", emphasis: "instruction", title: "Tap Sign in" },
+    { kind: "guide", target: "View your statement (PDF)", emphasis: "instruction", title: "Your statement" },
+  ]);
+  await expect.poll(() => guided.cue()).toMatchObject({ at: "Sign in", text: "Tap Sign in", tone: "instruction", drawn: true });
+  await expect.poll(() => couldNotPoint(guided)).toMatchObject([{ action: { target: "View your statement (PDF)" }, outcome: "OwnerRefused" }]);
+  expect(guided.workspace().assistant.conversation.turn).toBe("Ready");
+  expect(guided.shown.slice(before).map(({ guidance }) => guidance.kind)).toEqual(["show"]);
+  expect(guided.ui.getByText("Grace can’t complete that action here.").query()).toBeNull();
+  expect(guided.pressed).toEqual([]);
+});
+
+// spec/app/billCues.md, "Grace points at observed controls and leaves sign-in and consequential actions to me"
+it("On the tablet a step that is hers to do is rung when she taps Continue walkthrough", async () => {
+  const guided = await payBillOnTablet("https://riverside.example/bill/", signedInTablet("site-owner", "site-lease"), "WebWalkthrough");
+  const index = guided.requests.length;
+  await guided.say("Sign in for me.");
+  await expect.poll(() => guided.requests.length).toBe(index + 1);
+  await guided.reply(index, "Let's do this step.", [{ kind: "walkthroughStep", operation: "click", target: "Sign in" }]);
+  await tap(guided.ui.getByRole("button", { name: "Continue walkthrough", exact: true }));
+  await expect.poll(() => guided.cue()).toMatchObject({ at: "Sign in", text: "Tap here", tone: "instruction", drawn: true });
+  expect(guided.pressed).toEqual([]);
+});
+
+// spec/app/billCues.md, "A cue rings one target on the page now, as a ring, a labelled ring, a green check or Grace's working ring"
+it("On the tablet an answer she has already spoken past draws no ring", async () => {
+  const { guided, index, before } = await askedWhatToTap();
+  const readOn = guided.holdReading();
+  await guided.reply(index, "Tap Sign in.", [{ kind: "guide", target: "Sign in", emphasis: "instruction", title: "Tap Sign in" }]);
+  await guided.say("Not yet. Where is my statement?");
+  await expect.poll(() => guided.workspace().assistant.conversation.turn).toBe("Thinking");
+  readOn();
+  await expect.poll(() => guided.requests.length).toBe(index + 2);
+  await guided.reply(index + 1, "It is the link below.", [{ kind: "guide", target: "View your statement (PDF)", emphasis: "instruction", title: "Your statement" }]);
+  await expect.poll(() => guided.cue()).toMatchObject({ at: "View your statement (PDF)", text: "Your statement", drawn: true });
+  expect(guided.shown.slice(before).map(({ guidance }) => guidance.kind)).toEqual(["show"]);
+});
+
+const billUnderWayOn = ({ runtime }: TabletBill) => runtime.runPromise(Effect.flatMap(Walkthrough, (guide) => guide.billTask()));
+
+// spec/app/billCues.md, "A bill ends only on a recorded outcome or on her own words"
+it.each(["I paid it", "I'll do it later"])("On a bill Grace offers her own words to end it, and %s is kept as her message and never as a payment", async (words) => {
+  const bank = "https://riverside.example/bill/";
+  const bill = await payBillOnTablet(bank, signedInTablet("bill-owner", "bill-lease"));
+  await expect.poll(() => bill.workspace().execution.phase).toBe("Observed");
+  expect(await billUnderWayOn(bill)).toBe(true);
+  expect(bill.ui.getByRole("button", { name: "Mark task done", exact: true }).query()).toBeNull();
+  const answer = bill.ui.getByRole("button", { name: words, exact: true });
+  await expect.element(answer).toHaveAttribute("data-story", 'spec/app/billCues.md, "Story: Pay my bill with my own taps while Grace keeps pace"');
+  await expect.element(answer).toHaveAttribute("data-quint", "billAnswers");
+  const index = bill.requests.length;
+  await tap(answer);
+  await expect.poll(() => bill.requests.length).toBe(index + 1);
+  expect(sentTurn(bill.requests[index].body).said).toBe(words);
+  await bill.reply(index, "Thank you for telling me.");
+  expect(bill.workspace().assistant).toMatchObject({ activity: "Finished", outcome: "Abandoned", evidence: "" });
+  expect(bill.workspace().assistant.conversation.messages.findLast(({ author }) => author === "HumanMessage")?.text).toBe(words);
+  expect(bill.workspace().commitment.stage).toBe("Empty");
+  await expect.poll(() => billUnderWayOn(bill)).toBe(false);
+  await bill.visit("confirmation", bank + "confirmation.html");
+  await expect.poll(() => bill.workspace().browser.tabs[0]?.load).toBe("Loaded");
+  await bill.say("What is this page?");
+  await expect.poll(() => bill.requests.length).toBe(index + 2);
+  expect(sentTurn(bill.requests[index + 1].body).said).toBe("What is this page?");
+  expect(bill.shown.some(({ guidance }) => "tone" in guidance && guidance.tone === "success")).toBe(false);
+  expect(bill.pressed).toEqual([]);
+});
+
+// spec/app/billCues.md, "A bill ends only on a recorded outcome or on her own words"
+it("A message she was still writing is kept when she answers that she paid the bill", async () => {
+  const bill = await payBillOnTablet("https://riverside.example/bill/", signedInTablet("bill-owner", "bill-lease"));
+  await expect.poll(() => bill.workspace().execution.phase).toBe("Observed");
+  await act(() => bill.ui.getByRole("textbox", { name: "Message to Grace" }).fill("Please also remind me"));
+  await expect.poll(() => bill.workspace().assistant.conversation.draft).toBe("Please also remind me");
+  const index = bill.requests.length;
+  await tap(bill.ui.getByRole("button", { name: "I paid it", exact: true }));
+  await expect.poll(() => bill.requests.length).toBe(index + 1);
+  expect(sentTurn(bill.requests[index].body).said).toBe("I paid it");
+  await expect.poll(() => bill.workspace().assistant.conversation.draft).toBe("Please also remind me");
+  expect(bill.workspace().assistant.conversation.messages.findLast(({ author }) => author === "HumanMessage")?.text).toBe("I paid it");
+  expect(bill.ui.getByRole("status", { name: "Answer not sent", exact: true }).query()).toBeNull();
+  await expect.poll(() => billUnderWayOn(bill)).toBe(false);
+});
+
+// spec/app/billCues.md, "A cue rings one target on the page now, as a ring, a labelled ring, a green check or Grace's working ring"
+it("On the tablet cancelling a bill does not wait for a slow page, and the ring Grace was about to draw is not drawn", async () => {
+  const bill = await payBillOnTablet("https://riverside.example/bill/", signedInTablet("bill-owner", "bill-lease"));
+  await expect.poll(() => bill.workspace().execution.phase).toBe("Observed");
+  const index = bill.requests.length;
+  await bill.say("What do I tap?");
+  await expect.poll(() => bill.requests.length).toBe(index + 1);
+  const before = bill.shown.length;
+  const readOn = bill.holdReading();
+  await bill.reply(index, "Tap Sign in.", [{ kind: "guide", target: "Sign in", emphasis: "instruction", title: "Tap Sign in" }]);
+  const cues = await bill.runtime.runPromise(Effect.service(PageCues));
+  expect(await act(() => bill.runtime.runPromise(cues.decline()))).toBe(true);
+  expect(await billUnderWayOn(bill)).toBe(false);
+  readOn();
+  await act(() => bill.runtime.runPromise(cues.afterReply("", undefined)));
+  expect(bill.shown.slice(before).filter(({ guidance }) => guidance.kind === "show")).toEqual([]);
+  expect(bill.pressed).toEqual([]);
+});
+
+// spec/app/prep.md, "Asking for another kind of task on the same page ends this preparation and begins that one"
+// spec/app/billCues.md, "Only the person presses the bill page's buttons"
+it("On the tablet one reply that leaves a bill for a booking cannot also put its payment up for review", async () => {
+  const bank = "https://riverside.example/bill/";
+  const bill = await payBillOnTablet(bank, signedInTablet("bill-owner", "bill-lease"));
+  await graceSaysNextStep(bill, "review", bank + "review.html?amount=84.12", "Please check the details.");
+  const both = async () => {
+    const { conversation, workVersion } = bill.workspace().assistant;
+    const applied = await act(() => bill.runtime.runPromise(Effect.flatMap(Effect.service(Agent), (agent) => agent.apply([
+      { kind: "beginTask", task: "BookAppointment", goal: "Book a visit" },
+      { kind: "stageCommitment", summary: "Pay Riverside Power $84.12", target: "Pay now" },
+    ], { generation: conversation.generation, workVersion, origin: "Typed" }))));
+    return applied.map(({ outcome }) => outcome);
+  };
+  expect(await both()).toEqual(["OwnerRefused", "OwnerRefused"]);
+  expect(await billUnderWayOn(bill)).toBe(true);
+  const index = bill.requests.length;
+  await bill.say("I would rather book a visit.");
+  await expect.poll(() => bill.requests.length).toBe(index + 1);
+  await bill.reply(index, "All right.");
+  expect(await both()).toEqual(["Applied", "OwnerRefused"]);
+  expect(await billUnderWayOn(bill)).toBe(false);
+  expect(bill.workspace().commitment.stage).toBe("Empty");
+  expect(bill.pressed).toEqual([]);
+});
+
+// spec/app/prep.md, "Asking for another kind of task on the same page ends this preparation and begins that one"
+// spec/app/billCues.md, "Only the person presses the bill page's buttons"
+it("On the tablet help with signing in becomes a bill when she asks to pay it, and Grace cannot review the payment for her", async () => {
+  const bank = "https://riverside.example/bill/";
+  const bill = await payBillOnTablet(bank, signedInTablet("bill-owner", "bill-lease"), "WebWalkthrough");
+  expect(await billUnderWayOn(bill)).toBe(false);
+  const index = bill.requests.length;
+  await bill.say("Help me pay my bill.");
+  await expect.poll(() => bill.requests.length).toBe(index + 1);
+  await bill.reply(index, "I'll go through the bill with you.", [{ kind: "beginTask", task: "PayBill", goal: "Pay my Riverside Power bill" }]);
+  await tap(bill.ui.getByRole("button", { name: "Start guided walkthrough", exact: true }));
+  await expect.poll(() => billUnderWayOn(bill)).toBe(true);
+  await graceSaysNextStep(bill, "review", bank + "review.html?amount=84.12", "Please check the details.");
+  await expect.poll(() => bill.cue()).toMatchObject({ at: "amount", text: "Check these details", drawn: true });
+
+  const next = bill.requests.length;
+  await bill.say("Pay it for me.");
+  await expect.poll(() => bill.requests.length).toBe(next + 1);
+  await bill.reply(next, "Let's review it.", [
+    { kind: "stageCommitment", summary: "Pay Riverside Power $84.12", target: "Pay now" },
+    { kind: "open", surface: "Calendar" },
+  ]);
+  await expect.element(bill.ui.getByRole("button", { name: "Open Calendar", exact: true })).toBeVisible();
+  expect(bill.ui.getByRole("button", { name: "Review before submitting", exact: true }).query()).toBeNull();
+  expect(bill.ui.getByText("Grace can’t complete that action here.").query()).toBeNull();
+  expect(await billUnderWayOn(bill)).toBe(true);
+  expect(bill.workspace().commitment.stage).toBe("Empty");
+  expect(bill.pressed).toEqual([]);
+});
+
+const checkWithSusan = "Check with Susan before you tap Submit payment.";
+const cannotCheckNow = "I can't check right now whether this bill needs an OK. You can still tap Submit payment yourself.";
+const membershipDenied = (reason: string) => ({ status: 403, body: { error: "care_circle_membership_denied", reason } });
+const billCaregiver = (answer: string, name: string) => ({ status: 200, body: { vertical: "bill-pay", householdId: "home", state: billPayInitial, caregiver: { answer, name } } });
+
+// spec/app/billCues.md, "Only the person presses the bill page's buttons"
+// spec/concierge/billPayGuardrails.md, "An OK is asked for only where an active caregiver can give it, and a check that failed is not an answer"
+it.each([
+  { household: "no household", reply: membershipDenied("care_circle_membership_required"), words: undefined, button: "Pay now" },
+  { household: "a household of one", reply: billCaregiver("NoCaregiver", ""), words: undefined, button: "Confirm and pay" },
+  { household: "an active caregiver", reply: billCaregiver("OkNeeded", "Susan"), words: checkWithSusan, button: "Pay $84.12" },
+  { household: "a membership that was removed", reply: membershipDenied("care_circle_member_revoked"), words: cannotCheckNow, button: "Pay now" },
+  { household: "a service that is down", reply: { status: 503, body: {} }, words: cannotCheckNow, button: "Confirm and pay" },
+])("On the tablet Grace is told about the final button of a bill, and her own reply rings it, only where nobody has to be asked ($household)", async ({ reply, words, button }) => {
+  const bank = "https://riverside.example/bill/";
+  const bill = await payBillOnTablet(bank, {
+    ...signedInTablet("bill-owner", "bill-lease"),
+    enclaveRequest: ({ path }) => {
+      const { status, body } = path.endsWith("/concierge/bill-pay") ? reply : { status: 503, body: {} };
+      return Promise.resolve({ status, body: JSON.stringify(body) });
+    },
+  });
+  await graceSaysNextStep(bill, "review", bank + "review.html?amount=84.12", "Please check the details.", (website) => {
+    for (const item of website.querySelectorAll("button")) item.textContent = button;
+  });
+  const { text } = sentTurn(bill.requests.at(-1)?.body);
+  expect([checkWithSusan, cannotCheckNow].filter((line) => text.includes(line))).toEqual(words === undefined ? [] : [words]);
+  await expect.poll(() => bill.cue()).toMatchObject({ at: "amount", text: "Check these details", drawn: true });
+
+  const before = bill.shown.length;
+  const index = bill.requests.length;
+  await bill.say("What do I tap now?");
+  await expect.poll(() => bill.requests.length).toBe(index + 1);
+  await bill.reply(index, "This is the last step.", [{ kind: "guide", target: "submit", emphasis: "instruction", title: "Tap Submit payment" }]);
+  if (words === undefined) {
+    await expect.poll(() => bill.cue()).toMatchObject({ at: button, text: "Tap Submit payment", tone: "instruction", drawn: true });
+  } else {
+    await expect.poll(() => couldNotPoint(bill)).toMatchObject([{ action: { kind: "guide", target: "submit" }, outcome: "OwnerRefused" }]);
+    expect(bill.shown.slice(before).filter(({ guidance }) => guidance.kind === "show")).toEqual([]);
+  }
+  expect(bill.ui.getByText("Grace can’t complete that action here.").query()).toBeNull();
+  expect(bill.pressed).toEqual([]);
+});
+
+// spec/app/billCues.md, "Only the person presses the bill page's buttons"
+// spec/concierge/billPayGuardrails.md, "An OK is asked for only where an active caregiver can give it, and a check that failed is not an answer"
+it.each([
+  { account: "could not be read", status: () => Promise.reject(new Error("The account could not be read")) },
+  { account: "is signed in but was not told whose it is", status: () => Promise.resolve({ kind: "signedIn" as const, voiceDisclosureScope: "verified-owner" }) },
+])("On the tablet an account that $account never counts as nobody to ask", async ({ status }) => {
+  const bank = "https://riverside.example/bill/";
+  const asked: string[] = [];
+  const bill = await payBillOnTablet(bank, {
+    ...signedInTablet("bill-owner", "bill-lease"),
+    status,
+    enclaveRequest: ({ path }) => {
+      asked.push(path);
+      return Promise.resolve({ status: 503, body: "{}" });
+    },
+  });
+  await graceSaysNextStep(bill, "review", bank + "review.html?amount=84.12", "Please check the details.");
+  expect(sentTurn(bill.requests.at(-1)?.body).text).toContain(cannotCheckNow);
+  const drawn = await act(() => bill.runtime.runPromise(Effect.flatMap(PageCues, (cues) =>
+    cues.afterReply("Tap Pay now.", { kind: "guide", target: "submit", emphasis: "instruction", title: "Tap Submit payment" }))));
+  expect(drawn.tag).toBe("NoCue");
+  expect(asked.filter((path) => path.endsWith("/concierge/bill-pay"))).toEqual([]);
+  expect(bill.pressed).toEqual([]);
+});
+
+// spec/app/billCues.md, "Only the person presses the bill page's buttons"
+it("On the tablet a button that does not send the bill's payment is never called its final button", async () => {
+  const bank = "https://riverside.example/bill/";
+  const bill = await payBillOnTablet(bank, {
+    ...signedInTablet("bill-owner", "bill-lease"),
+    enclaveRequest: ({ path }) => {
+      const { status, body } = path.endsWith("/concierge/bill-pay") ? billCaregiver("OkNeeded", "Susan") : { status: 503, body: {} };
+      return Promise.resolve({ status, body: JSON.stringify(body) });
+    },
+  });
+  const told = () => [checkWithSusan, cannotCheckNow].filter((line) => sentTurn(bill.requests.at(-1)?.body).text.includes(line));
+  await graceSaysNextStep(bill, "amount", bank + "amount.html", "Tap the amount you want to pay.", (website) => {
+    const extra = website.createElement("button");
+    extra.type = "button";
+    extra.textContent = "Enroll in AutoPay";
+    website.querySelector("form")?.append(extra);
+  });
+  expect(told()).toEqual([]);
+  await graceSaysNextStep(bill, "review", bank + "review.html?amount=84.12", "Please check the details.");
+  expect(told()).toEqual([checkWithSusan]);
+  await graceSaysNextStep(bill, "review", "https://shop.example/checkout", "This is a different website.");
+  expect(told()).toEqual([]);
+  const drawn = await act(() => bill.runtime.runPromise(Effect.flatMap(PageCues, (cues) =>
+    cues.afterReply("Tap Pay now.", { kind: "guide", target: "submit", emphasis: "instruction", title: "Tap Submit payment" }))));
+  expect(drawn.tag).toBe("NoCue");
+  expect(bill.pressed).toEqual([]);
 });

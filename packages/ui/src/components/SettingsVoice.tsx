@@ -1,4 +1,4 @@
-import type { ComponentProps } from "react";
+import type { ComponentProps, ReactNode } from "react";
 import { PlayIcon } from "../icons.tsx";
 import { cn } from "../lib/cn.ts";
 import { Button } from "./Button.tsx";
@@ -18,14 +18,16 @@ export type SettingsVoiceProps = Omit<ComponentProps<"section">, "onChange"> & {
   /** Grace speaks her words aloud. */
   speaks: boolean;
   onSpeaksChange?: (on: boolean) => void;
-  /** Whether "Hey Grace" is on, off, unavailable, or waiting for the microphone. */
+  /** Whether "Hey Grace" is on, off, unavailable, or waiting for the microphone, the battery or its own start. */
   wake: WakeState;
   onWakeChange?: (on: boolean) => void;
   /** Asks for microphone permission. */
   onFixWake?: () => void;
+  /** Wraps the words that say why "Hey Grace" is not listening. */
+  renderReason?: (words: string) => ReactNode;
 };
 
-export type WakeState = "on" | "off" | "unavailable" | "noMicrophone";
+export type WakeState = "on" | "off" | "unavailable" | "noMicrophone" | "saving" | "loading" | "busy";
 
 const foreground = "Works in Grace, including her sleep screen.";
 
@@ -34,6 +36,9 @@ const wakeReasons: Record<WakeState, string | null> = {
   off: null,
   unavailable: "Not available on this device.",
   noMicrophone: "Grace can’t listen until the tablet lets her use the microphone.",
+  saving: "Paused to save battery. You can still tap Ask Grace.",
+  loading: "Getting ready…",
+  busy: "Grace can’t use the microphone right now. She’ll try again.",
 };
 
 const speedLabel = "How fast she speaks";
@@ -54,6 +59,7 @@ export function SettingsVoice({
   wake,
   onWakeChange,
   onFixWake,
+  renderReason,
   className,
   ...props
 }: SettingsVoiceProps) {
@@ -76,8 +82,9 @@ export function SettingsVoice({
       <SettingsSwitchRow
         className="mt-2.5"
         title="Listen for “Hey Grace”"
-        subtitle={reason ? <span className="text-label-ink">{reason}</span> : foreground}
-        checked={wake === "on" || wake === "noMicrophone"}
+        switchBinding={{ "data-story": 'spec/app/preferences.md, "Story: Adjust Grace without losing my choices"', "data-quint": "preview" }}
+        subtitle={reason ? <span className="text-label-ink">{renderReason ? renderReason(reason) : reason}</span> : foreground}
+        checked={wake !== "off" && wake !== "unavailable"}
         onCheckedChange={onWakeChange}
         disabled={wake === "unavailable" || onWakeChange === undefined}
       />

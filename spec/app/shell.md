@@ -612,6 +612,87 @@ pure def sometimesSleepingKeepsTheSurface(s: Shell): bool =
   s.readiness == Sleeping and s.surface == Browser
 ```
 
+### Low battery pauses background work and lets Android sleep
+
+At 15% or below, even on a weak charger, Grace saves power until the tablet
+reports at least 20%. An unknown reading leaves the last decision alone.
+The Android host checks at startup and on battery changes, including while
+Grace is in the background. A power change never turns on the screen.
+
+While saving power, Grace stops the idle embedded agent and skips speculative
+voice and agent preparation. Opening Grace for help can start the agent in
+the foreground. After she closes Grace, opens another app or turns off the
+display, the agent stays ready for two minutes and then stops, so opening
+Grace again soon needs no new start. Android restarts and credential
+refreshes respect the same limit.
+
+The two minutes do not carry work on. Closing Grace pauses unfinished work,
+and so does losing the microphone when the display turns off or another app
+comes in front ([workspace](./workspace.md)). The task and transcript stay for
+her return, and an unfinished payment keeps its record. A tablet that never
+allowed the microphone has none to lose, so work there can go on until the
+two minutes end. Reminders and appointments still light the display, and the local command to stop sharing
+remains available. Saving power neither adds nor removes a way to receive a call: while Android
+has turned the display off, an incoming call does not light it yet.
+
+After a minute without interaction on an idle Home or Grace sleep screen,
+Grace lets the display turn off. On a managed tablet without a screen
+credential she asks Android to sleep the display. Other tablets follow
+Android's own timeout. Grace never changes the system timeout, requests
+extra privileges or locks another app. Input cancels the pending sleep.
+An open conversation, a call, sharing, an urgent sheet, playback or active
+work prevents a forced sleep. Android can always sleep sooner on its own.
+
+```quint
+import nativeBridge.* from "../kinds/nativeBridge"
+pure val graceDevicePowerDemandCall: NativeCall = { plugin: "GraceDevice", method: "setPowerDemand", does: "", as: "", platforms: Set(Android), permissions: Set(None), machine: reflected }
+pure val lowBatteryPercent: int = 15
+pure val recoveredBatteryPercent: int = 20
+pure val lowBatteryIdleMs: int = 60000
+pure def conserveBattery(previous: bool, percent: int): bool =
+  if (percent < 0 or percent > 100) previous
+  else percent <= lowBatteryPercent or (previous and percent < recoveredBatteryPercent)
+pure def lawBatteryRecoveryNeedsCharge(previous: bool, percent: int): bool =
+  ((percent >= 0 and percent <= 15) implies conserveBattery(previous, percent)) and
+  ((percent >= 20 and percent <= 100) implies not(conserveBattery(previous, percent))) and
+  ((percent < 0 or percent > 100 or (percent > 15 and percent < 20)) implies
+    conserveBattery(previous, percent) == previous)
+pure val agentRestMs: int = 120000
+pure def keepsAgent(saving: bool, requested: bool, restedMs: int): bool =
+  not(saving) or requested or restedMs < agentRestMs
+pure def lawTheAgentRestsBeforeItStops(saving: bool, requested: bool, restedMs: int): bool =
+  ((not(saving) or requested) implies keepsAgent(saving, requested, restedMs)) and
+  (restedMs < agentRestMs implies keepsAgent(saving, requested, restedMs)) and
+  ((saving and not(requested) and restedMs >= agentRestMs) implies not(keepsAgent(saving, requested, restedMs)))
+pure val restedMsValues = Set(0, 119999, 120000, 600000)
+type PowerDemand = { agent: bool, idle: bool }
+pure def powerDemand(s: Shell, requested: bool, busy: bool): PowerDemand = {
+  agent: s.readiness == Ready and requested,
+  idle: not(requested) and not(busy) and (s.readiness == Sleeping or
+    (s.readiness == Ready and s.surface == Home and s.railPopover == NoPopover))
+}
+pure def lawActiveUsePreventsForcedSleep(s: Shell, requested: bool, busy: bool): bool =
+  ((requested or busy) implies not(powerDemand(s, requested, busy).idle)) and
+  (powerDemand(s, requested, busy).agent implies s.readiness == Ready and requested)
+```
+
+### A failed agent starts again when Grace is next opened or shown
+
+The agent restarts itself twice after a crash and then stays failed, and a
+start that fails leaves it failed at once. Opening Grace, returning to her or
+turning the display on starts a failed agent again. An agent that is starting
+or running is left alone, and saving power still decides whether one may run.
+
+```quint
+type AgentRun = AgentStopped | AgentStarting | AgentRunning | AgentFailed
+pure def startsOnReturn(agent: AgentRun, allowed: bool): bool =
+  allowed and (agent == AgentStopped or agent == AgentFailed)
+pure def lawAFailedAgentIsStartedAgain(agent: AgentRun, allowed: bool): bool =
+  (startsOnReturn(agent, allowed) implies allowed) and
+  ((allowed and agent == AgentFailed) implies startsOnReturn(agent, allowed)) and
+  ((agent == AgentStarting or agent == AgentRunning) implies not(startsOnReturn(agent, allowed)))
+```
+
 ### Network and service failures remain distinct from a failed device shell
 
 Wi-Fi may be off, scanning, find no networks, connecting, connected, captive,
@@ -732,7 +813,10 @@ diagnostic app-switch key sent over USB can show Lenovo's recent-apps view
 while the tablet remains pinned. Notifications being unavailable, a due
 reminder, an incoming call and "Your car is here" instead bring Grace to the
 front, over the browser too, and wake the sleeping screen into their sheet
-([Notices](./notices.md)).
+([Notices](./notices.md)). While Android has turned the display off, only
+what is due by the tablet's own clock lights it: a reminder or an
+appointment. An incoming call and "Your car is here" arrive through Grace's
+page, which may be paused then, and can wait until the display is on.
 
 ```quint
 pure def sharesTheScreen(systemControl: SystemControl): bool =
@@ -783,7 +867,6 @@ pure def lawOnlySupportUnpinsAManagedTablet(tablet: Tablet): bool =
 ### Private view native bridge calls use only GracePrivateView
 
 ```quint
-import nativeBridge.* from "../kinds/nativeBridge"
 pure val gracePrivateViewProtectCall: NativeCall = { plugin: "GracePrivateView", method: "protect", does: "", as: "", platforms: Set(Android, Desktop), permissions: Set(None), machine: reflected }
 pure val gracePrivateViewVerificationCall: NativeCall = { plugin: "GracePrivateView", method: "openVerificationApp", does: "", as: "", platforms: Set(Android, Desktop), permissions: Set(None), machine: reflected }
 ```

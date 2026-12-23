@@ -54,9 +54,11 @@ export const meta: ComponentMeta<FilesAppProps> = {
         { id: "visit", label: "Visit form.pdf · From Main St Clinic" },
         { id: "visit-2", label: "Visit form.pdf · From Riverside Clinic" },
       ],
+      moreMatches: 2,
       onPickMatch: pickMatch,
     },
     "Nothing matched": { noMatch: "passport" },
+    "One file damaged": { note: "One saved file is damaged and can’t be shown." },
     Loading: { status: "loading" },
     "Load failed": { status: "failed", onRetry: retry },
   },
@@ -76,6 +78,7 @@ export const meta: ComponentMeta<FilesAppProps> = {
       await expect(retry).toHaveBeenCalled();
     },
     "Which one": async ({ canvasElement }: { canvasElement: HTMLElement }) => {
+      await expect(within(canvasElement).getByText("2 more matched. Add a word to find them.")).toBeVisible();
       await userEvent.click(within(canvasElement).getByRole("button", { name: "Visit form.pdf · From Riverside Clinic" }));
       await expect(pickMatch).toHaveBeenCalledWith("visit-2");
     },

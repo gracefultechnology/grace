@@ -583,9 +583,6 @@ function createInitialState() {
       sheet: null,
       biometricVerified: false,
       biometricFreshUntil: 0,
-      externalCalendars: [
-        { id: "cal-g", provider: "Google Calendar", account: "anna.miller@gmail.com", selected: ["Margaret (shared)"], direction: "Both ways", personalPrivate: true, lastSync: "2 min ago" }
-      ],
       toast: null,
       rttDraft: ""
     },
@@ -1980,7 +1977,7 @@ function renderCompanion() {
 
   const tabTitles = {
     today: [`${S.seniorName}'s Day`, `Thu 28 Nov · Up since 7:40 AM · ${S.carePlanMode}`],
-    calendar: [`${S.seniorName}'s Calendar`, `${c.externalCalendars[0]?.provider || "No external sync"} · ${c.externalCalendars[0]?.lastSync || "Not connected"}`],
+    calendar: [`${S.seniorName}'s Calendar`, "Shared with family"],
     services: ["Concierge & Services", `${pendingApprovals} waiting for co-sign · No agent phone #`],
     help: ["Help, Calls & Screen", "Capacitor 8 · 0 AccessibilityService on phone"],
     vault: ["Vault, Docs & Circle", `KEK Epoch ${S.passwordVault.kekEpoch} · ${S.vaultMode}`]
@@ -2125,7 +2122,6 @@ function renderCompCalendar() {
   return `
     <div style="display:flex;gap:8px;align-items:center;">
       <input class="p-input" id="calSearchInput" value="${esc(c.calSearch)}" placeholder="Search ${esc(S.seniorName)}'s calendar..." style="flex:1;" />
-      <button class="p-btn xs" data-act="sheet-open" data-sheet="cal-sync">${ico("settings", 14)} Sync</button>
     </div>
 
     <div style="display:flex;justify-content:space-between;align-items:center;">
@@ -2563,16 +2559,6 @@ function renderCompSheet(sheet) {
         <button class="p-btn" data-act="sheet-close">Cancel</button>
       </div>
     `;
-  } else if (sheet.type === "cal-sync") {
-    content = `
-      <h3 style="margin:0;font-size:17px;">External Calendar Sync</h3>
-      <p class="p-text">Only the dedicated “${esc(S.seniorName)} (shared)” calendar syncs in. Your personal Google/Apple/Outlook events stay strictly private.</p>
-      <div class="p-row"><span><strong>Google Calendar</strong> · anna.miller@gmail.com</span><span class="p-badge ok">Synced</span></div>
-      <div style="display:flex;gap:8px;">
-        <button class="p-btn primary full" data-act="cal-sim-import">Simulate Incoming Google Event</button>
-        <button class="p-btn" data-act="sheet-close">Done</button>
-      </div>
-    `;
   } else if (sheet.type === "new-pw" && S.companion.activeRole === "Admin") {
     content = `
       <h3 style="margin:0;font-size:17px;">Add E2EE Password Entry</h3>
@@ -2709,7 +2695,7 @@ function renderConsole() {
 
 const SCENARIOS = [
   { id: "reminders", label: "1. Reminders & Check-In" },
-  { id: "cal", label: "2. Calendar Sync & Veto" },
+  { id: "cal", label: "2. Calendar & Veto" },
   ...(VIDEO_CALLING_ENABLED ? [{ id: "remote", label: "3. Live Screen Control & FLAG_SECURE" }] : []),
   { id: "vault", label: "4. E2EE Vault & Anti-Scam" },
   { id: "docs", label: "5. Document Vault & Quarantine" },
@@ -3321,15 +3307,6 @@ document.addEventListener("click", e => {
     }
     S.companion.sheet = null; render(); return;
   }
-  if (act === "cal-sim-import") {
-    S.events.push({
-      id: "evg" + Date.now(), title: "Hair appointment (from Google)", kind: "Appointment", owner: S.seniorName,
-      by: "Anna (Google Calendar)", day: "Fri 29 Nov", start: "1:00 PM", end: "2:00 PM", location: "Marie's, High Street",
-      transport: "Walks", tellSenior: true, receipt: `Synced from Google · personal events kept private`, cancelled: false, history: []
-    });
-    S.companion.sheet = null; showToast("Imported from Google Calendar (personal events private)"); render(); return;
-  }
-
   if (act === "approval-decide") {
     const a = S.concierge.approvals.find(x => x.id === el.dataset.id);
     if (a) {

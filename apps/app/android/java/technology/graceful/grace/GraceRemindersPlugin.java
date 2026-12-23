@@ -35,7 +35,12 @@ public class GraceRemindersPlugin extends ReminderPlugin {
   return foreground != null && context.getSystemService(PowerManager.class).isInteractive();
  }
 
- static void managedDueChanged() {
+ static void managedDueChanged() { tell("managedDueChanged"); }
+
+ // spec/app/calendarView.md, "Reminder native bridge calls use only GraceReminders and admitted calendar steps"
+ static void tabletDue() { tell("tabletDue"); }
+
+ private static void tell(String event) {
   var active = foreground;
   if (active == null) return;
   Activity activity = active.getActivity();
@@ -43,7 +48,7 @@ public class GraceRemindersPlugin extends ReminderPlugin {
   activity.runOnUiThread(() -> {
    Activity current = active.getActivity();
    if (foreground == active && current != null && !current.isFinishing() && !current.isDestroyed()) {
-    active.notifyListeners("managedDueChanged", new JSObject());
+    active.notifyListeners(event, new JSObject());
    }
   });
  }
@@ -51,8 +56,13 @@ public class GraceRemindersPlugin extends ReminderPlugin {
  @Override protected void handleOnResume() {
   super.handleOnResume();
   foreground = this;
-  TabletReminderAlarms.clearNotice(getContext());
   managedDueChanged();
+  tabletDue();
+ }
+
+ @PluginMethod public void clearTabletDue(PluginCall call) {
+  TabletReminderAlarms.clearNotice(getContext());
+  call.resolve();
  }
 
  @Override protected void handleOnPause() {
@@ -217,20 +227,26 @@ public class GraceRemindersPlugin extends ReminderPlugin {
   private static void dispatch(Context context, Intent intent) {
    String id = intent.getStringExtra(CONFIGURATION.idExtra);
    if (id == null) {
-    try { TabletReminderAlarms.receive(context); }
+    try { if (TabletReminderAlarms.receive(context)) GraceDueWake.bringForward(context); }
     catch (Exception unavailable) { Log.w("GraceReminders", "Tablet reminders unavailable"); }
     if (TabletReminderAlarms.ACTION.equals(intent.getAction())) return;
    }
+   if (forwarded(context, intent, id)) GraceDueWake.bringForward(context);
+  }
+
+  private static boolean forwarded(Context context, Intent intent, String id) {
    synchronized (GracePasswordsOwner.class) {
     var engine = reminderEngine(context);
     if (id == null) {
      try { ManagedCalendarReminders.pruneOtherOwners(context, engine); }
-     catch (Exception unavailable) { return; }
+     catch (Exception unavailable) { return false; }
     }
-    if (!ManagedCalendarReminders.allowed(context, id)) return;
-    if (id != null && id.startsWith(ManagedCalendarReminders.PREFIX) &&
-        CONFIGURATION.remindAction.equals(intent.getAction()) && isForeground(context)) managedDueChanged();
-    else engine.dispatch(intent);
+    if (!ManagedCalendarReminders.allowed(context, id)) return false;
+    var delivery = id != null && id.startsWith(ManagedCalendarReminders.PREFIX) && CONFIGURATION.remindAction.equals(intent.getAction())
+     ? GraceDueWake.delivery(context) : GraceDueWake.Delivery.ANDROID_NOTIFICATION;
+    if (delivery == GraceDueWake.Delivery.ANDROID_NOTIFICATION) engine.dispatch(intent);
+    else managedDueChanged();
+    return delivery == GraceDueWake.Delivery.BRING_FORWARD;
    }
   }
  }

@@ -29,11 +29,13 @@ const entered = (element: PageElement) => element.hasInput === true || element.e
   (!secret(element) && (element.value ?? "").trim() !== "")
 const amountWords = /\b(?:amount|balance|minimum)\b/iu
 
+const sendsPaymentWords = /^(?:submit(?: payment)?|(?:make|send|complete|schedule|authorize) payment|confirm(?: payment)?|pay (?:now|\$\s?\d[\d,]*(?:\.\d{2})?(?: now)?)|(?:confirm|submit|agree) (?:and|&) pay(?: now| \$\s?\d[\d,]*(?:\.\d{2})?)?)$/iu
+
 const pressed: readonly (readonly [BillTarget, RegExp])[] = [
   ["SignInButton", /^(?:sign|log)[ -]?(?:in|on)$/iu],
   ["PayCard", /^(?:pay (?:card|bill|(?:your|my|this) bill)|make a payment)$/iu],
   ["ContinueButton", /^(?:continue|next|review(?: payment)?)$/iu],
-  ["SubmitPayment", /^(?:submit(?: payment)?|pay now|make payment|confirm(?: payment)?|schedule payment|authorize payment)$/iu],
+  ["SubmitPayment", sendsPaymentWords],
 ]
 
 function targetOf(element: PageElement, hasPassword: boolean, submits: boolean): BillTarget | undefined {
@@ -98,8 +100,16 @@ function hasPasswordForm(elements: readonly PageElement[], element: PageElement)
   return element.form != null && elements.some((item) => item.disabled !== true && secret(item) && item.form?.index === element.form?.index)
 }
 
+const sendsPayment = (element: PageElement) => element.disabled !== true && pressable(element) && sendsPaymentWords.test(wordsOf(element))
+
 function hasSubmitButton(elements: readonly PageElement[]): boolean {
-  return elements.some((item) => item.disabled !== true && pressable(item) && pressed.some(([target, pattern]) => target === "SubmitPayment" && pattern.test(wordsOf(item))))
+  return elements.some(sendsPayment)
+}
+
+// spec/app/billCues.md, "Only the person presses the bill page's buttons"
+export function finalPaymentButtons(observation: LinkObservation): readonly string[] {
+  const elements = observation.result.elements
+  return elements.filter((element) => sendsPayment(element) && !hasPasswordForm(elements, element)).map((element) => element.id)
 }
 
 // spec/app/billCues.md, "Only the person presses the bill page's buttons"

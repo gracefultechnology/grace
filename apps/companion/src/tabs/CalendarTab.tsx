@@ -1,4 +1,4 @@
-// spec/companion/sharedCalendar.md, "Story: Add an appointment or a reminder Margaret sees on her tablet"; spec/companion/sharedCalendar.md, "Story: See how Margaret gets to an appointment"; spec/companion/sharedCalendar.md, "Story: Let Margaret take anything off, and give a reason when deleting someone else's entry"
+// spec/companion/sharedCalendar.md, "Story: Add an appointment or a reminder Margaret sees on her tablet"; spec/companion/sharedCalendar.md, "Story: See how Margaret gets to an appointment"; spec/companion/sharedCalendar.md, "Story: Let Margaret take anything off, and give a reason when deleting someone else's entry"; spec/companion/sharedCalendar.md, "A calendar an earlier version called connected is corrected once"
 import {
   Alert,
   Avatar,
@@ -44,8 +44,10 @@ import {
   dayRows,
   gettingThereFor,
   reminderRowsForDay,
+  tellsNeverConnected,
   type CalendarRole,
   type EventKind,
+  type ExternalProvider,
   type GettingThereShown,
   type GraceReceipt,
   type SharedCalendar,
@@ -145,6 +147,8 @@ function roleLabel(role: CalendarRole, seniorLabel: string): string {
       return "Care helper";
     case "FamilyMember":
       return "Family member";
+    case "CalendarProvider":
+      return "Connected calendar";
     case "SeniorOwner":
       return seniorLabel;
   }
@@ -956,6 +960,19 @@ function ActiveCalendarEventCard({
   );
 }
 
+function providerName(provider: ExternalProvider): string {
+  switch (provider) {
+    case "GoogleCal":
+      return "Google Calendar";
+    case "AppleIcloud":
+      return "Apple iCloud";
+    case "OutlookM365":
+      return "Outlook";
+    case "IcsFeed":
+      return "Your calendar link";
+  }
+}
+
 export function CalendarTab() {
   const session = useSession();
   const currentCalendar = useCalendarSelector(selectCalendarMain);
@@ -1026,6 +1043,28 @@ export function CalendarTab() {
   return (
     <div data-companion-tab="calendar" className="flex flex-col gap-4">
       {error ? <Alert variant="caution">{error}</Alert> : null}
+      {calendarMeta.storedProvider !== undefined && author !== undefined &&
+      tellsNeverConnected(true, calendarMeta.neverConnectedTold === true, author) ? (
+        <section
+          aria-label="Calendar connection"
+          className="flex flex-wrap items-center justify-between gap-2 rounded-row border border-border bg-info-soft px-4 py-3"
+        >
+          <span className="text-detail font-semibold text-foreground">
+            {providerName(calendarMeta.storedProvider)} was never connected. Nothing was copied between it and{" "}
+            {seniorLabel ? `${seniorLabel}’s` : "her"} calendar.
+          </span>
+          <Button
+            variant="outline"
+            size="sm"
+            className="min-h-11 rounded-full"
+            data-story='spec/companion/sharedCalendar.md, "Story: Sync my calendars while keeping my personal events private"'
+            data-quint="tellsNeverConnected"
+            onClick={() => void run((shell) => shell.heardNeverConnected())}
+          >
+            OK
+          </Button>
+        </section>
+      ) : null}
 
       <section aria-label="Schedule" className="flex flex-col gap-3 rounded-card border border-border bg-card p-5 shadow-float">
         <div className="flex flex-wrap items-center justify-between gap-2">

@@ -438,6 +438,94 @@ it("Website downloads, file chooser, and blocked sign-in", async () => {
   await verifyQa();
 });
 
+// spec/app/websiteRequests.md, "Story: Sign in with Google or Facebook on a website"
+it("Finishing a website's sign-in in the tablet's browser leaves Grace's tab signed out, where the website's email form still signs in", async () => {
+  const site = commands.signInSite;
+  const { url } = await site({ kind: "open" });
+  onTestFinished(() => site({ kind: "close" }).then(() => undefined));
+  const finished: string[] = [];
+  const device = androidPagePluginAtItsBoundary({
+    async openIdentityProvider() {
+      finished.push((await site({ kind: "continue" })).status);
+      return { status: "dispatched" };
+    },
+  });
+  const { runtime, workspace } = await launch(device.plugin);
+  const website = () => runtime.runSync(Effect.flatMap(Effect.service(WebsiteRequests), (m) => m.get()));
+  const question = page.getByRole("alertdialog");
+  await userEvent.click(page.getByRole("button", { name: "Internet" }));
+  await userEvent.fill(page.getByRole("textbox", { name: "Address" }), url);
+  await userEvent.keyboard("{Enter}");
+  await expect.poll(() => device.called("createSurface").map((item) => item.url)).toEqual([url]);
+  device.started(url);
+  device.finished(url);
+  await expect.poll(() => workspace().browser.tabs[0]?.load).toBe("Loaded");
+  expect(await site({ kind: "status" })).toEqual({ status: "You are not signed in." });
+
+  const journeys = [
+    { role: "link", name: "Continue with Practice ID", outcome: "This sign-in did not start in this browser." },
+    { role: "button", name: "Continue in a small window", outcome: "The page that asked is not open in this browser." },
+    { role: "button", name: "Start in a small window", outcome: "This sign-in did not start in this browser." },
+    { role: "button", name: "Check and continue in a small window", outcome: "The page that asked is not open in this browser." },
+    { role: "link", name: "Members' offers", outcome: "This sign-in did not start in this browser." },
+  ] as const;
+  for (const [index, { role, name, outcome }] of journeys.entries()) {
+    expect(await site({ kind: "tap", role, name })).toEqual({ status: "You are not signed in." });
+    device.ask("identityProviderRequested", { requestId: `refused-${index}`, provider: "google" });
+    await expect.element(question.getByText("Google sign-in opens in your browser.")).toBeVisible();
+    expect(finished).toHaveLength(index);
+    await userEvent.click(question.getByRole("button", { name: "Continue", exact: true }));
+    await expect.poll(() => finished.length, { timeout: 15_000 }).toBe(index + 1);
+    expect(finished.at(-1)).toBe(outcome);
+    expect(device.called("openIdentityProvider").at(-1)?.requestId).toBe(`refused-${index}`);
+    await expect.poll(() => ({ requests: website().requests, openings: website().openings })).toEqual({ requests: [], openings: [] });
+    expect(await site({ kind: "status" })).toEqual({ status: "You are not signed in." });
+  }
+  expect(await site({ kind: "email" })).toEqual({ status: "Signed in as Margaret Holloway" });
+  expect(finished).toHaveLength(journeys.length);
+}, 120_000);
+
+// spec/app/surface.md, "Story: Watch a website's video fullscreen"
+it("A website's video fills the screen until the website, or Grace appearing, ends it", async () => {
+  const device = androidPagePluginAtItsBoundary();
+  const { runtime, workspace } = await launch(device.plugin);
+  const video = () => {
+    const { shown, fullscreen } = runtime.runSync(Effect.flatMap(Effect.service(PageLayers), (m) => m.get()));
+    return { shown, fullscreen };
+  };
+  await userEvent.click(page.getByRole("button", { name: "Internet" }));
+  await userEvent.type(page.getByRole("textbox", { name: "Address" }), "example.com/video{Enter}");
+  await expect.poll(() => device.called("createSurface").length).toBe(1);
+  device.started("https://example.com/video");
+  device.finished("https://example.com/video");
+  await expect.poll(() => workspace().browser.tabs[0]?.load).toBe("Loaded");
+  await expect.poll(video).toEqual({ shown: true, fullscreen: false });
+
+  const fullscreen = async (active: boolean) => {
+    device.ask("fullscreenChanged", { active });
+    await expect.poll(video).toEqual({ shown: true, fullscreen: active });
+  };
+  await fullscreen(true);
+  await fullscreen(false);
+
+  await fullscreen(true);
+  await userEvent.click(page.getByRole("button", { name: "Ask Grace" }));
+  await expect.poll(video).toEqual({ shown: false, fullscreen: false });
+  device.ask("fullscreenChanged", { active: true });
+  device.ask("fileChooserRequested", { requestId: "fc-covered" });
+  await expect.poll(() => device.called("answerFileChooser")).toMatchObject([{ requestId: "fc-covered", open: false }]);
+  expect(video()).toEqual({ shown: false, fullscreen: false });
+
+  await userEvent.click(page.getByRole("button", { name: "Collapse" }));
+  await userEvent.click(page.getByRole("button", { name: "Close Grace" }));
+  await expect.poll(video).toEqual({ shown: true, fullscreen: false });
+  await fullscreen(true);
+  const [pauses, resumes] = [device.called("pauseSurface").length, device.called("resumeSurface").length];
+  await userEvent.click(page.getByRole("button", { name: "Ask Grace" }));
+  await expect.poll(video).toEqual({ shown: true, fullscreen: false });
+  await expect.poll(() => [device.called("pauseSurface").length, device.called("resumeSurface").length]).toEqual([pauses + 1, resumes + 1]);
+});
+
 it.each(["later winner", "earlier winner", "tied latest", "changed scope", "mismatched detail", "wrong record kind", "ambiguous collection", "conflicting counts", "unclear count", "conflicting account", "private form", "newsletter list", "unverified account", "same-name account switch", "short dates", "public list"] as const)('Check the latest item across record pages ($0) (spec/app/workspace.md, "Story: Follow one reviewed plan across apps")', async (scenario) => {
   localStorage.clear();
   const status = scenario === "earlier winner" ? "cancelled" : "completed";

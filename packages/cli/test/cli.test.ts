@@ -2213,8 +2213,16 @@ if (args[1] === "describe-tasks") process.stdout.write(${JSON.stringify(JSON.str
     expect(opened.lease).toMatch(/^[0-9a-f-]{36}$/u);
     files.addDownloadedFile({ filename: "statement.pdf", bytes: Buffer.from("%PDF-1.4\n%%EOF\n") });
     expect(files.listSavedFilenames()).toEqual(["statement.pdf"]);
-    const catalog = files.dispatch("list", { lease: opened.lease }) as { readonly entries: readonly { readonly name: string }[] };
+    const catalog = files.dispatch("list", { lease: opened.lease }) as { readonly entries: readonly { readonly id: string; readonly name: string }[] };
     expect(catalog.entries[0]?.name).toBe("statement.pdf");
+    const [statement] = catalog.entries;
+    files.dispatch("remove", { lease: opened.lease, id: statement?.id });
+    expect(files.listSavedFilenames()).toEqual([]);
+    expect(files.dispatch("restore", { lease: opened.lease, id: statement?.id })).toEqual(statement);
+    expect(files.dispatch("list", { lease: opened.lease })).toEqual(catalog);
+    files.dispatch("remove", { lease: opened.lease, id: statement?.id });
+    files.dispatch("forget", { lease: opened.lease, id: statement?.id });
+    expect(() => files.dispatch("restore", { lease: opened.lease, id: statement?.id })).toThrow("no longer held");
 
     let pushApproved = false;
     const phoneSrv = http.createServer((req, res) => {

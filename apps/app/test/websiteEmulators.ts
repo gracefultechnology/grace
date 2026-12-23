@@ -40,6 +40,22 @@ export type AllTwinsHandle = {
 const Callable = Schema.declare<(...args: unknown[]) => unknown>((value): value is (...args: unknown[]) => unknown => typeof value === "function");
 const TwinModule = Schema.Struct({ startAllTwinServers: Callable });
 
+// spec/app/websiteRequests.md, "Story: Sign in with Google or Facebook on a website"
+export type SignInTwin = {
+  readonly shop: string;
+  readonly provider: string;
+  readonly credentials: { readonly email: string; readonly password: string };
+  readonly close: () => Promise<void>;
+};
+
+const SignInModule = Schema.Struct({ startSignInTwin: Callable });
+
+export async function openSignInTwin(): Promise<SignInTwin> {
+  const file = pathToFileURL(resolve(import.meta.dirname, "fixtures/twins/sites/signin/signin.mjs"));
+  const mod = Schema.decodeUnknownSync(SignInModule)(await import(file.href));
+  return (await mod.startSignInTwin()) as SignInTwin;
+}
+
 export async function openWebsiteEmulators(): Promise<AllTwinsHandle> {
   const file = pathToFileURL(resolve(import.meta.dirname, "fixtures/twins/src/index.mjs"));
   const mod = Schema.decodeUnknownSync(TwinModule)(await import(file.href));

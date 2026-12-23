@@ -1,4 +1,4 @@
-// spec/app/setup.md, "Story: Sign in to Grace and manage my subscription"; spec/app/setup.md, "An enrolled tablet offers one sign-in to update mail and calendar access"; spec/app/setup.md, "Google sign-in stays with the surface that started it"; spec/app/setup.md, "Google mail and calendar access requires separate consent for the Grace account"
+// spec/app/accounts.md, "Only a provider this tablet can finish is offered"; spec/app/setup.md, "Story: Sign in to Grace and manage my subscription"; spec/app/setup.md, "An enrolled tablet offers one sign-in to update mail and calendar access"; spec/app/setup.md, "Google sign-in stays with the surface that started it"; spec/app/setup.md, "Google mail and calendar access requires separate consent for the Grace account"
 import { AccountFacts, Button, Dialog, DialogContent, DialogTitle, GraceOffer, Input, PageText, RetryNotice } from "@repo/ui";
 import { Effect, Exit, Schema } from "effect";
 import { useId, useState, useTransition } from "react";
@@ -7,7 +7,11 @@ import { useMachine } from "../gen/app__setup.react.ts";
 import { accountDetails, googleSettings, hasActiveSubscription, mayBeginDeviceSignIn, mayBeginMailLeaseUpgrade, mayCancelMailLeaseUpgrade, mayCheckAccountAgain, mayCleanupLegacySignIn, mayOpenBillingPortal, mayRedeemMembershipCode, mayStartCheckout, mayUseTabletEmailCode, showsMailLeaseUpgrade, showsTabletSignIn } from "../gen/app__setup.ts";
 import { AccountActions, type Operation } from "./graceAccount.vibe";
 import { useRuntime } from "./useApp.ts";
+import { companyInWords, graceAccountOffers, namesTogether, notReadyCompanies } from "./emailCompanies.ts";
 import { GraceSignInCode } from "./GraceSignInCode.tsx";
+
+const offeredHere = `Only ${namesTogether(graceAccountOffers.map(companyInWords))} can connect for now. `;
+const notReadyHere = `${namesTogether(notReadyCompanies(graceAccountOffers))} aren’t ready yet, but you can still read them on their own websites.`;
 
 function useAccountOperations() {
   const runtime = useRuntime();
@@ -73,6 +77,7 @@ export function GoogleConnection({ onSetUp, onAskGrace }: { onSetUp: () => void;
       ) : (
         <PageText role="status">Email and calendar can’t connect right now.</PageText>
       )}
+      <PageText tone="secondary">{shown.tag === "GoogleCannotConnect" ? notReadyHere : offeredHere + notReadyHere}</PageText>
     </section>
   );
 }

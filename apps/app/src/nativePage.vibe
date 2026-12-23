@@ -10,7 +10,7 @@ import type { PreferenceDevice } from "./preferencesPlugin.ts"
 import { type SurfacePlugin, identity } from "./surfacePlugin.ts"
 import {
   AppUnavailable, DialogRequested, DownloadFinished, DownloadRequested, ExternalLinkRequested, FileChooserRequested, FullscreenChanged, IdentityProviderRequested,
-  LinkObservation, NewWindowRequested, PageActionResult, VisibleTextRead, NavigationChanged, PageStarted, type PageActionCommand, type PageId, PermissionClosed, PointResult, PurgeResult, RequestKey, SecurePage, SitePermissionAnswer, SitePermissionRequested,
+  LinkObservation, PageActionResult, VisibleTextRead, NavigationChanged, PageStarted, type PageActionCommand, type PageId, PermissionClosed, PointResult, PurgeResult, RequestKey, SecurePage, SitePermissionAnswer, SitePermissionRequested,
   SitePermissionWithdrawn, SurfaceCrashed, type Url
 } from "./nativePage.schema.ts"
 import { sameSiteOrigin } from "./walkthrough.schema.ts"
@@ -140,7 +140,6 @@ export data PageEvent {
   Changed { id: PageId; url: Url | undefined; loading: boolean; result: Load; secure: boolean; back: boolean; forward: boolean }
   Crashed { id: PageId }
   Started { id: PageId; url: Url | undefined }
-  NewWindow { id: PageId; url: Url }
   Fullscreen { id: PageId; fullscreen: boolean }
   Asked { id: PageId; key: RequestKey; ask: Ask; topFrame: boolean; said: string }
   Downloaded { id: PageId; key: RequestKey; saved: boolean }
@@ -229,7 +228,7 @@ type Heard = Result.Result<PageEvent | undefined, Schema.SchemaError>
 
 function hear<S extends Schema.ConstraintDecoder<Owned>>(queue: Queue.Queue<Heard, Cause.Done>, schema: S, read: (event: S["Type"]) => PageEvent | undefined) {
   const decode = Schema.decodeUnknownResult(schema)
-  return (raw: unknown) => {
+  return (raw: S["Encoded"]) => {
     const heard = decode(raw)
     Queue.offerUnsafe(queue, Result.isSuccess(heard) && !mine(heard.success) ? Result.succeed(undefined) : Result.map(heard, read))
   }
@@ -281,14 +280,7 @@ function surfaceEvents(plugin: SurfacePlugin, device: LockTaskDevice | undefined
       })),
       plugin.addListener("identityProviderRequested", hear(queue, IdentityProviderRequested, (e) =>
         PageEvent.Asked({ id: e.id, key: e.requestId, ask: { tag: "BlockedSignIn", provider: providers[e.provider] }, topFrame: true, said: "" }))),
-      (plugin as { addListener(event: string, listener: (e: unknown) => void): Promise<{ remove(): Promise<void> }> }).addListener(
-        "newWindowRequested",
-        hear(queue, NewWindowRequested, (e) => PageEvent.NewWindow({ id: e.id, url: e.url })),
-      ),
-      (plugin as { addListener(event: string, listener: (e: unknown) => void): Promise<{ remove(): Promise<void> }> }).addListener(
-        "fullscreenChanged",
-        hear(queue, FullscreenChanged, (e) => PageEvent.Fullscreen({ id: e.id, fullscreen: e.fullscreen })),
-      )
+      plugin.addListener("fullscreenChanged", hear(queue, FullscreenChanged, (e) => PageEvent.Fullscreen({ id: e.id, fullscreen: e.active })))
     ]))),
     (handles) => promise(() => Promise.all(handles.map((h) => h.remove())))
   ))

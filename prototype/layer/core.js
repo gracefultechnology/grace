@@ -267,7 +267,7 @@
   const ui = {
     ghost: () => '',
     graceLine: (text) => `<div class="lwait"><span class="gx-grace-mark">${axi('sparkle', 26, 2)}</span><span>${esc(text)}</span></div>`,
-    askRow: (text, key) => `<button class="a-row gx-ask-row" data-ax="${esc(key)}"><span class="gx-grace-mark">${axi('sparkle', 28, 2)}</span><span class="a-ttl">${esc(text)}</span></button>`,
+    askRow: (text, key, story = '') => `<button class="a-row gx-ask-row"${story} data-ax="${esc(key)}"><span class="gx-grace-mark">${axi('sparkle', 28, 2)}</span><span class="a-ttl">${esc(text)}</span></button>`,
     quietLine: (text, icon) => `<div class="lwait"><span class="gx-quiet-mark">${axi(icon || 'users', 26, 2)}</span><span>${esc(text)}</span></div>`,
     spinner: () => '<span class="lspin"><svg width="26" height="26" viewBox="0 0 24 24" fill="none" aria-hidden="true" style="color:var(--gx-lavender)"><circle cx="12" cy="12" r="9" stroke="currentColor" stroke-opacity=".25" stroke-width="3"/><path d="M12 3a9 9 0 0 1 9 9" stroke="currentColor" stroke-width="3" stroke-linecap="round"/></svg></span>',
     pendingLine: (text) => `<div class="lwait">${ui.spinner()}<span>${esc(text)}</span></div>`,

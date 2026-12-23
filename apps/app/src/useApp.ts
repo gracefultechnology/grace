@@ -1,7 +1,7 @@
 // spec/app/mailboxes.md, "Each account’s state is read from its own mailbox and never stored twice"; spec/app/wake.md, "Settings and the sleep screen say when wake detection is unavailable"
 import { Duration, Effect, type Exit, type ManagedRuntime, Option, Stream, SubscriptionRef } from "effect";
 import { type ComponentProps, createContext, createElement, type ReactNode, use, useMemo, useState, useSyncExternalStore } from "react";
-import type { Accounts as AccountsState, Event as AccountEvent } from "../gen/app__accounts.ts";
+import { type Accounts as AccountsState, companyNotReady, type Event as AccountEvent } from "../gen/app__accounts.ts";
 import { Machine as Accounts } from "../gen/app__accounts.effect.vibe";
 import { useMachine as useAccountsMachine } from "../gen/app__accounts.react.ts";
 import { sentBy } from "./actors.auth.vibe";
@@ -55,7 +55,7 @@ import { PageHost } from "./page.vibe";
 import type { PriorReport } from "../gen/app__commitment.ts";
 import type { ClashConsent, FillBy, Prep } from "../gen/app__prep.ts";
 import { PageCues } from "./pageCues.vibe";
-import { type GraceHand, type ObservedPage, type ValidatedTerms, Walkthrough } from "./walkthrough.vibe";
+import { type GraceHand, type ObservedPage, type OkCheck, type ValidatedTerms, Walkthrough } from "./walkthrough.vibe";
 import type { NoticeServices } from "./notices.vibe";
 import { SavedDetailsService } from "./savedDetails.vibe";
 import type { SavedDetails } from "../gen/app__savedDetails.ts";
@@ -272,6 +272,8 @@ const autofillSetupChanges = Stream.unwrap(Effect.map(Passwords, (passwords) => 
 const savedPasswordsChanges = Stream.unwrap(Effect.map(Passwords, (passwords) => passwords.saved));
 const replyOfferChanges = Stream.unwrap(Effect.map(ReplyControls, (controls) => controls.state));
 const graceHandChanges = Stream.unwrap(Effect.map(Walkthrough, (walkthrough) => walkthrough.hand));
+const okCheckChanges = Stream.unwrap(Effect.map(Walkthrough, (walkthrough) => walkthrough.okChecks));
+const noNumberChanges = Stream.unwrap(Effect.map(Walkthrough, (walkthrough) => walkthrough.noNumberChanges));
 const walkthroughPrepChanges = Stream.unwrap(Effect.map(Walkthrough, (walkthrough) => walkthrough.prepChanges));
 const wakeStatusChanges = Stream.unwrap(Effect.map(SpeechActions, (speech) => SubscriptionRef.changes(speech.wakeStatus)));
 const localPiiChanges = Stream.unwrap(Effect.map(LocalPii, (service) => SubscriptionRef.changes(service.state)));
@@ -280,6 +282,7 @@ const updatesViewChanges = Stream.unwrap(Effect.map(Updates, (service) => Subscr
 const heardChanges = Stream.unwrap(Effect.map(SpeechActions, (speech) => SubscriptionRef.changes(speech.heard)));
 const spokenChanges = Stream.unwrap(Effect.map(SpeechActions, (speech) => SubscriptionRef.changes(speech.spoken)));
 const streamingChanges = Stream.unwrap(Effect.map(Conversation, (conversation) => SubscriptionRef.changes(conversation.streaming)));
+const agentStartingChanges = Stream.unwrap(Effect.map(Conversation, (conversation) => SubscriptionRef.changes(conversation.agentStarting)));
 const savedDetailsChanges = Stream.unwrap(Effect.map(SavedDetailsService, (details) => details.changes));
 
 const workspaceStores = new WeakMap<Runtime, ValueStore<Workspace | undefined>>();
@@ -297,6 +300,8 @@ const managedReadsStores = new WeakMap<Runtime, ValueStore<ManagedSnapshot>>();
 const managedHomeStores = new WeakMap<Runtime, ValueStore<HomeCards | undefined>>();
 const replyOfferStores = new WeakMap<Runtime, ValueStore<ReplyOffer | undefined>>();
 const graceHandStores = new WeakMap<Runtime, ValueStore<GraceHand | undefined>>();
+const okCheckStores = new WeakMap<Runtime, ValueStore<OkCheck>>();
+const noNumberStores = new WeakMap<Runtime, ValueStore<boolean>>();
 const walkthroughPrepStores = new WeakMap<Runtime, ValueStore<Prep>>();
 const wakeStatusStores = new WeakMap<Runtime, ValueStore<WakeStatus>>();
 const localPiiStores = new WeakMap<Runtime, ValueStore<LocalPiiState>>();
@@ -305,6 +310,7 @@ const updatesViewStores = new WeakMap<Runtime, ValueStore<UpdateView>>();
 const heardStores = new WeakMap<Runtime, ValueStore<Heard>>();
 const spokenStores = new WeakMap<Runtime, ValueStore<Spoken>>();
 const streamingStores = new WeakMap<Runtime, ValueStore<StreamingReply>>();
+const agentStartingStores = new WeakMap<Runtime, ValueStore<boolean>>();
 const savedDetailsStores = new WeakMap<Runtime, ValueStore<SavedDetails>>();
 const minuteStores = new WeakMap<Runtime, SubscriptionStore<Date>>();
 const pageHostCache = new WeakMap<Runtime, PageHost["Service"]>();
@@ -352,6 +358,10 @@ function streamingStoreFor(runtime: Runtime) {
   return createReadStreamStore(streamingStores, runtime, () => runtime.runSync(Effect.flatMap(Conversation, (conversation) => SubscriptionRef.get(conversation.streaming))), streamingChanges);
 }
 
+function agentStartingStoreFor(runtime: Runtime) {
+  return createReadStreamStore(agentStartingStores, runtime, () => runtime.runSync(Effect.flatMap(Conversation, (conversation) => SubscriptionRef.get(conversation.agentStarting))), agentStartingChanges);
+}
+
 function savedDetailsStoreFor(runtime: Runtime) {
   return createReadStreamStore(savedDetailsStores, runtime, () => runtime.runSync(Effect.flatMap(SavedDetailsService, (details) => details.get())), savedDetailsChanges);
 }
@@ -389,6 +399,10 @@ function graceHandStoreFor(runtime: Runtime) {
   return createReadStreamStore(graceHandStores, runtime, () => runtime.runSync(Effect.flatMap(Walkthrough, (walkthrough) => walkthrough.currentHand())), graceHandChanges);
 }
 
+function okCheckStoreFor(runtime: Runtime) {
+  return createReadStreamStore(okCheckStores, runtime, () => runtime.runSync(Effect.flatMap(Walkthrough, (walkthrough) => walkthrough.currentOkCheck())), okCheckChanges);
+}
+
 function pageObservationStoreFor(runtime: Runtime) {
   return createReadStreamStore(pageObservationStores, runtime, () => runtime.runSync(Effect.flatMap(Walkthrough, (walkthrough) => walkthrough.pageObservation())), pageObservationChanges);
 }
@@ -396,6 +410,10 @@ function pageObservationStoreFor(runtime: Runtime) {
 export function usePageObservation(): ObservedPage | undefined {
   const store = pageObservationStoreFor(useRuntime());
   return useSyncExternalStore(store.subscribe, store.get, store.get);
+}
+
+function noNumberStoreFor(runtime: Runtime) {
+  return createReadStreamStore(noNumberStores, runtime, () => runtime.runSync(Effect.flatMap(Walkthrough, (walkthrough) => walkthrough.noNumberShown())), noNumberChanges);
 }
 
 function walkthroughPrepStoreFor(runtime: Runtime) {
@@ -742,7 +760,8 @@ export function workspaceActionsFor(runtime: Runtime): WorkspaceActions {
     return sendRaw(event, by);
   };
   const help = async (need: Help) => {
-    await runtime.runPromise(Effect.flatMap(Effect.service(Conversation), (c) => c.help(need)));
+    const status = runtime.runSync(Effect.flatMap(SpeechActions, (speech) => SubscriptionRef.get(speech.wakeStatus)));
+    await runtime.runPromise(Effect.flatMap(Effect.service(Conversation), (c) => c.help(need, status.saving)));
   };
   const actions: WorkspaceActions = {
     send,
@@ -983,6 +1002,11 @@ export function useStreaming(): StreamingReply {
   return useSyncExternalStore(store.subscribe, store.get, store.get);
 }
 
+export function useAgentStarting(): boolean {
+  const store = agentStartingStoreFor(useRuntime());
+  return useSyncExternalStore(store.subscribe, store.get, store.get);
+}
+
 export function useFileLibrarySnapshot(): FileSnapshot {
   const store = fileLibraryStoreFor(useRuntime());
   return useSyncExternalStore(store.subscribe, store.get, store.get);
@@ -1018,6 +1042,16 @@ export function useManagedHomeCardsSnapshot(): HomeCards | undefined {
 
 export function useGraceHand(): GraceHand | undefined {
   const store = graceHandStoreFor(useRuntime());
+  return useSyncExternalStore(store.subscribe, store.get, store.get);
+}
+
+export function useOkCheck(): OkCheck {
+  const store = okCheckStoreFor(useRuntime());
+  return useSyncExternalStore(store.subscribe, store.get, store.get);
+}
+
+export function useNoNumber(): boolean {
+  const store = noNumberStoreFor(useRuntime());
   return useSyncExternalStore(store.subscribe, store.get, store.get);
 }
 
@@ -1309,6 +1343,13 @@ export function homeEvents(registry: AccountsState, views: readonly CalendarInst
   }));
 }
 
+// spec/app/accounts.md, "Only a provider this tablet can finish is offered"
+function signInStatus(registry: AccountsState, id: number): { status: string; statusTone?: "needs" } {
+  const account = registry.accounts.find((a) => a.id === id);
+  const name = account?.name || account?.address || "An account";
+  return companyNotReady(registry, id) ? { status: `${name} isn’t ready yet` } : { status: `${name} needs you to sign in`, statusTone: "needs" };
+}
+
 export function homeCalendar(
   registry: AccountsState,
   views: readonly CalendarInstance[],
@@ -1327,8 +1368,7 @@ export function homeCalendar(
     : plannedStatus(upcomingEvents.map((e) => e.at), midnight(today + 1));
   const accounts = views.filter((v) => v.key !== tabletKey && registry.accounts.some((a) => a.id === v.key && a.use.calendar)).map((v) => v.key);
   if (status === "CalendarNeedsSignIn") {
-    const named = registry.accounts.find((a) => a.id === homeCalendarSignIn(registry, sources));
-    return { events, status: `${named?.name || named?.address || "An account"} needs you to sign in`, statusTone: "needs" };
+    return { events, ...signInStatus(registry, homeCalendarSignIn(registry, sources)) };
   }
   return {
     events,
@@ -1399,10 +1439,7 @@ export function homeMail(
   const status: HomeMailStatus = homeStatus(registry, sources, online);
   switch (status.tag) {
     case "NoEmailAdded": return { messages, notConnected: true };
-    case "HomeNeedsSignIn": {
-      const named = registry.accounts.find((a) => a.id === homeSignIn(registry, sources));
-      return { messages, status: `${named?.name || named?.address || "An account"} needs you to sign in`, statusTone: "needs" };
-    }
+    case "HomeNeedsSignIn": return { messages, ...signInStatus(registry, homeSignIn(registry, sources)) };
     case "LastUpdated": return { messages, status: lastUpdated(oldest("mail", boxes.filter((b) => showsMail(registry, b.id)).map((b) => b.id), updated), now) };
     case "NewCount": return { messages, status: `${status.count} new` };
     case "AllCaughtUp": return { messages, status: "All caught up" };

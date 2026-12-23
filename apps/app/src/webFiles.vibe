@@ -1,10 +1,11 @@
-// spec/app/files.md, "A library belongs to one owner and identifies files independently of their names"; spec/app/files.md, "Saving one attachment or all selected photos is one acknowledged local transaction"
+// spec/app/files.md, "A library belongs to one owner and identifies files independently of their names"; spec/app/files.md, "Saving one attachment or all selected photos is one acknowledged local transaction"; spec/app/files.md, "Delete takes the photo or paper away at once, with Undo, and does not delete its source email"; spec/app/files.md, "A file that cannot be added says why in one plain line"
 import { browserSessionScope } from "./graceAccount.vibe"
-import type { FileAttachment, FilesPort } from "./filesPlugin.ts"
+import { encodedFileLimit, type FileAttachment, type FilesPort } from "./filesPlugin.ts"
 import { HeldFile } from "./instances.vibe"
 import { webView } from "./surfacePlugin.ts"
 
 error BrowserFilesUnavailable
+error BrowserFileRefused { code: string }
 const attachmentSource = HeldFile
 schema MailFile {
   id: Schema.NonEmptyString; name: Schema.NonEmptyString; kind: "photo" | "pdf" | "scan" | "video"; savedAt: Schema.Int; pages: Schema.Int; source: attachmentSource; version: Schema.NonEmptyString
@@ -12,6 +13,8 @@ schema MailFile {
 }
 schema StoredFile { entry: MailFile; data: string }
 type Access = { owner: string; session: string }
+type Stores = { readonly files: IDBObjectStore; readonly held: IDBObjectStore; readonly hidden: ReadonlySet<string> }
+const erase = ({ files, held }: Stores, id: string) => { files.delete(id); held.delete(id) }
 const storedFiles = Schema.decodeUnknownSync(Schema.Array(StoredFile))
 const storedFile = Schema.decodeUnknownSync(StoredFile)
 const pluginKind = (file: HeldFile): "photo" | "pdf" | "scan" | "video" =>
@@ -25,45 +28,56 @@ function contentType(name: string) {
 
 effect function opened(owner: string) {
   return try acquireRelease(tryPromise(() => new Promise<IDBDatabase>((resolve, reject) => {
-    const request = webView.window.indexedDB.open("grace-files/" + owner, 1)
-    request.onupgradeneeded = () => { request.result.createObjectStore("files", { keyPath: "entry.id" }) }
+    const request = webView.window.indexedDB.open("grace-files/" + owner, 2)
+    request.onupgradeneeded = () => {
+      if (!request.result.objectStoreNames.contains("files")) request.result.createObjectStore("files", { keyPath: "entry.id" })
+      request.result.createObjectStore("held")
+    }
     request.onsuccess = () => resolve(request.result)
     request.onerror = () => reject(request.error)
   })), (db) => sync(() => db.close()))
 }
 
-effect function runTransaction<A, R>(owner: string, mode: IDBTransactionMode, open: (store: IDBObjectStore) => IDBRequest<R>, update: (raw: unknown, store: IDBObjectStore) => A | undefined) {
+effect function runTransaction<A, R>(owner: string, mode: IDBTransactionMode, open: (store: IDBObjectStore) => IDBRequest<R>, update: (raw: unknown, stores: Stores) => A | BrowserFileRefused | undefined) {
   return try scoped(effect {
     const db = try opened(owner)
-    return try tryPromise(() => new Promise<A>((resolve, reject) => {
-      const tx = db.transaction("files", mode)
-      const store = tx.objectStore("files")
-      const request = open(store)
+    return try tryPromise({ try: () => new Promise<A>((resolve, reject) => {
+      const tx = db.transaction(["files", "held"], mode)
+      const files = tx.objectStore("files")
+      const held = tx.objectStore("held")
+      const marks = held.getAllKeys()
+      const request = open(files)
       let result: A
-      tx.onabort = () => reject(tx.error ?? new Error("File transaction failed"))
+      let refused: BrowserFileRefused | undefined
+      tx.onabort = () => reject(tx.error?.name === "QuotaExceededError" ? new BrowserFileRefused({ code: "storage_full" }) : refused ?? tx.error ?? new Error("File transaction failed"))
       tx.oncomplete = () => resolve(result)
       request.onsuccess = () => {
         try {
-          const value = update(request.result, store)
+          const value = update(request.result, { files, held, hidden: new Set(marks.result.map(String)) })
           if (value === undefined) tx.abort()
-          else result = value
+          else if (value instanceof BrowserFileRefused) {
+            refused = value
+            tx.abort()
+          } else result = value
         }
         catch { tx.abort() }
       }
-    }))
+    }), catch: (cause) => cause instanceof BrowserFileRefused ? cause : new BrowserFilesUnavailable() })
   })
 }
 
-effect function transact<A>(owner: string, mode: IDBTransactionMode, update: (rows: readonly StoredFile[], store: IDBObjectStore) => A | undefined) {
-  return try runTransaction(owner, mode, (store) => store.getAll(), (raw, store) => update(storedFiles(raw), store))
+effect function transact<A>(owner: string, mode: IDBTransactionMode, update: (rows: readonly StoredFile[], stores: Stores) => A | BrowserFileRefused | undefined) {
+  return try runTransaction(owner, mode, (store) => store.getAll(), (raw, stores) => update(storedFiles(raw), stores))
 }
 
-effect function transactOne<A>(owner: string, mode: IDBTransactionMode, id: string, update: (row: StoredFile | undefined, store: IDBObjectStore) => A | undefined) {
-  return try runTransaction(owner, mode, (store) => store.get(id), (raw, store) => update(raw === undefined ? undefined : storedFile(raw), store))
+effect function transactOne<A>(owner: string, mode: IDBTransactionMode, id: string, update: (row: StoredFile | undefined, stores: Stores) => A | undefined) {
+  return try runTransaction(owner, mode, (store) => store.get(id), (raw, stores) => update(raw === undefined || stores.hidden.has(id) ? undefined : storedFile(raw), stores))
 }
 
 export function browserFiles(): FilesPort {
   const leases = new Map<string, Access>()
+  const holders = new Map<string, string>()
+  const restoring = new Set<string>()
   type LiveScope = Effect.Success<ReturnType<typeof browserSessionScope>>
   let scopeCheck: Deferred.Deferred<LiveScope | undefined> | undefined
 
@@ -92,7 +106,7 @@ export function browserFiles(): FilesPort {
     return { owner: now.owner, saved }
   }
 
-  effect function read<A>(lease: string, mode: IDBTransactionMode, update: (rows: readonly StoredFile[], store: IDBObjectStore) => A | undefined) {
+  effect function read<A>(lease: string, mode: IDBTransactionMode, update: (rows: readonly StoredFile[], stores: Stores) => A | BrowserFileRefused | undefined) {
     const { owner, saved } = try current(lease)
     const result = try transact(owner, mode, update)
     if (mode === "readwrite") try current(lease)
@@ -100,7 +114,7 @@ export function browserFiles(): FilesPort {
     return result
   }
 
-  effect function readOne<A>(lease: string, mode: IDBTransactionMode, id: string, update: (row: StoredFile | undefined, store: IDBObjectStore) => A | undefined) {
+  effect function readOne<A>(lease: string, mode: IDBTransactionMode, id: string, update: (row: StoredFile | undefined, stores: Stores) => A | undefined) {
     const { owner, saved } = try current(lease)
     const result = try transactOne(owner, mode, id, update)
     if (mode === "readwrite") try current(lease)
@@ -108,9 +122,16 @@ export function browserFiles(): FilesPort {
     return result
   }
 
-  function imported(rows: readonly StoredFile[], store: IDBObjectStore, attachments: readonly FileAttachment[]) {
+  effect function sweep(owner: string) {
+    try Effect.ignore(runTransaction(owner, "readwrite", (files) => files.count(), (_count, stores) => {
+      for (const id of stores.hidden) if (!restoring.has(id) && !leases.has(holders.get(id) ?? "")) erase(stores, id)
+      return true
+    }))
+  }
+
+  function imported(rows: readonly StoredFile[], { files, hidden }: Stores, attachments: readonly FileAttachment[]) {
     if (attachments.length === 0 || attachments.length > 250) return undefined
-    const known = new Map(rows.map((row) => [sourceIdentity(row.entry.source), row]))
+    const known = new Map(rows.filter((row) => !hidden.has(row.entry.id)).map((row) => [sourceIdentity(row.entry.source), row]))
     const entries: MailFile[] = []
     for (const { file, data, version, from, subject } of attachments) {
       const kind = pluginKind(file)
@@ -122,14 +143,16 @@ export function browserFiles(): FilesPort {
         entries.push(prior.entry)
         continue
       }
-      if (!version || !data || data.length > 6_990_508 || known.size >= 250) return undefined
+      if (!version || !data) return undefined
+      if (data.length > encodedFileLimit) return new BrowserFileRefused({ code: "too_large" })
+      if (known.size + hidden.size >= 250) return new BrowserFileRefused({ code: "library_full" })
       const id = /^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(file.id) && !rows.some((r) => r.entry.id === file.id)
         ? file.id
         : webView.window.crypto.randomUUID()
       const entry: MailFile = { id, name: file.name, kind,
         savedAt: Date.now(), pages: file.pages, source: file, version, ...from ? { from } : {}, ...subject ? { subject } : {} }
       const row = { entry, data }
-      store.add(row)
+      files.add(row)
       known.set(key, row)
       entries.push(entry)
     }
@@ -145,10 +168,15 @@ export function browserFiles(): FilesPort {
         if (saved.owner !== access.owner || saved.session !== access.session) leases.delete(token)
       }
       leases.set(lease, access)
+      try sweep(access.owner)
       return { lease }
     }),
-    close: ({ lease }) => runPromise(sync(() => { leases.delete(lease) })),
-    list: ({ lease }) => runPromise(read(lease, "readonly", (rows) => ({ entries: rows.map((row) => row.entry).sort((a, b) => b.savedAt - a.savedAt) }))),
+    close: ({ lease }) => runPromise(effect {
+      const access = leases.get(lease)
+      leases.delete(lease)
+      if (access && [...holders.values()].includes(lease)) try sweep(access.owner)
+    }),
+    list: ({ lease }) => runPromise(read(lease, "readonly", (rows, { hidden }) => ({ entries: rows.filter((row) => !hidden.has(row.entry.id)).map((row) => row.entry).sort((a, b) => b.savedAt - a.savedAt) }))),
     preview: ({ lease, id, page }) => runPromise(readOne(lease, "readonly", id, (row) => {
       if (!row || (row.entry.kind === "pdf" || row.entry.kind === "scan" ? page < 1 || page > row.entry.pages : page !== 0)) return undefined
       return { id, page, image: "data:" + contentType(row.entry.name) + ";base64," + row.data }
@@ -156,11 +184,36 @@ export function browserFiles(): FilesPort {
     content: ({ lease, id }) => runPromise(readOne(lease, "readonly", id, (row) => {
       return row && { id, mimeType: contentType(row.entry.name), data: row.data }
     })),
-    remove: ({ lease, id }) => runPromise(readOne(lease, "readwrite", id, (row, store) => {
+    remove: ({ lease, id }) => runPromise(readOne(lease, "readwrite", id, (row, stores) => {
       if (!row || row.entry.kind === "video") return undefined
-      store.delete(id)
+      for (const earlier of stores.hidden) if (!restoring.has(earlier)) erase(stores, earlier)
+      stores.held.put(true, id)
+      holders.clear()
+      holders.set(id, lease)
       return true
     }) |> Effect.asVoid(%)),
-    saveAttachments: ({ lease, attachments }) => runPromise(read(lease, "readwrite", (rows, store) => imported(rows, store, attachments))),
+    restore: ({ lease, id }) => runPromise(effect {
+      const saved = leases.get(lease)
+      if (!saved || holders.get(id) !== lease) throw new BrowserFilesUnavailable()
+      restoring.add(id)
+      return try Effect.ensuring(effect {
+        const now = try liveScope()
+        if (now === undefined || saved.owner !== now.owner || saved.session !== now.session) throw new BrowserFilesUnavailable()
+        return try transact(saved.owner, "readwrite", (rows, { held, hidden }) => {
+          const kept = hidden.has(id) ? rows.find((row) => row.entry.id === id) : undefined
+          if (!kept || rows.some((row) => !hidden.has(row.entry.id) && sourceIdentity(row.entry.source) === sourceIdentity(kept.entry.source))) return undefined
+          held.delete(id)
+          return kept.entry
+        })
+      }, effect {
+        restoring.delete(id)
+        if (!leases.has(lease)) try sweep(saved.owner)
+      })
+    }),
+    forget: ({ lease, id }) => runPromise(readOne(lease, "readwrite", id, (_row, stores) => {
+      if (stores.hidden.has(id)) erase(stores, id)
+      return true
+    }) |> Effect.asVoid(%)),
+    saveAttachments: ({ lease, attachments }) => runPromise(read(lease, "readwrite", (rows, stores) => imported(rows, stores, attachments))),
   }
 }

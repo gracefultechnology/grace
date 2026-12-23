@@ -1,5 +1,6 @@
 import { nativePlatformFor, queryNativeCall } from "./kinds/nativeBridge.vibe"
-import { graceRemindersSyncCall } from "../gen/app__calendarView.effect.vibe"
+import { dueNoticeClears, graceRemindersClearCall, graceRemindersSyncCall } from "../gen/app__calendarView.effect.vibe"
+import { dueRecheckMs } from "../gen/app__calendar.effect.vibe"
 import { Instances, tablet } from "./instances.vibe"
 // spec/concierge/medicationsAndRefills.md, "Story: Keep the list of medicines and look up labels without identity"; spec/shared/calling.md, "Story: Help on the screen during a call"; spec/app/setup.md, "Story: Reach my household through my own account"; spec/shared/calling.md, "Story: Stop sharing at once and keep talking"; spec/platform/nonSamdGuardrails.md, "Story: Restrict consumer AI health and wellness outputs to non-diagnostic, non-dosing boundaries"; spec/platform/wellnessAndEnrichment.md, "Story: Offer senior-paced proactive daily check-ins respecting quiet hours, snooze and opt-out"; spec/platform/deviceHardening.md, "Story: Verify platform attestation before issuing mTLS leases and block cleartext traffic"; spec/app/music.md, "Story: Listen to the radio"; spec/app/videos.md, "Story: Watch what my family sent"; spec/app/savedDetails.md, "Story: See, change and delete what Grace remembers"; spec/shared/careCircle.md, "Story: Tell Susan something is wrong at home"; spec/shared/careCircle.md, "Story: Choose who can call me, view my screen, and control my screen independently"; spec/shared/calling.md, "Story: See video calling on Home"; spec/concierge/ridePlanning.md, "Story: Book a ride"; spec/concierge/groceryAndErrands.md, "Story: Restock the usual"; spec/concierge/medicationsAndRefills.md, "Story: Refill a medicine with my own tap"; spec/concierge/homeServices.md, "Story: Find and hire help"
 import {
@@ -1209,6 +1210,22 @@ effect function careRuntime(boundary: CareBoundary) {
   }
 }
 
+// spec/app/calendarView.md, "Reminder native bridge calls use only GraceReminders and admitted calendar steps"
+export effect function clearDueNotice(port: ReminderPlugin | undefined): boolean!! {
+  const clear = port?.clearTabletDue
+  if (!clear) return true
+  const native = graceRemindersClearCall.instance
+  return Effect.as(timeout(queryNativeCall(native, nativePlatformFor(native), () => tryPromise(() => clear.call(port))), "5 seconds"), true) catch () => false
+}
+
+// spec/app/calendarView.md, "Reminder native bridge calls use only GraceReminders and admitted calendar steps"
+export function tabletAlarms(port: ReminderPlugin | undefined): Stream.Stream<void> {
+  return port === undefined ? Stream.empty : Stream.callback<void>((queue) => acquireRelease(
+    Effect.option(tryPromise(() => port.addListener("tabletDue", () => { Queue.offerUnsafe(queue, undefined) }))),
+    (listener) => Option.isSome(listener) ? Effect.ignore(tryPromise(() => listener.value.remove())) : Effect.void,
+  ))
+}
+
 effect function watchCareSchedules(
   runtime: Effect.Success<ReturnType<typeof careRuntime>>,
   boundary: CareBoundary,
@@ -1220,6 +1237,11 @@ effect function watchCareSchedules(
   } = runtime
   // spec/app/calendar.md, "Grace asks at the time, and once more half an hour later"
   const planChanges = Stream.changesWith(Stream.map(SubscriptionRef.changes(stateRef), (state) => state.reminders), Object.is)
+  effect function plansUnread() {
+    const reach = try Ref.get(householdReachRef)
+    if (enclave.accountBound && reach.caller !== enclave.currentAccountId()) return true
+    return sharedReminders(enclave) && reach.status !== "HouseholdDenied" && (try Ref.get(reminderRevision)) === undefined
+  }
   // spec/app/calendarView.md, "Reminder native bridge calls use only GraceReminders and admitted calendar steps"
   const syncAlarms = reminderPlugin?.syncTabletReminders
   if (syncAlarms && !boundary.reminders) {
@@ -1233,7 +1255,7 @@ effect function watchCareSchedules(
       const account = enclave.currentAccountId()
       const reach = try Ref.get(householdReachRef)
       if ((enclave.accountBound && reach.caller !== account) || (try Ref.get(remindersRef)) !== plans) return
-      const preserve = sharedReminders(enclave) && reach.status !== "HouseholdDenied" && (try Ref.get(reminderRevision)) === undefined
+      const preserve = try plansUnread()
       const now = try Clock.currentTimeMillis
       const alarms = try sync(() => reminderAlarms(preserve ? [] : plans, now, times))
       const request = { account, alarms, ...preserve ? { preservePlans: true as const } : {} }
@@ -1244,12 +1266,28 @@ effect function watchCareSchedules(
       }
     })
   }
+  // spec/app/notices.md, "A due reminder is a sheet of its own, one at a time, that wakes the screen"
+  const tabletPage = currentDocument()
+  const pageSeen: Stream.Stream<unknown> = tabletPage === undefined ? Stream.empty : Stream.fromEventListener(tabletPage, "visibilitychange")
+  const wakes = try Queue.unbounded<void>()
+  if (!boundary.reminders) try fork.scoped Stream.runForEach(Stream.merge(pageSeen, tabletAlarms(reminderPlugin)), () => Queue.offer(wakes, undefined))
+  let noticeMayStand = true
   effect function watchDeadlines(plans: readonly TabletReminder[]) {
-    while (plans.length > 0 && (try Ref.get(remindersRef)) === plans) {
+    while ((try Ref.get(remindersRef)) === plans) {
       const now = try Clock.currentTimeMillis
       const current = try sync(() => reminderClock(plans, now))
       if (current.reminders === plans && current.due === (try Ref.get(dueReminderRef))) {
-        try sleep(current.next - now)
+        const inFront = tabletPage?.hidden !== true
+        const dueUnknown = (enclave.configured && enclave.accountUnread()) || (try plansUnread())
+        if (noticeMayStand && !dueUnknown && dueNoticeClears(inFront, current.due !== null, false)) {
+          noticeMayStand = !(try clearDueNotice(reminderPlugin))
+        }
+        const untilNext = current.next - now
+        const woke = try Effect.raceFirst(
+          Effect.as(sleep(inFront ? Math.min(untilNext, dueRecheckMs) : untilNext), false),
+          Effect.as(Queue.take(wakes), true),
+        )
+        if (woke) noticeMayStand = true
       } else {
         try gate.withPermits(1)(effect {
           if ((try Ref.get(remindersRef)) !== plans) return

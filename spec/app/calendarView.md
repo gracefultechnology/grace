@@ -37,6 +37,8 @@ Discovered by the proof: publishing a persisted row requires the collection's
 owner, calendar and display timezone to be bound first. An event's own timezone
 cannot establish the collection's independently chosen display timezone.
 A needs-sign-in report also requires a bound provider collection.
+A saved calendar the tablet cannot read whole is never used in part: the
+calendar starts empty.
 
 A new bill occurrence published into a series that already has live saved
 members must pass Calendar's `followingAllowed` against each of them: it comes
@@ -1276,16 +1278,32 @@ An appointment uses its committed alert instant. A draft cannot replace it.
 Turning off its alert, changing the saved time or deleting it updates that
 schedule without cancelling other reminders. Google handles its own events
 separately. Android restores the schedule after a restart and checks the
-current owner before posting a private notification. Opening Grace shows the
-same due reminder or appointment notice as the foreground clock. A
-notification never marks a task done. Deleting or answering a reminder
-cancels its pending alert for that day.
+current owner before it brings Grace forward on a managed tablet or posts a
+private notification on any other ([notices](./notices.md)). Opening Grace shows the
+same due reminder or appointment notice as the foreground clock. When an
+alarm rings while Grace is in front, and each time she comes back to the
+front, Android sends her page `tabletDue` and she works out again what is
+due. The private notification stays until the due sheet is on screen, or
+until Grace is in front and finds no reminder due; then her page asks
+Android to clear it. If the sheet is already up when Android sends
+`tabletDue`, her page asks again, and a request Android does not answer is
+made again within 30 seconds. Until the account and the household's plans
+have been read she does not know what is due, so the notification stays.
+Reminders and appointments share that one notification, so it then stays
+even beside an appointment notice in Grace. A notification never marks a
+task done. Deleting or answering a reminder cancels its pending alert for
+that day.
 
 ```quint
 import nativeBridge as NB from "../kinds/nativeBridge"
 pure val graceRemindersSyncCall: NB::NativeCall = { plugin: "GraceReminders", method: "syncTabletReminders", does: "", as: "", platforms: Set(NB::Android), permissions: Set(NB::Push), machine: reflected }
+pure val graceRemindersClearCall: NB::NativeCall = { plugin: "GraceReminders", method: "clearTabletDue", does: "", as: "", platforms: Set(NB::Android), permissions: Set(NB::Push), machine: reflected }
 pure val graceRemindersEnableCall: NB::NativeCall = { plugin: "GraceReminders", method: "enableManagedReminders", does: "", as: "", platforms: Set(NB::Android), permissions: Set(NB::Push), machine: reflected }
 pure val graceRemindersDueCall: NB::NativeCall = { plugin: "GraceReminders", method: "managedDue", does: "", as: "", platforms: Set(NB::Android), permissions: Set(NB::Push), machine: reflected }
 pure val graceRemindersDismissCall: NB::NativeCall = { plugin: "GraceReminders", method: "dismissManagedDue", does: "", as: "", platforms: Set(NB::Android), permissions: Set(NB::Push), machine: reflected }
 pure val graceRemindersOpenCall: NB::NativeCall = { plugin: "GraceReminders", method: "openManagedDue", does: "openReminder", as: senderName(ViewUser), platforms: Set(NB::Android), permissions: Set(NB::Push), machine: reflected }
+pure def dueNoticeClears(graceInFront: bool, reminderDue: bool, sheetOnScreen: bool): bool =
+  graceInFront and (not(reminderDue) or sheetOnScreen)
+pure def lawTheNoticeStaysUntilTheSheetShows(graceInFront: bool, reminderDue: bool, sheetOnScreen: bool): bool =
+  (reminderDue and dueNoticeClears(graceInFront, reminderDue, sheetOnScreen)) implies (graceInFront and sheetOnScreen)
 ```
