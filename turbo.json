@@ -120,8 +120,8 @@
     },
     "@repo/app#gen": {
       "inputs": [
-        "$TURBO_ROOT$/vendor/eliza/packages/{cloud,core,os,os-bridges}/package.json",
-        "$TURBO_ROOT$/vendor/eliza/packages/{cloud,core,os,os-bridges}/src/**",
+        "$TURBO_ROOT$/vendor/eliza/packages/{agent-host,cloud,cloud-worker,core,core-node,os,os-bridges}/package.json",
+        "$TURBO_ROOT$/vendor/eliza/packages/{agent-host,cloud,cloud-worker,core,core-node,os,os-bridges}/src/**",
         "$TURBO_ROOT$/vendor/eliza/packages/os/browser/src/**",
         "$TURBO_ROOT$/vendor/eliza/packages/{os,os-bridges,cloud}/{gen,android,aosp}/**/*.{ts,tsx,mjs,js,vibe}"
       ],
@@ -414,6 +414,9 @@
       ],
       "inputs": [
         "$TURBO_ROOT$/package.json",
+        "$TURBO_ROOT$/turbo.json",
+        "$TURBO_ROOT$/.github/workflows/{android,deploy-cloud}.yml",
+        "$TURBO_ROOT$/vendor/eliza/packages/{agent,cloud,core,os}*/package.json",
         "$TURBO_ROOT$/apps/*/package.json",
         "$TURBO_ROOT$/packages/*/package.json",
         "$TURBO_ROOT$/spec/**/*.md",
