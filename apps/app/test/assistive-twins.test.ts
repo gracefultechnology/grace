@@ -1180,6 +1180,14 @@ describe("Browser guidance through the eight local website emulators", () => {
       await s.takeStep("Grace", (el) => /sign up\s*\/\s*log in/iu.test(elementLabel(el)), "Open TaskRabbit login page");
       await s.page.waitForURL(/\/login/u);
 
+      await s.page.fill("#tr-username", twin.site.DEFAULT_CREDENTIALS.email);
+      await s.page.fill("#tr-password", literalSearch);
+      for (const type of ["text", "password"]) {
+        await s.page.getByRole("button", { name: "Show password", exact: true }).click();
+        expect(await s.page.getAttribute("#tr-password", "type")).toBe(type);
+        expect(await s.page.inputValue("#tr-password")).toBe(literalSearch);
+        expect(await s.page.inputValue("#tr-username")).toBe(twin.site.DEFAULT_CREDENTIALS.email);
+      }
       await signInAsPerson(s, {
         site: "TaskRabbit", identifier: ["#tr-username", "email"], password: "#tr-password",
         submit: (el) => /^log in$/iu.test(elementLabel(el)),

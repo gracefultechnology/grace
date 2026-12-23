@@ -815,7 +815,12 @@ function bindEvents(route) {
   }
 
   const togglePw = document.getElementById("tr-toggle-pw");
-  if (togglePw) togglePw.addEventListener("click", () => { ui.showPassword = !ui.showPassword; render(); });
+  if (togglePw) {
+    togglePw.addEventListener("click", () => {
+      ui.showPassword = !ui.showPassword;
+      document.getElementById("tr-password").type = ui.showPassword ? "text" : "password";
+    });
+  }
 
   const loginForm = document.getElementById("tr-login-form");
   if (loginForm) {
