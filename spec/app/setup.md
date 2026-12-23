@@ -1384,7 +1384,9 @@ pure def lawAManagedChangeNeedsItsAccountItsGrantAndItsOwnPermission(account: Gr
 
 Standalone Grace Cloud opens its own registered approval page in a
 browser. The page shows one requested action and the account that will
-approve it. Approve sends that account and action together. If the browser
+approve it. Approve sends that account and action together. The page knows no
+organization and asks for none: the service binds the approval to the
+organization of the browser's own signed-in account. If the browser
 account changes or needs fresh sign-in, the person uses one of that
 deployment's available sign-in methods and chooses again. Cancel closes
 the approval. The tablet exchanges the single-use return code for the
