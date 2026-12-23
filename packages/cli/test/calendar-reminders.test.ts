@@ -1000,3 +1000,30 @@ test("Grace places a call only when she asks for one, not for a question or a re
     await expect.poll(async () => (await callNow(page))?.who, { timeout: 20_000 }).toBe("Susan");
   });
 }, 120_000);
+
+// spec/shared/careCircle.md, "Story: Choose who can call me, view my screen, and control my screen independently"
+test("A helper cannot take control once Margaret turns her screen control off", async () => {
+  await inPrototype(withCalling, async (page) => {
+    const onCalling = (step: "calls" | "takesControl") => page.evaluate((name) => {
+      const { helper } = (window as unknown as PrototypeWindow).LAYER.need("calling");
+      if (name === "calls") helper.calls("Susan", "help");
+      else helper.takesControl();
+      (window as unknown as PrototypeWindow).GraceCore.render();
+    }, step);
+    const share = () => page.evaluate(() => (window as unknown as PrototypeWindow).LAYER.need("calling").state().share);
+    await onSusansPhone(page, "cp-perm-see", "Susan");
+    await onSusansPhone(page, "cp-perm-control", "Susan");
+    await onCalling("calls");
+    await page.locator("#screen").getByRole("button", { name: "Let Susan help" }).click();
+    await expect.poll(share).toMatchObject({ phase: "on", level: "help", control: false });
+    await onSusansPhone(page, "people-perm", "Susan|control");
+    await onCalling("takesControl");
+    expect(await share()).toMatchObject({ phase: "on", level: "see", control: false, wantsControl: false });
+    expect(await susansPhone(page).getByRole("button", { name: "Take control" }).count()).toBe(0);
+    await onSusansPhone(page, "cp-perm-control", "Susan");
+    await onSusansPhone(page, "people-perm", "Susan|see");
+    expect(await share()).not.toBeNull();
+    await onSusansPhone(page, "people-perm", "Susan|control");
+    expect(await share()).toBeNull();
+  });
+}, 120_000);

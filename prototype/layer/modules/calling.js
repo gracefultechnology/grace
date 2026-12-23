@@ -1351,10 +1351,13 @@ LAYER.provide('calling', {
     const perms = ensurePerms(name);
     perms.control = !!on;
     calling.changed[name] = `You changed this today at ${tLab(minutesNow())}`;
-    if (!perms.control && calling.share && calling.share.by === name && calling.share.control) {
-      calling.share.control = false;
-      calling.pointer = null;
+    if (perms.control || !calling.share || calling.share.by !== name) return;
+    if (!canSeeScreen(name)) {
+      stopSharing();
+      return;
     }
+    Object.assign(calling.share, { level: 'see', asked: 'see', control: false, wantsControl: false });
+    calling.pointer = null;
   },
   summaryOf,
   avatarOf,
