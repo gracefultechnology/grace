@@ -2674,10 +2674,16 @@ async function buildBillPayVerticalExtra(
   vState: Record<string, unknown>,
   ctx: RouteContext,
 ): Promise<VerticalExtraResult> {
-  const { options, hh, namespace } = ctx;
+  const { options, hh, namespace, session } = ctx;
   const ns = nsHeaders(namespace);
   const extra: Record<string, unknown> = {};
+  const rejected = {
+    errorStatus: 409,
+    errorBody: { error: "concierge_vertical_rejected", vertical: "bill-pay", action: decoded.action },
+    extra,
+  };
   if (decoded.action === "evaluateBill") {
+    if (vState.phase !== "BillIdle") return rejected;
     let rollingAvgCents =
       typeof decoded.raw.rollingAvgCents === "number"
         ? decoded.raw.rollingAvgCents
@@ -2702,11 +2708,16 @@ async function buildBillPayVerticalExtra(
     return { extra };
   }
   const pending = asRecord(vState.pendingBill);
-  const payeeRef = asString(pending?.payeeRef) ?? "Pacific Power";
-  const amountCents = typeof pending?.amountCents === "number" ? pending.amountCents : 8420;
-  const portalSupported = pending?.portalSupported !== false;
-  const preferDigitalCheck = pending?.preferDigitalCheck === true;
-  const fundingTokenRef = asString(pending?.fundingTokenRef) ?? "fund-emu-1";
+  const payeeRef = asString(pending?.payeeRef);
+  if (!pending || payeeRef === undefined || typeof pending.amountCents !== "number") return rejected;
+  const { amountCents } = pending;
+  const portalSupported = pending.portalSupported !== false;
+  const isCaregiver = session.actorRole === "PrimaryCaregiver" || session.actorRole === "CaregiverEditor";
+  if (session.actorRole !== "SeniorOwner" && (portalSupported || !isCaregiver)) {
+    return { errorStatus: 403, errorBody: { error: "concierge_bill_pay_denied", action: decoded.action }, extra };
+  }
+  const preferDigitalCheck = pending.preferDigitalCheck === true;
+  const fundingTokenRef = asString(pending.fundingTokenRef) ?? "fund-emu-1";
   const railPath = portalSupported
     ? "/v3/payment/portal"
     : preferDigitalCheck
@@ -2736,6 +2747,9 @@ async function buildBillPayVerticalExtra(
   const receipt = { paymentRef, payeeRef, amountCents, rail, status };
   const payments = Array.isArray(vState.payments) ? [...(vState.payments as unknown[]), receipt] : [receipt];
   vState.payments = payments;
+  vState.phase = "BillDispatched";
+  vState.paidBy = isCaregiver ? "CaregiverInCompanion" : "PersonOnTablet";
+  delete vState.pendingBill;
   extra.receipt = receipt;
   extra.paymentRef = paymentRef;
   extra.confirmationRef = paymentRef;

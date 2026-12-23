@@ -4865,6 +4865,31 @@ describe("develop-next Phase 2 external service and Grace Cloud Enclave emulator
     expect(billDispatch.paymentRef).toMatch(/^cb-portal-/);
     expect(billDispatch.receipt.paymentRef).toBe(billDispatch.paymentRef);
 
+    const billPay = async (ns: string, role: string, body: Record<string, unknown>) =>
+      fetch(`${enc}/api/product/enclave/concierge/bill-pay`, {
+        method: "POST",
+        headers: { ...defaultHeaders, [NAMESPACE_HEADER]: ns, "x-grace-actor-role": role },
+        body: JSON.stringify(body),
+      });
+    const paymentsHeld = async (ns: string) =>
+      ((await (await fetch(`${emulators.checkbookPlaid.origin}/v3/payments`, {
+        headers: { authorization: "Bearer emu-checkbook-key", [NAMESPACE_HEADER]: ns },
+      })).json()) as { readonly payments: readonly unknown[] }).payments.length;
+    const websiteBill = { action: "evaluateBill", payeeRef: "Pacific Power", amountCents: 19500, payeeVerified: true, portalSupported: true, preferDigitalCheck: false, fundingTokenRef: "fund-1" };
+    const paidOnce = await paymentsHeld("default");
+    for (const body of [{ action: "dispatchPayment" }, websiteBill, { action: "dispatchPayment" }]) {
+      expect((await billPay("default", "SeniorOwner", body)).status).toBe(409);
+    }
+    expect(await paymentsHeld("default")).toBe(paidOnce);
+
+    const beforeFamilyTap = await paymentsHeld("bill-family");
+    const familyTap = await billPay("bill-family", "PrimaryCaregiver", { action: "dispatchPayment" });
+    expect(familyTap.status).toBe(403);
+    expect(await familyTap.json()).toMatchObject({ error: "concierge_bill_pay_denied", action: "dispatchPayment" });
+    expect(await paymentsHeld("bill-family")).toBe(beforeFamilyTap);
+    expect((await billPay("bill-family", "SeniorOwner", { action: "dispatchPayment" })).status).toBe(200);
+    expect(await paymentsHeld("bill-family")).toBe(beforeFamilyTap + 1);
+
     const callingEnclave = await createGraceEnclaveEmulator({
       graceCloudOrigin: cloud,
       livekitOrigin: emulators.livekit.origin,
