@@ -2878,6 +2878,7 @@ it.effect(
       ])
       let tabletAnsweredYes = false
       let identityStatus = 200
+      let waitingForHerYes = false
 
       const readJsonBody = (req: HttpClientRequest.HttpClientRequest): Record<string, unknown> => {
         if (req.body._tag !== "Uint8Array") return {}
@@ -3016,6 +3017,18 @@ it.effect(
             return jsonReply(req, { error: "care_circle_membership_denied", reason: "care_circle_member_revoked" }, 403)
           }
 
+          if (waitingForHerYes && url.pathname === "/api/product/enclave/health") {
+            return jsonReply(req, {
+              status: "ok",
+              zoneMode: "two-zone-hipaa",
+              waitingForHerYes: {
+                ...membership,
+                invitedBy: "Margaret",
+                firstName: "Margaret",
+                grants: { call: true, screen: false, help: false, calendar: true, alerts: true },
+              },
+            }, 200)
+          }
           if (url.pathname === "/api/product/enclave/health") {
             return jsonReply(
               req,
@@ -3234,6 +3247,30 @@ it.effect(
           assert.strictEqual(replayedLookup !== "succeeded", true)
           assert.strictEqual(revokedRefresh, false)
           assert.strictEqual(revokedSessionAfterHealthDeny, "NotConnected")
+        })
+      }
+
+      // spec/companion/index.md, "The Companion is paired only after her own yes on her tablet, after the photo step"
+      waitingForHerYes = true
+      tabletAnsweredYes = false
+      identityStatus = 200
+      tokenRef.current = "eliza_session_susan_identity"
+      provide makeIdentityAppLayer() {
+        const shell = try CompanionShell
+        const sessionSvc = try CompanionSession
+        const pairing = try PairingMachine
+        const reopened = try shell.bootstrapIdentity()
+        const whileWaiting = [(try sessionSvc.get()).kind, (try pairing.get()).stage, (try pairing.get()).firstName]
+        const answeredTooSoon = try shell.pollPairingApproval()
+        waitingForHerYes = false
+        tabletAnsweredYes = true
+        const answered = try shell.pollPairingApproval()
+        try shell.skipPairingNotifications("Mom")
+        const letIn = [(try sessionSvc.get()).kind, (try pairing.get()).stage]
+        try Effect.try(() => {
+          assert.deepStrictEqual([reopened, answeredTooSoon, answered], [true, false, true])
+          assert.deepStrictEqual(whileWaiting, ["NotConnected", "AwaitingSeniorYes", "Margaret"])
+          assert.deepStrictEqual(letIn, ["Connected", "Paired"])
         })
       }
     },

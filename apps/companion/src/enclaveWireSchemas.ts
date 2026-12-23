@@ -168,6 +168,14 @@ export const EnclaveHealthResponseSchema = Schema.Struct({
   householdId: Schema.optionalKey(Schema.String),
   memberId: Schema.optionalKey(Schema.String),
   actorRole: Schema.optionalKey(Schema.String),
+  waitingForHerYes: Schema.optionalKey(Schema.Struct({
+    householdId: Schema.String,
+    memberId: Schema.String,
+    role: Schema.String,
+    invitedBy: Schema.String,
+    firstName: Schema.String,
+    grants: CompanionSchemas.ValidGrants,
+  })),
 });
 
 export const EnclaveErrorBodySchema = Schema.Struct({

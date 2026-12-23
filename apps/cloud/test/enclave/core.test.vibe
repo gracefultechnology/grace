@@ -500,6 +500,16 @@ effect function callEnclave(
   })
 }
 
+// spec/shared/careCircle.md, "Story: Invite and verify members of the senior's care circle"
+effect function seniorAnswers(memberId: string, yes: boolean) {
+  return try callEnclave(
+    "POST",
+    "/api/product/enclave/companion/pairing",
+    { action: "seniorAnswerJoin", data: { action: "seniorAnswerJoin", seniorAnswered: true, memberId, yes } },
+    { account: "acc_alpha_senior" },
+  )
+}
+
 describe('Phase 2 HIPAA Enclave SQL migrations, forced RLS, and WORM immutability (spec/platform/phiEnclave.md, "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation"; spec/shared/auditLog.md, "Story: Enforce immutable 6-year HIPAA WORM retention floor")', () => {
   it.effect("applies 0200-0204 SQL migrations idempotently and enforces grace_app NOBYPASSRLS, role-aware vault HARD DENY, and WORM BEFORE TRUNCATE", () => effect {
     provide Layer.mergeAll(NodeFileSystem.layer, storeLayer({ kind: "pglite", file: undefined })) {
@@ -638,7 +648,7 @@ describe('Phase 2 HIPAA Enclave SQL migrations, forced RLS, and WORM immutabilit
     provide Layer.mergeAll(NodeFileSystem.layer, storeLayer({ kind: "pglite", file: undefined })) {
       const store = try Store
       const applied = try applyGraceMigrations(1795640000000, graceMigrationsDirectory())
-      try expectDeep(applied.length, 15)
+      try expectDeep(applied.length, 16)
 
       const hhId = "hh_rds_consolidated"
       try store.transaction(effect (tx) => {
@@ -729,7 +739,7 @@ describe('Phase 2 HIPAA Enclave SQL migrations, forced RLS, and WORM immutabilit
         `)
       })
       const upgraded = try applyGraceMigrations(1795640000000, graceMigrationsDirectory())
-      try expectDeep(upgraded.length, 15)
+      try expectDeep(upgraded.length, 16)
       try verifyCareCircleInviteTokenRls("hh_legacy_upgrade")
     }
 
@@ -1467,6 +1477,7 @@ describe(`Phase 2 Enclave Care Circle, Zero-Knowledge Vault, and Concierge Voice
         { account: "acc_alpha_editor" },
       )
       try expectDeep(acceptedEditor.status, 200)
+      try expectDeep((try seniorAnswers("daughter_1", true)).status, 200)
 
       const replayTokenAccept = try callEnclave(
         "POST",
@@ -1496,6 +1507,7 @@ describe(`Phase 2 Enclave Care Circle, Zero-Knowledge Vault, and Concierge Voice
           { account: invite.account },
         )
         try expectDeep(acc.status, 200)
+        try expectDeep((try seniorAnswers(invite.memberId, true)).status, 200)
       }
 
       const secondSeniorDenied = try callEnclave("POST", "/api/product/enclave/circle", {
@@ -2376,6 +2388,7 @@ describe(`Pass 6 Enclave routes: CareCircle Pass 6, Calling, all 6 Concierge ver
         )).status,
         200,
       )
+      try expectDeep((try seniorAnswers("editor_p6", true)).status, 200)
 
       const conciergeInvite = try callEnclave("POST", "/api/product/enclave/circle", {
         action: "invite",
@@ -2393,6 +2406,7 @@ describe(`Pass 6 Enclave routes: CareCircle Pass 6, Calling, all 6 Concierge ver
         )).status,
         200,
       )
+      try expectDeep((try seniorAnswers("concierge_p6", true)).status, 200)
 
       const callingEnv: EnclaveEnv = { ...defaultEnclaveEnv, GRACE_ENABLE_VIDEO_CALLING: "true" }
       try expectDeep((try callEnclave("POST", "/api/product/enclave/circle", { action: "pairCompanion", memberId: "primary" }, { env: callingEnv })).status, 200)
@@ -2457,7 +2471,7 @@ describe(`Pass 6 Enclave routes: CareCircle Pass 6, Calling, all 6 Concierge ver
       for (const area of ["digest", "calendar", "services", "notifications", "pairing", "media"] as const) {
         const saved = try callEnclave("POST", `/api/product/enclave/companion/${area}`, { action: "save", data: { area, ok: true, id: `media-${area}`, tabletReported: false, online: true, batteryPct: 88 } })
         try expectDeep(saved.status, 200)
-        try expectDeep(saved.body.revision, 1)
+        try expectDeep(saved.body.revision, area === "pairing" ? 3 : 1)
         if (area === "media") {
           try expectDeep([saved.body.id, saved.body.tabletReported], ["media-media", false])
         }
@@ -2681,12 +2695,50 @@ describe(`Pass 6 Enclave routes: CareCircle Pass 6, Calling, all 6 Concierge ver
         200,
       )
 
+      // spec/companion/index.md, "The Companion is paired only after her own yes on her tablet, after the photo step"
+      const asFamily = { account: "acc_alpha_family" }
+      const pairing = "/api/product/enclave/companion/pairing"
+      const digest = () => callEnclave("GET", "/api/product/enclave/companion/digest", undefined, asFamily)
+      const familyPairs = (action: string, data: Record<string, unknown> = {}) => callEnclave("POST", pairing, { action, data }, asFamily)
+      const beforeHerYes = try digest()
+      try expectDeep([beforeHerYes.status, beforeHerYes.body.reason], [403, "care_circle_waiting_for_her_yes"])
+      try expectDeep((try callEnclave("GET", "/api/product/enclave/circle", undefined, asFamily)).status, 403)
+      try expectDeep((try familyPairs("joinCircle")).status, 200)
+      const waitingHealth = try callEnclave("GET", "/api/product/enclave/health", undefined, asFamily)
+      try expectDeep([waitingHealth.status, waitingHealth.body.householdId], [200, undefined])
+      try expectDeep(waitingHealth.body.waitingForHerYes, {
+        householdId: "hh_rbac", memberId: "fam_rbac", role: "FamilyMember", invitedBy: "Susan", firstName: "Margaret",
+        grants: { call: true, screen: false, help: false, calendar: true, alerts: false },
+      })
+      try expectDeep((try callEnclave("GET", pairing, undefined, asFamily)).body.data, {})
+      try expectDeep([
+        (try familyPairs("seniorAnswerJoin", { memberId: "fam_rbac", yes: true })).status,
+        (try familyPairs("joinCircle", { action: "seniorAnswerJoin", memberId: "fam_rbac", yes: true })).status,
+        (try familyPairs("notificationsAnswered")).status,
+        (try callEnclave("POST", pairing, { action: "seniorAnswerJoin", data: { memberId: "fam_rbac", yes: true } })).status,
+      ], [403, 403, 403, 403], "Only she can answer")
+      try expectDeep((try seniorAnswers("fam_rbac", false)).status, 200)
+      try expectDeep((try callEnclave("GET", pairing, undefined, asFamily)).body.data, { action: "seniorAnswerJoin", memberId: "fam_rbac", yes: false })
+      try expectDeep((try digest()).status, 403, "Not now lets no one in")
+      try expectDeep((try familyPairs("askAgain")).status, 200)
+      try expectDeep((try seniorAnswers("fam_rbac", true)).status, 200)
+      try expectDeep((try digest()).status, 200)
+      try expectDeep((try seniorAnswers("nobody", true)).status, 409)
+
+      const strayInvite = try callEnclave("POST", "/api/product/enclave/circle", { action: "invite", memberId: "stray_rbac", name: "Bo", role: "FamilyMember" })
+      const asStray = { account: "acc_beta" }
+      try expectDeep((try callEnclave("POST", "/api/product/enclave/circle", { action: "accept", memberId: "stray_rbac", inviteToken: String(strayInvite.body.inviteToken ?? "") }, asStray)).status, 200)
+      try expectDeep((try callEnclave("POST", pairing, { action: "cancelPairing", data: {} }, asStray)).status, 200)
+      try expectDeep((try callEnclave("GET", "/api/product/enclave/health", undefined, asStray)).status, 403)
+      try expectDeep((try seniorAnswers("stray_rbac", true)).status, 409, "A withdrawn join can no longer be answered")
+
       effect function addCircleMember(memberId: string, name: string, role: string, account: string) {
         const invited = try callEnclave("POST", "/api/product/enclave/circle", { action: "invite", memberId, name, role })
         try expectDeep(invited.status, 201)
         const token = String(invited.body.inviteToken ?? "")
         const accepted = try callEnclave("POST", "/api/product/enclave/circle", { action: "accept", memberId, inviteToken: token }, { account })
         try expectDeep(accepted.status, 200)
+        try expectDeep((try seniorAnswers(memberId, true)).status, 200)
       }
       try addCircleMember("helper_rbac", "Eve", "CareHelper", "acc_alpha_exec")
       try addCircleMember("desk_rbac", "Desk", "ConciergeAgent", "acc_alpha_concierge")

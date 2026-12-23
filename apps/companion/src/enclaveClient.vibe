@@ -479,12 +479,23 @@ export interface EnclavePairingSnapshot {
   readonly enclaveAck: EnclaveAck
 }
 
+export interface EnclaveWaitingJoin {
+  readonly householdId: string
+  readonly memberId: string
+  readonly role: CaregiverRole
+  readonly invitedBy: string
+  readonly firstName: string
+  readonly grants: ValidGrants
+}
+
 export interface EnclaveHealthSnapshot {
   readonly status: string
   readonly zoneMode: string
   readonly householdId?: string
   readonly memberId?: string
   readonly actorRole?: CaregiverRole
+  readonly waiting?: EnclaveWaitingJoin
+  readonly enclaveAck?: EnclaveAck
   readonly raw: Readonly<Record<string, unknown>>
 }
 
@@ -817,6 +828,9 @@ function formatEnclaveRejection(status: number, errorCode?: string, detailReason
   }
   if (detailReason === "invalid_invite_token") {
     return "This invite is expired, already used, or was revoked."
+  }
+  if (detailReason === "care_circle_waiting_for_her_yes") {
+    return "Waiting for her to say yes on her tablet."
   }
   if (detailReason === "care_circle_member_revoked") {
     return "Your access to this household was removed."
@@ -1424,12 +1438,16 @@ function makeEnclaveServicesAndOperatorMethods(origin: string, transport: Enclav
           const parsed = Schema.decodeUnknownOption(EnclaveHealthResponseSchema)(raw)
           const value = Option.isSome(parsed) ? parsed.value : {}
           const actorRole = parseCaregiverRole(value.actorRole)
+          const waitingRole = parseCaregiverRole(value.waitingForHerYes?.role)
           return {
             status: value.status ?? "ok",
             zoneMode: value.zoneMode ?? "two-zone-hipaa",
             ...(value.householdId !== undefined && value.householdId.trim() !== "" ? { householdId: value.householdId.trim() } : {}),
             ...(value.memberId !== undefined && value.memberId.trim() !== "" ? { memberId: value.memberId.trim() } : {}),
             ...(actorRole !== undefined ? { actorRole } : {}),
+            ...(value.waitingForHerYes !== undefined && waitingRole !== undefined
+              ? { waiting: { ...value.waitingForHerYes, role: waitingRole }, enclaveAck: mintEnclaveAck(endpoint) }
+              : {}),
             raw,
           }
         },

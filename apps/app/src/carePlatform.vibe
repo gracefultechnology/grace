@@ -510,6 +510,7 @@ function parseCircleMemberEntry(entry: unknown): {
   readonly name: string
   readonly role: string
   readonly active: boolean
+  readonly waiting: boolean
   readonly hasCompanion: boolean
   readonly canViewScreen: boolean
   readonly canControlScreen: boolean
@@ -520,11 +521,12 @@ function parseCircleMemberEntry(entry: unknown): {
   const name = typeof person.name === "string" ? person.name : ""
   const role = typeof entry.role === "string" ? entry.role : ""
   const active = entry.status === undefined || entry.status === "ActiveMember"
+  const waiting = entry.status === "WaitingForHerYes"
   const hasCompanion = person.hasCompanion === true
   const access = person.access ?? entry.access
   const canViewScreen = person.canViewScreen === true || entry.canViewScreen === true || access === "SeeScreen" || access === "HelpOnScreen"
   const canControlScreen = person.canControlScreen === true || entry.canControlScreen === true || access === "HelpOnScreen"
-  return id !== "" ? { id, name, role, active, hasCompanion, canViewScreen, canControlScreen } : undefined
+  return id !== "" ? { id, name, role, active, waiting, hasCompanion, canViewScreen, canControlScreen } : undefined
 }
 
 function detectPendingCompanionJoin(
@@ -551,7 +553,7 @@ function detectPendingCompanionJoin(
       : serverAnsweredId === entry.id
         ? pairingRevision
         : -1
-    if (shouldPromptCompanionJoin(entry.id, entry.name, entry.active, entry.hasCompanion, answeredId, answeredRev, pairingRevision)) {
+    if (shouldPromptCompanionJoin(entry.id, entry.name, entry.waiting, answeredId, answeredRev, pairingRevision)) {
       return { memberId: entry.id, name: entry.name, revision: pairingRevision }
     }
   }
@@ -839,6 +841,7 @@ effect function hydrateCareFromEnclave(input: {
         if (entry.id !== "senior" && entry.name !== "" && entry.active && (entry.role === "PrimaryCaregiver" || entry.role === "CaregiverEditor" || entry.role === "FamilyMember" || entry.role === "CareHelper")) {
           circle.invite(entry.id, entry.name, entry.role, sharedSentBy("SeniorOwner")) catch () => undefined
           circle.accept(entry.id, sharedSentBy(entry.role)) catch () => undefined
+          circle.admit(entry.id, sharedSentBy("SeniorOwner")) catch () => undefined
           if (entry.hasCompanion) circle.pairCompanion(entry.id, sharedSentBy(entry.role)) catch () => undefined
           if (entry.canViewScreen) {
             circle.setScreenView(entry.id, true, sharedSentBy("SeniorOwner")) catch () => undefined

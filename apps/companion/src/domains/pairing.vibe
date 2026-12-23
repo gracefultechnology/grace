@@ -6,6 +6,7 @@ import {
   canJoinCircle,
   canNotificationsAnswered,
   canOpenInvite,
+  canResumeWaiting,
   canRemoveThisPhone,
   canRevokeSession,
   canSeniorAnswerJoin,
@@ -42,7 +43,12 @@ import {
   type HouseholdArea,
   type HouseholdSession,
 } from "../companionTypes.ts"
-import { EnclaveRequestError, type EnclaveClient, type EnclaveInvitePayload } from "../enclaveClient.vibe"
+import {
+  EnclaveRequestError,
+  type EnclaveClient,
+  type EnclaveHealthSnapshot,
+  type EnclaveInvitePayload,
+} from "../enclaveClient.vibe"
 import {
   INITIAL_IDENTITY_SESSION,
   IdentityRequestError,
@@ -148,6 +154,7 @@ effect function applySessionHealthAndRestore(
   ctx: PairingActionContext,
   accountId: string | undefined,
   accessToken: string | undefined,
+  resumeWaiting?: (health: EnclaveHealthSnapshot) => void!!,
 ) {
   const askedFor = try ctx.sessionSvc.get()
   const healthExit = try exit(ctx.enclave.fetchEnclaveSessionHealth())
@@ -177,6 +184,14 @@ effect function applySessionHealthAndRestore(
     return false
   }
   const health = healthExit.value
+  // spec/companion/index.md, "Story: Join Margaret's circle"
+  if (health.waiting !== undefined) {
+    if (askedFor.kind === "Connected") {
+      try clearConnectedSession(ctx)
+    }
+    if (resumeWaiting !== undefined) try resumeWaiting(health)
+    return false
+  }
   if (health.householdId !== undefined && health.householdId !== "") {
     const role: CaregiverRole = health.actorRole ?? "PrimaryCaregiver"
     const memberId = health.memberId ?? memberIdForRole(role)
@@ -206,6 +221,7 @@ effect function applySessionHealthAndRestore(
 function makeIdentityActions(
   ctx: PairingActionContext,
   resetLocalPairingState: () => void!!,
+  resumeWaiting: (health: EnclaveHealthSnapshot) => void!!,
 ) {
   let uncheckedIdentity: CompanionIdentitySession | undefined
 
@@ -270,7 +286,7 @@ function makeIdentityActions(
     } else if (current.kind === "Connected" && current.accountId !== undefined && current.accountId !== accountId) {
       try clearConnectedSession(ctx)
     }
-    const restoredFromServer = try applySessionHealthAndRestore(ctx, accountId, nextIdentity.accessToken)
+    const restoredFromServer = try applySessionHealthAndRestore(ctx, accountId, nextIdentity.accessToken, resumeWaiting)
     if (restoredFromServer) {
       try ctx.hydrateHousehold()
     }
@@ -299,7 +315,7 @@ function makeIdentityActions(
       }
       try sync(() => ctx.identityStore.set(signedIn))
       if (signedIn.auth.tag === "IdentitySignedIn") {
-        const restored = try applySessionHealthAndRestore(ctx, signedIn.auth.accountId, signedIn.accessToken)
+        const restored = try applySessionHealthAndRestore(ctx, signedIn.auth.accountId, signedIn.accessToken, resumeWaiting)
         if (restored) {
           try ctx.hydrateHousehold()
         }
@@ -490,8 +506,18 @@ export function makePairingActions(
     try resetter.wipeAll()
   }
 
+  effect function resumeWaiting({ waiting, enclaveAck }: EnclaveHealthSnapshot) {
+    if (waiting === undefined || enclaveAck === undefined) return
+    const { householdId, memberId, role, invitedBy, firstName, grants } = waiting
+    const sender = enclaveRelayAckSender(enclaveAck)
+    if (sender === undefined || !canResumeWaiting(try pairing.get(), memberId, invitedBy, firstName, grants, sender)) return
+    draft.pendingMeta = { role, grants, memberId, householdId }
+    draft.activeInvite = undefined
+    pairing.send({ type: "resumeWaiting", code: memberId, inviter: invitedBy, name: firstName, grants }, sender) catch effect () => undefined
+  }
+
   return {
-    ...makeIdentityActions(ctx, resetLocalPairingState),
+    ...makeIdentityActions(ctx, resetLocalPairingState, resumeWaiting),
     effect pollPairingApproval() {
       return try pollSeniorPairingAnswer(ctx, draft)
     },

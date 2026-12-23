@@ -376,7 +376,7 @@ pure val memberIdValues = Set("", "senior", "primary", "editor1")
 
 ### The Companion is paired only after her own yes on her tablet, after the photo step
 
-Join creates a passkey bound to the invite and goes to the photo step, so that her tablet shows a face she knows when it asks her. Taking a photo or choosing Later then waits for her. Only her answer on her own tablet moves the phone on: yes to notifications, Not now to a page with **Call her phone**, **Ask again** and **Close**. Ask again works once. Close, or cancelling while waiting, forgets the invite.
+Join creates a passkey bound to the invite and goes to the photo step, so that her tablet shows a face she knows when it asks her. Taking a photo or choosing Later then waits for her. Only her answer on her own tablet moves the phone on: yes to notifications, Not now to a page with **Call her phone**, **Ask again** and **Close**. Ask again works once. Close, or cancelling while waiting, forgets the invite and withdraws from the circle. Until her yes the household shows and tells this phone nothing of hers. An app opened again while she has not said yes goes back to waiting for her.
 
 ```quint
 pure def canJoinCircle(p: CompanionPairing, by: PairingActor): bool =
@@ -403,6 +403,12 @@ pure def canCancelPairing(p: CompanionPairing, by: PairingActor): bool =
 
 pure def cancelPairing(p: CompanionPairing, by: PairingActor): CompanionPairing =
   { ...initial, videoCallingEnabled: p.videoCallingEnabled }
+
+pure def canResumeWaiting(p: CompanionPairing, code: str, inviter: str, name: str, grants: Grants, by: PairingActor): bool =
+  canOpenInvite(p, code, inviter, name, grants, by)
+
+pure def resumeWaiting(p: CompanionPairing, code: str, inviter: str, name: str, grants: Grants, by: PairingActor): CompanionPairing =
+  { ...openInvite(p, code, inviter, name, grants, by), stage: AwaitingSeniorYes, joinedWithPasskey: true }
 
 pure def isPastSeniorYes(stage: PairingStep): bool =
   stage == NotificationsStep or stage == Paired
@@ -549,6 +555,9 @@ pure val eval_witness_canRemoveThisPhone = (
   ("seniorAnswerJoin", true, SeniorTablet),
   ("skipNotifications", CaregiverTap),
   ("removeThisPhone", CaregiverTap))
+
+pure val eval_witness_canResumeWaiting =
+  ("resumeWaiting", "JOIN42", "Susan", "Margaret", { call: true, screen: false, help: false, calendar: false, alerts: false }, EnclaveRelay)
 
 pure val eval_witness_canSyncCompanionVideoCalling = ("syncCompanionVideoCalling", true, EnclaveRelay)
 

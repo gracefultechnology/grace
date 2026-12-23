@@ -11,13 +11,13 @@ Every Grace household revolves around one senior, Margaret, supported by an invi
 
 ### The senior owner always exists and only the senior or primary caregiver may invite
 
-A household starts with an active `SeniorOwner` and an active `PrimaryCaregiver` in `Independent` care mode and `SeniorFull` vault mode, with no problem at home open and no alert sent to Susan. Only `SeniorOwner` or `PrimaryCaregiver` may issue invitations, and no invitation may ever assign a second `SeniorOwner`. An invited member remains pending until accepting under their assigned role. Revoking a member marks them revoked without deleting their historical identity and never removes the `SeniorOwner`.
+A household starts with an active `SeniorOwner` and an active `PrimaryCaregiver` in `Independent` care mode and `SeniorFull` vault mode, with no problem at home open and no alert sent to Susan. Only `SeniorOwner` or `PrimaryCaregiver` may issue invitations, and no invitation may ever assign a second `SeniorOwner`. An invited member remains pending until accepting under their assigned role. Accepting is not enough to come in: the member then waits for the senior's own yes on her tablet, and only that yes makes them active. Until then, and after a Not now, they hold no permission at all. A member still waiting may withdraw, which marks them revoked. Revoking a member marks them revoked without deleting their historical identity and never removes the `SeniorOwner`.
 
 ```quint
 type ActorRole = SeniorOwner | PrimaryCaregiver | CaregiverEditor | FamilyMember | CareHelper | ConciergeAgent
 type CarePlanMode = Independent | Collaborative | ManagedMemorySupport
 type VaultMode = SeniorFull | SeniorAutofillOnly
-type MemberStatus = InvitedMember | ActiveMember | RevokedMember
+type MemberStatus = InvitedMember | WaitingForHerYes | ActiveMember | RevokedMember
 type CareAction = ViewDigest | EditCalendar | ManageDocuments | ManagePasswords | ApproveSpend | ViewAuditLog
 type Photo = NoPhoto | PhotoRef({ hash: str })
 type ScreenPermissionKind = ScreenViewPermission | ScreenControlPermission
@@ -101,7 +101,25 @@ pure def canAcceptInvite(c: CareCircle, memberId: str, by: ActorRole): bool =
 
 pure def acceptInvite(c: CareCircle, memberId: str, by: ActorRole): CareCircle = {
   ...c,
+  statuses: c.statuses.put(memberId, WaitingForHerYes),
+  revision: c.revision + 1
+}
+
+pure def canAdmitMember(c: CareCircle, memberId: str, by: ActorRole): bool =
+  by == SeniorOwner and c.knownIds.contains(memberId) and statusOf(c, memberId) == WaitingForHerYes
+
+pure def admitMember(c: CareCircle, memberId: str, by: ActorRole): CareCircle = {
+  ...c,
   statuses: c.statuses.put(memberId, ActiveMember),
+  revision: c.revision + 1
+}
+
+pure def canWithdrawJoin(c: CareCircle, memberId: str, by: ActorRole): bool =
+  memberId != "senior" and c.knownIds.contains(memberId) and statusOf(c, memberId) == WaitingForHerYes and by == roleOf(c, memberId)
+
+pure def withdrawJoin(c: CareCircle, memberId: str, by: ActorRole): CareCircle = {
+  ...c,
+  statuses: c.statuses.put(memberId, RevokedMember),
   revision: c.revision + 1
 }
 
@@ -130,6 +148,10 @@ pure def stepKnownMembersNeverDisappear(before: CareCircle, after: CareCircle): 
 pure def lawOnlyPrimaryOrSeniorInvites(inviter: ActorRole, targetRole: ActorRole): bool =
   mayInviteRole(inviter, targetRole) implies (inviter == SeniorOwner or inviter == PrimaryCaregiver) and targetRole != SeniorOwner
 
+pure def lawOnlyHerYesLetsAMemberIn(c: CareCircle, memberId: str, by: ActorRole): bool =
+  not(isActiveMember(acceptInvite(c, memberId, by), memberId)) and
+    (canAdmitMember(c, memberId, by) implies by == SeniorOwner and not(isActiveMember(c, memberId)))
+
 pure def sometimesMemberInvitedAndAccepted(c: CareCircle): bool = isActiveMember(c, "editor1")
 pure def sometimesMemberRevoked(c: CareCircle): bool =
   c.knownIds.contains("editor1") and statusOf(c, "editor1") == RevokedMember
@@ -143,7 +165,7 @@ pure def sometimesMemberRevoked(c: CareCircle): bool =
 
 ### Role permissions exclude revoked members, restrict passwords strictly to senior and Admin, and bar the concierge from documents, passwords or spend control
 
-Active members hold only the permissions granted to their `ActorRole`. `SeniorOwner` and Admin (`PrimaryCaregiver`) may perform all household coordination actions, including managing documents (`ManageDocuments`), managing household passwords (`ManagePasswords`), approving spending limits (`ApproveSpend`), and viewing the activity/audit log (`ViewAuditLog`). `CaregiverEditor` may view the digest, edit the calendar and manage documents (`ManageDocuments`), and may never access passwords (`ManagePasswords`), approve spending limits, or export the full audit log. `CareHelper` (nurse caregiver) may view scoped digests and manage reminders/calendar (`EditCalendar`), and is strictly barred from `ManageDocuments`, `ManagePasswords`, `ApproveSpend`, and `ViewAuditLog`. `FamilyMember` may view scoped digests only. `ConciergeAgent` holds no standing circle permission and is strictly barred from documents, passwords and spend approval. A revoked or merely invited member holds zero permissions. Screen viewing and screen control are independent per-member booleans, not circle role permissions.
+Active members hold only the permissions granted to their `ActorRole`. `SeniorOwner` and Admin (`PrimaryCaregiver`) may perform all household coordination actions, including managing documents (`ManageDocuments`), managing household passwords (`ManagePasswords`), approving spending limits (`ApproveSpend`), and viewing the activity/audit log (`ViewAuditLog`). `CaregiverEditor` may view the digest, edit the calendar and manage documents (`ManageDocuments`), and may never access passwords (`ManagePasswords`), approve spending limits, or export the full audit log. `CareHelper` (nurse caregiver) may view scoped digests and manage reminders/calendar (`EditCalendar`), and is strictly barred from `ManageDocuments`, `ManagePasswords`, `ApproveSpend`, and `ViewAuditLog`. `FamilyMember` may view scoped digests only. `ConciergeAgent` holds no standing circle permission and is strictly barred from documents, passwords and spend approval. A member who is revoked, merely invited or still waiting for the senior's yes holds zero permissions. Screen viewing and screen control are independent per-member booleans, not circle role permissions.
 
 ```quint
 pure def roleAllowsAction(role: ActorRole, careAction: CareAction): bool =
@@ -261,11 +283,18 @@ pure val cValues = Set(
   initial,
   changeCarePlanMode(initial, Collaborative, SeniorOwner),
   inviteMember(initial, "editor1", "Ed", CaregiverEditor, PrimaryCaregiver),
+  acceptInvite(inviteMember(initial, "editor1", "Ed", CaregiverEditor, PrimaryCaregiver), "editor1", CaregiverEditor),
   inviteMember(initial, "helper1", "Desk", ConciergeAgent, PrimaryCaregiver)
 )
 pure val eval_witness_sometimesMemberInvitedAndAccepted = (
   ("inviteMember", "editor1", "Ed", CaregiverEditor, PrimaryCaregiver),
-  ("acceptInvite", "editor1", CaregiverEditor)
+  ("acceptInvite", "editor1", CaregiverEditor),
+  ("admitMember", "editor1", SeniorOwner)
+)
+pure val eval_witness_canWithdrawJoin = (
+  ("inviteMember", "editor1", "Ed", CaregiverEditor, PrimaryCaregiver),
+  ("acceptInvite", "editor1", CaregiverEditor),
+  ("withdrawJoin", "editor1", CaregiverEditor)
 )
 pure val eval_witness_sometimesMemberRevoked = (
   ("inviteMember", "editor1", "Ed", CaregiverEditor, PrimaryCaregiver),
@@ -403,6 +432,7 @@ pure val eval_witness_sometimesSomeoneCallable = (
   ("setVideoCallingEnabled", true, PrimaryCaregiver),
   ("inviteMember", "editor1", "Ed", CaregiverEditor, PrimaryCaregiver),
   ("acceptInvite", "editor1", CaregiverEditor),
+  ("admitMember", "editor1", SeniorOwner),
   ("pairCompanion", "editor1", CaregiverEditor)
 )
 ```

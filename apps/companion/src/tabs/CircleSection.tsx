@@ -92,13 +92,14 @@ function ScreenPermissionSwitch({
 }
 function statusBadgeTone(status: string): "ok" | "info" | "neutral" {
   if (status === "ActiveMember") return "ok";
-  if (status === "InvitedMember") return "info";
+  if (status === "InvitedMember" || status === "WaitingForHerYes") return "info";
   return "neutral";
 }
 
 function statusLabel(status: string): string {
   if (status === "ActiveMember") return "Active";
   if (status === "InvitedMember") return "Invited";
+  if (status === "WaitingForHerYes") return "Waiting for her yes";
   return "Removed";
 }
 

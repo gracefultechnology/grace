@@ -19,6 +19,16 @@ describe("CareCircleService RBAC, care modes, independent screen permissions, an
         try circle.accept("helper1", shared.sentBy("CareHelper"))
         try circle.accept("concierge1", shared.sentBy("ConciergeAgent"))
 
+        // spec/shared/careCircle.md, "The senior owner always exists and only the senior or primary caregiver may invite"
+        const waiting = {
+          digest: try circle.canAct("editor1", "ViewDigest"),
+          status: shared.statusOf(try circle.state(), "editor1"),
+        }
+        try Effect.try(() => assert.deepStrictEqual(waiting, { digest: false, status: "WaitingForHerYes" }))
+        try circle.admit("editor1", shared.sentBy("SeniorOwner"))
+        try circle.admit("helper1", shared.sentBy("SeniorOwner"))
+        try circle.admit("concierge1", shared.sentBy("SeniorOwner"))
+
         const primaryPerms = {
           docs: try circle.canAct("primary", "ManageDocuments"),
           passwords: try circle.canAct("primary", "ManagePasswords"),
