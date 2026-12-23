@@ -1147,6 +1147,14 @@ describe("Browser guidance through the eight local website emulators", () => {
         expect(await standard.innerText()).toContain(fee);
       }
 
+      await s.page.getByRole("button", { name: /^current address/u }).click();
+      await s.page.getByLabel("Street address").fill("10 Main St");
+      await s.page.getByLabel("City, state and ZIP").fill("New York, NY 10001");
+      await s.page.getByRole("button", { name: "Save address" }).click();
+      await expect.poll(async () => (await fetchTwinState(twin)).state.address).toMatchObject({ street: "10 Main St", cityStateZip: "New York, NY 10001", zip: "10001" });
+      await s.page.getByRole("button", { name: /^current address: 10001/u }).waitFor();
+      expect(await s.page.getByRole("region", { name: "Delivery address" }).innerText()).toContain("New York, NY 10001");
+
       await s.gracePointAndPersonTap((el) => /place order/iu.test(elementLabel(el)), {
         expectedConsequence: "Commit",
         title: "Tap Place order",
@@ -1161,6 +1169,7 @@ describe("Browser guidance through the eight local website emulators", () => {
       expect(await verifyTwinTask(twin, "instacart-login-order-milk")).toBe(true);
       await s.page.locator('[aria-label="Order confirmed"]').waitFor();
       expect(await s.page.locator(".ic-summary-row.total").innerText()).toContain("Visa •••• 4242");
+      expect(await s.page.locator("main").innerText()).toContain("Delivering to 10 Main St, New York, NY 10001");
 
       await s.takeStep("Grace", (el) => /open main menu/iu.test(elementLabel(el)), "Open Instacart menu");
       await signOutAsPerson(s, (el) => /^log out$/iu.test(elementLabel(el)), "Tap Log out", { id: "ic-confirm-logout", title: "Tap Log out" });
