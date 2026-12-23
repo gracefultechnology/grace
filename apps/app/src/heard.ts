@@ -246,6 +246,6 @@ export function spokenAnswer(heard: string, question: string, answers: string[])
   }
   const notRight = saysRight(heard) && anyWord(heard, 0, 2);
   const repeats = yes || no || notRight || sharesContent(heard, 0, question) || aboutAnswers(heard, answers, 0);
-  if (named === -2 || (yes && no) || (repeats && (right || !more))) return { kind: "Unclear", index: -1 };
+  if (named === -2 || (yes && (no || anyWord(heard, 0, 2))) || (repeats && (right || !more))) return { kind: "Unclear", index: -1 };
   return { kind: "Request", index: -1 };
 }

@@ -260,7 +260,7 @@ it('A prompt answer is hers and the end of Grace\'s own question is not (spec/ap
   expect(["That's not right", "That isn't right", "The right one is Tuesday", "Is that right?", "No, five not nine", "No, ring Bob", "Cancel my dentist visit"].map((words) => heardAs(words, call, 0)))
     .toEqual(["Unclear", "Unclear", "Request", "Request", "Request", "Request", "Request"]);
   const bank = { ask: "Shall I open the internet and go to Chase?", chips: ["Yes, open Chase", "Not now"] };
-  expect(["open Chase", "the internet Chase", "Yes, no, Chase", "How much was my Chase bill last month?", "I fell and I can't get up. Open the door"].map((words) => heardAs(words, bank, 2_000)))
-    .toEqual(["Unclear", "Unclear", "Unclear", "Request", "Request"]);
+  expect(["open Chase", "the internet Chase", "Yes, no, Chase", "Yes, maybe later", "Yes I think so but I'm not certain", "How much was my Chase bill last month?", "I fell and I can't get up. Open the door"].map((words) => heardAs(words, bank, 2_000)))
+    .toEqual(["Unclear", "Unclear", "Unclear", "Unclear", "Unclear", "Request", "Request"]);
   expect(["Yes", "Correct", "Okay, how much was my bill last month?"].map((words) => heardAs(words, half, 2_000))).toEqual(["Unclear", "Unclear", "Request"]);
 });
