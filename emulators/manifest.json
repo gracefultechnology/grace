@@ -332,7 +332,7 @@
         "emulators/speech-turns.ts"
       ],
       "status": "unverified",
-      "contractHash": "f11e99aee51bd94628ff23eedeb89c4dd0689bfd855b0bd114b4a745dde9263a",
+      "contractHash": "a47009bc14ecbb3615ca82bb266be0e9c7b021ca7f29764295dc019cb9db12f3",
       "notes": "Stateful HTTP + binary WebSocket Grace Cloud Worker emulator (also exposes VITE_GRACE_CLOUD_WEB_ORIGIN) with email OTP, 2FA/SMS OTP, password backup, refresh cookies, Stripe webhooks, Gmail/Calendar/non-Google CRUD, and speech/LLM presets. Speech relay limits follow Eliza's speechRelay contract; /__control/speech-turns scripts turns."
     },
     {

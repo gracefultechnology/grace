@@ -1,6 +1,9 @@
 // spec/app/setup.md, "Story: Sign in to Grace and manage my subscription"; spec/app/setup.md, "Story: Read the Google mail and calendar I connected"; spec/app/conversation.md, "Story: Talk with Grace through her cloud voice"; spec/app/accounts.md, "Story: Connect the email I already use"; spec/app/network.md, "Story: Join the network I choose"; spec/app/mailboxes.md, "Story: See all my email in one place"; spec/concierge/ridePlanning.md, "Story: Book a ride"; spec/concierge/outboundVoice.md, "Story: Place outbound calls from an A-attested shared pool without spoofing or a dedicated agent number"; spec/concierge/medicationsAndRefills.md, "Story: Keep the list of medicines and look up labels without identity"; spec/concierge/groceryAndErrands.md, "Story: Restock the usual"; spec/concierge/billPayGuardrails.md, "Story: Dispatch portal or Checkbook.io payments with zero server PAN storage"; spec/concierge/homeServices.md, "Story: Find and hire help"; spec/platform/phiEnclave.md, "Story: Route PHI strictly inside the executed-BAA Zone-1 enclave with tenant isolation"; spec/platform/phiEnclave.md, "Story: Cryptographically shred a household's H-DEK on deletion while keeping 6-year WORM audits"
 import { createHash, createHmac } from "node:crypto";
+import { once } from "node:events";
 import fs from "node:fs";
+import http from "node:http";
+import type { AddressInfo } from "node:net";
 import path from "node:path";
 import { pathToFileURL } from "node:url";
 import { Effect, Schema } from "effect";
@@ -579,6 +582,34 @@ describe("develop external service and Grace Cloud emulators", () => {
     const parsedReply = JSON.parse(firstAudit?.rawAssistantText ?? "{}") as { readonly text: string; readonly actions: readonly unknown[] };
     expect(parsedReply.text).toContain("Check my inbox");
     expect(Array.isArray(parsedReply.actions)).toBe(true);
+
+    const cutOff = http.createServer((_req, res) => {
+      res.writeHead(200, { "content-type": "text/event-stream" });
+      res.write('data: {"choices":[{"delta":{"content":"Good"}}]}\n\n', () => res.destroy());
+    });
+    cutOff.listen(0, "127.0.0.1");
+    await once(cutOff, "listening");
+    const cutOffAudits: GraceCloudLlmAuditEvent[] = [];
+    const liveCloud = await createGraceCloudEmulator({
+      llmUpstream: { mode: "cerebras-live", baseUrl: `http://127.0.0.1:${String((cutOff.address() as AddressInfo).port)}/v1` },
+      onLlmAudit: (event) => {
+        cutOffAudits.push(event);
+      },
+    });
+    try {
+      const broken = await fetch(`${liveCloud.origin}/api/v1/chat/completions`, {
+        method: "POST",
+        headers: { "content-type": "application/json", authorization: `Bearer ${emulators.defaultSessionToken}` },
+        body: JSON.stringify({ stream: true, messages: [{ role: "user", content: "Good morning" }] }),
+      });
+      expect(broken.status).toBe(200);
+      await expect(broken.text()).rejects.toThrow();
+      expect((await fetch(`${liveCloud.origin}/api/health`)).status).toBe(200);
+      expect(cutOffAudits).toMatchObject([{ streamed: true, rawAssistantText: "Good" }]);
+    } finally {
+      await liveCloud.stop();
+      cutOff.close();
+    }
 
     const decision = (await (
       await fetch(`${base}/api/v1/decisions`, {
