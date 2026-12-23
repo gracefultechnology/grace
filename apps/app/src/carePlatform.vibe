@@ -94,6 +94,7 @@ import {
   type LiveKitConnection,
   type RideBookingDraft,
   type RunCareEffect,
+  ReminderTooLate,
   type VideoClipInfo,
   primaryHelperNameOf,
   resolveCircleMemberId,
@@ -570,6 +571,7 @@ function parseHydratedReminders(remindersPayload: Record<string, unknown> | unde
       timeLabel,
       startDate: typeof item.startDate === "string" ? item.startDate : Number.isFinite(instant) ? reminderDate(dayOf(instant)) : date,
       ...(typeof item.startDate === "string" || Number.isFinite(instant) ? {} : { startDateGuessed: true }),
+      ...(typeof item.countsFrom === "number" && Number.isSafeInteger(item.countsFrom) ? { countsFrom: item.countsFrom } : {}),
       outcomeDate: outcome === "Upcoming" ? undefined : typeof item.outcomeDate === "string" ? item.outcomeDate : date,
       notes: typeof item.notes === "string" ? item.notes : "",
       snoozedUntilIso: deadline,
@@ -1469,8 +1471,9 @@ export const carePlatform = (
 
     const run: RunCareEffect = (action, refusalNotice = "That action isn’t available right now") =>
       gate.withPermits(1)(effect {
-        const ok = Effect.as(action(), true) catch () => false
-        return try refresh(ok ? null : refusalNotice)
+        const notice = Effect.as(action(), null) catch (error) =>
+          error instanceof ReminderTooLate ? "That time has passed. Choose a later one." : refusalNotice
+        return try refresh(notice)
       })
 
     function buildHandlers(d: CareDomain) {

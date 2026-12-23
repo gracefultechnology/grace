@@ -340,6 +340,8 @@ it("Home shows her tablet's reminder, then Done, then missed with a row, and not
   await expect.element(today.getByRole("button", { name: /Morning walk.*8:00 AM/ })).toBeVisible();
   await refresh({ timeIso: "7 am" });
   await expect.element(today.getByRole("button", { name: /Morning walk.*7:00 AM/ })).toBeVisible();
+  await refresh({ startDate: "2026-12-07", countsFrom: Date.parse("2026-12-07T14:00:00Z") });
+  await expect.element(today.getByText("Nothing on today")).toBeVisible();
   await refresh({ outcomeDate: "2026-12-07", snoozes: 1, snoozedUntilIso: "2026-12-07T14:20:00Z" });
   await expect.element(today.getByText("Asks again · 9:20 AM")).toBeVisible();
   await refresh({ outcomeDate: "2026-12-07", done: true, outcome: "Done" });

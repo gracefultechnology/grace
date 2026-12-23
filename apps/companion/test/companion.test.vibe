@@ -2327,6 +2327,34 @@ it.effect(
         try shell.editReminder({ ...asked, id: "told", tellFamily: false })
         try shell.editReminder({ ...asked, id: "told" })
         try Effect.try(() => assert.deepStrictEqual(saves(), ["true", "false", "false", "true", "false", "false"]))
+
+        // spec/app/calendar.md, "An occurrence not answered within the hour is missed, and the family hears only of one they asked to"
+        const evening = Date.parse("2026-12-08T01:00:30Z")
+        const walk = { id: "walk", title: "Walk", timeIso: "3:00 pm", startDate: "2026-12-06", recurrence: "Daily", outcomeDate: "2026-12-07", outcome: "Done" }
+        try TestClock.setTime(evening)
+        try sync(() => { alerted.reminders = { revision: 3, tabletDay: "2026-12-07", tabletZone: "America/New_York", reminders: [walk] } })
+        try shell.hydrateFromEnclave()
+        const sent = alerted.bodies.length
+        const once = { title: "Call Anna", repeats: "Once" as const, startDate: "2026-12-07" }
+        const late = [
+          try refusal(shell.createReminder({ ...once, time: "19:00" })),
+          try refusal(shell.createCalendarEvent({ ...once, kind: "Reminder", place: "", graceTells: false, date: once.startDate, time: "19:00" })),
+          try refusal(shell.editReminder({ ...once, id: "walk", time: "19:00" })),
+        ]
+        const refusedSends = alerted.bodies.length - sent
+        try shell.editReminder({ id: "walk", title: "Walk", time: "14:30", repeats: "Daily" })
+        const earlier = JSON.stringify(alerted.bodies.at(-1))
+        try shell.editReminder({ id: "walk", title: "Walk", time: "21:00", repeats: "Daily" })
+        const later = JSON.stringify(alerted.bodies.at(-1))
+        try shell.createReminder({ title: "Feed the cat", repeats: "Daily", startDate: "2026-12-07", time: "09:00" })
+        const added = JSON.stringify(alerted.bodies.at(-1))
+        try Effect.try(() => {
+          assert.deepStrictEqual(late, Array.from({ length: 3 }, () => "That time has passed. Choose a later one."))
+          assert.strictEqual(refusedSends, 0)
+          assert.match(earlier, /"outcome":"Done"/)
+          assert.notMatch(later, /"outcome":"Done"/)
+          for (const body of [earlier, later, added]) assert.match(body, new RegExp(`"countsFrom":${evening - 30_000}`))
+        })
       }
 
       const helperFixture = enclaveFixture()

@@ -3,8 +3,8 @@ import type * as KeyValueStore from "effect/persistence/KeyValueStore"
 import { mayChooseTellFamily, type FamilyAlerts } from "../../gen/app__calendar.ts"
 import { dayOf } from "../calendarWindow.vibe"
 import type { EnclaveSyncClient } from "../enclaveClient.vibe"
-import { answerReminder, clearedAnswer, reminderClock, reminderDate, reminderDay, reminderMinutes, reminderOn, reminderPlanKey, type NewReminderInput, type ReminderAction, type TabletReminder, type WaitingReminder } from "./reminders.ts"
-import type { RefreshCare, RunCareEffect } from "./model.vibe"
+import { answerAfterMove, answerReminder, clearedAnswer, reminderClock, reminderDate, reminderDay, reminderMinutes, reminderOn, reminderPlanKey, reminderTooLate, wholeMinute, type NewReminderInput, type ReminderAction, type TabletReminder, type WaitingReminder } from "./reminders.ts"
+import { ReminderTooLate, type RefreshCare, type RunCareEffect } from "./model.vibe"
 import type { WaitingReminders } from "./waitingReminders.vibe"
 
 const localKey = "calendar/tablet-reminders"
@@ -12,7 +12,7 @@ export const savedDay = Schema.String.check(Schema.makeFilter((value) => reminde
 const time = Schema.String.check(Schema.makeFilter((value) => reminderMinutes(value) !== undefined))
 export const savedReminder = Schema.Struct({
   id: Schema.NonEmptyString, planId: Schema.NonEmptyString, title: Schema.NonEmptyString, timeLabel: time,
-  startDate: savedDay, startDateGuessed: Schema.optionalKey(Schema.Boolean), outcomeDate: Schema.optionalKey(savedDay), notes: Schema.optionalKey(Schema.String), photoRef: Schema.optionalKey(Schema.String),
+  startDate: savedDay, startDateGuessed: Schema.optionalKey(Schema.Boolean), countsFrom: Schema.optionalKey(Schema.Int), outcomeDate: Schema.optionalKey(savedDay), notes: Schema.optionalKey(Schema.String), photoRef: Schema.optionalKey(Schema.String),
   recurrence: Schema.Literals(["Once", "Daily", "OnDays"]), days: Schema.Array(Schema.Int), tellFamily: Schema.Boolean,
   outcome: Schema.Literals(["Upcoming", "Done", "Skipped", "Snoozed", "Reminded", "Missed"]),
   snoozes: Schema.Int, snoozedUntilLabel: Schema.String, doneAtLabel: Schema.String, markedByCaregiver: Schema.Boolean,
@@ -35,7 +35,7 @@ export const familyAlertsIn = (payload: Record<string, unknown>): FamilyAlerts =
 
 export function serializedReminder(r: TabletReminder) {
   return {
-    id: r.id, title: r.title, timeIso: r.timeLabel, startDate: r.startDate, history: r.history, photoRef: r.photoRef,
+    id: r.id, title: r.title, timeIso: r.timeLabel, startDate: r.startDate, countsFrom: r.countsFrom, history: r.history, photoRef: r.photoRef,
     recurrence: r.recurrence, days: r.days.map(String), tellFamily: r.tellFamily, notes: r.notes,
     ...(r.outcomeDate ? { outcomeDate: r.outcomeDate, done: r.outcome === "Done", outcome: r.outcome,
       snoozes: r.snoozes, snoozedUntilIso: r.snoozedUntilIso } : {}),
@@ -113,8 +113,9 @@ export function reminderPlans(
     const now = try Clock.currentTimeMillis
     const fields = try sync(() => checked(input, reminderDate(dayOf(now))))
     if (!fields) throw new InvalidReminder()
+    if (try sync(() => reminderTooLate(fields, now))) throw new ReminderTooLate()
     const id = proposedId ?? `rem-${now.toString(36)}-${(try Random.nextInt).toString(36)}`
-    return { ...fields, ...clearedAnswer, id, planId: `plan-${id}` }
+    return { ...fields, ...clearedAnswer, id, planId: `plan-${id}`, countsFrom: try sync(() => wholeMinute(now)) }
   }
 
   effect function told(wanted: boolean, telling: boolean) {
@@ -151,8 +152,11 @@ export function reminderPlans(
       if (!fields) throw new InvalidReminder()
       const changed = fields.recurrence !== current.recurrence || fields.startDate !== current.startDate ||
         (try sync(() => reminderMinutes(fields.timeLabel) !== reminderMinutes(current.timeLabel))) || fields.days.join() !== current.days.join()
+      if (changed && (try sync(() => reminderTooLate(fields, now)))) throw new ReminderTooLate()
+      const moved = { ...current, ...fields, countsFrom: try sync(() => wholeMinute(now)) }
       const next = {
-        ...current, ...fields, tellFamily: try told(fields.tellFamily, current.tellFamily), ...(changed ? clearedAnswer : {}),
+        ...(changed ? { ...moved, ...(try sync(() => answerAfterMove(current, moved))) } : { ...current, ...fields }),
+        tellFamily: try told(fields.tellFamily, current.tellFamily),
         ...(fields.startDate === current.startDate ? {} : { startDateGuessed: false }),
       }
       try save(list.map((r) => r === current ? next : r), { kind: "edit", id, before: current, after: next, at: now }, next)

@@ -199,6 +199,7 @@ export interface CompanionReminder {
   readonly title: string;
   readonly time: string;
   readonly startDate?: string;
+  readonly countsFrom?: number;
   readonly outcomeDate?: string;
   readonly history?: Readonly<Record<string, "Done" | "Skipped" | "Missed">>;
   readonly repeats: ReminderRepeat;

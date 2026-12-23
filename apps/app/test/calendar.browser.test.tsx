@@ -858,7 +858,7 @@ function localReminderClock(minute = 8 * 60) {
 
 // spec/app/calendars.md, "A reminder Grace is asking about shows in Today as not added yet, and counts for nothing until it is saved"; spec/app/calendar.md, "Story: Be reminded at the time and say I did it"
 it("Grace offers a dated reminder for review and keeps only a confirmed weekday plan", async () => {
-  const { open } = localReminderClock();
+  const { open, now } = localReminderClock();
   const runtime = open();
   const view = tabletView(runtime);
   onTestFinished(view.dispose);
@@ -891,8 +891,44 @@ it("Grace offers a dated reminder for review and keeps only a confirmed weekday 
   expect(await runtime.runPromise(care.snapshot())).toMatchObject({
     reminderDraft: null, reminders: [{ title: "Bring library books", timeLabel: "14:15", startDate: "2032-02-29", recurrence: "OnDays", days: [1, 4], notes: "At the front desk" }],
   });
-  await expect.element(page.getByRole("region", { name: "Other reminders" }).getByText("Bring library books")).toBeVisible();
-}, 30_000);
+  const others = page.getByRole("region", { name: "Other reminders" });
+  await expect.element(others.getByText("Bring library books")).toBeVisible();
+
+  // spec/app/calendar.md, "An occurrence not answered within the hour is missed, and the family hears only of one they asked to"
+  const read = async (title: string, on = runtime) => (await on.runPromise(Effect.flatMap(CarePlatform, (platform) => platform.snapshot()))).reminders.find((item) => item.title === title);
+  await click("Add");
+  await act(() => userEvent.fill(page.getByLabelText("What"), "Feed the cat"));
+  await act(() => userEvent.fill(page.getByLabelText("Time", { exact: true }), "7 am"));
+  await act(() => userEvent.click(page.getByRole("radio", { name: "Once" })));
+  await expect.element(page.getByText("That time has passed. Choose a later one.")).toBeVisible();
+  await expect.element(page.getByRole("button", { name: "Save reminder" })).toBeDisabled();
+  await act(() => userEvent.click(page.getByRole("radio", { name: "Every day" })));
+  await click("Save reminder");
+  await expect.element(others.getByText(/^Every day at 7:00 am/)).toBeVisible();
+  expect(await read("Feed the cat")).toMatchObject({ timeLabel: "7:00 am", outcome: "Upcoming" });
+  expect(await ask({ timeLabel: "7:00 am" })).toMatchObject([{ outcome: "OwnerRefused" }]);
+
+  const nap = { title: "Rest a while", recurrence: "Daily" as const, tellFamily: false };
+  await act(() => runtime.runPromise(care.addTabletReminder({ ...nap, timeLabel: "8:01 am" })));
+  vi.setSystemTime(now + 60_000);
+  await act(() => runtime.runPromise(TestClock.adjust("1 minute")));
+  await expect.poll(async () => (await read(nap.title))?.outcome).toBe("Reminded");
+  const id = (await read(nap.title))?.id ?? "";
+  await act(() => runtime.runPromise(care.markReminderDone(id)));
+  await act(() => runtime.runPromise(care.editTabletReminder(id, { ...nap, timeLabel: "8:00 am" })));
+  expect(await read(nap.title)).toMatchObject({ timeLabel: "8:00 am", outcome: "Done" });
+  await view.dispose();
+  for (const [minutes, cat] of [[180, "Upcoming"], [23 * 60, "Reminded"]] as const) {
+    vi.setSystemTime(now + minutes * 60_000);
+    const later = open(now + minutes * 60_000);
+    const opened = tabletView(later);
+    onTestFinished(opened.dispose);
+    await opened.render();
+    await expect.poll(async () => (await read("Feed the cat", later))?.outcome).toBe(cat);
+    expect((await read(nap.title, later))?.outcome).toBe(minutes === 180 ? "Done" : "Upcoming");
+    await opened.dispose();
+  }
+}, 60_000);
 
 // spec/app/calendars.md, "Week and Month follow the tablet’s calendar, and every shown calendar fills the chosen days"
 // spec/app/setup.md, "Story: Read the Google mail and calendar I connected"

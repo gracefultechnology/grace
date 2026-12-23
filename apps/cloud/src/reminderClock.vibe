@@ -80,7 +80,7 @@ function occurrences(plans: readonly ReminderItem[], timeZone: string, now: numb
       const occurrence = Option.getOrUndefined(DateTime.makeZoned(date + at * minute, { timeZone, adjustForTimeZone: true }))
       if (!occurrence || DateTime.formatIsoDate(occurrence) !== iso) continue
       const due = DateTime.toEpochMillis(occurrence)
-      if (now - due >= alertLimit) continue
+      if (now - due >= alertLimit || due < (plan.countsFrom ?? 0)) continue
       const snoozed = same && plan.snoozedUntilIso ? Date.parse(plan.snoozedUntilIso) : 0
       const ready = Math.max(due + delay, Number.isFinite(snoozed) ? snoozed : 0)
       items.push({ plan: plan.id, due, ready })
