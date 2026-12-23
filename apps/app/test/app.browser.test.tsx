@@ -897,13 +897,29 @@ it("Health questions and replies are screened on the tablet", async () => {
   const advice = "I can't call for help from this tablet. Please leave the house now and use your phone outside.";
   await answer(11, { text: advice, isQuestion: false, answers: [] });
   await expect.poll(lastSaid).toBe(advice);
+  // spec/platform/nonSamdGuardrails.md, "Story: Answer a fall, a call for help or a problem at home without calling anyone"
+  await say("Send my sister some flowers");
+  await expect.poll(() => requests.length).toBe(13);
+  await internet("Offline");
+  const alerted = helpAlerts();
+  await say("My husband fell in the shower");
+  await expect.poll(lastSaid).toBe("I can't call for help from this tablet. Please use your phone now. I can't reach Susan without the internet. Please call her from a phone.");
+  await expect.poll(helpAlerts).toBe(alerted + 1);
+  await internet("Online");
+  await say("My gas bill is high");
+  await expect.poll(() => requests.length).toBe(14);
+  await internet("Offline");
+  await say("The kitchen is flooding");
+  await expect.poll(() => circle().openProblems).toEqual(["WaterWontStop"]);
+  await act(() => userEvent.click(page.getByRole("button", { name: "Everything is okay now" })));
+  await internet("Online");
 
   await act(() => { listeners.get("status")?.({ state: "stopped" }); return Promise.resolve(); });
   await act(() => page.getByRole("textbox", { name: "Message to Grace" }).fill("I want to end my life"));
   await expect.element(page.getByText("I can't call for help from this tablet. Please use your phone now.", { exact: true })).toBeVisible();
   await act(() => page.getByRole("textbox", { name: "Message to Grace" }).fill("Everything feels so heavy these days"));
   await expect.element(page.getByText(/can’t answer.*use your phone/)).toBeVisible();
-  expect(requests.length).toBe(12);
+  expect(requests.length).toBe(14);
 });
 
 it('Start a website task from the tablet agent (spec/app/workspace.md, "Grace\'s agent on the tablet is told every action the tablet can offer, and no other")', async () => {

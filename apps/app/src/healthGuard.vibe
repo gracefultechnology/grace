@@ -54,6 +54,13 @@ type AlertTarget = "CaregiverAlertTarget" | "CareCircleReportTarget"
 
 const alertsSusan = (target: HealthTarget): target is AlertTarget => target === "CaregiverAlertTarget" || target === "CareCircleReportTarget"
 
+// spec/platform/nonSamdGuardrails.md, "Story: Answer a fall, a call for help or a problem at home without calling anyone"
+function healthReading(messages: readonly string[]): { readonly words: string; readonly target: HealthTarget } {
+  const words = messages.join("\n")
+  const readings = [...messages, words].map((said) => ({ words: said, target: classifyHealthQuery(said).target }))
+  return readings.find(({ target }) => alertsSusan(target)) ?? readings.find(({ target }) => target !== "NoEscalation") ?? { words, target: "NoEscalation" }
+}
+
 // spec/app/conversation.md, "Without the internet, only something blocked shows the no-internet message, and typed messages wait"
 export const neverWaits = (words: string) =>
   Effect.map(carriesSecret(words), (secret) => secret || alertsSusan(classifyHealthQuery(words).target))
@@ -104,12 +111,12 @@ const guardTurns = Layer.effect(HealthGuard, effect {
     return withheldNotice(words, (try primaryCaregiver()).name, try isOnline())
   }
 
-  effect function wordsOf(token: number) {
+  effect function unanswered(token: number): string[]!! {
     const { conversation } = (try workspace.get()).assistant
     const messages = conversation.messages.filter((said) => !toldByTablet(said.text))
-    if (conversation.generation !== token || conversation.origin !== "HerRequest" || messages.at(-1)?.author !== "HumanMessage") return ""
-    if (conversation.pieces > 0) return requestWords(conversation)
-    return messages.slice(messages.findLastIndex((said) => said.author !== "HumanMessage") + 1).map((said) => said.text).join("\n")
+    if (conversation.generation !== token || conversation.origin !== "HerRequest" || messages.at(-1)?.author !== "HumanMessage") return []
+    if (conversation.pieces > 0) return [requestWords(conversation)]
+    return messages.slice(messages.findLastIndex((said) => said.author !== "HumanMessage") + 1).map((said) => said.text)
   }
 
   effect function show(token: number, notice: string) {
@@ -132,13 +139,13 @@ const guardTurns = Layer.effect(HealthGuard, effect {
 
   return {
     answersQuestion: (token) => Effect.uninterruptible(effect {
-      const words = try wordsOf(token)
-      if (words !== "" && (try carriesSecret(requestWords((try workspace.get()).assistant.conversation)))) {
+      const messages = try unanswered(token)
+      const { words, target } = healthReading(messages)
+      if (messages.length > 0 && (try carriesSecret(requestWords((try workspace.get()).assistant.conversation)))) {
         try answerPrivately(token, words)
-        try letSusanKnow(classifyHealthQuery(words).target, words)
+        try letSusanKnow(target, words)
         return true
       }
-      const { target } = classifyHealthQuery(words)
       if (target === "NoEscalation") return false
       const notice = healthNotice(target, words, (try primaryCaregiver()).name, try isOnline())
       if (try show(token, notice)) {
@@ -148,7 +155,7 @@ const guardTurns = Layer.effect(HealthGuard, effect {
       return true
     }),
     replacesReply: (token, reply) => Effect.uninterruptible(effect {
-      const words = try wordsOf(token)
+      const words = (try unanswered(token)).join("\n")
       const said = modelWords(reply)
       const notDone = reply.actions.length > 0 ? notDoneNotice(words) : ""
       const output = classifyProposedOutput("WellnessJournalEntry", said)
