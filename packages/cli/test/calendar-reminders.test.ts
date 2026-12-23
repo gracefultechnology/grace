@@ -514,3 +514,48 @@ test("A saved reply opens and sends after the email it answers is deleted foreve
     await app.locator('[data-ax^="mopen:"]').filter({ hasText: "Re: Photos from Lily’s recital" }).waitFor();
   });
 }, 120_000);
+
+// spec/app/calendar.md, "Story: Keep repeating entries distinct"
+// spec/app/calendar.md, "Deleting an occurrence requires confirmation and leaves payment records alone"
+test("Delete only this one takes off the date she opened and leaves the others", async () => {
+  await inPrototype({ ...morning, fixedTimeUtc: "2026-12-22T09:45:00Z" }, async (page) => {
+    const app = page.locator("#apg");
+    const row = app.locator('[data-ax^="ev:"]').filter({ hasText: "Bridge club" });
+    const nothing = app.getByText("Nothing planned", { exact: true });
+    const deleteOpened = async (shown: string) => {
+      await app.getByText(shown).waitFor();
+      await tap(page, "Delete");
+      await page.locator("#axScrim").getByText(shown).waitFor();
+      await tapInBox(page, "Delete only this one");
+      await app.getByRole("button", { name: "Next week" }).waitFor();
+    };
+    const goTo = async (steps: number, day: string) => {
+      for (let step = 0; step < Math.abs(steps); step++) await tap(page, steps > 0 ? "Next week" : "Previous week");
+      await app.getByRole("heading", { name: day, exact: true }).waitFor();
+    };
+    await openApp(page, "calendar");
+    await page.locator("#awin").getByRole("button", { name: "Add", exact: true }).click();
+    await app.locator('[data-axin="title"]').fill("Bridge club");
+    await tap(page, "Every week");
+    await page.locator("#awin").getByRole("button", { name: "Save", exact: true }).click();
+    await goTo(2, "Tuesday, January 5");
+    await row.first().click();
+    await deleteOpened("Tuesday, January 5");
+    await nothing.waitFor();
+    await goTo(1, "Tuesday, January 12");
+    expect(await nothing.count()).toBe(0);
+    await goTo(-2, "Tuesday, December 29");
+    expect(await nothing.count()).toBe(0);
+    await goTo(-1, "Today");
+    expect(await nothing.count()).toBe(0);
+    await row.last().click();
+    await deleteOpened("Tuesday, December 29");
+    expect(await nothing.count()).toBe(0);
+    await row.first().click();
+    await deleteOpened("Tuesday, December 22");
+    await nothing.waitFor();
+    expect(await row.count()).toBe(0);
+    await goTo(3, "Tuesday, January 12");
+    expect(await nothing.count()).toBe(0);
+  });
+}, 120_000);

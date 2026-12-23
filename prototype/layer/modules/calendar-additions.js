@@ -213,6 +213,8 @@ function arrangementOf(event) {
   return null;
 }
 
+const laterOne = (event) => event.repeat !== 'Never' && !sameD(G.shownDay(event), event.day);
+
 function paintDeleteDialog() {
   const event = X.cal.dlg && eventOf(X.cal.dlg);
   const dialog = event && $('axScrim').querySelector('.a-dlg');
@@ -220,7 +222,7 @@ function paintDeleteDialog() {
   if (!plan || dialog.dataset.gxArranged) return;
   dialog.dataset.gxArranged = '1';
   const said = dialog.querySelector('.a-b');
-  if (said) said.insertAdjacentHTML('afterend', `<div class="a-b" data-t="cal-delete-also" style="margin-top:8px">${esc(plan.line)}</div>`);
+  if (said) said.insertAdjacentHTML('afterend', `<div class="a-b" data-t="cal-delete-also" style="margin-top:8px">${esc(laterOne(event) ? `If you delete every one: ${plan.line}` : plan.line)}</div>`);
   dialog.querySelectorAll('[data-ax^="delall:"], [data-ax^="delone:"]').forEach((button) => {
     button.dataset.ax = `gx-cal-delete:${event.id}:${button.dataset.ax.startsWith('delone') ? 'one' : 'all'}`;
     if (plan.kind === 'ride' && /Delete it$/.test(button.textContent)) button.lastChild.textContent = plan.offline ? 'Delete the appointment only' : plan.both ? 'Delete and cancel rides' : 'Delete and cancel ride';
@@ -308,11 +310,9 @@ LAYER.act('cal-delete', (value) => {
   const [id, mode] = value.split(':');
   const event = eventOf(Number(id));
   if (!event) return;
-  const plan = arrangementOf(event);
-  if (mode === 'one' && event.repeat !== 'Never') {
-    event.skip = (event.skip || []).concat([+X.cal.sel]);
-    event.day = G.addD(event.day, event.repeat === 'Every week' ? 7 : 30);
-  } else X.cal.events = X.cal.events.filter((entry) => entry.id !== event.id);
+  const plan = mode === 'one' && laterOne(event) ? null : arrangementOf(event);
+  if (mode === 'one' && event.repeat !== 'Never') G.deleteOne(event);
+  else X.cal.events = X.cal.events.filter((entry) => entry.id !== event.id);
   X.cal.dlg = null;
   X.cal.detail = null;
   LAYER.dropHeld((notice) => notice.eventId === event.id);
