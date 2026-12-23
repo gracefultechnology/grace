@@ -491,3 +491,26 @@ test("Editing an appointment keeps how long it is, on the tablet and from Susan'
     await app.getByText("12 pm to 1:30 pm").waitFor();
   });
 }, 120_000);
+
+// spec/app/email.md, "Story: Write or reply and confirm before sending"
+test("A saved reply opens and sends after the email it answers is deleted forever", async () => {
+  await inPrototype(morning, async (page) => {
+    const app = page.locator("#apg");
+    const tapAbove = (name: string) => page.locator("#awin").getByRole("button", { name, exact: true }).first().click();
+    await openApp(page, "email");
+    await app.locator('[data-t="m-susan"]').click();
+    await tapAbove("Reply");
+    await app.locator('[data-axin="body"]').fill("She played beautifully!");
+    await tapAbove("Back");
+    await tapAbove("Delete");
+    await app.locator('[data-ax="folder:trash"]').click();
+    await app.locator('[data-t="m-susan"]').click();
+    await tapAbove("Delete forever");
+    await app.locator('[data-ax="folder:draft"]').click();
+    await app.locator('[data-ax^="mopen:"]').click();
+    await expect.poll(() => app.locator('[data-axin="body"]').inputValue()).toBe("She played beautifully!");
+    await app.locator('[data-t="send"]').click();
+    await app.locator('[data-ax="folder:sent"]').click();
+    await app.locator('[data-ax^="mopen:"]').filter({ hasText: "Re: Photos from Lily’s recital" }).waitFor();
+  });
+}, 120_000);
