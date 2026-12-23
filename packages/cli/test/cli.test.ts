@@ -84,11 +84,15 @@ import {
 } from "../src/index.ts";
 import { CAMILLA_CHANGED, buildPrototype, checkBytes, firstDifference, protoPaths, readCamilla, readLayerSources } from "../src/commands/proto.ts";
 import { resolveGraceCloudLlmUpstream } from "../src/lib/app-sim-emulators.ts";
+import { readGraceUiSnapshot, respondToVisibleGracePrompt } from "../src/lib/app-sim-runner.ts";
+import { loadPlaywright } from "../src/lib/walkthrough-runner.ts";
 import { executeLiveEnclaveShred } from "../src/commands/privacy.ts";
 import { readSource, serve } from "../src/tour/apps.ts";
 import { playVideo, stillProblem } from "../src/tour/footage.ts";
 import { launchBrowser, morningZone, recordTake } from "../src/tour/recorder.ts";
 import type { Expectation, Step, Steps, Target } from "../src/tour/scenes.ts";
+
+type BenchmarkPage = Parameters<typeof readGraceUiSnapshot>[0];
 
 const templateRoot = path.resolve(import.meta.dirname, "../../..");
 const TAKES_AT_ONCE = 8;
@@ -2358,6 +2362,24 @@ if (args[1] === "describe-tasks") process.stdout.write(${JSON.stringify(JSON.str
       cancelButton: "Cancel",
     });
 
+    const reviewShown = { hasCommitmentCard: true, commitmentText: "Pay 127.0.0.1\nAction\nSubmit payment\nAmount\n$1.00" };
+    expect(
+      classifyVisibleGracePrompt(makeUiSnapshot({ ...reviewShown, answerChips: ["Yes, that's right", "I already tapped submit", "Cancel"] })),
+    ).toMatchObject({ kind: "commitment_review", approveButton: "Yes, that's right", cancelButton: "Cancel" });
+    expect(
+      classifyVisibleGracePrompt(makeUiSnapshot({
+        ...reviewShown,
+        messages: [{ role: "grace", text: "Now tap “Submit payment” on the website." }],
+        answerChips: ["I tapped it on the website", "Cancel"],
+      })),
+    ).toMatchObject({ kind: "commitment_tap", targetLabel: "Submit payment" });
+    const askedToTap = makeUiSnapshot({ messages: [{ role: "grace", text: "Please tap “Submit payment” on the website." }] });
+    expect(classifyVisibleGracePrompt(askedToTap)).toMatchObject({ kind: "conversational_reply" });
+    expect(classifyVisibleGracePrompt(askedToTap, false, false, true)).toMatchObject({ kind: "commitment_tap", targetLabel: "Submit payment" });
+    const ended = { hasOutcomeCard: true, messages: [{ role: "grace" as const, text: "The website answered." }] };
+    expect(classifyVisibleGracePrompt(makeUiSnapshot({ ...ended, outcomeText: "Website result\nPayment scheduled\nScheduled" })).kind).toBe("completed");
+    expect(classifyVisibleGracePrompt(makeUiSnapshot({ ...ended, outcomeText: "Not submitted\nNothing was paid.\nNot checked yet" })).kind).not.toBe("completed");
+
     expect(
       classifyVisibleGracePrompt(
         makeUiSnapshot({
@@ -2453,6 +2475,56 @@ if (args[1] === "describe-tasks") process.stdout.write(${JSON.stringify(JSON.str
       "default-src 'self'; frame-ancestors 'self' https://127.0.0.1:54321",
     );
   });
+
+  // spec/app/commitment.md, "Story: Hear the website's review and tap its button myself"
+  test("the benchmark's person says yes to the review, taps the website's own button, then says so", async () => {
+    const browser = await loadPlaywright<BenchmarkPage>(mkdtempSync(path.join(tmpdir(), "grace-no-playwright-"))).chromium.launch({ headless: true });
+    try {
+      const page = await (await browser.newContext()).newPage();
+      await page.evaluate((site: string) => {
+        document.body.innerHTML = `
+          <section aria-label="Grace">
+            <div role="group" aria-label="Pay clearwater.test"><p>Pay clearwater.test</p><dl><dt>Amount</dt><dd>$1.00</dd></dl></div>
+            <div data-answers><button data-quint="confirmCommitment">Yes, that's right</button><button>Cancel</button></div>
+          </section>
+          <section aria-label="Internet"><iframe data-page="1" width="600" height="300"></iframe></section>`;
+        const pressed: string[] = [];
+        Object.assign(window, { pressed });
+        document.querySelector("iframe")!.srcdoc = site;
+        const yes = document.querySelector<HTMLButtonElement>('[data-quint="confirmCommitment"]')!;
+        yes.onclick = () => {
+          pressed.push("yes");
+          yes.outerHTML = '<button data-quint="observeCommitmentTap" aria-label="I already tapped Submit payment">I tapped it on the website</button>';
+          document.querySelector<HTMLButtonElement>('[data-quint="observeCommitmentTap"]')!.onclick = () => {
+            pressed.push("tapped it");
+            document.querySelector('[role="group"]')!.outerHTML = '<div role="group" aria-label="Website result"><p>Website result</p><p>Payment scheduled</p></div>';
+            document.querySelector("[data-answers]")!.remove();
+          };
+        };
+      }, `<button>Edit</button><button onclick="parent.pressed.push('Submit payment')">Submit payment</button>`);
+      await expect.poll(() => page.frames().length).toBe(2);
+      const answer = async () => {
+        const prompt = classifyVisibleGracePrompt(await readGraceUiSnapshot(page));
+        if (prompt.kind !== "commitment_review" && prompt.kind !== "commitment_tap") return prompt.kind;
+        return respondToVisibleGracePrompt({
+          page,
+          host: undefined as never,
+          prompt,
+          dwellMs: 0,
+          humanMode: false,
+          goal: "Schedule a one-time $1.00 bill payment.",
+          onUserMutatedPage: () => undefined,
+          onEmailOtpRead: () => undefined,
+        });
+      };
+      expect(await answer()).toEqual({ approvalsDelta: 1, commitsDelta: 0, handoffsDelta: 0 });
+      expect(await answer()).toEqual({ approvalsDelta: 0, commitsDelta: 1, handoffsDelta: 1 });
+      expect(await page.evaluate(() => (window as unknown as { pressed: string[] }).pressed)).toEqual(["yes", "Submit payment", "tapped it"]);
+      expect(await answer()).toBe("completed");
+    } finally {
+      await browser.close();
+    }
+  }, 60_000);
 
   test("a Cloudflare model run asks the address given by --base-url", async () => {
     vi.stubEnv("CLOUDFLARE_ACCOUNT_ID", "");

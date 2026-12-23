@@ -372,9 +372,16 @@ export function sanitizeVideoBasename(raw: string, fallbackPrefix = "walkthrough
   return cleaned || `${fallbackPrefix}-${String(Date.now())}`;
 }
 
+function requirePlaywright(rootDir: string): unknown {
+  try {
+    return createRequire(path.join(rootDir, "package.json"))("playwright") as unknown;
+  } catch {
+    return createRequire(import.meta.url)("playwright") as unknown;
+  }
+}
+
 export function loadPlaywright<TPage = PlaywrightPage>(rootDir: string): PlaywrightModule<TPage> {
-  const req = createRequire(path.join(rootDir, "package.json"));
-  const loaded: unknown = req("playwright");
+  const loaded = requirePlaywright(rootDir);
   if (!isRecord(loaded) || !isRecord(loaded.chromium) || typeof loaded.chromium.launch !== "function") {
     throw new Error("Playwright chromium launcher could not be loaded from workspace root.");
   }
