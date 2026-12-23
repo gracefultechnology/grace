@@ -487,10 +487,12 @@ it('Enable or disable local PII redaction and load or unload its model', async (
   await click("Send");
   await expect.poll(() => device.requests.length).toBe(3);
   expect(sentTurn(device.requests[2].body).said).toBe(`Use ${KNOWN_SECRET_PLACEHOLDER} and reference ${KNOWN_SECRET_PLACEHOLDER}`);
-  await act(() => userEvent.type(page.getByRole("textbox", { name: "Message to Grace" }), "My SSN is 123-45-6789"));
-  await click("Send");
-  await expect.element(page.getByText(privateNotice)).toBeVisible();
-  expect(device.requests.length).toBe(3);
+  for (const [at, said] of ["My SSN is 123-45-6789", "My social is 123456789"].entries()) {
+    await act(() => userEvent.type(page.getByRole("textbox", { name: "Message to Grace" }), said));
+    await click("Send");
+    await expect.poll(() => page.getByText(privateNotice).elements().length).toBe(at + 1);
+    expect(device.requests.length).toBe(3);
+  }
 
   await click("Close Grace");
   await click("Settings");
