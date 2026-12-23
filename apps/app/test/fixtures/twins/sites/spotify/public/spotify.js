@@ -698,7 +698,7 @@ function renderFooter() {
           <div style="font-size:12px;font-weight:700;text-transform:uppercase;letter-spacing:0.06em;">Preview of Spotify</div>
           <div style="font-size:15px;">Sign up to get unlimited songs and podcasts with occasional ads.</div>
         </div>
-        <a class="sp-btn-white" href="/login?continue=${encodeURIComponent(location.pathname)}">Log in</a>
+        <a class="sp-btn-white" href="/login?continue=${encodeURIComponent(location.pathname + location.search)}">Log in</a>
       </footer>
     `;
     return;
@@ -796,6 +796,10 @@ function renderRoute() {
   const path = location.pathname;
   document.getElementById('home-btn').setAttribute('aria-current', path === '/' ? 'page' : 'false');
   renderSidebar();
+  if (!app.state.signedIn) {
+    renderNavRight();
+    renderFooter();
+  }
   if (path === '/search') return renderSearch('');
   if (path.startsWith('/search/')) return renderSearch(decodeURIComponent(path.slice('/search/'.length)));
   if (path.startsWith('/playlist/')) return renderPlaylistPage(path.slice('/playlist/'.length));
