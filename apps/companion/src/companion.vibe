@@ -413,6 +413,7 @@ const companionShellLive = (bridge: CompanionNativeBridge, enablePolling: boolea
               try pairingActions.recheckIdentity()
               try pairingActions.pollPairingApproval()
               try operatorAndHydration.hydrateFromEnclave()
+              try pairingActions.keepRegisteredForAlerts()
             },
           ),
           Schedule.spaced("15 seconds"),

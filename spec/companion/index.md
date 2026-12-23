@@ -473,7 +473,7 @@ pure def stepPhotoSavedOnlyWhenStored(before: CompanionPairing, via: str, after:
 
 ### Notifications are on only when the phone's own system granted them
 
-The notifications page asks the phone's system. The Companion says notifications are on only when the system reports the permission granted; Not now, or a refusal, still finishes pairing with them off.
+The notifications page asks the phone's system. The Companion says notifications are on only when the system reports the permission granted; Not now, or a refusal, still finishes pairing with them off. While the system allows them, the app gives the household this phone's current alert address each time it is opened or signed in to, and tries again until the household has it. While the household does not have it, My page says this phone isn't getting alerts and offers **Turn on notifications**.
 
 ```quint
 pure def canNotificationsAnswered(p: CompanionPairing, granted: bool, by: PairingActor): bool =

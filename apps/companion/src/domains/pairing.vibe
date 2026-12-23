@@ -36,6 +36,7 @@ import type { EnclaveAck } from "../enclaveAck.ts"
 import {
   ALL_CAREGIVER_ROLES,
   ALL_HOUSEHOLD_AREAS,
+  areaConnected,
   callerIdForRole,
   memberIdForRole,
   resolveMemberId,
@@ -235,6 +236,7 @@ effect function applySessionHealthAndRestore(
 
 function makeIdentityActions(
   ctx: PairingActionContext,
+  draft: PairingDraftRef,
   resetLocalPairingState: () => void!!,
   resumeWaiting: (health: EnclaveHealthSnapshot) => void!!,
 ) {
@@ -346,6 +348,7 @@ function makeIdentityActions(
       return url
     },
     effect signOutAccount() {
+      if (draft.registering) try Deferred.await(draft.registering)
       const identity = try sync(() => ctx.identityStore.get())
       const current = try ctx.sessionSvc.get()
       const token = identity.accessToken ?? (current.kind === "Connected" ? current.sessionToken : undefined)
@@ -369,7 +372,47 @@ function makeIdentityActions(
 interface PairingDraftRef {
   pendingMeta: PendingPairingMeta
   activeInvite: EnclaveInvitePayload | undefined
-  registering?: Deferred.Deferred<void>
+  registering?: Deferred.Deferred<void> | undefined
+}
+
+interface PhoneAlertsAnswer {
+  readonly granted: boolean
+  readonly pushToken?: string | undefined
+  readonly platform?: "ios" | "android" | "web" | undefined
+  readonly deviceId?: string | undefined
+}
+
+// spec/companion/index.md, "Notifications are on only when the phone's own system granted them"
+effect function registerForAlerts(ctx: PairingActionContext, answer: PhoneAlertsAnswer) {
+  const session = try ctx.sessionSvc.get()
+  if (session.kind !== "Connected") return
+  const token = answer.pushToken?.trim() ?? ""
+  const register = answer.granted && session.areas.includes("notifications") && token !== ""
+  const pushDeviceId = answer.deviceId?.trim() || "companion-device"
+  const bound = register && session.pushDeviceId !== pushDeviceId ? { ...session, pushDeviceId } : session
+  if (bound !== session) {
+    try ctx.sessionSvc.set(bound)
+    try savePersistedCompanionSession(ctx.bridge, bound)
+    if ((try ctx.sessionSvc.get()) !== bound) return
+  }
+  const registered = register && Exit.isSuccess(try exit(ctx.enclave.registerPushToken({
+    token, platform: answer.platform ?? "web", deviceId: bound.pushDeviceId, householdId: bound.householdId, memberId: bound.memberId,
+  })))
+  if ((try ctx.sessionSvc.get()) !== bound) return
+  try sync(() => ctx.notifPrefsStore.update((prev) => ({
+    ...prev,
+    pushPermission: answer.granted ? "granted" : "denied",
+    pushTokenRegistered: registered,
+  })))
+}
+
+effect function whileRegistering<A, E>(draft: PairingDraftRef, work: A!E): A!E {
+  const registering = try Deferred.make<void>()
+  draft.registering = registering
+  return try ensuring(work, effect {
+    if (draft.registering === registering) draft.registering = undefined
+    try Deferred.succeed(registering, undefined)
+  })
 }
 
 effect function pollSeniorPairingAnswer(ctx: PairingActionContext, draft: PairingDraftRef) {
@@ -446,31 +489,13 @@ effect function completeNotificationDecision(
     data: { inviteCode: current.inviteCode, inviteToken, granted },
   })
   if (draft.activeInvite !== invite || (try ctx.sessionSvc.get()) !== prior) return
-  const registering = try Deferred.make<void>()
-  draft.registering = registering
-  try ensuring(effect {
+  try whileRegistering(draft, effect {
     try ctx.pairing.send({ type: "notificationsAnswered", granted }, sender)
     try finalizeConnectedPairing(ctx, draft, callsHerWord)
     const session = try ctx.sessionSvc.get()
     if (session.kind !== "Connected" || draft.activeInvite !== invite || (householdId && session.householdId !== householdId)) return
-    const token = pushToken?.trim() ?? ""
-    const register = granted && session.areas.includes("notifications") && token !== ""
-    const bound = register ? { ...session, pushDeviceId: deviceId?.trim() || "companion-device" } : session
-    if (register) {
-      try ctx.sessionSvc.set(bound)
-      try savePersistedCompanionSession(ctx.bridge, bound)
-      if ((try ctx.sessionSvc.get()) !== bound) return
-    }
-    const registered = register && Exit.isSuccess(try exit(ctx.enclave.registerPushToken({
-      token, platform, deviceId: bound.pushDeviceId, householdId: bound.householdId, memberId: bound.memberId,
-    })))
-    if ((try ctx.sessionSvc.get()) !== bound) return
-    try sync(() => ctx.notifPrefsStore.update((prev) => ({
-      ...prev,
-      pushPermission: granted ? "granted" : "denied",
-      pushTokenRegistered: registered,
-    })))
-  }, Deferred.succeed(registering, undefined))
+    try registerForAlerts(ctx, { granted, pushToken, platform, deviceId })
+  })
 }
 
 export function makePairingActions(
@@ -519,6 +544,15 @@ export function makePairingActions(
     return permission.granted
   }
 
+  effect function askPhoneAndRegister(prompt: boolean) {
+    return try whileRegistering(draft, effect {
+      const session = try sessionSvc.get()
+      const answer = try invokeNativeCall(alertsRequestPermission, () => bridge.alerts.requestPermission({ prompt }))
+      if ((try sessionSvc.get()) === session) try registerForAlerts(ctx, answer)
+      return answer.granted
+    })
+  }
+
   effect function resetLocalPairingState() {
     draft.pendingMeta = { role: "PrimaryCaregiver" }
     draft.activeInvite = undefined
@@ -538,7 +572,7 @@ export function makePairingActions(
   }
 
   return {
-    ...makeIdentityActions(ctx, resetLocalPairingState, resumeWaiting),
+    ...makeIdentityActions(ctx, draft, resetLocalPairingState, resumeWaiting),
     effect pollPairingApproval() {
       return try pollSeniorPairingAnswer(ctx, draft)
     },
@@ -637,6 +671,18 @@ export function makePairingActions(
     },
     effect requestAndFinishPairingNotifications(callsHerWord?: string) {
       try requestAndApplyNotifications(callsHerWord)
+    },
+    effect keepRegisteredForAlerts() {
+      const registered = try sync(() => notifPrefsStore.get().pushTokenRegistered)
+      if (registered || draft.registering || !areaConnected(try sessionSvc.get(), "notifications")) return
+      try askPhoneAndRegister(false)
+    },
+    effect turnOnNotifications() {
+      if (draft.registering) try Deferred.await(draft.registering)
+      const granted = try askPhoneAndRegister(true)
+      try ensureAllowed(granted, "Allow notifications for Grace Companion in this phone's settings, then try again.")
+      const registered = try sync(() => notifPrefsStore.get().pushTokenRegistered)
+      try ensureAllowed(registered, "Couldn't turn on alerts for this phone. Try again.")
     },
     effect skipPairingNotifications(callsHerWord?: string) {
       const current = try pairing.get()

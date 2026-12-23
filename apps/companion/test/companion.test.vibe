@@ -2880,6 +2880,8 @@ it.effect(
       let identityStatus = 200
       let waitingForHerYes = false
       const removedPhones: unknown[] = []
+      const pushed: unknown[] = []
+      const phoneAlerts = { granted: true, pushToken: "token-a", saves: true, asked: [] as (boolean | undefined)[] }
 
       const readJsonBody = (req: HttpClientRequest.HttpClientRequest): Record<string, unknown> => {
         if (req.body._tag !== "Uint8Array") return {}
@@ -3041,6 +3043,10 @@ it.effect(
               200,
             )
           }
+          if (url.pathname === "/api/product/enclave/companion/push-token") {
+            pushed.push(body.token)
+            return jsonReply(req, { ...membership, ...body, registered: true }, phoneAlerts.saves ? 200 : 503)
+          }
           if (body.action === "removeThisPhone") {
             removedPhones.push(body.data)
             const { deviceId: removedDeviceId } = body.data as Record<string, unknown>
@@ -3110,6 +3116,14 @@ it.effect(
       const baseBridge = permissiveNativeBridge()
       const secureBridge = {
         ...baseBridge,
+        alerts: {
+          ...baseBridge.alerts,
+          requestPermission: (options?: { readonly prompt: boolean }) => {
+            phoneAlerts.asked.push(options?.prompt)
+            const { granted, pushToken } = phoneAlerts
+            return Promise.resolve({ granted, platform: "ios" as const, ...(granted ? { pushToken } : {}) })
+          },
+        },
         vault: {
           ...baseBridge.vault,
           storeSession: ({ sessionJson }: { readonly sessionJson: string }) => {
@@ -3125,9 +3139,10 @@ it.effect(
       }
 
       const tokenRef = { current: "" }
-      const makeIdentityAppLayer = () =>
+      const makeIdentityAppLayer = (enablePolling = false) =>
         companionApplication({
           bridge: secureBridge,
+          enablePolling,
           identityLayer: Layer.provide(companionIdentityClientFromHttp("https://api-staging.graceforseniors.com"), identityHttp),
           enclaveLayer: Layer.provide(
             enclaveClientFromHttp("https://enclave.grace.example", () => tokenRef.current),
@@ -3298,7 +3313,7 @@ it.effect(
         })
       }
       secureStoredSession = keptOnPhone
-      provide makeIdentityAppLayer() {
+      provide makeIdentityAppLayer(true) {
         const shell = try CompanionShell
         const pairing = try PairingMachine
         try shell.bootstrapIdentity()
@@ -3309,6 +3324,52 @@ it.effect(
         try Effect.try(() => {
           assert.deepStrictEqual([signedOut, signedBackIn], ["Unpaired", "Paired"])
           assert.deepStrictEqual(removedPhones, [thisPhone])
+        })
+
+        // spec/companion/index.md, "Notifications are on only when the phone's own system granted them"
+        pushed.splice(0)
+        phoneAlerts.asked.splice(0)
+        try TestClock.adjust("30 seconds")
+        const prefs = (try NotificationPrefsStore).store
+        try Effect.try(() => {
+          assert.deepStrictEqual(pushed.splice(0), ["token-a"])
+          assert.deepStrictEqual(phoneAlerts.asked.splice(0), [false])
+          assert.strictEqual(prefs.get().pushTokenRegistered, true)
+        })
+      }
+      phoneAlerts.pushToken = "token-b"
+      phoneAlerts.saves = false
+      provide makeIdentityAppLayer() {
+        const shell = try CompanionShell
+        const prefs = (try NotificationPrefsStore).store
+        try shell.bootstrapIdentity()
+        try shell.keepRegisteredForAlerts()
+        const unsaved = prefs.get().pushTokenRegistered
+        const notTurnedOn = try refusal(shell.turnOnNotifications())
+        phoneAlerts.saves = true
+        try shell.keepRegisteredForAlerts()
+        try Effect.try(() => {
+          assert.deepStrictEqual([unsaved, prefs.get().pushTokenRegistered], [false, true])
+          assert.strictEqual(notTurnedOn, "Couldn't turn on alerts for this phone. Try again.")
+          assert.deepStrictEqual(pushed.splice(0), ["token-b", "token-b", "token-b"])
+          assert.deepStrictEqual(phoneAlerts.asked.splice(0), [false, true, false])
+        })
+      }
+      phoneAlerts.granted = false
+      provide makeIdentityAppLayer() {
+        const shell = try CompanionShell
+        const prefs = (try NotificationPrefsStore).store
+        try shell.bootstrapIdentity()
+        try shell.keepRegisteredForAlerts()
+        const refusedByPhone = try refusal(shell.turnOnNotifications())
+        const sentWhileOff = pushed.length
+        phoneAlerts.granted = true
+        try shell.turnOnNotifications()
+        try Effect.try(() => {
+          assert.strictEqual(refusedByPhone, "Allow notifications for Grace Companion in this phone's settings, then try again.")
+          assert.strictEqual(sentWhileOff, 0)
+          assert.deepStrictEqual(pushed, ["token-b"])
+          assert.strictEqual(prefs.get().pushTokenRegistered, true)
         })
       }
     },

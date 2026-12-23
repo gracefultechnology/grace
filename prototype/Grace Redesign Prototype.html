@@ -8456,7 +8456,7 @@ ${button('Remove this phone', 'cp-sheet:remove-phone', { kind: 'danger', wide: t
 
 function notificationsPage() {
   return `${backButton('Your page', 'cp-page:me')}<h1 class="gx-cp-title">Notifications</h1>
-${section('', row({ lead: tile('bell'), title: 'Alerts on this phone', detail: phone.notifications.allowed ? 'On' : 'Off · Turn on in Settings' }))}
+${section('', row({ lead: tile('bell'), title: 'Alerts on this phone', detail: phone.notifications.allowed ? 'On' : 'This phone isn’t getting alerts', side: phone.notifications.allowed ? '' : button('Turn on notifications', 'cp-alerts-on', { small: true }) }))}
 ${section('', row({ lead: tile('bell'), title: 'Missed reminders', detail: 'Reminders with notify on', side: toggle(phone.notifications.missedReminders, 'cp-notify:missedReminders', 'Missed reminders') }) + row({ lead: tile('car'), title: 'Ride and delivery updates', side: toggle(phone.notifications.rideUpdates, 'cp-notify:rideUpdates', 'Ride and delivery updates') }))}
 <p class="gx-cp-note">Problems at home and anything she asks you always come through.</p>`;
 }
@@ -9959,6 +9959,9 @@ LAYER.act('cp-pair-alerts', (on) => {
   phone.notifications.allowed = on === '1';
   phone.pairing = null;
   goTab('home');
+});
+LAYER.act('cp-alerts-on', () => {
+  phone.notifications.allowed = true;
 });
 LAYER.act('cp-tablet-join', (answer) => {
   if (!phone.pairing || phone.pairing.step !== 'waiting') return;

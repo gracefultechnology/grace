@@ -649,6 +649,13 @@ it("My page manages Care Circle, Services, Bills limits, Quiet Hours and Media",
   await page.getByRole("switch", { name: "Quiet hours" }).click();
   await page.getByRole("button", { name: "Save quiet hours" }).click();
 
+  // spec/companion/index.md, "Notifications are on only when the phone's own system granted them"
+  await expect.element(page.getByText("This phone isn’t getting alerts.")).toBeVisible();
+  const turnOn = page.getByRole("button", { name: "Turn on notifications" });
+  await expect.element(turnOn).toHaveAttribute("data-story", 'spec/companion/index.md, "Story: Join Margaret\'s circle"');
+  await turnOn.click();
+  await expect.element(turnOn).not.toBeInTheDocument();
+
   const rides = await runtime.runPromise(Effect.flatMap(RidesMachine, (m) => m.get()));
   const prefs = await runtime.runPromise(Effect.map(NotificationPrefsStore, (s) => s.store.get()));
   expect(rides.vendors).toContain("UberHealth");
