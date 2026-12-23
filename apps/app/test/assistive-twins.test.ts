@@ -1480,7 +1480,14 @@ describe("Browser guidance through the eight local website emulators", () => {
         .poll(async () => (((await fetchTwinState(twin)).state.posts as { id: string; comments: unknown[] }[]).find((p) => p.id === commentTargetPostId)?.comments.length) ?? 0)
         .toBe(commentsBefore + 1);
       await expect.poll(() => composer.textContent()).toBe("");
+      await toast.waitFor();
+      const searchBox = s.page.locator("#fb-search-input");
+      await searchBox.focus();
+      await s.page.keyboard.type("sar");
       await toast.waitFor({ state: "detached" });
+      await s.page.keyboard.type("ah");
+      expect(await searchBox.inputValue()).toBe("sarah");
+      await s.page.keyboard.press("Escape");
       expect(await verifyTwinTask(twin, "facebook-like-and-comment")).toBe(true);
 
       await s.page.evaluate(() => window.scrollTo(0, 0));
@@ -1552,7 +1559,13 @@ describe("Browser guidance through the eight local website emulators", () => {
         .toBe(igCommentsBefore + 1);
       expect(await verifyTwinTask(twin, "instagram-like-and-comment")).toBe(true);
       await expect.poll(() => toast.textContent()).toBe("Comment posted.");
+      const comment = s.page.locator("[data-comment-input]").first();
+      await comment.focus();
+      await s.page.keyboard.type("nice");
       await toast.waitFor({ state: "detached" });
+      await s.page.keyboard.type(" day");
+      expect(await comment.inputValue()).toBe("nice day");
+      await comment.fill("");
 
       await s.takeStep("Grace", (el) => /^settings$/iu.test(elementLabel(el)) || /^more$/iu.test(elementLabel(el)), "Open Instagram More menu");
       await signOutAsPerson(s, (el) => /^log out$/iu.test(elementLabel(el)), "Tap Log out");

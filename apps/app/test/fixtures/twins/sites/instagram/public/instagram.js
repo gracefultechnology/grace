@@ -82,7 +82,7 @@ function showToast(msg) {
   render();
   app.toastTimer = setTimeout(() => {
     app.toast = '';
-    render();
+    document.querySelector('.ig-toast')?.remove();
   }, 3500);
 }
 

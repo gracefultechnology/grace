@@ -59,7 +59,7 @@ function showToast(msg) {
   render();
   app.toastTimer = setTimeout(() => {
     app.toast = '';
-    render();
+    document.querySelector('.fb-toast')?.remove();
   }, 3500);
 }
 
