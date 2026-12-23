@@ -447,6 +447,7 @@ function createSlideshowAndShareOps(
   keep: (ready: Ready) => void!FilesRejected,
 ) {
   let slideshowFiber: Fiber.Fiber<void, never> | undefined
+  let speechFiber: Fiber.Fiber<void, never> | undefined
 
   effect function stopSlideshowFiber() {
     const running = slideshowFiber
@@ -455,7 +456,24 @@ function createSlideshowAndShareOps(
   }
 
   effect function cancelSpeech() {
+    const speaking = speechFiber
+    speechFiber = undefined
+    if (speaking !== undefined) try Fiber.interrupt(speaking)
     Effect.try(() => { cancelFileSpeech() }) catch () => undefined
+  }
+
+  // spec/app/files.md, "Read it to me reads the page on screen, never a paper set aside or kept for Susan only"
+  effect function readAloud(ready: Ready, command: Extract<Command, { kind: "readAloud" }>) {
+    try cancelSpeech()
+    try keep({ ...ready, readingId: undefined })
+    const told = Stream.callback<boolean>((events) => sync(() => {
+      speakFileText(command.text, (speaking) => { Queue.offerUnsafe(events, speaking) })
+    }))
+    speechFiber = try fork.in(scope) Effect.ignore(Stream.runForEach(Stream.takeUntil(told, (speaking) => !speaking), (speaking) => serial.withPermit(effect {
+      const current = try SubscriptionRef.get(latest)
+      if (current.kind === "ready" && current.lease === ready.lease) try keep({ ...current, readingId: speaking ? command.id : undefined })
+    })))
+    return true
   }
 
   effect function startSlideshow(ready: Ready) {
@@ -533,7 +551,7 @@ function createSlideshowAndShareOps(
     return false
   }
 
-  return { stopSlideshowFiber, cancelSpeech, startSlideshow, nextSlide, stopSlideshow, sendToFamily }
+  return { stopSlideshowFiber, cancelSpeech, readAloud, startSlideshow, nextSlide, stopSlideshow, sendToFamily }
 }
 
 effect function watchFileLibraryStreams(
@@ -804,7 +822,7 @@ export const fileLibrary = (account: AccountBridge | undefined) => Layer.effect(
   const sharePhoto = (ready: Ready, command: Extract<Command, { kind: "sharePhoto" }>) =>
     sharePhotoViaHandoff(ready, command, desk, mail, handoff, keep)
 
-  const { stopSlideshowFiber, cancelSpeech, startSlideshow, nextSlide, stopSlideshow, sendToFamily } =
+  const { stopSlideshowFiber, cancelSpeech, readAloud, startSlideshow, nextSlide, stopSlideshow, sendToFamily } =
     createSlideshowAndShareOps(port, latest, serial, scope, advance, keep)
 
   const advanceHost = (ready: Ready, event: SentBy<Event, typeof fileAdmits, "FileHost">) => advance(ready, event, "FileHost")
@@ -838,19 +856,14 @@ export const fileLibrary = (account: AccountBridge | undefined) => Layer.effect(
       case "deleteFile":
         try stopSlideshowFiber()
         try cancelSpeech()
-        return try deleteFile(current, command)
+        return try deleteFile({ ...current, readingId: undefined }, command)
       case "sharePhoto": return try sharePhoto(current, command)
       case "sendToFamily": return try sendToFamily(current, command)
       case "startSlideshow": return try startSlideshow(current)
       case "stopSlideshow": return try stopSlideshow(current)
       case "nextSlide":
       case "advanceSlide": return try nextSlide(current)
-      case "readAloud": {
-        try cancelSpeech()
-        Effect.try(() => { speakFileText(command.text) }) catch () => undefined
-        try keep({ ...current, readingId: command.id })
-        return true
-      }
+      case "readAloud": return try readAloud(current, command)
       case "stopReading": {
         try cancelSpeech()
         try keep({ ...current, readingId: undefined })

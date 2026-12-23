@@ -571,7 +571,11 @@ pure val readingValues = Set({ file: "document", page: 1, amounts: List("$68.40"
 Read it to me, the paper viewer's prominent button, reads aloud the page she
 is looking at, and Stop ends it. Grace never reads aloud a paper set aside
 as suspicious, nor one Susan keeps for herself; Margaret can still open and
-look at every paper of her own.
+look at every paper of her own. Read it to me shows only where Grace can
+speak. Until Grace can read the words on a page, it reads aloud the paper's
+summary, which says who sent it, its name and how many pages it has, and the
+line beside it says it is the summary. That line shows only while the voice
+is speaking.
 
 ```quint
 pure def readAloudPage(f: Files, quarantined: bool, susanOnly: bool): int =

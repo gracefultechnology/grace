@@ -10,6 +10,7 @@ import { primaryHelperNameOf, resolveCircleMemberId } from "./carePlatform.vibe"
 import { WindowNotice } from "./Notices.tsx";
 import { canImport, fileDays, FileLibrary, type FileSnapshot, senderOf } from "./fileLibrary.vibe";
 import { filesAccount, type Origin } from "./files.vibe";
+import { canSpeakFiles } from "./filesPlugin.ts";
 import { selectOnline, useCarePlatform, useCarePlatformActions, useFileLibrarySnapshot, useRuntime, useSetupSelector, useWorkspaceActions, useWorkspaceSelector } from "./useApp.ts";
 
 const month = new Intl.DateTimeFormat(undefined, { month: "long" });
@@ -383,18 +384,20 @@ function SelectedDocumentView(props: SelectedItemProps) {
             <Panel className="flex w-full flex-col gap-3">
               <PageHeading level="section">Summary</PageHeading>
               <PageText>{summaryText}</PageText>
-              {readingDoc ? <PageText role="status" tone="secondary">Reading {selected.name} out loud…</PageText> : null}
+              {readingDoc ? <PageText role="status" tone="secondary">Reading the summary of {selected.name} out loud…</PageText> : null}
               {shareText ? <PageText role="status" tone="secondary">{shareText}</PageText> : null}
               <div className="flex flex-wrap gap-3">
-                <Button
-                  variant="tinted"
-                  size="pill"
-                  aria-pressed={readingDoc}
-                  onClick={() => run(readingDoc ? { kind: "stopReading" } : { kind: "readAloud", id: selected.id, text: summaryText })}
-                >
-                  <Volume2 size={20} aria-hidden />
-                  {readingDoc ? "Stop reading" : "Read it to me"}
-                </Button>
+                {canSpeakFiles() && (
+                  <Button
+                    variant="tinted"
+                    size="pill"
+                    aria-pressed={readingDoc}
+                    onClick={() => run(readingDoc ? { kind: "stopReading" } : { kind: "readAloud", id: selected.id, text: summaryText })}
+                  >
+                    <Volume2 size={20} aria-hidden />
+                    {readingDoc ? "Stop reading" : "Read it to me"}
+                  </Button>
+                )}
                 <Button
                   variant="prominent"
                   size="pill"

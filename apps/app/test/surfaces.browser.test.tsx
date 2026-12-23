@@ -4,7 +4,7 @@ import { HomeScreen } from "@repo/ui";
 import { Effect, ManagedRuntime } from "effect";
 import { act } from "react";
 import { createRoot } from "react-dom/client";
-import { expect, it } from "vitest";
+import { expect, it, onTestFinished, vi } from "vitest";
 import { page, userEvent } from "vitest/browser";
 import { Machine as Workspaces } from "../gen/app__workspace.effect.vibe";
 import { sentBy } from "../src/actors.auth.vibe";
@@ -511,8 +511,16 @@ it("Photos slideshow/counter/share/delete-undo and Documents read-aloud/share/de
   await expect.element(line("This paper can’t be added because it is locked with a password.")).toBeVisible();
   await act(() => userEvent.click(page.getByRole("button", { name: "Close Documents" })));
 
+  // spec/app/files.md, "Read it to me reads the page on screen, never a paper set aside or kept for Susan only"
+  onTestFinished(() => { vi.unstubAllGlobals(); });
+  vi.stubGlobal("speechSynthesis", undefined);
   await openHomeApp(6, /^Documents\b/, "Documents");
   await act(() => userEvent.click(page.getByRole("button", { name: /Clinic Summary\.pdf/ })));
+  await expect.element(page.getByRole("img", { name: "Page 1 of Clinic Summary.pdf" })).toBeVisible();
+  const readIt = page.getByRole("button", { name: "Read it to me" });
+  expect(readIt.query()).toBeNull();
+  const said: SpeechSynthesisUtterance[] = [];
+  vi.stubGlobal("speechSynthesis", { cancel: () => undefined, getVoices: () => [], speak: (utterance: SpeechSynthesisUtterance) => { said.push(utterance); } });
   await press("Bigger");
   await press("Next page");
   await expect.element(page.getByRole("img", { name: "Page 2 of Clinic Summary.pdf" })).toBeVisible();
@@ -520,10 +528,22 @@ it("Photos slideshow/counter/share/delete-undo and Documents read-aloud/share/de
   await expect.element(smaller).toBeDisabled();
   await press("Previous page");
   await expect.poll(() => widths.slice(-5)).toEqual([1300, 1950, 1950, 1300, 1300]);
-  await expect.element(page.getByRole("button", { name: "Read it to me" })).toHaveAttribute("aria-pressed", "false");
-  await act(() => userEvent.click(page.getByRole("button", { name: "Read it to me" })));
+  const reading = page.getByText("Reading the summary of Clinic Summary.pdf out loud…");
+  const voice = (event: "start" | "end") => act(() => Promise.resolve(said.at(-1)?.dispatchEvent(new Event(event))));
+  await press("Read it to me");
+  expect(said.at(-1)?.text).toBe("From Clinic. Clinic Summary.pdf, 2 pages.");
+  await expect.element(readIt).toHaveAttribute("aria-pressed", "false");
+  expect(reading.query()).toBeNull();
+  await voice("start");
   await expect.element(page.getByRole("button", { name: "Stop reading" })).toHaveAttribute("aria-pressed", "true");
-  await act(() => userEvent.click(page.getByRole("button", { name: "Stop reading" })));
+  await expect.element(reading).toBeVisible();
+  await voice("end");
+  await expect.element(readIt).toHaveAttribute("aria-pressed", "false");
+  expect(reading.query()).toBeNull();
+  await press("Read it to me");
+  await voice("start");
+  await press("Stop reading");
+  await expect.element(readIt).toHaveAttribute("aria-pressed", "false");
 
   await press("Share with family");
   await expect.element(notYet).toBeVisible();
