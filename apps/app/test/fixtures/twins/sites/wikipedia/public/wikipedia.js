@@ -648,7 +648,7 @@ window.addEventListener("popstate", async () => {
     const res = await apiGet(`/api/wikipedia/search?q=${encodeURIComponent(r.q)}`);
     ui.state = res.state;
   } else if (r.kind === "article" && r.article.slug !== ui.state.currentArticle) {
-    const res = await apiPost("/api/wikipedia/visit", { slug: r.article.slug });
+    const res = await apiPost("/api/wikipedia/visit", { slug: r.article.slug, returning: true });
     ui.state = res.state;
   }
   render();

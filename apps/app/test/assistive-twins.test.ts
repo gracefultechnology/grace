@@ -1601,11 +1601,21 @@ describe("Browser guidance through the eight local website emulators", () => {
       );
       await expect.poll(async () => (((await fetchTwinState(twin)).state.tocJumps as unknown[]) ?? []).length).toBeGreaterThanOrEqual(1);
 
+      const contents = s.page.getByRole("navigation", { name: "Contents" });
       await s.page.focus("#searchInput");
       await s.page.fill("#searchInput", "polonium");
       await s.page.locator("#searchInput").press("Enter");
       await s.waitForUrlMatch(/search=polonium$/u);
       await expect.poll(() => s.page.locator("main p").first().textContent()).toBe("Showing 1 result for polonium.");
+      await s.page.locator('main li a[href="/wiki/Marie_Curie"]').click();
+      await expect.poll(openedFrom).toEqual({ article: "Marie_Curie", search: "" });
+      await s.page.goBack();
+      await expect.poll(openedFrom).toEqual({ article: null, search: "" });
+      await s.page.goBack();
+      await expect.poll(openedFrom).toEqual({ article: "Solar_System", search: "Solar System" });
+      await contents.getByRole("link", { name: "Exploration", exact: true }).click();
+      await expect.poll(async () => ((await fetchTwinState(twin)).state.tocJumps as unknown[]).at(-1))
+        .toEqual({ slug: "Solar_System", sectionId: "Exploration", query: "Solar System" });
 
       await s.takeStep(
         "Grace",
