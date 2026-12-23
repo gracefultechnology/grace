@@ -135,3 +135,23 @@ lemma answerAgain_ensures(c: Conversation, token: int, by_: ConversationActor)
     }
   }
 }
+
+lemma ARefusedVoiceIsHerNewestMessage(c: Conversation, failure: SpeechFailure)
+  requires !toldByTablet(speechFailureText(failure))
+  ensures nthOr0_app__conversation(speechFailure(c, c.generation, failure, ConversationRuntime).messages, |speechFailure(c, c.generation, failure, ConversationRuntime).messages| - 1, emptyHumanMessage) == Message(GraceMessage, speechFailureText(failure))
+{
+}
+
+lemma ARefusalForTheAccountIsNotAnOutage()
+  ensures !toldByTablet(speechFailureText(SignedOut))
+  ensures !toldByTablet(speechFailureText(NoAllowance))
+{
+}
+
+lemma lawARefusedVoiceReadsTheAccountAgain_ensures(c: Conversation)
+  ensures (lawARefusedVoiceReadsTheAccountAgain(c) == true)
+{
+  ARefusalForTheAccountIsNotAnOutage();
+  ARefusedVoiceIsHerNewestMessage(c, SignedOut);
+  ARefusedVoiceIsHerNewestMessage(c, NoAllowance);
+}

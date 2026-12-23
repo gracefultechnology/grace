@@ -784,7 +784,8 @@ plan is unknown and Grace offers to check again.
 
 A plan can be given to her while her own subscription has a payment problem.
 The given plan then pays, so Account shows it with its own date, and the
-payment that did not go through beside it.
+payment that did not go through beside it. For any other plan, the plan itself
+names the payment problem: its payment did not go through, or it is not paid.
 
 The service also reports whether Grace can answer her now, because a balance
 or free use can pay without a plan. When the plan pays but its allowance is
@@ -819,8 +820,9 @@ pure def untilFrom(billing: BillingFacts): int =
   else if (standing == PlanEnded) pastOnly(if (billing.subscription == SubscriptionCanceled) billing.periodEnd else billing.grantEnd, billing.now)
   else 0
 pure def paysNow(standing: PlanStanding): bool = Set(PlanIncluded, PlanActive, PlanEnding, PlanPaymentDue).contains(standing)
-pure def paymentNeeded(plan: GracePlan): bool = plan.paymentFailed
 pure def paymentFailedBesideThePlan(plan: GracePlan): bool = plan.paymentFailed and plan.standing == PlanIncluded
+pure def paymentNeeded(plan: GracePlan): bool =
+  plan.standing == PlanPaymentDue or plan.standing == PlanUnpaid or paymentFailedBesideThePlan(plan)
 pure def planOffersCheckout(plan: GracePlan): bool = plan.checkout and (plan.standing == PlanNone or plan.standing == PlanEnded)
 pure def planFrom(billing: BillingFacts): GracePlan = {
   standing: standingFrom(billing),
@@ -1261,9 +1263,10 @@ A tablet can stay on for weeks, so what it shows about the account must not
 wait for a restart. While it is online and its screen is showing, it reads the
 account again when she opens Account, when she opens Grace's window while a
 state is shown, soon after a date the plan showed has passed, and every three
-hours. So a payment that fails, a plan that someone else paid for or fixed on
-the website, and an allowance that has returned are each told without her
-doing anything.
+hours. A plan without a date, and one that has already ended, wait for the
+three hours. So a payment that fails, a plan that someone else paid for or
+fixed on the website, and an allowance that has returned are each told without
+her doing anything.
 
 These reads are quiet. When one gets no answer about the same account, the
 last report stays as it is, and the tablet tries again five minutes later. A
@@ -1290,7 +1293,7 @@ pure def lawAQuietReadKeepsOnlyTheSameAccount(reported: GraceAccount, account: G
 pure def lawAPassedDateIsReadAgainSoon(billing: BillingFacts): bool =
   val plan = planFrom(billing)
   val held = tabletAccount(LeaseUpgradeNotRequired, TabletAccountKnown({ accountId: "known", email: "", plan: plan }))
-  (plan.standing == PlanActive implies accountReadDue(held, true, accountRetryMs, plan.until)) and
+  ((plan.standing != PlanEnded and plan.until > 0) implies accountReadDue(held, true, accountRetryMs, plan.until)) and
     (plan.allowanceBackAt > 0 implies accountReadDue(held, true, accountRetryMs, plan.allowanceBackAt)) and
     accountReadDue(held, true, accountReadMs, billing.now)
 ```
@@ -1345,6 +1348,19 @@ Photos, documents, saved work, passwords and reminders open and work in every
 account state, because none of them asks the Grace account first. The state is
 only told. After she signs in again, or her plan is paid, the tablet reads the
 account again and Grace talks without a restart.
+
+```quint
+pure val opensWithoutTheAccount: Set[S::Surface] = Set(S::Photos, S::Documents, S::Passwords, S::Reminders)
+pure def lawWhatIsOnTheTabletOpensInEveryAccountState(device: S::Shell): bool =
+  device.readiness == S::Ready implies opensWithoutTheAccount.forall(place => S::canOpenSurface(device, place))
+pure def lawAnAccountReportChangesOnlyTheAccount(s: Setup, account: GraceAccount, link: GoogleLink): bool =
+  val after = reportGraceAccount(s, account, link)
+  after.phase == s.phase and after.progress == s.progress and after.facts == s.facts and
+    after.wentAway == s.wentAway and after.endToken == s.endToken
+pure def lawAUsablePlanReadAgainLetsGraceTalk(s: Setup, billing: BillingFacts): bool =
+  val held = tabletAccount(LeaseUpgradeNotRequired, TabletAccountKnown({ accountId: "known", email: "", plan: planFrom(billing) }))
+  billing.usable implies not(accountNeedStopsGrace(accountNeedTold(reportGraceAccount(s, held, GoogleLinkUnknown))))
+```
 
 ## Story: Reach my household through my own account
 
