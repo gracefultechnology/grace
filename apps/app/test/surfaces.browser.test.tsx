@@ -52,6 +52,26 @@ async function openHomeApp(pageNumber: number, cardPattern: RegExp, regionName: 
   await expect.element(page.getByRole("region", { name: regionName, exact: true })).toBeVisible();
 }
 
+// spec/shared/calling.md, "A missed call from someone stays until she calls them back or they reach her"
+it("Every missed call from the same person shows its own notice", async () => {
+  let server: Record<string, unknown> = {};
+  const enclave = fakeEnclave(undefined, { calling: () => server });
+  await mountOnline({ native: false, care: seededCareBoundary(enclave.client, { videoCallingEnabled: true, pollIntervalMs: 100 }) });
+  const missed = page.getByRole("status").filter({ hasText: "Missed call from Susan" });
+  const ringing = page.getByRole("dialog", { name: "Susan" });
+  const missOneAndCloseItsNotice = async () => {
+    server = { phase: "Ringing", caller: "primary" };
+    await expect.element(ringing).toBeVisible();
+    server = { phase: "Ended", endReason: "Missed" };
+    await expect.element(ringing).not.toBeInTheDocument();
+    await expect.element(missed).toBeVisible();
+    await act(() => userEvent.click(missed.getByRole("button", { name: "Close" })));
+    await expect.element(missed).not.toBeInTheDocument();
+  };
+  await missOneAndCloseItsNotice();
+  await missOneAndCloseItsNotice();
+}, 30_000);
+
 // spec/shared/calling.md, "Story: Call someone from the tablet"; spec/shared/calling.md, "Story: Keep the call while using the tablet"; spec/shared/calling.md, "Story: Answer a call"; spec/shared/careCircle.md, "Story: Choose who can call me, view my screen, and control my screen independently"
 it("Video calling uses real media elements without Answer preview, sends Bearer auth to enclave, and updates People who help", async () => {
   const enclave = fakeEnclave();

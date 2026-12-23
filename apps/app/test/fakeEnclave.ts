@@ -31,6 +31,7 @@ export function fakeEnclave(
     readonly medicines?: Medicines;
     readonly stations?: readonly Record<string, unknown>[];
     readonly grocery?: unknown;
+    readonly calling?: () => Readonly<Record<string, unknown>>;
   } = {},
 ) {
   const str = (value: unknown, fallback: string) => (typeof value === "string" && value !== "" ? value : fallback);
@@ -90,6 +91,7 @@ export function fakeEnclave(
             roomName: "grace-household-1",
             token: "lk_test_token_1",
           },
+          ...(options.calling === undefined ? {} : { state: options.calling() }),
         },
         { status },
       );

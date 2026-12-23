@@ -180,9 +180,12 @@ effect function attachCareNoticeSync(
       }
 
       const desiredAsks = new Map<string, { kind: AskKind; app: NoticeApp; subject: string }>()
-      if (snapshot.remote.videoCallingEnabled && snapshot.remote.missedFrom !== "") {
-        const callerName = personOf(snapshot.circle, snapshot.remote.missedFrom).name || snapshot.remote.missedFrom
-        desiredAsks.set(`missed:${snapshot.remote.missedFrom}`, {
+      const { phase, caller, missedFrom } = snapshot.remote
+      // spec/shared/calling.md, "A missed call from someone stays until she calls them back or they reach her"
+      const ringsAgain = phase === "Ringing" && caller === missedFrom
+      if (snapshot.remote.videoCallingEnabled && missedFrom !== "" && !ringsAgain) {
+        const callerName = personOf(snapshot.circle, missedFrom).name || missedFrom
+        desiredAsks.set(`missed:${missedFrom}`, {
           kind: "MissedCall",
           app: "CallsApp",
           subject: `Missed call from ${callerName}`,
