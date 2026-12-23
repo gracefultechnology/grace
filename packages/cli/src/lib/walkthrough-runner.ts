@@ -1,4 +1,4 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
@@ -368,7 +368,8 @@ export function sanitizeVideoBasename(raw: string, fallbackPrefix = "walkthrough
   let end = dashed.length;
   while (start < end && dashed.charCodeAt(start) === 45) start += 1;
   while (end > start && dashed.charCodeAt(end - 1) === 45) end -= 1;
-  const cleaned = dashed.slice(start, end).slice(0, 72);
+  const whole = dashed.slice(start, end);
+  const cleaned = whole.length <= 72 ? whole : `${whole.slice(0, 63)}-${createHash("sha256").update(raw).digest("hex").slice(0, 8)}`;
   return cleaned || `${fallbackPrefix}-${String(Date.now())}`;
 }
 

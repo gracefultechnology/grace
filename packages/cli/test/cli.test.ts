@@ -85,7 +85,8 @@ import {
 import { CAMILLA_CHANGED, buildPrototype, checkBytes, firstDifference, protoPaths, readCamilla, readLayerSources } from "../src/commands/proto.ts";
 import { resolveGraceCloudLlmUpstream } from "../src/lib/app-sim-emulators.ts";
 import { readGraceUiSnapshot, respondToVisibleGracePrompt, runAppSimWalkthrough } from "../src/lib/app-sim-runner.ts";
-import { loadPlaywright } from "../src/lib/walkthrough-runner.ts";
+import { loadPlaywright, sanitizeVideoBasename } from "../src/lib/walkthrough-runner.ts";
+import { buildGalleryFromReports, runEntryId } from "../src/commands/benchmark.ts";
 import { showCapacitor } from "../src/commands/device.ts";
 import { executeLiveEnclaveShred } from "../src/commands/privacy.ts";
 import { readSource, serve } from "../src/tour/apps.ts";
@@ -2587,6 +2588,39 @@ if (args[1] === "describe-tasks") process.stdout.write(${JSON.stringify(JSON.str
       expect(walk.out).toContain("Error: the page is down");
     });
   }, 60_000);
+
+  test("each provider and seed keeps its own video in a shared gallery", async () => {
+    await withTempDir((dir) => {
+      const task = "xcel-energy-colorado-public-service-company-of-c-0e5158";
+      const runs = [["cerebras", undefined], ["cloudflare-clef", undefined], ["cloudflare-clef", 7], ["cloudflare-clef", 8]] as const;
+      const names = runs.map(([provider, seed]) => sanitizeVideoBasename(runEntryId(provider, task, seed)));
+      expect(new Set(names).size).toBe(runs.length);
+      const llm = resolveLlmConfig({ provider: "ollama" });
+      const build = (perturbSeed: number) => {
+        const videoPath = path.join(dir, `${sanitizeVideoBasename(runEntryId(llm.provider, "task_chs1", perturbSeed))}.mp4`);
+        writeFileSync(videoPath, "");
+        return buildGalleryFromReports({
+          recordVideoDir: dir,
+          llm,
+          perturbSeed,
+          reports: [{
+            suite: "chase", mode: "engine", taskId: "task_chs1", siteId: "chase-cards", siteName: "Chase", goalSummary: "Pay the card", passed: perturbSeed === 1,
+            walkthroughStatus: "completed", steps: 1, commitsApproved: 0, handoffs: 0, piiLeakDetected: false, darkPatternWarnings: [], checks: {}, answer: "",
+            usage: { promptTokens: 0, completionTokens: 0, totalTokens: 0, plannerCalls: 0, avgPromptPerCall: 0, avgCompletionPerCall: 0 },
+            trajectoryPath: path.join(dir, "walk.jsonl"), trace: [], latencyMs: 1,
+            video: { videoPath, posterPath: path.join(dir, "poster.png"), valid: true, errors: [], codec: "h264", pixelFormat: "yuv420p", width: 1280, height: 800, durationSec: 1, sizeBytes: 1 },
+          }],
+        });
+      };
+      build(1);
+      const manifest = parseJson(readFileSync(build(2).manifestPath, "utf8")) as { readonly entries: readonly { readonly id: string; readonly videoFile: string }[] };
+      expect(manifest.entries.map(({ id, videoFile }) => [id, videoFile])).toEqual([1, 2].map((seed) => {
+        const id = runEntryId(llm.provider, "task_chs1", seed);
+        return [id, `${id}.mp4`];
+      }));
+      return Promise.resolve();
+    });
+  });
 
   test("a Cloudflare model run asks the address given by --base-url", async () => {
     vi.stubEnv("CLOUDFLARE_ACCOUNT_ID", "");

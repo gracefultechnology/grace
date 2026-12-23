@@ -623,7 +623,6 @@ async function runBillworldTasks(args: RunSuiteOptions): Promise<TaskReport[]> {
         asString(creds.email) ? `Account email (non-secret identifier): ${asString(creds.email)}` : "",
       ].filter(Boolean);
 
-      const providerPrefix = args.llm.provider === "cerebras" ? "" : `${args.llm.provider}-`;
       const walk = await runConfiguredWalkthrough({
         opts: args,
         url: startUrl,
@@ -632,7 +631,7 @@ async function runBillworldTasks(args: RunSuiteOptions): Promise<TaskReport[]> {
         siteName,
         ...(prebootedHost ? { existingHost: prebootedHost } : {}),
         trajectoryPath,
-        videoBasename: `${providerPrefix}${item.releasedId}-${item.taskId}`,
+        videoBasename: runEntryId(args.llm.provider, item.releasedId, args.perturbSeed),
         secretValues: secrets,
         ...(args.mode === "engine" ? { nonSecretContext: nonSecretParts.join("; "), outcomeFields } : {}),
         ...(googleOrigin ? { allowExtraOrigins: [googleOrigin] } : {}),
@@ -788,7 +787,7 @@ async function runFleetTasks(args: RunSuiteOptions): Promise<TaskReport[]> {
         siteName: item.displayName,
         ...(prebootedHost ? { existingHost: prebootedHost } : {}),
         trajectoryPath,
-        videoBasename: `fleet-${item.billerId}`,
+        videoBasename: runEntryId(args.llm.provider, item.billerId, args.perturbSeed),
         secretValues: secrets,
         ...(googleOrigin ? { allowExtraOrigins: [googleOrigin] } : {}),
         humanHandoff: createPersonHandoff(agentInputs, sampleDoc),
@@ -900,7 +899,7 @@ const livePortalCases: readonly LivePortalCase[] = [
   },
 ];
 
-async function runLivePortals(args: Omit<RunSuiteOptions, "billworldDir" | "suite" | "perturbSeed">): Promise<TaskReport[]> {
+async function runLivePortals(args: Omit<RunSuiteOptions, "billworldDir" | "suite">): Promise<TaskReport[]> {
   const filtered = livePortalCases.filter((item) => !args.taskFilter || item.taskId === args.taskFilter || item.siteId === args.taskFilter);
   const selected = args.limit ? filtered.slice(0, args.limit) : filtered;
   const reportMode: ShowcaseRunMode = args.mode === "app" ? "full-app" : "engine";
@@ -940,7 +939,7 @@ async function runLivePortals(args: Omit<RunSuiteOptions, "billworldDir" | "suit
       entryMode: "direct",
       siteName: item.siteName,
       trajectoryPath,
-      videoBasename: `live-${item.taskId}`,
+      videoBasename: runEntryId(args.llm.provider, item.taskId, args.perturbSeed),
       secretValues: secrets,
       ...(handoff ? { humanHandoff: handoff } : {}),
       ...(demoAgentInputs ? { agentInputs: demoAgentInputs } : {}),
@@ -976,7 +975,6 @@ async function runWebArenaSeniorTasks(
     ...(args.limit !== undefined ? { limit: args.limit } : {}),
   });
   const reportMode: ShowcaseRunMode = args.mode === "app" ? "full-app" : "engine";
-  const providerPrefix = args.llm.provider === "cerebras" ? "" : `${args.llm.provider}-`;
 
   return runWithConcurrency(selected, args.concurrency, async (flow): Promise<TaskReport> => {
     const started = Date.now();
@@ -989,7 +987,7 @@ async function runWebArenaSeniorTasks(
         config: args.webarena,
         mode: args.mode,
         ...(args.entryMode ? { entryModeOverride: args.entryMode } : {}),
-        providerPrefix,
+        videoBasename: runEntryId(args.llm.provider, flow.flowId, args.perturbSeed),
         outputDir: args.outputDir,
         prebootHost: ({ accountEmail, fixtureFilePath }) =>
           prebootEpisodeSimHost({ opts: args, accountEmail, fixtureFilePath }),
@@ -1067,7 +1065,11 @@ function aggregateUsage(reports: readonly TaskReport[]): WalkthroughTokenUsage {
   };
 }
 
-function buildGalleryFromReports(args: {
+export function runEntryId(provider: string, taskId: string, perturbSeed: number | undefined): string {
+  return `${provider}-${taskId}${perturbSeed === undefined ? "" : `-p${String(perturbSeed)}`}`;
+}
+
+export function buildGalleryFromReports(args: {
   readonly recordVideoDir: string;
   readonly llm: LlmConfig;
   readonly reports: readonly TaskReport[];
@@ -1094,7 +1096,7 @@ function buildGalleryFromReports(args: {
   }
   for (const r of args.reports) {
     if (!r.video) continue;
-    const entryId = `${args.llm.provider}-${r.taskId}${args.perturbSeed !== undefined ? `-p${String(args.perturbSeed)}` : ""}`;
+    const entryId = runEntryId(args.llm.provider, r.taskId, args.perturbSeed);
     merged.set(entryId, {
       id: entryId,
       siteId: r.siteId,
