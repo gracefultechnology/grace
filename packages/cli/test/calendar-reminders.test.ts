@@ -210,3 +210,25 @@ test("Tapping the groceries or the plumber's visit in Calendar opens that order 
     expect(await shownView(page)).toBe("services");
   });
 }, 120_000);
+
+// spec/platform/nonSamdGuardrails.md, "Story: Answer a fall, a call for help or a problem at home without calling anyone"
+// spec/shared/careCircle.md, "Story: Tell Susan something is wrong at home"
+test("After a gas report Grace still answers follow-ups about it, and ordinary questions get ordinary answers", async () => {
+  await inPrototype(morning, async (page) => {
+    const emergencyReply = (words: string) => page.evaluate((said) => (window as unknown as PrototypeWindow).LAYER.need("hazard").kindOf(said) === "fixed", words);
+    const ordinary = ["When is lunch with Susan?", "I’m out of milk", "Is it safe to eat old eggs?", "Tell me my reminders", "Read me the message from David"];
+    await say(page, "I smell gas");
+    await answer(page).toBe("Susan’s phone got your message.");
+    for (const words of ordinary) expect(await emergencyReply(words), words).toBe(false);
+    for (const words of ["I’m out of the house", "I’m outside", "Did Susan get my message?", "Does Susan know?", "Did you tell Susan?", "Is it safe to go back in?", "Can I go in now?"]) expect(await emergencyReply(words), words).toBe(true);
+    await onSusansPhone(page, "cmp-hz-handled");
+    await onSusansPhone(page, "cmp-hz-handled");
+    for (const words of ordinary) expect(await emergencyReply(words), words).toBe(false);
+    await say(page, "Is it safe to go back in?");
+    await answer(page).toBe("I can’t tell if it’s safe. Stay outside until someone has checked the house. Susan saw your message.");
+    await page.clock.setFixedTime(new Date("2026-12-15T11:00:00Z"));
+    expect(await emergencyReply("Can I go in now?")).toBe(false);
+    await say(page, "When is lunch with Susan?");
+    await answer(page).toMatch(/^(?!.*saw your message).+/);
+  });
+}, 120_000);
