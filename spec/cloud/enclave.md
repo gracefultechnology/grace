@@ -1,13 +1,13 @@
 # Zone-1 HIPAA Enclave HTTP surface
 
-The Zone-1 HIPAA PHI Enclave server (`apps/cloud`) exposes 62 HTTP routes:
+The Zone-1 HIPAA PHI Enclave server (`apps/cloud`) exposes 67 HTTP routes:
 one unauthenticated liveness probe (`GET /health`), one invite-code-scoped
 pairing lookup (`GET /api/product/enclave/companion/pairing/invite`), one
 shared-secret carrier inbound webhook
 (`POST /api/product/enclave/concierge/voice/carrier`), one signed provider
 adapter event intake (`POST /api/product/enclave/concierge/provider-events`),
-and 58 session-authenticated household PHI, compliance, care-circle, calling,
-document, vault, reminders, wellness, device-hardening,
+and 63 session-authenticated household PHI, compliance, care-circle, calling,
+document, household file, vault, reminders, wellness, device-hardening,
 concierge, provider operation, and companion sync routes. Every route is
 declared once as an `EnclaveEndpoint` instance checked at generation time for
 Zone-1 BAA posture, distinct `(method, path)`, anonymous-access restriction,
@@ -185,6 +185,24 @@ pure def canDeleteDocument(e: EnclaveGateway, by: EnclaveHttpActor): bool =
   by == SignedInSession
 
 pure def deleteDocument(e: EnclaveGateway, by: EnclaveHttpActor): EnclaveGateway =
+  { ...e, householdMutations: e.householdMutations + 1 }
+
+pure def canAnnounceMedia(e: EnclaveGateway, by: EnclaveHttpActor): bool =
+  by == SignedInSession
+
+pure def announceMedia(e: EnclaveGateway, by: EnclaveHttpActor): EnclaveGateway =
+  { ...e, householdMutations: e.householdMutations + 1 }
+
+pure def canStoreMediaContent(e: EnclaveGateway, by: EnclaveHttpActor): bool =
+  by == SignedInSession
+
+pure def storeMediaContent(e: EnclaveGateway, by: EnclaveHttpActor): EnclaveGateway =
+  { ...e, householdMutations: e.householdMutations + 1 }
+
+pure def canRemoveMedia(e: EnclaveGateway, by: EnclaveHttpActor): bool =
+  by == SignedInSession
+
+pure def removeMedia(e: EnclaveGateway, by: EnclaveHttpActor): EnclaveGateway =
   { ...e, householdMutations: e.householdMutations + 1 }
 
 pure def canMutateVaultEnvelopes(e: EnclaveGateway, by: EnclaveHttpActor): bool =
@@ -458,6 +476,26 @@ pure val documentsDeleteRoute: EnclaveEndpoint = {
   method: Delete, path: "/api/product/enclave/documents", does: "deleteDocument", as: senderName(SignedInSession), machine: reflected,
   zone: Zone1, baaRequired: true, auditCategory: "Vault", allowAnonymous: false,
 }
+pure val mediaGetRoute: EnclaveEndpoint = {
+  method: Get, path: "/api/product/enclave/media", does: "", as: "", machine: reflected,
+  zone: Zone1, baaRequired: true, auditCategory: "Phi", allowAnonymous: false,
+}
+pure val mediaPostRoute: EnclaveEndpoint = {
+  method: Post, path: "/api/product/enclave/media", does: "announceMedia", as: senderName(SignedInSession), machine: reflected,
+  zone: Zone1, baaRequired: true, auditCategory: "Phi", allowAnonymous: false,
+}
+pure val mediaDeleteRoute: EnclaveEndpoint = {
+  method: Delete, path: "/api/product/enclave/media", does: "removeMedia", as: senderName(SignedInSession), machine: reflected,
+  zone: Zone1, baaRequired: true, auditCategory: "Phi", allowAnonymous: false,
+}
+pure val mediaContentGetRoute: EnclaveEndpoint = {
+  method: Get, path: "/api/product/enclave/media/content", does: "", as: "", machine: reflected,
+  zone: Zone1, baaRequired: true, auditCategory: "Phi", allowAnonymous: false,
+}
+pure val mediaContentPutRoute: EnclaveEndpoint = {
+  method: Put, path: "/api/product/enclave/media/content", does: "storeMediaContent", as: senderName(SignedInSession), machine: reflected,
+  zone: Zone1, baaRequired: true, auditCategory: "Phi", allowAnonymous: false,
+}
 pure val vaultEnvelopesGetRoute: EnclaveEndpoint = {
   method: Get, path: "/api/product/enclave/vault/envelopes", does: "", as: "", machine: reflected,
   zone: Zone1, baaRequired: true, auditCategory: "Vault", allowAnonymous: false,
@@ -662,6 +700,142 @@ pure val complianceB2bQuestionnairePostRoute: EnclaveEndpoint = {
 }
 ```
 
+## Story: Keep a household's photos and papers in one place
+
+> As someone in the family, I want every photo and paper we send to stay in our
+> household's own store until one of us removes it, so that what I send never
+> replaces what somebody else sent, and I am told it arrived only when it did.
+
+The enclave holds the actual files. Each is written to the household's own
+folder in the encrypted bucket, under the household's own key, so deleting the
+account ends the key and empties the folder. The enclave itself can open a
+file, to check it and to hand it to the family; this is not a store that only
+the family can open, and no screen may say that it is. No app sends a file here
+yet: the tablet's photos and papers stay on the tablet until sharing is built on
+these routes. The store is not live either. The deployment has no bucket for
+these files, no key made for each household and no credentials the running
+service can sign with, so storing, opening and removing a file answer that the
+store is unavailable. It is live only once a file has been stored, opened and
+removed through the deployed service.
+
+### Every household file is its own record, and sending one never changes another
+
+A device announces a file under an identifier it chose, with its kind, name,
+type, byte count and SHA-256, and then sends the bytes. Announcing the same file
+again under the same identifier, or sending the same bytes again, changes
+nothing and answers as the first time, so a device that lost the reply can
+simply repeat itself. The same identifier with anything different is refused.
+Removing a file removes that file and its receipts and no other. The file leaves
+the list at once. Its bytes are removed from the bucket next, and she is told it
+is removed only when they are gone; bytes the bucket did not remove are written
+down and tried again when the removal is repeated or another file is removed.
+
+The person herself, her primary caregiver, a caregiver who can edit and a family
+member send photos; a care helper only looks at them. Papers are for the person
+and the caregivers who may use her documents. Grace's assistant and the help
+desk see no household file. The person, her primary caregiver and whoever sent a
+file and may still send that kind may remove it. A household keeps at most 2,000 files, and every one that may be
+seen is listed.
+
+```quint
+import careCircle as CC from "../shared/careCircle"
+
+type MediaKind = HouseholdPhoto | HouseholdPaper
+type MediaState = MediaExpected | MediaAvailable | MediaQuarantined
+type HouseholdFile = { id: str, sender: str, kind: MediaKind, name: str, contentType: str, bytes: int, hash: str, state: MediaState }
+type MediaAdmission = NewMedia | SameMedia | TakenMedia | MediaStoreFull
+pure val mostHouseholdFiles: int = 2000
+
+pure def maySeeMedia(role: CC::ActorRole, kind: MediaKind): bool = match kind {
+  | HouseholdPhoto => role != CC::ConciergeAgent
+  | HouseholdPaper => role == CC::SeniorOwner or role == CC::PrimaryCaregiver or role == CC::CaregiverEditor
+}
+pure def maySendMedia(role: CC::ActorRole, kind: MediaKind): bool = role != CC::CareHelper and maySeeMedia(role, kind)
+pure def mayRemoveMedia(role: CC::ActorRole, kind: MediaKind, sentIt: bool): bool =
+  role == CC::SeniorOwner or role == CC::PrimaryCaregiver or (sentIt and maySendMedia(role, kind))
+
+pure def isSameMedia(held: HouseholdFile, sent: HouseholdFile): bool =
+  held.id == sent.id and held.sender == sent.sender and held.kind == sent.kind and held.name == sent.name and
+  held.contentType == sent.contentType and held.bytes == sent.bytes and held.hash == sent.hash
+pure def mediaAdmission(sameId: List[HouseholdFile], count: int, sent: HouseholdFile): MediaAdmission =
+  if (sameId.length() > 0) (if (sameId.every(f => isSameMedia(f, sent))) SameMedia else TakenMedia)
+  else if (count >= mostHouseholdFiles) MediaStoreFull else NewMedia
+pure def filesAfterSending(files: List[HouseholdFile], sent: HouseholdFile): List[HouseholdFile] =
+  if (mediaAdmission(files.select(f => f.id == sent.id), files.length(), sent) == NewMedia) files.append(sent) else files
+pure def filesAfterRemoving(files: List[HouseholdFile], id: str): List[HouseholdFile] = files.select(f => f.id != id)
+
+pure def lawSendingAFileNeverChangesAnother(files: List[HouseholdFile], sent: HouseholdFile): bool =
+  files.every(f => filesAfterSending(files, sent).some(kept => kept == f))
+pure def lawSendingAFileTwiceKeepsOneRecord(files: List[HouseholdFile], sent: HouseholdFile): bool =
+  filesAfterSending(filesAfterSending(files, sent), sent) == filesAfterSending(files, sent)
+pure def lawRemovingAFileLeavesTheOthers(files: List[HouseholdFile], sent: HouseholdFile): bool =
+  files.every(f => f.id == sent.id or filesAfterRemoving(files, sent.id).some(kept => kept == f))
+pure def lawWhoeverSendsAFileMaySeeIt(role: CC::ActorRole, kind: MediaKind): bool =
+  maySendMedia(role, kind) implies maySeeMedia(role, kind)
+pure def lawWhoeverRemovesAFileMaySendIt(role: CC::ActorRole, kind: MediaKind, sentIt: bool): bool =
+  mayRemoveMedia(role, kind, sentIt) implies maySendMedia(role, kind)
+pure val photoFromSusan: HouseholdFile = { id: "photo-1", sender: "primary", kind: HouseholdPhoto, name: "Lake.jpg", contentType: "image/jpeg", bytes: 3, hash: "a1", state: MediaAvailable }
+pure val paperFromMargaret: HouseholdFile = { id: "paper-1", sender: "senior", kind: HouseholdPaper, name: "Letter.pdf", contentType: "application/pdf", bytes: 5, hash: "b2", state: MediaExpected }
+pure val filesValues: Set[List[HouseholdFile]] = Set(List(), List(photoFromSusan), List(photoFromSusan, paperFromMargaret))
+pure val sentValues: Set[HouseholdFile] = Set(photoFromSusan, paperFromMargaret, { ...photoFromSusan, sender: "senior" }, { ...photoFromSusan, hash: "c3" })
+```
+
+### A file is available only after all its bytes arrived and matched its hash
+
+Nobody can list or open a file that was only announced. The bytes are sent on
+their own, up to 20 MB, which is also the most one file on the tablet may be;
+every other request keeps its 128 KB limit. The enclave reads the bytes only for
+the member who announced the file, and never more than were announced. While the
+bytes travel to or from the bucket nothing else in the household waits, so a slow
+upload cannot hold up a call for help; once they are stored the enclave checks
+again that the file is still wanted, and removes the bytes if it is not. The
+enclave counts and hashes what
+arrived and stores it only when both are what was announced. An upload that was
+cut off or changed on the way leaves the file unavailable, and the device sends
+it again. A file is checked against its hash once more each time it is opened.
+
+The words of a paper, read on the device that sends it, are checked for
+passwords, card numbers and the other secrets of
+[the document vault](../shared/documentVault.md) before any byte is accepted. A
+paper that holds one is quarantined: its bytes are refused, and it is never
+listed or opened. The words are not kept. Where the bucket or its key is not
+set up, a file is refused and nothing is reported as kept.
+
+```quint
+pure val mostMediaBytes: int = 20971520
+pure val mediaContentTypes: List[str] = List("image/jpeg", "image/png", "image/webp", "image/heic", "application/pdf")
+pure def isContentOf(kind: MediaKind, contentType: str): bool =
+  mediaContentTypes.some(t => t == contentType) and ((contentType == "application/pdf") == (kind == HouseholdPaper))
+pure def mediaAnnounced(secretFound: bool): MediaState = if (secretFound) MediaQuarantined else MediaExpected
+pure def fitsMediaLimit(bytes: int): bool = bytes > 0 and bytes <= mostMediaBytes
+pure def mediaAfterBytes(held: MediaState, announced: int, arrived: int, hashMatches: bool): MediaState =
+  if (held == MediaExpected and arrived == announced and hashMatches) MediaAvailable else held
+pure def mayOpenMedia(role: CC::ActorRole, kind: MediaKind, held: MediaState): bool =
+  held == MediaAvailable and maySeeMedia(role, kind)
+pure def lawACutOffUploadIsNeverAvailable(announced: int, arrived: int, hashMatches: bool): bool =
+  mediaAfterBytes(MediaExpected, announced, arrived, hashMatches) == MediaAvailable implies (arrived == announced and hashMatches)
+pure def lawAPaperHoldingASecretIsNeverOpened(role: CC::ActorRole, kind: MediaKind, arrived: int, hashMatches: bool): bool =
+  not(mayOpenMedia(role, kind, mediaAfterBytes(mediaAnnounced(true), arrived, arrived, hashMatches)))
+pure val announcedValues = Set(1, 3)
+pure val arrivedValues = Set(0, 2, 3)
+```
+
+### A file is reported received only by the device that has it
+
+A sender is told that a file arrived for somebody only after that person's own
+device fetched the bytes and reported back with the hash of what it holds. The
+list does not give the hash, so a device that has not fetched the file cannot
+report it. The report counts for the signed-in person who makes it, never for a
+name in the request, and the sender's own device is not a receipt. A device that
+reports twice is recorded once.
+
+```quint
+pure def mayReportReceived(role: CC::ActorRole, kind: MediaKind, held: MediaState, sentIt: bool, hashMatches: bool): bool =
+  mayOpenMedia(role, kind, held) and not(sentIt) and hashMatches
+pure def lawOnlyAnAvailableFileIsReceived(role: CC::ActorRole, kind: MediaKind, held: MediaState, sentIt: bool, hashMatches: bool): bool =
+  mayReportReceived(role, kind, held, sentIt, hashMatches) implies (held == MediaAvailable and hashMatches and not(sentIt))
+```
+
 ## Story: Keep Zone-1 enclave session, carrier, KMS, and S3 credentials secret behind egress sinks
 
 > As Grace Cloud's security engineer, I want every enclave bearer session token,
@@ -735,7 +909,7 @@ pure def declassifyToTelnyxBearerHeader(key: SecretTelnyxApiKey): str = key
 ### Ambient AWS SigV4 credentials leave only into KMS and S3 signing sinks
 
 Ambient AWS credentials (`SecretAwsSecretAccessKey` and `SecretAwsSessionToken`)
-used by crypto-shredding are sealed at the boundary and declassified exclusively
+used by crypto-shredding and the household file store are sealed at the boundary and declassified exclusively
 inside the crypto-shred egress module for SigV4 request signing and the
 `x-amz-security-token` header.
 

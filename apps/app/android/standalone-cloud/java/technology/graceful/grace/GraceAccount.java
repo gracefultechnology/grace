@@ -527,7 +527,7 @@ public final class GraceAccount extends Plugin {
    GraceAgentService.retire();
    return change.call();
   } finally {
-   GracePasswordsOwner.leavingAccountChange();
+   GracePasswordsOwner.leavingAccountChange(context);
    ManagedCalendarReminders.reconcile(context);
    GraceAgentService.finishAccountChange(context);
   }

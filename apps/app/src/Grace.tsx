@@ -11,19 +11,21 @@ import { Camera, FileText, Image as ImageIcon } from "lucide-react";
 import { Fragment, memo, type ReactNode, useCallback, useMemo, useRef, useState } from "react";
 import { billAnswers, billAnswerWords } from "../gen/app__billCues.ts";
 import { noNumberWords } from "../gen/app__billKind.ts";
-import { mayPointAtSubmit } from "../gen/app__commitment.ts";
+import { type Commitment, mayPointAtSubmit } from "../gen/app__commitment.ts";
 import { commitmentStatuses } from "./commitmentStatus.ts";
-import { showsOutage } from "../gen/app__conversation.ts";
+import { micSwitch, showsOutage } from "../gen/app__conversation.ts";
 import type { Pace } from "../gen/app__preferences.ts";
 import { billUnderWay } from "../gen/app__prep.ts";
+import { validProposal, type Proposal } from "../gen/app__task.ts";
 import type { Connectivity } from "../gen/app__shell.ts";
 import { networkStepEvent, networkStepWords } from "./noInternet.ts";
 import { mayReadManaged, type Setup } from "../gen/app__setup.ts";
 import { activeTab, tabUrl } from "../gen/app__browser.ts";
 import { mailAccounts } from "../gen/app__accounts.ts";
 import { safeLocation, websiteCodeHelp } from "./walkthrough.schema.ts";
+import { billChoices, billWords, fillOffer } from "./billFacts.ts";
 import { observedOnActiveTab } from "./walkthrough.vibe";
-import { canConfirmCommitment, canObserveCommitmentTap, currentGuidedNameCorrection, enabled, guidanceVisible, guidedDetails, hasNext, localPasswordCommands, mayGuideReadLink, needsRecoveredPublicTab, nextOutcome, priorGuidedMail, resumeAvailable, reviewIsOpen, type Event as WorkspaceEvent, type GuidedStep, type Workspace } from "../gen/app__workspace.ts";
+import { canConfirmCommitment, canObserveCommitmentTap, currentGuidedNameCorrection, enabled, guidanceVisible, guidedDetails, hasNext, localPasswordCommands, lookFirstWords, mayGuideReadLink, needsRecoveredPublicTab, nextOutcome, priorGuidedMail, resumeAvailable, reviewIsOpen, type Event as WorkspaceEvent, type GuidedStep, type Workspace } from "../gen/app__workspace.ts";
 import type { Interaction } from "../gen/app__interaction.ts";
 import { ReplyControls, replyControlIsVisible } from "./replyControls.vibe";
 import { CalendarNews } from "./calendar.vibe";
@@ -34,7 +36,7 @@ import { OverPage } from "./PageLayer.tsx";
 import { passwordDirection } from "./passwords.vibe";
 import { VoiceNoticeDialog } from "./VoiceNoticeDialog.tsx";
 import { mayOfferTalk, talkNeedsInternet, SpeechActions, type VoiceNotice } from "./graceSpeech.vibe";
-import { useAccountsSelector, useAgentStarting, usePageObservation, useDraft, useHeard, useKeyboardHeight, useNoNumber, useOkCheck, useSpoken, useStreaming, usePasswordGuide, useReplyControlsSnapshot, useRuntime, useSetupSelector, useWalkthroughPrep, useWorkspace, useWorkspaceSelector } from "./useApp.ts";
+import { useAccountsSelector, useAgentStarting, usePageObservation, useDraft, useHeard, useKeyboardHeight, useMicOpening, useNoNumber, useOkCheck, useSpoken, useStreaming, usePasswordGuide, useReplyControlsSnapshot, useRuntime, useSetupSelector, useWalkthroughPrep, useWorkspace, useWorkspaceSelector, useEarlierAttempts, useToday } from "./useApp.ts";
 import type { StreamingReply } from "./streamText.ts";
 import { privateFormRecovery } from "./nativePage.vibe";
 import { guidedAuthority, guidedOwner, openWebsiteEmail, surfaceOwner } from "./managedReads.vibe";
@@ -242,8 +244,10 @@ function GraceComposer({
   const fieldRef = useRef<HTMLTextAreaElement>(null);
   const pendingEditRef = useRef<Promise<unknown>>(Promise.resolve());
   const [draft, setDraft] = useDraft(conversationDraft, typing, generation);
+  // spec/app/conversation.md, "A tap on Talk is answered at once, and Mic on shows only once she is being recorded"
+  const mic = micSwitch(useMicOpening(), voice);
   return (
-    <GraceDock value={heard ?? draft} listening={heard !== undefined} placeholder={localCommands ? "Type a Passwords command" : needsInternet ? "Type a message" : undefined} maxLines={expanded ? 6 : 4} mic={voice}
+    <GraceDock value={heard ?? draft} listening={heard !== undefined} placeholder={localCommands ? "Type a Passwords command" : needsInternet ? "Type a message" : undefined} maxLines={expanded ? 6 : 4} mic={mic === "MicOn"} micStarting={mic === "MicStarting"}
       data-story='spec/app/assistant.md, "Story: Keep voice and typing available in either Grace window"'
       data-quint="sendDraft"
       attach={!localCommands ? (
@@ -254,7 +258,7 @@ function GraceComposer({
           data-quint="saveFiles"
         />
       ) : undefined}
-      quiet={((localCommands || (!reasoningAvailable && !needsInternet)) && passwordDirection(draft) === "NoPasswordGuide") || turn === "Thinking"}
+      quiet={((localCommands || (!reasoningAvailable && !needsInternet)) && passwordDirection(draft) === "NoPasswordGuide") || (turn === "Thinking" && heard === undefined)}
       micUnavailable={!canTalk ? (localCommands ? "Type a Passwords command" : gettingReady ? "Getting ready…" : "Type your request") : needsMicPermission ? "Allow the microphone to talk to Grace" : undefined}
       onFixMic={needsMicPermission ? () => talk() : undefined} fixMicLabel={needsMicPermission ? "Allow mic" : undefined}
       onMicChange={(on) => { if (on && canTalk) talk(); else if (!on) interact({ tag: "StopVoice" }); }}
@@ -381,6 +385,21 @@ function WalkthroughSection({ workspace, canAbandon, onContinue, onAbandon }: Wa
   return null;
 }
 
+// spec/app/workspace.md, "After a restart her saved attempts come back, and one that may have been sent is looked at before another"
+function EarlierAttemptNotice({ onLook, onLooked }: { onLook: (attempt: Commitment) => Promise<boolean>; onLooked: (attempt: Commitment) => Promise<boolean> }) {
+  const [earlier] = useEarlierAttempts();
+  if (earlier === undefined) return null;
+  return (
+    <div data-story={'spec/app/workspace.md, "Story: Tap the website\'s button myself, and keep what may have happened"'} data-quint="attemptsToLookAt" className="flex flex-none flex-col gap-3">
+      <GraceBubble role="status" aria-label="Earlier attempt not confirmed">{lookFirstWords(earlier)} It was on {siteHost(earlier.key.origin)}.</GraceBubble>
+      <AnswerChips>
+        <AnswerChip onClick={() => void onLook(earlier)}>Open {siteHost(earlier.key.origin)}</AnswerChip>
+        <AnswerChip data-tablet-only="true" onClick={() => void onLooked(earlier)}>I’ve looked</AnswerChip>
+      </AnswerChips>
+    </div>
+  );
+}
+
 type CommitmentSectionProps = {
   workspace: Workspace;
   compact: boolean;
@@ -388,7 +407,7 @@ type CommitmentSectionProps = {
   onCheckApproval: () => Promise<boolean>;
   onDecline: () => void;
   onObserveTap: () => void;
-  onCheckOutcome: () => void;
+  onCheckOutcome: () => Promise<boolean>;
   onRetrySave: () => void;
 };
 
@@ -415,6 +434,17 @@ function CommitmentSection({ workspace, compact, onApprove, onCheckApproval, onD
   const okCheck = useOkCheck();
   const noNumber = useNoNumber();
   const { commitment, device, browser, assistant } = workspace;
+  if (commitment.stage === "Reviewed" && commitment.saveError) {
+    return (
+      <>
+        <PageText role="alert">{commitment.key.kind === "BillPay" ? "Wait a moment before you tap Submit payment." : "Wait a moment before you tap the website’s button."} I couldn’t save this review on the tablet.</PageText>
+        <AnswerChips>
+          <AnswerChip data-story={'spec/app/workspace.md, "Story: Tap the website\'s button myself, and keep what may have happened"'} data-quint="journalCommitment" onClick={onRetrySave}>Try again</AnswerChip>
+          <AnswerChip data-story='spec/app/workspace.md, "Story: Leave and return without hidden work"' data-quint="abandonTask" onClick={onDecline}>Cancel</AnswerChip>
+        </AnswerChips>
+      </>
+    );
+  }
   if (commitment.stage === "Empty" || commitment.stage === "Draft" || commitment.stage === "Reviewed") return null;
   const host = siteHost(commitment.key.origin);
   if (commitment.stage === "Guarded") {
@@ -429,7 +459,8 @@ function CommitmentSection({ workspace, compact, onApprove, onCheckApproval, onD
     const unanswered = commitment.ok === "OkNotChecked" && okCheck === "Unanswered";
     const approvable = !caregiverHold && canConfirmCommitment(workspace, tokens, false, "Person");
     const confirmed = mayPointAtSubmit(commitment);
-    const key = JSON.stringify([assistant.taskId, tokens, commitment.ok]);
+    const leftReview = commitment.live && !commitment.fresh;
+    const key = JSON.stringify([assistant.taskId, commitment.attempt, leftReview ? "left" : tokens, commitment.ok]);
     const busy = approval?.key === key && approval.failed === undefined;
     const failed = approval?.key === key && approval.failed === true;
     const act = (action: () => Promise<boolean>) => {
@@ -459,11 +490,13 @@ function CommitmentSection({ workspace, compact, onApprove, onCheckApproval, onD
         {commitment.ok === "OkNotChecked" && okCheck === "Checking" && <PageText role="status">Checking whether this payment needs your caregiver’s OK…</PageText>}
         {unanswered && <PageText role="status">I can’t check right now whether this payment needs your caregiver’s OK. You can still tap the website’s button yourself.</PageText>}
         {commitment.ok === "OkGiven" && !confirmed && !failed && <PageText role="status">Your caregiver said yes. Please check the payment details.</PageText>}
-        {failed && <PageText role="alert">I couldn’t verify this review. Check your connection and the website, then try again. If the review has expired, cancel and start again.</PageText>}
+        {failed && leftReview && <PageText role="alert">I can’t tell from this page whether it was sent. Open the page that shows your {commitment.key.kind === "BillPay" ? "payment" : commitment.key.kind === "AppointmentBooking" ? "booking" : "order"}, then check again.</PageText>}
+        {failed && !leftReview && <PageText role="alert">I couldn’t verify this review. Check your connection and the website, then try again. If the review has expired, cancel and start again.</PageText>}
         <AnswerChips>
-          {unanswered && <AnswerChip data-story={'spec/app/workspace.md, "Story: Tap the website\'s button myself, and keep what may have happened"'} data-quint="checkSusansOk" disabled={busy || !commitment.fresh} onClick={() => act(onCheckApproval)}>Check again</AnswerChip>}
+          {unanswered && !leftReview && <AnswerChip data-story={'spec/app/workspace.md, "Story: Tap the website\'s button myself, and keep what may have happened"'} data-quint="checkSusansOk" disabled={busy || !commitment.fresh} onClick={() => act(onCheckApproval)}>Check again</AnswerChip>}
           {commitment.ok === "OkNeeded" && <AnswerChip data-story={'spec/app/workspace.md, "Story: Tap the website\'s button myself, and keep what may have happened"'} data-quint="askSusan" disabled={busy || !commitment.fresh} onClick={() => act(onCheckApproval)}>Ask my caregiver</AnswerChip>}
           {commitment.ok === "OkAsked" && <AnswerChip data-story={'spec/app/workspace.md, "Story: Tap the website\'s button myself, and keep what may have happened"'} data-quint="receiveSusansAnswer" disabled={busy || !commitment.fresh} onClick={() => act(onCheckApproval)}>Check for a reply</AnswerChip>}
+          {leftReview && <AnswerChip data-story={'spec/app/workspace.md, "Story: Tap the website\'s button myself, and keep what may have happened"'} data-quint="recordCommitment" disabled={busy} onClick={() => act(onCheckOutcome)}>Check again</AnswerChip>}
           {!confirmed && <AnswerChip data-story={'spec/app/workspace.md, "Story: Tap the website\'s button myself, and keep what may have happened"'} data-quint="confirmCommitment" data-tablet-only="true" disabled={!approvable || busy} onClick={() => act(onApprove)}>Yes, that's right</AnswerChip>}
           {canObserveCommitmentTap(workspace, tokens, "Host") && (
             <AnswerChip data-story={'spec/app/workspace.md, "Story: Tap the website\'s button myself, and keep what may have happened"'} data-quint="observeCommitmentTap" data-tablet-only="true" aria-label={confirmed ? "I already tapped " + action : undefined} onClick={onObserveTap}>{confirmed ? "I tapped it on the website" : "I already tapped submit"}</AnswerChip>
@@ -496,7 +529,7 @@ function CommitmentSection({ workspace, compact, onApprove, onCheckApproval, onD
         ? "The website recorded the result, but saving it locally didn’t work."
         : commitment.stage === "Checking" && noNumber ? noNumberWords
           : commitment.evidence || undefined}
-      onCheck={commitment.stage === "Checking" ? onCheckOutcome : undefined}
+      onCheck={commitment.stage === "Checking" ? () => void onCheckOutcome() : undefined}
       onRetrySave={commitment.saveError ? onRetrySave : undefined}
       className={compact ? "gap-3 py-4" : undefined}
       result={resolved ? {
@@ -627,6 +660,7 @@ function WalkthroughPrepControls({
   workspace,
   onConfirmFacts,
   onDisputeFacts,
+  onChoosePay,
   onDecideFill,
   onComplete,
   onEndBill,
@@ -636,10 +670,12 @@ function WalkthroughPrepControls({
   workspace: Workspace;
   onConfirmFacts: () => void;
   onDisputeFacts: () => void;
+  onChoosePay: (pay: Proposal) => void;
   onDecideFill: (choice: "GraceFills" | "PersonFills") => void;
   onComplete: (summary: string) => void;
   onEndBill: (words: string) => void;
 }) {
+  const today = useToday();
   if (hasPlan) return null;
   const { browser, device, execution } = workspace;
   const unreviewed = !reviewIsOpen(workspace);
@@ -647,18 +683,32 @@ function WalkthroughPrepControls({
   const billInView = billUnderWay(prep) && unreviewed && (working || execution.phase === "NeedObservation") &&
     workspace.assistant.conversation.turn !== "Thinking" && device.surface === "Browser" &&
     URL.parse(tabUrl(activeTab(browser)))?.origin === prep.key.origin;
+  const words = billWords(prep);
+  const choices = billChoices(prep, today);
+  const offer = fillOffer(prep, today);
   return (
     <>
+      {words !== undefined && <PageText role="status" data-story='spec/app/prep.md, "Story: Understand the bill before deciding how to pay"' data-quint="readFacts">{words}</PageText>}
       {prep.phase === "Choosing" && !prep.factsConfirmed && (
         <AnswerChips>
-          <AnswerChip onClick={onConfirmFacts}>Confirm details</AnswerChip>
-          <AnswerChip onClick={onDisputeFacts}>Something looks wrong</AnswerChip>
+          <AnswerChip data-story='spec/app/prep.md, "Story: Understand the bill before deciding how to pay"' data-quint="confirmFacts" onClick={onConfirmFacts}>{"Yes, that's right"}</AnswerChip>
+          <AnswerChip data-story='spec/app/prep.md, "Story: Understand the bill before deciding how to pay"' data-quint="disputeFacts" onClick={onDisputeFacts}>{"That doesn't look right"}</AnswerChip>
         </AnswerChips>
       )}
+      {(prep.phase === "AlreadyUnderWay" || prep.phase === "NothingNeeded") && (
+        <AnswerChips>
+          <AnswerChip data-story='spec/app/prep.md, "Story: Understand the bill before deciding how to pay"' data-quint="disputeFacts" onClick={onDisputeFacts}>{"That doesn't look right"}</AnswerChip>
+        </AnswerChips>
+      )}
+      {choices.length > 0 && (
+        <AnswerChips>{choices.map(({ words: chosen, pay }) =>
+          <AnswerChip key={chosen} data-story='spec/app/prep.md, "Story: Understand the bill before deciding how to pay"' data-quint="choose" onClick={() => onChoosePay(pay)}>{chosen}</AnswerChip>)}</AnswerChips>
+      )}
+      {offer !== undefined && <PageText role="status" data-story='spec/app/prep.md, "Story: Understand the bill before deciding how to pay"' data-quint="decideFill">{offer}</PageText>}
       {prep.phase === "Preparing" && prep.fillBy === "NotAsked" && (
         <AnswerChips>
-          <AnswerChip onClick={() => onDecideFill("GraceFills")}>Let Grace fill the form</AnswerChip>
-          <AnswerChip onClick={() => onDecideFill("PersonFills")}>I’ll fill it myself</AnswerChip>
+          <AnswerChip data-story='spec/app/prep.md, "Story: Understand the bill before deciding how to pay"' data-quint="decideFill" onClick={() => onDecideFill("GraceFills")}>Yes, fill it in</AnswerChip>
+          <AnswerChip data-story='spec/app/prep.md, "Story: Understand the bill before deciding how to pay"' data-quint="decideFill" onClick={() => onDecideFill("PersonFills")}>{"No, I'll do it"}</AnswerChip>
         </AnswerChips>
       )}
       {billInView && (
@@ -748,11 +798,23 @@ function useConnectWifi() {
   }, [current, send]);
 }
 
+function PasswordsMicNotice({ mic }: { mic: ReturnType<typeof usePasswordGuide>["mic"] }) {
+  if (mic === "GuideMicUnavailable") return <PageText role="status">Cloud speech is unavailable. You can type a Passwords command.</PageText>;
+  if (mic === "GuideMicNoMatch") return <PageText role="status">I couldn’t recognize that Passwords command. Try typing it.</PageText>;
+  return null;
+}
+
+function NoAnswerNotice({ gettingReady, draft }: { gettingReady: boolean; draft: string }) {
+  return gettingReady
+    ? <PageText role="status" data-story='spec/app/workspace.md, "Story: Leave and return without hidden work"' data-quint="gettingReady">{startingNotice(draft)}</PageText>
+    : <PageText>{unansweredNotice(draft)}</PageText>;
+}
+
 function GracePanel({ top, open, onClosed, onHeightChange }: { top: number; open: boolean; onClosed: () => void; onHeightChange: (height: number) => void }) {
   const {
     workspace, can, send, say, current, checkGuidedRead, pointAtReadLink, confirmGuidedName, startReadReview, resumeReadPlan,
     continueWalkthrough, checkBillApproval, approveWalkthroughCommitment, declineWalkthroughCommitment, observeCommitmentTap, completeWalkthrough,
-    confirmPrepFacts, disputePrepFacts, decidePrepFill, checkCommitmentOutcome, retryCommitmentSave,
+    confirmPrepFacts, disputePrepFacts, choosePrepTerms, decidePrepFill, checkCommitmentOutcome, retryCommitmentSave, lookAtEarlier, lookedAtEarlier,
   } = useWorkspace();
   const guide = usePasswordGuide();
   const prep = useWalkthroughPrep();
@@ -912,7 +974,7 @@ function GracePanel({ top, open, onClosed, onHeightChange }: { top: number; open
   const busy = conversation.turn === "Thinking" || assistant.activity === "DoingWork";
   const commitmentCard = (
     <CommitmentSection workspace={workspace} compact={!expanded} onApprove={approveWalkthroughCommitment} onCheckApproval={checkBillApproval} onDecline={() => void declineWalkthroughCommitment()}
-      onObserveTap={() => void observeCommitmentTap()} onCheckOutcome={() => void checkCommitmentOutcome()} onRetrySave={() => void retryCommitmentSave()} />
+      onObserveTap={() => void observeCommitmentTap()} onCheckOutcome={checkCommitmentOutcome} onRetrySave={() => void retryCommitmentSave()} />
   );
   const resolvedInserted = resolvedSuperseded && resolvedAt !== undefined && resolvedAt.messages > 0
     ? { afterIndex: resolvedAt.messages - 1, node: commitmentCard }
@@ -939,7 +1001,7 @@ function GracePanel({ top, open, onClosed, onHeightChange }: { top: number; open
             localCommands={localCommands} reasoningAvailable={device.reasoningAvailable} needsInternet={device.connectivity !== "Online"} turn={conversation.turn} voice={conversation.voice}
             canTalk={canTalk} gettingReady={gettingReady} needsMicPermission={needsMicPermission} talk={talk} interact={interact} editDraft={editDraft}
             current={current} requestGuide={guide.request} say={say}
-            heard={heard?.token === conversation.generation && conversation.turn === "Listening" ? heard.words : undefined}
+            heard={heard?.token === conversation.generation && (conversation.turn === "Listening" || conversation.turn === "Thinking") ? heard.words : undefined}
             onAttach={(choice) => attachChoiceToGrace(choice, current, send, runtime)} />
         }>
         <GraceMessages compact={!expanded}>
@@ -971,8 +1033,7 @@ function GracePanel({ top, open, onClosed, onHeightChange }: { top: number; open
           )}
           {feedback?.result && <GraceBubble role="status" aria-label={feedback.result.kind === "Menu" ? "Open submenu guidance" : feedback.result.kind === "Link" ? "Link guide result" : feedback.result.kind === "RecordUnavailable" ? "Record check unavailable" : "Link unavailable"}>{feedback.result.words}</GraceBubble>}
           {failed && <GraceBubble role="status" aria-label={details?.surface === "Browser" ? "Page check result" : "Task check result"}>{failed}</GraceBubble>}
-          {localCommands && guide.mic === "GuideMicUnavailable" && <PageText role="status">Cloud speech is unavailable. You can type a Passwords command.</PageText>}
-          {localCommands && guide.mic === "GuideMicNoMatch" && <PageText role="status">I couldn’t recognize that Passwords command. Try typing it.</PageText>}
+          {localCommands && <PasswordsMicNotice mic={guide.mic} />}
           {canCheck && <AnswerChips>
             {correction && <AnswerChip className="mr-0 h-auto min-h-13 max-w-full shrink whitespace-normal wrap-anywhere" onClick={chooseSiteName}>Use “{correction.label}” for this step</AnswerChip>}
             {guideKey && <AnswerChip disabled={checking || (feedback !== undefined && (feedback.result === undefined || feedback.result.kind === "Menu"))} onClick={showLink}>{feedback?.result?.kind === "Unavailable" && feedback.result.tryAnotherMenu ? "Try another menu" : "Show me the link"}</AnswerChip>}
@@ -985,17 +1046,17 @@ function GracePanel({ top, open, onClosed, onHeightChange }: { top: number; open
             workspace={workspace}
             onConfirmFacts={() => void confirmPrepFacts()}
             onDisputeFacts={() => void disputePrepFacts()}
+            onChoosePay={(pay) => { if (validProposal(pay)) void choosePrepTerms({ tag: "PayTerms", pay }); }}
             onDecideFill={(choice) => void decidePrepFill(choice)}
             onComplete={(goal) => void completeWalkthrough(goal)}
             onEndBill={endTaskSaying}
           />
           {!hasPlan && <WalkthroughSection workspace={workspace} canAbandon={can(abandon)} onContinue={() => void continueWalkthrough()} onAbandon={endTask} />}
+          <EarlierAttemptNotice onLook={lookAtEarlier} onLooked={lookedAtEarlier} />
           {!resolvedSuperseded && commitmentCard}
           <Outage conversation={conversation} connectivity={device.connectivity} onConnect={connectWifi} onRemove={(position, text) => interact({ tag: "RemoveWaiting", position, text })} />
           {answers.length > 0 && <AnswerChips>{answers.map((text) => <AnswerChip key={text} onClick={() => void say({ tag: "ChooseAnswer", token: conversation.generation, text })}>{text}</AnswerChip>)}</AnswerChips>}
-          {unanswered && (gettingReady
-            ? <PageText role="status" data-story='spec/app/workspace.md, "Story: Leave and return without hidden work"' data-quint="gettingReady">{startingNotice(conversation.draft)}</PageText>
-            : <PageText>{unansweredNotice(conversation.draft)}</PageText>)}
+          {unanswered && <NoAnswerNotice gettingReady={gettingReady} draft={conversation.draft} />}
         </GraceMessages>
       </GraceWindow>
       <VoiceNoticeDialog notice={voiceNotice} continueWith={talk} cancel={cancelVoiceNotice} />

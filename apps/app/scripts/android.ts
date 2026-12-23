@@ -131,6 +131,7 @@ const exportedComponents: Readonly<Record<string, string | null>> = {
   [`${identity.appId}.MainActivity`]: null,
   [`${identity.appId}.GraceDeviceOwner`]: "android.permission.BIND_DEVICE_ADMIN",
   [`${identity.appId}.GraceSupportUnpin`]: "android.permission.DUMP",
+  [`${identity.appId}.GraceLibraryProvider`]: "android.permission.MANAGE_DOCUMENTS",
   "ai.eliza.plugins.passwords.ElizaPasswordAutofillService": "android.permission.BIND_AUTOFILL_SERVICE",
   "com.google.android.gms.auth.api.signin.RevocationBoundService": "com.google.android.gms.auth.api.signin.permission.REVOCATION_NOTIFICATION",
   "androidx.profileinstaller.ProfileInstallReceiver": "android.permission.DUMP",
@@ -1532,7 +1533,7 @@ async function observePower(serial: typeof EmulatorSerial.Type, expected: typeof
   let matched = false;
   for (;;) {
     const report = await shell(serial, inspect, 10);
-    const service = report.split(/^[ \t]*\* /m).slice(1)
+    const service = report.split(/ active services:$/m).slice(1).join("\n").split(/^[ \t]*\* /m).slice(1)
       .find((record) => record.split("\n", 1)[0]?.includes(`${identity.appId}/.GraceAgentService`));
     if (!report.includes("ACTIVITY MANAGER SERVICES") || (!service && !report.includes("(nothing)")) || !/RECORD_AUDIO:|No operations/.test(report))
       throw new Error(`Incomplete Android power observations on ${serial}: ${report}`);
@@ -1595,7 +1596,7 @@ async function onDevice(serial: typeof EmulatorSerial.Type, pid: string, step: O
     return;
   }
   if ("service" in step) {
-    const foreground = `dumpsys activity services ${identity.appId}/.${step.service} | grep -c isForeground=true`;
+    const foreground = `dumpsys activity services ${identity.appId}/.${step.service} | sed -n '/ active services:$/,$p' | grep -c isForeground=true`;
     await shell(serial, `until [ "$(${foreground})" -gt 0 ]; do sleep 1; done`, 120);
     return;
   }

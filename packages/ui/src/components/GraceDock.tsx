@@ -43,6 +43,8 @@ export type GraceDockProps = Omit<ComponentProps<"div">, "onChange"> & {
   /** Whether the microphone is on. */
   mic?: boolean;
   onMicChange?: (on: boolean) => void;
+  /** Talk was tapped and the microphone is opening: the switch is busy, and stays off until Grace can hear. */
+  micStarting?: boolean;
   /** Why Grace cannot hear, such as no microphone permission or no speech service: the mic stays off, the reason takes the
    * field's place-holder, and typing still works. */
   micUnavailable?: string;
@@ -61,6 +63,7 @@ export type GraceDockProps = Omit<ComponentProps<"div">, "onChange"> & {
   sendLabel?: string;
   micOnLabel?: string;
   micOffLabel?: string;
+  micStartingLabel?: string;
   /** The field's accessible name. */
   fieldLabel?: string;
   /** Set-up's Talk in place of the Mic switch: filled on Margaret's turn, a keyline while she is `listening`. */
@@ -92,6 +95,7 @@ export function GraceDock({
   listening = false,
   mic = true,
   onMicChange,
+  micStarting = false,
   micUnavailable,
   onFixMic,
   fixMicLabel,
@@ -102,6 +106,7 @@ export function GraceDock({
   sendLabel = "Send",
   micOnLabel = "Mic on",
   micOffLabel = "Mic off",
+  micStartingLabel = "Starting…",
   fieldLabel = "Message to Grace",
   setup = false,
   onTalk,
@@ -125,7 +130,7 @@ export function GraceDock({
   }, []);
   const reasonId = useId();
   const draft = value.trim().length > 0;
-  const hears = mic && !micUnavailable;
+  const hears = mic && !micStarting && !micUnavailable;
   return (
     <div className={cn("flex items-end gap-2", className)} {...props}>
       <label
@@ -175,8 +180,14 @@ export function GraceDock({
             {micIcon(true)}
             {talkLabel}
           </Button>
+        ) : micStarting ? (
+          <GracePill data-story='spec/app/conversation.md, "Story: Talk with Grace through her cloud voice"' data-quint="micSwitch" role="switch" aria-checked={false} aria-busy className="pr-3">
+            {micIcon(true)}
+            {micStartingLabel}
+            <SwitchTrack checked={false} />
+          </GracePill>
         ) : micUnavailable === undefined ? (
-          <GracePill role="switch" aria-checked={mic} onClick={() => onMicChange?.(!mic)} className="pr-3">
+          <GracePill data-story='spec/app/conversation.md, "Story: Talk with Grace through her cloud voice"' data-quint="micSwitch" role="switch" aria-checked={mic} onClick={() => onMicChange?.(!mic)} className="pr-3">
             {micIcon(mic)}
             {mic ? micOnLabel : micOffLabel}
             <SwitchTrack checked={mic} />

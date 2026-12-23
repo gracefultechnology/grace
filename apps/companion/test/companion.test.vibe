@@ -23,6 +23,7 @@ import {
 } from "../gen/companion__servicesHub.effect.vibe"
 import { canConnectExternalSync, canSyncExternalItem, gettingThereFor, tellsNeverConnected } from "../gen/companion__sharedCalendar.effect.vibe"
 import { canChangeCarePlanMode, needsShown, nothingNeedsYou, shownWord, todayLine } from "../gen/companion__todayDigest.effect.vibe"
+import { canManagePasswordItem, canOpenPasswords } from "../gen/companion__vaultManager.effect.vibe"
 import { alertLine, alertOf, callsHerFor, homePaused, personOf, statusOf } from "../gen/shared__careCircle.effect.vibe"
 import { Schemas as GrocerySchemas } from "../gen/concierge__groceryAndErrands.effect.vibe"
 import { Schemas as NotificationSchemas } from "../gen/companion__notifications.effect.vibe"
@@ -42,7 +43,6 @@ import {
   NotificationPrefsStore,
   NotificationsMachine,
   PairingMachine,
-  PasswordVaultStore,
   RidesMachine,
   ServicesMachine,
   SharedCalendarMachine,
@@ -115,6 +115,7 @@ interface EnclaveFixture {
     readonly tabletZone?: string
     readonly revision: number
     readonly reminders: readonly unknown[]
+    readonly familyAlerts?: EnclaveRemindersSnapshot["familyAlerts"]
     readonly tabletWatches?: EnclaveRemindersSnapshot["tabletWatches"]
   }
   readonly requests: string[]
@@ -762,7 +763,7 @@ it.effect(
           })
           assert.deepStrictEqual(
             Object.keys(shell).filter((action) => /password/i.test(action)),
-            ["openPasswords", "savePasswordItem", "deletePasswordItem"],
+            [],
           )
         })
       }
@@ -1814,7 +1815,7 @@ it.effect(
               entry.method === "GET" && entry.path.endsWith("/concierge/bill-pay")), true)
             assert.strictEqual(COMPANION_ENCLAVE_ENDPOINTS.some((entry) =>
               entry.method === "GET" && entry.path.endsWith("/companion/notifications")), true)
-            assert.strictEqual(declaredRoutes.size, 62)
+            assert.strictEqual(declaredRoutes.size, 66)
             assert.deepStrictEqual(missingRoutes, [])
           })
         }
@@ -2310,6 +2311,26 @@ it.effect(
         try Effect.try(() => assert.deepStrictEqual(meta.get().extraEvents.map((event) => event.title), ["Dental check"]))
       }
 
+      // spec/app/calendar.md, "Telling the family is offered only while an alert can reach them"
+      const alerted = enclaveFixture()
+      provide connected(alerted) {
+        const shell = try CompanionShell
+        const told = { id: "told", title: "Morning tea", timeIso: "9:00 am", startDate: "2026-12-06", recurrence: "Daily", tellFamily: true }
+        const asked = { title: "Water the plants", time: "18:00", repeats: "Daily" as const, tellFamily: true }
+        const saves = () => alerted.bodies.map((body) => /"tellFamily":(true|false)/.exec(JSON.stringify(body))?.[1]).filter((tells) => tells !== undefined)
+        try sync(() => { alerted.reminders = { revision: 1, familyAlerts: "AlertsOn", reminders: [told] } })
+        try shell.hydrateFromEnclave()
+        try shell.createReminder(asked)
+        try sync(() => { alerted.reminders = { revision: 2, familyAlerts: "NoPhoneForAlerts", reminders: [told] } })
+        try shell.hydrateFromEnclave()
+        try shell.createReminder(asked)
+        try shell.createCalendarEvent({ ...asked, kind: "Reminder", place: "", graceTells: false, date: "2026-12-18" })
+        try shell.editReminder({ ...asked, id: "told" })
+        try shell.editReminder({ ...asked, id: "told", tellFamily: false })
+        try shell.editReminder({ ...asked, id: "told" })
+        try Effect.try(() => assert.deepStrictEqual(saves(), ["true", "false", "false", "true", "false", "false"]))
+      }
+
       const helperFixture = enclaveFixture()
       provide companionApplication({
         bridge: permissiveNativeBridge(),
@@ -2344,7 +2365,6 @@ it.effect(
         const calling = try CallingMachine
         const circle = try CareCircleMachine
         const vault = try VaultManagerMachine
-        const pwStore = (try PasswordVaultStore).store
         const parityStore = (try HouseholdParityStore).store
 
         const callDisabled = (try calling.get()).videoCallingEnabled
@@ -2358,11 +2378,21 @@ it.effect(
         const controlRefusedWhileFlagOff = try exit(shell.setMemberScreenControl("editor1", true))
         const editorPerson = personOf(try circle.get(), "editor1")
 
-        try shell.openPasswords()
-        const pwId = try shell.savePasswordItem({ site: "MyChart", username: "margaret", secret: "s3cr3t!" })
-        const pwCountAfterAdd = (try sync(() => pwStore.get())).items.length
-        try shell.deletePasswordItem(pwId)
-        const pwCountAfterDelete = (try sync(() => pwStore.get())).items.length
+        const lockedOpen = try exit(vault.send({ type: "openPasswords" }, testSender("PrimaryCaregiver")))
+        try shell.unlockVault()
+        for (const nonAdmin of ["CaregiverEditor", "CareHelper", "FamilyMember"] as const) {
+          const unlocked = try vault.get()
+          try Effect.try(() => assert.deepStrictEqual(
+            [canOpenPasswords(unlocked, "PrimaryCaregiver"), canOpenPasswords(unlocked, nonAdmin)], [true, false]))
+        }
+        try vault.send({ type: "openPasswords" }, testSender("PrimaryCaregiver"))
+        for (const nonAdmin of ["CaregiverEditor", "CareHelper", "FamilyMember"] as const) {
+          const opened = try vault.get()
+          try Effect.try(() => assert.deepStrictEqual(
+            [canManagePasswordItem(opened, "pw1", "PrimaryCaregiver"), canManagePasswordItem(opened, "pw1", nonAdmin)], [true, false]))
+        }
+        try vault.send({ type: "managePasswordItem", itemId: "pw1" }, testSender("PrimaryCaregiver"))
+        const passwordChanges = (try vault.get()).passwordOpsCount
 
         const detailId = try shell.saveSavedDetail({ label: "Favorite tea", value: "Chamomile" })
         try shell.updateTabletAccessibility({ textSize: "ExtraLarge", speechPace: "Slower", quietHoursEnabled: false })
@@ -2377,8 +2407,10 @@ it.effect(
           assert.strictEqual(editorPerson.canViewScreen, false)
           assert.strictEqual(editorPerson.canControlScreen, false)
           assert.strictEqual(Exit.isFailure(controlRefusedWhileFlagOff), true)
-          assert.strictEqual(pwCountAfterAdd, 1)
-          assert.strictEqual(pwCountAfterDelete, 0)
+          assert.strictEqual(Exit.isFailure(lockedOpen), true)
+          assert.strictEqual(passwordChanges, 2)
+          assert.deepStrictEqual(Object.keys(shell).filter((action) => /password/i.test(action)), [])
+          assert.strictEqual(fixture.bodies.some((body) => /password/i.test(JSON.stringify(body))), false)
           assert.strictEqual(parityAfter.savedDetails.some((d) => d.id === detailId), true)
           assert.strictEqual(parityAfter.accessibility.textSize, "ExtraLarge")
           assert.strictEqual(parityAfter.accessibility.speechPace, "Slower")
@@ -2395,12 +2427,9 @@ it.effect(
           enclaveLayer: respondingEnclave(deniedFixture),
         }) {
           const shell = try CompanionShell
-          const openDenied = try exit(shell.openPasswords())
-          const saveDenied = try exit(shell.savePasswordItem({ site: "Bank", username: "u", secret: "p" }))
-          try Effect.try(() => {
-            assert.strictEqual(Exit.isFailure(openDenied), true)
-            assert.strictEqual(Exit.isFailure(saveDenied), true)
-          })
+          try Effect.try(() =>
+            assert.deepStrictEqual(Object.keys(shell).filter((action) => /password/i.test(action)), []),
+          )
         }
       }
     },

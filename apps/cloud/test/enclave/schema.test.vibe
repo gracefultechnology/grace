@@ -311,6 +311,9 @@ describe(`The enclave schema (spec/platform/phiEnclave.md, "Story: Route PHI str
       try run("INSERT INTO grace_vault_recovery (household_id, enclave_share_ciphertext_hex, enclave_share_commitment_hex) VALUES ($1, 'ab', repeat('a', 64))", [household])
       try checkCaregiverEditorSeesNoVault()
       try run("INSERT INTO grace_documents (household_id, document_id, doc_category, visibility_scope, ciphertext_blob) VALUES ($1, 'doc', 'GeneralDocument', 'CaregiverOnly', 'x')", [household])
+      try run("INSERT INTO grace_household_media (household_id, media_id, sender_member_id, kind, name, content_type, byte_count, sha256_hex, state, available_at) VALUES ($1, 'photo-0001', 'primary', 'HouseholdPhoto', 'Lake.jpg', 'image/jpeg', 3, repeat('a', 64), 'MediaAvailable', NOW())", [household])
+      try run("INSERT INTO grace_household_media_receipts (household_id, media_id, member_id, device_id) VALUES ($1, 'photo-0001', 'senior', 'tablet')", [household])
+      try run("INSERT INTO grace_household_media_purges (household_id, object_id, media_id) VALUES ($1, '55555555-5555-4555-8555-555555555555', 'photo-0002')", [household])
       try run("INSERT INTO grace_concierge_tasks (household_id, task_id, phase, care_plan_mode, context_slice, budget_cap_cents) VALUES ($1, 'task', 'Intake', 'Independent', 'NoSlice', 0)", [household])
       try run("INSERT INTO grace_concierge_voice_calls (household_id, call_ref) VALUES ($1, 'call')", [household])
       try run("INSERT INTO grace_calling_sessions (household_id, state_json) VALUES ($1, '{}'::jsonb)", [household])
@@ -352,7 +355,7 @@ describe(`The enclave schema (spec/platform/phiEnclave.md, "Story: Route PHI str
       try run("INSERT INTO grace_vault_recovery (household_id, enclave_share_ciphertext_hex, enclave_share_commitment_hex) VALUES ($1, 'ab', repeat('a', 64))", [household])
       try expectDeep((try vaultRowsFor("CaregiverEditor")).envelopes, [{ item_id: "bank" }])
 
-      try expectDeep(try connectedAs("grace_owner", applyGraceMigrations(2)), ["0212_grace_vault_caregiver_denied.sql"])
+      try expectDeep(try connectedAs("grace_owner", applyGraceMigrations(2)), ["0212_grace_vault_caregiver_denied.sql", "0213_grace_household_media.sql"])
       try checkCaregiverEditorSeesNoVault()
       try expectDeep(try connectedAs("grace_owner", applyGraceMigrations(3)), [])
     }
@@ -360,10 +363,10 @@ describe(`The enclave schema (spec/platform/phiEnclave.md, "Story: Route PHI str
 })
 
 describe('Route Zone-1 HIPAA enclave endpoints with BAA and sender admission (spec/cloud/enclave.md, "Story: Route Zone-1 HIPAA enclave endpoints with BAA and sender admission")', () => {
-  it.effect("lowers all 62 EnclaveEndpoint instances, enforces sender admission, and files compliance receipts", () => effect {
+  it.effect("lowers all 67 EnclaveEndpoint instances, enforces sender admission, and files compliance receipts", () => effect {
     provide machine() {
-      assert.strictEqual(instances.EnclaveEndpoint.length, 62)
-      assert.strictEqual(enclaveMutationRoutes.length, 33)
+      assert.strictEqual(instances.EnclaveEndpoint.length, 67)
+      assert.strictEqual(enclaveMutationRoutes.length, 36)
       assert.isTrue(instances.EnclaveEndpoint.every((ep) => ep.zone === "Zone1" && ep.baaRequired && ep.auditCategory.length > 0))
 
       const audit = try admitEnclaveRoute("POST", "/api/product/enclave/audit", "SignedInSession")

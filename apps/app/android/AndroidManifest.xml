@@ -63,5 +63,8 @@
   <provider android:name="androidx.core.content.FileProvider" android:authorities="${applicationId}.grace.capture" android:exported="false" android:grantUriPermissions="true">
    <meta-data android:name="android.support.FILE_PROVIDER_PATHS" android:resource="@xml/grace_capture_paths" />
   </provider>
+  <provider android:name=".GraceLibraryProvider" android:authorities="${applicationId}.grace.library" android:exported="true" android:grantUriPermissions="true" android:permission="android.permission.MANAGE_DOCUMENTS">
+   <intent-filter><action android:name="android.content.action.DOCUMENTS_PROVIDER" /></intent-filter>
+  </provider>
  </application>
 </manifest>

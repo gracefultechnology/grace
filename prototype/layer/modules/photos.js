@@ -8,7 +8,7 @@ const PICTURES = { stage: 'Lily on stage at her recital', flowers: 'the daisies'
 
 const library = { state: 'reading' };
 const seen = new Set();
-const state = { narrowed: null, damaged: false, slide: null, picker: null, undo: null, undoFails: false, deleting: false, collageReplaced: false, compose: null, result: null };
+const state = { size: 100, narrowed: null, damaged: false, slide: null, picker: null, undo: null, undoFails: false, deleting: false, collageReplaced: false, compose: null, result: null };
 const camillaCollage = (() => {
   const inner = document.querySelector('#home .lc[data-app="Files"] .hfin');
   if (!inner) return '';
@@ -173,7 +173,8 @@ function viewerView(index) {
   const call = callablePeople().includes(sender) ? `<button class="a-btn prom" data-ax="gx-photo-call:${esc(sender)}" data-t="photo-call" data-story='spec/shared/calling.md, "Story: Call someone from the tablet"' data-quint="placeCall">${axi('video', 22, 2.2)}Video call ${esc(sender)}</button>` : '';
   const buttons = `<div class="a-btns" style="justify-content:center;gap:24px;margin:18px 0 0">${call}<button class="a-btn" data-ax="gx-photo-share" data-t="photo-share" data-story='spec/app/files.md, "Story: Save, share and remove the chosen file"' data-quint="isWrite">${axi('fwd', 22, 2.2)}Share</button><button class="a-btn warn" data-ax="gx-photo-delete" data-t="photo-delete" data-story='spec/app/files.md, "Story: Save, share and remove the chosen file"' data-quint="isWrite">${axi('trash', 22, 2.2)}Delete</button></div>`;
   const result = state.result && state.result.key === photo.k ? `<div class="lwait" role="status" style="justify-content:center;margin-top:14px"><span style="display:flex;color:var(--gx-ok)">${axi('check', 26, 2.6)}</span><span>${esc(state.result.text)}</span></div>` : '';
-  return `<div style="display:flex;flex-direction:column;height:100%"><div class="a-view" style="flex:1;min-height:0;height:auto">${nav(-1, 'Previous photo', 'chevL', index > 0)}<div class="img" data-t="photo" style="position:relative;height:auto;max-height:100%;aspect-ratio:3/2" role="img" aria-label="${esc(tileLabel(photo))}">${PHOTO[photo.k]}${senderCapsule(photo)}</div>${nav(1, 'Next photo', 'chevR', index < all.length - 1)}</div>${result}${buttons}</div>`;
+  const sized = `<div style="display:flex;justify-content:center;margin-top:14px">${LAYER.need('fileSize').sizeButtons(state.size, 'gx-photo-size')}</div>`;
+  return `<div style="display:flex;flex-direction:column;height:100%"><div class="a-view" style="flex:1;min-height:0;height:auto">${nav(-1, 'Previous photo', 'chevL', index > 0)}<div class="img" data-t="photo" style="position:relative;height:auto;max-height:100%;aspect-ratio:3/2" role="img" aria-label="${esc(tileLabel(photo))}"><div style="width:100%;height:100%;overflow:auto"><div style="width:${state.size}%;height:${state.size}%">${PHOTO[photo.k]}</div></div>${senderCapsule(photo)}</div>${nav(1, 'Next photo', 'chevR', index < all.length - 1)}</div>${sized}${result}${buttons}</div>`;
 }
 
 function slideView() {
@@ -249,6 +250,7 @@ LAYER.act('photo', (index) => {
     return;
   }
   X.files.view = position;
+  state.size = 100;
   markSeen(position);
   X._key = null;
 });
@@ -256,8 +258,12 @@ LAYER.act('photo-step', (step) => {
   const index = viewerIndex();
   if (index === null) return;
   const next = Math.max(0, Math.min(photos().length - 1, index + Number(step)));
+  if (next !== index) state.size = 100;
   X.files.view = next;
   markSeen(next);
+});
+LAYER.act('photo-size', (step) => {
+  state.size = LAYER.need('fileSize').nextSize(state.size, step);
 });
 LAYER.act('photo-back', () => {
   X.files.view = null;

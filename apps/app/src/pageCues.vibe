@@ -11,6 +11,8 @@ import { withhold } from "./private.ts"
 import { type HouseholdCaregiver, type ObservedPage, observedOnActiveTab, Walkthrough } from "./walkthrough.vibe"
 import { safeLocation } from "./walkthrough.schema.ts"
 
+const startsPayment: readonly BillTarget[] = ["PayCard", "AmountChoice", "PayDate", "PayFrom", "SubmitPayment"]
+
 export type GuideAction = Extract<typeof Action.Type, { kind: "guide" }>
 export type PageCueResult = Cue | SiteCue
 
@@ -178,12 +180,15 @@ export const pageCues = Layer.effect(PageCues, effect {
     const confirmed = try walkthrough.confirmedTarget()
     const onBill = try walkthrough.billTask()
     const reviewOpen = reviewIsOpen(w)
+    const mayPay = try walkthrough.mayGuideToPay()
     const onBillSite = try walkthrough.onBillSite()
     const finalButtons = onBillSite ? try Effect.orDie(Effect.try(() => finalPaymentButtons(seen))) : []
     let caregiver: HouseholdCaregiver | undefined
     effect function mayRing(nodeId: string): boolean!! {
       const reviewed = confirmed?.id === nodeId
       const sendsTheBill = finalButtons.includes(nodeId)
+      // spec/app/workspace.md, "After a restart her saved attempts come back, and one that may have been sent is looked at before another"
+      if (!reviewed && (try walkthrough.mustLookFirst())) return false
       if (!reviewed && !reviewOpen && sendsTheBill && caregiver === undefined) caregiver = try walkthrough.caregiver()
       const nobody = caregiver !== undefined && nobodyToAsk(caregiver.check)
       return try Effect.orDie(Effect.try(() => mayRingFinalButton(reviewed, sendsTheBill, reviewOpen, nobody)))
@@ -202,6 +207,12 @@ export const pageCues = Layer.effect(PageCues, effect {
       return try showUniversal(id, seen, origin, expanded, outcomeVerified, request, fillingControl, stands)
     }
     const found = try Effect.orDie(Effect.try(() => billTargets(seen)))
+    // spec/app/prep.md, "Grace guides to no new payment while the bill is already being paid or nothing is due"
+    const paysNode = startsPayment.some((target) => found.get(target)?.nodeId === requested)
+    if (!mayPay && (finalButtons.includes(requested) || paysNode)) {
+      try clearDrawn()
+      return noCue
+    }
     const billGuide = try Effect.orDie(Effect.try(() => graceGuide(request)))
     const fillingNow = filling(found, seen)
     if ((request !== undefined && billGuide.tag === "NoGuide") || (fillingControl !== undefined && fillingNow === undefined)) {
@@ -216,7 +227,7 @@ export const pageCues = Layer.effect(PageCues, effect {
     }
     const cue = fillingNow === undefined ? noCue : try Effect.orDie(Effect.try(() => pickCue(view, billGuide)))
     const node = cue.tag === "ShowCue" ? found.get(cue.target) : undefined
-    if (cue.tag === "NoCue" || node === undefined || (cue.target === "SubmitPayment" && !(try mayRing(node.nodeId)))) {
+    if (cue.tag === "NoCue" || node === undefined || (!mayPay && startsPayment.includes(cue.target)) || (cue.target === "SubmitPayment" && !(try mayRing(node.nodeId)))) {
       try clearDrawn()
       return noCue
     }

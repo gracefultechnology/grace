@@ -1,10 +1,10 @@
-// spec/app/files.md, "Story: Find and open something I saved"; spec/app/files.md, "Ordinary words find a file by its name, who sent it, what it was about, its kind and when it was saved"; spec/app/files.md, "A file that cannot be added says why in one plain line"; spec/app/files.md, "Story: Save, share and remove the chosen file"; spec/app/files.md, "Email it to someone else opens a draft without sending it"; spec/app/files.md, "Delete takes the photo or paper away at once, with Undo, and does not delete its source email"
+// spec/app/files.md, "Story: Find and open something I saved"; spec/app/files.md, "Ordinary words find a file by its name, who sent it, what it was about, its kind and when it was saved"; spec/app/files.md, "A file that cannot be added says why in one plain line"; spec/app/files.md, "Story: Save, share and remove the chosen file"; spec/app/files.md, "A scan is one paper made of the pages she photographed, in order"; spec/app/files.md, "Email it to someone else opens a draft without sending it"; spec/app/files.md, "Delete takes the photo or paper away at once, with Undo, and does not delete its source email"
 import type { Accepted, SentBy } from "../gen/_machine.ts"
 import { sentBy } from "./actors.auth.vibe"
 import {
-  anyFile, apply, type admits as fileAdmits, type FileDays, type FileKind, type FileNeed, type Files, type FileText, type Event, type SavedFile, enabled, fileAt, findFileAction, foundFiles,
-  graceFilesCaptureCall, graceFilesCloseCall, graceFilesContentCall, graceFilesForgetCall, graceFilesListCall, graceFilesOpenCall, graceFilesPreviewCall, graceFilesRemoveCall, graceFilesRestoreCall,
-  initial, isPaged, kindWords, needFor, photos as libraryPhotos, sameApp, sameAsset, savedWords, type step, validCatalog, type ValidCatalog,
+  anyFile, apply, drawnWidth, sizeWithin, wholeSize, type admits as fileAdmits, type FileDays, type FileKind, type FileNeed, type Files, type FileText, type Event, type SavedFile, enabled, fileAt, findFileAction, foundFiles,
+  graceFilesCancelScanCall, graceFilesCaptureCall, graceFilesCloseCall, graceFilesContentCall, graceFilesFinishScanCall, graceFilesForgetCall, graceFilesListCall, graceFilesOpenCall, graceFilesPreviewCall, graceFilesRemoveCall, graceFilesRestoreCall,
+  graceFilesScanPageCall, initial, isPaged, isScanOf, noScan, pageKept, pagePhotographed, type PaperScan, kindWords, needFor, photos as libraryPhotos, sameApp, sameAsset, savedWords, savesScan, takesPage, type step, validCatalog, type ValidCatalog,
 } from "../gen/app__files.effect.vibe"
 import { enabled as deskEnabled, Machine as Workspaces } from "../gen/app__workspace.effect.vibe"
 import { lifetimeMs } from "../gen/app__notices.effect.vibe"
@@ -16,7 +16,7 @@ import { invokeNativeCall, nativePlatformFor, queryNativeCall, runNativeCall } f
 import { Handoffs } from "./handoffs.vibe"
 import { Mail } from "./mail.vibe"
 import { type AccountBridge } from "./accountPlugin.ts"
-import { adding, completion, Content, FileCatalog as Catalog, FileEntry as Entry, fileId, FileLease as Lease, FileStorage, Library, filesAccount, accountRefreshes, Preview, refusedAs, savedFile, type Origin } from "./files.vibe"
+import { adding, completion, Content, FileCatalog as Catalog, FileEntry as Entry, fileId, FileLease as Lease, FileStorage, Library, filesAccount, accountRefreshes, Preview, refusedAs, savedFile, ScannedPage, type Origin } from "./files.vibe"
 import { recordFilesReceipt } from "./receipts.vibe"
 import { cancelFileSpeech, speakFileText } from "./filesPlugin.ts"
 
@@ -27,7 +27,7 @@ schema AttachmentImport { id?: importId }
 type Closed = { kind: "out" | "signedOut" | "opening" | "unavailable" | "unsupported" }
 type Ready = {
   kind: "ready"; owner: string; findAuthority?: string; importer: boolean; lease: string; model: Files; thumbs: Readonly<Record<string, string>>
-  origins: Readonly<Record<string, Partial<Origin>>>; listedAt: number; finds: number; attachmentImport?: string; image?: string; readingId?: string; busy: boolean; issue: boolean
+  origins: Readonly<Record<string, Partial<Origin>>>; listedAt: number; finds: number; attachmentImport?: string; image?: string; scanner: boolean; scan: PaperScan; scanned?: { image: string; cut: boolean }; size: number; readingId?: string; busy: boolean; issue: boolean
 }
 export type FileSnapshot = Closed | Ready
 export const canImport = (ready: Ready) => ready.importer && !ready.busy && ready.model.loaded && ready.model.pending === "NoFileOperation" && ready.model.selected === ""
@@ -45,11 +45,12 @@ type Command =
   | { kind: "startSlideshow" | "stopSlideshow" | "nextSlide" | "advanceSlide" }
   | { kind: "readAloud"; id: string; text: string }
   | { kind: "stopReading" }
+  | { kind: "size"; size: number }
   | { kind: "tab"; tab: "Photos" | "Documents" }
   | { kind: "photo" | "page"; direction: -1 | 1 }
   | { kind: "search" } & FileFind
   | { kind: "pick"; file: "photo" | "pdf" }
-  | { kind: "retry" | "back" | "capture" | "account" | "dismissRefusal" }
+  | { kind: "retry" | "back" | "capture" | "scanPage" | "keepPage" | "finishScan" | "cancelScan" | "account" | "dismissRefusal" }
   | { kind: "confirmAttachment" | "cancelAttachment"; request: string }
 
 export service FileLibrary {
@@ -64,9 +65,9 @@ export service FileLibrary {
 
 error FilesRejected
 
-effect function fileImage(port: FileStorage.Shape["port"], lease: string, id: string, page: number, small: boolean) {
+effect function fileImage(port: FileStorage.Shape["port"], lease: string, id: string, page: number, small: boolean, size: number = wholeSize) {
   if (!port) throw new FilesRejected()
-  const raw = try runNativeCall(graceFilesPreviewCall.instance, nativePlatformFor(graceFilesPreviewCall.instance), () => tryPromise(() => port.preview({ lease, id, page, small })))
+  const raw = try runNativeCall(graceFilesPreviewCall.instance, nativePlatformFor(graceFilesPreviewCall.instance), () => tryPromise(() => port.preview({ lease, id, page, small, ...small ? {} : { width: drawnWidth(size) } })))
   const preview = try Schema.decodeUnknownEffect(Preview)(raw)
   if (preview.id !== id || preview.page !== page) throw new FilesRejected()
   return preview.image
@@ -168,7 +169,7 @@ function fileContents({ port, enclave, careOption, latest, scope, serial, advanc
   effect function readSelected(ready: Ready) {
     const { model } = ready
     if (!model.selected) return false
-    const result = fileImage(port, ready.lease, model.selected, model.page, false) catch () => undefined
+    const result = fileImage(port, ready.lease, model.selected, model.page, false, ready.size) catch () => undefined
     const current = { ...ready, image: result, issue: !result }
     if (model.pending === "ReadingFile") {
       try invokeNativeCall(
@@ -182,10 +183,50 @@ function fileContents({ port, enclave, careOption, latest, scope, serial, advanc
     return result !== undefined
   }
 
-  effect function importOwner(ready: Ready, command: Extract<Command, { kind: "pick" }> | { kind: "capture" } | { kind: "confirmAttachment"; request: string }) {
+  effect function resize(ready: Ready, asked: number) {
+    const { model } = ready
+    const size = sizeWithin(asked)
+    if (!model.contentReady || size === ready.size) return false
+    const sized = { ...ready, size }
+    try keep(sized)
+    if (drawnWidth(size) === drawnWidth(ready.size)) return true
+    const sharper = fileImage(port, ready.lease, model.selected, model.page, false, size) catch () => undefined
+    if (sharper !== undefined) try keep({ ...sized, image: sharper })
+    return true
+  }
+
+  effect function scanPage(ready: Ready) {
+    if (!port?.scanPage || !canImport(ready) || !takesPage(ready.scan)) return false
+    const { scanPage: photograph } = port
+    const busy = { ...(try withoutRefusal(ready)), busy: true, issue: false }
+    try keep(busy)
+    return try Effect.ensuring(effect {
+      const taken = effect {
+        const raw = try queryNativeCall(graceFilesScanPageCall.instance, nativePlatformFor(graceFilesScanPageCall.instance), () => adding(() => photograph({ lease: ready.lease })))
+        return { page: try Schema.decodeUnknownEffect(ScannedPage)(raw) }
+      } catch (cause) => ({ refused: refusedAs(cause) })
+      const idle = { ...busy, busy: false }
+      if ("page" in taken) {
+        const { id, image, cut } = taken.page
+        try keep({ ...idle, scan: pagePhotographed(ready.scan, id), scanned: { image, cut } })
+      } else if (taken.refused === undefined) try keep(idle)
+      else try advance(idle, { type: "refuseFile", fileRefusal: { owner: ready.lease, generation: busy.model.generation, reason: taken.refused } }, "FileHost")
+      return true
+    }, clearBusy(ready.lease))
+  }
+
+  effect function dropScan(ready: Ready) {
+    queryNativeCall(graceFilesCancelScanCall.instance, nativePlatformFor(graceFilesCancelScanCall.instance), () => tryPromise(() => port?.cancelScan?.({ lease: ready.lease }) ?? Promise.resolve())) catch () => undefined
+    const dropped = { ...ready, scan: noScan, scanned: undefined }
+    try keep(dropped)
+    return dropped
+  }
+
+  effect function importOwner(ready: Ready, command: Extract<Command, { kind: "pick" }> | { kind: "capture" } | { kind: "finishScan" } | { kind: "confirmAttachment"; request: string }) {
     if (!port?.commit || !ready.model.loaded || ready.model.pending !== "NoFileOperation" || (ready.model.selected !== "" && command.kind !== "confirmAttachment")) return false
     if (command.kind === "confirmAttachment" && command.request !== ready.attachmentImport) return false
-    const { capture, pick, commit, stageAttachmentImport } = port
+    const { capture, pick, finishScan, commit, stageAttachmentImport } = port
+    if (command.kind === "finishScan" && (!finishScan || !savesScan(ready.scan))) return false
     if (command.kind === "capture" && !capture || command.kind === "pick" && !pick || command.kind === "confirmAttachment" && !stageAttachmentImport) return false
     const input = { lease: ready.lease }
     const busy = { ...(try withoutRefusal(ready)), busy: true, issue: false }
@@ -194,15 +235,19 @@ function fileContents({ port, enclave, careOption, latest, scope, serial, advanc
       const added = effect {
         const result = command.kind === "capture"
           ? try queryNativeCall(graceFilesCaptureCall.instance, nativePlatformFor(graceFilesCaptureCall.instance), () => adding(() => capture?.(input) ?? Promise.resolve(undefined)))
+          : command.kind === "finishScan"
+          ? try queryNativeCall(graceFilesFinishScanCall.instance, nativePlatformFor(graceFilesFinishScanCall.instance), () => adding(() => finishScan?.({ ...input, pages: ready.scan.kept }) ?? Promise.resolve(undefined)))
           : try adding(() => command.kind === "pick" ? pick?.({ ...input, kind: command.file }) ?? Promise.resolve(undefined)
             : stageAttachmentImport?.({ ...input, request: command.request }) ?? Promise.resolve(undefined))
-        return { entry: try Schema.decodeUnknownEffect(Entry)(result) }
+        const entry = try Schema.decodeUnknownEffect(Entry)(result)
+        if (command.kind === "finishScan" && !isScanOf(ready.scan, savedFile(entry, ready.owner, ready.lease))) throw new FilesRejected()
+        return { entry }
       } catch (cause) => ({ refused: refusedAs(cause) })
       if (!("entry" in added)) {
         const stopped = { ...busy, attachmentImport: command.kind === "confirmAttachment" ? (try readAttachmentImport(port)) : ready.attachmentImport, busy: false }
         if (added.refused === undefined) try keep(stopped)
         else try advance(stopped, { type: "refuseFile", fileRefusal: { owner: ready.lease, generation: busy.model.generation, reason: added.refused } }, "FileHost")
-        return command.kind === "pick" || command.kind === "capture"
+        return command.kind !== "confirmAttachment"
       }
       const { entry } = added
       const file = savedFile(entry, ready.owner, ready.lease)
@@ -216,7 +261,7 @@ function fileContents({ port, enclave, careOption, latest, scope, serial, advanc
       const { ready: after } = try advance({ ...storing, attachmentImport, busy: false }, { type: "writeResult", fileReceipt: {
         owner: ready.lease, generation: storing.model.generation, id: "", succeeded: success, evidence: "device-save",
       } }, "FileStore")
-      if (success) try exposeCatalog(after)
+      if (success) try exposeCatalog(command.kind === "finishScan" ? (try dropScan(after)) : after)
       return success
     }, clearBusy(ready.lease))
   }
@@ -305,7 +350,7 @@ function fileContents({ port, enclave, careOption, latest, scope, serial, advanc
     })
   }
 
-  return { readSelected, importOwner, withoutRefusal, deleteFile, undoDelete, forgetFamilyCopy, forgetDeleted }
+  return { readSelected, resize, scanPage, dropScan, importOwner, withoutRefusal, deleteFile, undoDelete, forgetFamilyCopy, forgetDeleted }
 }
 
 function loadMissingThumbs(port: FileStorage.Shape["port"], lease: string, entries: readonly SavedFile[], thumbs: Record<string, string>) {
@@ -644,6 +689,18 @@ effect function watchCallStopsSlideshow(
   })
 }
 
+effect function startedFind(current: Ready, find: FileFind): (Ready | undefined)!FilesRejected {
+  const query = find.query.trim()
+  if (!query || query.length > 120) return undefined
+  const proof = dispatchAgentAction(
+    findFileAction,
+    { type: findFileAction.instance.does, owner: current.lease, query, fileNeed: needOf({ ...find, query }) },
+    sentBy(findFileAction.instance.as),
+    (event, by) => apply(current.model, event, by),
+  ) catch effect () => { throw new FilesRejected() }
+  return { ...current, model: proof.state, finds: current.finds + 1, image: undefined, issue: false }
+}
+
 export const fileLibrary = (account: AccountBridge | undefined) => Layer.effect(FileLibrary, effect {
   const { port } = try FileStorage
   const desk = try Workspaces
@@ -764,7 +821,7 @@ export const fileLibrary = (account: AccountBridge | undefined) => Layer.effect(
       runNativeCall(graceFilesCloseCall.instance, nativePlatformFor(graceFilesCloseCall.instance), () => tryPromise(() => port.close(opened))) catch () => undefined
       return
     }
-    const ready: Ready = { kind: "ready", owner, findAuthority, importer: Boolean(port.pick && port.capture && port.commit), lease: opened.lease, model: { ...initial, tab: lastTab }, thumbs: {}, origins: {}, listedAt: 0, finds: 0, attachmentImport, readingId: undefined, busy: false, issue: false }
+    const ready: Ready = { kind: "ready", owner, findAuthority, importer: Boolean(port.pick && port.capture && port.commit), lease: opened.lease, model: { ...initial, tab: lastTab }, thumbs: {}, origins: {}, listedAt: 0, finds: 0, attachmentImport, scanner: Boolean(port.scanPage && port.finishScan && port.cancelScan && port.commit), scan: noScan, size: wholeSize, readingId: undefined, busy: false, issue: false }
     try SubscriptionRef.set(latest, ready)
     load(ready) catch effect () => {
       if (try admitted()) try SubscriptionRef.set(latest, { kind: "unavailable" })
@@ -773,7 +830,7 @@ export const fileLibrary = (account: AccountBridge | undefined) => Layer.effect(
   }
 
   const enclave = Option.isSome(enclaveOption) ? enclaveOption.value.client : undefined
-  const { readSelected, importOwner, withoutRefusal, deleteFile, undoDelete, forgetFamilyCopy, forgetDeleted } = fileContents({ port, enclave, careOption, latest, scope, serial, advance, keep, exposeCatalog })
+  const { readSelected, resize, scanPage, dropScan, importOwner, withoutRefusal, deleteFile, undoDelete, forgetFamilyCopy, forgetDeleted } = fileContents({ port, enclave, careOption, latest, scope, serial, advance, keep, exposeCatalog })
 
   const sharePhoto = (ready: Ready, command: Extract<Command, { kind: "sharePhoto" }>) =>
     sharePhotoViaHandoff(ready, command, desk, mail, handoff, keep)
@@ -830,6 +887,7 @@ export const fileLibrary = (account: AccountBridge | undefined) => Layer.effect(
         try keep({ ...current, readingId: undefined })
         return true
       }
+      case "size": return try resize(current, command.size)
       case "confirmAttachment": return try importOwner(current, { kind: "confirmAttachment", request: command.request })
       case "cancelAttachment":
         if (command.request !== current.attachmentImport || !port?.cancelAttachmentImport) return false
@@ -837,7 +895,15 @@ export const fileLibrary = (account: AccountBridge | undefined) => Layer.effect(
         try keep({ ...(try withoutRefusal(current)), attachmentImport: undefined })
         return true
       case "dismissRefusal": return (try withoutRefusal(current)) !== current
-      case "capture": return try importOwner(current, { kind: "capture" })
+      case "capture":
+      case "finishScan": return try importOwner(current, { kind: command.kind })
+      case "scanPage": return try scanPage(current)
+      case "keepPage":
+        try keep({ ...(try withoutRefusal(current)), scan: pageKept(current.scan), scanned: undefined })
+        return true
+      case "cancelScan":
+        try dropScan(try withoutRefusal(current))
+        return true
       case "pick": return try importOwner(current, command)
       case "tab":
         try stopSlideshowFiber()
@@ -854,19 +920,13 @@ export const fileLibrary = (account: AccountBridge | undefined) => Layer.effect(
       case "page": {
         const event: SentBy<Event, typeof fileAdmits, "FileUser"> = command.kind === "open" ? { type: "openFile", id: command.id } :
           command.kind === "photo" ? { type: "movePhoto", direction: command.direction } : { type: "movePage", direction: command.direction }
-        const target = (try advance({ ...current, image: undefined, issue: false }, event, "FileUser")).ready
+        const size = command.kind === "page" ? current.size : wholeSize
+        const target = (try advance({ ...current, image: undefined, size, issue: false }, event, "FileUser")).ready
         return try readSelected(target)
       }
       case "search": {
-        const query = command.query.trim()
-        if (!query || query.length > 120) return false
-        const proof = dispatchAgentAction(
-          findFileAction,
-          { type: findFileAction.instance.does, owner: current.lease, query, fileNeed: needOf({ ...command, query }) },
-          sentBy(findFileAction.instance.as),
-          (event, by) => apply(current.model, event, by),
-        ) catch effect () => { throw new FilesRejected() }
-        const finding: Ready = { ...current, model: proof.state, finds: current.finds + 1, image: undefined, issue: false }
+        const finding = try startedFind(current, command)
+        if (finding === undefined) return false
         try keep(finding)
         if (finding.model.pending === "ReadingCatalog") {
           try fork.in(scope) Effect.ignore(readCatalog(finding))

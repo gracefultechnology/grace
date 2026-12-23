@@ -1,5 +1,5 @@
 //@ backend dafny
-// spec/app/conversation.md, "Grace never hears herself"; spec/app/conversation.md, "A spoken answer is a clear yes or no or the words of an offered answer"
+// spec/app/conversation.md, "Grace never hears herself"; spec/app/conversation.md, "Words she adds before Grace replies join the same request"; spec/app/conversation.md, "A spoken answer is a clear yes or no or the words of an offered answer"
 
 function lowerAt(text: string, i: number): number {
   if (i < 0 || i >= text.length) return 32;
@@ -68,6 +68,24 @@ export function echoes(heard: string, spoken: string): boolean {
   return total > 0 && sharedFrom(heard, 0, spoken) * 10 >= total * 7;
 }
 
+function lastWordsStart(text: string, at: number, count: number): number {
+  //@ decreases at
+  if (at <= 0 || count <= 0) return at;
+  return lastWordsStart(text, at - 1, startsWord(text, at - 1) ? count - 1 : count);
+}
+
+function onlyWordsFrom(heard: string, at: number, spoken: string, from: number): boolean {
+  //@ decreases heard.length - at
+  if (at >= heard.length) return true;
+  const fits = !startsWord(heard, at) || hasWordFrom(spoken, from, heard, at, wordEnd(heard, at));
+  return fits && onlyWordsFrom(heard, at + 1, spoken, from);
+}
+
+export function repeatsLastWords(heard: string, spoken: string): boolean {
+  const total = wordsFrom(heard, 0);
+  return total > 0 && onlyWordsFrom(heard, 0, spoken, lastWordsStart(spoken, spoken.length, total));
+}
+
 function isYes(text: string, i: number, j: number): boolean {
   return wordIs(text, i, j, "yes") || wordIs(text, i, j, "yeah") || wordIs(text, i, j, "yep") || wordIs(text, i, j, "yup") ||
     wordIs(text, i, j, "sure") || wordIs(text, i, j, "okay") || wordIs(text, i, j, "ok");
@@ -79,7 +97,7 @@ function isNo(text: string, i: number, j: number): boolean {
 }
 
 function isNot(text: string, i: number, j: number): boolean {
-  return wordIs(text, i, j, "not") || wordIs(text, i, j, "maybe");
+  return wordIs(text, i, j, "not") || wordIs(text, i, j, "maybe") || wordIs(text, i, j, "isn't") || wordIs(text, i, j, "isnt");
 }
 
 function isFiller(text: string, i: number, j: number): boolean {
@@ -99,6 +117,66 @@ function anyWord(text: string, at: number, kind: number): boolean {
   const here = startsWord(text, at) &&
     (kind === 0 ? isYes(text, at, end) : kind === 1 ? isNo(text, at, end) : isNot(text, at, end));
   return here || anyWord(text, at + 1, kind);
+}
+
+function isThatIsRight(text: string, i: number, j: number): boolean {
+  return wordIs(text, i, j, "right") || wordIs(text, i, j, "correct") || wordIs(text, i, j, "that's") || wordIs(text, i, j, "thats") ||
+    wordIs(text, i, j, "that") || wordIs(text, i, j, "is") || wordIs(text, i, j, "it") || wordIs(text, i, j, "please") ||
+    wordIs(text, i, j, "grace") || wordIs(text, i, j, "thanks") || wordIs(text, i, j, "thank") || wordIs(text, i, j, "you") ||
+    isYes(text, i, j);
+}
+
+function onlyThatIsRight(text: string, at: number): boolean {
+  //@ decreases text.length - at
+  if (at >= text.length) return true;
+  return (!startsWord(text, at) || isThatIsRight(text, at, wordEnd(text, at))) && onlyThatIsRight(text, at + 1);
+}
+
+function saysRight(text: string): boolean {
+  return hasWord(text, "right", 0, 5) || hasWord(text, "correct", 0, 7);
+}
+
+function agrees(text: string): boolean {
+  const start = firstWordStart(text, 0);
+  const asks = wordIs(text, start, wordEnd(text, start), "is");
+  const it = hasWord(text, "it", 0, 2) && (hasWord(text, "that's", 0, 6) || hasWord(text, "thats", 0, 5) || hasWord(text, "that is", 0, 4));
+  return onlyThatIsRight(text, 0) && !asks && (saysRight(text) || it);
+}
+
+function isPoliteNo(text: string, i: number, j: number): boolean {
+  return isNo(text, i, j) || isNot(text, i, j) || wordIs(text, i, j, "thanks") || wordIs(text, i, j, "thank") ||
+    wordIs(text, i, j, "you") || wordIs(text, i, j, "please") || wordIs(text, i, j, "grace") || wordIs(text, i, j, "i") ||
+    wordIs(text, i, j, "i'm") || wordIs(text, i, j, "i'd") || wordIs(text, i, j, "me") || wordIs(text, i, j, "it") ||
+    wordIs(text, i, j, "it's") || wordIs(text, i, j, "that") || wordIs(text, i, j, "that's") || wordIs(text, i, j, "this") ||
+    wordIs(text, i, j, "do") || wordIs(text, i, j, "want") || wordIs(text, i, j, "to") || wordIs(text, i, j, "need") ||
+    wordIs(text, i, j, "now") || wordIs(text, i, j, "today") || wordIs(text, i, j, "a") || wordIs(text, i, j, "the") ||
+    wordIs(text, i, j, "all") || wordIs(text, i, j, "right") || wordIs(text, i, j, "okay") || wordIs(text, i, j, "ok") ||
+    wordIs(text, i, j, "good") || wordIs(text, i, j, "fine") || wordIs(text, i, j, "well") || wordIs(text, i, j, "oh") ||
+    wordIs(text, i, j, "um") || wordIs(text, i, j, "uh") || wordIs(text, i, j, "just") || wordIs(text, i, j, "really");
+}
+
+function anyAnswerHas(answers: string[], k: number, heard: string, i: number, j: number): boolean {
+  //@ decreases answers.length - k
+  if (k < 0 || k >= answers.length) return false;
+  return hasWord(answers[k], heard, i, j) || anyAnswerHas(answers, k + 1, heard, i, j);
+}
+
+function saysMoreThanNo(heard: string, at: number, question: string, answers: string[]): boolean {
+  //@ decreases heard.length - at
+  if (at >= heard.length) return false;
+  const end = wordEnd(heard, at);
+  const here = startsWord(heard, at) && !isPoliteNo(heard, at, end) && !hasWord(question, heard, at, end) && !anyAnswerHas(answers, 0, heard, at, end);
+  return here || saysMoreThanNo(heard, at + 1, question, answers);
+}
+
+export function stopsShort(text: string): boolean {
+  const start = lastWordsStart(text, text.length, 1);
+  const end = wordEnd(text, start);
+  return wordsFrom(text, 0) > 1 && (wordIs(text, start, end, "is") || wordIs(text, start, end, "it's") ||
+    wordIs(text, start, end, "and") || wordIs(text, start, end, "or") || wordIs(text, start, end, "but") ||
+    wordIs(text, start, end, "because") || wordIs(text, start, end, "the") || wordIs(text, start, end, "a") ||
+    wordIs(text, start, end, "an") || wordIs(text, start, end, "my") || wordIs(text, start, end, "our") ||
+    wordIs(text, start, end, "of") || wordIs(text, start, end, "to") || wordIs(text, start, end, "at"));
 }
 
 function firstWordStart(text: string, at: number): number {
@@ -153,16 +231,19 @@ export function spokenAnswer(heard: string, question: string, answers: string[])
   //@ ensures \result.kind === "Answer" ==> 0 <= \result.index && \result.index < answers.length
   //@ ensures \result.kind !== "Answer" ==> \result.index === -1
   //@ ensures answers.length === 0 ==> \result.kind === "Request"
-  //@ ensures \result.kind === "Answer" ==> says(heard, answers[\result.index]) || (anyWord(heard, 0, 0) !== anyWord(heard, 0, 1) && !anyWord(heard, 0, 2))
+  //@ ensures \result.kind === "Answer" ==> says(heard, answers[\result.index]) || ((anyWord(heard, 0, 0) || agrees(heard)) !== anyWord(heard, 0, 1) && !anyWord(heard, 0, 2))
   if (answers.length === 0) return { kind: "Request", index: -1 };
   const named = onlyMatch(heard, answers, 2, 0, -1);
   if (0 <= named && named < answers.length && says(heard, answers[named])) return { kind: "Answer", index: named };
-  const yes = anyWord(heard, 0, 0);
+  const yes = anyWord(heard, 0, 0) || agrees(heard);
   const no = anyWord(heard, 0, 1);
+  const more = saysMoreThanNo(heard, 0, question, answers);
+  if (no && !yes && more) return { kind: "Request", index: -1 };
   if (yes !== no && !anyWord(heard, 0, 2)) {
     const chosen = onlyMatch(heard, answers, yes ? 0 : 1, 0, -1);
     if (0 <= chosen && chosen < answers.length) return { kind: "Answer", index: chosen };
   }
-  if (named === -2 || yes || no || sharesContent(heard, 0, question) || aboutAnswers(heard, answers, 0)) return { kind: "Unclear", index: -1 };
+  const notRight = saysRight(heard) && anyWord(heard, 0, 2) && !more;
+  if (named === -2 || yes || no || notRight || sharesContent(heard, 0, question) || aboutAnswers(heard, answers, 0)) return { kind: "Unclear", index: -1 };
   return { kind: "Request", index: -1 };
 }

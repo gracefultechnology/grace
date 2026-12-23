@@ -147,6 +147,15 @@ export function jsonResponse(
   })
 }
 
+// spec/cloud/enclave.md, "A file is available only after all its bytes arrived and matched its hash"
+/** @throws {never} */
+export function fileResponse(bytes: Uint8Array, contentType: string): Response {
+  return new Response(new Uint8Array(bytes), {
+    status: 200,
+    headers: { "content-type": contentType, "content-disposition": "attachment", "cache-control": "private, no-store" },
+  })
+}
+
 /** @throws {never} */
 export function emptyResponse(
   status: number,

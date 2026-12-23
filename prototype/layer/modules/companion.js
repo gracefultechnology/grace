@@ -108,8 +108,6 @@ const clockText = () => {
 const phone = {
   tab: 'home',
   role: 'admin',
-  pwShown: null,
-  pwDraft: null,
   page: null,
   sheet: null,
   callsHer: 'Mom',
@@ -174,7 +172,6 @@ const her = () => phone.callsHer;
 const herPossessive = () => `${phone.callsHer}’s`;
 Object.assign(LAYER, { her, herPossessive });
 const helper = (name) => phone.circle.find((entry) => entry.name === name);
-const isAdminRole = () => phone.role === 'admin';
 const roleLabel = () => (COMPANION_ROLES.find(([id]) => id === phone.role) || [, 'Admin'])[1];
 const canSeeOf = (name) => {
   const api = callingApi();
@@ -502,6 +499,8 @@ const row = (settings) => {
 };
 const value = (text) => `<span class="gx-cp-value">${esc(text)}</span>`;
 const toggle = (on, key, label) => `<button class="gx-cp-switch" role="switch" aria-checked="${!!on}" aria-label="${esc(label)}" data-ax="gx-${key}"><span class="a-sw${on ? '' : ' off'}"></span></button>`;
+const alertsMissing = () => (!phone.notifications.allowed ? 'NoPhoneForAlerts' : phone.notifications.missedReminders ? '' : 'AlertsTurnedOff');
+const alertsReason = () => ({ NoPhoneForAlerts: 'Alerts are off on this phone', AlertsTurnedOff: 'Missed reminders is off in Notifications' })[alertsMissing()] || '';
 const section = (title, html) => `<section class="gx-cp-section">${title ? `<h2 class="gx-cp-h">${esc(title)}</h2>` : ''}${html}</section>`;
 const segment = (label, choices, current, key) => `<div class="gx-cp-seg" role="group" aria-label="${esc(label)}">${choices.map(([id, text]) => `<button aria-pressed="${id === current}" data-ax="gx-${key}:${esc(id)}">${esc(text)}</button>`).join('')}</div>`;
 const sheetFrame = (title, body) => `<button class="gx-cp-scrim" data-ax="gx-cp-close" aria-label="Close" tabindex="-1"></button><div class="gx-cp-sheet" role="dialog" aria-modal="true" aria-label="${esc(title)}"><div class="gx-cp-sheet-head"><h2>${esc(title)}</h2><button class="gx-cp-x" data-ax="gx-cp-close" aria-label="Close">${axi('x', 22, 2.4)}</button></div><div class="gx-cp-sheet-body">${body}</div></div>`;
@@ -1249,19 +1248,14 @@ function momPage() {
   const waiting = phone.planAsk ? `<p class="gx-cp-note">Waiting for ${esc(her())} to say yes to ${esc(planLabel(phone.planAsk))} on her tablet.</p>` : phone.planNote ? `<p class="gx-cp-note">${esc(phone.planNote)}</p>` : '';
   const documents = LAYER.need('documents');
   const shared = documents && documents.sharedWith ? documents.sharedWith(ME).length : 0;
-  const passwords = LAYER.need('passwords');
-  const savedPasswords = passwords && passwords.items ? passwords.items().length : 0;
   const latest = phone.log[0];
   const planSection = CALLING_ON
     ? section(`How ${her()} gets help`, `${segment('Care plan', PLANS.map((entry) => [entry.id, entry.label]), phone.plan, 'cp-plan')}<p class="gx-cp-note">${esc(plan.meaning(her()))}</p>${waiting}${row({ key: 'cp-page:limits', lead: tile('coins'), title: 'Spending limits', detail: limitsDetail() })}`)
     : section('Spending & approvals', row({ key: 'cp-page:limits', lead: tile('coins'), title: 'Spending limits', detail: limitsDetail() }));
-  const pwRow = isAdminRole()
-    ? row({ key: 'cp-tab:passwords', lead: tile('lock'), title: 'Password Manager', detail: `${savedPasswords} saved · Admin only` })
-    : '';
   return `${backButton('People', 'cp-page:')}<div class="gx-cp-profile">${herPhoto(112)}<h1>${esc(her())}</h1><p>${esc(HER_FULL_NAME)}</p></div>
 ${section(`About ${her()}`, about.map(([icon, label, text]) => row({ lead: tile(icon), title: text, detail: label })).join('') + row({ key: 'cp-page:tablet-settings', lead: tile('gear'), title: 'Tablet settings & saved details', detail: `Text: ${X.ts} · Volume: ${X.vol}%` }))}
 ${planSection}
-${section('Her things', notSetUpRow() + pwRow + row({ key: 'cp-sheet:send', lead: tile('share'), title: `Send to ${her()}`, detail: 'Photos, videos, radio and shows' }) + row({ key: 'cp-sheet:documents', lead: tile('file'), title: 'Documents', detail: `${shared} shared with you` }) + row({ key: 'cp-sheet:activity', lead: tile('activity'), title: 'Activity', detail: latest ? latest.text : `Talked to Grace ${ago(phone.talkedAt)}` }))}
+${section('Her things', notSetUpRow() + row({ key: 'cp-sheet:send', lead: tile('share'), title: `Send to ${her()}`, detail: 'Photos, videos, radio and shows' }) + row({ key: 'cp-sheet:documents', lead: tile('file'), title: 'Documents', detail: `${shared} shared with you` }) + row({ key: 'cp-sheet:activity', lead: tile('activity'), title: 'Activity', detail: latest ? latest.text : `Talked to Grace ${ago(phone.talkedAt)}` }))}
 `;
 }
 
@@ -1270,26 +1264,6 @@ function tabletSettingsPage() {
   return `${backButton(her(), 'cp-page:mom')}<h1 class="gx-cp-title">Tablet settings</h1>
 ${section('Display & sound', `${segment('Text size', sizes, X.ts, 'cp-tablet-ts')}${row({ lead: tile('bell'), title: 'Tablet volume', side: stepper('Volume', `${X.vol}%`, 'cp-tablet-vol') })}`)}
 ${section('Saved home address', `<input class="gx-cp-field" data-cp-field="homeAddress" placeholder="Home address" aria-label="Home address" autocomplete="off" value="${esc(LAYER.home.line)}"><p class="gx-cp-note">Syncs live with ${esc(herPossessive())} tablet.</p>`)}`;
-}
-
-function passwordsTabScreen() {
-  if (!isAdminRole()) return homeScreen();
-  const pwApi = LAYER.need('passwords');
-  const items = pwApi && pwApi.items ? pwApi.items() : [];
-  const rows = items.map((item) => {
-    const revealed = phone.pwShown === item.id;
-    return `<div class="gx-cp-need">${row({ key: `cp-pw-reveal:${item.id}`, lead: tile('lock'), title: item.site, detail: `${item.user} · ${revealed ? item.secret : '••••••••'}` })}<div class="gx-cp-pair gx-cp-row-action">${button(revealed ? 'Hide' : 'Show', `cp-pw-reveal:${item.id}`, { small: true })}${button('Delete', `cp-pw-delete:${item.id}`, { small: true, kind: 'danger' })}</div></div>`;
-  }).join('');
-  return `<div class="gx-cp-cal-head"><h1 class="gx-cp-title" style="margin:0">Passwords</h1><button class="gx-cp-round" data-ax="gx-cp-pw-add" aria-label="Add a password">${axi('plus', 26, 2.6)}</button></div>
-<p class="gx-cp-note">Admin only. Hidden from Nurse / Caregiver and Family roles.</p>
-${section('Saved sign-ins', rows || `<div class="gx-cp-calm">No passwords saved yet</div>`)}`;
-}
-
-function pwAddSheet() {
-  if (!isAdminRole()) return '';
-  const d = phone.pwDraft || { site: '', user: '', secret: '' };
-  const ready = !!(d.site.trim() && d.user.trim() && d.secret.trim());
-  return sheetFrame('Add saved password', `<input class="gx-cp-field" data-cp-field="pwSite" placeholder="Website name (e.g. Electric Co)" aria-label="Website name" autocomplete="off" value="${esc(d.site)}"><input class="gx-cp-field" data-cp-field="pwUser" placeholder="Username or email" aria-label="Username or email" autocomplete="off" value="${esc(d.user)}"><input class="gx-cp-field" data-cp-field="pwSecret" placeholder="Password" aria-label="Password" autocomplete="off" value="${esc(d.secret)}">${button('Save password', 'cp-pw-save', { kind: 'prom', wide: true, disabled: !ready })}`);
 }
 
 function helperPage(name) {
@@ -1318,11 +1292,8 @@ function grantRows(name) {
 }
 
 function myPage() {
-  const pwRow = isAdminRole()
-    ? row({ key: 'cp-tab:passwords', lead: tile('lock'), title: 'Password Manager', detail: 'Admin only' })
-    : '';
   return `${backButton('People', 'cp-page:')}<div class="gx-cp-profile">${face(ME, 112)}<h1>${esc(ME)}</h1><p>${esc(`Your page · ${roleLabel()}`)}</p></div>
-${section('', (CALLING_ON ? (callState().proposedPhoto ? row({ key: 'cp-now:photo', lead: tile('camera'), title: 'Photo', detail: `Waiting for ${her()} to choose` }) : row({ key: 'cp-sheet:photo', lead: tile('camera'), title: 'Photo', detail: `${her()} sees it when you call` })) : '') + pwRow + row({ key: 'cp-page:notifications', lead: tile('bell'), title: 'Notifications', side: value(phone.notifications.allowed ? 'On' : 'Off') }) + row({ key: 'cp-page:quiet', lead: tile('moon'), title: 'Quiet hours', side: value(`${tLab(phone.quiet.from)} to ${tLab(phone.quiet.to)}`) }))}
+${section('', (CALLING_ON ? (callState().proposedPhoto ? row({ key: 'cp-now:photo', lead: tile('camera'), title: 'Photo', detail: `Waiting for ${her()} to choose` }) : row({ key: 'cp-sheet:photo', lead: tile('camera'), title: 'Photo', detail: `${her()} sees it when you call` })) : '') + row({ key: 'cp-page:notifications', lead: tile('bell'), title: 'Notifications', side: value(phone.notifications.allowed ? 'On' : 'Off') }) + row({ key: 'cp-page:quiet', lead: tile('moon'), title: 'Quiet hours', side: value(`${tLab(phone.quiet.from)} to ${tLab(phone.quiet.to)}`) }))}
 ${section(`What ${her()} lets you do`, grantRows(ME))}${REMOTE_CONTROL_ON ? `<p class="gx-cp-note">${esc(`Screen viewing and screen control are separate switches (both default off). ${her()} can also change these on her tablet.`)}</p>` : ''}
 ${section(`${herPossessive()} services`, SERVICES.filter((service) => !service.hers).map(serviceRow).join(''))}
 ${button('Remove this phone', 'cp-sheet:remove-phone', { kind: 'danger', wide: true })}`;
@@ -1498,7 +1469,7 @@ function addSheet() {
   const reminders = remindersApi();
   const kinds = [['appointment', 'Appointment'], ...(CALLING_ON ? [['visit', 'Video visit']] : []), ...(reminders ? [['reminder', 'Reminder']] : [])];
   const kindPicker = editing ? '' : segment('What to add', kinds, draft.kind, 'cp-draft-kind');
-  const tell = row({ lead: tile('bell'), title: draft.kind === 'reminder' ? 'Tell me if it’s not done' : `Grace tells ${her()}`, detail: draft.kind === 'reminder' ? 'Off by default' : 'She sees it on her tablet', side: toggle(draft.tell, 'cp-draft-tell', draft.kind === 'reminder' ? 'Tell me if it’s not done' : `Grace tells ${her()}`) });
+  const tell = row({ lead: tile('bell'), title: draft.kind === 'reminder' ? 'Tell me if it’s not done' : `Grace tells ${her()}`, detail: draft.kind === 'reminder' ? alertsReason() || 'Off by default' : 'She sees it on her tablet', side: draft.kind === 'reminder' && !draft.tell && alertsMissing() ? '<span class="a-sw off" role="switch" aria-checked="false" aria-disabled="true" aria-label="Tell me if it’s not done" data-story=\'spec/app/calendar.md, "Story: Be reminded at the time and say I did it"\' data-quint="mayChooseTellFamily"></span>' : toggle(draft.tell, 'cp-draft-tell', draft.kind === 'reminder' ? 'Tell me if it’s not done' : `Grace tells ${her()}`) });
   if (draft.picking === 'day') return dayPicker(draft);
   if (draft.picking === 'time') return timePicker(draft);
   const time = row({ lead: tile('clock'), title: 'Time', side: stepper('Time', tLab(draft.start), 'cp-draft-time', { pick: 'cp-draft-pick:time' }) });
@@ -1564,7 +1535,7 @@ function reminderSheet(id) {
   const rows = [
     row({ lead: tile(alarm ? 'alert' : done ? 'check' : 'bell', alarm ? 'alert' : done ? 'good' : ''), title: [tLab(entry.at), status].filter(Boolean).join(' · '), warn: alarm }),
     plan ? row({ lead: tile('clock'), title: plan.schedule }) : '',
-    plan && plan.tellCaregiver ? row({ lead: tile('users'), title: 'Tells you if not done' }) : '',
+    plan && plan.tellCaregiver ? row({ lead: tile('users'), title: 'Tells you if not done', detail: alertsReason() }) : '',
     mine ? row({ lead: face(ME, 44), title: 'Added by you' }) : '',
   ].join('');
   const actions = [
@@ -1821,7 +1792,6 @@ function sheetHtml() {
     case 'remove-phone': return removePhoneSheet();
     case 'add-person': return addPersonSheet();
     case 'not-set-up': return notSetUpSheet();
-    case 'pw-add': return pwAddSheet();
     default: return '';
   }
 }
@@ -2008,7 +1978,6 @@ function tabBar() {
   const tabs = [
     ['home', 'Home', 'home'],
     ['calendar', 'Calendar', 'cal'],
-    ...(isAdminRole() ? [['passwords', 'Passwords', 'lock']] : []),
     ['people', 'People', 'users'],
   ];
   return `<nav class="gx-cp-tabs" aria-label="Companion" data-story='spec/companion/index.md, "Story: Keep companion navigation, naming and semantic tokens consistent"' data-quint="tabRoute">${tabs.map(([id, label, icon]) => `<button class="gx-cp-tab" data-ax="gx-cp-tab:${id}" data-story='spec/companion/index.md, "Story: Keep companion navigation, naming and semantic tokens consistent"' data-quint="tabRoute"${phone.tab === id ? ' aria-current="page"' : ''}>${axi(icon, 26, 2.2)}${label}</button>`).join('')}</nav>`;
@@ -2021,16 +1990,12 @@ function phoneHtml() {
     phone.tab = 'home';
     phone.page = null;
   }
-  if (!isAdminRole() && phone.tab === 'passwords') {
-    phone.tab = 'home';
-    phone.page = null;
-  }
   if (phone.pairing) return `<div class="gx-cp" aria-label="Susan’s phone">${statusBar()}${pairingScreen()}</div>`;
   const dropped = CALLING_ON ? droppedCall() : null;
   if (dropped) return `<div class="gx-cp" aria-label="Susan’s phone">${droppedScreen()}</div>`;
   const call = CALLING_ON ? myCall() : null;
   if (call && !phone.callMinimised) return `<div class="gx-cp" aria-label="Susan’s phone">${callScreen(call)}${sheetHtml()}</div>`;
-  const body = phone.tab === 'calendar' ? calendarScreen() : phone.tab === 'passwords' ? passwordsTabScreen() : phone.tab === 'people' ? peopleTab() : homeScreen();
+  const body = phone.tab === 'calendar' ? calendarScreen() : phone.tab === 'people' ? peopleTab() : homeScreen();
   return `<div class="gx-cp" aria-label="Susan’s phone">${statusBar()}${roleSwitcherBar()}<div class="gx-cp-body" data-cp-scroll="${esc(phone.tab + (phone.page || ''))}">${body}</div>${undoBar()}${call ? miniBar(call) : ''}${tabBar()}${sheetHtml()}</div>`;
 }
 
@@ -2039,13 +2004,12 @@ function openSheet(kind, fields) {
 }
 
 function goTab(tab) {
-  if (tab === 'passwords' && !isAdminRole()) return;
   phone.heroSaid = '';
   phone.callAgain = false;
   phone.tab = tab;
   phone.page = null;
   phone.sheet = null;
-  LAYER.companion.go(tab === 'passwords' ? 'home' : tab);
+  LAYER.companion.go(tab);
   phone.tab = tab;
 }
 
@@ -2154,12 +2118,6 @@ LAYER.act('cp-smaller', () => {
 LAYER.act('cp-role', (role) => {
   if (!COMPANION_ROLES.some(([id]) => id === role)) return;
   phone.role = role;
-  if (!isAdminRole()) {
-    phone.pwShown = null;
-    phone.pwDraft = null;
-    if (phone.tab === 'passwords') phone.tab = 'home';
-    if (phone.sheet && phone.sheet.kind === 'pw-add') phone.sheet = null;
-  }
 });
 LAYER.act('cp-perm-see', (name) => {
   if (!REMOTE_CONTROL_ON) return;
@@ -2180,32 +2138,6 @@ LAYER.act('cp-tablet-ts', (size) => {
 });
 LAYER.act('cp-tablet-vol', (step) => {
   X.vol = Math.max(0, Math.min(100, (X.vol || 70) + 10 * Number(step)));
-});
-LAYER.act('cp-pw-reveal', (id) => {
-  if (!isAdminRole()) return;
-  phone.pwShown = phone.pwShown === id ? null : id;
-});
-LAYER.act('cp-pw-add', () => {
-  if (!isAdminRole()) return;
-  phone.pwDraft = { site: '', user: '', secret: '' };
-  openSheet('pw-add');
-});
-LAYER.act('cp-pw-save', () => {
-  if (!isAdminRole() || !phone.pwDraft) return;
-  const pwApi = LAYER.need('passwords');
-  if (pwApi && pwApi.addItem && pwApi.addItem(phone.pwDraft)) {
-    logActivity('lock', `You saved a password for ${phone.pwDraft.site.trim()}`);
-    phone.pwDraft = null;
-    phone.sheet = null;
-  }
-});
-LAYER.act('cp-pw-delete', (id) => {
-  if (!isAdminRole()) return;
-  const pwApi = LAYER.need('passwords');
-  if (pwApi && pwApi.deleteItem && pwApi.deleteItem(id)) {
-    if (phone.pwShown === id) phone.pwShown = null;
-    logActivity('trash', 'You removed a saved password');
-  }
 });
 LAYER.act('cp-reminder-done', (value) => {
   const [id] = value.split(':');
@@ -3299,13 +3231,6 @@ document.addEventListener('input', (event) => {
   if (name === 'rcType') {
     phone.rcTypeDraft = field.value;
   }
-  if (name === 'pwSite' || name === 'pwUser' || name === 'pwSecret') {
-    if (!phone.pwDraft) phone.pwDraft = { site: '', user: '', secret: '' };
-    const map = { pwSite: 'site', pwUser: 'user', pwSecret: 'secret' };
-    phone.pwDraft[map[name]] = field.value;
-    const save = field.closest('.gx-cp-sheet').querySelector('[data-ax="gx-cp-pw-save"]');
-    if (save) save.setAttribute('aria-disabled', String(!(phone.pwDraft.site.trim() && phone.pwDraft.user.trim() && phone.pwDraft.secret.trim())));
-  }
 });
 
 LAYER.rule('*', 'SUSAN’S PHONE: Susan, Margaret’s daughter, has the Companion on her phone. It shows her what needs her, Margaret’s calendar and video calls. When Margaret asks you to get Susan’s help with something, send "ask_susan": {"what": "<a few plain words from Margaret’s side, e.g. paying the Chase bill>"}; that only drafts it. Say exactly what the draft reads back, “Ask Susan for help with <what>? She’ll see it on her phone.”, and nothing reaches Susan until Margaret taps Ask Susan. Never say you have asked Susan, that Susan is coming or that she has seen it. When Susan asks to join or to see the screen without asking, Margaret answers with her own tap on Yes, Allow or Not now; never answer for her.');
@@ -3474,6 +3399,7 @@ LAYER.start = ((start) => () => {
 
 LAYER.provide('companion', {
   callsHer: her,
+  alertsMissing,
   tookOff: ({ title, day, start }) => phone.takenOff.push({ title: eventTitle({ title }), day, start, at: minutesNow() }),
   circle: () => phone.circle.map((entry) => entry.name),
   seesCalendar: (name) => !!(helper(name) || {}).calendar,

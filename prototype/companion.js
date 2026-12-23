@@ -291,11 +291,6 @@
       vaultMode: "SeniorAutofillOnly",
       kekEpoch: 4,
       executorRecovery: "Idle",
-      passwords: [
-        { id: "pw1", title: "Chase", subtitle: "margaret.h · chase.example", autofillOnly: true, needsRotation: false },
-        { id: "pw2", title: "Medicare Portal", subtitle: "mhollis41 · medicare.gov", autofillOnly: true, needsRotation: false },
-        { id: "pw3", title: "Main St Pharmacy", subtitle: "margaret.h@mail.com · mainstrx.example", autofillOnly: true, needsRotation: true },
-      ],
       documents: [
         {
           id: "d1",
@@ -420,7 +415,7 @@
         S.pairing.active = false;
         if (S.activeRole === "Admin") {
           S.tab = "people";
-          S.vaultSub = "passwords";
+          S.vaultSub = "documents";
         } else {
           S.tab = "people";
           S.vaultSub = "circle";
@@ -441,11 +436,10 @@
 
   function tabBadges() {
     const pendingApprovals = S.approvals.filter((a) => a.status === "pending").length;
-    const pwAlerts = S.activeRole === "Admin" ? S.passwords.filter((p) => p.needsRotation).length : 0;
     return {
       home: (S.tablet.stuckTask ? 1 : 0) + pendingApprovals + (REMOTE_CONTROL_ENABLED && S.remote.active ? 1 : 0),
       calendar: 0,
-      people: pwAlerts + S.documents.filter((d) => d.quarantined).length,
+      people: S.documents.filter((d) => d.quarantined).length,
     };
   }
 
@@ -821,7 +815,7 @@
 
   function renderVaultTab() {
     const isAdmin = S.activeRole === "Admin";
-    if (!isAdmin && S.vaultSub === "passwords") S.vaultSub = "circle";
+    if (!isAdmin && S.vaultSub === "recovery") S.vaultSub = "circle";
     if (!S.vaultUnlocked) {
       return `
         <section class="p-card" data-proto-id="vault-locked-card">
@@ -833,7 +827,7 @@
     }
 
     const subtabs = [
-      ...(isAdmin ? [["passwords", "Passwords"]] : []),
+      ...(isAdmin ? [["recovery", "Recovery"]] : []),
       ["documents", "Docs"],
       ["circle", "Circle"],
       ["audit", "Audit"],
@@ -843,7 +837,7 @@
       <div data-proto-id="tab-vault" style="display:flex;flex-direction:column;gap:12px;">
         <div class="p-card" style="padding:10px 14px;" data-proto-id="vault-status-bar">
           <div class="p-card-hdr">
-            <span class="p-badge ok"><span class="p-badge-dot"></span>${isAdmin ? `Admin · KEK Epoch #${S.kekEpoch}` : `${esc(S.activeRole)} · Passwords hidden`}</span>
+            <span class="p-badge ok"><span class="p-badge-dot"></span>${isAdmin ? `Admin · KEK Epoch #${S.kekEpoch}` : `${esc(S.activeRole)}`}</span>
             <button type="button" class="p-btn sm" data-act="vault-lock" data-proto-id="btn-vault-lock">${ico("lock", 14)} Lock</button>
           </div>
         </div>
@@ -854,7 +848,7 @@
           `).join("")}
         </div>
 
-        ${S.vaultSub === "passwords" && isAdmin ? renderPasswordsSub()
+        ${S.vaultSub === "recovery" && isAdmin ? renderRecoverySub()
           : S.vaultSub === "documents" ? renderDocumentsSub()
           : S.vaultSub === "circle" ? renderCircleSub()
           : renderAuditSub()}
@@ -862,12 +856,11 @@
     `;
   }
 
-  function renderPasswordsSub() {
+  function renderRecoverySub() {
     return `
-      <section class="p-card" data-proto-id="card-vault-passwords" data-story='spec/companion/vaultManager.md, "Story: Admin-only password management and companion parity over photos, saved details, and tablet settings"' data-quint="openPasswords">
+      <section class="p-card" data-proto-id="card-vault-recovery">
         <div class="p-card-hdr">
-          <h2 class="p-card-title">${ico("key", 17)} E2EE Passwords</h2>
-          <button type="button" class="p-btn sm primary" data-act="open-sheet" data-sheet="new-pw" data-proto-id="btn-add-pw" data-story='spec/companion/vaultManager.md, "Story: Admin-only password management and companion parity over photos, saved details, and tablet settings"' data-quint="managePasswordItem">${ico("plus", 14)} Add</button>
+          <h2 class="p-card-title">${ico("key", 17)} Vault recovery</h2>
         </div>
 
         <div class="c-actions-row">
@@ -879,22 +872,6 @@
           `}
         </div>
 
-        ${S.passwords.map((pw) => `
-          <div class="c-vault-row ${pw.needsRotation ? "needs-rotation" : ""}" data-proto-id="vault-pw-${esc(pw.id)}">
-            <span class="c-row-icon">${ico("key", 17)}</span>
-            <div class="c-row-body">
-              <div class="c-row-title">${esc(pw.title)}</div>
-              <div class="c-row-sub">${esc(pw.subtitle)}</div>
-              <div class="c-badge-wrap">
-                ${pw.needsRotation ? `<span class="p-badge warn">${ico("refresh", 12)} Change password</span>` : ""}
-                ${pw.autofillOnly ? `<span class="p-badge info">${ico("shield", 12)} Autofill only</span>` : ""}
-              </div>
-            </div>
-            ${pw.needsRotation ? `
-              <button type="button" class="p-btn sm primary" data-act="rotate-pw" data-id="${esc(pw.id)}" data-proto-id="btn-rotate-${esc(pw.id)}">Rotated</button>
-            ` : ""}
-          </div>
-        `).join("")}
       </section>
     `;
   }
@@ -1171,17 +1148,6 @@
         </div>
         <button type="button" class="p-btn destructive full" data-act="cal-delete-confirm" data-id="${esc(S.sheet.id)}" data-proto-id="btn-confirm-del">Confirm Delete</button>
       `;
-    } else if (S.sheet.type === "new-pw" && S.activeRole === "Admin") {
-      body = `
-        <div class="p-card-hdr">
-          <h2 class="p-card-title">Add E2EE Login</h2>
-          <button type="button" class="p-icon-btn" data-act="close-sheet" aria-label="Close">${ico("x", 16)}</button>
-        </div>
-        <div class="p-field"><label for="npTitle">Service</label><input class="p-input" id="npTitle" value="Electric Company Portal"></div>
-        <div class="p-field"><label for="npUser">Username</label><input class="p-input" id="npUser" value="margaret.h@mail.com"></div>
-        <div class="p-muted">Wrapped on-device to HPKE KEK Epoch #${S.kekEpoch} (Autofill only).</div>
-        <button type="button" class="p-btn primary full" data-act="pw-save" data-proto-id="btn-save-pw">Encrypt &amp; Save</button>
-      `;
     } else if (S.sheet.type === "invite") {
       body = `
         <div class="p-card-hdr">
@@ -1260,7 +1226,7 @@
         (c.hash === "mirror" && REMOTE_CONTROL_ENABLED && S.tab === "home" && S.homeSub === "help" && S.remote.active) ||
         (c.hash === "approvals" && S.tab === "home" && S.homeSub === "services" && S.servicesSub === "approvals") ||
         (c.hash === "reminders" && S.tab === "home" && S.homeSub === "services" && S.servicesSub === "reminders") ||
-        (c.hash === "vault" && S.activeRole === "Admin" && S.tab === "people" && S.vaultSub === "passwords") ||
+        (c.hash === "vault" && S.activeRole === "Admin" && S.tab === "people" && S.vaultSub === "documents") ||
         (c.hash === S.tab && !S.pairing.active && !["mirror", "approvals", "reminders", "vault", "dark", "pairing"].includes(c.hash));
       return `<button type="button" class="c-route-chip ${isActive ? "active" : ""}" data-act="jump-route" data-route="${c.hash}" data-proto-id="route-${c.hash}">${c.label}</button>`;
     }).join("");
@@ -1410,8 +1376,7 @@
       if (COMPANION_ROLES.includes(nextRole)) {
         S.activeRole = nextRole;
         if (S.activeRole !== "Admin") {
-          if (S.vaultSub === "passwords") S.vaultSub = "circle";
-          if (S.sheet && S.sheet.type === "new-pw") S.sheet = null;
+          if (S.vaultSub === "recovery") S.vaultSub = "circle";
         }
         showToast(`Switched companion role to ${S.activeRole}`);
         render();
@@ -1882,7 +1847,7 @@
     }
 
     if (act === "vault-sub") {
-      if (target.dataset.sub === "passwords" && S.activeRole !== "Admin") return;
+      if (target.dataset.sub === "recovery" && S.activeRole !== "Admin") return;
       S.vaultSub = target.dataset.sub;
       render();
       return;
@@ -1893,30 +1858,6 @@
       S.vaultMode = S.vaultMode === "SeniorAutofillOnly" ? "SeniorFull" : "SeniorAutofillOnly";
       appendAudit(ME, "Vault", `Switched senior VaultMode to ${S.vaultMode}`);
       showToast(`VaultMode: ${S.vaultMode}`);
-      render();
-      return;
-    }
-
-    if (act === "rotate-pw") {
-      if (S.activeRole !== "Admin") return;
-      const pw = S.passwords.find((x) => x.id === target.dataset.id);
-      if (pw) {
-        pw.needsRotation = false;
-        appendAudit(ME, "Vault", `Confirmed password rotation for ${pw.title}`);
-        showToast(`${pw.title} marked rotated`);
-        render();
-      }
-      return;
-    }
-
-    if (act === "pw-save") {
-      if (S.activeRole !== "Admin") return;
-      const title = (document.getElementById("npTitle")?.value || "").trim() || "New Login";
-      const user = (document.getElementById("npUser")?.value || "").trim() || "margaret.h@mail.com";
-      S.passwords.unshift({ id: `pw${Date.now()}`, title, subtitle: user, autofillOnly: true, needsRotation: false });
-      S.sheet = null;
-      appendAudit(ME, "Vault", `Added E2EE login "${title}" (Epoch #${S.kekEpoch}, 0 plaintext logged)`);
-      showToast(`Encrypted "${title}" to Household Vault`);
       render();
       return;
     }
@@ -1967,7 +1908,6 @@
       if (member) {
         member.status = "Revoked";
         S.kekEpoch += 1;
-        S.passwords.forEach((p) => { p.needsRotation = true; });
         appendAudit(ME, "Vault", `Revoked ${member.name} · rotated KEK Epoch #${S.kekEpoch}`);
         showToast(`Revoked ${member.name} · KEK Epoch #${S.kekEpoch}`);
         render();

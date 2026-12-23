@@ -29,7 +29,7 @@ module node {
   }
 
   /** @throws {never} */
-  export function startLoopbackProviderServer(onRequest: () => void, failFirstPush = false): Promise<LoopbackProviderServer> {
+  export function startLoopbackProviderServer(onRequest: () => void, refusePush: (url: string, count: number) => { readonly status: number; readonly error: string } | undefined = () => undefined): Promise<LoopbackProviderServer> {
     return new Promise((resolve, reject) => {
       const requests: LoopbackRequestRecord[] = []
       const server = createServer((req, res) => {
@@ -60,9 +60,10 @@ module node {
             reply({ sid: "RM_p7", name: "grace-call-hh_pass7" })
             return
           }
-          if (failFirstPush && (url.startsWith("/3/device/") || url.endsWith("/messages:send")) &&
-              requests.filter((request) => request.url === url).length === 1) {
-            reply({ error: "temporarily_unavailable" }, 503)
+          const refused = url.startsWith("/3/device/") || url.endsWith("/messages:send")
+            ? refusePush(url, requests.filter((request) => request.url === url).length) : undefined
+          if (refused) {
+            reply({ error: refused.error }, refused.status)
             return
           }
           if (url.includes("/3/device/")) {
@@ -622,7 +623,11 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
   it.effect("The enclave wakes for a tablet-zone reminder with Companion closed, rechecks answers and sends only an opaque alert", () => effect {
     provide Layer.mergeAll(storeLayer({ kind: "pglite", file: undefined }), NodeFileSystem.layer) {
       const { trackedDb, observedDepths, recordDepth } = try setupTrackedPass7()
-      const relay = try Effect.promise(() => startLoopbackProviderServer(recordDepth, true))
+      let refusal: "FirstOnly" | "Always" | "AppRemoved" = "FirstOnly"
+      const relay = try Effect.promise(() => startLoopbackProviderServer(recordDepth, (url, count) =>
+        refusal === "Always" ? { status: url.startsWith("/3/device/") ? 503 : 404, error: "temporarily_unavailable" }
+          : refusal === "AppRemoved" ? { status: url.startsWith("/3/device/") ? 410 : 404, error: "UNREGISTERED" }
+          : count === 1 ? { status: 503, error: "temporarily_unavailable" } : undefined))
       try (effect {
       const env = baseEnv({
         FCM_ORIGIN: relay.origin, FCM_PROJECT_ID: "grace-companion", FCM_AUTH_TOKEN: "test-fcm",
@@ -660,8 +665,18 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
         method: "POST", path: "/api/product/enclave/companion/push-token",
         body: { deviceId: platform === "apns" ? "iphone" : "phone", platform, token }, account,
       })
+      // spec/app/calendar.md, "Telling the family is offered only while an alert can reach them"
+      const alerts = (alertEnv: EnclaveEnv) => effect {
+        return (try invokeRoute({ method: "GET", path, account: senior, env: alertEnv })).body.familyAlerts
+      }
+      try expectDeep([try alerts(env), try alerts(baseEnv())], ["NoPhoneForAlerts", "NoPhoneForAlerts"])
       try expectDeep((try register(primary, "primary-phone")).status, 200)
       try expectDeep((try register(primary, "primary-iphone", "apns")).status, 200)
+      try expectDeep([
+        try alerts(env), try alerts(baseEnv()), try alerts({ ...env, ZONE1_BAA_EXECUTED: "false" }),
+        try alerts(baseEnv({ FCM_ORIGIN: relay.origin, APNS_ORIGIN: relay.origin, FCM_AUTH_TOKEN: " " })),
+        try alerts(baseEnv({ APNS_ORIGIN: relay.origin, APNS_AUTH_TOKEN: "test-apns" })),
+      ], ["AlertsOn", "AlertsNotOpen", "AlertsNotOpen", "AlertsNotOpen", "AlertsOn"], "A phone that is set up is never blamed for the push service")
       try expectDeep((try register("acc_p7_editor", "other-phone")).status, 200)
       try TestClock.setTime(Date.parse("2024-12-09T12:59:00Z"))
       const startDate = "2024-12-09"
@@ -692,12 +707,16 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
       try expectDeep(try check(), false, "Keep listening before the deadline")
       try expectDeep((try owner("America/New_York")).body.revision, saved.body.revision)
       try expectDeep((try prefs(true)).status, 200)
+      try expectDeep(try check(), true, "Saving the alert choice looks at the reminders again at once")
+      try expectDeep(messages(), [], "Looking again sends nothing before the deadline")
       try TestClock.adjust("2 minutes")
       try expectDeep(try check(), false, "No alert after 61 minutes")
       try TestClock.adjust("1 minute")
       try expectDeep(try check(), true, "Hold in quiet hours")
       try expectDeep(messages(), [])
       try expectDeep(apple(), [])
+      try TestClock.adjust("1 minute")
+      try expectDeep(try check(), false, "Quiet hours are not looked at again every minute")
       const reply = try invokeRoute({
         method: "POST", path, account: senior, body: { action: "complete", id: "answered", outcomeDate: startDate, expectedRevision: saved.body.revision },
       })
@@ -721,6 +740,7 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
       try expectDeep(messages()[2]?.includes("tablet_unreachable"), true)
       try expectAlert(2, "tablet_unreachable", "We can’t reach the tablet.")
       try expectDeep((try prefs(false, false)).status, 200)
+      try expectDeep(try alerts(env), "AlertsTurnedOff")
       try TestClock.adjust("11 hours")
       try expectDeep(try check(), true, "Respect the notification setting")
       try expectDeep(messages().length, 3)
@@ -730,6 +750,54 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
       try expectDeep((try invokeRoute({ method: "POST", path, body: { action: "replaceAll", reminders: [] } })).status, 200)
       try TestClock.adjust("1 day")
       try expectDeep(try check(), false, "Cancel when the plan is removed")
+
+      const replace = (reminders: readonly unknown[]) => invokeRoute({ method: "POST", path, body: { action: "replaceAll", reminders } })
+      try expectDeep((try prefs(true)).status, 200)
+      try expectDeep((try replace([{ ...plan, id: "old", startDate: "2024-12-12" }])).status, 200)
+      try TestClock.setTime(Date.parse("2024-12-12T14:02:00Z"))
+      try expectDeep([try check(), try check()], [true, false], "One look at the deadline while quiet")
+      try TestClock.setTime(Date.parse("2024-12-13T01:00:00Z"))
+      try expectDeep((try prefs(false)).status, 200)
+      try check()
+      try expectDeep(messages().length, 3, "Twelve hours later the alert is no longer sent")
+      try expectDeep((try replace([{ ...plan, id: "waiting", startDate: "2024-12-13" }])).status, 200)
+      try TestClock.setTime(Date.parse("2024-12-13T14:02:00Z"))
+      const unreachable = () => checkDueReminder(trackedDb, baseEnv())
+      try expectDeep([try unreachable(), try unreachable()], [true, false], "One look at the deadline with no push service")
+      try TestClock.adjust("1 hour")
+      try expectDeep(try check(), false)
+      try expectDeep((try register(primary, "primary-phone")).status, 200)
+      try expectDeep(try check(), true, "A phone set up within the limit is told once")
+      try TestClock.adjust("5 minutes")
+      try check()
+      try expectDeep(messages().length, 4)
+
+      refusal = "Always"
+      try expectDeep((try replace([{ ...plan, id: "refused", startDate: "2024-12-16" }])).status, 200)
+      try TestClock.setTime(Date.parse("2024-12-16T14:02:00Z"))
+      try expectDeep(try check(), true)
+      for (const [sent, gap] of [2, 8, 30, 120].entries()) {
+        try TestClock.adjust(`${gap - 1} minutes`)
+        try expectDeep([try check(), messages().length], [false, 5 + sent], "Wait out the gap")
+        try TestClock.adjust("1 minute")
+        try expectDeep([try check(), messages().length], [true, 6 + sent], "Try once more")
+      }
+      try TestClock.adjust("3 hours")
+      try expectDeep([try check(), messages().length], [false, 9], "Five sends in all")
+      try expectDeep(try alerts(env), "AlertsOn")
+      refusal = "AppRemoved"
+      try expectDeep((try replace([{ ...plan, id: "removed", startDate: "2024-12-17" }])).status, 200)
+      try TestClock.setTime(Date.parse("2024-12-17T14:02:00Z"))
+      try expectDeep([try check(), messages().length], [true, 10])
+      try expectDeep(try alerts(env), "NoPhoneForAlerts", "A phone without the app is taken off the list")
+      try TestClock.adjust("1 hour")
+      try check()
+      try expectDeep(messages().length, 10)
+      refusal = "FirstOnly"
+      try expectDeep((try register(primary, "primary-phone")).status, 200)
+      try expectDeep((try register(primary, "primary-iphone", "apns")).status, 200)
+      try expectDeep([try alerts(env), try check(), messages().length], ["AlertsOn", true, 11], "Told once the phone registers again")
+      try expectDeep((try replace([])).status, 200)
 
       // spec/companion/index.md, "Remove this phone forgets the circle, and the household can end the session"
       const store = try Store
@@ -952,7 +1020,19 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
         })
         try expectDeep([refused.status, refused.body.error], [409, "reminder_watch_conflict"])
       }
-      const removed = try respond({ action: "remove", id: "rem-1", expectedRevision: 7 })
+      // spec/app/calendar.md, "An answer or change made while the household can't be reached waits on the tablet and counts once"
+      const earlierDay = { action: "complete", id: "rem-1", outcomeDate: "2026-12-10", answeredAt: "2026-12-10T09:05:00Z" }
+      const caughtUp = try respond({ ...earlierDay, expectedRevision: 7 })
+      const kept = (caughtUp.body.reminders as ReadonlyArray<Record<string, unknown>>)[0]
+      try expectDeep([caughtUp.status, kept?.outcomeDate, kept?.outcome, kept?.history], [200, "2026-12-11", "Done", {
+        "2026-12-07": "Skipped", "2026-12-09": "Done", "2026-12-10": "Done", "2026-12-11": "Done",
+      }])
+      const lostReply = try respond({ ...earlierDay, expectedRevision: 7 })
+      try expectDeep([lostReply.status, lostReply.body.currentRevision], [409, 8], "Sent again after a lost reply, it changes nothing")
+      const again = try respond({ ...earlierDay, expectedRevision: 8 })
+      const replaced = try respond({ ...earlierDay, action: "skip", outcomeDate: "2026-12-09", expectedRevision: 8 })
+      try expectDeep([again.status, replaced.status], [409, 409])
+      const removed = try respond({ action: "remove", id: "rem-1", expectedRevision: 8 })
       try expectDeep(removed.body.reminders, [])
       const deletedAnswer = try respond({ action: "complete", id: "rem-1", outcomeDate: "2026-12-11" })
       try expectDeep(deletedAnswer.status, 404)

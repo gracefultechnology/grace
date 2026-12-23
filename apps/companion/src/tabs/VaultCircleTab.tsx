@@ -42,7 +42,6 @@ import { CircleSection } from "./CircleSection.tsx";
 import { DocumentsSection } from "./DocumentsSection.tsx";
 import { HouseholdParitySection } from "./HouseholdParitySection.tsx";
 import { NotificationsSection } from "./NotificationsSection.tsx";
-import { PasswordsSection } from "./PasswordsSection.tsx";
 import { ServicesSettingsSection } from "./ServicesSettingsSection.tsx";
 
 type PeopleSubPage = "her-page" | "my-page";
@@ -446,7 +445,6 @@ export function VaultCircleTab() {
               )
             ) : null}
 
-            <PasswordsSection />
             <HouseholdParitySection seniorLabel={seniorLabel} />
             <ActivitySection />
           </section>

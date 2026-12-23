@@ -52,7 +52,7 @@ import { type Board, Mail } from "./mail.vibe";
 import { CarePlatform, type CarePlatformSnapshot, primaryHelperNameOf } from "./carePlatform.vibe";
 import { HomeShortcuts, type AddShortcutInput, type Shortcuts } from "./shortcuts.vibe";
 import { PageHost } from "./page.vibe";
-import type { PriorReport } from "../gen/app__commitment.ts";
+import type { Commitment, PriorReport } from "../gen/app__commitment.ts";
 import type { ClashConsent, FillBy, Prep } from "../gen/app__prep.ts";
 import { PageCues } from "./pageCues.vibe";
 import { type GraceHand, type ObservedPage, type OkCheck, type ValidatedTerms, Walkthrough } from "./walkthrough.vibe";
@@ -273,6 +273,7 @@ const savedPasswordsChanges = Stream.unwrap(Effect.map(Passwords, (passwords) =>
 const replyOfferChanges = Stream.unwrap(Effect.map(ReplyControls, (controls) => controls.state));
 const graceHandChanges = Stream.unwrap(Effect.map(Walkthrough, (walkthrough) => walkthrough.hand));
 const okCheckChanges = Stream.unwrap(Effect.map(Walkthrough, (walkthrough) => walkthrough.okChecks));
+const earlierAttemptChanges = Stream.unwrap(Effect.map(Walkthrough, (walkthrough) => walkthrough.earlierAttemptChanges));
 const noNumberChanges = Stream.unwrap(Effect.map(Walkthrough, (walkthrough) => walkthrough.noNumberChanges));
 const walkthroughPrepChanges = Stream.unwrap(Effect.map(Walkthrough, (walkthrough) => walkthrough.prepChanges));
 const wakeStatusChanges = Stream.unwrap(Effect.map(SpeechActions, (speech) => SubscriptionRef.changes(speech.wakeStatus)));
@@ -280,6 +281,7 @@ const localPiiChanges = Stream.unwrap(Effect.map(LocalPii, (service) => Subscrip
 const carePlatformChanges = Stream.unwrap(Effect.map(CarePlatform, (care) => care.changes));
 const updatesViewChanges = Stream.unwrap(Effect.map(Updates, (service) => SubscriptionRef.changes(service.view)));
 const heardChanges = Stream.unwrap(Effect.map(SpeechActions, (speech) => SubscriptionRef.changes(speech.heard)));
+const micOpeningChanges = Stream.unwrap(Effect.map(SpeechActions, (speech) => Stream.map(SubscriptionRef.changes(speech.starting), (count) => count > 0)));
 const spokenChanges = Stream.unwrap(Effect.map(SpeechActions, (speech) => SubscriptionRef.changes(speech.spoken)));
 const streamingChanges = Stream.unwrap(Effect.map(Conversation, (conversation) => SubscriptionRef.changes(conversation.streaming)));
 const agentStartingChanges = Stream.unwrap(Effect.map(Conversation, (conversation) => SubscriptionRef.changes(conversation.agentStarting)));
@@ -302,12 +304,14 @@ const replyOfferStores = new WeakMap<Runtime, ValueStore<ReplyOffer | undefined>
 const graceHandStores = new WeakMap<Runtime, ValueStore<GraceHand | undefined>>();
 const okCheckStores = new WeakMap<Runtime, ValueStore<OkCheck>>();
 const noNumberStores = new WeakMap<Runtime, ValueStore<boolean>>();
+const earlierAttemptStores = new WeakMap<Runtime, ValueStore<readonly Commitment[]>>();
 const walkthroughPrepStores = new WeakMap<Runtime, ValueStore<Prep>>();
 const wakeStatusStores = new WeakMap<Runtime, ValueStore<WakeStatus>>();
 const localPiiStores = new WeakMap<Runtime, ValueStore<LocalPiiState>>();
 const carePlatformStores = new WeakMap<Runtime, ValueStore<CarePlatformSnapshot>>();
 const updatesViewStores = new WeakMap<Runtime, ValueStore<UpdateView>>();
 const heardStores = new WeakMap<Runtime, ValueStore<Heard>>();
+const micOpeningStores = new WeakMap<Runtime, ValueStore<boolean>>();
 const spokenStores = new WeakMap<Runtime, ValueStore<Spoken>>();
 const streamingStores = new WeakMap<Runtime, ValueStore<StreamingReply>>();
 const agentStartingStores = new WeakMap<Runtime, ValueStore<boolean>>();
@@ -348,6 +352,10 @@ function updatesViewStoreFor(runtime: Runtime) {
 
 function heardStoreFor(runtime: Runtime) {
   return createReadStreamStore(heardStores, runtime, () => runtime.runSync(Effect.flatMap(SpeechActions, (speech) => SubscriptionRef.get(speech.heard))), heardChanges);
+}
+
+function micOpeningStoreFor(runtime: Runtime) {
+  return createReadStreamStore(micOpeningStores, runtime, () => runtime.runSync(Effect.flatMap(SpeechActions, (speech) => SubscriptionRef.get(speech.starting))) > 0, micOpeningChanges);
 }
 
 function spokenStoreFor(runtime: Runtime) {
@@ -414,6 +422,10 @@ export function usePageObservation(): ObservedPage | undefined {
 
 function noNumberStoreFor(runtime: Runtime) {
   return createReadStreamStore(noNumberStores, runtime, () => runtime.runSync(Effect.flatMap(Walkthrough, (walkthrough) => walkthrough.noNumberShown())), noNumberChanges);
+}
+
+function earlierAttemptStoreFor(runtime: Runtime) {
+  return createReadStreamStore(earlierAttemptStores, runtime, () => runtime.runSync(Effect.flatMap(Walkthrough, (walkthrough) => walkthrough.earlierAttempts())), earlierAttemptChanges);
 }
 
 function walkthroughPrepStoreFor(runtime: Runtime) {
@@ -738,6 +750,8 @@ type WorkspaceActions = {
   readonly adoptPrepFormChoice: (proposal: ValidatedTerms, evidence: string) => Promise<boolean>;
   readonly checkCommitmentOutcome: () => Promise<boolean>;
   readonly retryCommitmentSave: () => Promise<boolean>;
+  readonly lookAtEarlier: (attempt: Commitment) => Promise<boolean>;
+  readonly lookedAtEarlier: (attempt: Commitment) => Promise<boolean>;
   readonly opensWebsites: boolean;
   readonly closeBrowser: () => Promise<unknown>;
 };
@@ -789,6 +803,9 @@ export function workspaceActionsFor(runtime: Runtime): WorkspaceActions {
     adoptPrepFormChoice: (proposal: ValidatedTerms, evidence: string) => runtime.runPromise(Effect.flatMap(Effect.service(Walkthrough), (w) => w.adoptPrepFormChoice(proposal, evidence))),
     checkCommitmentOutcome: () => runtime.runPromise(Effect.flatMap(Effect.service(Walkthrough), (w) => w.checkCommitmentOutcome())),
     retryCommitmentSave: () => runtime.runPromise(Effect.flatMap(Effect.service(Walkthrough), (w) => w.retryCommitmentSave())),
+    lookAtEarlier: ({ key }: Commitment) => runtime.runPromise(Effect.flatMap(Effect.service(Walkthrough), (w) =>
+      w.begin({ kind: "WebWalkthrough", goal: "Look at whether my last request went through", owner: key.owner, site: key.origin }))),
+    lookedAtEarlier: ({ key }: Commitment) => runtime.runPromise(Effect.flatMap(Effect.service(Walkthrough), (w) => w.lookedAtEarlier(key))),
     opensWebsites: pageHostFor(runtime).opensWebsites,
     closeBrowser: () => runtime.runPromiseExit(Effect.flatMap(Effect.service(PageHost), (host) => host.closeBrowser())),
   };
@@ -837,6 +854,8 @@ export function useWorkspace() {
       adoptPrepFormChoice: actions.adoptPrepFormChoice,
       checkCommitmentOutcome: actions.checkCommitmentOutcome,
       retryCommitmentSave: actions.retryCommitmentSave,
+      lookAtEarlier: actions.lookAtEarlier,
+      lookedAtEarlier: actions.lookedAtEarlier,
       opensWebsites: actions.opensWebsites,
       closeBrowser: actions.closeBrowser,
     };
@@ -997,6 +1016,11 @@ export function useSpoken(): Spoken {
   return useSyncExternalStore(store.subscribe, store.get, store.get);
 }
 
+export function useMicOpening(): boolean {
+  const store = micOpeningStoreFor(useRuntime());
+  return useSyncExternalStore(store.subscribe, store.get, store.get);
+}
+
 export function useStreaming(): StreamingReply {
   const store = streamingStoreFor(useRuntime());
   return useSyncExternalStore(store.subscribe, store.get, store.get);
@@ -1052,6 +1076,11 @@ export function useOkCheck(): OkCheck {
 
 export function useNoNumber(): boolean {
   const store = noNumberStoreFor(useRuntime());
+  return useSyncExternalStore(store.subscribe, store.get, store.get);
+}
+
+export function useEarlierAttempts(): readonly Commitment[] {
+  const store = earlierAttemptStoreFor(useRuntime());
   return useSyncExternalStore(store.subscribe, store.get, store.get);
 }
 

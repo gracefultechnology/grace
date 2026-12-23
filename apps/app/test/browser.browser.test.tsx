@@ -5,10 +5,12 @@ import { expect, inject, it, onTestFinished } from "vitest";
 import { commands, page, userEvent } from "vitest/browser";
 import { loadWaitSeconds } from "../gen/app__browser.ts";
 import { Machine as PageLayers } from "../gen/app__surface.effect.vibe";
+import { Machine as Setup } from "../gen/app__setup.effect.vibe";
 import { Machine as WebsiteRequests } from "../gen/app__websiteRequests.effect.vibe";
+import type { FilesPort } from "../src/filesPlugin.ts";
 import { client, script, signIn } from "./cloud.vibe";
 import { androidPagePluginAtItsBoundary, BrowserControl, decisionCloud, launch, SelectorRead, startBrowserReadPlan, typedAddress } from "./journey.tsx";
-import { startQaProbes } from "./screen.tsx";
+import { signInToGrace, startQaProbes } from "./screen.tsx";
 
 const topmost = (element: Element) => {
   const { left, top, width, height } = element.getBoundingClientRect();
@@ -384,27 +386,90 @@ it(`Enter a website and understand loading or failure (spec/app/browser.md, "Sto
   expect(count("openExternalLink")).toBe(dialed);
 }, 180_000);
 
-it("Website downloads, file chooser, and blocked sign-in", async () => {
-  const verifyQa = await startQaProbes('spec/app/websiteRequests.md, "Story: Save a file a website offers"');
-  const device = androidPagePluginAtItsBoundary();
-  const { workspace } = await launch(device.plugin);
-  const address = page.getByRole("textbox", { name: "Address" });
-  const question = page.getByRole("alertdialog");
+function websiteLibrary() {
+  const statement = { id: crypto.randomUUID(), kind: "pdf", name: "statement.pdf", savedAt: Date.now(), pages: 1, website: "https://example.com", from: "example.com" };
+  const kept: { files: (typeof statement)[]; imports: { name: string; type: string; website: string; since: number }[]; committed: () => Promise<unknown> } = {
+    files: [], imports: [], committed: () => Promise.resolve(),
+  };
+  const lease = crypto.randomUUID();
+  const unused = () => Promise.reject(new Error("Not part of this journey"));
+  const files: FilesPort = {
+    open: () => Promise.resolve({ lease }),
+    close: () => Promise.resolve(),
+    list: () => Promise.resolve({ entries: kept.files }),
+    preview: unused,
+    content: unused,
+    saveAttachments: unused,
+    remove: unused,
+    restore: unused,
+    forget: unused,
+    importDownload: ({ name, type, website, since }) => {
+      kept.imports.push({ name, type, website, since });
+      return name === statement.name ? Promise.resolve(statement) : Promise.reject(Object.assign(new Error("This kind of file is not kept"), { code: "not_supported" }));
+    },
+    commit: async ({ id }) => {
+      kept.files = [statement];
+      await kept.committed();
+      return { id };
+    },
+  };
+  return { statement, kept, files };
+}
 
+async function openPortal(device: ReturnType<typeof androidPagePluginAtItsBoundary>, workspace: Awaited<ReturnType<typeof launch>>["workspace"]) {
   await userEvent.click(page.getByRole("button", { name: "Internet" }));
-  await userEvent.type(address, "example.com/portal{Enter}");
+  await userEvent.type(page.getByRole("textbox", { name: "Address" }), "example.com/portal{Enter}");
   await expect.poll(() => device.called("createSurface").length).toBe(1);
   device.started("https://example.com/portal");
   device.finished("https://example.com/portal");
   await expect.poll(() => workspace().browser.tabs[0]?.load).toBe("Loaded");
+}
+
+// spec/app/websiteRequests.md, "A download is saved with a visible status or visibly not saved"
+it("A paper her library kept is said to be in Documents even when the account changes as it is saved", async () => {
+  const device = androidPagePluginAtItsBoundary();
+  const { statement, kept, files } = websiteLibrary();
+  const { runtime, workspace } = await launch(device.plugin, { native: false, files });
+  await signInToGrace(runtime);
+  await openPortal(device, workspace);
+  kept.committed = () => runtime.runPromise(Effect.flatMap(Setup, (setup) => setup.send({ type: "reportGraceService",
+    report: { tag: "GraceSignedIn", accountId: "someone-else", email: "someone.else@example.com", plan: "PlanUnknown" }, link: { tag: "GoogleLinkUnknown" } })));
+  device.ask("downloadRequested", { requestId: "dl-1", fileName: statement.name });
+  await userEvent.click(page.getByRole("alertdialog").getByRole("button", { name: "Save", exact: true }));
+  await expect.poll(() => device.called("saveDownload").length).toBe(1);
+  device.ask("downloadFinished", { requestId: "dl-1", status: "saved", fileName: statement.name, mimeType: "application/pdf" });
+  await expect.poll(() => runtime.runSync(Effect.flatMap(Effect.service(WebsiteRequests), (m) => m.get())).downloads.map((d) => d.status)).toEqual(["SavedInDocuments"]);
+  expect(kept.files).toEqual([statement]);
+});
+
+it("Website downloads, file chooser, and blocked sign-in", async () => {
+  const verifyQa = await startQaProbes('spec/app/websiteRequests.md, "Story: Save a file a website offers"');
+  const device = androidPagePluginAtItsBoundary({
+    saveDownload: ({ requestId }) => requestId === "dl-blob"
+      ? Promise.reject(Object.assign(new Error("This file exists only inside the page and cannot be saved here"), { code: "DOWNLOAD_UNSUPPORTED" }))
+      : Promise.resolve(),
+  });
+  const { statement, kept, files } = websiteLibrary();
+  const { runtime, workspace } = await launch(device.plugin, { native: false, files });
+  await signInToGrace(runtime);
+  const question = page.getByRole("alertdialog");
+
+  await openPortal(device, workspace);
 
   device.ask("downloadRequested", { requestId: "dl-1", fileName: "statement.pdf" });
   await expect.element(question).toBeVisible();
   await expect.element(question.getByText("Save statement.pdf?")).toBeVisible();
   await userEvent.click(question.getByRole("button", { name: "Save", exact: true }));
   await expect.poll(() => device.called("saveDownload").map((item) => item.requestId)).toEqual(["dl-1"]);
-  device.ask("downloadFinished", { requestId: "dl-1", status: "saved" });
+  device.ask("downloadFinished", { requestId: "dl-1", status: "saved", fileName: "statement.pdf", mimeType: "application/pdf" });
   await expect.element(page.getByText("statement.pdf", { exact: true })).toBeVisible();
+  // spec/app/files.md, "A file a website gave keeps that website as its source"
+  await expect.element(page.getByText("Saved in Documents.")).toBeVisible();
+  expect(kept.imports).toMatchObject([{ name: "statement.pdf", type: "application/pdf", website: "https://example.com" }]);
+  expect(kept.files).toEqual([statement]);
+  const openSaved = page.getByRole("button", { name: "Open", exact: true });
+  await expect.element(openSaved).toHaveAttribute("data-story", 'spec/app/workspace.md, "Story: Leave and return without hidden work"');
+  await expect.element(openSaved).toHaveAttribute("data-quint", "visit");
   await userEvent.click(page.getByRole("button", { name: "Close", exact: true }));
   await expect.element(page.getByText("statement.pdf", { exact: true })).not.toBeInTheDocument();
 
@@ -415,15 +480,51 @@ it("Website downloads, file chooser, and blocked sign-in", async () => {
   await expect.element(page.getByText("promo.pdf", { exact: true })).toBeVisible();
   await userEvent.click(page.getByRole("button", { name: "Close", exact: true }));
 
-  device.ask("fileChooserRequested", { requestId: "fc-1" });
-  await expect.element(question.getByText("Choose a file to send?")).toBeVisible();
+  for (const [requestId, status, line] of [["dl-3", "saved", "Saved in this tablet’s Downloads, not in Documents."], ["dl-4", "failed", undefined]] as const) {
+    device.ask("downloadRequested", { requestId, fileName: "forms.zip" });
+    await userEvent.click(question.getByRole("button", { name: "Save", exact: true }));
+    await expect.poll(() => device.called("saveDownload").at(-1)?.requestId).toBe(requestId);
+    device.ask("downloadFinished", { requestId, status, fileName: "forms.zip", mimeType: "application/zip" });
+    if (line) await expect.element(page.getByText(line)).toBeVisible();
+    else await expect.element(page.getByLabelText("Not saved")).toBeVisible();
+    await expect.element(openSaved).not.toBeInTheDocument();
+    await userEvent.click(page.getByRole("button", { name: "Close", exact: true }));
+  }
+  expect(kept.imports).toHaveLength(2);
+  expect(kept.files).toEqual([statement]);
+
+  device.ask("downloadRequested", { requestId: "dl-blob", fileName: "letter.pdf" });
+  await userEvent.click(question.getByRole("button", { name: "Save", exact: true }));
+  await expect.element(page.getByText("letter.pdf", { exact: true })).toBeVisible();
+  await expect.element(page.getByLabelText("Not saved")).toBeVisible();
+  await userEvent.click(page.getByRole("button", { name: "Close", exact: true }));
+  expect(kept.imports).toHaveLength(2);
+
+  // spec/app/websiteRequests.md, "A website gets only the file she chose, once"
+  device.ask("fileChooserRequested", { requestId: "fc-1", acceptTypes: ["application/pdf"], acceptTypesComplete: true, multiple: false, capture: false });
+  await expect.element(question.getByText("example.com wants a document")).toBeVisible();
+  await expect.element(question.getByRole("button", { name: "Choose a document", exact: true })).toBeVisible();
   await userEvent.click(question.getByRole("button", { name: "Cancel", exact: true }));
   await expect.poll(() => device.called("answerFileChooser").at(-1)).toMatchObject({ requestId: "fc-1", open: false });
 
-  device.ask("fileChooserRequested", { requestId: "fc-2" });
-  await expect.element(question.getByText("Choose a file to send?")).toBeVisible();
-  await userEvent.click(question.getByRole("button", { name: "Choose a file", exact: true }));
+  device.ask("fileChooserRequested", { requestId: "fc-2", acceptTypes: ["image/*"], acceptTypesComplete: true, multiple: true, capture: false });
+  await expect.element(question.getByText("example.com wants a photo")).toBeVisible();
+  await userEvent.click(question.getByRole("button", { name: "Choose a photo", exact: true }));
   await expect.poll(() => device.called("answerFileChooser").at(-1)).toMatchObject({ requestId: "fc-2", open: true });
+  expect(device.called("answerFileChooser").map((item) => item.requestId)).toEqual(["fc-1", "fc-2"]);
+
+  for (const [requestId, reported] of [["fc-mixed", { acceptTypes: ["image/*"] }], ["fc-partial", { acceptTypes: ["application/pdf"], acceptTypesComplete: false }]] as const) {
+    device.ask("fileChooserRequested", { requestId, ...reported });
+    await expect.element(question.getByText("example.com wants a photo or document")).toBeVisible();
+    await userEvent.click(question.getByRole("button", { name: "Choose a file", exact: true }));
+    await expect.poll(() => device.called("answerFileChooser").at(-1)).toMatchObject({ requestId, open: true });
+  }
+
+  device.ask("fileChooserRequested", { requestId: "fc-3" });
+  await expect.element(question.getByText("example.com wants a photo or document")).toBeVisible();
+  device.started("https://example.com/portal/next");
+  await expect.element(question).not.toBeInTheDocument();
+  await expect.poll(() => device.called("answerFileChooser").at(-1)).toMatchObject({ requestId: "fc-3", open: false });
 
   device.ask("identityProviderRequested", { requestId: "idp-1", provider: "google" });
   await expect.element(question.getByText("Google sign-in opens in your browser.")).toBeVisible();
@@ -434,6 +535,15 @@ it("Website downloads, file chooser, and blocked sign-in", async () => {
   await expect.element(question.getByText("Facebook sign-in opens in your browser.")).toBeVisible();
   await userEvent.click(question.getByRole("button", { name: "Continue", exact: true }));
   await expect.poll(() => device.called("openIdentityProvider").map((item) => item.requestId)).toEqual(["idp-2"]);
+
+  device.ask("downloadRequested", { requestId: "dl-5", fileName: "statement.pdf" });
+  await userEvent.click(question.getByRole("button", { name: "Save", exact: true }));
+  await expect.poll(() => device.called("saveDownload").at(-1)?.requestId).toBe("dl-5");
+  kept.files = [];
+  device.ask("downloadFinished", { requestId: "dl-5", status: "saved", fileName: "statement.pdf", mimeType: "application/pdf" });
+  await userEvent.click(openSaved);
+  await expect.element(page.getByRole("region", { name: "Documents", exact: true })).toBeVisible();
+  await expect.element(page.getByRole("button", { name: /statement\.pdf/ })).toBeVisible();
 
   await verifyQa();
 });

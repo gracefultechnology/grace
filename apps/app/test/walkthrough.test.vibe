@@ -3,6 +3,7 @@
 import { sentBy } from "../src/actors.auth.vibe"
 import { assert, it } from "@effect/vitest"
 import { Schema } from "effect"
+import * as KeyValueStore from "effect/persistence/KeyValueStore"
 import { activeTab, tabUrl } from "../gen/app__browser.effect.vibe"
 import { validKey, validWalkthrough } from "../gen/app__task.effect.vibe"
 import { validWalkthroughFacts } from "../gen/app__taskKinds.effect.vibe"
@@ -85,7 +86,7 @@ function decodeMainObservation(
 }
 
 function walkthroughLayer(fakePage: ReturnType<typeof stubNativePage>) {
-  return Layer.provideMerge(walkthrough, Layer.merge(workspaceMachine(), fakePage))
+  return Layer.provideMerge(walkthrough, Layer.mergeAll(workspaceMachine(), fakePage, KeyValueStore.layerMemory))
 }
 
 effect function openWalkthroughTab(url: string, microphone: boolean, collapse = false) {

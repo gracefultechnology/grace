@@ -531,7 +531,7 @@ pure def lawIndependentCarePlanChangesOnlyByTheSenior(d: TodayDigest, nextMode: 
   (d.careMode == Independent and by != SeniorOwner) implies not(canChangeCarePlanMode(d, nextMode, by))
 ```
 
-### The care plan reads Independent, Together or Managed, each with its one-line meaning, only on her page
+### The care plan reads On her own, With her OK or Without waiting, each with its one-line meaning, only on her page
 
 Her page names the care plan using the prototype's canonical labels — **On her own** (`Independent`, "She approves everything herself"), **With her OK** (`Collaborative`, "You help when she says yes"), or **Without waiting** (`ManagedMemorySupport`, "Screen help starts by itself unless she says Not now"). The meanings name nobody, so they read the same whatever this caregiver calls her. No header or badge shows the plan anywhere else.
 

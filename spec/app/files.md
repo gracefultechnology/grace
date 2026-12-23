@@ -13,8 +13,9 @@ Main St Clinic · Saved today", Open) with a dot on one not yet opened, and
 its header has Scan a paper and Add a file; its hint is "Ask Grace to find a
 paper". One list, newest first, holds the tablet's papers and the ones in
 Susan's family vault, and a row Susan can see says so. A paper's viewer has
-Back "Documents", Share and Delete, her "Page 1 of 4" with arrows, Read it to
-me, and Grace's offer "Not sure what this says? Ask Grace."
+Back "Documents", Share and Delete, her "Page 1 of 4" with arrows, Bigger and
+Smaller, Read it to me, and Grace's offer "Not sure what this says? Ask
+Grace." The photo viewer has Bigger and Smaller too.
 [Videos](./videos.md) plays the clips from the same library. Email
 attachment saves, a family member's share from the Companion, the camera,
 Scan a paper and a website's download all feed this same library. Share
@@ -580,6 +581,35 @@ pure def lawReadsOnlyThePageOnScreen(f: Files, quarantined: bool, susanOnly: boo
     (readAloudPage(f, quarantined, susanOnly) == f.page and f.contentReady and not(quarantined) and not(susanOnly))
 ```
 
+### A page can be made larger and stays sharp
+
+A photo and a page of a paper first show whole, as wide as the window has
+room for, with nothing cut off. Bigger and Smaller, two large buttons beside
+them, change the size one step at a time, up to three times as large, and
+two fingers do the same without ever being needed. When she makes one
+larger, the tablet draws it again with more detail, up to a width it can
+hold, so letters stay sharp instead of blurring. Turning the page of a paper
+keeps the size; another photo or another paper starts whole again.
+
+```quint
+pure val wholeSize: int = 100
+pure val largestSize: int = 300
+pure val sizeStep: int = 50
+pure val wholeWidth: int = 1300
+pure val largestWidth: int = 2600
+pure def sizeWithin(percent: int): int = if (percent < wholeSize) wholeSize else if (percent > largestSize) largestSize else percent
+pure def biggerSize(percent: int): int = sizeWithin(sizeWithin(percent) + sizeStep)
+pure def smallerSize(percent: int): int = sizeWithin(sizeWithin(percent) - sizeStep)
+pure def drawnWidth(percent: int): int =
+  if (sizeWithin(percent) * 13 > largestWidth) largestWidth else sizeWithin(percent) * 13
+pure def lawSizeStaysBetweenWholeAndLargest(percent: int): bool =
+  sizeWithin(percent) >= wholeSize and sizeWithin(percent) <= largestSize and
+  biggerSize(percent) >= sizeWithin(percent) and smallerSize(percent) <= sizeWithin(percent)
+pure def lawALargerPageIsDrawnWithNoLessDetail(percent: int): bool =
+  drawnWidth(percent) >= wholeWidth and drawnWidth(percent) <= largestWidth and drawnWidth(biggerSize(percent)) >= drawnWidth(percent)
+pure val percentValues = Set(0, 100, 150, 200, 300, 500)
+```
+
 ## Story: Save, share and remove the chosen file
 
 > As Margaret, I want a clear result when I save an attachment, send a photo
@@ -650,8 +680,8 @@ or message it came from. A new camera photo, or a file taken from the
 system picker, has no mailbox source, so its source is the device:
 origin `device`, the owner's account, the capture or picker session as its
 container, and the capture or picked item's ID as both its source reference and
-its stable local ID. Its content reference names the captured bytes. Scan a
-paper in Documents is such a capture too, saved as a scan with its pages, and
+its stable local ID. Its content reference names the captured bytes. A paper
+scanned in Documents is such a capture too, saved as a scan with its pages, and
 Add a file is such a pick. What a chosen file is comes from its first bytes,
 then from the type its provider gives, never from the ending of its name; a
 name with a missing or wrong ending gets the right one. A photo in a form her
@@ -688,6 +718,71 @@ pure val captureValues = Set(
   { owner: "owner", session: "picker-session", captureId: "picked", contentRef: "blob-picked", name: "Program.pdf", kind: Pdf, takenAt: 1, pages: 3 },
   { owner: "owner", session: "picker-session", captureId: "", contentRef: "blob-picked", name: "Program.pdf", kind: Pdf, takenAt: 1, pages: 0 },
   { owner: "owner", session: "scan-session", captureId: "scanned", contentRef: "blob-scan", name: "Letter.jpg", kind: Scan, takenAt: 1, pages: 1 })
+```
+
+### A file a website gave keeps that website as its source
+
+A paper or photo she chose to save from a website joins Documents or Photos by
+the same checks and the same acknowledged write as a file she adds. Its source
+is the website: origin `website`, her account, and the website's address as its
+container, so the list shows it as from that website and she can find it by that
+name. The website never names the source: it is the page she was on when she
+tapped Save. Grace takes the file only from its own finished download, and only
+when exactly one matches the name and the time; then the tablet's own copy in
+Downloads is removed, so there is one. A file that is refused or not kept stays
+in the tablet's Downloads.
+
+```quint
+pure val websiteOrigin: str = "website"
+pure def websiteFile(capture: DeviceCapture, website: str): SavedFile =
+  { ...captureFile(capture), origin: websiteOrigin, container: website }
+pure def lawAWebsiteFileKeepsItsWebsite(capture: DeviceCapture, website: str): bool =
+  val file = websiteFile(capture, website)
+  (validFile(captureFile(capture)) and website != "") implies
+    (validFile(file) and file.origin == websiteOrigin and file.container == website and
+      file.sourceRef == capture.captureId and file.name == capture.name and file.pages == capture.pages)
+pure val websiteValues = Set("", "https://clinic.example")
+```
+
+### A scan is one paper made of the pages she photographed, in order
+
+Scan a paper, in Documents, opens the camera for the first page. The photo is cut
+to the paper's edges, with a little room left around them, where those are plain
+and straight. It is kept whole where they are not plain or the paper lies tilted
+or at an angle, so no corner of the paper is cut away; Grace does not straighten
+a tilted page. The page is made easier to read. She sees each page before it
+counts, with Bigger and Smaller beside it: Keep this page adds it at the end, and Take it again
+replaces it. Then she adds another page, up to twenty, or saves the paper.
+Saving makes one PDF of the pages she kept, in the order she kept them, and
+writes it once like any other file, as a scan. Until then nothing is in
+Documents. The page she is on shows only in Documents: she can look at her
+photos and come back to it. Cancel, closing Documents and a restart drop every
+page and a paper made from them that was not saved, so no photo of a paper is
+left behind; a save that failed keeps the pages for another try. The pages and the paper stay on the tablet.
+
+```quint
+type PaperScan = { kept: List[str], shown: str }
+pure val noScan: PaperScan = { kept: List(), shown: "" }
+pure val mostScanPages: int = 20
+pure def scanOpen(scan: PaperScan): bool = scan.shown != "" or scan.kept.length() > 0
+pure def takesPage(scan: PaperScan): bool = scan.kept.length() < mostScanPages
+pure def pagePhotographed(scan: PaperScan, photo: str): PaperScan =
+  if (takesPage(scan)) { ...scan, shown: photo } else scan
+pure def pageKept(scan: PaperScan): PaperScan =
+  if (scan.shown == "") scan else { kept: scan.kept.concat(List(scan.shown)), shown: "" }
+pure def savesScan(scan: PaperScan): bool = scan.shown == "" and scan.kept.length() > 0
+pure def isScanOf(scan: PaperScan, file: SavedFile): bool =
+  savesScan(scan) and file.kind == Scan and file.pages == scan.kept.length()
+pure def lawAPhotographedPageCountsOnlyOnceKept(scan: PaperScan, photo: str): bool =
+  pagePhotographed(scan, photo).kept == scan.kept and
+  (scan.shown != "" implies
+    (pageKept(scan).kept.length() == scan.kept.length() + 1 and pageKept(scan).shown == "" and
+      pageKept(scan).kept.nthOr(scan.kept.length(), "") == scan.shown))
+pure def lawAPaperIsSavedOnlyFromKeptPages(scan: PaperScan): bool =
+  savesScan(scan) implies (scanOpen(scan) and pageKept(scan) == scan)
+pure val scanValues = Set(noScan, { kept: List(), shown: "page-1" }, { kept: List("page-1"), shown: "" },
+  { kept: List("page-1"), shown: "page-2" }, { kept: List("page-1", "page-2"), shown: "" })
+pure val photoValues = Set("page-1", "page-3")
 ```
 
 ### A file that cannot be added says why in one plain line
@@ -1054,6 +1149,10 @@ pure val graceFilesSaveAttachmentsCall: NB::NativeCall = { plugin: "GraceFiles",
 pure val graceFilesRemoveCall: NB::NativeCall = { plugin: "GraceFiles", method: "remove", does: "writeResult", as: senderName(FileStore), platforms: Set(NB::Android, NB::Desktop), permissions: Set(NB::Filesystem), machine: reflected }
 pure val graceFilesRestoreCall: NB::NativeCall = { plugin: "GraceFiles", method: "restore", does: "writeResult", as: senderName(FileStore), platforms: Set(NB::Android, NB::Desktop), permissions: Set(NB::Filesystem), machine: reflected }
 pure val graceFilesForgetCall: NB::NativeCall = { plugin: "GraceFiles", method: "forget", does: "", as: "", platforms: Set(NB::Android, NB::Desktop), permissions: Set(NB::Filesystem), machine: reflected }
+pure val graceFilesImportDownloadCall: NB::NativeCall = { plugin: "GraceFiles", method: "importDownload", does: "", as: "", platforms: Set(NB::Android), permissions: Set(NB::Filesystem), machine: reflected }
+pure val graceFilesScanPageCall: NB::NativeCall = { plugin: "GraceFiles", method: "scanPage", does: "", as: "", platforms: Set(NB::Android), permissions: Set(NB::Camera, NB::Filesystem), machine: reflected }
+pure val graceFilesFinishScanCall: NB::NativeCall = { plugin: "GraceFiles", method: "finishScan", does: "", as: "", platforms: Set(NB::Android), permissions: Set(NB::Filesystem), machine: reflected }
+pure val graceFilesCancelScanCall: NB::NativeCall = { plugin: "GraceFiles", method: "cancelScan", does: "", as: "", platforms: Set(NB::Android), permissions: Set(NB::Filesystem), machine: reflected }
 pure val graceFilesCaptureCall: NB::NativeCall = { plugin: "GraceFiles", method: "capture", does: "", as: "", platforms: Set(NB::Android), permissions: Set(NB::Camera, NB::Filesystem), machine: reflected }
 pure val graceFilesPickCall: NB::NativeCall = { plugin: "GraceFiles", method: "pick", does: "", as: "", platforms: Set(NB::Android, NB::Desktop), permissions: Set(NB::Filesystem), machine: reflected }
 pure val graceFilesSaveCall: NB::NativeCall = { plugin: "GraceFiles", method: "save", does: "writeResult", as: senderName(FileStore), platforms: Set(NB::Android, NB::Desktop), permissions: Set(NB::Filesystem), machine: reflected }

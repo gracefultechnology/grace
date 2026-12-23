@@ -2,9 +2,10 @@
 import { Alert, Button, Input, Label, SettingsSwitchRow, SignalBadge } from "@repo/ui";
 import { useState } from "react";
 import type { CompanionNotifications } from "../../gen/companion__notifications.ts";
-import { formatLockScreenCopy } from "../companionTypes.ts";
+import { familyAlertsReason, formatLockScreenCopy } from "../companionTypes.ts";
 import {
   useActionFeedback,
+  useCalendarMeta,
   useNotificationPrefs,
   useNotificationsSelector,
   useSeniorLabel,
@@ -19,6 +20,7 @@ export function NotificationsSection() {
   const seniorLabel = useSeniorLabel();
   const uiMeta = useUiMetaState();
   const prefs = useNotificationPrefs();
+  const { familyAlerts } = useCalendarMeta();
   const { error, busy, run } = useActionFeedback();
   const [fromDraft, setFromDraft] = useState<string | undefined>(undefined);
   const [toDraft, setToDraft] = useState<string | undefined>(undefined);
@@ -86,7 +88,7 @@ export function NotificationsSection() {
         </div>
         <SettingsSwitchRow
           title="Missed reminders"
-          subtitle="Tell you when she hasn't answered a watched reminder"
+          subtitle={(familyAlerts === "AlertsTurnedOff" ? undefined : familyAlertsReason(familyAlerts)) ?? "Tell you when she hasn't answered a watched reminder"}
           checked={notifications.missedRemindersOn}
           onCheckedChange={(checked) => void run((shell) => shell.setMissedReminders(checked))}
         />

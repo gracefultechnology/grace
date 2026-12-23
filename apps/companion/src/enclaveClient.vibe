@@ -10,6 +10,7 @@ import {
   type SecretEnclaveSessionToken,
   type ValidGrants,
 } from "../gen/companion.effect.vibe"
+import type { FamilyAlerts } from "../gen/app__calendar.ts"
 import { type BillCarePlan, parseState as parseBillPolicy } from "../gen/concierge__billPayGuardrails.effect.vibe"
 import type { DeliveryKind, GroceryChannel, SubstitutionPolicy } from "../gen/concierge__groceryAndErrands.effect.vibe"
 import type { Mobility, ReturnMode, RideProvider, RiderPhone, TripPurpose, WhenMode } from "../gen/concierge__ridePlanning.effect.vibe"
@@ -245,6 +246,7 @@ export interface EnclaveRemindersSnapshot {
   readonly tabletDay?: string
   readonly tabletZone?: string
   readonly tabletWatches?: readonly TabletWatch[]
+  readonly familyAlerts?: FamilyAlerts
   readonly householdId?: string
   readonly revision?: number
   readonly reminders: readonly EnclaveReminderItem[]
@@ -687,6 +689,8 @@ function parseCaregiverRole(raw: string | undefined): CaregiverRole | undefined 
   return undefined
 }
 
+const familyAlerts = Schema.Literals(["AlertsUnknown", "AlertsNotOpen", "NoPhoneForAlerts", "AlertsTurnedOff", "AlertsOn"])
+
 function decodeRemindersResponse(raw: unknown): EnclaveRemindersSnapshot | undefined {
   const rec = asRecord(raw)
   const list = Array.isArray(rec.reminders) ? rec.reminders : Array.isArray(raw) ? raw : undefined
@@ -732,6 +736,7 @@ function decodeRemindersResponse(raw: unknown): EnclaveRemindersSnapshot | undef
   }
   return {
     reminders: items,
+    familyAlerts: Option.getOrElse(Schema.decodeUnknownOption(familyAlerts)(rec.familyAlerts), () => "AlertsUnknown"),
     ...(rec.tabletWatches === undefined ? {} : {
       tabletWatches: Option.getOrElse(Schema.decodeUnknownOption(Schema.Array(TabletWatch))(rec.tabletWatches), () => []),
     }),

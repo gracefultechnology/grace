@@ -120,6 +120,7 @@ export * from "./components/SetupStep.tsx";
 export * from "./components/SignalBadge.tsx";
 export * from "./components/SignInSheet.tsx";
 export * from "./components/SitePermissionDialog.tsx";
+export * from "./components/SizeFrame.tsx";
 export * from "./components/Skeleton.tsx";
 export * from "./components/SleepScreen.tsx";
 export * from "./components/Slider.tsx";

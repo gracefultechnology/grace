@@ -1087,7 +1087,7 @@ button.pvbtn{cursor:pointer}
       <div class="stat" id="chipL">Answer chips</div>
       <div class="row seg" role="radiogroup" aria-labelledby="chipL"><button class="sbtn" data-chipstyle="ink" role="radio" aria-checked="true">Margaret’s ink</button><button class="sbtn" data-chipstyle="glass" role="radio" aria-checked="false">Glass (earlier)</button></div>
       <div class="stat" id="rcptL">After Submit payment</div>
-      <div class="row seg" role="radiogroup" aria-labelledby="rcptL"><button class="sbtn" data-receipt="number" role="radio" aria-checked="true">Confirmation number</button><button class="sbtn" data-receipt="none" role="radio" aria-checked="false">Thank you only</button></div>
+      <div class="row seg" role="radiogroup" aria-labelledby="rcptL"><button class="sbtn" data-receipt="number" role="radio" aria-checked="true">Confirmation number</button><button class="sbtn" data-receipt="none" role="radio" aria-checked="false">Thank you only</button><button class="sbtn" data-receipt="restart" role="radio" aria-checked="false">Tablet restarts</button></div>
       <div class="stat" id="vdefL">Grace’s voice starts</div>
       <div class="row seg" role="radiogroup" aria-labelledby="vdefL"><button class="sbtn" data-vdef="on" role="radio">On</button><button class="sbtn" data-vdef="off" role="radio">Off</button></div>
       <label class="stat" for="voiceSel">Grace’s voice</label>
@@ -1176,6 +1176,7 @@ function amtText(){return S.site.amount?AMT[S.site.amount]:'not chosen';}
 function pageState(){if(AXREADY){if(APPS.includes(S.view))return axState();axState();return pageState0()+' '+axState.brief;}return pageState0();}
 function pageState0(){
   if(S.view==='home'&&S.paid)return `Home screen is showing. The Chase payment is finished and scheduled, so the task is done: if Margaret closed the browser, that's her wrapping up. Don't offer to open Chase or revisit the bill; just acknowledge briefly (or say nothing more than a short, warm close). Only open it again if she asks. Grace's window is ${S.expanded?'EXPANDED':'compact'}.`;
+  if(S.view==='home'&&S.earlier)return `Home screen is showing. The tablet restarted after Margaret tapped Submit payment on chase.com, so the result of that payment is not known. If she wants to pay, first say exactly "I'm not sure your last payment went through. Let's look before paying again." Never say it went through or that it did not.`;
   if(S.view==='home'&&!S.task)return `Home screen is showing (cards: Calendar, Email, Internet). Nothing has been asked of you yet, so don't bring up the browser or any website; just help with what she says. To go to the bank website, use action open_site. Grace's window is ${S.expanded?'EXPANDED':'compact'}.`;
   if(S.view==='home')return `Home screen is showing (cards: Calendar, Email, Internet). The browser is ${S.browserClosed?'closed':'hidden; its page is kept as it was'}. ${S.left?'Margaret chose to leave the website, so ASK before opening it again (e.g. "Shall I open the internet and go to Chase?" with chips ["Yes, open Chase","Not now"]) and use action open_site ONLY in the reply right after she says yes to that offer.':'The website isn\'t open yet. If she has already agreed to you opening it (for example she said yes to watching you open it), use action open_site now: never ask again for something she has agreed to.'} Nothing to point at. Grace's window is ${S.expanded?'EXPANDED':'compact'}.`;
   const P=PAGES[S.page];let d=P.desc.replace('EMPTY_OR_FILLED',S.site.password?'filled in by Margaret':'empty').replace(/AMOUNT/g,amtText()).replace(/DATE/g,S.site.date||'not set');
@@ -1238,6 +1239,7 @@ $('pg').addEventListener('click',e=>{
   if(a==='continue'){if(!S.site.amount||!S.site.date){S.site.err='Choose an amount and a date.';render();siteEvent('Margaret tapped Continue, but the amount or date is missing, so the site shows “Choose an amount and a date.”','You tapped Continue.');return;}go('review');siteEvent('Margaret tapped Continue.','You tapped Continue.');}
   if(a==='edit'){go('pay');siteEvent('Margaret tapped Edit to change the payment.','You tapped Edit.');}
   if(a==='submit'&&S.noNumber){go('thanks');siteEvent('Margaret tapped Submit payment. The page says thank you but shows no confirmation number, so the result is not known.','You tapped Submit payment.');return;}
+  if(a==='submit'&&S.restarts){S.earlier=true;S.task=false;S.guide=null;S.g=null;S.user=null;S.log=[];S.liveIdx=0;resetBrowser();S.view='home';S.open=true;render();return;}
   if(a==='submit'){go('done');siteEvent('Margaret tapped Submit payment. The payment is scheduled.','You tapped Submit payment.');}
 });
 document.querySelector('.bz-bar').addEventListener('click',e=>{const b=e.target.closest('[data-b]');if(!b)return;const k=b.dataset.b;
@@ -1374,6 +1376,7 @@ const BILL_ENDS=["I paid it","I'll do it later"];
 const billOpen=()=>S.task&&S.view==='browser'&&['signin','account','pay','review','thanks'].includes(S.page);
 const endChip=(t,i)=>uchip(t,`data-end="${i}" data-story='spec/app/billCues.md, "Story: Pay my bill with my own taps while Grace keeps pace"' data-quint="billAnswers"`);
 const noNumberCard=()=>`<div class="gline"><div class="gb sys" role="status">${TAIL_L}<span class="gtxt"><b>Let’s check whether it went through</b><br>The page says thank you, but I don't see a confirmation number.</span><button class="a-btn" data-recheck>Check again</button></div></div>`;
+const earlierCard=()=>`<div data-story='spec/app/workspace.md, "Story: Tap the website&#39;s button myself, and keep what may have happened"' data-quint="attemptsToLookAt"><div class="gline"><div class="gb sys" role="status">${TAIL_L}<span class="gtxt">I'm not sure your last payment went through. Let's look before paying again. It was on chase.com.</span><button class="a-btn" data-earlier="look">Open chase.com</button><button class="a-btn" data-earlier="looked">I’ve looked</button></div></div></div>`;
 function endBill(t){S.task=false;S.offer=null;S.guide=null;field.value=t;send();} /* her own words end the bill; nothing is recorded as paid */
 function renderGrace(){
   renderStrip();
@@ -1405,6 +1408,7 @@ function renderGrace(){
   const asked=(g&&g.state==='done'&&g.chips)||[],ends=!asked.length&&!!g&&g.state==='done'&&billOpen(); /* no question of Grace's is waiting: Margaret can end the bill in her own words */
   const chips=ends?BILL_ENDS:asked;
   if(g&&g.state==='done'&&S.page==='thanks'&&billOpen())h+=noNumberCard();
+  if(S.earlier)h+=earlierCard();
   const chipsOn=myTurn&&chips.length&&!(field.value.trim()&&!S.listening);
   const chipHtml=chipsOn?`<div class="sugg${S.listening?' fade':''}" data-sugg="1">`+chips.map((c,i)=>ends?endChip(c,i):uchip(c,`data-chip="${i}"`)).join('')+'</div>':'';
   if(chipsOn)h+=chipHtml;
@@ -1510,6 +1514,7 @@ function hideAbove(){$('msgs').querySelectorAll('.above').forEach(c=>c.classList
 $('ov').addEventListener('click',e=>{if(!e.target.closest('[data-gclose]'))return;e.stopPropagation();S.guide=null;renderOverlay();render();},true);
 $('crow').addEventListener('click',e=>{const b=e.target.closest('[data-chip]');if(!b||!S.g||!S.g.chips)return;field.value=S.g.chips[+b.dataset.chip];send();});
 $('msgs').addEventListener('click',e=>{const b=e.target.closest('[data-end]');if(b){endBill(BILL_ENDS[+b.dataset.end]);return;}
+  const seen=e.target.closest('[data-earlier]');if(seen){if(seen.dataset.earlier==='look'){showBrowser();go('account');}else S.earlier=false;render();return;}
   if(e.target.closest('[data-recheck]'))siteEvent('Margaret tapped Check again. The page still shows no confirmation number, so the result is not known.','You tapped Check again.');});
 $('msgs').addEventListener('click',e=>{const b=e.target.closest('[data-chip]');if(!b||!S.g||!S.g.chips)return;const t=S.g.chips[+b.dataset.chip];field.value=t;send();});
 
@@ -1725,6 +1730,7 @@ How you guide on the website:
   4. Review page: read back payee, amount and date and check ("Does this all look right?") → then "Tap Submit payment. This sends the payment."
   5. Done: "Your payment is scheduled." and point at the confirmation number. If the page only says thank you, say exactly "The page says thank you, but I don't see a confirmation number." Don't say it went through.
 - If she says "I paid it" or "I'll do it later", the bill is over for you: say you'll stop there, with no guide, and never say the website confirmed it.
+- If the page shows a payment for this bill is already scheduled, or that automatic payments are on, say so and don't guide her to another payment.
 - One idea per turn. When you first show her the bill, state it and check it looks right ("Does that look right to you?", chips ["Yes, that's right","That doesn't look right"]); ask about paying only in the next turn ("Would you like to pay the $84.20 today?"), and point at Pay card only after she says yes. If something doesn't look right to her, slow down: ask what seems different and say nothing has been paid.
 - You explain the steps out loud in "say": what to do, why, and what happens next. The on-page guide is only a marker: a title of at most 5 words naming the one action or the one fact ("Type your password", "Tap Continue", "Statement balance: $84.20"), and a detail ONLY for an essential fact on the page (an amount, a date, a confirmation number). Never put reassurance or explanation in the guide.
 - If your window is EXPANDED, the page is hidden. Before open_site or fill, ask whether she wants to watch ("I'll open Chase's website. Would you like to watch me do it?" with chips ["Yes, show me","No, go ahead"]). Whatever she answers, send the action in your next reply: if she wants to watch, the page comes into view; if not, you do it while your window stays as it is and you tell her when it's done. Asking is about watching, not permission: she already asked you to do it. When you want to point at something while EXPANDED, don't send "guide" yet: ask "It's on the page. Shall I show you there?" with chips ["Yes, show me","Not now"], and send the guide only after she agrees.
@@ -1987,10 +1993,10 @@ document.querySelectorAll('[data-vdef]').forEach(b=>b.addEventListener('click',(
 S.sound=VDEF;drawVdef();
 /* prototype control: compare answer-chip treatments */
 document.querySelectorAll('[data-chatbg]').forEach(b=>b.addEventListener('click',()=>{$('screen').classList.toggle('chat-white',b.dataset.chatbg==='white');document.querySelectorAll('[data-chatbg]').forEach(x=>x.setAttribute('aria-checked',String(x===b)));drawChips();}));
-document.querySelectorAll('[data-receipt]').forEach(b=>b.addEventListener('click',()=>{S.noNumber=b.dataset.receipt==='none';document.querySelectorAll('[data-receipt]').forEach(x=>x.setAttribute('aria-checked',String(x===b)));}));
+document.querySelectorAll('[data-receipt]').forEach(b=>b.addEventListener('click',()=>{S.noNumber=b.dataset.receipt==='none';S.restarts=b.dataset.receipt==='restart';document.querySelectorAll('[data-receipt]').forEach(x=>x.setAttribute('aria-checked',String(x===b)));}));
 document.querySelectorAll('[data-chipstyle]').forEach(b=>b.addEventListener('click',()=>{const g=b.dataset.chipstyle==='glass';$('screen').classList.toggle('chips-glass',g);document.querySelectorAll('[data-chipstyle]').forEach(x=>x.setAttribute('aria-checked',String(x===b)));}));
 $('restartB').addEventListener('click',()=>{S.sound=VDEF;dropAct();stopTTS();stopListening();clearTimeout(workTimer);ctl?.abort();
-  setTimeout(startPulse,300);Object.assign(S,{closedMid:false,resumeOffer:false,left:false,task:false,mini:false,paid:false,offer:null,watch:null,showOffered:false,openOffered:false,addrTyping:null,view:'home',browserClosed:true,open:false,started:false,g:null,user:null,kb:null,kbField:null,history:[],log:[],liveIdx:0,expanded:false,lastUser:null,page:'newtab',hist:['newtab'],hi:0,site:{username:'margaret.h',password:'',amount:null,date:'',err:''},guide:null,cursor:null,tipGiven:false,pendingEvents:[]});
+  setTimeout(startPulse,300);Object.assign(S,{closedMid:false,resumeOffer:false,earlier:false,left:false,task:false,mini:false,paid:false,offer:null,watch:null,showOffered:false,openOffered:false,addrTyping:null,view:'home',browserClosed:true,open:false,started:false,g:null,user:null,kb:null,kbField:null,history:[],log:[],liveIdx:0,expanded:false,lastUser:null,page:'newtab',hist:['newtab'],hi:0,site:{username:'margaret.h',password:'',amount:null,date:'',err:''},guide:null,cursor:null,tipGiven:false,pendingEvents:[]});
   Object.assign(X,{online:true,cause:null,netCheck:null});Object.assign(S,{micNet:false,pend:null,_up:false,queue:[],sys:null,resume:null,_offPage:false,_retry:false});X.wifi.steps=false;pendingAfter=null;field.value='';render();});
 var AXREADY=false;
 /* ================= APPS AND DEVICE: Calendar, Email, Settings, Volume, Wi-Fi, text size, "Hey Grace" ================= */
@@ -7375,8 +7381,6 @@ const clockText = () => {
 const phone = {
   tab: 'home',
   role: 'admin',
-  pwShown: null,
-  pwDraft: null,
   page: null,
   sheet: null,
   callsHer: 'Mom',
@@ -7441,7 +7445,6 @@ const her = () => phone.callsHer;
 const herPossessive = () => `${phone.callsHer}’s`;
 Object.assign(LAYER, { her, herPossessive });
 const helper = (name) => phone.circle.find((entry) => entry.name === name);
-const isAdminRole = () => phone.role === 'admin';
 const roleLabel = () => (COMPANION_ROLES.find(([id]) => id === phone.role) || [, 'Admin'])[1];
 const canSeeOf = (name) => {
   const api = callingApi();
@@ -7769,6 +7772,8 @@ const row = (settings) => {
 };
 const value = (text) => `<span class="gx-cp-value">${esc(text)}</span>`;
 const toggle = (on, key, label) => `<button class="gx-cp-switch" role="switch" aria-checked="${!!on}" aria-label="${esc(label)}" data-ax="gx-${key}"><span class="a-sw${on ? '' : ' off'}"></span></button>`;
+const alertsMissing = () => (!phone.notifications.allowed ? 'NoPhoneForAlerts' : phone.notifications.missedReminders ? '' : 'AlertsTurnedOff');
+const alertsReason = () => ({ NoPhoneForAlerts: 'Alerts are off on this phone', AlertsTurnedOff: 'Missed reminders is off in Notifications' })[alertsMissing()] || '';
 const section = (title, html) => `<section class="gx-cp-section">${title ? `<h2 class="gx-cp-h">${esc(title)}</h2>` : ''}${html}</section>`;
 const segment = (label, choices, current, key) => `<div class="gx-cp-seg" role="group" aria-label="${esc(label)}">${choices.map(([id, text]) => `<button aria-pressed="${id === current}" data-ax="gx-${key}:${esc(id)}">${esc(text)}</button>`).join('')}</div>`;
 const sheetFrame = (title, body) => `<button class="gx-cp-scrim" data-ax="gx-cp-close" aria-label="Close" tabindex="-1"></button><div class="gx-cp-sheet" role="dialog" aria-modal="true" aria-label="${esc(title)}"><div class="gx-cp-sheet-head"><h2>${esc(title)}</h2><button class="gx-cp-x" data-ax="gx-cp-close" aria-label="Close">${axi('x', 22, 2.4)}</button></div><div class="gx-cp-sheet-body">${body}</div></div>`;
@@ -8516,19 +8521,14 @@ function momPage() {
   const waiting = phone.planAsk ? `<p class="gx-cp-note">Waiting for ${esc(her())} to say yes to ${esc(planLabel(phone.planAsk))} on her tablet.</p>` : phone.planNote ? `<p class="gx-cp-note">${esc(phone.planNote)}</p>` : '';
   const documents = LAYER.need('documents');
   const shared = documents && documents.sharedWith ? documents.sharedWith(ME).length : 0;
-  const passwords = LAYER.need('passwords');
-  const savedPasswords = passwords && passwords.items ? passwords.items().length : 0;
   const latest = phone.log[0];
   const planSection = CALLING_ON
     ? section(`How ${her()} gets help`, `${segment('Care plan', PLANS.map((entry) => [entry.id, entry.label]), phone.plan, 'cp-plan')}<p class="gx-cp-note">${esc(plan.meaning(her()))}</p>${waiting}${row({ key: 'cp-page:limits', lead: tile('coins'), title: 'Spending limits', detail: limitsDetail() })}`)
     : section('Spending & approvals', row({ key: 'cp-page:limits', lead: tile('coins'), title: 'Spending limits', detail: limitsDetail() }));
-  const pwRow = isAdminRole()
-    ? row({ key: 'cp-tab:passwords', lead: tile('lock'), title: 'Password Manager', detail: `${savedPasswords} saved · Admin only` })
-    : '';
   return `${backButton('People', 'cp-page:')}<div class="gx-cp-profile">${herPhoto(112)}<h1>${esc(her())}</h1><p>${esc(HER_FULL_NAME)}</p></div>
 ${section(`About ${her()}`, about.map(([icon, label, text]) => row({ lead: tile(icon), title: text, detail: label })).join('') + row({ key: 'cp-page:tablet-settings', lead: tile('gear'), title: 'Tablet settings & saved details', detail: `Text: ${X.ts} · Volume: ${X.vol}%` }))}
 ${planSection}
-${section('Her things', notSetUpRow() + pwRow + row({ key: 'cp-sheet:send', lead: tile('share'), title: `Send to ${her()}`, detail: 'Photos, videos, radio and shows' }) + row({ key: 'cp-sheet:documents', lead: tile('file'), title: 'Documents', detail: `${shared} shared with you` }) + row({ key: 'cp-sheet:activity', lead: tile('activity'), title: 'Activity', detail: latest ? latest.text : `Talked to Grace ${ago(phone.talkedAt)}` }))}
+${section('Her things', notSetUpRow() + row({ key: 'cp-sheet:send', lead: tile('share'), title: `Send to ${her()}`, detail: 'Photos, videos, radio and shows' }) + row({ key: 'cp-sheet:documents', lead: tile('file'), title: 'Documents', detail: `${shared} shared with you` }) + row({ key: 'cp-sheet:activity', lead: tile('activity'), title: 'Activity', detail: latest ? latest.text : `Talked to Grace ${ago(phone.talkedAt)}` }))}
 `;
 }
 
@@ -8537,26 +8537,6 @@ function tabletSettingsPage() {
   return `${backButton(her(), 'cp-page:mom')}<h1 class="gx-cp-title">Tablet settings</h1>
 ${section('Display & sound', `${segment('Text size', sizes, X.ts, 'cp-tablet-ts')}${row({ lead: tile('bell'), title: 'Tablet volume', side: stepper('Volume', `${X.vol}%`, 'cp-tablet-vol') })}`)}
 ${section('Saved home address', `<input class="gx-cp-field" data-cp-field="homeAddress" placeholder="Home address" aria-label="Home address" autocomplete="off" value="${esc(LAYER.home.line)}"><p class="gx-cp-note">Syncs live with ${esc(herPossessive())} tablet.</p>`)}`;
-}
-
-function passwordsTabScreen() {
-  if (!isAdminRole()) return homeScreen();
-  const pwApi = LAYER.need('passwords');
-  const items = pwApi && pwApi.items ? pwApi.items() : [];
-  const rows = items.map((item) => {
-    const revealed = phone.pwShown === item.id;
-    return `<div class="gx-cp-need">${row({ key: `cp-pw-reveal:${item.id}`, lead: tile('lock'), title: item.site, detail: `${item.user} · ${revealed ? item.secret : '••••••••'}` })}<div class="gx-cp-pair gx-cp-row-action">${button(revealed ? 'Hide' : 'Show', `cp-pw-reveal:${item.id}`, { small: true })}${button('Delete', `cp-pw-delete:${item.id}`, { small: true, kind: 'danger' })}</div></div>`;
-  }).join('');
-  return `<div class="gx-cp-cal-head"><h1 class="gx-cp-title" style="margin:0">Passwords</h1><button class="gx-cp-round" data-ax="gx-cp-pw-add" aria-label="Add a password">${axi('plus', 26, 2.6)}</button></div>
-<p class="gx-cp-note">Admin only. Hidden from Nurse / Caregiver and Family roles.</p>
-${section('Saved sign-ins', rows || `<div class="gx-cp-calm">No passwords saved yet</div>`)}`;
-}
-
-function pwAddSheet() {
-  if (!isAdminRole()) return '';
-  const d = phone.pwDraft || { site: '', user: '', secret: '' };
-  const ready = !!(d.site.trim() && d.user.trim() && d.secret.trim());
-  return sheetFrame('Add saved password', `<input class="gx-cp-field" data-cp-field="pwSite" placeholder="Website name (e.g. Electric Co)" aria-label="Website name" autocomplete="off" value="${esc(d.site)}"><input class="gx-cp-field" data-cp-field="pwUser" placeholder="Username or email" aria-label="Username or email" autocomplete="off" value="${esc(d.user)}"><input class="gx-cp-field" data-cp-field="pwSecret" placeholder="Password" aria-label="Password" autocomplete="off" value="${esc(d.secret)}">${button('Save password', 'cp-pw-save', { kind: 'prom', wide: true, disabled: !ready })}`);
 }
 
 function helperPage(name) {
@@ -8585,11 +8565,8 @@ function grantRows(name) {
 }
 
 function myPage() {
-  const pwRow = isAdminRole()
-    ? row({ key: 'cp-tab:passwords', lead: tile('lock'), title: 'Password Manager', detail: 'Admin only' })
-    : '';
   return `${backButton('People', 'cp-page:')}<div class="gx-cp-profile">${face(ME, 112)}<h1>${esc(ME)}</h1><p>${esc(`Your page · ${roleLabel()}`)}</p></div>
-${section('', (CALLING_ON ? (callState().proposedPhoto ? row({ key: 'cp-now:photo', lead: tile('camera'), title: 'Photo', detail: `Waiting for ${her()} to choose` }) : row({ key: 'cp-sheet:photo', lead: tile('camera'), title: 'Photo', detail: `${her()} sees it when you call` })) : '') + pwRow + row({ key: 'cp-page:notifications', lead: tile('bell'), title: 'Notifications', side: value(phone.notifications.allowed ? 'On' : 'Off') }) + row({ key: 'cp-page:quiet', lead: tile('moon'), title: 'Quiet hours', side: value(`${tLab(phone.quiet.from)} to ${tLab(phone.quiet.to)}`) }))}
+${section('', (CALLING_ON ? (callState().proposedPhoto ? row({ key: 'cp-now:photo', lead: tile('camera'), title: 'Photo', detail: `Waiting for ${her()} to choose` }) : row({ key: 'cp-sheet:photo', lead: tile('camera'), title: 'Photo', detail: `${her()} sees it when you call` })) : '') + row({ key: 'cp-page:notifications', lead: tile('bell'), title: 'Notifications', side: value(phone.notifications.allowed ? 'On' : 'Off') }) + row({ key: 'cp-page:quiet', lead: tile('moon'), title: 'Quiet hours', side: value(`${tLab(phone.quiet.from)} to ${tLab(phone.quiet.to)}`) }))}
 ${section(`What ${her()} lets you do`, grantRows(ME))}${REMOTE_CONTROL_ON ? `<p class="gx-cp-note">${esc(`Screen viewing and screen control are separate switches (both default off). ${her()} can also change these on her tablet.`)}</p>` : ''}
 ${section(`${herPossessive()} services`, SERVICES.filter((service) => !service.hers).map(serviceRow).join(''))}
 ${button('Remove this phone', 'cp-sheet:remove-phone', { kind: 'danger', wide: true })}`;
@@ -8765,7 +8742,7 @@ function addSheet() {
   const reminders = remindersApi();
   const kinds = [['appointment', 'Appointment'], ...(CALLING_ON ? [['visit', 'Video visit']] : []), ...(reminders ? [['reminder', 'Reminder']] : [])];
   const kindPicker = editing ? '' : segment('What to add', kinds, draft.kind, 'cp-draft-kind');
-  const tell = row({ lead: tile('bell'), title: draft.kind === 'reminder' ? 'Tell me if it’s not done' : `Grace tells ${her()}`, detail: draft.kind === 'reminder' ? 'Off by default' : 'She sees it on her tablet', side: toggle(draft.tell, 'cp-draft-tell', draft.kind === 'reminder' ? 'Tell me if it’s not done' : `Grace tells ${her()}`) });
+  const tell = row({ lead: tile('bell'), title: draft.kind === 'reminder' ? 'Tell me if it’s not done' : `Grace tells ${her()}`, detail: draft.kind === 'reminder' ? alertsReason() || 'Off by default' : 'She sees it on her tablet', side: draft.kind === 'reminder' && !draft.tell && alertsMissing() ? '<span class="a-sw off" role="switch" aria-checked="false" aria-disabled="true" aria-label="Tell me if it’s not done" data-story=\'spec/app/calendar.md, "Story: Be reminded at the time and say I did it"\' data-quint="mayChooseTellFamily"></span>' : toggle(draft.tell, 'cp-draft-tell', draft.kind === 'reminder' ? 'Tell me if it’s not done' : `Grace tells ${her()}`) });
   if (draft.picking === 'day') return dayPicker(draft);
   if (draft.picking === 'time') return timePicker(draft);
   const time = row({ lead: tile('clock'), title: 'Time', side: stepper('Time', tLab(draft.start), 'cp-draft-time', { pick: 'cp-draft-pick:time' }) });
@@ -8831,7 +8808,7 @@ function reminderSheet(id) {
   const rows = [
     row({ lead: tile(alarm ? 'alert' : done ? 'check' : 'bell', alarm ? 'alert' : done ? 'good' : ''), title: [tLab(entry.at), status].filter(Boolean).join(' · '), warn: alarm }),
     plan ? row({ lead: tile('clock'), title: plan.schedule }) : '',
-    plan && plan.tellCaregiver ? row({ lead: tile('users'), title: 'Tells you if not done' }) : '',
+    plan && plan.tellCaregiver ? row({ lead: tile('users'), title: 'Tells you if not done', detail: alertsReason() }) : '',
     mine ? row({ lead: face(ME, 44), title: 'Added by you' }) : '',
   ].join('');
   const actions = [
@@ -9088,7 +9065,6 @@ function sheetHtml() {
     case 'remove-phone': return removePhoneSheet();
     case 'add-person': return addPersonSheet();
     case 'not-set-up': return notSetUpSheet();
-    case 'pw-add': return pwAddSheet();
     default: return '';
   }
 }
@@ -9275,7 +9251,6 @@ function tabBar() {
   const tabs = [
     ['home', 'Home', 'home'],
     ['calendar', 'Calendar', 'cal'],
-    ...(isAdminRole() ? [['passwords', 'Passwords', 'lock']] : []),
     ['people', 'People', 'users'],
   ];
   return `<nav class="gx-cp-tabs" aria-label="Companion" data-story='spec/companion/index.md, "Story: Keep companion navigation, naming and semantic tokens consistent"' data-quint="tabRoute">${tabs.map(([id, label, icon]) => `<button class="gx-cp-tab" data-ax="gx-cp-tab:${id}" data-story='spec/companion/index.md, "Story: Keep companion navigation, naming and semantic tokens consistent"' data-quint="tabRoute"${phone.tab === id ? ' aria-current="page"' : ''}>${axi(icon, 26, 2.2)}${label}</button>`).join('')}</nav>`;
@@ -9288,16 +9263,12 @@ function phoneHtml() {
     phone.tab = 'home';
     phone.page = null;
   }
-  if (!isAdminRole() && phone.tab === 'passwords') {
-    phone.tab = 'home';
-    phone.page = null;
-  }
   if (phone.pairing) return `<div class="gx-cp" aria-label="Susan’s phone">${statusBar()}${pairingScreen()}</div>`;
   const dropped = CALLING_ON ? droppedCall() : null;
   if (dropped) return `<div class="gx-cp" aria-label="Susan’s phone">${droppedScreen()}</div>`;
   const call = CALLING_ON ? myCall() : null;
   if (call && !phone.callMinimised) return `<div class="gx-cp" aria-label="Susan’s phone">${callScreen(call)}${sheetHtml()}</div>`;
-  const body = phone.tab === 'calendar' ? calendarScreen() : phone.tab === 'passwords' ? passwordsTabScreen() : phone.tab === 'people' ? peopleTab() : homeScreen();
+  const body = phone.tab === 'calendar' ? calendarScreen() : phone.tab === 'people' ? peopleTab() : homeScreen();
   return `<div class="gx-cp" aria-label="Susan’s phone">${statusBar()}${roleSwitcherBar()}<div class="gx-cp-body" data-cp-scroll="${esc(phone.tab + (phone.page || ''))}">${body}</div>${undoBar()}${call ? miniBar(call) : ''}${tabBar()}${sheetHtml()}</div>`;
 }
 
@@ -9306,13 +9277,12 @@ function openSheet(kind, fields) {
 }
 
 function goTab(tab) {
-  if (tab === 'passwords' && !isAdminRole()) return;
   phone.heroSaid = '';
   phone.callAgain = false;
   phone.tab = tab;
   phone.page = null;
   phone.sheet = null;
-  LAYER.companion.go(tab === 'passwords' ? 'home' : tab);
+  LAYER.companion.go(tab);
   phone.tab = tab;
 }
 
@@ -9421,12 +9391,6 @@ LAYER.act('cp-smaller', () => {
 LAYER.act('cp-role', (role) => {
   if (!COMPANION_ROLES.some(([id]) => id === role)) return;
   phone.role = role;
-  if (!isAdminRole()) {
-    phone.pwShown = null;
-    phone.pwDraft = null;
-    if (phone.tab === 'passwords') phone.tab = 'home';
-    if (phone.sheet && phone.sheet.kind === 'pw-add') phone.sheet = null;
-  }
 });
 LAYER.act('cp-perm-see', (name) => {
   if (!REMOTE_CONTROL_ON) return;
@@ -9447,32 +9411,6 @@ LAYER.act('cp-tablet-ts', (size) => {
 });
 LAYER.act('cp-tablet-vol', (step) => {
   X.vol = Math.max(0, Math.min(100, (X.vol || 70) + 10 * Number(step)));
-});
-LAYER.act('cp-pw-reveal', (id) => {
-  if (!isAdminRole()) return;
-  phone.pwShown = phone.pwShown === id ? null : id;
-});
-LAYER.act('cp-pw-add', () => {
-  if (!isAdminRole()) return;
-  phone.pwDraft = { site: '', user: '', secret: '' };
-  openSheet('pw-add');
-});
-LAYER.act('cp-pw-save', () => {
-  if (!isAdminRole() || !phone.pwDraft) return;
-  const pwApi = LAYER.need('passwords');
-  if (pwApi && pwApi.addItem && pwApi.addItem(phone.pwDraft)) {
-    logActivity('lock', `You saved a password for ${phone.pwDraft.site.trim()}`);
-    phone.pwDraft = null;
-    phone.sheet = null;
-  }
-});
-LAYER.act('cp-pw-delete', (id) => {
-  if (!isAdminRole()) return;
-  const pwApi = LAYER.need('passwords');
-  if (pwApi && pwApi.deleteItem && pwApi.deleteItem(id)) {
-    if (phone.pwShown === id) phone.pwShown = null;
-    logActivity('trash', 'You removed a saved password');
-  }
 });
 LAYER.act('cp-reminder-done', (value) => {
   const [id] = value.split(':');
@@ -10566,13 +10504,6 @@ document.addEventListener('input', (event) => {
   if (name === 'rcType') {
     phone.rcTypeDraft = field.value;
   }
-  if (name === 'pwSite' || name === 'pwUser' || name === 'pwSecret') {
-    if (!phone.pwDraft) phone.pwDraft = { site: '', user: '', secret: '' };
-    const map = { pwSite: 'site', pwUser: 'user', pwSecret: 'secret' };
-    phone.pwDraft[map[name]] = field.value;
-    const save = field.closest('.gx-cp-sheet').querySelector('[data-ax="gx-cp-pw-save"]');
-    if (save) save.setAttribute('aria-disabled', String(!(phone.pwDraft.site.trim() && phone.pwDraft.user.trim() && phone.pwDraft.secret.trim())));
-  }
 });
 
 LAYER.rule('*', 'SUSAN’S PHONE: Susan, Margaret’s daughter, has the Companion on her phone. It shows her what needs her, Margaret’s calendar and video calls. When Margaret asks you to get Susan’s help with something, send "ask_susan": {"what": "<a few plain words from Margaret’s side, e.g. paying the Chase bill>"}; that only drafts it. Say exactly what the draft reads back, “Ask Susan for help with <what>? She’ll see it on her phone.”, and nothing reaches Susan until Margaret taps Ask Susan. Never say you have asked Susan, that Susan is coming or that she has seen it. When Susan asks to join or to see the screen without asking, Margaret answers with her own tap on Yes, Allow or Not now; never answer for her.');
@@ -10741,6 +10672,7 @@ LAYER.start = ((start) => () => {
 
 LAYER.provide('companion', {
   callsHer: her,
+  alertsMissing,
   tookOff: ({ title, day, start }) => phone.takenOff.push({ title: eventTitle({ title }), day, start, at: minutesNow() }),
   circle: () => phone.circle.map((entry) => entry.name),
   seesCalendar: (name) => !!(helper(name) || {}).calendar,
@@ -11785,7 +11717,11 @@ function groceriesNow() {
 if(window.LAYER){try{(function(LAYER,G){
 const { S, X, $, esc, axi, D0, addD, sameD, dLong, tLab, PHOTO } = G;
 
-Object.assign(G.AXP, { stop: '<rect x="6" y="6" width="12" height="12" rx="2"/>' });
+Object.assign(G.AXP, {
+  stop: '<rect x="6" y="6" width="12" height="12" rx="2"/>',
+  zoomIn: '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35M11 8v6M8 11h6"/>',
+  zoomOut: '<circle cx="11" cy="11" r="8"/><path d="m21 21-4.35-4.35M8 11h6"/>',
+});
 
 const FAMILY = ['Susan', 'David'];
 const PENDING_RECEIPT_MS = 2200;
@@ -12180,14 +12116,23 @@ const EVERYTHING = { from: '', dates: 'all', kind: '' };
 const inThisWeek = (when) => /^(this week|today|yesterday)$/i.test(when);
 const inThisMonth = (when) => inThisWeek(when) || when.replace(/^in /, '') === new Date(D0).toLocaleDateString('en-US', { month: 'long' });
 const fitsDates = (when, dates) => dates === 'all' || (dates === 'week' ? inThisWeek(when) : dates === 'month' ? inThisMonth(when) : !inThisMonth(when));
+const MOST_SCAN_PAGES = 20;
+const scanStory = (quint) => ` data-story='spec/app/files.md, "Story: Save, share and remove the chosen file"' data-quint="${quint}"`;
 const findStory = (quint) => ` data-story='spec/app/files.md, "Story: Find and open something I saved"' data-quint="${quint}"`;
 const filterRow = (label, key, options, chosen) => `<div class="a-seg" role="group" aria-label="${label}"${findStory('narrowedTo')} style="margin-bottom:14px">${options.map(([value, words]) => `<button class="spdo${value === chosen ? ' sel' : ''}" aria-pressed="${value === chosen}" data-ax="${key}:${esc(value)}">${esc(words)}</button>`).join('')}</div>`;
 const listFilters = (people, narrowed, key) => `${people.length ? filterRow('Sent by', `${key}-from`, [['', 'From anyone'], ...people.map((name) => [name, `From ${name}`])], narrowed.from) : ''}${filterRow('Saved', `${key}-dates`, [['all', 'All dates'], ['week', 'This week'], ['month', 'This month'], ['older', 'Older']], narrowed.dates)}`;
 const nothingFits = (key) => `<p class="a-s" style="margin:12px 0 0">Nothing here fits that.</p><div class="a-btns"><button class="a-btn"${findStory('narrowedTo')} data-ax="${key}-all">Show all</button></div>`;
 const damagedLine = '<p class="a-s" style="margin:0 0 14px">One saved file is damaged and can’t be shown.</p>';
+const SIZES = { whole: 100, largest: 300, step: 50 };
+const sizeButtons = (size, key) => {
+  const button = (step, icon, words, off) => `<button class="a-btn" data-ax="${key}:${step}" data-story='spec/app/files.md, "Story: Look at my photos and have my papers read to me"' data-quint="sizeWithin"${off ? ' disabled aria-disabled="true"' : ''}>${axi(icon, 22, 2.2)}${words}</button>`;
+  return `<span role="group" aria-label="Size" style="display:flex;gap:12px">${button(-1, 'zoomOut', 'Smaller', size <= SIZES.whole)}${button(1, 'zoomIn', 'Bigger', size >= SIZES.largest)}</span>`;
+};
+const nextSize = (size, step) => Math.max(SIZES.whole, Math.min(SIZES.largest, size + Number(step) * SIZES.step));
+LAYER.provide('fileSize', { sizeButtons, nextSize });
 LAYER.provide('fileList', { EVERYTHING, findStory, fitsDates, listFilters, nothingFits, damagedLine });
 
-const state = { narrowed: EVERYTHING, damaged: false, open: null, page: 0, scan: null, want: null, wantBack: null, from: null, picker: null, adding: false, deleting: false, reading: null, undo: null, undoFails: false, finding: false };
+const state = { narrowed: EVERYTHING, damaged: false, open: null, page: 0, size: 100, scan: null, kept: 0, want: null, wantBack: null, from: null, picker: null, adding: false, deleting: false, reading: null, undo: null, undoFails: false, finding: false };
 LAYER.states('Documents', () => [...(state.undoFails ? [] : [{
   label: 'Undo can’t bring a document back',
   run: () => {
@@ -12236,6 +12181,7 @@ function openDoc(name) {
   if (!doc) return;
   state.open = name;
   state.page = 0;
+  state.size = SIZES.whole;
   state.deleting = false;
   state.scan = null;
   meta(doc).seen = true;
@@ -12378,20 +12324,29 @@ function viewerView(doc) {
   const offer = `<div class="a-row" role="button" tabindex="0" data-ax="gx-doc-ask" data-t="askgrace" style="min-height:80px;margin-top:18px;cursor:pointer"><span style="display:flex;color:var(--gx-lavender)">${axi('sparkle', 28, 2)}</span><span class="a-b">Not sure what this says? Ask Grace</span><span class="chev">${axi('chevR', 26, 2.2)}</span></div>`;
   const print = paperMeta.print ? `<button class="a-btn" data-ax="gx-doc-print" data-t="doc-print">${axi('fwd', 22, 2.2)}Ask Susan to print it</button>` : '';
   const actions = `<div class="a-btns" style="gap:16px;margin-top:18px">${print}<button class="a-btn" data-ax="gx-doc-share" data-t="doc-share" data-story='spec/shared/documentVault.md, "Story: Read my own papers and share one with Susan"' data-quint="seniorMayOpen">${axi('fwd', 22, 2.2)}Share</button><button class="a-btn warn" data-ax="gx-doc-delete" data-t="doc-delete" data-story='spec/app/files.md, "Story: Save, share and remove the chosen file"' data-quint="isWrite">${axi('trash', 22, 2.2)}Delete</button></div>`;
-  return `${gistStrip(doc)}${bill}<div style="background:var(--gx-panel);border-radius:26px;padding:28px 28px 20px;margin-top:18px"><div class="a-pdf" data-t="page" aria-label="Page ${at + 1} of ${pages.length}">${pages[at]}</div>${pages.length > 1 ? pager(doc, pages) : ''}</div>${offer}${actions}`;
+  return `${gistStrip(doc)}${bill}<div style="background:var(--gx-panel);border-radius:26px;padding:28px 28px 20px;margin-top:18px"><div style="display:flex;justify-content:center;margin-bottom:18px">${sizeButtons(state.size, 'gx-doc-size')}</div><div style="overflow:auto"><div class="a-pdf" data-t="page" aria-label="Page ${at + 1} of ${pages.length}" style="width:100%;zoom:${state.size / 100}">${pages[at]}</div></div>${pages.length > 1 ? pager(doc, pages) : ''}</div>${offer}${actions}`;
 }
 
 function scanView() {
   const saving = state.scan === 'saving';
   const corner = (position) => `<span style="position:absolute;${position};width:46px;height:46px;border:4px solid var(--gx-glass);border-radius:10px;opacity:.9"></span>`;
   const paperHtml = scanPaper(monthDay(D0), state.want).pages()[0];
-  const action = saving
+  const wide = 'style="width:var(--gx-action-w);max-width:100%;justify-content:center"';
+  const keptLine = state.kept === 1 ? '1 page kept.' : `${state.kept} pages kept.`;
+  const told = state.scan === 'shown' ? `This is page ${state.kept + 1}. Can you read it?` : state.kept ? keptLine : 'Lay the paper flat, inside the corners.';
+  const action = state.scan === 'shown'
+    ? `<button class="a-btn prom" data-ax="gx-scan-keep" data-t="scan-keep"${scanStory('pageKept')} ${wide}>${axi('check', 24, 2.2)}Keep this page</button><button class="a-btn" data-ax="gx-scan-again" data-t="scan-again"${scanStory('pagePhotographed')} ${wide}>${axi('camera', 22, 2.2)}Take it again</button>`
+    : state.scan === 'kept'
+    ? `<button class="a-btn prom" data-ax="gx-scan-save" data-t="scan-save"${scanStory('savesScan')} ${wide}>${axi('check', 24, 2.2)}Save the paper</button>${state.kept < MOST_SCAN_PAGES ? `<button class="a-btn" data-ax="gx-scan-again" data-t="scan-more"${scanStory('pagePhotographed')} ${wide}>${axi('camera', 22, 2.2)}Add another page</button>` : ''}`
+    : saving
     ? `<div class="a-s" role="status" style="display:flex;align-items:center;gap:14px;height:64px;color:var(--gx-foreground)">${LAYER.ui.spinner()}Saving…</div>`
-    : `<button class="a-btn prom" data-ax="gx-scan-shoot" data-t="shutter" data-story='spec/shared/documentVault.md, "Story: Ingest, sanitize, quarantine secrets, and verify household documents"' data-quint="ingestDocument" style="width:var(--gx-action-w);max-width:100%;justify-content:center">${axi('camera', 24, 2.2)}Take the photo</button>`;
-  return `<div style="display:flex;flex-direction:column;align-items:center;gap:20px"><div style="position:relative;width:720px;height:440px;border-radius:24px;overflow:hidden;background:var(--gx-device);display:flex;align-items:center;justify-content:center" role="img" aria-label="The camera sees ${state.want ? SCAN_WANTS[state.want].sees : 'a receipt'} on the table"><div style="width:300px;padding:26px 24px;background:var(--gx-card);border-radius:6px;transform:rotate(-2deg);box-shadow:0 8px 24px rgba(0,0,0,.35)${saving ? ';outline:4px solid var(--gx-lavender)' : ''}">${paperHtml}</div>${corner('left:150px;top:34px;border-right:0;border-bottom:0')}${corner('right:150px;top:34px;border-left:0;border-bottom:0')}${corner('left:150px;bottom:34px;border-right:0;border-top:0')}${corner('right:150px;bottom:34px;border-left:0;border-top:0')}</div><p class="a-s" style="margin:0">Lay the paper flat, inside the corners.</p>${action}${saving ? '' : `<button class="a-btn" data-ax="gx-doc-add" data-t="doc-add" style="width:var(--gx-action-w);max-width:100%;justify-content:center">${axi('down', 22, 2.2)}Add a paper from your email</button>`}</div>`;
+    : `<button class="a-btn prom" data-ax="gx-scan-shoot" data-t="shutter"${scanStory('pagePhotographed')} ${wide}>${axi('camera', 24, 2.2)}Take the photo</button>`;
+  return `<div style="display:flex;flex-direction:column;align-items:center;gap:20px"><div style="position:relative;width:720px;height:440px;border-radius:24px;overflow:${state.scan === 'shown' ? 'auto' : 'hidden'};background:var(--gx-device);display:flex;align-items:${state.scan === 'shown' ? 'safe center' : 'center'};justify-content:${state.scan === 'shown' ? 'safe center' : 'center'}" role="img" aria-label="The camera sees ${state.want ? SCAN_WANTS[state.want].sees : 'a receipt'} on the table"><div style="zoom:${state.scan === 'shown' ? state.size / 100 : 1};width:300px;padding:26px 24px;background:var(--gx-card);border-radius:6px;transform:rotate(-2deg);box-shadow:0 8px 24px rgba(0,0,0,.35)${saving ? ';outline:4px solid var(--gx-lavender)' : ''}">${paperHtml}</div>${corner('left:150px;top:34px;border-right:0;border-bottom:0')}${corner('right:150px;top:34px;border-left:0;border-bottom:0')}${corner('left:150px;bottom:34px;border-right:0;border-top:0')}${corner('right:150px;bottom:34px;border-left:0;border-top:0')}</div><p class="a-s" role="status" style="margin:0">${told}</p>${state.scan === 'shown' ? sizeButtons(state.size, 'gx-doc-size') : ''}${action}${state.scan !== 'aim' || state.kept ? '' : `<button class="a-btn" data-ax="gx-doc-add" data-t="doc-add" style="width:var(--gx-action-w);max-width:100%;justify-content:center">${axi('down', 22, 2.2)}Add a paper from your email</button>`}</div>`;
 }
 
 function docGreeting() {
+  if (state.scan === 'shown') return { text: 'If you can read the page, tap Keep this page. If not, tap Take it again.', point: 'scan-keep' };
+  if (state.scan === 'kept') return { text: 'Tap Add another page if there is more, or Save the paper.', point: 'scan-save' };
   if (state.scan) return { text: 'Lay the paper flat inside the corners, then tap Take the photo.', point: 'shutter' };
   const doc = state.open && docByName(state.open);
   if (!doc) return '';
@@ -12432,6 +12387,8 @@ LAYER.view('documents', {
     return listView();
   },
   state: () => {
+    if (state.scan === 'shown') return `Documents app: page ${state.kept + 1} of the paper she is scanning is on screen. Margaret taps “Keep this page” (target scan-keep) or “Take it again” (target scan-again) herself.`;
+    if (state.scan === 'kept') return `Documents app: ${state.kept} pages of the paper are kept and not saved yet. Margaret taps “Save the paper” (target scan-save) or “Add another page” (target scan-more) herself.`;
     if (state.scan) return `Documents app: the camera is open to scan ${state.want ? SCAN_WANTS[state.want].sees : 'a paper'}. Margaret taps “Take the photo” (target shutter) herself.`;
     const doc = state.open && docByName(state.open);
     if (doc) {
@@ -12479,6 +12436,9 @@ LAYER.act('doc-page', (step) => {
   if (!doc) return;
   state.page = Math.max(0, Math.min(pagesOf(doc).length - 1, state.page + Number(step)));
   X._key = null;
+});
+LAYER.act('doc-size', (step) => {
+  state.size = nextSize(state.size, step);
 });
 LAYER.act('doc-read', () => {
   const doc = docByName(state.open);
@@ -12647,6 +12607,7 @@ LAYER.canned((lower) => {
 
 function openScan() {
   state.scan = 'aim';
+  state.kept = 0;
   state.want = null;
   state.open = null;
   state.picker = null;
@@ -12657,6 +12618,7 @@ function openScan() {
 
 LAYER.act('scan', (want) => {
   state.scan = 'aim';
+  state.kept = 0;
   state.want = SCAN_WANTS[want] ? want : null;
   state.open = null;
   X._key = null;
@@ -12664,6 +12626,7 @@ LAYER.act('scan', (want) => {
 LAYER.act('scan-cancel', () => {
   const want = state.want && SCAN_WANTS[state.want];
   state.scan = null;
+  state.kept = 0;
   state.want = null;
   state.wantBack = null;
   X._key = null;
@@ -12671,16 +12634,33 @@ LAYER.act('scan-cancel', () => {
 });
 LAYER.act('scan-shoot', () => {
   if (state.scan !== 'aim') return false;
+  state.scan = 'shown';
+  state.size = SIZES.whole;
+});
+LAYER.act('scan-keep', () => {
+  if (state.scan !== 'shown') return false;
+  state.kept += 1;
+  state.scan = 'kept';
+});
+LAYER.act('scan-again', () => {
+  if (!['shown', 'kept'].includes(state.scan)) return false;
+  state.scan = 'aim';
+});
+LAYER.act('scan-save', () => {
+  if (state.scan !== 'kept') return false;
   state.scan = 'saving';
   setTimeout(() => {
     const when = monthDay(D0);
     const want = state.want;
     const name = want ? SCAN_WANTS[want].name : 'Paper you scanned';
     const unique = X.files.docs.some((doc) => doc.name === name) ? `${name} (${X.files.docs.filter((doc) => doc.name.startsWith(name)).length + 1})` : name;
-    X.files.docs.unshift({ name: unique, sub: 'Scanned today', pages: 1 });
-    metas.set(unique, { ...scanPaper(when, want), seen: false, sharedWith: [] });
+    X.files.docs.unshift({ name: unique, sub: 'Scanned today', pages: state.kept });
+    const scannedPaper = scanPaper(when, want);
+    const kept = state.kept;
+    metas.set(unique, { ...scannedPaper, pages: () => Array.from({ length: kept }, () => scannedPaper.pages()[0]), seen: false, sharedWith: [] });
     readScanIfNeeded(X.files.docs[0]);
     state.scan = null;
+    state.kept = 0;
     state.want = null;
     state.wantBack = null;
     X._key = null;
@@ -14088,6 +14068,96 @@ function paintChaseAccount() {
   if (payCard) payCard.hidden = !!result;
 }
 
+const FILE_STORY = 'spec/app/websiteRequests.md, "Story: Choose a file to send to a website"';
+const SAVE_STORY = 'spec/app/websiteRequests.md, "Story: Save a file a website offers"';
+const VISIT_STORY = 'spec/app/workspace.md, "Story: Leave and return without hidden work"';
+const storyOf = (story, quint) => ` data-story='${story}' data-quint="${quint}"`;
+const VISIT_SUMMARY = 'Visit summary';
+const SAVING_MS = 1400;
+const SAVED_LINES = {
+  documents: 'Saved in Documents.',
+  downloads: 'Saved in this tablet’s Downloads, not in Documents.',
+};
+const clinic = { asking: null, sent: '', saved: null, saveAs: 'documents' };
+
+const clinicLink = (kind, words, story) => `<p><button class="gx-ext-link" data-ax="gx-web-ask:${kind}"${storyOf(story, 'raise')}>${words}</button></p>`;
+const openClinic = () => openPage('clinic', {
+  host: 'clinic.example',
+  name: 'Clinic',
+  letter: 'C',
+  color: 'var(--gx-info)',
+  brand: 'Riverside Clinic',
+  tab: () => 'Riverside Clinic',
+  address: () => 'clinic.example',
+  describe: () => 'Riverside Clinic’s page has her visit summary to save and a place to send a file.',
+  guide: () => null,
+  render: () => `<div class="gx-ext-body"><h2>Your visit</h2>${clinicLink('save', 'Download your visit summary', SAVE_STORY)}${clinicLink('file', 'Send the clinic a file', FILE_STORY)}${clinic.sent ? `<p class="gx-ext-step" role="status">Received: ${esc(clinic.sent)}</p>` : ''}</div>`,
+  closed: () => {
+    clinic.asking = null;
+    clinic.sent = '';
+  },
+});
+
+LAYER.states('Internet', () => [
+  { label: 'A website offers a paper', run: () => { clinic.saveAs = 'documents'; openClinic(); clinic.asking = 'save'; } },
+  { label: 'A website offers another kind of file', run: () => { clinic.saveAs = 'downloads'; openClinic(); clinic.asking = 'save'; } },
+  { label: 'A website asks for a file', run: () => { openClinic(); clinic.asking = 'file'; } },
+]);
+
+LAYER.dialog('website-ask', () => {
+  const page = activePage();
+  if (!clinic.asking || !page || page.id !== 'clinic' || S.view !== 'browser') return '';
+  if (clinic.asking === 'save') return `<h2 class="a-h">Save ${VISIT_SUMMARY}?</h2><div class="a-btns"><button class="a-btn prom" data-ax="gx-web-save"${storyOf(SAVE_STORY, 'answer')}>Save</button><button class="a-btn" data-ax="gx-web-cancel"${storyOf(SAVE_STORY, 'answer')}>Don’t save</button></div>`;
+  if (clinic.asking === 'file') return `<h2 class="a-h">clinic.example wants a photo or document</h2><p class="a-s">You choose from your photos and papers, or other files. Only the one you choose goes to the website.</p><div class="a-btns"><button class="a-btn prom" data-ax="gx-web-choose"${storyOf(FILE_STORY, 'answer')}>Choose a file</button><button class="a-btn" data-ax="gx-web-cancel"${storyOf(FILE_STORY, 'answer')}>Cancel</button></div>`;
+  const rows = X.files.docs.slice(0, 3).map((doc, index) => `<button class="a-row" data-ax="gx-web-pick:${index}" style="width:100%;margin-top:12px;border:0;text-align:left;font-family:inherit;cursor:pointer"><span class="a-b">${esc(doc.name)}</span></button>`).join('');
+  return `<h2 class="a-h">Grace · Documents</h2><p class="a-s">This is the tablet’s own file picker.</p>${rows}<div class="a-btns"><button class="a-btn" data-ax="gx-web-cancel">Cancel</button></div>`;
+});
+
+LAYER.act('web-ask', (kind) => {
+  clinic.asking = kind;
+});
+LAYER.act('web-cancel', () => {
+  if (clinic.asking === 'save') clinic.saved = { place: 'none' };
+  clinic.asking = null;
+});
+LAYER.act('web-choose', () => {
+  clinic.asking = 'picker';
+});
+LAYER.act('web-pick', (index) => {
+  const doc = X.files.docs[Number(index)];
+  clinic.asking = null;
+  if (doc) clinic.sent = doc.name;
+});
+LAYER.act('web-save', () => {
+  const place = clinic.saveAs;
+  const saving = { place: 'saving' };
+  clinic.asking = null;
+  clinic.saved = saving;
+  setTimeout(() => {
+    if (place === 'documents') G.fSave('doc', { name: VISIT_SUMMARY, sub: 'From clinic.example · Saved today', pages: 1 });
+    if (clinic.saved === saving) clinic.saved = { place };
+    G.render();
+  }, SAVING_MS);
+});
+LAYER.act('web-saved-close', () => {
+  clinic.saved = null;
+});
+LAYER.act('web-saved-open', () => {
+  clinic.saved = null;
+  LAYER.open('documents');
+});
+
+LAYER.overlay('website-saved', () => {
+  if (!clinic.saved || S.view !== 'browser' || S.browserClosed) return '';
+  const { place } = clinic.saved;
+  const saving = place === 'saving';
+  const mark = saving ? LAYER.ui.spinner() : axi(SAVED_LINES[place] ? 'check' : 'alert', 28, 2.2);
+  const line = saving ? 'Saving…' : SAVED_LINES[place] || 'Not saved';
+  const open = place === 'documents' ? `<button class="a-btn" data-ax="gx-web-saved-open"${storyOf(VISIT_STORY, 'visit')}>Open</button>` : '';
+  const close = saving ? '' : `<button class="a-btn" data-ax="gx-web-saved-close"${storyOf(SAVE_STORY, 'dismissDownload')}>Close</button>`;
+  return `<div${storyOf(SAVE_STORY, 'finishDownload')} style="position:absolute;left:50%;top:24px;transform:translateX(-50%);width:640px;max-width:calc(100% - 32px);box-sizing:border-box;z-index:1;display:flex;align-items:center;gap:16px;padding:20px 24px;border-radius:var(--gx-r-row);background:var(--gx-card);color:var(--gx-foreground);box-shadow:0 0 0 1px var(--gx-border),0 8px 24px color-mix(in srgb,var(--gx-primary) 16%,transparent)">${mark}<span style="flex:1;min-width:0"><b class="a-b" style="display:block">${VISIT_SUMMARY}</b><span class="a-s" role="status">${line}</span></span>${open}${close}</div>`;
+});
+
 LAYER.provide('browserPages', { open: openPage, close: closePage, active: () => browserState.active, activePage, opener: () => (activePage() || {}).opener || null, reply: graceReply, register: (id, spec) => sitePages.set(id, { id, ...spec }) });
 LAYER.provide('recentSites', {
   list: () => recentSites.map(pageOf).filter(Boolean).map(({ id, host, name }) => ({ id, host, name })),
@@ -15148,18 +15218,6 @@ LAYER.provide('passwords', {
     vault.from = back;
     LAYER.open('passwords');
   },
-  items: () => vault.items.map((item) => ({ ...item })),
-  addItem: ({ site, address, user, secret }) => {
-    if (!site || !user || !secret) return null;
-    const item = { id: `cpw-${vault.nextId++}`, site: String(site).trim(), address: String(address || '').trim() || `${String(site).trim().toLowerCase().replace(/\s+/g, '')}.com`, user: String(user).trim(), secret: String(secret).trim() };
-    vault.items.push(item);
-    return item;
-  },
-  deleteItem: (id) => {
-    const before = vault.items.length;
-    vault.items = vault.items.filter((item) => item.id !== id);
-    return vault.items.length < before;
-  },
   hasAny: () => vault.items.length > 0,
   siteIn: (text) => (vault.items.find((item) => text.includes(item.site.toLowerCase())) || {}).id || null,
   fillsChase: () => !!chaseFill(),
@@ -15191,7 +15249,7 @@ const PICTURES = { stage: 'Lily on stage at her recital', flowers: 'the daisies'
 
 const library = { state: 'reading' };
 const seen = new Set();
-const state = { narrowed: null, damaged: false, slide: null, picker: null, undo: null, undoFails: false, deleting: false, collageReplaced: false, compose: null, result: null };
+const state = { size: 100, narrowed: null, damaged: false, slide: null, picker: null, undo: null, undoFails: false, deleting: false, collageReplaced: false, compose: null, result: null };
 const camillaCollage = (() => {
   const inner = document.querySelector('#home .lc[data-app="Files"] .hfin');
   if (!inner) return '';
@@ -15356,7 +15414,8 @@ function viewerView(index) {
   const call = callablePeople().includes(sender) ? `<button class="a-btn prom" data-ax="gx-photo-call:${esc(sender)}" data-t="photo-call" data-story='spec/shared/calling.md, "Story: Call someone from the tablet"' data-quint="placeCall">${axi('video', 22, 2.2)}Video call ${esc(sender)}</button>` : '';
   const buttons = `<div class="a-btns" style="justify-content:center;gap:24px;margin:18px 0 0">${call}<button class="a-btn" data-ax="gx-photo-share" data-t="photo-share" data-story='spec/app/files.md, "Story: Save, share and remove the chosen file"' data-quint="isWrite">${axi('fwd', 22, 2.2)}Share</button><button class="a-btn warn" data-ax="gx-photo-delete" data-t="photo-delete" data-story='spec/app/files.md, "Story: Save, share and remove the chosen file"' data-quint="isWrite">${axi('trash', 22, 2.2)}Delete</button></div>`;
   const result = state.result && state.result.key === photo.k ? `<div class="lwait" role="status" style="justify-content:center;margin-top:14px"><span style="display:flex;color:var(--gx-ok)">${axi('check', 26, 2.6)}</span><span>${esc(state.result.text)}</span></div>` : '';
-  return `<div style="display:flex;flex-direction:column;height:100%"><div class="a-view" style="flex:1;min-height:0;height:auto">${nav(-1, 'Previous photo', 'chevL', index > 0)}<div class="img" data-t="photo" style="position:relative;height:auto;max-height:100%;aspect-ratio:3/2" role="img" aria-label="${esc(tileLabel(photo))}">${PHOTO[photo.k]}${senderCapsule(photo)}</div>${nav(1, 'Next photo', 'chevR', index < all.length - 1)}</div>${result}${buttons}</div>`;
+  const sized = `<div style="display:flex;justify-content:center;margin-top:14px">${LAYER.need('fileSize').sizeButtons(state.size, 'gx-photo-size')}</div>`;
+  return `<div style="display:flex;flex-direction:column;height:100%"><div class="a-view" style="flex:1;min-height:0;height:auto">${nav(-1, 'Previous photo', 'chevL', index > 0)}<div class="img" data-t="photo" style="position:relative;height:auto;max-height:100%;aspect-ratio:3/2" role="img" aria-label="${esc(tileLabel(photo))}"><div style="width:100%;height:100%;overflow:auto"><div style="width:${state.size}%;height:${state.size}%">${PHOTO[photo.k]}</div></div>${senderCapsule(photo)}</div>${nav(1, 'Next photo', 'chevR', index < all.length - 1)}</div>${sized}${result}${buttons}</div>`;
 }
 
 function slideView() {
@@ -15432,6 +15491,7 @@ LAYER.act('photo', (index) => {
     return;
   }
   X.files.view = position;
+  state.size = 100;
   markSeen(position);
   X._key = null;
 });
@@ -15439,8 +15499,12 @@ LAYER.act('photo-step', (step) => {
   const index = viewerIndex();
   if (index === null) return;
   const next = Math.max(0, Math.min(photos().length - 1, index + Number(step)));
+  if (next !== index) state.size = 100;
   X.files.view = next;
   markSeen(next);
+});
+LAYER.act('photo-size', (step) => {
+  state.size = LAYER.need('fileSize').nextSize(state.size, step);
 });
 LAYER.act('photo-back', () => {
   X.files.view = null;
@@ -16240,6 +16304,14 @@ function planLine(plan) {
   return starts ? `${scheduleWords(plan)} · starts ${starts.day}` : scheduleWords(plan);
 }
 
+function tellReason() {
+  const companion = LAYER.need('companion');
+  return ({
+    NoPhoneForAlerts: `${CAREGIVER} can’t be told yet. ${CAREGIVER}’s phone isn’t set up for Grace’s alerts.`,
+    AlertsTurnedOff: `${CAREGIVER} isn’t told. Missed reminder alerts are off on ${CAREGIVER}’s phone.`,
+  })[companion && companion.alertsMissing()] || '';
+}
+
 function detailRow(icon, text, extra) {
   return `<div style="display:flex;align-items:center;gap:16px;margin-top:16px" class="a-b"><span style="color:var(--gx-primary);display:flex;flex:none">${axi(icon, 28, 2)}</span><span style="min-width:0">${esc(text)}</span>${extra || ''}</div>`;
 }
@@ -16253,7 +16325,7 @@ function detailView(plan) {
   const rows = [
     detailRow('repeat', scheduleWords(plan)),
     detailRow('bell', 'Grace says it out loud'),
-    plan.tellCaregiver ? detailRow('users', `Tell ${CAREGIVER} if it’s not done`) : '',
+    plan.tellCaregiver ? detailRow('users', tellReason() || `Tell ${CAREGIVER} if it’s not done`) : '',
   ].join('');
   const undo = lastDone && R.outcomes[lastDone.id].by === 'Margaret' ? `<button class="a-btn" data-ax="gx-rem-undodone:${esc(lastDone.id)}" data-t="rem-undo">Undo</button>` : '';
   const main = open
@@ -16324,7 +16396,7 @@ function formView() {
   const days = form.repeat === 'OnDays' ? `<div class="frow"><span class="l">Which days</span><div class="a-seg" style="margin-top:8px;gap:6px;padding:6px">${WEEK_ORDER.map((day) => `<button class="spdo${form.days.includes(day) ? ' sel' : ''}" style="padding:0 6px" data-ax="gx-rem-f-day:${day}" aria-pressed="${form.days.includes(day)}" aria-label="${WEEKDAYS[day]}">${WEEKDAYS[day].slice(0, 3)}</button>`).join('')}</div></div>` : '';
   const onceList = pick === 'day' ? pickList(Array.from({ length: 14 }, (_, offset) => addD(D0, offset)).map((day) => `<button class="spdo${sameD(day, new Date(form.day)) ? ' sel' : ''}" data-ax="gx-rem-f-date:${+day}">${esc(dRel(day) === dLong(day) ? dLong(day) : `${dRel(day)} · ${dLong(day).split(', ')[1]}`)}</button>`)) : '';
   const once = form.repeat === 'Once' ? `<div class="frow"><span class="l">Day</span><span class="fv">${axi('cal', 24, 2)}${esc(dLong(new Date(form.day)))}<button class="a-btn" data-ax="gx-rem-f-pick:day">Change</button></span>${onceList}</div>` : '';
-  const tell = `<div class="fgrp"><div class="frow gx-rem-tell" data-ax="gx-rem-f-tell" role="switch" aria-checked="${form.tellCaregiver}" tabindex="0"><span class="a-b" style="flex:1">Tell ${CAREGIVER} if it’s not done</span><span class="a-sw${form.tellCaregiver ? '' : ' off'}"></span></div></div>`;
+  const tell = `<div class="fgrp"><div class="frow gx-rem-tell" data-ax="gx-rem-f-tell" role="switch" aria-checked="${form.tellCaregiver}"${tellReason() && !form.tellCaregiver ? ' aria-disabled="true"' : ''} tabindex="0" data-story='spec/app/calendar.md, "Story: Be reminded at the time and say I did it"' data-quint="mayChooseTellFamily"><span class="a-b" style="flex:1">Tell ${CAREGIVER} if it’s not done${tellReason() ? `<span class="a-s" style="display:block">${esc(tellReason())}</span>` : ''}</span><span class="a-sw${form.tellCaregiver ? '' : ' off'}"></span></div></div>`;
   return `<div class="fcol gx-rem-form"><div class="fgrp"><div class="frow"><span class="l">What</span><div class="gx-rem-what"><input class="axin" data-axin="gxRemTitle" data-t="rem-what" enterkeyhint="done" value="${esc(form.title)}" placeholder="For example: Water the plants"${R.formNote ? ' aria-invalid="true" aria-describedby="gxRemNote"' : ''}></div>${R.formNote ? `<p class="gx-rem-note" id="gxRemNote" role="alert">${esc(R.formNote)}</p>` : ''}</div></div><div class="fgrp">${timeRows}${addTime}<div class="frow"><span class="l">Repeats</span><div style="margin:8px 0 4px">${segment('repeat', REPEATS)}</div></div>${days}${once}</div>${tell}</div>`;
 }
 
@@ -16419,7 +16491,7 @@ function fillForm(form, value) {
     form.day = +new Date(year, month - 1, date);
     if (!repeat) form.repeat = 'Once';
   }
-  if (value.tellCaregiver !== undefined) form.tellCaregiver = !!value.tellCaregiver;
+  if (value.tellCaregiver !== undefined) form.tellCaregiver = !!value.tellCaregiver && (form.tellCaregiver || !tellReason());
   return form;
 }
 
@@ -16479,7 +16551,7 @@ function addGenericPlan(asked, addedBy) {
     title: asked.title,
     times: [...new Set(times)].sort((a, b) => a - b),
     repeat,
-    tellCaregiver: !!asked.tellCaregiver,
+    tellCaregiver: !!asked.tellCaregiver && !tellReason(),
     addedBy,
     since: +D0,
     notToday: times.filter((at) => at <= now()),

@@ -130,7 +130,7 @@ pure val rValues = Set(WR::initial, WR::exampleShown, WR::exampleTwoAsk, WR::exa
   WR::requestClearBrowsingData(WR::exampleTwoAsk, WR::WebsitePerson),
   askedOnTab1(WR::WebsiteMessage({ dialog: WR::AlertMessage })),
   askedOnTab1(WR::WebsiteMessage({ dialog: WR::PromptMessage })),
-  askedOnTab1(WR::DownloadOffer({ fileName: "form.pdf" })), askedOnTab1(WR::FileChoice),
+  askedOnTab1(WR::DownloadOffer({ fileName: "form.pdf" })), askedOnTab1(WR::clinicForm),
   askedOnTab1(WR::OtherApp({ handoff: WR::RefusedLink, fallback: "" })), askedOnTab1(WR::BlockedSignIn({ provider: "Google" })),
   { ...askedOnTab1(WR::BlockedSignIn({ provider: "Google" })), shown: false })
 ```
@@ -259,7 +259,7 @@ pure def lawBackNeverAcceptsWhatAWebsiteAsks(ask: WR::Ask): bool =
   WR::fits(ask, declineChoice(ask)) and (WR::grants(WR::answerFor(ask, declineChoice(ask))) implies ask == alertMessage)
 pure val askValues = Set(alertMessage, WR::WebsiteMessage({ dialog: WR::ConfirmMessage }),
   WR::WebsiteMessage({ dialog: WR::PromptMessage }), WR::WebsiteMessage({ dialog: WR::LeavePageMessage }),
-  WR::DownloadOffer({ fileName: "form.pdf" }), WR::FileChoice,
+  WR::DownloadOffer({ fileName: "form.pdf" }), WR::clinicForm,
   WR::SitePermission({ origin: "https://clinic.example", kinds: WR::clinicCamera }),
   WR::OtherApp({ handoff: WR::DialApp, fallback: "" }), WR::OtherApp({ handoff: WR::RefusedLink, fallback: "" }),
   WR::BlockedSignIn({ provider: "Google" }))

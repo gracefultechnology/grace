@@ -845,6 +845,19 @@ async function renderConnectedTablet(options: Parameters<typeof application>[2])
   return runtime;
 }
 
+type TabletOptions = Omit<Extract<NonNullable<Parameters<typeof application>[2]>, { native: boolean }>, "native" | "enclaveOrigin">;
+
+const tabletAt = (now: number, options: TabletOptions) =>
+  ManagedRuntime.make(application(undefined, undefined, { native: true, enclaveOrigin: "https://enclave.grace.test", ...options }).pipe(Layer.provideMerge(Layer.effectDiscard(TestClock.setTime(now)).pipe(Layer.provideMerge(TestClock.layer())))));
+
+async function renderTabletAt(now: number, options: TabletOptions) {
+  const runtime = tabletAt(now, options);
+  const view = tabletView(runtime);
+  onTestFinished(() => view.dispose());
+  await view.render();
+  return runtime;
+}
+
 // spec/app/calendar.md, "An occurrence not answered within the hour is missed, and the family hears only of one they asked to"
 it("Household reminder outcomes retry after a failed write and never replace a caregiver answer", async () => {
   const householdId = "household-retry";
@@ -856,9 +869,7 @@ it("Household reminder outcomes retry after a failed write and never replace a c
   const writes: TabletEnclaveRequest[] = [];
   const reply = (body: object, status = 200) => Promise.resolve({ status, body: JSON.stringify(body) });
   let revision = 1;
-  const runtime = ManagedRuntime.make(application(undefined, undefined, {
-    native: true,
-    enclaveOrigin: "https://enclave.grace.test",
+  const runtime = await renderTabletAt(now, {
     account: {
       ...signedInTablet("retry-owner", "lease"),
       enclaveRequest: (req) => {
@@ -876,10 +887,7 @@ it("Household reminder outcomes retry after a failed write and never replace a c
         ] });
       },
     },
-  }).pipe(Layer.provideMerge(Layer.effectDiscard(TestClock.setTime(now)).pipe(Layer.provideMerge(TestClock.layer())))));
-  const view = tabletView(runtime);
-  onTestFinished(() => view.dispose());
-  await view.render();
+  });
   const care = await runtime.runPromise(Effect.service(CarePlatform));
   await expect.poll(() => writes.length).toBe(1);
   await act(() => runtime.runPromise(TestClock.adjust("16 seconds")));
@@ -894,6 +902,424 @@ it("Household reminder outcomes retry after a failed write and never replace a c
     id: "book", outcome: "Done", markedByCaregiver: true,
   });
   expect(writes).toHaveLength(3);
+});
+
+// spec/app/calendar.md, "An answer or change made while the household can't be reached waits on the tablet and counts once"
+it("Answers given offline survive a restart, reach the household once and in order, and leave a family change alone", async () => {
+  const householdId = "household-offline";
+  const date = "2026-12-07";
+  const now = new Date(date + "T08:05:00").getTime();
+  vi.setSystemTime(now);
+  localStorage.clear();
+  onTestFinished(() => { vi.useRealTimers(); localStorage.clear(); });
+  const plan = { startDate: date, timeIso: "08:00", recurrence: "Once", tellFamily: false };
+  let kept: Record<string, unknown>[] = [
+    { ...plan, id: "walk", title: "Walk to the park" }, { ...plan, id: "book", title: "Read a book" },
+  ];
+  let revision = 1;
+  let online = true;
+  let loseReply = false;
+  const answers: unknown[] = [];
+  const reply = (body: object, status = 200) => Promise.resolve({ status, body: JSON.stringify(body) });
+  const open = () => tabletAt(now, {
+    account: {
+      ...signedInTablet("offline-owner", "lease"),
+      enclaveRequest: (req) => {
+        if (!online) return Promise.reject(new Error("No internet"));
+        if (req.path.endsWith("/health")) return reply({ householdId, status: "ok", zoneMode: "two-zone-hipaa", enclaveHostZone: "zone-1-aws-alb" });
+        if (!req.path.endsWith("/reminders")) return reply({ householdId });
+        const body = req.body;
+        if (req.method === "POST" && body) {
+          if (body.expectedRevision !== revision) return reply({ error: "reminders_conflict" }, 409);
+          revision += 1;
+          if (body.action === "upsert") {
+            const sent = body.reminder as Record<string, unknown>;
+            kept = kept.map((item) => item.id === sent.id ? { ...item, ...sent } : item);
+          } else {
+            answers.push([body.action, body.id, body.outcomeDate]);
+            const outcome = body.action === "complete" ? "Done" : "Skipped";
+            kept = kept.map((item) => item.id === body.id
+              ? { ...item, outcomeDate: body.outcomeDate, outcome, done: outcome === "Done", history: { [date]: outcome } } : item);
+          }
+          if (loseReply) {
+            loseReply = false;
+            return Promise.reject(new Error("The reply was lost"));
+          }
+        }
+        return reply({ householdId, revision, reminders: kept });
+      },
+    },
+  });
+  const sheet = (name: string) => page.getByRole("dialog", { name });
+  const first = tabletView(open());
+  try {
+    await first.render();
+    await expect.element(sheet("Walk to the park")).toBeVisible();
+    await expect.poll(() => kept.map((item) => item.outcome)).toEqual(["Reminded", "Reminded"]);
+    online = false;
+    await act(() => userEvent.click(sheet("Walk to the park").getByRole("button", { name: "I did it" })));
+    await expect.element(sheet("Read a book")).toBeVisible();
+    await act(() => userEvent.click(sheet("Read a book").getByRole("button", { name: "Not today" })));
+    await expect.element(sheet("Read a book")).not.toBeInTheDocument();
+    expect(answers).toEqual([]);
+  } finally {
+    await first.dispose();
+  }
+  kept = kept.map((item) => item.id === "book" ? { ...item, title: "Read the new book" } : item);
+  revision += 1;
+  online = true;
+  loseReply = true;
+  const restarted = open();
+  const view = tabletView(restarted);
+  onTestFinished(view.dispose);
+  await view.render();
+  await expect.poll(() => answers).toEqual([["complete", "walk", date]]);
+  await act(() => restarted.runPromise(TestClock.adjust("16 seconds")));
+  await expect.poll(() => answers).toEqual([["complete", "walk", date], ["skip", "book", date]]);
+  await act(() => restarted.runPromise(TestClock.adjust("31 seconds")));
+  expect(answers).toHaveLength(2);
+  expect(kept).toMatchObject([
+    { id: "walk", outcome: "Done", history: { [date]: "Done" } },
+    { id: "book", title: "Read the new book", outcome: "Skipped", history: { [date]: "Skipped" } },
+  ]);
+  const shown = (await restarted.runPromise(Effect.flatMap(CarePlatform, (care) => care.snapshot()))).reminders;
+  expect(shown.map(({ title, outcome }) => [title, outcome])).toEqual([["Walk to the park", "Done"], ["Read the new book", "Skipped"]]);
+  expect(Object.keys(localStorage).some((key) => key.includes("waiting-reminders"))).toBe(false);
+});
+
+function awayFromHousehold(owner: string, reminders: readonly Record<string, unknown>[]) {
+  const householdId = `household-${owner}`;
+  localStorage.clear();
+  onTestFinished(() => { vi.useRealTimers(); localStorage.clear(); });
+  const listeners = new Set<(status: AccountStatus) => void>();
+  const status = (accountId: string): AccountStatus => ({ kind: "signedIn", voiceDisclosureScope: "verified-owner", mailLease: { accountId, leaseVersion: "lease" } });
+  let account = status(owner);
+  const home = { online: true, conflicts: false, readable: true, reads: 0, refusals: 0, revision: 1, reminders: [...reminders], sent: [] as Record<string, unknown>[], record: { revision: 0, value: "" } };
+  const reply = (body: object, code = 200) => Promise.resolve({ status: code, body: JSON.stringify(body) });
+  const accept = (body: Record<string, unknown>) => {
+    home.sent.push(body);
+    home.revision += 1;
+    if (body.action === "upsert") {
+      const plan = body.reminder as Record<string, unknown>;
+      home.reminders = home.reminders.some((item) => item.id === plan.id)
+        ? home.reminders.map((item) => item.id === plan.id ? { ...item, ...plan } : item) : [...home.reminders, plan];
+    } else if (body.action === "remove") home.reminders = home.reminders.filter((item) => item.id !== body.id);
+    else home.reminders = home.reminders.map((item) => {
+      if (item.id !== body.id) return item;
+      if (body.action === "snooze") return { ...item, outcomeDate: body.outcomeDate, outcome: undefined, snoozes: 1, snoozedUntilIso: body.snoozedUntilIso };
+      const outcome = body.action === "complete" ? "Done" : "Skipped";
+      const history = { ...(item.history as object | undefined), [String(body.outcomeDate)]: outcome };
+      return body.answeredAt ? { ...item, history } : { ...item, history, outcomeDate: body.outcomeDate, outcome };
+    });
+  };
+  const open = (now: number) => {
+    vi.setSystemTime(now);
+    return tabletAt(now, {
+      waitingReminders: {
+        read: () => home.readable ? Promise.resolve({ ...home.record }) : Promise.reject(new Error("The tablet is busy")),
+        write: ({ revision, value }) => {
+          home.record = { revision: revision + 1, value };
+          return Promise.resolve({ revision: revision + 1 });
+        },
+      },
+      account: {
+        ...signedInTablet(owner, "lease"),
+        status: () => Promise.resolve(account),
+        addListener: (_event, listener) => {
+          listeners.add(listener);
+          return Promise.resolve({ remove: () => { listeners.delete(listener); return Promise.resolve(); } });
+        },
+        enclaveRequest: (req) => {
+          if (!home.online) return Promise.reject(new Error("No internet"));
+          if (req.path.endsWith("/health")) return reply({ householdId, status: "ok", zoneMode: "two-zone-hipaa", enclaveHostZone: "zone-1-aws-alb" });
+          if (!req.path.endsWith("/reminders")) return reply({ householdId });
+          if (req.method === "GET") home.reads += 1;
+          if (req.method === "POST" && req.body) {
+            if (home.conflicts || req.body.expectedRevision !== home.revision) {
+              home.refusals += 1;
+              return reply({ error: "reminders_conflict" }, 409);
+            }
+            accept(req.body);
+          }
+          return reply({ householdId, revision: home.revision, reminders: home.reminders });
+        },
+      },
+    });
+  };
+  const goOffline = async () => {
+    await expect.poll(() => home.reminders.find((item) => item.id === "walk")?.outcome).toBe("Reminded");
+    home.online = false;
+    home.sent.length = 0;
+  };
+  const tell = (next: AccountStatus) => act(() => {
+    account = next;
+    for (const listener of listeners) listener(next);
+    return Promise.resolve();
+  });
+  return { home, open, goOffline, tell, status };
+}
+
+const morningWalk = { id: "walk", title: "Walk to the park", startDate: "2026-12-07", timeIso: "08:00", recurrence: "Daily", tellFamily: false };
+const fiveMinutesLate = (date: string) => new Date(date + "T08:05:00").getTime();
+const dueWalk = page.getByRole("dialog", { name: "Walk to the park" });
+
+async function answerAway(view: ReturnType<typeof tabletView>, goOffline: () => Promise<void>, name: string) {
+  await view.render();
+  await expect.element(dueWalk).toBeVisible();
+  await goOffline();
+  await act(() => userEvent.click(dueWalk.getByRole("button", { name })));
+  await expect.element(dueWalk).not.toBeInTheDocument();
+}
+
+// spec/app/calendar.md, "An answer or change made while the household can't be reached waits on the tablet and counts once"
+it("An offline Later, a new reminder and a deleted one arrive in order, and a title the family changed stays theirs", async () => {
+  const plants = { ...morningWalk, id: "plants", title: "Water the plants", timeIso: "20:00" };
+  const { home, open, goOffline } = awayFromHousehold("later-owner", [morningWalk, plants, { ...plants, id: "old", title: "Call the plumber" }]);
+  const now = fiveMinutesLate("2026-12-07");
+  const first = open(now);
+  const before = tabletView(first);
+  try {
+    await answerAway(before, goOffline, "Later");
+    const care = await first.runPromise(Effect.service(CarePlatform));
+    const evening = { timeLabel: "8:00 pm", recurrence: "Daily", tellFamily: false } as const;
+    await act(() => first.runPromise(care.editTabletReminder("plants", { ...evening, title: "Water my plants" })));
+    await act(() => first.runPromise(care.deleteTabletReminder("old")));
+    await act(() => first.runPromise(care.addTabletReminder({ ...evening, title: "Call Susan" })));
+    expect(home.sent).toEqual([]);
+  } finally {
+    await before.dispose();
+  }
+  home.reminders = home.reminders.map((item) => item.id === "plants" ? { ...item, title: "Water the roses" } : item);
+  home.revision += 1;
+  home.online = true;
+  const after = tabletView(open(now));
+  onTestFinished(after.dispose);
+  await after.render();
+  await expect.poll(() => home.sent.length).toBe(3);
+  expect(home.sent).toMatchObject([
+    { action: "snooze", id: "walk", outcomeDate: "2026-12-07", snoozedUntilIso: new Date(now + 15 * 60_000).toISOString() },
+    { action: "remove", id: "old" },
+    { action: "upsert", reminder: { title: "Call Susan" } },
+  ]);
+  expect(home.reminders.map((item) => item.title)).toEqual(["Walk to the park", "Water the roses", "Call Susan"]);
+  await expect.poll(() => home.record.value).toBe("");
+});
+
+// spec/app/calendar.md, "An answer or change made while the household can't be reached waits on the tablet and counts once"
+it("The next day an offline answer counts for its own day, and a new time survives a family edit to the title", async () => {
+  const { home, open, goOffline } = awayFromHousehold("next-day-owner", [
+    morningWalk, { id: "plants", title: "Water the plants", timeIso: "20:00", recurrence: "Daily", tellFamily: false },
+  ]);
+  const now = fiveMinutesLate("2026-12-07");
+  const first = open(now);
+  const before = tabletView(first);
+  try {
+    await answerAway(before, goOffline, "I did it");
+    const care = await first.runPromise(Effect.service(CarePlatform));
+    await act(() => first.runPromise(care.editTabletReminder("plants", { title: "Water the plants", timeLabel: "9:00 pm", recurrence: "Daily", tellFamily: false })));
+  } finally {
+    await before.dispose();
+  }
+  const nextDay = { outcomeDate: "2026-12-08", outcome: "Done", markedByCaregiver: true, history: { "2026-12-08": "Done" } };
+  home.reminders = home.reminders.map((item) => item.id === "plants" ? { ...item, title: "Water the roses" } : { ...item, ...nextDay });
+  home.revision += 1;
+  home.online = true;
+  const after = tabletView(open(fiveMinutesLate("2026-12-08")));
+  onTestFinished(after.dispose);
+  await after.render();
+  await expect.poll(() => home.sent.length).toBe(2);
+  expect(home.sent).toMatchObject([
+    { action: "complete", id: "walk", outcomeDate: "2026-12-07", answeredAt: new Date(now).toISOString() },
+    { action: "upsert", reminder: { id: "plants", title: "Water the roses", timeIso: "9:00 pm" } },
+  ]);
+  expect(home.reminders.find((item) => item.id === "walk")).toMatchObject({
+    ...nextDay, history: { "2026-12-07": "Done", "2026-12-08": "Done" },
+  });
+});
+
+// spec/app/calendar.md, "An answer or change made while the household can't be reached waits on the tablet and counts once"
+it("What the family answered before changing the time stands over an older offline answer", async () => {
+  const { home, open, goOffline } = awayFromHousehold("changed-time-owner", [morningWalk]);
+  const now = fiveMinutesLate("2026-12-07");
+  const before = tabletView(open(now));
+  try {
+    await answerAway(before, goOffline, "Not today");
+  } finally {
+    await before.dispose();
+  }
+  home.reminders = [{ ...morningWalk, timeIso: "14:00", history: { "2026-12-07": "Done" } }];
+  home.revision += 1;
+  home.online = true;
+  const second = open(now);
+  const after = tabletView(second);
+  onTestFinished(after.dispose);
+  await after.render();
+  await expect.poll(() => home.record.value).toBe("");
+  await act(() => second.runPromise(TestClock.adjust("31 seconds")));
+  expect(home.sent).toEqual([]);
+  expect(home.reminders).toMatchObject([{ history: { "2026-12-07": "Done" } }]);
+});
+
+// spec/app/calendar.md, "An answer or change made while the household can't be reached waits on the tablet and counts once"
+it("An answer the household refuses twice is dropped with a notice", async () => {
+  const { home, open, goOffline } = awayFromHousehold("refused-owner", [morningWalk]);
+  const runtime = open(fiveMinutesLate("2026-12-07"));
+  const view = tabletView(runtime);
+  onTestFinished(view.dispose);
+  await answerAway(view, goOffline, "I did it");
+  expect(home.record.value).toContain('"action":"complete"');
+  home.conflicts = true;
+  home.online = true;
+  const notice = async () => (await runtime.runPromise(Effect.flatMap(CarePlatform, (care) => care.snapshot()))).lastNotice;
+  await act(() => runtime.runPromise(TestClock.adjust("16 seconds")));
+  await expect.poll(() => home.refusals).toBe(1);
+  expect(home.record.value).toContain('"action":"complete"');
+  await act(() => runtime.runPromise(TestClock.adjust("31 seconds")));
+  await expect.poll(notice).toBe("Grace couldn’t save one of your reminder changes. Please check your reminders.");
+  expect(home.record.value).toBe("");
+  expect(home.sent).toEqual([]);
+});
+
+// spec/app/calendar.md, "An answer or change made while the household can't be reached waits on the tablet and counts once"
+it.each(["signs out", "signs in with another account"])("Waiting answers and titles are erased from the tablet when she %s, with no internet", async (change) => {
+  const { home, open, goOffline, tell, status } = awayFromHousehold("leaving-owner", [morningWalk]);
+  const runtime = open(fiveMinutesLate("2026-12-07"));
+  const view = tabletView(runtime);
+  onTestFinished(view.dispose);
+  await answerAway(view, goOffline, "I did it");
+  const care = await runtime.runPromise(Effect.service(CarePlatform));
+  await act(() => runtime.runPromise(care.addTabletReminder({ title: "Call the clinic", timeLabel: "9:00 am", recurrence: "Daily", tellFamily: false })));
+  expect(home.record.value).toContain("Call the clinic");
+  home.readable = false;
+  await tell(change === "signs out" ? { kind: "signedOut" } : status("another-owner"));
+  await expect.poll(async () => (await runtime.runPromise(care.snapshot())).reminders).toEqual([]);
+  home.readable = true;
+  await act(() => runtime.runPromise(TestClock.adjust("16 seconds")));
+  await expect.poll(() => home.record.value).toBe("");
+  expect(home.sent).toEqual([]);
+});
+
+// spec/app/calendar.md, "An answer or change made while the household can't be reached waits on the tablet and counts once"
+it("An answer kept through a restart is not reported as missed while the tablet's storage is busy", async () => {
+  const { home, open } = awayFromHousehold("busy-owner", [morningWalk]);
+  const answeredAt = fiveMinutesLate("2026-12-07");
+  home.record = { revision: 1, value: JSON.stringify({
+    account: "busy-owner", household: "household-busy-owner",
+    waiting: [{ kind: "answer", id: "walk", action: "complete", day: "2026-12-07", plan: "", at: answeredAt }],
+  }) };
+  home.readable = false;
+  const runtime = open(answeredAt + 90 * 60_000);
+  const view = tabletView(runtime);
+  onTestFinished(view.dispose);
+  await view.render();
+  const outcome = async () => (await runtime.runPromise(Effect.flatMap(CarePlatform, (care) => care.snapshot()))).reminders[0]?.outcome;
+  await expect.poll(outcome).toBe("Missed");
+  const reads = home.reads;
+  await act(() => runtime.runPromise(TestClock.adjust("16 seconds")));
+  await expect.poll(() => home.reads).toBeGreaterThan(reads);
+  expect(home.sent).toEqual([]);
+  home.readable = true;
+  await act(() => runtime.runPromise(TestClock.adjust("31 seconds")));
+  await expect.poll(outcome).toBe("Done");
+  expect(home.sent).toMatchObject([{ action: "complete", id: "walk", outcomeDate: "2026-12-07" }]);
+});
+
+// spec/app/calendar.md, "An answer or change made while the household can't be reached waits on the tablet and counts once"
+it("The due sheet stays open and says so when an answer can be neither saved nor sent", async () => {
+  const householdId = "household-full";
+  const date = "2026-12-07";
+  const now = new Date(date + "T08:05:00").getTime();
+  vi.setSystemTime(now);
+  onTestFinished(() => { vi.useRealTimers(); });
+  let online = true;
+  let full = true;
+  const saved: string[] = [];
+  const reply = (body: object) => Promise.resolve({ status: 200, body: JSON.stringify(body) });
+  await renderTabletAt(now, {
+    waitingReminders: {
+      read: () => Promise.resolve({ revision: saved.length, value: saved.at(-1) ?? null }),
+      write: ({ value }) => {
+        if (full) return Promise.reject(new Error("No space left"));
+        saved.push(value);
+        return Promise.resolve({ revision: saved.length });
+      },
+    },
+    account: {
+      ...signedInTablet("full-owner", "lease"),
+      enclaveRequest: (req) => {
+        if (!online) return Promise.reject(new Error("No internet"));
+        if (req.path.endsWith("/health")) return reply({ householdId, status: "ok", zoneMode: "two-zone-hipaa", enclaveHostZone: "zone-1-aws-alb" });
+        if (!req.path.endsWith("/reminders") || req.method === "POST") return reply({ householdId });
+        return reply({ householdId, revision: 1, reminders: [
+          { id: "walk", title: "Walk to the park", startDate: date, timeIso: "08:00", recurrence: "Once" },
+        ] });
+      },
+    },
+  });
+  const sheet = page.getByRole("dialog", { name: "Walk to the park" });
+  await expect.element(sheet).toBeVisible();
+  online = false;
+  await act(() => userEvent.click(sheet.getByRole("button", { name: "I did it" })));
+  await expect.element(sheet.getByText("Couldn’t mark that reminder done. Please tap it again.")).toBeVisible();
+  full = false;
+  await act(() => userEvent.click(sheet.getByRole("button", { name: "I did it" })));
+  await expect.element(sheet).not.toBeInTheDocument();
+  expect(saved).toHaveLength(1);
+  expect(JSON.parse(saved[0])).toMatchObject({
+    account: "full-owner", household: householdId, waiting: [{ kind: "answer", id: "walk", action: "complete", day: date }],
+  });
+  expect(saved[0]).not.toContain("Walk to the park");
+});
+
+// spec/app/calendar.md, "Telling the family is offered only while an alert can reach them"
+it("Tell Susan is offered only while an alert can reach her phone, and says why when it cannot", async () => {
+  const householdId = "household-alerts";
+  const now = new Date("2026-12-07T08:00:00").getTime();
+  vi.setSystemTime(now);
+  onTestFinished(() => { vi.useRealTimers(); });
+  let familyAlerts = "NoPhoneForAlerts";
+  let revision = 1;
+  let reminders: unknown[] = [];
+  const reply = (body: object) => Promise.resolve({ status: 200, body: JSON.stringify(body) });
+  const runtime = await renderTabletAt(now, {
+    account: {
+      ...signedInTablet("alerts-owner", "lease"),
+      enclaveRequest: (req) => {
+        if (req.path.endsWith("/health")) return reply({ householdId, status: "ok", zoneMode: "two-zone-hipaa", enclaveHostZone: "zone-1-aws-alb" });
+        if (req.path.endsWith("/circle")) return reply({
+          householdId, members: [{ memberId: "susan", name: "Susan", role: "PrimaryCaregiver", hasCompanion: true }],
+        });
+        if (!req.path.endsWith("/reminders")) return reply({ householdId });
+        if (req.method === "POST") {
+          revision += 1;
+          reminders = [req.body?.reminder];
+        }
+        return reply({ householdId, revision, familyAlerts, reminders });
+      },
+    },
+  });
+  const tap = (name: string | RegExp) => act(() => userEvent.click(page.getByRole("button", { name, exact: true })));
+  await tap("Page 2");
+  await tap(/^Reminders\b/);
+  await expect.element(page.getByRole("button", { name: "Add", exact: true })).toBeVisible();
+  await tap("Add");
+  const tell = page.getByRole("switch", { name: "Tell Susan if it’s not done" });
+  await expect.element(page.getByText("Susan can’t be told yet. Susan’s phone isn’t set up for Grace’s alerts.")).toBeVisible();
+  await expect.element(tell).toBeDisabled();
+  await expect.element(tell).toHaveAttribute("data-story", 'spec/app/calendar.md, "Story: Be reminded at the time and say I did it"');
+  await expect.element(tell).toHaveAttribute("data-quint", "mayChooseTellFamily");
+  familyAlerts = "AlertsOn";
+  await act(() => runtime.runPromise(TestClock.adjust("16 seconds")));
+  await expect.element(tell).toBeEnabled();
+  await act(() => userEvent.click(tell));
+  await act(() => userEvent.fill(page.getByLabelText("What"), "Water the plants"));
+  await tap("Save reminder");
+  await expect.poll(() => reminders).toMatchObject([{ title: "Water the plants", tellFamily: true }]);
+  await tap(/^Water the plants/);
+  await expect.element(page.getByText("Susan hears if it’s not done")).toBeVisible();
+  familyAlerts = "AlertsTurnedOff";
+  await act(() => runtime.runPromise(TestClock.adjust("31 seconds")));
+  await expect.element(page.getByText("Susan isn’t told. Missed reminder alerts are off on Susan’s phone.")).toBeVisible();
 });
 
 // spec/companion/sharedCalendar.md, "Story: Add an appointment or a reminder Margaret sees on her tablet"; spec/companion/sharedCalendar.md, "Story: Sync my calendars while keeping my personal events private"

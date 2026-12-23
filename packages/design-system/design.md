@@ -68,6 +68,7 @@ icon ("Wi-Fi", "Account"), never "Settings", and the page repeats no title of it
 Grace's window: header (her name, Pause, Voice), the conversation, and the answer row (field, Send, Attach,
 Mic). Her bubbles are `bubble` with a tail; Margaret's are `user-ink`. Answer chips are Margaret's words
 not yet said: white, outlined in her ink, with her tail. While she speaks, `lavender` bars move.
+The Mic switch answers a tap at once: it says "Starting…", busy and still off, until Grace can hear, then "Mic on".
 
 What the tablet says because she cannot, such as that she needs the internet, is in a grey `bubble-system` bubble and
 calls her Grace, never "I": lilac is only for her own words. Grey, not a warning colour: nothing is wrong or unsafe.
@@ -269,8 +270,8 @@ built in its look.
 | `MailCompose` | `mailView()` with `M.compose` (`prototype/grace.js`) | Default: `hdr('New email')` with Discard and `.a-thumbs`; Blank; Attach Open (`c.menu`, `.apop`); With Copies; Reply (`c.replyTo`); From, From Menu Open (`fromFor()`, `c.fromMenu`); Sending, Send Failed, Not Sure It Sent, Record Not Saved, Draft Not Saved: app only |
 | `MailRecipientPicker` | `mailView()` with `c.picker` (`prototype/grace.js`) | Default: "Who is it to?" over `PEOPLE`; Searching (`c.pickq`); A Copy (`c.pickFor` `cc`) |
 | `PhotoViewer` | `mailView()` with `M.viewer` (`prototype/grace.js`) | Default, First, Last; Loading, Status Loading, Couldn't Show, Saved, Save Status Saving, Save Failed: app only |
-| `PdfViewer` | `mailView()` with `M.pdf`; `filesView()` with `F.pdf` (`prototype/grace.js`) | Default, From Files; Loading, Status Loading, Can't Show, Saved, Save Failed: app only |
-| `FilePhotoViewer` | `filesView()` with `X.files.view` (`prototype/grace.js`) | Default, First, Last; Delete Failed: app only |
+| `PdfViewer` | `mailView()` with `M.pdf`; `filesView()` with `F.pdf` (`prototype/grace.js`) | Default, From Files; Loading, Status Loading, Can't Show, Saved, Save Failed, Larger: app only |
+| `FilePhotoViewer` | `filesView()` with `X.files.view` (`prototype/grace.js`) | Default, First, Last; Larger, Delete Failed: app only |
 
 ### Redesign layer, Companion & Concierge screens
 
