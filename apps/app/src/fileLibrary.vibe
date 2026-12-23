@@ -19,10 +19,14 @@ import { type AccountBridge } from "./accountPlugin.ts"
 import { adding, completion, FileCatalog as Catalog, FileEntry as Entry, fileId, FileLease as Lease, FileStorage, Library, filesAccount, accountRefreshes, Preview, refusedAs, savedFile, ScannedPage, type Origin } from "./files.vibe"
 import { recordFilesReceipt } from "./receipts.vibe"
 import { cancelFileSpeech, speakFileText } from "./filesPlugin.ts"
+import * as KeyValueStore from "effect/persistence/KeyValueStore"
 
 const importId = fileId
 const libraryOnScreen = (surface: string) => surface === "Photos" || surface === "Documents"
 schema AttachmentImport { id?: importId }
+// spec/app/files.md, "Close and restart stop previews without inventing a storage result"
+schema KeptMarks { readonly seen: readonly string[]; readonly sent: readonly string[] }
+const marksKey = (owner: string) => `grace:files:v1:${owner}`
 
 type Closed = { kind: "out" | "signedOut" | "opening" | "unavailable" | "unsupported" }
 type Ready = {
@@ -701,6 +705,7 @@ export const fileLibrary = (account: AccountBridge | undefined) => Layer.effect(
   const home = try SubscriptionRef.make<FileHome | undefined>(undefined)
   const serial = try Semaphore.make(1)
   const scope = try Scope.Scope
+  const storage = try KeyValueStore.KeyValueStore
   let lastTab: Files["tab"] = initial.tab
 
   effect function admitted() {
@@ -712,6 +717,15 @@ export const fileLibrary = (account: AccountBridge | undefined) => Layer.effect(
     const current = try SubscriptionRef.get(latest)
     if (current.kind !== "ready" || current.lease !== ready.lease || (try admitted()) !== ready.owner) throw new FilesRejected()
     try SubscriptionRef.set(latest, ready)
+    const { seen, sent } = ready.model
+    if (seen === current.model.seen && sent === current.model.sent) return
+    const marks = try Effect.orDie(Schema.encodeEffect(Schema.fromJsonString(KeptMarks))({ seen, sent }))
+    storage.set(marksKey(ready.owner), marks) catch () => undefined
+  }
+
+  effect function keptMarks(owner: string) {
+    const raw = storage.get(marksKey(owner)) catch () => undefined
+    return Schema.decodeUnknownEffect(Schema.fromJsonString(KeptMarks))(raw) catch () => ({ seen: [], sent: [] })
   }
 
   effect function advance<E extends Event>(ready: Ready, event: E, actor: (typeof fileAdmits)[E["type"]][number]) {
@@ -804,11 +818,12 @@ export const fileLibrary = (account: AccountBridge | undefined) => Layer.effect(
     }
     const attachmentImport = try readAttachmentImport(port)
     const findAuthority = try findOwner()
+    const { seen, sent } = try keptMarks(owner)
     if ((try admitted()) !== owner) {
       runNativeCall(graceFilesCloseCall.instance, nativePlatformFor(graceFilesCloseCall.instance), () => tryPromise(() => port.close(opened))) catch () => undefined
       return
     }
-    const ready: Ready = { kind: "ready", owner, findAuthority, importer: Boolean(port.pick && port.capture && port.commit), lease: opened.lease, model: { ...initial, tab: lastTab }, thumbs: {}, origins: {}, listedAt: 0, finds: 0, attachmentImport, scanner: Boolean(port.scanPage && port.finishScan && port.cancelScan && port.commit), scan: noScan, size: wholeSize, readingId: undefined, busy: false, issue: false }
+    const ready: Ready = { kind: "ready", owner, findAuthority, importer: Boolean(port.pick && port.capture && port.commit), lease: opened.lease, model: { ...initial, tab: lastTab, seen: [...seen], sent: [...sent] }, thumbs: {}, origins: {}, listedAt: 0, finds: 0, attachmentImport, scanner: Boolean(port.scanPage && port.finishScan && port.cancelScan && port.commit), scan: noScan, size: wholeSize, readingId: undefined, busy: false, issue: false }
     try SubscriptionRef.set(latest, ready)
     load(ready) catch effect () => {
       if (try admitted()) try SubscriptionRef.set(latest, { kind: "unavailable" })

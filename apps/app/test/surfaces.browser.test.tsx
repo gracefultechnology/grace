@@ -660,19 +660,21 @@ it("Photos and Documents never claim an unreceived share, keep what she opened a
         content: unused, saveAttachments: unused, remove: unused, restore: unused, forget: unused,
       },
     }));
-    await mount(runtime);
+    const view = await mount(runtime);
     await setTabletOnline(runtime, true);
     await signInToGrace(runtime);
     const visit = (destination: "Home" | "Photos" | "Documents") => act(() => runtime.runPromise(Effect.flatMap(Workspaces, (machine) =>
       machine.send({ type: "visit", destination }, sentBy("Person")))));
-    return { runtime, visit };
+    return { runtime, view, visit };
   };
   const press = (name: string) => act(() => userEvent.click(page.getByRole("button", { name, exact: true })));
   const letterRow = page.getByRole("button", { name: /Clinic letter\.pdf/ });
+  const unread = page.getByRole("region", { name: "Documents", exact: true }).getByRole("img", { name: "Unread" });
 
   const first = await start();
   await first.visit("Documents");
   await expect.element(letterRow).toBeVisible();
+  await expect.element(unread).toBeInTheDocument();
   await act(() => userEvent.click(letterRow));
   await expect.element(page.getByRole("img", { name: "Page 1 of Clinic letter.pdf" })).toBeVisible();
 
@@ -685,6 +687,19 @@ it("Photos and Documents never claim an unreceived share, keep what she opened a
   await expect.element(page.getByText("Couldn’t send to Susan.")).toBeVisible();
   expect(page.getByText(/primary|Sent to/).query()).toBeNull();
   expect(enclave.requests.filter((r) => r.method === "POST" && /\/(documents|companion\/media)$/u.test(r.path))).toEqual([]);
+
+  // spec/app/files.md, "Close and restart stop previews without inventing a storage result"
+  await first.visit("Home");
+  await first.visit("Documents");
+  await expect.element(letterRow).toBeVisible();
+  expect(unread.query()).toBeNull();
+
+  await first.view.dispose();
+
+  const second = await start();
+  await second.visit("Documents");
+  await expect.element(letterRow).toBeVisible();
+  expect(unread.query()).toBeNull();
 });
 
 // spec/concierge/groceryAndErrands.md, "Story: Restock the usual"; spec/concierge/groceryAndErrands.md, "Story: Check delivery status"
