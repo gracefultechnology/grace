@@ -30,6 +30,7 @@ async function meteredSpeech(journey: SpeechJourney | typeof wakeJourney) {
   const secondAccount = crypto.randomUUID();
   let accountId: string | undefined = firstAccount;
   let speechLeaseUnavailable = false;
+  let heldLease: Latch.Latch | undefined;
   const warming = new Map<string, number>();
   const calls: string[] = [];
   const voiceInput = "What time is it?";
@@ -91,6 +92,7 @@ async function meteredSpeech(journey: SpeechJourney | typeof wakeJourney) {
     if (pathname.endsWith("/session")) {
       expect(options?.body).toBe(JSON.stringify({ consent: true }));
       if (speechLeaseUnavailable) return new Response(null, { status: 503 });
+      if (heldLease) await Effect.runPromise(heldLease.await);
       return Response.json({
         version: 1,
         sessionId,
@@ -593,21 +595,30 @@ async function meteredSpeech(journey: SpeechJourney | typeof wakeJourney) {
     if (journey === "Listen once a starting agent is ready") {
       // spec/app/workspace.md, "Opening Grace while her agent starts says she is getting ready, then listens"
       const conversation = () => workspace().assistant.conversation;
-      const report = (state: "stopped" | "starting" | "running" | "failed") => act(() => Promise.resolve(listeners.get("status")?.({ state })));
+      const report = async (state: "stopped" | "starting" | "running" | "failed") => {
+        await act(() => Promise.resolve(listeners.get("status")?.({ state })));
+        await expect.poll(() => workspace().device.reasoningAvailable).toBe(state === "running");
+      };
+      const openWhileStarting = async () => {
+        await report("starting");
+        const { length } = conversation().messages;
+        await press(ask);
+        await expect.poll(() => conversation().messages.length).toBe(length + 1);
+      };
       const starting = page.getByText("One moment, I’m getting ready.");
       const failed = page.getByText(/can’t answer.*use your phone/);
       const close = page.getByRole("button", { name: "Close Grace" });
+      const count = (path: string) => calls.filter((call) => call === path).length;
       relay.turns = [];
       await press(ask);
       await greeted();
       await press(talkControl);
       await press(continueTalk);
-      await expect.poll(() => [conversation().turn, conversation().voice]).toEqual(["Listening", true]);
+      await expect.poll(() => [conversation().turn, conversation().voice, count(mint)]).toEqual(["Listening", true, 1]);
       await press(close);
       await expect.poll(() => captures.map((track) => track.readyState)).toEqual(["ended"]);
 
-      await report("starting");
-      await press(ask);
+      await openWhileStarting();
       await expect.element(starting).toBeVisible();
       await expect.element(starting).toHaveAttribute("data-story", 'spec/app/workspace.md, "Story: Leave and return without hidden work"');
       await expect.element(starting).toHaveAttribute("data-quint", "gettingReady");
@@ -619,23 +630,20 @@ async function meteredSpeech(journey: SpeechJourney | typeof wakeJourney) {
       await report("starting");
       await expect.element(starting).toBeVisible();
       await report("running");
-      await expect.poll(() => [conversation().turn, conversation().voice, captures.map((track) => track.readyState)])
-        .toEqual(["Listening", true, ["ended", "live"]]);
+      await expect.poll(() => [conversation().turn, conversation().voice, captures.map((track) => track.readyState), count(mint)])
+        .toEqual(["Listening", true, ["ended", "live"], 2]);
       await expect.element(starting).not.toBeInTheDocument();
       await expect.element(failed).not.toBeInTheDocument();
       await stopMic(2);
       await report("starting");
       await report("running");
-      await expect.poll(() => workspace().device.reasoningAvailable).toBe(true);
       expect([conversation().voice, captures.length]).toEqual([false, 2]);
       await press(close);
 
-      await report("starting");
-      await press(ask);
+      await openWhileStarting();
       await press(page.getByRole("textbox", { name: "Message to Grace" }));
       await expect.poll(() => workspace().assistant.keyboard).toBe("ChatKeyboard");
       await report("running");
-      await expect.poll(() => workspace().device.reasoningAvailable).toBe(true);
       await Effect.runPromise(Effect.sleep("1 second"));
       expect([conversation().voice, captures.length]).toEqual([false, 2]);
       await press(close);
@@ -647,25 +655,28 @@ async function meteredSpeech(journey: SpeechJourney | typeof wakeJourney) {
         return Promise.resolve();
       });
       try {
-        await report("starting");
-        await press(ask);
+        await openWhileStarting();
         await expect.element(starting).toBeVisible();
         await leave(true);
         await expect.poll(() => workspace().device.microphoneAllowed).toBe(false);
         await report("running");
-        await expect.poll(() => workspace().device.reasoningAvailable).toBe(true);
         expect([conversation().voice, captures.length]).toEqual([false, 2]);
+        await expect.poll(() => count(revoke)).toBe(2);
+        heldLease = Latch.makeUnsafe();
         await leave(false);
-        await expect.poll(() => [conversation().turn, conversation().voice, captures.map((track) => track.readyState)])
-          .toEqual(["Listening", true, ["ended", "ended", "live"]]);
-        // spec/app/workspace.md, "Device changes and permission changes stop work before the new context is used"
+        await expect.poll(() => [conversation().turn, conversation().voice, captures.map((track) => track.readyState), count(mint)])
+          .toEqual(["Listening", true, ["ended", "ended", "live"], 3]);
+        // spec/app/workspace.md, "Device changes and permission changes stop work before the new context is used"; spec/app/conversation.md, "Talk and the wake phrase open cloud capture only for the current exchange"
         await leave(true);
         await expect.poll(() => [conversation().turn, conversation().voice, captures.at(-1)?.readyState]).toEqual(["Ready", false, "ended"]);
         await leave(false);
         await expect.poll(() => workspace().device.microphoneAllowed).toBe(true);
         expect([conversation().voice, captures.length]).toEqual([false, 3]);
-        await expect.poll(() => calls.filter((call) => call === revoke).length).toBe(3);
+        expect([count(mint), count(revoke)]).toEqual([3, 2]);
+        heldLease.openUnsafe();
+        await expect.poll(() => [count(mint), count(revoke)]).toEqual([3, 3]);
       } finally {
+        heldLease?.openUnsafe();
         hidden.mockRestore();
       }
       return;
