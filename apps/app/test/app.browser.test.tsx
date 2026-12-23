@@ -825,10 +825,13 @@ it("Health questions and replies are screened on the tablet", async () => {
   await expect.poll(lastSaid).toMatch(/not contacted anyone.*use your phone/);
   expect(lastSaid()).not.toMatch(noEmergencyNumber);
   expect(state().messages.map(({ text }) => text).join()).not.toContain("alerted your daughter");
+  // spec/app/workspace.md, "A reply offers controls for its current turn and visible context"
+  await expect.element(page.getByRole("button", { name: "Video call Susan", exact: true })).toBeVisible();
   await say("Remind me to take Lipitor at 8");
   await answer(3, { text: "I can set a reminder to take Lipitor at 8.", isQuestion: false, answers: [], actions: [{ kind: "open", surface: "Calendar" }] });
   await expect.poll(lastSaid).toBe("I can set a reminder to take Lipitor at 8.");
   await expect.element(page.getByRole("button", { name: "Open Calendar", exact: true })).toBeVisible();
+  expect(page.getByRole("button", { name: "Video call Susan", exact: true }).query()).toBeNull();
   await say("Can you remind me to take my pills");
   await expect.poll(() => requests.length).toBe(5);
   await answer(4, { text: "I can set that reminder.", isQuestion: false, answers: [] });

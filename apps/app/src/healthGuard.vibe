@@ -85,12 +85,13 @@ const guardTurns = Layer.effect(HealthGuard, effect {
     }
   }
 
+  // spec/app/conversation.md, "She moves on only when Grace answers her own turn about something else"
   effect function offerCaregiverVideoCall() {
     if (Option.isNone(controls)) return
     const callee = (try primaryCaregiver()).id
     const scene = try controls.value.capture()
     const current = try workspace.get()
-    try controls.value.offer(scene, current, [{ kind: "placeCall", callee }])
+    try controls.value.offer(scene, current, [{ kind: "placeCall", callee }], "UntilSheMovesOn")
   }
 
   effect function letSusanKnow(target: HealthTarget, words: string) {
