@@ -64,7 +64,6 @@ import {
   makeConciergeProvidersHttpLayer,
   medicationsInitial,
   medicationsLive,
-  outboundVoiceInitial,
   outboundVoicePoolLive,
   phoneOf,
   rideGlance,
@@ -128,6 +127,7 @@ import {
   loadActiveBillCaregivers,
   loadConciergeVerticalState,
   loadConciergeVoiceState,
+  voiceStateForNewDial,
   loadPhiEnclaveState,
   loadProviderOperationById,
   loadPushTokens,
@@ -141,16 +141,6 @@ import {
 function verticalProvidersLayer(env: EnclaveEnv, deps: EnclaveDependencies) {
   const base = deps.conciergeProviders ?? makeConciergeProvidersHttpLayer(env)
   return deps.voiceProvider !== undefined ? Layer.merge(base, deps.voiceProvider) : base
-}
-
-function voiceStateForNewDial(persistedState: OutboundCall): OutboundCall {
-  return persistedState.phase === "CallEnded"
-    ? {
-        ...outboundVoiceInitial,
-        inboundRejectedCount: persistedState.inboundRejectedCount,
-        redialRoutedCount: persistedState.redialRoutedCount,
-      }
-    : persistedState
 }
 
 function unexpectedVerticalProviderCall(provider: string, operation: string): ProviderBoundaryError {
@@ -2588,7 +2578,7 @@ effect function handleHomeServicesExternalPost(
     if (prepared.kind === "responded") return prepared.response
 
     const externalOutcome = try captureExternalOutcome(effect {
-      const startVoice = prepared.voiceLoaded === undefined ? undefined : voiceStateForNewDial(prepared.voiceLoaded.state)
+      const startVoice = prepared.voiceLoaded === undefined ? undefined : voiceStateForNewDial(prepared.voiceLoaded)
       provide Layer.provideMerge(homeServicesLive(prepared.current), buildExternalHomeDepsLayer(prepared.phiLoaded, env, deps, startVoice)) {
         const home = try HomeServicesService
         if (body.action === "searchGooglePlaces") {
@@ -2623,7 +2613,7 @@ effect function handleHomeServicesExternalPost(
         prepared.phiLoaded,
         externalOutcome.value.kind === "places" ? replayPlaceSearchLayer(externalOutcome.value.candidates) : replayPlaceSearchLayer(),
         externalOutcome.value.kind === "quoteCall" ? replayOutboundVoiceLayer(externalOutcome.value.receipt) : replayOutboundVoiceLayer(),
-        freshVoice === undefined ? undefined : voiceStateForNewDial(freshVoice.state),
+        freshVoice === undefined ? undefined : voiceStateForNewDial(freshVoice),
       )
       provide Layer.provideMerge(homeServicesLive(fresh), fullDeps) {
         const home = try HomeServicesService
@@ -2708,10 +2698,10 @@ effect function handleHomeServicesRequestQuotesPost(
     deps.conciergeProviders !== undefined ||
     (env.GOOGLE_PLACES_API_URL?.trim() ?? "") !== ""
   const poolDid = env.TELNYX_FROM_NUMBER?.trim() ?? ""
-  const canDial = hasVoiceProvider && isUsPhoneNumber(poolDid)
+  const startVoice = voiceStateForNewDial(prepared.voiceLoaded)
+  const canDial = hasVoiceProvider && isUsPhoneNumber(poolDid) && startVoice.phase === "CallIdle"
 
   const externalOutcome = try captureExternalOutcome(effect {
-    const startVoice = voiceStateForNewDial(prepared.voiceLoaded.state)
     provide Layer.provideMerge(homeServicesLive(prepared.current), buildExternalHomeDepsLayer(prepared.phiLoaded, env, deps, startVoice)) {
       const home = try HomeServicesService
       try home.askForHelp({ jobId: body.jobId, category: body.category, summary: body.summary, by: prepared.by })
@@ -2763,7 +2753,7 @@ effect function handleHomeServicesRequestQuotesPost(
       prepared.phiLoaded,
       ext.searchedPlaces ? replayPlaceSearchLayer(ext.candidates) : replayPlaceSearchLayer(),
       ext.dialed !== undefined ? replayOutboundVoiceLayer(ext.dialed.receipt) : replayOutboundVoiceLayer(),
-      voiceStateForNewDial(freshVoice.state),
+      voiceStateForNewDial(freshVoice),
     )
     provide Layer.provideMerge(homeServicesLive(fresh), fullDeps) {
       const home = try HomeServicesService

@@ -167,6 +167,7 @@ interface PersistedVoiceState {
   readonly callSeq: number | undefined
   readonly state: OutboundCall
   readonly callRef: string | undefined
+  readonly longQuiet: boolean
 }
 
 interface PersistedDocumentRow {
@@ -1486,6 +1487,7 @@ effect function decodeVoiceCallRow(row: Readonly<Record<string, unknown>>): Pers
   return {
     callSeq: try decodeInt(row, "call_seq"),
     callRef: rawCallRef.length > 0 ? rawCallRef : undefined,
+    longQuiet: readBool(row, "long_quiet", false),
     state: {
       phase: try decodeLiteral(row, "phase", VOICE_PHASES),
       callerIdSource: try decodeLiteral(row, "caller_id_source", CALLER_ID_SOURCES),
@@ -1512,14 +1514,25 @@ effect function decodeVoiceCallRow(row: Readonly<Record<string, unknown>>): Pers
 export effect function loadConciergeVoiceState(db: EnclaveDbQueryable, householdId: string) {
   const row = (try dbQuery(
     db,
-    "SELECT call_seq, call_ref, phase, caller_id_source, attestation, branded_active, branded_reason, dedicated_agent_number_issued, opening_disclosure_played, consent, persistent_notes_enabled, raw_audio_retention_seconds, llm_active, hold_minutes, conference_bridged, voicemail_left, voicemail_message, inbound_rejected_count, redial_routed_count FROM grace_concierge_voice_calls WHERE household_id = $1 ORDER BY call_seq DESC LIMIT 1",
+    "SELECT call_seq, call_ref, phase, caller_id_source, attestation, branded_active, branded_reason, dedicated_agent_number_issued, opening_disclosure_played, consent, persistent_notes_enabled, raw_audio_retention_seconds, llm_active, hold_minutes, conference_bridged, voicemail_left, voicemail_message, inbound_rejected_count, redial_routed_count, updated_at < NOW() - INTERVAL '10 minutes' AS long_quiet FROM grace_concierge_voice_calls WHERE household_id = $1 ORDER BY call_seq DESC LIMIT 1",
     [householdId],
   )).rows[0]
   if (row === undefined) {
-    const empty: PersistedVoiceState = { callSeq: undefined, state: outboundVoiceInitial, callRef: undefined }
+    const empty: PersistedVoiceState = { callSeq: undefined, state: outboundVoiceInitial, callRef: undefined, longQuiet: false }
     return empty
   }
   return try decodeVoiceCallRow(row)
+}
+
+// spec/concierge/outboundVoice.md, "Outbound calls use only the unpublished A-attested shared DID pool and retain zero seconds of raw audio"
+export function voiceStateForNewDial({ state, longQuiet }: PersistedVoiceState): OutboundCall {
+  return state.phase === "CallEnded" || (state.phase === "Dialing" && longQuiet)
+    ? {
+        ...outboundVoiceInitial,
+        inboundRejectedCount: state.inboundRejectedCount,
+        redialRoutedCount: state.redialRoutedCount,
+      }
+    : state
 }
 
 export effect function loadConciergeVoiceHistory(db: EnclaveDbQueryable, householdId: string, limit = 25) {

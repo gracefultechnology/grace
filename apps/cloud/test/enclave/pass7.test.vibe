@@ -60,7 +60,7 @@ module node {
             reply({ sid: "RM_p7", name: "grace-call-hh_pass7" })
             return
           }
-          const refused = url.startsWith("/3/device/") || url.endsWith("/messages:send")
+          const refused = url.startsWith("/3/device/") || url.endsWith("/messages:send") || url.endsWith("/actions/hangup")
             ? refusePush(url, requests.filter((request) => request.url === url).length) : undefined
           if (refused) {
             reply({ error: refused.error }, refused.status)
@@ -1192,7 +1192,10 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
   it.effect("allows household members to joinCall with LiveKit and SeniorOwner to quoteRide and requestQuotes outside DB lock", () => effect {
     provide Layer.mergeAll(storeLayer({ kind: "pglite", file: undefined }), NodeFileSystem.layer) {
       const { trackedDb, observedDepths, recordDepth } = try setupTrackedPass7()
-      const providerServer = try Effect.promise(() => startLoopbackProviderServer(recordDepth))
+      const providerServer = try Effect.promise(() => startLoopbackProviderServer(
+        recordDepth,
+        (url) => url.endsWith("/actions/hangup") ? { status: 422, error: "call_already_ended" } : undefined,
+      ))
       const fullEnv = baseEnv({
         GRACE_ENABLE_VIDEO_CALLING: "true",
         LIVEKIT_BAA_URL: providerServer.origin,
@@ -1353,6 +1356,23 @@ describe(`Pass 7 Enclave Hardening: CORS, RBAC negative-actor 403s, LiveKit, Pus
       try expectDeep(parseJsonObject(dialCall?.body ?? "").from, "+15135550100", "requestQuotes uses TELNYX_FROM_NUMBER not TELNYX_VOICE")
       const voiceAfterQuotes = try invokeRoute({ method: "GET", path: "/api/product/enclave/concierge/voice", account: "acc_p7_concierge" })
       try expectDeep((voiceAfterQuotes.body.currentCall as Record<string, unknown>).phase, "Dialing", "requestQuotes persisted voice state")
+      // spec/concierge/outboundVoice.md, "Outbound calls use only the unpublished A-attested shared DID pool and retain zero seconds of raw audio"
+      const callingEnv = { ...fullEnv, TELNYX_FROM_NUMBER: "+15135550100" }
+      const calledPros = (res: { readonly body: Record<string, unknown> }) => (res.body.call as Record<string, unknown> | undefined)?.businessName
+      const savedJob = (res: { readonly body: Record<string, unknown> }, id: string) =>
+        (((res.body.state as Record<string, unknown> | undefined)?.jobs ?? []) as ReadonlyArray<Record<string, unknown>>).some((job) => job.id === id)
+      const whileRinging = try askHome("job-senior-4", "Electrician", callingEnv)
+      try expectDeep([whileRinging.status, savedJob(whileRinging, "job-senior-4"), calledPros(whileRinging)], [200, true, undefined], "asked while a call is ringing: saved, no second call")
+      const store = try Store
+      try store.transaction(effect (tx) => {
+        try tx.query("UPDATE grace_concierge_voice_calls SET updated_at = NOW() - INTERVAL '11 minutes' WHERE household_id = 'hh_pass7'")
+      })
+      const afterUnanswered = try askHome("job-senior-5", "YardWork", callingEnv)
+      try expectDeep([afterUnanswered.status, savedJob(afterUnanswered, "job-senior-5"), calledPros(afterUnanswered)], [200, true, "Riverside Plumbing"], "a call nobody took up does not block the next one")
+      const hungUp = try invokeRoute({ method: "POST", path: "/api/product/enclave/concierge/voice", body: { action: "end" }, account: "acc_p7_concierge", env: callingEnv })
+      try expectDeep([hungUp.status, (hungUp.body.state as Record<string, unknown> | undefined)?.phase], [200, "CallEnded"], "the carrier had already ended the call")
+      const afterEnded = try askHome("job-senior-6", "Errands", callingEnv)
+      try expectDeep([afterEnded.status, savedJob(afterEnded, "job-senior-6"), calledPros(afterEnded)], [200, true, "Riverside Plumbing"], "a call that ended does not block the next one")
       const shredObserved: number[] = []
       const shredRes = try invokeRoute({
         method: "POST",
