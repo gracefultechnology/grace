@@ -1,4 +1,5 @@
 // spec/app/surface.md, "Story: Use the website under Grace's controls"; spec/app/conversation.md, "Story: Talk or type without losing the conversation"; spec/app/accounts.md, "Story: Connect the email I already use"; spec/app/accounts.md, "Story: Choose what each email brings and take it off the tablet"; spec/app/email.md, "Story: Read an email and its original attachment"; spec/app/emailItem.md, "Story: Find and open the email I intend"; spec/app/emailItem.md, "Story: Delete a message and recover it safely"; spec/app/email.md, "Story: Write or reply and confirm before sending"; spec/app/email.md, "An email sent while offline waits in Outbox and goes once, by itself, when the tablet is back online"; spec/app/calendarView.md, "Story: Browse my calendar and open an exact occurrence"; spec/app/calendar.md, "Story: Add and correct an appointment or bill reminder"; spec/app/email.md, "A scam warning needs current evidence and holds that message's links"; spec/app/setup.md, "Story: Read the Google mail and calendar I connected"; spec/app/setup.md, "Story: Reach my household through my own account"; spec/shared/calling.md, "Story: Stop sharing at once and keep talking"; spec/concierge/homeServices.md, "Story: A problem at home pauses other visits and keeps the job that fixes it"; spec/kinds/nativeBridge.md, "Every native call targets one of Grace's 17 registered Capacitor plugins"
+import { homeServicesInitial, ridePlanningInitial, type Ride } from "@repo/concierge"
 import { alertLine, alertOf, initialCareCircle, managedCountdownSec, type AlertConcern, type AlertLine, type Call, type CareCircle, type Delivery, type LiveKitSessionState } from "@repo/shared"
 import { sentBy } from "../src/actors.auth.vibe"
 import { assert, it } from "@effect/vitest"
@@ -20,7 +21,7 @@ import { type AccountBridge, type TabletEnclaveRequest } from "../src/accountPlu
 import { signedOutTablet } from "./tabletAccount.ts"
 import { accounts } from "../src/accounts.vibe"
 import { createLiveCall } from "../src/care/liveCall.ts"
-import { CarePlatform, carePlatform, type RemoteHelpRequest } from "../src/carePlatform.vibe"
+import { CarePlatform, carePlatform, type CarePlatformSnapshot, type RemoteHelpRequest } from "../src/carePlatform.vibe"
 import { createEnclaveClient, householdEnclave, resolveTabletEnclaveOrigin } from "../src/enclaveClient.vibe"
 import { managePaymentCardsCall } from "../gen/app__setup.effect.vibe"
 import { mayManagePaymentCards, closePasswords, initial as closedPasswordView, lockPasswords, openPasswords, passwordOwnerChanged, reportLogins } from "../gen/app.effect.vibe"
@@ -32,6 +33,7 @@ import { accountRequests, googleChanges, googleReads, googleRoute } from "../src
 import { type AccountRef, Connector, connector, NeedsSignIn, type Published, secretPassword, SignInPage } from "../src/connector.vibe"
 import { Stored } from "../src/connector.schema.ts"
 import { savedState } from "./fixtures/savedState.ts"
+import { testMedicinesFixture } from "./careFixtures.ts"
 import { liveCallWithAnna } from "./liveCall.ts"
 import { startLoopbackEnclave } from "./loopbackEnclave.ts"
 import { client, expire, otherPassword, outage, parts, reply, script, sendBy, sentMail, sessions, signIn, turns, unending, type Visit, visiting } from "./cloud.vibe"
@@ -1287,6 +1289,89 @@ it.effect('Grace says Susan has the message only once her phone confirms it, say
         back: { help: "SusanHasYourMessage", home: "LeaveNowTellingSusan" },
         unansweredAgain: { help: "SusanHasYourMessage", home: "CouldNotReachSusan" },
         reports: [{ action: "askSusanForHelp" }, { action: "reportHomeHazard", kind: "GasSmell" }, { action: "reportHomeHazard", kind: "WaterWontStop" }],
+      }))
+    }
+  }, Effect.promise(() => server.close()))
+})
+
+// spec/concierge/ridePlanning.md, "Story: Ride day"; spec/concierge/ridePlanning.md, "The tablet follows the household's record of her rides, and never takes back a request still waiting for its answer"; spec/concierge/medicationsAndRefills.md, "Story: Keep the list of medicines and look up labels without identity"
+it.effect('Ride day: the car outside, her medicines and her Services limit reach the tablet by themselves, a list that failed to load says so until it loads, and an older look never undoes what she just did', () => effect {
+  const booked = {
+    id: "ride-1", leg: "Outbound", returnOf: "", purpose: "Errand", calendarRef: "", pickup: "Home", destination: "Bridge club", mobility: "Standard",
+    whenMode: "Now", whenMin: 600, travelMin: 20, checkInLeadMin: 0, boardingBufferMin: 5, pickupMin: 600, returnMode: "NoReturn", returnAtMin: 720,
+    phase: "DriverAssigned", quote: { provider: "UberHealth", fareCents: 1800, fareMaxCents: 2100, returnFareCents: 0, pickupEtaMin: 6, quoteRef: "quote-1", expiresAt: 900 },
+    driver: { firstName: "Elena", carModel: "Blue Honda CR-V", plate: "8AB-209" }, liveEtaMin: 6, preparedByGrace: false, coSignNeeded: false, caregiverDeclined: false,
+    requestedBy: "PersonOnTablet", returnAuthorizedBy: "NoTap", cancelledBy: "NoTap", vendorRef: "trip-1", noCarCause: "NotMissed", noLongerFits: false,
+    rideHomeId: "", attempts: 1, endedAt: 0, cancelFeeCents: 0, driverNote: "",
+  } satisfies Omit<Ride, "privateMedicalNote">
+  let phase: Ride["phase"] = "DriverAssigned"
+  let medicinesReachable = false
+  let serviceCapCents = 15000
+  let holdServices = false
+  const servicesAsked = try Deferred.make<void>()
+  const servicesAnswered = try Deferred.make<void>()
+  const server = try tryPromise(() => startLoopbackEnclave((entry) => {
+    if (entry.url === "/api/product/enclave/health") return { payload: { status: "ok", zoneMode: "two-zone-hipaa", enclaveHostZone: "zone-1-aws-alb", householdId: 1 } }
+    if (entry.url === "/api/product/enclave/concierge/rides") return { payload: { householdId: 1, vertical: "rides", state: { ...ridePlanningInitial, vendors: ["UberHealth"], riderPhone: "MobilePhone", clock: 590, rides: [{ ...booked, phase, privateMedicalNote: "" }] } } }
+    if (entry.url === "/api/product/enclave/concierge/medications") return medicinesReachable
+      ? { payload: { householdId: 1, vertical: "medications", state: testMedicinesFixture() } }
+      : { status: 503, payload: { error: "enclave_unavailable" } }
+    if (entry.url !== "/api/product/enclave/concierge/home-services") return undefined
+    if (entry.method === "POST") {
+      serviceCapCents = 25000
+      return { payload: { ok: true, householdId: 1 } }
+    }
+    const payload = { householdId: 1, vertical: "home-services", state: { ...homeServicesInitial, setUp: true, serviceCapCents } }
+    if (!holdServices) return { payload }
+    holdServices = false
+    Deferred.doneUnsafe(servicesAsked, Effect.void)
+    return { payload, after: runPromise(Deferred.await(servicesAnswered)) }
+  }))
+  const enclave = createEnclaveClient(server.origin, "test-enclave-token")
+  const callingPolls = () => server.requests.filter((r) => r.url === "/api/product/enclave/calling").length
+  const servicesLooks = () => server.requests.filter((r) => r.method === "GET" && r.url === "/api/product/enclave/concierge/home-services").length
+  try Effect.ensuring(effect {
+    provide Layer.provide(carePlatform(undefined, { videoCallingEnabled: true, enclave, pollIntervalMs: 5000 }), workspacesMachine()) {
+      const care = try CarePlatform
+      const passesUntil = effect (reached: (s: CarePlatformSnapshot) => boolean) => {
+        for (let round = 0; round < 200 && !reached(try care.snapshot()); round++) {
+          try TestClock.adjust("1 second")
+          try TestClock.withLive(sleep("20 millis"))
+        }
+        const { rides, medicines, services, syncDegraded } = try care.snapshot()
+        return { ride: rides.rides[0]?.phase, medicines: medicines.meds.length, limit: services.serviceCapCents, warned: syncDegraded }
+      }
+      const loaded = try passesUntil((s) => s.rides.rides.length > 0 && s.syncDegraded)
+      const pollsBefore = callingPolls()
+      const stillFailing = try passesUntil(() => callingPolls() >= pollsBefore + 3)
+      phase = "CarHere"
+      medicinesReachable = true
+      const outside = try passesUntil((s) => s.rides.rides[0]?.phase === "CarHere" && s.medicines.meds.length > 0)
+
+      try Effect.try(() => assert.deepStrictEqual({ loaded, stillFailing, outside }, {
+        loaded: { ride: "DriverAssigned", medicines: 0, limit: 15000, warned: true },
+        stillFailing: { ride: "DriverAssigned", medicines: 0, limit: 15000, warned: true },
+        outside: { ride: "CarHere", medicines: 2, limit: 15000, warned: false },
+      }))
+
+      try care.reportRideHereAck("ride-1", "comingOut")
+      holdServices = true
+      const waited = servicesLooks()
+      try passesUntil(() => servicesLooks() > waited)
+      try Deferred.await(servicesAsked)
+      try care.setHomeServiceLimit(25000)
+      Deferred.doneUnsafe(servicesAnswered, Effect.void)
+      const limits = new Set<number>()
+      const comingOut = try passesUntil((s) => {
+        limits.add(s.services.serviceCapCents)
+        return servicesLooks() > waited + 1
+      })
+      phase = "Arrived"
+      const arrived = try passesUntil((s) => s.rides.rides[0]?.phase === "Arrived")
+      try Effect.try(() => assert.deepStrictEqual({ comingOut, limits: [...limits], arrived }, {
+        comingOut: { ride: "OnTrip", medicines: 2, limit: 25000, warned: false },
+        limits: [25000],
+        arrived: { ride: "Arrived", medicines: 2, limit: 25000, warned: false },
       }))
     }
   }, Effect.promise(() => server.close()))

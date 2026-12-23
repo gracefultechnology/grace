@@ -366,7 +366,7 @@ export effect function wireWorkspaceAndKillListeners(
   pollIntervalMs: number,
   videoCallingEnabled: boolean,
   canPollCalling: () => boolean!!,
-  recordSyncDegraded?: (area: string | null) => void!!,
+  recordSyncDegraded?: (area: string, degraded: boolean) => void!!,
   syncStations?: () => boolean!unknown,
   canPollStations?: () => boolean!!,
 ) {
@@ -404,7 +404,7 @@ export effect function wireWorkspaceAndKillListeners(
         if (enclave.currentEpoch() !== pollEpoch) return
         if (!polled.ok) {
           if (recordSyncDegraded !== undefined) {
-            try recordSyncDegraded("calling")
+            try recordSyncDegraded("calling", true)
             try refresh()
           }
           return
@@ -413,7 +413,7 @@ export effect function wireWorkspaceAndKillListeners(
         const changed = try applyRemoteCallingPayload(calls.remote, livekitRef, polled.payload)
         try syncMediaCallState(calls)
         if (recordSyncDegraded !== undefined) {
-          try recordSyncDegraded(null)
+          try recordSyncDegraded("calling", false)
           try refresh()
         } else if (changed) {
           try refresh()
@@ -430,7 +430,7 @@ export effect function wireWorkspaceAndKillListeners(
       try gate.withPermits(1)(effect {
         if (enclave.currentEpoch() !== pollEpoch) return
         if (recordSyncDegraded !== undefined) {
-          try recordSyncDegraded(stationsSynced ? null : "stations")
+          try recordSyncDegraded("stations", !stationsSynced)
         }
         try refresh()
       })

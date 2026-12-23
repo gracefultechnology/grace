@@ -578,7 +578,7 @@ export function conciergeHandlers(
   enclave: EnclaveSyncClient,
   dispatchContext: ConciergeDispatchContext,
   run: RunCareEffect,
-  recordSyncDegraded?: (area: string | null) => void!!,
+  recordSyncDegraded?: (area: string, degraded: boolean) => void!!,
 ) {
   return {
     updateSpendingLimits: (req: {
@@ -665,7 +665,7 @@ function rideHandlers(deps: {
   readonly enclave: EnclaveSyncClient
   readonly dispatchContext: ConciergeDispatchContext
   readonly run: RunCareEffect
-  readonly recordSyncDegraded?: (area: string | null) => void!!
+  readonly recordSyncDegraded?: (area: string, degraded: boolean) => void!!
 }) {
   const { rides, rideDraftRef, householdIdRef, enclave, dispatchContext, run, recordSyncDegraded } = deps
   // spec/concierge/ridePlanning.md, "Story: Ride day"
@@ -781,7 +781,7 @@ function rideHandlers(deps: {
       try rides.bookRide(id, conciergeSentBy("SeniorOwner"))
       if (enclave.configured) {
         const response = enclave.getConcierge("rides") catch effect () => {
-          if (recordSyncDegraded !== undefined) try recordSyncDegraded("rides")
+          if (recordSyncDegraded !== undefined) try recordSyncDegraded("rides", true)
           return undefined
         }
         try applyDriverFromResponse(id, response)

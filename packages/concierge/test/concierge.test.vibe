@@ -27,6 +27,7 @@ import {
   type Deliveries,
   type Medicines,
   type PrepareRideRequest,
+  type RidePhase,
   type Rides,
   type Services,
   ProviderBoundaryError,
@@ -54,6 +55,7 @@ import {
   medicinesToRefill,
   rideForEvent,
   ridePlanningLive,
+  ridesAfterLook,
   verifyPathSegmentId,
   verifyProviderUrl,
   verifyRxcui,
@@ -929,6 +931,24 @@ it.effect(
         )
         const nextDay = try rides.advanceRideClock(1440)
         try assertDeep([rideOf(nextDay, "ride-1")?.phase, (try rides.glance()).kind], ["Arrived", "GlanceBooked"])
+
+        // spec/concierge/ridePlanning.md, "The tablet follows the household's record of her rides, and never takes back a request still waiting for its answer"
+        const looking = (phase: RidePhase, vendorRef: string, noLongerFits = false): Rides => ({
+          ...booked.state,
+          rides: booked.state.rides.map((r) => ({ ...r, phase, vendorRef, noLongerFits })),
+        })
+        const shown = (mine: Rides, record: Rides) => ridesAfterLook(mine, record).map((r) => [r.phase, r.vendorRef, r.noLongerFits])
+        const waiting = looking("Requested", "")
+        try assertDeep(shown(waiting, looking("Quoted", "")), [["Requested", "", false]])
+        try assertDeep(shown(waiting, { ...booked.state, rides: [] }), [["Requested", "", false]])
+        try assertDeep(shown(waiting, looking("DriverAssigned", "trip-1")), [["DriverAssigned", "trip-1", false]])
+        try assertDeep(shown(waiting, looking("Cancelled", "")), [["Cancelled", "", false]])
+        try assertDeep(shown(looking("DriverAssigned", "trip-1", true), looking("CarHere", "trip-1")), [["CarHere", "trip-1", true]])
+        try assertDeep(shown(looking("OnTrip", "trip-1"), looking("CarHere", "trip-1")), [["OnTrip", "trip-1", false]])
+        try assertDeep(shown(looking("OnTrip", "trip-1"), looking("Arrived", "trip-1")), [["Arrived", "trip-1", false]])
+        try assertDeep(shown(looking("Arrived", "trip-1"), { ...booked.state, rides: [] }), [])
+        try rides.adoptRecord(looking("CarHere", "trip-1"))
+        try assertDeep((try rides.glance()).kind, "GlanceCarHere")
       }
 
       provide Layer.provideMerge(ridePlanningLive(), baseConciergeDeps()) {
