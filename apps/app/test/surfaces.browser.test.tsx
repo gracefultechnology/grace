@@ -340,6 +340,7 @@ it("Photos slideshow/counter/share/delete-undo and Documents read-aloud/share/de
   let held: string | undefined;
   let restoreRefused = true;
   let intake = "too_large";
+  let removeRefused = false;
   const refuse = () => Promise.reject(Object.assign(new Error("The file was refused"), { code: intake }));
   const widths: (number | undefined)[] = [];
   const stored = (id: string) => entries.some((entry) => entry.id === id) ? Promise.resolve(bytes.get(id) ?? "") : Promise.reject(new Error("No such file on the device"));
@@ -383,6 +384,7 @@ it("Photos slideshow/counter/share/delete-undo and Documents read-aloud/share/de
       content: async ({ id }) => ({ id, mimeType: "image/jpeg", data: await stored(id) }),
       remove: ({ id }) => {
         held = id;
+        if (removeRefused) return Promise.reject(new Error("Device storage unavailable"));
         entries = entries.filter((e) => e.id !== id);
         return Promise.resolve();
       },
@@ -553,9 +555,15 @@ it("Photos slideshow/counter/share/delete-undo and Documents read-aloud/share/de
   await press("Cancel");
 
   await act(() => userEvent.click(page.getByRole("button", { name: "Delete" })));
+  const notDeleted = page.getByText("This document wasn’t deleted.");
+  removeRefused = true;
   await act(() => userEvent.click(page.getByRole("button", { name: "Delete document" })));
   await expect.element(page.getByText("Document deleted.")).toBeVisible();
+  await expect.element(notDeleted).toBeVisible();
+  removeRefused = false;
+  await press("Try again");
   await act(() => userEvent.click(undo));
+  expect(notDeleted.query()).toBeNull();
   const clinicSummary = page.getByRole("button", { name: /Clinic Summary\.pdf/ });
   await expect.element(clinicSummary).toBeVisible();
   const vaultDeletes = () => enclave.requests.filter((r) => r.path === "/api/product/enclave/documents" && r.method === "DELETE").length;

@@ -225,9 +225,11 @@ function useSelectedFileDialogs(
   const online = useWorkspaceSelector(selectOnline);
   const [shareOpen, setShareOpen] = useState(false);
   const [confirmDeleteOpen, setConfirmDeleteOpen] = useState(false);
+  const [deleteAsked, setDeleteAsked] = useState(false);
   const target = { id: selected.id, lease: readySnapshot.lease, generation: readySnapshot.model.generation };
   const deleteAction = waiting ? undefined : offered(readySnapshot.model, { type: "deleteFile", ...target }, () => {
     setConfirmDeleteOpen(false);
+    setDeleteAsked(true);
     run({ kind: "deletePhoto", ...target });
   });
   return {
@@ -235,6 +237,7 @@ function useSelectedFileDialogs(
     online,
     target,
     deleteAction,
+    deleteFailed: deleteAsked && readySnapshot.model.feedback === "WriteFailed",
     openShare: () => setShareOpen(true),
     openDelete: () => setConfirmDeleteOpen(true),
     props: {
@@ -283,7 +286,6 @@ function SelectedPhotoView({
   const share = emailShare ? dialogs.openShare : undefined;
   const previous = idle({ type: "movePhoto", direction: -1 }, () => run({ kind: "photo", direction: -1 }));
   const next = idle({ type: "movePhoto", direction: 1 }, () => run({ kind: "photo", direction: 1 }));
-  const deleteFailed = model.feedback === "WriteFailed";
   const { circle, remote } = dialogs.care;
   const sender = origin?.from ?? (selected.origin === "companion" ? memberName(circle, selected.account) : undefined);
   const shareText = shareStatusText(model, circle);
@@ -345,8 +347,8 @@ function SelectedPhotoView({
             </div>
           ) : undefined
         }
-        deleteError={deleteFailed ? "This photo wasn’t deleted." : unshared === selected.id ? "This photo couldn’t be shared." : undefined}
-        onRetryDelete={deleteFailed ? dialogs.deleteAction : share}
+        deleteError={dialogs.deleteFailed ? "This photo wasn’t deleted." : unshared === selected.id ? "This photo couldn’t be shared." : undefined}
+        onRetryDelete={dialogs.deleteFailed ? dialogs.deleteAction : share}
       />
       <FileItemDialogs {...dialogs.props} onEmail={emailShare} />
     </>
@@ -381,6 +383,7 @@ function SelectedDocumentView(props: SelectedItemProps) {
         sized={sizedBy(readySnapshot, run)}
         intro={
           <div className="flex w-full flex-col items-center gap-4">
+            {dialogs.deleteFailed && <RetryNotice className="w-full" onRetry={dialogs.deleteAction}>This document wasn’t deleted.</RetryNotice>}
             <Panel className="flex w-full flex-col gap-3">
               <PageHeading level="section">Summary</PageHeading>
               <PageText>{summaryText}</PageText>
